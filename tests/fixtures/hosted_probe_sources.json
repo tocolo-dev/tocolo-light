@@ -1,0 +1,303 @@
+{
+  "attribution": "YFarmX AI Fingerprinting",
+  "methodology": "https://yfarmx.com/ai/models/methodology/",
+  "samples_url": "https://yfarmx.com/assets/index.astro_astro_type_script_index_0_lang.CZCYatJO.js",
+  "samples_sha256": "ee3b85aadcc46a4684f0cb4e6593c04b8c5521d5c1c5156c9f3e8ce3fc67dcdc",
+  "routes": {
+    "amazon.nova-2-lite-v1:0": {
+      "route": "amazon/nova-2-lite-v1",
+      "date": "2026-08-21",
+      "sha256": "161b21404b88875935db7d0e1d64a896a7ccfe759962260e42d55b5f35e90529"
+    },
+    "amazon.nova-lite-v1:0": {
+      "route": "amazon/nova-lite-v1",
+      "date": "2026-08-21",
+      "sha256": "19dd133ebe43ff28087105dd44aec6202a8967758e6818830a5aacbcfc40af47"
+    },
+    "amazon.nova-micro-v1:0": {
+      "route": "amazon/nova-micro-v1",
+      "date": "2026-08-21",
+      "sha256": "19dd133ebe43ff28087105dd44aec6202a8967758e6818830a5aacbcfc40af47"
+    },
+    "amazon.nova-pro-v1:0": {
+      "route": "amazon/nova-pro-v1",
+      "date": "2026-09-03",
+      "sha256": "19dd133ebe43ff28087105dd44aec6202a8967758e6818830a5aacbcfc40af47"
+    },
+    "codestral-2508": {
+      "route": "mistralai/codestral-2508",
+      "date": "2026-08-21",
+      "sha256": "4c9ec84786976485e75321be9785087d4ac05847c91443d747f7ddfbb6e0bcac"
+    },
+    "command-r-08-2024": {
+      "route": "cohere/command-r-08-2024",
+      "date": "2026-08-21",
+      "sha256": "8be44a0227d6ab1738e1e4816070b595a2b388a7653ac37e346f73d1a6cc056e"
+    },
+    "command-r-plus-08-2024": {
+      "route": "cohere/command-r-plus-08-2024",
+      "date": "2026-10-05",
+      "sha256": "343a3ddc9e04ff85e3b076ab321e7548c61dcb0cc5270b61b7138cebd5faee15"
+    },
+    "command-r7b-12-2024": {
+      "route": "cohere/command-r7b-12-2024",
+      "date": "2026-08-21",
+      "sha256": "19cdfbd8e006d051481585df6f58d4563a2828641af17943e4ff8b6136448722"
+    },
+    "deepseek-v4-flash-vision-exp": {
+      "route": "deepseek/deepseek-v4-flash-vision-exp",
+      "date": "2026-10-05",
+      "sha256": "a1ef9fab986a3ac10a523d3dd4001cef24ac5106f64585b173ada6281e7c4f8e"
+    },
+    "gemini-2.5-flash-image": {
+      "route": "google/gemini-2.5-flash-image",
+      "date": "2026-09-03",
+      "sha256": "2daa7d5e1a477c323b8907383fb47c26989c2435678d633ec3893a931ec82148"
+    },
+    "gemini-3.1-flash-image": {
+      "route": "google/gemini-3.1-flash-image",
+      "date": "2026-08-22",
+      "sha256": "32e263d1ae3757f3608bef6001225b449463acbfe364f8765db0fc833ca1846f"
+    },
+    "gemini-3.1-flash-lite-image": {
+      "route": "google/gemini-3.1-flash-lite-image",
+      "date": "2026-09-03",
+      "sha256": "2daa7d5e1a477c323b8907383fb47c26989c2435678d633ec3893a931ec82148"
+    },
+    "gemini-3.1-pro-preview-customtools": {
+      "route": "google/gemini-3.1-pro-preview-customtools",
+      "date": "2026-09-03",
+      "sha256": "2daa7d5e1a477c323b8907383fb47c26989c2435678d633ec3893a931ec82148"
+    },
+    "gemini-3.5-flash-lite": {
+      "route": "google/gemini-3.5-flash-lite",
+      "date": "2026-08-21",
+      "sha256": "2daa7d5e1a477c323b8907383fb47c26989c2435678d633ec3893a931ec82148"
+    },
+    "gemini-3.6-flash": {
+      "route": "google/gemini-3.6-flash",
+      "date": "2026-10-05",
+      "sha256": "2daa7d5e1a477c323b8907383fb47c26989c2435678d633ec3893a931ec82148"
+    },
+    "gemini-3.7-flash": {
+      "route": "google/gemini-3.7-flash",
+      "date": "2026-10-05",
+      "sha256": "2daa7d5e1a477c323b8907383fb47c26989c2435678d633ec3893a931ec82148"
+    },
+    "gemini-3.8-flash": {
+      "route": "google/gemini-3.8-flash",
+      "date": "2026-10-05",
+      "sha256": "2daa7d5e1a477c323b8907383fb47c26989c2435678d633ec3893a931ec82148"
+    },
+    "gemini-4-argon": {
+      "route": "google/gemini-4-argon",
+      "date": "2026-10-14",
+      "sha256": "2eabf7de5400cd16c8c702fa1fd3e75f1613664ba2c2ac1727e5e7cd6a20884a"
+    },
+    "gemma-4-26b-a4b-it": {
+      "route": "google/gemma-4-26b-a4b-it",
+      "date": "2026-08-21",
+      "sha256": "c3803a0eb952f7866bced5c14937e68bdca725f6c828fd81ae8477b26c56770f"
+    },
+    "glm-4.5v": {
+      "route": "z-ai/glm-4.5v",
+      "date": "2026-08-22",
+      "sha256": "4613dddaa50c06d03527e9f6534410cfe4942ace54724e8107e32fd319016730"
+    },
+    "glm-4.6v": {
+      "route": "z-ai/glm-4.6v",
+      "date": "2026-08-21",
+      "sha256": "4613dddaa50c06d03527e9f6534410cfe4942ace54724e8107e32fd319016730"
+    },
+    "glm-4.7-flash": {
+      "route": "z-ai/glm-4.7-flash",
+      "date": "2026-08-21",
+      "sha256": "3b33cc4b9376c17a0c569de9e58a85c0f9b2e93c6087b209bd5da48401b69551"
+    },
+    "glm-5-turbo": {
+      "route": "z-ai/glm-5-turbo",
+      "date": "2026-09-03",
+      "sha256": "3b33cc4b9376c17a0c569de9e58a85c0f9b2e93c6087b209bd5da48401b69551"
+    },
+    "glm-5.3-flash": {
+      "route": "z-ai/glm-5.3-flash",
+      "date": "2026-10-05",
+      "sha256": "3b33cc4b9376c17a0c569de9e58a85c0f9b2e93c6087b209bd5da48401b69551"
+    },
+    "glm-5.3-flashx": {
+      "route": "z-ai/glm-5.3-flashx",
+      "date": "2026-10-05",
+      "sha256": "3b33cc4b9376c17a0c569de9e58a85c0f9b2e93c6087b209bd5da48401b69551"
+    },
+    "glm-5.4": {
+      "route": "z-ai/glm-5.4",
+      "date": "2026-12-02",
+      "sha256": "3b33cc4b9376c17a0c569de9e58a85c0f9b2e93c6087b209bd5da48401b69551"
+    },
+    "glm-5v-turbo": {
+      "route": "z-ai/glm-5v-turbo",
+      "date": "2026-09-03",
+      "sha256": "4613dddaa50c06d03527e9f6534410cfe4942ace54724e8107e32fd319016730"
+    },
+    "gpt-6-astra": {
+      "route": "openai/gpt-6-astra",
+      "date": "2026-10-05",
+      "sha256": "617d1a4dda3aa65017dbb7cb9437b7395f296c0e9e1b8e866310944627eefb0b"
+    },
+    "gpt-6-luna": {
+      "route": "openai/gpt-6-luna",
+      "date": "2026-10-05",
+      "sha256": "617d1a4dda3aa65017dbb7cb9437b7395f296c0e9e1b8e866310944627eefb0b"
+    },
+    "gpt-6-sol": {
+      "route": "openai/gpt-6-sol",
+      "date": "2026-10-05",
+      "sha256": "617d1a4dda3aa65017dbb7cb9437b7395f296c0e9e1b8e866310944627eefb0b"
+    },
+    "gpt-6.1-sol": {
+      "route": "openai/gpt-6.1-sol",
+      "date": "2026-10-05",
+      "sha256": "a62d049707100cb25b74328e7637b92e16c3b4762e1d9ad666d2d9c0085d0bc7"
+    },
+    "grok-4.3": {
+      "route": "x-ai/grok-4.3",
+      "date": "2026-10-05",
+      "sha256": "b8f7715082afcee43d19d8bebd6c930ba2fb757c4266afb56c18315c46753d19"
+    },
+    "grok-4.5": {
+      "route": "x-ai/grok-4.5",
+      "date": "2026-10-05",
+      "sha256": "11f164ac86a34419f033886369d5085bf19ff862d2434342e50e6ded664e5588"
+    },
+    "grok-4.6": {
+      "route": "x-ai/grok-4.6",
+      "date": "2026-10-05",
+      "sha256": "11f164ac86a34419f033886369d5085bf19ff862d2434342e50e6ded664e5588"
+    },
+    "grok-4.7": {
+      "route": "x-ai/grok-4.7",
+      "date": "2026-10-05",
+      "sha256": "11f164ac86a34419f033886369d5085bf19ff862d2434342e50e6ded664e5588"
+    },
+    "kimi-k2.6": {
+      "route": "moonshotai/kimi-k2.6",
+      "date": "2026-10-05",
+      "sha256": "de4ecf030c93914090d871b5290e8c30435adfa8410c28c6cdf8c767c274872d"
+    },
+    "kimi-k2.7-code": {
+      "route": "moonshotai/kimi-k2.7-code",
+      "date": "2026-10-05",
+      "sha256": "de4ecf030c93914090d871b5290e8c30435adfa8410c28c6cdf8c767c274872d"
+    },
+    "kimi-k3": {
+      "route": "moonshotai/kimi-k3",
+      "date": "2026-10-05",
+      "sha256": "de4ecf030c93914090d871b5290e8c30435adfa8410c28c6cdf8c767c274872d"
+    },
+    "ministral-14b-2512": {
+      "route": "mistralai/ministral-14b-2512",
+      "date": "2026-08-21",
+      "sha256": "4c9ec84786976485e75321be9785087d4ac05847c91443d747f7ddfbb6e0bcac"
+    },
+    "ministral-3b-2512": {
+      "route": "mistralai/ministral-3b-2512",
+      "date": "2026-08-21",
+      "sha256": "4c9ec84786976485e75321be9785087d4ac05847c91443d747f7ddfbb6e0bcac"
+    },
+    "ministral-8b-2512": {
+      "route": "mistralai/ministral-8b-2512",
+      "date": "2026-08-21",
+      "sha256": "4c9ec84786976485e75321be9785087d4ac05847c91443d747f7ddfbb6e0bcac"
+    },
+    "mistral-large-2512": {
+      "route": "mistralai/mistral-large-2512",
+      "date": "2026-08-22",
+      "sha256": "4c9ec84786976485e75321be9785087d4ac05847c91443d747f7ddfbb6e0bcac"
+    },
+    "mistral-small-2603": {
+      "route": "mistralai/mistral-small-2603",
+      "date": "2026-10-05",
+      "sha256": "4c9ec84786976485e75321be9785087d4ac05847c91443d747f7ddfbb6e0bcac"
+    },
+    "nvidia/nemotron-3-ultra-550b-a55b": {
+      "route": "nvidia/nemotron-3-ultra-550b-a55b",
+      "date": "2026-10-05",
+      "sha256": "4c9ec84786976485e75321be9785087d4ac05847c91443d747f7ddfbb6e0bcac"
+    },
+    "nvidia/nemotron-3.5-content-safety": {
+      "route": "nvidia/nemotron-3.5-content-safety",
+      "date": "2026-10-05",
+      "sha256": "629185b192712c856d0167f7ccc399b5cef0da0079713ef51be44d752a6e41a9"
+    },
+    "qwen-plus": {
+      "route": "qwen/qwen-plus",
+      "date": "2026-08-21",
+      "sha256": "c7c8ab7f78a660f5986c5c6237cfbc1ad5321bb46cd281672eec71f566b78bf5"
+    },
+    "qwen3-coder-flash": {
+      "route": "qwen/qwen3-coder-flash",
+      "date": "2026-08-21",
+      "sha256": "c7c8ab7f78a660f5986c5c6237cfbc1ad5321bb46cd281672eec71f566b78bf5"
+    },
+    "qwen3.5-122b-a10b": {
+      "route": "qwen/qwen3.5-122b-a10b",
+      "date": "2026-08-21",
+      "sha256": "11dd55b507079c725eda1936ee10f9c430fa29ed971a689b16230bbfb280a9ef"
+    },
+    "qwen3.6-35b-a3b": {
+      "route": "qwen/qwen3.6-35b-a3b",
+      "date": "2026-08-21",
+      "sha256": "73d14c29c0e5a6a972cc202d2c9617648270513b9a958bd3bc3df22cd9e16727"
+    },
+    "qwen3.6-flash": {
+      "route": "qwen/qwen3.6-flash",
+      "date": "2026-10-05",
+      "sha256": "3331d108eb8209d0c28c8ab025d8f647a5516ee38f0ba03378ba56d7024b1850"
+    },
+    "qwen3.6-plus": {
+      "route": "qwen/qwen3.6-plus",
+      "date": "2026-10-05",
+      "sha256": "3331d108eb8209d0c28c8ab025d8f647a5516ee38f0ba03378ba56d7024b1850"
+    },
+    "qwen3.7-flash": {
+      "route": "qwen/qwen3.7-flash",
+      "date": "2026-08-21",
+      "sha256": "3331d108eb8209d0c28c8ab025d8f647a5516ee38f0ba03378ba56d7024b1850"
+    },
+    "qwen3.7-max": {
+      "route": "qwen/qwen3.7-max",
+      "date": "2026-10-05",
+      "sha256": "3331d108eb8209d0c28c8ab025d8f647a5516ee38f0ba03378ba56d7024b1850"
+    },
+    "qwen3.7-plus": {
+      "route": "qwen/qwen3.7-plus",
+      "date": "2026-08-21",
+      "sha256": "3331d108eb8209d0c28c8ab025d8f647a5516ee38f0ba03378ba56d7024b1850"
+    },
+    "qwen3.8-flash": {
+      "route": "qwen/qwen3.8-flash",
+      "date": "2026-10-05",
+      "sha256": "3331d108eb8209d0c28c8ab025d8f647a5516ee38f0ba03378ba56d7024b1850"
+    },
+    "qwen3.8-max": {
+      "route": "qwen/qwen3.8-max",
+      "date": "2026-09-03",
+      "sha256": "3331d108eb8209d0c28c8ab025d8f647a5516ee38f0ba03378ba56d7024b1850"
+    },
+    "qwen3.8-omni-flash": {
+      "route": "qwen/qwen3.8-omni-flash",
+      "date": "2026-10-05",
+      "sha256": "ef94a2fe8082ab405b01626df84478e4ad8154ec9bb244d56adcb871e721d887"
+    },
+    "sonar": {
+      "route": "perplexity/sonar",
+      "date": "2026-10-05",
+      "sha256": "6da29a43faa8f96911dc0970c15b39d8541cd871bbaf0c68d12840a0842f6e89"
+    },
+    "sonar-pro": {
+      "route": "perplexity/sonar-pro",
+      "date": "2026-09-03",
+      "sha256": "6da29a43faa8f96911dc0970c15b39d8541cd871bbaf0c68d12840a0842f6e89"
+    }
+  }
+}

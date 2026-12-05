@@ -14,6 +14,7 @@ mod catalog;
 mod claude;
 mod claude_legacy;
 mod ffi;
+mod grok;
 mod media;
 mod ranked;
 pub use catalog::{Artifact, Backend, Model, PdfRule, Vision, artifact, model, models};
@@ -66,6 +67,7 @@ pub struct Count {
 }
 
 enum Engine {
+    GrokEmoji,
     SentencePiece(Box<sentencepiece::SentencePieceProcessor>),
     Ranked(Box<tiktoken_rs::CoreBPE>),
     Kimi(Box<tiktoken_rs::CoreBPE>),
@@ -164,6 +166,27 @@ impl Counter {
                 if options.exact_text && model.backend != Backend::Artifact {
                     return Err(Error::ExactUnavailable(id.into()));
                 }
+                let basis = catalog::inference_basis(model);
+                if model.backend == Backend::Inferred && model.artifact.is_none() {
+                    let (engine, method) = match basis {
+                        Some("emoji_fit") => (Engine::GrokEmoji, "grok_emoji_o200k_v1"),
+                        Some("configured_model") => (
+                            Engine::Bpe(tiktoken_rs::o200k_base_singleton),
+                            "configured:o200k_base",
+                        ),
+                        _ => {
+                            return Err(Error::Artifact(format!(
+                                "unrecognized bundled estimate for {id}"
+                            )));
+                        }
+                    };
+                    return Ok(Self {
+                        model,
+                        engine,
+                        quality: Quality::Estimate,
+                        method: method.into(),
+                    });
+                }
                 if let (Some(repo), Some(dir)) = (&model.artifact, options.cache) {
                     let pin = artifact(repo).expect("validated artifact registry");
                     if let Some(tokenizer) = load_tokenizer(repo, pin, dir)? {
@@ -177,10 +200,11 @@ impl Counter {
                             },
                             method: format!(
                                 "{}{}:{}",
-                                if model.backend == Backend::Inferred {
-                                    "inferred:"
-                                } else {
-                                    ""
+                                match basis {
+                                    Some("partial_fit") => "partial:",
+                                    Some("configured_model") => "configured:",
+                                    Some(_) => "inferred:",
+                                    None => "",
                                 },
                                 pin.format.as_deref().unwrap_or("tokenizer.json"),
                                 pin.sha256
@@ -217,6 +241,7 @@ impl Counter {
     /// artifacts; automatic special tokens, padding and truncation are disabled.
     pub fn text(&self, text: &str) -> Result<Count, Error> {
         let tokens = match &self.engine {
+            Engine::GrokEmoji => grok::count(text),
             Engine::Ranked(bpe) => bpe.count_ordinary(text) as u64,
             Engine::Kimi(bpe) => ranked::kimi_count(bpe, text) as u64,
             Engine::SentencePiece(sp) => sp

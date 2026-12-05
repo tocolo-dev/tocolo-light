@@ -1,0 +1,48 @@
+# Comparing local text counts with public measurements
+
+## Shared diagnostic prompts
+
+All 152 identifiers in the original generic cohort received the same 50 UTF-8 strings from YFarmX AI Fingerprinting. These cover whitespace, digits, writing systems, emoji, code and structured data. YFarmX publishes the text behind each expandable sample and an estimated content-token count obtained by subtracting measured request overhead. We matched 59 catalog IDs to named measured routes. Of 2,950 possible comparisons, 2,938 had usable observations. Twenty-five IDs matched every available observation. A null score means that this suite has no verified hosted measurement for that identifier. [Methodology](https://yfarmx.com/ai/models/methodology/) · [Route IDs, dates and digests](../tests/fixtures/hosted_probe_sources.json) · [Counts and scores for all 152](hosted-probe-results.json)
+
+| Model | Previous exact matches | Current exact matches | Largest current error, tokens |
+| --- | ---: | ---: | ---: |
+| Qwen Plus | 13/50 | 50/50 | 0 |
+| GLM-5.4 | 18/50 | 50/50 | 0 |
+| Codestral 2508 | 10/50 | 50/50 | 0 |
+| Sonar and Sonar Pro | 25/50 each | 48/50 each | 1 |
+| Gemini 3.8 Flash | 8/50 | 48/50 | 1 |
+| Qwen3.8 Omni Flash | 10/49 | 45/49 | 5 |
+| Gemini 4 Argon | 3/50 | 28/50 | 6 |
+| Grok 4.5, 4.6 and 4.7 | 18/50 each | 24/50 each | 25 |
+
+The baseline uses o200k_base on the same bytes. The scorer verifies each measurement vector, rejects source-flagged corrupt values and checks a GPT-4o control against all 50 local counts. The 47/49 figure for Qwen3.8 Omni Flash in the hosted comparison measures agreement between two services. The 45/49 above measures agreement between the local library and the target service. Neither comparison tests audio or images. The Qwen Plus alias can move between snapshots. These measurements describe the route on its recorded date. [Hosted control pairs](hosted-validation.md) · [Alibaba model versions](https://www.alibabacloud.com/help/en/model-studio/qwen-plus)
+
+## Partial reconstructions
+
+Six diagnostic emoji strings helped select the Grok rule. On versions 4.5 through 4.7, fully qualified emoji grapheme clusters count as one token apiece, and the library counts the intervening text with o200k_base. The six selection strings contribute to the 24/50 figure. A separate archive includes a family emoji and flags in prefixed strings. The rule reproduced both observed token deltas (5 and 7). Agreement on all 24 independent probes rose from 8 to 10, and the largest error fell from 17 to 5. Long coding requests still had held-out errors as large as 1,052 tokens. Grok 4.3 retains the generic estimator. [Independent probe measurements](differential-results.json) · [Long-request holdouts](trace-results.json)
+
+Gemma 3 SentencePiece reduced the total absolute error for Gemini 4 Argon from 253 to 46 tokens on the 50 diagnostic strings. On a separate 24-string fixed-prefix set it matched 12 deltas, up from two, with a largest error of seven tokens. The result justifies a partial raw-text estimate for Argon. The measurements leave its production vocabulary, full tokenizer rules and request framing unresolved. [Gemini 4 comparisons](frontier-validation.md) · [Fixed-prefix archive](https://github.com/majiayu000/stealthprint/tree/f0fad719bf9707ccc3706683bfd4143d108011c0)
+
+## Google embeddings
+
+The local candidate for gemini-embedding-2 and gemini-embedding-001 uses Google's pinned Gemma 2 SentencePiece file. A multilingual benchmarking report observed a one-token offset between raw Gemma 2 counts and Google's countTokens results for embedding-2. It also found divergences for Gemma 3. A separate comparison found identical counts for embedding-001 and embedding-2 on 31 inputs and documented a difference between counting and embedding operations. Lexcount returns raw text counts. Callers who apply task or title prefixes should count the resulting strings. [Tokenizer file](https://github.com/google/gemma_pytorch/blob/33b652c465537c6158f9a472ea5700e5e770ad3f/tokenizer/tokenizer.model) · [Multilingual comparison](https://github.com/hakari-bench/hakari-bench/blob/8d8c8ee8d608086a0e897979af60e3878c4ccb76/docs/model_specific_benchmarking_notes.md) · [Embedding endpoint comparison](https://pedrovidigal.com/ai-operations/05-gemini-embedding-aggregation/)
+
+We extracted the exact submitted text, including task prefixes, and the provider's reported input usage from three public test archives. For batches, the comparison sums the per-item counts. Gemma 2 matched all 12 distinct embedding-2 requests across 15 recordings. The generic estimator matched 11. The largest distinguishing example here was a seven-token baseline prediction for a Ruby sentence that the endpoint counted as eight. Both candidates matched the one available embedding-001 request. The underlying local implementation separately matched Python SentencePiece on all 87 application and edge inputs. The direct service sample is small and mostly English. [Requests and scores](embedding-results.json) · [Pydantic AI](https://github.com/pydantic/pydantic-ai/tree/e2a2da21618b51f292955c0e2e4d4014f0b78177) · [RubyLLM](https://github.com/crmne/ruby_llm/tree/968f2a73b74e8f13c5e3ec08fb6e0bf07fe47661) · [llm-gemini](https://github.com/simonw/llm-gemini/tree/bb8987c66cb4a76787252ee068a2b60cfa515c35)
+
+The three distinct archived Mistral Embed requests agree with a candidate Mistral tokenizer plus two tokens per item. Several Mistral tokenizer versions tie on these inputs. The published two-sentence API example also has four more reported tokens than the candidate raw sum. Mistral Embed remains generic pending evidence that distinguishes the candidate vocabularies. [Mistral's example](https://docs.mistral.ai/inference/embeddings/text-embeddings) · [Archived requests](embedding-results.json)
+
+## Configuration aliases
+
+Mistral identifies codestral-latest as Codestral 2508. Lexcount inherits that snapshot's estimate. The four GPT healthcare configurations inherit their named base model's estimate for caller-supplied text. OpenAI documents additional instructions and optional clinical search for these configurations. Provider-side instructions, search input and request overhead are outside the raw-text count. Direct hosted measurements for these four configurations remain unavailable in this evaluation. [Mistral model card](https://docs.mistral.ai/models/codestral-25-08) · [OpenAI healthcare configurations](https://help.openai.com/en/articles/20001656-healthcare-model-configurations-in-the-openai-api) · [All four IDs and base models](../data/text_mappings.json)
+
+## Reproduction
+
+Build the release library, set LEXCOUNT_LIBRARY to its absolute path and provision the tokenizer cache as described in the cohort evaluation. Install PyYAML 6.0.4 and sentencepiece 0.2.3 for the embedding scorer. The diagnostic fetch reads existing public measurements. Reuse the saved source directory and omit the fetch option for an offline replay. The embedding scorer reads the pinned Git objects directly from the three source checkouts. [Provisioning instructions](proxy-coverage.md) · [Diagnostic scorer](../scripts/score_hosted_probes.py) · [Embedding scorer](../scripts/score_embeddings.py)
+
+```sh
+python3 scripts/score_hosted_probes.py --cache tokenizers --sources sources/diagnostics --fetch --output diagnostics.json
+git clone https://github.com/pydantic/pydantic-ai sources/pydantic-ai
+git clone https://github.com/crmne/ruby_llm sources/ruby_llm
+git clone https://github.com/simonw/llm-gemini sources/llm-gemini
+python3 scripts/score_embeddings.py --cache tokenizers --pydantic sources/pydantic-ai --ruby sources/ruby_llm --llm sources/llm-gemini --output embeddings.json
+```

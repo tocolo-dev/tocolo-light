@@ -63,6 +63,20 @@ pub struct Artifact {
     pub license: String,
 }
 
+#[derive(Deserialize)]
+struct TextMapping<'a> {
+    basis: &'a str,
+}
+
+static TEXT_MAPPINGS: LazyLock<BTreeMap<&str, TextMapping<'static>>> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("../data/text_mappings.json"))
+        .expect("validated text mappings")
+});
+
+pub(crate) fn inference_basis(model: &Model) -> Option<&'static str> {
+    (model.backend == Backend::Inferred).then(|| TEXT_MAPPINGS[model.id.as_str()].basis)
+}
+
 static MODELS: LazyLock<Vec<Model>> = LazyLock::new(|| {
     serde_json::from_str(include_str!("../data/models.json")).expect("validated model registry")
 });

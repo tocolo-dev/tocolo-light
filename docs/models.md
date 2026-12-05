@@ -1,470 +1,470 @@
 # Model inventory
 
-The catalog contains 314 case-sensitive IDs. The cohort column identifies the 152 IDs that used the generic estimator in 1.1.0. An external tokenizer must be installed to use its counts. [Validation by model](proxy-coverage.md) · [Artifact hashes, revisions and terms](../data/artifacts.json)
+The catalog contains 314 case-sensitive IDs. The cohort column identifies the 152 IDs that used the generic estimator in 1.1.0. An external tokenizer must be installed to use its counts. The diagnostic column shows exact local matches divided by usable hosted observations on the 50-string suite. A dash means this suite has no hosted score for that ID. Other benchmarks cover additional models. [Diagnostic measurements](diagnostic-validation.md) · [Validation by model](proxy-coverage.md) · [Artifact hashes, revisions and terms](../data/artifacts.json)
 
 | Provider or repository namespace | Catalog IDs | Generic estimates |
 | --- | ---: | ---: |
-| [alibaba](#alibaba) | 34 | 15 |
+| [alibaba](#alibaba) | 34 | 13 |
 | [amazon-bedrock](#amazon-bedrock) | 9 | 4 |
 | [anthropic](#anthropic) | 20 | 0 |
 | [BAAI](#baai) | 4 | 0 |
 | [cohere](#cohere) | 19 | 0 |
 | [deepseek](#deepseek) | 4 | 0 |
 | [deepseek-ai](#deepseek-ai) | 7 | 0 |
-| [google](#google) | 42 | 11 |
+| [google](#google) | 42 | 8 |
 | [HuggingFaceTB](#huggingfacetb) | 1 | 0 |
 | [intfloat](#intfloat) | 2 | 0 |
 | [meta-llama](#meta-llama) | 4 | 0 |
 | [microsoft](#microsoft) | 2 | 0 |
 | [minimax](#minimax) | 9 | 0 |
 | [MiniMaxAI](#minimaxai) | 5 | 0 |
-| [mistral](#mistral) | 19 | 3 |
+| [mistral](#mistral) | 19 | 2 |
 | [mistralai](#mistralai) | 3 | 0 |
 | [moonshotai](#moonshotai) | 6 | 0 |
 | [nvidia](#nvidia) | 6 | 0 |
-| [openai](#openai) | 49 | 6 |
+| [openai](#openai) | 49 | 2 |
 | [perplexity](#perplexity) | 4 | 2 |
 | [Qwen](#qwen) | 27 | 0 |
 | [sentence-transformers](#sentence-transformers) | 2 | 0 |
-| [xai](#xai) | 7 | 7 |
+| [xai](#xai) | 7 | 4 |
 | [zai](#zai) | 21 | 3 |
 | [zai-org](#zai-org) | 8 | 0 |
 
 ## alibaba
 
-| Identifier | Text method | External tokenizer | In cohort |
-| --- | --- | --- | --- |
-| `qwen-flash` | Generic estimate | — | Yes |
-| `qwen-flash-character` | Generic estimate | — | Yes |
-| `qwen-max` | Generic estimate | — | Yes |
-| `qwen-mt-flash` | Generic estimate | — | Yes |
-| `qwen-mt-lite` | Generic estimate | — | Yes |
-| `qwen-mt-plus` | Generic estimate | — | Yes |
-| `qwen-plus` | Generic estimate | — | Yes |
-| `qwen-plus-character` | Generic estimate | — | Yes |
-| `qwen-plus-character-ja` | Generic estimate | — | Yes |
-| `qwen-vl-ocr` | Generic estimate | — | Yes |
-| `qwen3-coder-flash` | [Inferred family tokenizer](https://yfarmx.com/api/model-compare?a=qwen%2Fqwen3-coder-flash&b=qwen%2Fqwen3-coder-30b-a3b-instruct) | `Qwen/Qwen3-Coder-30B-A3B-Instruct` | Yes |
-| `qwen3-omni-flash` | Generic estimate | — | Yes |
-| `qwen3-vl-30b-a3b` | [Checkpoint or SDK reference](https://huggingface.co/Qwen/Qwen3-VL-30B-A3B-Instruct/tree/9c4b90e1e4ba969fd3b5378b57d966d725f1b86c) | `Qwen/Qwen3-VL-30B-A3B-Instruct` | Yes |
-| `qwen3-vl-plus` | Generic estimate | — | Yes |
-| `qwen3.5-122b-a10b` | [Checkpoint or SDK reference](https://huggingface.co/Qwen/Qwen3.5-122B-A10B/tree/dc4d348443bc740c68e2d77492492c11606384d5) | `Qwen/Qwen3.5-122B-A10B` | Yes |
-| `qwen3.5-27b` | Published tokenizer | `Qwen/Qwen3.5-27B` | — |
-| `qwen3.5-35b-a3b` | Published tokenizer | `Qwen/Qwen3.5-35B-A3B` | — |
-| `qwen3.5-397b-a17b` | Published tokenizer | `Qwen/Qwen3.5-397B-A17B` | — |
-| `qwen3.5-flash` | [Checkpoint or SDK reference](https://huggingface.co/Qwen/Qwen3.5-35B-A3B/tree/2508b2437e382c605eb0fc52b83f5545960f6b4a) | `Qwen/Qwen3.5-35B-A3B` | Yes |
-| `qwen3.5-omni-flash` | Generic estimate | — | Yes |
-| `qwen3.5-omni-plus` | Generic estimate | — | Yes |
-| `qwen3.5-plus` | [Checkpoint or SDK reference](https://huggingface.co/Qwen/Qwen3.5-397B-A17B/tree/8472618112abcbd45acbcdc58436aff4233c23f7) | `Qwen/Qwen3.5-397B-A17B` | Yes |
-| `qwen3.6-27b` | Published tokenizer | `Qwen/Qwen3.6-27B` | — |
-| `qwen3.6-35b-a3b` | [Checkpoint or SDK reference](https://huggingface.co/Qwen/Qwen3.6-35B-A3B/tree/345d467b117d1fd5eda9b879a5988de9ae5f47a7) | `Qwen/Qwen3.6-35B-A3B` | Yes |
-| `qwen3.6-flash` | [Inferred family tokenizer](https://yfarmx.com/api/model-compare?a=qwen%2Fqwen3.6-flash&b=qwen%2Fqwen3.5-35b-a3b) | `Qwen/Qwen3.5-35B-A3B` | Yes |
-| `qwen3.6-plus` | [Inferred family tokenizer](https://yfarmx.com/api/model-compare?a=qwen%2Fqwen3.6-plus&b=qwen%2Fqwen3.5-35b-a3b) | `Qwen/Qwen3.5-35B-A3B` | Yes |
-| `qwen3.7-flash` | [Inferred family tokenizer](https://yfarmx.com/api/model-compare?a=qwen%2Fqwen3.7-flash&b=qwen%2Fqwen3.5-35b-a3b) | `Qwen/Qwen3.5-35B-A3B` | Yes |
-| `qwen3.7-max` | [Inferred family tokenizer](https://yfarmx.com/api/model-compare?a=qwen%2Fqwen3.7-max&b=qwen%2Fqwen3.5-35b-a3b) | `Qwen/Qwen3.5-35B-A3B` | Yes |
-| `qwen3.7-plus` | [Inferred family tokenizer](https://github.com/tokenwaster/llm-testing-public/blob/0edab2520244ef34e1572959d0b3c1be335a46a4/reports/models/qwen3.7-plus.html) | `Qwen/Qwen3.5-35B-A3B` | Yes |
-| `qwen3.8-flash` | [Checkpoint or SDK reference](https://huggingface.co/Qwen/Qwen3.8-Flash-Next/tree/812d96e10a0dd82b69d749e68693698cf6c36daa) | `Qwen/Qwen3.8-Flash-Next` | Yes |
-| `qwen3.8-max` | [Checkpoint or SDK reference](https://huggingface.co/Qwen/Qwen3.8-2.4T-A95B/tree/4f885e51d6bbfee5866446d56d3f96f336c39723) | `Qwen/Qwen3.8-2.4T-A95B` | Yes |
-| `qwen3.8-omni-flash` | Generic estimate | — | Yes |
-| `qwen4-35b-a3b` | [Checkpoint or SDK reference](https://huggingface.co/Qwen/Qwen4-35B-A3B/tree/849378c8db0d4537b7c6731738147378729d8920) | `Qwen/Qwen4-35B-A3B` | Yes |
-| `qwen4-max` | [Inferred family tokenizer](https://huggingface.co/datasets/AJ-Gonzalez/qwen4-max-reasoning-250x/tree/5cd665c093f54824bf202f2240e0f6613c468c94) | `Qwen/Qwen4-35B-A3B` | Yes |
+| Identifier | Task | Text method | External tokenizer | In cohort | Diagnostic matches |
+| --- | --- | --- | --- | --- | ---: |
+| `qwen-flash` | reasoning | Generic estimate | — | Yes | — |
+| `qwen-flash-character` | generation | Generic estimate | — | Yes | — |
+| `qwen-max` | generation | Generic estimate | — | Yes | — |
+| `qwen-mt-flash` | generation | Generic estimate | — | Yes | — |
+| `qwen-mt-lite` | generation | Generic estimate | — | Yes | — |
+| `qwen-mt-plus` | generation | Generic estimate | — | Yes | — |
+| `qwen-plus` | reasoning | [Inferred family tokenizer](https://yfarmx.com/api/model-compare?a=qwen%2Fqwen-plus&b=qwen%2Fqwen3-8b) | `Qwen/Qwen3-8B` | Yes | 50/50 |
+| `qwen-plus-character` | generation | Generic estimate | — | Yes | — |
+| `qwen-plus-character-ja` | generation | Generic estimate | — | Yes | — |
+| `qwen-vl-ocr` | generation | Generic estimate | — | Yes | — |
+| `qwen3-coder-flash` | generation | [Inferred family tokenizer](https://yfarmx.com/api/model-compare?a=qwen%2Fqwen3-coder-flash&b=qwen%2Fqwen3-coder-30b-a3b-instruct) | `Qwen/Qwen3-Coder-30B-A3B-Instruct` | Yes | 50/50 |
+| `qwen3-omni-flash` | reasoning | Generic estimate | — | Yes | — |
+| `qwen3-vl-30b-a3b` | reasoning | [Checkpoint or SDK reference](https://huggingface.co/Qwen/Qwen3-VL-30B-A3B-Instruct/tree/9c4b90e1e4ba969fd3b5378b57d966d725f1b86c) | `Qwen/Qwen3-VL-30B-A3B-Instruct` | Yes | — |
+| `qwen3-vl-plus` | reasoning | Generic estimate | — | Yes | — |
+| `qwen3.5-122b-a10b` | reasoning | [Checkpoint or SDK reference](https://huggingface.co/Qwen/Qwen3.5-122B-A10B/tree/dc4d348443bc740c68e2d77492492c11606384d5) | `Qwen/Qwen3.5-122B-A10B` | Yes | 46/48 |
+| `qwen3.5-27b` | reasoning | Published tokenizer | `Qwen/Qwen3.5-27B` | — | — |
+| `qwen3.5-35b-a3b` | reasoning | Published tokenizer | `Qwen/Qwen3.5-35B-A3B` | — | — |
+| `qwen3.5-397b-a17b` | reasoning | Published tokenizer | `Qwen/Qwen3.5-397B-A17B` | — | — |
+| `qwen3.5-flash` | reasoning | [Checkpoint or SDK reference](https://huggingface.co/Qwen/Qwen3.5-35B-A3B/tree/2508b2437e382c605eb0fc52b83f5545960f6b4a) | `Qwen/Qwen3.5-35B-A3B` | Yes | — |
+| `qwen3.5-omni-flash` | generation | Generic estimate | — | Yes | — |
+| `qwen3.5-omni-plus` | generation | Generic estimate | — | Yes | — |
+| `qwen3.5-plus` | reasoning | [Checkpoint or SDK reference](https://huggingface.co/Qwen/Qwen3.5-397B-A17B/tree/8472618112abcbd45acbcdc58436aff4233c23f7) | `Qwen/Qwen3.5-397B-A17B` | Yes | — |
+| `qwen3.6-27b` | reasoning | Published tokenizer | `Qwen/Qwen3.6-27B` | — | — |
+| `qwen3.6-35b-a3b` | reasoning | [Checkpoint or SDK reference](https://huggingface.co/Qwen/Qwen3.6-35B-A3B/tree/345d467b117d1fd5eda9b879a5988de9ae5f47a7) | `Qwen/Qwen3.6-35B-A3B` | Yes | 46/50 |
+| `qwen3.6-flash` | reasoning | [Inferred family tokenizer](https://yfarmx.com/api/model-compare?a=qwen%2Fqwen3.6-flash&b=qwen%2Fqwen3.5-35b-a3b) | `Qwen/Qwen3.5-35B-A3B` | Yes | 48/50 |
+| `qwen3.6-plus` | reasoning | [Inferred family tokenizer](https://yfarmx.com/api/model-compare?a=qwen%2Fqwen3.6-plus&b=qwen%2Fqwen3.5-35b-a3b) | `Qwen/Qwen3.5-35B-A3B` | Yes | 48/50 |
+| `qwen3.7-flash` | reasoning | [Inferred family tokenizer](https://yfarmx.com/api/model-compare?a=qwen%2Fqwen3.7-flash&b=qwen%2Fqwen3.5-35b-a3b) | `Qwen/Qwen3.5-35B-A3B` | Yes | 48/50 |
+| `qwen3.7-max` | reasoning | [Inferred family tokenizer](https://yfarmx.com/api/model-compare?a=qwen%2Fqwen3.7-max&b=qwen%2Fqwen3.5-35b-a3b) | `Qwen/Qwen3.5-35B-A3B` | Yes | 48/50 |
+| `qwen3.7-plus` | reasoning | [Inferred family tokenizer](https://github.com/tokenwaster/llm-testing-public/blob/0edab2520244ef34e1572959d0b3c1be335a46a4/reports/models/qwen3.7-plus.html) | `Qwen/Qwen3.5-35B-A3B` | Yes | 48/50 |
+| `qwen3.8-flash` | reasoning | [Checkpoint or SDK reference](https://huggingface.co/Qwen/Qwen3.8-Flash-Next/tree/812d96e10a0dd82b69d749e68693698cf6c36daa) | `Qwen/Qwen3.8-Flash-Next` | Yes | 48/50 |
+| `qwen3.8-max` | reasoning | [Checkpoint or SDK reference](https://huggingface.co/Qwen/Qwen3.8-2.4T-A95B/tree/4f885e51d6bbfee5866446d56d3f96f336c39723) | `Qwen/Qwen3.8-2.4T-A95B` | Yes | 48/50 |
+| `qwen3.8-omni-flash` | reasoning | [Inferred family tokenizer](https://yfarmx.com/api/model-compare?a=qwen%2Fqwen3.8-omni-flash&b=qwen%2Fqwen3.8-2.4t-a95b) | `Qwen/Qwen3.8-2.4T-A95B` | Yes | 45/49 |
+| `qwen4-35b-a3b` | reasoning | [Checkpoint or SDK reference](https://huggingface.co/Qwen/Qwen4-35B-A3B/tree/849378c8db0d4537b7c6731738147378729d8920) | `Qwen/Qwen4-35B-A3B` | Yes | — |
+| `qwen4-max` | reasoning | [Inferred family tokenizer](https://huggingface.co/datasets/AJ-Gonzalez/qwen4-max-reasoning-250x/tree/5cd665c093f54824bf202f2240e0f6613c468c94) | `Qwen/Qwen4-35B-A3B` | Yes | — |
 
 ## amazon-bedrock
 
-| Identifier | Text method | External tokenizer | In cohort |
-| --- | --- | --- | --- |
-| `amazon.nova-2-lite-v1:0` | Generic estimate | — | Yes |
-| `amazon.nova-lite-v1:0` | Generic estimate | — | Yes |
-| `amazon.nova-micro-v1:0` | Generic estimate | — | Yes |
-| `amazon.nova-pro-v1:0` | Generic estimate | — | Yes |
-| `meta.llama3-1-70b-instruct-v1:0` | [Checkpoint or SDK reference](https://docs.aws.amazon.com/bedrock/latest/userguide/models-supported.html) | `meta-llama/Llama-3.1-70B-Instruct` | Yes |
-| `meta.llama3-1-8b-instruct-v1:0` | [Checkpoint or SDK reference](https://docs.aws.amazon.com/bedrock/latest/userguide/models-supported.html) | `meta-llama/Llama-3.1-8B-Instruct` | Yes |
-| `meta.llama3-3-70b-instruct-v1:0` | [Checkpoint or SDK reference](https://docs.aws.amazon.com/bedrock/latest/userguide/models-supported.html) | `meta-llama/Llama-3.3-70B-Instruct` | Yes |
-| `meta.llama4-maverick-17b-instruct-v1:0` | [Checkpoint or SDK reference](https://docs.aws.amazon.com/bedrock/latest/userguide/models-supported.html) | `meta-llama/Llama-4-Maverick-17B-128E-Instruct` | Yes |
-| `meta.llama4-scout-17b-instruct-v1:0` | [Checkpoint or SDK reference](https://docs.aws.amazon.com/bedrock/latest/userguide/models-supported.html) | `meta-llama/Llama-4-Scout-17B-16E-Instruct` | Yes |
+| Identifier | Task | Text method | External tokenizer | In cohort | Diagnostic matches |
+| --- | --- | --- | --- | --- | ---: |
+| `amazon.nova-2-lite-v1:0` | reasoning | Generic estimate | — | Yes | 26/50 |
+| `amazon.nova-lite-v1:0` | generation | Generic estimate | — | Yes | 9/50 |
+| `amazon.nova-micro-v1:0` | generation | Generic estimate | — | Yes | 9/50 |
+| `amazon.nova-pro-v1:0` | generation | Generic estimate | — | Yes | 9/50 |
+| `meta.llama3-1-70b-instruct-v1:0` | generation | [Checkpoint or SDK reference](https://docs.aws.amazon.com/bedrock/latest/userguide/models-supported.html) | `meta-llama/Llama-3.1-70B-Instruct` | Yes | — |
+| `meta.llama3-1-8b-instruct-v1:0` | generation | [Checkpoint or SDK reference](https://docs.aws.amazon.com/bedrock/latest/userguide/models-supported.html) | `meta-llama/Llama-3.1-8B-Instruct` | Yes | — |
+| `meta.llama3-3-70b-instruct-v1:0` | generation | [Checkpoint or SDK reference](https://docs.aws.amazon.com/bedrock/latest/userguide/models-supported.html) | `meta-llama/Llama-3.3-70B-Instruct` | Yes | — |
+| `meta.llama4-maverick-17b-instruct-v1:0` | generation | [Checkpoint or SDK reference](https://docs.aws.amazon.com/bedrock/latest/userguide/models-supported.html) | `meta-llama/Llama-4-Maverick-17B-128E-Instruct` | Yes | — |
+| `meta.llama4-scout-17b-instruct-v1:0` | generation | [Checkpoint or SDK reference](https://docs.aws.amazon.com/bedrock/latest/userguide/models-supported.html) | `meta-llama/Llama-4-Scout-17B-16E-Instruct` | Yes | — |
 
 ## anthropic
 
-| Identifier | Text method | External tokenizer | In cohort |
-| --- | --- | --- | --- |
-| `claude-fable-5` | Reconstructed Claude estimate | — | — |
-| `claude-fable-5-1` | Reconstructed Claude estimate | — | — |
-| `claude-fable-5-2` | Reconstructed Claude estimate | — | — |
-| `claude-haiku-4-5` | Reconstructed Claude estimate | — | — |
-| `claude-haiku-4-5-20251001` | Reconstructed Claude estimate | — | — |
-| `claude-haiku-5-5` | Reconstructed Claude estimate | — | — |
-| `claude-opus-4-1` | Reconstructed Claude estimate | — | — |
-| `claude-opus-4-5` | Reconstructed Claude estimate | — | — |
-| `claude-opus-4-5-20251101` | Reconstructed Claude estimate | — | — |
-| `claude-opus-4-6` | Reconstructed Claude estimate | — | — |
-| `claude-opus-4-7` | Reconstructed Claude estimate | — | — |
-| `claude-opus-4-8` | Reconstructed Claude estimate | — | — |
-| `claude-opus-5` | Reconstructed Claude estimate | — | — |
-| `claude-opus-5-5` | Reconstructed Claude estimate | — | — |
-| `claude-sonnet-4-20250514` | Reconstructed Claude estimate | — | — |
-| `claude-sonnet-4-5` | Reconstructed Claude estimate | — | — |
-| `claude-sonnet-4-5-20250929` | Reconstructed Claude estimate | — | — |
-| `claude-sonnet-4-6` | Reconstructed Claude estimate | — | — |
-| `claude-sonnet-5` | Reconstructed Claude estimate | — | — |
-| `claude-sonnet-5-5` | Reconstructed Claude estimate | — | — |
+| Identifier | Task | Text method | External tokenizer | In cohort | Diagnostic matches |
+| --- | --- | --- | --- | --- | ---: |
+| `claude-fable-5` | reasoning | Reconstructed Claude estimate | — | — | — |
+| `claude-fable-5-1` | reasoning | Reconstructed Claude estimate | — | — | — |
+| `claude-fable-5-2` | reasoning | Reconstructed Claude estimate | — | — | — |
+| `claude-haiku-4-5` | reasoning | Reconstructed Claude estimate | — | — | — |
+| `claude-haiku-4-5-20251001` | reasoning | Reconstructed Claude estimate | — | — | — |
+| `claude-haiku-5-5` | reasoning | Reconstructed Claude estimate | — | — | — |
+| `claude-opus-4-1` | reasoning | Reconstructed Claude estimate | — | — | — |
+| `claude-opus-4-5` | reasoning | Reconstructed Claude estimate | — | — | — |
+| `claude-opus-4-5-20251101` | reasoning | Reconstructed Claude estimate | — | — | — |
+| `claude-opus-4-6` | reasoning | Reconstructed Claude estimate | — | — | — |
+| `claude-opus-4-7` | reasoning | Reconstructed Claude estimate | — | — | — |
+| `claude-opus-4-8` | reasoning | Reconstructed Claude estimate | — | — | — |
+| `claude-opus-5` | reasoning | Reconstructed Claude estimate | — | — | — |
+| `claude-opus-5-5` | reasoning | Reconstructed Claude estimate | — | — | — |
+| `claude-sonnet-4-20250514` | reasoning | Reconstructed Claude estimate | — | — | — |
+| `claude-sonnet-4-5` | reasoning | Reconstructed Claude estimate | — | — | — |
+| `claude-sonnet-4-5-20250929` | reasoning | Reconstructed Claude estimate | — | — | — |
+| `claude-sonnet-4-6` | reasoning | Reconstructed Claude estimate | — | — | — |
+| `claude-sonnet-5` | reasoning | Reconstructed Claude estimate | — | — | — |
+| `claude-sonnet-5-5` | reasoning | Reconstructed Claude estimate | — | — | — |
 
 ## BAAI
 
-| Identifier | Text method | External tokenizer | In cohort |
-| --- | --- | --- | --- |
-| `BAAI/bge-large-en-v1.5` | Published tokenizer | `BAAI/bge-large-en-v1.5` | — |
-| `BAAI/bge-m3` | Published tokenizer | `BAAI/bge-m3` | — |
-| `BAAI/bge-reranker-v2-m3` | Published tokenizer | `BAAI/bge-reranker-v2-m3` | — |
-| `BAAI/bge-small-en-v1.5` | Published tokenizer | `BAAI/bge-small-en-v1.5` | — |
+| Identifier | Task | Text method | External tokenizer | In cohort | Diagnostic matches |
+| --- | --- | --- | --- | --- | ---: |
+| `BAAI/bge-large-en-v1.5` | embedding | Published tokenizer | `BAAI/bge-large-en-v1.5` | — | — |
+| `BAAI/bge-m3` | embedding | Published tokenizer | `BAAI/bge-m3` | — | — |
+| `BAAI/bge-reranker-v2-m3` | reranking | Published tokenizer | `BAAI/bge-reranker-v2-m3` | — | — |
+| `BAAI/bge-small-en-v1.5` | embedding | Published tokenizer | `BAAI/bge-small-en-v1.5` | — | — |
 
 ## cohere
 
-| Identifier | Text method | External tokenizer | In cohort |
-| --- | --- | --- | --- |
-| `c4ai-aya-expanse-32b` | [Published tokenizer](https://docs.cohere.com/docs/tokens-and-tokenizers) | `cohere-public/c4ai-aya-expanse-32b` | Yes |
-| `c4ai-aya-vision-32b` | [Published tokenizer](https://docs.cohere.com/docs/tokens-and-tokenizers) | `cohere-public/c4ai-aya-vision-32b` | Yes |
-| `command-a-03-2025` | [Published tokenizer](https://docs.cohere.com/docs/tokens-and-tokenizers) | `cohere-public/command-a-03-2025` | Yes |
-| `command-a-plus-05-2026` | [Published tokenizer](https://docs.cohere.com/docs/tokens-and-tokenizers) | `cohere-public/command-a-plus-05-2026` | Yes |
-| `command-a-reasoning-08-2025` | [Published tokenizer](https://docs.cohere.com/docs/tokens-and-tokenizers) | `cohere-public/command-a-reasoning-08-2025` | Yes |
-| `command-a-translate-08-2025` | [Published tokenizer](https://docs.cohere.com/docs/tokens-and-tokenizers) | `cohere-public/command-a-translate-08-2025` | Yes |
-| `command-a-vision-07-2025` | [Published tokenizer](https://docs.cohere.com/docs/tokens-and-tokenizers) | `cohere-public/command-a-vision-07-2025` | Yes |
-| `command-r-08-2024` | [Published tokenizer](https://docs.cohere.com/docs/tokens-and-tokenizers) | `cohere-public/command-r-08-2024` | Yes |
-| `command-r-plus-08-2024` | [Published tokenizer](https://docs.cohere.com/docs/tokens-and-tokenizers) | `cohere-public/command-r-plus-08-2024` | Yes |
-| `command-r7b-12-2024` | [Published tokenizer](https://docs.cohere.com/docs/tokens-and-tokenizers) | `cohere-public/command-r7b-12-2024` | Yes |
-| `command-r7b-arabic-02-2025` | [Published tokenizer](https://docs.cohere.com/docs/tokens-and-tokenizers) | `cohere-public/command-r7b-arabic-02-2025` | Yes |
-| `north-mini-code-1-0` | [Published tokenizer](https://docs.cohere.com/docs/tokens-and-tokenizers) | `cohere-public/north-mini-code-1-0` | Yes |
-| `north-mini-code-1.0` | [Published tokenizer](https://docs.cohere.com/docs/tokens-and-tokenizers) | `cohere-public/north-mini-code-1.0` | Yes |
-| `north-small-translate-09-2026` | [Published tokenizer](https://docs.cohere.com/docs/tokens-and-tokenizers) | `cohere-public/north-small-translate-09-2026` | Yes |
-| `north-small-translate-1.0` | [Published tokenizer](https://docs.cohere.com/docs/tokens-and-tokenizers) | `cohere-public/north-small-translate-1.0` | Yes |
-| `tiny-aya-earth` | [Published tokenizer](https://docs.cohere.com/docs/tokens-and-tokenizers) | `cohere-public/tiny-aya-earth` | Yes |
-| `tiny-aya-fire` | [Published tokenizer](https://docs.cohere.com/docs/tokens-and-tokenizers) | `cohere-public/tiny-aya-fire` | Yes |
-| `tiny-aya-global` | [Published tokenizer](https://docs.cohere.com/docs/tokens-and-tokenizers) | `cohere-public/tiny-aya-global` | Yes |
-| `tiny-aya-water` | [Published tokenizer](https://docs.cohere.com/docs/tokens-and-tokenizers) | `cohere-public/tiny-aya-water` | Yes |
+| Identifier | Task | Text method | External tokenizer | In cohort | Diagnostic matches |
+| --- | --- | --- | --- | --- | ---: |
+| `c4ai-aya-expanse-32b` | generation | [Published tokenizer](https://docs.cohere.com/docs/tokens-and-tokenizers) | `cohere-public/c4ai-aya-expanse-32b` | Yes | — |
+| `c4ai-aya-vision-32b` | generation | [Published tokenizer](https://docs.cohere.com/docs/tokens-and-tokenizers) | `cohere-public/c4ai-aya-vision-32b` | Yes | — |
+| `command-a-03-2025` | generation | [Published tokenizer](https://docs.cohere.com/docs/tokens-and-tokenizers) | `cohere-public/command-a-03-2025` | Yes | — |
+| `command-a-plus-05-2026` | reasoning | [Published tokenizer](https://docs.cohere.com/docs/tokens-and-tokenizers) | `cohere-public/command-a-plus-05-2026` | Yes | — |
+| `command-a-reasoning-08-2025` | reasoning | [Published tokenizer](https://docs.cohere.com/docs/tokens-and-tokenizers) | `cohere-public/command-a-reasoning-08-2025` | Yes | — |
+| `command-a-translate-08-2025` | generation | [Published tokenizer](https://docs.cohere.com/docs/tokens-and-tokenizers) | `cohere-public/command-a-translate-08-2025` | Yes | — |
+| `command-a-vision-07-2025` | generation | [Published tokenizer](https://docs.cohere.com/docs/tokens-and-tokenizers) | `cohere-public/command-a-vision-07-2025` | Yes | — |
+| `command-r-08-2024` | generation | [Published tokenizer](https://docs.cohere.com/docs/tokens-and-tokenizers) | `cohere-public/command-r-08-2024` | Yes | 47/49 |
+| `command-r-plus-08-2024` | generation | [Published tokenizer](https://docs.cohere.com/docs/tokens-and-tokenizers) | `cohere-public/command-r-plus-08-2024` | Yes | 47/49 |
+| `command-r7b-12-2024` | generation | [Published tokenizer](https://docs.cohere.com/docs/tokens-and-tokenizers) | `cohere-public/command-r7b-12-2024` | Yes | 48/50 |
+| `command-r7b-arabic-02-2025` | generation | [Published tokenizer](https://docs.cohere.com/docs/tokens-and-tokenizers) | `cohere-public/command-r7b-arabic-02-2025` | Yes | — |
+| `north-mini-code-1-0` | reasoning | [Published tokenizer](https://docs.cohere.com/docs/tokens-and-tokenizers) | `cohere-public/north-mini-code-1-0` | Yes | — |
+| `north-mini-code-1.0` | reasoning | [Published tokenizer](https://docs.cohere.com/docs/tokens-and-tokenizers) | `cohere-public/north-mini-code-1.0` | Yes | — |
+| `north-small-translate-09-2026` | generation | [Published tokenizer](https://docs.cohere.com/docs/tokens-and-tokenizers) | `cohere-public/north-small-translate-09-2026` | Yes | — |
+| `north-small-translate-1.0` | generation | [Published tokenizer](https://docs.cohere.com/docs/tokens-and-tokenizers) | `cohere-public/north-small-translate-1.0` | Yes | — |
+| `tiny-aya-earth` | generation | [Published tokenizer](https://docs.cohere.com/docs/tokens-and-tokenizers) | `cohere-public/tiny-aya-earth` | Yes | — |
+| `tiny-aya-fire` | generation | [Published tokenizer](https://docs.cohere.com/docs/tokens-and-tokenizers) | `cohere-public/tiny-aya-fire` | Yes | — |
+| `tiny-aya-global` | generation | [Published tokenizer](https://docs.cohere.com/docs/tokens-and-tokenizers) | `cohere-public/tiny-aya-global` | Yes | — |
+| `tiny-aya-water` | generation | [Published tokenizer](https://docs.cohere.com/docs/tokens-and-tokenizers) | `cohere-public/tiny-aya-water` | Yes | — |
 
 ## deepseek
 
-| Identifier | Text method | External tokenizer | In cohort |
-| --- | --- | --- | --- |
-| `deepseek-flash` | [Checkpoint or SDK reference](https://api-docs.deepseek.com/quick_start/pricing/) | `deepseek-ai/DeepSeek-V4.1-Flash-1017` | Yes |
-| `deepseek-v4-flash` | [Checkpoint or SDK reference](https://api-docs.deepseek.com/quick_start/pricing/) | `deepseek-ai/DeepSeek-V4.1-Flash-1017` | — |
-| `deepseek-v4-flash-vision-exp` | [Checkpoint or SDK reference](https://api-docs.deepseek.com/quick_start/pricing/) | `deepseek-ai/DeepSeek-V4.1-Flash-1017` | Yes |
-| `deepseek-v4-pro` | [Checkpoint or SDK reference](https://api-docs.deepseek.com/quick_start/pricing/) | `deepseek-ai/DeepSeek-V4-Pro-0813` | — |
+| Identifier | Task | Text method | External tokenizer | In cohort | Diagnostic matches |
+| --- | --- | --- | --- | --- | ---: |
+| `deepseek-flash` | reasoning | [Checkpoint or SDK reference](https://api-docs.deepseek.com/quick_start/pricing/) | `deepseek-ai/DeepSeek-V4.1-Flash-1017` | Yes | — |
+| `deepseek-v4-flash` | reasoning | [Checkpoint or SDK reference](https://api-docs.deepseek.com/quick_start/pricing/) | `deepseek-ai/DeepSeek-V4.1-Flash-1017` | — | — |
+| `deepseek-v4-flash-vision-exp` | reasoning | [Checkpoint or SDK reference](https://api-docs.deepseek.com/quick_start/pricing/) | `deepseek-ai/DeepSeek-V4.1-Flash-1017` | Yes | 50/50 |
+| `deepseek-v4-pro` | reasoning | [Checkpoint or SDK reference](https://api-docs.deepseek.com/quick_start/pricing/) | `deepseek-ai/DeepSeek-V4-Pro-0813` | — | — |
 
 ## deepseek-ai
 
-| Identifier | Text method | External tokenizer | In cohort |
-| --- | --- | --- | --- |
-| `deepseek-ai/DeepSeek-R1` | Published tokenizer | `deepseek-ai/DeepSeek-R1` | — |
-| `deepseek-ai/DeepSeek-R1-Distill-Llama-8B` | Published tokenizer | `deepseek-ai/DeepSeek-R1-Distill-Llama-8B` | — |
-| `deepseek-ai/DeepSeek-R1-Distill-Qwen-32B` | Published tokenizer | `deepseek-ai/DeepSeek-R1-Distill-Qwen-32B` | — |
-| `deepseek-ai/DeepSeek-V3` | Published tokenizer | `deepseek-ai/DeepSeek-V3` | — |
-| `deepseek-ai/DeepSeek-V3.2` | Published tokenizer | `deepseek-ai/DeepSeek-V3.2` | — |
-| `deepseek-ai/DeepSeek-V4-Flash` | Published tokenizer | `deepseek-ai/DeepSeek-V4-Flash` | — |
-| `deepseek-ai/DeepSeek-V4-Pro` | Published tokenizer | `deepseek-ai/DeepSeek-V4-Pro` | — |
+| Identifier | Task | Text method | External tokenizer | In cohort | Diagnostic matches |
+| --- | --- | --- | --- | --- | ---: |
+| `deepseek-ai/DeepSeek-R1` | generation | Published tokenizer | `deepseek-ai/DeepSeek-R1` | — | — |
+| `deepseek-ai/DeepSeek-R1-Distill-Llama-8B` | generation | Published tokenizer | `deepseek-ai/DeepSeek-R1-Distill-Llama-8B` | — | — |
+| `deepseek-ai/DeepSeek-R1-Distill-Qwen-32B` | generation | Published tokenizer | `deepseek-ai/DeepSeek-R1-Distill-Qwen-32B` | — | — |
+| `deepseek-ai/DeepSeek-V3` | generation | Published tokenizer | `deepseek-ai/DeepSeek-V3` | — | — |
+| `deepseek-ai/DeepSeek-V3.2` | generation | Published tokenizer | `deepseek-ai/DeepSeek-V3.2` | — | — |
+| `deepseek-ai/DeepSeek-V4-Flash` | generation | Published tokenizer | `deepseek-ai/DeepSeek-V4-Flash` | — | — |
+| `deepseek-ai/DeepSeek-V4-Pro` | generation | Published tokenizer | `deepseek-ai/DeepSeek-V4-Pro` | — | — |
 
 ## google
 
-| Identifier | Text method | External tokenizer | In cohort |
-| --- | --- | --- | --- |
-| `gemini-2.0-flash` | Checkpoint or SDK reference | `google/gemma_pytorch` | — |
-| `gemini-2.0-flash-001` | Checkpoint or SDK reference | `google/gemma_pytorch` | — |
-| `gemini-2.0-flash-lite` | Checkpoint or SDK reference | `google/gemma_pytorch` | — |
-| `gemini-2.0-flash-lite-001` | Checkpoint or SDK reference | `google/gemma_pytorch` | — |
-| `gemini-2.5-flash` | Checkpoint or SDK reference | `google/gemma_pytorch` | — |
-| `gemini-2.5-flash-image` | [Inferred family tokenizer](https://yfarmx.com/api/model-compare?a=google%2Fgemini-2.5-flash-image&b=google%2Fgemini-2.5-pro) | `google/gemma_pytorch` | Yes |
-| `gemini-2.5-flash-lite` | Checkpoint or SDK reference | `google/gemma_pytorch` | — |
-| `gemini-2.5-flash-lite-preview-06-17` | Checkpoint or SDK reference | `google/gemma_pytorch` | — |
-| `gemini-2.5-flash-preview-04-17` | Checkpoint or SDK reference | `google/gemma_pytorch` | — |
-| `gemini-2.5-flash-preview-05-20` | Checkpoint or SDK reference | `google/gemma_pytorch` | — |
-| `gemini-2.5-pro` | Checkpoint or SDK reference | `google/gemma_pytorch` | — |
-| `gemini-2.5-pro-exp-03-25` | Checkpoint or SDK reference | `google/gemma_pytorch` | — |
-| `gemini-2.5-pro-preview-05-06` | Checkpoint or SDK reference | `google/gemma_pytorch` | — |
-| `gemini-2.5-pro-preview-06-05` | Checkpoint or SDK reference | `google/gemma_pytorch` | — |
-| `gemini-3-flash-preview` | Checkpoint or SDK reference | `google/gemma_pytorch` | — |
-| `gemini-3-pro-image` | Generic estimate | — | Yes |
-| `gemini-3-pro-preview` | Checkpoint or SDK reference | `google/gemma_pytorch` | — |
-| `gemini-3.1-flash-image` | [Inferred family tokenizer](https://yfarmx.com/api/model-compare?a=google%2Fgemini-3.1-flash-image&b=google%2Fgemini-2.5-pro) | `google/gemma_pytorch` | Yes |
-| `gemini-3.1-flash-lite` | Checkpoint or SDK reference | `google/gemma-4-E4B-it` | — |
-| `gemini-3.1-flash-lite-image` | [Inferred family tokenizer](https://yfarmx.com/api/model-compare?a=google%2Fgemini-3.1-flash-lite-image&b=google%2Fgemini-2.5-pro) | `google/gemma_pytorch` | Yes |
-| `gemini-3.1-flash-live-preview` | Generic estimate | — | Yes |
-| `gemini-3.1-pro-preview` | Checkpoint or SDK reference | `google/gemma-4-E4B-it` | — |
-| `gemini-3.1-pro-preview-customtools` | [Checkpoint or SDK reference](https://ai.google.dev/gemini-api/docs/pricing) | `google/gemma-4-E4B-it` | Yes |
-| `gemini-3.5-flash` | Checkpoint or SDK reference | `google/gemma-4-E4B-it` | — |
-| `gemini-3.5-flash-lite` | [Inferred family tokenizer](https://ziptools.dev/blog/gemini-token-counter) | `google/gemma-4-31B-it` | Yes |
-| `gemini-3.6-flash` | [Inferred family tokenizer](https://github.com/tokenwaster/llm-testing-public/blob/0edab2520244ef34e1572959d0b3c1be335a46a4/reports/models/gemini-3.6-flash.html) | `google/gemma_pytorch` | Yes |
-| `gemini-3.7-flash` | [Inferred family tokenizer](https://github.com/tokenwaster/llm-testing-public/blob/0edab2520244ef34e1572959d0b3c1be335a46a4/reports/models/gemini-3.7-flash.html) | `google/gemma_pytorch` | Yes |
-| `gemini-3.8-flash` | [Inferred family tokenizer](https://github.com/tokenwaster/llm-testing-public/blob/0edab2520244ef34e1572959d0b3c1be335a46a4/reports/models/gemini-3.8-flash.html) | `google/gemma_pytorch` | Yes |
-| `gemini-4-argon` | Generic estimate | — | Yes |
-| `gemini-4-carbon` | Generic estimate | — | Yes |
-| `gemini-4-hydrogen` | Generic estimate | — | Yes |
-| `gemini-4-neon` | Generic estimate | — | Yes |
-| `gemini-embedding-001` | Generic estimate | — | Yes |
-| `gemini-embedding-2` | Generic estimate | — | Yes |
-| `gemini-flash-latest` | Generic estimate | — | Yes |
-| `gemini-flash-lite-latest` | Generic estimate | — | Yes |
-| `gemini-live-2.5-flash` | Checkpoint or SDK reference | `google/gemma_pytorch` | — |
-| `gemini-pro-latest` | Generic estimate | — | Yes |
-| `gemma-4-26b-a4b-it` | [Checkpoint or SDK reference](https://huggingface.co/google/gemma-4-26B-A4B-it/tree/4d7ae4984b7db7de8f8457170b3f1a419ee76d52) | `google/gemma-4-26B-A4B-it` | Yes |
-| `gemma-4-31b-it` | Published tokenizer | `google/gemma-4-31B-it` | — |
-| `google/gemma-4-31B-it` | Published tokenizer | `google/gemma-4-31B-it` | — |
-| `google/gemma-4-E4B-it` | Published tokenizer | `google/gemma-4-E4B-it` | — |
+| Identifier | Task | Text method | External tokenizer | In cohort | Diagnostic matches |
+| --- | --- | --- | --- | --- | ---: |
+| `gemini-2.0-flash` | generation | Checkpoint or SDK reference | `google/gemma_pytorch` | — | — |
+| `gemini-2.0-flash-001` | generation | Checkpoint or SDK reference | `google/gemma_pytorch` | — | — |
+| `gemini-2.0-flash-lite` | generation | Checkpoint or SDK reference | `google/gemma_pytorch` | — | — |
+| `gemini-2.0-flash-lite-001` | generation | Checkpoint or SDK reference | `google/gemma_pytorch` | — | — |
+| `gemini-2.5-flash` | reasoning | Checkpoint or SDK reference | `google/gemma_pytorch` | — | — |
+| `gemini-2.5-flash-image` | generation | [Inferred family tokenizer](https://yfarmx.com/api/model-compare?a=google%2Fgemini-2.5-flash-image&b=google%2Fgemini-2.5-pro) | `google/gemma_pytorch` | Yes | 48/50 |
+| `gemini-2.5-flash-lite` | reasoning | Checkpoint or SDK reference | `google/gemma_pytorch` | — | — |
+| `gemini-2.5-flash-lite-preview-06-17` | generation | Checkpoint or SDK reference | `google/gemma_pytorch` | — | — |
+| `gemini-2.5-flash-preview-04-17` | generation | Checkpoint or SDK reference | `google/gemma_pytorch` | — | — |
+| `gemini-2.5-flash-preview-05-20` | generation | Checkpoint or SDK reference | `google/gemma_pytorch` | — | — |
+| `gemini-2.5-pro` | reasoning | Checkpoint or SDK reference | `google/gemma_pytorch` | — | — |
+| `gemini-2.5-pro-exp-03-25` | generation | Checkpoint or SDK reference | `google/gemma_pytorch` | — | — |
+| `gemini-2.5-pro-preview-05-06` | generation | Checkpoint or SDK reference | `google/gemma_pytorch` | — | — |
+| `gemini-2.5-pro-preview-06-05` | generation | Checkpoint or SDK reference | `google/gemma_pytorch` | — | — |
+| `gemini-3-flash-preview` | reasoning | Checkpoint or SDK reference | `google/gemma_pytorch` | — | — |
+| `gemini-3-pro-image` | reasoning | Generic estimate | — | Yes | — |
+| `gemini-3-pro-preview` | generation | Checkpoint or SDK reference | `google/gemma_pytorch` | — | — |
+| `gemini-3.1-flash-image` | reasoning | [Inferred family tokenizer](https://yfarmx.com/api/model-compare?a=google%2Fgemini-3.1-flash-image&b=google%2Fgemini-2.5-pro) | `google/gemma_pytorch` | Yes | 42/44 |
+| `gemini-3.1-flash-lite` | reasoning | Checkpoint or SDK reference | `google/gemma-4-E4B-it` | — | — |
+| `gemini-3.1-flash-lite-image` | reasoning | [Inferred family tokenizer](https://yfarmx.com/api/model-compare?a=google%2Fgemini-3.1-flash-lite-image&b=google%2Fgemini-2.5-pro) | `google/gemma_pytorch` | Yes | 48/50 |
+| `gemini-3.1-flash-live-preview` | reasoning | Generic estimate | — | Yes | — |
+| `gemini-3.1-pro-preview` | reasoning | Checkpoint or SDK reference | `google/gemma-4-E4B-it` | — | — |
+| `gemini-3.1-pro-preview-customtools` | reasoning | [Checkpoint or SDK reference](https://ai.google.dev/gemini-api/docs/pricing) | `google/gemma-4-E4B-it` | Yes | 47/50 |
+| `gemini-3.5-flash` | reasoning | Checkpoint or SDK reference | `google/gemma-4-E4B-it` | — | — |
+| `gemini-3.5-flash-lite` | reasoning | [Inferred family tokenizer](https://ziptools.dev/blog/gemini-token-counter) | `google/gemma-4-31B-it` | Yes | 47/50 |
+| `gemini-3.6-flash` | reasoning | [Inferred family tokenizer](https://github.com/tokenwaster/llm-testing-public/blob/0edab2520244ef34e1572959d0b3c1be335a46a4/reports/models/gemini-3.6-flash.html) | `google/gemma_pytorch` | Yes | 48/50 |
+| `gemini-3.7-flash` | reasoning | [Inferred family tokenizer](https://github.com/tokenwaster/llm-testing-public/blob/0edab2520244ef34e1572959d0b3c1be335a46a4/reports/models/gemini-3.7-flash.html) | `google/gemma_pytorch` | Yes | 48/50 |
+| `gemini-3.8-flash` | reasoning | [Inferred family tokenizer](https://github.com/tokenwaster/llm-testing-public/blob/0edab2520244ef34e1572959d0b3c1be335a46a4/reports/models/gemini-3.8-flash.html) | `google/gemma_pytorch` | Yes | 48/50 |
+| `gemini-4-argon` | reasoning | [Partially matched family tokenizer](https://yfarmx.com/api/model-compare?a=google%2Fgemini-4-argon&b=openai%2Fgpt-4o) | `google/gemma_pytorch` | Yes | 28/50 |
+| `gemini-4-carbon` | reasoning | Generic estimate | — | Yes | — |
+| `gemini-4-hydrogen` | reasoning | Generic estimate | — | Yes | — |
+| `gemini-4-neon` | reasoning | Generic estimate | — | Yes | — |
+| `gemini-embedding-001` | embedding | [Inferred family tokenizer](https://pedrovidigal.com/ai-operations/05-gemini-embedding-aggregation/) | `google/gemma_pytorch-gemma2` | Yes | — |
+| `gemini-embedding-2` | embedding | [Inferred family tokenizer](https://github.com/hakari-bench/hakari-bench/blob/8d8c8ee8d608086a0e897979af60e3878c4ccb76/docs/model_specific_benchmarking_notes.md) | `google/gemma_pytorch-gemma2` | Yes | — |
+| `gemini-flash-latest` | reasoning | Generic estimate | — | Yes | — |
+| `gemini-flash-lite-latest` | reasoning | Generic estimate | — | Yes | — |
+| `gemini-live-2.5-flash` | generation | Checkpoint or SDK reference | `google/gemma_pytorch` | — | — |
+| `gemini-pro-latest` | reasoning | Generic estimate | — | Yes | — |
+| `gemma-4-26b-a4b-it` | reasoning | [Checkpoint or SDK reference](https://huggingface.co/google/gemma-4-26B-A4B-it/tree/4d7ae4984b7db7de8f8457170b3f1a419ee76d52) | `google/gemma-4-26B-A4B-it` | Yes | 48/50 |
+| `gemma-4-31b-it` | reasoning | Published tokenizer | `google/gemma-4-31B-it` | — | — |
+| `google/gemma-4-31B-it` | generation | Published tokenizer | `google/gemma-4-31B-it` | — | — |
+| `google/gemma-4-E4B-it` | generation | Published tokenizer | `google/gemma-4-E4B-it` | — | — |
 
 ## HuggingFaceTB
 
-| Identifier | Text method | External tokenizer | In cohort |
-| --- | --- | --- | --- |
-| `HuggingFaceTB/SmolLM3-3B` | Published tokenizer | `HuggingFaceTB/SmolLM3-3B` | — |
+| Identifier | Task | Text method | External tokenizer | In cohort | Diagnostic matches |
+| --- | --- | --- | --- | --- | ---: |
+| `HuggingFaceTB/SmolLM3-3B` | generation | Published tokenizer | `HuggingFaceTB/SmolLM3-3B` | — | — |
 
 ## intfloat
 
-| Identifier | Text method | External tokenizer | In cohort |
-| --- | --- | --- | --- |
-| `intfloat/e5-large-v2` | Published tokenizer | `intfloat/e5-large-v2` | — |
-| `intfloat/multilingual-e5-large` | Published tokenizer | `intfloat/multilingual-e5-large` | — |
+| Identifier | Task | Text method | External tokenizer | In cohort | Diagnostic matches |
+| --- | --- | --- | --- | --- | ---: |
+| `intfloat/e5-large-v2` | embedding | Published tokenizer | `intfloat/e5-large-v2` | — | — |
+| `intfloat/multilingual-e5-large` | embedding | Published tokenizer | `intfloat/multilingual-e5-large` | — | — |
 
 ## meta-llama
 
-| Identifier | Text method | External tokenizer | In cohort |
-| --- | --- | --- | --- |
-| `meta-llama/Llama-3.1-8B-Instruct` | Published tokenizer | `meta-llama/Llama-3.1-8B-Instruct` | — |
-| `meta-llama/Llama-3.3-70B-Instruct` | Published tokenizer | `meta-llama/Llama-3.3-70B-Instruct` | — |
-| `meta-llama/Llama-4-Maverick-17B-128E-Instruct` | Published tokenizer | `meta-llama/Llama-4-Maverick-17B-128E-Instruct` | — |
-| `meta-llama/Llama-4-Scout-17B-16E-Instruct` | Published tokenizer | `meta-llama/Llama-4-Scout-17B-16E-Instruct` | — |
+| Identifier | Task | Text method | External tokenizer | In cohort | Diagnostic matches |
+| --- | --- | --- | --- | --- | ---: |
+| `meta-llama/Llama-3.1-8B-Instruct` | generation | Published tokenizer | `meta-llama/Llama-3.1-8B-Instruct` | — | — |
+| `meta-llama/Llama-3.3-70B-Instruct` | generation | Published tokenizer | `meta-llama/Llama-3.3-70B-Instruct` | — | — |
+| `meta-llama/Llama-4-Maverick-17B-128E-Instruct` | generation | Published tokenizer | `meta-llama/Llama-4-Maverick-17B-128E-Instruct` | — | — |
+| `meta-llama/Llama-4-Scout-17B-16E-Instruct` | generation | Published tokenizer | `meta-llama/Llama-4-Scout-17B-16E-Instruct` | — | — |
 
 ## microsoft
 
-| Identifier | Text method | External tokenizer | In cohort |
-| --- | --- | --- | --- |
-| `microsoft/Phi-4-mini-instruct` | Published tokenizer | `microsoft/Phi-4-mini-instruct` | — |
-| `microsoft/phi-4` | Published tokenizer | `microsoft/phi-4` | — |
+| Identifier | Task | Text method | External tokenizer | In cohort | Diagnostic matches |
+| --- | --- | --- | --- | --- | ---: |
+| `microsoft/Phi-4-mini-instruct` | generation | Published tokenizer | `microsoft/Phi-4-mini-instruct` | — | — |
+| `microsoft/phi-4` | generation | Published tokenizer | `microsoft/phi-4` | — | — |
 
 ## minimax
 
-| Identifier | Text method | External tokenizer | In cohort |
-| --- | --- | --- | --- |
-| `MiniMax-M2` | Published tokenizer | `MiniMaxAI/MiniMax-M2` | — |
-| `MiniMax-M2.1` | Published tokenizer | `MiniMaxAI/MiniMax-M2.1` | — |
-| `MiniMax-M2.5` | Published tokenizer | `MiniMaxAI/MiniMax-M2.5` | — |
-| `MiniMax-M2.5-highspeed` | [Checkpoint or SDK reference](https://platform.minimax.io/docs/guides/models-intro) | `MiniMaxAI/MiniMax-M2.5` | Yes |
-| `MiniMax-M2.7` | Published tokenizer | `MiniMaxAI/MiniMax-M2.7` | — |
-| `MiniMax-M2.7-highspeed` | [Checkpoint or SDK reference](https://platform.minimax.io/docs/guides/models-intro) | `MiniMaxAI/MiniMax-M2.7` | Yes |
-| `MiniMax-M3` | Published tokenizer | `MiniMaxAI/MiniMax-M3` | — |
-| `MiniMax-M3.1-Flash` | [Checkpoint or SDK reference](https://huggingface.co/MiniMaxAI/MiniMax-M3.1-Flash/tree/ce7f4df87d2e05262f5775f373dac4772f134041) | `MiniMaxAI/MiniMax-M3.1-Flash` | Yes |
-| `MiniMax-M4` | [Inferred family tokenizer](https://github.com/JohnnyTheTank/triple-action-poker-bench/tree/c70356f131fe0616efb299c9b3de457ffc503c11/runs) | `MiniMaxAI/MiniMax-M3.1-Flash` | Yes |
+| Identifier | Task | Text method | External tokenizer | In cohort | Diagnostic matches |
+| --- | --- | --- | --- | --- | ---: |
+| `MiniMax-M2` | reasoning | Published tokenizer | `MiniMaxAI/MiniMax-M2` | — | — |
+| `MiniMax-M2.1` | reasoning | Published tokenizer | `MiniMaxAI/MiniMax-M2.1` | — | — |
+| `MiniMax-M2.5` | reasoning | Published tokenizer | `MiniMaxAI/MiniMax-M2.5` | — | — |
+| `MiniMax-M2.5-highspeed` | reasoning | [Checkpoint or SDK reference](https://platform.minimax.io/docs/guides/models-intro) | `MiniMaxAI/MiniMax-M2.5` | Yes | — |
+| `MiniMax-M2.7` | reasoning | Published tokenizer | `MiniMaxAI/MiniMax-M2.7` | — | — |
+| `MiniMax-M2.7-highspeed` | reasoning | [Checkpoint or SDK reference](https://platform.minimax.io/docs/guides/models-intro) | `MiniMaxAI/MiniMax-M2.7` | Yes | — |
+| `MiniMax-M3` | reasoning | Published tokenizer | `MiniMaxAI/MiniMax-M3` | — | — |
+| `MiniMax-M3.1-Flash` | reasoning | [Checkpoint or SDK reference](https://huggingface.co/MiniMaxAI/MiniMax-M3.1-Flash/tree/ce7f4df87d2e05262f5775f373dac4772f134041) | `MiniMaxAI/MiniMax-M3.1-Flash` | Yes | — |
+| `MiniMax-M4` | reasoning | [Inferred family tokenizer](https://github.com/JohnnyTheTank/triple-action-poker-bench/tree/c70356f131fe0616efb299c9b3de457ffc503c11/runs) | `MiniMaxAI/MiniMax-M3.1-Flash` | Yes | — |
 
 ## MiniMaxAI
 
-| Identifier | Text method | External tokenizer | In cohort |
-| --- | --- | --- | --- |
-| `MiniMaxAI/MiniMax-M2` | Published tokenizer | `MiniMaxAI/MiniMax-M2` | — |
-| `MiniMaxAI/MiniMax-M2.1` | Published tokenizer | `MiniMaxAI/MiniMax-M2.1` | — |
-| `MiniMaxAI/MiniMax-M2.5` | Published tokenizer | `MiniMaxAI/MiniMax-M2.5` | — |
-| `MiniMaxAI/MiniMax-M2.7` | Published tokenizer | `MiniMaxAI/MiniMax-M2.7` | — |
-| `MiniMaxAI/MiniMax-M3` | Published tokenizer | `MiniMaxAI/MiniMax-M3` | — |
+| Identifier | Task | Text method | External tokenizer | In cohort | Diagnostic matches |
+| --- | --- | --- | --- | --- | ---: |
+| `MiniMaxAI/MiniMax-M2` | generation | Published tokenizer | `MiniMaxAI/MiniMax-M2` | — | — |
+| `MiniMaxAI/MiniMax-M2.1` | generation | Published tokenizer | `MiniMaxAI/MiniMax-M2.1` | — | — |
+| `MiniMaxAI/MiniMax-M2.5` | generation | Published tokenizer | `MiniMaxAI/MiniMax-M2.5` | — | — |
+| `MiniMaxAI/MiniMax-M2.7` | generation | Published tokenizer | `MiniMaxAI/MiniMax-M2.7` | — | — |
+| `MiniMaxAI/MiniMax-M3` | generation | Published tokenizer | `MiniMaxAI/MiniMax-M3` | — | — |
 
 ## mistral
 
-| Identifier | Text method | External tokenizer | In cohort |
-| --- | --- | --- | --- |
-| `codestral-2508` | [Inferred family tokenizer](https://yfarmx.com/api/model-compare?a=mistralai%2Fcodestral-2508&b=mistralai%2Fmistral-large-2512) | `mistralai/Mistral-Large-3-675B-Instruct-2512` | Yes |
-| `codestral-latest` | Generic estimate | — | Yes |
-| `magistral-medium-latest` | Generic estimate | — | Yes |
-| `ministral-14b-2512` | [Checkpoint or SDK reference](https://huggingface.co/mistralai/Ministral-3-14B-Instruct-2512/tree/d5c22c88d8d86ab6a1eb7a0a804720a111810dee) | `mistralai/Ministral-3-14B-Instruct-2512` | Yes |
-| `ministral-14b-latest` | [Checkpoint or SDK reference](https://docs.mistral.ai/models) | `mistralai/Ministral-3-14B-Instruct-2512` | Yes |
-| `ministral-3b-2512` | [Checkpoint or SDK reference](https://huggingface.co/mistralai/Ministral-3-3B-Instruct-2512/tree/d07744a1b69c36ce86636d90ac03c7ca710d40d4) | `mistralai/Ministral-3-3B-Instruct-2512` | Yes |
-| `ministral-3b-latest` | [Checkpoint or SDK reference](https://docs.mistral.ai/models) | `mistralai/Ministral-3-3B-Instruct-2512` | Yes |
-| `ministral-8b-2512` | [Checkpoint or SDK reference](https://huggingface.co/mistralai/Ministral-3-8B-Instruct-2512/tree/d2ff65a33fc5f72d77a65a2bc366feefd44ca320) | `mistralai/Ministral-3-8B-Instruct-2512` | Yes |
-| `ministral-8b-latest` | [Checkpoint or SDK reference](https://docs.mistral.ai/models) | `mistralai/Ministral-3-8B-Instruct-2512` | Yes |
-| `mistral-embed` | Generic estimate | — | Yes |
-| `mistral-large-2512` | [Checkpoint or SDK reference](https://huggingface.co/mistralai/Mistral-Large-3-675B-Instruct-2512/tree/51330c9da67945183568346369a07be224e5e1b0) | `mistralai/Mistral-Large-3-675B-Instruct-2512` | Yes |
-| `mistral-large-4` | [Checkpoint or SDK reference](https://huggingface.co/mistralai/Mistral-Large-4-1T-A52B/tree/6c0166e17ab8a3d504ff1553804abec9fb0993dc) | `mistralai/Mistral-Large-4-1T-A52B` | Yes |
-| `mistral-large-latest` | [Checkpoint or SDK reference](https://docs.mistral.ai/models) | `mistralai/Mistral-Large-4-1T-A52B` | Yes |
-| `mistral-medium-2604` | [Checkpoint or SDK reference](https://huggingface.co/mistralai/Mistral-Medium-3.5-128B/tree/ff62230e1c990bdf05bbf6efa1c73fefe094ebf4) | `mistralai/Mistral-Medium-3.5-128B` | Yes |
-| `mistral-medium-latest` | [Checkpoint or SDK reference](https://docs.mistral.ai/models) | `mistralai/Mistral-Medium-3.5-128B` | Yes |
-| `mistral-small-2603` | [Checkpoint or SDK reference](https://huggingface.co/mistralai/Mistral-Small-4-119B-2603/tree/7ecb947bde3885a67436a956c76681660eb32456) | `mistralai/Mistral-Small-4-119B-2603` | Yes |
-| `mistral-small-latest` | [Checkpoint or SDK reference](https://docs.mistral.ai/models) | `mistralai/Mistral-Small-4-119B-2603` | Yes |
-| `voxtral-small-2507` | [Checkpoint or SDK reference](https://huggingface.co/mistralai/Voxtral-Small-24B-2507/tree/da5b42409f279fdd92febee0511a6c32828569c1) | `mistralai/Voxtral-Small-24B-2507` | Yes |
-| `voxtral-small-latest` | [Checkpoint or SDK reference](https://docs.mistral.ai/models) | `mistralai/Voxtral-Small-24B-2507` | Yes |
+| Identifier | Task | Text method | External tokenizer | In cohort | Diagnostic matches |
+| --- | --- | --- | --- | --- | ---: |
+| `codestral-2508` | generation | [Inferred family tokenizer](https://yfarmx.com/api/model-compare?a=mistralai%2Fcodestral-2508&b=mistralai%2Fmistral-large-2512) | `mistralai/Mistral-Large-3-675B-Instruct-2512` | Yes | 50/50 |
+| `codestral-latest` | generation | [Configured from codestral-2508](https://docs.mistral.ai/models/codestral-25-08) | `mistralai/Mistral-Large-3-675B-Instruct-2512` | Yes | — |
+| `magistral-medium-latest` | reasoning | Generic estimate | — | Yes | — |
+| `ministral-14b-2512` | generation | [Checkpoint or SDK reference](https://huggingface.co/mistralai/Ministral-3-14B-Instruct-2512/tree/d5c22c88d8d86ab6a1eb7a0a804720a111810dee) | `mistralai/Ministral-3-14B-Instruct-2512` | Yes | 50/50 |
+| `ministral-14b-latest` | generation | [Checkpoint or SDK reference](https://docs.mistral.ai/models) | `mistralai/Ministral-3-14B-Instruct-2512` | Yes | — |
+| `ministral-3b-2512` | generation | [Checkpoint or SDK reference](https://huggingface.co/mistralai/Ministral-3-3B-Instruct-2512/tree/d07744a1b69c36ce86636d90ac03c7ca710d40d4) | `mistralai/Ministral-3-3B-Instruct-2512` | Yes | 50/50 |
+| `ministral-3b-latest` | generation | [Checkpoint or SDK reference](https://docs.mistral.ai/models) | `mistralai/Ministral-3-3B-Instruct-2512` | Yes | — |
+| `ministral-8b-2512` | generation | [Checkpoint or SDK reference](https://huggingface.co/mistralai/Ministral-3-8B-Instruct-2512/tree/d2ff65a33fc5f72d77a65a2bc366feefd44ca320) | `mistralai/Ministral-3-8B-Instruct-2512` | Yes | 50/50 |
+| `ministral-8b-latest` | generation | [Checkpoint or SDK reference](https://docs.mistral.ai/models) | `mistralai/Ministral-3-8B-Instruct-2512` | Yes | — |
+| `mistral-embed` | embedding | Generic estimate | — | Yes | — |
+| `mistral-large-2512` | generation | [Checkpoint or SDK reference](https://huggingface.co/mistralai/Mistral-Large-3-675B-Instruct-2512/tree/51330c9da67945183568346369a07be224e5e1b0) | `mistralai/Mistral-Large-3-675B-Instruct-2512` | Yes | 50/50 |
+| `mistral-large-4` | reasoning | [Checkpoint or SDK reference](https://huggingface.co/mistralai/Mistral-Large-4-1T-A52B/tree/6c0166e17ab8a3d504ff1553804abec9fb0993dc) | `mistralai/Mistral-Large-4-1T-A52B` | Yes | — |
+| `mistral-large-latest` | reasoning | [Checkpoint or SDK reference](https://docs.mistral.ai/models) | `mistralai/Mistral-Large-4-1T-A52B` | Yes | — |
+| `mistral-medium-2604` | reasoning | [Checkpoint or SDK reference](https://huggingface.co/mistralai/Mistral-Medium-3.5-128B/tree/ff62230e1c990bdf05bbf6efa1c73fefe094ebf4) | `mistralai/Mistral-Medium-3.5-128B` | Yes | — |
+| `mistral-medium-latest` | reasoning | [Checkpoint or SDK reference](https://docs.mistral.ai/models) | `mistralai/Mistral-Medium-3.5-128B` | Yes | — |
+| `mistral-small-2603` | reasoning | [Checkpoint or SDK reference](https://huggingface.co/mistralai/Mistral-Small-4-119B-2603/tree/7ecb947bde3885a67436a956c76681660eb32456) | `mistralai/Mistral-Small-4-119B-2603` | Yes | 50/50 |
+| `mistral-small-latest` | reasoning | [Checkpoint or SDK reference](https://docs.mistral.ai/models) | `mistralai/Mistral-Small-4-119B-2603` | Yes | — |
+| `voxtral-small-2507` | generation | [Checkpoint or SDK reference](https://huggingface.co/mistralai/Voxtral-Small-24B-2507/tree/da5b42409f279fdd92febee0511a6c32828569c1) | `mistralai/Voxtral-Small-24B-2507` | Yes | — |
+| `voxtral-small-latest` | generation | [Checkpoint or SDK reference](https://docs.mistral.ai/models) | `mistralai/Voxtral-Small-24B-2507` | Yes | — |
 
 ## mistralai
 
-| Identifier | Text method | External tokenizer | In cohort |
-| --- | --- | --- | --- |
-| `mistralai/Mistral-7B-Instruct-v0.3` | Published tokenizer | `mistralai/Mistral-7B-Instruct-v0.3` | — |
-| `mistralai/Mistral-Small-3.1-24B-Instruct-2503` | Published tokenizer | `mistralai/Mistral-Small-3.1-24B-Instruct-2503` | — |
-| `mistralai/Mixtral-8x7B-Instruct-v0.1` | Published tokenizer | `mistralai/Mixtral-8x7B-Instruct-v0.1` | — |
+| Identifier | Task | Text method | External tokenizer | In cohort | Diagnostic matches |
+| --- | --- | --- | --- | --- | ---: |
+| `mistralai/Mistral-7B-Instruct-v0.3` | generation | Published tokenizer | `mistralai/Mistral-7B-Instruct-v0.3` | — | — |
+| `mistralai/Mistral-Small-3.1-24B-Instruct-2503` | generation | Published tokenizer | `mistralai/Mistral-Small-3.1-24B-Instruct-2503` | — | — |
+| `mistralai/Mixtral-8x7B-Instruct-v0.1` | generation | Published tokenizer | `mistralai/Mixtral-8x7B-Instruct-v0.1` | — | — |
 
 ## moonshotai
 
-| Identifier | Text method | External tokenizer | In cohort |
-| --- | --- | --- | --- |
-| `kimi-k2.6` | [Checkpoint or SDK reference](https://huggingface.co/moonshotai/Kimi-K2.6/tree/7eb5002f6aadc958aed6a9177b7ed26bb94011bb) | `moonshotai/Kimi-K2.6` | Yes |
-| `kimi-k2.7-code` | [Checkpoint or SDK reference](https://huggingface.co/moonshotai/Kimi-K2.7-Code/tree/74797c9c62378b951a1f6fcf5c4631024e9b8bef) | `moonshotai/Kimi-K2.7-Code` | Yes |
-| `kimi-k2.7-code-highspeed` | [Checkpoint or SDK reference](https://platform.kimi.ai/) | `moonshotai/Kimi-K2.7-Code` | Yes |
-| `kimi-k3` | [Checkpoint or SDK reference](https://huggingface.co/moonshotai/Kimi-K3/tree/0352df43ab9ad7b90c37b473adbcdda2d4a7a66b) | `moonshotai/Kimi-K3` | Yes |
-| `kimi-k3.1-pro` | [Checkpoint or SDK reference](https://huggingface.co/moonshotai/Kimi-K3.1-Pro/tree/80aff651e9b2d2f5b9f70f92a0a7a77054418e16) | `moonshotai/Kimi-K3.1-Pro` | Yes |
-| `kimi-k3.1-pro-highspeed` | [Checkpoint or SDK reference](https://platform.kimi.ai/) | `moonshotai/Kimi-K3.1-Pro` | Yes |
+| Identifier | Task | Text method | External tokenizer | In cohort | Diagnostic matches |
+| --- | --- | --- | --- | --- | ---: |
+| `kimi-k2.6` | reasoning | [Checkpoint or SDK reference](https://huggingface.co/moonshotai/Kimi-K2.6/tree/7eb5002f6aadc958aed6a9177b7ed26bb94011bb) | `moonshotai/Kimi-K2.6` | Yes | 50/50 |
+| `kimi-k2.7-code` | reasoning | [Checkpoint or SDK reference](https://huggingface.co/moonshotai/Kimi-K2.7-Code/tree/74797c9c62378b951a1f6fcf5c4631024e9b8bef) | `moonshotai/Kimi-K2.7-Code` | Yes | 50/50 |
+| `kimi-k2.7-code-highspeed` | reasoning | [Checkpoint or SDK reference](https://platform.kimi.ai/) | `moonshotai/Kimi-K2.7-Code` | Yes | — |
+| `kimi-k3` | reasoning | [Checkpoint or SDK reference](https://huggingface.co/moonshotai/Kimi-K3/tree/0352df43ab9ad7b90c37b473adbcdda2d4a7a66b) | `moonshotai/Kimi-K3` | Yes | 50/50 |
+| `kimi-k3.1-pro` | reasoning | [Checkpoint or SDK reference](https://huggingface.co/moonshotai/Kimi-K3.1-Pro/tree/80aff651e9b2d2f5b9f70f92a0a7a77054418e16) | `moonshotai/Kimi-K3.1-Pro` | Yes | — |
+| `kimi-k3.1-pro-highspeed` | reasoning | [Checkpoint or SDK reference](https://platform.kimi.ai/) | `moonshotai/Kimi-K3.1-Pro` | Yes | — |
 
 ## nvidia
 
-| Identifier | Text method | External tokenizer | In cohort |
-| --- | --- | --- | --- |
-| `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning` | [Checkpoint or SDK reference](https://huggingface.co/nvidia/Nemotron-3-Nano-Omni-30B-A3B-Reasoning-BF16/tree/e5e9932441de940c9a62185c870ea5bcd4cd24e2) | `nvidia/Nemotron-3-Nano-Omni-30B-A3B-Reasoning-BF16` | Yes |
-| `nvidia/nemotron-3-ultra-550b-a55b` | [Checkpoint or SDK reference](https://huggingface.co/nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B-BF16/tree/77df655d5e9f8362164ed14dd8b48f8bce657498) | `nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B-BF16` | Yes |
-| `nvidia/nemotron-3.5-bolt-e4b` | [Checkpoint or SDK reference](https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-BF16/tree/45cdd367821cb229f1484dfa665954f738f710dc) | `nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-BF16` | Yes |
-| `nvidia/nemotron-3.5-content-safety` | [Checkpoint or SDK reference](https://huggingface.co/nvidia/Nemotron-3.5-Content-Safety/tree/35645ed3543b7e7ffaed2e788699e57a5051497c) | `nvidia/Nemotron-3.5-Content-Safety` | Yes |
-| `nvidia/nemotron-3.5-lightning-30b-a3b` | [Checkpoint or SDK reference](https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16/tree/a9904d24bcc1d289a1950fa9d2b978c47cf903b9) | `nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16` | Yes |
-| `nvidia/nemotron-3.5-super-vl-120b-a12b` | [Checkpoint or SDK reference](https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16/tree/fb0ee0bc6b3f70342afd8d84cb80dbadbaa8a1fe) | `nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16` | Yes |
+| Identifier | Task | Text method | External tokenizer | In cohort | Diagnostic matches |
+| --- | --- | --- | --- | --- | ---: |
+| `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning` | reasoning | [Checkpoint or SDK reference](https://huggingface.co/nvidia/Nemotron-3-Nano-Omni-30B-A3B-Reasoning-BF16/tree/e5e9932441de940c9a62185c870ea5bcd4cd24e2) | `nvidia/Nemotron-3-Nano-Omni-30B-A3B-Reasoning-BF16` | Yes | — |
+| `nvidia/nemotron-3-ultra-550b-a55b` | reasoning | [Checkpoint or SDK reference](https://huggingface.co/nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B-BF16/tree/77df655d5e9f8362164ed14dd8b48f8bce657498) | `nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B-BF16` | Yes | 50/50 |
+| `nvidia/nemotron-3.5-bolt-e4b` | reasoning | [Checkpoint or SDK reference](https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-BF16/tree/45cdd367821cb229f1484dfa665954f738f710dc) | `nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-BF16` | Yes | — |
+| `nvidia/nemotron-3.5-content-safety` | reasoning | [Checkpoint or SDK reference](https://huggingface.co/nvidia/Nemotron-3.5-Content-Safety/tree/35645ed3543b7e7ffaed2e788699e57a5051497c) | `nvidia/Nemotron-3.5-Content-Safety` | Yes | 28/50 |
+| `nvidia/nemotron-3.5-lightning-30b-a3b` | reasoning | [Checkpoint or SDK reference](https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16/tree/a9904d24bcc1d289a1950fa9d2b978c47cf903b9) | `nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16` | Yes | — |
+| `nvidia/nemotron-3.5-super-vl-120b-a12b` | reasoning | [Checkpoint or SDK reference](https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16/tree/fb0ee0bc6b3f70342afd8d84cb80dbadbaa8a1fe) | `nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16` | Yes | — |
 
 ## openai
 
-| Identifier | Text method | External tokenizer | In cohort |
-| --- | --- | --- | --- |
-| `gpt-3.5-turbo` | Bundled cl100k_base | — | — |
-| `gpt-4` | Bundled cl100k_base | — | — |
-| `gpt-4.1` | Bundled o200k_base | — | — |
-| `gpt-4.1-mini` | Bundled o200k_base | — | — |
-| `gpt-4o` | Bundled o200k_base | — | — |
-| `gpt-4o-2024-08-06` | Bundled o200k_base | — | — |
-| `gpt-4o-2024-11-20` | Bundled o200k_base | — | — |
-| `gpt-4o-mini` | Bundled o200k_base | — | — |
-| `gpt-5` | Bundled o200k_base | — | — |
-| `gpt-5-mini` | Bundled o200k_base | — | — |
-| `gpt-5-nano` | Bundled o200k_base | — | — |
-| `gpt-5-pro` | Bundled o200k_base | — | — |
-| `gpt-5.1` | Bundled o200k_base | — | — |
-| `gpt-5.1-codex` | Bundled o200k_base | — | — |
-| `gpt-5.1-codex-max` | Bundled o200k_base | — | — |
-| `gpt-5.2` | Bundled o200k_base | — | — |
-| `gpt-5.2-codex` | Bundled o200k_base | — | — |
-| `gpt-5.2-pro` | Bundled o200k_base | — | — |
-| `gpt-5.3-codex` | Bundled o200k_base | — | — |
-| `gpt-5.4` | Bundled o200k_base | — | — |
-| `gpt-5.4-mini` | Bundled o200k_base | — | — |
-| `gpt-5.4-nano` | Bundled o200k_base | — | — |
-| `gpt-5.4-pro` | Bundled o200k_base | — | — |
-| `gpt-5.5` | Bundled o200k_base | — | — |
-| `gpt-5.5-pro` | Bundled o200k_base | — | — |
-| `gpt-5.6` | Bundled o200k_base | — | — |
-| `gpt-5.6-luna` | Bundled o200k_base | — | — |
-| `gpt-5.6-sol` | Bundled o200k_base | — | — |
-| `gpt-5.6-terra` | Bundled o200k_base | — | — |
-| `gpt-6-astra` | [Measured o200k_base estimate](https://github.com/williamliu-ai/token-count-compare/blob/c66f57da4ba4f9980d3002a30a448fa6fac8e143/results/verification-counts-only-2026-10-12.json) | — | Yes |
-| `gpt-6-astra-healthcare` | Generic estimate | — | Yes |
-| `gpt-6-luna` | [Measured o200k_base estimate](https://github.com/williamliu-ai/token-count-compare/blob/c66f57da4ba4f9980d3002a30a448fa6fac8e143/results/verification-counts-only-2026-10-12.json) | — | Yes |
-| `gpt-6-sol` | [Measured o200k_base estimate](https://github.com/williamliu-ai/token-count-compare/blob/c66f57da4ba4f9980d3002a30a448fa6fac8e143/results/verification-counts-only-2026-10-12.json) | — | Yes |
-| `gpt-6.1-sol` | [Measured o200k_base estimate](https://github.com/jeonghoon-ad/learning-to-read-events/tree/88c799958057a4af1fbc401929c1c07bd6a2b980/s5_room_swap/results/openai) | — | Yes |
-| `gpt-6.1-sol-healthcare` | Generic estimate | — | Yes |
-| `gpt-6.1-terra` | [Measured o200k_base estimate](https://github.com/jeonghoon-ad/learning-to-read-events/tree/88c799958057a4af1fbc401929c1c07bd6a2b980/s5_room_swap/results/openai_gpt-6.1-terra) | — | Yes |
-| `gpt-6.2-astra` | [Measured o200k_base estimate](https://github.com/JohnnyTheTank/triple-action-poker-bench/tree/c70356f131fe0616efb299c9b3de457ffc503c11/runs) | — | Yes |
-| `gpt-6.2-astra-healthcare` | Generic estimate | — | Yes |
-| `gpt-6.2-sol` | [Measured o200k_base estimate](https://github.com/jeonghoon-ad/learning-to-read-events/tree/88c799958057a4af1fbc401929c1c07bd6a2b980/s5_room_swap/results/openai_gpt-6.2-sol) | — | Yes |
-| `gpt-6.2-sol-healthcare` | Generic estimate | — | Yes |
-| `gpt-daybreak-blue-latest` | Generic estimate | — | Yes |
-| `gpt-daybreak-red-latest` | Generic estimate | — | Yes |
-| `o1` | Bundled o200k_base | — | — |
-| `o3` | Bundled o200k_base | — | — |
-| `o3-pro` | Bundled o200k_base | — | — |
-| `o4-mini` | Bundled o200k_base | — | — |
-| `text-embedding-3-large` | Bundled cl100k_base | — | — |
-| `text-embedding-3-small` | Bundled cl100k_base | — | — |
-| `text-embedding-ada-002` | Bundled cl100k_base | — | — |
+| Identifier | Task | Text method | External tokenizer | In cohort | Diagnostic matches |
+| --- | --- | --- | --- | --- | ---: |
+| `gpt-3.5-turbo` | generation | Bundled cl100k_base | — | — | — |
+| `gpt-4` | generation | Bundled cl100k_base | — | — | — |
+| `gpt-4.1` | generation | Bundled o200k_base | — | — | — |
+| `gpt-4.1-mini` | generation | Bundled o200k_base | — | — | — |
+| `gpt-4o` | generation | Bundled o200k_base | — | — | — |
+| `gpt-4o-2024-08-06` | generation | Bundled o200k_base | — | — | — |
+| `gpt-4o-2024-11-20` | generation | Bundled o200k_base | — | — | — |
+| `gpt-4o-mini` | generation | Bundled o200k_base | — | — | — |
+| `gpt-5` | reasoning | Bundled o200k_base | — | — | — |
+| `gpt-5-mini` | reasoning | Bundled o200k_base | — | — | — |
+| `gpt-5-nano` | reasoning | Bundled o200k_base | — | — | — |
+| `gpt-5-pro` | reasoning | Bundled o200k_base | — | — | — |
+| `gpt-5.1` | reasoning | Bundled o200k_base | — | — | — |
+| `gpt-5.1-codex` | reasoning | Bundled o200k_base | — | — | — |
+| `gpt-5.1-codex-max` | reasoning | Bundled o200k_base | — | — | — |
+| `gpt-5.2` | reasoning | Bundled o200k_base | — | — | — |
+| `gpt-5.2-codex` | reasoning | Bundled o200k_base | — | — | — |
+| `gpt-5.2-pro` | reasoning | Bundled o200k_base | — | — | — |
+| `gpt-5.3-codex` | reasoning | Bundled o200k_base | — | — | — |
+| `gpt-5.4` | reasoning | Bundled o200k_base | — | — | — |
+| `gpt-5.4-mini` | reasoning | Bundled o200k_base | — | — | — |
+| `gpt-5.4-nano` | reasoning | Bundled o200k_base | — | — | — |
+| `gpt-5.4-pro` | reasoning | Bundled o200k_base | — | — | — |
+| `gpt-5.5` | reasoning | Bundled o200k_base | — | — | — |
+| `gpt-5.5-pro` | reasoning | Bundled o200k_base | — | — | — |
+| `gpt-5.6` | reasoning | Bundled o200k_base | — | — | — |
+| `gpt-5.6-luna` | reasoning | Bundled o200k_base | — | — | — |
+| `gpt-5.6-sol` | reasoning | Bundled o200k_base | — | — | — |
+| `gpt-5.6-terra` | reasoning | Bundled o200k_base | — | — | — |
+| `gpt-6-astra` | reasoning | [Measured o200k_base estimate](https://github.com/williamliu-ai/token-count-compare/blob/c66f57da4ba4f9980d3002a30a448fa6fac8e143/results/verification-counts-only-2026-10-12.json) | — | Yes | 50/50 |
+| `gpt-6-astra-healthcare` | reasoning | [Configured from gpt-6-astra](https://help.openai.com/en/articles/20001656-healthcare-model-configurations-in-the-openai-api) | — | Yes | — |
+| `gpt-6-luna` | reasoning | [Measured o200k_base estimate](https://github.com/williamliu-ai/token-count-compare/blob/c66f57da4ba4f9980d3002a30a448fa6fac8e143/results/verification-counts-only-2026-10-12.json) | — | Yes | 50/50 |
+| `gpt-6-sol` | reasoning | [Measured o200k_base estimate](https://github.com/williamliu-ai/token-count-compare/blob/c66f57da4ba4f9980d3002a30a448fa6fac8e143/results/verification-counts-only-2026-10-12.json) | — | Yes | 50/50 |
+| `gpt-6.1-sol` | reasoning | [Measured o200k_base estimate](https://github.com/jeonghoon-ad/learning-to-read-events/tree/88c799958057a4af1fbc401929c1c07bd6a2b980/s5_room_swap/results/openai) | — | Yes | 49/49 |
+| `gpt-6.1-sol-healthcare` | reasoning | [Configured from gpt-6.1-sol](https://help.openai.com/en/articles/20001656-healthcare-model-configurations-in-the-openai-api) | — | Yes | — |
+| `gpt-6.1-terra` | reasoning | [Measured o200k_base estimate](https://github.com/jeonghoon-ad/learning-to-read-events/tree/88c799958057a4af1fbc401929c1c07bd6a2b980/s5_room_swap/results/openai_gpt-6.1-terra) | — | Yes | — |
+| `gpt-6.2-astra` | reasoning | [Measured o200k_base estimate](https://github.com/JohnnyTheTank/triple-action-poker-bench/tree/c70356f131fe0616efb299c9b3de457ffc503c11/runs) | — | Yes | — |
+| `gpt-6.2-astra-healthcare` | reasoning | [Configured from gpt-6.2-astra](https://help.openai.com/en/articles/20001656-healthcare-model-configurations-in-the-openai-api) | — | Yes | — |
+| `gpt-6.2-sol` | reasoning | [Measured o200k_base estimate](https://github.com/jeonghoon-ad/learning-to-read-events/tree/88c799958057a4af1fbc401929c1c07bd6a2b980/s5_room_swap/results/openai_gpt-6.2-sol) | — | Yes | — |
+| `gpt-6.2-sol-healthcare` | reasoning | [Configured from gpt-6.2-sol](https://help.openai.com/en/articles/20001656-healthcare-model-configurations-in-the-openai-api) | — | Yes | — |
+| `gpt-daybreak-blue-latest` | reasoning | Generic estimate | — | Yes | — |
+| `gpt-daybreak-red-latest` | reasoning | Generic estimate | — | Yes | — |
+| `o1` | reasoning | Bundled o200k_base | — | — | — |
+| `o3` | reasoning | Bundled o200k_base | — | — | — |
+| `o3-pro` | reasoning | Bundled o200k_base | — | — | — |
+| `o4-mini` | reasoning | Bundled o200k_base | — | — | — |
+| `text-embedding-3-large` | embedding | Bundled cl100k_base | — | — | — |
+| `text-embedding-3-small` | embedding | Bundled cl100k_base | — | — | — |
+| `text-embedding-ada-002` | embedding | Bundled cl100k_base | — | — | — |
 
 ## perplexity
 
-| Identifier | Text method | External tokenizer | In cohort |
-| --- | --- | --- | --- |
-| `sonar` | [Inferred family tokenizer](https://yfarmx.com/api/model-compare?a=perplexity%2Fsonar&b=meta-llama%2Fllama-3.3-70b-instruct) | `meta-llama/Llama-3.3-70B-Instruct` | Yes |
-| `sonar-deep-research` | Generic estimate | — | Yes |
-| `sonar-pro` | [Inferred family tokenizer](https://yfarmx.com/api/model-compare?a=perplexity%2Fsonar-pro&b=meta-llama%2Fllama-3.3-70b-instruct) | `meta-llama/Llama-3.3-70B-Instruct` | Yes |
-| `sonar-reasoning-pro` | Generic estimate | — | Yes |
+| Identifier | Task | Text method | External tokenizer | In cohort | Diagnostic matches |
+| --- | --- | --- | --- | --- | ---: |
+| `sonar` | generation | [Inferred family tokenizer](https://yfarmx.com/api/model-compare?a=perplexity%2Fsonar&b=meta-llama%2Fllama-3.3-70b-instruct) | `meta-llama/Llama-3.3-70B-Instruct` | Yes | 48/50 |
+| `sonar-deep-research` | reasoning | Generic estimate | — | Yes | — |
+| `sonar-pro` | generation | [Inferred family tokenizer](https://yfarmx.com/api/model-compare?a=perplexity%2Fsonar-pro&b=meta-llama%2Fllama-3.3-70b-instruct) | `meta-llama/Llama-3.3-70B-Instruct` | Yes | 48/50 |
+| `sonar-reasoning-pro` | reasoning | Generic estimate | — | Yes | — |
 
 ## Qwen
 
-| Identifier | Text method | External tokenizer | In cohort |
-| --- | --- | --- | --- |
-| `Qwen/QwQ-32B` | Published tokenizer | `Qwen/QwQ-32B` | — |
-| `Qwen/Qwen2.5-14B-Instruct` | Published tokenizer | `Qwen/Qwen2.5-14B-Instruct` | — |
-| `Qwen/Qwen2.5-72B-Instruct` | Published tokenizer | `Qwen/Qwen2.5-72B-Instruct` | — |
-| `Qwen/Qwen2.5-7B-Instruct` | Published tokenizer | `Qwen/Qwen2.5-7B-Instruct` | — |
-| `Qwen/Qwen2.5-Coder-32B-Instruct` | Published tokenizer | `Qwen/Qwen2.5-Coder-32B-Instruct` | — |
-| `Qwen/Qwen3-0.6B` | Published tokenizer | `Qwen/Qwen3-0.6B` | — |
-| `Qwen/Qwen3-1.7B` | Published tokenizer | `Qwen/Qwen3-1.7B` | — |
-| `Qwen/Qwen3-14B` | Published tokenizer | `Qwen/Qwen3-14B` | — |
-| `Qwen/Qwen3-235B-A22B` | Published tokenizer | `Qwen/Qwen3-235B-A22B` | — |
-| `Qwen/Qwen3-30B-A3B` | Published tokenizer | `Qwen/Qwen3-30B-A3B` | — |
-| `Qwen/Qwen3-32B` | Published tokenizer | `Qwen/Qwen3-32B` | — |
-| `Qwen/Qwen3-4B` | Published tokenizer | `Qwen/Qwen3-4B` | — |
-| `Qwen/Qwen3-8B` | Published tokenizer | `Qwen/Qwen3-8B` | — |
-| `Qwen/Qwen3-Coder-30B-A3B-Instruct` | Published tokenizer | `Qwen/Qwen3-Coder-30B-A3B-Instruct` | — |
-| `Qwen/Qwen3-Coder-480B-A35B-Instruct` | Published tokenizer | `Qwen/Qwen3-Coder-480B-A35B-Instruct` | — |
-| `Qwen/Qwen3-Coder-Next` | Published tokenizer | `Qwen/Qwen3-Coder-Next` | — |
-| `Qwen/Qwen3-Embedding-0.6B` | Published tokenizer | `Qwen/Qwen3-Embedding-0.6B` | — |
-| `Qwen/Qwen3-Embedding-4B` | Published tokenizer | `Qwen/Qwen3-Embedding-4B` | — |
-| `Qwen/Qwen3-Embedding-8B` | Published tokenizer | `Qwen/Qwen3-Embedding-8B` | — |
-| `Qwen/Qwen3-Reranker-0.6B` | Published tokenizer | `Qwen/Qwen3-Reranker-0.6B` | — |
-| `Qwen/Qwen3-Reranker-4B` | Published tokenizer | `Qwen/Qwen3-Reranker-4B` | — |
-| `Qwen/Qwen3-Reranker-8B` | Published tokenizer | `Qwen/Qwen3-Reranker-8B` | — |
-| `Qwen/Qwen3.5-27B` | Published tokenizer | `Qwen/Qwen3.5-27B` | — |
-| `Qwen/Qwen3.5-35B-A3B` | Published tokenizer | `Qwen/Qwen3.5-35B-A3B` | — |
-| `Qwen/Qwen3.5-397B-A17B` | Published tokenizer | `Qwen/Qwen3.5-397B-A17B` | — |
-| `Qwen/Qwen3.5-9B` | Published tokenizer | `Qwen/Qwen3.5-9B` | — |
-| `Qwen/Qwen3.6-27B` | Published tokenizer | `Qwen/Qwen3.6-27B` | — |
+| Identifier | Task | Text method | External tokenizer | In cohort | Diagnostic matches |
+| --- | --- | --- | --- | --- | ---: |
+| `Qwen/QwQ-32B` | generation | Published tokenizer | `Qwen/QwQ-32B` | — | — |
+| `Qwen/Qwen2.5-14B-Instruct` | generation | Published tokenizer | `Qwen/Qwen2.5-14B-Instruct` | — | — |
+| `Qwen/Qwen2.5-72B-Instruct` | generation | Published tokenizer | `Qwen/Qwen2.5-72B-Instruct` | — | — |
+| `Qwen/Qwen2.5-7B-Instruct` | generation | Published tokenizer | `Qwen/Qwen2.5-7B-Instruct` | — | — |
+| `Qwen/Qwen2.5-Coder-32B-Instruct` | generation | Published tokenizer | `Qwen/Qwen2.5-Coder-32B-Instruct` | — | — |
+| `Qwen/Qwen3-0.6B` | generation | Published tokenizer | `Qwen/Qwen3-0.6B` | — | — |
+| `Qwen/Qwen3-1.7B` | generation | Published tokenizer | `Qwen/Qwen3-1.7B` | — | — |
+| `Qwen/Qwen3-14B` | generation | Published tokenizer | `Qwen/Qwen3-14B` | — | — |
+| `Qwen/Qwen3-235B-A22B` | generation | Published tokenizer | `Qwen/Qwen3-235B-A22B` | — | — |
+| `Qwen/Qwen3-30B-A3B` | generation | Published tokenizer | `Qwen/Qwen3-30B-A3B` | — | — |
+| `Qwen/Qwen3-32B` | generation | Published tokenizer | `Qwen/Qwen3-32B` | — | — |
+| `Qwen/Qwen3-4B` | generation | Published tokenizer | `Qwen/Qwen3-4B` | — | — |
+| `Qwen/Qwen3-8B` | generation | Published tokenizer | `Qwen/Qwen3-8B` | — | — |
+| `Qwen/Qwen3-Coder-30B-A3B-Instruct` | generation | Published tokenizer | `Qwen/Qwen3-Coder-30B-A3B-Instruct` | — | — |
+| `Qwen/Qwen3-Coder-480B-A35B-Instruct` | generation | Published tokenizer | `Qwen/Qwen3-Coder-480B-A35B-Instruct` | — | — |
+| `Qwen/Qwen3-Coder-Next` | generation | Published tokenizer | `Qwen/Qwen3-Coder-Next` | — | — |
+| `Qwen/Qwen3-Embedding-0.6B` | embedding | Published tokenizer | `Qwen/Qwen3-Embedding-0.6B` | — | — |
+| `Qwen/Qwen3-Embedding-4B` | embedding | Published tokenizer | `Qwen/Qwen3-Embedding-4B` | — | — |
+| `Qwen/Qwen3-Embedding-8B` | embedding | Published tokenizer | `Qwen/Qwen3-Embedding-8B` | — | — |
+| `Qwen/Qwen3-Reranker-0.6B` | reranking | Published tokenizer | `Qwen/Qwen3-Reranker-0.6B` | — | — |
+| `Qwen/Qwen3-Reranker-4B` | reranking | Published tokenizer | `Qwen/Qwen3-Reranker-4B` | — | — |
+| `Qwen/Qwen3-Reranker-8B` | reranking | Published tokenizer | `Qwen/Qwen3-Reranker-8B` | — | — |
+| `Qwen/Qwen3.5-27B` | generation | Published tokenizer | `Qwen/Qwen3.5-27B` | — | — |
+| `Qwen/Qwen3.5-35B-A3B` | generation | Published tokenizer | `Qwen/Qwen3.5-35B-A3B` | — | — |
+| `Qwen/Qwen3.5-397B-A17B` | generation | Published tokenizer | `Qwen/Qwen3.5-397B-A17B` | — | — |
+| `Qwen/Qwen3.5-9B` | generation | Published tokenizer | `Qwen/Qwen3.5-9B` | — | — |
+| `Qwen/Qwen3.6-27B` | generation | Published tokenizer | `Qwen/Qwen3.6-27B` | — | — |
 
 ## sentence-transformers
 
-| Identifier | Text method | External tokenizer | In cohort |
-| --- | --- | --- | --- |
-| `sentence-transformers/all-MiniLM-L6-v2` | Published tokenizer | `sentence-transformers/all-MiniLM-L6-v2` | — |
-| `sentence-transformers/all-mpnet-base-v2` | Published tokenizer | `sentence-transformers/all-mpnet-base-v2` | — |
+| Identifier | Task | Text method | External tokenizer | In cohort | Diagnostic matches |
+| --- | --- | --- | --- | --- | ---: |
+| `sentence-transformers/all-MiniLM-L6-v2` | embedding | Published tokenizer | `sentence-transformers/all-MiniLM-L6-v2` | — | — |
+| `sentence-transformers/all-mpnet-base-v2` | embedding | Published tokenizer | `sentence-transformers/all-mpnet-base-v2` | — | — |
 
 ## xai
 
-| Identifier | Text method | External tokenizer | In cohort |
-| --- | --- | --- | --- |
-| `grok-4.20-0309-non-reasoning` | Generic estimate | — | Yes |
-| `grok-4.20-0309-reasoning` | Generic estimate | — | Yes |
-| `grok-4.20-multi-agent-0309` | Generic estimate | — | Yes |
-| `grok-4.3` | Generic estimate | — | Yes |
-| `grok-4.5` | Generic estimate | — | Yes |
-| `grok-4.6` | Generic estimate | — | Yes |
-| `grok-4.7` | Generic estimate | — | Yes |
+| Identifier | Task | Text method | External tokenizer | In cohort | Diagnostic matches |
+| --- | --- | --- | --- | --- | ---: |
+| `grok-4.20-0309-non-reasoning` | generation | Generic estimate | — | Yes | — |
+| `grok-4.20-0309-reasoning` | reasoning | Generic estimate | — | Yes | — |
+| `grok-4.20-multi-agent-0309` | reasoning | Generic estimate | — | Yes | — |
+| `grok-4.3` | reasoning | Generic estimate | — | Yes | 28/50 |
+| `grok-4.5` | reasoning | [Partial emoji reconstruction with o200k_base](https://yfarmx.com/api/model-compare?a=x-ai%2Fgrok-4.5&b=openai%2Fgpt-4o) | — | Yes | 24/50 |
+| `grok-4.6` | reasoning | [Partial emoji reconstruction with o200k_base](https://yfarmx.com/api/model-compare?a=x-ai%2Fgrok-4.6&b=openai%2Fgpt-4o) | — | Yes | 24/50 |
+| `grok-4.7` | reasoning | [Partial emoji reconstruction with o200k_base](https://yfarmx.com/api/model-compare?a=x-ai%2Fgrok-4.7&b=openai%2Fgpt-4o) | — | Yes | 24/50 |
 
 ## zai
 
-| Identifier | Text method | External tokenizer | In cohort |
-| --- | --- | --- | --- |
-| `glm-4-32b-0414-128k` | [Checkpoint or SDK reference](https://huggingface.co/zai-org/GLM-4-32B-0414/tree/077b5c2f5c43bd3239fd605a0600229e8facbd4a) | `zai-org/GLM-4-32B-0414` | Yes |
-| `glm-4.5` | Published tokenizer | `zai-org/GLM-4.5` | — |
-| `glm-4.5-air` | Published tokenizer | `zai-org/GLM-4.5-Air` | — |
-| `glm-4.5-flash` | Generic estimate | — | Yes |
-| `glm-4.5v` | [Checkpoint or SDK reference](https://huggingface.co/zai-org/GLM-4.5V/tree/ed47433b37111465ec527affaaddceff371bca04) | `zai-org/GLM-4.5V` | Yes |
-| `glm-4.6` | Published tokenizer | `zai-org/GLM-4.6` | — |
-| `glm-4.6v` | [Checkpoint or SDK reference](https://huggingface.co/zai-org/GLM-4.6V/tree/4e2d47eb0b41c5280d8294b17cef9e94fdcfff46) | `zai-org/GLM-4.6V` | Yes |
-| `glm-4.6v-flash` | [Checkpoint or SDK reference](https://huggingface.co/zai-org/GLM-4.6V-Flash/tree/411bb4d77144a3f03accbf4b780f5acb8b7cde4e) | `zai-org/GLM-4.6V-Flash` | Yes |
-| `glm-4.7` | Published tokenizer | `zai-org/GLM-4.7` | — |
-| `glm-4.7-flash` | [Checkpoint or SDK reference](https://huggingface.co/zai-org/GLM-4.7-Flash/tree/7dd20894a642a0aa287e9827cb1a1f7f91386b67) | `zai-org/GLM-4.7-Flash` | Yes |
-| `glm-4.7-flashx` | Generic estimate | — | Yes |
-| `glm-5` | Published tokenizer | `zai-org/GLM-5` | — |
-| `glm-5-turbo` | [Inferred family tokenizer](https://yfarmx.com/api/model-compare?a=z-ai%2Fglm-5-turbo&b=z-ai%2Fglm-5) | `zai-org/GLM-5` | Yes |
-| `glm-5.1` | Published tokenizer | `zai-org/GLM-5.1` | — |
-| `glm-5.2` | Published tokenizer | `zai-org/GLM-5.2` | — |
-| `glm-5.3` | Published tokenizer | `zai-org/GLM-5.3` | — |
-| `glm-5.3-flash` | [Checkpoint or SDK reference](https://huggingface.co/zai-org/GLM-5.3-Flash/tree/46a050bec13002ad29ee795c16e61cf4fa3c4a9c) | `zai-org/GLM-5.3-Flash` | Yes |
-| `glm-5.3-flashx` | [Checkpoint or SDK reference](https://docs.z.ai/guides/vlm/glm-5.3-flash) | `zai-org/GLM-5.3-Flash` | Yes |
-| `glm-5.3-flashx-legal` | Generic estimate | — | Yes |
-| `glm-5.4` | [Inferred family tokenizer](https://huggingface.co/datasets/AJ-Gonzalez/glm-5.4-reasoning-145x/tree/92d72b08352378b68f436a27f1f61a38dbc1850b) | `zai-org/GLM-5.3` | Yes |
-| `glm-5v-turbo` | [Inferred family tokenizer](https://yfarmx.com/api/model-compare?a=z-ai%2Fglm-5v-turbo&b=z-ai%2Fglm-4.5) | `zai-org/GLM-4.5` | Yes |
+| Identifier | Task | Text method | External tokenizer | In cohort | Diagnostic matches |
+| --- | --- | --- | --- | --- | ---: |
+| `glm-4-32b-0414-128k` | generation | [Checkpoint or SDK reference](https://huggingface.co/zai-org/GLM-4-32B-0414/tree/077b5c2f5c43bd3239fd605a0600229e8facbd4a) | `zai-org/GLM-4-32B-0414` | Yes | — |
+| `glm-4.5` | reasoning | Published tokenizer | `zai-org/GLM-4.5` | — | — |
+| `glm-4.5-air` | reasoning | Published tokenizer | `zai-org/GLM-4.5-Air` | — | — |
+| `glm-4.5-flash` | reasoning | Generic estimate | — | Yes | — |
+| `glm-4.5v` | reasoning | [Checkpoint or SDK reference](https://huggingface.co/zai-org/GLM-4.5V/tree/ed47433b37111465ec527affaaddceff371bca04) | `zai-org/GLM-4.5V` | Yes | 50/50 |
+| `glm-4.6` | reasoning | Published tokenizer | `zai-org/GLM-4.6` | — | — |
+| `glm-4.6v` | reasoning | [Checkpoint or SDK reference](https://huggingface.co/zai-org/GLM-4.6V/tree/4e2d47eb0b41c5280d8294b17cef9e94fdcfff46) | `zai-org/GLM-4.6V` | Yes | 50/50 |
+| `glm-4.6v-flash` | reasoning | [Checkpoint or SDK reference](https://huggingface.co/zai-org/GLM-4.6V-Flash/tree/411bb4d77144a3f03accbf4b780f5acb8b7cde4e) | `zai-org/GLM-4.6V-Flash` | Yes | — |
+| `glm-4.7` | reasoning | Published tokenizer | `zai-org/GLM-4.7` | — | — |
+| `glm-4.7-flash` | reasoning | [Checkpoint or SDK reference](https://huggingface.co/zai-org/GLM-4.7-Flash/tree/7dd20894a642a0aa287e9827cb1a1f7f91386b67) | `zai-org/GLM-4.7-Flash` | Yes | 50/50 |
+| `glm-4.7-flashx` | reasoning | Generic estimate | — | Yes | — |
+| `glm-5` | reasoning | Published tokenizer | `zai-org/GLM-5` | — | — |
+| `glm-5-turbo` | reasoning | [Inferred family tokenizer](https://yfarmx.com/api/model-compare?a=z-ai%2Fglm-5-turbo&b=z-ai%2Fglm-5) | `zai-org/GLM-5` | Yes | 50/50 |
+| `glm-5.1` | reasoning | Published tokenizer | `zai-org/GLM-5.1` | — | — |
+| `glm-5.2` | reasoning | Published tokenizer | `zai-org/GLM-5.2` | — | — |
+| `glm-5.3` | reasoning | Published tokenizer | `zai-org/GLM-5.3` | — | — |
+| `glm-5.3-flash` | reasoning | [Checkpoint or SDK reference](https://huggingface.co/zai-org/GLM-5.3-Flash/tree/46a050bec13002ad29ee795c16e61cf4fa3c4a9c) | `zai-org/GLM-5.3-Flash` | Yes | 50/50 |
+| `glm-5.3-flashx` | reasoning | [Checkpoint or SDK reference](https://docs.z.ai/guides/vlm/glm-5.3-flash) | `zai-org/GLM-5.3-Flash` | Yes | 50/50 |
+| `glm-5.3-flashx-legal` | reasoning | Generic estimate | — | Yes | — |
+| `glm-5.4` | reasoning | [Inferred family tokenizer](https://huggingface.co/datasets/AJ-Gonzalez/glm-5.4-reasoning-145x/tree/92d72b08352378b68f436a27f1f61a38dbc1850b) | `zai-org/GLM-5.3` | Yes | 50/50 |
+| `glm-5v-turbo` | reasoning | [Inferred family tokenizer](https://yfarmx.com/api/model-compare?a=z-ai%2Fglm-5v-turbo&b=z-ai%2Fglm-4.5) | `zai-org/GLM-4.5` | Yes | 50/50 |
 
 ## zai-org
 
-| Identifier | Text method | External tokenizer | In cohort |
-| --- | --- | --- | --- |
-| `zai-org/GLM-4.5` | Published tokenizer | `zai-org/GLM-4.5` | — |
-| `zai-org/GLM-4.5-Air` | Published tokenizer | `zai-org/GLM-4.5-Air` | — |
-| `zai-org/GLM-4.6` | Published tokenizer | `zai-org/GLM-4.6` | — |
-| `zai-org/GLM-4.7` | Published tokenizer | `zai-org/GLM-4.7` | — |
-| `zai-org/GLM-5` | Published tokenizer | `zai-org/GLM-5` | — |
-| `zai-org/GLM-5.1` | Published tokenizer | `zai-org/GLM-5.1` | — |
-| `zai-org/GLM-5.2` | Published tokenizer | `zai-org/GLM-5.2` | — |
-| `zai-org/GLM-5.3` | Published tokenizer | `zai-org/GLM-5.3` | — |
+| Identifier | Task | Text method | External tokenizer | In cohort | Diagnostic matches |
+| --- | --- | --- | --- | --- | ---: |
+| `zai-org/GLM-4.5` | generation | Published tokenizer | `zai-org/GLM-4.5` | — | — |
+| `zai-org/GLM-4.5-Air` | generation | Published tokenizer | `zai-org/GLM-4.5-Air` | — | — |
+| `zai-org/GLM-4.6` | generation | Published tokenizer | `zai-org/GLM-4.6` | — | — |
+| `zai-org/GLM-4.7` | generation | Published tokenizer | `zai-org/GLM-4.7` | — | — |
+| `zai-org/GLM-5` | generation | Published tokenizer | `zai-org/GLM-5` | — | — |
+| `zai-org/GLM-5.1` | generation | Published tokenizer | `zai-org/GLM-5.1` | — | — |
+| `zai-org/GLM-5.2` | generation | Published tokenizer | `zai-org/GLM-5.2` | — | — |
+| `zai-org/GLM-5.3` | generation | Published tokenizer | `zai-org/GLM-5.3` | — | — |

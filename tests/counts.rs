@@ -25,6 +25,7 @@ fn official_tiktoken_counts() {
 
 #[test]
 fn catalog_integrity() {
+    let mappings: Value = serde_json::from_str(include_str!("../data/text_mappings.json")).unwrap();
     assert!(models().windows(2).all(|w| w[0].id < w[1].id));
     for m in models() {
         assert_eq!(lexcount::model(&m.id).unwrap().id, m.id);
@@ -43,15 +44,29 @@ fn catalog_integrity() {
             }
             assert_eq!(p.sha256.len(), 64);
         }
-        assert_eq!(
-            m.artifact.is_some(),
-            matches!(
-                m.backend,
-                lexcount::Backend::Artifact
-                    | lexcount::Backend::Reference
-                    | lexcount::Backend::Inferred
-            )
-        );
+        if m.backend == lexcount::Backend::Inferred && m.artifact.is_none() {
+            let evidence = &mappings[&m.id];
+            let expected_method = match evidence["basis"].as_str().unwrap() {
+                "configured_model" => {
+                    let base = lexcount::model(evidence["base_model"].as_str().unwrap()).unwrap();
+                    assert_eq!(base.backend, lexcount::Backend::MeasuredO200k);
+                    "configured:o200k_base"
+                }
+                "emoji_fit" => "grok_emoji_o200k_v1",
+                other => panic!("Unrecognized bundled estimate basis {other}"),
+            };
+            assert_eq!(prepare(&m.id).text("").unwrap().method, expected_method);
+        } else {
+            assert_eq!(
+                m.artifact.is_some(),
+                matches!(
+                    m.backend,
+                    lexcount::Backend::Artifact
+                        | lexcount::Backend::Reference
+                        | lexcount::Backend::Inferred
+                )
+            );
+        }
     }
 }
 #[test]
@@ -247,6 +262,30 @@ fn gemini_reference_counts() {
 }
 
 #[test]
+fn grok_counts_emoji_sequences_and_preserves_ordinary_text() {
+    let raw = prepare("gpt-4o");
+    let family = "👨‍👩‍👧‍👦";
+    for model in ["grok-4.5", "grok-4.6", "grok-4.7"] {
+        let counter = prepare(model);
+        assert_eq!(counter.text(family).unwrap().tokens, 1);
+        assert_eq!(counter.text("🇨🇳🇯🇵🇺🇸 🧑‍🚀 👩🏻‍💻").unwrap().tokens, 7);
+        let mixed = format!("status {family} OK");
+        let expected = raw.text("status ").unwrap().tokens + 1 + raw.text(" OK").unwrap().tokens;
+        assert_eq!(counter.text(&mixed).unwrap().tokens, expected);
+        for text in ["", "2026", "你好", "12 + 23", "☀︎", "a\u{301}"] {
+            assert_eq!(
+                counter.text(text).unwrap().tokens,
+                raw.text(text).unwrap().tokens
+            );
+        }
+    }
+    assert_eq!(
+        prepare("grok-4.3").text(family).unwrap().tokens,
+        raw.text(family).unwrap().tokens
+    );
+}
+
+#[test]
 fn estimates_identify_measured_and_missing_tokenizers() {
     for (model, method) in [
         ("gpt-6-astra", "inferred:o200k_base"),
@@ -254,10 +293,14 @@ fn estimates_identify_measured_and_missing_tokenizers() {
         ("gpt-6.1-sol", "inferred:o200k_base"),
         ("gpt-6.2-sol", "inferred:o200k_base"),
         ("gpt-6.2-astra", "inferred:o200k_base"),
+        ("gpt-6.2-astra-healthcare", "configured:o200k_base"),
+        ("codestral-latest", "o200k_base_proxy_missing_asset"),
+        ("gemini-embedding-2", "o200k_base_proxy_missing_asset"),
         ("MiniMax-M4", "o200k_base_proxy_missing_asset"),
         ("gemini-3.5-flash-lite", "o200k_base_proxy_missing_asset"),
         ("qwen4-max", "o200k_base_proxy_missing_asset"),
-        ("grok-4.7", "o200k_base_proxy"),
+        ("grok-4.7", "grok_emoji_o200k_v1"),
+        ("grok-4.3", "o200k_base_proxy"),
     ] {
         let result = prepare(model).text("hello world").unwrap();
         assert_eq!(result.quality, Quality::Estimate);

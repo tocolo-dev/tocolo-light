@@ -34,6 +34,11 @@
     "basis": "usage_fit",
     "source": "https://yfarmx.com/api/model-compare?a=mistralai%2Fcodestral-2508&b=mistralai%2Fmistral-large-2512"
   },
+  "codestral-latest": {
+    "base_model": "codestral-2508",
+    "basis": "configured_model",
+    "source": "https://docs.mistral.ai/models/codestral-25-08"
+  },
   "command-a-03-2025": {
     "artifact": "cohere-public/command-a-03-2025",
     "basis": "published_tokenizer",
@@ -139,6 +144,21 @@
     "basis": "usage_fit",
     "source": "https://github.com/tokenwaster/llm-testing-public/blob/0edab2520244ef34e1572959d0b3c1be335a46a4/reports/models/gemini-3.8-flash.html"
   },
+  "gemini-4-argon": {
+    "artifact": "google/gemma_pytorch",
+    "basis": "partial_fit",
+    "source": "https://yfarmx.com/api/model-compare?a=google%2Fgemini-4-argon&b=openai%2Fgpt-4o"
+  },
+  "gemini-embedding-001": {
+    "artifact": "google/gemma_pytorch-gemma2",
+    "basis": "usage_fit",
+    "source": "https://pedrovidigal.com/ai-operations/05-gemini-embedding-aggregation/"
+  },
+  "gemini-embedding-2": {
+    "artifact": "google/gemma_pytorch-gemma2",
+    "basis": "usage_fit",
+    "source": "https://github.com/hakari-bench/hakari-bench/blob/8d8c8ee8d608086a0e897979af60e3878c4ccb76/docs/model_specific_benchmarking_notes.md"
+  },
   "gemma-4-26b-a4b-it": {
     "artifact": "google/gemma-4-26B-A4B-it",
     "basis": "checkpoint",
@@ -199,6 +219,11 @@
     "encoding": "o200k_base",
     "source": "https://github.com/williamliu-ai/token-count-compare/blob/c66f57da4ba4f9980d3002a30a448fa6fac8e143/results/verification-counts-only-2026-10-12.json"
   },
+  "gpt-6-astra-healthcare": {
+    "base_model": "gpt-6-astra",
+    "basis": "configured_model",
+    "source": "https://help.openai.com/en/articles/20001656-healthcare-model-configurations-in-the-openai-api"
+  },
   "gpt-6-luna": {
     "basis": "measured_o200k",
     "encoding": "o200k_base",
@@ -214,6 +239,11 @@
     "encoding": "o200k_base",
     "source": "https://github.com/jeonghoon-ad/learning-to-read-events/tree/88c799958057a4af1fbc401929c1c07bd6a2b980/s5_room_swap/results/openai"
   },
+  "gpt-6.1-sol-healthcare": {
+    "base_model": "gpt-6.1-sol",
+    "basis": "configured_model",
+    "source": "https://help.openai.com/en/articles/20001656-healthcare-model-configurations-in-the-openai-api"
+  },
   "gpt-6.1-terra": {
     "basis": "measured_o200k",
     "encoding": "o200k_base",
@@ -224,10 +254,32 @@
     "encoding": "o200k_base",
     "source": "https://github.com/JohnnyTheTank/triple-action-poker-bench/tree/c70356f131fe0616efb299c9b3de457ffc503c11/runs"
   },
+  "gpt-6.2-astra-healthcare": {
+    "base_model": "gpt-6.2-astra",
+    "basis": "configured_model",
+    "source": "https://help.openai.com/en/articles/20001656-healthcare-model-configurations-in-the-openai-api"
+  },
   "gpt-6.2-sol": {
     "basis": "measured_o200k",
     "encoding": "o200k_base",
     "source": "https://github.com/jeonghoon-ad/learning-to-read-events/tree/88c799958057a4af1fbc401929c1c07bd6a2b980/s5_room_swap/results/openai_gpt-6.2-sol"
+  },
+  "gpt-6.2-sol-healthcare": {
+    "base_model": "gpt-6.2-sol",
+    "basis": "configured_model",
+    "source": "https://help.openai.com/en/articles/20001656-healthcare-model-configurations-in-the-openai-api"
+  },
+  "grok-4.5": {
+    "basis": "emoji_fit",
+    "source": "https://yfarmx.com/api/model-compare?a=x-ai%2Fgrok-4.5&b=openai%2Fgpt-4o"
+  },
+  "grok-4.6": {
+    "basis": "emoji_fit",
+    "source": "https://yfarmx.com/api/model-compare?a=x-ai%2Fgrok-4.6&b=openai%2Fgpt-4o"
+  },
+  "grok-4.7": {
+    "basis": "emoji_fit",
+    "source": "https://yfarmx.com/api/model-compare?a=x-ai%2Fgrok-4.7&b=openai%2Fgpt-4o"
   },
   "kimi-k2.6": {
     "artifact": "moonshotai/Kimi-K2.6",
@@ -399,6 +451,11 @@
     "basis": "checkpoint",
     "source": "https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16/tree/fb0ee0bc6b3f70342afd8d84cb80dbadbaa8a1fe"
   },
+  "qwen-plus": {
+    "artifact": "Qwen/Qwen3-8B",
+    "basis": "usage_fit",
+    "source": "https://yfarmx.com/api/model-compare?a=qwen%2Fqwen-plus&b=qwen%2Fqwen3-8b"
+  },
   "qwen3-coder-flash": {
     "artifact": "Qwen/Qwen3-Coder-30B-A3B-Instruct",
     "basis": "usage_fit",
@@ -463,6 +520,11 @@
     "artifact": "Qwen/Qwen3.8-2.4T-A95B",
     "basis": "serving_variant",
     "source": "https://huggingface.co/Qwen/Qwen3.8-2.4T-A95B/tree/4f885e51d6bbfee5866446d56d3f96f336c39723"
+  },
+  "qwen3.8-omni-flash": {
+    "artifact": "Qwen/Qwen3.8-2.4T-A95B",
+    "basis": "usage_fit",
+    "source": "https://yfarmx.com/api/model-compare?a=qwen%2Fqwen3.8-omni-flash&b=qwen%2Fqwen3.8-2.4t-a95b"
   },
   "qwen4-35b-a3b": {
     "artifact": "Qwen/Qwen4-35B-A3B",

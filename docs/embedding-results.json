@@ -1,0 +1,214 @@
+{
+  "revisions": {
+    "pydantic": "e2a2da21618b51f292955c0e2e4d4014f0b78177",
+    "ruby": "968f2a73b74e8f13c5e3ec08fb6e0bf07fe47661",
+    "llm": "bb8987c66cb4a76787252ee068a2b60cfa515c35"
+  },
+  "models": {
+    "gemini-embedding-001": {
+      "candidate": "gemini-embedding-001",
+      "method": "inferred:sentencepiece:61a7b147390c64585d6c3543dd6fc636906c9af3865a5548f27f31aee1d4c8e2",
+      "requests": [
+        {
+          "texts": [
+            "Hello, world!"
+          ],
+          "observed": 4,
+          "raw_candidate": 4,
+          "raw_generic": 4,
+          "records": [
+            "tests/cassettes/test_embeddings/TestGoogle.test_vertex_query.yaml"
+          ]
+        }
+      ]
+    },
+    "gemini-embedding-2": {
+      "candidate": "gemini-embedding-2",
+      "method": "inferred:sentencepiece:61a7b147390c64585d6c3543dd6fc636906c9af3865a5548f27f31aee1d4c8e2",
+      "requests": [
+        {
+          "texts": [
+            "First text",
+            "Second text"
+          ],
+          "observed": 4,
+          "raw_candidate": 4,
+          "raw_generic": 4,
+          "records": [
+            "tests/cassettes/test_gemini/test_embedding_batch.yaml"
+          ]
+        },
+        {
+          "texts": [
+            "Ruby is a programmer's best friend"
+          ],
+          "observed": 8,
+          "raw_candidate": 8,
+          "raw_generic": 7,
+          "records": [
+            "spec/fixtures/vcr_cassettes/embedding_multimodal_embeddings_gemini_gemini-embedding-2_embeds_text_with_custom_dimensions.yml"
+          ]
+        },
+        {
+          "texts": [
+            "Some text goes here"
+          ],
+          "observed": 4,
+          "raw_candidate": 4,
+          "raw_generic": 4,
+          "records": [
+            "tests/cassettes/test_gemini/test_embedding[gemini-embedding-2-768].yaml",
+            "tests/cassettes/test_gemini/test_embedding[gemini-embedding-2].yaml"
+          ]
+        },
+        {
+          "texts": [
+            "task: classification | query: hello"
+          ],
+          "observed": 7,
+          "raw_candidate": 7,
+          "raw_generic": 7,
+          "records": [
+            "tests/cassettes/test_embeddings/test_google_task_prefix[symmetric-query].yaml",
+            "tests/cassettes/test_embeddings/test_google_task_prefix[task-type-ignored-on-embedding-2].yaml"
+          ]
+        },
+        {
+          "texts": [
+            "task: clustering | query: hello"
+          ],
+          "observed": 7,
+          "raw_candidate": 7,
+          "raw_generic": 7,
+          "records": [
+            "tests/cassettes/test_embeddings/test_google_task_prefix[symmetric-document-ignores-title].yaml"
+          ]
+        },
+        {
+          "texts": [
+            "task: question answering | query: Hello, world!"
+          ],
+          "observed": 11,
+          "raw_candidate": 11,
+          "raw_generic": 11,
+          "records": [
+            "tests/cassettes/test_embeddings/test_google_task_prefix[asymmetric-query].yaml",
+            "tests/cassettes/test_embeddings/test_google_task_prefix_vertex.yaml"
+          ]
+        },
+        {
+          "texts": [
+            "task: search result | query: Hello, world!"
+          ],
+          "observed": 11,
+          "raw_candidate": 11,
+          "raw_generic": 11,
+          "records": [
+            "tests/cassettes/test_embeddings/test_google_task_prefix[default-query].yaml"
+          ]
+        },
+        {
+          "texts": [
+            "task: sentence similarity | query: hello"
+          ],
+          "observed": 8,
+          "raw_candidate": 8,
+          "raw_generic": 8,
+          "records": [
+            "tests/cassettes/test_embeddings/test_google_task_prefix[symmetric-sentence-similarity-ignores-title].yaml"
+          ]
+        },
+        {
+          "texts": [
+            "title: Greeting | text: hello"
+          ],
+          "observed": 7,
+          "raw_candidate": 7,
+          "raw_generic": 7,
+          "records": [
+            "tests/cassettes/test_embeddings/test_google_task_prefix[asymmetric-document-with-title].yaml"
+          ]
+        },
+        {
+          "texts": [
+            "title: custom | text: hello"
+          ],
+          "observed": 7,
+          "raw_candidate": 7,
+          "raw_generic": 7,
+          "records": [
+            "tests/cassettes/test_embeddings/test_google_task_prefix[raw-passthrough].yaml"
+          ]
+        },
+        {
+          "texts": [
+            "title: none | text: hello"
+          ],
+          "observed": 7,
+          "raw_candidate": 7,
+          "raw_generic": 7,
+          "records": [
+            "tests/cassettes/test_embeddings/test_google_task_prefix[asymmetric-document-empty-title].yaml"
+          ]
+        },
+        {
+          "texts": [
+            "title: none | text: hello",
+            "title: none | text: world"
+          ],
+          "observed": 14,
+          "raw_candidate": 14,
+          "raw_generic": 14,
+          "records": [
+            "tests/cassettes/test_embeddings/test_google_task_prefix[asymmetric-document-no-title].yaml"
+          ]
+        }
+      ]
+    },
+    "mistral-embed": {
+      "candidate": "mistralai/Mistral-7B-Instruct-v0.3",
+      "method": "tokenizer.json:e553af6fff7d7ad76e830608b218c5c0b0822998d5a1a96099a74cd3c1cb1a49",
+      "requests": [
+        {
+          "texts": [
+            "Ruby",
+            "Python",
+            "JavaScript"
+          ],
+          "observed": 9,
+          "raw_candidate": 3,
+          "raw_generic": 4,
+          "records": [
+            "spec/fixtures/vcr_cassettes/embedding_basic_functionality_mistral_mistral-embed_can_handle_multiple_texts.yml"
+          ]
+        },
+        {
+          "texts": [
+            "Ruby is a programmer's best friend"
+          ],
+          "observed": 11,
+          "raw_candidate": 9,
+          "raw_generic": 7,
+          "records": [
+            "spec/fixtures/vcr_cassettes/embedding_basic_functionality_mistral_mistral-embed_can_handle_a_single_text.yml"
+          ]
+        },
+        {
+          "texts": [
+            "Ruby is great"
+          ],
+          "observed": 5,
+          "raw_candidate": 3,
+          "raw_generic": 3,
+          "records": [
+            "spec/fixtures/vcr_cassettes/embedding_basic_functionality_mistral_mistral-embed_handles_single-string_arrays_consistently.yml"
+          ]
+        }
+      ]
+    }
+  },
+  "gemma2_local_reference_matches": {
+    "common_prompts": 31,
+    "tokenizer_edges": 56
+  }
+}

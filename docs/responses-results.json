@@ -237,21 +237,21 @@
     },
     "gemini-4-argon": {
       "code": {
-        "raw": 413,
+        "raw": 417,
         "request": 439,
-        "request_minus_raw": 26,
+        "request_minus_raw": 22,
         "runs": 5
       },
       "extract": {
-        "raw": 962,
+        "raw": 1130,
         "request": 1151,
-        "request_minus_raw": 189,
+        "request_minus_raw": 21,
         "runs": 5
       },
       "speed": {
-        "raw": 44,
+        "raw": 46,
         "request": 76,
-        "request_minus_raw": 32,
+        "request_minus_raw": 30,
         "runs": 5
       }
     },

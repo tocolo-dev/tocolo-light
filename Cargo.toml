@@ -1,6 +1,6 @@
 [package]
 name = "lexcount"
-version = "1.4.0"
+version = "1.5.0"
 edition = "2024"
 license = "MIT"
 description = "Offline model-aware text token counting and multimodal input estimation"
@@ -49,3 +49,5 @@ ruzstd = "0.9.1"
 unicode-general-category = "=1.1.0"
 unicode-normalization = "=0.1.24"
 sentencepiece = { version = "=0.14.0", features = ["static"] }
+emojis = "=0.9.1"
+unicode-segmentation = "=1.13.3"

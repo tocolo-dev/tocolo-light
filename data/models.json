@@ -563,7 +563,8 @@
     "provider": "mistral",
     "task": "generation",
     "released": "2024-05-29",
-    "backend": "proxy"
+    "backend": "inferred",
+    "artifact": "mistralai/Mistral-Large-3-675B-Instruct-2512"
   },
   {
     "id": "command-a-03-2025",
@@ -937,7 +938,8 @@
     "provider": "google",
     "task": "reasoning",
     "released": "2026-10-13",
-    "backend": "proxy"
+    "backend": "inferred",
+    "artifact": "google/gemma_pytorch"
   },
   {
     "id": "gemini-4-carbon",
@@ -965,14 +967,16 @@
     "provider": "google",
     "task": "embedding",
     "released": "2025-07-14",
-    "backend": "proxy"
+    "backend": "inferred",
+    "artifact": "google/gemma_pytorch-gemma2"
   },
   {
     "id": "gemini-embedding-2",
     "provider": "google",
     "task": "embedding",
     "released": "2026-04-22",
-    "backend": "proxy"
+    "backend": "inferred",
+    "artifact": "google/gemma_pytorch-gemma2"
   },
   {
     "id": "gemini-flash-latest",
@@ -1422,7 +1426,7 @@
     "provider": "openai",
     "task": "reasoning",
     "released": "2026-11-24",
-    "backend": "proxy"
+    "backend": "inferred"
   },
   {
     "id": "gpt-6-luna",
@@ -1450,7 +1454,7 @@
     "provider": "openai",
     "task": "reasoning",
     "released": "2026-11-24",
-    "backend": "proxy"
+    "backend": "inferred"
   },
   {
     "id": "gpt-6.1-terra",
@@ -1471,7 +1475,7 @@
     "provider": "openai",
     "task": "reasoning",
     "released": "2026-11-24",
-    "backend": "proxy"
+    "backend": "inferred"
   },
   {
     "id": "gpt-6.2-sol",
@@ -1485,7 +1489,7 @@
     "provider": "openai",
     "task": "reasoning",
     "released": "2026-11-24",
-    "backend": "proxy"
+    "backend": "inferred"
   },
   {
     "id": "gpt-daybreak-blue-latest",
@@ -1534,21 +1538,21 @@
     "provider": "xai",
     "task": "reasoning",
     "released": "2026-07-08",
-    "backend": "proxy"
+    "backend": "inferred"
   },
   {
     "id": "grok-4.6",
     "provider": "xai",
     "task": "reasoning",
     "released": "2026-08-12",
-    "backend": "proxy"
+    "backend": "inferred"
   },
   {
     "id": "grok-4.7",
     "provider": "xai",
     "task": "reasoning",
     "released": "2026-09-21",
-    "backend": "proxy"
+    "backend": "inferred"
   },
   {
     "id": "intfloat/e5-large-v2",
@@ -1988,7 +1992,8 @@
     "provider": "alibaba",
     "task": "reasoning",
     "released": "2024-01-25",
-    "backend": "proxy"
+    "backend": "inferred",
+    "artifact": "Qwen/Qwen3-8B"
   },
   {
     "id": "qwen-plus-character",
@@ -2180,7 +2185,8 @@
     "provider": "alibaba",
     "task": "reasoning",
     "released": "2026-09-17",
-    "backend": "proxy"
+    "backend": "inferred",
+    "artifact": "Qwen/Qwen3.8-2.4T-A95B"
   },
   {
     "id": "qwen4-35b-a3b",

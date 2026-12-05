@@ -62,6 +62,16 @@
       "clean_pairs_sha256": "4486e79bcfa12358e11e2c4e898cfd3405ee0255eb832c44d304b2445675ff09",
       "source": "https://yfarmx.com/api/model-compare?a=z-ai%2Fglm-5v-turbo&b=z-ai%2Fglm-4.5"
     },
+    "qwen-plus": {
+      "target": "qwen/qwen-plus",
+      "control": "qwen/qwen3-8b",
+      "target_date": "2026-08-21",
+      "control_date": "2026-08-21",
+      "matched": 50,
+      "of_50_excluded": 0,
+      "clean_pairs_sha256": "44b012d97cc0b1ed09aff695d9021885ce7b2881709c6ae0b6d9aca5af4fabf0",
+      "source": "https://yfarmx.com/api/model-compare?a=qwen%2Fqwen-plus&b=qwen%2Fqwen3-8b"
+    },
     "qwen3-coder-flash": {
       "target": "qwen/qwen3-coder-flash",
       "control": "qwen/qwen3-coder-30b-a3b-instruct",
@@ -111,6 +121,16 @@
       "of_50_excluded": 0,
       "clean_pairs_sha256": "3b055bd0f56391f154cbbe0a9139dc9d47aeb19fa8931db449f81d6d819c8eb0",
       "source": "https://yfarmx.com/api/model-compare?a=qwen%2Fqwen3.7-max&b=qwen%2Fqwen3.5-35b-a3b"
+    },
+    "qwen3.8-omni-flash": {
+      "target": "qwen/qwen3.8-omni-flash",
+      "control": "qwen/qwen3.8-2.4t-a95b",
+      "target_date": "2026-10-05",
+      "control_date": "2026-10-05",
+      "matched": 47,
+      "of_50_excluded": 1,
+      "clean_pairs_sha256": "963378966d009c15ff650e978ef130074094cdaef5c2d8b13fa1124dfaa83c05",
+      "source": "https://yfarmx.com/api/model-compare?a=qwen%2Fqwen3.8-omni-flash&b=qwen%2Fqwen3.8-2.4t-a95b"
     },
     "sonar": {
       "target": "perplexity/sonar",

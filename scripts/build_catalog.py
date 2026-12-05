@@ -127,6 +127,8 @@ def add(model, provider, task="generation", date=None, artifact=None):
         backend = {
             "published_tokenizer": "artifact",
             "usage_fit": "inferred",
+            "emoji_fit": "inferred",
+            "partial_fit": "inferred",
             "measured_o200k": "measured_o200k",
         }.get(mapping["basis"], "reference")
     models[model] = {
@@ -217,6 +219,18 @@ for repo in pins:
         else "generation"
     )
     add(repo, repo.split("/")[0], task, artifact=repo)
+# A configured route inherits only the raw text tokenizer of its named model.
+# All inherited routes keep estimate quality, independent of the base model.
+for route, mapping in text_mappings.items():
+    if mapping["basis"] != "configured_model":
+        continue
+    base = models[mapping["base_model"]]
+    if base["backend"] == "inferred" and "artifact" in base:
+        models[route]["artifact"] = base["artifact"]
+    elif base["backend"] != "measured_o200k":
+        raise ValueError(f"Unreviewed tokenizer inheritance for {route}")
+    models[route]["backend"] = "inferred"
+
 (ROOT / "data/models.json").write_text(
     json.dumps(sorted(models.values(), key=lambda m: m["id"]), indent=2) + "\n"
 )

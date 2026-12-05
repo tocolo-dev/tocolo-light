@@ -19,3 +19,5 @@ The four Google evaluation prompts are from gnana70's gemini-4-hydrogen-tests.
 See docs/licenses/gemini-4-hydrogen-tests.txt.
 
 The archived token deltas in docs/differential-results.json are derived from the MIT-licensed stealthprint project. See docs/licenses/stealthprint.txt. The aggregate comparisons in docs/hosted-comparisons.json are attributed to YFarmX AI Fingerprinting under its published citation terms.
+
+The embedding evaluation includes short request examples and measurements from PydanticAI, RubyLLM and llm-gemini. Their notices are in docs/licenses/pydantic-ai.txt, ruby-llm.txt and llm-gemini.txt. The diagnostic comparison credits YFarmX AI Fingerprinting. Its public sample text and hosted measurement vectors are fetched only by the optional evaluation script.

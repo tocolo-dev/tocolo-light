@@ -188,7 +188,7 @@
     },
     "grok-4.5": {
       "unique_inputs": 48,
-      "method": "o200k_base_proxy",
+      "method": "grok_emoji_o200k_v1",
       "native": {
         "fixed_context": 235,
         "training": {
@@ -234,7 +234,7 @@
     },
     "grok-4.6": {
       "unique_inputs": 35,
-      "method": "o200k_base_proxy",
+      "method": "grok_emoji_o200k_v1",
       "native": {
         "fixed_context": 232,
         "training": {
@@ -280,7 +280,7 @@
     },
     "grok-4.7": {
       "unique_inputs": 47,
-      "method": "o200k_base_proxy",
+      "method": "grok_emoji_o200k_v1",
       "native": {
         "fixed_context": 1271,
         "training": {

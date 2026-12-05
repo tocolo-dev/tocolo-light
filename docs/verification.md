@@ -1,5 +1,9 @@
 # Release verification
 
+## 1.5.0
+
+On macOS arm64, all 41 Rust checks passed in release mode with the full cache and ignored integration tests enabled. Rust formatting and Clippy passed. The installed Python wheel and Node tarball passed their native binding tests. The 59-route diagnostic report and the embedding request report each reproduced byte for byte offline. The diagnostic report covers 2,938 usable recorded observations. Linux and Windows verification is configured in CI and remains unverified for this release. [Diagnostic validation](diagnostic-validation.md) · [Inventory by model](models.md)
+
 ## 1.4.0
 
 On macOS arm64, the 40 Rust checks passed again with the full tokenizer cache, including all original 152 IDs on the shared inputs. Rust formatting and Clippy passed. The installed Python and Node archives passed the binding smoke tests. The 13 hosted comparisons verified from their public records and again from the offline cache. The 12-route differential report reproduced byte for byte offline. [Hosted comparisons and limitations](hosted-validation.md)
