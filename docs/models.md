@@ -2,6 +2,34 @@
 
 The catalog contains 314 case-sensitive IDs. The cohort column identifies the 152 IDs that used the generic estimator in 1.1.0. An external tokenizer must be installed to use its counts. [Validation by model](proxy-coverage.md) · [Artifact hashes, revisions and terms](../data/artifacts.json)
 
+| Provider or repository namespace | Catalog IDs | Generic estimates |
+| --- | ---: | ---: |
+| [alibaba](#alibaba) | 34 | 15 |
+| [amazon-bedrock](#amazon-bedrock) | 9 | 4 |
+| [anthropic](#anthropic) | 20 | 0 |
+| [BAAI](#baai) | 4 | 0 |
+| [cohere](#cohere) | 19 | 0 |
+| [deepseek](#deepseek) | 4 | 0 |
+| [deepseek-ai](#deepseek-ai) | 7 | 0 |
+| [google](#google) | 42 | 11 |
+| [HuggingFaceTB](#huggingfacetb) | 1 | 0 |
+| [intfloat](#intfloat) | 2 | 0 |
+| [meta-llama](#meta-llama) | 4 | 0 |
+| [microsoft](#microsoft) | 2 | 0 |
+| [minimax](#minimax) | 9 | 0 |
+| [MiniMaxAI](#minimaxai) | 5 | 0 |
+| [mistral](#mistral) | 19 | 3 |
+| [mistralai](#mistralai) | 3 | 0 |
+| [moonshotai](#moonshotai) | 6 | 0 |
+| [nvidia](#nvidia) | 6 | 0 |
+| [openai](#openai) | 49 | 6 |
+| [perplexity](#perplexity) | 4 | 2 |
+| [Qwen](#qwen) | 27 | 0 |
+| [sentence-transformers](#sentence-transformers) | 2 | 0 |
+| [xai](#xai) | 7 | 7 |
+| [zai](#zai) | 21 | 3 |
+| [zai-org](#zai-org) | 8 | 0 |
+
 ## alibaba
 
 | Identifier | Text method | External tokenizer | In cohort |
@@ -16,7 +44,7 @@ The catalog contains 314 case-sensitive IDs. The cohort column identifies the 15
 | `qwen-plus-character` | Generic estimate | — | Yes |
 | `qwen-plus-character-ja` | Generic estimate | — | Yes |
 | `qwen-vl-ocr` | Generic estimate | — | Yes |
-| `qwen3-coder-flash` | Generic estimate | — | Yes |
+| `qwen3-coder-flash` | [Inferred family tokenizer](https://yfarmx.com/api/model-compare?a=qwen%2Fqwen3-coder-flash&b=qwen%2Fqwen3-coder-30b-a3b-instruct) | `Qwen/Qwen3-Coder-30B-A3B-Instruct` | Yes |
 | `qwen3-omni-flash` | Generic estimate | — | Yes |
 | `qwen3-vl-30b-a3b` | [Checkpoint or SDK reference](https://huggingface.co/Qwen/Qwen3-VL-30B-A3B-Instruct/tree/9c4b90e1e4ba969fd3b5378b57d966d725f1b86c) | `Qwen/Qwen3-VL-30B-A3B-Instruct` | Yes |
 | `qwen3-vl-plus` | Generic estimate | — | Yes |
@@ -30,10 +58,10 @@ The catalog contains 314 case-sensitive IDs. The cohort column identifies the 15
 | `qwen3.5-plus` | [Checkpoint or SDK reference](https://huggingface.co/Qwen/Qwen3.5-397B-A17B/tree/8472618112abcbd45acbcdc58436aff4233c23f7) | `Qwen/Qwen3.5-397B-A17B` | Yes |
 | `qwen3.6-27b` | Published tokenizer | `Qwen/Qwen3.6-27B` | — |
 | `qwen3.6-35b-a3b` | [Checkpoint or SDK reference](https://huggingface.co/Qwen/Qwen3.6-35B-A3B/tree/345d467b117d1fd5eda9b879a5988de9ae5f47a7) | `Qwen/Qwen3.6-35B-A3B` | Yes |
-| `qwen3.6-flash` | Generic estimate | — | Yes |
-| `qwen3.6-plus` | Generic estimate | — | Yes |
-| `qwen3.7-flash` | Generic estimate | — | Yes |
-| `qwen3.7-max` | Generic estimate | — | Yes |
+| `qwen3.6-flash` | [Inferred family tokenizer](https://yfarmx.com/api/model-compare?a=qwen%2Fqwen3.6-flash&b=qwen%2Fqwen3.5-35b-a3b) | `Qwen/Qwen3.5-35B-A3B` | Yes |
+| `qwen3.6-plus` | [Inferred family tokenizer](https://yfarmx.com/api/model-compare?a=qwen%2Fqwen3.6-plus&b=qwen%2Fqwen3.5-35b-a3b) | `Qwen/Qwen3.5-35B-A3B` | Yes |
+| `qwen3.7-flash` | [Inferred family tokenizer](https://yfarmx.com/api/model-compare?a=qwen%2Fqwen3.7-flash&b=qwen%2Fqwen3.5-35b-a3b) | `Qwen/Qwen3.5-35B-A3B` | Yes |
+| `qwen3.7-max` | [Inferred family tokenizer](https://yfarmx.com/api/model-compare?a=qwen%2Fqwen3.7-max&b=qwen%2Fqwen3.5-35b-a3b) | `Qwen/Qwen3.5-35B-A3B` | Yes |
 | `qwen3.7-plus` | [Inferred family tokenizer](https://github.com/tokenwaster/llm-testing-public/blob/0edab2520244ef34e1572959d0b3c1be335a46a4/reports/models/qwen3.7-plus.html) | `Qwen/Qwen3.5-35B-A3B` | Yes |
 | `qwen3.8-flash` | [Checkpoint or SDK reference](https://huggingface.co/Qwen/Qwen3.8-Flash-Next/tree/812d96e10a0dd82b69d749e68693698cf6c36daa) | `Qwen/Qwen3.8-Flash-Next` | Yes |
 | `qwen3.8-max` | [Checkpoint or SDK reference](https://huggingface.co/Qwen/Qwen3.8-2.4T-A95B/tree/4f885e51d6bbfee5866446d56d3f96f336c39723) | `Qwen/Qwen3.8-2.4T-A95B` | Yes |
@@ -143,7 +171,7 @@ The catalog contains 314 case-sensitive IDs. The cohort column identifies the 15
 | `gemini-2.0-flash-lite` | Checkpoint or SDK reference | `google/gemma_pytorch` | — |
 | `gemini-2.0-flash-lite-001` | Checkpoint or SDK reference | `google/gemma_pytorch` | — |
 | `gemini-2.5-flash` | Checkpoint or SDK reference | `google/gemma_pytorch` | — |
-| `gemini-2.5-flash-image` | Generic estimate | — | Yes |
+| `gemini-2.5-flash-image` | [Inferred family tokenizer](https://yfarmx.com/api/model-compare?a=google%2Fgemini-2.5-flash-image&b=google%2Fgemini-2.5-pro) | `google/gemma_pytorch` | Yes |
 | `gemini-2.5-flash-lite` | Checkpoint or SDK reference | `google/gemma_pytorch` | — |
 | `gemini-2.5-flash-lite-preview-06-17` | Checkpoint or SDK reference | `google/gemma_pytorch` | — |
 | `gemini-2.5-flash-preview-04-17` | Checkpoint or SDK reference | `google/gemma_pytorch` | — |
@@ -155,9 +183,9 @@ The catalog contains 314 case-sensitive IDs. The cohort column identifies the 15
 | `gemini-3-flash-preview` | Checkpoint or SDK reference | `google/gemma_pytorch` | — |
 | `gemini-3-pro-image` | Generic estimate | — | Yes |
 | `gemini-3-pro-preview` | Checkpoint or SDK reference | `google/gemma_pytorch` | — |
-| `gemini-3.1-flash-image` | Generic estimate | — | Yes |
+| `gemini-3.1-flash-image` | [Inferred family tokenizer](https://yfarmx.com/api/model-compare?a=google%2Fgemini-3.1-flash-image&b=google%2Fgemini-2.5-pro) | `google/gemma_pytorch` | Yes |
 | `gemini-3.1-flash-lite` | Checkpoint or SDK reference | `google/gemma-4-E4B-it` | — |
-| `gemini-3.1-flash-lite-image` | Generic estimate | — | Yes |
+| `gemini-3.1-flash-lite-image` | [Inferred family tokenizer](https://yfarmx.com/api/model-compare?a=google%2Fgemini-3.1-flash-lite-image&b=google%2Fgemini-2.5-pro) | `google/gemma_pytorch` | Yes |
 | `gemini-3.1-flash-live-preview` | Generic estimate | — | Yes |
 | `gemini-3.1-pro-preview` | Checkpoint or SDK reference | `google/gemma-4-E4B-it` | — |
 | `gemini-3.1-pro-preview-customtools` | [Checkpoint or SDK reference](https://ai.google.dev/gemini-api/docs/pricing) | `google/gemma-4-E4B-it` | Yes |
@@ -238,7 +266,7 @@ The catalog contains 314 case-sensitive IDs. The cohort column identifies the 15
 
 | Identifier | Text method | External tokenizer | In cohort |
 | --- | --- | --- | --- |
-| `codestral-2508` | Generic estimate | — | Yes |
+| `codestral-2508` | [Inferred family tokenizer](https://yfarmx.com/api/model-compare?a=mistralai%2Fcodestral-2508&b=mistralai%2Fmistral-large-2512) | `mistralai/Mistral-Large-3-675B-Instruct-2512` | Yes |
 | `codestral-latest` | Generic estimate | — | Yes |
 | `magistral-medium-latest` | Generic estimate | — | Yes |
 | `ministral-14b-2512` | [Checkpoint or SDK reference](https://huggingface.co/mistralai/Ministral-3-14B-Instruct-2512/tree/d5c22c88d8d86ab6a1eb7a0a804720a111810dee) | `mistralai/Ministral-3-14B-Instruct-2512` | Yes |
@@ -346,9 +374,9 @@ The catalog contains 314 case-sensitive IDs. The cohort column identifies the 15
 
 | Identifier | Text method | External tokenizer | In cohort |
 | --- | --- | --- | --- |
-| `sonar` | Generic estimate | — | Yes |
+| `sonar` | [Inferred family tokenizer](https://yfarmx.com/api/model-compare?a=perplexity%2Fsonar&b=meta-llama%2Fllama-3.3-70b-instruct) | `meta-llama/Llama-3.3-70B-Instruct` | Yes |
 | `sonar-deep-research` | Generic estimate | — | Yes |
-| `sonar-pro` | Generic estimate | — | Yes |
+| `sonar-pro` | [Inferred family tokenizer](https://yfarmx.com/api/model-compare?a=perplexity%2Fsonar-pro&b=meta-llama%2Fllama-3.3-70b-instruct) | `meta-llama/Llama-3.3-70B-Instruct` | Yes |
 | `sonar-reasoning-pro` | Generic estimate | — | Yes |
 
 ## Qwen
@@ -418,7 +446,7 @@ The catalog contains 314 case-sensitive IDs. The cohort column identifies the 15
 | `glm-4.7-flash` | [Checkpoint or SDK reference](https://huggingface.co/zai-org/GLM-4.7-Flash/tree/7dd20894a642a0aa287e9827cb1a1f7f91386b67) | `zai-org/GLM-4.7-Flash` | Yes |
 | `glm-4.7-flashx` | Generic estimate | — | Yes |
 | `glm-5` | Published tokenizer | `zai-org/GLM-5` | — |
-| `glm-5-turbo` | Generic estimate | — | Yes |
+| `glm-5-turbo` | [Inferred family tokenizer](https://yfarmx.com/api/model-compare?a=z-ai%2Fglm-5-turbo&b=z-ai%2Fglm-5) | `zai-org/GLM-5` | Yes |
 | `glm-5.1` | Published tokenizer | `zai-org/GLM-5.1` | — |
 | `glm-5.2` | Published tokenizer | `zai-org/GLM-5.2` | — |
 | `glm-5.3` | Published tokenizer | `zai-org/GLM-5.3` | — |
@@ -426,7 +454,7 @@ The catalog contains 314 case-sensitive IDs. The cohort column identifies the 15
 | `glm-5.3-flashx` | [Checkpoint or SDK reference](https://docs.z.ai/guides/vlm/glm-5.3-flash) | `zai-org/GLM-5.3-Flash` | Yes |
 | `glm-5.3-flashx-legal` | Generic estimate | — | Yes |
 | `glm-5.4` | [Inferred family tokenizer](https://huggingface.co/datasets/AJ-Gonzalez/glm-5.4-reasoning-145x/tree/92d72b08352378b68f436a27f1f61a38dbc1850b) | `zai-org/GLM-5.3` | Yes |
-| `glm-5v-turbo` | Generic estimate | — | Yes |
+| `glm-5v-turbo` | [Inferred family tokenizer](https://yfarmx.com/api/model-compare?a=z-ai%2Fglm-5v-turbo&b=z-ai%2Fglm-4.5) | `zai-org/GLM-4.5` | Yes |
 
 ## zai-org
 

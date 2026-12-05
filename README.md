@@ -25,7 +25,7 @@ fn main() -> Result<(), lexcount::Error> {
 }
 ```
 
-## Coverage in 1.3.0
+## Coverage in 1.4.0
 
 The December 5, 2026 catalog contains **314 identifiers**. These include provider aliases, snapshots, and open-weight repositories. Of the entries with known release dates, 71 fall between June 5 and December 5, 2026. The catalog covers generation, reasoning, embeddings, and reranking. Each entry reports its text backend and supported media calculations. [Browse all 314 IDs by provider and counting method](docs/models.md) · [Machine-readable catalog](data/models.json)
 
@@ -35,12 +35,12 @@ The December 5, 2026 catalog contains **314 identifiers**. These include provide
 | Pinned model tokenizer | 104 | Exact raw counts for the installed artifact, including the 19 published Cohere tokenizers |
 | Reconstructed Claude tokenizer | 20 | Bundled model-specific estimates derived from measured vocabularies and boundary rules |
 | Published reference or corresponding checkpoint | 75 | Estimates using the pinned local reference, including 19 Gemini SDK mappings, Kimi, Qwen, MiniMax, GLM, Mistral and Nemotron |
-| Inferred from recorded counts | 15 | Eight use family artifacts and seven GPT-6 IDs use bundled o200k_base. All retain estimate quality |
-| General proxy | 64 | Uncalibrated o200k_base estimate, including Gemini 4, Grok 4.x and Amazon Nova |
+| Inferred from recorded counts | 28 | Twenty-one use family artifacts and seven GPT-6 IDs use bundled o200k_base. All retain estimate quality |
+| General proxy | 51 | Uncalibrated o200k_base estimate, including Gemini 4, Grok 4.x and Amazon Nova |
 
 A missing external tokenizer also uses a labeled proxy by default. Set `Options { exact_text: true, ..Default::default() }` to require an exact raw-text backend. Unknown identifiers and corrupt installed artifacts produce errors. Special tokens added by request templates, embedding prefixes, paired reranker formatting, prior turns, tool schemas and hidden reasoning require the caller's serialization or provider accounting. The number describes the supplied content.
 
-All 152 IDs that previously used the generic estimate ran on the same 87 prompts. The evaluation gives per-model counts, the previous baseline, and separate comparisons against archived provider usage. [Common-prompt results and limits](docs/proxy-coverage.md) · [Recent GPT, MiniMax and Gemini measurements](docs/frontier-validation.md) · [Claude and Gemini reconstruction](docs/reconstruction.md)
+All 152 IDs that previously used the generic estimate ran on the same 87 prompts. The evaluation gives per-model counts, the previous baseline, and separate comparisons against archived provider usage. [Common-prompt results and limits](docs/proxy-coverage.md) · [Hosted tokenizer comparisons](docs/hosted-validation.md) · [Recent GPT, MiniMax and Gemini measurements](docs/frontier-validation.md) · [Claude and Gemini reconstruction](docs/reconstruction.md)
 
 **37 IDs** have documented image formulas. GPT models use model-specific tile or patch rules and detail levels. Claude uses the applicable 28-pixel patch tier. **23 IDs** support native PDFs. Claude combines local text extraction with a visual allowance of 1,568 tokens per page. Gemini 2.5 uses 258 tokens per page for default native PDF processing. Unsupported model/modality combinations return an error. [Accounting rules and sources](docs/architecture.md)
 

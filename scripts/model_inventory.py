@@ -28,10 +28,19 @@ lines = [
     ),
     "",
 ]
-for provider, group in groupby(
-    sorted(models, key=lambda m: (m["provider"].lower(), m["provider"], m["id"])),
-    key=lambda m: m["provider"],
-):
+ordered = sorted(models, key=lambda m: (m["provider"].lower(), m["provider"], m["id"]))
+lines.extend(
+    [
+        "| Provider or repository namespace | Catalog IDs | Generic estimates |",
+        "| --- | ---: | ---: |",
+    ]
+)
+for provider, group in groupby(ordered, key=lambda m: m["provider"]):
+    entries = list(group)
+    generic = sum(m["backend"] == "proxy" for m in entries)
+    lines.append(f"| [{provider}](#{provider.lower()}) | {len(entries)} | {generic} |")
+lines.append("")
+for provider, group in groupby(ordered, key=lambda m: m["provider"]):
     lines.extend(
         [
             f"## {provider}",

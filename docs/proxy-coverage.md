@@ -1,14 +1,18 @@
 # Evaluating the 152 generic text estimates
 
-Lexcount 1.3.0 tracks the exact set of 152 identifiers that used the generic estimator in 1.1.0. Eighty-one now select a model-specific external tokenizer when provisioned. Seven retain the same numeric counts with a measured GPT-6 mapping. Sixty-four still use the generic estimator. The catalog includes both snapshots and aliases. [All model identifiers](models.md) · [Frozen cohort](../tests/fixtures/proxy_cohort.json) · [Mapping decisions and sources](../data/text_mappings.json)
+Lexcount 1.4.0 tracks the exact set of 152 identifiers that used the generic estimator in 1.1.0. Ninety-four now select a model-specific external tokenizer when provisioned. Seven retain the same numeric counts with a measured GPT-6 mapping. Fifty-one still use the generic estimator. The catalog includes both snapshots and aliases. [All model identifiers](models.md) · [Frozen cohort](../tests/fixtures/proxy_cohort.json) · [Mapping decisions and sources](../data/text_mappings.json)
 
 | Evidence used to select a backend | IDs | Meaning |
 | --- | ---: | --- |
 | Provider publishes the tokenizer for this ID | 19 | Cohere's model-specific files are pinned to a Google Cloud Storage object generation and SHA-256. Strict exact mode accepts the installed file. |
 | Published checkpoint or documented serving variant | 54 | The code runs the corresponding tokenizer locally. Hosted routes can add their own processing or change revisions. |
-| Inferred from recorded requests | 8 | GLM-5.4, Qwen4-Max, Qwen3.7-Plus, MiniMax-M4, Gemini 3.5 Flash-Lite and Gemini 3.6, 3.7 and 3.8 Flash. A model can share counts on a benchmark while tokenizing other inputs differently. |
+| Inferred from recorded requests | 21 | GLM-5.4, Qwen4-Max, Qwen3.7-Plus, MiniMax-M4, Gemini 3.5 Flash-Lite and Gemini 3.6, 3.7 and 3.8 Flash. Thirteen further routes include Qwen, Sonar, GLM, Codestral and Gemini image models. [All thirteen comparisons](hosted-validation.md) |
 | Bundled encoding matched recorded provider counts | 7 | GPT-6 Astra, Sol and Luna matched the original 31 Responses measurements. Separate archives support GPT-6.1 Sol and Terra and GPT-6.2 Sol and Astra. |
-| Generic estimate | 64 | Includes Gemini 4, xAI, Nova, Sonar and several hosted Alibaba variants. See the inventory for each ID. |
+| Generic estimate | 51 | Includes Gemini 4, xAI, Nova, Sonar reasoning and several hosted Alibaba variants. See the inventory for each ID. |
+
+## Why the evaluation sizes differ
+
+A case is one input in a particular evaluation. The 25,000-case Atlas run used 5,000 prompt records, including duplicates, rendered five ways. The 272-case Claude run combined two published code holdouts. The 31-case run used a smaller application suite with recorded counts for specific models. Each source covers a different workload and subset of models. Comparing their percentages directly would conflate model accuracy with the choice of inputs. For comparisons on identical inputs, use the two matrices below. For a matching hosted route, consult its independent service measurements. [Source breakdown and exact matches](reconstruction.md#held-out-and-independent-measurements)
 
 ## Same raw inputs for every model
 
@@ -56,10 +60,10 @@ A separate OpenRouter study also published three identical one-message inputs. I
 | Hosted route | Recorded request totals | Request total minus local raw count |
 | --- | --- | --- |
 | Amazon Nova Pro v1 | 273, 750, 439 | 7, 88, 19 |
-| Codestral 2508 | 277, 687, 433 | 11, 25, 13 |
-| Sonar Pro | 269, 663, 421 | 3, 1, 1 |
+| Codestral 2508 | 277, 687, 433 | 3, 3, 4 |
+| Sonar Pro | 269, 663, 421 | 0, 5, 1 |
 | Grok 4.5 | 473, 946, 634 | 207, 284, 214 |
-| Qwen3.7-Max | 279, 763, 433 | 13, 101, 13 |
+| Qwen3.7-Max | 279, 763, 433 | 10, 15, 11 |
 | Qwen3.7-Plus | 279, 763, 433 | 10, 15, 11 |
 
 Cohere Command A (March 2025) also matched all 25,000 published API counts in LLM Tokens Atlas, spanning 5,000 prompt records rendered five ways. The generic estimate had 6.54% WAPE. Atlas labels its Mistral Medium data as SDK-derived and the upstream mapping uses an older checkpoint. We excluded those rows from current hosted-model accuracy. The earlier 272-case Claude runs combine Rosetta and MultiPL-E holdouts. Those corpora and the 31-prompt provider recording contain different inputs and cover different models. [Atlas dataset](https://huggingface.co/datasets/faraa2m/llm-tokens-atlas/tree/902b42fd4a1fe70c82c3fdf4f276e392b1943bd1) · [Evaluation methods and reproduction](reconstruction.md)

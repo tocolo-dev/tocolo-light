@@ -29,6 +29,11 @@
     "basis": "published_tokenizer",
     "source": "https://docs.cohere.com/docs/tokens-and-tokenizers"
   },
+  "codestral-2508": {
+    "artifact": "mistralai/Mistral-Large-3-675B-Instruct-2512",
+    "basis": "usage_fit",
+    "source": "https://yfarmx.com/api/model-compare?a=mistralai%2Fcodestral-2508&b=mistralai%2Fmistral-large-2512"
+  },
   "command-a-03-2025": {
     "artifact": "cohere-public/command-a-03-2025",
     "basis": "published_tokenizer",
@@ -94,6 +99,21 @@
     "basis": "serving_alias",
     "source": "https://api-docs.deepseek.com/quick_start/pricing/"
   },
+  "gemini-2.5-flash-image": {
+    "artifact": "google/gemma_pytorch",
+    "basis": "usage_fit",
+    "source": "https://yfarmx.com/api/model-compare?a=google%2Fgemini-2.5-flash-image&b=google%2Fgemini-2.5-pro"
+  },
+  "gemini-3.1-flash-image": {
+    "artifact": "google/gemma_pytorch",
+    "basis": "usage_fit",
+    "source": "https://yfarmx.com/api/model-compare?a=google%2Fgemini-3.1-flash-image&b=google%2Fgemini-2.5-pro"
+  },
+  "gemini-3.1-flash-lite-image": {
+    "artifact": "google/gemma_pytorch",
+    "basis": "usage_fit",
+    "source": "https://yfarmx.com/api/model-compare?a=google%2Fgemini-3.1-flash-lite-image&b=google%2Fgemini-2.5-pro"
+  },
   "gemini-3.1-pro-preview-customtools": {
     "artifact": "google/gemma-4-E4B-it",
     "basis": "serving_variant",
@@ -149,6 +169,11 @@
     "basis": "checkpoint",
     "source": "https://huggingface.co/zai-org/GLM-4.7-Flash/tree/7dd20894a642a0aa287e9827cb1a1f7f91386b67"
   },
+  "glm-5-turbo": {
+    "artifact": "zai-org/GLM-5",
+    "basis": "usage_fit",
+    "source": "https://yfarmx.com/api/model-compare?a=z-ai%2Fglm-5-turbo&b=z-ai%2Fglm-5"
+  },
   "glm-5.3-flash": {
     "artifact": "zai-org/GLM-5.3-Flash",
     "basis": "checkpoint",
@@ -163,6 +188,11 @@
     "artifact": "zai-org/GLM-5.3",
     "basis": "usage_fit",
     "source": "https://huggingface.co/datasets/AJ-Gonzalez/glm-5.4-reasoning-145x/tree/92d72b08352378b68f436a27f1f61a38dbc1850b"
+  },
+  "glm-5v-turbo": {
+    "artifact": "zai-org/GLM-4.5",
+    "basis": "usage_fit",
+    "source": "https://yfarmx.com/api/model-compare?a=z-ai%2Fglm-5v-turbo&b=z-ai%2Fglm-4.5"
   },
   "gpt-6-astra": {
     "basis": "measured_o200k",
@@ -369,6 +399,11 @@
     "basis": "checkpoint",
     "source": "https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16/tree/fb0ee0bc6b3f70342afd8d84cb80dbadbaa8a1fe"
   },
+  "qwen3-coder-flash": {
+    "artifact": "Qwen/Qwen3-Coder-30B-A3B-Instruct",
+    "basis": "usage_fit",
+    "source": "https://yfarmx.com/api/model-compare?a=qwen%2Fqwen3-coder-flash&b=qwen%2Fqwen3-coder-30b-a3b-instruct"
+  },
   "qwen3-vl-30b-a3b": {
     "artifact": "Qwen/Qwen3-VL-30B-A3B-Instruct",
     "basis": "serving_variant",
@@ -394,6 +429,26 @@
     "basis": "checkpoint",
     "source": "https://huggingface.co/Qwen/Qwen3.6-35B-A3B/tree/345d467b117d1fd5eda9b879a5988de9ae5f47a7"
   },
+  "qwen3.6-flash": {
+    "artifact": "Qwen/Qwen3.5-35B-A3B",
+    "basis": "usage_fit",
+    "source": "https://yfarmx.com/api/model-compare?a=qwen%2Fqwen3.6-flash&b=qwen%2Fqwen3.5-35b-a3b"
+  },
+  "qwen3.6-plus": {
+    "artifact": "Qwen/Qwen3.5-35B-A3B",
+    "basis": "usage_fit",
+    "source": "https://yfarmx.com/api/model-compare?a=qwen%2Fqwen3.6-plus&b=qwen%2Fqwen3.5-35b-a3b"
+  },
+  "qwen3.7-flash": {
+    "artifact": "Qwen/Qwen3.5-35B-A3B",
+    "basis": "usage_fit",
+    "source": "https://yfarmx.com/api/model-compare?a=qwen%2Fqwen3.7-flash&b=qwen%2Fqwen3.5-35b-a3b"
+  },
+  "qwen3.7-max": {
+    "artifact": "Qwen/Qwen3.5-35B-A3B",
+    "basis": "usage_fit",
+    "source": "https://yfarmx.com/api/model-compare?a=qwen%2Fqwen3.7-max&b=qwen%2Fqwen3.5-35b-a3b"
+  },
   "qwen3.7-plus": {
     "artifact": "Qwen/Qwen3.5-35B-A3B",
     "basis": "usage_fit",
@@ -418,6 +473,16 @@
     "artifact": "Qwen/Qwen4-35B-A3B",
     "basis": "usage_fit",
     "source": "https://huggingface.co/datasets/AJ-Gonzalez/qwen4-max-reasoning-250x/tree/5cd665c093f54824bf202f2240e0f6613c468c94"
+  },
+  "sonar": {
+    "artifact": "meta-llama/Llama-3.3-70B-Instruct",
+    "basis": "usage_fit",
+    "source": "https://yfarmx.com/api/model-compare?a=perplexity%2Fsonar&b=meta-llama%2Fllama-3.3-70b-instruct"
+  },
+  "sonar-pro": {
+    "artifact": "meta-llama/Llama-3.3-70B-Instruct",
+    "basis": "usage_fit",
+    "source": "https://yfarmx.com/api/model-compare?a=perplexity%2Fsonar-pro&b=meta-llama%2Fllama-3.3-70b-instruct"
   },
   "tiny-aya-earth": {
     "artifact": "cohere-public/tiny-aya-earth",

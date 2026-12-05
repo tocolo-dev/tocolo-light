@@ -1,5 +1,9 @@
 # Release verification
 
+## 1.4.0
+
+On macOS arm64, the 40 Rust checks passed again with the full tokenizer cache, including all original 152 IDs on the shared inputs. Rust formatting and Clippy passed. The installed Python and Node archives passed the binding smoke tests. The 13 hosted comparisons verified from their public records and again from the offline cache. The 12-route differential report reproduced byte for byte offline. [Hosted comparisons and limitations](hosted-validation.md)
+
 ## 1.3.0
 
 On macOS arm64, all 40 Rust checks passed in release mode with the full tokenizer cache and ignored integration tests enabled, including the two common-corpus reports. The macOS wheel and npm tarball passed their installed-package smoke tests. Both new archived-request reports reproduced byte for byte offline with the pinned source checkouts. [Public request measurements](frontier-validation.md) · [Cross-model evaluation](proxy-coverage.md)

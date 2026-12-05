@@ -555,7 +555,8 @@
     "provider": "mistral",
     "task": "generation",
     "released": "2025-07-30",
-    "backend": "proxy"
+    "backend": "inferred",
+    "artifact": "mistralai/Mistral-Large-3-675B-Instruct-2512"
   },
   {
     "id": "codestral-latest",
@@ -759,7 +760,8 @@
     "provider": "google",
     "task": "generation",
     "released": "2025-10-02",
-    "backend": "proxy"
+    "backend": "inferred",
+    "artifact": "google/gemma_pytorch"
   },
   {
     "id": "gemini-2.5-flash-lite",
@@ -848,7 +850,8 @@
     "provider": "google",
     "task": "reasoning",
     "released": "2026-05-28",
-    "backend": "proxy"
+    "backend": "inferred",
+    "artifact": "google/gemma_pytorch"
   },
   {
     "id": "gemini-3.1-flash-lite",
@@ -863,7 +866,8 @@
     "provider": "google",
     "task": "reasoning",
     "released": "2026-06-30",
-    "backend": "proxy"
+    "backend": "inferred",
+    "artifact": "google/gemma_pytorch"
   },
   {
     "id": "gemini-3.1-flash-live-preview",
@@ -1113,7 +1117,8 @@
     "provider": "zai",
     "task": "reasoning",
     "released": "2026-03-16",
-    "backend": "proxy"
+    "backend": "inferred",
+    "artifact": "zai-org/GLM-5"
   },
   {
     "id": "glm-5.1",
@@ -1175,7 +1180,8 @@
     "provider": "zai",
     "task": "reasoning",
     "released": "2026-04-01",
-    "backend": "proxy"
+    "backend": "inferred",
+    "artifact": "zai-org/GLM-4.5"
   },
   {
     "id": "google/gemma-4-31B-it",
@@ -2010,7 +2016,8 @@
     "provider": "alibaba",
     "task": "generation",
     "released": "2025-07-28",
-    "backend": "proxy"
+    "backend": "inferred",
+    "artifact": "Qwen/Qwen3-Coder-30B-A3B-Instruct"
   },
   {
     "id": "qwen3-omni-flash",
@@ -2117,28 +2124,32 @@
     "provider": "alibaba",
     "task": "reasoning",
     "released": "2026-04-27",
-    "backend": "proxy"
+    "backend": "inferred",
+    "artifact": "Qwen/Qwen3.5-35B-A3B"
   },
   {
     "id": "qwen3.6-plus",
     "provider": "alibaba",
     "task": "reasoning",
     "released": "2026-04-02",
-    "backend": "proxy"
+    "backend": "inferred",
+    "artifact": "Qwen/Qwen3.5-35B-A3B"
   },
   {
     "id": "qwen3.7-flash",
     "provider": "alibaba",
     "task": "reasoning",
     "released": "2026-07-15",
-    "backend": "proxy"
+    "backend": "inferred",
+    "artifact": "Qwen/Qwen3.5-35B-A3B"
   },
   {
     "id": "qwen3.7-max",
     "provider": "alibaba",
     "task": "reasoning",
     "released": "2026-05-21",
-    "backend": "proxy"
+    "backend": "inferred",
+    "artifact": "Qwen/Qwen3.5-35B-A3B"
   },
   {
     "id": "qwen3.7-plus",
@@ -2206,7 +2217,8 @@
     "provider": "perplexity",
     "task": "generation",
     "released": "2025-01-21",
-    "backend": "proxy"
+    "backend": "inferred",
+    "artifact": "meta-llama/Llama-3.3-70B-Instruct"
   },
   {
     "id": "sonar-deep-research",
@@ -2220,7 +2232,8 @@
     "provider": "perplexity",
     "task": "generation",
     "released": "2025-01-21",
-    "backend": "proxy"
+    "backend": "inferred",
+    "artifact": "meta-llama/Llama-3.3-70B-Instruct"
   },
   {
     "id": "sonar-reasoning-pro",

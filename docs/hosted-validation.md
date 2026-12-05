@@ -1,0 +1,46 @@
+# Comparing hosted token counts on common inputs
+
+## Thirteen inferred text mappings
+
+YFarmX AI Fingerprinting measured the same 50 short diagnostic strings across hosted routes. We compared each target with a hosted control for which Lexcount has a pinned tokenizer or SDK reference. The table counts matching published token counts on probes with clean measurements for both routes. The report records both measurement dates, the exact comparison URL and a SHA-256 digest of the reviewed pairs. Dates matter for hosted aliases. [Source and methodology](https://yfarmx.com/ai/llms/model-fingerprints/) · [Attributed results for every ID](hosted-comparisons.json)
+
+| Target IDs | Hosted control | Matches per target |
+| --- | --- | ---: |
+| qwen3.7-max, qwen3.7-flash, qwen3.6-flash, qwen3.6-plus | Qwen3.5-35B-A3B | 50/50 |
+| qwen3-coder-flash | Qwen3-Coder-30B-A3B-Instruct | 50/50 |
+| sonar, sonar-pro | Llama 3.3 70B Instruct | 50/50 |
+| glm-5-turbo | GLM-5 | 50/50 |
+| glm-5v-turbo | GLM-4.5 | 50/50 |
+| codestral-2508 | Mistral Large 2512 | 50/50 |
+| gemini-2.5-flash-image, gemini-3.1-flash-lite-image | Gemini 2.5 Pro | 50/50 |
+| gemini-3.1-flash-image | Gemini 2.5 Pro | 44/44 |
+
+These are **hosted-to-hosted comparisons**. The shared signature supports trying the control's local tokenizer. It leaves the actual production vocabulary, token boundaries and performance on longer inputs uncertain. The three Gemini mappings use the Google SDK's local text reference for Gemini 2.5 Pro. The libraries continue to report estimate quality for all thirteen IDs. Gemini image-model measurements here cover only text. Separate measurements of prose, code and mixed inputs show variable request overhead even on routes with matching signatures. [Independent three-prompt comparison](proxy-coverage.md#comparisons-with-recorded-service-usage)
+
+Grok 4.7 agreed with the GPT-4o control on 18/50 strings. Amazon Nova Pro and Qwen3.5-35B-A3B agreed on 11/50. Gemini 4 Argon agreed with Gemini 2.5 Pro on 28/50. The public data does not support adopting those controls for these routes. [Grok comparison](https://yfarmx.com/api/model-compare?a=x-ai%2Fgrok-4.7&b=openai%2Fgpt-4o) · [Nova comparison](https://yfarmx.com/api/model-compare?a=amazon%2Fnova-pro-v1&b=qwen%2Fqwen3.5-35b-a3b) · [Gemini comparison](https://yfarmx.com/api/model-compare?a=google%2Fgemini-4-argon&b=google%2Fgemini-2.5-pro)
+
+## Independent local replay across twelve routes
+
+A second archive publishes the full strings and the measured change in request tokens after appending each string to a fixed prefix. This lets the native library compute the same difference locally without fitting request overhead. The 24 probes cover code, symbols, whitespace, accented text, CJK, Thai, emoji and numbers. The archive lacks a few valid counts on the two GPT routes. [Pinned source](https://github.com/majiayu000/stealthprint/tree/f0fad719bf9707ccc3706683bfd4143d108011c0) · [Results by probe](differential-results.json)
+
+| Model | Local raw-text deltas matching recorded deltas | Largest error in tokens |
+| --- | ---: | ---: |
+| Claude Haiku 5.5, DeepSeek V4 Pro, GLM-5.3, Kimi K3.1 Pro, MiniMax M3.1 Flash | 24/24 each | 0 |
+| GPT-5.6 Luna | 23/23 | 0 |
+| GPT-6 Luna | 21/21 | 0 |
+| Grok 4.7 | 8/24 | 17 |
+| Gemini 4 Argon | 2/24 | 15 |
+| Qwen3.7-Plus, Qwen3.8-Flash, Qwen3.8-Max | 0/24 each | 4 |
+
+On all three Qwen routes, 23 raw deltas were one token below the recorded value. The whitespace-only delta was four tokens above it. Removing trailing whitespace from each complete message, including the prefix-only control, reproduced all 24 deltas for each route. This secondary calculation was chosen after seeing the discrepancies. It suggests trimming on the recorded route and needs independent confirmation elsewhere. The default library operation preserves the caller's bytes. [Scoring code](../scripts/score_differential.py)
+
+## Reproduce
+
+The first command downloads published comparison records. Repeating it without the fetch flag checks the saved records offline. The second evaluation reads immutable Git objects and calls the local library. It requires the provisioned tokenizer cache and the shared library path described in the [evaluation instructions](proxy-coverage.md#reproduce-locally).
+
+```sh
+python3 scripts/verify_hosted_comparisons.py --sources sources/hosted --fetch
+python3 scripts/verify_hosted_comparisons.py --sources sources/hosted
+git clone https://github.com/majiayu000/stealthprint sources/stealthprint
+python3 scripts/score_differential.py --archive sources/stealthprint --cache tokenizers --output differential.json
+```

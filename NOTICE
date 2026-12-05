@@ -17,3 +17,5 @@ William Liu AI's token-count-compare and Jesse Weigel's token-counter.
 See docs/licenses/token-count-compare.txt and docs/licenses/token-counter.txt.
 The four Google evaluation prompts are from gnana70's gemini-4-hydrogen-tests.
 See docs/licenses/gemini-4-hydrogen-tests.txt.
+
+The archived token deltas in docs/differential-results.json are derived from the MIT-licensed stealthprint project. See docs/licenses/stealthprint.txt. The aggregate comparisons in docs/hosted-comparisons.json are attributed to YFarmX AI Fingerprinting under its published citation terms.
