@@ -5,7 +5,27 @@ edition = "2024"
 license = "MIT"
 description = "Offline model-aware text token counting and multimodal input estimation"
 documentation = "https://docs.rs/lexcount"
-include = ["src/**","data/**","tests/**","examples/**","docs/**","scripts/**","bindings/include/**","bindings/node/index.*","bindings/node/package*.json","bindings/python/pyproject.toml","bindings/python/lexcount/__init__.py","Cargo.toml","Cargo.lock","README.md","LICENSE","NOTICE"]
+include = [
+    "/src/**",
+    "/data/*.json",
+    "/tests/*.rs",
+    "/tests/*.py",
+    "/tests/*.mjs",
+    "/tests/fixtures/*",
+    "/examples/*.rs",
+    "/docs/**",
+    "/scripts/*.py",
+    "/bindings/include/*.h",
+    "/bindings/node/index.*",
+    "/bindings/node/package*.json",
+    "/bindings/python/pyproject.toml",
+    "/bindings/python/lexcount/__init__.py",
+    "/Cargo.toml",
+    "/Cargo.lock",
+    "/README.md",
+    "/LICENSE",
+    "/NOTICE",
+]
 
 [lib]
 crate-type = ["rlib","cdylib"]
