@@ -806,6 +806,16 @@
     "revision": "e8c3b32edf5434bc2275fc9bab85f82640a19130",
     "sha256": "b8be2c30ba5dd723a6d5ee26d013da103d5408d92ddcb23747622f9e48f1d842"
   },
+  "xai-org/grok-2": {
+    "asset_only": true,
+    "bytes": 7724637,
+    "chunking": "grok_ascii_words_v1",
+    "format": "xai_tok",
+    "license": "xAI Community License Agreement",
+    "revision": "daf4395a80ad177386cfe39641b64fc12b1d70ed",
+    "sha256": "8132d5a6e15d09fdc06680173bb8b30b982f13128c14e14377fbbb77351dcc06",
+    "url": "https://huggingface.co/xai-org/grok-2/resolve/daf4395a80ad177386cfe39641b64fc12b1d70ed/tokenizer.tok.json"
+  },
   "zai-org/GLM-4-32B-0414": {
     "asset_only": true,
     "bytes": 19966496,

@@ -1614,6 +1614,58 @@
       17,
       27
     ],
+    "partial:grok_ascii_words_v1:8132d5a6e15d09fdc06680173bb8b30b982f13128c14e14377fbbb77351dcc06": [
+      14,
+      16,
+      3,
+      3,
+      3,
+      4,
+      6,
+      3,
+      4,
+      10,
+      7,
+      9,
+      12,
+      17,
+      20,
+      10,
+      13,
+      11,
+      11,
+      11,
+      10,
+      11,
+      11,
+      14,
+      8,
+      13,
+      11,
+      33,
+      16,
+      20,
+      31,
+      27,
+      11,
+      13,
+      40,
+      35,
+      5,
+      25,
+      15,
+      20,
+      16,
+      44,
+      6,
+      6,
+      31,
+      22,
+      33,
+      11,
+      17,
+      27
+    ],
     "grok_emoji_o200k_v1": [
       14,
       17,
@@ -4248,12 +4300,12 @@
       "baseline": null
     },
     "grok-4.20-0309-non-reasoning": {
-      "method": "o200k_base_proxy",
+      "method": "partial:grok_ascii_words_v1:8132d5a6e15d09fdc06680173bb8b30b982f13128c14e14377fbbb77351dcc06",
       "measured": null,
       "baseline": null
     },
     "grok-4.20-0309-reasoning": {
-      "method": "o200k_base_proxy",
+      "method": "partial:grok_ascii_words_v1:8132d5a6e15d09fdc06680173bb8b30b982f13128c14e14377fbbb77351dcc06",
       "measured": null,
       "baseline": null
     },
@@ -4263,13 +4315,13 @@
       "baseline": null
     },
     "grok-4.3": {
-      "method": "o200k_base_proxy",
+      "method": "partial:grok_ascii_words_v1:8132d5a6e15d09fdc06680173bb8b30b982f13128c14e14377fbbb77351dcc06",
       "measured": {
         "n": 50,
-        "matches": 28,
+        "matches": 30,
         "largest_error": 5,
-        "absolute_error_sum": 52,
-        "wape": 0.0683311432325887
+        "absolute_error_sum": 50,
+        "wape": 0.0657030223390276
       },
       "baseline": {
         "n": 50,

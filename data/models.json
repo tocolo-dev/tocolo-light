@@ -1520,14 +1520,16 @@
     "provider": "xai",
     "task": "generation",
     "released": "2026-03-09",
-    "backend": "proxy"
+    "backend": "inferred",
+    "artifact": "xai-org/grok-2"
   },
   {
     "id": "grok-4.20-0309-reasoning",
     "provider": "xai",
     "task": "reasoning",
     "released": "2026-03-09",
-    "backend": "proxy"
+    "backend": "inferred",
+    "artifact": "xai-org/grok-2"
   },
   {
     "id": "grok-4.20-multi-agent-0309",
@@ -1541,7 +1543,8 @@
     "provider": "xai",
     "task": "reasoning",
     "released": "2026-04-17",
-    "backend": "proxy"
+    "backend": "inferred",
+    "artifact": "xai-org/grok-2"
   },
   {
     "id": "grok-4.5",

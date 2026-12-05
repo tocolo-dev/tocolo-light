@@ -26,7 +26,7 @@ The catalog contains 314 case-sensitive IDs. The cohort column identifies the 15
 | [perplexity](#perplexity) | 4 | 2 |
 | [Qwen](#qwen) | 27 | 0 |
 | [sentence-transformers](#sentence-transformers) | 2 | 0 |
-| [xai](#xai) | 7 | 4 |
+| [xai](#xai) | 7 | 1 |
 | [zai](#zai) | 21 | 0 |
 | [zai-org](#zai-org) | 8 | 0 |
 
@@ -422,10 +422,10 @@ The catalog contains 314 case-sensitive IDs. The cohort column identifies the 15
 
 | Identifier | Task | Text method | External tokenizer | In cohort | SDK or checkpoint | Hosted |
 | --- | --- | --- | --- | --- | ---: | ---: |
-| `grok-4.20-0309-non-reasoning` | generation | Generic estimate | — | Yes | — | — |
-| `grok-4.20-0309-reasoning` | reasoning | Generic estimate | — | Yes | — | — |
+| `grok-4.20-0309-non-reasoning` | generation | [Partial ASCII word reconstruction using Grok 2 ranks](https://github.com/agentjido/req_llm/tree/d1acc6d278ac2fe20ab01dc9226efdc5513f0d3f/test/support/fixtures/xai/grok_4_20_0309_non_reasoning) | `xai-org/grok-2` | Yes | — | — |
+| `grok-4.20-0309-reasoning` | reasoning | [Partial ASCII word reconstruction using Grok 2 ranks](https://github.com/agentjido/req_llm/tree/d1acc6d278ac2fe20ab01dc9226efdc5513f0d3f/test/support/fixtures/xai/grok_4_20_0309_reasoning) | `xai-org/grok-2` | Yes | — | — |
 | `grok-4.20-multi-agent-0309` | reasoning | Generic estimate | — | Yes | — | — |
-| `grok-4.3` | reasoning | Generic estimate | — | Yes | — | 28/50 |
+| `grok-4.3` | reasoning | [Partial ASCII word reconstruction using Grok 2 ranks](https://github.com/agentjido/req_llm/tree/d1acc6d278ac2fe20ab01dc9226efdc5513f0d3f/test/support/fixtures/xai/grok_4_3) | `xai-org/grok-2` | Yes | — | 30/50 |
 | `grok-4.5` | reasoning | [Partial emoji reconstruction with o200k_base](https://yfarmx.com/api/model-compare?a=x-ai%2Fgrok-4.5&b=openai%2Fgpt-4o) | — | Yes | — | 24/50 |
 | `grok-4.6` | reasoning | [Partial emoji reconstruction with o200k_base](https://yfarmx.com/api/model-compare?a=x-ai%2Fgrok-4.6&b=openai%2Fgpt-4o) | — | Yes | — | 24/50 |
 | `grok-4.7` | reasoning | [Partial emoji reconstruction with o200k_base](https://yfarmx.com/api/model-compare?a=x-ai%2Fgrok-4.7&b=openai%2Fgpt-4o) | — | Yes | — | 24/50 |

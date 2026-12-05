@@ -69,6 +69,7 @@ pub struct Count {
 
 enum Engine {
     GrokEmoji,
+    GrokWords(Box<tiktoken_rs::CoreBPE>),
     NovaDigits,
     DashScope(Box<tiktoken_rs::CoreBPE>),
     SentencePiece(Box<sentencepiece::SentencePieceProcessor>),
@@ -110,6 +111,14 @@ fn load_tokenizer(repo: &str, pin: &Artifact, directory: &Path) -> Result<Option
     };
     if bytes.len() as u64 != pin.bytes || format!("{:x}", Sha256::digest(&bytes)) != pin.sha256 {
         return Err(Error::Artifact(format!("checksum mismatch for {repo}")));
+    }
+    if pin.format.as_deref() == Some("xai_tok") {
+        if pin.chunking.as_deref() != Some("grok_ascii_words_v1") {
+            return Err(Error::Artifact(format!(
+                "unknown xAI text profile for {repo}"
+            )));
+        }
+        return Ok(Some(Engine::GrokWords(Box::new(grok::word_ranks(&bytes)?))));
     }
     if matches!(pin.format.as_deref(), Some("tekken" | "tiktoken")) {
         let bpe = Box::new(ranked::load(&bytes, pin)?);
@@ -215,7 +224,11 @@ impl Counter {
                                     Some(_) => "inferred:",
                                     None => "",
                                 },
-                                pin.format.as_deref().unwrap_or("tokenizer.json"),
+                                match pin.format.as_deref() {
+                                    Some("xai_tok") => "grok_ascii_words_v1",
+                                    Some(format) => format,
+                                    None => "tokenizer.json",
+                                },
                                 pin.sha256
                             ),
                         });
@@ -253,6 +266,7 @@ impl Counter {
             Engine::DashScope(bpe) => ranked::dashscope_count(bpe, text) as u64,
             Engine::NovaDigits => nova::count(text),
             Engine::GrokEmoji => grok::count(text),
+            Engine::GrokWords(words) => grok::count_with_word_ranks(words, text)?,
             Engine::Ranked(bpe) => bpe.count_ordinary(text) as u64,
             Engine::Kimi(bpe) => ranked::kimi_count(bpe, text) as u64,
             Engine::SentencePiece(sp) => sp

@@ -15,7 +15,9 @@ Version 1.9.0 moves 16 of the 24 remaining generic estimates to a documented ref
 | `magistral-medium-latest` | Magistral Small 2509 Tekken | Mistral lists the retired Medium alias under 2509. Small’s tokenizer with the official SDK template reproduces two archived input totals, 4 and 5, and the only complete archived reply, 61. Its two raw output fields sum to 58 before SDK framing. The requests are short English greetings. [Mistral model card](https://docs.mistral.ai/models/magistral-medium-1-2-25-09) · [Replay](reasoning-route-results.json) |
 | `gpt-daybreak-blue-latest`, `gpt-daybreak-red-latest` | o200k_base | OpenAI’s deprecated model cards identify GPT-5.6 Sol and GPT-5.6 Cyber, respectively. OpenAI tiktoken 0.14.0 resolves both names to o200k_base. The selected encoding gives the same numbers as the previous fallback. The guide notes that routing depends on access and may change. [Blue model card](https://developers.openai.com/api/docs/models/gpt-daybreak-blue-latest) · [Red model card](https://developers.openai.com/api/docs/models/gpt-daybreak-red-latest) · [Alias resolution](https://developers.openai.com/api/docs/guides/daybreak) |
 
-## Eight unresolved identifiers
+## Eight unresolved identifiers in 1.9.0
+
+Version 1.10.0 adds word-level evidence for three Grok routes. [Current estimates and measurements](grok-words-and-remaining-models.md)
 
 | Identifiers | What the public evidence supports |
 | --- | --- |

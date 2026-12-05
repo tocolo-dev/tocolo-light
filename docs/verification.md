@@ -1,5 +1,11 @@
 # Release verification
 
+## 1.10.0
+
+All 44 Rust checks passed on macOS arm64 with the full tokenizer cache. Formatting and Clippy passed. The installed Python and Node packages each matched all 168 expected counts and method labels for the three changed Grok routes on 56 edge cases. Both passed the native binding tests. The Rust Grok profile and the independent Python implementation agreed on all 137 inputs for each of the three routes. The Grok and Nova/Sonar public evidence reports reproduced byte for byte offline. Linux and Windows execution remains unverified for this version. [Public data, results and reproduction](grok-words-and-remaining-models.md)
+
+The mixed-text Grok 4.3 benchmark measured 104.8 ms for preparation and first count with the asset on disk. With the prepared counter, 73 bytes took 4.57 µs and 74,752 bytes took 4.60 ms (15.49 MiB/s) in a single-threaded macOS arm64 release run. [Benchmark source](../examples/throughput.rs)
+
 ## 1.9.0
 
 On macOS arm64 all 43 Rust checks passed with the full tokenizer cache, including the 152-model regression on the shared application and edge prompts. Formatting and Clippy passed. The installed Python wheel and Node package each reproduced all 896 edge-case predictions and method labels for the 16 updated models. Both passed the existing native binding tests. The Qwen and reasoning reports reproduced byte for byte from cached public sources. Linux and Windows execution remains unverified for this release. [Model-by-model evidence and reproduction commands](specialist-validation.md) · [All 314 identifiers](models.md)

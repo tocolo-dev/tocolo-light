@@ -312,7 +312,8 @@ fn estimates_identify_measured_and_missing_tokenizers() {
         ("mistral-embed", "o200k_base_proxy_missing_asset"),
         ("amazon.nova-pro-v1:0", "nova_digit_o200k_v1"),
         ("amazon.nova-2-lite-v1:0", "o200k_base_proxy"),
-        ("grok-4.3", "o200k_base_proxy"),
+        ("grok-4.3", "o200k_base_proxy_missing_asset"),
+        ("grok-4.20-multi-agent-0309", "o200k_base_proxy"),
     ] {
         let result = prepare(model).text("hello world").unwrap();
         assert_eq!(result.quality, Quality::Estimate);
@@ -448,4 +449,38 @@ fn dashscope_unicode_markers_and_windows() {
     ] {
         assert_eq!(counter.text(&text).unwrap().tokens, tokens);
     }
+}
+
+/// Counts from the unfiltered xAI ranks and Python tiktoken.
+#[test]
+#[ignore = "requires the Grok 2 rank file"]
+fn grok_words_keep_unicode_and_nonword_boundaries() {
+    let cache = std::env::var("LEXCOUNT_TEST_CACHE").unwrap();
+    let options = Options {
+        cache: Some(Path::new(&cache)),
+        exact_text: false,
+    };
+    let counter = Counter::new("grok-4.3", options).unwrap();
+    for (input, tokens) in [
+        (" whispering nebula stardust".to_owned(), 4),
+        (" A\r\n你好  123456 alpha <|endoftext|> 👩🏽‍⚕️".to_owned(), 23),
+        ("don't XYZ École abc123".to_owned(), 6),
+        ("a我  xyz 123\n".repeat(2_048) + "x", 14_337),
+        (" ".repeat(25_005) + "X", 197),
+    ] {
+        let count = counter.text(&input).unwrap();
+        assert_eq!(count.tokens, tokens);
+        assert_eq!(count.quality, Quality::Estimate);
+        assert!(count.method.starts_with("partial:grok_ascii_words_v1:"));
+    }
+    assert!(matches!(
+        Counter::new(
+            "grok-4.3",
+            Options {
+                exact_text: true,
+                ..options
+            }
+        ),
+        Err(Error::ExactUnavailable(_))
+    ));
 }

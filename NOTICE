@@ -27,3 +27,5 @@ The Gemini 4 validation report summarizes input and output measurements from the
 The Mistral Embed evaluation also uses OpenLLMetry cassettes from Traceloop (see docs/licenses/openllmetry.txt) and a published example from the Mistral AI Cookbook. Source revisions appear in docs/embedding-results.json.
 
 The Gemini Flash alias evaluation uses public measurements and prompts from Samir Chincholikar and Robin Chawla. See docs/licenses/aml-false-positives.txt. The Qwen Character audit uses Alibaba Cloud's published vocabulary table and examples, and the Qwen Flash comparison uses aggregate measurements from the belliedmonkey-translator project. The reports retain numerical comparisons and link their sources.
+
+The Grok word profile uses a separately provisioned xAI Grok 2 rank file under the upstream xAI Community License Agreement. Numerical evaluations cite archived ReqLLM, Cloudflare, Bedrock community-day and autodidact-agent records.
