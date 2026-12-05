@@ -38,7 +38,7 @@ Rules apply to a single contiguous clip. [Units, sources and limits](speech-and-
 | Provider or repository namespace | Catalog IDs | Generic estimates |
 | --- | ---: | ---: |
 | [alibaba](#alibaba) | 34 | 0 |
-| [amazon-bedrock](#amazon-bedrock) | 12 | 1 |
+| [amazon-bedrock](#amazon-bedrock) | 12 | 0 |
 | [Amazon-FMR](#amazon-fmr) | 3 | 0 |
 | [anthropic](#anthropic) | 20 | 0 |
 | [BAAI](#baai) | 4 | 0 |
@@ -114,7 +114,7 @@ Rules apply to a single contiguous clip. [Units, sources and limits](speech-and-
 | Identifier | Task | Text method | External tokenizer | In cohort | SDK or checkpoint | Hosted |
 | --- | --- | --- | --- | --- | ---: | ---: |
 | `amazon.ergo-1.0` | reasoning | Checkpoint or SDK reference | `Amazon-FMR/Ergo` | — | — | — |
-| `amazon.nova-2-lite-v1:0` | reasoning | Generic estimate | — | Yes | — | 26/50 |
+| `amazon.nova-2-lite-v1:0` | reasoning | [Measured Cohere Command A+ estimate](https://github.com/crmne/ruby_llm/tree/a450bbe4496420904f192004f2b533cc6a93cf0f/spec/fixtures/vcr_cassettes) | `cohere-public/command-a-plus-05-2026` | Yes | — | 29/50 |
 | `amazon.nova-lite-v1:0` | generation | [Partial ASCII digit reconstruction with o200k_base](https://yfarmx.com/api/model-compare?a=amazon%2Fnova-lite-v1&b=openai%2Fgpt-4o) | — | Yes | — | 9/50 |
 | `amazon.nova-micro-v1:0` | generation | [Partial ASCII digit reconstruction with o200k_base](https://yfarmx.com/api/model-compare?a=amazon%2Fnova-micro-v1&b=openai%2Fgpt-4o) | — | Yes | — | 9/50 |
 | `amazon.nova-pro-v1:0` | generation | [Partial ASCII digit reconstruction with o200k_base](https://yfarmx.com/api/model-compare?a=amazon%2Fnova-pro-v1&b=openai%2Fgpt-4o) | — | Yes | — | 9/50 |

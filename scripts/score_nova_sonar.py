@@ -43,7 +43,9 @@ def bedrock(args):
         if label == "Nova 2 Lite":
             candidates.extend(["command-a-plus-05-2026", "amazon.nova-lite-v1:0"])
         for candidate in candidates:
-            with Counter(candidate, cache=args.cache) as counter:
+            # Preserve the historical generic baseline under the original report key.
+            deployed = "gpt-4o" if candidate == "amazon.nova-2-lite-v1:0" else candidate
+            with Counter(deployed, cache=args.cache) as counter:
                 if "missing_asset" in counter.text("")["method"]:
                     raise ValueError(f"Missing candidate {candidate}")
                 counts = {

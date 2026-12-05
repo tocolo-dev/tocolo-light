@@ -1,5 +1,9 @@
 # Release verification
 
+## 1.12.1
+
+All 50 Rust checks passed on macOS arm64 with the full cache. Clippy and formatting passed. The installed Python and Node packages each matched the count, method and estimate label on all 87 application and edge prompts for Nova 2 Lite. Both passed the native binding tests. An offline replay of 196 archived Bedrock recordings across seven RubyLLM revisions reproduced the new evidence report byte for byte. Rebuilding the three common-prompt reports changed only the Nova 2 Lite model row and its associated method vector. The pinned historical Bedrock/Sonar baseline report also reproduced byte for byte. Linux and Windows execution are unverified for this patch. [Nova 2 Lite evidence and reproduction](nova2-recordings.md)
+
 ## 1.12.0
 
 All 50 Rust checks passed with the full tokenizer cache. Formatting and Clippy passed. The installed macOS arm64 wheel and npm package passed the binding suite. Each reproduced the expected count for all 37 supported model/direction combinations across 24 speech IDs and counted PCM WAV files. The Qwen processor report and the 17-model text report each reproduced byte for byte from cached public sources. The full-cache Rust suite covers WAV truncation, clip boundaries, incorrect sample rates, direction checks, numeric overflow, and checkpoint/Bedrock quality labels. The workflow includes Linux and Windows builds. This release was exercised locally on macOS arm64. [Speech and text results](speech-and-frontier.md)

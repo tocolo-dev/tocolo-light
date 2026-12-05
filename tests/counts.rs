@@ -311,7 +311,7 @@ fn estimates_identify_measured_and_missing_tokenizers() {
         ("grok-4.7", "grok_emoji_o200k_v1"),
         ("mistral-embed", "o200k_base_proxy_missing_asset"),
         ("amazon.nova-pro-v1:0", "nova_digit_o200k_v1"),
-        ("amazon.nova-2-lite-v1:0", "o200k_base_proxy"),
+        ("amazon.nova-2-lite-v1:0", "o200k_base_proxy_missing_asset"),
         ("grok-4.3", "o200k_base_proxy_missing_asset"),
         ("grok-4.20-multi-agent-0309", "o200k_base_proxy"),
         (

@@ -89,6 +89,8 @@ for provider, group in groupby(ordered, key=lambda m: m["provider"]):
                 method = "DashScope SDK reference"
             if mappings[name]["basis"] == "partial_fit":
                 method = "Partially matched family tokenizer"
+            if name == "amazon.nova-2-lite-v1:0":
+                method = "Measured Cohere Command A+ estimate"
             if m.get("artifact") == "xai-org/grok-2":
                 method = "Partial ASCII word reconstruction using Grok 2 ranks"
             if mappings[name]["basis"] == "digit_fit":

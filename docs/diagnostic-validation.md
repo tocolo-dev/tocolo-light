@@ -12,6 +12,7 @@ All 152 identifiers in the original generic cohort received the same 50 UTF-8 st
 | Sonar and Sonar Pro | 25/50 each | 48/50 each | 1 |
 | Gemini 3.8 Flash | 8/50 | 48/50 | 1 |
 | Qwen3.8 Omni Flash | 10/49 | 45/49 | 5 |
+| Amazon Nova 2 Lite | 26/50 | 29/50 | 9 |
 | Gemini 4 Argon | 3/50 | 28/50 | 6 |
 | Grok 4.3 | 28/50 | 30/50 | 5 |
 | Grok 4.5, 4.6 and 4.7 | 18/50 each | 24/50 each | 25 |

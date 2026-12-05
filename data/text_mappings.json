@@ -19,6 +19,11 @@
     "basis": "usage_fit",
     "source": "https://github.com/JohnnyTheTank/triple-action-poker-bench/tree/c70356f131fe0616efb299c9b3de457ffc503c11/runs"
   },
+  "amazon.nova-2-lite-v1:0": {
+    "artifact": "cohere-public/command-a-plus-05-2026",
+    "basis": "partial_fit",
+    "source": "https://github.com/crmne/ruby_llm/tree/a450bbe4496420904f192004f2b533cc6a93cf0f/spec/fixtures/vcr_cassettes"
+  },
   "amazon.nova-lite-v1:0": {
     "basis": "digit_fit",
     "source": "https://yfarmx.com/api/model-compare?a=amazon%2Fnova-lite-v1&b=openai%2Fgpt-4o"

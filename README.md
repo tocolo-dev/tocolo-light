@@ -25,7 +25,7 @@ fn main() -> Result<(), lexcount::Error> {
 }
 ```
 
-## Coverage in 1.12.0
+## Coverage in 1.12.1
 
 The December 5, 2026 catalog contains **349 identifiers**. These include provider aliases, snapshots, and open-weight repositories. Of the entries with known release dates, 84 fall between June 5 and December 5, 2026. The catalog covers generation, reasoning, embeddings, reranking, transcription, translation and speech synthesis. Each entry reports its text backend and supported media calculations. [Browse all 349 IDs by provider and counting method](docs/models.md) · [Machine-readable catalog](data/models.json)
 
@@ -36,12 +36,12 @@ The December 5, 2026 catalog contains **349 identifiers**. These include provide
 | Reconstructed Claude tokenizer | 20 | Bundled model-specific estimates derived from measured vocabularies and boundary rules |
 | Published reference or corresponding checkpoint | 82 | Estimates using the pinned local reference, including 19 Gemini SDK mappings, the DashScope Qwen Max reference, Kimi, Qwen, MiniMax, GLM, Mistral and Nemotron |
 | Inferred tokenizer or documented base configuration | 50 | Thirty-seven select family artifacts, including the Gemini 3 Pro reference for Gemini 3.1 Flash Live and TTS. Seven GPT IDs have direct measurements, four healthcare configurations inherit those estimates and two deprecated Daybreak aliases use the encoding of their documented base models |
-| Partial reconstruction or measured proxy | 23 | Sonar Deep Research uses DeepSeek-R1. Grok 4.3 and two Grok 4.20 chat routes use Grok 2 merge ranks for ASCII words. Grok 4.5–4.7 use a measured emoji rule with o200k_base for ordinary text. Gemini 4 Argon, Carbon and Hydrogen use a Gemma 3 estimate. Gemini 4 Neon uses Gemma 2. First-generation Nova models count each ASCII digit separately. Mistral Embed uses Mistral’s v1 SentencePiece vocabulary. Three Qwen routes and two Gemini Flash aliases use partial family mappings. Additional recordings support partial mappings for Magistral Medium, GLM-4.5-Flash and Qwen3-VL-Plus |
-| General proxy | 21 | Eighteen speech API IDs use a generic estimate for raw text. Three older text routes also use it, including Grok 4.20 Multi-Agent, Amazon Nova 2 Lite and Sonar Reasoning Pro |
+| Partial reconstruction or measured proxy | 24 | Sonar Deep Research uses DeepSeek-R1. Grok 4.3 and two Grok 4.20 chat routes use Grok 2 merge ranks for ASCII words. Grok 4.5–4.7 use a measured emoji rule with o200k_base for ordinary text. Gemini 4 Argon, Carbon and Hydrogen use a Gemma 3 estimate. Gemini 4 Neon uses Gemma 2. First-generation Nova models count each ASCII digit separately. Nova 2 Lite uses a measured Cohere Command A+ estimate. Mistral Embed uses Mistral’s v1 SentencePiece vocabulary. Three Qwen routes and two Gemini Flash aliases use partial family mappings. Additional recordings support partial mappings for Magistral Medium, GLM-4.5-Flash and Qwen3-VL-Plus |
+| General proxy | 20 | Eighteen speech API IDs use a generic estimate for raw text. Grok 4.20 Multi-Agent and Sonar Reasoning Pro also use it |
 
 A missing external tokenizer also uses a labeled proxy by default. Set `Options { exact_text: true, ..Default::default() }` to require an exact raw-text backend. Unknown identifiers and corrupt installed artifacts produce errors. Special tokens added by request templates, embedding prefixes, paired reranker formatting, prior turns, tool schemas and hidden reasoning require the caller's serialization or provider accounting. The number describes the supplied content.
 
-All 152 IDs that previously used the generic estimate were evaluated on 137 shared prompts across three suites. The 50-prompt diagnostic suite includes archived hosted measurements for 59 IDs and SDK or checkpoint comparisons for 77 IDs. Together they cover 111 distinct IDs. The evaluation gives per-model counts, the previous baseline, and separate comparisons against archived provider usage. [Gemini Live, Sonar and the three remaining generic estimates](docs/live-and-sonar.md) · [Grok word boundaries](docs/grok-words-and-remaining-models.md) · [Evidence for the previous 16 changes](docs/specialist-validation.md) · [Common-prompt results and limits](docs/proxy-coverage.md) · [Diagnostic and embedding results](docs/diagnostic-validation.md) · [Hosted tokenizer comparisons](docs/hosted-validation.md) · [Gemini 4 and Qwen Max comparisons](docs/gemini4-and-qwen.md) · [Recent GPT, MiniMax and Gemini measurements](docs/frontier-validation.md) · [Qwen Character, Qwen Flash and Gemini alias measurements](docs/qwen-character-and-gemini-aliases.md) · [Claude and Gemini reconstruction](docs/reconstruction.md)
+All 152 IDs that previously used the generic estimate were evaluated on 137 shared prompts across three suites. The 50-prompt diagnostic suite includes archived hosted measurements for 59 IDs and SDK or checkpoint comparisons for 77 IDs. Together they cover 111 distinct IDs. The evaluation gives per-model counts, the previous baseline, and separate comparisons against archived provider usage. [Nova 2 Lite input and reply measurements](docs/nova2-recordings.md) · [Gemini Live and Sonar](docs/live-and-sonar.md) · [Grok word boundaries](docs/grok-words-and-remaining-models.md) · [Evidence for the previous 16 changes](docs/specialist-validation.md) · [Common-prompt results and limits](docs/proxy-coverage.md) · [Diagnostic and embedding results](docs/diagnostic-validation.md) · [Hosted tokenizer comparisons](docs/hosted-validation.md) · [Gemini 4 and Qwen Max comparisons](docs/gemini4-and-qwen.md) · [Recent GPT, MiniMax and Gemini measurements](docs/frontier-validation.md) · [Qwen Character, Qwen Flash and Gemini alias measurements](docs/qwen-character-and-gemini-aliases.md) · [Claude and Gemini reconstruction](docs/reconstruction.md)
 
 **37 IDs** have documented image formulas. GPT models use model-specific tile or patch rules and detail levels. Claude uses the applicable 28-pixel patch tier. **23 IDs** support native PDFs. Claude combines local text extraction with a visual allowance of 1,568 tokens per page. Gemini 2.5 uses 258 tokens per page for default native PDF processing. Unsupported model/modality combinations return an error. [Accounting rules and sources](docs/architecture.md)
 
@@ -79,8 +79,8 @@ Run the host packaging command from the repository root with Rust, a C++ toolcha
 
 ```sh
 python3 scripts/package_native.py
-python3 -m pip install dist/lexcount_native-1.12.0-*.whl
-npm install ./dist/lexcount-native-1.12.0-*.tgz
+python3 -m pip install dist/lexcount_native-1.12.1-*.whl
+npm install ./dist/lexcount-native-1.12.1-*.tgz
 ```
 
 Install the wheel or tarball matching the consuming machine. Deployment from the wheel requires Python 3.10+. The Node package uses Koffi. A source checkout can also load a separately built shared library through the `library` constructor option or `LEXCOUNT_LIBRARY`.
