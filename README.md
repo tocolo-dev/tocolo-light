@@ -25,7 +25,7 @@ fn main() -> Result<(), lexcount::Error> {
 }
 ```
 
-## Coverage in 1.6.0
+## Coverage in 1.7.0
 
 The December 5, 2026 catalog contains **314 identifiers**. These include provider aliases, snapshots, and open-weight repositories. Of the entries with known release dates, 71 fall between June 5 and December 5, 2026. The catalog covers generation, reasoning, embeddings, and reranking. Each entry reports its text backend and supported media calculations. [Browse all 314 IDs by provider and counting method](docs/models.md) · [Machine-readable catalog](data/models.json)
 
@@ -36,8 +36,8 @@ The December 5, 2026 catalog contains **314 identifiers**. These include provide
 | Reconstructed Claude tokenizer | 20 | Bundled model-specific estimates derived from measured vocabularies and boundary rules |
 | Published reference or corresponding checkpoint | 76 | Estimates using the pinned local reference, including 19 Gemini SDK mappings, the DashScope Qwen Max reference, Kimi, Qwen, MiniMax, GLM, Mistral and Nemotron |
 | Inferred tokenizer or documented base configuration | 37 | Twenty-six use family artifacts, including the Codestral alias. Seven GPT IDs have direct measurements and four healthcare configurations inherit those estimates |
-| Partial reconstruction or measured proxy | 7 | Grok 4.5–4.7 use a measured emoji rule with o200k_base for ordinary text. Gemini 4 Argon, Carbon and Hydrogen use a Gemma 3 estimate. Gemini 4 Neon uses Gemma 2 |
-| General proxy | 34 | Uncalibrated o200k_base estimate, including Grok 4.3, Amazon Nova and Sonar Reasoning Pro |
+| Partial reconstruction or measured proxy | 11 | Grok 4.5–4.7 use a measured emoji rule with o200k_base for ordinary text. Gemini 4 Argon, Carbon and Hydrogen use a Gemma 3 estimate. Gemini 4 Neon uses Gemma 2. First-generation Nova models count each ASCII digit separately. Mistral Embed uses Mistral’s v1 SentencePiece vocabulary |
+| General proxy | 30 | Uncalibrated o200k_base estimate, including Grok 4.3, Amazon Nova 2 Lite and Sonar Reasoning Pro |
 
 A missing external tokenizer also uses a labeled proxy by default. Set `Options { exact_text: true, ..Default::default() }` to require an exact raw-text backend. Unknown identifiers and corrupt installed artifacts produce errors. Special tokens added by request templates, embedding prefixes, paired reranker formatting, prior turns, tool schemas and hidden reasoning require the caller's serialization or provider accounting. The number describes the supplied content.
 

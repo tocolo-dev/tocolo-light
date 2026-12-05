@@ -1,5 +1,9 @@
 # Release verification
 
+## 1.7.0
+
+All 43 Rust checks passed on macOS arm64 in release mode with the full tokenizer cache, including the 152-ID regression on both shared local corpora. Rust formatting and Clippy passed. The installed Python wheel and Node tarball passed their native binding tests. The Mistral embedding and Nova evidence reports reproduced byte for byte using cached public data. Linux and Windows builds are configured in CI and remain unverified for this version. [Mistral embedding evidence](embedding-results.json) · [Nova measurements](nova-results.json) · [All model identifiers](models.md)
+
 ## 1.6.0
 
 On macOS arm64, all 42 Rust checks passed in release mode with every provisioned tokenizer test enabled. Rust formatting and Clippy passed, including the new DashScope special-token and Unicode window checks. The installed Python and Node packages passed their native binding tests. The Gemini 4 report reproduced byte for byte from the offline source cache. All 3,700 SDK and checkpoint comparisons matched on the 50-string diagnostic suite. Linux and Windows execution remains pending external CI. [Gemini 4 and Qwen evidence](gemini4-and-qwen.md) · [Source-specific scores by model](models.md)

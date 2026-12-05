@@ -53,7 +53,7 @@ jobs:
       - name: Verify ranked, inferred and Cohere text counts
         env:
           LEXCOUNT_TEST_CACHE: .assets
-          LEXCOUNT_TEST_MODELS: kimi-k3.1-pro,qwen4-max,mistral-large-4,command-a-03-2025,MiniMax-M4,gemini-embedding-2,gemini-4-argon,codestral-latest,qwen-max,gemini-4-neon
+          LEXCOUNT_TEST_MODELS: kimi-k3.1-pro,qwen4-max,mistral-large-4,command-a-03-2025,MiniMax-M4,gemini-embedding-2,gemini-4-argon,codestral-latest,qwen-max,gemini-4-neon,mistral-embed
         run: |
           for model in ${LEXCOUNT_TEST_MODELS//,/ }; do
             python3 scripts/fetch_tokenizer.py "$model" --cache .assets

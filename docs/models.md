@@ -5,7 +5,7 @@ The catalog contains 314 case-sensitive IDs. The cohort column identifies the 15
 | Provider or repository namespace | Catalog IDs | Generic estimates |
 | --- | ---: | ---: |
 | [alibaba](#alibaba) | 34 | 12 |
-| [amazon-bedrock](#amazon-bedrock) | 9 | 4 |
+| [amazon-bedrock](#amazon-bedrock) | 9 | 1 |
 | [anthropic](#anthropic) | 20 | 0 |
 | [BAAI](#baai) | 4 | 0 |
 | [cohere](#cohere) | 19 | 0 |
@@ -18,7 +18,7 @@ The catalog contains 314 case-sensitive IDs. The cohort column identifies the 15
 | [microsoft](#microsoft) | 2 | 0 |
 | [minimax](#minimax) | 9 | 0 |
 | [MiniMaxAI](#minimaxai) | 5 | 0 |
-| [mistral](#mistral) | 19 | 2 |
+| [mistral](#mistral) | 19 | 1 |
 | [mistralai](#mistralai) | 3 | 0 |
 | [moonshotai](#moonshotai) | 6 | 0 |
 | [nvidia](#nvidia) | 6 | 0 |
@@ -74,9 +74,9 @@ The catalog contains 314 case-sensitive IDs. The cohort column identifies the 15
 | Identifier | Task | Text method | External tokenizer | In cohort | SDK or checkpoint | Hosted |
 | --- | --- | --- | --- | --- | ---: | ---: |
 | `amazon.nova-2-lite-v1:0` | reasoning | Generic estimate | — | Yes | — | 26/50 |
-| `amazon.nova-lite-v1:0` | generation | Generic estimate | — | Yes | — | 9/50 |
-| `amazon.nova-micro-v1:0` | generation | Generic estimate | — | Yes | — | 9/50 |
-| `amazon.nova-pro-v1:0` | generation | Generic estimate | — | Yes | — | 9/50 |
+| `amazon.nova-lite-v1:0` | generation | [Partial ASCII digit reconstruction with o200k_base](https://yfarmx.com/api/model-compare?a=amazon%2Fnova-lite-v1&b=openai%2Fgpt-4o) | — | Yes | — | 9/50 |
+| `amazon.nova-micro-v1:0` | generation | [Partial ASCII digit reconstruction with o200k_base](https://yfarmx.com/api/model-compare?a=amazon%2Fnova-micro-v1&b=openai%2Fgpt-4o) | — | Yes | — | 9/50 |
+| `amazon.nova-pro-v1:0` | generation | [Partial ASCII digit reconstruction with o200k_base](https://yfarmx.com/api/model-compare?a=amazon%2Fnova-pro-v1&b=openai%2Fgpt-4o) | — | Yes | — | 9/50 |
 | `meta.llama3-1-70b-instruct-v1:0` | generation | [Checkpoint or SDK reference](https://docs.aws.amazon.com/bedrock/latest/userguide/models-supported.html) | `meta-llama/Llama-3.1-70B-Instruct` | Yes | 50/50 | — |
 | `meta.llama3-1-8b-instruct-v1:0` | generation | [Checkpoint or SDK reference](https://docs.aws.amazon.com/bedrock/latest/userguide/models-supported.html) | `meta-llama/Llama-3.1-8B-Instruct` | Yes | 50/50 | — |
 | `meta.llama3-3-70b-instruct-v1:0` | generation | [Checkpoint or SDK reference](https://docs.aws.amazon.com/bedrock/latest/userguide/models-supported.html) | `meta-llama/Llama-3.3-70B-Instruct` | Yes | 50/50 | — |
@@ -275,7 +275,7 @@ The catalog contains 314 case-sensitive IDs. The cohort column identifies the 15
 | `ministral-3b-latest` | generation | [Checkpoint or SDK reference](https://docs.mistral.ai/models) | `mistralai/Ministral-3-3B-Instruct-2512` | Yes | 50/50 | — |
 | `ministral-8b-2512` | generation | [Checkpoint or SDK reference](https://huggingface.co/mistralai/Ministral-3-8B-Instruct-2512/tree/d2ff65a33fc5f72d77a65a2bc366feefd44ca320) | `mistralai/Ministral-3-8B-Instruct-2512` | Yes | 50/50 | 50/50 |
 | `ministral-8b-latest` | generation | [Checkpoint or SDK reference](https://docs.mistral.ai/models) | `mistralai/Ministral-3-8B-Instruct-2512` | Yes | 50/50 | — |
-| `mistral-embed` | embedding | Generic estimate | — | Yes | — | — |
+| `mistral-embed` | embedding | [Partially matched family tokenizer](https://docs.mistral.ai/inference/embeddings/text-embeddings) | `mistralai/mistral-common-v1` | Yes | — | — |
 | `mistral-large-2512` | generation | [Checkpoint or SDK reference](https://huggingface.co/mistralai/Mistral-Large-3-675B-Instruct-2512/tree/51330c9da67945183568346369a07be224e5e1b0) | `mistralai/Mistral-Large-3-675B-Instruct-2512` | Yes | 50/50 | 50/50 |
 | `mistral-large-4` | reasoning | [Checkpoint or SDK reference](https://huggingface.co/mistralai/Mistral-Large-4-1T-A52B/tree/6c0166e17ab8a3d504ff1553804abec9fb0993dc) | `mistralai/Mistral-Large-4-1T-A52B` | Yes | 50/50 | — |
 | `mistral-large-latest` | reasoning | [Checkpoint or SDK reference](https://docs.mistral.ai/models) | `mistralai/Mistral-Large-4-1T-A52B` | Yes | 50/50 | — |

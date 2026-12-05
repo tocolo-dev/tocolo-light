@@ -23,3 +23,5 @@ The archived token deltas in docs/differential-results.json are derived from the
 The embedding evaluation includes short request examples and measurements from PydanticAI, RubyLLM and llm-gemini. Their notices are in docs/licenses/pydantic-ai.txt, ruby-llm.txt and llm-gemini.txt. The diagnostic comparison credits YFarmX AI Fingerprinting. Its public sample text and hosted measurement vectors are fetched only by the optional evaluation script.
 
 The Gemini 4 validation report summarizes input and output measurements from the Cloudflare AI model documentation and the gemini-4-hydrogen-tests experiment. The public documents and replies are used only during validation. Qwen Max uses separately provisioned Qwen-7B-Chat ranks under the upstream Tongyi Qianwen license agreement.
+
+The Mistral Embed evaluation also uses OpenLLMetry cassettes from Traceloop (see docs/licenses/openllmetry.txt) and a published example from the Mistral AI Cookbook. Source revisions appear in docs/embedding-results.json.

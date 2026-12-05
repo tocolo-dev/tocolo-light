@@ -1,6 +1,6 @@
 # Evaluating the 152 generic text estimates
 
-Lexcount 1.6.0 tracks the exact set of 152 identifiers that used the generic estimator in 1.1.0. One hundred and four select an external tokenizer when provisioned, including four partial Gemini estimates. Seven GPT IDs use a measured bundled encoding and four healthcare configurations inherit their base model’s estimate. Three Grok IDs use a partial emoji reconstruction. Thirty-four IDs still use the generic estimator. The catalog includes both snapshots and aliases. [All model identifiers](models.md) · [Frozen cohort](../tests/fixtures/proxy_cohort.json) · [Mapping decisions and sources](../data/text_mappings.json)
+Lexcount 1.7.0 tracks the exact set of 152 identifiers that used the generic estimator in 1.1.0. One hundred and five select an external tokenizer when provisioned, including four partial Gemini estimates and Mistral Embed. Seven GPT IDs use a measured bundled encoding and four healthcare configurations inherit their base model’s estimate. Three Grok IDs use a partial emoji reconstruction. Three first-generation Nova IDs use a partial digit rule. Thirty IDs still use the generic estimator. The catalog includes both snapshots and aliases. [All model identifiers](models.md) · [Frozen cohort](../tests/fixtures/proxy_cohort.json) · [Mapping decisions and sources](../data/text_mappings.json)
 
 | Evidence used to select a backend | IDs | Meaning |
 | --- | ---: | --- |
@@ -9,8 +9,8 @@ Lexcount 1.6.0 tracks the exact set of 152 identifiers that used the generic est
 | Inferred from recorded requests or documented base model | 26 | GLM-5.4, Qwen4-Max, Qwen3.7-Plus, MiniMax-M4, Gemini 3.5 Flash-Lite and Gemini 3.6, 3.7 and 3.8 Flash. Fifteen routes have published comparisons against a named control. Two Gemini embedding IDs use a measured Gemma 2 candidate, and Codestral’s alias inherits the 2508 estimate. [Hosted controls](hosted-validation.md) · [Embedding measurements](diagnostic-validation.md) |
 | Bundled encoding matched recorded provider counts | 7 | GPT-6 Astra, Sol and Luna matched the original 31 Responses measurements. Separate archives support GPT-6.1 Sol and Terra and GPT-6.2 Sol and Astra. |
 | Inherited bundled encoding | 4 | The four GPT healthcare configurations use their named base model’s raw-text estimate. |
-| Partial reconstruction or measured proxy | 7 | Grok 4.5–4.7 and Gemini 4 Argon, Carbon, Hydrogen and Neon have measured discrepancies. [Gemini 4 measurements](gemini4-and-qwen.md) |
-| Generic estimate | 34 | Includes Grok 4.3, Nova, Sonar reasoning and several hosted Alibaba variants. See the inventory for each ID. |
+| Partial reconstruction or measured proxy | 11 | Includes Grok 4.5–4.7, four Gemini 4 routes, Nova v1 Lite, Micro and Pro, and Mistral Embed. [Gemini 4 measurements](gemini4-and-qwen.md) |
+| Generic estimate | 30 | Includes Grok 4.3, Nova 2 Lite, Sonar reasoning and several hosted Alibaba variants. See the inventory for each ID. |
 
 ## Why the evaluation sizes differ
 
@@ -57,11 +57,11 @@ A second archive reports text-only first requests for coding, reasoning and long
 
 Grok 4.5–4.7 now have a partial emoji reconstruction. Its counts on these long-context holdouts are unchanged. A candidate using the published Grok 2 vocabulary performed worse on these traces. The Codex CLI records contain variable context beyond the displayed message. Direct Responses records and reconstructed OpenRouter requests now provide separate evidence for four recent GPT IDs and MiniMax-M4. Gemini 4 Argon now uses a measured partial match. [Recent model measurements](frontier-validation.md) [Grok 2 conversion tested](https://huggingface.co/alvarobartt/grok-2-tokenizer/tree/3616abf9e105e26f992891af8853ba36238bd450) · [Catalog and outstanding models](models.md)
 
-A separate OpenRouter study also published three identical one-message inputs. It provides limited evidence for additional hosted IDs. The measured request counts below are in the order prose, TypeScript, and mixed text. The last column subtracts Lexcount's raw content count from each recorded request total. A consistent difference is compatible with fixed framing. With only three examples, it cannot establish tokenizer identity. [Measurements](https://github.com/victorsalmon/LLM-bench-data/blob/4333e4c9574df338aee99f4452596fdfd1f4cd4b/data/tokenizer-efficiency-raw.csv) · [Qwen measurements](https://github.com/victorsalmon/LLM-bench-data/blob/4333e4c9574df338aee99f4452596fdfd1f4cd4b/data/experiment-s5-expansion-raw.csv) · [Exact sample files](https://github.com/victorsalmon/LLM-bench-data/tree/4333e4c9574df338aee99f4452596fdfd1f4cd4b/data/samples)
+A separate OpenRouter study also published three identical one-message inputs. It provides limited evidence for additional hosted IDs. The measured request counts below are in the order prose, TypeScript, and mixed text. The last column subtracts Lexcount's raw content count from each recorded request total. A consistent difference is compatible with fixed framing. With only three examples, it cannot establish tokenizer identity. [Measurements](https://github.com/victorsalmon/LLM-bench-data/blob/4333e4c9574df338aee99f4452596fdfd1f4cd4b/data/experiment-session5-raw.csv) · [Qwen measurements](https://github.com/victorsalmon/LLM-bench-data/blob/4333e4c9574df338aee99f4452596fdfd1f4cd4b/data/experiment-s5-expansion-raw.csv) · [Exact sample files](https://github.com/victorsalmon/LLM-bench-data/tree/4333e4c9574df338aee99f4452596fdfd1f4cd4b/data/samples)
 
 | Hosted route | Recorded request totals | Request total minus local raw count |
 | --- | --- | --- |
-| Amazon Nova Pro v1 | 273, 750, 439 | 7, 88, 19 |
+| Amazon Nova Pro v1 | 273, 750, 439 | 7, 86, 17 |
 | Codestral 2508 | 277, 687, 433 | 3, 3, 4 |
 | Sonar Pro | 269, 663, 421 | 0, 5, 1 |
 | Grok 4.5 | 473, 946, 634 | 207, 284, 214 |

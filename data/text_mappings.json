@@ -19,6 +19,18 @@
     "basis": "usage_fit",
     "source": "https://github.com/JohnnyTheTank/triple-action-poker-bench/tree/c70356f131fe0616efb299c9b3de457ffc503c11/runs"
   },
+  "amazon.nova-lite-v1:0": {
+    "basis": "digit_fit",
+    "source": "https://yfarmx.com/api/model-compare?a=amazon%2Fnova-lite-v1&b=openai%2Fgpt-4o"
+  },
+  "amazon.nova-micro-v1:0": {
+    "basis": "digit_fit",
+    "source": "https://yfarmx.com/api/model-compare?a=amazon%2Fnova-micro-v1&b=openai%2Fgpt-4o"
+  },
+  "amazon.nova-pro-v1:0": {
+    "basis": "digit_fit",
+    "source": "https://yfarmx.com/api/model-compare?a=amazon%2Fnova-pro-v1&b=openai%2Fgpt-4o"
+  },
   "c4ai-aya-expanse-32b": {
     "artifact": "cohere-public/c4ai-aya-expanse-32b",
     "basis": "published_tokenizer",
@@ -380,6 +392,11 @@
     "artifact": "mistralai/Ministral-3-8B-Instruct-2512",
     "basis": "serving_alias",
     "source": "https://docs.mistral.ai/models"
+  },
+  "mistral-embed": {
+    "artifact": "mistralai/mistral-common-v1",
+    "basis": "partial_fit",
+    "source": "https://docs.mistral.ai/inference/embeddings/text-embeddings"
   },
   "mistral-large-2512": {
     "artifact": "mistralai/Mistral-Large-3-675B-Instruct-2512",

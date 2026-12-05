@@ -675,6 +675,15 @@
     "sha256": "4aaf3836c2a5332f029ce85a7a62255c966f47b6797ef81dedd0ade9c862e4a8",
     "url": "https://huggingface.co/mistralai/Voxtral-Small-24B-2507/resolve/da5b42409f279fdd92febee0511a6c32828569c1/tekken.json"
   },
+  "mistralai/mistral-common-v1": {
+    "asset_only": true,
+    "bytes": 493443,
+    "format": "sentencepiece",
+    "license": "apache-2.0",
+    "revision": "6b5ca46f7324be39d0c1e9c011d641e39bc187fc",
+    "sha256": "dadfd56d766715c61d2ef780a525ab43b8e6da4de6865bda3d95fdef5e134055",
+    "url": "https://raw.githubusercontent.com/mistralai/mistral-common/6b5ca46f7324be39d0c1e9c011d641e39bc187fc/src/mistral_common/data/tokenizer.model.v1"
+  },
   "moonshotai/Kimi-K2.6": {
     "asset_only": true,
     "bytes": 2795286,

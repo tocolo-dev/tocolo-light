@@ -16,6 +16,7 @@ mod claude_legacy;
 mod ffi;
 mod grok;
 mod media;
+mod nova;
 mod ranked;
 pub use catalog::{Artifact, Backend, Model, PdfRule, Vision, artifact, model, models};
 pub use media::{Detail, PdfCount};
@@ -68,6 +69,7 @@ pub struct Count {
 
 enum Engine {
     GrokEmoji,
+    NovaDigits,
     DashScope(Box<tiktoken_rs::CoreBPE>),
     SentencePiece(Box<sentencepiece::SentencePieceProcessor>),
     Ranked(Box<tiktoken_rs::CoreBPE>),
@@ -175,6 +177,7 @@ impl Counter {
                 let basis = catalog::inference_basis(model);
                 if model.backend == Backend::Inferred && model.artifact.is_none() {
                     let (engine, method) = match basis {
+                        Some("digit_fit") => (Engine::NovaDigits, "nova_digit_o200k_v1"),
                         Some("emoji_fit") => (Engine::GrokEmoji, "grok_emoji_o200k_v1"),
                         Some("configured_model") => (
                             Engine::Bpe(tiktoken_rs::o200k_base_singleton),
@@ -248,6 +251,7 @@ impl Counter {
     pub fn text(&self, text: &str) -> Result<Count, Error> {
         let tokens = match &self.engine {
             Engine::DashScope(bpe) => ranked::dashscope_count(bpe, text) as u64,
+            Engine::NovaDigits => nova::count(text),
             Engine::GrokEmoji => grok::count(text),
             Engine::Ranked(bpe) => bpe.count_ordinary(text) as u64,
             Engine::Kimi(bpe) => ranked::kimi_count(bpe, text) as u64,

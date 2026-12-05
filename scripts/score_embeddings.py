@@ -6,16 +6,20 @@ import hashlib
 import json
 import subprocess
 from collections import defaultdict
+from importlib import metadata, resources
 from pathlib import Path
 
 import sentencepiece
 import yaml
 from score_public_usage import ROOT, Counter
 from score_responses import blob
+from sentencepiece import sentencepiece_model_pb2
 
 PYDANTIC = "e2a2da21618b51f292955c0e2e4d4014f0b78177"
 RUBY = "968f2a73b74e8f13c5e3ec08fb6e0bf07fe47661"
 LLM = "bb8987c66cb4a76787252ee068a2b60cfa515c35"
+TRACELOOP = "b870d8afabc40dc804cbdf3601be73cd20d5db3b"
+COOKBOOK = "34edeec9f83c1e8ee155a7c2f7d8878c7f0d002b"
 GEMMA2 = "google/gemma_pytorch-gemma2"
 
 
@@ -77,10 +81,61 @@ def read_cases(checkout, revision, directory, prefixes):
                 yield "mistral-embed", texts, result["usage"]["prompt_tokens"], path
 
 
+def mistral_vocabulary_audit():
+    directory = resources.files("mistral_common").joinpath("data")
+    result = {}
+    for path in sorted(directory.iterdir(), key=lambda p: p.name):
+        if ".model.v" not in path.name:
+            continue
+        data = path.read_bytes()
+        model = sentencepiece_model_pb2.ModelProto.FromString(data)
+        normal = model.SentencePiece.NORMAL
+        byte = model.SentencePiece.BYTE
+        ordinary = [
+            (p.piece, p.score, p.type) for p in model.pieces if p.type in (normal, byte)
+        ]
+        serialized = json.dumps(
+            ordinary, ensure_ascii=False, separators=(",", ":")
+        ).encode()
+        processor = sentencepiece.SentencePieceProcessor(model_proto=data)
+        result[path.name] = {
+            "sha256": hashlib.sha256(data).hexdigest(),
+            "ordered_ordinary_and_byte_sha256": hashlib.sha256(serialized).hexdigest(),
+            "normalizer_sha256": hashlib.sha256(
+                model.normalizer_spec.SerializeToString()
+            ).hexdigest(),
+            "ordinary_pieces": sum(p.type == normal for p in model.pieces),
+            "byte_pieces": sum(p.type == byte for p in model.pieces),
+            "user_defined_pieces": sum(
+                p.type == model.SentencePiece.USER_DEFINED for p in model.pieces
+            ),
+            "literal_reference_doc_19_tokens": len(
+                processor.encode("[REFERENCE_DOC_19]")
+            ),
+        }
+    if (
+        len(result) != 5
+        or len(
+            {
+                (row["ordered_ordinary_and_byte_sha256"], row["normalizer_sha256"])
+                for row in result.values()
+            }
+        )
+        != 1
+    ):
+        raise ValueError("Mistral SentencePiece vocabulary or normalization differs")
+    return {
+        "mistral_common_version": metadata.version("mistral-common"),
+        "files": result,
+    }
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     for label in ("pydantic", "ruby", "llm", "cache", "output"):
         p.add_argument(f"--{label}", type=Path, required=True)
+    p.add_argument("--traceloop", required=True, type=Path)
+    p.add_argument("--cookbook", required=True, type=Path)
     args = p.parse_args()
     by_model = defaultdict(lambda: defaultdict(list))
     sources = [
@@ -106,24 +161,40 @@ def main():
             ("test_embedding[gemini-embedding-2", "test_embedding_batch."),
         ),
     ]
+    sources.append(
+        (
+            args.traceloop,
+            TRACELOOP,
+            "packages/opentelemetry-instrumentation-mistralai/tests/cassettes/test_embeddings",
+            ("test_mistral",),
+        )
+    )
+    notebook = "mistral/embeddings/embeddings.ipynb"
+    cells = json.loads(blob(args.cookbook, COOKBOOK, notebook))["cells"]
+    texts = ("Embed this sentence.", "As well as this one.")
+    if not all(
+        text in "".join(cells[2]["source"]) for text in texts
+    ) or "prompt_tokens=15" not in "".join(cells[3]["source"]):
+        raise ValueError("Unexpected Mistral cookbook request or response")
+    by_model["mistral-embed"][texts].append((15, notebook))
     for checkout, rev, directory, prefixes in sources:
         for model, texts, total, path in read_cases(checkout, rev, directory, prefixes):
             if type(total) is not int or total < 1:
                 raise ValueError(f"Missing valid input total in {path}")
             by_model[model][texts].append((total, path))
     report = {
-        "revisions": {"pydantic": PYDANTIC, "ruby": RUBY, "llm": LLM},
+        "revisions": {
+            "pydantic": PYDANTIC,
+            "ruby": RUBY,
+            "llm": LLM,
+            "traceloop": TRACELOOP,
+            "mistral_cookbook": COOKBOOK,
+        },
         "models": {},
     }
     with Counter("gpt-4o") as baseline:
         for model, groups in sorted(by_model.items()):
-            # This Mistral tokenizer is a separately reported candidate only.
-            candidate = (
-                "mistralai/Mistral-7B-Instruct-v0.3"
-                if model == "mistral-embed"
-                else model
-            )
-            with Counter(candidate, cache=args.cache) as counter:
+            with Counter(model, cache=args.cache) as counter:
                 method = counter.text("")["method"]
                 if "missing_asset" in method:
                     raise ValueError(f"Missing tokenizer for {model}")
@@ -145,12 +216,18 @@ def main():
                             "records": [path for _, path in sorted(observations)],
                         }
                     )
+                if model == "mistral-embed":
+                    for row in results:
+                        framing = 2 * len(row["texts"])
+                        row["candidate_with_frame"] = row["raw_candidate"] + framing
+                        row["generic_with_frame"] = row["raw_generic"] + framing
                 report["models"][model] = {
-                    "candidate": candidate,
+                    "candidate": model,
                     "method": method,
                     "requests": results,
                 }
 
+    report["mistral_vocabulary_audit"] = mistral_vocabulary_audit()
     pin = json.loads((ROOT / "data/artifacts.json").read_bytes())[GEMMA2]
     model_bytes = (args.cache / pin["sha256"]).read_bytes()
     if hashlib.sha256(model_bytes).hexdigest() != pin["sha256"]:

@@ -342,21 +342,21 @@
     "provider": "amazon-bedrock",
     "task": "generation",
     "released": "2024-12-03",
-    "backend": "proxy"
+    "backend": "inferred"
   },
   {
     "id": "amazon.nova-micro-v1:0",
     "provider": "amazon-bedrock",
     "task": "generation",
     "released": "2024-12-03",
-    "backend": "proxy"
+    "backend": "inferred"
   },
   {
     "id": "amazon.nova-pro-v1:0",
     "provider": "amazon-bedrock",
     "task": "generation",
     "released": "2024-12-03",
-    "backend": "proxy"
+    "backend": "inferred"
   },
   {
     "id": "c4ai-aya-expanse-32b",
@@ -1761,7 +1761,8 @@
     "provider": "mistral",
     "task": "embedding",
     "released": "2023-12-11",
-    "backend": "proxy"
+    "backend": "inferred",
+    "artifact": "mistralai/mistral-common-v1"
   },
   {
     "id": "mistral-large-2512",

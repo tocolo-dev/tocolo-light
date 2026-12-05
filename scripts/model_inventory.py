@@ -64,6 +64,8 @@ for provider, group in groupby(ordered, key=lambda m: m["provider"]):
                 method = "DashScope SDK reference"
             if mappings[name]["basis"] == "partial_fit":
                 method = "Partially matched family tokenizer"
+            if mappings[name]["basis"] == "digit_fit":
+                method = "Partial ASCII digit reconstruction with o200k_base"
             if mappings[name]["basis"] == "emoji_fit":
                 method = "Partial emoji reconstruction with o200k_base"
             method = f"[{method}]({mappings[name]['source']})"

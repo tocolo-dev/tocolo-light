@@ -127,6 +127,7 @@ def add(model, provider, task="generation", date=None, artifact=None):
         backend = {
             "published_tokenizer": "artifact",
             "usage_fit": "inferred",
+            "digit_fit": "inferred",
             "emoji_fit": "inferred",
             "partial_fit": "inferred",
             "measured_o200k": "measured_o200k",

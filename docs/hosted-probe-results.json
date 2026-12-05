@@ -314,6 +314,58 @@
       17,
       27
     ],
+    "nova_digit_o200k_v1": [
+      14,
+      17,
+      3,
+      3,
+      3,
+      4,
+      6,
+      9,
+      12,
+      30,
+      12,
+      22,
+      12,
+      17,
+      20,
+      10,
+      13,
+      11,
+      11,
+      11,
+      10,
+      11,
+      11,
+      14,
+      8,
+      13,
+      11,
+      33,
+      16,
+      20,
+      31,
+      27,
+      11,
+      13,
+      40,
+      35,
+      5,
+      25,
+      15,
+      25,
+      16,
+      44,
+      6,
+      6,
+      31,
+      22,
+      35,
+      17,
+      19,
+      36
+    ],
     "tokenizer.json:5e07ab012ff6144f924acb0c46e8462ade9119d6375a7712a170dc7620291493": [
       14,
       15,
@@ -1770,6 +1822,58 @@
       19,
       36
     ],
+    "partial:sentencepiece:dadfd56d766715c61d2ef780a525ab43b8e6da4de6865bda3d95fdef5e134055": [
+      16,
+      19,
+      4,
+      6,
+      22,
+      22,
+      9,
+      10,
+      13,
+      31,
+      13,
+      23,
+      18,
+      25,
+      28,
+      17,
+      19,
+      20,
+      13,
+      30,
+      27,
+      30,
+      27,
+      34,
+      9,
+      14,
+      20,
+      58,
+      27,
+      30,
+      43,
+      22,
+      10,
+      17,
+      55,
+      34,
+      13,
+      28,
+      20,
+      28,
+      17,
+      55,
+      7,
+      11,
+      41,
+      41,
+      42,
+      19,
+      23,
+      37
+    ],
     "tekken:e29d19ea32eb7e26e6c0572d57cb7f9eca0f4420e0e0fe6ae1cf3be94da1c0d6": [
       14,
       18,
@@ -2880,13 +2984,13 @@
       }
     },
     "amazon.nova-lite-v1:0": {
-      "method": "o200k_base_proxy",
+      "method": "nova_digit_o200k_v1",
       "measured": {
         "n": 50,
         "matches": 9,
         "largest_error": 25,
-        "absolute_error_sum": 276,
-        "wape": 0.2768304914744233
+        "absolute_error_sum": 203,
+        "wape": 0.20361083249749248
       },
       "baseline": {
         "n": 50,
@@ -2897,13 +3001,13 @@
       }
     },
     "amazon.nova-micro-v1:0": {
-      "method": "o200k_base_proxy",
+      "method": "nova_digit_o200k_v1",
       "measured": {
         "n": 50,
         "matches": 9,
         "largest_error": 25,
-        "absolute_error_sum": 276,
-        "wape": 0.2768304914744233
+        "absolute_error_sum": 203,
+        "wape": 0.20361083249749248
       },
       "baseline": {
         "n": 50,
@@ -2914,13 +3018,13 @@
       }
     },
     "amazon.nova-pro-v1:0": {
-      "method": "o200k_base_proxy",
+      "method": "nova_digit_o200k_v1",
       "measured": {
         "n": 50,
         "matches": 9,
         "largest_error": 25,
-        "absolute_error_sum": 276,
-        "wape": 0.2768304914744233
+        "absolute_error_sum": 203,
+        "wape": 0.20361083249749248
       },
       "baseline": {
         "n": 50,
@@ -4195,7 +4299,7 @@
       }
     },
     "mistral-embed": {
-      "method": "o200k_base_proxy",
+      "method": "partial:sentencepiece:dadfd56d766715c61d2ef780a525ab43b8e6da4de6865bda3d95fdef5e134055",
       "measured": null,
       "baseline": null
     },

@@ -1,0 +1,189 @@
+{
+  "selection": [
+    "digits-12",
+    "digits-30",
+    "digits-9"
+  ],
+  "models": {
+    "amazon.nova-micro-v1:0": {
+      "changed_diagnostics": {
+        "digits-9": {
+          "recorded": 10,
+          "candidate": 9,
+          "generic": 3
+        },
+        "digits-12": {
+          "recorded": 13,
+          "candidate": 12,
+          "generic": 4
+        },
+        "digits-30": {
+          "recorded": 31,
+          "candidate": 30,
+          "generic": 10
+        },
+        "digits-sep": {
+          "recorded": 13,
+          "candidate": 12,
+          "generic": 7
+        },
+        "float-long": {
+          "recorded": 23,
+          "candidate": 22,
+          "generic": 9
+        },
+        "json": {
+          "recorded": 28,
+          "candidate": 25,
+          "generic": 20
+        },
+        "base64": {
+          "recorded": 36,
+          "candidate": 35,
+          "generic": 34
+        },
+        "hex": {
+          "recorded": 16,
+          "candidate": 17,
+          "generic": 11
+        },
+        "url": {
+          "recorded": 23,
+          "candidate": 19,
+          "generic": 17
+        },
+        "uuid": {
+          "recorded": 37,
+          "candidate": 36,
+          "generic": 27
+        }
+      }
+    },
+    "amazon.nova-lite-v1:0": {
+      "changed_diagnostics": {
+        "digits-9": {
+          "recorded": 10,
+          "candidate": 9,
+          "generic": 3
+        },
+        "digits-12": {
+          "recorded": 13,
+          "candidate": 12,
+          "generic": 4
+        },
+        "digits-30": {
+          "recorded": 31,
+          "candidate": 30,
+          "generic": 10
+        },
+        "digits-sep": {
+          "recorded": 13,
+          "candidate": 12,
+          "generic": 7
+        },
+        "float-long": {
+          "recorded": 23,
+          "candidate": 22,
+          "generic": 9
+        },
+        "json": {
+          "recorded": 28,
+          "candidate": 25,
+          "generic": 20
+        },
+        "base64": {
+          "recorded": 36,
+          "candidate": 35,
+          "generic": 34
+        },
+        "hex": {
+          "recorded": 16,
+          "candidate": 17,
+          "generic": 11
+        },
+        "url": {
+          "recorded": 23,
+          "candidate": 19,
+          "generic": 17
+        },
+        "uuid": {
+          "recorded": 37,
+          "candidate": 36,
+          "generic": 27
+        }
+      }
+    },
+    "amazon.nova-pro-v1:0": {
+      "changed_diagnostics": {
+        "digits-9": {
+          "recorded": 10,
+          "candidate": 9,
+          "generic": 3
+        },
+        "digits-12": {
+          "recorded": 13,
+          "candidate": 12,
+          "generic": 4
+        },
+        "digits-30": {
+          "recorded": 31,
+          "candidate": 30,
+          "generic": 10
+        },
+        "digits-sep": {
+          "recorded": 13,
+          "candidate": 12,
+          "generic": 7
+        },
+        "float-long": {
+          "recorded": 23,
+          "candidate": 22,
+          "generic": 9
+        },
+        "json": {
+          "recorded": 28,
+          "candidate": 25,
+          "generic": 20
+        },
+        "base64": {
+          "recorded": 36,
+          "candidate": 35,
+          "generic": 34
+        },
+        "hex": {
+          "recorded": 16,
+          "candidate": 17,
+          "generic": 11
+        },
+        "url": {
+          "recorded": 23,
+          "candidate": 19,
+          "generic": 17
+        },
+        "uuid": {
+          "recorded": 37,
+          "candidate": 36,
+          "generic": 27
+        }
+      }
+    }
+  },
+  "long_study_revision": "4333e4c9574df338aee99f4452596fdfd1f4cd4b",
+  "nova_pro_long_requests": {
+    "prose": {
+      "recorded_request_tokens": 273,
+      "candidate_raw": 266,
+      "generic_raw": 266
+    },
+    "code": {
+      "recorded_request_tokens": 750,
+      "candidate_raw": 664,
+      "generic_raw": 662
+    },
+    "blended": {
+      "recorded_request_tokens": 439,
+      "candidate_raw": 422,
+      "generic_raw": 420
+    }
+  }
+}

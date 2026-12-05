@@ -52,6 +52,7 @@ fn catalog_integrity() {
                     assert_eq!(base.backend, lexcount::Backend::MeasuredO200k);
                     "configured:o200k_base"
                 }
+                "digit_fit" => "nova_digit_o200k_v1",
                 "emoji_fit" => "grok_emoji_o200k_v1",
                 other => panic!("Unrecognized bundled estimate basis {other}"),
             };
@@ -300,6 +301,9 @@ fn estimates_identify_measured_and_missing_tokenizers() {
         ("gemini-3.5-flash-lite", "o200k_base_proxy_missing_asset"),
         ("qwen4-max", "o200k_base_proxy_missing_asset"),
         ("grok-4.7", "grok_emoji_o200k_v1"),
+        ("mistral-embed", "o200k_base_proxy_missing_asset"),
+        ("amazon.nova-pro-v1:0", "nova_digit_o200k_v1"),
+        ("amazon.nova-2-lite-v1:0", "o200k_base_proxy"),
         ("grok-4.3", "o200k_base_proxy"),
     ] {
         let result = prepare(model).text("hello world").unwrap();
