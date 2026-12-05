@@ -1,14 +1,14 @@
 # Evaluating the 152 generic text estimates
 
-Lexcount 1.2.0 tracks the exact set of 152 identifiers that used the generic estimator in 1.1.0. Seventy-nine now select a model-specific external tokenizer when provisioned. Three retain the same numeric counts with a measured GPT-6 mapping. Seventy still use the generic estimator. The catalog includes both snapshots and aliases. [All model identifiers](models.md) · [Frozen cohort](../tests/fixtures/proxy_cohort.json) · [Mapping decisions and sources](../data/text_mappings.json)
+Lexcount 1.3.0 tracks the exact set of 152 identifiers that used the generic estimator in 1.1.0. Eighty-one now select a model-specific external tokenizer when provisioned. Seven retain the same numeric counts with a measured GPT-6 mapping. Sixty-four still use the generic estimator. The catalog includes both snapshots and aliases. [All model identifiers](models.md) · [Frozen cohort](../tests/fixtures/proxy_cohort.json) · [Mapping decisions and sources](../data/text_mappings.json)
 
 | Evidence used to select a backend | IDs | Meaning |
 | --- | ---: | --- |
 | Provider publishes the tokenizer for this ID | 19 | Cohere's model-specific files are pinned to a Google Cloud Storage object generation and SHA-256. Strict exact mode accepts the installed file. |
 | Published checkpoint or documented serving variant | 54 | The code runs the corresponding tokenizer locally. Hosted routes can add their own processing or change revisions. |
-| Inferred from recorded requests | 6 | GLM-5.4, Qwen4-Max, Qwen3.7-Plus and Gemini 3.6, 3.7 and 3.8 Flash. A model can share counts on a benchmark while tokenizing other inputs differently. |
-| Bundled encoding matched recorded provider counts | 3 | GPT-6 Astra, Sol and Luna all matched the 31 released Responses measurements after accounting for the six-token request frame. |
-| Generic estimate | 70 | Includes GPT-6.2, Gemini 4, MiniMax-M4, xAI, Nova, Sonar and several hosted Alibaba variants. See the inventory for each ID. |
+| Inferred from recorded requests | 8 | GLM-5.4, Qwen4-Max, Qwen3.7-Plus, MiniMax-M4, Gemini 3.5 Flash-Lite and Gemini 3.6, 3.7 and 3.8 Flash. A model can share counts on a benchmark while tokenizing other inputs differently. |
+| Bundled encoding matched recorded provider counts | 7 | GPT-6 Astra, Sol and Luna matched the original 31 Responses measurements. Separate archives support GPT-6.1 Sol and Terra and GPT-6.2 Sol and Astra. |
+| Generic estimate | 64 | Includes Gemini 4, xAI, Nova, Sonar and several hosted Alibaba variants. See the inventory for each ID. |
 
 ## Same raw inputs for every model
 
@@ -49,7 +49,7 @@ A second archive reports text-only first requests for coding, reasoning and long
 | qwen3.7-plus | 11/14 | 1 | 20.649% | 0.005% |
 | qwen3.8-max | 7/10 | 1 | 21.314% | 0.005% |
 
-Grok 4.5–4.7 retain the generic estimate. A candidate using the published Grok 2 vocabulary performed worse on these traces. Codex CLI records contain substantial varying context beyond the displayed user message, so they cannot validate GPT-6.1/6.2 raw counts. Gemini 4 and MiniMax-M4 also lack a substantiated local mapping in this evaluation. [Grok 2 conversion tested](https://huggingface.co/alvarobartt/grok-2-tokenizer/tree/3616abf9e105e26f992891af8853ba36238bd450) · [Catalog and outstanding models](models.md)
+Grok 4.5–4.7 retain the generic estimate. A candidate using the published Grok 2 vocabulary performed worse on these traces. The Codex CLI records contain variable context beyond the displayed message. Direct Responses records and reconstructed OpenRouter requests now provide separate evidence for four recent GPT IDs and MiniMax-M4. Gemini 4 still uses the generic estimate. [Recent model measurements](frontier-validation.md) [Grok 2 conversion tested](https://huggingface.co/alvarobartt/grok-2-tokenizer/tree/3616abf9e105e26f992891af8853ba36238bd450) · [Catalog and outstanding models](models.md)
 
 A separate OpenRouter study also published three identical one-message inputs. It provides limited evidence for additional hosted IDs. The measured request counts below are in the order prose, TypeScript, and mixed text. The last column subtracts Lexcount's raw content count from each recorded request total. A consistent difference is compatible with fixed framing. With only three examples, it cannot establish tokenizer identity. [Measurements](https://github.com/victorsalmon/LLM-bench-data/blob/4333e4c9574df338aee99f4452596fdfd1f4cd4b/data/tokenizer-efficiency-raw.csv) · [Qwen measurements](https://github.com/victorsalmon/LLM-bench-data/blob/4333e4c9574df338aee99f4452596fdfd1f4cd4b/data/experiment-s5-expansion-raw.csv) · [Exact sample files](https://github.com/victorsalmon/LLM-bench-data/tree/4333e4c9574df338aee99f4452596fdfd1f4cd4b/data/samples)
 

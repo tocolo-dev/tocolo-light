@@ -250,6 +250,12 @@ fn gemini_reference_counts() {
 fn estimates_identify_measured_and_missing_tokenizers() {
     for (model, method) in [
         ("gpt-6-astra", "inferred:o200k_base"),
+        ("gpt-6.1-terra", "inferred:o200k_base"),
+        ("gpt-6.1-sol", "inferred:o200k_base"),
+        ("gpt-6.2-sol", "inferred:o200k_base"),
+        ("gpt-6.2-astra", "inferred:o200k_base"),
+        ("MiniMax-M4", "o200k_base_proxy_missing_asset"),
+        ("gemini-3.5-flash-lite", "o200k_base_proxy_missing_asset"),
         ("qwen4-max", "o200k_base_proxy_missing_asset"),
         ("grok-4.7", "o200k_base_proxy"),
     ] {

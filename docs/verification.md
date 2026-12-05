@@ -1,4 +1,10 @@
-# 1.0.0 verification
+# Release verification
+
+## 1.3.0
+
+On macOS arm64, all 40 Rust checks passed in release mode with the full tokenizer cache and ignored integration tests enabled, including the two common-corpus reports. The macOS wheel and npm tarball passed their installed-package smoke tests. Both new archived-request reports reproduced byte for byte offline with the pinned source checkouts. [Public request measurements](frontier-validation.md) · [Cross-model evaluation](proxy-coverage.md)
+
+## 1.0.0 verification
 
 ## Reference counts
 

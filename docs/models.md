@@ -162,7 +162,7 @@ The catalog contains 314 case-sensitive IDs. The cohort column identifies the 15
 | `gemini-3.1-pro-preview` | Checkpoint or SDK reference | `google/gemma-4-E4B-it` | — |
 | `gemini-3.1-pro-preview-customtools` | [Checkpoint or SDK reference](https://ai.google.dev/gemini-api/docs/pricing) | `google/gemma-4-E4B-it` | Yes |
 | `gemini-3.5-flash` | Checkpoint or SDK reference | `google/gemma-4-E4B-it` | — |
-| `gemini-3.5-flash-lite` | Generic estimate | — | Yes |
+| `gemini-3.5-flash-lite` | [Inferred family tokenizer](https://ziptools.dev/blog/gemini-token-counter) | `google/gemma-4-31B-it` | Yes |
 | `gemini-3.6-flash` | [Inferred family tokenizer](https://github.com/tokenwaster/llm-testing-public/blob/0edab2520244ef34e1572959d0b3c1be335a46a4/reports/models/gemini-3.6-flash.html) | `google/gemma_pytorch` | Yes |
 | `gemini-3.7-flash` | [Inferred family tokenizer](https://github.com/tokenwaster/llm-testing-public/blob/0edab2520244ef34e1572959d0b3c1be335a46a4/reports/models/gemini-3.7-flash.html) | `google/gemma_pytorch` | Yes |
 | `gemini-3.8-flash` | [Inferred family tokenizer](https://github.com/tokenwaster/llm-testing-public/blob/0edab2520244ef34e1572959d0b3c1be335a46a4/reports/models/gemini-3.8-flash.html) | `google/gemma_pytorch` | Yes |
@@ -222,7 +222,7 @@ The catalog contains 314 case-sensitive IDs. The cohort column identifies the 15
 | `MiniMax-M2.7-highspeed` | [Checkpoint or SDK reference](https://platform.minimax.io/docs/guides/models-intro) | `MiniMaxAI/MiniMax-M2.7` | Yes |
 | `MiniMax-M3` | Published tokenizer | `MiniMaxAI/MiniMax-M3` | — |
 | `MiniMax-M3.1-Flash` | [Checkpoint or SDK reference](https://huggingface.co/MiniMaxAI/MiniMax-M3.1-Flash/tree/ce7f4df87d2e05262f5775f373dac4772f134041) | `MiniMaxAI/MiniMax-M3.1-Flash` | Yes |
-| `MiniMax-M4` | Generic estimate | — | Yes |
+| `MiniMax-M4` | [Inferred family tokenizer](https://github.com/JohnnyTheTank/triple-action-poker-bench/tree/c70356f131fe0616efb299c9b3de457ffc503c11/runs) | `MiniMaxAI/MiniMax-M3.1-Flash` | Yes |
 
 ## MiniMaxAI
 
@@ -325,12 +325,12 @@ The catalog contains 314 case-sensitive IDs. The cohort column identifies the 15
 | `gpt-6-astra-healthcare` | Generic estimate | — | Yes |
 | `gpt-6-luna` | [Measured o200k_base estimate](https://github.com/williamliu-ai/token-count-compare/blob/c66f57da4ba4f9980d3002a30a448fa6fac8e143/results/verification-counts-only-2026-10-12.json) | — | Yes |
 | `gpt-6-sol` | [Measured o200k_base estimate](https://github.com/williamliu-ai/token-count-compare/blob/c66f57da4ba4f9980d3002a30a448fa6fac8e143/results/verification-counts-only-2026-10-12.json) | — | Yes |
-| `gpt-6.1-sol` | Generic estimate | — | Yes |
+| `gpt-6.1-sol` | [Measured o200k_base estimate](https://github.com/jeonghoon-ad/learning-to-read-events/tree/88c799958057a4af1fbc401929c1c07bd6a2b980/s5_room_swap/results/openai) | — | Yes |
 | `gpt-6.1-sol-healthcare` | Generic estimate | — | Yes |
-| `gpt-6.1-terra` | Generic estimate | — | Yes |
-| `gpt-6.2-astra` | Generic estimate | — | Yes |
+| `gpt-6.1-terra` | [Measured o200k_base estimate](https://github.com/jeonghoon-ad/learning-to-read-events/tree/88c799958057a4af1fbc401929c1c07bd6a2b980/s5_room_swap/results/openai_gpt-6.1-terra) | — | Yes |
+| `gpt-6.2-astra` | [Measured o200k_base estimate](https://github.com/JohnnyTheTank/triple-action-poker-bench/tree/c70356f131fe0616efb299c9b3de457ffc503c11/runs) | — | Yes |
 | `gpt-6.2-astra-healthcare` | Generic estimate | — | Yes |
-| `gpt-6.2-sol` | Generic estimate | — | Yes |
+| `gpt-6.2-sol` | [Measured o200k_base estimate](https://github.com/jeonghoon-ad/learning-to-read-events/tree/88c799958057a4af1fbc401929c1c07bd6a2b980/s5_room_swap/results/openai_gpt-6.2-sol) | — | Yes |
 | `gpt-6.2-sol-healthcare` | Generic estimate | — | Yes |
 | `gpt-daybreak-blue-latest` | Generic estimate | — | Yes |
 | `gpt-daybreak-red-latest` | Generic estimate | — | Yes |

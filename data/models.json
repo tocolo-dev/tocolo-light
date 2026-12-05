@@ -103,7 +103,8 @@
     "provider": "minimax",
     "task": "reasoning",
     "released": "2026-12-03",
-    "backend": "proxy"
+    "backend": "inferred",
+    "artifact": "MiniMaxAI/MiniMax-M3.1-Flash"
   },
   {
     "id": "MiniMaxAI/MiniMax-M2",
@@ -900,7 +901,8 @@
     "provider": "google",
     "task": "reasoning",
     "released": "2026-07-21",
-    "backend": "proxy"
+    "backend": "inferred",
+    "artifact": "google/gemma-4-31B-it"
   },
   {
     "id": "gemini-3.6-flash",
@@ -1435,7 +1437,7 @@
     "provider": "openai",
     "task": "reasoning",
     "released": "2026-09-29",
-    "backend": "proxy"
+    "backend": "measured_o200k"
   },
   {
     "id": "gpt-6.1-sol-healthcare",
@@ -1449,14 +1451,14 @@
     "provider": "openai",
     "task": "reasoning",
     "released": "2026-10-26",
-    "backend": "proxy"
+    "backend": "measured_o200k"
   },
   {
     "id": "gpt-6.2-astra",
     "provider": "openai",
     "task": "reasoning",
     "released": "2026-11-17",
-    "backend": "proxy"
+    "backend": "measured_o200k"
   },
   {
     "id": "gpt-6.2-astra-healthcare",
@@ -1470,7 +1472,7 @@
     "provider": "openai",
     "task": "reasoning",
     "released": "2026-11-17",
-    "backend": "proxy"
+    "backend": "measured_o200k"
   },
   {
     "id": "gpt-6.2-sol-healthcare",

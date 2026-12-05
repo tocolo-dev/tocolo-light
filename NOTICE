@@ -15,3 +15,5 @@ include its license and the notices for its bundled dependencies.
 The shared evaluation prompts incorporate MIT-licensed fixtures from
 William Liu AI's token-count-compare and Jesse Weigel's token-counter.
 See docs/licenses/token-count-compare.txt and docs/licenses/token-counter.txt.
+The four Google evaluation prompts are from gnana70's gemini-4-hydrogen-tests.
+See docs/licenses/gemini-4-hydrogen-tests.txt.

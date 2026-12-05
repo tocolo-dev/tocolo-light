@@ -1,0 +1,285 @@
+{
+  "events_revision": "88c799958057a4af1fbc401929c1c07bd6a2b980",
+  "pxpipe_revision": "7de7a6b89f1a957038dc20370bc495f0137978b0",
+  "korean_documents": {
+    "gpt-6.1-sol": {
+      "plain_request_frame": 6,
+      "plain": {
+        "n": 15,
+        "matches": 15,
+        "largest_error": 0,
+        "wape_request": 0.0
+      },
+      "structured_request_frame_fitted": 76,
+      "structured_train": {
+        "n": 56,
+        "matches": 56,
+        "largest_error": 0,
+        "wape_request": 0.0
+      },
+      "held_out_documents": 9,
+      "structured_holdout": {
+        "n": 84,
+        "matches": 84,
+        "largest_error": 0,
+        "wape_request": 0.0
+      }
+    },
+    "gpt-6.1-terra": {
+      "plain_request_frame": 6,
+      "plain": {
+        "n": 15,
+        "matches": 15,
+        "largest_error": 0,
+        "wape_request": 0.0
+      },
+      "structured_request_frame_fitted": 76,
+      "structured_train": {
+        "n": 56,
+        "matches": 56,
+        "largest_error": 0,
+        "wape_request": 0.0
+      },
+      "held_out_documents": 9,
+      "structured_holdout": {
+        "n": 84,
+        "matches": 84,
+        "largest_error": 0,
+        "wape_request": 0.0
+      }
+    },
+    "gpt-6.2-sol": {
+      "plain_request_frame": 6,
+      "plain": {
+        "n": 6,
+        "matches": 6,
+        "largest_error": 0,
+        "wape_request": 0.0
+      },
+      "structured_request_frame_fitted": 86,
+      "structured_train": {
+        "n": 42,
+        "matches": 42,
+        "largest_error": 0,
+        "wape_request": 0.0
+      },
+      "held_out_documents": 3,
+      "structured_holdout": {
+        "n": 60,
+        "matches": 60,
+        "largest_error": 0,
+        "wape_request": 0.0
+      }
+    },
+    "gpt-6-luna": {
+      "plain_request_frame": 6,
+      "plain": {
+        "n": 15,
+        "matches": 15,
+        "largest_error": 0,
+        "wape_request": 0.0
+      },
+      "structured_request_frame_fitted": 76,
+      "structured_train": {
+        "n": 56,
+        "matches": 56,
+        "largest_error": 0,
+        "wape_request": 0.0
+      },
+      "held_out_documents": 9,
+      "structured_holdout": {
+        "n": 84,
+        "matches": 84,
+        "largest_error": 0,
+        "wape_request": 0.0
+      }
+    }
+  },
+  "shared_arithmetic": {
+    "question_templates_after_replacing_numbers": 1,
+    "models": {
+      "gpt-6-astra": {
+        "n": 100,
+        "transport": "responses",
+        "distinct_raw_counts": 1,
+        "distinct_recorded_totals": 1,
+        "request_minus_raw_range": [
+          6,
+          6
+        ],
+        "with_preexisting_six_token_frame": {
+          "n": 100,
+          "matches": 100,
+          "largest_error": 0,
+          "wape_request": 0.0
+        }
+      },
+      "gpt-6.1-sol": {
+        "n": 100,
+        "transport": "responses",
+        "distinct_raw_counts": 1,
+        "distinct_recorded_totals": 1,
+        "request_minus_raw_range": [
+          6,
+          6
+        ],
+        "with_preexisting_six_token_frame": {
+          "n": 100,
+          "matches": 100,
+          "largest_error": 0,
+          "wape_request": 0.0
+        }
+      },
+      "gpt-6.2-sol": {
+        "n": 100,
+        "transport": "responses",
+        "distinct_raw_counts": 1,
+        "distinct_recorded_totals": 1,
+        "request_minus_raw_range": [
+          6,
+          6
+        ],
+        "with_preexisting_six_token_frame": {
+          "n": 100,
+          "matches": 100,
+          "largest_error": 0,
+          "wape_request": 0.0
+        }
+      },
+      "gpt-6.2-astra": {
+        "n": 100,
+        "transport": "responses",
+        "distinct_raw_counts": 1,
+        "distinct_recorded_totals": 1,
+        "request_minus_raw_range": [
+          6,
+          6
+        ],
+        "with_preexisting_six_token_frame": {
+          "n": 100,
+          "matches": 100,
+          "largest_error": 0,
+          "wape_request": 0.0
+        }
+      },
+      "gemini-4-carbon": {
+        "n": 100,
+        "transport": "generateContent",
+        "distinct_raw_counts": 1,
+        "distinct_recorded_totals": 1,
+        "request_minus_raw_range": [
+          36,
+          36
+        ],
+        "with_preexisting_six_token_frame": null
+      },
+      "grok-4.7": {
+        "n": 100,
+        "transport": "grok",
+        "distinct_raw_counts": 1,
+        "distinct_recorded_totals": 1,
+        "request_minus_raw_range": [
+          1243,
+          1243
+        ],
+        "with_preexisting_six_token_frame": null
+      },
+      "gemini-4-neon": {
+        "n": 100,
+        "transport": "agent_cli",
+        "distinct_raw_counts": 1,
+        "distinct_recorded_totals": 16,
+        "request_minus_raw_range": [
+          8959,
+          8978
+        ],
+        "with_preexisting_six_token_frame": null
+      },
+      "gemini-4-hydrogen": {
+        "n": 100,
+        "transport": "agent_cli",
+        "distinct_raw_counts": 1,
+        "distinct_recorded_totals": 20,
+        "request_minus_raw_range": [
+          9093,
+          9113
+        ],
+        "with_preexisting_six_token_frame": null
+      }
+    }
+  },
+  "google_requests": {
+    "gemini-3.8-flash": {
+      "sudoku": {
+        "raw": 142,
+        "request": 143,
+        "request_minus_raw": 1,
+        "runs": 5
+      },
+      "code": {
+        "raw": 417,
+        "request": 418,
+        "request_minus_raw": 1,
+        "runs": 5
+      },
+      "extract": {
+        "raw": 1130,
+        "request": 1131,
+        "request_minus_raw": 1,
+        "runs": 5
+      },
+      "speed": {
+        "raw": 46,
+        "request": 47,
+        "request_minus_raw": 1,
+        "runs": 5
+      }
+    },
+    "gemini-4-argon": {
+      "code": {
+        "raw": 413,
+        "request": 439,
+        "request_minus_raw": 26,
+        "runs": 5
+      },
+      "extract": {
+        "raw": 962,
+        "request": 1151,
+        "request_minus_raw": 189,
+        "runs": 5
+      },
+      "speed": {
+        "raw": 44,
+        "request": 76,
+        "request_minus_raw": 32,
+        "runs": 5
+      }
+    },
+    "gemini-4-hydrogen": {
+      "sudoku": {
+        "raw": 133,
+        "request": 172,
+        "request_minus_raw": 39,
+        "runs": 5
+      },
+      "code": {
+        "raw": 413,
+        "request": 439,
+        "request_minus_raw": 26,
+        "runs": 5
+      },
+      "extract": {
+        "raw": 962,
+        "request": 1151,
+        "request_minus_raw": 189,
+        "runs": 5
+      },
+      "speed": {
+        "raw": 44,
+        "request": 76,
+        "request_minus_raw": 32,
+        "runs": 5
+      }
+    }
+  }
+}

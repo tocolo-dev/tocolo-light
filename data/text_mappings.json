@@ -14,6 +14,11 @@
     "basis": "checkpoint",
     "source": "https://huggingface.co/MiniMaxAI/MiniMax-M3.1-Flash/tree/ce7f4df87d2e05262f5775f373dac4772f134041"
   },
+  "MiniMax-M4": {
+    "artifact": "MiniMaxAI/MiniMax-M3.1-Flash",
+    "basis": "usage_fit",
+    "source": "https://github.com/JohnnyTheTank/triple-action-poker-bench/tree/c70356f131fe0616efb299c9b3de457ffc503c11/runs"
+  },
   "c4ai-aya-expanse-32b": {
     "artifact": "cohere-public/c4ai-aya-expanse-32b",
     "basis": "published_tokenizer",
@@ -94,6 +99,11 @@
     "basis": "serving_variant",
     "source": "https://ai.google.dev/gemini-api/docs/pricing"
   },
+  "gemini-3.5-flash-lite": {
+    "artifact": "google/gemma-4-31B-it",
+    "basis": "usage_fit",
+    "source": "https://ziptools.dev/blog/gemini-token-counter"
+  },
   "gemini-3.6-flash": {
     "artifact": "google/gemma_pytorch",
     "basis": "usage_fit",
@@ -168,6 +178,26 @@
     "basis": "measured_o200k",
     "encoding": "o200k_base",
     "source": "https://github.com/williamliu-ai/token-count-compare/blob/c66f57da4ba4f9980d3002a30a448fa6fac8e143/results/verification-counts-only-2026-10-12.json"
+  },
+  "gpt-6.1-sol": {
+    "basis": "measured_o200k",
+    "encoding": "o200k_base",
+    "source": "https://github.com/jeonghoon-ad/learning-to-read-events/tree/88c799958057a4af1fbc401929c1c07bd6a2b980/s5_room_swap/results/openai"
+  },
+  "gpt-6.1-terra": {
+    "basis": "measured_o200k",
+    "encoding": "o200k_base",
+    "source": "https://github.com/jeonghoon-ad/learning-to-read-events/tree/88c799958057a4af1fbc401929c1c07bd6a2b980/s5_room_swap/results/openai_gpt-6.1-terra"
+  },
+  "gpt-6.2-astra": {
+    "basis": "measured_o200k",
+    "encoding": "o200k_base",
+    "source": "https://github.com/JohnnyTheTank/triple-action-poker-bench/tree/c70356f131fe0616efb299c9b3de457ffc503c11/runs"
+  },
+  "gpt-6.2-sol": {
+    "basis": "measured_o200k",
+    "encoding": "o200k_base",
+    "source": "https://github.com/jeonghoon-ad/learning-to-read-events/tree/88c799958057a4af1fbc401929c1c07bd6a2b980/s5_room_swap/results/openai_gpt-6.2-sol"
   },
   "kimi-k2.6": {
     "artifact": "moonshotai/Kimi-K2.6",
