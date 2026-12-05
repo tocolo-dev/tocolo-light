@@ -46,3 +46,7 @@ jobs:
       - run: cargo test --locked --release --test counts one_provisioned_tokenizer -- --ignored
         env:
           LEXCOUNT_TEST_CACHE: .assets
+      - run: python3 scripts/fetch_tokenizer.py gemini-2.5-pro --cache .assets
+      - run: cargo test --locked --release --test counts gemini_reference_counts -- --ignored
+        env:
+          LEXCOUNT_TEST_CACHE: .assets

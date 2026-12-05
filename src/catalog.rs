@@ -9,6 +9,7 @@ pub enum Backend {
     Artifact,
     Reference,
     Proxy,
+    Claude,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -50,6 +51,8 @@ pub struct Model {
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Artifact {
+    pub format: Option<String>,
+    pub url: Option<String>,
     pub revision: String,
     pub sha256: String,
     pub bytes: u64,

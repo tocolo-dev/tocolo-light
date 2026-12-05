@@ -48,7 +48,7 @@ mod tests {
             observed_tokens: 3,
             proxy_tokens: 2,
         };
-        assert_eq!(c.calibrated_text("hello", &p).unwrap().tokens, 2);
+        assert_eq!(c.calibrated_text("a", &p).unwrap().tokens, 2);
         assert_eq!(c.calibrated_text("", &p).unwrap().tokens, 0);
         p.proxy_tokens = 0;
         assert!(c.calibrated_text("test", &p).is_err());

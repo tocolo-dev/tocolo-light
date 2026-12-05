@@ -1,4 +1,4 @@
-"""Generate raw-content known answers with Python tiktoken 0.14.0 & tokenizers 0.22.2."""
+"""Generate raw-content known answers with Python tiktoken 0.14.0, tokenizers 0.22.2 and sentencepiece 0.2.3."""
 
 import json
 import sys
@@ -29,6 +29,12 @@ for name in ("cl100k_base", "o200k_base"):
 for pin in json.loads((root / "data/artifacts.json").read_text()).values():
     key = pin["sha256"]
     if key in gold:
+        continue
+    if pin.get("format") == "sentencepiece":
+        import sentencepiece
+
+        sp = sentencepiece.SentencePieceProcessor(model_file=str(cache / key))
+        gold[key] = [len(sp.encode(t)) for t in texts]
         continue
     enc = Tokenizer.from_file(str(cache / key))
     enc.no_padding()

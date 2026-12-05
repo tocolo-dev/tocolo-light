@@ -11,6 +11,8 @@
 mod calibration;
 pub use calibration::Calibration;
 mod catalog;
+mod claude;
+mod claude_legacy;
 mod ffi;
 mod media;
 pub use catalog::{Artifact, Backend, Model, PdfRule, Vision, artifact, model, models};
@@ -63,8 +65,27 @@ pub struct Count {
 }
 
 enum Engine {
+    SentencePiece(Box<sentencepiece::SentencePieceProcessor>),
+    ClaudeLegacy,
+    ClaudeModern(crate::claude::ClaudeTokenizer),
     Bpe(fn() -> &'static tiktoken_rs::CoreBPE),
     HuggingFace(Box<Tokenizer>),
+}
+
+fn claude_engine(id: &str) -> (Engine, &'static str) {
+    use crate::claude::{ClaudeTokenizer, ClaudeVersion};
+    let version = match id {
+        // Shared-family estimates for IDs beyond the measured profiles.
+        "claude-fable-5-2" | "claude-haiku-5-5" => ClaudeVersion::V5_5,
+        _ => match ClaudeVersion::for_model(id) {
+            Ok(v) => v,
+            Err(_) => return (Engine::ClaudeLegacy, "ctok_v3_r1"),
+        },
+    };
+    (
+        Engine::ClaudeModern(ClaudeTokenizer::new(version)),
+        version.encoding_name(),
+    )
 }
 
 pub struct Counter {
@@ -73,11 +94,7 @@ pub struct Counter {
     quality: Quality,
     method: String,
 }
-fn load_tokenizer(
-    repo: &str,
-    pin: &Artifact,
-    directory: &Path,
-) -> Result<Option<Tokenizer>, Error> {
+fn load_tokenizer(repo: &str, pin: &Artifact, directory: &Path) -> Result<Option<Engine>, Error> {
     let bytes = match fs::read(directory.join(&pin.sha256)) {
         Ok(bytes) => bytes,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -86,12 +103,17 @@ fn load_tokenizer(
     if bytes.len() as u64 != pin.bytes || format!("{:x}", Sha256::digest(&bytes)) != pin.sha256 {
         return Err(Error::Artifact(format!("checksum mismatch for {repo}")));
     }
+    if pin.format.as_deref() == Some("sentencepiece") {
+        let processor = sentencepiece::SentencePieceProcessor::from_serialized_proto(&bytes)
+            .map_err(|e| Error::Artifact(e.to_string()))?;
+        return Ok(Some(Engine::SentencePiece(Box::new(processor))));
+    }
     let mut tokenizer = Tokenizer::from_bytes(bytes).map_err(|e| Error::Artifact(e.to_string()))?;
     tokenizer.with_padding(None);
     tokenizer
         .with_truncation(None)
         .map_err(|e| Error::Artifact(e.to_string()))?;
-    Ok(Some(tokenizer))
+    Ok(Some(Engine::HuggingFace(Box::new(tokenizer))))
 }
 
 impl Counter {
@@ -110,6 +132,13 @@ impl Counter {
                 Quality::Exact,
                 "o200k_base",
             ),
+            Backend::Claude => {
+                if options.exact_text {
+                    return Err(Error::ExactUnavailable(id.into()));
+                }
+                let (engine, method) = claude_engine(id);
+                (engine, Quality::Estimate, method)
+            }
             Backend::Proxy | Backend::Artifact | Backend::Reference => {
                 if options.exact_text && model.backend != Backend::Artifact {
                     return Err(Error::ExactUnavailable(id.into()));
@@ -119,13 +148,17 @@ impl Counter {
                     if let Some(tokenizer) = load_tokenizer(repo, pin, dir)? {
                         return Ok(Self {
                             model,
-                            engine: Engine::HuggingFace(Box::new(tokenizer)),
+                            engine: tokenizer,
                             quality: if model.backend == Backend::Reference {
                                 Quality::Estimate
                             } else {
                                 Quality::Exact
                             },
-                            method: format!("tokenizer.json:{}", pin.sha256),
+                            method: format!(
+                                "{}:{}",
+                                pin.format.as_deref().unwrap_or("tokenizer.json"),
+                                pin.sha256
+                            ),
                         });
                     }
                 }
@@ -158,14 +191,20 @@ impl Counter {
     /// artifacts; automatic special tokens, padding and truncation are disabled.
     pub fn text(&self, text: &str) -> Result<Count, Error> {
         let tokens = match &self.engine {
-            Engine::Bpe(bpe) => bpe().count_ordinary(text),
+            Engine::SentencePiece(sp) => sp
+                .encode(text)
+                .map_err(|e| Error::Tokenization(e.to_string()))?
+                .len() as u64,
+            Engine::ClaudeLegacy => claude_legacy::count(text),
+            Engine::ClaudeModern(tokenizer) => tokenizer.content_count(text) as u64,
+            Engine::Bpe(bpe) => bpe().count_ordinary(text) as u64,
             Engine::HuggingFace(hf) => hf
                 .encode_fast(text, false)
                 .map_err(|e| Error::Tokenization(e.to_string()))?
-                .len(),
+                .len() as u64,
         };
         Ok(Count {
-            tokens: tokens as u64,
+            tokens,
             quality: self.quality,
             method: self.method.clone(),
         })

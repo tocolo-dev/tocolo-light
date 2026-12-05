@@ -25,6 +25,49 @@ snapshot = json.loads(Path(sys.argv[1]).read_text())
 pins = json.loads((ROOT / "data/artifacts.json").read_text())
 models = {}
 
+# Explicit reviewed mappings keep future snapshots on the proxy until verified.
+claude_models = {
+    "claude-fable-5",
+    "claude-fable-5-1",
+    "claude-fable-5-2",
+    "claude-haiku-4-5",
+    "claude-haiku-4-5-20251001",
+    "claude-haiku-5-5",
+    "claude-opus-4-1",
+    "claude-opus-4-5",
+    "claude-opus-4-5-20251101",
+    "claude-opus-4-6",
+    "claude-opus-4-7",
+    "claude-opus-4-8",
+    "claude-opus-5",
+    "claude-opus-5-5",
+    "claude-sonnet-4-20250514",
+    "claude-sonnet-4-5",
+    "claude-sonnet-4-5-20250929",
+    "claude-sonnet-4-6",
+    "claude-sonnet-5",
+    "claude-sonnet-5-5",
+}
+
+gemma3_models = {
+    "gemini-2.0-flash",
+    "gemini-2.0-flash-001",
+    "gemini-2.0-flash-lite",
+    "gemini-2.0-flash-lite-001",
+    "gemini-2.5-flash",
+    "gemini-2.5-flash-lite",
+    "gemini-2.5-flash-lite-preview-06-17",
+    "gemini-2.5-flash-preview-04-17",
+    "gemini-2.5-flash-preview-05-20",
+    "gemini-2.5-pro",
+    "gemini-2.5-pro-exp-03-25",
+    "gemini-2.5-pro-preview-05-06",
+    "gemini-2.5-pro-preview-06-05",
+    "gemini-3-flash-preview",
+    "gemini-3-pro-preview",
+    "gemini-live-2.5-flash",
+}
+
 
 def add(model, provider, task="generation", date=None, artifact=None):
     backend = "artifact" if artifact else "proxy"
@@ -54,6 +97,8 @@ def add(model, provider, task="generation", date=None, artifact=None):
             "gpt-4.1-mini": "patch41mini",
         }.get(model)
     if provider == "anthropic":
+        if model in claude_models:
+            backend = "claude"
         vision = (
             "claude_high"
             if any(s in model for s in ("-5-", "opus-4-7", "opus-4-8"))
@@ -73,6 +118,8 @@ def add(model, provider, task="generation", date=None, artifact=None):
     if model in ("gemini-3.5-flash", "gemini-3.1-flash-lite", "gemini-3.1-pro-preview"):
         artifact = "google/gemma-4-E4B-it"
         backend = "reference"
+    if model in gemma3_models:
+        backend, artifact = "reference", "google/gemma_pytorch"
     models[model] = {
         k: v
         for k, v in {
@@ -145,7 +192,11 @@ for model in [
     "claude-sonnet-4-20250514",
 ]:
     add(model, "anthropic", "reasoning")
+for model in sorted(gemma3_models - models.keys()):
+    add(model, "google")
 for repo in pins:
+    if pins[repo].get("format") == "sentencepiece":
+        continue
     task = (
         "reranking"
         if "rerank" in repo.lower()

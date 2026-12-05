@@ -195,3 +195,41 @@ fn one_provisioned_tokenizer() {
     .unwrap();
     vectors(&c, &artifact(repo).unwrap().sha256);
 }
+
+#[test]
+fn claude_profiles_preserve_boundaries_and_exclude_frame() {
+    for (id, text, expected) in [
+        ("claude-opus-4-7", " hello", 2),
+        ("claude-opus-4-8", " hello", 3),
+        ("claude-sonnet-5", "a ", 2),
+        ("claude-opus-5", "a ", 1),
+        ("claude-opus-5-5", " hello", 3),
+        ("claude-opus-4-5", "hello, world", 3),
+        ("claude-opus-4-7", "", 0),
+    ] {
+        let c = prepare(id).text(text).unwrap();
+        assert_eq!(c.tokens, expected, "{id}");
+        assert_eq!(c.quality, Quality::Estimate);
+    }
+}
+
+#[test]
+#[ignore = "requires the pinned Google SentencePiece cache"]
+fn gemini_reference_counts() {
+    let dir = std::env::var("LEXCOUNT_TEST_CACHE").unwrap();
+    let c = Counter::new(
+        "gemini-2.5-pro",
+        Options {
+            cache: Some(Path::new(&dir)),
+            exact_text: false,
+        },
+    )
+    .unwrap();
+    let vectors: Value = serde_json::from_str(include_str!("fixtures/vectors.json")).unwrap();
+    let key = &artifact("google/gemma_pytorch").unwrap().sha256;
+    for (i, t) in vectors["texts"].as_array().unwrap().iter().enumerate() {
+        let result = c.text(t.as_str().unwrap()).unwrap();
+        assert_eq!(result.tokens, vectors["counts"][key][i].as_u64().unwrap());
+        assert_eq!(result.quality, Quality::Estimate);
+    }
+}

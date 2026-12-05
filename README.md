@@ -2,6 +2,8 @@
 
 Lexcount is an MIT-licensed Rust library for counting raw text tokens and estimating native image and PDF inputs locally. Create a counter once and call it inside your application. Python, Node.js, and TypeScript packages use the same compiled Rust library. There is also a CLI.
 
+Building from source requires Rust, CMake and a C++ compiler for the bundled Google SentencePiece runtime. The native Python and Node packages include the compiled runtime.
+
 ## Use it from Rust
 
 Add a path dependency in the consuming application's Cargo.toml, adjusting the path to your checkout.
@@ -23,18 +25,21 @@ fn main() -> Result<(), lexcount::Error> {
 }
 ```
 
-## Coverage in 1.0.0
+## Coverage in 1.1.0
 
-The December 5, 2026 catalog contains **302 identifiers**. These include provider aliases, snapshots, and open-weight repositories. Of the entries with known release dates, 71 fall between June 5 and December 5, 2026. The catalog covers generation, reasoning, embeddings, and reranking. Each entry reports its text backend and supported media calculations. [Model catalog](data/models.json)
+The December 5, 2026 catalog contains **314 identifiers**. These include provider aliases, snapshots, and open-weight repositories. Of the entries with known release dates, 71 fall between June 5 and December 5, 2026. The catalog covers generation, reasoning, embeddings, and reranking. Each entry reports its text backend and supported media calculations. [Model catalog](data/models.json)
 
 | Raw text backend | IDs | Behavior |
 | --- | ---: | --- |
 | Bundled OpenAI encoding | 36 | Exact ordinary-text counts for the published encoding, including GPT-5.x, GPT-4o, o-series and OpenAI embeddings |
 | Pinned model tokenizer | 87 | Exact against the specified artifact after provisioning, including Qwen, MiniMax, DeepSeek, Llama, GLM, and BGE models |
-| Google local reference | 3 | Gemini text estimate using the Gemma artifact selected by Google's local tokenizer |
-| General proxy | 176 | Uncalibrated o200k_base estimate, including Claude, GPT-6.x, newer Gemini releases, Kimi and Grok |
+| Reconstructed Claude tokenizer | 20 | Bundled, model-specific estimates derived from measured vocabularies and boundary rules |
+| Google local reference | 19 | Gemini text estimate using the Gemma artifact selected by Google's local tokenizer |
+| General proxy | 152 | Uncalibrated o200k_base estimate, including GPT-6.x, newer Gemini releases, Kimi and Grok |
 
 A missing external tokenizer also uses a labeled proxy by default. Set `Options { exact_text: true, ..Default::default() }` to require an exact raw-text backend. Unknown identifiers and corrupt installed artifacts produce errors. Special tokens added by request templates, embedding prefixes, paired reranker formatting, prior turns, tool schemas and hidden reasoning require the caller's serialization or provider accounting. The number describes the supplied content.
+
+Independent offline comparisons against recorded provider counts and remaining limitations are documented in the [reconstruction evaluation](docs/reconstruction.md).
 
 **37 IDs** have documented image formulas. GPT models use model-specific tile or patch rules and detail levels. Claude uses the applicable 28-pixel patch tier. **23 IDs** support native PDFs. Claude combines local text extraction with a visual allowance of 1,568 tokens per page. Gemini 2.5 uses 258 tokens per page for default native PDF processing. Unsupported model/modality combinations return an error. [Accounting rules and sources](docs/architecture.md)
 
@@ -51,7 +56,7 @@ Pass the same directory as `Options::cache` in Rust or `cache` in Python and Nod
 
 ## Python and Node packages
 
-Run the host packaging command from the repository root with Rust, Python 3.11+, Node 20+, and npm available. It builds a platform wheel and an npm tarball containing the native library and license notices.
+Run the host packaging command from the repository root with Rust, a C++ toolchain, CMake, Python 3.11+, Node 20+, and npm available. It builds a platform wheel and an npm tarball containing the native library and license notices.
 
 ```sh
 python3 scripts/package_native.py
@@ -66,7 +71,7 @@ from lexcount import Counter
 
 with Counter("claude-opus-5-5") as model:
     print(model.text("Summarize these results."))
-    # {'tokens': ..., 'quality': 'estimate', 'method': 'o200k_base_proxy'}
+    # {'tokens': ..., 'quality': 'estimate', 'method': 'claude_v5_5'}
     print(model.image(1920, 1080)["tokens"])  # 2691
 ```
 

@@ -373,7 +373,7 @@
     "provider": "anthropic",
     "task": "reasoning",
     "released": "2026-06-07",
-    "backend": "proxy",
+    "backend": "claude",
     "vision": "claude_high",
     "pdf": "claude"
   },
@@ -382,7 +382,7 @@
     "provider": "anthropic",
     "task": "reasoning",
     "released": "2026-09-01",
-    "backend": "proxy",
+    "backend": "claude",
     "vision": "claude_high",
     "pdf": "claude"
   },
@@ -391,7 +391,7 @@
     "provider": "anthropic",
     "task": "reasoning",
     "released": "2026-11-09",
-    "backend": "proxy",
+    "backend": "claude",
     "vision": "claude_high",
     "pdf": "claude"
   },
@@ -400,7 +400,7 @@
     "provider": "anthropic",
     "task": "reasoning",
     "released": "2025-10-15",
-    "backend": "proxy",
+    "backend": "claude",
     "vision": "claude_standard",
     "pdf": "claude"
   },
@@ -409,7 +409,7 @@
     "provider": "anthropic",
     "task": "reasoning",
     "released": "2025-10-15",
-    "backend": "proxy",
+    "backend": "claude",
     "vision": "claude_standard",
     "pdf": "claude"
   },
@@ -418,7 +418,7 @@
     "provider": "anthropic",
     "task": "reasoning",
     "released": "2026-10-07",
-    "backend": "proxy",
+    "backend": "claude",
     "vision": "claude_high",
     "pdf": "claude"
   },
@@ -426,7 +426,7 @@
     "id": "claude-opus-4-1",
     "provider": "anthropic",
     "task": "reasoning",
-    "backend": "proxy",
+    "backend": "claude",
     "vision": "claude_standard",
     "pdf": "claude"
   },
@@ -435,7 +435,7 @@
     "provider": "anthropic",
     "task": "reasoning",
     "released": "2025-11-24",
-    "backend": "proxy",
+    "backend": "claude",
     "vision": "claude_standard",
     "pdf": "claude"
   },
@@ -444,7 +444,7 @@
     "provider": "anthropic",
     "task": "reasoning",
     "released": "2025-11-24",
-    "backend": "proxy",
+    "backend": "claude",
     "vision": "claude_standard",
     "pdf": "claude"
   },
@@ -453,7 +453,7 @@
     "provider": "anthropic",
     "task": "reasoning",
     "released": "2026-02-04",
-    "backend": "proxy",
+    "backend": "claude",
     "vision": "claude_standard",
     "pdf": "claude"
   },
@@ -462,7 +462,7 @@
     "provider": "anthropic",
     "task": "reasoning",
     "released": "2026-04-14",
-    "backend": "proxy",
+    "backend": "claude",
     "vision": "claude_high",
     "pdf": "claude"
   },
@@ -471,7 +471,7 @@
     "provider": "anthropic",
     "task": "reasoning",
     "released": "2026-05-28",
-    "backend": "proxy",
+    "backend": "claude",
     "vision": "claude_high",
     "pdf": "claude"
   },
@@ -480,7 +480,7 @@
     "provider": "anthropic",
     "task": "reasoning",
     "released": "2026-07-24",
-    "backend": "proxy",
+    "backend": "claude",
     "vision": "claude_high",
     "pdf": "claude"
   },
@@ -489,7 +489,7 @@
     "provider": "anthropic",
     "task": "reasoning",
     "released": "2026-09-22",
-    "backend": "proxy",
+    "backend": "claude",
     "vision": "claude_high",
     "pdf": "claude"
   },
@@ -497,7 +497,7 @@
     "id": "claude-sonnet-4-20250514",
     "provider": "anthropic",
     "task": "reasoning",
-    "backend": "proxy",
+    "backend": "claude",
     "vision": "claude_standard",
     "pdf": "claude"
   },
@@ -505,7 +505,7 @@
     "id": "claude-sonnet-4-5",
     "provider": "anthropic",
     "task": "reasoning",
-    "backend": "proxy",
+    "backend": "claude",
     "vision": "claude_standard",
     "pdf": "claude"
   },
@@ -513,7 +513,7 @@
     "id": "claude-sonnet-4-5-20250929",
     "provider": "anthropic",
     "task": "reasoning",
-    "backend": "proxy",
+    "backend": "claude",
     "vision": "claude_standard",
     "pdf": "claude"
   },
@@ -522,7 +522,7 @@
     "provider": "anthropic",
     "task": "reasoning",
     "released": "2026-02-17",
-    "backend": "proxy",
+    "backend": "claude",
     "vision": "claude_standard",
     "pdf": "claude"
   },
@@ -531,7 +531,7 @@
     "provider": "anthropic",
     "task": "reasoning",
     "released": "2026-06-29",
-    "backend": "proxy",
+    "backend": "claude",
     "vision": "claude_high",
     "pdf": "claude"
   },
@@ -540,7 +540,7 @@
     "provider": "anthropic",
     "task": "reasoning",
     "released": "2026-09-28",
-    "backend": "proxy",
+    "backend": "claude",
     "vision": "claude_high",
     "pdf": "claude"
   },
@@ -701,11 +701,40 @@
     "artifact": "deepseek-ai/DeepSeek-V4-Pro"
   },
   {
+    "id": "gemini-2.0-flash",
+    "provider": "google",
+    "task": "generation",
+    "backend": "reference",
+    "artifact": "google/gemma_pytorch"
+  },
+  {
+    "id": "gemini-2.0-flash-001",
+    "provider": "google",
+    "task": "generation",
+    "backend": "reference",
+    "artifact": "google/gemma_pytorch"
+  },
+  {
+    "id": "gemini-2.0-flash-lite",
+    "provider": "google",
+    "task": "generation",
+    "backend": "reference",
+    "artifact": "google/gemma_pytorch"
+  },
+  {
+    "id": "gemini-2.0-flash-lite-001",
+    "provider": "google",
+    "task": "generation",
+    "backend": "reference",
+    "artifact": "google/gemma_pytorch"
+  },
+  {
     "id": "gemini-2.5-flash",
     "provider": "google",
     "task": "reasoning",
     "released": "2025-06-17",
-    "backend": "proxy",
+    "backend": "reference",
+    "artifact": "google/gemma_pytorch",
     "pdf": "gemini25"
   },
   {
@@ -720,23 +749,68 @@
     "provider": "google",
     "task": "reasoning",
     "released": "2025-07-22",
-    "backend": "proxy",
+    "backend": "reference",
+    "artifact": "google/gemma_pytorch",
     "pdf": "gemini25"
+  },
+  {
+    "id": "gemini-2.5-flash-lite-preview-06-17",
+    "provider": "google",
+    "task": "generation",
+    "backend": "reference",
+    "artifact": "google/gemma_pytorch"
+  },
+  {
+    "id": "gemini-2.5-flash-preview-04-17",
+    "provider": "google",
+    "task": "generation",
+    "backend": "reference",
+    "artifact": "google/gemma_pytorch"
+  },
+  {
+    "id": "gemini-2.5-flash-preview-05-20",
+    "provider": "google",
+    "task": "generation",
+    "backend": "reference",
+    "artifact": "google/gemma_pytorch"
   },
   {
     "id": "gemini-2.5-pro",
     "provider": "google",
     "task": "reasoning",
     "released": "2025-06-17",
-    "backend": "proxy",
+    "backend": "reference",
+    "artifact": "google/gemma_pytorch",
     "pdf": "gemini25"
+  },
+  {
+    "id": "gemini-2.5-pro-exp-03-25",
+    "provider": "google",
+    "task": "generation",
+    "backend": "reference",
+    "artifact": "google/gemma_pytorch"
+  },
+  {
+    "id": "gemini-2.5-pro-preview-05-06",
+    "provider": "google",
+    "task": "generation",
+    "backend": "reference",
+    "artifact": "google/gemma_pytorch"
+  },
+  {
+    "id": "gemini-2.5-pro-preview-06-05",
+    "provider": "google",
+    "task": "generation",
+    "backend": "reference",
+    "artifact": "google/gemma_pytorch"
   },
   {
     "id": "gemini-3-flash-preview",
     "provider": "google",
     "task": "reasoning",
     "released": "2025-12-17",
-    "backend": "proxy"
+    "backend": "reference",
+    "artifact": "google/gemma_pytorch"
   },
   {
     "id": "gemini-3-pro-image",
@@ -744,6 +818,13 @@
     "task": "reasoning",
     "released": "2026-05-28",
     "backend": "proxy"
+  },
+  {
+    "id": "gemini-3-pro-preview",
+    "provider": "google",
+    "task": "generation",
+    "backend": "reference",
+    "artifact": "google/gemma_pytorch"
   },
   {
     "id": "gemini-3.1-flash-image",
@@ -880,6 +961,13 @@
     "task": "reasoning",
     "released": "2026-07-21",
     "backend": "proxy"
+  },
+  {
+    "id": "gemini-live-2.5-flash",
+    "provider": "google",
+    "task": "generation",
+    "backend": "reference",
+    "artifact": "google/gemma_pytorch"
   },
   {
     "id": "gemini-pro-latest",

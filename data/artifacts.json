@@ -275,6 +275,14 @@
     "revision": "4ecc2ba63bcac23ba4a767fc87025b1450f84c9c",
     "sha256": "91d9cf86906f78e197021fda88214d448e5c120665d0243a8e776e046986c6bc"
   },
+  "google/gemma_pytorch": {
+    "bytes": 4689074,
+    "format": "sentencepiece",
+    "license": "see upstream Gemma terms",
+    "revision": "014acb7ac4563a5f77c76d7ff98f31b568c16508",
+    "sha256": "1299c11d7cf632ef3b4e11937501358ada021bbdf7c47638d13c0ee982f2e79c",
+    "url": "https://raw.githubusercontent.com/google/gemma_pytorch/014acb7ac4563a5f77c76d7ff98f31b568c16508/tokenizer/gemma3_cleaned_262144_v2.spiece.model"
+  },
   "intfloat/e5-large-v2": {
     "bytes": 711396,
     "license": "mit",

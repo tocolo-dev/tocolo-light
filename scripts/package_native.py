@@ -41,6 +41,10 @@ def licenses(metadata):
                 ("LICENSE", "COPYING", "NOTICE", "UNLICENSE", "LICENCE")
             ):
                 parts.append(file.read_text(errors="replace"))
+        if p["name"] == "sentencepiece-sys":
+            # The statically linked C++ runtime vendors additional third-party code.
+            for file in sorted((directory / "source").rglob("LICENSE")):
+                parts.extend([str(file.relative_to(directory)), file.read_text()])
         for subdir in ("licenses", "LICENSES"):
             for file in sorted((directory / subdir).glob("*")):
                 if file.is_file():

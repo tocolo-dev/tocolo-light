@@ -30,7 +30,7 @@ with Counter("claude-opus-5-5") as c:
         "observed_tokens": 5,
         "proxy_tokens": 2,
     }
-    assert c.text("hello", p)["tokens"] == 3
+    assert c.text("a", p)["tokens"] == 3
 try:
     Counter("missing-model")
     raise AssertionError("accepted invalid ID")

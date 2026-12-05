@@ -17,9 +17,10 @@ def install(model, cache, local=None):
     if not repo:
         raise ValueError(f"No pinned external tokenizer for {model}")
     pin = json.loads((ROOT / "data/artifacts.json").read_text())[repo]
-    print(
-        f"{repo}@{pin['revision']} ({pin['license']})\nhttps://huggingface.co/{repo}/tree/{pin['revision']}"
+    url = pin.get(
+        "url", f"https://huggingface.co/{repo}/resolve/{pin['revision']}/tokenizer.json"
     )
+    print(f"{repo}@{pin['revision']} ({pin['license']})\n{url}")
     cache.mkdir(parents=True, exist_ok=True)
     dest = cache / pin["sha256"]
     if (
@@ -31,7 +32,6 @@ def install(model, cache, local=None):
         temp = Path(out.name)
     try:
         if local is None:
-            url = f"https://huggingface.co/{repo}/resolve/{pin['revision']}/tokenizer.json"
             subprocess.run(
                 [
                     "curl",
