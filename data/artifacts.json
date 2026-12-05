@@ -72,6 +72,17 @@
     "revision": "976055f8c83f394f35dbd3ab09a285a984907bd0",
     "sha256": "19564a48c4f71a2a1b937cce34c737a1e662b171c5f5d7edf641a15cd896f07d"
   },
+  "Qwen/Qwen-7B-Chat": {
+    "asset_only": true,
+    "bytes": 2561218,
+    "chunking": "dashscope",
+    "format": "tiktoken",
+    "license": "tongyi-qianwen-license-agreement",
+    "pattern": "(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\\r\\n\\p{L}\\p{N}]?\\p{L}+|\\p{N}| ?[^\\s\\p{L}\\p{N}]+[\\r\\n]*|\\s*[\\r\\n]+|\\s+(?!\\S)|\\s+",
+    "revision": "93a65d34827a3cc269b727e67004743b723e2f83",
+    "sha256": "b2b1b8dfb5cc5f024bafc373121c6aba3f66f9a5a0269e243470a1de16a33186",
+    "url": "https://huggingface.co/Qwen/Qwen-7B-Chat/resolve/93a65d34827a3cc269b727e67004743b723e2f83/qwen.tiktoken"
+  },
   "Qwen/Qwen2.5-14B-Instruct": {
     "bytes": 7031645,
     "license": "apache-2.0",

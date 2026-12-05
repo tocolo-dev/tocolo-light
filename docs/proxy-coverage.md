@@ -1,16 +1,16 @@
 # Evaluating the 152 generic text estimates
 
-Lexcount 1.5.0 tracks the exact set of 152 identifiers that used the generic estimator in 1.1.0. One hundred select an external tokenizer when provisioned, including one partial match. Seven GPT IDs use a measured bundled encoding and four healthcare configurations inherit their base model’s estimate. Three Grok IDs use a partial emoji reconstruction. Thirty-eight IDs still use the generic estimator. The catalog includes both snapshots and aliases. [All model identifiers](models.md) · [Frozen cohort](../tests/fixtures/proxy_cohort.json) · [Mapping decisions and sources](../data/text_mappings.json)
+Lexcount 1.6.0 tracks the exact set of 152 identifiers that used the generic estimator in 1.1.0. One hundred and four select an external tokenizer when provisioned, including four partial Gemini estimates. Seven GPT IDs use a measured bundled encoding and four healthcare configurations inherit their base model’s estimate. Three Grok IDs use a partial emoji reconstruction. Thirty-four IDs still use the generic estimator. The catalog includes both snapshots and aliases. [All model identifiers](models.md) · [Frozen cohort](../tests/fixtures/proxy_cohort.json) · [Mapping decisions and sources](../data/text_mappings.json)
 
 | Evidence used to select a backend | IDs | Meaning |
 | --- | ---: | --- |
 | Provider publishes the tokenizer for this ID | 19 | Cohere's model-specific files are pinned to a Google Cloud Storage object generation and SHA-256. Strict exact mode accepts the installed file. |
-| Published checkpoint or documented serving variant | 54 | The code runs the corresponding tokenizer locally. Hosted routes can add their own processing or change revisions. |
+| Published checkpoint or SDK reference | 55 | The code runs the corresponding tokenizer locally. Hosted routes can add their own processing or change revisions. |
 | Inferred from recorded requests or documented base model | 26 | GLM-5.4, Qwen4-Max, Qwen3.7-Plus, MiniMax-M4, Gemini 3.5 Flash-Lite and Gemini 3.6, 3.7 and 3.8 Flash. Fifteen routes have published comparisons against a named control. Two Gemini embedding IDs use a measured Gemma 2 candidate, and Codestral’s alias inherits the 2508 estimate. [Hosted controls](hosted-validation.md) · [Embedding measurements](diagnostic-validation.md) |
 | Bundled encoding matched recorded provider counts | 7 | GPT-6 Astra, Sol and Luna matched the original 31 Responses measurements. Separate archives support GPT-6.1 Sol and Terra and GPT-6.2 Sol and Astra. |
 | Inherited bundled encoding | 4 | The four GPT healthcare configurations use their named base model’s raw-text estimate. |
-| Partial reconstruction or measured proxy | 4 | Grok 4.5–4.7 and Gemini 4 Argon retain known errors on shared diagnostic inputs. |
-| Generic estimate | 38 | Includes Gemini 4 Neon, Grok 4.3, Nova, Sonar reasoning and several hosted Alibaba variants. See the inventory for each ID. |
+| Partial reconstruction or measured proxy | 7 | Grok 4.5–4.7 and Gemini 4 Argon, Carbon, Hydrogen and Neon have measured discrepancies. [Gemini 4 measurements](gemini4-and-qwen.md) |
+| Generic estimate | 34 | Includes Grok 4.3, Nova, Sonar reasoning and several hosted Alibaba variants. See the inventory for each ID. |
 
 ## Why the evaluation sizes differ
 
@@ -20,7 +20,7 @@ A case is one input in a particular evaluation. The 25,000-case Atlas run used 5
 
 The first corpus contains 31 application prompts including prose, code, logs, multilingual text and long documents. A second corpus contains 56 edge cases including empty input, Unicode, whitespace and marker spellings. Every model received identical UTF-8 bytes, giving 13,224 local model/input comparisons across these two suites. A third 50-string suite adds 7,600 model/input comparisons. [Direct comparison with 59 hosted routes](diagnostic-validation.md) Each report includes individual counts and the former o200k_base baseline. A null reference means the public sources used here do not supply an independent target count for those bytes. [31-prompt report](common-prompt-results.json) · [56-case report](tokenizer-edge-results.json) · [Application prompt source](https://github.com/williamliu-ai/token-count-compare/tree/c66f57da4ba4f9980d3002a30a448fa6fac8e143) · [Edge case source](https://github.com/JesseRWeigel/token-counter/tree/06801df76ad7e63cecb144ecbf12b3150929a068)
 
-All 73 IDs with a published tokenizer or corresponding checkpoint matched every reference count on both sets. These IDs share 31 distinct tokenizer methods. The references use Hugging Face tokenizers, Python tiktoken configured from provider source, or Mistral's Tekken implementation. HF parity specifically checks integration and artifact selection across bindings to the same implementation. The 31-prompt corpus additionally contains independent service recordings for the three GPT-6 IDs. WAPE is the sum of absolute count errors divided by the sum of reference tokens. [Reference scorer](../scripts/compare_proxies.py)
+All 74 IDs with a published tokenizer, SDK reference or corresponding checkpoint matched every reference count on both sets. These IDs share 32 distinct tokenizer methods. The references use the DashScope Python SDK, Hugging Face tokenizers, Python tiktoken configured from provider source, or Mistral's Tekken implementation. HF parity specifically checks integration and artifact selection across bindings to the same implementation. The 31-prompt corpus additionally contains independent service recordings for the three GPT-6 IDs. WAPE is the sum of absolute count errors divided by the sum of reference tokens. [Reference scorer](../scripts/compare_proxies.py)
 
 | Model | Previous WAPE on 31 prompts | With corresponding tokenizer |
 | --- | ---: | ---: |
@@ -90,7 +90,7 @@ Build from the repository root. Install the Python reference libraries in an eva
 ```sh
 cargo build --locked --release
 export LEXCOUNT_LIBRARY="$PWD/target/release/liblexcount.dylib"
-python3 -m pip install tokenizers==0.22.2 tiktoken==0.14.0 mistral-common==1.13.1 blobfile
+python3 -m pip install tokenizers==0.22.2 tiktoken==0.14.0 mistral-common==1.13.1 dashscope==2.1.5 blobfile
 python3 scripts/compare_proxies.py --cache tokenizers --sources sources --fetch --output common.json
 python3 scripts/compare_proxies.py --cache tokenizers --sources sources --fetch --corpus tokenizer_edges --output edges.json
 python3 scripts/score_public_usage.py --cache tokenizers --sources sources --fetch --output usage.json

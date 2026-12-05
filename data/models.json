@@ -946,21 +946,24 @@
     "provider": "google",
     "task": "reasoning",
     "released": "2026-11-10",
-    "backend": "proxy"
+    "backend": "inferred",
+    "artifact": "google/gemma_pytorch"
   },
   {
     "id": "gemini-4-hydrogen",
     "provider": "google",
     "task": "reasoning",
     "released": "2026-11-12",
-    "backend": "proxy"
+    "backend": "inferred",
+    "artifact": "google/gemma_pytorch"
   },
   {
     "id": "gemini-4-neon",
     "provider": "google",
     "task": "reasoning",
     "released": "2026-11-18",
-    "backend": "proxy"
+    "backend": "inferred",
+    "artifact": "google/gemma_pytorch-gemma2"
   },
   {
     "id": "gemini-embedding-001",
@@ -1964,7 +1967,8 @@
     "provider": "alibaba",
     "task": "generation",
     "released": "2024-04-03",
-    "backend": "proxy"
+    "backend": "reference",
+    "artifact": "Qwen/Qwen-7B-Chat"
   },
   {
     "id": "qwen-mt-flash",

@@ -68,6 +68,7 @@ pub struct Count {
 
 enum Engine {
     GrokEmoji,
+    DashScope(Box<tiktoken_rs::CoreBPE>),
     SentencePiece(Box<sentencepiece::SentencePieceProcessor>),
     Ranked(Box<tiktoken_rs::CoreBPE>),
     Kimi(Box<tiktoken_rs::CoreBPE>),
@@ -110,10 +111,15 @@ fn load_tokenizer(repo: &str, pin: &Artifact, directory: &Path) -> Result<Option
     }
     if matches!(pin.format.as_deref(), Some("tekken" | "tiktoken")) {
         let bpe = Box::new(ranked::load(&bytes, pin)?);
-        return Ok(Some(if pin.chunking.as_deref() == Some("kimi") {
-            Engine::Kimi(bpe)
-        } else {
-            Engine::Ranked(bpe)
+        return Ok(Some(match pin.chunking.as_deref() {
+            Some("kimi") => Engine::Kimi(bpe),
+            Some("dashscope") => Engine::DashScope(bpe),
+            None => Engine::Ranked(bpe),
+            Some(other) => {
+                return Err(Error::Artifact(format!(
+                    "unrecognized chunking rule {other}"
+                )));
+            }
         }));
     }
     if pin.format.as_deref() == Some("sentencepiece") {
@@ -241,6 +247,7 @@ impl Counter {
     /// artifacts; automatic special tokens, padding and truncation are disabled.
     pub fn text(&self, text: &str) -> Result<Count, Error> {
         let tokens = match &self.engine {
+            Engine::DashScope(bpe) => ranked::dashscope_count(bpe, text) as u64,
             Engine::GrokEmoji => grok::count(text),
             Engine::Ranked(bpe) => bpe.count_ordinary(text) as u64,
             Engine::Kimi(bpe) => ranked::kimi_count(bpe, text) as u64,

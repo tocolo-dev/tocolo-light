@@ -46,6 +46,15 @@ def reference_counts(repo, pin, cache, sources, texts, fetch):
     path = cache / pin["sha256"]
     if hashlib.sha256(path.read_bytes()).hexdigest() != pin["sha256"]:
         raise ValueError(f"Invalid cached artifact for {repo}")
+    if pin.get("chunking") == "dashscope":
+        from importlib.metadata import version
+
+        from dashscope.legacy_1x.tokenizers.qwen_tokenizer import QwenTokenizer
+
+        if version("dashscope") != "2.1.5":
+            raise ValueError("The Qwen reference requires dashscope==2.1.5")
+        ref = QwenTokenizer(str(path))
+        return [len(ref.encode(t)) for t in texts]
     if pin.get("format") == "tekken":
         from mistral_common.tokens.tokenizers.tekken import Tekkenizer
 
@@ -162,7 +171,10 @@ def main():
             truth = by_repo[repo]
             oracle = repo
             kind = (
-                "provider_local" if repo.startswith("cohere-public/") else "checkpoint"
+                "provider_local"
+                if repo.startswith("cohere-public/")
+                or pin.get("chunking") == "dashscope"
+                else "checkpoint"
             )
         elif model in prompts[0].get("provider_input_tokens", {}):
             truth = [c["provider_input_tokens"][model] - 6 for c in prompts]

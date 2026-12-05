@@ -31,7 +31,7 @@ Every third hand is held out. For each route and tokenizer, the scorer learns th
 | GLM-5.4 | 2/18 | 14/18 | 15 |
 | Kimi K3.1 Pro | 1/17 | 8/17 | 3 |
 | DeepSeek V4 Pro | 1/12 | 5/12 | 99 |
-| Gemini 4 Neon | 0/11 | 0/11 | 10 |
+| Gemini 4 Neon | 0/11 | 5/11 | 1 |
 
 For MiniMax-M4 the M3.1 Flash artifact matches 40/40 training requests and 17/17 held-out requests with a 192-token overhead for this route. The M2 candidate also fits this workload, leaving the actual M4 vocabulary undetermined. For GPT-6.2 Astra the two-message overhead is 10. Neither overhead is added to raw text counts.
 
@@ -39,7 +39,7 @@ For MiniMax-M4 the M3.1 Flash artifact matches 40/40 training requests and 17/17
 
 A public comparison reports that the Gemma 4 31B tokenizer was exactly one token below Gemini 3.5 Flash-Lite on 16 multilingual, code and other samples. This is third-party evidence. The article provides partial examples and aggregate results, so the full set has not been replayed here. Lexcount uses the pinned Gemma tokenizer as a raw-text estimate. [Published comparison](https://ziptools.dev/blog/gemini-token-counter)
 
-Four additional published prompts cover Sudoku, code, data extraction and a short response. Gemini 3.8 Flash returned 143, 418, 1,131 and 47 tokens respectively. Each is one above its local estimate. The Gemini 4 Hydrogen and Argon routes have variable gaps. The per-model JSON uses the current Argon estimate. The fixture records the original text and repeat counts. Repeats of the same prompt are one case in this comparison. [Google request fixture](../tests/fixtures/google_requests.json) · [Source experiments](https://github.com/gnana70/gemini-4-hydrogen-tests/tree/060073b44bddcb822d5555d517b7280806a64df6) · [Per-model counts](responses-results.json)
+Four additional published prompts cover Sudoku, code, data extraction and a short response. Gemini 3.8 Flash returned 143, 418, 1,131 and 47 tokens respectively. Each is one above its local estimate. The Gemini 4 Hydrogen and Argon routes have variable gaps. The per-model JSON uses the current Argon and Hydrogen estimates. [Gemini 4 family comparisons](gemini4-and-qwen.md) The fixture records the original text and repeat counts. Repeats of the same prompt are one case in this comparison. [Google request fixture](../tests/fixtures/google_requests.json) · [Source experiments](https://github.com/gnana70/gemini-4-hydrogen-tests/tree/060073b44bddcb822d5555d517b7280806a64df6) · [Per-model counts](responses-results.json)
 
 ## Reproduce from public archives
 

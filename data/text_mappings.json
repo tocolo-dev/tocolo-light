@@ -149,6 +149,21 @@
     "basis": "partial_fit",
     "source": "https://yfarmx.com/api/model-compare?a=google%2Fgemini-4-argon&b=openai%2Fgpt-4o"
   },
+  "gemini-4-carbon": {
+    "artifact": "google/gemma_pytorch",
+    "basis": "partial_fit",
+    "source": "https://developers.cloudflare.com/ai/models/google/gemini-4-carbon/"
+  },
+  "gemini-4-hydrogen": {
+    "artifact": "google/gemma_pytorch",
+    "basis": "partial_fit",
+    "source": "https://developers.cloudflare.com/ai/models/google/gemini-4-hydrogen/"
+  },
+  "gemini-4-neon": {
+    "artifact": "google/gemma_pytorch-gemma2",
+    "basis": "partial_fit",
+    "source": "https://developers.cloudflare.com/ai/models/google/gemini-4-neon/"
+  },
   "gemini-embedding-001": {
     "artifact": "google/gemma_pytorch-gemma2",
     "basis": "usage_fit",
@@ -450,6 +465,11 @@
     "artifact": "nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16",
     "basis": "checkpoint",
     "source": "https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16/tree/fb0ee0bc6b3f70342afd8d84cb80dbadbaa8a1fe"
+  },
+  "qwen-max": {
+    "artifact": "Qwen/Qwen-7B-Chat",
+    "basis": "sdk_reference",
+    "source": "https://github.com/dashscope/dashscope-sdk-python/blob/6ecd574b90d3e02a2de3710032616d956fe14733/dashscope/legacy_1x/tokenizers/tokenizer.py"
   },
   "qwen-plus": {
     "artifact": "Qwen/Qwen3-8B",

@@ -168,8 +168,8 @@
         "distinct_raw_counts": 1,
         "distinct_recorded_totals": 1,
         "request_minus_raw_range": [
-          36,
-          36
+          31,
+          31
         ],
         "with_preexisting_six_token_frame": null
       },
@@ -190,8 +190,8 @@
         "distinct_raw_counts": 1,
         "distinct_recorded_totals": 16,
         "request_minus_raw_range": [
-          8959,
-          8978
+          8954,
+          8973
         ],
         "with_preexisting_six_token_frame": null
       },
@@ -201,8 +201,8 @@
         "distinct_raw_counts": 1,
         "distinct_recorded_totals": 20,
         "request_minus_raw_range": [
-          9093,
-          9113
+          9088,
+          9108
         ],
         "with_preexisting_six_token_frame": null
       }
@@ -257,27 +257,27 @@
     },
     "gemini-4-hydrogen": {
       "sudoku": {
-        "raw": 133,
+        "raw": 142,
         "request": 172,
-        "request_minus_raw": 39,
+        "request_minus_raw": 30,
         "runs": 5
       },
       "code": {
-        "raw": 413,
+        "raw": 417,
         "request": 439,
-        "request_minus_raw": 26,
+        "request_minus_raw": 22,
         "runs": 5
       },
       "extract": {
-        "raw": 962,
+        "raw": 1130,
         "request": 1151,
-        "request_minus_raw": 189,
+        "request_minus_raw": 21,
         "runs": 5
       },
       "speed": {
-        "raw": 44,
+        "raw": 46,
         "request": 76,
-        "request_minus_raw": 32,
+        "request_minus_raw": 30,
         "runs": 5
       }
     }

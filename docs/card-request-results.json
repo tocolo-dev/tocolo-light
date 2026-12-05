@@ -143,22 +143,22 @@
       }
     },
     "gemini-4-neon": {
-      "method": "o200k_base_proxy",
+      "method": "partial:sentencepiece:61a7b147390c64585d6c3543dd6fc636906c9af3865a5548f27f31aee1d4c8e2",
       "distinct_inputs": 34,
       "conflicting_inputs_excluded": 0,
       "current": {
-        "training_request_overhead": 150,
+        "training_request_overhead": 107,
         "train": {
           "n": 23,
-          "matches": 3,
-          "largest_error": 14,
-          "wape_request": 0.003375
+          "matches": 16,
+          "largest_error": 1,
+          "wape_request": 0.000175
         },
         "holdout": {
           "n": 11,
-          "matches": 0,
-          "largest_error": 10,
-          "wape_request": 0.0026997346023611237
+          "matches": 5,
+          "largest_error": 1,
+          "wape_request": 0.00027454928159604647
         }
       },
       "baseline": {

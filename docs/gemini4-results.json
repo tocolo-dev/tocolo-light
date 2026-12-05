@@ -1,0 +1,346 @@
+{
+  "experiment_revision": "060073b44bddcb822d5555d517b7280806a64df6",
+  "cloudflare_inputs": {
+    "gemini-4-argon": [
+      {
+        "request_sha256": "c1a9d3e279ed4a60c74acbd34a3875ac8ceac1e847c69c4c298b9cea735afe1e",
+        "date": "2026-10-13T17:07:24.709810Z",
+        "response_id": "TGXOarKpK_2p8sYPuKPGoQI",
+        "roles": [
+          "user"
+        ],
+        "request_tokens": 46,
+        "sum_raw": {
+          "generic": 16,
+          "gemma2": 15,
+          "gemma3": 15
+        }
+      },
+      {
+        "request_sha256": "2b271793845bf99c7068d8cbd466838415a83008cbdbf03f50f6253a1ba6eb5f",
+        "date": "2026-10-13T17:07:38.420541Z",
+        "response_id": "WmXOar3VGZ2skPsPzIu6wAY",
+        "roles": [
+          "system",
+          "user"
+        ],
+        "request_tokens": 68,
+        "sum_raw": {
+          "generic": 32,
+          "gemma2": 32,
+          "gemma3": 32
+        }
+      },
+      {
+        "request_sha256": "8bff011ca335d6b3dc7411c5bdc20c514bd0c2baf977fe69e14591f9a5bce881",
+        "date": "2026-10-13T17:07:44.524175Z",
+        "response_id": "YGXOao__H8mn8sYPvI7UuAU",
+        "roles": [
+          "user",
+          "model",
+          "user"
+        ],
+        "request_tokens": 101,
+        "sum_raw": {
+          "generic": 59,
+          "gemma2": 59,
+          "gemma3": 62
+        }
+      },
+      {
+        "request_sha256": "81e1b2e9577baea5cb1874e13e7939327070faacb4d3dbad6f5217a9c9f872dc",
+        "date": "2026-10-13T17:07:50.028403Z",
+        "response_id": "ZmXOavPdAbyt8sYPi8rYkAE",
+        "roles": [
+          "user"
+        ],
+        "request_tokens": 62,
+        "sum_raw": {
+          "generic": 30,
+          "gemma2": 31,
+          "gemma3": 31
+        }
+      }
+    ],
+    "gemini-4-carbon": [
+      {
+        "request_sha256": "2b271793845bf99c7068d8cbd466838415a83008cbdbf03f50f6253a1ba6eb5f",
+        "date": "2026-11-10T15:53:24.940732Z",
+        "response_id": "9D3zary1OZe4u-gPsOO98AY",
+        "roles": [
+          "system",
+          "user"
+        ],
+        "request_tokens": 68,
+        "sum_raw": {
+          "generic": 32,
+          "gemma2": 32,
+          "gemma3": 32
+        }
+      },
+      {
+        "request_sha256": "8bff011ca335d6b3dc7411c5bdc20c514bd0c2baf977fe69e14591f9a5bce881",
+        "date": "2026-11-10T15:53:39.705154Z",
+        "response_id": "Az7zaoKFK4jIu-gPuKPXmQo",
+        "roles": [
+          "user",
+          "model",
+          "user"
+        ],
+        "request_tokens": 101,
+        "sum_raw": {
+          "generic": 59,
+          "gemma2": 59,
+          "gemma3": 62
+        }
+      },
+      {
+        "request_sha256": "81e1b2e9577baea5cb1874e13e7939327070faacb4d3dbad6f5217a9c9f872dc",
+        "date": "2026-11-10T15:53:55.521592Z",
+        "response_id": "Ez7zavjqH7_Xu-gPx6arkQM",
+        "roles": [
+          "user"
+        ],
+        "request_tokens": 62,
+        "sum_raw": {
+          "generic": 30,
+          "gemma2": 31,
+          "gemma3": 31
+        }
+      }
+    ],
+    "gemini-4-hydrogen": [
+      {
+        "request_sha256": "2b271793845bf99c7068d8cbd466838415a83008cbdbf03f50f6253a1ba6eb5f",
+        "date": "2026-11-13T00:04:02.561753Z",
+        "response_id": "8lP2atmkIrqH3dAPlNLEoA0",
+        "roles": [
+          "system",
+          "user"
+        ],
+        "request_tokens": 68,
+        "sum_raw": {
+          "generic": 32,
+          "gemma2": 32,
+          "gemma3": 32
+        }
+      },
+      {
+        "request_sha256": "8bff011ca335d6b3dc7411c5bdc20c514bd0c2baf977fe69e14591f9a5bce881",
+        "date": "2026-11-13T00:04:06.452258Z",
+        "response_id": "9lP2aqLNG7KC3dAPxpGXyA8",
+        "roles": [
+          "user",
+          "model",
+          "user"
+        ],
+        "request_tokens": 101,
+        "sum_raw": {
+          "generic": 59,
+          "gemma2": 59,
+          "gemma3": 62
+        }
+      },
+      {
+        "request_sha256": "81e1b2e9577baea5cb1874e13e7939327070faacb4d3dbad6f5217a9c9f872dc",
+        "date": "2026-11-13T00:04:10.338909Z",
+        "response_id": "-lP2at3XFMqg3dAP9uPQiA4",
+        "roles": [
+          "user"
+        ],
+        "request_tokens": 62,
+        "sum_raw": {
+          "generic": 30,
+          "gemma2": 31,
+          "gemma3": 31
+        }
+      }
+    ],
+    "gemini-4-neon": [
+      {
+        "request_sha256": "788cec5d08a56c0a3244a6627b0a3cedb5671b9cbfd77195d627ca8053491129",
+        "date": "2026-11-18T22:25:48.765336Z",
+        "response_id": "7CX-apjbLqGnrb8P-NqcyA8",
+        "roles": [
+          "user",
+          "model",
+          "user"
+        ],
+        "request_tokens": 200,
+        "sum_raw": {
+          "generic": 145,
+          "gemma2": 161,
+          "gemma3": 159
+        }
+      },
+      {
+        "request_sha256": "c81185b369372ec665ca3e5f6b82bd6cb4194bad2a76ed20932a5b3a1fc9c53e",
+        "date": "2026-11-18T22:26:01.151127Z",
+        "response_id": "-SX-atecCYamrb8PvtH8-Ac",
+        "roles": [
+          "user"
+        ],
+        "request_tokens": 214,
+        "sum_raw": {
+          "generic": 178,
+          "gemma2": 183,
+          "gemma3": 183
+        }
+      }
+    ]
+  },
+  "visible_outputs": {
+    "gemini-4-argon": {
+      "cloudflare": {
+        "distinct_scored": 4,
+        "conflicting_texts_excluded": 0,
+        "scores": {
+          "generic": {
+            "exact": 0,
+            "max_error": 87,
+            "sum_absolute_error": 176,
+            "wape": 0.06631499623210249
+          },
+          "gemma2": {
+            "exact": 0,
+            "max_error": 11,
+            "sum_absolute_error": 17,
+            "wape": 0.00640542577241899
+          },
+          "gemma3": {
+            "exact": 1,
+            "max_error": 31,
+            "sum_absolute_error": 33,
+            "wape": 0.012434061793519217
+          }
+        }
+      },
+      "experiment": {
+        "distinct_scored": 7,
+        "conflicting_texts_excluded": 0,
+        "scores": {
+          "generic": {
+            "exact": 0,
+            "max_error": 301,
+            "sum_absolute_error": 1388,
+            "wape": 0.17222980518674774
+          },
+          "gemma2": {
+            "exact": 0,
+            "max_error": 14,
+            "sum_absolute_error": 70,
+            "wape": 0.008685941183769698
+          },
+          "gemma3": {
+            "exact": 0,
+            "max_error": 13,
+            "sum_absolute_error": 57,
+            "wape": 0.007072837821069612
+          }
+        }
+      }
+    },
+    "gemini-4-carbon": {
+      "cloudflare": {
+        "distinct_scored": 3,
+        "conflicting_texts_excluded": 0,
+        "scores": {
+          "generic": {
+            "exact": 0,
+            "max_error": 64,
+            "sum_absolute_error": 126,
+            "wape": 0.1008
+          },
+          "gemma2": {
+            "exact": 1,
+            "max_error": 4,
+            "sum_absolute_error": 7,
+            "wape": 0.0056
+          },
+          "gemma3": {
+            "exact": 0,
+            "max_error": 3,
+            "sum_absolute_error": 5,
+            "wape": 0.004
+          }
+        }
+      }
+    },
+    "gemini-4-hydrogen": {
+      "cloudflare": {
+        "distinct_scored": 3,
+        "conflicting_texts_excluded": 0,
+        "scores": {
+          "generic": {
+            "exact": 0,
+            "max_error": 60,
+            "sum_absolute_error": 98,
+            "wape": 0.11187214611872145
+          },
+          "gemma2": {
+            "exact": 0,
+            "max_error": 4,
+            "sum_absolute_error": 12,
+            "wape": 0.0136986301369863
+          },
+          "gemma3": {
+            "exact": 0,
+            "max_error": 4,
+            "sum_absolute_error": 11,
+            "wape": 0.012557077625570776
+          }
+        }
+      },
+      "experiment": {
+        "distinct_scored": 8,
+        "conflicting_texts_excluded": 0,
+        "scores": {
+          "generic": {
+            "exact": 0,
+            "max_error": 301,
+            "sum_absolute_error": 1328,
+            "wape": 0.17350405016984582
+          },
+          "gemma2": {
+            "exact": 0,
+            "max_error": 10,
+            "sum_absolute_error": 61,
+            "wape": 0.007969689051476353
+          },
+          "gemma3": {
+            "exact": 0,
+            "max_error": 11,
+            "sum_absolute_error": 54,
+            "wape": 0.007055134570159394
+          }
+        }
+      }
+    },
+    "gemini-4-neon": {
+      "cloudflare": {
+        "distinct_scored": 2,
+        "conflicting_texts_excluded": 0,
+        "scores": {
+          "generic": {
+            "exact": 0,
+            "max_error": 33,
+            "sum_absolute_error": 52,
+            "wape": 0.09523809523809523
+          },
+          "gemma2": {
+            "exact": 0,
+            "max_error": 4,
+            "sum_absolute_error": 6,
+            "wape": 0.01098901098901099
+          },
+          "gemma3": {
+            "exact": 0,
+            "max_error": 3,
+            "sum_absolute_error": 6,
+            "wape": 0.01098901098901099
+          }
+        }
+      }
+    }
+  }
+}

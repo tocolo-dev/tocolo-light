@@ -1,5 +1,11 @@
 # Release verification
 
+## 1.6.0
+
+On macOS arm64, all 42 Rust checks passed in release mode with every provisioned tokenizer test enabled. Rust formatting and Clippy passed, including the new DashScope special-token and Unicode window checks. The installed Python and Node packages passed their native binding tests. The Gemini 4 report reproduced byte for byte from the offline source cache. All 3,700 SDK and checkpoint comparisons matched on the 50-string diagnostic suite. Linux and Windows execution remains pending external CI. [Gemini 4 and Qwen evidence](gemini4-and-qwen.md) · [Source-specific scores by model](models.md)
+
+On the Apple M5 Max, a single-threaded release run over the mixed-text sample below measured 2.25 µs per warm 73-byte call for Qwen Max and 7.50 µs for Gemini 4 Neon. For the repeated 74,752-byte sample the throughputs were 33.12 MiB/s and 6.27 MiB/s respectively. Preparation plus the first count took 34.2 ms and 28.6 ms with both tokenizer files on disk. [Benchmark source](../examples/throughput.rs)
+
 ## 1.5.0
 
 On macOS arm64, all 41 Rust checks passed in release mode with the full cache and ignored integration tests enabled. Rust formatting and Clippy passed. The installed Python wheel and Node tarball passed their native binding tests. The 59-route diagnostic report and the embedding request report each reproduced byte for byte offline. The diagnostic report covers 2,938 usable recorded observations. Linux and Windows verification is configured in CI and remains unverified for this release. [Diagnostic validation](diagnostic-validation.md) · [Inventory by model](models.md)

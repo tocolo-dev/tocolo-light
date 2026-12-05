@@ -46,3 +46,7 @@ python3 scripts/verify_hosted_comparisons.py --sources sources/hosted
 git clone https://github.com/majiayu000/stealthprint sources/stealthprint
 python3 scripts/score_differential.py --archive sources/stealthprint --cache tokenizers --output differential.json
 ```
+
+## Grok 4.20 and 4.3 request accounting
+
+Cloudflare publishes four complete, non-streaming request examples with identical payloads across three xAI routes after removing the model name. In page order, the reported input totals are 130, 145, 190 and 135 for grok-4.20-0309-non-reasoning. The reasoning variant adds two to each total and Grok 4.3 adds eight. Thus all three agree on the changes between these requests. Their absolute service totals include substantial framing, and four English requests leave the raw tokenizer unresolved. The multi-agent Responses route is separate. Its first example alone reports 11,014 input tokens for a short question. All four identifiers retain the generic raw-text estimate. [Non-reasoning receipts](https://developers.cloudflare.com/ai/models/xai/grok-4.20-0309-non-reasoning/) · [Reasoning receipts](https://developers.cloudflare.com/ai/models/xai/grok-4.20-0309-reasoning/) · [Grok 4.3 receipts](https://developers.cloudflare.com/ai/models/xai/grok-4.3/) · [Multi-agent receipts](https://developers.cloudflare.com/ai/models/xai/grok-4.20-multi-agent-0309/)

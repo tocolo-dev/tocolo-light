@@ -27,8 +27,8 @@ lines = [
     (
         f"The catalog contains {len(models)} case-sensitive IDs. The cohort column identifies the {len(cohort)} IDs "
         "that used the generic estimator in 1.1.0. An external tokenizer must be installed to use its counts. "
-        "The diagnostic column shows exact local matches divided by usable hosted observations on the 50-string suite. "
-        "A dash means this suite has no hosted score for that ID. Other benchmarks cover additional models. "
+        "The two diagnostic columns show exact matches divided by comparisons on the same 50 strings. "
+        "One compares with a provider SDK or checkpoint, the other with archived hosted usage. A dash means the corresponding evidence is unavailable in this suite. "
         "[Diagnostic measurements](diagnostic-validation.md) · [Validation by model](proxy-coverage.md) · [Artifact hashes, revisions and terms](../data/artifacts.json)"
     ),
     "",
@@ -50,8 +50,8 @@ for provider, group in groupby(ordered, key=lambda m: m["provider"]):
         [
             f"## {provider}",
             "",
-            "| Identifier | Task | Text method | External tokenizer | In cohort | Diagnostic matches |",
-            "| --- | --- | --- | --- | --- | ---: |",
+            "| Identifier | Task | Text method | External tokenizer | In cohort | SDK or checkpoint | Hosted |",
+            "| --- | --- | --- | --- | --- | ---: | ---: |",
         ]
     )
     for m in group:
@@ -60,6 +60,8 @@ for provider, group in groupby(ordered, key=lambda m: m["provider"]):
         if name in mappings:
             if mappings[name]["basis"] == "configured_model":
                 method = f"Configured from {mappings[name]['base_model']}"
+            if mappings[name]["basis"] == "sdk_reference" and name == "qwen-max":
+                method = "DashScope SDK reference"
             if mappings[name]["basis"] == "partial_fit":
                 method = "Partially matched family tokenizer"
             if mappings[name]["basis"] == "emoji_fit":
@@ -68,11 +70,15 @@ for provider, group in groupby(ordered, key=lambda m: m["provider"]):
         repo = m.get("artifact")
         measured = hosted[name]["measured"] if name in cohort else None
         diagnostic = f"{measured['matches']}/{measured['n']}" if measured else "—"
+        local = hosted.get(name, {}).get("local_reference")
+        reference = (
+            f"{local['score']['matches']}/{local['score']['n']}" if local else "—"
+        )
         lines.append(
             f"| `{name}` | {m['task']} | {method} | "
             + (f"`{repo}`" if repo else "—")
             + (" | Yes |" if name in cohort else " | — |")
-            + f" {diagnostic} |"
+            + f" {reference} | {diagnostic} |"
         )
     lines.append("")
 (ROOT / "docs/models.md").write_text("\n".join(lines))

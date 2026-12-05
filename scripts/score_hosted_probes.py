@@ -8,6 +8,7 @@ import subprocess
 from pathlib import Path
 from urllib.parse import urlencode
 
+from compare_proxies import reference_counts
 from score_public_usage import ROOT, Counter
 
 FIXTURES = ROOT / "tests/fixtures"
@@ -93,6 +94,11 @@ def main():
     parser.add_argument("--cache", required=True, type=Path)
     parser.add_argument("--sources", required=True, type=Path)
     parser.add_argument(
+        "--reference-sources",
+        type=Path,
+        help="Also compare with pinned SDK/checkpoint tokenizers using this reference-source cache",
+    )
+    parser.add_argument(
         "--fetch",
         action="store_true",
         help="Download missing public comparison records",
@@ -106,6 +112,9 @@ def main():
         baseline = [baseline_counter.text(t)["tokens"] for t in samples.values()]
     results = {}
     methods = {}
+    catalog = {m["id"]: m for m in json.loads((ROOT / "data/models.json").read_bytes())}
+    pins = json.loads((ROOT / "data/artifacts.json").read_bytes())
+    references = {}
     for model in cohort:
         with Counter(model, cache=args.cache) as c:
             method = c.text("")["method"]
@@ -120,6 +129,31 @@ def main():
             )
             entry["measured"] = score(samples, methods[method], observed)
             entry["baseline"] = score(samples, baseline, observed)
+        row = catalog[model]
+        if args.reference_sources and row["backend"] in ("artifact", "reference"):
+            repo = row["artifact"]
+            if repo not in references:
+                truth = reference_counts(
+                    repo,
+                    pins[repo],
+                    args.cache,
+                    args.reference_sources,
+                    list(samples.values()),
+                    args.fetch,
+                )
+                observed = dict(zip(samples, truth, strict=True))
+                references[repo] = {
+                    "tokens": truth,
+                    "baseline": score(samples, baseline, observed),
+                }
+            entry["local_reference"] = {
+                "artifact": repo,
+                "score": score(
+                    samples,
+                    methods[method],
+                    dict(zip(samples, references[repo]["tokens"], strict=True)),
+                ),
+            }
         results[model] = entry
     report = {
         "attribution": manifest["attribution"],
@@ -129,6 +163,8 @@ def main():
         "tokens_by_method": methods,
         "models": results,
     }
+    if args.reference_sources:
+        report["local_references"] = references
     args.output.write_text(json.dumps(report, indent=2) + "\n")
 
 

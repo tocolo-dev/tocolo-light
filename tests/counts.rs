@@ -410,3 +410,30 @@ fn kimi_long_runs_and_unicode_windows() {
         assert_eq!(c.text(&text).unwrap().tokens, expected);
     }
 }
+
+/// Counts from DashScope 2.1.5 QwenTokenizer.encode with its default specials.
+#[test]
+#[ignore = "requires the Qwen-7B-Chat ranks"]
+fn dashscope_unicode_markers_and_windows() {
+    let cache = std::env::var("LEXCOUNT_TEST_CACHE").unwrap();
+    let counter = Counter::new(
+        "qwen-max",
+        Options {
+            cache: Some(Path::new(&cache)),
+            exact_text: false,
+        },
+    )
+    .unwrap();
+    for (text, tokens) in [
+        ("e\u{301}".to_owned(), 1),
+        (
+            "<|extra_0|><|extra_204|><|extra_205|><|endoftext|>".to_owned(),
+            12,
+        ),
+        ("a ".repeat(49_998) + "<|im_start|>", 50_003),
+        ("aé ".repeat(33_333) + "ab\n        e\u{301}", 66_671),
+        ("x y\n".repeat(50_003), 150_009),
+    ] {
+        assert_eq!(counter.text(&text).unwrap().tokens, tokens);
+    }
+}

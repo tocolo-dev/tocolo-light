@@ -2,7 +2,7 @@
 
 ## Shared diagnostic prompts
 
-All 152 identifiers in the original generic cohort received the same 50 UTF-8 strings from YFarmX AI Fingerprinting. These cover whitespace, digits, writing systems, emoji, code and structured data. YFarmX publishes the text behind each expandable sample and an estimated content-token count obtained by subtracting measured request overhead. We matched 59 catalog IDs to named measured routes. Of 2,950 possible comparisons, 2,938 had usable observations. Twenty-five IDs matched every available observation. A null score means that this suite has no verified hosted measurement for that identifier. [Methodology](https://yfarmx.com/ai/models/methodology/) · [Route IDs, dates and digests](../tests/fixtures/hosted_probe_sources.json) · [Counts and scores for all 152](hosted-probe-results.json)
+All 152 identifiers in the original generic cohort received the same 50 UTF-8 strings from YFarmX AI Fingerprinting. These cover whitespace, digits, writing systems, emoji, code and structured data. YFarmX publishes the text behind each expandable sample and an estimated content-token count obtained by subtracting measured request overhead. We matched 59 catalog IDs to named measured routes. Of 2,950 possible comparisons, 2,938 had usable observations. Twenty-five IDs matched every available observation. A null hosted score means that this suite has no verified service measurement for the identifier. The report also compares 74 IDs against an independently invoked provider SDK or published checkpoint tokenizer. All 3,700 SDK and checkpoint comparisons matched. Twenty-five IDs have both references, giving 108 with at least one comparison on these exact strings. [Methodology](https://yfarmx.com/ai/models/methodology/) · [Route IDs, dates and digests](../tests/fixtures/hosted_probe_sources.json) · [Counts and scores for all 152](hosted-probe-results.json)
 
 | Model | Previous exact matches | Current exact matches | Largest current error, tokens |
 | --- | ---: | ---: | ---: |
@@ -37,10 +37,10 @@ Mistral identifies codestral-latest as Codestral 2508. Lexcount inherits that sn
 
 ## Reproduction
 
-Build the release library, set LEXCOUNT_LIBRARY to its absolute path and provision the tokenizer cache as described in the cohort evaluation. Install PyYAML 6.0.4 and sentencepiece 0.2.3 for the embedding scorer. The diagnostic fetch reads existing public measurements. Reuse the saved source directory and omit the fetch option for an offline replay. The embedding scorer reads the pinned Git objects directly from the three source checkouts. [Provisioning instructions](proxy-coverage.md) · [Diagnostic scorer](../scripts/score_hosted_probes.py) · [Embedding scorer](../scripts/score_embeddings.py)
+Build the release library, set LEXCOUNT_LIBRARY to its absolute path and provision the tokenizer cache as described in the cohort evaluation. Install the Python reference dependencies from the cohort instructions, plus PyYAML 6.0.4 and sentencepiece 0.2.3 for the embedding scorer. The optional reference-sources argument uses the source directory prepared by compare_proxies.py and includes the additional SDK and checkpoint comparisons. The diagnostic fetch reads existing public measurements. Reuse the saved source directory and omit the fetch option for an offline replay. The embedding scorer reads the pinned Git objects directly from the three source checkouts. [Provisioning instructions](proxy-coverage.md) · [Diagnostic scorer](../scripts/score_hosted_probes.py) · [Embedding scorer](../scripts/score_embeddings.py)
 
 ```sh
-python3 scripts/score_hosted_probes.py --cache tokenizers --sources sources/diagnostics --fetch --output diagnostics.json
+python3 scripts/score_hosted_probes.py --cache tokenizers --sources sources/diagnostics --reference-sources sources --fetch --output diagnostics.json
 git clone https://github.com/pydantic/pydantic-ai sources/pydantic-ai
 git clone https://github.com/crmne/ruby_llm sources/ruby_llm
 git clone https://github.com/simonw/llm-gemini sources/llm-gemini

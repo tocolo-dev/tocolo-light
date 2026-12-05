@@ -72,7 +72,19 @@ pub(super) fn load(bytes: &[u8], pin: &Artifact) -> Result<CoreBPE, Error> {
             .clone()
             .ok_or_else(|| Error::Artifact("missing BPE pattern".into()))?
     };
-    CoreBPE::new(ranks, Default::default(), &pattern).map_err(|e| Error::Artifact(e.to_string()))
+    let mut specials = FxHashMap::default();
+    if pin.chunking.as_deref() == Some("dashscope") {
+        let markers = ["<|endoftext|>", "<|im_start|>", "<|im_end|>"];
+        for (i, marker) in markers
+            .into_iter()
+            .map(str::to_owned)
+            .chain((0..205).map(|i| format!("<|extra_{i}|>")))
+            .enumerate()
+        {
+            specials.insert(marker, 151_643 + i as u32);
+        }
+    }
+    CoreBPE::new(ranks, specials, &pattern).map_err(|e| Error::Artifact(e.to_string()))
 }
 
 /// Moonshot's text encoder resets every 400k Unicode scalars and after each
@@ -102,4 +114,53 @@ pub(super) fn kimi_count(bpe: &CoreBPE, text: &str) -> usize {
         window += 1;
     }
     count + bpe.count_ordinary(&text[start..])
+}
+
+/// Replicate the local DashScope encoder: NFC first, then pack newline-led
+/// pieces into windows of at most 100,000 Unicode scalars. A single long
+/// line is itself split into pieces at that limit.
+pub(super) fn dashscope_count(bpe: &CoreBPE, text: &str) -> usize {
+    use unicode_normalization::{IsNormalized, UnicodeNormalization, is_nfc_quick};
+
+    const LIMIT: usize = 100_000;
+    let normalized: String;
+    let text = if !text.is_ascii() && is_nfc_quick(text.chars()) != IsNormalized::Yes {
+        normalized = text.nfc().collect();
+        normalized.as_str()
+    } else {
+        text
+    };
+    let count = |s: &str| {
+        if s.contains("<|") {
+            bpe.count_with_special_tokens(s)
+        } else {
+            bpe.count_ordinary(s)
+        }
+    };
+    if text.len() <= LIMIT {
+        return count(text);
+    }
+    let mut window_start = 0;
+    let mut window_len = 0;
+    let mut tokens = 0;
+    let mut add_piece = |start, len| {
+        if window_len + len > LIMIT {
+            tokens += count(&text[window_start..start]);
+            window_start = start;
+            window_len = 0;
+        }
+        window_len += len;
+    };
+    let mut piece_start = 0;
+    let mut piece_len = 0;
+    for (i, ch) in text.char_indices() {
+        if ch == '\n' || piece_len == LIMIT {
+            add_piece(piece_start, piece_len);
+            piece_start = i;
+            piece_len = 0;
+        }
+        piece_len += 1;
+    }
+    add_piece(piece_start, piece_len);
+    tokens + count(&text[window_start..])
 }
