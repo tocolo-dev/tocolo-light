@@ -837,7 +837,8 @@
     "provider": "google",
     "task": "reasoning",
     "released": "2026-05-28",
-    "backend": "proxy"
+    "backend": "inferred",
+    "artifact": "google/gemma_pytorch"
   },
   {
     "id": "gemini-3-pro-preview",
@@ -1009,7 +1010,8 @@
     "provider": "google",
     "task": "reasoning",
     "released": "2026-02-19",
-    "backend": "proxy"
+    "backend": "inferred",
+    "artifact": "google/gemma-4-E4B-it"
   },
   {
     "id": "gemma-4-26b-a4b-it",
@@ -1056,7 +1058,8 @@
     "provider": "zai",
     "task": "reasoning",
     "released": "2025-07-28",
-    "backend": "proxy"
+    "backend": "inferred",
+    "artifact": "zai-org/GLM-4.5"
   },
   {
     "id": "glm-4.5v",
@@ -1111,7 +1114,8 @@
     "provider": "zai",
     "task": "reasoning",
     "released": "2026-01-19",
-    "backend": "proxy"
+    "backend": "inferred",
+    "artifact": "zai-org/GLM-4.7-Flash"
   },
   {
     "id": "glm-5",
@@ -1174,7 +1178,8 @@
     "provider": "zai",
     "task": "reasoning",
     "released": "2026-11-02",
-    "backend": "proxy"
+    "backend": "inferred",
+    "artifact": "zai-org/GLM-5.3-Flash"
   },
   {
     "id": "glm-5.4",
@@ -1501,14 +1506,14 @@
     "provider": "openai",
     "task": "reasoning",
     "released": "2026-08-07",
-    "backend": "proxy"
+    "backend": "inferred"
   },
   {
     "id": "gpt-daybreak-red-latest",
     "provider": "openai",
     "task": "reasoning",
     "released": "2026-08-07",
-    "backend": "proxy"
+    "backend": "inferred"
   },
   {
     "id": "grok-4.20-0309-non-reasoning",
@@ -1626,7 +1631,8 @@
     "provider": "mistral",
     "task": "reasoning",
     "released": "2025-03-17",
-    "backend": "proxy"
+    "backend": "inferred",
+    "artifact": "mistralai/Magistral-Small-2509"
   },
   {
     "id": "meta-llama/Llama-3.1-8B-Instruct",
@@ -1980,21 +1986,24 @@
     "provider": "alibaba",
     "task": "generation",
     "released": "2025-11-11",
-    "backend": "proxy"
+    "backend": "inferred",
+    "artifact": "Qwen/Qwen3-8B"
   },
   {
     "id": "qwen-mt-lite",
     "provider": "alibaba",
     "task": "generation",
     "released": "2025-11-19",
-    "backend": "proxy"
+    "backend": "inferred",
+    "artifact": "Qwen/Qwen3-8B"
   },
   {
     "id": "qwen-mt-plus",
     "provider": "alibaba",
     "task": "generation",
     "released": "2025-01",
-    "backend": "proxy"
+    "backend": "inferred",
+    "artifact": "Qwen/Qwen3-8B"
   },
   {
     "id": "qwen-plus",
@@ -2025,7 +2034,8 @@
     "provider": "alibaba",
     "task": "generation",
     "released": "2024-10-28",
-    "backend": "proxy"
+    "backend": "inferred",
+    "artifact": "Qwen/Qwen3-VL-30B-A3B-Instruct"
   },
   {
     "id": "qwen3-coder-flash",
@@ -2040,7 +2050,8 @@
     "provider": "alibaba",
     "task": "reasoning",
     "released": "2025-09-15",
-    "backend": "proxy"
+    "backend": "reference",
+    "artifact": "Intel/Qwen3-Omni-30B-A3B-Instruct-int4-AutoRound"
   },
   {
     "id": "qwen3-vl-30b-a3b",
@@ -2055,7 +2066,8 @@
     "provider": "alibaba",
     "task": "reasoning",
     "released": "2025-09-23",
-    "backend": "proxy"
+    "backend": "inferred",
+    "artifact": "Qwen/Qwen3-VL-30B-A3B-Instruct"
   },
   {
     "id": "qwen3.5-122b-a10b",
@@ -2102,14 +2114,16 @@
     "provider": "alibaba",
     "task": "generation",
     "released": "2026-03-30",
-    "backend": "proxy"
+    "backend": "reference",
+    "artifact": "Qwen/Qwen3.5-27B"
   },
   {
     "id": "qwen3.5-omni-plus",
     "provider": "alibaba",
     "task": "generation",
     "released": "2026-03-30",
-    "backend": "proxy"
+    "backend": "reference",
+    "artifact": "Qwen/Qwen3.5-27B"
   },
   {
     "id": "qwen3.5-plus",

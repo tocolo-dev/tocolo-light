@@ -127,6 +127,7 @@ def add(model, provider, task="generation", date=None, artifact=None):
         backend = {
             "published_tokenizer": "artifact",
             "usage_fit": "inferred",
+            "documented_family": "inferred",
             "digit_fit": "inferred",
             "emoji_fit": "inferred",
             "partial_fit": "inferred",
@@ -225,10 +226,13 @@ for repo in pins:
 for route, mapping in text_mappings.items():
     if mapping["basis"] != "configured_model":
         continue
-    base = models[mapping["base_model"]]
-    if base["backend"] == "inferred" and "artifact" in base:
+    base = models.get(mapping["base_model"])
+    if base is None:
+        # Some documented base models have no independently listed catalog ID.
+        base = {"backend": mapping["base_encoding"]}
+    if base["backend"] in ("reference", "inferred") and "artifact" in base:
         models[route]["artifact"] = base["artifact"]
-    elif base["backend"] != "measured_o200k":
+    elif base["backend"] not in ("o200k_base", "measured_o200k"):
         raise ValueError(f"Unreviewed tokenizer inheritance for {route}")
     models[route]["backend"] = "inferred"
 

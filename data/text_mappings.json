@@ -121,6 +121,11 @@
     "basis": "usage_fit",
     "source": "https://yfarmx.com/api/model-compare?a=google%2Fgemini-2.5-flash-image&b=google%2Fgemini-2.5-pro"
   },
+  "gemini-3-pro-image": {
+    "artifact": "google/gemma_pytorch",
+    "basis": "documented_family",
+    "source": "https://blog.google/innovation-and-ai/products/nano-banana-pro/"
+  },
   "gemini-3.1-flash-image": {
     "artifact": "google/gemma_pytorch",
     "basis": "usage_fit",
@@ -196,6 +201,11 @@
     "basis": "partial_fit",
     "source": "https://github.com/samirrc2/ai-foundation-model-aml-false-positives/tree/ecf29b7a33aefa52c3f29c9dd9c3d2120b84d57f/data/capture"
   },
+  "gemini-pro-latest": {
+    "base_model": "gemini-3.1-pro-preview",
+    "basis": "configured_model",
+    "source": "https://github.com/agentjido/req_llm/tree/d1acc6d278ac2fe20ab01dc9226efdc5513f0d3f/test/support/fixtures/google/gemini_pro_latest"
+  },
   "gemma-4-26b-a4b-it": {
     "artifact": "google/gemma-4-26B-A4B-it",
     "basis": "checkpoint",
@@ -205,6 +215,11 @@
     "artifact": "zai-org/GLM-4-32B-0414",
     "basis": "checkpoint",
     "source": "https://huggingface.co/zai-org/GLM-4-32B-0414/tree/077b5c2f5c43bd3239fd605a0600229e8facbd4a"
+  },
+  "glm-4.5-flash": {
+    "artifact": "zai-org/GLM-4.5",
+    "basis": "partial_fit",
+    "source": "https://github.com/agentjido/req_llm/tree/d1acc6d278ac2fe20ab01dc9226efdc5513f0d3f/test/support/fixtures/zai/glm_4_5_flash"
   },
   "glm-4.5v": {
     "artifact": "zai-org/GLM-4.5V",
@@ -226,6 +241,11 @@
     "basis": "checkpoint",
     "source": "https://huggingface.co/zai-org/GLM-4.7-Flash/tree/7dd20894a642a0aa287e9827cb1a1f7f91386b67"
   },
+  "glm-4.7-flashx": {
+    "artifact": "zai-org/GLM-4.7-Flash",
+    "basis": "documented_family",
+    "source": "https://vercel.com/ai-gateway/models/glm-4.7-flashx/about"
+  },
   "glm-5-turbo": {
     "artifact": "zai-org/GLM-5",
     "basis": "usage_fit",
@@ -240,6 +260,11 @@
     "artifact": "zai-org/GLM-5.3-Flash",
     "basis": "serving_variant",
     "source": "https://docs.z.ai/guides/vlm/glm-5.3-flash"
+  },
+  "glm-5.3-flashx-legal": {
+    "artifact": "zai-org/GLM-5.3-Flash",
+    "basis": "documented_family",
+    "source": "https://docs.bigmodel.cn/cn/guide/models/vlm/glm-5.3-flash"
   },
   "glm-5.4": {
     "artifact": "zai-org/GLM-5.3",
@@ -306,6 +331,17 @@
     "basis": "configured_model",
     "source": "https://help.openai.com/en/articles/20001656-healthcare-model-configurations-in-the-openai-api"
   },
+  "gpt-daybreak-blue-latest": {
+    "base_model": "gpt-5.6-sol",
+    "basis": "configured_model",
+    "source": "https://developers.openai.com/api/docs/models/gpt-daybreak-blue-latest"
+  },
+  "gpt-daybreak-red-latest": {
+    "base_encoding": "o200k_base",
+    "base_model": "gpt-5.6-cyber",
+    "basis": "configured_model",
+    "source": "https://developers.openai.com/api/docs/models/gpt-daybreak-red-latest"
+  },
   "grok-4.5": {
     "basis": "emoji_fit",
     "source": "https://yfarmx.com/api/model-compare?a=x-ai%2Fgrok-4.5&b=openai%2Fgpt-4o"
@@ -347,6 +383,11 @@
     "artifact": "moonshotai/Kimi-K3.1-Pro",
     "basis": "serving_variant",
     "source": "https://platform.kimi.ai/"
+  },
+  "magistral-medium-latest": {
+    "artifact": "mistralai/Magistral-Small-2509",
+    "basis": "partial_fit",
+    "source": "https://docs.mistral.ai/models/magistral-medium-1-2-25-09"
   },
   "meta.llama3-1-70b-instruct-v1:0": {
     "artifact": "meta-llama/Llama-3.1-70B-Instruct",
@@ -508,6 +549,21 @@
     "basis": "sdk_reference",
     "source": "https://github.com/dashscope/dashscope-sdk-python/blob/6ecd574b90d3e02a2de3710032616d956fe14733/dashscope/legacy_1x/tokenizers/tokenizer.py"
   },
+  "qwen-mt-flash": {
+    "artifact": "Qwen/Qwen3-8B",
+    "basis": "documented_family",
+    "source": "https://docs.qwencloud.com/developer-guides/text-generation/qwen-mt"
+  },
+  "qwen-mt-lite": {
+    "artifact": "Qwen/Qwen3-8B",
+    "basis": "documented_family",
+    "source": "https://docs.qwencloud.com/developer-guides/text-generation/qwen-mt"
+  },
+  "qwen-mt-plus": {
+    "artifact": "Qwen/Qwen3-8B",
+    "basis": "documented_family",
+    "source": "https://docs.qwencloud.com/developer-guides/text-generation/qwen-mt"
+  },
   "qwen-plus": {
     "artifact": "Qwen/Qwen3-8B",
     "basis": "usage_fit",
@@ -523,15 +579,30 @@
     "basis": "partial_fit",
     "source": "https://help.aliyun.com/zh/model-studio/role-play"
   },
+  "qwen-vl-ocr": {
+    "artifact": "Qwen/Qwen3-VL-30B-A3B-Instruct",
+    "basis": "documented_family",
+    "source": "https://docs.qwencloud.com/developer-guides/multimodal/ocr"
+  },
   "qwen3-coder-flash": {
     "artifact": "Qwen/Qwen3-Coder-30B-A3B-Instruct",
     "basis": "usage_fit",
     "source": "https://yfarmx.com/api/model-compare?a=qwen%2Fqwen3-coder-flash&b=qwen%2Fqwen3-coder-30b-a3b-instruct"
   },
+  "qwen3-omni-flash": {
+    "artifact": "Intel/Qwen3-Omni-30B-A3B-Instruct-int4-AutoRound",
+    "basis": "checkpoint",
+    "source": "https://arxiv.org/html/2509.17765v1#S2.SS3"
+  },
   "qwen3-vl-30b-a3b": {
     "artifact": "Qwen/Qwen3-VL-30B-A3B-Instruct",
     "basis": "serving_variant",
     "source": "https://huggingface.co/Qwen/Qwen3-VL-30B-A3B-Instruct/tree/9c4b90e1e4ba969fd3b5378b57d966d725f1b86c"
+  },
+  "qwen3-vl-plus": {
+    "artifact": "Qwen/Qwen3-VL-30B-A3B-Instruct",
+    "basis": "partial_fit",
+    "source": "https://github.com/agentjido/req_llm/blob/d1acc6d278ac2fe20ab01dc9226efdc5513f0d3f/test/support/fixtures/zenmux/qwen_qwen3_vl_plus/basic.json"
   },
   "qwen3.5-122b-a10b": {
     "artifact": "Qwen/Qwen3.5-122B-A10B",
@@ -542,6 +613,16 @@
     "artifact": "Qwen/Qwen3.5-35B-A3B",
     "basis": "serving_variant",
     "source": "https://huggingface.co/Qwen/Qwen3.5-35B-A3B/tree/2508b2437e382c605eb0fc52b83f5545960f6b4a"
+  },
+  "qwen3.5-omni-flash": {
+    "artifact": "Qwen/Qwen3.5-27B",
+    "basis": "checkpoint",
+    "source": "https://arxiv.org/html/2604.15804v1#S2.SS3"
+  },
+  "qwen3.5-omni-plus": {
+    "artifact": "Qwen/Qwen3.5-27B",
+    "basis": "checkpoint",
+    "source": "https://arxiv.org/html/2604.15804v1#S2.SS3"
   },
   "qwen3.5-plus": {
     "artifact": "Qwen/Qwen3.5-397B-A17B",

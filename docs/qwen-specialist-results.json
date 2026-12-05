@@ -1,0 +1,46 @@
+{
+  "omni": {
+    "source": "https://huggingface.co/Qwen/Qwen3-Omni-30B-A3B-Instruct/resolve/26291f793822fb6be9555850f06dfe95f2d7e695/",
+    "serialization": "Intel/Qwen3-Omni-30B-A3B-Instruct-int4-AutoRound",
+    "ordinary_ids_verified": 151643,
+    "ordered_merges_verified": 151387,
+    "added_token_definitions_verified": 33
+  },
+  "translation": {
+    "source": "https://help.aliyun.com/zh/model-studio/qwen-mt-api",
+    "records": [
+      {
+        "model": "qwen-mt-plus",
+        "completion_reported": 9,
+        "qwen_raw": 9,
+        "generic_raw": 8
+      },
+      {
+        "model": "qwen-mt-flash",
+        "completion_reported": 9,
+        "qwen_raw": 9,
+        "generic_raw": 8,
+        "fragments": 9,
+        "qwen_boundaries_match": true,
+        "generic_boundaries_match": false
+      },
+      {
+        "model": "qwen-mt-plus",
+        "completion_reported": 9,
+        "qwen_raw": 9,
+        "generic_raw": 9,
+        "fragments": 9,
+        "qwen_boundaries_match": true,
+        "generic_boundaries_match": true
+      }
+    ]
+  },
+  "vl": {
+    "source": "https://github.com/agentjido/req_llm/blob/d1acc6d278ac2fe20ab01dc9226efdc5513f0d3f/test/support/fixtures/zenmux/qwen_qwen3_vl_plus/basic.json",
+    "template": "https://huggingface.co/Qwen/Qwen3-VL-30B-A3B-Instruct/resolve/9c4b90e1e4ba969fd3b5378b57d966d725f1b86c/chat_template.json",
+    "input_template_count": 11,
+    "input_reported": 11,
+    "output_raw": 11,
+    "output_reported": 12
+  }
+}

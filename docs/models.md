@@ -4,30 +4,30 @@ The catalog contains 314 case-sensitive IDs. The cohort column identifies the 15
 
 | Provider or repository namespace | Catalog IDs | Generic estimates |
 | --- | ---: | ---: |
-| [alibaba](#alibaba) | 34 | 8 |
+| [alibaba](#alibaba) | 34 | 0 |
 | [amazon-bedrock](#amazon-bedrock) | 9 | 1 |
 | [anthropic](#anthropic) | 20 | 0 |
 | [BAAI](#baai) | 4 | 0 |
 | [cohere](#cohere) | 19 | 0 |
 | [deepseek](#deepseek) | 4 | 0 |
 | [deepseek-ai](#deepseek-ai) | 7 | 0 |
-| [google](#google) | 42 | 3 |
+| [google](#google) | 42 | 1 |
 | [HuggingFaceTB](#huggingfacetb) | 1 | 0 |
 | [intfloat](#intfloat) | 2 | 0 |
 | [meta-llama](#meta-llama) | 4 | 0 |
 | [microsoft](#microsoft) | 2 | 0 |
 | [minimax](#minimax) | 9 | 0 |
 | [MiniMaxAI](#minimaxai) | 5 | 0 |
-| [mistral](#mistral) | 19 | 1 |
+| [mistral](#mistral) | 19 | 0 |
 | [mistralai](#mistralai) | 3 | 0 |
 | [moonshotai](#moonshotai) | 6 | 0 |
 | [nvidia](#nvidia) | 6 | 0 |
-| [openai](#openai) | 49 | 2 |
+| [openai](#openai) | 49 | 0 |
 | [perplexity](#perplexity) | 4 | 2 |
 | [Qwen](#qwen) | 27 | 0 |
 | [sentence-transformers](#sentence-transformers) | 2 | 0 |
 | [xai](#xai) | 7 | 4 |
-| [zai](#zai) | 21 | 3 |
+| [zai](#zai) | 21 | 0 |
 | [zai-org](#zai-org) | 8 | 0 |
 
 ## alibaba
@@ -37,24 +37,24 @@ The catalog contains 314 case-sensitive IDs. The cohort column identifies the 15
 | `qwen-flash` | reasoning | [Partially matched family tokenizer](https://github.com/belliedmonkey/belliedmonkey-translator/issues/592#issuecomment-6183546218) | `Qwen/Qwen3-8B` | Yes | — | — |
 | `qwen-flash-character` | generation | [Partially matched family tokenizer](https://help.aliyun.com/zh/model-studio/role-play) | `Qwen/Qwen3-8B` | Yes | — | — |
 | `qwen-max` | generation | [DashScope SDK reference](https://github.com/dashscope/dashscope-sdk-python/blob/6ecd574b90d3e02a2de3710032616d956fe14733/dashscope/legacy_1x/tokenizers/tokenizer.py) | `Qwen/Qwen-7B-Chat` | Yes | 50/50 | — |
-| `qwen-mt-flash` | generation | Generic estimate | — | Yes | — | — |
-| `qwen-mt-lite` | generation | Generic estimate | — | Yes | — | — |
-| `qwen-mt-plus` | generation | Generic estimate | — | Yes | — | — |
+| `qwen-mt-flash` | generation | [Estimate from documented model family](https://docs.qwencloud.com/developer-guides/text-generation/qwen-mt) | `Qwen/Qwen3-8B` | Yes | — | — |
+| `qwen-mt-lite` | generation | [Estimate from documented model family](https://docs.qwencloud.com/developer-guides/text-generation/qwen-mt) | `Qwen/Qwen3-8B` | Yes | — | — |
+| `qwen-mt-plus` | generation | [Estimate from documented model family](https://docs.qwencloud.com/developer-guides/text-generation/qwen-mt) | `Qwen/Qwen3-8B` | Yes | — | — |
 | `qwen-plus` | reasoning | [Inferred family tokenizer](https://yfarmx.com/api/model-compare?a=qwen%2Fqwen-plus&b=qwen%2Fqwen3-8b) | `Qwen/Qwen3-8B` | Yes | — | 50/50 |
 | `qwen-plus-character` | generation | [Inferred family tokenizer](https://help.aliyun.com/zh/model-studio/role-play) | `Qwen/Qwen3-8B` | Yes | — | — |
 | `qwen-plus-character-ja` | generation | [Partially matched family tokenizer](https://help.aliyun.com/zh/model-studio/role-play) | `Qwen/Qwen3-8B` | Yes | — | — |
-| `qwen-vl-ocr` | generation | Generic estimate | — | Yes | — | — |
+| `qwen-vl-ocr` | generation | [Estimate from documented model family](https://docs.qwencloud.com/developer-guides/multimodal/ocr) | `Qwen/Qwen3-VL-30B-A3B-Instruct` | Yes | — | — |
 | `qwen3-coder-flash` | generation | [Inferred family tokenizer](https://yfarmx.com/api/model-compare?a=qwen%2Fqwen3-coder-flash&b=qwen%2Fqwen3-coder-30b-a3b-instruct) | `Qwen/Qwen3-Coder-30B-A3B-Instruct` | Yes | — | 50/50 |
-| `qwen3-omni-flash` | reasoning | Generic estimate | — | Yes | — | — |
+| `qwen3-omni-flash` | reasoning | [Checkpoint or SDK reference](https://arxiv.org/html/2509.17765v1#S2.SS3) | `Intel/Qwen3-Omni-30B-A3B-Instruct-int4-AutoRound` | Yes | 50/50 | — |
 | `qwen3-vl-30b-a3b` | reasoning | [Checkpoint or SDK reference](https://huggingface.co/Qwen/Qwen3-VL-30B-A3B-Instruct/tree/9c4b90e1e4ba969fd3b5378b57d966d725f1b86c) | `Qwen/Qwen3-VL-30B-A3B-Instruct` | Yes | 50/50 | — |
-| `qwen3-vl-plus` | reasoning | Generic estimate | — | Yes | — | — |
+| `qwen3-vl-plus` | reasoning | [Partially matched family tokenizer](https://github.com/agentjido/req_llm/blob/d1acc6d278ac2fe20ab01dc9226efdc5513f0d3f/test/support/fixtures/zenmux/qwen_qwen3_vl_plus/basic.json) | `Qwen/Qwen3-VL-30B-A3B-Instruct` | Yes | — | — |
 | `qwen3.5-122b-a10b` | reasoning | [Checkpoint or SDK reference](https://huggingface.co/Qwen/Qwen3.5-122B-A10B/tree/dc4d348443bc740c68e2d77492492c11606384d5) | `Qwen/Qwen3.5-122B-A10B` | Yes | 50/50 | 46/48 |
 | `qwen3.5-27b` | reasoning | Published tokenizer | `Qwen/Qwen3.5-27B` | — | — | — |
 | `qwen3.5-35b-a3b` | reasoning | Published tokenizer | `Qwen/Qwen3.5-35B-A3B` | — | — | — |
 | `qwen3.5-397b-a17b` | reasoning | Published tokenizer | `Qwen/Qwen3.5-397B-A17B` | — | — | — |
 | `qwen3.5-flash` | reasoning | [Checkpoint or SDK reference](https://huggingface.co/Qwen/Qwen3.5-35B-A3B/tree/2508b2437e382c605eb0fc52b83f5545960f6b4a) | `Qwen/Qwen3.5-35B-A3B` | Yes | 50/50 | — |
-| `qwen3.5-omni-flash` | generation | Generic estimate | — | Yes | — | — |
-| `qwen3.5-omni-plus` | generation | Generic estimate | — | Yes | — | — |
+| `qwen3.5-omni-flash` | generation | [Checkpoint or SDK reference](https://arxiv.org/html/2604.15804v1#S2.SS3) | `Qwen/Qwen3.5-27B` | Yes | 50/50 | — |
+| `qwen3.5-omni-plus` | generation | [Checkpoint or SDK reference](https://arxiv.org/html/2604.15804v1#S2.SS3) | `Qwen/Qwen3.5-27B` | Yes | 50/50 | — |
 | `qwen3.5-plus` | reasoning | [Checkpoint or SDK reference](https://huggingface.co/Qwen/Qwen3.5-397B-A17B/tree/8472618112abcbd45acbcdc58436aff4233c23f7) | `Qwen/Qwen3.5-397B-A17B` | Yes | 50/50 | — |
 | `qwen3.6-27b` | reasoning | Published tokenizer | `Qwen/Qwen3.6-27B` | — | — | — |
 | `qwen3.6-35b-a3b` | reasoning | [Checkpoint or SDK reference](https://huggingface.co/Qwen/Qwen3.6-35B-A3B/tree/345d467b117d1fd5eda9b879a5988de9ae5f47a7) | `Qwen/Qwen3.6-35B-A3B` | Yes | 50/50 | 46/50 |
@@ -181,7 +181,7 @@ The catalog contains 314 case-sensitive IDs. The cohort column identifies the 15
 | `gemini-2.5-pro-preview-05-06` | generation | Checkpoint or SDK reference | `google/gemma_pytorch` | — | — | — |
 | `gemini-2.5-pro-preview-06-05` | generation | Checkpoint or SDK reference | `google/gemma_pytorch` | — | — | — |
 | `gemini-3-flash-preview` | reasoning | Checkpoint or SDK reference | `google/gemma_pytorch` | — | — | — |
-| `gemini-3-pro-image` | reasoning | Generic estimate | — | Yes | — | — |
+| `gemini-3-pro-image` | reasoning | [Estimate from documented model family](https://blog.google/innovation-and-ai/products/nano-banana-pro/) | `google/gemma_pytorch` | Yes | — | — |
 | `gemini-3-pro-preview` | generation | Checkpoint or SDK reference | `google/gemma_pytorch` | — | — | — |
 | `gemini-3.1-flash-image` | reasoning | [Inferred family tokenizer](https://yfarmx.com/api/model-compare?a=google%2Fgemini-3.1-flash-image&b=google%2Fgemini-2.5-pro) | `google/gemma_pytorch` | Yes | — | 42/44 |
 | `gemini-3.1-flash-lite` | reasoning | Checkpoint or SDK reference | `google/gemma-4-E4B-it` | — | — | — |
@@ -203,7 +203,7 @@ The catalog contains 314 case-sensitive IDs. The cohort column identifies the 15
 | `gemini-flash-latest` | reasoning | [Partially matched family tokenizer](https://github.com/samirrc2/ai-foundation-model-aml-false-positives/tree/ecf29b7a33aefa52c3f29c9dd9c3d2120b84d57f/data/capture) | `google/gemma_pytorch` | Yes | — | — |
 | `gemini-flash-lite-latest` | reasoning | [Partially matched family tokenizer](https://github.com/samirrc2/ai-foundation-model-aml-false-positives/tree/ecf29b7a33aefa52c3f29c9dd9c3d2120b84d57f/data/capture) | `google/gemma_pytorch` | Yes | — | — |
 | `gemini-live-2.5-flash` | generation | Checkpoint or SDK reference | `google/gemma_pytorch` | — | — | — |
-| `gemini-pro-latest` | reasoning | Generic estimate | — | Yes | — | — |
+| `gemini-pro-latest` | reasoning | [Configured from gemini-3.1-pro-preview](https://github.com/agentjido/req_llm/tree/d1acc6d278ac2fe20ab01dc9226efdc5513f0d3f/test/support/fixtures/google/gemini_pro_latest) | `google/gemma-4-E4B-it` | Yes | — | — |
 | `gemma-4-26b-a4b-it` | reasoning | [Checkpoint or SDK reference](https://huggingface.co/google/gemma-4-26B-A4B-it/tree/4d7ae4984b7db7de8f8457170b3f1a419ee76d52) | `google/gemma-4-26B-A4B-it` | Yes | 50/50 | 48/50 |
 | `gemma-4-31b-it` | reasoning | Published tokenizer | `google/gemma-4-31B-it` | — | — | — |
 | `google/gemma-4-31B-it` | generation | Published tokenizer | `google/gemma-4-31B-it` | — | — | — |
@@ -268,7 +268,7 @@ The catalog contains 314 case-sensitive IDs. The cohort column identifies the 15
 | --- | --- | --- | --- | --- | ---: | ---: |
 | `codestral-2508` | generation | [Inferred family tokenizer](https://yfarmx.com/api/model-compare?a=mistralai%2Fcodestral-2508&b=mistralai%2Fmistral-large-2512) | `mistralai/Mistral-Large-3-675B-Instruct-2512` | Yes | — | 50/50 |
 | `codestral-latest` | generation | [Configured from codestral-2508](https://docs.mistral.ai/models/codestral-25-08) | `mistralai/Mistral-Large-3-675B-Instruct-2512` | Yes | — | — |
-| `magistral-medium-latest` | reasoning | Generic estimate | — | Yes | — | — |
+| `magistral-medium-latest` | reasoning | [Partially matched family tokenizer](https://docs.mistral.ai/models/magistral-medium-1-2-25-09) | `mistralai/Magistral-Small-2509` | Yes | — | — |
 | `ministral-14b-2512` | generation | [Checkpoint or SDK reference](https://huggingface.co/mistralai/Ministral-3-14B-Instruct-2512/tree/d5c22c88d8d86ab6a1eb7a0a804720a111810dee) | `mistralai/Ministral-3-14B-Instruct-2512` | Yes | 50/50 | 50/50 |
 | `ministral-14b-latest` | generation | [Checkpoint or SDK reference](https://docs.mistral.ai/models) | `mistralai/Ministral-3-14B-Instruct-2512` | Yes | 50/50 | — |
 | `ministral-3b-2512` | generation | [Checkpoint or SDK reference](https://huggingface.co/mistralai/Ministral-3-3B-Instruct-2512/tree/d07744a1b69c36ce86636d90ac03c7ca710d40d4) | `mistralai/Ministral-3-3B-Instruct-2512` | Yes | 50/50 | 50/50 |
@@ -360,8 +360,8 @@ The catalog contains 314 case-sensitive IDs. The cohort column identifies the 15
 | `gpt-6.2-astra-healthcare` | reasoning | [Configured from gpt-6.2-astra](https://help.openai.com/en/articles/20001656-healthcare-model-configurations-in-the-openai-api) | — | Yes | — | — |
 | `gpt-6.2-sol` | reasoning | [Measured o200k_base estimate](https://github.com/jeonghoon-ad/learning-to-read-events/tree/88c799958057a4af1fbc401929c1c07bd6a2b980/s5_room_swap/results/openai_gpt-6.2-sol) | — | Yes | — | — |
 | `gpt-6.2-sol-healthcare` | reasoning | [Configured from gpt-6.2-sol](https://help.openai.com/en/articles/20001656-healthcare-model-configurations-in-the-openai-api) | — | Yes | — | — |
-| `gpt-daybreak-blue-latest` | reasoning | Generic estimate | — | Yes | — | — |
-| `gpt-daybreak-red-latest` | reasoning | Generic estimate | — | Yes | — | — |
+| `gpt-daybreak-blue-latest` | reasoning | [Configured from gpt-5.6-sol](https://developers.openai.com/api/docs/models/gpt-daybreak-blue-latest) | — | Yes | — | — |
+| `gpt-daybreak-red-latest` | reasoning | [Configured from gpt-5.6-cyber](https://developers.openai.com/api/docs/models/gpt-daybreak-red-latest) | — | Yes | — | — |
 | `o1` | reasoning | Bundled o200k_base | — | — | — | — |
 | `o3` | reasoning | Bundled o200k_base | — | — | — | — |
 | `o3-pro` | reasoning | Bundled o200k_base | — | — | — | — |
@@ -437,14 +437,14 @@ The catalog contains 314 case-sensitive IDs. The cohort column identifies the 15
 | `glm-4-32b-0414-128k` | generation | [Checkpoint or SDK reference](https://huggingface.co/zai-org/GLM-4-32B-0414/tree/077b5c2f5c43bd3239fd605a0600229e8facbd4a) | `zai-org/GLM-4-32B-0414` | Yes | 50/50 | — |
 | `glm-4.5` | reasoning | Published tokenizer | `zai-org/GLM-4.5` | — | — | — |
 | `glm-4.5-air` | reasoning | Published tokenizer | `zai-org/GLM-4.5-Air` | — | — | — |
-| `glm-4.5-flash` | reasoning | Generic estimate | — | Yes | — | — |
+| `glm-4.5-flash` | reasoning | [Partially matched family tokenizer](https://github.com/agentjido/req_llm/tree/d1acc6d278ac2fe20ab01dc9226efdc5513f0d3f/test/support/fixtures/zai/glm_4_5_flash) | `zai-org/GLM-4.5` | Yes | — | — |
 | `glm-4.5v` | reasoning | [Checkpoint or SDK reference](https://huggingface.co/zai-org/GLM-4.5V/tree/ed47433b37111465ec527affaaddceff371bca04) | `zai-org/GLM-4.5V` | Yes | 50/50 | 50/50 |
 | `glm-4.6` | reasoning | Published tokenizer | `zai-org/GLM-4.6` | — | — | — |
 | `glm-4.6v` | reasoning | [Checkpoint or SDK reference](https://huggingface.co/zai-org/GLM-4.6V/tree/4e2d47eb0b41c5280d8294b17cef9e94fdcfff46) | `zai-org/GLM-4.6V` | Yes | 50/50 | 50/50 |
 | `glm-4.6v-flash` | reasoning | [Checkpoint or SDK reference](https://huggingface.co/zai-org/GLM-4.6V-Flash/tree/411bb4d77144a3f03accbf4b780f5acb8b7cde4e) | `zai-org/GLM-4.6V-Flash` | Yes | 50/50 | — |
 | `glm-4.7` | reasoning | Published tokenizer | `zai-org/GLM-4.7` | — | — | — |
 | `glm-4.7-flash` | reasoning | [Checkpoint or SDK reference](https://huggingface.co/zai-org/GLM-4.7-Flash/tree/7dd20894a642a0aa287e9827cb1a1f7f91386b67) | `zai-org/GLM-4.7-Flash` | Yes | 50/50 | 50/50 |
-| `glm-4.7-flashx` | reasoning | Generic estimate | — | Yes | — | — |
+| `glm-4.7-flashx` | reasoning | [Estimate from documented model family](https://vercel.com/ai-gateway/models/glm-4.7-flashx/about) | `zai-org/GLM-4.7-Flash` | Yes | — | — |
 | `glm-5` | reasoning | Published tokenizer | `zai-org/GLM-5` | — | — | — |
 | `glm-5-turbo` | reasoning | [Inferred family tokenizer](https://yfarmx.com/api/model-compare?a=z-ai%2Fglm-5-turbo&b=z-ai%2Fglm-5) | `zai-org/GLM-5` | Yes | — | 50/50 |
 | `glm-5.1` | reasoning | Published tokenizer | `zai-org/GLM-5.1` | — | — | — |
@@ -452,7 +452,7 @@ The catalog contains 314 case-sensitive IDs. The cohort column identifies the 15
 | `glm-5.3` | reasoning | Published tokenizer | `zai-org/GLM-5.3` | — | — | — |
 | `glm-5.3-flash` | reasoning | [Checkpoint or SDK reference](https://huggingface.co/zai-org/GLM-5.3-Flash/tree/46a050bec13002ad29ee795c16e61cf4fa3c4a9c) | `zai-org/GLM-5.3-Flash` | Yes | 50/50 | 50/50 |
 | `glm-5.3-flashx` | reasoning | [Checkpoint or SDK reference](https://docs.z.ai/guides/vlm/glm-5.3-flash) | `zai-org/GLM-5.3-Flash` | Yes | 50/50 | 50/50 |
-| `glm-5.3-flashx-legal` | reasoning | Generic estimate | — | Yes | — | — |
+| `glm-5.3-flashx-legal` | reasoning | [Estimate from documented model family](https://docs.bigmodel.cn/cn/guide/models/vlm/glm-5.3-flash) | `zai-org/GLM-5.3-Flash` | Yes | — | — |
 | `glm-5.4` | reasoning | [Inferred family tokenizer](https://huggingface.co/datasets/AJ-Gonzalez/glm-5.4-reasoning-145x/tree/92d72b08352378b68f436a27f1f61a38dbc1850b) | `zai-org/GLM-5.3` | Yes | — | 50/50 |
 | `glm-5v-turbo` | reasoning | [Inferred family tokenizer](https://yfarmx.com/api/model-compare?a=z-ai%2Fglm-5v-turbo&b=z-ai%2Fglm-4.5) | `zai-org/GLM-4.5` | Yes | — | 50/50 |
 

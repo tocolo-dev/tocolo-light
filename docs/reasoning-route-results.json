@@ -1,0 +1,83 @@
+{
+  "magistral_medium": [
+    {
+      "source": "https://github.com/BerriAI/litellm/issues/16272",
+      "input_raw": 1,
+      "input_sdk_framed": 4,
+      "input_reported": 4,
+      "output_raw_parts": 58,
+      "output_sdk_framed": 61,
+      "output_reported": 61
+    },
+    {
+      "source": "https://github.com/BerriAI/litellm/issues/16911",
+      "input_raw": 2,
+      "input_sdk_framed": 5,
+      "input_reported": 5
+    }
+  ],
+  "sonar": [
+    {
+      "source": "https://github.com/perplexityai/api-discussion/issues/148",
+      "model": "sonar-reasoning-pro",
+      "reported_request": 9,
+      "r1_raw_input": 9,
+      "r1_raw_output": 448,
+      "reported_output": 450,
+      "generic_raw_input": 9,
+      "generic_raw_output": 447
+    },
+    {
+      "source": "https://github.com/perplexityai/api-discussion/issues/312",
+      "model": "sonar-reasoning-pro",
+      "reported_request": 250,
+      "r1_raw_input": 381,
+      "r1_raw_output": 979,
+      "reported_output": 979,
+      "generic_raw_input": 379,
+      "generic_raw_output": 962
+    },
+    {
+      "source": "https://github.com/perplexityai/api-discussion/issues/220",
+      "model": "sonar-deep-research",
+      "reported_request": 74,
+      "r1_raw_input": 76,
+      "generic_raw_input": 74
+    },
+    {
+      "source": "https://github.com/perplexityai/api-discussion/issues/276",
+      "model": "sonar-deep-research",
+      "reported_request": 19,
+      "r1_raw_input": 19,
+      "generic_raw_input": 19
+    }
+  ],
+  "grok_4_3": {
+    "sources": [
+      "https://raw.githubusercontent.com/xai-org/grok-1/7050ed204b8206bb8645c7b7bbef7252f79561b0/tokenizer.model",
+      "https://huggingface.co/alvarobartt/grok-2-tokenizer/resolve/3616abf9e105e26f992891af8853ba36238bd450/tokenizer.json",
+      "https://yfarmx.com/ai/models/methodology/"
+    ],
+    "generic": {
+      "n": 50,
+      "matches": 28,
+      "largest_error": 5,
+      "absolute_error_sum": 52,
+      "wape": 0.0683311432325887
+    },
+    "grok1": {
+      "n": 50,
+      "matches": 4,
+      "largest_error": 55,
+      "absolute_error_sum": 545,
+      "wape": 0.7161629434954008
+    },
+    "grok2_conversion": {
+      "n": 50,
+      "matches": 22,
+      "largest_error": 20,
+      "absolute_error_sum": 151,
+      "wape": 0.19842312746386334
+    }
+  }
+}

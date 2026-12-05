@@ -29,6 +29,13 @@
     "revision": "a07cc9a04f16550a088caea529712d1d335b0ac1",
     "sha256": "7b6a500b662a34eb3f0374db856ba4ad7de4c81040571d78dc0d357238930005"
   },
+  "Intel/Qwen3-Omni-30B-A3B-Instruct-int4-AutoRound": {
+    "asset_only": true,
+    "bytes": 11424262,
+    "license": "apache-2.0",
+    "revision": "c3ef7bbf0b9d866866136c1d08b6314d27f7e151",
+    "sha256": "a7d41145c408f3062e824f965be1c29854cd809e111cdf8170aa8b0bcd5d1fab"
+  },
   "MiniMaxAI/MiniMax-M2": {
     "bytes": 9730160,
     "license": "other",
@@ -584,6 +591,15 @@
     "license": "mit",
     "revision": "2db69c1c3e91a05d2c64a3185acfbaf36f744e25",
     "sha256": "9f38d05d9d25756bb2f181ab5a0cebcd59e638df10336fc7ed1010f7296d0298"
+  },
+  "mistralai/Magistral-Small-2509": {
+    "asset_only": true,
+    "bytes": 19399765,
+    "format": "tekken",
+    "license": "apache-2.0",
+    "revision": "a31cc96ab10cf19bc42c628fedf1e359e0853c49",
+    "sha256": "05e051a32ae9d6333459da0083d36507116334fc85378321cfb32dfff7187531",
+    "url": "https://huggingface.co/mistralai/Magistral-Small-2509/resolve/a31cc96ab10cf19bc42c628fedf1e359e0853c49/tekken.json"
   },
   "mistralai/Ministral-3-14B-Instruct-2512": {
     "asset_only": true,

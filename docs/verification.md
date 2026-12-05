@@ -1,5 +1,9 @@
 # Release verification
 
+## 1.9.0
+
+On macOS arm64 all 43 Rust checks passed with the full tokenizer cache, including the 152-model regression on the shared application and edge prompts. Formatting and Clippy passed. The installed Python wheel and Node package each reproduced all 896 edge-case predictions and method labels for the 16 updated models. Both passed the existing native binding tests. The Qwen and reasoning reports reproduced byte for byte from cached public sources. Linux and Windows execution remains unverified for this release. [Model-by-model evidence and reproduction commands](specialist-validation.md) · [All 314 identifiers](models.md)
+
 ## 1.8.0
 
 All 43 Rust checks passed on macOS arm64 with the full tokenizer cache. Rust formatting and Clippy passed. The installed Python wheel and Node tarball each matched all 336 edge-case predictions for the six updated IDs and passed their existing native binding tests. The Qwen evidence report reproduced from a fresh public download and from cache. The Gemini alias report reproduced from the pinned study checkout. Linux and Windows execution remains unverified for this version. [Qwen and Gemini evaluation](qwen-character-and-gemini-aliases.md) · [Model inventory](models.md)

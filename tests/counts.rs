@@ -48,8 +48,16 @@ fn catalog_integrity() {
             let evidence = &mappings[&m.id];
             let expected_method = match evidence["basis"].as_str().unwrap() {
                 "configured_model" => {
-                    let base = lexcount::model(evidence["base_model"].as_str().unwrap()).unwrap();
-                    assert_eq!(base.backend, lexcount::Backend::MeasuredO200k);
+                    let base_id = evidence["base_model"].as_str().unwrap();
+                    if let Some(base) = lexcount::model(base_id) {
+                        assert!(matches!(
+                            base.backend,
+                            lexcount::Backend::MeasuredO200k | lexcount::Backend::O200kBase
+                        ));
+                    } else {
+                        assert_eq!(base_id, "gpt-5.6-cyber");
+                        assert_eq!(evidence["base_encoding"], "o200k_base");
+                    }
                     "configured:o200k_base"
                 }
                 "digit_fit" => "nova_digit_o200k_v1",

@@ -60,6 +60,8 @@ for provider, group in groupby(ordered, key=lambda m: m["provider"]):
         if name in mappings:
             if mappings[name]["basis"] == "configured_model":
                 method = f"Configured from {mappings[name]['base_model']}"
+            if mappings[name]["basis"] == "documented_family":
+                method = "Estimate from documented model family"
             if mappings[name]["basis"] == "sdk_reference" and name == "qwen-max":
                 method = "DashScope SDK reference"
             if mappings[name]["basis"] == "partial_fit":
