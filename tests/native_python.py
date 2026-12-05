@@ -1,5 +1,6 @@
 """Run against an installed wheel or the source adapter with LEXCOUNT_LIBRARY."""
 
+import json
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -36,4 +37,25 @@ try:
     raise AssertionError("accepted invalid ID")
 except ValueError:
     pass
+with Counter("gpt-realtime-2.1") as c:
+    assert c.audio(24000, 24000, "output")["tokens"] == 20
+    assert c.wav_file(fixtures / "silence.wav", "input")["tokens"] == 1
+with Counter("Qwen/Qwen3-ASR-1.7B-hf") as c:
+    assert c.wav_file(fixtures / "silence.wav", "input")["tokens"] == 7
+for model in json.loads((fixtures.parents[1] / "data" / "models.json").read_bytes()):
+    if "audio" not in model:
+        continue
+    with Counter(model["id"]) as counter:
+        for direction, rule in model["audio"].items():
+            sample_rate = 44100 if rule == "fish_dac" else 16000
+            expected = {
+                "rate10": 10,
+                "rate20": 20,
+                "rate25": 25,
+                "fish_dac": 22,
+                "qwen3_asr": 13,
+            }[rule]
+            assert (
+                counter.audio(sample_rate, sample_rate, direction)["tokens"] == expected
+            )
 print("Python native binding passed")

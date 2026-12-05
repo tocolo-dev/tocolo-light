@@ -35,3 +35,15 @@ fn strict_proxy_returns_failure() {
     assert!(out.stdout.is_empty());
     assert!(!out.stderr.is_empty());
 }
+
+#[test]
+fn audio_command_counts_samples_with_direction() {
+    let out = cmd()
+        .args(["audio", "gpt-realtime-2", "24000", "24000", "output"])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v["tokens"], 20);
+    assert_eq!(v["quality"], "estimate");
+}

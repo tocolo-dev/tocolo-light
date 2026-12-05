@@ -1,5 +1,5 @@
 //! C ABI used by the native Python and Node packages.
-use crate::{Counter, Detail, Error, Options};
+use crate::{AudioDirection, Counter, Detail, Error, Options};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
@@ -27,6 +27,15 @@ enum Request {
         #[serde(default)]
         detail: Detail,
     },
+    Audio {
+        frames: u64,
+        sample_rate: u32,
+        direction: AudioDirection,
+    },
+    WavFile {
+        path: PathBuf,
+        direction: AudioDirection,
+    },
     PdfFile {
         path: PathBuf,
     },
@@ -44,6 +53,12 @@ fn dispatch(counter: &Counter, input: &str) -> Result<Value, Error> {
             detail,
         } => json!(counter.image(width, height, detail)?),
         Request::ImageFile { path, detail } => json!(counter.image_file(path, detail)?),
+        Request::Audio {
+            frames,
+            sample_rate,
+            direction,
+        } => json!(counter.audio(frames, sample_rate, direction)?),
+        Request::WavFile { path, direction } => json!(counter.wav_file(path, direction)?),
         Request::PdfFile { path } => json!(counter.pdf(&std::fs::read(path)?)?),
     })
 }

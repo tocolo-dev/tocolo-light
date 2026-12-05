@@ -490,3 +490,44 @@ fn grok_words_keep_unicode_and_nonword_boundaries() {
         Err(Error::ExactUnavailable(_))
     ));
 }
+
+#[test]
+#[ignore = "requires the pinned Ergo checkpoint in LEXCOUNT_TEST_CACHE"]
+fn ergo_checkpoint_and_bedrock_alias_counts() {
+    let cache = std::env::var("LEXCOUNT_TEST_CACHE").unwrap();
+    let report: Value =
+        serde_json::from_str(include_str!("../docs/featured-text-results.json")).unwrap();
+    let prompts: Vec<Value> =
+        serde_json::from_str(include_str!("fixtures/common_prompts.json")).unwrap();
+    for id in [
+        "Amazon-FMR/Ergo",
+        "Amazon-FMR/Ergo-bf16",
+        "Amazon-FMR/Ergo-mxfp8",
+        "amazon.ergo-1.0",
+        "us.amazon.ergo-1.0",
+        "global.amazon.ergo-1.0",
+    ] {
+        let counter = Counter::new(
+            id,
+            Options {
+                cache: Some(Path::new(&cache)),
+                exact_text: false,
+            },
+        )
+        .unwrap();
+        let row = &report["models"][id];
+        let sha = row["tokenizer_sha256"].as_str().unwrap();
+        for (i, p) in prompts.iter().enumerate() {
+            let n = counter.text(p["text"].as_str().unwrap()).unwrap();
+            assert_eq!(
+                n.tokens,
+                report["counts_by_tokenizer_sha256"][sha]["common_prompts"][i]
+                    .as_u64()
+                    .unwrap()
+            );
+            assert_eq!(n.method, row["method"]);
+            assert_eq!(serde_json::to_value(n.quality).unwrap(), row["quality"]);
+        }
+        assert_eq!(counter.text("<bos>").unwrap().tokens, 1);
+    }
+}

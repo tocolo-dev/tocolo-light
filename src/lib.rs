@@ -8,6 +8,8 @@
 //! assert_eq!((result.tokens, result.quality), (2, Quality::Exact));
 //! # Ok::<(), lexcount::Error>(())
 //! ```
+mod audio;
+pub use audio::{AudioDirection, AudioMethod, AudioRules};
 mod calibration;
 pub use calibration::Calibration;
 mod catalog;

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { pathToFileURL } from 'node:url';
+import { pathToFileURL, fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
 // Resolve the installed package from the caller's clean consumer directory.
 const require = createRequire(resolve('package.json'));
@@ -19,4 +20,20 @@ const claude = new Counter('claude-opus-5-5');
 const profile = { model:'claude-opus-5-5', method:claude.text('').method, observed_tokens:5, proxy_tokens:2 };
 assert.equal(claude.text('a', profile).tokens, 3);
 claude.close();
+const realtime = new Counter('gpt-realtime-2.1');
+assert.equal(realtime.audio(24000, 24000, 'output').tokens, 20);
+assert.throws(() => realtime.audio(Number.MAX_SAFE_INTEGER + 1, 24000, 'output'), RangeError);
+assert.throws(() => realtime.audio(Number.MAX_SAFE_INTEGER, 1, 'output'), RangeError);
+assert.equal(realtime.wavFile(fileURLToPath(new URL('./fixtures/silence.wav', import.meta.url)), 'input').tokens, 1);
+realtime.close();
+const catalog = JSON.parse(readFileSync(new URL('../data/models.json', import.meta.url), 'utf8'));
+for (const {id, audio} of catalog.filter(m => m.audio)) {
+  const model = new Counter(id);
+  for (const [direction, rule] of Object.entries(audio)) {
+    const sampleRate = rule === 'fish_dac' ? 44100 : 16000;
+    const expected = {rate10:10, rate20:20, rate25:25, fish_dac:22, qwen3_asr:13}[rule];
+    assert.equal(model.audio(sampleRate, sampleRate, direction).tokens, expected, id);
+  }
+  model.close();
+}
 console.log('Node native binding passed');

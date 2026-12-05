@@ -1,5 +1,5 @@
 use clap::{Parser, Subcommand};
-use lexcount::{Counter, Detail, Options, models};
+use lexcount::{AudioDirection, Counter, Detail, Options, models};
 use std::{
     io::{self, Read},
     path::PathBuf,
@@ -34,6 +34,21 @@ enum Command {
         height: u32,
         #[arg(long, value_enum, default_value = "auto")]
         detail: Detail,
+    },
+    /// Count audio from PCM sample frames and sample rate.
+    Audio {
+        model: String,
+        frames: u64,
+        sample_rate: u32,
+        #[arg(value_enum)]
+        direction: AudioDirection,
+    },
+    /// Count audio from a WAV file.
+    Wav {
+        model: String,
+        file: PathBuf,
+        #[arg(value_enum)]
+        direction: AudioDirection,
     },
     /// Estimate a native PDF input using the model’s default processing rule.
     Pdf { model: String, file: PathBuf },
@@ -82,6 +97,17 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             height,
             detail,
         } => serde_json::to_value(prepare(&model)?.image(width, height, detail)?)?,
+        Command::Audio {
+            model,
+            frames,
+            sample_rate,
+            direction,
+        } => serde_json::to_value(prepare(&model)?.audio(frames, sample_rate, direction)?)?,
+        Command::Wav {
+            model,
+            file,
+            direction,
+        } => serde_json::to_value(prepare(&model)?.wav_file(file, direction)?)?,
         Command::Pdf { model, file } => {
             serde_json::to_value(prepare(&model)?.pdf(&std::fs::read(file)?)?)?
         }

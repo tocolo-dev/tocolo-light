@@ -62,3 +62,9 @@ jobs:
           cargo test --locked --release --test counts kimi_long_runs_and_unicode_windows -- --ignored
           cargo test --locked --release --test counts dashscope_unicode_markers_and_windows -- --ignored
           cargo test --locked --release --test counts grok_words_keep_unicode_and_nonword_boundaries -- --ignored
+      - name: Verify the Amazon Ergo checkpoint and Bedrock aliases
+        env:
+          LEXCOUNT_TEST_CACHE: .assets
+        run: |
+          python3 scripts/fetch_tokenizer.py Amazon-FMR/Ergo --cache .assets
+          cargo test --locked --release --test counts ergo_checkpoint_and_bedrock_alias_counts -- --ignored

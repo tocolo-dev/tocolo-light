@@ -1,4 +1,22 @@
 {
+  "Amazon-FMR/Ergo": {
+    "revision": "6c3135eb42c8ef2ae46eb693e1a503f57432ff26",
+    "sha256": "c93b11a3d64e1cd925d2264178fce1741f31bf44d20ee1f2259ea2bdd01f8282",
+    "bytes": 33604895,
+    "license": "amazon-ergo-open-weight-license"
+  },
+  "Amazon-FMR/Ergo-bf16": {
+    "revision": "173c7520f36aca27fd694aeb5835c42b1a182827",
+    "sha256": "c93b11a3d64e1cd925d2264178fce1741f31bf44d20ee1f2259ea2bdd01f8282",
+    "bytes": 33604895,
+    "license": "amazon-ergo-open-weight-license"
+  },
+  "Amazon-FMR/Ergo-mxfp8": {
+    "revision": "b6194d88041d5270a533cafe46c3855cdc378edb",
+    "sha256": "c93b11a3d64e1cd925d2264178fce1741f31bf44d20ee1f2259ea2bdd01f8282",
+    "bytes": 33604895,
+    "license": "amazon-ergo-open-weight-license"
+  },
   "BAAI/bge-large-en-v1.5": {
     "bytes": 711396,
     "license": "mit",
@@ -162,6 +180,18 @@
     "revision": "b968826d9c46dd6066d109eabc6255188de91218",
     "sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4"
   },
+  "Qwen/Qwen3-ASR-0.6B-hf": {
+    "revision": "7f1569a48a89f3e3f4dc3a5c9d28bddd903bc76c",
+    "sha256": "fe1fad59be22a41ee293363fcf95fdedbc7c93f3b49270b1d2e18bd1399a7a05",
+    "bytes": 11429653,
+    "license": "apache-2.0"
+  },
+  "Qwen/Qwen3-ASR-1.7B-hf": {
+    "revision": "bcd2b5b7f32b480ab5790554cfa8347f246a14f3",
+    "sha256": "fe1fad59be22a41ee293363fcf95fdedbc7c93f3b49270b1d2e18bd1399a7a05",
+    "bytes": 11429653,
+    "license": "apache-2.0"
+  },
   "Qwen/Qwen3-Coder-30B-A3B-Instruct": {
     "bytes": 7032399,
     "license": "apache-2.0",
@@ -292,6 +322,12 @@
     "revision": "849378c8db0d4537b7c6731738147378729d8920",
     "sha256": "0962a705e31bbe4a227efd28017240ad97378a5aeb16ea0fa0b818048dda7315",
     "url": "https://huggingface.co/Qwen/Qwen4-35B-A3B/resolve/849378c8db0d4537b7c6731738147378729d8920/tiktoken.model"
+  },
+  "baidu/ERNIE-5.5-Flash-Preview": {
+    "revision": "ace1100dcde7bf4eb06add6ae11ce4f43a11ddfe",
+    "sha256": "20e7c81f36fdfb90db664583fc6426d5c2ac6d6bcaf631c910941a8d8f30f2d9",
+    "bytes": 15883304,
+    "license": "apache-2.0"
   },
   "cohere-public/c4ai-aya-expanse-32b": {
     "asset_only": true,
@@ -501,6 +537,12 @@
     "revision": "08c8657f02291e11b6f6b63e0e16014f8e748518",
     "sha256": "c90dfa01249db1be4245780a052ede752e1361c612ac6d08e2bdada7d599476b"
   },
+  "fishaudio/drama-3": {
+    "revision": "78e5ab79e49aa9a25abe8799eff2c4d73a1c3216",
+    "sha256": "0e9b9db76b2f0389b04b6ef057a2ac3b89100b7e96f2dd7034d19580a09654d6",
+    "bytes": 20791070,
+    "license": "fish-audio-research-license"
+  },
   "google/gemma-4-26B-A4B-it": {
     "asset_only": true,
     "bytes": 32169626,
@@ -536,6 +578,12 @@
     "revision": "33b652c465537c6158f9a472ea5700e5e770ad3f",
     "sha256": "61a7b147390c64585d6c3543dd6fc636906c9af3865a5548f27f31aee1d4c8e2",
     "url": "https://raw.githubusercontent.com/google/gemma_pytorch/33b652c465537c6158f9a472ea5700e5e770ad3f/tokenizer/tokenizer.model"
+  },
+  "inclusionAI/Ling-3.1-flash": {
+    "revision": "c252f7838ab7192c982ec503f3a32b32bad0bd1f",
+    "sha256": "40fb9d7d7795b8bd305aeff39ce9963f3f450915b9553f2938e009be9a1fed60",
+    "bytes": 12205732,
+    "license": "mit"
   },
   "intfloat/e5-large-v2": {
     "bytes": 711396,
@@ -805,6 +853,30 @@
     "license": "apache-2.0",
     "revision": "e8c3b32edf5434bc2275fc9bab85f82640a19130",
     "sha256": "b8be2c30ba5dd723a6d5ee26d013da103d5408d92ddcb23747622f9e48f1d842"
+  },
+  "stepfun-ai/Step-5-Preview": {
+    "revision": "364b3b03fed2477aa0953fe855a2c4c8c48ee3cc",
+    "sha256": "b564c620eb77fa11d0926011c2202347d6cfc358d79724ee04ae7007e13636f0",
+    "bytes": 9976972,
+    "license": "see upstream LICENSE.txt"
+  },
+  "tencent/Hy4": {
+    "revision": "d5189e504c89ca3bcf58a2d1b58e5a9f2ecdbe3d",
+    "sha256": "2e3f3d22065c2be5765ce99ab2410411ae338b32ce809ea20dcdb61d00198e83",
+    "bytes": 9359191,
+    "license": "tencent-hy-license"
+  },
+  "tencent/Hy4-flash": {
+    "revision": "1e3e4005da28b6ef7f53c1298b09c8e00bfc659e",
+    "sha256": "2e3f3d22065c2be5765ce99ab2410411ae338b32ce809ea20dcdb61d00198e83",
+    "bytes": 9359191,
+    "license": "tencent-hy-license"
+  },
+  "thinkingmachines/Inkling-2-Mini": {
+    "revision": "fcd43a4241eb71e9f56f5f4d4bb125438cc613d9",
+    "sha256": "7f332727f9a3f093dd452a39cc978e6757627e5dad1b0673aa4e75174f236dd6",
+    "bytes": 26178678,
+    "license": "apache-2.0"
   },
   "xai-org/grok-2": {
     "asset_only": true,

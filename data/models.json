@@ -1,5 +1,29 @@
 [
   {
+    "id": "Amazon-FMR/Ergo",
+    "provider": "Amazon-FMR",
+    "task": "reasoning",
+    "backend": "artifact",
+    "artifact": "Amazon-FMR/Ergo",
+    "released": "2026-12-01"
+  },
+  {
+    "id": "Amazon-FMR/Ergo-bf16",
+    "provider": "Amazon-FMR",
+    "task": "reasoning",
+    "backend": "artifact",
+    "artifact": "Amazon-FMR/Ergo-bf16",
+    "released": "2026-12-01"
+  },
+  {
+    "id": "Amazon-FMR/Ergo-mxfp8",
+    "provider": "Amazon-FMR",
+    "task": "reasoning",
+    "backend": "artifact",
+    "artifact": "Amazon-FMR/Ergo-mxfp8",
+    "released": "2026-12-01"
+  },
+  {
     "id": "BAAI/bge-large-en-v1.5",
     "provider": "BAAI",
     "task": "embedding",
@@ -233,6 +257,26 @@
     "artifact": "Qwen/Qwen3-8B"
   },
   {
+    "id": "Qwen/Qwen3-ASR-0.6B-hf",
+    "provider": "Qwen",
+    "task": "speech_recognition",
+    "backend": "artifact",
+    "artifact": "Qwen/Qwen3-ASR-0.6B-hf",
+    "audio": {
+      "input": "qwen3_asr"
+    }
+  },
+  {
+    "id": "Qwen/Qwen3-ASR-1.7B-hf",
+    "provider": "Qwen",
+    "task": "speech_recognition",
+    "backend": "artifact",
+    "artifact": "Qwen/Qwen3-ASR-1.7B-hf",
+    "audio": {
+      "input": "qwen3_asr"
+    }
+  },
+  {
     "id": "Qwen/Qwen3-Coder-30B-A3B-Instruct",
     "provider": "Qwen",
     "task": "generation",
@@ -331,6 +375,14 @@
     "artifact": "Qwen/Qwen3.6-27B"
   },
   {
+    "id": "amazon.ergo-1.0",
+    "provider": "amazon-bedrock",
+    "task": "reasoning",
+    "backend": "reference",
+    "released": "2026-12-01",
+    "artifact": "Amazon-FMR/Ergo"
+  },
+  {
     "id": "amazon.nova-2-lite-v1:0",
     "provider": "amazon-bedrock",
     "task": "reasoning",
@@ -357,6 +409,14 @@
     "task": "generation",
     "released": "2024-12-03",
     "backend": "inferred"
+  },
+  {
+    "id": "baidu/ERNIE-5.5-Flash-Preview",
+    "provider": "baidu",
+    "task": "reasoning",
+    "backend": "artifact",
+    "artifact": "baidu/ERNIE-5.5-Flash-Preview",
+    "released": "2026-11-23"
   },
   {
     "id": "c4ai-aya-expanse-32b",
@@ -720,6 +780,17 @@
     "artifact": "deepseek-ai/DeepSeek-V4-Pro-0813"
   },
   {
+    "id": "fishaudio/drama-3",
+    "provider": "fishaudio",
+    "task": "speech_synthesis",
+    "backend": "artifact",
+    "artifact": "fishaudio/drama-3",
+    "audio": {
+      "input": "fish_dac",
+      "output": "fish_dac"
+    }
+  },
+  {
     "id": "gemini-2.0-flash",
     "provider": "google",
     "task": "generation",
@@ -793,6 +864,15 @@
     "task": "generation",
     "backend": "reference",
     "artifact": "google/gemma_pytorch"
+  },
+  {
+    "id": "gemini-2.5-flash-preview-tts",
+    "provider": "google",
+    "task": "speech_synthesis",
+    "backend": "proxy",
+    "audio": {
+      "output": "rate25"
+    }
   },
   {
     "id": "gemini-2.5-pro",
@@ -874,10 +954,25 @@
   {
     "id": "gemini-3.1-flash-live-preview",
     "provider": "google",
-    "task": "reasoning",
+    "task": "speech_to_speech",
     "released": "2026-03-26",
     "backend": "inferred",
-    "artifact": "google/gemma_pytorch"
+    "artifact": "google/gemma_pytorch",
+    "audio": {
+      "input": "rate25",
+      "output": "rate25"
+    }
+  },
+  {
+    "id": "gemini-3.1-flash-tts-preview",
+    "provider": "google",
+    "task": "speech_synthesis",
+    "backend": "inferred",
+    "audio": {
+      "output": "rate25"
+    },
+    "artifact": "google/gemma_pytorch",
+    "released": "2026-04-15"
   },
   {
     "id": "gemini-3.1-pro-preview",
@@ -912,6 +1007,35 @@
     "artifact": "google/gemma-4-31B-it"
   },
   {
+    "id": "gemini-3.5-live-translate-preview",
+    "provider": "google",
+    "task": "speech_translation",
+    "backend": "proxy",
+    "audio": {
+      "input": "rate25",
+      "output": "rate25"
+    },
+    "released": "2026-06-09"
+  },
+  {
+    "id": "gemini-3.5-transcribe",
+    "provider": "google",
+    "task": "speech_recognition",
+    "backend": "proxy",
+    "audio": {
+      "input": "rate25"
+    }
+  },
+  {
+    "id": "gemini-3.5-transcribe-live",
+    "provider": "google",
+    "task": "speech_recognition",
+    "backend": "proxy",
+    "audio": {
+      "input": "rate25"
+    }
+  },
+  {
     "id": "gemini-3.6-flash",
     "provider": "google",
     "task": "reasoning",
@@ -936,6 +1060,44 @@
     "artifact": "google/gemma_pytorch"
   },
   {
+    "id": "gemini-3.8-flash-lite-tts",
+    "provider": "google",
+    "task": "speech_synthesis",
+    "backend": "proxy",
+    "audio": {
+      "output": "rate25"
+    }
+  },
+  {
+    "id": "gemini-3.8-flash-tts",
+    "provider": "google",
+    "task": "speech_synthesis",
+    "backend": "proxy",
+    "audio": {
+      "output": "rate25"
+    }
+  },
+  {
+    "id": "gemini-3.8-live",
+    "provider": "google",
+    "task": "speech_to_speech",
+    "backend": "proxy",
+    "audio": {
+      "input": "rate25",
+      "output": "rate25"
+    }
+  },
+  {
+    "id": "gemini-3.8-live-extended-thinking",
+    "provider": "google",
+    "task": "speech_to_speech",
+    "backend": "proxy",
+    "audio": {
+      "input": "rate25",
+      "output": "rate25"
+    }
+  },
+  {
     "id": "gemini-4-argon",
     "provider": "google",
     "task": "reasoning",
@@ -958,6 +1120,26 @@
     "released": "2026-11-12",
     "backend": "inferred",
     "artifact": "google/gemma_pytorch"
+  },
+  {
+    "id": "gemini-4-live",
+    "provider": "google",
+    "task": "speech_to_speech",
+    "backend": "proxy",
+    "audio": {
+      "input": "rate25",
+      "output": "rate25"
+    }
+  },
+  {
+    "id": "gemini-4-live-translate",
+    "provider": "google",
+    "task": "speech_translation",
+    "backend": "proxy",
+    "audio": {
+      "input": "rate25",
+      "output": "rate25"
+    }
   },
   {
     "id": "gemini-4-neon",
@@ -1199,6 +1381,14 @@
     "artifact": "zai-org/GLM-4.5"
   },
   {
+    "id": "global.amazon.ergo-1.0",
+    "provider": "amazon-bedrock",
+    "task": "reasoning",
+    "backend": "reference",
+    "released": "2026-12-01",
+    "artifact": "Amazon-FMR/Ergo"
+  },
+  {
     "id": "google/gemma-4-31B-it",
     "provider": "google",
     "task": "generation",
@@ -1269,6 +1459,15 @@
     "released": "2024-07-18",
     "backend": "o200k_base",
     "vision": "tile2833"
+  },
+  {
+    "id": "gpt-4o-mini-tts",
+    "provider": "openai",
+    "task": "speech_synthesis",
+    "backend": "o200k_base",
+    "audio": {
+      "output": "rate25"
+    }
   },
   {
     "id": "gpt-5",
@@ -1503,6 +1702,24 @@
     "backend": "inferred"
   },
   {
+    "id": "gpt-audio-1.5",
+    "provider": "openai",
+    "task": "speech_to_speech",
+    "backend": "proxy",
+    "audio": {
+      "output": "rate20"
+    }
+  },
+  {
+    "id": "gpt-audio-mini",
+    "provider": "openai",
+    "task": "speech_to_speech",
+    "backend": "proxy",
+    "audio": {
+      "output": "rate20"
+    }
+  },
+  {
     "id": "gpt-daybreak-blue-latest",
     "provider": "openai",
     "task": "reasoning",
@@ -1515,6 +1732,66 @@
     "task": "reasoning",
     "released": "2026-08-07",
     "backend": "inferred"
+  },
+  {
+    "id": "gpt-realtime",
+    "provider": "openai",
+    "task": "speech_to_speech",
+    "backend": "proxy",
+    "audio": {
+      "input": "rate10",
+      "output": "rate20"
+    }
+  },
+  {
+    "id": "gpt-realtime-1.5",
+    "provider": "openai",
+    "task": "speech_to_speech",
+    "backend": "proxy",
+    "audio": {
+      "input": "rate10",
+      "output": "rate20"
+    }
+  },
+  {
+    "id": "gpt-realtime-2",
+    "provider": "openai",
+    "task": "speech_to_speech",
+    "backend": "proxy",
+    "audio": {
+      "input": "rate10",
+      "output": "rate20"
+    }
+  },
+  {
+    "id": "gpt-realtime-2.1",
+    "provider": "openai",
+    "task": "speech_to_speech",
+    "backend": "proxy",
+    "audio": {
+      "input": "rate10",
+      "output": "rate20"
+    }
+  },
+  {
+    "id": "gpt-realtime-2.1-mini",
+    "provider": "openai",
+    "task": "speech_to_speech",
+    "backend": "proxy",
+    "audio": {
+      "input": "rate10",
+      "output": "rate20"
+    }
+  },
+  {
+    "id": "gpt-realtime-mini",
+    "provider": "openai",
+    "task": "speech_to_speech",
+    "backend": "proxy",
+    "audio": {
+      "input": "rate10",
+      "output": "rate20"
+    }
   },
   {
     "id": "grok-4.20-0309-non-reasoning",
@@ -1567,6 +1844,14 @@
     "task": "reasoning",
     "released": "2026-09-21",
     "backend": "inferred"
+  },
+  {
+    "id": "inclusionAI/Ling-3.1-flash",
+    "provider": "inclusionAI",
+    "task": "reasoning",
+    "backend": "artifact",
+    "artifact": "inclusionAI/Ling-3.1-flash",
+    "released": "2026-10-22"
   },
   {
     "id": "intfloat/e5-large-v2",
@@ -2279,6 +2564,30 @@
     "backend": "proxy"
   },
   {
+    "id": "stepfun-ai/Step-5-Preview",
+    "provider": "stepfun-ai",
+    "task": "reasoning",
+    "backend": "artifact",
+    "artifact": "stepfun-ai/Step-5-Preview",
+    "released": "2026-09-18"
+  },
+  {
+    "id": "tencent/Hy4",
+    "provider": "tencent",
+    "task": "reasoning",
+    "backend": "artifact",
+    "artifact": "tencent/Hy4",
+    "released": "2026-11-03"
+  },
+  {
+    "id": "tencent/Hy4-flash",
+    "provider": "tencent",
+    "task": "reasoning",
+    "backend": "artifact",
+    "artifact": "tencent/Hy4-flash",
+    "released": "2026-11-16"
+  },
+  {
     "id": "text-embedding-3-large",
     "provider": "openai",
     "task": "embedding",
@@ -2298,6 +2607,14 @@
     "task": "embedding",
     "released": "2022-12-15",
     "backend": "cl100k_base"
+  },
+  {
+    "id": "thinkingmachines/Inkling-2-Mini",
+    "provider": "thinkingmachines",
+    "task": "reasoning",
+    "backend": "artifact",
+    "artifact": "thinkingmachines/Inkling-2-Mini",
+    "released": "2026-11-20"
   },
   {
     "id": "tiny-aya-earth",
@@ -2330,6 +2647,14 @@
     "released": "2026-02-17",
     "backend": "artifact",
     "artifact": "cohere-public/tiny-aya-water"
+  },
+  {
+    "id": "us.amazon.ergo-1.0",
+    "provider": "amazon-bedrock",
+    "task": "reasoning",
+    "backend": "reference",
+    "released": "2026-12-01",
+    "artifact": "Amazon-FMR/Ergo"
   },
   {
     "id": "voxtral-small-2507",

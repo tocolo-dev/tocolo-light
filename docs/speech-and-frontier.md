@@ -1,0 +1,53 @@
+# Speech and recent model coverage
+
+Version 1.12.0 adds local audio counting for 24 identifiers. Seventeen accept audio input and twenty support audio output. Count each contiguous clip once, using its PCM frames per channel and sample rate. For a stream, accumulate frames before rounding. WAV files supply those numbers from their header. Audio calculations work with an empty tokenizer cache. [All 24 identifiers and directions](models.md#audio)
+
+| Model or task | Local count for 10 seconds | What the result measures |
+| --- | ---: | --- |
+| OpenAI Realtime, including 2.1 | 100 input or 200 output | Estimated audio tokens in a user or assistant message. Supply the duration retained after voice activity detection. |
+| OpenAI GPT-Audio 1.5 and mini, GPT-4o mini TTS | 200 output for GPT-Audio or 250 for mini TTS | Estimated audio output based on observed rates in published recordings. |
+| Gemini Live and Live Translate | 250 in either direction | Estimated audio tokens for the clip. Translation has separate input and output contributions. |
+| Gemini Transcribe and TTS | 250 input for Transcribe or 250 output for TTS | Transcript and prompt text can be counted separately using the model’s text backend. |
+| Qwen3-ASR 0.6B and 1.7B | 130 input | Audio placeholder positions for one 16 kHz mono clip in the pinned Transformers processors. |
+| Fish Audio Drama 3 | 216 input or estimated output | Semantic frame positions for 44.1 kHz mono audio. Each position has ten codebook entries. |
+
+The Realtime estimates round the published rate up once per clip. A full session can include message markers, transcripts, previous turns and cached tokens. The rates apply to accepted user audio and generated assistant audio. [OpenAI Realtime accounting](https://developers.openai.com/api/docs/guides/voice-latency-cost) · [Artificial Analysis speech-to-speech index](https://artificialanalysis.ai/articles/announcing-the-artificial-analysis-speech-to-speech-index/)
+
+An independent public test recorded 24 outputs per model for GPT-Realtime 2.1, 2.1 mini, GPT-Audio 1.5 and GPT-Audio mini. All four yielded 20 audio output tokens per second. This supports our output estimate across both API families. The 21 successful GPT-4o mini TTS streams had a median of 24.7 tokens/s. Lexcount uses 25/s for that model. The test published grouped results, so individual error distributions cannot be replayed from that table. [Public OpenAI speech measurements](https://mxchat.ai/openai-tts-pricing-chatbot-test/)
+
+Google publishes a 25-token/s rate for Live context, Transcribe, both translation directions and TTS output. The implementation rounds up once per clip for the supported directions. Enabling thinking or input transcription can add other usage. Flash 3.1 Live and TTS use an estimated text tokenizer from their documented Gemini 3 Pro base. [Live session accounting](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/live-api/start-manage-session) · [Gemini model-specific metering](https://ai.google.dev/gemini-api/docs/pricing) · [3.1 TTS clarification](https://discuss.ai.google.dev/t/gemini-3-1-flash-tts-bills-audio-tokens-for-minutes-of-digital-silence/183200/8) · [DeepMind model card](https://storage.googleapis.com/deepmind-media/Model-Cards/Gemini-3-1-Flash-Audio-Model-Card.pdf)
+
+For Gemini 2.5 Flash Preview TTS, six public recordings yielded 24.99 tokens/s in aggregate. The same September 24 study observed about 32 tokens/s on 3.1 and 3.8 TTS. Google later reported a production metering correction in October. The current implementation uses the documented 25/s. Accuracy against new, post-fix recordings remains unmeasured here. [September recordings](https://mxchat.ai/gemini-tts-pricing-tokens-per-second/) · [October production fix](https://discuss.ai.google.dev/t/gemini-3-1-flash-tts-bills-audio-tokens-for-minutes-of-digital-silence/183200/9)
+
+Qwen pads a single clip to at least 8,000 samples. It then computes mel frames with a hop of 160 samples. Each full group of 100 mel frames occupies 13 positions. The last group contributes one position per eight mel frames, rounded up. This accounts for the minimum of seven positions, including when an empty clip is explicitly passed to the processor. An absent audio attachment contributes nothing. The count excludes audio start/end markers, transcript tokens, templating, automatic splitting and batch padding. Both checkpoint configurations have the same SHA-256. The Rust results matched Transformers on **56/56 lengths for each checkpoint**, from empty to just over 60 seconds. [AA speech recognition benchmark](https://artificialanalysis.ai/speech-to-text/models/qwen3-asr) · [Pinned processor](https://github.com/huggingface/transformers/blob/fbdb715c41eba47b8e507e3688f55a375be27b0e/src/transformers/models/qwen3_asr/processing_qwen3_asr.py) · [Observed counts](speech-processor-results.json)
+
+Fish Drama 3 encodes reference audio in groups of 2,048 samples, padding the last group. Its language model consumes one semantic code per group and its acoustic tower supplies nine residual codes. A rendered output clip gives an estimate of generated frames because trimming or concatenating chunks can remove frame boundaries. Its raw text tokenizer is also available separately. [Fish model card](https://huggingface.co/fishaudio/drama-3) · [Codec configuration](https://github.com/fishaudio/fish-speech/blob/0f8a12e8a651062fdee9c33a894bdccd3a8513f1/fish_speech/configs/modded_dac_vq.yaml) · [Reference encoder length calculation](https://github.com/fishaudio/fish-speech/blob/0f8a12e8a651062fdee9c33a894bdccd3a8513f1/fish_speech/models/dac/modded_dac.py#L910-L923)
+
+The Artificial Analysis speech boards also track Qwen-Audio-3.1-TTS-Plus, Eleven v4 Turbo, Fish Audio S3 Pro and Grok Voice. They remain gaps in this release. The arena publishes comparable prices for synthesized speech and measures spoken quality. Inferring token counts from those prices would require additional evidence about each provider’s units. [AA native voice arena](https://artificialanalysis.ai/text-to-speech/leaderboard/provider-voice) · [AA speech-to-speech index](https://artificialanalysis.ai/articles/announcing-the-artificial-analysis-speech-to-speech-index/)
+
+## Amazon Ergo and the text leaderboard
+
+Amazon published three checkpoints with byte-identical Hugging Face tokenizer JSON. Lexcount uses that tokenizer for raw text with automatic special-token insertion disabled. All three checkpoint IDs and all three Bedrock identifiers agreed on **137/137 shared prompts** with Amazon’s separate SentencePiece file. The HF tokenizer also recognizes 249 literal added tokens. The native counter matched all 249. The standalone SentencePiece file agreed on only 144 of them. In particular, a literal `<bos>` counts as one with the HF tokenizer and three with standalone SentencePiece. Bedrock routes retain estimate quality because request serialization and service-added tokens can change the total. [Amazon checkpoint](https://huggingface.co/Amazon-FMR/Ergo/tree/6c3135eb42c8ef2ae46eb693e1a503f57432ff26) · [Bedrock identifiers](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-ergo-1-0.html) · [Model-by-model results and prompt count vectors](featured-text-results.json)
+
+On December 5, 2026 we reviewed the first 25 distinct model pages linked by the Artificial Analysis intelligence leaderboard in its default order, collapsing repeat reasoning configurations. Twenty map to catalog entries. The selection reflects the leaderboard order on that date. It does not measure adoption. [AA model leaderboard](https://artificialanalysis.ai/leaderboards/models/)
+
+| Reviewed models | Catalog coverage |
+| --- | --- |
+| Claude Fable 5.2, Opus 5.5, Sonnet 5.5, Haiku 5.5 | Reconstructed text estimates |
+| GPT-6.2 Astra, GPT-6.2 Sol, GPT-6.1 Terra | Measured text estimates |
+| Gemini 4 Neon, Carbon, Hydrogen, Argon and Grok 4.7 | Partial tokenizer reconstructions or family estimates |
+| MiniMax M4, Kimi K3.1 Pro, Qwen4 Max, GLM-5.4, DeepSeek V4.1 Flash 1017 | Model-specific text backends. DeepSeek’s served alias is `deepseek-flash`. |
+| Amazon Ergo, Tencent Hy4, ERNIE 5.5 Flash Preview | Newly pinned checkpoint tokenizers |
+| Muse Wonder Full, Muse Wonder, Muse Ember, Step 5 and Inkling 2 Small | Five gaps. Lexcount separately supports the published Step 5 Preview and Inkling 2 Mini checkpoints. |
+
+The 17 artifact-backed IDs examined for this release each ran on the same 31 application prompts, 56 edge cases and 50 diagnostic strings. The report includes a count vector for each distinct tokenizer. A checkpoint match establishes raw-text implementation parity. Hosted accuracy requires paired provider evidence. [Comparison results](featured-text-results.json) · [Earlier provider measurements](hosted-validation.md) · [Full inventory](models.md)
+
+## Reproduce the comparisons
+
+Build the release library and set `LEXCOUNT_LIBRARY` to its absolute path. For the text check, install Python tokenizers 0.22.2 and sentencepiece 0.2.3. Provision the entries with an artifact in `data/featured_models.json` using `scripts/fetch_tokenizer.py`. Download the pinned Ergo SentencePiece file and the shared Qwen processor configuration from the linked checkpoints. For the audio check, install Transformers 5.26.0, PyTorch, librosa and NumPy. The diagnostic download reads public test strings. Subsequent runs can use the same directory offline. [Ergo SentencePiece file](https://huggingface.co/Amazon-FMR/Ergo/resolve/6c3135eb42c8ef2ae46eb693e1a503f57432ff26/tokenizer.model) · [Qwen processor configuration](https://huggingface.co/Qwen/Qwen3-ASR-1.7B-hf/resolve/bcd2b5b7f32b480ab5790554cfa8347f246a14f3/processor_config.json)
+
+```sh
+python scripts/verify_featured_text.py --cache ./tokenizers --diagnostics ./diagnostics --fetch \
+    --ergo-sentencepiece ./tokenizer.model --output ./featured-text-results.json
+python scripts/verify_speech.py --processor-config ./processor_config.json --output ./speech-processor-results.json
+```

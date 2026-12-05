@@ -33,6 +33,29 @@ lines = [
     ),
     "",
 ]
+audio_labels = {
+    "rate10": "10 tokens/s",
+    "rate20": "20 tokens/s",
+    "rate25": "25 tokens/s",
+    "qwen3_asr": "Encoder positions",
+    "fish_dac": "Semantic codec frames",
+}
+lines.extend(
+    [
+        "## Audio",
+        "",
+        "Rules apply to a single contiguous clip. [Units, sources and limits](speech-and-frontier.md)",
+        "",
+        "| Identifier | Audio input | Audio output |",
+        "| --- | --- | --- |",
+    ]
+)
+for m in models:
+    if audio := m.get("audio"):
+        lines.append(
+            f"| `{m['id']}` | {audio_labels.get(audio.get('input'), '—')} | {audio_labels.get(audio.get('output'), '—')} |"
+        )
+lines.extend(["", "## Text", ""])
 ordered = sorted(models, key=lambda m: (m["provider"].lower(), m["provider"], m["id"]))
 lines.extend(
     [

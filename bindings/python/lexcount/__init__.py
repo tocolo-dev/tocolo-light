@@ -83,6 +83,21 @@ class Counter:
             {"op": "image", "width": width, "height": height, "detail": detail}
         )
 
+    def audio(self, frames, sample_rate, direction):
+        return self.count(
+            {
+                "op": "audio",
+                "frames": frames,
+                "sample_rate": sample_rate,
+                "direction": direction,
+            }
+        )
+
+    def wav_file(self, path, direction):
+        return self.count(
+            {"op": "wav_file", "path": os.fspath(path), "direction": direction}
+        )
+
     def pdf(self, path):
         return self.count({"op": "pdf_file", "path": os.fspath(path)})
 

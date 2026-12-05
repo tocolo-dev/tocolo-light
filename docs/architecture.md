@@ -14,7 +14,7 @@ Verified external files can contain a Hugging Face tokenizer, a Google SentenceP
 | --- | --- |
 | exact | Token sequence length of the selected local encoding applied to this raw text. OpenAI input uses ordinary encoding. HF uses its tokenizer.json normalizer, pre-tokenizer, vocabulary, and added-token matcher, with padding, truncation, and automatic special-token insertion disabled. |
 | formula | Evaluation of a documented media sizing or accounting rule for a supported model and detail setting. Rounding or future service changes can affect observed usage. |
-| estimate | A reconstructed Claude tokenizer, Google local reference, a published checkpoint selected for a hosted route, a family mapping inferred from public usage, a general or workload-calibrated proxy, or a PDF estimate with assumptions about provider extraction and rendering. |
+| estimate | A reconstructed Claude tokenizer, Google local reference, a published checkpoint selected for a hosted route, a family mapping inferred from public usage, a general or workload-calibrated proxy, an audio duration estimate, or a PDF estimate with assumptions about provider extraction and rendering. |
 
 A standalone BPE count is sensitive to boundaries. Concatenate text before counting when the target tokenizer will receive a single string. For a formatted chat, pass the actual rendered template if available and account for any control tokens separately. For embeddings, include instruction prefixes when the application supplies them. For reranking, this version counts raw text, without constructing the provider's query/document pair. Reasoning model support measures input only.
 
@@ -24,10 +24,14 @@ The FFI accepts these tagged request shapes. All paths are local to the embeddin
 {"op":"text","text":"hello"}
 {"op":"image","width":1024,"height":1024,"detail":"high"}
 {"op":"image_file","path":"sample.png","detail":"auto"}
+{"op":"audio","frames":24000,"sample_rate":24000,"direction":"output"}
+{"op":"wav_file","path":"clip.wav","direction":"input"}
 {"op":"pdf_file","path":"sample.pdf"}
 ```
 
 The examples are independent JSON objects. Text accepts an optional calibration object. Image detail defaults to auto. A normal result contains tokens, quality, and method. A PDF result contains tokens, quality, pages, visual_allowance and extracted_text. The last field is null for the Gemini page-only contribution. FFI errors contain an error string. The Rust interface exposes typed errors.
+
+Audio counts a contiguous clip by its PCM sample frames and sample rate. Realtime rates, native audio encoder positions, and semantic codec frames each have their own method label. The WAV path reads metadata and checks the declared sample data length. [Speech units and model coverage](speech-and-frontier.md)
 
 ## Evidence and catalog maintenance
 

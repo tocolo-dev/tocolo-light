@@ -49,6 +49,8 @@ pub struct Model {
     pub artifact: Option<String>,
     pub pdf: Option<PdfRule>,
     pub vision: Option<Vision>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub audio: Option<crate::AudioRules>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]

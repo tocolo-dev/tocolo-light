@@ -236,6 +236,15 @@ for route, mapping in text_mappings.items():
         raise ValueError(f"Unreviewed tokenizer inheritance for {route}")
     models[route]["backend"] = "inferred"
 
+# Reviewed additions may cover newer releases or speech-only model APIs
+# outside the text-to-text snapshot. Keep the provenance in the source registry.
+for name, entry in json.loads(
+    (ROOT / "data/featured_models.json").read_bytes()
+).items():
+    if entry.get("artifact") is not None and entry["artifact"] not in pins:
+        raise ValueError(f"Unknown tokenizer for {name}")
+    models[name] = {"id": name, **{k: v for k, v in entry.items() if k != "source"}}
+
 (ROOT / "data/models.json").write_text(
     json.dumps(sorted(models.values(), key=lambda m: m["id"]), indent=2) + "\n"
 )

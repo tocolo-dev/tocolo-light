@@ -1,5 +1,11 @@
 # Release verification
 
+## 1.12.0
+
+All 50 Rust checks passed with the full tokenizer cache. Formatting and Clippy passed. The installed macOS arm64 wheel and npm package passed the binding suite. Each reproduced the expected count for all 37 supported model/direction combinations across 24 speech IDs and counted PCM WAV files. The Qwen processor report and the 17-model text report each reproduced byte for byte from cached public sources. The full-cache Rust suite covers WAV truncation, clip boundaries, incorrect sample rates, direction checks, numeric overflow, and checkpoint/Bedrock quality labels. The workflow includes Linux and Windows builds. This release was exercised locally on macOS arm64. [Speech and text results](speech-and-frontier.md)
+
+On this machine a prepared Python counter took **2.62 µs** to count a one-second GPT-Realtime 2.1 input clip supplied as frames and **2.65 µs** for an hour. These are medians of five 100,000-call runs through the installed binding, excluding file access. The Rust mixed-text benchmark for Amazon Ergo measured **385.7 ms** for setup and first count, **3.71 µs** for 73 bytes warm, and **32.55 MiB/s** for 74,752 bytes. Preparing the counter once amortizes the tokenizer load. [Text benchmark](../examples/throughput.rs)
+
 ## 1.11.0
 
 All 44 Rust checks passed on macOS arm64 with the full cache. Formatting and Clippy passed. Both installed native packages passed the binding tests and reproduced the count, method and estimate quality for all 112 edge-case predictions for the two changed routes. The new evidence report reproduced byte for byte both from a fresh public download of the Sonar records and from its offline cache. Each model agreed with a separate Python invocation of its selected tokenizer on all 137 shared inputs. This comparison checks the installed candidate, while the Sonar receipts separately measure agreement with the service. Linux and Windows execution remains unverified for this release. [Comparisons and reproduction](live-and-sonar.md)

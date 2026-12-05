@@ -34,7 +34,12 @@ export class Counter {
   }
   count(request) {
     if (!this.#handle) throw new Error('closed counter');
-    return this.#read(this.#count(this.#handle, JSON.stringify(request)));
+    if (request.op === 'audio' && (!Number.isSafeInteger(request.frames) || request.frames < 0)) {
+      throw new RangeError('frames must be a nonnegative safe integer');
+    }
+    const result = this.#read(this.#count(this.#handle, JSON.stringify(request)));
+    if (request.op === 'audio' && !Number.isSafeInteger(result.tokens)) throw new RangeError('audio count exceeds safe integer range');
+    return result;
   }
   text(text, calibration) {
     if (calibration) return this.count({ op: 'text', text, calibration });
@@ -44,6 +49,10 @@ export class Counter {
     return this.#read(this.#text(this.#handle, raw, raw.length));
   }
   image(width, height, detail = 'auto') { return this.count({ op: 'image', width, height, detail }); }
+  audio(frames, sampleRate, direction) {
+    return this.count({ op: 'audio', frames, sample_rate: sampleRate, direction });
+  }
+  wavFile(path, direction) { return this.count({ op: 'wav_file', path, direction }); }
   pdf(path) { return this.count({ op: 'pdf_file', path }); }
   close() {
     if (this.#handle) {

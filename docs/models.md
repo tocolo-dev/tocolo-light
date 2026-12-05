@@ -1,18 +1,55 @@
 # Model inventory
 
-The catalog contains 314 case-sensitive IDs. The cohort column identifies the 152 IDs that used the generic estimator in 1.1.0. An external tokenizer must be installed to use its counts. The two diagnostic columns show exact matches divided by comparisons on the same 50 strings. One compares with a provider SDK or checkpoint, the other with archived hosted usage. A dash means the corresponding evidence is unavailable in this suite. [Diagnostic measurements](diagnostic-validation.md) · [Validation by model](proxy-coverage.md) · [Artifact hashes, revisions and terms](../data/artifacts.json)
+The catalog contains 349 case-sensitive IDs. The cohort column identifies the 152 IDs that used the generic estimator in 1.1.0. An external tokenizer must be installed to use its counts. The two diagnostic columns show exact matches divided by comparisons on the same 50 strings. One compares with a provider SDK or checkpoint, the other with archived hosted usage. A dash means the corresponding evidence is unavailable in this suite. [Diagnostic measurements](diagnostic-validation.md) · [Validation by model](proxy-coverage.md) · [Artifact hashes, revisions and terms](../data/artifacts.json)
+
+## Audio
+
+Rules apply to a single contiguous clip. [Units, sources and limits](speech-and-frontier.md)
+
+| Identifier | Audio input | Audio output |
+| --- | --- | --- |
+| `Qwen/Qwen3-ASR-0.6B-hf` | Encoder positions | — |
+| `Qwen/Qwen3-ASR-1.7B-hf` | Encoder positions | — |
+| `fishaudio/drama-3` | Semantic codec frames | Semantic codec frames |
+| `gemini-2.5-flash-preview-tts` | — | 25 tokens/s |
+| `gemini-3.1-flash-live-preview` | 25 tokens/s | 25 tokens/s |
+| `gemini-3.1-flash-tts-preview` | — | 25 tokens/s |
+| `gemini-3.5-live-translate-preview` | 25 tokens/s | 25 tokens/s |
+| `gemini-3.5-transcribe` | 25 tokens/s | — |
+| `gemini-3.5-transcribe-live` | 25 tokens/s | — |
+| `gemini-3.8-flash-lite-tts` | — | 25 tokens/s |
+| `gemini-3.8-flash-tts` | — | 25 tokens/s |
+| `gemini-3.8-live` | 25 tokens/s | 25 tokens/s |
+| `gemini-3.8-live-extended-thinking` | 25 tokens/s | 25 tokens/s |
+| `gemini-4-live` | 25 tokens/s | 25 tokens/s |
+| `gemini-4-live-translate` | 25 tokens/s | 25 tokens/s |
+| `gpt-4o-mini-tts` | — | 25 tokens/s |
+| `gpt-audio-1.5` | — | 20 tokens/s |
+| `gpt-audio-mini` | — | 20 tokens/s |
+| `gpt-realtime` | 10 tokens/s | 20 tokens/s |
+| `gpt-realtime-1.5` | 10 tokens/s | 20 tokens/s |
+| `gpt-realtime-2` | 10 tokens/s | 20 tokens/s |
+| `gpt-realtime-2.1` | 10 tokens/s | 20 tokens/s |
+| `gpt-realtime-2.1-mini` | 10 tokens/s | 20 tokens/s |
+| `gpt-realtime-mini` | 10 tokens/s | 20 tokens/s |
+
+## Text
 
 | Provider or repository namespace | Catalog IDs | Generic estimates |
 | --- | ---: | ---: |
 | [alibaba](#alibaba) | 34 | 0 |
-| [amazon-bedrock](#amazon-bedrock) | 9 | 1 |
+| [amazon-bedrock](#amazon-bedrock) | 12 | 1 |
+| [Amazon-FMR](#amazon-fmr) | 3 | 0 |
 | [anthropic](#anthropic) | 20 | 0 |
 | [BAAI](#baai) | 4 | 0 |
+| [baidu](#baidu) | 1 | 0 |
 | [cohere](#cohere) | 19 | 0 |
 | [deepseek](#deepseek) | 4 | 0 |
 | [deepseek-ai](#deepseek-ai) | 7 | 0 |
-| [google](#google) | 42 | 0 |
+| [fishaudio](#fishaudio) | 1 | 0 |
+| [google](#google) | 53 | 10 |
 | [HuggingFaceTB](#huggingfacetb) | 1 | 0 |
+| [inclusionAI](#inclusionai) | 1 | 0 |
 | [intfloat](#intfloat) | 2 | 0 |
 | [meta-llama](#meta-llama) | 4 | 0 |
 | [microsoft](#microsoft) | 2 | 0 |
@@ -22,10 +59,13 @@ The catalog contains 314 case-sensitive IDs. The cohort column identifies the 15
 | [mistralai](#mistralai) | 3 | 0 |
 | [moonshotai](#moonshotai) | 6 | 0 |
 | [nvidia](#nvidia) | 6 | 0 |
-| [openai](#openai) | 49 | 0 |
+| [openai](#openai) | 58 | 8 |
 | [perplexity](#perplexity) | 4 | 1 |
-| [Qwen](#qwen) | 27 | 0 |
+| [Qwen](#qwen) | 29 | 0 |
 | [sentence-transformers](#sentence-transformers) | 2 | 0 |
+| [stepfun-ai](#stepfun-ai) | 1 | 0 |
+| [tencent](#tencent) | 2 | 0 |
+| [thinkingmachines](#thinkingmachines) | 1 | 0 |
 | [xai](#xai) | 7 | 1 |
 | [zai](#zai) | 21 | 0 |
 | [zai-org](#zai-org) | 8 | 0 |
@@ -73,15 +113,26 @@ The catalog contains 314 case-sensitive IDs. The cohort column identifies the 15
 
 | Identifier | Task | Text method | External tokenizer | In cohort | SDK or checkpoint | Hosted |
 | --- | --- | --- | --- | --- | ---: | ---: |
+| `amazon.ergo-1.0` | reasoning | Checkpoint or SDK reference | `Amazon-FMR/Ergo` | — | — | — |
 | `amazon.nova-2-lite-v1:0` | reasoning | Generic estimate | — | Yes | — | 26/50 |
 | `amazon.nova-lite-v1:0` | generation | [Partial ASCII digit reconstruction with o200k_base](https://yfarmx.com/api/model-compare?a=amazon%2Fnova-lite-v1&b=openai%2Fgpt-4o) | — | Yes | — | 9/50 |
 | `amazon.nova-micro-v1:0` | generation | [Partial ASCII digit reconstruction with o200k_base](https://yfarmx.com/api/model-compare?a=amazon%2Fnova-micro-v1&b=openai%2Fgpt-4o) | — | Yes | — | 9/50 |
 | `amazon.nova-pro-v1:0` | generation | [Partial ASCII digit reconstruction with o200k_base](https://yfarmx.com/api/model-compare?a=amazon%2Fnova-pro-v1&b=openai%2Fgpt-4o) | — | Yes | — | 9/50 |
+| `global.amazon.ergo-1.0` | reasoning | Checkpoint or SDK reference | `Amazon-FMR/Ergo` | — | — | — |
 | `meta.llama3-1-70b-instruct-v1:0` | generation | [Checkpoint or SDK reference](https://docs.aws.amazon.com/bedrock/latest/userguide/models-supported.html) | `meta-llama/Llama-3.1-70B-Instruct` | Yes | 50/50 | — |
 | `meta.llama3-1-8b-instruct-v1:0` | generation | [Checkpoint or SDK reference](https://docs.aws.amazon.com/bedrock/latest/userguide/models-supported.html) | `meta-llama/Llama-3.1-8B-Instruct` | Yes | 50/50 | — |
 | `meta.llama3-3-70b-instruct-v1:0` | generation | [Checkpoint or SDK reference](https://docs.aws.amazon.com/bedrock/latest/userguide/models-supported.html) | `meta-llama/Llama-3.3-70B-Instruct` | Yes | 50/50 | — |
 | `meta.llama4-maverick-17b-instruct-v1:0` | generation | [Checkpoint or SDK reference](https://docs.aws.amazon.com/bedrock/latest/userguide/models-supported.html) | `meta-llama/Llama-4-Maverick-17B-128E-Instruct` | Yes | 50/50 | — |
 | `meta.llama4-scout-17b-instruct-v1:0` | generation | [Checkpoint or SDK reference](https://docs.aws.amazon.com/bedrock/latest/userguide/models-supported.html) | `meta-llama/Llama-4-Scout-17B-16E-Instruct` | Yes | 50/50 | — |
+| `us.amazon.ergo-1.0` | reasoning | Checkpoint or SDK reference | `Amazon-FMR/Ergo` | — | — | — |
+
+## Amazon-FMR
+
+| Identifier | Task | Text method | External tokenizer | In cohort | SDK or checkpoint | Hosted |
+| --- | --- | --- | --- | --- | ---: | ---: |
+| `Amazon-FMR/Ergo` | reasoning | Published tokenizer | `Amazon-FMR/Ergo` | — | — | — |
+| `Amazon-FMR/Ergo-bf16` | reasoning | Published tokenizer | `Amazon-FMR/Ergo-bf16` | — | — | — |
+| `Amazon-FMR/Ergo-mxfp8` | reasoning | Published tokenizer | `Amazon-FMR/Ergo-mxfp8` | — | — | — |
 
 ## anthropic
 
@@ -116,6 +167,12 @@ The catalog contains 314 case-sensitive IDs. The cohort column identifies the 15
 | `BAAI/bge-m3` | embedding | Published tokenizer | `BAAI/bge-m3` | — | — | — |
 | `BAAI/bge-reranker-v2-m3` | reranking | Published tokenizer | `BAAI/bge-reranker-v2-m3` | — | — | — |
 | `BAAI/bge-small-en-v1.5` | embedding | Published tokenizer | `BAAI/bge-small-en-v1.5` | — | — | — |
+
+## baidu
+
+| Identifier | Task | Text method | External tokenizer | In cohort | SDK or checkpoint | Hosted |
+| --- | --- | --- | --- | --- | ---: | ---: |
+| `baidu/ERNIE-5.5-Flash-Preview` | reasoning | Published tokenizer | `baidu/ERNIE-5.5-Flash-Preview` | — | — | — |
 
 ## cohere
 
@@ -162,6 +219,12 @@ The catalog contains 314 case-sensitive IDs. The cohort column identifies the 15
 | `deepseek-ai/DeepSeek-V4-Flash` | generation | Published tokenizer | `deepseek-ai/DeepSeek-V4-Flash` | — | — | — |
 | `deepseek-ai/DeepSeek-V4-Pro` | generation | Published tokenizer | `deepseek-ai/DeepSeek-V4-Pro` | — | — | — |
 
+## fishaudio
+
+| Identifier | Task | Text method | External tokenizer | In cohort | SDK or checkpoint | Hosted |
+| --- | --- | --- | --- | --- | ---: | ---: |
+| `fishaudio/drama-3` | speech_synthesis | Published tokenizer | `fishaudio/drama-3` | — | — | — |
+
 ## google
 
 | Identifier | Task | Text method | External tokenizer | In cohort | SDK or checkpoint | Hosted |
@@ -176,6 +239,7 @@ The catalog contains 314 case-sensitive IDs. The cohort column identifies the 15
 | `gemini-2.5-flash-lite-preview-06-17` | generation | Checkpoint or SDK reference | `google/gemma_pytorch` | — | — | — |
 | `gemini-2.5-flash-preview-04-17` | generation | Checkpoint or SDK reference | `google/gemma_pytorch` | — | — | — |
 | `gemini-2.5-flash-preview-05-20` | generation | Checkpoint or SDK reference | `google/gemma_pytorch` | — | — | — |
+| `gemini-2.5-flash-preview-tts` | speech_synthesis | Generic estimate | — | — | — | — |
 | `gemini-2.5-pro` | reasoning | Checkpoint or SDK reference | `google/gemma_pytorch` | — | — | — |
 | `gemini-2.5-pro-exp-03-25` | generation | Checkpoint or SDK reference | `google/gemma_pytorch` | — | — | — |
 | `gemini-2.5-pro-preview-05-06` | generation | Checkpoint or SDK reference | `google/gemma_pytorch` | — | — | — |
@@ -186,17 +250,27 @@ The catalog contains 314 case-sensitive IDs. The cohort column identifies the 15
 | `gemini-3.1-flash-image` | reasoning | [Inferred family tokenizer](https://yfarmx.com/api/model-compare?a=google%2Fgemini-3.1-flash-image&b=google%2Fgemini-2.5-pro) | `google/gemma_pytorch` | Yes | — | 42/44 |
 | `gemini-3.1-flash-lite` | reasoning | Checkpoint or SDK reference | `google/gemma-4-E4B-it` | — | — | — |
 | `gemini-3.1-flash-lite-image` | reasoning | [Inferred family tokenizer](https://yfarmx.com/api/model-compare?a=google%2Fgemini-3.1-flash-lite-image&b=google%2Fgemini-2.5-pro) | `google/gemma_pytorch` | Yes | — | 48/50 |
-| `gemini-3.1-flash-live-preview` | reasoning | [Estimate from documented model family](https://storage.googleapis.com/deepmind-media/Model-Cards/Gemini-3-1-Flash-Audio-Model-Card.pdf) | `google/gemma_pytorch` | Yes | — | — |
+| `gemini-3.1-flash-live-preview` | speech_to_speech | [Estimate from documented model family](https://storage.googleapis.com/deepmind-media/Model-Cards/Gemini-3-1-Flash-Audio-Model-Card.pdf) | `google/gemma_pytorch` | Yes | — | — |
+| `gemini-3.1-flash-tts-preview` | speech_synthesis | [Estimate from documented model family](https://storage.googleapis.com/deepmind-media/Model-Cards/Gemini-3-1-Flash-Audio-Model-Card.pdf) | `google/gemma_pytorch` | — | — | — |
 | `gemini-3.1-pro-preview` | reasoning | Checkpoint or SDK reference | `google/gemma-4-E4B-it` | — | — | — |
 | `gemini-3.1-pro-preview-customtools` | reasoning | [Checkpoint or SDK reference](https://ai.google.dev/gemini-api/docs/pricing) | `google/gemma-4-E4B-it` | Yes | 50/50 | 47/50 |
 | `gemini-3.5-flash` | reasoning | Checkpoint or SDK reference | `google/gemma-4-E4B-it` | — | — | — |
 | `gemini-3.5-flash-lite` | reasoning | [Inferred family tokenizer](https://ziptools.dev/blog/gemini-token-counter) | `google/gemma-4-31B-it` | Yes | — | 47/50 |
+| `gemini-3.5-live-translate-preview` | speech_translation | Generic estimate | — | — | — | — |
+| `gemini-3.5-transcribe` | speech_recognition | Generic estimate | — | — | — | — |
+| `gemini-3.5-transcribe-live` | speech_recognition | Generic estimate | — | — | — | — |
 | `gemini-3.6-flash` | reasoning | [Inferred family tokenizer](https://github.com/tokenwaster/llm-testing-public/blob/0edab2520244ef34e1572959d0b3c1be335a46a4/reports/models/gemini-3.6-flash.html) | `google/gemma_pytorch` | Yes | — | 48/50 |
 | `gemini-3.7-flash` | reasoning | [Inferred family tokenizer](https://github.com/tokenwaster/llm-testing-public/blob/0edab2520244ef34e1572959d0b3c1be335a46a4/reports/models/gemini-3.7-flash.html) | `google/gemma_pytorch` | Yes | — | 48/50 |
 | `gemini-3.8-flash` | reasoning | [Inferred family tokenizer](https://github.com/tokenwaster/llm-testing-public/blob/0edab2520244ef34e1572959d0b3c1be335a46a4/reports/models/gemini-3.8-flash.html) | `google/gemma_pytorch` | Yes | — | 48/50 |
+| `gemini-3.8-flash-lite-tts` | speech_synthesis | Generic estimate | — | — | — | — |
+| `gemini-3.8-flash-tts` | speech_synthesis | Generic estimate | — | — | — | — |
+| `gemini-3.8-live` | speech_to_speech | Generic estimate | — | — | — | — |
+| `gemini-3.8-live-extended-thinking` | speech_to_speech | Generic estimate | — | — | — | — |
 | `gemini-4-argon` | reasoning | [Partially matched family tokenizer](https://yfarmx.com/api/model-compare?a=google%2Fgemini-4-argon&b=openai%2Fgpt-4o) | `google/gemma_pytorch` | Yes | — | 28/50 |
 | `gemini-4-carbon` | reasoning | [Partially matched family tokenizer](https://developers.cloudflare.com/ai/models/google/gemini-4-carbon/) | `google/gemma_pytorch` | Yes | — | — |
 | `gemini-4-hydrogen` | reasoning | [Partially matched family tokenizer](https://developers.cloudflare.com/ai/models/google/gemini-4-hydrogen/) | `google/gemma_pytorch` | Yes | — | — |
+| `gemini-4-live` | speech_to_speech | Generic estimate | — | — | — | — |
+| `gemini-4-live-translate` | speech_translation | Generic estimate | — | — | — | — |
 | `gemini-4-neon` | reasoning | [Partially matched family tokenizer](https://developers.cloudflare.com/ai/models/google/gemini-4-neon/) | `google/gemma_pytorch-gemma2` | Yes | — | — |
 | `gemini-embedding-001` | embedding | [Inferred family tokenizer](https://pedrovidigal.com/ai-operations/05-gemini-embedding-aggregation/) | `google/gemma_pytorch-gemma2` | Yes | — | — |
 | `gemini-embedding-2` | embedding | [Inferred family tokenizer](https://github.com/hakari-bench/hakari-bench/blob/8d8c8ee8d608086a0e897979af60e3878c4ccb76/docs/model_specific_benchmarking_notes.md) | `google/gemma_pytorch-gemma2` | Yes | — | — |
@@ -214,6 +288,12 @@ The catalog contains 314 case-sensitive IDs. The cohort column identifies the 15
 | Identifier | Task | Text method | External tokenizer | In cohort | SDK or checkpoint | Hosted |
 | --- | --- | --- | --- | --- | ---: | ---: |
 | `HuggingFaceTB/SmolLM3-3B` | generation | Published tokenizer | `HuggingFaceTB/SmolLM3-3B` | — | — | — |
+
+## inclusionAI
+
+| Identifier | Task | Text method | External tokenizer | In cohort | SDK or checkpoint | Hosted |
+| --- | --- | --- | --- | --- | ---: | ---: |
+| `inclusionAI/Ling-3.1-flash` | reasoning | Published tokenizer | `inclusionAI/Ling-3.1-flash` | — | — | — |
 
 ## intfloat
 
@@ -328,6 +408,7 @@ The catalog contains 314 case-sensitive IDs. The cohort column identifies the 15
 | `gpt-4o-2024-08-06` | generation | Bundled o200k_base | — | — | — | — |
 | `gpt-4o-2024-11-20` | generation | Bundled o200k_base | — | — | — | — |
 | `gpt-4o-mini` | generation | Bundled o200k_base | — | — | — | — |
+| `gpt-4o-mini-tts` | speech_synthesis | Bundled o200k_base | — | — | — | — |
 | `gpt-5` | reasoning | Bundled o200k_base | — | — | — | — |
 | `gpt-5-mini` | reasoning | Bundled o200k_base | — | — | — | — |
 | `gpt-5-nano` | reasoning | Bundled o200k_base | — | — | — | — |
@@ -360,8 +441,16 @@ The catalog contains 314 case-sensitive IDs. The cohort column identifies the 15
 | `gpt-6.2-astra-healthcare` | reasoning | [Configured from gpt-6.2-astra](https://help.openai.com/en/articles/20001656-healthcare-model-configurations-in-the-openai-api) | — | Yes | — | — |
 | `gpt-6.2-sol` | reasoning | [Measured o200k_base estimate](https://github.com/jeonghoon-ad/learning-to-read-events/tree/88c799958057a4af1fbc401929c1c07bd6a2b980/s5_room_swap/results/openai_gpt-6.2-sol) | — | Yes | — | — |
 | `gpt-6.2-sol-healthcare` | reasoning | [Configured from gpt-6.2-sol](https://help.openai.com/en/articles/20001656-healthcare-model-configurations-in-the-openai-api) | — | Yes | — | — |
+| `gpt-audio-1.5` | speech_to_speech | Generic estimate | — | — | — | — |
+| `gpt-audio-mini` | speech_to_speech | Generic estimate | — | — | — | — |
 | `gpt-daybreak-blue-latest` | reasoning | [Configured from gpt-5.6-sol](https://developers.openai.com/api/docs/models/gpt-daybreak-blue-latest) | — | Yes | — | — |
 | `gpt-daybreak-red-latest` | reasoning | [Configured from gpt-5.6-cyber](https://developers.openai.com/api/docs/models/gpt-daybreak-red-latest) | — | Yes | — | — |
+| `gpt-realtime` | speech_to_speech | Generic estimate | — | — | — | — |
+| `gpt-realtime-1.5` | speech_to_speech | Generic estimate | — | — | — | — |
+| `gpt-realtime-2` | speech_to_speech | Generic estimate | — | — | — | — |
+| `gpt-realtime-2.1` | speech_to_speech | Generic estimate | — | — | — | — |
+| `gpt-realtime-2.1-mini` | speech_to_speech | Generic estimate | — | — | — | — |
+| `gpt-realtime-mini` | speech_to_speech | Generic estimate | — | — | — | — |
 | `o1` | reasoning | Bundled o200k_base | — | — | — | — |
 | `o3` | reasoning | Bundled o200k_base | — | — | — | — |
 | `o3-pro` | reasoning | Bundled o200k_base | — | — | — | — |
@@ -396,6 +485,8 @@ The catalog contains 314 case-sensitive IDs. The cohort column identifies the 15
 | `Qwen/Qwen3-32B` | generation | Published tokenizer | `Qwen/Qwen3-32B` | — | — | — |
 | `Qwen/Qwen3-4B` | generation | Published tokenizer | `Qwen/Qwen3-4B` | — | — | — |
 | `Qwen/Qwen3-8B` | generation | Published tokenizer | `Qwen/Qwen3-8B` | — | — | — |
+| `Qwen/Qwen3-ASR-0.6B-hf` | speech_recognition | Published tokenizer | `Qwen/Qwen3-ASR-0.6B-hf` | — | — | — |
+| `Qwen/Qwen3-ASR-1.7B-hf` | speech_recognition | Published tokenizer | `Qwen/Qwen3-ASR-1.7B-hf` | — | — | — |
 | `Qwen/Qwen3-Coder-30B-A3B-Instruct` | generation | Published tokenizer | `Qwen/Qwen3-Coder-30B-A3B-Instruct` | — | — | — |
 | `Qwen/Qwen3-Coder-480B-A35B-Instruct` | generation | Published tokenizer | `Qwen/Qwen3-Coder-480B-A35B-Instruct` | — | — | — |
 | `Qwen/Qwen3-Coder-Next` | generation | Published tokenizer | `Qwen/Qwen3-Coder-Next` | — | — | — |
@@ -417,6 +508,25 @@ The catalog contains 314 case-sensitive IDs. The cohort column identifies the 15
 | --- | --- | --- | --- | --- | ---: | ---: |
 | `sentence-transformers/all-MiniLM-L6-v2` | embedding | Published tokenizer | `sentence-transformers/all-MiniLM-L6-v2` | — | — | — |
 | `sentence-transformers/all-mpnet-base-v2` | embedding | Published tokenizer | `sentence-transformers/all-mpnet-base-v2` | — | — | — |
+
+## stepfun-ai
+
+| Identifier | Task | Text method | External tokenizer | In cohort | SDK or checkpoint | Hosted |
+| --- | --- | --- | --- | --- | ---: | ---: |
+| `stepfun-ai/Step-5-Preview` | reasoning | Published tokenizer | `stepfun-ai/Step-5-Preview` | — | — | — |
+
+## tencent
+
+| Identifier | Task | Text method | External tokenizer | In cohort | SDK or checkpoint | Hosted |
+| --- | --- | --- | --- | --- | ---: | ---: |
+| `tencent/Hy4` | reasoning | Published tokenizer | `tencent/Hy4` | — | — | — |
+| `tencent/Hy4-flash` | reasoning | Published tokenizer | `tencent/Hy4-flash` | — | — | — |
+
+## thinkingmachines
+
+| Identifier | Task | Text method | External tokenizer | In cohort | SDK or checkpoint | Hosted |
+| --- | --- | --- | --- | --- | ---: | ---: |
+| `thinkingmachines/Inkling-2-Mini` | reasoning | Published tokenizer | `thinkingmachines/Inkling-2-Mini` | — | — | — |
 
 ## xai
 
