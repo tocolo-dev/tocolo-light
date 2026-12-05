@@ -1,0 +1,56 @@
+# Architecture and accounting contract
+
+## Package boundary
+
+The counting path is an immutable Rust counter. Preparation resolves an exact, case-sensitive model ID in a sorted, embedded registry, selects a backend, verifies any configured local artifact, and initializes its tokenizer. The two bundled BPE encodings initialize lazily and share their dictionaries across callers. HF counters own their loaded tokenizer. Retain counters across requests, and share a Rust counter with an Arc when multiple threads use the same model. Reopening a counter after installing a new artifact picks up the new capability.
+
+The CLI calls the same Rust methods as an embedding application. Native adapters hold opaque counter handles across calls. Ordinary text travels through a pointer and UTF-8 byte length, including embedded NULs. The result is a small owned JSON string. Richer operations use a tagged JSON request. Python frees returned buffers in a finally block and synchronizes close against in-flight calls. Node offers deterministic close plus a finalizer. The C header specifies pointer ownership and lifetime. There are no sockets, API keys, runtime downloads or model-weight loads in the counter. [C interface](../bindings/include/lexcount.h)
+
+## Counting units
+
+| Quality | Unit and interpretation |
+| --- | --- |
+| exact | Token sequence length of the selected local encoding applied to this raw text. OpenAI input uses ordinary encoding. HF uses its tokenizer.json normalizer, pre-tokenizer, vocabulary, and added-token matcher, with padding, truncation, and automatic special-token insertion disabled. |
+| formula | Evaluation of a documented media sizing or accounting rule for a supported model and detail setting. Rounding or future service changes can affect observed usage. |
+| estimate | A proxy tokenizer, an optional workload-calibrated proxy, or a PDF estimate with assumptions about provider extraction and rendering. |
+
+A standalone BPE count is sensitive to boundaries. Concatenate text before counting when the target tokenizer will receive a single string. For a formatted chat, pass the actual rendered template if available and account for any control tokens separately. For embeddings, include instruction prefixes when the application supplies them. For reranking, this version counts raw text, without constructing the provider's query/document pair. Reasoning model support measures input only.
+
+The FFI accepts these tagged request shapes. All paths are local to the embedding process.
+
+```json
+{"op":"text","text":"hello"}
+{"op":"image","width":1024,"height":1024,"detail":"high"}
+{"op":"image_file","path":"sample.png","detail":"auto"}
+{"op":"pdf_file","path":"sample.pdf"}
+```
+
+The examples are independent JSON objects. Text accepts an optional calibration object. Image detail defaults to auto. A normal result contains tokens, quality, and method. A PDF result contains tokens, quality, pages, visual_allowance and extracted_text. The last field is null for the Gemini page-only contribution. FFI errors contain an error string. The Rust interface exposes typed errors.
+
+## Evidence and catalog maintenance
+
+The 1.0.0 catalog records selected model IDs and dates from the December 5 models.dev snapshot, supplemented by established snapshots and specific pinned open-weight models. It is a coverage list with overlapping deployment IDs. The snapshot SHA-256 is `54c11b505e87be6cc09a8a40dd19a85f3767652624e5c27e7299f79942755a36`. Refresh with `python3 scripts/build_catalog.py path/to/api.json`, update the reviewed cutoff and inspect the resulting diff. The build embeds the reviewed JSON, so a catalog change requires a package release. [Model metadata](https://models.dev/) · [Catalog generator](../scripts/build_catalog.py)
+
+OpenAI exact text mappings follow the published tiktoken model table, including its GPT-5 family prefix. Later GPT-6 IDs have an explicit proxy classification. Claude has changed its tokenizer across releases and its official counting interface accepts full provider requests. The baseline proxy cannot predict prompt-specific differences between Claude versions. [OpenAI model mappings](https://github.com/openai/tiktoken/blob/79dc2c0533685b893616c78160b5d9e40876e724/tiktoken/model.py) · [Claude token counting](https://platform.claude.com/docs/en/build-with-claude/token-counting)
+
+For a new open-weight tokenizer, pin the upstream commit, byte length, SHA-256 and model-card license. Install and exercise the pinned tokenizer.json before accepting the mapping. Deduplication uses the byte digest. A matching tokenizer from a checkpoint identifies its raw encoding, while hosted aliases may drift over time. Gemini 3.5 Flash, 3.1 Flash Lite and 3.1 Pro Preview have optional Gemma reference mappings taken from Google's local tokenizer loader. They retain estimate quality. [Artifact registry](../data/artifacts.json) · [Google local tokenizer loader](https://github.com/googleapis/python-genai/blob/d4c3c9efa278a0022392baf8386b0a0e4dec5125/google/genai/_local_tokenizer_loader.py)
+
+## Media
+
+OpenAI calculations apply to native image inputs for the listed vision models. Tile-based models fit a maximum bounding box, reduce the short side when needed, count covering tiles, and add base tokens. Patch models apply the model/detail pixel limit, optional patch budget, patch rejection limit, and billing multiplier in that order. For instance, GPT-6 Astra high detail reduces 2048 × 2048 to 2,500 patches and returns 3,000 tokens. Original detail on the same model can reject large images. Other GPT-6 variants need individually verified rules. File-header dimensions are used as supplied, assuming the same displayed dimensions reach the provider. [OpenAI vision rules](https://developers.openai.com/api/docs/guides/images-vision)
+
+Claude uses a 28 × 28 patch grid. The standard and high tiers have separate padded edge and token limits. Lexcount searches for the largest fitting aspect-preserving size before counting patches. A 1920 × 1080 image contributes 1,560 tokens on standard and 2,691 on high. Native Claude PDFs use local selectable text plus the standard-tier maximum image allowance per page. That allowance can overstate the visual contribution. Differences in OCR, extracted text order, and missing font mappings can move the overall estimate in either direction. Gemini 2.5 default native PDF processing uses a flat 258 tokens per page. Each rule covers an input contribution and excludes message envelopes, pricing, and cache discounts. [Claude image tiers](https://platform.claude.com/docs/en/build-with-claude/vision) · [Claude resizing](https://platform.claude.com/docs/en/build-with-claude/vision-coordinates) · [Claude PDF processing](https://platform.claude.com/docs/en/build-with-claude/pdf-support) · [Gemini document processing](https://ai.google.dev/gemini-api/docs/document-processing)
+
+## Workload calibration
+
+Applications that already have comparable raw-content measurements can fit a model-specific scale offline. Prepare separate training and holdout JSONL files with records like `{"text":"hello","tokens":1}`. Use the same model snapshot and serialization on both sides. A full request's reported usage can include fixed overhead that biases a raw-text scale.
+
+```sh
+python3 scripts/calibrate.py claude-opus-5-5 train.jsonl holdout.jsonl
+```
+
+The script uses the installed Python binding. It returns a profile and baseline/calibrated weighted absolute percentage error as fractions. Inspect the held-out errors before choosing a profile. Pass its profile object to Python or Node as the second argument to text, or deserialize it as Calibration in Rust and call calibrated_text. A profile applies only to its recorded model and proxy method. Results retain estimate quality. No customer measurements or provider-derived calibration coefficients ship with 1.0.0.
+
+## Related projects
+
+MikTik already offers multi-backend counting in Rust. Hugging Face Tokenizers and tiktoken provide reusable encoding implementations. Lexcount adds a versioned, source-linked catalog, checked artifacts, explicit exactness, model-specific media accounting and native consumer packages around those pieces. [MikTik](https://docs.rs/miktik/) · [Hugging Face Tokenizers](https://github.com/huggingface/tokenizers) · [tiktoken-rs](https://github.com/zurawiki/tiktoken-rs)

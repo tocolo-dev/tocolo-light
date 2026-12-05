@@ -1,0 +1,22 @@
+[package]
+name = "lexcount"
+version = "1.0.0"
+edition = "2024"
+license = "MIT"
+description = "Offline model-aware text token counting and multimodal input estimation"
+documentation = "https://docs.rs/lexcount"
+include = ["src/**","data/**","tests/**","examples/**","docs/**","scripts/**","bindings/include/**","bindings/node/index.*","bindings/node/package*.json","bindings/python/pyproject.toml","bindings/python/lexcount/__init__.py","Cargo.toml","Cargo.lock","README.md","LICENSE","NOTICE"]
+
+[lib]
+crate-type = ["rlib","cdylib"]
+
+[dependencies]
+clap = { version = "4.5", features = ["derive"] }
+imagesize = "0.14"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+thiserror = "2"
+tiktoken-rs = "0.12"
+tokenizers = { version = "0.22", default-features = false, features = ["fancy-regex"] }
+lopdf = { version = "0.48", default-features = false }

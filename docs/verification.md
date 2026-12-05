@@ -1,0 +1,49 @@
+# 1.0.0 verification
+
+## Reference counts
+
+The fixture contains 11 raw inputs, including English, Chinese, Japanese, Arabic, composed and decomposed accents, emoji, code, CRLF, literal special-token spellings, an embedded NUL and the empty string. It records counts from Python tiktoken 0.14.0 for the two bundled encodings and Python tokenizers 0.22.2 for 33 distinct external tokenizer files. The 67 pinned upstream repositories share some byte-identical files. The Rust release suite matched all 385 reference counts. HF comparisons exercise a second language binding to the same tokenizer implementation. They check artifact selection and library configuration. [Reference fixture](../tests/fixtures/vectors.json) · [Generator](../scripts/reference_vectors.py)
+
+Other tests exercise CLI stdin and error exits, strict mode, corrupt assets, long sequences that exceed typical embedding caps, native image headers, provider sizing examples, PDF files, calibration and native handle lifetimes. The default suite requires no model downloads. To run all parity tests, provision the pinned files into one cache directory and run the following commands from the checkout.
+
+```sh
+cargo fmt --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked --offline
+LEXCOUNT_TEST_CACHE=/path/to/cache cargo test --release --locked -- --include-ignored
+```
+
+Use `scripts/fetch_tokenizer.py MODEL --cache DIR` for public artifacts and its local-file option for authorized gated files. To regenerate the fixture, install the pinned Python reference versions and run `python scripts/reference_vectors.py /path/to/cache`. Python tiktoken can acquire its reference vocabularies on first use.
+
+## Proxy error
+
+The proxy is a real alternate tokenizer. Its count can differ materially on the same bytes. On the small fixture above, withholding each pinned tokenizer gave these weighted absolute percentage errors. This comparison illustrates error on edge cases. It supplies no error bound for production prompts or closed providers.
+
+| Target tokenizer | Sum of absolute token differences / target tokens | WAPE |
+| --- | ---: | ---: |
+| Qwen3-8B | 20 / 63 | 31.7% |
+| MiniMax-M2.7 | 11 / 60 | 18.3% |
+| DeepSeek-V4-Pro | 8 / 69 | 11.6% |
+| Llama-3.1-8B-Instruct | 6 / 75 | 8.0% |
+
+Provider-side Claude and GPT-6 usage has not been independently validated for this release. For closed models, the optional calibration tool reports both unadjusted and calibrated errors on a separate workload holdout. [Calibration contract](architecture.md#workload-calibration)
+
+## Performance
+
+One release-mode run on an Apple M5 Max with Rust 1.100.1. The example measures a single thread calling the Rust library directly on a repeated mixed English, Chinese and code sample. The cold column includes model preparation and the first count. Each warm measurement reuses the counter. Disk caching, hardware, prompt shape, tokenizer and concurrency affect the numbers.
+
+| Model | Prepare + first count | 73-byte warm call | 74,752-byte warm call | Large-input throughput |
+| --- | ---: | ---: | ---: | ---: |
+| GPT-4o, bundled o200k_base | 63.6 ms | 2.20 µs | 1.76 ms | 40.4 MiB/s |
+| Qwen3-8B, verified tokenizer.json | 132.4 ms | 16.01 µs | 13.37 ms | 5.33 MiB/s |
+
+```sh
+cargo run --release --locked --example throughput
+cargo run --release --locked --example throughput -- Qwen/Qwen3-8B /path/to/cache
+```
+
+## Packaging and platforms
+
+The wheel and npm tarball were built and installed into clean consumers on macOS arm64. The Python test used 3.13 and the Node test used 22. A TypeScript consumer was type-checked against the packaged declaration file. Host-native builds and smoke tests for Linux, macOS and Windows are defined in the GitHub workflow. Linux and Windows execution is pending external CI. The Linux build emits a host-platform wheel without a manylinux portability certification. [CI workflow](../.github/workflows/ci.yml)
+
+The Rust dependency audit on December 5, 2026 reported zero known vulnerabilities and one maintenance warning for the transitive paste procedural macro used by tokenizers. The npm production dependency audit reported zero known vulnerabilities. Repeat both checks when preparing a later release.

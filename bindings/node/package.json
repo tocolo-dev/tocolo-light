@@ -1,0 +1,10 @@
+{
+  "name": "lexcount-native",
+  "version": "1.0.0",
+  "type": "module",
+  "main": "index.js",
+  "types": "index.d.ts",
+  "license": "MIT",
+  "engines": {"node": ">=20"},
+  "dependencies": {"koffi": "^2.14.1"}
+}

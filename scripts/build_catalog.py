@@ -1,0 +1,162 @@
+"""Rebuild the shipped registry from a models.dev api.json snapshot and reviewed pins."""
+
+import json
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+providers = [
+    "openai",
+    "anthropic",
+    "google",
+    "minimax",
+    "deepseek",
+    "alibaba",
+    "moonshotai",
+    "zai",
+    "mistral",
+    "xai",
+    "cohere",
+    "perplexity",
+    "amazon-bedrock",
+    "nvidia",
+]
+snapshot = json.loads(Path(sys.argv[1]).read_text())
+pins = json.loads((ROOT / "data/artifacts.json").read_text())
+models = {}
+
+
+def add(model, provider, task="generation", date=None, artifact=None):
+    backend = "artifact" if artifact else "proxy"
+    vision = None
+    if provider == "openai":
+        if model.startswith(("gpt-5", "gpt-4.1", "gpt-4o", "o3", "o1", "o4-mini")):
+            backend = "o200k_base"
+        elif model.startswith("text-embedding") or model in ("gpt-4", "gpt-3.5-turbo"):
+            backend = "cl100k_base"
+        vision = {
+            "gpt-4o": "tile85",
+            "gpt-4o-mini": "tile2833",
+            "gpt-4.1": "tile85",
+            "gpt-5": "tile70",
+            "gpt-5.1": "tile70",
+            "o1": "tile75",
+            "o3": "tile75",
+            "gpt-6-astra": "patch6",
+            "gpt-5.6-sol": "patch56",
+            "gpt-5.6-terra": "patch56",
+            "gpt-5.6-luna": "patch56",
+            "gpt-5.5": "patch55",
+            "gpt-5.4": "patch54",
+            "gpt-5.4-mini": "patch54",
+            "gpt-5.4-nano": "patch54",
+            "gpt-5.2": "patch52",
+            "gpt-4.1-mini": "patch41mini",
+        }.get(model)
+    if provider == "anthropic":
+        vision = (
+            "claude_high"
+            if any(s in model for s in ("-5-", "opus-4-7", "opus-4-8"))
+            or model.endswith("-5")
+            else "claude_standard"
+        )
+        # 4.5 dated snapshots also contain "-5-" across the version/date boundary.
+        if "-4-5" in model:
+            vision = "claude_standard"
+    pdf = (
+        "claude"
+        if provider == "anthropic"
+        else "gemini25"
+        if model in ("gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.5-flash-lite")
+        else None
+    )
+    if model in ("gemini-3.5-flash", "gemini-3.1-flash-lite", "gemini-3.1-pro-preview"):
+        artifact = "google/gemma-4-E4B-it"
+        backend = "reference"
+    models[model] = {
+        k: v
+        for k, v in {
+            "id": model,
+            "provider": provider,
+            "task": task,
+            "released": date,
+            "backend": backend,
+            "artifact": artifact,
+            "vision": vision,
+            "pdf": pdf,
+        }.items()
+        if v
+    }
+
+
+for provider in providers:
+    for model, record in snapshot[provider]["models"].items():
+        modes = record.get("modalities", {})
+        if "text" not in modes.get("input", []) or "text" not in modes.get(
+            "output", []
+        ):
+            continue
+        if provider == "amazon-bedrock" and not model.startswith(
+            ("amazon.nova", "meta.llama")
+        ):
+            continue
+        if provider == "nvidia" and not model.startswith("nvidia/nemotron"):
+            continue
+        if provider == "alibaba" and not model.startswith("qwen"):
+            continue
+        if provider == "mistral" and model.startswith(("zai-", "deepseek-")):
+            continue
+        if provider == "google" and not model.startswith(("gemma", "gemini")):
+            continue
+        if record.get("release_date", "") > "2026-12-05":
+            continue
+        task = (
+            "embedding"
+            if "embed" in model
+            else "reasoning"
+            if record.get("reasoning")
+            else "generation"
+        )
+        namespaces = {
+            "minimax": "MiniMaxAI",
+            "alibaba": "Qwen",
+            "deepseek": "deepseek-ai",
+            "zai": "zai-org",
+            "google": "google",
+        }
+        repo = next(
+            (
+                r
+                for r in pins
+                if r.lower() == f"{namespaces.get(provider, '')}/{model}".lower()
+            ),
+            None,
+        )
+        add(model, provider, task, record.get("release_date"), repo)
+
+for model in ["gpt-4", "gpt-3.5-turbo", "o1", "o4-mini"]:
+    add(model, "openai", "reasoning" if model.startswith("o") else "generation")
+for model in ["gpt-5.1-codex", "gpt-5.1-codex-max", "gpt-5.2-codex"]:
+    add(model, "openai", "reasoning")
+for model in [
+    "claude-sonnet-4-5",
+    "claude-sonnet-4-5-20250929",
+    "claude-opus-4-1",
+    "claude-sonnet-4-20250514",
+]:
+    add(model, "anthropic", "reasoning")
+for repo in pins:
+    task = (
+        "reranking"
+        if "rerank" in repo.lower()
+        else "embedding"
+        if any(
+            word in repo.lower()
+            for word in ("embedding", "bge-", "e5-", "sentence-transformers/")
+        )
+        else "generation"
+    )
+    add(repo, repo.split("/")[0], task, artifact=repo)
+(ROOT / "data/models.json").write_text(
+    json.dumps(sorted(models.values(), key=lambda m: m["id"]), indent=2) + "\n"
+)

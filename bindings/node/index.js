@@ -1,0 +1,55 @@
+import { fileURLToPath } from 'node:url';
+import koffi from 'koffi';
+
+const finalizer = new FinalizationRegistry(({ close, handle }) => close(handle));
+
+export class Counter {
+  #handle;
+  #count;
+  #text;
+  #close;
+  #free;
+  constructor(model, { library = process.env.LEXCOUNT_LIBRARY, cache = null, exactText = false } = {}) {
+    const file = { win32: 'lexcount.dll', darwin: 'liblexcount.dylib' }[process.platform] ?? 'liblexcount.so';
+    library ??= fileURLToPath(new URL('./native/' + file, import.meta.url));
+    if (model.includes('\0') || cache?.includes('\0')) throw new Error('model and cache must be NUL-free');
+    const lib = koffi.load(library);
+    const open = lib.func('void *lexcount_v1_open(const char *id, const char *cache, uint8_t strict, _Out_ void **handle)');
+    this.#text = lib.func('void *lexcount_v1_text(const void *handle, const uint8_t *text, size_t size)');
+    this.#count = lib.func('void *lexcount_v1_count(const void *handle, const char *request)');
+    this.#close = lib.func('void lexcount_v1_close(void *handle)');
+    this.#free = lib.func('void lexcount_v1_free(void *s)');
+    const out = [null];
+    const error = open(model, cache, Number(exactText), out);
+    if (error) this.#read(error);
+    this.#handle = out[0];
+    finalizer.register(this, { close: this.#close, handle: this.#handle }, this);
+  }
+  #read(pointer) {
+    let result;
+    try { result = JSON.parse(koffi.decode(pointer, 'char', -1)); }
+    finally { this.#free(pointer); }
+    if (result.error) throw new Error(result.error);
+    return result;
+  }
+  count(request) {
+    if (!this.#handle) throw new Error('closed counter');
+    return this.#read(this.#count(this.#handle, JSON.stringify(request)));
+  }
+  text(text, calibration) {
+    if (calibration) return this.count({ op: 'text', text, calibration });
+    if (!this.#handle) throw new Error('closed counter');
+    if (typeof text !== 'string' || !text.isWellFormed()) throw new TypeError('expected well-formed Unicode text');
+    const raw = Buffer.from(text);
+    return this.#read(this.#text(this.#handle, raw, raw.length));
+  }
+  image(width, height, detail = 'auto') { return this.count({ op: 'image', width, height, detail }); }
+  pdf(path) { return this.count({ op: 'pdf_file', path }); }
+  close() {
+    if (this.#handle) {
+      finalizer.unregister(this);
+      this.#close(this.#handle);
+      this.#handle = null;
+    }
+  }
+}

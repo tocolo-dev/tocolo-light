@@ -1,0 +1,147 @@
+"""Build host-native Python and Node archives into dist/. Requires Rust, Python 3.11+ and npm."""
+
+import base64
+import csv
+import hashlib
+import io
+import json
+import platform
+import re
+import shutil
+import subprocess
+import sys
+import sysconfig
+import tempfile
+import tomllib
+import zipfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+DIST = ROOT / "dist"
+VERSION = tomllib.loads((ROOT / "Cargo.toml").read_text())["package"]["version"]
+LIB = {"win32": "lexcount.dll", "darwin": "liblexcount.dylib"}.get(
+    sys.platform, "liblexcount.so"
+)
+
+
+def licenses(metadata):
+    parts = [(ROOT / "NOTICE").read_text(), (ROOT / "LICENSE").read_text()]
+    for path in sorted((ROOT / "docs/licenses").glob("*.txt")):
+        parts.extend([path.name, path.read_text()])
+    active = {n["id"] for n in metadata["resolve"]["nodes"]}
+    for p in sorted(metadata["packages"], key=lambda p: (p["name"], p["version"])):
+        if p["id"] not in active or p["source"] is None:
+            continue
+        directory = Path(p["manifest_path"]).parent
+        parts.append(
+            f"{p['name']} {p['version']}  |  {p['license']}  |  {p['repository']}"
+        )
+        for file in sorted(directory.iterdir()):
+            if file.is_file() and file.name.upper().startswith(
+                ("LICENSE", "COPYING", "NOTICE", "UNLICENSE", "LICENCE")
+            ):
+                parts.append(file.read_text(errors="replace"))
+        for subdir in ("licenses", "LICENSES"):
+            for file in sorted((directory / subdir).glob("*")):
+                if file.is_file():
+                    parts.append(file.read_text(errors="replace"))
+    return "\n\n".join(parts).encode()
+
+
+def wheel(native, notices):
+    tag = sysconfig.get_platform().replace("-", "_").replace(".", "_")
+    if sys.platform == "darwin":
+        # A universal Python interpreter can load a single-architecture dylib locally.
+        load_commands = subprocess.check_output(["otool", "-l", str(native)], text=True)
+        minimum = re.search(r"\bminos (\d+)\.(\d+)", load_commands)
+        if minimum is None:
+            raise RuntimeError("Missing Mach-O deployment target")
+        tag = f"macosx_{minimum[1]}_{minimum[2]}_{platform.machine()}"
+    suffix = f"py3-none-{tag}"
+    stem = f"lexcount_native-{VERSION}"
+    dist_info = f"{stem}.dist-info"
+    files = {
+        "lexcount/__init__.py": (
+            ROOT / "bindings/python/lexcount/__init__.py"
+        ).read_bytes(),
+        f"lexcount/{LIB}": native.read_bytes(),
+        f"{dist_info}/licenses/LICENSE": (ROOT / "LICENSE").read_bytes(),
+        f"{dist_info}/licenses/THIRD_PARTY.txt": notices,
+        f"{dist_info}/METADATA": f"Metadata-Version: 2.4\nName: lexcount-native\nVersion: {VERSION}\nRequires-Python: >=3.10\nLicense-Expression: MIT\nSummary: In-process Rust token counting\n".encode(),
+        f"{dist_info}/WHEEL": f"Wheel-Version: 1.0\nGenerator: lexcount\nRoot-Is-Purelib: false\nTag: {suffix}\n".encode(),
+    }
+    record = io.StringIO(newline="")
+    writer = csv.writer(record)
+    for name, data in files.items():
+        digest = (
+            base64.urlsafe_b64encode(hashlib.sha256(data).digest()).decode().rstrip("=")
+        )
+        writer.writerow((name, "sha256=" + digest, len(data)))
+    writer.writerow((f"{dist_info}/RECORD", "", ""))
+    files[f"{dist_info}/RECORD"] = record.getvalue().encode()
+    path = DIST / f"{stem}-{suffix}.whl"
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
+        for name, data in files.items():
+            archive.writestr(name, data)
+    print(path)
+
+
+def node(native, notices):
+    with tempfile.TemporaryDirectory() as tmp:
+        stage = Path(tmp)
+        src = ROOT / "bindings/node"
+        for f in ("index.js", "index.d.ts"):
+            shutil.copy(src / f, stage / f)
+        package = json.loads((src / "package.json").read_text())
+        if package["version"] != VERSION:
+            raise ValueError("Package version mismatch")
+        host, arch = json.loads(
+            subprocess.check_output(
+                ["node", "-p", "JSON.stringify([process.platform,process.arch])"]
+            )
+        )
+        package.update(os=[host], cpu=[arch])
+        (stage / "package.json").write_text(json.dumps(package, indent=2))
+        shutil.copy(ROOT / "LICENSE", stage / "LICENSE")
+        (stage / "THIRD_PARTY.txt").write_bytes(notices)
+        (stage / "native").mkdir()
+        shutil.copy(native, stage / "native" / LIB)
+        npm = shutil.which("npm")
+        name = json.loads(
+            subprocess.check_output(
+                [npm, "pack", "--json", "--pack-destination", str(stage)], cwd=stage
+            )
+        )[0]["filename"]
+        path = DIST / f"lexcount-native-{VERSION}-{host}-{arch}.tgz"
+        shutil.move(stage / name, path)
+        print(path)
+
+
+if __name__ == "__main__":
+    subprocess.run(
+        ["cargo", "build", "--locked", "--release", "--lib"], cwd=ROOT, check=True
+    )
+    host = next(
+        line.split(": ", 1)[1]
+        for line in subprocess.check_output(["rustc", "-vV"], text=True).splitlines()
+        if line.startswith("host:")
+    )
+    metadata = json.loads(
+        subprocess.check_output(
+            [
+                "cargo",
+                "metadata",
+                "--locked",
+                "--format-version",
+                "1",
+                "--filter-platform",
+                host,
+            ],
+            cwd=ROOT,
+        )
+    )
+    native = Path(metadata["target_directory"]) / "release" / LIB
+    DIST.mkdir(exist_ok=True)
+    notices = licenses(metadata)
+    wheel(native, notices)
+    node(native, notices)

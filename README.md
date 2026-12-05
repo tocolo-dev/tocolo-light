@@ -1,0 +1,104 @@
+# Lexcount
+
+Lexcount is an MIT-licensed Rust library for counting raw text tokens and estimating native image and PDF inputs locally. Create a counter once and call it inside your application. Python, Node.js, and TypeScript packages use the same compiled Rust library. There is also a CLI.
+
+## Use it from Rust
+
+Add a path dependency in the consuming application's Cargo.toml, adjusting the path to your checkout.
+
+```toml
+[dependencies]
+lexcount = { path = "../lexcount" }
+```
+
+```rust
+use lexcount::{Counter, Detail, Options, Quality};
+
+fn main() -> Result<(), lexcount::Error> {
+    let model = Counter::new("gpt-4o", Options::default())?;
+    let count = model.text("hello world")?;
+    assert_eq!((count.tokens, count.quality), (2, Quality::Exact));
+    assert_eq!(model.image(1024, 1024, Detail::High)?.tokens, 765);
+    Ok(())
+}
+```
+
+## Coverage in 1.0.0
+
+The December 5, 2026 catalog contains **302 identifiers**. These include provider aliases, snapshots, and open-weight repositories. Of the entries with known release dates, 71 fall between June 5 and December 5, 2026. The catalog covers generation, reasoning, embeddings, and reranking. Each entry reports its text backend and supported media calculations. [Model catalog](data/models.json)
+
+| Raw text backend | IDs | Behavior |
+| --- | ---: | --- |
+| Bundled OpenAI encoding | 36 | Exact ordinary-text counts for the published encoding, including GPT-5.x, GPT-4o, o-series and OpenAI embeddings |
+| Pinned model tokenizer | 87 | Exact against the specified artifact after provisioning, including Qwen, MiniMax, DeepSeek, Llama, GLM, and BGE models |
+| Google local reference | 3 | Gemini text estimate using the Gemma artifact selected by Google's local tokenizer |
+| General proxy | 176 | Uncalibrated o200k_base estimate, including Claude, GPT-6.x, newer Gemini releases, Kimi and Grok |
+
+A missing external tokenizer also uses a labeled proxy by default. Set `Options { exact_text: true, ..Default::default() }` to require an exact raw-text backend. Unknown identifiers and corrupt installed artifacts produce errors. Special tokens added by request templates, embedding prefixes, paired reranker formatting, prior turns, tool schemas and hidden reasoning require the caller's serialization or provider accounting. The number describes the supplied content.
+
+**37 IDs** have documented image formulas. GPT models use model-specific tile or patch rules and detail levels. Claude uses the applicable 28-pixel patch tier. **23 IDs** support native PDFs. Claude combines local text extraction with a visual allowance of 1,568 tokens per page. Gemini 2.5 uses 258 tokens per page for default native PDF processing. Unsupported model/modality combinations return an error. [Accounting rules and sources](docs/architecture.md)
+
+## Provision an open tokenizer
+
+From the repository root, run the installer once on a connected machine, or supply a local file. The cache can then be copied into an offline deployment. The script uses the upstream revision and verifies SHA-256 before atomic installation. Gated artifacts can be installed with `--file /path/to/authorized/tokenizer.json`. Review the linked model card for terms. [Artifact manifest](data/artifacts.json)
+
+```sh
+python3 scripts/fetch_tokenizer.py Qwen/Qwen3-8B --cache ./tokenizers
+cargo run --release --locked -- --cache ./tokenizers --exact-text text Qwen/Qwen3-8B "你好，世界"
+```
+
+Pass the same directory as `Options::cache` in Rust or `cache` in Python and Node. Each counter loads its selected tokenizer once. Multiple model IDs that share identical tokenizer bytes can use the same cached file.
+
+## Python and Node packages
+
+Run the host packaging command from the repository root with Rust, Python 3.11+, Node 20+, and npm available. It builds a platform wheel and an npm tarball containing the native library and license notices.
+
+```sh
+python3 scripts/package_native.py
+python3 -m pip install dist/*.whl
+npm install ./dist/*.tgz
+```
+
+Install the wheel or tarball matching the consuming machine. Deployment from the wheel requires Python 3.10+. The Node package uses Koffi. A source checkout can also load a separately built shared library through the `library` constructor option or `LEXCOUNT_LIBRARY`.
+
+```python
+from lexcount import Counter
+
+with Counter("claude-opus-5-5") as model:
+    print(model.text("Summarize these results."))
+    # {'tokens': ..., 'quality': 'estimate', 'method': 'o200k_base_proxy'}
+    print(model.image(1920, 1080)["tokens"])  # 2691
+```
+
+```ts
+import { Counter } from "lexcount-native";
+
+const model = new Counter("gpt-4o", { exactText: true });
+try {
+  console.log(model.text("hello world").tokens); // 2
+} finally {
+  model.close();
+}
+```
+
+Both packages run synchronously in-process. Use a worker thread for long counts on a latency-sensitive Node event loop. Other native languages can bind the versioned [C header](bindings/include/lexcount.h).
+
+## CLI and verification
+
+```sh
+cargo build --release --locked
+printf 'hello world' | ./target/release/lexcount text gpt-4o
+./target/release/lexcount dimensions gpt-6-astra 2048 2048 --detail high
+./target/release/lexcount image claude-opus-5-5 tests/fixtures/square.png
+./target/release/lexcount pdf gemini-2.5-pro tests/fixtures/two-pages.pdf
+./target/release/lexcount models
+
+cargo test --locked
+cargo run --release --example throughput
+```
+
+CLI successes are JSON on stdout. Errors go to stderr with nonzero exit status. The standard test suite runs offline after dependencies have been fetched. The full parity test additionally needs the pinned artifacts. [Test results, benchmarks, and release checks](docs/verification.md)
+
+## License
+
+Original code is MIT. Third-party software and model artifacts retain their respective terms. The repository distributes pin metadata for external tokenizers. Native archives include notices for their dependencies. [License](LICENSE) · [Notices](NOTICE)

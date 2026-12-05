@@ -1,0 +1,78 @@
+use serde::{Deserialize, Serialize};
+use std::{collections::BTreeMap, sync::LazyLock};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Backend {
+    Cl100kBase,
+    O200kBase,
+    Artifact,
+    Reference,
+    Proxy,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Vision {
+    Tile85,
+    Tile2833,
+    Tile70,
+    Tile75,
+    ClaudeStandard,
+    ClaudeHigh,
+    Patch6,
+    Patch56,
+    Patch55,
+    Patch54,
+    Patch52,
+    Patch41mini,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PdfRule {
+    Claude,
+    Gemini25,
+}
+
+/// A case-sensitive registry identifier. Hosted aliases can change upstream.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Model {
+    pub id: String,
+    pub provider: String,
+    pub task: String,
+    pub released: Option<String>,
+    pub backend: Backend,
+    pub artifact: Option<String>,
+    pub pdf: Option<PdfRule>,
+    pub vision: Option<Vision>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Artifact {
+    pub revision: String,
+    pub sha256: String,
+    pub bytes: u64,
+    pub license: String,
+}
+
+static MODELS: LazyLock<Vec<Model>> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("../data/models.json")).expect("validated model registry")
+});
+static ARTIFACTS: LazyLock<BTreeMap<String, Artifact>> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("../data/artifacts.json"))
+        .expect("validated artifact registry")
+});
+
+pub fn models() -> &'static [Model] {
+    &MODELS
+}
+pub fn model(id: &str) -> Option<&'static Model> {
+    MODELS
+        .binary_search_by_key(&id, |m| m.id.as_str())
+        .ok()
+        .map(|i| &MODELS[i])
+}
+pub fn artifact(repo: &str) -> Option<&'static Artifact> {
+    ARTIFACTS.get(repo)
+}
