@@ -1,0 +1,156 @@
+{
+  "candidate_implementation_checks": {
+    "gemini-3.1-flash-live-preview": {
+      "common_prompts": {
+        "checked": 31,
+        "changed_from_generic": 31
+      },
+      "tokenizer_edges": {
+        "checked": 56,
+        "changed_from_generic": 34
+      },
+      "diagnostics": {
+        "checked": 50,
+        "changed_from_generic": 41
+      }
+    },
+    "sonar-deep-research": {
+      "common_prompts": {
+        "checked": 31,
+        "changed_from_generic": 31
+      },
+      "tokenizer_edges": {
+        "checked": 56,
+        "changed_from_generic": 29
+      },
+      "diagnostics": {
+        "checked": 50,
+        "changed_from_generic": 29
+      }
+    }
+  },
+  "archived_usage": [
+    {
+      "source": "https://community.perplexity.ai/t/468/1",
+      "model": "sonar-deep-research",
+      "response_id": "40a708d5-233d-40cf-8c2d-48ae7c338ff8",
+      "finish_reason": "stop",
+      "request_content_available": true,
+      "reported": {
+        "prompt_tokens": 581,
+        "completion_tokens": 1649,
+        "reasoning_tokens": 136270
+      },
+      "candidates": {
+        "gpt-4o": {
+          "raw_message_content": 1652,
+          "raw_request_fields": [
+            16,
+            531
+          ]
+        },
+        "deepseek-ai/DeepSeek-R1": {
+          "raw_message_content": 1649,
+          "raw_request_fields": [
+            16,
+            565
+          ]
+        },
+        "meta-llama/Llama-3.3-70B-Instruct": {
+          "raw_message_content": 1662,
+          "raw_request_fields": [
+            16,
+            548
+          ]
+        }
+      }
+    },
+    {
+      "source": "https://community.perplexity.ai/t/199/2",
+      "model": "sonar-reasoning-pro",
+      "response_id": "862077dc-fc08-4fdb-b60e-51c414166207",
+      "finish_reason": null,
+      "request_content_available": true,
+      "reported": {
+        "prompt_tokens": 1,
+        "completion_tokens": 321
+      },
+      "candidates": {
+        "gpt-4o": {
+          "raw_message_content": 317,
+          "raw_request_fields": [
+            1
+          ]
+        },
+        "deepseek-ai/DeepSeek-R1": {
+          "raw_message_content": 321,
+          "raw_request_fields": [
+            1
+          ]
+        },
+        "meta-llama/Llama-3.3-70B-Instruct": {
+          "raw_message_content": 319,
+          "raw_request_fields": [
+            1
+          ]
+        }
+      }
+    },
+    {
+      "source": "https://community.perplexity.ai/t/3555/1",
+      "model": "sonar-reasoning-pro",
+      "response_id": "9aebccb7-9366-4ae4-9ddc-c014ceb630ac",
+      "finish_reason": "stop",
+      "request_content_available": true,
+      "reported": {
+        "prompt_tokens": 10,
+        "completion_tokens": 442
+      },
+      "candidates": {
+        "gpt-4o": {
+          "raw_message_content": 402,
+          "raw_request_fields": [
+            6,
+            4
+          ]
+        },
+        "deepseek-ai/DeepSeek-R1": {
+          "raw_message_content": 309,
+          "raw_request_fields": [
+            6,
+            4
+          ]
+        },
+        "meta-llama/Llama-3.3-70B-Instruct": {
+          "raw_message_content": 442,
+          "raw_request_fields": [
+            6,
+            4
+          ]
+        }
+      }
+    },
+    {
+      "source": "https://www.postman.com/ai-on-postman/perplexity/documentation/w7cqeup/perplexity",
+      "model": "sonar-reasoning-pro",
+      "response_id": "ad3e0e9f-d7fd-4b99-a310-a26ecadd2dff",
+      "finish_reason": "stop",
+      "request_content_available": false,
+      "reported": {
+        "prompt_tokens": 35,
+        "completion_tokens": 460
+      },
+      "candidates": {
+        "gpt-4o": {
+          "raw_message_content": 478
+        },
+        "deepseek-ai/DeepSeek-R1": {
+          "raw_message_content": 458
+        },
+        "meta-llama/Llama-3.3-70B-Instruct": {
+          "raw_message_content": 475
+        }
+      }
+    }
+  ]
+}

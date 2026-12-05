@@ -876,7 +876,8 @@
     "provider": "google",
     "task": "reasoning",
     "released": "2026-03-26",
-    "backend": "proxy"
+    "backend": "inferred",
+    "artifact": "google/gemma_pytorch"
   },
   {
     "id": "gemini-3.1-pro-preview",
@@ -2259,7 +2260,8 @@
     "provider": "perplexity",
     "task": "reasoning",
     "released": "2025-02-01",
-    "backend": "proxy"
+    "backend": "inferred",
+    "artifact": "deepseek-ai/DeepSeek-R1"
   },
   {
     "id": "sonar-pro",

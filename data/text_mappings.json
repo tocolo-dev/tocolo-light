@@ -136,6 +136,12 @@
     "basis": "usage_fit",
     "source": "https://yfarmx.com/api/model-compare?a=google%2Fgemini-3.1-flash-lite-image&b=google%2Fgemini-2.5-pro"
   },
+  "gemini-3.1-flash-live-preview": {
+    "artifact": "google/gemma_pytorch",
+    "base_model": "gemini-3-pro-preview",
+    "basis": "documented_family",
+    "source": "https://storage.googleapis.com/deepmind-media/Model-Cards/Gemini-3-1-Flash-Audio-Model-Card.pdf"
+  },
   "gemini-3.1-pro-preview-customtools": {
     "artifact": "google/gemma-4-E4B-it",
     "basis": "serving_variant",
@@ -703,6 +709,11 @@
     "artifact": "meta-llama/Llama-3.3-70B-Instruct",
     "basis": "usage_fit",
     "source": "https://yfarmx.com/api/model-compare?a=perplexity%2Fsonar&b=meta-llama%2Fllama-3.3-70b-instruct"
+  },
+  "sonar-deep-research": {
+    "artifact": "deepseek-ai/DeepSeek-R1",
+    "basis": "partial_fit",
+    "source": "https://community.perplexity.ai/t/468/1"
   },
   "sonar-pro": {
     "artifact": "meta-llama/Llama-3.3-70B-Instruct",

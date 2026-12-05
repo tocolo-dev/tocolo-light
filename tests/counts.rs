@@ -314,6 +314,12 @@ fn estimates_identify_measured_and_missing_tokenizers() {
         ("amazon.nova-2-lite-v1:0", "o200k_base_proxy"),
         ("grok-4.3", "o200k_base_proxy_missing_asset"),
         ("grok-4.20-multi-agent-0309", "o200k_base_proxy"),
+        (
+            "gemini-3.1-flash-live-preview",
+            "o200k_base_proxy_missing_asset",
+        ),
+        ("sonar-deep-research", "o200k_base_proxy_missing_asset"),
+        ("sonar-reasoning-pro", "o200k_base_proxy"),
     ] {
         let result = prepare(model).text("hello world").unwrap();
         assert_eq!(result.quality, Quality::Estimate);

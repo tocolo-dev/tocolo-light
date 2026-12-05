@@ -1,5 +1,9 @@
 # Release verification
 
+## 1.11.0
+
+All 44 Rust checks passed on macOS arm64 with the full cache. Formatting and Clippy passed. Both installed native packages passed the binding tests and reproduced the count, method and estimate quality for all 112 edge-case predictions for the two changed routes. The new evidence report reproduced byte for byte both from a fresh public download of the Sonar records and from its offline cache. Each model agreed with a separate Python invocation of its selected tokenizer on all 137 shared inputs. This comparison checks the installed candidate, while the Sonar receipts separately measure agreement with the service. Linux and Windows execution remains unverified for this release. [Comparisons and reproduction](live-and-sonar.md)
+
 ## 1.10.0
 
 All 44 Rust checks passed on macOS arm64 with the full tokenizer cache. Formatting and Clippy passed. The installed Python and Node packages each matched all 168 expected counts and method labels for the three changed Grok routes on 56 edge cases. Both passed the native binding tests. The Rust Grok profile and the independent Python implementation agreed on all 137 inputs for each of the three routes. The Grok and Nova/Sonar public evidence reports reproduced byte for byte offline. Linux and Windows execution remains unverified for this version. [Public data, results and reproduction](grok-words-and-remaining-models.md)

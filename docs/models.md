@@ -11,7 +11,7 @@ The catalog contains 314 case-sensitive IDs. The cohort column identifies the 15
 | [cohere](#cohere) | 19 | 0 |
 | [deepseek](#deepseek) | 4 | 0 |
 | [deepseek-ai](#deepseek-ai) | 7 | 0 |
-| [google](#google) | 42 | 1 |
+| [google](#google) | 42 | 0 |
 | [HuggingFaceTB](#huggingfacetb) | 1 | 0 |
 | [intfloat](#intfloat) | 2 | 0 |
 | [meta-llama](#meta-llama) | 4 | 0 |
@@ -23,7 +23,7 @@ The catalog contains 314 case-sensitive IDs. The cohort column identifies the 15
 | [moonshotai](#moonshotai) | 6 | 0 |
 | [nvidia](#nvidia) | 6 | 0 |
 | [openai](#openai) | 49 | 0 |
-| [perplexity](#perplexity) | 4 | 2 |
+| [perplexity](#perplexity) | 4 | 1 |
 | [Qwen](#qwen) | 27 | 0 |
 | [sentence-transformers](#sentence-transformers) | 2 | 0 |
 | [xai](#xai) | 7 | 1 |
@@ -186,7 +186,7 @@ The catalog contains 314 case-sensitive IDs. The cohort column identifies the 15
 | `gemini-3.1-flash-image` | reasoning | [Inferred family tokenizer](https://yfarmx.com/api/model-compare?a=google%2Fgemini-3.1-flash-image&b=google%2Fgemini-2.5-pro) | `google/gemma_pytorch` | Yes | — | 42/44 |
 | `gemini-3.1-flash-lite` | reasoning | Checkpoint or SDK reference | `google/gemma-4-E4B-it` | — | — | — |
 | `gemini-3.1-flash-lite-image` | reasoning | [Inferred family tokenizer](https://yfarmx.com/api/model-compare?a=google%2Fgemini-3.1-flash-lite-image&b=google%2Fgemini-2.5-pro) | `google/gemma_pytorch` | Yes | — | 48/50 |
-| `gemini-3.1-flash-live-preview` | reasoning | Generic estimate | — | Yes | — | — |
+| `gemini-3.1-flash-live-preview` | reasoning | [Estimate from documented model family](https://storage.googleapis.com/deepmind-media/Model-Cards/Gemini-3-1-Flash-Audio-Model-Card.pdf) | `google/gemma_pytorch` | Yes | — | — |
 | `gemini-3.1-pro-preview` | reasoning | Checkpoint or SDK reference | `google/gemma-4-E4B-it` | — | — | — |
 | `gemini-3.1-pro-preview-customtools` | reasoning | [Checkpoint or SDK reference](https://ai.google.dev/gemini-api/docs/pricing) | `google/gemma-4-E4B-it` | Yes | 50/50 | 47/50 |
 | `gemini-3.5-flash` | reasoning | Checkpoint or SDK reference | `google/gemma-4-E4B-it` | — | — | — |
@@ -375,7 +375,7 @@ The catalog contains 314 case-sensitive IDs. The cohort column identifies the 15
 | Identifier | Task | Text method | External tokenizer | In cohort | SDK or checkpoint | Hosted |
 | --- | --- | --- | --- | --- | ---: | ---: |
 | `sonar` | generation | [Inferred family tokenizer](https://yfarmx.com/api/model-compare?a=perplexity%2Fsonar&b=meta-llama%2Fllama-3.3-70b-instruct) | `meta-llama/Llama-3.3-70B-Instruct` | Yes | — | 48/50 |
-| `sonar-deep-research` | reasoning | Generic estimate | — | Yes | — | — |
+| `sonar-deep-research` | reasoning | [Partially matched family tokenizer](https://community.perplexity.ai/t/468/1) | `deepseek-ai/DeepSeek-R1` | Yes | — | — |
 | `sonar-pro` | generation | [Inferred family tokenizer](https://yfarmx.com/api/model-compare?a=perplexity%2Fsonar-pro&b=meta-llama%2Fllama-3.3-70b-instruct) | `meta-llama/Llama-3.3-70B-Instruct` | Yes | — | 48/50 |
 | `sonar-reasoning-pro` | reasoning | Generic estimate | — | Yes | — | — |
 

@@ -17,7 +17,9 @@ The runtime splits ordinary text with the o200k_base pattern. For pieces consist
 
 The three direct routes expose visible completion usage separately from reasoning in these recordings. Across the 12 additional replies the summed absolute error fell from 119 to 80 tokens. All 12 still had a residual. For single-user inputs we estimated the framing separately for each route from one ReqLLM greeting. On three common Cloudflare requests per direct route, adding that fixed offset reproduced 9/9 totals with the word rule and 6/9 with the generic count. The library returns raw text counts and omits the fitted offsets. On the 50 shared Grok 4.3 diagnostic strings the word rule matched 30 counts, up from 28, and reduced total absolute error from 52 to 50. [Examples, source URLs and per-request measurements](grok-word-results.json) · [Diagnostic results](hosted-probe-results.json)
 
-## Remaining generic estimates
+## Remaining generic estimates in 1.10.0
+
+Version 1.11.0 updates Gemini Live and Sonar Deep Research. [Current model-specific evidence](live-and-sonar.md)
 
 | Identifier | Current evidence |
 | --- | --- |
