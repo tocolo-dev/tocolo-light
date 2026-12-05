@@ -1,5 +1,9 @@
 # Release verification
 
+## 1.8.0
+
+All 43 Rust checks passed on macOS arm64 with the full tokenizer cache. Rust formatting and Clippy passed. The installed Python wheel and Node tarball each matched all 336 edge-case predictions for the six updated IDs and passed their existing native binding tests. The Qwen evidence report reproduced from a fresh public download and from cache. The Gemini alias report reproduced from the pinned study checkout. Linux and Windows execution remains unverified for this version. [Qwen and Gemini evaluation](qwen-character-and-gemini-aliases.md) · [Model inventory](models.md)
+
 ## 1.7.0
 
 All 43 Rust checks passed on macOS arm64 in release mode with the full tokenizer cache, including the 152-ID regression on both shared local corpora. Rust formatting and Clippy passed. The installed Python wheel and Node tarball passed their native binding tests. The Mistral embedding and Nova evidence reports reproduced byte for byte using cached public data. Linux and Windows builds are configured in CI and remain unverified for this version. [Mistral embedding evidence](embedding-results.json) · [Nova measurements](nova-results.json) · [All model identifiers](models.md)

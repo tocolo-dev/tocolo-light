@@ -2238,6 +2238,58 @@
       19,
       36
     ],
+    "partial:tokenizer.json:aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4": [
+      14,
+      16,
+      3,
+      3,
+      3,
+      4,
+      5,
+      9,
+      12,
+      30,
+      12,
+      22,
+      10,
+      12,
+      17,
+      8,
+      13,
+      17,
+      16,
+      8,
+      9,
+      29,
+      12,
+      28,
+      5,
+      10,
+      10,
+      30,
+      8,
+      14,
+      26,
+      17,
+      5,
+      12,
+      22,
+      36,
+      7,
+      25,
+      15,
+      25,
+      16,
+      44,
+      5,
+      6,
+      31,
+      22,
+      36,
+      17,
+      19,
+      36
+    ],
     "tiktoken:b2b1b8dfb5cc5f024bafc373121c6aba3f66f9a5a0269e243470a1de16a33186": [
       14,
       16,
@@ -3498,12 +3550,12 @@
       "baseline": null
     },
     "gemini-flash-latest": {
-      "method": "o200k_base_proxy",
+      "method": "partial:sentencepiece:1299c11d7cf632ef3b4e11937501358ada021bbdf7c47638d13c0ee982f2e79c",
       "measured": null,
       "baseline": null
     },
     "gemini-flash-lite-latest": {
-      "method": "o200k_base_proxy",
+      "method": "partial:sentencepiece:1299c11d7cf632ef3b4e11937501358ada021bbdf7c47638d13c0ee982f2e79c",
       "measured": null,
       "baseline": null
     },
@@ -4607,12 +4659,12 @@
       }
     },
     "qwen-flash": {
-      "method": "o200k_base_proxy",
+      "method": "partial:tokenizer.json:aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4",
       "measured": null,
       "baseline": null
     },
     "qwen-flash-character": {
-      "method": "o200k_base_proxy",
+      "method": "partial:tokenizer.json:aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4",
       "measured": null,
       "baseline": null
     },
@@ -4664,12 +4716,12 @@
       }
     },
     "qwen-plus-character": {
-      "method": "o200k_base_proxy",
+      "method": "inferred:tokenizer.json:aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4",
       "measured": null,
       "baseline": null
     },
     "qwen-plus-character-ja": {
-      "method": "o200k_base_proxy",
+      "method": "partial:tokenizer.json:aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4",
       "measured": null,
       "baseline": null
     },

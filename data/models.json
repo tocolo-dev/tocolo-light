@@ -986,14 +986,16 @@
     "provider": "google",
     "task": "reasoning",
     "released": "2026-09-02",
-    "backend": "proxy"
+    "backend": "inferred",
+    "artifact": "google/gemma_pytorch"
   },
   {
     "id": "gemini-flash-lite-latest",
     "provider": "google",
     "task": "reasoning",
     "released": "2026-07-21",
-    "backend": "proxy"
+    "backend": "inferred",
+    "artifact": "google/gemma_pytorch"
   },
   {
     "id": "gemini-live-2.5-flash",
@@ -1954,14 +1956,16 @@
     "provider": "alibaba",
     "task": "reasoning",
     "released": "2025-07-28",
-    "backend": "proxy"
+    "backend": "inferred",
+    "artifact": "Qwen/Qwen3-8B"
   },
   {
     "id": "qwen-flash-character",
     "provider": "alibaba",
     "task": "generation",
     "released": "2026-01-13",
-    "backend": "proxy"
+    "backend": "inferred",
+    "artifact": "Qwen/Qwen3-8B"
   },
   {
     "id": "qwen-max",
@@ -2005,14 +2009,16 @@
     "provider": "alibaba",
     "task": "generation",
     "released": "2026-01-30",
-    "backend": "proxy"
+    "backend": "inferred",
+    "artifact": "Qwen/Qwen3-8B"
   },
   {
     "id": "qwen-plus-character-ja",
     "provider": "alibaba",
     "task": "generation",
     "released": "2024-01",
-    "backend": "proxy"
+    "backend": "inferred",
+    "artifact": "Qwen/Qwen3-8B"
   },
   {
     "id": "qwen-vl-ocr",

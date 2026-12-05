@@ -4,14 +4,14 @@ The catalog contains 314 case-sensitive IDs. The cohort column identifies the 15
 
 | Provider or repository namespace | Catalog IDs | Generic estimates |
 | --- | ---: | ---: |
-| [alibaba](#alibaba) | 34 | 12 |
+| [alibaba](#alibaba) | 34 | 8 |
 | [amazon-bedrock](#amazon-bedrock) | 9 | 1 |
 | [anthropic](#anthropic) | 20 | 0 |
 | [BAAI](#baai) | 4 | 0 |
 | [cohere](#cohere) | 19 | 0 |
 | [deepseek](#deepseek) | 4 | 0 |
 | [deepseek-ai](#deepseek-ai) | 7 | 0 |
-| [google](#google) | 42 | 5 |
+| [google](#google) | 42 | 3 |
 | [HuggingFaceTB](#huggingfacetb) | 1 | 0 |
 | [intfloat](#intfloat) | 2 | 0 |
 | [meta-llama](#meta-llama) | 4 | 0 |
@@ -34,15 +34,15 @@ The catalog contains 314 case-sensitive IDs. The cohort column identifies the 15
 
 | Identifier | Task | Text method | External tokenizer | In cohort | SDK or checkpoint | Hosted |
 | --- | --- | --- | --- | --- | ---: | ---: |
-| `qwen-flash` | reasoning | Generic estimate | — | Yes | — | — |
-| `qwen-flash-character` | generation | Generic estimate | — | Yes | — | — |
+| `qwen-flash` | reasoning | [Partially matched family tokenizer](https://github.com/belliedmonkey/belliedmonkey-translator/issues/592#issuecomment-6183546218) | `Qwen/Qwen3-8B` | Yes | — | — |
+| `qwen-flash-character` | generation | [Partially matched family tokenizer](https://help.aliyun.com/zh/model-studio/role-play) | `Qwen/Qwen3-8B` | Yes | — | — |
 | `qwen-max` | generation | [DashScope SDK reference](https://github.com/dashscope/dashscope-sdk-python/blob/6ecd574b90d3e02a2de3710032616d956fe14733/dashscope/legacy_1x/tokenizers/tokenizer.py) | `Qwen/Qwen-7B-Chat` | Yes | 50/50 | — |
 | `qwen-mt-flash` | generation | Generic estimate | — | Yes | — | — |
 | `qwen-mt-lite` | generation | Generic estimate | — | Yes | — | — |
 | `qwen-mt-plus` | generation | Generic estimate | — | Yes | — | — |
 | `qwen-plus` | reasoning | [Inferred family tokenizer](https://yfarmx.com/api/model-compare?a=qwen%2Fqwen-plus&b=qwen%2Fqwen3-8b) | `Qwen/Qwen3-8B` | Yes | — | 50/50 |
-| `qwen-plus-character` | generation | Generic estimate | — | Yes | — | — |
-| `qwen-plus-character-ja` | generation | Generic estimate | — | Yes | — | — |
+| `qwen-plus-character` | generation | [Inferred family tokenizer](https://help.aliyun.com/zh/model-studio/role-play) | `Qwen/Qwen3-8B` | Yes | — | — |
+| `qwen-plus-character-ja` | generation | [Partially matched family tokenizer](https://help.aliyun.com/zh/model-studio/role-play) | `Qwen/Qwen3-8B` | Yes | — | — |
 | `qwen-vl-ocr` | generation | Generic estimate | — | Yes | — | — |
 | `qwen3-coder-flash` | generation | [Inferred family tokenizer](https://yfarmx.com/api/model-compare?a=qwen%2Fqwen3-coder-flash&b=qwen%2Fqwen3-coder-30b-a3b-instruct) | `Qwen/Qwen3-Coder-30B-A3B-Instruct` | Yes | — | 50/50 |
 | `qwen3-omni-flash` | reasoning | Generic estimate | — | Yes | — | — |
@@ -200,8 +200,8 @@ The catalog contains 314 case-sensitive IDs. The cohort column identifies the 15
 | `gemini-4-neon` | reasoning | [Partially matched family tokenizer](https://developers.cloudflare.com/ai/models/google/gemini-4-neon/) | `google/gemma_pytorch-gemma2` | Yes | — | — |
 | `gemini-embedding-001` | embedding | [Inferred family tokenizer](https://pedrovidigal.com/ai-operations/05-gemini-embedding-aggregation/) | `google/gemma_pytorch-gemma2` | Yes | — | — |
 | `gemini-embedding-2` | embedding | [Inferred family tokenizer](https://github.com/hakari-bench/hakari-bench/blob/8d8c8ee8d608086a0e897979af60e3878c4ccb76/docs/model_specific_benchmarking_notes.md) | `google/gemma_pytorch-gemma2` | Yes | — | — |
-| `gemini-flash-latest` | reasoning | Generic estimate | — | Yes | — | — |
-| `gemini-flash-lite-latest` | reasoning | Generic estimate | — | Yes | — | — |
+| `gemini-flash-latest` | reasoning | [Partially matched family tokenizer](https://github.com/samirrc2/ai-foundation-model-aml-false-positives/tree/ecf29b7a33aefa52c3f29c9dd9c3d2120b84d57f/data/capture) | `google/gemma_pytorch` | Yes | — | — |
+| `gemini-flash-lite-latest` | reasoning | [Partially matched family tokenizer](https://github.com/samirrc2/ai-foundation-model-aml-false-positives/tree/ecf29b7a33aefa52c3f29c9dd9c3d2120b84d57f/data/capture) | `google/gemma_pytorch` | Yes | — | — |
 | `gemini-live-2.5-flash` | generation | Checkpoint or SDK reference | `google/gemma_pytorch` | — | — | — |
 | `gemini-pro-latest` | reasoning | Generic estimate | — | Yes | — | — |
 | `gemma-4-26b-a4b-it` | reasoning | [Checkpoint or SDK reference](https://huggingface.co/google/gemma-4-26B-A4B-it/tree/4d7ae4984b7db7de8f8457170b3f1a419ee76d52) | `google/gemma-4-26B-A4B-it` | Yes | 50/50 | 48/50 |

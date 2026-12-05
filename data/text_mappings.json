@@ -186,6 +186,16 @@
     "basis": "usage_fit",
     "source": "https://github.com/hakari-bench/hakari-bench/blob/8d8c8ee8d608086a0e897979af60e3878c4ccb76/docs/model_specific_benchmarking_notes.md"
   },
+  "gemini-flash-latest": {
+    "artifact": "google/gemma_pytorch",
+    "basis": "partial_fit",
+    "source": "https://github.com/samirrc2/ai-foundation-model-aml-false-positives/tree/ecf29b7a33aefa52c3f29c9dd9c3d2120b84d57f/data/capture"
+  },
+  "gemini-flash-lite-latest": {
+    "artifact": "google/gemma_pytorch",
+    "basis": "partial_fit",
+    "source": "https://github.com/samirrc2/ai-foundation-model-aml-false-positives/tree/ecf29b7a33aefa52c3f29c9dd9c3d2120b84d57f/data/capture"
+  },
   "gemma-4-26b-a4b-it": {
     "artifact": "google/gemma-4-26B-A4B-it",
     "basis": "checkpoint",
@@ -483,6 +493,16 @@
     "basis": "checkpoint",
     "source": "https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16/tree/fb0ee0bc6b3f70342afd8d84cb80dbadbaa8a1fe"
   },
+  "qwen-flash": {
+    "artifact": "Qwen/Qwen3-8B",
+    "basis": "partial_fit",
+    "source": "https://github.com/belliedmonkey/belliedmonkey-translator/issues/592#issuecomment-6183546218"
+  },
+  "qwen-flash-character": {
+    "artifact": "Qwen/Qwen3-8B",
+    "basis": "partial_fit",
+    "source": "https://help.aliyun.com/zh/model-studio/role-play"
+  },
   "qwen-max": {
     "artifact": "Qwen/Qwen-7B-Chat",
     "basis": "sdk_reference",
@@ -492,6 +512,16 @@
     "artifact": "Qwen/Qwen3-8B",
     "basis": "usage_fit",
     "source": "https://yfarmx.com/api/model-compare?a=qwen%2Fqwen-plus&b=qwen%2Fqwen3-8b"
+  },
+  "qwen-plus-character": {
+    "artifact": "Qwen/Qwen3-8B",
+    "basis": "usage_fit",
+    "source": "https://help.aliyun.com/zh/model-studio/role-play"
+  },
+  "qwen-plus-character-ja": {
+    "artifact": "Qwen/Qwen3-8B",
+    "basis": "partial_fit",
+    "source": "https://help.aliyun.com/zh/model-studio/role-play"
   },
   "qwen3-coder-flash": {
     "artifact": "Qwen/Qwen3-Coder-30B-A3B-Instruct",

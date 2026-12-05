@@ -1,16 +1,16 @@
 # Evaluating the 152 generic text estimates
 
-Lexcount 1.7.0 tracks the exact set of 152 identifiers that used the generic estimator in 1.1.0. One hundred and five select an external tokenizer when provisioned, including four partial Gemini estimates and Mistral Embed. Seven GPT IDs use a measured bundled encoding and four healthcare configurations inherit their base model’s estimate. Three Grok IDs use a partial emoji reconstruction. Three first-generation Nova IDs use a partial digit rule. Thirty IDs still use the generic estimator. The catalog includes both snapshots and aliases. [All model identifiers](models.md) · [Frozen cohort](../tests/fixtures/proxy_cohort.json) · [Mapping decisions and sources](../data/text_mappings.json)
+Lexcount 1.8.0 tracks the exact set of 152 identifiers that used the generic estimator in 1.1.0. One hundred and eleven select an external tokenizer when provisioned. Seven GPT IDs use a measured bundled encoding and four healthcare configurations inherit their base model’s estimate. Three Grok IDs use a partial emoji reconstruction. Three first-generation Nova IDs use a partial digit rule. Twenty-four IDs still use the generic estimator. The catalog includes both snapshots and aliases. [All model identifiers](models.md) · [Frozen cohort](../tests/fixtures/proxy_cohort.json) · [Mapping decisions and sources](../data/text_mappings.json)
 
 | Evidence used to select a backend | IDs | Meaning |
 | --- | ---: | --- |
 | Provider publishes the tokenizer for this ID | 19 | Cohere's model-specific files are pinned to a Google Cloud Storage object generation and SHA-256. Strict exact mode accepts the installed file. |
 | Published checkpoint or SDK reference | 55 | The code runs the corresponding tokenizer locally. Hosted routes can add their own processing or change revisions. |
-| Inferred from recorded requests or documented base model | 26 | GLM-5.4, Qwen4-Max, Qwen3.7-Plus, MiniMax-M4, Gemini 3.5 Flash-Lite and Gemini 3.6, 3.7 and 3.8 Flash. Fifteen routes have published comparisons against a named control. Two Gemini embedding IDs use a measured Gemma 2 candidate, and Codestral’s alias inherits the 2508 estimate. [Hosted controls](hosted-validation.md) · [Embedding measurements](diagnostic-validation.md) |
+| Inferred from recorded requests or documented base model | 27 | GLM-5.4, Qwen4-Max, Qwen3.7-Plus, MiniMax-M4, Gemini 3.5 Flash-Lite and Gemini 3.6, 3.7 and 3.8 Flash. Fifteen routes have published comparisons against a named control. Two Gemini embedding IDs use a measured Gemma 2 candidate, and Codestral’s alias inherits the 2508 estimate. Qwen Plus Character has a provider token-ID table and reply measurements. [Hosted controls](hosted-validation.md) · [Embedding measurements](diagnostic-validation.md) |
 | Bundled encoding matched recorded provider counts | 7 | GPT-6 Astra, Sol and Luna matched the original 31 Responses measurements. Separate archives support GPT-6.1 Sol and Terra and GPT-6.2 Sol and Astra. |
 | Inherited bundled encoding | 4 | The four GPT healthcare configurations use their named base model’s raw-text estimate. |
-| Partial reconstruction or measured proxy | 11 | Includes Grok 4.5–4.7, four Gemini 4 routes, Nova v1 Lite, Micro and Pro, and Mistral Embed. [Gemini 4 measurements](gemini4-and-qwen.md) |
-| Generic estimate | 30 | Includes Grok 4.3, Nova 2 Lite, Sonar reasoning and several hosted Alibaba variants. See the inventory for each ID. |
+| Partial reconstruction or measured proxy | 16 | Includes Grok 4.5–4.7, four Gemini 4 routes, Nova v1 Lite, Micro and Pro, Mistral Embed, three Qwen routes and the two floating Gemini Flash aliases. [Qwen and Gemini alias measurements](qwen-character-and-gemini-aliases.md) · [Gemini 4 measurements](gemini4-and-qwen.md) |
+| Generic estimate | 24 | Includes Grok 4.3, Nova 2 Lite, Sonar reasoning and several hosted Alibaba variants. See the inventory for each ID. |
 
 ## Why the evaluation sizes differ
 

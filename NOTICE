@@ -25,3 +25,5 @@ The embedding evaluation includes short request examples and measurements from P
 The Gemini 4 validation report summarizes input and output measurements from the Cloudflare AI model documentation and the gemini-4-hydrogen-tests experiment. The public documents and replies are used only during validation. Qwen Max uses separately provisioned Qwen-7B-Chat ranks under the upstream Tongyi Qianwen license agreement.
 
 The Mistral Embed evaluation also uses OpenLLMetry cassettes from Traceloop (see docs/licenses/openllmetry.txt) and a published example from the Mistral AI Cookbook. Source revisions appear in docs/embedding-results.json.
+
+The Gemini Flash alias evaluation uses public measurements and prompts from Samir Chincholikar and Robin Chawla. See docs/licenses/aml-false-positives.txt. The Qwen Character audit uses Alibaba Cloud's published vocabulary table and examples, and the Qwen Flash comparison uses aggregate measurements from the belliedmonkey-translator project. The reports retain numerical comparisons and link their sources.

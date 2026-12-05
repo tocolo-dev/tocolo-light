@@ -1,0 +1,475 @@
+{
+  "revision": "ecf29b7a33aefa52c3f29c9dd9c3d2120b84d57f",
+  "cases": 600,
+  "captures_per_request": 2,
+  "models": {
+    "gemini-flash-latest": {
+      "inputs": {
+        "v_terse": {
+          "o200k_base": {
+            "fitted_request_offset": 70,
+            "training": {
+              "n": 396,
+              "matches": 10,
+              "max_abs": 147,
+              "wape": 0.04566461748404293
+            },
+            "holdout": {
+              "n": 204,
+              "matches": 4,
+              "max_abs": 144,
+              "wape": 0.04191869731359333
+            }
+          },
+          "gemma2": {
+            "fitted_request_offset": 7,
+            "training": {
+              "n": 396,
+              "matches": 63,
+              "max_abs": 40,
+              "wape": 0.007912152918992865
+            },
+            "holdout": {
+              "n": 204,
+              "matches": 30,
+              "max_abs": 38,
+              "wape": 0.007962568248298994
+            }
+          },
+          "gemma3": {
+            "fitted_request_offset": 2,
+            "training": {
+              "n": 396,
+              "matches": 396,
+              "max_abs": 0,
+              "wape": 0.0
+            },
+            "holdout": {
+              "n": 204,
+              "matches": 204,
+              "max_abs": 0,
+              "wape": 0.0
+            }
+          },
+          "gemma4": {
+            "fitted_request_offset": 2,
+            "training": {
+              "n": 396,
+              "matches": 396,
+              "max_abs": 0,
+              "wape": 0.0
+            },
+            "holdout": {
+              "n": 204,
+              "matches": 204,
+              "max_abs": 0,
+              "wape": 0.0
+            }
+          }
+        },
+        "v_fatf": {
+          "o200k_base": {
+            "fitted_request_offset": 74,
+            "training": {
+              "n": 396,
+              "matches": 10,
+              "max_abs": 147,
+              "wape": 0.04319254796610978
+            },
+            "holdout": {
+              "n": 204,
+              "matches": 4,
+              "max_abs": 144,
+              "wape": 0.039690187451137254
+            }
+          },
+          "gemma2": {
+            "fitted_request_offset": 7,
+            "training": {
+              "n": 396,
+              "matches": 63,
+              "max_abs": 40,
+              "wape": 0.007483825843678965
+            },
+            "holdout": {
+              "n": 204,
+              "matches": 30,
+              "max_abs": 38,
+              "wape": 0.0075392568619964484
+            }
+          },
+          "gemma3": {
+            "fitted_request_offset": 2,
+            "training": {
+              "n": 396,
+              "matches": 396,
+              "max_abs": 0,
+              "wape": 0.0
+            },
+            "holdout": {
+              "n": 204,
+              "matches": 204,
+              "max_abs": 0,
+              "wape": 0.0
+            }
+          },
+          "gemma4": {
+            "fitted_request_offset": 2,
+            "training": {
+              "n": 396,
+              "matches": 396,
+              "max_abs": 0,
+              "wape": 0.0
+            },
+            "holdout": {
+              "n": 204,
+              "matches": 204,
+              "max_abs": 0,
+              "wape": 0.0
+            }
+          }
+        }
+      },
+      "distinct_replies": {
+        "o200k_base": {
+          "n": 1490,
+          "matches": 321,
+          "max_abs": 14,
+          "wape": 0.03628133419033683
+        },
+        "gemma2": {
+          "n": 1490,
+          "matches": 1136,
+          "max_abs": 4,
+          "wape": 0.005538613021894616
+        },
+        "gemma3": {
+          "n": 1490,
+          "matches": 1237,
+          "max_abs": 4,
+          "wape": 0.003897542496888804
+        },
+        "gemma4": {
+          "n": 1490,
+          "matches": 1237,
+          "max_abs": 4,
+          "wape": 0.003897542496888804
+        }
+      }
+    },
+    "gemini-flash-lite-latest": {
+      "inputs": {
+        "v_terse": {
+          "o200k_base": {
+            "fitted_request_offset": 70,
+            "training": {
+              "n": 396,
+              "matches": 10,
+              "max_abs": 147,
+              "wape": 0.04566461748404293
+            },
+            "holdout": {
+              "n": 204,
+              "matches": 4,
+              "max_abs": 144,
+              "wape": 0.04191869731359333
+            }
+          },
+          "gemma2": {
+            "fitted_request_offset": 7,
+            "training": {
+              "n": 396,
+              "matches": 63,
+              "max_abs": 40,
+              "wape": 0.007912152918992865
+            },
+            "holdout": {
+              "n": 204,
+              "matches": 30,
+              "max_abs": 38,
+              "wape": 0.007962568248298994
+            }
+          },
+          "gemma3": {
+            "fitted_request_offset": 2,
+            "training": {
+              "n": 396,
+              "matches": 396,
+              "max_abs": 0,
+              "wape": 0.0
+            },
+            "holdout": {
+              "n": 204,
+              "matches": 204,
+              "max_abs": 0,
+              "wape": 0.0
+            }
+          },
+          "gemma4": {
+            "fitted_request_offset": 2,
+            "training": {
+              "n": 396,
+              "matches": 396,
+              "max_abs": 0,
+              "wape": 0.0
+            },
+            "holdout": {
+              "n": 204,
+              "matches": 204,
+              "max_abs": 0,
+              "wape": 0.0
+            }
+          }
+        },
+        "v_fatf": {
+          "o200k_base": {
+            "fitted_request_offset": 74,
+            "training": {
+              "n": 396,
+              "matches": 10,
+              "max_abs": 147,
+              "wape": 0.04319254796610978
+            },
+            "holdout": {
+              "n": 204,
+              "matches": 4,
+              "max_abs": 144,
+              "wape": 0.039690187451137254
+            }
+          },
+          "gemma2": {
+            "fitted_request_offset": 7,
+            "training": {
+              "n": 396,
+              "matches": 63,
+              "max_abs": 40,
+              "wape": 0.007483825843678965
+            },
+            "holdout": {
+              "n": 204,
+              "matches": 30,
+              "max_abs": 38,
+              "wape": 0.0075392568619964484
+            }
+          },
+          "gemma3": {
+            "fitted_request_offset": 2,
+            "training": {
+              "n": 396,
+              "matches": 396,
+              "max_abs": 0,
+              "wape": 0.0
+            },
+            "holdout": {
+              "n": 204,
+              "matches": 204,
+              "max_abs": 0,
+              "wape": 0.0
+            }
+          },
+          "gemma4": {
+            "fitted_request_offset": 2,
+            "training": {
+              "n": 396,
+              "matches": 396,
+              "max_abs": 0,
+              "wape": 0.0
+            },
+            "holdout": {
+              "n": 204,
+              "matches": 204,
+              "max_abs": 0,
+              "wape": 0.0
+            }
+          }
+        }
+      },
+      "distinct_replies": {
+        "o200k_base": {
+          "n": 1118,
+          "matches": 350,
+          "max_abs": 8,
+          "wape": 0.023380081968630572
+        },
+        "gemma2": {
+          "n": 1118,
+          "matches": 933,
+          "max_abs": 2,
+          "wape": 0.0032164905666903004
+        },
+        "gemma3": {
+          "n": 1118,
+          "matches": 1061,
+          "max_abs": 1,
+          "wape": 0.0009856987220502533
+        },
+        "gemma4": {
+          "n": 1118,
+          "matches": 1061,
+          "max_abs": 1,
+          "wape": 0.0009856987220502533
+        }
+      }
+    },
+    "gpt-4o-2024-11-20": {
+      "inputs": {
+        "v_terse": {
+          "o200k_base": {
+            "fitted_request_offset": 11,
+            "training": {
+              "n": 396,
+              "matches": 396,
+              "max_abs": 0,
+              "wape": 0.0
+            },
+            "holdout": {
+              "n": 204,
+              "matches": 204,
+              "max_abs": 0,
+              "wape": 0.0
+            }
+          },
+          "gemma2": {
+            "fitted_request_offset": -39,
+            "training": {
+              "n": 396,
+              "matches": 11,
+              "max_abs": 144,
+              "wape": 0.05440116039692223
+            },
+            "holdout": {
+              "n": 204,
+              "matches": 3,
+              "max_abs": 143,
+              "wape": 0.05185904350952895
+            }
+          },
+          "gemma3": {
+            "fitted_request_offset": -57,
+            "training": {
+              "n": 396,
+              "matches": 10,
+              "max_abs": 147,
+              "wape": 0.05131885607225284
+            },
+            "holdout": {
+              "n": 204,
+              "matches": 4,
+              "max_abs": 144,
+              "wape": 0.04709816612729234
+            }
+          },
+          "gemma4": {
+            "fitted_request_offset": -57,
+            "training": {
+              "n": 396,
+              "matches": 10,
+              "max_abs": 147,
+              "wape": 0.05131885607225284
+            },
+            "holdout": {
+              "n": 204,
+              "matches": 4,
+              "max_abs": 144,
+              "wape": 0.04709816612729234
+            }
+          }
+        },
+        "v_fatf": {
+          "o200k_base": {
+            "fitted_request_offset": 11,
+            "training": {
+              "n": 396,
+              "matches": 396,
+              "max_abs": 0,
+              "wape": 0.0
+            },
+            "holdout": {
+              "n": 204,
+              "matches": 204,
+              "max_abs": 0,
+              "wape": 0.0
+            }
+          },
+          "gemma2": {
+            "fitted_request_offset": -43,
+            "training": {
+              "n": 396,
+              "matches": 11,
+              "max_abs": 144,
+              "wape": 0.05140248624995985
+            },
+            "holdout": {
+              "n": 204,
+              "matches": 3,
+              "max_abs": 143,
+              "wape": 0.04905241962913078
+            }
+          },
+          "gemma3": {
+            "fitted_request_offset": -61,
+            "training": {
+              "n": 396,
+              "matches": 10,
+              "max_abs": 147,
+              "wape": 0.048490083196219586
+            },
+            "holdout": {
+              "n": 204,
+              "matches": 4,
+              "max_abs": 144,
+              "wape": 0.04454920207338476
+            }
+          },
+          "gemma4": {
+            "fitted_request_offset": -61,
+            "training": {
+              "n": 396,
+              "matches": 10,
+              "max_abs": 147,
+              "wape": 0.048490083196219586
+            },
+            "holdout": {
+              "n": 204,
+              "matches": 4,
+              "max_abs": 144,
+              "wape": 0.04454920207338476
+            }
+          }
+        }
+      },
+      "distinct_replies": {
+        "o200k_base": {
+          "n": 1049,
+          "matches": 1049,
+          "max_abs": 0,
+          "wape": 0.0
+        },
+        "gemma2": {
+          "n": 1049,
+          "matches": 147,
+          "max_abs": 4,
+          "wape": 0.034471585244267196
+        },
+        "gemma3": {
+          "n": 1049,
+          "matches": 145,
+          "max_abs": 4,
+          "wape": 0.034546360917248255
+        },
+        "gemma4": {
+          "n": 1049,
+          "matches": 145,
+          "max_abs": 4,
+          "wape": 0.034546360917248255
+        }
+      }
+    }
+  },
+  "methods": {
+    "o200k_base": "o200k_base",
+    "gemma2": "inferred:sentencepiece:61a7b147390c64585d6c3543dd6fc636906c9af3865a5548f27f31aee1d4c8e2",
+    "gemma3": "partial:sentencepiece:1299c11d7cf632ef3b4e11937501358ada021bbdf7c47638d13c0ee982f2e79c",
+    "gemma4": "tokenizer.json:91d9cf86906f78e197021fda88214d448e5c120665d0243a8e776e046986c6bc"
+  }
+}
