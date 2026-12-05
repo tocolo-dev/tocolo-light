@@ -51,6 +51,7 @@ Install the native wheel or point the source binding at the built library. Obtai
 
 ```sh
 python3 scripts/fetch_tokenizer.py gemini-2.5-pro --cache ./tokenizers
+python3 scripts/fetch_tokenizer.py command-a-03-2025 --cache ./tokenizers
 PYTHONPATH=/path/to/llm-tokens-atlas python3 scripts/score_reconstruction.py \
   /path/to/ctok /path/to/tokwc-0.1.0 \
   --independent /path/to/token-count-compare \

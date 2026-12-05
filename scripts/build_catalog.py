@@ -23,6 +23,7 @@ providers = [
 ]
 snapshot = json.loads(Path(sys.argv[1]).read_text())
 pins = json.loads((ROOT / "data/artifacts.json").read_text())
+text_mappings = json.loads((ROOT / "data/text_mappings.json").read_text())
 models = {}
 
 # Explicit reviewed mappings keep future snapshots on the proxy until verified.
@@ -120,6 +121,14 @@ def add(model, provider, task="generation", date=None, artifact=None):
         backend = "reference"
     if model in gemma3_models:
         backend, artifact = "reference", "google/gemma_pytorch"
+    if model in text_mappings:
+        mapping = text_mappings[model]
+        artifact = mapping.get("artifact")
+        backend = {
+            "published_tokenizer": "artifact",
+            "usage_fit": "inferred",
+            "measured_o200k": "measured_o200k",
+        }.get(mapping["basis"], "reference")
     models[model] = {
         k: v
         for k, v in {
@@ -195,7 +204,7 @@ for model in [
 for model in sorted(gemma3_models - models.keys()):
     add(model, "google")
 for repo in pins:
-    if pins[repo].get("format") == "sentencepiece":
+    if pins[repo].get("asset_only") or pins[repo].get("format") == "sentencepiece":
         continue
     task = (
         "reranking"

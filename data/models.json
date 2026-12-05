@@ -63,7 +63,8 @@
     "provider": "minimax",
     "task": "reasoning",
     "released": "2026-02-13",
-    "backend": "proxy"
+    "backend": "reference",
+    "artifact": "MiniMaxAI/MiniMax-M2.5"
   },
   {
     "id": "MiniMax-M2.7",
@@ -78,7 +79,8 @@
     "provider": "minimax",
     "task": "reasoning",
     "released": "2026-03-18",
-    "backend": "proxy"
+    "backend": "reference",
+    "artifact": "MiniMaxAI/MiniMax-M2.7"
   },
   {
     "id": "MiniMax-M3",
@@ -93,7 +95,8 @@
     "provider": "minimax",
     "task": "reasoning",
     "released": "2026-10-19",
-    "backend": "proxy"
+    "backend": "reference",
+    "artifact": "MiniMaxAI/MiniMax-M3.1-Flash"
   },
   {
     "id": "MiniMax-M4",
@@ -359,14 +362,16 @@
     "provider": "cohere",
     "task": "generation",
     "released": "2024-10-24",
-    "backend": "proxy"
+    "backend": "artifact",
+    "artifact": "cohere-public/c4ai-aya-expanse-32b"
   },
   {
     "id": "c4ai-aya-vision-32b",
     "provider": "cohere",
     "task": "generation",
     "released": "2025-03-04",
-    "backend": "proxy"
+    "backend": "artifact",
+    "artifact": "cohere-public/c4ai-aya-vision-32b"
   },
   {
     "id": "claude-fable-5",
@@ -563,63 +568,72 @@
     "provider": "cohere",
     "task": "generation",
     "released": "2025-03-13",
-    "backend": "proxy"
+    "backend": "artifact",
+    "artifact": "cohere-public/command-a-03-2025"
   },
   {
     "id": "command-a-plus-05-2026",
     "provider": "cohere",
     "task": "reasoning",
     "released": "2026-05-20",
-    "backend": "proxy"
+    "backend": "artifact",
+    "artifact": "cohere-public/command-a-plus-05-2026"
   },
   {
     "id": "command-a-reasoning-08-2025",
     "provider": "cohere",
     "task": "reasoning",
     "released": "2025-08-21",
-    "backend": "proxy"
+    "backend": "artifact",
+    "artifact": "cohere-public/command-a-reasoning-08-2025"
   },
   {
     "id": "command-a-translate-08-2025",
     "provider": "cohere",
     "task": "generation",
     "released": "2025-08-28",
-    "backend": "proxy"
+    "backend": "artifact",
+    "artifact": "cohere-public/command-a-translate-08-2025"
   },
   {
     "id": "command-a-vision-07-2025",
     "provider": "cohere",
     "task": "generation",
     "released": "2025-07-31",
-    "backend": "proxy"
+    "backend": "artifact",
+    "artifact": "cohere-public/command-a-vision-07-2025"
   },
   {
     "id": "command-r-08-2024",
     "provider": "cohere",
     "task": "generation",
     "released": "2024-08-30",
-    "backend": "proxy"
+    "backend": "artifact",
+    "artifact": "cohere-public/command-r-08-2024"
   },
   {
     "id": "command-r-plus-08-2024",
     "provider": "cohere",
     "task": "generation",
     "released": "2024-08-30",
-    "backend": "proxy"
+    "backend": "artifact",
+    "artifact": "cohere-public/command-r-plus-08-2024"
   },
   {
     "id": "command-r7b-12-2024",
     "provider": "cohere",
     "task": "generation",
     "released": "2024-12-13",
-    "backend": "proxy"
+    "backend": "artifact",
+    "artifact": "cohere-public/command-r7b-12-2024"
   },
   {
     "id": "command-r7b-arabic-02-2025",
     "provider": "cohere",
     "task": "generation",
     "released": "2025-02-27",
-    "backend": "proxy"
+    "backend": "artifact",
+    "artifact": "cohere-public/command-r7b-arabic-02-2025"
   },
   {
     "id": "deepseek-ai/DeepSeek-R1",
@@ -675,30 +689,32 @@
     "provider": "deepseek",
     "task": "reasoning",
     "released": "2026-10-17",
-    "backend": "proxy"
+    "backend": "reference",
+    "artifact": "deepseek-ai/DeepSeek-V4.1-Flash-1017"
   },
   {
     "id": "deepseek-v4-flash",
     "provider": "deepseek",
     "task": "reasoning",
     "released": "2026-10-17",
-    "backend": "artifact",
-    "artifact": "deepseek-ai/DeepSeek-V4-Flash"
+    "backend": "reference",
+    "artifact": "deepseek-ai/DeepSeek-V4.1-Flash-1017"
   },
   {
     "id": "deepseek-v4-flash-vision-exp",
     "provider": "deepseek",
     "task": "reasoning",
     "released": "2026-10-17",
-    "backend": "proxy"
+    "backend": "reference",
+    "artifact": "deepseek-ai/DeepSeek-V4.1-Flash-1017"
   },
   {
     "id": "deepseek-v4-pro",
     "provider": "deepseek",
     "task": "reasoning",
     "released": "2026-08-13",
-    "backend": "artifact",
-    "artifact": "deepseek-ai/DeepSeek-V4-Pro"
+    "backend": "reference",
+    "artifact": "deepseek-ai/DeepSeek-V4-Pro-0813"
   },
   {
     "id": "gemini-2.0-flash",
@@ -868,7 +884,8 @@
     "provider": "google",
     "task": "reasoning",
     "released": "2026-02-19",
-    "backend": "proxy"
+    "backend": "reference",
+    "artifact": "google/gemma-4-E4B-it"
   },
   {
     "id": "gemini-3.5-flash",
@@ -890,21 +907,24 @@
     "provider": "google",
     "task": "reasoning",
     "released": "2026-07-21",
-    "backend": "proxy"
+    "backend": "inferred",
+    "artifact": "google/gemma_pytorch"
   },
   {
     "id": "gemini-3.7-flash",
     "provider": "google",
     "task": "reasoning",
     "released": "2026-08-13",
-    "backend": "proxy"
+    "backend": "inferred",
+    "artifact": "google/gemma_pytorch"
   },
   {
     "id": "gemini-3.8-flash",
     "provider": "google",
     "task": "reasoning",
     "released": "2026-09-02",
-    "backend": "proxy"
+    "backend": "inferred",
+    "artifact": "google/gemma_pytorch"
   },
   {
     "id": "gemini-4-argon",
@@ -981,7 +1001,8 @@
     "provider": "google",
     "task": "reasoning",
     "released": "2026-04-02",
-    "backend": "proxy"
+    "backend": "reference",
+    "artifact": "google/gemma-4-26B-A4B-it"
   },
   {
     "id": "gemma-4-31b-it",
@@ -996,7 +1017,8 @@
     "provider": "zai",
     "task": "generation",
     "released": "2025-04-14",
-    "backend": "proxy"
+    "backend": "reference",
+    "artifact": "zai-org/GLM-4-32B-0414"
   },
   {
     "id": "glm-4.5",
@@ -1026,7 +1048,8 @@
     "provider": "zai",
     "task": "reasoning",
     "released": "2025-08-11",
-    "backend": "proxy"
+    "backend": "reference",
+    "artifact": "zai-org/GLM-4.5V"
   },
   {
     "id": "glm-4.6",
@@ -1041,14 +1064,16 @@
     "provider": "zai",
     "task": "reasoning",
     "released": "2025-12-08",
-    "backend": "proxy"
+    "backend": "reference",
+    "artifact": "zai-org/GLM-4.6V"
   },
   {
     "id": "glm-4.6v-flash",
     "provider": "zai",
     "task": "reasoning",
     "released": "2025-12-08",
-    "backend": "proxy"
+    "backend": "reference",
+    "artifact": "zai-org/GLM-4.6V-Flash"
   },
   {
     "id": "glm-4.7",
@@ -1063,7 +1088,8 @@
     "provider": "zai",
     "task": "reasoning",
     "released": "2026-01-19",
-    "backend": "proxy"
+    "backend": "reference",
+    "artifact": "zai-org/GLM-4.7-Flash"
   },
   {
     "id": "glm-4.7-flashx",
@@ -1116,14 +1142,16 @@
     "provider": "zai",
     "task": "reasoning",
     "released": "2026-08-26",
-    "backend": "proxy"
+    "backend": "reference",
+    "artifact": "zai-org/GLM-5.3-Flash"
   },
   {
     "id": "glm-5.3-flashx",
     "provider": "zai",
     "task": "reasoning",
     "released": "2026-09-18",
-    "backend": "proxy"
+    "backend": "reference",
+    "artifact": "zai-org/GLM-5.3-Flash"
   },
   {
     "id": "glm-5.3-flashx-legal",
@@ -1137,7 +1165,8 @@
     "provider": "zai",
     "task": "reasoning",
     "released": "2026-11-23",
-    "backend": "proxy"
+    "backend": "inferred",
+    "artifact": "zai-org/GLM-5.3"
   },
   {
     "id": "glm-5v-turbo",
@@ -1377,7 +1406,7 @@
     "provider": "openai",
     "task": "reasoning",
     "released": "2026-09-04",
-    "backend": "proxy",
+    "backend": "measured_o200k",
     "vision": "patch6"
   },
   {
@@ -1392,14 +1421,14 @@
     "provider": "openai",
     "task": "reasoning",
     "released": "2026-09-22",
-    "backend": "proxy"
+    "backend": "measured_o200k"
   },
   {
     "id": "gpt-6-sol",
     "provider": "openai",
     "task": "reasoning",
     "released": "2026-09-22",
-    "backend": "proxy"
+    "backend": "measured_o200k"
   },
   {
     "id": "gpt-6.1-sol",
@@ -1532,42 +1561,48 @@
     "provider": "moonshotai",
     "task": "reasoning",
     "released": "2026-04-20",
-    "backend": "proxy"
+    "backend": "reference",
+    "artifact": "moonshotai/Kimi-K2.6"
   },
   {
     "id": "kimi-k2.7-code",
     "provider": "moonshotai",
     "task": "reasoning",
     "released": "2026-06-12",
-    "backend": "proxy"
+    "backend": "reference",
+    "artifact": "moonshotai/Kimi-K2.7-Code"
   },
   {
     "id": "kimi-k2.7-code-highspeed",
     "provider": "moonshotai",
     "task": "reasoning",
     "released": "2026-06-12",
-    "backend": "proxy"
+    "backend": "reference",
+    "artifact": "moonshotai/Kimi-K2.7-Code"
   },
   {
     "id": "kimi-k3",
     "provider": "moonshotai",
     "task": "reasoning",
     "released": "2026-07-16",
-    "backend": "proxy"
+    "backend": "reference",
+    "artifact": "moonshotai/Kimi-K3"
   },
   {
     "id": "kimi-k3.1-pro",
     "provider": "moonshotai",
     "task": "reasoning",
     "released": "2026-10-23",
-    "backend": "proxy"
+    "backend": "reference",
+    "artifact": "moonshotai/Kimi-K3.1-Pro"
   },
   {
     "id": "kimi-k3.1-pro-highspeed",
     "provider": "moonshotai",
     "task": "reasoning",
     "released": "2026-10-23",
-    "backend": "proxy"
+    "backend": "reference",
+    "artifact": "moonshotai/Kimi-K3.1-Pro"
   },
   {
     "id": "magistral-medium-latest",
@@ -1609,35 +1644,40 @@
     "provider": "amazon-bedrock",
     "task": "generation",
     "released": "2024-07-23",
-    "backend": "proxy"
+    "backend": "reference",
+    "artifact": "meta-llama/Llama-3.1-70B-Instruct"
   },
   {
     "id": "meta.llama3-1-8b-instruct-v1:0",
     "provider": "amazon-bedrock",
     "task": "generation",
     "released": "2024-07-23",
-    "backend": "proxy"
+    "backend": "reference",
+    "artifact": "meta-llama/Llama-3.1-8B-Instruct"
   },
   {
     "id": "meta.llama3-3-70b-instruct-v1:0",
     "provider": "amazon-bedrock",
     "task": "generation",
     "released": "2024-12-06",
-    "backend": "proxy"
+    "backend": "reference",
+    "artifact": "meta-llama/Llama-3.3-70B-Instruct"
   },
   {
     "id": "meta.llama4-maverick-17b-instruct-v1:0",
     "provider": "amazon-bedrock",
     "task": "generation",
     "released": "2025-04-05",
-    "backend": "proxy"
+    "backend": "reference",
+    "artifact": "meta-llama/Llama-4-Maverick-17B-128E-Instruct"
   },
   {
     "id": "meta.llama4-scout-17b-instruct-v1:0",
     "provider": "amazon-bedrock",
     "task": "generation",
     "released": "2025-04-05",
-    "backend": "proxy"
+    "backend": "reference",
+    "artifact": "meta-llama/Llama-4-Scout-17B-16E-Instruct"
   },
   {
     "id": "microsoft/Phi-4-mini-instruct",
@@ -1658,42 +1698,48 @@
     "provider": "mistral",
     "task": "generation",
     "released": "2025-12-02",
-    "backend": "proxy"
+    "backend": "reference",
+    "artifact": "mistralai/Ministral-3-14B-Instruct-2512"
   },
   {
     "id": "ministral-14b-latest",
     "provider": "mistral",
     "task": "generation",
     "released": "2025-12-02",
-    "backend": "proxy"
+    "backend": "reference",
+    "artifact": "mistralai/Ministral-3-14B-Instruct-2512"
   },
   {
     "id": "ministral-3b-2512",
     "provider": "mistral",
     "task": "generation",
     "released": "2025-12-02",
-    "backend": "proxy"
+    "backend": "reference",
+    "artifact": "mistralai/Ministral-3-3B-Instruct-2512"
   },
   {
     "id": "ministral-3b-latest",
     "provider": "mistral",
     "task": "generation",
     "released": "2025-12-02",
-    "backend": "proxy"
+    "backend": "reference",
+    "artifact": "mistralai/Ministral-3-3B-Instruct-2512"
   },
   {
     "id": "ministral-8b-2512",
     "provider": "mistral",
     "task": "generation",
     "released": "2025-12-02",
-    "backend": "proxy"
+    "backend": "reference",
+    "artifact": "mistralai/Ministral-3-8B-Instruct-2512"
   },
   {
     "id": "ministral-8b-latest",
     "provider": "mistral",
     "task": "generation",
     "released": "2025-12-02",
-    "backend": "proxy"
+    "backend": "reference",
+    "artifact": "mistralai/Ministral-3-8B-Instruct-2512"
   },
   {
     "id": "mistral-embed",
@@ -1707,49 +1753,56 @@
     "provider": "mistral",
     "task": "generation",
     "released": "2025-12-02",
-    "backend": "proxy"
+    "backend": "reference",
+    "artifact": "mistralai/Mistral-Large-3-675B-Instruct-2512"
   },
   {
     "id": "mistral-large-4",
     "provider": "mistral",
     "task": "reasoning",
     "released": "2026-10-05",
-    "backend": "proxy"
+    "backend": "reference",
+    "artifact": "mistralai/Mistral-Large-4-1T-A52B"
   },
   {
     "id": "mistral-large-latest",
     "provider": "mistral",
     "task": "reasoning",
     "released": "2026-10-05",
-    "backend": "proxy"
+    "backend": "reference",
+    "artifact": "mistralai/Mistral-Large-4-1T-A52B"
   },
   {
     "id": "mistral-medium-2604",
     "provider": "mistral",
     "task": "reasoning",
     "released": "2026-04-28",
-    "backend": "proxy"
+    "backend": "reference",
+    "artifact": "mistralai/Mistral-Medium-3.5-128B"
   },
   {
     "id": "mistral-medium-latest",
     "provider": "mistral",
     "task": "reasoning",
     "released": "2026-04-28",
-    "backend": "proxy"
+    "backend": "reference",
+    "artifact": "mistralai/Mistral-Medium-3.5-128B"
   },
   {
     "id": "mistral-small-2603",
     "provider": "mistral",
     "task": "reasoning",
     "released": "2026-03-16",
-    "backend": "proxy"
+    "backend": "reference",
+    "artifact": "mistralai/Mistral-Small-4-119B-2603"
   },
   {
     "id": "mistral-small-latest",
     "provider": "mistral",
     "task": "reasoning",
     "released": "2026-03-16",
-    "backend": "proxy"
+    "backend": "reference",
+    "artifact": "mistralai/Mistral-Small-4-119B-2603"
   },
   {
     "id": "mistralai/Mistral-7B-Instruct-v0.3",
@@ -1777,70 +1830,80 @@
     "provider": "cohere",
     "task": "reasoning",
     "released": "2026-06-09",
-    "backend": "proxy"
+    "backend": "artifact",
+    "artifact": "cohere-public/north-mini-code-1-0"
   },
   {
     "id": "north-mini-code-1.0",
     "provider": "cohere",
     "task": "reasoning",
     "released": "2026-06-09",
-    "backend": "proxy"
+    "backend": "artifact",
+    "artifact": "cohere-public/north-mini-code-1.0"
   },
   {
     "id": "north-small-translate-09-2026",
     "provider": "cohere",
     "task": "generation",
     "released": "2026-09-09",
-    "backend": "proxy"
+    "backend": "artifact",
+    "artifact": "cohere-public/north-small-translate-09-2026"
   },
   {
     "id": "north-small-translate-1.0",
     "provider": "cohere",
     "task": "generation",
     "released": "2026-09-09",
-    "backend": "proxy"
+    "backend": "artifact",
+    "artifact": "cohere-public/north-small-translate-1.0"
   },
   {
     "id": "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
     "provider": "nvidia",
     "task": "reasoning",
     "released": "2026-04-28",
-    "backend": "proxy"
+    "backend": "reference",
+    "artifact": "nvidia/Nemotron-3-Nano-Omni-30B-A3B-Reasoning-BF16"
   },
   {
     "id": "nvidia/nemotron-3-ultra-550b-a55b",
     "provider": "nvidia",
     "task": "reasoning",
     "released": "2026-06-04",
-    "backend": "proxy"
+    "backend": "reference",
+    "artifact": "nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B-BF16"
   },
   {
     "id": "nvidia/nemotron-3.5-bolt-e4b",
     "provider": "nvidia",
     "task": "reasoning",
     "released": "2026-10-23",
-    "backend": "proxy"
+    "backend": "reference",
+    "artifact": "nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-BF16"
   },
   {
     "id": "nvidia/nemotron-3.5-content-safety",
     "provider": "nvidia",
     "task": "reasoning",
     "released": "2026-06-02",
-    "backend": "proxy"
+    "backend": "reference",
+    "artifact": "nvidia/Nemotron-3.5-Content-Safety"
   },
   {
     "id": "nvidia/nemotron-3.5-lightning-30b-a3b",
     "provider": "nvidia",
     "task": "reasoning",
     "released": "2026-08-11",
-    "backend": "proxy"
+    "backend": "reference",
+    "artifact": "nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16"
   },
   {
     "id": "nvidia/nemotron-3.5-super-vl-120b-a12b",
     "provider": "nvidia",
     "task": "reasoning",
     "released": "2026-10-15",
-    "backend": "proxy"
+    "backend": "reference",
+    "artifact": "nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16"
   },
   {
     "id": "o1",
@@ -1959,7 +2022,8 @@
     "provider": "alibaba",
     "task": "reasoning",
     "released": "2025-04",
-    "backend": "proxy"
+    "backend": "reference",
+    "artifact": "Qwen/Qwen3-VL-30B-A3B-Instruct"
   },
   {
     "id": "qwen3-vl-plus",
@@ -1973,7 +2037,8 @@
     "provider": "alibaba",
     "task": "reasoning",
     "released": "2026-02-23",
-    "backend": "proxy"
+    "backend": "reference",
+    "artifact": "Qwen/Qwen3.5-122B-A10B"
   },
   {
     "id": "qwen3.5-27b",
@@ -2004,7 +2069,8 @@
     "provider": "alibaba",
     "task": "reasoning",
     "released": "2026-02-23",
-    "backend": "proxy"
+    "backend": "reference",
+    "artifact": "Qwen/Qwen3.5-35B-A3B"
   },
   {
     "id": "qwen3.5-omni-flash",
@@ -2025,7 +2091,8 @@
     "provider": "alibaba",
     "task": "reasoning",
     "released": "2026-02-16",
-    "backend": "proxy"
+    "backend": "reference",
+    "artifact": "Qwen/Qwen3.5-397B-A17B"
   },
   {
     "id": "qwen3.6-27b",
@@ -2040,7 +2107,8 @@
     "provider": "alibaba",
     "task": "reasoning",
     "released": "2026-04-17",
-    "backend": "proxy"
+    "backend": "reference",
+    "artifact": "Qwen/Qwen3.6-35B-A3B"
   },
   {
     "id": "qwen3.6-flash",
@@ -2075,21 +2143,24 @@
     "provider": "alibaba",
     "task": "reasoning",
     "released": "2026-06-02",
-    "backend": "proxy"
+    "backend": "inferred",
+    "artifact": "Qwen/Qwen3.5-35B-A3B"
   },
   {
     "id": "qwen3.8-flash",
     "provider": "alibaba",
     "task": "reasoning",
     "released": "2026-08-26",
-    "backend": "proxy"
+    "backend": "reference",
+    "artifact": "Qwen/Qwen3.8-Flash-Next"
   },
   {
     "id": "qwen3.8-max",
     "provider": "alibaba",
     "task": "reasoning",
     "released": "2026-08-03",
-    "backend": "proxy"
+    "backend": "reference",
+    "artifact": "Qwen/Qwen3.8-2.4T-A95B"
   },
   {
     "id": "qwen3.8-omni-flash",
@@ -2103,14 +2174,16 @@
     "provider": "alibaba",
     "task": "reasoning",
     "released": "2026-12-04",
-    "backend": "proxy"
+    "backend": "reference",
+    "artifact": "Qwen/Qwen4-35B-A3B"
   },
   {
     "id": "qwen4-max",
     "provider": "alibaba",
     "task": "reasoning",
     "released": "2026-11-16",
-    "backend": "proxy"
+    "backend": "inferred",
+    "artifact": "Qwen/Qwen4-35B-A3B"
   },
   {
     "id": "sentence-transformers/all-MiniLM-L6-v2",
@@ -2180,42 +2253,48 @@
     "provider": "cohere",
     "task": "generation",
     "released": "2026-02-17",
-    "backend": "proxy"
+    "backend": "artifact",
+    "artifact": "cohere-public/tiny-aya-earth"
   },
   {
     "id": "tiny-aya-fire",
     "provider": "cohere",
     "task": "generation",
     "released": "2026-02-17",
-    "backend": "proxy"
+    "backend": "artifact",
+    "artifact": "cohere-public/tiny-aya-fire"
   },
   {
     "id": "tiny-aya-global",
     "provider": "cohere",
     "task": "generation",
     "released": "2026-02-17",
-    "backend": "proxy"
+    "backend": "artifact",
+    "artifact": "cohere-public/tiny-aya-global"
   },
   {
     "id": "tiny-aya-water",
     "provider": "cohere",
     "task": "generation",
     "released": "2026-02-17",
-    "backend": "proxy"
+    "backend": "artifact",
+    "artifact": "cohere-public/tiny-aya-water"
   },
   {
     "id": "voxtral-small-2507",
     "provider": "mistral",
     "task": "generation",
     "released": "2025-07-15",
-    "backend": "proxy"
+    "backend": "reference",
+    "artifact": "mistralai/Voxtral-Small-24B-2507"
   },
   {
     "id": "voxtral-small-latest",
     "provider": "mistral",
     "task": "generation",
     "released": "2025-07-15",
-    "backend": "proxy"
+    "backend": "reference",
+    "artifact": "mistralai/Voxtral-Small-24B-2507"
   },
   {
     "id": "zai-org/GLM-4.5",

@@ -26,7 +26,9 @@ gold = {}
 for name in ("cl100k_base", "o200k_base"):
     enc = tiktoken.get_encoding(name)
     gold[name] = [len(enc.encode_ordinary(t)) for t in texts]
-for pin in json.loads((root / "data/artifacts.json").read_text()).values():
+for repo, pin in json.loads((root / "data/artifacts.json").read_text()).items():
+    if pin.get("asset_only") and not repo.startswith("cohere-public/"):
+        continue  # Evaluated against the common proxy cohort reference suite.
     key = pin["sha256"]
     if key in gold:
         continue

@@ -1,0 +1,92 @@
+# Evaluating the 152 generic text estimates
+
+Lexcount 1.2.0 tracks the exact set of 152 identifiers that used the generic estimator in 1.1.0. Seventy-nine now select a model-specific external tokenizer when provisioned. Three retain the same numeric counts with a measured GPT-6 mapping. Seventy still use the generic estimator. The catalog includes both snapshots and aliases. [All model identifiers](models.md) · [Frozen cohort](../tests/fixtures/proxy_cohort.json) · [Mapping decisions and sources](../data/text_mappings.json)
+
+| Evidence used to select a backend | IDs | Meaning |
+| --- | ---: | --- |
+| Provider publishes the tokenizer for this ID | 19 | Cohere's model-specific files are pinned to a Google Cloud Storage object generation and SHA-256. Strict exact mode accepts the installed file. |
+| Published checkpoint or documented serving variant | 54 | The code runs the corresponding tokenizer locally. Hosted routes can add their own processing or change revisions. |
+| Inferred from recorded requests | 6 | GLM-5.4, Qwen4-Max, Qwen3.7-Plus and Gemini 3.6, 3.7 and 3.8 Flash. A model can share counts on a benchmark while tokenizing other inputs differently. |
+| Bundled encoding matched recorded provider counts | 3 | GPT-6 Astra, Sol and Luna all matched the 31 released Responses measurements after accounting for the six-token request frame. |
+| Generic estimate | 70 | Includes GPT-6.2, Gemini 4, MiniMax-M4, xAI, Nova, Sonar and several hosted Alibaba variants. See the inventory for each ID. |
+
+## Same raw inputs for every model
+
+The first corpus contains 31 application prompts including prose, code, logs, multilingual text and long documents. A second corpus contains 56 edge cases including empty input, Unicode, whitespace and marker spellings. Every model received identical UTF-8 bytes, giving 13,224 local model/input comparisons. Each report includes individual counts and the former o200k_base baseline. A null reference means the public sources used here do not supply an independent target count for those bytes. [31-prompt report](common-prompt-results.json) · [56-case report](tokenizer-edge-results.json) · [Application prompt source](https://github.com/williamliu-ai/token-count-compare/tree/c66f57da4ba4f9980d3002a30a448fa6fac8e143) · [Edge case source](https://github.com/JesseRWeigel/token-counter/tree/06801df76ad7e63cecb144ecbf12b3150929a068)
+
+All 73 IDs with a published tokenizer or corresponding checkpoint matched every reference count on both sets. These IDs share 31 distinct tokenizer methods. The references use Hugging Face tokenizers, Python tiktoken configured from provider source, or Mistral's Tekken implementation. HF parity specifically checks integration and artifact selection across bindings to the same implementation. The 31-prompt corpus additionally contains independent service recordings for the three GPT-6 IDs. WAPE is the sum of absolute count errors divided by the sum of reference tokens. [Reference scorer](../scripts/compare_proxies.py)
+
+| Model | Previous WAPE on 31 prompts | With corresponding tokenizer |
+| --- | ---: | ---: |
+| Qwen4-35B-A3B | 11.65% | 0% |
+| Nemotron 3 Ultra 550B | 8.41% | 0% |
+| DeepSeek Flash | 5.32% | 0% |
+| Mistral Large 4 | 1.72% | 0% |
+| MiniMax M3.1 Flash | 1.53% | 0% |
+| GLM-5.3 Flash | 1.52% | 0% |
+| Kimi K3.1 Pro | 1.18% | 0% |
+
+## Comparisons with recorded service usage
+
+Request totals include system text, framing and sometimes hidden context. For the following comparisons we fit one additive offset on the training requests for each model and candidate. The library returns only the count for the caller's text. The first eight hex digits of the SHA-256 of the user text, modulo three, select the holdout when the remainder is zero. Identical user text receives the same assignment across models. Held-out agreement tests predictions of recorded totals under this assumption. It cannot uniquely recover vocabulary, token boundaries or the absolute raw count.
+
+Three public datasets contain reasoning prompts sent with a fixed system message per dataset. We deduplicated identical text and checked for conflicting counts. The modal training offset recovered all 46 held-out GLM-5.4 totals, all 83 Qwen4-Max totals and all 20 Kimi K3.1 Pro totals. Of the 69 user prompts shared by all three, 20 fell in the holdout. Each matched 20/20, compared with 14, 14 and 16 matches respectively for the old estimator with its own fitted offset. These prompts are short and predominantly English. Several candidate tokenizers tie on parts of this corpus. [Scores](provider-usage-results.json) · [GLM records](https://huggingface.co/datasets/AJ-Gonzalez/glm-5.4-reasoning-145x/tree/92d72b08352378b68f436a27f1f61a38dbc1850b) · [Qwen records](https://huggingface.co/datasets/AJ-Gonzalez/qwen4-max-reasoning-250x/tree/5cd665c093f54824bf202f2240e0f6613c468c94) · [Kimi records](https://huggingface.co/datasets/AJ-Gonzalez/coder-kimi-k3.1-pro-lfm3/tree/bb642919eb59f90473d970c87058be623bfdef6f)
+
+A second archive reports text-only first requests for coding, reasoning and long-context tasks. The scorer takes the original user string and recorded input usage from each pinned transcript. It fits the median training offset to minimize absolute error. The 12 routes share 25 distinct user inputs, seven in the holdout. The table uses the full available holdout for each route. Route mix, third-party infrastructure and provider-side formatting can affect these counts. The reports retain those residuals. [All route scores and shared subset](trace-results.json) · [Source archive](https://github.com/tokenwaster/llm-testing-public/tree/0edab2520244ef34e1572959d0b3c1be335a46a4) · [Adapter usage field](https://github.com/tokenwaster/llm-testing-public/blob/0edab2520244ef34e1572959d0b3c1be335a46a4/harness/adapters.py)
+
+| Route | Exact matches on holdout | Largest error | Previous WAPE | Current WAPE |
+| --- | ---: | ---: | ---: | ---: |
+| gemini-3.6-flash | 3/15 | 2 | 20.677% | 0.020% |
+| gemini-3.7-flash | 11/15 | 1 | 20.709% | 0.006% |
+| gemini-3.8-flash | 11/15 | 1 | 20.709% | 0.006% |
+| glm-5.3-flash | 12/15 | 1 | 6.280% | 0.006% |
+| grok-4.5 | 1/15 | 1,052 | 2.400% | 2.400% |
+| grok-4.6 | 2/12 | 1,049 | 2.455% | 2.455% |
+| grok-4.7 | 1/14 | 1,052 | 1.893% | 1.893% |
+| kimi-k2.7-code | 10/13 | 1 | 0.755% | 0.013% |
+| mistral-large-4 | 13/13 | 0 | 2.499% | 0.000% |
+| nvidia/nemotron-3-ultra-550b-a55b | 13/13 | 0 | 25.544% | 0.000% |
+| qwen3.7-plus | 11/14 | 1 | 20.649% | 0.005% |
+| qwen3.8-max | 7/10 | 1 | 21.314% | 0.005% |
+
+Grok 4.5–4.7 retain the generic estimate. A candidate using the published Grok 2 vocabulary performed worse on these traces. Codex CLI records contain substantial varying context beyond the displayed user message, so they cannot validate GPT-6.1/6.2 raw counts. Gemini 4 and MiniMax-M4 also lack a substantiated local mapping in this evaluation. [Grok 2 conversion tested](https://huggingface.co/alvarobartt/grok-2-tokenizer/tree/3616abf9e105e26f992891af8853ba36238bd450) · [Catalog and outstanding models](models.md)
+
+A separate OpenRouter study also published three identical one-message inputs. It provides limited evidence for additional hosted IDs. The measured request counts below are in the order prose, TypeScript, and mixed text. The last column subtracts Lexcount's raw content count from each recorded request total. A consistent difference is compatible with fixed framing. With only three examples, it cannot establish tokenizer identity. [Measurements](https://github.com/victorsalmon/LLM-bench-data/blob/4333e4c9574df338aee99f4452596fdfd1f4cd4b/data/tokenizer-efficiency-raw.csv) · [Qwen measurements](https://github.com/victorsalmon/LLM-bench-data/blob/4333e4c9574df338aee99f4452596fdfd1f4cd4b/data/experiment-s5-expansion-raw.csv) · [Exact sample files](https://github.com/victorsalmon/LLM-bench-data/tree/4333e4c9574df338aee99f4452596fdfd1f4cd4b/data/samples)
+
+| Hosted route | Recorded request totals | Request total minus local raw count |
+| --- | --- | --- |
+| Amazon Nova Pro v1 | 273, 750, 439 | 7, 88, 19 |
+| Codestral 2508 | 277, 687, 433 | 11, 25, 13 |
+| Sonar Pro | 269, 663, 421 | 3, 1, 1 |
+| Grok 4.5 | 473, 946, 634 | 207, 284, 214 |
+| Qwen3.7-Max | 279, 763, 433 | 13, 101, 13 |
+| Qwen3.7-Plus | 279, 763, 433 | 10, 15, 11 |
+
+Cohere Command A (March 2025) also matched all 25,000 published API counts in LLM Tokens Atlas, spanning 5,000 prompt records rendered five ways. The generic estimate had 6.54% WAPE. Atlas labels its Mistral Medium data as SDK-derived and the upstream mapping uses an older checkpoint. We excluded those rows from current hosted-model accuracy. The earlier 272-case Claude runs combine Rosetta and MultiPL-E holdouts. Those corpora and the 31-prompt provider recording contain different inputs and cover different models. [Atlas dataset](https://huggingface.co/datasets/faraa2m/llm-tokens-atlas/tree/902b42fd4a1fe70c82c3fdf4f276e392b1943bd1) · [Evaluation methods and reproduction](reconstruction.md)
+
+Two previously pinned DeepSeek aliases also track their documented serving checkpoints in this release. The Flash alias now uses V4.1-Flash-1017 and the Pro alias uses V4-Pro-0813. These hosted aliases return estimate quality and strict mode rejects them. Applications that pin the original Hugging Face repository IDs retain strict raw-artifact counting. [Mapping evidence](../data/text_mappings.json)
+
+## Local performance
+
+On an Apple M5 Max, one optimized single-threaded run with files already on disk measured the following latencies on mixed English, Chinese and Rust source. The warm measurements reuse one counter. The preparation time includes checksum verification and the first count. [Benchmark source](../examples/throughput.rs)
+
+| Model | Prepare and first count | Warm 73 bytes | Warm 74,752 bytes |
+| --- | ---: | ---: | ---: |
+| Kimi K3.1 Pro | 44.2 ms | 2.69 µs | 2.26 ms |
+| Qwen4-Max | 70.7 ms | 2.33 µs | 2.19 ms |
+| Mistral Large 4 | 112.3 ms | 2.16 µs | 2.07 ms |
+| Cohere Command A | 242.4 ms | 17.39 µs | 15.38 ms |
+
+## Reproduce locally
+
+Build from the repository root. Install the Python reference libraries in an evaluation environment. Set the shared library path for the host (.dylib on macOS, .so on Linux, .dll on Windows), or install the matching native wheel. Provisioning obtains pinned public data. A gated upstream file may require a separately authorized local copy installed with the fetch script's file option. With a populated cache and source directory, omit the fetch flag to repeat every comparison offline.
+
+```sh
+cargo build --locked --release
+export LEXCOUNT_LIBRARY="$PWD/target/release/liblexcount.dylib"
+python3 -m pip install tokenizers==0.22.2 tiktoken==0.14.0 mistral-common==1.13.1 blobfile
+python3 scripts/compare_proxies.py --cache tokenizers --sources sources --fetch --output common.json
+python3 scripts/compare_proxies.py --cache tokenizers --sources sources --fetch --corpus tokenizer_edges --output edges.json
+python3 scripts/score_public_usage.py --cache tokenizers --sources sources --fetch --output usage.json
+python3 scripts/score_traces.py --cache tokenizers --sources sources/traces --fetch --output traces.json
+```

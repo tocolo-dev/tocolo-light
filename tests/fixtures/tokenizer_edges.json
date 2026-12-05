@@ -1,0 +1,226 @@
+[
+  {
+    "id": "empty",
+    "text": ""
+  },
+  {
+    "id": "one_space",
+    "text": " "
+  },
+  {
+    "id": "hello",
+    "text": "hello world"
+  },
+  {
+    "id": "hello_leading_space",
+    "text": " hello world"
+  },
+  {
+    "id": "contractions",
+    "text": "I'm sure it's fine, they've said they'll do it, don't you think? He'd not."
+  },
+  {
+    "id": "caps",
+    "text": "THE QUICK BROWN FOX JUMPS OVER THE LAZY DOG"
+  },
+  {
+    "id": "mixed_case",
+    "text": "CamelCaseIdentifier snake_case_name SCREAMING_SNAKE kebab-case-name"
+  },
+  {
+    "id": "prose_en",
+    "text": "It is a truth universally acknowledged, that a single man in possession of a good fortune, must be in want of a wife. However little known the feelings or views of such a man may be on his first entering a neighbourhood, this truth is so well fixed in the minds of the surrounding families, that he is considered as the rightful property of some one or other of their daughters."
+  },
+  {
+    "id": "prose_en_long",
+    "text": "Call me Ishmael. Some years ago, never mind how long precisely, having little or no money in my purse, and nothing particular to interest me on shore, I thought I would sail about a little and see the watery part of the world. It is a way I have of driving off the spleen, and regulating the circulation. Whenever I find myself growing grim about the mouth; whenever it is a damp, drizzly November in my soul; whenever I find myself involuntarily pausing before coffin warehouses, and bringing up the rear of every funeral I meet; and especially whenever my hypos get such an upper hand of me, that it requires a strong moral principle to prevent me from deliberately stepping into the street, and methodically knocking people's hats off, then, I account it high time to get to sea as soon as I can."
+  },
+  {
+    "id": "digits_short",
+    "text": "1 12 123 1234 12345"
+  },
+  {
+    "id": "digits_long",
+    "text": "The transaction totalled 1234567890 units at 3.14159265358979 each on 2026-08-03."
+  },
+  {
+    "id": "money",
+    "text": "$1,250.00 plus $17.99 shipping, 8.25% tax, total $1,371.30"
+  },
+  {
+    "id": "whitespace_runs",
+    "text": "a  b   c\td\n\ne\n\n\nf     "
+  },
+  {
+    "id": "newlines_only",
+    "text": "\n\n\n\n"
+  },
+  {
+    "id": "code_python",
+    "text": "def tokenize(text: str, ranks: dict[bytes, int]) -> list[int]:\n    out = []\n    for piece in PAT.findall(text):\n        b = piece.encode('utf-8')\n        if b in ranks:\n            out.append(ranks[b])\n            continue\n        out.extend(_merge(b, ranks))\n    return out\n"
+  },
+  {
+    "id": "code_js",
+    "text": "export const load = async (name) => {\n  const res = await fetch(`tables/${name}.gz`);\n  if (!res.ok) throw new Error(`HTTP ${res.status}`);\n  return new Uint8Array(await res.arrayBuffer());\n};\n"
+  },
+  {
+    "id": "json_blob",
+    "text": "{\"id\":\"EXT-014\",\"scores\":{\"money\":2,\"cv\":3,\"use\":5},\"tags\":[\"browser\",\"tokenizer\"],\"nested\":{\"a\":{\"b\":{\"c\":null}}}}"
+  },
+  {
+    "id": "markdown",
+    "text": "## Heading\n\n- one item\n- another item\n\n| col | col |\n|---|---|\n| 1 | 2 |\n\n```bash\ncat file.txt | wc -l\n```\n"
+  },
+  {
+    "id": "urls",
+    "text": "See https://example.org/path/to/a/page?query=value&other=2#fragment and mailto:someone@example.org for details."
+  },
+  {
+    "id": "cjk_zh",
+    "text": "北京市朝阳区的天气今天很好，我们打算去公园散步，然后吃晚饭。"
+  },
+  {
+    "id": "cjk_ja",
+    "text": "東京の天気は今日とても良いです。公園を散歩してから、夕食を食べる予定です。"
+  },
+  {
+    "id": "korean",
+    "text": "오늘 서울의 날씨가 아주 좋아서 공원을 산책한 다음에 저녁을 먹을 예정입니다."
+  },
+  {
+    "id": "cyrillic",
+    "text": "Сегодня в Москве очень хорошая погода, мы собираемся погулять в парке."
+  },
+  {
+    "id": "arabic",
+    "text": "الطقس اليوم جميل جدا في القاهرة ونخطط للتنزه في الحديقة ثم تناول العشاء."
+  },
+  {
+    "id": "hindi",
+    "text": "आज दिल्ली का मौसम बहुत अच्छा है और हम पार्क में टहलने की योजना बना रहे हैं।"
+  },
+  {
+    "id": "greek",
+    "text": "Ο καιρός σήμερα στην Αθήνα είναι πολύ καλός και σκοπεύουμε να περπατήσουμε στο πάρκο."
+  },
+  {
+    "id": "accents",
+    "text": "naïve café résumé Ångström Straße œuvre piñata"
+  },
+  {
+    "id": "emoji_simple",
+    "text": "ok 👍 done 🎉 shipped 🚀"
+  },
+  {
+    "id": "emoji_zwj",
+    "text": "👨‍👩‍👧‍👦 family, 🧑🏽‍💻 developer, 🏳️‍🌈 flag"
+  },
+  {
+    "id": "punctuation_storm",
+    "text": "!!! ??? ... --- *** ((()))[[]]{{}} <<>> ~~~ ||| &&& %%%"
+  },
+  {
+    "id": "repeated_token",
+    "text": "the the the the the the the the the the the the the the the the"
+  },
+  {
+    "id": "long_identifier",
+    "text": "getUserAuthenticationTokenFromPersistentSessionStorageProvider"
+  },
+  {
+    "id": "base64_like",
+    "text": "aGVsbG8gd29ybGQgdGhpcyBpcyBhIHRlc3Qgb2YgYmFzZTY0IGVuY29kaW5n"
+  },
+  {
+    "id": "hex_dump",
+    "text": "0x00 0xff 0xdeadbeef 1a2b3c4d5e6f7890 cafebabe"
+  },
+  {
+    "id": "sql",
+    "text": "SELECT u.id, COUNT(*) AS n FROM users u JOIN events e ON e.user_id = u.id WHERE e.created_at >= '2026-01-01' GROUP BY u.id HAVING COUNT(*) > 10 ORDER BY n DESC LIMIT 25;"
+  },
+  {
+    "id": "html",
+    "text": "<div class=\"row\"><span id=\"total\" data-value=\"42\">42</span><br/><!-- a comment --></div>"
+  },
+  {
+    "id": "chat_turn",
+    "text": "You are a helpful assistant. Answer concisely and cite the file and line number for every claim you make about the code."
+  },
+  {
+    "id": "mixed_script",
+    "text": "The 会議 starts at 14:30 in room B-2, contact 佐藤さん or email sato@example.jp."
+  },
+  {
+    "id": "control_chars",
+    "text": "tab\there\rcarriage\u0000nul\u001bescape"
+  },
+  {
+    "id": "surrogate_pair",
+    "text": "𝕳𝖊𝖑𝖑𝖔 𝓦𝓸𝓻𝓵𝓭 𓀀𓀁𓀂"
+  },
+  {
+    "id": "combining",
+    "text": "é à ö ñ z̧ combining marks"
+  },
+  {
+    "id": "rtl_mixed",
+    "text": "the word שלום means peace and مرحبا means hello"
+  },
+  {
+    "id": "single_char",
+    "text": "a"
+  },
+  {
+    "id": "single_nonascii",
+    "text": "é"
+  },
+  {
+    "id": "single_emoji",
+    "text": "🚀"
+  },
+  {
+    "id": "trailing_spaces",
+    "text": "word   "
+  },
+  {
+    "id": "leading_newline",
+    "text": "\nstarts with a newline"
+  },
+  {
+    "id": "exotic_whitespace",
+    "text": "a﻿b​c d e　f\u000bg\fh"
+  },
+  {
+    "id": "bom_only",
+    "text": "﻿"
+  },
+  {
+    "id": "nbsp_run",
+    "text": "one   two"
+  },
+  {
+    "id": "very_long_number",
+    "text": "8675309867530986753098675309867530986753098675309"
+  },
+  {
+    "id": "tabs_indent",
+    "text": "def f():\n\tif x:\n\t\treturn 1\n\treturn 0\n"
+  },
+  {
+    "id": "bom_then_symbol",
+    "text": "﻿﻿@@"
+  },
+  {
+    "id": "bom_between_symbols",
+    "text": "!﻿!"
+  },
+  {
+    "id": "zwsp_symbol",
+    "text": "x​!y"
+  },
+  {
+    "id": "nel_control",
+    "text": "ab@"
+  }
+]

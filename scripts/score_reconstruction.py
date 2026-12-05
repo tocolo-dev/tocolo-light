@@ -40,11 +40,11 @@ def atlas_cases(path):
     from llm_tokens_atlas.format_wrappers import wrap
 
     rows = pq.read_table(
-        path, filters=[("provider", "in", ["anthropic", "google"])]
+        path, filters=[("provider", "in", ["anthropic", "google", "cohere"])]
     ).to_pylist()
     for row in rows:
         assert (
-            row["model"] in ("gemini-2.5-pro", "claude-opus-4-8")
+            row["model"] in ("gemini-2.5-pro", "claude-opus-4-8", "command-a-03-2025")
             and row["is_oracle"]
             and row["empirical_source"] == "api"
         )

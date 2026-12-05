@@ -15,6 +15,7 @@ mod claude;
 mod claude_legacy;
 mod ffi;
 mod media;
+mod ranked;
 pub use catalog::{Artifact, Backend, Model, PdfRule, Vision, artifact, model, models};
 pub use media::{Detail, PdfCount};
 use serde::Serialize;
@@ -42,7 +43,7 @@ pub enum Error {
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Options<'a> {
-    /// Directory containing verified tokenizer.json files named by SHA-256.
+    /// Directory containing verified tokenizer artifacts named by SHA-256.
     pub cache: Option<&'a Path>,
     /// Reject text proxies when preparing the counter.
     pub exact_text: bool,
@@ -66,6 +67,8 @@ pub struct Count {
 
 enum Engine {
     SentencePiece(Box<sentencepiece::SentencePieceProcessor>),
+    Ranked(Box<tiktoken_rs::CoreBPE>),
+    Kimi(Box<tiktoken_rs::CoreBPE>),
     ClaudeLegacy,
     ClaudeModern(crate::claude::ClaudeTokenizer),
     Bpe(fn() -> &'static tiktoken_rs::CoreBPE),
@@ -103,6 +106,14 @@ fn load_tokenizer(repo: &str, pin: &Artifact, directory: &Path) -> Result<Option
     if bytes.len() as u64 != pin.bytes || format!("{:x}", Sha256::digest(&bytes)) != pin.sha256 {
         return Err(Error::Artifact(format!("checksum mismatch for {repo}")));
     }
+    if matches!(pin.format.as_deref(), Some("tekken" | "tiktoken")) {
+        let bpe = Box::new(ranked::load(&bytes, pin)?);
+        return Ok(Some(if pin.chunking.as_deref() == Some("kimi") {
+            Engine::Kimi(bpe)
+        } else {
+            Engine::Ranked(bpe)
+        }));
+    }
     if pin.format.as_deref() == Some("sentencepiece") {
         let processor = sentencepiece::SentencePieceProcessor::from_serialized_proto(&bytes)
             .map_err(|e| Error::Artifact(e.to_string()))?;
@@ -132,6 +143,16 @@ impl Counter {
                 Quality::Exact,
                 "o200k_base",
             ),
+            Backend::MeasuredO200k => {
+                if options.exact_text {
+                    return Err(Error::ExactUnavailable(id.into()));
+                }
+                (
+                    Engine::Bpe(tiktoken_rs::o200k_base_singleton),
+                    Quality::Estimate,
+                    "inferred:o200k_base",
+                )
+            }
             Backend::Claude => {
                 if options.exact_text {
                     return Err(Error::ExactUnavailable(id.into()));
@@ -139,7 +160,7 @@ impl Counter {
                 let (engine, method) = claude_engine(id);
                 (engine, Quality::Estimate, method)
             }
-            Backend::Proxy | Backend::Artifact | Backend::Reference => {
+            Backend::Proxy | Backend::Artifact | Backend::Reference | Backend::Inferred => {
                 if options.exact_text && model.backend != Backend::Artifact {
                     return Err(Error::ExactUnavailable(id.into()));
                 }
@@ -149,13 +170,18 @@ impl Counter {
                         return Ok(Self {
                             model,
                             engine: tokenizer,
-                            quality: if model.backend == Backend::Reference {
-                                Quality::Estimate
-                            } else {
+                            quality: if model.backend == Backend::Artifact {
                                 Quality::Exact
+                            } else {
+                                Quality::Estimate
                             },
                             method: format!(
-                                "{}:{}",
+                                "{}{}:{}",
+                                if model.backend == Backend::Inferred {
+                                    "inferred:"
+                                } else {
+                                    ""
+                                },
                                 pin.format.as_deref().unwrap_or("tokenizer.json"),
                                 pin.sha256
                             ),
@@ -191,6 +217,8 @@ impl Counter {
     /// artifacts; automatic special tokens, padding and truncation are disabled.
     pub fn text(&self, text: &str) -> Result<Count, Error> {
         let tokens = match &self.engine {
+            Engine::Ranked(bpe) => bpe.count_ordinary(text) as u64,
+            Engine::Kimi(bpe) => ranked::kimi_count(bpe, text) as u64,
             Engine::SentencePiece(sp) => sp
                 .encode(text)
                 .map_err(|e| Error::Tokenization(e.to_string()))?

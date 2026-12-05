@@ -1,0 +1,105 @@
+//! Local raw-text BPEs with provider-published ranks and pre-tokenization rules.
+use crate::{Artifact, Error};
+use base64::{Engine as _, engine::general_purpose::STANDARD};
+use rustc_hash::FxHashMap;
+use serde::Deserialize;
+use tiktoken_rs::CoreBPE;
+
+#[derive(Deserialize)]
+struct Tekken {
+    config: TekkenConfig,
+    vocab: Vec<TekkenEntry>,
+}
+
+#[derive(Deserialize)]
+struct TekkenConfig {
+    default_vocab_size: usize,
+    default_num_special_tokens: usize,
+    pattern: String,
+}
+
+#[derive(Deserialize)]
+struct TekkenEntry {
+    rank: u32,
+    token_bytes: String,
+}
+
+type Ranks = FxHashMap<Vec<u8>, u32>;
+
+fn insert(ranks: &mut Ranks, token: &str, rank: u32) -> Result<(), Error> {
+    let bytes = STANDARD
+        .decode(token)
+        .map_err(|e| Error::Artifact(e.to_string()))?;
+    if bytes.is_empty() || ranks.insert(bytes, rank).is_some() {
+        return Err(Error::Artifact("empty or duplicate ranked token".into()));
+    }
+    Ok(())
+}
+
+pub(super) fn load(bytes: &[u8], pin: &Artifact) -> Result<CoreBPE, Error> {
+    let mut ranks = Ranks::default();
+    let pattern = if pin.format.as_deref() == Some("tekken") {
+        let file: Tekken =
+            serde_json::from_slice(bytes).map_err(|e| Error::Artifact(e.to_string()))?;
+        let count = file
+            .config
+            .default_vocab_size
+            .checked_sub(file.config.default_num_special_tokens)
+            .ok_or_else(|| Error::Artifact("invalid Tekken vocabulary size".into()))?;
+        let active = file
+            .vocab
+            .get(..count)
+            .ok_or_else(|| Error::Artifact("truncated Tekken vocabulary".into()))?;
+        for (index, token) in active.iter().enumerate() {
+            if index != token.rank as usize {
+                return Err(Error::Artifact("out-of-order Tekken ranks".into()));
+            }
+            insert(&mut ranks, &token.token_bytes, token.rank)?;
+        }
+        file.config.pattern
+    } else {
+        let text = std::str::from_utf8(bytes).map_err(|e| Error::Artifact(e.to_string()))?;
+        for line in text.lines() {
+            let (token, rank) = line
+                .split_once(' ')
+                .ok_or_else(|| Error::Artifact("invalid BPE rank line".into()))?;
+            let rank = rank
+                .parse()
+                .map_err(|_| Error::Artifact("invalid BPE rank".into()))?;
+            insert(&mut ranks, token, rank)?;
+        }
+        pin.pattern
+            .clone()
+            .ok_or_else(|| Error::Artifact("missing BPE pattern".into()))?
+    };
+    CoreBPE::new(ranks, Default::default(), &pattern).map_err(|e| Error::Artifact(e.to_string()))
+}
+
+/// Moonshot's text encoder resets every 400k Unicode scalars and after each
+/// 25k consecutive whitespace or non-whitespace scalars within that window.
+pub(super) fn kimi_count(bpe: &CoreBPE, text: &str) -> usize {
+    let mut start = 0;
+    let mut window = 0;
+    let mut run = 0;
+    let mut last_space = false;
+    let mut count = 0;
+    for (pos, ch) in text.char_indices() {
+        // Python str.isspace additionally includes these four C0 controls.
+        let space = ch.is_whitespace() || ('\u{001c}'..='\u{001f}').contains(&ch);
+        if window == 400_000 || (run == 25_000 && space == last_space) {
+            count += bpe.count_ordinary(&text[start..pos]);
+            start = pos;
+            run = 0;
+            if window == 400_000 {
+                window = 0;
+            }
+        }
+        if space != last_space {
+            run = 0;
+        }
+        last_space = space;
+        run += 1;
+        window += 1;
+    }
+    count + bpe.count_ordinary(&text[start..])
+}

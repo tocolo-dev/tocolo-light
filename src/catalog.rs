@@ -8,6 +8,8 @@ pub enum Backend {
     O200kBase,
     Artifact,
     Reference,
+    Inferred,
+    MeasuredO200k,
     Proxy,
     Claude,
 }
@@ -52,6 +54,8 @@ pub struct Model {
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Artifact {
     pub format: Option<String>,
+    pub pattern: Option<String>,
+    pub chunking: Option<String>,
     pub url: Option<String>,
     pub revision: String,
     pub sha256: String,

@@ -6,13 +6,15 @@ The counting path is an immutable Rust counter. Preparation resolves an exact, c
 
 The CLI calls the same Rust methods as an embedding application. Native adapters hold opaque counter handles across calls. Ordinary text travels through a pointer and UTF-8 byte length, including embedded NULs. The result is a small owned JSON string. Richer operations use a tagged JSON request. Python frees returned buffers in a finally block and synchronizes close against in-flight calls. Node offers deterministic close plus a finalizer. The C header specifies pointer ownership and lifetime. There are no sockets, API keys, runtime downloads or model-weight loads in the counter. [C interface](../bindings/include/lexcount.h)
 
+Verified external files can contain a Hugging Face tokenizer, a Google SentencePiece model, Mistral Tekken ranks or a provider's tiktoken ranks. The ranked backend builds an in-memory BPE from the selected vocabulary and pre-tokenization pattern. Tekken limits usable ranks to the configured vocabulary. Kimi splits long runs and Unicode-scalar windows before ordinary-text encoding. The Rust path reads data files only. [Ranked BPE implementation](../src/ranked.rs) · [Reference tests](proxy-coverage.md)
+
 ## Counting units
 
 | Quality | Unit and interpretation |
 | --- | --- |
 | exact | Token sequence length of the selected local encoding applied to this raw text. OpenAI input uses ordinary encoding. HF uses its tokenizer.json normalizer, pre-tokenizer, vocabulary, and added-token matcher, with padding, truncation, and automatic special-token insertion disabled. |
 | formula | Evaluation of a documented media sizing or accounting rule for a supported model and detail setting. Rounding or future service changes can affect observed usage. |
-| estimate | A reconstructed Claude tokenizer, Google local reference, a general or workload-calibrated proxy, or a PDF estimate with assumptions about provider extraction and rendering. |
+| estimate | A reconstructed Claude tokenizer, Google local reference, a published checkpoint selected for a hosted route, a family mapping inferred from public usage, a general or workload-calibrated proxy, or a PDF estimate with assumptions about provider extraction and rendering. |
 
 A standalone BPE count is sensitive to boundaries. Concatenate text before counting when the target tokenizer will receive a single string. For a formatted chat, pass the actual rendered template if available and account for any control tokens separately. For embeddings, include instruction prefixes when the application supplies them. For reranking, this version counts raw text, without constructing the provider's query/document pair. Reasoning model support measures input only.
 

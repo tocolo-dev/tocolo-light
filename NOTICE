@@ -12,3 +12,6 @@ Claude module adapted from tokwc 0.1.0 (docs/licenses/tokwc.txt), and
 Sander Land's reconstructed ctok vocabularies. See docs/licenses/ctok.txt.
 Google SentencePiece is distributed under Apache-2.0. Native packages
 include its license and the notices for its bundled dependencies.
+The shared evaluation prompts incorporate MIT-licensed fixtures from
+William Liu AI's token-count-compare and Jesse Weigel's token-counter.
+See docs/licenses/token-count-compare.txt and docs/licenses/token-counter.txt.

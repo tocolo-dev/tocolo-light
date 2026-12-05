@@ -59,6 +59,13 @@
     "revision": "8f11016727d9e05be3ca12d45ce8ad88ccb2bafe",
     "sha256": "bb1f1626cf01448f1e3b6036d0a061ffc66c91d9046aada14ea23a5441b5ad6e"
   },
+  "MiniMaxAI/MiniMax-M3.1-Flash": {
+    "asset_only": true,
+    "bytes": 9731500,
+    "license": "other",
+    "revision": "ce7f4df87d2e05262f5775f373dac4772f134041",
+    "sha256": "bb1f1626cf01448f1e3b6036d0a061ffc66c91d9046aada14ea23a5441b5ad6e"
+  },
   "Qwen/QwQ-32B": {
     "bytes": 7032399,
     "license": "apache-2.0",
@@ -191,6 +198,20 @@
     "revision": "77d193c791ed757ca307ee72715aa132723da912",
     "sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4"
   },
+  "Qwen/Qwen3-VL-30B-A3B-Instruct": {
+    "asset_only": true,
+    "bytes": 7032403,
+    "license": "apache-2.0",
+    "revision": "9c4b90e1e4ba969fd3b5378b57d966d725f1b86c",
+    "sha256": "a5d85b6dcc535e6b93115a9ef287e6132fdbf30270da6218194ba742261173c7"
+  },
+  "Qwen/Qwen3.5-122B-A10B": {
+    "asset_only": true,
+    "bytes": 12807982,
+    "license": "apache-2.0",
+    "revision": "dc4d348443bc740c68e2d77492492c11606384d5",
+    "sha256": "5f9e4d4901a92b997e463c1f46055088b6cca5ca61a6522d1b9f64c4bb81cb42"
+  },
   "Qwen/Qwen3.5-27B": {
     "bytes": 12807982,
     "license": "apache-2.0",
@@ -220,6 +241,191 @@
     "license": "apache-2.0",
     "revision": "1cda14dd71a3f47115850eb790f416f165da1cb5",
     "sha256": "5f9e4d4901a92b997e463c1f46055088b6cca5ca61a6522d1b9f64c4bb81cb42"
+  },
+  "Qwen/Qwen3.6-35B-A3B": {
+    "asset_only": true,
+    "bytes": 12807982,
+    "license": "apache-2.0",
+    "revision": "345d467b117d1fd5eda9b879a5988de9ae5f47a7",
+    "sha256": "5f9e4d4901a92b997e463c1f46055088b6cca5ca61a6522d1b9f64c4bb81cb42"
+  },
+  "Qwen/Qwen3.8-2.4T-A95B": {
+    "asset_only": true,
+    "bytes": 12809320,
+    "license": "other",
+    "revision": "4f885e51d6bbfee5866446d56d3f96f336c39723",
+    "sha256": "0997f410c57a1f4e53b09e4be8f4a172d90edd9564368fb0847030937229b9f3"
+  },
+  "Qwen/Qwen3.8-Flash-Next": {
+    "asset_only": true,
+    "bytes": 12809320,
+    "license": "other",
+    "revision": "812d96e10a0dd82b69d749e68693698cf6c36daa",
+    "sha256": "0997f410c57a1f4e53b09e4be8f4a172d90edd9564368fb0847030937229b9f3"
+  },
+  "Qwen/Qwen4-35B-A3B": {
+    "asset_only": true,
+    "bytes": 4827458,
+    "format": "tiktoken",
+    "license": "apache-2.0",
+    "pattern": "(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\\r\\n\\p{L}\\p{N}]?[\\p{L}\\p{M}]+|\\p{N}| ?[^\\s\\p{L}\\p{M}\\p{N}]+[\\r\\n]*|\\s*[\\r\\n]+|\\s+(?!\\S)|\\s+",
+    "pattern_sha256": "ce4252e2cbc736892abbb28b20270c3aa72246c42699367d926de1128e6eaa18",
+    "pattern_source": "tokenization_qwen4.py",
+    "revision": "849378c8db0d4537b7c6731738147378729d8920",
+    "sha256": "0962a705e31bbe4a227efd28017240ad97378a5aeb16ea0fa0b818048dda7315",
+    "url": "https://huggingface.co/Qwen/Qwen4-35B-A3B/resolve/849378c8db0d4537b7c6731738147378729d8920/tiktoken.model"
+  },
+  "cohere-public/c4ai-aya-expanse-32b": {
+    "asset_only": true,
+    "bytes": 12777505,
+    "license": "see-provider-terms",
+    "revision": "1796472252854434",
+    "sha256": "5e07ab012ff6144f924acb0c46e8462ade9119d6375a7712a170dc7620291493",
+    "url": "https://storage.googleapis.com/cohere-public/tokenizers/c4ai-aya-expanse-32b.json?generation=1796472252854434"
+  },
+  "cohere-public/c4ai-aya-vision-32b": {
+    "asset_only": true,
+    "bytes": 12777712,
+    "license": "see-provider-terms",
+    "revision": "1796472252791441",
+    "sha256": "90e3d2e4d903f3c2b9485c54bc3501c62a011f7289226f7ecdbdeb2d99e3c7dd",
+    "url": "https://storage.googleapis.com/cohere-public/tokenizers/c4ai-aya-vision-32b.json?generation=1796472252791441"
+  },
+  "cohere-public/command-a-03-2025": {
+    "asset_only": true,
+    "bytes": 22649330,
+    "license": "see-provider-terms",
+    "revision": "1796472261631979",
+    "sha256": "681e94c219eb9767cc15a86f2e88dc8e3423135c4fad464e0f624c94cee065da",
+    "url": "https://storage.googleapis.com/cohere-public/tokenizers/command-a-03-2025.json?generation=1796472261631979"
+  },
+  "cohere-public/command-a-plus-05-2026": {
+    "asset_only": true,
+    "bytes": 33383837,
+    "license": "see-provider-terms",
+    "revision": "1796472265531969",
+    "sha256": "67009e52af8883bb082714c191bad70dc158f5314dd14bcfe1e2fef57a96b42c",
+    "url": "https://storage.googleapis.com/cohere-public/tokenizers/command-a-plus-05-2026.json?generation=1796472265531969"
+  },
+  "cohere-public/command-a-reasoning-08-2025": {
+    "asset_only": true,
+    "bytes": 22649330,
+    "license": "see-provider-terms",
+    "revision": "1796472261670594",
+    "sha256": "681e94c219eb9767cc15a86f2e88dc8e3423135c4fad464e0f624c94cee065da",
+    "url": "https://storage.googleapis.com/cohere-public/tokenizers/command-a-reasoning-08-2025.json?generation=1796472261670594"
+  },
+  "cohere-public/command-a-translate-08-2025": {
+    "asset_only": true,
+    "bytes": 22649330,
+    "license": "see-provider-terms",
+    "revision": "1796472261688632",
+    "sha256": "681e94c219eb9767cc15a86f2e88dc8e3423135c4fad464e0f624c94cee065da",
+    "url": "https://storage.googleapis.com/cohere-public/tokenizers/command-a-translate-08-2025.json?generation=1796472261688632"
+  },
+  "cohere-public/command-a-vision-07-2025": {
+    "asset_only": true,
+    "bytes": 14047197,
+    "license": "see-provider-terms",
+    "revision": "1796472254345380",
+    "sha256": "529206d750616ff395afc89b963989a4a1083812a8bff3cf9d2b14eea9182ed4",
+    "url": "https://storage.googleapis.com/cohere-public/tokenizers/command-a-vision-07-2025.json?generation=1796472254345380"
+  },
+  "cohere-public/command-r-08-2024": {
+    "asset_only": true,
+    "bytes": 12777505,
+    "license": "see-provider-terms",
+    "revision": "1796472252846186",
+    "sha256": "5e07ab012ff6144f924acb0c46e8462ade9119d6375a7712a170dc7620291493",
+    "url": "https://storage.googleapis.com/cohere-public/tokenizers/command-r-08-2024.json?generation=1796472252846186"
+  },
+  "cohere-public/command-r-plus-08-2024": {
+    "asset_only": true,
+    "bytes": 12777505,
+    "license": "see-provider-terms",
+    "revision": "1796472252873835",
+    "sha256": "5e07ab012ff6144f924acb0c46e8462ade9119d6375a7712a170dc7620291493",
+    "url": "https://storage.googleapis.com/cohere-public/tokenizers/command-r-plus-08-2024.json?generation=1796472252873835"
+  },
+  "cohere-public/command-r7b-12-2024": {
+    "asset_only": true,
+    "bytes": 22649330,
+    "license": "see-provider-terms",
+    "revision": "1796472261634648",
+    "sha256": "681e94c219eb9767cc15a86f2e88dc8e3423135c4fad464e0f624c94cee065da",
+    "url": "https://storage.googleapis.com/cohere-public/tokenizers/command-r7b-12-2024.json?generation=1796472261634648"
+  },
+  "cohere-public/command-r7b-arabic-02-2025": {
+    "asset_only": true,
+    "bytes": 22649330,
+    "license": "see-provider-terms",
+    "revision": "1796472261662351",
+    "sha256": "681e94c219eb9767cc15a86f2e88dc8e3423135c4fad464e0f624c94cee065da",
+    "url": "https://storage.googleapis.com/cohere-public/tokenizers/command-r7b-arabic-02-2025.json?generation=1796472261662351"
+  },
+  "cohere-public/north-mini-code-1-0": {
+    "asset_only": true,
+    "bytes": 33383837,
+    "license": "see-provider-terms",
+    "revision": "1796472265553266",
+    "sha256": "67009e52af8883bb082714c191bad70dc158f5314dd14bcfe1e2fef57a96b42c",
+    "url": "https://storage.googleapis.com/cohere-public/tokenizers/north-mini-code-1-0.json?generation=1796472265553266"
+  },
+  "cohere-public/north-mini-code-1.0": {
+    "asset_only": true,
+    "bytes": 33383837,
+    "license": "see-provider-terms",
+    "revision": "1796472265500111",
+    "sha256": "67009e52af8883bb082714c191bad70dc158f5314dd14bcfe1e2fef57a96b42c",
+    "url": "https://storage.googleapis.com/cohere-public/tokenizers/north-mini-code-1.0.json?generation=1796472265500111"
+  },
+  "cohere-public/north-small-translate-09-2026": {
+    "asset_only": true,
+    "bytes": 33383837,
+    "license": "see-provider-terms",
+    "revision": "1796472265549122",
+    "sha256": "67009e52af8883bb082714c191bad70dc158f5314dd14bcfe1e2fef57a96b42c",
+    "url": "https://storage.googleapis.com/cohere-public/tokenizers/north-small-translate-09-2026.json?generation=1796472265549122"
+  },
+  "cohere-public/north-small-translate-1.0": {
+    "asset_only": true,
+    "bytes": 33383837,
+    "license": "see-provider-terms",
+    "revision": "1796472265542521",
+    "sha256": "67009e52af8883bb082714c191bad70dc158f5314dd14bcfe1e2fef57a96b42c",
+    "url": "https://storage.googleapis.com/cohere-public/tokenizers/north-small-translate-1.0.json?generation=1796472265542521"
+  },
+  "cohere-public/tiny-aya-earth": {
+    "asset_only": true,
+    "bytes": 21376789,
+    "license": "see-provider-terms",
+    "revision": "1796472267688862",
+    "sha256": "d59b2865e7b4c338f98d7fb8678b5cc5d1c16a082c7301076a9f45e56390e4e3",
+    "url": "https://storage.googleapis.com/cohere-public/tokenizers/tiny-aya-earth.json?generation=1796472267688862"
+  },
+  "cohere-public/tiny-aya-fire": {
+    "asset_only": true,
+    "bytes": 21376789,
+    "license": "see-provider-terms",
+    "revision": "1796472267719080",
+    "sha256": "d59b2865e7b4c338f98d7fb8678b5cc5d1c16a082c7301076a9f45e56390e4e3",
+    "url": "https://storage.googleapis.com/cohere-public/tokenizers/tiny-aya-fire.json?generation=1796472267719080"
+  },
+  "cohere-public/tiny-aya-global": {
+    "asset_only": true,
+    "bytes": 21376789,
+    "license": "see-provider-terms",
+    "revision": "1796472267682386",
+    "sha256": "d59b2865e7b4c338f98d7fb8678b5cc5d1c16a082c7301076a9f45e56390e4e3",
+    "url": "https://storage.googleapis.com/cohere-public/tokenizers/tiny-aya-global.json?generation=1796472267682386"
+  },
+  "cohere-public/tiny-aya-water": {
+    "asset_only": true,
+    "bytes": 21376789,
+    "license": "see-provider-terms",
+    "revision": "1796472267673404",
+    "sha256": "d59b2865e7b4c338f98d7fb8678b5cc5d1c16a082c7301076a9f45e56390e4e3",
+    "url": "https://storage.googleapis.com/cohere-public/tokenizers/tiny-aya-water.json?generation=1796472267673404"
   },
   "deepseek-ai/DeepSeek-R1": {
     "bytes": 7847602,
@@ -263,6 +469,27 @@
     "revision": "b5968e9190ef611bbf34a7229255be88a0e937c1",
     "sha256": "8f9f37ca37fdc4f5fd36d5cf4d3b0e8392edb4e894fd10cc0d70b4957c8633cf"
   },
+  "deepseek-ai/DeepSeek-V4-Pro-0813": {
+    "asset_only": true,
+    "bytes": 6367146,
+    "license": "mit",
+    "revision": "72e1d3230f6c080a530b0a1d46f8eb4602340597",
+    "sha256": "8f9f37ca37fdc4f5fd36d5cf4d3b0e8392edb4e894fd10cc0d70b4957c8633cf"
+  },
+  "deepseek-ai/DeepSeek-V4.1-Flash-1017": {
+    "asset_only": true,
+    "bytes": 6367257,
+    "license": "mit",
+    "revision": "08c8657f02291e11b6f6b63e0e16014f8e748518",
+    "sha256": "c90dfa01249db1be4245780a052ede752e1361c612ac6d08e2bdada7d599476b"
+  },
+  "google/gemma-4-26B-A4B-it": {
+    "asset_only": true,
+    "bytes": 32169626,
+    "license": "apache-2.0",
+    "revision": "4d7ae4984b7db7de8f8457170b3f1a419ee76d52",
+    "sha256": "cc8d3a0ce36466ccc1278bf987df5f71db1719b9ca6b4118264f45cb627bfe0f"
+  },
   "google/gemma-4-31B-it": {
     "bytes": 32169626,
     "license": "apache-2.0",
@@ -294,6 +521,13 @@
     "license": "mit",
     "revision": "3d7cfbdacd47fdda877c5cd8a79fbcc4f2a574f3",
     "sha256": "62c24cdc13d4c9952d63718d6c9fa4c287974249e16b7ade6d5a85e7bbb75626"
+  },
+  "meta-llama/Llama-3.1-70B-Instruct": {
+    "asset_only": true,
+    "bytes": 9085657,
+    "license": "llama3.1",
+    "revision": "1605565b47bb9346c5515c34102e054115b4f98b",
+    "sha256": "79e3e522635f3171300913bb421464a87de6222182a0570b9b2ccba2a964b2b4"
   },
   "meta-llama/Llama-3.1-8B-Instruct": {
     "bytes": 9085657,
@@ -331,11 +565,65 @@
     "revision": "2db69c1c3e91a05d2c64a3185acfbaf36f744e25",
     "sha256": "9f38d05d9d25756bb2f181ab5a0cebcd59e638df10336fc7ed1010f7296d0298"
   },
+  "mistralai/Ministral-3-14B-Instruct-2512": {
+    "asset_only": true,
+    "bytes": 16753784,
+    "format": "tekken",
+    "license": "apache-2.0",
+    "revision": "d5c22c88d8d86ab6a1eb7a0a804720a111810dee",
+    "sha256": "600bb27946565481ecf51ba8aee252e49b9a68507866080ac9c30185bb312843",
+    "url": "https://huggingface.co/mistralai/Ministral-3-14B-Instruct-2512/resolve/d5c22c88d8d86ab6a1eb7a0a804720a111810dee/tekken.json"
+  },
+  "mistralai/Ministral-3-3B-Instruct-2512": {
+    "asset_only": true,
+    "bytes": 16753784,
+    "format": "tekken",
+    "license": "apache-2.0",
+    "revision": "d07744a1b69c36ce86636d90ac03c7ca710d40d4",
+    "sha256": "600bb27946565481ecf51ba8aee252e49b9a68507866080ac9c30185bb312843",
+    "url": "https://huggingface.co/mistralai/Ministral-3-3B-Instruct-2512/resolve/d07744a1b69c36ce86636d90ac03c7ca710d40d4/tekken.json"
+  },
+  "mistralai/Ministral-3-8B-Instruct-2512": {
+    "asset_only": true,
+    "bytes": 16753784,
+    "format": "tekken",
+    "license": "apache-2.0",
+    "revision": "d2ff65a33fc5f72d77a65a2bc366feefd44ca320",
+    "sha256": "600bb27946565481ecf51ba8aee252e49b9a68507866080ac9c30185bb312843",
+    "url": "https://huggingface.co/mistralai/Ministral-3-8B-Instruct-2512/resolve/d2ff65a33fc5f72d77a65a2bc366feefd44ca320/tekken.json"
+  },
   "mistralai/Mistral-7B-Instruct-v0.3": {
     "bytes": 1961548,
     "license": "apache-2.0",
     "revision": "c170c708c41dac9275d15a8fff4eca08d52bab71",
     "sha256": "e553af6fff7d7ad76e830608b218c5c0b0822998d5a1a96099a74cd3c1cb1a49"
+  },
+  "mistralai/Mistral-Large-3-675B-Instruct-2512": {
+    "asset_only": true,
+    "bytes": 16753777,
+    "format": "tekken",
+    "license": "apache-2.0",
+    "revision": "51330c9da67945183568346369a07be224e5e1b0",
+    "sha256": "e29d19ea32eb7e26e6c0572d57cb7f9eca0f4420e0e0fe6ae1cf3be94da1c0d6",
+    "url": "https://huggingface.co/mistralai/Mistral-Large-3-675B-Instruct-2512/resolve/51330c9da67945183568346369a07be224e5e1b0/tekken.json"
+  },
+  "mistralai/Mistral-Large-4-1T-A52B": {
+    "asset_only": true,
+    "bytes": 25813790,
+    "format": "tekken",
+    "license": "other",
+    "revision": "6c0166e17ab8a3d504ff1553804abec9fb0993dc",
+    "sha256": "cc05cc0f7d8ef11e61151df069ffa99499b040e29309006f7bac5a470b8ddb67",
+    "url": "https://huggingface.co/mistralai/Mistral-Large-4-1T-A52B/resolve/6c0166e17ab8a3d504ff1553804abec9fb0993dc/tekken.json"
+  },
+  "mistralai/Mistral-Medium-3.5-128B": {
+    "asset_only": true,
+    "bytes": 16275354,
+    "format": "tekken",
+    "license": "other",
+    "revision": "ff62230e1c990bdf05bbf6efa1c73fefe094ebf4",
+    "sha256": "b1272b956bd6edd2d2c674c76896c7661308c9e723997b0afb55ecb429cb5dc7",
+    "url": "https://huggingface.co/mistralai/Mistral-Medium-3.5-128B/resolve/ff62230e1c990bdf05bbf6efa1c73fefe094ebf4/tekken.json"
   },
   "mistralai/Mistral-Small-3.1-24B-Instruct-2503": {
     "bytes": 17078037,
@@ -343,11 +631,123 @@
     "revision": "6422280d08bb8453a133c022ef110d6fdef41559",
     "sha256": "b76085f9923309d873994d444989f7eb6ec074b06f25b58f1e8d7b7741070949"
   },
+  "mistralai/Mistral-Small-4-119B-2603": {
+    "asset_only": true,
+    "bytes": 16275354,
+    "format": "tekken",
+    "license": "apache-2.0",
+    "revision": "7ecb947bde3885a67436a956c76681660eb32456",
+    "sha256": "b1272b956bd6edd2d2c674c76896c7661308c9e723997b0afb55ecb429cb5dc7",
+    "url": "https://huggingface.co/mistralai/Mistral-Small-4-119B-2603/resolve/7ecb947bde3885a67436a956c76681660eb32456/tekken.json"
+  },
   "mistralai/Mixtral-8x7B-Instruct-v0.1": {
     "bytes": 1795188,
     "license": "apache-2.0",
     "revision": "602298b38fe326f77cfaa480a57cd0494aaf3bfb",
     "sha256": "11c08db21487c885d8c792180f0be237f6a261b89a46f128a6a80a3aa4bd1720"
+  },
+  "mistralai/Voxtral-Small-24B-2507": {
+    "asset_only": true,
+    "bytes": 14894206,
+    "format": "tekken",
+    "license": "apache-2.0",
+    "revision": "da5b42409f279fdd92febee0511a6c32828569c1",
+    "sha256": "4aaf3836c2a5332f029ce85a7a62255c966f47b6797ef81dedd0ade9c862e4a8",
+    "url": "https://huggingface.co/mistralai/Voxtral-Small-24B-2507/resolve/da5b42409f279fdd92febee0511a6c32828569c1/tekken.json"
+  },
+  "moonshotai/Kimi-K2.6": {
+    "asset_only": true,
+    "bytes": 2795286,
+    "chunking": "kimi",
+    "format": "tiktoken",
+    "license": "other",
+    "pattern": "[\\p{Han}]+|[^\\r\\n\\p{L}\\p{N}]?[\\p{Lu}\\p{Lt}\\p{Lm}\\p{Lo}\\p{M}&&[^\\p{Han}]]*[\\p{Ll}\\p{Lm}\\p{Lo}\\p{M}&&[^\\p{Han}]]+(?i:'s|'t|'re|'ve|'m|'ll|'d)?|[^\\r\\n\\p{L}\\p{N}]?[\\p{Lu}\\p{Lt}\\p{Lm}\\p{Lo}\\p{M}&&[^\\p{Han}]]+[\\p{Ll}\\p{Lm}\\p{Lo}\\p{M}&&[^\\p{Han}]]*(?i:'s|'t|'re|'ve|'m|'ll|'d)?|\\p{N}{1,3}| ?[^\\s\\p{L}\\p{N}]+[\\r\\n]*|\\s*[\\r\\n]+|\\s+(?!\\S)|\\s+",
+    "pattern_sha256": "2ab1ffb6f5c4380758bd8d9752ff1041c09024182676a4311528fbdf92fb9599",
+    "pattern_source": "tokenization_kimi.py",
+    "revision": "7eb5002f6aadc958aed6a9177b7ed26bb94011bb",
+    "sha256": "b6c497a7469b33ced9c38afb1ad6e47f03f5e5dc05f15930799210ec050c5103",
+    "url": "https://huggingface.co/moonshotai/Kimi-K2.6/resolve/7eb5002f6aadc958aed6a9177b7ed26bb94011bb/tiktoken.model"
+  },
+  "moonshotai/Kimi-K2.7-Code": {
+    "asset_only": true,
+    "bytes": 2795286,
+    "chunking": "kimi",
+    "format": "tiktoken",
+    "license": "other",
+    "pattern": "[\\p{Han}]+|[^\\r\\n\\p{L}\\p{N}]?[\\p{Lu}\\p{Lt}\\p{Lm}\\p{Lo}\\p{M}&&[^\\p{Han}]]*[\\p{Ll}\\p{Lm}\\p{Lo}\\p{M}&&[^\\p{Han}]]+(?i:'s|'t|'re|'ve|'m|'ll|'d)?|[^\\r\\n\\p{L}\\p{N}]?[\\p{Lu}\\p{Lt}\\p{Lm}\\p{Lo}\\p{M}&&[^\\p{Han}]]+[\\p{Ll}\\p{Lm}\\p{Lo}\\p{M}&&[^\\p{Han}]]*(?i:'s|'t|'re|'ve|'m|'ll|'d)?|\\p{N}{1,3}| ?[^\\s\\p{L}\\p{N}]+[\\r\\n]*|\\s*[\\r\\n]+|\\s+(?!\\S)|\\s+",
+    "pattern_sha256": "88394687bd081f55928849b2d140e190c70297660d3fb8b7c54c0e5633b177e3",
+    "pattern_source": "tokenization_kimi.py",
+    "revision": "74797c9c62378b951a1f6fcf5c4631024e9b8bef",
+    "sha256": "b6c497a7469b33ced9c38afb1ad6e47f03f5e5dc05f15930799210ec050c5103",
+    "url": "https://huggingface.co/moonshotai/Kimi-K2.7-Code/resolve/74797c9c62378b951a1f6fcf5c4631024e9b8bef/tiktoken.model"
+  },
+  "moonshotai/Kimi-K3": {
+    "asset_only": true,
+    "bytes": 2795286,
+    "chunking": "kimi",
+    "format": "tiktoken",
+    "license": "other",
+    "pattern": "[\\p{Han}]+|[^\\r\\n\\p{L}\\p{N}]?[\\p{Lu}\\p{Lt}\\p{Lm}\\p{Lo}\\p{M}&&[^\\p{Han}]]*[\\p{Ll}\\p{Lm}\\p{Lo}\\p{M}&&[^\\p{Han}]]+(?i:'s|'t|'re|'ve|'m|'ll|'d)?|[^\\r\\n\\p{L}\\p{N}]?[\\p{Lu}\\p{Lt}\\p{Lm}\\p{Lo}\\p{M}&&[^\\p{Han}]]+[\\p{Ll}\\p{Lm}\\p{Lo}\\p{M}&&[^\\p{Han}]]*(?i:'s|'t|'re|'ve|'m|'ll|'d)?|\\p{N}{1,3}| ?[^\\s\\p{L}\\p{N}]+[\\r\\n]*|\\s*[\\r\\n]+|\\s+(?!\\S)|\\s+",
+    "pattern_sha256": "f28ea66e2d862a2a5814970b2ce40c2f7d8296ff09aed90a7e7def689b906944",
+    "pattern_source": "tokenization_kimi.py",
+    "revision": "0352df43ab9ad7b90c37b473adbcdda2d4a7a66b",
+    "sha256": "b6c497a7469b33ced9c38afb1ad6e47f03f5e5dc05f15930799210ec050c5103",
+    "url": "https://huggingface.co/moonshotai/Kimi-K3/resolve/0352df43ab9ad7b90c37b473adbcdda2d4a7a66b/tiktoken.model"
+  },
+  "moonshotai/Kimi-K3.1-Pro": {
+    "asset_only": true,
+    "bytes": 2795286,
+    "chunking": "kimi",
+    "format": "tiktoken",
+    "license": "other",
+    "pattern": "[\\p{Han}]+|[^\\r\\n\\p{L}\\p{N}]?[\\p{Lu}\\p{Lt}\\p{Lm}\\p{Lo}\\p{M}&&[^\\p{Han}]]*[\\p{Ll}\\p{Lm}\\p{Lo}\\p{M}&&[^\\p{Han}]]+(?i:'s|'t|'re|'ve|'m|'ll|'d)?|[^\\r\\n\\p{L}\\p{N}]?[\\p{Lu}\\p{Lt}\\p{Lm}\\p{Lo}\\p{M}&&[^\\p{Han}]]+[\\p{Ll}\\p{Lm}\\p{Lo}\\p{M}&&[^\\p{Han}]]*(?i:'s|'t|'re|'ve|'m|'ll|'d)?|\\p{N}{1,3}| ?[^\\s\\p{L}\\p{N}]+[\\r\\n]*|\\s*[\\r\\n]+|\\s+(?!\\S)|\\s+",
+    "pattern_sha256": "204ee39fbf13a6d6608b0d3ca1b4b04a14ac5f0a062a7fdee02e61f5d936f9c6",
+    "pattern_source": "tokenization_kimi.py",
+    "revision": "80aff651e9b2d2f5b9f70f92a0a7a77054418e16",
+    "sha256": "b6c497a7469b33ced9c38afb1ad6e47f03f5e5dc05f15930799210ec050c5103",
+    "url": "https://huggingface.co/moonshotai/Kimi-K3.1-Pro/resolve/80aff651e9b2d2f5b9f70f92a0a7a77054418e16/tiktoken.model"
+  },
+  "nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B-BF16": {
+    "asset_only": true,
+    "bytes": 17077484,
+    "license": "other",
+    "revision": "77df655d5e9f8362164ed14dd8b48f8bce657498",
+    "sha256": "623c34567aebb18582765289fbe23d901c62704d6518d71866e0e58db892b5b7"
+  },
+  "nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-BF16": {
+    "asset_only": true,
+    "bytes": 32169626,
+    "license": "other",
+    "revision": "45cdd367821cb229f1484dfa665954f738f710dc",
+    "sha256": "cc8d3a0ce36466ccc1278bf987df5f71db1719b9ca6b4118264f45cb627bfe0f"
+  },
+  "nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16": {
+    "asset_only": true,
+    "bytes": 17077484,
+    "license": "other",
+    "revision": "a9904d24bcc1d289a1950fa9d2b978c47cf903b9",
+    "sha256": "623c34567aebb18582765289fbe23d901c62704d6518d71866e0e58db892b5b7"
+  },
+  "nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16": {
+    "asset_only": true,
+    "bytes": 17077366,
+    "license": "other",
+    "revision": "fb0ee0bc6b3f70342afd8d84cb80dbadbaa8a1fe",
+    "sha256": "d0432ad8b1c2984a2e2dca82e1933e3fd5628df6e95c51fba4c3ee9950dce299"
+  },
+  "nvidia/Nemotron-3-Nano-Omni-30B-A3B-Reasoning-BF16": {
+    "asset_only": true,
+    "bytes": 17077367,
+    "license": "other",
+    "revision": "e5e9932441de940c9a62185c870ea5bcd4cd24e2",
+    "sha256": "e5e7dc84d72e8f248321611c3d6dce23407b135f55f8caf5b26119798d12f85f"
+  },
+  "nvidia/Nemotron-3.5-Content-Safety": {
+    "asset_only": true,
+    "bytes": 33384568,
+    "license": "other",
+    "revision": "35645ed3543b7e7ffaed2e788699e57a5051497c",
+    "sha256": "4667f2089529e8e7657cfb6d1c19910ae71ff5f28aa7ab2ff2763330affad795"
   },
   "sentence-transformers/all-MiniLM-L6-v2": {
     "bytes": 466247,
@@ -361,6 +761,13 @@
     "revision": "e8c3b32edf5434bc2275fc9bab85f82640a19130",
     "sha256": "b8be2c30ba5dd723a6d5ee26d013da103d5408d92ddcb23747622f9e48f1d842"
   },
+  "zai-org/GLM-4-32B-0414": {
+    "asset_only": true,
+    "bytes": 19966496,
+    "license": "mit",
+    "revision": "077b5c2f5c43bd3239fd605a0600229e8facbd4a",
+    "sha256": "76ebeac0d8bd7879ead7b43c16b44981f277e47225de2bd7de9ae1a6cc664a8c"
+  },
   "zai-org/GLM-4.5": {
     "bytes": 19970699,
     "license": "mit",
@@ -373,10 +780,31 @@
     "revision": "a24ceef6ce4f3536971efe9b778bdaa1bab18daa",
     "sha256": "9340665016419c825c4bdabbcc9acc43b7ca2c68ce142724afa829abb1be5efd"
   },
+  "zai-org/GLM-4.5V": {
+    "asset_only": true,
+    "bytes": 19970699,
+    "license": "mit",
+    "revision": "ed47433b37111465ec527affaaddceff371bca04",
+    "sha256": "9340665016419c825c4bdabbcc9acc43b7ca2c68ce142724afa829abb1be5efd"
+  },
   "zai-org/GLM-4.6": {
     "bytes": 19970699,
     "license": "mit",
     "revision": "be72194883d968d7923a07e2f61681ea9a2826d1",
+    "sha256": "9340665016419c825c4bdabbcc9acc43b7ca2c68ce142724afa829abb1be5efd"
+  },
+  "zai-org/GLM-4.6V": {
+    "asset_only": true,
+    "bytes": 19970699,
+    "license": "mit",
+    "revision": "4e2d47eb0b41c5280d8294b17cef9e94fdcfff46",
+    "sha256": "9340665016419c825c4bdabbcc9acc43b7ca2c68ce142724afa829abb1be5efd"
+  },
+  "zai-org/GLM-4.6V-Flash": {
+    "asset_only": true,
+    "bytes": 19970699,
+    "license": "mit",
+    "revision": "411bb4d77144a3f03accbf4b780f5acb8b7cde4e",
     "sha256": "9340665016419c825c4bdabbcc9acc43b7ca2c68ce142724afa829abb1be5efd"
   },
   "zai-org/GLM-4.7": {
@@ -384,6 +812,13 @@
     "license": "mit",
     "revision": "602d01efcdd332c5238ca4bcede555defbe83eb7",
     "sha256": "9340665016419c825c4bdabbcc9acc43b7ca2c68ce142724afa829abb1be5efd"
+  },
+  "zai-org/GLM-4.7-Flash": {
+    "asset_only": true,
+    "bytes": 20217442,
+    "license": "mit",
+    "revision": "7dd20894a642a0aa287e9827cb1a1f7f91386b67",
+    "sha256": "19e773648cb4e65de8660ea6365e10acca112d42a854923df93db4a6f333a82d"
   },
   "zai-org/GLM-5": {
     "bytes": 20217442,
@@ -407,6 +842,13 @@
     "bytes": 20217442,
     "license": "other",
     "revision": "ba32f8c19c8738e2c57c71798c601d477a7bf844",
+    "sha256": "19e773648cb4e65de8660ea6365e10acca112d42a854923df93db4a6f333a82d"
+  },
+  "zai-org/GLM-5.3-Flash": {
+    "asset_only": true,
+    "bytes": 20217442,
+    "license": "mit",
+    "revision": "46a050bec13002ad29ee795c16e61cf4fa3c4a9c",
     "sha256": "19e773648cb4e65de8660ea6365e10acca112d42a854923df93db4a6f333a82d"
   }
 }

@@ -30,14 +30,26 @@ fn catalog_integrity() {
         assert_eq!(lexcount::model(&m.id).unwrap().id, m.id);
         if let Some(repo) = &m.artifact {
             let p = artifact(repo).unwrap();
-            assert_eq!(p.revision.len(), 40);
+            if repo.starts_with("cohere-public/") {
+                assert!(p.revision.parse::<u64>().is_ok());
+                assert!(
+                    p.url
+                        .as_ref()
+                        .unwrap()
+                        .ends_with(&format!("?generation={}", p.revision))
+                );
+            } else {
+                assert_eq!(p.revision.len(), 40);
+            }
             assert_eq!(p.sha256.len(), 64);
         }
         assert_eq!(
             m.artifact.is_some(),
             matches!(
                 m.backend,
-                lexcount::Backend::Artifact | lexcount::Backend::Reference
+                lexcount::Backend::Artifact
+                    | lexcount::Backend::Reference
+                    | lexcount::Backend::Inferred
             )
         );
     }
@@ -134,7 +146,7 @@ fn all_pinned_tokenizers_match_reference() {
     let dir = std::env::var("LEXCOUNT_TEST_CACHE").unwrap();
     let mut seen = HashSet::new();
     for model in models() {
-        if model.backend == lexcount::Backend::Reference {
+        if model.backend != lexcount::Backend::Artifact {
             continue;
         }
         let Some(repo) = &model.artifact else {
@@ -231,5 +243,121 @@ fn gemini_reference_counts() {
         let result = c.text(t.as_str().unwrap()).unwrap();
         assert_eq!(result.tokens, vectors["counts"][key][i].as_u64().unwrap());
         assert_eq!(result.quality, Quality::Estimate);
+    }
+}
+
+#[test]
+fn estimates_identify_measured_and_missing_tokenizers() {
+    for (model, method) in [
+        ("gpt-6-astra", "inferred:o200k_base"),
+        ("qwen4-max", "o200k_base_proxy_missing_asset"),
+        ("grok-4.7", "o200k_base_proxy"),
+    ] {
+        let result = prepare(model).text("hello world").unwrap();
+        assert_eq!(result.quality, Quality::Estimate);
+        assert_eq!(result.method, method);
+        assert!(matches!(
+            Counter::new(
+                model,
+                Options {
+                    exact_text: true,
+                    cache: None
+                }
+            ),
+            Err(Error::ExactUnavailable(_))
+        ));
+    }
+}
+
+#[test]
+#[ignore = "requires the provisioned common-prompt tokenizers"]
+fn shared_corpus_regression() {
+    let cache = std::env::var("LEXCOUNT_TEST_CACHE").unwrap();
+    let selected = std::env::var("LEXCOUNT_TEST_MODELS").ok();
+    let cohort: Vec<String> =
+        serde_json::from_str(include_str!("fixtures/proxy_cohort.json")).unwrap();
+    let mut exercised = 0;
+    for (corpus, report) in [
+        (
+            include_str!("fixtures/common_prompts.json"),
+            include_str!("../docs/common-prompt-results.json"),
+        ),
+        (
+            include_str!("fixtures/tokenizer_edges.json"),
+            include_str!("../docs/tokenizer-edge-results.json"),
+        ),
+    ] {
+        let inputs: Vec<Value> = serde_json::from_str(corpus).unwrap();
+        let results: Value = serde_json::from_str(report).unwrap();
+        assert_eq!(cohort.len(), results["models"].as_object().unwrap().len());
+        for model in &cohort {
+            if selected
+                .as_ref()
+                .is_some_and(|s| !s.split(',').any(|v| v == model))
+            {
+                continue;
+            }
+            let options = Options {
+                cache: Some(Path::new(&cache)),
+                exact_text: false,
+            };
+            let counter = Counter::new(model, options).unwrap();
+            let backend = counter.model().backend;
+            if matches!(
+                backend,
+                lexcount::Backend::Reference | lexcount::Backend::Inferred
+            ) {
+                assert!(matches!(
+                    Counter::new(
+                        model,
+                        Options {
+                            exact_text: true,
+                            ..options
+                        }
+                    ),
+                    Err(Error::ExactUnavailable(_))
+                ));
+            }
+            let expected = &results["models"][model];
+            for (i, input) in inputs.iter().enumerate() {
+                assert_eq!(results["prompts"][i], input["id"]);
+                let output = counter.text(input["text"].as_str().unwrap()).unwrap();
+                assert_eq!(output.method, expected["method"], "{model}");
+                assert_eq!(
+                    output.tokens, expected["tokens"][i],
+                    "{model} {}",
+                    input["id"]
+                );
+                if let Some(truth) = expected["reference_tokens"].as_array() {
+                    assert_eq!(output.tokens, truth[i], "{model} {}", input["id"]);
+                }
+            }
+            exercised += 1;
+        }
+    }
+    assert_eq!(
+        exercised,
+        2 * selected.map_or(cohort.len(), |s| s.split(',').count())
+    );
+}
+
+#[test]
+#[ignore = "requires the Kimi K3.1 Pro tokenizer"]
+fn kimi_long_runs_and_unicode_windows() {
+    let cache = std::env::var("LEXCOUNT_TEST_CACHE").unwrap();
+    let c = Counter::new(
+        "kimi-k3.1-pro",
+        Options {
+            cache: Some(Path::new(&cache)),
+            exact_text: false,
+        },
+    )
+    .unwrap();
+    for (text, expected) in [
+        (" ".repeat(25_005) + "X", 101),
+        ("a 我".repeat(133_333) + "xyz", 400_001),
+        ("<|open|>[BOS]".to_owned(), 8),
+    ] {
+        assert_eq!(c.text(&text).unwrap().tokens, expected);
     }
 }
