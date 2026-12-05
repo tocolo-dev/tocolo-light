@@ -826,7 +826,10 @@
     "released": "2025-06-17",
     "backend": "reference",
     "artifact": "google/gemma_pytorch",
-    "pdf": "gemini25"
+    "pdf": "gemini25",
+    "audio": {
+      "input": "rate32"
+    }
   },
   {
     "id": "gemini-2.5-flash-image",
@@ -843,7 +846,10 @@
     "released": "2025-07-22",
     "backend": "reference",
     "artifact": "google/gemma_pytorch",
-    "pdf": "gemini25"
+    "pdf": "gemini25",
+    "audio": {
+      "input": "rate32"
+    }
   },
   {
     "id": "gemini-2.5-flash-lite-preview-06-17",
@@ -882,7 +888,10 @@
     "released": "2025-06-17",
     "backend": "reference",
     "artifact": "google/gemma_pytorch",
-    "pdf": "gemini25"
+    "pdf": "gemini25",
+    "audio": {
+      "input": "rate32"
+    }
   },
   {
     "id": "gemini-2.5-pro-exp-03-25",
@@ -911,7 +920,10 @@
     "task": "reasoning",
     "released": "2025-12-17",
     "backend": "reference",
-    "artifact": "google/gemma_pytorch"
+    "artifact": "google/gemma_pytorch",
+    "audio": {
+      "input": "rate32"
+    }
   },
   {
     "id": "gemini-3-pro-image",
@@ -942,7 +954,10 @@
     "task": "reasoning",
     "released": "2026-05-07",
     "backend": "reference",
-    "artifact": "google/gemma-4-E4B-it"
+    "artifact": "google/gemma-4-E4B-it",
+    "audio": {
+      "input": "rate32"
+    }
   },
   {
     "id": "gemini-3.1-flash-lite-image",
@@ -981,7 +996,10 @@
     "task": "reasoning",
     "released": "2026-02-19",
     "backend": "reference",
-    "artifact": "google/gemma-4-E4B-it"
+    "artifact": "google/gemma-4-E4B-it",
+    "audio": {
+      "input": "rate32"
+    }
   },
   {
     "id": "gemini-3.1-pro-preview-customtools",
@@ -989,7 +1007,10 @@
     "task": "reasoning",
     "released": "2026-02-19",
     "backend": "reference",
-    "artifact": "google/gemma-4-E4B-it"
+    "artifact": "google/gemma-4-E4B-it",
+    "audio": {
+      "input": "rate32"
+    }
   },
   {
     "id": "gemini-3.5-flash",
@@ -997,7 +1018,10 @@
     "task": "reasoning",
     "released": "2026-05-19",
     "backend": "reference",
-    "artifact": "google/gemma-4-E4B-it"
+    "artifact": "google/gemma-4-E4B-it",
+    "audio": {
+      "input": "rate32"
+    }
   },
   {
     "id": "gemini-3.5-flash-lite",
@@ -1005,7 +1029,10 @@
     "task": "reasoning",
     "released": "2026-07-21",
     "backend": "inferred",
-    "artifact": "google/gemma-4-31B-it"
+    "artifact": "google/gemma-4-31B-it",
+    "audio": {
+      "input": "rate32"
+    }
   },
   {
     "id": "gemini-3.5-live-translate-preview",
@@ -1042,7 +1069,10 @@
     "task": "reasoning",
     "released": "2026-07-21",
     "backend": "inferred",
-    "artifact": "google/gemma_pytorch"
+    "artifact": "google/gemma_pytorch",
+    "audio": {
+      "input": "rate32"
+    }
   },
   {
     "id": "gemini-3.7-flash",
@@ -1050,7 +1080,10 @@
     "task": "reasoning",
     "released": "2026-08-13",
     "backend": "inferred",
-    "artifact": "google/gemma_pytorch"
+    "artifact": "google/gemma_pytorch",
+    "audio": {
+      "input": "rate32"
+    }
   },
   {
     "id": "gemini-3.8-flash",
@@ -1058,7 +1091,10 @@
     "task": "reasoning",
     "released": "2026-09-02",
     "backend": "inferred",
-    "artifact": "google/gemma_pytorch"
+    "artifact": "google/gemma_pytorch",
+    "audio": {
+      "input": "rate32"
+    }
   },
   {
     "id": "gemini-3.8-flash-lite-tts",
@@ -1104,7 +1140,10 @@
     "task": "reasoning",
     "released": "2026-10-13",
     "backend": "inferred",
-    "artifact": "google/gemma_pytorch"
+    "artifact": "google/gemma_pytorch",
+    "audio": {
+      "input": "rate32"
+    }
   },
   {
     "id": "gemini-4-carbon",
@@ -1112,7 +1151,10 @@
     "task": "reasoning",
     "released": "2026-11-10",
     "backend": "inferred",
-    "artifact": "google/gemma_pytorch"
+    "artifact": "google/gemma_pytorch",
+    "audio": {
+      "input": "rate32"
+    }
   },
   {
     "id": "gemini-4-hydrogen",
@@ -1120,7 +1162,10 @@
     "task": "reasoning",
     "released": "2026-11-12",
     "backend": "inferred",
-    "artifact": "google/gemma_pytorch"
+    "artifact": "google/gemma_pytorch",
+    "audio": {
+      "input": "rate32"
+    }
   },
   {
     "id": "gemini-4-live",
@@ -1148,7 +1193,10 @@
     "task": "reasoning",
     "released": "2026-11-18",
     "backend": "inferred",
-    "artifact": "google/gemma_pytorch-gemma2"
+    "artifact": "google/gemma_pytorch-gemma2",
+    "audio": {
+      "input": "rate32"
+    }
   },
   {
     "id": "gemini-embedding-001",
@@ -2248,6 +2296,50 @@
     "backend": "o200k_base"
   },
   {
+    "id": "qwen-audio-3.0-realtime-flash",
+    "provider": "alibaba",
+    "task": "speech_to_speech",
+    "backend": "proxy",
+    "audio": {
+      "input": "qwen12_5",
+      "output": "qwen12_5"
+    },
+    "released": "2026-08-10"
+  },
+  {
+    "id": "qwen-audio-3.0-realtime-plus",
+    "provider": "alibaba",
+    "task": "speech_to_speech",
+    "backend": "proxy",
+    "audio": {
+      "input": "qwen12_5",
+      "output": "qwen12_5"
+    },
+    "released": "2026-08-10"
+  },
+  {
+    "id": "qwen-audio-3.1-realtime-flash",
+    "provider": "alibaba",
+    "task": "speech_to_speech",
+    "backend": "proxy",
+    "audio": {
+      "input": "qwen12_5",
+      "output": "qwen12_5"
+    },
+    "released": "2026-10-27"
+  },
+  {
+    "id": "qwen-audio-3.1-realtime-plus",
+    "provider": "alibaba",
+    "task": "speech_to_speech",
+    "backend": "proxy",
+    "audio": {
+      "input": "qwen12_5",
+      "output": "qwen12_5"
+    },
+    "released": "2026-09-20"
+  },
+  {
     "id": "qwen-flash",
     "provider": "alibaba",
     "task": "reasoning",
@@ -2341,7 +2433,21 @@
     "task": "reasoning",
     "released": "2025-09-15",
     "backend": "reference",
-    "artifact": "Intel/Qwen3-Omni-30B-A3B-Instruct-int4-AutoRound"
+    "artifact": "Intel/Qwen3-Omni-30B-A3B-Instruct-int4-AutoRound",
+    "audio": {
+      "input": "qwen12_5",
+      "output": "qwen12_5"
+    }
+  },
+  {
+    "id": "qwen3-omni-flash-realtime-2025-09-15",
+    "provider": "alibaba",
+    "task": "speech_to_speech",
+    "backend": "proxy",
+    "audio": {
+      "input": "qwen12_5",
+      "output": "qwen12_5"
+    }
   },
   {
     "id": "qwen3-vl-30b-a3b",
@@ -2405,7 +2511,21 @@
     "task": "generation",
     "released": "2026-03-30",
     "backend": "reference",
-    "artifact": "Qwen/Qwen3.5-27B"
+    "artifact": "Qwen/Qwen3.5-27B",
+    "audio": {
+      "input": "qwen7",
+      "output": "qwen12_5"
+    }
+  },
+  {
+    "id": "qwen3.5-omni-flash-realtime",
+    "provider": "alibaba",
+    "task": "speech_to_speech",
+    "backend": "proxy",
+    "audio": {
+      "input": "qwen7",
+      "output": "qwen12_5"
+    }
   },
   {
     "id": "qwen3.5-omni-plus",
@@ -2413,7 +2533,21 @@
     "task": "generation",
     "released": "2026-03-30",
     "backend": "reference",
-    "artifact": "Qwen/Qwen3.5-27B"
+    "artifact": "Qwen/Qwen3.5-27B",
+    "audio": {
+      "input": "qwen7",
+      "output": "qwen12_5"
+    }
+  },
+  {
+    "id": "qwen3.5-omni-plus-realtime",
+    "provider": "alibaba",
+    "task": "speech_to_speech",
+    "backend": "proxy",
+    "audio": {
+      "input": "qwen7",
+      "output": "qwen12_5"
+    }
   },
   {
     "id": "qwen3.5-plus",
@@ -2501,7 +2635,21 @@
     "task": "reasoning",
     "released": "2026-09-17",
     "backend": "inferred",
-    "artifact": "Qwen/Qwen3.8-2.4T-A95B"
+    "artifact": "Qwen/Qwen3.8-2.4T-A95B",
+    "audio": {
+      "input": "qwen7"
+    }
+  },
+  {
+    "id": "qwen3.8-omni-flash-realtime",
+    "provider": "alibaba",
+    "task": "speech_to_speech",
+    "backend": "proxy",
+    "audio": {
+      "input": "qwen7",
+      "output": "qwen12_5"
+    },
+    "released": "2026-09-21"
   },
   {
     "id": "qwen4-35b-a3b",

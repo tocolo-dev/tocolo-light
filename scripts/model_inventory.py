@@ -37,6 +37,9 @@ audio_labels = {
     "rate10": "10 tokens/s",
     "rate20": "20 tokens/s",
     "rate25": "25 tokens/s",
+    "rate32": "Gemini Developer API, 32 tokens/s",
+    "qwen7": "7 tokens/s, 1 s minimum",
+    "qwen12_5": "12.5 tokens/s, 1 s minimum",
     "qwen3_asr": "Encoder positions",
     "fish_dac": "Semantic codec frames",
 }

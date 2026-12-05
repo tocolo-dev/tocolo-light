@@ -292,6 +292,91 @@
     "source": "https://huggingface.co/inclusionAI/Ling-3.1-flash/tree/c252f7838ab7192c982ec503f3a32b32bad0bd1f",
     "released": "2026-10-22"
   },
+  "qwen-audio-3.0-realtime-flash": {
+    "provider": "alibaba",
+    "task": "speech_to_speech",
+    "backend": "proxy",
+    "audio": {
+      "input": "qwen12_5",
+      "output": "qwen12_5"
+    },
+    "source": "https://docs.qwencloud.com/developer-guides/getting-started/model-prices#realtime-voice-chat",
+    "released": "2026-08-10"
+  },
+  "qwen-audio-3.0-realtime-plus": {
+    "provider": "alibaba",
+    "task": "speech_to_speech",
+    "backend": "proxy",
+    "audio": {
+      "input": "qwen12_5",
+      "output": "qwen12_5"
+    },
+    "source": "https://docs.qwencloud.com/developer-guides/getting-started/model-prices#realtime-voice-chat",
+    "released": "2026-08-10"
+  },
+  "qwen-audio-3.1-realtime-flash": {
+    "provider": "alibaba",
+    "task": "speech_to_speech",
+    "backend": "proxy",
+    "audio": {
+      "input": "qwen12_5",
+      "output": "qwen12_5"
+    },
+    "source": "https://docs.qwencloud.com/developer-guides/getting-started/model-prices#realtime-voice-chat",
+    "released": "2026-10-27"
+  },
+  "qwen-audio-3.1-realtime-plus": {
+    "provider": "alibaba",
+    "task": "speech_to_speech",
+    "backend": "proxy",
+    "audio": {
+      "input": "qwen12_5",
+      "output": "qwen12_5"
+    },
+    "source": "https://docs.qwencloud.com/developer-guides/getting-started/model-prices#realtime-voice-chat",
+    "released": "2026-09-20"
+  },
+  "qwen3-omni-flash-realtime-2025-09-15": {
+    "provider": "alibaba",
+    "task": "speech_to_speech",
+    "backend": "proxy",
+    "audio": {
+      "input": "qwen12_5",
+      "output": "qwen12_5"
+    },
+    "source": "https://docs.qwencloud.com/developer-guides/speech/realtime-multimodal-speech"
+  },
+  "qwen3.5-omni-flash-realtime": {
+    "provider": "alibaba",
+    "task": "speech_to_speech",
+    "backend": "proxy",
+    "audio": {
+      "input": "qwen7",
+      "output": "qwen12_5"
+    },
+    "source": "https://docs.qwencloud.com/developer-guides/speech/realtime-multimodal-speech"
+  },
+  "qwen3.5-omni-plus-realtime": {
+    "provider": "alibaba",
+    "task": "speech_to_speech",
+    "backend": "proxy",
+    "audio": {
+      "input": "qwen7",
+      "output": "qwen12_5"
+    },
+    "source": "https://docs.qwencloud.com/developer-guides/speech/realtime-multimodal-speech"
+  },
+  "qwen3.8-omni-flash-realtime": {
+    "provider": "alibaba",
+    "task": "speech_to_speech",
+    "backend": "proxy",
+    "audio": {
+      "input": "qwen7",
+      "output": "qwen12_5"
+    },
+    "source": "https://docs.qwencloud.com/developer-guides/speech/realtime-multimodal-speech",
+    "released": "2026-09-21"
+  },
   "stepfun-ai/Step-5-Preview": {
     "provider": "stepfun-ai",
     "task": "reasoning",

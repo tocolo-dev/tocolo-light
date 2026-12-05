@@ -52,6 +52,9 @@ for model in json.loads((fixtures.parents[1] / "data" / "models.json").read_byte
                 "rate10": 10,
                 "rate20": 20,
                 "rate25": 25,
+                "rate32": 32,
+                "qwen7": 7,
+                "qwen12_5": 13,
                 "fish_dac": 22,
                 "qwen3_asr": 13,
             }[rule]

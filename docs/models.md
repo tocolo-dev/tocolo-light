@@ -1,6 +1,6 @@
 # Model inventory
 
-The catalog contains 349 case-sensitive IDs. The cohort column identifies the 152 IDs that used the generic estimator in 1.1.0. An external tokenizer must be installed to use its counts. The two diagnostic columns show exact matches divided by comparisons on the same 50 strings. One compares with a provider SDK or checkpoint, the other with archived hosted usage. A dash means the corresponding evidence is unavailable in this suite. [Diagnostic measurements](diagnostic-validation.md) · [Validation by model](proxy-coverage.md) · [Artifact hashes, revisions and terms](../data/artifacts.json)
+The catalog contains 357 case-sensitive IDs. The cohort column identifies the 152 IDs that used the generic estimator in 1.1.0. An external tokenizer must be installed to use its counts. The two diagnostic columns show exact matches divided by comparisons on the same 50 strings. One compares with a provider SDK or checkpoint, the other with archived hosted usage. A dash means the corresponding evidence is unavailable in this suite. [Diagnostic measurements](diagnostic-validation.md) · [Validation by model](proxy-coverage.md) · [Artifact hashes, revisions and terms](../data/artifacts.json)
 
 ## Audio
 
@@ -11,18 +11,34 @@ Rules apply to a single contiguous clip. [Units, sources and limits](speech-and-
 | `Qwen/Qwen3-ASR-0.6B-hf` | Encoder positions | — |
 | `Qwen/Qwen3-ASR-1.7B-hf` | Encoder positions | — |
 | `fishaudio/drama-3` | Semantic codec frames | Semantic codec frames |
+| `gemini-2.5-flash` | Gemini Developer API, 32 tokens/s | — |
+| `gemini-2.5-flash-lite` | Gemini Developer API, 32 tokens/s | — |
 | `gemini-2.5-flash-preview-tts` | — | 25 tokens/s |
+| `gemini-2.5-pro` | Gemini Developer API, 32 tokens/s | — |
+| `gemini-3-flash-preview` | Gemini Developer API, 32 tokens/s | — |
+| `gemini-3.1-flash-lite` | Gemini Developer API, 32 tokens/s | — |
 | `gemini-3.1-flash-live-preview` | 25 tokens/s | 25 tokens/s |
 | `gemini-3.1-flash-tts-preview` | — | 25 tokens/s |
+| `gemini-3.1-pro-preview` | Gemini Developer API, 32 tokens/s | — |
+| `gemini-3.1-pro-preview-customtools` | Gemini Developer API, 32 tokens/s | — |
+| `gemini-3.5-flash` | Gemini Developer API, 32 tokens/s | — |
+| `gemini-3.5-flash-lite` | Gemini Developer API, 32 tokens/s | — |
 | `gemini-3.5-live-translate-preview` | 25 tokens/s | 25 tokens/s |
 | `gemini-3.5-transcribe` | 25 tokens/s | — |
 | `gemini-3.5-transcribe-live` | 25 tokens/s | — |
+| `gemini-3.6-flash` | Gemini Developer API, 32 tokens/s | — |
+| `gemini-3.7-flash` | Gemini Developer API, 32 tokens/s | — |
+| `gemini-3.8-flash` | Gemini Developer API, 32 tokens/s | — |
 | `gemini-3.8-flash-lite-tts` | — | 25 tokens/s |
 | `gemini-3.8-flash-tts` | — | 25 tokens/s |
 | `gemini-3.8-live` | 25 tokens/s | 25 tokens/s |
 | `gemini-3.8-live-extended-thinking` | 25 tokens/s | 25 tokens/s |
+| `gemini-4-argon` | Gemini Developer API, 32 tokens/s | — |
+| `gemini-4-carbon` | Gemini Developer API, 32 tokens/s | — |
+| `gemini-4-hydrogen` | Gemini Developer API, 32 tokens/s | — |
 | `gemini-4-live` | 25 tokens/s | 25 tokens/s |
 | `gemini-4-live-translate` | 25 tokens/s | 25 tokens/s |
+| `gemini-4-neon` | Gemini Developer API, 32 tokens/s | — |
 | `gpt-4o-mini-tts` | — | 25 tokens/s |
 | `gpt-audio-1.5` | — | 20 tokens/s |
 | `gpt-audio-mini` | — | 20 tokens/s |
@@ -32,12 +48,24 @@ Rules apply to a single contiguous clip. [Units, sources and limits](speech-and-
 | `gpt-realtime-2.1` | 10 tokens/s | 20 tokens/s |
 | `gpt-realtime-2.1-mini` | 10 tokens/s | 20 tokens/s |
 | `gpt-realtime-mini` | 10 tokens/s | 20 tokens/s |
+| `qwen-audio-3.0-realtime-flash` | 12.5 tokens/s, 1 s minimum | 12.5 tokens/s, 1 s minimum |
+| `qwen-audio-3.0-realtime-plus` | 12.5 tokens/s, 1 s minimum | 12.5 tokens/s, 1 s minimum |
+| `qwen-audio-3.1-realtime-flash` | 12.5 tokens/s, 1 s minimum | 12.5 tokens/s, 1 s minimum |
+| `qwen-audio-3.1-realtime-plus` | 12.5 tokens/s, 1 s minimum | 12.5 tokens/s, 1 s minimum |
+| `qwen3-omni-flash` | 12.5 tokens/s, 1 s minimum | 12.5 tokens/s, 1 s minimum |
+| `qwen3-omni-flash-realtime-2025-09-15` | 12.5 tokens/s, 1 s minimum | 12.5 tokens/s, 1 s minimum |
+| `qwen3.5-omni-flash` | 7 tokens/s, 1 s minimum | 12.5 tokens/s, 1 s minimum |
+| `qwen3.5-omni-flash-realtime` | 7 tokens/s, 1 s minimum | 12.5 tokens/s, 1 s minimum |
+| `qwen3.5-omni-plus` | 7 tokens/s, 1 s minimum | 12.5 tokens/s, 1 s minimum |
+| `qwen3.5-omni-plus-realtime` | 7 tokens/s, 1 s minimum | 12.5 tokens/s, 1 s minimum |
+| `qwen3.8-omni-flash` | 7 tokens/s, 1 s minimum | — |
+| `qwen3.8-omni-flash-realtime` | 7 tokens/s, 1 s minimum | 12.5 tokens/s, 1 s minimum |
 
 ## Text
 
 | Provider or repository namespace | Catalog IDs | Generic estimates |
 | --- | ---: | ---: |
-| [alibaba](#alibaba) | 34 | 0 |
+| [alibaba](#alibaba) | 42 | 8 |
 | [amazon-bedrock](#amazon-bedrock) | 12 | 0 |
 | [Amazon-FMR](#amazon-fmr) | 3 | 0 |
 | [anthropic](#anthropic) | 20 | 0 |
@@ -74,6 +102,10 @@ Rules apply to a single contiguous clip. [Units, sources and limits](speech-and-
 
 | Identifier | Task | Text method | External tokenizer | In cohort | SDK or checkpoint | Hosted |
 | --- | --- | --- | --- | --- | ---: | ---: |
+| `qwen-audio-3.0-realtime-flash` | speech_to_speech | Generic estimate | — | — | — | — |
+| `qwen-audio-3.0-realtime-plus` | speech_to_speech | Generic estimate | — | — | — | — |
+| `qwen-audio-3.1-realtime-flash` | speech_to_speech | Generic estimate | — | — | — | — |
+| `qwen-audio-3.1-realtime-plus` | speech_to_speech | Generic estimate | — | — | — | — |
 | `qwen-flash` | reasoning | [Partially matched family tokenizer](https://github.com/belliedmonkey/belliedmonkey-translator/issues/592#issuecomment-6183546218) | `Qwen/Qwen3-8B` | Yes | — | — |
 | `qwen-flash-character` | generation | [Partially matched family tokenizer](https://help.aliyun.com/zh/model-studio/role-play) | `Qwen/Qwen3-8B` | Yes | — | — |
 | `qwen-max` | generation | [DashScope SDK reference](https://github.com/dashscope/dashscope-sdk-python/blob/6ecd574b90d3e02a2de3710032616d956fe14733/dashscope/legacy_1x/tokenizers/tokenizer.py) | `Qwen/Qwen-7B-Chat` | Yes | 50/50 | — |
@@ -86,6 +118,7 @@ Rules apply to a single contiguous clip. [Units, sources and limits](speech-and-
 | `qwen-vl-ocr` | generation | [Estimate from documented model family](https://docs.qwencloud.com/developer-guides/multimodal/ocr) | `Qwen/Qwen3-VL-30B-A3B-Instruct` | Yes | — | — |
 | `qwen3-coder-flash` | generation | [Inferred family tokenizer](https://yfarmx.com/api/model-compare?a=qwen%2Fqwen3-coder-flash&b=qwen%2Fqwen3-coder-30b-a3b-instruct) | `Qwen/Qwen3-Coder-30B-A3B-Instruct` | Yes | — | 50/50 |
 | `qwen3-omni-flash` | reasoning | [Checkpoint or SDK reference](https://arxiv.org/html/2509.17765v1#S2.SS3) | `Intel/Qwen3-Omni-30B-A3B-Instruct-int4-AutoRound` | Yes | 50/50 | — |
+| `qwen3-omni-flash-realtime-2025-09-15` | speech_to_speech | Generic estimate | — | — | — | — |
 | `qwen3-vl-30b-a3b` | reasoning | [Checkpoint or SDK reference](https://huggingface.co/Qwen/Qwen3-VL-30B-A3B-Instruct/tree/9c4b90e1e4ba969fd3b5378b57d966d725f1b86c) | `Qwen/Qwen3-VL-30B-A3B-Instruct` | Yes | 50/50 | — |
 | `qwen3-vl-plus` | reasoning | [Partially matched family tokenizer](https://github.com/agentjido/req_llm/blob/d1acc6d278ac2fe20ab01dc9226efdc5513f0d3f/test/support/fixtures/zenmux/qwen_qwen3_vl_plus/basic.json) | `Qwen/Qwen3-VL-30B-A3B-Instruct` | Yes | — | — |
 | `qwen3.5-122b-a10b` | reasoning | [Checkpoint or SDK reference](https://huggingface.co/Qwen/Qwen3.5-122B-A10B/tree/dc4d348443bc740c68e2d77492492c11606384d5) | `Qwen/Qwen3.5-122B-A10B` | Yes | 50/50 | 46/48 |
@@ -94,7 +127,9 @@ Rules apply to a single contiguous clip. [Units, sources and limits](speech-and-
 | `qwen3.5-397b-a17b` | reasoning | Published tokenizer | `Qwen/Qwen3.5-397B-A17B` | — | — | — |
 | `qwen3.5-flash` | reasoning | [Checkpoint or SDK reference](https://huggingface.co/Qwen/Qwen3.5-35B-A3B/tree/2508b2437e382c605eb0fc52b83f5545960f6b4a) | `Qwen/Qwen3.5-35B-A3B` | Yes | 50/50 | — |
 | `qwen3.5-omni-flash` | generation | [Checkpoint or SDK reference](https://arxiv.org/html/2604.15804v1#S2.SS3) | `Qwen/Qwen3.5-27B` | Yes | 50/50 | — |
+| `qwen3.5-omni-flash-realtime` | speech_to_speech | Generic estimate | — | — | — | — |
 | `qwen3.5-omni-plus` | generation | [Checkpoint or SDK reference](https://arxiv.org/html/2604.15804v1#S2.SS3) | `Qwen/Qwen3.5-27B` | Yes | 50/50 | — |
+| `qwen3.5-omni-plus-realtime` | speech_to_speech | Generic estimate | — | — | — | — |
 | `qwen3.5-plus` | reasoning | [Checkpoint or SDK reference](https://huggingface.co/Qwen/Qwen3.5-397B-A17B/tree/8472618112abcbd45acbcdc58436aff4233c23f7) | `Qwen/Qwen3.5-397B-A17B` | Yes | 50/50 | — |
 | `qwen3.6-27b` | reasoning | Published tokenizer | `Qwen/Qwen3.6-27B` | — | — | — |
 | `qwen3.6-35b-a3b` | reasoning | [Checkpoint or SDK reference](https://huggingface.co/Qwen/Qwen3.6-35B-A3B/tree/345d467b117d1fd5eda9b879a5988de9ae5f47a7) | `Qwen/Qwen3.6-35B-A3B` | Yes | 50/50 | 46/50 |
@@ -106,6 +141,7 @@ Rules apply to a single contiguous clip. [Units, sources and limits](speech-and-
 | `qwen3.8-flash` | reasoning | [Checkpoint or SDK reference](https://huggingface.co/Qwen/Qwen3.8-Flash-Next/tree/812d96e10a0dd82b69d749e68693698cf6c36daa) | `Qwen/Qwen3.8-Flash-Next` | Yes | 50/50 | 48/50 |
 | `qwen3.8-max` | reasoning | [Checkpoint or SDK reference](https://huggingface.co/Qwen/Qwen3.8-2.4T-A95B/tree/4f885e51d6bbfee5866446d56d3f96f336c39723) | `Qwen/Qwen3.8-2.4T-A95B` | Yes | 50/50 | 48/50 |
 | `qwen3.8-omni-flash` | reasoning | [Inferred family tokenizer](https://yfarmx.com/api/model-compare?a=qwen%2Fqwen3.8-omni-flash&b=qwen%2Fqwen3.8-2.4t-a95b) | `Qwen/Qwen3.8-2.4T-A95B` | Yes | — | 45/49 |
+| `qwen3.8-omni-flash-realtime` | speech_to_speech | Generic estimate | — | — | — | — |
 | `qwen4-35b-a3b` | reasoning | [Checkpoint or SDK reference](https://huggingface.co/Qwen/Qwen4-35B-A3B/tree/849378c8db0d4537b7c6731738147378729d8920) | `Qwen/Qwen4-35B-A3B` | Yes | 50/50 | — |
 | `qwen4-max` | reasoning | [Inferred family tokenizer](https://huggingface.co/datasets/AJ-Gonzalez/qwen4-max-reasoning-250x/tree/5cd665c093f54824bf202f2240e0f6613c468c94) | `Qwen/Qwen4-35B-A3B` | Yes | — | — |
 

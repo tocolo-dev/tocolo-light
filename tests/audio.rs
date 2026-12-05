@@ -132,3 +132,63 @@ fn wav_counts_channel_frames_and_rejects_truncation() {
     assert!(matches!(c.wav_file(&path, Input), Err(Error::Invalid(_))));
     std::fs::remove_file(path).unwrap();
 }
+
+#[test]
+fn gemini_developer_and_qwen_follow_model_specific_directions() {
+    let flash = model("gemini-2.5-flash");
+    for (frames, expected) in [
+        (0, 0),
+        (1, 1),
+        (750, 1),
+        (751, 2),
+        (88_800, 119),
+        (103_680, 139),
+    ] {
+        let count = flash.audio(frames, 24_000, Input).unwrap();
+        assert_eq!((count.tokens, count.quality), (expected, Quality::Estimate));
+    }
+    assert!(matches!(
+        model("gemini-4-neon").audio(24_000, 24_000, Output),
+        Err(Error::Unsupported(_))
+    ));
+    let omni = model("qwen3.5-omni-plus-realtime");
+    for (frames, input, output) in [
+        (0, 0, 0),
+        (1, 7, 13),
+        (24_000, 7, 13),
+        (24_001, 8, 13),
+        (48_000, 14, 25),
+        (240_000, 70, 125),
+    ] {
+        assert_eq!(omni.audio(frames, 24_000, Input).unwrap().tokens, input);
+        assert_eq!(omni.audio(frames, 24_000, Output).unwrap().tokens, output);
+    }
+    assert_eq!(
+        model("qwen-audio-3.1-realtime-plus")
+            .audio(240_000, 24_000, Input)
+            .unwrap()
+            .tokens,
+        125
+    );
+    assert!(matches!(
+        model("qwen3.8-omni-flash").audio(24_000, 24_000, Output),
+        Err(Error::Unsupported(_))
+    ));
+}
+
+#[test]
+fn wav_with_streamed_sizes_uses_complete_pcm_frames_to_eof() {
+    let path = std::env::temp_dir().join(format!("lexcount-streamed-{}.wav", std::process::id()));
+    let mut bytes = b"RIFF\xff\xff\xff\xffWAVEfmt \x10\0\0\0\x01\0\x01\0\xc0\x5d\0\0\x80\xbb\0\0\x02\0\x10\0data\xff\xff\xff\xff".to_vec();
+    bytes.resize(bytes.len() + 88_800 * 2, 0);
+    std::fs::write(&path, &bytes).unwrap();
+    let model = model("gemini-2.5-flash");
+    assert_eq!(model.wav_file(&path, Input).unwrap().tokens, 119);
+    bytes.pop();
+    std::fs::write(&path, &bytes).unwrap();
+    assert!(matches!(
+        model.wav_file(&path, Input),
+        Err(Error::Invalid(_))
+    ));
+    std::fs::remove_file(path).unwrap();
+}

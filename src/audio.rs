@@ -18,6 +18,9 @@ pub enum AudioMethod {
     Rate10,
     Rate20,
     Rate25,
+    Rate32,
+    Qwen7,
+    Qwen12_5,
     Qwen3Asr,
     FishDac,
 }
@@ -80,13 +83,34 @@ impl Counter {
                 (frames.div_ceil(2048), quality, "fish_dac_semantic_frames")
             }
             AudioMethod::Rate10 => {
-                duration_count(frames, sample_rate, 10, "audio_10_tokens_per_second")?
+                duration_count(frames, sample_rate, 10, 1, "audio_10_tokens_per_second")?
             }
             AudioMethod::Rate20 => {
-                duration_count(frames, sample_rate, 20, "audio_20_tokens_per_second")?
+                duration_count(frames, sample_rate, 20, 1, "audio_20_tokens_per_second")?
             }
             AudioMethod::Rate25 => {
-                duration_count(frames, sample_rate, 25, "audio_25_tokens_per_second")?
+                duration_count(frames, sample_rate, 25, 1, "audio_25_tokens_per_second")?
+            }
+            AudioMethod::Rate32 => duration_count(
+                frames,
+                sample_rate,
+                32,
+                1,
+                "gemini_developer_audio_32_tokens_per_second",
+            )?,
+            AudioMethod::Qwen7 | AudioMethod::Qwen12_5 => {
+                // An absent clip contributes zero. For a submitted clip Qwen
+                // applies a one-second minimum before conversion to tokens.
+                let billable = if frames == 0 {
+                    0
+                } else {
+                    frames.max(u64::from(sample_rate))
+                };
+                let (n, d, name) = match method {
+                    AudioMethod::Qwen7 => (7, 1, "qwen_audio_7_tokens_per_second"),
+                    _ => (25, 2, "qwen_audio_12_5_tokens_per_second"),
+                };
+                duration_count(billable, sample_rate, n, d, name)?
             }
         };
         Ok(Count {
@@ -103,11 +127,7 @@ impl Counter {
         direction: AudioDirection,
     ) -> Result<Count, Error> {
         let file = std::fs::File::open(path)?;
-        let size = file.metadata()?.len();
-        let wav = hound::WavReader::new(std::io::BufReader::new(file))
-            .map_err(|e| Error::Invalid(format!("invalid WAV: {e}")))?;
-        let spec = wav.spec();
-        let duration = wav.duration();
+        let (spec, duration) = wav_layout(file)?;
         if spec.channels != 1
             && matches!(
                 self.model.audio.as_ref().and_then(|a| match direction {
@@ -119,27 +139,60 @@ impl Counter {
         {
             return Err(Error::Invalid("this processor expects a mono WAV".into()));
         }
-        // WavReader leaves the stream at the first sample. The RIFF data
-        // chunk's four-byte size immediately precedes that position.
-        let mut reader = wav.into_inner();
-        let start = reader.stream_position()?;
-        reader.seek(SeekFrom::Current(-4))?;
-        let mut length = [0u8; 4];
-        reader.read_exact(&mut length)?;
-        if u64::from(u32::from_le_bytes(length)) > size.saturating_sub(start) {
-            return Err(Error::Invalid("truncated WAV data".into()));
-        }
         self.audio(duration.into(), spec.sample_rate, direction)
+    }
+}
+
+/// Some pipe writers leave both the RIFF and data sizes at 0xffffffff.
+/// In that case the terminal data chunk runs to EOF. Give hound the actual
+/// length so it can validate the format, block alignment and number of frames.
+fn wav_layout(file: std::fs::File) -> Result<(hound::WavSpec, u32), Error> {
+    let size = file.metadata()?.len();
+    let mut reader = std::io::BufReader::new(file);
+    let invalid = |e: hound::Error| Error::Invalid(format!("invalid WAV: {e}"));
+    let riff_size = hound::read_wave_header(&mut reader).map_err(invalid)?;
+    loop {
+        let mut chunk = [0; 8];
+        reader
+            .read_exact(&mut chunk)
+            .map_err(|e| Error::Invalid(format!("incomplete WAV chunk: {e}")))?;
+        let start = reader.stream_position()?;
+        let declared = u32::from_le_bytes(chunk[4..].try_into().unwrap());
+        let remaining = size.saturating_sub(start);
+        if &chunk[..4] == b"data" {
+            let len = if declared == u32::MAX && riff_size == u64::from(u32::MAX) + 8 {
+                u32::try_from(remaining)
+                    .map_err(|_| Error::Invalid("WAV data exceeds RIFF capacity".into()))?
+            } else {
+                declared
+            };
+            if u64::from(len) > remaining {
+                return Err(Error::Invalid("truncated WAV data".into()));
+            }
+            reader.rewind()?;
+            // The format parser stops at the data payload. No sample read or decode.
+            let header = reader
+                .take(start - 4)
+                .chain(std::io::Cursor::new(len.to_le_bytes()));
+            let wav = hound::WavReader::new(header).map_err(invalid)?;
+            return Ok((wav.spec(), wav.duration()));
+        }
+        let padded = u64::from(declared) + u64::from(declared % 2);
+        if padded > remaining {
+            return Err(Error::Invalid("truncated WAV chunk".into()));
+        }
+        reader.seek(SeekFrom::Current(padded as i64))?;
     }
 }
 
 fn duration_count(
     frames: u64,
     sample_rate: u32,
-    rate: u128,
+    numerator: u128,
+    denominator: u128,
     name: &'static str,
 ) -> Result<(u64, Quality, &'static str), Error> {
-    let value = (u128::from(frames) * rate).div_ceil(u128::from(sample_rate));
+    let value = (u128::from(frames) * numerator).div_ceil(u128::from(sample_rate) * denominator);
     let count =
         u64::try_from(value).map_err(|_| Error::Invalid("audio count exceeds u64".into()))?;
     Ok((count, Quality::Estimate, name))

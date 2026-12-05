@@ -245,6 +245,35 @@ for name, entry in json.loads(
         raise ValueError(f"Unknown tokenizer for {name}")
     models[name] = {"id": name, **{k: v for k, v in entry.items() if k != "source"}}
 
+# Reviewed standard audio-understanding routes. Live, TTS, embedding and
+# Decisions use separate modalities and metering.
+# https://ai.google.dev/gemini-api/docs/audio
+for name in (
+    "gemini-2.5-flash",
+    "gemini-2.5-flash-lite",
+    "gemini-2.5-pro",
+    "gemini-3-flash-preview",
+    "gemini-3.1-flash-lite",
+    "gemini-3.1-pro-preview",
+    "gemini-3.1-pro-preview-customtools",
+    "gemini-3.5-flash",
+    "gemini-3.5-flash-lite",
+    "gemini-3.6-flash",
+    "gemini-3.7-flash",
+    "gemini-3.8-flash",
+    "gemini-4-argon",
+    "gemini-4-carbon",
+    "gemini-4-hydrogen",
+    "gemini-4-neon",
+):
+    models[name]["audio"] = {"input": "rate32"}
+
+# https://docs.qwencloud.com/developer-guides/speech/multimodal-speech
+for name in ("qwen3.5-omni-flash", "qwen3.5-omni-plus"):
+    models[name]["audio"] = {"input": "qwen7", "output": "qwen12_5"}
+models["qwen3-omni-flash"]["audio"] = {"input": "qwen12_5", "output": "qwen12_5"}
+models["qwen3.8-omni-flash"]["audio"] = {"input": "qwen7"}
+
 (ROOT / "data/models.json").write_text(
     json.dumps(sorted(models.values(), key=lambda m: m["id"]), indent=2) + "\n"
 )
