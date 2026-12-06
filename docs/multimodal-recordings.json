@@ -137,6 +137,33 @@
           ]
         }
       },
+      "whisper_padded_encoder_positions/formula": {
+        "counts": [
+          1500,
+          1500,
+          1500,
+          1500,
+          1500,
+          1500,
+          1500,
+          1500,
+          1500,
+          1500,
+          1500,
+          1500,
+          1500,
+          1500,
+          null
+        ],
+        "models_by_direction": {
+          "input": [
+            "distil-whisper/distil-large-v3",
+            "distil-whisper/distil-large-v3.5",
+            "openai/whisper-large-v3",
+            "openai/whisper-large-v3-turbo"
+          ]
+        }
+      },
       "fish_dac_semantic_frames/formula": {
         "counts": [
           0,
@@ -328,6 +355,54 @@
           ]
         }
       },
+      "phonon_output_latent_frames/estimate": {
+        "counts": [
+          0,
+          1,
+          1,
+          1,
+          2,
+          7,
+          13,
+          13,
+          13,
+          13,
+          25,
+          47,
+          54,
+          125,
+          750
+        ],
+        "models_by_direction": {
+          "output": [
+            "gradium/phonon-31m-en"
+          ]
+        }
+      },
+      "muse_spark_open_audio_positions/formula": {
+        "counts": [
+          0,
+          1,
+          1,
+          1,
+          2,
+          7,
+          13,
+          13,
+          13,
+          13,
+          25,
+          47,
+          54,
+          125,
+          750
+        ],
+        "models_by_direction": {
+          "input": [
+            "meta-models/Muse-Spark-Open-816B-A42B"
+          ]
+        }
+      },
       "voxtral_2507_padded_positions/formula": {
         "counts": [
           0,
@@ -351,6 +426,78 @@
             "mistralai/Voxtral-Small-24B-2507",
             "voxtral-small-2507",
             "voxtral-small-latest"
+          ]
+        }
+      },
+      "nemotron_transcribe_audio_positions/formula": {
+        "counts": [
+          0,
+          1,
+          1,
+          1,
+          2,
+          7,
+          13,
+          13,
+          13,
+          13,
+          25,
+          47,
+          54,
+          125,
+          750
+        ],
+        "models_by_direction": {
+          "input": [
+            "nvidia/NVIDIA-Nemotron-3.5-Transcribe-30B-A4B"
+          ]
+        }
+      },
+      "parakeet_v2_nemo_encoder_positions/formula": {
+        "counts": [
+          null,
+          null,
+          1,
+          2,
+          2,
+          7,
+          13,
+          13,
+          13,
+          14,
+          26,
+          47,
+          55,
+          126,
+          751
+        ],
+        "models_by_direction": {
+          "input": [
+            "nvidia/parakeet-tdt-0.6b-v2"
+          ]
+        }
+      },
+      "parakeet_v3_transformers_encoder_positions/formula": {
+        "counts": [
+          0,
+          1,
+          1,
+          1,
+          2,
+          7,
+          13,
+          13,
+          13,
+          13,
+          25,
+          47,
+          54,
+          125,
+          750
+        ],
+        "models_by_direction": {
+          "input": [
+            "nvidia/parakeet-tdt-0.6b-v3"
           ]
         }
       },
@@ -396,6 +543,30 @@
           ]
         }
       },
+      "qwen_tts_next_original_audio_200_per_second/estimate": {
+        "counts": [
+          0,
+          2,
+          8,
+          16,
+          24,
+          100,
+          198,
+          200,
+          202,
+          208,
+          400,
+          740,
+          864,
+          2000,
+          12000
+        ],
+        "models_by_direction": {
+          "output": [
+            "qwen-audio-3.1-tts-next"
+          ]
+        }
+      },
       "qwen_audio_7_tokens_per_second/estimate": {
         "counts": [
           0,
@@ -422,6 +593,30 @@
             "qwen3.5-omni-plus-realtime",
             "qwen3.8-omni-flash",
             "qwen3.8-omni-flash-realtime"
+          ]
+        }
+      },
+      "sov_transcribe_audio_positions/formula": {
+        "counts": [
+          375,
+          375,
+          375,
+          375,
+          375,
+          375,
+          375,
+          375,
+          375,
+          375,
+          375,
+          375,
+          375,
+          375,
+          750
+        ],
+        "models_by_direction": {
+          "input": [
+            "salesforce-sovereign-intelligence/SOV-Transcribe-1"
           ]
         }
       },

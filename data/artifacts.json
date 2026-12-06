@@ -623,6 +623,18 @@
     "revision": "08c8657f02291e11b6f6b63e0e16014f8e748518",
     "sha256": "c90dfa01249db1be4245780a052ede752e1361c612ac6d08e2bdada7d599476b"
   },
+  "distil-whisper/distil-large-v3": {
+    "revision": "8d451f7dd78e428d06b6b2f4ee2b2b43f24932f5",
+    "sha256": "6d8cbd7cd0d8d5815e478dac67b85a26bbe77c1f5e0c6d76d1ce2abc0e5f21ca",
+    "bytes": 2480617,
+    "license": "mit"
+  },
+  "distil-whisper/distil-large-v3.5": {
+    "revision": "728a7691f3ff1d3d971528d3203a6e9559165d41",
+    "sha256": "b3c8202bbf06d8ee4232c5984baa563784ac4737e2e7fdc42fa180200d3cfcdb",
+    "bytes": 2480645,
+    "license": "mit"
+  },
   "fishaudio/drama-3": {
     "revision": "78e5ab79e49aa9a25abe8799eff2c4d73a1c3216",
     "sha256": "0e9b9db76b2f0389b04b6ef057a2ac3b89100b7e96f2dd7034d19580a09654d6",

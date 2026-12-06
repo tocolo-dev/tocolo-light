@@ -15,6 +15,7 @@ templates = json.loads((ROOT / "docs/prompt-template-results.json").read_bytes()
     "models"
 ]
 featured = json.loads((ROOT / "docs/featured-text-results.json").read_bytes())["models"]
+muse = json.loads((ROOT / "docs/muse-spark-results.json").read_bytes())
 inkling_diagnostics = {}
 for family in inkling.values():
     suite = family["suites"]["diagnostics"]
@@ -68,6 +69,7 @@ audio_labels = {
     "whisper_window": "1,500 encoder positions per submitted window of up to 30 s",
     "sov_transcribe": "375 positions per 30 s window, one window minimum",
     "phonon_latents": "Estimated generated latent frames, 12.5/s",
+    "muse_spark_open": "One audio position per 1,920 samples at 24 kHz, rounded up",
     "fish_dac": "Semantic codec frames",
 }
 lines.extend(
@@ -152,6 +154,9 @@ for provider, group in groupby(ordered, key=lambda m: m["provider"]):
         if name in renderer:
             sdk = renderer[name]["suites"]["diagnostics"]
             reference = f"[{sdk['matches']}/{sdk['n']} SDK](renderer-text-results.json)"
+        if name == muse["model"]:
+            measured = muse["estimate"]
+            diagnostic = f"[{measured['matches']}/{measured['n']} hosted](muse-spark-results.json)"
         if name in templates:
             framed = templates[name]["rendered_marginal"]
             diagnostic += f" raw · [{framed['matches']}/{framed['n']} framed](prompt-templates.md)"

@@ -59,6 +59,26 @@
     "source": "https://huggingface.co/baidu/ERNIE-5.5-Flash-Preview/tree/ace1100dcde7bf4eb06add6ae11ce4f43a11ddfe",
     "released": "2026-11-23"
   },
+  "distil-whisper/distil-large-v3": {
+    "provider": "distil-whisper",
+    "task": "speech_recognition",
+    "backend": "artifact",
+    "artifact": "distil-whisper/distil-large-v3",
+    "source": "https://huggingface.co/distil-whisper/distil-large-v3/tree/8d451f7dd78e428d06b6b2f4ee2b2b43f24932f5",
+    "audio": {
+      "input": "whisper_window"
+    }
+  },
+  "distil-whisper/distil-large-v3.5": {
+    "provider": "distil-whisper",
+    "task": "speech_recognition",
+    "backend": "artifact",
+    "artifact": "distil-whisper/distil-large-v3.5",
+    "source": "https://huggingface.co/distil-whisper/distil-large-v3.5/tree/728a7691f3ff1d3d971528d3203a6e9559165d41",
+    "audio": {
+      "input": "whisper_window"
+    }
+  },
   "fishaudio/drama-3": {
     "provider": "fishaudio",
     "task": "speech_synthesis",
@@ -302,6 +322,17 @@
     "artifact": "inclusionAI/Ling-3.1-flash",
     "source": "https://huggingface.co/inclusionAI/Ling-3.1-flash/tree/c252f7838ab7192c982ec503f3a32b32bad0bd1f",
     "released": "2026-10-22"
+  },
+  "meta-models/Muse-Spark-Open-816B-A42B": {
+    "provider": "meta",
+    "task": "reasoning",
+    "backend": "inferred",
+    "artifact": "meta-llama/Llama-4-Maverick-17B-128E-Instruct",
+    "released": "2026-10-15",
+    "audio": {
+      "input": "muse_spark_open"
+    },
+    "source": "https://dev.meta.ai/docs/muse-spark-open"
   },
   "mistralai/Voxtral-Small-24B-2507": {
     "provider": "mistralai",

@@ -162,6 +162,168 @@
           "local": 1500
         }
       ]
+    },
+    "distil-whisper/distil-large-v3": {
+      "revision": "8d451f7dd78e428d06b6b2f4ee2b2b43f24932f5",
+      "sha256": {
+        "preprocessor_config.json": "7ccc62c6f2765af1f3b46c00c9b5894426835a05021c8b9c01eecb6dfb542711",
+        "config.json": "ef5ee106790d92c963ffba0f80c2986fb2ce7bd24593cb93d851b72c037e4ad0"
+      },
+      "cases": [
+        {
+          "frames": 0,
+          "mel_frames": 3000,
+          "encoder_positions": 1500,
+          "local": 1500
+        },
+        {
+          "frames": 1,
+          "mel_frames": 3000,
+          "encoder_positions": 1500,
+          "local": 1500
+        },
+        {
+          "frames": 159,
+          "mel_frames": 3000,
+          "encoder_positions": 1500,
+          "local": 1500
+        },
+        {
+          "frames": 160,
+          "mel_frames": 3000,
+          "encoder_positions": 1500,
+          "local": 1500
+        },
+        {
+          "frames": 161,
+          "mel_frames": 3000,
+          "encoder_positions": 1500,
+          "local": 1500
+        },
+        {
+          "frames": 319,
+          "mel_frames": 3000,
+          "encoder_positions": 1500,
+          "local": 1500
+        },
+        {
+          "frames": 320,
+          "mel_frames": 3000,
+          "encoder_positions": 1500,
+          "local": 1500
+        },
+        {
+          "frames": 321,
+          "mel_frames": 3000,
+          "encoder_positions": 1500,
+          "local": 1500
+        },
+        {
+          "frames": 16000,
+          "mel_frames": 3000,
+          "encoder_positions": 1500,
+          "local": 1500
+        },
+        {
+          "frames": 160001,
+          "mel_frames": 3000,
+          "encoder_positions": 1500,
+          "local": 1500
+        },
+        {
+          "frames": 479999,
+          "mel_frames": 3000,
+          "encoder_positions": 1500,
+          "local": 1500
+        },
+        {
+          "frames": 480000,
+          "mel_frames": 3000,
+          "encoder_positions": 1500,
+          "local": 1500
+        }
+      ]
+    },
+    "distil-whisper/distil-large-v3.5": {
+      "revision": "728a7691f3ff1d3d971528d3203a6e9559165d41",
+      "sha256": {
+        "preprocessor_config.json": "7ccc62c6f2765af1f3b46c00c9b5894426835a05021c8b9c01eecb6dfb542711",
+        "config.json": "515a10a9979258d3fc71cf79b2cd055c189f07d78879a15bd9bc282673308b85"
+      },
+      "cases": [
+        {
+          "frames": 0,
+          "mel_frames": 3000,
+          "encoder_positions": 1500,
+          "local": 1500
+        },
+        {
+          "frames": 1,
+          "mel_frames": 3000,
+          "encoder_positions": 1500,
+          "local": 1500
+        },
+        {
+          "frames": 159,
+          "mel_frames": 3000,
+          "encoder_positions": 1500,
+          "local": 1500
+        },
+        {
+          "frames": 160,
+          "mel_frames": 3000,
+          "encoder_positions": 1500,
+          "local": 1500
+        },
+        {
+          "frames": 161,
+          "mel_frames": 3000,
+          "encoder_positions": 1500,
+          "local": 1500
+        },
+        {
+          "frames": 319,
+          "mel_frames": 3000,
+          "encoder_positions": 1500,
+          "local": 1500
+        },
+        {
+          "frames": 320,
+          "mel_frames": 3000,
+          "encoder_positions": 1500,
+          "local": 1500
+        },
+        {
+          "frames": 321,
+          "mel_frames": 3000,
+          "encoder_positions": 1500,
+          "local": 1500
+        },
+        {
+          "frames": 16000,
+          "mel_frames": 3000,
+          "encoder_positions": 1500,
+          "local": 1500
+        },
+        {
+          "frames": 160001,
+          "mel_frames": 3000,
+          "encoder_positions": 1500,
+          "local": 1500
+        },
+        {
+          "frames": 479999,
+          "mel_frames": 3000,
+          "encoder_positions": 1500,
+          "local": 1500
+        },
+        {
+          "frames": 480000,
+          "mel_frames": 3000,
+          "encoder_positions": 1500,
+          "local": 1500
+        }
+      ]
     }
   }
 }

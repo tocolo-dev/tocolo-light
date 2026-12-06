@@ -89,6 +89,28 @@ def score(samples, counts, observed):
     }
 
 
+def shared_hosted_scores(samples, baseline, methods, results, measurements):
+    # Discard a string everywhere if any measured route lacks a usable count.
+    shared = set(samples)
+    for values in measurements.values():
+        shared.intersection_update(values)
+    if not measurements or not shared:
+        raise ValueError("No shared hosted prompts")
+    rows = {}
+    for model, values in measurements.items():
+        observed = {k: v for k, v in values.items() if k in shared}
+        predicted = methods[results[model]["method"]]
+        rows[model] = {
+            "measured": score(samples, predicted, observed),
+            "baseline": score(samples, baseline, observed),
+        }
+    return {
+        "prompts": [k for k in samples if k in shared],
+        "excluded_prompts": [k for k in samples if k not in shared],
+        "models": rows,
+    }
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cache", required=True, type=Path)
@@ -115,6 +137,7 @@ def main():
     catalog = {m["id"]: m for m in json.loads((ROOT / "data/models.json").read_bytes())}
     pins = json.loads((ROOT / "data/artifacts.json").read_bytes())
     references = {}
+    measurements = {}
     for model in cohort:
         with Counter(model, cache=args.cache) as c:
             method = c.text("")["method"]
@@ -127,6 +150,7 @@ def main():
             observed = measured_counts(
                 model, spec, args.sources, samples, baseline, args.fetch
             )
+            measurements[model] = observed
             entry["measured"] = score(samples, methods[method], observed)
             entry["baseline"] = score(samples, baseline, observed)
         row = catalog[model]
@@ -161,6 +185,9 @@ def main():
         "prompts": list(samples),
         "baseline_tokens": baseline,
         "tokens_by_method": methods,
+        "common_hosted": shared_hosted_scores(
+            samples, baseline, methods, results, measurements
+        ),
         "models": results,
     }
     if args.reference_sources:

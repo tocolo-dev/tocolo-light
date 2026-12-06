@@ -201,7 +201,7 @@ def audio_records(repo, cache):
 
 
 def shared_audio():
-    # Every duration is representable at both 16 kHz and 44.1 kHz.
+    # Durations are representable at each of the tested sample rates.
     milliseconds = [
         0,
         10,
@@ -227,7 +227,7 @@ def shared_audio():
                 continue
             with Counter(model["id"]) as counter:
                 for direction, rule in rules.items():
-                    hz = 44100 if rule == "fish_dac" else 16000
+                    hz = {"fish_dac": 44100, "muse_spark_open": 24000}.get(rule, 16000)
                     counts = []
                     for ms in milliseconds:
                         frames = ms * hz // 1000
@@ -238,6 +238,24 @@ def shared_audio():
                                     (1, 2, hz, frames, "NONE", "not compressed")
                                 )
                                 wav.writeframes(bytes(frames * 2))
+                        if (rule == "whisper_window" and ms > 30000) or (
+                            rule == "parakeet_nemo_v2" and frames <= 256
+                        ):
+                            for operation, args in (
+                                (counter.audio, (frames, hz, direction)),
+                                (counter.wav_file, (path, direction)),
+                            ):
+                                try:
+                                    operation(*args)
+                                except ValueError as error:
+                                    if "invalid input" not in str(error):
+                                        raise
+                                else:
+                                    raise ValueError(
+                                        f"Unexpectedly accepted {ms} ms for {rule}"
+                                    )
+                            counts.append(None)
+                            continue
                         count = counter.audio(frames, hz, direction)
                         if count != counter.wav_file(path, direction):
                             raise ValueError(

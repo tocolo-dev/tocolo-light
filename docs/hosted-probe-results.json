@@ -3382,6 +3382,58 @@
       17,
       27
     ],
+    "partial:tokenizer.json:6b9e4e7fb171f92fd137b777cc2714bf87d11576700a1dcd7a399e7bbe39537b": [
+      14,
+      16,
+      3,
+      3,
+      3,
+      4,
+      5,
+      3,
+      4,
+      10,
+      7,
+      9,
+      12,
+      18,
+      18,
+      11,
+      12,
+      14,
+      14,
+      12,
+      24,
+      15,
+      14,
+      13,
+      10,
+      30,
+      15,
+      45,
+      24,
+      26,
+      31,
+      23,
+      11,
+      13,
+      40,
+      35,
+      8,
+      25,
+      15,
+      20,
+      16,
+      44,
+      5,
+      6,
+      31,
+      22,
+      35,
+      11,
+      17,
+      27
+    ],
     "tokenizer.json:d59b2865e7b4c338f98d7fb8678b5cc5d1c16a082c7301076a9f45e56390e4e3": [
       14,
       16,
@@ -3486,6 +3538,1008 @@
       19,
       36
     ]
+  },
+  "common_hosted": {
+    "prompts": [
+      "en-long",
+      "tabs-20",
+      "newlines-20",
+      "mixed-ws",
+      "digits-9",
+      "digits-12",
+      "digits-sep",
+      "float-long",
+      "zh-common",
+      "zh-long",
+      "ja-kana",
+      "ja-kanji",
+      "ko",
+      "ru",
+      "ar",
+      "hi",
+      "th",
+      "el",
+      "emoji-basic",
+      "emoji-flags",
+      "math",
+      "boxdraw",
+      "combining",
+      "cjk-ext-b",
+      "surrogates",
+      "zalgo",
+      "rtl-mix",
+      "py-code",
+      "py-indent",
+      "json",
+      "html",
+      "regex",
+      "camel",
+      "snake",
+      "rare-word-x5",
+      "repeat-tok",
+      "base64",
+      "hex"
+    ],
+    "excluded_prompts": [
+      "en-prose",
+      "spaces-20",
+      "spaces-60",
+      "digits-30",
+      "zh-rare",
+      "he",
+      "emoji-skin",
+      "emoji-zwj-family",
+      "emoji-zwj-x3",
+      "emoji-prof",
+      "url",
+      "uuid"
+    ],
+    "models": {
+      "amazon.nova-2-lite-v1:0": {
+        "measured": {
+          "n": 38,
+          "matches": 21,
+          "largest_error": 9,
+          "absolute_error_sum": 35,
+          "wape": 0.06283662477558348
+        },
+        "baseline": {
+          "n": 38,
+          "matches": 17,
+          "largest_error": 8,
+          "absolute_error_sum": 47,
+          "wape": 0.0843806104129264
+        }
+      },
+      "amazon.nova-lite-v1:0": {
+        "measured": {
+          "n": 38,
+          "matches": 7,
+          "largest_error": 18,
+          "absolute_error_sum": 139,
+          "wape": 0.19225449515905949
+        },
+        "baseline": {
+          "n": 38,
+          "matches": 7,
+          "largest_error": 18,
+          "absolute_error_sum": 181,
+          "wape": 0.2503457814661134
+        }
+      },
+      "amazon.nova-micro-v1:0": {
+        "measured": {
+          "n": 38,
+          "matches": 7,
+          "largest_error": 18,
+          "absolute_error_sum": 139,
+          "wape": 0.19225449515905949
+        },
+        "baseline": {
+          "n": 38,
+          "matches": 7,
+          "largest_error": 18,
+          "absolute_error_sum": 181,
+          "wape": 0.2503457814661134
+        }
+      },
+      "amazon.nova-pro-v1:0": {
+        "measured": {
+          "n": 38,
+          "matches": 7,
+          "largest_error": 18,
+          "absolute_error_sum": 139,
+          "wape": 0.19225449515905949
+        },
+        "baseline": {
+          "n": 38,
+          "matches": 7,
+          "largest_error": 18,
+          "absolute_error_sum": 181,
+          "wape": 0.2503457814661134
+        }
+      },
+      "codestral-2508": {
+        "measured": {
+          "n": 38,
+          "matches": 38,
+          "largest_error": 0,
+          "absolute_error_sum": 0,
+          "wape": 0.0
+        },
+        "baseline": {
+          "n": 38,
+          "matches": 5,
+          "largest_error": 19,
+          "absolute_error_sum": 163,
+          "wape": 0.2182061579651941
+        }
+      },
+      "command-r-08-2024": {
+        "measured": {
+          "n": 38,
+          "matches": 36,
+          "largest_error": 1,
+          "absolute_error_sum": 2,
+          "wape": 0.0030165912518853697
+        },
+        "baseline": {
+          "n": 38,
+          "matches": 6,
+          "largest_error": 18,
+          "absolute_error_sum": 151,
+          "wape": 0.2277526395173454
+        }
+      },
+      "command-r-plus-08-2024": {
+        "measured": {
+          "n": 38,
+          "matches": 36,
+          "largest_error": 1,
+          "absolute_error_sum": 2,
+          "wape": 0.0030165912518853697
+        },
+        "baseline": {
+          "n": 38,
+          "matches": 6,
+          "largest_error": 18,
+          "absolute_error_sum": 151,
+          "wape": 0.2277526395173454
+        }
+      },
+      "command-r7b-12-2024": {
+        "measured": {
+          "n": 38,
+          "matches": 36,
+          "largest_error": 1,
+          "absolute_error_sum": 2,
+          "wape": 0.0030165912518853697
+        },
+        "baseline": {
+          "n": 38,
+          "matches": 6,
+          "largest_error": 18,
+          "absolute_error_sum": 151,
+          "wape": 0.2277526395173454
+        }
+      },
+      "deepseek-v4-flash-vision-exp": {
+        "measured": {
+          "n": 38,
+          "matches": 38,
+          "largest_error": 0,
+          "absolute_error_sum": 0,
+          "wape": 0.0
+        },
+        "baseline": {
+          "n": 38,
+          "matches": 13,
+          "largest_error": 19,
+          "absolute_error_sum": 85,
+          "wape": 0.14143094841930118
+        }
+      },
+      "gemini-2.5-flash-image": {
+        "measured": {
+          "n": 38,
+          "matches": 36,
+          "largest_error": 1,
+          "absolute_error_sum": 2,
+          "wape": 0.0035149384885764497
+        },
+        "baseline": {
+          "n": 38,
+          "matches": 6,
+          "largest_error": 13,
+          "absolute_error_sum": 147,
+          "wape": 0.2583479789103691
+        }
+      },
+      "gemini-3.1-flash-image": {
+        "measured": {
+          "n": 38,
+          "matches": 36,
+          "largest_error": 1,
+          "absolute_error_sum": 2,
+          "wape": 0.0035149384885764497
+        },
+        "baseline": {
+          "n": 38,
+          "matches": 6,
+          "largest_error": 13,
+          "absolute_error_sum": 147,
+          "wape": 0.2583479789103691
+        }
+      },
+      "gemini-3.1-flash-lite-image": {
+        "measured": {
+          "n": 38,
+          "matches": 36,
+          "largest_error": 1,
+          "absolute_error_sum": 2,
+          "wape": 0.0035149384885764497
+        },
+        "baseline": {
+          "n": 38,
+          "matches": 6,
+          "largest_error": 13,
+          "absolute_error_sum": 147,
+          "wape": 0.2583479789103691
+        }
+      },
+      "gemini-3.1-pro-preview-customtools": {
+        "measured": {
+          "n": 38,
+          "matches": 35,
+          "largest_error": 3,
+          "absolute_error_sum": 5,
+          "wape": 0.008787346221441126
+        },
+        "baseline": {
+          "n": 38,
+          "matches": 6,
+          "largest_error": 13,
+          "absolute_error_sum": 147,
+          "wape": 0.2583479789103691
+        }
+      },
+      "gemini-3.5-flash-lite": {
+        "measured": {
+          "n": 38,
+          "matches": 35,
+          "largest_error": 3,
+          "absolute_error_sum": 5,
+          "wape": 0.008787346221441126
+        },
+        "baseline": {
+          "n": 38,
+          "matches": 6,
+          "largest_error": 13,
+          "absolute_error_sum": 147,
+          "wape": 0.2583479789103691
+        }
+      },
+      "gemini-3.6-flash": {
+        "measured": {
+          "n": 38,
+          "matches": 36,
+          "largest_error": 1,
+          "absolute_error_sum": 2,
+          "wape": 0.0035149384885764497
+        },
+        "baseline": {
+          "n": 38,
+          "matches": 6,
+          "largest_error": 13,
+          "absolute_error_sum": 147,
+          "wape": 0.2583479789103691
+        }
+      },
+      "gemini-3.7-flash": {
+        "measured": {
+          "n": 38,
+          "matches": 36,
+          "largest_error": 1,
+          "absolute_error_sum": 2,
+          "wape": 0.0035149384885764497
+        },
+        "baseline": {
+          "n": 38,
+          "matches": 6,
+          "largest_error": 13,
+          "absolute_error_sum": 147,
+          "wape": 0.2583479789103691
+        }
+      },
+      "gemini-3.8-flash": {
+        "measured": {
+          "n": 38,
+          "matches": 36,
+          "largest_error": 1,
+          "absolute_error_sum": 2,
+          "wape": 0.0035149384885764497
+        },
+        "baseline": {
+          "n": 38,
+          "matches": 6,
+          "largest_error": 13,
+          "absolute_error_sum": 147,
+          "wape": 0.2583479789103691
+        }
+      },
+      "gemini-4-argon": {
+        "measured": {
+          "n": 38,
+          "matches": 29,
+          "largest_error": 6,
+          "absolute_error_sum": 23,
+          "wape": 0.042279411764705885
+        },
+        "baseline": {
+          "n": 38,
+          "matches": 2,
+          "largest_error": 19,
+          "absolute_error_sum": 174,
+          "wape": 0.31985294117647056
+        }
+      },
+      "gemma-4-26b-a4b-it": {
+        "measured": {
+          "n": 38,
+          "matches": 36,
+          "largest_error": 1,
+          "absolute_error_sum": 2,
+          "wape": 0.0034965034965034965
+        },
+        "baseline": {
+          "n": 38,
+          "matches": 6,
+          "largest_error": 13,
+          "absolute_error_sum": 146,
+          "wape": 0.25524475524475526
+        }
+      },
+      "glm-4.5v": {
+        "measured": {
+          "n": 38,
+          "matches": 38,
+          "largest_error": 0,
+          "absolute_error_sum": 0,
+          "wape": 0.0
+        },
+        "baseline": {
+          "n": 38,
+          "matches": 13,
+          "largest_error": 21,
+          "absolute_error_sum": 96,
+          "wape": 0.14634146341463414
+        }
+      },
+      "glm-4.6v": {
+        "measured": {
+          "n": 38,
+          "matches": 38,
+          "largest_error": 0,
+          "absolute_error_sum": 0,
+          "wape": 0.0
+        },
+        "baseline": {
+          "n": 38,
+          "matches": 13,
+          "largest_error": 21,
+          "absolute_error_sum": 96,
+          "wape": 0.14634146341463414
+        }
+      },
+      "glm-4.7-flash": {
+        "measured": {
+          "n": 38,
+          "matches": 38,
+          "largest_error": 0,
+          "absolute_error_sum": 0,
+          "wape": 0.0
+        },
+        "baseline": {
+          "n": 38,
+          "matches": 13,
+          "largest_error": 16,
+          "absolute_error_sum": 103,
+          "wape": 0.1648
+        }
+      },
+      "glm-5-turbo": {
+        "measured": {
+          "n": 38,
+          "matches": 38,
+          "largest_error": 0,
+          "absolute_error_sum": 0,
+          "wape": 0.0
+        },
+        "baseline": {
+          "n": 38,
+          "matches": 13,
+          "largest_error": 16,
+          "absolute_error_sum": 103,
+          "wape": 0.1648
+        }
+      },
+      "glm-5.3-flash": {
+        "measured": {
+          "n": 38,
+          "matches": 38,
+          "largest_error": 0,
+          "absolute_error_sum": 0,
+          "wape": 0.0
+        },
+        "baseline": {
+          "n": 38,
+          "matches": 13,
+          "largest_error": 16,
+          "absolute_error_sum": 103,
+          "wape": 0.1648
+        }
+      },
+      "glm-5.3-flashx": {
+        "measured": {
+          "n": 38,
+          "matches": 38,
+          "largest_error": 0,
+          "absolute_error_sum": 0,
+          "wape": 0.0
+        },
+        "baseline": {
+          "n": 38,
+          "matches": 13,
+          "largest_error": 16,
+          "absolute_error_sum": 103,
+          "wape": 0.1648
+        }
+      },
+      "glm-5.4": {
+        "measured": {
+          "n": 38,
+          "matches": 38,
+          "largest_error": 0,
+          "absolute_error_sum": 0,
+          "wape": 0.0
+        },
+        "baseline": {
+          "n": 38,
+          "matches": 13,
+          "largest_error": 16,
+          "absolute_error_sum": 103,
+          "wape": 0.1648
+        }
+      },
+      "glm-5v-turbo": {
+        "measured": {
+          "n": 38,
+          "matches": 38,
+          "largest_error": 0,
+          "absolute_error_sum": 0,
+          "wape": 0.0
+        },
+        "baseline": {
+          "n": 38,
+          "matches": 13,
+          "largest_error": 21,
+          "absolute_error_sum": 96,
+          "wape": 0.14634146341463414
+        }
+      },
+      "gpt-6-astra": {
+        "measured": {
+          "n": 38,
+          "matches": 38,
+          "largest_error": 0,
+          "absolute_error_sum": 0,
+          "wape": 0.0
+        },
+        "baseline": {
+          "n": 38,
+          "matches": 38,
+          "largest_error": 0,
+          "absolute_error_sum": 0,
+          "wape": 0.0
+        }
+      },
+      "gpt-6-luna": {
+        "measured": {
+          "n": 38,
+          "matches": 38,
+          "largest_error": 0,
+          "absolute_error_sum": 0,
+          "wape": 0.0
+        },
+        "baseline": {
+          "n": 38,
+          "matches": 38,
+          "largest_error": 0,
+          "absolute_error_sum": 0,
+          "wape": 0.0
+        }
+      },
+      "gpt-6-sol": {
+        "measured": {
+          "n": 38,
+          "matches": 38,
+          "largest_error": 0,
+          "absolute_error_sum": 0,
+          "wape": 0.0
+        },
+        "baseline": {
+          "n": 38,
+          "matches": 38,
+          "largest_error": 0,
+          "absolute_error_sum": 0,
+          "wape": 0.0
+        }
+      },
+      "gpt-6.1-sol": {
+        "measured": {
+          "n": 38,
+          "matches": 38,
+          "largest_error": 0,
+          "absolute_error_sum": 0,
+          "wape": 0.0
+        },
+        "baseline": {
+          "n": 38,
+          "matches": 38,
+          "largest_error": 0,
+          "absolute_error_sum": 0,
+          "wape": 0.0
+        }
+      },
+      "grok-4.3": {
+        "measured": {
+          "n": 38,
+          "matches": 21,
+          "largest_error": 5,
+          "absolute_error_sum": 43,
+          "wape": 0.07452339688041594
+        },
+        "baseline": {
+          "n": 38,
+          "matches": 19,
+          "largest_error": 5,
+          "absolute_error_sum": 45,
+          "wape": 0.0779896013864818
+        }
+      },
+      "grok-4.5": {
+        "measured": {
+          "n": 38,
+          "matches": 17,
+          "largest_error": 19,
+          "absolute_error_sum": 86,
+          "wape": 0.16165413533834586
+        },
+        "baseline": {
+          "n": 38,
+          "matches": 13,
+          "largest_error": 25,
+          "absolute_error_sum": 136,
+          "wape": 0.2556390977443609
+        }
+      },
+      "grok-4.6": {
+        "measured": {
+          "n": 38,
+          "matches": 17,
+          "largest_error": 19,
+          "absolute_error_sum": 86,
+          "wape": 0.16165413533834586
+        },
+        "baseline": {
+          "n": 38,
+          "matches": 13,
+          "largest_error": 25,
+          "absolute_error_sum": 136,
+          "wape": 0.2556390977443609
+        }
+      },
+      "grok-4.7": {
+        "measured": {
+          "n": 38,
+          "matches": 17,
+          "largest_error": 19,
+          "absolute_error_sum": 86,
+          "wape": 0.16165413533834586
+        },
+        "baseline": {
+          "n": 38,
+          "matches": 13,
+          "largest_error": 25,
+          "absolute_error_sum": 136,
+          "wape": 0.2556390977443609
+        }
+      },
+      "kimi-k2.6": {
+        "measured": {
+          "n": 38,
+          "matches": 38,
+          "largest_error": 0,
+          "absolute_error_sum": 0,
+          "wape": 0.0
+        },
+        "baseline": {
+          "n": 38,
+          "matches": 14,
+          "largest_error": 19,
+          "absolute_error_sum": 101,
+          "wape": 0.16108452950558214
+        }
+      },
+      "kimi-k2.7-code": {
+        "measured": {
+          "n": 38,
+          "matches": 38,
+          "largest_error": 0,
+          "absolute_error_sum": 0,
+          "wape": 0.0
+        },
+        "baseline": {
+          "n": 38,
+          "matches": 14,
+          "largest_error": 19,
+          "absolute_error_sum": 101,
+          "wape": 0.16108452950558214
+        }
+      },
+      "kimi-k3": {
+        "measured": {
+          "n": 38,
+          "matches": 38,
+          "largest_error": 0,
+          "absolute_error_sum": 0,
+          "wape": 0.0
+        },
+        "baseline": {
+          "n": 38,
+          "matches": 14,
+          "largest_error": 19,
+          "absolute_error_sum": 101,
+          "wape": 0.16108452950558214
+        }
+      },
+      "ministral-14b-2512": {
+        "measured": {
+          "n": 38,
+          "matches": 38,
+          "largest_error": 0,
+          "absolute_error_sum": 0,
+          "wape": 0.0
+        },
+        "baseline": {
+          "n": 38,
+          "matches": 5,
+          "largest_error": 19,
+          "absolute_error_sum": 163,
+          "wape": 0.2182061579651941
+        }
+      },
+      "ministral-3b-2512": {
+        "measured": {
+          "n": 38,
+          "matches": 38,
+          "largest_error": 0,
+          "absolute_error_sum": 0,
+          "wape": 0.0
+        },
+        "baseline": {
+          "n": 38,
+          "matches": 5,
+          "largest_error": 19,
+          "absolute_error_sum": 163,
+          "wape": 0.2182061579651941
+        }
+      },
+      "ministral-8b-2512": {
+        "measured": {
+          "n": 38,
+          "matches": 38,
+          "largest_error": 0,
+          "absolute_error_sum": 0,
+          "wape": 0.0
+        },
+        "baseline": {
+          "n": 38,
+          "matches": 5,
+          "largest_error": 19,
+          "absolute_error_sum": 163,
+          "wape": 0.2182061579651941
+        }
+      },
+      "mistral-large-2512": {
+        "measured": {
+          "n": 38,
+          "matches": 38,
+          "largest_error": 0,
+          "absolute_error_sum": 0,
+          "wape": 0.0
+        },
+        "baseline": {
+          "n": 38,
+          "matches": 5,
+          "largest_error": 19,
+          "absolute_error_sum": 163,
+          "wape": 0.2182061579651941
+        }
+      },
+      "mistral-small-2603": {
+        "measured": {
+          "n": 38,
+          "matches": 38,
+          "largest_error": 0,
+          "absolute_error_sum": 0,
+          "wape": 0.0
+        },
+        "baseline": {
+          "n": 38,
+          "matches": 5,
+          "largest_error": 19,
+          "absolute_error_sum": 163,
+          "wape": 0.2182061579651941
+        }
+      },
+      "nvidia/nemotron-3-ultra-550b-a55b": {
+        "measured": {
+          "n": 38,
+          "matches": 38,
+          "largest_error": 0,
+          "absolute_error_sum": 0,
+          "wape": 0.0
+        },
+        "baseline": {
+          "n": 38,
+          "matches": 5,
+          "largest_error": 19,
+          "absolute_error_sum": 163,
+          "wape": 0.2182061579651941
+        }
+      },
+      "nvidia/nemotron-3.5-content-safety": {
+        "measured": {
+          "n": 38,
+          "matches": 23,
+          "largest_error": 2,
+          "absolute_error_sum": 17,
+          "wape": 0.029411764705882353
+        },
+        "baseline": {
+          "n": 38,
+          "matches": 6,
+          "largest_error": 14,
+          "absolute_error_sum": 148,
+          "wape": 0.2560553633217993
+        }
+      },
+      "qwen-plus": {
+        "measured": {
+          "n": 38,
+          "matches": 38,
+          "largest_error": 0,
+          "absolute_error_sum": 0,
+          "wape": 0.0
+        },
+        "baseline": {
+          "n": 38,
+          "matches": 10,
+          "largest_error": 18,
+          "absolute_error_sum": 158,
+          "wape": 0.2564935064935065
+        }
+      },
+      "qwen3-coder-flash": {
+        "measured": {
+          "n": 38,
+          "matches": 38,
+          "largest_error": 0,
+          "absolute_error_sum": 0,
+          "wape": 0.0
+        },
+        "baseline": {
+          "n": 38,
+          "matches": 10,
+          "largest_error": 18,
+          "absolute_error_sum": 158,
+          "wape": 0.2564935064935065
+        }
+      },
+      "qwen3.5-122b-a10b": {
+        "measured": {
+          "n": 38,
+          "matches": 36,
+          "largest_error": 1,
+          "absolute_error_sum": 2,
+          "wape": 0.003205128205128205
+        },
+        "baseline": {
+          "n": 38,
+          "matches": 7,
+          "largest_error": 13,
+          "absolute_error_sum": 102,
+          "wape": 0.16346153846153846
+        }
+      },
+      "qwen3.6-35b-a3b": {
+        "measured": {
+          "n": 38,
+          "matches": 34,
+          "largest_error": 5,
+          "absolute_error_sum": 11,
+          "wape": 0.017377567140600316
+        },
+        "baseline": {
+          "n": 38,
+          "matches": 7,
+          "largest_error": 13,
+          "absolute_error_sum": 105,
+          "wape": 0.16587677725118483
+        }
+      },
+      "qwen3.6-flash": {
+        "measured": {
+          "n": 38,
+          "matches": 36,
+          "largest_error": 1,
+          "absolute_error_sum": 2,
+          "wape": 0.003205128205128205
+        },
+        "baseline": {
+          "n": 38,
+          "matches": 7,
+          "largest_error": 13,
+          "absolute_error_sum": 102,
+          "wape": 0.16346153846153846
+        }
+      },
+      "qwen3.6-plus": {
+        "measured": {
+          "n": 38,
+          "matches": 36,
+          "largest_error": 1,
+          "absolute_error_sum": 2,
+          "wape": 0.003205128205128205
+        },
+        "baseline": {
+          "n": 38,
+          "matches": 7,
+          "largest_error": 13,
+          "absolute_error_sum": 102,
+          "wape": 0.16346153846153846
+        }
+      },
+      "qwen3.7-flash": {
+        "measured": {
+          "n": 38,
+          "matches": 36,
+          "largest_error": 1,
+          "absolute_error_sum": 2,
+          "wape": 0.003205128205128205
+        },
+        "baseline": {
+          "n": 38,
+          "matches": 7,
+          "largest_error": 13,
+          "absolute_error_sum": 102,
+          "wape": 0.16346153846153846
+        }
+      },
+      "qwen3.7-max": {
+        "measured": {
+          "n": 38,
+          "matches": 36,
+          "largest_error": 1,
+          "absolute_error_sum": 2,
+          "wape": 0.003205128205128205
+        },
+        "baseline": {
+          "n": 38,
+          "matches": 7,
+          "largest_error": 13,
+          "absolute_error_sum": 102,
+          "wape": 0.16346153846153846
+        }
+      },
+      "qwen3.7-plus": {
+        "measured": {
+          "n": 38,
+          "matches": 36,
+          "largest_error": 1,
+          "absolute_error_sum": 2,
+          "wape": 0.003205128205128205
+        },
+        "baseline": {
+          "n": 38,
+          "matches": 7,
+          "largest_error": 13,
+          "absolute_error_sum": 102,
+          "wape": 0.16346153846153846
+        }
+      },
+      "qwen3.8-flash": {
+        "measured": {
+          "n": 38,
+          "matches": 36,
+          "largest_error": 1,
+          "absolute_error_sum": 2,
+          "wape": 0.003205128205128205
+        },
+        "baseline": {
+          "n": 38,
+          "matches": 7,
+          "largest_error": 13,
+          "absolute_error_sum": 102,
+          "wape": 0.16346153846153846
+        }
+      },
+      "qwen3.8-max": {
+        "measured": {
+          "n": 38,
+          "matches": 36,
+          "largest_error": 1,
+          "absolute_error_sum": 2,
+          "wape": 0.003205128205128205
+        },
+        "baseline": {
+          "n": 38,
+          "matches": 7,
+          "largest_error": 13,
+          "absolute_error_sum": 102,
+          "wape": 0.16346153846153846
+        }
+      },
+      "qwen3.8-omni-flash": {
+        "measured": {
+          "n": 38,
+          "matches": 34,
+          "largest_error": 5,
+          "absolute_error_sum": 11,
+          "wape": 0.017377567140600316
+        },
+        "baseline": {
+          "n": 38,
+          "matches": 7,
+          "largest_error": 13,
+          "absolute_error_sum": 105,
+          "wape": 0.16587677725118483
+        }
+      },
+      "sonar": {
+        "measured": {
+          "n": 38,
+          "matches": 36,
+          "largest_error": 1,
+          "absolute_error_sum": 2,
+          "wape": 0.003284072249589491
+        },
+        "baseline": {
+          "n": 38,
+          "matches": 19,
+          "largest_error": 8,
+          "absolute_error_sum": 41,
+          "wape": 0.06732348111658457
+        }
+      },
+      "sonar-pro": {
+        "measured": {
+          "n": 38,
+          "matches": 36,
+          "largest_error": 1,
+          "absolute_error_sum": 2,
+          "wape": 0.003284072249589491
+        },
+        "baseline": {
+          "n": 38,
+          "matches": 19,
+          "largest_error": 8,
+          "absolute_error_sum": 41,
+          "wape": 0.06732348111658457
+        }
+      }
+    }
   },
   "models": {
     "MiniMax-M2.5-highspeed": {
@@ -5632,7 +6686,7 @@
       }
     },
     "sonar-reasoning-pro": {
-      "method": "o200k_base_proxy",
+      "method": "partial:tokenizer.json:6b9e4e7fb171f92fd137b777cc2714bf87d11576700a1dcd7a399e7bbe39537b",
       "measured": null,
       "baseline": null
     },

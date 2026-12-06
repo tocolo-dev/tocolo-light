@@ -306,6 +306,10 @@ for repo, pin in pins.items():
                 raise ValueError(f"Template and tokenizer revisions differ for {name}")
             models[name]["single_user"] = True
 
+for name, model in models.items():
+    if model["backend"] == "inferred" and not text_mappings.get(name, {}).get("basis"):
+        raise ValueError(f"Missing inference basis for {name}")
+
 (ROOT / "data/models.json").write_text(
     json.dumps(sorted(models.values(), key=lambda m: m["id"]), indent=2) + "\n"
 )

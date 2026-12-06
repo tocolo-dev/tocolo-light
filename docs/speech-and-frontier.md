@@ -1,6 +1,6 @@
 # Speech and recent model coverage
 
-The current catalog has 69 audio-capable IDs. [See each supported direction and unit](models.md#audio)
+The current catalog has 72 audio-capable IDs. [See each supported direction and unit](models.md#audio)
 
 Version 1.12.0 adds local audio counting for 24 identifiers. Seventeen accept audio input and twenty support audio output. Count each contiguous clip once, using its PCM frames per channel and sample rate. For a stream, accumulate frames before rounding. WAV files supply those numbers from their header. Audio calculations work with an empty tokenizer cache. Version 1.13.0 extended this to 52 identifiers. Version 1.15.0 covers 61, including two October releases on the Artificial Analysis transcription leaderboard. [Voxtral audio accounting](voxtral.md) [Current identifiers and directions](models.md#audio) · [Additional Qwen and Gemini measurements](multimodal-recordings.md)
 
@@ -126,4 +126,20 @@ With the release library built and `LEXCOUNT_LIBRARY` set, run the audio replay 
 
 ```sh
 python scripts/verify_parakeet.py --sources ./parakeet --fetch --output ./parakeet-results.json
+```
+
+## Muse Spark Open and Distil-Whisper
+
+For Meta’s October 2026 Muse Spark Open checkpoint, pass the mono waveform length at 24 kHz. A 10-second clip contributes **125 audio positions**. One additional sample raises the count to 126. The counter covers the audio embeddings only. A complete request also contains the surrounding audio markers and chat framing. The Rust formula matched the audio marker expansion in Transformers 5.26.0 on **19/19** clip lengths from zero to one minute. Each clip shared a padded batch with a longer clip to check that only its own samples contributed. [Artificial Analysis](https://artificialanalysis.ai/models/muse-spark-open/) · [Processor description](https://huggingface.co/blog/meta-muse-spark-open) · [Audio and text results](muse-spark-results.json)
+
+The same model ID accepts raw text. With the Llama 4 Maverick tokenizer installed, its estimate matched **50/50** published YFarmX content counts for the October 17 route. The bundled generic estimate matched 28/50 and missed by up to 19 tokens. Those observations motivated the mapping. Independent deployment-wide equivalence and the token IDs are unverified. [Public text measurements](https://yfarmx.com/api/model-compare?a=meta%2Fmuse-spark-open&b=openai%2Fgpt-4o) · [Source methodology](https://yfarmx.com/ai/models/methodology/)
+
+Artificial Analysis also benchmarks the Distil-Whisper family. Lexcount supports the `distil-whisper/distil-large-v3` and `distil-whisper/distil-large-v3.5` checkpoints explicitly. Each matched the upstream encoder width on **12/12** mono 16 kHz waveforms up to 30 seconds. A 10-second inference window pads to 1,500 positions. For a longer file, count each window the application actually submits. Each checkpoint's transcript tokenizer matched all **137** common text inputs. Audio positions measure encoder input size. They do not predict the number of words or tokens a transcription will produce. [Artificial Analysis speech entry](https://artificialanalysis.ai/speech-to-text/models/distil-whisper) · [Encoder measurements](whisper-results.json) · [Transcript measurements](featured-text-results.json)
+
+With the release library built, set `LEXCOUNT_LIBRARY` to its absolute path and run the following commands. The Muse verifier uses Transformers 5.26.0 and NumPy. External tokenizer files are fetched separately. Subsequent verification can use the local source and tokenizer caches offline.
+
+```sh
+python scripts/fetch_tokenizer.py meta-models/Muse-Spark-Open-816B-A42B --cache ./tokenizers
+python scripts/verify_muse_spark.py --cache ./tokenizers --sources ./sources --fetch --output muse.json
+python scripts/verify_whisper.py --sources ./sources --fetch --output whisper.json
 ```

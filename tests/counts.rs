@@ -338,7 +338,7 @@ fn estimates_identify_measured_and_missing_tokenizers() {
             "o200k_base_proxy_missing_asset",
         ),
         ("sonar-deep-research", "o200k_base_proxy_missing_asset"),
-        ("sonar-reasoning-pro", "o200k_base_proxy"),
+        ("sonar-reasoning-pro", "o200k_base_proxy_missing_asset"),
     ] {
         let result = prepare(model).text("hello world").unwrap();
         assert_eq!(result.quality, Quality::Estimate);

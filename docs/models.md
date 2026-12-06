@@ -1,6 +1,6 @@
 # Model inventory
 
-The catalog contains 379 case-sensitive IDs. The cohort column identifies the 152 IDs that used the generic estimator in 1.1.0. An external tokenizer must be installed to use its counts. The two diagnostic columns show exact matches divided by comparisons on the same 50 strings. One compares with a provider SDK or checkpoint, the other with archived hosted usage. A dash means the corresponding evidence is unavailable in this suite. [Diagnostic measurements](diagnostic-validation.md) · [Validation by model](proxy-coverage.md) · [Artifact hashes, revisions and terms](../data/artifacts.json)
+The catalog contains 382 case-sensitive IDs. The cohort column identifies the 152 IDs that used the generic estimator in 1.1.0. An external tokenizer must be installed to use its counts. The two diagnostic columns show exact matches divided by comparisons on the same 50 strings. One compares with a provider SDK or checkpoint, the other with archived hosted usage. A dash means the corresponding evidence is unavailable in this suite. [Diagnostic measurements](diagnostic-validation.md) · [Validation by model](proxy-coverage.md) · [Artifact hashes, revisions and terms](../data/artifacts.json)
 
 ## Audio
 
@@ -10,6 +10,8 @@ Rules apply to a single contiguous clip. [Units, sources and limits](speech-and-
 | --- | --- | --- |
 | `Qwen/Qwen3-ASR-0.6B-hf` | Encoder positions | — |
 | `Qwen/Qwen3-ASR-1.7B-hf` | Encoder positions | — |
+| `distil-whisper/distil-large-v3` | 1,500 encoder positions per submitted window of up to 30 s | — |
+| `distil-whisper/distil-large-v3.5` | 1,500 encoder positions per submitted window of up to 30 s | — |
 | `fishaudio/drama-3` | Semantic codec frames | Semantic codec frames |
 | `gemini-2.5-flash` | Gemini Developer API, 32 tokens/s | — |
 | `gemini-2.5-flash-lite` | Gemini Developer API, 32 tokens/s | — |
@@ -49,6 +51,7 @@ Rules apply to a single contiguous clip. [Units, sources and limits](speech-and-
 | `gpt-realtime-2.1-mini` | 10 tokens/s | 20 tokens/s |
 | `gpt-realtime-mini` | 10 tokens/s | 20 tokens/s |
 | `gradium/phonon-31m-en` | — | Estimated generated latent frames, 12.5/s |
+| `meta-models/Muse-Spark-Open-816B-A42B` | One audio position per 1,920 samples at 24 kHz, rounded up | — |
 | `mistralai/Voxtral-Small-24B-2507` | 375 positions per padded 30 s chunk | — |
 | `nvidia/NVIDIA-Nemotron-3.5-Transcribe-30B-A4B` | One input position per eight complete 10 ms mel frames, final group rounded up | — |
 | `nvidia/parakeet-tdt-0.6b-v2` | Valid encoder positions, checkpoint NeMo frontend | — |
@@ -144,12 +147,14 @@ These IDs support one text-only user message. Eighteen Claude identifiers use th
 | [cohere](#cohere) | 19 | 0 |
 | [deepseek](#deepseek) | 4 | 0 |
 | [deepseek-ai](#deepseek-ai) | 7 | 0 |
+| [distil-whisper](#distil-whisper) | 2 | 0 |
 | [fishaudio](#fishaudio) | 1 | 0 |
 | [google](#google) | 53 | 10 |
 | [gradium](#gradium) | 1 | 0 |
 | [HuggingFaceTB](#huggingfacetb) | 1 | 0 |
 | [inclusionAI](#inclusionai) | 1 | 0 |
 | [intfloat](#intfloat) | 2 | 0 |
+| [meta](#meta) | 1 | 0 |
 | [meta-llama](#meta-llama) | 4 | 0 |
 | [microsoft](#microsoft) | 2 | 0 |
 | [minimax](#minimax) | 9 | 0 |
@@ -159,7 +164,7 @@ These IDs support one text-only user message. Eighteen Claude identifiers use th
 | [moonshotai](#moonshotai) | 6 | 0 |
 | [nvidia](#nvidia) | 9 | 0 |
 | [openai](#openai) | 60 | 8 |
-| [perplexity](#perplexity) | 4 | 1 |
+| [perplexity](#perplexity) | 4 | 0 |
 | [Qwen](#qwen) | 29 | 0 |
 | [salesforce-sovereign-intelligence](#salesforce-sovereign-intelligence) | 1 | 0 |
 | [sentence-transformers](#sentence-transformers) | 2 | 0 |
@@ -329,6 +334,13 @@ These IDs support one text-only user message. Eighteen Claude identifiers use th
 | `deepseek-ai/DeepSeek-V4-Flash` | generation | Published tokenizer | `deepseek-ai/DeepSeek-V4-Flash` | — | — | — |
 | `deepseek-ai/DeepSeek-V4-Pro` | generation | Published tokenizer | `deepseek-ai/DeepSeek-V4-Pro` | — | — | — |
 
+## distil-whisper
+
+| Identifier | Task | Text method | External tokenizer | In cohort | SDK or checkpoint | Hosted |
+| --- | --- | --- | --- | --- | ---: | ---: |
+| `distil-whisper/distil-large-v3` | speech_recognition | Published tokenizer | `distil-whisper/distil-large-v3` | — | [50/50 checkpoint](featured-text-results.json) | — |
+| `distil-whisper/distil-large-v3.5` | speech_recognition | Published tokenizer | `distil-whisper/distil-large-v3.5` | — | [50/50 checkpoint](featured-text-results.json) | — |
+
 ## fishaudio
 
 | Identifier | Task | Text method | External tokenizer | In cohort | SDK or checkpoint | Hosted |
@@ -417,6 +429,12 @@ These IDs support one text-only user message. Eighteen Claude identifiers use th
 | --- | --- | --- | --- | --- | ---: | ---: |
 | `intfloat/e5-large-v2` | embedding | Published tokenizer | `intfloat/e5-large-v2` | — | — | — |
 | `intfloat/multilingual-e5-large` | embedding | Published tokenizer | `intfloat/multilingual-e5-large` | — | — | — |
+
+## meta
+
+| Identifier | Task | Text method | External tokenizer | In cohort | SDK or checkpoint | Hosted |
+| --- | --- | --- | --- | --- | ---: | ---: |
+| `meta-models/Muse-Spark-Open-816B-A42B` | reasoning | [Partially matched family tokenizer](https://yfarmx.com/api/model-compare?a=meta%2Fmuse-spark-open&b=openai%2Fgpt-4o) | `meta-llama/Llama-4-Maverick-17B-128E-Instruct` | — | [50/50 checkpoint](featured-text-results.json) | [50/50 hosted](muse-spark-results.json) |
 
 ## meta-llama
 
@@ -594,7 +612,7 @@ These IDs support one text-only user message. Eighteen Claude identifiers use th
 | `sonar` | generation | [Inferred family tokenizer](https://yfarmx.com/api/model-compare?a=perplexity%2Fsonar&b=meta-llama%2Fllama-3.3-70b-instruct) | `meta-llama/Llama-3.3-70B-Instruct` | Yes | — | 48/50 |
 | `sonar-deep-research` | reasoning | [Partially matched family tokenizer](https://community.perplexity.ai/t/468/1) | `deepseek-ai/DeepSeek-R1` | Yes | — | — |
 | `sonar-pro` | generation | [Inferred family tokenizer](https://yfarmx.com/api/model-compare?a=perplexity%2Fsonar-pro&b=meta-llama%2Fllama-3.3-70b-instruct) | `meta-llama/Llama-3.3-70B-Instruct` | Yes | — | 48/50 |
-| `sonar-reasoning-pro` | reasoning | Generic estimate | — | Yes | — | — |
+| `sonar-reasoning-pro` | reasoning | [Partially matched family tokenizer](https://github.com/crmne/ruby_llm/tree/883e366ef5ba606d29bc3fe087ed848b69be602c/spec/fixtures/vcr_cassettes) | `meta-llama/Llama-3.3-70B-Instruct` | Yes | — | — |
 
 ## Qwen
 

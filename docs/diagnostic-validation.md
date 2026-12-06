@@ -19,6 +19,19 @@ All 152 identifiers in the original generic cohort received the same 50 UTF-8 st
 
 The baseline uses o200k_base on the same bytes. The scorer verifies each measurement vector, rejects source-flagged corrupt values and checks a GPT-4o control against all 50 local counts. The 47/49 figure for Qwen3.8 Omni Flash in the hosted comparison measures agreement between two services. The 45/49 above measures agreement between the local library and the target service. Neither comparison tests audio or images. The Qwen Plus alias can move between snapshots. These measurements describe the route on its recorded date. [Hosted control pairs](hosted-validation.md) · [Alibaba model versions](https://www.alibabacloud.com/help/en/model-studio/qwen-plus)
 
+## Comparing identical prompt sets
+
+For an equal-denominator comparison, the `common_hosted` section of the report uses the 38 strings with a usable service count on **every one of the 59 measured routes**. This gives 2,242 comparisons. Against the generic o200k_base counter, 55 routes reduced their total absolute error and four tied. Twenty-five matched all 38 counts. These diagnostic strings contributed to the development of some profiles, and several route IDs share the same backend. Independent workload results are reported separately. [Per-route baseline, matches, largest error and WAPE](hosted-probe-results.json) · [Independent prose and code requests](proxy-coverage.md#shared-openrouter-requests)
+
+| Model | Generic exact matches | Current exact matches | Current total absolute error |
+| --- | ---: | ---: | ---: |
+| GLM-5.4 | 13/38 | 38/38 | 0 |
+| Qwen3.8-Max | 7/38 | 36/38 | 2 |
+| Sonar Pro | 19/38 | 36/38 | 2 |
+| Gemini 4 Argon | 2/38 | 29/38 | 23 |
+| Nova 2 Lite | 17/38 | 21/38 | 35 |
+| Grok 4.7 | 13/38 | 17/38 | 86 |
+
 ## Partial reconstructions
 
 On Grok 4.5 through 4.7, six diagnostic strings supported counting each fully qualified emoji cluster as one token. Two more exposed excess splits within box-drawing glyphs and styled mathematical letters and digits. Preserving existing merges and dropping those internal splits changed predictions from 27 to 17 and from 40 to 15 on those two strings, reproducing the observations. These eight selection strings are included in the 26/50 figure. Summed absolute error across the 50 prompts fell from 210 tokens with ordinary o200k_base to 130 with the emoji rule and 95 with both rules, per route.
@@ -27,7 +40,7 @@ On the independent 24-string Grok 4.7 fixed-prefix set, the additional rule chan
 
 For Gemini 4 Argon, the generic estimate, Gemma 3 and the reconstructed vocabulary matched 3, 28 and 38 of the 50 diagnostic strings. Their total absolute errors were 253, 46 and 27 tokens. On the separate 24-string fixed-prefix set the reconstruction matched 17 deltas, up from 12 with Gemma 3, and the largest error fell from seven tokens to three. The vocabulary estimates content counts. For a single text-only Vertex user message, a separate operation includes the observed framing. [Gemini 4 comparison](gemini4-and-qwen.md#reconstructed-gemini-4-vocabulary) · [Fixed-prefix archive](https://github.com/majiayu000/stealthprint/tree/f0fad719bf9707ccc3706683bfd4143d108011c0)
 
-The Nova v1 Lite, Micro and Pro archives give identical counts on all 50 strings. Three digit-only strings of lengths 9, 12 and 30 produced 10, 13 and 31. Lexcount counts one token per ASCII digit and applies o200k_base to each intervening span. The extra token in those three observations could depend on request framing. The raw estimator leaves it out. Ten predictions changed per model, including seven mixed inputs outside the three selection cases. All ten moved closer. Per-model total absolute error fell from 276 to 203, with 9/50 exact and a maximum error of 25. Separate longer Nova Pro examples still have residuals of 7, 86 and 17 tokens. Nova 2 Lite uses the generic estimate. [Changed Nova predictions and independent request counts](nova-results.json) · [Longer examples](proxy-coverage.md#comparisons-with-recorded-service-usage)
+The Nova v1 Lite, Micro and Pro archives give identical counts on all 50 strings. Three digit-only strings of lengths 9, 12 and 30 produced 10, 13 and 31. Lexcount counts one token per ASCII digit and applies o200k_base to each intervening span. The extra token in those three observations could depend on request framing. The raw estimator leaves it out. Ten predictions changed per model, including seven mixed inputs outside the three selection cases. All ten moved closer. Per-model total absolute error fell from 276 to 203, with 9/50 exact and a maximum error of 25. Separate longer Nova Pro examples still have residuals of 7, 86 and 17 tokens. Nova 2 Lite uses a separate measured Cohere Command A+ estimate. [Nova 2 verification](nova2-recordings.md) [Changed Nova predictions and independent request counts](nova-results.json) · [Longer examples](proxy-coverage.md#comparisons-with-recorded-service-usage)
 
 ## Google embeddings
 

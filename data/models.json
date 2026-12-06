@@ -805,6 +805,26 @@
     "artifact": "deepseek-ai/DeepSeek-V4-Pro-0813"
   },
   {
+    "id": "distil-whisper/distil-large-v3",
+    "provider": "distil-whisper",
+    "task": "speech_recognition",
+    "backend": "artifact",
+    "artifact": "distil-whisper/distil-large-v3",
+    "audio": {
+      "input": "whisper_window"
+    }
+  },
+  {
+    "id": "distil-whisper/distil-large-v3.5",
+    "provider": "distil-whisper",
+    "task": "speech_recognition",
+    "backend": "artifact",
+    "artifact": "distil-whisper/distil-large-v3.5",
+    "audio": {
+      "input": "whisper_window"
+    }
+  },
+  {
     "id": "fishaudio/drama-3",
     "provider": "fishaudio",
     "task": "speech_synthesis",
@@ -2047,6 +2067,17 @@
     "artifact": "meta-llama/Llama-4-Scout-17B-16E-Instruct"
   },
   {
+    "id": "meta-models/Muse-Spark-Open-816B-A42B",
+    "provider": "meta",
+    "task": "reasoning",
+    "backend": "inferred",
+    "artifact": "meta-llama/Llama-4-Maverick-17B-128E-Instruct",
+    "released": "2026-10-15",
+    "audio": {
+      "input": "muse_spark_open"
+    }
+  },
+  {
     "id": "meta.llama3-1-70b-instruct-v1:0",
     "provider": "amazon-bedrock",
     "task": "generation",
@@ -2852,7 +2883,8 @@
     "provider": "perplexity",
     "task": "reasoning",
     "released": "2024-01-01",
-    "backend": "proxy"
+    "backend": "inferred",
+    "artifact": "meta-llama/Llama-3.3-70B-Instruct"
   },
   {
     "id": "stepfun-ai/Step-5-Preview",

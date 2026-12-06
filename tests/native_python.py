@@ -48,7 +48,7 @@ for model in json.loads((fixtures.parents[1] / "data" / "models.json").read_byte
         continue
     with Counter(model["id"]) as counter:
         for direction, rule in model["audio"].items():
-            sample_rate = 44100 if rule == "fish_dac" else 16000
+            sample_rate = {"fish_dac": 44100, "muse_spark_open": 24000}.get(rule, 16000)
             expected = {
                 "rate10": 10,
                 "rate20": 20,
@@ -63,6 +63,7 @@ for model in json.loads((fixtures.parents[1] / "data" / "models.json").read_byte
                 "sov_transcribe": 375,
                 "parakeet_nemo_v2": 13,
                 "parakeet_transformers_v3": 13,
+                "muse_spark_open": 13,
                 "whisper_window": 1500,
                 "phonon_latents": 13,
                 "voxtral_chunked": 375,

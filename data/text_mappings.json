@@ -429,6 +429,11 @@
     "basis": "partial_fit",
     "source": "https://docs.mistral.ai/models/magistral-medium-1-2-25-09"
   },
+  "meta-models/Muse-Spark-Open-816B-A42B": {
+    "artifact": "meta-llama/Llama-4-Maverick-17B-128E-Instruct",
+    "basis": "partial_fit",
+    "source": "https://yfarmx.com/api/model-compare?a=meta%2Fmuse-spark-open&b=openai%2Fgpt-4o"
+  },
   "meta.llama3-1-70b-instruct-v1:0": {
     "artifact": "meta-llama/Llama-3.1-70B-Instruct",
     "basis": "serving_alias",
@@ -738,6 +743,11 @@
     "artifact": "meta-llama/Llama-3.3-70B-Instruct",
     "basis": "usage_fit",
     "source": "https://yfarmx.com/api/model-compare?a=perplexity%2Fsonar-pro&b=meta-llama%2Fllama-3.3-70b-instruct"
+  },
+  "sonar-reasoning-pro": {
+    "artifact": "meta-llama/Llama-3.3-70B-Instruct",
+    "basis": "partial_fit",
+    "source": "https://github.com/crmne/ruby_llm/tree/883e366ef5ba606d29bc3fe087ed848b69be602c/spec/fixtures/vcr_cassettes"
   },
   "tiny-aya-earth": {
     "artifact": "cohere-public/tiny-aya-earth",

@@ -13,7 +13,12 @@ from score_public_usage import ROOT, Counter
 from transformers import WhisperConfig, WhisperFeatureExtractor
 from transformers.models.whisper.modeling_whisper import WhisperEncoder
 
-MODELS = ("openai/whisper-large-v3", "openai/whisper-large-v3-turbo")
+MODELS = (
+    "openai/whisper-large-v3",
+    "openai/whisper-large-v3-turbo",
+    "distil-whisper/distil-large-v3",
+    "distil-whisper/distil-large-v3.5",
+)
 LENGTHS = (0, 1, 159, 160, 161, 319, 320, 321, 16000, 160001, 479999, 480000)
 
 

@@ -28,6 +28,7 @@ pub enum AudioMethod {
     NemotronTranscribe,
     SovTranscribe,
     WhisperWindow,
+    MuseSparkOpen,
     ParakeetNemoV2,
     ParakeetTransformersV3,
     PhononLatents,
@@ -77,6 +78,18 @@ impl Counter {
                     (mel / 100) * 13 + (mel % 100).div_ceil(8),
                     Quality::Formula,
                     "qwen3_asr_audio_positions",
+                )
+            }
+            AudioMethod::MuseSparkOpen => {
+                if sample_rate != 24_000 {
+                    return Err(Error::Invalid(
+                        "Muse Spark Open expects a mono clip at 24000 Hz".into(),
+                    ));
+                }
+                (
+                    frames.div_ceil(1_920),
+                    Quality::Formula,
+                    "muse_spark_open_audio_positions",
                 )
             }
             AudioMethod::FishDac => {
@@ -232,6 +245,7 @@ impl Counter {
                         | AudioMethod::NemotronTranscribe
                         | AudioMethod::SovTranscribe
                         | AudioMethod::WhisperWindow
+                        | AudioMethod::MuseSparkOpen
                 )
             )
         {
