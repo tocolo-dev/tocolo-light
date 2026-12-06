@@ -1,7 +1,8 @@
 //! Synchronous WebAssembly bindings with full feature parity. The host owns artifact storage.
 use crate::{
     AudioDirection, BatchOrder, BatchPlanner, ChatRequest, ChunkOptions, Counter, CustomFormat,
-    Detail, ModelLimits, Options, OwnedStreamCounter, PriceSheet, Request, ResponsesRequest, Usage,
+    Detail, ModelLimits, Options, OwnedStreamCounter, PriceSheet, Request, ResponsesRequest,
+    TrimOptions, Usage,
 };
 use wasm_bindgen::prelude::*;
 
@@ -351,6 +352,18 @@ impl WasmCounter {
     pub fn request_json(&self, json: &str) -> Result<String, JsError> {
         let request: Request = serde_json::from_str(json).map_err(error)?;
         serde_json::to_string(&self.0.count_request(&request).map_err(error)?).map_err(error)
+    }
+
+    #[wasm_bindgen(js_name = trimRequestJson)]
+    pub fn trim_request_json(
+        &self,
+        request_json: &str,
+        options_json: &str,
+    ) -> Result<String, JsError> {
+        let request: Request = serde_json::from_str(request_json).map_err(error)?;
+        let options: TrimOptions = serde_json::from_str(options_json).map_err(error)?;
+        serde_json::to_string(&self.0.trim_request(&request, options).map_err(error)?)
+            .map_err(error)
     }
 }
 

@@ -47,6 +47,9 @@ export interface Usage {
 export interface PriceSheet { source: string; models: Record<string, Rates> }
 export interface CostEstimate { source: string; tier: string; total_usd: string; total_trillionths_usd: string; trillionths_usd: Record<string,string> }
 export interface CountBreakdown { text: number; framing: number; tools: number; response_format: number; images: number; audio: number; pdf: number; video: number }
+export type TrimStrategy = 'drop_oldest' | 'keep_first_and_last';
+export interface TrimOptions { maxTokens: number; reservedOutput?: number; strategy?: TrimStrategy; preserveToolPairs?: boolean; truncateLast?: boolean }
+export interface TrimResult { request: Record<string, unknown>; count: RequestCount; dropped_messages: number; truncated_last: boolean }
 export interface RequestCount { total: number; quality: 'exact' | 'formula' | 'estimate'; method: string; breakdown: CountBreakdown; warnings?: string[] }
 export interface BatchPlanner { max_tokens: number; max_items: number; overhead_tokens?: number }
 export type Planner = BatchPlanner;
@@ -100,6 +103,7 @@ export class Counter {
   chatDetailed(request: Record<string,unknown>): RequestCount;
   openaiResponses(request: Record<string,unknown>): RequestCount;
   countRequest(request: Record<string,unknown>): RequestCount;
+  trimRequest(request: Record<string,unknown>, options: TrimOptions): TrimResult;
   checkContext(inputTokens: number, reservedOutput?: number, limits?: Limits): ContextCheck;
   cost(usage: Usage, prices?: PriceSheet): CostEstimate;
   planBatch(tokens: number[], planner: Planner, order?: Order): Batch[];

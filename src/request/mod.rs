@@ -3,11 +3,13 @@ pub mod anthropic;
 pub mod gemini;
 pub mod openai;
 pub mod templates;
+pub mod trim;
 
 pub use anthropic::AnthropicMessages;
 pub use gemini::GeminiRequest;
 pub use openai::{ChatMessage, ChatRequest, FunctionDefinition, FunctionTool, ResponsesRequest};
 pub use templates::{TemplateStyle, UserTemplate};
+pub use trim::{TrimOptions, TrimResult, TrimStrategy};
 
 use crate::{AudioDirection, Backend, Counter, Detail, Error, Quality};
 use base64::Engine as _;

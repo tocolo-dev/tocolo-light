@@ -17,7 +17,7 @@ This file provides a compact map of **Lexcount** so AI agents and human contribu
 | `src/lib.rs` | `Counter`, `Options`, `Quality`, `Count`, `Error`, `CustomFormat`, engine dispatch, `text_batch` (optional `rayon` `parallel`) |
 | `src/catalog.rs` | Embedded `data/models.json` & `data/artifacts.json`, smart alias & dated-snapshot resolution |
 | `src/pool.rs` | `CounterPool` (`#[cfg(feature = "fs")]`), per-artifact slot locking, `Send + Sync` static assertions |
-| `src/request/` | Unified structured request engine: `mod.rs` (`Request`, `RequestCount`, `CountBreakdown`), `openai.rs` (Chat + Responses), `anthropic.rs` (Messages), `gemini.rs` (`generateContent`), `templates.rs` (single-user + open-weight multi-turn) |
+| `src/request/` | Unified structured request engine: `mod.rs` (`Request`, `RequestCount`, `CountBreakdown`), `openai.rs` (Chat + Responses), `anthropic.rs` (Messages), `gemini.rs` (`generateContent`), `templates.rs` (single-user + open-weight multi-turn), `trim.rs` (`trim_request` with tool-pair atomicity) |
 | `src/budget.rs` | `ModelLimits`, `ContextCheck`, `fits()`, incremental `truncate()`, `chunks()`, `chunk_with()`, `BatchPlanner` |
 | `src/pricing.rs` | Exact-precision `PriceSheet`, `Rates`, `Usage`, `CostEstimate` (batch discounts + long-context tiers) |
 | `src/stream.rs` | `StreamCounter` — O(N) incremental SSE output token & cost counter |
@@ -29,7 +29,7 @@ This file provides a compact map of **Lexcount** so AI agents and human contribu
 | `src/main.rs` & `src/cache_cli.rs` | CLI entrypoint + offline cache `status`, `install`, `install-provider`, `verify`, `prune`, `bundle`, `import` (`#[cfg(feature = "cli")]`) |
 | `data/` | `models.json`, `artifacts.json`, `pricing.json`, `text_mappings.json`, `featured_models.json`, `kimi_k2_controls.json` |
 | `bindings/python/` & `bindings/node/` | Native Python (`ctypes` + `.pyi`) and Node/TS (`koffi` + `.d.ts`) wrappers |
-| `scripts/` | Production tooling (`build_catalog.py`, `package_native.py`, `package_wasm.py`, `calibrate.py`, `fetch_tokenizer.py`, `model_inventory.py`) + historical eval scripts in `scripts/eval/` |
+| `scripts/` | Production tooling (`build_catalog.py`, `package_native.py`, `package_wasm.py`, `calibrate.py`, `fetch_tokenizer.py`, `model_inventory.py`, `validate_live.py`) + historical eval scripts in `scripts/eval/` |
 | `docs/` | Core guides (`application.md`, `architecture.md`, `coverage.md`, `models.md`, `verification.md`), model studies in `docs/studies/`, raw JSON measurements in `docs/evidence/`, archive in `docs/archive/` |
 
 ## 3. Standard Verification Commands

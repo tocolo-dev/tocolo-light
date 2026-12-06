@@ -1,0 +1,248 @@
+#!/usr/bin/env python3
+"""Opt-in live token-count drift validation against free provider count endpoints or OpenRouter.
+
+Safe by default: runs in --dry-run mode unless --execute is explicitly passed, estimates exact
+input cost locally via Lexcount beforehand, and enforces a hard --budget-usd cap.
+
+Examples:
+  # 1. Free Anthropic official /v1/messages/count_tokens check ($0.00 cost)
+  ANTHROPIC_API_KEY=... PYTHONPATH=bindings/python python3 scripts/validate_live.py \
+      --provider anthropic --models claude-sonnet-4-6,claude-haiku-4-5-20251001 --execute
+
+  # 2. Free Google Gemini official countTokens check ($0.00 cost)
+  GEMINI_API_KEY=... PYTHONPATH=bindings/python python3 scripts/validate_live.py \
+      --provider gemini --models gemini-2.5-pro,gemini-2.5-flash --execute
+
+  # 3. Budget-capped OpenRouter max_tokens=1 probe (dry-run first to inspect projected cost!)
+  PYTHONPATH=bindings/python python3 scripts/validate_live.py \
+      --provider openrouter --models openai/gpt-4o,deepseek/deepseek-chat --budget-usd 0.05
+"""
+
+import argparse
+import json
+import os
+import sys
+import urllib.error
+import urllib.request
+from decimal import Decimal
+from pathlib import Path
+
+from lexcount import Counter
+
+DEFAULT_PROBES = [
+    {
+        "name": "single_user_english",
+        "messages": [{"role": "user", "content": "Explain binary search in one short sentence."}],
+    },
+    {
+        "name": "system_plus_multiturn",
+        "system": "You are terse and precise.",
+        "messages": [
+            {"role": "user", "content": "What is 2 + 2?"},
+            {"role": "assistant", "content": "4"},
+            {"role": "user", "content": "Multiply that by 3."},
+        ],
+    },
+    {
+        "name": "unicode_and_code",
+        "messages": [
+            {
+                "role": "user",
+                "content": "Summarize: fn add(a: i32, b: i32) -> i32 { a + b } // Café 南山 🧪",
+            }
+        ],
+    },
+    {
+        "name": "single_tool_schema",
+        "messages": [{"role": "user", "content": "What is the weather in Tokyo?"}],
+        "tools": [
+            {
+                "name": "get_weather",
+                "description": "Fetch current weather for a city.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "city": {"type": "string", "description": "City name"},
+                        "units": {"type": "string", "enum": ["c", "f"]},
+                    },
+                    "required": ["city"],
+                },
+            }
+        ],
+    },
+]
+
+
+def http_json(url: str, payload: dict, headers: dict) -> dict:
+    body = json.dumps(payload).encode("utf-8")
+    req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json", **headers})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        detail = e.read().decode("utf-8", errors="replace")[:400]
+        raise RuntimeError(f"HTTP {e.code} from {url}: {detail}") from e
+
+
+def to_openai_chat(probe: dict, model: str) -> dict:
+    msgs = []
+    if "system" in probe:
+        msgs.append({"role": "system", "content": probe["system"]})
+    msgs.extend(probe["messages"])
+    req = {"model": model, "messages": msgs}
+    if "tools" in probe:
+        req["tools"] = [{"type": "function", "function": t} for t in probe["tools"]]
+    return req
+
+
+def to_anthropic_payload(probe: dict, model: str) -> dict:
+    req = {"model": model, "messages": probe["messages"]}
+    if "system" in probe:
+        req["system"] = probe["system"]
+    if "tools" in probe:
+        req["tools"] = [
+            {
+                "name": t["name"],
+                "description": t.get("description", ""),
+                "input_schema": t["parameters"],
+            }
+            for t in probe["tools"]
+        ]
+    return req
+
+
+def to_gemini_payload(probe: dict) -> dict:
+    contents = []
+    for m in probe["messages"]:
+        role = "model" if m["role"] == "assistant" else "user"
+        contents.append({"role": role, "parts": [{"text": m["content"]}]})
+    req = {"contents": contents}
+    if "system" in probe:
+        req["systemInstruction"] = {"parts": [{"text": probe["system"]}]}
+    if "tools" in probe:
+        req["tools"] = [{"functionDeclarations": probe["tools"]}]
+    return req
+
+
+def estimate_local(counter: Counter, provider: str, model: str, probe: dict) -> dict:
+    if provider == "anthropic":
+        res = counter.anthropic_messages_detailed(to_anthropic_payload(probe, model))
+        return {"tokens": res["total"], "quality": res["quality"], "method": res["method"]}
+    if provider == "gemini":
+        res = counter.gemini_request_detailed(to_gemini_payload(probe))
+        return {"tokens": res["total"], "quality": res["quality"], "method": res["method"]}
+    res = counter.chat_detailed(to_openai_chat(probe, model))
+    return {"tokens": res["total"], "quality": res["quality"], "method": res["method"]}
+
+
+def call_live(provider: str, model: str, probe: dict) -> int:
+    if provider == "anthropic":
+        key = os.environ.get("ANTHROPIC_API_KEY")
+        if not key:
+            raise RuntimeError("ANTHROPIC_API_KEY is required")
+        resp = http_json(
+            "https://api.anthropic.com/v1/messages/count_tokens",
+            to_anthropic_payload(probe, model),
+            {"x-api-key": key, "anthropic-version": "2023-06-01"},
+        )
+        return int(resp["input_tokens"])
+
+    if provider == "gemini":
+        key = os.environ.get("GEMINI_API_KEY")
+        if not key:
+            raise RuntimeError("GEMINI_API_KEY is required")
+        resp = http_json(
+            f"https://generativelanguage.googleapis.com/v1beta/models/{model}:countTokens?key={key}",
+            to_gemini_payload(probe),
+            {},
+        )
+        return int(resp["totalTokens"])
+
+    key = os.environ.get("OPENROUTER_API_KEY")
+    if not key:
+        raise RuntimeError("OPENROUTER_API_KEY is required")
+    payload = to_openai_chat(probe, model)
+    payload["max_tokens"] = 1
+    payload["temperature"] = 0
+    resp = http_json(
+        "https://openrouter.ai/api/v1/chat/completions",
+        payload,
+        {"Authorization": f"Bearer {key}", "X-Title": "lexcount-live-validation"},
+    )
+    usage = resp.get("usage") or {}
+    if "prompt_tokens" not in usage:
+        raise RuntimeError(f"OpenRouter response missing usage.prompt_tokens: {resp}")
+    return int(usage["prompt_tokens"])
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--provider", choices=["anthropic", "gemini", "openrouter"], required=True)
+    ap.add_argument("--models", required=True, help="Comma-separated model IDs")
+    ap.add_argument("--cache", default=None, help="Optional Lexcount tokenizer cache directory")
+    ap.add_argument("--budget-usd", type=Decimal, default=Decimal("0.25"), help="Hard projected USD cap")
+    ap.add_argument("--execute", action="store_true", help="Actually send network requests (default: dry-run)")
+    ap.add_argument("--out", type=Path, default=None, help="Optional JSON report output path")
+    args = ap.parse_args()
+
+    model_ids = [m.strip() for m in args.models.split(",") if m.strip()]
+    plan = []
+    projected_usd = Decimal("0")
+
+    for model_id in model_ids:
+        with Counter(model_id, cache=args.cache) as counter:
+            for probe in DEFAULT_PROBES:
+                local = estimate_local(counter, args.provider, model_id, probe)
+                est_usd = Decimal("0")
+                if args.provider == "openrouter":
+                    try:
+                        c = counter.cost({"input": local["tokens"], "output": 1})
+                        est_usd = Decimal(c["total_usd"])
+                    except ValueError:
+                        est_usd = Decimal("0.001")  # conservative fallback if unpriced
+                projected_usd += est_usd
+                plan.append({"model": model_id, "probe": probe, "local": local, "est_usd": est_usd})
+
+    print(f"Provider: {args.provider} | Probes: {len(plan)} | Projected cost: ${projected_usd:.6f} (cap: ${args.budget_usd})")
+    if projected_usd > args.budget_usd:
+        print(f"ABORTED: projected cost ${projected_usd:.6f} exceeds --budget-usd ${args.budget_usd}", file=sys.stderr)
+        return 2
+
+    if not args.execute:
+        print("Dry-run only (pass --execute to send live requests):")
+        for item in plan:
+            print(
+                f"  {item['model']:36} {item['probe']['name']:24} local={item['local']['tokens']:4d} "
+                f"({item['local']['quality']}) est=${item['est_usd']:.6f}"
+            )
+        return 0
+
+    results = []
+    print(f"{'Model':36} {'Probe':24} {'Local':>7} {'Live':>7} {'Diff':>7}")
+    print("-" * 86)
+    for item in plan:
+        live_tokens = call_live(args.provider, item["model"], item["probe"])
+        diff = item["local"]["tokens"] - live_tokens
+        print(
+            f"{item['model']:36} {item['probe']['name']:24} {item['local']['tokens']:7d} {live_tokens:7d} {diff:+7d}"
+        )
+        results.append(
+            {
+                "model": item["model"],
+                "probe": item["probe"]["name"],
+                "local_tokens": item["local"]["tokens"],
+                "live_tokens": live_tokens,
+                "diff": diff,
+                "quality": item["local"]["quality"],
+                "method": item["local"]["method"],
+            }
+        )
+
+    if args.out:
+        args.out.write_text(json.dumps({"provider": args.provider, "results": results}, indent=2) + "\n")
+        print(f"Saved report to {args.out}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

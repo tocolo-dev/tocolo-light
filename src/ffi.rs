@@ -103,6 +103,11 @@ enum Request {
     Structured {
         request: crate::Request,
     },
+    #[serde(rename = "trim_request")]
+    Trim {
+        request: crate::Request,
+        options: crate::TrimOptions,
+    },
     Text {
         text: String,
         calibration: Option<crate::Calibration>,
@@ -207,6 +212,9 @@ fn dispatch(counter: &Counter, input: &str) -> Result<Value, Error> {
         Request::ChatDetailed { request } => json!(counter.chat_detailed(&request)?),
         Request::OpenaiResponses { request } => json!(counter.openai_responses(&request)?),
         Request::Structured { request } => json!(counter.count_request(&request)?),
+        Request::Trim { request, options } => {
+            json!(counter.trim_request(&request, options)?)
+        }
         Request::Text { text, calibration } => json!(match calibration {
             Some(profile) => counter.calibrated_text(&text, &profile)?,
             None => counter.text(&text)?,

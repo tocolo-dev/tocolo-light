@@ -8,7 +8,7 @@ The catalog covers **424 model identifiers** across OpenAI, Anthropic, Google, Q
 
 - **Exact & Model-Aware Text Counting**: Bundled `o200k_base`/`cl100k_base`, pure-Rust SentencePiece (zero CMake/C++), Hugging Face `tokenizer.json`, Tekken/tiktoken ranked BPE, reconstructed Claude DFA, Gemini 4, Grok, Kimi, DashScope, and Inkling H200K—plus `Counter::from_tokenizer_bytes` for arbitrary unlisted/private tokenizers.
 - **Structured Requests & Tools**: Canonical `Request` / `RequestCount` with itemized breakdowns (`text`, `framing`, `tools`, `response_format`, `images`, `audio`, `pdf`, `video`, `warnings`) plus adapters for **OpenAI Chat Completions & Responses**, **Anthropic Messages**, **Google Gemini `generateContent`**, and open-weight multi-turn chat templates.
-- **Batching, Shaping, Limits & Streaming**: Fast `text_batch` (with optional `rayon` parallelism), O(1)-short-circuited `fits()`, incremental `truncate()`, overlapped & boundary-aware `chunk_with()`, cost-capped `BatchPlanner`, `ModelLimits::check()`, and O(N) incremental `StreamCounter` for live SSE deltas.
+- **Batching, Shaping, Trimming, Limits & Streaming**: Fast `text_batch` (with optional `rayon` parallelism), O(1)-short-circuited `fits()`, incremental `truncate()`, overlapped & boundary-aware `chunk_with()`, tool-pair-safe conversation trimming (`trim_request`), cost-capped `BatchPlanner`, `ModelLimits::check()`, and O(N) incremental `StreamCounter` for live SSE deltas.
 - **Overridable Offline Cost Analysis**: Exact integer trillionths-of-a-dollar `PriceSheet` supporting bundled snapshots, custom/merged sheets, batch discounts, and long-context threshold tiers.
 - **Multimodal Inputs**: Image dimensions/headers (bytes & files), native PDFs (with scanned-PDF warnings), PCM/WAV/FLAC/OGG-Opus/MP3 audio header probing (with opt-in sample-rate resampling), and video frame estimation.
 - **Smart Alias Resolution**: Resolves exact IDs, case-insensitive matches, gateway/provider prefixes (`openai/gpt-4o`, `openrouter/openai/gpt-4o`, `alibaba/Qwen3-8B`), and dated snapshots (automatically downgrading snapshot fallbacks to `estimate`).
@@ -126,12 +126,29 @@ lexcount --cache ./tokenizers cache prune
 lexcount --cache ./tokenizers cache bundle -o airgap.lxc Qwen/Qwen3-8B
 lexcount --cache ./offline_cache cache import airgap.lxc
 
-# Count text, structured requests, media, context, and cost (JSON on stdout)
+# Count text, structured requests, media, context, cost, batch JSONL files, and side-by-side comparisons
 lexcount --cache ./tokenizers --exact-text text Qwen/Qwen3-8B '你好，世界'
+lexcount compare gpt-4o,claude-sonnet-4-6,gemini-2.5-pro "Compare token counts" --table
+lexcount batch-jsonl gpt-4o requests.jsonl --output-tokens-per-item 200
+lexcount trim-request gpt-4o --max-tokens 4096 --reserved-output 512 < request.json
 lexcount context gpt-4o 120000 4096
 lexcount audio-file gpt-realtime-2.1 clip.flac input --allow-resample
 lexcount video gemini-2.5-pro 10000 --fps 1.0
 ```
+
+## Performance (macOS arm64, `--release --features parallel`)
+
+Reproduce locally with `cargo run --release --features parallel --example bench_suite`:
+
+| Benchmark | Median | Notes |
+| --- | ---: | --- |
+| `gpt-4o` (`o200k_base`) — 92 B | 1.79 µs | 59.0 MiB/s on 66 KB (1.12 ms) |
+| `text-embedding-3-small` (`cl100k_base`) — 92 B | 2.58 µs | 35.7 MiB/s on 66 KB (1.84 ms) |
+| `claude-opus-5-5` (reconstructed DFA) — 92 B | 0.79 µs | 274.4 MiB/s on 66 KB (0.24 ms) |
+| `text_batch` (1,024 docs, `rayon`) | 2.69 ms | ~380,000 docs/sec |
+| `fits()` O(1) short-circuit (265 KB) | <0.001 µs | skips tokenization |
+| `truncate()` incremental (265 KB → 128 tok) | 86.25 µs | avoids scanning tail |
+| `StreamCounter` (200 SSE deltas) | 0.58 ms | 2.2× faster than full recount |
 
 ## Testing & Verification
 

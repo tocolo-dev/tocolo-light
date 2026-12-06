@@ -1,8 +1,10 @@
 mod cache_cli;
 use clap::{Parser, Subcommand};
-use lexcount::{AudioDirection, Counter, Detail, Options, models};
+use lexcount::{
+    AudioDirection, Counter, Detail, Options, PriceSheet, TrimOptions, TrimStrategy, Usage, models,
+};
 use std::{
-    io::{self, Read},
+    io::{self, BufRead, Read},
     path::PathBuf,
 };
 #[derive(Parser)]
@@ -30,6 +32,53 @@ enum Command {
     Responses { model: String },
     /// Count a canonical LexCount structured request supplied as JSON on stdin.
     Request { model: String },
+    /// Trim a canonical LexCount structured request on stdin to fit within a token budget.
+    TrimRequest {
+        model: String,
+        /// Total token budget (defaults to the model's known context_window).
+        #[arg(long)]
+        max_tokens: Option<u64>,
+        /// Tokens reserved for model output.
+        #[arg(long, default_value_t = 0)]
+        reserved_output: u64,
+        #[arg(long, value_enum, default_value = "drop-oldest")]
+        strategy: TrimStrategy,
+        /// Allow splitting assistant tool_calls from their following tool replies.
+        #[arg(long)]
+        allow_split_tool_pairs: bool,
+        /// Truncate the final message if dropping older history is still over budget.
+        #[arg(long)]
+        truncate_last: bool,
+    },
+    /// Estimate total tokens and Batch API cost for a JSONL file of requests offline.
+    BatchJsonl {
+        model: String,
+        file: PathBuf,
+        #[arg(long)]
+        price_sheet: Option<PathBuf>,
+        /// Use standard pricing instead of Batch API rates/discounts.
+        #[arg(long)]
+        standard_pricing: bool,
+        /// Estimated output tokens per item to include in cost projection.
+        #[arg(long, default_value_t = 0)]
+        output_tokens_per_item: u64,
+    },
+    /// Compare token counts, context fit, and estimated cost across comma-separated models.
+    Compare {
+        /// Comma-separated model IDs (e.g., gpt-4o,claude-sonnet-4-6,gemini-2.5-pro).
+        models: String,
+        /// Optional inline text; omit to read from --file or stdin.
+        text: Option<String>,
+        #[arg(long)]
+        file: Option<PathBuf>,
+        #[arg(long, default_value_t = 0)]
+        output_tokens: u64,
+        #[arg(long)]
+        price_sheet: Option<PathBuf>,
+        /// Print a formatted Markdown comparison table instead of JSON.
+        #[arg(long)]
+        table: bool,
+    },
     /// Estimate a measured Anthropic Messages payload supplied as JSON on stdin.
     AnthropicMessages { model: String },
     /// Count text, tool and schema contributions with the Google SDK profile.
@@ -151,6 +200,78 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         Command::Request { model } => serde_json::to_value(
             prepare(&model)?.count_request(&serde_json::from_reader(io::stdin().lock())?)?,
         )?,
+        Command::TrimRequest {
+            model,
+            max_tokens,
+            reserved_output,
+            strategy,
+            allow_split_tool_pairs,
+            truncate_last,
+        } => {
+            let counter = prepare(&model)?;
+            let budget = max_tokens
+                .or_else(|| counter.model().limits.and_then(|l| l.context_window))
+                .ok_or_else(|| {
+                    lexcount::Error::Invalid(
+                        "--max-tokens is required when model context_window is unknown".into(),
+                    )
+                })?;
+            let req: lexcount::Request = serde_json::from_reader(io::stdin().lock())?;
+            serde_json::to_value(counter.trim_request(
+                &req,
+                TrimOptions {
+                    max_tokens: budget,
+                    reserved_output,
+                    strategy,
+                    preserve_tool_pairs: !allow_split_tool_pairs,
+                    truncate_last,
+                },
+            )?)?
+        }
+        Command::BatchJsonl {
+            model,
+            file,
+            price_sheet,
+            standard_pricing,
+            output_tokens_per_item,
+        } => {
+            let counter = prepare(&model)?;
+            let custom_sheet = price_sheet.map(PriceSheet::from_file).transpose()?;
+            run_batch_jsonl(
+                &counter,
+                &file,
+                custom_sheet.as_ref(),
+                !standard_pricing,
+                output_tokens_per_item,
+            )?
+        }
+        Command::Compare {
+            models: model_csv,
+            text,
+            file,
+            output_tokens,
+            price_sheet,
+            table,
+        } => {
+            let content = match (text, file) {
+                (Some(t), _) => t,
+                (None, Some(path)) => std::fs::read_to_string(path)?,
+                (None, None) => input_text(None)?,
+            };
+            let custom_sheet = price_sheet.map(PriceSheet::from_file).transpose()?;
+            let rows = run_compare(
+                &model_csv,
+                &content,
+                output_tokens,
+                custom_sheet.as_ref(),
+                &prepare,
+            )?;
+            if table {
+                print_compare_table(&rows);
+                return Ok(());
+            }
+            serde_json::to_value(rows)?
+        }
         Command::TextBatch { model } => {
             let values: Vec<String> = serde_json::from_reader(io::stdin().lock())?;
             serde_json::to_value(prepare(&model)?.text_batch(&values)?)?
@@ -259,4 +380,177 @@ fn input_text(argument: Option<String>) -> io::Result<String> {
     let mut text = String::new();
     io::stdin().read_to_string(&mut text)?;
     Ok(text)
+}
+
+fn count_jsonl_payload(
+    counter: &Counter,
+    value: &serde_json::Value,
+) -> Result<u64, lexcount::Error> {
+    // Support OpenAI/Anthropic Batch API envelopes (`body` or `params`) as well as raw objects.
+    let payload = value
+        .get("body")
+        .or_else(|| value.get("params"))
+        .unwrap_or(value);
+
+    if let Some(text) = payload.get("text").and_then(|v| v.as_str())
+        && payload.get("messages").is_none()
+        && payload.get("contents").is_none()
+        && payload.get("input").is_none()
+    {
+        return counter.text_tokens(text);
+    }
+    if payload.get("contents").is_some() {
+        let req: lexcount::GeminiRequest = serde_json::from_value(payload.clone())
+            .map_err(|e| lexcount::Error::Invalid(e.to_string()))?;
+        return Ok(counter.gemini_request(&req)?.tokens);
+    }
+    if payload.get("input").is_some() && payload.get("messages").is_none() {
+        let req: lexcount::ResponsesRequest = serde_json::from_value(payload.clone())
+            .map_err(|e| lexcount::Error::Invalid(e.to_string()))?;
+        return Ok(counter.openai_responses(&req)?.total);
+    }
+    if let Ok(req) = serde_json::from_value::<lexcount::Request>(payload.clone())
+        && !req.messages.is_empty()
+    {
+        return Ok(counter.count_request(&req)?.total);
+    }
+    if counter.model().provider == "anthropic"
+        && let Ok(req) = serde_json::from_value::<lexcount::AnthropicMessages>(payload.clone())
+    {
+        return Ok(counter.anthropic_messages(&req)?.tokens);
+    }
+    if let Ok(req) = serde_json::from_value::<lexcount::ChatRequest>(payload.clone()) {
+        return Ok(counter.chat(&req)?.tokens);
+    }
+    Err(lexcount::Error::Invalid(
+        "unrecognized JSONL row shape (expected chat, responses, anthropic, gemini, canonical request, or {\"text\": ...})".into(),
+    ))
+}
+
+fn run_batch_jsonl(
+    counter: &Counter,
+    path: &std::path::Path,
+    sheet: Option<&PriceSheet>,
+    batch_pricing: bool,
+    output_tokens_per_item: u64,
+) -> Result<serde_json::Value, Box<dyn std::error::Error>> {
+    let reader = io::BufReader::new(std::fs::File::open(path)?);
+    let mut items = 0u64;
+    let mut total_input = 0u64;
+    let mut min_tokens = u64::MAX;
+    let mut max_tokens = 0u64;
+
+    for (idx, line) in reader.lines().enumerate() {
+        let line = line?;
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let value: serde_json::Value = serde_json::from_str(trimmed)
+            .map_err(|e| format!("line {}: invalid JSON: {e}", idx + 1))?;
+        let tokens =
+            count_jsonl_payload(counter, &value).map_err(|e| format!("line {}: {e}", idx + 1))?;
+        items += 1;
+        total_input = total_input.saturating_add(tokens);
+        min_tokens = min_tokens.min(tokens);
+        max_tokens = max_tokens.max(tokens);
+    }
+
+    let total_output = items.saturating_mul(output_tokens_per_item);
+    let estimated_cost = counter
+        .estimate_cost(
+            &Usage {
+                input: total_input,
+                output: total_output,
+                batch: batch_pricing,
+                ..Default::default()
+            },
+            sheet,
+        )
+        .ok();
+
+    Ok(serde_json::json!({
+        "model": counter.model().id,
+        "items": items,
+        "total_input_tokens": total_input,
+        "total_output_tokens": total_output,
+        "min_tokens": if items == 0 { 0 } else { min_tokens },
+        "max_tokens": max_tokens,
+        "mean_tokens": if items == 0 { 0.0 } else { total_input as f64 / items as f64 },
+        "estimated_cost": estimated_cost,
+    }))
+}
+
+#[derive(serde::Serialize)]
+struct CompareRow {
+    model: String,
+    tokens: u64,
+    quality: lexcount::Quality,
+    method: String,
+    fits_context: Option<bool>,
+    context_window: Option<u64>,
+    estimated_cost_usd: Option<String>,
+}
+
+fn run_compare(
+    model_csv: &str,
+    text: &str,
+    output_tokens: u64,
+    sheet: Option<&PriceSheet>,
+    prepare: &dyn Fn(&str) -> Result<Counter, lexcount::Error>,
+) -> Result<Vec<CompareRow>, Box<dyn std::error::Error>> {
+    let mut rows = Vec::new();
+    for raw in model_csv
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let counter = prepare(raw)?;
+        let count = counter.text(text)?;
+        let ctx = counter.check_context(count.tokens, output_tokens)?;
+        let cost = counter
+            .estimate_cost(
+                &Usage {
+                    input: count.tokens,
+                    output: output_tokens,
+                    ..Default::default()
+                },
+                sheet,
+            )
+            .ok()
+            .map(|c| c.total_usd);
+        rows.push(CompareRow {
+            model: counter.model().id.clone(),
+            tokens: count.tokens,
+            quality: count.quality,
+            method: count.method,
+            fits_context: ctx.fits,
+            context_window: counter.model().limits.and_then(|l| l.context_window),
+            estimated_cost_usd: cost,
+        });
+    }
+    if rows.is_empty() {
+        return Err("at least one model ID is required".into());
+    }
+    Ok(rows)
+}
+
+fn print_compare_table(rows: &[CompareRow]) {
+    println!("| Model | Tokens | Quality | Context | Est. USD | Method |");
+    println!("| --- | ---: | --- | ---: | ---: | --- |");
+    for r in rows {
+        let ctx = r
+            .context_window
+            .map(|w| w.to_string())
+            .unwrap_or_else(|| "—".into());
+        let usd = r
+            .estimated_cost_usd
+            .as_deref()
+            .map(|s| format!("${s}"))
+            .unwrap_or_else(|| "—".into());
+        println!(
+            "| {} | {} | {:?} | {} | {} | {} |",
+            r.model, r.tokens, r.quality, ctx, usd, r.method
+        );
+    }
 }

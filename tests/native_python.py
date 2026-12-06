@@ -219,6 +219,20 @@ with Counter("gpt-4o") as c:
     except ValueError:
         pass
     assert c.pdf_bytes((fixtures / "two-pages.pdf").read_bytes())["pages"] == 2
+    trimmed = c.trim_request(
+        {
+            "system": [{"type": "text", "text": "Be brief."}],
+            "messages": [
+                {"role": "user", "content": [{"type": "text", "text": "Old turn with plenty of extra words to trim."}]},
+                {"role": "assistant", "content": [{"type": "text", "text": "Old reply with plenty of extra words too."}]},
+                {"role": "user", "content": [{"type": "text", "text": "Now?"}]},
+            ],
+        },
+        max_tokens=30,
+        reserved_output=5,
+        strategy="drop_oldest",
+    )
+    assert trimmed["count"]["total"] <= 25 and trimmed["dropped_messages"] >= 1
     for case in json.loads((fixtures / "openai_chat.json").read_text()):
         assert c.chat(case["request"])["tokens"] == case["tokens"]
     detailed = c.chat_detailed(

@@ -11,8 +11,8 @@
 pub mod request;
 pub use request::{
     AnthropicMessages, ChatRequest, ContentPart, CountBreakdown, GeminiRequest, Message, Request,
-    RequestCount, ResponsesRequest, Role, TemplateStyle, ToolCall, ToolDefinition, UserTemplate,
-    openai as chat,
+    RequestCount, ResponsesRequest, Role, TemplateStyle, ToolCall, ToolDefinition, TrimOptions,
+    TrimResult, TrimStrategy, UserTemplate, openai as chat,
 };
 mod budget;
 #[cfg(all(feature = "wasm", target_arch = "wasm32"))]

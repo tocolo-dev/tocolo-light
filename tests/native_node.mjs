@@ -191,6 +191,18 @@ assert.equal(stream.finish().tokens, 2);
 stream.close();
 assert.throws(() => stream.tokens(), /closed/);
 assert.equal(chat.pdfBytes(readFileSync(fixture('two-pages.pdf'))).pages, 2);
+const trimmed = chat.trimRequest(
+  {
+    system: [{ type: 'text', text: 'Be brief.' }],
+    messages: [
+      { role: 'user', content: [{ type: 'text', text: 'Old turn with plenty of extra words to trim.' }] },
+      { role: 'assistant', content: [{ type: 'text', text: 'Old reply with plenty of extra words too.' }] },
+      { role: 'user', content: [{ type: 'text', text: 'Now?' }] },
+    ],
+  },
+  { maxTokens: 30, reservedOutput: 5, strategy: 'drop_oldest' },
+);
+assert.ok(trimmed.count.total <= 25 && trimmed.dropped_messages >= 1);
 const tiktokenBytes = Buffer.from('aGVsbG8= 0\nIHdvcmxk 1\n');
 const customMem = Counter.fromTokenizerBytes('custom-node', 'tiktoken', tiktokenBytes, { pattern: '\\s*\\S+' });
 assert.equal(customMem.text('hello world').tokens, 2);

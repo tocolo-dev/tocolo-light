@@ -81,6 +81,19 @@ try {
       gpt.requestJson(JSON.stringify({ messages: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }] })),
     ).total > 0,
   );
+  const trimmed = JSON.parse(
+    gpt.trimRequestJson(
+      JSON.stringify({
+        system: [{ type: 'text', text: 'Be brief.' }],
+        messages: [
+          { role: 'user', content: [{ type: 'text', text: 'Old turn with plenty of extra words to trim.' }] },
+          { role: 'user', content: [{ type: 'text', text: 'Now?' }] },
+        ],
+      }),
+      JSON.stringify({ max_tokens: 25, reserved_output: 5, strategy: 'drop_oldest' }),
+    ),
+  );
+  assert.ok(trimmed.count.total <= 20 && trimmed.dropped_messages >= 1);
 
   const stream = gpt.stream();
   try {

@@ -1,0 +1,40 @@
+name: Refresh Catalog
+
+on:
+  workflow_dispatch:
+  schedule:
+    # Run monthly on the 1st at 09:00 UTC to check for updated limits & pricing.
+    - cron: '0 9 1 * *'
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Fetch models.dev snapshot and rebuild catalog
+        run: |
+          curl -sf https://models.dev/api.json -o /tmp/models-dev-api.json
+          python3 scripts/build_catalog.py /tmp/models-dev-api.json
+          python3 scripts/model_inventory.py
+          rm -f /tmp/models-dev-api.json
+      - name: Verify rebuilt catalog with full release tests
+        run: |
+          cargo test --release --locked --features cli,ffi,parallel
+      - name: Open pull request if catalog changed
+        uses: peter-evans/create-pull-request@v7
+        with:
+          commit-message: 'Refresh models.dev catalog limits and pricing'
+          branch: chore/refresh-catalog
+          title: 'Refresh models.dev catalog limits and pricing'
+          body: |
+            Automated refresh of `data/models.json`, `data/pricing.json`, and `docs/models.md` from `https://models.dev/api.json`.
+
+            All release Rust tests (`cargo test --release --locked --features cli,ffi,parallel`) passed against the refreshed snapshot.

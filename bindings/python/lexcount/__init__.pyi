@@ -64,6 +64,14 @@ class CountBreakdown(TypedDict):
     pdf: int
     video: int
 
+TrimStrategy: TypeAlias = Literal["drop_oldest", "keep_first_and_last"]
+
+class TrimResult(TypedDict):
+    request: dict[str, Any]
+    count: RequestCount
+    dropped_messages: int
+    truncated_last: bool
+
 class RequestCount(TypedDict):
     total: int
     quality: Literal["exact", "estimate", "formula"]
@@ -151,6 +159,16 @@ class Counter:
     def chat_detailed(self, request: Mapping[str, Any]) -> RequestCount: ...
     def openai_responses(self, request: Mapping[str, Any]) -> RequestCount: ...
     def count_request(self, request: Mapping[str, Any]) -> RequestCount: ...
+    def trim_request(
+        self,
+        request: Mapping[str, Any],
+        *,
+        max_tokens: int,
+        reserved_output: int = ...,
+        strategy: TrimStrategy = ...,
+        preserve_tool_pairs: bool = ...,
+        truncate_last: bool = ...,
+    ) -> TrimResult: ...
     def check_context(
         self,
         input_tokens: int,

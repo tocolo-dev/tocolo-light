@@ -151,3 +151,104 @@ fn cache_bundle_and_import_airgapped_roundtrip() {
     assert_eq!(cv["tokens"], 2);
     assert_eq!(cv["quality"], "exact");
 }
+
+#[test]
+fn compare_batch_jsonl_and_trim_request_commands() {
+    // 1. compare (JSON + --table)
+    let cmp = cmd()
+        .args([
+            "compare",
+            "gpt-4o,claude-sonnet-4-6",
+            "Hello world, compare token counts!",
+            "--output-tokens",
+            "100",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        cmp.status.success(),
+        "{}",
+        String::from_utf8_lossy(&cmp.stderr)
+    );
+    let rows: Vec<Value> = serde_json::from_slice(&cmp.stdout).unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0]["model"], "gpt-4o");
+    assert_eq!(rows[1]["model"], "claude-sonnet-4-6");
+    assert!(rows[0]["estimated_cost_usd"].is_string());
+
+    let tbl = cmd()
+        .args(["compare", "gpt-4o", "hello", "--table"])
+        .output()
+        .unwrap();
+    assert!(tbl.status.success());
+    let tbl_str = String::from_utf8(tbl.stdout).unwrap();
+    assert!(tbl_str.contains("| Model | Tokens |"));
+    assert!(tbl_str.contains("| gpt-4o | 1 |"));
+
+    // 2. batch-jsonl (supports OpenAI Batch API envelopes + raw chat + text)
+    let dir = tempfile::tempdir().unwrap();
+    let jsonl = dir.path().join("batch.jsonl");
+    std::fs::write(
+        &jsonl,
+        concat!(
+            "{\"custom_id\":\"r1\",\"method\":\"POST\",\"url\":\"/v1/chat/completions\",\"body\":{\"messages\":[{\"role\":\"user\",\"content\":\"hello world\"}]}}\n",
+            "{\"messages\":[{\"role\":\"user\",\"content\":\"second prompt here\"}]}\n",
+            "{\"text\":\"raw text row\"}\n",
+        ),
+    )
+    .unwrap();
+    let batch = cmd()
+        .args(["batch-jsonl", "gpt-4o"])
+        .arg(&jsonl)
+        .args(["--output-tokens-per-item", "50"])
+        .output()
+        .unwrap();
+    assert!(
+        batch.status.success(),
+        "{}",
+        String::from_utf8_lossy(&batch.stderr)
+    );
+    let bv: Value = serde_json::from_slice(&batch.stdout).unwrap();
+    assert_eq!(bv["items"], 3);
+    assert!(bv["total_input_tokens"].as_u64().unwrap() > 10);
+    assert_eq!(bv["total_output_tokens"], 150);
+    assert!(bv["estimated_cost"]["total_usd"].is_string());
+
+    // 3. trim-request on stdin
+    let mut child = cmd()
+        .args([
+            "trim-request",
+            "gpt-4o",
+            "--max-tokens",
+            "35",
+            "--reserved-output",
+            "5",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let req = serde_json::json!({
+        "system": [{"type": "text", "text": "Be terse."}],
+        "messages": [
+            {"role": "user", "content": [{"type": "text", "text": "Old turn one with extra words to force trimming."}]},
+            {"role": "assistant", "content": [{"type": "text", "text": "Old reply one with extra words too."}]},
+            {"role": "user", "content": [{"type": "text", "text": "Latest?"}]}
+        ]
+    });
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(req.to_string().as_bytes())
+        .unwrap();
+    let trimmed = child.wait_with_output().unwrap();
+    assert!(
+        trimmed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&trimmed.stderr)
+    );
+    let tv: Value = serde_json::from_slice(&trimmed.stdout).unwrap();
+    assert!(tv["count"]["total"].as_u64().unwrap() <= 30);
+    assert!(tv["dropped_messages"].as_u64().unwrap() >= 1);
+}

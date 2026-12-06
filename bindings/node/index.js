@@ -204,6 +204,7 @@ export class Counter {
       request.op === 'anthropic_messages_detailed' ||
       request.op === 'openai_responses' ||
       request.op === 'count_request' ||
+      request.op === 'trim_request' ||
       request.op === 'video';
     const json = JSON.stringify(request, (_key, value) => {
       if (typeof value === 'number' && !(structured ? Number.isFinite(value) : Number.isSafeInteger(value))) {
@@ -252,6 +253,19 @@ export class Counter {
   chatDetailed(request) { return this.count({op: 'chat_detailed', request}); }
   openaiResponses(request) { return this.count({op: 'openai_responses', request}); }
   countRequest(request) { return this.count({op: 'count_request', request}); }
+  trimRequest(request, { maxTokens, reservedOutput = 0, strategy = 'drop_oldest', preserveToolPairs = true, truncateLast = false }) {
+    return this.count({
+      op: 'trim_request',
+      request,
+      options: {
+        max_tokens: maxTokens,
+        reserved_output: reservedOutput,
+        strategy,
+        preserve_tool_pairs: preserveToolPairs,
+        truncate_last: truncateLast,
+      },
+    });
+  }
   checkContext(inputTokens, reservedOutput = 0, limits) {
     return this.count({op: 'check_context', input_tokens: inputTokens, reserved_output: reservedOutput, limits});
   }

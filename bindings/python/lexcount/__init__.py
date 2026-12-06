@@ -413,6 +413,30 @@ class Counter(_Handle):
     def count_request(self, request):
         return self.count({"op": "count_request", "request": request})
 
+    def trim_request(
+        self,
+        request,
+        *,
+        max_tokens,
+        reserved_output=0,
+        strategy="drop_oldest",
+        preserve_tool_pairs=True,
+        truncate_last=False,
+    ):
+        return self.count(
+            {
+                "op": "trim_request",
+                "request": request,
+                "options": {
+                    "max_tokens": max_tokens,
+                    "reserved_output": reserved_output,
+                    "strategy": strategy,
+                    "preserve_tool_pairs": preserve_tool_pairs,
+                    "truncate_last": truncate_last,
+                },
+            }
+        )
+
     def check_context(self, input_tokens, reserved_output=0, *, limits=None):
         return self.count(
             {
