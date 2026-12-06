@@ -531,3 +531,28 @@ fn ergo_checkpoint_and_bedrock_alias_counts() {
         assert_eq!(counter.text("<bos>").unwrap().tokens, 1);
     }
 }
+
+#[test]
+#[ignore = "requires the two Inkling 2 tokenizer assets in LEXCOUNT_TEST_CACHE"]
+fn inkling_sdk_and_checkpoint_segmentation() {
+    let cache = std::env::var("LEXCOUNT_TEST_CACHE").unwrap();
+    let options = Options {
+        cache: Some(Path::new(&cache)),
+        exact_text: true,
+    };
+    let sdk = Counter::new("tinker/thinkingmachines/Inkling-2-Small", options).unwrap();
+    let checkpoint = Counter::new("thinkingmachines/Inkling-2-Small", options).unwrap();
+    for (text, raw, hf) in [(" +++++", 2, 3), ("<|endoftext|>", 7, 1), ("你好", 2, 2)] {
+        assert_eq!(sdk.text(text).unwrap().tokens, raw);
+        assert_eq!(checkpoint.text(text).unwrap().tokens, hf);
+    }
+    assert_eq!(sdk.text("xchffff").unwrap().tokens, 2);
+    assert_eq!(
+        Counter::new("tinker/thinkingmachines/Inkling", Options::default())
+            .unwrap()
+            .text("你好")
+            .unwrap()
+            .tokens,
+        1
+    );
+}

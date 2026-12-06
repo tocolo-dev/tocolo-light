@@ -2758,12 +2758,66 @@
     "backend": "cl100k_base"
   },
   {
+    "id": "thinkingmachines/Inkling",
+    "provider": "thinkingmachines",
+    "task": "reasoning",
+    "backend": "artifact",
+    "artifact": "thinkingmachines/Inkling",
+    "released": "2026-07-15"
+  },
+  {
     "id": "thinkingmachines/Inkling-2-Mini",
     "provider": "thinkingmachines",
     "task": "reasoning",
     "backend": "artifact",
     "artifact": "thinkingmachines/Inkling-2-Mini",
     "released": "2026-11-20"
+  },
+  {
+    "id": "thinkingmachines/Inkling-2-Small",
+    "provider": "thinkingmachines",
+    "task": "reasoning",
+    "backend": "artifact",
+    "artifact": "thinkingmachines/Inkling-2-Small",
+    "released": "2026-11-05"
+  },
+  {
+    "id": "thinkingmachines/Inkling-Small",
+    "provider": "thinkingmachines",
+    "task": "reasoning",
+    "backend": "artifact",
+    "artifact": "thinkingmachines/Inkling-Small",
+    "released": "2026-07-30"
+  },
+  {
+    "id": "tinker/thinkingmachines/Inkling",
+    "provider": "tinker",
+    "task": "reasoning",
+    "backend": "o200k_base",
+    "released": "2026-07-15"
+  },
+  {
+    "id": "tinker/thinkingmachines/Inkling-2-Mini",
+    "provider": "tinker",
+    "task": "reasoning",
+    "backend": "artifact",
+    "artifact": "thinkingmachines/h200k_base_chat",
+    "released": "2026-11-20"
+  },
+  {
+    "id": "tinker/thinkingmachines/Inkling-2-Small",
+    "provider": "tinker",
+    "task": "reasoning",
+    "backend": "artifact",
+    "artifact": "thinkingmachines/h200k_base_chat",
+    "released": "2026-11-05"
+  },
+  {
+    "id": "tinker/thinkingmachines/Inkling-Small",
+    "provider": "tinker",
+    "task": "reasoning",
+    "backend": "o200k_base",
+    "released": "2026-07-30"
   },
   {
     "id": "tiny-aya-earth",

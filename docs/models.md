@@ -1,6 +1,6 @@
 # Model inventory
 
-The catalog contains 357 case-sensitive IDs. The cohort column identifies the 152 IDs that used the generic estimator in 1.1.0. An external tokenizer must be installed to use its counts. The two diagnostic columns show exact matches divided by comparisons on the same 50 strings. One compares with a provider SDK or checkpoint, the other with archived hosted usage. A dash means the corresponding evidence is unavailable in this suite. [Diagnostic measurements](diagnostic-validation.md) · [Validation by model](proxy-coverage.md) · [Artifact hashes, revisions and terms](../data/artifacts.json)
+The catalog contains 364 case-sensitive IDs. The cohort column identifies the 152 IDs that used the generic estimator in 1.1.0. An external tokenizer must be installed to use its counts. The two diagnostic columns show exact matches divided by comparisons on the same 50 strings. One compares with a provider SDK or checkpoint, the other with archived hosted usage. A dash means the corresponding evidence is unavailable in this suite. [Diagnostic measurements](diagnostic-validation.md) · [Validation by model](proxy-coverage.md) · [Artifact hashes, revisions and terms](../data/artifacts.json)
 
 ## Audio
 
@@ -93,7 +93,8 @@ Rules apply to a single contiguous clip. [Units, sources and limits](speech-and-
 | [sentence-transformers](#sentence-transformers) | 2 | 0 |
 | [stepfun-ai](#stepfun-ai) | 1 | 0 |
 | [tencent](#tencent) | 2 | 0 |
-| [thinkingmachines](#thinkingmachines) | 1 | 0 |
+| [thinkingmachines](#thinkingmachines) | 4 | 0 |
+| [tinker](#tinker) | 4 | 0 |
 | [xai](#xai) | 7 | 1 |
 | [zai](#zai) | 21 | 0 |
 | [zai-org](#zai-org) | 8 | 0 |
@@ -562,7 +563,19 @@ Rules apply to a single contiguous clip. [Units, sources and limits](speech-and-
 
 | Identifier | Task | Text method | External tokenizer | In cohort | SDK or checkpoint | Hosted |
 | --- | --- | --- | --- | --- | ---: | ---: |
-| `thinkingmachines/Inkling-2-Mini` | reasoning | Published tokenizer | `thinkingmachines/Inkling-2-Mini` | — | — | — |
+| `thinkingmachines/Inkling` | reasoning | Published tokenizer | `thinkingmachines/Inkling` | — | [50/50](inkling.md) | — |
+| `thinkingmachines/Inkling-2-Mini` | reasoning | Published tokenizer | `thinkingmachines/Inkling-2-Mini` | — | [50/50](inkling.md) | — |
+| `thinkingmachines/Inkling-2-Small` | reasoning | Published tokenizer | `thinkingmachines/Inkling-2-Small` | — | [50/50](inkling.md) | — |
+| `thinkingmachines/Inkling-Small` | reasoning | Published tokenizer | `thinkingmachines/Inkling-Small` | — | [50/50](inkling.md) | — |
+
+## tinker
+
+| Identifier | Task | Text method | External tokenizer | In cohort | SDK or checkpoint | Hosted |
+| --- | --- | --- | --- | --- | ---: | ---: |
+| `tinker/thinkingmachines/Inkling` | reasoning | Bundled o200k_base | — | — | [50/50](inkling.md) | — |
+| `tinker/thinkingmachines/Inkling-2-Mini` | reasoning | Published tokenizer | `thinkingmachines/h200k_base_chat` | — | [50/50](inkling.md) | — |
+| `tinker/thinkingmachines/Inkling-2-Small` | reasoning | Published tokenizer | `thinkingmachines/h200k_base_chat` | — | [50/50](inkling.md) | — |
+| `tinker/thinkingmachines/Inkling-Small` | reasoning | Bundled o200k_base | — | — | [50/50](inkling.md) | — |
 
 ## xai
 

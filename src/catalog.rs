@@ -58,6 +58,8 @@ pub struct Artifact {
     pub format: Option<String>,
     pub pattern: Option<String>,
     pub chunking: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ordinary_vocab_size: Option<u32>,
     pub url: Option<String>,
     pub revision: String,
     pub sha256: String,

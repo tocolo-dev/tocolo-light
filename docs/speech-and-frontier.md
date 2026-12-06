@@ -29,7 +29,7 @@ The Artificial Analysis speech boards also track Qwen-Audio-3.1-TTS-Plus, Eleven
 
 Amazon published three checkpoints with byte-identical Hugging Face tokenizer JSON. Lexcount uses that tokenizer for raw text with automatic special-token insertion disabled. All three checkpoint IDs and all three Bedrock identifiers agreed on **137/137 shared prompts** with Amazon’s separate SentencePiece file. The HF tokenizer also recognizes 249 literal added tokens. The native counter matched all 249. The standalone SentencePiece file agreed on only 144 of them. In particular, a literal `<bos>` counts as one with the HF tokenizer and three with standalone SentencePiece. Bedrock routes retain estimate quality because request serialization and service-added tokens can change the total. [Amazon checkpoint](https://huggingface.co/Amazon-FMR/Ergo/tree/6c3135eb42c8ef2ae46eb693e1a503f57432ff26) · [Bedrock identifiers](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-ergo-1-0.html) · [Model-by-model results and prompt count vectors](featured-text-results.json)
 
-On December 5, 2026 we reviewed the first 25 distinct model pages linked by the Artificial Analysis intelligence leaderboard in its default order, collapsing repeat reasoning configurations. Twenty map to catalog entries. The selection reflects the leaderboard order on that date. It does not measure adoption. [AA model leaderboard](https://artificialanalysis.ai/leaderboards/models/)
+On December 5, 2026 we reviewed the first 25 distinct model pages linked by the Artificial Analysis intelligence leaderboard in its default order, collapsing repeat reasoning configurations. Version 1.14.0 covers 21 of those 25 model pages, including Inkling 2 Small. The selection reflects the leaderboard order on that date. It does not measure adoption. [AA model leaderboard](https://artificialanalysis.ai/leaderboards/models/)
 
 | Reviewed models | Catalog coverage |
 | --- | --- |
@@ -38,7 +38,8 @@ On December 5, 2026 we reviewed the first 25 distinct model pages linked by the 
 | Gemini 4 Neon, Carbon, Hydrogen, Argon and Grok 4.7 | Partial tokenizer reconstructions or family estimates |
 | MiniMax M4, Kimi K3.1 Pro, Qwen4 Max, GLM-5.4, DeepSeek V4.1 Flash 1017 | Model-specific text backends. DeepSeek’s served alias is `deepseek-flash`. |
 | Amazon Ergo, Tencent Hy4, ERNIE 5.5 Flash Preview | Newly pinned checkpoint tokenizers |
-| Muse Wonder Full, Muse Wonder, Muse Ember, Step 5 and Inkling 2 Small | Five gaps. Lexcount separately supports the published Step 5 Preview and Inkling 2 Mini checkpoints. |
+| Inkling 2 Small | Published checkpoint and Tinker SDK tokenizer, verified separately. [Inkling comparisons](inkling.md) |
+| Muse Wonder Full, Muse Wonder, Muse Ember and Step 5 | Four gaps. The published Step 5 Preview checkpoint is available separately. |
 
 The 17 artifact-backed IDs examined for this release each ran on the same 31 application prompts, 56 edge cases and 50 diagnostic strings. The report includes a count vector for each distinct tokenizer. A checkpoint match establishes raw-text implementation parity. Hosted accuracy requires paired provider evidence. [Comparison results](featured-text-results.json) · [Earlier provider measurements](hosted-validation.md) · [Full inventory](models.md)
 

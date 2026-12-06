@@ -31,3 +31,6 @@ The Gemini Flash alias evaluation uses public measurements and prompts from Sami
 The Grok word profile uses a separately provisioned xAI Grok 2 rank file under the upstream xAI Community License Agreement. Numerical evaluations cite archived ReqLLM, Cloudflare, Bedrock community-day and autodidact-agent records.
 Speech processor and codec sizing rules follow public model documentation.
 The Qwen and Fish model weights and tokenizer assets are acquired separately.
+
+The Inkling H200K encoder adapts the backtracking BPE algorithm from GitHub's
+MIT-licensed rust-gems implementation. See docs/licenses/rust-gems.txt.

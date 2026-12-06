@@ -274,6 +274,19 @@ for name in ("qwen3.5-omni-flash", "qwen3.5-omni-plus"):
 models["qwen3-omni-flash"]["audio"] = {"input": "qwen12_5", "output": "qwen12_5"}
 models["qwen3.8-omni-flash"]["audio"] = {"input": "qwen7"}
 
+# Keep checkpoint tokenization and the Tinker ordinary-text SDK selectable.
+# https://github.com/thinking-machines-lab/tinker-cookbook/blob/4fa3ab8949b7f172ce37256bfcd8203f85d88e37/tinker_cookbook/tokenizer_utils.py#L108-L116
+for checkpoint in ("Inkling", "Inkling-Small", "Inkling-2-Small", "Inkling-2-Mini"):
+    base = models["thinkingmachines/" + checkpoint]
+    route = "tinker/" + base["id"]
+    item = {**base, "id": route, "provider": "tinker"}
+    if checkpoint.startswith("Inkling-2-"):
+        item["artifact"] = "thinkingmachines/h200k_base_chat"
+    else:
+        item["backend"] = "o200k_base"
+        del item["artifact"]
+    models[route] = item
+
 (ROOT / "data/models.json").write_text(
     json.dumps(sorted(models.values(), key=lambda m: m["id"]), indent=2) + "\n"
 )

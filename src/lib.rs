@@ -17,6 +17,7 @@ mod claude;
 mod claude_legacy;
 mod ffi;
 mod grok;
+mod inkling;
 mod media;
 mod nova;
 mod ranked;
@@ -76,6 +77,7 @@ enum Engine {
     DashScope(Box<tiktoken_rs::CoreBPE>),
     SentencePiece(Box<sentencepiece::SentencePieceProcessor>),
     Ranked(Box<tiktoken_rs::CoreBPE>),
+    Inkling(Box<inkling::Encoder>),
     Kimi(Box<tiktoken_rs::CoreBPE>),
     ClaudeLegacy,
     ClaudeModern(crate::claude::ClaudeTokenizer),
@@ -113,6 +115,11 @@ fn load_tokenizer(repo: &str, pin: &Artifact, directory: &Path) -> Result<Option
     };
     if bytes.len() as u64 != pin.bytes || format!("{:x}", Sha256::digest(&bytes)) != pin.sha256 {
         return Err(Error::Artifact(format!("checksum mismatch for {repo}")));
+    }
+    if pin.format.as_deref() == Some("tml_h200k") {
+        return Ok(Some(Engine::Inkling(Box::new(inkling::Encoder::load(
+            &bytes, pin,
+        )?))));
     }
     if pin.format.as_deref() == Some("xai_tok") {
         if pin.chunking.as_deref() != Some("grok_ascii_words_v1") {
@@ -269,6 +276,7 @@ impl Counter {
             Engine::NovaDigits => nova::count(text),
             Engine::GrokEmoji => grok::count(text),
             Engine::GrokWords(words) => grok::count_with_word_ranks(words, text)?,
+            Engine::Inkling(encoder) => encoder.count(text)?,
             Engine::Ranked(bpe) => bpe.count_ordinary(text) as u64,
             Engine::Kimi(bpe) => ranked::kimi_count(bpe, text) as u64,
             Engine::SentencePiece(sp) => sp

@@ -401,6 +401,14 @@
     "source": "https://huggingface.co/tencent/Hy4-flash/tree/1e3e4005da28b6ef7f53c1298b09c8e00bfc659e",
     "released": "2026-11-16"
   },
+  "thinkingmachines/Inkling": {
+    "provider": "thinkingmachines",
+    "task": "reasoning",
+    "backend": "artifact",
+    "artifact": "thinkingmachines/Inkling",
+    "source": "https://huggingface.co/thinkingmachines/Inkling/tree/828496eeae4c243ff1a22f7f28ff83694f2f7bc9",
+    "released": "2026-07-15"
+  },
   "thinkingmachines/Inkling-2-Mini": {
     "provider": "thinkingmachines",
     "task": "reasoning",
@@ -408,6 +416,22 @@
     "artifact": "thinkingmachines/Inkling-2-Mini",
     "source": "https://huggingface.co/thinkingmachines/Inkling-2-Mini/tree/fcd43a4241eb71e9f56f5f4d4bb125438cc613d9",
     "released": "2026-11-20"
+  },
+  "thinkingmachines/Inkling-2-Small": {
+    "provider": "thinkingmachines",
+    "task": "reasoning",
+    "backend": "artifact",
+    "artifact": "thinkingmachines/Inkling-2-Small",
+    "source": "https://huggingface.co/thinkingmachines/Inkling-2-Small/tree/885d78bfca61a7e9a498e33cfa7ad35850533b8c",
+    "released": "2026-11-05"
+  },
+  "thinkingmachines/Inkling-Small": {
+    "provider": "thinkingmachines",
+    "task": "reasoning",
+    "backend": "artifact",
+    "artifact": "thinkingmachines/Inkling-Small",
+    "source": "https://huggingface.co/thinkingmachines/Inkling-Small/tree/8cc5877b44d343f88b92086aa1fb72897950f06a",
+    "released": "2026-07-30"
   },
   "us.amazon.ergo-1.0": {
     "provider": "amazon-bedrock",

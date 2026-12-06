@@ -9,6 +9,19 @@ models = json.loads((ROOT / "data/models.json").read_bytes())
 mappings = json.loads((ROOT / "data/text_mappings.json").read_bytes())
 cohort = set(json.loads((ROOT / "tests/fixtures/proxy_cohort.json").read_bytes()))
 hosted = json.loads((ROOT / "docs/hosted-probe-results.json").read_bytes())["models"]
+inkling = json.loads((ROOT / "docs/inkling-parity.json").read_bytes())["families"]
+inkling_diagnostics = {}
+for family in inkling.values():
+    suite = family["suites"]["diagnostics"]
+    for short in family["models"]:
+        name = "thinkingmachines/" + short
+        for prefix, field in (
+            ("", "checkpoint_matches_hf"),
+            ("tinker/", "tinker_matches_sdk"),
+        ):
+            inkling_diagnostics[prefix + name] = (
+                f"[{suite[field]}/{suite['inputs']}](inkling.md)"
+            )
 if hosted.keys() != cohort:
     raise ValueError("Diagnostic report must cover the original cohort")
 labels = {
@@ -108,6 +121,7 @@ for provider, group in groupby(ordered, key=lambda m: m["provider"]):
         reference = (
             f"{local['score']['matches']}/{local['score']['n']}" if local else "—"
         )
+        reference = inkling_diagnostics.get(name, reference)
         lines.append(
             f"| `{name}` | {m['task']} | {method} | "
             + (f"`{repo}`" if repo else "—")

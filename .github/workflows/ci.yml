@@ -68,3 +68,10 @@ jobs:
         run: |
           python3 scripts/fetch_tokenizer.py Amazon-FMR/Ergo --cache .assets
           cargo test --locked --release --test counts ergo_checkpoint_and_bedrock_alias_counts -- --ignored
+      - name: Verify Inkling 2 checkpoint and Tinker SDK counts
+        env:
+          LEXCOUNT_TEST_CACHE: .assets
+        run: |
+          python3 scripts/fetch_tokenizer.py thinkingmachines/Inkling-2-Small --cache .assets
+          python3 scripts/fetch_tokenizer.py tinker/thinkingmachines/Inkling-2-Small --cache .assets
+          cargo test --locked --release --test counts inkling_sdk_and_checkpoint_segmentation -- --ignored
