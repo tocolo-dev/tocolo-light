@@ -1,0 +1,427 @@
+{
+  "common_long_requests": 35,
+  "paired_routes": {
+    "grok-4.6 minus grok-4.5": {
+      "diagnostic_count_differences": {
+        "0": 50
+      },
+      "shared_request_count_differences": {
+        "0": 35
+      }
+    },
+    "grok-4.7 minus grok-4.5": {
+      "diagnostic_count_differences": {
+        "0": 50
+      },
+      "shared_request_count_differences": {
+        "1036": 35
+      }
+    },
+    "grok-4.7 minus grok-4.6": {
+      "diagnostic_count_differences": {
+        "0": 50
+      },
+      "shared_request_count_differences": {
+        "1036": 35
+      }
+    }
+  },
+  "diagnostics": {
+    "grok-4.5": {
+      "o200k_o200k": {
+        "n": 50,
+        "matches": 18,
+        "largest_error": 30,
+        "absolute_error_sum": 210,
+        "wape": 0.3225806451612903
+      },
+      "o200k_v1": {
+        "n": 50,
+        "matches": 11,
+        "largest_error": 30,
+        "absolute_error_sum": 280,
+        "wape": 0.43010752688172044
+      },
+      "grok2_o200k": {
+        "n": 50,
+        "matches": 11,
+        "largest_error": 30,
+        "absolute_error_sum": 318,
+        "wape": 0.48847926267281105
+      },
+      "grok2_v1": {
+        "n": 50,
+        "matches": 11,
+        "largest_error": 30,
+        "absolute_error_sum": 319,
+        "wape": 0.49001536098310294
+      }
+    },
+    "grok-4.6": {
+      "o200k_o200k": {
+        "n": 50,
+        "matches": 18,
+        "largest_error": 30,
+        "absolute_error_sum": 210,
+        "wape": 0.3225806451612903
+      },
+      "o200k_v1": {
+        "n": 50,
+        "matches": 11,
+        "largest_error": 30,
+        "absolute_error_sum": 280,
+        "wape": 0.43010752688172044
+      },
+      "grok2_o200k": {
+        "n": 50,
+        "matches": 11,
+        "largest_error": 30,
+        "absolute_error_sum": 318,
+        "wape": 0.48847926267281105
+      },
+      "grok2_v1": {
+        "n": 50,
+        "matches": 11,
+        "largest_error": 30,
+        "absolute_error_sum": 319,
+        "wape": 0.49001536098310294
+      }
+    },
+    "grok-4.7": {
+      "o200k_o200k": {
+        "n": 50,
+        "matches": 18,
+        "largest_error": 30,
+        "absolute_error_sum": 210,
+        "wape": 0.3225806451612903
+      },
+      "o200k_v1": {
+        "n": 50,
+        "matches": 11,
+        "largest_error": 30,
+        "absolute_error_sum": 280,
+        "wape": 0.43010752688172044
+      },
+      "grok2_o200k": {
+        "n": 50,
+        "matches": 11,
+        "largest_error": 30,
+        "absolute_error_sum": 318,
+        "wape": 0.48847926267281105
+      },
+      "grok2_v1": {
+        "n": 50,
+        "matches": 11,
+        "largest_error": 30,
+        "absolute_error_sum": 319,
+        "wape": 0.49001536098310294
+      }
+    }
+  },
+  "requests": {
+    "grok-4.5": {
+      "o200k_o200k": {
+        "fixed_context": 235,
+        "training": {
+          "n": 33,
+          "matches": 1,
+          "max_abs": 309,
+          "wape": 0.0016530395753293606
+        },
+        "holdout": {
+          "n": 15,
+          "matches": 1,
+          "max_abs": 1052,
+          "wape": 0.024002285931993522
+        },
+        "shared_holdout": {
+          "n": 12,
+          "matches": 1,
+          "max_abs": 1052,
+          "wape": 0.02451216574319441
+        }
+      },
+      "o200k_v1": {
+        "fixed_context": 227,
+        "training": {
+          "n": 33,
+          "matches": 1,
+          "max_abs": 33909,
+          "wape": 0.19768357525126418
+        },
+        "holdout": {
+          "n": 15,
+          "matches": 0,
+          "max_abs": 8689,
+          "wape": 0.2609962853605105
+        },
+        "shared_holdout": {
+          "n": 12,
+          "matches": 0,
+          "max_abs": 8689,
+          "wape": 0.27384967477716216
+        }
+      },
+      "grok2_o200k": {
+        "fixed_context": 229,
+        "training": {
+          "n": 33,
+          "matches": 2,
+          "max_abs": 32944,
+          "wape": 0.18981102850733997
+        },
+        "holdout": {
+          "n": 15,
+          "matches": 0,
+          "max_abs": 9991,
+          "wape": 0.2859319935231927
+        },
+        "shared_holdout": {
+          "n": 12,
+          "matches": 0,
+          "max_abs": 9991,
+          "wape": 0.29956636954950616
+        }
+      },
+      "grok2_v1": {
+        "fixed_context": 229,
+        "training": {
+          "n": 33,
+          "matches": 2,
+          "max_abs": 32944,
+          "wape": 0.18984356865646063
+        },
+        "holdout": {
+          "n": 15,
+          "matches": 0,
+          "max_abs": 9991,
+          "wape": 0.28602724068958946
+        },
+        "shared_holdout": {
+          "n": 12,
+          "matches": 0,
+          "max_abs": 9991,
+          "wape": 0.2995864450333253
+        }
+      }
+    },
+    "grok-4.6": {
+      "o200k_o200k": {
+        "fixed_context": 232,
+        "training": {
+          "n": 23,
+          "matches": 1,
+          "max_abs": 306,
+          "wape": 0.0015350480584729802
+        },
+        "holdout": {
+          "n": 12,
+          "matches": 2,
+          "max_abs": 1049,
+          "wape": 0.02455231671083273
+        },
+        "shared_holdout": {
+          "n": 12,
+          "matches": 2,
+          "max_abs": 1049,
+          "wape": 0.02455231671083273
+        }
+      },
+      "o200k_v1": {
+        "fixed_context": 213,
+        "training": {
+          "n": 23,
+          "matches": 1,
+          "max_abs": 33895,
+          "wape": 0.2007450276352761
+        },
+        "holdout": {
+          "n": 12,
+          "matches": 0,
+          "max_abs": 8675,
+          "wape": 0.27485344896812014
+        },
+        "shared_holdout": {
+          "n": 12,
+          "matches": 0,
+          "max_abs": 8675,
+          "wape": 0.27485344896812014
+        }
+      },
+      "grok2_o200k": {
+        "fixed_context": 213,
+        "training": {
+          "n": 23,
+          "matches": 1,
+          "max_abs": 32928,
+          "wape": 0.1925845710025893
+        },
+        "holdout": {
+          "n": 12,
+          "matches": 0,
+          "max_abs": 9975,
+          "wape": 0.30061029470810247
+        },
+        "shared_holdout": {
+          "n": 12,
+          "matches": 0,
+          "max_abs": 9975,
+          "wape": 0.30061029470810247
+        }
+      },
+      "grok2_v1": {
+        "fixed_context": 213,
+        "training": {
+          "n": 23,
+          "matches": 1,
+          "max_abs": 32928,
+          "wape": 0.19259339311786788
+        },
+        "holdout": {
+          "n": 12,
+          "matches": 0,
+          "max_abs": 9975,
+          "wape": 0.3006303701919216
+        },
+        "shared_holdout": {
+          "n": 12,
+          "matches": 0,
+          "max_abs": 9975,
+          "wape": 0.3006303701919216
+        }
+      }
+    },
+    "grok-4.7": {
+      "o200k_o200k": {
+        "fixed_context": 1271,
+        "training": {
+          "n": 33,
+          "matches": 1,
+          "max_abs": 309,
+          "wape": 0.0015389058419854713
+        },
+        "holdout": {
+          "n": 14,
+          "matches": 1,
+          "max_abs": 1052,
+          "wape": 0.01893129311123829
+        },
+        "shared_holdout": {
+          "n": 12,
+          "matches": 1,
+          "max_abs": 1052,
+          "wape": 0.019616348563716985
+        }
+      },
+      "o200k_v1": {
+        "fixed_context": 1263,
+        "training": {
+          "n": 33,
+          "matches": 1,
+          "max_abs": 33909,
+          "wape": 0.1840345587359161
+        },
+        "holdout": {
+          "n": 14,
+          "matches": 0,
+          "max_abs": 8689,
+          "wape": 0.206180909063526
+        },
+        "shared_holdout": {
+          "n": 12,
+          "matches": 0,
+          "max_abs": 8689,
+          "wape": 0.2191536533641797
+        }
+      },
+      "grok2_o200k": {
+        "fixed_context": 1265,
+        "training": {
+          "n": 33,
+          "matches": 2,
+          "max_abs": 32944,
+          "wape": 0.17670557015249708
+        },
+        "holdout": {
+          "n": 14,
+          "matches": 0,
+          "max_abs": 9991,
+          "wape": 0.22578993343172987
+        },
+        "shared_holdout": {
+          "n": 12,
+          "matches": 0,
+          "max_abs": 9991,
+          "wape": 0.23973395026026606
+        }
+      },
+      "grok2_v1": {
+        "fixed_context": 1265,
+        "training": {
+          "n": 33,
+          "matches": 2,
+          "max_abs": 32944,
+          "wape": 0.1767358635745834
+        },
+        "holdout": {
+          "n": 14,
+          "matches": 0,
+          "max_abs": 9991,
+          "wape": 0.22585017621012682
+        },
+        "shared_holdout": {
+          "n": 12,
+          "matches": 0,
+          "max_abs": 9991,
+          "wape": 0.23975001606580554
+        }
+      }
+    }
+  },
+  "multi_agent_replies": [
+    {
+      "source": "https://developers.cloudflare.com/ai/models/xai/grok-4.20-multi-agent-0309/index.md",
+      "receipt": "0717357c-40f0-91d2-84db-cd601a0759e4",
+      "reported": 455,
+      "predictions": {
+        "o200k_o200k": 456,
+        "o200k_v1": 459,
+        "grok2_o200k": 450,
+        "grok2_v1": 450
+      }
+    },
+    {
+      "source": "https://developers.cloudflare.com/ai/models/xai/grok-4.20-multi-agent-0309/index.md",
+      "receipt": "86852e2f-b620-e6a1-8b6a-ddcf1c0348bc",
+      "reported": 89,
+      "predictions": {
+        "o200k_o200k": 79,
+        "o200k_v1": 79,
+        "grok2_o200k": 76,
+        "grok2_v1": 76
+      }
+    },
+    {
+      "source": "https://developers.cloudflare.com/ai/models/xai/grok-4.20-multi-agent-0309/index.md",
+      "receipt": "eb44cf72-01bc-0674-a7de-b31df024f668",
+      "reported": 155,
+      "predictions": {
+        "o200k_o200k": 140,
+        "o200k_v1": 141,
+        "grok2_o200k": 144,
+        "grok2_v1": 144
+      }
+    },
+    {
+      "source": "https://developers.cloudflare.com/ai/models/xai/grok-4.20-multi-agent-0309/index.md",
+      "receipt": "09617b62-0046-cc3e-6d7d-4231238686fb",
+      "reported": 176,
+      "predictions": {
+        "o200k_o200k": 165,
+        "o200k_v1": 192,
+        "grok2_o200k": 190,
+        "grok2_v1": 190
+      }
+    }
+  ]
+}

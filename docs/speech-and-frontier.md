@@ -25,6 +25,31 @@ Fish Drama 3 encodes reference audio in groups of 2,048 samples, padding the las
 
 The Artificial Analysis speech boards also track Qwen-Audio-3.1-TTS-Plus, Eleven v4 Turbo, Fish Audio S3 Pro and Grok Voice. They remain gaps in this release. The arena publishes comparable prices for synthesized speech and measures spoken quality. Inferring token counts from those prices would require additional evidence about each provider’s units. [AA native voice arena](https://artificialanalysis.ai/text-to-speech/leaderboard/provider-voice) · [AA speech-to-speech index](https://artificialanalysis.ai/articles/announcing-the-artificial-analysis-speech-to-speech-index/)
 
+## Salesforce transcription and Gradium synthesis
+
+Version 1.17.0 adds two checkpoints selected from Artificial Analysis’s open-weight speech boards. Both expose local raw-text tokenization and an audio count through the Rust, Python and Node packages. The audio methods work with an empty tokenizer cache. Each text tokenizer matched its pinned reference on **137/137** shared inputs (31 application prompts, 56 edge cases and 50 diagnostic strings). [ASR leaderboard](https://artificialanalysis.ai/speech-to-text/non-streaming/) · [TTS leaderboard](https://artificialanalysis.ai/text-to-speech/leaderboard/provider-voice/open-weights) · [Text comparisons](featured-text-results.json)
+
+| Model | Quantity returned | 10 seconds | Verification |
+| --- | --- | ---: | --- |
+| `salesforce-sovereign-intelligence/SOV-Transcribe-1` | Audio placeholder positions in a single 16 kHz mono transcription request | 375 | 36/36 waveform lengths matched the count of audio placeholder IDs in the checkpoint processor’s complete prompt. |
+| `gradium/phonon-31m-en` | Estimated number of generated latent frames represented by the output clip | 125 | Decoding 13 sequences of known lengths with Gradium’s Mimi checkpoint and counting the resulting PCM recovered all 13 lengths. |
+
+Salesforce reserves 375 positions per 30-second window. A submitted empty waveform occupies one window, and moving from 480,000 to 480,001 samples raises the count from 375 to 750. The count covers only the repeated audio positions. The transcription instruction, role and boundary tokens add to a full request. [Pinned Salesforce processor](https://huggingface.co/salesforce-sovereign-intelligence/SOV-Transcribe-1/blob/505d8fae243924c0d8acdc622f7f0abab344eba3/processing_sovereignai_transcribe.py)
+
+Gradium’s model generates one continuous latent vector per 80 ms of untrimmed speech. Its decoder produced 1,920 samples at 24 kHz for each latent. For edited or trimmed clips the library rounds the remaining duration up to a frame and reports an estimate. Text counting uses the published SentencePiece model on the supplied string. To account for a synthesis frontend that expands numbers or dates, pass its normalized text. [Checkpoint and frontend details](https://huggingface.co/gradium/phonon-31m-en/tree/8f7a37c94a4c58b04c8287300c53f11d2e208eae) · [Gradium codec](https://huggingface.co/gradium/phonon-mimi/tree/33519be1a8e61c6fa00c6e154e2d38e76a367919) · [Recorded lengths](sov-phonon-results.json)
+
+To reproduce the audio comparison, build the release library, set `LEXCOUNT_LIBRARY` and use Transformers 5.26.0 with PyTorch and NumPy. The first run downloads pinned public processor files and the decoder weights. Omit `--fetch` to replay from disk.
+
+```sh
+python scripts/verify_sov_phonon.py --sources ./sources/speech --fetch --output ./sov-phonon-results.json
+```
+
+## Qwen Audio 3.1 TTS Next
+
+For `qwen-audio-3.1-tts-next`, pass the duration of the originally generated audio to the output counter. The estimate is 200 tokens per second, rounded up once per clip. A published account gives five original duration and usage pairs. Lexcount reproduced all five, from 1,320 tokens for 6.60 seconds to 24,000 for 120 seconds. This check uses the author's reported numbers. The original audio and API receipts were unavailable for independent replay. The model's raw text counter uses the generic estimate. [Model release](https://www.alibabacloud.com/help/en/model-studio/newly-released-models) · [Five published comparisons](https://www.cnblogs.com/zzhoucheng/articles/23143650) · [Provider billing units](https://www.alibabacloud.com/help/en/model-studio/model-pricing)
+
+Playback speed matters. In a published run at 1.6× speed, the rendered audio lasted about 5.3 seconds and usage was 1,688 tokens. Counting that shortened file yields about 1,060. Use the pre-speed duration when available. The separate Qwen Audio 3.1 TTS Plus model uses character billing and exposes token statistics. Its audio count remains unverified. [Playback-speed observation](https://www.cnblogs.com/zzhoucheng/articles/23143650) · [Plus and Flash usage fields](https://help.aliyun.com/en/model-studio/qwen-audio-tts-server-events)
+
 ## Amazon Ergo and the text leaderboard
 
 Amazon published three checkpoints with byte-identical Hugging Face tokenizer JSON. Lexcount uses that tokenizer for raw text with automatic special-token insertion disabled. All three checkpoint IDs and all three Bedrock identifiers agreed on **137/137 shared prompts** with Amazon’s separate SentencePiece file. The HF tokenizer also recognizes 249 literal added tokens. The native counter matched all 249. The standalone SentencePiece file agreed on only 144 of them. In particular, a literal `<bos>` counts as one with the HF tokenizer and three with standalone SentencePiece. Bedrock routes retain estimate quality because request serialization and service-added tokens can change the total. [Amazon checkpoint](https://huggingface.co/Amazon-FMR/Ergo/tree/6c3135eb42c8ef2ae46eb693e1a503f57432ff26) · [Bedrock identifiers](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-ergo-1-0.html) · [Model-by-model results and prompt count vectors](featured-text-results.json)

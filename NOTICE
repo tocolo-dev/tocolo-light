@@ -34,3 +34,5 @@ The Qwen and Fish model weights and tokenizer assets are acquired separately.
 
 The Inkling H200K encoder adapts the backtracking BPE algorithm from GitHub's
 MIT-licensed rust-gems implementation. See docs/licenses/rust-gems.txt.
+
+The optional Grok rank comparison uses the V1 splitting pattern from vLLM 0.14.0, copyright contributors to the vLLM project, licensed under Apache 2.0. See docs/licenses/vllm.txt. The Salesforce and Gradium checkpoint assets are obtained separately.

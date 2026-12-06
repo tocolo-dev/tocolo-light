@@ -56,11 +56,14 @@ audio_labels = {
     "rate20": "20 tokens/s",
     "rate25": "25 tokens/s",
     "rate32": "Gemini Developer API, 32 tokens/s",
+    "qwen_tts_next": "200 tokens/s of original generated audio",
     "qwen7": "7 tokens/s, 1 s minimum",
     "qwen12_5": "12.5 tokens/s, 1 s minimum",
     "qwen3_asr": "Encoder positions",
     "voxtral_chunked": "375 positions per padded 30 s chunk",
     "voxtral_transcribe": "Estimated audio positions, 12.5/s",
+    "sov_transcribe": "375 positions per 30 s window, one window minimum",
+    "phonon_latents": "Estimated generated latent frames, 12.5/s",
     "fish_dac": "Semantic codec frames",
 }
 lines.extend(

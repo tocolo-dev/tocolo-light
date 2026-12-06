@@ -25,6 +25,9 @@ pub enum AudioMethod {
     FishDac,
     VoxtralTranscribe,
     VoxtralChunked,
+    SovTranscribe,
+    PhononLatents,
+    QwenTtsNext,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -100,6 +103,29 @@ impl Counter {
                 1,
                 "gemini_developer_audio_32_tokens_per_second",
             )?,
+            AudioMethod::SovTranscribe => {
+                if sample_rate != 16_000 {
+                    return Err(Error::Invalid(
+                        "SOV-Transcribe-1 expects a clip at 16000 Hz".into(),
+                    ));
+                }
+                // Even a submitted empty clip receives one padded window.
+                (
+                    frames.div_ceil(480_000).max(1) * 375,
+                    Quality::Formula,
+                    "sov_transcribe_audio_positions",
+                )
+            }
+            AudioMethod::PhononLatents => {
+                duration_count(frames, sample_rate, 25, 2, "phonon_output_latent_frames")?
+            }
+            AudioMethod::QwenTtsNext => duration_count(
+                frames,
+                sample_rate,
+                200,
+                1,
+                "qwen_tts_next_original_audio_200_per_second",
+            )?,
             AudioMethod::VoxtralChunked => {
                 if sample_rate != 16_000 {
                     return Err(Error::Invalid(
@@ -155,7 +181,12 @@ impl Counter {
                     AudioDirection::Input => a.input,
                     AudioDirection::Output => a.output,
                 }),
-                Some(AudioMethod::Qwen3Asr | AudioMethod::FishDac | AudioMethod::VoxtralChunked)
+                Some(
+                    AudioMethod::Qwen3Asr
+                        | AudioMethod::FishDac
+                        | AudioMethod::VoxtralChunked
+                        | AudioMethod::SovTranscribe
+                )
             )
         {
             return Err(Error::Invalid("this processor expects a mono WAV".into()));

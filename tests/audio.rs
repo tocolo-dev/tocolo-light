@@ -124,6 +124,10 @@ fn wav_counts_channel_frames_and_rejects_truncation() {
         model("Qwen/Qwen3-ASR-1.7B-hf").wav_file(&path, Input),
         Err(Error::Invalid(_))
     ));
+    assert!(matches!(
+        model("salesforce-sovereign-intelligence/SOV-Transcribe-1").wav_file(&path, Input),
+        Err(Error::Invalid(_))
+    ));
     let file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
     file.set_len(file.metadata().unwrap().len() - 1).unwrap();
     drop(file);
@@ -236,4 +240,72 @@ fn voxtral_2507_pads_each_clip_to_the_next_chunk() {
             Err(Error::Unsupported(_))
         ));
     }
+}
+
+#[test]
+fn sov_and_phonon_match_checkpoint_lengths() {
+    let report: serde_json::Value =
+        serde_json::from_str(include_str!("../docs/sov-phonon-results.json")).unwrap();
+    let sov = model("salesforce-sovereign-intelligence/SOV-Transcribe-1");
+    for (samples, expected) in report["sov_samples_16000hz_to_audio_placeholders"]
+        .as_object()
+        .unwrap()
+    {
+        let got = sov.audio(samples.parse().unwrap(), 16_000, Input).unwrap();
+        assert_eq!(
+            (got.tokens, got.quality),
+            (expected.as_u64().unwrap(), Quality::Formula)
+        );
+    }
+    assert!(matches!(
+        sov.audio(1, 24_000, Input),
+        Err(Error::Invalid(_))
+    ));
+    assert!(matches!(
+        sov.audio(1, 16_000, Output),
+        Err(Error::Unsupported(_))
+    ));
+
+    let phonon = model("gradium/phonon-31m-en");
+    for (latents, samples) in report["phonon_latent_frames_to_decoded_samples_24000hz"]
+        .as_object()
+        .unwrap()
+    {
+        let got = phonon
+            .audio(samples.as_u64().unwrap(), 24_000, Output)
+            .unwrap();
+        assert_eq!(
+            (got.tokens, got.quality),
+            (latents.parse().unwrap(), Quality::Estimate)
+        );
+    }
+    assert_eq!(phonon.audio(1921, 24_000, Output).unwrap().tokens, 2);
+    assert_eq!(phonon.audio(0, 24_000, Output).unwrap().tokens, 0);
+    assert!(matches!(
+        phonon.audio(1, 24_000, Input),
+        Err(Error::Unsupported(_))
+    ));
+}
+
+#[test]
+fn qwen_tts_next_matches_published_original_duration_pairs() {
+    let c = model("qwen-audio-3.1-tts-next");
+    // Centiseconds and output usage reported in the synthesis experiment.
+    for (centiseconds, reported) in [
+        (660, 1320),
+        (3208, 6416),
+        (6996, 13992),
+        (3736, 7472),
+        (12000, 24000),
+    ] {
+        let result = c.audio(centiseconds * 480, 48_000, Output).unwrap();
+        assert_eq!(
+            (result.tokens, result.quality),
+            (reported, Quality::Estimate)
+        );
+    }
+    assert!(matches!(
+        c.audio(1, 48000, Input),
+        Err(Error::Unsupported(_))
+    ));
 }

@@ -28,3 +28,14 @@ Build the release library, set `LEXCOUNT_LIBRARY`, and provision the candidates 
 ```sh
 python scripts/score_remaining_candidates.py --cache ./tokenizers --sources ./sources --fetch --output ./remaining-candidate-results.json
 ```
+
+## Grok 4.5 through 4.7 on the same inputs
+
+The three routes returned identical counts on all 50 YFarmX diagnostic strings. A separate archive contained 35 identical first-request prompts across all three routes. Grok 4.5 and 4.6 reported identical input totals on **35/35**. Grok 4.7 reported exactly **1,036 more tokens on 35/35**. This supports shared text sizing on those inputs. The fixed difference applies to that archive’s request context. Its cause and applicability to other clients are unknown. [Paired observations](grok-rank-splits.json) · [Benchmark archive](https://github.com/tokenwaster/llm-testing-public/tree/0edab2520244ef34e1572959d0b3c1be335a46a4) · [YFarmX measurements](https://yfarmx.com/ai/models/)
+
+We independently varied the vocabulary merge ranks and the rule that splits text before BPE. Using both published Grok 2 components yielded 11/50 exact diagnostic counts, compared with 18/50 for ordinary o200k_base. With a per-route offset fitted only on training prompts, the complete Grok 2 candidate’s weighted absolute percentage error ranged from 22.59% to 30.06% across the three long-request holdouts. Ordinary o200k_base ranged from 1.89% to 2.46%. The four combinations also missed every one of the four complete Grok 4.20 Multi-Agent replies. The experiment supplies evidence against inheriting the entire Grok 2 tokenizer for these routes. [Reference V1 splitting rule](https://github.com/vllm-project/vllm/blob/v0.14.0/vllm/tokenizers/grok2.py) · [Per-model results](grok-rank-splits.json)
+
+```sh
+python scripts/score_grok_rank_splits.py --cache ./tokenizers --sources ./sources/gateway \
+  --diagnostics ./sources/diagnostics --traces ./sources/traces --fetch --output ./grok-rank-splits.json
+```

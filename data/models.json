@@ -1844,6 +1844,17 @@
     }
   },
   {
+    "id": "gradium/phonon-31m-en",
+    "provider": "gradium",
+    "task": "speech_synthesis",
+    "backend": "artifact",
+    "artifact": "gradium/phonon-31m-en",
+    "audio": {
+      "output": "phonon_latents"
+    },
+    "released": "2026-10-20"
+  },
+  {
     "id": "grok-4.20-0309-non-reasoning",
     "provider": "xai",
     "task": "generation",
@@ -2352,6 +2363,16 @@
     "released": "2026-09-20"
   },
   {
+    "id": "qwen-audio-3.1-tts-next",
+    "provider": "alibaba",
+    "task": "speech_synthesis",
+    "backend": "proxy",
+    "released": "2026-09-21",
+    "audio": {
+      "output": "qwen_tts_next"
+    }
+  },
+  {
     "id": "qwen-flash",
     "provider": "alibaba",
     "task": "reasoning",
@@ -2689,6 +2710,17 @@
     "released": "2026-11-16",
     "backend": "inferred",
     "artifact": "Qwen/Qwen4-35B-A3B"
+  },
+  {
+    "id": "salesforce-sovereign-intelligence/SOV-Transcribe-1",
+    "provider": "salesforce-sovereign-intelligence",
+    "task": "speech_recognition",
+    "backend": "artifact",
+    "artifact": "salesforce-sovereign-intelligence/SOV-Transcribe-1",
+    "audio": {
+      "input": "sov_transcribe"
+    },
+    "released": "2026-11-12"
   },
   {
     "id": "sentence-transformers/all-MiniLM-L6-v2",

@@ -619,6 +619,14 @@
     "sha256": "61a7b147390c64585d6c3543dd6fc636906c9af3865a5548f27f31aee1d4c8e2",
     "url": "https://raw.githubusercontent.com/google/gemma_pytorch/33b652c465537c6158f9a472ea5700e5e770ad3f/tokenizer/tokenizer.model"
   },
+  "gradium/phonon-31m-en": {
+    "revision": "8f7a37c94a4c58b04c8287300c53f11d2e208eae",
+    "sha256": "82e4572006d64d483317074c22c368e87779640b6f3a9dcd07b7caae32b030ce",
+    "bytes": 65045,
+    "license": "apache-2.0",
+    "format": "sentencepiece",
+    "url": "https://huggingface.co/gradium/phonon-31m-en/resolve/8f7a37c94a4c58b04c8287300c53f11d2e208eae/tokenizer.model"
+  },
   "inclusionAI/Ling-3.1-flash": {
     "revision": "c252f7838ab7192c982ec503f3a32b32bad0bd1f",
     "sha256": "40fb9d7d7795b8bd305aeff39ce9963f3f450915b9553f2938e009be9a1fed60",
@@ -888,6 +896,12 @@
         "nvidia/nemotron-3.5-content-safety"
       ]
     }
+  },
+  "salesforce-sovereign-intelligence/SOV-Transcribe-1": {
+    "revision": "505d8fae243924c0d8acdc622f7f0abab344eba3",
+    "sha256": "cc8d3a0ce36466ccc1278bf987df5f71db1719b9ca6b4118264f45cb627bfe0f",
+    "bytes": 32169626,
+    "license": "apache-2.0"
   },
   "sentence-transformers/all-MiniLM-L6-v2": {
     "bytes": 466247,

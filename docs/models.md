@@ -1,6 +1,6 @@
 # Model inventory
 
-The catalog contains 371 case-sensitive IDs. The cohort column identifies the 152 IDs that used the generic estimator in 1.1.0. An external tokenizer must be installed to use its counts. The two diagnostic columns show exact matches divided by comparisons on the same 50 strings. One compares with a provider SDK or checkpoint, the other with archived hosted usage. A dash means the corresponding evidence is unavailable in this suite. [Diagnostic measurements](diagnostic-validation.md) · [Validation by model](proxy-coverage.md) · [Artifact hashes, revisions and terms](../data/artifacts.json)
+The catalog contains 374 case-sensitive IDs. The cohort column identifies the 152 IDs that used the generic estimator in 1.1.0. An external tokenizer must be installed to use its counts. The two diagnostic columns show exact matches divided by comparisons on the same 50 strings. One compares with a provider SDK or checkpoint, the other with archived hosted usage. A dash means the corresponding evidence is unavailable in this suite. [Diagnostic measurements](diagnostic-validation.md) · [Validation by model](proxy-coverage.md) · [Artifact hashes, revisions and terms](../data/artifacts.json)
 
 ## Audio
 
@@ -48,11 +48,13 @@ Rules apply to a single contiguous clip. [Units, sources and limits](speech-and-
 | `gpt-realtime-2.1` | 10 tokens/s | 20 tokens/s |
 | `gpt-realtime-2.1-mini` | 10 tokens/s | 20 tokens/s |
 | `gpt-realtime-mini` | 10 tokens/s | 20 tokens/s |
+| `gradium/phonon-31m-en` | — | Estimated generated latent frames, 12.5/s |
 | `mistralai/Voxtral-Small-24B-2507` | 375 positions per padded 30 s chunk | — |
 | `qwen-audio-3.0-realtime-flash` | 12.5 tokens/s, 1 s minimum | 12.5 tokens/s, 1 s minimum |
 | `qwen-audio-3.0-realtime-plus` | 12.5 tokens/s, 1 s minimum | 12.5 tokens/s, 1 s minimum |
 | `qwen-audio-3.1-realtime-flash` | 12.5 tokens/s, 1 s minimum | 12.5 tokens/s, 1 s minimum |
 | `qwen-audio-3.1-realtime-plus` | 12.5 tokens/s, 1 s minimum | 12.5 tokens/s, 1 s minimum |
+| `qwen-audio-3.1-tts-next` | — | 200 tokens/s of original generated audio |
 | `qwen3-omni-flash` | 12.5 tokens/s, 1 s minimum | 12.5 tokens/s, 1 s minimum |
 | `qwen3-omni-flash-realtime-2025-09-15` | 12.5 tokens/s, 1 s minimum | 12.5 tokens/s, 1 s minimum |
 | `qwen3.5-omni-flash` | 7 tokens/s, 1 s minimum | 12.5 tokens/s, 1 s minimum |
@@ -61,6 +63,7 @@ Rules apply to a single contiguous clip. [Units, sources and limits](speech-and-
 | `qwen3.5-omni-plus-realtime` | 7 tokens/s, 1 s minimum | 12.5 tokens/s, 1 s minimum |
 | `qwen3.8-omni-flash` | 7 tokens/s, 1 s minimum | — |
 | `qwen3.8-omni-flash-realtime` | 7 tokens/s, 1 s minimum | 12.5 tokens/s, 1 s minimum |
+| `salesforce-sovereign-intelligence/SOV-Transcribe-1` | 375 positions per 30 s window, one window minimum | — |
 | `voxtral-mini-transcribe-3` | Estimated audio positions, 12.5/s | — |
 | `voxtral-mini-transcribe-3-0` | Estimated audio positions, 12.5/s | — |
 | `voxtral-mini-transcribe-latest` | Estimated audio positions, 12.5/s | — |
@@ -92,7 +95,7 @@ These IDs support one text-only user message with the checkpoint’s default tem
 
 | Provider or repository namespace | Catalog IDs | Generic estimates |
 | --- | ---: | ---: |
-| [alibaba](#alibaba) | 42 | 8 |
+| [alibaba](#alibaba) | 43 | 9 |
 | [amazon-bedrock](#amazon-bedrock) | 12 | 0 |
 | [Amazon-FMR](#amazon-fmr) | 3 | 0 |
 | [anthropic](#anthropic) | 20 | 0 |
@@ -103,6 +106,7 @@ These IDs support one text-only user message with the checkpoint’s default tem
 | [deepseek-ai](#deepseek-ai) | 7 | 0 |
 | [fishaudio](#fishaudio) | 1 | 0 |
 | [google](#google) | 53 | 10 |
+| [gradium](#gradium) | 1 | 0 |
 | [HuggingFaceTB](#huggingfacetb) | 1 | 0 |
 | [inclusionAI](#inclusionai) | 1 | 0 |
 | [intfloat](#intfloat) | 2 | 0 |
@@ -117,6 +121,7 @@ These IDs support one text-only user message with the checkpoint’s default tem
 | [openai](#openai) | 58 | 8 |
 | [perplexity](#perplexity) | 4 | 1 |
 | [Qwen](#qwen) | 29 | 0 |
+| [salesforce-sovereign-intelligence](#salesforce-sovereign-intelligence) | 1 | 0 |
 | [sentence-transformers](#sentence-transformers) | 2 | 0 |
 | [stepfun-ai](#stepfun-ai) | 1 | 0 |
 | [tencent](#tencent) | 2 | 0 |
@@ -134,6 +139,7 @@ These IDs support one text-only user message with the checkpoint’s default tem
 | `qwen-audio-3.0-realtime-plus` | speech_to_speech | Generic estimate | — | — | — | — |
 | `qwen-audio-3.1-realtime-flash` | speech_to_speech | Generic estimate | — | — | — | — |
 | `qwen-audio-3.1-realtime-plus` | speech_to_speech | Generic estimate | — | — | — | — |
+| `qwen-audio-3.1-tts-next` | speech_synthesis | Generic estimate | — | — | — | — |
 | `qwen-flash` | reasoning | [Partially matched family tokenizer](https://github.com/belliedmonkey/belliedmonkey-translator/issues/592#issuecomment-6183546218) | `Qwen/Qwen3-8B` | Yes | — | — |
 | `qwen-flash-character` | generation | [Partially matched family tokenizer](https://help.aliyun.com/zh/model-studio/role-play) | `Qwen/Qwen3-8B` | Yes | — | — |
 | `qwen-max` | generation | [DashScope SDK reference](https://github.com/dashscope/dashscope-sdk-python/blob/6ecd574b90d3e02a2de3710032616d956fe14733/dashscope/legacy_1x/tokenizers/tokenizer.py) | `Qwen/Qwen-7B-Chat` | Yes | 50/50 | — |
@@ -346,6 +352,12 @@ These IDs support one text-only user message with the checkpoint’s default tem
 | `gemma-4-31b-it` | reasoning | Published tokenizer | `google/gemma-4-31B-it` | — | — | — |
 | `google/gemma-4-31B-it` | generation | Published tokenizer | `google/gemma-4-31B-it` | — | — | — |
 | `google/gemma-4-E4B-it` | generation | Published tokenizer | `google/gemma-4-E4B-it` | — | — | — |
+
+## gradium
+
+| Identifier | Task | Text method | External tokenizer | In cohort | SDK or checkpoint | Hosted |
+| --- | --- | --- | --- | --- | ---: | ---: |
+| `gradium/phonon-31m-en` | speech_synthesis | Published tokenizer | `gradium/phonon-31m-en` | — | [50/50 checkpoint](featured-text-results.json) | — |
 
 ## HuggingFaceTB
 
@@ -572,6 +584,12 @@ These IDs support one text-only user message with the checkpoint’s default tem
 | `Qwen/Qwen3.5-397B-A17B` | generation | Published tokenizer | `Qwen/Qwen3.5-397B-A17B` | — | — | — |
 | `Qwen/Qwen3.5-9B` | generation | Published tokenizer | `Qwen/Qwen3.5-9B` | — | — | — |
 | `Qwen/Qwen3.6-27B` | generation | Published tokenizer | `Qwen/Qwen3.6-27B` | — | — | — |
+
+## salesforce-sovereign-intelligence
+
+| Identifier | Task | Text method | External tokenizer | In cohort | SDK or checkpoint | Hosted |
+| --- | --- | --- | --- | --- | ---: | ---: |
+| `salesforce-sovereign-intelligence/SOV-Transcribe-1` | speech_recognition | Published tokenizer | `salesforce-sovereign-intelligence/SOV-Transcribe-1` | — | [50/50 checkpoint](featured-text-results.json) | — |
 
 ## sentence-transformers
 

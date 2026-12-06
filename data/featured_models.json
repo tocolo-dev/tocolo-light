@@ -284,6 +284,17 @@
     },
     "source": "https://developers.openai.com/api/docs/models/gpt-realtime-mini"
   },
+  "gradium/phonon-31m-en": {
+    "provider": "gradium",
+    "task": "speech_synthesis",
+    "backend": "artifact",
+    "artifact": "gradium/phonon-31m-en",
+    "source": "https://huggingface.co/gradium/phonon-31m-en/tree/8f7a37c94a4c58b04c8287300c53f11d2e208eae",
+    "audio": {
+      "output": "phonon_latents"
+    },
+    "released": "2026-10-20"
+  },
   "inclusionAI/Ling-3.1-flash": {
     "provider": "inclusionAI",
     "task": "reasoning",
@@ -346,6 +357,16 @@
     "source": "https://docs.qwencloud.com/developer-guides/getting-started/model-prices#realtime-voice-chat",
     "released": "2026-09-20"
   },
+  "qwen-audio-3.1-tts-next": {
+    "provider": "alibaba",
+    "task": "speech_synthesis",
+    "backend": "proxy",
+    "released": "2026-09-21",
+    "audio": {
+      "output": "qwen_tts_next"
+    },
+    "source": "https://www.cnblogs.com/zzhoucheng/articles/23143650"
+  },
   "qwen3-omni-flash-realtime-2025-09-15": {
     "provider": "alibaba",
     "task": "speech_to_speech",
@@ -386,6 +407,17 @@
     },
     "source": "https://docs.qwencloud.com/developer-guides/speech/realtime-multimodal-speech",
     "released": "2026-09-21"
+  },
+  "salesforce-sovereign-intelligence/SOV-Transcribe-1": {
+    "provider": "salesforce-sovereign-intelligence",
+    "task": "speech_recognition",
+    "backend": "artifact",
+    "artifact": "salesforce-sovereign-intelligence/SOV-Transcribe-1",
+    "source": "https://huggingface.co/salesforce-sovereign-intelligence/SOV-Transcribe-1/tree/505d8fae243924c0d8acdc622f7f0abab344eba3",
+    "audio": {
+      "input": "sov_transcribe"
+    },
+    "released": "2026-11-12"
   },
   "stepfun-ai/Step-5-Preview": {
     "provider": "stepfun-ai",
