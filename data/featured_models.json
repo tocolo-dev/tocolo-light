@@ -43,6 +43,26 @@
       "input": "qwen3_asr"
     }
   },
+  "XiaomiMiMo/MiMo-V2.6-Flash-RL": {
+    "provider": "xiaomi",
+    "task": "reasoning",
+    "backend": "artifact",
+    "artifact": "XiaomiMiMo/MiMo-V2.6-Flash-RL",
+    "source": "https://huggingface.co/XiaomiMiMo/MiMo-V2.6-Flash-RL/tree/9ab15d2b55a7c40b0886b26ca22ef3b52f1d9f92",
+    "audio": {
+      "input": "mimo_audio_patches"
+    }
+  },
+  "XiaomiMiMo/MiMo-V2.6-Pro-RL": {
+    "provider": "xiaomi",
+    "task": "reasoning",
+    "backend": "artifact",
+    "artifact": "XiaomiMiMo/MiMo-V2.6-Pro-RL",
+    "source": "https://huggingface.co/XiaomiMiMo/MiMo-V2.6-Pro-RL/tree/c8cea722e6b03e0358b9e0ae3684b6d9c6fa01e8",
+    "audio": {
+      "input": "mimo_audio_patches"
+    }
+  },
   "amazon.ergo-1.0": {
     "provider": "amazon-bedrock",
     "task": "reasoning",
@@ -333,6 +353,30 @@
       "input": "muse_spark_open"
     },
     "source": "https://dev.meta.ai/docs/muse-spark-open"
+  },
+  "mimo-v2.6-flash": {
+    "provider": "xiaomi",
+    "task": "reasoning",
+    "backend": "reference",
+    "artifact": "XiaomiMiMo/MiMo-V2.6-Flash-RL",
+    "source": "https://mimo.mi.com/docs/updates/model",
+    "released": "2026-09-22"
+  },
+  "mimo-v2.6-pro": {
+    "provider": "xiaomi",
+    "task": "reasoning",
+    "backend": "reference",
+    "artifact": "XiaomiMiMo/MiMo-V2.6-Pro-RL",
+    "source": "https://mimo.mi.com/docs/updates/model",
+    "released": "2026-09-22"
+  },
+  "mimo-v2.6-pro-ultraspeed": {
+    "provider": "xiaomi",
+    "task": "reasoning",
+    "backend": "reference",
+    "artifact": "XiaomiMiMo/MiMo-V2.6-Pro-RL",
+    "source": "https://mimo.mi.com/docs/updates/model",
+    "released": "2026-09-22"
   },
   "mistralai/Voxtral-Small-24B-2507": {
     "provider": "mistralai",

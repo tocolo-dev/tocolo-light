@@ -429,3 +429,29 @@ fn muse_spark_open_counts_embedded_audio() {
         Err(Error::Unsupported(_))
     ));
 }
+
+#[test]
+fn mimo_patch_counts_match_the_checkpoint_frontends() {
+    let report: serde_json::Value =
+        serde_json::from_str(include_str!("../docs/mimo-results.json")).unwrap();
+    for (id, checkpoint) in report["checkpoints"].as_object().unwrap() {
+        let c = model(id);
+        for (length, expected) in checkpoint["samples_to_positions"].as_object().unwrap() {
+            let count = c.audio(length.parse().unwrap(), 24_000, Input);
+            if let Some(positions) = expected.as_u64() {
+                let count = count.unwrap();
+                assert_eq!((count.tokens, count.quality), (positions, Quality::Formula));
+            } else {
+                assert!(matches!(count, Err(Error::Invalid(_))));
+            }
+        }
+        assert!(matches!(
+            c.audio(16_000, 16_000, Input),
+            Err(Error::Invalid(_))
+        ));
+        assert!(matches!(
+            c.audio(24_000, 24_000, Output),
+            Err(Error::Unsupported(_))
+        ));
+    }
+}

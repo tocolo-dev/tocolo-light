@@ -1,6 +1,6 @@
 # Speech and recent model coverage
 
-The current catalog has 72 audio-capable IDs. [See each supported direction and unit](models.md#audio)
+The current catalog has 74 audio-capable IDs. [See each supported direction and unit](models.md#audio)
 
 Version 1.12.0 adds local audio counting for 24 identifiers. Seventeen accept audio input and twenty support audio output. Count each contiguous clip once, using its PCM frames per channel and sample rate. For a stream, accumulate frames before rounding. WAV files supply those numbers from their header. Audio calculations work with an empty tokenizer cache. Version 1.13.0 extended this to 52 identifiers. Version 1.15.0 covers 61, including two October releases on the Artificial Analysis transcription leaderboard. [Voxtral audio accounting](voxtral.md) [Current identifiers and directions](models.md#audio) · [Additional Qwen and Gemini measurements](multimodal-recordings.md)
 
@@ -142,4 +142,19 @@ With the release library built, set `LEXCOUNT_LIBRARY` to its absolute path and 
 python scripts/fetch_tokenizer.py meta-models/Muse-Spark-Open-816B-A42B --cache ./tokenizers
 python scripts/verify_muse_spark.py --cache ./tokenizers --sources ./sources --fetch --output muse.json
 python scripts/verify_whisper.py --sources ./sources --fetch --output whisper.json
+```
+
+## Xiaomi MiMo V2.6
+
+Use `XiaomiMiMo/MiMo-V2.6-Flash-RL` or `XiaomiMiMo/MiMo-V2.6-Pro-RL` to count audio patches consumed by the checkpoint’s default SGLang processor. Supply PCM frames per channel after resampling to 24 kHz, or a WAV already at that rate. The processor averages channels. A 10-second clip contributes **63 audio patch positions**. Audio start and end markers add two more positions to the full prompt. [Xiaomi Flash checkpoint](https://huggingface.co/XiaomiMiMo/MiMo-V2.6-Flash-RL/tree/9ab15d2b55a7c40b0886b26ca22ef3b52f1d9f92) · [Xiaomi Pro checkpoint](https://huggingface.co/XiaomiMiMo/MiMo-V2.6-Pro-RL/tree/c8cea722e6b03e0358b9e0ae3684b6d9c6fa01e8) · [SGLang waveform processor](https://github.com/sgl-project/sglang/blob/9930a293ee2bfc0ee0c0f76726a7f4b611420687/python/sglang/srt/multimodal/processors/mimo_audio.py)
+
+The centered spectrogram includes the final hop. A clip of 3,839 samples occupies one patch, while 3,840 samples occupy two. Per checkpoint, Rust matched the reference on 22 accepted lengths up to one minute and rejected the same six clips of 480 samples or fewer. The reference ran the TorchAudio mel transform, then used SGLang’s length calculation and counted the audio placeholders it emitted. [Per-length results](mimo-results.json)
+
+Both checkpoints publish the same MIT-licensed text tokenizer bytes. All five identifiers matched that reference on 137 common texts. The three hosted estimates, `mimo-v2.6-flash`, `mimo-v2.6-pro` and `mimo-v2.6-pro-ultraspeed`, also matched 50/50 observed YFarmX diagnostic counts per route. The generic counter matched 13/50 on each. The hosted IDs currently expose raw text counting. [Official API model names](https://mimo.mi.com/docs/updates/model) · [Checkpoint comparison](featured-text-results.json) · [Hosted results](mimo-results.json) · [Independent Flash application prompts](openrouter-task-study.md)
+
+To replay with Python 3.11+, PyTorch and TorchAudio 2.10.0, first build the release library and set `LEXCOUNT_LIBRARY` to its absolute path. The three hosted routes share a tokenizer digest, so provisioning one installs the bytes needed for all five.
+
+```sh
+python scripts/fetch_tokenizer.py mimo-v2.6-flash --cache ./tokenizers
+python scripts/verify_mimo.py --cache ./tokenizers --sources ./sources --fetch --output mimo.json
 ```

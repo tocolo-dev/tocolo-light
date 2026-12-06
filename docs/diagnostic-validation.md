@@ -32,6 +32,8 @@ For an equal-denominator comparison, the `common_hosted` section of the report u
 | Nova 2 Lite | 17/38 | 21/38 | 35 |
 | Grok 4.7 | 13/38 | 17/38 | 86 |
 
+An independent application benchmark uses 60 shared tasks on ten routes, including six identifiers from the original cohort. Eight routes matched all 20 held-out prompts across three repetitions after fitting one request offset per route on the other 40 prompts. [Results, protocol and the Grok invoice discrepancy](openrouter-task-study.md)
+
 ## Partial reconstructions
 
 On Grok 4.5 through 4.7, six diagnostic strings supported counting each fully qualified emoji cluster as one token. Two more exposed excess splits within box-drawing glyphs and styled mathematical letters and digits. Preserving existing merges and dropping those internal splits changed predictions from 27 to 17 and from 40 to 15 on those two strings, reproducing the observations. These eight selection strings are included in the 26/50 figure. Summed absolute error across the 50 prompts fell from 210 tokens with ordinary o200k_base to 130 with the emoji rule and 95 with both rules, per route.

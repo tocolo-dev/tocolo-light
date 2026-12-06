@@ -1,0 +1,1771 @@
+{
+  "publication": "https://openrouter.ai/blog/tutorials/how-to-benchmark-llms/",
+  "archive_sha256": "a38ee17a2eb7090f9f4849a605cc8214691c889ca0ae40c121259603592178e8",
+  "calibration_tasks": 40,
+  "holdout_tasks": 20,
+  "repeats_per_task": 3,
+  "routes": {
+    "anthropic/claude-haiku-5.5": {
+      "lexcount_id": "claude-haiku-5-5",
+      "archived_snapshot": "anthropic/claude-haiku-5.5-20261007",
+      "method": "claude_v5_5",
+      "providers": {
+        "Claude Platform on AWS": 180
+      },
+      "inconsistent_prompt_ids": [],
+      "holdout_observed": {
+        "hard-invoice-01": [
+          4173,
+          4173,
+          4173
+        ],
+        "hard-invoice-02": [
+          4173,
+          4173,
+          4173
+        ],
+        "hard-invoice-03": [
+          4173,
+          4173,
+          4173
+        ],
+        "hard-invoice-04": [
+          4173,
+          4173,
+          4173
+        ],
+        "hard-datetime-01": [
+          103,
+          103,
+          103
+        ],
+        "hard-datetime-02": [
+          103,
+          103,
+          103
+        ],
+        "hard-datetime-03": [
+          126,
+          126,
+          126
+        ],
+        "hard-datetime-04": [
+          127,
+          127,
+          127
+        ],
+        "hard-extraction-01": [
+          246,
+          246,
+          246
+        ],
+        "hard-extraction-02": [
+          245,
+          245,
+          245
+        ],
+        "hard-extraction-03": [
+          246,
+          246,
+          246
+        ],
+        "hard-python-01": [
+          492,
+          492,
+          492
+        ],
+        "hard-python-02": [
+          523,
+          523,
+          523
+        ],
+        "hard-python-03": [
+          489,
+          489,
+          489
+        ],
+        "hard-constraints-01": [
+          139,
+          139,
+          139
+        ],
+        "hard-constraints-02": [
+          138,
+          138,
+          138
+        ],
+        "hard-constraints-03": [
+          138,
+          138,
+          138
+        ],
+        "hard-refund-01": [
+          408,
+          408,
+          408
+        ],
+        "hard-refund-02": [
+          408,
+          408,
+          408
+        ],
+        "hard-refund-03": [
+          408,
+          408,
+          408
+        ]
+      },
+      "generic": {
+        "calibration_offset": 76,
+        "all_repeats_exact_prompts": 0,
+        "exact_responses": 0,
+        "absolute_error_sum": 4788,
+        "largest_error": 195,
+        "predicted_holdout_totals": {
+          "hard-invoice-01": 3978,
+          "hard-invoice-02": 3978,
+          "hard-invoice-03": 3978,
+          "hard-invoice-04": 3978,
+          "hard-datetime-01": 145,
+          "hard-datetime-02": 145,
+          "hard-datetime-03": 147,
+          "hard-datetime-04": 147,
+          "hard-extraction-01": 217,
+          "hard-extraction-02": 217,
+          "hard-extraction-03": 217,
+          "hard-python-01": 369,
+          "hard-python-02": 389,
+          "hard-python-03": 371,
+          "hard-constraints-01": 158,
+          "hard-constraints-02": 158,
+          "hard-constraints-03": 158,
+          "hard-refund-01": 351,
+          "hard-refund-02": 351,
+          "hard-refund-03": 351
+        }
+      },
+      "native": {
+        "calibration_offset": 9,
+        "all_repeats_exact_prompts": 20,
+        "exact_responses": 60,
+        "absolute_error_sum": 0,
+        "largest_error": 0,
+        "predicted_holdout_totals": {
+          "hard-invoice-01": 4173,
+          "hard-invoice-02": 4173,
+          "hard-invoice-03": 4173,
+          "hard-invoice-04": 4173,
+          "hard-datetime-01": 103,
+          "hard-datetime-02": 103,
+          "hard-datetime-03": 126,
+          "hard-datetime-04": 127,
+          "hard-extraction-01": 246,
+          "hard-extraction-02": 245,
+          "hard-extraction-03": 246,
+          "hard-python-01": 492,
+          "hard-python-02": 523,
+          "hard-python-03": 489,
+          "hard-constraints-01": 139,
+          "hard-constraints-02": 138,
+          "hard-constraints-03": 138,
+          "hard-refund-01": 408,
+          "hard-refund-02": 408,
+          "hard-refund-03": 408
+        }
+      }
+    },
+    "anthropic/claude-sonnet-5.5": {
+      "lexcount_id": "claude-sonnet-5-5",
+      "archived_snapshot": "anthropic/claude-sonnet-5.5-20260928",
+      "method": "claude_v5_5",
+      "providers": {
+        "Claude Platform on AWS": 180
+      },
+      "inconsistent_prompt_ids": [],
+      "holdout_observed": {
+        "hard-invoice-01": [
+          4173,
+          4173,
+          4173
+        ],
+        "hard-invoice-02": [
+          4173,
+          4173,
+          4173
+        ],
+        "hard-invoice-03": [
+          4173,
+          4173,
+          4173
+        ],
+        "hard-invoice-04": [
+          4173,
+          4173,
+          4173
+        ],
+        "hard-datetime-01": [
+          103,
+          103,
+          103
+        ],
+        "hard-datetime-02": [
+          103,
+          103,
+          103
+        ],
+        "hard-datetime-03": [
+          126,
+          126,
+          126
+        ],
+        "hard-datetime-04": [
+          127,
+          127,
+          127
+        ],
+        "hard-extraction-01": [
+          246,
+          246,
+          246
+        ],
+        "hard-extraction-02": [
+          245,
+          245,
+          245
+        ],
+        "hard-extraction-03": [
+          246,
+          246,
+          246
+        ],
+        "hard-python-01": [
+          492,
+          492,
+          492
+        ],
+        "hard-python-02": [
+          523,
+          523,
+          523
+        ],
+        "hard-python-03": [
+          489,
+          489,
+          489
+        ],
+        "hard-constraints-01": [
+          139,
+          139,
+          139
+        ],
+        "hard-constraints-02": [
+          138,
+          138,
+          138
+        ],
+        "hard-constraints-03": [
+          138,
+          138,
+          138
+        ],
+        "hard-refund-01": [
+          408,
+          408,
+          408
+        ],
+        "hard-refund-02": [
+          408,
+          408,
+          408
+        ],
+        "hard-refund-03": [
+          408,
+          408,
+          408
+        ]
+      },
+      "generic": {
+        "calibration_offset": 76,
+        "all_repeats_exact_prompts": 0,
+        "exact_responses": 0,
+        "absolute_error_sum": 4788,
+        "largest_error": 195,
+        "predicted_holdout_totals": {
+          "hard-invoice-01": 3978,
+          "hard-invoice-02": 3978,
+          "hard-invoice-03": 3978,
+          "hard-invoice-04": 3978,
+          "hard-datetime-01": 145,
+          "hard-datetime-02": 145,
+          "hard-datetime-03": 147,
+          "hard-datetime-04": 147,
+          "hard-extraction-01": 217,
+          "hard-extraction-02": 217,
+          "hard-extraction-03": 217,
+          "hard-python-01": 369,
+          "hard-python-02": 389,
+          "hard-python-03": 371,
+          "hard-constraints-01": 158,
+          "hard-constraints-02": 158,
+          "hard-constraints-03": 158,
+          "hard-refund-01": 351,
+          "hard-refund-02": 351,
+          "hard-refund-03": 351
+        }
+      },
+      "native": {
+        "calibration_offset": 9,
+        "all_repeats_exact_prompts": 20,
+        "exact_responses": 60,
+        "absolute_error_sum": 0,
+        "largest_error": 0,
+        "predicted_holdout_totals": {
+          "hard-invoice-01": 4173,
+          "hard-invoice-02": 4173,
+          "hard-invoice-03": 4173,
+          "hard-invoice-04": 4173,
+          "hard-datetime-01": 103,
+          "hard-datetime-02": 103,
+          "hard-datetime-03": 126,
+          "hard-datetime-04": 127,
+          "hard-extraction-01": 246,
+          "hard-extraction-02": 245,
+          "hard-extraction-03": 246,
+          "hard-python-01": 492,
+          "hard-python-02": 523,
+          "hard-python-03": 489,
+          "hard-constraints-01": 139,
+          "hard-constraints-02": 138,
+          "hard-constraints-03": 138,
+          "hard-refund-01": 408,
+          "hard-refund-02": 408,
+          "hard-refund-03": 408
+        }
+      }
+    },
+    "openai/gpt-6-luna": {
+      "lexcount_id": "gpt-6-luna",
+      "archived_snapshot": "openai/gpt-6-luna-20260922",
+      "method": "inferred:o200k_base",
+      "providers": {
+        "OpenAI": 180
+      },
+      "inconsistent_prompt_ids": [],
+      "holdout_observed": {
+        "hard-invoice-01": [
+          3912,
+          3912,
+          3912
+        ],
+        "hard-invoice-02": [
+          3912,
+          3912,
+          3912
+        ],
+        "hard-invoice-03": [
+          3912,
+          3912,
+          3912
+        ],
+        "hard-invoice-04": [
+          3912,
+          3912,
+          3912
+        ],
+        "hard-datetime-01": [
+          79,
+          79,
+          79
+        ],
+        "hard-datetime-02": [
+          79,
+          79,
+          79
+        ],
+        "hard-datetime-03": [
+          81,
+          81,
+          81
+        ],
+        "hard-datetime-04": [
+          81,
+          81,
+          81
+        ],
+        "hard-extraction-01": [
+          151,
+          151,
+          151
+        ],
+        "hard-extraction-02": [
+          151,
+          151,
+          151
+        ],
+        "hard-extraction-03": [
+          151,
+          151,
+          151
+        ],
+        "hard-python-01": [
+          303,
+          303,
+          303
+        ],
+        "hard-python-02": [
+          323,
+          323,
+          323
+        ],
+        "hard-python-03": [
+          305,
+          305,
+          305
+        ],
+        "hard-constraints-01": [
+          92,
+          92,
+          92
+        ],
+        "hard-constraints-02": [
+          92,
+          92,
+          92
+        ],
+        "hard-constraints-03": [
+          92,
+          92,
+          92
+        ],
+        "hard-refund-01": [
+          285,
+          285,
+          285
+        ],
+        "hard-refund-02": [
+          285,
+          285,
+          285
+        ],
+        "hard-refund-03": [
+          285,
+          285,
+          285
+        ]
+      },
+      "generic": {
+        "calibration_offset": 10,
+        "all_repeats_exact_prompts": 20,
+        "exact_responses": 60,
+        "absolute_error_sum": 0,
+        "largest_error": 0,
+        "predicted_holdout_totals": {
+          "hard-invoice-01": 3912,
+          "hard-invoice-02": 3912,
+          "hard-invoice-03": 3912,
+          "hard-invoice-04": 3912,
+          "hard-datetime-01": 79,
+          "hard-datetime-02": 79,
+          "hard-datetime-03": 81,
+          "hard-datetime-04": 81,
+          "hard-extraction-01": 151,
+          "hard-extraction-02": 151,
+          "hard-extraction-03": 151,
+          "hard-python-01": 303,
+          "hard-python-02": 323,
+          "hard-python-03": 305,
+          "hard-constraints-01": 92,
+          "hard-constraints-02": 92,
+          "hard-constraints-03": 92,
+          "hard-refund-01": 285,
+          "hard-refund-02": 285,
+          "hard-refund-03": 285
+        }
+      },
+      "native": {
+        "calibration_offset": 10,
+        "all_repeats_exact_prompts": 20,
+        "exact_responses": 60,
+        "absolute_error_sum": 0,
+        "largest_error": 0,
+        "predicted_holdout_totals": {
+          "hard-invoice-01": 3912,
+          "hard-invoice-02": 3912,
+          "hard-invoice-03": 3912,
+          "hard-invoice-04": 3912,
+          "hard-datetime-01": 79,
+          "hard-datetime-02": 79,
+          "hard-datetime-03": 81,
+          "hard-datetime-04": 81,
+          "hard-extraction-01": 151,
+          "hard-extraction-02": 151,
+          "hard-extraction-03": 151,
+          "hard-python-01": 303,
+          "hard-python-02": 323,
+          "hard-python-03": 305,
+          "hard-constraints-01": 92,
+          "hard-constraints-02": 92,
+          "hard-constraints-03": 92,
+          "hard-refund-01": 285,
+          "hard-refund-02": 285,
+          "hard-refund-03": 285
+        }
+      }
+    },
+    "openai/gpt-6.1-sol": {
+      "lexcount_id": "gpt-6.1-sol",
+      "archived_snapshot": "openai/gpt-6.1-sol-20260929",
+      "method": "inferred:o200k_base",
+      "providers": {
+        "OpenAI": 180
+      },
+      "inconsistent_prompt_ids": [],
+      "holdout_observed": {
+        "hard-invoice-01": [
+          3912,
+          3912,
+          3912
+        ],
+        "hard-invoice-02": [
+          3912,
+          3912,
+          3912
+        ],
+        "hard-invoice-03": [
+          3912,
+          3912,
+          3912
+        ],
+        "hard-invoice-04": [
+          3912,
+          3912,
+          3912
+        ],
+        "hard-datetime-01": [
+          79,
+          79,
+          79
+        ],
+        "hard-datetime-02": [
+          79,
+          79,
+          79
+        ],
+        "hard-datetime-03": [
+          81,
+          81,
+          81
+        ],
+        "hard-datetime-04": [
+          81,
+          81,
+          81
+        ],
+        "hard-extraction-01": [
+          151,
+          151,
+          151
+        ],
+        "hard-extraction-02": [
+          151,
+          151,
+          151
+        ],
+        "hard-extraction-03": [
+          151,
+          151,
+          151
+        ],
+        "hard-python-01": [
+          303,
+          303,
+          303
+        ],
+        "hard-python-02": [
+          323,
+          323,
+          323
+        ],
+        "hard-python-03": [
+          305,
+          305,
+          305
+        ],
+        "hard-constraints-01": [
+          92,
+          92,
+          92
+        ],
+        "hard-constraints-02": [
+          92,
+          92,
+          92
+        ],
+        "hard-constraints-03": [
+          92,
+          92,
+          92
+        ],
+        "hard-refund-01": [
+          285,
+          285,
+          285
+        ],
+        "hard-refund-02": [
+          285,
+          285,
+          285
+        ],
+        "hard-refund-03": [
+          285,
+          285,
+          285
+        ]
+      },
+      "generic": {
+        "calibration_offset": 10,
+        "all_repeats_exact_prompts": 20,
+        "exact_responses": 60,
+        "absolute_error_sum": 0,
+        "largest_error": 0,
+        "predicted_holdout_totals": {
+          "hard-invoice-01": 3912,
+          "hard-invoice-02": 3912,
+          "hard-invoice-03": 3912,
+          "hard-invoice-04": 3912,
+          "hard-datetime-01": 79,
+          "hard-datetime-02": 79,
+          "hard-datetime-03": 81,
+          "hard-datetime-04": 81,
+          "hard-extraction-01": 151,
+          "hard-extraction-02": 151,
+          "hard-extraction-03": 151,
+          "hard-python-01": 303,
+          "hard-python-02": 323,
+          "hard-python-03": 305,
+          "hard-constraints-01": 92,
+          "hard-constraints-02": 92,
+          "hard-constraints-03": 92,
+          "hard-refund-01": 285,
+          "hard-refund-02": 285,
+          "hard-refund-03": 285
+        }
+      },
+      "native": {
+        "calibration_offset": 10,
+        "all_repeats_exact_prompts": 20,
+        "exact_responses": 60,
+        "absolute_error_sum": 0,
+        "largest_error": 0,
+        "predicted_holdout_totals": {
+          "hard-invoice-01": 3912,
+          "hard-invoice-02": 3912,
+          "hard-invoice-03": 3912,
+          "hard-invoice-04": 3912,
+          "hard-datetime-01": 79,
+          "hard-datetime-02": 79,
+          "hard-datetime-03": 81,
+          "hard-datetime-04": 81,
+          "hard-extraction-01": 151,
+          "hard-extraction-02": 151,
+          "hard-extraction-03": 151,
+          "hard-python-01": 303,
+          "hard-python-02": 323,
+          "hard-python-03": 305,
+          "hard-constraints-01": 92,
+          "hard-constraints-02": 92,
+          "hard-constraints-03": 92,
+          "hard-refund-01": 285,
+          "hard-refund-02": 285,
+          "hard-refund-03": 285
+        }
+      }
+    },
+    "google/gemini-3.8-flash": {
+      "lexcount_id": "gemini-3.8-flash",
+      "archived_snapshot": "google/gemini-3.8-flash-20260902",
+      "method": "inferred:sentencepiece:1299c11d7cf632ef3b4e11937501358ada021bbdf7c47638d13c0ee982f2e79c",
+      "providers": {
+        "Google AI Studio": 180
+      },
+      "inconsistent_prompt_ids": [],
+      "holdout_observed": {
+        "hard-invoice-01": [
+          5788,
+          5788,
+          5788
+        ],
+        "hard-invoice-02": [
+          5786,
+          5786,
+          5786
+        ],
+        "hard-invoice-03": [
+          5802,
+          5802,
+          5802
+        ],
+        "hard-invoice-04": [
+          5810,
+          5810,
+          5810
+        ],
+        "hard-datetime-01": [
+          90,
+          90,
+          90
+        ],
+        "hard-datetime-02": [
+          90,
+          90,
+          90
+        ],
+        "hard-datetime-03": [
+          84,
+          84,
+          84
+        ],
+        "hard-datetime-04": [
+          83,
+          83,
+          83
+        ],
+        "hard-extraction-01": [
+          161,
+          161,
+          161
+        ],
+        "hard-extraction-02": [
+          161,
+          161,
+          161
+        ],
+        "hard-extraction-03": [
+          161,
+          161,
+          161
+        ],
+        "hard-python-01": [
+          316,
+          316,
+          316
+        ],
+        "hard-python-02": [
+          332,
+          332,
+          332
+        ],
+        "hard-python-03": [
+          317,
+          317,
+          317
+        ],
+        "hard-constraints-01": [
+          86,
+          86,
+          86
+        ],
+        "hard-constraints-02": [
+          86,
+          86,
+          86
+        ],
+        "hard-constraints-03": [
+          86,
+          86,
+          86
+        ],
+        "hard-refund-01": [
+          322,
+          322,
+          322
+        ],
+        "hard-refund-02": [
+          322,
+          322,
+          322
+        ],
+        "hard-refund-03": [
+          322,
+          322,
+          322
+        ]
+      },
+      "generic": {
+        "calibration_offset": 17,
+        "all_repeats_exact_prompts": 0,
+        "exact_responses": 0,
+        "absolute_error_sum": 23034,
+        "largest_error": 1891,
+        "predicted_holdout_totals": {
+          "hard-invoice-01": 3919,
+          "hard-invoice-02": 3919,
+          "hard-invoice-03": 3919,
+          "hard-invoice-04": 3919,
+          "hard-datetime-01": 86,
+          "hard-datetime-02": 86,
+          "hard-datetime-03": 88,
+          "hard-datetime-04": 88,
+          "hard-extraction-01": 158,
+          "hard-extraction-02": 158,
+          "hard-extraction-03": 158,
+          "hard-python-01": 310,
+          "hard-python-02": 330,
+          "hard-python-03": 312,
+          "hard-constraints-01": 99,
+          "hard-constraints-02": 99,
+          "hard-constraints-03": 99,
+          "hard-refund-01": 292,
+          "hard-refund-02": 292,
+          "hard-refund-03": 292
+        }
+      },
+      "native": {
+        "calibration_offset": 2,
+        "all_repeats_exact_prompts": 16,
+        "exact_responses": 48,
+        "absolute_error_sum": 12,
+        "largest_error": 1,
+        "predicted_holdout_totals": {
+          "hard-invoice-01": 5789,
+          "hard-invoice-02": 5787,
+          "hard-invoice-03": 5803,
+          "hard-invoice-04": 5811,
+          "hard-datetime-01": 90,
+          "hard-datetime-02": 90,
+          "hard-datetime-03": 84,
+          "hard-datetime-04": 83,
+          "hard-extraction-01": 161,
+          "hard-extraction-02": 161,
+          "hard-extraction-03": 161,
+          "hard-python-01": 316,
+          "hard-python-02": 332,
+          "hard-python-03": 317,
+          "hard-constraints-01": 86,
+          "hard-constraints-02": 86,
+          "hard-constraints-03": 86,
+          "hard-refund-01": 322,
+          "hard-refund-02": 322,
+          "hard-refund-03": 322
+        }
+      }
+    },
+    "deepseek/deepseek-v4.1-flash": {
+      "lexcount_id": "deepseek-flash",
+      "archived_snapshot": "deepseek/deepseek-v4.1-flash-20260910",
+      "method": "tokenizer.json:c90dfa01249db1be4245780a052ede752e1361c612ac6d08e2bdada7d599476b",
+      "providers": {
+        "OpenInference": 42,
+        "Relace": 138
+      },
+      "inconsistent_prompt_ids": [],
+      "holdout_observed": {
+        "hard-invoice-01": [
+          4136,
+          4136,
+          4136
+        ],
+        "hard-invoice-02": [
+          4136,
+          4136,
+          4136
+        ],
+        "hard-invoice-03": [
+          4136,
+          4136,
+          4136
+        ],
+        "hard-invoice-04": [
+          4136,
+          4136,
+          4136
+        ],
+        "hard-datetime-01": [
+          100,
+          100,
+          100
+        ],
+        "hard-datetime-02": [
+          100,
+          100,
+          100
+        ],
+        "hard-datetime-03": [
+          105,
+          105,
+          105
+        ],
+        "hard-datetime-04": [
+          105,
+          105,
+          105
+        ],
+        "hard-extraction-01": [
+          181,
+          181,
+          181
+        ],
+        "hard-extraction-02": [
+          181,
+          181,
+          181
+        ],
+        "hard-extraction-03": [
+          181,
+          181,
+          181
+        ],
+        "hard-python-01": [
+          331,
+          331,
+          331
+        ],
+        "hard-python-02": [
+          350,
+          350,
+          350
+        ],
+        "hard-python-03": [
+          334,
+          334,
+          334
+        ],
+        "hard-constraints-01": [
+          112,
+          112,
+          112
+        ],
+        "hard-constraints-02": [
+          112,
+          112,
+          112
+        ],
+        "hard-constraints-03": [
+          112,
+          112,
+          112
+        ],
+        "hard-refund-01": [
+          309,
+          309,
+          309
+        ],
+        "hard-refund-02": [
+          309,
+          309,
+          309
+        ],
+        "hard-refund-03": [
+          309,
+          309,
+          309
+        ]
+      },
+      "generic": {
+        "calibration_offset": 37,
+        "all_repeats_exact_prompts": 1,
+        "exact_responses": 3,
+        "absolute_error_sum": 2544,
+        "largest_error": 197,
+        "predicted_holdout_totals": {
+          "hard-invoice-01": 3939,
+          "hard-invoice-02": 3939,
+          "hard-invoice-03": 3939,
+          "hard-invoice-04": 3939,
+          "hard-datetime-01": 106,
+          "hard-datetime-02": 106,
+          "hard-datetime-03": 108,
+          "hard-datetime-04": 108,
+          "hard-extraction-01": 178,
+          "hard-extraction-02": 178,
+          "hard-extraction-03": 178,
+          "hard-python-01": 330,
+          "hard-python-02": 350,
+          "hard-python-03": 332,
+          "hard-constraints-01": 119,
+          "hard-constraints-02": 119,
+          "hard-constraints-03": 119,
+          "hard-refund-01": 312,
+          "hard-refund-02": 312,
+          "hard-refund-03": 312
+        }
+      },
+      "native": {
+        "calibration_offset": 30,
+        "all_repeats_exact_prompts": 20,
+        "exact_responses": 60,
+        "absolute_error_sum": 0,
+        "largest_error": 0,
+        "predicted_holdout_totals": {
+          "hard-invoice-01": 4136,
+          "hard-invoice-02": 4136,
+          "hard-invoice-03": 4136,
+          "hard-invoice-04": 4136,
+          "hard-datetime-01": 100,
+          "hard-datetime-02": 100,
+          "hard-datetime-03": 105,
+          "hard-datetime-04": 105,
+          "hard-extraction-01": 181,
+          "hard-extraction-02": 181,
+          "hard-extraction-03": 181,
+          "hard-python-01": 331,
+          "hard-python-02": 350,
+          "hard-python-03": 334,
+          "hard-constraints-01": 112,
+          "hard-constraints-02": 112,
+          "hard-constraints-03": 112,
+          "hard-refund-01": 309,
+          "hard-refund-02": 309,
+          "hard-refund-03": 309
+        }
+      }
+    },
+    "x-ai/grok-4.7": {
+      "lexcount_id": "grok-4.7",
+      "archived_snapshot": "x-ai/grok-4.7-20260916",
+      "method": "grok_unicode_o200k_v2",
+      "providers": {
+        "xAI": 180
+      },
+      "inconsistent_prompt_ids": [],
+      "holdout_observed": {
+        "hard-invoice-01": [
+          5354,
+          5354,
+          5354
+        ],
+        "hard-invoice-02": [
+          5354,
+          5354,
+          5354
+        ],
+        "hard-invoice-03": [
+          5354,
+          5354,
+          5354
+        ],
+        "hard-invoice-04": [
+          5354,
+          5354,
+          5354
+        ],
+        "hard-datetime-01": [
+          1315,
+          1315,
+          1315
+        ],
+        "hard-datetime-02": [
+          1315,
+          1315,
+          1315
+        ],
+        "hard-datetime-03": [
+          1319,
+          1319,
+          1319
+        ],
+        "hard-datetime-04": [
+          1319,
+          1319,
+          1319
+        ],
+        "hard-extraction-01": [
+          1391,
+          1391,
+          1391
+        ],
+        "hard-extraction-02": [
+          1391,
+          1391,
+          1391
+        ],
+        "hard-extraction-03": [
+          1391,
+          1391,
+          1391
+        ],
+        "hard-python-01": [
+          1544,
+          1544,
+          1544
+        ],
+        "hard-python-02": [
+          1560,
+          1560,
+          1560
+        ],
+        "hard-python-03": [
+          1544,
+          1544,
+          1544
+        ],
+        "hard-constraints-01": [
+          1328,
+          1328,
+          1328
+        ],
+        "hard-constraints-02": [
+          1328,
+          1328,
+          1328
+        ],
+        "hard-constraints-03": [
+          1328,
+          1328,
+          1328
+        ],
+        "hard-refund-01": [
+          1524,
+          1524,
+          1524
+        ],
+        "hard-refund-02": [
+          1524,
+          1524,
+          1524
+        ],
+        "hard-refund-03": [
+          1524,
+          1524,
+          1524
+        ]
+      },
+      "generic": {
+        "calibration_offset": 1249,
+        "all_repeats_exact_prompts": 4,
+        "exact_responses": 12,
+        "absolute_error_sum": 2508,
+        "largest_error": 203,
+        "predicted_holdout_totals": {
+          "hard-invoice-01": 5151,
+          "hard-invoice-02": 5151,
+          "hard-invoice-03": 5151,
+          "hard-invoice-04": 5151,
+          "hard-datetime-01": 1318,
+          "hard-datetime-02": 1318,
+          "hard-datetime-03": 1320,
+          "hard-datetime-04": 1320,
+          "hard-extraction-01": 1390,
+          "hard-extraction-02": 1390,
+          "hard-extraction-03": 1390,
+          "hard-python-01": 1542,
+          "hard-python-02": 1562,
+          "hard-python-03": 1544,
+          "hard-constraints-01": 1331,
+          "hard-constraints-02": 1331,
+          "hard-constraints-03": 1331,
+          "hard-refund-01": 1524,
+          "hard-refund-02": 1524,
+          "hard-refund-03": 1524
+        }
+      },
+      "native": {
+        "calibration_offset": 1249,
+        "all_repeats_exact_prompts": 4,
+        "exact_responses": 12,
+        "absolute_error_sum": 2508,
+        "largest_error": 203,
+        "predicted_holdout_totals": {
+          "hard-invoice-01": 5151,
+          "hard-invoice-02": 5151,
+          "hard-invoice-03": 5151,
+          "hard-invoice-04": 5151,
+          "hard-datetime-01": 1318,
+          "hard-datetime-02": 1318,
+          "hard-datetime-03": 1320,
+          "hard-datetime-04": 1320,
+          "hard-extraction-01": 1390,
+          "hard-extraction-02": 1390,
+          "hard-extraction-03": 1390,
+          "hard-python-01": 1542,
+          "hard-python-02": 1562,
+          "hard-python-03": 1544,
+          "hard-constraints-01": 1331,
+          "hard-constraints-02": 1331,
+          "hard-constraints-03": 1331,
+          "hard-refund-01": 1524,
+          "hard-refund-02": 1524,
+          "hard-refund-03": 1524
+        }
+      }
+    },
+    "xiaomi/mimo-v2.6-flash": {
+      "lexcount_id": "mimo-v2.6-flash",
+      "archived_snapshot": "xiaomi/mimo-v2.6-flash-20260921",
+      "method": "tokenizer.json:ff15eb925890d6b71b5160de4b846fbd13178438ab463b38ecc953e8cd1dcb3e",
+      "providers": {
+        "DeepInfra": 31,
+        "GMICloud": 3,
+        "Makora": 3,
+        "Novita": 17,
+        "Relace": 41,
+        "Xiaomi": 85
+      },
+      "inconsistent_prompt_ids": [
+        "baseline-constraints-05",
+        "baseline-invoice-02"
+      ],
+      "holdout_observed": {
+        "hard-invoice-01": [
+          5590,
+          5590,
+          5590
+        ],
+        "hard-invoice-02": [
+          5588,
+          5588,
+          5588
+        ],
+        "hard-invoice-03": [
+          5604,
+          5604,
+          5604
+        ],
+        "hard-invoice-04": [
+          5612,
+          5612,
+          5612
+        ],
+        "hard-datetime-01": [
+          98,
+          98,
+          98
+        ],
+        "hard-datetime-02": [
+          98,
+          98,
+          98
+        ],
+        "hard-datetime-03": [
+          88,
+          88,
+          88
+        ],
+        "hard-datetime-04": [
+          87,
+          87,
+          87
+        ],
+        "hard-extraction-01": [
+          157,
+          157,
+          157
+        ],
+        "hard-extraction-02": [
+          157,
+          157,
+          157
+        ],
+        "hard-extraction-03": [
+          157,
+          157,
+          157
+        ],
+        "hard-python-01": [
+          317,
+          317,
+          317
+        ],
+        "hard-python-02": [
+          337,
+          337,
+          337
+        ],
+        "hard-python-03": [
+          319,
+          319,
+          319
+        ],
+        "hard-constraints-01": [
+          94,
+          94,
+          94
+        ],
+        "hard-constraints-02": [
+          94,
+          94,
+          94
+        ],
+        "hard-constraints-03": [
+          94,
+          94,
+          94
+        ],
+        "hard-refund-01": [
+          329,
+          329,
+          329
+        ],
+        "hard-refund-02": [
+          329,
+          329,
+          329
+        ],
+        "hard-refund-03": [
+          329,
+          329,
+          329
+        ]
+      },
+      "generic": {
+        "calibration_offset": 24,
+        "all_repeats_exact_prompts": 3,
+        "exact_responses": 9,
+        "absolute_error_sum": 20595,
+        "largest_error": 1686,
+        "predicted_holdout_totals": {
+          "hard-invoice-01": 3926,
+          "hard-invoice-02": 3926,
+          "hard-invoice-03": 3926,
+          "hard-invoice-04": 3926,
+          "hard-datetime-01": 93,
+          "hard-datetime-02": 93,
+          "hard-datetime-03": 95,
+          "hard-datetime-04": 95,
+          "hard-extraction-01": 165,
+          "hard-extraction-02": 165,
+          "hard-extraction-03": 165,
+          "hard-python-01": 317,
+          "hard-python-02": 337,
+          "hard-python-03": 319,
+          "hard-constraints-01": 106,
+          "hard-constraints-02": 106,
+          "hard-constraints-03": 106,
+          "hard-refund-01": 299,
+          "hard-refund-02": 299,
+          "hard-refund-03": 299
+        }
+      },
+      "native": {
+        "calibration_offset": 11,
+        "all_repeats_exact_prompts": 20,
+        "exact_responses": 60,
+        "absolute_error_sum": 0,
+        "largest_error": 0,
+        "predicted_holdout_totals": {
+          "hard-invoice-01": 5590,
+          "hard-invoice-02": 5588,
+          "hard-invoice-03": 5604,
+          "hard-invoice-04": 5612,
+          "hard-datetime-01": 98,
+          "hard-datetime-02": 98,
+          "hard-datetime-03": 88,
+          "hard-datetime-04": 87,
+          "hard-extraction-01": 157,
+          "hard-extraction-02": 157,
+          "hard-extraction-03": 157,
+          "hard-python-01": 317,
+          "hard-python-02": 337,
+          "hard-python-03": 319,
+          "hard-constraints-01": 94,
+          "hard-constraints-02": 94,
+          "hard-constraints-03": 94,
+          "hard-refund-01": 329,
+          "hard-refund-02": 329,
+          "hard-refund-03": 329
+        }
+      }
+    },
+    "mistralai/mistral-large-4-0": {
+      "lexcount_id": "mistral-large-4",
+      "archived_snapshot": "mistralai/mistral-large-4-0-20261006",
+      "method": "tekken:cc05cc0f7d8ef11e61151df069ffa99499b040e29309006f7bac5a470b8ddb67",
+      "providers": {
+        "Mistral": 180
+      },
+      "inconsistent_prompt_ids": [
+        "baseline-invoice-03"
+      ],
+      "holdout_observed": {
+        "hard-invoice-01": [
+          3907,
+          3907,
+          3907
+        ],
+        "hard-invoice-02": [
+          3907,
+          3907,
+          3907
+        ],
+        "hard-invoice-03": [
+          3907,
+          3907,
+          3907
+        ],
+        "hard-invoice-04": [
+          3907,
+          3907,
+          3907
+        ],
+        "hard-datetime-01": [
+          74,
+          74,
+          74
+        ],
+        "hard-datetime-02": [
+          74,
+          74,
+          74
+        ],
+        "hard-datetime-03": [
+          77,
+          77,
+          77
+        ],
+        "hard-datetime-04": [
+          77,
+          77,
+          77
+        ],
+        "hard-extraction-01": [
+          149,
+          149,
+          149
+        ],
+        "hard-extraction-02": [
+          149,
+          149,
+          149
+        ],
+        "hard-extraction-03": [
+          149,
+          149,
+          149
+        ],
+        "hard-python-01": [
+          305,
+          305,
+          305
+        ],
+        "hard-python-02": [
+          325,
+          325,
+          325
+        ],
+        "hard-python-03": [
+          309,
+          309,
+          309
+        ],
+        "hard-constraints-01": [
+          87,
+          87,
+          87
+        ],
+        "hard-constraints-02": [
+          87,
+          87,
+          87
+        ],
+        "hard-constraints-03": [
+          87,
+          87,
+          87
+        ],
+        "hard-refund-01": [
+          283,
+          283,
+          283
+        ],
+        "hard-refund-02": [
+          283,
+          283,
+          283
+        ],
+        "hard-refund-03": [
+          283,
+          283,
+          283
+        ]
+      },
+      "generic": {
+        "calibration_offset": 6,
+        "all_repeats_exact_prompts": 2,
+        "exact_responses": 6,
+        "absolute_error_sum": 123,
+        "largest_error": 8,
+        "predicted_holdout_totals": {
+          "hard-invoice-01": 3908,
+          "hard-invoice-02": 3908,
+          "hard-invoice-03": 3908,
+          "hard-invoice-04": 3908,
+          "hard-datetime-01": 75,
+          "hard-datetime-02": 75,
+          "hard-datetime-03": 77,
+          "hard-datetime-04": 77,
+          "hard-extraction-01": 147,
+          "hard-extraction-02": 147,
+          "hard-extraction-03": 147,
+          "hard-python-01": 299,
+          "hard-python-02": 319,
+          "hard-python-03": 301,
+          "hard-constraints-01": 88,
+          "hard-constraints-02": 88,
+          "hard-constraints-03": 88,
+          "hard-refund-01": 281,
+          "hard-refund-02": 281,
+          "hard-refund-03": 281
+        }
+      },
+      "native": {
+        "calibration_offset": 5,
+        "all_repeats_exact_prompts": 20,
+        "exact_responses": 60,
+        "absolute_error_sum": 0,
+        "largest_error": 0,
+        "predicted_holdout_totals": {
+          "hard-invoice-01": 3907,
+          "hard-invoice-02": 3907,
+          "hard-invoice-03": 3907,
+          "hard-invoice-04": 3907,
+          "hard-datetime-01": 74,
+          "hard-datetime-02": 74,
+          "hard-datetime-03": 77,
+          "hard-datetime-04": 77,
+          "hard-extraction-01": 149,
+          "hard-extraction-02": 149,
+          "hard-extraction-03": 149,
+          "hard-python-01": 305,
+          "hard-python-02": 325,
+          "hard-python-03": 309,
+          "hard-constraints-01": 87,
+          "hard-constraints-02": 87,
+          "hard-constraints-03": 87,
+          "hard-refund-01": 283,
+          "hard-refund-02": 283,
+          "hard-refund-03": 283
+        }
+      }
+    },
+    "z-ai/glm-5.3": {
+      "lexcount_id": "glm-5.3",
+      "archived_snapshot": "z-ai/glm-5.3-20260816",
+      "method": "tokenizer.json:19e773648cb4e65de8660ea6365e10acca112d42a854923df93db4a6f333a82d",
+      "providers": {
+        "Wafer": 180
+      },
+      "inconsistent_prompt_ids": [],
+      "holdout_observed": {
+        "hard-invoice-01": [
+          4014,
+          4014,
+          4014
+        ],
+        "hard-invoice-02": [
+          4014,
+          4014,
+          4014
+        ],
+        "hard-invoice-03": [
+          4014,
+          4014,
+          4014
+        ],
+        "hard-invoice-04": [
+          4014,
+          4014,
+          4014
+        ],
+        "hard-datetime-01": [
+          82,
+          82,
+          82
+        ],
+        "hard-datetime-02": [
+          82,
+          82,
+          82
+        ],
+        "hard-datetime-03": [
+          84,
+          84,
+          84
+        ],
+        "hard-datetime-04": [
+          84,
+          84,
+          84
+        ],
+        "hard-extraction-01": [
+          155,
+          155,
+          155
+        ],
+        "hard-extraction-02": [
+          155,
+          155,
+          155
+        ],
+        "hard-extraction-03": [
+          155,
+          155,
+          155
+        ],
+        "hard-python-01": [
+          308,
+          308,
+          308
+        ],
+        "hard-python-02": [
+          328,
+          328,
+          328
+        ],
+        "hard-python-03": [
+          310,
+          310,
+          310
+        ],
+        "hard-constraints-01": [
+          95,
+          95,
+          95
+        ],
+        "hard-constraints-02": [
+          95,
+          95,
+          95
+        ],
+        "hard-constraints-03": [
+          95,
+          95,
+          95
+        ],
+        "hard-refund-01": [
+          288,
+          288,
+          288
+        ],
+        "hard-refund-02": [
+          288,
+          288,
+          288
+        ],
+        "hard-refund-03": [
+          288,
+          288,
+          288
+        ]
+      },
+      "generic": {
+        "calibration_offset": 14,
+        "all_repeats_exact_prompts": 3,
+        "exact_responses": 9,
+        "absolute_error_sum": 1215,
+        "largest_error": 98,
+        "predicted_holdout_totals": {
+          "hard-invoice-01": 3916,
+          "hard-invoice-02": 3916,
+          "hard-invoice-03": 3916,
+          "hard-invoice-04": 3916,
+          "hard-datetime-01": 83,
+          "hard-datetime-02": 83,
+          "hard-datetime-03": 85,
+          "hard-datetime-04": 85,
+          "hard-extraction-01": 155,
+          "hard-extraction-02": 155,
+          "hard-extraction-03": 155,
+          "hard-python-01": 307,
+          "hard-python-02": 327,
+          "hard-python-03": 309,
+          "hard-constraints-01": 96,
+          "hard-constraints-02": 96,
+          "hard-constraints-03": 96,
+          "hard-refund-01": 289,
+          "hard-refund-02": 289,
+          "hard-refund-03": 289
+        }
+      },
+      "native": {
+        "calibration_offset": 13,
+        "all_repeats_exact_prompts": 20,
+        "exact_responses": 60,
+        "absolute_error_sum": 0,
+        "largest_error": 0,
+        "predicted_holdout_totals": {
+          "hard-invoice-01": 4014,
+          "hard-invoice-02": 4014,
+          "hard-invoice-03": 4014,
+          "hard-invoice-04": 4014,
+          "hard-datetime-01": 82,
+          "hard-datetime-02": 82,
+          "hard-datetime-03": 84,
+          "hard-datetime-04": 84,
+          "hard-extraction-01": 155,
+          "hard-extraction-02": 155,
+          "hard-extraction-03": 155,
+          "hard-python-01": 308,
+          "hard-python-02": 328,
+          "hard-python-03": 310,
+          "hard-constraints-01": 95,
+          "hard-constraints-02": 95,
+          "hard-constraints-03": 95,
+          "hard-refund-01": 288,
+          "hard-refund-02": 288,
+          "hard-refund-03": 288
+        }
+      }
+    }
+  },
+  "exploratory_grok_invoice_check": {
+    "identical_predictions_out_of_60": 60,
+    "comma_boolean_candidate": {
+      "calibration_offset": 1249,
+      "all_repeats_exact_prompts": 4,
+      "exact_responses": 12,
+      "absolute_error_sum": 108,
+      "largest_error": 3,
+      "predicted_holdout_totals": {
+        "hard-invoice-01": 5351,
+        "hard-invoice-02": 5351,
+        "hard-invoice-03": 5351,
+        "hard-invoice-04": 5351,
+        "hard-datetime-01": 1318,
+        "hard-datetime-02": 1318,
+        "hard-datetime-03": 1320,
+        "hard-datetime-04": 1320,
+        "hard-extraction-01": 1390,
+        "hard-extraction-02": 1390,
+        "hard-extraction-03": 1390,
+        "hard-python-01": 1542,
+        "hard-python-02": 1562,
+        "hard-python-03": 1544,
+        "hard-constraints-01": 1331,
+        "hard-constraints-02": 1331,
+        "hard-constraints-03": 1331,
+        "hard-refund-01": 1524,
+        "hard-refund-02": 1524,
+        "hard-refund-03": 1524
+      }
+    },
+    "one_per_invoice_row_control": {
+      "calibration_offset": 1249,
+      "all_repeats_exact_prompts": 4,
+      "exact_responses": 12,
+      "absolute_error_sum": 108,
+      "largest_error": 3,
+      "predicted_holdout_totals": {
+        "hard-invoice-01": 5351,
+        "hard-invoice-02": 5351,
+        "hard-invoice-03": 5351,
+        "hard-invoice-04": 5351,
+        "hard-datetime-01": 1318,
+        "hard-datetime-02": 1318,
+        "hard-datetime-03": 1320,
+        "hard-datetime-04": 1320,
+        "hard-extraction-01": 1390,
+        "hard-extraction-02": 1390,
+        "hard-extraction-03": 1390,
+        "hard-python-01": 1542,
+        "hard-python-02": 1562,
+        "hard-python-03": 1544,
+        "hard-constraints-01": 1331,
+        "hard-constraints-02": 1331,
+        "hard-constraints-03": 1331,
+        "hard-refund-01": 1524,
+        "hard-refund-02": 1524,
+        "hard-refund-03": 1524
+      }
+    }
+  }
+}

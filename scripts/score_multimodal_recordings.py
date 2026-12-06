@@ -227,7 +227,11 @@ def shared_audio():
                 continue
             with Counter(model["id"]) as counter:
                 for direction, rule in rules.items():
-                    hz = {"fish_dac": 44100, "muse_spark_open": 24000}.get(rule, 16000)
+                    hz = {
+                        "fish_dac": 44100,
+                        "muse_spark_open": 24000,
+                        "mimo_audio_patches": 24000,
+                    }.get(rule, 16000)
                     counts = []
                     for ms in milliseconds:
                         frames = ms * hz // 1000
@@ -238,8 +242,10 @@ def shared_audio():
                                     (1, 2, hz, frames, "NONE", "not compressed")
                                 )
                                 wav.writeframes(bytes(frames * 2))
-                        if (rule == "whisper_window" and ms > 30000) or (
-                            rule == "parakeet_nemo_v2" and frames <= 256
+                        if (
+                            (rule == "whisper_window" and ms > 30000)
+                            or (rule == "parakeet_nemo_v2" and frames <= 256)
+                            or (rule == "mimo_audio_patches" and frames <= 480)
                         ):
                             for operation, args in (
                                 (counter.audio, (frames, hz, direction)),

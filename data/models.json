@@ -380,6 +380,26 @@
     "artifact": "Qwen/Qwen3.6-27B"
   },
   {
+    "id": "XiaomiMiMo/MiMo-V2.6-Flash-RL",
+    "provider": "xiaomi",
+    "task": "reasoning",
+    "backend": "artifact",
+    "artifact": "XiaomiMiMo/MiMo-V2.6-Flash-RL",
+    "audio": {
+      "input": "mimo_audio_patches"
+    }
+  },
+  {
+    "id": "XiaomiMiMo/MiMo-V2.6-Pro-RL",
+    "provider": "xiaomi",
+    "task": "reasoning",
+    "backend": "artifact",
+    "artifact": "XiaomiMiMo/MiMo-V2.6-Pro-RL",
+    "audio": {
+      "input": "mimo_audio_patches"
+    }
+  },
+  {
     "id": "amazon.ergo-1.0",
     "provider": "amazon-bedrock",
     "task": "reasoning",
@@ -2130,6 +2150,30 @@
     "task": "generation",
     "backend": "artifact",
     "artifact": "microsoft/phi-4"
+  },
+  {
+    "id": "mimo-v2.6-flash",
+    "provider": "xiaomi",
+    "task": "reasoning",
+    "backend": "reference",
+    "artifact": "XiaomiMiMo/MiMo-V2.6-Flash-RL",
+    "released": "2026-09-22"
+  },
+  {
+    "id": "mimo-v2.6-pro",
+    "provider": "xiaomi",
+    "task": "reasoning",
+    "backend": "reference",
+    "artifact": "XiaomiMiMo/MiMo-V2.6-Pro-RL",
+    "released": "2026-09-22"
+  },
+  {
+    "id": "mimo-v2.6-pro-ultraspeed",
+    "provider": "xiaomi",
+    "task": "reasoning",
+    "backend": "reference",
+    "artifact": "XiaomiMiMo/MiMo-V2.6-Pro-RL",
+    "released": "2026-09-22"
   },
   {
     "id": "ministral-14b-2512",

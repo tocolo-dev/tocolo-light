@@ -390,6 +390,18 @@
     "sha256": "0962a705e31bbe4a227efd28017240ad97378a5aeb16ea0fa0b818048dda7315",
     "url": "https://huggingface.co/Qwen/Qwen4-35B-A3B/resolve/849378c8db0d4537b7c6731738147378729d8920/tiktoken.model"
   },
+  "XiaomiMiMo/MiMo-V2.6-Flash-RL": {
+    "revision": "9ab15d2b55a7c40b0886b26ca22ef3b52f1d9f92",
+    "sha256": "ff15eb925890d6b71b5160de4b846fbd13178438ab463b38ecc953e8cd1dcb3e",
+    "bytes": 11423823,
+    "license": "mit"
+  },
+  "XiaomiMiMo/MiMo-V2.6-Pro-RL": {
+    "revision": "c8cea722e6b03e0358b9e0ae3684b6d9c6fa01e8",
+    "sha256": "ff15eb925890d6b71b5160de4b846fbd13178438ab463b38ecc953e8cd1dcb3e",
+    "bytes": 11423823,
+    "license": "mit"
+  },
   "baidu/ERNIE-5.5-Flash-Preview": {
     "revision": "ace1100dcde7bf4eb06add6ae11ce4f43a11ddfe",
     "sha256": "20e7c81f36fdfb90db664583fc6426d5c2ac6d6bcaf631c910941a8d8f30f2d9",

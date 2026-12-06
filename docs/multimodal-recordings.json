@@ -137,6 +137,31 @@
           ]
         }
       },
+      "mimo_audio_patch_positions/formula": {
+        "counts": [
+          null,
+          null,
+          1,
+          1,
+          1,
+          4,
+          7,
+          7,
+          7,
+          7,
+          13,
+          24,
+          28,
+          63,
+          376
+        ],
+        "models_by_direction": {
+          "input": [
+            "XiaomiMiMo/MiMo-V2.6-Flash-RL",
+            "XiaomiMiMo/MiMo-V2.6-Pro-RL"
+          ]
+        }
+      },
       "whisper_padded_encoder_positions/formula": {
         "counts": [
           1500,

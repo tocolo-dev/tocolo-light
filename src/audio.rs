@@ -29,6 +29,7 @@ pub enum AudioMethod {
     SovTranscribe,
     WhisperWindow,
     MuseSparkOpen,
+    MimoAudioPatches,
     ParakeetNemoV2,
     ParakeetTransformersV3,
     PhononLatents,
@@ -78,6 +79,21 @@ impl Counter {
                     (mel / 100) * 13 + (mel % 100).div_ceil(8),
                     Quality::Formula,
                     "qwen3_asr_audio_positions",
+                )
+            }
+            AudioMethod::MimoAudioPatches => {
+                if sample_rate != 24_000 || frames <= 480 {
+                    return Err(Error::Invalid(
+                        "MiMo expects more than 480 sample frames at 24000 Hz after resampling"
+                            .into(),
+                    ));
+                }
+                // Centered mel windows add the last hop. The encoder and patch
+                // grouping round up successively by 2, 2 and 4.
+                (
+                    1 + frames / 3_840,
+                    Quality::Formula,
+                    "mimo_audio_patch_positions",
                 )
             }
             AudioMethod::MuseSparkOpen => {

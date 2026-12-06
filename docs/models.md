@@ -1,6 +1,6 @@
 # Model inventory
 
-The catalog contains 382 case-sensitive IDs. The cohort column identifies the 152 IDs that used the generic estimator in 1.1.0. An external tokenizer must be installed to use its counts. The two diagnostic columns show exact matches divided by comparisons on the same 50 strings. One compares with a provider SDK or checkpoint, the other with archived hosted usage. A dash means the corresponding evidence is unavailable in this suite. [Diagnostic measurements](diagnostic-validation.md) · [Validation by model](proxy-coverage.md) · [Artifact hashes, revisions and terms](../data/artifacts.json)
+The catalog contains 387 case-sensitive IDs. The cohort column identifies the 152 IDs that used the generic estimator in 1.1.0. An external tokenizer must be installed to use its counts. The two diagnostic columns show exact matches divided by comparisons on the same 50 strings. One compares with a provider SDK or checkpoint, the other with archived hosted usage. A dash means the corresponding evidence is unavailable in this suite. [Diagnostic measurements](diagnostic-validation.md) · [Validation by model](proxy-coverage.md) · [Artifact hashes, revisions and terms](../data/artifacts.json)
 
 ## Audio
 
@@ -10,6 +10,8 @@ Rules apply to a single contiguous clip. [Units, sources and limits](speech-and-
 | --- | --- | --- |
 | `Qwen/Qwen3-ASR-0.6B-hf` | Encoder positions | — |
 | `Qwen/Qwen3-ASR-1.7B-hf` | Encoder positions | — |
+| `XiaomiMiMo/MiMo-V2.6-Flash-RL` | SGLang audio patch positions at 24 kHz | — |
+| `XiaomiMiMo/MiMo-V2.6-Pro-RL` | SGLang audio patch positions at 24 kHz | — |
 | `distil-whisper/distil-large-v3` | 1,500 encoder positions per submitted window of up to 30 s | — |
 | `distil-whisper/distil-large-v3.5` | 1,500 encoder positions per submitted window of up to 30 s | — |
 | `fishaudio/drama-3` | Semantic codec frames | Semantic codec frames |
@@ -173,6 +175,7 @@ These IDs support one text-only user message. Eighteen Claude identifiers use th
 | [thinkingmachines](#thinkingmachines) | 4 | 0 |
 | [tinker](#tinker) | 4 | 0 |
 | [xai](#xai) | 7 | 1 |
+| [xiaomi](#xiaomi) | 5 | 0 |
 | [zai](#zai) | 21 | 0 |
 | [zai-org](#zai-org) | 8 | 0 |
 
@@ -703,6 +706,16 @@ These IDs support one text-only user message. Eighteen Claude identifiers use th
 | `grok-4.5` | reasoning | [Partial emoji and symbol reconstruction with o200k_base](https://yfarmx.com/api/model-compare?a=x-ai%2Fgrok-4.5&b=openai%2Fgpt-4o) | — | Yes | — | 26/50 |
 | `grok-4.6` | reasoning | [Partial emoji and symbol reconstruction with o200k_base](https://yfarmx.com/api/model-compare?a=x-ai%2Fgrok-4.6&b=openai%2Fgpt-4o) | — | Yes | — | 26/50 |
 | `grok-4.7` | reasoning | [Partial emoji and symbol reconstruction with o200k_base](https://yfarmx.com/api/model-compare?a=x-ai%2Fgrok-4.7&b=openai%2Fgpt-4o) | — | Yes | — | 26/50 |
+
+## xiaomi
+
+| Identifier | Task | Text method | External tokenizer | In cohort | SDK or checkpoint | Hosted |
+| --- | --- | --- | --- | --- | ---: | ---: |
+| `XiaomiMiMo/MiMo-V2.6-Flash-RL` | reasoning | Published tokenizer | `XiaomiMiMo/MiMo-V2.6-Flash-RL` | — | [50/50 checkpoint](featured-text-results.json) | — |
+| `XiaomiMiMo/MiMo-V2.6-Pro-RL` | reasoning | Published tokenizer | `XiaomiMiMo/MiMo-V2.6-Pro-RL` | — | [50/50 checkpoint](featured-text-results.json) | — |
+| `mimo-v2.6-flash` | reasoning | Checkpoint or SDK reference | `XiaomiMiMo/MiMo-V2.6-Flash-RL` | — | [50/50 checkpoint](featured-text-results.json) | [50/50 hosted](mimo-results.json) |
+| `mimo-v2.6-pro` | reasoning | Checkpoint or SDK reference | `XiaomiMiMo/MiMo-V2.6-Pro-RL` | — | [50/50 checkpoint](featured-text-results.json) | [50/50 hosted](mimo-results.json) |
+| `mimo-v2.6-pro-ultraspeed` | reasoning | Checkpoint or SDK reference | `XiaomiMiMo/MiMo-V2.6-Pro-RL` | — | [50/50 checkpoint](featured-text-results.json) | [50/50 hosted](mimo-results.json) |
 
 ## zai
 

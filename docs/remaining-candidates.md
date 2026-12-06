@@ -82,3 +82,16 @@ Across the twelve Cloudflare catalog revisions inspected through December 5, eac
 
 
 Candor Bench published another 180 Grok 4.20 Multi-Agent calls across factuality, sycophancy, pressure and calibration tasks. The archive retains the messages and responses, but all 180 raw response fields are null and the records omit provider usage. They supply no additional accuracy cases. [Pinned benchmark results](https://github.com/teddytennant/candor-bench/tree/316231c6a8b32be860173ca9a7e19720c7ef7279/results/grok-4.20-multi-agent-0309)
+
+## Repeated requests to the Grok routes
+
+On October 17, 2026, YFarmX submitted the same one-character prompt to Grok 4.20 Multi-Agent twice and observed 17,516 and 7,801 input tokens. A fixed overhead cannot reconcile the 9,715-token difference. Its comparison endpoint retains 26 observations from the shared diagnostic set. It marks 12 negative after overhead subtraction and 14 implausible. None qualifies as a raw-text reference. The method in Lexcount therefore remains the generic estimate. [YFarmX study](https://yfarmx.com/ai/llms/model-fingerprints/) · [Machine-readable source](https://yfarmx.com/api/model-compare?a=x-ai%2Fgrok-4.20-multi-agent&b=openai%2Fgpt-4o) · [Validated exclusions](grok-chat-archive.json)
+
+By contrast, the Hermes benchmark submitted two fixed, tool-free system/user requests directly to xAI Chat Completions. The coding request cost ten more input tokens than the arithmetic request on each of six runs for both Grok 4.20 single-agent routes and on one Grok 4.3 run. Both the local word-rule counter and the generic counter predict that difference. The repetitions give 13 paired observations of just one change in content. The published runner explicitly excludes Multi-Agent. [Pinned requests and runner](https://github.com/Julientalbot/hermes-grok-bench/tree/5c055a6139e9b1845ea5e883f4c97c1335838d2b/src/hermes_grok_bench) · [Per-run counts](grok-chat-archive.json)
+
+Separately, the single-agent OpenRouter route `x-ai/grok-4.20` had usable YFarmX counts on all 50 shared strings. They agree with the observed Grok 4.3 count on every string. The partial word-rule profile matched 30/50 on both routes, compared with 28/50 using o200k_base. This comparison preserves the gateway’s own route name. [Measured route](https://yfarmx.com/api/model-compare?a=x-ai%2Fgrok-4.20&b=openai%2Fgpt-4o)
+
+```sh
+git clone https://github.com/Julientalbot/hermes-grok-bench hermes
+python scripts/score_grok_chat_archive.py --repo hermes --sources ./sources --cache ./tokenizers --fetch --output grok.json
+```
