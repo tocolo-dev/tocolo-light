@@ -328,6 +328,32 @@
           ]
         }
       },
+      "voxtral_2507_padded_positions/formula": {
+        "counts": [
+          0,
+          375,
+          375,
+          375,
+          375,
+          375,
+          375,
+          375,
+          375,
+          375,
+          375,
+          375,
+          375,
+          375,
+          750
+        ],
+        "models_by_direction": {
+          "input": [
+            "mistralai/Voxtral-Small-24B-2507",
+            "voxtral-small-2507",
+            "voxtral-small-latest"
+          ]
+        }
+      },
       "qwen_audio_12_5_tokens_per_second/estimate": {
         "counts": [
           0,
@@ -396,6 +422,35 @@
             "qwen3.5-omni-plus-realtime",
             "qwen3.8-omni-flash",
             "qwen3.8-omni-flash-realtime"
+          ]
+        }
+      },
+      "voxtral_transcribe_audio_positions/estimate": {
+        "counts": [
+          0,
+          1,
+          1,
+          1,
+          2,
+          7,
+          13,
+          13,
+          13,
+          13,
+          25,
+          47,
+          54,
+          125,
+          750
+        ],
+        "models_by_direction": {
+          "input": [
+            "voxtral-mini-transcribe-3",
+            "voxtral-mini-transcribe-3-0",
+            "voxtral-mini-transcribe-latest",
+            "voxtral-small-transcribe-3",
+            "voxtral-small-transcribe-3-0",
+            "voxtral-small-transcribe-latest"
           ]
         }
       }

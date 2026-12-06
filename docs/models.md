@@ -1,6 +1,6 @@
 # Model inventory
 
-The catalog contains 364 case-sensitive IDs. The cohort column identifies the 152 IDs that used the generic estimator in 1.1.0. An external tokenizer must be installed to use its counts. The two diagnostic columns show exact matches divided by comparisons on the same 50 strings. One compares with a provider SDK or checkpoint, the other with archived hosted usage. A dash means the corresponding evidence is unavailable in this suite. [Diagnostic measurements](diagnostic-validation.md) · [Validation by model](proxy-coverage.md) · [Artifact hashes, revisions and terms](../data/artifacts.json)
+The catalog contains 371 case-sensitive IDs. The cohort column identifies the 152 IDs that used the generic estimator in 1.1.0. An external tokenizer must be installed to use its counts. The two diagnostic columns show exact matches divided by comparisons on the same 50 strings. One compares with a provider SDK or checkpoint, the other with archived hosted usage. A dash means the corresponding evidence is unavailable in this suite. [Diagnostic measurements](diagnostic-validation.md) · [Validation by model](proxy-coverage.md) · [Artifact hashes, revisions and terms](../data/artifacts.json)
 
 ## Audio
 
@@ -48,6 +48,7 @@ Rules apply to a single contiguous clip. [Units, sources and limits](speech-and-
 | `gpt-realtime-2.1` | 10 tokens/s | 20 tokens/s |
 | `gpt-realtime-2.1-mini` | 10 tokens/s | 20 tokens/s |
 | `gpt-realtime-mini` | 10 tokens/s | 20 tokens/s |
+| `mistralai/Voxtral-Small-24B-2507` | 375 positions per padded 30 s chunk | — |
 | `qwen-audio-3.0-realtime-flash` | 12.5 tokens/s, 1 s minimum | 12.5 tokens/s, 1 s minimum |
 | `qwen-audio-3.0-realtime-plus` | 12.5 tokens/s, 1 s minimum | 12.5 tokens/s, 1 s minimum |
 | `qwen-audio-3.1-realtime-flash` | 12.5 tokens/s, 1 s minimum | 12.5 tokens/s, 1 s minimum |
@@ -60,6 +61,14 @@ Rules apply to a single contiguous clip. [Units, sources and limits](speech-and-
 | `qwen3.5-omni-plus-realtime` | 7 tokens/s, 1 s minimum | 12.5 tokens/s, 1 s minimum |
 | `qwen3.8-omni-flash` | 7 tokens/s, 1 s minimum | — |
 | `qwen3.8-omni-flash-realtime` | 7 tokens/s, 1 s minimum | 12.5 tokens/s, 1 s minimum |
+| `voxtral-mini-transcribe-3` | Estimated audio positions, 12.5/s | — |
+| `voxtral-mini-transcribe-3-0` | Estimated audio positions, 12.5/s | — |
+| `voxtral-mini-transcribe-latest` | Estimated audio positions, 12.5/s | — |
+| `voxtral-small-2507` | 375 positions per padded 30 s chunk | — |
+| `voxtral-small-latest` | 375 positions per padded 30 s chunk | — |
+| `voxtral-small-transcribe-3` | Estimated audio positions, 12.5/s | — |
+| `voxtral-small-transcribe-3-0` | Estimated audio positions, 12.5/s | — |
+| `voxtral-small-transcribe-latest` | Estimated audio positions, 12.5/s | — |
 
 ## Text
 
@@ -83,8 +92,8 @@ Rules apply to a single contiguous clip. [Units, sources and limits](speech-and-
 | [microsoft](#microsoft) | 2 | 0 |
 | [minimax](#minimax) | 9 | 0 |
 | [MiniMaxAI](#minimaxai) | 5 | 0 |
-| [mistral](#mistral) | 19 | 0 |
-| [mistralai](#mistralai) | 3 | 0 |
+| [mistral](#mistral) | 25 | 0 |
+| [mistralai](#mistralai) | 4 | 0 |
 | [moonshotai](#moonshotai) | 6 | 0 |
 | [nvidia](#nvidia) | 6 | 0 |
 | [openai](#openai) | 58 | 8 |
@@ -133,15 +142,15 @@ Rules apply to a single contiguous clip. [Units, sources and limits](speech-and-
 | `qwen3.5-omni-plus-realtime` | speech_to_speech | Generic estimate | — | — | — | — |
 | `qwen3.5-plus` | reasoning | [Checkpoint or SDK reference](https://huggingface.co/Qwen/Qwen3.5-397B-A17B/tree/8472618112abcbd45acbcdc58436aff4233c23f7) | `Qwen/Qwen3.5-397B-A17B` | Yes | 50/50 | — |
 | `qwen3.6-27b` | reasoning | Published tokenizer | `Qwen/Qwen3.6-27B` | — | — | — |
-| `qwen3.6-35b-a3b` | reasoning | [Checkpoint or SDK reference](https://huggingface.co/Qwen/Qwen3.6-35B-A3B/tree/345d467b117d1fd5eda9b879a5988de9ae5f47a7) | `Qwen/Qwen3.6-35B-A3B` | Yes | 50/50 | 46/50 |
-| `qwen3.6-flash` | reasoning | [Inferred family tokenizer](https://yfarmx.com/api/model-compare?a=qwen%2Fqwen3.6-flash&b=qwen%2Fqwen3.5-35b-a3b) | `Qwen/Qwen3.5-35B-A3B` | Yes | — | 48/50 |
-| `qwen3.6-plus` | reasoning | [Inferred family tokenizer](https://yfarmx.com/api/model-compare?a=qwen%2Fqwen3.6-plus&b=qwen%2Fqwen3.5-35b-a3b) | `Qwen/Qwen3.5-35B-A3B` | Yes | — | 48/50 |
-| `qwen3.7-flash` | reasoning | [Inferred family tokenizer](https://yfarmx.com/api/model-compare?a=qwen%2Fqwen3.7-flash&b=qwen%2Fqwen3.5-35b-a3b) | `Qwen/Qwen3.5-35B-A3B` | Yes | — | 48/50 |
-| `qwen3.7-max` | reasoning | [Inferred family tokenizer](https://yfarmx.com/api/model-compare?a=qwen%2Fqwen3.7-max&b=qwen%2Fqwen3.5-35b-a3b) | `Qwen/Qwen3.5-35B-A3B` | Yes | — | 48/50 |
-| `qwen3.7-plus` | reasoning | [Inferred family tokenizer](https://github.com/tokenwaster/llm-testing-public/blob/0edab2520244ef34e1572959d0b3c1be335a46a4/reports/models/qwen3.7-plus.html) | `Qwen/Qwen3.5-35B-A3B` | Yes | — | 48/50 |
-| `qwen3.8-flash` | reasoning | [Checkpoint or SDK reference](https://huggingface.co/Qwen/Qwen3.8-Flash-Next/tree/812d96e10a0dd82b69d749e68693698cf6c36daa) | `Qwen/Qwen3.8-Flash-Next` | Yes | 50/50 | 48/50 |
-| `qwen3.8-max` | reasoning | [Checkpoint or SDK reference](https://huggingface.co/Qwen/Qwen3.8-2.4T-A95B/tree/4f885e51d6bbfee5866446d56d3f96f336c39723) | `Qwen/Qwen3.8-2.4T-A95B` | Yes | 50/50 | 48/50 |
-| `qwen3.8-omni-flash` | reasoning | [Inferred family tokenizer](https://yfarmx.com/api/model-compare?a=qwen%2Fqwen3.8-omni-flash&b=qwen%2Fqwen3.8-2.4t-a95b) | `Qwen/Qwen3.8-2.4T-A95B` | Yes | — | 45/49 |
+| `qwen3.6-35b-a3b` | reasoning | [Checkpoint or SDK reference](https://huggingface.co/Qwen/Qwen3.6-35B-A3B/tree/345d467b117d1fd5eda9b879a5988de9ae5f47a7) | `Qwen/Qwen3.6-35B-A3B` | Yes | [50/50 SDK](renderer-text-results.json) | 46/50 raw · [48/50 framed](prompt-templates.md) |
+| `qwen3.6-flash` | reasoning | [Inferred family tokenizer](https://yfarmx.com/api/model-compare?a=qwen%2Fqwen3.6-flash&b=qwen%2Fqwen3.5-35b-a3b) | `Qwen/Qwen3.5-35B-A3B` | Yes | — | 48/50 raw · [50/50 framed](prompt-templates.md) |
+| `qwen3.6-plus` | reasoning | [Inferred family tokenizer](https://yfarmx.com/api/model-compare?a=qwen%2Fqwen3.6-plus&b=qwen%2Fqwen3.5-35b-a3b) | `Qwen/Qwen3.5-35B-A3B` | Yes | — | 48/50 raw · [50/50 framed](prompt-templates.md) |
+| `qwen3.7-flash` | reasoning | [Inferred family tokenizer](https://yfarmx.com/api/model-compare?a=qwen%2Fqwen3.7-flash&b=qwen%2Fqwen3.5-35b-a3b) | `Qwen/Qwen3.5-35B-A3B` | Yes | — | 48/50 raw · [50/50 framed](prompt-templates.md) |
+| `qwen3.7-max` | reasoning | [Inferred family tokenizer](https://yfarmx.com/api/model-compare?a=qwen%2Fqwen3.7-max&b=qwen%2Fqwen3.5-35b-a3b) | `Qwen/Qwen3.5-35B-A3B` | Yes | — | 48/50 raw · [50/50 framed](prompt-templates.md) |
+| `qwen3.7-plus` | reasoning | [Inferred family tokenizer](https://github.com/tokenwaster/llm-testing-public/blob/0edab2520244ef34e1572959d0b3c1be335a46a4/reports/models/qwen3.7-plus.html) | `Qwen/Qwen3.5-35B-A3B` | Yes | — | 48/50 raw · [50/50 framed](prompt-templates.md) |
+| `qwen3.8-flash` | reasoning | [Checkpoint or SDK reference](https://huggingface.co/Qwen/Qwen3.8-Flash-Next/tree/812d96e10a0dd82b69d749e68693698cf6c36daa) | `Qwen/Qwen3.8-Flash-Next` | Yes | [50/50 SDK](renderer-text-results.json) | 48/50 raw · [50/50 framed](prompt-templates.md) |
+| `qwen3.8-max` | reasoning | [Checkpoint or SDK reference](https://huggingface.co/Qwen/Qwen3.8-2.4T-A95B/tree/4f885e51d6bbfee5866446d56d3f96f336c39723) | `Qwen/Qwen3.8-2.4T-A95B` | Yes | [50/50 SDK](renderer-text-results.json) | 48/50 raw · [50/50 framed](prompt-templates.md) |
+| `qwen3.8-omni-flash` | reasoning | [Inferred family tokenizer](https://yfarmx.com/api/model-compare?a=qwen%2Fqwen3.8-omni-flash&b=qwen%2Fqwen3.8-2.4t-a95b) | `Qwen/Qwen3.8-2.4T-A95B` | Yes | — | 45/49 raw · [47/49 framed](prompt-templates.md) |
 | `qwen3.8-omni-flash-realtime` | speech_to_speech | Generic estimate | — | — | — | — |
 | `qwen4-35b-a3b` | reasoning | [Checkpoint or SDK reference](https://huggingface.co/Qwen/Qwen4-35B-A3B/tree/849378c8db0d4537b7c6731738147378729d8920) | `Qwen/Qwen4-35B-A3B` | Yes | 50/50 | — |
 | `qwen4-max` | reasoning | [Inferred family tokenizer](https://huggingface.co/datasets/AJ-Gonzalez/qwen4-max-reasoning-250x/tree/5cd665c093f54824bf202f2240e0f6613c468c94) | `Qwen/Qwen4-35B-A3B` | Yes | — | — |
@@ -150,26 +159,26 @@ Rules apply to a single contiguous clip. [Units, sources and limits](speech-and-
 
 | Identifier | Task | Text method | External tokenizer | In cohort | SDK or checkpoint | Hosted |
 | --- | --- | --- | --- | --- | ---: | ---: |
-| `amazon.ergo-1.0` | reasoning | Checkpoint or SDK reference | `Amazon-FMR/Ergo` | — | — | — |
+| `amazon.ergo-1.0` | reasoning | Checkpoint or SDK reference | `Amazon-FMR/Ergo` | — | [50/50 checkpoint](featured-text-results.json) | — |
 | `amazon.nova-2-lite-v1:0` | reasoning | [Measured Cohere Command A+ estimate](https://github.com/crmne/ruby_llm/tree/a450bbe4496420904f192004f2b533cc6a93cf0f/spec/fixtures/vcr_cassettes) | `cohere-public/command-a-plus-05-2026` | Yes | — | 29/50 |
 | `amazon.nova-lite-v1:0` | generation | [Partial ASCII digit reconstruction with o200k_base](https://yfarmx.com/api/model-compare?a=amazon%2Fnova-lite-v1&b=openai%2Fgpt-4o) | — | Yes | — | 9/50 |
 | `amazon.nova-micro-v1:0` | generation | [Partial ASCII digit reconstruction with o200k_base](https://yfarmx.com/api/model-compare?a=amazon%2Fnova-micro-v1&b=openai%2Fgpt-4o) | — | Yes | — | 9/50 |
 | `amazon.nova-pro-v1:0` | generation | [Partial ASCII digit reconstruction with o200k_base](https://yfarmx.com/api/model-compare?a=amazon%2Fnova-pro-v1&b=openai%2Fgpt-4o) | — | Yes | — | 9/50 |
-| `global.amazon.ergo-1.0` | reasoning | Checkpoint or SDK reference | `Amazon-FMR/Ergo` | — | — | — |
+| `global.amazon.ergo-1.0` | reasoning | Checkpoint or SDK reference | `Amazon-FMR/Ergo` | — | [50/50 checkpoint](featured-text-results.json) | — |
 | `meta.llama3-1-70b-instruct-v1:0` | generation | [Checkpoint or SDK reference](https://docs.aws.amazon.com/bedrock/latest/userguide/models-supported.html) | `meta-llama/Llama-3.1-70B-Instruct` | Yes | 50/50 | — |
 | `meta.llama3-1-8b-instruct-v1:0` | generation | [Checkpoint or SDK reference](https://docs.aws.amazon.com/bedrock/latest/userguide/models-supported.html) | `meta-llama/Llama-3.1-8B-Instruct` | Yes | 50/50 | — |
 | `meta.llama3-3-70b-instruct-v1:0` | generation | [Checkpoint or SDK reference](https://docs.aws.amazon.com/bedrock/latest/userguide/models-supported.html) | `meta-llama/Llama-3.3-70B-Instruct` | Yes | 50/50 | — |
 | `meta.llama4-maverick-17b-instruct-v1:0` | generation | [Checkpoint or SDK reference](https://docs.aws.amazon.com/bedrock/latest/userguide/models-supported.html) | `meta-llama/Llama-4-Maverick-17B-128E-Instruct` | Yes | 50/50 | — |
 | `meta.llama4-scout-17b-instruct-v1:0` | generation | [Checkpoint or SDK reference](https://docs.aws.amazon.com/bedrock/latest/userguide/models-supported.html) | `meta-llama/Llama-4-Scout-17B-16E-Instruct` | Yes | 50/50 | — |
-| `us.amazon.ergo-1.0` | reasoning | Checkpoint or SDK reference | `Amazon-FMR/Ergo` | — | — | — |
+| `us.amazon.ergo-1.0` | reasoning | Checkpoint or SDK reference | `Amazon-FMR/Ergo` | — | [50/50 checkpoint](featured-text-results.json) | — |
 
 ## Amazon-FMR
 
 | Identifier | Task | Text method | External tokenizer | In cohort | SDK or checkpoint | Hosted |
 | --- | --- | --- | --- | --- | ---: | ---: |
-| `Amazon-FMR/Ergo` | reasoning | Published tokenizer | `Amazon-FMR/Ergo` | — | — | — |
-| `Amazon-FMR/Ergo-bf16` | reasoning | Published tokenizer | `Amazon-FMR/Ergo-bf16` | — | — | — |
-| `Amazon-FMR/Ergo-mxfp8` | reasoning | Published tokenizer | `Amazon-FMR/Ergo-mxfp8` | — | — | — |
+| `Amazon-FMR/Ergo` | reasoning | Published tokenizer | `Amazon-FMR/Ergo` | — | [50/50 checkpoint](featured-text-results.json) | — |
+| `Amazon-FMR/Ergo-bf16` | reasoning | Published tokenizer | `Amazon-FMR/Ergo-bf16` | — | [50/50 checkpoint](featured-text-results.json) | — |
+| `Amazon-FMR/Ergo-mxfp8` | reasoning | Published tokenizer | `Amazon-FMR/Ergo-mxfp8` | — | [50/50 checkpoint](featured-text-results.json) | — |
 
 ## anthropic
 
@@ -209,7 +218,7 @@ Rules apply to a single contiguous clip. [Units, sources and limits](speech-and-
 
 | Identifier | Task | Text method | External tokenizer | In cohort | SDK or checkpoint | Hosted |
 | --- | --- | --- | --- | --- | ---: | ---: |
-| `baidu/ERNIE-5.5-Flash-Preview` | reasoning | Published tokenizer | `baidu/ERNIE-5.5-Flash-Preview` | — | — | — |
+| `baidu/ERNIE-5.5-Flash-Preview` | reasoning | Published tokenizer | `baidu/ERNIE-5.5-Flash-Preview` | — | [50/50 checkpoint](featured-text-results.json) | — |
 
 ## cohere
 
@@ -239,7 +248,7 @@ Rules apply to a single contiguous clip. [Units, sources and limits](speech-and-
 
 | Identifier | Task | Text method | External tokenizer | In cohort | SDK or checkpoint | Hosted |
 | --- | --- | --- | --- | --- | ---: | ---: |
-| `deepseek-flash` | reasoning | [Checkpoint or SDK reference](https://api-docs.deepseek.com/quick_start/pricing/) | `deepseek-ai/DeepSeek-V4.1-Flash-1017` | Yes | 50/50 | — |
+| `deepseek-flash` | reasoning | [Checkpoint or SDK reference](https://api-docs.deepseek.com/quick_start/pricing/) | `deepseek-ai/DeepSeek-V4.1-Flash-1017` | Yes | [50/50 SDK](renderer-text-results.json) | — |
 | `deepseek-v4-flash` | reasoning | [Checkpoint or SDK reference](https://api-docs.deepseek.com/quick_start/pricing/) | `deepseek-ai/DeepSeek-V4.1-Flash-1017` | — | — | — |
 | `deepseek-v4-flash-vision-exp` | reasoning | [Checkpoint or SDK reference](https://api-docs.deepseek.com/quick_start/pricing/) | `deepseek-ai/DeepSeek-V4.1-Flash-1017` | Yes | 50/50 | 50/50 |
 | `deepseek-v4-pro` | reasoning | [Checkpoint or SDK reference](https://api-docs.deepseek.com/quick_start/pricing/) | `deepseek-ai/DeepSeek-V4-Pro-0813` | — | — | — |
@@ -260,7 +269,7 @@ Rules apply to a single contiguous clip. [Units, sources and limits](speech-and-
 
 | Identifier | Task | Text method | External tokenizer | In cohort | SDK or checkpoint | Hosted |
 | --- | --- | --- | --- | --- | ---: | ---: |
-| `fishaudio/drama-3` | speech_synthesis | Published tokenizer | `fishaudio/drama-3` | — | — | — |
+| `fishaudio/drama-3` | speech_synthesis | Published tokenizer | `fishaudio/drama-3` | — | [50/50 checkpoint](featured-text-results.json) | — |
 
 ## google
 
@@ -287,8 +296,8 @@ Rules apply to a single contiguous clip. [Units, sources and limits](speech-and-
 | `gemini-3.1-flash-image` | reasoning | [Inferred family tokenizer](https://yfarmx.com/api/model-compare?a=google%2Fgemini-3.1-flash-image&b=google%2Fgemini-2.5-pro) | `google/gemma_pytorch` | Yes | — | 42/44 |
 | `gemini-3.1-flash-lite` | reasoning | Checkpoint or SDK reference | `google/gemma-4-E4B-it` | — | — | — |
 | `gemini-3.1-flash-lite-image` | reasoning | [Inferred family tokenizer](https://yfarmx.com/api/model-compare?a=google%2Fgemini-3.1-flash-lite-image&b=google%2Fgemini-2.5-pro) | `google/gemma_pytorch` | Yes | — | 48/50 |
-| `gemini-3.1-flash-live-preview` | speech_to_speech | [Estimate from documented model family](https://storage.googleapis.com/deepmind-media/Model-Cards/Gemini-3-1-Flash-Audio-Model-Card.pdf) | `google/gemma_pytorch` | Yes | — | — |
-| `gemini-3.1-flash-tts-preview` | speech_synthesis | [Estimate from documented model family](https://storage.googleapis.com/deepmind-media/Model-Cards/Gemini-3-1-Flash-Audio-Model-Card.pdf) | `google/gemma_pytorch` | — | — | — |
+| `gemini-3.1-flash-live-preview` | speech_to_speech | [Estimate from documented model family](https://storage.googleapis.com/deepmind-media/Model-Cards/Gemini-3-1-Flash-Audio-Model-Card.pdf) | `google/gemma_pytorch` | Yes | [50/50 checkpoint](featured-text-results.json) | — |
+| `gemini-3.1-flash-tts-preview` | speech_synthesis | [Estimate from documented model family](https://storage.googleapis.com/deepmind-media/Model-Cards/Gemini-3-1-Flash-Audio-Model-Card.pdf) | `google/gemma_pytorch` | — | [50/50 checkpoint](featured-text-results.json) | — |
 | `gemini-3.1-pro-preview` | reasoning | Checkpoint or SDK reference | `google/gemma-4-E4B-it` | — | — | — |
 | `gemini-3.1-pro-preview-customtools` | reasoning | [Checkpoint or SDK reference](https://ai.google.dev/gemini-api/docs/pricing) | `google/gemma-4-E4B-it` | Yes | 50/50 | 47/50 |
 | `gemini-3.5-flash` | reasoning | Checkpoint or SDK reference | `google/gemma-4-E4B-it` | — | — | — |
@@ -330,7 +339,7 @@ Rules apply to a single contiguous clip. [Units, sources and limits](speech-and-
 
 | Identifier | Task | Text method | External tokenizer | In cohort | SDK or checkpoint | Hosted |
 | --- | --- | --- | --- | --- | ---: | ---: |
-| `inclusionAI/Ling-3.1-flash` | reasoning | Published tokenizer | `inclusionAI/Ling-3.1-flash` | — | — | — |
+| `inclusionAI/Ling-3.1-flash` | reasoning | Published tokenizer | `inclusionAI/Ling-3.1-flash` | — | [50/50 checkpoint](featured-text-results.json) | — |
 
 ## intfloat
 
@@ -400,8 +409,14 @@ Rules apply to a single contiguous clip. [Units, sources and limits](speech-and-
 | `mistral-medium-latest` | reasoning | [Checkpoint or SDK reference](https://docs.mistral.ai/models) | `mistralai/Mistral-Medium-3.5-128B` | Yes | 50/50 | — |
 | `mistral-small-2603` | reasoning | [Checkpoint or SDK reference](https://huggingface.co/mistralai/Mistral-Small-4-119B-2603/tree/7ecb947bde3885a67436a956c76681660eb32456) | `mistralai/Mistral-Small-4-119B-2603` | Yes | 50/50 | 50/50 |
 | `mistral-small-latest` | reasoning | [Checkpoint or SDK reference](https://docs.mistral.ai/models) | `mistralai/Mistral-Small-4-119B-2603` | Yes | 50/50 | — |
+| `voxtral-mini-transcribe-3` | speech_recognition | [Estimate from documented model family](https://mistral.ai/news/voxtral-transcribe-3-tech-deep-dive/) | `mistralai/Ministral-3-3B-Instruct-2512` | — | [50/50 checkpoint](featured-text-results.json) | — |
+| `voxtral-mini-transcribe-3-0` | speech_recognition | [Estimate from documented model family](https://mistral.ai/news/voxtral-transcribe-3-tech-deep-dive/) | `mistralai/Ministral-3-3B-Instruct-2512` | — | [50/50 checkpoint](featured-text-results.json) | — |
+| `voxtral-mini-transcribe-latest` | speech_recognition | [Estimate from documented model family](https://mistral.ai/news/voxtral-transcribe-3-tech-deep-dive/) | `mistralai/Ministral-3-3B-Instruct-2512` | — | [50/50 checkpoint](featured-text-results.json) | — |
 | `voxtral-small-2507` | generation | [Checkpoint or SDK reference](https://huggingface.co/mistralai/Voxtral-Small-24B-2507/tree/da5b42409f279fdd92febee0511a6c32828569c1) | `mistralai/Voxtral-Small-24B-2507` | Yes | 50/50 | — |
 | `voxtral-small-latest` | generation | [Checkpoint or SDK reference](https://docs.mistral.ai/models) | `mistralai/Voxtral-Small-24B-2507` | Yes | 50/50 | — |
+| `voxtral-small-transcribe-3` | speech_recognition | [Estimate from documented model family](https://mistral.ai/news/voxtral-transcribe-3-tech-deep-dive/) | `mistralai/Mistral-Small-4-119B-2603` | — | [50/50 checkpoint](featured-text-results.json) | — |
+| `voxtral-small-transcribe-3-0` | speech_recognition | [Estimate from documented model family](https://mistral.ai/news/voxtral-transcribe-3-tech-deep-dive/) | `mistralai/Mistral-Small-4-119B-2603` | — | [50/50 checkpoint](featured-text-results.json) | — |
+| `voxtral-small-transcribe-latest` | speech_recognition | [Estimate from documented model family](https://mistral.ai/news/voxtral-transcribe-3-tech-deep-dive/) | `mistralai/Mistral-Small-4-119B-2603` | — | [50/50 checkpoint](featured-text-results.json) | — |
 
 ## mistralai
 
@@ -410,6 +425,7 @@ Rules apply to a single contiguous clip. [Units, sources and limits](speech-and-
 | `mistralai/Mistral-7B-Instruct-v0.3` | generation | Published tokenizer | `mistralai/Mistral-7B-Instruct-v0.3` | — | — | — |
 | `mistralai/Mistral-Small-3.1-24B-Instruct-2503` | generation | Published tokenizer | `mistralai/Mistral-Small-3.1-24B-Instruct-2503` | — | — | — |
 | `mistralai/Mixtral-8x7B-Instruct-v0.1` | generation | Published tokenizer | `mistralai/Mixtral-8x7B-Instruct-v0.1` | — | — | — |
+| `mistralai/Voxtral-Small-24B-2507` | generation | Published tokenizer | `mistralai/Voxtral-Small-24B-2507` | — | [50/50 checkpoint](featured-text-results.json) | — |
 
 ## moonshotai
 
@@ -419,7 +435,7 @@ Rules apply to a single contiguous clip. [Units, sources and limits](speech-and-
 | `kimi-k2.7-code` | reasoning | [Checkpoint or SDK reference](https://huggingface.co/moonshotai/Kimi-K2.7-Code/tree/74797c9c62378b951a1f6fcf5c4631024e9b8bef) | `moonshotai/Kimi-K2.7-Code` | Yes | 50/50 | 50/50 |
 | `kimi-k2.7-code-highspeed` | reasoning | [Checkpoint or SDK reference](https://platform.kimi.ai/) | `moonshotai/Kimi-K2.7-Code` | Yes | 50/50 | — |
 | `kimi-k3` | reasoning | [Checkpoint or SDK reference](https://huggingface.co/moonshotai/Kimi-K3/tree/0352df43ab9ad7b90c37b473adbcdda2d4a7a66b) | `moonshotai/Kimi-K3` | Yes | 50/50 | 50/50 |
-| `kimi-k3.1-pro` | reasoning | [Checkpoint or SDK reference](https://huggingface.co/moonshotai/Kimi-K3.1-Pro/tree/80aff651e9b2d2f5b9f70f92a0a7a77054418e16) | `moonshotai/Kimi-K3.1-Pro` | Yes | 50/50 | — |
+| `kimi-k3.1-pro` | reasoning | [Checkpoint or SDK reference](https://huggingface.co/moonshotai/Kimi-K3.1-Pro/tree/80aff651e9b2d2f5b9f70f92a0a7a77054418e16) | `moonshotai/Kimi-K3.1-Pro` | Yes | [50/50 SDK](renderer-text-results.json) | — |
 | `kimi-k3.1-pro-highspeed` | reasoning | [Checkpoint or SDK reference](https://platform.kimi.ai/) | `moonshotai/Kimi-K3.1-Pro` | Yes | 50/50 | — |
 
 ## nvidia
@@ -427,11 +443,11 @@ Rules apply to a single contiguous clip. [Units, sources and limits](speech-and-
 | Identifier | Task | Text method | External tokenizer | In cohort | SDK or checkpoint | Hosted |
 | --- | --- | --- | --- | --- | ---: | ---: |
 | `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning` | reasoning | [Checkpoint or SDK reference](https://huggingface.co/nvidia/Nemotron-3-Nano-Omni-30B-A3B-Reasoning-BF16/tree/e5e9932441de940c9a62185c870ea5bcd4cd24e2) | `nvidia/Nemotron-3-Nano-Omni-30B-A3B-Reasoning-BF16` | Yes | 50/50 | — |
-| `nvidia/nemotron-3-ultra-550b-a55b` | reasoning | [Checkpoint or SDK reference](https://huggingface.co/nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B-BF16/tree/77df655d5e9f8362164ed14dd8b48f8bce657498) | `nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B-BF16` | Yes | 50/50 | 50/50 |
+| `nvidia/nemotron-3-ultra-550b-a55b` | reasoning | [Checkpoint or SDK reference](https://huggingface.co/nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B-BF16/tree/77df655d5e9f8362164ed14dd8b48f8bce657498) | `nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B-BF16` | Yes | [50/50 SDK](renderer-text-results.json) | 50/50 |
 | `nvidia/nemotron-3.5-bolt-e4b` | reasoning | [Checkpoint or SDK reference](https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-BF16/tree/45cdd367821cb229f1484dfa665954f738f710dc) | `nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-BF16` | Yes | 50/50 | — |
-| `nvidia/nemotron-3.5-content-safety` | reasoning | [Checkpoint or SDK reference](https://huggingface.co/nvidia/Nemotron-3.5-Content-Safety/tree/35645ed3543b7e7ffaed2e788699e57a5051497c) | `nvidia/Nemotron-3.5-Content-Safety` | Yes | 50/50 | 28/50 |
+| `nvidia/nemotron-3.5-content-safety` | reasoning | [Checkpoint or SDK reference](https://huggingface.co/nvidia/Nemotron-3.5-Content-Safety/tree/35645ed3543b7e7ffaed2e788699e57a5051497c) | `nvidia/Nemotron-3.5-Content-Safety` | Yes | 50/50 | 28/50 raw · [50/50 framed](prompt-templates.md) |
 | `nvidia/nemotron-3.5-lightning-30b-a3b` | reasoning | [Checkpoint or SDK reference](https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16/tree/a9904d24bcc1d289a1950fa9d2b978c47cf903b9) | `nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16` | Yes | 50/50 | — |
-| `nvidia/nemotron-3.5-super-vl-120b-a12b` | reasoning | [Checkpoint or SDK reference](https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16/tree/fb0ee0bc6b3f70342afd8d84cb80dbadbaa8a1fe) | `nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16` | Yes | 50/50 | — |
+| `nvidia/nemotron-3.5-super-vl-120b-a12b` | reasoning | [Checkpoint or SDK reference](https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16/tree/fb0ee0bc6b3f70342afd8d84cb80dbadbaa8a1fe) | `nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16` | Yes | [50/50 SDK](renderer-text-results.json) | — |
 
 ## openai
 
@@ -522,8 +538,8 @@ Rules apply to a single contiguous clip. [Units, sources and limits](speech-and-
 | `Qwen/Qwen3-32B` | generation | Published tokenizer | `Qwen/Qwen3-32B` | — | — | — |
 | `Qwen/Qwen3-4B` | generation | Published tokenizer | `Qwen/Qwen3-4B` | — | — | — |
 | `Qwen/Qwen3-8B` | generation | Published tokenizer | `Qwen/Qwen3-8B` | — | — | — |
-| `Qwen/Qwen3-ASR-0.6B-hf` | speech_recognition | Published tokenizer | `Qwen/Qwen3-ASR-0.6B-hf` | — | — | — |
-| `Qwen/Qwen3-ASR-1.7B-hf` | speech_recognition | Published tokenizer | `Qwen/Qwen3-ASR-1.7B-hf` | — | — | — |
+| `Qwen/Qwen3-ASR-0.6B-hf` | speech_recognition | Published tokenizer | `Qwen/Qwen3-ASR-0.6B-hf` | — | [50/50 checkpoint](featured-text-results.json) | — |
+| `Qwen/Qwen3-ASR-1.7B-hf` | speech_recognition | Published tokenizer | `Qwen/Qwen3-ASR-1.7B-hf` | — | [50/50 checkpoint](featured-text-results.json) | — |
 | `Qwen/Qwen3-Coder-30B-A3B-Instruct` | generation | Published tokenizer | `Qwen/Qwen3-Coder-30B-A3B-Instruct` | — | — | — |
 | `Qwen/Qwen3-Coder-480B-A35B-Instruct` | generation | Published tokenizer | `Qwen/Qwen3-Coder-480B-A35B-Instruct` | — | — | — |
 | `Qwen/Qwen3-Coder-Next` | generation | Published tokenizer | `Qwen/Qwen3-Coder-Next` | — | — | — |
@@ -550,23 +566,23 @@ Rules apply to a single contiguous clip. [Units, sources and limits](speech-and-
 
 | Identifier | Task | Text method | External tokenizer | In cohort | SDK or checkpoint | Hosted |
 | --- | --- | --- | --- | --- | ---: | ---: |
-| `stepfun-ai/Step-5-Preview` | reasoning | Published tokenizer | `stepfun-ai/Step-5-Preview` | — | — | — |
+| `stepfun-ai/Step-5-Preview` | reasoning | Published tokenizer | `stepfun-ai/Step-5-Preview` | — | [50/50 checkpoint](featured-text-results.json) | — |
 
 ## tencent
 
 | Identifier | Task | Text method | External tokenizer | In cohort | SDK or checkpoint | Hosted |
 | --- | --- | --- | --- | --- | ---: | ---: |
-| `tencent/Hy4` | reasoning | Published tokenizer | `tencent/Hy4` | — | — | — |
-| `tencent/Hy4-flash` | reasoning | Published tokenizer | `tencent/Hy4-flash` | — | — | — |
+| `tencent/Hy4` | reasoning | Published tokenizer | `tencent/Hy4` | — | [50/50 checkpoint](featured-text-results.json) | — |
+| `tencent/Hy4-flash` | reasoning | Published tokenizer | `tencent/Hy4-flash` | — | [50/50 checkpoint](featured-text-results.json) | — |
 
 ## thinkingmachines
 
 | Identifier | Task | Text method | External tokenizer | In cohort | SDK or checkpoint | Hosted |
 | --- | --- | --- | --- | --- | ---: | ---: |
-| `thinkingmachines/Inkling` | reasoning | Published tokenizer | `thinkingmachines/Inkling` | — | [50/50](inkling.md) | — |
-| `thinkingmachines/Inkling-2-Mini` | reasoning | Published tokenizer | `thinkingmachines/Inkling-2-Mini` | — | [50/50](inkling.md) | — |
-| `thinkingmachines/Inkling-2-Small` | reasoning | Published tokenizer | `thinkingmachines/Inkling-2-Small` | — | [50/50](inkling.md) | — |
-| `thinkingmachines/Inkling-Small` | reasoning | Published tokenizer | `thinkingmachines/Inkling-Small` | — | [50/50](inkling.md) | — |
+| `thinkingmachines/Inkling` | reasoning | Published tokenizer | `thinkingmachines/Inkling` | — | [50/50 checkpoint](featured-text-results.json) | — |
+| `thinkingmachines/Inkling-2-Mini` | reasoning | Published tokenizer | `thinkingmachines/Inkling-2-Mini` | — | [50/50 checkpoint](featured-text-results.json) | — |
+| `thinkingmachines/Inkling-2-Small` | reasoning | Published tokenizer | `thinkingmachines/Inkling-2-Small` | — | [50/50 checkpoint](featured-text-results.json) | — |
+| `thinkingmachines/Inkling-Small` | reasoning | Published tokenizer | `thinkingmachines/Inkling-Small` | — | [50/50 checkpoint](featured-text-results.json) | — |
 
 ## tinker
 
@@ -609,7 +625,7 @@ Rules apply to a single contiguous clip. [Units, sources and limits](speech-and-
 | `glm-5.1` | reasoning | Published tokenizer | `zai-org/GLM-5.1` | — | — | — |
 | `glm-5.2` | reasoning | Published tokenizer | `zai-org/GLM-5.2` | — | — | — |
 | `glm-5.3` | reasoning | Published tokenizer | `zai-org/GLM-5.3` | — | — | — |
-| `glm-5.3-flash` | reasoning | [Checkpoint or SDK reference](https://huggingface.co/zai-org/GLM-5.3-Flash/tree/46a050bec13002ad29ee795c16e61cf4fa3c4a9c) | `zai-org/GLM-5.3-Flash` | Yes | 50/50 | 50/50 |
+| `glm-5.3-flash` | reasoning | [Checkpoint or SDK reference](https://huggingface.co/zai-org/GLM-5.3-Flash/tree/46a050bec13002ad29ee795c16e61cf4fa3c4a9c) | `zai-org/GLM-5.3-Flash` | Yes | [50/50 SDK](renderer-text-results.json) | 50/50 |
 | `glm-5.3-flashx` | reasoning | [Checkpoint or SDK reference](https://docs.z.ai/guides/vlm/glm-5.3-flash) | `zai-org/GLM-5.3-Flash` | Yes | 50/50 | 50/50 |
 | `glm-5.3-flashx-legal` | reasoning | [Estimate from documented model family](https://docs.bigmodel.cn/cn/guide/models/vlm/glm-5.3-flash) | `zai-org/GLM-5.3-Flash` | Yes | — | — |
 | `glm-5.4` | reasoning | [Inferred family tokenizer](https://huggingface.co/datasets/AJ-Gonzalez/glm-5.4-reasoning-145x/tree/92d72b08352378b68f436a27f1f61a38dbc1850b) | `zai-org/GLM-5.3` | Yes | — | 50/50 |

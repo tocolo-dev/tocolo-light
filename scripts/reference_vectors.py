@@ -1,4 +1,4 @@
-"""Generate raw-content known answers with Python tiktoken 0.14.0, tokenizers 0.22.2 and sentencepiece 0.2.3."""
+"""Generate raw-content known answers with Python tiktoken 0.14.0, tokenizers 0.22.2 sentencepiece 0.2.3 and mistral-common 1.13.1."""
 
 import json
 import sys
@@ -45,6 +45,12 @@ for repo, pin in json.loads((root / "data/artifacts.json").read_text()).items():
 
         sp = sentencepiece.SentencePieceProcessor(model_file=str(cache / key))
         gold[key] = [len(sp.encode(t)) for t in texts]
+        continue
+    if pin.get("format") == "tekken":
+        from mistral_common.tokens.tokenizers.tekken import Tekkenizer
+
+        tekken = Tekkenizer.from_file(cache / key)
+        gold[key] = [len(tekken.encode(t, bos=False, eos=False)) for t in texts]
         continue
     enc = Tokenizer.from_file(str(cache / key))
     enc.no_padding()

@@ -2188,6 +2188,16 @@
     "artifact": "mistralai/Mixtral-8x7B-Instruct-v0.1"
   },
   {
+    "id": "mistralai/Voxtral-Small-24B-2507",
+    "provider": "mistralai",
+    "backend": "artifact",
+    "artifact": "mistralai/Voxtral-Small-24B-2507",
+    "task": "generation",
+    "audio": {
+      "input": "voxtral_chunked"
+    }
+  },
+  {
     "id": "north-mini-code-1-0",
     "provider": "cohere",
     "task": "reasoning",
@@ -2860,12 +2870,48 @@
     "artifact": "Amazon-FMR/Ergo"
   },
   {
+    "id": "voxtral-mini-transcribe-3",
+    "provider": "mistral",
+    "task": "speech_recognition",
+    "backend": "inferred",
+    "artifact": "mistralai/Ministral-3-3B-Instruct-2512",
+    "released": "2026-10-20",
+    "audio": {
+      "input": "voxtral_transcribe"
+    }
+  },
+  {
+    "id": "voxtral-mini-transcribe-3-0",
+    "provider": "mistral",
+    "task": "speech_recognition",
+    "backend": "inferred",
+    "artifact": "mistralai/Ministral-3-3B-Instruct-2512",
+    "released": "2026-10-20",
+    "audio": {
+      "input": "voxtral_transcribe"
+    }
+  },
+  {
+    "id": "voxtral-mini-transcribe-latest",
+    "provider": "mistral",
+    "task": "speech_recognition",
+    "backend": "inferred",
+    "artifact": "mistralai/Ministral-3-3B-Instruct-2512",
+    "released": "2026-10-20",
+    "audio": {
+      "input": "voxtral_transcribe"
+    }
+  },
+  {
     "id": "voxtral-small-2507",
     "provider": "mistral",
     "task": "generation",
     "released": "2025-07-15",
     "backend": "reference",
-    "artifact": "mistralai/Voxtral-Small-24B-2507"
+    "artifact": "mistralai/Voxtral-Small-24B-2507",
+    "audio": {
+      "input": "voxtral_chunked"
+    }
   },
   {
     "id": "voxtral-small-latest",
@@ -2873,7 +2919,43 @@
     "task": "generation",
     "released": "2025-07-15",
     "backend": "reference",
-    "artifact": "mistralai/Voxtral-Small-24B-2507"
+    "artifact": "mistralai/Voxtral-Small-24B-2507",
+    "audio": {
+      "input": "voxtral_chunked"
+    }
+  },
+  {
+    "id": "voxtral-small-transcribe-3",
+    "provider": "mistral",
+    "task": "speech_recognition",
+    "backend": "inferred",
+    "artifact": "mistralai/Mistral-Small-4-119B-2603",
+    "released": "2026-10-20",
+    "audio": {
+      "input": "voxtral_transcribe"
+    }
+  },
+  {
+    "id": "voxtral-small-transcribe-3-0",
+    "provider": "mistral",
+    "task": "speech_recognition",
+    "backend": "inferred",
+    "artifact": "mistralai/Mistral-Small-4-119B-2603",
+    "released": "2026-10-20",
+    "audio": {
+      "input": "voxtral_transcribe"
+    }
+  },
+  {
+    "id": "voxtral-small-transcribe-latest",
+    "provider": "mistral",
+    "task": "speech_recognition",
+    "backend": "inferred",
+    "artifact": "mistralai/Mistral-Small-4-119B-2603",
+    "released": "2026-10-20",
+    "audio": {
+      "input": "voxtral_transcribe"
+    }
   },
   {
     "id": "zai-org/GLM-4.5",

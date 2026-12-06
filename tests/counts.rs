@@ -44,6 +44,13 @@ fn catalog_integrity() {
             }
             assert_eq!(p.sha256.len(), 64);
         }
+        if m.backend == lexcount::Backend::Inferred {
+            assert!(
+                mappings[&m.id]["basis"].is_string(),
+                "missing inference evidence for {}",
+                m.id
+            );
+        }
         if m.backend == lexcount::Backend::Inferred && m.artifact.is_none() {
             let evidence = &mappings[&m.id];
             let expected_method = match evidence["basis"].as_str().unwrap() {

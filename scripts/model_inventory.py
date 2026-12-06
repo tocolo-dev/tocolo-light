@@ -10,6 +10,9 @@ mappings = json.loads((ROOT / "data/text_mappings.json").read_bytes())
 cohort = set(json.loads((ROOT / "tests/fixtures/proxy_cohort.json").read_bytes()))
 hosted = json.loads((ROOT / "docs/hosted-probe-results.json").read_bytes())["models"]
 inkling = json.loads((ROOT / "docs/inkling-parity.json").read_bytes())["families"]
+renderer = json.loads((ROOT / "docs/renderer-text-results.json").read_bytes())["models"]
+templates = json.loads((ROOT / "docs/prompt-template-results.json").read_bytes())["models"]
+featured = json.loads((ROOT / "docs/featured-text-results.json").read_bytes())["models"]
 inkling_diagnostics = {}
 for family in inkling.values():
     suite = family["suites"]["diagnostics"]
@@ -54,6 +57,8 @@ audio_labels = {
     "qwen7": "7 tokens/s, 1 s minimum",
     "qwen12_5": "12.5 tokens/s, 1 s minimum",
     "qwen3_asr": "Encoder positions",
+    "voxtral_chunked": "375 positions per padded 30 s chunk",
+    "voxtral_transcribe": "Estimated audio positions, 12.5/s",
     "fish_dac": "Semantic codec frames",
 }
 lines.extend(
@@ -122,6 +127,15 @@ for provider, group in groupby(ordered, key=lambda m: m["provider"]):
             f"{local['score']['matches']}/{local['score']['n']}" if local else "—"
         )
         reference = inkling_diagnostics.get(name, reference)
+        if name in featured:
+            matches = featured[name]["matches"]["diagnostics"]
+            reference = f"[{matches}/50 checkpoint](featured-text-results.json)"
+        if name in renderer:
+            sdk = renderer[name]["suites"]["diagnostics"]
+            reference = f"[{sdk['matches']}/{sdk['n']} SDK](renderer-text-results.json)"
+        if name in templates:
+            framed = templates[name]["rendered_marginal"]
+            diagnostic += f" raw · [{framed['matches']}/{framed['n']} framed](prompt-templates.md)"
         lines.append(
             f"| `{name}` | {m['task']} | {method} | "
             + (f"`{repo}`" if repo else "—")

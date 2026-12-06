@@ -1,6 +1,6 @@
 # Speech and recent model coverage
 
-Version 1.12.0 adds local audio counting for 24 identifiers. Seventeen accept audio input and twenty support audio output. Count each contiguous clip once, using its PCM frames per channel and sample rate. For a stream, accumulate frames before rounding. WAV files supply those numbers from their header. Audio calculations work with an empty tokenizer cache. Version 1.13.0 extends this to 52 identifiers. [Current identifiers and directions](models.md#audio) · [Additional Qwen and Gemini measurements](multimodal-recordings.md)
+Version 1.12.0 adds local audio counting for 24 identifiers. Seventeen accept audio input and twenty support audio output. Count each contiguous clip once, using its PCM frames per channel and sample rate. For a stream, accumulate frames before rounding. WAV files supply those numbers from their header. Audio calculations work with an empty tokenizer cache. Version 1.13.0 extended this to 52 identifiers. Version 1.15.0 covers 61, including two October releases on the Artificial Analysis transcription leaderboard. [Voxtral audio accounting](voxtral.md) [Current identifiers and directions](models.md#audio) · [Additional Qwen and Gemini measurements](multimodal-recordings.md)
 
 | Model or task | Local count for 10 seconds | What the result measures |
 | --- | ---: | --- |
@@ -45,7 +45,7 @@ The 17 artifact-backed IDs examined for this release each ran on the same 31 app
 
 ## Reproduce the comparisons
 
-Build the release library and set `LEXCOUNT_LIBRARY` to its absolute path. For the text check, install Python tokenizers 0.22.2 and sentencepiece 0.2.3. Provision the entries with an artifact in `data/featured_models.json` using `scripts/fetch_tokenizer.py`. Download the pinned Ergo SentencePiece file and the shared Qwen processor configuration from the linked checkpoints. For the audio check, install Transformers 5.26.0, PyTorch, librosa and NumPy. The diagnostic download reads public test strings. Subsequent runs can use the same directory offline. [Ergo SentencePiece file](https://huggingface.co/Amazon-FMR/Ergo/resolve/6c3135eb42c8ef2ae46eb693e1a503f57432ff26/tokenizer.model) · [Qwen processor configuration](https://huggingface.co/Qwen/Qwen3-ASR-1.7B-hf/resolve/bcd2b5b7f32b480ab5790554cfa8347f246a14f3/processor_config.json)
+Build the release library and set `LEXCOUNT_LIBRARY` to its absolute path. For the text check, install Python tokenizers 0.22.2, sentencepiece 0.2.3 and mistral-common 1.13.1. Provision the entries with an artifact in `data/featured_models.json` using `scripts/fetch_tokenizer.py`. Download the pinned Ergo SentencePiece file and the shared Qwen processor configuration from the linked checkpoints. For the audio check, install Transformers 5.26.0, PyTorch, librosa and NumPy. The diagnostic download reads public test strings. Subsequent runs can use the same directory offline. [Ergo SentencePiece file](https://huggingface.co/Amazon-FMR/Ergo/resolve/6c3135eb42c8ef2ae46eb693e1a503f57432ff26/tokenizer.model) · [Qwen processor configuration](https://huggingface.co/Qwen/Qwen3-ASR-1.7B-hf/resolve/bcd2b5b7f32b480ab5790554cfa8347f246a14f3/processor_config.json)
 
 ```sh
 python scripts/verify_featured_text.py --cache ./tokenizers --diagnostics ./diagnostics --fetch \

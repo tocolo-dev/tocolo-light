@@ -52,6 +52,14 @@ def main():
         if pin.get("format") == "sentencepiece":
             tokenizer = sentencepiece.SentencePieceProcessor(model_file=str(path))
             encode = tokenizer.encode
+        elif pin.get("format") == "tekken":
+            from mistral_common.tokens.tokenizers.tekken import Tekkenizer
+
+            tokenizer = Tekkenizer.from_file(path)
+
+            def encode(text):
+                return tokenizer.encode(text, bos=False, eos=False)
+
         else:
             tokenizer = Tokenizer.from_file(str(path))
             tokenizer.no_padding()

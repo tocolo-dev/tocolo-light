@@ -23,6 +23,8 @@ pub enum AudioMethod {
     Qwen12_5,
     Qwen3Asr,
     FishDac,
+    VoxtralTranscribe,
+    VoxtralChunked,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -98,6 +100,25 @@ impl Counter {
                 1,
                 "gemini_developer_audio_32_tokens_per_second",
             )?,
+            AudioMethod::VoxtralChunked => {
+                if sample_rate != 16_000 {
+                    return Err(Error::Invalid(
+                        "Voxtral 2507 expects a clip at 16000 Hz".into(),
+                    ));
+                }
+                (
+                    frames.div_ceil(480_000) * 375,
+                    Quality::Formula,
+                    "voxtral_2507_padded_positions",
+                )
+            }
+            AudioMethod::VoxtralTranscribe => duration_count(
+                frames,
+                sample_rate,
+                25,
+                2,
+                "voxtral_transcribe_audio_positions",
+            )?,
             AudioMethod::Qwen7 | AudioMethod::Qwen12_5 => {
                 // An absent clip contributes zero. For a submitted clip Qwen
                 // applies a one-second minimum before conversion to tokens.
@@ -134,7 +155,7 @@ impl Counter {
                     AudioDirection::Input => a.input,
                     AudioDirection::Output => a.output,
                 }),
-                Some(AudioMethod::Qwen3Asr | AudioMethod::FishDac)
+                Some(AudioMethod::Qwen3Asr | AudioMethod::FishDac | AudioMethod::VoxtralChunked)
             )
         {
             return Err(Error::Invalid("this processor expects a mono WAV".into()));

@@ -192,3 +192,48 @@ fn wav_with_streamed_sizes_uses_complete_pcm_frames_to_eof() {
     ));
     std::fs::remove_file(path).unwrap();
 }
+
+#[test]
+fn voxtral_offline_transcription_counts_audio_context_positions() {
+    for variant in ["mini", "small"] {
+        for suffix in ["3-0", "3", "latest"] {
+            let c = model(&format!("voxtral-{variant}-transcribe-{suffix}"));
+            for (samples, positions) in [(0, 0), (1, 1), (1280, 1), (1281, 2), (160000, 125)] {
+                let result = c.audio(samples, 16000, Input).unwrap();
+                assert_eq!(
+                    (result.tokens, result.quality),
+                    (positions, Quality::Estimate)
+                );
+                assert_eq!(result.method, "voxtral_transcribe_audio_positions");
+            }
+            assert!(matches!(
+                c.audio(16000, 16000, Output),
+                Err(Error::Unsupported(_))
+            ));
+        }
+    }
+}
+
+#[test]
+fn voxtral_2507_pads_each_clip_to_the_next_chunk() {
+    let report: serde_json::Value =
+        serde_json::from_str(include_str!("../docs/voxtral-audio-results.json")).unwrap();
+    for id in report["model_ids"].as_array().unwrap() {
+        let c = model(id.as_str().unwrap());
+        for (samples, positions) in report["samples_to_audio_positions"].as_object().unwrap() {
+            let result = c.audio(samples.parse().unwrap(), 16000, Input).unwrap();
+            assert_eq!(
+                (result.tokens, result.quality),
+                (positions.as_u64().unwrap(), Quality::Formula)
+            );
+        }
+        assert!(matches!(
+            c.audio(48000, 48000, Input),
+            Err(Error::Invalid(_))
+        ));
+        assert!(matches!(
+            c.audio(16000, 16000, Output),
+            Err(Error::Unsupported(_))
+        ));
+    }
+}

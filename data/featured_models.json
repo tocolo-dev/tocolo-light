@@ -292,6 +292,16 @@
     "source": "https://huggingface.co/inclusionAI/Ling-3.1-flash/tree/c252f7838ab7192c982ec503f3a32b32bad0bd1f",
     "released": "2026-10-22"
   },
+  "mistralai/Voxtral-Small-24B-2507": {
+    "provider": "mistralai",
+    "backend": "artifact",
+    "artifact": "mistralai/Voxtral-Small-24B-2507",
+    "task": "generation",
+    "audio": {
+      "input": "voxtral_chunked"
+    },
+    "source": "https://huggingface.co/mistralai/Voxtral-Small-24B-2507/tree/da5b42409f279fdd92febee0511a6c32828569c1"
+  },
   "qwen-audio-3.0-realtime-flash": {
     "provider": "alibaba",
     "task": "speech_to_speech",
@@ -440,5 +450,71 @@
     "released": "2026-12-01",
     "artifact": "Amazon-FMR/Ergo",
     "source": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-ergo-1-0.html"
+  },
+  "voxtral-mini-transcribe-3": {
+    "provider": "mistral",
+    "task": "speech_recognition",
+    "backend": "inferred",
+    "artifact": "mistralai/Ministral-3-3B-Instruct-2512",
+    "released": "2026-10-20",
+    "audio": {
+      "input": "voxtral_transcribe"
+    },
+    "source": "https://mistral.ai/news/voxtral-transcribe-3-tech-deep-dive/"
+  },
+  "voxtral-mini-transcribe-3-0": {
+    "provider": "mistral",
+    "task": "speech_recognition",
+    "backend": "inferred",
+    "artifact": "mistralai/Ministral-3-3B-Instruct-2512",
+    "released": "2026-10-20",
+    "audio": {
+      "input": "voxtral_transcribe"
+    },
+    "source": "https://mistral.ai/news/voxtral-transcribe-3-tech-deep-dive/"
+  },
+  "voxtral-mini-transcribe-latest": {
+    "provider": "mistral",
+    "task": "speech_recognition",
+    "backend": "inferred",
+    "artifact": "mistralai/Ministral-3-3B-Instruct-2512",
+    "released": "2026-10-20",
+    "audio": {
+      "input": "voxtral_transcribe"
+    },
+    "source": "https://mistral.ai/news/voxtral-transcribe-3-tech-deep-dive/"
+  },
+  "voxtral-small-transcribe-3": {
+    "provider": "mistral",
+    "task": "speech_recognition",
+    "backend": "inferred",
+    "artifact": "mistralai/Mistral-Small-4-119B-2603",
+    "released": "2026-10-20",
+    "audio": {
+      "input": "voxtral_transcribe"
+    },
+    "source": "https://mistral.ai/news/voxtral-transcribe-3-tech-deep-dive/"
+  },
+  "voxtral-small-transcribe-3-0": {
+    "provider": "mistral",
+    "task": "speech_recognition",
+    "backend": "inferred",
+    "artifact": "mistralai/Mistral-Small-4-119B-2603",
+    "released": "2026-10-20",
+    "audio": {
+      "input": "voxtral_transcribe"
+    },
+    "source": "https://mistral.ai/news/voxtral-transcribe-3-tech-deep-dive/"
+  },
+  "voxtral-small-transcribe-latest": {
+    "provider": "mistral",
+    "task": "speech_recognition",
+    "backend": "inferred",
+    "artifact": "mistralai/Mistral-Small-4-119B-2603",
+    "released": "2026-10-20",
+    "audio": {
+      "input": "voxtral_transcribe"
+    },
+    "source": "https://mistral.ai/news/voxtral-transcribe-3-tech-deep-dive/"
   }
 }

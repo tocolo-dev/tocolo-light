@@ -57,6 +57,8 @@ for model in json.loads((fixtures.parents[1] / "data" / "models.json").read_byte
                 "qwen12_5": 13,
                 "fish_dac": 22,
                 "qwen3_asr": 13,
+                "voxtral_chunked": 375,
+                "voxtral_transcribe": 13,
             }[rule]
             assert (
                 counter.audio(sample_rate, sample_rate, direction)["tokens"] == expected

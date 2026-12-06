@@ -731,7 +731,6 @@
     "sha256": "11c08db21487c885d8c792180f0be237f6a261b89a46f128a6a80a3aa4bd1720"
   },
   "mistralai/Voxtral-Small-24B-2507": {
-    "asset_only": true,
     "bytes": 14894206,
     "format": "tekken",
     "license": "apache-2.0",

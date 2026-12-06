@@ -751,6 +751,21 @@
     "basis": "published_tokenizer",
     "source": "https://docs.cohere.com/docs/tokens-and-tokenizers"
   },
+  "voxtral-mini-transcribe-3": {
+    "artifact": "mistralai/Ministral-3-3B-Instruct-2512",
+    "basis": "documented_family",
+    "source": "https://mistral.ai/news/voxtral-transcribe-3-tech-deep-dive/"
+  },
+  "voxtral-mini-transcribe-3-0": {
+    "artifact": "mistralai/Ministral-3-3B-Instruct-2512",
+    "basis": "documented_family",
+    "source": "https://mistral.ai/news/voxtral-transcribe-3-tech-deep-dive/"
+  },
+  "voxtral-mini-transcribe-latest": {
+    "artifact": "mistralai/Ministral-3-3B-Instruct-2512",
+    "basis": "documented_family",
+    "source": "https://mistral.ai/news/voxtral-transcribe-3-tech-deep-dive/"
+  },
   "voxtral-small-2507": {
     "artifact": "mistralai/Voxtral-Small-24B-2507",
     "basis": "checkpoint",
@@ -760,5 +775,20 @@
     "artifact": "mistralai/Voxtral-Small-24B-2507",
     "basis": "serving_alias",
     "source": "https://docs.mistral.ai/models"
+  },
+  "voxtral-small-transcribe-3": {
+    "artifact": "mistralai/Mistral-Small-4-119B-2603",
+    "basis": "documented_family",
+    "source": "https://mistral.ai/news/voxtral-transcribe-3-tech-deep-dive/"
+  },
+  "voxtral-small-transcribe-3-0": {
+    "artifact": "mistralai/Mistral-Small-4-119B-2603",
+    "basis": "documented_family",
+    "source": "https://mistral.ai/news/voxtral-transcribe-3-tech-deep-dive/"
+  },
+  "voxtral-small-transcribe-latest": {
+    "artifact": "mistralai/Mistral-Small-4-119B-2603",
+    "basis": "documented_family",
+    "source": "https://mistral.ai/news/voxtral-transcribe-3-tech-deep-dive/"
   }
 }
