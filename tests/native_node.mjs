@@ -52,19 +52,23 @@ const oneSecondCounts = {
   sov_transcribe: 375,
   higgs_codec_frames: 25,
   phonon_latents: 13,
+  voxtral_tts_reference: 15, voxtral_tts_output: 13,
   voxtral_chunked: 375,
   voxtral_transcribe: 13,
 };
 for (const {id, audio} of catalog.filter(m => m.audio)) {
   const model = new Counter(id);
   for (const [direction, rule] of Object.entries(audio)) {
-    const sampleRate = ({fish_dac: 44100, ming_latents: 44100, breeze_codec: 24000, muse_spark_open: 24000, muse_voice_transcribe: 24000, mimo_audio_patches: 24000})[rule] ?? 16000;
+    const sampleRate = ({voxtral_tts_reference: 24000, fish_dac: 44100, ming_latents: 44100, breeze_codec: 24000, muse_spark_open: 24000, muse_voice_transcribe: 24000, mimo_audio_patches: 24000})[rule] ?? 16000;
     const expected = oneSecondCounts[rule];
     assert.equal(model.audio(sampleRate, sampleRate, direction).tokens, expected, id);
   }
   model.close();
 }
 if (process.env.LEXCOUNT_TEST_CACHE) {
+  const voxtral = new Counter('mistralai/Voxtral-4B-TTS-2603', {cache: process.env.LEXCOUNT_TEST_CACHE});
+  assert.equal(voxtral.speechRequest('Hello', 'neutral_female').tokens, 224);
+  voxtral.close();
   for (const [name, tokens, quality] of [
     ['zai-org/GLM-5.3-Flash', 13, 'exact'],
     ['deepseek-flash', 31, 'estimate'],

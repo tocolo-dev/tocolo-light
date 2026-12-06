@@ -16,6 +16,11 @@ enum Request {
         text: String,
         calibration: Option<crate::Calibration>,
     },
+    #[serde(rename = "speech_request")]
+    Speech {
+        text: String,
+        voice: String,
+    },
     UserMessage {
         text: String,
         calibration: Option<crate::Calibration>,
@@ -51,6 +56,7 @@ fn dispatch(counter: &Counter, input: &str) -> Result<Value, Error> {
             Some(profile) => counter.calibrated_text(&text, &profile)?,
             None => counter.text(&text)?,
         }),
+        Request::Speech { text, voice } => json!(counter.speech_request(&text, &voice)?),
         Request::UserMessage { text, calibration } => json!(match calibration {
             Some(profile) => counter.calibrated_user_message(&text, &profile)?,
             None => counter.user_message(&text)?,

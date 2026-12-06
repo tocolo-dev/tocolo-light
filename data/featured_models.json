@@ -514,6 +514,18 @@
     "source": "https://mimo.mi.com/docs/updates/model",
     "released": "2026-09-22"
   },
+  "mistralai/Voxtral-4B-TTS-2603": {
+    "provider": "mistral",
+    "task": "speech_synthesis",
+    "released": "2026-03-23",
+    "backend": "artifact",
+    "artifact": "mistralai/Voxtral-4B-TTS-2603",
+    "audio": {
+      "input": "voxtral_tts_reference",
+      "output": "voxtral_tts_output"
+    },
+    "source": "https://huggingface.co/mistralai/Voxtral-4B-TTS-2603/tree/b81be46c3777f88621676791b512bb01dc1cb970"
+  },
   "mistralai/Voxtral-Small-24B-2507": {
     "provider": "mistralai",
     "backend": "artifact",
@@ -523,6 +535,14 @@
       "input": "voxtral_chunked"
     },
     "source": "https://huggingface.co/mistralai/Voxtral-Small-24B-2507/tree/da5b42409f279fdd92febee0511a6c32828569c1"
+  },
+  "mistralai/mistral-large-4-0": {
+    "provider": "openrouter",
+    "task": "reasoning",
+    "released": "2026-10-06",
+    "backend": "reference",
+    "artifact": "mistralai/Mistral-Large-4-1T-A52B",
+    "source": "https://github.com/tokenwaster/llm-testing-public/tree/0edab2520244ef34e1572959d0b3c1be335a46a4/runs/2026-10-10_090304"
   },
   "muse-voice-transcribe-1.0": {
     "provider": "meta",
@@ -807,6 +827,18 @@
       "input": "voxtral_transcribe"
     },
     "source": "https://mistral.ai/news/voxtral-transcribe-3-tech-deep-dive/"
+  },
+  "voxtral-mini-tts-2603": {
+    "provider": "mistral",
+    "task": "speech_synthesis",
+    "released": "2026-03-23",
+    "backend": "reference",
+    "artifact": "mistralai/Voxtral-4B-TTS-2603",
+    "audio": {
+      "input": "voxtral_tts_reference",
+      "output": "voxtral_tts_output"
+    },
+    "source": "https://docs.mistral.ai/models"
   },
   "voxtral-small-transcribe-3": {
     "provider": "mistral",

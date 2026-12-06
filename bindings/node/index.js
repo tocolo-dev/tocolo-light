@@ -49,6 +49,7 @@ export class Counter {
     return this.#read(this.#text(this.#handle, raw, raw.length));
   }
   userMessage(text, calibration) { return this.count({ op: 'user_message', text, calibration }); }
+  speechRequest(text, voice) { return this.count({ op: 'speech_request', text, voice }); }
   image(width, height, detail = 'auto') { return this.count({ op: 'image', width, height, detail }); }
   audio(frames, sampleRate, direction) {
     return this.count({ op: 'audio', frames, sample_rate: sampleRate, direction });

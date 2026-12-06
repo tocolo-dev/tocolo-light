@@ -22,7 +22,7 @@ with Counter("mistralai/Voxtral-Small-24B-2507") as model:
     assert model.audio(160_000, 16_000, "input")["tokens"] == 375
 ```
 
-All nine supported identifiers appear in the catalog with the direction and unit. The Transcribe 3 rules cover file transcription. Realtime 3 and TTS 3 use different processing paths. [Audio inventory](models.md#audio)
+All nine transcription and understanding identifiers listed here appear in the catalog with the direction and unit. The Transcribe 3 rules cover file transcription. Realtime 3 and TTS 3 use different processing paths. Voxtral TTS 2603 has its own speech synthesis, reference-audio and output-frame methods. [Speech synthesis measurements](mistral-processors.md#voxtral-speech-synthesis) [Audio inventory](models.md#audio)
 
 To replay the 2507 check, install mistral-common 1.13.1 with its soundfile audio dependency and NumPy, build the release library and set `LEXCOUNT_LIBRARY` to its absolute path. Once the pinned tokenizer is installed, the comparison runs offline.
 

@@ -1,5 +1,11 @@
 # Release verification
 
+## 1.31.0
+
+On macOS arm64 all 84 Rust checks passed with the complete tokenizer cache, including the documentation example. The Python wheel and npm tarball passed their native tests in fresh installations. Both bindings exercised 77 audio input and 41 audio output profiles. Rustfmt, Clippy and crate packaging passed. In one local release build, provisioning the Voxtral TTS counter from its cache and counting the first text took 79.4 ms. Reusing the Rust counter took 1.99 µs per 73-byte input and 1.87 ms per 74,752-byte input. [Benchmark code](../examples/throughput.rs)
+
+The nine Mistral chat checkpoints matched the SDK on 1,141 distinct text inputs each. Voxtral TTS matched all 2,840 combinations of preset and input text and all 26 reference waveform lengths. The eight Mistral vision checkpoints matched all 15 image sizes. Five hosted routes matched all 50 common raw-text diagnostics each. A separate Large 4 hosted frame matched 42/42 archived inputs. [Public sources and reproduction](mistral-processors.md) · [Per-checkpoint results](mistral-processor-results.json)
+
 ## 1.30.0
 
 On macOS arm64 all 82 Rust checks passed with the complete tokenizer cache, including the documentation example. Rustfmt and Clippy passed. The wheel and npm tarball passed tests in fresh installs, including exact checkpoint counts and hosted estimates for DeepSeek and GLM. Their default templates matched the pinned Jinja implementation on 181 strings each and all tokenizer-defined added-token literals. [Template fixtures and source digests](user-message-results.json)

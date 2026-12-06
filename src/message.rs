@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TemplateStyle {
+    MistralTekken,
     Qwen,
     NemotronContentSafety,
     Ergo,
@@ -28,6 +29,30 @@ pub struct UserTemplate {
 }
 
 impl Counter {
+    /// Count a complete speech synthesis input with a checkpoint-defined preset voice.
+    pub fn speech_request(&self, text: &str, voice: &str) -> Result<Count, Error> {
+        let pin = self.model.artifact.as_deref().and_then(artifact);
+        let voices = pin.and_then(|p| p.speech_voices.as_ref()).ok_or_else(|| {
+            Error::Unsupported(format!("preset speech voices for {}", self.model.id))
+        })?;
+        let positions = voices
+            .get(voice)
+            .ok_or_else(|| Error::Invalid(format!("unknown preset voice {voice}")))?;
+        if !matches!(self.engine, Engine::Ranked(_)) {
+            return Err(Error::Artifact(format!(
+                "install the speech tokenizer for {}",
+                self.model.id
+            )));
+        }
+        let content = self.text(text)?;
+        // BOS, reference BEGIN_AUDIO, TEXT_TO_AUDIO, AUDIO_TO_TEXT, output BEGIN_AUDIO.
+        Ok(Count {
+            tokens: content.tokens + positions + 5,
+            quality: content.quality,
+            method: format!("speech_request:mistral_common:{voice}:{}", content.method),
+        })
+    }
+
     /// Count a text-only single-user request on the route’s measured API or checkpoint.
     /// Checkpoint templates include the generation prompt. External vocabulary profiles require the pinned tokenizer.
     pub fn user_message(&self, text: &str) -> Result<Count, Error> {
@@ -72,6 +97,9 @@ impl Counter {
             })?;
         let trim = |c: char| c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c);
         let (content, prefix) = match (&self.engine, profile.style) {
+            (Engine::Ranked(_), TemplateStyle::MistralTekken) => {
+                (self.text(text)?.tokens, "single_user:mistral_common")
+            }
             (Engine::Gemini4(sp), TemplateStyle::Gemini4Vertex) => {
                 if text.is_empty() {
                     return Err(Error::Invalid("empty Gemini user message".into()));

@@ -17,6 +17,8 @@ pub enum Backend {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Vision {
+    #[serde(rename = "mistral_1540")]
+    Mistral1540,
     GeminiEmbedding,
     Tile85,
     Tile2833,
@@ -72,6 +74,9 @@ pub struct Artifact {
     pub license: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub user_template: Option<crate::UserTemplate>,
+    /// Preset voice placeholder lengths from the pinned speech tokenizer.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub speech_voices: Option<BTreeMap<String, u64>>,
 }
 
 #[derive(Deserialize)]

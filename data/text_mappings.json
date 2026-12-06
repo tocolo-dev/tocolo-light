@@ -588,6 +588,15 @@
     "basis": "serving_alias",
     "source": "https://docs.mistral.ai/models"
   },
+  "mistralai/mistral-large-4-0": {
+    "artifact": "mistralai/Mistral-Large-4-1T-A52B",
+    "basis": "checkpoint",
+    "source": "https://github.com/tokenwaster/llm-testing-public/tree/0edab2520244ef34e1572959d0b3c1be335a46a4/runs/2026-10-10_090304",
+    "user_frame": {
+      "protocol": "openrouter_mistral_large4_october",
+      "overhead": 28
+    }
+  },
   "north-mini-code-1-0": {
     "artifact": "cohere-public/north-mini-code-1-0",
     "basis": "published_tokenizer",

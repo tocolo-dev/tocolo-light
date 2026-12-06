@@ -2332,7 +2332,9 @@
     "task": "generation",
     "released": "2025-12-02",
     "backend": "reference",
-    "artifact": "mistralai/Ministral-3-14B-Instruct-2512"
+    "artifact": "mistralai/Ministral-3-14B-Instruct-2512",
+    "vision": "mistral_1540",
+    "single_user": true
   },
   {
     "id": "ministral-14b-latest",
@@ -2340,7 +2342,9 @@
     "task": "generation",
     "released": "2025-12-02",
     "backend": "reference",
-    "artifact": "mistralai/Ministral-3-14B-Instruct-2512"
+    "artifact": "mistralai/Ministral-3-14B-Instruct-2512",
+    "vision": "mistral_1540",
+    "single_user": true
   },
   {
     "id": "ministral-3b-2512",
@@ -2348,7 +2352,9 @@
     "task": "generation",
     "released": "2025-12-02",
     "backend": "reference",
-    "artifact": "mistralai/Ministral-3-3B-Instruct-2512"
+    "artifact": "mistralai/Ministral-3-3B-Instruct-2512",
+    "vision": "mistral_1540",
+    "single_user": true
   },
   {
     "id": "ministral-3b-latest",
@@ -2356,7 +2362,9 @@
     "task": "generation",
     "released": "2025-12-02",
     "backend": "reference",
-    "artifact": "mistralai/Ministral-3-3B-Instruct-2512"
+    "artifact": "mistralai/Ministral-3-3B-Instruct-2512",
+    "vision": "mistral_1540",
+    "single_user": true
   },
   {
     "id": "ministral-8b-2512",
@@ -2364,7 +2372,9 @@
     "task": "generation",
     "released": "2025-12-02",
     "backend": "reference",
-    "artifact": "mistralai/Ministral-3-8B-Instruct-2512"
+    "artifact": "mistralai/Ministral-3-8B-Instruct-2512",
+    "vision": "mistral_1540",
+    "single_user": true
   },
   {
     "id": "ministral-8b-latest",
@@ -2372,7 +2382,9 @@
     "task": "generation",
     "released": "2025-12-02",
     "backend": "reference",
-    "artifact": "mistralai/Ministral-3-8B-Instruct-2512"
+    "artifact": "mistralai/Ministral-3-8B-Instruct-2512",
+    "vision": "mistral_1540",
+    "single_user": true
   },
   {
     "id": "mistral-embed",
@@ -2388,7 +2400,9 @@
     "task": "generation",
     "released": "2025-12-02",
     "backend": "reference",
-    "artifact": "mistralai/Mistral-Large-3-675B-Instruct-2512"
+    "artifact": "mistralai/Mistral-Large-3-675B-Instruct-2512",
+    "vision": "mistral_1540",
+    "single_user": true
   },
   {
     "id": "mistral-large-4",
@@ -2396,7 +2410,9 @@
     "task": "reasoning",
     "released": "2026-10-05",
     "backend": "reference",
-    "artifact": "mistralai/Mistral-Large-4-1T-A52B"
+    "artifact": "mistralai/Mistral-Large-4-1T-A52B",
+    "vision": "mistral_1540",
+    "single_user": true
   },
   {
     "id": "mistral-large-latest",
@@ -2404,7 +2420,9 @@
     "task": "reasoning",
     "released": "2026-10-05",
     "backend": "reference",
-    "artifact": "mistralai/Mistral-Large-4-1T-A52B"
+    "artifact": "mistralai/Mistral-Large-4-1T-A52B",
+    "vision": "mistral_1540",
+    "single_user": true
   },
   {
     "id": "mistral-medium-2604",
@@ -2412,7 +2430,9 @@
     "task": "reasoning",
     "released": "2026-04-28",
     "backend": "reference",
-    "artifact": "mistralai/Mistral-Medium-3.5-128B"
+    "artifact": "mistralai/Mistral-Medium-3.5-128B",
+    "vision": "mistral_1540",
+    "single_user": true
   },
   {
     "id": "mistral-medium-latest",
@@ -2420,7 +2440,9 @@
     "task": "reasoning",
     "released": "2026-04-28",
     "backend": "reference",
-    "artifact": "mistralai/Mistral-Medium-3.5-128B"
+    "artifact": "mistralai/Mistral-Medium-3.5-128B",
+    "vision": "mistral_1540",
+    "single_user": true
   },
   {
     "id": "mistral-small-2603",
@@ -2428,7 +2450,9 @@
     "task": "reasoning",
     "released": "2026-03-16",
     "backend": "reference",
-    "artifact": "mistralai/Mistral-Small-4-119B-2603"
+    "artifact": "mistralai/Mistral-Small-4-119B-2603",
+    "vision": "mistral_1540",
+    "single_user": true
   },
   {
     "id": "mistral-small-latest",
@@ -2436,7 +2460,45 @@
     "task": "reasoning",
     "released": "2026-03-16",
     "backend": "reference",
-    "artifact": "mistralai/Mistral-Small-4-119B-2603"
+    "artifact": "mistralai/Mistral-Small-4-119B-2603",
+    "vision": "mistral_1540",
+    "single_user": true
+  },
+  {
+    "id": "mistralai/Magistral-Small-2509",
+    "provider": "mistralai",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "mistralai/Magistral-Small-2509",
+    "vision": "mistral_1540",
+    "single_user": true
+  },
+  {
+    "id": "mistralai/Ministral-3-14B-Instruct-2512",
+    "provider": "mistralai",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "mistralai/Ministral-3-14B-Instruct-2512",
+    "vision": "mistral_1540",
+    "single_user": true
+  },
+  {
+    "id": "mistralai/Ministral-3-3B-Instruct-2512",
+    "provider": "mistralai",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "mistralai/Ministral-3-3B-Instruct-2512",
+    "vision": "mistral_1540",
+    "single_user": true
+  },
+  {
+    "id": "mistralai/Ministral-3-8B-Instruct-2512",
+    "provider": "mistralai",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "mistralai/Ministral-3-8B-Instruct-2512",
+    "vision": "mistral_1540",
+    "single_user": true
   },
   {
     "id": "mistralai/Mistral-7B-Instruct-v0.3",
@@ -2446,11 +2508,47 @@
     "artifact": "mistralai/Mistral-7B-Instruct-v0.3"
   },
   {
+    "id": "mistralai/Mistral-Large-3-675B-Instruct-2512",
+    "provider": "mistralai",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "mistralai/Mistral-Large-3-675B-Instruct-2512",
+    "vision": "mistral_1540",
+    "single_user": true
+  },
+  {
+    "id": "mistralai/Mistral-Large-4-1T-A52B",
+    "provider": "mistralai",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "mistralai/Mistral-Large-4-1T-A52B",
+    "vision": "mistral_1540",
+    "single_user": true
+  },
+  {
+    "id": "mistralai/Mistral-Medium-3.5-128B",
+    "provider": "mistralai",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "mistralai/Mistral-Medium-3.5-128B",
+    "vision": "mistral_1540",
+    "single_user": true
+  },
+  {
     "id": "mistralai/Mistral-Small-3.1-24B-Instruct-2503",
     "provider": "mistralai",
     "task": "generation",
     "backend": "artifact",
     "artifact": "mistralai/Mistral-Small-3.1-24B-Instruct-2503"
+  },
+  {
+    "id": "mistralai/Mistral-Small-4-119B-2603",
+    "provider": "mistralai",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "mistralai/Mistral-Small-4-119B-2603",
+    "vision": "mistral_1540",
+    "single_user": true
   },
   {
     "id": "mistralai/Mixtral-8x7B-Instruct-v0.1",
@@ -2460,6 +2558,18 @@
     "artifact": "mistralai/Mixtral-8x7B-Instruct-v0.1"
   },
   {
+    "id": "mistralai/Voxtral-4B-TTS-2603",
+    "provider": "mistral",
+    "task": "speech_synthesis",
+    "released": "2026-03-23",
+    "backend": "artifact",
+    "artifact": "mistralai/Voxtral-4B-TTS-2603",
+    "audio": {
+      "input": "voxtral_tts_reference",
+      "output": "voxtral_tts_output"
+    }
+  },
+  {
     "id": "mistralai/Voxtral-Small-24B-2507",
     "provider": "mistralai",
     "backend": "artifact",
@@ -2467,7 +2577,17 @@
     "task": "generation",
     "audio": {
       "input": "voxtral_chunked"
-    }
+    },
+    "single_user": true
+  },
+  {
+    "id": "mistralai/mistral-large-4-0",
+    "provider": "openrouter",
+    "task": "reasoning",
+    "released": "2026-10-06",
+    "backend": "reference",
+    "artifact": "mistralai/Mistral-Large-4-1T-A52B",
+    "single_user": true
   },
   {
     "id": "muse-voice-transcribe-1.0",
@@ -3293,6 +3413,18 @@
     }
   },
   {
+    "id": "voxtral-mini-tts-2603",
+    "provider": "mistral",
+    "task": "speech_synthesis",
+    "released": "2026-03-23",
+    "backend": "reference",
+    "artifact": "mistralai/Voxtral-4B-TTS-2603",
+    "audio": {
+      "input": "voxtral_tts_reference",
+      "output": "voxtral_tts_output"
+    }
+  },
+  {
     "id": "voxtral-small-2507",
     "provider": "mistral",
     "task": "generation",
@@ -3301,7 +3433,8 @@
     "artifact": "mistralai/Voxtral-Small-24B-2507",
     "audio": {
       "input": "voxtral_chunked"
-    }
+    },
+    "single_user": true
   },
   {
     "id": "voxtral-small-latest",
@@ -3312,7 +3445,8 @@
     "artifact": "mistralai/Voxtral-Small-24B-2507",
     "audio": {
       "input": "voxtral_chunked"
-    }
+    },
+    "single_user": true
   },
   {
     "id": "voxtral-small-transcribe-3",

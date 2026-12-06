@@ -29,6 +29,8 @@ pub enum AudioMethod {
     MingLatents,
     VoxtralTranscribe,
     VoxtralChunked,
+    VoxtralTtsReference,
+    VoxtralTtsOutput,
     NemotronTranscribe,
     SovTranscribe,
     WhisperWindow,
@@ -320,6 +322,23 @@ impl Counter {
                 1,
                 "qwen_tts_next_original_audio_200_per_second",
             )?,
+            AudioMethod::VoxtralTtsReference => {
+                if sample_rate != 24_000 {
+                    return Err(Error::Invalid(
+                        "Voxtral TTS expects reference audio resampled to 24000 Hz".into(),
+                    ));
+                }
+                // Mirror mistral-common's operation order, including binary64 rounding.
+                let positions = ((frames as f64 / 24_000.) * 12.5).ceil() as u64;
+                (
+                    positions + 2,
+                    Quality::Formula,
+                    "voxtral_tts_reference_with_markers",
+                )
+            }
+            AudioMethod::VoxtralTtsOutput => {
+                duration_count(frames, sample_rate, 25, 2, "voxtral_tts_semantic_frames")?
+            }
             AudioMethod::VoxtralChunked => {
                 if sample_rate != 16_000 {
                     return Err(Error::Invalid(
@@ -378,6 +397,7 @@ impl Counter {
                 Some(
                     AudioMethod::Qwen3Asr
                         | AudioMethod::FishDac
+                        | AudioMethod::VoxtralTtsReference
                         | AudioMethod::VoxtralChunked
                         | AudioMethod::ParakeetNemoV2
                         | AudioMethod::ParakeetTransformersV3

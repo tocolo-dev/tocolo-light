@@ -85,6 +85,10 @@ class Counter:
             request["calibration"] = calibration
         return self.count(request)
 
+    def speech_request(self, text, voice):
+        """Count a speech synthesis request with a named preset voice."""
+        return self.count({"op": "speech_request", "text": text, "voice": voice})
+
     def image(self, width, height, detail="auto"):
         return self.count(
             {"op": "image", "width": width, "height": height, "detail": detail}

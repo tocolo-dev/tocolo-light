@@ -818,40 +818,92 @@
     "sha256": "9f38d05d9d25756bb2f181ab5a0cebcd59e638df10336fc7ed1010f7296d0298"
   },
   "mistralai/Magistral-Small-2509": {
-    "asset_only": true,
     "bytes": 19399765,
     "format": "tekken",
     "license": "apache-2.0",
     "revision": "a31cc96ab10cf19bc42c628fedf1e359e0853c49",
     "sha256": "05e051a32ae9d6333459da0083d36507116334fc85378321cfb32dfff7187531",
-    "url": "https://huggingface.co/mistralai/Magistral-Small-2509/resolve/a31cc96ab10cf19bc42c628fedf1e359e0853c49/tekken.json"
+    "url": "https://huggingface.co/mistralai/Magistral-Small-2509/resolve/a31cc96ab10cf19bc42c628fedf1e359e0853c49/tekken.json",
+    "user_template": {
+      "style": "mistral_tekken",
+      "fixed_tokens": 3,
+      "sha256": "05e051a32ae9d6333459da0083d36507116334fc85378321cfb32dfff7187531",
+      "models": [
+        "mistralai/Magistral-Small-2509"
+      ]
+    },
+    "vision_models": [
+      "mistralai/Magistral-Small-2509"
+    ]
   },
   "mistralai/Ministral-3-14B-Instruct-2512": {
-    "asset_only": true,
     "bytes": 16753784,
     "format": "tekken",
     "license": "apache-2.0",
     "revision": "d5c22c88d8d86ab6a1eb7a0a804720a111810dee",
     "sha256": "600bb27946565481ecf51ba8aee252e49b9a68507866080ac9c30185bb312843",
-    "url": "https://huggingface.co/mistralai/Ministral-3-14B-Instruct-2512/resolve/d5c22c88d8d86ab6a1eb7a0a804720a111810dee/tekken.json"
+    "url": "https://huggingface.co/mistralai/Ministral-3-14B-Instruct-2512/resolve/d5c22c88d8d86ab6a1eb7a0a804720a111810dee/tekken.json",
+    "user_template": {
+      "style": "mistral_tekken",
+      "fixed_tokens": 3,
+      "sha256": "600bb27946565481ecf51ba8aee252e49b9a68507866080ac9c30185bb312843",
+      "models": [
+        "mistralai/Ministral-3-14B-Instruct-2512",
+        "ministral-14b-2512",
+        "ministral-14b-latest"
+      ]
+    },
+    "vision_models": [
+      "mistralai/Ministral-3-14B-Instruct-2512",
+      "ministral-14b-2512",
+      "ministral-14b-latest"
+    ]
   },
   "mistralai/Ministral-3-3B-Instruct-2512": {
-    "asset_only": true,
     "bytes": 16753784,
     "format": "tekken",
     "license": "apache-2.0",
     "revision": "d07744a1b69c36ce86636d90ac03c7ca710d40d4",
     "sha256": "600bb27946565481ecf51ba8aee252e49b9a68507866080ac9c30185bb312843",
-    "url": "https://huggingface.co/mistralai/Ministral-3-3B-Instruct-2512/resolve/d07744a1b69c36ce86636d90ac03c7ca710d40d4/tekken.json"
+    "url": "https://huggingface.co/mistralai/Ministral-3-3B-Instruct-2512/resolve/d07744a1b69c36ce86636d90ac03c7ca710d40d4/tekken.json",
+    "user_template": {
+      "style": "mistral_tekken",
+      "fixed_tokens": 3,
+      "sha256": "600bb27946565481ecf51ba8aee252e49b9a68507866080ac9c30185bb312843",
+      "models": [
+        "mistralai/Ministral-3-3B-Instruct-2512",
+        "ministral-3b-2512",
+        "ministral-3b-latest"
+      ]
+    },
+    "vision_models": [
+      "mistralai/Ministral-3-3B-Instruct-2512",
+      "ministral-3b-2512",
+      "ministral-3b-latest"
+    ]
   },
   "mistralai/Ministral-3-8B-Instruct-2512": {
-    "asset_only": true,
     "bytes": 16753784,
     "format": "tekken",
     "license": "apache-2.0",
     "revision": "d2ff65a33fc5f72d77a65a2bc366feefd44ca320",
     "sha256": "600bb27946565481ecf51ba8aee252e49b9a68507866080ac9c30185bb312843",
-    "url": "https://huggingface.co/mistralai/Ministral-3-8B-Instruct-2512/resolve/d2ff65a33fc5f72d77a65a2bc366feefd44ca320/tekken.json"
+    "url": "https://huggingface.co/mistralai/Ministral-3-8B-Instruct-2512/resolve/d2ff65a33fc5f72d77a65a2bc366feefd44ca320/tekken.json",
+    "user_template": {
+      "style": "mistral_tekken",
+      "fixed_tokens": 3,
+      "sha256": "600bb27946565481ecf51ba8aee252e49b9a68507866080ac9c30185bb312843",
+      "models": [
+        "mistralai/Ministral-3-8B-Instruct-2512",
+        "ministral-8b-2512",
+        "ministral-8b-latest"
+      ]
+    },
+    "vision_models": [
+      "mistralai/Ministral-3-8B-Instruct-2512",
+      "ministral-8b-2512",
+      "ministral-8b-latest"
+    ]
   },
   "mistralai/Mistral-7B-Instruct-v0.3": {
     "bytes": 1961548,
@@ -860,31 +912,71 @@
     "sha256": "e553af6fff7d7ad76e830608b218c5c0b0822998d5a1a96099a74cd3c1cb1a49"
   },
   "mistralai/Mistral-Large-3-675B-Instruct-2512": {
-    "asset_only": true,
     "bytes": 16753777,
     "format": "tekken",
     "license": "apache-2.0",
     "revision": "51330c9da67945183568346369a07be224e5e1b0",
     "sha256": "e29d19ea32eb7e26e6c0572d57cb7f9eca0f4420e0e0fe6ae1cf3be94da1c0d6",
-    "url": "https://huggingface.co/mistralai/Mistral-Large-3-675B-Instruct-2512/resolve/51330c9da67945183568346369a07be224e5e1b0/tekken.json"
+    "url": "https://huggingface.co/mistralai/Mistral-Large-3-675B-Instruct-2512/resolve/51330c9da67945183568346369a07be224e5e1b0/tekken.json",
+    "user_template": {
+      "style": "mistral_tekken",
+      "fixed_tokens": 3,
+      "sha256": "e29d19ea32eb7e26e6c0572d57cb7f9eca0f4420e0e0fe6ae1cf3be94da1c0d6",
+      "models": [
+        "mistralai/Mistral-Large-3-675B-Instruct-2512",
+        "mistral-large-2512"
+      ]
+    },
+    "vision_models": [
+      "mistralai/Mistral-Large-3-675B-Instruct-2512",
+      "mistral-large-2512"
+    ]
   },
   "mistralai/Mistral-Large-4-1T-A52B": {
-    "asset_only": true,
     "bytes": 25813790,
     "format": "tekken",
     "license": "other",
     "revision": "6c0166e17ab8a3d504ff1553804abec9fb0993dc",
     "sha256": "cc05cc0f7d8ef11e61151df069ffa99499b040e29309006f7bac5a470b8ddb67",
-    "url": "https://huggingface.co/mistralai/Mistral-Large-4-1T-A52B/resolve/6c0166e17ab8a3d504ff1553804abec9fb0993dc/tekken.json"
+    "url": "https://huggingface.co/mistralai/Mistral-Large-4-1T-A52B/resolve/6c0166e17ab8a3d504ff1553804abec9fb0993dc/tekken.json",
+    "user_template": {
+      "style": "mistral_tekken",
+      "fixed_tokens": 15,
+      "sha256": "cc05cc0f7d8ef11e61151df069ffa99499b040e29309006f7bac5a470b8ddb67",
+      "models": [
+        "mistralai/Mistral-Large-4-1T-A52B",
+        "mistral-large-4",
+        "mistral-large-latest"
+      ]
+    },
+    "vision_models": [
+      "mistralai/Mistral-Large-4-1T-A52B",
+      "mistral-large-4",
+      "mistral-large-latest"
+    ]
   },
   "mistralai/Mistral-Medium-3.5-128B": {
-    "asset_only": true,
     "bytes": 16275354,
     "format": "tekken",
     "license": "other",
     "revision": "ff62230e1c990bdf05bbf6efa1c73fefe094ebf4",
     "sha256": "b1272b956bd6edd2d2c674c76896c7661308c9e723997b0afb55ecb429cb5dc7",
-    "url": "https://huggingface.co/mistralai/Mistral-Medium-3.5-128B/resolve/ff62230e1c990bdf05bbf6efa1c73fefe094ebf4/tekken.json"
+    "url": "https://huggingface.co/mistralai/Mistral-Medium-3.5-128B/resolve/ff62230e1c990bdf05bbf6efa1c73fefe094ebf4/tekken.json",
+    "user_template": {
+      "style": "mistral_tekken",
+      "fixed_tokens": 15,
+      "sha256": "b1272b956bd6edd2d2c674c76896c7661308c9e723997b0afb55ecb429cb5dc7",
+      "models": [
+        "mistralai/Mistral-Medium-3.5-128B",
+        "mistral-medium-2604",
+        "mistral-medium-latest"
+      ]
+    },
+    "vision_models": [
+      "mistralai/Mistral-Medium-3.5-128B",
+      "mistral-medium-2604",
+      "mistral-medium-latest"
+    ]
   },
   "mistralai/Mistral-Small-3.1-24B-Instruct-2503": {
     "bytes": 17078037,
@@ -893,13 +985,27 @@
     "sha256": "b76085f9923309d873994d444989f7eb6ec074b06f25b58f1e8d7b7741070949"
   },
   "mistralai/Mistral-Small-4-119B-2603": {
-    "asset_only": true,
     "bytes": 16275354,
     "format": "tekken",
     "license": "apache-2.0",
     "revision": "7ecb947bde3885a67436a956c76681660eb32456",
     "sha256": "b1272b956bd6edd2d2c674c76896c7661308c9e723997b0afb55ecb429cb5dc7",
-    "url": "https://huggingface.co/mistralai/Mistral-Small-4-119B-2603/resolve/7ecb947bde3885a67436a956c76681660eb32456/tekken.json"
+    "url": "https://huggingface.co/mistralai/Mistral-Small-4-119B-2603/resolve/7ecb947bde3885a67436a956c76681660eb32456/tekken.json",
+    "user_template": {
+      "style": "mistral_tekken",
+      "fixed_tokens": 15,
+      "sha256": "b1272b956bd6edd2d2c674c76896c7661308c9e723997b0afb55ecb429cb5dc7",
+      "models": [
+        "mistralai/Mistral-Small-4-119B-2603",
+        "mistral-small-2603",
+        "mistral-small-latest"
+      ]
+    },
+    "vision_models": [
+      "mistralai/Mistral-Small-4-119B-2603",
+      "mistral-small-2603",
+      "mistral-small-latest"
+    ]
   },
   "mistralai/Mixtral-8x7B-Instruct-v0.1": {
     "bytes": 1795188,
@@ -907,13 +1013,53 @@
     "revision": "602298b38fe326f77cfaa480a57cd0494aaf3bfb",
     "sha256": "11c08db21487c885d8c792180f0be237f6a261b89a46f128a6a80a3aa4bd1720"
   },
+  "mistralai/Voxtral-4B-TTS-2603": {
+    "format": "tekken",
+    "license": "cc-by-nc-4.0",
+    "bytes": 14894731,
+    "revision": "b81be46c3777f88621676791b512bb01dc1cb970",
+    "sha256": "587989c9f56676b35e7d16d6fc61461301e402d908392a8ce16f0349f61b56d7",
+    "url": "https://huggingface.co/mistralai/Voxtral-4B-TTS-2603/resolve/b81be46c3777f88621676791b512bb01dc1cb970/tekken.json",
+    "speech_voices": {
+      "casual_female": 214,
+      "casual_male": 147,
+      "cheerful_female": 132,
+      "neutral_female": 218,
+      "neutral_male": 169,
+      "pt_male": 144,
+      "pt_female": 175,
+      "nl_male": 138,
+      "nl_female": 146,
+      "it_male": 168,
+      "it_female": 172,
+      "fr_male": 97,
+      "fr_female": 97,
+      "es_male": 208,
+      "es_female": 138,
+      "de_male": 163,
+      "de_female": 147,
+      "ar_male": 67,
+      "hi_male": 94,
+      "hi_female": 86
+    }
+  },
   "mistralai/Voxtral-Small-24B-2507": {
     "bytes": 14894206,
     "format": "tekken",
     "license": "apache-2.0",
     "revision": "da5b42409f279fdd92febee0511a6c32828569c1",
     "sha256": "4aaf3836c2a5332f029ce85a7a62255c966f47b6797ef81dedd0ade9c862e4a8",
-    "url": "https://huggingface.co/mistralai/Voxtral-Small-24B-2507/resolve/da5b42409f279fdd92febee0511a6c32828569c1/tekken.json"
+    "url": "https://huggingface.co/mistralai/Voxtral-Small-24B-2507/resolve/da5b42409f279fdd92febee0511a6c32828569c1/tekken.json",
+    "user_template": {
+      "style": "mistral_tekken",
+      "fixed_tokens": 3,
+      "sha256": "4aaf3836c2a5332f029ce85a7a62255c966f47b6797ef81dedd0ade9c862e4a8",
+      "models": [
+        "mistralai/Voxtral-Small-24B-2507",
+        "voxtral-small-2507",
+        "voxtral-small-latest"
+      ]
+    }
   },
   "mistralai/mistral-common-v1": {
     "asset_only": true,

@@ -21,9 +21,18 @@ fn single_user_counts_match_complete_checkpoint_templates() {
     let report: Value =
         serde_json::from_str(include_str!("../docs/user-message-results.json")).unwrap();
     let routes = report["models"].as_object().unwrap();
+    let mistral: Value =
+        serde_json::from_str(include_str!("../docs/mistral-processor-results.json")).unwrap();
+    let mistral_routes: usize = mistral["checkpoints"]
+        .as_object()
+        .unwrap()
+        .values()
+        .filter(|r| r.get("chat_known_answers").is_some())
+        .map(|r| r["models"].as_array().unwrap().len())
+        .sum();
     assert_eq!(
         models().iter().filter(|m| m.single_user).count(),
-        routes.len() + 36 // Eighteen Claude, three Vertex, seven OpenAI, one MiniMax and seven provider profiles.
+        routes.len() + mistral_routes + 37 // Eighteen Claude, three Vertex, seven OpenAI, one MiniMax and eight provider profiles.
     );
     for (id, row) in routes {
         let c = Counter::new(
@@ -349,4 +358,114 @@ fn checkpoint_templates_preserve_content_and_enforce_image_marker_rules() {
         vision.user_message("hello"),
         Err(Error::Unsupported(_))
     ));
+}
+
+#[test]
+#[ignore = "requires the pinned Mistral Tekken files"]
+fn mistral_default_requests_match_upstream() {
+    let cache = std::env::var("LEXCOUNT_TEST_CACHE").unwrap();
+    let report: Value =
+        serde_json::from_str(include_str!("../docs/mistral-processor-results.json")).unwrap();
+    for (repo, row) in report["checkpoints"].as_object().unwrap() {
+        for id in row["models"].as_array().unwrap() {
+            let id = id.as_str().unwrap();
+            let counter = Counter::new(
+                id,
+                Options {
+                    cache: Some(Path::new(&cache)),
+                    exact_text: false,
+                },
+            )
+            .unwrap();
+            if repo == "mistralai/Mistral-Large-4-1T-A52B" && id == repo {
+                let hosted = Counter::new(
+                    "mistralai/mistral-large-4-0",
+                    Options {
+                        cache: Some(Path::new(&cache)),
+                        exact_text: false,
+                    },
+                )
+                .unwrap();
+                let count = hosted.user_message("Hello").unwrap();
+                assert_eq!((count.tokens, count.quality), (29, Quality::Estimate));
+            }
+            let quality = if id == repo {
+                Quality::Exact
+            } else {
+                Quality::Estimate
+            };
+            if let Some(cases) = row["chat_known_answers"].as_object() {
+                for (text, len) in cases {
+                    let c = counter.user_message(text).unwrap();
+                    assert_eq!(
+                        (c.tokens, c.quality),
+                        (len.as_u64().unwrap(), quality),
+                        "{id} {text:?}"
+                    );
+                }
+            }
+            if let Some(voices) = row["speech"]["hello_by_voice"].as_object() {
+                for (voice, len) in voices {
+                    let c = counter.speech_request("Hello", voice).unwrap();
+                    assert_eq!((c.tokens, c.quality), (len.as_u64().unwrap(), quality));
+                }
+                assert!(matches!(
+                    counter.speech_request("", "unknown"),
+                    Err(Error::Invalid(_))
+                ));
+            }
+        }
+    }
+}
+
+#[test]
+fn mistral_audio_and_images_work_without_a_tokenizer() {
+    use lexcount::{AudioDirection, Detail};
+    let report: Value =
+        serde_json::from_str(include_str!("../docs/mistral-processor-results.json")).unwrap();
+    for row in report["checkpoints"].as_object().unwrap().values() {
+        for id in row["models"].as_array().unwrap() {
+            let id = id.as_str().unwrap();
+            let c = Counter::new(id, Options::default()).unwrap();
+            if let Some(cases) = row["image_positions"].as_object() {
+                let large = c.image(10_001, 1, Detail::Auto);
+                if c.model().backend == lexcount::Backend::Artifact {
+                    assert_eq!(large.unwrap().tokens, 56);
+                } else {
+                    assert!(matches!(large, Err(Error::Invalid(_))));
+                    assert_eq!(c.image(10_000, 1, Detail::Auto).unwrap().tokens, 56);
+                }
+                for (shape, n) in cases {
+                    let (w, h) = shape.split_once('x').unwrap();
+                    assert_eq!(
+                        c.image(w.parse().unwrap(), h.parse().unwrap(), Detail::Auto)
+                            .unwrap()
+                            .tokens,
+                        n.as_u64().unwrap(),
+                        "{id} {shape}"
+                    );
+                }
+                assert!(matches!(
+                    c.image(32, 32, Detail::High),
+                    Err(Error::Unsupported(_))
+                ));
+            }
+            if let Some(cases) = row["speech"]["reference_samples_to_positions"].as_object() {
+                for (size, n) in cases {
+                    assert_eq!(
+                        c.audio(size.parse().unwrap(), 24000, AudioDirection::Input)
+                            .unwrap()
+                            .tokens,
+                        n.as_u64().unwrap()
+                    );
+                }
+                assert!(matches!(
+                    c.audio(1, 16000, AudioDirection::Input),
+                    Err(Error::Invalid(_))
+                ));
+                let output = c.audio(240000, 24000, AudioDirection::Output).unwrap();
+                assert_eq!((output.tokens, output.quality), (125, Quality::Estimate));
+            }
+        }
+    }
 }

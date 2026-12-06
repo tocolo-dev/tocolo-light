@@ -50,6 +50,7 @@ for model in json.loads((fixtures.parents[1] / "data" / "models.json").read_byte
         for direction, rule in model["audio"].items():
             sample_rate = {
                 "fish_dac": 44100,
+                "voxtral_tts_reference": 24000,
                 "ming_latents": 44100,
                 "breeze_codec": 24000,
                 "muse_spark_open": 24000,
@@ -83,12 +84,17 @@ for model in json.loads((fixtures.parents[1] / "data" / "models.json").read_byte
                 "whisper_window": 1500,
                 "higgs_codec_frames": 25,
                 "phonon_latents": 13,
+                "voxtral_tts_reference": 15,
+                "voxtral_tts_output": 13,
                 "voxtral_chunked": 375,
                 "voxtral_transcribe": 13,
             }[rule]
             assert (
                 counter.audio(sample_rate, sample_rate, direction)["tokens"] == expected
             )
+if os.environ.get("LEXCOUNT_TEST_CACHE"):
+    with Counter("mistralai/Voxtral-4B-TTS-2603", cache=os.environ["LEXCOUNT_TEST_CACHE"]) as model:
+        assert model.speech_request("Hello", "neutral_female")["tokens"] == 224
 with Counter("qwen3.8-max", cache=os.environ.get("LEXCOUNT_TEST_CACHE")) as model:
     if os.environ.get("LEXCOUNT_TEST_CACHE"):
         assert model.user_message("\x1c x\n")["tokens"] == 53

@@ -22,6 +22,12 @@ enum Command {
     Text { model: String, text: Option<String> },
     /// Count a complete default single-user text prompt. Omit text to read stdin.
     UserMessage { model: String, text: Option<String> },
+    /// Count a speech synthesis request with a preset voice. Omit text to read stdin.
+    SpeechRequest {
+        model: String,
+        voice: String,
+        text: Option<String>,
+    },
     /// Read dimensions from an image header.
     Image {
         model: String,
@@ -79,6 +85,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         Command::Models => serde_json::to_value(models())?,
         Command::Text { model, text } => {
             serde_json::to_value(prepare(&model)?.text(&input_text(text)?)?)?
+        }
+        Command::SpeechRequest { model, text, voice } => {
+            serde_json::to_value(prepare(&model)?.speech_request(&input_text(text)?, &voice)?)?
         }
         Command::UserMessage { model, text } => {
             serde_json::to_value(prepare(&model)?.user_message(&input_text(text)?)?)?

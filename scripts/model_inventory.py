@@ -67,6 +67,8 @@ audio_labels = {
     "qwen12_5": "12.5 tokens/s, 1 s minimum",
     "qwen_asr_flash": "Estimated audio positions, 12.5/s up to five minutes",
     "qwen3_asr": "Encoder positions",
+    "voxtral_tts_reference": "24 kHz voice reference placeholders with boundary markers",
+    "voxtral_tts_output": "Estimated semantic frames, 12.5/s",
     "voxtral_chunked": "375 positions per padded 30 s chunk",
     "voxtral_transcribe": "Estimated audio positions, 12.5/s",
     "nemotron_transcribe": "One input position per eight complete 10 ms mel frames, final group rounded up",
@@ -106,7 +108,7 @@ lines.extend(
         "",
         "## Single-user prompts",
         "",
-        "These IDs support one text-only user message. Eighteen Claude identifiers use the bundled Messages reconstruction. Gemini 4 Argon, Carbon and Hydrogen estimate the measured Vertex request. Seven GPT routes estimate OpenAI Responses usage and MiniMax M4 estimates plain chat usage. Six further profiles estimate specific OpenRouter provider configurations. GLM-5.4 supports the Z.ai Coding Plan Responses route. [Cross-route replay](route-framing.md) DeepSeek V4.1 Flash and GLM‑5.3 Flash have exact checkpoint profiles and four hosted aliases. The checkpoint entries use their default template and generation prompt. [Measurements and scope](user-messages.md)",
+        "These IDs support one text-only user message. Twenty-four Mistral identifiers count the mistral-common default request. [Mistral processor measurements](mistral-processors.md) Eighteen Claude identifiers use the bundled Messages reconstruction. Gemini 4 Argon, Carbon and Hydrogen estimate the measured Vertex request. Seven GPT routes estimate OpenAI Responses usage and MiniMax M4 estimates plain chat usage. Six further profiles estimate specific OpenRouter provider configurations. GLM-5.4 supports the Z.ai Coding Plan Responses route. [Cross-route replay](route-framing.md) DeepSeek V4.1 Flash and GLM‑5.3 Flash have exact checkpoint profiles and four hosted aliases. The checkpoint entries use their default template and generation prompt. [Measurements and scope](user-messages.md)",
         "",
     ]
 )

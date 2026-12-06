@@ -117,6 +117,26 @@ impl Counter {
                 }
                 claude(w, h, rule == ClaudeHigh)
             }
+            Mistral1540 => {
+                if self.model.backend != crate::Backend::Artifact && w.max(h) > 10_000 {
+                    return Err(Error::Invalid(
+                        "Mistral API image exceeds 10000 pixels per side".into(),
+                    ));
+                }
+                if detail != Detail::Auto {
+                    return Err(Error::Unsupported(
+                        "Mistral uses automatic image resolution".into(),
+                    ));
+                }
+                let ratio = (w.max(h) as f64 / 1540.).max(1.);
+                let grid = |side: u64| {
+                    ((side as f64 / ratio).round_ties_even() as u64)
+                        .max(1)
+                        .div_ceil(28)
+                };
+                // Each patch row ends with IMG_BREAK; the final break is replaced by IMG_END.
+                (grid(w) + 1) * grid(h)
+            }
             GeminiEmbedding => {
                 if w > 16_384 || h > 16_384 {
                     return Err(Error::Invalid(

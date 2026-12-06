@@ -43,6 +43,8 @@ For a new open-weight tokenizer, pin the upstream commit, byte length, SHA-256 a
 
 ## Media
 
+Mistral image profiles count the complete merged patch grid, including one terminator per row. The Voxtral TTS speech request counts its named preset along with the text and control positions. A 24 kHz reference clip has a separate input formula, and output audio uses an estimated semantic-frame rate. [Mistral processor measurements and units](mistral-processors.md)
+
 Gemini Embedding 2 has fixed image and PDF page budgets. Audio counts use elapsed clip duration. Cohere Transcribe uses encoder positions and the Gemma 4 audio checkpoints use language-model placeholders. Each result identifies its method. [Per-model formulas, limits and reference measurements](speech-and-frontier.md#cohere-transcribe-and-gemma-4)
 
 OpenAI calculations apply to native image inputs for the listed vision models. Tile-based models fit a maximum bounding box, reduce the short side when needed, count covering tiles, and add base tokens. Patch models apply the model/detail pixel limit, optional patch budget, patch rejection limit, and billing multiplier in that order. For instance, GPT-6 Astra high detail reduces 2048 × 2048 to 2,500 patches and returns 3,000 tokens. Original detail on the same model can reject large images. Other GPT-6 variants need individually verified rules. File-header dimensions are used as supplied, assuming the same displayed dimensions reach the provider. [OpenAI vision rules](https://developers.openai.com/api/docs/guides/images-vision)
