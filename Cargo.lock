@@ -762,6 +762,7 @@ dependencies = [
  "imagesize",
  "lopdf",
  "memchr",
+ "rayon",
  "regex",
  "rustc-hash",
  "ruzstd",

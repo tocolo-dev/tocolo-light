@@ -4,13 +4,46 @@ export type Detail = 'auto' | 'high' | 'low' | 'original';
 export interface Calibration {model:string;method:string;observed_tokens:number;proxy_tokens:number}
 export interface Count { tokens: number; quality: 'exact' | 'formula' | 'estimate'; method: string }
 export interface PdfCount { tokens: number; quality: 'estimate' | 'formula'; pages: number; extracted_text: Count | null; visual_allowance: number }
-export interface Limits { context_window?: number | null; max_input_tokens?: number | null; max_output_tokens?: number | null }
+export interface ModelLimits { context_window?: number | null; max_input_tokens?: number | null; max_output_tokens?: number | null }
+export type Limits = ModelLimits;
 export interface ContextCheck { fits: boolean | null; remaining_context: number | null; context_overflow: number | null; input_overflow: number; output_overflow: number }
-export type Usage = Partial<Record<'input' | 'output' | 'cache_read' | 'cache_write' | 'input_audio' | 'output_audio' | 'reasoning', number>>;
-export interface PriceSheet { source: string; models: Record<string, Usage> }
-export interface CostEstimate { source: string; total_usd: string; total_trillionths_usd: string; trillionths_usd: Record<string,string> }
-export interface Planner { max_tokens: number; max_items: number; overhead_tokens?: number }
-export type Order = 'input' | 'first_fit_decreasing';
+export interface Rates {
+  input?: number;
+  output?: number;
+  cache_read?: number;
+  cache_write?: number;
+  input_audio?: number;
+  output_audio?: number;
+  reasoning?: number;
+  batch_input?: number;
+  batch_output?: number;
+  batch_discount_bps?: number;
+  long_context_threshold?: number;
+  long_input?: number;
+  long_output?: number;
+  long_cache_read?: number;
+  long_cache_write?: number;
+}
+export interface Usage {
+  input?: number;
+  output?: number;
+  cache_read?: number;
+  cache_write?: number;
+  input_audio?: number;
+  output_audio?: number;
+  reasoning?: number;
+  batch?: boolean;
+}
+export interface PriceSheet { source: string; models: Record<string, Rates> }
+export interface CostEstimate { source: string; tier: string; total_usd: string; total_trillionths_usd: string; trillionths_usd: Record<string,string> }
+export interface CountBreakdown { text: number; framing: number; tools: number; response_format: number; images: number; audio: number; pdf: number; video: number }
+export interface RequestCount { total: number; quality: 'exact' | 'formula' | 'estimate'; method: string; breakdown: CountBreakdown; warnings?: string[] }
+export interface BatchPlanner { max_tokens: number; max_items: number; overhead_tokens?: number }
+export type Planner = BatchPlanner;
+export type BatchOrder = 'input' | 'first_fit_decreasing';
+export type Order = BatchOrder;
+export type ChunkBoundary = 'token' | 'line' | 'paragraph' | 'sentence';
+export interface Chunk { text: string; start_byte: number; end_byte: number; tokens: number }
 export interface Batch { items: number[]; tokens: number }
 export interface Model { id: string; provider: string; task: string; backend: string; artifact: string | null; released: string | null; limits?: Limits; vision: string | null; pdf: string | null; audio?: { input?: string | null; output?: string | null }; single_user?: boolean }
 export interface ChatMessage { role: string; content: string; name?: string; reasoning_content?: string }
@@ -26,14 +59,23 @@ export class CounterPool {
 export class Counter {
   truncate(text:string, budget:number): string;
   chunks(text:string, budget:number): string[];
+  chunkWith(text:string, options:{maxTokens:number; overlapTokens?:number; boundary?:ChunkBoundary}): Chunk[];
   count(request:{op:"chunks"; text:string; budget:number}): string[];
+  count(request:{op:"chunk_with"; text:string; options:{max_tokens:number; overlap_tokens?:number; boundary?:ChunkBoundary}}): Chunk[];
   count(request:{op:"truncate"; text:string; budget:number}): string;
   textBatch(texts: Iterable<string>): number[];
   anthropicMessages(request: Record<string,unknown>): Count;
+  anthropicMessagesDetailed(request: Record<string,unknown>): RequestCount;
   count(request: {op:'anthropic_messages';request:Record<string,unknown>}): Count;
+  count(request: {op:'anthropic_messages_detailed';request:Record<string,unknown>}): RequestCount;
   geminiRequest(request: Record<string,unknown>): Count;
+  geminiRequestDetailed(request: Record<string,unknown>): RequestCount;
   count(request: {op:'gemini_request';request:Record<string,unknown>}): Count;
-  chat(request: ChatRequest): Count;
+  count(request: {op:'gemini_request_detailed';request:Record<string,unknown>}): RequestCount;
+  chat(request: Record<string,unknown>): Count;
+  chatDetailed(request: Record<string,unknown>): RequestCount;
+  openaiResponses(request: Record<string,unknown>): RequestCount;
+  countRequest(request: Record<string,unknown>): RequestCount;
   checkContext(inputTokens: number, reservedOutput?: number, limits?: Limits): ContextCheck;
   cost(usage: Usage, prices?: PriceSheet): CostEstimate;
   planBatch(tokens: number[], planner: Planner, order?: Order): Batch[];
@@ -50,8 +92,12 @@ export class Counter {
   userMessage(text: string, calibration?: Calibration): Count;
   speechRequest(text: string, voice: string): Count;
   image(width: number, height: number, detail?: Detail): Count;
-  audio(frames: number, sampleRate: number, direction: AudioDirection): Count;
+  audio(frames: number, sampleRate: number, direction: AudioDirection, options?: { allowResample?: boolean }): Count;
+  audioBytes(data: Uint8Array, direction: AudioDirection, options?: { allowResample?: boolean }): Count;
+  audioFile(path: string, direction: AudioDirection, options?: { allowResample?: boolean }): Count;
+  video(durationMs: number, options?: { fps?: number; width?: number; height?: number; detail?: Detail }): Count;
   wavFile(path: string, direction: AudioDirection): Count;
+  pdfFile(path: string): PdfCount;
   pdf(path: string): PdfCount;
   count(request: {op:'text';text:string;calibration?:Calibration} | {op:'user_message';text:string;calibration?:Calibration} | {op:'speech_request';text:string;voice:string} | {op:'audio';frames:number;sample_rate:number;direction:AudioDirection} | {op:'wav_file';path:string;direction:AudioDirection} | {op:'image';width:number;height:number;detail?:Detail} | {op:'image_file';path:string;detail?:Detail}): Count;
   count(request: {op:'pdf_file';path:string}): PdfCount;

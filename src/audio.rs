@@ -1,10 +1,9 @@
 use crate::{Count, Counter, Error, Quality};
 use serde::{Deserialize, Serialize};
 #[cfg(feature = "wav")]
-use std::{
-    io::{Read, Seek, SeekFrom},
-    path::Path,
-};
+use std::io::{Read, Seek, SeekFrom};
+#[cfg(feature = "fs")]
+use std::path::Path;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "cli", derive(clap::ValueEnum))]
@@ -51,7 +50,7 @@ pub enum AudioMethod {
     QwenTtsNext,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub struct AudioRules {
     pub input: Option<AudioMethod>,
     pub output: Option<AudioMethod>,
@@ -398,8 +397,143 @@ impl Counter {
         })
     }
 
+    /// Count PCM sample frames, optionally rescaling to the model's required sample rate
+    /// when `allow_resample` is true.
+    pub fn audio_resampled(
+        &self,
+        frames: u64,
+        sample_rate: u32,
+        direction: AudioDirection,
+        allow_resample: bool,
+    ) -> Result<Count, Error> {
+        if sample_rate == 0 {
+            return Err(Error::Invalid("audio sample rate must be positive".into()));
+        }
+        let method = self
+            .model
+            .audio
+            .as_ref()
+            .and_then(|rules| match direction {
+                AudioDirection::Input => rules.input,
+                AudioDirection::Output => rules.output,
+            })
+            .ok_or_else(|| {
+                Error::Unsupported(format!("{direction:?} audio for {}", self.model.id))
+            })?;
+        if allow_resample
+            && let Some(target_sr) = required_sample_rate(method)
+            && target_sr != sample_rate
+        {
+            let resampled =
+                (u128::from(frames) * u128::from(target_sr)).div_ceil(u128::from(sample_rate));
+            let resampled = u64::try_from(resampled)
+                .map_err(|_| Error::Invalid("resampled frame count exceeds u64".into()))?;
+            let mut count = self.audio(resampled, target_sr, direction)?;
+            count.quality = Quality::Estimate;
+            count.method.push_str("+resampled");
+            return Ok(count);
+        }
+        self.audio(frames, sample_rate, direction)
+    }
+
+    /// Inspect encoded audio bytes (WAV, FLAC, OGG/Opus, or MP3) from headers without
+    /// decoding PCM samples.
+    pub fn audio_bytes(
+        &self,
+        bytes: &[u8],
+        direction: AudioDirection,
+        allow_resample: bool,
+    ) -> Result<Count, Error> {
+        if bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WAVE" {
+            #[cfg(feature = "wav")]
+            {
+                let (spec, duration) = wav_layout(std::io::Cursor::new(bytes), bytes.len() as u64)?;
+                if !allow_resample {
+                    self.check_mono_channel(spec.channels, direction)?;
+                }
+                return self.audio_resampled(
+                    duration.into(),
+                    spec.sample_rate,
+                    direction,
+                    allow_resample,
+                );
+            }
+            #[cfg(not(feature = "wav"))]
+            {
+                return Err(Error::Unsupported(
+                    "WAV header inspection requires the `wav` feature".into(),
+                ));
+            }
+        }
+        if let Some((frames, sample_rate, channels)) = probe_flac(bytes)? {
+            if !allow_resample {
+                self.check_mono_channel(channels, direction)?;
+            }
+            return self.audio_resampled(frames, sample_rate, direction, allow_resample);
+        }
+        if let Some((frames, sample_rate, channels)) = probe_ogg_opus(bytes)? {
+            if !allow_resample {
+                self.check_mono_channel(channels, direction)?;
+            }
+            return self.audio_resampled(frames, sample_rate, direction, allow_resample);
+        }
+        if let Some((frames, sample_rate, channels)) = probe_mp3(bytes)? {
+            if !allow_resample {
+                self.check_mono_channel(channels, direction)?;
+            }
+            let mut count = self.audio_resampled(frames, sample_rate, direction, allow_resample)?;
+            count.quality = Quality::Estimate;
+            return Ok(count);
+        }
+        Err(Error::Invalid(
+            "unrecognized audio container (supported: WAV, FLAC, OGG/Opus, MP3)".into(),
+        ))
+    }
+
+    #[cfg(feature = "fs")]
+    pub fn audio_file(
+        &self,
+        path: impl AsRef<Path>,
+        direction: AudioDirection,
+        allow_resample: bool,
+    ) -> Result<Count, Error> {
+        let bytes = std::fs::read(path)?;
+        self.audio_bytes(&bytes, direction, allow_resample)
+    }
+
+    fn check_mono_channel(&self, channels: u16, direction: AudioDirection) -> Result<(), Error> {
+        if channels != 1
+            && matches!(
+                self.model.audio.as_ref().and_then(|a| match direction {
+                    AudioDirection::Input => a.input,
+                    AudioDirection::Output => a.output,
+                }),
+                Some(
+                    AudioMethod::Qwen3Asr
+                        | AudioMethod::FishDac
+                        | AudioMethod::VoxtralTtsReference
+                        | AudioMethod::VoxtralChunked
+                        | AudioMethod::ParakeetNemoV2
+                        | AudioMethod::ParakeetTransformersV3
+                        | AudioMethod::CanarySalm
+                        | AudioMethod::NemotronTranscribe
+                        | AudioMethod::SovTranscribe
+                        | AudioMethod::CohereTranscribe
+                        | AudioMethod::Gemma4Conformer
+                        | AudioMethod::Gemma4Unified
+                        | AudioMethod::WhisperWindow
+                        | AudioMethod::MuseVoiceTranscribe
+                        | AudioMethod::MuseSparkOpen
+                )
+            )
+        {
+            return Err(Error::Invalid("this processor expects mono audio".into()));
+        }
+        Ok(())
+    }
+
     /// Count a PCM or IEEE-float WAVE clip from its header.
-    #[cfg(feature = "wav")]
+    #[cfg(all(feature = "wav", feature = "fs"))]
     pub fn wav_file(
         &self,
         path: impl AsRef<Path>,
@@ -506,4 +640,190 @@ fn duration_count(
     let count =
         u64::try_from(value).map_err(|_| Error::Invalid("audio count exceeds u64".into()))?;
     Ok((count, Quality::Estimate, name))
+}
+
+fn required_sample_rate(method: AudioMethod) -> Option<u32> {
+    match method {
+        AudioMethod::Qwen3Asr
+        | AudioMethod::ParakeetNemoV2
+        | AudioMethod::ParakeetTransformersV3
+        | AudioMethod::CanarySalm
+        | AudioMethod::NemotronTranscribe
+        | AudioMethod::CohereTranscribe
+        | AudioMethod::Gemma4Conformer
+        | AudioMethod::Gemma4Unified
+        | AudioMethod::WhisperWindow
+        | AudioMethod::SovTranscribe
+        | AudioMethod::VoxtralChunked => Some(16_000),
+        AudioMethod::MimoAudioPatches
+        | AudioMethod::MuseSparkOpen
+        | AudioMethod::MuseVoiceTranscribe
+        | AudioMethod::BreezeCodec
+        | AudioMethod::VoxtralTtsReference => Some(24_000),
+        AudioMethod::MingLatents | AudioMethod::FishDac => Some(44_100),
+        _ => None,
+    }
+}
+
+/// Pure-Rust FLAC STREAMINFO header probe: returns (total_samples, sample_rate, channels).
+fn probe_flac(bytes: &[u8]) -> Result<Option<(u64, u32, u16)>, Error> {
+    if bytes.len() < 4 || &bytes[..4] != b"fLaC" {
+        return Ok(None);
+    }
+    if bytes.len() < 42 {
+        return Err(Error::Invalid("truncated FLAC STREAMINFO".into()));
+    }
+    let block_type = bytes[4] & 0x7f;
+    let block_len = ((bytes[5] as usize) << 16) | ((bytes[6] as usize) << 8) | (bytes[7] as usize);
+    if block_type != 0 || block_len < 34 || bytes.len() < 8 + block_len {
+        return Err(Error::Invalid("invalid FLAC STREAMINFO header".into()));
+    }
+    let info = &bytes[8..42];
+    // Bytes 10..18 hold: sample_rate (20 bits), channels-1 (3 bits), bps-1 (5 bits), total_samples (36 bits).
+    let sr =
+        ((u32::from(info[10])) << 12) | ((u32::from(info[11])) << 4) | ((u32::from(info[12])) >> 4);
+    let channels = u16::from((info[12] >> 1) & 0x07) + 1;
+    let total_samples = ((u64::from(info[13] & 0x0f)) << 32)
+        | ((u64::from(info[14])) << 24)
+        | ((u64::from(info[15])) << 16)
+        | ((u64::from(info[16])) << 8)
+        | u64::from(info[17]);
+    if sr == 0 {
+        return Err(Error::Invalid("FLAC sample rate is zero".into()));
+    }
+    Ok(Some((total_samples, sr, channels)))
+}
+
+/// Pure-Rust OGG/Opus header probe: parses OpusHead pre-skip/channels and the final OggS granule (48 kHz).
+fn probe_ogg_opus(bytes: &[u8]) -> Result<Option<(u64, u32, u16)>, Error> {
+    if bytes.len() < 4 || &bytes[..4] != b"OggS" {
+        return Ok(None);
+    }
+    if bytes.len() < 47 {
+        return Err(Error::Invalid("truncated OGG container".into()));
+    }
+    let seg_count = bytes[26] as usize;
+    let payload_start = 27 + seg_count;
+    if bytes.len() < payload_start + 19 || &bytes[payload_start..payload_start + 8] != b"OpusHead" {
+        return Err(Error::Unsupported(
+            "only Opus streams inside OGG containers are supported".into(),
+        ));
+    }
+    let channels = u16::from(bytes[payload_start + 9]);
+    let pre_skip = u16::from_le_bytes([bytes[payload_start + 10], bytes[payload_start + 11]]);
+
+    // Scan backwards for the last valid `OggS` page to read its 64-bit granule position (48 kHz).
+    let mut last_granule = 0u64;
+    let mut i = bytes.len().saturating_sub(27);
+    loop {
+        if &bytes[i..i + 4] == b"OggS" && bytes[i + 4] == 0 {
+            let g = u64::from_le_bytes(bytes[i + 6..i + 14].try_into().unwrap());
+            if g != u64::MAX {
+                last_granule = g;
+                break;
+            }
+        }
+        if i == 0 {
+            break;
+        }
+        i -= 1;
+    }
+    let frames = last_granule.saturating_sub(u64::from(pre_skip));
+    Ok(Some((frames, 48_000, channels.max(1))))
+}
+
+/// Pure-Rust MP3 header probe: skips ID3v2 tags, reads MPEG frame header + Xing/Info VBR or CBR duration.
+fn probe_mp3(bytes: &[u8]) -> Result<Option<(u64, u32, u16)>, Error> {
+    let mut offset = 0usize;
+    if bytes.len() >= 10 && &bytes[..3] == b"ID3" {
+        let size = ((bytes[6] as usize & 0x7f) << 21)
+            | ((bytes[7] as usize & 0x7f) << 14)
+            | ((bytes[8] as usize & 0x7f) << 7)
+            | (bytes[9] as usize & 0x7f);
+        offset = 10 + size;
+    }
+    // Search for an MPEG audio frame sync word (11 set bits: 0xFF 0xE0..0xFF).
+    let limit = (offset + 4096).min(bytes.len().saturating_sub(4));
+    let mut hdr_pos = None;
+    let mut i = offset;
+    while i < limit {
+        if bytes[i] == 0xff && (bytes[i + 1] & 0xe0) == 0xe0 {
+            let version_bits = (bytes[i + 1] >> 3) & 0x03;
+            let layer_bits = (bytes[i + 1] >> 1) & 0x03;
+            let bitrate_idx = (bytes[i + 2] >> 4) & 0x0f;
+            let sr_idx = (bytes[i + 2] >> 2) & 0x03;
+            if version_bits != 1
+                && layer_bits == 1
+                && bitrate_idx != 0
+                && bitrate_idx != 15
+                && sr_idx != 3
+            {
+                hdr_pos = Some(i);
+                break;
+            }
+        }
+        i += 1;
+    }
+    let Some(pos) = hdr_pos else {
+        return Ok(None);
+    };
+    let h1 = bytes[pos + 1];
+    let h2 = bytes[pos + 2];
+    let h3 = bytes[pos + 3];
+    let version = (h1 >> 3) & 0x03; // 3 = MPEG1, 2 = MPEG2, 0 = MPEG2.5
+    let bitrate_idx = ((h2 >> 4) & 0x0f) as usize;
+    let sr_idx = ((h2 >> 2) & 0x03) as usize;
+    let channel_mode = (h3 >> 6) & 0x03;
+    let channels: u16 = if channel_mode == 3 { 1 } else { 2 };
+
+    const SR_MPEG1: [u32; 3] = [44_100, 48_000, 32_000];
+    const SR_MPEG2: [u32; 3] = [22_050, 24_000, 16_000];
+    const SR_MPEG25: [u32; 3] = [11_025, 12_000, 8_000];
+    let sample_rate = match version {
+        3 => SR_MPEG1[sr_idx],
+        2 => SR_MPEG2[sr_idx],
+        _ => SR_MPEG25[sr_idx],
+    };
+    let samples_per_frame: u64 = if version == 3 { 1152 } else { 576 };
+
+    // Check for Xing / Info VBR header inside the first frame.
+    let side_info = match (version == 3, channels == 1) {
+        (true, true) => 17,
+        (true, false) => 32,
+        (false, true) => 9,
+        (false, false) => 17,
+    };
+    let xing_pos = pos + 4 + side_info;
+    if xing_pos + 12 <= bytes.len()
+        && (&bytes[xing_pos..xing_pos + 4] == b"Xing" || &bytes[xing_pos..xing_pos + 4] == b"Info")
+    {
+        let flags = u32::from_be_bytes(bytes[xing_pos + 4..xing_pos + 8].try_into().unwrap());
+        if (flags & 0x01) != 0 {
+            let num_frames =
+                u32::from_be_bytes(bytes[xing_pos + 8..xing_pos + 12].try_into().unwrap());
+            return Ok(Some((
+                u64::from(num_frames) * samples_per_frame,
+                sample_rate,
+                channels,
+            )));
+        }
+    }
+
+    // Fallback to CBR duration estimation from audio byte length and bitrate.
+    const BR_MPEG1_L3: [u64; 15] = [
+        0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320,
+    ];
+    const BR_MPEG2_L3: [u64; 15] = [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160];
+    let kbps = if version == 3 {
+        BR_MPEG1_L3[bitrate_idx]
+    } else {
+        BR_MPEG2_L3[bitrate_idx]
+    };
+    let mut audio_bytes = bytes.len().saturating_sub(pos);
+    if audio_bytes >= 128 && &bytes[bytes.len() - 128..bytes.len() - 125] == b"TAG" {
+        audio_bytes -= 128;
+    }
+    let frames = (u128::from(audio_bytes as u64) * 8 * u128::from(sample_rate))
+        .div_ceil(u128::from(kbps) * 1000) as u64;
+    Ok(Some((frames, sample_rate, channels)))
 }

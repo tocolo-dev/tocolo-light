@@ -8,18 +8,22 @@
 //! assert_eq!((result.tokens, result.quality), (2, Quality::Exact));
 //! # Ok::<(), lexcount::Error>(())
 //! ```
-mod anthropic_request;
-pub mod chat;
-pub use anthropic_request::AnthropicMessages;
-mod gemini_request;
-pub use chat::ChatRequest;
-pub use gemini_request::GeminiRequest;
+pub mod request;
+pub use request::{
+    AnthropicMessages, ChatRequest, ContentPart, CountBreakdown, GeminiRequest, Message, Request,
+    RequestCount, ResponsesRequest, Role, TemplateStyle, ToolCall, ToolDefinition, UserTemplate,
+    openai as chat,
+};
 mod budget;
 #[cfg(all(feature = "wasm", target_arch = "wasm32"))]
 mod wasm;
-pub use budget::{Batch, BatchOrder, BatchPlanner, ContextCheck, ModelLimits};
+pub use budget::{
+    Batch, BatchOrder, BatchPlanner, Chunk, ChunkBoundary, ChunkOptions, ContextCheck, ModelLimits,
+};
 mod pricing;
 pub use pricing::{CostEstimate, PriceSheet, Rates, Usage};
+mod stream;
+pub use stream::StreamCounter;
 mod audio;
 pub use audio::{AudioDirection, AudioMethod, AudioRules};
 mod calibration;
@@ -39,7 +43,7 @@ use spm::Processor as Spm;
 struct Spm(sentencepiece::SentencePieceProcessor);
 #[cfg(feature = "native-spm")]
 impl Spm {
-    fn load(_: &str, bytes: &[u8]) -> Result<Self, Error> {
+    fn load(bytes: &[u8]) -> Result<Self, Error> {
         sentencepiece::SentencePieceProcessor::from_serialized_proto(bytes)
             .map(Self)
             .map_err(|e| Error::Artifact(e.to_string()))
@@ -54,17 +58,19 @@ impl Spm {
 mod grok;
 mod inkling;
 mod media;
-mod message;
-pub use message::{TemplateStyle, UserTemplate};
 mod nova;
+#[cfg(feature = "fs")]
 mod pool;
 mod ranked;
 pub use catalog::{Artifact, Backend, Model, PdfRule, Vision, artifact, model, models};
 pub use media::{Detail, PdfCount};
+#[cfg(feature = "fs")]
 pub use pool::CounterPool;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::{fs, path::Path, sync::Arc};
+#[cfg(feature = "fs")]
+use std::fs;
+use std::{borrow::Cow, path::Path, sync::Arc};
 use tokenizers::Tokenizer;
 
 #[derive(Debug, thiserror::Error)]
@@ -93,7 +99,7 @@ pub struct Options<'a> {
     pub exact_text: bool,
 }
 
-#[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum Quality {
     Exact,
@@ -101,7 +107,7 @@ pub enum Quality {
     Formula,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Count {
     pub tokens: u64,
     pub quality: Quality,
@@ -143,12 +149,26 @@ fn claude_engine(id: &str) -> (Engine, &'static str) {
     )
 }
 
+/// Tokenizer format accepted by [`Counter::from_tokenizer_bytes`] and [`Counter::from_tokenizer_file`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CustomFormat {
+    /// Hugging Face `tokenizer.json`.
+    HuggingFaceJson,
+    /// OpenAI / provider `.tiktoken` base64 rank file with an explicit pre-tokenization regex.
+    Tiktoken { pattern: String },
+    /// Mistral `tekken.json`.
+    Tekken,
+    /// Google SentencePiece `.model` protobuf.
+    SentencePiece,
+}
+
 pub struct Counter {
-    model: &'static Model,
+    model: Cow<'static, Model>,
     engine: Arc<Engine>,
     quality: Quality,
     method: String,
 }
+#[cfg(feature = "fs")]
 fn load_tokenizer(repo: &str, pin: &Artifact, directory: &Path) -> Result<Option<Engine>, Error> {
     let bytes = match fs::read(directory.join(&pin.sha256)) {
         Ok(bytes) => bytes,
@@ -156,6 +176,18 @@ fn load_tokenizer(repo: &str, pin: &Artifact, directory: &Path) -> Result<Option
         Err(e) => return Err(e.into()),
     };
     decode_tokenizer(repo, pin, &bytes).map(Some)
+}
+
+#[cfg(not(feature = "fs"))]
+fn load_tokenizer(
+    _repo: &str,
+    _pin: &Artifact,
+    _directory: &Path,
+) -> Result<Option<Engine>, Error> {
+    Err(Error::Unsupported(
+        "filesystem cache loading requires the `fs` feature; use Counter::from_artifact_bytes"
+            .into(),
+    ))
 }
 
 fn decode_tokenizer(repo: &str, pin: &Artifact, bytes: &[u8]) -> Result<Engine, Error> {
@@ -195,12 +227,12 @@ fn decode_tokenizer(repo: &str, pin: &Artifact, bytes: &[u8]) -> Result<Engine, 
         ruzstd::decoding::StreamingDecoder::new(bytes)
             .map_err(|e| Error::Artifact(e.to_string()))?
             .read_to_end(&mut decoded)?;
-        let sp = Spm::load(repo, &decoded)?;
+        let sp = Spm::load(&decoded)?;
         return Ok(Engine::Gemini4(Box::new(sp)));
     }
     #[cfg(any(feature = "native-spm", feature = "portable-spm"))]
     if pin.format.as_deref() == Some("sentencepiece") {
-        let processor = Spm::load(repo, bytes)?;
+        let processor = Spm::load(bytes)?;
         return Ok(Engine::SentencePiece(Box::new(processor)));
     }
     #[cfg(not(any(feature = "native-spm", feature = "portable-spm")))]
@@ -228,15 +260,50 @@ impl Counter {
     /// Prepare a reusable counter. Missing assets can use an explicitly labeled
     /// proxy. An unreadable or invalid installed asset always produces an error.
     pub fn new(id: &str, options: Options<'_>) -> Result<Self, Error> {
-        Self::prepare(id, options, None)
+        #[cfg(feature = "fs")]
+        {
+            Self::prepare(id, options, None)
+        }
+        #[cfg(not(feature = "fs"))]
+        {
+            Self::prepare(id, options)
+        }
     }
 
+    #[cfg(feature = "fs")]
     fn prepare(id: &str, options: Options<'_>, pool: Option<&CounterPool>) -> Result<Self, Error> {
         let load = |repo: &str, pin: &'static Artifact, directory: &Path| match pool {
             Some(pool) => pool.load(repo, pin),
             None => Ok(load_tokenizer(repo, pin, directory)?.map(Arc::new)),
         };
-        let model = model(id).ok_or_else(|| Error::UnknownModel(id.into()))?;
+        Self::prepare_with(id, options, load)
+    }
+
+    #[cfg(not(feature = "fs"))]
+    fn prepare(id: &str, options: Options<'_>) -> Result<Self, Error> {
+        let load = |repo: &str, pin: &'static Artifact, directory: &Path| {
+            Ok(load_tokenizer(repo, pin, directory)?.map(Arc::new))
+        };
+        Self::prepare_with(id, options, load)
+    }
+
+    fn prepare_with(
+        id: &str,
+        options: Options<'_>,
+        load: impl Fn(&str, &'static Artifact, &Path) -> Result<Option<Arc<Engine>>, Error>,
+    ) -> Result<Self, Error> {
+        let (model, snapshot_fallback) =
+            catalog::resolve_model(id).ok_or_else(|| Error::UnknownModel(id.into()))?;
+        if snapshot_fallback && options.exact_text {
+            return Err(Error::ExactUnavailable(id.into()));
+        }
+        let apply_snapshot_fallback = |mut counter: Self| -> Self {
+            if snapshot_fallback {
+                counter.quality = Quality::Estimate;
+                counter.method = format!("snapshot_alias:{}", counter.method);
+            }
+            counter
+        };
         let (engine, quality, method) = match model.backend {
             Backend::Cl100kBase => (
                 Engine::Bpe(tiktoken_rs::cl100k_base_singleton),
@@ -284,29 +351,31 @@ impl Counter {
                             )));
                         }
                     };
-                    return Ok(Self {
-                        model,
+                    return Ok(apply_snapshot_fallback(Self {
+                        model: Cow::Borrowed(model),
                         engine: Arc::new(engine),
                         quality: Quality::Estimate,
                         method: method.into(),
-                    });
+                    }));
                 }
                 if let (Some(repo), Some(dir)) = (&model.artifact, options.cache) {
                     let pin = artifact(repo).expect("validated artifact registry");
                     if let Some(tokenizer) = load(repo, pin, dir)? {
-                        return Ok(Self::from_engine(model, pin, tokenizer));
+                        return Ok(apply_snapshot_fallback(Self::from_engine(
+                            model, pin, tokenizer,
+                        )));
                     }
                     // Prior installations of these routes provisioned Gemma 3.
                     if pin.format.as_deref() == Some("gemini4_spm_v1") {
                         let previous = "google/gemma_pytorch";
                         let pin = artifact(previous).expect("pinned Gemma 3");
                         if let Some(engine) = load(previous, pin, dir)? {
-                            return Ok(Self {
-                                model,
+                            return Ok(apply_snapshot_fallback(Self {
+                                model: Cow::Borrowed(model),
                                 engine,
                                 quality: Quality::Estimate,
                                 method: format!("partial:sentencepiece:{}", pin.sha256),
-                            });
+                            }));
                         }
                     }
                 }
@@ -325,34 +394,140 @@ impl Counter {
                 )
             }
         };
-        Ok(Self {
-            model,
+        Ok(apply_snapshot_fallback(Self {
+            model: Cow::Borrowed(model),
             engine: Arc::new(engine),
             quality,
             method: method.into(),
-        })
+        }))
     }
     /// Load the registry artifact supplied by the caller, verifying its exact length and digest.
     pub fn from_artifact_bytes(id: &str, bytes: &[u8], exact_text: bool) -> Result<Self, Error> {
-        let model = model(id).ok_or_else(|| Error::UnknownModel(id.into()))?;
+        let (model, snapshot_fallback) =
+            catalog::resolve_model(id).ok_or_else(|| Error::UnknownModel(id.into()))?;
         let repo = model
             .artifact
             .as_deref()
             .ok_or_else(|| Error::Unsupported(format!("{id} has no registry artifact")))?;
-        if exact_text && model.backend != Backend::Artifact {
+        if exact_text && (snapshot_fallback || model.backend != Backend::Artifact) {
             return Err(Error::ExactUnavailable(id.into()));
         }
         let pin = artifact(repo).expect("validated artifact registry");
-        Ok(Self::from_engine(
-            model,
-            pin,
-            Arc::new(decode_tokenizer(repo, pin, bytes)?),
-        ))
+        let mut counter =
+            Self::from_engine(model, pin, Arc::new(decode_tokenizer(repo, pin, bytes)?));
+        if snapshot_fallback {
+            counter.quality = Quality::Estimate;
+            counter.method = format!("snapshot_alias:{}", counter.method);
+        }
+        Ok(counter)
+    }
+
+    /// Construct a counter directly from an arbitrary local tokenizer file or bytes
+    /// (for private fine-tunes or newly released open-weight models not yet in the catalog).
+    pub fn from_tokenizer_bytes(
+        name: &str,
+        format: CustomFormat,
+        bytes: &[u8],
+    ) -> Result<Self, Error> {
+        let digest = format!("{:x}", Sha256::digest(bytes));
+        let (engine, fmt_label) = match format {
+            CustomFormat::HuggingFaceJson => {
+                let mut tokenizer =
+                    Tokenizer::from_bytes(bytes).map_err(|e| Error::Artifact(e.to_string()))?;
+                tokenizer.with_padding(None);
+                tokenizer
+                    .with_truncation(None)
+                    .map_err(|e| Error::Artifact(e.to_string()))?;
+                (Engine::HuggingFace(Box::new(tokenizer)), "tokenizer.json")
+            }
+            CustomFormat::Tiktoken { pattern } => {
+                let synthetic = Artifact {
+                    format: Some("tiktoken".into()),
+                    pattern: Some(pattern),
+                    chunking: None,
+                    ordinary_vocab_size: None,
+                    url: None,
+                    revision: String::new(),
+                    sha256: digest.clone(),
+                    bytes: bytes.len() as u64,
+                    license: "custom".into(),
+                    user_template: None,
+                    speech_voices: None,
+                };
+                (
+                    Engine::Ranked(Box::new(ranked::load(bytes, &synthetic)?)),
+                    "tiktoken",
+                )
+            }
+            CustomFormat::Tekken => {
+                let synthetic = Artifact {
+                    format: Some("tekken".into()),
+                    pattern: None,
+                    chunking: None,
+                    ordinary_vocab_size: None,
+                    url: None,
+                    revision: String::new(),
+                    sha256: digest.clone(),
+                    bytes: bytes.len() as u64,
+                    license: "custom".into(),
+                    user_template: None,
+                    speech_voices: None,
+                };
+                (
+                    Engine::Ranked(Box::new(ranked::load(bytes, &synthetic)?)),
+                    "tekken",
+                )
+            }
+            CustomFormat::SentencePiece => {
+                #[cfg(any(feature = "native-spm", feature = "portable-spm"))]
+                {
+                    (
+                        Engine::SentencePiece(Box::new(Spm::load(bytes)?)),
+                        "sentencepiece",
+                    )
+                }
+                #[cfg(not(any(feature = "native-spm", feature = "portable-spm")))]
+                {
+                    return Err(Error::Unsupported(
+                        "SentencePiece custom tokenizers require portable-spm or native-spm".into(),
+                    ));
+                }
+            }
+        };
+        let custom_model = Model {
+            id: name.to_owned(),
+            provider: "custom".into(),
+            task: "generation".into(),
+            released: None,
+            limits: None,
+            backend: Backend::Artifact,
+            artifact: None,
+            pdf: None,
+            vision: None,
+            audio: None,
+            single_user: false,
+        };
+        Ok(Self {
+            model: Cow::Owned(custom_model),
+            engine: Arc::new(engine),
+            quality: Quality::Exact,
+            method: format!("custom:{fmt_label}:{digest}"),
+        })
+    }
+
+    #[cfg(feature = "fs")]
+    pub fn from_tokenizer_file(
+        name: &str,
+        format: CustomFormat,
+        path: impl AsRef<Path>,
+    ) -> Result<Self, Error> {
+        let bytes = fs::read(path)?;
+        Self::from_tokenizer_bytes(name, format, &bytes)
     }
 
     fn from_engine(model: &'static Model, pin: &Artifact, engine: Arc<Engine>) -> Self {
         Self {
-            model,
+            model: Cow::Borrowed(model),
             engine,
             quality: if model.backend == Backend::Artifact {
                 Quality::Exact
@@ -377,8 +552,8 @@ impl Counter {
         }
     }
 
-    pub fn model(&self) -> &'static Model {
-        self.model
+    pub fn model(&self) -> &Model {
+        self.model.as_ref()
     }
     /// Raw input content. The tokenizer's added-token matching is retained for HF
     /// artifacts; automatic special tokens, padding and truncation are disabled.
@@ -416,8 +591,34 @@ impl Counter {
     }
 
     /// Count in input order. An empty batch produces an empty vector.
-    pub fn text_batch<S: AsRef<str>>(&self, texts: &[S]) -> Result<Vec<u64>, Error> {
+    /// When compiled with the `parallel` feature, large batches run across rayon workers.
+    pub fn text_batch<S: AsRef<str> + Sync>(&self, texts: &[S]) -> Result<Vec<u64>, Error> {
+        #[cfg(feature = "parallel")]
+        {
+            use rayon::prelude::*;
+            if texts.len() >= 16 {
+                return texts
+                    .par_iter()
+                    .map(|s| self.text_tokens(s.as_ref()))
+                    .collect();
+            }
+        }
         texts.iter().map(|s| self.text_tokens(s.as_ref())).collect()
+    }
+
+    /// True when the engine is strictly byte-bounded (`tokens <= utf8_bytes`)
+    /// with no expanding normalization or synthetic prefixes.
+    pub(crate) fn bytes_upper_bound_tokens(&self) -> bool {
+        matches!(
+            self.engine.as_ref(),
+            Engine::Bpe(_)
+                | Engine::Ranked(_)
+                | Engine::Kimi(_)
+                | Engine::Inkling(_)
+                | Engine::GrokUnicode
+                | Engine::GrokWords(_)
+                | Engine::NovaDigits
+        )
     }
 
     pub fn text_method(&self) -> &str {

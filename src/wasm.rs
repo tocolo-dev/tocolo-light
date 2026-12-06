@@ -1,9 +1,41 @@
-//! Synchronous WebAssembly bindings. The host owns artifact storage.
-use crate::{ChatRequest, Counter, Options};
+//! Synchronous WebAssembly bindings with full feature parity. The host owns artifact storage.
+use crate::{
+    AudioDirection, BatchOrder, BatchPlanner, ChatRequest, ChunkOptions, Counter, CustomFormat,
+    Detail, ModelLimits, Options, PriceSheet, Request, ResponsesRequest, Usage,
+};
 use wasm_bindgen::prelude::*;
 
 fn error(e: impl std::fmt::Display) -> JsError {
     JsError::new(&e.to_string())
+}
+
+fn parse_detail(detail: Option<&str>) -> Result<Detail, JsError> {
+    match detail.unwrap_or("auto") {
+        "auto" => Ok(Detail::Auto),
+        "low" => Ok(Detail::Low),
+        "high" => Ok(Detail::High),
+        "original" => Ok(Detail::Original),
+        other => Err(JsError::new(&format!("invalid detail: {other}"))),
+    }
+}
+
+fn parse_direction(direction: &str) -> Result<AudioDirection, JsError> {
+    match direction {
+        "input" => Ok(AudioDirection::Input),
+        "output" => Ok(AudioDirection::Output),
+        other => Err(JsError::new(&format!("invalid audio direction: {other}"))),
+    }
+}
+
+#[wasm_bindgen(js_name = modelsJson)]
+pub fn models_json() -> Result<String, JsError> {
+    serde_json::to_string(crate::models()).map_err(error)
+}
+
+#[wasm_bindgen(js_name = modelInfoJson)]
+pub fn model_info_json(id: &str) -> Result<String, JsError> {
+    let info = crate::model(id).ok_or_else(|| JsError::new(&format!("unknown model: {id}")))?;
+    serde_json::to_string(info).map_err(error)
 }
 
 #[wasm_bindgen(js_name = Counter)]
@@ -23,16 +55,47 @@ impl WasmCounter {
         .map(Self)
         .map_err(error)
     }
+
     #[wasm_bindgen(js_name = fromArtifact)]
     pub fn from_artifact(id: &str, bytes: &[u8], exact: bool) -> Result<WasmCounter, JsError> {
         Counter::from_artifact_bytes(id, bytes, exact)
             .map(Self)
             .map_err(error)
     }
+
+    #[wasm_bindgen(js_name = fromTokenizer)]
+    pub fn from_tokenizer(
+        name: &str,
+        format: &str,
+        bytes: &[u8],
+        pattern: Option<String>,
+    ) -> Result<WasmCounter, JsError> {
+        let fmt = match format {
+            "hf_json" | "tokenizer.json" => CustomFormat::HuggingFaceJson,
+            "tekken" => CustomFormat::Tekken,
+            "sentencepiece" => CustomFormat::SentencePiece,
+            "tiktoken" => CustomFormat::Tiktoken {
+                pattern: pattern.ok_or_else(|| JsError::new("tiktoken format requires pattern"))?,
+            },
+            other => return Err(JsError::new(&format!("unknown tokenizer format: {other}"))),
+        };
+        Counter::from_tokenizer_bytes(name, fmt, bytes)
+            .map(Self)
+            .map_err(error)
+    }
+
     #[wasm_bindgen(js_name = textTokens)]
     pub fn text_tokens(&self, text: &str) -> Result<u64, JsError> {
         self.0.text_tokens(text).map_err(error)
     }
+
+    #[wasm_bindgen(js_name = textBatchJson)]
+    pub fn text_batch_json(&self, texts_json: &str) -> Result<String, JsError> {
+        let texts: Vec<String> = serde_json::from_str(texts_json).map_err(error)?;
+        let counts = self.0.text_batch(&texts).map_err(error)?;
+        serde_json::to_string(&counts).map_err(error)
+    }
+
     pub fn quality(&self) -> String {
         match self.0.text_quality() {
             crate::Quality::Exact => "exact",
@@ -41,13 +104,189 @@ impl WasmCounter {
         }
         .into()
     }
+
     pub fn method(&self) -> String {
         self.0.text_method().into()
     }
+
+    pub fn fits(&self, text: &str, budget: u64) -> Result<bool, JsError> {
+        self.0.fits(text, budget).map_err(error)
+    }
+
+    pub fn truncate(&self, text: &str, budget: u64) -> Result<String, JsError> {
+        self.0
+            .truncate(text, budget)
+            .map(str::to_owned)
+            .map_err(error)
+    }
+
+    #[wasm_bindgen(js_name = chunksJson)]
+    pub fn chunks_json(&self, text: &str, budget: u64) -> Result<String, JsError> {
+        let chunks = self.0.chunks(text, budget).map_err(error)?;
+        serde_json::to_string(&chunks).map_err(error)
+    }
+
+    #[wasm_bindgen(js_name = chunkWithJson)]
+    pub fn chunk_with_json(&self, text: &str, options_json: &str) -> Result<String, JsError> {
+        let opts: ChunkOptions = serde_json::from_str(options_json).map_err(error)?;
+        let chunks = self.0.chunk_with(text, opts).map_err(error)?;
+        serde_json::to_string(&chunks).map_err(error)
+    }
+
+    #[wasm_bindgen(js_name = checkContextJson)]
+    pub fn check_context_json(
+        &self,
+        input_tokens: u64,
+        reserved_output: u64,
+        limits_json: Option<String>,
+    ) -> Result<String, JsError> {
+        let limits: Option<ModelLimits> = limits_json
+            .as_deref()
+            .map(serde_json::from_str)
+            .transpose()
+            .map_err(error)?;
+        let res = limits
+            .or(self.0.model().limits)
+            .unwrap_or_default()
+            .check(input_tokens, reserved_output)
+            .map_err(error)?;
+        serde_json::to_string(&res).map_err(error)
+    }
+
+    #[wasm_bindgen(js_name = costJson)]
+    pub fn cost_json(
+        &self,
+        usage_json: &str,
+        prices_json: Option<String>,
+    ) -> Result<String, JsError> {
+        let usage: Usage = serde_json::from_str(usage_json).map_err(error)?;
+        let sheet: Option<PriceSheet> = prices_json
+            .as_deref()
+            .map(PriceSheet::from_json)
+            .transpose()
+            .map_err(error)?;
+        let est = self
+            .0
+            .estimate_cost(&usage, sheet.as_ref())
+            .map_err(error)?;
+        serde_json::to_string(&est).map_err(error)
+    }
+
+    #[wasm_bindgen(js_name = planBatchJson)]
+    pub fn plan_batch_json(
+        &self,
+        tokens_json: &str,
+        planner_json: &str,
+        order: &str,
+    ) -> Result<String, JsError> {
+        let tokens: Vec<u64> = serde_json::from_str(tokens_json).map_err(error)?;
+        let planner: BatchPlanner = serde_json::from_str(planner_json).map_err(error)?;
+        let order = match order {
+            "input" => BatchOrder::Input,
+            "first_fit_decreasing" => BatchOrder::FirstFitDecreasing,
+            other => return Err(JsError::new(&format!("invalid batch order: {other}"))),
+        };
+        serde_json::to_string(&planner.plan(&tokens, order).map_err(error)?).map_err(error)
+    }
+
+    #[wasm_bindgen(js_name = imageJson)]
+    pub fn image_json(
+        &self,
+        width: u32,
+        height: u32,
+        detail: Option<String>,
+    ) -> Result<String, JsError> {
+        let detail = parse_detail(detail.as_deref())?;
+        serde_json::to_string(&self.0.image(width, height, detail).map_err(error)?).map_err(error)
+    }
+
+    #[cfg(feature = "image")]
+    #[wasm_bindgen(js_name = imageBytesJson)]
+    pub fn image_bytes_json(
+        &self,
+        bytes: &[u8],
+        detail: Option<String>,
+    ) -> Result<String, JsError> {
+        let detail = parse_detail(detail.as_deref())?;
+        serde_json::to_string(&self.0.image_bytes(bytes, detail).map_err(error)?).map_err(error)
+    }
+
+    #[wasm_bindgen(js_name = audioJson)]
+    pub fn audio_json(
+        &self,
+        frames: u64,
+        sample_rate: u32,
+        direction: &str,
+        allow_resample: bool,
+    ) -> Result<String, JsError> {
+        let dir = parse_direction(direction)?;
+        serde_json::to_string(
+            &self
+                .0
+                .audio_resampled(frames, sample_rate, dir, allow_resample)
+                .map_err(error)?,
+        )
+        .map_err(error)
+    }
+
+    #[wasm_bindgen(js_name = audioBytesJson)]
+    pub fn audio_bytes_json(
+        &self,
+        bytes: &[u8],
+        direction: &str,
+        allow_resample: bool,
+    ) -> Result<String, JsError> {
+        let dir = parse_direction(direction)?;
+        serde_json::to_string(
+            &self
+                .0
+                .audio_bytes(bytes, dir, allow_resample)
+                .map_err(error)?,
+        )
+        .map_err(error)
+    }
+
+    #[cfg(feature = "pdf")]
+    #[wasm_bindgen(js_name = pdfBytesJson)]
+    pub fn pdf_bytes_json(&self, bytes: &[u8]) -> Result<String, JsError> {
+        serde_json::to_string(&self.0.pdf_bytes(bytes).map_err(error)?).map_err(error)
+    }
+
+    #[wasm_bindgen(js_name = videoJson)]
+    pub fn video_json(
+        &self,
+        duration_ms: u64,
+        fps: Option<f64>,
+        width: Option<u32>,
+        height: Option<u32>,
+        detail: Option<String>,
+    ) -> Result<String, JsError> {
+        let detail = parse_detail(detail.as_deref())?;
+        serde_json::to_string(
+            &self
+                .0
+                .video(duration_ms, fps, width, height, detail)
+                .map_err(error)?,
+        )
+        .map_err(error)
+    }
+
     #[wasm_bindgen(js_name = anthropicMessagesJson)]
     pub fn anthropic_messages_json(&self, json: &str) -> Result<String, JsError> {
         let request = serde_json::from_str(json).map_err(error)?;
         serde_json::to_string(&self.0.anthropic_messages(&request).map_err(error)?).map_err(error)
+    }
+
+    #[wasm_bindgen(js_name = anthropicMessagesDetailedJson)]
+    pub fn anthropic_messages_detailed_json(&self, json: &str) -> Result<String, JsError> {
+        let request = serde_json::from_str(json).map_err(error)?;
+        serde_json::to_string(
+            &self
+                .0
+                .anthropic_messages_detailed(&request)
+                .map_err(error)?,
+        )
+        .map_err(error)
     }
 
     #[wasm_bindgen(js_name = geminiRequestJson)]
@@ -55,9 +294,35 @@ impl WasmCounter {
         let request = serde_json::from_str(json).map_err(error)?;
         serde_json::to_string(&self.0.gemini_request(&request).map_err(error)?).map_err(error)
     }
+
+    #[wasm_bindgen(js_name = geminiRequestDetailedJson)]
+    pub fn gemini_request_detailed_json(&self, json: &str) -> Result<String, JsError> {
+        let request = serde_json::from_str(json).map_err(error)?;
+        serde_json::to_string(&self.0.gemini_request_detailed(&request).map_err(error)?)
+            .map_err(error)
+    }
+
     #[wasm_bindgen(js_name = chatJson)]
     pub fn chat_json(&self, json: &str) -> Result<String, JsError> {
         let request: ChatRequest = serde_json::from_str(json).map_err(error)?;
         serde_json::to_string(&self.0.chat(&request).map_err(error)?).map_err(error)
+    }
+
+    #[wasm_bindgen(js_name = chatDetailedJson)]
+    pub fn chat_detailed_json(&self, json: &str) -> Result<String, JsError> {
+        let request: ChatRequest = serde_json::from_str(json).map_err(error)?;
+        serde_json::to_string(&self.0.chat_detailed(&request).map_err(error)?).map_err(error)
+    }
+
+    #[wasm_bindgen(js_name = openaiResponsesJson)]
+    pub fn openai_responses_json(&self, json: &str) -> Result<String, JsError> {
+        let request: ResponsesRequest = serde_json::from_str(json).map_err(error)?;
+        serde_json::to_string(&self.0.openai_responses(&request).map_err(error)?).map_err(error)
+    }
+
+    #[wasm_bindgen(js_name = requestJson)]
+    pub fn request_json(&self, json: &str) -> Result<String, JsError> {
+        let request: Request = serde_json::from_str(json).map_err(error)?;
+        serde_json::to_string(&self.0.count_request(&request).map_err(error)?).map_err(error)
     }
 }

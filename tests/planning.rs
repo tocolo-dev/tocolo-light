@@ -55,21 +55,75 @@ fn checkpoint_and_gateway_chat() {
 }
 
 #[test]
-fn rejects_unmodeled_request_fields() {
+fn handles_real_world_request_payloads_and_rejects_invalid_shapes() {
     let c = Counter::new("gpt-4o", Options::default()).unwrap();
-    for req in [
-        r#"{"messages":[{"role":"assistant","content":"","tool_calls":[]}]}"#,
-        r#"{"messages":[{"role":"user","content":[{"type":"text","text":"foo"}]}]}"#,
-        r#"{"messages":[],"response_format":{}}"#,
-    ] {
-        assert!(serde_json::from_str::<ChatRequest>(req).is_err());
-    }
+    // Real-world sampling/transport fields are accepted without crashing.
+    let real_chat: ChatRequest = serde_json::from_str(
+        r#"{
+            "model": "gpt-4o",
+            "temperature": 0.2,
+            "max_tokens": 512,
+            "stream": true,
+            "messages": [
+                {"role": "developer", "content": "Be concise."},
+                {"role": "user", "content": [{"type": "text", "text": "What is the weather?"}]},
+                {"role": "assistant", "content": null, "tool_calls": [
+                    {"id": "call_1", "type": "function", "function": {"name": "weather", "arguments": "{\"city\":\"NYC\"}"}}
+                ]},
+                {"role": "tool", "tool_call_id": "call_1", "content": "72F sunny"}
+            ],
+            "tools": [{
+                "type": "function",
+                "function": {
+                    "name": "weather",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "city": {"type": "string"},
+                            "opts": {"type": "object", "properties": {"units": {"type": "string", "enum": ["C", "F"]}}}
+                        },
+                        "required": ["city"]
+                    }
+                }
+            }],
+            "response_format": {"type": "json_schema", "json_schema": {"name": "reply", "schema": {"type": "object"}}}
+        }"#,
+    )
+    .unwrap();
+    let detailed = c.chat_detailed(&real_chat).unwrap();
+    assert!(detailed.total > 0);
+    assert!(detailed.breakdown.text > 0);
+    assert!(detailed.breakdown.framing > 0);
+    assert!(detailed.breakdown.tools > 0);
+    assert!(detailed.breakdown.response_format > 0);
+    assert_eq!(detailed.total, detailed.breakdown.total());
+
+    // OpenAI Responses API works across GPT-5/GPT-6 models too.
+    let gpt6 = Counter::new("gpt-6-astra", Options::default()).unwrap();
+    let resp: lexcount::ResponsesRequest = serde_json::from_str(
+        r#"{
+            "instructions": "You are terse.",
+            "input": "hello world",
+            "temperature": 0.5
+        }"#,
+    )
+    .unwrap();
+    let rcount = gpt6.openai_responses(&resp).unwrap();
+    assert!(rcount.total > 2 && rcount.breakdown.text > 0);
+
+    // Invalid payloads still fail cleanly.
     for req in [
         r#"{"messages":[]}"#,
         r#"{"model":"other","messages":[{"role":"user","content":"x"}]}"#,
     ] {
         assert!(c.chat(&serde_json::from_str(req).unwrap()).is_err());
     }
+    assert!(
+        serde_json::from_str::<ChatRequest>(
+            r#"{"messages":[{"role":"user","content":[{"type":"unknown_block","foo":1}]}]}"#
+        )
+        .is_err()
+    );
 }
 
 #[test]
@@ -142,6 +196,68 @@ fn prices_keep_precision_and_refuse_unspecified_rates() {
         sheet.estimate("test", &usage).unwrap().total_usd,
         "2.000000000001"
     );
+
+    // Builder, overlay merge, batch discount, and long-context tiering.
+    let mut custom = PriceSheet::empty("enterprise").with_model(
+        "gpt-4o",
+        lexcount::Rates {
+            input: Some(2_000_000),
+            output: Some(8_000_000),
+            batch_discount_bps: Some(5_000),
+            long_context_threshold: Some(200_000),
+            long_input: Some(4_000_000),
+            long_output: Some(12_000_000),
+            ..Default::default()
+        },
+    );
+    let batch_est = custom
+        .estimate(
+            "gpt-4o",
+            &Usage {
+                input: 100_000,
+                output: 50_000,
+                batch: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(batch_est.tier, "batch");
+    assert_eq!(batch_est.total_usd, "0.300000000000");
+
+    let long_est = custom
+        .estimate(
+            "gpt-4o",
+            &Usage {
+                input: 250_000,
+                output: 100_000,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(long_est.tier, "long_context");
+    assert_eq!(long_est.total_usd, "2.200000000000");
+
+    custom.merge(PriceSheet::empty("override").with_model(
+        "gpt-4o",
+        lexcount::Rates {
+            input: Some(1_000_000),
+            ..Default::default()
+        },
+    ));
+    assert_eq!(custom.source, "override");
+    assert_eq!(
+        custom
+            .estimate(
+                "gpt-4o",
+                &Usage {
+                    input: 1_000_000,
+                    ..Default::default()
+                }
+            )
+            .unwrap()
+            .total_usd,
+        "1.000000000000"
+    );
     assert!(
         sheet
             .estimate(
@@ -203,6 +319,34 @@ fn text_shaping_preserves_bytes_and_budgets() {
     assert!(counter.chunks("x", 0).is_err());
     assert!(counter.chunks("", 0).unwrap().is_empty());
     assert_eq!(counter.truncate(&text, u64::MAX).unwrap(), text);
+
+    // Chunking with overlap and semantic boundary snapping.
+    let doc = "First paragraph sentence one. Sentence two here.\n\nSecond paragraph line one.\nSecond paragraph line two.\n\nThird paragraph finishes the document.";
+    let chunks = counter
+        .chunk_with(
+            doc,
+            lexcount::ChunkOptions {
+                max_tokens: 14,
+                overlap_tokens: 3,
+                boundary: lexcount::ChunkBoundary::Paragraph,
+            },
+        )
+        .unwrap();
+    assert!(chunks.len() >= 2);
+    assert!(chunks.iter().all(|c| c.tokens <= 14 && !c.text.is_empty()));
+    assert_eq!(chunks.first().unwrap().start_byte, 0);
+    assert_eq!(chunks.last().unwrap().end_byte, doc.len());
+    // Overlapping windows advance strictly forward and overlap adjacent byte spans.
+    for pair in chunks.windows(2) {
+        assert!(pair[1].start_byte > pair[0].start_byte);
+        assert!(pair[1].start_byte < pair[0].end_byte);
+    }
+
+    // Large document truncation stays fast via incremental probing.
+    let huge = "hello world ".repeat(50_000);
+    let prefix = counter.truncate(&huge, 10).unwrap();
+    assert!(counter.text_tokens(prefix).unwrap() <= 10);
+    assert!(!prefix.is_empty());
 }
 
 #[cfg(feature = "cli")]
@@ -289,10 +433,261 @@ fn anthropic_messages_replays_archived_haiku_usage() {
         fable.anthropic_messages(&req).unwrap().tokens,
         fable.user_message("hello").unwrap().tokens
     );
-    let long=serde_json::from_str(r#"{"messages":[{"role":"user","content":"hello"},{"role":"assistant","content":"hello"},{"role":"user","content":"next?"}]}"#).unwrap();
-    assert!(fable.anthropic_messages(&long).is_err());
+    let long = serde_json::from_str(r#"{"temperature":0.1,"system":"Be brief.","messages":[{"role":"user","content":"hello"},{"role":"assistant","content":"hello"},{"role":"user","content":"next?"}],"tools":[{"name":"search","description":"Search docs","input_schema":{"type":"object","properties":{"q":{"type":"string"}}}}]}"#).unwrap();
+    let long_count = fable.anthropic_messages_detailed(&long).unwrap();
+    assert!(long_count.total > 320);
+    assert!(long_count.breakdown.tools > 313);
+    assert!(long_count.breakdown.framing >= 8);
+    assert_eq!(long_count.total, long_count.breakdown.total());
+    let empty_msgs: lexcount::AnthropicMessages =
+        serde_json::from_str(r#"{"messages":[]}"#).unwrap();
+    assert!(fable.anthropic_messages(&empty_msgs).is_err());
+}
+
+#[test]
+fn streaming_aliases_cost_batches_and_custom_tokenizers() {
+    // Smart alias resolution & snapshot fallback downgrading.
+    assert_eq!(lexcount::model("GPT-4O").unwrap().id, "gpt-4o");
+    assert_eq!(
+        lexcount::model("openrouter/openai/gpt-4o").unwrap().id,
+        "gpt-4o"
+    );
+    assert_eq!(
+        lexcount::model("alibaba/Qwen3-8B").unwrap().id,
+        "Qwen/Qwen3-8B"
+    );
+    assert!(lexcount::model("anthropic/gpt-4o").is_none());
+
+    let snap = Counter::new("gpt-4o-2099-01-01", Options::default()).unwrap();
+    assert_eq!(snap.model().id, "gpt-4o");
+    assert_eq!(snap.text_quality(), lexcount::Quality::Estimate);
+    assert!(snap.text_method().starts_with("snapshot_alias:"));
     assert!(
-        serde_json::from_str::<lexcount::AnthropicMessages>(r#"{"messages":[],"tools":[]}"#)
+        Counter::new(
+            "gpt-4o-2099-01-01",
+            Options {
+                cache: None,
+                exact_text: true
+            }
+        )
+        .is_err()
+    );
+
+    // Incremental StreamCounter tracks multi-chunk SSE deltas accurately.
+    let gpt = Counter::new("gpt-4o", Options::default()).unwrap();
+    let full = "The quick brown fox jumps over the lazy dog.\n".repeat(30);
+    let mut stream = gpt.stream();
+    for chunk in full.as_bytes().chunks(17) {
+        let s = std::str::from_utf8(chunk).unwrap();
+        stream.push(s).unwrap();
+    }
+    let streamed = stream.tokens().unwrap();
+    let exact = gpt.text_tokens(&full).unwrap();
+    assert_eq!(streamed, exact);
+    assert!(
+        stream
+            .estimate_output_cost(None)
+            .unwrap()
+            .total_usd
+            .starts_with("0.")
+    );
+    assert_eq!(stream.finish().unwrap().tokens, exact);
+
+    // Cost-capped batch planning.
+    let planner = BatchPlanner {
+        max_tokens: 100,
+        max_items: 10,
+        overhead_tokens: 0,
+    };
+    let batches = planner
+        .plan_with_costs(&[10, 10, 10], &[60, 60, 40], 100, BatchOrder::Input)
+        .unwrap();
+    assert_eq!(batches.len(), 2);
+    assert_eq!(batches[0].items, [0]);
+    assert_eq!(batches[1].items, [1, 2]);
+    assert_eq!(batches[1].cost_trillionths_usd.as_deref(), Some("100"));
+
+    // Arbitrary custom tokenizer loading from raw tiktoken ranks (not in catalog).
+    use base64::Engine as _;
+    let mut ranks = String::new();
+    for b in 0u8..=255 {
+        ranks.push_str(&format!(
+            "{} {b}\n",
+            base64::engine::general_purpose::STANDARD.encode([b])
+        ));
+    }
+    ranks.push_str(&format!(
+        "{} 256\n",
+        base64::engine::general_purpose::STANDARD.encode(b"hello")
+    ));
+    let custom = Counter::from_tokenizer_bytes(
+        "my-private-finetune",
+        lexcount::CustomFormat::Tiktoken {
+            pattern: r"\S+|\s+".into(),
+        },
+        ranks.as_bytes(),
+    )
+    .unwrap();
+    assert_eq!(custom.model().id, "my-private-finetune");
+    assert_eq!(custom.text_tokens("hello").unwrap(), 1);
+    assert_eq!(custom.text_quality(), lexcount::Quality::Exact);
+}
+
+#[test]
+fn compressed_audio_probing_resampling_and_video() {
+    use lexcount::{AudioDirection, Detail};
+
+    // Synthetic 1-second 16kHz mono FLAC STREAMINFO header.
+    let mut flac = Vec::new();
+    flac.extend_from_slice(b"fLaC");
+    flac.extend_from_slice(&[0x80, 0x00, 0x00, 34]); // last-metadata + STREAMINFO, length 34
+    let mut info = [0u8; 34];
+    // sample_rate = 16000 (0x03E80), channels = 1 (0), bps = 16 (15), total_samples = 16000 (0x3E80)
+    let sr: u32 = 16_000;
+    info[10] = (sr >> 12) as u8;
+    info[11] = (sr >> 4) as u8;
+    info[12] = ((sr & 0x0f) << 4) as u8; // channels-1 = 0, bps high = 0
+    info[13] = 0xf0; // bps-1 = 15, total_samples high 4 bits = 0
+    info[14..18].copy_from_slice(&16_000u32.to_be_bytes());
+    flac.extend_from_slice(&info);
+
+    let qwen_asr = Counter::new("Qwen/Qwen3-ASR-1.7B-hf", Options::default()).unwrap();
+    assert_eq!(
+        qwen_asr
+            .audio_bytes(&flac, AudioDirection::Input, false)
+            .unwrap()
+            .tokens,
+        13
+    );
+
+    // Resampling 48kHz -> 16kHz opt-in works and labels Quality::Estimate + "+resampled".
+    assert!(
+        qwen_asr
+            .audio(48_000, 48_000, AudioDirection::Input)
             .is_err()
     );
+    let resampled = qwen_asr
+        .audio_resampled(48_000, 48_000, AudioDirection::Input, true)
+        .unwrap();
+    assert_eq!(resampled.tokens, 13);
+    assert_eq!(resampled.quality, lexcount::Quality::Estimate);
+    assert!(resampled.method.ends_with("+resampled"));
+
+    // Synthetic OGG/Opus with 48,000 granule samples (1.0s at 48kHz) and pre_skip = 0.
+    let mut ogg = vec![0u8; 64];
+    ogg[0..4].copy_from_slice(b"OggS");
+    ogg[4] = 0; // version
+    ogg[6..14].copy_from_slice(&48_000u64.to_le_bytes());
+    ogg[26] = 1; // 1 segment
+    ogg[27] = 19; // segment length
+    ogg[28..36].copy_from_slice(b"OpusHead");
+    ogg[37] = 1; // mono
+    let realtime = Counter::new("gpt-realtime-2.1", Options::default()).unwrap();
+    assert_eq!(
+        realtime
+            .audio_bytes(&ogg, AudioDirection::Input, false)
+            .unwrap()
+            .tokens,
+        10
+    );
+
+    // Video token estimation (Gemini default 1fps * 258 = 2580 for 10s; GPT-4o 1024x1024 High = 765/frame).
+    let gemini = Counter::new("gemini-2.5-pro", Options::default()).unwrap();
+    assert_eq!(
+        gemini
+            .video(10_000, Some(1.0), None, None, Detail::Auto)
+            .unwrap()
+            .tokens,
+        2580
+    );
+    assert_eq!(
+        gemini
+            .video(10_000, Some(1.0), None, None, Detail::Low)
+            .unwrap()
+            .tokens,
+        660
+    );
+    let gpt = Counter::new("gpt-4o", Options::default()).unwrap();
+    assert_eq!(
+        gpt.video(2_000, Some(1.0), Some(1024), Some(1024), Detail::High)
+            .unwrap()
+            .tokens,
+        1530
+    );
+}
+
+#[test]
+fn concurrent_counters_and_shaping_invariants() {
+    use std::sync::Arc;
+    // Exercise multi-threaded shared Counter access across distinct bundled engines.
+    let models = [
+        "gpt-4o",
+        "text-embedding-3-small",
+        "claude-opus-5-5",
+        "claude-haiku-4-5",
+        "grok-4.7",
+        "amazon.nova-pro-v1:0",
+    ];
+    let counters: Vec<Arc<Counter>> = models
+        .iter()
+        .map(|id| Arc::new(Counter::new(id, Options::default()).unwrap()))
+        .collect();
+    let sample = "Hello world! Café 南山 🧪\nfn main() { println!(\"42\"); }\n".repeat(8);
+    let expected: Vec<u64> = counters
+        .iter()
+        .map(|c| c.text_tokens(&sample).unwrap())
+        .collect();
+
+    std::thread::scope(|s| {
+        for (c, want) in counters.iter().zip(&expected) {
+            for _ in 0..4 {
+                let c = Arc::clone(c);
+                let sample = &sample;
+                let want = *want;
+                s.spawn(move || {
+                    for _ in 0..16 {
+                        assert_eq!(c.text_tokens(sample).unwrap(), want);
+                    }
+                    let batch = c.text_batch(&[sample.as_str(); 20]).unwrap();
+                    assert!(batch.iter().all(|&n| n == want));
+                });
+            }
+        }
+    });
+
+    // Deterministic property checks for truncate + chunk_with across all boundary modes.
+    let gpt = &counters[0];
+    let corpus = "Alpha beta gamma. Delta epsilon zeta!\n\nEta theta iota?\nKappa lambda mu nu xi omicron pi rho sigma tau.";
+    for boundary in [
+        lexcount::ChunkBoundary::Token,
+        lexcount::ChunkBoundary::Line,
+        lexcount::ChunkBoundary::Paragraph,
+        lexcount::ChunkBoundary::Sentence,
+    ] {
+        for max_tokens in [4u64, 8, 16] {
+            for overlap_tokens in [0u64, 2] {
+                let chunks = gpt
+                    .chunk_with(
+                        corpus,
+                        lexcount::ChunkOptions {
+                            max_tokens,
+                            overlap_tokens,
+                            boundary,
+                        },
+                    )
+                    .unwrap();
+                assert!(!chunks.is_empty());
+                assert_eq!(chunks.first().unwrap().start_byte, 0);
+                assert_eq!(chunks.last().unwrap().end_byte, corpus.len());
+                for ch in &chunks {
+                    assert!(ch.tokens <= max_tokens);
+                    assert_eq!(&corpus[ch.start_byte..ch.end_byte], ch.text);
+                }
+                if overlap_tokens == 0 {
+                    let rebuilt: String = chunks.iter().map(|c| c.text).collect();
+                    assert_eq!(rebuilt, corpus);
+                }
+            }
+        }
+    }
 }

@@ -1,6 +1,6 @@
 use crate::{Count, Counter, Error, Quality, Vision};
 use serde::{Deserialize, Serialize};
-#[cfg(any(feature = "image", feature = "pdf"))]
+#[cfg(all(feature = "fs", any(feature = "image", feature = "pdf")))]
 use std::path::Path;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -96,6 +96,9 @@ pub struct PdfCount {
     pub pages: usize,
     pub extracted_text: Option<Count>,
     pub visual_allowance: u64,
+    /// True when a text+vision PDF rule extracted zero selectable text tokens on a nonempty document.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub scanned_warning: bool,
 }
 
 impl Counter {
@@ -169,6 +172,32 @@ impl Counter {
                 }
                 258
             }
+            GeminiTiled => {
+                if detail == Detail::Low || (w <= 384 && h <= 384) {
+                    258
+                } else {
+                    patches(w, h, 768) * 258
+                }
+            }
+            QwenVl28 => {
+                // Qwen2.5/3/3.5-VL resizes to a 28px grid clamped to [4, 16384] visual tokens + 2 markers.
+                let raw = patches(w, h, 28);
+                raw.clamp(4, 16_384) + 2
+            }
+            Llama4Vision => {
+                // Llama 4 splits into 336px tiles (up to 16) plus 1 global overview tile (144 tokens each).
+                let tiles = patches(w, h, 336).clamp(1, 16);
+                (tiles + 1) * 144
+            }
+            GemmaVision => {
+                // Gemma 3/4 encodes an 896x896 base image as 256 tokens (plus pan-and-scan crops at High).
+                if detail == Detail::High && w.max(h) > 896 {
+                    let crops = patches(w, h, 896).clamp(1, 4);
+                    (crops + 1) * 256
+                } else {
+                    256
+                }
+            }
             Tile85 => tiled(w, h, detail, 85, 170)?,
             Tile70 => tiled(w, h, detail, 70, 140)?,
             Tile75 => tiled(w, h, detail, 75, 150)?,
@@ -182,7 +211,7 @@ impl Counter {
         })
     }
     /// Inspect the file header without decoding pixels.
-    #[cfg(feature = "image")]
+    #[cfg(all(feature = "image", feature = "fs"))]
     pub fn image_file(&self, path: impl AsRef<Path>, detail: Detail) -> Result<Count, Error> {
         let size = imagesize::size(path).map_err(|e| Error::Invalid(e.to_string()))?;
         self.image_size(size, detail)
@@ -202,14 +231,14 @@ impl Counter {
         };
         self.image(dimension(size.width)?, dimension(size.height)?, detail)
     }
-    #[cfg(feature = "pdf")]
+    #[cfg(all(feature = "pdf", feature = "fs"))]
     pub fn pdf_file(&self, path: impl AsRef<Path>) -> Result<PdfCount, Error> {
-        self.pdf(&std::fs::read(path)?)
+        self.pdf_bytes(&std::fs::read(path)?)
     }
 
-    /// Native PDF contribution under default provider processing.
+    /// Native PDF contribution under default provider processing from encoded bytes.
     #[cfg(feature = "pdf")]
-    pub fn pdf(&self, bytes: &[u8]) -> Result<PdfCount, Error> {
+    pub fn pdf_bytes(&self, bytes: &[u8]) -> Result<PdfCount, Error> {
         let rule = self
             .model
             .pdf
@@ -238,20 +267,74 @@ impl Counter {
                 extracted_text: None,
                 visual_allowance: visual,
                 quality: Quality::Formula,
+                scanned_warning: false,
             });
         }
         let extracted = pdf
             .extract_text(&pages)
             .map_err(|e| Error::Invalid(e.to_string()))?;
         let text = self.text(&extracted)?;
-        let visual = 1568 * pages.len() as u64;
+        let per_page_visual = match rule {
+            crate::PdfRule::OpenAi => 1105,
+            _ => 1568,
+        };
+        let visual = per_page_visual * pages.len() as u64;
+        let scanned_warning = text.tokens == 0;
         Ok(PdfCount {
             tokens: text.tokens + visual,
             quality: Quality::Estimate,
             pages: pages.len(),
             extracted_text: Some(text),
             visual_allowance: visual,
+            scanned_warning,
         })
+    }
+
+    /// Estimate video input tokens from clip duration, sampling FPS (default 1.0), and optional frame dimensions.
+    pub fn video(
+        &self,
+        duration_ms: u64,
+        fps: Option<f64>,
+        width: Option<u32>,
+        height: Option<u32>,
+        detail: Detail,
+    ) -> Result<Count, Error> {
+        let fps = fps.unwrap_or(1.0);
+        if !fps.is_finite() || fps <= 0.0 {
+            return Err(Error::Invalid("video fps must be positive".into()));
+        }
+        let frames = if duration_ms == 0 {
+            0
+        } else {
+            ((duration_ms as f64 / 1000.0) * fps).ceil() as u64
+        };
+        let (per_frame, method) = match (width, height) {
+            (Some(w), Some(h)) if self.model.vision.is_some() => {
+                let img = self.image(w, h, detail)?;
+                (img.tokens, format!("video:{}@{fps}fps", img.method))
+            }
+            _ if self.model.provider == "google" => {
+                let tok = if detail == Detail::Low { 66 } else { 258 };
+                (tok, format!("video:gemini_{tok}tok@{fps}fps"))
+            }
+            _ => {
+                return Err(Error::Unsupported(format!(
+                    "video sizing for {} (provide frame dimensions on a vision-capable model)",
+                    self.model.id
+                )));
+            }
+        };
+        Ok(Count {
+            tokens: frames.saturating_mul(per_frame),
+            quality: Quality::Estimate,
+            method,
+        })
+    }
+
+    /// Alias for [`Counter::pdf_bytes`]. Prefer `pdf_bytes` / `pdf_file` for cross-language clarity.
+    #[cfg(feature = "pdf")]
+    pub fn pdf(&self, bytes: &[u8]) -> Result<PdfCount, Error> {
+        self.pdf_bytes(bytes)
     }
 }
 

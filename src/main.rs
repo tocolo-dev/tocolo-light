@@ -26,6 +26,10 @@ enum Command {
     },
     /// Count an OpenAI Chat Completions request supplied as JSON on stdin.
     Chat { model: String },
+    /// Count an OpenAI Responses API payload supplied as JSON on stdin.
+    Responses { model: String },
+    /// Count a canonical LexCount structured request supplied as JSON on stdin.
+    Request { model: String },
     /// Estimate a measured Anthropic Messages payload supplied as JSON on stdin.
     AnthropicMessages { model: String },
     /// Count text, tool and schema contributions with the Google SDK profile.
@@ -76,6 +80,30 @@ enum Command {
         sample_rate: u32,
         #[arg(value_enum)]
         direction: AudioDirection,
+        #[arg(long)]
+        allow_resample: bool,
+    },
+    /// Count audio from a WAV, FLAC, OGG/Opus, or MP3 file header.
+    AudioFile {
+        model: String,
+        file: PathBuf,
+        #[arg(value_enum)]
+        direction: AudioDirection,
+        #[arg(long)]
+        allow_resample: bool,
+    },
+    /// Estimate video input tokens from duration, optional FPS, and optional frame dimensions.
+    Video {
+        model: String,
+        duration_ms: u64,
+        #[arg(long)]
+        fps: Option<f64>,
+        #[arg(long)]
+        width: Option<u32>,
+        #[arg(long)]
+        height: Option<u32>,
+        #[arg(long, value_enum, default_value = "auto")]
+        detail: Detail,
     },
     /// Count audio from a WAV file.
     Wav {
@@ -115,7 +143,13 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             prepare(&model)?.anthropic_messages(&serde_json::from_reader(io::stdin().lock())?)?,
         )?,
         Command::Chat { model } => serde_json::to_value(
-            prepare(&model)?.chat(&serde_json::from_reader(io::stdin().lock())?)?,
+            prepare(&model)?.chat_detailed(&serde_json::from_reader(io::stdin().lock())?)?,
+        )?,
+        Command::Responses { model } => serde_json::to_value(
+            prepare(&model)?.openai_responses(&serde_json::from_reader(io::stdin().lock())?)?,
+        )?,
+        Command::Request { model } => serde_json::to_value(
+            prepare(&model)?.count_request(&serde_json::from_reader(io::stdin().lock())?)?,
         )?,
         Command::TextBatch { model } => {
             let values: Vec<String> = serde_json::from_reader(io::stdin().lock())?;
@@ -180,7 +214,33 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             frames,
             sample_rate,
             direction,
-        } => serde_json::to_value(prepare(&model)?.audio(frames, sample_rate, direction)?)?,
+            allow_resample,
+        } => serde_json::to_value(prepare(&model)?.audio_resampled(
+            frames,
+            sample_rate,
+            direction,
+            allow_resample,
+        )?)?,
+        Command::AudioFile {
+            model,
+            file,
+            direction,
+            allow_resample,
+        } => serde_json::to_value(prepare(&model)?.audio_file(file, direction, allow_resample)?)?,
+        Command::Video {
+            model,
+            duration_ms,
+            fps,
+            width,
+            height,
+            detail,
+        } => serde_json::to_value(prepare(&model)?.video(
+            duration_ms,
+            fps,
+            width,
+            height,
+            detail,
+        )?)?,
         Command::Wav {
             model,
             file,

@@ -77,4 +77,77 @@ fn cache_rejects_bad_import_without_replacing_previous_bytes() {
         serde_json::from_slice::<Value>(&status.stdout).unwrap()["verified"],
         false
     );
+
+    // Verify & prune clean up corrupt/orphaned cache files.
+    std::fs::write(dir.path().join("stray.tmp"), b"junk").unwrap();
+    let verify = cmd()
+        .arg("--cache")
+        .arg(dir.path())
+        .args(["cache", "verify"])
+        .output()
+        .unwrap();
+    assert!(verify.status.success());
+    let v: Value = serde_json::from_slice(&verify.stdout).unwrap();
+    assert_eq!(v["corrupt_count"], 1);
+    assert_eq!(v["orphaned_count"], 2);
+
+    let prune = cmd()
+        .arg("--cache")
+        .arg(dir.path())
+        .args(["cache", "prune"])
+        .output()
+        .unwrap();
+    assert!(prune.status.success());
+    let p: Value = serde_json::from_slice(&prune.stdout).unwrap();
+    assert_eq!(p["removed_count"], 3);
+    assert!(!dest.exists());
+}
+
+#[test]
+#[ignore = "requires LEXCOUNT_TEST_CACHE with Qwen/Qwen3-8B"]
+fn cache_bundle_and_import_airgapped_roundtrip() {
+    let cache = std::env::var("LEXCOUNT_TEST_CACHE").unwrap();
+    let stage = tempfile::tempdir().unwrap();
+    let bundle = stage.path().join("airgap.lxc");
+    let target_cache = stage.path().join("offline_cache");
+
+    let packed = cmd()
+        .args(["--cache", &cache, "cache", "bundle", "-o"])
+        .arg(&bundle)
+        .arg("Qwen/Qwen3-8B")
+        .output()
+        .unwrap();
+    assert!(
+        packed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&packed.stderr)
+    );
+    let pv: Value = serde_json::from_slice(&packed.stdout).unwrap();
+    assert_eq!(pv["artifact_count"], 1);
+
+    let imported = cmd()
+        .arg("--cache")
+        .arg(&target_cache)
+        .args(["cache", "import"])
+        .arg(&bundle)
+        .output()
+        .unwrap();
+    assert!(
+        imported.status.success(),
+        "{}",
+        String::from_utf8_lossy(&imported.stderr)
+    );
+    let iv: Value = serde_json::from_slice(&imported.stdout).unwrap();
+    assert_eq!(iv["imported_count"], 1);
+
+    let counted = cmd()
+        .arg("--cache")
+        .arg(&target_cache)
+        .args(["--exact-text", "text", "Qwen/Qwen3-8B", "hello world"])
+        .output()
+        .unwrap();
+    assert!(counted.status.success());
+    let cv: Value = serde_json::from_slice(&counted.stdout).unwrap();
+    assert_eq!(cv["tokens"], 2);
+    assert_eq!(cv["quality"], "exact");
 }

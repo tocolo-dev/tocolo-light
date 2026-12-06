@@ -32,12 +32,38 @@ class ContextCheck(TypedDict):
     output_overflow: int
     context_overflow: int | None
 
+class Chunk(TypedDict):
+    text: str
+    start_byte: int
+    end_byte: int
+    tokens: int
+
+ChunkBoundary: TypeAlias = Literal["token", "line", "paragraph", "sentence"]
+
 class Batch(TypedDict):
     items: list[int]
     tokens: int
 
+class CountBreakdown(TypedDict):
+    text: int
+    framing: int
+    tools: int
+    response_format: int
+    images: int
+    audio: int
+    pdf: int
+    video: int
+
+class RequestCount(TypedDict):
+    total: int
+    quality: Literal["exact", "estimate", "formula"]
+    method: str
+    breakdown: CountBreakdown
+    warnings: list[str]
+
 class CostEstimate(TypedDict):
     source: str
+    tier: str
     total_usd: str
     total_trillionths_usd: str
     trillionths_usd: dict[str, str]
@@ -68,9 +94,22 @@ class Counter:
     def text_batch(self, texts: Iterable[str]) -> list[int]: ...
     def truncate(self, text: str, budget: int) -> str: ...
     def chunks(self, text: str, budget: int) -> list[str]: ...
+    def chunk_with(
+        self,
+        text: str,
+        *,
+        max_tokens: int,
+        overlap_tokens: int = ...,
+        boundary: ChunkBoundary = ...,
+    ) -> list[Chunk]: ...
     def anthropic_messages(self, request: Mapping[str, Any]) -> Count: ...
+    def anthropic_messages_detailed(self, request: Mapping[str, Any]) -> RequestCount: ...
     def gemini_request(self, request: Mapping[str, Any]) -> Count: ...
+    def gemini_request_detailed(self, request: Mapping[str, Any]) -> RequestCount: ...
     def chat(self, request: Mapping[str, Any]) -> Count: ...
+    def chat_detailed(self, request: Mapping[str, Any]) -> RequestCount: ...
+    def openai_responses(self, request: Mapping[str, Any]) -> RequestCount: ...
+    def count_request(self, request: Mapping[str, Any]) -> RequestCount: ...
     def check_context(
         self,
         input_tokens: int,
@@ -98,8 +137,31 @@ class Counter:
     def image(self, width: int, height: int, detail: Detail = ...) -> Count: ...
     def image_file(self, path: Path, detail: Detail = ...) -> Count: ...
     def image_bytes(self, data: Buffer, detail: Detail = ...) -> Count: ...
-    def audio(self, frames: int, sample_rate: int, direction: Direction) -> Count: ...
+    def audio(
+        self,
+        frames: int,
+        sample_rate: int,
+        direction: Direction,
+        *,
+        allow_resample: bool = ...,
+    ) -> Count: ...
+    def audio_bytes(
+        self, data: Buffer, direction: Direction, *, allow_resample: bool = ...
+    ) -> Count: ...
+    def audio_file(
+        self, path: Path, direction: Direction, *, allow_resample: bool = ...
+    ) -> Count: ...
+    def video(
+        self,
+        duration_ms: int,
+        *,
+        fps: float | None = ...,
+        width: int | None = ...,
+        height: int | None = ...,
+        detail: Detail = ...,
+    ) -> Count: ...
     def wav_file(self, path: Path, direction: Direction) -> Count: ...
     def wav_bytes(self, data: Buffer, direction: Direction) -> Count: ...
+    def pdf_file(self, path: Path) -> PdfCount: ...
     def pdf(self, path: Path) -> PdfCount: ...
     def pdf_bytes(self, data: Buffer) -> PdfCount: ...

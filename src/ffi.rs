@@ -34,15 +34,35 @@ enum Request {
         text: String,
         budget: u64,
     },
+    ChunkWith {
+        text: String,
+        options: crate::ChunkOptions,
+    },
     #[serde(rename = "gemini_request")]
     Gemini {
+        request: Box<crate::GeminiRequest>,
+    },
+    GeminiRequestDetailed {
         request: Box<crate::GeminiRequest>,
     },
     AnthropicMessages {
         request: crate::AnthropicMessages,
     },
+    AnthropicMessagesDetailed {
+        request: crate::AnthropicMessages,
+    },
     Chat {
         request: crate::ChatRequest,
+    },
+    ChatDetailed {
+        request: crate::ChatRequest,
+    },
+    OpenaiResponses {
+        request: crate::ResponsesRequest,
+    },
+    #[serde(rename = "count_request")]
+    Structured {
+        request: crate::Request,
     },
     Text {
         text: String,
@@ -72,6 +92,22 @@ enum Request {
         frames: u64,
         sample_rate: u32,
         direction: AudioDirection,
+        #[serde(default)]
+        allow_resample: bool,
+    },
+    AudioFile {
+        path: PathBuf,
+        direction: AudioDirection,
+        #[serde(default)]
+        allow_resample: bool,
+    },
+    Video {
+        duration_ms: u64,
+        fps: Option<f64>,
+        width: Option<u32>,
+        height: Option<u32>,
+        #[serde(default)]
+        detail: Detail,
     },
     WavFile {
         path: PathBuf,
@@ -107,9 +143,19 @@ fn dispatch(counter: &Counter, input: &str) -> Result<Value, Error> {
         } => json!(planner.plan(&tokens, order)?),
         Request::Truncate { text, budget } => json!(counter.truncate(&text, budget)?),
         Request::Chunks { text, budget } => json!(counter.chunks(&text, budget)?),
+        Request::ChunkWith { text, options } => json!(counter.chunk_with(&text, options)?),
         Request::Gemini { request } => json!(counter.gemini_request(&request)?),
+        Request::GeminiRequestDetailed { request } => {
+            json!(counter.gemini_request_detailed(&request)?)
+        }
         Request::AnthropicMessages { request } => json!(counter.anthropic_messages(&request)?),
+        Request::AnthropicMessagesDetailed { request } => {
+            json!(counter.anthropic_messages_detailed(&request)?)
+        }
         Request::Chat { request } => json!(counter.chat(&request)?),
+        Request::ChatDetailed { request } => json!(counter.chat_detailed(&request)?),
+        Request::OpenaiResponses { request } => json!(counter.openai_responses(&request)?),
+        Request::Structured { request } => json!(counter.count_request(&request)?),
         Request::Text { text, calibration } => json!(match calibration {
             Some(profile) => counter.calibrated_text(&text, &profile)?,
             None => counter.text(&text)?,
@@ -129,7 +175,20 @@ fn dispatch(counter: &Counter, input: &str) -> Result<Value, Error> {
             frames,
             sample_rate,
             direction,
-        } => json!(counter.audio(frames, sample_rate, direction)?),
+            allow_resample,
+        } => json!(counter.audio_resampled(frames, sample_rate, direction, allow_resample)?),
+        Request::AudioFile {
+            path,
+            direction,
+            allow_resample,
+        } => json!(counter.audio_file(path, direction, allow_resample)?),
+        Request::Video {
+            duration_ms,
+            fps,
+            width,
+            height,
+            detail,
+        } => json!(counter.video(duration_ms, fps, width, height, detail)?),
         Request::WavFile { path, direction } => json!(counter.wav_file(path, direction)?),
         Request::PdfFile { path } => json!(counter.pdf_file(path)?),
     })
@@ -154,7 +213,12 @@ fn trap<T>(f: impl FnOnce() -> Result<T, Error>) -> Result<T, Error> {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn lexcount_v1_open(
+pub extern "C" fn lexcount_v2_abi_version() -> u32 {
+    2
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn lexcount_v2_open(
     id: *const c_char,
     cache: *const c_char,
     strict: u8,
@@ -181,6 +245,22 @@ pub unsafe extern "C" fn lexcount_v1_open(
         Ok(())
     }) {
         Ok(()) => ptr::null_mut(),
+        Err(e) => output(json!({"error":e.to_string()})),
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn lexcount_v2_counter_info(handle: *const Counter) -> *mut c_char {
+    match trap(|| {
+        let counter =
+            unsafe { handle.as_ref() }.ok_or_else(|| Error::Invalid("closed counter".into()))?;
+        Ok(json!({
+            "model": counter.model().id,
+            "quality": counter.text_quality(),
+            "method": counter.text_method(),
+        }))
+    }) {
+        Ok(v) => output(v),
         Err(e) => output(json!({"error":e.to_string()})),
     }
 }
@@ -223,7 +303,7 @@ pub unsafe extern "C" fn lexcount_v2_pool_close(pool: *mut crate::CounterPool) {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn lexcount_v1_count(
+pub unsafe extern "C" fn lexcount_v2_count(
     handle: *const Counter,
     request: *const c_char,
 ) -> *mut c_char {
@@ -237,20 +317,20 @@ pub unsafe extern "C" fn lexcount_v1_count(
     }
 }
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn lexcount_v1_close(handle: *mut Counter) {
+pub unsafe extern "C" fn lexcount_v2_close(handle: *mut Counter) {
     if !handle.is_null() {
         drop(unsafe { Box::from_raw(handle) })
     }
 }
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn lexcount_v1_free(s: *mut c_char) {
+pub unsafe extern "C" fn lexcount_v2_free(s: *mut c_char) {
     if !s.is_null() {
         drop(unsafe { CString::from_raw(s) })
     }
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn lexcount_v1_text(
+pub unsafe extern "C" fn lexcount_v2_text(
     handle: *const Counter,
     utf8: *const u8,
     len: usize,
@@ -374,6 +454,11 @@ enum Media {
     Wav {
         direction: AudioDirection,
     },
+    Audio {
+        direction: AudioDirection,
+        #[serde(default)]
+        allow_resample: bool,
+    },
     Pdf {},
 }
 
@@ -394,7 +479,11 @@ pub unsafe extern "C" fn lexcount_v2_media(
         Ok(match media {
             Media::Image { detail } => json!(counter.image_bytes(bytes, detail)?),
             Media::Wav { direction } => json!(counter.wav_bytes(bytes, direction)?),
-            Media::Pdf {} => json!(counter.pdf(bytes)?),
+            Media::Audio {
+                direction,
+                allow_resample,
+            } => json!(counter.audio_bytes(bytes, direction, allow_resample)?),
+            Media::Pdf {} => json!(counter.pdf_bytes(bytes)?),
         })
     }) {
         Ok(value) => output(value),
@@ -422,13 +511,21 @@ mod tests {
                 )
             };
             assert!(!error.is_null());
-            unsafe { lexcount_v1_free(error) };
+            unsafe { lexcount_v2_free(error) };
             assert_eq!(counts, [91, 92]);
         }
         let mut out = 42;
         let error = unsafe { lexcount_v2_text_tokens(&c, [0xff].as_ptr(), 1, &mut out) };
         assert!(!error.is_null());
-        unsafe { lexcount_v1_free(error) };
+        unsafe { lexcount_v2_free(error) };
         assert_eq!(out, 42);
+        assert_eq!(lexcount_v2_abi_version(), 2);
+        let info_ptr = unsafe { lexcount_v2_counter_info(&c) };
+        let info: Value =
+            serde_json::from_str(unsafe { CStr::from_ptr(info_ptr) }.to_str().unwrap()).unwrap();
+        unsafe { lexcount_v2_free(info_ptr) };
+        assert_eq!(info["model"], "gpt-4o");
+        assert_eq!(info["quality"], "exact");
+        assert_eq!(info["method"], "o200k_base");
     }
 }

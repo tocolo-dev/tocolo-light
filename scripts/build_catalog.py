@@ -351,10 +351,37 @@ for name, model in models.items():
     if limits:
         model["limits"] = limits
     cost = record.get("cost", {})
-    if "input" in cost and "output" in cost and cost.keys() <= fields:
-        scaled = {k: Decimal(str(v)) * 1_000_000 for k, v in cost.items()}
-        if all(v >= 0 and v == v.to_integral_value() for v in scaled.values()):
-            prices[name] = {k: int(v) for k, v in scaled.items()}
+    if "input" in cost:
+        scaled = {}
+        ok = True
+        for k, v in cost.items():
+            if k in fields and isinstance(v, (int, float)):
+                val = Decimal(str(v)) * 1_000_000
+                if val >= 0 and val == val.to_integral_value():
+                    scaled[k] = int(val)
+                else:
+                    ok = False
+                    break
+            elif k == "context_over_200k" and isinstance(v, dict):
+                scaled["long_context_threshold"] = 200_000
+                for sub_k, dest_k in (
+                    ("input", "long_input"),
+                    ("output", "long_output"),
+                    ("cache_read", "long_cache_read"),
+                    ("cache_write", "long_cache_write"),
+                ):
+                    if sub_k in v and isinstance(v[sub_k], (int, float)):
+                        val = Decimal(str(v[sub_k])) * 1_000_000
+                        if val >= 0 and val == val.to_integral_value():
+                            scaled[dest_k] = int(val)
+                        else:
+                            ok = False
+                            break
+            else:
+                ok = False
+                break
+        if ok and scaled:
+            prices[name] = scaled
 (ROOT / "data/pricing.json").write_text(
     json.dumps(
         {

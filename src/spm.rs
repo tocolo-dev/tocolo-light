@@ -50,7 +50,7 @@ impl Ord for Score {
 }
 
 impl Processor {
-    pub(crate) fn load(repo: &str, bytes: &[u8]) -> Result<Self, Error> {
+    pub(crate) fn load(bytes: &[u8]) -> Result<Self, Error> {
         let sp = SentencePieceProcessor::from_serialized_model(bytes)
             .map_err(|e| Error::Artifact(e.to_string()))?;
         let pieces = sp.model().pieces();
@@ -78,12 +78,7 @@ impl Processor {
             )
         };
         let byte_fallback = pieces.iter().any(|p| p.kind == PieceType::Byte);
-        // These pinned protobufs specify identity normalization with escaped
-        // spaces and no dummy prefix, whitespace collapse, or charsmap.
-        let identity_spaces = matches!(
-            repo,
-            "can1357/oh-my-pi-gemini4" | "google/gemma_pytorch" | "google/gemma_pytorch-gemma2"
-        );
+        let identity_spaces = has_identity_space_normalizer(bytes)?;
         Ok(Self {
             sp,
             user_pieces,
@@ -208,5 +203,116 @@ impl Processor {
             i = s.next;
         }
         Ok(count)
+    }
+}
+
+/// Inspect ModelProto.normalizer_spec (field 3) directly from protobuf wire bytes.
+/// Returns true when the model uses identity normalization with escaped spaces and
+/// neither dummy prefix nor whitespace collapsing or a precompiled charsmap.
+fn has_identity_space_normalizer(bytes: &[u8]) -> Result<bool, Error> {
+    let mut name = "";
+    let mut has_charsmap = false;
+    let mut add_dummy_prefix = true;
+    let mut remove_extra_whitespaces = true;
+    let mut escape_whitespaces = true;
+
+    let mut pos = 0;
+    while pos < bytes.len() {
+        let key = read_varint(bytes, &mut pos)?;
+        let field = key >> 3;
+        let wire = key & 7;
+        if field == 3 && wire == 2 {
+            let sub = read_bytes(bytes, &mut pos)?;
+            let mut spos = 0;
+            while spos < sub.len() {
+                let skey = read_varint(sub, &mut spos)?;
+                let sfield = skey >> 3;
+                let swire = skey & 7;
+                match (sfield, swire) {
+                    (1, 2) => {
+                        let raw = read_bytes(sub, &mut spos)?;
+                        name =
+                            std::str::from_utf8(raw).map_err(|e| Error::Artifact(e.to_string()))?;
+                    }
+                    (2, 2) => {
+                        has_charsmap = !read_bytes(sub, &mut spos)?.is_empty();
+                    }
+                    (3, 0) => add_dummy_prefix = read_varint(sub, &mut spos)? != 0,
+                    (4, 0) => remove_extra_whitespaces = read_varint(sub, &mut spos)? != 0,
+                    (5, 0) => escape_whitespaces = read_varint(sub, &mut spos)? != 0,
+                    _ => skip_wire(sub, &mut spos, swire)?,
+                }
+            }
+        } else {
+            skip_wire(bytes, &mut pos, wire)?;
+        }
+    }
+    Ok((name == "identity" || name.is_empty())
+        && !has_charsmap
+        && !add_dummy_prefix
+        && !remove_extra_whitespaces
+        && escape_whitespaces)
+}
+
+fn read_varint(bytes: &[u8], pos: &mut usize) -> Result<u64, Error> {
+    let mut value = 0u64;
+    let mut shift = 0u32;
+    loop {
+        let b = *bytes
+            .get(*pos)
+            .ok_or_else(|| Error::Artifact("truncated SentencePiece protobuf".into()))?;
+        *pos += 1;
+        if shift >= 64 {
+            return Err(Error::Artifact(
+                "varint overflow in SentencePiece protobuf".into(),
+            ));
+        }
+        value |= u64::from(b & 0x7f) << shift;
+        if b & 0x80 == 0 {
+            return Ok(value);
+        }
+        shift += 7;
+    }
+}
+
+fn read_bytes<'a>(bytes: &'a [u8], pos: &mut usize) -> Result<&'a [u8], Error> {
+    let len = usize::try_from(read_varint(bytes, pos)?)
+        .map_err(|_| Error::Artifact("oversized SentencePiece field".into()))?;
+    let end = pos
+        .checked_add(len)
+        .filter(|&end| end <= bytes.len())
+        .ok_or_else(|| Error::Artifact("truncated SentencePiece field".into()))?;
+    let out = &bytes[*pos..end];
+    *pos = end;
+    Ok(out)
+}
+
+fn skip_wire(bytes: &[u8], pos: &mut usize, wire: u64) -> Result<(), Error> {
+    match wire {
+        0 => {
+            read_varint(bytes, pos)?;
+            Ok(())
+        }
+        1 => {
+            *pos = pos
+                .checked_add(8)
+                .filter(|&e| e <= bytes.len())
+                .ok_or_else(|| Error::Artifact("truncated 64-bit SentencePiece field".into()))?;
+            Ok(())
+        }
+        2 => {
+            read_bytes(bytes, pos)?;
+            Ok(())
+        }
+        5 => {
+            *pos = pos
+                .checked_add(4)
+                .filter(|&e| e <= bytes.len())
+                .ok_or_else(|| Error::Artifact("truncated 32-bit SentencePiece field".into()))?;
+            Ok(())
+        }
+        _ => Err(Error::Artifact(format!(
+            "unsupported protobuf wire type {wire}"
+        ))),
     }
 }

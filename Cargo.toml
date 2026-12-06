@@ -32,18 +32,31 @@ path = "src/main.rs"
 required-features = ["cli"]
 
 [features]
-default = ["media", "portable-spm"]
-cli = ["dep:clap", "dep:tempfile", "media"]
-ffi = ["media"]
+default = ["fs", "media", "portable-spm"]
+fs = []
+cli = ["fs", "dep:clap", "dep:tempfile", "media"]
+ffi = ["fs", "media"]
 media = ["image", "pdf", "wav"]
 image = ["dep:imagesize"]
 pdf = ["dep:lopdf"]
 wav = ["dep:hound"]
+parallel = ["dep:rayon"]
 native-spm = ["dep:sentencepiece"]
 portable-spm = ["dep:sentencepiece-rs", "dep:aho-corasick"]
-wasm = ["portable-spm", "dep:wasm-bindgen", "tokenizers/unstable_wasm"]
+wasm = ["portable-spm", "image", "wav", "dep:wasm-bindgen", "tokenizers/unstable_wasm"]
+
+[profile.dev.package.ruzstd]
+opt-level = 3
+
+[profile.dev.package.unicode-normalization]
+opt-level = 3
+
+[profile.release]
+lto = "thin"
+strip = "symbols"
 
 [dependencies]
+rayon = { version = "1.12", optional = true }
 tempfile = { version = "3", optional = true }
 aho-corasick = { version = "1", optional = true }
 sentencepiece-rs = { version = "=0.2.2", optional = true }

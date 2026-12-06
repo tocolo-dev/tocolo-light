@@ -1,31 +1,72 @@
 # Lexcount
 
-Lexcount is a Rust library for counting tokens inside an application. Python, Node.js, TypeScript, C and WebAssembly consumers use the same counting code. Counting runs offline. Model weights and API credentials are unnecessary.
+Lexcount is an MIT-licensed, pure-Rust library for **offline, model-aware token counting, request budgeting, and cost estimation**. Rust, Python, Node.js, TypeScript, C, and WebAssembly consumers share the same compiled counting core. Counting makes **zero network calls** and requires no API keys or model weights.
 
-The catalog covers **424 model identifiers**, including GPT, Claude, Gemini, Qwen, MiniMax, Kimi, Amazon Ergo, DeepSeek, embedding models and speech models. It includes 92 audio, 71 image and 24 PDF profiles. Each result identifies its method and whether it is exact, a documented formula, or an estimate. The catalog distinguishes checkpoint identifiers from hosted aliases. [All model IDs](docs/models.md) · [Accuracy and evidence by family](docs/coverage.md)
+The catalog covers **424 model identifiers** across OpenAI, Anthropic, Google, Qwen/Alibaba, Mistral, DeepSeek, Kimi/Moonshot, GLM/Z.ai, MiniMax, Cohere, Amazon Bedrock/Ergo, xAI, Meta, NVIDIA, and speech/embedding checkpoints—including **92 audio, 71 image, and 24 PDF profiles**. Every count explicitly reports `quality` (`exact`, `formula`, or `estimate`) and `method`. [All model IDs](docs/models.md) · [Accuracy & coverage](docs/coverage.md) · [Agent & contributor guide](AGENTS.md)
 
-## Rust
+## Key Capabilities
 
-From a checkout, add `lexcount = { path = "../lexcount" }` to the consuming application's dependencies. The default build includes portable SentencePiece and media readers. The CLI and C ABI are opt-in Cargo features.
+- **Exact & Model-Aware Text Counting**: Bundled `o200k_base`/`cl100k_base`, pure-Rust SentencePiece (zero CMake/C++), Hugging Face `tokenizer.json`, Tekken/tiktoken ranked BPE, reconstructed Claude DFA, Gemini 4, Grok, Kimi, DashScope, and Inkling H200K—plus `Counter::from_tokenizer_bytes` for arbitrary unlisted/private tokenizers.
+- **Structured Requests & Tools**: Canonical `Request` / `RequestCount` with itemized breakdowns (`text`, `framing`, `tools`, `response_format`, `images`, `audio`, `pdf`, `video`, `warnings`) plus adapters for **OpenAI Chat Completions & Responses**, **Anthropic Messages**, **Google Gemini `generateContent`**, and open-weight multi-turn chat templates.
+- **Batching, Shaping, Limits & Streaming**: Fast `text_batch` (with optional `rayon` parallelism), O(1)-short-circuited `fits()`, incremental `truncate()`, overlapped & boundary-aware `chunk_with()`, cost-capped `BatchPlanner`, `ModelLimits::check()`, and O(N) incremental `StreamCounter` for live SSE deltas.
+- **Overridable Offline Cost Analysis**: Exact integer trillionths-of-a-dollar `PriceSheet` supporting bundled snapshots, custom/merged sheets, batch discounts, and long-context threshold tiers.
+- **Multimodal Inputs**: Image dimensions/headers (bytes & files), native PDFs (with scanned-PDF warnings), PCM/WAV/FLAC/OGG-Opus/MP3 audio header probing (with opt-in sample-rate resampling), and video frame estimation.
+- **Smart Alias Resolution**: Resolves exact IDs, case-insensitive matches, gateway/provider prefixes (`openai/gpt-4o`, `openrouter/openai/gpt-4o`, `alibaba/Qwen3-8B`), and dated snapshots (automatically downgrading snapshot fallbacks to `estimate`).
+
+## Rust Quickstart
+
+```toml
+[dependencies]
+lexcount = { path = "../lexcount" }
+# Optional features: cli, ffi, parallel, wasm, native-spm
+# Minimal text-only / no-fs build: default-features = false, features = ["portable-spm"]
+```
 
 ```rust
-use lexcount::{Counter, Options};
+use lexcount::{
+    BatchOrder, BatchPlanner, ChunkBoundary, ChunkOptions, Counter, Options, PriceSheet, Rates,
+    Usage,
+};
 
 fn main() -> Result<(), lexcount::Error> {
     let counter = Counter::new("gpt-4o", Options::default())?;
     assert_eq!(counter.text("hello world")?.tokens, 2);
-    let tokens = counter.text_batch(&["hello world", ""])?;
-    assert_eq!(tokens, [2, 0]);
+
+    // Batch counting, context checks, and deterministic bin-packing
+    let tokens = counter.text_batch(&["hello world", "summarize this"])?;
     assert_eq!(counter.check_context(tokens[0], 256)?.fits, Some(true));
+    let batches = BatchPlanner { max_tokens: 256, max_items: 8, overhead_tokens: 0 }
+        .plan(&tokens, BatchOrder::FirstFitDecreasing)?;
+    assert_eq!(batches.len(), 1);
+
+    // Overlapped, paragraph-aware chunking & streaming delta counting
+    let chunks = counter.chunk_with(
+        "Para one.\n\nPara two.",
+        ChunkOptions { max_tokens: 16, overlap_tokens: 2, boundary: ChunkBoundary::Paragraph },
+    )?;
+    assert!(!chunks.is_empty());
+
+    let mut stream = counter.stream();
+    stream.push("Hello ")?;
+    stream.push("world")?;
+    assert_eq!(stream.tokens()?, 2);
+
+    // User-overridable exact-precision cost estimation
+    let sheet = PriceSheet::empty("contract").with_model(
+        "gpt-4o",
+        Rates { input: Some(2_500_000), output: Some(10_000_000), batch_discount_bps: Some(5_000), ..Default::default() },
+    );
+    let cost = counter.estimate_cost(&Usage { input: 1_000, output: 200, batch: true, ..Default::default() }, Some(&sheet))?;
+    assert_eq!(cost.tier, "batch");
     Ok(())
 }
 ```
 
-A `Counter` can be shared across threads. Use a `CounterPool` to open several models with shared verified artifacts. For in-memory storage, pass pinned bytes to `Counter::from_artifact_bytes`. Setting `exact_text: true` rejects raw-text estimates, including a missing external vocabulary.
+Use `CounterPool` to share loaded verified tokenizers across models/threads, `Counter::from_artifact_bytes` for in-memory pinned artifacts, or `Counter::from_tokenizer_bytes` for private/unlisted tokenizers. Setting `exact_text: true` rejects any proxy or snapshot fallback.
 
-## Python and TypeScript
+## Python & Node.js / TypeScript
 
-Build the wheel and npm archive for the current platform with Rust, Python 3.11+, Node 20+ and npm. Install them from the checkout. The wheel supports Python 3.10 and later.
+Build host-native packages from the checkout (requires Rust, Python 3.11+, Node 20+, npm; no CMake/C++ needed):
 
 ```sh
 python3 scripts/package_native.py
@@ -34,56 +75,66 @@ npm install ./dist/lexcount-native-2.0.0-*.tgz
 ```
 
 ```python
-from lexcount import Counter
+from lexcount import Counter, CounterPool
 
 with Counter("gpt-4o") as model:
-    prompts = ["hello world", "こんにちは"]
-    print(model.text_batch(prompts))
-    print(model.chat({"messages": [{"role": "user", "content": prompts[0]}]}))
+    counts = model.text_batch(["hello world", "こんにちは"])
+    req = model.chat_detailed({
+        "temperature": 0.2,
+        "messages": [{"role": "developer", "content": "Be brief."}, {"role": "user", "content": "Hi"}],
+    })
+    print(req["total"], req["breakdown"])
     print(model.cost({"input": 1_000, "output": 100})["total_usd"])
 ```
 
 ```ts
 import { Counter } from "lexcount-native";
 
-const counter = new Counter("gpt-4o");
-try {
-  const counts = counter.textBatch(["hello world", "こんにちは"]);
-  console.log(counter.planBatch(counts, { max_tokens: 256, max_items: 8 }));
-} finally {
-  counter.close();
-}
+using counter = new Counter("gpt-4o");
+const counts = counter.textBatch(["hello world", "こんにちは"]);
+console.log(counter.planBatch(counts, { max_tokens: 256, max_items: 8 }));
+console.log(counter.chunkWith("one two three four", { maxTokens: 3, overlapTokens: 1 }));
 ```
 
-The packages expose catalog lookup, multi-turn counts on supported profiles, context checks, cost estimates, text shaping, and both paths and byte buffers for media. Node calls are synchronous. A worker thread can handle large documents without blocking an event loop. [Application guide](docs/application.md) · [TypeScript definitions](bindings/node/index.d.ts) · [Python types](bindings/python/lexcount/__init__.pyi) · [C header](bindings/include/lexcount.h)
+See [docs/application.md](docs/application.md), [Python stubs](bindings/python/lexcount/__init__.pyi), [TypeScript definitions](bindings/node/index.d.ts), and the unified `lexcount_v2_*` [C header](bindings/include/lexcount.h).
 
-## Provision a tokenizer
+## WebAssembly
 
-Bundled counters work immediately. For an external tokenizer, install the CLI from the checkout and provision only the selected artifact. The install command verifies the digest and byte length before replacing the cache entry. A local import accepts `--file /path/to/tokenizer`. The cache can be copied to a disconnected deployment.
+```sh
+cargo build --locked --release --target wasm32-unknown-unknown --no-default-features --features wasm
+python3 scripts/package_wasm.py   # emits dist/lexcount-wasm-2.0.0.tgz
+```
+
+WASM exposes bundled tokenizers, `Counter.fromArtifact`, `Counter.fromTokenizer`, batching, chunking, context/cost checks, image/audio/video header counting, and all structured request adapters. See [docs/application.md#webassembly](docs/application.md#webassembly).
+
+## CLI & Offline Tokenizer Cache
 
 ```sh
 cargo install --path . --locked --features cli
-lexcount --cache ./tokenizers cache install Qwen/Qwen3-8B
-lexcount --cache ./tokenizers --exact-text text Qwen/Qwen3-8B '你好，世界'
+
+# Provision, verify, prune, or bundle verified artifacts for air-gapped servers
+lexcount --cache ./tokenizers cache install Qwen/Qwen3-8B          # uses HF_TOKEN if set for gated repos
 lexcount --cache ./tokenizers cache status Qwen/Qwen3-8B
+lexcount --cache ./tokenizers cache verify
+lexcount --cache ./tokenizers cache prune
+lexcount --cache ./tokenizers cache bundle -o airgap.lxc Qwen/Qwen3-8B
+lexcount --cache ./offline_cache cache import airgap.lxc
+
+# Count text, structured requests, media, context, and cost (JSON on stdout)
+lexcount --cache ./tokenizers --exact-text text Qwen/Qwen3-8B '你好，世界'
+lexcount context gpt-4o 120000 4096
+lexcount audio-file gpt-realtime-2.1 clip.flac input --allow-resample
+lexcount video gemini-2.5-pro 10000 --fps 1.0
 ```
 
-Pass the cache directory when opening counters. Without an installed artifact, raw counting uses a labeled fallback unless exact text is required. Corrupt files return an error. The installer reports the revision, license and source URL. [Artifact manifest](data/artifacts.json)
-
-## Coverage and verification
-
-| Input or operation | What Lexcount counts |
-| --- | --- |
-| Raw text | Ordinary input for the selected tokenizer or model-specific estimate |
-| Chat and tools | Selected GPT-4o Chat Completions, Amazon Ergo conversations, Claude Messages and Google SDK text requests. Many more models have a measured single-user profile. [Request profiles](docs/application.md#structured-requests) |
-| Image, PDF, audio | Model-specific contributions from image dimensions, PDF processing, PCM frames or WAV headers. [Units and limitations](docs/architecture.md) |
-| Context and cost | Published limits for 238 IDs and flat snapshot prices for 192. Callers can supply private limits and rate sheets. [Budgeting and pricing](docs/application.md#budgeting-and-pricing) |
-
-The release suite runs offline once Cargo dependencies and the tokenizer cache are present. The repository includes standalone evaluation scripts and archived public measurements. The distribution build excludes the research datasets. [Verification results](docs/verification.md) · [WebAssembly build](docs/application.md#webassembly) · [Release changes](CHANGELOG.md)
+## Testing & Verification
 
 ```sh
-cargo test --release --locked --features cli,ffi
-LEXCOUNT_TEST_CACHE=/path/to/full/cache cargo test --release --locked --features cli,ffi -- --include-ignored
+cargo fmt --check
+cargo clippy --locked --all-targets --features cli,ffi,parallel -- -D warnings
+cargo test --locked --features cli,ffi,parallel
+cargo test --release --locked --features cli,ffi,parallel --lib   # includes exhaustive 39,850-input Claude sweep
+LEXCOUNT_TEST_CACHE=/path/to/cache cargo test --release --locked --features cli,ffi,parallel -- --include-ignored
 ```
 
-Original code is MIT licensed. Third-party code and external tokenizer artifacts retain their own licenses. [License](LICENSE) · [Notices](NOTICE)
+[Release verification](docs/verification.md) · [Architecture](docs/architecture.md) · [Changelog](CHANGELOG.md) · [License](LICENSE) · [Notices](NOTICE)

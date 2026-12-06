@@ -201,11 +201,21 @@ with Counter("gpt-4o") as c:
     ]
     for case in json.loads((fixtures / "openai_chat.json").read_text()):
         assert c.chat(case["request"])["tokens"] == case["tokens"]
+    detailed = c.chat_detailed(
+        {
+            "temperature": 0.2,
+            "messages": [{"role": "developer", "content": "Be brief."}, {"role": "user", "content": "hi"}],
+        }
+    )
+    assert detailed["total"] == sum(detailed["breakdown"].values())
+    assert c.openai_responses({"instructions": "Terse", "input": "hello world"})["total"] > 2
+    assert c.chunk_with("one two three four five six", max_tokens=3, overlap_tokens=1, boundary="token")[0]["tokens"] <= 3
+    assert c.video(2000, fps=1.0, width=1024, height=1024, detail="high")["tokens"] == 1530
     img = fixtures / "square.png"
     assert c.image_bytes(memoryview(img.read_bytes())) == c.image_file(img)
 with Counter("gemini-embedding-2") as c:
     pdf = fixtures / "two-pages.pdf"
-    assert c.pdf_bytes(pdf.read_bytes()) == c.pdf(pdf)
+    assert c.pdf_bytes(pdf.read_bytes()) == c.pdf_file(pdf) == c.pdf(pdf)
     wav = fixtures / "silence.wav"
     assert c.wav_bytes(wav.read_bytes(), "input") == c.wav_file(wav, "input")
 

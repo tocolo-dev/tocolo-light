@@ -1,0 +1,376 @@
+//! Anthropic Messages API request accounting (single-user, multi-turn, tools, images, PDFs).
+use crate::request::{
+    ContentPart, CountBreakdown, Message, Request, RequestCount, Role, ToolCall, ToolDefinition,
+    count_part,
+};
+use crate::{Backend, Count, Counter, Detail, Error, Quality};
+use base64::Engine as _;
+use serde::Deserialize;
+use serde_json::Value;
+
+#[derive(Debug, Deserialize)]
+pub struct AnthropicMessages {
+    model: Option<String>,
+    system: Option<Content>,
+    messages: Vec<AnthropicMessage>,
+    #[serde(default)]
+    tools: Vec<AnthropicTool>,
+}
+
+#[derive(Debug, Deserialize)]
+struct AnthropicMessage {
+    role: String,
+    content: Content,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+enum Content {
+    String(String),
+    Blocks(Vec<Block>),
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum Block {
+    Text {
+        text: String,
+    },
+    Thinking {
+        thinking: String,
+    },
+    ToolUse {
+        id: Option<String>,
+        name: String,
+        #[serde(default)]
+        input: Value,
+    },
+    ToolResult {
+        #[serde(default)]
+        content: Option<ToolResultContent>,
+    },
+    Image {
+        source: MediaSource,
+    },
+    Document {
+        source: MediaSource,
+    },
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+enum ToolResultContent {
+    String(String),
+    Blocks(Vec<Block>),
+}
+
+#[derive(Debug, Deserialize)]
+struct MediaSource {
+    #[serde(rename = "type")]
+    kind: String,
+    media_type: Option<String>,
+    data: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct AnthropicTool {
+    name: String,
+    #[serde(default)]
+    description: Option<String>,
+    #[serde(default)]
+    input_schema: Option<Value>,
+}
+
+impl Content {
+    fn plain(&self) -> Option<&str> {
+        match self {
+            Self::String(s) => Some(s),
+            Self::Blocks(blocks) => match blocks.as_slice() {
+                [Block::Text { text }] => Some(text),
+                _ => None,
+            },
+        }
+    }
+}
+
+fn push_block(
+    block: &Block,
+    parts: &mut Vec<ContentPart>,
+    tool_calls: &mut Vec<ToolCall>,
+    reasoning: &mut Option<String>,
+) -> Result<(), Error> {
+    match block {
+        Block::Text { text } => parts.push(ContentPart::Text { text: text.clone() }),
+        Block::Thinking { thinking } => {
+            reasoning.get_or_insert_with(String::new).push_str(thinking);
+        }
+        Block::ToolUse { id, name, input } => {
+            tool_calls.push(ToolCall {
+                id: id.clone(),
+                name: name.clone(),
+                arguments: input.to_string(),
+            });
+        }
+        Block::ToolResult { content } => match content {
+            Some(ToolResultContent::String(s)) => {
+                parts.push(ContentPart::Text { text: s.clone() });
+            }
+            Some(ToolResultContent::Blocks(blocks)) => {
+                for b in blocks {
+                    push_block(b, parts, tool_calls, reasoning)?;
+                }
+            }
+            None => {}
+        },
+        Block::Image { source } => {
+            if source.kind != "base64" {
+                return Err(Error::Unsupported(
+                    "only base64 Anthropic image sources are supported offline".into(),
+                ));
+            }
+            let data = source
+                .data
+                .as_deref()
+                .ok_or_else(|| Error::Invalid("missing Anthropic image data".into()))?;
+            let bytes = base64::engine::general_purpose::STANDARD
+                .decode(data.trim())
+                .map_err(|e| Error::Invalid(format!("invalid Anthropic image base64: {e}")))?;
+            parts.push(ContentPart::ImageBytes {
+                data: bytes,
+                detail: Detail::Auto,
+            });
+        }
+        Block::Document { source } => {
+            if source.kind != "base64" {
+                return Err(Error::Unsupported(
+                    "only base64 Anthropic document sources are supported offline".into(),
+                ));
+            }
+            let data = source
+                .data
+                .as_deref()
+                .ok_or_else(|| Error::Invalid("missing Anthropic document data".into()))?;
+            let bytes = base64::engine::general_purpose::STANDARD
+                .decode(data.trim())
+                .map_err(|e| Error::Invalid(format!("invalid Anthropic document base64: {e}")))?;
+            if source.media_type.as_deref().unwrap_or("application/pdf") == "application/pdf" {
+                parts.push(ContentPart::PdfBytes { data: bytes });
+            } else {
+                let text = String::from_utf8(bytes)
+                    .map_err(|e| Error::Invalid(format!("non-UTF-8 text document: {e}")))?;
+                parts.push(ContentPart::Text { text });
+            }
+        }
+    }
+    Ok(())
+}
+
+struct ParsedContent {
+    parts: Vec<ContentPart>,
+    calls: Vec<ToolCall>,
+    reasoning: Option<String>,
+}
+
+fn content_to_parts(content: &Content) -> Result<ParsedContent, Error> {
+    let mut parts = Vec::new();
+    let mut calls = Vec::new();
+    let mut reasoning = None;
+    match content {
+        Content::String(s) => parts.push(ContentPart::Text { text: s.clone() }),
+        Content::Blocks(blocks) => {
+            for b in blocks {
+                push_block(b, &mut parts, &mut calls, &mut reasoning)?;
+            }
+        }
+    }
+    Ok(ParsedContent {
+        parts,
+        calls,
+        reasoning,
+    })
+}
+
+/// Measured base frame overhead for a Claude model family.
+fn claude_base_overhead(counter: &Counter) -> u64 {
+    match counter.text_method() {
+        "claude_v4_7_r2" => 11,
+        "claude_v4_8_r2" | "claude_v5_r2" => 6,
+        "claude_fable_v5_1_r2" | "claude_v5_5_r2" => 8,
+        _ => 7, // ctok_v3_r2 (Claude 4.5 Haiku/Sonnet/Opus)
+    }
+}
+
+pub(crate) fn count_canonical(counter: &Counter, request: &Request) -> Result<RequestCount, Error> {
+    if request.messages.is_empty() {
+        return Err(Error::Invalid(
+            "Anthropic Messages requires at least one message".into(),
+        ));
+    }
+    // Single plain user turn with no system/tools delegates to the calibrated single-user path.
+    if request.system.is_none()
+        && request.tools.is_empty()
+        && request.response_format.is_none()
+        && let [msg] = request.messages.as_slice()
+        && msg.role == Role::User
+        && msg.tool_calls.is_empty()
+        && let [ContentPart::Text { text }] = msg.content.as_slice()
+        && counter.model().single_user
+    {
+        return crate::request::single_user_request_count(counter, text);
+    }
+
+    let mut breakdown = CountBreakdown::default();
+    let mut warnings = Vec::new();
+
+    // Base frame + 3 tokens per additional turn matches Haiku 4.5 measured receipts
+    // (1 turn + system => 7; 3 turns without system => 7 + 2*3 = 13).
+    let base = claude_base_overhead(counter);
+    let extra_turns = request.messages.len().saturating_sub(1) as u64;
+    breakdown.framing += base + extra_turns * 3;
+
+    if let Some(system) = &request.system {
+        for part in system {
+            count_part(counter, part, &mut breakdown, &mut warnings)?;
+        }
+    }
+    for msg in &request.messages {
+        if msg.content.is_empty() && msg.tool_calls.is_empty() {
+            return Err(Error::Invalid("empty Claude message".into()));
+        }
+        for part in &msg.content {
+            if let ContentPart::Text { text } = part
+                && text.is_empty()
+                && msg.content.len() == 1
+                && msg.tool_calls.is_empty()
+            {
+                return Err(Error::Invalid("empty Claude message".into()));
+            }
+            count_part(counter, part, &mut breakdown, &mut warnings)?;
+        }
+        for call in &msg.tool_calls {
+            breakdown.tools +=
+                12 + counter.text_tokens(&call.name)? + counter.text_tokens(&call.arguments)?;
+        }
+        if let Some(reasoning) = &msg.reasoning_content {
+            breakdown.text += counter.text_tokens(reasoning)?;
+        }
+    }
+
+    if !request.tools.is_empty() {
+        // Anthropic injects a system tool-use preamble plus JSON schema serialization per tool.
+        breakdown.tools += 313;
+        for tool in &request.tools {
+            breakdown.tools += 16 + counter.text_tokens(&tool.name)?;
+            if let Some(desc) = &tool.description {
+                breakdown.tools += counter.text_tokens(desc)?;
+            }
+            if let Some(schema) = &tool.parameters {
+                breakdown.tools += counter.text_tokens(&schema.to_string())?;
+            }
+        }
+    }
+    if let Some(schema) = &request.response_format {
+        breakdown.response_format += counter.text_tokens(&schema.to_string())?;
+    }
+
+    let method = if matches!(
+        counter.model().id.as_str(),
+        "claude-haiku-4-5" | "claude-haiku-4-5-20251001"
+    ) && request.tools.is_empty()
+    {
+        format!("anthropic_messages/haiku45_plain/{}", counter.text_method())
+    } else {
+        format!("anthropic_messages/multi_turn/{}", counter.text_method())
+    };
+    Ok(RequestCount {
+        total: breakdown.total(),
+        quality: Quality::Estimate,
+        method,
+        breakdown,
+        warnings,
+    })
+}
+
+impl Counter {
+    /// Count an Anthropic Messages API payload with itemized modality & tool breakdown.
+    pub fn anthropic_messages_detailed(
+        &self,
+        request: &AnthropicMessages,
+    ) -> Result<RequestCount, Error> {
+        if self.model.backend != Backend::Claude {
+            return Err(Error::Unsupported(format!(
+                "Anthropic Messages for {}",
+                self.model.id
+            )));
+        }
+        if request
+            .model
+            .as_ref()
+            .is_some_and(|id| crate::model(id).is_none_or(|m| m.id != self.model.id))
+        {
+            return Err(Error::Invalid("request model differs from counter".into()));
+        }
+        if request.messages.is_empty() {
+            return Err(Error::Invalid(
+                "Anthropic Messages requires at least one message".into(),
+            ));
+        }
+        // Preserve exact single-user path when applicable.
+        if let [message] = request.messages.as_slice()
+            && message.role == "user"
+            && request.system.is_none()
+            && request.tools.is_empty()
+            && self.model.single_user
+            && let Some(text) = message.content.plain()
+        {
+            return crate::request::single_user_request_count(self, text);
+        }
+
+        let system = match &request.system {
+            Some(sys) => Some(content_to_parts(sys)?.parts),
+            None => None,
+        };
+        let mut messages = Vec::with_capacity(request.messages.len());
+        for m in &request.messages {
+            let role = match m.role.as_str() {
+                "user" => Role::User,
+                "assistant" => Role::Assistant,
+                other => {
+                    return Err(Error::Invalid(format!(
+                        "unsupported Anthropic role {other}"
+                    )));
+                }
+            };
+            let parsed = content_to_parts(&m.content)?;
+            messages.push(Message {
+                role,
+                name: None,
+                content: parsed.parts,
+                tool_calls: parsed.calls,
+                tool_call_id: None,
+                reasoning_content: parsed.reasoning,
+            });
+        }
+        let tools = request
+            .tools
+            .iter()
+            .map(|t| ToolDefinition {
+                name: t.name.clone(),
+                description: t.description.clone(),
+                parameters: t.input_schema.clone(),
+            })
+            .collect();
+        let canonical = Request {
+            system,
+            messages,
+            tools,
+            response_format: None,
+        };
+        count_canonical(self, &canonical)
+    }
+
+    /// Count an Anthropic Messages API payload.
+    pub fn anthropic_messages(&self, request: &AnthropicMessages) -> Result<Count, Error> {
+        Ok(self.anthropic_messages_detailed(request)?.to_count())
+    }
+}

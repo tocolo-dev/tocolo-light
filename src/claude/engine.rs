@@ -347,6 +347,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        debug_assertions,
+        ignore = "exhaustive 39,850-input sweep; run with --release or --include-ignored"
+    )]
     fn preserves_normalization_markers_and_counts() {
         // These detect accidental implementation changes; public count replays are documented in docs/claude-messages.md.
         // Fingerprint each stage separately over every Unicode scalar, boundary combinations,

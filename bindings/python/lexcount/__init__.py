@@ -14,20 +14,24 @@ from threading import Condition
 @cache
 def _load(path):
     lib = c.CDLL(os.fspath(path))
-    lib.lexcount_v1_open.argtypes = [
+    lib.lexcount_v2_abi_version.argtypes = []
+    lib.lexcount_v2_abi_version.restype = c.c_uint32
+    lib.lexcount_v2_open.argtypes = [
         c.c_char_p,
         c.c_char_p,
         c.c_uint8,
         c.POINTER(c.c_void_p),
     ]
-    lib.lexcount_v1_open.restype = c.c_void_p
-    lib.lexcount_v1_count.argtypes = [c.c_void_p, c.c_char_p]
-    lib.lexcount_v1_text.argtypes = [c.c_void_p, c.c_char_p, c.c_size_t]
-    lib.lexcount_v1_text.restype = c.c_void_p
-    lib.lexcount_v1_count.restype = c.c_void_p
-    lib.lexcount_v1_close.argtypes = [c.c_void_p]
-    lib.lexcount_v1_free.argtypes = [c.c_void_p]
-    lib.lexcount_v1_close.restype = lib.lexcount_v1_free.restype = None
+    lib.lexcount_v2_open.restype = c.c_void_p
+    lib.lexcount_v2_counter_info.argtypes = [c.c_void_p]
+    lib.lexcount_v2_counter_info.restype = c.c_void_p
+    lib.lexcount_v2_count.argtypes = [c.c_void_p, c.c_char_p]
+    lib.lexcount_v2_text.argtypes = [c.c_void_p, c.c_char_p, c.c_size_t]
+    lib.lexcount_v2_text.restype = c.c_void_p
+    lib.lexcount_v2_count.restype = c.c_void_p
+    lib.lexcount_v2_close.argtypes = [c.c_void_p]
+    lib.lexcount_v2_free.argtypes = [c.c_void_p]
+    lib.lexcount_v2_close.restype = lib.lexcount_v2_free.restype = None
     lib.lexcount_v2_text_tokens.argtypes = [
         c.c_void_p,
         c.c_char_p,
@@ -82,7 +86,7 @@ def _read(lib, pointer):
     try:
         result = json.loads(c.string_at(pointer))
     finally:
-        lib.lexcount_v1_free(pointer)
+        lib.lexcount_v2_free(pointer)
     if isinstance(result, dict) and "error" in result:
         raise ValueError(result["error"])
     return result
@@ -171,7 +175,7 @@ class Counter(_Handle):
         self._initialize(_library(library))
         if "\0" in model or (cache is not None and b"\0" in os.fsencode(cache)):
             raise ValueError("model and cache must be NUL-free")
-        error = self._lib.lexcount_v1_open(
+        error = self._lib.lexcount_v2_open(
             model.encode(),
             os.fsencode(cache) if cache is not None else None,
             exact_text,
@@ -183,15 +187,15 @@ class Counter(_Handle):
         lib = self._lib
         if error:
             _read(lib, error)
-        self._cleanup = weakref.finalize(self, lib.lexcount_v1_close, self._handle)
+        self._cleanup = weakref.finalize(self, lib.lexcount_v2_close, self._handle)
 
-        profile = _read(lib, lib.lexcount_v1_text(self._handle, b"", 0))
+        profile = _read(lib, lib.lexcount_v2_counter_info(self._handle))
         self._method, self._quality = profile["method"], profile["quality"]
 
     def count(self, request):
         data = json.dumps(request).encode()
         with self._use() as handle:
-            return _read(self._lib, self._lib.lexcount_v1_count(handle, data))
+            return _read(self._lib, self._lib.lexcount_v2_count(handle, data))
 
     def text(self, text, calibration=None):
         if calibration is not None:
@@ -235,14 +239,42 @@ class Counter(_Handle):
     def chunks(self, text, budget):
         return self.count({"op": "chunks", "text": text, "budget": budget})
 
+    def chunk_with(self, text, *, max_tokens, overlap_tokens=0, boundary="token"):
+        return self.count(
+            {
+                "op": "chunk_with",
+                "text": text,
+                "options": {
+                    "max_tokens": max_tokens,
+                    "overlap_tokens": overlap_tokens,
+                    "boundary": boundary,
+                },
+            }
+        )
+
     def anthropic_messages(self, request):
         return self.count({"op": "anthropic_messages", "request": request})
+
+    def anthropic_messages_detailed(self, request):
+        return self.count({"op": "anthropic_messages_detailed", "request": request})
 
     def gemini_request(self, request):
         return self.count({"op": "gemini_request", "request": request})
 
+    def gemini_request_detailed(self, request):
+        return self.count({"op": "gemini_request_detailed", "request": request})
+
     def chat(self, request):
         return self.count({"op": "chat", "request": request})
+
+    def chat_detailed(self, request):
+        return self.count({"op": "chat_detailed", "request": request})
+
+    def openai_responses(self, request):
+        return self.count({"op": "openai_responses", "request": request})
+
+    def count_request(self, request):
+        return self.count({"op": "count_request", "request": request})
 
     def check_context(self, input_tokens, reserved_output=0, *, limits=None):
         return self.count(
@@ -285,6 +317,32 @@ class Counter(_Handle):
     def image_bytes(self, data, detail="auto"):
         return self._media(data, {"op": "image", "detail": detail})
 
+    def audio_bytes(self, data, direction, *, allow_resample=False):
+        return self._media(
+            data,
+            {"op": "audio", "direction": direction, "allow_resample": allow_resample},
+        )
+
+    def audio_file(self, path, direction, *, allow_resample=False):
+        return self.count(
+            {
+                "op": "audio_file",
+                "path": os.fspath(path),
+                "direction": direction,
+                "allow_resample": allow_resample,
+            }
+        )
+
+    def video(self, duration_ms, *, fps=None, width=None, height=None, detail="auto"):
+        req = {"op": "video", "duration_ms": duration_ms, "detail": detail}
+        if fps is not None:
+            req["fps"] = fps
+        if width is not None:
+            req["width"] = width
+        if height is not None:
+            req["height"] = height
+        return self.count(req)
+
     def wav_bytes(self, data, direction):
         return self._media(data, {"op": "wav", "direction": direction})
 
@@ -312,13 +370,14 @@ class Counter(_Handle):
             {"op": "image", "width": width, "height": height, "detail": detail}
         )
 
-    def audio(self, frames, sample_rate, direction):
+    def audio(self, frames, sample_rate, direction, *, allow_resample=False):
         return self.count(
             {
                 "op": "audio",
                 "frames": frames,
                 "sample_rate": sample_rate,
                 "direction": direction,
+                "allow_resample": allow_resample,
             }
         )
 
@@ -327,5 +386,8 @@ class Counter(_Handle):
             {"op": "wav_file", "path": os.fspath(path), "direction": direction}
         )
 
-    def pdf(self, path):
+    def pdf_file(self, path):
         return self.count({"op": "pdf_file", "path": os.fspath(path)})
+
+    def pdf(self, path):
+        return self.pdf_file(path)
