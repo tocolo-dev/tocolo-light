@@ -73,7 +73,7 @@ pub struct Count {
 }
 
 enum Engine {
-    GrokEmoji,
+    GrokUnicode,
     GrokWords(Box<tiktoken_rs::CoreBPE>),
     NovaDigits,
     DashScope(Box<tiktoken_rs::CoreBPE>),
@@ -198,7 +198,7 @@ impl Counter {
                 if model.backend == Backend::Inferred && model.artifact.is_none() {
                     let (engine, method) = match basis {
                         Some("digit_fit") => (Engine::NovaDigits, "nova_digit_o200k_v1"),
-                        Some("emoji_fit") => (Engine::GrokEmoji, "grok_emoji_o200k_v1"),
+                        Some("grok_unicode_fit") => (Engine::GrokUnicode, "grok_unicode_o200k_v2"),
                         Some("configured_model") => (
                             Engine::Bpe(tiktoken_rs::o200k_base_singleton),
                             "configured:o200k_base",
@@ -276,7 +276,7 @@ impl Counter {
         let tokens = match &self.engine {
             Engine::DashScope(bpe) => ranked::dashscope_count(bpe, text) as u64,
             Engine::NovaDigits => nova::count(text),
-            Engine::GrokEmoji => grok::count(text),
+            Engine::GrokUnicode => grok::count(text),
             Engine::GrokWords(words) => grok::count_with_word_ranks(words, text)?,
             Engine::Inkling(encoder) => encoder.count(text)?,
             Engine::Ranked(bpe) => bpe.count_ordinary(text) as u64,

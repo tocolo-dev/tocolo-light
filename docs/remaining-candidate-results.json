@@ -3,7 +3,7 @@
     "o200k": "gpt-4o",
     "cl100k": "gpt-4",
     "grok_words": "grok-4.3",
-    "grok_emoji": "grok-4.6",
+    "grok_unicode": "grok-4.6",
     "h200k": "tinker/thinkingmachines/Inkling-2-Small",
     "llama": "meta-llama/Llama-3.3-70B-Instruct",
     "r1": "deepseek-ai/DeepSeek-R1"
@@ -20,7 +20,7 @@
             "o200k": 393,
             "cl100k": 394,
             "grok_words": 388,
-            "grok_emoji": 393,
+            "grok_unicode": 393,
             "h200k": 441,
             "llama": 393,
             "r1": 391
@@ -35,7 +35,7 @@
             "o200k": 525,
             "cl100k": 520,
             "grok_words": 525,
-            "grok_emoji": 525,
+            "grok_unicode": 525,
             "h200k": 682,
             "llama": 520,
             "r1": 534
@@ -50,7 +50,7 @@
             "o200k": 925,
             "cl100k": 954,
             "grok_words": 920,
-            "grok_emoji": 925,
+            "grok_unicode": 925,
             "h200k": 1044,
             "llama": 954,
             "r1": 955
@@ -65,7 +65,7 @@
             "o200k": 162,
             "cl100k": 164,
             "grok_words": 155,
-            "grok_emoji": 162,
+            "grok_unicode": 162,
             "h200k": 181,
             "llama": 164,
             "r1": 163
@@ -76,7 +76,7 @@
         "o200k": 37,
         "cl100k": 66,
         "grok_words": 20,
-        "grok_emoji": 37,
+        "grok_unicode": 37,
         "h200k": 380,
         "llama": 65,
         "r1": 75
@@ -93,7 +93,7 @@
             "o200k": 418,
             "cl100k": 419,
             "grok_words": 416,
-            "grok_emoji": 418,
+            "grok_unicode": 418,
             "h200k": 457,
             "llama": 418,
             "r1": 418
@@ -108,7 +108,7 @@
             "o200k": 493,
             "cl100k": 490,
             "grok_words": 494,
-            "grok_emoji": 493,
+            "grok_unicode": 493,
             "h200k": 638,
             "llama": 490,
             "r1": 498
@@ -123,7 +123,7 @@
             "o200k": 860,
             "cl100k": 865,
             "grok_words": 855,
-            "grok_emoji": 860,
+            "grok_unicode": 860,
             "h200k": 963,
             "llama": 865,
             "r1": 868
@@ -138,7 +138,7 @@
             "o200k": 291,
             "cl100k": 291,
             "grok_words": 280,
-            "grok_emoji": 291,
+            "grok_unicode": 291,
             "h200k": 325,
             "llama": 291,
             "r1": 293
@@ -149,7 +149,7 @@
         "o200k": 38,
         "cl100k": 41,
         "grok_words": 21,
-        "grok_emoji": 38,
+        "grok_unicode": 38,
         "h200k": 359,
         "llama": 40,
         "r1": 53
@@ -166,7 +166,7 @@
             "o200k": 370,
             "cl100k": 367,
             "grok_words": 366,
-            "grok_emoji": 370,
+            "grok_unicode": 370,
             "h200k": 402,
             "llama": 367,
             "r1": 359
@@ -181,7 +181,7 @@
             "o200k": 254,
             "cl100k": 252,
             "grok_words": 254,
-            "grok_emoji": 254,
+            "grok_unicode": 254,
             "h200k": 316,
             "llama": 252,
             "r1": 256
@@ -196,7 +196,7 @@
             "o200k": 545,
             "cl100k": 549,
             "grok_words": 550,
-            "grok_emoji": 545,
+            "grok_unicode": 545,
             "h200k": 636,
             "llama": 549,
             "r1": 555
@@ -211,7 +211,7 @@
             "o200k": 127,
             "cl100k": 128,
             "grok_words": 119,
-            "grok_emoji": 127,
+            "grok_unicode": 127,
             "h200k": 155,
             "llama": 128,
             "r1": 127
@@ -222,7 +222,7 @@
         "o200k": 44,
         "cl100k": 44,
         "grok_words": 39,
-        "grok_emoji": 44,
+        "grok_unicode": 44,
         "h200k": 257,
         "llama": 44,
         "r1": 45
@@ -239,7 +239,7 @@
             "o200k": 456,
             "cl100k": 458,
             "grok_words": 447,
-            "grok_emoji": 456,
+            "grok_unicode": 456,
             "h200k": 495,
             "llama": 457,
             "r1": 454
@@ -254,7 +254,7 @@
             "o200k": 79,
             "cl100k": 78,
             "grok_words": 76,
-            "grok_emoji": 79,
+            "grok_unicode": 79,
             "h200k": 86,
             "llama": 78,
             "r1": 76
@@ -269,7 +269,7 @@
             "o200k": 140,
             "cl100k": 148,
             "grok_words": 143,
-            "grok_emoji": 140,
+            "grok_unicode": 140,
             "h200k": 177,
             "llama": 147,
             "r1": 147
@@ -284,7 +284,7 @@
             "o200k": 165,
             "cl100k": 166,
             "grok_words": 165,
-            "grok_emoji": 165,
+            "grok_unicode": 165,
             "h200k": 174,
             "llama": 164,
             "r1": 163
@@ -295,7 +295,7 @@
         "o200k": 37,
         "cl100k": 31,
         "grok_words": 44,
-        "grok_emoji": 37,
+        "grok_unicode": 37,
         "h200k": 67,
         "llama": 33,
         "r1": 35
@@ -312,7 +312,7 @@
             "o200k": 336,
             "cl100k": 335,
             "grok_words": 329,
-            "grok_emoji": 336,
+            "grok_unicode": 336,
             "h200k": 360,
             "llama": 335,
             "r1": 329
@@ -327,7 +327,7 @@
             "o200k": 222,
             "cl100k": 220,
             "grok_words": 222,
-            "grok_emoji": 222,
+            "grok_unicode": 222,
             "h200k": 285,
             "llama": 220,
             "r1": 225
@@ -342,7 +342,7 @@
             "o200k": 732,
             "cl100k": 743,
             "grok_words": 731,
-            "grok_emoji": 732,
+            "grok_unicode": 732,
             "h200k": 839,
             "llama": 743,
             "r1": 742
@@ -357,7 +357,7 @@
             "o200k": 240,
             "cl100k": 239,
             "grok_words": 239,
-            "grok_emoji": 240,
+            "grok_unicode": 240,
             "h200k": 291,
             "llama": 239,
             "r1": 243
@@ -372,7 +372,7 @@
             "o200k": 52,
             "cl100k": 52,
             "grok_words": 52,
-            "grok_emoji": 52,
+            "grok_unicode": 52,
             "h200k": 64,
             "llama": 52,
             "r1": 52
@@ -387,7 +387,7 @@
             "o200k": 12,
             "cl100k": 12,
             "grok_words": 12,
-            "grok_emoji": 12,
+            "grok_unicode": 12,
             "h200k": 17,
             "llama": 12,
             "r1": 12
@@ -398,7 +398,7 @@
         "o200k": 48,
         "cl100k": 41,
         "grok_words": 43,
-        "grok_emoji": 48,
+        "grok_unicode": 48,
         "h200k": 240,
         "llama": 41,
         "r1": 25
@@ -415,7 +415,7 @@
             "o200k": 232,
             "cl100k": 226,
             "grok_words": 224,
-            "grok_emoji": 232,
+            "grok_unicode": 232,
             "h200k": 246,
             "llama": 226,
             "r1": 226
@@ -430,7 +430,7 @@
             "o200k": 36,
             "cl100k": 37,
             "grok_words": 36,
-            "grok_emoji": 36,
+            "grok_unicode": 36,
             "h200k": 48,
             "llama": 37,
             "r1": 37
@@ -445,7 +445,7 @@
             "o200k": 12,
             "cl100k": 12,
             "grok_words": 12,
-            "grok_emoji": 12,
+            "grok_unicode": 12,
             "h200k": 17,
             "llama": 12,
             "r1": 12
@@ -456,7 +456,7 @@
         "o200k": 12,
         "cl100k": 7,
         "grok_words": 4,
-        "grok_emoji": 12,
+        "grok_unicode": 12,
         "h200k": 43,
         "llama": 7,
         "r1": 7
@@ -473,7 +473,7 @@
             "o200k": 205,
             "cl100k": 203,
             "grok_words": 201,
-            "grok_emoji": 205,
+            "grok_unicode": 205,
             "h200k": 228,
             "llama": 203,
             "r1": 199
@@ -488,7 +488,7 @@
             "o200k": 46,
             "cl100k": 46,
             "grok_words": 46,
-            "grok_emoji": 46,
+            "grok_unicode": 46,
             "h200k": 56,
             "llama": 46,
             "r1": 46
@@ -503,7 +503,7 @@
             "o200k": 12,
             "cl100k": 12,
             "grok_words": 12,
-            "grok_emoji": 12,
+            "grok_unicode": 12,
             "h200k": 17,
             "llama": 12,
             "r1": 12
@@ -514,7 +514,7 @@
         "o200k": 5,
         "cl100k": 3,
         "grok_words": 1,
-        "grok_emoji": 5,
+        "grok_unicode": 5,
         "h200k": 43,
         "llama": 3,
         "r1": 1
@@ -531,7 +531,7 @@
             "o200k": 337,
             "cl100k": 335,
             "grok_words": 332,
-            "grok_emoji": 337,
+            "grok_unicode": 337,
             "h200k": 386,
             "llama": 334,
             "r1": 329
@@ -546,7 +546,7 @@
             "o200k": 251,
             "cl100k": 254,
             "grok_words": 251,
-            "grok_emoji": 251,
+            "grok_unicode": 251,
             "h200k": 285,
             "llama": 254,
             "r1": 261
@@ -557,7 +557,7 @@
         "o200k": 13,
         "cl100k": 14,
         "grok_words": 18,
-        "grok_emoji": 13,
+        "grok_unicode": 13,
         "h200k": 70,
         "llama": 15,
         "r1": 27
@@ -574,7 +574,7 @@
             "o200k": 402,
             "cl100k": 609,
             "grok_words": 402,
-            "grok_emoji": 402,
+            "grok_unicode": 402,
             "h200k": 465,
             "llama": 442,
             "r1": 309
@@ -589,7 +589,7 @@
             "o200k": 478,
             "cl100k": 475,
             "grok_words": 478,
-            "grok_emoji": 478,
+            "grok_unicode": 478,
             "h200k": 520,
             "llama": 475,
             "r1": 458
@@ -600,7 +600,7 @@
         "o200k": 58,
         "cl100k": 182,
         "grok_words": 58,
-        "grok_emoji": 58,
+        "grok_unicode": 58,
         "h200k": 83,
         "llama": 15,
         "r1": 135

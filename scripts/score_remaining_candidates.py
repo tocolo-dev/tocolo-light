@@ -17,7 +17,7 @@ MODELS = {
     "o200k": "gpt-4o",
     "cl100k": "gpt-4",
     "grok_words": "grok-4.3",
-    "grok_emoji": "grok-4.6",
+    "grok_unicode": "grok-4.6",
     "h200k": "tinker/thinkingmachines/Inkling-2-Small",
     "llama": LLAMA,
     "r1": R1,

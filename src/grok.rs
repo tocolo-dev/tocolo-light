@@ -1,25 +1,51 @@
 use unicode_segmentation::UnicodeSegmentation;
 
-/// Six published emoji probes and two independent prefixed probes support a
-/// single token per fully qualified emoji for these Grok versions. Surrounding
-/// ordinary text still uses an approximate encoding.
-pub(crate) fn count(text: &str) -> u64 {
+fn atomic_symbol(ch: char) -> bool {
+    matches!(ch, '\u{2500}'..='\u{257f}')
+        || (matches!(ch, '\u{1d400}'..='\u{1d7ff}') && ch.is_alphanumeric())
+}
+
+fn ordinary_count(text: &str) -> usize {
     let bpe = tiktoken_rs::o200k_base_singleton();
+    if !text.chars().any(atomic_symbol) {
+        return bpe.count_ordinary(text);
+    }
+
+    // Drop only token boundaries inside the selected UTF-8 scalars. This
+    // preserves existing merges across glyphs, e.g. repeated horizontal rules.
+    let tokens = bpe.encode_ordinary(text);
+    let mut count = tokens.len();
+    let mut end = 0;
+    for bytes in bpe._decode_native_and_split(tokens) {
+        end += bytes.len();
+        if !text.is_char_boundary(end) {
+            let start = text.floor_char_boundary(end);
+            if text[start..].chars().next().is_some_and(atomic_symbol) {
+                count -= 1;
+            }
+        }
+    }
+    count
+}
+
+/// Count supported emoji clusters and preserve the surrounding text's BPE
+/// boundaries except inside mathematical alphanumerics and box-drawing glyphs.
+pub(crate) fn count(text: &str) -> u64 {
     if text.is_ascii() {
-        return bpe.count_ordinary(text) as u64;
+        return tiktoken_rs::o200k_base_singleton().count_ordinary(text) as u64;
     }
     let mut end_of_last_emoji = 0;
     let mut tokens = 0;
     for (start, cluster) in text.grapheme_indices(true) {
         if !cluster.is_ascii() && emojis::get(cluster).is_some_and(|e| e.as_str() == cluster) {
             if start > end_of_last_emoji {
-                tokens += bpe.count_ordinary(&text[end_of_last_emoji..start]);
+                tokens += ordinary_count(&text[end_of_last_emoji..start]);
             }
             tokens += 1;
             end_of_last_emoji = start + cluster.len();
         }
     }
-    (tokens + bpe.count_ordinary(&text[end_of_last_emoji..])) as u64
+    (tokens + ordinary_count(&text[end_of_last_emoji..])) as u64
 }
 
 #[derive(serde::Deserialize)]

@@ -4181,7 +4181,7 @@
       "baseline": null
     },
     "grok-4.5": {
-      "method": "grok_emoji_o200k_v1",
+      "method": "grok_unicode_o200k_v2",
       "tokens": [
         987,
         1247,
@@ -4222,7 +4222,7 @@
       "baseline": null
     },
     "grok-4.6": {
-      "method": "grok_emoji_o200k_v1",
+      "method": "grok_unicode_o200k_v2",
       "tokens": [
         987,
         1247,
@@ -4263,7 +4263,7 @@
       "baseline": null
     },
     "grok-4.7": {
-      "method": "grok_emoji_o200k_v1",
+      "method": "grok_unicode_o200k_v2",
       "tokens": [
         987,
         1247,

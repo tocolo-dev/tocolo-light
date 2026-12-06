@@ -637,9 +637,9 @@ These IDs support one text-only user message with the checkpoint’s default tem
 | `grok-4.20-0309-reasoning` | reasoning | [Partial ASCII word reconstruction using Grok 2 ranks](https://github.com/agentjido/req_llm/tree/d1acc6d278ac2fe20ab01dc9226efdc5513f0d3f/test/support/fixtures/xai/grok_4_20_0309_reasoning) | `xai-org/grok-2` | Yes | — | — |
 | `grok-4.20-multi-agent-0309` | reasoning | Generic estimate | — | Yes | — | — |
 | `grok-4.3` | reasoning | [Partial ASCII word reconstruction using Grok 2 ranks](https://github.com/agentjido/req_llm/tree/d1acc6d278ac2fe20ab01dc9226efdc5513f0d3f/test/support/fixtures/xai/grok_4_3) | `xai-org/grok-2` | Yes | — | 30/50 |
-| `grok-4.5` | reasoning | [Partial emoji reconstruction with o200k_base](https://yfarmx.com/api/model-compare?a=x-ai%2Fgrok-4.5&b=openai%2Fgpt-4o) | — | Yes | — | 24/50 |
-| `grok-4.6` | reasoning | [Partial emoji reconstruction with o200k_base](https://yfarmx.com/api/model-compare?a=x-ai%2Fgrok-4.6&b=openai%2Fgpt-4o) | — | Yes | — | 24/50 |
-| `grok-4.7` | reasoning | [Partial emoji reconstruction with o200k_base](https://yfarmx.com/api/model-compare?a=x-ai%2Fgrok-4.7&b=openai%2Fgpt-4o) | — | Yes | — | 24/50 |
+| `grok-4.5` | reasoning | [Partial emoji and symbol reconstruction with o200k_base](https://yfarmx.com/api/model-compare?a=x-ai%2Fgrok-4.5&b=openai%2Fgpt-4o) | — | Yes | — | 26/50 |
+| `grok-4.6` | reasoning | [Partial emoji and symbol reconstruction with o200k_base](https://yfarmx.com/api/model-compare?a=x-ai%2Fgrok-4.6&b=openai%2Fgpt-4o) | — | Yes | — | 26/50 |
+| `grok-4.7` | reasoning | [Partial emoji and symbol reconstruction with o200k_base](https://yfarmx.com/api/model-compare?a=x-ai%2Fgrok-4.7&b=openai%2Fgpt-4o) | — | Yes | — | 26/50 |
 
 ## zai
 

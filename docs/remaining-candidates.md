@@ -6,7 +6,7 @@ Sonar Reasoning Pro also gives conflicting evidence about candidates. For the Ch
 
 ## Held-out Grok comparisons
 
-The table gives the **sum of absolute errors in tokens**. Compare candidates within a row. A row with three short replies represents a different workload from a row with four long replies. The Grok word candidate uses the published Grok 2 merge ranks within ASCII words. The Grok emoji rule and plain o200k_base happened to produce identical counts on these particular replies. [Word rule](grok-words-and-remaining-models.md) · [Full results](remaining-candidate-results.json)
+The table gives the **sum of absolute errors in tokens**. Compare candidates within a row. A row with three short replies represents a different workload from a row with four long replies. The Grok word candidate uses the published Grok 2 merge ranks within ASCII words. The Grok Unicode rule and plain o200k_base happened to produce identical counts on these particular replies. [Word rule](grok-words-and-remaining-models.md) · [Full results](remaining-candidate-results.json)
 
 | Route and recording | Replies | o200k_base | Grok word candidate | H200K |
 | --- | ---: | ---: | ---: | ---: |
@@ -38,4 +38,25 @@ We independently varied the vocabulary merge ranks and the rule that splits text
 ```sh
 python scripts/score_grok_rank_splits.py --cache ./tokenizers --sources ./sources/gateway \
   --diagnostics ./sources/diagnostics --traces ./sources/traces --fetch --output ./grok-rank-splits.json
+```
+
+## Screening the installed tokenizer catalog
+
+We compared 40 distinct pinned generative tokenizer files and five bundled or reconstructed controls on 15 publicly recorded inputs and replies. Each input prediction sums the counts of its visible message strings. Each reply prediction counts the recorded assistant text. The report includes the source, message hashes, provider usage and every candidate's prediction in the same order. [All 45 candidates and individual counts](catalog-candidate-results.json) · [ReqLLM recordings](https://github.com/agentjido/req_llm/tree/d1acc6d278ac2fe20ab01dc9226efdc5513f0d3f/test/support/fixtures/openrouter)
+
+| Sonar Reasoning Pro candidate | Exact on five complete replies | Sum of absolute errors in tokens |
+| --- | ---: | ---: |
+| Llama 3.1 / 3.3 | 3/5 | 22 |
+| o200k_base | 1/5 | 78 |
+| DeepSeek-R1 | 2/5 | 137 |
+
+Llama gave the closest overall output counts among these three. The four input receipts offered little evidence for changing the default. All 45 tokenizers predicted nine for one nine-token request and three for a four-token request. For a ten-token Chinese request, 40 candidates matched. The longer request included structured output and search options. Its reported input total was 250, while every tokenizer counted 364–439 tokens in the visible message text. The available observations leave the raw input tokenization unresolved. [Longer Sonar request](https://github.com/perplexityai/api-discussion/issues/312) · [Chinese request](https://community.perplexity.ai/t/3555/1)
+
+For Grok 4.20 Multi-Agent, all candidates counted three tokens in the ReqLLM greeting. The route reported 13,601 input tokens. Subtracting the reported reasoning usage left 29 output tokens, while encoding the visible greeting produced 16–17. Across the other four Grok replies, two Mistral checkpoints matched one reply. No candidate matched any of the other three. Lexcount retains the generic raw-text estimate for both routes. [Grok gateway recordings](https://developers.cloudflare.com/ai/models/xai/grok-4.20-multi-agent-0309/) · [ReqLLM fixture](https://github.com/agentjido/req_llm/blob/d1acc6d278ac2fe20ab01dc9226efdc5513f0d3f/test/support/fixtures/openrouter/x_ai_grok_4_20_multi_agent/basic.json)
+
+For an offline replay, install the tokenizer artifacts for the candidate IDs listed in the report, build the release library and set `LEXCOUNT_LIBRARY`. Clone ReqLLM with the pinned commit available. Use `--fetch` once to provision the other public recordings.
+
+```sh
+git clone https://github.com/agentjido/req_llm ./req_llm
+python scripts/score_catalog_candidates.py --cache ./tokenizers --sources ./sources --repo ./req_llm --fetch --output ./catalog-candidate-results.json
 ```

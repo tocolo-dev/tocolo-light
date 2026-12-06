@@ -117,6 +117,74 @@ def magistral(args):
     return results
 
 
+def sonar_receipts(args, numbers):
+    for number in numbers:
+        body, source = issue(args, number)
+        model = "sonar-reasoning-pro" if number in (148, 312) else "sonar-deep-research"
+        if number == 312:
+            payload, response = [
+                json.loads(b)
+                for b in re.findall(r"```[^\n]*\n(.*?)```", body, re.DOTALL)
+            ]
+            if payload["model"] != model or response["model"] != model:
+                raise ValueError("Unexpected reported model")
+            messages = payload["messages"]
+            usage = response["usage"]
+            reply = response["choices"][0]["message"]["content"]
+        elif number == 148:
+            # Parse the archived SDK repr as data without executing the example.
+            code = re.search(r"```python\n(.*?)```", body, re.DOTALL)[1]
+            call = next(
+                n
+                for n in ast.walk(ast.parse(code))
+                if isinstance(n, ast.Call)
+                and any(k.arg == "messages" for k in n.keywords)
+            )
+            kwargs = {k.arg: k.value for k in call.keywords}
+            if (
+                ast.literal_eval(kwargs["model"]) != model
+                or f"model='{model}'" not in body
+            ):
+                raise ValueError("Unexpected SDK model")
+            messages = ast.literal_eval(kwargs["messages"])
+            tokens = re.search(
+                r"CompletionUsage\(completion_tokens=(\d+), prompt_tokens=(\d+)",
+                body,
+            )
+            usage = {
+                "completion_tokens": int(tokens[1]),
+                "prompt_tokens": int(tokens[2]),
+            }
+            suffix = body.split("ChatCompletionMessage(content=", 1)[1]
+            reply = ast.literal_eval(
+                next(tokenize.generate_tokens(io.StringIO(suffix).readline)).string
+            )
+        else:
+            code = next(
+                z
+                for z in re.findall(r"```[^\n]*\n(.*?)```", body, re.DOTALL)
+                if "api.perplexity.ai" in z
+            )
+            value = next(
+                n.value
+                for n in ast.walk(ast.parse(code))
+                if isinstance(n, ast.Assign)
+                and any(getattr(t, "id", None) == "payload" for t in n.targets)
+            )
+            fields = dict(zip([k.value for k in value.keys], value.values, strict=True))
+            if ast.literal_eval(fields["model"]) != model:
+                raise ValueError("Unexpected request model")
+            messages = ast.literal_eval(fields["messages"])
+            usage = {
+                "prompt_tokens": int(
+                    re.search(r"""["']prompt_tokens["']\s*:\s*(\d+)""", body)[1]
+                )
+            }
+            reply = None
+        texts = [m["content"] for m in messages]
+        yield source, model, texts, usage, reply
+
+
 def sonar(args):
     rows = []
     with (
@@ -128,74 +196,9 @@ def sonar(args):
             not in r1.text("")["method"]
         ):
             raise ValueError("Missing R1 candidate")
-        for number in (148, 312, 220, 276):
-            body, source = issue(args, number)
-            model = (
-                "sonar-reasoning-pro" if number in (148, 312) else "sonar-deep-research"
-            )
-            if number == 312:
-                payload, response = [
-                    json.loads(b)
-                    for b in re.findall(r"```[^\n]*\n(.*?)```", body, re.DOTALL)
-                ]
-                if payload["model"] != model or response["model"] != model:
-                    raise ValueError("Unexpected reported model")
-                messages = payload["messages"]
-                usage = response["usage"]
-                reply = response["choices"][0]["message"]["content"]
-            elif number == 148:
-                # Parse the archived SDK repr as data without executing the example.
-                code = re.search(r"```python\n(.*?)```", body, re.DOTALL)[1]
-                call = next(
-                    n
-                    for n in ast.walk(ast.parse(code))
-                    if isinstance(n, ast.Call)
-                    and any(k.arg == "messages" for k in n.keywords)
-                )
-                kwargs = {k.arg: k.value for k in call.keywords}
-                if (
-                    ast.literal_eval(kwargs["model"]) != model
-                    or f"model='{model}'" not in body
-                ):
-                    raise ValueError("Unexpected SDK model")
-                messages = ast.literal_eval(kwargs["messages"])
-                tokens = re.search(
-                    r"CompletionUsage\(completion_tokens=(\d+), prompt_tokens=(\d+)",
-                    body,
-                )
-                usage = {
-                    "completion_tokens": int(tokens[1]),
-                    "prompt_tokens": int(tokens[2]),
-                }
-                suffix = body.split("ChatCompletionMessage(content=", 1)[1]
-                reply = ast.literal_eval(
-                    next(tokenize.generate_tokens(io.StringIO(suffix).readline)).string
-                )
-            else:
-                code = next(
-                    z
-                    for z in re.findall(r"```[^\n]*\n(.*?)```", body, re.DOTALL)
-                    if "api.perplexity.ai" in z
-                )
-                value = next(
-                    n.value
-                    for n in ast.walk(ast.parse(code))
-                    if isinstance(n, ast.Assign)
-                    and any(getattr(t, "id", None) == "payload" for t in n.targets)
-                )
-                fields = dict(
-                    zip([k.value for k in value.keys], value.values, strict=True)
-                )
-                if ast.literal_eval(fields["model"]) != model:
-                    raise ValueError("Unexpected request model")
-                messages = ast.literal_eval(fields["messages"])
-                usage = {
-                    "prompt_tokens": int(
-                        re.search(r"""["']prompt_tokens["']\s*:\s*(\d+)""", body)[1]
-                    )
-                }
-                reply = None
-            texts = [m["content"] for m in messages]
+        for source, model, texts, usage, reply in sonar_receipts(
+            args, (148, 312, 220, 276)
+        ):
             result = {
                 "source": source,
                 "model": model,

@@ -6561,7 +6561,7 @@
       "baseline": null
     },
     "grok-4.5": {
-      "method": "grok_emoji_o200k_v1",
+      "method": "grok_unicode_o200k_v2",
       "tokens": [
         0,
         1,
@@ -6602,7 +6602,7 @@
         26,
         27,
         10,
-        43,
+        24,
         11,
         10,
         1,
@@ -6627,7 +6627,7 @@
       "baseline": null
     },
     "grok-4.6": {
-      "method": "grok_emoji_o200k_v1",
+      "method": "grok_unicode_o200k_v2",
       "tokens": [
         0,
         1,
@@ -6668,7 +6668,7 @@
         26,
         27,
         10,
-        43,
+        24,
         11,
         10,
         1,
@@ -6693,7 +6693,7 @@
       "baseline": null
     },
     "grok-4.7": {
-      "method": "grok_emoji_o200k_v1",
+      "method": "grok_unicode_o200k_v2",
       "tokens": [
         0,
         1,
@@ -6734,7 +6734,7 @@
         26,
         27,
         10,
-        43,
+        24,
         11,
         10,
         1,

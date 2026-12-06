@@ -15,13 +15,15 @@ All 152 identifiers in the original generic cohort received the same 50 UTF-8 st
 | Amazon Nova 2 Lite | 26/50 | 29/50 | 9 |
 | Gemini 4 Argon | 3/50 | 28/50 | 6 |
 | Grok 4.3 | 28/50 | 30/50 | 5 |
-| Grok 4.5, 4.6 and 4.7 | 18/50 each | 24/50 each | 25 |
+| Grok 4.5, 4.6 and 4.7 | 18/50 each | 26/50 each | 19 |
 
 The baseline uses o200k_base on the same bytes. The scorer verifies each measurement vector, rejects source-flagged corrupt values and checks a GPT-4o control against all 50 local counts. The 47/49 figure for Qwen3.8 Omni Flash in the hosted comparison measures agreement between two services. The 45/49 above measures agreement between the local library and the target service. Neither comparison tests audio or images. The Qwen Plus alias can move between snapshots. These measurements describe the route on its recorded date. [Hosted control pairs](hosted-validation.md) · [Alibaba model versions](https://www.alibabacloud.com/help/en/model-studio/qwen-plus)
 
 ## Partial reconstructions
 
-Six diagnostic emoji strings helped select the Grok rule. On versions 4.5 through 4.7, fully qualified emoji grapheme clusters count as one token apiece, and the library counts the intervening text with o200k_base. The six selection strings contribute to the 24/50 figure. A separate archive includes a family emoji and flags in prefixed strings. The rule reproduced both observed token deltas (5 and 7). Agreement on all 24 independent probes rose from 8 to 10, and the largest error fell from 17 to 5. Long coding requests still had held-out errors as large as 1,052 tokens. Grok 4.3 uses a separately measured ASCII word rule. [Grok word boundaries](grok-words-and-remaining-models.md) [Independent probe measurements](differential-results.json) · [Long-request holdouts](trace-results.json)
+On Grok 4.5 through 4.7, six diagnostic strings supported counting each fully qualified emoji cluster as one token. Two more exposed excess splits within box-drawing glyphs and styled mathematical letters and digits. Preserving existing merges and dropping those internal splits changed predictions from 27 to 17 and from 40 to 15 on those two strings, reproducing the observations. These eight selection strings are included in the 26/50 figure. Summed absolute error across the 50 prompts fell from 210 tokens with ordinary o200k_base to 130 with the emoji rule and 95 with both rules, per route.
+
+On the independent 24-string Grok 4.7 fixed-prefix set, the additional rule changed one prediction from 18 to 16 against an observed delta of 13. The earlier emoji rule reproduced the family and flag probes. Exact agreement remains 10/24 and the maximum error is five. The long coding requests still had held-out errors as large as 1,052 tokens. Grok 4.3 uses a separately measured ASCII word rule. [Grok word boundaries](grok-words-and-remaining-models.md) · [Independent probe measurements](differential-results.json) · [Long-request holdouts](trace-results.json)
 
 Gemma 3 SentencePiece reduced the total absolute error for Gemini 4 Argon from 253 to 46 tokens on the 50 diagnostic strings. On a separate 24-string fixed-prefix set it matched 12 deltas, up from two, with a largest error of seven tokens. The result justifies a partial raw-text estimate for Argon. The measurements leave its production vocabulary, full tokenizer rules and request framing unresolved. [Gemini 4 comparisons](frontier-validation.md) · [Fixed-prefix archive](https://github.com/majiayu000/stealthprint/tree/f0fad719bf9707ccc3706683bfd4143d108011c0)
 

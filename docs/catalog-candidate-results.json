@@ -1,0 +1,1058 @@
+{
+  "cases": [
+    {
+      "model": "grok-4.20-multi-agent-0309",
+      "receipt": "gateway/0717357c-40f0-91d2-84db-cd601a0759e4",
+      "unit": "output",
+      "reported": 455,
+      "source": "https://developers.cloudflare.com/ai/models/xai/grok-4.20-multi-agent-0309/index.md",
+      "field_sha256": [
+        "2a4bd718a8f2ac5161f8765c79e160ae93ad5e5485f8688c0967788eac3d84e3"
+      ]
+    },
+    {
+      "model": "grok-4.20-multi-agent-0309",
+      "receipt": "gateway/86852e2f-b620-e6a1-8b6a-ddcf1c0348bc",
+      "unit": "output",
+      "reported": 89,
+      "source": "https://developers.cloudflare.com/ai/models/xai/grok-4.20-multi-agent-0309/index.md",
+      "field_sha256": [
+        "ede97995cd64e437a09a0539d65769099ae18e72cf4dc72f4fd9eaf8189b8281"
+      ]
+    },
+    {
+      "model": "grok-4.20-multi-agent-0309",
+      "receipt": "gateway/eb44cf72-01bc-0674-a7de-b31df024f668",
+      "unit": "output",
+      "reported": 155,
+      "source": "https://developers.cloudflare.com/ai/models/xai/grok-4.20-multi-agent-0309/index.md",
+      "field_sha256": [
+        "86410111dd8bcd914387f38296250ae90095abaf26ba5a09e6bbdcd793b4ffe3"
+      ]
+    },
+    {
+      "model": "grok-4.20-multi-agent-0309",
+      "receipt": "gateway/09617b62-0046-cc3e-6d7d-4231238686fb",
+      "unit": "output",
+      "reported": 176,
+      "source": "https://developers.cloudflare.com/ai/models/xai/grok-4.20-multi-agent-0309/index.md",
+      "field_sha256": [
+        "2f319f6f53e0ebda7e7efeab8fd630c341b05d78468374f8003abd3407d1e3a9"
+      ]
+    },
+    {
+      "model": "sonar-reasoning-pro",
+      "receipt": "148",
+      "unit": "input",
+      "reported": 9,
+      "source": "https://github.com/perplexityai/api-discussion/issues/148",
+      "field_sha256": [
+        "d82da34ae8271222ea3a862a1101d4d07e69bbb29337329169956ab708affdda"
+      ]
+    },
+    {
+      "model": "sonar-reasoning-pro",
+      "receipt": "148",
+      "unit": "output",
+      "reported": 450,
+      "source": "https://github.com/perplexityai/api-discussion/issues/148",
+      "field_sha256": [
+        "9b91784011f321813bffeb10b179fdf3767f617655aaa9d2736e4fcddbd33559"
+      ]
+    },
+    {
+      "model": "sonar-reasoning-pro",
+      "receipt": "312",
+      "unit": "input",
+      "reported": 250,
+      "source": "https://github.com/perplexityai/api-discussion/issues/312",
+      "field_sha256": [
+        "d41d0bcff46c76e45e371d922209bab3b2e34c5952cb14d23dad002c8b01ae7e",
+        "b31e3226eb30cdbc1c96d62acc99da022348d1da9c01eaf42250f45319797cca"
+      ]
+    },
+    {
+      "model": "sonar-reasoning-pro",
+      "receipt": "312",
+      "unit": "output",
+      "reported": 979,
+      "source": "https://github.com/perplexityai/api-discussion/issues/312",
+      "field_sha256": [
+        "44b9138c4b2b3d59042893328f3c301c2ef6701fcbcca4d6931c662259edc86b"
+      ]
+    },
+    {
+      "model": "sonar-reasoning-pro",
+      "receipt": "9aebccb7-9366-4ae4-9ddc-c014ceb630ac",
+      "unit": "input",
+      "reported": 10,
+      "source": "https://community.perplexity.ai/t/3555/1",
+      "field_sha256": [
+        "d9792087033f995b12ff2a19cb71bc1c69941989bbe2e4beb6c031a2863f1a6c",
+        "f94e1aab0e9d17292d144dcf7aeafd3a336538999b489c1da98a152fb48caa04"
+      ]
+    },
+    {
+      "model": "sonar-reasoning-pro",
+      "receipt": "9aebccb7-9366-4ae4-9ddc-c014ceb630ac",
+      "unit": "output",
+      "reported": 442,
+      "source": "https://community.perplexity.ai/t/3555/1",
+      "field_sha256": [
+        "302d67361c32e90009b46f4f926b23c132c5a95788f1e2c429da7b90560a0917"
+      ]
+    },
+    {
+      "model": "sonar-reasoning-pro",
+      "receipt": "ad3e0e9f-d7fd-4b99-a310-a26ecadd2dff",
+      "unit": "output",
+      "reported": 460,
+      "source": "https://www.postman.com/ai-on-postman/perplexity/documentation/w7cqeup/perplexity",
+      "field_sha256": [
+        "961dcfccf11d78c0986eb99c6fd3b99fb747f9b9343283113266380265437caa"
+      ]
+    },
+    {
+      "model": "sonar-reasoning-pro",
+      "receipt": "reqllm",
+      "unit": "input",
+      "reported": 4,
+      "source": "https://github.com/agentjido/req_llm/blob/d1acc6d278ac2fe20ab01dc9226efdc5513f0d3f/test/support/fixtures/openrouter/perplexity_sonar_reasoning_pro/basic.json",
+      "field_sha256": [
+        "c0535e4be2b79ffd93291305436bf889314e4a3faec05ecffcbb7df31ad9e51a"
+      ]
+    },
+    {
+      "model": "sonar-reasoning-pro",
+      "receipt": "reqllm",
+      "unit": "output",
+      "reported": 15,
+      "source": "https://github.com/agentjido/req_llm/blob/d1acc6d278ac2fe20ab01dc9226efdc5513f0d3f/test/support/fixtures/openrouter/perplexity_sonar_reasoning_pro/basic.json",
+      "field_sha256": [
+        "37cf86cd922081a1a64fae4ad747b5cf981a875ed27350aafe5dd04885229581"
+      ]
+    },
+    {
+      "model": "grok-4.20-multi-agent-0309",
+      "receipt": "reqllm",
+      "unit": "input",
+      "reported": 13601,
+      "source": "https://github.com/agentjido/req_llm/blob/d1acc6d278ac2fe20ab01dc9226efdc5513f0d3f/test/support/fixtures/openrouter/x_ai_grok_4_20_multi_agent/basic.json",
+      "field_sha256": [
+        "c0535e4be2b79ffd93291305436bf889314e4a3faec05ecffcbb7df31ad9e51a"
+      ]
+    },
+    {
+      "model": "grok-4.20-multi-agent-0309",
+      "receipt": "reqllm",
+      "unit": "output",
+      "reported": 29,
+      "source": "https://github.com/agentjido/req_llm/blob/d1acc6d278ac2fe20ab01dc9226efdc5513f0d3f/test/support/fixtures/openrouter/x_ai_grok_4_20_multi_agent/basic.json",
+      "field_sha256": [
+        "1912d3d056cc4fe8e8e4d28dac7687811af3caf8492b4dbfab7c6de42012bfc7"
+      ]
+    }
+  ],
+  "predictions": {
+    "Amazon-FMR/Ergo": {
+      "method": "tokenizer.json:c93b11a3d64e1cd925d2264178fce1741f31bf44d20ee1f2259ea2bdd01f8282",
+      "counts_in_case_order": [
+        464,
+        77,
+        148,
+        195,
+        9,
+        501,
+        374,
+        990,
+        10,
+        340,
+        525,
+        3,
+        16,
+        3,
+        16
+      ]
+    },
+    "HuggingFaceTB/SmolLM3-3B": {
+      "method": "tokenizer.json:7b6a500b662a34eb3f0374db856ba4ad7de4c81040571d78dc0d357238930005",
+      "counts_in_case_order": [
+        457,
+        78,
+        147,
+        164,
+        9,
+        448,
+        380,
+        970,
+        10,
+        442,
+        473,
+        3,
+        15,
+        3,
+        16
+      ]
+    },
+    "MiniMax-M2": {
+      "method": "tokenizer.json:757622126525aeeb131756849d93298070ff3f0319c455ec8c5bb0f6b1cebbe8",
+      "counts_in_case_order": [
+        447,
+        76,
+        140,
+        163,
+        9,
+        445,
+        370,
+        950,
+        10,
+        302,
+        452,
+        3,
+        15,
+        3,
+        16
+      ]
+    },
+    "MiniMax-M3": {
+      "method": "tokenizer.json:bb1f1626cf01448f1e3b6036d0a061ffc66c91d9046aada14ea23a5441b5ad6e",
+      "counts_in_case_order": [
+        447,
+        76,
+        140,
+        163,
+        9,
+        445,
+        370,
+        950,
+        10,
+        302,
+        452,
+        3,
+        15,
+        3,
+        16
+      ]
+    },
+    "Qwen/QwQ-32B": {
+      "method": "tokenizer.json:19564a48c4f71a2a1b937cce34c737a1e662b171c5f5d7edf641a15cd896f07d",
+      "counts_in_case_order": [
+        460,
+        78,
+        148,
+        193,
+        9,
+        482,
+        380,
+        989,
+        10,
+        357,
+        517,
+        3,
+        15,
+        3,
+        16
+      ]
+    },
+    "Qwen/Qwen2.5-14B-Instruct": {
+      "method": "tokenizer.json:c0382117ea329cdf097041132f6d735924b697924d6f6fc3945713e96ce87539",
+      "counts_in_case_order": [
+        460,
+        78,
+        148,
+        193,
+        9,
+        484,
+        380,
+        991,
+        10,
+        357,
+        519,
+        3,
+        15,
+        3,
+        16
+      ]
+    },
+    "Qwen/Qwen3-0.6B": {
+      "method": "tokenizer.json:aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4",
+      "counts_in_case_order": [
+        460,
+        78,
+        148,
+        193,
+        9,
+        482,
+        380,
+        989,
+        10,
+        357,
+        517,
+        3,
+        15,
+        3,
+        16
+      ]
+    },
+    "Qwen/Qwen3.5-27B": {
+      "method": "tokenizer.json:5f9e4d4901a92b997e463c1f46055088b6cca5ca61a6522d1b9f64c4bb81cb42",
+      "counts_in_case_order": [
+        470,
+        78,
+        146,
+        196,
+        9,
+        490,
+        380,
+        983,
+        10,
+        337,
+        527,
+        3,
+        15,
+        3,
+        16
+      ]
+    },
+    "baidu/ERNIE-5.5-Flash-Preview": {
+      "method": "tokenizer.json:20e7c81f36fdfb90db664583fc6426d5c2ac6d6bcaf631c910941a8d8f30f2d9",
+      "counts_in_case_order": [
+        442,
+        76,
+        145,
+        163,
+        9,
+        450,
+        380,
+        953,
+        10,
+        302,
+        439,
+        3,
+        15,
+        3,
+        16
+      ]
+    },
+    "c4ai-aya-expanse-32b": {
+      "method": "tokenizer.json:5e07ab012ff6144f924acb0c46e8462ade9119d6375a7712a170dc7620291493",
+      "counts_in_case_order": [
+        481,
+        77,
+        144,
+        199,
+        9,
+        502,
+        376,
+        998,
+        10,
+        367,
+        529,
+        3,
+        16,
+        3,
+        16
+      ]
+    },
+    "c4ai-aya-vision-32b": {
+      "method": "tokenizer.json:90e3d2e4d903f3c2b9485c54bc3501c62a011f7289226f7ecdbdeb2d99e3c7dd",
+      "counts_in_case_order": [
+        481,
+        77,
+        144,
+        199,
+        9,
+        502,
+        376,
+        998,
+        10,
+        367,
+        529,
+        3,
+        16,
+        3,
+        16
+      ]
+    },
+    "command-a-03-2025": {
+      "method": "tokenizer.json:681e94c219eb9767cc15a86f2e88dc8e3423135c4fad464e0f624c94cee065da",
+      "counts_in_case_order": [
+        481,
+        77,
+        144,
+        199,
+        9,
+        502,
+        376,
+        998,
+        10,
+        367,
+        529,
+        3,
+        16,
+        3,
+        16
+      ]
+    },
+    "command-a-plus-05-2026": {
+      "method": "tokenizer.json:67009e52af8883bb082714c191bad70dc158f5314dd14bcfe1e2fef57a96b42c",
+      "counts_in_case_order": [
+        442,
+        75,
+        137,
+        163,
+        9,
+        447,
+        364,
+        927,
+        10,
+        338,
+        451,
+        3,
+        15,
+        3,
+        16
+      ]
+    },
+    "command-a-vision-07-2025": {
+      "method": "tokenizer.json:529206d750616ff395afc89b963989a4a1083812a8bff3cf9d2b14eea9182ed4",
+      "counts_in_case_order": [
+        481,
+        77,
+        144,
+        199,
+        9,
+        502,
+        376,
+        998,
+        10,
+        367,
+        529,
+        3,
+        16,
+        3,
+        16
+      ]
+    },
+    "deepseek-ai/DeepSeek-R1": {
+      "method": "tokenizer.json:ecb6f9fc369894346f0511f4074ca75cee5cd5f3b06d02f1ba35fcd39f8e121d",
+      "counts_in_case_order": [
+        454,
+        76,
+        147,
+        163,
+        9,
+        448,
+        381,
+        979,
+        10,
+        309,
+        458,
+        3,
+        15,
+        3,
+        16
+      ]
+    },
+    "deepseek-ai/DeepSeek-R1-Distill-Llama-8B": {
+      "method": "tokenizer.json:b9c9eb63a8e03059914880f918cd28a880dec8b6e15e4461e1ff677e3743dbb8",
+      "counts_in_case_order": [
+        457,
+        78,
+        147,
+        164,
+        9,
+        448,
+        380,
+        970,
+        10,
+        442,
+        473,
+        3,
+        15,
+        3,
+        16
+      ]
+    },
+    "deepseek-ai/DeepSeek-R1-Distill-Qwen-32B": {
+      "method": "tokenizer.json:88145e3c3249adc2546ede277e9819d6e405e19072456e4b521cbc724bd60773",
+      "counts_in_case_order": [
+        460,
+        78,
+        148,
+        193,
+        9,
+        482,
+        380,
+        989,
+        10,
+        357,
+        517,
+        3,
+        15,
+        3,
+        16
+      ]
+    },
+    "deepseek-ai/DeepSeek-V3": {
+      "method": "tokenizer.json:621ac2e32d0dba658404412318818aaa8ce8cda492e59830109d8da6b517fb41",
+      "counts_in_case_order": [
+        454,
+        76,
+        147,
+        163,
+        9,
+        450,
+        381,
+        981,
+        10,
+        309,
+        460,
+        3,
+        15,
+        3,
+        16
+      ]
+    },
+    "deepseek-ai/DeepSeek-V3.2": {
+      "method": "tokenizer.json:cd050be35cae877f8f0aa847f45aa87e23835a56ca32b29b28545597852784e5",
+      "counts_in_case_order": [
+        454,
+        76,
+        147,
+        163,
+        9,
+        448,
+        381,
+        979,
+        10,
+        309,
+        458,
+        3,
+        15,
+        3,
+        16
+      ]
+    },
+    "deepseek-ai/DeepSeek-V4-Flash": {
+      "method": "tokenizer.json:8f9f37ca37fdc4f5fd36d5cf4d3b0e8392edb4e894fd10cc0d70b4957c8633cf",
+      "counts_in_case_order": [
+        454,
+        76,
+        147,
+        163,
+        9,
+        448,
+        381,
+        979,
+        10,
+        309,
+        458,
+        3,
+        15,
+        3,
+        16
+      ]
+    },
+    "gemma-4-31b-it": {
+      "method": "tokenizer.json:cc8d3a0ce36466ccc1278bf987df5f71db1719b9ca6b4118264f45cb627bfe0f",
+      "counts_in_case_order": [
+        459,
+        77,
+        144,
+        195,
+        9,
+        501,
+        375,
+        988,
+        10,
+        367,
+        529,
+        3,
+        16,
+        3,
+        16
+      ]
+    },
+    "glm-4.5": {
+      "method": "tokenizer.json:9340665016419c825c4bdabbcc9acc43b7ca2c68ce142724afa829abb1be5efd",
+      "counts_in_case_order": [
+        458,
+        78,
+        148,
+        168,
+        9,
+        448,
+        380,
+        971,
+        10,
+        320,
+        473,
+        3,
+        15,
+        3,
+        16
+      ]
+    },
+    "glm-5": {
+      "method": "tokenizer.json:19e773648cb4e65de8660ea6365e10acca112d42a854923df93db4a6f333a82d",
+      "counts_in_case_order": [
+        458,
+        78,
+        148,
+        168,
+        9,
+        448,
+        380,
+        971,
+        10,
+        320,
+        473,
+        3,
+        15,
+        3,
+        16
+      ]
+    },
+    "google/gemma-4-E4B-it": {
+      "method": "tokenizer.json:91d9cf86906f78e197021fda88214d448e5c120665d0243a8e776e046986c6bc",
+      "counts_in_case_order": [
+        459,
+        77,
+        144,
+        195,
+        9,
+        501,
+        375,
+        988,
+        10,
+        367,
+        529,
+        3,
+        16,
+        3,
+        16
+      ]
+    },
+    "inclusionAI/Ling-3.1-flash": {
+      "method": "tokenizer.json:40fb9d7d7795b8bd305aeff39ce9963f3f450915b9553f2938e009be9a1fed60",
+      "counts_in_case_order": [
+        481,
+        78,
+        147,
+        200,
+        9,
+        497,
+        380,
+        987,
+        10,
+        321,
+        531,
+        3,
+        17,
+        3,
+        16
+      ]
+    },
+    "meta-llama/Llama-3.1-8B-Instruct": {
+      "method": "tokenizer.json:79e3e522635f3171300913bb421464a87de6222182a0570b9b2ccba2a964b2b4",
+      "counts_in_case_order": [
+        457,
+        78,
+        147,
+        164,
+        9,
+        450,
+        380,
+        972,
+        10,
+        442,
+        475,
+        3,
+        15,
+        3,
+        16
+      ]
+    },
+    "meta-llama/Llama-3.3-70B-Instruct": {
+      "method": "tokenizer.json:6b9e4e7fb171f92fd137b777cc2714bf87d11576700a1dcd7a399e7bbe39537b",
+      "counts_in_case_order": [
+        457,
+        78,
+        147,
+        164,
+        9,
+        450,
+        380,
+        972,
+        10,
+        442,
+        475,
+        3,
+        15,
+        3,
+        16
+      ]
+    },
+    "meta-llama/Llama-4-Maverick-17B-128E-Instruct": {
+      "method": "tokenizer.json:172c9eb4beafc72601690da3ccfcede5c2e6806a8d5ec1fca33e22acea8023a4",
+      "counts_in_case_order": [
+        446,
+        78,
+        148,
+        163,
+        9,
+        447,
+        384,
+        978,
+        10,
+        355,
+        458,
+        3,
+        15,
+        3,
+        16
+      ]
+    },
+    "microsoft/Phi-4-mini-instruct": {
+      "method": "tokenizer.json:382cc235b56c725945e149cc25f191da667c836655efd0857b004320e90e91ea",
+      "counts_in_case_order": [
+        456,
+        79,
+        140,
+        165,
+        9,
+        447,
+        379,
+        962,
+        10,
+        402,
+        478,
+        3,
+        15,
+        3,
+        16
+      ]
+    },
+    "microsoft/phi-4": {
+      "method": "tokenizer.json:9f38d05d9d25756bb2f181ab5a0cebcd59e638df10336fc7ed1010f7296d0298",
+      "counts_in_case_order": [
+        458,
+        78,
+        148,
+        166,
+        9,
+        450,
+        380,
+        972,
+        10,
+        609,
+        475,
+        3,
+        15,
+        3,
+        16
+      ]
+    },
+    "mistralai/Mistral-7B-Instruct-v0.3": {
+      "method": "tokenizer.json:e553af6fff7d7ad76e830608b218c5c0b0822998d5a1a96099a74cd3c1cb1a49",
+      "counts_in_case_order": [
+        523,
+        89,
+        179,
+        210,
+        9,
+        517,
+        439,
+        1162,
+        12,
+        639,
+        563,
+        3,
+        18,
+        3,
+        16
+      ]
+    },
+    "mistralai/Mistral-Small-3.1-24B-Instruct-2503": {
+      "method": "tokenizer.json:b76085f9923309d873994d444989f7eb6ec074b06f25b58f1e8d7b7741070949",
+      "counts_in_case_order": [
+        465,
+        78,
+        159,
+        191,
+        9,
+        487,
+        400,
+        1042,
+        10,
+        466,
+        512,
+        3,
+        16,
+        3,
+        16
+      ]
+    },
+    "mistralai/Mixtral-8x7B-Instruct-v0.1": {
+      "method": "tokenizer.json:11c08db21487c885d8c792180f0be237f6a261b89a46f128a6a80a3aa4bd1720",
+      "counts_in_case_order": [
+        523,
+        89,
+        179,
+        210,
+        9,
+        517,
+        439,
+        1162,
+        12,
+        639,
+        563,
+        3,
+        18,
+        3,
+        16
+      ]
+    },
+    "mistralai/Voxtral-Small-24B-2507": {
+      "method": "tekken:4aaf3836c2a5332f029ce85a7a62255c966f47b6797ef81dedd0ade9c862e4a8",
+      "counts_in_case_order": [
+        465,
+        78,
+        159,
+        191,
+        9,
+        487,
+        400,
+        1042,
+        10,
+        466,
+        512,
+        3,
+        16,
+        3,
+        16
+      ]
+    },
+    "stepfun-ai/Step-5-Preview": {
+      "method": "tokenizer.json:b564c620eb77fa11d0926011c2202347d6cfc358d79724ee04ae7007e13636f0",
+      "counts_in_case_order": [
+        454,
+        76,
+        147,
+        163,
+        9,
+        448,
+        381,
+        979,
+        10,
+        309,
+        458,
+        3,
+        15,
+        3,
+        16
+      ]
+    },
+    "tencent/Hy4": {
+      "method": "tokenizer.json:2e3f3d22065c2be5765ce99ab2410411ae338b32ce809ea20dcdb61d00198e83",
+      "counts_in_case_order": [
+        452,
+        77,
+        152,
+        163,
+        9,
+        453,
+        387,
+        1003,
+        10,
+        302,
+        459,
+        3,
+        16,
+        3,
+        16
+      ]
+    },
+    "thinkingmachines/Inkling": {
+      "method": "tokenizer.json:9fb6333a7db8fe5da90728e741e4a3ee4ac2ae12c5dd4958cc6f31688787d3c2",
+      "counts_in_case_order": [
+        456,
+        79,
+        140,
+        165,
+        9,
+        447,
+        379,
+        962,
+        10,
+        402,
+        478,
+        3,
+        15,
+        3,
+        16
+      ]
+    },
+    "thinkingmachines/Inkling-2-Mini": {
+      "method": "tokenizer.json:7f332727f9a3f093dd452a39cc978e6757627e5dad1b0673aa4e75174f236dd6",
+      "counts_in_case_order": [
+        495,
+        86,
+        177,
+        174,
+        9,
+        486,
+        431,
+        1145,
+        11,
+        465,
+        520,
+        3,
+        15,
+        3,
+        17
+      ]
+    },
+    "tinker/thinkingmachines/Inkling-2-Mini": {
+      "method": "tml_h200k:f170372dd655728909228220d77cf6b8104a59f38a91262a7d2c4027906ec0d8",
+      "counts_in_case_order": [
+        495,
+        86,
+        177,
+        174,
+        9,
+        486,
+        431,
+        1145,
+        11,
+        465,
+        520,
+        3,
+        15,
+        3,
+        17
+      ]
+    },
+    "tiny-aya-earth": {
+      "method": "tokenizer.json:d59b2865e7b4c338f98d7fb8678b5cc5d1c16a082c7301076a9f45e56390e4e3",
+      "counts_in_case_order": [
+        460,
+        77,
+        150,
+        163,
+        9,
+        448,
+        379,
+        977,
+        10,
+        352,
+        453,
+        3,
+        15,
+        3,
+        16
+      ]
+    },
+    "gpt-4": {
+      "method": "cl100k_base",
+      "counts_in_case_order": [
+        458,
+        78,
+        148,
+        166,
+        9,
+        450,
+        380,
+        972,
+        10,
+        609,
+        475,
+        3,
+        15,
+        3,
+        16
+      ]
+    },
+    "gpt-4o": {
+      "method": "o200k_base",
+      "counts_in_case_order": [
+        456,
+        79,
+        140,
+        165,
+        9,
+        447,
+        379,
+        962,
+        10,
+        402,
+        478,
+        3,
+        15,
+        3,
+        16
+      ]
+    },
+    "grok-4.3": {
+      "method": "partial:grok_ascii_words_v1:8132d5a6e15d09fdc06680173bb8b30b982f13128c14e14377fbbb77351dcc06",
+      "counts_in_case_order": [
+        447,
+        76,
+        143,
+        165,
+        9,
+        447,
+        372,
+        954,
+        10,
+        402,
+        478,
+        3,
+        15,
+        3,
+        16
+      ]
+    },
+    "grok-4.7": {
+      "method": "grok_unicode_o200k_v2",
+      "counts_in_case_order": [
+        456,
+        79,
+        140,
+        165,
+        9,
+        447,
+        379,
+        962,
+        10,
+        402,
+        478,
+        3,
+        15,
+        3,
+        16
+      ]
+    },
+    "tinker/thinkingmachines/Inkling-2-Small": {
+      "method": "tml_h200k:f170372dd655728909228220d77cf6b8104a59f38a91262a7d2c4027906ec0d8",
+      "counts_in_case_order": [
+        495,
+        86,
+        177,
+        174,
+        9,
+        486,
+        431,
+        1145,
+        11,
+        465,
+        520,
+        3,
+        15,
+        3,
+        17
+      ]
+    }
+  }
+}

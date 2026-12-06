@@ -757,7 +757,7 @@
       }
     },
     "grok-4.7": {
-      "method": "grok_emoji_o200k_v1",
+      "method": "grok_unicode_o200k_v2",
       "matches": 10,
       "available": 24,
       "matches_if_rstripped": 9,
@@ -784,8 +784,8 @@
           "recorded_delta": 5
         },
         "rare_uni": {
-          "local_delta": 18,
-          "rstrip_delta": 18,
+          "local_delta": 16,
+          "rstrip_delta": 16,
           "recorded_delta": 13
         },
         "digits": {

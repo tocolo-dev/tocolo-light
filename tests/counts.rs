@@ -68,7 +68,7 @@ fn catalog_integrity() {
                     "configured:o200k_base"
                 }
                 "digit_fit" => "nova_digit_o200k_v1",
-                "emoji_fit" => "grok_emoji_o200k_v1",
+                "grok_unicode_fit" => "grok_unicode_o200k_v2",
                 other => panic!("Unrecognized bundled estimate basis {other}"),
             };
             assert_eq!(prepare(&m.id).text("").unwrap().method, expected_method);
@@ -285,6 +285,18 @@ fn grok_counts_emoji_sequences_and_preserves_ordinary_text() {
         let counter = prepare(model);
         assert_eq!(counter.text(family).unwrap().tokens, 1);
         assert_eq!(counter.text("🇨🇳🇯🇵🇺🇸 🧑‍🚀 👩🏻‍💻").unwrap().tokens, 7);
+        for (text, expected) in [
+            ("𝕳𝖊𝖑𝖑𝖔 𝓦𝓸𝓻𝓵𝓭 𝟙𝟚𝟛", 15),
+            ("┌─┬─┐│├┼┤└┴┘╔═╗╚╝", 17),
+            ("👩🏻‍💻𝕏👨‍👩‍👧‍👦", 3),
+        ] {
+            assert_eq!(counter.text(text).unwrap().tokens, expected);
+        }
+        let line = "─".repeat(32);
+        assert_eq!(
+            counter.text(&line).unwrap().tokens,
+            raw.text(&line).unwrap().tokens
+        );
         let mixed = format!("status {family} OK");
         let expected = raw.text("status ").unwrap().tokens + 1 + raw.text(" OK").unwrap().tokens;
         assert_eq!(counter.text(&mixed).unwrap().tokens, expected);
@@ -315,7 +327,7 @@ fn estimates_identify_measured_and_missing_tokenizers() {
         ("MiniMax-M4", "o200k_base_proxy_missing_asset"),
         ("gemini-3.5-flash-lite", "o200k_base_proxy_missing_asset"),
         ("qwen4-max", "o200k_base_proxy_missing_asset"),
-        ("grok-4.7", "grok_emoji_o200k_v1"),
+        ("grok-4.7", "grok_unicode_o200k_v2"),
         ("mistral-embed", "o200k_base_proxy_missing_asset"),
         ("amazon.nova-pro-v1:0", "nova_digit_o200k_v1"),
         ("amazon.nova-2-lite-v1:0", "o200k_base_proxy_missing_asset"),

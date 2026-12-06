@@ -129,7 +129,7 @@ def add(model, provider, task="generation", date=None, artifact=None):
             "usage_fit": "inferred",
             "documented_family": "inferred",
             "digit_fit": "inferred",
-            "emoji_fit": "inferred",
+            "grok_unicode_fit": "inferred",
             "partial_fit": "inferred",
             "measured_o200k": "measured_o200k",
         }.get(mapping["basis"], "reference")
