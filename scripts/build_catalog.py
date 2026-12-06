@@ -27,14 +27,13 @@ text_mappings = json.loads((ROOT / "data/text_mappings.json").read_text())
 models = {}
 
 # Explicit reviewed mappings keep future snapshots on the proxy until verified.
-claude_models = {
+claude_message_models = {
     "claude-fable-5",
     "claude-fable-5-1",
     "claude-fable-5-2",
     "claude-haiku-4-5",
     "claude-haiku-4-5-20251001",
     "claude-haiku-5-5",
-    "claude-opus-4-1",
     "claude-opus-4-5",
     "claude-opus-4-5-20251101",
     "claude-opus-4-6",
@@ -42,13 +41,14 @@ claude_models = {
     "claude-opus-4-8",
     "claude-opus-5",
     "claude-opus-5-5",
-    "claude-sonnet-4-20250514",
     "claude-sonnet-4-5",
     "claude-sonnet-4-5-20250929",
     "claude-sonnet-4-6",
     "claude-sonnet-5",
     "claude-sonnet-5-5",
 }
+
+claude_models = claude_message_models | {"claude-opus-4-1", "claude-sonnet-4-20250514"}
 
 gemma3_models = {
     "gemini-2.0-flash",
@@ -290,6 +290,10 @@ for checkpoint in ("Inkling", "Inkling-Small", "Inkling-2-Small", "Inkling-2-Min
         item["backend"] = "o200k_base"
         del item["artifact"]
     models[route] = item
+
+# Public Messages receipts cover these Claude routes and the dated revisions they returned.
+for name in claude_message_models:
+    models[name]["single_user"] = True
 
 for name, mapping in text_mappings.items():
     if mapping.get("user_frame"):

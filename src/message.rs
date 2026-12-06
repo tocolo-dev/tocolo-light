@@ -30,6 +30,23 @@ impl Counter {
     /// Count a text-only single-user request on the route’s measured API or checkpoint.
     /// Checkpoint templates include the generation prompt. External vocabulary profiles require the pinned tokenizer.
     pub fn user_message(&self, text: &str) -> Result<Count, Error> {
+        if self.model.single_user {
+            let claude_tokens = match &self.engine {
+                Engine::ClaudeModern(tokenizer) => Some(tokenizer.token_count(text) as u64),
+                Engine::ClaudeLegacy => Some(crate::claude_legacy::message_count(text)),
+                _ => None,
+            };
+            if let Some(tokens) = claude_tokens {
+                if text.is_empty() {
+                    return Err(Error::Invalid("empty Claude user message".into()));
+                }
+                return Ok(Count {
+                    tokens,
+                    method: format!("single_user:anthropic_messages:{}", self.method),
+                    quality: Quality::Estimate,
+                });
+            }
+        }
         if let Some(frame) = crate::catalog::observed_user_frame(self.model) {
             let (overhead, protocol) = match (&self.engine, frame) {
                 (Engine::Bpe(_), ObservedFrame::OpenaiResponsesV1) => (6, "openai_responses_v1"),

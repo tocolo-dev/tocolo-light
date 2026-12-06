@@ -7,6 +7,8 @@ python3 scripts/fetch_tokenizer.py qwen3.8-max --cache ./tokenizers
 lexcount --cache ./tokenizers user-message qwen3.8-max 'What are the three laws of thermodynamics?'
 ```
 
+Eighteen Claude identifiers support this operation with the bundled reconstruction. The method handles the framing and whitespace rules for each model. [Message counts and measured coverage](claude-messages.md)
+
 For Gemini 4 Argon, Carbon and Hydrogen, this operation estimates the full size of one user message on the measured Google Vertex route. It includes the observed whitespace handling and 31-token frame. An empty string is rejected. The raw-text operation preserves whitespace and excludes that frame. [Gemini measurements and examples](gemini4-and-qwen.md#reconstructed-gemini-4-vocabulary)
 
 GPT-6 Astra, Sol and Luna, GPT-6.1 Sol and Terra, and GPT-6.2 Sol and Astra use the bundled encoding plus six tokens for a plain Responses request. MiniMax M4 uses its pinned family tokenizer plus 198 tokens for a plain chat request. Three Amazon Ergo checkpoints and their three Bedrock identifiers use the default Amazon template. [Measurements and observed gateway differences](reading-validation.md)

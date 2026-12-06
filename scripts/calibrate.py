@@ -1,4 +1,4 @@
-"""Fit an optional proxy scale on paired raw-text counts; score a separate JSONL holdout."""
+"""Fit an optional proxy scale on paired text or complete single-user counts; score a separate JSONL holdout."""
 
 import argparse
 import json
@@ -19,18 +19,19 @@ def records(path):
         yield row
 
 
-def fit(counter, model, train, holdout):
+def fit(counter, model, train, holdout, *, user_message=False):
+    count_tokens = counter.user_message if user_message else counter.text
     profile = {
         "model": model,
-        "method": counter.text("")["method"],
+        "method": count_tokens(".")["method"],
         "observed_tokens": 0,
         "proxy_tokens": 0,
     }
     training_texts = set()
     for row in records(train):
-        count = counter.text(row["text"])
+        count = count_tokens(row["text"])
         if count["quality"] != "estimate":
-            raise ValueError("Calibration applies to text proxies only")
+            raise ValueError("Calibration requires estimate quality")
         training_texts.add(row["text"])
         profile["observed_tokens"] += row["tokens"]
         profile["proxy_tokens"] += count["tokens"]
@@ -41,9 +42,9 @@ def fit(counter, model, train, holdout):
         if row["text"] in training_texts:
             raise ValueError("The same text appears in training and holdout")
         total += row["tokens"]
-        absolute_error += abs(counter.text(row["text"])["tokens"] - row["tokens"])
+        absolute_error += abs(count_tokens(row["text"])["tokens"] - row["tokens"])
         calibrated_error += abs(
-            counter.text(row["text"], profile)["tokens"] - row["tokens"]
+            count_tokens(row["text"], profile)["tokens"] - row["tokens"]
         )
         samples += 1
     if not total:
@@ -62,6 +63,22 @@ if __name__ == "__main__":
     p.add_argument("train", type=Path)
     p.add_argument("holdout", type=Path)
     p.add_argument("--cache", type=Path)
+    p.add_argument(
+        "--user-message",
+        action="store_true",
+        help="Use complete single-user request totals",
+    )
     args = p.parse_args()
     with Counter(args.model, cache=args.cache) as c:
-        print(json.dumps(fit(c, args.model, args.train, args.holdout), indent=2))
+        print(
+            json.dumps(
+                fit(
+                    c,
+                    args.model,
+                    args.train,
+                    args.holdout,
+                    user_message=args.user_message,
+                ),
+                indent=2,
+            )
+        )

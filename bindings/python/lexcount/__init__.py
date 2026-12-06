@@ -78,9 +78,12 @@ class Counter:
             raw = text.encode()
             return self._read(self._lib.lexcount_v1_text(self._handle, raw, len(raw)))
 
-    def user_message(self, text):
+    def user_message(self, text, calibration=None):
         """Count a complete single-user prompt using the model’s measured framing or default checkpoint template."""
-        return self.count({"op": "user_message", "text": text})
+        request = {"op": "user_message", "text": text}
+        if calibration is not None:
+            request["calibration"] = calibration
+        return self.count(request)
 
     def image(self, width, height, detail="auto"):
         return self.count(

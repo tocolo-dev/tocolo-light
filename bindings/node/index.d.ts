@@ -6,12 +6,12 @@ export interface PdfCount { tokens: number; quality: 'estimate' | 'formula'; pag
 export class Counter {
   constructor(model: string, options?: {library?: string; cache?: string; exactText?: boolean});
   text(text: string, calibration?: Calibration): Count;
-  userMessage(text: string): Count;
+  userMessage(text: string, calibration?: Calibration): Count;
   image(width: number, height: number, detail?: Detail): Count;
   audio(frames: number, sampleRate: number, direction: AudioDirection): Count;
   wavFile(path: string, direction: AudioDirection): Count;
   pdf(path: string): PdfCount;
-  count(request: {op:'text';text:string;calibration?:Calibration} | {op:'user_message';text:string} | {op:'audio';frames:number;sample_rate:number;direction:AudioDirection} | {op:'wav_file';path:string;direction:AudioDirection} | {op:'image';width:number;height:number;detail?:Detail} | {op:'image_file';path:string;detail?:Detail}): Count;
+  count(request: {op:'text';text:string;calibration?:Calibration} | {op:'user_message';text:string;calibration?:Calibration} | {op:'audio';frames:number;sample_rate:number;direction:AudioDirection} | {op:'wav_file';path:string;direction:AudioDirection} | {op:'image';width:number;height:number;detail?:Detail} | {op:'image_file';path:string;detail?:Detail}): Count;
   count(request: {op:'pdf_file';path:string}): PdfCount;
   close(): void;
 }

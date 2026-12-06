@@ -55,6 +55,8 @@ Applications that already have comparable raw-content measurements can fit a mod
 python3 scripts/calibrate.py claude-opus-5-5 train.jsonl holdout.jsonl
 ```
 
+For complete request measurements, pass `--user-message` to fit the single-user method and pass its profile to `user_message` in Python, `userMessage` in Node, or `calibrated_user_message` in Rust. Raw and complete-message profiles have distinct method identifiers. [Evaluation on held-out Gemini requests](reading-validation.md#workload-calibration-for-gemini)
+
 The script uses the installed Python binding. It returns a profile and baseline/calibrated weighted absolute percentage error as fractions. Inspect the held-out errors before choosing a profile. Pass its profile object to Python or Node as the second argument to text, or deserialize it as Calibration in Rust and call calibrated_text. A profile applies only to its recorded model and proxy method. Results retain estimate quality. No customer measurements or provider-derived calibration coefficients ship with 1.0.0.
 
 ## Related projects

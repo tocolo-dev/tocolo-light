@@ -2,7 +2,7 @@
 
 Claude counting now runs a model-specific reconstruction in Rust. A single counter handles normalization, word and case boundaries, and the minimum token cost of covering the resulting text with measured vocabulary pieces. This replaces the 1.0.0 default of counting Claude text with o200k_base. The model ID selects the vocabulary and whitespace behavior. Calibration profiles made with the previous proxy have a different method identifier.
 
-Lexcount returns the **content contribution of one plain-text user message**. A caller comparing it to a recorded Claude request should deduct that request profile's fixed overhead. Whitespace can interact with the frame even after its fixed overhead is removed. Lexcount defines empty raw content as zero. Chat history, system instructions, tools, output, caching and billing totals are outside this evaluation.
+The raw text operation returns the **content contribution of one plain-text user message**. A caller comparing it to a recorded Claude request should deduct that request profile's fixed overhead. Whitespace can interact with the frame even after its fixed overhead is removed. Lexcount defines empty raw content as zero. Chat history, system instructions, tools, output, caching and billing totals are outside this evaluation.
 
 ## Held-out and independent measurements
 
@@ -26,7 +26,7 @@ The Atlas parquet revision contains 5,000 prompt records with 4,883 distinct raw
 
 The 3,024 model/input combinations in tokwc's own API fixtures matched. These include short boundary cases for eight modern Claude IDs and are development fixtures for the implementation. The two 501-language UDHR runs also matched. UDHR informed vocabulary mining. Neither set contributes to the held-out totals.
 
-Haiku 5.5 and Fable 5.2 use a shared modern profile without direct row-level verification here. Hosted aliases can change. Rare Unicode sequences, normalization, marker spellings and leading/trailing whitespace deserve separate tests on new revisions. Every reconstructed result retains estimate quality, including those that matched every example.
+Haiku 5.5 and Fable 5.2 use a shared modern profile. Newer tests verify complete single-user counts against three Haiku 5.5 receipts and one Fable 5.2 receipt. [Claude Messages evidence](claude-messages.md) Hosted aliases can change. Rare Unicode sequences, normalization, marker spellings and leading/trailing whitespace deserve separate tests on new revisions. Every reconstructed result retains estimate quality, including those that matched every example.
 
 ## Sources and implementation decisions
 

@@ -34,3 +34,7 @@ pub(super) fn count(text: &str) -> u64 {
     });
     u64::from(tiler.finish()) + u64::from(VOCAB.ladder_tail_cost(tail, 2))
 }
+
+pub(super) fn message_count(text: &str) -> u64 {
+    count(text) + u64::from(VOCAB.frame_params().message_overhead)
+}

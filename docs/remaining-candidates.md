@@ -60,3 +60,9 @@ For an offline replay, install the tokenizer artifacts for the candidate IDs lis
 git clone https://github.com/agentjido/req_llm ./req_llm
 python scripts/score_catalog_candidates.py --cache ./tokenizers --sources ./sources --repo ./req_llm --fetch --output ./catalog-candidate-results.json
 ```
+
+## Additional archive checks
+
+Search Arena contains 4,893 conversation sides labeled `sonar-reasoning-pro-high`. The public Parquet schema records model parameters, messages, reasoning traces and search results, but has no provider input or output token fields. None of its Sonar Reasoning Pro trace message contents contained the JSON keys `prompt_tokens` or `completion_tokens`. Those conversations therefore provide no reference counts for testing a replacement tokenizer. [Pinned dataset and schema](https://huggingface.co/datasets/lmarena-ai/search-arena-24k/tree/fac8dcf86146c8773ef020095c5694c9b2bc98d7)
+
+Across the twelve Cloudflare catalog revisions inspected through December 5, each Grok 4.20 Multi-Agent file contained the same five response IDs. Those revisions supply no additional independent measurements beyond the existing gateway comparison. [Cloudflare model history](https://github.com/cloudflare/cloudflare-docs/commits/d249ca92b72d010e182c746768489e7ac5e0edd6/src/content/catalog-models/xai-grok-4.20-multi-agent-0309.json)

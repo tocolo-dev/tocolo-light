@@ -2,7 +2,7 @@
 use crate::{Count, Counter, Error, Quality};
 use serde::{Deserialize, Serialize};
 
-/// Totals from representative, paired raw-content measurements. Keep training and
+/// Totals from representative, paired raw-text or complete-message measurements. Keep training and
 /// evaluation prompts separate. A profile binds to both the model and proxy.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -14,7 +14,19 @@ pub struct Calibration {
 }
 impl Counter {
     pub fn calibrated_text(&self, text: &str, profile: &Calibration) -> Result<Count, Error> {
-        let mut count = self.text(text)?;
+        self.calibrate(self.text(text)?, profile)
+    }
+
+    /// Scale a complete one-user request with a profile fitted to complete request totals.
+    pub fn calibrated_user_message(
+        &self,
+        text: &str,
+        profile: &Calibration,
+    ) -> Result<Count, Error> {
+        self.calibrate(self.user_message(text)?, profile)
+    }
+
+    fn calibrate(&self, mut count: Count, profile: &Calibration) -> Result<Count, Error> {
         if count.quality != Quality::Estimate
             || self.model.id != profile.model
             || count.method != profile.method

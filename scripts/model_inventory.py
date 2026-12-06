@@ -88,7 +88,7 @@ lines.extend(
         "",
         "## Single-user prompts",
         "",
-        "These IDs support one text-only user message. Gemini 4 Argon, Carbon and Hydrogen estimate the measured Vertex request. Seven GPT routes estimate OpenAI Responses usage and MiniMax M4 estimates plain chat usage. The checkpoint entries use their default template and generation prompt. [Measurements and scope](user-messages.md)",
+        "These IDs support one text-only user message. Eighteen Claude identifiers use the bundled Messages reconstruction. Gemini 4 Argon, Carbon and Hydrogen estimate the measured Vertex request. Seven GPT routes estimate OpenAI Responses usage and MiniMax M4 estimates plain chat usage. The checkpoint entries use their default template and generation prompt. [Measurements and scope](user-messages.md)",
         "",
     ]
 )

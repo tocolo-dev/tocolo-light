@@ -1,0 +1,699 @@
+{
+  "revision": "cbeeb7664c701fd4b93938d2ba5fc59fbf5c5bc2",
+  "languages": {
+    "en": {
+      "last_training_chapter": 18,
+      "train_questions": [
+        1,
+        2,
+        3,
+        4,
+        6,
+        7,
+        8,
+        11,
+        12,
+        16,
+        17,
+        21,
+        22,
+        23,
+        29,
+        32,
+        39
+      ],
+      "holdout_questions": [
+        5,
+        9,
+        10,
+        13,
+        14,
+        15,
+        18,
+        19,
+        20,
+        24,
+        25,
+        30,
+        31,
+        33,
+        34,
+        38,
+        42,
+        46,
+        47
+      ],
+      "all_four_agree": 49,
+      "different_totals": {
+        "26": {
+          "argon": 5060,
+          "carbon": 5060,
+          "hydrogen": 5757,
+          "neon": 5757
+        }
+      },
+      "candidates": {
+        "gemini-4-argon": {
+          "argon": {
+            "fixed_frame": 31,
+            "holdout": {
+              "matches": 0,
+              "n": 19,
+              "max_absolute_error": 44,
+              "mean_absolute_error": 21.894736842105264,
+              "relative_absolute_error": 0.006084628998522722
+            }
+          },
+          "carbon": {
+            "fixed_frame": 31,
+            "holdout": {
+              "matches": 0,
+              "n": 19,
+              "max_absolute_error": 44,
+              "mean_absolute_error": 21.894736842105264,
+              "relative_absolute_error": 0.006084628998522722
+            }
+          },
+          "hydrogen": {
+            "fixed_frame": 31,
+            "holdout": {
+              "matches": 0,
+              "n": 19,
+              "max_absolute_error": 44,
+              "mean_absolute_error": 21.894736842105264,
+              "relative_absolute_error": 0.006084628998522722
+            }
+          },
+          "neon": {
+            "fixed_frame": 34,
+            "holdout": {
+              "matches": 0,
+              "n": 19,
+              "max_absolute_error": 47,
+              "mean_absolute_error": 24.894736842105264,
+              "relative_absolute_error": 0.006918340183416461
+            }
+          }
+        },
+        "gemini-4-neon": {
+          "argon": {
+            "fixed_frame": 31,
+            "holdout": {
+              "matches": 1,
+              "n": 19,
+              "max_absolute_error": 73,
+              "mean_absolute_error": 22.36842105263158,
+              "relative_absolute_error": 0.006216267606663839
+            }
+          },
+          "carbon": {
+            "fixed_frame": 31,
+            "holdout": {
+              "matches": 1,
+              "n": 19,
+              "max_absolute_error": 73,
+              "mean_absolute_error": 22.36842105263158,
+              "relative_absolute_error": 0.006216267606663839
+            }
+          },
+          "hydrogen": {
+            "fixed_frame": 31,
+            "holdout": {
+              "matches": 1,
+              "n": 19,
+              "max_absolute_error": 73,
+              "mean_absolute_error": 22.36842105263158,
+              "relative_absolute_error": 0.006216267606663839
+            }
+          },
+          "neon": {
+            "fixed_frame": 34,
+            "holdout": {
+              "matches": 0,
+              "n": 19,
+              "max_absolute_error": 70,
+              "mean_absolute_error": 20.526315789473685,
+              "relative_absolute_error": 0.005704339686115052
+            }
+          }
+        },
+        "gemini-2.5-pro": {
+          "argon": {
+            "fixed_frame": 31,
+            "holdout": {
+              "matches": 3,
+              "n": 19,
+              "max_absolute_error": 29,
+              "mean_absolute_error": 7.526315789473684,
+              "relative_absolute_error": 0.002091591218242186
+            }
+          },
+          "carbon": {
+            "fixed_frame": 31,
+            "holdout": {
+              "matches": 3,
+              "n": 19,
+              "max_absolute_error": 29,
+              "mean_absolute_error": 7.526315789473684,
+              "relative_absolute_error": 0.002091591218242186
+            }
+          },
+          "hydrogen": {
+            "fixed_frame": 31,
+            "holdout": {
+              "matches": 3,
+              "n": 19,
+              "max_absolute_error": 29,
+              "mean_absolute_error": 7.526315789473684,
+              "relative_absolute_error": 0.002091591218242186
+            }
+          },
+          "neon": {
+            "fixed_frame": 34,
+            "holdout": {
+              "matches": 1,
+              "n": 19,
+              "max_absolute_error": 26,
+              "mean_absolute_error": 7.2631578947368425,
+              "relative_absolute_error": 0.0020184586581637877
+            }
+          }
+        },
+        "google/gemma-4-31B-it": {
+          "argon": {
+            "fixed_frame": 31,
+            "holdout": {
+              "matches": 3,
+              "n": 19,
+              "max_absolute_error": 29,
+              "mean_absolute_error": 7.526315789473684,
+              "relative_absolute_error": 0.002091591218242186
+            }
+          },
+          "carbon": {
+            "fixed_frame": 31,
+            "holdout": {
+              "matches": 3,
+              "n": 19,
+              "max_absolute_error": 29,
+              "mean_absolute_error": 7.526315789473684,
+              "relative_absolute_error": 0.002091591218242186
+            }
+          },
+          "hydrogen": {
+            "fixed_frame": 31,
+            "holdout": {
+              "matches": 3,
+              "n": 19,
+              "max_absolute_error": 29,
+              "mean_absolute_error": 7.526315789473684,
+              "relative_absolute_error": 0.002091591218242186
+            }
+          },
+          "neon": {
+            "fixed_frame": 34,
+            "holdout": {
+              "matches": 1,
+              "n": 19,
+              "max_absolute_error": 26,
+              "mean_absolute_error": 7.2631578947368425,
+              "relative_absolute_error": 0.0020184586581637877
+            }
+          }
+        },
+        "gpt-4o": {
+          "argon": {
+            "fixed_frame": 31,
+            "holdout": {
+              "matches": 0,
+              "n": 19,
+              "max_absolute_error": 135,
+              "mean_absolute_error": 56.68421052631579,
+              "relative_absolute_error": 0.015752753440886953
+            }
+          },
+          "carbon": {
+            "fixed_frame": 31,
+            "holdout": {
+              "matches": 0,
+              "n": 19,
+              "max_absolute_error": 135,
+              "mean_absolute_error": 56.68421052631579,
+              "relative_absolute_error": 0.015752753440886953
+            }
+          },
+          "hydrogen": {
+            "fixed_frame": 31,
+            "holdout": {
+              "matches": 0,
+              "n": 19,
+              "max_absolute_error": 135,
+              "mean_absolute_error": 56.68421052631579,
+              "relative_absolute_error": 0.015752753440886953
+            }
+          },
+          "neon": {
+            "fixed_frame": 34,
+            "holdout": {
+              "matches": 0,
+              "n": 19,
+              "max_absolute_error": 132,
+              "mean_absolute_error": 54.0,
+              "relative_absolute_error": 0.015006801328087292
+            }
+          }
+        }
+      },
+      "gemma3_and_gemma4_raw_agreement": 50,
+      "user_message": {
+        "argon": {
+          "profile": {
+            "model": "gemini-4-argon",
+            "method": "single_user:vertex:17eeb30a6b927d0a6324f3409bc110d0680093a3db821e0da07fd66d6e37c3ff:partial:gemini4_spm_v1:4e9b9d229101cc77e61dae8c5d19f169f91e4171eb19fa9c1e51efec00caeb9e",
+            "observed_tokens": 49781,
+            "proxy_tokens": 50062
+          },
+          "holdout": {
+            "matches": 0,
+            "n": 19,
+            "max_absolute_error": 44,
+            "mean_absolute_error": 21.894736842105264,
+            "relative_absolute_error": 0.006084628998522722
+          },
+          "calibrated_holdout": {
+            "matches": 2,
+            "n": 19,
+            "max_absolute_error": 16,
+            "mean_absolute_error": 6.315789473684211,
+            "relative_absolute_error": 0.0017551814418815545
+          }
+        },
+        "carbon": {
+          "profile": {
+            "model": "gemini-4-carbon",
+            "method": "single_user:vertex:17eeb30a6b927d0a6324f3409bc110d0680093a3db821e0da07fd66d6e37c3ff:partial:gemini4_spm_v1:4e9b9d229101cc77e61dae8c5d19f169f91e4171eb19fa9c1e51efec00caeb9e",
+            "observed_tokens": 49781,
+            "proxy_tokens": 50062
+          },
+          "holdout": {
+            "matches": 0,
+            "n": 19,
+            "max_absolute_error": 44,
+            "mean_absolute_error": 21.894736842105264,
+            "relative_absolute_error": 0.006084628998522722
+          },
+          "calibrated_holdout": {
+            "matches": 2,
+            "n": 19,
+            "max_absolute_error": 16,
+            "mean_absolute_error": 6.315789473684211,
+            "relative_absolute_error": 0.0017551814418815545
+          }
+        },
+        "hydrogen": {
+          "profile": {
+            "model": "gemini-4-hydrogen",
+            "method": "single_user:vertex:17eeb30a6b927d0a6324f3409bc110d0680093a3db821e0da07fd66d6e37c3ff:partial:gemini4_spm_v1:4e9b9d229101cc77e61dae8c5d19f169f91e4171eb19fa9c1e51efec00caeb9e",
+            "observed_tokens": 49781,
+            "proxy_tokens": 50062
+          },
+          "holdout": {
+            "matches": 0,
+            "n": 19,
+            "max_absolute_error": 44,
+            "mean_absolute_error": 21.894736842105264,
+            "relative_absolute_error": 0.006084628998522722
+          },
+          "calibrated_holdout": {
+            "matches": 2,
+            "n": 19,
+            "max_absolute_error": 16,
+            "mean_absolute_error": 6.315789473684211,
+            "relative_absolute_error": 0.0017551814418815545
+          },
+          "vertex_probes": {
+            "matches": 18,
+            "n": 24,
+            "max_absolute_error": 2,
+            "mean_absolute_error": 0.2916666666666667,
+            "relative_absolute_error": 0.003297220913801225
+          },
+          "calibrated_vertex_probes": {
+            "matches": 15,
+            "n": 24,
+            "max_absolute_error": 2,
+            "mean_absolute_error": 0.4583333333333333,
+            "relative_absolute_error": 0.0051813471502590676
+          }
+        }
+      }
+    },
+    "ja": {
+      "last_training_chapter": 18,
+      "train_questions": [
+        1,
+        2,
+        3,
+        4,
+        6,
+        7,
+        8,
+        11,
+        12,
+        16,
+        17,
+        21,
+        22,
+        23,
+        29,
+        32,
+        39
+      ],
+      "holdout_questions": [
+        5,
+        9,
+        10,
+        13,
+        14,
+        15,
+        18,
+        19,
+        20,
+        24,
+        25,
+        30,
+        31,
+        33,
+        34,
+        38,
+        42,
+        46,
+        47
+      ],
+      "all_four_agree": 49,
+      "different_totals": {
+        "47": {
+          "argon": 6271,
+          "carbon": 5574,
+          "hydrogen": 5574,
+          "neon": 5574
+        }
+      },
+      "candidates": {
+        "gemini-4-argon": {
+          "argon": {
+            "fixed_frame": 31,
+            "holdout": {
+              "matches": 0,
+              "n": 19,
+              "max_absolute_error": 504,
+              "mean_absolute_error": 163.8421052631579,
+              "relative_absolute_error": 0.03952865287671581
+            }
+          },
+          "carbon": {
+            "fixed_frame": 31,
+            "holdout": {
+              "matches": 0,
+              "n": 19,
+              "max_absolute_error": 334,
+              "mean_absolute_error": 147.47368421052633,
+              "relative_absolute_error": 0.03589730449933381
+            }
+          },
+          "hydrogen": {
+            "fixed_frame": 31,
+            "holdout": {
+              "matches": 0,
+              "n": 19,
+              "max_absolute_error": 334,
+              "mean_absolute_error": 147.47368421052633,
+              "relative_absolute_error": 0.03589730449933381
+            }
+          },
+          "neon": {
+            "fixed_frame": 34,
+            "holdout": {
+              "matches": 0,
+              "n": 19,
+              "max_absolute_error": 337,
+              "mean_absolute_error": 150.47368421052633,
+              "relative_absolute_error": 0.03662754945167572
+            }
+          }
+        },
+        "gemini-4-neon": {
+          "argon": {
+            "fixed_frame": 31,
+            "holdout": {
+              "matches": 0,
+              "n": 19,
+              "max_absolute_error": 774,
+              "mean_absolute_error": 109.3157894736842,
+              "relative_absolute_error": 0.026373598466090182
+            }
+          },
+          "carbon": {
+            "fixed_frame": 31,
+            "holdout": {
+              "matches": 0,
+              "n": 19,
+              "max_absolute_error": 208,
+              "mean_absolute_error": 72.63157894736842,
+              "relative_absolute_error": 0.017679614635646202
+            }
+          },
+          "hydrogen": {
+            "fixed_frame": 31,
+            "holdout": {
+              "matches": 0,
+              "n": 19,
+              "max_absolute_error": 208,
+              "mean_absolute_error": 72.63157894736842,
+              "relative_absolute_error": 0.017679614635646202
+            }
+          },
+          "neon": {
+            "fixed_frame": 34,
+            "holdout": {
+              "matches": 0,
+              "n": 19,
+              "max_absolute_error": 205,
+              "mean_absolute_error": 69.63157894736842,
+              "relative_absolute_error": 0.016949369683304294
+            }
+          }
+        },
+        "gemini-2.5-pro": {
+          "argon": {
+            "fixed_frame": 31,
+            "holdout": {
+              "matches": 0,
+              "n": 19,
+              "max_absolute_error": 531,
+              "mean_absolute_error": 227.1578947368421,
+              "relative_absolute_error": 0.05480426142496159
+            }
+          },
+          "carbon": {
+            "fixed_frame": 31,
+            "holdout": {
+              "matches": 0,
+              "n": 19,
+              "max_absolute_error": 531,
+              "mean_absolute_error": 220.89473684210526,
+              "relative_absolute_error": 0.053769088859280514
+            }
+          },
+          "hydrogen": {
+            "fixed_frame": 31,
+            "holdout": {
+              "matches": 0,
+              "n": 19,
+              "max_absolute_error": 531,
+              "mean_absolute_error": 220.89473684210526,
+              "relative_absolute_error": 0.053769088859280514
+            }
+          },
+          "neon": {
+            "fixed_frame": 34,
+            "holdout": {
+              "matches": 0,
+              "n": 19,
+              "max_absolute_error": 534,
+              "mean_absolute_error": 223.89473684210526,
+              "relative_absolute_error": 0.054499333811622426
+            }
+          }
+        },
+        "google/gemma-4-31B-it": {
+          "argon": {
+            "fixed_frame": 31,
+            "holdout": {
+              "matches": 0,
+              "n": 19,
+              "max_absolute_error": 531,
+              "mean_absolute_error": 227.1578947368421,
+              "relative_absolute_error": 0.05480426142496159
+            }
+          },
+          "carbon": {
+            "fixed_frame": 31,
+            "holdout": {
+              "matches": 0,
+              "n": 19,
+              "max_absolute_error": 531,
+              "mean_absolute_error": 220.89473684210526,
+              "relative_absolute_error": 0.053769088859280514
+            }
+          },
+          "hydrogen": {
+            "fixed_frame": 31,
+            "holdout": {
+              "matches": 0,
+              "n": 19,
+              "max_absolute_error": 531,
+              "mean_absolute_error": 220.89473684210526,
+              "relative_absolute_error": 0.053769088859280514
+            }
+          },
+          "neon": {
+            "fixed_frame": 34,
+            "holdout": {
+              "matches": 0,
+              "n": 19,
+              "max_absolute_error": 534,
+              "mean_absolute_error": 223.89473684210526,
+              "relative_absolute_error": 0.054499333811622426
+            }
+          }
+        },
+        "gpt-4o": {
+          "argon": {
+            "fixed_frame": 31,
+            "holdout": {
+              "matches": 0,
+              "n": 19,
+              "max_absolute_error": 3183,
+              "mean_absolute_error": 1310.1052631578948,
+              "relative_absolute_error": 0.31607684786611306
+            }
+          },
+          "carbon": {
+            "fixed_frame": 31,
+            "holdout": {
+              "matches": 0,
+              "n": 19,
+              "max_absolute_error": 3183,
+              "mean_absolute_error": 1346.7894736842106,
+              "relative_absolute_error": 0.3278287383417034
+            }
+          },
+          "hydrogen": {
+            "fixed_frame": 31,
+            "holdout": {
+              "matches": 0,
+              "n": 19,
+              "max_absolute_error": 3183,
+              "mean_absolute_error": 1346.7894736842106,
+              "relative_absolute_error": 0.3278287383417034
+            }
+          },
+          "neon": {
+            "fixed_frame": 34,
+            "holdout": {
+              "matches": 0,
+              "n": 19,
+              "max_absolute_error": 3186,
+              "mean_absolute_error": 1349.7894736842106,
+              "relative_absolute_error": 0.3285589832940453
+            }
+          }
+        }
+      },
+      "gemma3_and_gemma4_raw_agreement": 50,
+      "user_message": {
+        "argon": {
+          "profile": {
+            "model": "gemini-4-argon",
+            "method": "single_user:vertex:17eeb30a6b927d0a6324f3409bc110d0680093a3db821e0da07fd66d6e37c3ff:partial:gemini4_spm_v1:4e9b9d229101cc77e61dae8c5d19f169f91e4171eb19fa9c1e51efec00caeb9e",
+            "observed_tokens": 56647,
+            "proxy_tokens": 58614
+          },
+          "holdout": {
+            "matches": 0,
+            "n": 19,
+            "max_absolute_error": 504,
+            "mean_absolute_error": 163.8421052631579,
+            "relative_absolute_error": 0.03952865287671581
+          },
+          "calibrated_holdout": {
+            "matches": 1,
+            "n": 19,
+            "max_absolute_error": 697,
+            "mean_absolute_error": 44.73684210526316,
+            "relative_absolute_error": 0.010793239622617551
+          }
+        },
+        "carbon": {
+          "profile": {
+            "model": "gemini-4-carbon",
+            "method": "single_user:vertex:17eeb30a6b927d0a6324f3409bc110d0680093a3db821e0da07fd66d6e37c3ff:partial:gemini4_spm_v1:4e9b9d229101cc77e61dae8c5d19f169f91e4171eb19fa9c1e51efec00caeb9e",
+            "observed_tokens": 56647,
+            "proxy_tokens": 58614
+          },
+          "holdout": {
+            "matches": 0,
+            "n": 19,
+            "max_absolute_error": 334,
+            "mean_absolute_error": 147.47368421052633,
+            "relative_absolute_error": 0.03589730449933381
+          },
+          "calibrated_holdout": {
+            "matches": 2,
+            "n": 19,
+            "max_absolute_error": 29,
+            "mean_absolute_error": 8.052631578947368,
+            "relative_absolute_error": 0.0019601311878651223
+          }
+        },
+        "hydrogen": {
+          "profile": {
+            "model": "gemini-4-hydrogen",
+            "method": "single_user:vertex:17eeb30a6b927d0a6324f3409bc110d0680093a3db821e0da07fd66d6e37c3ff:partial:gemini4_spm_v1:4e9b9d229101cc77e61dae8c5d19f169f91e4171eb19fa9c1e51efec00caeb9e",
+            "observed_tokens": 56647,
+            "proxy_tokens": 58614
+          },
+          "holdout": {
+            "matches": 0,
+            "n": 19,
+            "max_absolute_error": 334,
+            "mean_absolute_error": 147.47368421052633,
+            "relative_absolute_error": 0.03589730449933381
+          },
+          "calibrated_holdout": {
+            "matches": 2,
+            "n": 19,
+            "max_absolute_error": 29,
+            "mean_absolute_error": 8.052631578947368,
+            "relative_absolute_error": 0.0019601311878651223
+          },
+          "vertex_probes": {
+            "matches": 18,
+            "n": 24,
+            "max_absolute_error": 2,
+            "mean_absolute_error": 0.2916666666666667,
+            "relative_absolute_error": 0.003297220913801225
+          },
+          "calibrated_vertex_probes": {
+            "matches": 4,
+            "n": 24,
+            "max_absolute_error": 13,
+            "mean_absolute_error": 2.2083333333333335,
+            "relative_absolute_error": 0.024964672633066416
+          }
+        }
+      }
+    }
+  }
+}

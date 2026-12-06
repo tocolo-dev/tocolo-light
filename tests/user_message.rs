@@ -15,7 +15,7 @@ fn prompt_requires_supported_model_and_tokenizer() {
 }
 
 #[test]
-#[ignore = "requires the pinned Qwen and NVIDIA tokenizers"]
+#[ignore = "requires the pinned Qwen, NVIDIA and Amazon tokenizers"]
 fn single_user_counts_match_complete_checkpoint_templates() {
     let cache = std::env::var("LEXCOUNT_TEST_CACHE").unwrap();
     let report: Value =
@@ -23,7 +23,7 @@ fn single_user_counts_match_complete_checkpoint_templates() {
     let routes = report["models"].as_object().unwrap();
     assert_eq!(
         models().iter().filter(|m| m.single_user).count(),
-        routes.len() + 11 // Three Vertex, seven OpenAI Responses and one MiniMax Chat route.
+        routes.len() + 29 // Eighteen Claude, three Vertex, seven OpenAI and one MiniMax route.
     );
     for (id, row) in routes {
         let c = Counter::new(
@@ -184,4 +184,55 @@ fn minimax_m4_replays_official_plain_chat_usage() {
         assert_eq!(full.quality, Quality::Estimate);
         assert!(full.method.contains("minimax_chat_v1"));
     }
+}
+
+#[test]
+fn claude_messages_match_gateway_receipts_across_families() {
+    let question = "Explain the concept of recursion with a simple example.";
+    for (id, tokens) in [
+        ("claude-opus-4-5-20251101", 19),
+        ("claude-opus-4-7", 27),
+        ("claude-opus-4-8", 22),
+        ("claude-fable-5-2", 24),
+    ] {
+        let counter = Counter::new(id, Options::default()).unwrap();
+        let got = counter.user_message(question).unwrap();
+        assert_eq!((got.tokens, got.quality), (tokens, Quality::Estimate));
+        assert!(got.method.starts_with("single_user:anthropic_messages:"));
+        assert!(matches!(counter.user_message(""), Err(Error::Invalid(_))));
+    }
+    let haiku = Counter::new("claude-haiku-5-5", Options::default()).unwrap();
+    assert_eq!(
+        haiku
+            .user_message("Return a concise three-step deployment checklist.")
+            .unwrap()
+            .tokens,
+        23
+    );
+    let older = Counter::new("claude-opus-4-1", Options::default()).unwrap();
+    assert!(matches!(
+        older.user_message(question),
+        Err(Error::Unsupported(_))
+    ));
+}
+
+#[test]
+fn calibration_is_bound_to_the_message_method_and_model() {
+    let counter = Counter::new("claude-fable-5-2", Options::default()).unwrap();
+    let text = "Explain the concept of recursion with a simple example.";
+    let mut profile = lexcount::Calibration {
+        model: counter.model().id.clone(),
+        method: counter.user_message(text).unwrap().method,
+        observed_tokens: 25,
+        proxy_tokens: 24,
+    };
+    let adjusted = counter.calibrated_user_message(text, &profile).unwrap();
+    assert_eq!(adjusted.tokens, 25);
+    assert_eq!(adjusted.quality, Quality::Estimate);
+    assert!(adjusted.method.ends_with("+workload_calibration"));
+    assert!(counter.calibrated_text(text, &profile).is_err());
+    let haiku = Counter::new("claude-haiku-5-5", Options::default()).unwrap();
+    assert!(haiku.calibrated_user_message(text, &profile).is_err());
+    profile.method = counter.text(text).unwrap().method;
+    assert!(counter.calibrated_user_message(text, &profile).is_err());
 }

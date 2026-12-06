@@ -78,7 +78,7 @@ Rules apply to a single contiguous clip. [Units, sources and limits](speech-and-
 
 ## Single-user prompts
 
-These IDs support one text-only user message. Gemini 4 Argon, Carbon and Hydrogen estimate the measured Vertex request. Seven GPT routes estimate OpenAI Responses usage and MiniMax M4 estimates plain chat usage. The checkpoint entries use their default template and generation prompt. [Measurements and scope](user-messages.md)
+These IDs support one text-only user message. Eighteen Claude identifiers use the bundled Messages reconstruction. Gemini 4 Argon, Carbon and Hydrogen estimate the measured Vertex request. Seven GPT routes estimate OpenAI Responses usage and MiniMax M4 estimates plain chat usage. The checkpoint entries use their default template and generation prompt. [Measurements and scope](user-messages.md)
 
 - `Amazon-FMR/Ergo`
 - `Amazon-FMR/Ergo-bf16`
@@ -86,6 +86,24 @@ These IDs support one text-only user message. Gemini 4 Argon, Carbon and Hydroge
 - `MiniMax-M4`
 - `Qwen/Qwen3.5-35B-A3B`
 - `amazon.ergo-1.0`
+- `claude-fable-5`
+- `claude-fable-5-1`
+- `claude-fable-5-2`
+- `claude-haiku-4-5`
+- `claude-haiku-4-5-20251001`
+- `claude-haiku-5-5`
+- `claude-opus-4-5`
+- `claude-opus-4-5-20251101`
+- `claude-opus-4-6`
+- `claude-opus-4-7`
+- `claude-opus-4-8`
+- `claude-opus-5`
+- `claude-opus-5-5`
+- `claude-sonnet-4-5`
+- `claude-sonnet-4-5-20250929`
+- `claude-sonnet-4-6`
+- `claude-sonnet-5`
+- `claude-sonnet-5-5`
 - `gemini-4-argon`
 - `gemini-4-carbon`
 - `gemini-4-hydrogen`

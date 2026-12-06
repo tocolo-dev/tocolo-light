@@ -42,3 +42,37 @@ git clone https://github.com/MiniMax-AI/MiniMax-Provider-Verifier.git minimax
 python3 scripts/score_reading_prompts.py --repo reading --cache ./tokenizers --output reading.json
 python3 scripts/score_minimax_verifier.py --repo minimax --cache ./tokenizers --output minimax.json
 ```
+
+## Workload calibration for Gemini
+
+The four Gemini 4 routes reported the same total on 98/100 prompts. The two exceptions differed by 697 tokens. The archive aggregates attempts, so those differences cannot be attributed to a particular tokenizer or retry. On this workload, Gemma 4 31B and Gemma 3 returned identical raw estimates for all the tested texts in the independent local comparison. [Prompt-level receipts](reading-prompt-results.json) · [Chapter split, competing tokenizers and calibrated results](gemini-reading-results.json)
+
+We fit complete-message profiles on the 17 questions that used only chapters 1–18. We tested them on 19 questions that used only later chapters. Fourteen questions spanning the boundary were excluded per language to prevent chapter reuse. We fit English and Japanese separately. Each profile scales the complete local message count by the ratio of observed to local training tokens and rounds up. The package verifies both the model and the counting method. [Scorer and profile fitting](../scripts/score_gemini_reading.py)
+
+| Reading holdout | Mean absolute error with the default estimate | Mean absolute error with the fitted profile |
+| --- | ---: | ---: |
+| English, each of Argon, Carbon and Hydrogen | 21.9 tokens | 6.3 tokens |
+| Japanese, Carbon and Hydrogen | 147.5 tokens | 8.1 tokens |
+| Japanese, Argon | 163.8 tokens | 44.7 tokens |
+
+On 24 separate short Hydrogen content probes, the default profile matched 18 totals exactly. The English reading calibration matched 15, and the Japanese reading calibration matched four. The default mean absolute error was 0.29 tokens versus 2.21 under the Japanese calibration. Lexcount keeps the default; callers can select a profile for a comparable workload. [Upstream Hydrogen probes](https://github.com/can1357/oh-my-pi/blob/b086cbe7e3c902ecc0a1f810cc3fe58346e98292/crates/natives/fixtures/gemini4-hydrogen.json)
+
+The committed report contains ready-to-use profiles for the measured chapter-reading workload. Supply the appropriate token cache. The returned method includes `+workload_calibration`. Rust exposes `Counter::calibrated_user_message`, and Node accepts the profile as the second argument to `userMessage`.
+
+```python
+import json
+from pathlib import Path
+from lexcount import Counter
+
+report = json.loads(Path("docs/gemini-reading-results.json").read_text())
+profile = report["languages"]["ja"]["user_message"]["carbon"]["profile"]
+with Counter("gemini-4-carbon", cache="./tokenizers") as model:
+    count = model.user_message(Path("reading-prompt.txt").read_text(), profile)
+```
+
+For a new workload, fit a profile with recorded complete input totals in two JSONL files containing `text` and `tokens`. Keep the holdout independent. The tool reports errors for both the default and fitted profiles. To replay the published experiment, use the reading checkout above and provision each model listed in the scorer.
+
+```sh
+python3 scripts/calibrate.py gemini-4-carbon train.jsonl holdout.jsonl --cache ./tokenizers --user-message
+python3 scripts/score_gemini_reading.py --repo reading --cache ./tokenizers --sources ./sources --fetch --output gemini-reading.json
+```

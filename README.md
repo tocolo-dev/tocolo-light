@@ -25,7 +25,7 @@ fn main() -> Result<(), lexcount::Error> {
 }
 ```
 
-## Coverage in 1.20.0
+## Coverage in 1.21.0
 
 The December 5, 2026 catalog contains **377 identifiers**. These include provider aliases, snapshots, and open-weight repositories. Of the entries with known release dates, 106 fall between June 5 and December 5, 2026. The catalog covers generation, reasoning, embeddings, reranking, transcription, translation and speech synthesis. Each entry reports its text backend and supported media calculations. [Browse all 377 IDs by provider and counting method](docs/models.md) · [Machine-readable catalog](data/models.json)
 
@@ -53,7 +53,7 @@ All 152 IDs that previously used the generic estimate were evaluated on 137 shar
 
 ## Count one user message
 
-Thirty identifiers support a complete single-user request. Seven GPT routes use the measured Responses frame. MiniMax M4 uses its measured chat frame. Six Amazon Ergo identifiers use Amazon’s checkpoint template. The other 16 cover Qwen, NVIDIA and Gemini. Install any required tokenizer once and call the method in-process. [Shared English and Japanese comparisons](docs/reading-validation.md)
+Forty-eight identifiers support a complete single-user request, including eighteen Claude identifiers. The Claude counter matched 38/38 public gateway receipts and 215/217 common-prompt measurements. [Claude results by model](docs/claude-messages.md) Seven GPT routes use the measured Responses frame. MiniMax M4 uses its measured chat frame. Six Amazon Ergo identifiers use Amazon’s checkpoint template. Sixteen cover Qwen, NVIDIA and Gemini. Install any required tokenizer once and call the method in-process. [Shared English and Japanese comparisons](docs/reading-validation.md)
 
 ```python
 from lexcount import Counter
@@ -63,6 +63,8 @@ with Counter("qwen3.7-plus", cache="./tokenizers") as model:
     assert model.text(text)["tokens"] == 9
     assert model.user_message(text)["tokens"] == 19
 ```
+
+You can fit an optional calibration to complete single-user counts for a particular model and workload. [Gemini chapter-disjoint results and Python example](docs/reading-validation.md#workload-calibration-for-gemini)
 
 Rust exposes `Counter::user_message`, Node and TypeScript expose `userMessage`, and the CLI accepts `user-message`. Hosted model IDs return estimate quality. The two recorded Qwen 3.8 Max requests each used four fewer tokens than the default checkpoint template. [Supported models and accuracy](docs/user-messages.md)
 
@@ -104,8 +106,8 @@ Run the host packaging command from the repository root with Rust, a C++ toolcha
 
 ```sh
 python3 scripts/package_native.py
-python3 -m pip install dist/lexcount_native-1.20.0-*.whl
-npm install ./dist/lexcount-native-1.20.0-*.tgz
+python3 -m pip install dist/lexcount_native-1.21.0-*.whl
+npm install ./dist/lexcount-native-1.21.0-*.tgz
 ```
 
 Install the wheel or tarball matching the consuming machine. Deployment from the wheel requires Python 3.10+. The Node package uses Koffi. A source checkout can also load a separately built shared library through the `library` constructor option or `LEXCOUNT_LIBRARY`.

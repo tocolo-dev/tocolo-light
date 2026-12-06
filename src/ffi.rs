@@ -18,6 +18,7 @@ enum Request {
     },
     UserMessage {
         text: String,
+        calibration: Option<crate::Calibration>,
     },
     Image {
         width: u32,
@@ -50,7 +51,10 @@ fn dispatch(counter: &Counter, input: &str) -> Result<Value, Error> {
             Some(profile) => counter.calibrated_text(&text, &profile)?,
             None => counter.text(&text)?,
         }),
-        Request::UserMessage { text } => json!(counter.user_message(&text)?),
+        Request::UserMessage { text, calibration } => json!(match calibration {
+            Some(profile) => counter.calibrated_user_message(&text, &profile)?,
+            None => counter.user_message(&text)?,
+        }),
         Request::Image {
             width,
             height,

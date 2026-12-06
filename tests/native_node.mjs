@@ -77,3 +77,10 @@ if (process.env.LEXCOUNT_TEST_CACHE) {
     assert.equal(ergo.userMessage('hello').tokens, 49);
     ergo.close();
 }
+
+const fable = new Counter('claude-fable-5-2');
+const question = 'Explain the concept of recursion with a simple example.';
+const message = fable.userMessage(question);
+assert.equal(message.tokens, 24);
+assert.equal(fable.userMessage(question, {model: 'claude-fable-5-2', method: message.method, observed_tokens: 25, proxy_tokens: 24}).tokens, 25);
+fable.close();

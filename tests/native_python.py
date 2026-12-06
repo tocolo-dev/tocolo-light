@@ -95,3 +95,15 @@ if os.environ.get("LEXCOUNT_TEST_CACHE"):
         assert model.user_message("富士山の山頂にある神社の名前は?")["tokens"] == 207
     with Counter("Amazon-FMR/Ergo", cache=os.environ["LEXCOUNT_TEST_CACHE"]) as model:
         assert model.user_message("hello")["tokens"] == 49
+
+with Counter("claude-fable-5-2") as model:
+    text = "Explain the concept of recursion with a simple example."
+    base = model.user_message(text)
+    assert base["tokens"] == 24
+    profile = {
+        "model": "claude-fable-5-2",
+        "method": base["method"],
+        "observed_tokens": 25,
+        "proxy_tokens": 24,
+    }
+    assert model.user_message(text, profile)["tokens"] == 25
