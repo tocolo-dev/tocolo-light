@@ -875,6 +875,12 @@
     "revision": "fb0ee0bc6b3f70342afd8d84cb80dbadbaa8a1fe",
     "sha256": "d0432ad8b1c2984a2e2dca82e1933e3fd5628df6e95c51fba4c3ee9950dce299"
   },
+  "nvidia/NVIDIA-Nemotron-3.5-Transcribe-30B-A4B": {
+    "revision": "c889ab03f31f12d73b74227bc56f3d3b22ac1fa6",
+    "sha256": "d071004cb4450d3aa31f87aab979cd09ffc99c4e709e6cf72c324346cd948d0d",
+    "bytes": 17078144,
+    "license": "OpenMDW-1.1"
+  },
   "nvidia/Nemotron-3-Nano-Omni-30B-A3B-Reasoning-BF16": {
     "asset_only": true,
     "bytes": 17077367,

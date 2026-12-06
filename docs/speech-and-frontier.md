@@ -25,6 +25,18 @@ Fish Drama 3 encodes reference audio in groups of 2,048 samples, padding the las
 
 The Artificial Analysis speech boards also track Qwen-Audio-3.1-TTS-Plus, Eleven v4 Turbo, Fish Audio S3 Pro and Grok Voice. They remain gaps in this release. The arena publishes comparable prices for synthesized speech and measures spoken quality. Inferring token counts from those prices would require additional evidence about each provider’s units. [AA native voice arena](https://artificialanalysis.ai/text-to-speech/leaderboard/provider-voice) · [AA speech-to-speech index](https://artificialanalysis.ai/articles/announcing-the-artificial-analysis-speech-to-speech-index/)
 
+## NVIDIA Nemotron 3.5 Transcribe
+
+Artificial Analysis lists Nemotron 3.5 Transcribe among its top three open-weight offline transcription models as of December 5, 2026. The local counter accepts one contiguous 16 kHz mono clip. It counts the audio positions inserted into the language model’s context. Transcript text uses the checkpoint’s separately installable tokenizer. The full request also includes a transcription instruction and template tokens. [Artificial Analysis transcription leaderboard](https://artificialanalysis.ai/speech-to-text/non-streaming) · [NVIDIA checkpoint](https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Transcribe-30B-A4B/tree/c889ab03f31f12d73b74227bc56f3d3b22ac1fa6)
+
+The offline processor retains one spectrogram frame per complete 160 PCM samples and groups eight frames per audio position, rounding up the final group. A 1,280-sample clip occupies one position. It stays at one through 1,439 samples and reaches two at 1,440. Lexcount matched the number of audio placeholder IDs in the complete upstream prompt for all 66 tested lengths from zero to 60 seconds. The 137 common text inputs were compared separately with the published tokenizer. [Waveform lengths and expected counts](nemotron-transcribe-results.json) · [Raw text results](featured-text-results.json)
+
+To replay the audio test, use Transformers 5.26.0 with PyTorch and NumPy and point `LEXCOUNT_LIBRARY` at the release build. The fetch flag downloads only the public processor and tokenizer files. Subsequent runs can use the same directory offline.
+
+```sh
+python scripts/verify_nemotron_transcribe.py --sources ./sources/speech --fetch --output ./nemotron-transcribe-results.json
+```
+
 ## Salesforce transcription and Gradium synthesis
 
 Version 1.17.0 adds two checkpoints selected from Artificial Analysis’s open-weight speech boards. Both expose local raw-text tokenization and an audio count through the Rust, Python and Node packages. The audio methods work with an empty tokenizer cache. Each text tokenizer matched its pinned reference on **137/137** shared inputs (31 application prompts, 56 edge cases and 50 diagnostic strings). [ASR leaderboard](https://artificialanalysis.ai/speech-to-text/non-streaming/) · [TTS leaderboard](https://artificialanalysis.ai/text-to-speech/leaderboard/provider-voice/open-weights) · [Text comparisons](featured-text-results.json)

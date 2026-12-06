@@ -25,6 +25,7 @@ pub enum AudioMethod {
     FishDac,
     VoxtralTranscribe,
     VoxtralChunked,
+    NemotronTranscribe,
     SovTranscribe,
     PhononLatents,
     QwenTtsNext,
@@ -103,6 +104,19 @@ impl Counter {
                 1,
                 "gemini_developer_audio_32_tokens_per_second",
             )?,
+            AudioMethod::NemotronTranscribe => {
+                if sample_rate != 16_000 {
+                    return Err(Error::Invalid(
+                        "Nemotron 3.5 Transcribe expects a clip at 16000 Hz".into(),
+                    ));
+                }
+                // The offline processor masks incomplete mel hops before subsampling.
+                (
+                    (frames / 160).div_ceil(8),
+                    Quality::Formula,
+                    "nemotron_transcribe_audio_positions",
+                )
+            }
             AudioMethod::SovTranscribe => {
                 if sample_rate != 16_000 {
                     return Err(Error::Invalid(
@@ -185,6 +199,7 @@ impl Counter {
                     AudioMethod::Qwen3Asr
                         | AudioMethod::FishDac
                         | AudioMethod::VoxtralChunked
+                        | AudioMethod::NemotronTranscribe
                         | AudioMethod::SovTranscribe
                 )
             )

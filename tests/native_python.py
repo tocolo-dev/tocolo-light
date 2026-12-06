@@ -59,6 +59,7 @@ for model in json.loads((fixtures.parents[1] / "data" / "models.json").read_byte
                 "qwen12_5": 13,
                 "fish_dac": 22,
                 "qwen3_asr": 13,
+                "nemotron_transcribe": 13,
                 "sov_transcribe": 375,
                 "phonon_latents": 13,
                 "voxtral_chunked": 375,
@@ -77,4 +78,7 @@ with Counter("qwen3.8-max", cache=os.environ.get("LEXCOUNT_TEST_CACHE")) as mode
             assert "install" in str(error)
         else:
             raise AssertionError("counted a prompt without the pinned tokenizer")
+with Counter("nvidia/NVIDIA-Nemotron-3.5-Transcribe-30B-A4B") as model:
+    assert model.audio(1439, 16000, "input")["tokens"] == 1
+    assert model.audio(1440, 16000, "input")["tokens"] == 2
 print("Python native binding passed")

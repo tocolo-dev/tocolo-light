@@ -1,6 +1,6 @@
 # Model inventory
 
-The catalog contains 374 case-sensitive IDs. The cohort column identifies the 152 IDs that used the generic estimator in 1.1.0. An external tokenizer must be installed to use its counts. The two diagnostic columns show exact matches divided by comparisons on the same 50 strings. One compares with a provider SDK or checkpoint, the other with archived hosted usage. A dash means the corresponding evidence is unavailable in this suite. [Diagnostic measurements](diagnostic-validation.md) · [Validation by model](proxy-coverage.md) · [Artifact hashes, revisions and terms](../data/artifacts.json)
+The catalog contains 375 case-sensitive IDs. The cohort column identifies the 152 IDs that used the generic estimator in 1.1.0. An external tokenizer must be installed to use its counts. The two diagnostic columns show exact matches divided by comparisons on the same 50 strings. One compares with a provider SDK or checkpoint, the other with archived hosted usage. A dash means the corresponding evidence is unavailable in this suite. [Diagnostic measurements](diagnostic-validation.md) · [Validation by model](proxy-coverage.md) · [Artifact hashes, revisions and terms](../data/artifacts.json)
 
 ## Audio
 
@@ -50,6 +50,7 @@ Rules apply to a single contiguous clip. [Units, sources and limits](speech-and-
 | `gpt-realtime-mini` | 10 tokens/s | 20 tokens/s |
 | `gradium/phonon-31m-en` | — | Estimated generated latent frames, 12.5/s |
 | `mistralai/Voxtral-Small-24B-2507` | 375 positions per padded 30 s chunk | — |
+| `nvidia/NVIDIA-Nemotron-3.5-Transcribe-30B-A4B` | One input position per eight complete 10 ms mel frames, final group rounded up | — |
 | `qwen-audio-3.0-realtime-flash` | 12.5 tokens/s, 1 s minimum | 12.5 tokens/s, 1 s minimum |
 | `qwen-audio-3.0-realtime-plus` | 12.5 tokens/s, 1 s minimum | 12.5 tokens/s, 1 s minimum |
 | `qwen-audio-3.1-realtime-flash` | 12.5 tokens/s, 1 s minimum | 12.5 tokens/s, 1 s minimum |
@@ -117,7 +118,7 @@ These IDs support one text-only user message with the checkpoint’s default tem
 | [mistral](#mistral) | 25 | 0 |
 | [mistralai](#mistralai) | 4 | 0 |
 | [moonshotai](#moonshotai) | 6 | 0 |
-| [nvidia](#nvidia) | 6 | 0 |
+| [nvidia](#nvidia) | 7 | 0 |
 | [openai](#openai) | 58 | 8 |
 | [perplexity](#perplexity) | 4 | 1 |
 | [Qwen](#qwen) | 29 | 0 |
@@ -472,6 +473,7 @@ These IDs support one text-only user message with the checkpoint’s default tem
 
 | Identifier | Task | Text method | External tokenizer | In cohort | SDK or checkpoint | Hosted |
 | --- | --- | --- | --- | --- | ---: | ---: |
+| `nvidia/NVIDIA-Nemotron-3.5-Transcribe-30B-A4B` | speech_recognition | Published tokenizer | `nvidia/NVIDIA-Nemotron-3.5-Transcribe-30B-A4B` | — | [50/50 checkpoint](featured-text-results.json) | — |
 | `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning` | reasoning | [Checkpoint or SDK reference](https://huggingface.co/nvidia/Nemotron-3-Nano-Omni-30B-A3B-Reasoning-BF16/tree/e5e9932441de940c9a62185c870ea5bcd4cd24e2) | `nvidia/Nemotron-3-Nano-Omni-30B-A3B-Reasoning-BF16` | Yes | 50/50 | — |
 | `nvidia/nemotron-3-ultra-550b-a55b` | reasoning | [Checkpoint or SDK reference](https://huggingface.co/nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B-BF16/tree/77df655d5e9f8362164ed14dd8b48f8bce657498) | `nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B-BF16` | Yes | [50/50 SDK](renderer-text-results.json) | 50/50 |
 | `nvidia/nemotron-3.5-bolt-e4b` | reasoning | [Checkpoint or SDK reference](https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-BF16/tree/45cdd367821cb229f1484dfa665954f738f710dc) | `nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-BF16` | Yes | 50/50 | — |

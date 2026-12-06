@@ -128,6 +128,10 @@ fn wav_counts_channel_frames_and_rejects_truncation() {
         model("salesforce-sovereign-intelligence/SOV-Transcribe-1").wav_file(&path, Input),
         Err(Error::Invalid(_))
     ));
+    assert!(matches!(
+        model("nvidia/NVIDIA-Nemotron-3.5-Transcribe-30B-A4B").wav_file(&path, Input),
+        Err(Error::Invalid(_))
+    ));
     let file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
     file.set_len(file.metadata().unwrap().len() - 1).unwrap();
     drop(file);
@@ -306,6 +310,36 @@ fn qwen_tts_next_matches_published_original_duration_pairs() {
     }
     assert!(matches!(
         c.audio(1, 48000, Input),
+        Err(Error::Unsupported(_))
+    ));
+}
+
+#[test]
+fn nemotron_transcribe_matches_audio_placeholders_in_complete_requests() {
+    let report: serde_json::Value =
+        serde_json::from_str(include_str!("../docs/nemotron-transcribe-results.json")).unwrap();
+    let counter = model(report["model"].as_str().unwrap());
+    for (samples, positions) in report["samples_16000hz_to_audio_placeholders"]
+        .as_object()
+        .unwrap()
+    {
+        let count = counter
+            .audio(samples.parse().unwrap(), 16_000, Input)
+            .unwrap();
+        assert_eq!(
+            count.tokens,
+            positions.as_u64().unwrap(),
+            "{samples} samples"
+        );
+        assert_eq!(count.quality, Quality::Formula);
+        assert_eq!(count.method, "nemotron_transcribe_audio_positions");
+    }
+    assert!(matches!(
+        counter.audio(16000, 8000, Input),
+        Err(Error::Invalid(_))
+    ));
+    assert!(matches!(
+        counter.audio(16000, 16000, Output),
         Err(Error::Unsupported(_))
     ));
 }

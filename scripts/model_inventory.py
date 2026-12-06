@@ -62,6 +62,7 @@ audio_labels = {
     "qwen3_asr": "Encoder positions",
     "voxtral_chunked": "375 positions per padded 30 s chunk",
     "voxtral_transcribe": "Estimated audio positions, 12.5/s",
+    "nemotron_transcribe": "One input position per eight complete 10 ms mel frames, final group rounded up",
     "sov_transcribe": "375 positions per 30 s window, one window minimum",
     "phonon_latents": "Estimated generated latent frames, 12.5/s",
     "fish_dac": "Semantic codec frames",

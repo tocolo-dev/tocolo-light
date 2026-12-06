@@ -313,6 +313,17 @@
     },
     "source": "https://huggingface.co/mistralai/Voxtral-Small-24B-2507/tree/da5b42409f279fdd92febee0511a6c32828569c1"
   },
+  "nvidia/NVIDIA-Nemotron-3.5-Transcribe-30B-A4B": {
+    "provider": "nvidia",
+    "task": "speech_recognition",
+    "backend": "artifact",
+    "artifact": "nvidia/NVIDIA-Nemotron-3.5-Transcribe-30B-A4B",
+    "source": "https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Transcribe-30B-A4B/tree/c889ab03f31f12d73b74227bc56f3d3b22ac1fa6",
+    "audio": {
+      "input": "nemotron_transcribe"
+    },
+    "released": "2026-10-28"
+  },
   "qwen-audio-3.0-realtime-flash": {
     "provider": "alibaba",
     "task": "speech_to_speech",

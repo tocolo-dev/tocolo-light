@@ -2242,6 +2242,17 @@
     "artifact": "cohere-public/north-small-translate-1.0"
   },
   {
+    "id": "nvidia/NVIDIA-Nemotron-3.5-Transcribe-30B-A4B",
+    "provider": "nvidia",
+    "task": "speech_recognition",
+    "backend": "artifact",
+    "artifact": "nvidia/NVIDIA-Nemotron-3.5-Transcribe-30B-A4B",
+    "audio": {
+      "input": "nemotron_transcribe"
+    },
+    "released": "2026-10-28"
+  },
+  {
     "id": "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
     "provider": "nvidia",
     "task": "reasoning",
