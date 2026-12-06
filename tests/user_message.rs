@@ -23,7 +23,7 @@ fn single_user_counts_match_complete_checkpoint_templates() {
     let routes = report["models"].as_object().unwrap();
     assert_eq!(
         models().iter().filter(|m| m.single_user).count(),
-        routes.len() + 29 // Eighteen Claude, three Vertex, seven OpenAI and one MiniMax route.
+        routes.len() + 35 // Eighteen Claude, three Vertex, seven OpenAI, one MiniMax and six gateway profiles.
     );
     for (id, row) in routes {
         let c = Counter::new(
@@ -235,4 +235,57 @@ fn calibration_is_bound_to_the_message_method_and_model() {
     assert!(haiku.calibrated_user_message(text, &profile).is_err());
     profile.method = counter.text(text).unwrap().method;
     assert!(counter.calibrated_user_message(text, &profile).is_err());
+}
+
+#[test]
+fn gateway_profiles_require_the_pinned_tokenizer() {
+    for id in [
+        "qwen4-max",
+        "kimi-k3.1-pro",
+        "meta/muse-ember",
+        "meta/muse-wonder",
+        "stepfun/step-5",
+        "amazon/ergo-1.0",
+    ] {
+        let counter = Counter::new(id, Options::default()).unwrap();
+        assert!(counter.model().single_user);
+        assert!(matches!(
+            counter.user_message("hello"),
+            Err(Error::Artifact(_))
+        ));
+    }
+}
+
+#[test]
+#[ignore = "requires the pinned route tokenizers"]
+fn gateway_profiles_use_model_specific_frames() {
+    let cache = std::env::var("LEXCOUNT_TEST_CACHE").unwrap();
+    let options = || Options {
+        cache: Some(Path::new(&cache)),
+        exact_text: false,
+    };
+    for (id, expected) in [
+        ("qwen4-max", 23),
+        ("kimi-k3.1-pro", 19),
+        ("meta/muse-ember", 9),
+        ("meta/muse-wonder", 8),
+        ("stepfun/step-5", 22),
+        ("amazon/ergo-1.0", 68),
+    ] {
+        let counter = Counter::new(id, options()).unwrap();
+        let value = counter.user_message("hello").unwrap();
+        assert_eq!((value.tokens, value.quality), (expected, Quality::Estimate));
+        assert!(value.method.starts_with("single_user:openrouter_"));
+    }
+    // Published direct Bedrock Chat Completions example, independent of Dubias.
+    let counter = Counter::new("amazon/ergo-1.0", options()).unwrap();
+    assert_eq!(
+        counter
+            .user_message(
+                "Write a one-line bash command that prints the 5 largest files under /var/log."
+            )
+            .unwrap()
+            .tokens,
+        87
+    );
 }

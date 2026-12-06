@@ -16,6 +16,9 @@ templates = json.loads((ROOT / "docs/prompt-template-results.json").read_bytes()
 ]
 featured = json.loads((ROOT / "docs/featured-text-results.json").read_bytes())["models"]
 muse = json.loads((ROOT / "docs/muse-spark-results.json").read_bytes())
+muse_wonder = json.loads((ROOT / "docs/dubias-route-results.json").read_bytes())[
+    "independent"
+]["muse_wonder_yfarmx"]
 mimo = json.loads((ROOT / "docs/mimo-results.json").read_bytes())["hosted_text"]
 inkling_diagnostics = {}
 for family in inkling.values():
@@ -79,6 +82,7 @@ audio_labels = {
     "mimo_audio_patches": "SGLang audio patch positions at 24 kHz",
     "muse_voice_transcribe": "One acoustic token per 80 ms at 24 kHz, partial final chunk estimated",
     "muse_spark_open": "One audio position per 1,920 samples at 24 kHz, rounded up",
+    "breeze_codec": "16-codebook frames per 1,920 samples at 24 kHz",
     "fish_dac": "Semantic codec frames",
 }
 lines.extend(
@@ -101,7 +105,7 @@ lines.extend(
         "",
         "## Single-user prompts",
         "",
-        "These IDs support one text-only user message. Eighteen Claude identifiers use the bundled Messages reconstruction. Gemini 4 Argon, Carbon and Hydrogen estimate the measured Vertex request. Seven GPT routes estimate OpenAI Responses usage and MiniMax M4 estimates plain chat usage. The checkpoint entries use their default template and generation prompt. [Measurements and scope](user-messages.md)",
+        "These IDs support one text-only user message. Eighteen Claude identifiers use the bundled Messages reconstruction. Gemini 4 Argon, Carbon and Hydrogen estimate the measured Vertex request. Seven GPT routes estimate OpenAI Responses usage and MiniMax M4 estimates plain chat usage. Six further profiles estimate specific OpenRouter provider configurations. [Cross-route replay](route-framing.md) The checkpoint entries use their default template and generation prompt. [Measurements and scope](user-messages.md)",
         "",
     ]
 )
@@ -165,7 +169,14 @@ for provider, group in groupby(ordered, key=lambda m: m["provider"]):
             reference = f"[{sdk['matches']}/{sdk['n']} SDK](renderer-text-results.json)"
         if name in mimo:
             measured = mimo[name]["native"]
-            diagnostic = f"[{measured['matches']}/{measured['n']} hosted](mimo-results.json)"
+            diagnostic = (
+                f"[{measured['matches']}/{measured['n']} hosted](mimo-results.json)"
+            )
+        if name == "meta/muse-wonder":
+            hits = sum(
+                item["local"] == item["reported"] for item in muse_wonder.values()
+            )
+            diagnostic = f"[{hits}/{len(muse_wonder)} hosted](route-framing.md)"
         if name == muse["model"]:
             measured = muse["estimate"]
             diagnostic = f"[{measured['matches']}/{measured['n']} hosted](muse-spark-results.json)"

@@ -1,5 +1,11 @@
 # Release verification
 
+## 1.28.0
+
+On macOS arm64, 79 Rust checks passed with the complete tokenizer cache, including the documentation example. Formatting and Clippy passed. Python and Node tests passed in fresh installations of the native packages and exercised all 111 supported audio directions. Breeze and Fish S2 Pro each matched their published text tokenizer on 137 inputs. The Breeze acoustic replay exercised the encoder on 14 waveform lengths and the decoder on seven code lengths. [Audio measurements](breeze-audio-results.json) · [Text measurements](featured-text-results.json)
+
+The archived-chat replay verified request bodies, streamed usage and route selection for seven measured profiles and four comparison models. The corpus includes 12 identical user-only prompts with usage on all 11 routes. The published results retain missing-usage counts and deduplicate retries. [Model-by-model errors](route-framing.md)
+
 ## 1.27.0
 
 The full-cache Rust suite passed 76 checks on macOS arm64, including the documentation example. Clean installations of the Python wheel and npm archive passed the binding suite across all 107 audio directions. Formatting and Clippy passed. Both Higgs identifiers select the same checkpoint. Their exact text results matched the 137 shared reference inputs and the audio estimate matched 16 decoder output shapes. Qwen Audio 3.1 ASR Flash matched both published audio-only WAV examples. The Grok study used separate prompt archives to test a candidate derived from 134 programming tasks. [Higgs evidence](speech-and-frontier.md#boson-higgs-tts-3) · [Grok held-out results](openrouter-task-study.md#grok-47-stream-boundaries)

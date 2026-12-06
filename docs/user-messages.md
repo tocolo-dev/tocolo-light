@@ -1,5 +1,8 @@
 # Count a default single-user prompt
 
+[Six additional provider-specific profiles and their measured accuracy](route-framing.md) cover Qwen4-Max, Kimi K3.1 Pro, Muse Wonder, Muse Ember, Step 5 and Amazon Ergo.
+
+
 Use `Counter::user_message` in Rust, `Counter.user_message` in Python or `Counter.userMessage` in Node to count a complete text-only input for one user string using the model’s default checkpoint template or its measured request framing. For checkpoint templates, the count includes the generation prompt and any default system or policy text. User-supplied system messages, tools, prior turns and attachments require different serialization. [All supported identifiers](models.md#single-user-prompts)
 
 ```sh

@@ -77,7 +77,8 @@ pub struct Artifact {
 #[derive(Deserialize)]
 struct TextMapping<'a> {
     basis: &'a str,
-    user_frame: Option<crate::message::ObservedFrame>,
+    #[serde(borrow)]
+    user_frame: Option<crate::message::ObservedFrame<'a>>,
 }
 
 static TEXT_MAPPINGS: LazyLock<BTreeMap<&str, TextMapping<'static>>> = LazyLock::new(|| {
@@ -85,7 +86,7 @@ static TEXT_MAPPINGS: LazyLock<BTreeMap<&str, TextMapping<'static>>> = LazyLock:
         .expect("validated text mappings")
 });
 
-pub(crate) fn observed_user_frame(model: &Model) -> Option<crate::message::ObservedFrame> {
+pub(crate) fn observed_user_frame(model: &Model) -> Option<crate::message::ObservedFrame<'static>> {
     TEXT_MAPPINGS.get(model.id.as_str())?.user_frame
 }
 

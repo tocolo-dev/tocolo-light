@@ -55,6 +55,18 @@
     "artifact": "BAAI/bge-small-en-v1.5"
   },
   {
+    "id": "BreezeBlue/Breeze-TTS-2",
+    "provider": "BreezeBlue",
+    "task": "speech_synthesis",
+    "released": "2026-08-25",
+    "backend": "artifact",
+    "artifact": "BreezeBlue/Breeze-TTS-2",
+    "audio": {
+      "input": "breeze_codec",
+      "output": "breeze_codec"
+    }
+  },
+  {
     "id": "CohereLabs/cohere-transcribe-03-2026",
     "provider": "cohere",
     "task": "speech_recognition",
@@ -447,6 +459,15 @@
     "task": "generation",
     "released": "2024-12-03",
     "backend": "inferred"
+  },
+  {
+    "id": "amazon/ergo-1.0",
+    "provider": "amazon-bedrock",
+    "task": "reasoning",
+    "backend": "reference",
+    "released": "2026-12-01",
+    "artifact": "Amazon-FMR/Ergo",
+    "single_user": true
   },
   {
     "id": "baidu/ERNIE-5.5-Flash-Preview",
@@ -883,6 +904,17 @@
     "task": "speech_synthesis",
     "backend": "artifact",
     "artifact": "fishaudio/drama-3",
+    "audio": {
+      "input": "fish_dac",
+      "output": "fish_dac"
+    }
+  },
+  {
+    "id": "fishaudio/s2-pro",
+    "provider": "fishaudio",
+    "task": "speech_synthesis",
+    "backend": "artifact",
+    "artifact": "fishaudio/s2-pro",
     "audio": {
       "input": "fish_dac",
       "output": "fish_dac"
@@ -2104,7 +2136,8 @@
     "task": "reasoning",
     "released": "2026-10-23",
     "backend": "reference",
-    "artifact": "moonshotai/Kimi-K3.1-Pro"
+    "artifact": "moonshotai/Kimi-K3.1-Pro",
+    "single_user": true
   },
   {
     "id": "kimi-k3.1-pro-highspeed",
@@ -2200,6 +2233,24 @@
     "released": "2025-04-05",
     "backend": "reference",
     "artifact": "meta-llama/Llama-4-Scout-17B-16E-Instruct"
+  },
+  {
+    "id": "meta/muse-ember",
+    "provider": "meta",
+    "task": "reasoning",
+    "backend": "inferred",
+    "artifact": "meta-llama/Llama-4-Maverick-17B-128E-Instruct",
+    "released": "2026-11-09",
+    "single_user": true
+  },
+  {
+    "id": "meta/muse-wonder",
+    "provider": "meta",
+    "task": "reasoning",
+    "backend": "inferred",
+    "artifact": "meta-llama/Llama-4-Maverick-17B-128E-Instruct",
+    "released": "2026-10-12",
+    "single_user": true
   },
   {
     "id": "microsoft/Phi-4-mini-instruct",
@@ -2955,7 +3006,8 @@
     "task": "reasoning",
     "released": "2026-11-16",
     "backend": "inferred",
-    "artifact": "Qwen/Qwen4-35B-A3B"
+    "artifact": "Qwen/Qwen4-35B-A3B",
+    "single_user": true
   },
   {
     "id": "salesforce-sovereign-intelligence/SOV-Transcribe-1",
@@ -3021,6 +3073,15 @@
     "backend": "artifact",
     "artifact": "stepfun-ai/Step-5-Preview",
     "released": "2026-09-18"
+  },
+  {
+    "id": "stepfun/step-5",
+    "provider": "stepfun",
+    "task": "reasoning",
+    "backend": "inferred",
+    "artifact": "stepfun-ai/Step-5-Preview",
+    "released": "2026-11-30",
+    "single_user": true
   },
   {
     "id": "tencent/Hy4",

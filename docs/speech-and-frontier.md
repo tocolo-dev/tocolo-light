@@ -1,6 +1,6 @@
 # Speech and recent model coverage
 
-The current catalog has 83 audio-capable IDs. [See each supported direction and unit](models.md#audio)
+The current catalog has 85 audio-capable IDs. [See each supported direction and unit](models.md#audio)
 
 Version 1.12.0 adds local audio counting for 24 identifiers. Seventeen accept audio input and twenty support audio output. Count each contiguous clip once, using its PCM frames per channel and sample rate. For a stream, accumulate frames before rounding. WAV files supply those numbers from their header. Audio calculations work with an empty tokenizer cache. Version 1.13.0 extended this to 52 identifiers. Version 1.15.0 covers 61, including two October releases on the Artificial Analysis transcription leaderboard. [Voxtral audio accounting](voxtral.md) [Current identifiers and directions](models.md#audio) · [Additional Qwen and Gemini measurements](multimodal-recordings.md)
 
@@ -68,7 +68,7 @@ Playback speed matters. In a published run at 1.6× speed, the rendered audio la
 
 Amazon published three checkpoints with byte-identical Hugging Face tokenizer JSON. Lexcount uses that tokenizer for raw text with automatic special-token insertion disabled. All three checkpoint IDs and all three Bedrock identifiers agreed on **137/137 shared prompts** with Amazon’s separate SentencePiece file. The HF tokenizer also recognizes 249 literal added tokens. The native counter matched all 249. The standalone SentencePiece file agreed on only 144 of them. In particular, a literal `<bos>` counts as one with the HF tokenizer and three with standalone SentencePiece. Bedrock routes retain estimate quality because request serialization and service-added tokens can change the total. [Amazon checkpoint](https://huggingface.co/Amazon-FMR/Ergo/tree/6c3135eb42c8ef2ae46eb693e1a503f57432ff26) · [Bedrock identifiers](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-ergo-1-0.html) · [Model-by-model results and prompt count vectors](featured-text-results.json)
 
-On December 5, 2026 we reviewed the first 25 distinct model pages linked by the Artificial Analysis intelligence leaderboard in its default order, collapsing repeat reasoning configurations. Version 1.14.0 covers 21 of those 25 model pages, including Inkling 2 Small. The selection reflects the leaderboard order on that date. It does not measure adoption. [AA model leaderboard](https://artificialanalysis.ai/leaderboards/models/)
+On December 5, 2026 we reviewed the first 25 distinct model pages linked by the Artificial Analysis intelligence leaderboard in its default order, collapsing repeat reasoning configurations. Version 1.28.0 covers 24 of those 25 model pages, including Inkling 2 Small. The selection reflects the leaderboard order on that date. It does not measure adoption. [AA model leaderboard](https://artificialanalysis.ai/leaderboards/models/)
 
 | Reviewed models | Catalog coverage |
 | --- | --- |
@@ -78,7 +78,8 @@ On December 5, 2026 we reviewed the first 25 distinct model pages linked by the 
 | MiniMax M4, Kimi K3.1 Pro, Qwen4 Max, GLM-5.4, DeepSeek V4.1 Flash 1017 | Model-specific text backends. DeepSeek’s served alias is `deepseek-flash`. |
 | Amazon Ergo, Tencent Hy4, ERNIE 5.5 Flash Preview | Newly pinned checkpoint tokenizers |
 | Inkling 2 Small | Published checkpoint and Tinker SDK tokenizer, verified separately. [Inkling comparisons](inkling.md) |
-| Muse Wonder Full, Muse Wonder, Muse Ember and Step 5 | Four gaps. The published Step 5 Preview checkpoint is available separately. |
+| Muse Wonder, Muse Ember and Step 5 | Measured tokenizer proxies and single-user counts. [Route comparisons](route-framing.md) |
+| Muse Wonder Full | Unverified. The recordings for Muse Wonder identify a different model. |
 
 The 17 artifact-backed IDs examined for this release each ran on the same 31 application prompts, 56 edge cases and 50 diagnostic strings. The report includes a count vector for each distinct tokenizer. A checkpoint match establishes raw-text implementation parity. Hosted accuracy requires paired provider evidence. [Comparison results](featured-text-results.json) · [Earlier provider measurements](hosted-validation.md) · [Full inventory](models.md)
 
@@ -227,4 +228,21 @@ The same two WAVs appear in the diarization examples with the same audio-only to
 
 ```sh
 python scripts/verify_qwen_asr_flash.py --sources ./sources/qwen-asr --fetch --output ./qwen-asr.json
+```
+
+## Breeze TTS 2 and Fish Audio S2 Pro
+
+Breeze TTS 2 and Fish Audio S2 Pro ranked third and fifth on the December 6 Artificial Analysis open-weight speech board. Each checkpoint supports counts for raw synthesis text, reference audio and rendered output. With their pinned text tokenizers installed, both matched the reference tokenizer on all 137 shared inputs. Their tokenizer assets are downloaded separately and have model-specific research licenses. [Artificial Analysis open-weight speech leaderboard](https://artificialanalysis.ai/text-to-speech/leaderboard/provider-voice/open-weights) · [Text results](featured-text-results.json) · [Breeze checkpoint and license](https://huggingface.co/BreezeBlue/Breeze-TTS-2/tree/3e28c5151381a722f1d8661b4118c298caa77aa4) · [Fish checkpoint and license](https://huggingface.co/fishaudio/s2-pro/tree/1de9996b6be38b745688de084d87a5633f714e4e)
+
+| Model ID | Native PCM | Audio positions in 10 seconds | Codebook entries per position |
+| --- | ---: | ---: | ---: |
+| `BreezeBlue/Breeze-TTS-2` | 24,000 Hz | 125 | 16 |
+| `fishaudio/s2-pro` | 44,100 Hz | 216 | 10 |
+
+Breeze groups a reference clip into units of 1,920 samples, rounding up. We ran the released Qwen codec implementation with Breeze’s pinned configuration and random weights. Fourteen waveform lengths, from one sample through ten seconds, matched its encoder output shapes. Seven distinct code lengths also matched the decoder’s output lengths. Fish uses the S2 Pro DAC shared with Drama 3, with one position per 2,048 native samples. For both models, the output count is an estimate because a rendered clip may have been trimmed or concatenated. [Breeze codec results](breeze-audio-results.json) · [Breeze reference-audio processing](https://github.com/breezeblue-ai/breeze-tts/blob/a43d19e718b322e1cb3b2aa66f6d37d7945f4b21/breeze_infer/audio.py) · [Fish inference configuration for both checkpoints](https://github.com/fishaudio/fish-speech/blob/0f8a12e8a651062fdee9c33a894bdccd3a8513f1/API_FLAGS.txt)
+
+To replay the Breeze comparison, install the Qwen TTS 0.1.1 reference package and Transformers 4.57.3, build the native library and set `LEXCOUNT_LIBRARY`. The fetch step downloads one JSON configuration file.
+
+```sh
+python scripts/verify_breeze_audio.py --sources ./sources --fetch --output ./breeze.json
 ```

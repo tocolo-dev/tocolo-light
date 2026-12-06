@@ -68,6 +68,12 @@
     "revision": "5c38ec7c405ec4b44b94cc5a9bb96e735b38267a",
     "sha256": "d241a60d5e8f04cc1b2b3e9ef7a4921b27bf526d9f6050ab90f9267a1f9e5c66"
   },
+  "BreezeBlue/Breeze-TTS-2": {
+    "revision": "3e28c5151381a722f1d8661b4118c298caa77aa4",
+    "sha256": "d3ec9ac3eb2392389b9f5112e85d8b43316494addb587ba7b7a9d61eac23af96",
+    "bytes": 33386945,
+    "license": "breezeblue-research-and-non-commercial-license"
+  },
   "CohereLabs/cohere-transcribe-03-2026": {
     "revision": "d552dadc2922ba6f6c1f994f8db904d52dcaf942",
     "sha256": "780ccca2de2ccd289971b1fb7d4f0b5ec2dc908872f6e350181c7eba9db3fa9f",
@@ -664,6 +670,12 @@
     "revision": "78e5ab79e49aa9a25abe8799eff2c4d73a1c3216",
     "sha256": "0e9b9db76b2f0389b04b6ef057a2ac3b89100b7e96f2dd7034d19580a09654d6",
     "bytes": 20791070,
+    "license": "fish-audio-research-license"
+  },
+  "fishaudio/s2-pro": {
+    "revision": "1de9996b6be38b745688de084d87a5633f714e4e",
+    "sha256": "f24e08099d45a8adf3f52f5f0b03276e433bb9d689bb15fcbcc48ce58744588b",
+    "bytes": 12217872,
     "license": "fish-audio-research-license"
   },
   "google/gemma-4-12B-it": {

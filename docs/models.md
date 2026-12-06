@@ -1,6 +1,6 @@
 # Model inventory
 
-The catalog contains 394 case-sensitive IDs. The cohort column identifies the 152 IDs that used the generic estimator in 1.1.0. An external tokenizer must be installed to use its counts. The two diagnostic columns show exact matches divided by comparisons on the same 50 strings. One compares with a provider SDK or checkpoint, the other with archived hosted usage. A dash means the corresponding evidence is unavailable in this suite. [Diagnostic measurements](diagnostic-validation.md) · [Validation by model](proxy-coverage.md) · [Artifact hashes, revisions and terms](../data/artifacts.json)
+The catalog contains 400 case-sensitive IDs. The cohort column identifies the 152 IDs that used the generic estimator in 1.1.0. An external tokenizer must be installed to use its counts. The two diagnostic columns show exact matches divided by comparisons on the same 50 strings. One compares with a provider SDK or checkpoint, the other with archived hosted usage. A dash means the corresponding evidence is unavailable in this suite. [Diagnostic measurements](diagnostic-validation.md) · [Validation by model](proxy-coverage.md) · [Artifact hashes, revisions and terms](../data/artifacts.json)
 
 ## Audio
 
@@ -8,6 +8,7 @@ Rules apply to a single contiguous clip. [Units, sources and limits](speech-and-
 
 | Identifier | Audio input | Audio output |
 | --- | --- | --- |
+| `BreezeBlue/Breeze-TTS-2` | 16-codebook frames per 1,920 samples at 24 kHz | 16-codebook frames per 1,920 samples at 24 kHz |
 | `CohereLabs/cohere-transcribe-03-2026` | Valid encoder positions per 16 kHz chunk up to 35 s | — |
 | `Qwen/Qwen3-ASR-0.6B-hf` | Encoder positions | — |
 | `Qwen/Qwen3-ASR-1.7B-hf` | Encoder positions | — |
@@ -18,6 +19,7 @@ Rules apply to a single contiguous clip. [Units, sources and limits](speech-and-
 | `distil-whisper/distil-large-v3` | 1,500 encoder positions per submitted window of up to 30 s | — |
 | `distil-whisper/distil-large-v3.5` | 1,500 encoder positions per submitted window of up to 30 s | — |
 | `fishaudio/drama-3` | Semantic codec frames | Semantic codec frames |
+| `fishaudio/s2-pro` | Semantic codec frames | Semantic codec frames |
 | `gemini-2.5-flash` | Gemini Developer API, 32 tokens/s | — |
 | `gemini-2.5-flash-lite` | Gemini Developer API, 32 tokens/s | — |
 | `gemini-2.5-flash-preview-tts` | — | 25 tokens/s |
@@ -94,7 +96,7 @@ Rules apply to a single contiguous clip. [Units, sources and limits](speech-and-
 
 ## Single-user prompts
 
-These IDs support one text-only user message. Eighteen Claude identifiers use the bundled Messages reconstruction. Gemini 4 Argon, Carbon and Hydrogen estimate the measured Vertex request. Seven GPT routes estimate OpenAI Responses usage and MiniMax M4 estimates plain chat usage. The checkpoint entries use their default template and generation prompt. [Measurements and scope](user-messages.md)
+These IDs support one text-only user message. Eighteen Claude identifiers use the bundled Messages reconstruction. Gemini 4 Argon, Carbon and Hydrogen estimate the measured Vertex request. Seven GPT routes estimate OpenAI Responses usage and MiniMax M4 estimates plain chat usage. Six further profiles estimate specific OpenRouter provider configurations. [Cross-route replay](route-framing.md) The checkpoint entries use their default template and generation prompt. [Measurements and scope](user-messages.md)
 
 - `Amazon-FMR/Ergo`
 - `Amazon-FMR/Ergo-bf16`
@@ -102,6 +104,7 @@ These IDs support one text-only user message. Eighteen Claude identifiers use th
 - `MiniMax-M4`
 - `Qwen/Qwen3.5-35B-A3B`
 - `amazon.ergo-1.0`
+- `amazon/ergo-1.0`
 - `claude-fable-5`
 - `claude-fable-5-1`
 - `claude-fable-5-2`
@@ -131,6 +134,9 @@ These IDs support one text-only user message. Eighteen Claude identifiers use th
 - `gpt-6.1-terra`
 - `gpt-6.2-astra`
 - `gpt-6.2-sol`
+- `kimi-k3.1-pro`
+- `meta/muse-ember`
+- `meta/muse-wonder`
 - `nvidia/nemotron-3.5-content-safety`
 - `qwen3.5-35b-a3b`
 - `qwen3.5-flash`
@@ -143,6 +149,8 @@ These IDs support one text-only user message. Eighteen Claude identifiers use th
 - `qwen3.8-flash`
 - `qwen3.8-max`
 - `qwen3.8-omni-flash`
+- `qwen4-max`
+- `stepfun/step-5`
 - `us.amazon.ergo-1.0`
 
 ## Text
@@ -150,23 +158,24 @@ These IDs support one text-only user message. Eighteen Claude identifiers use th
 | Provider or repository namespace | Catalog IDs | Generic estimates |
 | --- | ---: | ---: |
 | [alibaba](#alibaba) | 44 | 10 |
-| [amazon-bedrock](#amazon-bedrock) | 12 | 0 |
+| [amazon-bedrock](#amazon-bedrock) | 13 | 0 |
 | [Amazon-FMR](#amazon-fmr) | 3 | 0 |
 | [anthropic](#anthropic) | 20 | 0 |
 | [BAAI](#baai) | 4 | 0 |
 | [baidu](#baidu) | 1 | 0 |
 | [bosonai](#bosonai) | 2 | 0 |
+| [BreezeBlue](#breezeblue) | 1 | 0 |
 | [cohere](#cohere) | 20 | 0 |
 | [deepseek](#deepseek) | 4 | 0 |
 | [deepseek-ai](#deepseek-ai) | 7 | 0 |
 | [distil-whisper](#distil-whisper) | 2 | 0 |
-| [fishaudio](#fishaudio) | 1 | 0 |
+| [fishaudio](#fishaudio) | 2 | 0 |
 | [google](#google) | 55 | 10 |
 | [gradium](#gradium) | 1 | 0 |
 | [HuggingFaceTB](#huggingfacetb) | 1 | 0 |
 | [inclusionAI](#inclusionai) | 1 | 0 |
 | [intfloat](#intfloat) | 2 | 0 |
-| [meta](#meta) | 2 | 1 |
+| [meta](#meta) | 4 | 1 |
 | [meta-llama](#meta-llama) | 4 | 0 |
 | [microsoft](#microsoft) | 2 | 0 |
 | [minimax](#minimax) | 9 | 0 |
@@ -180,6 +189,7 @@ These IDs support one text-only user message. Eighteen Claude identifiers use th
 | [Qwen](#qwen) | 29 | 0 |
 | [salesforce-sovereign-intelligence](#salesforce-sovereign-intelligence) | 1 | 0 |
 | [sentence-transformers](#sentence-transformers) | 2 | 0 |
+| [stepfun](#stepfun) | 1 | 0 |
 | [stepfun-ai](#stepfun-ai) | 1 | 0 |
 | [tencent](#tencent) | 2 | 0 |
 | [thinkingmachines](#thinkingmachines) | 4 | 0 |
@@ -247,6 +257,7 @@ These IDs support one text-only user message. Eighteen Claude identifiers use th
 | `amazon.nova-lite-v1:0` | generation | [Partial ASCII digit reconstruction with o200k_base](https://yfarmx.com/api/model-compare?a=amazon%2Fnova-lite-v1&b=openai%2Fgpt-4o) | — | Yes | — | 9/50 |
 | `amazon.nova-micro-v1:0` | generation | [Partial ASCII digit reconstruction with o200k_base](https://yfarmx.com/api/model-compare?a=amazon%2Fnova-micro-v1&b=openai%2Fgpt-4o) | — | Yes | — | 9/50 |
 | `amazon.nova-pro-v1:0` | generation | [Partial ASCII digit reconstruction with o200k_base](https://yfarmx.com/api/model-compare?a=amazon%2Fnova-pro-v1&b=openai%2Fgpt-4o) | — | Yes | — | 9/50 |
+| `amazon/ergo-1.0` | reasoning | [Checkpoint or SDK reference](https://openrouter.ai/amazon/ergo-1.0) | `Amazon-FMR/Ergo` | — | [50/50 checkpoint](featured-text-results.json) | — |
 | `global.amazon.ergo-1.0` | reasoning | Checkpoint or SDK reference | `Amazon-FMR/Ergo` | — | [50/50 checkpoint](featured-text-results.json) | — |
 | `meta.llama3-1-70b-instruct-v1:0` | generation | [Checkpoint or SDK reference](https://docs.aws.amazon.com/bedrock/latest/userguide/models-supported.html) | `meta-llama/Llama-3.1-70B-Instruct` | Yes | 50/50 | — |
 | `meta.llama3-1-8b-instruct-v1:0` | generation | [Checkpoint or SDK reference](https://docs.aws.amazon.com/bedrock/latest/userguide/models-supported.html) | `meta-llama/Llama-3.1-8B-Instruct` | Yes | 50/50 | — |
@@ -310,6 +321,12 @@ These IDs support one text-only user message. Eighteen Claude identifiers use th
 | `bosonai/higgs-audio-v3-tts-4b` | speech_synthesis | Published tokenizer | `bosonai/higgs-tts-3-4b` | — | [50/50 checkpoint](featured-text-results.json) | — |
 | `bosonai/higgs-tts-3-4b` | speech_synthesis | Published tokenizer | `bosonai/higgs-tts-3-4b` | — | [50/50 checkpoint](featured-text-results.json) | — |
 
+## BreezeBlue
+
+| Identifier | Task | Text method | External tokenizer | In cohort | SDK or checkpoint | Hosted |
+| --- | --- | --- | --- | --- | ---: | ---: |
+| `BreezeBlue/Breeze-TTS-2` | speech_synthesis | Published tokenizer | `BreezeBlue/Breeze-TTS-2` | — | [50/50 checkpoint](featured-text-results.json) | — |
+
 ## cohere
 
 | Identifier | Task | Text method | External tokenizer | In cohort | SDK or checkpoint | Hosted |
@@ -368,6 +385,7 @@ These IDs support one text-only user message. Eighteen Claude identifiers use th
 | Identifier | Task | Text method | External tokenizer | In cohort | SDK or checkpoint | Hosted |
 | --- | --- | --- | --- | --- | ---: | ---: |
 | `fishaudio/drama-3` | speech_synthesis | Published tokenizer | `fishaudio/drama-3` | — | [50/50 checkpoint](featured-text-results.json) | — |
+| `fishaudio/s2-pro` | speech_synthesis | Published tokenizer | `fishaudio/s2-pro` | — | [50/50 checkpoint](featured-text-results.json) | — |
 
 ## google
 
@@ -459,6 +477,8 @@ These IDs support one text-only user message. Eighteen Claude identifiers use th
 | Identifier | Task | Text method | External tokenizer | In cohort | SDK or checkpoint | Hosted |
 | --- | --- | --- | --- | --- | ---: | ---: |
 | `meta-models/Muse-Spark-Open-816B-A42B` | reasoning | [Partially matched family tokenizer](https://yfarmx.com/api/model-compare?a=meta%2Fmuse-spark-open&b=openai%2Fgpt-4o) | `meta-llama/Llama-4-Maverick-17B-128E-Instruct` | — | [50/50 checkpoint](featured-text-results.json) | [50/50 hosted](muse-spark-results.json) |
+| `meta/muse-ember` | reasoning | [Partially matched family tokenizer](https://github.com/Ikaleio/lm-detector-collections/releases/tag/archive-2026-12-05) | `meta-llama/Llama-4-Maverick-17B-128E-Instruct` | — | [50/50 checkpoint](featured-text-results.json) | — |
+| `meta/muse-wonder` | reasoning | [Partially matched family tokenizer](https://github.com/Ikaleio/lm-detector-collections/releases/tag/archive-2026-12-05) | `meta-llama/Llama-4-Maverick-17B-128E-Instruct` | — | [50/50 checkpoint](featured-text-results.json) | [50/50 hosted](route-framing.md) |
 | `muse-voice-transcribe-1.0` | speech_recognition | Generic estimate | — | — | — | — |
 
 ## meta-llama
@@ -685,6 +705,12 @@ These IDs support one text-only user message. Eighteen Claude identifiers use th
 | --- | --- | --- | --- | --- | ---: | ---: |
 | `sentence-transformers/all-MiniLM-L6-v2` | embedding | Published tokenizer | `sentence-transformers/all-MiniLM-L6-v2` | — | — | — |
 | `sentence-transformers/all-mpnet-base-v2` | embedding | Published tokenizer | `sentence-transformers/all-mpnet-base-v2` | — | — | — |
+
+## stepfun
+
+| Identifier | Task | Text method | External tokenizer | In cohort | SDK or checkpoint | Hosted |
+| --- | --- | --- | --- | --- | ---: | ---: |
+| `stepfun/step-5` | reasoning | [Partially matched family tokenizer](https://github.com/Ikaleio/lm-detector-collections/releases/tag/archive-2026-12-05) | `stepfun-ai/Step-5-Preview` | — | [50/50 checkpoint](featured-text-results.json) | — |
 
 ## stepfun-ai
 

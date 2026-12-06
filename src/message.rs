@@ -11,10 +11,9 @@ pub enum TemplateStyle {
 }
 
 #[derive(Debug, Clone, Copy, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum ObservedFrame {
-    OpenaiResponsesV1,
-    MinimaxChatV1,
+pub(crate) struct ObservedFrame<'a> {
+    pub protocol: &'a str,
+    pub overhead: u64,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -48,19 +47,15 @@ impl Counter {
             }
         }
         if let Some(frame) = crate::catalog::observed_user_frame(self.model) {
-            let (overhead, protocol) = match (&self.engine, frame) {
-                (Engine::Bpe(_), ObservedFrame::OpenaiResponsesV1) => (6, "openai_responses_v1"),
-                (Engine::HuggingFace(_), ObservedFrame::MinimaxChatV1) => (198, "minimax_chat_v1"),
-                _ => {
-                    return Err(Error::Artifact(format!(
-                        "install the tokenizer for {}",
-                        self.model.id
-                    )));
-                }
-            };
+            if self.model.artifact.is_some() && matches!(self.engine, Engine::Bpe(_)) {
+                return Err(Error::Artifact(format!(
+                    "install the tokenizer for {}",
+                    self.model.id
+                )));
+            }
             return Ok(Count {
-                tokens: self.text(text)?.tokens + overhead,
-                method: format!("single_user:{protocol}:{}", self.method),
+                tokens: self.text(text)?.tokens + frame.overhead,
+                method: format!("single_user:{}:{}", frame.protocol, self.method),
                 quality: Quality::Estimate,
             });
         }

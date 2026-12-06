@@ -25,6 +25,7 @@ pub enum AudioMethod {
     Qwen3Asr,
     QwenAsrFlash,
     FishDac,
+    BreezeCodec,
     VoxtralTranscribe,
     VoxtralChunked,
     NemotronTranscribe,
@@ -141,6 +142,18 @@ impl Counter {
                         "muse_spark_open_audio_positions",
                     )
                 }
+            }
+            AudioMethod::BreezeCodec => {
+                if sample_rate != 24_000 {
+                    return Err(Error::Invalid(
+                        "Breeze TTS 2 expects PCM resampled to 24000 Hz".into(),
+                    ));
+                }
+                let quality = match direction {
+                    AudioDirection::Input => Quality::Formula,
+                    AudioDirection::Output => Quality::Estimate,
+                };
+                (frames.div_ceil(1_920), quality, "breeze_tts_2_codec_frames")
             }
             AudioMethod::FishDac => {
                 if sample_rate != 44_100 {

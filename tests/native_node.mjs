@@ -39,7 +39,7 @@ const oneSecondCounts = {
   qwen_tts_next: 200,
   qwen7: 7,
   qwen12_5: 13,
-  fish_dac: 22,
+  fish_dac: 22, breeze_codec: 13,
   qwen_asr_flash: 13,
   qwen3_asr: 13,
   nemotron_transcribe: 13,
@@ -58,7 +58,7 @@ const oneSecondCounts = {
 for (const {id, audio} of catalog.filter(m => m.audio)) {
   const model = new Counter(id);
   for (const [direction, rule] of Object.entries(audio)) {
-    const sampleRate = ({fish_dac: 44100, muse_spark_open: 24000, muse_voice_transcribe: 24000, mimo_audio_patches: 24000})[rule] ?? 16000;
+    const sampleRate = ({fish_dac: 44100, breeze_codec: 24000, muse_spark_open: 24000, muse_voice_transcribe: 24000, mimo_audio_patches: 24000})[rule] ?? 16000;
     const expected = oneSecondCounts[rule];
     assert.equal(model.audio(sampleRate, sampleRate, direction).tokens, expected, id);
   }

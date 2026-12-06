@@ -44,3 +44,5 @@ The bilingual reading comparison uses prompt definitions and numerical usage fro
 The Claude Messages comparison uses publicly recorded Cloudflare catalog examples, Token Count Compare measurements, ctok holdouts, and tokwc development fixtures. Attribution and exact revisions appear in docs/claude-messages.md. The Gemini reading calibration reuses the sources credited in docs/reading-validation.md.
 
 The Cohere Transcribe and Google Gemma 4 tokenizer files are installed separately from the revisions in data/artifacts.json under Apache-2.0. The public Braintrust Google GenAI SDK cassettes and RubyLLM cassettes used for additional verification are identified by fixture path and Git revision in docs/gemini-sdk-archive.json and docs/embedding-media-results.json.
+
+Breeze TTS 2 and Fish S2 Pro tokenizer files are provisioned separately from their pinned Hugging Face repositories. The respective upstream BreezeBlue and Fish Audio research licenses apply to those files. Refer to data/artifacts.json for the revisions.

@@ -18,7 +18,10 @@
     "artifact": "MiniMaxAI/MiniMax-M3.1-Flash",
     "basis": "usage_fit",
     "source": "https://github.com/MiniMax-AI/MiniMax-Provider-Verifier/tree/a257b11aa77739a3ff046c49299359f13ac9f02b/output-dir/MiniMax-M4",
-    "user_frame": "minimax_chat_v1"
+    "user_frame": {
+      "protocol": "minimax_chat_v1",
+      "overhead": 198
+    }
   },
   "amazon.nova-2-lite-v1:0": {
     "artifact": "cohere-public/command-a-plus-05-2026",
@@ -36,6 +39,15 @@
   "amazon.nova-pro-v1:0": {
     "basis": "digit_fit",
     "source": "https://yfarmx.com/api/model-compare?a=amazon%2Fnova-pro-v1&b=openai%2Fgpt-4o"
+  },
+  "amazon/ergo-1.0": {
+    "artifact": "Amazon-FMR/Ergo",
+    "basis": "checkpoint",
+    "source": "https://openrouter.ai/amazon/ergo-1.0",
+    "user_frame": {
+      "protocol": "openrouter_bedrock_global_default",
+      "overhead": 67
+    }
   },
   "c4ai-aya-expanse-32b": {
     "artifact": "cohere-public/c4ai-aya-expanse-32b",
@@ -298,7 +310,10 @@
     "basis": "measured_o200k",
     "encoding": "o200k_base",
     "source": "https://github.com/williamliu-ai/token-count-compare/blob/c66f57da4ba4f9980d3002a30a448fa6fac8e143/results/verification-counts-only-2026-10-12.json",
-    "user_frame": "openai_responses_v1"
+    "user_frame": {
+      "protocol": "openai_responses_v1",
+      "overhead": 6
+    }
   },
   "gpt-6-astra-healthcare": {
     "base_model": "gpt-6-astra",
@@ -309,19 +324,28 @@
     "basis": "measured_o200k",
     "encoding": "o200k_base",
     "source": "https://github.com/williamliu-ai/token-count-compare/blob/c66f57da4ba4f9980d3002a30a448fa6fac8e143/results/verification-counts-only-2026-10-12.json",
-    "user_frame": "openai_responses_v1"
+    "user_frame": {
+      "protocol": "openai_responses_v1",
+      "overhead": 6
+    }
   },
   "gpt-6-sol": {
     "basis": "measured_o200k",
     "encoding": "o200k_base",
     "source": "https://github.com/williamliu-ai/token-count-compare/blob/c66f57da4ba4f9980d3002a30a448fa6fac8e143/results/verification-counts-only-2026-10-12.json",
-    "user_frame": "openai_responses_v1"
+    "user_frame": {
+      "protocol": "openai_responses_v1",
+      "overhead": 6
+    }
   },
   "gpt-6.1-sol": {
     "basis": "measured_o200k",
     "encoding": "o200k_base",
     "source": "https://github.com/jeonghoon-ad/learning-to-read-events/tree/88c799958057a4af1fbc401929c1c07bd6a2b980/s5_room_swap/results/openai",
-    "user_frame": "openai_responses_v1"
+    "user_frame": {
+      "protocol": "openai_responses_v1",
+      "overhead": 6
+    }
   },
   "gpt-6.1-sol-healthcare": {
     "base_model": "gpt-6.1-sol",
@@ -332,13 +356,19 @@
     "basis": "measured_o200k",
     "encoding": "o200k_base",
     "source": "https://github.com/jeonghoon-ad/learning-to-read-events/tree/88c799958057a4af1fbc401929c1c07bd6a2b980/s5_room_swap/results/openai_gpt-6.1-terra",
-    "user_frame": "openai_responses_v1"
+    "user_frame": {
+      "protocol": "openai_responses_v1",
+      "overhead": 6
+    }
   },
   "gpt-6.2-astra": {
     "basis": "measured_o200k",
     "encoding": "o200k_base",
     "source": "https://github.com/JohnnyTheTank/triple-action-poker-bench/tree/c70356f131fe0616efb299c9b3de457ffc503c11/runs",
-    "user_frame": "openai_responses_v1"
+    "user_frame": {
+      "protocol": "openai_responses_v1",
+      "overhead": 6
+    }
   },
   "gpt-6.2-astra-healthcare": {
     "base_model": "gpt-6.2-astra",
@@ -349,7 +379,10 @@
     "basis": "measured_o200k",
     "encoding": "o200k_base",
     "source": "https://github.com/jeonghoon-ad/learning-to-read-events/tree/88c799958057a4af1fbc401929c1c07bd6a2b980/s5_room_swap/results/openai_gpt-6.2-sol",
-    "user_frame": "openai_responses_v1"
+    "user_frame": {
+      "protocol": "openai_responses_v1",
+      "overhead": 6
+    }
   },
   "gpt-6.2-sol-healthcare": {
     "base_model": "gpt-6.2-sol",
@@ -417,7 +450,11 @@
   "kimi-k3.1-pro": {
     "artifact": "moonshotai/Kimi-K3.1-Pro",
     "basis": "checkpoint",
-    "source": "https://huggingface.co/moonshotai/Kimi-K3.1-Pro/tree/80aff651e9b2d2f5b9f70f92a0a7a77054418e16"
+    "source": "https://huggingface.co/moonshotai/Kimi-K3.1-Pro/tree/80aff651e9b2d2f5b9f70f92a0a7a77054418e16",
+    "user_frame": {
+      "protocol": "openrouter_moonshotai_mxfp4_none",
+      "overhead": 18
+    }
   },
   "kimi-k3.1-pro-highspeed": {
     "artifact": "moonshotai/Kimi-K3.1-Pro",
@@ -458,6 +495,24 @@
     "artifact": "meta-llama/Llama-4-Scout-17B-16E-Instruct",
     "basis": "serving_alias",
     "source": "https://docs.aws.amazon.com/bedrock/latest/userguide/models-supported.html"
+  },
+  "meta/muse-ember": {
+    "artifact": "meta-llama/Llama-4-Maverick-17B-128E-Instruct",
+    "basis": "partial_fit",
+    "source": "https://github.com/Ikaleio/lm-detector-collections/releases/tag/archive-2026-12-05",
+    "user_frame": {
+      "protocol": "openrouter_meta_low",
+      "overhead": 8
+    }
+  },
+  "meta/muse-wonder": {
+    "artifact": "meta-llama/Llama-4-Maverick-17B-128E-Instruct",
+    "basis": "partial_fit",
+    "source": "https://github.com/Ikaleio/lm-detector-collections/releases/tag/archive-2026-12-05",
+    "user_frame": {
+      "protocol": "openrouter_meta_low",
+      "overhead": 7
+    }
   },
   "ministral-14b-2512": {
     "artifact": "mistralai/Ministral-3-14B-Instruct-2512",
@@ -727,7 +782,11 @@
   "qwen4-max": {
     "artifact": "Qwen/Qwen4-35B-A3B",
     "basis": "usage_fit",
-    "source": "https://huggingface.co/datasets/AJ-Gonzalez/qwen4-max-reasoning-250x/tree/5cd665c093f54824bf202f2240e0f6613c468c94"
+    "source": "https://huggingface.co/datasets/AJ-Gonzalez/qwen4-max-reasoning-250x/tree/5cd665c093f54824bf202f2240e0f6613c468c94",
+    "user_frame": {
+      "protocol": "openrouter_alibaba_minimal",
+      "overhead": 22
+    }
   },
   "sonar": {
     "artifact": "meta-llama/Llama-3.3-70B-Instruct",
@@ -748,6 +807,15 @@
     "artifact": "meta-llama/Llama-3.3-70B-Instruct",
     "basis": "partial_fit",
     "source": "https://github.com/crmne/ruby_llm/tree/883e366ef5ba606d29bc3fe087ed848b69be602c/spec/fixtures/vcr_cassettes"
+  },
+  "stepfun/step-5": {
+    "artifact": "stepfun-ai/Step-5-Preview",
+    "basis": "partial_fit",
+    "source": "https://github.com/Ikaleio/lm-detector-collections/releases/tag/archive-2026-12-05",
+    "user_frame": {
+      "protocol": "openrouter_stepfun_fp8_low",
+      "overhead": 21
+    }
   },
   "tiny-aya-earth": {
     "artifact": "cohere-public/tiny-aya-earth",

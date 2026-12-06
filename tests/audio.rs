@@ -91,17 +91,19 @@ fn qwen_positions_match_upstream_processor() {
 
 #[test]
 fn fish_counts_semantic_frames_from_native_pcm() {
-    let c = model("fishaudio/drama-3");
-    for (frames, expected) in [(1, 1), (2048, 1), (2049, 2), (44100, 22)] {
-        for (dir, quality) in [(Input, Quality::Formula), (Output, Quality::Estimate)] {
-            let count = c.audio(frames, 44100, dir).unwrap();
-            assert_eq!((count.tokens, count.quality), (expected, quality));
+    for id in ["fishaudio/drama-3", "fishaudio/s2-pro"] {
+        let c = model(id);
+        for (frames, expected) in [(1, 1), (2048, 1), (2049, 2), (44100, 22)] {
+            for (dir, quality) in [(Input, Quality::Formula), (Output, Quality::Estimate)] {
+                let count = c.audio(frames, 44100, dir).unwrap();
+                assert_eq!((count.tokens, count.quality), (expected, quality));
+            }
         }
+        assert!(matches!(
+            c.audio(48000, 48000, Input),
+            Err(Error::Invalid(_))
+        ));
     }
-    assert!(matches!(
-        c.audio(48000, 48000, Input),
-        Err(Error::Invalid(_))
-    ));
 }
 
 #[test]
@@ -578,4 +580,26 @@ fn qwen_audio_asr_flash_matches_documented_waveforms() {
         c.audio(0, 16_000, Output),
         Err(Error::Unsupported(_))
     ));
+}
+
+#[test]
+fn breeze_counts_positions_across_all_sixteen_codebooks() {
+    let counter = model("BreezeBlue/Breeze-TTS-2");
+    for (direction, quality) in [(Input, Quality::Formula), (Output, Quality::Estimate)] {
+        for (samples, expected) in [
+            (0, 0),
+            (1, 1),
+            (1919, 1),
+            (1920, 1),
+            (1921, 2),
+            (240000, 125),
+        ] {
+            let value = counter.audio(samples, 24000, direction).unwrap();
+            assert_eq!((value.tokens, value.quality), (expected, quality));
+        }
+        assert!(matches!(
+            counter.audio(44100, 44100, direction),
+            Err(Error::Invalid(_))
+        ));
+    }
 }
