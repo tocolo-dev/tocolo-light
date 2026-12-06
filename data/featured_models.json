@@ -90,6 +90,28 @@
     "source": "https://huggingface.co/baidu/ERNIE-5.5-Flash-Preview/tree/ace1100dcde7bf4eb06add6ae11ce4f43a11ddfe",
     "released": "2026-11-23"
   },
+  "bosonai/higgs-audio-v3-tts-4b": {
+    "provider": "bosonai",
+    "task": "speech_synthesis",
+    "backend": "artifact",
+    "artifact": "bosonai/higgs-tts-3-4b",
+    "released": "2026-06-04",
+    "audio": {
+      "output": "higgs_codec_frames"
+    },
+    "source": "https://huggingface.co/bosonai/higgs-audio-v3-tts-4b/tree/239f63fb7b02b1aa085f98d9efae5e35cc5523e8"
+  },
+  "bosonai/higgs-tts-3-4b": {
+    "provider": "bosonai",
+    "task": "speech_synthesis",
+    "backend": "artifact",
+    "artifact": "bosonai/higgs-tts-3-4b",
+    "released": "2026-06-04",
+    "audio": {
+      "output": "higgs_codec_frames"
+    },
+    "source": "https://huggingface.co/bosonai/higgs-tts-3-4b/tree/239f63fb7b02b1aa085f98d9efae5e35cc5523e8"
+  },
   "distil-whisper/distil-large-v3": {
     "provider": "distil-whisper",
     "task": "speech_recognition",
@@ -516,6 +538,16 @@
     },
     "source": "https://docs.qwencloud.com/developer-guides/getting-started/model-prices#realtime-voice-chat",
     "released": "2026-08-10"
+  },
+  "qwen-audio-3.1-asr-flash": {
+    "provider": "alibaba",
+    "task": "speech_recognition",
+    "backend": "proxy",
+    "audio": {
+      "input": "qwen_asr_flash"
+    },
+    "source": "https://qwenaudio.github.io/qwen-audio-3.1-asr/report-assets/technical-report.pdf",
+    "released": "2026-09-21"
   },
   "qwen-audio-3.1-realtime-flash": {
     "provider": "alibaba",

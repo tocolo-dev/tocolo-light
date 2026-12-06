@@ -528,3 +528,54 @@ fn muse_transcribe_counts_acoustic_chunks_in_the_contiguous_stream() {
         Err(Error::Unsupported(_))
     ));
 }
+
+#[test]
+fn higgs_tts_counts_generated_codec_frames_once_across_codebooks() {
+    let report: serde_json::Value =
+        serde_json::from_str(include_str!("../docs/higgs-audio-results.json")).unwrap();
+    for id in ["bosonai/higgs-tts-3-4b", "bosonai/higgs-audio-v3-tts-4b"] {
+        let c = model(id);
+        for (frames, samples) in report["codec_frames_to_decoded_samples"]
+            .as_object()
+            .unwrap()
+        {
+            let got = c.audio(samples.as_u64().unwrap(), 24_000, Output).unwrap();
+            assert_eq!(
+                (got.tokens, got.quality),
+                (frames.parse().unwrap(), Quality::Estimate)
+            );
+        }
+        assert_eq!(c.audio(0, 24_000, Output).unwrap().tokens, 0);
+        assert_eq!(c.audio(961, 24_000, Output).unwrap().tokens, 2);
+        assert_eq!(c.audio(441_000, 44_100, Output).unwrap().tokens, 250);
+        assert!(matches!(
+            c.audio(960, 24_000, Input),
+            Err(Error::Unsupported(_))
+        ));
+    }
+}
+
+#[test]
+fn qwen_audio_asr_flash_matches_documented_waveforms() {
+    let c = model("qwen-audio-3.1-asr-flash");
+    for (samples, positions) in [
+        (60_527, 48),
+        (99_650, 78),
+        (0, 0),
+        (1, 1),
+        (1280, 1),
+        (1281, 2),
+        (4_800_000, 3750),
+    ] {
+        let got = c.audio(samples, 16_000, Input).unwrap();
+        assert_eq!((got.tokens, got.quality), (positions, Quality::Estimate));
+    }
+    assert!(matches!(
+        c.audio(4_800_001, 16_000, Input),
+        Err(Error::Invalid(_))
+    ));
+    assert!(matches!(
+        c.audio(0, 16_000, Output),
+        Err(Error::Unsupported(_))
+    ));
+}

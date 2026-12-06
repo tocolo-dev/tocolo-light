@@ -1,6 +1,6 @@
 # Model inventory
 
-The catalog contains 391 case-sensitive IDs. The cohort column identifies the 152 IDs that used the generic estimator in 1.1.0. An external tokenizer must be installed to use its counts. The two diagnostic columns show exact matches divided by comparisons on the same 50 strings. One compares with a provider SDK or checkpoint, the other with archived hosted usage. A dash means the corresponding evidence is unavailable in this suite. [Diagnostic measurements](diagnostic-validation.md) · [Validation by model](proxy-coverage.md) · [Artifact hashes, revisions and terms](../data/artifacts.json)
+The catalog contains 394 case-sensitive IDs. The cohort column identifies the 152 IDs that used the generic estimator in 1.1.0. An external tokenizer must be installed to use its counts. The two diagnostic columns show exact matches divided by comparisons on the same 50 strings. One compares with a provider SDK or checkpoint, the other with archived hosted usage. A dash means the corresponding evidence is unavailable in this suite. [Diagnostic measurements](diagnostic-validation.md) · [Validation by model](proxy-coverage.md) · [Artifact hashes, revisions and terms](../data/artifacts.json)
 
 ## Audio
 
@@ -13,6 +13,8 @@ Rules apply to a single contiguous clip. [Units, sources and limits](speech-and-
 | `Qwen/Qwen3-ASR-1.7B-hf` | Encoder positions | — |
 | `XiaomiMiMo/MiMo-V2.6-Flash-RL` | SGLang audio patch positions at 24 kHz | — |
 | `XiaomiMiMo/MiMo-V2.6-Pro-RL` | SGLang audio patch positions at 24 kHz | — |
+| `bosonai/higgs-audio-v3-tts-4b` | — | Estimated output codec frames, 25/s with eight codebooks |
+| `bosonai/higgs-tts-3-4b` | — | Estimated output codec frames, 25/s with eight codebooks |
 | `distil-whisper/distil-large-v3` | 1,500 encoder positions per submitted window of up to 30 s | — |
 | `distil-whisper/distil-large-v3.5` | 1,500 encoder positions per submitted window of up to 30 s | — |
 | `fishaudio/drama-3` | Semantic codec frames | Semantic codec frames |
@@ -68,6 +70,7 @@ Rules apply to a single contiguous clip. [Units, sources and limits](speech-and-
 | `openai/whisper-large-v3-turbo` | 1,500 encoder positions per submitted window of up to 30 s | — |
 | `qwen-audio-3.0-realtime-flash` | 12.5 tokens/s, 1 s minimum | 12.5 tokens/s, 1 s minimum |
 | `qwen-audio-3.0-realtime-plus` | 12.5 tokens/s, 1 s minimum | 12.5 tokens/s, 1 s minimum |
+| `qwen-audio-3.1-asr-flash` | Estimated audio positions, 12.5/s up to five minutes | — |
 | `qwen-audio-3.1-realtime-flash` | 12.5 tokens/s, 1 s minimum | 12.5 tokens/s, 1 s minimum |
 | `qwen-audio-3.1-realtime-plus` | 12.5 tokens/s, 1 s minimum | 12.5 tokens/s, 1 s minimum |
 | `qwen-audio-3.1-tts-next` | — | 200 tokens/s of original generated audio |
@@ -146,12 +149,13 @@ These IDs support one text-only user message. Eighteen Claude identifiers use th
 
 | Provider or repository namespace | Catalog IDs | Generic estimates |
 | --- | ---: | ---: |
-| [alibaba](#alibaba) | 43 | 9 |
+| [alibaba](#alibaba) | 44 | 10 |
 | [amazon-bedrock](#amazon-bedrock) | 12 | 0 |
 | [Amazon-FMR](#amazon-fmr) | 3 | 0 |
 | [anthropic](#anthropic) | 20 | 0 |
 | [BAAI](#baai) | 4 | 0 |
 | [baidu](#baidu) | 1 | 0 |
+| [bosonai](#bosonai) | 2 | 0 |
 | [cohere](#cohere) | 20 | 0 |
 | [deepseek](#deepseek) | 4 | 0 |
 | [deepseek-ai](#deepseek-ai) | 7 | 0 |
@@ -191,6 +195,7 @@ These IDs support one text-only user message. Eighteen Claude identifiers use th
 | --- | --- | --- | --- | --- | ---: | ---: |
 | `qwen-audio-3.0-realtime-flash` | speech_to_speech | Generic estimate | — | — | — | — |
 | `qwen-audio-3.0-realtime-plus` | speech_to_speech | Generic estimate | — | — | — | — |
+| `qwen-audio-3.1-asr-flash` | speech_recognition | Generic estimate | — | — | — | — |
 | `qwen-audio-3.1-realtime-flash` | speech_to_speech | Generic estimate | — | — | — | — |
 | `qwen-audio-3.1-realtime-plus` | speech_to_speech | Generic estimate | — | — | — | — |
 | `qwen-audio-3.1-tts-next` | speech_synthesis | Generic estimate | — | — | — | — |
@@ -297,6 +302,13 @@ These IDs support one text-only user message. Eighteen Claude identifiers use th
 | Identifier | Task | Text method | External tokenizer | In cohort | SDK or checkpoint | Hosted |
 | --- | --- | --- | --- | --- | ---: | ---: |
 | `baidu/ERNIE-5.5-Flash-Preview` | reasoning | Published tokenizer | `baidu/ERNIE-5.5-Flash-Preview` | — | [50/50 checkpoint](featured-text-results.json) | — |
+
+## bosonai
+
+| Identifier | Task | Text method | External tokenizer | In cohort | SDK or checkpoint | Hosted |
+| --- | --- | --- | --- | --- | ---: | ---: |
+| `bosonai/higgs-audio-v3-tts-4b` | speech_synthesis | Published tokenizer | `bosonai/higgs-tts-3-4b` | — | [50/50 checkpoint](featured-text-results.json) | — |
+| `bosonai/higgs-tts-3-4b` | speech_synthesis | Published tokenizer | `bosonai/higgs-tts-3-4b` | — | [50/50 checkpoint](featured-text-results.json) | — |
 
 ## cohere
 

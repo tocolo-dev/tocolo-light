@@ -25,19 +25,19 @@ fn main() -> Result<(), lexcount::Error> {
 }
 ```
 
-## Coverage in 1.26.0
+## Coverage in 1.27.0
 
-The December 6, 2026 catalog contains **391 identifiers**. These include provider aliases, snapshots, and open-weight repositories. Of the entries with known release dates, 111 fall between June 5 and December 5, 2026. The catalog covers generation, reasoning, embeddings, reranking, transcription, translation and speech synthesis. Each entry reports its text backend and supported media calculations. [Browse all 391 IDs by provider and counting method](docs/models.md) · [Machine-readable catalog](data/models.json)
+The December 6, 2026 catalog contains **394 identifiers**. These include provider aliases, snapshots, and open-weight repositories. Of the entries with known release dates, 112 fall between June 5 and December 5, 2026. The catalog covers generation, reasoning, embeddings, reranking, transcription, translation and speech synthesis. Each entry reports its text backend and supported media calculations. [Browse all 394 IDs by provider and counting method](docs/models.md) · [Machine-readable catalog](data/models.json)
 
 | Raw text backend | IDs | Behavior |
 | --- | ---: | --- |
 | Bundled OpenAI encoding | 39 | Exact ordinary-text counts for the published encoding, including GPT-5.x, GPT-4o, o-series, OpenAI embeddings and the original Inkling Tinker profiles |
-| Pinned model tokenizer | 136 | Exact raw counts for the installed artifact, including Cohere embedding, reranking and transcription tokenizers |
+| Pinned model tokenizer | 138 | Exact raw counts for the installed artifact, including Cohere embedding, reranking and transcription tokenizers |
 | Reconstructed Claude tokenizer | 20 | Bundled model-specific estimates derived from measured vocabularies and boundary rules |
 | Published reference or corresponding checkpoint | 85 | Estimates using the pinned local reference, including 19 Gemini SDK mappings, the DashScope Qwen Max reference, Kimi, Qwen, MiniMax, GLM, Mistral and Nemotron |
 | Inferred tokenizer or documented base configuration | 56 | Forty-three select family artifacts, including the Gemini 3 Pro reference for Gemini 3.1 Flash Live and TTS. Seven GPT IDs have direct measurements, four healthcare configurations inherit those estimates and two deprecated Daybreak aliases use the encoding of their documented base models |
 | Partial reconstruction or measured proxy | 26 | Muse Spark Open uses Llama 4 Maverick. Sonar Reasoning Pro uses a measured Llama 3.3 estimate. Sonar Deep Research uses DeepSeek-R1. Grok 4.3 and two Grok 4.20 chat routes use Grok 2 merge ranks for ASCII words. Grok 4.5–4.7 apply measured rules for emoji, box drawing and mathematical alphanumerics to o200k_base. Gemini 4 Argon, Carbon and Hydrogen use a vocabulary reconstructed from public token usage. Gemini 4 Neon uses Gemma 2. First-generation Nova models count each ASCII digit separately. Nova 2 Lite uses a measured Cohere Command A+ estimate. Mistral Embed uses Mistral’s v1 SentencePiece vocabulary. Three Qwen routes and two Gemini Flash aliases use partial family mappings. Additional recordings support partial mappings for Magistral Medium, GLM-4.5-Flash and Qwen3-VL-Plus |
-| General proxy | 29 | Twenty-eight speech API IDs and Grok 4.20 Multi-Agent use the generic raw-text estimate. [46 candidate tokenizers compared for Grok and Sonar](docs/remaining-candidates.md#screening-the-installed-tokenizer-catalog) |
+| General proxy | 30 | Twenty-nine speech API IDs and Grok 4.20 Multi-Agent use the generic raw-text estimate. [46 candidate tokenizers compared for Grok and Sonar](docs/remaining-candidates.md#screening-the-installed-tokenizer-catalog) |
 
 MiMo V2.6 Flash and Pro support exact raw text counts for the two RL checkpoints and measured estimates for three hosted routes. The checkpoints also support local audio patch counts. [MiMo text and audio measurements](docs/speech-and-frontier.md#xiaomi-mimo-v26) · [Ten-model comparison on the same 20 held-out tasks](docs/openrouter-task-study.md)
 
@@ -87,13 +87,17 @@ with Counter("Qwen/Qwen3-ASR-1.7B-hf") as model:
     print(model.audio(160_000, 16_000, "input"))   # 130 encoder positions
 ```
 
+Qwen Audio 3.1 ASR Flash estimates 125 input audio positions for ten seconds of speech. [Comparison against two published WAV requests](docs/speech-and-frontier.md#qwen-audio-31-asr-flash)
+
+Boson Higgs TTS 3 estimates 250 generated codec frames for ten seconds of speech. Its published tokenizer counts the synthesis text separately. [Higgs decoder checks and model IDs](docs/speech-and-frontier.md#boson-higgs-tts-3)
+
 NVIDIA Nemotron 3.5 Transcribe uses 125 audio positions for a ten-second 16 kHz mono clip. [Checkpoint verification](docs/speech-and-frontier.md#nvidia-nemotron-35-transcribe)
 
 At 10 seconds, Salesforce SOV-Transcribe-1 consumes 375 input audio positions and Gradium Phonon 31M English produces an estimated 125 output latent frames. Both models have separately installable raw-text tokenizers. [Processor and decoder comparisons](docs/speech-and-frontier.md#salesforce-transcription-and-gradium-synthesis)
 
 Muse Spark Open counts 125 audio positions for ten seconds of mono 24 kHz audio. Distil-Whisper Large v3 and v3.5 count 1,500 positions for one padded 30-second window. [Muse Spark Open and Distil-Whisper verification](docs/speech-and-frontier.md#muse-spark-open-and-distil-whisper)
 
-Rust exposes `Counter::audio` and `Counter::wav_file`. Node exposes `audio` and `wavFile`. Whisper Large v3 and Large v3 Turbo count transcript tokens and the 1,500 encoder positions in one padded window of up to 30 seconds. [Whisper verification](docs/speech-and-frontier.md#whisper-large-v3-and-large-v3-turbo) NVIDIA Parakeet TDT v2 and v3 count transcript tokens and valid audio encoder positions with their checkpoint frontends. [Parakeet examples and measurements](docs/speech-and-frontier.md#nvidia-parakeet-tdt) Meta Muse Voice Transcribe counts an acoustic token for each complete 80 ms chunk. [Muse streaming rules](docs/speech-and-frontier.md#meta-muse-voice-transcribe) Cohere Transcribe counts valid encoder positions and Gemma 4 E2B, E4B and 12B count audio placeholders. [Shared processor comparisons](docs/speech-and-frontier.md#cohere-transcribe-and-gemma-4) The 80 audio-capable IDs cover 71 input and 33 output profiles across OpenAI, Gemini, Qwen, Fish, Mistral, NVIDIA, Salesforce, Gradium, Meta, Distil-Whisper, Xiaomi, Google Gemma and Cohere. At 10 seconds, Voxtral Small Transcribe 3 estimates 125 audio positions, while the Voxtral Small 2507 processor pads the clip to 375. [Voxtral examples and processor tests](docs/voxtral.md) The Gemini audio-understanding profile targets the Gemini Developer API. Qwen Omni 3.8 uses the default mono processing mode. Each result identifies the counting method. [Audio directions by model](docs/models.md#audio) · [Qwen rates, Gemini measurements and a cross-provider text comparison](docs/multimodal-recordings.md) · [Speech rules, Amazon Ergo and Artificial Analysis coverage](docs/speech-and-frontier.md)
+Rust exposes `Counter::audio` and `Counter::wav_file`. Node exposes `audio` and `wavFile`. Whisper Large v3 and Large v3 Turbo count transcript tokens and the 1,500 encoder positions in one padded window of up to 30 seconds. [Whisper verification](docs/speech-and-frontier.md#whisper-large-v3-and-large-v3-turbo) NVIDIA Parakeet TDT v2 and v3 count transcript tokens and valid audio encoder positions with their checkpoint frontends. [Parakeet examples and measurements](docs/speech-and-frontier.md#nvidia-parakeet-tdt) Meta Muse Voice Transcribe counts an acoustic token for each complete 80 ms chunk. [Muse streaming rules](docs/speech-and-frontier.md#meta-muse-voice-transcribe) Cohere Transcribe counts valid encoder positions and Gemma 4 E2B, E4B and 12B count audio placeholders. [Shared processor comparisons](docs/speech-and-frontier.md#cohere-transcribe-and-gemma-4) The 83 audio-capable IDs cover 72 input and 35 output profiles across OpenAI, Gemini, Qwen, Fish, Mistral, NVIDIA, Salesforce, Gradium, Meta, Distil-Whisper, Xiaomi, Google Gemma, Cohere and Boson. At 10 seconds, Voxtral Small Transcribe 3 estimates 125 audio positions, while the Voxtral Small 2507 processor pads the clip to 375. [Voxtral examples and processor tests](docs/voxtral.md) The Gemini audio-understanding profile targets the Gemini Developer API. Qwen Omni 3.8 uses the default mono processing mode. Each result identifies the counting method. [Audio directions by model](docs/models.md#audio) · [Qwen rates, Gemini measurements and a cross-provider text comparison](docs/multimodal-recordings.md) · [Speech rules, Amazon Ergo and Artificial Analysis coverage](docs/speech-and-frontier.md)
 
 ## Provision an open tokenizer
 
@@ -112,8 +116,8 @@ Run the host packaging command from the repository root with Rust, a C++ toolcha
 
 ```sh
 python3 scripts/package_native.py
-python3 -m pip install dist/lexcount_native-1.26.0-*.whl
-npm install ./dist/lexcount-native-1.26.0-*.tgz
+python3 -m pip install dist/lexcount_native-1.27.0-*.whl
+npm install ./dist/lexcount-native-1.27.0-*.tgz
 ```
 
 Install the wheel or tarball matching the consuming machine. Deployment from the wheel requires Python 3.10+. The Node package uses Koffi. A source checkout can also load a separately built shared library through the `library` constructor option or `LEXCOUNT_LIBRARY`.

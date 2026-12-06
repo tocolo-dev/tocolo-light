@@ -1,6 +1,6 @@
 # Speech and recent model coverage
 
-The current catalog has 80 audio-capable IDs. [See each supported direction and unit](models.md#audio)
+The current catalog has 83 audio-capable IDs. [See each supported direction and unit](models.md#audio)
 
 Version 1.12.0 adds local audio counting for 24 identifiers. Seventeen accept audio input and twenty support audio output. Count each contiguous clip once, using its PCM frames per channel and sample rate. For a stream, accumulate frames before rounding. WAV files supply those numbers from their header. Audio calculations work with an empty tokenizer cache. Version 1.13.0 extended this to 52 identifiers. Version 1.15.0 covers 61, including two October releases on the Artificial Analysis transcription leaderboard. [Voxtral audio accounting](voxtral.md) [Current identifiers and directions](models.md#audio) · [Additional Qwen and Gemini measurements](multimodal-recordings.md)
 
@@ -201,3 +201,30 @@ python scripts/score_embedding_media.py --ruby ./ruby_llm --braintrust ./braintr
 `muse-voice-transcribe-1.0` accepts mono PCM at the native 24 kHz sample rate. Meta describes one acoustic token per 80 ms chunk. Count the total sample frames delivered to the model across the stream. At 24 kHz, 1,920 frames contribute one acoustic token and ten seconds contribute 125. For a final incomplete chunk, Lexcount rounds up and reports estimate quality. Counting each WebSocket packet separately can overestimate. [Meta model architecture and Artificial Analysis launch ranking](https://research.meta.ai/blog/introducing-muse-voice-transcribe) · [API model identifier and sample rate](https://dev.meta.ai/docs/speech-to-text)
 
 Meta’s public token-flow animation includes nine audio chunks spanning 0.72 seconds, an end-of-audio marker and five emitted words. Lexcount returns nine at 17,280 sample frames. This is an authored architecture example. Hosted usage on partial chunks remains unverified. The result covers audio alone. Control markers, generated transcript tokens and provider pricing use separate units. The raw-text method for this identifier remains generic. [Meta’s token-flow example](https://research.meta.ai/artifacts/introducing-muse-audio/streaming-asr-animation/v4/index.html) · [Local boundary checks](../tests/audio.rs)
+
+## Boson Higgs TTS 3
+
+Artificial Analysis lists the model as Higgs Audio V3 TTS. Both `bosonai/higgs-tts-3-4b` and its former repository name `bosonai/higgs-audio-v3-tts-4b` select the same checkpoint. Pass the synthesis script to the text counter to count raw tokens. With the pinned tokenizer installed, both identifiers reproduced all 31 application prompts, 56 edge cases and 50 diagnostics. The external tokenizer is distributed separately by Boson under its research and non-commercial license. [Artificial Analysis speech leaderboard](https://artificialanalysis.ai/text-to-speech/leaderboard/provider-voice/open-weights) · [Pinned model card](https://huggingface.co/bosonai/higgs-tts-3-4b/blob/239f63fb7b02b1aa085f98d9efae5e35cc5523e8/README.md) · [Boson license](https://huggingface.co/bosonai/higgs-tts-3-4b/blob/239f63fb7b02b1aa085f98d9efae5e35cc5523e8/LICENSE)
+
+For audio output, pass the duration of the original rendered clip. Ten seconds corresponds to **250 codec frames**, each containing eight codebook entries. Lexcount rounds a partial frame up and reports an estimate. Padding, trimming or changing playback speed can affect the estimate. The count excludes prompt markers and delay-pattern framing. We exercised the decoder graph on eight-codebook tensors of 16 known lengths from one frame through one minute. Every frame yielded 960 output samples at 24 kHz. Audio counting works with an empty tokenizer cache. [Frame-by-frame results](higgs-audio-results.json) · [Pinned codec configuration](https://huggingface.co/bosonai/higgs-audio-v2-tokenizer/blob/815a03f1b57dcb5ae918db415f22cd0c8a6f0f54/config.json)
+
+With the native library built and `LEXCOUNT_LIBRARY` set, run the verification with Transformers 5.26.0, PyTorch 2.10.0 and matching torchaudio. The first run downloads two JSON configuration files. Omit `--fetch` to replay offline.
+
+```sh
+python scripts/verify_higgs_audio.py --sources ./sources/higgs --fetch --output ./higgs.json
+```
+
+## Qwen Audio 3.1 ASR Flash
+
+The September 21 release of `qwen-audio-3.1-asr-flash` accepts recordings up to five minutes. The model's audio encoder and adapter produce one position per 80 ms. For a single clip Lexcount estimates 12.5 positions per second, rounding up the final partial frame. It returns a labeled estimate for the audio contribution. Transcript text uses the generic text counter. [Provider release history](https://www.alibabacloud.com/help/en/model-studio/newly-released-models) · [Technical report, section 3.4.2](https://qwenaudio.github.io/qwen-audio-3.1-asr/report-assets/technical-report.pdf#page=11) · [Request limits](https://www.alibabacloud.com/help/en/model-studio/non-realtime-speech-recognition-user-guide)
+
+| Published 16 kHz mono WAV | PCM samples | Local audio positions | Documented input, audio only | Documented input, with text context |
+| --- | ---: | ---: | ---: | ---: |
+| English | 60,527 | 48 | 48 | 70 |
+| Chinese | 99,650 | 78 | 78 | 100 |
+
+The same two WAVs appear in the diarization examples with the same audio-only totals. The provider examples document two distinct clips and do not establish the service’s rounding on every length. The replay verifies the WAV bytes, computes the duration from each header and checks the model and usage in the accompanying requests and responses. [English examples](https://www.alibabacloud.com/help/en/model-studio/qwen-audio-asr-http-api.md) · [Chinese examples](https://help.aliyun.com/zh/model-studio/qwen-audio-asr-http-api.md) · [Replay measurements](qwen-asr-flash-results.json)
+
+```sh
+python scripts/verify_qwen_asr_flash.py --sources ./sources/qwen-asr --fetch --output ./qwen-asr.json
+```

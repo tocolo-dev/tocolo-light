@@ -415,6 +415,12 @@
     "bytes": 15883304,
     "license": "apache-2.0"
   },
+  "bosonai/higgs-tts-3-4b": {
+    "revision": "239f63fb7b02b1aa085f98d9efae5e35cc5523e8",
+    "sha256": "eb883de2de5adc5113f1f02b54830a0ea7cd6ef191cde65c41aceb3737d4d1c1",
+    "bytes": 11433924,
+    "license": "boson-higgs-tts-3-research-and-non-commercial-license"
+  },
   "can1357/oh-my-pi-gemini4": {
     "asset_only": true,
     "format": "gemini4_spm_v1",

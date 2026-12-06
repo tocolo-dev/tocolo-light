@@ -457,6 +457,28 @@
     "released": "2026-11-23"
   },
   {
+    "id": "bosonai/higgs-audio-v3-tts-4b",
+    "provider": "bosonai",
+    "task": "speech_synthesis",
+    "backend": "artifact",
+    "artifact": "bosonai/higgs-tts-3-4b",
+    "released": "2026-06-04",
+    "audio": {
+      "output": "higgs_codec_frames"
+    }
+  },
+  {
+    "id": "bosonai/higgs-tts-3-4b",
+    "provider": "bosonai",
+    "task": "speech_synthesis",
+    "backend": "artifact",
+    "artifact": "bosonai/higgs-tts-3-4b",
+    "released": "2026-06-04",
+    "audio": {
+      "output": "higgs_codec_frames"
+    }
+  },
+  {
     "id": "c4ai-aya-expanse-32b",
     "provider": "cohere",
     "task": "generation",
@@ -2553,6 +2575,16 @@
       "output": "qwen12_5"
     },
     "released": "2026-08-10"
+  },
+  {
+    "id": "qwen-audio-3.1-asr-flash",
+    "provider": "alibaba",
+    "task": "speech_recognition",
+    "backend": "proxy",
+    "audio": {
+      "input": "qwen_asr_flash"
+    },
+    "released": "2026-09-21"
   },
   {
     "id": "qwen-audio-3.1-realtime-flash",

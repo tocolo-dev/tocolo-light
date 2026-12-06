@@ -32,3 +32,24 @@ Download the publisher’s companion ZIP from the study and keep it intact. Buil
 ```sh
 python scripts/score_openrouter_tasks.py --archive benchmark-reader-companion.zip --cache ./tokenizers --output results.json
 ```
+
+## Grok 4.7 stream boundaries
+
+Vals AI publishes Grok 4.7 programming trajectories with character offsets for streamed reasoning and assistant text. We checked all 193 tasks against the publisher’s digests and assigned whole tasks to training or testing by hashing the task ID. On 134 training tasks we looked for strings that ordinary o200k encodes as a single token but Grok regularly split between stream events. The search covered ASCII pretokenizer pieces of 2–32 characters. A candidate needed at least ten observations of the same internal split, that split in at least 80% of occurrences, and an internal split on at least three tasks. We accepted only channels whose event offsets covered the full string without gaps. [Vals AI trajectory browser](https://www.vals.ai/benchmarks/programbench/trajectories?model=grok-grok-4-7) · [Reproducible scorer](../scripts/score_grok_stream_boundaries.py)
+
+This produced **246 candidate pieces**. On the other 59 tasks the same internal boundaries appeared in **13,598 of 14,140 occurrences** (96.2%). We then added one token per inferred boundary to the existing local count and tested the result against *input* counts from three independent sources. Each counter received the same calibration and evaluation procedure. [Counts, splits and offsets](grok-stream-boundaries.json)
+
+| Input workload | Shipped exact | Candidate exact | Shipped total absolute error | Candidate total absolute error |
+| --- | ---: | ---: | ---: | ---: |
+| 20 held-out OpenRouter tasks, three receipts per task | 4/20 | 4/20 | 2,508 | 2,508 |
+| 14 held-out Tokenwaster requests | 1/14 | 0/14 | 1,257 | 1,242 |
+| 50 YFarmX diagnostic strings | 26/50 | 26/50 | 95 | 95 |
+
+The candidate reproduced a feature of streamed output. It gave mixed results on input counts, including the same 203-token maximum miss on the invoice tasks. Generated tokens can be segmented differently when the finished string is encoded as input, and transport can combine multiple tokens in one event. The shipped Grok 4.7 estimate retains its existing rules. [Tokenwaster input study](proxy-coverage.md) · [Diagnostic methodology](diagnostic-validation.md)
+
+To replay, use the public OpenRouter companion ZIP described above and set `LEXCOUNT_LIBRARY` to the built library. The first run downloads the public trajectory index, recordings and diagnostic references. Repeat without `--fetch` to use the cache.
+
+```sh
+python scripts/score_grok_stream_boundaries.py --sources ./programbench --traces ./traces \
+  --diagnostics ./diagnostics --archive benchmark-reader-companion.zip --fetch --output ./grok-streams.json
+```

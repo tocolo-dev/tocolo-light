@@ -1,5 +1,11 @@
 # Release verification
 
+## 1.27.0
+
+The full-cache Rust suite passed 76 checks on macOS arm64, including the documentation example. Clean installations of the Python wheel and npm archive passed the binding suite across all 107 audio directions. Formatting and Clippy passed. Both Higgs identifiers select the same checkpoint. Their exact text results matched the 137 shared reference inputs and the audio estimate matched 16 decoder output shapes. Qwen Audio 3.1 ASR Flash matched both published audio-only WAV examples. The Grok study used separate prompt archives to test a candidate derived from 134 programming tasks. [Higgs evidence](speech-and-frontier.md#boson-higgs-tts-3) · [Grok held-out results](openrouter-task-study.md#grok-47-stream-boundaries)
+
+The changed Python scripts pass Ruff. A repository-wide Ruff run also reports nine existing findings in four older verification scripts, covering imports, loop-variable bindings and conditional style.
+
 ## 1.26.0
 
 All 74 Rust checks passed on macOS arm64 with the full cache, including the documentation test. Clippy and formatting passed. Clean installations of the wheel and npm archive passed the binding suite across all 104 supported audio directions. The Muse Voice Transcribe tests exercise complete chunks, partial chunks, the nine-chunk example and an unsupported output direction. The PCM and WAV suite records the quality of each count when a method mixes formula results and estimates. [Muse Voice Transcribe accounting](speech-and-frontier.md#meta-muse-voice-transcribe) · [PCM and WAV results](multimodal-recordings.json)

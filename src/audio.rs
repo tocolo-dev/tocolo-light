@@ -23,6 +23,7 @@ pub enum AudioMethod {
     Qwen7,
     Qwen12_5,
     Qwen3Asr,
+    QwenAsrFlash,
     FishDac,
     VoxtralTranscribe,
     VoxtralChunked,
@@ -38,6 +39,7 @@ pub enum AudioMethod {
     ParakeetNemoV2,
     ParakeetTransformersV3,
     PhononLatents,
+    HiggsCodecFrames,
     QwenTtsNext,
 }
 
@@ -71,6 +73,20 @@ impl Counter {
                 Error::Unsupported(format!("{direction:?} audio for {}", self.model.id))
             })?;
         let (tokens, quality, name) = match method {
+            AudioMethod::QwenAsrFlash => {
+                if frames > u64::from(sample_rate) * 300 {
+                    return Err(Error::Invalid(
+                        "Qwen Audio 3.1 ASR Flash accepts clips up to five minutes".into(),
+                    ));
+                }
+                duration_count(
+                    frames,
+                    sample_rate,
+                    25,
+                    2,
+                    "qwen_audio_3_1_asr_flash_input_positions",
+                )?
+            }
             AudioMethod::Qwen3Asr => {
                 if sample_rate != 16_000 {
                     return Err(Error::Invalid(
@@ -253,6 +269,13 @@ impl Counter {
                     "sov_transcribe_audio_positions",
                 )
             }
+            AudioMethod::HiggsCodecFrames => duration_count(
+                frames,
+                sample_rate,
+                25,
+                1,
+                "higgs_tts_3_output_codec_frames",
+            )?,
             AudioMethod::PhononLatents => {
                 duration_count(frames, sample_rate, 25, 2, "phonon_output_latent_frames")?
             }
