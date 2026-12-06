@@ -61,6 +61,8 @@ for model in json.loads((fixtures.parents[1] / "data" / "models.json").read_byte
                 "qwen3_asr": 13,
                 "nemotron_transcribe": 13,
                 "sov_transcribe": 375,
+                "parakeet_nemo_v2": 13,
+                "parakeet_transformers_v3": 13,
                 "whisper_window": 1500,
                 "phonon_latents": 13,
                 "voxtral_chunked": 375,

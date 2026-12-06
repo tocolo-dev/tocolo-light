@@ -324,6 +324,28 @@
     },
     "released": "2026-10-28"
   },
+  "nvidia/parakeet-tdt-0.6b-v2": {
+    "provider": "nvidia",
+    "task": "speech_recognition",
+    "backend": "artifact",
+    "artifact": "nvidia/parakeet-tdt-0.6b-v2",
+    "source": "https://huggingface.co/nvidia/parakeet-tdt-0.6b-v2/tree/c00e38779b028d48624b08ab3d9909952db43901",
+    "released": "2025-05-01",
+    "audio": {
+      "input": "parakeet_nemo_v2"
+    }
+  },
+  "nvidia/parakeet-tdt-0.6b-v3": {
+    "provider": "nvidia",
+    "task": "speech_recognition",
+    "backend": "artifact",
+    "artifact": "nvidia/parakeet-tdt-0.6b-v3",
+    "source": "https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3/tree/541d1f99c6b0c3cd0b11a95167540bb8edefd82b",
+    "released": "2025-08-14",
+    "audio": {
+      "input": "parakeet_transformers_v3"
+    }
+  },
   "openai/whisper-large-v3": {
     "provider": "openai",
     "task": "speech_recognition",

@@ -63,6 +63,8 @@ audio_labels = {
     "voxtral_chunked": "375 positions per padded 30 s chunk",
     "voxtral_transcribe": "Estimated audio positions, 12.5/s",
     "nemotron_transcribe": "One input position per eight complete 10 ms mel frames, final group rounded up",
+    "parakeet_nemo_v2": "Valid encoder positions, checkpoint NeMo frontend",
+    "parakeet_transformers_v3": "Valid encoder positions, checkpoint Transformers frontend",
     "whisper_window": "1,500 encoder positions per submitted window of up to 30 s",
     "sov_transcribe": "375 positions per 30 s window, one window minimum",
     "phonon_latents": "Estimated generated latent frames, 12.5/s",

@@ -14,8 +14,8 @@ from score_remaining_candidates import gateway
 from score_sdk_recordings import PREFIX, REV, git
 
 
-def reqllm(repo, route, served):
-    filename = f"{PREFIX}openrouter/{route}/basic.json"
+def reqllm(repo, provider, route, served):
+    filename = f"{PREFIX}{provider}/{route}/basic.json"
     source = f"https://github.com/agentjido/req_llm/blob/{REV}/{filename}"
     record = json.loads(git(repo, "show", f"{REV}:{filename}"))
     request = json.loads(
@@ -26,7 +26,7 @@ def reqllm(repo, route, served):
     (choice,) = response["choices"]
     if (
         request != record["request"]["canonical_json"]
-        or request["model"] != record["model_spec"].removeprefix("openrouter:")
+        or record["model_spec"] != f"{provider}:{request['model']}"
         or response["model"] != served
         or choice["finish_reason"] != "stop"
         or choice["message"].get("tool_calls")
@@ -89,13 +89,27 @@ def cases(args):
             "output",
             source,
         )
-    for model, folder, served in (
-        (PRO, "perplexity_sonar_reasoning_pro", "perplexity/sonar-reasoning-pro"),
-        (MULTI, "x_ai_grok_4_20_multi_agent", "x-ai/grok-4.20-multi-agent-20260309"),
+    for model, provider, folder, served in (
+        (
+            PRO,
+            "openrouter",
+            "perplexity_sonar_reasoning_pro",
+            "perplexity/sonar-reasoning-pro",
+        ),
+        (
+            MULTI,
+            "openrouter",
+            "x_ai_grok_4_20_multi_agent",
+            "x-ai/grok-4.20-multi-agent-20260309",
+        ),
+        (MULTI, "venice", "grok_4_20_multi_agent", "grok-4-20-multi-agent"),
     ):
-        source, fields, prompt, reply, output = reqllm(args.repo, folder, served)
-        yield model, "reqllm", fields, prompt, "input", source
-        yield model, "reqllm", [reply], output, "output", source
+        source, fields, prompt, reply, output = reqllm(
+            args.repo, provider, folder, served
+        )
+        receipt = "reqllm" if provider == "openrouter" else "reqllm-venice"
+        yield model, receipt, fields, prompt, "input", source
+        yield model, receipt, [reply], output, "output", source
 
 
 def main():

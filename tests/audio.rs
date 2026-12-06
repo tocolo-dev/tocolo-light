@@ -367,3 +367,36 @@ fn whisper_counts_one_padded_encoder_window() {
         ));
     }
 }
+
+#[test]
+fn parakeet_counts_match_checkpoint_frontends() {
+    let report: serde_json::Value =
+        serde_json::from_str(include_str!("../docs/parakeet-results.json")).unwrap();
+    for (id, cases) in report["samples_16000hz_to_valid_encoder_positions"]
+        .as_object()
+        .unwrap()
+    {
+        let counter = model(id);
+        for (samples, expected) in cases.as_object().unwrap() {
+            let count = counter.audio(samples.parse().unwrap(), 16_000, Input);
+            if let Some(positions) = expected.as_u64() {
+                let count = count.unwrap();
+                assert_eq!(
+                    (count.tokens, count.quality),
+                    (positions, Quality::Formula),
+                    "{id} at {samples}"
+                );
+            } else {
+                assert!(matches!(count, Err(Error::Invalid(_))));
+            }
+        }
+        assert!(matches!(
+            counter.audio(16000, 8000, Input),
+            Err(Error::Invalid(_))
+        ));
+        assert!(matches!(
+            counter.audio(16000, 16000, Output),
+            Err(Error::Unsupported(_))
+        ));
+    }
+}

@@ -151,6 +151,26 @@
       "field_sha256": [
         "1912d3d056cc4fe8e8e4d28dac7687811af3caf8492b4dbfab7c6de42012bfc7"
       ]
+    },
+    {
+      "model": "grok-4.20-multi-agent-0309",
+      "receipt": "reqllm-venice",
+      "unit": "input",
+      "reported": 14191,
+      "source": "https://github.com/agentjido/req_llm/blob/d1acc6d278ac2fe20ab01dc9226efdc5513f0d3f/test/support/fixtures/venice/grok_4_20_multi_agent/basic.json",
+      "field_sha256": [
+        "c0535e4be2b79ffd93291305436bf889314e4a3faec05ecffcbb7df31ad9e51a"
+      ]
+    },
+    {
+      "model": "grok-4.20-multi-agent-0309",
+      "receipt": "reqllm-venice",
+      "unit": "output",
+      "reported": 41,
+      "source": "https://github.com/agentjido/req_llm/blob/d1acc6d278ac2fe20ab01dc9226efdc5513f0d3f/test/support/fixtures/venice/grok_4_20_multi_agent/basic.json",
+      "field_sha256": [
+        "6497496398426e5753877540752d0aedda9e68241c20894db992f32f85944a9f"
+      ]
     }
   ],
   "predictions": {
@@ -171,7 +191,9 @@
         3,
         16,
         3,
-        16
+        16,
+        3,
+        32
       ]
     },
     "HuggingFaceTB/SmolLM3-3B": {
@@ -191,7 +213,9 @@
         3,
         15,
         3,
-        16
+        16,
+        3,
+        30
       ]
     },
     "MiniMax-M2": {
@@ -211,7 +235,9 @@
         3,
         15,
         3,
-        16
+        16,
+        3,
+        28
       ]
     },
     "MiniMax-M3": {
@@ -231,7 +257,9 @@
         3,
         15,
         3,
-        16
+        16,
+        3,
+        28
       ]
     },
     "Qwen/QwQ-32B": {
@@ -251,7 +279,9 @@
         3,
         15,
         3,
-        16
+        16,
+        3,
+        30
       ]
     },
     "Qwen/Qwen2.5-14B-Instruct": {
@@ -271,7 +301,9 @@
         3,
         15,
         3,
-        16
+        16,
+        3,
+        30
       ]
     },
     "Qwen/Qwen3-0.6B": {
@@ -291,7 +323,9 @@
         3,
         15,
         3,
-        16
+        16,
+        3,
+        30
       ]
     },
     "Qwen/Qwen3.5-27B": {
@@ -311,7 +345,9 @@
         3,
         15,
         3,
-        16
+        16,
+        3,
+        30
       ]
     },
     "baidu/ERNIE-5.5-Flash-Preview": {
@@ -331,7 +367,9 @@
         3,
         15,
         3,
-        16
+        16,
+        3,
+        30
       ]
     },
     "c4ai-aya-expanse-32b": {
@@ -351,7 +389,9 @@
         3,
         16,
         3,
-        16
+        16,
+        3,
+        32
       ]
     },
     "c4ai-aya-vision-32b": {
@@ -371,7 +411,9 @@
         3,
         16,
         3,
-        16
+        16,
+        3,
+        32
       ]
     },
     "command-a-03-2025": {
@@ -391,7 +433,9 @@
         3,
         16,
         3,
-        16
+        16,
+        3,
+        32
       ]
     },
     "command-a-plus-05-2026": {
@@ -411,7 +455,9 @@
         3,
         15,
         3,
-        16
+        16,
+        3,
+        28
       ]
     },
     "command-a-vision-07-2025": {
@@ -431,7 +477,9 @@
         3,
         16,
         3,
-        16
+        16,
+        3,
+        32
       ]
     },
     "deepseek-ai/DeepSeek-R1": {
@@ -451,7 +499,9 @@
         3,
         15,
         3,
-        16
+        16,
+        3,
+        30
       ]
     },
     "deepseek-ai/DeepSeek-R1-Distill-Llama-8B": {
@@ -471,7 +521,9 @@
         3,
         15,
         3,
-        16
+        16,
+        3,
+        30
       ]
     },
     "deepseek-ai/DeepSeek-R1-Distill-Qwen-32B": {
@@ -491,7 +543,9 @@
         3,
         15,
         3,
-        16
+        16,
+        3,
+        30
       ]
     },
     "deepseek-ai/DeepSeek-V3": {
@@ -511,7 +565,9 @@
         3,
         15,
         3,
-        16
+        16,
+        3,
+        30
       ]
     },
     "deepseek-ai/DeepSeek-V3.2": {
@@ -531,7 +587,9 @@
         3,
         15,
         3,
-        16
+        16,
+        3,
+        30
       ]
     },
     "deepseek-ai/DeepSeek-V4-Flash": {
@@ -551,7 +609,9 @@
         3,
         15,
         3,
-        16
+        16,
+        3,
+        30
       ]
     },
     "gemma-4-31b-it": {
@@ -571,7 +631,9 @@
         3,
         16,
         3,
-        16
+        16,
+        3,
+        32
       ]
     },
     "glm-4.5": {
@@ -591,7 +653,9 @@
         3,
         15,
         3,
-        16
+        16,
+        3,
+        30
       ]
     },
     "glm-5": {
@@ -611,7 +675,9 @@
         3,
         15,
         3,
-        16
+        16,
+        3,
+        30
       ]
     },
     "google/gemma-4-E4B-it": {
@@ -631,7 +697,9 @@
         3,
         16,
         3,
-        16
+        16,
+        3,
+        32
       ]
     },
     "inclusionAI/Ling-3.1-flash": {
@@ -651,7 +719,9 @@
         3,
         17,
         3,
-        16
+        16,
+        3,
+        31
       ]
     },
     "meta-llama/Llama-3.1-8B-Instruct": {
@@ -671,7 +741,9 @@
         3,
         15,
         3,
-        16
+        16,
+        3,
+        30
       ]
     },
     "meta-llama/Llama-3.3-70B-Instruct": {
@@ -691,7 +763,9 @@
         3,
         15,
         3,
-        16
+        16,
+        3,
+        30
       ]
     },
     "meta-llama/Llama-4-Maverick-17B-128E-Instruct": {
@@ -711,7 +785,9 @@
         3,
         15,
         3,
-        16
+        16,
+        3,
+        28
       ]
     },
     "microsoft/Phi-4-mini-instruct": {
@@ -731,7 +807,9 @@
         3,
         15,
         3,
-        16
+        16,
+        3,
+        28
       ]
     },
     "microsoft/phi-4": {
@@ -751,7 +829,9 @@
         3,
         15,
         3,
-        16
+        16,
+        3,
+        30
       ]
     },
     "mistralai/Mistral-7B-Instruct-v0.3": {
@@ -771,7 +851,9 @@
         3,
         18,
         3,
-        16
+        16,
+        3,
+        33
       ]
     },
     "mistralai/Mistral-Small-3.1-24B-Instruct-2503": {
@@ -791,7 +873,9 @@
         3,
         16,
         3,
-        16
+        16,
+        3,
+        30
       ]
     },
     "mistralai/Mixtral-8x7B-Instruct-v0.1": {
@@ -811,7 +895,9 @@
         3,
         18,
         3,
-        16
+        16,
+        3,
+        33
       ]
     },
     "mistralai/Voxtral-Small-24B-2507": {
@@ -831,7 +917,9 @@
         3,
         16,
         3,
-        16
+        16,
+        3,
+        30
       ]
     },
     "stepfun-ai/Step-5-Preview": {
@@ -851,7 +939,9 @@
         3,
         15,
         3,
-        16
+        16,
+        3,
+        30
       ]
     },
     "tencent/Hy4": {
@@ -871,7 +961,9 @@
         3,
         16,
         3,
-        16
+        16,
+        3,
+        30
       ]
     },
     "thinkingmachines/Inkling": {
@@ -891,7 +983,9 @@
         3,
         15,
         3,
-        16
+        16,
+        3,
+        28
       ]
     },
     "thinkingmachines/Inkling-2-Mini": {
@@ -911,7 +1005,9 @@
         3,
         15,
         3,
-        17
+        17,
+        3,
+        32
       ]
     },
     "tinker/thinkingmachines/Inkling-2-Mini": {
@@ -931,7 +1027,9 @@
         3,
         15,
         3,
-        17
+        17,
+        3,
+        32
       ]
     },
     "tiny-aya-earth": {
@@ -951,7 +1049,9 @@
         3,
         15,
         3,
-        16
+        16,
+        3,
+        28
       ]
     },
     "gpt-4": {
@@ -971,7 +1071,9 @@
         3,
         15,
         3,
-        16
+        16,
+        3,
+        30
       ]
     },
     "gpt-4o": {
@@ -991,7 +1093,9 @@
         3,
         15,
         3,
-        16
+        16,
+        3,
+        28
       ]
     },
     "grok-4.3": {
@@ -1011,7 +1115,9 @@
         3,
         15,
         3,
-        16
+        16,
+        3,
+        28
       ]
     },
     "grok-4.7": {
@@ -1031,7 +1137,9 @@
         3,
         15,
         3,
-        16
+        16,
+        3,
+        28
       ]
     },
     "gemini-4-argon": {
@@ -1051,7 +1159,9 @@
         3,
         16,
         3,
-        16
+        16,
+        3,
+        32
       ]
     },
     "tinker/thinkingmachines/Inkling-2-Small": {
@@ -1071,7 +1181,9 @@
         3,
         15,
         3,
-        17
+        17,
+        3,
+        32
       ]
     }
   }

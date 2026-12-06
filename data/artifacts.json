@@ -949,6 +949,20 @@
       ]
     }
   },
+  "nvidia/parakeet-tdt-0.6b-v2": {
+    "revision": "c00e38779b028d48624b08ab3d9909952db43901",
+    "sha256": "5a3a82c48998709f9bc9f5db2924d99a899d20bf82550ca52272da7c7557b0a0",
+    "bytes": 251396,
+    "license": "cc-by-4.0",
+    "format": "sentencepiece",
+    "url": "https://huggingface.co/mlx-community/parakeet-tdt-0.6b-v2/resolve/8ae155301e23d820d82aa60d24817c900e69e487/tokenizer.model"
+  },
+  "nvidia/parakeet-tdt-0.6b-v3": {
+    "revision": "541d1f99c6b0c3cd0b11a95167540bb8edefd82b",
+    "sha256": "bd321b096832a3f270bd3b2a88823957920f1a5c5ada71114a26ea729d0cbe91",
+    "bytes": 1159960,
+    "license": "cc-by-4.0"
+  },
   "openai/whisper-large-v3": {
     "revision": "06f233fe06e710322aca913c1bc4249a0d71fce1",
     "sha256": "6d8cbd7cd0d8d5815e478dac67b85a26bbe77c1f5e0c6d76d1ce2abc0e5f21ca",

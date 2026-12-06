@@ -2336,6 +2336,28 @@
     "artifact": "nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16"
   },
   {
+    "id": "nvidia/parakeet-tdt-0.6b-v2",
+    "provider": "nvidia",
+    "task": "speech_recognition",
+    "backend": "artifact",
+    "artifact": "nvidia/parakeet-tdt-0.6b-v2",
+    "released": "2025-05-01",
+    "audio": {
+      "input": "parakeet_nemo_v2"
+    }
+  },
+  {
+    "id": "nvidia/parakeet-tdt-0.6b-v3",
+    "provider": "nvidia",
+    "task": "speech_recognition",
+    "backend": "artifact",
+    "artifact": "nvidia/parakeet-tdt-0.6b-v3",
+    "released": "2025-08-14",
+    "audio": {
+      "input": "parakeet_transformers_v3"
+    }
+  },
+  {
     "id": "o1",
     "provider": "openai",
     "task": "reasoning",

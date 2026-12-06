@@ -28,6 +28,8 @@ pub enum AudioMethod {
     NemotronTranscribe,
     SovTranscribe,
     WhisperWindow,
+    ParakeetNemoV2,
+    ParakeetTransformersV3,
     PhononLatents,
     QwenTtsNext,
 }
@@ -105,18 +107,33 @@ impl Counter {
                 1,
                 "gemini_developer_audio_32_tokens_per_second",
             )?,
-            AudioMethod::NemotronTranscribe => {
-                if sample_rate != 16_000 {
+            AudioMethod::ParakeetNemoV2 => {
+                // The training checkpoint's NeMo frontend uses centered reflect padding.
+                if sample_rate != 16_000 || frames <= 256 {
                     return Err(Error::Invalid(
-                        "Nemotron 3.5 Transcribe expects a clip at 16000 Hz".into(),
+                        "Parakeet v2 expects a mono 16000 Hz clip longer than 256 samples".into(),
                     ));
                 }
-                // The offline processor masks incomplete mel hops before subsampling.
                 (
-                    (frames / 160).div_ceil(8),
+                    (frames / 160 + 1).div_ceil(8),
                     Quality::Formula,
-                    "nemotron_transcribe_audio_positions",
+                    "parakeet_v2_nemo_encoder_positions",
                 )
+            }
+            AudioMethod::NemotronTranscribe | AudioMethod::ParakeetTransformersV3 => {
+                if sample_rate != 16_000 {
+                    return Err(Error::Invalid(format!(
+                        "{} expects a clip at 16000 Hz",
+                        self.model.id
+                    )));
+                }
+                // Both Transformers processors mask the incomplete final mel hop.
+                let name = if matches!(method, AudioMethod::NemotronTranscribe) {
+                    "nemotron_transcribe_audio_positions"
+                } else {
+                    "parakeet_v3_transformers_encoder_positions"
+                };
+                ((frames / 160).div_ceil(8), Quality::Formula, name)
             }
             AudioMethod::WhisperWindow => {
                 if sample_rate != 16_000 || frames > 480_000 {
@@ -210,6 +227,8 @@ impl Counter {
                     AudioMethod::Qwen3Asr
                         | AudioMethod::FishDac
                         | AudioMethod::VoxtralChunked
+                        | AudioMethod::ParakeetNemoV2
+                        | AudioMethod::ParakeetTransformersV3
                         | AudioMethod::NemotronTranscribe
                         | AudioMethod::SovTranscribe
                         | AudioMethod::WhisperWindow

@@ -1,6 +1,6 @@
 # Speech and recent model coverage
 
-The current catalog has 67 audio-capable IDs. [See each supported direction and unit](models.md#audio)
+The current catalog has 69 audio-capable IDs. [See each supported direction and unit](models.md#audio)
 
 Version 1.12.0 adds local audio counting for 24 identifiers. Seventeen accept audio input and twenty support audio output. Count each contiguous clip once, using its PCM frames per channel and sample rate. For a stream, accumulate frames before rounding. WAV files supply those numbers from their header. Audio calculations work with an empty tokenizer cache. Version 1.13.0 extended this to 52 identifiers. Version 1.15.0 covers 61, including two October releases on the Artificial Analysis transcription leaderboard. [Voxtral audio accounting](voxtral.md) [Current identifiers and directions](models.md#audio) · [Additional Qwen and Gemini measurements](multimodal-recordings.md)
 
@@ -105,3 +105,25 @@ python3 scripts/verify_whisper.py --sources ./sources --fetch --output whisper.j
 ### Recent leaderboard models with limited counting evidence
 
 Artificial Analysis also tracks Fun-Realtime-ASR-preview and Xing-Audio4.0-ASR-Preview. Alibaba documents audio-duration billing for Fun-ASR Realtime. For Xing, the technical report gives a 50 Hz intermediate encoder representation and describes a separate adapter, CTC vocabulary and LLM. Neither source establishes a final token count for the hosted request. These routes remain outside the audio-token catalog. [Artificial Analysis leaderboard](https://artificialanalysis.ai/speech-to-text/non-streaming/) · [Alibaba metering](https://www.alibabacloud.com/help/en/model-studio/model-pricing) · [Xing technical report, sections 3.1–3.3](https://arxiv.org/html/2612.01575v1)
+
+
+## NVIDIA Parakeet TDT
+
+Artificial Analysis tracks NVIDIA Parakeet TDT 0.6B v2 and v3 on its non-streaming speech recognition leaderboard. Choose the checkpoint ID for the frontend your application runs. Both accept 16 kHz mono audio. The audio counter measures valid encoder positions for one clip. For transcript length, pass the transcript to the text counter with the checkpoint’s tokenizer installed. Decoding a waveform can produce different transcripts, and a provider can charge by duration. [Artificial Analysis speech recognition](https://artificialanalysis.ai/speech-to-text/non-streaming) · [v2 checkpoint](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v2/tree/c00e38779b028d48624b08ab3d9909952db43901) · [v3 checkpoint](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3/tree/541d1f99c6b0c3cd0b11a95167540bb8edefd82b)
+
+| Single clip | v2, checkpoint NeMo 2.4.0rc0 | v3, checkpoint Transformers frontend |
+| --- | ---: | ---: |
+| 256 samples | Too short for reflect padding | 1 |
+| 257 samples | 1 | 1 |
+| 1,280 samples (80 ms) | 2 | 1 |
+| 160,000 samples (10 s) | 126 | 125 |
+
+The v2 frontend includes the final centered spectrogram frame and uses reflection at clip boundaries. Its symmetric, strided convolutions reduce eight mel frames to one encoder position. The v3 Transformers frontend marks complete 160-sample hops as valid before subsampling. Those two conventions can differ by one position on the same audio. Streaming and hosted batch preprocessing can use other conventions. [NeMo feature extraction](https://github.com/NVIDIA-NeMo/NeMo/blob/87b5b2a9f757a4dfdb8c7ed2afc0f228a61985c9/nemo/collections/asr/parts/preprocessing/features.py) · [NeMo subsampling](https://github.com/NVIDIA-NeMo/NeMo/blob/87b5b2a9f757a4dfdb8c7ed2afc0f228a61985c9/nemo/collections/asr/parts/submodules/subsampling.py) · [v3 processor configuration](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3/blob/541d1f99c6b0c3cd0b11a95167540bb8edefd82b/processor_config.json)
+
+We tested the same 68 clip lengths per model. For v2, Rust agreed with PyTorch spectrogram and convolution shapes on 61 accepted lengths and rejected the same seven short clips. For v3, Rust matched the Transformers encoder attention mask on all 68. Each transcript tokenizer matched its checkpoint reference on 31 common texts, 56 edge cases and 50 diagnostics. The v2 SentencePiece file served by the installer is byte-identical to the one in NVIDIA’s original NeMo archive. Both tokenizer assets carry CC BY 4.0 and are installed separately. [Audio results](parakeet-results.json) · [Transcript results](featured-text-results.json) · [Artifact provenance](../data/artifacts.json)
+
+With the release library built and `LEXCOUNT_LIBRARY` set, run the audio replay using PyTorch 2.15.0, Transformers 5.26.0 and PyYAML. The first run downloads only small configuration files and the first 2 MiB of the v2 archive. A populated source directory supports offline replay.
+
+```sh
+python scripts/verify_parakeet.py --sources ./parakeet --fetch --output ./parakeet-results.json
+```

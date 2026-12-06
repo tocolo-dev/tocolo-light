@@ -1,4 +1,73 @@
 {
+  "grok_4_3_raw_tokenize_text": [
+    {
+      "source": "https://git.spboucher.ai/raw/doc-api/86732237e10038a5be5a596547e19e3200e11a5d/generated/fragments/endpoints/xai-models-management.json",
+      "model": "grok-4.3",
+      "text": "Reply with OK.",
+      "reported_count": 4,
+      "reported_token_ids": [
+        19974,
+        550,
+        16655,
+        174
+      ],
+      "candidate_ids": {
+        "o200k_o200k": [
+          25968,
+          483,
+          11339,
+          13
+        ],
+        "o200k_v1": [
+          25968,
+          483,
+          11339,
+          13
+        ],
+        "grok2_o200k": [
+          30825,
+          510,
+          13487,
+          174
+        ],
+        "grok2_v1": [
+          30825,
+          510,
+          13487,
+          174
+        ]
+      }
+    },
+    {
+      "source": "https://git.spboucher.ai/raw/doc-api/86732237e10038a5be5a596547e19e3200e11a5d/generated/fragments/endpoints/xai-inference.json",
+      "model": "grok-4.3",
+      "text": "Hello world!",
+      "reported_count": 3,
+      "reported_token_ids": null,
+      "candidate_ids": {
+        "o200k_o200k": [
+          13225,
+          2375,
+          0
+        ],
+        "o200k_v1": [
+          13225,
+          2375,
+          0
+        ],
+        "grok2_o200k": [
+          13902,
+          1749,
+          161
+        ],
+        "grok2_v1": [
+          13902,
+          1749,
+          161
+        ]
+      }
+    }
+  ],
   "common_long_requests": 35,
   "paired_routes": {
     "grok-4.6 minus grok-4.5": {

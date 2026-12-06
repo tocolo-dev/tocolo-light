@@ -40,9 +40,20 @@ python scripts/score_grok_rank_splits.py --cache ./tokenizers --sources ./source
   --diagnostics ./sources/diagnostics --traces ./sources/traces --fetch --output ./grok-rank-splits.json
 ```
 
+## Direct Grok 4.3 token IDs
+
+A public September probe of xAI’s raw tokenization endpoint recorded four pieces for `Reply with OK.`. Grok 2 and o200k_base produced the same four text boundaries. Their IDs distinguish the vocabularies. The separate `Hello world!` observation gives a count of three and supplies no IDs. Both records name Grok 4.3. Neither identifies the vocabulary used by the Multi-Agent endpoint. [Archived response and model](https://git.spboucher.ai/doc-api/blob/86732237e10038a5be5a596547e19e3200e11a5d/generated/fragments/endpoints/xai-models-management.json) · [Second probe](https://git.spboucher.ai/doc-api/blob/86732237e10038a5be5a596547e19e3200e11a5d/generated/fragments/endpoints/xai-inference.json) · [Replay results](grok-rank-splits.json)
+
+| Token piece | Recorded Grok 4.3 ID | Published Grok 2 ID | o200k_base ID |
+| --- | ---: | ---: | ---: |
+| `Reply` | 19974 | 30825 | 25968 |
+| ` with` | 550 | 510 | 483 |
+| ` OK` | 16655 | 13487 | 11339 |
+| `.` | 174 | 174 | 13 |
+
 ## Screening the installed tokenizer catalog
 
-We compared 40 distinct pinned generative tokenizer files and six bundled or reconstructed controls on 15 publicly recorded inputs and replies. Each input prediction sums the counts of its visible message strings. Each reply prediction counts the recorded assistant text. The report includes the source, message hashes, provider usage and every candidate's prediction in the same order. [All 46 candidates and individual counts](catalog-candidate-results.json) · [ReqLLM recordings](https://github.com/agentjido/req_llm/tree/d1acc6d278ac2fe20ab01dc9226efdc5513f0d3f/test/support/fixtures/openrouter)
+We compared 40 distinct pinned generative tokenizer files and six bundled or reconstructed controls on 17 publicly recorded inputs and replies. Each input prediction sums the counts of its visible message strings. Each reply prediction counts the recorded assistant text. The report includes the source, message hashes, provider usage and every candidate's prediction in the same order. [All 46 candidates and individual counts](catalog-candidate-results.json) · [ReqLLM recordings](https://github.com/agentjido/req_llm/tree/d1acc6d278ac2fe20ab01dc9226efdc5513f0d3f/test/support/fixtures/openrouter)
 
 | Sonar Reasoning Pro candidate | Exact on five complete replies | Sum of absolute errors in tokens |
 | --- | ---: | ---: |
@@ -52,7 +63,9 @@ We compared 40 distinct pinned generative tokenizer files and six bundled or rec
 
 Llama gave the closest overall output counts among these three. The four input receipts offered little evidence for changing the default. All 46 tokenizers predicted nine for one nine-token request and three for a four-token request. For a ten-token Chinese request, 41 candidates matched. The longer request included structured output and search options. Its reported input total was 250, while every tokenizer counted 364–439 tokens in the visible message text. The available observations leave the raw input tokenization unresolved. [Longer Sonar request](https://github.com/perplexityai/api-discussion/issues/312) · [Chinese request](https://community.perplexity.ai/t/3555/1)
 
-For Grok 4.20 Multi-Agent, all candidates counted three tokens in the ReqLLM greeting. The route reported 13,601 input tokens. Subtracting the reported reasoning usage left 29 output tokens, while encoding the visible greeting produced 16–17. Across the other four Grok replies, two Mistral checkpoints matched one reply. No candidate matched any of the other three. The reconstructed Gemini 4 vocabulary also missed all five Grok replies. On Sonar’s longer input it counted 379 against the reported 250. Lexcount retains the generic raw-text estimate for both routes. [Grok gateway recordings](https://developers.cloudflare.com/ai/models/xai/grok-4.20-multi-agent-0309/) · [ReqLLM fixture](https://github.com/agentjido/req_llm/blob/d1acc6d278ac2fe20ab01dc9226efdc5513f0d3f/test/support/fixtures/openrouter/x_ai_grok_4_20_multi_agent/basic.json)
+For Grok 4.20 Multi-Agent, all candidates counted three tokens in the ReqLLM greeting. The route reported 13,601 input tokens. Subtracting the reported reasoning usage left 29 output tokens, while encoding the visible greeting produced 16–17. Across the other four Grok replies, two Mistral checkpoints matched one reply. No candidate matched any of the other three. The reconstructed Gemini 4 vocabulary also missed those five Grok replies. On Sonar’s longer input it counted 379 against the reported 250. Lexcount retains the generic raw-text estimate for both routes. [Grok gateway recordings](https://developers.cloudflare.com/ai/models/xai/grok-4.20-multi-agent-0309/) · [ReqLLM fixture](https://github.com/agentjido/req_llm/blob/d1acc6d278ac2fe20ab01dc9226efdc5513f0d3f/test/support/fixtures/openrouter/x_ai_grok_4_20_multi_agent/basic.json)
+
+Venice’s separate Grok 4.20 Multi-Agent fixture used the same three-token user greeting with its system prompt enabled. Venice reported 14,191 input tokens including 10,432 cached tokens. After subtracting reasoning, the reported output was 41 tokens. The 46 candidate tokenizers counted 28–33 in the visible reply. The two gateways’ totals therefore provide no defensible fixed overhead for this greeting across deployments. [Venice fixture](https://github.com/agentjido/req_llm/blob/d1acc6d278ac2fe20ab01dc9226efdc5513f0d3f/test/support/fixtures/venice/grok_4_20_multi_agent/basic.json)
 
 For an offline replay, install the tokenizer artifacts for the candidate IDs listed in the report, build the release library and set `LEXCOUNT_LIBRARY`. Clone ReqLLM with the pinned commit available. Use `--fetch` once to provision the other public recordings.
 
@@ -66,3 +79,6 @@ python scripts/score_catalog_candidates.py --cache ./tokenizers --sources ./sour
 Search Arena contains 4,893 conversation sides labeled `sonar-reasoning-pro-high`. The public Parquet schema records model parameters, messages, reasoning traces and search results, but has no provider input or output token fields. None of its Sonar Reasoning Pro trace message contents contained the JSON keys `prompt_tokens` or `completion_tokens`. Those conversations therefore provide no reference counts for testing a replacement tokenizer. [Pinned dataset and schema](https://huggingface.co/datasets/lmarena-ai/search-arena-24k/tree/fac8dcf86146c8773ef020095c5694c9b2bc98d7)
 
 Across the twelve Cloudflare catalog revisions inspected through December 5, each Grok 4.20 Multi-Agent file contained the same five response IDs. Those revisions supply no additional independent measurements beyond the existing gateway comparison. [Cloudflare model history](https://github.com/cloudflare/cloudflare-docs/commits/d249ca92b72d010e182c746768489e7ac5e0edd6/src/content/catalog-models/xai-grok-4.20-multi-agent-0309.json)
+
+
+Candor Bench published another 180 Grok 4.20 Multi-Agent calls across factuality, sycophancy, pressure and calibration tasks. The archive retains the messages and responses, but all 180 raw response fields are null and the records omit provider usage. They supply no additional accuracy cases. [Pinned benchmark results](https://github.com/teddytennant/candor-bench/tree/316231c6a8b32be860173ca9a7e19720c7ef7279/results/grok-4.20-multi-agent-0309)

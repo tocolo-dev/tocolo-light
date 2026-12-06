@@ -80,6 +80,30 @@ Cohere Command A (March 2025) also matched all 25,000 published API counts in LL
 
 Two previously pinned DeepSeek aliases also track their documented serving checkpoints in this release. The Flash alias now uses V4.1-Flash-1017 and the Pro alias uses V4-Pro-0813. These hosted aliases return estimate quality and strict mode rejects them. Applications that pin the original Hugging Face repository IDs retain strict raw-artifact counting. [Mapping evidence](../data/text_mappings.json)
 
+## Shared OpenRouter requests
+
+The July 2026 archive contains 33 identifiable catalog routes with provider-derived input totals for each of three one-message requests. We compared the change in count from prose to TypeScript and from prose to mixed text. Subtracting the prose count cancels any framing shared by all three requests on a route. A router can still change preprocessing or add different context between requests. These comparisons measure the archived route and workload. [All 99 totals, predictions and excluded routes](shared-request-results.json) · [Original runner](https://github.com/victorsalmon/LLM-bench-data/blob/6b66f0f980ed1afceeab85f392102b803ded3051/experiment-runner.ps1) · [Expansion runner](https://github.com/victorsalmon/LLM-bench-data/blob/ccc9976e3d79cb6548497518ec5ec6fa2b0b446f/scripts/run-s5-expansion.ps1)
+
+Ten routes belonged to the original 152. Seven had lower combined absolute error with their current local counters. Grok 4.5 and Kimi K2.6 tied the generic estimate. Sonar Pro’s combined error rose from four to six tokens. The table gives the sum of absolute errors across the two changes. For example, Qwen3.7-Plus’s recorded increase from prose to code was 484 tokens. Its local counter predicted 479 and the generic counter predicted 396. [Per-route errors](shared-request-results.json)
+
+| Original-cohort route | Generic error (tokens) | Current error (tokens) |
+| --- | ---: | ---: |
+| Qwen3.7-Max and Qwen3.7-Plus, each | 88 | 6 |
+| Cohere Command A | 112 | 8 |
+| Codestral 2508 | 16 | 1 |
+| Mistral Large 2512 and Nemotron 3 Ultra, each | 23 | 8 |
+| Amazon Nova Pro v1 | 93 | 89 |
+| Kimi K2.6 | 8 | 8 |
+| Grok 4.5 | 84 | 84 |
+| Sonar Pro | 4 | 6 |
+
+The replay excludes failed calls, conflicting model labels, unmapped IDs and two OpenAI routes where the archive’s runner could substitute a local tokenizer when the provider omitted usage. The remaining comparisons use the UTF-8 files in the pinned Git tree. The CSV contains request totals and word counts. It does not include the transmitted bytes or identity of the underlying serving endpoint. [Sample files](https://github.com/victorsalmon/LLM-bench-data/tree/4333e4c9574df338aee99f4452596fdfd1f4cd4b/data/samples)
+
+```sh
+git clone https://github.com/victorsalmon/LLM-bench-data.git
+python scripts/score_shared_requests.py --repo ./LLM-bench-data --cache ./tokenizers --output ./shared-request-results.json
+```
+
 ## Local performance
 
 On an Apple M5 Max, one optimized single-threaded run with files already on disk measured the following latencies on mixed English, Chinese and Rust source. The warm measurements reuse one counter. The preparation time includes checksum verification and the first count. [Benchmark source](../examples/throughput.rs)

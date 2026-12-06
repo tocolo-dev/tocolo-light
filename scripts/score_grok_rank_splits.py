@@ -9,7 +9,7 @@ from pathlib import Path
 
 import tiktoken
 from score_grok_words import MULTI
-from score_hosted_probes import diagnostic_texts, measured_counts, score
+from score_hosted_probes import diagnostic_texts, load_source, measured_counts, score
 from score_public_usage import ROOT
 from score_remaining_candidates import gateway
 from score_traces import read_trace
@@ -40,6 +40,62 @@ def candidates(cache):
         for r, table in (("o200k", base._mergeable_ranks), ("grok2", ranks))
         for p, pattern in (("o200k", base._pat_str), ("v1", V1))
     }
+
+
+def raw_token_evidence(args, encoders):
+    revision = "86732237e10038a5be5a596547e19e3200e11a5d"
+    root = (
+        f"https://git.spboucher.ai/raw/doc-api/{revision}/generated/fragments/endpoints"
+    )
+    files = (
+        (
+            "xai-models-management.json",
+            "58879a813e44b965807e30b3508237b7bdbabfe3d68bb473ddfc1a2db5a852d9",
+        ),
+        (
+            "xai-inference.json",
+            "7fe7daa6901afb7a7fb2a625a60d09c1fbe73245f57a1f7b3def91697f88a851",
+        ),
+    )
+    rows = []
+    for name, digest in files:
+        url = f"{root}/{name}"
+        data = load_source(args.sources / name, url, args.fetch)
+        if hashlib.sha256(data).hexdigest() != digest:
+            raise ValueError(f"Changed endpoint record: {name}")
+        document = json.loads(data)
+        entries = document if isinstance(document, list) else document["records"]
+        (record,) = [r for r in entries if r["path"] == "/v1/tokenize-text"]
+        verification = record["verification"]
+        if verification["result"] != "success" or verification["http_status"] != 200:
+            raise ValueError("Expected a successful tokenization")
+        example = record["response"].get("live_example")
+        if example:
+            tokens = example["token_ids"]
+            text = "".join(token["string_token"] for token in tokens)
+            ids = [token["token_id"] for token in tokens]
+            expected = len(ids)
+        else:
+            # The second archive entry reports only the count.
+            text, ids, expected = "Hello world!", None, 3
+        note = verification["request_note"]
+        if not all(
+            value in note for value in ("grok-4.3", repr(text), f"{expected} tokens")
+        ):
+            raise ValueError("Unexpected recorded input or model")
+        rows.append(
+            {
+                "source": url,
+                "model": "grok-4.3",
+                "text": text,
+                "reported_count": expected,
+                "reported_token_ids": ids,
+                "candidate_ids": {
+                    key: enc.encode_ordinary(text) for key, enc in encoders.items()
+                },
+            }
+        )
+    return rows
 
 
 def main():
@@ -115,6 +171,7 @@ def main():
             ),
         }
     report = {
+        "grok_4_3_raw_tokenize_text": raw_token_evidence(args, encoders),
         "common_long_requests": len(common),
         "paired_routes": paired,
         "diagnostics": diagnostics,

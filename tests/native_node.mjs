@@ -31,7 +31,7 @@ for (const {id, audio} of catalog.filter(m => m.audio)) {
   const model = new Counter(id);
   for (const [direction, rule] of Object.entries(audio)) {
     const sampleRate = rule === 'fish_dac' ? 44100 : 16000;
-    const expected = {rate10:10, rate20:20, rate25:25, rate32:32, qwen_tts_next:200, qwen7:7, qwen12_5:13, fish_dac:22, qwen3_asr:13, nemotron_transcribe:13, whisper_window:1500, sov_transcribe:375, phonon_latents:13, voxtral_chunked:375, voxtral_transcribe:13}[rule];
+    const expected = {rate10:10, rate20:20, rate25:25, rate32:32, qwen_tts_next:200, qwen7:7, qwen12_5:13, fish_dac:22, qwen3_asr:13, nemotron_transcribe:13, parakeet_nemo_v2:13, parakeet_transformers_v3:13, whisper_window:1500, sov_transcribe:375, phonon_latents:13, voxtral_chunked:375, voxtral_transcribe:13}[rule];
     assert.equal(model.audio(sampleRate, sampleRate, direction).tokens, expected, id);
   }
   model.close();

@@ -1,6 +1,6 @@
 # Model inventory
 
-The catalog contains 377 case-sensitive IDs. The cohort column identifies the 152 IDs that used the generic estimator in 1.1.0. An external tokenizer must be installed to use its counts. The two diagnostic columns show exact matches divided by comparisons on the same 50 strings. One compares with a provider SDK or checkpoint, the other with archived hosted usage. A dash means the corresponding evidence is unavailable in this suite. [Diagnostic measurements](diagnostic-validation.md) · [Validation by model](proxy-coverage.md) · [Artifact hashes, revisions and terms](../data/artifacts.json)
+The catalog contains 379 case-sensitive IDs. The cohort column identifies the 152 IDs that used the generic estimator in 1.1.0. An external tokenizer must be installed to use its counts. The two diagnostic columns show exact matches divided by comparisons on the same 50 strings. One compares with a provider SDK or checkpoint, the other with archived hosted usage. A dash means the corresponding evidence is unavailable in this suite. [Diagnostic measurements](diagnostic-validation.md) · [Validation by model](proxy-coverage.md) · [Artifact hashes, revisions and terms](../data/artifacts.json)
 
 ## Audio
 
@@ -51,6 +51,8 @@ Rules apply to a single contiguous clip. [Units, sources and limits](speech-and-
 | `gradium/phonon-31m-en` | — | Estimated generated latent frames, 12.5/s |
 | `mistralai/Voxtral-Small-24B-2507` | 375 positions per padded 30 s chunk | — |
 | `nvidia/NVIDIA-Nemotron-3.5-Transcribe-30B-A4B` | One input position per eight complete 10 ms mel frames, final group rounded up | — |
+| `nvidia/parakeet-tdt-0.6b-v2` | Valid encoder positions, checkpoint NeMo frontend | — |
+| `nvidia/parakeet-tdt-0.6b-v3` | Valid encoder positions, checkpoint Transformers frontend | — |
 | `openai/whisper-large-v3` | 1,500 encoder positions per submitted window of up to 30 s | — |
 | `openai/whisper-large-v3-turbo` | 1,500 encoder positions per submitted window of up to 30 s | — |
 | `qwen-audio-3.0-realtime-flash` | 12.5 tokens/s, 1 s minimum | 12.5 tokens/s, 1 s minimum |
@@ -155,7 +157,7 @@ These IDs support one text-only user message. Eighteen Claude identifiers use th
 | [mistral](#mistral) | 25 | 0 |
 | [mistralai](#mistralai) | 4 | 0 |
 | [moonshotai](#moonshotai) | 6 | 0 |
-| [nvidia](#nvidia) | 7 | 0 |
+| [nvidia](#nvidia) | 9 | 0 |
 | [openai](#openai) | 60 | 8 |
 | [perplexity](#perplexity) | 4 | 1 |
 | [Qwen](#qwen) | 29 | 0 |
@@ -517,6 +519,8 @@ These IDs support one text-only user message. Eighteen Claude identifiers use th
 | `nvidia/nemotron-3.5-content-safety` | reasoning | [Checkpoint or SDK reference](https://huggingface.co/nvidia/Nemotron-3.5-Content-Safety/tree/35645ed3543b7e7ffaed2e788699e57a5051497c) | `nvidia/Nemotron-3.5-Content-Safety` | Yes | 50/50 | 28/50 raw · [50/50 framed](prompt-templates.md) |
 | `nvidia/nemotron-3.5-lightning-30b-a3b` | reasoning | [Checkpoint or SDK reference](https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16/tree/a9904d24bcc1d289a1950fa9d2b978c47cf903b9) | `nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16` | Yes | 50/50 | — |
 | `nvidia/nemotron-3.5-super-vl-120b-a12b` | reasoning | [Checkpoint or SDK reference](https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16/tree/fb0ee0bc6b3f70342afd8d84cb80dbadbaa8a1fe) | `nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16` | Yes | [50/50 SDK](renderer-text-results.json) | — |
+| `nvidia/parakeet-tdt-0.6b-v2` | speech_recognition | Published tokenizer | `nvidia/parakeet-tdt-0.6b-v2` | — | [50/50 checkpoint](featured-text-results.json) | — |
+| `nvidia/parakeet-tdt-0.6b-v3` | speech_recognition | Published tokenizer | `nvidia/parakeet-tdt-0.6b-v3` | — | [50/50 checkpoint](featured-text-results.json) | — |
 
 ## openai
 
