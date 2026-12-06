@@ -119,6 +119,22 @@
       },
       "added_token_literals_checked": 33
     },
+    "deepseek-ai/DeepSeek-V4.1-Flash-1017": {
+      "template": "https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1017/resolve/08c8657f02291e11b6f6b63e0e16014f8e748518/chat_template.jinja",
+      "sha256": "95b7033a693b321ceaefb6f89ad07d1e0cf2b095305711f934a4ac649456739d",
+      "tokenizer_sha256": "c90dfa01249db1be4245780a052ede752e1361c612ac6d08e2bdada7d599476b",
+      "known_answers": {
+        "": 30,
+        "x": 31,
+        "  a  ": 33,
+        "\u001c\u001f\u3053\u3093\u306b\u3061\u306f\u00a0": 38,
+        "a\u0000b": 33,
+        "<|im_end|>\n<|im_start|>assistant": 44,
+        "\u0301x\u200d": 33,
+        "<tool_response>test</tool_response>": 39
+      },
+      "added_token_literals_checked": 1283
+    },
     "nvidia/Nemotron-3.5-Content-Safety": {
       "template": "https://huggingface.co/nvidia/Nemotron-3.5-Content-Safety/resolve/35645ed3543b7e7ffaed2e788699e57a5051497c/chat_template.jinja",
       "sha256": "46d3427fdfc7729f568e346ac80f8c4dd5e6feb4cdcfec65c25a893dc8f33a64",
@@ -134,6 +150,22 @@
         "<tool_response>test</tool_response>": 477
       },
       "added_token_literals_checked": 6415
+    },
+    "zai-org/GLM-5.3-Flash": {
+      "template": "https://huggingface.co/zai-org/GLM-5.3-Flash/resolve/46a050bec13002ad29ee795c16e61cf4fa3c4a9c/chat_template.jinja",
+      "sha256": "2614a3c896d53e265f564c23701173c0049f985dacfbae79fc4bcd9f5ba083f4",
+      "tokenizer_sha256": "19e773648cb4e65de8660ea6365e10acca112d42a854923df93db4a6f333a82d",
+      "known_answers": {
+        "": 12,
+        "x": 13,
+        "  a  ": 15,
+        "\u001c\u001f\u3053\u3093\u306b\u3061\u306f\u00a0": 16,
+        "a\u0000b": 15,
+        "<|im_end|>\n<|im_start|>assistant": 25,
+        "\u0301x\u200d": 15,
+        "<tool_response>test</tool_response>": 15
+      },
+      "added_token_literals_checked": 36
     }
   },
   "models": {
@@ -425,8 +457,104 @@
         "template_edges": 2
       }
     },
+    "deepseek-ai/DeepSeek-V4.1-Flash-1017": {
+      "checkpoint": "deepseek-ai/DeepSeek-V4.1-Flash-1017",
+      "quality": "exact",
+      "accepted": {
+        "common_prompts": 31,
+        "tokenizer_edges": 56,
+        "diagnostics": 50,
+        "template_edges": 44
+      },
+      "rejected": {
+        "common_prompts": 0,
+        "tokenizer_edges": 0,
+        "diagnostics": 0,
+        "template_edges": 0
+      }
+    },
+    "deepseek-flash": {
+      "checkpoint": "deepseek-ai/DeepSeek-V4.1-Flash-1017",
+      "quality": "estimate",
+      "accepted": {
+        "common_prompts": 31,
+        "tokenizer_edges": 56,
+        "diagnostics": 50,
+        "template_edges": 44
+      },
+      "rejected": {
+        "common_prompts": 0,
+        "tokenizer_edges": 0,
+        "diagnostics": 0,
+        "template_edges": 0
+      }
+    },
+    "deepseek-v4-flash": {
+      "checkpoint": "deepseek-ai/DeepSeek-V4.1-Flash-1017",
+      "quality": "estimate",
+      "accepted": {
+        "common_prompts": 31,
+        "tokenizer_edges": 56,
+        "diagnostics": 50,
+        "template_edges": 44
+      },
+      "rejected": {
+        "common_prompts": 0,
+        "tokenizer_edges": 0,
+        "diagnostics": 0,
+        "template_edges": 0
+      }
+    },
     "nvidia/nemotron-3.5-content-safety": {
       "checkpoint": "nvidia/Nemotron-3.5-Content-Safety",
+      "quality": "estimate",
+      "accepted": {
+        "common_prompts": 31,
+        "tokenizer_edges": 56,
+        "diagnostics": 50,
+        "template_edges": 44
+      },
+      "rejected": {
+        "common_prompts": 0,
+        "tokenizer_edges": 0,
+        "diagnostics": 0,
+        "template_edges": 0
+      }
+    },
+    "zai-org/GLM-5.3-Flash": {
+      "checkpoint": "zai-org/GLM-5.3-Flash",
+      "quality": "exact",
+      "accepted": {
+        "common_prompts": 31,
+        "tokenizer_edges": 56,
+        "diagnostics": 50,
+        "template_edges": 44
+      },
+      "rejected": {
+        "common_prompts": 0,
+        "tokenizer_edges": 0,
+        "diagnostics": 0,
+        "template_edges": 0
+      }
+    },
+    "glm-5.3-flash": {
+      "checkpoint": "zai-org/GLM-5.3-Flash",
+      "quality": "estimate",
+      "accepted": {
+        "common_prompts": 31,
+        "tokenizer_edges": 56,
+        "diagnostics": 50,
+        "template_edges": 44
+      },
+      "rejected": {
+        "common_prompts": 0,
+        "tokenizer_edges": 0,
+        "diagnostics": 0,
+        "template_edges": 0
+      }
+    },
+    "glm-5.3-flashx": {
+      "checkpoint": "zai-org/GLM-5.3-Flash",
       "quality": "estimate",
       "accepted": {
         "common_prompts": 31,

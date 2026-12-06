@@ -63,7 +63,10 @@ def expected(template, tokenizer, text):
     try:
         full = render(template, text)
     except TemplateError as exc:
-        if str(exc) != "No user query found in messages.":
+        if str(exc) not in (
+            "No user query found in messages.",
+            "Message content contains image special token <｜deepseek_image｜>. Images should be provided as image content blocks.",
+        ):
             raise
         return None
     return len(tokenizer.encode(full, add_special_tokens=False).ids)
@@ -73,7 +76,10 @@ def check(counter, text, want, quality):
     try:
         value = counter.user_message(text)
     except ValueError as exc:
-        if want is not None or "requires a user query" not in str(exc):
+        if want is not None or not any(
+            reason in str(exc)
+            for reason in ("requires a user query", "requires an image content block")
+        ):
             raise
         return
     if want is None or value["tokens"] != want or value["quality"] != quality:

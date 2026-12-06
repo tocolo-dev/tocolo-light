@@ -8,6 +8,8 @@ pub enum TemplateStyle {
     NemotronContentSafety,
     Ergo,
     Gemini4Vertex,
+    DeepseekV4_1,
+    Glm5Flash,
 }
 
 #[derive(Debug, Clone, Copy, Deserialize)]
@@ -78,6 +80,20 @@ impl Counter {
                     crate::gemini4::count(sp, crate::gemini4::message_content(text))?,
                     "single_user:vertex",
                 )
+            }
+            (Engine::HuggingFace(_), TemplateStyle::DeepseekV4_1) => {
+                if text.contains("<｜deepseek_image｜>") {
+                    return Err(Error::Invalid(
+                        "DeepSeek requires an image content block for its image placeholder".into(),
+                    ));
+                }
+                // The default thinking template isolates this segment between special tokens.
+                let segment = format!("<｜User｜>{text}<｜Assistant｜>");
+                (self.text(&segment)?.tokens, "single_user")
+            }
+            (Engine::HuggingFace(_), TemplateStyle::Glm5Flash) => {
+                let segment = format!("<|user|>{text}<|assistant|>");
+                (self.text(&segment)?.tokens, "single_user")
             }
             (Engine::HuggingFace(_), TemplateStyle::Ergo) => {
                 // These control tokens isolate the user payload in Amazon’s template.

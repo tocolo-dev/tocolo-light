@@ -64,6 +64,17 @@ for (const {id, audio} of catalog.filter(m => m.audio)) {
   }
   model.close();
 }
+if (process.env.LEXCOUNT_TEST_CACHE) {
+  for (const [name, tokens, quality] of [
+    ['zai-org/GLM-5.3-Flash', 13, 'exact'],
+    ['deepseek-flash', 31, 'estimate'],
+  ]) {
+    const model = new Counter(name, { cache: process.env.LEXCOUNT_TEST_CACHE });
+    const result = model.userMessage('a');
+    assert.deepEqual([result.tokens, result.quality], [tokens, quality]);
+    model.close();
+  }
+}
 const qwen = new Counter('qwen3.8-max', { cache: process.env.LEXCOUNT_TEST_CACHE });
 try {
   if (process.env.LEXCOUNT_TEST_CACHE) {

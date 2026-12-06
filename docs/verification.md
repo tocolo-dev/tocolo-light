@@ -1,5 +1,11 @@
 # Release verification
 
+## 1.30.0
+
+On macOS arm64 all 82 Rust checks passed with the complete tokenizer cache, including the documentation example. Rustfmt and Clippy passed. The wheel and npm tarball passed tests in fresh installs, including exact checkpoint counts and hosted estimates for DeepSeek and GLM. Their default templates matched the pinned Jinja implementation on 181 strings each and all tokenizer-defined added-token literals. [Template fixtures and source digests](user-message-results.json)
+
+Eight additional recording sets check complete DeepSeek, GLM and GPT input counts on the common challenges. The Gemini replay verified 438 distinct metered response IDs across twelve routes. After collapsing retries, the recorded totals agreed on 36/36 distinct prompts. [Chat and Responses comparisons](route-framing.md#deepseek-glm-and-gpt) · [Gemini resampling results](gemini-route-resample.json)
+
 ## 1.29.0
 
 On macOS arm64, all 81 Rust checks passed with the full tokenizer cache, including the documentation example. Rustfmt, Clippy and crate packaging passed. Fresh installations of the Python wheel and Node package exercised 114 audio directions. The two Ming checkpoints matched their text references on 137 shared prompts each. The CPU reference codec produced the expected length in 14 encoder cases and 16 decoder cases. [Ming codec measurements](ming-audio-results.json) · [Text measurements](featured-text-results.json)

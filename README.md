@@ -25,14 +25,14 @@ fn main() -> Result<(), lexcount::Error> {
 }
 ```
 
-## Coverage in 1.29.0
+## Coverage in 1.30.0
 
-The December 6, 2026 catalog contains **402 identifiers**. These include provider aliases, snapshots, and open-weight repositories. Of the entries with known release dates, 119 fall between June 5 and December 5, 2026. The catalog covers generation, reasoning, embeddings, reranking, transcription, translation and speech synthesis. Each entry reports its text backend and supported media calculations. [Browse all 402 IDs by provider and counting method](docs/models.md) · [Machine-readable catalog](data/models.json)
+The December 6, 2026 catalog contains **404 identifiers**. These include provider aliases, snapshots, and open-weight repositories. Of the entries with known release dates, 119 fall between June 5 and December 5, 2026. The catalog covers generation, reasoning, embeddings, reranking, transcription, translation and speech synthesis. Each entry reports its text backend and supported media calculations. [Browse all 404 IDs by provider and counting method](docs/models.md) · [Machine-readable catalog](data/models.json)
 
 | Raw text backend | IDs | Behavior |
 | --- | ---: | --- |
 | Bundled OpenAI encoding | 39 | Exact ordinary-text counts for the published encoding, including GPT-5.x, GPT-4o, o-series, OpenAI embeddings and the original Inkling Tinker profiles |
-| Pinned model tokenizer | 142 | Exact raw counts for the installed artifact, including Cohere embedding, reranking and transcription tokenizers |
+| Pinned model tokenizer | 144 | Exact raw counts for the installed artifact, including Cohere embedding, reranking and transcription tokenizers |
 | Reconstructed Claude tokenizer | 20 | Bundled model-specific estimates derived from measured vocabularies and boundary rules |
 | Published reference or corresponding checkpoint | 86 | Estimates using the pinned local reference, including 19 Gemini SDK mappings, the DashScope Qwen Max reference, Kimi, Qwen, MiniMax, GLM, Mistral and Nemotron |
 | Inferred tokenizer or documented base configuration | 56 | Forty-three select family artifacts, including the Gemini 3 Pro reference for Gemini 3.1 Flash Live and TTS. Seven GPT IDs have direct measurements, four healthcare configurations inherit those estimates and two deprecated Daybreak aliases use the encoding of their documented base models |
@@ -49,6 +49,8 @@ A replay of 33 OpenRouter routes compares the change in input tokens when switch
 
 Eight additional ordinary-text SDK comparisons and ten single-user template replays are available. [Per-model accuracy and remaining differences](docs/prompt-templates.md)
 
+All four Gemini 4 models returned identical input counts for each of 36 prompts on three OpenRouter providers. The local reconstruction overcounted single-user inputs by one to nine tokens on this workload. [Twelve-route comparison](docs/gemini4-and-qwen.md#the-same-prompts-on-twelve-gemini-routes)
+
 A missing external tokenizer also uses a labeled proxy by default. Set `Options { exact_text: true, ..Default::default() }` to require an exact raw-text backend. Unknown identifiers and corrupt installed artifacts produce errors. Special tokens added by request templates, embedding prefixes, paired reranker formatting, prior turns, tool schemas and hidden reasoning require the caller's serialization or provider accounting. The number describes the supplied content.
 
 Of the original 152 generic IDs, 151 now have model-specific methods with tokenizer assets installed. [Sonar Reasoning Pro recordings](docs/sonar-history.md) All 152 IDs were evaluated on 137 shared prompts across three suites. The 50-prompt diagnostic suite includes archived hosted measurements for 59 IDs and SDK or checkpoint comparisons for 77 IDs. Together they cover 111 distinct IDs. The evaluation gives per-model counts, the previous baseline, and separate comparisons against archived provider usage. [Nova 2 Lite input and reply measurements](docs/nova2-recordings.md) · [Gemini Live and Sonar](docs/live-and-sonar.md) · [Grok word boundaries](docs/grok-words-and-remaining-models.md) · [Evidence for the previous 16 changes](docs/specialist-validation.md) · [Common-prompt results and limits](docs/proxy-coverage.md) · [Diagnostic and embedding results](docs/diagnostic-validation.md) · [Hosted tokenizer comparisons](docs/hosted-validation.md) · [Gemini 4 and Qwen Max comparisons](docs/gemini4-and-qwen.md) · [Recent GPT, MiniMax and Gemini measurements](docs/frontier-validation.md) · [Qwen Character, Qwen Flash and Gemini alias measurements](docs/qwen-character-and-gemini-aliases.md) · [Claude and Gemini reconstruction](docs/reconstruction.md)
@@ -57,7 +59,7 @@ Of the original 152 generic IDs, 151 now have model-specific methods with tokeni
 
 ## Count one user message
 
-Fifty-five identifiers support a complete single-user request, including eighteen Claude identifiers. The Claude counter matched 38/38 public gateway receipts and 217/217 common-prompt measurements. [Claude results by model](docs/claude-messages.md) Seven GPT routes use the measured Responses frame. MiniMax M4 uses its measured chat frame. Six Amazon Ergo identifiers use Amazon’s checkpoint template. Sixteen cover Qwen, NVIDIA and Gemini. GLM-5.4 supports the measured Z.ai Coding Plan Responses frame. Six further profiles cover specific OpenRouter configurations, including Bedrock Global for Amazon Ergo. [Seven-route comparison and independent checks](docs/route-framing.md) Install any required tokenizer once and call the method in-process. [Shared English and Japanese comparisons](docs/reading-validation.md)
+Sixty-one identifiers support a complete single-user request, including eighteen Claude identifiers. The Claude counter matched 38/38 public gateway receipts and 217/217 common-prompt measurements. [Claude results by model](docs/claude-messages.md) DeepSeek V4.1 Flash and GLM‑5.3 Flash count the exact default checkpoint prompt and estimate four hosted aliases. [Checkpoint and hosted comparisons](docs/route-framing.md#deepseek-glm-and-gpt) Seven GPT routes use the measured Responses frame. MiniMax M4 uses its measured chat frame. Six Amazon Ergo identifiers use Amazon’s checkpoint template. Sixteen cover Qwen, NVIDIA and Gemini. GLM-5.4 supports the measured Z.ai Coding Plan Responses frame. Six further profiles cover specific OpenRouter configurations, including Bedrock Global for Amazon Ergo. [Seven-route comparison and independent checks](docs/route-framing.md) Install any required tokenizer once and call the method in-process. [Shared English and Japanese comparisons](docs/reading-validation.md)
 
 ```python
 from lexcount import Counter
@@ -120,8 +122,8 @@ Run the host packaging command from the repository root with Rust, a C++ toolcha
 
 ```sh
 python3 scripts/package_native.py
-python3 -m pip install dist/lexcount_native-1.29.0-*.whl
-npm install ./dist/lexcount-native-1.29.0-*.tgz
+python3 -m pip install dist/lexcount_native-1.30.0-*.whl
+npm install ./dist/lexcount-native-1.30.0-*.tgz
 ```
 
 Install the wheel or tarball matching the consuming machine. Deployment from the wheel requires Python 3.10+. The Node package uses Koffi. A source checkout can also load a separately built shared library through the `library` constructor option or `LEXCOUNT_LIBRARY`.

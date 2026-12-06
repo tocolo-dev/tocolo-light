@@ -45,3 +45,9 @@ for model in Amazon-FMR/Ergo Qwen/Qwen3.5-35B-A3B qwen3.6-35b-a3b qwen3.8-max qw
 done
 python3 scripts/verify_user_messages.py --cache ./tokenizers --sources ./sources --fetch --output ./user-message-results.json
 ```
+
+## DeepSeek V4.1 Flash and GLM‑5.3 Flash
+
+Use `deepseek-ai/DeepSeek-V4.1-Flash-1017` or `zai-org/GLM-5.3-Flash` for the exact count of a single user string rendered with the checkpoint’s default chat template and generation prompt. The DeepSeek template uses its default high thinking effort, while GLM defaults to Max. Both preserve whitespace in the user string. DeepSeek rejects a literal `<｜deepseek_image｜>` in a text message. Its raw text operation still counts that literal. [DeepSeek template](https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1017/blob/08c8657f02291e11b6f6b63e0e16014f8e748518/chat_template.jinja) · [GLM template](https://huggingface.co/zai-org/GLM-5.3-Flash/blob/46a050bec13002ad29ee795c16e61cf4fa3c4a9c/chat_template.jinja)
+
+Each checkpoint and its two hosted aliases matched the full Jinja rendering on 181 inputs, comprising 137 shared prompts and 44 template edge cases. We also checked every tokenizer-defined special or added token as user content, including the expected DeepSeek validation error. The hosted IDs `deepseek-flash`, `deepseek-v4-flash`, `glm-5.3-flash` and `glm-5.3-flashx` report estimates because the service controls its own framing. [Counts and tokenizer revisions](user-message-results.json) · [Public hosted recordings](route-framing.md#deepseek-glm-and-gpt)

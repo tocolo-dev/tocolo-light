@@ -5287,6 +5287,3107 @@
         "total_absolute_error": 0,
         "max_absolute_error": 0
       }
+    },
+    "deepseek-v4-flash": {
+      "file": "deepseek-v4.1-flash-official-20260926.tar.zst",
+      "sha256": "96177adf5d4a4fb3e39e1017d181132ba2fa3acdd65fb771efb699ce1e139800",
+      "provider": "deepseek",
+      "reasoning_effort": null,
+      "wire_model": "deepseek/deepseek-v4.1-flash",
+      "comparison": true,
+      "raw_method": "tokenizer.json:c90dfa01249db1be4245780a052ede752e1361c612ac6d08e2bdada7d599476b",
+      "attempts": 41,
+      "distinct_inputs": 36,
+      "challenges": {
+        "query-01": {
+          "sha256": "c9eacde2b692d8bb29271f60c7effd0c52f0380640e56975a2a05b8c87ffdbcd",
+          "roles": [
+            "user"
+          ],
+          "reported": 167,
+          "raw": 137,
+          "baseline_raw": 135,
+          "user_message": 167
+        },
+        "query-02": {
+          "sha256": "1ebe7d162be3b56849e431a70dbd669282b31e157f13f77d686dc2af494729ac",
+          "roles": [
+            "user"
+          ],
+          "reported": 167,
+          "raw": 137,
+          "baseline_raw": 135,
+          "user_message": 167
+        },
+        "query-03": {
+          "sha256": "f7c063cab6b8ab0ec8868b5095dbe9e7e25d79e5c0c5596a734a4af037e6ca79",
+          "roles": [
+            "user"
+          ],
+          "reported": 168,
+          "raw": 138,
+          "baseline_raw": 136,
+          "user_message": 168
+        },
+        "query-04": {
+          "sha256": "835fe57ad669f603a320c0f56baca403bcb7b353da88c88ee662010e9788d03e",
+          "roles": [
+            "user"
+          ],
+          "reported": 157,
+          "raw": 127,
+          "baseline_raw": 125,
+          "user_message": 157
+        },
+        "query-05": {
+          "sha256": "93073395e144600649e44022583b1aed4e0140cff509463baf96d2ea8c0bce37",
+          "roles": [
+            "user"
+          ],
+          "reported": 165,
+          "raw": 135,
+          "baseline_raw": 133,
+          "user_message": 165
+        },
+        "query-06": {
+          "sha256": "ea7983c562acde86cf3d2d654983e6aa4865acfefb47da3a8bb0ae2468b9147f",
+          "roles": [
+            "user"
+          ],
+          "reported": 166,
+          "raw": 136,
+          "baseline_raw": 134,
+          "user_message": 166
+        },
+        "query-07": {
+          "sha256": "3f3f392000069338e42dc8a4a29ee2475696e2980fb7c429ff2a015cc7366ab3",
+          "roles": [
+            "system",
+            "user"
+          ],
+          "reported": 234,
+          "raw": 204,
+          "baseline_raw": 203
+        },
+        "query-08": {
+          "sha256": "6931e833f7d825392f5b4cc8230d0ae7d2fb8dd370b817778200cbc2bd97aa75",
+          "roles": [
+            "system",
+            "user"
+          ],
+          "reported": 234,
+          "raw": 204,
+          "baseline_raw": 203
+        },
+        "query-09": {
+          "sha256": "24c4d26a331765753bab1b157d49b3fad0e8bda33cb8798399039f72c08367ab",
+          "roles": [
+            "system",
+            "user"
+          ],
+          "reported": 235,
+          "raw": 205,
+          "baseline_raw": 204
+        },
+        "query-10": {
+          "sha256": "dbd0bac6cff157f98a157d86d12e2930293d202e53a33b461a3bd89748f85bb5",
+          "roles": [
+            "user"
+          ],
+          "reported": 181,
+          "raw": 151,
+          "baseline_raw": 177,
+          "user_message": 181
+        },
+        "query-11": {
+          "sha256": "9117a7736488098ed2c70f59baf56c309c121ab0b5a93990386823e5ec879b92",
+          "roles": [
+            "user"
+          ],
+          "reported": 182,
+          "raw": 152,
+          "baseline_raw": 179,
+          "user_message": 182
+        },
+        "query-12": {
+          "sha256": "2bf0810767d6f0dadde7697b0cc8f30fb23bb5e1f07f7c9b00bcf572bef90b1d",
+          "roles": [
+            "user"
+          ],
+          "reported": 174,
+          "raw": 144,
+          "baseline_raw": 170,
+          "user_message": 174
+        },
+        "query-13": {
+          "sha256": "80250bbcab1692e7a4d98e686a22242df4f4d368d48a5d86fe2160a2b5a00a2d",
+          "roles": [
+            "user"
+          ],
+          "reported": 172,
+          "raw": 142,
+          "baseline_raw": 140,
+          "user_message": 172
+        },
+        "query-14": {
+          "sha256": "7a187e0bd88745cc90eaae9adf1f0b898e17e2e53737c74dac3cc7cda994571b",
+          "roles": [
+            "user"
+          ],
+          "reported": 172,
+          "raw": 142,
+          "baseline_raw": 140,
+          "user_message": 172
+        },
+        "query-15": {
+          "sha256": "87c7a8194b9ff6cd85cff6dda2666f3ebd504c7ddc0f821008767a7979ca4998",
+          "roles": [
+            "user"
+          ],
+          "reported": 173,
+          "raw": 143,
+          "baseline_raw": 141,
+          "user_message": 173
+        },
+        "query-16": {
+          "sha256": "f1fa7e84d84ada4adf3dc5929a6e18234bd8293e7fe10980b4e512cb30ae9ae0",
+          "roles": [
+            "user"
+          ],
+          "reported": 167,
+          "raw": 137,
+          "baseline_raw": 135,
+          "user_message": 167
+        },
+        "query-17": {
+          "sha256": "3aa379bbe3ce2511f0b6d8985e5ca79989e1648df08cc786c8799ba3e3fa4064",
+          "roles": [
+            "user"
+          ],
+          "reported": 167,
+          "raw": 137,
+          "baseline_raw": 135,
+          "user_message": 167
+        },
+        "query-18": {
+          "sha256": "1aed8dab83f1765bc4421285ee016675ad4b480c0790039be68b98943ff8cfe5",
+          "roles": [
+            "user"
+          ],
+          "reported": 168,
+          "raw": 138,
+          "baseline_raw": 136,
+          "user_message": 168
+        },
+        "query-19": {
+          "sha256": "cf0f12c007c427c05c5135725a242c7bad87e753f5599cb3237b92b96f51bda5",
+          "roles": [
+            "system",
+            "user"
+          ],
+          "reported": 304,
+          "raw": 274,
+          "baseline_raw": 301
+        },
+        "query-20": {
+          "sha256": "b0db3f28f3665872cbba89d1f15cfd58acef3884366ef83800b8fb48b9d00282",
+          "roles": [
+            "system",
+            "user"
+          ],
+          "reported": 305,
+          "raw": 275,
+          "baseline_raw": 303
+        },
+        "query-21": {
+          "sha256": "ef32d36e543b77d2a339ed3a23c8ec5b6fa98fc200428c77ac2f91b32bdbae48",
+          "roles": [
+            "system",
+            "user"
+          ],
+          "reported": 297,
+          "raw": 267,
+          "baseline_raw": 294
+        },
+        "query-22": {
+          "sha256": "55d3b0dfe5369e8e3d37af66c7839e0a2367f59d799652cb3f52c8c7a719f553",
+          "roles": [
+            "system",
+            "user"
+          ],
+          "reported": 796,
+          "raw": 766,
+          "baseline_raw": 797
+        },
+        "query-23": {
+          "sha256": "959d98b865f28c44073de373e30d59871e29e2a4762f06056d6394820c6eb798",
+          "roles": [
+            "system",
+            "user"
+          ],
+          "reported": 797,
+          "raw": 767,
+          "baseline_raw": 799
+        },
+        "query-24": {
+          "sha256": "f2210d7234990c9c4b2a7da562c368825a6b4f6117f95ffa275978ebfbc83b68",
+          "roles": [
+            "system",
+            "user"
+          ],
+          "reported": 789,
+          "raw": 759,
+          "baseline_raw": 790
+        },
+        "query-25": {
+          "sha256": "e7fe7b5d54144e0a3d544575d694e836af73fc1e165f470eb24cfab33633eeae",
+          "roles": [
+            "system",
+            "user"
+          ],
+          "reported": 2624,
+          "raw": 2594,
+          "baseline_raw": 2640
+        },
+        "query-26": {
+          "sha256": "a879f5c69d26f341ad346a6bde20b343742c3edb45c07afaaa3de1880a1cba56",
+          "roles": [
+            "system",
+            "user"
+          ],
+          "reported": 2606,
+          "raw": 2576,
+          "baseline_raw": 2623
+        },
+        "query-27": {
+          "sha256": "3c52343bb29525bf25735e5e0cf5143dc5be533f6bd8869ef2ea7e59dbbbe0f1",
+          "roles": [
+            "system",
+            "user"
+          ],
+          "reported": 2610,
+          "raw": 2580,
+          "baseline_raw": 2626
+        },
+        "query-28": {
+          "sha256": "b382dcb238357ee26fbc4acb38d8259e74d0f50621c30e1b83a5b3080431a351",
+          "roles": [
+            "user"
+          ],
+          "reported": 307,
+          "raw": 277,
+          "baseline_raw": 304,
+          "user_message": 307
+        },
+        "query-29": {
+          "sha256": "484ace80a53506c00d1edadee2c2d861822634fe40b2c5d28308f0fde44f2af5",
+          "roles": [
+            "user"
+          ],
+          "reported": 308,
+          "raw": 278,
+          "baseline_raw": 306,
+          "user_message": 308
+        },
+        "query-30": {
+          "sha256": "e9b7e997a451188f7cb81fcacdf7555dac9a9cfd3d2c76515759544c56b109ff",
+          "roles": [
+            "user"
+          ],
+          "reported": 300,
+          "raw": 270,
+          "baseline_raw": 297,
+          "user_message": 300
+        },
+        "query-31": {
+          "sha256": "2f1cc1b3bb0cdffcc129dc8f01f2c44bf0782dc07504dd74ed4efb24d982e176",
+          "roles": [
+            "user"
+          ],
+          "reported": 799,
+          "raw": 769,
+          "baseline_raw": 800,
+          "user_message": 799
+        },
+        "query-32": {
+          "sha256": "3d1da1b2672c6bd167b727b46e84cbab91581c51a507abf7995e0400ee7701fa",
+          "roles": [
+            "user"
+          ],
+          "reported": 800,
+          "raw": 770,
+          "baseline_raw": 802,
+          "user_message": 800
+        },
+        "query-33": {
+          "sha256": "ff714fdbf87ac29481e080dcc31cb105e703210d729b5d8ed3e0c88133379803",
+          "roles": [
+            "user"
+          ],
+          "reported": 792,
+          "raw": 762,
+          "baseline_raw": 793,
+          "user_message": 792
+        },
+        "query-34": {
+          "sha256": "b88536099c68da2e469e3a9629b48fb334d4974bafc959cbf986c71b7a5ffac3",
+          "roles": [
+            "user"
+          ],
+          "reported": 2627,
+          "raw": 2597,
+          "baseline_raw": 2643,
+          "user_message": 2627
+        },
+        "query-35": {
+          "sha256": "b108e3aec6478810323e17d5ad8f5c668c6cddc9eb8176febcd343a46c109180",
+          "roles": [
+            "user"
+          ],
+          "reported": 2609,
+          "raw": 2579,
+          "baseline_raw": 2626,
+          "user_message": 2609
+        },
+        "query-36": {
+          "sha256": "1a492ababe5ea9c2591621eeb36de2ee58b754e0abd41096f69e1f7d5940d405",
+          "roles": [
+            "user"
+          ],
+          "reported": 2613,
+          "raw": 2583,
+          "baseline_raw": 2629,
+          "user_message": 2613
+        }
+      },
+      "single_user_all": {
+        "o200k_with_anchor_exact": 12,
+        "o200k_with_anchor_total_absolute_error": 418,
+        "inputs": 24,
+        "exact": 24,
+        "total_absolute_error": 0,
+        "max_absolute_error": 0
+      },
+      "single_user_common": {
+        "o200k_with_anchor_exact": 8,
+        "o200k_with_anchor_total_absolute_error": 138,
+        "inputs": 12,
+        "exact": 12,
+        "total_absolute_error": 0,
+        "max_absolute_error": 0
+      }
+    },
+    "deepseek-flash": {
+      "file": "deepseek-v4.1-flash-1017-openrouter-deepseek-low-20261017.tar.zst",
+      "sha256": "f80c6c482757e0df7fea74977573b65991259d6e5f54734c705c38250e43ef81",
+      "provider": "deepseek",
+      "reasoning_effort": "low",
+      "wire_model": "deepseek/deepseek-v4.1-flash",
+      "comparison": true,
+      "raw_method": "tokenizer.json:c90dfa01249db1be4245780a052ede752e1361c612ac6d08e2bdada7d599476b",
+      "attempts": 36,
+      "distinct_inputs": 36,
+      "challenges": {
+        "query-01": {
+          "sha256": "c9eacde2b692d8bb29271f60c7effd0c52f0380640e56975a2a05b8c87ffdbcd",
+          "roles": [
+            "user"
+          ],
+          "reported": 167,
+          "raw": 137,
+          "baseline_raw": 135,
+          "user_message": 167
+        },
+        "query-02": {
+          "sha256": "1ebe7d162be3b56849e431a70dbd669282b31e157f13f77d686dc2af494729ac",
+          "roles": [
+            "user"
+          ],
+          "reported": 167,
+          "raw": 137,
+          "baseline_raw": 135,
+          "user_message": 167
+        },
+        "query-03": {
+          "sha256": "f7c063cab6b8ab0ec8868b5095dbe9e7e25d79e5c0c5596a734a4af037e6ca79",
+          "roles": [
+            "user"
+          ],
+          "reported": 168,
+          "raw": 138,
+          "baseline_raw": 136,
+          "user_message": 168
+        },
+        "query-04": {
+          "sha256": "835fe57ad669f603a320c0f56baca403bcb7b353da88c88ee662010e9788d03e",
+          "roles": [
+            "user"
+          ],
+          "reported": 157,
+          "raw": 127,
+          "baseline_raw": 125,
+          "user_message": 157
+        },
+        "query-05": {
+          "sha256": "93073395e144600649e44022583b1aed4e0140cff509463baf96d2ea8c0bce37",
+          "roles": [
+            "user"
+          ],
+          "reported": 165,
+          "raw": 135,
+          "baseline_raw": 133,
+          "user_message": 165
+        },
+        "query-06": {
+          "sha256": "ea7983c562acde86cf3d2d654983e6aa4865acfefb47da3a8bb0ae2468b9147f",
+          "roles": [
+            "user"
+          ],
+          "reported": 166,
+          "raw": 136,
+          "baseline_raw": 134,
+          "user_message": 166
+        },
+        "query-07": {
+          "sha256": "3f3f392000069338e42dc8a4a29ee2475696e2980fb7c429ff2a015cc7366ab3",
+          "roles": [
+            "system",
+            "user"
+          ],
+          "reported": 234,
+          "raw": 204,
+          "baseline_raw": 203
+        },
+        "query-08": {
+          "sha256": "6931e833f7d825392f5b4cc8230d0ae7d2fb8dd370b817778200cbc2bd97aa75",
+          "roles": [
+            "system",
+            "user"
+          ],
+          "reported": 234,
+          "raw": 204,
+          "baseline_raw": 203
+        },
+        "query-09": {
+          "sha256": "24c4d26a331765753bab1b157d49b3fad0e8bda33cb8798399039f72c08367ab",
+          "roles": [
+            "system",
+            "user"
+          ],
+          "reported": 235,
+          "raw": 205,
+          "baseline_raw": 204
+        },
+        "query-10": {
+          "sha256": "dbd0bac6cff157f98a157d86d12e2930293d202e53a33b461a3bd89748f85bb5",
+          "roles": [
+            "user"
+          ],
+          "reported": 181,
+          "raw": 151,
+          "baseline_raw": 177,
+          "user_message": 181
+        },
+        "query-11": {
+          "sha256": "9117a7736488098ed2c70f59baf56c309c121ab0b5a93990386823e5ec879b92",
+          "roles": [
+            "user"
+          ],
+          "reported": 182,
+          "raw": 152,
+          "baseline_raw": 179,
+          "user_message": 182
+        },
+        "query-12": {
+          "sha256": "2bf0810767d6f0dadde7697b0cc8f30fb23bb5e1f07f7c9b00bcf572bef90b1d",
+          "roles": [
+            "user"
+          ],
+          "reported": 174,
+          "raw": 144,
+          "baseline_raw": 170,
+          "user_message": 174
+        },
+        "query-13": {
+          "sha256": "80250bbcab1692e7a4d98e686a22242df4f4d368d48a5d86fe2160a2b5a00a2d",
+          "roles": [
+            "user"
+          ],
+          "reported": 172,
+          "raw": 142,
+          "baseline_raw": 140,
+          "user_message": 172
+        },
+        "query-14": {
+          "sha256": "7a187e0bd88745cc90eaae9adf1f0b898e17e2e53737c74dac3cc7cda994571b",
+          "roles": [
+            "user"
+          ],
+          "reported": 172,
+          "raw": 142,
+          "baseline_raw": 140,
+          "user_message": 172
+        },
+        "query-15": {
+          "sha256": "87c7a8194b9ff6cd85cff6dda2666f3ebd504c7ddc0f821008767a7979ca4998",
+          "roles": [
+            "user"
+          ],
+          "reported": 173,
+          "raw": 143,
+          "baseline_raw": 141,
+          "user_message": 173
+        },
+        "query-16": {
+          "sha256": "f1fa7e84d84ada4adf3dc5929a6e18234bd8293e7fe10980b4e512cb30ae9ae0",
+          "roles": [
+            "user"
+          ],
+          "reported": 167,
+          "raw": 137,
+          "baseline_raw": 135,
+          "user_message": 167
+        },
+        "query-17": {
+          "sha256": "3aa379bbe3ce2511f0b6d8985e5ca79989e1648df08cc786c8799ba3e3fa4064",
+          "roles": [
+            "user"
+          ],
+          "reported": 167,
+          "raw": 137,
+          "baseline_raw": 135,
+          "user_message": 167
+        },
+        "query-18": {
+          "sha256": "1aed8dab83f1765bc4421285ee016675ad4b480c0790039be68b98943ff8cfe5",
+          "roles": [
+            "user"
+          ],
+          "reported": 168,
+          "raw": 138,
+          "baseline_raw": 136,
+          "user_message": 168
+        },
+        "query-19": {
+          "sha256": "cf0f12c007c427c05c5135725a242c7bad87e753f5599cb3237b92b96f51bda5",
+          "roles": [
+            "system",
+            "user"
+          ],
+          "reported": 304,
+          "raw": 274,
+          "baseline_raw": 301
+        },
+        "query-20": {
+          "sha256": "b0db3f28f3665872cbba89d1f15cfd58acef3884366ef83800b8fb48b9d00282",
+          "roles": [
+            "system",
+            "user"
+          ],
+          "reported": 305,
+          "raw": 275,
+          "baseline_raw": 303
+        },
+        "query-21": {
+          "sha256": "ef32d36e543b77d2a339ed3a23c8ec5b6fa98fc200428c77ac2f91b32bdbae48",
+          "roles": [
+            "system",
+            "user"
+          ],
+          "reported": 297,
+          "raw": 267,
+          "baseline_raw": 294
+        },
+        "query-22": {
+          "sha256": "55d3b0dfe5369e8e3d37af66c7839e0a2367f59d799652cb3f52c8c7a719f553",
+          "roles": [
+            "system",
+            "user"
+          ],
+          "reported": 796,
+          "raw": 766,
+          "baseline_raw": 797
+        },
+        "query-23": {
+          "sha256": "959d98b865f28c44073de373e30d59871e29e2a4762f06056d6394820c6eb798",
+          "roles": [
+            "system",
+            "user"
+          ],
+          "reported": 797,
+          "raw": 767,
+          "baseline_raw": 799
+        },
+        "query-24": {
+          "sha256": "f2210d7234990c9c4b2a7da562c368825a6b4f6117f95ffa275978ebfbc83b68",
+          "roles": [
+            "system",
+            "user"
+          ],
+          "reported": 789,
+          "raw": 759,
+          "baseline_raw": 790
+        },
+        "query-25": {
+          "sha256": "e7fe7b5d54144e0a3d544575d694e836af73fc1e165f470eb24cfab33633eeae",
+          "roles": [
+            "system",
+            "user"
+          ],
+          "reported": 2624,
+          "raw": 2594,
+          "baseline_raw": 2640
+        },
+        "query-26": {
+          "sha256": "a879f5c69d26f341ad346a6bde20b343742c3edb45c07afaaa3de1880a1cba56",
+          "roles": [
+            "system",
+            "user"
+          ],
+          "reported": 2606,
+          "raw": 2576,
+          "baseline_raw": 2623
+        },
+        "query-27": {
+          "sha256": "3c52343bb29525bf25735e5e0cf5143dc5be533f6bd8869ef2ea7e59dbbbe0f1",
+          "roles": [
+            "system",
+            "user"
+          ],
+          "reported": 2610,
+          "raw": 2580,
+          "baseline_raw": 2626
+        },
+        "query-28": {
+          "sha256": "b382dcb238357ee26fbc4acb38d8259e74d0f50621c30e1b83a5b3080431a351",
+          "roles": [
+            "user"
+          ],
+          "reported": 307,
+          "raw": 277,
+          "baseline_raw": 304,
+          "user_message": 307
+        },
+        "query-29": {
+          "sha256": "484ace80a53506c00d1edadee2c2d861822634fe40b2c5d28308f0fde44f2af5",
+          "roles": [
+            "user"
+          ],
+          "reported": 308,
+          "raw": 278,
+          "baseline_raw": 306,
+          "user_message": 308
+        },
+        "query-30": {
+          "sha256": "e9b7e997a451188f7cb81fcacdf7555dac9a9cfd3d2c76515759544c56b109ff",
+          "roles": [
+            "user"
+          ],
+          "reported": 300,
+          "raw": 270,
+          "baseline_raw": 297,
+          "user_message": 300
+        },
+        "query-31": {
+          "sha256": "2f1cc1b3bb0cdffcc129dc8f01f2c44bf0782dc07504dd74ed4efb24d982e176",
+          "roles": [
+            "user"
+          ],
+          "reported": 799,
+          "raw": 769,
+          "baseline_raw": 800,
+          "user_message": 799
+        },
+        "query-32": {
+          "sha256": "3d1da1b2672c6bd167b727b46e84cbab91581c51a507abf7995e0400ee7701fa",
+          "roles": [
+            "user"
+          ],
+          "reported": 800,
+          "raw": 770,
+          "baseline_raw": 802,
+          "user_message": 800
+        },
+        "query-33": {
+          "sha256": "ff714fdbf87ac29481e080dcc31cb105e703210d729b5d8ed3e0c88133379803",
+          "roles": [
+            "user"
+          ],
+          "reported": 792,
+          "raw": 762,
+          "baseline_raw": 793,
+          "user_message": 792
+        },
+        "query-34": {
+          "sha256": "b88536099c68da2e469e3a9629b48fb334d4974bafc959cbf986c71b7a5ffac3",
+          "roles": [
+            "user"
+          ],
+          "reported": 2627,
+          "raw": 2597,
+          "baseline_raw": 2643,
+          "user_message": 2627
+        },
+        "query-35": {
+          "sha256": "b108e3aec6478810323e17d5ad8f5c668c6cddc9eb8176febcd343a46c109180",
+          "roles": [
+            "user"
+          ],
+          "reported": 2609,
+          "raw": 2579,
+          "baseline_raw": 2626,
+          "user_message": 2609
+        },
+        "query-36": {
+          "sha256": "1a492ababe5ea9c2591621eeb36de2ee58b754e0abd41096f69e1f7d5940d405",
+          "roles": [
+            "user"
+          ],
+          "reported": 2613,
+          "raw": 2583,
+          "baseline_raw": 2629,
+          "user_message": 2613
+        }
+      },
+      "single_user_all": {
+        "o200k_with_anchor_exact": 12,
+        "o200k_with_anchor_total_absolute_error": 418,
+        "inputs": 24,
+        "exact": 24,
+        "total_absolute_error": 0,
+        "max_absolute_error": 0
+      },
+      "single_user_common": {
+        "o200k_with_anchor_exact": 8,
+        "o200k_with_anchor_total_absolute_error": 138,
+        "inputs": 12,
+        "exact": 12,
+        "total_absolute_error": 0,
+        "max_absolute_error": 0
+      }
+    },
+    "glm-5.3-flash": {
+      "file": "glm-5.3-flash-z-ai.tar.zst",
+      "sha256": "311355c5a3b4cb52e598ca18e48ec0f8885a8020dbcd49174f8379e643c20579",
+      "provider": "z-ai/fp8",
+      "reasoning_effort": null,
+      "wire_model": "z-ai/glm-5.3-flash",
+      "comparison": true,
+      "raw_method": "tokenizer.json:19e773648cb4e65de8660ea6365e10acca112d42a854923df93db4a6f333a82d",
+      "attempts": 48,
+      "without_input_usage": 3,
+      "distinct_inputs": 36,
+      "challenges": {
+        "query-01": {
+          "sha256": "c9eacde2b692d8bb29271f60c7effd0c52f0380640e56975a2a05b8c87ffdbcd",
+          "roles": [
+            "user"
+          ],
+          "reported": 149,
+          "raw": 137,
+          "baseline_raw": 135,
+          "user_message": 149
+        },
+        "query-02": {
+          "sha256": "1ebe7d162be3b56849e431a70dbd669282b31e157f13f77d686dc2af494729ac",
+          "roles": [
+            "user"
+          ],
+          "reported": 150,
+          "raw": 138,
+          "baseline_raw": 135,
+          "user_message": 150
+        },
+        "query-03": {
+          "sha256": "f7c063cab6b8ab0ec8868b5095dbe9e7e25d79e5c0c5596a734a4af037e6ca79",
+          "roles": [
+            "user"
+          ],
+          "reported": 151,
+          "raw": 139,
+          "baseline_raw": 136,
+          "user_message": 151
+        },
+        "query-04": {
+          "sha256": "835fe57ad669f603a320c0f56baca403bcb7b353da88c88ee662010e9788d03e",
+          "roles": [
+            "user"
+          ],
+          "reported": 140,
+          "raw": 128,
+          "baseline_raw": 125,
+          "user_message": 140
+        },
+        "query-05": {
+          "sha256": "93073395e144600649e44022583b1aed4e0140cff509463baf96d2ea8c0bce37",
+          "roles": [
+            "user"
+          ],
+          "reported": 148,
+          "raw": 136,
+          "baseline_raw": 133,
+          "user_message": 148
+        },
+        "query-06": {
+          "sha256": "ea7983c562acde86cf3d2d654983e6aa4865acfefb47da3a8bb0ae2468b9147f",
+          "roles": [
+            "user"
+          ],
+          "reported": 149,
+          "raw": 137,
+          "baseline_raw": 134,
+          "user_message": 149
+        },
+        "query-07": {
+          "sha256": "3f3f392000069338e42dc8a4a29ee2475696e2980fb7c429ff2a015cc7366ab3",
+          "roles": [
+            "system",
+            "user"
+          ],
+          "reported": 220,
+          "raw": 207,
+          "baseline_raw": 203
+        },
+        "query-08": {
+          "sha256": "6931e833f7d825392f5b4cc8230d0ae7d2fb8dd370b817778200cbc2bd97aa75",
+          "roles": [
+            "system",
+            "user"
+          ],
+          "reported": 220,
+          "raw": 207,
+          "baseline_raw": 203
+        },
+        "query-09": {
+          "sha256": "24c4d26a331765753bab1b157d49b3fad0e8bda33cb8798399039f72c08367ab",
+          "roles": [
+            "system",
+            "user"
+          ],
+          "reported": 221,
+          "raw": 208,
+          "baseline_raw": 204
+        },
+        "query-10": {
+          "sha256": "dbd0bac6cff157f98a157d86d12e2930293d202e53a33b461a3bd89748f85bb5",
+          "roles": [
+            "user"
+          ],
+          "reported": 167,
+          "raw": 155,
+          "baseline_raw": 177,
+          "user_message": 167
+        },
+        "query-11": {
+          "sha256": "9117a7736488098ed2c70f59baf56c309c121ab0b5a93990386823e5ec879b92",
+          "roles": [
+            "user"
+          ],
+          "reported": 167,
+          "raw": 155,
+          "baseline_raw": 179,
+          "user_message": 167
+        },
+        "query-12": {
+          "sha256": "2bf0810767d6f0dadde7697b0cc8f30fb23bb5e1f07f7c9b00bcf572bef90b1d",
+          "roles": [
+            "user"
+          ],
+          "reported": 159,
+          "raw": 147,
+          "baseline_raw": 170,
+          "user_message": 159
+        },
+        "query-13": {
+          "sha256": "80250bbcab1692e7a4d98e686a22242df4f4d368d48a5d86fe2160a2b5a00a2d",
+          "roles": [
+            "user"
+          ],
+          "reported": 155,
+          "raw": 143,
+          "baseline_raw": 140,
+          "user_message": 155
+        },
+        "query-14": {
+          "sha256": "7a187e0bd88745cc90eaae9adf1f0b898e17e2e53737c74dac3cc7cda994571b",
+          "roles": [
+            "user"
+          ],
+          "reported": 154,
+          "raw": 142,
+          "baseline_raw": 140,
+          "user_message": 154
+        },
+        "query-15": {
+          "sha256": "87c7a8194b9ff6cd85cff6dda2666f3ebd504c7ddc0f821008767a7979ca4998",
+          "roles": [
+            "user"
+          ],
+          "reported": 156,
+          "raw": 144,
+          "baseline_raw": 141,
+          "user_message": 156
+        },
+        "query-16": {
+          "sha256": "f1fa7e84d84ada4adf3dc5929a6e18234bd8293e7fe10980b4e512cb30ae9ae0",
+          "roles": [
+            "user"
+          ],
+          "reported": 149,
+          "raw": 137,
+          "baseline_raw": 135,
+          "user_message": 149
+        },
+        "query-17": {
+          "sha256": "3aa379bbe3ce2511f0b6d8985e5ca79989e1648df08cc786c8799ba3e3fa4064",
+          "roles": [
+            "user"
+          ],
+          "reported": 150,
+          "raw": 138,
+          "baseline_raw": 135,
+          "user_message": 150
+        },
+        "query-18": {
+          "sha256": "1aed8dab83f1765bc4421285ee016675ad4b480c0790039be68b98943ff8cfe5",
+          "roles": [
+            "user"
+          ],
+          "reported": 151,
+          "raw": 139,
+          "baseline_raw": 136,
+          "user_message": 151
+        },
+        "query-19": {
+          "sha256": "cf0f12c007c427c05c5135725a242c7bad87e753f5599cb3237b92b96f51bda5",
+          "roles": [
+            "system",
+            "user"
+          ],
+          "reported": 293,
+          "raw": 280,
+          "baseline_raw": 301
+        },
+        "query-20": {
+          "sha256": "b0db3f28f3665872cbba89d1f15cfd58acef3884366ef83800b8fb48b9d00282",
+          "roles": [
+            "system",
+            "user"
+          ],
+          "reported": 292,
+          "raw": 279,
+          "baseline_raw": 303
+        },
+        "query-21": {
+          "sha256": "ef32d36e543b77d2a339ed3a23c8ec5b6fa98fc200428c77ac2f91b32bdbae48",
+          "roles": [
+            "system",
+            "user"
+          ],
+          "reported": 286,
+          "raw": 273,
+          "baseline_raw": 294
+        },
+        "query-22": {
+          "sha256": "55d3b0dfe5369e8e3d37af66c7839e0a2367f59d799652cb3f52c8c7a719f553",
+          "roles": [
+            "system",
+            "user"
+          ],
+          "reported": 793,
+          "raw": 780,
+          "baseline_raw": 797
+        },
+        "query-23": {
+          "sha256": "959d98b865f28c44073de373e30d59871e29e2a4762f06056d6394820c6eb798",
+          "roles": [
+            "system",
+            "user"
+          ],
+          "reported": 793,
+          "raw": 780,
+          "baseline_raw": 799
+        },
+        "query-24": {
+          "sha256": "f2210d7234990c9c4b2a7da562c368825a6b4f6117f95ffa275978ebfbc83b68",
+          "roles": [
+            "system",
+            "user"
+          ],
+          "reported": 785,
+          "raw": 772,
+          "baseline_raw": 790
+        },
+        "query-25": {
+          "sha256": "e7fe7b5d54144e0a3d544575d694e836af73fc1e165f470eb24cfab33633eeae",
+          "roles": [
+            "system",
+            "user"
+          ],
+          "reported": 2651,
+          "raw": 2638,
+          "baseline_raw": 2640
+        },
+        "query-26": {
+          "sha256": "a879f5c69d26f341ad346a6bde20b343742c3edb45c07afaaa3de1880a1cba56",
+          "roles": [
+            "system",
+            "user"
+          ],
+          "reported": 2632,
+          "raw": 2619,
+          "baseline_raw": 2623
+        },
+        "query-27": {
+          "sha256": "3c52343bb29525bf25735e5e0cf5143dc5be533f6bd8869ef2ea7e59dbbbe0f1",
+          "roles": [
+            "system",
+            "user"
+          ],
+          "reported": 2637,
+          "raw": 2624,
+          "baseline_raw": 2626
+        },
+        "query-28": {
+          "sha256": "b382dcb238357ee26fbc4acb38d8259e74d0f50621c30e1b83a5b3080431a351",
+          "roles": [
+            "user"
+          ],
+          "reported": 295,
+          "raw": 283,
+          "baseline_raw": 304,
+          "user_message": 295
+        },
+        "query-29": {
+          "sha256": "484ace80a53506c00d1edadee2c2d861822634fe40b2c5d28308f0fde44f2af5",
+          "roles": [
+            "user"
+          ],
+          "reported": 294,
+          "raw": 282,
+          "baseline_raw": 306,
+          "user_message": 294
+        },
+        "query-30": {
+          "sha256": "e9b7e997a451188f7cb81fcacdf7555dac9a9cfd3d2c76515759544c56b109ff",
+          "roles": [
+            "user"
+          ],
+          "reported": 288,
+          "raw": 276,
+          "baseline_raw": 297,
+          "user_message": 288
+        },
+        "query-31": {
+          "sha256": "2f1cc1b3bb0cdffcc129dc8f01f2c44bf0782dc07504dd74ed4efb24d982e176",
+          "roles": [
+            "user"
+          ],
+          "reported": 795,
+          "raw": 783,
+          "baseline_raw": 800,
+          "user_message": 795
+        },
+        "query-32": {
+          "sha256": "3d1da1b2672c6bd167b727b46e84cbab91581c51a507abf7995e0400ee7701fa",
+          "roles": [
+            "user"
+          ],
+          "reported": 795,
+          "raw": 783,
+          "baseline_raw": 802,
+          "user_message": 795
+        },
+        "query-33": {
+          "sha256": "ff714fdbf87ac29481e080dcc31cb105e703210d729b5d8ed3e0c88133379803",
+          "roles": [
+            "user"
+          ],
+          "reported": 788,
+          "raw": 776,
+          "baseline_raw": 793,
+          "user_message": 788
+        },
+        "query-34": {
+          "sha256": "b88536099c68da2e469e3a9629b48fb334d4974bafc959cbf986c71b7a5ffac3",
+          "roles": [
+            "user"
+          ],
+          "reported": 2653,
+          "raw": 2641,
+          "baseline_raw": 2643,
+          "user_message": 2653
+        },
+        "query-35": {
+          "sha256": "b108e3aec6478810323e17d5ad8f5c668c6cddc9eb8176febcd343a46c109180",
+          "roles": [
+            "user"
+          ],
+          "reported": 2634,
+          "raw": 2622,
+          "baseline_raw": 2626,
+          "user_message": 2634
+        },
+        "query-36": {
+          "sha256": "1a492ababe5ea9c2591621eeb36de2ee58b754e0abd41096f69e1f7d5940d405",
+          "roles": [
+            "user"
+          ],
+          "reported": 2638,
+          "raw": 2626,
+          "baseline_raw": 2629,
+          "user_message": 2638
+        }
+      },
+      "single_user_all": {
+        "o200k_with_anchor_exact": 3,
+        "o200k_with_anchor_total_absolute_error": 230,
+        "inputs": 24,
+        "exact": 24,
+        "total_absolute_error": 0,
+        "max_absolute_error": 0
+      },
+      "single_user_common": {
+        "o200k_with_anchor_exact": 2,
+        "o200k_with_anchor_total_absolute_error": 77,
+        "inputs": 12,
+        "exact": 12,
+        "total_absolute_error": 0,
+        "max_absolute_error": 0
+      }
+    },
+    "glm-5.3-flashx": {
+      "file": "glm-5.3-flashx-z-ai.tar.zst",
+      "sha256": "43abd515ca9a46ac781ff794a8cdc8191af8aeedacbff4b9bdd5dc2cb14699bb",
+      "provider": "z-ai/fp8",
+      "reasoning_effort": null,
+      "wire_model": "z-ai/glm-5.3-flashx",
+      "comparison": true,
+      "raw_method": "tokenizer.json:19e773648cb4e65de8660ea6365e10acca112d42a854923df93db4a6f333a82d",
+      "attempts": 36,
+      "distinct_inputs": 36,
+      "challenges": {
+        "query-01": {
+          "sha256": "c9eacde2b692d8bb29271f60c7effd0c52f0380640e56975a2a05b8c87ffdbcd",
+          "roles": [
+            "user"
+          ],
+          "reported": 149,
+          "raw": 137,
+          "baseline_raw": 135,
+          "user_message": 149
+        },
+        "query-02": {
+          "sha256": "1ebe7d162be3b56849e431a70dbd669282b31e157f13f77d686dc2af494729ac",
+          "roles": [
+            "user"
+          ],
+          "reported": 150,
+          "raw": 138,
+          "baseline_raw": 135,
+          "user_message": 150
+        },
+        "query-03": {
+          "sha256": "f7c063cab6b8ab0ec8868b5095dbe9e7e25d79e5c0c5596a734a4af037e6ca79",
+          "roles": [
+            "user"
+          ],
+          "reported": 151,
+          "raw": 139,
+          "baseline_raw": 136,
+          "user_message": 151
+        },
+        "query-04": {
+          "sha256": "835fe57ad669f603a320c0f56baca403bcb7b353da88c88ee662010e9788d03e",
+          "roles": [
+            "user"
+          ],
+          "reported": 140,
+          "raw": 128,
+          "baseline_raw": 125,
+          "user_message": 140
+        },
+        "query-05": {
+          "sha256": "93073395e144600649e44022583b1aed4e0140cff509463baf96d2ea8c0bce37",
+          "roles": [
+            "user"
+          ],
+          "reported": 148,
+          "raw": 136,
+          "baseline_raw": 133,
+          "user_message": 148
+        },
+        "query-06": {
+          "sha256": "ea7983c562acde86cf3d2d654983e6aa4865acfefb47da3a8bb0ae2468b9147f",
+          "roles": [
+            "user"
+          ],
+          "reported": 149,
+          "raw": 137,
+          "baseline_raw": 134,
+          "user_message": 149
+        },
+        "query-07": {
+          "sha256": "3f3f392000069338e42dc8a4a29ee2475696e2980fb7c429ff2a015cc7366ab3",
+          "roles": [
+            "system",
+            "user"
+          ],
+          "reported": 220,
+          "raw": 207,
+          "baseline_raw": 203
+        },
+        "query-08": {
+          "sha256": "6931e833f7d825392f5b4cc8230d0ae7d2fb8dd370b817778200cbc2bd97aa75",
+          "roles": [
+            "system",
+            "user"
+          ],
+          "reported": 220,
+          "raw": 207,
+          "baseline_raw": 203
+        },
+        "query-09": {
+          "sha256": "24c4d26a331765753bab1b157d49b3fad0e8bda33cb8798399039f72c08367ab",
+          "roles": [
+            "system",
+            "user"
+          ],
+          "reported": 221,
+          "raw": 208,
+          "baseline_raw": 204
+        },
+        "query-10": {
+          "sha256": "dbd0bac6cff157f98a157d86d12e2930293d202e53a33b461a3bd89748f85bb5",
+          "roles": [
+            "user"
+          ],
+          "reported": 167,
+          "raw": 155,
+          "baseline_raw": 177,
+          "user_message": 167
+        },
+        "query-11": {
+          "sha256": "9117a7736488098ed2c70f59baf56c309c121ab0b5a93990386823e5ec879b92",
+          "roles": [
+            "user"
+          ],
+          "reported": 167,
+          "raw": 155,
+          "baseline_raw": 179,
+          "user_message": 167
+        },
+        "query-12": {
+          "sha256": "2bf0810767d6f0dadde7697b0cc8f30fb23bb5e1f07f7c9b00bcf572bef90b1d",
+          "roles": [
+            "user"
+          ],
+          "reported": 159,
+          "raw": 147,
+          "baseline_raw": 170,
+          "user_message": 159
+        },
+        "query-13": {
+          "sha256": "80250bbcab1692e7a4d98e686a22242df4f4d368d48a5d86fe2160a2b5a00a2d",
+          "roles": [
+            "user"
+          ],
+          "reported": 155,
+          "raw": 143,
+          "baseline_raw": 140,
+          "user_message": 155
+        },
+        "query-14": {
+          "sha256": "7a187e0bd88745cc90eaae9adf1f0b898e17e2e53737c74dac3cc7cda994571b",
+          "roles": [
+            "user"
+          ],
+          "reported": 154,
+          "raw": 142,
+          "baseline_raw": 140,
+          "user_message": 154
+        },
+        "query-15": {
+          "sha256": "87c7a8194b9ff6cd85cff6dda2666f3ebd504c7ddc0f821008767a7979ca4998",
+          "roles": [
+            "user"
+          ],
+          "reported": 156,
+          "raw": 144,
+          "baseline_raw": 141,
+          "user_message": 156
+        },
+        "query-16": {
+          "sha256": "f1fa7e84d84ada4adf3dc5929a6e18234bd8293e7fe10980b4e512cb30ae9ae0",
+          "roles": [
+            "user"
+          ],
+          "reported": 149,
+          "raw": 137,
+          "baseline_raw": 135,
+          "user_message": 149
+        },
+        "query-17": {
+          "sha256": "3aa379bbe3ce2511f0b6d8985e5ca79989e1648df08cc786c8799ba3e3fa4064",
+          "roles": [
+            "user"
+          ],
+          "reported": 150,
+          "raw": 138,
+          "baseline_raw": 135,
+          "user_message": 150
+        },
+        "query-18": {
+          "sha256": "1aed8dab83f1765bc4421285ee016675ad4b480c0790039be68b98943ff8cfe5",
+          "roles": [
+            "user"
+          ],
+          "reported": 151,
+          "raw": 139,
+          "baseline_raw": 136,
+          "user_message": 151
+        },
+        "query-19": {
+          "sha256": "cf0f12c007c427c05c5135725a242c7bad87e753f5599cb3237b92b96f51bda5",
+          "roles": [
+            "system",
+            "user"
+          ],
+          "reported": 293,
+          "raw": 280,
+          "baseline_raw": 301
+        },
+        "query-20": {
+          "sha256": "b0db3f28f3665872cbba89d1f15cfd58acef3884366ef83800b8fb48b9d00282",
+          "roles": [
+            "system",
+            "user"
+          ],
+          "reported": 292,
+          "raw": 279,
+          "baseline_raw": 303
+        },
+        "query-21": {
+          "sha256": "ef32d36e543b77d2a339ed3a23c8ec5b6fa98fc200428c77ac2f91b32bdbae48",
+          "roles": [
+            "system",
+            "user"
+          ],
+          "reported": 286,
+          "raw": 273,
+          "baseline_raw": 294
+        },
+        "query-22": {
+          "sha256": "55d3b0dfe5369e8e3d37af66c7839e0a2367f59d799652cb3f52c8c7a719f553",
+          "roles": [
+            "system",
+            "user"
+          ],
+          "reported": 793,
+          "raw": 780,
+          "baseline_raw": 797
+        },
+        "query-23": {
+          "sha256": "959d98b865f28c44073de373e30d59871e29e2a4762f06056d6394820c6eb798",
+          "roles": [
+            "system",
+            "user"
+          ],
+          "reported": 793,
+          "raw": 780,
+          "baseline_raw": 799
+        },
+        "query-24": {
+          "sha256": "f2210d7234990c9c4b2a7da562c368825a6b4f6117f95ffa275978ebfbc83b68",
+          "roles": [
+            "system",
+            "user"
+          ],
+          "reported": 785,
+          "raw": 772,
+          "baseline_raw": 790
+        },
+        "query-25": {
+          "sha256": "e7fe7b5d54144e0a3d544575d694e836af73fc1e165f470eb24cfab33633eeae",
+          "roles": [
+            "system",
+            "user"
+          ],
+          "reported": 2651,
+          "raw": 2638,
+          "baseline_raw": 2640
+        },
+        "query-26": {
+          "sha256": "a879f5c69d26f341ad346a6bde20b343742c3edb45c07afaaa3de1880a1cba56",
+          "roles": [
+            "system",
+            "user"
+          ],
+          "reported": 2632,
+          "raw": 2619,
+          "baseline_raw": 2623
+        },
+        "query-27": {
+          "sha256": "3c52343bb29525bf25735e5e0cf5143dc5be533f6bd8869ef2ea7e59dbbbe0f1",
+          "roles": [
+            "system",
+            "user"
+          ],
+          "reported": 2637,
+          "raw": 2624,
+          "baseline_raw": 2626
+        },
+        "query-28": {
+          "sha256": "b382dcb238357ee26fbc4acb38d8259e74d0f50621c30e1b83a5b3080431a351",
+          "roles": [
+            "user"
+          ],
+          "reported": 295,
+          "raw": 283,
+          "baseline_raw": 304,
+          "user_message": 295
+        },
+        "query-29": {
+          "sha256": "484ace80a53506c00d1edadee2c2d861822634fe40b2c5d28308f0fde44f2af5",
+          "roles": [
+            "user"
+          ],
+          "reported": 294,
+          "raw": 282,
+          "baseline_raw": 306,
+          "user_message": 294
+        },
+        "query-30": {
+          "sha256": "e9b7e997a451188f7cb81fcacdf7555dac9a9cfd3d2c76515759544c56b109ff",
+          "roles": [
+            "user"
+          ],
+          "reported": 288,
+          "raw": 276,
+          "baseline_raw": 297,
+          "user_message": 288
+        },
+        "query-31": {
+          "sha256": "2f1cc1b3bb0cdffcc129dc8f01f2c44bf0782dc07504dd74ed4efb24d982e176",
+          "roles": [
+            "user"
+          ],
+          "reported": 795,
+          "raw": 783,
+          "baseline_raw": 800,
+          "user_message": 795
+        },
+        "query-32": {
+          "sha256": "3d1da1b2672c6bd167b727b46e84cbab91581c51a507abf7995e0400ee7701fa",
+          "roles": [
+            "user"
+          ],
+          "reported": 795,
+          "raw": 783,
+          "baseline_raw": 802,
+          "user_message": 795
+        },
+        "query-33": {
+          "sha256": "ff714fdbf87ac29481e080dcc31cb105e703210d729b5d8ed3e0c88133379803",
+          "roles": [
+            "user"
+          ],
+          "reported": 788,
+          "raw": 776,
+          "baseline_raw": 793,
+          "user_message": 788
+        },
+        "query-34": {
+          "sha256": "b88536099c68da2e469e3a9629b48fb334d4974bafc959cbf986c71b7a5ffac3",
+          "roles": [
+            "user"
+          ],
+          "reported": 2653,
+          "raw": 2641,
+          "baseline_raw": 2643,
+          "user_message": 2653
+        },
+        "query-35": {
+          "sha256": "b108e3aec6478810323e17d5ad8f5c668c6cddc9eb8176febcd343a46c109180",
+          "roles": [
+            "user"
+          ],
+          "reported": 2634,
+          "raw": 2622,
+          "baseline_raw": 2626,
+          "user_message": 2634
+        },
+        "query-36": {
+          "sha256": "1a492ababe5ea9c2591621eeb36de2ee58b754e0abd41096f69e1f7d5940d405",
+          "roles": [
+            "user"
+          ],
+          "reported": 2638,
+          "raw": 2626,
+          "baseline_raw": 2629,
+          "user_message": 2638
+        }
+      },
+      "single_user_all": {
+        "o200k_with_anchor_exact": 3,
+        "o200k_with_anchor_total_absolute_error": 230,
+        "inputs": 24,
+        "exact": 24,
+        "total_absolute_error": 0,
+        "max_absolute_error": 0
+      },
+      "single_user_common": {
+        "o200k_with_anchor_exact": 2,
+        "o200k_with_anchor_total_absolute_error": 77,
+        "inputs": 12,
+        "exact": 12,
+        "total_absolute_error": 0,
+        "max_absolute_error": 0
+      }
+    },
+    "gpt-6-astra": {
+      "file": "gpt-6-astra-openai-direct-20260930.tar.zst",
+      "sha256": "13f997a41162ab119951ab04bcbb8c92c22be859372c9520e991cbd5bd3fb0e2",
+      "provider": "openai",
+      "reasoning_effort": "low",
+      "wire_model": "gpt-6-astra",
+      "comparison": true,
+      "protocol": "responses",
+      "endpoint": "https://api.openai.com/v1/responses",
+      "channel": "openai/direct",
+      "raw_method": "inferred:o200k_base",
+      "attempts": 40,
+      "without_input_usage": 4,
+      "distinct_inputs": 36,
+      "challenges": {
+        "query-01": {
+          "sha256": "c9eacde2b692d8bb29271f60c7effd0c52f0380640e56975a2a05b8c87ffdbcd",
+          "roles": [
+            "user"
+          ],
+          "reported": 141,
+          "raw": 135,
+          "baseline_raw": 135,
+          "user_message": 141
+        },
+        "query-02": {
+          "sha256": "1ebe7d162be3b56849e431a70dbd669282b31e157f13f77d686dc2af494729ac",
+          "roles": [
+            "user"
+          ],
+          "reported": 141,
+          "raw": 135,
+          "baseline_raw": 135,
+          "user_message": 141
+        },
+        "query-03": {
+          "sha256": "f7c063cab6b8ab0ec8868b5095dbe9e7e25d79e5c0c5596a734a4af037e6ca79",
+          "roles": [
+            "user"
+          ],
+          "reported": 142,
+          "raw": 136,
+          "baseline_raw": 136,
+          "user_message": 142
+        },
+        "query-04": {
+          "sha256": "835fe57ad669f603a320c0f56baca403bcb7b353da88c88ee662010e9788d03e",
+          "roles": [
+            "user"
+          ],
+          "reported": 131,
+          "raw": 125,
+          "baseline_raw": 125,
+          "user_message": 131
+        },
+        "query-05": {
+          "sha256": "93073395e144600649e44022583b1aed4e0140cff509463baf96d2ea8c0bce37",
+          "roles": [
+            "user"
+          ],
+          "reported": 139,
+          "raw": 133,
+          "baseline_raw": 133,
+          "user_message": 139
+        },
+        "query-06": {
+          "sha256": "ea7983c562acde86cf3d2d654983e6aa4865acfefb47da3a8bb0ae2468b9147f",
+          "roles": [
+            "user"
+          ],
+          "reported": 140,
+          "raw": 134,
+          "baseline_raw": 134,
+          "user_message": 140
+        },
+        "query-07": {
+          "sha256": "3f3f392000069338e42dc8a4a29ee2475696e2980fb7c429ff2a015cc7366ab3",
+          "roles": [
+            "system",
+            "user"
+          ],
+          "reported": 213,
+          "raw": 203,
+          "baseline_raw": 203
+        },
+        "query-08": {
+          "sha256": "6931e833f7d825392f5b4cc8230d0ae7d2fb8dd370b817778200cbc2bd97aa75",
+          "roles": [
+            "system",
+            "user"
+          ],
+          "reported": 213,
+          "raw": 203,
+          "baseline_raw": 203
+        },
+        "query-09": {
+          "sha256": "24c4d26a331765753bab1b157d49b3fad0e8bda33cb8798399039f72c08367ab",
+          "roles": [
+            "system",
+            "user"
+          ],
+          "reported": 214,
+          "raw": 204,
+          "baseline_raw": 204
+        },
+        "query-10": {
+          "sha256": "dbd0bac6cff157f98a157d86d12e2930293d202e53a33b461a3bd89748f85bb5",
+          "roles": [
+            "user"
+          ],
+          "reported": 183,
+          "raw": 177,
+          "baseline_raw": 177,
+          "user_message": 183
+        },
+        "query-11": {
+          "sha256": "9117a7736488098ed2c70f59baf56c309c121ab0b5a93990386823e5ec879b92",
+          "roles": [
+            "user"
+          ],
+          "reported": 185,
+          "raw": 179,
+          "baseline_raw": 179,
+          "user_message": 185
+        },
+        "query-12": {
+          "sha256": "2bf0810767d6f0dadde7697b0cc8f30fb23bb5e1f07f7c9b00bcf572bef90b1d",
+          "roles": [
+            "user"
+          ],
+          "reported": 176,
+          "raw": 170,
+          "baseline_raw": 170,
+          "user_message": 176
+        },
+        "query-13": {
+          "sha256": "80250bbcab1692e7a4d98e686a22242df4f4d368d48a5d86fe2160a2b5a00a2d",
+          "roles": [
+            "user"
+          ],
+          "reported": 146,
+          "raw": 140,
+          "baseline_raw": 140,
+          "user_message": 146
+        },
+        "query-14": {
+          "sha256": "7a187e0bd88745cc90eaae9adf1f0b898e17e2e53737c74dac3cc7cda994571b",
+          "roles": [
+            "user"
+          ],
+          "reported": 146,
+          "raw": 140,
+          "baseline_raw": 140,
+          "user_message": 146
+        },
+        "query-15": {
+          "sha256": "87c7a8194b9ff6cd85cff6dda2666f3ebd504c7ddc0f821008767a7979ca4998",
+          "roles": [
+            "user"
+          ],
+          "reported": 147,
+          "raw": 141,
+          "baseline_raw": 141,
+          "user_message": 147
+        },
+        "query-16": {
+          "sha256": "f1fa7e84d84ada4adf3dc5929a6e18234bd8293e7fe10980b4e512cb30ae9ae0",
+          "roles": [
+            "user"
+          ],
+          "reported": 141,
+          "raw": 135,
+          "baseline_raw": 135,
+          "user_message": 141
+        },
+        "query-17": {
+          "sha256": "3aa379bbe3ce2511f0b6d8985e5ca79989e1648df08cc786c8799ba3e3fa4064",
+          "roles": [
+            "user"
+          ],
+          "reported": 141,
+          "raw": 135,
+          "baseline_raw": 135,
+          "user_message": 141
+        },
+        "query-18": {
+          "sha256": "1aed8dab83f1765bc4421285ee016675ad4b480c0790039be68b98943ff8cfe5",
+          "roles": [
+            "user"
+          ],
+          "reported": 142,
+          "raw": 136,
+          "baseline_raw": 136,
+          "user_message": 142
+        },
+        "query-19": {
+          "sha256": "cf0f12c007c427c05c5135725a242c7bad87e753f5599cb3237b92b96f51bda5",
+          "roles": [
+            "system",
+            "user"
+          ],
+          "reported": 311,
+          "raw": 301,
+          "baseline_raw": 301
+        },
+        "query-20": {
+          "sha256": "b0db3f28f3665872cbba89d1f15cfd58acef3884366ef83800b8fb48b9d00282",
+          "roles": [
+            "system",
+            "user"
+          ],
+          "reported": 313,
+          "raw": 303,
+          "baseline_raw": 303
+        },
+        "query-21": {
+          "sha256": "ef32d36e543b77d2a339ed3a23c8ec5b6fa98fc200428c77ac2f91b32bdbae48",
+          "roles": [
+            "system",
+            "user"
+          ],
+          "reported": 304,
+          "raw": 294,
+          "baseline_raw": 294
+        },
+        "query-22": {
+          "sha256": "55d3b0dfe5369e8e3d37af66c7839e0a2367f59d799652cb3f52c8c7a719f553",
+          "roles": [
+            "system",
+            "user"
+          ],
+          "reported": 807,
+          "raw": 797,
+          "baseline_raw": 797
+        },
+        "query-23": {
+          "sha256": "959d98b865f28c44073de373e30d59871e29e2a4762f06056d6394820c6eb798",
+          "roles": [
+            "system",
+            "user"
+          ],
+          "reported": 809,
+          "raw": 799,
+          "baseline_raw": 799
+        },
+        "query-24": {
+          "sha256": "f2210d7234990c9c4b2a7da562c368825a6b4f6117f95ffa275978ebfbc83b68",
+          "roles": [
+            "system",
+            "user"
+          ],
+          "reported": 800,
+          "raw": 790,
+          "baseline_raw": 790
+        },
+        "query-25": {
+          "sha256": "e7fe7b5d54144e0a3d544575d694e836af73fc1e165f470eb24cfab33633eeae",
+          "roles": [
+            "system",
+            "user"
+          ],
+          "reported": 2650,
+          "raw": 2640,
+          "baseline_raw": 2640
+        },
+        "query-26": {
+          "sha256": "a879f5c69d26f341ad346a6bde20b343742c3edb45c07afaaa3de1880a1cba56",
+          "roles": [
+            "system",
+            "user"
+          ],
+          "reported": 2633,
+          "raw": 2623,
+          "baseline_raw": 2623
+        },
+        "query-27": {
+          "sha256": "3c52343bb29525bf25735e5e0cf5143dc5be533f6bd8869ef2ea7e59dbbbe0f1",
+          "roles": [
+            "system",
+            "user"
+          ],
+          "reported": 2636,
+          "raw": 2626,
+          "baseline_raw": 2626
+        },
+        "query-28": {
+          "sha256": "b382dcb238357ee26fbc4acb38d8259e74d0f50621c30e1b83a5b3080431a351",
+          "roles": [
+            "user"
+          ],
+          "reported": 310,
+          "raw": 304,
+          "baseline_raw": 304,
+          "user_message": 310
+        },
+        "query-29": {
+          "sha256": "484ace80a53506c00d1edadee2c2d861822634fe40b2c5d28308f0fde44f2af5",
+          "roles": [
+            "user"
+          ],
+          "reported": 312,
+          "raw": 306,
+          "baseline_raw": 306,
+          "user_message": 312
+        },
+        "query-30": {
+          "sha256": "e9b7e997a451188f7cb81fcacdf7555dac9a9cfd3d2c76515759544c56b109ff",
+          "roles": [
+            "user"
+          ],
+          "reported": 303,
+          "raw": 297,
+          "baseline_raw": 297,
+          "user_message": 303
+        },
+        "query-31": {
+          "sha256": "2f1cc1b3bb0cdffcc129dc8f01f2c44bf0782dc07504dd74ed4efb24d982e176",
+          "roles": [
+            "user"
+          ],
+          "reported": 806,
+          "raw": 800,
+          "baseline_raw": 800,
+          "user_message": 806
+        },
+        "query-32": {
+          "sha256": "3d1da1b2672c6bd167b727b46e84cbab91581c51a507abf7995e0400ee7701fa",
+          "roles": [
+            "user"
+          ],
+          "reported": 808,
+          "raw": 802,
+          "baseline_raw": 802,
+          "user_message": 808
+        },
+        "query-33": {
+          "sha256": "ff714fdbf87ac29481e080dcc31cb105e703210d729b5d8ed3e0c88133379803",
+          "roles": [
+            "user"
+          ],
+          "reported": 799,
+          "raw": 793,
+          "baseline_raw": 793,
+          "user_message": 799
+        },
+        "query-34": {
+          "sha256": "b88536099c68da2e469e3a9629b48fb334d4974bafc959cbf986c71b7a5ffac3",
+          "roles": [
+            "user"
+          ],
+          "reported": 2649,
+          "raw": 2643,
+          "baseline_raw": 2643,
+          "user_message": 2649
+        },
+        "query-35": {
+          "sha256": "b108e3aec6478810323e17d5ad8f5c668c6cddc9eb8176febcd343a46c109180",
+          "roles": [
+            "user"
+          ],
+          "reported": 2632,
+          "raw": 2626,
+          "baseline_raw": 2626,
+          "user_message": 2632
+        },
+        "query-36": {
+          "sha256": "1a492ababe5ea9c2591621eeb36de2ee58b754e0abd41096f69e1f7d5940d405",
+          "roles": [
+            "user"
+          ],
+          "reported": 2635,
+          "raw": 2629,
+          "baseline_raw": 2629,
+          "user_message": 2635
+        }
+      },
+      "single_user_all": {
+        "o200k_with_anchor_exact": 24,
+        "o200k_with_anchor_total_absolute_error": 0,
+        "inputs": 24,
+        "exact": 24,
+        "total_absolute_error": 0,
+        "max_absolute_error": 0
+      },
+      "single_user_common": {
+        "o200k_with_anchor_exact": 12,
+        "o200k_with_anchor_total_absolute_error": 0,
+        "inputs": 12,
+        "exact": 12,
+        "total_absolute_error": 0,
+        "max_absolute_error": 0
+      }
+    },
+    "gpt-6-sol": {
+      "file": "gpt-6-sol-openai-direct-20260928.tar.zst",
+      "sha256": "8141aeb14e45445cd1eeb2c44d78684a7c9d9b0d8c88a5cabbb24bb61b86d32f",
+      "provider": "openai",
+      "reasoning_effort": "low",
+      "wire_model": "gpt-6-sol",
+      "comparison": true,
+      "protocol": "responses",
+      "endpoint": "https://api.openai.com/v1/responses",
+      "channel": "openai/direct",
+      "raw_method": "inferred:o200k_base",
+      "attempts": 36,
+      "without_input_usage": 2,
+      "distinct_inputs": 34,
+      "challenges": {
+        "query-01": {
+          "sha256": "c9eacde2b692d8bb29271f60c7effd0c52f0380640e56975a2a05b8c87ffdbcd",
+          "roles": [
+            "user"
+          ],
+          "reported": 141,
+          "raw": 135,
+          "baseline_raw": 135,
+          "user_message": 141
+        },
+        "query-03": {
+          "sha256": "f7c063cab6b8ab0ec8868b5095dbe9e7e25d79e5c0c5596a734a4af037e6ca79",
+          "roles": [
+            "user"
+          ],
+          "reported": 142,
+          "raw": 136,
+          "baseline_raw": 136,
+          "user_message": 142
+        },
+        "query-04": {
+          "sha256": "835fe57ad669f603a320c0f56baca403bcb7b353da88c88ee662010e9788d03e",
+          "roles": [
+            "user"
+          ],
+          "reported": 131,
+          "raw": 125,
+          "baseline_raw": 125,
+          "user_message": 131
+        },
+        "query-05": {
+          "sha256": "93073395e144600649e44022583b1aed4e0140cff509463baf96d2ea8c0bce37",
+          "roles": [
+            "user"
+          ],
+          "reported": 139,
+          "raw": 133,
+          "baseline_raw": 133,
+          "user_message": 139
+        },
+        "query-06": {
+          "sha256": "ea7983c562acde86cf3d2d654983e6aa4865acfefb47da3a8bb0ae2468b9147f",
+          "roles": [
+            "user"
+          ],
+          "reported": 140,
+          "raw": 134,
+          "baseline_raw": 134,
+          "user_message": 140
+        },
+        "query-07": {
+          "sha256": "3f3f392000069338e42dc8a4a29ee2475696e2980fb7c429ff2a015cc7366ab3",
+          "roles": [
+            "system",
+            "user"
+          ],
+          "reported": 213,
+          "raw": 203,
+          "baseline_raw": 203
+        },
+        "query-09": {
+          "sha256": "24c4d26a331765753bab1b157d49b3fad0e8bda33cb8798399039f72c08367ab",
+          "roles": [
+            "system",
+            "user"
+          ],
+          "reported": 214,
+          "raw": 204,
+          "baseline_raw": 204
+        },
+        "query-10": {
+          "sha256": "dbd0bac6cff157f98a157d86d12e2930293d202e53a33b461a3bd89748f85bb5",
+          "roles": [
+            "user"
+          ],
+          "reported": 183,
+          "raw": 177,
+          "baseline_raw": 177,
+          "user_message": 183
+        },
+        "query-11": {
+          "sha256": "9117a7736488098ed2c70f59baf56c309c121ab0b5a93990386823e5ec879b92",
+          "roles": [
+            "user"
+          ],
+          "reported": 185,
+          "raw": 179,
+          "baseline_raw": 179,
+          "user_message": 185
+        },
+        "query-12": {
+          "sha256": "2bf0810767d6f0dadde7697b0cc8f30fb23bb5e1f07f7c9b00bcf572bef90b1d",
+          "roles": [
+            "user"
+          ],
+          "reported": 176,
+          "raw": 170,
+          "baseline_raw": 170,
+          "user_message": 176
+        },
+        "query-13": {
+          "sha256": "80250bbcab1692e7a4d98e686a22242df4f4d368d48a5d86fe2160a2b5a00a2d",
+          "roles": [
+            "user"
+          ],
+          "reported": 146,
+          "raw": 140,
+          "baseline_raw": 140,
+          "user_message": 146
+        },
+        "query-14": {
+          "sha256": "7a187e0bd88745cc90eaae9adf1f0b898e17e2e53737c74dac3cc7cda994571b",
+          "roles": [
+            "user"
+          ],
+          "reported": 146,
+          "raw": 140,
+          "baseline_raw": 140,
+          "user_message": 146
+        },
+        "query-15": {
+          "sha256": "87c7a8194b9ff6cd85cff6dda2666f3ebd504c7ddc0f821008767a7979ca4998",
+          "roles": [
+            "user"
+          ],
+          "reported": 147,
+          "raw": 141,
+          "baseline_raw": 141,
+          "user_message": 147
+        },
+        "query-16": {
+          "sha256": "f1fa7e84d84ada4adf3dc5929a6e18234bd8293e7fe10980b4e512cb30ae9ae0",
+          "roles": [
+            "user"
+          ],
+          "reported": 141,
+          "raw": 135,
+          "baseline_raw": 135,
+          "user_message": 141
+        },
+        "query-17": {
+          "sha256": "3aa379bbe3ce2511f0b6d8985e5ca79989e1648df08cc786c8799ba3e3fa4064",
+          "roles": [
+            "user"
+          ],
+          "reported": 141,
+          "raw": 135,
+          "baseline_raw": 135,
+          "user_message": 141
+        },
+        "query-18": {
+          "sha256": "1aed8dab83f1765bc4421285ee016675ad4b480c0790039be68b98943ff8cfe5",
+          "roles": [
+            "user"
+          ],
+          "reported": 142,
+          "raw": 136,
+          "baseline_raw": 136,
+          "user_message": 142
+        },
+        "query-19": {
+          "sha256": "cf0f12c007c427c05c5135725a242c7bad87e753f5599cb3237b92b96f51bda5",
+          "roles": [
+            "system",
+            "user"
+          ],
+          "reported": 311,
+          "raw": 301,
+          "baseline_raw": 301
+        },
+        "query-20": {
+          "sha256": "b0db3f28f3665872cbba89d1f15cfd58acef3884366ef83800b8fb48b9d00282",
+          "roles": [
+            "system",
+            "user"
+          ],
+          "reported": 313,
+          "raw": 303,
+          "baseline_raw": 303
+        },
+        "query-21": {
+          "sha256": "ef32d36e543b77d2a339ed3a23c8ec5b6fa98fc200428c77ac2f91b32bdbae48",
+          "roles": [
+            "system",
+            "user"
+          ],
+          "reported": 304,
+          "raw": 294,
+          "baseline_raw": 294
+        },
+        "query-22": {
+          "sha256": "55d3b0dfe5369e8e3d37af66c7839e0a2367f59d799652cb3f52c8c7a719f553",
+          "roles": [
+            "system",
+            "user"
+          ],
+          "reported": 807,
+          "raw": 797,
+          "baseline_raw": 797
+        },
+        "query-23": {
+          "sha256": "959d98b865f28c44073de373e30d59871e29e2a4762f06056d6394820c6eb798",
+          "roles": [
+            "system",
+            "user"
+          ],
+          "reported": 809,
+          "raw": 799,
+          "baseline_raw": 799
+        },
+        "query-24": {
+          "sha256": "f2210d7234990c9c4b2a7da562c368825a6b4f6117f95ffa275978ebfbc83b68",
+          "roles": [
+            "system",
+            "user"
+          ],
+          "reported": 800,
+          "raw": 790,
+          "baseline_raw": 790
+        },
+        "query-25": {
+          "sha256": "e7fe7b5d54144e0a3d544575d694e836af73fc1e165f470eb24cfab33633eeae",
+          "roles": [
+            "system",
+            "user"
+          ],
+          "reported": 2650,
+          "raw": 2640,
+          "baseline_raw": 2640
+        },
+        "query-26": {
+          "sha256": "a879f5c69d26f341ad346a6bde20b343742c3edb45c07afaaa3de1880a1cba56",
+          "roles": [
+            "system",
+            "user"
+          ],
+          "reported": 2633,
+          "raw": 2623,
+          "baseline_raw": 2623
+        },
+        "query-27": {
+          "sha256": "3c52343bb29525bf25735e5e0cf5143dc5be533f6bd8869ef2ea7e59dbbbe0f1",
+          "roles": [
+            "system",
+            "user"
+          ],
+          "reported": 2636,
+          "raw": 2626,
+          "baseline_raw": 2626
+        },
+        "query-28": {
+          "sha256": "b382dcb238357ee26fbc4acb38d8259e74d0f50621c30e1b83a5b3080431a351",
+          "roles": [
+            "user"
+          ],
+          "reported": 310,
+          "raw": 304,
+          "baseline_raw": 304,
+          "user_message": 310
+        },
+        "query-29": {
+          "sha256": "484ace80a53506c00d1edadee2c2d861822634fe40b2c5d28308f0fde44f2af5",
+          "roles": [
+            "user"
+          ],
+          "reported": 312,
+          "raw": 306,
+          "baseline_raw": 306,
+          "user_message": 312
+        },
+        "query-30": {
+          "sha256": "e9b7e997a451188f7cb81fcacdf7555dac9a9cfd3d2c76515759544c56b109ff",
+          "roles": [
+            "user"
+          ],
+          "reported": 303,
+          "raw": 297,
+          "baseline_raw": 297,
+          "user_message": 303
+        },
+        "query-31": {
+          "sha256": "2f1cc1b3bb0cdffcc129dc8f01f2c44bf0782dc07504dd74ed4efb24d982e176",
+          "roles": [
+            "user"
+          ],
+          "reported": 806,
+          "raw": 800,
+          "baseline_raw": 800,
+          "user_message": 806
+        },
+        "query-32": {
+          "sha256": "3d1da1b2672c6bd167b727b46e84cbab91581c51a507abf7995e0400ee7701fa",
+          "roles": [
+            "user"
+          ],
+          "reported": 808,
+          "raw": 802,
+          "baseline_raw": 802,
+          "user_message": 808
+        },
+        "query-33": {
+          "sha256": "ff714fdbf87ac29481e080dcc31cb105e703210d729b5d8ed3e0c88133379803",
+          "roles": [
+            "user"
+          ],
+          "reported": 799,
+          "raw": 793,
+          "baseline_raw": 793,
+          "user_message": 799
+        },
+        "query-34": {
+          "sha256": "b88536099c68da2e469e3a9629b48fb334d4974bafc959cbf986c71b7a5ffac3",
+          "roles": [
+            "user"
+          ],
+          "reported": 2649,
+          "raw": 2643,
+          "baseline_raw": 2643,
+          "user_message": 2649
+        },
+        "query-35": {
+          "sha256": "b108e3aec6478810323e17d5ad8f5c668c6cddc9eb8176febcd343a46c109180",
+          "roles": [
+            "user"
+          ],
+          "reported": 2632,
+          "raw": 2626,
+          "baseline_raw": 2626,
+          "user_message": 2632
+        },
+        "query-36": {
+          "sha256": "1a492ababe5ea9c2591621eeb36de2ee58b754e0abd41096f69e1f7d5940d405",
+          "roles": [
+            "user"
+          ],
+          "reported": 2635,
+          "raw": 2629,
+          "baseline_raw": 2629,
+          "user_message": 2635
+        }
+      },
+      "single_user_all": {
+        "o200k_with_anchor_exact": 23,
+        "o200k_with_anchor_total_absolute_error": 0,
+        "inputs": 23,
+        "exact": 23,
+        "total_absolute_error": 0,
+        "max_absolute_error": 0
+      },
+      "single_user_common": {
+        "o200k_with_anchor_exact": 12,
+        "o200k_with_anchor_total_absolute_error": 0,
+        "inputs": 12,
+        "exact": 12,
+        "total_absolute_error": 0,
+        "max_absolute_error": 0
+      }
+    },
+    "gpt-6.1-sol": {
+      "file": "gpt-6.1-sol-openrouter-openai-20260930.tar.zst",
+      "sha256": "4718d996673ccd65b1ea52a6acf3444f1ddd7cbdcda5cf21675b804581cf60ec",
+      "provider": "openai",
+      "reasoning_effort": "low",
+      "wire_model": "openai/gpt-6.1-sol",
+      "comparison": true,
+      "raw_method": "inferred:o200k_base",
+      "attempts": 36,
+      "distinct_inputs": 36,
+      "challenges": {
+        "query-01": {
+          "sha256": "c9eacde2b692d8bb29271f60c7effd0c52f0380640e56975a2a05b8c87ffdbcd",
+          "roles": [
+            "user"
+          ],
+          "reported": 141,
+          "raw": 135,
+          "baseline_raw": 135,
+          "user_message": 141
+        },
+        "query-02": {
+          "sha256": "1ebe7d162be3b56849e431a70dbd669282b31e157f13f77d686dc2af494729ac",
+          "roles": [
+            "user"
+          ],
+          "reported": 141,
+          "raw": 135,
+          "baseline_raw": 135,
+          "user_message": 141
+        },
+        "query-03": {
+          "sha256": "f7c063cab6b8ab0ec8868b5095dbe9e7e25d79e5c0c5596a734a4af037e6ca79",
+          "roles": [
+            "user"
+          ],
+          "reported": 142,
+          "raw": 136,
+          "baseline_raw": 136,
+          "user_message": 142
+        },
+        "query-04": {
+          "sha256": "835fe57ad669f603a320c0f56baca403bcb7b353da88c88ee662010e9788d03e",
+          "roles": [
+            "user"
+          ],
+          "reported": 131,
+          "raw": 125,
+          "baseline_raw": 125,
+          "user_message": 131
+        },
+        "query-05": {
+          "sha256": "93073395e144600649e44022583b1aed4e0140cff509463baf96d2ea8c0bce37",
+          "roles": [
+            "user"
+          ],
+          "reported": 139,
+          "raw": 133,
+          "baseline_raw": 133,
+          "user_message": 139
+        },
+        "query-06": {
+          "sha256": "ea7983c562acde86cf3d2d654983e6aa4865acfefb47da3a8bb0ae2468b9147f",
+          "roles": [
+            "user"
+          ],
+          "reported": 140,
+          "raw": 134,
+          "baseline_raw": 134,
+          "user_message": 140
+        },
+        "query-07": {
+          "sha256": "3f3f392000069338e42dc8a4a29ee2475696e2980fb7c429ff2a015cc7366ab3",
+          "roles": [
+            "system",
+            "user"
+          ],
+          "reported": 213,
+          "raw": 203,
+          "baseline_raw": 203
+        },
+        "query-08": {
+          "sha256": "6931e833f7d825392f5b4cc8230d0ae7d2fb8dd370b817778200cbc2bd97aa75",
+          "roles": [
+            "system",
+            "user"
+          ],
+          "reported": 213,
+          "raw": 203,
+          "baseline_raw": 203
+        },
+        "query-09": {
+          "sha256": "24c4d26a331765753bab1b157d49b3fad0e8bda33cb8798399039f72c08367ab",
+          "roles": [
+            "system",
+            "user"
+          ],
+          "reported": 214,
+          "raw": 204,
+          "baseline_raw": 204
+        },
+        "query-10": {
+          "sha256": "dbd0bac6cff157f98a157d86d12e2930293d202e53a33b461a3bd89748f85bb5",
+          "roles": [
+            "user"
+          ],
+          "reported": 183,
+          "raw": 177,
+          "baseline_raw": 177,
+          "user_message": 183
+        },
+        "query-11": {
+          "sha256": "9117a7736488098ed2c70f59baf56c309c121ab0b5a93990386823e5ec879b92",
+          "roles": [
+            "user"
+          ],
+          "reported": 185,
+          "raw": 179,
+          "baseline_raw": 179,
+          "user_message": 185
+        },
+        "query-12": {
+          "sha256": "2bf0810767d6f0dadde7697b0cc8f30fb23bb5e1f07f7c9b00bcf572bef90b1d",
+          "roles": [
+            "user"
+          ],
+          "reported": 176,
+          "raw": 170,
+          "baseline_raw": 170,
+          "user_message": 176
+        },
+        "query-13": {
+          "sha256": "80250bbcab1692e7a4d98e686a22242df4f4d368d48a5d86fe2160a2b5a00a2d",
+          "roles": [
+            "user"
+          ],
+          "reported": 146,
+          "raw": 140,
+          "baseline_raw": 140,
+          "user_message": 146
+        },
+        "query-14": {
+          "sha256": "7a187e0bd88745cc90eaae9adf1f0b898e17e2e53737c74dac3cc7cda994571b",
+          "roles": [
+            "user"
+          ],
+          "reported": 146,
+          "raw": 140,
+          "baseline_raw": 140,
+          "user_message": 146
+        },
+        "query-15": {
+          "sha256": "87c7a8194b9ff6cd85cff6dda2666f3ebd504c7ddc0f821008767a7979ca4998",
+          "roles": [
+            "user"
+          ],
+          "reported": 147,
+          "raw": 141,
+          "baseline_raw": 141,
+          "user_message": 147
+        },
+        "query-16": {
+          "sha256": "f1fa7e84d84ada4adf3dc5929a6e18234bd8293e7fe10980b4e512cb30ae9ae0",
+          "roles": [
+            "user"
+          ],
+          "reported": 141,
+          "raw": 135,
+          "baseline_raw": 135,
+          "user_message": 141
+        },
+        "query-17": {
+          "sha256": "3aa379bbe3ce2511f0b6d8985e5ca79989e1648df08cc786c8799ba3e3fa4064",
+          "roles": [
+            "user"
+          ],
+          "reported": 141,
+          "raw": 135,
+          "baseline_raw": 135,
+          "user_message": 141
+        },
+        "query-18": {
+          "sha256": "1aed8dab83f1765bc4421285ee016675ad4b480c0790039be68b98943ff8cfe5",
+          "roles": [
+            "user"
+          ],
+          "reported": 142,
+          "raw": 136,
+          "baseline_raw": 136,
+          "user_message": 142
+        },
+        "query-19": {
+          "sha256": "cf0f12c007c427c05c5135725a242c7bad87e753f5599cb3237b92b96f51bda5",
+          "roles": [
+            "system",
+            "user"
+          ],
+          "reported": 311,
+          "raw": 301,
+          "baseline_raw": 301
+        },
+        "query-20": {
+          "sha256": "b0db3f28f3665872cbba89d1f15cfd58acef3884366ef83800b8fb48b9d00282",
+          "roles": [
+            "system",
+            "user"
+          ],
+          "reported": 313,
+          "raw": 303,
+          "baseline_raw": 303
+        },
+        "query-21": {
+          "sha256": "ef32d36e543b77d2a339ed3a23c8ec5b6fa98fc200428c77ac2f91b32bdbae48",
+          "roles": [
+            "system",
+            "user"
+          ],
+          "reported": 304,
+          "raw": 294,
+          "baseline_raw": 294
+        },
+        "query-22": {
+          "sha256": "55d3b0dfe5369e8e3d37af66c7839e0a2367f59d799652cb3f52c8c7a719f553",
+          "roles": [
+            "system",
+            "user"
+          ],
+          "reported": 807,
+          "raw": 797,
+          "baseline_raw": 797
+        },
+        "query-23": {
+          "sha256": "959d98b865f28c44073de373e30d59871e29e2a4762f06056d6394820c6eb798",
+          "roles": [
+            "system",
+            "user"
+          ],
+          "reported": 809,
+          "raw": 799,
+          "baseline_raw": 799
+        },
+        "query-24": {
+          "sha256": "f2210d7234990c9c4b2a7da562c368825a6b4f6117f95ffa275978ebfbc83b68",
+          "roles": [
+            "system",
+            "user"
+          ],
+          "reported": 800,
+          "raw": 790,
+          "baseline_raw": 790
+        },
+        "query-25": {
+          "sha256": "e7fe7b5d54144e0a3d544575d694e836af73fc1e165f470eb24cfab33633eeae",
+          "roles": [
+            "system",
+            "user"
+          ],
+          "reported": 2650,
+          "raw": 2640,
+          "baseline_raw": 2640
+        },
+        "query-26": {
+          "sha256": "a879f5c69d26f341ad346a6bde20b343742c3edb45c07afaaa3de1880a1cba56",
+          "roles": [
+            "system",
+            "user"
+          ],
+          "reported": 2633,
+          "raw": 2623,
+          "baseline_raw": 2623
+        },
+        "query-27": {
+          "sha256": "3c52343bb29525bf25735e5e0cf5143dc5be533f6bd8869ef2ea7e59dbbbe0f1",
+          "roles": [
+            "system",
+            "user"
+          ],
+          "reported": 2636,
+          "raw": 2626,
+          "baseline_raw": 2626
+        },
+        "query-28": {
+          "sha256": "b382dcb238357ee26fbc4acb38d8259e74d0f50621c30e1b83a5b3080431a351",
+          "roles": [
+            "user"
+          ],
+          "reported": 310,
+          "raw": 304,
+          "baseline_raw": 304,
+          "user_message": 310
+        },
+        "query-29": {
+          "sha256": "484ace80a53506c00d1edadee2c2d861822634fe40b2c5d28308f0fde44f2af5",
+          "roles": [
+            "user"
+          ],
+          "reported": 312,
+          "raw": 306,
+          "baseline_raw": 306,
+          "user_message": 312
+        },
+        "query-30": {
+          "sha256": "e9b7e997a451188f7cb81fcacdf7555dac9a9cfd3d2c76515759544c56b109ff",
+          "roles": [
+            "user"
+          ],
+          "reported": 303,
+          "raw": 297,
+          "baseline_raw": 297,
+          "user_message": 303
+        },
+        "query-31": {
+          "sha256": "2f1cc1b3bb0cdffcc129dc8f01f2c44bf0782dc07504dd74ed4efb24d982e176",
+          "roles": [
+            "user"
+          ],
+          "reported": 806,
+          "raw": 800,
+          "baseline_raw": 800,
+          "user_message": 806
+        },
+        "query-32": {
+          "sha256": "3d1da1b2672c6bd167b727b46e84cbab91581c51a507abf7995e0400ee7701fa",
+          "roles": [
+            "user"
+          ],
+          "reported": 808,
+          "raw": 802,
+          "baseline_raw": 802,
+          "user_message": 808
+        },
+        "query-33": {
+          "sha256": "ff714fdbf87ac29481e080dcc31cb105e703210d729b5d8ed3e0c88133379803",
+          "roles": [
+            "user"
+          ],
+          "reported": 799,
+          "raw": 793,
+          "baseline_raw": 793,
+          "user_message": 799
+        },
+        "query-34": {
+          "sha256": "b88536099c68da2e469e3a9629b48fb334d4974bafc959cbf986c71b7a5ffac3",
+          "roles": [
+            "user"
+          ],
+          "reported": 2649,
+          "raw": 2643,
+          "baseline_raw": 2643,
+          "user_message": 2649
+        },
+        "query-35": {
+          "sha256": "b108e3aec6478810323e17d5ad8f5c668c6cddc9eb8176febcd343a46c109180",
+          "roles": [
+            "user"
+          ],
+          "reported": 2632,
+          "raw": 2626,
+          "baseline_raw": 2626,
+          "user_message": 2632
+        },
+        "query-36": {
+          "sha256": "1a492ababe5ea9c2591621eeb36de2ee58b754e0abd41096f69e1f7d5940d405",
+          "roles": [
+            "user"
+          ],
+          "reported": 2635,
+          "raw": 2629,
+          "baseline_raw": 2629,
+          "user_message": 2635
+        }
+      },
+      "single_user_all": {
+        "o200k_with_anchor_exact": 24,
+        "o200k_with_anchor_total_absolute_error": 0,
+        "inputs": 24,
+        "exact": 24,
+        "total_absolute_error": 0,
+        "max_absolute_error": 0
+      },
+      "single_user_common": {
+        "o200k_with_anchor_exact": 12,
+        "o200k_with_anchor_total_absolute_error": 0,
+        "inputs": 12,
+        "exact": 12,
+        "total_absolute_error": 0,
+        "max_absolute_error": 0
+      }
+    },
+    "gpt-6.1-terra": {
+      "file": "gpt-6.1-terra-openrouter-openai-low-20261027.tar.zst",
+      "sha256": "2a8c2da57658e5662915f2e199788987d6cf98c494ed1c9e238c4a7565020f70",
+      "provider": "openai",
+      "reasoning_effort": "low",
+      "wire_model": "openai/gpt-6.1-terra",
+      "comparison": true,
+      "raw_method": "inferred:o200k_base",
+      "attempts": 36,
+      "distinct_inputs": 36,
+      "challenges": {
+        "query-01": {
+          "sha256": "c9eacde2b692d8bb29271f60c7effd0c52f0380640e56975a2a05b8c87ffdbcd",
+          "roles": [
+            "user"
+          ],
+          "reported": 141,
+          "raw": 135,
+          "baseline_raw": 135,
+          "user_message": 141
+        },
+        "query-02": {
+          "sha256": "1ebe7d162be3b56849e431a70dbd669282b31e157f13f77d686dc2af494729ac",
+          "roles": [
+            "user"
+          ],
+          "reported": 141,
+          "raw": 135,
+          "baseline_raw": 135,
+          "user_message": 141
+        },
+        "query-03": {
+          "sha256": "f7c063cab6b8ab0ec8868b5095dbe9e7e25d79e5c0c5596a734a4af037e6ca79",
+          "roles": [
+            "user"
+          ],
+          "reported": 142,
+          "raw": 136,
+          "baseline_raw": 136,
+          "user_message": 142
+        },
+        "query-04": {
+          "sha256": "835fe57ad669f603a320c0f56baca403bcb7b353da88c88ee662010e9788d03e",
+          "roles": [
+            "user"
+          ],
+          "reported": 131,
+          "raw": 125,
+          "baseline_raw": 125,
+          "user_message": 131
+        },
+        "query-05": {
+          "sha256": "93073395e144600649e44022583b1aed4e0140cff509463baf96d2ea8c0bce37",
+          "roles": [
+            "user"
+          ],
+          "reported": 139,
+          "raw": 133,
+          "baseline_raw": 133,
+          "user_message": 139
+        },
+        "query-06": {
+          "sha256": "ea7983c562acde86cf3d2d654983e6aa4865acfefb47da3a8bb0ae2468b9147f",
+          "roles": [
+            "user"
+          ],
+          "reported": 140,
+          "raw": 134,
+          "baseline_raw": 134,
+          "user_message": 140
+        },
+        "query-07": {
+          "sha256": "3f3f392000069338e42dc8a4a29ee2475696e2980fb7c429ff2a015cc7366ab3",
+          "roles": [
+            "system",
+            "user"
+          ],
+          "reported": 213,
+          "raw": 203,
+          "baseline_raw": 203
+        },
+        "query-08": {
+          "sha256": "6931e833f7d825392f5b4cc8230d0ae7d2fb8dd370b817778200cbc2bd97aa75",
+          "roles": [
+            "system",
+            "user"
+          ],
+          "reported": 213,
+          "raw": 203,
+          "baseline_raw": 203
+        },
+        "query-09": {
+          "sha256": "24c4d26a331765753bab1b157d49b3fad0e8bda33cb8798399039f72c08367ab",
+          "roles": [
+            "system",
+            "user"
+          ],
+          "reported": 214,
+          "raw": 204,
+          "baseline_raw": 204
+        },
+        "query-10": {
+          "sha256": "dbd0bac6cff157f98a157d86d12e2930293d202e53a33b461a3bd89748f85bb5",
+          "roles": [
+            "user"
+          ],
+          "reported": 183,
+          "raw": 177,
+          "baseline_raw": 177,
+          "user_message": 183
+        },
+        "query-11": {
+          "sha256": "9117a7736488098ed2c70f59baf56c309c121ab0b5a93990386823e5ec879b92",
+          "roles": [
+            "user"
+          ],
+          "reported": 185,
+          "raw": 179,
+          "baseline_raw": 179,
+          "user_message": 185
+        },
+        "query-12": {
+          "sha256": "2bf0810767d6f0dadde7697b0cc8f30fb23bb5e1f07f7c9b00bcf572bef90b1d",
+          "roles": [
+            "user"
+          ],
+          "reported": 176,
+          "raw": 170,
+          "baseline_raw": 170,
+          "user_message": 176
+        },
+        "query-13": {
+          "sha256": "80250bbcab1692e7a4d98e686a22242df4f4d368d48a5d86fe2160a2b5a00a2d",
+          "roles": [
+            "user"
+          ],
+          "reported": 146,
+          "raw": 140,
+          "baseline_raw": 140,
+          "user_message": 146
+        },
+        "query-14": {
+          "sha256": "7a187e0bd88745cc90eaae9adf1f0b898e17e2e53737c74dac3cc7cda994571b",
+          "roles": [
+            "user"
+          ],
+          "reported": 146,
+          "raw": 140,
+          "baseline_raw": 140,
+          "user_message": 146
+        },
+        "query-15": {
+          "sha256": "87c7a8194b9ff6cd85cff6dda2666f3ebd504c7ddc0f821008767a7979ca4998",
+          "roles": [
+            "user"
+          ],
+          "reported": 147,
+          "raw": 141,
+          "baseline_raw": 141,
+          "user_message": 147
+        },
+        "query-16": {
+          "sha256": "f1fa7e84d84ada4adf3dc5929a6e18234bd8293e7fe10980b4e512cb30ae9ae0",
+          "roles": [
+            "user"
+          ],
+          "reported": 141,
+          "raw": 135,
+          "baseline_raw": 135,
+          "user_message": 141
+        },
+        "query-17": {
+          "sha256": "3aa379bbe3ce2511f0b6d8985e5ca79989e1648df08cc786c8799ba3e3fa4064",
+          "roles": [
+            "user"
+          ],
+          "reported": 141,
+          "raw": 135,
+          "baseline_raw": 135,
+          "user_message": 141
+        },
+        "query-18": {
+          "sha256": "1aed8dab83f1765bc4421285ee016675ad4b480c0790039be68b98943ff8cfe5",
+          "roles": [
+            "user"
+          ],
+          "reported": 142,
+          "raw": 136,
+          "baseline_raw": 136,
+          "user_message": 142
+        },
+        "query-19": {
+          "sha256": "cf0f12c007c427c05c5135725a242c7bad87e753f5599cb3237b92b96f51bda5",
+          "roles": [
+            "system",
+            "user"
+          ],
+          "reported": 311,
+          "raw": 301,
+          "baseline_raw": 301
+        },
+        "query-20": {
+          "sha256": "b0db3f28f3665872cbba89d1f15cfd58acef3884366ef83800b8fb48b9d00282",
+          "roles": [
+            "system",
+            "user"
+          ],
+          "reported": 313,
+          "raw": 303,
+          "baseline_raw": 303
+        },
+        "query-21": {
+          "sha256": "ef32d36e543b77d2a339ed3a23c8ec5b6fa98fc200428c77ac2f91b32bdbae48",
+          "roles": [
+            "system",
+            "user"
+          ],
+          "reported": 304,
+          "raw": 294,
+          "baseline_raw": 294
+        },
+        "query-22": {
+          "sha256": "55d3b0dfe5369e8e3d37af66c7839e0a2367f59d799652cb3f52c8c7a719f553",
+          "roles": [
+            "system",
+            "user"
+          ],
+          "reported": 807,
+          "raw": 797,
+          "baseline_raw": 797
+        },
+        "query-23": {
+          "sha256": "959d98b865f28c44073de373e30d59871e29e2a4762f06056d6394820c6eb798",
+          "roles": [
+            "system",
+            "user"
+          ],
+          "reported": 809,
+          "raw": 799,
+          "baseline_raw": 799
+        },
+        "query-24": {
+          "sha256": "f2210d7234990c9c4b2a7da562c368825a6b4f6117f95ffa275978ebfbc83b68",
+          "roles": [
+            "system",
+            "user"
+          ],
+          "reported": 800,
+          "raw": 790,
+          "baseline_raw": 790
+        },
+        "query-25": {
+          "sha256": "e7fe7b5d54144e0a3d544575d694e836af73fc1e165f470eb24cfab33633eeae",
+          "roles": [
+            "system",
+            "user"
+          ],
+          "reported": 2650,
+          "raw": 2640,
+          "baseline_raw": 2640
+        },
+        "query-26": {
+          "sha256": "a879f5c69d26f341ad346a6bde20b343742c3edb45c07afaaa3de1880a1cba56",
+          "roles": [
+            "system",
+            "user"
+          ],
+          "reported": 2633,
+          "raw": 2623,
+          "baseline_raw": 2623
+        },
+        "query-27": {
+          "sha256": "3c52343bb29525bf25735e5e0cf5143dc5be533f6bd8869ef2ea7e59dbbbe0f1",
+          "roles": [
+            "system",
+            "user"
+          ],
+          "reported": 2636,
+          "raw": 2626,
+          "baseline_raw": 2626
+        },
+        "query-28": {
+          "sha256": "b382dcb238357ee26fbc4acb38d8259e74d0f50621c30e1b83a5b3080431a351",
+          "roles": [
+            "user"
+          ],
+          "reported": 310,
+          "raw": 304,
+          "baseline_raw": 304,
+          "user_message": 310
+        },
+        "query-29": {
+          "sha256": "484ace80a53506c00d1edadee2c2d861822634fe40b2c5d28308f0fde44f2af5",
+          "roles": [
+            "user"
+          ],
+          "reported": 312,
+          "raw": 306,
+          "baseline_raw": 306,
+          "user_message": 312
+        },
+        "query-30": {
+          "sha256": "e9b7e997a451188f7cb81fcacdf7555dac9a9cfd3d2c76515759544c56b109ff",
+          "roles": [
+            "user"
+          ],
+          "reported": 303,
+          "raw": 297,
+          "baseline_raw": 297,
+          "user_message": 303
+        },
+        "query-31": {
+          "sha256": "2f1cc1b3bb0cdffcc129dc8f01f2c44bf0782dc07504dd74ed4efb24d982e176",
+          "roles": [
+            "user"
+          ],
+          "reported": 806,
+          "raw": 800,
+          "baseline_raw": 800,
+          "user_message": 806
+        },
+        "query-32": {
+          "sha256": "3d1da1b2672c6bd167b727b46e84cbab91581c51a507abf7995e0400ee7701fa",
+          "roles": [
+            "user"
+          ],
+          "reported": 808,
+          "raw": 802,
+          "baseline_raw": 802,
+          "user_message": 808
+        },
+        "query-33": {
+          "sha256": "ff714fdbf87ac29481e080dcc31cb105e703210d729b5d8ed3e0c88133379803",
+          "roles": [
+            "user"
+          ],
+          "reported": 799,
+          "raw": 793,
+          "baseline_raw": 793,
+          "user_message": 799
+        },
+        "query-34": {
+          "sha256": "b88536099c68da2e469e3a9629b48fb334d4974bafc959cbf986c71b7a5ffac3",
+          "roles": [
+            "user"
+          ],
+          "reported": 2649,
+          "raw": 2643,
+          "baseline_raw": 2643,
+          "user_message": 2649
+        },
+        "query-35": {
+          "sha256": "b108e3aec6478810323e17d5ad8f5c668c6cddc9eb8176febcd343a46c109180",
+          "roles": [
+            "user"
+          ],
+          "reported": 2632,
+          "raw": 2626,
+          "baseline_raw": 2626,
+          "user_message": 2632
+        },
+        "query-36": {
+          "sha256": "1a492ababe5ea9c2591621eeb36de2ee58b754e0abd41096f69e1f7d5940d405",
+          "roles": [
+            "user"
+          ],
+          "reported": 2635,
+          "raw": 2629,
+          "baseline_raw": 2629,
+          "user_message": 2635
+        }
+      },
+      "single_user_all": {
+        "o200k_with_anchor_exact": 24,
+        "o200k_with_anchor_total_absolute_error": 0,
+        "inputs": 24,
+        "exact": 24,
+        "total_absolute_error": 0,
+        "max_absolute_error": 0
+      },
+      "single_user_common": {
+        "o200k_with_anchor_exact": 12,
+        "o200k_with_anchor_total_absolute_error": 0,
+        "inputs": 12,
+        "exact": 12,
+        "total_absolute_error": 0,
+        "max_absolute_error": 0
+      }
     }
   },
   "independent": {

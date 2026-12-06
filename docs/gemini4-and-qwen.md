@@ -91,3 +91,24 @@ For 2.5 Flash Lite the latest audio fixture also contains one second of actual 1
 ```sh
 python scripts/score_gemini_sdk_archive.py --repo ./braintrust-sdk-python --cache ./tokenizers --output ./gemini-sdk-archive.json
 ```
+
+## The same prompts on twelve Gemini routes
+
+A November 19 collection sent 36 English and Chinese challenges to Gemini 4 Argon, Carbon, Hydrogen and Neon on OpenRouter, selecting Google AI Studio, Vertex US and Vertex Global for each. All requests used low reasoning effort. Every one of the 36 message bodies had the same reported input count on all twelve routes. The 432 model/route/input observations represent **36 distinct prompts**. Of 442 attempts, six additional streams reported input usage before a retry and four had no saved stream. The six observed retry totals agreed. An independent English and Japanese reading corpus showed equal totals across the four models on 98/100 prompts. [Pinned public collection](https://github.com/Ikaleio/lm-detector-collections/releases/tag/archive-2026-12-05) · [Results and input hashes](gemini-route-resample.json)
+
+This provides a direct test of whether the local errors on these inputs came from provider routing. Changing routes left the counts unchanged. For Argon, Carbon and Hydrogen, the existing single-user estimate ran one token high on twelve prompts, six high on four, eight high on four and nine high on four. We also compared raw-token differences by matching the first prompt of each shape, then predicting the others with the resulting fixed offset. The table counts each prompt once.
+
+| Raw counter | Exact on 23 other user prompts | Total absolute error | Exact on 11 other system-plus-user prompts | Total absolute error |
+| --- | ---: | ---: | ---: | ---: |
+| Gemini 4 reconstruction | 11 | 80 | 2 | 42 |
+| Gemma 2 (current Neon proxy) | 11 | 106 | 2 | 77 |
+| Gemma 3 | 12 | 82 | 2 | 65 |
+| o200k_base | 7 | 261 | 1 | 183 |
+
+The Gemini 4 reconstruction produced the smallest total error here. Gemma 2 performed better on the separate Neon poker holdout. Exact tokenizer identity and unseen-input accuracy remain open for Neon. [Neon poker comparison](gemini4-vocabulary-results.json) · [Chapter-disjoint reading comparison](reading-validation.md)
+
+To replay, provision the tokenizers for `gemini-4-argon`, `gemini-4-neon` and `gemini-2.5-pro`, set `LEXCOUNT_LIBRARY` to the compiled library, and install the zstd CLI. The fetch flag downloads the public archive. Later runs work offline.
+
+```sh
+python scripts/score_gemini_route_resample.py --archives ./recordings --cache ./tokenizers --fetch --output ./gemini-route-resample.json
+```

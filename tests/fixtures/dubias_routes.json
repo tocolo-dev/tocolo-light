@@ -110,5 +110,75 @@
     "protocol": "responses",
     "endpoint": "https://openrouter.ai/api/v1/responses",
     "comparison": true
+  },
+  "deepseek-v4-flash": {
+    "file": "deepseek-v4.1-flash-official-20260926.tar.zst",
+    "sha256": "96177adf5d4a4fb3e39e1017d181132ba2fa3acdd65fb771efb699ce1e139800",
+    "provider": "deepseek",
+    "reasoning_effort": null,
+    "wire_model": "deepseek/deepseek-v4.1-flash",
+    "comparison": true
+  },
+  "deepseek-flash": {
+    "file": "deepseek-v4.1-flash-1017-openrouter-deepseek-low-20261017.tar.zst",
+    "sha256": "f80c6c482757e0df7fea74977573b65991259d6e5f54734c705c38250e43ef81",
+    "provider": "deepseek",
+    "reasoning_effort": "low",
+    "wire_model": "deepseek/deepseek-v4.1-flash",
+    "comparison": true
+  },
+  "glm-5.3-flash": {
+    "file": "glm-5.3-flash-z-ai.tar.zst",
+    "sha256": "311355c5a3b4cb52e598ca18e48ec0f8885a8020dbcd49174f8379e643c20579",
+    "provider": "z-ai/fp8",
+    "reasoning_effort": null,
+    "wire_model": "z-ai/glm-5.3-flash",
+    "comparison": true
+  },
+  "glm-5.3-flashx": {
+    "file": "glm-5.3-flashx-z-ai.tar.zst",
+    "sha256": "43abd515ca9a46ac781ff794a8cdc8191af8aeedacbff4b9bdd5dc2cb14699bb",
+    "provider": "z-ai/fp8",
+    "reasoning_effort": null,
+    "wire_model": "z-ai/glm-5.3-flashx",
+    "comparison": true
+  },
+  "gpt-6-astra": {
+    "file": "gpt-6-astra-openai-direct-20260930.tar.zst",
+    "sha256": "13f997a41162ab119951ab04bcbb8c92c22be859372c9520e991cbd5bd3fb0e2",
+    "provider": "openai",
+    "reasoning_effort": "low",
+    "wire_model": "gpt-6-astra",
+    "comparison": true,
+    "protocol": "responses",
+    "endpoint": "https://api.openai.com/v1/responses",
+    "channel": "openai/direct"
+  },
+  "gpt-6-sol": {
+    "file": "gpt-6-sol-openai-direct-20260928.tar.zst",
+    "sha256": "8141aeb14e45445cd1eeb2c44d78684a7c9d9b0d8c88a5cabbb24bb61b86d32f",
+    "provider": "openai",
+    "reasoning_effort": "low",
+    "wire_model": "gpt-6-sol",
+    "comparison": true,
+    "protocol": "responses",
+    "endpoint": "https://api.openai.com/v1/responses",
+    "channel": "openai/direct"
+  },
+  "gpt-6.1-sol": {
+    "file": "gpt-6.1-sol-openrouter-openai-20260930.tar.zst",
+    "sha256": "4718d996673ccd65b1ea52a6acf3444f1ddd7cbdcda5cf21675b804581cf60ec",
+    "provider": "openai",
+    "reasoning_effort": "low",
+    "wire_model": "openai/gpt-6.1-sol",
+    "comparison": true
+  },
+  "gpt-6.1-terra": {
+    "file": "gpt-6.1-terra-openrouter-openai-low-20261027.tar.zst",
+    "sha256": "2a8c2da57658e5662915f2e199788987d6cf98c494ed1c9e238c4a7565020f70",
+    "provider": "openai",
+    "reasoning_effort": "low",
+    "wire_model": "openai/gpt-6.1-terra",
+    "comparison": true
   }
 }

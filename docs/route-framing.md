@@ -44,3 +44,16 @@ Three more routes have complete Responses request bodies and matching terminal i
 | `gpt-6.2-sol` | +6, 24/24 | +10, 12/12 |
 
 The GLM counter requires the pinned GLM‑5.3 tokenizer and reports an estimate. The GLM single-user offset was derived from this archive. The GPT profiles already used a six-token frame before this comparison. The two-field results are observations for those request shapes. The package method accepts a single user string.
+
+## DeepSeek, GLM and GPT
+
+Four more Chat Completions recording sets test the newly implemented DeepSeek and GLM checkpoint templates. The two DeepSeek sets both requested `deepseek/deepseek-v4.1-flash` with DeepSeek as the provider. The first was recorded in September with effort omitted. The second was recorded in October with low reasoning effort. We used one Lexcount alias for each replay. They select the same checkpoint template. Both GLM sets selected Z.ai FP8 with effort omitted. [Recording files, route settings and input counts](dubias-route-results.json)
+
+| Wire model or recording | Distinct user-only matches | Extra tokens above raw content, one user | Extra tokens above raw contents, system plus user |
+| --- | ---: | ---: | ---: |
+| DeepSeek V4.1 Flash, September | 24/24 | 30 | 30 on 12/12 |
+| DeepSeek V4.1 Flash, October | 24/24 | 30 | 30 on 12/12 |
+| GLM‑5.3 Flash | 24/24 | 12 | 13 on 12/12 |
+| GLM‑5.3 FlashX | 24/24 | 12 | 13 on 12/12 |
+
+The existing GPT estimates also matched all available single-user totals in four additional recordings. Direct OpenAI Responses returned raw content plus six on 24/24 GPT‑6 Astra and 23/23 GPT‑6 Sol inputs. Two Sol requests lacked a usable input total. OpenRouter’s OpenAI Chat Completions route returned the same offset on 24/24 user inputs for both GPT‑6.1 Sol and Terra. All four recordings selected low reasoning effort. With a system instruction the observed offset was ten. [Usage and missing observations](dubias-route-results.json)

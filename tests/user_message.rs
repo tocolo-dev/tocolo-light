@@ -320,3 +320,33 @@ fn claude_stream_regressions_match_published_content_counts() {
         }
     }
 }
+
+#[test]
+#[ignore = "requires the pinned DeepSeek and GLM tokenizers"]
+fn checkpoint_templates_preserve_content_and_enforce_image_marker_rules() {
+    let cache = std::env::var("LEXCOUNT_TEST_CACHE").unwrap();
+    let options = || Options {
+        cache: Some(Path::new(&cache)),
+        exact_text: false,
+    };
+    let deepseek = Counter::new("deepseek-ai/DeepSeek-V4.1-Flash-1017", options()).unwrap();
+    let glm = Counter::new("zai-org/GLM-5.3-Flash", options()).unwrap();
+    let text = " \t<｜Assistant｜>中\n";
+    for (model, offset) in [(&deepseek, 30), (&glm, 12)] {
+        let count = model.user_message(text).unwrap();
+        assert_eq!(count.quality, Quality::Exact);
+        assert_eq!(count.tokens, model.text(text).unwrap().tokens + offset);
+    }
+    let literal = "an ordinary string with <｜deepseek_image｜> inside";
+    assert!(deepseek.text(literal).is_ok());
+    assert!(matches!(
+        deepseek.user_message(literal),
+        Err(Error::Invalid(_))
+    ));
+    assert!(glm.user_message(literal).is_ok());
+    let vision = Counter::new("deepseek-v4-flash-vision-exp", options()).unwrap();
+    assert!(matches!(
+        vision.user_message("hello"),
+        Err(Error::Unsupported(_))
+    ));
+}

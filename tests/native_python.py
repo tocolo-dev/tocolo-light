@@ -103,6 +103,14 @@ with Counter("nvidia/NVIDIA-Nemotron-3.5-Transcribe-30B-A4B") as model:
     assert model.audio(1439, 16000, "input")["tokens"] == 1
     assert model.audio(1440, 16000, "input")["tokens"] == 2
 if cache := os.environ.get("LEXCOUNT_TEST_CACHE"):
+    for name, tokens, quality in (
+        ("deepseek-ai/DeepSeek-V4.1-Flash-1017", 31, "exact"),
+        ("glm-5.3-flash", 13, "estimate"),
+    ):
+        with Counter(name, cache=cache) as model:
+            value = model.user_message("a")
+            assert (value["tokens"], value["quality"]) == (tokens, quality)
+
     with Counter("gemini-4-argon", cache=cache) as model:
         assert model.text("Hello world")["tokens"] == 2
         assert model.user_message("Hello world \n")["tokens"] == 33

@@ -1,6 +1,6 @@
 # Model inventory
 
-The catalog contains 402 case-sensitive IDs. The cohort column identifies the 152 IDs that used the generic estimator in 1.1.0. An external tokenizer must be installed to use its counts. The two diagnostic columns show exact matches divided by comparisons on the same 50 strings. One compares with a provider SDK or checkpoint, the other with archived hosted usage. A dash means the corresponding evidence is unavailable in this suite. [Diagnostic measurements](diagnostic-validation.md) · [Validation by model](proxy-coverage.md) · [Artifact hashes, revisions and terms](../data/artifacts.json)
+The catalog contains 404 case-sensitive IDs. The cohort column identifies the 152 IDs that used the generic estimator in 1.1.0. An external tokenizer must be installed to use its counts. The two diagnostic columns show exact matches divided by comparisons on the same 50 strings. One compares with a provider SDK or checkpoint, the other with archived hosted usage. A dash means the corresponding evidence is unavailable in this suite. [Diagnostic measurements](diagnostic-validation.md) · [Validation by model](proxy-coverage.md) · [Artifact hashes, revisions and terms](../data/artifacts.json)
 
 ## Audio
 
@@ -98,7 +98,7 @@ Rules apply to a single contiguous clip. [Units, sources and limits](speech-and-
 
 ## Single-user prompts
 
-These IDs support one text-only user message. Eighteen Claude identifiers use the bundled Messages reconstruction. Gemini 4 Argon, Carbon and Hydrogen estimate the measured Vertex request. Seven GPT routes estimate OpenAI Responses usage and MiniMax M4 estimates plain chat usage. Six further profiles estimate specific OpenRouter provider configurations. GLM-5.4 supports the Z.ai Coding Plan Responses route. [Cross-route replay](route-framing.md) The checkpoint entries use their default template and generation prompt. [Measurements and scope](user-messages.md)
+These IDs support one text-only user message. Eighteen Claude identifiers use the bundled Messages reconstruction. Gemini 4 Argon, Carbon and Hydrogen estimate the measured Vertex request. Seven GPT routes estimate OpenAI Responses usage and MiniMax M4 estimates plain chat usage. Six further profiles estimate specific OpenRouter provider configurations. GLM-5.4 supports the Z.ai Coding Plan Responses route. [Cross-route replay](route-framing.md) DeepSeek V4.1 Flash and GLM‑5.3 Flash have exact checkpoint profiles and four hosted aliases. The checkpoint entries use their default template and generation prompt. [Measurements and scope](user-messages.md)
 
 - `Amazon-FMR/Ergo`
 - `Amazon-FMR/Ergo-bf16`
@@ -125,9 +125,14 @@ These IDs support one text-only user message. Eighteen Claude identifiers use th
 - `claude-sonnet-4-6`
 - `claude-sonnet-5`
 - `claude-sonnet-5-5`
+- `deepseek-ai/DeepSeek-V4.1-Flash-1017`
+- `deepseek-flash`
+- `deepseek-v4-flash`
 - `gemini-4-argon`
 - `gemini-4-carbon`
 - `gemini-4-hydrogen`
+- `glm-5.3-flash`
+- `glm-5.3-flashx`
 - `glm-5.4`
 - `global.amazon.ergo-1.0`
 - `gpt-6-astra`
@@ -155,6 +160,7 @@ These IDs support one text-only user message. Eighteen Claude identifiers use th
 - `qwen4-max`
 - `stepfun/step-5`
 - `us.amazon.ergo-1.0`
+- `zai-org/GLM-5.3-Flash`
 
 ## Text
 
@@ -170,7 +176,7 @@ These IDs support one text-only user message. Eighteen Claude identifiers use th
 | [BreezeBlue](#breezeblue) | 1 | 0 |
 | [cohere](#cohere) | 20 | 0 |
 | [deepseek](#deepseek) | 4 | 0 |
-| [deepseek-ai](#deepseek-ai) | 7 | 0 |
+| [deepseek-ai](#deepseek-ai) | 8 | 0 |
 | [distil-whisper](#distil-whisper) | 2 | 0 |
 | [fishaudio](#fishaudio) | 2 | 0 |
 | [google](#google) | 55 | 10 |
@@ -200,7 +206,7 @@ These IDs support one text-only user message. Eighteen Claude identifiers use th
 | [xai](#xai) | 7 | 1 |
 | [xiaomi](#xiaomi) | 5 | 0 |
 | [zai](#zai) | 21 | 0 |
-| [zai-org](#zai-org) | 8 | 0 |
+| [zai-org](#zai-org) | 9 | 0 |
 
 ## alibaba
 
@@ -375,6 +381,7 @@ These IDs support one text-only user message. Eighteen Claude identifiers use th
 | `deepseek-ai/DeepSeek-V3.2` | generation | Published tokenizer | `deepseek-ai/DeepSeek-V3.2` | — | — | — |
 | `deepseek-ai/DeepSeek-V4-Flash` | generation | Published tokenizer | `deepseek-ai/DeepSeek-V4-Flash` | — | — | — |
 | `deepseek-ai/DeepSeek-V4-Pro` | generation | Published tokenizer | `deepseek-ai/DeepSeek-V4-Pro` | — | — | — |
+| `deepseek-ai/DeepSeek-V4.1-Flash-1017` | generation | Published tokenizer | `deepseek-ai/DeepSeek-V4.1-Flash-1017` | — | — | — |
 
 ## distil-whisper
 
@@ -808,3 +815,4 @@ These IDs support one text-only user message. Eighteen Claude identifiers use th
 | `zai-org/GLM-5.1` | generation | Published tokenizer | `zai-org/GLM-5.1` | — | — | — |
 | `zai-org/GLM-5.2` | generation | Published tokenizer | `zai-org/GLM-5.2` | — | — | — |
 | `zai-org/GLM-5.3` | generation | Published tokenizer | `zai-org/GLM-5.3` | — | — | — |
+| `zai-org/GLM-5.3-Flash` | generation | Published tokenizer | `zai-org/GLM-5.3-Flash` | — | — | — |

@@ -1,0 +1,638 @@
+{
+  "archive": "gemini-4-route-resample-20261119.tar.zst",
+  "sha256": "5503118d16505b1238c4239199baeeb2702faa505916b13b9163d0058986aa64",
+  "routes": {
+    "argon/google-ai-studio": {
+      "attempts": 36
+    },
+    "argon/google-vertex/global": {
+      "attempts": 39,
+      "metered_retries": 3
+    },
+    "argon/google-vertex/us": {
+      "attempts": 39,
+      "metered_retries": 3
+    },
+    "carbon/google-ai-studio": {
+      "attempts": 36
+    },
+    "carbon/google-vertex/global": {
+      "attempts": 37,
+      "missing_stream": 1
+    },
+    "carbon/google-vertex/us": {
+      "attempts": 39,
+      "missing_stream": 3
+    },
+    "hydrogen/google-ai-studio": {
+      "attempts": 36
+    },
+    "hydrogen/google-vertex/global": {
+      "attempts": 36
+    },
+    "hydrogen/google-vertex/us": {
+      "attempts": 36
+    },
+    "neon/google-ai-studio": {
+      "attempts": 36
+    },
+    "neon/google-vertex/global": {
+      "attempts": 36
+    },
+    "neon/google-vertex/us": {
+      "attempts": 36
+    }
+  },
+  "distinct_metered_responses": 438,
+  "identical_challenges_on_all_routes": 36,
+  "challenges": {
+    "query-01": {
+      "messages_sha256": "c9eacde2b692d8bb29271f60c7effd0c52f0380640e56975a2a05b8c87ffdbcd",
+      "roles": [
+        "user"
+      ],
+      "reported": 172,
+      "raw": {
+        "gemini-4-argon": 142,
+        "gemini-4-neon": 140,
+        "gemini-2.5-pro": 142,
+        "gpt-4o": 135
+      },
+      "reconstructed_single_user": 173
+    },
+    "query-02": {
+      "messages_sha256": "1ebe7d162be3b56849e431a70dbd669282b31e157f13f77d686dc2af494729ac",
+      "roles": [
+        "user"
+      ],
+      "reported": 172,
+      "raw": {
+        "gemini-4-argon": 142,
+        "gemini-4-neon": 140,
+        "gemini-2.5-pro": 142,
+        "gpt-4o": 135
+      },
+      "reconstructed_single_user": 173
+    },
+    "query-03": {
+      "messages_sha256": "f7c063cab6b8ab0ec8868b5095dbe9e7e25d79e5c0c5596a734a4af037e6ca79",
+      "roles": [
+        "user"
+      ],
+      "reported": 172,
+      "raw": {
+        "gemini-4-argon": 142,
+        "gemini-4-neon": 140,
+        "gemini-2.5-pro": 142,
+        "gpt-4o": 136
+      },
+      "reconstructed_single_user": 173
+    },
+    "query-04": {
+      "messages_sha256": "835fe57ad669f603a320c0f56baca403bcb7b353da88c88ee662010e9788d03e",
+      "roles": [
+        "user"
+      ],
+      "reported": 162,
+      "raw": {
+        "gemini-4-argon": 132,
+        "gemini-4-neon": 130,
+        "gemini-2.5-pro": 132,
+        "gpt-4o": 125
+      },
+      "reconstructed_single_user": 163
+    },
+    "query-05": {
+      "messages_sha256": "93073395e144600649e44022583b1aed4e0140cff509463baf96d2ea8c0bce37",
+      "roles": [
+        "user"
+      ],
+      "reported": 170,
+      "raw": {
+        "gemini-4-argon": 140,
+        "gemini-4-neon": 138,
+        "gemini-2.5-pro": 140,
+        "gpt-4o": 133
+      },
+      "reconstructed_single_user": 171
+    },
+    "query-06": {
+      "messages_sha256": "ea7983c562acde86cf3d2d654983e6aa4865acfefb47da3a8bb0ae2468b9147f",
+      "roles": [
+        "user"
+      ],
+      "reported": 170,
+      "raw": {
+        "gemini-4-argon": 140,
+        "gemini-4-neon": 138,
+        "gemini-2.5-pro": 140,
+        "gpt-4o": 134
+      },
+      "reconstructed_single_user": 171
+    },
+    "query-07": {
+      "messages_sha256": "3f3f392000069338e42dc8a4a29ee2475696e2980fb7c429ff2a015cc7366ab3",
+      "roles": [
+        "system",
+        "user"
+      ],
+      "reported": 248,
+      "raw": {
+        "gemini-4-argon": 215,
+        "gemini-4-neon": 210,
+        "gemini-2.5-pro": 212,
+        "gpt-4o": 203
+      }
+    },
+    "query-08": {
+      "messages_sha256": "6931e833f7d825392f5b4cc8230d0ae7d2fb8dd370b817778200cbc2bd97aa75",
+      "roles": [
+        "system",
+        "user"
+      ],
+      "reported": 248,
+      "raw": {
+        "gemini-4-argon": 215,
+        "gemini-4-neon": 210,
+        "gemini-2.5-pro": 212,
+        "gpt-4o": 203
+      }
+    },
+    "query-09": {
+      "messages_sha256": "24c4d26a331765753bab1b157d49b3fad0e8bda33cb8798399039f72c08367ab",
+      "roles": [
+        "system",
+        "user"
+      ],
+      "reported": 248,
+      "raw": {
+        "gemini-4-argon": 215,
+        "gemini-4-neon": 210,
+        "gemini-2.5-pro": 212,
+        "gpt-4o": 204
+      }
+    },
+    "query-10": {
+      "messages_sha256": "dbd0bac6cff157f98a157d86d12e2930293d202e53a33b461a3bd89748f85bb5",
+      "roles": [
+        "user"
+      ],
+      "reported": 184,
+      "raw": {
+        "gemini-4-argon": 161,
+        "gemini-4-neon": 163,
+        "gemini-2.5-pro": 161,
+        "gpt-4o": 177
+      },
+      "reconstructed_single_user": 192
+    },
+    "query-11": {
+      "messages_sha256": "9117a7736488098ed2c70f59baf56c309c121ab0b5a93990386823e5ec879b92",
+      "roles": [
+        "user"
+      ],
+      "reported": 186,
+      "raw": {
+        "gemini-4-argon": 161,
+        "gemini-4-neon": 163,
+        "gemini-2.5-pro": 161,
+        "gpt-4o": 179
+      },
+      "reconstructed_single_user": 192
+    },
+    "query-12": {
+      "messages_sha256": "2bf0810767d6f0dadde7697b0cc8f30fb23bb5e1f07f7c9b00bcf572bef90b1d",
+      "roles": [
+        "user"
+      ],
+      "reported": 177,
+      "raw": {
+        "gemini-4-argon": 155,
+        "gemini-4-neon": 157,
+        "gemini-2.5-pro": 155,
+        "gpt-4o": 170
+      },
+      "reconstructed_single_user": 186
+    },
+    "query-13": {
+      "messages_sha256": "80250bbcab1692e7a4d98e686a22242df4f4d368d48a5d86fe2160a2b5a00a2d",
+      "roles": [
+        "user"
+      ],
+      "reported": 177,
+      "raw": {
+        "gemini-4-argon": 147,
+        "gemini-4-neon": 145,
+        "gemini-2.5-pro": 147,
+        "gpt-4o": 140
+      },
+      "reconstructed_single_user": 178
+    },
+    "query-14": {
+      "messages_sha256": "7a187e0bd88745cc90eaae9adf1f0b898e17e2e53737c74dac3cc7cda994571b",
+      "roles": [
+        "user"
+      ],
+      "reported": 177,
+      "raw": {
+        "gemini-4-argon": 147,
+        "gemini-4-neon": 145,
+        "gemini-2.5-pro": 147,
+        "gpt-4o": 140
+      },
+      "reconstructed_single_user": 178
+    },
+    "query-15": {
+      "messages_sha256": "87c7a8194b9ff6cd85cff6dda2666f3ebd504c7ddc0f821008767a7979ca4998",
+      "roles": [
+        "user"
+      ],
+      "reported": 177,
+      "raw": {
+        "gemini-4-argon": 147,
+        "gemini-4-neon": 145,
+        "gemini-2.5-pro": 147,
+        "gpt-4o": 141
+      },
+      "reconstructed_single_user": 178
+    },
+    "query-16": {
+      "messages_sha256": "f1fa7e84d84ada4adf3dc5929a6e18234bd8293e7fe10980b4e512cb30ae9ae0",
+      "roles": [
+        "user"
+      ],
+      "reported": 172,
+      "raw": {
+        "gemini-4-argon": 142,
+        "gemini-4-neon": 140,
+        "gemini-2.5-pro": 142,
+        "gpt-4o": 135
+      },
+      "reconstructed_single_user": 173
+    },
+    "query-17": {
+      "messages_sha256": "3aa379bbe3ce2511f0b6d8985e5ca79989e1648df08cc786c8799ba3e3fa4064",
+      "roles": [
+        "user"
+      ],
+      "reported": 172,
+      "raw": {
+        "gemini-4-argon": 142,
+        "gemini-4-neon": 140,
+        "gemini-2.5-pro": 142,
+        "gpt-4o": 135
+      },
+      "reconstructed_single_user": 173
+    },
+    "query-18": {
+      "messages_sha256": "1aed8dab83f1765bc4421285ee016675ad4b480c0790039be68b98943ff8cfe5",
+      "roles": [
+        "user"
+      ],
+      "reported": 172,
+      "raw": {
+        "gemini-4-argon": 142,
+        "gemini-4-neon": 140,
+        "gemini-2.5-pro": 142,
+        "gpt-4o": 136
+      },
+      "reconstructed_single_user": 173
+    },
+    "query-19": {
+      "messages_sha256": "cf0f12c007c427c05c5135725a242c7bad87e753f5599cb3237b92b96f51bda5",
+      "roles": [
+        "system",
+        "user"
+      ],
+      "reported": 315,
+      "raw": {
+        "gemini-4-argon": 287,
+        "gemini-4-neon": 288,
+        "gemini-2.5-pro": 286,
+        "gpt-4o": 301
+      }
+    },
+    "query-20": {
+      "messages_sha256": "b0db3f28f3665872cbba89d1f15cfd58acef3884366ef83800b8fb48b9d00282",
+      "roles": [
+        "system",
+        "user"
+      ],
+      "reported": 317,
+      "raw": {
+        "gemini-4-argon": 287,
+        "gemini-4-neon": 288,
+        "gemini-2.5-pro": 286,
+        "gpt-4o": 303
+      }
+    },
+    "query-21": {
+      "messages_sha256": "ef32d36e543b77d2a339ed3a23c8ec5b6fa98fc200428c77ac2f91b32bdbae48",
+      "roles": [
+        "system",
+        "user"
+      ],
+      "reported": 308,
+      "raw": {
+        "gemini-4-argon": 281,
+        "gemini-4-neon": 282,
+        "gemini-2.5-pro": 280,
+        "gpt-4o": 294
+      }
+    },
+    "query-22": {
+      "messages_sha256": "55d3b0dfe5369e8e3d37af66c7839e0a2367f59d799652cb3f52c8c7a719f553",
+      "roles": [
+        "system",
+        "user"
+      ],
+      "reported": 819,
+      "raw": {
+        "gemini-4-argon": 791,
+        "gemini-4-neon": 788,
+        "gemini-2.5-pro": 786,
+        "gpt-4o": 797
+      }
+    },
+    "query-23": {
+      "messages_sha256": "959d98b865f28c44073de373e30d59871e29e2a4762f06056d6394820c6eb798",
+      "roles": [
+        "system",
+        "user"
+      ],
+      "reported": 821,
+      "raw": {
+        "gemini-4-argon": 791,
+        "gemini-4-neon": 788,
+        "gemini-2.5-pro": 786,
+        "gpt-4o": 799
+      }
+    },
+    "query-24": {
+      "messages_sha256": "f2210d7234990c9c4b2a7da562c368825a6b4f6117f95ffa275978ebfbc83b68",
+      "roles": [
+        "system",
+        "user"
+      ],
+      "reported": 812,
+      "raw": {
+        "gemini-4-argon": 785,
+        "gemini-4-neon": 782,
+        "gemini-2.5-pro": 780,
+        "gpt-4o": 790
+      }
+    },
+    "query-25": {
+      "messages_sha256": "e7fe7b5d54144e0a3d544575d694e836af73fc1e165f470eb24cfab33633eeae",
+      "roles": [
+        "system",
+        "user"
+      ],
+      "reported": 2692,
+      "raw": {
+        "gemini-4-argon": 2664,
+        "gemini-4-neon": 2646,
+        "gemini-2.5-pro": 2644,
+        "gpt-4o": 2640
+      }
+    },
+    "query-26": {
+      "messages_sha256": "a879f5c69d26f341ad346a6bde20b343742c3edb45c07afaaa3de1880a1cba56",
+      "roles": [
+        "system",
+        "user"
+      ],
+      "reported": 2674,
+      "raw": {
+        "gemini-4-argon": 2644,
+        "gemini-4-neon": 2626,
+        "gemini-2.5-pro": 2624,
+        "gpt-4o": 2623
+      }
+    },
+    "query-27": {
+      "messages_sha256": "3c52343bb29525bf25735e5e0cf5143dc5be533f6bd8869ef2ea7e59dbbbe0f1",
+      "roles": [
+        "system",
+        "user"
+      ],
+      "reported": 2678,
+      "raw": {
+        "gemini-4-argon": 2651,
+        "gemini-4-neon": 2633,
+        "gemini-2.5-pro": 2631,
+        "gpt-4o": 2626
+      }
+    },
+    "query-28": {
+      "messages_sha256": "b382dcb238357ee26fbc4acb38d8259e74d0f50621c30e1b83a5b3080431a351",
+      "roles": [
+        "user"
+      ],
+      "reported": 315,
+      "raw": {
+        "gemini-4-argon": 292,
+        "gemini-4-neon": 293,
+        "gemini-2.5-pro": 291,
+        "gpt-4o": 304
+      },
+      "reconstructed_single_user": 323
+    },
+    "query-29": {
+      "messages_sha256": "484ace80a53506c00d1edadee2c2d861822634fe40b2c5d28308f0fde44f2af5",
+      "roles": [
+        "user"
+      ],
+      "reported": 317,
+      "raw": {
+        "gemini-4-argon": 292,
+        "gemini-4-neon": 293,
+        "gemini-2.5-pro": 291,
+        "gpt-4o": 306
+      },
+      "reconstructed_single_user": 323
+    },
+    "query-30": {
+      "messages_sha256": "e9b7e997a451188f7cb81fcacdf7555dac9a9cfd3d2c76515759544c56b109ff",
+      "roles": [
+        "user"
+      ],
+      "reported": 308,
+      "raw": {
+        "gemini-4-argon": 286,
+        "gemini-4-neon": 287,
+        "gemini-2.5-pro": 285,
+        "gpt-4o": 297
+      },
+      "reconstructed_single_user": 317
+    },
+    "query-31": {
+      "messages_sha256": "2f1cc1b3bb0cdffcc129dc8f01f2c44bf0782dc07504dd74ed4efb24d982e176",
+      "roles": [
+        "user"
+      ],
+      "reported": 819,
+      "raw": {
+        "gemini-4-argon": 796,
+        "gemini-4-neon": 793,
+        "gemini-2.5-pro": 791,
+        "gpt-4o": 800
+      },
+      "reconstructed_single_user": 827
+    },
+    "query-32": {
+      "messages_sha256": "3d1da1b2672c6bd167b727b46e84cbab91581c51a507abf7995e0400ee7701fa",
+      "roles": [
+        "user"
+      ],
+      "reported": 821,
+      "raw": {
+        "gemini-4-argon": 796,
+        "gemini-4-neon": 793,
+        "gemini-2.5-pro": 791,
+        "gpt-4o": 802
+      },
+      "reconstructed_single_user": 827
+    },
+    "query-33": {
+      "messages_sha256": "ff714fdbf87ac29481e080dcc31cb105e703210d729b5d8ed3e0c88133379803",
+      "roles": [
+        "user"
+      ],
+      "reported": 812,
+      "raw": {
+        "gemini-4-argon": 790,
+        "gemini-4-neon": 787,
+        "gemini-2.5-pro": 785,
+        "gpt-4o": 793
+      },
+      "reconstructed_single_user": 821
+    },
+    "query-34": {
+      "messages_sha256": "b88536099c68da2e469e3a9629b48fb334d4974bafc959cbf986c71b7a5ffac3",
+      "roles": [
+        "user"
+      ],
+      "reported": 2692,
+      "raw": {
+        "gemini-4-argon": 2669,
+        "gemini-4-neon": 2651,
+        "gemini-2.5-pro": 2649,
+        "gpt-4o": 2643
+      },
+      "reconstructed_single_user": 2700
+    },
+    "query-35": {
+      "messages_sha256": "b108e3aec6478810323e17d5ad8f5c668c6cddc9eb8176febcd343a46c109180",
+      "roles": [
+        "user"
+      ],
+      "reported": 2674,
+      "raw": {
+        "gemini-4-argon": 2649,
+        "gemini-4-neon": 2631,
+        "gemini-2.5-pro": 2629,
+        "gpt-4o": 2626
+      },
+      "reconstructed_single_user": 2680
+    },
+    "query-36": {
+      "messages_sha256": "1a492ababe5ea9c2591621eeb36de2ee58b754e0abd41096f69e1f7d5940d405",
+      "roles": [
+        "user"
+      ],
+      "reported": 2678,
+      "raw": {
+        "gemini-4-argon": 2656,
+        "gemini-4-neon": 2638,
+        "gemini-2.5-pro": 2636,
+        "gpt-4o": 2629
+      },
+      "reconstructed_single_user": 2687
+    }
+  },
+  "anchored_raw_counts": {
+    "gemini-4-argon": {
+      "1": {
+        "anchor": "query-01",
+        "offset": 30,
+        "other_prompts": 23,
+        "exact": 11,
+        "total_absolute_error": 80,
+        "max_absolute_error": 8
+      },
+      "2": {
+        "anchor": "query-07",
+        "offset": 33,
+        "other_prompts": 11,
+        "exact": 2,
+        "total_absolute_error": 42,
+        "max_absolute_error": 6
+      }
+    },
+    "gemini-4-neon": {
+      "1": {
+        "anchor": "query-01",
+        "offset": 32,
+        "other_prompts": 23,
+        "exact": 11,
+        "total_absolute_error": 106,
+        "max_absolute_error": 12
+      },
+      "2": {
+        "anchor": "query-07",
+        "offset": 38,
+        "other_prompts": 11,
+        "exact": 2,
+        "total_absolute_error": 77,
+        "max_absolute_error": 12
+      }
+    },
+    "gemini-2.5-pro": {
+      "1": {
+        "anchor": "query-01",
+        "offset": 30,
+        "other_prompts": 23,
+        "exact": 12,
+        "total_absolute_error": 82,
+        "max_absolute_error": 15
+      },
+      "2": {
+        "anchor": "query-07",
+        "offset": 36,
+        "other_prompts": 11,
+        "exact": 2,
+        "total_absolute_error": 65,
+        "max_absolute_error": 14
+      }
+    },
+    "gpt-4o": {
+      "1": {
+        "anchor": "query-01",
+        "offset": 37,
+        "other_prompts": 23,
+        "exact": 7,
+        "total_absolute_error": 261,
+        "max_absolute_error": 30
+      },
+      "2": {
+        "anchor": "query-07",
+        "offset": 45,
+        "other_prompts": 11,
+        "exact": 1,
+        "total_absolute_error": 183,
+        "max_absolute_error": 31
+      }
+    }
+  },
+  "reading_replication": {
+    "en": {
+      "questions": 50,
+      "all_four_equal": 49
+    },
+    "ja": {
+      "questions": 50,
+      "all_four_equal": 49
+    }
+  }
+}

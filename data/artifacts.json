@@ -648,11 +648,20 @@
     "sha256": "8f9f37ca37fdc4f5fd36d5cf4d3b0e8392edb4e894fd10cc0d70b4957c8633cf"
   },
   "deepseek-ai/DeepSeek-V4.1-Flash-1017": {
-    "asset_only": true,
     "bytes": 6367257,
     "license": "mit",
     "revision": "08c8657f02291e11b6f6b63e0e16014f8e748518",
-    "sha256": "c90dfa01249db1be4245780a052ede752e1361c612ac6d08e2bdada7d599476b"
+    "sha256": "c90dfa01249db1be4245780a052ede752e1361c612ac6d08e2bdada7d599476b",
+    "user_template": {
+      "style": "deepseek_v4_1",
+      "fixed_tokens": 28,
+      "sha256": "95b7033a693b321ceaefb6f89ad07d1e0cf2b095305711f934a4ac649456739d",
+      "models": [
+        "deepseek-ai/DeepSeek-V4.1-Flash-1017",
+        "deepseek-flash",
+        "deepseek-v4-flash"
+      ]
+    }
   },
   "distil-whisper/distil-large-v3": {
     "revision": "8d451f7dd78e428d06b6b2f4ee2b2b43f24932f5",
@@ -1214,10 +1223,19 @@
     "sha256": "19e773648cb4e65de8660ea6365e10acca112d42a854923df93db4a6f333a82d"
   },
   "zai-org/GLM-5.3-Flash": {
-    "asset_only": true,
     "bytes": 20217442,
     "license": "mit",
     "revision": "46a050bec13002ad29ee795c16e61cf4fa3c4a9c",
-    "sha256": "19e773648cb4e65de8660ea6365e10acca112d42a854923df93db4a6f333a82d"
+    "sha256": "19e773648cb4e65de8660ea6365e10acca112d42a854923df93db4a6f333a82d",
+    "user_template": {
+      "style": "glm5_flash",
+      "fixed_tokens": 10,
+      "sha256": "2614a3c896d53e265f564c23701173c0049f985dacfbae79fc4bcd9f5ba083f4",
+      "models": [
+        "zai-org/GLM-5.3-Flash",
+        "glm-5.3-flash",
+        "glm-5.3-flashx"
+      ]
+    }
   }
 }

@@ -109,8 +109,7 @@ def load_records(directory, spec, fetch):
                 stream = read(prefix + "body.txt")
             except KeyError:
                 if (
-                    record["status"] != "interrupted"
-                    or record.get("http_status") is not None
+                    record["status"] not in ("interrupted", "failed")
                     or reported is not None
                 ):
                     raise

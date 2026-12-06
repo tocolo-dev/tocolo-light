@@ -847,12 +847,21 @@
     "artifact": "deepseek-ai/DeepSeek-V4-Pro"
   },
   {
+    "id": "deepseek-ai/DeepSeek-V4.1-Flash-1017",
+    "provider": "deepseek-ai",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "deepseek-ai/DeepSeek-V4.1-Flash-1017",
+    "single_user": true
+  },
+  {
     "id": "deepseek-flash",
     "provider": "deepseek",
     "task": "reasoning",
     "released": "2026-10-17",
     "backend": "reference",
-    "artifact": "deepseek-ai/DeepSeek-V4.1-Flash-1017"
+    "artifact": "deepseek-ai/DeepSeek-V4.1-Flash-1017",
+    "single_user": true
   },
   {
     "id": "deepseek-v4-flash",
@@ -860,7 +869,8 @@
     "task": "reasoning",
     "released": "2026-10-17",
     "backend": "reference",
-    "artifact": "deepseek-ai/DeepSeek-V4.1-Flash-1017"
+    "artifact": "deepseek-ai/DeepSeek-V4.1-Flash-1017",
+    "single_user": true
   },
   {
     "id": "deepseek-v4-flash-vision-exp",
@@ -1532,7 +1542,8 @@
     "task": "reasoning",
     "released": "2026-08-26",
     "backend": "reference",
-    "artifact": "zai-org/GLM-5.3-Flash"
+    "artifact": "zai-org/GLM-5.3-Flash",
+    "single_user": true
   },
   {
     "id": "glm-5.3-flashx",
@@ -1540,7 +1551,8 @@
     "task": "reasoning",
     "released": "2026-09-18",
     "backend": "reference",
-    "artifact": "zai-org/GLM-5.3-Flash"
+    "artifact": "zai-org/GLM-5.3-Flash",
+    "single_user": true
   },
   {
     "id": "glm-5.3-flashx-legal",
@@ -3390,5 +3402,13 @@
     "task": "generation",
     "backend": "artifact",
     "artifact": "zai-org/GLM-5.3"
+  },
+  {
+    "id": "zai-org/GLM-5.3-Flash",
+    "provider": "zai-org",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "zai-org/GLM-5.3-Flash",
+    "single_user": true
   }
 ]
