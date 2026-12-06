@@ -11,7 +11,9 @@ cohort = set(json.loads((ROOT / "tests/fixtures/proxy_cohort.json").read_bytes()
 hosted = json.loads((ROOT / "docs/hosted-probe-results.json").read_bytes())["models"]
 inkling = json.loads((ROOT / "docs/inkling-parity.json").read_bytes())["families"]
 renderer = json.loads((ROOT / "docs/renderer-text-results.json").read_bytes())["models"]
-templates = json.loads((ROOT / "docs/prompt-template-results.json").read_bytes())["models"]
+templates = json.loads((ROOT / "docs/prompt-template-results.json").read_bytes())[
+    "models"
+]
 featured = json.loads((ROOT / "docs/featured-text-results.json").read_bytes())["models"]
 inkling_diagnostics = {}
 for family in inkling.values():
@@ -76,6 +78,16 @@ for m in models:
         lines.append(
             f"| `{m['id']}` | {audio_labels.get(audio.get('input'), '—')} | {audio_labels.get(audio.get('output'), '—')} |"
         )
+lines.extend(
+    [
+        "",
+        "## Single-user prompts",
+        "",
+        "These IDs support one text-only user message with the checkpoint’s default template and generation prompt. [Measurements and scope](user-messages.md)",
+        "",
+    ]
+)
+lines.extend(f"- `{m['id']}`" for m in models if m.get("single_user"))
 lines.extend(["", "## Text", ""])
 ordered = sorted(models, key=lambda m: (m["provider"].lower(), m["provider"], m["id"]))
 lines.extend(

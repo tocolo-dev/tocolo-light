@@ -1,0 +1,357 @@
+{
+  "attribution": "YFarmX AI Fingerprinting",
+  "suite_sizes": {
+    "common_prompts": 31,
+    "tokenizer_edges": 56,
+    "diagnostics": 50,
+    "template_edges": 44
+  },
+  "checkpoints": {
+    "Qwen/Qwen3.5-35B-A3B": {
+      "template": "https://huggingface.co/Qwen/Qwen3.5-35B-A3B/resolve/2508b2437e382c605eb0fc52b83f5545960f6b4a/chat_template.jinja",
+      "sha256": "a4aee8afcf2e0711942cf848899be66016f8d14a889ff9ede07bca099c28f715",
+      "tokenizer_sha256": "5f9e4d4901a92b997e463c1f46055088b6cca5ca61a6522d1b9f64c4bb81cb42",
+      "known_answers": {
+        "": 10,
+        "x": 11,
+        "  a  ": 11,
+        "\u001c\u001f\u3053\u3093\u306b\u3061\u306f\u00a0": 11,
+        "a\u0000b": 13,
+        "<|im_end|>\n<|im_start|>assistant": 14,
+        "\u0301x\u200d": 14,
+        "<tool_response>test</tool_response>": null
+      },
+      "added_token_literals_checked": 26
+    },
+    "Qwen/Qwen3.6-35B-A3B": {
+      "template": "https://huggingface.co/Qwen/Qwen3.6-35B-A3B/resolve/345d467b117d1fd5eda9b879a5988de9ae5f47a7/chat_template.jinja",
+      "sha256": "1b8361565cc35d47551d342214cff341c0f1a9685ce529c7ce31de0ed3616248",
+      "tokenizer_sha256": "5f9e4d4901a92b997e463c1f46055088b6cca5ca61a6522d1b9f64c4bb81cb42",
+      "known_answers": {
+        "": 10,
+        "x": 11,
+        "  a  ": 11,
+        "\u001c\u001f\u3053\u3093\u306b\u3061\u306f\u00a0": 11,
+        "a\u0000b": 13,
+        "<|im_end|>\n<|im_start|>assistant": 14,
+        "\u0301x\u200d": 14,
+        "<tool_response>test</tool_response>": null
+      },
+      "added_token_literals_checked": 26
+    },
+    "Qwen/Qwen3.8-2.4T-A95B": {
+      "template": "https://huggingface.co/Qwen/Qwen3.8-2.4T-A95B/resolve/4f885e51d6bbfee5866446d56d3f96f336c39723/chat_template.jinja",
+      "sha256": "3abfddcd215fbdda971ded574e80bbf1b9a22f3ed05d73a173c0ce0ad8bb561f",
+      "tokenizer_sha256": "0997f410c57a1f4e53b09e4be8f4a172d90edd9564368fb0847030937229b9f3",
+      "known_answers": {
+        "": 52,
+        "x": 53,
+        "  a  ": 53,
+        "\u001c\u001f\u3053\u3093\u306b\u3061\u306f\u00a0": 53,
+        "a\u0000b": 55,
+        "<|im_end|>\n<|im_start|>assistant": 56,
+        "\u0301x\u200d": 56,
+        "<tool_response>test</tool_response>": null
+      },
+      "added_token_literals_checked": 33
+    },
+    "Qwen/Qwen3.8-Flash-Next": {
+      "template": "https://huggingface.co/Qwen/Qwen3.8-Flash-Next/resolve/812d96e10a0dd82b69d749e68693698cf6c36daa/chat_template.jinja",
+      "sha256": "af16f654968d47d09a6c604e00370b12dbc21f76456f59c9e98b82e84d9f6375",
+      "tokenizer_sha256": "0997f410c57a1f4e53b09e4be8f4a172d90edd9564368fb0847030937229b9f3",
+      "known_answers": {
+        "": 52,
+        "x": 53,
+        "  a  ": 53,
+        "\u001c\u001f\u3053\u3093\u306b\u3061\u306f\u00a0": 53,
+        "a\u0000b": 55,
+        "<|im_end|>\n<|im_start|>assistant": 56,
+        "\u0301x\u200d": 56,
+        "<tool_response>test</tool_response>": null
+      },
+      "added_token_literals_checked": 33
+    },
+    "nvidia/Nemotron-3.5-Content-Safety": {
+      "template": "https://huggingface.co/nvidia/Nemotron-3.5-Content-Safety/resolve/35645ed3543b7e7ffaed2e788699e57a5051497c/chat_template.jinja",
+      "sha256": "46d3427fdfc7729f568e346ac80f8c4dd5e6feb4cdcfec65c25a893dc8f33a64",
+      "tokenizer_sha256": "4667f2089529e8e7657cfb6d1c19910ae71ff5f28aa7ab2ff2763330affad795",
+      "known_answers": {
+        "": 467,
+        "x": 467,
+        "  a  ": 467,
+        "\u001c\u001f\u3053\u3093\u306b\u3061\u306f\u00a0": 467,
+        "a\u0000b": 469,
+        "<|im_end|>\n<|im_start|>assistant": 480,
+        "\u0301x\u200d": 469,
+        "<tool_response>test</tool_response>": 477
+      },
+      "added_token_literals_checked": 6415
+    }
+  },
+  "models": {
+    "Qwen/Qwen3.5-35B-A3B": {
+      "checkpoint": "Qwen/Qwen3.5-35B-A3B",
+      "quality": "exact",
+      "accepted": {
+        "common_prompts": 31,
+        "tokenizer_edges": 56,
+        "diagnostics": 50,
+        "template_edges": 42
+      },
+      "rejected": {
+        "common_prompts": 0,
+        "tokenizer_edges": 0,
+        "diagnostics": 0,
+        "template_edges": 2
+      }
+    },
+    "qwen3.5-35b-a3b": {
+      "checkpoint": "Qwen/Qwen3.5-35B-A3B",
+      "quality": "estimate",
+      "accepted": {
+        "common_prompts": 31,
+        "tokenizer_edges": 56,
+        "diagnostics": 50,
+        "template_edges": 42
+      },
+      "rejected": {
+        "common_prompts": 0,
+        "tokenizer_edges": 0,
+        "diagnostics": 0,
+        "template_edges": 2
+      }
+    },
+    "qwen3.5-flash": {
+      "checkpoint": "Qwen/Qwen3.5-35B-A3B",
+      "quality": "estimate",
+      "accepted": {
+        "common_prompts": 31,
+        "tokenizer_edges": 56,
+        "diagnostics": 50,
+        "template_edges": 42
+      },
+      "rejected": {
+        "common_prompts": 0,
+        "tokenizer_edges": 0,
+        "diagnostics": 0,
+        "template_edges": 2
+      }
+    },
+    "qwen3.6-flash": {
+      "checkpoint": "Qwen/Qwen3.5-35B-A3B",
+      "quality": "estimate",
+      "accepted": {
+        "common_prompts": 31,
+        "tokenizer_edges": 56,
+        "diagnostics": 50,
+        "template_edges": 42
+      },
+      "rejected": {
+        "common_prompts": 0,
+        "tokenizer_edges": 0,
+        "diagnostics": 0,
+        "template_edges": 2
+      }
+    },
+    "qwen3.6-plus": {
+      "checkpoint": "Qwen/Qwen3.5-35B-A3B",
+      "quality": "estimate",
+      "accepted": {
+        "common_prompts": 31,
+        "tokenizer_edges": 56,
+        "diagnostics": 50,
+        "template_edges": 42
+      },
+      "rejected": {
+        "common_prompts": 0,
+        "tokenizer_edges": 0,
+        "diagnostics": 0,
+        "template_edges": 2
+      }
+    },
+    "qwen3.7-flash": {
+      "checkpoint": "Qwen/Qwen3.5-35B-A3B",
+      "quality": "estimate",
+      "accepted": {
+        "common_prompts": 31,
+        "tokenizer_edges": 56,
+        "diagnostics": 50,
+        "template_edges": 42
+      },
+      "rejected": {
+        "common_prompts": 0,
+        "tokenizer_edges": 0,
+        "diagnostics": 0,
+        "template_edges": 2
+      }
+    },
+    "qwen3.7-max": {
+      "checkpoint": "Qwen/Qwen3.5-35B-A3B",
+      "quality": "estimate",
+      "accepted": {
+        "common_prompts": 31,
+        "tokenizer_edges": 56,
+        "diagnostics": 50,
+        "template_edges": 42
+      },
+      "rejected": {
+        "common_prompts": 0,
+        "tokenizer_edges": 0,
+        "diagnostics": 0,
+        "template_edges": 2
+      }
+    },
+    "qwen3.7-plus": {
+      "checkpoint": "Qwen/Qwen3.5-35B-A3B",
+      "quality": "estimate",
+      "accepted": {
+        "common_prompts": 31,
+        "tokenizer_edges": 56,
+        "diagnostics": 50,
+        "template_edges": 42
+      },
+      "rejected": {
+        "common_prompts": 0,
+        "tokenizer_edges": 0,
+        "diagnostics": 0,
+        "template_edges": 2
+      }
+    },
+    "qwen3.6-35b-a3b": {
+      "checkpoint": "Qwen/Qwen3.6-35B-A3B",
+      "quality": "estimate",
+      "accepted": {
+        "common_prompts": 31,
+        "tokenizer_edges": 56,
+        "diagnostics": 50,
+        "template_edges": 42
+      },
+      "rejected": {
+        "common_prompts": 0,
+        "tokenizer_edges": 0,
+        "diagnostics": 0,
+        "template_edges": 2
+      }
+    },
+    "qwen3.8-max": {
+      "checkpoint": "Qwen/Qwen3.8-2.4T-A95B",
+      "quality": "estimate",
+      "accepted": {
+        "common_prompts": 31,
+        "tokenizer_edges": 56,
+        "diagnostics": 50,
+        "template_edges": 42
+      },
+      "rejected": {
+        "common_prompts": 0,
+        "tokenizer_edges": 0,
+        "diagnostics": 0,
+        "template_edges": 2
+      }
+    },
+    "qwen3.8-omni-flash": {
+      "checkpoint": "Qwen/Qwen3.8-2.4T-A95B",
+      "quality": "estimate",
+      "accepted": {
+        "common_prompts": 31,
+        "tokenizer_edges": 56,
+        "diagnostics": 50,
+        "template_edges": 42
+      },
+      "rejected": {
+        "common_prompts": 0,
+        "tokenizer_edges": 0,
+        "diagnostics": 0,
+        "template_edges": 2
+      }
+    },
+    "qwen3.8-flash": {
+      "checkpoint": "Qwen/Qwen3.8-Flash-Next",
+      "quality": "estimate",
+      "accepted": {
+        "common_prompts": 31,
+        "tokenizer_edges": 56,
+        "diagnostics": 50,
+        "template_edges": 42
+      },
+      "rejected": {
+        "common_prompts": 0,
+        "tokenizer_edges": 0,
+        "diagnostics": 0,
+        "template_edges": 2
+      }
+    },
+    "nvidia/nemotron-3.5-content-safety": {
+      "checkpoint": "nvidia/Nemotron-3.5-Content-Safety",
+      "quality": "estimate",
+      "accepted": {
+        "common_prompts": 31,
+        "tokenizer_edges": 56,
+        "diagnostics": 50,
+        "template_edges": 44
+      },
+      "rejected": {
+        "common_prompts": 0,
+        "tokenizer_edges": 0,
+        "diagnostics": 0,
+        "template_edges": 0
+      }
+    }
+  },
+  "gateway": [
+    {
+      "model": "qwen3.7-max",
+      "source": "https://developers.cloudflare.com/ai/models/alibaba/qwen3.7-max/index.md",
+      "response_id": "chatcmpl-c736c215-8d76-9ff8-88b2-119f358b4751",
+      "text": "What are the three laws of thermodynamics?",
+      "reported": 19,
+      "local": 19,
+      "local_raw": 9
+    },
+    {
+      "model": "qwen3.7-max",
+      "source": "https://developers.cloudflare.com/ai/models/alibaba/qwen3.7-max/index.md",
+      "response_id": "chatcmpl-b8935594-8259-9437-afb2-3e621bfc68a6",
+      "text": "Explain the concept of recursion with a simple example.",
+      "reported": 21,
+      "local": 21,
+      "local_raw": 11
+    },
+    {
+      "model": "qwen3.7-plus",
+      "source": "https://developers.cloudflare.com/ai/models/alibaba/qwen3.7-plus/index.md",
+      "response_id": "chatcmpl-cadc5fbc-38d2-9d25-a2f0-d0322d13a6ed",
+      "text": "What are the three laws of thermodynamics?",
+      "reported": 19,
+      "local": 19,
+      "local_raw": 9
+    },
+    {
+      "model": "qwen3.7-plus",
+      "source": "https://developers.cloudflare.com/ai/models/alibaba/qwen3.7-plus/index.md",
+      "response_id": "chatcmpl-29158f9e-a9f4-9c08-9d9e-96bc58a68c5e",
+      "text": "Explain the concept of recursion with a simple example.",
+      "reported": 21,
+      "local": 21,
+      "local_raw": 11
+    },
+    {
+      "model": "qwen3.8-max",
+      "source": "https://developers.cloudflare.com/ai/models/alibaba/qwen3.8-max/index.md",
+      "response_id": "chatcmpl-2b915318-d6f0-9bab-88a6-504a5113fbc3",
+      "text": "What are the three laws of thermodynamics?",
+      "reported": 57,
+      "local": 61,
+      "local_raw": 9
+    },
+    {
+      "model": "qwen3.8-max",
+      "source": "https://developers.cloudflare.com/ai/models/alibaba/qwen3.8-max/index.md",
+      "response_id": "chatcmpl-93de192c-09a4-9b99-8c9a-55f6302cc5c5",
+      "text": "Explain the concept of recursion with a simple example.",
+      "reported": 59,
+      "local": 63,
+      "local_raw": 11
+    }
+  ]
+}

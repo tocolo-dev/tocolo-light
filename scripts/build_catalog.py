@@ -291,6 +291,13 @@ for checkpoint in ("Inkling", "Inkling-Small", "Inkling-2-Small", "Inkling-2-Min
         del item["artifact"]
     models[route] = item
 
+for repo, pin in pins.items():
+    if template := pin.get("user_template"):
+        for name in template["models"]:
+            if models[name].get("artifact") != repo:
+                raise ValueError(f"Template and tokenizer revisions differ for {name}")
+            models[name]["single_user"] = True
+
 (ROOT / "data/models.json").write_text(
     json.dumps(sorted(models.values(), key=lambda m: m["id"]), indent=2) + "\n"
 )

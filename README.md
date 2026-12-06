@@ -25,7 +25,7 @@ fn main() -> Result<(), lexcount::Error> {
 }
 ```
 
-## Coverage in 1.15.0
+## Coverage in 1.16.0
 
 The December 5, 2026 catalog contains **371 identifiers**. These include provider aliases, snapshots, and open-weight repositories. Of the entries with known release dates, 102 fall between June 5 and December 5, 2026. The catalog covers generation, reasoning, embeddings, reranking, transcription, translation and speech synthesis. Each entry reports its text backend and supported media calculations. [Browse all 371 IDs by provider and counting method](docs/models.md) · [Machine-readable catalog](data/models.json)
 
@@ -48,6 +48,21 @@ A missing external tokenizer also uses a labeled proxy by default. Set `Options 
 All 152 IDs that previously used the generic estimate were evaluated on 137 shared prompts across three suites. The 50-prompt diagnostic suite includes archived hosted measurements for 59 IDs and SDK or checkpoint comparisons for 77 IDs. Together they cover 111 distinct IDs. The evaluation gives per-model counts, the previous baseline, and separate comparisons against archived provider usage. [Nova 2 Lite input and reply measurements](docs/nova2-recordings.md) · [Gemini Live and Sonar](docs/live-and-sonar.md) · [Grok word boundaries](docs/grok-words-and-remaining-models.md) · [Evidence for the previous 16 changes](docs/specialist-validation.md) · [Common-prompt results and limits](docs/proxy-coverage.md) · [Diagnostic and embedding results](docs/diagnostic-validation.md) · [Hosted tokenizer comparisons](docs/hosted-validation.md) · [Gemini 4 and Qwen Max comparisons](docs/gemini4-and-qwen.md) · [Recent GPT, MiniMax and Gemini measurements](docs/frontier-validation.md) · [Qwen Character, Qwen Flash and Gemini alias measurements](docs/qwen-character-and-gemini-aliases.md) · [Claude and Gemini reconstruction](docs/reconstruction.md)
 
 **37 IDs** have documented image formulas. GPT models use model-specific tile or patch rules and detail levels. Claude uses the applicable 28-pixel patch tier. **23 IDs** support native PDFs. Claude combines local text extraction with a visual allowance of 1,568 tokens per page. Gemini 2.5 uses 258 tokens per page for default native PDF processing. Unsupported model/modality combinations return an error. [Accounting rules and sources](docs/architecture.md)
+
+## Count one user message
+
+For 13 Qwen and NVIDIA identifiers, the counter can include the full default checkpoint prompt around one user message. Install the model tokenizer once, then call the method in-process.
+
+```python
+from lexcount import Counter
+
+with Counter("qwen3.7-plus", cache="./tokenizers") as model:
+    text = "What are the three laws of thermodynamics?"
+    assert model.text(text)["tokens"] == 9
+    assert model.user_message(text)["tokens"] == 19
+```
+
+Rust exposes `Counter::user_message`, Node and TypeScript expose `userMessage`, and the CLI accepts `user-message`. Hosted model IDs return estimate quality. The two recorded Qwen 3.8 Max requests each used four fewer tokens than the default checkpoint template. [Supported models and accuracy](docs/user-messages.md)
 
 ## Count speech locally
 
@@ -83,8 +98,8 @@ Run the host packaging command from the repository root with Rust, a C++ toolcha
 
 ```sh
 python3 scripts/package_native.py
-python3 -m pip install dist/lexcount_native-1.15.0-*.whl
-npm install ./dist/lexcount-native-1.15.0-*.tgz
+python3 -m pip install dist/lexcount_native-1.16.0-*.whl
+npm install ./dist/lexcount-native-1.16.0-*.tgz
 ```
 
 Install the wheel or tarball matching the consuming machine. Deployment from the wheel requires Python 3.10+. The Node package uses Koffi. A source checkout can also load a separately built shared library through the `library` constructor option or `LEXCOUNT_LIBRARY`.

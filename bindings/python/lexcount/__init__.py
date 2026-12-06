@@ -78,6 +78,10 @@ class Counter:
             raw = text.encode()
             return self._read(self._lib.lexcount_v1_text(self._handle, raw, len(raw)))
 
+    def user_message(self, text):
+        """Count a complete single-user prompt with the reviewed default checkpoint template."""
+        return self.count({"op": "user_message", "text": text})
+
     def image(self, width, height, detail="auto"):
         return self.count(
             {"op": "image", "width": width, "height": height, "detail": detail}

@@ -20,6 +20,8 @@ enum Command {
     Models,
     /// Count raw UTF-8. Omit the argument to read stdin exactly, including newlines.
     Text { model: String, text: Option<String> },
+    /// Count a complete default single-user text prompt. Omit text to read stdin.
+    UserMessage { model: String, text: Option<String> },
     /// Read dimensions from an image header.
     Image {
         model: String,
@@ -76,15 +78,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let result = match cli.command {
         Command::Models => serde_json::to_value(models())?,
         Command::Text { model, text } => {
-            let text = match text {
-                Some(s) => s,
-                None => {
-                    let mut s = String::new();
-                    io::stdin().read_to_string(&mut s)?;
-                    s
-                }
-            };
-            serde_json::to_value(prepare(&model)?.text(&text)?)?
+            serde_json::to_value(prepare(&model)?.text(&input_text(text)?)?)?
+        }
+        Command::UserMessage { model, text } => {
+            serde_json::to_value(prepare(&model)?.user_message(&input_text(text)?)?)?
         }
         Command::Image {
             model,
@@ -114,4 +111,13 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     };
     println!("{}", serde_json::to_string(&result)?);
     Ok(())
+}
+
+fn input_text(argument: Option<String>) -> io::Result<String> {
+    if let Some(text) = argument {
+        return Ok(text);
+    }
+    let mut text = String::new();
+    io::stdin().read_to_string(&mut text)?;
+    Ok(text)
 }

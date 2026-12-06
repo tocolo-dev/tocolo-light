@@ -51,6 +51,9 @@ pub struct Model {
     pub vision: Option<Vision>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub audio: Option<crate::AudioRules>,
+    /// Supports the pinned default single-user template with a generation prompt.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub single_user: bool,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -65,6 +68,8 @@ pub struct Artifact {
     pub sha256: String,
     pub bytes: u64,
     pub license: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub user_template: Option<crate::UserTemplate>,
 }
 
 #[derive(Deserialize)]

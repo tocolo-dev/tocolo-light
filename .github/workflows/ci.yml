@@ -75,3 +75,12 @@ jobs:
           python3 scripts/fetch_tokenizer.py thinkingmachines/Inkling-2-Small --cache .assets
           python3 scripts/fetch_tokenizer.py tinker/thinkingmachines/Inkling-2-Small --cache .assets
           cargo test --locked --release --test counts inkling_sdk_and_checkpoint_segmentation -- --ignored
+
+      - name: Verify single-user templates against checkpoint counts
+        env:
+          LEXCOUNT_TEST_CACHE: .assets
+        run: |
+          for model in Qwen/Qwen3.5-35B-A3B qwen3.6-35b-a3b qwen3.8-max qwen3.8-flash nvidia/nemotron-3.5-content-safety; do
+            python3 scripts/fetch_tokenizer.py "$model" --cache .assets
+          done
+          cargo test --locked --release --test user_message -- --include-ignored

@@ -70,6 +70,24 @@ Rules apply to a single contiguous clip. [Units, sources and limits](speech-and-
 | `voxtral-small-transcribe-3-0` | Estimated audio positions, 12.5/s | — |
 | `voxtral-small-transcribe-latest` | Estimated audio positions, 12.5/s | — |
 
+## Single-user prompts
+
+These IDs support one text-only user message with the checkpoint’s default template and generation prompt. [Measurements and scope](user-messages.md)
+
+- `Qwen/Qwen3.5-35B-A3B`
+- `nvidia/nemotron-3.5-content-safety`
+- `qwen3.5-35b-a3b`
+- `qwen3.5-flash`
+- `qwen3.6-35b-a3b`
+- `qwen3.6-flash`
+- `qwen3.6-plus`
+- `qwen3.7-flash`
+- `qwen3.7-max`
+- `qwen3.7-plus`
+- `qwen3.8-flash`
+- `qwen3.8-max`
+- `qwen3.8-omni-flash`
+
 ## Text
 
 | Provider or repository namespace | Catalog IDs | Generic estimates |

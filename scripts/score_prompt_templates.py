@@ -15,15 +15,6 @@ from score_hosted_probes import (
 from score_public_usage import ROOT, Counter
 from transformers.utils.chat_template_utils import _compile_jinja_template
 
-# Each template is taken from the same revision as the route's candidate tokenizer.
-TEMPLATES = {
-    "Qwen/Qwen3.5-35B-A3B": "a4aee8afcf2e0711942cf848899be66016f8d14a889ff9ede07bca099c28f715",
-    "Qwen/Qwen3.6-35B-A3B": "1b8361565cc35d47551d342214cff341c0f1a9685ce529c7ce31de0ed3616248",
-    "Qwen/Qwen3.8-2.4T-A95B": "3abfddcd215fbdda971ded574e80bbf1b9a22f3ed05d73a173c0ce0ad8bb561f",
-    "Qwen/Qwen3.8-Flash-Next": "af16f654968d47d09a6c604e00370b12dbc21f76456f59c9e98b82e84d9f6375",
-    "nvidia/Nemotron-3.5-Content-Safety": "46d3427fdfc7729f568e346ac80f8c4dd5e6feb4cdcfec65c25a893dc8f33a64",
-}
-
 
 def render(template, text):
     return template.render(
@@ -53,13 +44,13 @@ def main():
     for row in json.loads((ROOT / "data/models.json").read_bytes()):
         model = row["id"]
         repo = row.get("artifact")
-        if repo not in TEMPLATES or model not in manifest["routes"]:
+        if not row.get("single_user") or model not in manifest["routes"]:
             continue
         url = f"https://huggingface.co/{repo}/resolve/{pins[repo]['revision']}/chat_template.jinja"
         data = load_source(
             args.sources / (repo.replace("/", "--") + ".jinja"), url, args.fetch
         )
-        if hashlib.sha256(data).hexdigest() != TEMPLATES[repo]:
+        if hashlib.sha256(data).hexdigest() != pins[repo]["user_template"]["sha256"]:
             raise ValueError(f"Unexpected template for {repo}")
         template = _compile_jinja_template(data.decode())
 
@@ -78,15 +69,23 @@ def main():
             # Use x for every route and show the absolute local control count.
             if counter.text("x")["tokens"] != 1:
                 raise ValueError(f"Expected a single-token control for {model}")
-            control = counter.text(render(template, "x"))["tokens"]
+            control = counter.user_message("x")["tokens"]
             raw = [counter.text(s)["tokens"] for s in samples.values()]
-            rendered = [
+            rendered = [counter.user_message(s)["tokens"] for s in samples.values()]
+            full_reference = [
                 counter.text(render(template, s))["tokens"] for s in samples.values()
             ]
+            if (
+                rendered != full_reference
+                or control != counter.text(render(template, "x"))["tokens"]
+            ):
+                raise ValueError(
+                    f"Single-user runtime differs from full checkpoint rendering for {model}"
+                )
         marginal = [count - control + 1 for count in rendered]
         report["models"][model] = {
             "template": url,
-            "sha256": TEMPLATES[repo],
+            "sha256": pins[repo]["user_template"]["sha256"],
             "local_control_request_tokens": control,
             "generic": score(samples, baseline, observed),
             "raw": score(samples, raw, observed),

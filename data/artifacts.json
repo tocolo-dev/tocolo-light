@@ -270,7 +270,22 @@
     "bytes": 12807982,
     "license": "apache-2.0",
     "revision": "2508b2437e382c605eb0fc52b83f5545960f6b4a",
-    "sha256": "5f9e4d4901a92b997e463c1f46055088b6cca5ca61a6522d1b9f64c4bb81cb42"
+    "sha256": "5f9e4d4901a92b997e463c1f46055088b6cca5ca61a6522d1b9f64c4bb81cb42",
+    "user_template": {
+      "style": "qwen",
+      "fixed_tokens": 6,
+      "sha256": "a4aee8afcf2e0711942cf848899be66016f8d14a889ff9ede07bca099c28f715",
+      "models": [
+        "Qwen/Qwen3.5-35B-A3B",
+        "qwen3.5-35b-a3b",
+        "qwen3.5-flash",
+        "qwen3.6-flash",
+        "qwen3.6-plus",
+        "qwen3.7-flash",
+        "qwen3.7-max",
+        "qwen3.7-plus"
+      ]
+    }
   },
   "Qwen/Qwen3.5-397B-A17B": {
     "bytes": 12807982,
@@ -295,21 +310,46 @@
     "bytes": 12807982,
     "license": "apache-2.0",
     "revision": "345d467b117d1fd5eda9b879a5988de9ae5f47a7",
-    "sha256": "5f9e4d4901a92b997e463c1f46055088b6cca5ca61a6522d1b9f64c4bb81cb42"
+    "sha256": "5f9e4d4901a92b997e463c1f46055088b6cca5ca61a6522d1b9f64c4bb81cb42",
+    "user_template": {
+      "style": "qwen",
+      "fixed_tokens": 6,
+      "sha256": "1b8361565cc35d47551d342214cff341c0f1a9685ce529c7ce31de0ed3616248",
+      "models": [
+        "qwen3.6-35b-a3b"
+      ]
+    }
   },
   "Qwen/Qwen3.8-2.4T-A95B": {
     "asset_only": true,
     "bytes": 12809320,
     "license": "other",
     "revision": "4f885e51d6bbfee5866446d56d3f96f336c39723",
-    "sha256": "0997f410c57a1f4e53b09e4be8f4a172d90edd9564368fb0847030937229b9f3"
+    "sha256": "0997f410c57a1f4e53b09e4be8f4a172d90edd9564368fb0847030937229b9f3",
+    "user_template": {
+      "style": "qwen",
+      "fixed_tokens": 48,
+      "sha256": "3abfddcd215fbdda971ded574e80bbf1b9a22f3ed05d73a173c0ce0ad8bb561f",
+      "models": [
+        "qwen3.8-max",
+        "qwen3.8-omni-flash"
+      ]
+    }
   },
   "Qwen/Qwen3.8-Flash-Next": {
     "asset_only": true,
     "bytes": 12809320,
     "license": "other",
     "revision": "812d96e10a0dd82b69d749e68693698cf6c36daa",
-    "sha256": "0997f410c57a1f4e53b09e4be8f4a172d90edd9564368fb0847030937229b9f3"
+    "sha256": "0997f410c57a1f4e53b09e4be8f4a172d90edd9564368fb0847030937229b9f3",
+    "user_template": {
+      "style": "qwen",
+      "fixed_tokens": 48,
+      "sha256": "af16f654968d47d09a6c604e00370b12dbc21f76456f59c9e98b82e84d9f6375",
+      "models": [
+        "qwen3.8-flash"
+      ]
+    }
   },
   "Qwen/Qwen4-35B-A3B": {
     "asset_only": true,
@@ -839,7 +879,15 @@
     "bytes": 33384568,
     "license": "other",
     "revision": "35645ed3543b7e7ffaed2e788699e57a5051497c",
-    "sha256": "4667f2089529e8e7657cfb6d1c19910ae71ff5f28aa7ab2ff2763330affad795"
+    "sha256": "4667f2089529e8e7657cfb6d1c19910ae71ff5f28aa7ab2ff2763330affad795",
+    "user_template": {
+      "style": "nemotron_content_safety",
+      "fixed_tokens": 455,
+      "sha256": "46d3427fdfc7729f568e346ac80f8c4dd5e6feb4cdcfec65c25a893dc8f33a64",
+      "models": [
+        "nvidia/nemotron-3.5-content-safety"
+      ]
+    }
   },
   "sentence-transformers/all-MiniLM-L6-v2": {
     "bytes": 466247,

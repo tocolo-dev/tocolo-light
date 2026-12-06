@@ -1,6 +1,7 @@
 """Run against an installed wheel or the source adapter with LEXCOUNT_LIBRARY."""
 
 import json
+import os
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -63,4 +64,14 @@ for model in json.loads((fixtures.parents[1] / "data" / "models.json").read_byte
             assert (
                 counter.audio(sample_rate, sample_rate, direction)["tokens"] == expected
             )
+with Counter("qwen3.8-max", cache=os.environ.get("LEXCOUNT_TEST_CACHE")) as model:
+    if os.environ.get("LEXCOUNT_TEST_CACHE"):
+        assert model.user_message("\x1c x\n")["tokens"] == 53
+    else:
+        try:
+            model.user_message("x")
+        except ValueError as error:
+            assert "install" in str(error)
+        else:
+            raise AssertionError("counted a prompt without the pinned tokenizer")
 print("Python native binding passed")

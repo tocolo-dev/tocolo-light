@@ -19,6 +19,8 @@ mod ffi;
 mod grok;
 mod inkling;
 mod media;
+mod message;
+pub use message::{TemplateStyle, UserTemplate};
 mod nova;
 mod ranked;
 pub use catalog::{Artifact, Backend, Model, PdfRule, Vision, artifact, model, models};

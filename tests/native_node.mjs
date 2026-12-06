@@ -36,4 +36,14 @@ for (const {id, audio} of catalog.filter(m => m.audio)) {
   }
   model.close();
 }
+const qwen = new Counter('qwen3.8-max', { cache: process.env.LEXCOUNT_TEST_CACHE });
+try {
+  if (process.env.LEXCOUNT_TEST_CACHE) {
+    assert.equal(qwen.userMessage('\x1c x\n').tokens, 53);
+  } else {
+    assert.throws(() => qwen.userMessage('x'), /install/);
+  }
+} finally {
+  qwen.close();
+}
 console.log('Node native binding passed');

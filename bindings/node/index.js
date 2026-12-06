@@ -48,6 +48,7 @@ export class Counter {
     const raw = Buffer.from(text);
     return this.#read(this.#text(this.#handle, raw, raw.length));
   }
+  userMessage(text) { return this.count({ op: 'user_message', text }); }
   image(width, height, detail = 'auto') { return this.count({ op: 'image', width, height, detail }); }
   audio(frames, sampleRate, direction) {
     return this.count({ op: 'audio', frames, sample_rate: sampleRate, direction });
