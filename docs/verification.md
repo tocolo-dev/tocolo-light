@@ -1,5 +1,11 @@
 # Release verification
 
+## 1.32.0
+
+On macOS arm64 all 86 Rust checks passed with the tokenizer cache installed, including the documentation example. Rustfmt and Clippy passed. Fresh installations of the Python wheel and npm tarball exercised Kimi text requests and image sizing.
+
+All four Kimi checkpoints matched their published ordinary-text tokenizer and default chat renderer on 137 common inputs and their checkpoint-specific control and chunk-boundary suites. The generic text estimate matched 61/137. The independent hosted check matched 50/50 raw-text measurements each for K2.6, K2.7 Code and K3. The gateway profiles reproduced 9/9 Cloudflare request totals. On the mixed-provider K2.7 Code archive, the route estimate matched 35/43 and missed the other eight by one. [Profile selection and reproduction](kimi-processors.md) · [Results](kimi-processor-results.json)
+
 ## 1.31.0
 
 On macOS arm64 all 84 Rust checks passed with the complete tokenizer cache, including the documentation example. The Python wheel and npm tarball passed their native tests in fresh installations. Both bindings exercised 77 audio input and 41 audio output profiles. Rustfmt, Clippy and crate packaging passed. In one local release build, provisioning the Voxtral TTS counter from its cache and counting the first text took 79.4 ms. Reusing the Rust counter took 1.99 µs per 73-byte input and 1.87 ms per 74,752-byte input. [Benchmark code](../examples/throughput.rs)

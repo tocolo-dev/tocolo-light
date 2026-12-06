@@ -1,6 +1,6 @@
 # Model inventory
 
-The catalog contains 415 case-sensitive IDs. The cohort column identifies the 152 IDs that used the generic estimator in 1.1.0. An external tokenizer must be installed to use its counts. The two diagnostic columns show exact matches divided by comparisons on the same 50 strings. One compares with a provider SDK or checkpoint, the other with archived hosted usage. A dash means the corresponding evidence is unavailable in this suite. [Diagnostic measurements](diagnostic-validation.md) · [Validation by model](proxy-coverage.md) · [Artifact hashes, revisions and terms](../data/artifacts.json)
+The catalog contains 421 case-sensitive IDs. The cohort column identifies the 152 IDs that used the generic estimator in 1.1.0. An external tokenizer must be installed to use its counts. The two diagnostic columns show exact matches divided by comparisons on the same 50 strings. One compares with a provider SDK or checkpoint, the other with archived hosted usage. A dash means the corresponding evidence is unavailable in this suite. [Diagnostic measurements](diagnostic-validation.md) · [Validation by model](proxy-coverage.md) · [Artifact hashes, revisions and terms](../data/artifacts.json)
 
 ## Audio
 
@@ -100,7 +100,7 @@ Rules apply to a single contiguous clip. [Units, sources and limits](speech-and-
 
 ## Single-user prompts
 
-These IDs support one text-only user message. Twenty-four Mistral identifiers count the mistral-common default request. [Mistral processor measurements](mistral-processors.md) Eighteen Claude identifiers use the bundled Messages reconstruction. Gemini 4 Argon, Carbon and Hydrogen estimate the measured Vertex request. Seven GPT routes estimate OpenAI Responses usage and MiniMax M4 estimates plain chat usage. Six further profiles estimate specific OpenRouter provider configurations. GLM-5.4 supports the Z.ai Coding Plan Responses route. [Cross-route replay](route-framing.md) DeepSeek V4.1 Flash and GLM‑5.3 Flash have exact checkpoint profiles and four hosted aliases. The checkpoint entries use their default template and generation prompt. [Measurements and scope](user-messages.md)
+These IDs support one text-only user message. Kimi identifiers cover both checkpoint templates and measured hosting configurations. [Kimi input counts](kimi-processors.md) Twenty-four Mistral identifiers count the mistral-common default request. [Mistral processor measurements](mistral-processors.md) Eighteen Claude identifiers use the bundled Messages reconstruction. Gemini 4 Argon, Carbon and Hydrogen estimate the measured Vertex request. Seven GPT routes estimate OpenAI Responses usage and MiniMax M4 estimates plain chat usage. Six further profiles estimate specific OpenRouter provider configurations. GLM-5.4 supports the Z.ai Coding Plan Responses route. [Cross-route replay](route-framing.md) DeepSeek V4.1 Flash and GLM‑5.3 Flash have exact checkpoint profiles and four hosted aliases. The checkpoint entries use their default template and generation prompt. [Measurements and scope](user-messages.md)
 
 - `Amazon-FMR/Ergo`
 - `Amazon-FMR/Ergo-bf16`
@@ -144,7 +144,12 @@ These IDs support one text-only user message. Twenty-four Mistral identifiers co
 - `gpt-6.1-terra`
 - `gpt-6.2-astra`
 - `gpt-6.2-sol`
+- `kimi-k2.6`
+- `kimi-k2.7-code`
+- `kimi-k2.7-code-highspeed`
+- `kimi-k3`
 - `kimi-k3.1-pro`
+- `kimi-k3.1-pro-highspeed`
 - `meta/muse-ember`
 - `meta/muse-wonder`
 - `ministral-14b-2512`
@@ -170,6 +175,12 @@ These IDs support one text-only user message. Twenty-four Mistral identifiers co
 - `mistralai/Mistral-Small-4-119B-2603`
 - `mistralai/Voxtral-Small-24B-2507`
 - `mistralai/mistral-large-4-0`
+- `moonshotai/Kimi-K2.6`
+- `moonshotai/Kimi-K2.7-Code`
+- `moonshotai/Kimi-K3`
+- `moonshotai/Kimi-K3.1-Pro`
+- `moonshotai/kimi-k2.7-code`
+- `moonshotai/kimi-k3.1-pro`
 - `nvidia/nemotron-3.5-content-safety`
 - `qwen3.5-35b-a3b`
 - `qwen3.5-flash`
@@ -201,6 +212,7 @@ These IDs support one text-only user message. Twenty-four Mistral identifiers co
 | [baidu](#baidu) | 1 | 0 |
 | [bosonai](#bosonai) | 2 | 0 |
 | [BreezeBlue](#breezeblue) | 1 | 0 |
+| [cloudflare](#cloudflare) | 1 | 0 |
 | [cohere](#cohere) | 20 | 0 |
 | [deepseek](#deepseek) | 4 | 0 |
 | [deepseek-ai](#deepseek-ai) | 8 | 0 |
@@ -218,10 +230,10 @@ These IDs support one text-only user message. Twenty-four Mistral identifiers co
 | [MiniMaxAI](#minimaxai) | 5 | 0 |
 | [mistral](#mistral) | 27 | 0 |
 | [mistralai](#mistralai) | 12 | 0 |
-| [moonshotai](#moonshotai) | 6 | 0 |
+| [moonshotai](#moonshotai) | 10 | 0 |
 | [nvidia](#nvidia) | 9 | 0 |
 | [openai](#openai) | 60 | 8 |
-| [openrouter](#openrouter) | 1 | 0 |
+| [openrouter](#openrouter) | 2 | 0 |
 | [perplexity](#perplexity) | 4 | 0 |
 | [Qwen](#qwen) | 29 | 0 |
 | [salesforce-sovereign-intelligence](#salesforce-sovereign-intelligence) | 1 | 0 |
@@ -363,6 +375,12 @@ These IDs support one text-only user message. Twenty-four Mistral identifiers co
 | Identifier | Task | Text method | External tokenizer | In cohort | SDK or checkpoint | Hosted |
 | --- | --- | --- | --- | --- | ---: | ---: |
 | `BreezeBlue/Breeze-TTS-2` | speech_synthesis | Published tokenizer | `BreezeBlue/Breeze-TTS-2` | — | [50/50 checkpoint](featured-text-results.json) | — |
+
+## cloudflare
+
+| Identifier | Task | Text method | External tokenizer | In cohort | SDK or checkpoint | Hosted |
+| --- | --- | --- | --- | --- | ---: | ---: |
+| `moonshotai/kimi-k3.1-pro` | generation | [Checkpoint or SDK reference](https://github.com/cloudflare/cloudflare-docs/blob/d249ca92b72d010e182c746768489e7ac5e0edd6/src/content/catalog-models/moonshotai-kimi-k3.1-pro.json) | `moonshotai/Kimi-K3.1-Pro` | — | [50/50 checkpoint](featured-text-results.json) | — |
 
 ## cohere
 
@@ -582,11 +600,11 @@ These IDs support one text-only user message. Twenty-four Mistral identifiers co
 | `mistral-medium-latest` | reasoning | [Checkpoint or SDK reference](https://docs.mistral.ai/models) | `mistralai/Mistral-Medium-3.5-128B` | Yes | 50/50 | — |
 | `mistral-small-2603` | reasoning | [Checkpoint or SDK reference](https://huggingface.co/mistralai/Mistral-Small-4-119B-2603/tree/7ecb947bde3885a67436a956c76681660eb32456) | `mistralai/Mistral-Small-4-119B-2603` | Yes | 50/50 | 50/50 |
 | `mistral-small-latest` | reasoning | [Checkpoint or SDK reference](https://docs.mistral.ai/models) | `mistralai/Mistral-Small-4-119B-2603` | Yes | 50/50 | — |
-| `mistralai/Voxtral-4B-TTS-2603` | speech_synthesis | Published tokenizer | `mistralai/Voxtral-4B-TTS-2603` | — | — | — |
+| `mistralai/Voxtral-4B-TTS-2603` | speech_synthesis | Published tokenizer | `mistralai/Voxtral-4B-TTS-2603` | — | [50/50 checkpoint](featured-text-results.json) | — |
 | `voxtral-mini-transcribe-3` | speech_recognition | [Estimate from documented model family](https://mistral.ai/news/voxtral-transcribe-3-tech-deep-dive/) | `mistralai/Ministral-3-3B-Instruct-2512` | — | [50/50 checkpoint](featured-text-results.json) | — |
 | `voxtral-mini-transcribe-3-0` | speech_recognition | [Estimate from documented model family](https://mistral.ai/news/voxtral-transcribe-3-tech-deep-dive/) | `mistralai/Ministral-3-3B-Instruct-2512` | — | [50/50 checkpoint](featured-text-results.json) | — |
 | `voxtral-mini-transcribe-latest` | speech_recognition | [Estimate from documented model family](https://mistral.ai/news/voxtral-transcribe-3-tech-deep-dive/) | `mistralai/Ministral-3-3B-Instruct-2512` | — | [50/50 checkpoint](featured-text-results.json) | — |
-| `voxtral-mini-tts-2603` | speech_synthesis | Checkpoint or SDK reference | `mistralai/Voxtral-4B-TTS-2603` | — | — | — |
+| `voxtral-mini-tts-2603` | speech_synthesis | Checkpoint or SDK reference | `mistralai/Voxtral-4B-TTS-2603` | — | [50/50 checkpoint](featured-text-results.json) | — |
 | `voxtral-small-2507` | generation | [Checkpoint or SDK reference](https://huggingface.co/mistralai/Voxtral-Small-24B-2507/tree/da5b42409f279fdd92febee0511a6c32828569c1) | `mistralai/Voxtral-Small-24B-2507` | Yes | 50/50 | — |
 | `voxtral-small-latest` | generation | [Checkpoint or SDK reference](https://docs.mistral.ai/models) | `mistralai/Voxtral-Small-24B-2507` | Yes | 50/50 | — |
 | `voxtral-small-transcribe-3` | speech_recognition | [Estimate from documented model family](https://mistral.ai/news/voxtral-transcribe-3-tech-deep-dive/) | `mistralai/Mistral-Small-4-119B-2603` | — | [50/50 checkpoint](featured-text-results.json) | — |
@@ -620,6 +638,10 @@ These IDs support one text-only user message. Twenty-four Mistral identifiers co
 | `kimi-k3` | reasoning | [Checkpoint or SDK reference](https://huggingface.co/moonshotai/Kimi-K3/tree/0352df43ab9ad7b90c37b473adbcdda2d4a7a66b) | `moonshotai/Kimi-K3` | Yes | 50/50 | 50/50 |
 | `kimi-k3.1-pro` | reasoning | [Checkpoint or SDK reference](https://huggingface.co/moonshotai/Kimi-K3.1-Pro/tree/80aff651e9b2d2f5b9f70f92a0a7a77054418e16) | `moonshotai/Kimi-K3.1-Pro` | Yes | [50/50 SDK](renderer-text-results.json) | — |
 | `kimi-k3.1-pro-highspeed` | reasoning | [Checkpoint or SDK reference](https://platform.kimi.ai/) | `moonshotai/Kimi-K3.1-Pro` | Yes | 50/50 | — |
+| `moonshotai/Kimi-K2.6` | generation | Published tokenizer | `moonshotai/Kimi-K2.6` | — | — | — |
+| `moonshotai/Kimi-K2.7-Code` | generation | Published tokenizer | `moonshotai/Kimi-K2.7-Code` | — | — | — |
+| `moonshotai/Kimi-K3` | generation | Published tokenizer | `moonshotai/Kimi-K3` | — | — | — |
+| `moonshotai/Kimi-K3.1-Pro` | generation | Published tokenizer | `moonshotai/Kimi-K3.1-Pro` | — | — | — |
 
 ## nvidia
 
@@ -704,7 +726,8 @@ These IDs support one text-only user message. Twenty-four Mistral identifiers co
 
 | Identifier | Task | Text method | External tokenizer | In cohort | SDK or checkpoint | Hosted |
 | --- | --- | --- | --- | --- | ---: | ---: |
-| `mistralai/mistral-large-4-0` | reasoning | [Checkpoint or SDK reference](https://github.com/tokenwaster/llm-testing-public/tree/0edab2520244ef34e1572959d0b3c1be335a46a4/runs/2026-10-10_090304) | `mistralai/Mistral-Large-4-1T-A52B` | — | — | — |
+| `mistralai/mistral-large-4-0` | reasoning | [Checkpoint or SDK reference](https://github.com/tokenwaster/llm-testing-public/tree/0edab2520244ef34e1572959d0b3c1be335a46a4/runs/2026-10-10_090304) | `mistralai/Mistral-Large-4-1T-A52B` | — | [50/50 checkpoint](featured-text-results.json) | — |
+| `moonshotai/kimi-k2.7-code` | generation | [Checkpoint or SDK reference](https://github.com/tokenwaster/llm-testing-public/tree/0edab2520244ef34e1572959d0b3c1be335a46a4/runs) | `moonshotai/Kimi-K2.7-Code` | — | [50/50 checkpoint](featured-text-results.json) | — |
 
 ## perplexity
 

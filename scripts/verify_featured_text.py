@@ -52,6 +52,18 @@ def main():
         if pin.get("format") == "sentencepiece":
             tokenizer = sentencepiece.SentencePieceProcessor(model_file=str(path))
             encode = tokenizer.encode
+        elif pin.get("chunking") == "kimi":
+            from tiktoken import Encoding
+            from tiktoken.load import load_tiktoken_bpe
+
+            tokenizer = Encoding(
+                name=model,
+                pat_str=pin["pattern"],
+                mergeable_ranks=load_tiktoken_bpe(str(path)),
+                special_tokens={},
+            )
+            # The longest consecutive run in these shared fixtures fits Moonshot's 25k window.
+            encode = tokenizer.encode_ordinary
         elif pin.get("format") == "tekken":
             from mistral_common.tokens.tokenizers.tekken import Tekkenizer
 

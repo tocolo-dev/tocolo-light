@@ -2140,7 +2140,9 @@
     "task": "reasoning",
     "released": "2026-04-20",
     "backend": "reference",
-    "artifact": "moonshotai/Kimi-K2.6"
+    "artifact": "moonshotai/Kimi-K2.6",
+    "vision": "kimi_k2",
+    "single_user": true
   },
   {
     "id": "kimi-k2.7-code",
@@ -2148,7 +2150,9 @@
     "task": "reasoning",
     "released": "2026-06-12",
     "backend": "reference",
-    "artifact": "moonshotai/Kimi-K2.7-Code"
+    "artifact": "moonshotai/Kimi-K2.7-Code",
+    "single_user": true,
+    "vision": "kimi_k2"
   },
   {
     "id": "kimi-k2.7-code-highspeed",
@@ -2156,7 +2160,9 @@
     "task": "reasoning",
     "released": "2026-06-12",
     "backend": "reference",
-    "artifact": "moonshotai/Kimi-K2.7-Code"
+    "artifact": "moonshotai/Kimi-K2.7-Code",
+    "vision": "kimi_k2",
+    "single_user": true
   },
   {
     "id": "kimi-k3",
@@ -2164,7 +2170,9 @@
     "task": "reasoning",
     "released": "2026-07-16",
     "backend": "reference",
-    "artifact": "moonshotai/Kimi-K3"
+    "artifact": "moonshotai/Kimi-K3",
+    "single_user": true,
+    "vision": "kimi_k3"
   },
   {
     "id": "kimi-k3.1-pro",
@@ -2173,7 +2181,8 @@
     "released": "2026-10-23",
     "backend": "reference",
     "artifact": "moonshotai/Kimi-K3.1-Pro",
-    "single_user": true
+    "single_user": true,
+    "vision": "kimi_k3"
   },
   {
     "id": "kimi-k3.1-pro-highspeed",
@@ -2181,7 +2190,9 @@
     "task": "reasoning",
     "released": "2026-10-23",
     "backend": "reference",
-    "artifact": "moonshotai/Kimi-K3.1-Pro"
+    "artifact": "moonshotai/Kimi-K3.1-Pro",
+    "single_user": true,
+    "vision": "kimi_k3"
   },
   {
     "id": "magistral-medium-latest",
@@ -2588,6 +2599,62 @@
     "backend": "reference",
     "artifact": "mistralai/Mistral-Large-4-1T-A52B",
     "single_user": true
+  },
+  {
+    "id": "moonshotai/Kimi-K2.6",
+    "provider": "moonshotai",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "moonshotai/Kimi-K2.6",
+    "vision": "kimi_k2",
+    "single_user": true
+  },
+  {
+    "id": "moonshotai/Kimi-K2.7-Code",
+    "provider": "moonshotai",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "moonshotai/Kimi-K2.7-Code",
+    "vision": "kimi_k2",
+    "single_user": true
+  },
+  {
+    "id": "moonshotai/Kimi-K3",
+    "provider": "moonshotai",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "moonshotai/Kimi-K3",
+    "vision": "kimi_k3",
+    "single_user": true
+  },
+  {
+    "id": "moonshotai/Kimi-K3.1-Pro",
+    "provider": "moonshotai",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "moonshotai/Kimi-K3.1-Pro",
+    "vision": "kimi_k3",
+    "single_user": true
+  },
+  {
+    "id": "moonshotai/kimi-k2.7-code",
+    "provider": "openrouter",
+    "task": "generation",
+    "released": "2026-06-12",
+    "backend": "reference",
+    "artifact": "moonshotai/Kimi-K2.7-Code",
+    "single_user": true,
+    "vision": "kimi_k2"
+  },
+  {
+    "id": "moonshotai/kimi-k3.1-pro",
+    "provider": "cloudflare",
+    "task": "generation",
+    "released": "2026-10-23",
+    "backend": "reference",
+    "artifact": "moonshotai/Kimi-K3.1-Pro",
+    "single_user": true,
+    "vision": "kimi_k3"
   },
   {
     "id": "muse-voice-transcribe-1.0",

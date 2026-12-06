@@ -142,3 +142,10 @@ for (const [id, expected] of [
   assert.equal(counter.audio(160, 16000, 'input').tokens, expected);
   counter.close();
 }
+
+const kimi = new Counter('moonshotai/Kimi-K3', {cache: process.env.LEXCOUNT_TEST_CACHE});
+assert.equal(kimi.image(4096, 4096).tokens, 16641);
+if (process.env.LEXCOUNT_TEST_CACHE) {
+  assert.equal(kimi.userMessage('<think>').tokens, 91);
+}
+kimi.close();

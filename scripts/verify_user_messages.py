@@ -126,7 +126,12 @@ def main():
     pins = json.loads((ROOT / "data/artifacts.json").read_bytes())
     for repo, pin in pins.items():
         profile = pin.get("user_template")
-        if profile is None or profile["style"] in ("gemini4_vertex", "mistral_tekken"):
+        if profile is None or profile["style"] in (
+            "gemini4_vertex",
+            "mistral_tekken",
+            "kimi_k2",
+            "kimi_k3",
+        ):
             continue
         url = f"https://huggingface.co/{repo}/resolve/{pin['revision']}/chat_template.jinja"
         data = load_source(

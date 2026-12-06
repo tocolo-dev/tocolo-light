@@ -43,6 +43,8 @@ For a new open-weight tokenizer, pin the upstream commit, byte length, SHA-256 a
 
 ## Media
 
+Kimi’s image method returns the visual embedding positions from the checkpoint image processor. Both generations use 14-pixel patches merged in 2 × 2 groups. K3 allocates a larger pre-merge patch budget than K2.6 and K2.7 Code. [Checkpoint validation and example counts](kimi-processors.md)
+
 Mistral image profiles count the complete merged patch grid, including one terminator per row. The Voxtral TTS speech request counts its named preset along with the text and control positions. A 24 kHz reference clip has a separate input formula, and output audio uses an estimated semantic-frame rate. [Mistral processor measurements and units](mistral-processors.md)
 
 Gemini Embedding 2 has fixed image and PDF page budgets. Audio counts use elapsed clip duration. Cohere Transcribe uses encoder positions and the Gemma 4 audio checkpoints use language-model placeholders. Each result identifies its method. [Per-model formulas, limits and reference measurements](speech-and-frontier.md#cohere-transcribe-and-gemma-4)

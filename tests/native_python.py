@@ -155,3 +155,12 @@ for checkpoint, expected in (
 ):
     with Counter(checkpoint) as counter:
         assert counter.audio(160, 16000, "input")["tokens"] == expected
+
+
+with Counter("moonshotai/Kimi-K2.6") as k2:
+    assert k2.image(4096, 4096)["tokens"] == 4225
+if os.environ.get("LEXCOUNT_TEST_CACHE"):
+    with Counter("moonshotai/Kimi-K3", cache=os.environ["LEXCOUNT_TEST_CACHE"]) as k3:
+        assert k3.user_message("<think>")["tokens"] == 91
+    with Counter("moonshotai/kimi-k3.1-pro", cache=os.environ["LEXCOUNT_TEST_CACHE"]) as gateway:
+        assert gateway.user_message("Hello")["tokens"] == 86

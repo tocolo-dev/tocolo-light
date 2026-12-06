@@ -32,7 +32,7 @@ fn single_user_counts_match_complete_checkpoint_templates() {
         .sum();
     assert_eq!(
         models().iter().filter(|m| m.single_user).count(),
-        routes.len() + mistral_routes + 37 // Eighteen Claude, three Vertex, seven OpenAI, one MiniMax and eight provider profiles.
+        routes.len() + mistral_routes + 48 // 37 existing hosted profiles and 11 additional Kimi profiles.
     );
     for (id, row) in routes {
         let c = Counter::new(
@@ -466,6 +466,104 @@ fn mistral_audio_and_images_work_without_a_tokenizer() {
                 let output = c.audio(240000, 24000, AudioDirection::Output).unwrap();
                 assert_eq!((output.tokens, output.quality), (125, Quality::Estimate));
             }
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires Moonshot's pinned Kimi ranks"]
+fn kimi_checkpoint_and_serving_profiles() {
+    let cache = std::env::var("LEXCOUNT_TEST_CACHE").unwrap();
+    let opts = || Options {
+        cache: Some(Path::new(&cache)),
+        exact_text: false,
+    };
+    let report: Value =
+        serde_json::from_str(include_str!("../docs/kimi-processor-results.json")).unwrap();
+    for (repo, row) in report["checkpoints"].as_object().unwrap() {
+        for model in row["sdk_chat_models"].as_array().unwrap() {
+            let id = model.as_str().unwrap();
+            let c = Counter::new(id, opts()).unwrap();
+            for (s, n) in row["chat_examples"].as_object().unwrap() {
+                let count = c.user_message(s).unwrap();
+                let quality = if id == repo {
+                    Quality::Exact
+                } else {
+                    Quality::Estimate
+                };
+                assert_eq!(
+                    (count.tokens, count.quality),
+                    (n.as_u64().unwrap(), quality),
+                    "{id} {s:?}"
+                );
+            }
+        }
+    }
+    let k2 = Counter::new("moonshotai/Kimi-K2.6", opts()).unwrap();
+    let k3 = Counter::new("moonshotai/Kimi-K3", opts()).unwrap();
+    // A named added token is isolated before Moonshot's 25k slicing; an
+    // unnamed reserved token spanning the slice boundary is ordinary text.
+    let prefix = "z".repeat(24_999);
+    let reserved = "<|reserved_token_163700|>";
+    let (named, split, whole) = (
+        format!("{prefix}<think>"),
+        format!("{prefix}{reserved}"),
+        format!(" {reserved}"),
+    );
+    assert_eq!(
+        k2.user_message(&named).unwrap().tokens,
+        k2.text(&prefix).unwrap().tokens + 9
+    );
+    assert_eq!(
+        k2.user_message(&split).unwrap().tokens,
+        k2.text(&split).unwrap().tokens + 8
+    );
+    assert_eq!(k2.user_message(&whole).unwrap().tokens, 10);
+    for text in [named, split, whole] {
+        assert_eq!(
+            k3.user_message(&text).unwrap().tokens,
+            k3.text(&text).unwrap().tokens + 88
+        );
+    }
+    for (id, overhead) in [
+        ("kimi-k3.1-pro", 18),
+        ("moonshotai/kimi-k3.1-pro", 85),
+        ("kimi-k3", 85),
+        ("kimi-k3.1-pro-highspeed", 85),
+        ("kimi-k2.7-code", 34),
+        ("moonshotai/kimi-k2.7-code", 35),
+    ] {
+        let c = Counter::new(id, opts()).unwrap();
+        assert_eq!(
+            c.user_message("Hello").unwrap().tokens,
+            c.text("Hello").unwrap().tokens + overhead
+        );
+    }
+}
+
+#[test]
+fn kimi_image_counts_use_checkpoint_patch_limits() {
+    use lexcount::Detail;
+    let report: Value =
+        serde_json::from_str(include_str!("../docs/kimi-processor-results.json")).unwrap();
+    for row in report["checkpoints"].as_object().unwrap().values() {
+        for id in row["raw_models"].as_array().unwrap() {
+            let c = Counter::new(id.as_str().unwrap(), Options::default()).unwrap();
+            for (shape, n) in row["image_positions"].as_object().unwrap() {
+                let (w, h) = shape.split_once('x').unwrap();
+                assert_eq!(
+                    c.image(w.parse().unwrap(), h.parse().unwrap(), Detail::Auto)
+                        .unwrap()
+                        .tokens,
+                    n.as_u64().unwrap(),
+                    "{id} {shape}"
+                );
+            }
+            assert!(matches!(
+                c.image(32, 32, Detail::High),
+                Err(Error::Unsupported(_))
+            ));
+            assert!(matches!(c.user_message("Hello"), Err(Error::Artifact(_))));
         }
     }
 }

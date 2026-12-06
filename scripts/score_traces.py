@@ -20,7 +20,7 @@ ROUTES = {
 }
 
 
-def read_trace(source, directory, fetch):
+def read_trace_receipt(source, directory, fetch):
     name, digest = source
     path = directory / name
     if fetch and not path.exists():
@@ -47,7 +47,12 @@ def read_trace(source, directory, fetch):
     )
     assert response["served_by"]
     route = name.split("/")[2]
-    return ROUTES.get(route, route), messages[0]["content"], count
+    return ROUTES.get(route, route), messages[0]["content"], count, response["served_by"]
+
+
+def read_trace(source, directory, fetch):
+    model, text, count, _ = read_trace_receipt(source, directory, fetch)
+    return model, text, count
 
 
 def score(prediction, actual, shared):

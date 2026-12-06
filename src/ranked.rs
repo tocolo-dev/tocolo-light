@@ -90,6 +90,10 @@ pub(super) fn load(bytes: &[u8], pin: &Artifact) -> Result<CoreBPE, Error> {
 /// Moonshot's text encoder resets every 400k Unicode scalars and after each
 /// 25k consecutive whitespace or non-whitespace scalars within that window.
 pub(super) fn kimi_count(bpe: &CoreBPE, text: &str) -> usize {
+    kimi_chunks(text, |chunk| bpe.count_ordinary(chunk))
+}
+
+fn kimi_chunks(text: &str, count_piece: impl Fn(&str) -> usize) -> usize {
     let mut start = 0;
     let mut window = 0;
     let mut run = 0;
@@ -99,7 +103,7 @@ pub(super) fn kimi_count(bpe: &CoreBPE, text: &str) -> usize {
         // Python str.isspace additionally includes these four C0 controls.
         let space = ch.is_whitespace() || ('\u{001c}'..='\u{001f}').contains(&ch);
         if window == 400_000 || (run == 25_000 && space == last_space) {
-            count += bpe.count_ordinary(&text[start..pos]);
+            count += count_piece(&text[start..pos]);
             start = pos;
             run = 0;
             if window == 400_000 {
@@ -113,7 +117,51 @@ pub(super) fn kimi_count(bpe: &CoreBPE, text: &str) -> usize {
         run += 1;
         window += 1;
     }
-    count + bpe.count_ordinary(&text[start..])
+    count + count_piece(&text[start..])
+}
+
+// Transformers first isolates the configured added tokens. The K2 tokenizer then
+// recognizes any remaining reserved spellings *inside* each bounded tiktoken chunk.
+pub(super) fn kimi_k2_message_content(bpe: &CoreBPE, text: &str) -> usize {
+    use std::{collections::BTreeMap, sync::LazyLock};
+    static CONTROLS: LazyLock<BTreeMap<u32, String>> = LazyLock::new(|| {
+        serde_json::from_str(include_str!("../data/kimi_k2_controls.json"))
+            .expect("Kimi K2 controls")
+    });
+    static NAMED: LazyLock<regex::Regex> = LazyLock::new(|| {
+        let pattern = CONTROLS
+            .values()
+            .map(|s| regex::escape(s))
+            .collect::<Vec<_>>()
+            .join("|");
+        regex::Regex::new(&pattern).expect("Kimi named controls")
+    });
+    static RESERVED: LazyLock<regex::Regex> = LazyLock::new(|| {
+        let pattern = (163584..163840)
+            .filter(|id| !CONTROLS.contains_key(id))
+            .map(|id| format!("<\\|reserved_token_{id}\\|>"))
+            .collect::<Vec<_>>()
+            .join("|");
+        regex::Regex::new(&pattern).expect("Kimi unnamed controls")
+    });
+    fn with_controls(
+        text: &str,
+        controls: &regex::Regex,
+        ordinary: impl Fn(&str) -> usize,
+    ) -> usize {
+        let mut total = 0;
+        let mut last = 0;
+        for token in controls.find_iter(text) {
+            total += ordinary(&text[last..token.start()]) + 1;
+            last = token.end();
+        }
+        total + ordinary(&text[last..])
+    }
+    with_controls(text, &NAMED, |segment| {
+        kimi_chunks(segment, |chunk| {
+            with_controls(chunk, &RESERVED, |ordinary| bpe.count_ordinary(ordinary))
+        })
+    })
 }
 
 /// Replicate the local DashScope encoder: NFC first, then pack newline-led

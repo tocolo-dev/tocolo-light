@@ -544,6 +544,22 @@
     "artifact": "mistralai/Mistral-Large-4-1T-A52B",
     "source": "https://github.com/tokenwaster/llm-testing-public/tree/0edab2520244ef34e1572959d0b3c1be335a46a4/runs/2026-10-10_090304"
   },
+  "moonshotai/kimi-k2.7-code": {
+    "provider": "openrouter",
+    "task": "generation",
+    "released": "2026-06-12",
+    "backend": "reference",
+    "artifact": "moonshotai/Kimi-K2.7-Code",
+    "source": "https://github.com/tokenwaster/llm-testing-public/tree/0edab2520244ef34e1572959d0b3c1be335a46a4/runs"
+  },
+  "moonshotai/kimi-k3.1-pro": {
+    "provider": "cloudflare",
+    "task": "generation",
+    "released": "2026-10-23",
+    "backend": "reference",
+    "artifact": "moonshotai/Kimi-K3.1-Pro",
+    "source": "https://github.com/cloudflare/cloudflare-docs/blob/d249ca92b72d010e182c746768489e7ac5e0edd6/src/content/catalog-models/moonshotai-kimi-k3.1-pro.json"
+  },
   "muse-voice-transcribe-1.0": {
     "provider": "meta",
     "task": "speech_recognition",

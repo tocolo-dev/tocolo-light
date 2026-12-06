@@ -117,6 +117,23 @@ impl Counter {
                 }
                 claude(w, h, rule == ClaudeHigh)
             }
+            KimiK2 | KimiK3 => {
+                if detail != Detail::Auto {
+                    return Err(Error::Unsupported(
+                        "Kimi uses automatic image resolution".into(),
+                    ));
+                }
+                // MoonViT limits unmerged 14px patches before padding to the 2x2 merge grid.
+                let budget = if rule == KimiK2 { 16384.0 } else { 65536.0 };
+                let area = (w / 14).max(1) * (h / 14).max(1);
+                let scale = (budget / area as f64)
+                    .sqrt()
+                    .min(7168.0 / w as f64)
+                    .min(7168.0 / h as f64)
+                    .min(1.);
+                let fitted = |side: u64| ((side as f64 * scale) as u64).clamp(1, 7168);
+                patches(fitted(w), fitted(h), 28)
+            }
             Mistral1540 => {
                 if self.model.backend != crate::Backend::Artifact && w.max(h) > 10_000 {
                     return Err(Error::Invalid(

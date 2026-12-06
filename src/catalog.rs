@@ -17,6 +17,8 @@ pub enum Backend {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Vision {
+    KimiK2,
+    KimiK3,
     #[serde(rename = "mistral_1540")]
     Mistral1540,
     GeminiEmbedding,

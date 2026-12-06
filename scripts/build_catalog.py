@@ -306,9 +306,9 @@ for name, mapping in text_mappings.items():
 
 for repo, pin in pins.items():
     for name in pin.get("vision_models", []):
-        if models[name].get("artifact") != repo or pin.get("format") != "tekken":
-            raise ValueError(f"Mistral image processor and tokenizer differ for {name}")
-        models[name]["vision"] = "mistral_1540"
+        if models[name].get("artifact") != repo:
+            raise ValueError(f"Image processor and tokenizer differ for {name}")
+        models[name]["vision"] = pin["vision"]
     if template := pin.get("user_template"):
         for name in template["models"]:
             if models[name].get("artifact") != repo:

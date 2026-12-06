@@ -4,6 +4,8 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TemplateStyle {
+    KimiK2,
+    KimiK3,
     MistralTekken,
     Qwen,
     NemotronContentSafety,
@@ -97,6 +99,14 @@ impl Counter {
             })?;
         let trim = |c: char| c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c);
         let (content, prefix) = match (&self.engine, profile.style) {
+            (Engine::Kimi(bpe), TemplateStyle::KimiK2) => (
+                crate::ranked::kimi_k2_message_content(bpe, text) as u64,
+                "single_user:kimi_k2",
+            ),
+            (Engine::Kimi(bpe), TemplateStyle::KimiK3) => (
+                crate::ranked::kimi_count(bpe, text) as u64,
+                "single_user:kimi_k3_default_max",
+            ),
             (Engine::Ranked(_), TemplateStyle::MistralTekken) => {
                 (self.text(text)?.tokens, "single_user:mistral_common")
             }

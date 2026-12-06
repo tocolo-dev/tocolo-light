@@ -46,6 +46,17 @@ for repo, pin in json.loads((root / "data/artifacts.json").read_text()).items():
         sp = sentencepiece.SentencePieceProcessor(model_file=str(cache / key))
         gold[key] = [len(sp.encode(t)) for t in texts]
         continue
+    if pin.get("chunking") == "kimi":
+        from tiktoken.load import load_tiktoken_bpe
+
+        enc = tiktoken.Encoding(
+            name=repo,
+            pat_str=pin["pattern"],
+            mergeable_ranks=load_tiktoken_bpe(str(cache / key)),
+            special_tokens={},
+        )
+        gold[key] = [len(enc.encode_ordinary(t)) for t in texts]
+        continue
     if pin.get("format") == "tekken":
         from mistral_common.tokens.tokenizers.tekken import Tekkenizer
 

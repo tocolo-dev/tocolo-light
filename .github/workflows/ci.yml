@@ -86,4 +86,5 @@ jobs:
           python3 -c 'import json; print(*json.load(open("docs/mistral-processor-results.json"))["checkpoints"], sep="\n")' | while read -r model; do
             python3 scripts/fetch_tokenizer.py "$model" --cache .assets
           done
+          python3 scripts/fetch_tokenizer.py moonshotai/Kimi-K3 --cache .assets
           cargo test --locked --release --test user_message -- --include-ignored

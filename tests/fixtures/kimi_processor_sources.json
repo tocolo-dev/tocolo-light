@@ -1,0 +1,40 @@
+{
+  "moonshotai/Kimi-K2.6": {
+    "chat_template.jinja": "8bf859698fd4781c0e1e1c63ce74422aab27e53ccc5f47116317c64cda06132f",
+    "config.json": "85825ca6e18cbe539eb83ee09eedfb3f4222265929f06e9f535a6d9364f55899",
+    "kimi_k25_vision_processing.py": "498e20753c9aa6b6224ddbcd05b04deb7e987b76595bf5c28ee8583f33ebc375",
+    "media_utils.py": "77a6b1fed3580b0562443092928a0240c2989e3950377e93893952123ae48e3d",
+    "preprocessor_config.json": "0c43520fbcc076dacbffcf0273f0dfa0ee318ff9aa55537cf7f2788d906de7b2",
+    "tokenization_kimi.py": "2ab1ffb6f5c4380758bd8d9752ff1041c09024182676a4311528fbdf92fb9599",
+    "tokenizer_config.json": "12fcab43d2b6068f46769f5ff373960bf7c17a94d7abbc50e2491306b2f6cf58",
+    "tool_declaration_ts.py": "97e09ed262f1cd38f87584eaa46c5d4d5b3c9725dd299b21642f389040794ebc"
+  },
+  "moonshotai/Kimi-K2.7-Code": {
+    "chat_template.jinja": "8d21200dff7e85beaf51c8b110952e039ffd0779f615d64d63293d74773360f9",
+    "config.json": "ffbb57bff844e024f6c112640b63da80af228ceb8fb3e2e21908a21febbcdffb",
+    "kimi_k25_vision_processing.py": "498e20753c9aa6b6224ddbcd05b04deb7e987b76595bf5c28ee8583f33ebc375",
+    "media_utils.py": "77a6b1fed3580b0562443092928a0240c2989e3950377e93893952123ae48e3d",
+    "preprocessor_config.json": "bd9a1f5d7b1580b38093c35ca49162580a118485164fac48e1cdb224ee41fcff",
+    "tokenization_kimi.py": "88394687bd081f55928849b2d140e190c70297660d3fb8b7c54c0e5633b177e3",
+    "tokenizer_config.json": "6dfafeacca3d44748fc4a2fcc6725be5ea616ecc5b95f5a8b4277077c06e7d9f",
+    "tool_declaration_ts.py": "97e09ed262f1cd38f87584eaa46c5d4d5b3c9725dd299b21642f389040794ebc"
+  },
+  "moonshotai/Kimi-K3": {
+    "config.json": "9710e121a58d03ac92c8d6da287a19541994319afbbe6d6202af001ffd379213",
+    "encoding_k3.py": "cdcc0a2bea8d7cd2035e03da923e0bedce441b2129c5f108fcacf22ba8e3228e",
+    "kimi_k3_vision_processing.py": "d122b30bfd3a51a6f05d4bfcfda1e657827322b1353f7caefeebc2835d7736b5",
+    "media_utils.py": "78403540328f9847d6b7ebc5c44eb2e6a752863de0afb7d0710728bb161dc60d",
+    "preprocessor_config.json": "4be333605990c53a816e586dee9d5dd545afb7a59947c17f8f7ef26b4782668e",
+    "tokenization_kimi.py": "f28ea66e2d862a2a5814970b2ce40c2f7d8296ff09aed90a7e7def689b906944",
+    "tokenizer_config.json": "5d0803c94db9cd78763499e0956c95fd5a225c14a727e5a6cf5db3f96f010a6e"
+  },
+  "moonshotai/Kimi-K3.1-Pro": {
+    "config.json": "d95037631e3f23bf527a9f476f25209b231b46853a84877b9c56d5672b8d1202",
+    "encoding_k3.py": "12f5e7ef583339f0bf489a37072d535fa86ec4da1e9fbd2f159cd7ab3cf739a2",
+    "kimi_k3_vision_processing.py": "d122b30bfd3a51a6f05d4bfcfda1e657827322b1353f7caefeebc2835d7736b5",
+    "media_utils.py": "78403540328f9847d6b7ebc5c44eb2e6a752863de0afb7d0710728bb161dc60d",
+    "preprocessor_config.json": "4be333605990c53a816e586dee9d5dd545afb7a59947c17f8f7ef26b4782668e",
+    "tokenization_kimi.py": "204ee39fbf13a6d6608b0d3ca1b4b04a14ac5f0a062a7fdee02e61f5d936f9c6",
+    "tokenizer_config.json": "9fc322181b8ec44236e148916aea4b6c2467b66ded7bfaff0efe623ad750b852"
+  }
+}
