@@ -3,19 +3,46 @@
     "revision": "6c3135eb42c8ef2ae46eb693e1a503f57432ff26",
     "sha256": "c93b11a3d64e1cd925d2264178fce1741f31bf44d20ee1f2259ea2bdd01f8282",
     "bytes": 33604895,
-    "license": "amazon-ergo-open-weight-license"
+    "license": "amazon-ergo-open-weight-license",
+    "user_template": {
+      "style": "ergo",
+      "fixed_tokens": 46,
+      "sha256": "e97f1384e4a5379843a16a329a5eb049e1ee51d4018525bd96685cfe389e871a",
+      "models": [
+        "Amazon-FMR/Ergo",
+        "amazon.ergo-1.0",
+        "global.amazon.ergo-1.0",
+        "us.amazon.ergo-1.0"
+      ]
+    }
   },
   "Amazon-FMR/Ergo-bf16": {
     "revision": "173c7520f36aca27fd694aeb5835c42b1a182827",
     "sha256": "c93b11a3d64e1cd925d2264178fce1741f31bf44d20ee1f2259ea2bdd01f8282",
     "bytes": 33604895,
-    "license": "amazon-ergo-open-weight-license"
+    "license": "amazon-ergo-open-weight-license",
+    "user_template": {
+      "style": "ergo",
+      "fixed_tokens": 46,
+      "sha256": "e97f1384e4a5379843a16a329a5eb049e1ee51d4018525bd96685cfe389e871a",
+      "models": [
+        "Amazon-FMR/Ergo-bf16"
+      ]
+    }
   },
   "Amazon-FMR/Ergo-mxfp8": {
     "revision": "b6194d88041d5270a533cafe46c3855cdc378edb",
     "sha256": "c93b11a3d64e1cd925d2264178fce1741f31bf44d20ee1f2259ea2bdd01f8282",
     "bytes": 33604895,
-    "license": "amazon-ergo-open-weight-license"
+    "license": "amazon-ergo-open-weight-license",
+    "user_template": {
+      "style": "ergo",
+      "fixed_tokens": 46,
+      "sha256": "e97f1384e4a5379843a16a329a5eb049e1ee51d4018525bd96685cfe389e871a",
+      "models": [
+        "Amazon-FMR/Ergo-mxfp8"
+      ]
+    }
   },
   "BAAI/bge-large-en-v1.5": {
     "bytes": 711396,
@@ -921,6 +948,18 @@
         "nvidia/nemotron-3.5-content-safety"
       ]
     }
+  },
+  "openai/whisper-large-v3": {
+    "revision": "06f233fe06e710322aca913c1bc4249a0d71fce1",
+    "sha256": "6d8cbd7cd0d8d5815e478dac67b85a26bbe77c1f5e0c6d76d1ce2abc0e5f21ca",
+    "bytes": 2480617,
+    "license": "apache-2.0"
+  },
+  "openai/whisper-large-v3-turbo": {
+    "revision": "41f01f3fe87f28c78e2fbf8b568835947dd65ed9",
+    "sha256": "297b13372ac43916285644fb9687add3cc62ee2a1adb60da3dc25cc94c1871fd",
+    "bytes": 2710337,
+    "license": "mit"
   },
   "salesforce-sovereign-intelligence/SOV-Transcribe-1": {
     "revision": "505d8fae243924c0d8acdc622f7f0abab344eba3",

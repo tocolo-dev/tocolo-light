@@ -1,5 +1,7 @@
 # Speech and recent model coverage
 
+The current catalog has 67 audio-capable IDs. [See each supported direction and unit](models.md#audio)
+
 Version 1.12.0 adds local audio counting for 24 identifiers. Seventeen accept audio input and twenty support audio output. Count each contiguous clip once, using its PCM frames per channel and sample rate. For a stream, accumulate frames before rounding. WAV files supply those numbers from their header. Audio calculations work with an empty tokenizer cache. Version 1.13.0 extended this to 52 identifiers. Version 1.15.0 covers 61, including two October releases on the Artificial Analysis transcription leaderboard. [Voxtral audio accounting](voxtral.md) [Current identifiers and directions](models.md#audio) · [Additional Qwen and Gemini measurements](multimodal-recordings.md)
 
 | Model or task | Local count for 10 seconds | What the result measures |
@@ -89,3 +91,17 @@ python scripts/verify_featured_text.py --cache ./tokenizers --diagnostics ./diag
     --ergo-sentencepiece ./tokenizer.model --output ./featured-text-results.json
 python scripts/verify_speech.py --processor-config ./processor_config.json --output ./speech-processor-results.json
 ```
+
+## Whisper Large v3 and Large v3 Turbo
+
+Use `openai/whisper-large-v3` or `openai/whisper-large-v3-turbo` to count the raw decoder tokens of a supplied transcript with its pinned tokenizer. For audio input, `audio` and `wav_file` count the padded encoder positions in one submitted mono 16 kHz inference window, up to and including 30 seconds. The default feature extractor pads this window to 3,000 mel frames. The convolutional frontend produces 1,500 positions. This includes an explicitly submitted empty window. For long recordings, sum the windows actually passed to the encoder, including any overlaps. The inference strategy determines their number. Decoder generation, timestamps and service billing are separate quantities. [Large v3 checkpoint](https://huggingface.co/openai/whisper-large-v3/tree/06f233fe06e710322aca913c1bc4249a0d71fce1) · [Turbo checkpoint and long-form strategies](https://huggingface.co/openai/whisper-large-v3-turbo/tree/41f01f3fe87f28c78e2fbf8b568835947dd65ed9) · [Artificial Analysis transcription leaderboard](https://artificialanalysis.ai/speech-to-text/non-streaming/)
+
+For each model the count matched the output shape of the Transformers feature extractor and its two encoder convolutions on 12 lengths, including empty input, feature-hop boundaries, and the final sample before 30 seconds. The check uses the real frontend configuration with shape-only convolution weights. Both transcript counters also matched Hugging Face Tokenizers on all 137 shared text prompts. [Audio verification and pinned configurations](whisper-results.json) · [Transcript verification](featured-text-results.json)
+
+```sh
+python3 scripts/verify_whisper.py --sources ./sources --fetch --output whisper.json
+```
+
+### Recent leaderboard models with limited counting evidence
+
+Artificial Analysis also tracks Fun-Realtime-ASR-preview and Xing-Audio4.0-ASR-Preview. Alibaba documents audio-duration billing for Fun-ASR Realtime. For Xing, the technical report gives a 50 Hz intermediate encoder representation and describes a separate adapter, CTC vocabulary and LLM. Neither source establishes a final token count for the hosted request. These routes remain outside the audio-token catalog. [Artificial Analysis leaderboard](https://artificialanalysis.ai/speech-to-text/non-streaming/) · [Alibaba metering](https://www.alibabacloud.com/help/en/model-studio/model-pricing) · [Xing technical report, sections 3.1–3.3](https://arxiv.org/html/2612.01575v1)

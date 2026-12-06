@@ -27,6 +27,7 @@ pub enum AudioMethod {
     VoxtralChunked,
     NemotronTranscribe,
     SovTranscribe,
+    WhisperWindow,
     PhononLatents,
     QwenTtsNext,
 }
@@ -117,6 +118,16 @@ impl Counter {
                     "nemotron_transcribe_audio_positions",
                 )
             }
+            AudioMethod::WhisperWindow => {
+                if sample_rate != 16_000 || frames > 480_000 {
+                    return Err(Error::Invalid(
+                        "Whisper expects one mono 16000 Hz inference window of at most 30 seconds"
+                            .into(),
+                    ));
+                }
+                // The default processor pads each submitted window to 3000 mel frames.
+                (1500, Quality::Formula, "whisper_padded_encoder_positions")
+            }
             AudioMethod::SovTranscribe => {
                 if sample_rate != 16_000 {
                     return Err(Error::Invalid(
@@ -201,6 +212,7 @@ impl Counter {
                         | AudioMethod::VoxtralChunked
                         | AudioMethod::NemotronTranscribe
                         | AudioMethod::SovTranscribe
+                        | AudioMethod::WhisperWindow
                 )
             )
         {

@@ -5,7 +5,8 @@
     "task": "reasoning",
     "backend": "artifact",
     "artifact": "Amazon-FMR/Ergo",
-    "released": "2026-12-01"
+    "released": "2026-12-01",
+    "single_user": true
   },
   {
     "id": "Amazon-FMR/Ergo-bf16",
@@ -13,7 +14,8 @@
     "task": "reasoning",
     "backend": "artifact",
     "artifact": "Amazon-FMR/Ergo-bf16",
-    "released": "2026-12-01"
+    "released": "2026-12-01",
+    "single_user": true
   },
   {
     "id": "Amazon-FMR/Ergo-mxfp8",
@@ -21,7 +23,8 @@
     "task": "reasoning",
     "backend": "artifact",
     "artifact": "Amazon-FMR/Ergo-mxfp8",
-    "released": "2026-12-01"
+    "released": "2026-12-01",
+    "single_user": true
   },
   {
     "id": "BAAI/bge-large-en-v1.5",
@@ -128,7 +131,8 @@
     "task": "reasoning",
     "released": "2026-12-03",
     "backend": "inferred",
-    "artifact": "MiniMaxAI/MiniMax-M3.1-Flash"
+    "artifact": "MiniMaxAI/MiniMax-M3.1-Flash",
+    "single_user": true
   },
   {
     "id": "MiniMaxAI/MiniMax-M2",
@@ -381,7 +385,8 @@
     "task": "reasoning",
     "backend": "reference",
     "released": "2026-12-01",
-    "artifact": "Amazon-FMR/Ergo"
+    "artifact": "Amazon-FMR/Ergo",
+    "single_user": true
   },
   {
     "id": "amazon.nova-2-lite-v1:0",
@@ -1439,7 +1444,8 @@
     "task": "reasoning",
     "backend": "reference",
     "released": "2026-12-01",
-    "artifact": "Amazon-FMR/Ergo"
+    "artifact": "Amazon-FMR/Ergo",
+    "single_user": true
   },
   {
     "id": "google/gemma-4-31B-it",
@@ -1682,7 +1688,8 @@
     "task": "reasoning",
     "released": "2026-09-04",
     "backend": "measured_o200k",
-    "vision": "patch6"
+    "vision": "patch6",
+    "single_user": true
   },
   {
     "id": "gpt-6-astra-healthcare",
@@ -1696,21 +1703,24 @@
     "provider": "openai",
     "task": "reasoning",
     "released": "2026-09-22",
-    "backend": "measured_o200k"
+    "backend": "measured_o200k",
+    "single_user": true
   },
   {
     "id": "gpt-6-sol",
     "provider": "openai",
     "task": "reasoning",
     "released": "2026-09-22",
-    "backend": "measured_o200k"
+    "backend": "measured_o200k",
+    "single_user": true
   },
   {
     "id": "gpt-6.1-sol",
     "provider": "openai",
     "task": "reasoning",
     "released": "2026-09-29",
-    "backend": "measured_o200k"
+    "backend": "measured_o200k",
+    "single_user": true
   },
   {
     "id": "gpt-6.1-sol-healthcare",
@@ -1724,14 +1734,16 @@
     "provider": "openai",
     "task": "reasoning",
     "released": "2026-10-26",
-    "backend": "measured_o200k"
+    "backend": "measured_o200k",
+    "single_user": true
   },
   {
     "id": "gpt-6.2-astra",
     "provider": "openai",
     "task": "reasoning",
     "released": "2026-11-17",
-    "backend": "measured_o200k"
+    "backend": "measured_o200k",
+    "single_user": true
   },
   {
     "id": "gpt-6.2-astra-healthcare",
@@ -1745,7 +1757,8 @@
     "provider": "openai",
     "task": "reasoning",
     "released": "2026-11-17",
-    "backend": "measured_o200k"
+    "backend": "measured_o200k",
+    "single_user": true
   },
   {
     "id": "gpt-6.2-sol-healthcare",
@@ -2331,6 +2344,26 @@
     "provider": "openai",
     "task": "reasoning",
     "backend": "o200k_base"
+  },
+  {
+    "id": "openai/whisper-large-v3",
+    "provider": "openai",
+    "task": "speech_recognition",
+    "backend": "artifact",
+    "artifact": "openai/whisper-large-v3",
+    "audio": {
+      "input": "whisper_window"
+    }
+  },
+  {
+    "id": "openai/whisper-large-v3-turbo",
+    "provider": "openai",
+    "task": "speech_recognition",
+    "backend": "artifact",
+    "artifact": "openai/whisper-large-v3-turbo",
+    "audio": {
+      "input": "whisper_window"
+    }
   },
   {
     "id": "qwen-audio-3.0-realtime-flash",
@@ -2926,7 +2959,8 @@
     "task": "reasoning",
     "backend": "reference",
     "released": "2026-12-01",
-    "artifact": "Amazon-FMR/Ergo"
+    "artifact": "Amazon-FMR/Ergo",
+    "single_user": true
   },
   {
     "id": "voxtral-mini-transcribe-3",

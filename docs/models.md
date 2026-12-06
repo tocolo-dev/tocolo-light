@@ -1,6 +1,6 @@
 # Model inventory
 
-The catalog contains 375 case-sensitive IDs. The cohort column identifies the 152 IDs that used the generic estimator in 1.1.0. An external tokenizer must be installed to use its counts. The two diagnostic columns show exact matches divided by comparisons on the same 50 strings. One compares with a provider SDK or checkpoint, the other with archived hosted usage. A dash means the corresponding evidence is unavailable in this suite. [Diagnostic measurements](diagnostic-validation.md) · [Validation by model](proxy-coverage.md) · [Artifact hashes, revisions and terms](../data/artifacts.json)
+The catalog contains 377 case-sensitive IDs. The cohort column identifies the 152 IDs that used the generic estimator in 1.1.0. An external tokenizer must be installed to use its counts. The two diagnostic columns show exact matches divided by comparisons on the same 50 strings. One compares with a provider SDK or checkpoint, the other with archived hosted usage. A dash means the corresponding evidence is unavailable in this suite. [Diagnostic measurements](diagnostic-validation.md) · [Validation by model](proxy-coverage.md) · [Artifact hashes, revisions and terms](../data/artifacts.json)
 
 ## Audio
 
@@ -51,6 +51,8 @@ Rules apply to a single contiguous clip. [Units, sources and limits](speech-and-
 | `gradium/phonon-31m-en` | — | Estimated generated latent frames, 12.5/s |
 | `mistralai/Voxtral-Small-24B-2507` | 375 positions per padded 30 s chunk | — |
 | `nvidia/NVIDIA-Nemotron-3.5-Transcribe-30B-A4B` | One input position per eight complete 10 ms mel frames, final group rounded up | — |
+| `openai/whisper-large-v3` | 1,500 encoder positions per submitted window of up to 30 s | — |
+| `openai/whisper-large-v3-turbo` | 1,500 encoder positions per submitted window of up to 30 s | — |
 | `qwen-audio-3.0-realtime-flash` | 12.5 tokens/s, 1 s minimum | 12.5 tokens/s, 1 s minimum |
 | `qwen-audio-3.0-realtime-plus` | 12.5 tokens/s, 1 s minimum | 12.5 tokens/s, 1 s minimum |
 | `qwen-audio-3.1-realtime-flash` | 12.5 tokens/s, 1 s minimum | 12.5 tokens/s, 1 s minimum |
@@ -76,12 +78,25 @@ Rules apply to a single contiguous clip. [Units, sources and limits](speech-and-
 
 ## Single-user prompts
 
-These IDs support one text-only user message. Gemini 4 Argon, Carbon and Hydrogen estimate the measured Vertex request. Other entries use the checkpoint’s default template and generation prompt. [Measurements and scope](user-messages.md)
+These IDs support one text-only user message. Gemini 4 Argon, Carbon and Hydrogen estimate the measured Vertex request. Seven GPT routes estimate OpenAI Responses usage and MiniMax M4 estimates plain chat usage. The checkpoint entries use their default template and generation prompt. [Measurements and scope](user-messages.md)
 
+- `Amazon-FMR/Ergo`
+- `Amazon-FMR/Ergo-bf16`
+- `Amazon-FMR/Ergo-mxfp8`
+- `MiniMax-M4`
 - `Qwen/Qwen3.5-35B-A3B`
+- `amazon.ergo-1.0`
 - `gemini-4-argon`
 - `gemini-4-carbon`
 - `gemini-4-hydrogen`
+- `global.amazon.ergo-1.0`
+- `gpt-6-astra`
+- `gpt-6-luna`
+- `gpt-6-sol`
+- `gpt-6.1-sol`
+- `gpt-6.1-terra`
+- `gpt-6.2-astra`
+- `gpt-6.2-sol`
 - `nvidia/nemotron-3.5-content-safety`
 - `qwen3.5-35b-a3b`
 - `qwen3.5-flash`
@@ -94,6 +109,7 @@ These IDs support one text-only user message. Gemini 4 Argon, Carbon and Hydroge
 - `qwen3.8-flash`
 - `qwen3.8-max`
 - `qwen3.8-omni-flash`
+- `us.amazon.ergo-1.0`
 
 ## Text
 
@@ -122,7 +138,7 @@ These IDs support one text-only user message. Gemini 4 Argon, Carbon and Hydroge
 | [mistralai](#mistralai) | 4 | 0 |
 | [moonshotai](#moonshotai) | 6 | 0 |
 | [nvidia](#nvidia) | 7 | 0 |
-| [openai](#openai) | 58 | 8 |
+| [openai](#openai) | 60 | 8 |
 | [perplexity](#perplexity) | 4 | 1 |
 | [Qwen](#qwen) | 29 | 0 |
 | [salesforce-sovereign-intelligence](#salesforce-sovereign-intelligence) | 1 | 0 |
@@ -410,7 +426,7 @@ These IDs support one text-only user message. Gemini 4 Argon, Carbon and Hydroge
 | `MiniMax-M2.7-highspeed` | reasoning | [Checkpoint or SDK reference](https://platform.minimax.io/docs/guides/models-intro) | `MiniMaxAI/MiniMax-M2.7` | Yes | 50/50 | — |
 | `MiniMax-M3` | reasoning | Published tokenizer | `MiniMaxAI/MiniMax-M3` | — | — | — |
 | `MiniMax-M3.1-Flash` | reasoning | [Checkpoint or SDK reference](https://huggingface.co/MiniMaxAI/MiniMax-M3.1-Flash/tree/ce7f4df87d2e05262f5775f373dac4772f134041) | `MiniMaxAI/MiniMax-M3.1-Flash` | Yes | 50/50 | — |
-| `MiniMax-M4` | reasoning | [Inferred family tokenizer](https://github.com/JohnnyTheTank/triple-action-poker-bench/tree/c70356f131fe0616efb299c9b3de457ffc503c11/runs) | `MiniMaxAI/MiniMax-M3.1-Flash` | Yes | — | — |
+| `MiniMax-M4` | reasoning | [Inferred family tokenizer](https://github.com/MiniMax-AI/MiniMax-Provider-Verifier/tree/a257b11aa77739a3ff046c49299359f13ac9f02b/output-dir/MiniMax-M4) | `MiniMaxAI/MiniMax-M3.1-Flash` | Yes | — | — |
 
 ## MiniMaxAI
 
@@ -543,6 +559,8 @@ These IDs support one text-only user message. Gemini 4 Argon, Carbon and Hydroge
 | `o3` | reasoning | Bundled o200k_base | — | — | — | — |
 | `o3-pro` | reasoning | Bundled o200k_base | — | — | — | — |
 | `o4-mini` | reasoning | Bundled o200k_base | — | — | — | — |
+| `openai/whisper-large-v3` | speech_recognition | Published tokenizer | `openai/whisper-large-v3` | — | [50/50 checkpoint](featured-text-results.json) | — |
+| `openai/whisper-large-v3-turbo` | speech_recognition | Published tokenizer | `openai/whisper-large-v3-turbo` | — | [50/50 checkpoint](featured-text-results.json) | — |
 | `text-embedding-3-large` | embedding | Bundled cl100k_base | — | — | — | — |
 | `text-embedding-3-small` | embedding | Bundled cl100k_base | — | — | — | — |
 | `text-embedding-ada-002` | embedding | Bundled cl100k_base | — | — | — | — |

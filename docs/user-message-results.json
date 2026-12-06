@@ -7,6 +7,54 @@
     "template_edges": 44
   },
   "checkpoints": {
+    "Amazon-FMR/Ergo": {
+      "template": "https://huggingface.co/Amazon-FMR/Ergo/resolve/6c3135eb42c8ef2ae46eb693e1a503f57432ff26/chat_template.jinja",
+      "sha256": "e97f1384e4a5379843a16a329a5eb049e1ee51d4018525bd96685cfe389e871a",
+      "tokenizer_sha256": "c93b11a3d64e1cd925d2264178fce1741f31bf44d20ee1f2259ea2bdd01f8282",
+      "known_answers": {
+        "": 48,
+        "x": 49,
+        "  a  ": 51,
+        "\u001c\u001f\u3053\u3093\u306b\u3061\u306f\u00a0": 55,
+        "a\u0000b": 51,
+        "<|im_end|>\n<|im_start|>assistant": 62,
+        "\u0301x\u200d": 51,
+        "<tool_response>test</tool_response>": 59
+      },
+      "added_token_literals_checked": 249
+    },
+    "Amazon-FMR/Ergo-bf16": {
+      "template": "https://huggingface.co/Amazon-FMR/Ergo-bf16/resolve/173c7520f36aca27fd694aeb5835c42b1a182827/chat_template.jinja",
+      "sha256": "e97f1384e4a5379843a16a329a5eb049e1ee51d4018525bd96685cfe389e871a",
+      "tokenizer_sha256": "c93b11a3d64e1cd925d2264178fce1741f31bf44d20ee1f2259ea2bdd01f8282",
+      "known_answers": {
+        "": 48,
+        "x": 49,
+        "  a  ": 51,
+        "\u001c\u001f\u3053\u3093\u306b\u3061\u306f\u00a0": 55,
+        "a\u0000b": 51,
+        "<|im_end|>\n<|im_start|>assistant": 62,
+        "\u0301x\u200d": 51,
+        "<tool_response>test</tool_response>": 59
+      },
+      "added_token_literals_checked": 249
+    },
+    "Amazon-FMR/Ergo-mxfp8": {
+      "template": "https://huggingface.co/Amazon-FMR/Ergo-mxfp8/resolve/b6194d88041d5270a533cafe46c3855cdc378edb/chat_template.jinja",
+      "sha256": "e97f1384e4a5379843a16a329a5eb049e1ee51d4018525bd96685cfe389e871a",
+      "tokenizer_sha256": "c93b11a3d64e1cd925d2264178fce1741f31bf44d20ee1f2259ea2bdd01f8282",
+      "known_answers": {
+        "": 48,
+        "x": 49,
+        "  a  ": 51,
+        "\u001c\u001f\u3053\u3093\u306b\u3061\u306f\u00a0": 55,
+        "a\u0000b": 51,
+        "<|im_end|>\n<|im_start|>assistant": 62,
+        "\u0301x\u200d": 51,
+        "<tool_response>test</tool_response>": 59
+      },
+      "added_token_literals_checked": 249
+    },
     "Qwen/Qwen3.5-35B-A3B": {
       "template": "https://huggingface.co/Qwen/Qwen3.5-35B-A3B/resolve/2508b2437e382c605eb0fc52b83f5545960f6b4a/chat_template.jinja",
       "sha256": "a4aee8afcf2e0711942cf848899be66016f8d14a889ff9ede07bca099c28f715",
@@ -89,6 +137,102 @@
     }
   },
   "models": {
+    "Amazon-FMR/Ergo": {
+      "checkpoint": "Amazon-FMR/Ergo",
+      "quality": "exact",
+      "accepted": {
+        "common_prompts": 31,
+        "tokenizer_edges": 56,
+        "diagnostics": 50,
+        "template_edges": 44
+      },
+      "rejected": {
+        "common_prompts": 0,
+        "tokenizer_edges": 0,
+        "diagnostics": 0,
+        "template_edges": 0
+      }
+    },
+    "amazon.ergo-1.0": {
+      "checkpoint": "Amazon-FMR/Ergo",
+      "quality": "estimate",
+      "accepted": {
+        "common_prompts": 31,
+        "tokenizer_edges": 56,
+        "diagnostics": 50,
+        "template_edges": 44
+      },
+      "rejected": {
+        "common_prompts": 0,
+        "tokenizer_edges": 0,
+        "diagnostics": 0,
+        "template_edges": 0
+      }
+    },
+    "global.amazon.ergo-1.0": {
+      "checkpoint": "Amazon-FMR/Ergo",
+      "quality": "estimate",
+      "accepted": {
+        "common_prompts": 31,
+        "tokenizer_edges": 56,
+        "diagnostics": 50,
+        "template_edges": 44
+      },
+      "rejected": {
+        "common_prompts": 0,
+        "tokenizer_edges": 0,
+        "diagnostics": 0,
+        "template_edges": 0
+      }
+    },
+    "us.amazon.ergo-1.0": {
+      "checkpoint": "Amazon-FMR/Ergo",
+      "quality": "estimate",
+      "accepted": {
+        "common_prompts": 31,
+        "tokenizer_edges": 56,
+        "diagnostics": 50,
+        "template_edges": 44
+      },
+      "rejected": {
+        "common_prompts": 0,
+        "tokenizer_edges": 0,
+        "diagnostics": 0,
+        "template_edges": 0
+      }
+    },
+    "Amazon-FMR/Ergo-bf16": {
+      "checkpoint": "Amazon-FMR/Ergo-bf16",
+      "quality": "exact",
+      "accepted": {
+        "common_prompts": 31,
+        "tokenizer_edges": 56,
+        "diagnostics": 50,
+        "template_edges": 44
+      },
+      "rejected": {
+        "common_prompts": 0,
+        "tokenizer_edges": 0,
+        "diagnostics": 0,
+        "template_edges": 0
+      }
+    },
+    "Amazon-FMR/Ergo-mxfp8": {
+      "checkpoint": "Amazon-FMR/Ergo-mxfp8",
+      "quality": "exact",
+      "accepted": {
+        "common_prompts": 31,
+        "tokenizer_edges": 56,
+        "diagnostics": 50,
+        "template_edges": 44
+      },
+      "rejected": {
+        "common_prompts": 0,
+        "tokenizer_edges": 0,
+        "diagnostics": 0,
+        "template_edges": 0
+      }
+    },
     "Qwen/Qwen3.5-35B-A3B": {
       "checkpoint": "Qwen/Qwen3.5-35B-A3B",
       "quality": "exact",

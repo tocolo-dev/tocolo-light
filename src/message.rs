@@ -6,7 +6,15 @@ use serde::{Deserialize, Serialize};
 pub enum TemplateStyle {
     Qwen,
     NemotronContentSafety,
+    Ergo,
     Gemini4Vertex,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum ObservedFrame {
+    OpenaiResponsesV1,
+    MinimaxChatV1,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -19,10 +27,26 @@ pub struct UserTemplate {
 }
 
 impl Counter {
-    /// Count a text-only single-user request. Gemini 4 uses measured Vertex framing.
-    /// Checkpoint templates include the generation prompt. This operation requires
-    /// the route’s pinned tokenizer.
+    /// Count a text-only single-user request on the route’s measured API or checkpoint.
+    /// Checkpoint templates include the generation prompt. External vocabulary profiles require the pinned tokenizer.
     pub fn user_message(&self, text: &str) -> Result<Count, Error> {
+        if let Some(frame) = crate::catalog::observed_user_frame(self.model) {
+            let (overhead, protocol) = match (&self.engine, frame) {
+                (Engine::Bpe(_), ObservedFrame::OpenaiResponsesV1) => (6, "openai_responses_v1"),
+                (Engine::HuggingFace(_), ObservedFrame::MinimaxChatV1) => (198, "minimax_chat_v1"),
+                _ => {
+                    return Err(Error::Artifact(format!(
+                        "install the tokenizer for {}",
+                        self.model.id
+                    )));
+                }
+            };
+            return Ok(Count {
+                tokens: self.text(text)?.tokens + overhead,
+                method: format!("single_user:{protocol}:{}", self.method),
+                quality: Quality::Estimate,
+            });
+        }
         let (repo, profile) = self
             .model
             .artifact
@@ -42,6 +66,11 @@ impl Counter {
                     crate::gemini4::count(sp, crate::gemini4::message_content(text))?,
                     "single_user:vertex",
                 )
+            }
+            (Engine::HuggingFace(_), TemplateStyle::Ergo) => {
+                // These control tokens isolate the user payload in Amazon’s template.
+                let segment = format!("<ctrl0>{text}<ctrl100>");
+                (self.text(&segment)?.tokens, "single_user")
             }
             (Engine::HuggingFace(_), TemplateStyle::Qwen) => {
                 // Jinja's trim filter uses Python str.strip, including U+001C..U+001F.

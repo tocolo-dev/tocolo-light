@@ -61,6 +61,7 @@ for model in json.loads((fixtures.parents[1] / "data" / "models.json").read_byte
                 "qwen3_asr": 13,
                 "nemotron_transcribe": 13,
                 "sov_transcribe": 375,
+                "whisper_window": 1500,
                 "phonon_latents": 13,
                 "voxtral_chunked": 375,
                 "voxtral_transcribe": 13,
@@ -86,3 +87,11 @@ if cache := os.environ.get("LEXCOUNT_TEST_CACHE"):
         assert model.text("Hello world")["tokens"] == 2
         assert model.user_message("Hello world \n")["tokens"] == 33
 print("Python native binding passed")
+
+with Counter("gpt-6.1-sol") as model:
+    assert model.user_message("hello world")["tokens"] == 8
+if os.environ.get("LEXCOUNT_TEST_CACHE"):
+    with Counter("MiniMax-M4", cache=os.environ["LEXCOUNT_TEST_CACHE"]) as model:
+        assert model.user_message("富士山の山頂にある神社の名前は?")["tokens"] == 207
+    with Counter("Amazon-FMR/Ergo", cache=os.environ["LEXCOUNT_TEST_CACHE"]) as model:
+        assert model.user_message("hello")["tokens"] == 49

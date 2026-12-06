@@ -343,3 +343,27 @@ fn nemotron_transcribe_matches_audio_placeholders_in_complete_requests() {
         Err(Error::Unsupported(_))
     ));
 }
+
+#[test]
+fn whisper_counts_one_padded_encoder_window() {
+    for id in ["openai/whisper-large-v3", "openai/whisper-large-v3-turbo"] {
+        let c = model(id);
+        for frames in [0, 1, 16000, 479999, 480000] {
+            let count = c.audio(frames, 16000, Input).unwrap();
+            assert_eq!(count.tokens, 1500);
+            assert_eq!(count.quality, Quality::Formula);
+        }
+        assert!(matches!(
+            c.audio(480001, 16000, Input),
+            Err(Error::Invalid(_))
+        ));
+        assert!(matches!(
+            c.audio(16000, 8000, Input),
+            Err(Error::Invalid(_))
+        ));
+        assert!(matches!(
+            c.audio(16000, 16000, Output),
+            Err(Error::Unsupported(_))
+        ));
+    }
+}

@@ -31,7 +31,7 @@ for (const {id, audio} of catalog.filter(m => m.audio)) {
   const model = new Counter(id);
   for (const [direction, rule] of Object.entries(audio)) {
     const sampleRate = rule === 'fish_dac' ? 44100 : 16000;
-    const expected = {rate10:10, rate20:20, rate25:25, rate32:32, qwen_tts_next:200, qwen7:7, qwen12_5:13, fish_dac:22, qwen3_asr:13, nemotron_transcribe:13, sov_transcribe:375, phonon_latents:13, voxtral_chunked:375, voxtral_transcribe:13}[rule];
+    const expected = {rate10:10, rate20:20, rate25:25, rate32:32, qwen_tts_next:200, qwen7:7, qwen12_5:13, fish_dac:22, qwen3_asr:13, nemotron_transcribe:13, whisper_window:1500, sov_transcribe:375, phonon_latents:13, voxtral_chunked:375, voxtral_transcribe:13}[rule];
     assert.equal(model.audio(sampleRate, sampleRate, direction).tokens, expected, id);
   }
   model.close();
@@ -63,3 +63,17 @@ if (process.env.LEXCOUNT_TEST_CACHE) {
   }
 }
 console.log('Node native binding passed');
+
+const responses = new Counter('gpt-6.1-sol');
+assert.equal(responses.userMessage('hello world').tokens, 8);
+responses.close();
+if (process.env.LEXCOUNT_TEST_CACHE) {
+    const m4 = new Counter('MiniMax-M4', {cache: process.env.LEXCOUNT_TEST_CACHE});
+    assert.equal(m4.userMessage('富士山の山頂にある神社の名前は?').tokens, 207);
+    m4.close();
+}
+if (process.env.LEXCOUNT_TEST_CACHE) {
+    const ergo = new Counter('Amazon-FMR/Ergo', {cache: process.env.LEXCOUNT_TEST_CACHE});
+    assert.equal(ergo.userMessage('hello').tokens, 49);
+    ergo.close();
+}

@@ -291,6 +291,10 @@ for checkpoint in ("Inkling", "Inkling-Small", "Inkling-2-Small", "Inkling-2-Min
         del item["artifact"]
     models[route] = item
 
+for name, mapping in text_mappings.items():
+    if mapping.get("user_frame"):
+        models[name]["single_user"] = True
+
 for repo, pin in pins.items():
     if template := pin.get("user_template"):
         for name in template["models"]:

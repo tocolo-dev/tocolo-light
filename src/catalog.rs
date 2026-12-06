@@ -51,7 +51,7 @@ pub struct Model {
     pub vision: Option<Vision>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub audio: Option<crate::AudioRules>,
-    /// Supports the pinned default single-user template with a generation prompt.
+    /// Supports a checkpoint template or a measured one-user request profile.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub single_user: bool,
 }
@@ -75,12 +75,17 @@ pub struct Artifact {
 #[derive(Deserialize)]
 struct TextMapping<'a> {
     basis: &'a str,
+    user_frame: Option<crate::message::ObservedFrame>,
 }
 
 static TEXT_MAPPINGS: LazyLock<BTreeMap<&str, TextMapping<'static>>> = LazyLock::new(|| {
     serde_json::from_str(include_str!("../data/text_mappings.json"))
         .expect("validated text mappings")
 });
+
+pub(crate) fn observed_user_frame(model: &Model) -> Option<crate::message::ObservedFrame> {
+    TEXT_MAPPINGS.get(model.id.as_str())?.user_frame
+}
 
 pub(crate) fn inference_basis(model: &Model) -> Option<&'static str> {
     (model.backend == Backend::Inferred).then(|| TEXT_MAPPINGS[model.id.as_str()].basis)

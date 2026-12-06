@@ -17,7 +17,8 @@
   "MiniMax-M4": {
     "artifact": "MiniMaxAI/MiniMax-M3.1-Flash",
     "basis": "usage_fit",
-    "source": "https://github.com/JohnnyTheTank/triple-action-poker-bench/tree/c70356f131fe0616efb299c9b3de457ffc503c11/runs"
+    "source": "https://github.com/MiniMax-AI/MiniMax-Provider-Verifier/tree/a257b11aa77739a3ff046c49299359f13ac9f02b/output-dir/MiniMax-M4",
+    "user_frame": "minimax_chat_v1"
   },
   "amazon.nova-2-lite-v1:0": {
     "artifact": "cohere-public/command-a-plus-05-2026",
@@ -296,7 +297,8 @@
   "gpt-6-astra": {
     "basis": "measured_o200k",
     "encoding": "o200k_base",
-    "source": "https://github.com/williamliu-ai/token-count-compare/blob/c66f57da4ba4f9980d3002a30a448fa6fac8e143/results/verification-counts-only-2026-10-12.json"
+    "source": "https://github.com/williamliu-ai/token-count-compare/blob/c66f57da4ba4f9980d3002a30a448fa6fac8e143/results/verification-counts-only-2026-10-12.json",
+    "user_frame": "openai_responses_v1"
   },
   "gpt-6-astra-healthcare": {
     "base_model": "gpt-6-astra",
@@ -306,17 +308,20 @@
   "gpt-6-luna": {
     "basis": "measured_o200k",
     "encoding": "o200k_base",
-    "source": "https://github.com/williamliu-ai/token-count-compare/blob/c66f57da4ba4f9980d3002a30a448fa6fac8e143/results/verification-counts-only-2026-10-12.json"
+    "source": "https://github.com/williamliu-ai/token-count-compare/blob/c66f57da4ba4f9980d3002a30a448fa6fac8e143/results/verification-counts-only-2026-10-12.json",
+    "user_frame": "openai_responses_v1"
   },
   "gpt-6-sol": {
     "basis": "measured_o200k",
     "encoding": "o200k_base",
-    "source": "https://github.com/williamliu-ai/token-count-compare/blob/c66f57da4ba4f9980d3002a30a448fa6fac8e143/results/verification-counts-only-2026-10-12.json"
+    "source": "https://github.com/williamliu-ai/token-count-compare/blob/c66f57da4ba4f9980d3002a30a448fa6fac8e143/results/verification-counts-only-2026-10-12.json",
+    "user_frame": "openai_responses_v1"
   },
   "gpt-6.1-sol": {
     "basis": "measured_o200k",
     "encoding": "o200k_base",
-    "source": "https://github.com/jeonghoon-ad/learning-to-read-events/tree/88c799958057a4af1fbc401929c1c07bd6a2b980/s5_room_swap/results/openai"
+    "source": "https://github.com/jeonghoon-ad/learning-to-read-events/tree/88c799958057a4af1fbc401929c1c07bd6a2b980/s5_room_swap/results/openai",
+    "user_frame": "openai_responses_v1"
   },
   "gpt-6.1-sol-healthcare": {
     "base_model": "gpt-6.1-sol",
@@ -326,12 +331,14 @@
   "gpt-6.1-terra": {
     "basis": "measured_o200k",
     "encoding": "o200k_base",
-    "source": "https://github.com/jeonghoon-ad/learning-to-read-events/tree/88c799958057a4af1fbc401929c1c07bd6a2b980/s5_room_swap/results/openai_gpt-6.1-terra"
+    "source": "https://github.com/jeonghoon-ad/learning-to-read-events/tree/88c799958057a4af1fbc401929c1c07bd6a2b980/s5_room_swap/results/openai_gpt-6.1-terra",
+    "user_frame": "openai_responses_v1"
   },
   "gpt-6.2-astra": {
     "basis": "measured_o200k",
     "encoding": "o200k_base",
-    "source": "https://github.com/JohnnyTheTank/triple-action-poker-bench/tree/c70356f131fe0616efb299c9b3de457ffc503c11/runs"
+    "source": "https://github.com/JohnnyTheTank/triple-action-poker-bench/tree/c70356f131fe0616efb299c9b3de457ffc503c11/runs",
+    "user_frame": "openai_responses_v1"
   },
   "gpt-6.2-astra-healthcare": {
     "base_model": "gpt-6.2-astra",
@@ -341,7 +348,8 @@
   "gpt-6.2-sol": {
     "basis": "measured_o200k",
     "encoding": "o200k_base",
-    "source": "https://github.com/jeonghoon-ad/learning-to-read-events/tree/88c799958057a4af1fbc401929c1c07bd6a2b980/s5_room_swap/results/openai_gpt-6.2-sol"
+    "source": "https://github.com/jeonghoon-ad/learning-to-read-events/tree/88c799958057a4af1fbc401929c1c07bd6a2b980/s5_room_swap/results/openai_gpt-6.2-sol",
+    "user_frame": "openai_responses_v1"
   },
   "gpt-6.2-sol-healthcare": {
     "base_model": "gpt-6.2-sol",

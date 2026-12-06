@@ -324,6 +324,26 @@
     },
     "released": "2026-10-28"
   },
+  "openai/whisper-large-v3": {
+    "provider": "openai",
+    "task": "speech_recognition",
+    "backend": "artifact",
+    "artifact": "openai/whisper-large-v3",
+    "source": "https://huggingface.co/openai/whisper-large-v3/tree/06f233fe06e710322aca913c1bc4249a0d71fce1",
+    "audio": {
+      "input": "whisper_window"
+    }
+  },
+  "openai/whisper-large-v3-turbo": {
+    "provider": "openai",
+    "task": "speech_recognition",
+    "backend": "artifact",
+    "artifact": "openai/whisper-large-v3-turbo",
+    "source": "https://huggingface.co/openai/whisper-large-v3-turbo/tree/41f01f3fe87f28c78e2fbf8b568835947dd65ed9",
+    "audio": {
+      "input": "whisper_window"
+    }
+  },
   "qwen-audio-3.0-realtime-flash": {
     "provider": "alibaba",
     "task": "speech_to_speech",

@@ -1,0 +1,167 @@
+{
+  "transformers": "5.26.0",
+  "models": {
+    "openai/whisper-large-v3": {
+      "revision": "06f233fe06e710322aca913c1bc4249a0d71fce1",
+      "sha256": {
+        "preprocessor_config.json": "7ccc62c6f2765af1f3b46c00c9b5894426835a05021c8b9c01eecb6dfb542711",
+        "config.json": "ad0e8d1e46f4d01f7861a21509e5d0f977d6cc1f367a370603c92541d819807b"
+      },
+      "cases": [
+        {
+          "frames": 0,
+          "mel_frames": 3000,
+          "encoder_positions": 1500,
+          "local": 1500
+        },
+        {
+          "frames": 1,
+          "mel_frames": 3000,
+          "encoder_positions": 1500,
+          "local": 1500
+        },
+        {
+          "frames": 159,
+          "mel_frames": 3000,
+          "encoder_positions": 1500,
+          "local": 1500
+        },
+        {
+          "frames": 160,
+          "mel_frames": 3000,
+          "encoder_positions": 1500,
+          "local": 1500
+        },
+        {
+          "frames": 161,
+          "mel_frames": 3000,
+          "encoder_positions": 1500,
+          "local": 1500
+        },
+        {
+          "frames": 319,
+          "mel_frames": 3000,
+          "encoder_positions": 1500,
+          "local": 1500
+        },
+        {
+          "frames": 320,
+          "mel_frames": 3000,
+          "encoder_positions": 1500,
+          "local": 1500
+        },
+        {
+          "frames": 321,
+          "mel_frames": 3000,
+          "encoder_positions": 1500,
+          "local": 1500
+        },
+        {
+          "frames": 16000,
+          "mel_frames": 3000,
+          "encoder_positions": 1500,
+          "local": 1500
+        },
+        {
+          "frames": 160001,
+          "mel_frames": 3000,
+          "encoder_positions": 1500,
+          "local": 1500
+        },
+        {
+          "frames": 479999,
+          "mel_frames": 3000,
+          "encoder_positions": 1500,
+          "local": 1500
+        },
+        {
+          "frames": 480000,
+          "mel_frames": 3000,
+          "encoder_positions": 1500,
+          "local": 1500
+        }
+      ]
+    },
+    "openai/whisper-large-v3-turbo": {
+      "revision": "41f01f3fe87f28c78e2fbf8b568835947dd65ed9",
+      "sha256": {
+        "preprocessor_config.json": "7ccc62c6f2765af1f3b46c00c9b5894426835a05021c8b9c01eecb6dfb542711",
+        "config.json": "c5b526b3e3cd64cd8940dabb45e8ba726629e22d8ed389c29b552f9140daf04a"
+      },
+      "cases": [
+        {
+          "frames": 0,
+          "mel_frames": 3000,
+          "encoder_positions": 1500,
+          "local": 1500
+        },
+        {
+          "frames": 1,
+          "mel_frames": 3000,
+          "encoder_positions": 1500,
+          "local": 1500
+        },
+        {
+          "frames": 159,
+          "mel_frames": 3000,
+          "encoder_positions": 1500,
+          "local": 1500
+        },
+        {
+          "frames": 160,
+          "mel_frames": 3000,
+          "encoder_positions": 1500,
+          "local": 1500
+        },
+        {
+          "frames": 161,
+          "mel_frames": 3000,
+          "encoder_positions": 1500,
+          "local": 1500
+        },
+        {
+          "frames": 319,
+          "mel_frames": 3000,
+          "encoder_positions": 1500,
+          "local": 1500
+        },
+        {
+          "frames": 320,
+          "mel_frames": 3000,
+          "encoder_positions": 1500,
+          "local": 1500
+        },
+        {
+          "frames": 321,
+          "mel_frames": 3000,
+          "encoder_positions": 1500,
+          "local": 1500
+        },
+        {
+          "frames": 16000,
+          "mel_frames": 3000,
+          "encoder_positions": 1500,
+          "local": 1500
+        },
+        {
+          "frames": 160001,
+          "mel_frames": 3000,
+          "encoder_positions": 1500,
+          "local": 1500
+        },
+        {
+          "frames": 479999,
+          "mel_frames": 3000,
+          "encoder_positions": 1500,
+          "local": 1500
+        },
+        {
+          "frames": 480000,
+          "mel_frames": 3000,
+          "encoder_positions": 1500,
+          "local": 1500
+        }
+      ]
+    }
+  }
+}

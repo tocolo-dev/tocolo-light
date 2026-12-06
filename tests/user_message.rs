@@ -23,7 +23,7 @@ fn single_user_counts_match_complete_checkpoint_templates() {
     let routes = report["models"].as_object().unwrap();
     assert_eq!(
         models().iter().filter(|m| m.single_user).count(),
-        routes.len() + 3 // The Gemini Vertex profiles are checked against public usage below.
+        routes.len() + 11 // Three Vertex, seven OpenAI Responses and one MiniMax Chat route.
     );
     for (id, row) in routes {
         let c = Counter::new(
@@ -135,4 +135,53 @@ fn gemini4_prior_cache_keeps_previous_raw_estimate() {
         Err(Error::Artifact(_))
     ));
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn measured_openai_responses_user_message_counts_the_frame() {
+    for id in [
+        "gpt-6-astra",
+        "gpt-6-sol",
+        "gpt-6-luna",
+        "gpt-6.1-sol",
+        "gpt-6.1-terra",
+        "gpt-6.2-sol",
+        "gpt-6.2-astra",
+    ] {
+        let counter = Counter::new(id, Options::default()).unwrap();
+        assert!(counter.model().single_user);
+        for text in ["", "Hello world", "日本語", "  x\n"] {
+            let count = counter.user_message(text).unwrap();
+            assert_eq!(count.tokens, counter.text(text).unwrap().tokens + 6);
+            assert_eq!(count.quality, Quality::Estimate);
+            assert!(count.method.contains("openai_responses_v1"));
+        }
+    }
+    let m4 = Counter::new("MiniMax-M4", Options::default()).unwrap();
+    assert!(matches!(m4.user_message("x"), Err(Error::Artifact(_))));
+}
+
+#[test]
+#[ignore = "requires the pinned MiniMax tokenizer"]
+fn minimax_m4_replays_official_plain_chat_usage() {
+    let cache = std::env::var("LEXCOUNT_TEST_CACHE").unwrap();
+    let counter = Counter::new(
+        "MiniMax-M4",
+        Options {
+            cache: Some(Path::new(&cache)),
+            exact_text: false,
+        },
+    )
+    .unwrap();
+    assert!(counter.model().single_user);
+    for text in [
+        "日本ではどのような時にお年玉を渡しますか？",
+        "富士山の山頂にある神社の名前は?",
+    ] {
+        assert_eq!(counter.text(text).unwrap().tokens, 9);
+        let full = counter.user_message(text).unwrap();
+        assert_eq!(full.tokens, 207);
+        assert_eq!(full.quality, Quality::Estimate);
+        assert!(full.method.contains("minimax_chat_v1"));
+    }
 }
