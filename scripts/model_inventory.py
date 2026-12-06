@@ -75,6 +75,7 @@ audio_labels = {
     "sov_transcribe": "375 positions per 30 s window, one window minimum",
     "phonon_latents": "Estimated generated latent frames, 12.5/s",
     "mimo_audio_patches": "SGLang audio patch positions at 24 kHz",
+    "muse_voice_transcribe": "One acoustic token per 80 ms at 24 kHz, partial final chunk estimated",
     "muse_spark_open": "One audio position per 1,920 samples at 24 kHz, rounded up",
     "fish_dac": "Semantic codec frames",
 }

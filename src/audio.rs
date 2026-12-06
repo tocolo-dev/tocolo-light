@@ -33,6 +33,7 @@ pub enum AudioMethod {
     Gemma4Conformer,
     Gemma4Unified,
     MuseSparkOpen,
+    MuseVoiceTranscribe,
     MimoAudioPatches,
     ParakeetNemoV2,
     ParakeetTransformersV3,
@@ -100,17 +101,30 @@ impl Counter {
                     "mimo_audio_patch_positions",
                 )
             }
-            AudioMethod::MuseSparkOpen => {
+            AudioMethod::MuseSparkOpen | AudioMethod::MuseVoiceTranscribe => {
                 if sample_rate != 24_000 {
-                    return Err(Error::Invalid(
-                        "Muse Spark Open expects a mono clip at 24000 Hz".into(),
-                    ));
+                    return Err(Error::Invalid(format!(
+                        "{} expects a mono clip at 24000 Hz",
+                        self.model.id
+                    )));
                 }
-                (
-                    frames.div_ceil(1_920),
-                    Quality::Formula,
-                    "muse_spark_open_audio_positions",
-                )
+                let positions = frames.div_ceil(1_920);
+                if matches!(method, AudioMethod::MuseVoiceTranscribe) {
+                    // Meta publishes the complete 80 ms chunk size. Its treatment
+                    // of a partial chunk at stream close has no public reference.
+                    let quality = if frames.is_multiple_of(1_920) {
+                        Quality::Formula
+                    } else {
+                        Quality::Estimate
+                    };
+                    (positions, quality, "muse_voice_transcribe_acoustic_tokens")
+                } else {
+                    (
+                        positions,
+                        Quality::Formula,
+                        "muse_spark_open_audio_positions",
+                    )
+                }
             }
             AudioMethod::FishDac => {
                 if sample_rate != 44_100 {
@@ -316,6 +330,7 @@ impl Counter {
                         | AudioMethod::Gemma4Conformer
                         | AudioMethod::Gemma4Unified
                         | AudioMethod::WhisperWindow
+                        | AudioMethod::MuseVoiceTranscribe
                         | AudioMethod::MuseSparkOpen
                 )
             )

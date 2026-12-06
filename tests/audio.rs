@@ -503,3 +503,28 @@ fn gemini_embedding_audio_uses_the_accepted_clip_duration() {
         Err(Error::Unsupported(_))
     ));
 }
+
+#[test]
+fn muse_transcribe_counts_acoustic_chunks_in_the_contiguous_stream() {
+    let c = model("muse-voice-transcribe-1.0");
+    for (length, tokens, quality) in [
+        (0, 0, Quality::Formula),
+        (1, 1, Quality::Estimate),
+        (1919, 1, Quality::Estimate),
+        (1920, 1, Quality::Formula),
+        (1921, 2, Quality::Estimate),
+        (17280, 9, Quality::Formula),
+        (240000, 125, Quality::Formula),
+    ] {
+        let count = c.audio(length, 24000, Input).unwrap();
+        assert_eq!((count.tokens, count.quality), (tokens, quality));
+    }
+    assert!(matches!(
+        c.audio(16000, 16000, Input),
+        Err(Error::Invalid(_))
+    ));
+    assert!(matches!(
+        c.audio(24000, 24000, Output),
+        Err(Error::Unsupported(_))
+    ));
+}

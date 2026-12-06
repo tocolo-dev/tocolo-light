@@ -1,6 +1,6 @@
 # Speech and recent model coverage
 
-The current catalog has 79 audio-capable IDs. [See each supported direction and unit](models.md#audio)
+The current catalog has 80 audio-capable IDs. [See each supported direction and unit](models.md#audio)
 
 Version 1.12.0 adds local audio counting for 24 identifiers. Seventeen accept audio input and twenty support audio output. Count each contiguous clip once, using its PCM frames per channel and sample rate. For a stream, accumulate frames before rounding. WAV files supply those numbers from their header. Audio calculations work with an empty tokenizer cache. Version 1.13.0 extended this to 52 identifiers. Version 1.15.0 covers 61, including two October releases on the Artificial Analysis transcription leaderboard. [Voxtral audio accounting](voxtral.md) [Current identifiers and directions](models.md#audio) · [Additional Qwen and Gemini measurements](multimodal-recordings.md)
 
@@ -195,3 +195,9 @@ RubyLLM recorded the audio and PDF on Google through OpenRouter. Its Gemini Deve
 ```sh
 python scripts/score_embedding_media.py --ruby ./ruby_llm --braintrust ./braintrust-sdk-python --cache ./tokenizers --output ./embedding-media-results.json
 ```
+
+## Meta Muse Voice Transcribe
+
+`muse-voice-transcribe-1.0` accepts mono PCM at the native 24 kHz sample rate. Meta describes one acoustic token per 80 ms chunk. Count the total sample frames delivered to the model across the stream. At 24 kHz, 1,920 frames contribute one acoustic token and ten seconds contribute 125. For a final incomplete chunk, Lexcount rounds up and reports estimate quality. Counting each WebSocket packet separately can overestimate. [Meta model architecture and Artificial Analysis launch ranking](https://research.meta.ai/blog/introducing-muse-voice-transcribe) · [API model identifier and sample rate](https://dev.meta.ai/docs/speech-to-text)
+
+Meta’s public token-flow animation includes nine audio chunks spanning 0.72 seconds, an end-of-audio marker and five emitted words. Lexcount returns nine at 17,280 sample frames. This is an authored architecture example. Hosted usage on partial chunks remains unverified. The result covers audio alone. Control markers, generated transcript tokens and provider pricing use separate units. The raw-text method for this identifier remains generic. [Meta’s token-flow example](https://research.meta.ai/artifacts/introducing-muse-audio/streaming-asr-animation/v4/index.html) · [Local boundary checks](../tests/audio.rs)

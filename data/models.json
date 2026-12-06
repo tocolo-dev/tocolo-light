@@ -2361,6 +2361,16 @@
     }
   },
   {
+    "id": "muse-voice-transcribe-1.0",
+    "provider": "meta",
+    "task": "speech_recognition",
+    "backend": "proxy",
+    "released": "2026-09-01",
+    "audio": {
+      "input": "muse_voice_transcribe"
+    }
+  },
+  {
     "id": "north-mini-code-1-0",
     "provider": "cohere",
     "task": "reasoning",

@@ -432,6 +432,16 @@
     },
     "source": "https://huggingface.co/mistralai/Voxtral-Small-24B-2507/tree/da5b42409f279fdd92febee0511a6c32828569c1"
   },
+  "muse-voice-transcribe-1.0": {
+    "provider": "meta",
+    "task": "speech_recognition",
+    "backend": "proxy",
+    "released": "2026-09-01",
+    "audio": {
+      "input": "muse_voice_transcribe"
+    },
+    "source": "https://research.meta.ai/blog/introducing-muse-voice-transcribe"
+  },
   "nvidia/NVIDIA-Nemotron-3.5-Transcribe-30B-A4B": {
     "provider": "nvidia",
     "task": "speech_recognition",

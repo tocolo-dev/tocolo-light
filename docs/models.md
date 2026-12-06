@@ -1,6 +1,6 @@
 # Model inventory
 
-The catalog contains 390 case-sensitive IDs. The cohort column identifies the 152 IDs that used the generic estimator in 1.1.0. An external tokenizer must be installed to use its counts. The two diagnostic columns show exact matches divided by comparisons on the same 50 strings. One compares with a provider SDK or checkpoint, the other with archived hosted usage. A dash means the corresponding evidence is unavailable in this suite. [Diagnostic measurements](diagnostic-validation.md) · [Validation by model](proxy-coverage.md) · [Artifact hashes, revisions and terms](../data/artifacts.json)
+The catalog contains 391 case-sensitive IDs. The cohort column identifies the 152 IDs that used the generic estimator in 1.1.0. An external tokenizer must be installed to use its counts. The two diagnostic columns show exact matches divided by comparisons on the same 50 strings. One compares with a provider SDK or checkpoint, the other with archived hosted usage. A dash means the corresponding evidence is unavailable in this suite. [Diagnostic measurements](diagnostic-validation.md) · [Validation by model](proxy-coverage.md) · [Artifact hashes, revisions and terms](../data/artifacts.json)
 
 ## Audio
 
@@ -60,6 +60,7 @@ Rules apply to a single contiguous clip. [Units, sources and limits](speech-and-
 | `gradium/phonon-31m-en` | — | Estimated generated latent frames, 12.5/s |
 | `meta-models/Muse-Spark-Open-816B-A42B` | One audio position per 1,920 samples at 24 kHz, rounded up | — |
 | `mistralai/Voxtral-Small-24B-2507` | 375 positions per padded 30 s chunk | — |
+| `muse-voice-transcribe-1.0` | One acoustic token per 80 ms at 24 kHz, partial final chunk estimated | — |
 | `nvidia/NVIDIA-Nemotron-3.5-Transcribe-30B-A4B` | One input position per eight complete 10 ms mel frames, final group rounded up | — |
 | `nvidia/parakeet-tdt-0.6b-v2` | Valid encoder positions, checkpoint NeMo frontend | — |
 | `nvidia/parakeet-tdt-0.6b-v3` | Valid encoder positions, checkpoint Transformers frontend | — |
@@ -161,7 +162,7 @@ These IDs support one text-only user message. Eighteen Claude identifiers use th
 | [HuggingFaceTB](#huggingfacetb) | 1 | 0 |
 | [inclusionAI](#inclusionai) | 1 | 0 |
 | [intfloat](#intfloat) | 2 | 0 |
-| [meta](#meta) | 1 | 0 |
+| [meta](#meta) | 2 | 1 |
 | [meta-llama](#meta-llama) | 4 | 0 |
 | [microsoft](#microsoft) | 2 | 0 |
 | [minimax](#minimax) | 9 | 0 |
@@ -446,6 +447,7 @@ These IDs support one text-only user message. Eighteen Claude identifiers use th
 | Identifier | Task | Text method | External tokenizer | In cohort | SDK or checkpoint | Hosted |
 | --- | --- | --- | --- | --- | ---: | ---: |
 | `meta-models/Muse-Spark-Open-816B-A42B` | reasoning | [Partially matched family tokenizer](https://yfarmx.com/api/model-compare?a=meta%2Fmuse-spark-open&b=openai%2Fgpt-4o) | `meta-llama/Llama-4-Maverick-17B-128E-Instruct` | — | [50/50 checkpoint](featured-text-results.json) | [50/50 hosted](muse-spark-results.json) |
+| `muse-voice-transcribe-1.0` | speech_recognition | Generic estimate | — | — | — | — |
 
 ## meta-llama
 

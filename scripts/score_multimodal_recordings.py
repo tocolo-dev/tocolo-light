@@ -230,9 +230,11 @@ def shared_audio():
                     hz = {
                         "fish_dac": 44100,
                         "muse_spark_open": 24000,
+                        "muse_voice_transcribe": 24000,
                         "mimo_audio_patches": 24000,
                     }.get(rule, 16000)
                     counts = []
+                    qualities = []
                     for ms in milliseconds:
                         frames = ms * hz // 1000
                         path = Path(tmp) / f"{hz}-{ms}.wav"
@@ -243,7 +245,10 @@ def shared_audio():
                                 )
                                 wav.writeframes(bytes(frames * 2))
                         if (
-                            (rule in {"whisper_window", "gemma4_unified"} and ms > 30000)
+                            (
+                                rule in {"whisper_window", "gemma4_unified"}
+                                and ms > 30000
+                            )
                             or (rule == "cohere_transcribe" and ms > 35000)
                             or (rule == "parakeet_nemo_v2" and frames <= 256)
                             or (rule == "mimo_audio_patches" and frames <= 480)
@@ -262,6 +267,7 @@ def shared_audio():
                                         f"Unexpectedly accepted {ms} ms for {rule}"
                                     )
                             counts.append(None)
+                            qualities.append(None)
                             continue
                         count = counter.audio(frames, hz, direction)
                         if count != counter.wav_file(path, direction):
@@ -269,10 +275,22 @@ def shared_audio():
                                 f"Sample and WAVE counts differ for {model['id']}"
                             )
                         counts.append(count["tokens"])
-                    key = f"{count['method']}/{count['quality']}"
+                        qualities.append(count["quality"])
+                    observed_qualities = set(qualities) - {None}
+                    quality = (
+                        next(iter(observed_qualities))
+                        if len(observed_qualities) == 1
+                        else "mixed"
+                    )
+                    key = f"{count['method']}/{quality}"
                     entry = methods.setdefault(
                         key, {"counts": counts, "models_by_direction": {}}
                     )
+                    if (
+                        quality == "mixed"
+                        and entry.setdefault("qualities", qualities) != qualities
+                    ):
+                        raise ValueError(f"Inconsistent quality for {key}")
                     if entry["counts"] != counts:
                         raise ValueError(f"Inconsistent counts for {key}")
                     entry["models_by_direction"].setdefault(direction, []).append(

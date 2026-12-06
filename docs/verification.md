@@ -1,5 +1,9 @@
 # Release verification
 
+## 1.26.0
+
+All 74 Rust checks passed on macOS arm64 with the full cache, including the documentation test. Clippy and formatting passed. Clean installations of the wheel and npm archive passed the binding suite across all 104 supported audio directions. The Muse Voice Transcribe tests exercise complete chunks, partial chunks, the nine-chunk example and an unsupported output direction. The PCM and WAV suite records the quality of each count when a method mixes formula results and estimates. [Muse Voice Transcribe accounting](speech-and-frontier.md#meta-muse-voice-transcribe) · [PCM and WAV results](multimodal-recordings.json)
+
 ## 1.25.0
 
 The full-cache suite passed 73 Rust checks on macOS arm64, including the documentation test. Formatting and Clippy passed. Clean installations of the Python wheel and Node package passed their binding tests, including all 103 supported model/direction combinations. The four speech checkpoints were exercised on 65 common clip lengths and 137 common text inputs each. Offline replays reproduced the speech processor, Gemini SDK and Gemini embedding media reports. [Speech comparisons](speech-and-frontier.md#cohere-transcribe-and-gemma-4) · [Embedding media](speech-and-frontier.md#gemini-embedding-2) · [Gemini replies](gemini4-and-qwen.md#long-mathematical-text-and-recorded-google-sdk-replies)

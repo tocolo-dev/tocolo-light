@@ -27,11 +27,37 @@ assert.throws(() => realtime.audio(Number.MAX_SAFE_INTEGER, 1, 'output'), RangeE
 assert.equal(realtime.wavFile(fileURLToPath(new URL('./fixtures/silence.wav', import.meta.url)), 'input').tokens, 1);
 realtime.close();
 const catalog = JSON.parse(readFileSync(new URL('../data/models.json', import.meta.url), 'utf8'));
+const oneSecondCounts = {
+  rate10: 10,
+  rate20: 20,
+  rate25: 25,
+  rate32: 32,
+  gemini_embedding: 25,
+  cohere_transcribe: 13,
+  gemma4_conformer: 25,
+  gemma4_unified: 25,
+  qwen_tts_next: 200,
+  qwen7: 7,
+  qwen12_5: 13,
+  fish_dac: 22,
+  qwen3_asr: 13,
+  nemotron_transcribe: 13,
+  parakeet_nemo_v2: 13,
+  parakeet_transformers_v3: 13,
+  mimo_audio_patches: 7,
+  muse_spark_open: 13,
+  muse_voice_transcribe: 13,
+  whisper_window: 1500,
+  sov_transcribe: 375,
+  phonon_latents: 13,
+  voxtral_chunked: 375,
+  voxtral_transcribe: 13,
+};
 for (const {id, audio} of catalog.filter(m => m.audio)) {
   const model = new Counter(id);
   for (const [direction, rule] of Object.entries(audio)) {
-    const sampleRate = ({fish_dac: 44100, muse_spark_open: 24000, mimo_audio_patches: 24000})[rule] ?? 16000;
-    const expected = {rate10:10, rate20:20, rate25:25, rate32:32, gemini_embedding:25, cohere_transcribe:13, gemma4_conformer:25, gemma4_unified:25, qwen_tts_next:200, qwen7:7, qwen12_5:13, fish_dac:22, qwen3_asr:13, nemotron_transcribe:13, parakeet_nemo_v2:13, parakeet_transformers_v3:13, mimo_audio_patches:7, muse_spark_open:13, whisper_window:1500, sov_transcribe:375, phonon_latents:13, voxtral_chunked:375, voxtral_transcribe:13}[rule];
+    const sampleRate = ({fish_dac: 44100, muse_spark_open: 24000, muse_voice_transcribe: 24000, mimo_audio_patches: 24000})[rule] ?? 16000;
+    const expected = oneSecondCounts[rule];
     assert.equal(model.audio(sampleRate, sampleRate, direction).tokens, expected, id);
   }
   model.close();

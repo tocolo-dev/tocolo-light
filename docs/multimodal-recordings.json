@@ -551,6 +551,47 @@
           ]
         }
       },
+      "muse_voice_transcribe_acoustic_tokens/mixed": {
+        "counts": [
+          0,
+          1,
+          1,
+          1,
+          2,
+          7,
+          13,
+          13,
+          13,
+          13,
+          25,
+          47,
+          54,
+          125,
+          750
+        ],
+        "models_by_direction": {
+          "input": [
+            "muse-voice-transcribe-1.0"
+          ]
+        },
+        "qualities": [
+          "formula",
+          "estimate",
+          "estimate",
+          "formula",
+          "estimate",
+          "estimate",
+          "estimate",
+          "estimate",
+          "estimate",
+          "formula",
+          "formula",
+          "estimate",
+          "formula",
+          "formula",
+          "formula"
+        ]
+      },
       "nemotron_transcribe_audio_positions/formula": {
         "counts": [
           0,

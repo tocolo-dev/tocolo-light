@@ -51,6 +51,7 @@ for model in json.loads((fixtures.parents[1] / "data" / "models.json").read_byte
             sample_rate = {
                 "fish_dac": 44100,
                 "muse_spark_open": 24000,
+                "muse_voice_transcribe": 24000,
                 "mimo_audio_patches": 24000,
             }.get(rule, 16000)
             expected = {
@@ -72,6 +73,7 @@ for model in json.loads((fixtures.parents[1] / "data" / "models.json").read_byte
                 "parakeet_nemo_v2": 13,
                 "parakeet_transformers_v3": 13,
                 "muse_spark_open": 13,
+                "muse_voice_transcribe": 13,
                 "mimo_audio_patches": 7,
                 "whisper_window": 1500,
                 "phonon_latents": 13,
