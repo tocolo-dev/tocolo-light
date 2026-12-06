@@ -23,6 +23,7 @@ export interface Rates {
   long_output?: number;
   long_cache_read?: number;
   long_cache_write?: number;
+  long_reasoning?: number;
 }
 export interface Usage {
   input?: number;
@@ -44,7 +45,9 @@ export type BatchOrder = 'input' | 'first_fit_decreasing';
 export type Order = BatchOrder;
 export type ChunkBoundary = 'token' | 'line' | 'paragraph' | 'sentence';
 export interface Chunk { text: string; start_byte: number; end_byte: number; tokens: number }
-export interface Batch { items: number[]; tokens: number }
+export type TokenizerFormat = 'hf_json' | 'tokenizer.json' | 'tiktoken' | 'tekken' | 'sentencepiece';
+export interface Batch { items: number[]; tokens: number; cost_trillionths_usd?: string }
+export interface StreamStats { tokens: number; quality: 'exact' | 'formula' | 'estimate'; method: string; total_bytes: number; chunk_count: number }
 export interface Model { id: string; provider: string; task: string; backend: string; artifact: string | null; released: string | null; limits?: Limits; vision: string | null; pdf: string | null; audio?: { input?: string | null; output?: string | null }; single_user?: boolean }
 export interface ChatMessage { role: string; content: string; name?: string; reasoning_content?: string }
 export interface ChatRequest { model?: string; messages: ChatMessage[]; tools?: {type: 'function'; function: {name: string; description: string; parameters: {type:'object'; properties: Record<string,{type:string;description:string;enum?:string[]}>; required?:string[]}}}[] }
@@ -56,7 +59,19 @@ export class CounterPool {
   [Symbol.dispose]():void;
   close():void;
 }
+export class StreamCounter {
+  push(delta: string): number;
+  tokens(): number;
+  stats(): StreamStats;
+  cost(prices?: PriceSheet): CostEstimate;
+  finish(): Count;
+  [Symbol.dispose](): void;
+  close(): void;
+}
 export class Counter {
+  static fromTokenizerBytes(name: string, format: TokenizerFormat, data: Uint8Array, options?: { pattern?: string; library?: string }): Counter;
+  static fromTokenizerFile(name: string, format: TokenizerFormat, path: string, options?: { pattern?: string; library?: string }): Counter;
+  stream(): StreamCounter;
   truncate(text:string, budget:number): string;
   chunks(text:string, budget:number): string[];
   chunkWith(text:string, options:{maxTokens:number; overlapTokens?:number; boundary?:ChunkBoundary}): Chunk[];
@@ -79,6 +94,7 @@ export class Counter {
   checkContext(inputTokens: number, reservedOutput?: number, limits?: Limits): ContextCheck;
   cost(usage: Usage, prices?: PriceSheet): CostEstimate;
   planBatch(tokens: number[], planner: Planner, order?: Order): Batch[];
+  planBatchWithCosts(tokens: number[], costsTrillionths: Iterable<number | string | bigint>, maxCostTrillionths: number | string | bigint, planner: Planner, order?: Order): Batch[];
   imageFile(path:string, detail?: Detail): Count;
   imageBytes(data:Uint8Array, detail?: Detail): Count;
   wavBytes(data:Uint8Array, direction: AudioDirection): Count;

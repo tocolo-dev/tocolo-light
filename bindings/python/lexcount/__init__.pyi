@@ -40,9 +40,19 @@ class Chunk(TypedDict):
 
 ChunkBoundary: TypeAlias = Literal["token", "line", "paragraph", "sentence"]
 
+TokenizerFormat: TypeAlias = Literal["hf_json", "tokenizer.json", "tiktoken", "tekken", "sentencepiece"]
+
 class Batch(TypedDict):
     items: list[int]
     tokens: int
+    cost_trillionths_usd: str
+
+class StreamStats(TypedDict):
+    tokens: int
+    quality: Literal["exact", "estimate", "formula"]
+    method: str
+    total_bytes: int
+    chunk_count: int
 
 class CountBreakdown(TypedDict):
     text: int
@@ -78,6 +88,16 @@ class CounterPool:
     def __enter__(self) -> Self: ...
     def __exit__(self, *args: object) -> None: ...
 
+class StreamCounter:
+    def push(self, delta: str) -> int: ...
+    def tokens(self) -> int: ...
+    def stats(self) -> StreamStats: ...
+    def cost(self, *, prices: Mapping[str, Any] | None = ...) -> CostEstimate: ...
+    def finish(self) -> Count: ...
+    def close(self) -> None: ...
+    def __enter__(self) -> Self: ...
+    def __exit__(self, *args: object) -> None: ...
+
 class Counter:
     def __init__(
         self,
@@ -87,6 +107,27 @@ class Counter:
         exact_text: bool = ...,
         library: Path | None = ...,
     ) -> None: ...
+    @classmethod
+    def from_tokenizer_bytes(
+        cls,
+        name: str,
+        format: TokenizerFormat,
+        data: Buffer,
+        *,
+        pattern: str | None = ...,
+        library: Path | None = ...,
+    ) -> Counter: ...
+    @classmethod
+    def from_tokenizer_file(
+        cls,
+        name: str,
+        format: TokenizerFormat,
+        path: Path,
+        *,
+        pattern: str | None = ...,
+        library: Path | None = ...,
+    ) -> Counter: ...
+    def stream(self) -> StreamCounter: ...
     def close(self) -> None: ...
     def __enter__(self) -> Self: ...
     def __exit__(self, *args: object) -> None: ...
@@ -123,6 +164,17 @@ class Counter:
     def plan_batch(
         self,
         tokens: Iterable[int],
+        *,
+        max_tokens: int,
+        max_items: int,
+        overhead_tokens: int = ...,
+        order: Literal["input", "first_fit_decreasing"] = ...,
+    ) -> list[Batch]: ...
+    def plan_batch_with_costs(
+        self,
+        tokens: Iterable[int],
+        costs_trillionths: Iterable[int | str],
+        max_cost_trillionths: int | str,
         *,
         max_tokens: int,
         max_items: int,

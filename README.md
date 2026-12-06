@@ -2,7 +2,7 @@
 
 Lexcount is an MIT-licensed, pure-Rust library for **offline, model-aware token counting, request budgeting, and cost estimation**. Rust, Python, Node.js, TypeScript, C, and WebAssembly consumers share the same compiled counting core. Counting makes **zero network calls** and requires no API keys or model weights.
 
-The catalog covers **424 model identifiers** across OpenAI, Anthropic, Google, Qwen/Alibaba, Mistral, DeepSeek, Kimi/Moonshot, GLM/Z.ai, MiniMax, Cohere, Amazon Bedrock/Ergo, xAI, Meta, NVIDIA, and speech/embedding checkpoints—including **92 audio, 71 image, and 24 PDF profiles**. Every count explicitly reports `quality` (`exact`, `formula`, or `estimate`) and `method`. [All model IDs](docs/models.md) · [Accuracy & coverage](docs/coverage.md) · [Agent & contributor guide](AGENTS.md)
+The catalog covers **424 model identifiers** across OpenAI, Anthropic, Google, Qwen/Alibaba, Mistral, DeepSeek, Kimi/Moonshot, GLM/Z.ai, MiniMax, Cohere, Amazon Bedrock/Ergo, xAI, Meta, NVIDIA, and speech/embedding checkpoints—including **92 audio, 126 image, 68 PDF, and 233 priced (41 long-context tiered) profiles**. Every count explicitly reports `quality` (`exact`, `formula`, or `estimate`) and `method`. [All model IDs](docs/models.md) · [Accuracy & coverage](docs/coverage.md) · [Agent & contributor guide](AGENTS.md)
 
 ## Key Capabilities
 
@@ -85,6 +85,9 @@ with Counter("gpt-4o") as model:
     })
     print(req["total"], req["breakdown"])
     print(model.cost({"input": 1_000, "output": 100})["total_usd"])
+    with model.stream() as stream:
+        stream.push("Hello ")
+        print(stream.push("world"), stream.cost()["total_usd"])
 ```
 
 ```ts
@@ -92,11 +95,14 @@ import { Counter } from "lexcount-native";
 
 using counter = new Counter("gpt-4o");
 const counts = counter.textBatch(["hello world", "こんにちは"]);
-console.log(counter.planBatch(counts, { max_tokens: 256, max_items: 8 }));
+console.log(counter.planBatchWithCosts(counts, [250, 250], 500, { max_tokens: 256, max_items: 8 }));
 console.log(counter.chunkWith("one two three four", { maxTokens: 3, overlapTokens: 1 }));
+using stream = counter.stream();
+stream.push("Hello ");
+console.log(stream.push("world"), stream.finish());
 ```
 
-See [docs/application.md](docs/application.md), [Python stubs](bindings/python/lexcount/__init__.pyi), [TypeScript definitions](bindings/node/index.d.ts), and the unified `lexcount_v2_*` [C header](bindings/include/lexcount.h).
+Python and Node also support `Counter.from_tokenizer_bytes` / `from_tokenizer_file` (`Counter.fromTokenizerBytes` / `fromTokenizerFile`) for arbitrary local tokenizers. See [docs/application.md](docs/application.md), [Python stubs](bindings/python/lexcount/__init__.pyi), [TypeScript definitions](bindings/node/index.d.ts), and the unified `lexcount_v2_*` [C header](bindings/include/lexcount.h).
 
 ## WebAssembly
 

@@ -1,7 +1,7 @@
 //! Synchronous WebAssembly bindings with full feature parity. The host owns artifact storage.
 use crate::{
     AudioDirection, BatchOrder, BatchPlanner, ChatRequest, ChunkOptions, Counter, CustomFormat,
-    Detail, ModelLimits, Options, PriceSheet, Request, ResponsesRequest, Usage,
+    Detail, ModelLimits, Options, OwnedStreamCounter, PriceSheet, Request, ResponsesRequest, Usage,
 };
 use wasm_bindgen::prelude::*;
 
@@ -70,18 +70,14 @@ impl WasmCounter {
         bytes: &[u8],
         pattern: Option<String>,
     ) -> Result<WasmCounter, JsError> {
-        let fmt = match format {
-            "hf_json" | "tokenizer.json" => CustomFormat::HuggingFaceJson,
-            "tekken" => CustomFormat::Tekken,
-            "sentencepiece" => CustomFormat::SentencePiece,
-            "tiktoken" => CustomFormat::Tiktoken {
-                pattern: pattern.ok_or_else(|| JsError::new("tiktoken format requires pattern"))?,
-            },
-            other => return Err(JsError::new(&format!("unknown tokenizer format: {other}"))),
-        };
+        let fmt = CustomFormat::parse(format, pattern.as_deref()).map_err(error)?;
         Counter::from_tokenizer_bytes(name, fmt, bytes)
             .map(Self)
             .map_err(error)
+    }
+
+    pub fn stream(&self) -> WasmStreamCounter {
+        WasmStreamCounter(self.0.stream_owned())
     }
 
     #[wasm_bindgen(js_name = textTokens)]
@@ -181,12 +177,43 @@ impl WasmCounter {
     ) -> Result<String, JsError> {
         let tokens: Vec<u64> = serde_json::from_str(tokens_json).map_err(error)?;
         let planner: BatchPlanner = serde_json::from_str(planner_json).map_err(error)?;
-        let order = match order {
-            "input" => BatchOrder::Input,
-            "first_fit_decreasing" => BatchOrder::FirstFitDecreasing,
-            other => return Err(JsError::new(&format!("invalid batch order: {other}"))),
-        };
+        let order = parse_batch_order(order)?;
         serde_json::to_string(&planner.plan(&tokens, order).map_err(error)?).map_err(error)
+    }
+
+    #[wasm_bindgen(js_name = planBatchWithCostsJson)]
+    pub fn plan_batch_with_costs_json(
+        &self,
+        tokens_json: &str,
+        costs_json: &str,
+        max_cost_trillionths: &str,
+        planner_json: &str,
+        order: &str,
+    ) -> Result<String, JsError> {
+        let tokens: Vec<u64> = serde_json::from_str(tokens_json).map_err(error)?;
+        let raw_costs: Vec<serde_json::Value> = serde_json::from_str(costs_json).map_err(error)?;
+        let costs: Vec<u128> = raw_costs
+            .into_iter()
+            .map(|v| match v {
+                serde_json::Value::Number(n) => n
+                    .as_u64()
+                    .map(u128::from)
+                    .ok_or_else(|| JsError::new("cost entries must be non-negative integers")),
+                serde_json::Value::String(s) => s.parse::<u128>().map_err(error),
+                _ => Err(JsError::new(
+                    "cost entries must be integer or decimal string",
+                )),
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let max_cost: u128 = max_cost_trillionths.parse().map_err(error)?;
+        let planner: BatchPlanner = serde_json::from_str(planner_json).map_err(error)?;
+        let order = parse_batch_order(order)?;
+        serde_json::to_string(
+            &planner
+                .plan_with_costs(&tokens, &costs, max_cost, order)
+                .map_err(error)?,
+        )
+        .map_err(error)
     }
 
     #[wasm_bindgen(js_name = imageJson)]
@@ -324,5 +351,53 @@ impl WasmCounter {
     pub fn request_json(&self, json: &str) -> Result<String, JsError> {
         let request: Request = serde_json::from_str(json).map_err(error)?;
         serde_json::to_string(&self.0.count_request(&request).map_err(error)?).map_err(error)
+    }
+}
+
+fn parse_batch_order(order: &str) -> Result<BatchOrder, JsError> {
+    match order {
+        "input" => Ok(BatchOrder::Input),
+        "first_fit_decreasing" => Ok(BatchOrder::FirstFitDecreasing),
+        other => Err(JsError::new(&format!("invalid batch order: {other}"))),
+    }
+}
+
+#[wasm_bindgen(js_name = StreamCounter)]
+pub struct WasmStreamCounter(OwnedStreamCounter);
+
+#[wasm_bindgen(js_class = StreamCounter)]
+impl WasmStreamCounter {
+    pub fn push(&mut self, delta: &str) -> Result<u64, JsError> {
+        self.0.push(delta).map_err(error)
+    }
+
+    pub fn tokens(&self) -> Result<u64, JsError> {
+        self.0.tokens().map_err(error)
+    }
+
+    #[wasm_bindgen(js_name = totalBytes)]
+    pub fn total_bytes(&self) -> usize {
+        self.0.total_bytes()
+    }
+
+    #[wasm_bindgen(js_name = chunkCount)]
+    pub fn chunk_count(&self) -> usize {
+        self.0.chunk_count()
+    }
+
+    #[wasm_bindgen(js_name = costJson)]
+    pub fn cost_json(&self, prices_json: Option<String>) -> Result<String, JsError> {
+        let sheet: Option<PriceSheet> = prices_json
+            .as_deref()
+            .map(PriceSheet::from_json)
+            .transpose()
+            .map_err(error)?;
+        serde_json::to_string(&self.0.estimate_output_cost(sheet.as_ref()).map_err(error)?)
+            .map_err(error)
+    }
+
+    #[wasm_bindgen(js_name = finishJson)]
+    pub fn finish_json(&self) -> Result<String, JsError> {
+        serde_json::to_string(&self.0.snapshot().map_err(error)?).map_err(error)
     }
 }

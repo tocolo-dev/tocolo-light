@@ -7,6 +7,7 @@ extern "C" {
 #endif
 typedef struct LexcountCounter LexcountCounter;
 typedef struct LexcountPool LexcountPool;
+typedef struct LexcountStream LexcountStream;
 
 /* Returns the C ABI major version (2). */
 uint32_t lexcount_v2_abi_version(void);
@@ -14,6 +15,11 @@ uint32_t lexcount_v2_abi_version(void);
 /* UTF-8 NUL-terminated strings. cache may be NULL. Returns NULL on success.
    On failure *out is NULL and the caller owns the JSON error string. */
 char *lexcount_v2_open(const char *model, const char *cache, uint8_t exact_text, LexcountCounter **out);
+
+/* Load a custom local tokenizer ("hf_json", "tiktoken", "tekken", "sentencepiece").
+   pattern may be NULL except when format is "tiktoken". Returns NULL on success. */
+char *lexcount_v2_open_tokenizer_bytes(const char *name, const char *format, const char *pattern, const uint8_t *data, size_t len, LexcountCounter **out);
+char *lexcount_v2_open_tokenizer_file(const char *name, const char *format, const char *pattern, const char *path, LexcountCounter **out);
 
 /* Returns owned JSON {"model":..., "quality":..., "method":...} without running the tokenizer. */
 char *lexcount_v2_counter_info(const LexcountCounter *counter);
@@ -44,6 +50,17 @@ void lexcount_v2_pool_close(LexcountPool *pool);
 /* Owned JSON responses; model_info accepts exact catalog IDs or provider-prefixed IDs. */
 char *lexcount_v2_models(void);
 char *lexcount_v2_model_info(const char *id);
+
+/* Incremental O(N) streaming token counter. Owns a clone of the counter engine;
+   close with lexcount_v2_stream_close independently of the parent counter.
+   prices_json in lexcount_v2_stream_cost may be NULL to use the bundled price sheet. */
+char *lexcount_v2_stream_new(const LexcountCounter *counter, LexcountStream **out);
+char *lexcount_v2_stream_push(LexcountStream *stream, const uint8_t *utf8, size_t len, uint64_t *out);
+char *lexcount_v2_stream_tokens(const LexcountStream *stream, uint64_t *out);
+char *lexcount_v2_stream_stats(const LexcountStream *stream);
+char *lexcount_v2_stream_cost(const LexcountStream *stream, const char *prices_json);
+char *lexcount_v2_stream_finish(const LexcountStream *stream);
+void lexcount_v2_stream_close(LexcountStream *stream);
 
 void lexcount_v2_free(char *response);
 /* Close exactly once, after all counts on this handle have completed. */

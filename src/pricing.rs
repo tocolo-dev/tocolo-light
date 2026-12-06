@@ -37,6 +37,8 @@ pub struct Rates {
     pub long_cache_read: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub long_cache_write: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub long_reasoning: Option<u64>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -173,7 +175,7 @@ impl PriceSheet {
         let effective_cache_write = resolve_rate(r.cache_write, r.long_cache_write, None)?;
         let effective_input_audio = resolve_rate(r.input_audio, None, None)?;
         let effective_output_audio = resolve_rate(r.output_audio, None, None)?;
-        let effective_reasoning = resolve_rate(r.reasoning, None, None)?;
+        let effective_reasoning = resolve_rate(r.reasoning, r.long_reasoning, None)?;
 
         let mut items = BTreeMap::new();
         let mut total = 0u128;

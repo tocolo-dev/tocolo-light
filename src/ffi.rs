@@ -1,6 +1,6 @@
 //! C ABI used by the native Python and Node packages.
-use crate::{AudioDirection, Counter, Detail, Error, Options};
-use serde::Deserialize;
+use crate::{AudioDirection, Counter, CustomFormat, Detail, Error, Options, OwnedStreamCounter};
+use serde::{Deserialize, Deserializer};
 use serde_json::{Value, json};
 use std::{
     ffi::{CStr, CString, c_char},
@@ -8,6 +8,36 @@ use std::{
     path::{Path, PathBuf},
     ptr,
 };
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum U128Input {
+    Num(u128),
+    Str(String),
+}
+
+impl U128Input {
+    fn into_u128(self) -> Result<u128, String> {
+        match self {
+            Self::Num(n) => Ok(n),
+            Self::Str(s) => s.parse::<u128>().map_err(|e| e.to_string()),
+        }
+    }
+}
+
+fn de_u128<'de, D: Deserializer<'de>>(d: D) -> Result<u128, D::Error> {
+    U128Input::deserialize(d)?
+        .into_u128()
+        .map_err(serde::de::Error::custom)
+}
+
+fn de_u128_vec<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<u128>, D::Error> {
+    Vec::<U128Input>::deserialize(d)?
+        .into_iter()
+        .map(U128Input::into_u128)
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(serde::de::Error::custom)
+}
 
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
@@ -23,6 +53,15 @@ enum Request {
     },
     PlanBatch {
         tokens: Vec<u64>,
+        planner: crate::BatchPlanner,
+        order: crate::BatchOrder,
+    },
+    PlanBatchWithCosts {
+        tokens: Vec<u64>,
+        #[serde(deserialize_with = "de_u128_vec")]
+        costs_trillionths: Vec<u128>,
+        #[serde(deserialize_with = "de_u128")]
+        max_cost_trillionths: u128,
         planner: crate::BatchPlanner,
         order: crate::BatchOrder,
     },
@@ -141,6 +180,18 @@ fn dispatch(counter: &Counter, input: &str) -> Result<Value, Error> {
             planner,
             order,
         } => json!(planner.plan(&tokens, order)?),
+        Request::PlanBatchWithCosts {
+            tokens,
+            costs_trillionths,
+            max_cost_trillionths,
+            planner,
+            order,
+        } => json!(planner.plan_with_costs(
+            &tokens,
+            &costs_trillionths,
+            max_cost_trillionths,
+            order
+        )?),
         Request::Truncate { text, budget } => json!(counter.truncate(&text, budget)?),
         Request::Chunks { text, budget } => json!(counter.chunks(&text, budget)?),
         Request::ChunkWith { text, options } => json!(counter.chunk_with(&text, options)?),
@@ -247,6 +298,60 @@ pub unsafe extern "C" fn lexcount_v2_open(
         Ok(()) => ptr::null_mut(),
         Err(e) => output(json!({"error":e.to_string()})),
     }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn lexcount_v2_open_tokenizer_bytes(
+    name: *const c_char,
+    format: *const c_char,
+    pattern: *const c_char,
+    data: *const u8,
+    len: usize,
+    handle: *mut *mut Counter,
+) -> *mut c_char {
+    status(trap(|| {
+        let dest = unsafe { handle.as_mut() }
+            .ok_or_else(|| Error::Invalid("missing handle destination".into()))?;
+        *dest = ptr::null_mut();
+        let pat = if pattern.is_null() {
+            None
+        } else {
+            Some(unsafe { string(pattern)? })
+        };
+        let fmt = CustomFormat::parse(unsafe { string(format)? }, pat)?;
+        let bytes = unsafe { buffer(data, len)? };
+        let counter = Counter::from_tokenizer_bytes(unsafe { string(name)? }, fmt, bytes)?;
+        *dest = Box::into_raw(Box::new(counter));
+        Ok(())
+    }))
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn lexcount_v2_open_tokenizer_file(
+    name: *const c_char,
+    format: *const c_char,
+    pattern: *const c_char,
+    path: *const c_char,
+    handle: *mut *mut Counter,
+) -> *mut c_char {
+    status(trap(|| {
+        let dest = unsafe { handle.as_mut() }
+            .ok_or_else(|| Error::Invalid("missing handle destination".into()))?;
+        *dest = ptr::null_mut();
+        let pat = if pattern.is_null() {
+            None
+        } else {
+            Some(unsafe { string(pattern)? })
+        };
+        let fmt = CustomFormat::parse(unsafe { string(format)? }, pat)?;
+        let counter = Counter::from_tokenizer_file(
+            unsafe { string(name)? },
+            fmt,
+            Path::new(unsafe { string(path)? }),
+        )?;
+        *dest = Box::into_raw(Box::new(counter));
+        Ok(())
+    }))
 }
 
 #[unsafe(no_mangle)]
@@ -488,6 +593,118 @@ pub unsafe extern "C" fn lexcount_v2_media(
     }) {
         Ok(value) => output(value),
         Err(e) => output(json!({"error":e.to_string()})),
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn lexcount_v2_stream_new(
+    handle: *const Counter,
+    out: *mut *mut OwnedStreamCounter,
+) -> *mut c_char {
+    status(trap(|| {
+        let dest = unsafe { out.as_mut() }
+            .ok_or_else(|| Error::Invalid("null stream destination".into()))?;
+        *dest = ptr::null_mut();
+        let counter =
+            unsafe { handle.as_ref() }.ok_or_else(|| Error::Invalid("closed counter".into()))?;
+        *dest = Box::into_raw(Box::new(counter.stream_owned()));
+        Ok(())
+    }))
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn lexcount_v2_stream_push(
+    stream: *mut OwnedStreamCounter,
+    utf8: *const u8,
+    len: usize,
+    out: *mut u64,
+) -> *mut c_char {
+    status(trap(|| {
+        let stream =
+            unsafe { stream.as_mut() }.ok_or_else(|| Error::Invalid("closed stream".into()))?;
+        let dest = unsafe { out.as_mut() }.ok_or_else(|| Error::Invalid("null output".into()))?;
+        let delta = std::str::from_utf8(unsafe { buffer(utf8, len)? })
+            .map_err(|e| Error::Invalid(e.to_string()))?;
+        *dest = stream.push(delta)?;
+        Ok(())
+    }))
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn lexcount_v2_stream_tokens(
+    stream: *const OwnedStreamCounter,
+    out: *mut u64,
+) -> *mut c_char {
+    status(trap(|| {
+        let stream =
+            unsafe { stream.as_ref() }.ok_or_else(|| Error::Invalid("closed stream".into()))?;
+        let dest = unsafe { out.as_mut() }.ok_or_else(|| Error::Invalid("null output".into()))?;
+        *dest = stream.tokens()?;
+        Ok(())
+    }))
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn lexcount_v2_stream_stats(
+    stream: *const OwnedStreamCounter,
+) -> *mut c_char {
+    match trap(|| {
+        let stream =
+            unsafe { stream.as_ref() }.ok_or_else(|| Error::Invalid("closed stream".into()))?;
+        let count = stream.snapshot()?;
+        Ok(json!({
+            "tokens": count.tokens,
+            "quality": count.quality,
+            "method": count.method,
+            "total_bytes": stream.total_bytes(),
+            "chunk_count": stream.chunk_count(),
+        }))
+    }) {
+        Ok(v) => output(v),
+        Err(e) => output(json!({"error": e.to_string()})),
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn lexcount_v2_stream_cost(
+    stream: *const OwnedStreamCounter,
+    prices_json: *const c_char,
+) -> *mut c_char {
+    match trap(|| {
+        let stream =
+            unsafe { stream.as_ref() }.ok_or_else(|| Error::Invalid("closed stream".into()))?;
+        let sheet = if prices_json.is_null() {
+            None
+        } else {
+            Some(crate::PriceSheet::from_json(unsafe {
+                string(prices_json)?
+            })?)
+        };
+        Ok(json!(stream.estimate_output_cost(sheet.as_ref())?))
+    }) {
+        Ok(v) => output(v),
+        Err(e) => output(json!({"error": e.to_string()})),
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn lexcount_v2_stream_finish(
+    stream: *const OwnedStreamCounter,
+) -> *mut c_char {
+    match trap(|| {
+        let stream =
+            unsafe { stream.as_ref() }.ok_or_else(|| Error::Invalid("closed stream".into()))?;
+        Ok(json!(stream.snapshot()?))
+    }) {
+        Ok(v) => output(v),
+        Err(e) => output(json!({"error": e.to_string()})),
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn lexcount_v2_stream_close(stream: *mut OwnedStreamCounter) {
+    if !stream.is_null() {
+        drop(unsafe { Box::from_raw(stream) });
     }
 }
 

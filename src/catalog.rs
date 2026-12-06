@@ -46,6 +46,7 @@ pub enum PdfRule {
     Claude,
     Gemini25,
     GeminiEmbedding,
+    #[serde(rename = "openai", alias = "open_ai")]
     OpenAi,
 }
 

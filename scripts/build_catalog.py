@@ -115,6 +115,8 @@ def add(model, provider, task="generation", date=None, artifact=None):
     pdf = (
         "claude"
         if provider == "anthropic"
+        else "openai"
+        if provider == "openai" and vision is not None
         else "gemini25"
         if model in ("gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.5-flash-lite")
         else None
@@ -278,6 +280,47 @@ for name in (
 ):
     models[name]["audio"] = {"input": "rate32"}
 
+# Reviewed multimodal image & PDF rules for Gemini, Gemma 4, Qwen VL/Omni, and Llama 4.
+for name, model in models.items():
+    if (
+        name.startswith("gemini-")
+        and not name.startswith("gemini-live-")
+        and model["task"] in ("generation", "reasoning")
+    ):
+        model.setdefault("vision", "gemini_tiled")
+        if "-image" not in name:
+            model.setdefault("pdf", "gemini25")
+    elif name in (
+        "gemma-4-26b-a4b-it",
+        "gemma-4-31b-it",
+        "google/gemma-4-12B-it",
+        "google/gemma-4-31B-it",
+        "google/gemma-4-E2B-it",
+        "google/gemma-4-E4B-it",
+    ):
+        model.setdefault("vision", "gemma_vision")
+    elif name in (
+        "qwen-vl-ocr",
+        "qwen3-vl-30b-a3b",
+        "qwen3-vl-plus",
+        "qwen3-omni-flash",
+        "qwen3-omni-flash-realtime-2025-09-15",
+        "qwen3.5-omni-flash",
+        "qwen3.5-omni-flash-realtime",
+        "qwen3.5-omni-plus",
+        "qwen3.5-omni-plus-realtime",
+        "qwen3.8-omni-flash",
+        "qwen3.8-omni-flash-realtime",
+    ):
+        model.setdefault("vision", "qwen_vl28")
+    elif name in (
+        "meta-llama/Llama-4-Maverick-17B-128E-Instruct",
+        "meta-llama/Llama-4-Scout-17B-16E-Instruct",
+        "meta.llama4-maverick-17b-instruct-v1:0",
+        "meta.llama4-scout-17b-instruct-v1:0",
+    ):
+        model.setdefault("vision", "llama4_vision")
+
 # https://docs.qwencloud.com/developer-guides/speech/multimodal-speech
 for name in ("qwen3.5-omni-flash", "qwen3.5-omni-plus"):
     models[name]["audio"] = {"input": "qwen7", "output": "qwen12_5"}
@@ -354,29 +397,67 @@ for name, model in models.items():
     if "input" in cost:
         scaled = {}
         ok = True
+        long_fields = (
+            ("input", "long_input"),
+            ("output", "long_output"),
+            ("cache_read", "long_cache_read"),
+            ("cache_write", "long_cache_write"),
+            ("reasoning", "long_reasoning"),
+        )
+
+        def scale_micro(val):
+            dec = Decimal(str(val)) * 1_000_000
+            if dec >= 0 and dec == dec.to_integral_value():
+                return int(dec)
+            return None
+
+        has_exact_tier = False
         for k, v in cost.items():
             if k in fields and isinstance(v, (int, float)):
-                val = Decimal(str(v)) * 1_000_000
-                if val >= 0 and val == val.to_integral_value():
-                    scaled[k] = int(val)
-                else:
+                micro = scale_micro(v)
+                if micro is None:
                     ok = False
                     break
+                scaled[k] = micro
+            elif k == "tiers" and isinstance(v, list):
+                ctx_tiers = [
+                    t
+                    for t in v
+                    if isinstance(t, dict)
+                    and isinstance(t.get("tier"), dict)
+                    and t["tier"].get("type") == "context"
+                    and isinstance(t["tier"].get("size"), int)
+                    and t["tier"]["size"] > 0
+                ]
+                if ctx_tiers:
+                    # Prefer the tier matching >=100k (or first tier) so single-threshold models keep exact size.
+                    chosen = next(
+                        (t for t in ctx_tiers if t["tier"]["size"] >= 100_000),
+                        ctx_tiers[0],
+                    )
+                    scaled["long_context_threshold"] = chosen["tier"]["size"]
+                    has_exact_tier = True
+                    for sub_k, dest_k in long_fields:
+                        if sub_k in chosen and isinstance(chosen[sub_k], (int, float)):
+                            micro = scale_micro(chosen[sub_k])
+                            if micro is None:
+                                ok = False
+                                break
+                            scaled[dest_k] = micro
+                    if not ok:
+                        break
             elif k == "context_over_200k" and isinstance(v, dict):
-                scaled["long_context_threshold"] = 200_000
-                for sub_k, dest_k in (
-                    ("input", "long_input"),
-                    ("output", "long_output"),
-                    ("cache_read", "long_cache_read"),
-                    ("cache_write", "long_cache_write"),
-                ):
-                    if sub_k in v and isinstance(v[sub_k], (int, float)):
-                        val = Decimal(str(v[sub_k])) * 1_000_000
-                        if val >= 0 and val == val.to_integral_value():
-                            scaled[dest_k] = int(val)
-                        else:
-                            ok = False
-                            break
+                if not has_exact_tier:
+                    scaled["long_context_threshold"] = 200_000
+                    for sub_k, dest_k in long_fields:
+                        if sub_k in v and isinstance(v[sub_k], (int, float)):
+                            micro = scale_micro(v[sub_k])
+                            if micro is None:
+                                ok = False
+                                break
+                            scaled[dest_k] = micro
+                    if not ok:
+                        break
             else:
                 ok = False
                 break

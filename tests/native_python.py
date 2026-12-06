@@ -199,6 +199,26 @@ with Counter("gpt-4o") as c:
     assert c.plan_batch([3, 1], max_items=2, max_tokens=4) == [
         {"items": [0, 1], "tokens": 4}
     ]
+    cost_batches = c.plan_batch_with_costs(
+        [10, 10, 10], [600, 600, 400], 1000, max_items=10, max_tokens=100
+    )
+    assert len(cost_batches) == 2
+    assert cost_batches[0]["cost_trillionths_usd"] == "600"
+    assert cost_batches[1]["cost_trillionths_usd"] == "1000"
+    with c.stream() as stream:
+        assert stream.push("hello") == 1
+        assert stream.push(" world") == 2
+        assert stream.tokens() == 2
+        stats = stream.stats()
+        assert stats["tokens"] == 2 and stats["chunk_count"] == 2 and stats["total_bytes"] == 11
+        assert stream.cost()["total_usd"].startswith("0.")
+        assert stream.finish()["tokens"] == 2
+    try:
+        stream.tokens()
+        raise AssertionError("expected closed stream error")
+    except ValueError:
+        pass
+    assert c.pdf_bytes((fixtures / "two-pages.pdf").read_bytes())["pages"] == 2
     for case in json.loads((fixtures / "openai_chat.json").read_text()):
         assert c.chat(case["request"])["tokens"] == case["tokens"]
     detailed = c.chat_detailed(
@@ -213,6 +233,21 @@ with Counter("gpt-4o") as c:
     assert c.video(2000, fps=1.0, width=1024, height=1024, detail="high")["tokens"] == 1530
     img = fixtures / "square.png"
     assert c.image_bytes(memoryview(img.read_bytes())) == c.image_file(img)
+
+import tempfile
+tiktoken_data = b"aGVsbG8= 0\nIHdvcmxk 1\n"
+with Counter.from_tokenizer_bytes("custom-tok", "tiktoken", tiktoken_data, pattern=r"\s*\S+") as custom:
+    assert custom.text("hello world")["tokens"] == 2
+with tempfile.NamedTemporaryFile(suffix=".tiktoken") as tf:
+    tf.write(tiktoken_data)
+    tf.flush()
+    with Counter.from_tokenizer_file("custom-file", "tiktoken", tf.name, pattern=r"\s*\S+") as custom_f:
+        assert custom_f.text("hello world")["tokens"] == 2
+
+with Counter("gemini-2.5-pro") as gem:
+    assert gem.image(1536, 1536, "high")["tokens"] == 4 * 258
+with Counter("gpt-6-astra") as astra:
+    assert astra.cost({"input": 300_000, "output": 10_000})["tier"] == "long_context"
 with Counter("gemini-embedding-2") as c:
     pdf = fixtures / "two-pages.pdf"
     assert c.pdf_bytes(pdf.read_bytes()) == c.pdf_file(pdf) == c.pdf(pdf)

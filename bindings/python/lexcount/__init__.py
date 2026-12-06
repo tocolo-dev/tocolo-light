@@ -23,6 +23,23 @@ def _load(path):
         c.POINTER(c.c_void_p),
     ]
     lib.lexcount_v2_open.restype = c.c_void_p
+    lib.lexcount_v2_open_tokenizer_bytes.argtypes = [
+        c.c_char_p,
+        c.c_char_p,
+        c.c_char_p,
+        c.c_char_p,
+        c.c_size_t,
+        c.POINTER(c.c_void_p),
+    ]
+    lib.lexcount_v2_open_tokenizer_bytes.restype = c.c_void_p
+    lib.lexcount_v2_open_tokenizer_file.argtypes = [
+        c.c_char_p,
+        c.c_char_p,
+        c.c_char_p,
+        c.c_char_p,
+        c.POINTER(c.c_void_p),
+    ]
+    lib.lexcount_v2_open_tokenizer_file.restype = c.c_void_p
     lib.lexcount_v2_counter_info.argtypes = [c.c_void_p]
     lib.lexcount_v2_counter_info.restype = c.c_void_p
     lib.lexcount_v2_count.argtypes = [c.c_void_p, c.c_char_p]
@@ -58,11 +75,30 @@ def _load(path):
     lib.lexcount_v2_pool_new.restype = lib.lexcount_v2_pool_open.restype = c.c_void_p
     lib.lexcount_v2_pool_close.argtypes = [c.c_void_p]
     lib.lexcount_v2_pool_close.restype = None
+    lib.lexcount_v2_stream_new.argtypes = [c.c_void_p, c.POINTER(c.c_void_p)]
+    lib.lexcount_v2_stream_push.argtypes = [
+        c.c_void_p,
+        c.c_char_p,
+        c.c_size_t,
+        c.POINTER(c.c_uint64),
+    ]
+    lib.lexcount_v2_stream_tokens.argtypes = [c.c_void_p, c.POINTER(c.c_uint64)]
+    lib.lexcount_v2_stream_stats.argtypes = [c.c_void_p]
+    lib.lexcount_v2_stream_cost.argtypes = [c.c_void_p, c.c_char_p]
+    lib.lexcount_v2_stream_finish.argtypes = [c.c_void_p]
+    lib.lexcount_v2_stream_close.argtypes = [c.c_void_p]
+    lib.lexcount_v2_stream_close.restype = None
     lib.lexcount_v2_models.argtypes = []
     lib.lexcount_v2_model_info.argtypes = [c.c_char_p]
     for f in (
         lib.lexcount_v2_text_tokens,
         lib.lexcount_v2_text_batch,
+        lib.lexcount_v2_stream_new,
+        lib.lexcount_v2_stream_push,
+        lib.lexcount_v2_stream_tokens,
+        lib.lexcount_v2_stream_stats,
+        lib.lexcount_v2_stream_cost,
+        lib.lexcount_v2_stream_finish,
         lib.lexcount_v2_models,
         lib.lexcount_v2_model_info,
     ):
@@ -105,6 +141,8 @@ def model_info(model, *, library=None):
 
 
 class _Handle:
+    _closed_error = "closed counter"
+
     def _initialize(self, lib):
         self._lib = lib
         self._condition = Condition()
@@ -116,7 +154,7 @@ class _Handle:
     def _use(self):
         with self._condition:
             if self._closing:
-                raise ValueError("closed counter")
+                raise ValueError(self._closed_error)
             self._active += 1
         try:
             yield self._handle
@@ -168,6 +206,46 @@ class CounterPool(_Handle):
         return result
 
 
+class StreamCounter(_Handle):
+    """Incremental O(N) streaming output token & cost counter."""
+
+    _closed_error = "closed stream"
+
+    def push(self, delta):
+        data = delta.encode()
+        tokens = c.c_uint64()
+        with self._use() as handle:
+            error = self._lib.lexcount_v2_stream_push(
+                handle, data, len(data), c.byref(tokens)
+            )
+            if error:
+                _read(self._lib, error)
+        return tokens.value
+
+    def tokens(self):
+        tokens = c.c_uint64()
+        with self._use() as handle:
+            error = self._lib.lexcount_v2_stream_tokens(handle, c.byref(tokens))
+            if error:
+                _read(self._lib, error)
+        return tokens.value
+
+    def stats(self):
+        with self._use() as handle:
+            return _read(self._lib, self._lib.lexcount_v2_stream_stats(handle))
+
+    def cost(self, *, prices=None):
+        prices_bytes = json.dumps(prices).encode() if prices is not None else None
+        with self._use() as handle:
+            return _read(
+                self._lib, self._lib.lexcount_v2_stream_cost(handle, prices_bytes)
+            )
+
+    def finish(self):
+        with self._use() as handle:
+            return _read(self._lib, self._lib.lexcount_v2_stream_finish(handle))
+
+
 class Counter(_Handle):
     """Reusable native counter. Multiple threads can count on one live handle."""
 
@@ -182,6 +260,62 @@ class Counter(_Handle):
             c.byref(self._handle),
         )
         self._finish_open(error)
+
+    @classmethod
+    def from_tokenizer_bytes(cls, name, format, data, *, pattern=None, library=None):
+        """Load a custom local tokenizer from raw bytes."""
+        if "\0" in name or "\0" in format or (pattern is not None and "\0" in pattern):
+            raise ValueError("name, format, and pattern must be NUL-free")
+        if type(data) is not bytes:
+            data = memoryview(data).tobytes()
+        result = cls.__new__(cls)
+        result._initialize(_library(library))
+        error = result._lib.lexcount_v2_open_tokenizer_bytes(
+            name.encode(),
+            format.encode(),
+            pattern.encode() if pattern is not None else None,
+            data,
+            len(data),
+            c.byref(result._handle),
+        )
+        result._finish_open(error)
+        return result
+
+    @classmethod
+    def from_tokenizer_file(cls, name, format, path, *, pattern=None, library=None):
+        """Load a custom local tokenizer from a filesystem path."""
+        raw_path = os.fsencode(path)
+        if (
+            "\0" in name
+            or "\0" in format
+            or b"\0" in raw_path
+            or (pattern is not None and "\0" in pattern)
+        ):
+            raise ValueError("name, format, path, and pattern must be NUL-free")
+        result = cls.__new__(cls)
+        result._initialize(_library(library))
+        error = result._lib.lexcount_v2_open_tokenizer_file(
+            name.encode(),
+            format.encode(),
+            pattern.encode() if pattern is not None else None,
+            raw_path,
+            c.byref(result._handle),
+        )
+        result._finish_open(error)
+        return result
+
+    def stream(self):
+        """Create an incremental O(N) streaming output token counter."""
+        result = StreamCounter.__new__(StreamCounter)
+        result._initialize(self._lib)
+        with self._use() as handle:
+            error = self._lib.lexcount_v2_stream_new(handle, c.byref(result._handle))
+        if error:
+            _read(self._lib, error)
+        result._cleanup = weakref.finalize(
+            result, self._lib.lexcount_v2_stream_close, result._handle
+        )
+        return result
 
     def _finish_open(self, error):
         lib = self._lib
@@ -296,6 +430,32 @@ class Counter(_Handle):
             {
                 "op": "plan_batch",
                 "tokens": list(tokens),
+                "planner": {
+                    "max_tokens": max_tokens,
+                    "max_items": max_items,
+                    "overhead_tokens": overhead_tokens,
+                },
+                "order": order,
+            }
+        )
+
+    def plan_batch_with_costs(
+        self,
+        tokens,
+        costs_trillionths,
+        max_cost_trillionths,
+        *,
+        max_tokens,
+        max_items,
+        overhead_tokens=0,
+        order="input",
+    ):
+        return self.count(
+            {
+                "op": "plan_batch_with_costs",
+                "tokens": list(tokens),
+                "costs_trillionths": [str(c) for c in costs_trillionths],
+                "max_cost_trillionths": str(max_cost_trillionths),
                 "planner": {
                     "max_tokens": max_tokens,
                     "max_items": max_items,

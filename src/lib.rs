@@ -23,7 +23,7 @@ pub use budget::{
 mod pricing;
 pub use pricing::{CostEstimate, PriceSheet, Rates, Usage};
 mod stream;
-pub use stream::StreamCounter;
+pub use stream::{OwnedStreamCounter, StreamCounter};
 mod audio;
 pub use audio::{AudioDirection, AudioMethod, AudioRules};
 mod calibration;
@@ -162,6 +162,25 @@ pub enum CustomFormat {
     SentencePiece,
 }
 
+impl CustomFormat {
+    /// Parse a string format identifier (`"hf_json"`, `"tekken"`, `"sentencepiece"`, `"tiktoken"`).
+    pub fn parse(format: &str, pattern: Option<&str>) -> Result<Self, Error> {
+        match format {
+            "hf_json" | "tokenizer.json" => Ok(Self::HuggingFaceJson),
+            "tekken" => Ok(Self::Tekken),
+            "sentencepiece" => Ok(Self::SentencePiece),
+            "tiktoken" => Ok(Self::Tiktoken {
+                pattern: pattern
+                    .filter(|p| !p.is_empty())
+                    .ok_or_else(|| Error::Invalid("tiktoken format requires pattern".into()))?
+                    .to_owned(),
+            }),
+            other => Err(Error::Invalid(format!("unknown tokenizer format: {other}"))),
+        }
+    }
+}
+
+#[derive(Clone)]
 pub struct Counter {
     model: Cow<'static, Model>,
     engine: Arc<Engine>,

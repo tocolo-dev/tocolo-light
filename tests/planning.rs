@@ -691,3 +691,88 @@ fn concurrent_counters_and_shaping_invariants() {
         }
     }
 }
+
+#[test]
+fn catalog_multimodal_rules_and_tiered_bundled_pricing() {
+    use lexcount::Detail;
+
+    // Newly wired catalog vision rules.
+    let gem = Counter::new("gemini-2.5-pro", Options::default()).unwrap();
+    assert_eq!(gem.image(384, 384, Detail::Auto).unwrap().tokens, 258);
+    assert_eq!(gem.image(1536, 1536, Detail::High).unwrap().tokens, 4 * 258);
+
+    let gemma = Counter::new("gemma-4-31b-it", Options::default()).unwrap();
+    assert_eq!(gemma.image(512, 512, Detail::Auto).unwrap().tokens, 256);
+    assert_eq!(
+        gemma.image(1800, 1800, Detail::High).unwrap().tokens,
+        5 * 256
+    );
+
+    let qwen_vl = Counter::new("qwen3-vl-plus", Options::default()).unwrap();
+    assert_eq!(qwen_vl.image(280, 280, Detail::Auto).unwrap().tokens, 102);
+
+    let llama4 = Counter::new(
+        "meta-llama/Llama-4-Maverick-17B-128E-Instruct",
+        Options::default(),
+    )
+    .unwrap();
+    assert_eq!(
+        llama4.image(672, 672, Detail::Auto).unwrap().tokens,
+        5 * 144
+    );
+
+    // Newly wired OpenAI native PDF rule.
+    let gpt = Counter::new("gpt-4o", Options::default()).unwrap();
+    let pdf = include_bytes!("fixtures/two-pages.pdf");
+    let pdf_count = gpt.pdf_bytes(pdf).unwrap();
+    assert_eq!(pdf_count.pages, 2);
+    assert!(pdf_count.tokens > pdf_count.visual_allowance);
+    assert!(!pdf_count.scanned_warning);
+
+    // Bundled long-context tiered pricing refreshed from models.dev.
+    let astra = Counter::new("gpt-6-astra", Options::default()).unwrap();
+    let std_cost = astra
+        .estimate_cost(
+            &Usage {
+                input: 100_000,
+                output: 10_000,
+                ..Default::default()
+            },
+            None,
+        )
+        .unwrap();
+    assert_eq!(std_cost.tier, "standard");
+    let long_cost = astra
+        .estimate_cost(
+            &Usage {
+                input: 300_000,
+                output: 10_000,
+                ..Default::default()
+            },
+            None,
+        )
+        .unwrap();
+    assert_eq!(long_cost.tier, "long_context");
+    assert_eq!(long_cost.total_usd, "6.750000000000");
+
+    let haiku55 = Counter::new("claude-haiku-5-5", Options::default()).unwrap();
+    let haiku_long = haiku55
+        .estimate_cost(
+            &Usage {
+                input: 150_000,
+                ..Default::default()
+            },
+            None,
+        )
+        .unwrap();
+    assert_eq!(haiku_long.tier, "long_context");
+
+    // OwnedStreamCounter ('static handle) matches exact count.
+    let mut owned = gpt.stream_owned();
+    owned.push("Hello ").unwrap();
+    owned.push("world").unwrap();
+    assert_eq!(owned.tokens().unwrap(), 2);
+    assert_eq!(owned.total_bytes(), 11);
+    assert_eq!(owned.chunk_count(), 2);
+    assert_eq!(owned.finish().unwrap().tokens, 2);
+}

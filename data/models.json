@@ -1119,28 +1119,36 @@
     "provider": "google",
     "task": "generation",
     "backend": "reference",
-    "artifact": "google/gemma_pytorch"
+    "artifact": "google/gemma_pytorch",
+    "vision": "gemini_tiled",
+    "pdf": "gemini25"
   },
   {
     "id": "gemini-2.0-flash-001",
     "provider": "google",
     "task": "generation",
     "backend": "reference",
-    "artifact": "google/gemma_pytorch"
+    "artifact": "google/gemma_pytorch",
+    "vision": "gemini_tiled",
+    "pdf": "gemini25"
   },
   {
     "id": "gemini-2.0-flash-lite",
     "provider": "google",
     "task": "generation",
     "backend": "reference",
-    "artifact": "google/gemma_pytorch"
+    "artifact": "google/gemma_pytorch",
+    "vision": "gemini_tiled",
+    "pdf": "gemini25"
   },
   {
     "id": "gemini-2.0-flash-lite-001",
     "provider": "google",
     "task": "generation",
     "backend": "reference",
-    "artifact": "google/gemma_pytorch"
+    "artifact": "google/gemma_pytorch",
+    "vision": "gemini_tiled",
+    "pdf": "gemini25"
   },
   {
     "id": "gemini-2.5-flash",
@@ -1153,6 +1161,7 @@
     "audio": {
       "input": "rate32"
     },
+    "vision": "gemini_tiled",
     "limits": {
       "context_window": 1048576,
       "max_output_tokens": 65536
@@ -1165,6 +1174,7 @@
     "released": "2025-10-02",
     "backend": "inferred",
     "artifact": "google/gemma_pytorch",
+    "vision": "gemini_tiled",
     "limits": {
       "context_window": 65536,
       "max_output_tokens": 32768
@@ -1181,6 +1191,7 @@
     "audio": {
       "input": "rate32"
     },
+    "vision": "gemini_tiled",
     "limits": {
       "context_window": 1048576,
       "max_output_tokens": 65536
@@ -1191,21 +1202,27 @@
     "provider": "google",
     "task": "generation",
     "backend": "reference",
-    "artifact": "google/gemma_pytorch"
+    "artifact": "google/gemma_pytorch",
+    "vision": "gemini_tiled",
+    "pdf": "gemini25"
   },
   {
     "id": "gemini-2.5-flash-preview-04-17",
     "provider": "google",
     "task": "generation",
     "backend": "reference",
-    "artifact": "google/gemma_pytorch"
+    "artifact": "google/gemma_pytorch",
+    "vision": "gemini_tiled",
+    "pdf": "gemini25"
   },
   {
     "id": "gemini-2.5-flash-preview-05-20",
     "provider": "google",
     "task": "generation",
     "backend": "reference",
-    "artifact": "google/gemma_pytorch"
+    "artifact": "google/gemma_pytorch",
+    "vision": "gemini_tiled",
+    "pdf": "gemini25"
   },
   {
     "id": "gemini-2.5-flash-preview-tts",
@@ -1231,6 +1248,7 @@
     "audio": {
       "input": "rate32"
     },
+    "vision": "gemini_tiled",
     "limits": {
       "context_window": 1048576,
       "max_output_tokens": 65536
@@ -1241,21 +1259,27 @@
     "provider": "google",
     "task": "generation",
     "backend": "reference",
-    "artifact": "google/gemma_pytorch"
+    "artifact": "google/gemma_pytorch",
+    "vision": "gemini_tiled",
+    "pdf": "gemini25"
   },
   {
     "id": "gemini-2.5-pro-preview-05-06",
     "provider": "google",
     "task": "generation",
     "backend": "reference",
-    "artifact": "google/gemma_pytorch"
+    "artifact": "google/gemma_pytorch",
+    "vision": "gemini_tiled",
+    "pdf": "gemini25"
   },
   {
     "id": "gemini-2.5-pro-preview-06-05",
     "provider": "google",
     "task": "generation",
     "backend": "reference",
-    "artifact": "google/gemma_pytorch"
+    "artifact": "google/gemma_pytorch",
+    "vision": "gemini_tiled",
+    "pdf": "gemini25"
   },
   {
     "id": "gemini-3-flash-preview",
@@ -1267,6 +1291,8 @@
     "audio": {
       "input": "rate32"
     },
+    "vision": "gemini_tiled",
+    "pdf": "gemini25",
     "limits": {
       "context_window": 1048576,
       "max_output_tokens": 65536
@@ -1279,6 +1305,7 @@
     "released": "2026-05-28",
     "backend": "inferred",
     "artifact": "google/gemma_pytorch",
+    "vision": "gemini_tiled",
     "limits": {
       "context_window": 65536,
       "max_output_tokens": 32768
@@ -1289,7 +1316,9 @@
     "provider": "google",
     "task": "generation",
     "backend": "reference",
-    "artifact": "google/gemma_pytorch"
+    "artifact": "google/gemma_pytorch",
+    "vision": "gemini_tiled",
+    "pdf": "gemini25"
   },
   {
     "id": "gemini-3.1-flash-image",
@@ -1298,6 +1327,7 @@
     "released": "2026-05-28",
     "backend": "inferred",
     "artifact": "google/gemma_pytorch",
+    "vision": "gemini_tiled",
     "limits": {
       "context_window": 131072,
       "max_output_tokens": 32768
@@ -1313,6 +1343,8 @@
     "audio": {
       "input": "rate32"
     },
+    "vision": "gemini_tiled",
+    "pdf": "gemini25",
     "limits": {
       "context_window": 1048576,
       "max_output_tokens": 65536
@@ -1325,6 +1357,7 @@
     "released": "2026-06-30",
     "backend": "inferred",
     "artifact": "google/gemma_pytorch",
+    "vision": "gemini_tiled",
     "limits": {
       "context_window": 65536,
       "max_output_tokens": 4096
@@ -1371,6 +1404,8 @@
     "audio": {
       "input": "rate32"
     },
+    "vision": "gemini_tiled",
+    "pdf": "gemini25",
     "limits": {
       "context_window": 1048576,
       "max_output_tokens": 65536
@@ -1386,6 +1421,8 @@
     "audio": {
       "input": "rate32"
     },
+    "vision": "gemini_tiled",
+    "pdf": "gemini25",
     "limits": {
       "context_window": 1048576,
       "max_output_tokens": 65536
@@ -1401,6 +1438,8 @@
     "audio": {
       "input": "rate32"
     },
+    "vision": "gemini_tiled",
+    "pdf": "gemini25",
     "limits": {
       "context_window": 1048576,
       "max_output_tokens": 65536
@@ -1416,6 +1455,8 @@
     "audio": {
       "input": "rate32"
     },
+    "vision": "gemini_tiled",
+    "pdf": "gemini25",
     "limits": {
       "context_window": 1048576,
       "max_output_tokens": 65536
@@ -1464,6 +1505,8 @@
     "audio": {
       "input": "rate32"
     },
+    "vision": "gemini_tiled",
+    "pdf": "gemini25",
     "limits": {
       "context_window": 1048576,
       "max_output_tokens": 65536
@@ -1479,6 +1522,8 @@
     "audio": {
       "input": "rate32"
     },
+    "vision": "gemini_tiled",
+    "pdf": "gemini25",
     "limits": {
       "context_window": 1048576,
       "max_output_tokens": 65536
@@ -1494,6 +1539,8 @@
     "audio": {
       "input": "rate32"
     },
+    "vision": "gemini_tiled",
+    "pdf": "gemini25",
     "limits": {
       "context_window": 1048576,
       "max_output_tokens": 65536
@@ -1547,6 +1594,8 @@
     "audio": {
       "input": "rate32"
     },
+    "vision": "gemini_tiled",
+    "pdf": "gemini25",
     "single_user": true,
     "limits": {
       "context_window": 1048576,
@@ -1563,6 +1612,8 @@
     "audio": {
       "input": "rate32"
     },
+    "vision": "gemini_tiled",
+    "pdf": "gemini25",
     "single_user": true,
     "limits": {
       "context_window": 1048576,
@@ -1579,6 +1630,8 @@
     "audio": {
       "input": "rate32"
     },
+    "vision": "gemini_tiled",
+    "pdf": "gemini25",
     "single_user": true,
     "limits": {
       "context_window": 1048576,
@@ -1615,6 +1668,8 @@
     "audio": {
       "input": "rate32"
     },
+    "vision": "gemini_tiled",
+    "pdf": "gemini25",
     "limits": {
       "context_window": 1048576,
       "max_output_tokens": 65536
@@ -1656,6 +1711,8 @@
     "released": "2026-09-02",
     "backend": "inferred",
     "artifact": "google/gemma_pytorch",
+    "vision": "gemini_tiled",
+    "pdf": "gemini25",
     "limits": {
       "context_window": 1048576,
       "max_output_tokens": 65536
@@ -1668,6 +1725,8 @@
     "released": "2026-07-21",
     "backend": "inferred",
     "artifact": "google/gemma_pytorch",
+    "vision": "gemini_tiled",
+    "pdf": "gemini25",
     "limits": {
       "context_window": 1048576,
       "max_output_tokens": 65536
@@ -1687,6 +1746,8 @@
     "released": "2026-02-19",
     "backend": "inferred",
     "artifact": "google/gemma-4-E4B-it",
+    "vision": "gemini_tiled",
+    "pdf": "gemini25",
     "limits": {
       "context_window": 1048576,
       "max_output_tokens": 65536
@@ -1699,6 +1760,7 @@
     "released": "2026-04-02",
     "backend": "reference",
     "artifact": "google/gemma-4-26B-A4B-it",
+    "vision": "gemma_vision",
     "limits": {
       "context_window": 262144,
       "max_output_tokens": 32768
@@ -1711,6 +1773,7 @@
     "released": "2026-04-02",
     "backend": "artifact",
     "artifact": "google/gemma-4-31B-it",
+    "vision": "gemma_vision",
     "limits": {
       "context_window": 262144,
       "max_output_tokens": 32768
@@ -1993,14 +2056,16 @@
     "audio": {
       "input": "gemma4_unified"
     },
-    "released": "2026-06-03"
+    "released": "2026-06-03",
+    "vision": "gemma_vision"
   },
   {
     "id": "google/gemma-4-31B-it",
     "provider": "google",
     "task": "generation",
     "backend": "artifact",
-    "artifact": "google/gemma-4-31B-it"
+    "artifact": "google/gemma-4-31B-it",
+    "vision": "gemma_vision"
   },
   {
     "id": "google/gemma-4-E2B-it",
@@ -2011,7 +2076,8 @@
     "audio": {
       "input": "gemma4_conformer"
     },
-    "released": "2026-04-02"
+    "released": "2026-04-02",
+    "vision": "gemma_vision"
   },
   {
     "id": "google/gemma-4-E4B-it",
@@ -2022,7 +2088,8 @@
     "audio": {
       "input": "gemma4_conformer"
     },
-    "released": "2026-04-02"
+    "released": "2026-04-02",
+    "vision": "gemma_vision"
   },
   {
     "id": "gpt-3.5-turbo",
@@ -2043,6 +2110,7 @@
     "released": "2025-04-14",
     "backend": "o200k_base",
     "vision": "tile85",
+    "pdf": "openai",
     "limits": {
       "context_window": 1047576,
       "max_output_tokens": 32768
@@ -2055,6 +2123,7 @@
     "released": "2025-04-14",
     "backend": "o200k_base",
     "vision": "patch41mini",
+    "pdf": "openai",
     "limits": {
       "context_window": 1047576,
       "max_output_tokens": 32768
@@ -2067,6 +2136,7 @@
     "released": "2024-05-13",
     "backend": "o200k_base",
     "vision": "tile85",
+    "pdf": "openai",
     "limits": {
       "context_window": 128000,
       "max_output_tokens": 16384
@@ -2101,6 +2171,7 @@
     "released": "2024-07-18",
     "backend": "o200k_base",
     "vision": "tile2833",
+    "pdf": "openai",
     "limits": {
       "context_window": 128000,
       "max_output_tokens": 16384
@@ -2122,6 +2193,7 @@
     "released": "2025-08-07",
     "backend": "o200k_base",
     "vision": "tile70",
+    "pdf": "openai",
     "limits": {
       "context_window": 400000,
       "max_input_tokens": 272000,
@@ -2171,6 +2243,7 @@
     "released": "2025-11-13",
     "backend": "o200k_base",
     "vision": "tile70",
+    "pdf": "openai",
     "limits": {
       "context_window": 400000,
       "max_input_tokens": 272000,
@@ -2196,6 +2269,7 @@
     "released": "2025-12-11",
     "backend": "o200k_base",
     "vision": "patch52",
+    "pdf": "openai",
     "limits": {
       "context_window": 400000,
       "max_input_tokens": 272000,
@@ -2239,6 +2313,7 @@
     "released": "2026-03-05",
     "backend": "o200k_base",
     "vision": "patch54",
+    "pdf": "openai",
     "limits": {
       "context_window": 1050000,
       "max_input_tokens": 922000,
@@ -2252,6 +2327,7 @@
     "released": "2026-03-17",
     "backend": "o200k_base",
     "vision": "patch54",
+    "pdf": "openai",
     "limits": {
       "context_window": 400000,
       "max_input_tokens": 272000,
@@ -2265,6 +2341,7 @@
     "released": "2026-03-17",
     "backend": "o200k_base",
     "vision": "patch54",
+    "pdf": "openai",
     "limits": {
       "context_window": 400000,
       "max_input_tokens": 272000,
@@ -2290,6 +2367,7 @@
     "released": "2026-04-23",
     "backend": "o200k_base",
     "vision": "patch55",
+    "pdf": "openai",
     "limits": {
       "context_window": 1050000,
       "max_input_tokens": 922000,
@@ -2327,6 +2405,7 @@
     "released": "2026-07-09",
     "backend": "o200k_base",
     "vision": "patch56",
+    "pdf": "openai",
     "limits": {
       "context_window": 1050000,
       "max_input_tokens": 922000,
@@ -2340,6 +2419,7 @@
     "released": "2026-07-09",
     "backend": "o200k_base",
     "vision": "patch56",
+    "pdf": "openai",
     "limits": {
       "context_window": 1050000,
       "max_input_tokens": 922000,
@@ -2353,6 +2433,7 @@
     "released": "2026-07-09",
     "backend": "o200k_base",
     "vision": "patch56",
+    "pdf": "openai",
     "limits": {
       "context_window": 1050000,
       "max_input_tokens": 922000,
@@ -2366,6 +2447,7 @@
     "released": "2026-09-04",
     "backend": "measured_o200k",
     "vision": "patch6",
+    "pdf": "openai",
     "single_user": true,
     "limits": {
       "context_window": 1050000,
@@ -2853,14 +2935,16 @@
     "provider": "meta-llama",
     "task": "generation",
     "backend": "artifact",
-    "artifact": "meta-llama/Llama-4-Maverick-17B-128E-Instruct"
+    "artifact": "meta-llama/Llama-4-Maverick-17B-128E-Instruct",
+    "vision": "llama4_vision"
   },
   {
     "id": "meta-llama/Llama-4-Scout-17B-16E-Instruct",
     "provider": "meta-llama",
     "task": "generation",
     "backend": "artifact",
-    "artifact": "meta-llama/Llama-4-Scout-17B-16E-Instruct"
+    "artifact": "meta-llama/Llama-4-Scout-17B-16E-Instruct",
+    "vision": "llama4_vision"
   },
   {
     "id": "meta-models/Muse-Spark-Open-816B-A42B",
@@ -2916,6 +3000,7 @@
     "released": "2025-04-05",
     "backend": "reference",
     "artifact": "meta-llama/Llama-4-Maverick-17B-128E-Instruct",
+    "vision": "llama4_vision",
     "limits": {
       "context_window": 1000000,
       "max_output_tokens": 8192
@@ -2928,6 +3013,7 @@
     "released": "2025-04-05",
     "backend": "reference",
     "artifact": "meta-llama/Llama-4-Scout-17B-16E-Instruct",
+    "vision": "llama4_vision",
     "limits": {
       "context_window": 10000000,
       "max_output_tokens": 8192
@@ -3563,7 +3649,8 @@
     "provider": "openai",
     "task": "reasoning",
     "backend": "o200k_base",
-    "vision": "tile75"
+    "vision": "tile75",
+    "pdf": "openai"
   },
   {
     "id": "o3",
@@ -3572,6 +3659,7 @@
     "released": "2025-04-16",
     "backend": "o200k_base",
     "vision": "tile75",
+    "pdf": "openai",
     "limits": {
       "context_window": 200000,
       "max_output_tokens": 100000
@@ -3803,6 +3891,7 @@
     "released": "2024-10-28",
     "backend": "inferred",
     "artifact": "Qwen/Qwen3-VL-30B-A3B-Instruct",
+    "vision": "qwen_vl28",
     "limits": {
       "context_window": 38192,
       "max_output_tokens": 8192
@@ -3827,6 +3916,7 @@
     "released": "2025-09-15",
     "backend": "reference",
     "artifact": "Intel/Qwen3-Omni-30B-A3B-Instruct-int4-AutoRound",
+    "vision": "qwen_vl28",
     "audio": {
       "input": "qwen12_5",
       "output": "qwen12_5"
@@ -3844,7 +3934,8 @@
     "audio": {
       "input": "qwen12_5",
       "output": "qwen12_5"
-    }
+    },
+    "vision": "qwen_vl28"
   },
   {
     "id": "qwen3-vl-30b-a3b",
@@ -3853,6 +3944,7 @@
     "released": "2025-04",
     "backend": "reference",
     "artifact": "Qwen/Qwen3-VL-30B-A3B-Instruct",
+    "vision": "qwen_vl28",
     "limits": {
       "context_window": 131072,
       "max_output_tokens": 32768
@@ -3865,6 +3957,7 @@
     "released": "2025-09-23",
     "backend": "inferred",
     "artifact": "Qwen/Qwen3-VL-30B-A3B-Instruct",
+    "vision": "qwen_vl28",
     "limits": {
       "context_window": 262144,
       "max_output_tokens": 32768
@@ -3939,6 +4032,7 @@
     "released": "2026-03-30",
     "backend": "reference",
     "artifact": "Qwen/Qwen3.5-27B",
+    "vision": "qwen_vl28",
     "audio": {
       "input": "qwen7",
       "output": "qwen12_5"
@@ -3957,7 +4051,8 @@
     "audio": {
       "input": "qwen7",
       "output": "qwen12_5"
-    }
+    },
+    "vision": "qwen_vl28"
   },
   {
     "id": "qwen3.5-omni-plus",
@@ -3966,6 +4061,7 @@
     "released": "2026-03-30",
     "backend": "reference",
     "artifact": "Qwen/Qwen3.5-27B",
+    "vision": "qwen_vl28",
     "audio": {
       "input": "qwen7",
       "output": "qwen12_5"
@@ -3984,7 +4080,8 @@
     "audio": {
       "input": "qwen7",
       "output": "qwen12_5"
-    }
+    },
+    "vision": "qwen_vl28"
   },
   {
     "id": "qwen3.5-plus",
@@ -4122,6 +4219,7 @@
     "released": "2026-09-17",
     "backend": "inferred",
     "artifact": "Qwen/Qwen3.8-2.4T-A95B",
+    "vision": "qwen_vl28",
     "audio": {
       "input": "qwen7"
     },
@@ -4140,7 +4238,8 @@
       "input": "qwen7",
       "output": "qwen12_5"
     },
-    "released": "2026-09-21"
+    "released": "2026-09-21",
+    "vision": "qwen_vl28"
   },
   {
     "id": "qwen4-35b-a3b",

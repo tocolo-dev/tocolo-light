@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync, unlinkSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 import { createRequire } from 'node:module';
 import { pathToFileURL, fileURLToPath } from 'node:url';
-import { resolve } from 'node:path';
 // Resolve the installed package from the caller's clean consumer directory.
 const require = createRequire(resolve('package.json'));
 const { Counter, CounterPool, models, modelInfo } = await import(pathToFileURL(require.resolve('lexcount-native')));
@@ -176,6 +177,36 @@ assert.throws(() => chat.textBatch({}));
 assert.equal(chat.checkContext(128000,1).context_overflow,1);
 assert.equal(chat.cost({input:1}).total_usd,'0.000002500000');
 assert.deepEqual(chat.planBatch([3,1], {max_items:2,max_tokens:4}),[{items:[0,1],tokens:4}]);
+const costBatches = chat.planBatchWithCosts([10, 10, 10], [600, 600, 400], 1000, { max_items: 10, max_tokens: 100 });
+assert.equal(costBatches.length, 2);
+assert.equal(costBatches[0].cost_trillionths_usd, '600');
+assert.equal(costBatches[1].cost_trillionths_usd, '1000');
+const stream = chat.stream();
+assert.equal(stream.push('hello'), 1);
+assert.equal(stream.push(' world'), 2);
+assert.equal(stream.tokens(), 2);
+assert.equal(stream.stats().chunk_count, 2);
+assert.ok(stream.cost().total_usd.startsWith('0.'));
+assert.equal(stream.finish().tokens, 2);
+stream.close();
+assert.throws(() => stream.tokens(), /closed/);
+assert.equal(chat.pdfBytes(readFileSync(fixture('two-pages.pdf'))).pages, 2);
+const tiktokenBytes = Buffer.from('aGVsbG8= 0\nIHdvcmxk 1\n');
+const customMem = Counter.fromTokenizerBytes('custom-node', 'tiktoken', tiktokenBytes, { pattern: '\\s*\\S+' });
+assert.equal(customMem.text('hello world').tokens, 2);
+customMem.close();
+const tmpTok = join(tmpdir(), `lexcount-node-${process.pid}.tiktoken`);
+writeFileSync(tmpTok, tiktokenBytes);
+try {
+  const customFile = Counter.fromTokenizerFile('custom-node-file', 'tiktoken', tmpTok, { pattern: '\\s*\\S+' });
+  assert.equal(customFile.text('hello world').tokens, 2);
+  customFile.close();
+} finally {
+  unlinkSync(tmpTok);
+}
+const astra = new Counter('gpt-6-astra');
+assert.equal(astra.cost({ input: 300000, output: 10000 }).tier, 'long_context');
+astra.close();
 for (const item of JSON.parse(readFileSync(fixture('openai_chat.json')))) assert.equal(chat.chat(item.request).tokens,item.tokens);
 const detailed = chat.chatDetailed({ temperature: 0.2, messages: [{ role: 'developer', content: 'Be brief.' }, { role: 'user', content: 'hi' }] });
 assert.equal(detailed.total, Object.values(detailed.breakdown).reduce((a, b) => a + b, 0));

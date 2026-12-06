@@ -12,10 +12,19 @@ function native(library = process.env.LEXCOUNT_LIBRARY) {
   const lib = koffi.load(library);
   const api = {
     open: lib.func('void *lexcount_v2_open(const char *id, const char *cache, uint8_t strict, _Out_ void **handle)'),
+    openTokenizerBytes: lib.func('void *lexcount_v2_open_tokenizer_bytes(const char *name, const char *format, const char *pattern, const uint8_t *data, size_t len, _Out_ void **handle)'),
+    openTokenizerFile: lib.func('void *lexcount_v2_open_tokenizer_file(const char *name, const char *format, const char *pattern, const char *path, _Out_ void **handle)'),
     counterInfo: lib.func('void *lexcount_v2_counter_info(const void *handle)'),
     poolNew: lib.func('void *lexcount_v2_pool_new(const char *cache, _Out_ void **out)'),
     poolOpen: lib.func('void *lexcount_v2_pool_open(const void *pool, const char *id, uint8_t strict, _Out_ void **out)'),
     poolClose: lib.func('void lexcount_v2_pool_close(void *pool)'),
+    streamNew: lib.func('void *lexcount_v2_stream_new(const void *handle, _Out_ void **out)'),
+    streamPush: lib.func('void *lexcount_v2_stream_push(void *stream, const uint8_t *utf8, size_t len, _Out_ uint64_t *out)'),
+    streamTokens: lib.func('void *lexcount_v2_stream_tokens(const void *stream, _Out_ uint64_t *out)'),
+    streamStats: lib.func('void *lexcount_v2_stream_stats(const void *stream)'),
+    streamCost: lib.func('void *lexcount_v2_stream_cost(const void *stream, const char *prices_json)'),
+    streamFinish: lib.func('void *lexcount_v2_stream_finish(const void *stream)'),
+    streamClose: lib.func('void lexcount_v2_stream_close(void *stream)'),
     count: lib.func('void *lexcount_v2_count(const void *handle, const char *request)'),
     tokens: lib.func('void *lexcount_v2_text_tokens(const void *handle, const uint8_t *text, size_t size, _Out_ uint64_t *tokens)'),
     batch: lib.func('void *lexcount_v2_text_batch(const void *handle, const uint8_t *text, size_t size, const size_t *ends, size_t n, uint64_t *out)'),
@@ -87,6 +96,51 @@ export class CounterPool {
   [Symbol.dispose]() { this.close(); }
 }
 
+export class StreamCounter {
+  #api;
+  #handle;
+  constructor({ [pooled]: shared }) {
+    this.#api = shared.api;
+    this.#handle = shared.handle;
+    finalizer.register(this, { close: this.#api.streamClose, handle: this.#handle }, this);
+  }
+  #live() {
+    if (!this.#handle) throw new Error('closed stream');
+    return this.#handle;
+  }
+  push(delta) {
+    const raw = encode(delta);
+    const out = [0];
+    const err = this.#api.streamPush(this.#live(), raw, raw.length, out);
+    if (err) read(this.#api, err);
+    return Number(out[0]);
+  }
+  tokens() {
+    const out = [0];
+    const err = this.#api.streamTokens(this.#live(), out);
+    if (err) read(this.#api, err);
+    return Number(out[0]);
+  }
+  stats() {
+    return read(this.#api, this.#api.streamStats(this.#live()));
+  }
+  cost(prices) {
+    const json = prices === undefined ? null : JSON.stringify(prices);
+    return read(this.#api, this.#api.streamCost(this.#live(), json));
+  }
+  finish() {
+    return read(this.#api, this.#api.streamFinish(this.#live()));
+  }
+  close() {
+    if (this.#handle) {
+      finalizer.unregister(this);
+      this.#api.streamClose(this.#handle);
+      this.#handle = null;
+    }
+  }
+  [Symbol.dispose]() { this.close(); }
+}
+
 export class Counter {
   #handle;
   #api;
@@ -101,6 +155,33 @@ export class Counter {
     finalizer.register(this, { close: this.#api.close, handle: this.#handle }, this);
     const meta = read(this.#api, this.#api.counterInfo(this.#handle));
     this.#profile = { quality: meta.quality, method: meta.method };
+  }
+  static fromTokenizerBytes(name, format, data, { pattern = null, library } = {}) {
+    if (name.includes('\0') || format.includes('\0') || pattern?.includes('\0')) {
+      throw new Error('name, format, and pattern must be NUL-free');
+    }
+    if (!(data instanceof Uint8Array)) throw new TypeError('expected a Uint8Array');
+    const api = native(library);
+    const out = [null];
+    const err = api.openTokenizerBytes(name, format, pattern, data, data.byteLength, out);
+    if (err) read(api, err);
+    return new Counter(name, { [pooled]: { api, handle: out[0] } });
+  }
+  static fromTokenizerFile(name, format, path, { pattern = null, library } = {}) {
+    if (name.includes('\0') || format.includes('\0') || path.includes('\0') || pattern?.includes('\0')) {
+      throw new Error('name, format, path, and pattern must be NUL-free');
+    }
+    const api = native(library);
+    const out = [null];
+    const err = api.openTokenizerFile(name, format, pattern, path, out);
+    if (err) read(api, err);
+    return new Counter(name, { [pooled]: { api, handle: out[0] } });
+  }
+  stream() {
+    const out = [null];
+    const err = this.#api.streamNew(this.#live(), out);
+    if (err) read(this.#api, err);
+    return new StreamCounter({ [pooled]: { api: this.#api, handle: out[0] } });
   }
   #live() {
     if (!this.#handle) throw new Error('closed counter');
@@ -172,6 +253,16 @@ export class Counter {
   }
   cost(usage, prices) { return this.count({op: 'cost', usage, prices}); }
   planBatch(tokens, planner, order = 'input') { return this.count({op: 'plan_batch', tokens, planner, order}); }
+  planBatchWithCosts(tokens, costsTrillionths, maxCostTrillionths, planner, order = 'input') {
+    return this.count({
+      op: 'plan_batch_with_costs',
+      tokens,
+      costs_trillionths: Array.from(costsTrillionths, String),
+      max_cost_trillionths: String(maxCostTrillionths),
+      planner,
+      order,
+    });
+  }
   #media(data, options) {
     if (!(data instanceof Uint8Array)) throw new TypeError('expected a Uint8Array');
     const request = JSON.stringify(options);
