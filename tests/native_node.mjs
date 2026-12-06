@@ -53,4 +53,13 @@ try {
 } finally {
   nemotron.close();
 }
+if (process.env.LEXCOUNT_TEST_CACHE) {
+  const argon = new Counter('gemini-4-argon', { cache: process.env.LEXCOUNT_TEST_CACHE });
+  try {
+    assert.equal(argon.text('Hello world').tokens, 2);
+    assert.equal(argon.userMessage('Hello world \n').tokens, 33);
+  } finally {
+    argon.close();
+  }
+}
 console.log('Node native binding passed');

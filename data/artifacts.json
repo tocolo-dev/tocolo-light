@@ -369,6 +369,25 @@
     "bytes": 15883304,
     "license": "apache-2.0"
   },
+  "can1357/oh-my-pi-gemini4": {
+    "asset_only": true,
+    "format": "gemini4_spm_v1",
+    "license": "gemma",
+    "revision": "b086cbe7e3c902ecc0a1f810cc3fe58346e98292",
+    "sha256": "4e9b9d229101cc77e61dae8c5d19f169f91e4171eb19fa9c1e51efec00caeb9e",
+    "bytes": 1523234,
+    "url": "https://raw.githubusercontent.com/can1357/oh-my-pi/b086cbe7e3c902ecc0a1f810cc3fe58346e98292/crates/natives/data/gemini4.bin.zst",
+    "user_template": {
+      "style": "gemini4_vertex",
+      "fixed_tokens": 31,
+      "sha256": "17eeb30a6b927d0a6324f3409bc110d0680093a3db821e0da07fd66d6e37c3ff",
+      "models": [
+        "gemini-4-argon",
+        "gemini-4-carbon",
+        "gemini-4-hydrogen"
+      ]
+    }
+  },
   "cohere-public/c4ai-aya-expanse-32b": {
     "asset_only": true,
     "bytes": 12777505,

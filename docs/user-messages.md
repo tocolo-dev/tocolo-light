@@ -1,11 +1,13 @@
 # Count a default single-user prompt
 
-Use `Counter::user_message` in Rust, `Counter.user_message` in Python or `Counter.userMessage` in Node to count the complete input that the pinned checkpoint template builds from one user string. The count includes the generation prompt and any default system or policy text. User-supplied system messages, tools, prior turns and attachments require different serialization. [All supported identifiers](models.md#single-user-prompts)
+Use `Counter::user_message` in Rust, `Counter.user_message` in Python or `Counter.userMessage` in Node to count the complete input that the pinned checkpoint template builds from one user string. For checkpoint templates, the count includes the generation prompt and any default system or policy text. User-supplied system messages, tools, prior turns and attachments require different serialization. [All supported identifiers](models.md#single-user-prompts)
 
 ```sh
 python3 scripts/fetch_tokenizer.py qwen3.8-max --cache ./tokenizers
 lexcount --cache ./tokenizers user-message qwen3.8-max 'What are the three laws of thermodynamics?'
 ```
+
+For Gemini 4 Argon, Carbon and Hydrogen, this operation estimates the full size of one user message on the measured Google Vertex route. It includes the observed whitespace handling and 31-token frame. An empty string is rejected. The raw-text operation preserves whitespace and excludes that frame. [Gemini measurements and examples](gemini4-and-qwen.md#reconstructed-gemini-4-vocabulary)
 
 A prepared counter works offline. Each model uses the same tokenizer file as raw text. The message operation requires that file. It checks the pinned template capability and returns an error for models without it. The result gives the template digest and tokenizer method. The published Qwen checkpoint ID returns exact quality for its pinned template. Hosted routes return estimates, including routes reached through a checkpoint family mapping.
 

@@ -1141,10 +1141,11 @@
     "task": "reasoning",
     "released": "2026-10-13",
     "backend": "inferred",
-    "artifact": "google/gemma_pytorch",
+    "artifact": "can1357/oh-my-pi-gemini4",
     "audio": {
       "input": "rate32"
-    }
+    },
+    "single_user": true
   },
   {
     "id": "gemini-4-carbon",
@@ -1152,10 +1153,11 @@
     "task": "reasoning",
     "released": "2026-11-10",
     "backend": "inferred",
-    "artifact": "google/gemma_pytorch",
+    "artifact": "can1357/oh-my-pi-gemini4",
     "audio": {
       "input": "rate32"
-    }
+    },
+    "single_user": true
   },
   {
     "id": "gemini-4-hydrogen",
@@ -1163,10 +1165,11 @@
     "task": "reasoning",
     "released": "2026-11-12",
     "backend": "inferred",
-    "artifact": "google/gemma_pytorch",
+    "artifact": "can1357/oh-my-pi-gemini4",
     "audio": {
       "input": "rate32"
-    }
+    },
+    "single_user": true
   },
   {
     "id": "gemini-4-live",

@@ -13,7 +13,7 @@ All 152 identifiers in the original generic cohort received the same 50 UTF-8 st
 | Gemini 3.8 Flash | 8/50 | 48/50 | 1 |
 | Qwen3.8 Omni Flash | 10/49 | 45/49 | 5 |
 | Amazon Nova 2 Lite | 26/50 | 29/50 | 9 |
-| Gemini 4 Argon | 3/50 | 28/50 | 6 |
+| Gemini 4 Argon | 3/50 | 38/50 | 6 |
 | Grok 4.3 | 28/50 | 30/50 | 5 |
 | Grok 4.5, 4.6 and 4.7 | 18/50 each | 26/50 each | 19 |
 
@@ -25,7 +25,7 @@ On Grok 4.5 through 4.7, six diagnostic strings supported counting each fully qu
 
 On the independent 24-string Grok 4.7 fixed-prefix set, the additional rule changed one prediction from 18 to 16 against an observed delta of 13. The earlier emoji rule reproduced the family and flag probes. Exact agreement remains 10/24 and the maximum error is five. The long coding requests still had held-out errors as large as 1,052 tokens. Grok 4.3 uses a separately measured ASCII word rule. [Grok word boundaries](grok-words-and-remaining-models.md) · [Independent probe measurements](differential-results.json) · [Long-request holdouts](trace-results.json)
 
-Gemma 3 SentencePiece reduced the total absolute error for Gemini 4 Argon from 253 to 46 tokens on the 50 diagnostic strings. On a separate 24-string fixed-prefix set it matched 12 deltas, up from two, with a largest error of seven tokens. The result justifies a partial raw-text estimate for Argon. The measurements leave its production vocabulary, full tokenizer rules and request framing unresolved. [Gemini 4 comparisons](frontier-validation.md) · [Fixed-prefix archive](https://github.com/majiayu000/stealthprint/tree/f0fad719bf9707ccc3706683bfd4143d108011c0)
+For Gemini 4 Argon, the generic estimate, Gemma 3 and the reconstructed vocabulary matched 3, 28 and 38 of the 50 diagnostic strings. Their total absolute errors were 253, 46 and 27 tokens. On the separate 24-string fixed-prefix set the reconstruction matched 17 deltas, up from 12 with Gemma 3, and the largest error fell from seven tokens to three. The vocabulary estimates content counts. For a single text-only Vertex user message, a separate operation includes the observed framing. [Gemini 4 comparison](gemini4-and-qwen.md#reconstructed-gemini-4-vocabulary) · [Fixed-prefix archive](https://github.com/majiayu000/stealthprint/tree/f0fad719bf9707ccc3706683bfd4143d108011c0)
 
 The Nova v1 Lite, Micro and Pro archives give identical counts on all 50 strings. Three digit-only strings of lengths 9, 12 and 30 produced 10, 13 and 31. Lexcount counts one token per ASCII digit and applies o200k_base to each intervening span. The extra token in those three observations could depend on request framing. The raw estimator leaves it out. Ten predictions changed per model, including seven mixed inputs outside the three selection cases. All ten moved closer. Per-model total absolute error fell from 276 to 203, with 9/50 exact and a maximum error of 25. Separate longer Nova Pro examples still have residuals of 7, 86 and 17 tokens. Nova 2 Lite uses the generic estimate. [Changed Nova predictions and independent request counts](nova-results.json) · [Longer examples](proxy-coverage.md#comparisons-with-recorded-service-usage)
 

@@ -25,7 +25,7 @@ fn main() -> Result<(), lexcount::Error> {
 }
 ```
 
-## Coverage in 1.18.0
+## Coverage in 1.19.0
 
 The December 5, 2026 catalog contains **375 identifiers**. These include provider aliases, snapshots, and open-weight repositories. Of the entries with known release dates, 106 fall between June 5 and December 5, 2026. The catalog covers generation, reasoning, embeddings, reranking, transcription, translation and speech synthesis. Each entry reports its text backend and supported media calculations. [Browse all 375 IDs by provider and counting method](docs/models.md) · [Machine-readable catalog](data/models.json)
 
@@ -36,10 +36,12 @@ The December 5, 2026 catalog contains **375 identifiers**. These include provide
 | Reconstructed Claude tokenizer | 20 | Bundled model-specific estimates derived from measured vocabularies and boundary rules |
 | Published reference or corresponding checkpoint | 82 | Estimates using the pinned local reference, including 19 Gemini SDK mappings, the DashScope Qwen Max reference, Kimi, Qwen, MiniMax, GLM, Mistral and Nemotron |
 | Inferred tokenizer or documented base configuration | 56 | Forty-three select family artifacts, including the Gemini 3 Pro reference for Gemini 3.1 Flash Live and TTS. Seven GPT IDs have direct measurements, four healthcare configurations inherit those estimates and two deprecated Daybreak aliases use the encoding of their documented base models |
-| Partial reconstruction or measured proxy | 24 | Sonar Deep Research uses DeepSeek-R1. Grok 4.3 and two Grok 4.20 chat routes use Grok 2 merge ranks for ASCII words. Grok 4.5–4.7 apply measured rules for emoji, box drawing and mathematical alphanumerics to o200k_base. Gemini 4 Argon, Carbon and Hydrogen use a Gemma 3 estimate. Gemini 4 Neon uses Gemma 2. First-generation Nova models count each ASCII digit separately. Nova 2 Lite uses a measured Cohere Command A+ estimate. Mistral Embed uses Mistral’s v1 SentencePiece vocabulary. Three Qwen routes and two Gemini Flash aliases use partial family mappings. Additional recordings support partial mappings for Magistral Medium, GLM-4.5-Flash and Qwen3-VL-Plus |
-| General proxy | 29 | Twenty-seven speech API IDs use a generic estimate for raw text. Grok 4.20 Multi-Agent and Sonar Reasoning Pro also use it. [45 candidate tokenizers compared on both routes](docs/remaining-candidates.md#screening-the-installed-tokenizer-catalog) |
+| Partial reconstruction or measured proxy | 24 | Sonar Deep Research uses DeepSeek-R1. Grok 4.3 and two Grok 4.20 chat routes use Grok 2 merge ranks for ASCII words. Grok 4.5–4.7 apply measured rules for emoji, box drawing and mathematical alphanumerics to o200k_base. Gemini 4 Argon, Carbon and Hydrogen use a vocabulary reconstructed from public token usage. Gemini 4 Neon uses Gemma 2. First-generation Nova models count each ASCII digit separately. Nova 2 Lite uses a measured Cohere Command A+ estimate. Mistral Embed uses Mistral’s v1 SentencePiece vocabulary. Three Qwen routes and two Gemini Flash aliases use partial family mappings. Additional recordings support partial mappings for Magistral Medium, GLM-4.5-Flash and Qwen3-VL-Plus |
+| General proxy | 29 | Twenty-seven speech API IDs use a generic estimate for raw text. Grok 4.20 Multi-Agent and Sonar Reasoning Pro also use it. [46 candidate tokenizers compared on both routes](docs/remaining-candidates.md#screening-the-installed-tokenizer-catalog) |
 
 For Thinking Machines, use `thinkingmachines/Inkling-2-Small` with Hugging Face checkpoints. Use the Lexcount ID `tinker/thinkingmachines/Inkling-2-Small` for the Tinker SDK's ordinary-text counting rules. The same choice exists for Inkling, Inkling-Small and Inkling-2-Mini. [Tokenizer comparisons and provisioning](docs/inkling.md)
+
+Gemini 4 Argon, Carbon and Hydrogen also support estimates for a single text-only Vertex user message. [Accuracy by route, including Neon](docs/gemini4-and-qwen.md#reconstructed-gemini-4-vocabulary)
 
 Eight additional ordinary-text SDK comparisons and ten single-user template replays are available. [Per-model accuracy and remaining differences](docs/prompt-templates.md)
 
@@ -102,8 +104,8 @@ Run the host packaging command from the repository root with Rust, a C++ toolcha
 
 ```sh
 python3 scripts/package_native.py
-python3 -m pip install dist/lexcount_native-1.18.0-*.whl
-npm install ./dist/lexcount-native-1.18.0-*.tgz
+python3 -m pip install dist/lexcount_native-1.19.0-*.whl
+npm install ./dist/lexcount-native-1.19.0-*.tgz
 ```
 
 Install the wheel or tarball matching the consuming machine. Deployment from the wheel requires Python 3.10+. The Node package uses Koffi. A source checkout can also load a separately built shared library through the `library` constructor option or `LEXCOUNT_LIBRARY`.

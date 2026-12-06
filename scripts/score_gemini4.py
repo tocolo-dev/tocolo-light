@@ -24,6 +24,7 @@ CANDIDATES = {
     "generic": "gpt-4o",
     "gemma2": "gemini-embedding-2",
     "gemma3": "gemini-2.5-pro",
+    "gemini4_reconstructed": "gemini-4-argon",
 }
 
 
@@ -131,7 +132,7 @@ def main():
             for k, m in CANDIDATES.items()
         }
         if any("missing_asset" in c.text("")["method"] for c in counters.values()):
-            raise ValueError("Both Gemma tokenizers must be provisioned")
+            raise ValueError("Provision the Gemma and reconstructed Gemini tokenizers")
         for model in sorted(PINS):
             records = examples(model, args.sources, args.fetch)
             report["cloudflare_inputs"][model] = []
@@ -155,6 +156,16 @@ def main():
                         },
                     }
                 )
+                if (
+                    model != "gemini-4-neon"
+                    and len(items) == 1
+                    and items[0].get("role") == "user"
+                    and len(texts) == 1
+                ):
+                    with Counter(model, cache=args.cache) as route:
+                        report["cloudflare_inputs"][model][-1][
+                            "single_user_estimate"
+                        ] = route.user_message(texts[0])["tokens"]
                 outputs[model]["cloudflare"][r["visible_text"]].add(r["output_tokens"])
         paths = subprocess.check_output(
             [

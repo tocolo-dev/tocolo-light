@@ -119,6 +119,7 @@ def main():
         "gpt-4o",
         "grok-4.3",
         "grok-4.7",
+        "gemini-4-argon",
         "tinker/thinkingmachines/Inkling-2-Small",
     ):
         candidates[model] = model

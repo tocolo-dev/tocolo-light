@@ -1034,6 +1034,26 @@
         16
       ]
     },
+    "gemini-4-argon": {
+      "method": "partial:gemini4_spm_v1:4e9b9d229101cc77e61dae8c5d19f169f91e4171eb19fa9c1e51efec00caeb9e",
+      "counts_in_case_order": [
+        460,
+        77,
+        148,
+        197,
+        9,
+        503,
+        379,
+        1001,
+        10,
+        367,
+        529,
+        3,
+        16,
+        3,
+        16
+      ]
+    },
     "tinker/thinkingmachines/Inkling-2-Small": {
       "method": "tml_h200k:f170372dd655728909228220d77cf6b8104a59f38a91262a7d2c4027906ec0d8",
       "counts_in_case_order": [

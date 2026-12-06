@@ -87,7 +87,7 @@ lines.extend(
         "",
         "## Single-user prompts",
         "",
-        "These IDs support one text-only user message with the checkpoint’s default template and generation prompt. [Measurements and scope](user-messages.md)",
+        "These IDs support one text-only user message. Gemini 4 Argon, Carbon and Hydrogen estimate the measured Vertex request. Other entries use the checkpoint’s default template and generation prompt. [Measurements and scope](user-messages.md)",
         "",
     ]
 )

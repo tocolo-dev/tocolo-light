@@ -81,4 +81,8 @@ with Counter("qwen3.8-max", cache=os.environ.get("LEXCOUNT_TEST_CACHE")) as mode
 with Counter("nvidia/NVIDIA-Nemotron-3.5-Transcribe-30B-A4B") as model:
     assert model.audio(1439, 16000, "input")["tokens"] == 1
     assert model.audio(1440, 16000, "input")["tokens"] == 2
+if cache := os.environ.get("LEXCOUNT_TEST_CACHE"):
+    with Counter("gemini-4-argon", cache=cache) as model:
+        assert model.text("Hello world")["tokens"] == 2
+        assert model.user_message("Hello world \n")["tokens"] == 33
 print("Python native binding passed")

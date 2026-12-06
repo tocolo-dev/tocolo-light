@@ -1,10 +1,42 @@
 # Gemini 4 and Qwen Max text estimates
 
+## Reconstructed Gemini 4 vocabulary
+
+Version 1.19.0 uses the oh-my-pi count model for Argon, Carbon and Hydrogen. The authors modified Gemma 3’s SentencePiece vocabulary using observed prompt usage. Lexcount verifies the compressed file by SHA-256 at installation and load time. The file is installed separately under the Gemma terms. A cache containing only the older Gemma 3 file continues to use the previous raw-text estimate. [Upstream model and methodology](https://github.com/can1357/oh-my-pi/blob/b086cbe7e3c902ecc0a1f810cc3fe58346e98292/crates/natives/data/README.md) · [Modification notice and terms](https://github.com/can1357/oh-my-pi/blob/b086cbe7e3c902ecc0a1f810cc3fe58346e98292/crates/natives/data/gemini4-NOTICE.txt)
+
+On the shared 31 application prompts, 56 edge cases and 50 diagnostics, the raw counter matched a Python SentencePiece implementation of the same rules on 137/137. The hosted comparisons below measure service agreement separately. [Implementation parity](gemini4-vocabulary-results.json)
+
+The raw-text operation preserves leading and trailing whitespace. It uses the reconstructed merge vocabulary, splits at lowercase-to-uppercase letter boundaries, counts literal U+2581 as three byte tokens, and groups up to 31 consecutive CRLF pairs per token. The single-user operation estimates the complete prompt for a plain text-only user message on the measured Google Vertex route. It includes 31 framing tokens after trimming trailing ECMAScript whitespace and absorbing up to 30 leading line feeds. It requires the reconstructed file. Provider-added instructions and other request shapes can change the total. [Published boundary observations](https://github.com/can1357/oh-my-pi/blob/b086cbe7e3c902ecc0a1f810cc3fe58346e98292/crates/natives/fixtures/gemini4-hydrogen-boundaries.json)
+
+| Model and public test | Cases | Previous raw estimate, exact | Reconstructed raw estimate, exact | Largest raw error, previous → reconstructed |
+| --- | ---: | ---: | ---: | ---: |
+| Argon, YFarmX diagnostics | 50 | 28 | 38 | 6 → 6 |
+| Argon, independent fixed-prefix deltas | 24 | 12 | 17 | 7 → 3 |
+| Argon, same email task in 41 languages | 41 | 10 | 18 | 14 → 4 |
+| Hydrogen, upstream content holdout | 24 | 7 | 13 | 30 → 2 |
+| Hydrogen, upstream boundary holdout | 24 | 9 | 11 | 68 → 9 |
+
+The two Hydrogen holdouts compare raw estimates to reported input usage minus the recorded 31-token frame. Using the single-user operation directly against full usage gave 18/24 exact matches on the content holdout and 21/24 on the boundary holdout. Its maximum errors were two and one token respectively. On a separate Cloudflare archive, it matched both available single-user Argon requests (46 and 62 tokens) and one each on Carbon and Hydrogen (62 each). The same 62-token prompt occurs on all three routes. Carbon has the least direct evidence in this comparison. [Per-case results](gemini4-vocabulary-results.json) · [Cloudflare examples and output comparisons](gemini4-results.json) · [Jonhisking’s TokenSave language measurements, CC BY 4.0](https://tokensave.app/data/language-tax-index)
+
+Neon keeps its Gemma 2 estimate. On 11 held-out game requests, fitting a separate constant framing offset for each candidate on 23 other requests gave Gemma 2 five exact predictions with a maximum error of one token. The new vocabulary missed every holdout, with a maximum error of 16. [Neon candidate scores](gemini4-vocabulary-results.json) · [Game replay and scope](frontier-validation.md)
+
+```sh
+python scripts/fetch_tokenizer.py gemini-4-argon --cache ./tokenizers
+lexcount --cache ./tokenizers text gemini-4-argon 'Hello world'
+lexcount --cache ./tokenizers user-message gemini-4-argon 'Hello world'
+```
+
+To reproduce the comparison, also provision `gemini-2.5-pro` and `gemini-4-neon`. Install Python SentencePiece and the zstd CLI for the independent raw-text check. Build the release library and set `LEXCOUNT_LIBRARY` to its absolute path. Use the game checkout and Node replay directory from the game evaluation. The first run fetches the archived fixtures. Omit `--fetch` to replay them offline. [Game evaluation setup](frontier-validation.md#reproduce-from-public-archives)
+
+```sh
+python scripts/score_gemini4_vocabulary.py --cache ./tokenizers --sources ./sources/gemini4 --diagnostics ./sources/diagnostics --poker ./poker --replay-work ./replay-work --fetch --output ./gemini4-vocabulary-results.json
+```
+
 ## Gemini 4 Carbon and Hydrogen
 
 Three complete text requests on Cloudflare have the same serialized input and settings across Gemini 4 Argon, Carbon and Hydrogen. The reported input totals are 68 for a coding request with a system instruction, 101 for a multi-turn coding conversation, and 62 for a single user message. Each model has its own response ID. A second public experiment returned 439, 1,151 and 76 input tokens for both Argon and Hydrogen on code, data extraction and a short response task. The different message layouts preclude a single overhead correction. [Paired request hashes and totals](gemini4-results.json) · [Independent input recordings](responses-results.json) · [Cloudflare Carbon examples](https://developers.cloudflare.com/ai/models/google/gemini-4-carbon/) · [Hydrogen examples](https://developers.cloudflare.com/ai/models/google/gemini-4-hydrogen/)
 
-Lexcount selects the same **partial Gemma 3 estimate** for Carbon and Hydrogen as for Argon. Only Argon has a direct comparison on the 50 diagnostic strings. The service measurements above establish agreement on six matching requests for Hydrogen and three for Carbon. They leave broader vocabulary equivalence uncertain. Variable agent and tool context can dominate input totals. [Argon diagnostic and fixed-prefix results](diagnostic-validation.md) · [Argon examples](https://developers.cloudflare.com/ai/models/google/gemini-4-argon/)
+Earlier Lexcount releases selected the same Gemma 3 estimate for Carbon and Hydrogen as for Argon. Only Argon has a direct comparison on the 50 diagnostic strings. The service measurements above establish agreement on six matching requests for Hydrogen and three for Carbon. They leave broader vocabulary equivalence uncertain. Variable agent and tool context can dominate input totals. [Argon diagnostic and fixed-prefix results](diagnostic-validation.md) · [Argon examples](https://developers.cloudflare.com/ai/models/google/gemini-4-argon/)
 
 ## Gemini 4 Neon
 
@@ -23,11 +55,12 @@ We re-encoded exact visible response strings and compared their lengths to the r
 | Argon, independent experiment | 7 | 1,388 | 70 | 57 |
 | Neon, Cloudflare | 2 | 52 | 6 | 6 |
 
-The scorer accepts complete, text-only responses tagged with the requested model version. It verifies a digest of the extracted request, response ID, timestamp, usage and visible text for each model page. Raw request bodies, generated replies and signatures are excluded from the distributed report. To reproduce it, point LEXCOUNT_LIBRARY at the release library and provision the Gemma 2 and Gemma 3 artifacts. The fetch option retrieves public documentation. Omit it to use saved pages offline. [Scorer](../scripts/score_gemini4.py)
+The scorer accepts complete, text-only responses tagged with the requested model version. It verifies a digest of the extracted request, response ID, timestamp, usage and visible text for each model page. Raw request bodies, generated replies and signatures are excluded from the distributed report. To reproduce it, point LEXCOUNT_LIBRARY at the release library and provision the Gemma 2, Gemma 3 and reconstructed Gemini 4 artifacts. The fetch option retrieves public documentation. Omit it to use saved pages offline. [Scorer](../scripts/score_gemini4.py)
 
 ```sh
 python3 scripts/fetch_tokenizer.py gemini-4-neon --cache tokenizers
 python3 scripts/fetch_tokenizer.py gemini-4-carbon --cache tokenizers
+python3 scripts/fetch_tokenizer.py gemini-2.5-pro --cache tokenizers
 git clone https://github.com/gnana70/gemini-4-hydrogen-tests sources/experiment
 python3 scripts/score_gemini4.py --cache tokenizers --experiment sources/experiment --sources sources/cloudflare --fetch --output results.json
 ```

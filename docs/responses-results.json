@@ -237,21 +237,21 @@
     },
     "gemini-4-argon": {
       "code": {
-        "raw": 417,
+        "raw": 414,
         "request": 439,
-        "request_minus_raw": 22,
+        "request_minus_raw": 25,
         "runs": 5
       },
       "extract": {
-        "raw": 1130,
+        "raw": 1126,
         "request": 1151,
-        "request_minus_raw": 21,
+        "request_minus_raw": 25,
         "runs": 5
       },
       "speed": {
-        "raw": 46,
+        "raw": 45,
         "request": 76,
-        "request_minus_raw": 30,
+        "request_minus_raw": 31,
         "runs": 5
       }
     },
@@ -263,21 +263,21 @@
         "runs": 5
       },
       "code": {
-        "raw": 417,
+        "raw": 414,
         "request": 439,
-        "request_minus_raw": 22,
+        "request_minus_raw": 25,
         "runs": 5
       },
       "extract": {
-        "raw": 1130,
+        "raw": 1126,
         "request": 1151,
-        "request_minus_raw": 21,
+        "request_minus_raw": 25,
         "runs": 5
       },
       "speed": {
-        "raw": 46,
+        "raw": 45,
         "request": 76,
-        "request_minus_raw": 30,
+        "request_minus_raw": 31,
         "runs": 5
       }
     }

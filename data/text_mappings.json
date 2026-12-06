@@ -179,19 +179,19 @@
     "source": "https://github.com/tokenwaster/llm-testing-public/blob/0edab2520244ef34e1572959d0b3c1be335a46a4/reports/models/gemini-3.8-flash.html"
   },
   "gemini-4-argon": {
-    "artifact": "google/gemma_pytorch",
+    "artifact": "can1357/oh-my-pi-gemini4",
     "basis": "partial_fit",
-    "source": "https://yfarmx.com/api/model-compare?a=google%2Fgemini-4-argon&b=openai%2Fgpt-4o"
+    "source": "https://github.com/can1357/oh-my-pi/blob/b086cbe7e3c902ecc0a1f810cc3fe58346e98292/crates/natives/data/README.md"
   },
   "gemini-4-carbon": {
-    "artifact": "google/gemma_pytorch",
+    "artifact": "can1357/oh-my-pi-gemini4",
     "basis": "partial_fit",
-    "source": "https://developers.cloudflare.com/ai/models/google/gemini-4-carbon/"
+    "source": "https://github.com/can1357/oh-my-pi/blob/b086cbe7e3c902ecc0a1f810cc3fe58346e98292/crates/natives/data/README.md"
   },
   "gemini-4-hydrogen": {
-    "artifact": "google/gemma_pytorch",
+    "artifact": "can1357/oh-my-pi-gemini4",
     "basis": "partial_fit",
-    "source": "https://developers.cloudflare.com/ai/models/google/gemini-4-hydrogen/"
+    "source": "https://github.com/can1357/oh-my-pi/blob/b086cbe7e3c902ecc0a1f810cc3fe58346e98292/crates/natives/data/README.md"
   },
   "gemini-4-neon": {
     "artifact": "google/gemma_pytorch-gemma2",

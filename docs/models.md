@@ -76,9 +76,12 @@ Rules apply to a single contiguous clip. [Units, sources and limits](speech-and-
 
 ## Single-user prompts
 
-These IDs support one text-only user message with the checkpoint’s default template and generation prompt. [Measurements and scope](user-messages.md)
+These IDs support one text-only user message. Gemini 4 Argon, Carbon and Hydrogen estimate the measured Vertex request. Other entries use the checkpoint’s default template and generation prompt. [Measurements and scope](user-messages.md)
 
 - `Qwen/Qwen3.5-35B-A3B`
+- `gemini-4-argon`
+- `gemini-4-carbon`
+- `gemini-4-hydrogen`
 - `nvidia/nemotron-3.5-content-safety`
 - `qwen3.5-35b-a3b`
 - `qwen3.5-flash`
@@ -337,9 +340,9 @@ These IDs support one text-only user message with the checkpoint’s default tem
 | `gemini-3.8-flash-tts` | speech_synthesis | Generic estimate | — | — | — | — |
 | `gemini-3.8-live` | speech_to_speech | Generic estimate | — | — | — | — |
 | `gemini-3.8-live-extended-thinking` | speech_to_speech | Generic estimate | — | — | — | — |
-| `gemini-4-argon` | reasoning | [Partially matched family tokenizer](https://yfarmx.com/api/model-compare?a=google%2Fgemini-4-argon&b=openai%2Fgpt-4o) | `google/gemma_pytorch` | Yes | — | 28/50 |
-| `gemini-4-carbon` | reasoning | [Partially matched family tokenizer](https://developers.cloudflare.com/ai/models/google/gemini-4-carbon/) | `google/gemma_pytorch` | Yes | — | — |
-| `gemini-4-hydrogen` | reasoning | [Partially matched family tokenizer](https://developers.cloudflare.com/ai/models/google/gemini-4-hydrogen/) | `google/gemma_pytorch` | Yes | — | — |
+| `gemini-4-argon` | reasoning | [Partially matched family tokenizer](https://github.com/can1357/oh-my-pi/blob/b086cbe7e3c902ecc0a1f810cc3fe58346e98292/crates/natives/data/README.md) | `can1357/oh-my-pi-gemini4` | Yes | — | 38/50 |
+| `gemini-4-carbon` | reasoning | [Partially matched family tokenizer](https://github.com/can1357/oh-my-pi/blob/b086cbe7e3c902ecc0a1f810cc3fe58346e98292/crates/natives/data/README.md) | `can1357/oh-my-pi-gemini4` | Yes | — | — |
+| `gemini-4-hydrogen` | reasoning | [Partially matched family tokenizer](https://github.com/can1357/oh-my-pi/blob/b086cbe7e3c902ecc0a1f810cc3fe58346e98292/crates/natives/data/README.md) | `can1357/oh-my-pi-gemini4` | Yes | — | — |
 | `gemini-4-live` | speech_to_speech | Generic estimate | — | — | — | — |
 | `gemini-4-live-translate` | speech_translation | Generic estimate | — | — | — | — |
 | `gemini-4-neon` | reasoning | [Partially matched family tokenizer](https://developers.cloudflare.com/ai/models/google/gemini-4-neon/) | `google/gemma_pytorch-gemma2` | Yes | — | — |

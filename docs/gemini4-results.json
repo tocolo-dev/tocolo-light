@@ -13,8 +13,10 @@
         "sum_raw": {
           "generic": 16,
           "gemma2": 15,
-          "gemma3": 15
-        }
+          "gemma3": 15,
+          "gemini4_reconstructed": 15
+        },
+        "single_user_estimate": 46
       },
       {
         "request_sha256": "2b271793845bf99c7068d8cbd466838415a83008cbdbf03f50f6253a1ba6eb5f",
@@ -28,7 +30,8 @@
         "sum_raw": {
           "generic": 32,
           "gemma2": 32,
-          "gemma3": 32
+          "gemma3": 32,
+          "gemini4_reconstructed": 32
         }
       },
       {
@@ -44,7 +47,8 @@
         "sum_raw": {
           "generic": 59,
           "gemma2": 59,
-          "gemma3": 62
+          "gemma3": 62,
+          "gemini4_reconstructed": 62
         }
       },
       {
@@ -58,8 +62,10 @@
         "sum_raw": {
           "generic": 30,
           "gemma2": 31,
-          "gemma3": 31
-        }
+          "gemma3": 31,
+          "gemini4_reconstructed": 31
+        },
+        "single_user_estimate": 62
       }
     ],
     "gemini-4-carbon": [
@@ -75,7 +81,8 @@
         "sum_raw": {
           "generic": 32,
           "gemma2": 32,
-          "gemma3": 32
+          "gemma3": 32,
+          "gemini4_reconstructed": 32
         }
       },
       {
@@ -91,7 +98,8 @@
         "sum_raw": {
           "generic": 59,
           "gemma2": 59,
-          "gemma3": 62
+          "gemma3": 62,
+          "gemini4_reconstructed": 62
         }
       },
       {
@@ -105,8 +113,10 @@
         "sum_raw": {
           "generic": 30,
           "gemma2": 31,
-          "gemma3": 31
-        }
+          "gemma3": 31,
+          "gemini4_reconstructed": 31
+        },
+        "single_user_estimate": 62
       }
     ],
     "gemini-4-hydrogen": [
@@ -122,7 +132,8 @@
         "sum_raw": {
           "generic": 32,
           "gemma2": 32,
-          "gemma3": 32
+          "gemma3": 32,
+          "gemini4_reconstructed": 32
         }
       },
       {
@@ -138,7 +149,8 @@
         "sum_raw": {
           "generic": 59,
           "gemma2": 59,
-          "gemma3": 62
+          "gemma3": 62,
+          "gemini4_reconstructed": 62
         }
       },
       {
@@ -152,8 +164,10 @@
         "sum_raw": {
           "generic": 30,
           "gemma2": 31,
-          "gemma3": 31
-        }
+          "gemma3": 31,
+          "gemini4_reconstructed": 31
+        },
+        "single_user_estimate": 62
       }
     ],
     "gemini-4-neon": [
@@ -170,7 +184,8 @@
         "sum_raw": {
           "generic": 145,
           "gemma2": 161,
-          "gemma3": 159
+          "gemma3": 159,
+          "gemini4_reconstructed": 161
         }
       },
       {
@@ -184,7 +199,8 @@
         "sum_raw": {
           "generic": 178,
           "gemma2": 183,
-          "gemma3": 183
+          "gemma3": 183,
+          "gemini4_reconstructed": 185
         }
       }
     ]
@@ -212,6 +228,12 @@
             "max_error": 31,
             "sum_absolute_error": 33,
             "wape": 0.012434061793519217
+          },
+          "gemini4_reconstructed": {
+            "exact": 0,
+            "max_error": 27,
+            "sum_absolute_error": 30,
+            "wape": 0.011303692539562924
           }
         }
       },
@@ -236,6 +258,12 @@
             "max_error": 13,
             "sum_absolute_error": 57,
             "wape": 0.007072837821069612
+          },
+          "gemini4_reconstructed": {
+            "exact": 0,
+            "max_error": 7,
+            "sum_absolute_error": 33,
+            "wape": 0.004094800843777144
           }
         }
       }
@@ -262,6 +290,12 @@
             "max_error": 3,
             "sum_absolute_error": 5,
             "wape": 0.004
+          },
+          "gemini4_reconstructed": {
+            "exact": 1,
+            "max_error": 4,
+            "sum_absolute_error": 7,
+            "wape": 0.0056
           }
         }
       }
@@ -288,6 +322,12 @@
             "max_error": 4,
             "sum_absolute_error": 11,
             "wape": 0.012557077625570776
+          },
+          "gemini4_reconstructed": {
+            "exact": 0,
+            "max_error": 4,
+            "sum_absolute_error": 12,
+            "wape": 0.0136986301369863
           }
         }
       },
@@ -312,6 +352,12 @@
             "max_error": 11,
             "sum_absolute_error": 54,
             "wape": 0.007055134570159394
+          },
+          "gemini4_reconstructed": {
+            "exact": 0,
+            "max_error": 4,
+            "sum_absolute_error": 26,
+            "wape": 0.00339691664489156
           }
         }
       }
@@ -338,6 +384,12 @@
             "max_error": 3,
             "sum_absolute_error": 6,
             "wape": 0.01098901098901099
+          },
+          "gemini4_reconstructed": {
+            "exact": 0,
+            "max_error": 3,
+            "sum_absolute_error": 4,
+            "wape": 0.007326007326007326
           }
         }
       }

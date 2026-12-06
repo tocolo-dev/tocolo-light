@@ -16,6 +16,7 @@ mod catalog;
 mod claude;
 mod claude_legacy;
 mod ffi;
+mod gemini4;
 mod grok;
 mod inkling;
 mod media;
@@ -77,6 +78,7 @@ enum Engine {
     GrokWords(Box<tiktoken_rs::CoreBPE>),
     NovaDigits,
     DashScope(Box<tiktoken_rs::CoreBPE>),
+    Gemini4(Box<sentencepiece::SentencePieceProcessor>),
     SentencePiece(Box<sentencepiece::SentencePieceProcessor>),
     Ranked(Box<tiktoken_rs::CoreBPE>),
     Inkling(Box<inkling::Encoder>),
@@ -143,6 +145,16 @@ fn load_tokenizer(repo: &str, pin: &Artifact, directory: &Path) -> Result<Option
                 )));
             }
         }));
+    }
+    if pin.format.as_deref() == Some("gemini4_spm_v1") {
+        use std::io::Read;
+        let mut decoded = Vec::new();
+        ruzstd::decoding::StreamingDecoder::new(bytes.as_slice())
+            .map_err(|e| Error::Artifact(e.to_string()))?
+            .read_to_end(&mut decoded)?;
+        let sp = sentencepiece::SentencePieceProcessor::from_serialized_proto(&decoded)
+            .map_err(|e| Error::Artifact(e.to_string()))?;
+        return Ok(Some(Engine::Gemini4(Box::new(sp))));
     }
     if pin.format.as_deref() == Some("sentencepiece") {
         let processor = sentencepiece::SentencePieceProcessor::from_serialized_proto(&bytes)
@@ -244,6 +256,19 @@ impl Counter {
                             ),
                         });
                     }
+                    // Prior installations of these routes provisioned Gemma 3.
+                    if pin.format.as_deref() == Some("gemini4_spm_v1") {
+                        let previous = "google/gemma_pytorch";
+                        let pin = artifact(previous).expect("pinned Gemma 3");
+                        if let Some(engine) = load_tokenizer(previous, pin, dir)? {
+                            return Ok(Self {
+                                model,
+                                engine,
+                                quality: Quality::Estimate,
+                                method: format!("partial:sentencepiece:{}", pin.sha256),
+                            });
+                        }
+                    }
                 }
                 if options.exact_text {
                     return Err(Error::ExactUnavailable(id.into()));
@@ -281,6 +306,7 @@ impl Counter {
             Engine::Inkling(encoder) => encoder.count(text)?,
             Engine::Ranked(bpe) => bpe.count_ordinary(text) as u64,
             Engine::Kimi(bpe) => ranked::kimi_count(bpe, text) as u64,
+            Engine::Gemini4(sp) => gemini4::count(sp, text)?,
             Engine::SentencePiece(sp) => sp
                 .encode(text)
                 .map_err(|e| Error::Tokenization(e.to_string()))?

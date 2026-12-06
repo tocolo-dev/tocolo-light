@@ -261,11 +261,11 @@
       }
     },
     "gemini-4-argon": {
-      "method": "partial:sentencepiece:1299c11d7cf632ef3b4e11937501358ada021bbdf7c47638d13c0ee982f2e79c",
-      "matches": 12,
+      "method": "partial:gemini4_spm_v1:4e9b9d229101cc77e61dae8c5d19f169f91e4171eb19fa9c1e51efec00caeb9e",
+      "matches": 17,
       "available": 24,
-      "matches_if_rstripped": 2,
-      "largest_error": 7,
+      "matches_if_rstripped": 0,
+      "largest_error": 3,
       "probes": {
         "en_pangram": {
           "local_delta": 10,
@@ -283,13 +283,13 @@
           "recorded_delta": 21
         },
         "emoji_zwj": {
-          "local_delta": 14,
-          "rstrip_delta": 15,
+          "local_delta": 12,
+          "rstrip_delta": 13,
           "recorded_delta": 12
         },
         "rare_uni": {
-          "local_delta": 18,
-          "rstrip_delta": 19,
+          "local_delta": 11,
+          "rstrip_delta": 12,
           "recorded_delta": 11
         },
         "digits": {
@@ -303,8 +303,8 @@
           "recorded_delta": 6
         },
         "ko": {
-          "local_delta": 3,
-          "rstrip_delta": 4,
+          "local_delta": 5,
+          "rstrip_delta": 6,
           "recorded_delta": 3
         },
         "code_indent": {
@@ -328,7 +328,7 @@
           "recorded_delta": 12
         },
         "ws": {
-          "local_delta": 6,
+          "local_delta": 5,
           "rstrip_delta": 0,
           "recorded_delta": 5
         },
@@ -338,18 +338,18 @@
           "recorded_delta": 16
         },
         "punct": {
-          "local_delta": 10,
-          "rstrip_delta": 11,
+          "local_delta": 11,
+          "rstrip_delta": 12,
           "recorded_delta": 11
         },
         "hex_bin": {
-          "local_delta": 17,
-          "rstrip_delta": 18,
+          "local_delta": 19,
+          "rstrip_delta": 20,
           "recorded_delta": 19
         },
         "fr": {
-          "local_delta": 13,
-          "rstrip_delta": 14,
+          "local_delta": 16,
+          "rstrip_delta": 17,
           "recorded_delta": 14
         },
         "ru": {
@@ -363,13 +363,13 @@
           "recorded_delta": 26
         },
         "emoji_flags": {
-          "local_delta": 15,
-          "rstrip_delta": 16,
+          "local_delta": 14,
+          "rstrip_delta": 15,
           "recorded_delta": 11
         },
         "thai": {
-          "local_delta": 6,
-          "rstrip_delta": 7,
+          "local_delta": 5,
+          "rstrip_delta": 6,
           "recorded_delta": 5
         },
         "floats": {
