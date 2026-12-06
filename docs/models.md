@@ -1,6 +1,6 @@
 # Model inventory
 
-The catalog contains 424 case-sensitive IDs. The cohort column identifies the 152 IDs that used the generic estimator in 1.1.0. An external tokenizer must be installed to use its counts. The two diagnostic columns show exact matches divided by comparisons on the same 50 strings. One compares with a provider SDK or checkpoint, the other with archived hosted usage. A dash means the corresponding evidence is unavailable in this suite. [Diagnostic measurements](studies/diagnostic-validation.md) · [Validation by model](studies/proxy-coverage.md) · [Artifact hashes, revisions and terms](../data/artifacts.json)
+The catalog contains 424 canonical model IDs (resolved case-insensitively and with gateway/provider prefixes). The cohort column identifies the 152 IDs that used the generic estimator in 1.1.0. An external tokenizer must be installed to use its counts. The two diagnostic columns show exact matches divided by comparisons on the same 50 strings. One compares with a provider SDK or checkpoint, the other with archived hosted usage. A dash means the corresponding evidence is unavailable in this suite. [Diagnostic measurements](studies/diagnostic-validation.md) · [Validation by model](studies/proxy-coverage.md) · [Artifact hashes, revisions and terms](../data/artifacts.json)
 
 ## Audio
 

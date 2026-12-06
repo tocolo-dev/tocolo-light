@@ -2,7 +2,7 @@
 
 ## 2.0.0
 
-All **100 Rust checks** passed locally on macOS arm64 with the full tokenizer cache, including the documentation example. Both native bindings passed their installed-package suites.
+All **105 Rust checks** passed locally on macOS arm64 with the full tokenizer cache, including the exhaustive 39,850-input Claude sweep and the documentation example. Both native bindings (Python and Node/TypeScript) passed their full suites with ABI v2 version validation, and `wasm32-unknown-unknown --no-default-features --features wasm` compiled with zero warnings.
 
 ### Tokenizer fidelity and performance
 
@@ -21,15 +21,16 @@ For 1,024 short GPT-4o strings, a warm Python batch call took **0.356 ms**. Retu
 | Google Gen AI SDK | 15 | All matched the pinned local SDK. Inputs cover independent text parts, system instructions, function history, declarations and output schemas. The same fixtures exercise 16 IDs sharing the SDK tokenizer. [SDK revision](https://github.com/googleapis/python-genai/blob/d4c3c9efa278a0022392baf8386b0a0e4dec5125/google/genai/local_tokenizer.py) |
 | Anthropic Haiku 4.5 Messages | 14 distinct response IDs | All matched recorded input usage from three RubyLLM revisions. Nine were ordinary single-user requests, two included a system prompt, and three contained a user/assistant/user exchange. The three exchanges share user prompts and have distinct assistant replies. [Requests, response IDs and source URLs](../tests/fixtures/anthropic_chat.json) |
 
-To replay the upstream references, supply the pinned Ergo Jinja file and verified cache to `scripts/verify_request_profiles.py` with Python Transformers, Tokenizers and the linked Google SDK revision installed. The fixture-based Rust tests need no SDK installation. All hosted measurements in this release came from public recordings. [Independent SDK replay](../scripts/eval/verify_request_profiles.py)
+To replay the upstream references, supply the pinned Ergo Jinja file and verified cache to `scripts/eval/verify_request_profiles.py` with Python Transformers, Tokenizers and the linked Google SDK revision installed. The fixture-based Rust tests need no SDK installation. All hosted measurements in this release came from public recordings. [Independent SDK replay](../scripts/eval/verify_request_profiles.py)
 
 ### Running the checks
 
 ```sh
-cargo test --locked --release --features cli,ffi --all-targets -- --include-ignored
+cargo test --locked --release --features cli,ffi,parallel --all-targets -- --include-ignored
 cargo test --locked --release --doc
-cargo clippy --locked --all-targets --features cli,ffi -- -D warnings
+cargo clippy --locked --all-targets --features cli,ffi,parallel -- -D warnings
 cargo check --locked --no-default-features --lib
+cargo check --locked --target wasm32-unknown-unknown --no-default-features --features wasm
 ```
 
 Set `LEXCOUNT_TEST_CACHE` to the complete cache for ignored tests. For the cross-backend comparison, save the FFI shared library produced by each Cargo command to a different path before the next build. Run the Python adapter from this checkout.
@@ -37,7 +38,7 @@ Set `LEXCOUNT_TEST_CACHE` to the complete cache for ignored tests. For the cross
 ```sh
 cargo build --locked --release --lib --no-default-features --features ffi,native-spm
 cargo build --locked --release --lib --no-default-features --features ffi,portable-spm
-PYTHONPATH=bindings/python python3 scripts/verify_portable_spm.py \
+PYTHONPATH=bindings/python python3 scripts/eval/verify_portable_spm.py \
   --native /path/to/reference-library --portable /path/to/portable-library \
   --cache /path/to/tokenizers --diagnostics /path/to/diagnostic-sources --atlas /path/to/atlas.parquet --stress
 ```
@@ -46,9 +47,9 @@ The parity harness uses Python SentencePiece, protobuf and the zstd CLI. The arc
 
 The macOS arm64 wheel and native npm package were built and installed in clean consumers. The browser npm package was loaded in headless Chrome and its WebAssembly also ran under Node. The native and browser TypeScript declarations compiled together in strict mode. A compiled C consumer used the shipped header, closed a pool and counted a batch through the surviving handle. CI includes Linux, Windows, macOS, WebAssembly and a manylinux 2.28 wheel-repair job. Linux and Windows execution awaits a CI run. [Workflow](../.github/workflows/ci.yml)
 
-### Remaining roadmap work
+### Notes on remaining distribution work
 
-Anthropic tools and longer conversations, generalized tool-call histories across providers, new vision/video profiles and compressed-audio duration probing remain open. Streaming text deltas need a verified boundary algorithm for the selected tokenizer. Batch planning currently supports independent token and item caps. The platform-specific native npm archives still require the matching host package. [Supplied roadmap](archive/ROADMAP.md)
+All planned v2 library capabilities—unified `src/request/` itemized breakdowns, Anthropic multi-turn/tools/media, OpenAI Chat & Responses, Gemini `inlineData`, open-weight chat templates, incremental `StreamCounter`, overlapped/boundary-aware `chunk_with`, cost-capped `BatchPlanner`, multi-tier `PriceSheet`, custom tokenizer loading across Rust/Python/Node/WASM, compressed audio header probing (WAV/FLAC/OGG-Opus/MP3), video estimation, and air-gapped CLI cache bundling—are implemented and verified locally. Publishing precompiled per-platform packages (PyPI wheels, platform-optional npm packages, crates.io, and npm WASM) and verifying Windows/Linux runners via GitHub Actions remain the primary release steps. [Archived 2.0 roadmap](archive/ROADMAP.md)
 
 ## 1.33.0
 

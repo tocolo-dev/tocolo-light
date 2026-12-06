@@ -23,9 +23,29 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: cargo fmt --check && cargo clippy --locked --features cli,ffi --all-targets -- -D warnings
-      - run: cargo test --release --locked --features cli,ffi
+      - run: cargo fmt --check && cargo clippy --locked --features cli,ffi,parallel --all-targets -- -D warnings
+      - run: cargo test --release --locked --features cli,ffi,parallel
       - run: cargo check --locked --no-default-features --lib
+      - name: Verify local documentation links
+        if: runner.os == 'Linux'
+        run: |
+          python3 - <<'PY'
+          import re
+          from pathlib import Path
+          root = Path(".").resolve()
+          link_re = re.compile(r"\[[^\]]+\]\(([^)#\s]+)(?:#[^)\s]*)?\)")
+          md_files = [root / "README.md", root / "AGENTS.md", root / "CHANGELOG.md"]
+          md_files += sorted((root / "docs").glob("*.md"))
+          md_files += sorted((root / "docs/studies").glob("*.md"))
+          broken = [
+              (str(md.relative_to(root)), m.group(1))
+              for md in md_files
+              for m in link_re.finditer(md.read_text())
+              if not m.group(1).startswith(("http://", "https://", "mailto:"))
+              and not (md.parent / m.group(1)).resolve().exists()
+          ]
+          assert not broken, f"Broken local markdown links: {broken}"
+          PY
       - run: python scripts/package_native.py
       - run: python -m pip install --no-index dist/*.whl && python tests/native_python.py
       - run: |

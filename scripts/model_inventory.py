@@ -48,7 +48,7 @@ lines = [
     "# Model inventory",
     "",
     (
-        f"The catalog contains {len(models)} case-sensitive IDs. The cohort column identifies the {len(cohort)} IDs "
+        f"The catalog contains {len(models)} canonical model IDs (resolved case-insensitively and with gateway/provider prefixes). The cohort column identifies the {len(cohort)} IDs "
         "that used the generic estimator in 1.1.0. An external tokenizer must be installed to use its counts. "
         "The two diagnostic columns show exact matches divided by comparisons on the same 50 strings. "
         "One compares with a provider SDK or checkpoint, the other with archived hosted usage. A dash means the corresponding evidence is unavailable in this suite. "

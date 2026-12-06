@@ -2,34 +2,166 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const {Counter} = require(path.resolve(process.argv[2]));
+const { Counter, modelsJson, modelInfoJson } = require(path.resolve(process.argv[2]));
+
+const catalog = JSON.parse(modelsJson());
+assert.ok(catalog.some((m) => m.id === 'gpt-4o'));
+assert.equal(JSON.parse(modelInfoJson('gpt-4o')).limits.context_window, 128000);
+
 const gpt = new Counter('gpt-4o', true);
 try {
   assert.equal(gpt.textTokens('hello world'), 2n);
   assert.equal(gpt.quality(), 'exact');
+  assert.equal(gpt.method(), 'o200k_base');
+  assert.deepEqual(JSON.parse(gpt.textBatchJson(JSON.stringify(['', 'hello world', 'a\0b']))), [0, 2, 3]);
+  assert.equal(gpt.fits('hello world', 2n), true);
+  assert.equal(gpt.fits('hello world', 1n), false);
+  assert.equal(gpt.truncate('hello world', 1n), 'hello');
+  assert.deepEqual(JSON.parse(gpt.chunksJson('hello world', 1n)), ['hello', ' world']);
+  const overlapped = JSON.parse(
+    gpt.chunkWithJson(
+      'one two three four five six',
+      JSON.stringify({ max_tokens: 3, overlap_tokens: 1, boundary: 'token' }),
+    ),
+  );
+  assert.ok(overlapped.length >= 2 && overlapped.every((c) => c.tokens <= 3));
+  assert.equal(JSON.parse(gpt.checkContextJson(128000n, 1n)).context_overflow, 1);
+  assert.equal(JSON.parse(gpt.costJson(JSON.stringify({ input: 1 }))).total_usd, '0.000002500000');
+  assert.deepEqual(
+    JSON.parse(
+      gpt.planBatchJson(
+        JSON.stringify([3, 1]),
+        JSON.stringify({ max_tokens: 4, max_items: 2, overhead_tokens: 0 }),
+        'input',
+      ),
+    ),
+    [{ items: [0, 1], tokens: 4 }],
+  );
+  const costBatches = JSON.parse(
+    gpt.planBatchWithCostsJson(
+      JSON.stringify([10, 10, 10]),
+      JSON.stringify([600, 600, 400]),
+      '1000',
+      JSON.stringify({ max_tokens: 100, max_items: 10, overhead_tokens: 0 }),
+      'input',
+    ),
+  );
+  assert.equal(costBatches.length, 2);
+  assert.equal(costBatches[0].cost_trillionths_usd, '600');
+  assert.equal(costBatches[1].cost_trillionths_usd, '1000');
+
+  assert.equal(JSON.parse(gpt.imageJson(1024, 1024, 'high')).tokens, 765);
+  const png = fs.readFileSync(path.join(__dirname, 'fixtures/square.png'));
+  assert.ok(JSON.parse(gpt.imageBytesJson(png, 'auto')).tokens > 0);
+  assert.equal(JSON.parse(gpt.videoJson(2000n, 1.0, 1024, 1024, 'high')).tokens, 1530);
+
   for (const item of require('./fixtures/openai_chat.json')) {
     assert.equal(JSON.parse(gpt.chatJson(JSON.stringify(item.request))).tokens, item.tokens);
+  }
+  const detailed = JSON.parse(
+    gpt.chatDetailedJson(
+      JSON.stringify({
+        temperature: 0.2,
+        messages: [
+          { role: 'developer', content: 'Be brief.' },
+          { role: 'user', content: 'hi' },
+        ],
+      }),
+    ),
+  );
+  assert.equal(
+    detailed.total,
+    Object.values(detailed.breakdown).reduce((a, b) => a + b, 0),
+  );
+  assert.ok(
+    JSON.parse(gpt.openaiResponsesJson(JSON.stringify({ instructions: 'Terse', input: 'hello world' }))).total > 2,
+  );
+  assert.ok(
+    JSON.parse(
+      gpt.requestJson(JSON.stringify({ messages: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }] })),
+    ).total > 0,
+  );
+
+  const stream = gpt.stream();
+  try {
+    assert.equal(stream.push('hello'), 1n);
+    assert.equal(stream.push(' world'), 2n);
+    assert.equal(stream.tokens(), 2n);
+    assert.equal(stream.totalBytes(), 11);
+    assert.equal(stream.chunkCount(), 2);
+    assert.ok(JSON.parse(stream.costJson()).total_usd.startsWith('0.'));
+    assert.equal(JSON.parse(stream.finishJson()).tokens, 2);
+  } finally {
+    stream.free();
   }
 } finally {
   gpt.free();
 }
+
+const realtime = new Counter('gpt-realtime-2.1', false);
+try {
+  assert.equal(JSON.parse(realtime.audioJson(24000n, 24000, 'output', false)).tokens, 20);
+  const wav = fs.readFileSync(path.join(__dirname, 'fixtures/silence.wav'));
+  assert.equal(JSON.parse(realtime.audioBytesJson(wav, 'input', false)).tokens, 1);
+} finally {
+  realtime.free();
+}
+
+const custom = Counter.fromTokenizer(
+  'custom-wasm',
+  'tiktoken',
+  Buffer.from('aGVsbG8= 0\nIHdvcmxk 1\n'),
+  '\\s*\\S+',
+);
+try {
+  assert.equal(custom.textTokens('hello world'), 2n);
+} finally {
+  custom.free();
+}
+
 const haiku = new Counter('claude-haiku-4-5-20251001', false);
 try {
   for (const row of require('./fixtures/anthropic_chat.json')) {
     assert.equal(JSON.parse(haiku.anthropicMessagesJson(JSON.stringify(row.request))).tokens, row.tokens);
   }
-} finally { haiku.free(); }
+  const anthDetailed = JSON.parse(
+    haiku.anthropicMessagesDetailedJson(
+      JSON.stringify({ messages: [{ role: 'user', content: 'hello' }], max_tokens: 64 }),
+    ),
+  );
+  assert.equal(
+    anthDetailed.total,
+    Object.values(anthDetailed.breakdown).reduce((a, b) => a + b, 0),
+  );
+} finally {
+  haiku.free();
+}
+
 assert.throws(() => Counter.fromArtifact('Qwen/Qwen3-8B', new Uint8Array(2), true), /checksum/);
 if (process.env.LEXCOUNT_TEST_CACHE) {
   const pins = require('../data/artifacts.json');
-  for (const [repo,id,quality] of [['Qwen/Qwen3-8B','Qwen/Qwen3-8B','exact'],['google/gemma_pytorch','gemini-2.5-pro','estimate']]) {
-    const data = fs.readFileSync(path.join(process.env.LEXCOUNT_TEST_CACHE,pins[repo].sha256));
-    const c=Counter.fromArtifact(id,data,quality==='exact');
+  for (const [repo, id, quality] of [
+    ['Qwen/Qwen3-8B', 'Qwen/Qwen3-8B', 'exact'],
+    ['google/gemma_pytorch', 'gemini-2.5-pro', 'estimate'],
+  ]) {
+    const data = fs.readFileSync(path.join(process.env.LEXCOUNT_TEST_CACHE, pins[repo].sha256));
+    const c = Counter.fromArtifact(id, data, quality === 'exact');
     try {
-      assert.equal(c.quality(),quality);
-      assert.equal(c.textTokens('hello world'),2n);
-      if (id === 'gemini-2.5-pro') for (const row of require('./fixtures/gemini_chat.json')) {
-        assert.equal(JSON.parse(c.geminiRequestJson(JSON.stringify(row.request))).tokens,row.tokens);
+      assert.equal(c.quality(), quality);
+      assert.equal(c.textTokens('hello world'), 2n);
+      if (id === 'gemini-2.5-pro') {
+        for (const row of require('./fixtures/gemini_chat.json')) {
+          assert.equal(JSON.parse(c.geminiRequestJson(JSON.stringify(row.request))).tokens, row.tokens);
+        }
+        const gemDetailed = JSON.parse(
+          c.geminiRequestDetailedJson(
+            JSON.stringify({ contents: [{ role: 'user', parts: [{ text: 'hello' }] }] }),
+          ),
+        );
+        assert.equal(
+          gemDetailed.total,
+          Object.values(gemDetailed.breakdown).reduce((a, b) => a + b, 0),
+        );
       }
     } finally {
       c.free();
