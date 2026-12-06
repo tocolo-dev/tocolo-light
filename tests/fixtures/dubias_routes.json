@@ -79,5 +79,36 @@
     "reasoning_effort": "low",
     "wire_model": "google/gemini-4-argon",
     "comparison": true
+  },
+  "glm-5.4": {
+    "file": "glm-5.4-z-ai-coding-plan-20261123.tar.zst",
+    "sha256": "a049f75dee63f35be9902e497df9a8ad0e73a919a7367c35ef8ac404d0208393",
+    "provider": "z-ai-coding-plan-subscription",
+    "reasoning_effort": null,
+    "wire_model": "glm-5.4",
+    "protocol": "responses",
+    "endpoint": "https://open.bigmodel.cn/api/v1/responses",
+    "comparison": true,
+    "channel": "z-ai-coding-plan-subscription"
+  },
+  "gpt-6.2-astra": {
+    "file": "gpt-6.2-astra-openrouter-openai-low-20261118.tar.zst",
+    "sha256": "443f0fdba29bea1deeedce432fdd891b3390ad3a5c40edd9032ea18841a52b50",
+    "provider": "openai",
+    "reasoning_effort": "low",
+    "wire_model": "openai/gpt-6.2-astra",
+    "protocol": "responses",
+    "endpoint": "https://openrouter.ai/api/v1/responses",
+    "comparison": true
+  },
+  "gpt-6.2-sol": {
+    "file": "gpt-6.2-sol-openrouter-openai-low-20261118.tar.zst",
+    "sha256": "34c32a892fab0d26f7e78f3c57b4343699e26e9958c2826c81499adfce21848c",
+    "provider": "openai",
+    "reasoning_effort": "low",
+    "wire_model": "openai/gpt-6.2-sol",
+    "protocol": "responses",
+    "endpoint": "https://openrouter.ai/api/v1/responses",
+    "comparison": true
   }
 }

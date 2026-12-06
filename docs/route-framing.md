@@ -14,7 +14,7 @@ Of the 21 challenges with identical message bodies and usable input totals on **
 | `MiniMax-M4` | MiniMax, low | 198 | 24/24 | 2/12 |
 | `amazon/ergo-1.0` | Amazon Bedrock Global, default | 67 | 24/24 | 5/12 |
 
-The Qwen and Kimi counters use pinned family or model vocabularies. Both Muse routes use Llama 4 Maverick, and Step 5 uses Step 5 Preview. All hosted IDs report estimate quality. The scorer also records raw content lengths for the system-plus-user challenges. The additional tokens on that shape differ from the single-user values on six of the seven routes. [Pinned artifacts](../data/artifacts.json) · [Route profiles](../data/text_mappings.json)
+The Qwen and Kimi counters use pinned family or model vocabularies. Both Muse routes use Llama 4 Maverick, and Step 5 uses Step 5 Preview. The installer obtains the byte-identical Maverick tokenizer from Red Hat’s public checkpoint and checks the original digest. [Redistributed tokenizer and license](https://huggingface.co/RedHatAI/Llama-4-Maverick-17B-128E-Instruct-FP8/tree/2d711ab90b3c085135df9c666bd72d3731d1eb89) All hosted IDs report estimate quality. The scorer also records raw content lengths for the system-plus-user challenges. The additional tokens on that shape differ from the single-user values on six of the seven routes. [Pinned artifacts](../data/artifacts.json) · [Route profiles](../data/text_mappings.json)
 
 ## Existing counters on the same 12 user prompts
 
@@ -32,3 +32,15 @@ To replay, install the artifacts for the seven IDs and the Gemini 4 comparison p
 ```sh
 python scripts/score_dubias_routes.py --archives ./recordings --sources ./sources --cache ./tokenizers --fetch --output ./dubias.json
 ```
+
+## Responses endpoints
+
+Three more routes have complete Responses request bodies and matching terminal input usage. The Z.ai Coding Plan archive specifies the direct subscription endpoint. The two GPT‑6.2 archives specify OpenRouter with OpenAI as provider and low reasoning effort. Each contains 24 distinct user-only requests plus 12 that also set the separate `instructions` field. All three routes matched every user-only total, including all 12 shared with the earlier eleven routes. [Per-request counts, request hashes and archive pins](dubias-route-results.json)
+
+| Lexcount ID | User-only offset and matches | Two text fields, relative to the sum of their raw counts |
+| --- | --- | --- |
+| `glm-5.4` | +12, 24/24 | +13, 12/12 |
+| `gpt-6.2-astra` | +6, 24/24 | +10, 12/12 |
+| `gpt-6.2-sol` | +6, 24/24 | +10, 12/12 |
+
+The GLM counter requires the pinned GLM‑5.3 tokenizer and reports an estimate. The GLM single-user offset was derived from this archive. The GPT profiles already used a six-token frame before this comparison. The two-field results are observations for those request shapes. The package method accepts a single user string.

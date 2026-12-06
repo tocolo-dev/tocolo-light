@@ -20,6 +20,56 @@ from score_hosted_probes import diagnostic_texts, load_source, measured_counts
 RELEASE = "https://github.com/Ikaleio/lm-detector-collections/releases/download/archive-2026-12-05"
 
 
+def request_messages(request, spec):
+    body = request["body"]
+    endpoint = spec.get("endpoint", "https://openrouter.ai/api/v1/chat/completions")
+    if request["url"] != endpoint or body["model"] != spec["wire_model"]:
+        raise ValueError("Unexpected endpoint or model")
+    routed = endpoint.startswith("https://openrouter.ai/")
+    provider = (
+        {"only": [spec["provider"]], "allow_fallbacks": False} if routed else None
+    )
+    if body.get("provider") != provider:
+        raise ValueError("Unexpected provider selection")
+    if spec.get("protocol") == "responses":
+        permitted = {
+            "model",
+            "input",
+            "instructions",
+            "max_output_tokens",
+            "stream",
+            "store",
+            "reasoning",
+        }
+        if routed:
+            permitted.add("provider")
+        effort = spec["reasoning_effort"]
+        if (
+            body.get("reasoning") != ({"effort": effort} if effort else None)
+            or body.get("store") is not False
+            or not body.get("stream")
+        ):
+            raise ValueError("Unexpected Responses settings")
+        messages = list(body["input"])
+        if "instructions" in body:
+            messages.insert(0, {"role": "system", "content": body["instructions"]})
+    else:
+        permitted = {
+            "model",
+            "messages",
+            "max_tokens",
+            "stream",
+            "provider",
+            "reasoning_effort",
+        }
+        if body.get("reasoning_effort") != spec["reasoning_effort"]:
+            raise ValueError("Unexpected reasoning effort")
+        messages = body["messages"]
+    if set(body) - permitted:
+        raise ValueError("Unexpected request fields")
+    return messages
+
+
 def load_records(directory, spec, fetch):
     path = directory / spec["file"]
     if fetch and not path.exists():
@@ -48,30 +98,36 @@ def load_records(directory, spec, fetch):
             )
             request = json.loads(read(prefix + "request.json"))
             body = request["body"]
-            if (
-                request["url"] != "https://openrouter.ai/api/v1/chat/completions"
-                or body != record["task"]["body"]
-                or body["model"] != spec["wire_model"]
-                or body["provider"]
-                != {"only": [spec["provider"]], "allow_fallbacks": False}
-                or body.get("reasoning_effort") != spec["reasoning_effort"]
-                or set(body)
-                - {
-                    "model",
-                    "messages",
-                    "max_tokens",
-                    "stream",
-                    "provider",
-                    "reasoning_effort",
-                }
-            ):
-                raise ValueError(f"Unexpected request on {prefix}")
-            reported = (record.get("usage") or {}).get("prompt_tokens")
+            if body != record["task"]["body"]:
+                raise ValueError(f"Request mismatch on {prefix}")
+            messages = request_messages(request, spec)
+            responses = spec.get("protocol") == "responses"
+            token_field = "input_tokens" if responses else "prompt_tokens"
+            reported = (record.get("usage") or {}).get(token_field)
             events = []
-            for line in read(prefix + "body.txt").decode().splitlines():
+            try:
+                stream = read(prefix + "body.txt")
+            except KeyError:
+                if (
+                    record["status"] != "interrupted"
+                    or record.get("http_status") is not None
+                    or reported is not None
+                ):
+                    raise
+                yield None
+                continue
+            for line in stream.decode().splitlines():
                 if line.startswith("data:") and line[5:].strip() != "[DONE]":
                     event = json.loads(line[5:])
-                    if (event.get("usage") or {}).get("prompt_tokens") is not None:
+                    if responses:
+                        if event.get("type") not in (
+                            "response.completed",
+                            "response.incomplete",
+                            "response.failed",
+                        ):
+                            continue
+                        event = event["response"]
+                    if (event.get("usage") or {}).get(token_field) is not None:
                         events.append(event)
             if reported is None and not events:
                 yield None
@@ -80,16 +136,16 @@ def load_records(directory, spec, fetch):
                 not events
                 or reported is None
                 or any(
-                    event["usage"]["prompt_tokens"] != reported
+                    event["usage"][token_field] != reported
                     or event["id"] != record["response_id"]
                     or event["model"] != body["model"]
                     for event in events
                 )
-                or record["actual_channel"] != "openrouter/" + spec["provider"]
+                or record["actual_channel"]
+                != spec.get("channel", "openrouter/" + spec["provider"])
                 or json.loads(read(prefix + "response.json"))["status"] != 200
             ):
                 raise ValueError(f"Response metadata mismatch on {prefix}")
-            messages = body["messages"]
             roles = [m["role"] for m in messages]
             if roles not in (["user"], ["system", "user"]) or any(
                 set(m) != {"role", "content"} or not isinstance(m["content"], str)

@@ -1556,7 +1556,8 @@
     "task": "reasoning",
     "released": "2026-11-23",
     "backend": "inferred",
-    "artifact": "zai-org/GLM-5.3"
+    "artifact": "zai-org/GLM-5.3",
+    "single_user": true
   },
   {
     "id": "glm-5v-turbo",
@@ -2083,6 +2084,29 @@
     "backend": "artifact",
     "artifact": "inclusionAI/Ling-3.1-flash",
     "released": "2026-10-22"
+  },
+  {
+    "id": "inclusionAI/Ming-3.0-tts-0.5B",
+    "provider": "inclusionAI",
+    "task": "speech_synthesis",
+    "backend": "artifact",
+    "artifact": "inclusionAI/Ming-3.0-tts-0.5B",
+    "audio": {
+      "input": "ming_latents",
+      "output": "ming_latents"
+    },
+    "released": "2026-10-19"
+  },
+  {
+    "id": "inclusionAI/Ming-3.0-tts-tiny",
+    "provider": "inclusionAI",
+    "task": "speech_synthesis",
+    "backend": "artifact",
+    "artifact": "inclusionAI/Ming-3.0-tts-tiny",
+    "audio": {
+      "output": "ming_latents"
+    },
+    "released": "2026-10-19"
   },
   {
     "id": "intfloat/e5-large-v2",

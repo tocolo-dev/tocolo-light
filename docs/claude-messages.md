@@ -26,7 +26,7 @@ Fable 5.2 reported 24 on the recursion question, compared with 19 on Opus 4.5, 2
 
 | Corpus | Coverage | Complete totals matched |
 | --- | --- | ---: |
-| Token Count Compare | The same 31 prompts on seven Claude IDs | 215/217. Both misses were on Opus 4.6, with a maximum error of six tokens. |
+| Token Count Compare | The same 31 prompts on seven Claude IDs | 217/217 in 1.29.0, up from 215/217. Both corrected counts were on Opus 4.6. |
 | Rosetta Code holdout and MultiPL-E | 272 shared code inputs each on Opus 4.5, Opus 4.7 and Opus 5 | 816/816 |
 | tokwc development fixtures | Boundary and Unicode cases on eight modern Claude IDs | 3,024/3,024 |
 

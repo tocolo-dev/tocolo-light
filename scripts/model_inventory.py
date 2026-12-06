@@ -82,6 +82,7 @@ audio_labels = {
     "mimo_audio_patches": "SGLang audio patch positions at 24 kHz",
     "muse_voice_transcribe": "One acoustic token per 80 ms at 24 kHz, partial final chunk estimated",
     "muse_spark_open": "One audio position per 1,920 samples at 24 kHz, rounded up",
+    "ming_latents": "continuous latent positions per 3,528 samples at 44.1 kHz",
     "breeze_codec": "16-codebook frames per 1,920 samples at 24 kHz",
     "fish_dac": "Semantic codec frames",
 }
@@ -105,7 +106,7 @@ lines.extend(
         "",
         "## Single-user prompts",
         "",
-        "These IDs support one text-only user message. Eighteen Claude identifiers use the bundled Messages reconstruction. Gemini 4 Argon, Carbon and Hydrogen estimate the measured Vertex request. Seven GPT routes estimate OpenAI Responses usage and MiniMax M4 estimates plain chat usage. Six further profiles estimate specific OpenRouter provider configurations. [Cross-route replay](route-framing.md) The checkpoint entries use their default template and generation prompt. [Measurements and scope](user-messages.md)",
+        "These IDs support one text-only user message. Eighteen Claude identifiers use the bundled Messages reconstruction. Gemini 4 Argon, Carbon and Hydrogen estimate the measured Vertex request. Seven GPT routes estimate OpenAI Responses usage and MiniMax M4 estimates plain chat usage. Six further profiles estimate specific OpenRouter provider configurations. GLM-5.4 supports the Z.ai Coding Plan Responses route. [Cross-route replay](route-framing.md) The checkpoint entries use their default template and generation prompt. [Measurements and scope](user-messages.md)",
         "",
     ]
 )

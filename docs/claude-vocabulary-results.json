@@ -1,0 +1,244 @@
+{
+  "ctok_revision": "07b303129759284e2cc13369453b69aeb569a278",
+  "coder_revision": "6dec6199e91498937753508c6bc46599a22a6824",
+  "baseline": "1.28.0",
+  "suites": {
+    "vocabulary_witnesses": {
+      "claude-opus-4-5": {
+        "cases": 48809,
+        "old_exact": 48641,
+        "exact": 48809,
+        "old_absolute_error": 186,
+        "absolute_error": 0,
+        "regressions": 0
+      }
+    },
+    "coder": {
+      "claude-opus-4-6": {
+        "cases": 98,
+        "old_exact": 97,
+        "exact": 98,
+        "old_absolute_error": 8,
+        "absolute_error": 0,
+        "regressions": 0
+      },
+      "claude-opus-4-7": {
+        "cases": 98,
+        "old_exact": 98,
+        "exact": 98,
+        "old_absolute_error": 0,
+        "absolute_error": 0,
+        "regressions": 0
+      },
+      "claude-opus-4-8": {
+        "cases": 98,
+        "old_exact": 98,
+        "exact": 98,
+        "old_absolute_error": 0,
+        "absolute_error": 0,
+        "regressions": 0
+      },
+      "claude-opus-5-5": {
+        "cases": 98,
+        "old_exact": 98,
+        "exact": 98,
+        "old_absolute_error": 0,
+        "absolute_error": 0,
+        "regressions": 0
+      }
+    },
+    "mixed_digit": {
+      "claude-opus-4-5": {
+        "cases": 6,
+        "old_exact": 1,
+        "exact": 6,
+        "old_absolute_error": 5,
+        "absolute_error": 0,
+        "regressions": 0
+      },
+      "claude-opus-4-7": {
+        "cases": 6,
+        "old_exact": 1,
+        "exact": 6,
+        "old_absolute_error": 5,
+        "absolute_error": 0,
+        "regressions": 0
+      },
+      "claude-opus-4-8": {
+        "cases": 5,
+        "old_exact": 1,
+        "exact": 5,
+        "old_absolute_error": 4,
+        "absolute_error": 0,
+        "regressions": 0
+      }
+    },
+    "tone_mark": {
+      "claude-opus-4-5": {
+        "cases": 2,
+        "old_exact": 0,
+        "exact": 2,
+        "old_absolute_error": 2,
+        "absolute_error": 0,
+        "regressions": 0
+      },
+      "claude-opus-4-7": {
+        "cases": 2,
+        "old_exact": 0,
+        "exact": 2,
+        "old_absolute_error": 2,
+        "absolute_error": 0,
+        "regressions": 0
+      },
+      "claude-opus-4-8": {
+        "cases": 3,
+        "old_exact": 0,
+        "exact": 3,
+        "old_absolute_error": 3,
+        "absolute_error": 0,
+        "regressions": 0
+      }
+    },
+    "sharp_s": {
+      "claude-opus-4-5": {
+        "cases": 4,
+        "old_exact": 2,
+        "exact": 4,
+        "old_absolute_error": 2,
+        "absolute_error": 0,
+        "regressions": 0
+      },
+      "claude-opus-4-7": {
+        "cases": 4,
+        "old_exact": 4,
+        "exact": 4,
+        "old_absolute_error": 0,
+        "absolute_error": 0,
+        "regressions": 0
+      },
+      "claude-opus-4-8": {
+        "cases": 2,
+        "old_exact": 2,
+        "exact": 2,
+        "old_absolute_error": 0,
+        "absolute_error": 0,
+        "regressions": 0
+      }
+    },
+    "namespace": {
+      "claude-opus-4-5": {
+        "cases": 8,
+        "old_exact": 2,
+        "exact": 8,
+        "old_absolute_error": 18,
+        "absolute_error": 0,
+        "regressions": 0
+      },
+      "claude-opus-4-7": {
+        "cases": 10,
+        "old_exact": 3,
+        "exact": 10,
+        "old_absolute_error": 24,
+        "absolute_error": 0,
+        "regressions": 0
+      },
+      "claude-opus-4-8": {
+        "cases": 10,
+        "old_exact": 3,
+        "exact": 10,
+        "old_absolute_error": 24,
+        "absolute_error": 0,
+        "regressions": 0
+      }
+    },
+    "turn_marker": {
+      "claude-opus-4-5": {
+        "cases": 3,
+        "old_exact": 2,
+        "exact": 2,
+        "old_absolute_error": 1,
+        "absolute_error": 1,
+        "regressions": 0
+      },
+      "claude-opus-4-7": {
+        "cases": 6,
+        "old_exact": 2,
+        "exact": 2,
+        "old_absolute_error": 10,
+        "absolute_error": 10,
+        "regressions": 0
+      },
+      "claude-opus-4-8": {
+        "cases": 2,
+        "old_exact": 2,
+        "exact": 2,
+        "old_absolute_error": 0,
+        "absolute_error": 0,
+        "regressions": 0
+      }
+    },
+    "unicode_16": {
+      "claude-opus-4-5": {
+        "cases": 3,
+        "old_exact": 3,
+        "exact": 3,
+        "old_absolute_error": 0,
+        "absolute_error": 0,
+        "regressions": 0
+      },
+      "claude-opus-4-7": {
+        "cases": 5,
+        "old_exact": 5,
+        "exact": 5,
+        "old_absolute_error": 0,
+        "absolute_error": 0,
+        "regressions": 0
+      },
+      "claude-opus-4-8": {
+        "cases": 3,
+        "old_exact": 3,
+        "exact": 3,
+        "old_absolute_error": 0,
+        "absolute_error": 0,
+        "regressions": 0
+      }
+    }
+  },
+  "remaining": [
+    {
+      "suite": "turn_marker",
+      "model": "claude-opus-4-7",
+      "text_sha256": "c4b0611b4df345b8f2be75815747a5f56a2314d3091b969c1d518bcfbbc5f576",
+      "reported": 16,
+      "predicted": 17
+    },
+    {
+      "suite": "turn_marker",
+      "model": "claude-opus-4-5",
+      "text_sha256": "a0cd71aff3385c9a056cd2af5a2b9fa0a26b2e05fb67622dfdae01bda89a6219",
+      "reported": 12,
+      "predicted": 13
+    },
+    {
+      "suite": "turn_marker",
+      "model": "claude-opus-4-7",
+      "text_sha256": "a0cd71aff3385c9a056cd2af5a2b9fa0a26b2e05fb67622dfdae01bda89a6219",
+      "reported": 16,
+      "predicted": 22
+    },
+    {
+      "suite": "turn_marker",
+      "model": "claude-opus-4-7",
+      "text_sha256": "31a16aeea9fbfe5bf320dcf112130f83da1d455018cda7bf915f700acdc20512",
+      "reported": 16,
+      "predicted": 18
+    },
+    {
+      "suite": "turn_marker",
+      "model": "claude-opus-4-7",
+      "text_sha256": "9cf7fc354324cf3d6319f1bb3cfce5c98869afa76ad1a1fcf86cd5e83e7a2f1d",
+      "reported": 17,
+      "predicted": 18
+    }
+  ]
+}

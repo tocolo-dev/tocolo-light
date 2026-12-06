@@ -186,18 +186,17 @@ pub(super) fn digit_border(ch: char) -> bool {
 }
 
 pub(super) fn marks_like_punct(ch: char) -> bool {
-    if (ch as u32) >= 0x10000 {
+    if (ch as u32) >= 0x10000 || is_ideographic_punctuation(ch) {
         return false;
     }
     if is_separator_mark(ch) {
         return true;
     }
     let category = get_general_category(ch);
-    (is_punctuation(category)
+    is_punctuation(category)
         || is_symbol(category)
         || matches!(
             category,
             GeneralCategory::Format | GeneralCategory::Unassigned
-        ))
-        && !is_ideographic_punctuation(ch)
+        )
 }

@@ -80,7 +80,7 @@ jobs:
         env:
           LEXCOUNT_TEST_CACHE: .assets
         run: |
-          for model in Qwen/Qwen3.5-35B-A3B qwen3.6-35b-a3b qwen3.8-max qwen3.8-flash nvidia/nemotron-3.5-content-safety; do
+          for model in Qwen/Qwen3.5-35B-A3B qwen3.6-35b-a3b qwen3.8-max qwen3.8-flash nvidia/nemotron-3.5-content-safety glm-5.4 stepfun/step-5 meta/muse-wonder; do
             python3 scripts/fetch_tokenizer.py "$model" --cache .assets
           done
           cargo test --locked --release --test user_message -- --include-ignored

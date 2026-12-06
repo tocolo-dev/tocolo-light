@@ -95,3 +95,5 @@ Separately, the single-agent OpenRouter route `x-ai/grok-4.20` had usable YFarmX
 git clone https://github.com/Julientalbot/hermes-grok-bench hermes
 python scripts/score_grok_chat_archive.py --repo hermes --sources ./sources --cache ./tokenizers --fetch --output grok.json
 ```
+
+The xAI TypeScript SDK contains a three-token tokenizer test for Grok 4.6. Its test transport constructs the expected response locally. It supplies no observed count for Grok 4.20 Multi-Agent. That route remains the last generic raw-text profile in the original 152-ID cohort. [SDK test and mock response](https://github.com/xai-org/xai-sdk-ts/blob/ad456759e51a8003b8d2ac14a417bddf7ca5a2ba/test/tokenizer.test.ts)

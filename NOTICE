@@ -9,7 +9,8 @@ revision, size, SHA-256 and model-card license identifiers are recorded in
 data/artifacts.json. Consult the corresponding pinned model card for its terms.
 Claude estimates use cortexkit-tokens 0.2.0, Oh My Pi's Rust port, the
 Claude module adapted from tokwc 0.1.0 (docs/licenses/tokwc.txt), and
-Sander Land's reconstructed ctok vocabularies. See docs/licenses/ctok.txt.
+Sander Land's reconstructed ctok vocabularies. The bundled v3 vocabulary and
+Claude stream regression fixtures use ctok v1.4.0, revision 07b303129759284e2cc13369453b69aeb569a278. See docs/licenses/ctok.txt.
 Google SentencePiece is distributed under Apache-2.0. Native packages
 include its license and the notices for its bundled dependencies.
 The shared evaluation prompts incorporate MIT-licensed fixtures from

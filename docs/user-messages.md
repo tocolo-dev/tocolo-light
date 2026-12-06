@@ -2,6 +2,7 @@
 
 [Six additional provider-specific profiles and their measured accuracy](route-framing.md) cover Qwen4-Max, Kimi K3.1 Pro, Muse Wonder, Muse Ember, Step 5 and Amazon Ergo.
 
+GLM-5.4 also supports a single user input on the Z.ai Coding Plan Responses endpoint. Its measured default adds twelve tokens to the installed GLM tokenizer’s raw count. [Route-specific comparisons](route-framing.md#responses-endpoints)
 
 Use `Counter::user_message` in Rust, `Counter.user_message` in Python or `Counter.userMessage` in Node to count a complete text-only input for one user string using the model’s default checkpoint template or its measured request framing. For checkpoint templates, the count includes the generation prompt and any default system or policy text. User-supplied system messages, tools, prior turns and attachments require different serialization. [All supported identifiers](models.md#single-user-prompts)
 

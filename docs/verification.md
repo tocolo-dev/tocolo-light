@@ -1,5 +1,11 @@
 # Release verification
 
+## 1.29.0
+
+On macOS arm64, all 81 Rust checks passed with the full tokenizer cache, including the documentation example. Rustfmt, Clippy and crate packaging passed. Fresh installations of the Python wheel and Node package exercised 114 audio directions. The two Ming checkpoints matched their text references on 137 shared prompts each. The CPU reference codec produced the expected length in 14 encoder cases and 16 decoder cases. [Ming codec measurements](ming-audio-results.json) · [Text measurements](featured-text-results.json)
+
+The Claude replay matched 392/392 independent inputs across four models and 48,809/48,809 published vocabulary probes. Five of 84 stream boundary cases still have errors. A separate replay matched every one of 25,000 Atlas inputs for each of Claude Opus 4.8, Gemini 2.5 Pro and Cohere Command A. GLM‑5.4, GPT‑6.2 Astra and GPT‑6.2 Sol each matched all 24 single-user Responses recordings. [Claude boundary cases](claude-vocabulary-results.json) · [Archive comparison by route](route-framing.md#responses-endpoints)
+
 ## 1.28.0
 
 On macOS arm64, 79 Rust checks passed with the complete tokenizer cache, including the documentation example. Formatting and Clippy passed. Python and Node tests passed in fresh installations of the native packages and exercised all 111 supported audio directions. Breeze and Fish S2 Pro each matched their published text tokenizer on 137 inputs. The Breeze acoustic replay exercised the encoder on 14 waveform lengths and the decoder on seven code lengths. [Audio measurements](breeze-audio-results.json) · [Text measurements](featured-text-results.json)

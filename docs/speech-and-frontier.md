@@ -246,3 +246,22 @@ To replay the Breeze comparison, install the Qwen TTS 0.1.1 reference package an
 ```sh
 python scripts/verify_breeze_audio.py --sources ./sources --fetch --output ./breeze.json
 ```
+
+## Ming 3.0 TTS
+
+Artificial Analysis lists Ming‑3.0‑TTS fourth on its open-weight provider-voice board on December 6, 2026. The publisher released two checkpoints in October. They use different text tokenizers and handle reference voices differently. Both tokenizers matched their pinned Hugging Face implementations on the same 137 raw text prompts. The count excludes the task prompt and control tokens. [Artificial Analysis speech arena](https://artificialanalysis.ai/text-to-speech/leaderboard/provider-voice/open-weights) · [Publisher’s initial release](https://github.com/inclusionAI/Ming-3.0-tts/commit/14c6e082161b7d8263909cfba2829661cc5cedc2) · [Text results](featured-text-results.json)
+
+| Checkpoint ID | Audio input | Audio output |
+| --- | --- | --- |
+| `inclusionAI/Ming-3.0-tts-0.5B` | Acoustic prompt positions for a nonempty reference waveform paired with its transcript | Estimated generated latent positions |
+| `inclusionAI/Ming-3.0-tts-tiny` | The default reference-voice mode uses a speaker embedding. A duration-based prompt count is unavailable. | Estimated generated latent positions |
+
+Count PCM frames at 44,100 Hz after resampling. The 0.5B reference runtime concatenates reference clips before padding them, so pass the combined length once for that mode. It inserts one acoustic prompt position for every four 882-sample hops, rounding up. A speaker-only request contributes no acoustic prompt sequence. Both decoders produce 3,528 samples per continuous latent position. Trimming silence or assembling rendered fragments makes the inverse count approximate. A ten-second clip gives 125 positions. Speech synthesis text alone cannot determine the eventual duration. [0.5B prompt preparation](https://github.com/inclusionAI/Ming-3.0-tts/blob/c88c023ea6ccc08fd1e7a1d289cb6246c21deff1/ming_tts.py) · [Tiny’s conditioning configuration](https://huggingface.co/inclusionAI/Ming-3.0-tts-tiny/blob/4eda056fd56d6e368514b6f0aac6271f6e486f6c/config.json)
+
+We ran the published PyTorch codec code on CPU with random weights and reduced attention dimensions. The waveform framing, latent size, patching, upsampling and waveform reconstruction used the checkpoint settings. The native counter matched all 14 reference input lengths for 0.5B and all eight decoder length tests for each checkpoint. These tests verify how tensor lengths change through each codec. [Recorded lengths](ming-audio-results.json) · [Reproduction script](../scripts/verify_ming_audio.py)
+
+```sh
+git clone https://github.com/inclusionAI/Ming-3.0-tts
+git -C Ming-3.0-tts checkout c88c023ea6ccc08fd1e7a1d289cb6246c21deff1
+python scripts/verify_ming_audio.py --checkout ./Ming-3.0-tts --sources ./sources --fetch --output ./ming-results.json
+```

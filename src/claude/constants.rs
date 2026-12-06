@@ -91,7 +91,7 @@ pub(crate) fn is_separator(category: GeneralCategory) -> bool {
 
 pub(crate) fn is_ideographic_punctuation(ch: char) -> bool {
     (0x3001..=0x303f).contains(&(ch as u32))
-        && (is_punctuation(get_general_category(ch))
+        && (is_punctuation(get_general_category(ch)) || matches!(ch, '\u{302a}'..='\u{302f}')
             // These category-So symbols have the same markerless behavior as the block's
             // punctuation characters.
             || matches!(ch, '〄' | '〒' | '〓' | '〠' | '〶' | '〷' | '〾' | '〿'))

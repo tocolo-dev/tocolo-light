@@ -733,7 +733,7 @@ dependencies = [
 
 [[package]]
 name = "lexcount"
-version = "1.28.0"
+version = "1.29.0"
 dependencies = [
  "base64 0.22.1",
  "clap",
@@ -743,6 +743,7 @@ dependencies = [
  "imagesize",
  "lopdf",
  "memchr",
+ "regex",
  "rustc-hash",
  "ruzstd",
  "sentencepiece",

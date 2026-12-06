@@ -348,7 +348,7 @@ mod tests {
 
     #[test]
     fn preserves_normalization_markers_and_counts() {
-        // These detect accidental implementation changes; API truth lives in tests/claude_api.rs.
+        // These detect accidental implementation changes; public count replays are documented in docs/claude-messages.md.
         // Fingerprint each stage separately over every Unicode scalar, boundary combinations,
         // deterministic fuzz, and whitespace ladder lengths.
         let mut fingerprints = [[0xcbf2_9ce4_8422_2325_u64; 3]; 2];
@@ -390,13 +390,13 @@ mod tests {
             [
                 [
                     0x8157_d493_abc3_b1db,
-                    0x6965_ac5b_8eef_c7f5,
-                    0x0ae8_70e4_6144_fabf,
+                    0x7b65_c7b6_5d23_ea0f,
+                    0x3a3d_edef_64c6_48f8,
                 ],
                 [
                     0x3b01_6046_1451_0d5a,
-                    0x3c64_ccdf_7245_01f1,
-                    0x8fb4_b9a8_2949_03d2,
+                    0x3129_7cd3_23e9_8a7b,
+                    0x7bc7_1d18_9615_6056,
                 ],
             ]
         );

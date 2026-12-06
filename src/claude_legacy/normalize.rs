@@ -401,7 +401,7 @@ fn marks_like_punct(c: char) -> bool {
 
 fn marks_like_punct_general(c: char) -> bool {
     let o = c as u32;
-    if o >= 0x10000 {
+    if o >= 0x10000 || crate::claude::is_ideographic_punctuation(c) {
         return false;
     }
     if is_separator(c) {
@@ -410,7 +410,7 @@ fn marks_like_punct_general(c: char) -> bool {
     // gc=L*, gc=M*, gc=N* and gc=Z* are never gc=Cf or unassigned, so the
     // second category lookup is needed for gc=C* alone.
     match c.general_category_group() {
-        GeneralCategoryGroup::Punctuation => !(0x3001..=0x303f).contains(&o),
+        GeneralCategoryGroup::Punctuation => true,
         GeneralCategoryGroup::Symbol => true,
         GeneralCategoryGroup::Other => {
             matches!(
@@ -426,14 +426,14 @@ fn marks_like_punct_general(c: char) -> bool {
 fn hard_bow(body: &str) -> bool {
     body.chars()
         .next()
-        .is_some_and(|c| is_variation_selector(c) || marks_like_punct(c))
+        .is_some_and(|c| is_variation_selector(c) || marks_like_punct(c) || digit_border(c))
 }
 
 /// Whether the last character of a hard run takes a right border marker.
 fn hard_eow(body: &str) -> bool {
     body.chars()
         .next_back()
-        .is_some_and(|c| is_variation_selector(c) || marks_like_punct(c))
+        .is_some_and(|c| is_variation_selector(c) || marks_like_punct(c) || digit_border(c))
 }
 
 /// Which pretoken alternative a character of a HARD run belongs to. A HARD run
@@ -562,9 +562,8 @@ enum CaseForm {
     Literal,
     /// ⟨shift⟩ + fully lowered span.
     Shift,
-    /// ⟨shift⟩ + lowered span with İ kept literal (İ is transparent to the
-    /// title-case test and literal in the lowered body).
-    ShiftKeepDotted,
+    /// ⟨shift⟩ + lowercase with dotted İ and capital ẞ preserved.
+    ShiftKeepExceptional,
     /// ⟨caps⟩ + fully lowered span.
     Caps,
 }
@@ -614,16 +613,16 @@ fn case_form(span: &str, allcaps_min: Option<usize>, head_mark: bool) -> CaseFor
         }
         return CaseForm::Literal;
     }
-    if span.contains('ẞ') {
-        return CaseForm::Literal;
-    }
     let first = span.chars().next().expect("run bodies are non-empty");
-    if span.contains('İ') {
+    if span.contains(['İ', 'ẞ']) {
         if is_upper_x(first)
-            && first != 'İ'
-            && !span.chars().skip(1).any(|c| c != 'İ' && is_upper_x(c))
+            && !matches!(first, 'İ' | 'ẞ')
+            && !span
+                .chars()
+                .skip(1)
+                .any(|c| !matches!(c, 'İ' | 'ẞ') && is_upper_x(c))
         {
-            return CaseForm::ShiftKeepDotted;
+            return CaseForm::ShiftKeepExceptional;
         }
         return CaseForm::Literal;
     }
@@ -766,13 +765,12 @@ impl<F: FnMut(&[u8])> Stream<F> {
     /// `CHUNK` source bytes at a time with a flush between, so a long word
     /// never sits whole in `out` any more than a long literal run does.
     fn case_body(&mut self, span: &str, form: &CaseForm) {
-        // `case_form` never opens a `ShiftKeepDotted` span with İ, so keeping
-        // every İ is keeping all but the first character's: no piece needs to
-        // know whether it holds the span's head.
-        let keep_dotted = match form {
+        // Exceptional letters only occur after the initial capital in this form,
+        // so each chunk can preserve them independently.
+        let keep_exceptional = match form {
             CaseForm::Literal => return self.text(span.as_bytes()),
             CaseForm::Shift | CaseForm::Caps => false,
-            CaseForm::ShiftKeepDotted => true,
+            CaseForm::ShiftKeepExceptional => true,
         };
         let mut rest = span;
         while !rest.is_empty() {
@@ -784,7 +782,7 @@ impl<F: FnMut(&[u8])> Stream<F> {
                 // Per-char lowering never applies Final_Sigma, so Σ lowers to
                 // σ everywhere — exactly the oracle's ⟨caps⟩ body spelling.
                 for c in piece.chars() {
-                    if keep_dotted && c == 'İ' {
+                    if keep_exceptional && matches!(c, 'İ' | 'ẞ') {
                         push_char(c, &mut self.out);
                     } else {
                         push_lower(c, &mut self.out);
@@ -897,7 +895,7 @@ pub fn stream_norm(norm: &str, p: &FrameParams, raw_head_space: bool, sink: impl
                 let fused = prev.is_some_and(|left| left.cls == Class::StrayMark);
                 let form = case_form(body, p.allcaps_min, fused);
                 match form {
-                    CaseForm::Shift | CaseForm::ShiftKeepDotted => stream.out.push(SHIFT),
+                    CaseForm::Shift | CaseForm::ShiftKeepExceptional => stream.out.push(SHIFT),
                     CaseForm::Caps => stream.out.push(CAPS),
                     CaseForm::Literal => {}
                 }

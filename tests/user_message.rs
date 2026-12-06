@@ -23,7 +23,7 @@ fn single_user_counts_match_complete_checkpoint_templates() {
     let routes = report["models"].as_object().unwrap();
     assert_eq!(
         models().iter().filter(|m| m.single_user).count(),
-        routes.len() + 35 // Eighteen Claude, three Vertex, seven OpenAI, one MiniMax and six gateway profiles.
+        routes.len() + 36 // Eighteen Claude, three Vertex, seven OpenAI, one MiniMax and seven provider profiles.
     );
     for (id, row) in routes {
         let c = Counter::new(
@@ -246,6 +246,7 @@ fn gateway_profiles_require_the_pinned_tokenizer() {
         "meta/muse-wonder",
         "stepfun/step-5",
         "amazon/ergo-1.0",
+        "glm-5.4",
     ] {
         let counter = Counter::new(id, Options::default()).unwrap();
         assert!(counter.model().single_user);
@@ -277,6 +278,10 @@ fn gateway_profiles_use_model_specific_frames() {
         assert_eq!((value.tokens, value.quality), (expected, Quality::Estimate));
         assert!(value.method.starts_with("single_user:openrouter_"));
     }
+    let glm = Counter::new("glm-5.4", options()).unwrap();
+    let count = glm.user_message("hello").unwrap();
+    assert_eq!((count.tokens, count.quality), (13, Quality::Estimate));
+    assert!(count.method.contains("glm_coding_plan_responses_default"));
     // Published direct Bedrock Chat Completions example, independent of Dubias.
     let counter = Counter::new("amazon/ergo-1.0", options()).unwrap();
     assert_eq!(
@@ -288,4 +293,30 @@ fn gateway_profiles_use_model_specific_frames() {
             .tokens,
         87
     );
+}
+
+#[test]
+fn claude_stream_regressions_match_published_content_counts() {
+    let suites: std::collections::BTreeMap<String, Vec<(String, String, u64)>> =
+        serde_json::from_str(include_str!("fixtures/claude_stream_regressions.json")).unwrap();
+    for (name, cases) in suites {
+        // The full comparison scores these too and records the five open misses.
+        if name == "turn_marker" {
+            continue;
+        }
+        for (version, text, want) in cases {
+            let id = match version.as_str() {
+                "3.0" => "claude-opus-4-5",
+                "4.7" => "claude-opus-4-7",
+                "4.8" => "claude-opus-4-8",
+                _ => panic!("unknown fixture version {version}"),
+            };
+            let c = Counter::new(id, Options::default()).unwrap();
+            assert_eq!(
+                c.text(&text).unwrap().tokens,
+                want,
+                "{name} {version} {text:?}"
+            );
+        }
+    }
 }

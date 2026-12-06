@@ -603,3 +603,38 @@ fn breeze_counts_positions_across_all_sixteen_codebooks() {
         ));
     }
 }
+
+#[test]
+fn ming_tts_counts_acoustic_prompt_and_decode_positions() {
+    let replay: serde_json::Value =
+        serde_json::from_str(include_str!("../docs/ming-audio-results.json")).unwrap();
+    for (id, evidence) in replay["models"].as_object().unwrap() {
+        let c = model(id);
+        for (steps, frames) in evidence["decoded_positions_to_pcm"].as_object().unwrap() {
+            let count = c.audio(frames.as_u64().unwrap(), 44_100, Output).unwrap();
+            assert_eq!(
+                (count.tokens, count.quality),
+                (steps.parse().unwrap(), Quality::Estimate)
+            );
+        }
+        assert!(matches!(
+            c.audio(24_000, 24_000, Output),
+            Err(Error::Invalid(_))
+        ));
+        if let Some(inputs) = evidence["input_pcm_to_positions"].as_object() {
+            for (frames, steps) in inputs {
+                let count = c.audio(frames.parse().unwrap(), 44_100, Input).unwrap();
+                assert_eq!(
+                    (count.tokens, count.quality),
+                    (steps.as_u64().unwrap(), Quality::Formula)
+                );
+            }
+            assert!(matches!(c.audio(0, 44_100, Input), Err(Error::Invalid(_))));
+        } else {
+            assert!(matches!(
+                c.audio(44_100, 44_100, Input),
+                Err(Error::Unsupported(_))
+            ));
+        }
+    }
+}

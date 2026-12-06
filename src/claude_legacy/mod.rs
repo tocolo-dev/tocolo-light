@@ -26,7 +26,8 @@ pub(super) fn count(text: &str) -> u64 {
     }
     let params = VOCAB.frame_params();
     debug_assert_eq!(params.message_overhead, 7);
-    let norm = normalize::nfc(text, params.fold_quotes);
+    let text = crate::claude::strip_namespace(text);
+    let norm = normalize::nfc(&text, params.fold_quotes);
     let tail = norm.bytes().rev().take_while(|&b| b == b'\n').count();
     let mut tiler = VOCAB.tiler();
     normalize::stream_norm(&norm, &params, text.starts_with(' '), |chunk| {

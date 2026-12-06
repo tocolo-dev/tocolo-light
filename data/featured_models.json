@@ -440,6 +440,29 @@
     "source": "https://huggingface.co/inclusionAI/Ling-3.1-flash/tree/c252f7838ab7192c982ec503f3a32b32bad0bd1f",
     "released": "2026-10-22"
   },
+  "inclusionAI/Ming-3.0-tts-0.5B": {
+    "provider": "inclusionAI",
+    "task": "speech_synthesis",
+    "backend": "artifact",
+    "artifact": "inclusionAI/Ming-3.0-tts-0.5B",
+    "audio": {
+      "input": "ming_latents",
+      "output": "ming_latents"
+    },
+    "source": "https://huggingface.co/inclusionAI/Ming-3.0-tts-0.5B/tree/ffd36ab5764c39c7e5565dfed66a3aeeced58ab9",
+    "released": "2026-10-19"
+  },
+  "inclusionAI/Ming-3.0-tts-tiny": {
+    "provider": "inclusionAI",
+    "task": "speech_synthesis",
+    "backend": "artifact",
+    "artifact": "inclusionAI/Ming-3.0-tts-tiny",
+    "audio": {
+      "output": "ming_latents"
+    },
+    "source": "https://huggingface.co/inclusionAI/Ming-3.0-tts-tiny/tree/4eda056fd56d6e368514b6f0aac6271f6e486f6c",
+    "released": "2026-10-19"
+  },
   "meta-models/Muse-Spark-Open-816B-A42B": {
     "provider": "meta",
     "task": "reasoning",

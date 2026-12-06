@@ -26,6 +26,7 @@ pub enum AudioMethod {
     QwenAsrFlash,
     FishDac,
     BreezeCodec,
+    MingLatents,
     VoxtralTranscribe,
     VoxtralChunked,
     NemotronTranscribe,
@@ -142,6 +143,26 @@ impl Counter {
                         "muse_spark_open_audio_positions",
                     )
                 }
+            }
+            AudioMethod::MingLatents => {
+                if sample_rate != 44_100
+                    || (matches!(direction, AudioDirection::Input) && frames == 0)
+                {
+                    return Err(Error::Invalid(
+                        "Ming TTS expects 44100 Hz PCM and a nonempty acoustic prompt".into(),
+                    ));
+                }
+                // Four 882-sample encoder hops form one continuous latent.
+                // The synthesis runtime can trim silence after decoding.
+                let quality = match direction {
+                    AudioDirection::Input => Quality::Formula,
+                    AudioDirection::Output => Quality::Estimate,
+                };
+                (
+                    frames.div_ceil(3_528),
+                    quality,
+                    "ming_3_tts_latent_positions",
+                )
             }
             AudioMethod::BreezeCodec => {
                 if sample_rate != 24_000 {

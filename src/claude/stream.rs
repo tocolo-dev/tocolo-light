@@ -112,16 +112,17 @@ fn is_selector(ch: char) -> bool {
     (0xfe00..=0xfe0f).contains(&(ch as u32))
 }
 
+fn takes_border(ch: char) -> bool {
+    let properties = Character::get(ch);
+    is_selector(ch) || properties.punct() || properties.digit_border()
+}
+
 fn hard_bow(body: &str) -> bool {
-    body.chars()
-        .next()
-        .is_some_and(|ch| is_selector(ch) || Character::get(ch).punct())
+    body.chars().next().is_some_and(takes_border)
 }
 
 fn hard_eow(body: &str) -> bool {
-    body.chars()
-        .next_back()
-        .is_some_and(|ch| is_selector(ch) || Character::get(ch).punct())
+    body.chars().next_back().is_some_and(takes_border)
 }
 
 fn takes_right_border(run: &Run) -> bool {

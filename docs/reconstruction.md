@@ -12,13 +12,13 @@ All results below come from running the native library against stored provider r
 | --- | --- | ---: | ---: |
 | Rosetta Code holdout + MultiPL-E | Opus 4.5 | 272 / 272 | 0 |
 | Rosetta Code holdout + MultiPL-E | Opus 4.7 | 272 / 272 | 0 |
-| Token Count Compare | Opus 4.6 | 29 / 31 | 6 |
+| Token Count Compare | Opus 4.6 in 1.29.0 | 31 / 31 | 0 |
 | Token Count Compare | Opus 4.7, Opus 4.8, Fable 5, Fable 5.1, Opus 5, Opus 5.5 | 31 / 31 each | 0 |
 | Token Count Compare | GPT-6 Astra, Sol, Luna | 31 / 31 each | 0 |
 | LLM Tokens Atlas | Opus 4.8 | 25,000 / 25,000 | 0 |
 | LLM Tokens Atlas | Gemini 2.5 Pro | 25,000 / 25,000 | 0 |
 
-Rosetta and MultiPL-E are identified as holdouts by the vocabulary researchers. The separate Token Count Compare corpus covers code, prose, CJK, structured text and long inputs. Counts there use the published request shape and per-profile fixed frame. Opus 4.6 WAPE fell from 16.99% to 0.013%. GPT-6's existing o200k_base estimate matched after removing the six-token Responses wrapper for all three tested IDs. This supplies evidence for keeping that mapping. GPT-6.2 has no direct measurements in these runs. [ctok fixtures](https://github.com/sanderland/ctok/tree/07b303129759284e2cc13369453b69aeb569a278/tests/fixtures) · [Token Count Compare measurements](https://github.com/williamliu-ai/token-count-compare/blob/c66f57da4ba4f9980d3002a30a448fa6fac8e143/results/verification-counts-only-2026-10-12.json)
+Rosetta and MultiPL-E are identified as holdouts by the vocabulary researchers. The separate Token Count Compare corpus covers code, prose, CJK, structured text and long inputs. Counts there use the published request shape and per-profile fixed frame. For Opus 4.6, weighted absolute percentage error fell from 16.99% with the original generic counter to 0.013% in 1.1.0 and zero in 1.29.0. GPT-6's existing o200k_base estimate matched after removing the six-token Responses wrapper for all three tested IDs. This supplies evidence for keeping that mapping. GPT-6.2 has no direct measurements in these runs. [ctok fixtures](https://github.com/sanderland/ctok/tree/07b303129759284e2cc13369453b69aeb569a278/tests/fixtures) · [Token Count Compare measurements](https://github.com/williamliu-ai/token-count-compare/blob/c66f57da4ba4f9980d3002a30a448fa6fac8e143/results/verification-counts-only-2026-10-12.json)
 
 The Atlas parquet revision contains 5,000 prompt records with 4,883 distinct raw strings, each wrapped five ways. The rows identify Opus 4.8 as the measured model. We reconstructed the five byte strings with Atlas's format wrappers and subtracted six framing tokens from the recorded Anthropic counts. Baseline WAPE was 38.08%. We applied the same comparison to Gemini 2.5 Pro using its recorded Google count directly. Its baseline WAPE was 7.04%. [Pinned measurements](https://huggingface.co/datasets/faraa2m/llm-tokens-atlas/tree/902b42fd4a1fe70c82c3fdf4f276e392b1943bd1) · [Format wrappers](https://github.com/faraa2m/llm-tokens-atlas/blob/671f47ae7296b447d4a6a262b7c976ac44661868/llm_tokens_atlas/format_wrappers.py)
 
@@ -56,4 +56,17 @@ PYTHONPATH=/path/to/llm-tokens-atlas python3 scripts/score_reconstruction.py \
   /path/to/ctok /path/to/tokwc-0.1.0 \
   --independent /path/to/token-count-compare \
   --atlas /path/to/atlas.parquet --cache ./tokenizers
+```
+
+## Claude vocabulary update in 1.29.0
+
+The legacy engine now uses 48,353 vocabulary pieces from ctok 1.4.0, including 168 additions. All 48,809 published Opus 4.5 vocabulary probes now match, up from 48,641. These are development measurements used to reconstruct the vocabulary. The replay also covers 98 independently published texts measured on four Opus versions. All 392 complete requests now match, up from 391. The corrected Markdown document used 7,561 tokens on Opus 4.6. [ctok vocabulary and probes](https://github.com/sanderland/ctok/tree/07b303129759284e2cc13369453b69aeb569a278) · [Coder’s model-by-model measurements](https://github.com/coder/ai-tokenizer/blob/6dec6199e91498937753508c6bc46599a22a6824/src/fixtures/claude-count-tokens.json)
+
+Mixed numerals, ideographic tone marks, exceptional capital letters and literal forms of Claude’s reserved XML namespace have targeted regression coverage. Of 84 public boundary cases, 79 now match, up from 36. Five cases involving a legacy conversation delimiter still overcount by one to six tokens. The result type remains an estimate. The method identifiers changed so an older calibration profile cannot silently apply to the revised engine. [Per-suite results and remaining errors](claude-vocabulary-results.json)
+
+To replay the comparison, point `LEXCOUNT_LIBRARY` at the current build and supply the compiled v1.28.0 library as the baseline. To regenerate the bundled data, run the packing script with the pinned ctok checkout on `PYTHONPATH` and the zstd CLI installed.
+
+```sh
+python scripts/score_claude_vocabulary.py --sources ./sources --fetch --baseline-library /path/to/v1.28.0-library --output ./claude-comparison.json
+PYTHONPATH=./ctok python scripts/pack_claude_legacy.py ./ctok/ctok/data/pieces_v3.json ./ctok_v3.bin.zst
 ```

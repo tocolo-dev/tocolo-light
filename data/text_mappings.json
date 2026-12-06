@@ -299,7 +299,11 @@
   "glm-5.4": {
     "artifact": "zai-org/GLM-5.3",
     "basis": "usage_fit",
-    "source": "https://huggingface.co/datasets/AJ-Gonzalez/glm-5.4-reasoning-145x/tree/92d72b08352378b68f436a27f1f61a38dbc1850b"
+    "source": "https://huggingface.co/datasets/AJ-Gonzalez/glm-5.4-reasoning-145x/tree/92d72b08352378b68f436a27f1f61a38dbc1850b",
+    "user_frame": {
+      "protocol": "glm_coding_plan_responses_default",
+      "overhead": 12
+    }
   },
   "glm-5v-turbo": {
     "artifact": "zai-org/GLM-4.5",

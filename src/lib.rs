@@ -96,7 +96,7 @@ fn claude_engine(id: &str) -> (Engine, &'static str) {
         "claude-fable-5-2" | "claude-haiku-5-5" => ClaudeVersion::V5_5,
         _ => match ClaudeVersion::for_model(id) {
             Ok(v) => v,
-            Err(_) => return (Engine::ClaudeLegacy, "ctok_v3_r1"),
+            Err(_) => return (Engine::ClaudeLegacy, "ctok_v3_r2"),
         },
     };
     (

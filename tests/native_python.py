@@ -50,6 +50,7 @@ for model in json.loads((fixtures.parents[1] / "data" / "models.json").read_byte
         for direction, rule in model["audio"].items():
             sample_rate = {
                 "fish_dac": 44100,
+                "ming_latents": 44100,
                 "breeze_codec": 24000,
                 "muse_spark_open": 24000,
                 "muse_voice_transcribe": 24000,
@@ -68,6 +69,7 @@ for model in json.loads((fixtures.parents[1] / "data" / "models.json").read_byte
                 "qwen7": 7,
                 "qwen12_5": 13,
                 "fish_dac": 22,
+                "ming_latents": 13,
                 "breeze_codec": 13,
                 "qwen_asr_flash": 13,
                 "qwen3_asr": 13,

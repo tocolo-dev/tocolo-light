@@ -1,6 +1,6 @@
 # Model inventory
 
-The catalog contains 400 case-sensitive IDs. The cohort column identifies the 152 IDs that used the generic estimator in 1.1.0. An external tokenizer must be installed to use its counts. The two diagnostic columns show exact matches divided by comparisons on the same 50 strings. One compares with a provider SDK or checkpoint, the other with archived hosted usage. A dash means the corresponding evidence is unavailable in this suite. [Diagnostic measurements](diagnostic-validation.md) · [Validation by model](proxy-coverage.md) · [Artifact hashes, revisions and terms](../data/artifacts.json)
+The catalog contains 402 case-sensitive IDs. The cohort column identifies the 152 IDs that used the generic estimator in 1.1.0. An external tokenizer must be installed to use its counts. The two diagnostic columns show exact matches divided by comparisons on the same 50 strings. One compares with a provider SDK or checkpoint, the other with archived hosted usage. A dash means the corresponding evidence is unavailable in this suite. [Diagnostic measurements](diagnostic-validation.md) · [Validation by model](proxy-coverage.md) · [Artifact hashes, revisions and terms](../data/artifacts.json)
 
 ## Audio
 
@@ -62,6 +62,8 @@ Rules apply to a single contiguous clip. [Units, sources and limits](speech-and-
 | `gpt-realtime-2.1-mini` | 10 tokens/s | 20 tokens/s |
 | `gpt-realtime-mini` | 10 tokens/s | 20 tokens/s |
 | `gradium/phonon-31m-en` | — | Estimated generated latent frames, 12.5/s |
+| `inclusionAI/Ming-3.0-tts-0.5B` | continuous latent positions per 3,528 samples at 44.1 kHz | continuous latent positions per 3,528 samples at 44.1 kHz |
+| `inclusionAI/Ming-3.0-tts-tiny` | — | continuous latent positions per 3,528 samples at 44.1 kHz |
 | `meta-models/Muse-Spark-Open-816B-A42B` | One audio position per 1,920 samples at 24 kHz, rounded up | — |
 | `mistralai/Voxtral-Small-24B-2507` | 375 positions per padded 30 s chunk | — |
 | `muse-voice-transcribe-1.0` | One acoustic token per 80 ms at 24 kHz, partial final chunk estimated | — |
@@ -96,7 +98,7 @@ Rules apply to a single contiguous clip. [Units, sources and limits](speech-and-
 
 ## Single-user prompts
 
-These IDs support one text-only user message. Eighteen Claude identifiers use the bundled Messages reconstruction. Gemini 4 Argon, Carbon and Hydrogen estimate the measured Vertex request. Seven GPT routes estimate OpenAI Responses usage and MiniMax M4 estimates plain chat usage. Six further profiles estimate specific OpenRouter provider configurations. [Cross-route replay](route-framing.md) The checkpoint entries use their default template and generation prompt. [Measurements and scope](user-messages.md)
+These IDs support one text-only user message. Eighteen Claude identifiers use the bundled Messages reconstruction. Gemini 4 Argon, Carbon and Hydrogen estimate the measured Vertex request. Seven GPT routes estimate OpenAI Responses usage and MiniMax M4 estimates plain chat usage. Six further profiles estimate specific OpenRouter provider configurations. GLM-5.4 supports the Z.ai Coding Plan Responses route. [Cross-route replay](route-framing.md) The checkpoint entries use their default template and generation prompt. [Measurements and scope](user-messages.md)
 
 - `Amazon-FMR/Ergo`
 - `Amazon-FMR/Ergo-bf16`
@@ -126,6 +128,7 @@ These IDs support one text-only user message. Eighteen Claude identifiers use th
 - `gemini-4-argon`
 - `gemini-4-carbon`
 - `gemini-4-hydrogen`
+- `glm-5.4`
 - `global.amazon.ergo-1.0`
 - `gpt-6-astra`
 - `gpt-6-luna`
@@ -173,7 +176,7 @@ These IDs support one text-only user message. Eighteen Claude identifiers use th
 | [google](#google) | 55 | 10 |
 | [gradium](#gradium) | 1 | 0 |
 | [HuggingFaceTB](#huggingfacetb) | 1 | 0 |
-| [inclusionAI](#inclusionai) | 1 | 0 |
+| [inclusionAI](#inclusionai) | 3 | 0 |
 | [intfloat](#intfloat) | 2 | 0 |
 | [meta](#meta) | 4 | 1 |
 | [meta-llama](#meta-llama) | 4 | 0 |
@@ -464,6 +467,8 @@ These IDs support one text-only user message. Eighteen Claude identifiers use th
 | Identifier | Task | Text method | External tokenizer | In cohort | SDK or checkpoint | Hosted |
 | --- | --- | --- | --- | --- | ---: | ---: |
 | `inclusionAI/Ling-3.1-flash` | reasoning | Published tokenizer | `inclusionAI/Ling-3.1-flash` | — | [50/50 checkpoint](featured-text-results.json) | — |
+| `inclusionAI/Ming-3.0-tts-0.5B` | speech_synthesis | Published tokenizer | `inclusionAI/Ming-3.0-tts-0.5B` | — | [50/50 checkpoint](featured-text-results.json) | — |
+| `inclusionAI/Ming-3.0-tts-tiny` | speech_synthesis | Published tokenizer | `inclusionAI/Ming-3.0-tts-tiny` | — | [50/50 checkpoint](featured-text-results.json) | — |
 
 ## intfloat
 

@@ -178,11 +178,11 @@
         "relative_absolute_error": 0.0
       },
       "claude-opus-4-6": {
-        "matches": 29,
+        "matches": 31,
         "n": 31,
-        "max_absolute_error": 6,
-        "mean_absolute_error": 0.22580645161290322,
-        "relative_absolute_error": 0.0001297377444166435
+        "max_absolute_error": 0,
+        "mean_absolute_error": 0.0,
+        "relative_absolute_error": 0.0
       }
     },
     "rosetta_holdout": {

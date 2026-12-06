@@ -19,10 +19,25 @@ mod stream;
 #[cfg(test)]
 mod test_cases;
 
+use std::borrow::Cow;
 use std::error::Error;
 use std::fmt;
+use std::sync::LazyLock;
 
+pub(super) use constants::is_ideographic_punctuation;
 use model::{FamilyConfig, vocabulary};
+
+/// Claude removes this reserved XML namespace before Unicode normalization.
+pub(super) fn strip_namespace(text: &str) -> Cow<'_, str> {
+    if !text.contains('<') || !text.contains(':') {
+        return Cow::Borrowed(text);
+    }
+    static NAMESPACE: LazyLock<regex::Regex> = LazyLock::new(|| {
+        // Preserve one leading slash and the required following character.
+        regex::Regex::new(r"(?i-u:<(/?)/?antml:(?:/?antml:)*)([^<>])").unwrap()
+    });
+    NAMESPACE.replace_all(text, "<${1}${2}")
+}
 
 /// Claude message-framing and whitespace rules for a shared vocabulary.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -67,11 +82,11 @@ impl ClaudeVersion {
     #[must_use]
     pub const fn encoding_name(self) -> &'static str {
         match self {
-            Self::V4_7 => "claude_v4_7",
-            Self::V4_8 => "claude_v4_8",
-            Self::V5 => "claude_v5",
-            Self::FableV5_1 => "claude_fable_v5_1",
-            Self::V5_5 => "claude_v5_5",
+            Self::V4_7 => "claude_v4_7_r2",
+            Self::V4_8 => "claude_v4_8_r2",
+            Self::V5 => "claude_v5_r2",
+            Self::FableV5_1 => "claude_fable_v5_1_r2",
+            Self::V5_5 => "claude_v5_5_r2",
         }
     }
 }
@@ -122,7 +137,7 @@ impl ClaudeTokenizer {
     #[must_use]
     pub fn token_count(self, text: &str) -> usize {
         let config = FamilyConfig::for_version(self.version);
-        config.message_overhead + engine::count(text, config, vocabulary())
+        config.message_overhead + engine::count(&strip_namespace(text), config, vocabulary())
     }
 }
 
