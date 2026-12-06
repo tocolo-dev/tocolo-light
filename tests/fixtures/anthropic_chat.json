@@ -1,0 +1,224 @@
+[
+  {
+    "source": "https://raw.githubusercontent.com/crmne/ruby_llm/a450bbe4496420904f192004f2b533cc6a93cf0f/spec/fixtures/vcr_cassettes/chat_basic_chat_functionality_anthropic_claude-haiku-4-5_can_handle_multi-turn_conversations.yml",
+    "response_id": "msg_011Ch9vrAdL6YBzdxgbZHHoe",
+    "request": {
+      "model": "claude-haiku-4-5-20251001",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Who is the creator of the programming language Ruby?"
+        }
+      ]
+    },
+    "tokens": 17
+  },
+  {
+    "source": "https://raw.githubusercontent.com/crmne/ruby_llm/a450bbe4496420904f192004f2b533cc6a93cf0f/spec/fixtures/vcr_cassettes/chat_basic_chat_functionality_anthropic_claude-haiku-4-5_can_handle_multi-turn_conversations.yml",
+    "response_id": "msg_011Ch9vrEfQnzVWoMSdCLGCE",
+    "request": {
+      "model": "claude-haiku-4-5-20251001",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Who is the creator of the programming language Ruby?"
+        },
+        {
+          "role": "assistant",
+          "content": "Yukihiro Matsumoto, often known as \"Matz,\" is the creator of the Ruby programming language. He designed Ruby in the mid-1990s in Japan, with the first version released in 1995. Matsumoto created Ruby with a focus on programmer productivity and happiness, emphasizing code readability and simplicity."
+        },
+        {
+          "role": "user",
+          "content": "What year did he create Ruby?"
+        }
+      ]
+    },
+    "tokens": 103
+  },
+  {
+    "source": "https://raw.githubusercontent.com/crmne/ruby_llm/a450bbe4496420904f192004f2b533cc6a93cf0f/spec/fixtures/vcr_cassettes/chat_basic_chat_functionality_anthropic_claude-haiku-4-5_can_have_a_basic_conversation.yml",
+    "response_id": "msg_011Ch9vr7619QNeoCw7DEfwg",
+    "request": {
+      "model": "claude-haiku-4-5-20251001",
+      "messages": [
+        {
+          "role": "user",
+          "content": "What's 2 + 2?"
+        }
+      ]
+    },
+    "tokens": 16
+  },
+  {
+    "source": "https://raw.githubusercontent.com/crmne/ruby_llm/a450bbe4496420904f192004f2b533cc6a93cf0f/spec/fixtures/vcr_cassettes/chat_basic_chat_functionality_anthropic_claude-haiku-4-5_returns_raw_responses.yml",
+    "response_id": "msg_011Ch9vr8pvygwU2auicL4gK",
+    "request": {
+      "model": "claude-haiku-4-5-20251001",
+      "messages": [
+        {
+          "role": "user",
+          "content": "What is the capital of France?"
+        }
+      ]
+    },
+    "tokens": 14
+  },
+  {
+    "source": "https://raw.githubusercontent.com/crmne/ruby_llm/a450bbe4496420904f192004f2b533cc6a93cf0f/spec/fixtures/vcr_cassettes/chat_basic_chat_functionality_anthropic_claude-haiku-4-5_successfully_uses_the_system_prompt.yml",
+    "response_id": "msg_011Ch9vrGwawR2qK65uNABic",
+    "request": {
+      "model": "claude-haiku-4-5-20251001",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Tell me about the weather."
+        }
+      ],
+      "system": "You must include the exact phrase \"XKCD7392\" somewhere in your response."
+    },
+    "tokens": 32
+  },
+  {
+    "source": "https://raw.githubusercontent.com/crmne/ruby_llm/1e5679abbe4811e04d403f41be6f6d0f724a02cc/spec/fixtures/vcr_cassettes/chat_basic_chat_functionality_anthropic_claude-haiku-4-5_can_handle_multi-turn_conversations.yml",
+    "response_id": "msg_011Ch3qMC7CyxZTEYorWKL8N",
+    "request": {
+      "model": "claude-haiku-4-5-20251001",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Who is the creator of the programming language Ruby?"
+        }
+      ]
+    },
+    "tokens": 17
+  },
+  {
+    "source": "https://raw.githubusercontent.com/crmne/ruby_llm/1e5679abbe4811e04d403f41be6f6d0f724a02cc/spec/fixtures/vcr_cassettes/chat_basic_chat_functionality_anthropic_claude-haiku-4-5_can_handle_multi-turn_conversations.yml",
+    "response_id": "msg_011Ch3qMHdqHy4iF5ZB6A6Da",
+    "request": {
+      "model": "claude-haiku-4-5-20251001",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Who is the creator of the programming language Ruby?"
+        },
+        {
+          "role": "assistant",
+          "content": "Ruby was created by **Yukihiro Matsumoto**, often known by his nickname **\"Matz\"**. He designed the language in the mid-1990s in Japan, with the first public release occurring in 1995. Matsumoto's goal was to create a language that was both powerful and enjoyable to use, balancing simplicity with functionality."
+        },
+        {
+          "role": "user",
+          "content": "What year did he create Ruby?"
+        }
+      ]
+    },
+    "tokens": 110
+  },
+  {
+    "source": "https://raw.githubusercontent.com/crmne/ruby_llm/1e5679abbe4811e04d403f41be6f6d0f724a02cc/spec/fixtures/vcr_cassettes/chat_basic_chat_functionality_anthropic_claude-haiku-4-5_can_have_a_basic_conversation.yml",
+    "response_id": "msg_011Ch3qM829Rnd4JRGJ63yPm",
+    "request": {
+      "model": "claude-haiku-4-5-20251001",
+      "messages": [
+        {
+          "role": "user",
+          "content": "What's 2 + 2?"
+        }
+      ]
+    },
+    "tokens": 16
+  },
+  {
+    "source": "https://raw.githubusercontent.com/crmne/ruby_llm/1e5679abbe4811e04d403f41be6f6d0f724a02cc/spec/fixtures/vcr_cassettes/chat_basic_chat_functionality_anthropic_claude-haiku-4-5_returns_raw_responses.yml",
+    "response_id": "msg_011Ch3qM9nJvYne9WxK9KGuT",
+    "request": {
+      "model": "claude-haiku-4-5-20251001",
+      "messages": [
+        {
+          "role": "user",
+          "content": "What is the capital of France?"
+        }
+      ]
+    },
+    "tokens": 14
+  },
+  {
+    "source": "https://raw.githubusercontent.com/crmne/ruby_llm/1e5679abbe4811e04d403f41be6f6d0f724a02cc/spec/fixtures/vcr_cassettes/chat_basic_chat_functionality_anthropic_claude-haiku-4-5_successfully_uses_the_system_prompt.yml",
+    "response_id": "msg_011Ch3qMMos2h2716YL99HAQ",
+    "request": {
+      "model": "claude-haiku-4-5-20251001",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Tell me about the weather."
+        }
+      ],
+      "system": "You must include the exact phrase \"XKCD7392\" somewhere in your response."
+    },
+    "tokens": 32
+  },
+  {
+    "source": "https://raw.githubusercontent.com/crmne/ruby_llm/a40182daea7d370ce7837436a29e22aabd5467f2/spec/fixtures/vcr_cassettes/chat_basic_chat_functionality_anthropic_claude-haiku-4-5_can_handle_multi-turn_conversations.yml",
+    "response_id": "msg_011Cfw8XHWAFaCTGWZANzuRM",
+    "request": {
+      "model": "claude-haiku-4-5-20251001",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Who is the creator of the programming language Ruby?"
+        }
+      ]
+    },
+    "tokens": 17
+  },
+  {
+    "source": "https://raw.githubusercontent.com/crmne/ruby_llm/a40182daea7d370ce7837436a29e22aabd5467f2/spec/fixtures/vcr_cassettes/chat_basic_chat_functionality_anthropic_claude-haiku-4-5_can_handle_multi-turn_conversations.yml",
+    "response_id": "msg_011Cfw8XNW46xu7xoj8MpZHp",
+    "request": {
+      "model": "claude-haiku-4-5-20251001",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Who is the creator of the programming language Ruby?"
+        },
+        {
+          "role": "assistant",
+          "content": "Yukihiro Matsumoto, often known as \"Matz,\" is the creator of the Ruby programming language. He designed Ruby in the mid-1990s (first released in 1995) with the goal of creating a language that balanced functional and imperative programming while being enjoyable to use."
+        },
+        {
+          "role": "user",
+          "content": "What year did he create Ruby?"
+        }
+      ]
+    },
+    "tokens": 95
+  },
+  {
+    "source": "https://raw.githubusercontent.com/crmne/ruby_llm/a40182daea7d370ce7837436a29e22aabd5467f2/spec/fixtures/vcr_cassettes/chat_basic_chat_functionality_anthropic_claude-haiku-4-5_can_have_a_basic_conversation.yml",
+    "response_id": "msg_011Cfw8XBynX8YYAYNiGv4PX",
+    "request": {
+      "model": "claude-haiku-4-5-20251001",
+      "messages": [
+        {
+          "role": "user",
+          "content": "What's 2 + 2?"
+        }
+      ]
+    },
+    "tokens": 16
+  },
+  {
+    "source": "https://raw.githubusercontent.com/crmne/ruby_llm/a40182daea7d370ce7837436a29e22aabd5467f2/spec/fixtures/vcr_cassettes/chat_basic_chat_functionality_anthropic_claude-haiku-4-5_returns_raw_responses.yml",
+    "response_id": "msg_011Cfw8XEyrhs791Vm9uxaHv",
+    "request": {
+      "model": "claude-haiku-4-5-20251001",
+      "messages": [
+        {
+          "role": "user",
+          "content": "What is the capital of France?"
+        }
+      ]
+    },
+    "tokens": 14
+  }
+]

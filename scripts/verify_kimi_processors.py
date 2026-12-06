@@ -12,12 +12,12 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from PIL import Image
-from transformers import AutoTokenizer
-from transformers.dynamic_module_utils import get_class_from_dynamic_module
-
 from score_hosted_probes import FIXTURES, diagnostic_texts, measured_counts, score
 from score_public_usage import ROOT, Counter
-from score_traces import REVISION as TRACE_REV, read_trace_receipt
+from score_traces import REVISION as TRACE_REV
+from score_traces import read_trace_receipt
+from transformers import AutoTokenizer
+from transformers.dynamic_module_utils import get_class_from_dynamic_module
 
 CF_REV = "d249ca92b72d010e182c746768489e7ac5e0edd6"
 K3_RECEIPTS = {

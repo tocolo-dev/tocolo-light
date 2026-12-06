@@ -23,8 +23,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings
-      - run: cargo test --locked
+      - run: cargo fmt --check && cargo clippy --locked --features cli,ffi --all-targets -- -D warnings
+      - run: cargo test --release --locked --features cli,ffi
+      - run: cargo check --locked --no-default-features --lib
       - run: python scripts/package_native.py
       - run: python -m pip install --no-index dist/*.whl && python tests/native_python.py
       - run: |
@@ -36,13 +37,53 @@ jobs:
         with:
           name: native-${{ matrix.os }}
           path: dist/
+  manylinux-wheel:
+    runs-on: ubuntu-latest
+    container: quay.io/pypa/manylinux_2_28_x86_64
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build and audit the Linux wheel
+        shell: bash
+        run: |
+          /opt/python/cp313-cp313/bin/python scripts/package_native.py --only wheel
+          auditwheel repair --plat manylinux_2_28_x86_64 --wheel-dir wheelhouse dist/*.whl
+      - name: Exercise the repaired package
+        shell: bash
+        run: |
+          /opt/python/cp313-cp313/bin/python -m venv /tmp/lexcount-consumer
+          /tmp/lexcount-consumer/bin/pip install --no-index wheelhouse/*.whl
+          /tmp/lexcount-consumer/bin/python tests/native_python.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: manylinux-x86_64
+          path: wheelhouse/*.whl
+  wasm:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: cargo build --release --locked --target wasm32-unknown-unknown --no-default-features --features wasm
+      - run: cargo install --locked wasm-bindgen-cli --version 0.2.130
+      - run: wasm-bindgen target/wasm32-unknown-unknown/release/lexcount.wasm --target nodejs --out-dir target/wasm-js
+      - run: node tests/wasm.cjs target/wasm-js/lexcount.js
+      - run: python3 scripts/package_wasm.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wasm-web
+          path: dist/lexcount-wasm-*.tgz
   asset-parity:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - run: python3 scripts/fetch_tokenizer.py Qwen/Qwen3-8B --cache .assets
-      - run: cargo run --locked --release -- --cache .assets --exact-text text Qwen/Qwen3-8B "hello world"
+      - run: cargo run --locked --release --features cli -- --cache .assets --exact-text text Qwen/Qwen3-8B "hello world"
       - run: cargo test --locked --release --test counts one_provisioned_tokenizer -- --ignored
         env:
           LEXCOUNT_TEST_CACHE: .assets
@@ -68,6 +109,12 @@ jobs:
         run: |
           python3 scripts/fetch_tokenizer.py Amazon-FMR/Ergo --cache .assets
           cargo test --locked --release --test counts ergo_checkpoint_and_bedrock_alias_counts -- --ignored
+      - name: Replay structured request profiles
+        run: |
+          cargo test --locked --release --test planning checkpoint_and_gateway_chat -- --ignored
+          cargo test --locked --release --test planning gemini_sdk_complete_requests -- --ignored
+        env:
+          LEXCOUNT_TEST_CACHE: .assets
       - name: Verify Inkling 2 checkpoint and Tinker SDK counts
         env:
           LEXCOUNT_TEST_CACHE: .assets

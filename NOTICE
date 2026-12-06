@@ -11,8 +11,9 @@ Claude estimates use cortexkit-tokens 0.2.0, Oh My Pi's Rust port, the
 Claude module adapted from tokwc 0.1.0 (docs/licenses/tokwc.txt), and
 Sander Land's reconstructed ctok vocabularies. The bundled v3 vocabulary and
 Claude stream regression fixtures use ctok v1.4.0, revision 07b303129759284e2cc13369453b69aeb569a278. See docs/licenses/ctok.txt.
-Google SentencePiece is distributed under Apache-2.0. Native packages
-include its license and the notices for its bundled dependencies.
+The portable SentencePiece backend uses sentencepiece-rs (Apache-2.0).
+The optional Google SentencePiece reference runtime is also Apache-2.0.
+Native package notices reflect the features used for the build.
 The shared evaluation prompts incorporate MIT-licensed fixtures from
 William Liu AI's token-count-compare and Jesse Weigel's token-counter.
 See docs/licenses/token-count-compare.txt and docs/licenses/token-counter.txt.
@@ -47,3 +48,7 @@ The Claude Messages comparison uses publicly recorded Cloudflare catalog example
 The Cohere Transcribe and Google Gemma 4 tokenizer files are installed separately from the revisions in data/artifacts.json under Apache-2.0. The public Braintrust Google GenAI SDK cassettes and RubyLLM cassettes used for additional verification are identified by fixture path and Git revision in docs/gemini-sdk-archive.json and docs/embedding-media-results.json.
 
 Breeze TTS 2 and Fish S2 Pro tokenizer files are provisioned separately from their pinned Hugging Face repositories. The respective upstream BreezeBlue and Fish Audio research licenses apply to those files. Refer to data/artifacts.json for the revisions.
+The GPT-4o chat example fixtures are from the OpenAI Cookbook (MIT).
+See docs/licenses/openai-cookbook.txt.
+The Haiku conversation regressions use MIT-licensed RubyLLM VCR fixtures.
+See docs/licenses/ruby-llm.txt.

@@ -1,3 +1,4 @@
+#![cfg(any(feature = "portable-spm", feature = "native-spm"))]
 use lexcount::{Counter, Error, Options, Quality, models};
 use serde_json::Value;
 use std::path::Path;

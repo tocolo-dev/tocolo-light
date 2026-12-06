@@ -4,8 +4,9 @@ import json
 import os
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Event
 
-from lexcount import Counter
+from lexcount import Counter, CounterPool, model_info, models
 
 fixtures = Path(__file__).parent / "fixtures"
 with Counter("gpt-4o", exact_text=True) as c:
@@ -95,7 +96,9 @@ for model in json.loads((fixtures.parents[1] / "data" / "models.json").read_byte
                 counter.audio(sample_rate, sample_rate, direction)["tokens"] == expected
             )
 if os.environ.get("LEXCOUNT_TEST_CACHE"):
-    with Counter("mistralai/Voxtral-4B-TTS-2603", cache=os.environ["LEXCOUNT_TEST_CACHE"]) as model:
+    with Counter(
+        "mistralai/Voxtral-4B-TTS-2603", cache=os.environ["LEXCOUNT_TEST_CACHE"]
+    ) as model:
         assert model.speech_request("Hello", "neutral_female")["tokens"] == 224
 with Counter("qwen3.8-max", cache=os.environ.get("LEXCOUNT_TEST_CACHE")) as model:
     if os.environ.get("LEXCOUNT_TEST_CACHE"):
@@ -164,7 +167,9 @@ with Counter("moonshotai/Kimi-K2.6") as k2:
 if os.environ.get("LEXCOUNT_TEST_CACHE"):
     with Counter("moonshotai/Kimi-K3", cache=os.environ["LEXCOUNT_TEST_CACHE"]) as k3:
         assert k3.user_message("<think>")["tokens"] == 91
-    with Counter("moonshotai/kimi-k3.1-pro", cache=os.environ["LEXCOUNT_TEST_CACHE"]) as gateway:
+    with Counter(
+        "moonshotai/kimi-k3.1-pro", cache=os.environ["LEXCOUNT_TEST_CACHE"]
+    ) as gateway:
         assert gateway.user_message("Hello")["tokens"] == 86
 
 if cache := os.environ.get("LEXCOUNT_TEST_CACHE"):
@@ -174,3 +179,79 @@ if cache := os.environ.get("LEXCOUNT_TEST_CACHE"):
         estimate = multi.text(" whispering nebula stardust")
         assert estimate["tokens"] == 4 and estimate["quality"] == "estimate"
         assert estimate["method"].startswith("configured:grok_ascii_words_v1:")
+
+assert any(m["id"] == "gpt-4o" for m in models())
+assert model_info("gpt-4o")["limits"]["context_window"] == 128000
+with Counter("gpt-4o") as c:
+    texts = ["a\0b", "", "hello world", "東京", ""]
+    assert c.text_batch(iter(texts)) == [c.text(t)["tokens"] for t in texts]
+    assert c.text_batch([]) == []
+    assert c.check_context(128000, 1)["context_overflow"] == 1
+    assert c.check_context(2, 1, limits={"context_window": 3})["fits"]
+    assert c.cost({"input": 1})["total_usd"] == "0.000002500000"
+    assert (
+        c.cost(
+            {"input": 1},
+            prices={"source": "private", "models": {"gpt-4o": {"input": 1}}},
+        )["total_trillionths_usd"]
+        == "1"
+    )
+    assert c.plan_batch([3, 1], max_items=2, max_tokens=4) == [
+        {"items": [0, 1], "tokens": 4}
+    ]
+    for case in json.loads((fixtures / "openai_chat.json").read_text()):
+        assert c.chat(case["request"])["tokens"] == case["tokens"]
+    img = fixtures / "square.png"
+    assert c.image_bytes(memoryview(img.read_bytes())) == c.image_file(img)
+with Counter("gemini-embedding-2") as c:
+    pdf = fixtures / "two-pages.pdf"
+    assert c.pdf_bytes(pdf.read_bytes()) == c.pdf(pdf)
+    wav = fixtures / "silence.wav"
+    assert c.wav_bytes(wav.read_bytes(), "input") == c.wav_file(wav, "input")
+
+with CounterPool(os.environ.get("LEXCOUNT_TEST_CACHE", ".")) as pool:
+    scalar = pool.open("gpt-4o", exact_text=True)
+    if os.environ.get("LEXCOUNT_TEST_CACHE"):
+        with pool.open("gemini-2.5-pro") as c:
+            for case in json.loads((fixtures / "gemini_chat.json").read_bytes()):
+                assert c.gemini_request(case["request"])["tokens"] == case["tokens"]
+with scalar:
+    parts = scalar.chunks("hello 東京 hello 🧪", 4)
+    assert "".join(parts) == "hello 東京 hello 🧪"
+    assert all(n <= 4 for n in scalar.text_batch(parts))
+
+# Hold a read lease across close to deterministically exercise close-versus-call ordering.
+
+leased = Counter("gpt-4o")
+started, proceed, closing = Event(), Event(), Event()
+
+
+def hold():
+    with leased._use():
+        started.set()
+        assert proceed.wait(10)
+
+
+def close():
+    closing.set()
+    leased.close()
+
+
+with ThreadPoolExecutor(2) as workers:
+    reader = workers.submit(hold)
+    assert started.wait(10)
+    writer = workers.submit(close)
+    assert closing.wait(10) and not writer.done()
+    proceed.set()
+    reader.result(timeout=10)
+    writer.result(timeout=10)
+try:
+    leased.text("after close")
+except ValueError:
+    pass
+else:
+    raise AssertionError("closed counter accepted a call")
+
+with Counter("claude-haiku-4-5-20251001") as haiku:
+    for row in json.loads((fixtures / "anthropic_chat.json").read_bytes()):
+        assert haiku.anthropic_messages(row["request"])["tokens"] == row["tokens"]

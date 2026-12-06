@@ -1,3 +1,4 @@
+#![cfg(feature = "media")]
 use lexcount::{Counter, Detail, Error, Options, Quality, artifact, models};
 use serde_json::Value;
 use std::{collections::HashSet, path::Path};

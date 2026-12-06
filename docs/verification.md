@@ -1,5 +1,55 @@
 # Release verification
 
+## 2.0.0
+
+All **100 Rust checks** passed locally on macOS arm64 with the full tokenizer cache, including the documentation example. Both native bindings passed their installed-package suites.
+
+### Tokenizer fidelity and performance
+
+The portable Rust implementation matched the Google reference on all **7,935** comparisons across the six pinned SentencePiece files. Each file received 148 common, diagnostic and golden inputs, five additional boundary cases, and one contextual example for every user-defined symbol in that vocabulary. The per-file totals differ because the numbers of symbols differ. A separate mixed-Unicode stress run matched on 3,000 generated inputs per artifact.
+
+Both backend builds also reproduced **25,000 of 25,000** archived Gemini 2.5 Pro input counts. This is the Atlas corpus of 5,000 records with five serializations per record. In a warm single-batch replay on macOS arm64, the Rust backend took 6.51 seconds and the C++ reference took 10.58 seconds. A second run against the packaged wheel took 6.60 seconds in Rust and 10.11 seconds with the reference. Those measurements cover the tokenizer and Python binding calls after preparation. [Atlas data and wrapper revisions](reconstruction.md) · [Comparison harness](../scripts/verify_portable_spm.py)
+
+For 1,024 short GPT-4o strings, a warm Python batch call took **0.356 ms**. Returning a rich result per item through the scalar binding took 1.454 ms. The original tagged JSON request path took 3.641 ms. Each measurement is the median of seven runs of ten batches under Python 3.13.1 on macOS arm64. Each batch repeats `["hello", "hello world", "Café 南山", "a\0b"]` 256 times. All three paths returned identical counts.
+
+### Structured request evidence
+
+| Reference | Independent inputs | Result |
+| --- | ---: | --- |
+| GPT-4o Cookbook examples | 2 | Both public totals matched. The six-message example counts 124, the function definition example 101. The same examples are exercised on three catalog IDs. [Source](https://developers.openai.com/cookbook/examples/how_to_count_tokens_with_tiktoken) |
+| Amazon Ergo checkpoint template | 24 | All matched Amazon's pinned Jinja renderer with its tokenizer. The same fixtures exercise three checkpoint IDs and three hosted aliases. [Fixtures](../tests/fixtures/ergo_chat.json) |
+| Google Gen AI SDK | 15 | All matched the pinned local SDK. Inputs cover independent text parts, system instructions, function history, declarations and output schemas. The same fixtures exercise 16 IDs sharing the SDK tokenizer. [SDK revision](https://github.com/googleapis/python-genai/blob/d4c3c9efa278a0022392baf8386b0a0e4dec5125/google/genai/local_tokenizer.py) |
+| Anthropic Haiku 4.5 Messages | 14 distinct response IDs | All matched recorded input usage from three RubyLLM revisions. Nine were ordinary single-user requests, two included a system prompt, and three contained a user/assistant/user exchange. The three exchanges share user prompts and have distinct assistant replies. [Requests, response IDs and source URLs](../tests/fixtures/anthropic_chat.json) |
+
+To replay the upstream references, supply the pinned Ergo Jinja file and verified cache to `scripts/verify_request_profiles.py` with Python Transformers, Tokenizers and the linked Google SDK revision installed. The fixture-based Rust tests need no SDK installation. All hosted measurements in this release came from public recordings. [Independent SDK replay](../scripts/verify_request_profiles.py)
+
+### Running the checks
+
+```sh
+cargo test --locked --release --features cli,ffi --all-targets -- --include-ignored
+cargo test --locked --release --doc
+cargo clippy --locked --all-targets --features cli,ffi -- -D warnings
+cargo check --locked --no-default-features --lib
+```
+
+Set `LEXCOUNT_TEST_CACHE` to the complete cache for ignored tests. For the cross-backend comparison, save the FFI shared library produced by each Cargo command to a different path before the next build. Run the Python adapter from this checkout.
+
+```sh
+cargo build --locked --release --lib --no-default-features --features ffi,native-spm
+cargo build --locked --release --lib --no-default-features --features ffi,portable-spm
+PYTHONPATH=bindings/python python3 scripts/verify_portable_spm.py \
+  --native /path/to/reference-library --portable /path/to/portable-library \
+  --cache /path/to/tokenizers --diagnostics /path/to/diagnostic-sources --atlas /path/to/atlas.parquet --stress
+```
+
+The parity harness uses Python SentencePiece, protobuf and the zstd CLI. The archive replay additionally uses PyArrow and the Atlas format wrapper. A new counter pool verifies a digest when loading each engine. Tests exercise failed and repaired loads, shared snapshots, UTF-8 batch errors, close during concurrent use, fitting bounds, unknown rates, exact decimal amounts, and disjoint chunk reconstruction.
+
+The macOS arm64 wheel and native npm package were built and installed in clean consumers. The browser npm package was loaded in headless Chrome and its WebAssembly also ran under Node. The native and browser TypeScript declarations compiled together in strict mode. A compiled C consumer used the shipped header, closed a pool and counted a batch through the surviving handle. CI includes Linux, Windows, macOS, WebAssembly and a manylinux 2.28 wheel-repair job. Linux and Windows execution awaits a CI run. [Workflow](../.github/workflows/ci.yml)
+
+### Remaining roadmap work
+
+Anthropic tools and longer conversations, generalized tool-call histories across providers, new vision/video profiles and compressed-audio duration probing remain open. Streaming text deltas need a verified boundary algorithm for the selected tokenizer. Batch planning currently supports independent token and item caps. The platform-specific native npm archives still require the matching host package. [Supplied roadmap](../ROADMAP.md)
+
 ## 1.33.0
 
 All 87 Rust checks passed on macOS arm64 with the tokenizer assets installed, including the documentation example. Rustfmt, Clippy and crate packaging passed. Clean installations of the Python wheel and Node tarball exercised all 80 audio input and 42 audio output profiles, the Canary locator and the inherited Grok estimate. Across 15 common clip durations, the WAV and sample-frame entry points agreed on 1,814 counts and 16 expected rejections. [Audio fixture results](multimodal-recordings.json)

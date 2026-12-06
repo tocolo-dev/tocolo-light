@@ -40,7 +40,7 @@ impl Counter {
         let positions = voices
             .get(voice)
             .ok_or_else(|| Error::Invalid(format!("unknown preset voice {voice}")))?;
-        if !matches!(self.engine, Engine::Ranked(_)) {
+        if !matches!(self.engine.as_ref(), Engine::Ranked(_)) {
             return Err(Error::Artifact(format!(
                 "install the speech tokenizer for {}",
                 self.model.id
@@ -59,7 +59,7 @@ impl Counter {
     /// Checkpoint templates include the generation prompt. External vocabulary profiles require the pinned tokenizer.
     pub fn user_message(&self, text: &str) -> Result<Count, Error> {
         if self.model.single_user {
-            let claude_tokens = match &self.engine {
+            let claude_tokens = match self.engine.as_ref() {
                 Engine::ClaudeModern(tokenizer) => Some(tokenizer.token_count(text) as u64),
                 Engine::ClaudeLegacy => Some(crate::claude_legacy::message_count(text)),
                 _ => None,
@@ -76,7 +76,7 @@ impl Counter {
             }
         }
         if let Some(frame) = crate::catalog::observed_user_frame(self.model) {
-            if self.model.artifact.is_some() && matches!(self.engine, Engine::Bpe(_)) {
+            if self.model.artifact.is_some() && matches!(self.engine.as_ref(), Engine::Bpe(_)) {
                 return Err(Error::Artifact(format!(
                     "install the tokenizer for {}",
                     self.model.id
@@ -98,7 +98,7 @@ impl Counter {
                 Error::Unsupported(format!("single-user template for {}", self.model.id))
             })?;
         let trim = |c: char| c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c);
-        let (content, prefix) = match (&self.engine, profile.style) {
+        let (content, prefix) = match (self.engine.as_ref(), profile.style) {
             (Engine::Kimi(bpe), TemplateStyle::KimiK2) => (
                 crate::ranked::kimi_k2_message_content(bpe, text) as u64,
                 "single_user:kimi_k2",
@@ -110,6 +110,7 @@ impl Counter {
             (Engine::Ranked(_), TemplateStyle::MistralTekken) => {
                 (self.text(text)?.tokens, "single_user:mistral_common")
             }
+            #[cfg(any(feature = "native-spm", feature = "portable-spm"))]
             (Engine::Gemini4(sp), TemplateStyle::Gemini4Vertex) => {
                 if text.is_empty() {
                     return Err(Error::Invalid("empty Gemini user message".into()));

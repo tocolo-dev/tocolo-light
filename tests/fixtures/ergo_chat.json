@@ -1,0 +1,438 @@
+[
+  {
+    "request": {
+      "messages": [
+        {
+          "role": "user",
+          "content": ""
+        }
+      ]
+    },
+    "tokens": 48
+  },
+  {
+    "request": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "hello"
+        }
+      ]
+    },
+    "tokens": 49
+  },
+  {
+    "request": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "\n日本語🧪\u0000"
+        }
+      ]
+    },
+    "tokens": 52
+  },
+  {
+    "request": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "<ctrl0><ctrl100>"
+        }
+      ]
+    },
+    "tokens": 50
+  },
+  {
+    "request": {
+      "messages": [
+        {
+          "role": "user",
+          "content": ""
+        },
+        {
+          "role": "assistant",
+          "content": " yes. ",
+          "reasoning_content": "🍎\n"
+        },
+        {
+          "role": "user",
+          "content": "next?"
+        }
+      ]
+    },
+    "tokens": 65
+  },
+  {
+    "request": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "hello"
+        },
+        {
+          "role": "assistant",
+          "content": " yes. ",
+          "reasoning_content": "🍎\n"
+        },
+        {
+          "role": "user",
+          "content": "next?"
+        }
+      ]
+    },
+    "tokens": 66
+  },
+  {
+    "request": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "\n日本語🧪\u0000"
+        },
+        {
+          "role": "assistant",
+          "content": " yes. ",
+          "reasoning_content": "🍎\n"
+        },
+        {
+          "role": "user",
+          "content": "next?"
+        }
+      ]
+    },
+    "tokens": 69
+  },
+  {
+    "request": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "<ctrl0><ctrl100>"
+        },
+        {
+          "role": "assistant",
+          "content": " yes. ",
+          "reasoning_content": "🍎\n"
+        },
+        {
+          "role": "user",
+          "content": "next?"
+        }
+      ]
+    },
+    "tokens": 67
+  },
+  {
+    "request": {
+      "messages": [
+        {
+          "role": "system",
+          "content": " Follow the rules.\n"
+        },
+        {
+          "role": "user",
+          "content": ""
+        }
+      ]
+    },
+    "tokens": 16
+  },
+  {
+    "request": {
+      "messages": [
+        {
+          "role": "system",
+          "content": " Follow the rules.\n"
+        },
+        {
+          "role": "user",
+          "content": "hello"
+        }
+      ]
+    },
+    "tokens": 17
+  },
+  {
+    "request": {
+      "messages": [
+        {
+          "role": "system",
+          "content": " Follow the rules.\n"
+        },
+        {
+          "role": "user",
+          "content": "\n日本語🧪\u0000"
+        }
+      ]
+    },
+    "tokens": 20
+  },
+  {
+    "request": {
+      "messages": [
+        {
+          "role": "system",
+          "content": " Follow the rules.\n"
+        },
+        {
+          "role": "user",
+          "content": "<ctrl0><ctrl100>"
+        }
+      ]
+    },
+    "tokens": 18
+  },
+  {
+    "request": {
+      "messages": [
+        {
+          "role": "system",
+          "content": " Follow the rules.\n"
+        },
+        {
+          "role": "user",
+          "content": ""
+        },
+        {
+          "role": "assistant",
+          "content": " yes. ",
+          "reasoning_content": "🍎\n"
+        },
+        {
+          "role": "user",
+          "content": "next?"
+        }
+      ]
+    },
+    "tokens": 33
+  },
+  {
+    "request": {
+      "messages": [
+        {
+          "role": "system",
+          "content": " Follow the rules.\n"
+        },
+        {
+          "role": "user",
+          "content": "hello"
+        },
+        {
+          "role": "assistant",
+          "content": " yes. ",
+          "reasoning_content": "🍎\n"
+        },
+        {
+          "role": "user",
+          "content": "next?"
+        }
+      ]
+    },
+    "tokens": 34
+  },
+  {
+    "request": {
+      "messages": [
+        {
+          "role": "system",
+          "content": " Follow the rules.\n"
+        },
+        {
+          "role": "user",
+          "content": "\n日本語🧪\u0000"
+        },
+        {
+          "role": "assistant",
+          "content": " yes. ",
+          "reasoning_content": "🍎\n"
+        },
+        {
+          "role": "user",
+          "content": "next?"
+        }
+      ]
+    },
+    "tokens": 37
+  },
+  {
+    "request": {
+      "messages": [
+        {
+          "role": "system",
+          "content": " Follow the rules.\n"
+        },
+        {
+          "role": "user",
+          "content": "<ctrl0><ctrl100>"
+        },
+        {
+          "role": "assistant",
+          "content": " yes. ",
+          "reasoning_content": "🍎\n"
+        },
+        {
+          "role": "user",
+          "content": "next?"
+        }
+      ]
+    },
+    "tokens": 35
+  },
+  {
+    "request": {
+      "messages": [
+        {
+          "role": "developer",
+          "content": " Follow the rules.\n"
+        },
+        {
+          "role": "user",
+          "content": ""
+        }
+      ]
+    },
+    "tokens": 16
+  },
+  {
+    "request": {
+      "messages": [
+        {
+          "role": "developer",
+          "content": " Follow the rules.\n"
+        },
+        {
+          "role": "user",
+          "content": "hello"
+        }
+      ]
+    },
+    "tokens": 17
+  },
+  {
+    "request": {
+      "messages": [
+        {
+          "role": "developer",
+          "content": " Follow the rules.\n"
+        },
+        {
+          "role": "user",
+          "content": "\n日本語🧪\u0000"
+        }
+      ]
+    },
+    "tokens": 20
+  },
+  {
+    "request": {
+      "messages": [
+        {
+          "role": "developer",
+          "content": " Follow the rules.\n"
+        },
+        {
+          "role": "user",
+          "content": "<ctrl0><ctrl100>"
+        }
+      ]
+    },
+    "tokens": 18
+  },
+  {
+    "request": {
+      "messages": [
+        {
+          "role": "developer",
+          "content": " Follow the rules.\n"
+        },
+        {
+          "role": "user",
+          "content": ""
+        },
+        {
+          "role": "assistant",
+          "content": " yes. ",
+          "reasoning_content": "🍎\n"
+        },
+        {
+          "role": "user",
+          "content": "next?"
+        }
+      ]
+    },
+    "tokens": 33
+  },
+  {
+    "request": {
+      "messages": [
+        {
+          "role": "developer",
+          "content": " Follow the rules.\n"
+        },
+        {
+          "role": "user",
+          "content": "hello"
+        },
+        {
+          "role": "assistant",
+          "content": " yes. ",
+          "reasoning_content": "🍎\n"
+        },
+        {
+          "role": "user",
+          "content": "next?"
+        }
+      ]
+    },
+    "tokens": 34
+  },
+  {
+    "request": {
+      "messages": [
+        {
+          "role": "developer",
+          "content": " Follow the rules.\n"
+        },
+        {
+          "role": "user",
+          "content": "\n日本語🧪\u0000"
+        },
+        {
+          "role": "assistant",
+          "content": " yes. ",
+          "reasoning_content": "🍎\n"
+        },
+        {
+          "role": "user",
+          "content": "next?"
+        }
+      ]
+    },
+    "tokens": 37
+  },
+  {
+    "request": {
+      "messages": [
+        {
+          "role": "developer",
+          "content": " Follow the rules.\n"
+        },
+        {
+          "role": "user",
+          "content": "<ctrl0><ctrl100>"
+        },
+        {
+          "role": "assistant",
+          "content": " yes. ",
+          "reasoning_content": "🍎\n"
+        },
+        {
+          "role": "user",
+          "content": "next?"
+        }
+      ]
+    },
+    "tokens": 35
+  }
+]

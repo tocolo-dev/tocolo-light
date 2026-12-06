@@ -12,6 +12,38 @@ use std::{
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 enum Request {
+    CheckContext {
+        input_tokens: u64,
+        reserved_output: u64,
+        limits: Option<crate::ModelLimits>,
+    },
+    Cost {
+        usage: crate::Usage,
+        prices: Option<crate::PriceSheet>,
+    },
+    PlanBatch {
+        tokens: Vec<u64>,
+        planner: crate::BatchPlanner,
+        order: crate::BatchOrder,
+    },
+    Truncate {
+        text: String,
+        budget: u64,
+    },
+    Chunks {
+        text: String,
+        budget: u64,
+    },
+    #[serde(rename = "gemini_request")]
+    Gemini {
+        request: Box<crate::GeminiRequest>,
+    },
+    AnthropicMessages {
+        request: crate::AnthropicMessages,
+    },
+    Chat {
+        request: crate::ChatRequest,
+    },
     Text {
         text: String,
         calibration: Option<crate::Calibration>,
@@ -52,6 +84,32 @@ enum Request {
 fn dispatch(counter: &Counter, input: &str) -> Result<Value, Error> {
     let req: Request = serde_json::from_str(input).map_err(|e| Error::Invalid(e.to_string()))?;
     Ok(match req {
+        Request::CheckContext {
+            input_tokens,
+            reserved_output,
+            limits,
+        } => json!(
+            limits
+                .or(counter.model().limits)
+                .unwrap_or_default()
+                .check(input_tokens, reserved_output)?
+        ),
+        Request::Cost { usage, prices } => json!(
+            prices
+                .as_ref()
+                .unwrap_or_else(|| crate::PriceSheet::bundled())
+                .estimate(&counter.model().id, &usage)?
+        ),
+        Request::PlanBatch {
+            tokens,
+            planner,
+            order,
+        } => json!(planner.plan(&tokens, order)?),
+        Request::Truncate { text, budget } => json!(counter.truncate(&text, budget)?),
+        Request::Chunks { text, budget } => json!(counter.chunks(&text, budget)?),
+        Request::Gemini { request } => json!(counter.gemini_request(&request)?),
+        Request::AnthropicMessages { request } => json!(counter.anthropic_messages(&request)?),
+        Request::Chat { request } => json!(counter.chat(&request)?),
         Request::Text { text, calibration } => json!(match calibration {
             Some(profile) => counter.calibrated_text(&text, &profile)?,
             None => counter.text(&text)?,
@@ -73,7 +131,7 @@ fn dispatch(counter: &Counter, input: &str) -> Result<Value, Error> {
             direction,
         } => json!(counter.audio(frames, sample_rate, direction)?),
         Request::WavFile { path, direction } => json!(counter.wav_file(path, direction)?),
-        Request::PdfFile { path } => json!(counter.pdf(&std::fs::read(path)?)?),
+        Request::PdfFile { path } => json!(counter.pdf_file(path)?),
     })
 }
 
@@ -127,6 +185,44 @@ pub unsafe extern "C" fn lexcount_v1_open(
     }
 }
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn lexcount_v2_pool_new(
+    cache: *const c_char,
+    out: *mut *mut crate::CounterPool,
+) -> *mut c_char {
+    status(trap(|| {
+        let dest = unsafe { out.as_mut() }
+            .ok_or_else(|| Error::Invalid("null pool destination".into()))?;
+        *dest = ptr::null_mut();
+        *dest = Box::into_raw(Box::new(crate::CounterPool::new(unsafe { string(cache)? })));
+        Ok(())
+    }))
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn lexcount_v2_pool_open(
+    pool: *const crate::CounterPool,
+    id: *const c_char,
+    strict: u8,
+    out: *mut *mut Counter,
+) -> *mut c_char {
+    status(trap(|| {
+        let dest = unsafe { out.as_mut() }
+            .ok_or_else(|| Error::Invalid("null counter destination".into()))?;
+        *dest = ptr::null_mut();
+        let pool = unsafe { pool.as_ref() }.ok_or_else(|| Error::Invalid("closed pool".into()))?;
+        *dest = Box::into_raw(Box::new(pool.open(unsafe { string(id)? }, strict != 0)?));
+        Ok(())
+    }))
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn lexcount_v2_pool_close(pool: *mut crate::CounterPool) {
+    if !pool.is_null() {
+        drop(unsafe { Box::from_raw(pool) });
+    }
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn lexcount_v1_count(
     handle: *const Counter,
     request: *const c_char,
@@ -175,5 +271,164 @@ pub unsafe extern "C" fn lexcount_v1_text(
     }) {
         Ok(v) => output(v),
         Err(e) => output(json!({"error":e.to_string()})),
+    }
+}
+
+unsafe fn buffer<'a>(p: *const u8, len: usize) -> Result<&'a [u8], Error> {
+    if len == 0 {
+        return Ok(&[]);
+    }
+    if p.is_null() || len > isize::MAX as usize {
+        return Err(Error::Invalid("invalid byte buffer".into()));
+    }
+    Ok(unsafe { std::slice::from_raw_parts(p, len) })
+}
+fn status(result: Result<(), Error>) -> *mut c_char {
+    match result {
+        Ok(()) => ptr::null_mut(),
+        Err(e) => output(json!({"error":e.to_string()})),
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn lexcount_v2_text_tokens(
+    handle: *const Counter,
+    data: *const u8,
+    len: usize,
+    out: *mut u64,
+) -> *mut c_char {
+    status(trap(|| {
+        let counter =
+            unsafe { handle.as_ref() }.ok_or_else(|| Error::Invalid("closed counter".into()))?;
+        let dest = unsafe { out.as_mut() }.ok_or_else(|| Error::Invalid("null output".into()))?;
+        let text = std::str::from_utf8(unsafe { buffer(data, len)? })
+            .map_err(|e| Error::Invalid(e.to_string()))?;
+        *dest = counter.text_tokens(text)?;
+        Ok(())
+    }))
+}
+
+/// Each end offset is relative to the beginning of the packed UTF-8 buffer.
+/// Output is committed only after the entire input succeeds.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn lexcount_v2_text_batch(
+    handle: *const Counter,
+    data: *const u8,
+    len: usize,
+    ends: *const usize,
+    n: usize,
+    out: *mut u64,
+) -> *mut c_char {
+    status(trap(|| {
+        let counter =
+            unsafe { handle.as_ref() }.ok_or_else(|| Error::Invalid("closed counter".into()))?;
+        let bytes = unsafe { buffer(data, len)? };
+        let text = std::str::from_utf8(bytes).map_err(|e| Error::Invalid(e.to_string()))?;
+        if n == 0 && len == 0 {
+            return Ok(());
+        }
+        if n == 0 || ends.is_null() || out.is_null() || n > isize::MAX as usize / 8 {
+            return Err(Error::Invalid("invalid batch buffers".into()));
+        }
+        let ends = unsafe { std::slice::from_raw_parts(ends, n) };
+        if ends.last() != Some(&len) {
+            return Err(Error::Invalid("incomplete batch offsets".into()));
+        }
+        let mut counts = Vec::with_capacity(n);
+        let mut start = 0;
+        for &end in ends {
+            let input = text
+                .get(start..end)
+                .ok_or_else(|| Error::Invalid("invalid UTF-8 batch offsets".into()))?;
+            counts.push(counter.text_tokens(input)?);
+            start = end;
+        }
+        unsafe { ptr::copy_nonoverlapping(counts.as_ptr(), out, n) };
+        Ok(())
+    }))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn lexcount_v2_models() -> *mut c_char {
+    output(json!(crate::models()))
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn lexcount_v2_model_info(id: *const c_char) -> *mut c_char {
+    match trap(|| {
+        let id = unsafe { string(id)? };
+        crate::model(id).ok_or_else(|| Error::UnknownModel(id.into()))
+    }) {
+        Ok(model) => output(json!(model)),
+        Err(e) => output(json!({"error":e.to_string()})),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+enum Media {
+    Image {
+        #[serde(default)]
+        detail: Detail,
+    },
+    Wav {
+        direction: AudioDirection,
+    },
+    Pdf {},
+}
+
+/// Borrow the encoded bytes for the duration of this call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn lexcount_v2_media(
+    handle: *const Counter,
+    data: *const u8,
+    len: usize,
+    options: *const c_char,
+) -> *mut c_char {
+    match trap(|| {
+        let counter =
+            unsafe { handle.as_ref() }.ok_or_else(|| Error::Invalid("closed counter".into()))?;
+        let bytes = unsafe { buffer(data, len)? };
+        let media: Media = serde_json::from_str(unsafe { string(options)? })
+            .map_err(|e| Error::Invalid(e.to_string()))?;
+        Ok(match media {
+            Media::Image { detail } => json!(counter.image_bytes(bytes, detail)?),
+            Media::Wav { direction } => json!(counter.wav_bytes(bytes, direction)?),
+            Media::Pdf {} => json!(counter.pdf(bytes)?),
+        })
+    }) {
+        Ok(value) => output(value),
+        Err(e) => output(json!({"error":e.to_string()})),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn failed_batch_never_partially_writes_native_outputs() {
+        let c = Counter::new("gpt-4o", Options::default()).unwrap();
+        let mut counts = [91, 92];
+        let bytes = "aé".as_bytes();
+        for ends in [[1, 2], [2, 3], [3, 2], [4, 3]] {
+            let error = unsafe {
+                lexcount_v2_text_batch(
+                    &c,
+                    bytes.as_ptr(),
+                    bytes.len(),
+                    ends.as_ptr(),
+                    2,
+                    counts.as_mut_ptr(),
+                )
+            };
+            assert!(!error.is_null());
+            unsafe { lexcount_v1_free(error) };
+            assert_eq!(counts, [91, 92]);
+        }
+        let mut out = 42;
+        let error = unsafe { lexcount_v2_text_tokens(&c, [0xff].as_ptr(), 1, &mut out) };
+        assert!(!error.is_null());
+        unsafe { lexcount_v1_free(error) };
+        assert_eq!(out, 42);
     }
 }

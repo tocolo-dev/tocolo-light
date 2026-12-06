@@ -1,11 +1,13 @@
 use crate::{Count, Counter, Error, Quality};
 use serde::{Deserialize, Serialize};
+#[cfg(feature = "wav")]
 use std::{
     io::{Read, Seek, SeekFrom},
     path::Path,
 };
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, clap::ValueEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "cli", derive(clap::ValueEnum))]
 #[serde(rename_all = "lowercase")]
 pub enum AudioDirection {
     Input,
@@ -397,13 +399,30 @@ impl Counter {
     }
 
     /// Count a PCM or IEEE-float WAVE clip from its header.
+    #[cfg(feature = "wav")]
     pub fn wav_file(
         &self,
         path: impl AsRef<Path>,
         direction: AudioDirection,
     ) -> Result<Count, Error> {
         let file = std::fs::File::open(path)?;
-        let (spec, duration) = wav_layout(file)?;
+        let size = file.metadata()?.len();
+        self.wav_reader(std::io::BufReader::new(file), size, direction)
+    }
+
+    #[cfg(feature = "wav")]
+    pub fn wav_bytes(&self, bytes: &[u8], direction: AudioDirection) -> Result<Count, Error> {
+        self.wav_reader(std::io::Cursor::new(bytes), bytes.len() as u64, direction)
+    }
+
+    #[cfg(feature = "wav")]
+    fn wav_reader(
+        &self,
+        reader: impl Read + Seek,
+        size: u64,
+        direction: AudioDirection,
+    ) -> Result<Count, Error> {
+        let (spec, duration) = wav_layout(reader, size)?;
         if spec.channels != 1
             && matches!(
                 self.model.audio.as_ref().and_then(|a| match direction {
@@ -438,9 +457,8 @@ impl Counter {
 /// Some pipe writers leave both the RIFF and data sizes at 0xffffffff.
 /// In that case the terminal data chunk runs to EOF. Give hound the actual
 /// length so it can validate the format, block alignment and number of frames.
-fn wav_layout(file: std::fs::File) -> Result<(hound::WavSpec, u32), Error> {
-    let size = file.metadata()?.len();
-    let mut reader = std::io::BufReader::new(file);
+#[cfg(feature = "wav")]
+fn wav_layout(mut reader: impl Read + Seek, size: u64) -> Result<(hound::WavSpec, u32), Error> {
     let invalid = |e: hound::Error| Error::Invalid(format!("invalid WAV: {e}"));
     let riff_size = hound::read_wave_header(&mut reader).map_err(invalid)?;
     loop {

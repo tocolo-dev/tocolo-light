@@ -5,7 +5,7 @@ import { pathToFileURL, fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
 // Resolve the installed package from the caller's clean consumer directory.
 const require = createRequire(resolve('package.json'));
-const { Counter } = await import(pathToFileURL(require.resolve('lexcount-native')));
+const { Counter, CounterPool, models, modelInfo } = await import(pathToFileURL(require.resolve('lexcount-native')));
 const c = new Counter('gpt-4o', { exactText: true });
 for (const text of ['', 'hello world', 'a\0b', '🧪 فارسی']) {
   assert.deepEqual(c.text(text), c.count({op:'text', text}));
@@ -164,3 +164,38 @@ if (process.env.LEXCOUNT_TEST_CACHE) {
   assert.match(estimate.method, /^configured:grok_ascii_words_v1:/);
   multi.close();
 }
+
+const fixture = name => fileURLToPath(new URL('./fixtures/' + name, import.meta.url));
+assert.ok(models().some(m => m.id === 'gpt-4o'));
+assert.equal(modelInfo('gpt-4o').limits.context_window,128000);
+const chat = new Counter('gpt-4o');
+const strings = ['', 'a\0b', '東京', '', 'hello world'];
+assert.deepEqual(chat.textBatch(strings),strings.map(s => chat.text(s).tokens));
+assert.deepEqual(chat.textBatch([]),[]);
+assert.throws(() => chat.textBatch({}));
+assert.equal(chat.checkContext(128000,1).context_overflow,1);
+assert.equal(chat.cost({input:1}).total_usd,'0.000002500000');
+assert.deepEqual(chat.planBatch([3,1], {max_items:2,max_tokens:4}),[{items:[0,1],tokens:4}]);
+for (const item of JSON.parse(readFileSync(fixture('openai_chat.json')))) assert.equal(chat.chat(item.request).tokens,item.tokens);
+assert.deepEqual(chat.imageBytes(readFileSync(fixture('square.png'))),chat.imageFile(fixture('square.png')));
+chat.close();
+const media = new Counter('gemini-embedding-2');
+assert.deepEqual(media.pdfBytes(readFileSync(fixture('two-pages.pdf'))),media.pdf(fixture('two-pages.pdf')));
+assert.deepEqual(media.wavBytes(readFileSync(fixture('silence.wav')),'input'),media.wavFile(fixture('silence.wav'),'input'));
+media.close();
+
+const pool = new CounterPool(process.env.LEXCOUNT_TEST_CACHE ?? '.');
+const pooled = pool.open('gpt-4o',{exactText:true});
+if (process.env.LEXCOUNT_TEST_CACHE) {
+  const gem = pool.open('gemini-2.5-pro');
+  for (const item of JSON.parse(readFileSync(fixture('gemini_chat.json')))) assert.equal(gem.geminiRequest(item.request).tokens,item.tokens);
+  gem.close();
+}
+pool.close();
+assert.throws(() => pool.open('gpt-4o'),/closed/);
+assert.deepEqual(pooled.chunks('hello world',1),['hello',' world']);
+pooled.close();
+
+const haiku=new Counter('claude-haiku-4-5-20251001');
+for(const row of JSON.parse(readFileSync(fixture('anthropic_chat.json')))) assert.equal(haiku.anthropicMessages(row.request).tokens,row.tokens);
+haiku.close();

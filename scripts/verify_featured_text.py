@@ -6,10 +6,9 @@ import json
 from pathlib import Path
 
 import sentencepiece
-from tokenizers import Tokenizer
-
 from score_hosted_probes import diagnostic_texts
 from score_public_usage import ROOT, Counter
+from tokenizers import Tokenizer
 
 
 def main():
@@ -69,7 +68,7 @@ def main():
 
             tokenizer = Tekkenizer.from_file(path)
 
-            def encode(text):
+            def encode(text, tokenizer=tokenizer):
                 return tokenizer.encode(text, bos=False, eos=False)
 
         else:
@@ -83,7 +82,7 @@ def main():
             tokenizer.no_padding()
             tokenizer.no_truncation()
 
-            def encode(text):
+            def encode(text, tokenizer=tokenizer):
                 return tokenizer.encode(text, add_special_tokens=False).ids
 
         with Counter(model, cache=args.cache) as counter:

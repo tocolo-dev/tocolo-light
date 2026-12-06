@@ -1,3 +1,4 @@
+#![cfg(feature = "wav")]
 use lexcount::{
     AudioDirection::{Input, Output},
     Counter, Error, Options, Quality,

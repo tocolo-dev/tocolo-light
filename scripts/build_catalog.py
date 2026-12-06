@@ -2,6 +2,8 @@
 
 import json
 import sys
+from decimal import Decimal
+from hashlib import sha256
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -21,7 +23,8 @@ providers = [
     "amazon-bedrock",
     "nvidia",
 ]
-snapshot = json.loads(Path(sys.argv[1]).read_text())
+raw_snapshot = Path(sys.argv[1]).read_bytes()
+snapshot = json.loads(raw_snapshot)
 pins = json.loads((ROOT / "data/artifacts.json").read_text())
 text_mappings = json.loads((ROOT / "data/text_mappings.json").read_text())
 models = {}
@@ -247,7 +250,9 @@ for name, entry in json.loads(
 
 # https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/embeddings/get-multimodal-embeddings
 models["gemini-embedding-2"].update(
-    audio={"input": "gemini_embedding"}, vision="gemini_embedding", pdf="gemini_embedding"
+    audio={"input": "gemini_embedding"},
+    vision="gemini_embedding",
+    pdf="gemini_embedding",
 )
 
 # Reviewed standard audio-understanding routes. Live, TTS, embedding and
@@ -318,6 +323,48 @@ for repo, pin in pins.items():
 for name, model in models.items():
     if model["backend"] == "inferred" and not text_mappings.get(name, {}).get("basis"):
         raise ValueError(f"Missing inference basis for {name}")
+
+# Only exact provider and ID matches carry operational metadata. A tokenizer
+# alias can share vocabulary while having a different price or context window.
+prices = {}
+fields = {
+    "input",
+    "output",
+    "cache_read",
+    "cache_write",
+    "input_audio",
+    "output_audio",
+    "reasoning",
+}
+for name, model in models.items():
+    record = snapshot.get(model["provider"], {}).get("models", {}).get(name, {})
+    bounds = record.get("limit", {})
+    limits = {
+        dest: bounds[key]
+        for key, dest in (
+            ("context", "context_window"),
+            ("input", "max_input_tokens"),
+            ("output", "max_output_tokens"),
+        )
+        if type(bounds.get(key)) is int and bounds[key] > 0
+    }
+    if limits:
+        model["limits"] = limits
+    cost = record.get("cost", {})
+    if "input" in cost and "output" in cost and cost.keys() <= fields:
+        scaled = {k: Decimal(str(v)) * 1_000_000 for k, v in cost.items()}
+        if all(v >= 0 and v == v.to_integral_value() for v in scaled.values()):
+            prices[name] = {k: int(v) for k, v in scaled.items()}
+(ROOT / "data/pricing.json").write_text(
+    json.dumps(
+        {
+            "source": f"models.dev api.json SHA-256 {sha256(raw_snapshot).hexdigest()}",
+            "models": dict(sorted(prices.items())),
+        },
+        indent=2,
+    )
+    + "\n"
+)
 
 (ROOT / "data/models.json").write_text(
     json.dumps(sorted(models.values(), key=lambda m: m["id"]), indent=2) + "\n"

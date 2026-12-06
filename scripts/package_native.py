@@ -1,5 +1,6 @@
 """Build host-native Python and Node archives into dist/. Requires Rust, Python 3.11+ and npm."""
 
+import argparse
 import base64
 import csv
 import hashlib
@@ -68,6 +69,10 @@ def wheel(native, notices):
         "lexcount/__init__.py": (
             ROOT / "bindings/python/lexcount/__init__.py"
         ).read_bytes(),
+        "lexcount/py.typed": b"",
+        "lexcount/__init__.pyi": (
+            ROOT / "bindings/python/lexcount/__init__.pyi"
+        ).read_bytes(),
         f"lexcount/{LIB}": native.read_bytes(),
         f"{dist_info}/licenses/LICENSE": (ROOT / "LICENSE").read_bytes(),
         f"{dist_info}/licenses/THIRD_PARTY.txt": notices,
@@ -122,8 +127,13 @@ def node(native, notices):
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--only", choices=["wheel", "node", "both"], default="both")
+    options = parser.parse_args()
     subprocess.run(
-        ["cargo", "build", "--locked", "--release", "--lib"], cwd=ROOT, check=True
+        ["cargo", "build", "--locked", "--release", "--features", "ffi", "--lib"],
+        cwd=ROOT,
+        check=True,
     )
     host = next(
         line.split(": ", 1)[1]
@@ -136,6 +146,8 @@ if __name__ == "__main__":
                 "cargo",
                 "metadata",
                 "--locked",
+                "--features",
+                "ffi",
                 "--format-version",
                 "1",
                 "--filter-platform",
@@ -147,5 +159,15 @@ if __name__ == "__main__":
     native = Path(metadata["target_directory"]) / "release" / LIB
     DIST.mkdir(exist_ok=True)
     notices = licenses(metadata)
-    wheel(native, notices)
-    node(native, notices)
+    with tempfile.TemporaryDirectory() as tmp:
+        packaged = Path(tmp) / LIB
+        shutil.copyfile(native, packaged)
+        if sys.platform == "darwin":
+            subprocess.run(
+                ["install_name_tool", "-id", "@rpath/" + LIB, packaged], check=True
+            )
+            subprocess.run(["codesign", "--force", "--sign", "-", packaged], check=True)
+        if options.only in ("wheel", "both"):
+            wheel(packaged, notices)
+        if options.only in ("node", "both"):
+            node(packaged, notices)

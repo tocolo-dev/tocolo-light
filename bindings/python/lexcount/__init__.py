@@ -1,82 +1,300 @@
-"""In-process token counting through the Lexcount v1 C ABI."""
+"""In-process token counting with the native Lexcount library."""
 
 import ctypes as c
 import json
 import os
 import sys
 import weakref
+from contextlib import contextmanager
+from functools import cache
 from pathlib import Path
-from threading import RLock
+from threading import Condition
 
 
-class Counter:
-    """Reuse as a context manager. library is the path to the native shared library."""
+@cache
+def _load(path):
+    lib = c.CDLL(os.fspath(path))
+    lib.lexcount_v1_open.argtypes = [
+        c.c_char_p,
+        c.c_char_p,
+        c.c_uint8,
+        c.POINTER(c.c_void_p),
+    ]
+    lib.lexcount_v1_open.restype = c.c_void_p
+    lib.lexcount_v1_count.argtypes = [c.c_void_p, c.c_char_p]
+    lib.lexcount_v1_text.argtypes = [c.c_void_p, c.c_char_p, c.c_size_t]
+    lib.lexcount_v1_text.restype = c.c_void_p
+    lib.lexcount_v1_count.restype = c.c_void_p
+    lib.lexcount_v1_close.argtypes = [c.c_void_p]
+    lib.lexcount_v1_free.argtypes = [c.c_void_p]
+    lib.lexcount_v1_close.restype = lib.lexcount_v1_free.restype = None
+    lib.lexcount_v2_text_tokens.argtypes = [
+        c.c_void_p,
+        c.c_char_p,
+        c.c_size_t,
+        c.POINTER(c.c_uint64),
+    ]
+    lib.lexcount_v2_text_batch.argtypes = [
+        c.c_void_p,
+        c.c_char_p,
+        c.c_size_t,
+        c.POINTER(c.c_size_t),
+        c.c_size_t,
+        c.POINTER(c.c_uint64),
+    ]
+    lib.lexcount_v2_media.argtypes = [c.c_void_p, c.c_char_p, c.c_size_t, c.c_char_p]
+    lib.lexcount_v2_media.restype = c.c_void_p
+    lib.lexcount_v2_pool_new.argtypes = [c.c_char_p, c.POINTER(c.c_void_p)]
+    lib.lexcount_v2_pool_open.argtypes = [
+        c.c_void_p,
+        c.c_char_p,
+        c.c_uint8,
+        c.POINTER(c.c_void_p),
+    ]
+    lib.lexcount_v2_pool_new.restype = lib.lexcount_v2_pool_open.restype = c.c_void_p
+    lib.lexcount_v2_pool_close.argtypes = [c.c_void_p]
+    lib.lexcount_v2_pool_close.restype = None
+    lib.lexcount_v2_models.argtypes = []
+    lib.lexcount_v2_model_info.argtypes = [c.c_char_p]
+    for f in (
+        lib.lexcount_v2_text_tokens,
+        lib.lexcount_v2_text_batch,
+        lib.lexcount_v2_models,
+        lib.lexcount_v2_model_info,
+    ):
+        f.restype = c.c_void_p
+    return lib
+
+
+def _library(library=None):
+    path = library or os.environ.get("LEXCOUNT_LIBRARY")
+    if not path:
+        filename = {"win32": "lexcount.dll", "darwin": "liblexcount.dylib"}.get(
+            sys.platform, "liblexcount.so"
+        )
+        path = Path(__file__).parent / filename
+        if not path.is_file():
+            raise ValueError("Set LEXCOUNT_LIBRARY or install a native Lexcount wheel")
+    return _load(os.fspath(path))
+
+
+def _read(lib, pointer):
+    try:
+        result = json.loads(c.string_at(pointer))
+    finally:
+        lib.lexcount_v1_free(pointer)
+    if isinstance(result, dict) and "error" in result:
+        raise ValueError(result["error"])
+    return result
+
+
+def models(*, library=None):
+    lib = _library(library)
+    return _read(lib, lib.lexcount_v2_models())
+
+
+def model_info(model, *, library=None):
+    if "\0" in model:
+        raise ValueError("model must be NUL-free")
+    lib = _library(library)
+    return _read(lib, lib.lexcount_v2_model_info(model.encode()))
+
+
+class _Handle:
+    def _initialize(self, lib):
+        self._lib = lib
+        self._condition = Condition()
+        self._active = 0
+        self._closing = False
+        self._handle = c.c_void_p()
+
+    @contextmanager
+    def _use(self):
+        with self._condition:
+            if self._closing:
+                raise ValueError("closed counter")
+            self._active += 1
+        try:
+            yield self._handle
+        finally:
+            with self._condition:
+                self._active -= 1
+                if self._active == 0 and self._closing:
+                    self._condition.notify_all()
+
+    def close(self):
+        with self._condition:
+            self._closing = True
+            self._condition.wait_for(lambda: self._active == 0)
+            self._cleanup()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self.close()
+
+
+class CounterPool(_Handle):
+    """Share verified engines while the pool is open. Returned counters own their handles."""
+
+    def __init__(self, cache, *, library=None):
+        self._initialize(_library(library))
+        path = os.fsencode(cache)
+        if b"\0" in path:
+            raise ValueError("cache must be NUL-free")
+        error = self._lib.lexcount_v2_pool_new(path, c.byref(self._handle))
+        if error:
+            _read(self._lib, error)
+        self._cleanup = weakref.finalize(
+            self, self._lib.lexcount_v2_pool_close, self._handle
+        )
+
+    def open(self, model, *, exact_text=False):
+        if "\0" in model:
+            raise ValueError("model must be NUL-free")
+        name = model.encode()
+        result = Counter.__new__(Counter)
+        result._initialize(self._lib)
+        with self._use() as handle:
+            error = self._lib.lexcount_v2_pool_open(
+                handle, name, exact_text, c.byref(result._handle)
+            )
+        result._finish_open(error)
+        return result
+
+
+class Counter(_Handle):
+    """Reusable native counter. Multiple threads can count on one live handle."""
 
     def __init__(self, model, *, cache=None, exact_text=False, library=None):
-        path = library or os.environ.get("LEXCOUNT_LIBRARY")
-        if not path:
-            filename = {"win32": "lexcount.dll", "darwin": "liblexcount.dylib"}.get(
-                sys.platform, "liblexcount.so"
-            )
-            path = Path(__file__).parent / filename
-            if not path.is_file():
-                raise ValueError(
-                    "Set LEXCOUNT_LIBRARY or install a native Lexcount wheel"
-                )
-        self._lock = RLock()
-        self._lib = lib = c.CDLL(os.fspath(path))
-        lib.lexcount_v1_open.argtypes = [
-            c.c_char_p,
-            c.c_char_p,
-            c.c_uint8,
-            c.POINTER(c.c_void_p),
-        ]
-        lib.lexcount_v1_open.restype = c.c_void_p
-        lib.lexcount_v1_count.argtypes = [c.c_void_p, c.c_char_p]
-        lib.lexcount_v1_text.argtypes = [c.c_void_p, c.c_char_p, c.c_size_t]
-        lib.lexcount_v1_text.restype = c.c_void_p
-        lib.lexcount_v1_count.restype = c.c_void_p
-        lib.lexcount_v1_close.argtypes = [c.c_void_p]
-        lib.lexcount_v1_free.argtypes = [c.c_void_p]
-        lib.lexcount_v1_close.restype = lib.lexcount_v1_free.restype = None
-        self._handle = c.c_void_p()
+        self._initialize(_library(library))
         if "\0" in model or (cache is not None and b"\0" in os.fsencode(cache)):
             raise ValueError("model and cache must be NUL-free")
-        error = lib.lexcount_v1_open(
+        error = self._lib.lexcount_v1_open(
             model.encode(),
             os.fsencode(cache) if cache is not None else None,
             exact_text,
             c.byref(self._handle),
         )
+        self._finish_open(error)
+
+    def _finish_open(self, error):
+        lib = self._lib
         if error:
-            self._read(error)
+            _read(lib, error)
         self._cleanup = weakref.finalize(self, lib.lexcount_v1_close, self._handle)
 
-    def _read(self, pointer):
-        try:
-            result = json.loads(c.string_at(pointer))
-        finally:
-            self._lib.lexcount_v1_free(pointer)
-        if "error" in result:
-            raise ValueError(result["error"])
-        return result
+        profile = _read(lib, lib.lexcount_v1_text(self._handle, b"", 0))
+        self._method, self._quality = profile["method"], profile["quality"]
 
     def count(self, request):
-        with self._lock:
-            if not self._cleanup.alive:
-                raise ValueError("closed counter")
-            return self._read(
-                self._lib.lexcount_v1_count(self._handle, json.dumps(request).encode())
-            )
+        data = json.dumps(request).encode()
+        with self._use() as handle:
+            return _read(self._lib, self._lib.lexcount_v1_count(handle, data))
 
     def text(self, text, calibration=None):
         if calibration is not None:
             return self.count({"op": "text", "text": text, "calibration": calibration})
-        with self._lock:
-            if not self._cleanup.alive:
-                raise ValueError("closed counter")
-            raw = text.encode()
-            return self._read(self._lib.lexcount_v1_text(self._handle, raw, len(raw)))
+        data = text.encode()
+        tokens = c.c_uint64()
+        with self._use() as handle:
+            error = self._lib.lexcount_v2_text_tokens(
+                handle, data, len(data), c.byref(tokens)
+            )
+            if error:
+                _read(self._lib, error)
+        return {
+            "tokens": tokens.value,
+            "quality": self._quality,
+            "method": self._method,
+        }
+
+    def text_batch(self, texts):
+        """Return raw token counts in input order using one native call."""
+        if isinstance(texts, str):
+            raise TypeError("expected an iterable of strings")
+        buf = bytearray()
+        ends = []
+        for text in texts:
+            buf.extend(text.encode())
+            ends.append(len(buf))
+        n = len(ends)
+        counts = (c.c_uint64 * n)()
+        with self._use() as handle:
+            error = self._lib.lexcount_v2_text_batch(
+                handle, bytes(buf), len(buf), (c.c_size_t * n)(*ends), n, counts
+            )
+            if error:
+                _read(self._lib, error)
+        return list(counts)
+
+    def truncate(self, text, budget):
+        return self.count({"op": "truncate", "text": text, "budget": budget})
+
+    def chunks(self, text, budget):
+        return self.count({"op": "chunks", "text": text, "budget": budget})
+
+    def anthropic_messages(self, request):
+        return self.count({"op": "anthropic_messages", "request": request})
+
+    def gemini_request(self, request):
+        return self.count({"op": "gemini_request", "request": request})
+
+    def chat(self, request):
+        return self.count({"op": "chat", "request": request})
+
+    def check_context(self, input_tokens, reserved_output=0, *, limits=None):
+        return self.count(
+            {
+                "op": "check_context",
+                "input_tokens": input_tokens,
+                "reserved_output": reserved_output,
+                "limits": limits,
+            }
+        )
+
+    def cost(self, usage, *, prices=None):
+        return self.count({"op": "cost", "usage": usage, "prices": prices})
+
+    def plan_batch(
+        self, tokens, *, max_tokens, max_items, overhead_tokens=0, order="input"
+    ):
+        return self.count(
+            {
+                "op": "plan_batch",
+                "tokens": list(tokens),
+                "planner": {
+                    "max_tokens": max_tokens,
+                    "max_items": max_items,
+                    "overhead_tokens": overhead_tokens,
+                },
+                "order": order,
+            }
+        )
+
+    def _media(self, data, options):
+        if type(data) is not bytes:
+            data = memoryview(data).tobytes()
+        request = json.dumps(options).encode()
+        with self._use() as handle:
+            return _read(
+                self._lib, self._lib.lexcount_v2_media(handle, data, len(data), request)
+            )
+
+    def image_bytes(self, data, detail="auto"):
+        return self._media(data, {"op": "image", "detail": detail})
+
+    def wav_bytes(self, data, direction):
+        return self._media(data, {"op": "wav", "direction": direction})
+
+    def pdf_bytes(self, data):
+        return self._media(data, {"op": "pdf"})
+
+    def image_file(self, path, detail="auto"):
+        return self.count(
+            {"op": "image_file", "path": os.fspath(path), "detail": detail}
+        )
 
     def user_message(self, text, calibration=None):
         """Count a complete single-user prompt using the model’s measured framing or default checkpoint template."""
@@ -111,13 +329,3 @@ class Counter:
 
     def pdf(self, path):
         return self.count({"op": "pdf_file", "path": os.fspath(path)})
-
-    def close(self):
-        with self._lock:
-            self._cleanup()
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *_):
-        self.close()

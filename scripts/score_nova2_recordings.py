@@ -15,11 +15,10 @@ from statistics import median_low
 import tiktoken
 import yaml
 from botocore.eventstream import EventStreamBuffer
-from tokenizers import Tokenizer
-
-from compare_proxies import Counter, ROOT, read
+from compare_proxies import ROOT, Counter, read
 from score_hosted_probes import FIXTURES, diagnostic_texts, load_source
 from score_sdk_recordings import git
+from tokenizers import Tokenizer
 
 # Candidate selection used the latest snapshot and public diagnostics. Earlier
 # revisions supply different responses to many of the same SDK test prompts.
@@ -86,9 +85,8 @@ def stream_blocks(raw):
     for event in buf:
         tag = event.headers.get(":event-type")
         packet = json.loads(event.payload)
-        if tag == "contentBlockDelta" and set(packet["delta"]) == {"text"}:
-            if text := packet["delta"]["text"]:
-                parts[packet["contentBlockIndex"]].append(text)
+        if tag == "contentBlockDelta" and set(packet["delta"]) == {"text"} and (text := packet["delta"]["text"]):
+            parts[packet["contentBlockIndex"]].append(text)
         if tag == "messageStop":
             stop = packet.get("stopReason") == "end_turn"
         if tag == "metadata":
@@ -161,7 +159,7 @@ def collect(args):
     for rev, interactions in cassettes(args):
         blobs += 1
 
-        def add(key, text, observations):
+        def add(key, text, observations, rev=rev):
             if text and not PLACEHOLDER.search(text):
                 examples[key][text].update(observations)
                 if rev == REVISIONS[0]:
@@ -172,7 +170,7 @@ def collect(args):
             if res["status"]["code"] != 200 or not re.search(
                 r"/(?:us\.)?amazon\.nova-2-lite-v1(?::|%3A)0/converse(?:-stream)?$",
                 req["uri"],
-                re.I,
+                re.IGNORECASE,
             ):
                 continue
             fmt = res["headers"].get("Content-Type", [])

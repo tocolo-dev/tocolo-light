@@ -8,6 +8,18 @@
 //! assert_eq!((result.tokens, result.quality), (2, Quality::Exact));
 //! # Ok::<(), lexcount::Error>(())
 //! ```
+mod anthropic_request;
+pub mod chat;
+pub use anthropic_request::AnthropicMessages;
+mod gemini_request;
+pub use chat::ChatRequest;
+pub use gemini_request::GeminiRequest;
+mod budget;
+#[cfg(all(feature = "wasm", target_arch = "wasm32"))]
+mod wasm;
+pub use budget::{Batch, BatchOrder, BatchPlanner, ContextCheck, ModelLimits};
+mod pricing;
+pub use pricing::{CostEstimate, PriceSheet, Rates, Usage};
 mod audio;
 pub use audio::{AudioDirection, AudioMethod, AudioRules};
 mod calibration;
@@ -15,20 +27,44 @@ pub use calibration::Calibration;
 mod catalog;
 mod claude;
 mod claude_legacy;
+#[cfg(feature = "ffi")]
 mod ffi;
+#[cfg(any(feature = "native-spm", feature = "portable-spm"))]
 mod gemini4;
+#[cfg(all(feature = "portable-spm", not(feature = "native-spm")))]
+mod spm;
+#[cfg(all(feature = "portable-spm", not(feature = "native-spm")))]
+use spm::Processor as Spm;
+#[cfg(feature = "native-spm")]
+struct Spm(sentencepiece::SentencePieceProcessor);
+#[cfg(feature = "native-spm")]
+impl Spm {
+    fn load(_: &str, bytes: &[u8]) -> Result<Self, Error> {
+        sentencepiece::SentencePieceProcessor::from_serialized_proto(bytes)
+            .map(Self)
+            .map_err(|e| Error::Artifact(e.to_string()))
+    }
+    fn count(&self, text: &str) -> Result<u64, Error> {
+        self.0
+            .encode(text)
+            .map(|p| p.len() as u64)
+            .map_err(|e| Error::Tokenization(e.to_string()))
+    }
+}
 mod grok;
 mod inkling;
 mod media;
 mod message;
 pub use message::{TemplateStyle, UserTemplate};
 mod nova;
+mod pool;
 mod ranked;
 pub use catalog::{Artifact, Backend, Model, PdfRule, Vision, artifact, model, models};
 pub use media::{Detail, PdfCount};
+pub use pool::CounterPool;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
-use std::{fs, path::Path};
+use std::{fs, path::Path, sync::Arc};
 use tokenizers::Tokenizer;
 
 #[derive(Debug, thiserror::Error)]
@@ -78,8 +114,10 @@ enum Engine {
     GrokWords(Box<tiktoken_rs::CoreBPE>),
     NovaDigits,
     DashScope(Box<tiktoken_rs::CoreBPE>),
-    Gemini4(Box<sentencepiece::SentencePieceProcessor>),
-    SentencePiece(Box<sentencepiece::SentencePieceProcessor>),
+    #[cfg(any(feature = "native-spm", feature = "portable-spm"))]
+    Gemini4(Box<Spm>),
+    #[cfg(any(feature = "native-spm", feature = "portable-spm"))]
+    SentencePiece(Box<Spm>),
     Ranked(Box<tiktoken_rs::CoreBPE>),
     Inkling(Box<inkling::Encoder>),
     Kimi(Box<tiktoken_rs::CoreBPE>),
@@ -107,7 +145,7 @@ fn claude_engine(id: &str) -> (Engine, &'static str) {
 
 pub struct Counter {
     model: &'static Model,
-    engine: Engine,
+    engine: Arc<Engine>,
     quality: Quality,
     method: String,
 }
@@ -117,13 +155,17 @@ fn load_tokenizer(repo: &str, pin: &Artifact, directory: &Path) -> Result<Option
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(e.into()),
     };
-    if bytes.len() as u64 != pin.bytes || format!("{:x}", Sha256::digest(&bytes)) != pin.sha256 {
+    decode_tokenizer(repo, pin, &bytes).map(Some)
+}
+
+fn decode_tokenizer(repo: &str, pin: &Artifact, bytes: &[u8]) -> Result<Engine, Error> {
+    if bytes.len() as u64 != pin.bytes || format!("{:x}", Sha256::digest(bytes)) != pin.sha256 {
         return Err(Error::Artifact(format!("checksum mismatch for {repo}")));
     }
     if pin.format.as_deref() == Some("tml_h200k") {
-        return Ok(Some(Engine::Inkling(Box::new(inkling::Encoder::load(
-            &bytes, pin,
-        )?))));
+        return Ok(Engine::Inkling(Box::new(inkling::Encoder::load(
+            bytes, pin,
+        )?)));
     }
     if pin.format.as_deref() == Some("xai_tok") {
         if pin.chunking.as_deref() != Some("grok_ascii_words_v1") {
@@ -131,11 +173,11 @@ fn load_tokenizer(repo: &str, pin: &Artifact, directory: &Path) -> Result<Option
                 "unknown xAI text profile for {repo}"
             )));
         }
-        return Ok(Some(Engine::GrokWords(Box::new(grok::word_ranks(&bytes)?))));
+        return Ok(Engine::GrokWords(Box::new(grok::word_ranks(bytes)?)));
     }
     if matches!(pin.format.as_deref(), Some("tekken" | "tiktoken")) {
-        let bpe = Box::new(ranked::load(&bytes, pin)?);
-        return Ok(Some(match pin.chunking.as_deref() {
+        let bpe = Box::new(ranked::load(bytes, pin)?);
+        return Ok(match pin.chunking.as_deref() {
             Some("kimi") => Engine::Kimi(bpe),
             Some("dashscope") => Engine::DashScope(bpe),
             None => Engine::Ranked(bpe),
@@ -144,22 +186,31 @@ fn load_tokenizer(repo: &str, pin: &Artifact, directory: &Path) -> Result<Option
                     "unrecognized chunking rule {other}"
                 )));
             }
-        }));
+        });
     }
+    #[cfg(any(feature = "native-spm", feature = "portable-spm"))]
     if pin.format.as_deref() == Some("gemini4_spm_v1") {
         use std::io::Read;
         let mut decoded = Vec::new();
-        ruzstd::decoding::StreamingDecoder::new(bytes.as_slice())
+        ruzstd::decoding::StreamingDecoder::new(bytes)
             .map_err(|e| Error::Artifact(e.to_string()))?
             .read_to_end(&mut decoded)?;
-        let sp = sentencepiece::SentencePieceProcessor::from_serialized_proto(&decoded)
-            .map_err(|e| Error::Artifact(e.to_string()))?;
-        return Ok(Some(Engine::Gemini4(Box::new(sp))));
+        let sp = Spm::load(repo, &decoded)?;
+        return Ok(Engine::Gemini4(Box::new(sp)));
     }
+    #[cfg(any(feature = "native-spm", feature = "portable-spm"))]
     if pin.format.as_deref() == Some("sentencepiece") {
-        let processor = sentencepiece::SentencePieceProcessor::from_serialized_proto(&bytes)
-            .map_err(|e| Error::Artifact(e.to_string()))?;
-        return Ok(Some(Engine::SentencePiece(Box::new(processor))));
+        let processor = Spm::load(repo, bytes)?;
+        return Ok(Engine::SentencePiece(Box::new(processor)));
+    }
+    #[cfg(not(any(feature = "native-spm", feature = "portable-spm")))]
+    if matches!(
+        pin.format.as_deref(),
+        Some("sentencepiece" | "gemini4_spm_v1")
+    ) {
+        return Err(Error::Unsupported(
+            "this tokenizer requires portable-spm or native-spm".into(),
+        ));
     }
     let mut tokenizer = Tokenizer::from_bytes(bytes).map_err(|e| Error::Artifact(e.to_string()))?;
     if pin.format.as_deref() == Some("canary_salm") {
@@ -170,13 +221,21 @@ fn load_tokenizer(repo: &str, pin: &Artifact, directory: &Path) -> Result<Option
     tokenizer
         .with_truncation(None)
         .map_err(|e| Error::Artifact(e.to_string()))?;
-    Ok(Some(Engine::HuggingFace(Box::new(tokenizer))))
+    Ok(Engine::HuggingFace(Box::new(tokenizer)))
 }
 
 impl Counter {
     /// Prepare a reusable counter. Missing assets can use an explicitly labeled
     /// proxy. An unreadable or invalid installed asset always produces an error.
     pub fn new(id: &str, options: Options<'_>) -> Result<Self, Error> {
+        Self::prepare(id, options, None)
+    }
+
+    fn prepare(id: &str, options: Options<'_>, pool: Option<&CounterPool>) -> Result<Self, Error> {
+        let load = |repo: &str, pin: &'static Artifact, directory: &Path| match pool {
+            Some(pool) => pool.load(repo, pin),
+            None => Ok(load_tokenizer(repo, pin, directory)?.map(Arc::new)),
+        };
         let model = model(id).ok_or_else(|| Error::UnknownModel(id.into()))?;
         let (engine, quality, method) = match model.backend {
             Backend::Cl100kBase => (
@@ -203,7 +262,7 @@ impl Counter {
                 if options.exact_text {
                     return Err(Error::ExactUnavailable(id.into()));
                 }
-                let (engine, method) = claude_engine(id);
+                let (engine, method) = claude_engine(&model.id);
                 (engine, Quality::Estimate, method)
             }
             Backend::Proxy | Backend::Artifact | Backend::Reference | Backend::Inferred => {
@@ -227,44 +286,21 @@ impl Counter {
                     };
                     return Ok(Self {
                         model,
-                        engine,
+                        engine: Arc::new(engine),
                         quality: Quality::Estimate,
                         method: method.into(),
                     });
                 }
                 if let (Some(repo), Some(dir)) = (&model.artifact, options.cache) {
                     let pin = artifact(repo).expect("validated artifact registry");
-                    if let Some(tokenizer) = load_tokenizer(repo, pin, dir)? {
-                        return Ok(Self {
-                            model,
-                            engine: tokenizer,
-                            quality: if model.backend == Backend::Artifact {
-                                Quality::Exact
-                            } else {
-                                Quality::Estimate
-                            },
-                            method: format!(
-                                "{}{}:{}",
-                                match basis {
-                                    Some("partial_fit") => "partial:",
-                                    Some("configured_model") => "configured:",
-                                    Some(_) => "inferred:",
-                                    None => "",
-                                },
-                                match pin.format.as_deref() {
-                                    Some("xai_tok") => "grok_ascii_words_v1",
-                                    Some(format) => format,
-                                    None => "tokenizer.json",
-                                },
-                                pin.sha256
-                            ),
-                        });
+                    if let Some(tokenizer) = load(repo, pin, dir)? {
+                        return Ok(Self::from_engine(model, pin, tokenizer));
                     }
                     // Prior installations of these routes provisioned Gemma 3.
                     if pin.format.as_deref() == Some("gemini4_spm_v1") {
                         let previous = "google/gemma_pytorch";
                         let pin = artifact(previous).expect("pinned Gemma 3");
-                        if let Some(engine) = load_tokenizer(previous, pin, dir)? {
+                        if let Some(engine) = load(previous, pin, dir)? {
                             return Ok(Self {
                                 model,
                                 engine,
@@ -291,18 +327,72 @@ impl Counter {
         };
         Ok(Self {
             model,
-            engine,
+            engine: Arc::new(engine),
             quality,
             method: method.into(),
         })
     }
+    /// Load the registry artifact supplied by the caller, verifying its exact length and digest.
+    pub fn from_artifact_bytes(id: &str, bytes: &[u8], exact_text: bool) -> Result<Self, Error> {
+        let model = model(id).ok_or_else(|| Error::UnknownModel(id.into()))?;
+        let repo = model
+            .artifact
+            .as_deref()
+            .ok_or_else(|| Error::Unsupported(format!("{id} has no registry artifact")))?;
+        if exact_text && model.backend != Backend::Artifact {
+            return Err(Error::ExactUnavailable(id.into()));
+        }
+        let pin = artifact(repo).expect("validated artifact registry");
+        Ok(Self::from_engine(
+            model,
+            pin,
+            Arc::new(decode_tokenizer(repo, pin, bytes)?),
+        ))
+    }
+
+    fn from_engine(model: &'static Model, pin: &Artifact, engine: Arc<Engine>) -> Self {
+        Self {
+            model,
+            engine,
+            quality: if model.backend == Backend::Artifact {
+                Quality::Exact
+            } else {
+                Quality::Estimate
+            },
+            method: format!(
+                "{}{}:{}",
+                match catalog::inference_basis(model) {
+                    Some("partial_fit") => "partial:",
+                    Some("configured_model") => "configured:",
+                    Some(_) => "inferred:",
+                    None => "",
+                },
+                match pin.format.as_deref() {
+                    Some("xai_tok") => "grok_ascii_words_v1",
+                    Some(format) => format,
+                    None => "tokenizer.json",
+                },
+                pin.sha256
+            ),
+        }
+    }
+
     pub fn model(&self) -> &'static Model {
         self.model
     }
     /// Raw input content. The tokenizer's added-token matching is retained for HF
     /// artifacts; automatic special tokens, padding and truncation are disabled.
     pub fn text(&self, text: &str) -> Result<Count, Error> {
-        let tokens = match &self.engine {
+        Ok(Count {
+            tokens: self.text_tokens(text)?,
+            quality: self.quality,
+            method: self.method.clone(),
+        })
+    }
+
+    /// Count without allocating a method label for each string.
+    pub fn text_tokens(&self, text: &str) -> Result<u64, Error> {
+        let tokens = match self.engine.as_ref() {
             Engine::DashScope(bpe) => ranked::dashscope_count(bpe, text) as u64,
             Engine::NovaDigits => nova::count(text),
             Engine::GrokUnicode => grok::count(text),
@@ -310,11 +400,10 @@ impl Counter {
             Engine::Inkling(encoder) => encoder.count(text)?,
             Engine::Ranked(bpe) => bpe.count_ordinary(text) as u64,
             Engine::Kimi(bpe) => ranked::kimi_count(bpe, text) as u64,
+            #[cfg(any(feature = "native-spm", feature = "portable-spm"))]
             Engine::Gemini4(sp) => gemini4::count(sp, text)?,
-            Engine::SentencePiece(sp) => sp
-                .encode(text)
-                .map_err(|e| Error::Tokenization(e.to_string()))?
-                .len() as u64,
+            #[cfg(any(feature = "native-spm", feature = "portable-spm"))]
+            Engine::SentencePiece(sp) => sp.count(text)?,
             Engine::ClaudeLegacy => claude_legacy::count(text),
             Engine::ClaudeModern(tokenizer) => tokenizer.content_count(text) as u64,
             Engine::Bpe(bpe) => bpe().count_ordinary(text) as u64,
@@ -323,10 +412,19 @@ impl Counter {
                 .map_err(|e| Error::Tokenization(e.to_string()))?
                 .len() as u64,
         };
-        Ok(Count {
-            tokens,
-            quality: self.quality,
-            method: self.method.clone(),
-        })
+        Ok(tokens)
+    }
+
+    /// Count in input order. An empty batch produces an empty vector.
+    pub fn text_batch<S: AsRef<str>>(&self, texts: &[S]) -> Result<Vec<u64>, Error> {
+        texts.iter().map(|s| self.text_tokens(s.as_ref())).collect()
+    }
+
+    pub fn text_method(&self) -> &str {
+        &self.method
+    }
+
+    pub fn text_quality(&self) -> Quality {
+        self.quality
     }
 }

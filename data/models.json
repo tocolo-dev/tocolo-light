@@ -90,7 +90,11 @@
     "task": "reasoning",
     "released": "2025-10-27",
     "backend": "artifact",
-    "artifact": "MiniMaxAI/MiniMax-M2"
+    "artifact": "MiniMaxAI/MiniMax-M2",
+    "limits": {
+      "context_window": 204800,
+      "max_output_tokens": 131072
+    }
   },
   {
     "id": "MiniMax-M2.1",
@@ -98,7 +102,11 @@
     "task": "reasoning",
     "released": "2025-12-23",
     "backend": "artifact",
-    "artifact": "MiniMaxAI/MiniMax-M2.1"
+    "artifact": "MiniMaxAI/MiniMax-M2.1",
+    "limits": {
+      "context_window": 204800,
+      "max_output_tokens": 131072
+    }
   },
   {
     "id": "MiniMax-M2.5",
@@ -106,7 +114,11 @@
     "task": "reasoning",
     "released": "2026-02-12",
     "backend": "artifact",
-    "artifact": "MiniMaxAI/MiniMax-M2.5"
+    "artifact": "MiniMaxAI/MiniMax-M2.5",
+    "limits": {
+      "context_window": 204800,
+      "max_output_tokens": 131072
+    }
   },
   {
     "id": "MiniMax-M2.5-highspeed",
@@ -114,7 +126,11 @@
     "task": "reasoning",
     "released": "2026-02-13",
     "backend": "reference",
-    "artifact": "MiniMaxAI/MiniMax-M2.5"
+    "artifact": "MiniMaxAI/MiniMax-M2.5",
+    "limits": {
+      "context_window": 204800,
+      "max_output_tokens": 131072
+    }
   },
   {
     "id": "MiniMax-M2.7",
@@ -122,7 +138,11 @@
     "task": "reasoning",
     "released": "2026-03-18",
     "backend": "artifact",
-    "artifact": "MiniMaxAI/MiniMax-M2.7"
+    "artifact": "MiniMaxAI/MiniMax-M2.7",
+    "limits": {
+      "context_window": 204800,
+      "max_output_tokens": 131072
+    }
   },
   {
     "id": "MiniMax-M2.7-highspeed",
@@ -130,7 +150,11 @@
     "task": "reasoning",
     "released": "2026-03-18",
     "backend": "reference",
-    "artifact": "MiniMaxAI/MiniMax-M2.7"
+    "artifact": "MiniMaxAI/MiniMax-M2.7",
+    "limits": {
+      "context_window": 204800,
+      "max_output_tokens": 131072
+    }
   },
   {
     "id": "MiniMax-M3",
@@ -138,7 +162,11 @@
     "task": "reasoning",
     "released": "2026-06-01",
     "backend": "artifact",
-    "artifact": "MiniMaxAI/MiniMax-M3"
+    "artifact": "MiniMaxAI/MiniMax-M3",
+    "limits": {
+      "context_window": 1000000,
+      "max_output_tokens": 524288
+    }
   },
   {
     "id": "MiniMax-M3.1-Flash",
@@ -146,7 +174,11 @@
     "task": "reasoning",
     "released": "2026-10-19",
     "backend": "reference",
-    "artifact": "MiniMaxAI/MiniMax-M3.1-Flash"
+    "artifact": "MiniMaxAI/MiniMax-M3.1-Flash",
+    "limits": {
+      "context_window": 1000000,
+      "max_output_tokens": 524288
+    }
   },
   {
     "id": "MiniMax-M4",
@@ -155,7 +187,11 @@
     "released": "2026-12-03",
     "backend": "inferred",
     "artifact": "MiniMaxAI/MiniMax-M3.1-Flash",
-    "single_user": true
+    "single_user": true,
+    "limits": {
+      "context_window": 1000000,
+      "max_output_tokens": 262144
+    }
   },
   {
     "id": "MiniMaxAI/MiniMax-M2",
@@ -437,28 +473,44 @@
     "task": "reasoning",
     "released": "2025-12-02",
     "backend": "inferred",
-    "artifact": "cohere-public/command-a-plus-05-2026"
+    "artifact": "cohere-public/command-a-plus-05-2026",
+    "limits": {
+      "context_window": 1000000,
+      "max_output_tokens": 65535
+    }
   },
   {
     "id": "amazon.nova-lite-v1:0",
     "provider": "amazon-bedrock",
     "task": "generation",
     "released": "2024-12-03",
-    "backend": "inferred"
+    "backend": "inferred",
+    "limits": {
+      "context_window": 300000,
+      "max_output_tokens": 10000
+    }
   },
   {
     "id": "amazon.nova-micro-v1:0",
     "provider": "amazon-bedrock",
     "task": "generation",
     "released": "2024-12-03",
-    "backend": "inferred"
+    "backend": "inferred",
+    "limits": {
+      "context_window": 128000,
+      "max_output_tokens": 10000
+    }
   },
   {
     "id": "amazon.nova-pro-v1:0",
     "provider": "amazon-bedrock",
     "task": "generation",
     "released": "2024-12-03",
-    "backend": "inferred"
+    "backend": "inferred",
+    "limits": {
+      "context_window": 300000,
+      "max_output_tokens": 10000
+    }
   },
   {
     "id": "amazon/ergo-1.0",
@@ -505,7 +557,11 @@
     "task": "generation",
     "released": "2024-10-24",
     "backend": "artifact",
-    "artifact": "cohere-public/c4ai-aya-expanse-32b"
+    "artifact": "cohere-public/c4ai-aya-expanse-32b",
+    "limits": {
+      "context_window": 128000,
+      "max_output_tokens": 4000
+    }
   },
   {
     "id": "c4ai-aya-vision-32b",
@@ -513,7 +569,11 @@
     "task": "generation",
     "released": "2025-03-04",
     "backend": "artifact",
-    "artifact": "cohere-public/c4ai-aya-vision-32b"
+    "artifact": "cohere-public/c4ai-aya-vision-32b",
+    "limits": {
+      "context_window": 16000,
+      "max_output_tokens": 4000
+    }
   },
   {
     "id": "claude-fable-5",
@@ -523,7 +583,11 @@
     "backend": "claude",
     "vision": "claude_high",
     "pdf": "claude",
-    "single_user": true
+    "single_user": true,
+    "limits": {
+      "context_window": 1000000,
+      "max_output_tokens": 128000
+    }
   },
   {
     "id": "claude-fable-5-1",
@@ -533,7 +597,11 @@
     "backend": "claude",
     "vision": "claude_high",
     "pdf": "claude",
-    "single_user": true
+    "single_user": true,
+    "limits": {
+      "context_window": 1000000,
+      "max_output_tokens": 128000
+    }
   },
   {
     "id": "claude-fable-5-2",
@@ -543,7 +611,11 @@
     "backend": "claude",
     "vision": "claude_high",
     "pdf": "claude",
-    "single_user": true
+    "single_user": true,
+    "limits": {
+      "context_window": 1000000,
+      "max_output_tokens": 128000
+    }
   },
   {
     "id": "claude-haiku-4-5",
@@ -553,7 +625,11 @@
     "backend": "claude",
     "vision": "claude_standard",
     "pdf": "claude",
-    "single_user": true
+    "single_user": true,
+    "limits": {
+      "context_window": 200000,
+      "max_output_tokens": 64000
+    }
   },
   {
     "id": "claude-haiku-4-5-20251001",
@@ -563,7 +639,11 @@
     "backend": "claude",
     "vision": "claude_standard",
     "pdf": "claude",
-    "single_user": true
+    "single_user": true,
+    "limits": {
+      "context_window": 200000,
+      "max_output_tokens": 64000
+    }
   },
   {
     "id": "claude-haiku-5-5",
@@ -573,7 +653,11 @@
     "backend": "claude",
     "vision": "claude_high",
     "pdf": "claude",
-    "single_user": true
+    "single_user": true,
+    "limits": {
+      "context_window": 1000000,
+      "max_output_tokens": 128000
+    }
   },
   {
     "id": "claude-opus-4-1",
@@ -591,7 +675,11 @@
     "backend": "claude",
     "vision": "claude_standard",
     "pdf": "claude",
-    "single_user": true
+    "single_user": true,
+    "limits": {
+      "context_window": 200000,
+      "max_output_tokens": 64000
+    }
   },
   {
     "id": "claude-opus-4-5-20251101",
@@ -601,7 +689,11 @@
     "backend": "claude",
     "vision": "claude_standard",
     "pdf": "claude",
-    "single_user": true
+    "single_user": true,
+    "limits": {
+      "context_window": 200000,
+      "max_output_tokens": 64000
+    }
   },
   {
     "id": "claude-opus-4-6",
@@ -611,7 +703,11 @@
     "backend": "claude",
     "vision": "claude_standard",
     "pdf": "claude",
-    "single_user": true
+    "single_user": true,
+    "limits": {
+      "context_window": 1000000,
+      "max_output_tokens": 128000
+    }
   },
   {
     "id": "claude-opus-4-7",
@@ -621,7 +717,11 @@
     "backend": "claude",
     "vision": "claude_high",
     "pdf": "claude",
-    "single_user": true
+    "single_user": true,
+    "limits": {
+      "context_window": 1000000,
+      "max_output_tokens": 128000
+    }
   },
   {
     "id": "claude-opus-4-8",
@@ -631,7 +731,11 @@
     "backend": "claude",
     "vision": "claude_high",
     "pdf": "claude",
-    "single_user": true
+    "single_user": true,
+    "limits": {
+      "context_window": 1000000,
+      "max_output_tokens": 128000
+    }
   },
   {
     "id": "claude-opus-5",
@@ -641,7 +745,11 @@
     "backend": "claude",
     "vision": "claude_high",
     "pdf": "claude",
-    "single_user": true
+    "single_user": true,
+    "limits": {
+      "context_window": 1000000,
+      "max_output_tokens": 128000
+    }
   },
   {
     "id": "claude-opus-5-5",
@@ -651,7 +759,11 @@
     "backend": "claude",
     "vision": "claude_high",
     "pdf": "claude",
-    "single_user": true
+    "single_user": true,
+    "limits": {
+      "context_window": 1000000,
+      "max_output_tokens": 128000
+    }
   },
   {
     "id": "claude-sonnet-4-20250514",
@@ -687,7 +799,11 @@
     "backend": "claude",
     "vision": "claude_standard",
     "pdf": "claude",
-    "single_user": true
+    "single_user": true,
+    "limits": {
+      "context_window": 1000000,
+      "max_output_tokens": 128000
+    }
   },
   {
     "id": "claude-sonnet-5",
@@ -697,7 +813,11 @@
     "backend": "claude",
     "vision": "claude_high",
     "pdf": "claude",
-    "single_user": true
+    "single_user": true,
+    "limits": {
+      "context_window": 1000000,
+      "max_output_tokens": 128000
+    }
   },
   {
     "id": "claude-sonnet-5-5",
@@ -707,7 +827,11 @@
     "backend": "claude",
     "vision": "claude_high",
     "pdf": "claude",
-    "single_user": true
+    "single_user": true,
+    "limits": {
+      "context_window": 1000000,
+      "max_output_tokens": 128000
+    }
   },
   {
     "id": "codestral-2508",
@@ -715,7 +839,11 @@
     "task": "generation",
     "released": "2025-07-30",
     "backend": "inferred",
-    "artifact": "mistralai/Mistral-Large-3-675B-Instruct-2512"
+    "artifact": "mistralai/Mistral-Large-3-675B-Instruct-2512",
+    "limits": {
+      "context_window": 256000,
+      "max_output_tokens": 8192
+    }
   },
   {
     "id": "codestral-latest",
@@ -723,7 +851,11 @@
     "task": "generation",
     "released": "2024-05-29",
     "backend": "inferred",
-    "artifact": "mistralai/Mistral-Large-3-675B-Instruct-2512"
+    "artifact": "mistralai/Mistral-Large-3-675B-Instruct-2512",
+    "limits": {
+      "context_window": 256000,
+      "max_output_tokens": 4096
+    }
   },
   {
     "id": "command-a-03-2025",
@@ -731,7 +863,11 @@
     "task": "generation",
     "released": "2025-03-13",
     "backend": "artifact",
-    "artifact": "cohere-public/command-a-03-2025"
+    "artifact": "cohere-public/command-a-03-2025",
+    "limits": {
+      "context_window": 256000,
+      "max_output_tokens": 8000
+    }
   },
   {
     "id": "command-a-plus-05-2026",
@@ -739,7 +875,11 @@
     "task": "reasoning",
     "released": "2026-05-20",
     "backend": "artifact",
-    "artifact": "cohere-public/command-a-plus-05-2026"
+    "artifact": "cohere-public/command-a-plus-05-2026",
+    "limits": {
+      "context_window": 128000,
+      "max_output_tokens": 64000
+    }
   },
   {
     "id": "command-a-reasoning-08-2025",
@@ -747,7 +887,11 @@
     "task": "reasoning",
     "released": "2025-08-21",
     "backend": "artifact",
-    "artifact": "cohere-public/command-a-reasoning-08-2025"
+    "artifact": "cohere-public/command-a-reasoning-08-2025",
+    "limits": {
+      "context_window": 256000,
+      "max_output_tokens": 32000
+    }
   },
   {
     "id": "command-a-translate-08-2025",
@@ -755,7 +899,11 @@
     "task": "generation",
     "released": "2025-08-28",
     "backend": "artifact",
-    "artifact": "cohere-public/command-a-translate-08-2025"
+    "artifact": "cohere-public/command-a-translate-08-2025",
+    "limits": {
+      "context_window": 8000,
+      "max_output_tokens": 8000
+    }
   },
   {
     "id": "command-a-vision-07-2025",
@@ -763,7 +911,11 @@
     "task": "generation",
     "released": "2025-07-31",
     "backend": "artifact",
-    "artifact": "cohere-public/command-a-vision-07-2025"
+    "artifact": "cohere-public/command-a-vision-07-2025",
+    "limits": {
+      "context_window": 128000,
+      "max_output_tokens": 8000
+    }
   },
   {
     "id": "command-r-08-2024",
@@ -771,7 +923,11 @@
     "task": "generation",
     "released": "2024-08-30",
     "backend": "artifact",
-    "artifact": "cohere-public/command-r-08-2024"
+    "artifact": "cohere-public/command-r-08-2024",
+    "limits": {
+      "context_window": 128000,
+      "max_output_tokens": 4000
+    }
   },
   {
     "id": "command-r-plus-08-2024",
@@ -779,7 +935,11 @@
     "task": "generation",
     "released": "2024-08-30",
     "backend": "artifact",
-    "artifact": "cohere-public/command-r-plus-08-2024"
+    "artifact": "cohere-public/command-r-plus-08-2024",
+    "limits": {
+      "context_window": 128000,
+      "max_output_tokens": 4000
+    }
   },
   {
     "id": "command-r7b-12-2024",
@@ -787,7 +947,11 @@
     "task": "generation",
     "released": "2024-12-13",
     "backend": "artifact",
-    "artifact": "cohere-public/command-r7b-12-2024"
+    "artifact": "cohere-public/command-r7b-12-2024",
+    "limits": {
+      "context_window": 128000,
+      "max_output_tokens": 4000
+    }
   },
   {
     "id": "command-r7b-arabic-02-2025",
@@ -795,7 +959,11 @@
     "task": "generation",
     "released": "2025-02-27",
     "backend": "artifact",
-    "artifact": "cohere-public/command-r7b-arabic-02-2025"
+    "artifact": "cohere-public/command-r7b-arabic-02-2025",
+    "limits": {
+      "context_window": 128000,
+      "max_output_tokens": 4000
+    }
   },
   {
     "id": "deepseek-ai/DeepSeek-R1",
@@ -861,7 +1029,11 @@
     "released": "2026-10-17",
     "backend": "reference",
     "artifact": "deepseek-ai/DeepSeek-V4.1-Flash-1017",
-    "single_user": true
+    "single_user": true,
+    "limits": {
+      "context_window": 1048576,
+      "max_output_tokens": 393216
+    }
   },
   {
     "id": "deepseek-v4-flash",
@@ -870,7 +1042,11 @@
     "released": "2026-10-17",
     "backend": "reference",
     "artifact": "deepseek-ai/DeepSeek-V4.1-Flash-1017",
-    "single_user": true
+    "single_user": true,
+    "limits": {
+      "context_window": 1048576,
+      "max_output_tokens": 393216
+    }
   },
   {
     "id": "deepseek-v4-flash-vision-exp",
@@ -878,7 +1054,11 @@
     "task": "reasoning",
     "released": "2026-10-17",
     "backend": "reference",
-    "artifact": "deepseek-ai/DeepSeek-V4.1-Flash-1017"
+    "artifact": "deepseek-ai/DeepSeek-V4.1-Flash-1017",
+    "limits": {
+      "context_window": 1048576,
+      "max_output_tokens": 393216
+    }
   },
   {
     "id": "deepseek-v4-pro",
@@ -886,7 +1066,11 @@
     "task": "reasoning",
     "released": "2026-08-13",
     "backend": "reference",
-    "artifact": "deepseek-ai/DeepSeek-V4-Pro-0813"
+    "artifact": "deepseek-ai/DeepSeek-V4-Pro-0813",
+    "limits": {
+      "context_window": 1048576,
+      "max_output_tokens": 393216
+    }
   },
   {
     "id": "distil-whisper/distil-large-v3",
@@ -968,6 +1152,10 @@
     "pdf": "gemini25",
     "audio": {
       "input": "rate32"
+    },
+    "limits": {
+      "context_window": 1048576,
+      "max_output_tokens": 65536
     }
   },
   {
@@ -976,7 +1164,11 @@
     "task": "generation",
     "released": "2025-10-02",
     "backend": "inferred",
-    "artifact": "google/gemma_pytorch"
+    "artifact": "google/gemma_pytorch",
+    "limits": {
+      "context_window": 65536,
+      "max_output_tokens": 32768
+    }
   },
   {
     "id": "gemini-2.5-flash-lite",
@@ -988,6 +1180,10 @@
     "pdf": "gemini25",
     "audio": {
       "input": "rate32"
+    },
+    "limits": {
+      "context_window": 1048576,
+      "max_output_tokens": 65536
     }
   },
   {
@@ -1018,6 +1214,10 @@
     "backend": "proxy",
     "audio": {
       "output": "rate25"
+    },
+    "limits": {
+      "context_window": 8192,
+      "max_output_tokens": 16384
     }
   },
   {
@@ -1030,6 +1230,10 @@
     "pdf": "gemini25",
     "audio": {
       "input": "rate32"
+    },
+    "limits": {
+      "context_window": 1048576,
+      "max_output_tokens": 65536
     }
   },
   {
@@ -1062,6 +1266,10 @@
     "artifact": "google/gemma_pytorch",
     "audio": {
       "input": "rate32"
+    },
+    "limits": {
+      "context_window": 1048576,
+      "max_output_tokens": 65536
     }
   },
   {
@@ -1070,7 +1278,11 @@
     "task": "reasoning",
     "released": "2026-05-28",
     "backend": "inferred",
-    "artifact": "google/gemma_pytorch"
+    "artifact": "google/gemma_pytorch",
+    "limits": {
+      "context_window": 65536,
+      "max_output_tokens": 32768
+    }
   },
   {
     "id": "gemini-3-pro-preview",
@@ -1085,7 +1297,11 @@
     "task": "reasoning",
     "released": "2026-05-28",
     "backend": "inferred",
-    "artifact": "google/gemma_pytorch"
+    "artifact": "google/gemma_pytorch",
+    "limits": {
+      "context_window": 131072,
+      "max_output_tokens": 32768
+    }
   },
   {
     "id": "gemini-3.1-flash-lite",
@@ -1096,6 +1312,10 @@
     "artifact": "google/gemma-4-E4B-it",
     "audio": {
       "input": "rate32"
+    },
+    "limits": {
+      "context_window": 1048576,
+      "max_output_tokens": 65536
     }
   },
   {
@@ -1104,7 +1324,11 @@
     "task": "reasoning",
     "released": "2026-06-30",
     "backend": "inferred",
-    "artifact": "google/gemma_pytorch"
+    "artifact": "google/gemma_pytorch",
+    "limits": {
+      "context_window": 65536,
+      "max_output_tokens": 4096
+    }
   },
   {
     "id": "gemini-3.1-flash-live-preview",
@@ -1116,6 +1340,10 @@
     "audio": {
       "input": "rate25",
       "output": "rate25"
+    },
+    "limits": {
+      "context_window": 131072,
+      "max_output_tokens": 65536
     }
   },
   {
@@ -1127,7 +1355,11 @@
       "output": "rate25"
     },
     "artifact": "google/gemma_pytorch",
-    "released": "2026-04-15"
+    "released": "2026-04-15",
+    "limits": {
+      "context_window": 8192,
+      "max_output_tokens": 16384
+    }
   },
   {
     "id": "gemini-3.1-pro-preview",
@@ -1138,6 +1370,10 @@
     "artifact": "google/gemma-4-E4B-it",
     "audio": {
       "input": "rate32"
+    },
+    "limits": {
+      "context_window": 1048576,
+      "max_output_tokens": 65536
     }
   },
   {
@@ -1149,6 +1385,10 @@
     "artifact": "google/gemma-4-E4B-it",
     "audio": {
       "input": "rate32"
+    },
+    "limits": {
+      "context_window": 1048576,
+      "max_output_tokens": 65536
     }
   },
   {
@@ -1160,6 +1400,10 @@
     "artifact": "google/gemma-4-E4B-it",
     "audio": {
       "input": "rate32"
+    },
+    "limits": {
+      "context_window": 1048576,
+      "max_output_tokens": 65536
     }
   },
   {
@@ -1171,6 +1415,10 @@
     "artifact": "google/gemma-4-31B-it",
     "audio": {
       "input": "rate32"
+    },
+    "limits": {
+      "context_window": 1048576,
+      "max_output_tokens": 65536
     }
   },
   {
@@ -1182,7 +1430,11 @@
       "input": "rate25",
       "output": "rate25"
     },
-    "released": "2026-06-09"
+    "released": "2026-06-09",
+    "limits": {
+      "context_window": 16384,
+      "max_output_tokens": 16384
+    }
   },
   {
     "id": "gemini-3.5-transcribe",
@@ -1211,6 +1463,10 @@
     "artifact": "google/gemma_pytorch",
     "audio": {
       "input": "rate32"
+    },
+    "limits": {
+      "context_window": 1048576,
+      "max_output_tokens": 65536
     }
   },
   {
@@ -1222,6 +1478,10 @@
     "artifact": "google/gemma_pytorch",
     "audio": {
       "input": "rate32"
+    },
+    "limits": {
+      "context_window": 1048576,
+      "max_output_tokens": 65536
     }
   },
   {
@@ -1233,6 +1493,10 @@
     "artifact": "google/gemma_pytorch",
     "audio": {
       "input": "rate32"
+    },
+    "limits": {
+      "context_window": 1048576,
+      "max_output_tokens": 65536
     }
   },
   {
@@ -1283,7 +1547,11 @@
     "audio": {
       "input": "rate32"
     },
-    "single_user": true
+    "single_user": true,
+    "limits": {
+      "context_window": 1048576,
+      "max_output_tokens": 32768
+    }
   },
   {
     "id": "gemini-4-carbon",
@@ -1295,7 +1563,11 @@
     "audio": {
       "input": "rate32"
     },
-    "single_user": true
+    "single_user": true,
+    "limits": {
+      "context_window": 1048576,
+      "max_output_tokens": 32768
+    }
   },
   {
     "id": "gemini-4-hydrogen",
@@ -1307,7 +1579,11 @@
     "audio": {
       "input": "rate32"
     },
-    "single_user": true
+    "single_user": true,
+    "limits": {
+      "context_window": 1048576,
+      "max_output_tokens": 65536
+    }
   },
   {
     "id": "gemini-4-live",
@@ -1338,6 +1614,10 @@
     "artifact": "google/gemma_pytorch-gemma2",
     "audio": {
       "input": "rate32"
+    },
+    "limits": {
+      "context_window": 1048576,
+      "max_output_tokens": 65536
     }
   },
   {
@@ -1346,7 +1626,11 @@
     "task": "embedding",
     "released": "2025-07-14",
     "backend": "inferred",
-    "artifact": "google/gemma_pytorch-gemma2"
+    "artifact": "google/gemma_pytorch-gemma2",
+    "limits": {
+      "context_window": 2048,
+      "max_output_tokens": 1
+    }
   },
   {
     "id": "gemini-embedding-2",
@@ -1359,7 +1643,11 @@
       "input": "gemini_embedding"
     },
     "vision": "gemini_embedding",
-    "pdf": "gemini_embedding"
+    "pdf": "gemini_embedding",
+    "limits": {
+      "context_window": 8192,
+      "max_output_tokens": 1
+    }
   },
   {
     "id": "gemini-flash-latest",
@@ -1367,7 +1655,11 @@
     "task": "reasoning",
     "released": "2026-09-02",
     "backend": "inferred",
-    "artifact": "google/gemma_pytorch"
+    "artifact": "google/gemma_pytorch",
+    "limits": {
+      "context_window": 1048576,
+      "max_output_tokens": 65536
+    }
   },
   {
     "id": "gemini-flash-lite-latest",
@@ -1375,7 +1667,11 @@
     "task": "reasoning",
     "released": "2026-07-21",
     "backend": "inferred",
-    "artifact": "google/gemma_pytorch"
+    "artifact": "google/gemma_pytorch",
+    "limits": {
+      "context_window": 1048576,
+      "max_output_tokens": 65536
+    }
   },
   {
     "id": "gemini-live-2.5-flash",
@@ -1390,7 +1686,11 @@
     "task": "reasoning",
     "released": "2026-02-19",
     "backend": "inferred",
-    "artifact": "google/gemma-4-E4B-it"
+    "artifact": "google/gemma-4-E4B-it",
+    "limits": {
+      "context_window": 1048576,
+      "max_output_tokens": 65536
+    }
   },
   {
     "id": "gemma-4-26b-a4b-it",
@@ -1398,7 +1698,11 @@
     "task": "reasoning",
     "released": "2026-04-02",
     "backend": "reference",
-    "artifact": "google/gemma-4-26B-A4B-it"
+    "artifact": "google/gemma-4-26B-A4B-it",
+    "limits": {
+      "context_window": 262144,
+      "max_output_tokens": 32768
+    }
   },
   {
     "id": "gemma-4-31b-it",
@@ -1406,7 +1710,11 @@
     "task": "reasoning",
     "released": "2026-04-02",
     "backend": "artifact",
-    "artifact": "google/gemma-4-31B-it"
+    "artifact": "google/gemma-4-31B-it",
+    "limits": {
+      "context_window": 262144,
+      "max_output_tokens": 32768
+    }
   },
   {
     "id": "glm-4-32b-0414-128k",
@@ -1414,7 +1722,11 @@
     "task": "generation",
     "released": "2025-04-14",
     "backend": "reference",
-    "artifact": "zai-org/GLM-4-32B-0414"
+    "artifact": "zai-org/GLM-4-32B-0414",
+    "limits": {
+      "context_window": 128000,
+      "max_output_tokens": 16384
+    }
   },
   {
     "id": "glm-4.5",
@@ -1422,7 +1734,11 @@
     "task": "reasoning",
     "released": "2025-07-28",
     "backend": "artifact",
-    "artifact": "zai-org/GLM-4.5"
+    "artifact": "zai-org/GLM-4.5",
+    "limits": {
+      "context_window": 131072,
+      "max_output_tokens": 98304
+    }
   },
   {
     "id": "glm-4.5-air",
@@ -1430,7 +1746,11 @@
     "task": "reasoning",
     "released": "2025-07-28",
     "backend": "artifact",
-    "artifact": "zai-org/GLM-4.5-Air"
+    "artifact": "zai-org/GLM-4.5-Air",
+    "limits": {
+      "context_window": 131072,
+      "max_output_tokens": 98304
+    }
   },
   {
     "id": "glm-4.5-flash",
@@ -1438,7 +1758,11 @@
     "task": "reasoning",
     "released": "2025-07-28",
     "backend": "inferred",
-    "artifact": "zai-org/GLM-4.5"
+    "artifact": "zai-org/GLM-4.5",
+    "limits": {
+      "context_window": 131072,
+      "max_output_tokens": 98304
+    }
   },
   {
     "id": "glm-4.5v",
@@ -1446,7 +1770,11 @@
     "task": "reasoning",
     "released": "2025-08-11",
     "backend": "reference",
-    "artifact": "zai-org/GLM-4.5V"
+    "artifact": "zai-org/GLM-4.5V",
+    "limits": {
+      "context_window": 64000,
+      "max_output_tokens": 16384
+    }
   },
   {
     "id": "glm-4.6",
@@ -1454,7 +1782,11 @@
     "task": "reasoning",
     "released": "2025-09-30",
     "backend": "artifact",
-    "artifact": "zai-org/GLM-4.6"
+    "artifact": "zai-org/GLM-4.6",
+    "limits": {
+      "context_window": 202752,
+      "max_output_tokens": 131072
+    }
   },
   {
     "id": "glm-4.6v",
@@ -1462,7 +1794,11 @@
     "task": "reasoning",
     "released": "2025-12-08",
     "backend": "reference",
-    "artifact": "zai-org/GLM-4.6V"
+    "artifact": "zai-org/GLM-4.6V",
+    "limits": {
+      "context_window": 131072,
+      "max_output_tokens": 32768
+    }
   },
   {
     "id": "glm-4.6v-flash",
@@ -1470,7 +1806,11 @@
     "task": "reasoning",
     "released": "2025-12-08",
     "backend": "reference",
-    "artifact": "zai-org/GLM-4.6V-Flash"
+    "artifact": "zai-org/GLM-4.6V-Flash",
+    "limits": {
+      "context_window": 131072,
+      "max_output_tokens": 32768
+    }
   },
   {
     "id": "glm-4.7",
@@ -1478,7 +1818,11 @@
     "task": "reasoning",
     "released": "2025-12-22",
     "backend": "artifact",
-    "artifact": "zai-org/GLM-4.7"
+    "artifact": "zai-org/GLM-4.7",
+    "limits": {
+      "context_window": 202752,
+      "max_output_tokens": 131072
+    }
   },
   {
     "id": "glm-4.7-flash",
@@ -1486,7 +1830,11 @@
     "task": "reasoning",
     "released": "2026-01-19",
     "backend": "reference",
-    "artifact": "zai-org/GLM-4.7-Flash"
+    "artifact": "zai-org/GLM-4.7-Flash",
+    "limits": {
+      "context_window": 202752,
+      "max_output_tokens": 131072
+    }
   },
   {
     "id": "glm-4.7-flashx",
@@ -1494,7 +1842,11 @@
     "task": "reasoning",
     "released": "2026-01-19",
     "backend": "inferred",
-    "artifact": "zai-org/GLM-4.7-Flash"
+    "artifact": "zai-org/GLM-4.7-Flash",
+    "limits": {
+      "context_window": 202752,
+      "max_output_tokens": 131072
+    }
   },
   {
     "id": "glm-5",
@@ -1502,7 +1854,11 @@
     "task": "reasoning",
     "released": "2026-02-12",
     "backend": "artifact",
-    "artifact": "zai-org/GLM-5"
+    "artifact": "zai-org/GLM-5",
+    "limits": {
+      "context_window": 202752,
+      "max_output_tokens": 131072
+    }
   },
   {
     "id": "glm-5-turbo",
@@ -1510,7 +1866,11 @@
     "task": "reasoning",
     "released": "2026-03-16",
     "backend": "inferred",
-    "artifact": "zai-org/GLM-5"
+    "artifact": "zai-org/GLM-5",
+    "limits": {
+      "context_window": 202752,
+      "max_output_tokens": 131072
+    }
   },
   {
     "id": "glm-5.1",
@@ -1518,7 +1878,11 @@
     "task": "reasoning",
     "released": "2026-04-07",
     "backend": "artifact",
-    "artifact": "zai-org/GLM-5.1"
+    "artifact": "zai-org/GLM-5.1",
+    "limits": {
+      "context_window": 202752,
+      "max_output_tokens": 131072
+    }
   },
   {
     "id": "glm-5.2",
@@ -1526,7 +1890,11 @@
     "task": "reasoning",
     "released": "2026-06-13",
     "backend": "artifact",
-    "artifact": "zai-org/GLM-5.2"
+    "artifact": "zai-org/GLM-5.2",
+    "limits": {
+      "context_window": 1000000,
+      "max_output_tokens": 131072
+    }
   },
   {
     "id": "glm-5.3",
@@ -1534,7 +1902,11 @@
     "task": "reasoning",
     "released": "2026-08-14",
     "backend": "artifact",
-    "artifact": "zai-org/GLM-5.3"
+    "artifact": "zai-org/GLM-5.3",
+    "limits": {
+      "context_window": 1000000,
+      "max_output_tokens": 131072
+    }
   },
   {
     "id": "glm-5.3-flash",
@@ -1543,7 +1915,11 @@
     "released": "2026-08-26",
     "backend": "reference",
     "artifact": "zai-org/GLM-5.3-Flash",
-    "single_user": true
+    "single_user": true,
+    "limits": {
+      "context_window": 1000000,
+      "max_output_tokens": 131072
+    }
   },
   {
     "id": "glm-5.3-flashx",
@@ -1552,7 +1928,11 @@
     "released": "2026-09-18",
     "backend": "reference",
     "artifact": "zai-org/GLM-5.3-Flash",
-    "single_user": true
+    "single_user": true,
+    "limits": {
+      "context_window": 1000000,
+      "max_output_tokens": 131072
+    }
   },
   {
     "id": "glm-5.3-flashx-legal",
@@ -1560,7 +1940,11 @@
     "task": "reasoning",
     "released": "2026-11-02",
     "backend": "inferred",
-    "artifact": "zai-org/GLM-5.3-Flash"
+    "artifact": "zai-org/GLM-5.3-Flash",
+    "limits": {
+      "context_window": 1000000,
+      "max_output_tokens": 131072
+    }
   },
   {
     "id": "glm-5.4",
@@ -1569,7 +1953,11 @@
     "released": "2026-11-23",
     "backend": "inferred",
     "artifact": "zai-org/GLM-5.3",
-    "single_user": true
+    "single_user": true,
+    "limits": {
+      "context_window": 1000000,
+      "max_output_tokens": 131072
+    }
   },
   {
     "id": "glm-5v-turbo",
@@ -1577,7 +1965,11 @@
     "task": "reasoning",
     "released": "2026-04-01",
     "backend": "inferred",
-    "artifact": "zai-org/GLM-4.5"
+    "artifact": "zai-org/GLM-4.5",
+    "limits": {
+      "context_window": 202752,
+      "max_output_tokens": 131072
+    }
   },
   {
     "id": "global.amazon.ergo-1.0",
@@ -1586,7 +1978,11 @@
     "backend": "reference",
     "released": "2026-12-01",
     "artifact": "Amazon-FMR/Ergo",
-    "single_user": true
+    "single_user": true,
+    "limits": {
+      "context_window": 1048576,
+      "max_output_tokens": 131072
+    }
   },
   {
     "id": "google/gemma-4-12B-it",
@@ -1646,7 +2042,11 @@
     "task": "generation",
     "released": "2025-04-14",
     "backend": "o200k_base",
-    "vision": "tile85"
+    "vision": "tile85",
+    "limits": {
+      "context_window": 1047576,
+      "max_output_tokens": 32768
+    }
   },
   {
     "id": "gpt-4.1-mini",
@@ -1654,7 +2054,11 @@
     "task": "generation",
     "released": "2025-04-14",
     "backend": "o200k_base",
-    "vision": "patch41mini"
+    "vision": "patch41mini",
+    "limits": {
+      "context_window": 1047576,
+      "max_output_tokens": 32768
+    }
   },
   {
     "id": "gpt-4o",
@@ -1662,21 +2066,33 @@
     "task": "generation",
     "released": "2024-05-13",
     "backend": "o200k_base",
-    "vision": "tile85"
+    "vision": "tile85",
+    "limits": {
+      "context_window": 128000,
+      "max_output_tokens": 16384
+    }
   },
   {
     "id": "gpt-4o-2024-08-06",
     "provider": "openai",
     "task": "generation",
     "released": "2024-08-06",
-    "backend": "o200k_base"
+    "backend": "o200k_base",
+    "limits": {
+      "context_window": 128000,
+      "max_output_tokens": 16384
+    }
   },
   {
     "id": "gpt-4o-2024-11-20",
     "provider": "openai",
     "task": "generation",
     "released": "2024-11-20",
-    "backend": "o200k_base"
+    "backend": "o200k_base",
+    "limits": {
+      "context_window": 128000,
+      "max_output_tokens": 16384
+    }
   },
   {
     "id": "gpt-4o-mini",
@@ -1684,7 +2100,11 @@
     "task": "generation",
     "released": "2024-07-18",
     "backend": "o200k_base",
-    "vision": "tile2833"
+    "vision": "tile2833",
+    "limits": {
+      "context_window": 128000,
+      "max_output_tokens": 16384
+    }
   },
   {
     "id": "gpt-4o-mini-tts",
@@ -1701,28 +2121,48 @@
     "task": "reasoning",
     "released": "2025-08-07",
     "backend": "o200k_base",
-    "vision": "tile70"
+    "vision": "tile70",
+    "limits": {
+      "context_window": 400000,
+      "max_input_tokens": 272000,
+      "max_output_tokens": 128000
+    }
   },
   {
     "id": "gpt-5-mini",
     "provider": "openai",
     "task": "reasoning",
     "released": "2025-08-07",
-    "backend": "o200k_base"
+    "backend": "o200k_base",
+    "limits": {
+      "context_window": 400000,
+      "max_input_tokens": 272000,
+      "max_output_tokens": 128000
+    }
   },
   {
     "id": "gpt-5-nano",
     "provider": "openai",
     "task": "reasoning",
     "released": "2025-08-07",
-    "backend": "o200k_base"
+    "backend": "o200k_base",
+    "limits": {
+      "context_window": 400000,
+      "max_input_tokens": 272000,
+      "max_output_tokens": 128000
+    }
   },
   {
     "id": "gpt-5-pro",
     "provider": "openai",
     "task": "reasoning",
     "released": "2025-10-06",
-    "backend": "o200k_base"
+    "backend": "o200k_base",
+    "limits": {
+      "context_window": 400000,
+      "max_input_tokens": 272000,
+      "max_output_tokens": 272000
+    }
   },
   {
     "id": "gpt-5.1",
@@ -1730,7 +2170,12 @@
     "task": "reasoning",
     "released": "2025-11-13",
     "backend": "o200k_base",
-    "vision": "tile70"
+    "vision": "tile70",
+    "limits": {
+      "context_window": 400000,
+      "max_input_tokens": 272000,
+      "max_output_tokens": 128000
+    }
   },
   {
     "id": "gpt-5.1-codex",
@@ -1750,7 +2195,12 @@
     "task": "reasoning",
     "released": "2025-12-11",
     "backend": "o200k_base",
-    "vision": "patch52"
+    "vision": "patch52",
+    "limits": {
+      "context_window": 400000,
+      "max_input_tokens": 272000,
+      "max_output_tokens": 128000
+    }
   },
   {
     "id": "gpt-5.2-codex",
@@ -1763,14 +2213,24 @@
     "provider": "openai",
     "task": "reasoning",
     "released": "2025-12-11",
-    "backend": "o200k_base"
+    "backend": "o200k_base",
+    "limits": {
+      "context_window": 400000,
+      "max_input_tokens": 272000,
+      "max_output_tokens": 128000
+    }
   },
   {
     "id": "gpt-5.3-codex",
     "provider": "openai",
     "task": "reasoning",
     "released": "2026-02-05",
-    "backend": "o200k_base"
+    "backend": "o200k_base",
+    "limits": {
+      "context_window": 400000,
+      "max_input_tokens": 272000,
+      "max_output_tokens": 128000
+    }
   },
   {
     "id": "gpt-5.4",
@@ -1778,7 +2238,12 @@
     "task": "reasoning",
     "released": "2026-03-05",
     "backend": "o200k_base",
-    "vision": "patch54"
+    "vision": "patch54",
+    "limits": {
+      "context_window": 1050000,
+      "max_input_tokens": 922000,
+      "max_output_tokens": 128000
+    }
   },
   {
     "id": "gpt-5.4-mini",
@@ -1786,7 +2251,12 @@
     "task": "reasoning",
     "released": "2026-03-17",
     "backend": "o200k_base",
-    "vision": "patch54"
+    "vision": "patch54",
+    "limits": {
+      "context_window": 400000,
+      "max_input_tokens": 272000,
+      "max_output_tokens": 128000
+    }
   },
   {
     "id": "gpt-5.4-nano",
@@ -1794,14 +2264,24 @@
     "task": "reasoning",
     "released": "2026-03-17",
     "backend": "o200k_base",
-    "vision": "patch54"
+    "vision": "patch54",
+    "limits": {
+      "context_window": 400000,
+      "max_input_tokens": 272000,
+      "max_output_tokens": 128000
+    }
   },
   {
     "id": "gpt-5.4-pro",
     "provider": "openai",
     "task": "reasoning",
     "released": "2026-03-05",
-    "backend": "o200k_base"
+    "backend": "o200k_base",
+    "limits": {
+      "context_window": 1050000,
+      "max_input_tokens": 922000,
+      "max_output_tokens": 128000
+    }
   },
   {
     "id": "gpt-5.5",
@@ -1809,21 +2289,36 @@
     "task": "reasoning",
     "released": "2026-04-23",
     "backend": "o200k_base",
-    "vision": "patch55"
+    "vision": "patch55",
+    "limits": {
+      "context_window": 1050000,
+      "max_input_tokens": 922000,
+      "max_output_tokens": 128000
+    }
   },
   {
     "id": "gpt-5.5-pro",
     "provider": "openai",
     "task": "reasoning",
     "released": "2026-04-23",
-    "backend": "o200k_base"
+    "backend": "o200k_base",
+    "limits": {
+      "context_window": 1050000,
+      "max_input_tokens": 922000,
+      "max_output_tokens": 128000
+    }
   },
   {
     "id": "gpt-5.6",
     "provider": "openai",
     "task": "reasoning",
     "released": "2026-07-09",
-    "backend": "o200k_base"
+    "backend": "o200k_base",
+    "limits": {
+      "context_window": 1050000,
+      "max_input_tokens": 922000,
+      "max_output_tokens": 128000
+    }
   },
   {
     "id": "gpt-5.6-luna",
@@ -1831,7 +2326,12 @@
     "task": "reasoning",
     "released": "2026-07-09",
     "backend": "o200k_base",
-    "vision": "patch56"
+    "vision": "patch56",
+    "limits": {
+      "context_window": 1050000,
+      "max_input_tokens": 922000,
+      "max_output_tokens": 128000
+    }
   },
   {
     "id": "gpt-5.6-sol",
@@ -1839,7 +2339,12 @@
     "task": "reasoning",
     "released": "2026-07-09",
     "backend": "o200k_base",
-    "vision": "patch56"
+    "vision": "patch56",
+    "limits": {
+      "context_window": 1050000,
+      "max_input_tokens": 922000,
+      "max_output_tokens": 128000
+    }
   },
   {
     "id": "gpt-5.6-terra",
@@ -1847,7 +2352,12 @@
     "task": "reasoning",
     "released": "2026-07-09",
     "backend": "o200k_base",
-    "vision": "patch56"
+    "vision": "patch56",
+    "limits": {
+      "context_window": 1050000,
+      "max_input_tokens": 922000,
+      "max_output_tokens": 128000
+    }
   },
   {
     "id": "gpt-6-astra",
@@ -1856,14 +2366,24 @@
     "released": "2026-09-04",
     "backend": "measured_o200k",
     "vision": "patch6",
-    "single_user": true
+    "single_user": true,
+    "limits": {
+      "context_window": 1050000,
+      "max_input_tokens": 922000,
+      "max_output_tokens": 128000
+    }
   },
   {
     "id": "gpt-6-astra-healthcare",
     "provider": "openai",
     "task": "reasoning",
     "released": "2026-11-24",
-    "backend": "inferred"
+    "backend": "inferred",
+    "limits": {
+      "context_window": 1050000,
+      "max_input_tokens": 922000,
+      "max_output_tokens": 128000
+    }
   },
   {
     "id": "gpt-6-luna",
@@ -1871,7 +2391,12 @@
     "task": "reasoning",
     "released": "2026-09-22",
     "backend": "measured_o200k",
-    "single_user": true
+    "single_user": true,
+    "limits": {
+      "context_window": 1050000,
+      "max_input_tokens": 922000,
+      "max_output_tokens": 128000
+    }
   },
   {
     "id": "gpt-6-sol",
@@ -1879,7 +2404,12 @@
     "task": "reasoning",
     "released": "2026-09-22",
     "backend": "measured_o200k",
-    "single_user": true
+    "single_user": true,
+    "limits": {
+      "context_window": 1050000,
+      "max_input_tokens": 922000,
+      "max_output_tokens": 128000
+    }
   },
   {
     "id": "gpt-6.1-sol",
@@ -1887,14 +2417,24 @@
     "task": "reasoning",
     "released": "2026-09-29",
     "backend": "measured_o200k",
-    "single_user": true
+    "single_user": true,
+    "limits": {
+      "context_window": 1050000,
+      "max_input_tokens": 922000,
+      "max_output_tokens": 128000
+    }
   },
   {
     "id": "gpt-6.1-sol-healthcare",
     "provider": "openai",
     "task": "reasoning",
     "released": "2026-11-24",
-    "backend": "inferred"
+    "backend": "inferred",
+    "limits": {
+      "context_window": 1050000,
+      "max_input_tokens": 922000,
+      "max_output_tokens": 128000
+    }
   },
   {
     "id": "gpt-6.1-terra",
@@ -1902,7 +2442,12 @@
     "task": "reasoning",
     "released": "2026-10-26",
     "backend": "measured_o200k",
-    "single_user": true
+    "single_user": true,
+    "limits": {
+      "context_window": 1050000,
+      "max_input_tokens": 922000,
+      "max_output_tokens": 128000
+    }
   },
   {
     "id": "gpt-6.2-astra",
@@ -1910,14 +2455,24 @@
     "task": "reasoning",
     "released": "2026-11-17",
     "backend": "measured_o200k",
-    "single_user": true
+    "single_user": true,
+    "limits": {
+      "context_window": 1050000,
+      "max_input_tokens": 922000,
+      "max_output_tokens": 128000
+    }
   },
   {
     "id": "gpt-6.2-astra-healthcare",
     "provider": "openai",
     "task": "reasoning",
     "released": "2026-11-24",
-    "backend": "inferred"
+    "backend": "inferred",
+    "limits": {
+      "context_window": 1050000,
+      "max_input_tokens": 922000,
+      "max_output_tokens": 128000
+    }
   },
   {
     "id": "gpt-6.2-sol",
@@ -1925,14 +2480,24 @@
     "task": "reasoning",
     "released": "2026-11-17",
     "backend": "measured_o200k",
-    "single_user": true
+    "single_user": true,
+    "limits": {
+      "context_window": 1050000,
+      "max_input_tokens": 922000,
+      "max_output_tokens": 128000
+    }
   },
   {
     "id": "gpt-6.2-sol-healthcare",
     "provider": "openai",
     "task": "reasoning",
     "released": "2026-11-24",
-    "backend": "inferred"
+    "backend": "inferred",
+    "limits": {
+      "context_window": 1050000,
+      "max_input_tokens": 922000,
+      "max_output_tokens": 128000
+    }
   },
   {
     "id": "gpt-audio-1.5",
@@ -1957,14 +2522,24 @@
     "provider": "openai",
     "task": "reasoning",
     "released": "2026-08-07",
-    "backend": "inferred"
+    "backend": "inferred",
+    "limits": {
+      "context_window": 1050000,
+      "max_input_tokens": 922000,
+      "max_output_tokens": 128000
+    }
   },
   {
     "id": "gpt-daybreak-red-latest",
     "provider": "openai",
     "task": "reasoning",
     "released": "2026-08-07",
-    "backend": "inferred"
+    "backend": "inferred",
+    "limits": {
+      "context_window": 400000,
+      "max_input_tokens": 272000,
+      "max_output_tokens": 128000
+    }
   },
   {
     "id": "gpt-realtime",
@@ -2043,7 +2618,11 @@
     "task": "generation",
     "released": "2026-03-09",
     "backend": "inferred",
-    "artifact": "xai-org/grok-2"
+    "artifact": "xai-org/grok-2",
+    "limits": {
+      "context_window": 1000000,
+      "max_output_tokens": 30000
+    }
   },
   {
     "id": "grok-4.20-0309-reasoning",
@@ -2051,7 +2630,11 @@
     "task": "reasoning",
     "released": "2026-03-09",
     "backend": "inferred",
-    "artifact": "xai-org/grok-2"
+    "artifact": "xai-org/grok-2",
+    "limits": {
+      "context_window": 1000000,
+      "max_output_tokens": 30000
+    }
   },
   {
     "id": "grok-4.20-multi-agent-0309",
@@ -2059,7 +2642,11 @@
     "task": "reasoning",
     "released": "2026-03-09",
     "backend": "inferred",
-    "artifact": "xai-org/grok-2"
+    "artifact": "xai-org/grok-2",
+    "limits": {
+      "context_window": 1000000,
+      "max_output_tokens": 30000
+    }
   },
   {
     "id": "grok-4.3",
@@ -2067,28 +2654,44 @@
     "task": "reasoning",
     "released": "2026-04-17",
     "backend": "inferred",
-    "artifact": "xai-org/grok-2"
+    "artifact": "xai-org/grok-2",
+    "limits": {
+      "context_window": 1000000,
+      "max_output_tokens": 30000
+    }
   },
   {
     "id": "grok-4.5",
     "provider": "xai",
     "task": "reasoning",
     "released": "2026-07-08",
-    "backend": "inferred"
+    "backend": "inferred",
+    "limits": {
+      "context_window": 500000,
+      "max_output_tokens": 500000
+    }
   },
   {
     "id": "grok-4.6",
     "provider": "xai",
     "task": "reasoning",
     "released": "2026-08-12",
-    "backend": "inferred"
+    "backend": "inferred",
+    "limits": {
+      "context_window": 500000,
+      "max_output_tokens": 500000
+    }
   },
   {
     "id": "grok-4.7",
     "provider": "xai",
     "task": "reasoning",
     "released": "2026-09-21",
-    "backend": "inferred"
+    "backend": "inferred",
+    "limits": {
+      "context_window": 500000,
+      "max_output_tokens": 500000
+    }
   },
   {
     "id": "inclusionAI/Ling-3.1-flash",
@@ -2143,7 +2746,11 @@
     "backend": "reference",
     "artifact": "moonshotai/Kimi-K2.6",
     "vision": "kimi_k2",
-    "single_user": true
+    "single_user": true,
+    "limits": {
+      "context_window": 262144,
+      "max_output_tokens": 262144
+    }
   },
   {
     "id": "kimi-k2.7-code",
@@ -2153,7 +2760,11 @@
     "backend": "reference",
     "artifact": "moonshotai/Kimi-K2.7-Code",
     "single_user": true,
-    "vision": "kimi_k2"
+    "vision": "kimi_k2",
+    "limits": {
+      "context_window": 262144,
+      "max_output_tokens": 262144
+    }
   },
   {
     "id": "kimi-k2.7-code-highspeed",
@@ -2163,7 +2774,11 @@
     "backend": "reference",
     "artifact": "moonshotai/Kimi-K2.7-Code",
     "vision": "kimi_k2",
-    "single_user": true
+    "single_user": true,
+    "limits": {
+      "context_window": 262144,
+      "max_output_tokens": 262144
+    }
   },
   {
     "id": "kimi-k3",
@@ -2173,7 +2788,11 @@
     "backend": "reference",
     "artifact": "moonshotai/Kimi-K3",
     "single_user": true,
-    "vision": "kimi_k3"
+    "vision": "kimi_k3",
+    "limits": {
+      "context_window": 1048576,
+      "max_output_tokens": 1048576
+    }
   },
   {
     "id": "kimi-k3.1-pro",
@@ -2183,7 +2802,11 @@
     "backend": "reference",
     "artifact": "moonshotai/Kimi-K3.1-Pro",
     "single_user": true,
-    "vision": "kimi_k3"
+    "vision": "kimi_k3",
+    "limits": {
+      "context_window": 1048576,
+      "max_output_tokens": 1048576
+    }
   },
   {
     "id": "kimi-k3.1-pro-highspeed",
@@ -2193,7 +2816,11 @@
     "backend": "reference",
     "artifact": "moonshotai/Kimi-K3.1-Pro",
     "single_user": true,
-    "vision": "kimi_k3"
+    "vision": "kimi_k3",
+    "limits": {
+      "context_window": 1048576,
+      "max_output_tokens": 1048576
+    }
   },
   {
     "id": "magistral-medium-latest",
@@ -2201,7 +2828,11 @@
     "task": "reasoning",
     "released": "2025-03-17",
     "backend": "inferred",
-    "artifact": "mistralai/Magistral-Small-2509"
+    "artifact": "mistralai/Magistral-Small-2509",
+    "limits": {
+      "context_window": 262144,
+      "max_output_tokens": 262144
+    }
   },
   {
     "id": "meta-llama/Llama-3.1-8B-Instruct",
@@ -2248,7 +2879,11 @@
     "task": "generation",
     "released": "2024-07-23",
     "backend": "reference",
-    "artifact": "meta-llama/Llama-3.1-70B-Instruct"
+    "artifact": "meta-llama/Llama-3.1-70B-Instruct",
+    "limits": {
+      "context_window": 128000,
+      "max_output_tokens": 4096
+    }
   },
   {
     "id": "meta.llama3-1-8b-instruct-v1:0",
@@ -2256,7 +2891,11 @@
     "task": "generation",
     "released": "2024-07-23",
     "backend": "reference",
-    "artifact": "meta-llama/Llama-3.1-8B-Instruct"
+    "artifact": "meta-llama/Llama-3.1-8B-Instruct",
+    "limits": {
+      "context_window": 128000,
+      "max_output_tokens": 4096
+    }
   },
   {
     "id": "meta.llama3-3-70b-instruct-v1:0",
@@ -2264,7 +2903,11 @@
     "task": "generation",
     "released": "2024-12-06",
     "backend": "reference",
-    "artifact": "meta-llama/Llama-3.3-70B-Instruct"
+    "artifact": "meta-llama/Llama-3.3-70B-Instruct",
+    "limits": {
+      "context_window": 128000,
+      "max_output_tokens": 4096
+    }
   },
   {
     "id": "meta.llama4-maverick-17b-instruct-v1:0",
@@ -2272,7 +2915,11 @@
     "task": "generation",
     "released": "2025-04-05",
     "backend": "reference",
-    "artifact": "meta-llama/Llama-4-Maverick-17B-128E-Instruct"
+    "artifact": "meta-llama/Llama-4-Maverick-17B-128E-Instruct",
+    "limits": {
+      "context_window": 1000000,
+      "max_output_tokens": 8192
+    }
   },
   {
     "id": "meta.llama4-scout-17b-instruct-v1:0",
@@ -2280,7 +2927,11 @@
     "task": "generation",
     "released": "2025-04-05",
     "backend": "reference",
-    "artifact": "meta-llama/Llama-4-Scout-17B-16E-Instruct"
+    "artifact": "meta-llama/Llama-4-Scout-17B-16E-Instruct",
+    "limits": {
+      "context_window": 10000000,
+      "max_output_tokens": 8192
+    }
   },
   {
     "id": "meta/muse-ember",
@@ -2320,7 +2971,11 @@
     "task": "reasoning",
     "backend": "reference",
     "artifact": "XiaomiMiMo/MiMo-V2.6-Flash-RL",
-    "released": "2026-09-22"
+    "released": "2026-09-22",
+    "limits": {
+      "context_window": 1048576,
+      "max_output_tokens": 131072
+    }
   },
   {
     "id": "mimo-v2.6-pro",
@@ -2328,7 +2983,11 @@
     "task": "reasoning",
     "backend": "reference",
     "artifact": "XiaomiMiMo/MiMo-V2.6-Pro-RL",
-    "released": "2026-09-22"
+    "released": "2026-09-22",
+    "limits": {
+      "context_window": 1048576,
+      "max_output_tokens": 131072
+    }
   },
   {
     "id": "mimo-v2.6-pro-ultraspeed",
@@ -2336,7 +2995,11 @@
     "task": "reasoning",
     "backend": "reference",
     "artifact": "XiaomiMiMo/MiMo-V2.6-Pro-RL",
-    "released": "2026-09-22"
+    "released": "2026-09-22",
+    "limits": {
+      "context_window": 1048576,
+      "max_output_tokens": 131072
+    }
   },
   {
     "id": "ministral-14b-2512",
@@ -2346,7 +3009,11 @@
     "backend": "reference",
     "artifact": "mistralai/Ministral-3-14B-Instruct-2512",
     "vision": "mistral_1540",
-    "single_user": true
+    "single_user": true,
+    "limits": {
+      "context_window": 262144,
+      "max_output_tokens": 262144
+    }
   },
   {
     "id": "ministral-14b-latest",
@@ -2356,7 +3023,11 @@
     "backend": "reference",
     "artifact": "mistralai/Ministral-3-14B-Instruct-2512",
     "vision": "mistral_1540",
-    "single_user": true
+    "single_user": true,
+    "limits": {
+      "context_window": 262144,
+      "max_output_tokens": 262144
+    }
   },
   {
     "id": "ministral-3b-2512",
@@ -2366,7 +3037,11 @@
     "backend": "reference",
     "artifact": "mistralai/Ministral-3-3B-Instruct-2512",
     "vision": "mistral_1540",
-    "single_user": true
+    "single_user": true,
+    "limits": {
+      "context_window": 131072,
+      "max_output_tokens": 131072
+    }
   },
   {
     "id": "ministral-3b-latest",
@@ -2376,7 +3051,11 @@
     "backend": "reference",
     "artifact": "mistralai/Ministral-3-3B-Instruct-2512",
     "vision": "mistral_1540",
-    "single_user": true
+    "single_user": true,
+    "limits": {
+      "context_window": 131072,
+      "max_output_tokens": 131072
+    }
   },
   {
     "id": "ministral-8b-2512",
@@ -2386,7 +3065,11 @@
     "backend": "reference",
     "artifact": "mistralai/Ministral-3-8B-Instruct-2512",
     "vision": "mistral_1540",
-    "single_user": true
+    "single_user": true,
+    "limits": {
+      "context_window": 262144,
+      "max_output_tokens": 262144
+    }
   },
   {
     "id": "ministral-8b-latest",
@@ -2396,7 +3079,11 @@
     "backend": "reference",
     "artifact": "mistralai/Ministral-3-8B-Instruct-2512",
     "vision": "mistral_1540",
-    "single_user": true
+    "single_user": true,
+    "limits": {
+      "context_window": 262144,
+      "max_output_tokens": 262144
+    }
   },
   {
     "id": "mistral-embed",
@@ -2404,7 +3091,11 @@
     "task": "embedding",
     "released": "2023-12-11",
     "backend": "inferred",
-    "artifact": "mistralai/mistral-common-v1"
+    "artifact": "mistralai/mistral-common-v1",
+    "limits": {
+      "context_window": 8000,
+      "max_output_tokens": 3072
+    }
   },
   {
     "id": "mistral-large-2512",
@@ -2414,7 +3105,11 @@
     "backend": "reference",
     "artifact": "mistralai/Mistral-Large-3-675B-Instruct-2512",
     "vision": "mistral_1540",
-    "single_user": true
+    "single_user": true,
+    "limits": {
+      "context_window": 262144,
+      "max_output_tokens": 262144
+    }
   },
   {
     "id": "mistral-large-4",
@@ -2424,7 +3119,11 @@
     "backend": "reference",
     "artifact": "mistralai/Mistral-Large-4-1T-A52B",
     "vision": "mistral_1540",
-    "single_user": true
+    "single_user": true,
+    "limits": {
+      "context_window": 1048576,
+      "max_output_tokens": 262144
+    }
   },
   {
     "id": "mistral-large-latest",
@@ -2434,7 +3133,11 @@
     "backend": "reference",
     "artifact": "mistralai/Mistral-Large-4-1T-A52B",
     "vision": "mistral_1540",
-    "single_user": true
+    "single_user": true,
+    "limits": {
+      "context_window": 1048576,
+      "max_output_tokens": 262144
+    }
   },
   {
     "id": "mistral-medium-2604",
@@ -2444,7 +3147,11 @@
     "backend": "reference",
     "artifact": "mistralai/Mistral-Medium-3.5-128B",
     "vision": "mistral_1540",
-    "single_user": true
+    "single_user": true,
+    "limits": {
+      "context_window": 262144,
+      "max_output_tokens": 262144
+    }
   },
   {
     "id": "mistral-medium-latest",
@@ -2454,7 +3161,11 @@
     "backend": "reference",
     "artifact": "mistralai/Mistral-Medium-3.5-128B",
     "vision": "mistral_1540",
-    "single_user": true
+    "single_user": true,
+    "limits": {
+      "context_window": 262144,
+      "max_output_tokens": 262144
+    }
   },
   {
     "id": "mistral-small-2603",
@@ -2464,7 +3175,11 @@
     "backend": "reference",
     "artifact": "mistralai/Mistral-Small-4-119B-2603",
     "vision": "mistral_1540",
-    "single_user": true
+    "single_user": true,
+    "limits": {
+      "context_window": 262144,
+      "max_output_tokens": 256000
+    }
   },
   {
     "id": "mistral-small-latest",
@@ -2474,7 +3189,11 @@
     "backend": "reference",
     "artifact": "mistralai/Mistral-Small-4-119B-2603",
     "vision": "mistral_1540",
-    "single_user": true
+    "single_user": true,
+    "limits": {
+      "context_window": 262144,
+      "max_output_tokens": 256000
+    }
   },
   {
     "id": "mistralai/Magistral-Small-2509",
@@ -2599,7 +3318,11 @@
     "released": "2026-10-06",
     "backend": "reference",
     "artifact": "mistralai/Mistral-Large-4-1T-A52B",
-    "single_user": true
+    "single_user": true,
+    "limits": {
+      "context_window": 1048576,
+      "max_output_tokens": 262144
+    }
   },
   {
     "id": "moonshotai/Kimi-K2.6",
@@ -2645,7 +3368,11 @@
     "backend": "reference",
     "artifact": "moonshotai/Kimi-K2.7-Code",
     "single_user": true,
-    "vision": "kimi_k2"
+    "vision": "kimi_k2",
+    "limits": {
+      "context_window": 262144,
+      "max_output_tokens": 262144
+    }
   },
   {
     "id": "moonshotai/kimi-k3.1-pro",
@@ -2673,7 +3400,11 @@
     "task": "reasoning",
     "released": "2026-06-09",
     "backend": "artifact",
-    "artifact": "cohere-public/north-mini-code-1-0"
+    "artifact": "cohere-public/north-mini-code-1-0",
+    "limits": {
+      "context_window": 256000,
+      "max_output_tokens": 64000
+    }
   },
   {
     "id": "north-mini-code-1.0",
@@ -2681,7 +3412,11 @@
     "task": "reasoning",
     "released": "2026-06-09",
     "backend": "artifact",
-    "artifact": "cohere-public/north-mini-code-1.0"
+    "artifact": "cohere-public/north-mini-code-1.0",
+    "limits": {
+      "context_window": 256000,
+      "max_output_tokens": 64000
+    }
   },
   {
     "id": "north-small-translate-09-2026",
@@ -2689,7 +3424,11 @@
     "task": "generation",
     "released": "2026-09-09",
     "backend": "artifact",
-    "artifact": "cohere-public/north-small-translate-09-2026"
+    "artifact": "cohere-public/north-small-translate-09-2026",
+    "limits": {
+      "context_window": 32768,
+      "max_output_tokens": 16000
+    }
   },
   {
     "id": "north-small-translate-1.0",
@@ -2697,7 +3436,11 @@
     "task": "generation",
     "released": "2026-09-09",
     "backend": "artifact",
-    "artifact": "cohere-public/north-small-translate-1.0"
+    "artifact": "cohere-public/north-small-translate-1.0",
+    "limits": {
+      "context_window": 32768,
+      "max_output_tokens": 16000
+    }
   },
   {
     "id": "nvidia/NVIDIA-Nemotron-3.5-Transcribe-30B-A4B",
@@ -2726,7 +3469,11 @@
     "task": "reasoning",
     "released": "2026-04-28",
     "backend": "reference",
-    "artifact": "nvidia/Nemotron-3-Nano-Omni-30B-A3B-Reasoning-BF16"
+    "artifact": "nvidia/Nemotron-3-Nano-Omni-30B-A3B-Reasoning-BF16",
+    "limits": {
+      "context_window": 256000,
+      "max_output_tokens": 65536
+    }
   },
   {
     "id": "nvidia/nemotron-3-ultra-550b-a55b",
@@ -2734,7 +3481,11 @@
     "task": "reasoning",
     "released": "2026-06-04",
     "backend": "reference",
-    "artifact": "nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B-BF16"
+    "artifact": "nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B-BF16",
+    "limits": {
+      "context_window": 1000000,
+      "max_output_tokens": 65536
+    }
   },
   {
     "id": "nvidia/nemotron-3.5-bolt-e4b",
@@ -2742,7 +3493,11 @@
     "task": "reasoning",
     "released": "2026-10-23",
     "backend": "reference",
-    "artifact": "nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-BF16"
+    "artifact": "nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-BF16",
+    "limits": {
+      "context_window": 65536,
+      "max_output_tokens": 65536
+    }
   },
   {
     "id": "nvidia/nemotron-3.5-content-safety",
@@ -2751,7 +3506,11 @@
     "released": "2026-06-02",
     "backend": "reference",
     "artifact": "nvidia/Nemotron-3.5-Content-Safety",
-    "single_user": true
+    "single_user": true,
+    "limits": {
+      "context_window": 128000,
+      "max_output_tokens": 8192
+    }
   },
   {
     "id": "nvidia/nemotron-3.5-lightning-30b-a3b",
@@ -2759,7 +3518,11 @@
     "task": "reasoning",
     "released": "2026-08-11",
     "backend": "reference",
-    "artifact": "nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16"
+    "artifact": "nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16",
+    "limits": {
+      "context_window": 262144,
+      "max_output_tokens": 262144
+    }
   },
   {
     "id": "nvidia/nemotron-3.5-super-vl-120b-a12b",
@@ -2767,7 +3530,11 @@
     "task": "reasoning",
     "released": "2026-10-15",
     "backend": "reference",
-    "artifact": "nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16"
+    "artifact": "nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16",
+    "limits": {
+      "context_window": 1048576,
+      "max_output_tokens": 8192
+    }
   },
   {
     "id": "nvidia/parakeet-tdt-0.6b-v2",
@@ -2804,14 +3571,22 @@
     "task": "reasoning",
     "released": "2025-04-16",
     "backend": "o200k_base",
-    "vision": "tile75"
+    "vision": "tile75",
+    "limits": {
+      "context_window": 200000,
+      "max_output_tokens": 100000
+    }
   },
   {
     "id": "o3-pro",
     "provider": "openai",
     "task": "reasoning",
     "released": "2025-06-10",
-    "backend": "o200k_base"
+    "backend": "o200k_base",
+    "limits": {
+      "context_window": 200000,
+      "max_output_tokens": 100000
+    }
   },
   {
     "id": "o4-mini",
@@ -2919,7 +3694,11 @@
     "task": "reasoning",
     "released": "2025-07-28",
     "backend": "inferred",
-    "artifact": "Qwen/Qwen3-8B"
+    "artifact": "Qwen/Qwen3-8B",
+    "limits": {
+      "context_window": 1000000,
+      "max_output_tokens": 32768
+    }
   },
   {
     "id": "qwen-flash-character",
@@ -2927,7 +3706,11 @@
     "task": "generation",
     "released": "2026-01-13",
     "backend": "inferred",
-    "artifact": "Qwen/Qwen3-8B"
+    "artifact": "Qwen/Qwen3-8B",
+    "limits": {
+      "context_window": 32768,
+      "max_output_tokens": 32768
+    }
   },
   {
     "id": "qwen-max",
@@ -2935,7 +3718,11 @@
     "task": "generation",
     "released": "2024-04-03",
     "backend": "reference",
-    "artifact": "Qwen/Qwen-7B-Chat"
+    "artifact": "Qwen/Qwen-7B-Chat",
+    "limits": {
+      "context_window": 32768,
+      "max_output_tokens": 8192
+    }
   },
   {
     "id": "qwen-mt-flash",
@@ -2943,7 +3730,11 @@
     "task": "generation",
     "released": "2025-11-11",
     "backend": "inferred",
-    "artifact": "Qwen/Qwen3-8B"
+    "artifact": "Qwen/Qwen3-8B",
+    "limits": {
+      "context_window": 16384,
+      "max_output_tokens": 8192
+    }
   },
   {
     "id": "qwen-mt-lite",
@@ -2951,7 +3742,11 @@
     "task": "generation",
     "released": "2025-11-19",
     "backend": "inferred",
-    "artifact": "Qwen/Qwen3-8B"
+    "artifact": "Qwen/Qwen3-8B",
+    "limits": {
+      "context_window": 16384,
+      "max_output_tokens": 8192
+    }
   },
   {
     "id": "qwen-mt-plus",
@@ -2959,7 +3754,11 @@
     "task": "generation",
     "released": "2025-01",
     "backend": "inferred",
-    "artifact": "Qwen/Qwen3-8B"
+    "artifact": "Qwen/Qwen3-8B",
+    "limits": {
+      "context_window": 16384,
+      "max_output_tokens": 8192
+    }
   },
   {
     "id": "qwen-plus",
@@ -2967,7 +3766,11 @@
     "task": "reasoning",
     "released": "2024-01-25",
     "backend": "inferred",
-    "artifact": "Qwen/Qwen3-8B"
+    "artifact": "Qwen/Qwen3-8B",
+    "limits": {
+      "context_window": 1000000,
+      "max_output_tokens": 32768
+    }
   },
   {
     "id": "qwen-plus-character",
@@ -2975,7 +3778,11 @@
     "task": "generation",
     "released": "2026-01-30",
     "backend": "inferred",
-    "artifact": "Qwen/Qwen3-8B"
+    "artifact": "Qwen/Qwen3-8B",
+    "limits": {
+      "context_window": 131072,
+      "max_output_tokens": 32768
+    }
   },
   {
     "id": "qwen-plus-character-ja",
@@ -2983,7 +3790,11 @@
     "task": "generation",
     "released": "2024-01",
     "backend": "inferred",
-    "artifact": "Qwen/Qwen3-8B"
+    "artifact": "Qwen/Qwen3-8B",
+    "limits": {
+      "context_window": 8192,
+      "max_output_tokens": 512
+    }
   },
   {
     "id": "qwen-vl-ocr",
@@ -2991,7 +3802,11 @@
     "task": "generation",
     "released": "2024-10-28",
     "backend": "inferred",
-    "artifact": "Qwen/Qwen3-VL-30B-A3B-Instruct"
+    "artifact": "Qwen/Qwen3-VL-30B-A3B-Instruct",
+    "limits": {
+      "context_window": 38192,
+      "max_output_tokens": 8192
+    }
   },
   {
     "id": "qwen3-coder-flash",
@@ -2999,7 +3814,11 @@
     "task": "generation",
     "released": "2025-07-28",
     "backend": "inferred",
-    "artifact": "Qwen/Qwen3-Coder-30B-A3B-Instruct"
+    "artifact": "Qwen/Qwen3-Coder-30B-A3B-Instruct",
+    "limits": {
+      "context_window": 1000000,
+      "max_output_tokens": 65536
+    }
   },
   {
     "id": "qwen3-omni-flash",
@@ -3011,6 +3830,10 @@
     "audio": {
       "input": "qwen12_5",
       "output": "qwen12_5"
+    },
+    "limits": {
+      "context_window": 65536,
+      "max_output_tokens": 16384
     }
   },
   {
@@ -3029,7 +3852,11 @@
     "task": "reasoning",
     "released": "2025-04",
     "backend": "reference",
-    "artifact": "Qwen/Qwen3-VL-30B-A3B-Instruct"
+    "artifact": "Qwen/Qwen3-VL-30B-A3B-Instruct",
+    "limits": {
+      "context_window": 131072,
+      "max_output_tokens": 32768
+    }
   },
   {
     "id": "qwen3-vl-plus",
@@ -3037,7 +3864,11 @@
     "task": "reasoning",
     "released": "2025-09-23",
     "backend": "inferred",
-    "artifact": "Qwen/Qwen3-VL-30B-A3B-Instruct"
+    "artifact": "Qwen/Qwen3-VL-30B-A3B-Instruct",
+    "limits": {
+      "context_window": 262144,
+      "max_output_tokens": 32768
+    }
   },
   {
     "id": "qwen3.5-122b-a10b",
@@ -3045,7 +3876,11 @@
     "task": "reasoning",
     "released": "2026-02-23",
     "backend": "reference",
-    "artifact": "Qwen/Qwen3.5-122B-A10B"
+    "artifact": "Qwen/Qwen3.5-122B-A10B",
+    "limits": {
+      "context_window": 262144,
+      "max_output_tokens": 65536
+    }
   },
   {
     "id": "qwen3.5-27b",
@@ -3053,7 +3888,11 @@
     "task": "reasoning",
     "released": "2026-02-23",
     "backend": "artifact",
-    "artifact": "Qwen/Qwen3.5-27B"
+    "artifact": "Qwen/Qwen3.5-27B",
+    "limits": {
+      "context_window": 262144,
+      "max_output_tokens": 65536
+    }
   },
   {
     "id": "qwen3.5-35b-a3b",
@@ -3062,7 +3901,11 @@
     "released": "2026-02-23",
     "backend": "artifact",
     "artifact": "Qwen/Qwen3.5-35B-A3B",
-    "single_user": true
+    "single_user": true,
+    "limits": {
+      "context_window": 262144,
+      "max_output_tokens": 65536
+    }
   },
   {
     "id": "qwen3.5-397b-a17b",
@@ -3070,7 +3913,11 @@
     "task": "reasoning",
     "released": "2026-02-15",
     "backend": "artifact",
-    "artifact": "Qwen/Qwen3.5-397B-A17B"
+    "artifact": "Qwen/Qwen3.5-397B-A17B",
+    "limits": {
+      "context_window": 262144,
+      "max_output_tokens": 65536
+    }
   },
   {
     "id": "qwen3.5-flash",
@@ -3079,7 +3926,11 @@
     "released": "2026-02-23",
     "backend": "reference",
     "artifact": "Qwen/Qwen3.5-35B-A3B",
-    "single_user": true
+    "single_user": true,
+    "limits": {
+      "context_window": 1000000,
+      "max_output_tokens": 65536
+    }
   },
   {
     "id": "qwen3.5-omni-flash",
@@ -3091,6 +3942,11 @@
     "audio": {
       "input": "qwen7",
       "output": "qwen12_5"
+    },
+    "limits": {
+      "context_window": 262144,
+      "max_input_tokens": 196608,
+      "max_output_tokens": 65536
     }
   },
   {
@@ -3113,6 +3969,11 @@
     "audio": {
       "input": "qwen7",
       "output": "qwen12_5"
+    },
+    "limits": {
+      "context_window": 262144,
+      "max_input_tokens": 196608,
+      "max_output_tokens": 65536
     }
   },
   {
@@ -3131,7 +3992,11 @@
     "task": "reasoning",
     "released": "2026-02-16",
     "backend": "reference",
-    "artifact": "Qwen/Qwen3.5-397B-A17B"
+    "artifact": "Qwen/Qwen3.5-397B-A17B",
+    "limits": {
+      "context_window": 1000000,
+      "max_output_tokens": 65536
+    }
   },
   {
     "id": "qwen3.6-27b",
@@ -3139,7 +4004,11 @@
     "task": "reasoning",
     "released": "2026-04-22",
     "backend": "artifact",
-    "artifact": "Qwen/Qwen3.6-27B"
+    "artifact": "Qwen/Qwen3.6-27B",
+    "limits": {
+      "context_window": 262144,
+      "max_output_tokens": 65536
+    }
   },
   {
     "id": "qwen3.6-35b-a3b",
@@ -3148,7 +4017,11 @@
     "released": "2026-04-17",
     "backend": "reference",
     "artifact": "Qwen/Qwen3.6-35B-A3B",
-    "single_user": true
+    "single_user": true,
+    "limits": {
+      "context_window": 262144,
+      "max_output_tokens": 65536
+    }
   },
   {
     "id": "qwen3.6-flash",
@@ -3157,7 +4030,11 @@
     "released": "2026-04-27",
     "backend": "inferred",
     "artifact": "Qwen/Qwen3.5-35B-A3B",
-    "single_user": true
+    "single_user": true,
+    "limits": {
+      "context_window": 1000000,
+      "max_output_tokens": 65536
+    }
   },
   {
     "id": "qwen3.6-plus",
@@ -3166,7 +4043,11 @@
     "released": "2026-04-02",
     "backend": "inferred",
     "artifact": "Qwen/Qwen3.5-35B-A3B",
-    "single_user": true
+    "single_user": true,
+    "limits": {
+      "context_window": 1000000,
+      "max_output_tokens": 65536
+    }
   },
   {
     "id": "qwen3.7-flash",
@@ -3175,7 +4056,12 @@
     "released": "2026-07-15",
     "backend": "inferred",
     "artifact": "Qwen/Qwen3.5-35B-A3B",
-    "single_user": true
+    "single_user": true,
+    "limits": {
+      "context_window": 1000000,
+      "max_input_tokens": 991808,
+      "max_output_tokens": 131072
+    }
   },
   {
     "id": "qwen3.7-max",
@@ -3184,7 +4070,11 @@
     "released": "2026-05-21",
     "backend": "inferred",
     "artifact": "Qwen/Qwen3.5-35B-A3B",
-    "single_user": true
+    "single_user": true,
+    "limits": {
+      "context_window": 1000000,
+      "max_output_tokens": 131072
+    }
   },
   {
     "id": "qwen3.7-plus",
@@ -3193,7 +4083,11 @@
     "released": "2026-06-02",
     "backend": "inferred",
     "artifact": "Qwen/Qwen3.5-35B-A3B",
-    "single_user": true
+    "single_user": true,
+    "limits": {
+      "context_window": 1000000,
+      "max_output_tokens": 131072
+    }
   },
   {
     "id": "qwen3.8-flash",
@@ -3202,7 +4096,11 @@
     "released": "2026-08-26",
     "backend": "reference",
     "artifact": "Qwen/Qwen3.8-Flash-Next",
-    "single_user": true
+    "single_user": true,
+    "limits": {
+      "context_window": 1000000,
+      "max_output_tokens": 131072
+    }
   },
   {
     "id": "qwen3.8-max",
@@ -3211,7 +4109,11 @@
     "released": "2026-08-03",
     "backend": "reference",
     "artifact": "Qwen/Qwen3.8-2.4T-A95B",
-    "single_user": true
+    "single_user": true,
+    "limits": {
+      "context_window": 1000000,
+      "max_output_tokens": 131072
+    }
   },
   {
     "id": "qwen3.8-omni-flash",
@@ -3223,7 +4125,11 @@
     "audio": {
       "input": "qwen7"
     },
-    "single_user": true
+    "single_user": true,
+    "limits": {
+      "context_window": 1000000,
+      "max_output_tokens": 131072
+    }
   },
   {
     "id": "qwen3.8-omni-flash-realtime",
@@ -3242,7 +4148,12 @@
     "task": "reasoning",
     "released": "2026-12-04",
     "backend": "reference",
-    "artifact": "Qwen/Qwen4-35B-A3B"
+    "artifact": "Qwen/Qwen4-35B-A3B",
+    "limits": {
+      "context_window": 1000000,
+      "max_input_tokens": 991808,
+      "max_output_tokens": 262144
+    }
   },
   {
     "id": "qwen4-max",
@@ -3251,7 +4162,11 @@
     "released": "2026-11-16",
     "backend": "inferred",
     "artifact": "Qwen/Qwen4-35B-A3B",
-    "single_user": true
+    "single_user": true,
+    "limits": {
+      "context_window": 1000000,
+      "max_output_tokens": 262144
+    }
   },
   {
     "id": "salesforce-sovereign-intelligence/SOV-Transcribe-1",
@@ -3284,7 +4199,11 @@
     "task": "generation",
     "released": "2025-01-21",
     "backend": "inferred",
-    "artifact": "meta-llama/Llama-3.3-70B-Instruct"
+    "artifact": "meta-llama/Llama-3.3-70B-Instruct",
+    "limits": {
+      "context_window": 128000,
+      "max_output_tokens": 4096
+    }
   },
   {
     "id": "sonar-deep-research",
@@ -3292,7 +4211,11 @@
     "task": "reasoning",
     "released": "2025-02-01",
     "backend": "inferred",
-    "artifact": "deepseek-ai/DeepSeek-R1"
+    "artifact": "deepseek-ai/DeepSeek-R1",
+    "limits": {
+      "context_window": 128000,
+      "max_output_tokens": 32768
+    }
   },
   {
     "id": "sonar-pro",
@@ -3300,7 +4223,11 @@
     "task": "generation",
     "released": "2025-01-21",
     "backend": "inferred",
-    "artifact": "meta-llama/Llama-3.3-70B-Instruct"
+    "artifact": "meta-llama/Llama-3.3-70B-Instruct",
+    "limits": {
+      "context_window": 200000,
+      "max_output_tokens": 8192
+    }
   },
   {
     "id": "sonar-reasoning-pro",
@@ -3308,7 +4235,11 @@
     "task": "reasoning",
     "released": "2024-01-01",
     "backend": "inferred",
-    "artifact": "meta-llama/Llama-3.3-70B-Instruct"
+    "artifact": "meta-llama/Llama-3.3-70B-Instruct",
+    "limits": {
+      "context_window": 128000,
+      "max_output_tokens": 4096
+    }
   },
   {
     "id": "stepaudio-3-gen-preview",
@@ -3359,21 +4290,33 @@
     "provider": "openai",
     "task": "embedding",
     "released": "2024-01-25",
-    "backend": "cl100k_base"
+    "backend": "cl100k_base",
+    "limits": {
+      "context_window": 8191,
+      "max_output_tokens": 3072
+    }
   },
   {
     "id": "text-embedding-3-small",
     "provider": "openai",
     "task": "embedding",
     "released": "2024-01-25",
-    "backend": "cl100k_base"
+    "backend": "cl100k_base",
+    "limits": {
+      "context_window": 8191,
+      "max_output_tokens": 1536
+    }
   },
   {
     "id": "text-embedding-ada-002",
     "provider": "openai",
     "task": "embedding",
     "released": "2022-12-15",
-    "backend": "cl100k_base"
+    "backend": "cl100k_base",
+    "limits": {
+      "context_window": 8192,
+      "max_output_tokens": 1536
+    }
   },
   {
     "id": "thinkingmachines/Inkling",
@@ -3381,7 +4324,11 @@
     "task": "reasoning",
     "backend": "artifact",
     "artifact": "thinkingmachines/Inkling",
-    "released": "2026-07-15"
+    "released": "2026-07-15",
+    "limits": {
+      "context_window": 65536,
+      "max_output_tokens": 65536
+    }
   },
   {
     "id": "thinkingmachines/Inkling-2-Mini",
@@ -3389,7 +4336,11 @@
     "task": "reasoning",
     "backend": "artifact",
     "artifact": "thinkingmachines/Inkling-2-Mini",
-    "released": "2026-11-20"
+    "released": "2026-11-20",
+    "limits": {
+      "context_window": 1048576,
+      "max_output_tokens": 65536
+    }
   },
   {
     "id": "thinkingmachines/Inkling-2-Small",
@@ -3397,7 +4348,11 @@
     "task": "reasoning",
     "backend": "artifact",
     "artifact": "thinkingmachines/Inkling-2-Small",
-    "released": "2026-11-05"
+    "released": "2026-11-05",
+    "limits": {
+      "context_window": 1048576,
+      "max_output_tokens": 262144
+    }
   },
   {
     "id": "thinkingmachines/Inkling-Small",
@@ -3405,7 +4360,11 @@
     "task": "reasoning",
     "backend": "artifact",
     "artifact": "thinkingmachines/Inkling-Small",
-    "released": "2026-07-30"
+    "released": "2026-07-30",
+    "limits": {
+      "context_window": 65536,
+      "max_output_tokens": 65536
+    }
   },
   {
     "id": "tinker/thinkingmachines/Inkling",
@@ -3443,7 +4402,11 @@
     "task": "generation",
     "released": "2026-02-17",
     "backend": "artifact",
-    "artifact": "cohere-public/tiny-aya-earth"
+    "artifact": "cohere-public/tiny-aya-earth",
+    "limits": {
+      "context_window": 8000,
+      "max_output_tokens": 8000
+    }
   },
   {
     "id": "tiny-aya-fire",
@@ -3451,7 +4414,11 @@
     "task": "generation",
     "released": "2026-02-17",
     "backend": "artifact",
-    "artifact": "cohere-public/tiny-aya-fire"
+    "artifact": "cohere-public/tiny-aya-fire",
+    "limits": {
+      "context_window": 8000,
+      "max_output_tokens": 8000
+    }
   },
   {
     "id": "tiny-aya-global",
@@ -3459,7 +4426,11 @@
     "task": "generation",
     "released": "2026-02-17",
     "backend": "artifact",
-    "artifact": "cohere-public/tiny-aya-global"
+    "artifact": "cohere-public/tiny-aya-global",
+    "limits": {
+      "context_window": 8000,
+      "max_output_tokens": 8000
+    }
   },
   {
     "id": "tiny-aya-water",
@@ -3467,7 +4438,11 @@
     "task": "generation",
     "released": "2026-02-17",
     "backend": "artifact",
-    "artifact": "cohere-public/tiny-aya-water"
+    "artifact": "cohere-public/tiny-aya-water",
+    "limits": {
+      "context_window": 8000,
+      "max_output_tokens": 8000
+    }
   },
   {
     "id": "us.amazon.ergo-1.0",
@@ -3476,7 +4451,11 @@
     "backend": "reference",
     "released": "2026-12-01",
     "artifact": "Amazon-FMR/Ergo",
-    "single_user": true
+    "single_user": true,
+    "limits": {
+      "context_window": 1048576,
+      "max_output_tokens": 131072
+    }
   },
   {
     "id": "voxtral-mini-transcribe-3",
@@ -3533,7 +4512,11 @@
     "audio": {
       "input": "voxtral_chunked"
     },
-    "single_user": true
+    "single_user": true,
+    "limits": {
+      "context_window": 32768,
+      "max_output_tokens": 32000
+    }
   },
   {
     "id": "voxtral-small-latest",
@@ -3545,7 +4528,11 @@
     "audio": {
       "input": "voxtral_chunked"
     },
-    "single_user": true
+    "single_user": true,
+    "limits": {
+      "context_window": 32768,
+      "max_output_tokens": 32000
+    }
   },
   {
     "id": "voxtral-small-transcribe-3",

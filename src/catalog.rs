@@ -51,6 +51,8 @@ pub struct Model {
     pub provider: String,
     pub task: String,
     pub released: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub limits: Option<crate::ModelLimits>,
     pub backend: Backend,
     pub artifact: Option<String>,
     pub pdf: Option<PdfRule>,
@@ -112,7 +114,15 @@ static ARTIFACTS: LazyLock<BTreeMap<String, Artifact>> = LazyLock::new(|| {
 pub fn models() -> &'static [Model] {
     &MODELS
 }
+/// Accept an exact catalog ID or that ID prefixed by its exact catalog provider.
 pub fn model(id: &str) -> Option<&'static Model> {
+    exact_model(id).or_else(|| {
+        let (provider, suffix) = id.split_once('/')?;
+        exact_model(suffix).filter(|m| m.provider == provider)
+    })
+}
+
+fn exact_model(id: &str) -> Option<&'static Model> {
     MODELS
         .binary_search_by_key(&id, |m| m.id.as_str())
         .ok()

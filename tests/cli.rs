@@ -1,3 +1,4 @@
+#![cfg(feature = "cli")]
 use serde_json::Value;
 use std::{
     io::Write,
@@ -46,4 +47,34 @@ fn audio_command_counts_samples_with_direction() {
     let v: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(v["tokens"], 20);
     assert_eq!(v["quality"], "estimate");
+}
+
+#[test]
+fn cache_rejects_bad_import_without_replacing_previous_bytes() {
+    let dir = tempfile::tempdir().unwrap();
+    let pin = lexcount::artifact("Qwen/Qwen3-8B").unwrap();
+    let dest = dir.path().join(&pin.sha256);
+    std::fs::write(&dest, b"existing").unwrap();
+    let bad = dir.path().join("wrong.json");
+    std::fs::write(&bad, b"new bad bytes").unwrap();
+    let result = cmd()
+        .arg("--cache")
+        .arg(dir.path())
+        .args(["cache", "install", "Qwen/Qwen3-8B", "--file"])
+        .arg(bad)
+        .output()
+        .unwrap();
+    assert!(!result.status.success());
+    assert_eq!(std::fs::read(&dest).unwrap(), b"existing");
+    let status = cmd()
+        .arg("--cache")
+        .arg(dir.path())
+        .args(["cache", "status", "Qwen/Qwen3-8B"])
+        .output()
+        .unwrap();
+    assert!(status.status.success());
+    assert_eq!(
+        serde_json::from_slice::<Value>(&status.stdout).unwrap()["verified"],
+        false
+    );
 }

@@ -1,16 +1,14 @@
 use crate::Error;
-use sentencepiece::SentencePieceProcessor;
+use crate::Spm;
 use unicode_general_category::{GeneralCategory, get_general_category};
 
 /// Count raw text using the reconstructed vocabulary, keeping edge whitespace.
-pub(super) fn count(sp: &SentencePieceProcessor, text: &str) -> Result<u64, Error> {
+pub(super) fn count(sp: &Spm, text: &str) -> Result<u64, Error> {
     let encode = |s: &str| -> Result<u64, Error> {
         if s.is_empty() {
             return Ok(0);
         }
-        sp.encode(s)
-            .map(|pieces| pieces.len() as u64)
-            .map_err(|err| Error::Tokenization(err.to_string()))
+        sp.count(s)
     };
     let mut count = 0;
     let mut start = 0;

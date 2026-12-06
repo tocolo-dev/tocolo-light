@@ -1,8 +1,10 @@
 use crate::{Count, Counter, Error, Quality, Vision};
 use serde::{Deserialize, Serialize};
+#[cfg(any(feature = "image", feature = "pdf"))]
 use std::path::Path;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, clap::ValueEnum)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "cli", derive(clap::ValueEnum))]
 #[serde(rename_all = "lowercase")]
 pub enum Detail {
     #[default]
@@ -180,14 +182,33 @@ impl Counter {
         })
     }
     /// Inspect the file header without decoding pixels.
+    #[cfg(feature = "image")]
     pub fn image_file(&self, path: impl AsRef<Path>, detail: Detail) -> Result<Count, Error> {
         let size = imagesize::size(path).map_err(|e| Error::Invalid(e.to_string()))?;
+        self.image_size(size, detail)
+    }
+
+    /// Read dimensions directly from an encoded image in memory.
+    #[cfg(feature = "image")]
+    pub fn image_bytes(&self, bytes: &[u8], detail: Detail) -> Result<Count, Error> {
+        let size = imagesize::blob_size(bytes).map_err(|e| Error::Invalid(e.to_string()))?;
+        self.image_size(size, detail)
+    }
+
+    #[cfg(feature = "image")]
+    fn image_size(&self, size: imagesize::ImageSize, detail: Detail) -> Result<Count, Error> {
         let dimension = |n: usize| {
             u32::try_from(n).map_err(|_| Error::Invalid("oversized image dimension".into()))
         };
         self.image(dimension(size.width)?, dimension(size.height)?, detail)
     }
+    #[cfg(feature = "pdf")]
+    pub fn pdf_file(&self, path: impl AsRef<Path>) -> Result<PdfCount, Error> {
+        self.pdf(&std::fs::read(path)?)
+    }
+
     /// Native PDF contribution under default provider processing.
+    #[cfg(feature = "pdf")]
     pub fn pdf(&self, bytes: &[u8]) -> Result<PdfCount, Error> {
         let rule = self
             .model

@@ -1,21 +1,21 @@
 """Replay complete requests with mistral-common against the local Rust library."""
 
 import argparse
-from collections import Counter as Histogram
 import hashlib
 import json
+from collections import Counter as Histogram
 from contextlib import ExitStack
 from importlib.metadata import version
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import numpy as np
-from PIL import Image
 from mistral_common.protocol.instruct.chunk import ImageChunk
 from mistral_common.protocol.instruct.request import ChatCompletionRequest
 from mistral_common.protocol.speech.request import SpeechRequest
 from mistral_common.tokens.tokenizers.audio import Audio
 from mistral_common.tokens.tokenizers.mistral import MistralTokenizer
+from PIL import Image
 from score_hosted_probes import diagnostic_texts, measured_counts, score
 from score_public_usage import ROOT, Counter
 from score_traces import REVISION, read_trace

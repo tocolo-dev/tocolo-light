@@ -9,10 +9,9 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import torch
-from transformers import AutoTokenizer
-
 from score_hosted_probes import load_source
-from score_public_usage import Counter, ROOT
+from score_public_usage import ROOT, Counter
+from transformers import AutoTokenizer
 
 MODEL = "nvidia/canary-qwen-2.5b"
 REV = "b1469e1bba1cfe140205529c79c434ca47180960"
@@ -34,7 +33,7 @@ def upstream_length_function(args, path, digest, cls, name):
     )
     fn = next(n for n in body if isinstance(n, ast.FunctionDef) and n.name == name)
     namespace = {"torch": torch}
-    exec(compile(ast.Module(body=[fn], type_ignores=[]), path, "exec"), namespace)
+    exec(compile(ast.Module(body=[fn], type_ignores=[]), path, "exec"), namespace)  # noqa: S102 — digest checked above
     return namespace[name]
 
 

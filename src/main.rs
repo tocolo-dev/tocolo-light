@@ -1,3 +1,4 @@
+mod cache_cli;
 use clap::{Parser, Subcommand};
 use lexcount::{AudioDirection, Counter, Detail, Options, models};
 use std::{
@@ -18,6 +19,31 @@ struct Cli {
 enum Command {
     /// List model IDs, tokenizer capabilities, and media rules as JSON.
     Models,
+    /// Inspect or provision an artifact in the directory selected by --cache.
+    Cache {
+        #[command(subcommand)]
+        action: cache_cli::CacheCommand,
+    },
+    /// Count an OpenAI Chat Completions request supplied as JSON on stdin.
+    Chat { model: String },
+    /// Estimate a measured Anthropic Messages payload supplied as JSON on stdin.
+    AnthropicMessages { model: String },
+    /// Count text, tool and schema contributions with the Google SDK profile.
+    GeminiRequest { model: String },
+    /// Count a JSON array of strings on stdin.
+    TextBatch { model: String },
+    /// Check a known context window and output reservation.
+    Context {
+        model: String,
+        input_tokens: u64,
+        reserved_output: u64,
+    },
+    /// Price disjoint token usage supplied as JSON on stdin.
+    Cost {
+        model: String,
+        #[arg(long)]
+        price_sheet: Option<PathBuf>,
+    },
     /// Count raw UTF-8. Omit the argument to read stdin exactly, including newlines.
     Text { model: String, text: Option<String> },
     /// Count a complete default single-user text prompt. Omit text to read stdin.
@@ -82,6 +108,52 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         )
     };
     let result = match cli.command {
+        Command::GeminiRequest { model } => serde_json::to_value(
+            prepare(&model)?.gemini_request(&serde_json::from_reader(io::stdin().lock())?)?,
+        )?,
+        Command::AnthropicMessages { model } => serde_json::to_value(
+            prepare(&model)?.anthropic_messages(&serde_json::from_reader(io::stdin().lock())?)?,
+        )?,
+        Command::Chat { model } => serde_json::to_value(
+            prepare(&model)?.chat(&serde_json::from_reader(io::stdin().lock())?)?,
+        )?,
+        Command::TextBatch { model } => {
+            let values: Vec<String> = serde_json::from_reader(io::stdin().lock())?;
+            serde_json::to_value(prepare(&model)?.text_batch(&values)?)?
+        }
+        Command::Context {
+            model,
+            input_tokens,
+            reserved_output,
+        } => {
+            let info = lexcount::model(&model).ok_or(lexcount::Error::UnknownModel(model))?;
+            serde_json::to_value(
+                info.limits
+                    .unwrap_or_default()
+                    .check(input_tokens, reserved_output)?,
+            )?
+        }
+        Command::Cost { model, price_sheet } => {
+            let sheet = price_sheet
+                .map(
+                    |path| -> Result<lexcount::PriceSheet, Box<dyn std::error::Error>> {
+                        Ok(serde_json::from_reader(std::fs::File::open(path)?)?)
+                    },
+                )
+                .transpose()?;
+            serde_json::to_value(
+                sheet
+                    .as_ref()
+                    .unwrap_or_else(|| lexcount::PriceSheet::bundled())
+                    .estimate(&model, &serde_json::from_reader(io::stdin().lock())?)?,
+            )?
+        }
+        Command::Cache { action } => cache_cli::run(
+            action,
+            cli.cache
+                .as_deref()
+                .ok_or("--cache DIRECTORY is required")?,
+        )?,
         Command::Models => serde_json::to_value(models())?,
         Command::Text { model, text } => {
             serde_json::to_value(prepare(&model)?.text(&input_text(text)?)?)?
@@ -114,9 +186,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             file,
             direction,
         } => serde_json::to_value(prepare(&model)?.wav_file(file, direction)?)?,
-        Command::Pdf { model, file } => {
-            serde_json::to_value(prepare(&model)?.pdf(&std::fs::read(file)?)?)?
-        }
+        Command::Pdf { model, file } => serde_json::to_value(prepare(&model)?.pdf_file(file)?)?,
     };
     println!("{}", serde_json::to_string(&result)?);
     Ok(())
