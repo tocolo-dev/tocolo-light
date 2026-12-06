@@ -1,5 +1,13 @@
 # Release verification
 
+## 1.33.0
+
+All 87 Rust checks passed on macOS arm64 with the tokenizer assets installed, including the documentation example. Rustfmt, Clippy and crate packaging passed. Clean installations of the Python wheel and Node tarball exercised all 80 audio input and 42 audio output profiles, the Canary locator and the inherited Grok estimate. Across 15 common clip durations, the WAV and sample-frame entry points agreed on 1,814 counts and 16 expected rejections. [Audio fixture results](multimodal-recordings.json)
+
+All 152 identifiers in the original cohort were replayed on the same 137 raw strings using their provisioned profiles. The comparison table identifies the available hosted or checkpoint reference for each score. For Grok 4.20 Multi-Agent, xAI's documented deployment modes support inheriting a partial raw-text estimate. The direct hosted multi-agent score remains unavailable. [Shared comparison table](cohort-accuracy.md) · [Evidence and limitations](remaining-candidates.md#grok-420-deployment-modes)
+
+Canary-Qwen matched the NeMo 2.5 length functions on 70 clip lengths. Whisper Large v2 matched its processor and convolution shapes on 12. Each matched its pinned text tokenizer on all 137 shared inputs. The StepAudio 3 Gen input and output estimates implement the published temporal rate. Separate Nova Pro and Grok 4.5 comparisons used 15 archived prompts and 105 pairwise changes per route. [Speech checks](speech-and-frontier.md#canary-qwen-whisper-large-v2-and-stepaudio-3-gen) · [Nova and Grok results](session6-results.json)
+
 ## 1.32.0
 
 On macOS arm64 all 86 Rust checks passed with the tokenizer cache installed, including the documentation example. Rustfmt and Clippy passed. Fresh installations of the Python wheel and npm tarball exercised Kimi text requests and image sizing.

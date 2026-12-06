@@ -1,6 +1,6 @@
 # Speech and recent model coverage
 
-The current catalog has 89 audio-capable IDs. [See each supported direction and unit](models.md#audio)
+The current catalog has 92 audio-capable IDs. [See each supported direction and unit](models.md#audio)
 
 Version 1.12.0 adds local audio counting for 24 identifiers. Seventeen accept audio input and twenty support audio output. Count each contiguous clip once, using its PCM frames per channel and sample rate. For a stream, accumulate frames before rounding. WAV files supply those numbers from their header. Audio calculations work with an empty tokenizer cache. Version 1.13.0 extended this to 52 identifiers. Version 1.15.0 covers 61, including two October releases on the Artificial Analysis transcription leaderboard. [Voxtral audio accounting](voxtral.md) [Current identifiers and directions](models.md#audio) · [Additional Qwen and Gemini measurements](multimodal-recordings.md)
 
@@ -264,4 +264,25 @@ We ran the published PyTorch codec code on CPU with random weights and reduced a
 git clone https://github.com/inclusionAI/Ming-3.0-tts
 git -C Ming-3.0-tts checkout c88c023ea6ccc08fd1e7a1d289cb6246c21deff1
 python scripts/verify_ming_audio.py --checkout ./Ming-3.0-tts --sources ./sources --fetch --output ./ming-results.json
+```
+
+## Canary-Qwen, Whisper Large v2 and StepAudio 3 Gen
+
+Artificial Analysis tracks Canary-Qwen and Whisper Large v2 on its transcription board. Lexcount counts audio positions and the raw text of a supplied transcript for both checkpoints. The two text tokenizers each matched the 137 shared strings with the verified assets installed. [Artificial Analysis ASR comparison](https://artificialanalysis.ai/speech-to-text/non-streaming) · [Text comparisons](featured-text-results.json)
+
+| Identifier | Counting a ten-second clip | Validation |
+| --- | --- | --- |
+| `nvidia/canary-qwen-2.5b` | 125 positions inserted into the language model’s context | Matched the two NeMo 2.5 length functions on 70 input lengths. The tokenizer also matched the upstream SALM audio-locator behavior in five cases. |
+| `openai/whisper-large-v2` | 1,500 encoder positions for one padded window | Matched the feature extractor and encoder convolution shapes on all 12 tested lengths. Supply each window individually when a caller segments long audio. |
+| `stepaudio-3-gen-preview` | Estimated 125 temporal positions on audio input or output | StepFun publishes a 12.5 Hz representation with 16 codebook IDs per position. The library rounds a partial position up once per clip. Direct hosted token-count measurements are unavailable. |
+
+For Canary, supply mono 16 kHz audio with at least 320 samples, which provides two complete mel frames for per-feature normalization. The referenced NeMo version drops an incomplete 160-sample hop and reduces each group of eight valid frames to one position. The SALM tokenizer registers `<|audioplaceholder|>` on the Qwen3-1.7B tokenizer. When counting a multimodal prompt manually, replace the locator with the audio contribution. [NVIDIA configuration](https://huggingface.co/nvidia/canary-qwen-2.5b/blob/b1469e1bba1cfe140205529c79c434ca47180960/config.json) · [NeMo SALM implementation](https://github.com/NVIDIA/NeMo/blob/ddcb2d6935045a556329f1afa653b8d918c36479/nemo/collections/speechlm2/models/salm.py) · [Canary length and locator measurements](canary-results.json)
+
+Whisper Large v2 accepts mono 16 kHz clips up to 30 seconds per window. For StepAudio, pass the original duration of one continuous input or generated clip. Trimming or stitching can change the output duration. The Gen estimate applies only to that documented preview ID. StepFun bills the route by input text characters. The separately ranked StepAudio 3 TTS and Realtime routes require their own evidence. [Whisper checkpoint](https://huggingface.co/openai/whisper-large-v2/tree/ae4642769ce2ad8fc292556ccea8e901f1530655) · [Whisper measurements](whisper-results.json) · [StepFun Gen model guide](https://platform.stepfun.ai/docs/en/guides/models/stepaudio-3-gen) · [StepAudio 3 Gen technical report](https://arxiv.org/html/2609.12945v1)
+
+Build the release library, set `LEXCOUNT_LIBRARY`, and provision the two published text tokenizers with `scripts/fetch_tokenizer.py`. The audio methods work without tokenizer assets. The following verification commands use PyTorch and Transformers 5.26.0. After the first download, omit `--fetch` for offline replay.
+
+```sh
+python scripts/verify_canary.py --cache ./tokenizers --sources ./sources/canary --fetch --output ./canary-results.json
+python scripts/verify_whisper.py --sources ./sources/whisper --fetch --output ./whisper-results.json
 ```

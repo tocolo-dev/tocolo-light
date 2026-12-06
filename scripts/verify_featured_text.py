@@ -74,6 +74,12 @@ def main():
 
         else:
             tokenizer = Tokenizer.from_file(str(path))
+            if pin.get("format") == "canary_salm":
+                from tokenizers import AddedToken
+
+                tokenizer.add_special_tokens(
+                    [AddedToken("<|audioplaceholder|>", special=True)]
+                )
             tokenizer.no_padding()
             tokenizer.no_truncation()
 

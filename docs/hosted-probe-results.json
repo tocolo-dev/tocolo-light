@@ -1718,9 +1718,9 @@
       17,
       27
     ],
-    "o200k_base_proxy": [
+    "configured:grok_ascii_words_v1:8132d5a6e15d09fdc06680173bb8b30b982f13128c14e14377fbbb77351dcc06": [
       14,
-      17,
+      16,
       3,
       3,
       3,
@@ -1765,7 +1765,7 @@
       6,
       31,
       22,
-      34,
+      33,
       11,
       17,
       27
@@ -5520,7 +5520,7 @@
       "baseline": null
     },
     "grok-4.20-multi-agent-0309": {
-      "method": "o200k_base_proxy",
+      "method": "configured:grok_ascii_words_v1:8132d5a6e15d09fdc06680173bb8b30b982f13128c14e14377fbbb77351dcc06",
       "measured": null,
       "baseline": null
     },

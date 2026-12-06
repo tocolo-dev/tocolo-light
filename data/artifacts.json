@@ -1240,6 +1240,14 @@
       ]
     }
   },
+  "nvidia/canary-qwen-2.5b": {
+    "bytes": 11422654,
+    "license": "apache-2.0",
+    "revision": "70d244cc86ccca08cf5af4e1e306ecf908b1ad5e",
+    "sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4",
+    "format": "canary_salm",
+    "url": "https://huggingface.co/Qwen/Qwen3-1.7B/resolve/70d244cc86ccca08cf5af4e1e306ecf908b1ad5e/tokenizer.json"
+  },
   "nvidia/parakeet-tdt-0.6b-v2": {
     "revision": "c00e38779b028d48624b08ab3d9909952db43901",
     "sha256": "5a3a82c48998709f9bc9f5db2924d99a899d20bf82550ca52272da7c7557b0a0",
@@ -1253,6 +1261,12 @@
     "sha256": "bd321b096832a3f270bd3b2a88823957920f1a5c5ada71114a26ea729d0cbe91",
     "bytes": 1159960,
     "license": "cc-by-4.0"
+  },
+  "openai/whisper-large-v2": {
+    "revision": "ae4642769ce2ad8fc292556ccea8e901f1530655",
+    "sha256": "27fc476bfe7f17299480be2273fc0608e4d5a99aba2ab5dec5374b4482d1a566",
+    "bytes": 2480466,
+    "license": "apache-2.0"
   },
   "openai/whisper-large-v3": {
     "revision": "06f233fe06e710322aca913c1bc4249a0d71fce1",

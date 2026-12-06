@@ -349,6 +349,7 @@ fn nemotron_transcribe_matches_audio_placeholders_in_complete_requests() {
 #[test]
 fn whisper_counts_one_padded_encoder_window() {
     for id in [
+        "openai/whisper-large-v2",
         "openai/whisper-large-v3",
         "openai/whisper-large-v3-turbo",
         "distil-whisper/distil-large-v3",
@@ -635,6 +636,38 @@ fn ming_tts_counts_acoustic_prompt_and_decode_positions() {
                 c.audio(44_100, 44_100, Input),
                 Err(Error::Unsupported(_))
             ));
+        }
+    }
+}
+
+#[test]
+fn canary_context_positions_and_step_gen_temporal_frames() {
+    let canary = model("nvidia/canary-qwen-2.5b");
+    for (samples, expected) in [(320, 1), (1280, 1), (1439, 1), (1440, 2), (160000, 125)] {
+        let count = canary.audio(samples, 16000, Input).unwrap();
+        assert_eq!((count.tokens, count.quality), (expected, Quality::Formula));
+    }
+    for (samples, rate) in [(0, 16000), (319, 16000), (16000, 8000)] {
+        assert!(matches!(
+            canary.audio(samples, rate, Input),
+            Err(Error::Invalid(_))
+        ));
+    }
+    assert!(matches!(
+        canary.audio(16000, 16000, Output),
+        Err(Error::Unsupported(_))
+    ));
+    let step = model("stepaudio-3-gen-preview");
+    for direction in [Input, Output] {
+        for (samples, rate, expected) in [
+            (0, 44100, 0),
+            (1, 44100, 1),
+            (3528, 44100, 1),
+            (3529, 44100, 2),
+            (480000, 48000, 125),
+        ] {
+            let count = step.audio(samples, rate, direction).unwrap();
+            assert_eq!((count.tokens, count.quality), (expected, Quality::Estimate));
         }
     }
 }

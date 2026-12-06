@@ -2058,7 +2058,8 @@
     "provider": "xai",
     "task": "reasoning",
     "released": "2026-03-09",
-    "backend": "proxy"
+    "backend": "inferred",
+    "artifact": "xai-org/grok-2"
   },
   {
     "id": "grok-4.3",
@@ -2710,6 +2711,16 @@
     "released": "2026-10-28"
   },
   {
+    "id": "nvidia/canary-qwen-2.5b",
+    "provider": "nvidia",
+    "task": "speech_recognition",
+    "backend": "artifact",
+    "artifact": "nvidia/canary-qwen-2.5b",
+    "audio": {
+      "input": "canary_salm"
+    }
+  },
+  {
     "id": "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
     "provider": "nvidia",
     "task": "reasoning",
@@ -2807,6 +2818,16 @@
     "provider": "openai",
     "task": "reasoning",
     "backend": "o200k_base"
+  },
+  {
+    "id": "openai/whisper-large-v2",
+    "provider": "openai",
+    "task": "speech_recognition",
+    "backend": "artifact",
+    "artifact": "openai/whisper-large-v2",
+    "audio": {
+      "input": "whisper_window"
+    }
   },
   {
     "id": "openai/whisper-large-v3",
@@ -3288,6 +3309,17 @@
     "released": "2024-01-01",
     "backend": "inferred",
     "artifact": "meta-llama/Llama-3.3-70B-Instruct"
+  },
+  {
+    "id": "stepaudio-3-gen-preview",
+    "provider": "stepfun",
+    "task": "audio_generation",
+    "backend": "proxy",
+    "released": "2026-09-15",
+    "audio": {
+      "input": "step_gen_frames",
+      "output": "step_gen_frames"
+    }
   },
   {
     "id": "stepfun-ai/Step-5-Preview",

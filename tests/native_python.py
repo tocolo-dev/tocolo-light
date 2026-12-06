@@ -76,6 +76,8 @@ for model in json.loads((fixtures.parents[1] / "data" / "models.json").read_byte
                 "qwen3_asr": 13,
                 "nemotron_transcribe": 13,
                 "sov_transcribe": 375,
+                "canary_salm": 13,
+                "step_gen_frames": 13,
                 "parakeet_nemo_v2": 13,
                 "parakeet_transformers_v3": 13,
                 "muse_spark_open": 13,
@@ -164,3 +166,11 @@ if os.environ.get("LEXCOUNT_TEST_CACHE"):
         assert k3.user_message("<think>")["tokens"] == 91
     with Counter("moonshotai/kimi-k3.1-pro", cache=os.environ["LEXCOUNT_TEST_CACHE"]) as gateway:
         assert gateway.user_message("Hello")["tokens"] == 86
+
+if cache := os.environ.get("LEXCOUNT_TEST_CACHE"):
+    with Counter("nvidia/canary-qwen-2.5b", cache=cache, exact_text=True) as canary:
+        assert canary.text("<|audioplaceholder|>")["tokens"] == 1
+    with Counter("grok-4.20-multi-agent-0309", cache=cache) as multi:
+        estimate = multi.text(" whispering nebula stardust")
+        assert estimate["tokens"] == 4 and estimate["quality"] == "estimate"
+        assert estimate["method"].startswith("configured:grok_ascii_words_v1:")

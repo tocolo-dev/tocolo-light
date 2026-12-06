@@ -31,6 +31,8 @@ pub enum AudioMethod {
     VoxtralChunked,
     VoxtralTtsReference,
     VoxtralTtsOutput,
+    CanarySalm,
+    StepGenFrames,
     NemotronTranscribe,
     SovTranscribe,
     WhisperWindow,
@@ -233,7 +235,8 @@ impl Counter {
                     "parakeet_v2_nemo_encoder_positions",
                 )
             }
-            AudioMethod::NemotronTranscribe
+            AudioMethod::CanarySalm
+            | AudioMethod::NemotronTranscribe
             | AudioMethod::ParakeetTransformersV3
             | AudioMethod::CohereTranscribe => {
                 if sample_rate != 16_000 {
@@ -244,6 +247,12 @@ impl Counter {
                 }
                 // These frontends mask the incomplete final mel hop.
                 let name = match method {
+                    AudioMethod::CanarySalm => {
+                        if frames < 320 {
+                            return Err(Error::Invalid("Canary expects at least two complete mel frames (320 samples) for per-feature normalization".into()));
+                        }
+                        "canary_salm_nemo_2_5_audio_positions"
+                    }
                     AudioMethod::CohereTranscribe => {
                         if frames > 560_000 {
                             return Err(Error::Invalid(
@@ -311,6 +320,13 @@ impl Counter {
                 25,
                 1,
                 "higgs_tts_3_output_codec_frames",
+            )?,
+            AudioMethod::StepGenFrames => duration_count(
+                frames,
+                sample_rate,
+                25,
+                2,
+                "stepaudio_3_gen_temporal_positions",
             )?,
             AudioMethod::PhononLatents => {
                 duration_count(frames, sample_rate, 25, 2, "phonon_output_latent_frames")?
@@ -401,6 +417,7 @@ impl Counter {
                         | AudioMethod::VoxtralChunked
                         | AudioMethod::ParakeetNemoV2
                         | AudioMethod::ParakeetTransformersV3
+                        | AudioMethod::CanarySalm
                         | AudioMethod::NemotronTranscribe
                         | AudioMethod::SovTranscribe
                         | AudioMethod::CohereTranscribe

@@ -14,6 +14,7 @@ from transformers import WhisperConfig, WhisperFeatureExtractor
 from transformers.models.whisper.modeling_whisper import WhisperEncoder
 
 MODELS = (
+    "openai/whisper-large-v2",
     "openai/whisper-large-v3",
     "openai/whisper-large-v3-turbo",
     "distil-whisper/distil-large-v3",

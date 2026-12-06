@@ -581,6 +581,16 @@
     },
     "released": "2026-10-28"
   },
+  "nvidia/canary-qwen-2.5b": {
+    "provider": "nvidia",
+    "task": "speech_recognition",
+    "backend": "artifact",
+    "artifact": "nvidia/canary-qwen-2.5b",
+    "source": "https://huggingface.co/nvidia/canary-qwen-2.5b/tree/b1469e1bba1cfe140205529c79c434ca47180960",
+    "audio": {
+      "input": "canary_salm"
+    }
+  },
   "nvidia/parakeet-tdt-0.6b-v2": {
     "provider": "nvidia",
     "task": "speech_recognition",
@@ -601,6 +611,16 @@
     "released": "2025-08-14",
     "audio": {
       "input": "parakeet_transformers_v3"
+    }
+  },
+  "openai/whisper-large-v2": {
+    "provider": "openai",
+    "task": "speech_recognition",
+    "backend": "artifact",
+    "artifact": "openai/whisper-large-v2",
+    "source": "https://huggingface.co/openai/whisper-large-v2/tree/ae4642769ce2ad8fc292556ccea8e901f1530655",
+    "audio": {
+      "input": "whisper_window"
     }
   },
   "openai/whisper-large-v3": {
@@ -738,6 +758,17 @@
       "input": "sov_transcribe"
     },
     "released": "2026-11-12"
+  },
+  "stepaudio-3-gen-preview": {
+    "provider": "stepfun",
+    "task": "audio_generation",
+    "backend": "proxy",
+    "released": "2026-09-15",
+    "source": "https://platform.stepfun.ai/docs/en/guides/models/stepaudio-3-gen",
+    "audio": {
+      "input": "step_gen_frames",
+      "output": "step_gen_frames"
+    }
   },
   "stepfun-ai/Step-5-Preview": {
     "provider": "stepfun-ai",

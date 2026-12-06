@@ -72,6 +72,8 @@ audio_labels = {
     "voxtral_chunked": "375 positions per padded 30 s chunk",
     "voxtral_transcribe": "Estimated audio positions, 12.5/s",
     "nemotron_transcribe": "One input position per eight complete 10 ms mel frames, final group rounded up",
+    "canary_salm": "Canary audio context positions with NeMo 2.5, minimum 320 samples at 16 kHz",
+    "step_gen_frames": "Estimated temporal audio positions, 12.5/s",
     "parakeet_nemo_v2": "Valid encoder positions, checkpoint NeMo frontend",
     "parakeet_transformers_v3": "Valid encoder positions, checkpoint Transformers frontend",
     "cohere_transcribe": "Valid encoder positions per 16 kHz chunk up to 35 s",
@@ -149,7 +151,10 @@ for provider, group in groupby(ordered, key=lambda m: m["provider"]):
                 method = "Partially matched family tokenizer"
             if name == "amazon.nova-2-lite-v1:0":
                 method = "Measured Cohere Command A+ estimate"
-            if m.get("artifact") == "xai-org/grok-2":
+            if (
+                m.get("artifact") == "xai-org/grok-2"
+                and mappings[name]["basis"] == "partial_fit"
+            ):
                 method = "Partial ASCII word reconstruction using Grok 2 ranks"
             if mappings[name]["basis"] == "digit_fit":
                 method = "Partial ASCII digit reconstruction with o200k_base"
@@ -194,3 +199,60 @@ for provider, group in groupby(ordered, key=lambda m: m["provider"]):
         )
     lines.append("")
 (ROOT / "docs/models.md").write_text("\n".join(lines))
+
+
+# Keep comparisons on the same inputs together, preserving which kind of
+# reference supplied the expected count for each suite.
+def results(stem):
+    return json.loads((ROOT / "docs" / (stem + "-results.json")).read_bytes())
+
+
+def match_cell(score, baseline, cases):
+    if score is None:
+        return "—"
+    return f"{score['matches']}/{cases} ({baseline['matches']})"
+
+
+application = results("common-prompt")
+edges = results("tokenizer-edge")
+diagnostics = results("hosted-probe")
+reports = (application, edges, diagnostics)
+if any(set(r["models"]) != cohort for r in reports):
+    raise ValueError("Shared comparison reports differ from the frozen model cohort")
+rows = [
+    "# Comparing the original 152 identifiers on the same prompts",
+    "",
+    "Every identifier received 31 application prompts, 56 edge cases and 50 diagnostic strings. Each cell gives exact matches over scored inputs, followed by the number matched by the original generic estimator in parentheses. A dash means that this source had no usable reference for the model. The two diagnostic columns use the same strings and different sources for the expected counts.",
+    "",
+    "Checkpoint and SDK agreement tests the selected local tokenizer. Hosted observations can include provider preprocessing. The application counts labeled hosted are recorded OpenAI input usage after the six-token request frame was removed. Some diagnostic observations also informed model selection. The raw reports include weighted errors and individual predictions. [Application prompts](common-prompt-results.json) · [Edge cases](tokenizer-edge-results.json) · [Diagnostics](hosted-probe-results.json) · [Independent held-out checks](proxy-coverage.md)",
+    "",
+    "| Model ID | Application and edge reference | Application | Edge cases | Diagnostics, checkpoint / SDK | Diagnostics, hosted |",
+    "| --- | --- | ---: | ---: | ---: | ---: |",
+]
+source_labels = {
+    None: "—",
+    "checkpoint": "Checkpoint",
+    "provider_local": "Provider SDK",
+    "provider_recording": "Hosted (application only)",
+}
+for name in sorted(cohort):
+    app, edge, diag = (r["models"][name] for r in reports)
+    local = diag.get("local_reference")
+    local_cell = "—"
+    if local:
+        baseline = diagnostics["local_references"][local["artifact"]]["baseline"]
+        local_cell = match_cell(local["score"], baseline, local["score"]["n"])
+    cells = [
+        f"`{name}`",
+        source_labels[app["evidence"]],
+        match_cell(app["measured"], app["baseline"], len(application["prompts"])),
+        match_cell(edge["measured"], edge["baseline"], len(edges["prompts"])),
+        local_cell,
+        match_cell(
+            diag["measured"],
+            diag["baseline"],
+            diag["measured"]["n"] if diag["measured"] else 0,
+        ),
+    ]
+    rows.append("| " + " | ".join(cells) + " |")
+(ROOT / "docs/cohort-accuracy.md").write_text("\n".join(rows) + "\n")

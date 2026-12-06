@@ -112,6 +112,54 @@
       60000
     ],
     "methods": {
+      "breeze_tts_2_codec_frames/formula": {
+        "counts": [
+          0,
+          1,
+          1,
+          1,
+          2,
+          7,
+          13,
+          13,
+          13,
+          13,
+          25,
+          47,
+          54,
+          125,
+          750
+        ],
+        "models_by_direction": {
+          "input": [
+            "BreezeBlue/Breeze-TTS-2"
+          ]
+        }
+      },
+      "breeze_tts_2_codec_frames/estimate": {
+        "counts": [
+          0,
+          1,
+          1,
+          1,
+          2,
+          7,
+          13,
+          13,
+          13,
+          13,
+          25,
+          47,
+          54,
+          125,
+          750
+        ],
+        "models_by_direction": {
+          "output": [
+            "BreezeBlue/Breeze-TTS-2"
+          ]
+        }
+      },
       "cohere_transcribe_encoder_positions/formula": {
         "counts": [
           0,
@@ -233,6 +281,7 @@
           "input": [
             "distil-whisper/distil-large-v3",
             "distil-whisper/distil-large-v3.5",
+            "openai/whisper-large-v2",
             "openai/whisper-large-v3",
             "openai/whisper-large-v3-turbo"
           ]
@@ -258,7 +307,8 @@
         ],
         "models_by_direction": {
           "input": [
-            "fishaudio/drama-3"
+            "fishaudio/drama-3",
+            "fishaudio/s2-pro"
           ]
         }
       },
@@ -282,7 +332,8 @@
         ],
         "models_by_direction": {
           "output": [
-            "fishaudio/drama-3"
+            "fishaudio/drama-3",
+            "fishaudio/s2-pro"
           ]
         }
       },
@@ -526,6 +577,55 @@
           ]
         }
       },
+      "ming_3_tts_latent_positions/formula": {
+        "counts": [
+          null,
+          1,
+          1,
+          1,
+          2,
+          7,
+          13,
+          13,
+          13,
+          13,
+          25,
+          47,
+          54,
+          125,
+          750
+        ],
+        "models_by_direction": {
+          "input": [
+            "inclusionAI/Ming-3.0-tts-0.5B"
+          ]
+        }
+      },
+      "ming_3_tts_latent_positions/estimate": {
+        "counts": [
+          0,
+          1,
+          1,
+          1,
+          2,
+          7,
+          13,
+          13,
+          13,
+          13,
+          25,
+          47,
+          54,
+          125,
+          750
+        ],
+        "models_by_direction": {
+          "output": [
+            "inclusionAI/Ming-3.0-tts-0.5B",
+            "inclusionAI/Ming-3.0-tts-tiny"
+          ]
+        }
+      },
       "muse_spark_open_audio_positions/formula": {
         "counts": [
           0,
@@ -547,6 +647,56 @@
         "models_by_direction": {
           "input": [
             "meta-models/Muse-Spark-Open-816B-A42B"
+          ]
+        }
+      },
+      "voxtral_tts_reference_with_markers/formula": {
+        "counts": [
+          2,
+          3,
+          3,
+          3,
+          4,
+          9,
+          15,
+          15,
+          15,
+          15,
+          27,
+          49,
+          56,
+          127,
+          752
+        ],
+        "models_by_direction": {
+          "input": [
+            "mistralai/Voxtral-4B-TTS-2603",
+            "voxtral-mini-tts-2603"
+          ]
+        }
+      },
+      "voxtral_tts_semantic_frames/estimate": {
+        "counts": [
+          0,
+          1,
+          1,
+          1,
+          2,
+          7,
+          13,
+          13,
+          13,
+          13,
+          25,
+          47,
+          54,
+          125,
+          750
+        ],
+        "models_by_direction": {
+          "output": [
+            "mistralai/Voxtral-4B-TTS-2603",
+            "voxtral-mini-tts-2603"
           ]
         }
       },
@@ -638,6 +788,30 @@
         "models_by_direction": {
           "input": [
             "nvidia/NVIDIA-Nemotron-3.5-Transcribe-30B-A4B"
+          ]
+        }
+      },
+      "canary_salm_nemo_2_5_audio_positions/formula": {
+        "counts": [
+          null,
+          null,
+          1,
+          1,
+          2,
+          7,
+          13,
+          13,
+          13,
+          13,
+          25,
+          47,
+          54,
+          125,
+          750
+        ],
+        "models_by_direction": {
+          "input": [
+            "nvidia/canary-qwen-2.5b"
           ]
         }
       },
@@ -832,6 +1006,33 @@
           ]
         }
       },
+      "stepaudio_3_gen_temporal_positions/estimate": {
+        "counts": [
+          0,
+          1,
+          1,
+          1,
+          2,
+          7,
+          13,
+          13,
+          13,
+          13,
+          25,
+          47,
+          54,
+          125,
+          750
+        ],
+        "models_by_direction": {
+          "input": [
+            "stepaudio-3-gen-preview"
+          ],
+          "output": [
+            "stepaudio-3-gen-preview"
+          ]
+        }
+      },
       "voxtral_transcribe_audio_positions/estimate": {
         "counts": [
           0,
@@ -872,7 +1073,7 @@
       "reported_input": 14,
       "local_raw": 7,
       "generic_raw": 7,
-      "method": "ctok_v3_r1"
+      "method": "ctok_v3_r2"
     },
     {
       "fixture": "chat_basic_chat_functionality_anthropic_claude-haiku-4-5_can_have_a_basic_conversation",
@@ -882,7 +1083,7 @@
       "reported_input": 16,
       "local_raw": 9,
       "generic_raw": 7,
-      "method": "ctok_v3_r1",
+      "method": "ctok_v3_r2",
       "local_raw_delta_error": 0,
       "generic_raw_delta_error": -2
     },
@@ -894,7 +1095,7 @@
       "reported_input": 17,
       "local_raw": 10,
       "generic_raw": 10,
-      "method": "ctok_v3_r1",
+      "method": "ctok_v3_r2",
       "local_raw_delta_error": 0,
       "generic_raw_delta_error": 0
     },
@@ -1044,7 +1245,7 @@
       "reported_input": 14,
       "local_raw": 7,
       "generic_raw": 7,
-      "method": "ctok_v3_r1"
+      "method": "ctok_v3_r2"
     },
     {
       "fixture": "chat_count_tokens_with_vertexai_gemini-2_5-flash_counts_a_staged_message",

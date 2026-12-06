@@ -162,6 +162,10 @@ fn load_tokenizer(repo: &str, pin: &Artifact, directory: &Path) -> Result<Option
         return Ok(Some(Engine::SentencePiece(Box::new(processor))));
     }
     let mut tokenizer = Tokenizer::from_bytes(bytes).map_err(|e| Error::Artifact(e.to_string()))?;
+    if pin.format.as_deref() == Some("canary_salm") {
+        // NeMo SALM registers this locator on the inherited Qwen tokenizer.
+        tokenizer.add_special_tokens(&[tokenizers::AddedToken::from("<|audioplaceholder|>", true)]);
+    }
     tokenizer.with_padding(None);
     tokenizer
         .with_truncation(None)

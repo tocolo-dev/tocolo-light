@@ -43,6 +43,8 @@ const oneSecondCounts = {
   qwen_asr_flash: 13,
   qwen3_asr: 13,
   nemotron_transcribe: 13,
+  canary_salm: 13,
+  step_gen_frames: 13,
   parakeet_nemo_v2: 13,
   parakeet_transformers_v3: 13,
   mimo_audio_patches: 7,
@@ -149,3 +151,16 @@ if (process.env.LEXCOUNT_TEST_CACHE) {
   assert.equal(kimi.userMessage('<think>').tokens, 91);
 }
 kimi.close();
+
+if (process.env.LEXCOUNT_TEST_CACHE) {
+  const cache = process.env.LEXCOUNT_TEST_CACHE;
+  const canary = new Counter('nvidia/canary-qwen-2.5b', {cache, exactText: true});
+  assert.equal(canary.text('<|audioplaceholder|>').tokens, 1);
+  canary.close();
+  const multi = new Counter('grok-4.20-multi-agent-0309', {cache});
+  const estimate = multi.text(' whispering nebula stardust');
+  assert.equal(estimate.tokens, 4);
+  assert.equal(estimate.quality, 'estimate');
+  assert.match(estimate.method, /^configured:grok_ascii_words_v1:/);
+  multi.close();
+}

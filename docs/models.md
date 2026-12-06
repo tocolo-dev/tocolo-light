@@ -1,6 +1,6 @@
 # Model inventory
 
-The catalog contains 421 case-sensitive IDs. The cohort column identifies the 152 IDs that used the generic estimator in 1.1.0. An external tokenizer must be installed to use its counts. The two diagnostic columns show exact matches divided by comparisons on the same 50 strings. One compares with a provider SDK or checkpoint, the other with archived hosted usage. A dash means the corresponding evidence is unavailable in this suite. [Diagnostic measurements](diagnostic-validation.md) · [Validation by model](proxy-coverage.md) · [Artifact hashes, revisions and terms](../data/artifacts.json)
+The catalog contains 424 case-sensitive IDs. The cohort column identifies the 152 IDs that used the generic estimator in 1.1.0. An external tokenizer must be installed to use its counts. The two diagnostic columns show exact matches divided by comparisons on the same 50 strings. One compares with a provider SDK or checkpoint, the other with archived hosted usage. A dash means the corresponding evidence is unavailable in this suite. [Diagnostic measurements](diagnostic-validation.md) · [Validation by model](proxy-coverage.md) · [Artifact hashes, revisions and terms](../data/artifacts.json)
 
 ## Audio
 
@@ -69,8 +69,10 @@ Rules apply to a single contiguous clip. [Units, sources and limits](speech-and-
 | `mistralai/Voxtral-Small-24B-2507` | 375 positions per padded 30 s chunk | — |
 | `muse-voice-transcribe-1.0` | One acoustic token per 80 ms at 24 kHz, partial final chunk estimated | — |
 | `nvidia/NVIDIA-Nemotron-3.5-Transcribe-30B-A4B` | One input position per eight complete 10 ms mel frames, final group rounded up | — |
+| `nvidia/canary-qwen-2.5b` | Canary audio context positions with NeMo 2.5, minimum 320 samples at 16 kHz | — |
 | `nvidia/parakeet-tdt-0.6b-v2` | Valid encoder positions, checkpoint NeMo frontend | — |
 | `nvidia/parakeet-tdt-0.6b-v3` | Valid encoder positions, checkpoint Transformers frontend | — |
+| `openai/whisper-large-v2` | 1,500 encoder positions per submitted window of up to 30 s | — |
 | `openai/whisper-large-v3` | 1,500 encoder positions per submitted window of up to 30 s | — |
 | `openai/whisper-large-v3-turbo` | 1,500 encoder positions per submitted window of up to 30 s | — |
 | `qwen-audio-3.0-realtime-flash` | 12.5 tokens/s, 1 s minimum | 12.5 tokens/s, 1 s minimum |
@@ -88,6 +90,7 @@ Rules apply to a single contiguous clip. [Units, sources and limits](speech-and-
 | `qwen3.8-omni-flash` | 7 tokens/s, 1 s minimum | — |
 | `qwen3.8-omni-flash-realtime` | 7 tokens/s, 1 s minimum | 12.5 tokens/s, 1 s minimum |
 | `salesforce-sovereign-intelligence/SOV-Transcribe-1` | 375 positions per 30 s window, one window minimum | — |
+| `stepaudio-3-gen-preview` | Estimated temporal audio positions, 12.5/s | Estimated temporal audio positions, 12.5/s |
 | `voxtral-mini-transcribe-3` | Estimated audio positions, 12.5/s | — |
 | `voxtral-mini-transcribe-3-0` | Estimated audio positions, 12.5/s | — |
 | `voxtral-mini-transcribe-latest` | Estimated audio positions, 12.5/s | — |
@@ -231,19 +234,19 @@ These IDs support one text-only user message. Kimi identifiers cover both checkp
 | [mistral](#mistral) | 27 | 0 |
 | [mistralai](#mistralai) | 12 | 0 |
 | [moonshotai](#moonshotai) | 10 | 0 |
-| [nvidia](#nvidia) | 9 | 0 |
-| [openai](#openai) | 60 | 8 |
+| [nvidia](#nvidia) | 10 | 0 |
+| [openai](#openai) | 61 | 8 |
 | [openrouter](#openrouter) | 2 | 0 |
 | [perplexity](#perplexity) | 4 | 0 |
 | [Qwen](#qwen) | 29 | 0 |
 | [salesforce-sovereign-intelligence](#salesforce-sovereign-intelligence) | 1 | 0 |
 | [sentence-transformers](#sentence-transformers) | 2 | 0 |
-| [stepfun](#stepfun) | 1 | 0 |
+| [stepfun](#stepfun) | 2 | 1 |
 | [stepfun-ai](#stepfun-ai) | 1 | 0 |
 | [tencent](#tencent) | 2 | 0 |
 | [thinkingmachines](#thinkingmachines) | 4 | 0 |
 | [tinker](#tinker) | 4 | 0 |
-| [xai](#xai) | 7 | 1 |
+| [xai](#xai) | 7 | 0 |
 | [xiaomi](#xiaomi) | 5 | 0 |
 | [zai](#zai) | 21 | 0 |
 | [zai-org](#zai-org) | 9 | 0 |
@@ -648,6 +651,7 @@ These IDs support one text-only user message. Kimi identifiers cover both checkp
 | Identifier | Task | Text method | External tokenizer | In cohort | SDK or checkpoint | Hosted |
 | --- | --- | --- | --- | --- | ---: | ---: |
 | `nvidia/NVIDIA-Nemotron-3.5-Transcribe-30B-A4B` | speech_recognition | Published tokenizer | `nvidia/NVIDIA-Nemotron-3.5-Transcribe-30B-A4B` | — | [50/50 checkpoint](featured-text-results.json) | — |
+| `nvidia/canary-qwen-2.5b` | speech_recognition | Published tokenizer | `nvidia/canary-qwen-2.5b` | — | [50/50 checkpoint](featured-text-results.json) | — |
 | `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning` | reasoning | [Checkpoint or SDK reference](https://huggingface.co/nvidia/Nemotron-3-Nano-Omni-30B-A3B-Reasoning-BF16/tree/e5e9932441de940c9a62185c870ea5bcd4cd24e2) | `nvidia/Nemotron-3-Nano-Omni-30B-A3B-Reasoning-BF16` | Yes | 50/50 | — |
 | `nvidia/nemotron-3-ultra-550b-a55b` | reasoning | [Checkpoint or SDK reference](https://huggingface.co/nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B-BF16/tree/77df655d5e9f8362164ed14dd8b48f8bce657498) | `nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B-BF16` | Yes | [50/50 SDK](renderer-text-results.json) | 50/50 |
 | `nvidia/nemotron-3.5-bolt-e4b` | reasoning | [Checkpoint or SDK reference](https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-BF16/tree/45cdd367821cb229f1484dfa665954f738f710dc) | `nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-BF16` | Yes | 50/50 | — |
@@ -716,6 +720,7 @@ These IDs support one text-only user message. Kimi identifiers cover both checkp
 | `o3` | reasoning | Bundled o200k_base | — | — | — | — |
 | `o3-pro` | reasoning | Bundled o200k_base | — | — | — | — |
 | `o4-mini` | reasoning | Bundled o200k_base | — | — | — | — |
+| `openai/whisper-large-v2` | speech_recognition | Published tokenizer | `openai/whisper-large-v2` | — | [50/50 checkpoint](featured-text-results.json) | — |
 | `openai/whisper-large-v3` | speech_recognition | Published tokenizer | `openai/whisper-large-v3` | — | [50/50 checkpoint](featured-text-results.json) | — |
 | `openai/whisper-large-v3-turbo` | speech_recognition | Published tokenizer | `openai/whisper-large-v3-turbo` | — | [50/50 checkpoint](featured-text-results.json) | — |
 | `text-embedding-3-large` | embedding | Bundled cl100k_base | — | — | — | — |
@@ -789,6 +794,7 @@ These IDs support one text-only user message. Kimi identifiers cover both checkp
 
 | Identifier | Task | Text method | External tokenizer | In cohort | SDK or checkpoint | Hosted |
 | --- | --- | --- | --- | --- | ---: | ---: |
+| `stepaudio-3-gen-preview` | audio_generation | Generic estimate | — | — | — | — |
 | `stepfun/step-5` | reasoning | [Partially matched family tokenizer](https://github.com/Ikaleio/lm-detector-collections/releases/tag/archive-2026-12-05) | `stepfun-ai/Step-5-Preview` | — | [50/50 checkpoint](featured-text-results.json) | — |
 
 ## stepfun-ai
@@ -828,7 +834,7 @@ These IDs support one text-only user message. Kimi identifiers cover both checkp
 | --- | --- | --- | --- | --- | ---: | ---: |
 | `grok-4.20-0309-non-reasoning` | generation | [Partial ASCII word reconstruction using Grok 2 ranks](https://github.com/agentjido/req_llm/tree/d1acc6d278ac2fe20ab01dc9226efdc5513f0d3f/test/support/fixtures/xai/grok_4_20_0309_non_reasoning) | `xai-org/grok-2` | Yes | — | — |
 | `grok-4.20-0309-reasoning` | reasoning | [Partial ASCII word reconstruction using Grok 2 ranks](https://github.com/agentjido/req_llm/tree/d1acc6d278ac2fe20ab01dc9226efdc5513f0d3f/test/support/fixtures/xai/grok_4_20_0309_reasoning) | `xai-org/grok-2` | Yes | — | — |
-| `grok-4.20-multi-agent-0309` | reasoning | Generic estimate | — | Yes | — | — |
+| `grok-4.20-multi-agent-0309` | reasoning | [Configured from grok-4.20-0309-reasoning](https://data.x.ai/2026-04-07-grok-4-20-model-card.pdf) | `xai-org/grok-2` | Yes | — | — |
 | `grok-4.3` | reasoning | [Partial ASCII word reconstruction using Grok 2 ranks](https://github.com/agentjido/req_llm/tree/d1acc6d278ac2fe20ab01dc9226efdc5513f0d3f/test/support/fixtures/xai/grok_4_3) | `xai-org/grok-2` | Yes | — | 30/50 |
 | `grok-4.5` | reasoning | [Partial emoji and symbol reconstruction with o200k_base](https://yfarmx.com/api/model-compare?a=x-ai%2Fgrok-4.5&b=openai%2Fgpt-4o) | — | Yes | — | 26/50 |
 | `grok-4.6` | reasoning | [Partial emoji and symbol reconstruction with o200k_base](https://yfarmx.com/api/model-compare?a=x-ai%2Fgrok-4.6&b=openai%2Fgpt-4o) | — | Yes | — | 26/50 |

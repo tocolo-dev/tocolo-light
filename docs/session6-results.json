@@ -1,0 +1,172 @@
+{
+  "revision": "c6bc03ff1965782a87e73797431ce9c40ade29e9",
+  "anchor": "one-word",
+  "excluded_tasks": [
+    "phishing-refusal"
+  ],
+  "recorded_request_totals": {
+    "amazon/nova-pro-v1": {
+      "one-word": 9,
+      "one-sentence": 10,
+      "short-code": 13,
+      "short-list": 10,
+      "reasoning": 21,
+      "multi-step": 37,
+      "haiku": 7,
+      "describe-sunset": 10,
+      "grumpy-sysadmin": 16,
+      "pirate-speak": 13,
+      "socratic": 21,
+      "repeat-exact": 15,
+      "json-format": 17,
+      "french-translate": 23,
+      "extract-emails": 31
+    },
+    "x-ai/grok-4.5": {
+      "one-word": 214,
+      "one-sentence": 216,
+      "short-code": 220,
+      "short-list": 216,
+      "reasoning": 225,
+      "multi-step": 241,
+      "haiku": 214,
+      "describe-sunset": 215,
+      "grumpy-sysadmin": 223,
+      "pirate-speak": 219,
+      "socratic": 225,
+      "repeat-exact": 220,
+      "json-format": 222,
+      "french-translate": 226,
+      "extract-emails": 235
+    },
+    "amazon/nova-premier-v1": {
+      "one-word": 44,
+      "one-sentence": 44,
+      "short-code": 47,
+      "short-list": 44,
+      "reasoning": 55,
+      "multi-step": 71,
+      "haiku": 41,
+      "describe-sunset": 44,
+      "grumpy-sysadmin": 50,
+      "pirate-speak": 47,
+      "socratic": 55,
+      "repeat-exact": 49,
+      "json-format": 51,
+      "french-translate": 57,
+      "extract-emails": 67
+    }
+  },
+  "comparisons": {
+    "amazon/nova-pro-v1": {
+      "method": "nova_digit_o200k_v1",
+      "local": {
+        "all_pairs": {
+          "pairs": 105,
+          "exact": 21,
+          "absolute_error_sum": 166
+        },
+        "cases": 14,
+        "exact": 0,
+        "absolute_error_sum": 27,
+        "signed_errors": {
+          "one-sentence": 2,
+          "short-code": 3,
+          "short-list": 2,
+          "reasoning": 2,
+          "multi-step": 2,
+          "haiku": 3,
+          "describe-sunset": 2,
+          "grumpy-sysadmin": 3,
+          "pirate-speak": 2,
+          "socratic": -2,
+          "repeat-exact": 1,
+          "json-format": 1,
+          "french-translate": -1,
+          "extract-emails": 1
+        }
+      },
+      "generic": {
+        "all_pairs": {
+          "pairs": 105,
+          "exact": 15,
+          "absolute_error_sum": 180
+        },
+        "cases": 14,
+        "exact": 2,
+        "absolute_error_sum": 22,
+        "signed_errors": {
+          "one-sentence": 2,
+          "short-code": 3,
+          "short-list": 2,
+          "reasoning": 0,
+          "multi-step": 0,
+          "haiku": 3,
+          "describe-sunset": 1,
+          "grumpy-sysadmin": 3,
+          "pirate-speak": 2,
+          "socratic": -2,
+          "repeat-exact": 1,
+          "json-format": 1,
+          "french-translate": -1,
+          "extract-emails": 1
+        }
+      }
+    },
+    "x-ai/grok-4.5": {
+      "method": "grok_unicode_o200k_v2",
+      "local": {
+        "all_pairs": {
+          "pairs": 105,
+          "exact": 66,
+          "absolute_error_sum": 54
+        },
+        "cases": 14,
+        "exact": 0,
+        "absolute_error_sum": 15,
+        "signed_errors": {
+          "one-sentence": 1,
+          "short-code": 1,
+          "short-list": 1,
+          "reasoning": 1,
+          "multi-step": 1,
+          "haiku": 1,
+          "describe-sunset": 1,
+          "grumpy-sysadmin": 1,
+          "pirate-speak": 1,
+          "socratic": -1,
+          "repeat-exact": 1,
+          "json-format": 1,
+          "french-translate": 1,
+          "extract-emails": 2
+        }
+      },
+      "generic": {
+        "all_pairs": {
+          "pairs": 105,
+          "exact": 66,
+          "absolute_error_sum": 54
+        },
+        "cases": 14,
+        "exact": 0,
+        "absolute_error_sum": 15,
+        "signed_errors": {
+          "one-sentence": 1,
+          "short-code": 1,
+          "short-list": 1,
+          "reasoning": 1,
+          "multi-step": 1,
+          "haiku": 1,
+          "describe-sunset": 1,
+          "grumpy-sysadmin": 1,
+          "pirate-speak": 1,
+          "socratic": -1,
+          "repeat-exact": 1,
+          "json-format": 1,
+          "french-translate": 1,
+          "extract-emails": 2
+        }
+      }
+    }
+  }
+}

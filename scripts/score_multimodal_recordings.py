@@ -229,6 +229,9 @@ def shared_audio():
                 for direction, rule in rules.items():
                     hz = {
                         "fish_dac": 44100,
+                        "ming_latents": 44100,
+                        "breeze_codec": 24000,
+                        "voxtral_tts_reference": 24000,
                         "muse_spark_open": 24000,
                         "muse_voice_transcribe": 24000,
                         "mimo_audio_patches": 24000,
@@ -250,6 +253,12 @@ def shared_audio():
                                 and ms > 30000
                             )
                             or (rule == "cohere_transcribe" and ms > 35000)
+                            or (
+                                rule == "ming_latents"
+                                and direction == "input"
+                                and frames == 0
+                            )
+                            or (rule == "canary_salm" and frames < 320)
                             or (rule == "parakeet_nemo_v2" and frames <= 256)
                             or (rule == "mimo_audio_patches" and frames <= 480)
                         ):

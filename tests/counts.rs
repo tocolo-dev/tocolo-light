@@ -332,7 +332,10 @@ fn estimates_identify_measured_and_missing_tokenizers() {
         ("amazon.nova-pro-v1:0", "nova_digit_o200k_v1"),
         ("amazon.nova-2-lite-v1:0", "o200k_base_proxy_missing_asset"),
         ("grok-4.3", "o200k_base_proxy_missing_asset"),
-        ("grok-4.20-multi-agent-0309", "o200k_base_proxy"),
+        (
+            "grok-4.20-multi-agent-0309",
+            "o200k_base_proxy_missing_asset",
+        ),
         (
             "gemini-3.1-flash-live-preview",
             "o200k_base_proxy_missing_asset",
@@ -486,6 +489,11 @@ fn grok_words_keep_unicode_and_nonword_boundaries() {
         exact_text: false,
     };
     let counter = Counter::new("grok-4.3", options).unwrap();
+    let multi = Counter::new("grok-4.20-multi-agent-0309", options).unwrap();
+    assert!(matches!(
+        multi.user_message("hello"),
+        Err(Error::Unsupported(_))
+    ));
     for (input, tokens) in [
         (" whispering nebula stardust".to_owned(), 4),
         (" A\r\n你好  123456 alpha <|endoftext|> 👩🏽‍⚕️".to_owned(), 23),
@@ -497,6 +505,16 @@ fn grok_words_keep_unicode_and_nonword_boundaries() {
         assert_eq!(count.tokens, tokens);
         assert_eq!(count.quality, Quality::Estimate);
         assert!(count.method.starts_with("partial:grok_ascii_words_v1:"));
+        let inherited = multi.text(&input).unwrap();
+        assert_eq!(
+            (inherited.tokens, inherited.quality),
+            (tokens, Quality::Estimate)
+        );
+        assert!(
+            inherited
+                .method
+                .starts_with("configured:grok_ascii_words_v1:")
+        );
     }
     assert!(matches!(
         Counter::new(
