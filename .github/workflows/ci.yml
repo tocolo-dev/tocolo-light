@@ -130,7 +130,7 @@ jobs:
           for model in Qwen/Qwen3.5-35B-A3B qwen3.6-35b-a3b qwen3.8-max qwen3.8-flash nvidia/nemotron-3.5-content-safety glm-5.4 deepseek-flash stepfun/step-5 meta/muse-wonder; do
             python3 scripts/fetch_tokenizer.py "$model" --cache .assets
           done
-          python3 -c 'import json; print(*json.load(open("docs/mistral-processor-results.json"))["checkpoints"], sep="\n")' | while read -r model; do
+          python3 -c 'import json; print(*json.load(open("docs/evidence/mistral-processor-results.json"))["checkpoints"], sep="\n")' | while read -r model; do
             python3 scripts/fetch_tokenizer.py "$model" --cache .assets
           done
           python3 scripts/fetch_tokenizer.py moonshotai/Kimi-K3 --cache .assets

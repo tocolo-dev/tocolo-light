@@ -427,7 +427,7 @@ impl Counter {
         if self.model.single_user {
             let claude_tokens = match self.engine.as_ref() {
                 Engine::ClaudeModern(tokenizer) => Some(tokenizer.token_count(text) as u64),
-                Engine::ClaudeLegacy => Some(crate::claude_legacy::message_count(text)),
+                Engine::ClaudeLegacy => Some(crate::backends::claude_legacy::message_count(text)),
                 _ => None,
             };
             if let Some(tokens) = claude_tokens {
@@ -466,11 +466,11 @@ impl Counter {
         let trim = |c: char| c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c);
         let (content, prefix) = match (self.engine.as_ref(), profile.style) {
             (Engine::Kimi(bpe), TemplateStyle::KimiK2) => (
-                crate::ranked::kimi_k2_message_content(bpe, text) as u64,
+                crate::backends::ranked::kimi_k2_message_content(bpe, text) as u64,
                 "single_user:kimi_k2",
             ),
             (Engine::Kimi(bpe), TemplateStyle::KimiK3) => (
-                crate::ranked::kimi_count(bpe, text) as u64,
+                crate::backends::ranked::kimi_count(bpe, text) as u64,
                 "single_user:kimi_k3_default_max",
             ),
             (Engine::Ranked(_), TemplateStyle::MistralTekken) => {
@@ -482,7 +482,10 @@ impl Counter {
                     return Err(Error::Invalid("empty Gemini user message".into()));
                 }
                 (
-                    crate::gemini4::count(sp, crate::gemini4::message_content(text))?,
+                    crate::backends::gemini4::count(
+                        sp,
+                        crate::backends::gemini4::message_content(text),
+                    )?,
                     "single_user:vertex",
                 )
             }

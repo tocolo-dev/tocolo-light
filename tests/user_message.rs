@@ -20,10 +20,12 @@ fn prompt_requires_supported_model_and_tokenizer() {
 fn single_user_counts_match_complete_checkpoint_templates() {
     let cache = std::env::var("LEXCOUNT_TEST_CACHE").unwrap();
     let report: Value =
-        serde_json::from_str(include_str!("../docs/user-message-results.json")).unwrap();
+        serde_json::from_str(include_str!("../docs/evidence/user-message-results.json")).unwrap();
     let routes = report["models"].as_object().unwrap();
-    let mistral: Value =
-        serde_json::from_str(include_str!("../docs/mistral-processor-results.json")).unwrap();
+    let mistral: Value = serde_json::from_str(include_str!(
+        "../docs/evidence/mistral-processor-results.json"
+    ))
+    .unwrap();
     let mistral_routes: usize = mistral["checkpoints"]
         .as_object()
         .unwrap()
@@ -365,8 +367,10 @@ fn checkpoint_templates_preserve_content_and_enforce_image_marker_rules() {
 #[ignore = "requires the pinned Mistral Tekken files"]
 fn mistral_default_requests_match_upstream() {
     let cache = std::env::var("LEXCOUNT_TEST_CACHE").unwrap();
-    let report: Value =
-        serde_json::from_str(include_str!("../docs/mistral-processor-results.json")).unwrap();
+    let report: Value = serde_json::from_str(include_str!(
+        "../docs/evidence/mistral-processor-results.json"
+    ))
+    .unwrap();
     for (repo, row) in report["checkpoints"].as_object().unwrap() {
         for id in row["models"].as_array().unwrap() {
             let id = id.as_str().unwrap();
@@ -422,8 +426,10 @@ fn mistral_default_requests_match_upstream() {
 #[test]
 fn mistral_audio_and_images_work_without_a_tokenizer() {
     use lexcount::{AudioDirection, Detail};
-    let report: Value =
-        serde_json::from_str(include_str!("../docs/mistral-processor-results.json")).unwrap();
+    let report: Value = serde_json::from_str(include_str!(
+        "../docs/evidence/mistral-processor-results.json"
+    ))
+    .unwrap();
     for row in report["checkpoints"].as_object().unwrap().values() {
         for id in row["models"].as_array().unwrap() {
             let id = id.as_str().unwrap();
@@ -480,7 +486,7 @@ fn kimi_checkpoint_and_serving_profiles() {
         exact_text: false,
     };
     let report: Value =
-        serde_json::from_str(include_str!("../docs/kimi-processor-results.json")).unwrap();
+        serde_json::from_str(include_str!("../docs/evidence/kimi-processor-results.json")).unwrap();
     for (repo, row) in report["checkpoints"].as_object().unwrap() {
         for model in row["sdk_chat_models"].as_array().unwrap() {
             let id = model.as_str().unwrap();
@@ -546,7 +552,7 @@ fn kimi_checkpoint_and_serving_profiles() {
 fn kimi_image_counts_use_checkpoint_patch_limits() {
     use lexcount::Detail;
     let report: Value =
-        serde_json::from_str(include_str!("../docs/kimi-processor-results.json")).unwrap();
+        serde_json::from_str(include_str!("../docs/evidence/kimi-processor-results.json")).unwrap();
     for row in report["checkpoints"].as_object().unwrap().values() {
         for id in row["raw_models"].as_array().unwrap() {
             let c = Counter::new(id.as_str().unwrap(), Options::default()).unwrap();

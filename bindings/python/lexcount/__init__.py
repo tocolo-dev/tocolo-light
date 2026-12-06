@@ -16,6 +16,9 @@ def _load(path):
     lib = c.CDLL(os.fspath(path))
     lib.lexcount_v2_abi_version.argtypes = []
     lib.lexcount_v2_abi_version.restype = c.c_uint32
+    abi = lib.lexcount_v2_abi_version()
+    if abi != 2:
+        raise ValueError(f"incompatible Lexcount native library ABI version {abi} (expected 2)")
     lib.lexcount_v2_open.argtypes = [
         c.c_char_p,
         c.c_char_p,

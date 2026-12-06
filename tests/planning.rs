@@ -767,6 +767,53 @@ fn catalog_multimodal_rules_and_tiered_bundled_pricing() {
         .unwrap();
     assert_eq!(haiku_long.tier, "long_context");
 
+    // Multi-step context tiers (qwen3-coder-flash: <=32k, >32k, >128k, >256k).
+    let qwen_coder = Counter::new("qwen3-coder-flash", Options::default()).unwrap();
+    let t0 = qwen_coder
+        .estimate_cost(
+            &Usage {
+                input: 10_000,
+                ..Default::default()
+            },
+            None,
+        )
+        .unwrap();
+    let t1 = qwen_coder
+        .estimate_cost(
+            &Usage {
+                input: 50_000,
+                ..Default::default()
+            },
+            None,
+        )
+        .unwrap();
+    let t2 = qwen_coder
+        .estimate_cost(
+            &Usage {
+                input: 150_000,
+                ..Default::default()
+            },
+            None,
+        )
+        .unwrap();
+    let t3 = qwen_coder
+        .estimate_cost(
+            &Usage {
+                input: 300_000,
+                ..Default::default()
+            },
+            None,
+        )
+        .unwrap();
+    assert_eq!(t0.tier, "standard");
+    assert_eq!(t0.total_usd, "0.003000000000"); // $0.30/M
+    assert_eq!(t1.tier, "long_context");
+    assert_eq!(t1.total_usd, "0.025000000000"); // $0.50/M
+    assert_eq!(t2.tier, "long_context");
+    assert_eq!(t2.total_usd, "0.120000000000"); // $0.80/M
+    assert_eq!(t3.tier, "long_context");
+    assert_eq!(t3.total_usd, "0.480000000000"); // $1.60/M
+
     // OwnedStreamCounter ('static handle) matches exact count.
     let mut owned = gpt.stream_owned();
     owned.push("Hello ").unwrap();

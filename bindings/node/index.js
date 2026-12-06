@@ -10,6 +10,10 @@ function native(library = process.env.LEXCOUNT_LIBRARY) {
   library ??= fileURLToPath(new URL('./native/' + file, import.meta.url));
   if (libraries.has(library)) return libraries.get(library);
   const lib = koffi.load(library);
+  const abiVersion = lib.func('uint32_t lexcount_v2_abi_version(void)')();
+  if (abiVersion !== 2) {
+    throw new Error(`incompatible Lexcount native library ABI version ${abiVersion} (expected 2)`);
+  }
   const api = {
     open: lib.func('void *lexcount_v2_open(const char *id, const char *cache, uint8_t strict, _Out_ void **handle)'),
     openTokenizerBytes: lib.func('void *lexcount_v2_open_tokenizer_bytes(const char *name, const char *format, const char *pattern, const uint8_t *data, size_t len, _Out_ void **handle)'),

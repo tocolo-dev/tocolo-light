@@ -35,7 +35,7 @@ The CLI accepts JSON on stdin with `chat MODEL`, `responses MODEL`, `request MOD
 
 `BatchPlanner` accepts per-item token counts, a token cap, an item cap, and fixed per-batch overhead—plus `plan_with_costs` (`plan_batch_with_costs` in Python, `planBatchWithCosts` in Node, `planBatchWithCostsJson` in WASM) for an optional per-batch cost cap in trillionths of a dollar.
 
-Price-sheet rates are **integer microdollars per million tokens** (`Rates`). Usage fields are disjoint and support `batch: true` (selecting `batch_input`/`batch_output` or applying `batch_discount_bps`) as well as automatic `long_context_threshold` tiering (`long_input`, `long_output`, `long_cache_read`, `long_cache_write`). Use `PriceSheet::bundled()`, `PriceSheet::empty(source)`, `PriceSheet::from_json()`, `with_model()`, and `merge()` to customize or override rates at runtime. Each `CostEstimate` reports `tier`, per-category `trillionths_usd`, and an exact decimal `total_usd`.
+Price-sheet rates are **integer microdollars per million tokens** (`Rates`). Usage fields are disjoint and support `batch: true` (selecting `batch_input`/`batch_output` or applying `batch_discount_bps`) as well as automatic `long_context_threshold` (`long_input`, `long_output`, `long_cache_read`, `long_cache_write`, `long_reasoning`) and multi-step `tiers: Vec<ContextTier>` (e.g., 32k / 128k / 256k curves). Use `PriceSheet::bundled()`, `PriceSheet::empty(source)`, `PriceSheet::from_json()`, `with_model()`, and `merge()` to customize or override rates at runtime. Each `CostEstimate` reports `tier`, per-category `trillionths_usd`, and an exact decimal `total_usd`.
 
 ```python
 from lexcount import Counter

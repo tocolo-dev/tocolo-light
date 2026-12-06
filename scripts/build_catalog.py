@@ -420,21 +420,20 @@ for name, model in models.items():
                     break
                 scaled[k] = micro
             elif k == "tiers" and isinstance(v, list):
-                ctx_tiers = [
-                    t
-                    for t in v
-                    if isinstance(t, dict)
-                    and isinstance(t.get("tier"), dict)
-                    and t["tier"].get("type") == "context"
-                    and isinstance(t["tier"].get("size"), int)
-                    and t["tier"]["size"] > 0
-                ]
-                if ctx_tiers:
-                    # Prefer the tier matching >=100k (or first tier) so single-threshold models keep exact size.
-                    chosen = next(
-                        (t for t in ctx_tiers if t["tier"]["size"] >= 100_000),
-                        ctx_tiers[0],
-                    )
+                ctx_tiers = sorted(
+                    [
+                        t
+                        for t in v
+                        if isinstance(t, dict)
+                        and isinstance(t.get("tier"), dict)
+                        and t["tier"].get("type") == "context"
+                        and isinstance(t["tier"].get("size"), int)
+                        and t["tier"]["size"] > 0
+                    ],
+                    key=lambda t: t["tier"]["size"],
+                )
+                if len(ctx_tiers) == 1:
+                    chosen = ctx_tiers[0]
                     scaled["long_context_threshold"] = chosen["tier"]["size"]
                     has_exact_tier = True
                     for sub_k, dest_k in long_fields:
@@ -446,6 +445,24 @@ for name, model in models.items():
                             scaled[dest_k] = micro
                     if not ok:
                         break
+                elif len(ctx_tiers) > 1:
+                    parsed_tiers = []
+                    for chosen in ctx_tiers:
+                        entry = {"threshold": chosen["tier"]["size"]}
+                        for sub_k, _ in long_fields:
+                            if sub_k in chosen and isinstance(chosen[sub_k], (int, float)):
+                                micro = scale_micro(chosen[sub_k])
+                                if micro is None:
+                                    ok = False
+                                    break
+                                entry[sub_k] = micro
+                        if not ok:
+                            break
+                        parsed_tiers.append(entry)
+                    if not ok:
+                        break
+                    scaled["tiers"] = parsed_tiers
+                    has_exact_tier = True
             elif k == "context_over_200k" and isinstance(v, dict):
                 if not has_exact_tier:
                     scaled["long_context_threshold"] = 200_000

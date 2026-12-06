@@ -7,6 +7,14 @@ export interface PdfCount { tokens: number; quality: 'estimate' | 'formula'; pag
 export interface ModelLimits { context_window?: number | null; max_input_tokens?: number | null; max_output_tokens?: number | null }
 export type Limits = ModelLimits;
 export interface ContextCheck { fits: boolean | null; remaining_context: number | null; context_overflow: number | null; input_overflow: number; output_overflow: number }
+export interface ContextTier {
+  threshold: number;
+  input?: number;
+  output?: number;
+  cache_read?: number;
+  cache_write?: number;
+  reasoning?: number;
+}
 export interface Rates {
   input?: number;
   output?: number;
@@ -24,6 +32,7 @@ export interface Rates {
   long_cache_read?: number;
   long_cache_write?: number;
   long_reasoning?: number;
+  tiers?: ContextTier[];
 }
 export interface Usage {
   input?: number;

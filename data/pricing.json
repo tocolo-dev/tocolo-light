@@ -1176,11 +1176,29 @@
       "output": 1500000,
       "cache_read": 60000,
       "cache_write": 375000,
-      "long_context_threshold": 128000,
-      "long_input": 800000,
-      "long_output": 4000000,
-      "long_cache_read": 160000,
-      "long_cache_write": 1000000
+      "tiers": [
+        {
+          "threshold": 32000,
+          "input": 500000,
+          "output": 2500000,
+          "cache_read": 100000,
+          "cache_write": 625000
+        },
+        {
+          "threshold": 128000,
+          "input": 800000,
+          "output": 4000000,
+          "cache_read": 160000,
+          "cache_write": 1000000
+        },
+        {
+          "threshold": 256000,
+          "input": 1600000,
+          "output": 9600000,
+          "cache_read": 320000,
+          "cache_write": 2000000
+        }
+      ]
     },
     "qwen3-omni-flash": {
       "input": 430000,
@@ -1198,11 +1216,22 @@
       "output": 1600000,
       "cache_read": 40000,
       "cache_write": 250000,
-      "long_context_threshold": 128000,
-      "long_input": 600000,
-      "long_output": 4800000,
-      "long_cache_read": 120000,
-      "long_cache_write": 750000
+      "tiers": [
+        {
+          "threshold": 32000,
+          "input": 300000,
+          "output": 2400000,
+          "cache_read": 60000,
+          "cache_write": 375000
+        },
+        {
+          "threshold": 128000,
+          "input": 600000,
+          "output": 4800000,
+          "cache_read": 120000,
+          "cache_write": 750000
+        }
+      ]
     },
     "qwen3.5-122b-a10b": {
       "input": 400000,
@@ -1283,11 +1312,22 @@
       "output": 130000,
       "cache_read": 6000,
       "cache_write": 37500,
-      "long_context_threshold": 256000,
-      "long_input": 200000,
-      "long_output": 800000,
-      "long_cache_read": 40000,
-      "long_cache_write": 250000
+      "tiers": [
+        {
+          "threshold": 32000,
+          "input": 100000,
+          "output": 400000,
+          "cache_read": 20000,
+          "cache_write": 125000
+        },
+        {
+          "threshold": 256000,
+          "input": 200000,
+          "output": 800000,
+          "cache_read": 40000,
+          "cache_write": 250000
+        }
+      ]
     },
     "qwen3.7-max": {
       "input": 2500000,

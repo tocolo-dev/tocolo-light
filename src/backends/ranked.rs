@@ -1,0 +1,214 @@
+//! Local raw-text BPEs with provider-published ranks and pre-tokenization rules.
+use crate::{Artifact, Error};
+use base64::{Engine as _, engine::general_purpose::STANDARD};
+use rustc_hash::FxHashMap;
+use serde::Deserialize;
+use tiktoken_rs::CoreBPE;
+
+#[derive(Deserialize)]
+struct Tekken {
+    config: TekkenConfig,
+    vocab: Vec<TekkenEntry>,
+}
+
+#[derive(Deserialize)]
+struct TekkenConfig {
+    default_vocab_size: usize,
+    default_num_special_tokens: usize,
+    pattern: String,
+}
+
+#[derive(Deserialize)]
+struct TekkenEntry {
+    rank: u32,
+    token_bytes: String,
+}
+
+type Ranks = FxHashMap<Vec<u8>, u32>;
+
+fn insert(ranks: &mut Ranks, token: &str, rank: u32) -> Result<(), Error> {
+    let bytes = STANDARD
+        .decode(token)
+        .map_err(|e| Error::Artifact(e.to_string()))?;
+    if bytes.is_empty() || ranks.insert(bytes, rank).is_some() {
+        return Err(Error::Artifact("empty or duplicate ranked token".into()));
+    }
+    Ok(())
+}
+
+pub(crate) fn load(bytes: &[u8], pin: &Artifact) -> Result<CoreBPE, Error> {
+    let mut ranks = Ranks::default();
+    let pattern = if pin.format.as_deref() == Some("tekken") {
+        let file: Tekken =
+            serde_json::from_slice(bytes).map_err(|e| Error::Artifact(e.to_string()))?;
+        let count = file
+            .config
+            .default_vocab_size
+            .checked_sub(file.config.default_num_special_tokens)
+            .ok_or_else(|| Error::Artifact("invalid Tekken vocabulary size".into()))?;
+        let active = file
+            .vocab
+            .get(..count)
+            .ok_or_else(|| Error::Artifact("truncated Tekken vocabulary".into()))?;
+        for (index, token) in active.iter().enumerate() {
+            if index != token.rank as usize {
+                return Err(Error::Artifact("out-of-order Tekken ranks".into()));
+            }
+            insert(&mut ranks, &token.token_bytes, token.rank)?;
+        }
+        file.config.pattern
+    } else {
+        let text = std::str::from_utf8(bytes).map_err(|e| Error::Artifact(e.to_string()))?;
+        for line in text.lines() {
+            let (token, rank) = line
+                .split_once(' ')
+                .ok_or_else(|| Error::Artifact("invalid BPE rank line".into()))?;
+            let rank = rank
+                .parse()
+                .map_err(|_| Error::Artifact("invalid BPE rank".into()))?;
+            insert(&mut ranks, token, rank)?;
+        }
+        pin.pattern
+            .clone()
+            .ok_or_else(|| Error::Artifact("missing BPE pattern".into()))?
+    };
+    let mut specials = FxHashMap::default();
+    if pin.chunking.as_deref() == Some("dashscope") {
+        let markers = ["<|endoftext|>", "<|im_start|>", "<|im_end|>"];
+        for (i, marker) in markers
+            .into_iter()
+            .map(str::to_owned)
+            .chain((0..205).map(|i| format!("<|extra_{i}|>")))
+            .enumerate()
+        {
+            specials.insert(marker, 151_643 + i as u32);
+        }
+    }
+    CoreBPE::new(ranks, specials, &pattern).map_err(|e| Error::Artifact(e.to_string()))
+}
+
+/// Moonshot's text encoder resets every 400k Unicode scalars and after each
+/// 25k consecutive whitespace or non-whitespace scalars within that window.
+pub(crate) fn kimi_count(bpe: &CoreBPE, text: &str) -> usize {
+    kimi_chunks(text, |chunk| bpe.count_ordinary(chunk))
+}
+
+fn kimi_chunks(text: &str, count_piece: impl Fn(&str) -> usize) -> usize {
+    let mut start = 0;
+    let mut window = 0;
+    let mut run = 0;
+    let mut last_space = false;
+    let mut count = 0;
+    for (pos, ch) in text.char_indices() {
+        // Python str.isspace additionally includes these four C0 controls.
+        let space = ch.is_whitespace() || ('\u{001c}'..='\u{001f}').contains(&ch);
+        if window == 400_000 || (run == 25_000 && space == last_space) {
+            count += count_piece(&text[start..pos]);
+            start = pos;
+            run = 0;
+            if window == 400_000 {
+                window = 0;
+            }
+        }
+        if space != last_space {
+            run = 0;
+        }
+        last_space = space;
+        run += 1;
+        window += 1;
+    }
+    count + count_piece(&text[start..])
+}
+
+// Transformers first isolates the configured added tokens. The K2 tokenizer then
+// recognizes any remaining reserved spellings *inside* each bounded tiktoken chunk.
+pub(crate) fn kimi_k2_message_content(bpe: &CoreBPE, text: &str) -> usize {
+    use std::{collections::BTreeMap, sync::LazyLock};
+    static CONTROLS: LazyLock<BTreeMap<u32, String>> = LazyLock::new(|| {
+        serde_json::from_str(include_str!("../../data/kimi_k2_controls.json"))
+            .expect("Kimi K2 controls")
+    });
+    static NAMED: LazyLock<regex::Regex> = LazyLock::new(|| {
+        let pattern = CONTROLS
+            .values()
+            .map(|s| regex::escape(s))
+            .collect::<Vec<_>>()
+            .join("|");
+        regex::Regex::new(&pattern).expect("Kimi named controls")
+    });
+    static RESERVED: LazyLock<regex::Regex> = LazyLock::new(|| {
+        let pattern = (163584..163840)
+            .filter(|id| !CONTROLS.contains_key(id))
+            .map(|id| format!("<\\|reserved_token_{id}\\|>"))
+            .collect::<Vec<_>>()
+            .join("|");
+        regex::Regex::new(&pattern).expect("Kimi unnamed controls")
+    });
+    fn with_controls(
+        text: &str,
+        controls: &regex::Regex,
+        ordinary: impl Fn(&str) -> usize,
+    ) -> usize {
+        let mut total = 0;
+        let mut last = 0;
+        for token in controls.find_iter(text) {
+            total += ordinary(&text[last..token.start()]) + 1;
+            last = token.end();
+        }
+        total + ordinary(&text[last..])
+    }
+    with_controls(text, &NAMED, |segment| {
+        kimi_chunks(segment, |chunk| {
+            with_controls(chunk, &RESERVED, |ordinary| bpe.count_ordinary(ordinary))
+        })
+    })
+}
+
+/// Replicate the local DashScope encoder: NFC first, then pack newline-led
+/// pieces into windows of at most 100,000 Unicode scalars. A single long
+/// line is itself split into pieces at that limit.
+pub(crate) fn dashscope_count(bpe: &CoreBPE, text: &str) -> usize {
+    use unicode_normalization::{IsNormalized, UnicodeNormalization, is_nfc_quick};
+
+    const LIMIT: usize = 100_000;
+    let normalized: String;
+    let text = if !text.is_ascii() && is_nfc_quick(text.chars()) != IsNormalized::Yes {
+        normalized = text.nfc().collect();
+        normalized.as_str()
+    } else {
+        text
+    };
+    let count = |s: &str| {
+        if s.contains("<|") {
+            bpe.count_with_special_tokens(s)
+        } else {
+            bpe.count_ordinary(s)
+        }
+    };
+    if text.len() <= LIMIT {
+        return count(text);
+    }
+    let mut window_start = 0;
+    let mut window_len = 0;
+    let mut tokens = 0;
+    let mut add_piece = |start, len| {
+        if window_len + len > LIMIT {
+            tokens += count(&text[window_start..start]);
+            window_start = start;
+            window_len = 0;
+        }
+        window_len += len;
+    };
+    let mut piece_start = 0;
+    let mut piece_len = 0;
+    for (i, ch) in text.char_indices() {
+        if ch == '\n' || piece_len == LIMIT {
+            add_piece(piece_start, piece_len);
+            piece_start = i;
+            piece_len = 0;
+        }
+        piece_len += 1;
+    }
+    add_piece(piece_start, piece_len);
+    tokens + count(&text[window_start..])
+}

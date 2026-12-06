@@ -65,8 +65,10 @@ fn realtime_counts_one_contiguous_clip_by_direction() {
 
 #[test]
 fn qwen_positions_match_upstream_processor() {
-    let report: serde_json::Value =
-        serde_json::from_str(include_str!("../docs/speech-processor-results.json")).unwrap();
+    let report: serde_json::Value = serde_json::from_str(include_str!(
+        "../docs/evidence/speech-processor-results.json"
+    ))
+    .unwrap();
     for id in report["model_ids"].as_array().unwrap() {
         let c = model(id.as_str().unwrap());
         for (samples, n) in report["single_clip_samples_to_audio_positions"]
@@ -228,7 +230,7 @@ fn voxtral_offline_transcription_counts_audio_context_positions() {
 #[test]
 fn voxtral_2507_pads_each_clip_to_the_next_chunk() {
     let report: serde_json::Value =
-        serde_json::from_str(include_str!("../docs/voxtral-audio-results.json")).unwrap();
+        serde_json::from_str(include_str!("../docs/evidence/voxtral-audio-results.json")).unwrap();
     for id in report["model_ids"].as_array().unwrap() {
         let c = model(id.as_str().unwrap());
         for (samples, positions) in report["samples_to_audio_positions"].as_object().unwrap() {
@@ -252,7 +254,7 @@ fn voxtral_2507_pads_each_clip_to_the_next_chunk() {
 #[test]
 fn sov_and_phonon_match_checkpoint_lengths() {
     let report: serde_json::Value =
-        serde_json::from_str(include_str!("../docs/sov-phonon-results.json")).unwrap();
+        serde_json::from_str(include_str!("../docs/evidence/sov-phonon-results.json")).unwrap();
     let sov = model("salesforce-sovereign-intelligence/SOV-Transcribe-1");
     for (samples, expected) in report["sov_samples_16000hz_to_audio_placeholders"]
         .as_object()
@@ -319,8 +321,10 @@ fn qwen_tts_next_matches_published_original_duration_pairs() {
 
 #[test]
 fn nemotron_transcribe_matches_audio_placeholders_in_complete_requests() {
-    let report: serde_json::Value =
-        serde_json::from_str(include_str!("../docs/nemotron-transcribe-results.json")).unwrap();
+    let report: serde_json::Value = serde_json::from_str(include_str!(
+        "../docs/evidence/nemotron-transcribe-results.json"
+    ))
+    .unwrap();
     let counter = model(report["model"].as_str().unwrap());
     for (samples, positions) in report["samples_16000hz_to_audio_placeholders"]
         .as_object()
@@ -380,7 +384,7 @@ fn whisper_counts_one_padded_encoder_window() {
 #[test]
 fn parakeet_counts_match_checkpoint_frontends() {
     let report: serde_json::Value =
-        serde_json::from_str(include_str!("../docs/parakeet-results.json")).unwrap();
+        serde_json::from_str(include_str!("../docs/evidence/parakeet-results.json")).unwrap();
     for (id, cases) in report["samples_16000hz_to_valid_encoder_positions"]
         .as_object()
         .unwrap()
@@ -437,7 +441,7 @@ fn muse_spark_open_counts_embedded_audio() {
 #[test]
 fn mimo_patch_counts_match_the_checkpoint_frontends() {
     let report: serde_json::Value =
-        serde_json::from_str(include_str!("../docs/mimo-results.json")).unwrap();
+        serde_json::from_str(include_str!("../docs/evidence/mimo-results.json")).unwrap();
     for (id, checkpoint) in report["checkpoints"].as_object().unwrap() {
         let c = model(id);
         for (length, expected) in checkpoint["samples_to_positions"].as_object().unwrap() {
@@ -462,8 +466,10 @@ fn mimo_patch_counts_match_the_checkpoint_frontends() {
 
 #[test]
 fn gemma_and_cohere_match_the_reference_clip_suite() {
-    let report: serde_json::Value =
-        serde_json::from_str(include_str!("../docs/gemma-cohere-audio-results.json")).unwrap();
+    let report: serde_json::Value = serde_json::from_str(include_str!(
+        "../docs/evidence/gemma-cohere-audio-results.json"
+    ))
+    .unwrap();
     for (id, checkpoint) in report["checkpoints"].as_object().unwrap() {
         let counter = model(id);
         for (frames, expected) in checkpoint["samples_to_positions"].as_object().unwrap() {
@@ -536,7 +542,7 @@ fn muse_transcribe_counts_acoustic_chunks_in_the_contiguous_stream() {
 #[test]
 fn higgs_tts_counts_generated_codec_frames_once_across_codebooks() {
     let report: serde_json::Value =
-        serde_json::from_str(include_str!("../docs/higgs-audio-results.json")).unwrap();
+        serde_json::from_str(include_str!("../docs/evidence/higgs-audio-results.json")).unwrap();
     for id in ["bosonai/higgs-tts-3-4b", "bosonai/higgs-audio-v3-tts-4b"] {
         let c = model(id);
         for (frames, samples) in report["codec_frames_to_decoded_samples"]
@@ -609,7 +615,7 @@ fn breeze_counts_positions_across_all_sixteen_codebooks() {
 #[test]
 fn ming_tts_counts_acoustic_prompt_and_decode_positions() {
     let replay: serde_json::Value =
-        serde_json::from_str(include_str!("../docs/ming-audio-results.json")).unwrap();
+        serde_json::from_str(include_str!("../docs/evidence/ming-audio-results.json")).unwrap();
     for (id, evidence) in replay["models"].as_object().unwrap() {
         let c = model(id);
         for (steps, frames) in evidence["decoded_positions_to_pcm"].as_object().unwrap() {

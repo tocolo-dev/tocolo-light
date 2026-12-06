@@ -371,11 +371,11 @@ fn shared_corpus_regression() {
     for (corpus, report) in [
         (
             include_str!("fixtures/common_prompts.json"),
-            include_str!("../docs/common-prompt-results.json"),
+            include_str!("../docs/evidence/common-prompt-results.json"),
         ),
         (
             include_str!("fixtures/tokenizer_edges.json"),
-            include_str!("../docs/tokenizer-edge-results.json"),
+            include_str!("../docs/evidence/tokenizer-edge-results.json"),
         ),
     ] {
         let inputs: Vec<Value> = serde_json::from_str(corpus).unwrap();
@@ -534,7 +534,7 @@ fn grok_words_keep_unicode_and_nonword_boundaries() {
 fn ergo_checkpoint_and_bedrock_alias_counts() {
     let cache = std::env::var("LEXCOUNT_TEST_CACHE").unwrap();
     let report: Value =
-        serde_json::from_str(include_str!("../docs/featured-text-results.json")).unwrap();
+        serde_json::from_str(include_str!("../docs/evidence/featured-text-results.json")).unwrap();
     let prompts: Vec<Value> =
         serde_json::from_str(include_str!("fixtures/common_prompts.json")).unwrap();
     for id in [

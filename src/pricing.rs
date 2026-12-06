@@ -9,6 +9,23 @@ use std::path::Path;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct ContextTier {
+    /// Input token threshold above which this tier applies (`total_input_tokens > threshold`).
+    pub threshold: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_read: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_write: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning: Option<u64>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Rates {
     pub input: Option<u64>,
     pub output: Option<u64>,
@@ -39,6 +56,10 @@ pub struct Rates {
     pub long_cache_write: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub long_reasoning: Option<u64>,
+    /// Optional multi-step context tiers (e.g., 32k / 128k / 256k). When non-empty,
+    /// the highest tier whose `threshold < total_input_tokens` overrides base rates.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tiers: Vec<ContextTier>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -130,9 +151,29 @@ impl PriceSheet {
             .or_else(|| crate::model(id).and_then(|m| self.models.get(&m.id)))
             .ok_or_else(|| Error::Unsupported(format!("no pricing for {id}")))?;
 
-        let long_tier = r
+        let total_input = usage.total_input_tokens();
+        let active_tier: Option<ContextTier> = if !r.tiers.is_empty() {
+            r.tiers
+                .iter()
+                .filter(|t| total_input > t.threshold)
+                .max_by_key(|t| t.threshold)
+                .cloned()
+        } else if r
             .long_context_threshold
-            .is_some_and(|threshold| usage.total_input_tokens() > threshold);
+            .is_some_and(|threshold| total_input > threshold)
+        {
+            Some(ContextTier {
+                threshold: r.long_context_threshold.unwrap_or(0),
+                input: r.long_input,
+                output: r.long_output,
+                cache_read: r.long_cache_read,
+                cache_write: r.long_cache_write,
+                reasoning: r.long_reasoning,
+            })
+        } else {
+            None
+        };
+        let long_tier = active_tier.is_some();
         let tier = match (usage.batch, long_tier) {
             (false, false) => "standard",
             (false, true) => "long_context",
@@ -169,13 +210,33 @@ impl PriceSheet {
             }
         };
 
-        let effective_input = resolve_rate(r.input, r.long_input, r.batch_input)?;
-        let effective_output = resolve_rate(r.output, r.long_output, r.batch_output)?;
-        let effective_cache_read = resolve_rate(r.cache_read, r.long_cache_read, None)?;
-        let effective_cache_write = resolve_rate(r.cache_write, r.long_cache_write, None)?;
+        let effective_input = resolve_rate(
+            r.input,
+            active_tier.as_ref().and_then(|t| t.input),
+            r.batch_input,
+        )?;
+        let effective_output = resolve_rate(
+            r.output,
+            active_tier.as_ref().and_then(|t| t.output),
+            r.batch_output,
+        )?;
+        let effective_cache_read = resolve_rate(
+            r.cache_read,
+            active_tier.as_ref().and_then(|t| t.cache_read),
+            None,
+        )?;
+        let effective_cache_write = resolve_rate(
+            r.cache_write,
+            active_tier.as_ref().and_then(|t| t.cache_write),
+            None,
+        )?;
         let effective_input_audio = resolve_rate(r.input_audio, None, None)?;
         let effective_output_audio = resolve_rate(r.output_audio, None, None)?;
-        let effective_reasoning = resolve_rate(r.reasoning, r.long_reasoning, None)?;
+        let effective_reasoning = resolve_rate(
+            r.reasoning,
+            active_tier.as_ref().and_then(|t| t.reasoning),
+            None,
+        )?;
 
         let mut items = BTreeMap::new();
         let mut total = 0u128;

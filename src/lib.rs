@@ -21,24 +21,22 @@ pub use budget::{
     Batch, BatchOrder, BatchPlanner, Chunk, ChunkBoundary, ChunkOptions, ContextCheck, ModelLimits,
 };
 mod pricing;
-pub use pricing::{CostEstimate, PriceSheet, Rates, Usage};
+pub use pricing::{ContextTier, CostEstimate, PriceSheet, Rates, Usage};
 mod stream;
 pub use stream::{OwnedStreamCounter, StreamCounter};
 mod audio;
 pub use audio::{AudioDirection, AudioMethod, AudioRules};
 mod calibration;
 pub use calibration::Calibration;
+mod backends;
 mod catalog;
-mod claude;
-mod claude_legacy;
+#[cfg(any(feature = "native-spm", feature = "portable-spm"))]
+use backends::gemini4;
+#[cfg(all(feature = "portable-spm", not(feature = "native-spm")))]
+use backends::spm::Processor as Spm;
+use backends::{claude, claude_legacy, grok, inkling, nova, ranked};
 #[cfg(feature = "ffi")]
 mod ffi;
-#[cfg(any(feature = "native-spm", feature = "portable-spm"))]
-mod gemini4;
-#[cfg(all(feature = "portable-spm", not(feature = "native-spm")))]
-mod spm;
-#[cfg(all(feature = "portable-spm", not(feature = "native-spm")))]
-use spm::Processor as Spm;
 #[cfg(feature = "native-spm")]
 struct Spm(sentencepiece::SentencePieceProcessor);
 #[cfg(feature = "native-spm")]
@@ -55,13 +53,9 @@ impl Spm {
             .map_err(|e| Error::Tokenization(e.to_string()))
     }
 }
-mod grok;
-mod inkling;
 mod media;
-mod nova;
 #[cfg(feature = "fs")]
 mod pool;
-mod ranked;
 pub use catalog::{Artifact, Backend, Model, PdfRule, Vision, artifact, model, models};
 pub use media::{Detail, PdfCount};
 #[cfg(feature = "fs")]
@@ -128,13 +122,13 @@ enum Engine {
     Inkling(Box<inkling::Encoder>),
     Kimi(Box<tiktoken_rs::CoreBPE>),
     ClaudeLegacy,
-    ClaudeModern(crate::claude::ClaudeTokenizer),
+    ClaudeModern(claude::ClaudeTokenizer),
     Bpe(fn() -> &'static tiktoken_rs::CoreBPE),
     HuggingFace(Box<Tokenizer>),
 }
 
 fn claude_engine(id: &str) -> (Engine, &'static str) {
-    use crate::claude::{ClaudeTokenizer, ClaudeVersion};
+    use claude::{ClaudeTokenizer, ClaudeVersion};
     let version = match id {
         // Shared-family estimates for IDs beyond the measured profiles.
         "claude-fable-5-2" | "claude-haiku-5-5" => ClaudeVersion::V5_5,
