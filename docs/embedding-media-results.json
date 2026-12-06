@@ -1,0 +1,79 @@
+{
+  "ruby_revision": "968f2a73b74e8f13c5e3ec08fb6e0bf07fe47661",
+  "braintrust_revision": "f626c6fd4e630ed544606f6db16c79650008cc8d",
+  "media": [
+    {
+      "fixture": "spec/fixtures/vcr_cassettes/embedding_multimodal_embeddings_openrouter_google_gemini-embedding-2_embeds_an_image_alongside_text.yml",
+      "payload_sha256": "fd993cf8a2126efb1489d5169798d93490293524f49b82605a9313e04939605e",
+      "text_tokens": 3,
+      "media": {
+        "method": "GeminiEmbedding/Auto",
+        "quality": "formula",
+        "tokens": 258
+      },
+      "observed_total": 261
+    },
+    {
+      "fixture": "spec/fixtures/vcr_cassettes/embedding_multimodal_embeddings_openrouter_google_gemini-embedding-2_embeds_ruby_wav.yml",
+      "payload_sha256": "dd38e82b1e32e3ef335763b55fa4fa686b053d5d529eb5916cb845903fa4a306",
+      "frames": 88800,
+      "sample_rate": 24000,
+      "text_tokens": 0,
+      "media": {
+        "method": "gemini_embedding_audio_25_tokens_per_second",
+        "quality": "estimate",
+        "tokens": 93
+      },
+      "observed_total": 93
+    },
+    {
+      "fixture": "spec/fixtures/vcr_cassettes/embedding_multimodal_embeddings_openrouter_google_gemini-embedding-2_embeds_sample_pdf.yml",
+      "payload_sha256": "229defbb0cee6f02673a5cde290d0673e75a0dc31cec43989c8ab2a4eca7e1bb",
+      "pages": 1,
+      "text_tokens": 0,
+      "media": {
+        "extracted_text": null,
+        "pages": 1,
+        "quality": "formula",
+        "tokens": 258,
+        "visual_allowance": 258
+      },
+      "observed_total": 258
+    },
+    {
+      "fixture": "spec/fixtures/vcr_cassettes/embedding_multimodal_embeddings_gemini_gemini-embedding-2_embeds_an_image_alongside_text.yml",
+      "payload_sha256": "fd993cf8a2126efb1489d5169798d93490293524f49b82605a9313e04939605e",
+      "observed_by_modality": {
+        "TEXT": 3,
+        "IMAGE": 258
+      },
+      "observed_total": 261
+    }
+  ],
+  "text_batches": [
+    {
+      "fixture": "py/src/braintrust/integrations/google_genai/cassettes/latest/test_embed_content_batch_usage.yaml",
+      "texts": [
+        "This is a test",
+        "Another test"
+      ],
+      "local_counts": [
+        4,
+        2
+      ],
+      "observed_batch_total": 6
+    },
+    {
+      "fixture": "py/src/braintrust/integrations/google_genai/cassettes/latest/test_embed_content_batch_usage_vertex.yaml",
+      "texts": [
+        "This is a test",
+        "Another test"
+      ],
+      "local_counts": [
+        4,
+        2
+      ],
+      "observed_batch_total": 6
+    }
+  ]
+}

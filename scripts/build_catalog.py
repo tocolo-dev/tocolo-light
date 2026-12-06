@@ -245,6 +245,11 @@ for name, entry in json.loads(
         raise ValueError(f"Unknown tokenizer for {name}")
     models[name] = {"id": name, **{k: v for k, v in entry.items() if k != "source"}}
 
+# https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/embeddings/get-multimodal-embeddings
+models["gemini-embedding-2"].update(
+    audio={"input": "gemini_embedding"}, vision="gemini_embedding", pdf="gemini_embedding"
+)
+
 # Reviewed standard audio-understanding routes. Live, TTS, embedding and
 # Decisions use separate modalities and metering.
 # https://ai.google.dev/gemini-api/docs/audio

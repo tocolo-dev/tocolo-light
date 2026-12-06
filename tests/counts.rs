@@ -575,3 +575,49 @@ fn inkling_sdk_and_checkpoint_segmentation() {
         1
     );
 }
+
+#[test]
+fn gemini_embedding_visual_inputs_follow_the_fixed_budget() {
+    let c = prepare("gemini-embedding-2");
+    for (w, h) in [(1, 1), (128, 128), (16384, 16384)] {
+        let count = c.image(w, h, Detail::Auto).unwrap();
+        assert_eq!((count.tokens, count.quality), (258, Quality::Formula));
+    }
+    assert!(matches!(
+        c.image(1, 16385, Detail::Auto),
+        Err(Error::Invalid(_))
+    ));
+    assert!(matches!(
+        c.image(128, 128, Detail::High),
+        Err(Error::Unsupported(_))
+    ));
+    let pdf = c.pdf(include_bytes!("fixtures/two-pages.pdf")).unwrap();
+    assert_eq!((pdf.pages, pdf.tokens, pdf.visual_allowance), (2, 516, 516));
+    assert!(pdf.extracted_text.is_none());
+
+    let mut doc = lopdf::Document::load_mem(include_bytes!("fixtures/two-pages.pdf")).unwrap();
+    let pages_id = doc
+        .catalog()
+        .unwrap()
+        .get(b"Pages")
+        .unwrap()
+        .as_reference()
+        .unwrap();
+    let mut kids: Vec<lopdf::Object> = doc.get_pages().into_values().map(Into::into).collect();
+    for _ in 2..7 {
+        let page = doc.add_object(lopdf::dictionary! { "Type" => "Page", "Parent" => pages_id });
+        kids.push(page.into());
+    }
+    for limit in [6, 7] {
+        let tree = doc.get_object_mut(pages_id).unwrap().as_dict_mut().unwrap();
+        tree.set("Kids", kids[..limit].to_vec());
+        tree.set("Count", limit as i64);
+        let mut bytes = Vec::new();
+        doc.save_to(&mut bytes).unwrap();
+        if limit == 6 {
+            assert_eq!(c.pdf(&bytes).unwrap().tokens, 1548);
+        } else {
+            assert!(matches!(c.pdf(&bytes), Err(Error::Invalid(_))));
+        }
+    }
+}

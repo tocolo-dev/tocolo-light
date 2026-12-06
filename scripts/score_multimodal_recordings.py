@@ -243,7 +243,8 @@ def shared_audio():
                                 )
                                 wav.writeframes(bytes(frames * 2))
                         if (
-                            (rule == "whisper_window" and ms > 30000)
+                            (rule in {"whisper_window", "gemma4_unified"} and ms > 30000)
+                            or (rule == "cohere_transcribe" and ms > 35000)
                             or (rule == "parakeet_nemo_v2" and frames <= 256)
                             or (rule == "mimo_audio_patches" and frames <= 480)
                         ):

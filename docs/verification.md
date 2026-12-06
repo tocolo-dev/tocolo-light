@@ -1,5 +1,9 @@
 # Release verification
 
+## 1.25.0
+
+The full-cache suite passed 73 Rust checks on macOS arm64, including the documentation test. Formatting and Clippy passed. Clean installations of the Python wheel and Node package passed their binding tests, including all 103 supported model/direction combinations. The four speech checkpoints were exercised on 65 common clip lengths and 137 common text inputs each. Offline replays reproduced the speech processor, Gemini SDK and Gemini embedding media reports. [Speech comparisons](speech-and-frontier.md#cohere-transcribe-and-gemma-4) · [Embedding media](speech-and-frontier.md#gemini-embedding-2) · [Gemini replies](gemini4-and-qwen.md#long-mathematical-text-and-recorded-google-sdk-replies)
+
 ## 1.12.1
 
 All 50 Rust checks passed on macOS arm64 with the full cache. Clippy and formatting passed. The installed Python and Node packages each matched the count, method and estimate label on all 87 application and edge prompts for Nova 2 Lite. Both passed the native binding tests. An offline replay of 196 archived Bedrock recordings across seven RubyLLM revisions reproduced the new evidence report byte for byte. Rebuilding the three common-prompt reports changed only the Nova 2 Lite model row and its associated method vector. The pinned historical Bedrock/Sonar baseline report also reproduced byte for byte. Linux and Windows execution are unverified for this patch. [Nova 2 Lite evidence and reproduction](nova2-recordings.md)

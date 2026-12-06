@@ -72,3 +72,22 @@ python3 scripts/score_gemini4.py --cache tokenizers --experiment sources/experim
 The DashScope SDK lists qwen-max in its supported local tokenizers and pins the SHA-256 of the Qwen-7B-Chat vocabulary. Lexcount reproduces the SDK's NFC normalization, ranked BPE pattern, 208 special-token spellings and packing of long input into windows of up to 100,000 Unicode scalars. A missing artifact falls back to the labeled generic estimate. The vocabulary is provisioned separately under the Qwen model license. The other Qwen routes retain their own model mappings. [SDK model list and vocabulary digest](https://github.com/dashscope/dashscope-sdk-python/blob/6ecd574b90d3e02a2de3710032616d956fe14733/dashscope/legacy_1x/tokenizers/tokenizer.py) · [SDK text encoder](https://github.com/dashscope/dashscope-sdk-python/blob/6ecd574b90d3e02a2de3710032616d956fe14733/dashscope/legacy_1x/tokenizers/qwen_tokenizer.py) · [Upstream vocabulary and terms](https://huggingface.co/Qwen/Qwen-7B-Chat/tree/93a65d34827a3cc269b727e67004743b723e2f83)
 
 All 31 application prompts, 56 edge cases and 50 diagnostic strings matched DashScope 2.1.5 locally. On the application set the old generic estimator matched just one prompt and missed by up to 1,202 tokens. On the edge set it matched 24 and missed by up to 50. This verifies compatibility with the named SDK. Direct production counts for these inputs remain unavailable. [Application scores](common-prompt-results.json) · [Edge scores](tokenizer-edge-results.json) · [SDK comparison code](../scripts/compare_proxies.py)
+
+## Long mathematical text and recorded Google SDK replies
+
+Braintrust’s archive includes two consecutive parts of the same Gemini 4 Argon algebraic geometry textbook. Google reports the visible candidate tokens and accounts for the first part’s 1,587 thinking tokens separately. These replies test much longer mathematical text than the 50 shared diagnostics. [Pinned recording](https://github.com/braintrustdata/braintrust-sdk-python/blob/f626c6fd4e630ed544606f6db16c79650008cc8d/py/src/braintrust/integrations/google_genai/cassettes/latest/test_automatic_continuation.yaml)
+
+| Visible reply | Google | Reconstructed Argon | Previous Gemma 3 | Generic |
+| --- | ---: | ---: | ---: | ---: |
+| First part, 93,073 characters | 31,181 | 31,283 | 31,023 | 33,683 |
+| Continuation, 97,680 characters | 32,768 | 32,828 | 32,619 | 34,877 |
+
+The reconstruction’s total absolute error was 162 across 63,949 reported tokens (0.25%). Both observations come from one conversation. The first request contained 35 locally counted text tokens and Google reported 64 input tokens. The next call repeated the exact user text with a continuation token. Google reported 32,828 input tokens on that call. Counting the visible user message alone cannot reproduce the continued context. [Per-response results](gemini-sdk-archive.json)
+
+The same scorer also re-encoded complete, single-text-part candidates from non-streaming requests on Gemini Flash Lite. On 2.5 Flash Lite it matched 14 of 17 distinct text-and-count pairs, missing the others by one token. On 3.5 Flash Lite it matched all three examples without Google Search grounding metadata. On six search-grounded replies it undercounted the service candidate total by 12–45 tokens. Those six receipts do not isolate a raw-text tokenization error from service-side processing of grounded replies. Repeated fixtures are grouped by full-text hash and reported count. [Individual observations and generic controls](gemini-sdk-archive.json)
+
+For 2.5 Flash Lite the latest audio fixture also contains one second of actual 16 kHz PCM and reports 32 audio tokens, matching the local estimate. Two older fixtures contain only a zero-frame WAV header alongside reported audio usage of 33. They are excluded from audio accuracy claims. [Audio payload hashes and lengths](gemini-sdk-archive.json)
+
+```sh
+python scripts/score_gemini_sdk_archive.py --repo ./braintrust-sdk-python --cache ./tokenizers --output ./gemini-sdk-archive.json
+```

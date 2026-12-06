@@ -31,7 +31,7 @@ for (const {id, audio} of catalog.filter(m => m.audio)) {
   const model = new Counter(id);
   for (const [direction, rule] of Object.entries(audio)) {
     const sampleRate = ({fish_dac: 44100, muse_spark_open: 24000, mimo_audio_patches: 24000})[rule] ?? 16000;
-    const expected = {rate10:10, rate20:20, rate25:25, rate32:32, qwen_tts_next:200, qwen7:7, qwen12_5:13, fish_dac:22, qwen3_asr:13, nemotron_transcribe:13, parakeet_nemo_v2:13, parakeet_transformers_v3:13, mimo_audio_patches:7, muse_spark_open:13, whisper_window:1500, sov_transcribe:375, phonon_latents:13, voxtral_chunked:375, voxtral_transcribe:13}[rule];
+    const expected = {rate10:10, rate20:20, rate25:25, rate32:32, gemini_embedding:25, cohere_transcribe:13, gemma4_conformer:25, gemma4_unified:25, qwen_tts_next:200, qwen7:7, qwen12_5:13, fish_dac:22, qwen3_asr:13, nemotron_transcribe:13, parakeet_nemo_v2:13, parakeet_transformers_v3:13, mimo_audio_patches:7, muse_spark_open:13, whisper_window:1500, sov_transcribe:375, phonon_latents:13, voxtral_chunked:375, voxtral_transcribe:13}[rule];
     assert.equal(model.audio(sampleRate, sampleRate, direction).tokens, expected, id);
   }
   model.close();
@@ -84,3 +84,18 @@ const message = fable.userMessage(question);
 assert.equal(message.tokens, 24);
 assert.equal(fable.userMessage(question, {model: 'claude-fable-5-2', method: message.method, observed_tokens: 25, proxy_tokens: 24}).tokens, 25);
 fable.close();
+
+const embedding = new Counter('gemini-embedding-2');
+assert.equal(embedding.audio(88800, 24000, 'input').tokens, 93);
+assert.equal(embedding.image(128, 128).tokens, 258);
+embedding.close();
+for (const [id, expected] of [
+  ['CohereLabs/cohere-transcribe-03-2026', 1],
+  ['google/gemma-4-E2B-it', 0],
+  ['google/gemma-4-E4B-it', 0],
+  ['google/gemma-4-12B-it', 1],
+]) {
+  const counter = new Counter(id);
+  assert.equal(counter.audio(160, 16000, 'input').tokens, expected);
+  counter.close();
+}

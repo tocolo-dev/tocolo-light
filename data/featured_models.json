@@ -23,6 +23,17 @@
     "source": "https://huggingface.co/Amazon-FMR/Ergo-mxfp8/tree/b6194d88041d5270a533cafe46c3855cdc378edb",
     "released": "2026-12-01"
   },
+  "CohereLabs/cohere-transcribe-03-2026": {
+    "provider": "cohere",
+    "task": "speech_recognition",
+    "backend": "artifact",
+    "artifact": "CohereLabs/cohere-transcribe-03-2026",
+    "source": "https://huggingface.co/CohereLabs/cohere-transcribe-03-2026/tree/d552dadc2922ba6f6c1f994f8db904d52dcaf942",
+    "audio": {
+      "input": "cohere_transcribe"
+    },
+    "released": "2026-03-26"
+  },
   "Qwen/Qwen3-ASR-0.6B-hf": {
     "provider": "Qwen",
     "task": "speech_recognition",
@@ -236,6 +247,39 @@
     "released": "2026-12-01",
     "artifact": "Amazon-FMR/Ergo",
     "source": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-ergo-1-0.html"
+  },
+  "google/gemma-4-12B-it": {
+    "provider": "google",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "google/gemma-4-12B-it",
+    "source": "https://huggingface.co/google/gemma-4-12B-it/tree/43c9d014b231474fa7212dbb48a762566c2b255d",
+    "audio": {
+      "input": "gemma4_unified"
+    },
+    "released": "2026-06-03"
+  },
+  "google/gemma-4-E2B-it": {
+    "provider": "google",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "google/gemma-4-E2B-it",
+    "source": "https://huggingface.co/google/gemma-4-E2B-it/tree/4adf15748de9e1a0097b6274cee9c15836c41c37",
+    "audio": {
+      "input": "gemma4_conformer"
+    },
+    "released": "2026-04-02"
+  },
+  "google/gemma-4-E4B-it": {
+    "provider": "google",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "google/gemma-4-E4B-it",
+    "source": "https://huggingface.co/google/gemma-4-E4B-it/tree/4ecc2ba63bcac23ba4a767fc87025b1450f84c9c",
+    "audio": {
+      "input": "gemma4_conformer"
+    },
+    "released": "2026-04-02"
   },
   "gpt-4o-mini-tts": {
     "provider": "openai",

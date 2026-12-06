@@ -1,0 +1,668 @@
+{
+  "revision": "f626c6fd4e630ed544606f6db16c79650008cc8d",
+  "summary": {
+    "gemini-2.5-flash-lite": {
+      "distinct_text_and_count_pairs": 17,
+      "nonstream_records": 29,
+      "candidates": {
+        "model": {
+          "exact": 14,
+          "absolute_error_sum": 3,
+          "largest_error": 1,
+          "reported_tokens": 606
+        },
+        "generic": {
+          "exact": 8,
+          "absolute_error_sum": 18,
+          "largest_error": 7,
+          "reported_tokens": 606
+        }
+      }
+    },
+    "gemini-3.5-flash-lite": {
+      "distinct_text_and_count_pairs": 9,
+      "nonstream_records": 12,
+      "candidates": {
+        "model": {
+          "exact": 3,
+          "absolute_error_sum": 175,
+          "largest_error": 45,
+          "reported_tokens": 1108
+        },
+        "generic": {
+          "exact": 0,
+          "absolute_error_sum": 212,
+          "largest_error": 54,
+          "reported_tokens": 1108
+        }
+      }
+    },
+    "gemini-4-argon": {
+      "distinct_text_and_count_pairs": 2,
+      "nonstream_records": 2,
+      "candidates": {
+        "model": {
+          "exact": 0,
+          "absolute_error_sum": 162,
+          "largest_error": 102,
+          "reported_tokens": 63949
+        },
+        "generic": {
+          "exact": 0,
+          "absolute_error_sum": 4611,
+          "largest_error": 2502,
+          "reported_tokens": 63949
+        },
+        "previous_gemma3": {
+          "exact": 0,
+          "absolute_error_sum": 307,
+          "largest_error": 158,
+          "reported_tokens": 63949
+        }
+      }
+    }
+  },
+  "argon_continuation": [
+    {
+      "fixture": "py/src/braintrust/integrations/google_genai/cassettes/latest/test_automatic_continuation.yaml#0",
+      "continuation": false,
+      "prompt_sha256": "baa4efbb317016d9d20caa8b65ff49bde88a2f07b73651621db0639b8743ce64",
+      "raw_text_tokens": 35,
+      "reported_prompt": 64,
+      "observed_visible": 31181,
+      "reported_thoughts": 1587
+    },
+    {
+      "fixture": "py/src/braintrust/integrations/google_genai/cassettes/latest/test_automatic_continuation.yaml#1",
+      "continuation": true,
+      "prompt_sha256": "baa4efbb317016d9d20caa8b65ff49bde88a2f07b73651621db0639b8743ce64",
+      "raw_text_tokens": 35,
+      "reported_prompt": 32828,
+      "observed_visible": 32768,
+      "reported_thoughts": 0
+    }
+  ],
+  "audio": [
+    {
+      "fixture": "py/src/braintrust/integrations/google_genai/cassettes/1.30.0/test_audio_input_usage.yaml#0",
+      "response_id": "iELzasCoGpypxdIPt-6IsAk",
+      "model": "gemini-2.5-flash-lite",
+      "wav_sha256": "ba584a378b11d9e9c98736fd8c256fe1453a84ee4139416d24b07acff424f0fb",
+      "sample_frames": 0,
+      "sample_rate": 16000,
+      "comparable": false,
+      "observed_audio": 33,
+      "local_audio": 0
+    },
+    {
+      "fixture": "py/src/braintrust/integrations/google_genai/cassettes/1.75.0/test_audio_input_usage.yaml#0",
+      "response_id": "w0LzaqPNNefS0_gPkLPWmQQ",
+      "model": "gemini-2.5-flash-lite",
+      "wav_sha256": "ba584a378b11d9e9c98736fd8c256fe1453a84ee4139416d24b07acff424f0fb",
+      "sample_frames": 0,
+      "sample_rate": 16000,
+      "comparable": false,
+      "observed_audio": 33,
+      "local_audio": 0
+    },
+    {
+      "fixture": "py/src/braintrust/integrations/google_genai/cassettes/latest/test_audio_input_usage.yaml#0",
+      "response_id": "A1cEa8bAJ46i5NoP77vK6QE",
+      "model": "gemini-2.5-flash-lite",
+      "wav_sha256": "643f8a8dc8bd9c19225afffad2becfec5426180b3749cb208abdf1a6c8354efc",
+      "sample_frames": 16000,
+      "sample_rate": 16000,
+      "comparable": true,
+      "observed_audio": 32,
+      "local_audio": 32
+    }
+  ],
+  "visible_replies": {
+    "gemini-2.5-flash-lite": {
+      "a2612f936a2a73513bd366f51bf99b6dd00b67e9d778846413ccd8d34f1e7f0a/8": {
+        "observed_visible": 8,
+        "characters": 40,
+        "local": {
+          "model": 8,
+          "generic": 8
+        },
+        "sources": [
+          {
+            "fixture": "py/src/braintrust/integrations/google_genai/cassettes/1.30.0/test_audio_input_usage.yaml#0",
+            "response_id": "iELzasCoGpypxdIPt-6IsAk",
+            "finish": "STOP",
+            "grounding_metadata": false
+          }
+        ]
+      },
+      "271973d4979a0bdfa021f64bf7cc98f77eeffd101b3d1fbcaaf178c4b061b62f/9": {
+        "observed_visible": 9,
+        "characters": 29,
+        "local": {
+          "model": 9,
+          "generic": 9
+        },
+        "sources": [
+          {
+            "fixture": "py/src/braintrust/integrations/google_genai/cassettes/1.30.0/test_auto_google_genai.yaml#0",
+            "response_id": "u0LzauG0MeyC1sgPufKa8Ag",
+            "finish": "STOP",
+            "grounding_metadata": false
+          }
+        ]
+      },
+      "359ff4337837754ee62aea2866914b51b18145ea8f24630dcb551f22751bb6ef/8": {
+        "observed_visible": 8,
+        "characters": 35,
+        "local": {
+          "model": 8,
+          "generic": 9
+        },
+        "sources": [
+          {
+            "fixture": "py/src/braintrust/integrations/google_genai/cassettes/1.30.0/test_basic_completion[async].yaml#0",
+            "response_id": "gkLzara3O7GGytMP1v-C8As",
+            "finish": "STOP",
+            "grounding_metadata": false
+          },
+          {
+            "fixture": "py/src/braintrust/integrations/google_genai/cassettes/1.30.0/test_basic_completion[sync].yaml#0",
+            "response_id": "HULzat-nHL_ExdIP-4eHwQo",
+            "finish": "STOP",
+            "grounding_metadata": false
+          },
+          {
+            "fixture": "py/src/braintrust/integrations/google_genai/cassettes/1.75.0/test_basic_completion[async].yaml#0",
+            "response_id": "vkLzatiXK7GGytMPqIKD-As",
+            "finish": "STOP",
+            "grounding_metadata": false
+          },
+          {
+            "fixture": "py/src/braintrust/integrations/google_genai/cassettes/1.75.0/test_basic_completion[sync].yaml#0",
+            "response_id": "vULzasi6IdSB1sgP7PjlkQQ",
+            "finish": "STOP",
+            "grounding_metadata": false
+          },
+          {
+            "fixture": "py/src/braintrust/integrations/google_genai/cassettes/1.75.0/test_service_tier.yaml#0",
+            "response_id": "NknzarPyILu5xdIPmtm70QE",
+            "finish": "STOP",
+            "grounding_metadata": false
+          },
+          {
+            "fixture": "py/src/braintrust/integrations/google_genai/cassettes/latest/test_basic_completion[async].yaml#0",
+            "response_id": "_VYEa-z4MPWViLMPmd7byAI",
+            "finish": "STOP",
+            "grounding_metadata": false
+          },
+          {
+            "fixture": "py/src/braintrust/integrations/google_genai/cassettes/latest/test_basic_completion[sync].yaml#0",
+            "response_id": "_FYEa-S0L5uh5NoP-pWU6QE",
+            "finish": "STOP",
+            "grounding_metadata": false
+          },
+          {
+            "fixture": "py/src/braintrust/integrations/google_genai/cassettes/latest/test_service_tier.yaml#0",
+            "response_id": "ClcEa9OXA4S1ytMP7LKKsQg",
+            "finish": "STOP",
+            "grounding_metadata": false
+          }
+        ]
+      },
+      "6716e1525122e6da59604d8b286b6c02a25799f387c2f0f26dadd4544511f8b5/18": {
+        "observed_visible": 18,
+        "characters": 84,
+        "local": {
+          "model": 18,
+          "generic": 18
+        },
+        "sources": [
+          {
+            "fixture": "py/src/braintrust/integrations/google_genai/cassettes/1.30.0/test_binary_input[document].yaml#0",
+            "response_id": "h0LzavyrBa6pytMP59jb4A8",
+            "finish": "STOP",
+            "grounding_metadata": false
+          }
+        ]
+      },
+      "e7f8940b6e012778f2b7dc2d305eb80f70211e7f148681d9d6494c967ea69ec7/6": {
+        "observed_visible": 6,
+        "characters": 21,
+        "local": {
+          "model": 6,
+          "generic": 7
+        },
+        "sources": [
+          {
+            "fixture": "py/src/braintrust/integrations/google_genai/cassettes/1.30.0/test_binary_input[image].yaml#0",
+            "response_id": "hkLzaufYE5y6xdIPvui_uQ8",
+            "finish": "STOP",
+            "grounding_metadata": false
+          },
+          {
+            "fixture": "py/src/braintrust/integrations/google_genai/cassettes/1.30.0/test_image_input_wrapped_in_content.yaml#0",
+            "response_id": "iULzaoHyNevdytMPi_Pi2Aw",
+            "finish": "STOP",
+            "grounding_metadata": false
+          },
+          {
+            "fixture": "py/src/braintrust/integrations/google_genai/cassettes/1.75.0/test_binary_input[image].yaml#0",
+            "response_id": "wULzaqyfNdeuxdIPna_JwQk",
+            "finish": "STOP",
+            "grounding_metadata": false
+          },
+          {
+            "fixture": "py/src/braintrust/integrations/google_genai/cassettes/1.75.0/test_image_input_wrapped_in_content.yaml#0",
+            "response_id": "xULzapCZIfSmxdIPm5Le2Ak",
+            "finish": "STOP",
+            "grounding_metadata": false
+          },
+          {
+            "fixture": "py/src/braintrust/integrations/google_genai/cassettes/latest/test_binary_input[image].yaml#0",
+            "response_id": "AVcEa96tI7uoytMPp-m1kAo",
+            "finish": "STOP",
+            "grounding_metadata": false
+          },
+          {
+            "fixture": "py/src/braintrust/integrations/google_genai/cassettes/latest/test_image_input_wrapped_in_content.yaml#0",
+            "response_id": "BFcEa63bOIitwbUPt8uloAU",
+            "finish": "STOP",
+            "grounding_metadata": false
+          }
+        ]
+      },
+      "b1f7f35c318353b32094792a2c427ec4143bee6e2a69d9d7bd6cf7837df036ca/19": {
+        "observed_visible": 19,
+        "characters": 81,
+        "local": {
+          "model": 20,
+          "generic": 19
+        },
+        "sources": [
+          {
+            "fixture": "py/src/braintrust/integrations/google_genai/cassettes/1.30.0/test_prefill.yaml#0",
+            "response_id": "kULzapXFD8z8ytMP76PW-Qg",
+            "finish": "STOP",
+            "grounding_metadata": false
+          }
+        ]
+      },
+      "aa22983f047c35be522163b00606efe90300dc47620b2c590fc50200011bf712/131": {
+        "observed_visible": 131,
+        "characters": 469,
+        "local": {
+          "model": 131,
+          "generic": 132
+        },
+        "sources": [
+          {
+            "fixture": "py/src/braintrust/integrations/google_genai/cassettes/1.30.0/test_system_prompt.yaml#0",
+            "response_id": "kELzasu1BeyC1sgPufKa8Ag",
+            "finish": "STOP",
+            "grounding_metadata": false
+          }
+        ]
+      },
+      "f45e262f6d8e60d1b3f816198f0bfd43afd55a1dd3549d189bfbfb3d6612ea5a/6": {
+        "observed_visible": 6,
+        "characters": 28,
+        "local": {
+          "model": 6,
+          "generic": 7
+        },
+        "sources": [
+          {
+            "fixture": "py/src/braintrust/integrations/google_genai/cassettes/1.75.0/test_audio_input_usage.yaml#0",
+            "response_id": "w0LzaqPNNefS0_gPkLPWmQQ",
+            "finish": "STOP",
+            "grounding_metadata": false
+          }
+        ]
+      },
+      "ca51ce1fb15acc6d69b8a5700256172fcc507e02073e6f19592e341bd6508ab8/2": {
+        "observed_visible": 2,
+        "characters": 3,
+        "local": {
+          "model": 2,
+          "generic": 2
+        },
+        "sources": [
+          {
+            "fixture": "py/src/braintrust/integrations/google_genai/cassettes/1.75.0/test_auto_google_genai.yaml#0",
+            "response_id": "9kLzatSVMITfytMP2-7swQw",
+            "finish": "STOP",
+            "grounding_metadata": false
+          }
+        ]
+      },
+      "2163f4d2e9211343f1acac4d7038c3517151cf1ff2e9ef9fd520df5958bc745a/32": {
+        "observed_visible": 32,
+        "characters": 140,
+        "local": {
+          "model": 32,
+          "generic": 32
+        },
+        "sources": [
+          {
+            "fixture": "py/src/braintrust/integrations/google_genai/cassettes/1.75.0/test_binary_input[document].yaml#0",
+            "response_id": "wkLzaqSsI6SrxdIPtrHVwQ4",
+            "finish": "STOP",
+            "grounding_metadata": false
+          }
+        ]
+      },
+      "57ba7e31b21fc1a38d741db4974d9b3b1df0286d767e7708abe15af5433b7bb8/18": {
+        "observed_visible": 18,
+        "characters": 78,
+        "local": {
+          "model": 19,
+          "generic": 17
+        },
+        "sources": [
+          {
+            "fixture": "py/src/braintrust/integrations/google_genai/cassettes/1.75.0/test_prefill.yaml#0",
+            "response_id": "zULzar7lHLHCytMP98-DgAk",
+            "finish": "STOP",
+            "grounding_metadata": false
+          }
+        ]
+      },
+      "13f3e1542506fe8004a561f47ba3839e39d44aff842655908de985ee7c0b8ae7/150": {
+        "observed_visible": 150,
+        "characters": 504,
+        "local": {
+          "model": 150,
+          "generic": 143
+        },
+        "sources": [
+          {
+            "fixture": "py/src/braintrust/integrations/google_genai/cassettes/1.75.0/test_system_prompt.yaml#0",
+            "response_id": "zELzaofLEeO0ytMP8MTMiQk",
+            "finish": "MAX_TOKENS",
+            "grounding_metadata": false
+          }
+        ]
+      },
+      "779f6f5580a155575d6bfde22998a7fb9a9ee894c3f843d3f23cfb1da718ffb7/8": {
+        "observed_visible": 8,
+        "characters": 38,
+        "local": {
+          "model": 8,
+          "generic": 10
+        },
+        "sources": [
+          {
+            "fixture": "py/src/braintrust/integrations/google_genai/cassettes/latest/test_audio_input_usage.yaml#0",
+            "response_id": "A1cEa8bAJ46i5NoP77vK6QE",
+            "finish": "STOP",
+            "grounding_metadata": false
+          }
+        ]
+      },
+      "e819d819f50fa09b910dda40e24c1c98303a0bb343f6da495d56ceae3e80d71b/10": {
+        "observed_visible": 10,
+        "characters": 35,
+        "local": {
+          "model": 10,
+          "generic": 10
+        },
+        "sources": [
+          {
+            "fixture": "py/src/braintrust/integrations/google_genai/cassettes/latest/test_auto_google_genai.yaml#0",
+            "response_id": "PlcEa8DmN9Ct5NoPsvPL6AE",
+            "finish": "STOP",
+            "grounding_metadata": false
+          }
+        ]
+      },
+      "b075c388981f577a060d9ef1f1e4f35876eccf1d9c8f17886adbbe45a59b4918/12": {
+        "observed_visible": 12,
+        "characters": 58,
+        "local": {
+          "model": 12,
+          "generic": 12
+        },
+        "sources": [
+          {
+            "fixture": "py/src/braintrust/integrations/google_genai/cassettes/latest/test_binary_input[document].yaml#0",
+            "response_id": "AlcEa-OFC5ajytMPnq6r6Qk",
+            "finish": "STOP",
+            "grounding_metadata": false
+          }
+        ]
+      },
+      "a05885c14a67adeaf3b931ac2800da0e5ebd1e33f1a109db0e80d536bad92f00/19": {
+        "observed_visible": 19,
+        "characters": 80,
+        "local": {
+          "model": 20,
+          "generic": 18
+        },
+        "sources": [
+          {
+            "fixture": "py/src/braintrust/integrations/google_genai/cassettes/latest/test_prefill.yaml#0",
+            "response_id": "ClcEa5CMH_qDytMPwKjG8Aw",
+            "finish": "STOP",
+            "grounding_metadata": false
+          }
+        ]
+      },
+      "421f9192f1c7ac54c47f97d6acd18c7312818c423804a3e202fa2a77300aaad8/150": {
+        "observed_visible": 150,
+        "characters": 574,
+        "local": {
+          "model": 150,
+          "generic": 153
+        },
+        "sources": [
+          {
+            "fixture": "py/src/braintrust/integrations/google_genai/cassettes/latest/test_system_prompt.yaml#0",
+            "response_id": "CFcEa4rmIvfm5NoP3P-VwA0",
+            "finish": "MAX_TOKENS",
+            "grounding_metadata": false
+          }
+        ]
+      }
+    },
+    "gemini-3.5-flash-lite": {
+      "1cab8a665b104702b419e578d754165a0389d6ce4b64e1e74d130e136099fffb/35": {
+        "observed_visible": 35,
+        "characters": 184,
+        "local": {
+          "model": 35,
+          "generic": 34
+        },
+        "sources": [
+          {
+            "fixture": "py/src/braintrust/integrations/google_genai/cassettes/1.30.0/test_cached_content_usage_metadata.yaml#1",
+            "response_id": "uULzarbANtPExdIPyLa9wQs",
+            "finish": "STOP",
+            "grounding_metadata": false
+          },
+          {
+            "fixture": "py/src/braintrust/integrations/google_genai/cassettes/1.75.0/test_cached_content_usage_metadata.yaml#1",
+            "response_id": "80LzapPeJ6yoxdIP7oSruAs",
+            "finish": "STOP",
+            "grounding_metadata": false
+          }
+        ]
+      },
+      "35ff9bf70f1fb6f02790c4b0699cba8aa3b0f3e767334c0bff496c95eab15e75/191": {
+        "observed_visible": 191,
+        "characters": 711,
+        "local": {
+          "model": 165,
+          "generic": 158
+        },
+        "sources": [
+          {
+            "fixture": "py/src/braintrust/integrations/google_genai/cassettes/1.30.0/test_google_search_grounding[async].yaml#0",
+            "response_id": "tELzav_iDqPeytMPxvCp-Ag",
+            "finish": "STOP",
+            "grounding_metadata": true
+          }
+        ]
+      },
+      "da2a692e33847159d81004cc6c2687e2051f6e19d796ff5b8897bfb1a42474cd/184": {
+        "observed_visible": 184,
+        "characters": 701,
+        "local": {
+          "model": 150,
+          "generic": 148
+        },
+        "sources": [
+          {
+            "fixture": "py/src/braintrust/integrations/google_genai/cassettes/1.30.0/test_google_search_grounding[sync].yaml#0",
+            "response_id": "r0LzasTfGcW9xdIP58_JmQk",
+            "finish": "STOP",
+            "grounding_metadata": true
+          }
+        ]
+      },
+      "894f6ae48a444a757c0a66961a0d90bb47213219efa611fff1abe0a8830c208c/16": {
+        "observed_visible": 16,
+        "characters": 30,
+        "local": {
+          "model": 16,
+          "generic": 11
+        },
+        "sources": [
+          {
+            "fixture": "py/src/braintrust/integrations/google_genai/cassettes/1.30.0/test_tool_use_with_result.yaml#1",
+            "response_id": "k0Lzas7ID_WfytMPv46p6Aw",
+            "finish": "STOP",
+            "grounding_metadata": false
+          },
+          {
+            "fixture": "py/src/braintrust/integrations/google_genai/cassettes/1.75.0/test_tool_use_with_result.yaml#1",
+            "response_id": "z0LzauuYCc2OytMPwd3nmQ0",
+            "finish": "STOP",
+            "grounding_metadata": false
+          },
+          {
+            "fixture": "py/src/braintrust/integrations/google_genai/cassettes/latest/test_tool_use_with_result.yaml#1",
+            "response_id": "C1cEa7P0JNOio_UPyYyI4AY",
+            "finish": "STOP",
+            "grounding_metadata": false
+          }
+        ]
+      },
+      "a2ddbe602cf10046a536674281c432a665e0cca10861c45e875d7b6b5f131b1c/130": {
+        "observed_visible": 130,
+        "characters": 547,
+        "local": {
+          "model": 112,
+          "generic": 109
+        },
+        "sources": [
+          {
+            "fixture": "py/src/braintrust/integrations/google_genai/cassettes/1.75.0/test_google_search_grounding[async].yaml#0",
+            "response_id": "7kLzatDzF_bCxdIPvoWywQE",
+            "finish": "STOP",
+            "grounding_metadata": true
+          }
+        ]
+      },
+      "71628f1437f6492a3b1e2d715077dbf97f8d60efb0b22f41a96aa69c2b0a2dce/119": {
+        "observed_visible": 119,
+        "characters": 513,
+        "local": {
+          "model": 107,
+          "generic": 105
+        },
+        "sources": [
+          {
+            "fixture": "py/src/braintrust/integrations/google_genai/cassettes/1.75.0/test_google_search_grounding[sync].yaml#0",
+            "response_id": "6ULzaorcM4HZytMPifK76Qw",
+            "finish": "STOP",
+            "grounding_metadata": true
+          }
+        ]
+      },
+      "987b7adf41d9f803e4d8676528085a3c50e90c4ef2d512a085001bb6cdfd8e22/36": {
+        "observed_visible": 36,
+        "characters": 196,
+        "local": {
+          "model": 36,
+          "generic": 35
+        },
+        "sources": [
+          {
+            "fixture": "py/src/braintrust/integrations/google_genai/cassettes/latest/test_cached_content_usage_metadata.yaml#1",
+            "response_id": "LlcEa8NQlJ6j9Q-4moWZCQ",
+            "finish": "STOP",
+            "grounding_metadata": false
+          }
+        ]
+      },
+      "c54728f130336f7eeef67e784fd51f778c13484804d122f556025933d7c3330b/198": {
+        "observed_visible": 198,
+        "characters": 692,
+        "local": {
+          "model": 153,
+          "generic": 144
+        },
+        "sources": [
+          {
+            "fixture": "py/src/braintrust/integrations/google_genai/cassettes/latest/test_google_search_grounding[async].yaml#0",
+            "response_id": "KFcEa5yxLK_i0_gPrq2JsAo",
+            "finish": "STOP",
+            "grounding_metadata": true
+          }
+        ]
+      },
+      "e5b164421a6a41c85d0ec738f94b2c447499f515df1707db80c61c00e8530dd6/199": {
+        "observed_visible": 199,
+        "characters": 753,
+        "local": {
+          "model": 159,
+          "generic": 152
+        },
+        "sources": [
+          {
+            "fixture": "py/src/braintrust/integrations/google_genai/cassettes/latest/test_google_search_grounding[sync].yaml#0",
+            "response_id": "JFcEa_m1I_GA1sgPtYPFyQw",
+            "finish": "STOP",
+            "grounding_metadata": true
+          }
+        ]
+      }
+    },
+    "gemini-4-argon": {
+      "0b3a9020336649773d63b8202c7e467db85abe5b1bf59ce7a1d0714816026c50/31181": {
+        "observed_visible": 31181,
+        "characters": 93073,
+        "local": {
+          "model": 31283,
+          "generic": 33683,
+          "previous_gemma3": 31023
+        },
+        "sources": [
+          {
+            "fixture": "py/src/braintrust/integrations/google_genai/cassettes/latest/test_automatic_continuation.yaml#0",
+            "response_id": "k1QEa8-UO72EytMPpKjysAM",
+            "finish": "CONTINUATION",
+            "grounding_metadata": false
+          }
+        ]
+      },
+      "eed5f6aba35baf74a20e61fc668b7ef855fe507a8276b55d3eea9bb5cb275fdd/32768": {
+        "observed_visible": 32768,
+        "characters": 97680,
+        "local": {
+          "model": 32828,
+          "generic": 34877,
+          "previous_gemma3": 32619
+        },
+        "sources": [
+          {
+            "fixture": "py/src/braintrust/integrations/google_genai/cassettes/latest/test_automatic_continuation.yaml#1",
+            "response_id": "CVYEa_fcPMD6ytMPiY3l-Qk",
+            "finish": "MAX_TOKENS",
+            "grounding_metadata": false
+          }
+        ]
+      }
+    }
+  }
+}

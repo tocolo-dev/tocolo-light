@@ -17,6 +17,7 @@ pub enum Backend {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Vision {
+    GeminiEmbedding,
     Tile85,
     Tile2833,
     Tile70,
@@ -36,6 +37,7 @@ pub enum Vision {
 pub enum PdfRule {
     Claude,
     Gemini25,
+    GeminiEmbedding,
 }
 
 /// A case-sensitive registry identifier. Hosted aliases can change upstream.

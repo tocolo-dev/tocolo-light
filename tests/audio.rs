@@ -455,3 +455,51 @@ fn mimo_patch_counts_match_the_checkpoint_frontends() {
         ));
     }
 }
+
+#[test]
+fn gemma_and_cohere_match_the_reference_clip_suite() {
+    let report: serde_json::Value =
+        serde_json::from_str(include_str!("../docs/gemma-cohere-audio-results.json")).unwrap();
+    for (id, checkpoint) in report["checkpoints"].as_object().unwrap() {
+        let counter = model(id);
+        for (frames, expected) in checkpoint["samples_to_positions"].as_object().unwrap() {
+            let result = counter.audio(frames.parse().unwrap(), 16_000, Input);
+            match expected.as_u64() {
+                Some(n) => {
+                    let count = result.unwrap();
+                    assert_eq!(
+                        (count.tokens, count.quality),
+                        (n, Quality::Formula),
+                        "{id} at {frames}"
+                    );
+                }
+                None => assert!(matches!(result, Err(Error::Invalid(_))), "{id} at {frames}"),
+            }
+        }
+        assert!(matches!(
+            counter.audio(1000, 8000, Input),
+            Err(Error::Invalid(_))
+        ));
+        assert!(matches!(
+            counter.audio(1000, 16000, Output),
+            Err(Error::Unsupported(_))
+        ));
+    }
+}
+
+#[test]
+fn gemini_embedding_audio_uses_the_accepted_clip_duration() {
+    let counter = model("gemini-embedding-2");
+    for (frames, rate, want) in [(0, 24000, 0), (88800, 24000, 93), (2880000, 16000, 4500)] {
+        let count = counter.audio(frames, rate, Input).unwrap();
+        assert_eq!((count.tokens, count.quality), (want, Quality::Estimate));
+    }
+    assert!(matches!(
+        counter.audio(2880001, 16000, Input),
+        Err(Error::Invalid(_))
+    ));
+    assert!(matches!(
+        counter.audio(88800, 24000, Output),
+        Err(Error::Unsupported(_))
+    ));
+}

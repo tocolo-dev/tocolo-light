@@ -112,6 +112,30 @@
       60000
     ],
     "methods": {
+      "cohere_transcribe_encoder_positions/formula": {
+        "counts": [
+          0,
+          1,
+          1,
+          1,
+          2,
+          7,
+          13,
+          13,
+          13,
+          13,
+          25,
+          47,
+          54,
+          125,
+          null
+        ],
+        "models_by_direction": {
+          "input": [
+            "CohereLabs/cohere-transcribe-03-2026"
+          ]
+        }
+      },
       "qwen3_asr_audio_positions/formula": {
         "counts": [
           7,
@@ -317,6 +341,79 @@
             "gemini-3.8-live-extended-thinking",
             "gemini-4-live",
             "gemini-4-live-translate"
+          ]
+        }
+      },
+      "gemini_embedding_audio_25_tokens_per_second/estimate": {
+        "counts": [
+          0,
+          1,
+          1,
+          2,
+          3,
+          13,
+          25,
+          25,
+          26,
+          26,
+          50,
+          93,
+          108,
+          250,
+          1500
+        ],
+        "models_by_direction": {
+          "input": [
+            "gemini-embedding-2"
+          ]
+        }
+      },
+      "gemma4_unified_audio_positions/formula": {
+        "counts": [
+          0,
+          1,
+          1,
+          2,
+          3,
+          13,
+          25,
+          25,
+          26,
+          26,
+          50,
+          93,
+          108,
+          250,
+          null
+        ],
+        "models_by_direction": {
+          "input": [
+            "google/gemma-4-12B-it"
+          ]
+        }
+      },
+      "gemma4_conformer_audio_positions/formula": {
+        "counts": [
+          0,
+          0,
+          1,
+          2,
+          3,
+          13,
+          25,
+          25,
+          25,
+          26,
+          50,
+          93,
+          108,
+          250,
+          750
+        ],
+        "models_by_direction": {
+          "input": [
+            "google/gemma-4-E2B-it",
+            "google/gemma-4-E4B-it"
           ]
         }
       },

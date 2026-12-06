@@ -68,6 +68,13 @@
     "revision": "5c38ec7c405ec4b44b94cc5a9bb96e735b38267a",
     "sha256": "d241a60d5e8f04cc1b2b3e9ef7a4921b27bf526d9f6050ab90f9267a1f9e5c66"
   },
+  "CohereLabs/cohere-transcribe-03-2026": {
+    "revision": "d552dadc2922ba6f6c1f994f8db904d52dcaf942",
+    "sha256": "780ccca2de2ccd289971b1fb7d4f0b5ec2dc908872f6e350181c7eba9db3fa9f",
+    "bytes": 1816694,
+    "license": "apache-2.0",
+    "url": "https://huggingface.co/huggingface-mic/cohere-transcribe-03-2026-ungated-mic/resolve/eaae4c2d36454a1d93da6f35f318dcc48420bd96/tokenizer.json"
+  },
   "HuggingFaceTB/SmolLM3-3B": {
     "bytes": 17208819,
     "license": "apache-2.0",
@@ -653,6 +660,12 @@
     "bytes": 20791070,
     "license": "fish-audio-research-license"
   },
+  "google/gemma-4-12B-it": {
+    "revision": "43c9d014b231474fa7212dbb48a762566c2b255d",
+    "sha256": "9788bdb6a021b3170357cd3587b5d622b1177561ad3c5bf43d73728fd71aeacb",
+    "bytes": 32157161,
+    "license": "apache-2.0"
+  },
   "google/gemma-4-26B-A4B-it": {
     "asset_only": true,
     "bytes": 32169626,
@@ -665,6 +678,12 @@
     "license": "apache-2.0",
     "revision": "842da3794eaa0b77d5f08bae87a17459d91ff475",
     "sha256": "cc8d3a0ce36466ccc1278bf987df5f71db1719b9ca6b4118264f45cb627bfe0f"
+  },
+  "google/gemma-4-E2B-it": {
+    "revision": "4adf15748de9e1a0097b6274cee9c15836c41c37",
+    "sha256": "ab26b2add729e6f645bd869f228f14190a06615538f3be6f7786f33d13d78ad2",
+    "bytes": 32155733,
+    "license": "apache-2.0"
   },
   "google/gemma-4-E4B-it": {
     "bytes": 32156428,

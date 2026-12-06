@@ -55,6 +55,17 @@
     "artifact": "BAAI/bge-small-en-v1.5"
   },
   {
+    "id": "CohereLabs/cohere-transcribe-03-2026",
+    "provider": "cohere",
+    "task": "speech_recognition",
+    "backend": "artifact",
+    "artifact": "CohereLabs/cohere-transcribe-03-2026",
+    "audio": {
+      "input": "cohere_transcribe"
+    },
+    "released": "2026-03-26"
+  },
+  {
     "id": "HuggingFaceTB/SmolLM3-3B",
     "provider": "HuggingFaceTB",
     "task": "generation",
@@ -1279,7 +1290,12 @@
     "task": "embedding",
     "released": "2026-04-22",
     "backend": "inferred",
-    "artifact": "google/gemma_pytorch-gemma2"
+    "artifact": "google/gemma_pytorch-gemma2",
+    "audio": {
+      "input": "gemini_embedding"
+    },
+    "vision": "gemini_embedding",
+    "pdf": "gemini_embedding"
   },
   {
     "id": "gemini-flash-latest",
@@ -1506,6 +1522,17 @@
     "single_user": true
   },
   {
+    "id": "google/gemma-4-12B-it",
+    "provider": "google",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "google/gemma-4-12B-it",
+    "audio": {
+      "input": "gemma4_unified"
+    },
+    "released": "2026-06-03"
+  },
+  {
     "id": "google/gemma-4-31B-it",
     "provider": "google",
     "task": "generation",
@@ -1513,11 +1540,26 @@
     "artifact": "google/gemma-4-31B-it"
   },
   {
+    "id": "google/gemma-4-E2B-it",
+    "provider": "google",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "google/gemma-4-E2B-it",
+    "audio": {
+      "input": "gemma4_conformer"
+    },
+    "released": "2026-04-02"
+  },
+  {
     "id": "google/gemma-4-E4B-it",
     "provider": "google",
     "task": "generation",
     "backend": "artifact",
-    "artifact": "google/gemma-4-E4B-it"
+    "artifact": "google/gemma-4-E4B-it",
+    "audio": {
+      "input": "gemma4_conformer"
+    },
+    "released": "2026-04-02"
   },
   {
     "id": "gpt-3.5-turbo",

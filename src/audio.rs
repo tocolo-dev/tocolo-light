@@ -18,6 +18,7 @@ pub enum AudioMethod {
     Rate10,
     Rate20,
     Rate25,
+    GeminiEmbedding,
     Rate32,
     Qwen7,
     Qwen12_5,
@@ -28,6 +29,9 @@ pub enum AudioMethod {
     NemotronTranscribe,
     SovTranscribe,
     WhisperWindow,
+    CohereTranscribe,
+    Gemma4Conformer,
+    Gemma4Unified,
     MuseSparkOpen,
     MimoAudioPatches,
     ParakeetNemoV2,
@@ -126,6 +130,20 @@ impl Counter {
             AudioMethod::Rate20 => {
                 duration_count(frames, sample_rate, 20, 1, "audio_20_tokens_per_second")?
             }
+            AudioMethod::GeminiEmbedding => {
+                if frames > u64::from(sample_rate) * 180 {
+                    return Err(Error::Invalid(
+                        "Gemini Embedding 2 accepts up to 180 seconds of audio".into(),
+                    ));
+                }
+                duration_count(
+                    frames,
+                    sample_rate,
+                    25,
+                    1,
+                    "gemini_embedding_audio_25_tokens_per_second",
+                )?
+            }
             AudioMethod::Rate25 => {
                 duration_count(frames, sample_rate, 25, 1, "audio_25_tokens_per_second")?
             }
@@ -149,20 +167,54 @@ impl Counter {
                     "parakeet_v2_nemo_encoder_positions",
                 )
             }
-            AudioMethod::NemotronTranscribe | AudioMethod::ParakeetTransformersV3 => {
+            AudioMethod::NemotronTranscribe
+            | AudioMethod::ParakeetTransformersV3
+            | AudioMethod::CohereTranscribe => {
                 if sample_rate != 16_000 {
                     return Err(Error::Invalid(format!(
                         "{} expects a clip at 16000 Hz",
                         self.model.id
                     )));
                 }
-                // Both Transformers processors mask the incomplete final mel hop.
-                let name = if matches!(method, AudioMethod::NemotronTranscribe) {
-                    "nemotron_transcribe_audio_positions"
-                } else {
-                    "parakeet_v3_transformers_encoder_positions"
+                // These frontends mask the incomplete final mel hop.
+                let name = match method {
+                    AudioMethod::CohereTranscribe => {
+                        if frames > 560_000 {
+                            return Err(Error::Invalid(
+                                "Cohere splits audio over 35 s at waveform-dependent boundaries. Count each processor chunk separately".into()
+                            ));
+                        }
+                        "cohere_transcribe_encoder_positions"
+                    }
+                    AudioMethod::NemotronTranscribe => "nemotron_transcribe_audio_positions",
+                    _ => "parakeet_v3_transformers_encoder_positions",
                 };
                 ((frames / 160).div_ceil(8), Quality::Formula, name)
+            }
+            AudioMethod::Gemma4Conformer => {
+                if sample_rate != 16_000 {
+                    return Err(Error::Invalid("Gemma 4 expects 16000 Hz audio".into()));
+                }
+                // The first valid mel frame ends at sample 160. Two stride-2
+                // convolutions retain every fourth mel frame thereafter.
+                let retained = frames.min(480_000);
+                (
+                    retained.saturating_sub(160).div_ceil(640),
+                    Quality::Formula,
+                    "gemma4_conformer_audio_positions",
+                )
+            }
+            AudioMethod::Gemma4Unified => {
+                if sample_rate != 16_000 || frames > 480_000 {
+                    return Err(Error::Invalid(
+                        "Gemma 4 12B expects one 16000 Hz window of up to 30 seconds".into(),
+                    ));
+                }
+                (
+                    frames.div_ceil(640),
+                    Quality::Formula,
+                    "gemma4_unified_audio_positions",
+                )
             }
             AudioMethod::WhisperWindow => {
                 if sample_rate != 16_000 || frames > 480_000 {
@@ -260,6 +312,9 @@ impl Counter {
                         | AudioMethod::ParakeetTransformersV3
                         | AudioMethod::NemotronTranscribe
                         | AudioMethod::SovTranscribe
+                        | AudioMethod::CohereTranscribe
+                        | AudioMethod::Gemma4Conformer
+                        | AudioMethod::Gemma4Unified
                         | AudioMethod::WhisperWindow
                         | AudioMethod::MuseSparkOpen
                 )

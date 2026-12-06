@@ -25,14 +25,14 @@ fn main() -> Result<(), lexcount::Error> {
 }
 ```
 
-## Coverage in 1.24.0
+## Coverage in 1.25.0
 
-The December 6, 2026 catalog contains **387 identifiers**. These include provider aliases, snapshots, and open-weight repositories. Of the entries with known release dates, 110 fall between June 5 and December 5, 2026. The catalog covers generation, reasoning, embeddings, reranking, transcription, translation and speech synthesis. Each entry reports its text backend and supported media calculations. [Browse all 387 IDs by provider and counting method](docs/models.md) · [Machine-readable catalog](data/models.json)
+The December 6, 2026 catalog contains **390 identifiers**. These include provider aliases, snapshots, and open-weight repositories. Of the entries with known release dates, 110 fall between June 5 and December 5, 2026. The catalog covers generation, reasoning, embeddings, reranking, transcription, translation and speech synthesis. Each entry reports its text backend and supported media calculations. [Browse all 390 IDs by provider and counting method](docs/models.md) · [Machine-readable catalog](data/models.json)
 
 | Raw text backend | IDs | Behavior |
 | --- | ---: | --- |
 | Bundled OpenAI encoding | 39 | Exact ordinary-text counts for the published encoding, including GPT-5.x, GPT-4o, o-series, OpenAI embeddings and the original Inkling Tinker profiles |
-| Pinned model tokenizer | 133 | Exact raw counts for the installed artifact, including the 19 published Cohere tokenizers |
+| Pinned model tokenizer | 136 | Exact raw counts for the installed artifact, including Cohere embedding, reranking and transcription tokenizers |
 | Reconstructed Claude tokenizer | 20 | Bundled model-specific estimates derived from measured vocabularies and boundary rules |
 | Published reference or corresponding checkpoint | 85 | Estimates using the pinned local reference, including 19 Gemini SDK mappings, the DashScope Qwen Max reference, Kimi, Qwen, MiniMax, GLM, Mistral and Nemotron |
 | Inferred tokenizer or documented base configuration | 56 | Forty-three select family artifacts, including the Gemini 3 Pro reference for Gemini 3.1 Flash Live and TTS. Seven GPT IDs have direct measurements, four healthcare configurations inherit those estimates and two deprecated Daybreak aliases use the encoding of their documented base models |
@@ -53,7 +53,7 @@ A missing external tokenizer also uses a labeled proxy by default. Set `Options 
 
 Of the original 152 generic IDs, 151 now have model-specific methods with tokenizer assets installed. [Sonar Reasoning Pro recordings](docs/sonar-history.md) All 152 IDs were evaluated on 137 shared prompts across three suites. The 50-prompt diagnostic suite includes archived hosted measurements for 59 IDs and SDK or checkpoint comparisons for 77 IDs. Together they cover 111 distinct IDs. The evaluation gives per-model counts, the previous baseline, and separate comparisons against archived provider usage. [Nova 2 Lite input and reply measurements](docs/nova2-recordings.md) · [Gemini Live and Sonar](docs/live-and-sonar.md) · [Grok word boundaries](docs/grok-words-and-remaining-models.md) · [Evidence for the previous 16 changes](docs/specialist-validation.md) · [Common-prompt results and limits](docs/proxy-coverage.md) · [Diagnostic and embedding results](docs/diagnostic-validation.md) · [Hosted tokenizer comparisons](docs/hosted-validation.md) · [Gemini 4 and Qwen Max comparisons](docs/gemini4-and-qwen.md) · [Recent GPT, MiniMax and Gemini measurements](docs/frontier-validation.md) · [Qwen Character, Qwen Flash and Gemini alias measurements](docs/qwen-character-and-gemini-aliases.md) · [Claude and Gemini reconstruction](docs/reconstruction.md)
 
-**37 IDs** have documented image formulas. GPT models use model-specific tile or patch rules and detail levels. Claude uses the applicable 28-pixel patch tier. **23 IDs** support native PDFs. Claude combines local text extraction with a visual allowance of 1,568 tokens per page. Gemini 2.5 uses 258 tokens per page for default native PDF processing. Unsupported model/modality combinations return an error. [Accounting rules and sources](docs/architecture.md)
+**38 IDs** have documented image formulas. GPT models use model-specific tile or patch rules and detail levels. Claude uses the applicable 28-pixel patch tier. **24 IDs** support native PDFs. Claude combines local text extraction with a visual allowance of 1,568 tokens per page. Gemini 2.5 uses 258 tokens per page for default native PDF processing. Gemini Embedding 2 counts 258 tokens per image or PDF page with OCR off and estimates 25 audio tokens per second. [Embedding request replays](docs/speech-and-frontier.md#gemini-embedding-2) Unsupported model/modality combinations return an error. [Accounting rules and sources](docs/architecture.md)
 
 ## Count one user message
 
@@ -93,7 +93,7 @@ At 10 seconds, Salesforce SOV-Transcribe-1 consumes 375 input audio positions an
 
 Muse Spark Open counts 125 audio positions for ten seconds of mono 24 kHz audio. Distil-Whisper Large v3 and v3.5 count 1,500 positions for one padded 30-second window. [Muse Spark Open and Distil-Whisper verification](docs/speech-and-frontier.md#muse-spark-open-and-distil-whisper)
 
-Rust exposes `Counter::audio` and `Counter::wav_file`. Node exposes `audio` and `wavFile`. Whisper Large v3 and Large v3 Turbo count transcript tokens and the 1,500 encoder positions in one padded window of up to 30 seconds. [Whisper verification](docs/speech-and-frontier.md#whisper-large-v3-and-large-v3-turbo) NVIDIA Parakeet TDT v2 and v3 count transcript tokens and valid audio encoder positions with their checkpoint frontends. [Parakeet examples and measurements](docs/speech-and-frontier.md#nvidia-parakeet-tdt) The 74 audio-capable IDs cover 65 input and 33 output profiles across OpenAI, Gemini, Qwen, Fish, Mistral, NVIDIA, Salesforce, Gradium, Meta, Distil-Whisper and Xiaomi. At 10 seconds, Voxtral Small Transcribe 3 estimates 125 audio positions, while the Voxtral Small 2507 processor pads the clip to 375. [Voxtral examples and processor tests](docs/voxtral.md) The Gemini audio-understanding profile targets the Gemini Developer API. Qwen Omni 3.8 uses the default mono processing mode. Each result identifies the counting method. [Audio directions by model](docs/models.md#audio) · [Qwen rates, Gemini measurements and a cross-provider text comparison](docs/multimodal-recordings.md) · [Speech rules, Amazon Ergo and Artificial Analysis coverage](docs/speech-and-frontier.md)
+Rust exposes `Counter::audio` and `Counter::wav_file`. Node exposes `audio` and `wavFile`. Whisper Large v3 and Large v3 Turbo count transcript tokens and the 1,500 encoder positions in one padded window of up to 30 seconds. [Whisper verification](docs/speech-and-frontier.md#whisper-large-v3-and-large-v3-turbo) NVIDIA Parakeet TDT v2 and v3 count transcript tokens and valid audio encoder positions with their checkpoint frontends. [Parakeet examples and measurements](docs/speech-and-frontier.md#nvidia-parakeet-tdt) Cohere Transcribe counts valid encoder positions and Gemma 4 E2B, E4B and 12B count audio placeholders. [Shared processor comparisons](docs/speech-and-frontier.md#cohere-transcribe-and-gemma-4) The 79 audio-capable IDs cover 70 input and 33 output profiles across OpenAI, Gemini, Qwen, Fish, Mistral, NVIDIA, Salesforce, Gradium, Meta, Distil-Whisper, Xiaomi, Google Gemma and Cohere. At 10 seconds, Voxtral Small Transcribe 3 estimates 125 audio positions, while the Voxtral Small 2507 processor pads the clip to 375. [Voxtral examples and processor tests](docs/voxtral.md) The Gemini audio-understanding profile targets the Gemini Developer API. Qwen Omni 3.8 uses the default mono processing mode. Each result identifies the counting method. [Audio directions by model](docs/models.md#audio) · [Qwen rates, Gemini measurements and a cross-provider text comparison](docs/multimodal-recordings.md) · [Speech rules, Amazon Ergo and Artificial Analysis coverage](docs/speech-and-frontier.md)
 
 ## Provision an open tokenizer
 
@@ -112,8 +112,8 @@ Run the host packaging command from the repository root with Rust, a C++ toolcha
 
 ```sh
 python3 scripts/package_native.py
-python3 -m pip install dist/lexcount_native-1.24.0-*.whl
-npm install ./dist/lexcount-native-1.24.0-*.tgz
+python3 -m pip install dist/lexcount_native-1.25.0-*.whl
+npm install ./dist/lexcount-native-1.25.0-*.tgz
 ```
 
 Install the wheel or tarball matching the consuming machine. Deployment from the wheel requires Python 3.10+. The Node package uses Koffi. A source checkout can also load a separately built shared library through the `library` constructor option or `LEXCOUNT_LIBRARY`.

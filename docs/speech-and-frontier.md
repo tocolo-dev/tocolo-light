@@ -1,6 +1,6 @@
 # Speech and recent model coverage
 
-The current catalog has 74 audio-capable IDs. [See each supported direction and unit](models.md#audio)
+The current catalog has 79 audio-capable IDs. [See each supported direction and unit](models.md#audio)
 
 Version 1.12.0 adds local audio counting for 24 identifiers. Seventeen accept audio input and twenty support audio output. Count each contiguous clip once, using its PCM frames per channel and sample rate. For a stream, accumulate frames before rounding. WAV files supply those numbers from their header. Audio calculations work with an empty tokenizer cache. Version 1.13.0 extended this to 52 identifiers. Version 1.15.0 covers 61, including two October releases on the Artificial Analysis transcription leaderboard. [Voxtral audio accounting](voxtral.md) [Current identifiers and directions](models.md#audio) · [Additional Qwen and Gemini measurements](multimodal-recordings.md)
 
@@ -157,4 +157,41 @@ To replay with Python 3.11+, PyTorch and TorchAudio 2.10.0, first build the rele
 ```sh
 python scripts/fetch_tokenizer.py mimo-v2.6-flash --cache ./tokenizers
 python scripts/verify_mimo.py --cache ./tokenizers --sources ./sources --fetch --output mimo.json
+```
+
+## Cohere Transcribe and Gemma 4
+
+Artificial Analysis tracks Cohere Transcribe on its offline speech recognition board. The checkpoint publishes a transcript tokenizer and a Conformer acoustic encoder. The library also supports the three instruction-tuned Gemma 4 checkpoints that Google identifies as accepting audio. All four accept 16 kHz mono input and return a count from the sample length alone. [Artificial Analysis transcription leaderboard](https://artificialanalysis.ai/speech-to-text/non-streaming) · [Cohere model card](https://huggingface.co/CohereLabs/cohere-transcribe-03-2026) · [Google’s model card](https://huggingface.co/google/gemma-4-12B-it)
+
+| Checkpoint | Quantity | 10 seconds | Clip handling |
+| --- | --- | ---: | --- |
+| `CohereLabs/cohere-transcribe-03-2026` | Valid encoder positions | 125 | Accepts one chunk up to 35 seconds. For longer recordings, count each energy-based split produced by the processor. |
+| `google/gemma-4-E2B-it` and `google/gemma-4-E4B-it` | Audio placeholders in the language model input | 250 | The default processor retains at most the first 30 seconds of a clip. The first position appears at sample 161. |
+| `google/gemma-4-12B-it` | Audio placeholders in the language model input | 250 | Counts each group of 640 samples, rounding up. The library enforces Google's 30-second model limit. |
+
+We tested the same 65 waveform lengths on each checkpoint. E2B and E4B matched the placeholder IDs in all 65 processor outputs. For 12B, all 55 supported lengths matched. Its processor emitted positions for all ten longer inputs even though the model card specifies a 30-second window. For Cohere, all 63 single-chunk counts matched the Transformers encoder attention mask. Two longer recordings required multiple chunks. These units measure acoustic input. A transcription’s length depends on the actual words produced. [Waveform measurements and out-of-range cases](gemma-cohere-audio-results.json)
+
+For transcript or prompt text, the four raw counters matched their published tokenizer JSON on all 137 shared inputs per checkpoint. Cohere’s separately installed JSON has Git blob ID `1f12795ce362a755e87b129659019dacab0b5898` in both the original and the public copy. Cohere also distributes a standalone SentencePiece file. On the two-code-point input U+FFFD U+0743, it gives four tokens and the published JSON gives two. Select the checkpoint according to the tokenizer your application loads. [Text comparisons](featured-text-results.json) · [Original Cohere files](https://huggingface.co/CohereLabs/cohere-transcribe-03-2026/tree/d552dadc2922ba6f6c1f994f8db904d52dcaf942) · [Public copy of the JSON](https://huggingface.co/huggingface-mic/cohere-transcribe-03-2026-ungated-mic/tree/eaae4c2d36454a1d93da6f35f318dcc48420bd96)
+
+Use Transformers 5.26.0, PyTorch, torchvision, Pillow and NumPy for the reference processors. The replay downloads the pinned configuration and tokenizer files on its first run. Set `LEXCOUNT_LIBRARY` to the release library and omit `--fetch` to repeat from disk.
+
+```sh
+python scripts/verify_gemma_cohere_audio.py --sources ./speech --fetch --output ./gemma-cohere-audio-results.json
+```
+
+## Gemini Embedding 2
+
+For `gemini-embedding-2`, count each image or rendered PDF page as 258 tokens. The PDF operation covers the default visual contribution with OCR disabled. It accepts up to six pages. For audio, the library estimates 25 tokens per second and rounds up once per clip, up to 180 seconds. These operations count individual inputs. In a combined request, Google applies one shared context limit of 8,192 tokens. [Google’s modality rules and limits](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/embeddings/get-multimodal-embeddings)
+
+| Recorded input | Local count | Reported count |
+| --- | ---: | ---: |
+| 88,800 PCM frames at 24 kHz, 3.7 seconds | 93 | 93 |
+| One-page PDF, no OCR | 258 | 258 |
+| PNG with the caption “The Ruby logo” | 258 image + 3 text | 261 on both routes |
+| Two English texts in one batch | 4 + 2 | 6 on both Google surfaces |
+
+RubyLLM recorded the audio and PDF on Google through OpenRouter. Its Gemini Developer API recording of the same PNG supplies the image and text breakdown. Braintrust supplies the separate text batch on the Developer API and Vertex. One clip establishes agreement at this duration. The precise rounding on other fractional durations remains unmeasured. [Measurements, hashes and fixture paths](embedding-media-results.json) · [RubyLLM archive](https://github.com/crmne/ruby_llm/tree/968f2a73b74e8f13c5e3ec08fb6e0bf07fe47661/spec/fixtures/vcr_cassettes) · [Braintrust archive](https://github.com/braintrustdata/braintrust-sdk-python/tree/f626c6fd4e630ed544606f6db16c79650008cc8d/py/src/braintrust/integrations/google_genai/cassettes/latest)
+
+```sh
+python scripts/score_embedding_media.py --ruby ./ruby_llm --braintrust ./braintrust-sdk-python --cache ./tokenizers --output ./embedding-media-results.json
 ```

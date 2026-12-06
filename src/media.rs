@@ -117,6 +117,19 @@ impl Counter {
                 }
                 claude(w, h, rule == ClaudeHigh)
             }
+            GeminiEmbedding => {
+                if w > 16_384 || h > 16_384 {
+                    return Err(Error::Invalid(
+                        "Gemini Embedding 2 supports images up to 16384 pixels per side".into(),
+                    ));
+                }
+                if detail != Detail::Auto {
+                    return Err(Error::Unsupported(
+                        "Gemini Embedding 2 uses fixed image resolution".into(),
+                    ));
+                }
+                258
+            }
             Tile85 => tiled(w, h, detail, 85, 170)?,
             Tile70 => tiled(w, h, detail, 70, 140)?,
             Tile75 => tiled(w, h, detail, 75, 150)?,
@@ -151,7 +164,15 @@ impl Counter {
         if pages.is_empty() {
             return Err(Error::Invalid("empty PDF page tree".into()));
         }
-        if rule == crate::PdfRule::Gemini25 {
+        if rule == crate::PdfRule::GeminiEmbedding && pages.len() > 6 {
+            return Err(Error::Invalid(
+                "Gemini Embedding 2 accepts up to six PDF pages".into(),
+            ));
+        }
+        if matches!(
+            rule,
+            crate::PdfRule::Gemini25 | crate::PdfRule::GeminiEmbedding
+        ) {
             let visual = 258 * pages.len() as u64;
             return Ok(PdfCount {
                 tokens: visual,

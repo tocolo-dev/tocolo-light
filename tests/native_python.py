@@ -58,6 +58,10 @@ for model in json.loads((fixtures.parents[1] / "data" / "models.json").read_byte
                 "rate20": 20,
                 "rate25": 25,
                 "rate32": 32,
+                "gemini_embedding": 25,
+                "cohere_transcribe": 13,
+                "gemma4_conformer": 25,
+                "gemma4_unified": 25,
                 "qwen_tts_next": 200,
                 "qwen7": 7,
                 "qwen12_5": 13,
@@ -115,3 +119,17 @@ with Counter("claude-fable-5-2") as model:
         "proxy_tokens": 24,
     }
     assert model.user_message(text, profile)["tokens"] == 25
+
+with Counter("gemini-embedding-2") as embedding:
+    assert embedding.audio(88800, 24000, "input")["tokens"] == 93
+    assert embedding.image(128, 128)["tokens"] == 258
+    assert embedding.pdf(fixtures / "two-pages.pdf")["tokens"] == 516
+
+for checkpoint, expected in (
+    ("CohereLabs/cohere-transcribe-03-2026", 1),
+    ("google/gemma-4-E2B-it", 0),
+    ("google/gemma-4-E4B-it", 0),
+    ("google/gemma-4-12B-it", 1),
+):
+    with Counter(checkpoint) as counter:
+        assert counter.audio(160, 16000, "input")["tokens"] == expected

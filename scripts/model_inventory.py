@@ -56,6 +56,7 @@ lines = [
 audio_labels = {
     "rate10": "10 tokens/s",
     "rate20": "20 tokens/s",
+    "gemini_embedding": "25 tokens/s, up to 180 s",
     "rate25": "25 tokens/s",
     "rate32": "Gemini Developer API, 32 tokens/s",
     "qwen_tts_next": "200 tokens/s of original generated audio",
@@ -67,6 +68,9 @@ audio_labels = {
     "nemotron_transcribe": "One input position per eight complete 10 ms mel frames, final group rounded up",
     "parakeet_nemo_v2": "Valid encoder positions, checkpoint NeMo frontend",
     "parakeet_transformers_v3": "Valid encoder positions, checkpoint Transformers frontend",
+    "cohere_transcribe": "Valid encoder positions per 16 kHz chunk up to 35 s",
+    "gemma4_conformer": "Audio placeholder positions, truncated at 30 s",
+    "gemma4_unified": "One audio placeholder per 640 samples at 16 kHz, rounded up, up to 30 s",
     "whisper_window": "1,500 encoder positions per submitted window of up to 30 s",
     "sov_transcribe": "375 positions per 30 s window, one window minimum",
     "phonon_latents": "Estimated generated latent frames, 12.5/s",

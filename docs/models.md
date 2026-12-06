@@ -1,6 +1,6 @@
 # Model inventory
 
-The catalog contains 387 case-sensitive IDs. The cohort column identifies the 152 IDs that used the generic estimator in 1.1.0. An external tokenizer must be installed to use its counts. The two diagnostic columns show exact matches divided by comparisons on the same 50 strings. One compares with a provider SDK or checkpoint, the other with archived hosted usage. A dash means the corresponding evidence is unavailable in this suite. [Diagnostic measurements](diagnostic-validation.md) · [Validation by model](proxy-coverage.md) · [Artifact hashes, revisions and terms](../data/artifacts.json)
+The catalog contains 390 case-sensitive IDs. The cohort column identifies the 152 IDs that used the generic estimator in 1.1.0. An external tokenizer must be installed to use its counts. The two diagnostic columns show exact matches divided by comparisons on the same 50 strings. One compares with a provider SDK or checkpoint, the other with archived hosted usage. A dash means the corresponding evidence is unavailable in this suite. [Diagnostic measurements](diagnostic-validation.md) · [Validation by model](proxy-coverage.md) · [Artifact hashes, revisions and terms](../data/artifacts.json)
 
 ## Audio
 
@@ -8,6 +8,7 @@ Rules apply to a single contiguous clip. [Units, sources and limits](speech-and-
 
 | Identifier | Audio input | Audio output |
 | --- | --- | --- |
+| `CohereLabs/cohere-transcribe-03-2026` | Valid encoder positions per 16 kHz chunk up to 35 s | — |
 | `Qwen/Qwen3-ASR-0.6B-hf` | Encoder positions | — |
 | `Qwen/Qwen3-ASR-1.7B-hf` | Encoder positions | — |
 | `XiaomiMiMo/MiMo-V2.6-Flash-RL` | SGLang audio patch positions at 24 kHz | — |
@@ -43,6 +44,10 @@ Rules apply to a single contiguous clip. [Units, sources and limits](speech-and-
 | `gemini-4-live` | 25 tokens/s | 25 tokens/s |
 | `gemini-4-live-translate` | 25 tokens/s | 25 tokens/s |
 | `gemini-4-neon` | Gemini Developer API, 32 tokens/s | — |
+| `gemini-embedding-2` | 25 tokens/s, up to 180 s | — |
+| `google/gemma-4-12B-it` | One audio placeholder per 640 samples at 16 kHz, rounded up, up to 30 s | — |
+| `google/gemma-4-E2B-it` | Audio placeholder positions, truncated at 30 s | — |
+| `google/gemma-4-E4B-it` | Audio placeholder positions, truncated at 30 s | — |
 | `gpt-4o-mini-tts` | — | 25 tokens/s |
 | `gpt-audio-1.5` | — | 20 tokens/s |
 | `gpt-audio-mini` | — | 20 tokens/s |
@@ -146,12 +151,12 @@ These IDs support one text-only user message. Eighteen Claude identifiers use th
 | [anthropic](#anthropic) | 20 | 0 |
 | [BAAI](#baai) | 4 | 0 |
 | [baidu](#baidu) | 1 | 0 |
-| [cohere](#cohere) | 19 | 0 |
+| [cohere](#cohere) | 20 | 0 |
 | [deepseek](#deepseek) | 4 | 0 |
 | [deepseek-ai](#deepseek-ai) | 7 | 0 |
 | [distil-whisper](#distil-whisper) | 2 | 0 |
 | [fishaudio](#fishaudio) | 1 | 0 |
-| [google](#google) | 53 | 10 |
+| [google](#google) | 55 | 10 |
 | [gradium](#gradium) | 1 | 0 |
 | [HuggingFaceTB](#huggingfacetb) | 1 | 0 |
 | [inclusionAI](#inclusionai) | 1 | 0 |
@@ -296,6 +301,7 @@ These IDs support one text-only user message. Eighteen Claude identifiers use th
 
 | Identifier | Task | Text method | External tokenizer | In cohort | SDK or checkpoint | Hosted |
 | --- | --- | --- | --- | --- | ---: | ---: |
+| `CohereLabs/cohere-transcribe-03-2026` | speech_recognition | Published tokenizer | `CohereLabs/cohere-transcribe-03-2026` | — | [50/50 checkpoint](featured-text-results.json) | — |
 | `c4ai-aya-expanse-32b` | generation | [Published tokenizer](https://docs.cohere.com/docs/tokens-and-tokenizers) | `cohere-public/c4ai-aya-expanse-32b` | Yes | 50/50 | — |
 | `c4ai-aya-vision-32b` | generation | [Published tokenizer](https://docs.cohere.com/docs/tokens-and-tokenizers) | `cohere-public/c4ai-aya-vision-32b` | Yes | 50/50 | — |
 | `command-a-03-2025` | generation | [Published tokenizer](https://docs.cohere.com/docs/tokens-and-tokenizers) | `cohere-public/command-a-03-2025` | Yes | 50/50 | — |
@@ -405,8 +411,10 @@ These IDs support one text-only user message. Eighteen Claude identifiers use th
 | `gemini-pro-latest` | reasoning | [Configured from gemini-3.1-pro-preview](https://github.com/agentjido/req_llm/tree/d1acc6d278ac2fe20ab01dc9226efdc5513f0d3f/test/support/fixtures/google/gemini_pro_latest) | `google/gemma-4-E4B-it` | Yes | — | — |
 | `gemma-4-26b-a4b-it` | reasoning | [Checkpoint or SDK reference](https://huggingface.co/google/gemma-4-26B-A4B-it/tree/4d7ae4984b7db7de8f8457170b3f1a419ee76d52) | `google/gemma-4-26B-A4B-it` | Yes | 50/50 | 48/50 |
 | `gemma-4-31b-it` | reasoning | Published tokenizer | `google/gemma-4-31B-it` | — | — | — |
+| `google/gemma-4-12B-it` | generation | Published tokenizer | `google/gemma-4-12B-it` | — | [50/50 checkpoint](featured-text-results.json) | — |
 | `google/gemma-4-31B-it` | generation | Published tokenizer | `google/gemma-4-31B-it` | — | — | — |
-| `google/gemma-4-E4B-it` | generation | Published tokenizer | `google/gemma-4-E4B-it` | — | — | — |
+| `google/gemma-4-E2B-it` | generation | Published tokenizer | `google/gemma-4-E2B-it` | — | [50/50 checkpoint](featured-text-results.json) | — |
+| `google/gemma-4-E4B-it` | generation | Published tokenizer | `google/gemma-4-E4B-it` | — | [50/50 checkpoint](featured-text-results.json) | — |
 
 ## gradium
 
