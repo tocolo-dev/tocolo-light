@@ -35,7 +35,7 @@ fn single_user_counts_match_complete_checkpoint_templates() {
         .sum();
     assert_eq!(
         models().iter().filter(|m| m.single_user).count(),
-        routes.len() + mistral_routes + 48 // 37 existing hosted profiles and 11 additional Kimi profiles.
+        routes.len() + mistral_routes + 71 // 37 hosted + 11 Kimi + 10 Gemma 4 + 2 LiquidAI LFM + 11 Qwen3.5/3.8 profiles.
     );
     for (id, row) in routes {
         let c = Counter::new(
@@ -572,5 +572,177 @@ fn kimi_image_counts_use_checkpoint_patch_limits() {
             ));
             assert!(matches!(c.user_message("Hello"), Err(Error::Artifact(_))));
         }
+    }
+}
+
+#[test]
+#[ignore = "requires the pinned Gemma 4, LiquidAI LFM, and Qwen3.5/3.8 tokenizers"]
+fn gemma4_lfm_and_qwen35_38_templates_match_pinned_jinja() {
+    use lexcount::{ContentPart, Message, Request, Role};
+    let cache = std::env::var("LEXCOUNT_TEST_CACHE").unwrap();
+    let opts = || Options {
+        cache: Some(Path::new(&cache)),
+        exact_text: false,
+    };
+    let samples = [
+        "",
+        "Hello world",
+        "  leading and trailing \n\t",
+        "日本語とEnglishと🚀",
+        "fn main() {\n    println!(\"hi\");\n}",
+    ];
+    let trim = |c: char| c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c);
+
+    // 1. Gemma 4 E2B/E4B (no empty thought block) and 12B/26B/31B (empty thought block).
+    for (id, suffix, expected_quality) in [
+        ("google/gemma-4-E2B-it", "", Quality::Exact),
+        ("gemma-4-e2b-it", "", Quality::Estimate),
+        ("google/gemma-4-E4B-it", "", Quality::Exact),
+        (
+            "google/gemma-4-12B-it",
+            "<|channel>thought\n<channel|>",
+            Quality::Exact,
+        ),
+        (
+            "gemma-4-12b-it",
+            "<|channel>thought\n<channel|>",
+            Quality::Estimate,
+        ),
+        (
+            "google/gemma-4-26B-A4B-it",
+            "<|channel>thought\n<channel|>",
+            Quality::Exact,
+        ),
+        (
+            "google/gemma-4-31B-it",
+            "<|channel>thought\n<channel|>",
+            Quality::Exact,
+        ),
+    ] {
+        let c = Counter::new(id, opts()).unwrap();
+        assert!(c.model().single_user, "{id}");
+        for s in samples {
+            let trimmed = s.trim_matches(trim);
+            let full = format!("<bos><|turn>user\n{trimmed}<turn|>\n<|turn>model\n{suffix}");
+            let expected = c.text(&full).unwrap().tokens;
+            let got = c.user_message(s).unwrap();
+            assert_eq!(got.tokens, expected, "single_user {id} {s:?}");
+            assert_eq!(got.quality, expected_quality, "quality {id}");
+        }
+    }
+
+    // Multi-turn Gemma 4 request matches exact Jinja rendering and does not hijack hosted Gemini 3.1.
+    let g4_12b = Counter::new("google/gemma-4-12B-it", opts()).unwrap();
+    let req = Request {
+        system: Some(vec![ContentPart::Text {
+            text: " Be concise. ".into(),
+        }]),
+        messages: vec![
+            Message::text(Role::User, " Hi "),
+            Message {
+                role: Role::Assistant,
+                name: None,
+                content: vec![ContentPart::Text {
+                    text: "Hello!".into(),
+                }],
+                tool_calls: Vec::new(),
+                tool_call_id: None,
+                reasoning_content: Some("short greeting".into()),
+            },
+            Message::text(Role::User, "2+2?"),
+        ],
+        tools: Vec::new(),
+        response_format: None,
+    };
+    let expected_multi = g4_12b
+        .text(
+            "<bos><|turn>system\nBe concise.<turn|>\n\
+             <|turn>user\nHi<turn|>\n\
+             <|turn>model\n<|channel>thought\nshort greeting<channel|>Hello!<turn|>\n\
+             <|turn>user\n2+2?<turn|>\n\
+             <|turn>model\n<|channel>thought\n<channel|>",
+        )
+        .unwrap()
+        .tokens;
+    let rc = g4_12b.count_request(&req).unwrap();
+    assert_eq!(rc.total, expected_multi);
+    assert_eq!(rc.quality, Quality::Exact);
+    assert!(rc.method.starts_with("request:gemma4_chat/"));
+
+    let gemini31 = Counter::new("gemini-3.1-pro-preview", opts()).unwrap();
+    assert!(!gemini31.model().single_user);
+    assert!(
+        gemini31
+            .count_request(&req)
+            .unwrap()
+            .method
+            .starts_with("google_genai/")
+    );
+
+    // 2. LiquidAI LFM3-1.7B & LFM2.5-24B-A2B.
+    for id in ["LiquidAI/LFM3-1.7B", "LiquidAI/LFM2.5-24B-A2B"] {
+        let c = Counter::new(id, opts()).unwrap();
+        assert!(c.model().single_user, "{id}");
+        for s in samples {
+            let full = format!(
+                "<|startoftext|><|im_start|>user\n{s}<|im_end|>\n<|im_start|>assistant\n<think>"
+            );
+            let expected = c.text(&full).unwrap().tokens;
+            let got = c.user_message(s).unwrap();
+            assert_eq!(got.tokens, expected, "single_user {id} {s:?}");
+            assert_eq!(got.quality, Quality::Exact);
+        }
+        let multi = c.count_request(&req).unwrap();
+        let expected_lfm = c
+            .text(
+                "<|startoftext|><|im_start|>system\n Be concise. <|im_end|>\n\
+                 <|im_start|>user\n Hi <|im_end|>\n\
+                 <|im_start|>assistant\n<think>short greeting</think>Hello!<|im_end|>\n\
+                 <|im_start|>user\n2+2?<|im_end|>\n\
+                 <|im_start|>assistant\n<think>",
+            )
+            .unwrap()
+            .tokens;
+        assert_eq!(multi.total, expected_lfm, "multi_turn {id}");
+        assert_eq!(multi.quality, Quality::Exact);
+        assert!(multi.method.starts_with("request:lfm_chat/"));
+    }
+
+    // 3. Qwen3.5 small (0.8B/2B: enable_thinking=false by default) and standard (4B/9B/27B/397B: true by default).
+    for (id, tail, expected_quality) in [
+        (
+            "Qwen/Qwen3.5-0.8B",
+            "<think>\n\n</think>\n\n",
+            Quality::Exact,
+        ),
+        ("Qwen/Qwen3.5-2B", "<think>\n\n</think>\n\n", Quality::Exact),
+        ("Qwen/Qwen3.5-4B", "<think>\n", Quality::Exact),
+        ("Qwen/Qwen3.5-9B", "<think>\n", Quality::Exact),
+        ("Qwen/Qwen3.5-27B", "<think>\n", Quality::Exact),
+        ("qwen3.5-27b", "<think>\n", Quality::Estimate),
+        ("Qwen/Qwen3.5-397B-A17B", "<think>\n", Quality::Exact),
+    ] {
+        let c = Counter::new(id, opts()).unwrap();
+        assert!(c.model().single_user, "{id}");
+        for s in samples {
+            let trimmed = s.trim_matches(trim);
+            let full =
+                format!("<|im_start|>user\n{trimmed}<|im_end|>\n<|im_start|>assistant\n{tail}");
+            let expected = c.text(&full).unwrap().tokens;
+            let got = c.user_message(s).unwrap();
+            assert_eq!(got.tokens, expected, "single_user {id} {s:?}");
+            assert_eq!(got.quality, expected_quality, "quality {id}");
+        }
+    }
+
+    // 4. Qwen3.8-27B matches Qwen3.8-Flash-Next (same tokenizer & identical chat_template.jinja SHA-256).
+    let q38_27b = Counter::new("Qwen/Qwen3.8-27B", opts()).unwrap();
+    let q38_flash = Counter::new("Qwen/Qwen3.8-Flash-Next", opts()).unwrap();
+    for s in samples {
+        assert_eq!(
+            q38_27b.user_message(s).unwrap().tokens,
+            q38_flash.user_message(s).unwrap().tokens,
+            "Qwen3.8-27B vs Qwen3.8-Flash-Next {s:?}"
+        );
     }
 }

@@ -395,12 +395,12 @@ impl Counter {
         if self.model().backend == Backend::Claude {
             return anthropic::count_canonical(self, request);
         }
-        if self.model().provider == "google" {
-            return gemini::count_canonical(self, request);
-        }
         if let Some(result) = templates::count_open_weight_canonical(self, request, need_text_split)
         {
             return result;
+        }
+        if self.model().provider == "google" {
+            return gemini::count_canonical(self, request);
         }
         if self.model().provider == "openai"
             || matches!(

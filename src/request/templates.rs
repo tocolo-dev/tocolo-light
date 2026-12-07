@@ -15,6 +15,8 @@ pub enum TemplateStyle {
     Gemini4Vertex,
     DeepseekV4_1,
     Glm5Flash,
+    Gemma4,
+    LfmChat,
 }
 
 #[derive(Debug, Clone, Copy, Deserialize)]
@@ -58,7 +60,8 @@ pub(crate) fn has_concatenated_template(counter: &Counter) -> bool {
             | TemplateStyle::Glm5Flash
             | TemplateStyle::KimiK2
             | TemplateStyle::KimiK3
-    )
+            | TemplateStyle::LfmChat
+    ) || (matches!(template.style, TemplateStyle::Gemma4) && counter.model().single_user)
 }
 
 pub(crate) fn count_open_weight_canonical(
@@ -88,6 +91,13 @@ pub(crate) fn count_open_weight_canonical(
             false,
             need_text_split,
         )),
+        TemplateStyle::Gemma4 if counter.model().single_user => Some(count_gemma4(
+            counter,
+            request,
+            template.fixed_tokens,
+            need_text_split,
+        )),
+        TemplateStyle::LfmChat => Some(count_lfm_chat(counter, request, need_text_split)),
         _ => None,
     }
 }
@@ -458,6 +468,248 @@ fn count_mistral(counter: &Counter, request: &Request) -> Result<RequestCount, E
     })
 }
 
+fn count_gemma4(
+    counter: &Counter,
+    request: &Request,
+    fixed_tokens: u64,
+    need_text_split: bool,
+) -> Result<RequestCount, Error> {
+    if !counter.has_hf_engine() {
+        return Err(Error::Artifact(format!(
+            "install the tokenizer for {} to count multi-turn chat",
+            counter.model().id
+        )));
+    }
+    let trim = |c: char| c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c);
+    let mut breakdown = CountBreakdown::default();
+    let mut warnings = Vec::new();
+    let mut rendered = String::from("<bos>");
+    let mut raw_text = 0u64;
+
+    let mut msg_start = 0usize;
+    if let Some(sys) = &request.system {
+        let mut sys_text = String::new();
+        for p in sys {
+            match p {
+                crate::request::ContentPart::Text { text } => {
+                    if need_text_split {
+                        raw_text += counter.text_tokens(text)?;
+                    }
+                    sys_text.push_str(text);
+                }
+                other => count_part(counter, other, &mut breakdown, &mut warnings)?,
+            }
+        }
+        rendered.push_str("<|turn>system\n");
+        rendered.push_str(sys_text.trim_matches(trim));
+        rendered.push_str("<turn|>\n");
+    } else if let Some(first) = request.messages.first()
+        && matches!(first.role, Role::System | Role::Developer)
+    {
+        let mut sys_text = String::new();
+        for p in &first.content {
+            match p {
+                crate::request::ContentPart::Text { text } => {
+                    if need_text_split {
+                        raw_text += counter.text_tokens(text)?;
+                    }
+                    sys_text.push_str(text);
+                }
+                other => count_part(counter, other, &mut breakdown, &mut warnings)?,
+            }
+        }
+        rendered.push_str("<|turn>system\n");
+        rendered.push_str(sys_text.trim_matches(trim));
+        rendered.push_str("<turn|>\n");
+        msg_start = 1;
+    }
+
+    for msg in &request.messages[msg_start..] {
+        let role = match msg.role {
+            Role::Assistant => "model",
+            Role::System | Role::Developer => "system",
+            Role::User | Role::Tool => "user",
+        };
+        rendered.push_str("<|turn>");
+        rendered.push_str(role);
+        rendered.push('\n');
+        if msg.role == Role::Assistant
+            && let Some(reasoning) = &msg.reasoning_content
+        {
+            rendered.push_str("<|channel>thought\n");
+            rendered.push_str(reasoning);
+            rendered.push_str("<channel|>");
+        }
+        let mut msg_text = String::new();
+        for p in &msg.content {
+            match p {
+                crate::request::ContentPart::Text { text } => {
+                    if need_text_split {
+                        raw_text += counter.text_tokens(text)?;
+                    }
+                    msg_text.push_str(text);
+                }
+                other => count_part(counter, other, &mut breakdown, &mut warnings)?,
+            }
+        }
+        if msg.role == Role::Tool {
+            rendered.push_str("<|tool_response>");
+            rendered.push_str(&msg_text);
+            rendered.push_str("<tool_response|>");
+        } else if msg.role == Role::Assistant {
+            rendered.push_str(&msg_text);
+        } else {
+            rendered.push_str(msg_text.trim_matches(trim));
+        }
+        for call in &msg.tool_calls {
+            let chunk = format!("<|call>call:{}{{{}}}<call|>", call.name, call.arguments);
+            breakdown.tools += counter.text_tokens(&chunk)?;
+        }
+        rendered.push_str("<turn|>\n");
+    }
+
+    rendered.push_str("<|turn>model\n");
+    // Larger Gemma 4 checkpoints (12B/26B/31B) append empty thought tags when enable_thinking=false.
+    if fixed_tokens == 9 {
+        rendered.push_str("<|channel>thought\n<channel|>");
+    }
+
+    let rendered_tokens = counter.text_tokens(&rendered)?;
+    breakdown.text = raw_text.min(rendered_tokens);
+    breakdown.framing = rendered_tokens.saturating_sub(breakdown.text);
+    if !request.tools.is_empty() {
+        breakdown.tools += crate::request::openai::count_tool_definitions(counter, &request.tools)?;
+    }
+    if let Some(schema) = &request.response_format {
+        breakdown.response_format = counter.text_tokens(&schema.to_string())?;
+    }
+    let repo = counter.model().artifact.as_deref();
+    let exact_template = repo == Some(counter.model().id.as_str())
+        && request.tools.is_empty()
+        && request.response_format.is_none()
+        && request
+            .messages
+            .iter()
+            .all(|m| m.tool_calls.is_empty() && m.role != Role::Tool)
+        && breakdown.images == 0
+        && breakdown.audio == 0
+        && breakdown.pdf == 0
+        && breakdown.video == 0;
+    Ok(RequestCount {
+        total: breakdown.total(),
+        quality: if exact_template {
+            Quality::Exact
+        } else {
+            Quality::Estimate
+        },
+        method: format!("request:gemma4_chat/{}", counter.text_method()),
+        breakdown,
+        warnings,
+    })
+}
+
+fn count_lfm_chat(
+    counter: &Counter,
+    request: &Request,
+    need_text_split: bool,
+) -> Result<RequestCount, Error> {
+    if !counter.has_hf_engine() {
+        return Err(Error::Artifact(format!(
+            "install the tokenizer for {} to count multi-turn chat",
+            counter.model().id
+        )));
+    }
+    let mut breakdown = CountBreakdown::default();
+    let mut warnings = Vec::new();
+    let mut rendered = String::from("<|startoftext|>");
+    let mut raw_text = 0u64;
+
+    if let Some(sys) = &request.system {
+        rendered.push_str("<|im_start|>system\n");
+        for p in sys {
+            match p {
+                crate::request::ContentPart::Text { text } => {
+                    if need_text_split {
+                        raw_text += counter.text_tokens(text)?;
+                    }
+                    rendered.push_str(text);
+                }
+                other => count_part(counter, other, &mut breakdown, &mut warnings)?,
+            }
+        }
+        rendered.push_str("<|im_end|>\n");
+    }
+    for msg in &request.messages {
+        let role = match msg.role {
+            Role::Developer => "system",
+            other => other.as_str(),
+        };
+        rendered.push_str("<|im_start|>");
+        rendered.push_str(role);
+        rendered.push('\n');
+        if msg.role == Role::Assistant
+            && let Some(reasoning) = &msg.reasoning_content
+        {
+            rendered.push_str("<think>");
+            rendered.push_str(reasoning);
+            rendered.push_str("</think>");
+        }
+        for p in &msg.content {
+            match p {
+                crate::request::ContentPart::Text { text } => {
+                    if need_text_split {
+                        raw_text += counter.text_tokens(text)?;
+                    }
+                    rendered.push_str(text);
+                }
+                other => count_part(counter, other, &mut breakdown, &mut warnings)?,
+            }
+        }
+        for call in &msg.tool_calls {
+            let chunk = format!(
+                "<|tool_call_start|>[{}({})]<|tool_call_end|>",
+                call.name, call.arguments
+            );
+            breakdown.tools += counter.text_tokens(&chunk)?;
+        }
+        rendered.push_str("<|im_end|>\n");
+    }
+    rendered.push_str("<|im_start|>assistant\n<think>");
+
+    let rendered_tokens = counter.text_tokens(&rendered)?;
+    breakdown.text = raw_text.min(rendered_tokens);
+    breakdown.framing = rendered_tokens.saturating_sub(breakdown.text);
+    if !request.tools.is_empty() {
+        breakdown.tools += crate::request::openai::count_tool_definitions(counter, &request.tools)?;
+    }
+    if let Some(schema) = &request.response_format {
+        breakdown.response_format = counter.text_tokens(&schema.to_string())?;
+    }
+    let repo = counter.model().artifact.as_deref();
+    let exact_template = repo == Some(counter.model().id.as_str())
+        && request.tools.is_empty()
+        && request.response_format.is_none()
+        && request
+            .messages
+            .iter()
+            .all(|m| m.tool_calls.is_empty() && m.role != Role::Tool)
+        && breakdown.images == 0
+        && breakdown.audio == 0
+        && breakdown.pdf == 0
+        && breakdown.video == 0;
+    Ok(RequestCount {
+        total: breakdown.total(),
+        quality: if exact_template {
+            Quality::Exact
+        } else {
+            Quality::Estimate
+        },
+        method: format!("request:lfm_chat/{}", counter.text_method()),
+        breakdown,
+        warnings,
+    })
+}
+
 impl Counter {
     /// Count a complete speech synthesis input with a checkpoint-defined preset voice.
     pub fn speech_request(&self, text: &str, voice: &str) -> Result<Count, Error> {
@@ -581,6 +833,15 @@ impl Counter {
             (_, TemplateStyle::NemotronContentSafety) if self.has_hf_engine() => {
                 let text = text.trim_matches(trim);
                 let segment = format!("\nuser: {text}\n<END CONVERSATION>\n");
+                (self.text_tokens(&segment)?, "single_user")
+            }
+            (_, TemplateStyle::Gemma4) if self.has_hf_engine() => {
+                let text = text.trim_matches(trim);
+                let segment = format!("<|turn>user\n{text}<turn|>");
+                (self.text_tokens(&segment)?, "single_user")
+            }
+            (_, TemplateStyle::LfmChat) if self.has_hf_engine() => {
+                let segment = format!("<|im_start|>user\n{text}<|im_end|>");
                 (self.text_tokens(&segment)?, "single_user")
             }
             _ => {

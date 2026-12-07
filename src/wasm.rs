@@ -44,6 +44,109 @@ pub fn artifacts_json() -> Result<String, JsError> {
     serde_json::to_string(crate::artifacts()).map_err(error)
 }
 
+#[derive(serde::Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct WasmCompareOptions {
+    #[serde(default)]
+    exact_text: bool,
+    #[serde(default)]
+    output_tokens: u64,
+    #[serde(default)]
+    cache_read_tokens: u64,
+    #[serde(default)]
+    batch_pricing: bool,
+    prices: Option<PriceSheet>,
+    #[serde(default)]
+    only_fitting: bool,
+    #[serde(default)]
+    sort_by_cost: bool,
+}
+
+#[wasm_bindgen(js_name = compareTextJson)]
+pub fn compare_text_json(
+    models_json: &str,
+    text: &str,
+    options_json: Option<String>,
+) -> Result<String, JsError> {
+    let model_ids: Vec<String> = serde_json::from_str(models_json).map_err(error)?;
+    let opts: WasmCompareOptions = options_json
+        .as_deref()
+        .map(serde_json::from_str)
+        .transpose()
+        .map_err(error)?
+        .unwrap_or_default();
+    let counters: Vec<Counter> = model_ids
+        .iter()
+        .map(|id| {
+            Counter::new(
+                id,
+                Options {
+                    cache: None,
+                    exact_text: opts.exact_text,
+                },
+            )
+        })
+        .collect::<Result<_, _>>()
+        .map_err(error)?;
+    let cmp = crate::compare_text(
+        &counters,
+        text,
+        crate::CompareOptions {
+            output_tokens: opts.output_tokens,
+            cache_read_tokens: opts.cache_read_tokens,
+            batch_pricing: opts.batch_pricing,
+            price_sheet: opts.prices.as_ref(),
+            only_fitting: opts.only_fitting,
+            sort_by_cost: opts.sort_by_cost,
+        },
+    )
+    .map_err(error)?;
+    serde_json::to_string(&cmp).map_err(error)
+}
+
+#[wasm_bindgen(js_name = compareRequestJson)]
+pub fn compare_request_json(
+    models_json: &str,
+    request_json: &str,
+    options_json: Option<String>,
+) -> Result<String, JsError> {
+    let model_ids: Vec<String> = serde_json::from_str(models_json).map_err(error)?;
+    let request: Request = serde_json::from_str(request_json).map_err(error)?;
+    let opts: WasmCompareOptions = options_json
+        .as_deref()
+        .map(serde_json::from_str)
+        .transpose()
+        .map_err(error)?
+        .unwrap_or_default();
+    let counters: Vec<Counter> = model_ids
+        .iter()
+        .map(|id| {
+            Counter::new(
+                id,
+                Options {
+                    cache: None,
+                    exact_text: opts.exact_text,
+                },
+            )
+        })
+        .collect::<Result<_, _>>()
+        .map_err(error)?;
+    let cmp = crate::compare_request(
+        &counters,
+        &request,
+        crate::CompareOptions {
+            output_tokens: opts.output_tokens,
+            cache_read_tokens: opts.cache_read_tokens,
+            batch_pricing: opts.batch_pricing,
+            price_sheet: opts.prices.as_ref(),
+            only_fitting: opts.only_fitting,
+            sort_by_cost: opts.sort_by_cost,
+        },
+    )
+    .map_err(error)?;
+    serde_json::to_string(&cmp).map_err(error)
+}
+
 #[wasm_bindgen(js_name = Counter)]
 pub struct WasmCounter(Counter);
 
@@ -359,6 +462,18 @@ impl WasmCounter {
         serde_json::to_string(&self.0.count_request(&request).map_err(error)?).map_err(error)
     }
 
+    #[wasm_bindgen(js_name = tokenSpansJson)]
+    pub fn token_spans_json(&self, text: &str) -> Result<String, JsError> {
+        let spans: Vec<[usize; 2]> = self
+            .0
+            .token_spans(text)
+            .map_err(error)?
+            .into_iter()
+            .map(|r| [r.start, r.end])
+            .collect();
+        serde_json::to_string(&spans).map_err(error)
+    }
+
     #[wasm_bindgen(js_name = trimRequestJson)]
     pub fn trim_request_json(
         &self,
@@ -369,6 +484,30 @@ impl WasmCounter {
         let options: TrimOptions = serde_json::from_str(options_json).map_err(error)?;
         serde_json::to_string(&self.0.trim_request(&request, options).map_err(error)?)
             .map_err(error)
+    }
+
+    #[wasm_bindgen(js_name = countRequestsBatchJson)]
+    pub fn count_requests_batch_json(&self, requests_json: &str) -> Result<String, JsError> {
+        let requests: Vec<Request> = serde_json::from_str(requests_json).map_err(error)?;
+        serde_json::to_string(&self.0.count_requests_batch(&requests).map_err(error)?)
+            .map_err(error)
+    }
+
+    #[wasm_bindgen(js_name = trimRequestsBatchJson)]
+    pub fn trim_requests_batch_json(
+        &self,
+        requests_json: &str,
+        options_json: &str,
+    ) -> Result<String, JsError> {
+        let requests: Vec<Request> = serde_json::from_str(requests_json).map_err(error)?;
+        let options: TrimOptions = serde_json::from_str(options_json).map_err(error)?;
+        serde_json::to_string(
+            &self
+                .0
+                .trim_requests_batch(&requests, options)
+                .map_err(error)?,
+        )
+        .map_err(error)
     }
 }
 

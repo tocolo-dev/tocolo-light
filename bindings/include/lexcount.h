@@ -45,7 +45,11 @@ char *lexcount_v2_media(const LexcountCounter *counter, const uint8_t *data, siz
    Each opened counter lives independently and is closed using lexcount_v2_close. */
 char *lexcount_v2_pool_new(const char *cache, LexcountPool **out);
 char *lexcount_v2_pool_open(const LexcountPool *pool, const char *model, uint8_t exact_text, LexcountCounter **out);
+char *lexcount_v2_pool_compare(const LexcountPool *pool, const char *options_json);
 void lexcount_v2_pool_close(LexcountPool *pool);
+
+/* Multi-model text/request comparison & offline cost routing; returns owned JSON array. */
+char *lexcount_v2_compare(const char *options_json);
 
 /* Owned JSON responses; model_info accepts exact catalog IDs or provider-prefixed IDs. */
 char *lexcount_v2_models(void);

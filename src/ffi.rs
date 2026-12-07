@@ -108,6 +108,16 @@ enum Request {
         request: crate::Request,
         options: crate::TrimOptions,
     },
+    CountRequestsBatch {
+        requests: Vec<crate::Request>,
+    },
+    TrimRequestsBatch {
+        requests: Vec<crate::Request>,
+        options: crate::TrimOptions,
+    },
+    TokenSpans {
+        text: String,
+    },
     Text {
         text: String,
         calibration: Option<crate::Calibration>,
@@ -214,6 +224,20 @@ fn dispatch(counter: &Counter, input: &str) -> Result<Value, Error> {
         Request::Structured { request } => json!(counter.count_request(&request)?),
         Request::Trim { request, options } => {
             json!(counter.trim_request(&request, options)?)
+        }
+        Request::CountRequestsBatch { requests } => {
+            json!(counter.count_requests_batch(&requests)?)
+        }
+        Request::TrimRequestsBatch { requests, options } => {
+            json!(counter.trim_requests_batch(&requests, options)?)
+        }
+        Request::TokenSpans { text } => {
+            let spans: Vec<[usize; 2]> = counter
+                .token_spans(&text)?
+                .into_iter()
+                .map(|r| [r.start, r.end])
+                .collect();
+            json!(spans)
         }
         Request::Text { text, calibration } => json!(match calibration {
             Some(profile) => counter.calibrated_text(&text, &profile)?,
@@ -709,6 +733,117 @@ pub unsafe extern "C" fn lexcount_v2_stream_finish(
         let stream =
             unsafe { stream.as_ref() }.ok_or_else(|| Error::Invalid("closed stream".into()))?;
         Ok(json!(stream.snapshot()?))
+    }) {
+        Ok(v) => output(v),
+        Err(e) => output(json!({"error": e.to_string()})),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CompareFfiRequest {
+    models: Vec<String>,
+    text: Option<String>,
+    request: Option<crate::Request>,
+    cache: Option<PathBuf>,
+    #[serde(default)]
+    exact_text: bool,
+    #[serde(default)]
+    output_tokens: u64,
+    #[serde(default)]
+    cache_read_tokens: u64,
+    #[serde(default)]
+    batch_pricing: bool,
+    prices: Option<crate::PriceSheet>,
+    #[serde(default)]
+    only_fitting: bool,
+    #[serde(default)]
+    sort_by_cost: bool,
+}
+
+fn run_compare(
+    pool: Option<&crate::CounterPool>,
+    req: CompareFfiRequest,
+) -> Result<Vec<crate::ModelComparison>, Error> {
+    let opts = crate::CompareOptions {
+        output_tokens: req.output_tokens,
+        cache_read_tokens: req.cache_read_tokens,
+        batch_pricing: req.batch_pricing,
+        price_sheet: req.prices.as_ref(),
+        only_fitting: req.only_fitting,
+        sort_by_cost: req.sort_by_cost,
+    };
+    match (req.text.as_deref(), req.request.as_ref()) {
+        (Some(text), None) => {
+            if let Some(p) = pool {
+                let ids: Vec<&str> = req.models.iter().map(String::as_str).collect();
+                p.compare_text(&ids, text, req.exact_text, opts)
+            } else {
+                let counters: Vec<Counter> = req
+                    .models
+                    .iter()
+                    .map(|id| {
+                        Counter::new(
+                            id,
+                            Options {
+                                cache: req.cache.as_deref(),
+                                exact_text: req.exact_text,
+                            },
+                        )
+                    })
+                    .collect::<Result<_, _>>()?;
+                crate::compare_text(&counters, text, opts)
+            }
+        }
+        (None, Some(request)) => {
+            if let Some(p) = pool {
+                let ids: Vec<&str> = req.models.iter().map(String::as_str).collect();
+                p.compare_request(&ids, request, req.exact_text, opts)
+            } else {
+                let counters: Vec<Counter> = req
+                    .models
+                    .iter()
+                    .map(|id| {
+                        Counter::new(
+                            id,
+                            Options {
+                                cache: req.cache.as_deref(),
+                                exact_text: req.exact_text,
+                            },
+                        )
+                    })
+                    .collect::<Result<_, _>>()?;
+                crate::compare_request(&counters, request, opts)
+            }
+        }
+        _ => Err(Error::Invalid(
+            "compare requires exactly one of `text` or `request`".into(),
+        )),
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn lexcount_v2_compare(options_json: *const c_char) -> *mut c_char {
+    match trap(|| {
+        let req: CompareFfiRequest = serde_json::from_str(unsafe { string(options_json)? })
+            .map_err(|e| Error::Invalid(e.to_string()))?;
+        Ok(json!(run_compare(None, req)?))
+    }) {
+        Ok(v) => output(v),
+        Err(e) => output(json!({"error": e.to_string()})),
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn lexcount_v2_pool_compare(
+    pool: *const crate::CounterPool,
+    options_json: *const c_char,
+) -> *mut c_char {
+    match trap(|| {
+        let pool = unsafe { pool.as_ref() }.ok_or_else(|| Error::Invalid("closed pool".into()))?;
+        let req: CompareFfiRequest = serde_json::from_str(unsafe { string(options_json)? })
+            .map_err(|e| Error::Invalid(e.to_string()))?;
+        Ok(json!(run_compare(Some(pool), req)?))
     }) {
         Ok(v) => output(v),
         Err(e) => output(json!({"error": e.to_string()})),

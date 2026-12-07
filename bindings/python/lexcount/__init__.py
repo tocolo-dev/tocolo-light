@@ -75,7 +75,10 @@ def _load(path):
         c.c_uint8,
         c.POINTER(c.c_void_p),
     ]
+    lib.lexcount_v2_pool_compare.argtypes = [c.c_void_p, c.c_char_p]
+    lib.lexcount_v2_compare.argtypes = [c.c_char_p]
     lib.lexcount_v2_pool_new.restype = lib.lexcount_v2_pool_open.restype = c.c_void_p
+    lib.lexcount_v2_pool_compare.restype = lib.lexcount_v2_compare.restype = c.c_void_p
     lib.lexcount_v2_pool_close.argtypes = [c.c_void_p]
     lib.lexcount_v2_pool_close.restype = None
     lib.lexcount_v2_stream_new.argtypes = [c.c_void_p, c.POINTER(c.c_void_p)]
@@ -150,6 +153,100 @@ def artifacts(*, library=None):
     return _read(lib, lib.lexcount_v2_artifacts())
 
 
+def _build_compare_payload(
+    models,
+    *,
+    text=None,
+    request=None,
+    cache=None,
+    exact_text=False,
+    output_tokens=0,
+    cache_read_tokens=0,
+    batch_pricing=False,
+    prices=None,
+    only_fitting=False,
+    sort_by_cost=False,
+):
+    payload = {
+        "models": list(models),
+        "exact_text": bool(exact_text),
+        "output_tokens": output_tokens,
+        "cache_read_tokens": cache_read_tokens,
+        "batch_pricing": bool(batch_pricing),
+        "only_fitting": bool(only_fitting),
+        "sort_by_cost": bool(sort_by_cost),
+    }
+    if text is not None:
+        payload["text"] = text
+    if request is not None:
+        payload["request"] = request
+    if cache is not None:
+        payload["cache"] = os.fspath(cache)
+    if prices is not None:
+        payload["prices"] = prices
+    return json.dumps(payload).encode()
+
+
+def compare_text(
+    models,
+    text,
+    *,
+    cache=None,
+    exact_text=False,
+    output_tokens=0,
+    cache_read_tokens=0,
+    batch_pricing=False,
+    prices=None,
+    only_fitting=False,
+    sort_by_cost=False,
+    library=None,
+):
+    lib = _library(library)
+    payload = _build_compare_payload(
+        models,
+        text=text,
+        cache=cache,
+        exact_text=exact_text,
+        output_tokens=output_tokens,
+        cache_read_tokens=cache_read_tokens,
+        batch_pricing=batch_pricing,
+        prices=prices,
+        only_fitting=only_fitting,
+        sort_by_cost=sort_by_cost,
+    )
+    return _read(lib, lib.lexcount_v2_compare(payload))
+
+
+def compare_request(
+    models,
+    request,
+    *,
+    cache=None,
+    exact_text=False,
+    output_tokens=0,
+    cache_read_tokens=0,
+    batch_pricing=False,
+    prices=None,
+    only_fitting=False,
+    sort_by_cost=False,
+    library=None,
+):
+    lib = _library(library)
+    payload = _build_compare_payload(
+        models,
+        request=request,
+        cache=cache,
+        exact_text=exact_text,
+        output_tokens=output_tokens,
+        cache_read_tokens=cache_read_tokens,
+        batch_pricing=batch_pricing,
+        prices=prices,
+        only_fitting=only_fitting,
+        sort_by_cost=sort_by_cost,
+    )
+    return _read(lib, lib.lexcount_v2_compare(payload))
+
+
 class _Handle:
     _closed_error = "closed counter"
 
@@ -214,6 +311,60 @@ class CounterPool(_Handle):
             )
         result._finish_open(error)
         return result
+
+    def compare_text(
+        self,
+        models,
+        text,
+        *,
+        exact_text=False,
+        output_tokens=0,
+        cache_read_tokens=0,
+        batch_pricing=False,
+        prices=None,
+        only_fitting=False,
+        sort_by_cost=False,
+    ):
+        payload = _build_compare_payload(
+            models,
+            text=text,
+            exact_text=exact_text,
+            output_tokens=output_tokens,
+            cache_read_tokens=cache_read_tokens,
+            batch_pricing=batch_pricing,
+            prices=prices,
+            only_fitting=only_fitting,
+            sort_by_cost=sort_by_cost,
+        )
+        with self._use() as handle:
+            return _read(self._lib, self._lib.lexcount_v2_pool_compare(handle, payload))
+
+    def compare_request(
+        self,
+        models,
+        request,
+        *,
+        exact_text=False,
+        output_tokens=0,
+        cache_read_tokens=0,
+        batch_pricing=False,
+        prices=None,
+        only_fitting=False,
+        sort_by_cost=False,
+    ):
+        payload = _build_compare_payload(
+            models,
+            request=request,
+            exact_text=exact_text,
+            output_tokens=output_tokens,
+            cache_read_tokens=cache_read_tokens,
+            batch_pricing=batch_pricing,
+            prices=prices,
+            only_fitting=only_fitting,
+            sort_by_cost=sort_by_cost,
+        )
+        with self._use() as handle:
+            return _read(self._lib, self._lib.lexcount_v2_pool_compare(handle, payload))
 
 
 class StreamCounter(_Handle):
@@ -420,6 +571,12 @@ class Counter(_Handle):
     def count_request(self, request):
         return self.count({"op": "count_request", "request": request})
 
+    def count_requests_batch(self, requests):
+        return self.count({"op": "count_requests_batch", "requests": list(requests)})
+
+    def token_spans(self, text):
+        return [tuple(pair) for pair in self.count({"op": "token_spans", "text": text})]
+
     def trim_request(
         self,
         request,
@@ -434,6 +591,30 @@ class Counter(_Handle):
             {
                 "op": "trim_request",
                 "request": request,
+                "options": {
+                    "max_tokens": max_tokens,
+                    "reserved_output": reserved_output,
+                    "strategy": strategy,
+                    "preserve_tool_pairs": preserve_tool_pairs,
+                    "truncate_last": truncate_last,
+                },
+            }
+        )
+
+    def trim_requests_batch(
+        self,
+        requests,
+        *,
+        max_tokens,
+        reserved_output=0,
+        strategy="drop_oldest",
+        preserve_tool_pairs=True,
+        truncate_last=False,
+    ):
+        return self.count(
+            {
+                "op": "trim_requests_batch",
+                "requests": list(requests),
                 "options": {
                     "max_tokens": max_tokens,
                     "reserved_output": reserved_output,

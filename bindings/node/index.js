@@ -21,7 +21,9 @@ function native(library = process.env.LEXCOUNT_LIBRARY) {
     counterInfo: lib.func('void *lexcount_v2_counter_info(const void *handle)'),
     poolNew: lib.func('void *lexcount_v2_pool_new(const char *cache, _Out_ void **out)'),
     poolOpen: lib.func('void *lexcount_v2_pool_open(const void *pool, const char *id, uint8_t strict, _Out_ void **out)'),
+    poolCompare: lib.func('void *lexcount_v2_pool_compare(const void *pool, const char *options_json)'),
     poolClose: lib.func('void lexcount_v2_pool_close(void *pool)'),
+    compare: lib.func('void *lexcount_v2_compare(const char *options_json)'),
     streamNew: lib.func('void *lexcount_v2_stream_new(const void *handle, _Out_ void **out)'),
     streamPush: lib.func('void *lexcount_v2_stream_push(void *stream, const uint8_t *utf8, size_t len, _Out_ uint64_t *out)'),
     streamTokens: lib.func('void *lexcount_v2_stream_tokens(const void *stream, _Out_ uint64_t *out)'),
@@ -70,6 +72,40 @@ export function artifacts({library} = {}) {
   const api = native(library);
   return read(api, api.artifacts());
 }
+function buildComparePayload(models, extra, {
+  cache,
+  exactText = false,
+  outputTokens = 0,
+  cacheReadTokens = 0,
+  batchPricing = false,
+  prices,
+  onlyFitting = false,
+  sortByCost = false,
+} = {}) {
+  const payload = {
+    models: Array.from(models),
+    ...extra,
+    exact_text: Boolean(exactText),
+    output_tokens: outputTokens,
+    cache_read_tokens: cacheReadTokens,
+    batch_pricing: Boolean(batchPricing),
+    only_fitting: Boolean(onlyFitting),
+    sort_by_cost: Boolean(sortByCost),
+  };
+  if (cache !== undefined) payload.cache = cache;
+  if (prices !== undefined) payload.prices = prices;
+  return JSON.stringify(payload);
+}
+export function compareText(models, text, options = {}) {
+  const api = native(options.library);
+  const payload = buildComparePayload(models, { text }, options);
+  return read(api, api.compare(payload));
+}
+export function compareRequest(models, request, options = {}) {
+  const api = native(options.library);
+  const payload = buildComparePayload(models, { request }, options);
+  return read(api, api.compare(payload));
+}
 function encode(text) {
   if (typeof text !== 'string' || !text.isWellFormed()) throw new TypeError('expected well-formed Unicode text');
   return Buffer.from(text);
@@ -94,6 +130,16 @@ export class CounterPool {
     const err = this.#api.poolOpen(this.#handle, model, Number(Boolean(exactText)), out);
     if (err) read(this.#api, err);
     return new Counter(model, {[pooled]: {api: this.#api, handle: out[0]}});
+  }
+  compareText(models, text, options = {}) {
+    if (!this.#handle) throw new Error('closed pool');
+    const payload = buildComparePayload(models, { text }, options);
+    return read(this.#api, this.#api.poolCompare(this.#handle, payload));
+  }
+  compareRequest(models, request, options = {}) {
+    if (!this.#handle) throw new Error('closed pool');
+    const payload = buildComparePayload(models, { request }, options);
+    return read(this.#api, this.#api.poolCompare(this.#handle, payload));
   }
   close() {
     if (this.#handle) {
@@ -258,10 +304,25 @@ export class Counter {
   chatDetailed(request) { return this.count({op: 'chat_detailed', request}); }
   openaiResponses(request) { return this.count({op: 'openai_responses', request}); }
   countRequest(request) { return this.count({op: 'count_request', request}); }
+  countRequestsBatch(requests) { return this.count({op: 'count_requests_batch', requests: Array.from(requests)}); }
+  tokenSpans(text) { return this.count({op: 'token_spans', text}); }
   trimRequest(request, { maxTokens, reservedOutput = 0, strategy = 'drop_oldest', preserveToolPairs = true, truncateLast = false }) {
     return this.count({
       op: 'trim_request',
       request,
+      options: {
+        max_tokens: maxTokens,
+        reserved_output: reservedOutput,
+        strategy,
+        preserve_tool_pairs: preserveToolPairs,
+        truncate_last: truncateLast,
+      },
+    });
+  }
+  trimRequestsBatch(requests, { maxTokens, reservedOutput = 0, strategy = 'drop_oldest', preserveToolPairs = true, truncateLast = false }) {
+    return this.count({
+      op: 'trim_requests_batch',
+      requests: Array.from(requests),
       options: {
         max_tokens: maxTokens,
         reserved_output: reservedOutput,

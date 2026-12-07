@@ -6,7 +6,7 @@ import { createRequire } from 'node:module';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 // Resolve the installed package from the caller's clean consumer directory.
 const require = createRequire(resolve('package.json'));
-const { Counter, CounterPool, models, modelInfo, artifacts } = await import(pathToFileURL(require.resolve('lexcount-native')));
+const { Counter, CounterPool, models, modelInfo, artifacts, compareText, compareRequest } = await import(pathToFileURL(require.resolve('lexcount-native')));
 const { cacheStatus, installTokenizer, verifyCache, pruneCache } = await import(pathToFileURL(require.resolve('lexcount-native/cache')));
 const c = new Counter('gpt-4o', { exactText: true });
 for (const text of ['', 'hello world', 'a\0b', '🧪 فارسی']) {
@@ -256,6 +256,24 @@ media.close();
 
 const pool = new CounterPool(process.env.LEXCOUNT_TEST_CACHE ?? '.');
 const pooled = pool.open('gpt-4o',{exactText:true});
+assert.deepEqual(pooled.tokenSpans('hello world'), [[0, 5], [5, 11]]);
+const batchReqs = [
+  { messages: [{ role: 'user', content: [{ type: 'text', text: 'hello '.repeat(20) }] }] },
+  { messages: [{ role: 'user', content: [{ type: 'text', text: 'world '.repeat(20) }] }] },
+];
+const batchCounts = pooled.countRequestsBatch(batchReqs);
+assert.equal(batchCounts.length, 2);
+assert.ok(batchCounts.every(r => r.total > 10));
+const batchTrimmed = pooled.trimRequestsBatch(batchReqs, { maxTokens: 15, reservedOutput: 2, truncateLast: true });
+assert.equal(batchTrimmed.length, 2);
+assert.ok(batchTrimmed.every(r => r.count.total <= 13));
+const cmpText = compareText(['gpt-4o', 'claude-opus-5-5'], 'Compare token counts', { outputTokens: 100, sortByCost: true });
+assert.equal(cmpText.length, 2);
+assert.ok(cmpText.every(r => r.tokens > 0));
+const cmpReq = compareRequest(['gpt-4o', 'claude-opus-5-5'], { messages: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }] }, { onlyFitting: true });
+assert.equal(cmpReq.length, 2);
+const poolCmp = pool.compareText(['gpt-4o', 'claude-opus-5-5'], 'Pooled compare');
+assert.equal(poolCmp.length, 2);
 if (process.env.LEXCOUNT_TEST_CACHE) {
   const gem = pool.open('gemini-2.5-pro');
   for (const item of JSON.parse(readFileSync(fixture('gemini_chat.json')))) assert.equal(gem.geminiRequest(item.request).tokens,item.tokens);

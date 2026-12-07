@@ -86,13 +86,80 @@ class CostEstimate(TypedDict):
     total_trillionths_usd: str
     trillionths_usd: dict[str, str]
 
+class ModelComparison(TypedDict):
+    model: str
+    provider: str
+    tokens: int
+    output_tokens: int
+    quality: Quality
+    method: str
+    fits_context: bool | None
+    remaining_context: int | None
+    context_window: int | None
+    estimated_cost_usd: str | None
+    cost_trillionths_usd: str | None
+
 def models(*, library: Path | None = ...) -> list[dict[str, Any]]: ...
 def model_info(model: str, *, library: Path | None = ...) -> dict[str, Any]: ...
 def artifacts(*, library: Path | None = ...) -> dict[str, dict[str, Any]]: ...
+def compare_text(
+    models: Iterable[str],
+    text: str,
+    *,
+    cache: Path | None = ...,
+    exact_text: bool = ...,
+    output_tokens: int = ...,
+    cache_read_tokens: int = ...,
+    batch_pricing: bool = ...,
+    prices: Mapping[str, Any] | None = ...,
+    only_fitting: bool = ...,
+    sort_by_cost: bool = ...,
+    library: Path | None = ...,
+) -> list[ModelComparison]: ...
+def compare_request(
+    models: Iterable[str],
+    request: Mapping[str, Any],
+    *,
+    cache: Path | None = ...,
+    exact_text: bool = ...,
+    output_tokens: int = ...,
+    cache_read_tokens: int = ...,
+    batch_pricing: bool = ...,
+    prices: Mapping[str, Any] | None = ...,
+    only_fitting: bool = ...,
+    sort_by_cost: bool = ...,
+    library: Path | None = ...,
+) -> list[ModelComparison]: ...
 
 class CounterPool:
     def __init__(self, cache: Path, *, library: Path | None = ...) -> None: ...
     def open(self, model: str, *, exact_text: bool = ...) -> Counter: ...
+    def compare_text(
+        self,
+        models: Iterable[str],
+        text: str,
+        *,
+        exact_text: bool = ...,
+        output_tokens: int = ...,
+        cache_read_tokens: int = ...,
+        batch_pricing: bool = ...,
+        prices: Mapping[str, Any] | None = ...,
+        only_fitting: bool = ...,
+        sort_by_cost: bool = ...,
+    ) -> list[ModelComparison]: ...
+    def compare_request(
+        self,
+        models: Iterable[str],
+        request: Mapping[str, Any],
+        *,
+        exact_text: bool = ...,
+        output_tokens: int = ...,
+        cache_read_tokens: int = ...,
+        batch_pricing: bool = ...,
+        prices: Mapping[str, Any] | None = ...,
+        only_fitting: bool = ...,
+        sort_by_cost: bool = ...,
+    ) -> list[ModelComparison]: ...
     def close(self) -> None: ...
     def __enter__(self) -> Self: ...
     def __exit__(self, *args: object) -> None: ...
@@ -160,6 +227,8 @@ class Counter:
     def chat_detailed(self, request: Mapping[str, Any]) -> RequestCount: ...
     def openai_responses(self, request: Mapping[str, Any]) -> RequestCount: ...
     def count_request(self, request: Mapping[str, Any]) -> RequestCount: ...
+    def count_requests_batch(self, requests: Iterable[Mapping[str, Any]]) -> list[RequestCount]: ...
+    def token_spans(self, text: str) -> list[tuple[int, int]]: ...
     def trim_request(
         self,
         request: Mapping[str, Any],
@@ -170,6 +239,16 @@ class Counter:
         preserve_tool_pairs: bool = ...,
         truncate_last: bool = ...,
     ) -> TrimResult: ...
+    def trim_requests_batch(
+        self,
+        requests: Iterable[Mapping[str, Any]],
+        *,
+        max_tokens: int,
+        reserved_output: int = ...,
+        strategy: TrimStrategy = ...,
+        preserve_tool_pairs: bool = ...,
+        truncate_last: bool = ...,
+    ) -> list[TrimResult]: ...
     def check_context(
         self,
         input_tokens: int,

@@ -64,12 +64,40 @@ export interface Model { id: string; provider: string; task: string; backend: st
 export interface ChatMessage { role: string; content: string; name?: string; reasoning_content?: string }
 export interface ChatRequest { model?: string; messages: ChatMessage[]; tools?: {type: 'function'; function: {name: string; description: string; parameters: {type:'object'; properties: Record<string,{type:string;description:string;enum?:string[]}>; required?:string[]}}}[] }
 export interface ArtifactInfo { url?: string | null; revision: string; sha256: string; bytes: number; license: string; format?: string | null }
+export interface CompareOptions {
+  cache?: string;
+  exactText?: boolean;
+  outputTokens?: number;
+  cacheReadTokens?: number;
+  batchPricing?: boolean;
+  prices?: PriceSheet;
+  onlyFitting?: boolean;
+  sortByCost?: boolean;
+  library?: string;
+}
+export interface ModelComparison {
+  model: string;
+  provider: string;
+  tokens: number;
+  output_tokens: number;
+  quality: 'exact' | 'formula' | 'estimate';
+  method: string;
+  fits_context: boolean | null;
+  remaining_context: number | null;
+  context_window: number | null;
+  estimated_cost_usd: string | null;
+  cost_trillionths_usd: string | null;
+}
 export function models(options?: {library?:string}): Model[];
 export function modelInfo(id:string, options?: {library?:string}): Model;
 export function artifacts(options?: {library?:string}): Record<string, ArtifactInfo>;
+export function compareText(models: Iterable<string>, text: string, options?: CompareOptions): ModelComparison[];
+export function compareRequest(models: Iterable<string>, request: Record<string, unknown>, options?: CompareOptions): ModelComparison[];
 export class CounterPool {
   constructor(cache:string,options?:{library?:string});
   open(model:string,options?:{exactText?:boolean}): Counter;
+  compareText(models: Iterable<string>, text: string, options?: Omit<CompareOptions, 'cache' | 'library'>): ModelComparison[];
+  compareRequest(models: Iterable<string>, request: Record<string, unknown>, options?: Omit<CompareOptions, 'cache' | 'library'>): ModelComparison[];
   [Symbol.dispose]():void;
   close():void;
 }
@@ -105,7 +133,10 @@ export class Counter {
   chatDetailed(request: Record<string,unknown>): RequestCount;
   openaiResponses(request: Record<string,unknown>): RequestCount;
   countRequest(request: Record<string,unknown>): RequestCount;
+  countRequestsBatch(requests: Iterable<Record<string,unknown>>): RequestCount[];
+  tokenSpans(text: string): [number, number][];
   trimRequest(request: Record<string,unknown>, options: TrimOptions): TrimResult;
+  trimRequestsBatch(requests: Iterable<Record<string,unknown>>, options: TrimOptions): TrimResult[];
   checkContext(inputTokens: number, reservedOutput?: number, limits?: Limits): ContextCheck;
   cost(usage: Usage, prices?: PriceSheet): CostEstimate;
   planBatch(tokens: number[], planner: Planner, order?: Order): Batch[];

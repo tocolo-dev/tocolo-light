@@ -106,7 +106,8 @@
     "limits": {
       "context_window": 128000,
       "max_output_tokens": 128000
-    }
+    },
+    "single_user": true
   },
   {
     "id": "LiquidAI/LFM3-1.7B",
@@ -118,7 +119,8 @@
     "limits": {
       "context_window": 262144,
       "max_output_tokens": 8192
-    }
+    },
+    "single_user": true
   },
   {
     "id": "MiniMax-M2",
@@ -460,7 +462,8 @@
     "limits": {
       "context_window": 262144
     },
-    "vision": "qwen_vl28"
+    "vision": "qwen_vl28",
+    "single_user": true
   },
   {
     "id": "Qwen/Qwen3.5-27B",
@@ -472,7 +475,8 @@
       "context_window": 262144,
       "max_output_tokens": 65536
     },
-    "released": "2026-02-23"
+    "released": "2026-02-23",
+    "single_user": true
   },
   {
     "id": "Qwen/Qwen3.5-2B",
@@ -484,7 +488,8 @@
     "limits": {
       "context_window": 262144
     },
-    "vision": "qwen_vl28"
+    "vision": "qwen_vl28",
+    "single_user": true
   },
   {
     "id": "Qwen/Qwen3.5-35B-A3B",
@@ -509,7 +514,8 @@
       "context_window": 262144,
       "max_output_tokens": 65536
     },
-    "released": "2026-02-15"
+    "released": "2026-02-15",
+    "single_user": true
   },
   {
     "id": "Qwen/Qwen3.5-4B",
@@ -521,7 +527,8 @@
     "limits": {
       "context_window": 262144
     },
-    "vision": "qwen_vl28"
+    "vision": "qwen_vl28",
+    "single_user": true
   },
   {
     "id": "Qwen/Qwen3.5-9B",
@@ -532,7 +539,8 @@
     "limits": {
       "context_window": 262144
     },
-    "released": "2026-02-23"
+    "released": "2026-02-23",
+    "single_user": true
   },
   {
     "id": "Qwen/Qwen3.6-27B",
@@ -551,7 +559,8 @@
     "limits": {
       "context_window": 1000000,
       "max_output_tokens": 131072
-    }
+    },
+    "single_user": true
   },
   {
     "id": "Qwen/Qwen3.8-27B",
@@ -563,7 +572,8 @@
     "limits": {
       "context_window": 1000000,
       "max_output_tokens": 131072
-    }
+    },
+    "single_user": true
   },
   {
     "id": "Qwen/Qwen3.8-Flash-Next",
@@ -575,7 +585,8 @@
     "limits": {
       "context_window": 262144,
       "max_output_tokens": 131072
-    }
+    },
+    "single_user": true
   },
   {
     "id": "Qwen/Qwen4-35B-A3B",
@@ -1963,7 +1974,8 @@
     "vision": "gemma_vision",
     "audio": {
       "input": "gemma4_unified"
-    }
+    },
+    "single_user": true
   },
   {
     "id": "gemma-4-26b-a4b-it",
@@ -1976,7 +1988,8 @@
     "limits": {
       "context_window": 262144,
       "max_output_tokens": 32768
-    }
+    },
+    "single_user": true
   },
   {
     "id": "gemma-4-31b-it",
@@ -1989,7 +2002,8 @@
     "limits": {
       "context_window": 262144,
       "max_output_tokens": 32768
-    }
+    },
+    "single_user": true
   },
   {
     "id": "gemma-4-e2b-it",
@@ -2004,7 +2018,8 @@
     "vision": "gemma_vision",
     "audio": {
       "input": "gemma4_conformer"
-    }
+    },
+    "single_user": true
   },
   {
     "id": "gemma-4-e4b-it",
@@ -2019,7 +2034,8 @@
     "vision": "gemma_vision",
     "audio": {
       "input": "gemma4_conformer"
-    }
+    },
+    "single_user": true
   },
   {
     "id": "glm-4-32b-0414-128k",
@@ -2302,7 +2318,8 @@
     "vision": "gemma_vision",
     "limits": {
       "context_window": 262144
-    }
+    },
+    "single_user": true
   },
   {
     "id": "google/gemma-4-26B-A4B-it",
@@ -2315,7 +2332,8 @@
       "context_window": 262144,
       "max_output_tokens": 32768
     },
-    "vision": "gemma_vision"
+    "vision": "gemma_vision",
+    "single_user": true
   },
   {
     "id": "google/gemma-4-31B-it",
@@ -2328,7 +2346,8 @@
       "context_window": 262144,
       "max_output_tokens": 32768
     },
-    "released": "2026-04-02"
+    "released": "2026-04-02",
+    "single_user": true
   },
   {
     "id": "google/gemma-4-E2B-it",
@@ -2343,7 +2362,8 @@
     "vision": "gemma_vision",
     "limits": {
       "context_window": 131072
-    }
+    },
+    "single_user": true
   },
   {
     "id": "google/gemma-4-E4B-it",
@@ -2358,7 +2378,8 @@
     "vision": "gemma_vision",
     "limits": {
       "context_window": 131072
-    }
+    },
+    "single_user": true
   },
   {
     "id": "gpt-3.5-turbo",
@@ -4434,7 +4455,8 @@
     "limits": {
       "context_window": 262144,
       "max_output_tokens": 65536
-    }
+    },
+    "single_user": true
   },
   {
     "id": "qwen3.5-35b-a3b",
@@ -4459,7 +4481,8 @@
     "limits": {
       "context_window": 262144,
       "max_output_tokens": 65536
-    }
+    },
+    "single_user": true
   },
   {
     "id": "qwen3.5-flash",

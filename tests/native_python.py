@@ -263,9 +263,27 @@ with Counter("gemini-2.5-pro") as gem:
 with Counter("gpt-6-astra") as astra:
     assert astra.cost({"input": 300_000, "output": 10_000})["tier"] == "long_context"
 
-from lexcount import artifacts, cache as lex_cache
+from lexcount import artifacts, cache as lex_cache, compare_request, compare_text
 all_pins = artifacts()
 assert "Qwen/Qwen3-8B" in all_pins
+
+# Cross-language symmetry: token_spans, compare_text, compare_request, batch requests
+with Counter("gpt-4o", exact_text=True) as gpt_sym:
+    spans = gpt_sym.token_spans("hello world")
+    assert spans == [(0, 5), (5, 11)], spans
+    reqs = [
+        {"messages": [{"role": "user", "content": [{"type": "text", "text": "hello " * 20}]}]},
+        {"messages": [{"role": "user", "content": [{"type": "text", "text": "world " * 20}]}]},
+    ]
+    batch_counts = gpt_sym.count_requests_batch(reqs)
+    assert len(batch_counts) == 2 and all(r["total"] > 10 for r in batch_counts)
+    batch_trimmed = gpt_sym.trim_requests_batch(reqs, max_tokens=15, reserved_output=2, truncate_last=True)
+    assert len(batch_trimmed) == 2 and all(r["count"]["total"] <= 13 for r in batch_trimmed)
+
+cmp_text = compare_text(["gpt-4o", "claude-opus-5-5"], "Compare token counts across models", output_tokens=100, sort_by_cost=True)
+assert len(cmp_text) == 2 and all(row["tokens"] > 0 for row in cmp_text)
+cmp_req = compare_request(["gpt-4o", "claude-opus-5-5"], {"messages": [{"role": "user", "content": [{"type": "text", "text": "hi"}]}]}, only_fitting=True)
+assert len(cmp_req) == 2 and all(row["fits_context"] is True for row in cmp_req)
 with tempfile.TemporaryDirectory() as tmp_cache:
     st0 = lex_cache.status("Qwen/Qwen3-8B", tmp_cache)
     assert not st0["verified"] and st0["artifact"] == "Qwen/Qwen3-8B"
