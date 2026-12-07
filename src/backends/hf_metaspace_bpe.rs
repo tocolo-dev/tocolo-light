@@ -597,35 +597,52 @@ impl MetaspaceBpe {
             pre_tok,
         };
         #[cfg(feature = "parallel")]
-        let single_pieces: Vec<Vec<u8>> = {
+        let mut verified_with_id: Vec<(u32, &str)> = {
             use rayon::prelude::*;
-            let keys: Vec<&String> = parsed
+            let keys: Vec<(&String, u32)> = parsed
                 .model
                 .vocab
-                .keys()
-                .filter(|k| (2..=VERIFIED_SINGLE_MAX_BYTES).contains(&k.len()))
+                .iter()
+                .filter(|(k, _)| (2..=VERIFIED_SINGLE_MAX_BYTES).contains(&k.len()))
+                .map(|(k, &id)| (k, id))
                 .collect();
             keys.par_iter()
-                .filter_map(|key| {
-                    (model.count_bpe_chunk_uncached(key) == 1).then(|| key.as_bytes().to_vec())
+                .filter_map(|&(key, id)| {
+                    (model.count_bpe_chunk_uncached(key) == 1).then_some((id, key.as_str()))
                 })
                 .collect()
         };
         #[cfg(not(feature = "parallel"))]
-        let single_pieces: Vec<Vec<u8>> = parsed
+        let mut verified_with_id: Vec<(u32, &str)> = parsed
             .model
             .vocab
-            .keys()
-            .filter_map(|key| {
+            .iter()
+            .filter_map(|(key, &id)| {
                 if (2..=VERIFIED_SINGLE_MAX_BYTES).contains(&key.len())
                     && model.count_bpe_chunk_uncached(key) == 1
                 {
-                    Some(key.as_bytes().to_vec())
+                    Some((id, key.as_str()))
                 } else {
                     None
                 }
             })
             .collect();
+        // Insert descending by vocab ID so highest-frequency (lowest ID) words win L1 `hot_short`.
+        verified_with_id.sort_unstable_by_key(|&(id, _)| Reverse(id));
+        let mut single_pieces: Vec<Vec<u8>> =
+            Vec::with_capacity(verified_with_id.len() * if simple_replace_space { 2 } else { 1 });
+        for &(_, key) in &verified_with_id {
+            single_pieces.push(key.as_bytes().to_vec());
+        }
+        if simple_replace_space {
+            // Also index raw `' '` spellings (2 bytes shorter than `'▁'`) so raw-text chunks hit
+            // `verified_single` and L1 `hot_short` directly in-place without stack copying.
+            for &(_, key) in &verified_with_id {
+                if key.contains('▁') && !key.contains(' ') {
+                    single_pieces.push(key.replace('▁', " ").into_bytes());
+                }
+            }
+        }
         if !single_pieces.is_empty() {
             model.verified_single = Some(PieceSet::build(single_pieces)?);
         }
@@ -821,26 +838,7 @@ impl MetaspaceBpe {
                 out.push(base..base + 1);
                 return;
             }
-        } else if bytes[0] == b' ' {
-            let rest = &bytes[1..];
-            if !rest.contains(&b' ') {
-                let total_len = 3 + rest.len();
-                if total_len <= VERIFIED_SINGLE_MAX_BYTES {
-                    let mut buf = [0u8; VERIFIED_SINGLE_MAX_BYTES];
-                    buf[0..3].copy_from_slice(SP_BYTES);
-                    buf[3..total_len].copy_from_slice(rest);
-                    if self
-                        .verified_single
-                        .as_ref()
-                        .is_some_and(|vs| vs.contains(&buf[..total_len]))
-                    {
-                        out.push(base..base + bytes.len());
-                        return;
-                    }
-                }
-            }
-        } else if !bytes.contains(&b' ')
-            && bytes.len() <= VERIFIED_SINGLE_MAX_BYTES
+        } else if bytes.len() <= VERIFIED_SINGLE_MAX_BYTES
             && self
                 .verified_single
                 .as_ref()
@@ -1386,6 +1384,18 @@ impl MetaspaceBpe {
         if bytes.is_empty() {
             return 0;
         }
+        if bytes.len() == 1 && bytes[0] < 128 && bytes[0] != b' ' {
+            if self.ascii_ids[bytes[0] as usize] != NONE {
+                return 1;
+            }
+        } else if bytes.len() <= VERIFIED_SINGLE_MAX_BYTES
+            && self
+                .verified_single
+                .as_ref()
+                .is_some_and(|vs| vs.contains(bytes))
+        {
+            return 1;
+        }
         if bytes[0] == b' ' {
             let rest = &bytes[1..];
             if !rest.contains(&b' ') {
@@ -1394,27 +1404,18 @@ impl MetaspaceBpe {
                     let mut buf = [0u8; 128];
                     buf[0..3].copy_from_slice(SP_BYTES);
                     buf[3..total_len].copy_from_slice(rest);
-                    let slice = &buf[..total_len];
-                    if total_len <= VERIFIED_SINGLE_MAX_BYTES
-                        && self
-                            .verified_single
-                            .as_ref()
-                            .is_some_and(|vs| vs.contains(slice))
-                    {
-                        return 1;
-                    }
-                    let s = std::str::from_utf8(slice).expect("valid UTF-8");
+                    let s = std::str::from_utf8(&buf[..total_len]).expect("valid UTF-8");
                     return self.count_bpe_chunk_uncached(s);
                 }
             }
             let escaped = escape_spaces(raw);
-            return self.count_bpe_chunk(&escaped);
+            return self.count_bpe_chunk_uncached(&escaped);
         }
         if bytes.contains(&b' ') {
             let escaped = escape_spaces(raw);
-            return self.count_bpe_chunk(&escaped);
+            return self.count_bpe_chunk_uncached(&escaped);
         }
-        self.count_bpe_chunk(raw)
+        self.count_bpe_chunk_uncached(raw)
     }
 
     #[inline(always)]

@@ -2,6 +2,7 @@
 //! BPE uses a heap of adjacent merges, with leftmost tie-breaking and frozen
 //! user-defined pieces. Normalization runs once before the first merge.
 use crate::Error;
+use crate::backends::hf_bpe::PieceSet;
 use crate::backends::hf_metaspace_bpe::visit_special_runs;
 use aho_corasick::{AhoCorasick, MatchKind};
 use sentencepiece_rs::{ModelType, PieceType, SentencePieceProcessor};
@@ -60,6 +61,9 @@ struct PieceTable {
     /// True when no `Normal` piece mixes `\n` with non-`\n` bytes, so transitions
     /// between `\n` and non-`\n` are also exact zero-crossing boundaries.
     nl_isolated: bool,
+    /// L1-accelerated `PieceSet` indexing verified single-token pieces under both `'▁'`
+    /// and raw `' '` spellings for zero-copy streaming lookups.
+    verified_raw_single: Option<PieceSet>,
 }
 
 impl PieceTable {
@@ -152,44 +156,68 @@ impl PieceTable {
             ascii_known,
             sp_cross_prev,
             nl_isolated,
+            verified_raw_single: None,
         };
         #[cfg(feature = "parallel")]
-        {
+        let mut verified: Vec<(u32, usize)> = {
             use rayon::prelude::*;
-            let verified: Vec<usize> = (0..table.slots.len())
+            (0..table.slots.len())
                 .into_par_iter()
-                .filter(|&slot_idx| {
+                .filter_map(|slot_idx| {
                     let slot = table.slots[slot_idx];
                     if slot.offset == NONE || slot.score_key == NON_NORMAL_KEY {
-                        return false;
+                        return None;
                     }
                     let len = (slot.len & LEN_MASK) as usize;
                     if !(2..=VERIFIED_SINGLE_MAX_BYTES).contains(&len) {
-                        return false;
+                        return None;
                     }
                     let start = slot.offset as usize;
                     merges_to_single_known_token(&table, &table.arena[start..start + len])
+                        .then_some((slot.score_key, slot_idx))
                 })
-                .collect();
-            for slot_idx in verified {
-                table.slots[slot_idx].len |= VERIFIED_SINGLE_BIT;
+                .collect()
+        };
+        #[cfg(not(feature = "parallel"))]
+        let mut verified: Vec<(u32, usize)> = (0..table.slots.len())
+            .filter_map(|slot_idx| {
+                let slot = table.slots[slot_idx];
+                if slot.offset == NONE || slot.score_key == NON_NORMAL_KEY {
+                    return None;
+                }
+                let len = (slot.len & LEN_MASK) as usize;
+                if !(2..=VERIFIED_SINGLE_MAX_BYTES).contains(&len) {
+                    return None;
+                }
+                let start = slot.offset as usize;
+                merges_to_single_known_token(&table, &table.arena[start..start + len])
+                    .then_some((slot.score_key, slot_idx))
+            })
+            .collect();
+        // Sort ascending by score_key so highest-score (most frequent) pieces are inserted last
+        // into `PieceSet` and win L1 `hot_short` slots.
+        verified.sort_unstable_by_key(|&(score_key, _)| score_key);
+        let mut raw_pieces: Vec<Vec<u8>> = Vec::with_capacity(verified.len() * 2);
+        for &(_, slot_idx) in &verified {
+            let slot = table.slots[slot_idx];
+            let start = slot.offset as usize;
+            let len = (slot.len & LEN_MASK) as usize;
+            table.slots[slot_idx].len |= VERIFIED_SINGLE_BIT;
+            raw_pieces.push(table.arena[start..start + len].to_vec());
+        }
+        for &(_, slot_idx) in &verified {
+            let slot = table.slots[slot_idx];
+            let start = slot.offset as usize;
+            let len = (slot.len & LEN_MASK) as usize;
+            if let Ok(s) = std::str::from_utf8(&table.arena[start..start + len])
+                && s.contains('▁')
+                && !s.contains(' ')
+            {
+                raw_pieces.push(s.replace('▁', " ").into_bytes());
             }
         }
-        #[cfg(not(feature = "parallel"))]
-        for slot_idx in 0..table.slots.len() {
-            let slot = table.slots[slot_idx];
-            if slot.offset == NONE || slot.score_key == NON_NORMAL_KEY {
-                continue;
-            }
-            let len = (slot.len & LEN_MASK) as usize;
-            if !(2..=VERIFIED_SINGLE_MAX_BYTES).contains(&len) {
-                continue;
-            }
-            let start = slot.offset as usize;
-            let piece_bytes = &table.arena[start..start + len];
-            if merges_to_single_known_token(&table, piece_bytes) {
-                table.slots[slot_idx].len |= VERIFIED_SINGLE_BIT;
-            }
+        if !raw_pieces.is_empty() {
+            table.verified_raw_single = Some(PieceSet::build(raw_pieces)?);
         }
         Ok(table)
     }
@@ -815,24 +843,11 @@ impl Processor {
                 out.push(base..base + 1);
                 return;
             }
-        } else if bytes[0] == b' ' {
-            let rest = &bytes[1..];
-            if !rest.contains(&b' ') {
-                let total_len = 3 + rest.len();
-                if total_len <= VERIFIED_SINGLE_MAX_BYTES {
-                    let mut buf = [0u8; VERIFIED_SINGLE_MAX_BYTES];
-                    buf[0..3].copy_from_slice(SP_BYTES);
-                    buf[3..total_len].copy_from_slice(rest);
-                    if table.is_verified_single(&buf[..total_len]) {
-                        *was_unknown = false;
-                        out.push(base..base + bytes.len());
-                        return;
-                    }
-                }
-            }
-        } else if !bytes.contains(&b' ')
-            && bytes.len() <= VERIFIED_SINGLE_MAX_BYTES
-            && table.is_verified_single(bytes)
+        } else if bytes.len() <= VERIFIED_SINGLE_MAX_BYTES
+            && table
+                .verified_raw_single
+                .as_ref()
+                .is_some_and(|vs| vs.contains(bytes))
         {
             *was_unknown = false;
             out.push(base..base + bytes.len());
@@ -1135,6 +1150,20 @@ impl Processor {
         if bytes.is_empty() {
             return Ok(0);
         }
+        if bytes.len() == 1 && bytes[0] < 128 && bytes[0] != b' ' {
+            if table.ascii_known[bytes[0] as usize] {
+                *was_unknown = false;
+                return Ok(1);
+            }
+        } else if bytes.len() <= VERIFIED_SINGLE_MAX_BYTES
+            && table
+                .verified_raw_single
+                .as_ref()
+                .is_some_and(|vs| vs.contains(bytes))
+        {
+            *was_unknown = false;
+            return Ok(1);
+        }
         if bytes[0] == b' ' {
             let rest = &bytes[1..];
             if !rest.contains(&b' ') {
@@ -1143,23 +1172,18 @@ impl Processor {
                     let mut buf = [0u8; 128];
                     buf[0..3].copy_from_slice(SP_BYTES);
                     buf[3..total_len].copy_from_slice(rest);
-                    let slice = &buf[..total_len];
-                    if total_len <= VERIFIED_SINGLE_MAX_BYTES && table.is_verified_single(slice) {
-                        *was_unknown = false;
-                        return Ok(1);
-                    }
-                    let s = std::str::from_utf8(slice).expect("valid UTF-8");
+                    let s = std::str::from_utf8(&buf[..total_len]).expect("valid UTF-8");
                     return self.count_plain_chunk_uncached(table, s, was_unknown);
                 }
             }
             let esc = escape_spaces(raw);
-            return self.count_plain_chunk(table, &esc, was_unknown);
+            return self.count_plain_chunk_uncached(table, &esc, was_unknown);
         }
         if bytes.contains(&b' ') {
             let esc = escape_spaces(raw);
-            return self.count_plain_chunk(table, &esc, was_unknown);
+            return self.count_plain_chunk_uncached(table, &esc, was_unknown);
         }
-        self.count_plain_chunk(table, raw, was_unknown)
+        self.count_plain_chunk_uncached(table, raw, was_unknown)
     }
 
     #[inline(always)]
