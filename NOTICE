@@ -1,6 +1,6 @@
 Lexcount source is licensed under the MIT License.
 The registry incorporates factual model metadata from models.dev (MIT).
-tiktoken-rs (MIT) supplies bundled OpenAI encoding ranks and Rust BPE logic.
+Bundled OpenAI o200k_base and cl100k_base encoding ranks are derived from OpenAI's tiktoken / tiktoken-rs (MIT), stored in Zstd-compressed binary form under src/backends/bpe_data/.
 See docs/licenses for their notices. Other Rust dependencies retain their
 respective licenses. scripts/package_native.py includes dependency license
 texts in the platform packages. The Node adapter also depends on Koffi (MIT).

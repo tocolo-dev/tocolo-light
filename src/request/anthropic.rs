@@ -258,16 +258,21 @@ pub(crate) fn count_canonical(counter: &Counter, request: &Request) -> Result<Re
 
     if !request.tools.is_empty() {
         // Anthropic injects a system tool-use preamble plus JSON schema serialization per tool.
-        breakdown.tools += 313;
-        for tool in &request.tools {
-            breakdown.tools += 16 + counter.text_tokens(&tool.name)?;
-            if let Some(desc) = &tool.description {
-                breakdown.tools += counter.text_tokens(desc)?;
-            }
-            if let Some(schema) = &tool.parameters {
-                breakdown.tools += counter.text_tokens(&schema.to_string())?;
-            }
-        }
+        let key_bytes = serde_json::to_vec(&request.tools).unwrap_or_default();
+        breakdown.tools +=
+            crate::request::memoized_count(counter, "anthropic_tools", &key_bytes, || {
+                let mut total = 313u64;
+                for tool in &request.tools {
+                    total += 16 + counter.text_tokens(&tool.name)?;
+                    if let Some(desc) = &tool.description {
+                        total += counter.text_tokens(desc)?;
+                    }
+                    if let Some(schema) = &tool.parameters {
+                        total += counter.text_tokens(&schema.to_string())?;
+                    }
+                }
+                Ok(total)
+            })?;
     }
     if let Some(schema) = &request.response_format {
         breakdown.response_format += counter.text_tokens(&schema.to_string())?;

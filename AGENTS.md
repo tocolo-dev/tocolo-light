@@ -23,12 +23,12 @@ This file provides a compact map of **Lexcount** so AI agents and human contribu
 | `src/stream.rs` | `StreamCounter` — O(N) incremental SSE output token & cost counter |
 | `src/media.rs` | Image formulas (`Vision`), native PDFs (`PdfRule` + `scanned_warning`), `Counter::video()` |
 | `src/audio.rs` | Audio formulas (`AudioMethod`), opt-in `audio_resampled()`, pure-Rust WAV/FLAC/OGG-Opus/MP3 header probing |
-| `src/backends/` | Tokenizer backends: `claude/`, `claude_legacy/`, `spm.rs` (pure-Rust SentencePiece + protobuf normalizer reader), `ranked.rs` (Tekken/tiktoken/Kimi/DashScope), `inkling.rs`, `grok.rs`, `gemini4.rs`, `nova.rs` |
+| `src/backends/` | Tokenizer backends: `bpe.rs` (compact zero-alloc pure-Rust BPE + Zstd OpenAI tables + verified ASCII scanners), `claude/`, `claude_legacy/`, `spm.rs` (pure-Rust SentencePiece + protobuf normalizer reader), `ranked.rs` (Tekken/tiktoken/Kimi/DashScope), `inkling.rs`, `grok.rs`, `gemini4.rs`, `nova.rs` |
 | `src/ffi.rs` & `bindings/include/lexcount.h` | Uniform `lexcount_v2_*` C ABI (`#[cfg(feature = "ffi")]`) |
 | `src/wasm.rs` | `wasm-bindgen` exports (`#[cfg(all(feature = "wasm", target_arch = "wasm32"))]`) |
 | `src/main.rs` & `src/cache_cli.rs` | CLI entrypoint + offline cache `status`, `install`, `install-provider`, `verify`, `prune`, `bundle`, `import` (`#[cfg(feature = "cli")]`) |
 | `data/` | `models.json`, `artifacts.json`, `pricing.json`, `text_mappings.json`, `featured_models.json`, `kimi_k2_controls.json` |
-| `bindings/python/` & `bindings/node/` | Native Python (`ctypes` + `.pyi`) and Node/TS (`koffi` + `.d.ts`) wrappers |
+| `bindings/python/` & `bindings/node/` | Native Python (`ctypes` + `.pyi` + stdlib `lexcount.cache`) and Node/TS (`koffi` + `.d.ts` + stdlib `lexcount-native/cache`) wrappers |
 | `scripts/` | Production tooling (`build_catalog.py`, `package_native.py`, `package_wasm.py`, `calibrate.py`, `fetch_tokenizer.py`, `model_inventory.py`, `validate_live.py`) + historical eval scripts in `scripts/eval/` |
 | `docs/` | Core guides (`application.md`, `architecture.md`, `coverage.md`, `models.md`, `verification.md`), model studies in `docs/studies/`, raw JSON measurements in `docs/evidence/`, archive in `docs/archive/` |
 

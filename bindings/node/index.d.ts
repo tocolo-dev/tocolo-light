@@ -63,8 +63,10 @@ export interface StreamStats { tokens: number; quality: 'exact' | 'formula' | 'e
 export interface Model { id: string; provider: string; task: string; backend: string; artifact: string | null; released: string | null; limits?: Limits; vision: string | null; pdf: string | null; audio?: { input?: string | null; output?: string | null }; single_user?: boolean }
 export interface ChatMessage { role: string; content: string; name?: string; reasoning_content?: string }
 export interface ChatRequest { model?: string; messages: ChatMessage[]; tools?: {type: 'function'; function: {name: string; description: string; parameters: {type:'object'; properties: Record<string,{type:string;description:string;enum?:string[]}>; required?:string[]}}}[] }
+export interface ArtifactInfo { url?: string | null; revision: string; sha256: string; bytes: number; license: string; format?: string | null }
 export function models(options?: {library?:string}): Model[];
 export function modelInfo(id:string, options?: {library?:string}): Model;
+export function artifacts(options?: {library?:string}): Record<string, ArtifactInfo>;
 export class CounterPool {
   constructor(cache:string,options?:{library?:string});
   open(model:string,options?:{exactText?:boolean}): Counter;

@@ -1,9 +1,9 @@
 //! Local raw-text BPEs with provider-published ranks and pre-tokenization rules.
+use crate::backends::bpe::CoreBPE;
 use crate::{Artifact, Error};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use rustc_hash::FxHashMap;
 use serde::Deserialize;
-use tiktoken_rs::CoreBPE;
 
 #[derive(Deserialize)]
 struct Tekken {

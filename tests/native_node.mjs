@@ -6,7 +6,8 @@ import { createRequire } from 'node:module';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 // Resolve the installed package from the caller's clean consumer directory.
 const require = createRequire(resolve('package.json'));
-const { Counter, CounterPool, models, modelInfo } = await import(pathToFileURL(require.resolve('lexcount-native')));
+const { Counter, CounterPool, models, modelInfo, artifacts } = await import(pathToFileURL(require.resolve('lexcount-native')));
+const { cacheStatus, installTokenizer, verifyCache, pruneCache } = await import(pathToFileURL(require.resolve('lexcount-native/cache')));
 const c = new Counter('gpt-4o', { exactText: true });
 for (const text of ['', 'hello world', 'a\0b', '🧪 فارسی']) {
   assert.deepEqual(c.text(text), c.count({op:'text', text}));
@@ -219,6 +220,26 @@ try {
 const astra = new Counter('gpt-6-astra');
 assert.equal(astra.cost({ input: 300000, output: 10000 }).tier, 'long_context');
 astra.close();
+
+const allPins = artifacts();
+assert.ok(allPins['Qwen/Qwen3-8B']);
+const tmpCacheDir = join(tmpdir(), `lexcount-node-cache-${process.pid}`);
+const { mkdirSync, rmSync } = await import('node:fs');
+mkdirSync(tmpCacheDir, { recursive: true });
+try {
+  assert.equal(cacheStatus('Qwen/Qwen3-8B', tmpCacheDir).verified, false);
+  writeFileSync(join(tmpCacheDir, 'junk.tmp'), 'stray');
+  assert.equal(verifyCache(tmpCacheDir).orphaned_count, 1);
+  assert.equal(pruneCache(tmpCacheDir).removed_count, 1);
+  if (process.env.LEXCOUNT_TEST_CACHE) {
+    const srcArt = join(process.env.LEXCOUNT_TEST_CACHE, allPins['Qwen/Qwen3-8B'].sha256);
+    await installTokenizer('Qwen/Qwen3-8B', tmpCacheDir, { file: srcArt });
+    assert.equal(cacheStatus('Qwen/Qwen3-8B', tmpCacheDir).verified, true);
+    assert.equal(verifyCache(tmpCacheDir).verified_count, 1);
+  }
+} finally {
+  rmSync(tmpCacheDir, { recursive: true, force: true });
+}
 for (const item of JSON.parse(readFileSync(fixture('openai_chat.json')))) assert.equal(chat.chat(item.request).tokens,item.tokens);
 const detailed = chat.chatDetailed({ temperature: 0.2, messages: [{ role: 'developer', content: 'Be brief.' }, { role: 'user', content: 'hi' }] });
 assert.equal(detailed.total, Object.values(detailed.breakdown).reduce((a, b) => a + b, 0));

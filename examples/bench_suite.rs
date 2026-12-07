@@ -24,10 +24,13 @@ fn main() -> Result<(), lexcount::Error> {
 
     let short =
         "The quick brown fox jumps over the lazy dog. Café 南山 🧪 fn main() { println!(\"ok\"); }";
-    let doc_64k = short.repeat(750); // ~66 KB
+    let ascii_short =
+        "The quick brown fox jumps over the lazy dog. fn main() { println!(\"ok\"); } // 2026";
+    let ascii_64k = ascii_short.repeat(800); // ~66 KB pure ASCII prose/code
+    let doc_64k = short.repeat(750); // ~66 KB mixed Unicode
     let doc_256k = short.repeat(3000); // ~265 KB
     let batch_1024: Vec<String> = (0..1024)
-        .map(|i| format!("Document #{i}: {short}"))
+        .map(|i| format!("Document #{i}: {ascii_short}"))
         .collect();
     let sse_deltas: Vec<&str> = (0..200)
         .map(|i| if i % 5 == 0 { "token\n" } else { "delta " })
@@ -42,18 +45,22 @@ fn main() -> Result<(), lexcount::Error> {
         ("claude-opus-5-5 (reconstructed DFA)", &claude),
     ] {
         let d_short = bench(20, 200, || {
-            std::hint::black_box(c.text_tokens(short).unwrap());
+            std::hint::black_box(c.text_tokens(ascii_short).unwrap());
+        });
+        let d_ascii = bench(5, 30, || {
+            std::hint::black_box(c.text_tokens(&ascii_64k).unwrap());
         });
         let d_long = bench(5, 30, || {
             std::hint::black_box(c.text_tokens(&doc_64k).unwrap());
         });
+        let ascii_mb_s = (ascii_64k.len() as f64 / (1024.0 * 1024.0)) / d_ascii.as_secs_f64();
         let mb_s = (doc_64k.len() as f64 / (1024.0 * 1024.0)) / d_long.as_secs_f64();
         println!(
-            "| `{label}` — short ({} B) | {:.2} µs | {:.1} MiB/s on 66 KB ({:.2} ms) |",
-            short.len(),
+            "| `{label}` — ASCII ({} B) | {:.2} µs | {:.1} MiB/s ASCII / {:.1} MiB/s mixed Unicode (66 KB) |",
+            ascii_short.len(),
             d_short.as_secs_f64() * 1e6,
-            mb_s,
-            d_long.as_secs_f64() * 1e3
+            ascii_mb_s,
+            mb_s
         );
     }
 

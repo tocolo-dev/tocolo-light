@@ -69,6 +69,9 @@ def wheel(native, notices):
         "lexcount/__init__.py": (
             ROOT / "bindings/python/lexcount/__init__.py"
         ).read_bytes(),
+        "lexcount/cache.py": (
+            ROOT / "bindings/python/lexcount/cache.py"
+        ).read_bytes(),
         "lexcount/py.typed": b"",
         "lexcount/__init__.pyi": (
             ROOT / "bindings/python/lexcount/__init__.pyi"
@@ -99,7 +102,7 @@ def node(native, notices):
     with tempfile.TemporaryDirectory() as tmp:
         stage = Path(tmp)
         src = ROOT / "bindings/node"
-        for f in ("index.js", "index.d.ts"):
+        for f in ("index.js", "index.d.ts", "cache.js", "cache.d.ts"):
             shutil.copy(src / f, stage / f)
         package = json.loads((src / "package.json").read_text())
         if package["version"] != VERSION:

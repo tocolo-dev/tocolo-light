@@ -102,13 +102,14 @@ stream.push("Hello ");
 console.log(stream.push("world"), stream.finish());
 ```
 
-Python and Node also support `Counter.from_tokenizer_bytes` / `from_tokenizer_file` (`Counter.fromTokenizerBytes` / `fromTokenizerFile`) for arbitrary local tokenizers. See [docs/application.md](docs/application.md), [Python stubs](bindings/python/lexcount/__init__.pyi), [TypeScript definitions](bindings/node/index.d.ts), and the unified `lexcount_v2_*` [C header](bindings/include/lexcount.h).
+Python and Node also support `Counter.from_tokenizer_bytes` / `from_tokenizer_file` (`Counter.fromTokenizerBytes` / `fromTokenizerFile`) for arbitrary local tokenizers, plus opt-in stdlib cache provisioning (`from lexcount import cache; cache.install("Qwen/Qwen3-8B", "./tokenizers")` or `python -m lexcount.cache --cache ./tokenizers install Qwen/Qwen3-8B`, and `import { installTokenizer } from "lexcount-native/cache"` in Node) so Python/Node users never need the Rust CLI. See [docs/application.md](docs/application.md), [Python stubs](bindings/python/lexcount/__init__.pyi), [TypeScript definitions](bindings/node/index.d.ts), and the unified `lexcount_v2_*` [C header](bindings/include/lexcount.h).
 
 ## WebAssembly
 
 ```sh
-cargo build --locked --release --target wasm32-unknown-unknown --no-default-features --features wasm
-python3 scripts/package_wasm.py   # emits dist/lexcount-wasm-2.0.0.tgz
+cargo build --locked --profile wasm-release --target wasm32-unknown-unknown --no-default-features --features wasm
+python3 scripts/package_wasm.py         # emits dist/lexcount-wasm-2.0.0.tgz
+python3 scripts/package_wasm.py --slim  # emits dist/lexcount-wasm-slim-2.0.0.tgz (no bundled OpenAI tables)
 ```
 
 WASM exposes bundled tokenizers, `Counter.fromArtifact`, `Counter.fromTokenizer`, batching, chunking, context/cost checks, image/audio/video header counting, and all structured request adapters. See [docs/application.md#webassembly](docs/application.md#webassembly).
@@ -142,13 +143,13 @@ Reproduce locally with `cargo run --release --features parallel --example bench_
 
 | Benchmark | Median | Notes |
 | --- | ---: | --- |
-| `gpt-4o` (`o200k_base`) — 92 B | 1.79 µs | 59.0 MiB/s on 66 KB (1.12 ms) |
-| `text-embedding-3-small` (`cl100k_base`) — 92 B | 2.58 µs | 35.7 MiB/s on 66 KB (1.84 ms) |
-| `claude-opus-5-5` (reconstructed DFA) — 92 B | 0.79 µs | 274.4 MiB/s on 66 KB (0.24 ms) |
-| `text_batch` (1,024 docs, `rayon`) | 2.69 ms | ~380,000 docs/sec |
+| `gpt-4o` (`o200k_base`) — 82 B ASCII | 0.21 µs | 381.8 MiB/s ASCII / 63.6 MiB/s mixed Unicode (66 KB) |
+| `text-embedding-3-small` (`cl100k_base`) — 82 B ASCII | 0.17 µs | 457.6 MiB/s ASCII / 37.0 MiB/s mixed Unicode (66 KB) |
+| `claude-opus-5-5` (reconstructed DFA) — 82 B ASCII | 0.54 µs | 439.3 MiB/s ASCII / 269.5 MiB/s mixed Unicode (66 KB) |
+| `text_batch` (1,024 docs, `rayon`) | 0.26 ms | ~3.93M docs/sec |
 | `fits()` O(1) short-circuit (265 KB) | <0.001 µs | skips tokenization |
-| `truncate()` incremental (265 KB → 128 tok) | 86.25 µs | avoids scanning tail |
-| `StreamCounter` (200 SSE deltas) | 0.58 ms | 2.2× faster than full recount |
+| `truncate()` incremental (265 KB → 128 tok) | 72.25 µs | avoids scanning tail |
+| `StreamCounter` (200 SSE deltas) | 0.07 ms | 2.1× faster than full recount |
 
 ## Testing & Verification
 

@@ -15,7 +15,7 @@ pub use request::{
     TrimResult, TrimStrategy, UserTemplate, openai as chat,
 };
 mod budget;
-#[cfg(all(feature = "wasm", target_arch = "wasm32"))]
+#[cfg(all(any(feature = "wasm", feature = "wasm-slim"), target_arch = "wasm32"))]
 mod wasm;
 pub use budget::{
     Batch, BatchOrder, BatchPlanner, Chunk, ChunkBoundary, ChunkOptions, ContextCheck, ModelLimits,
@@ -34,7 +34,7 @@ mod catalog;
 use backends::gemini4;
 #[cfg(all(feature = "portable-spm", not(feature = "native-spm")))]
 use backends::spm::Processor as Spm;
-use backends::{claude, claude_legacy, grok, inkling, nova, ranked};
+use backends::{bpe, claude, claude_legacy, grok, inkling, nova, ranked};
 #[cfg(feature = "ffi")]
 mod ffi;
 #[cfg(feature = "native-spm")]
@@ -56,7 +56,7 @@ impl Spm {
 mod media;
 #[cfg(feature = "fs")]
 mod pool;
-pub use catalog::{Artifact, Backend, Model, PdfRule, Vision, artifact, model, models};
+pub use catalog::{Artifact, Backend, Model, PdfRule, Vision, artifact, artifacts, model, models};
 pub use media::{Detail, PdfCount};
 #[cfg(feature = "fs")]
 pub use pool::CounterPool;
@@ -111,19 +111,19 @@ pub struct Count {
 
 enum Engine {
     GrokUnicode,
-    GrokWords(Box<tiktoken_rs::CoreBPE>),
+    GrokWords(Box<bpe::CoreBPE>),
     NovaDigits,
-    DashScope(Box<tiktoken_rs::CoreBPE>),
+    DashScope(Box<bpe::CoreBPE>),
     #[cfg(any(feature = "native-spm", feature = "portable-spm"))]
     Gemini4(Box<Spm>),
     #[cfg(any(feature = "native-spm", feature = "portable-spm"))]
     SentencePiece(Box<Spm>),
-    Ranked(Box<tiktoken_rs::CoreBPE>),
+    Ranked(Box<bpe::CoreBPE>),
     Inkling(Box<inkling::Encoder>),
-    Kimi(Box<tiktoken_rs::CoreBPE>),
+    Kimi(Box<bpe::CoreBPE>),
     ClaudeLegacy,
     ClaudeModern(claude::ClaudeTokenizer),
-    Bpe(fn() -> &'static tiktoken_rs::CoreBPE),
+    Bpe(&'static bpe::CoreBPE),
     HuggingFace(Box<Tokenizer>),
 }
 
@@ -319,12 +319,12 @@ impl Counter {
         };
         let (engine, quality, method) = match model.backend {
             Backend::Cl100kBase => (
-                Engine::Bpe(tiktoken_rs::cl100k_base_singleton),
+                Engine::Bpe(bpe::cl100k_base_singleton()?),
                 Quality::Exact,
                 "cl100k_base",
             ),
             Backend::O200kBase => (
-                Engine::Bpe(tiktoken_rs::o200k_base_singleton),
+                Engine::Bpe(bpe::o200k_base_singleton()?),
                 Quality::Exact,
                 "o200k_base",
             ),
@@ -333,7 +333,7 @@ impl Counter {
                     return Err(Error::ExactUnavailable(id.into()));
                 }
                 (
-                    Engine::Bpe(tiktoken_rs::o200k_base_singleton),
+                    Engine::Bpe(bpe::o200k_base_singleton()?),
                     Quality::Estimate,
                     "inferred:o200k_base",
                 )
@@ -355,7 +355,7 @@ impl Counter {
                         Some("digit_fit") => (Engine::NovaDigits, "nova_digit_o200k_v1"),
                         Some("grok_unicode_fit") => (Engine::GrokUnicode, "grok_unicode_o200k_v2"),
                         Some("configured_model") => (
-                            Engine::Bpe(tiktoken_rs::o200k_base_singleton),
+                            Engine::Bpe(bpe::o200k_base_singleton()?),
                             "configured:o200k_base",
                         ),
                         _ => {
@@ -401,7 +401,7 @@ impl Counter {
                     "o200k_base_proxy"
                 };
                 (
-                    Engine::Bpe(tiktoken_rs::o200k_base_singleton),
+                    Engine::Bpe(bpe::o200k_base_singleton()?),
                     Quality::Estimate,
                     method,
                 )
@@ -582,8 +582,8 @@ impl Counter {
     pub fn text_tokens(&self, text: &str) -> Result<u64, Error> {
         let tokens = match self.engine.as_ref() {
             Engine::DashScope(bpe) => ranked::dashscope_count(bpe, text) as u64,
-            Engine::NovaDigits => nova::count(text),
-            Engine::GrokUnicode => grok::count(text),
+            Engine::NovaDigits => nova::count(text)?,
+            Engine::GrokUnicode => grok::count(text)?,
             Engine::GrokWords(words) => grok::count_with_word_ranks(words, text)?,
             Engine::Inkling(encoder) => encoder.count(text)?,
             Engine::Ranked(bpe) => bpe.count_ordinary(text) as u64,
@@ -594,7 +594,7 @@ impl Counter {
             Engine::SentencePiece(sp) => sp.count(text)?,
             Engine::ClaudeLegacy => claude_legacy::count(text),
             Engine::ClaudeModern(tokenizer) => tokenizer.content_count(text) as u64,
-            Engine::Bpe(bpe) => bpe().count_ordinary(text) as u64,
+            Engine::Bpe(bpe) => bpe.count_ordinary(text) as u64,
             Engine::HuggingFace(hf) => hf
                 .encode_fast(text, false)
                 .map_err(|e| Error::Tokenization(e.to_string()))?

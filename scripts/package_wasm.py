@@ -1,5 +1,6 @@
 """Build the browser ES module and pack it as dist/lexcount-wasm-VERSION.tgz."""
 
+import argparse
 import json
 import shutil
 import subprocess
@@ -9,20 +10,29 @@ from pathlib import Path
 from package_native import DIST, ROOT, VERSION, licenses
 
 TARGET = "wasm32-unknown-unknown"
-FEATURES = ["--no-default-features", "--features", "wasm"]
 
 
 def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument(
+        "--slim",
+        action="store_true",
+        help="Build without bundled OpenAI tables (wasm-slim feature for smallest browser bundle)",
+    )
+    args = ap.parse_args()
+    feature = "wasm-slim" if args.slim else "wasm"
+    features = ["--no-default-features", "--features", feature]
     subprocess.run(
         [
             "cargo",
             "build",
-            "--release",
+            "--profile",
+            "wasm-release",
             "--locked",
             "--lib",
             "--target",
             TARGET,
-            *FEATURES,
+            *features,
         ],
         cwd=ROOT,
         check=True,
@@ -37,22 +47,26 @@ def main():
                 "1",
                 "--filter-platform",
                 TARGET,
-                *FEATURES,
+                *features,
             ],
             cwd=ROOT,
         )
     )
-    wasm = Path(metadata["target_directory"]) / TARGET / "release/lexcount.wasm"
+    wasm = Path(metadata["target_directory"]) / TARGET / "wasm-release/lexcount.wasm"
     DIST.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory() as tmp:
         stage = Path(tmp)
         subprocess.run(
             ["wasm-bindgen", wasm, "--target", "web", "--out-dir", stage], check=True
         )
+        if wasm_opt := shutil.which("wasm-opt"):
+            bg = stage / "lexcount_bg.wasm"
+            if bg.is_file():
+                subprocess.run([wasm_opt, "-Oz", str(bg), "-o", str(bg)], check=True)
         (stage / "package.json").write_text(
             json.dumps(
                 {
-                    "name": "lexcount-wasm",
+                    "name": "lexcount-wasm-slim" if args.slim else "lexcount-wasm",
                     "version": VERSION,
                     "type": "module",
                     "main": "./lexcount.js",

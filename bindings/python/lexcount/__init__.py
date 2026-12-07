@@ -6,12 +6,12 @@ import os
 import sys
 import weakref
 from contextlib import contextmanager
-from functools import cache
+from functools import cache as _cache
 from pathlib import Path
 from threading import Condition
 
 
-@cache
+@_cache
 def _load(path):
     lib = c.CDLL(os.fspath(path))
     lib.lexcount_v2_abi_version.argtypes = []
@@ -93,6 +93,7 @@ def _load(path):
     lib.lexcount_v2_stream_close.restype = None
     lib.lexcount_v2_models.argtypes = []
     lib.lexcount_v2_model_info.argtypes = [c.c_char_p]
+    lib.lexcount_v2_artifacts.argtypes = []
     for f in (
         lib.lexcount_v2_text_tokens,
         lib.lexcount_v2_text_batch,
@@ -104,6 +105,7 @@ def _load(path):
         lib.lexcount_v2_stream_finish,
         lib.lexcount_v2_models,
         lib.lexcount_v2_model_info,
+        lib.lexcount_v2_artifacts,
     ):
         f.restype = c.c_void_p
     return lib
@@ -141,6 +143,11 @@ def model_info(model, *, library=None):
         raise ValueError("model must be NUL-free")
     lib = _library(library)
     return _read(lib, lib.lexcount_v2_model_info(model.encode()))
+
+
+def artifacts(*, library=None):
+    lib = _library(library)
+    return _read(lib, lib.lexcount_v2_artifacts())
 
 
 class _Handle:

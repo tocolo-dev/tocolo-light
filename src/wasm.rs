@@ -39,6 +39,11 @@ pub fn model_info_json(id: &str) -> Result<String, JsError> {
     serde_json::to_string(info).map_err(error)
 }
 
+#[wasm_bindgen(js_name = artifactsJson)]
+pub fn artifacts_json() -> Result<String, JsError> {
+    serde_json::to_string(crate::artifacts()).map_err(error)
+}
+
 #[wasm_bindgen(js_name = Counter)]
 pub struct WasmCounter(Counter);
 

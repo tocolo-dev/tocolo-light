@@ -35,6 +35,7 @@ function native(library = process.env.LEXCOUNT_LIBRARY) {
     media: lib.func('void *lexcount_v2_media(const void *handle, const uint8_t *data, size_t size, const char *options)'),
     models: lib.func('void *lexcount_v2_models(void)'),
     info: lib.func('void *lexcount_v2_model_info(const char *id)'),
+    artifacts: lib.func('void *lexcount_v2_artifacts(void)'),
     close: lib.func('void lexcount_v2_close(void *handle)'),
     free: lib.func('void lexcount_v2_free(void *s)'),
   };
@@ -64,6 +65,10 @@ export function modelInfo(id, {library} = {}) {
   if (id.includes('\0')) throw new Error('model must be NUL-free');
   const api = native(library);
   return read(api, api.info(id));
+}
+export function artifacts({library} = {}) {
+  const api = native(library);
+  return read(api, api.artifacts());
 }
 function encode(text) {
   if (typeof text !== 'string' || !text.isWellFormed()) throw new TypeError('expected well-formed Unicode text');

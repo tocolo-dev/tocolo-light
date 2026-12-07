@@ -262,6 +262,21 @@ with Counter("gemini-2.5-pro") as gem:
     assert gem.image(1536, 1536, "high")["tokens"] == 4 * 258
 with Counter("gpt-6-astra") as astra:
     assert astra.cost({"input": 300_000, "output": 10_000})["tier"] == "long_context"
+
+from lexcount import artifacts, cache as lex_cache
+all_pins = artifacts()
+assert "Qwen/Qwen3-8B" in all_pins
+with tempfile.TemporaryDirectory() as tmp_cache:
+    st0 = lex_cache.status("Qwen/Qwen3-8B", tmp_cache)
+    assert not st0["verified"] and st0["artifact"] == "Qwen/Qwen3-8B"
+    Path(tmp_cache, "junk.tmp").write_bytes(b"stray")
+    assert lex_cache.verify(tmp_cache)["orphaned_count"] == 1
+    assert lex_cache.prune(tmp_cache)["removed_count"] == 1
+    if os.environ.get("LEXCOUNT_TEST_CACHE"):
+        src_art = Path(os.environ["LEXCOUNT_TEST_CACHE"]) / all_pins["Qwen/Qwen3-8B"]["sha256"]
+        lex_cache.install("Qwen/Qwen3-8B", tmp_cache, file=src_art)
+        assert lex_cache.status("Qwen/Qwen3-8B", tmp_cache)["verified"]
+        assert lex_cache.verify(tmp_cache)["verified_count"] == 1
 with Counter("gemini-embedding-2") as c:
     pdf = fixtures / "two-pages.pdf"
     assert c.pdf_bytes(pdf.read_bytes()) == c.pdf_file(pdf) == c.pdf(pdf)

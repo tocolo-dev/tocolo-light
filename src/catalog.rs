@@ -271,3 +271,7 @@ fn exact_model(id: &str) -> Option<&'static Model> {
 pub fn artifact(repo: &str) -> Option<&'static Artifact> {
     ARTIFACTS.get(repo)
 }
+
+pub fn artifacts() -> &'static BTreeMap<String, Artifact> {
+    &ARTIFACTS
+}

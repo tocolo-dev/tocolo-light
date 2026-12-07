@@ -50,6 +50,7 @@ void lexcount_v2_pool_close(LexcountPool *pool);
 /* Owned JSON responses; model_info accepts exact catalog IDs or provider-prefixed IDs. */
 char *lexcount_v2_models(void);
 char *lexcount_v2_model_info(const char *id);
+char *lexcount_v2_artifacts(void);
 
 /* Incremental O(N) streaming token counter. Owns a clone of the counter engine;
    close with lexcount_v2_stream_close independently of the parent counter.

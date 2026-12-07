@@ -1,6 +1,8 @@
 //! Partial raw-text reconstruction for the three original Nova models.
-pub(crate) fn count(text: &str) -> u64 {
-    let bpe = tiktoken_rs::o200k_base_singleton();
+use crate::backends::bpe;
+
+pub(crate) fn count(text: &str) -> Result<u64, crate::Error> {
+    let bpe = bpe::o200k_base_singleton()?;
     let mut start = 0;
     let mut total = 0;
     for (pos, byte) in text.bytes().enumerate() {
@@ -15,22 +17,23 @@ pub(crate) fn count(text: &str) -> u64 {
     if start < text.len() {
         total += bpe.count_ordinary(&text[start..]);
     }
-    total as u64
+    Ok(total as u64)
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "bundled-openai"))]
 mod tests {
     use super::count;
+    use crate::backends::bpe;
 
     #[test]
     fn only_ascii_decimal_digits_are_split() {
-        let bpe = tiktoken_rs::o200k_base_singleton();
-        assert_eq!(count(""), 0);
-        assert_eq!(count(&"123".repeat(20_000)), 60_000);
+        let bpe = bpe::o200k_base_singleton().unwrap();
+        assert_eq!(count("").unwrap(), 0);
+        assert_eq!(count(&"123".repeat(20_000)).unwrap(), 60_000);
         let (left, right) = ("漢١٢", "🙂४५");
         let text = format!("{left}045789{right}");
         assert_eq!(
-            count(&text),
+            count(&text).unwrap(),
             (bpe.count_ordinary(left) + 6 + bpe.count_ordinary(right)) as u64
         );
     }

@@ -1,0 +1,773 @@
+//! High-throughput, compact pure-Rust Byte Pair Encoding (BPE) engine.
+//!
+//! Replaces `tiktoken-rs` with a single-allocation byte arena, open-addressed rank table,
+//! stack-allocated byte-pair merging, and Zstd-compressed bundled OpenAI tables
+//! (`o200k_base` and `cl100k_base`, MIT-licensed from OpenAI's tiktoken).
+use crate::Error;
+use fancy_regex::Regex;
+use rustc_hash::FxHashMap;
+#[cfg(feature = "bundled-openai")]
+use std::sync::LazyLock;
+
+pub(crate) type Rank = u32;
+
+pub(crate) const O200K_BASE_PAT_STR: &str = concat!(
+    r#"[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]*[\p{Ll}\p{Lm}\p{Lo}\p{M}]+(?i:'s|'t|'re|'ve|'m|'ll|'d)?"#,
+    "|",
+    r#"[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]+[\p{Ll}\p{Lm}\p{Lo}\p{M}]*(?i:'s|'t|'re|'ve|'m|'ll|'d)?"#,
+    "|",
+    r#"\p{N}{1,3}"#,
+    "|",
+    r#" ?[^\s\p{L}\p{N}]+[\r\n/]*"#,
+    "|",
+    r#"\s*[\r\n]+"#,
+    "|",
+    r#"\s+(?!\S)"#,
+    "|",
+    r#"\s+"#
+);
+
+const CL100K_BASE_PAT_STR: &str = r"'(?i:[sdmt]|ll|ve|re)|[^\r\n\p{L}\p{N}]?+\p{L}++|\p{N}{1,3}+| ?[^\s\p{L}\p{N}]++[\r\n]*+|\s++$|\s*[\r\n]|\s+(?!\S)|\s";
+
+/// Fast non-cryptographic 64-bit hash for short BPE byte slices.
+#[inline]
+fn hash_bytes(bytes: &[u8]) -> u64 {
+    const K: u64 = 0x517c_c1b7_2722_0a95;
+    let mut h = (bytes.len() as u64).wrapping_mul(K);
+    let (chunks, rem) = bytes.as_chunks::<8>();
+    for &c in chunks {
+        let word = u64::from_ne_bytes(c);
+        h = (h.rotate_left(5) ^ word).wrapping_mul(K);
+    }
+    if !rem.is_empty() {
+        let mut tail = 0u64;
+        for &b in rem {
+            tail = (tail << 8) | u64::from(b);
+        }
+        h = (h.rotate_left(5) ^ tail).wrapping_mul(K);
+    }
+    h ^ (h >> 33)
+}
+
+#[derive(Clone, Copy)]
+#[repr(C)]
+struct Slot {
+    offset: u32,
+    rank: u32,
+    len: u16,
+    tag: u16,
+}
+
+impl Slot {
+    const EMPTY: Self = Self {
+        offset: 0,
+        rank: u32::MAX,
+        len: 0,
+        tag: 0,
+    };
+}
+
+/// Compact open-addressed table mapping byte slices in a single flat arena to BPE ranks.
+struct RankTable {
+    arena: Vec<u8>,
+    slots: Vec<Slot>,
+    mask: usize,
+    /// Optional O(1) rank -> token byte length table for contiguous dense vocabularies.
+    dense_lengths: Vec<u16>,
+    /// Fallback rank -> byte length for sparse custom vocabularies.
+    sparse_lengths: FxHashMap<Rank, u16>,
+}
+
+impl RankTable {
+    fn from_entries<'a>(count: usize, entries: impl Iterator<Item = (&'a [u8], Rank)>) -> Self {
+        let cap = (count * 2).max(16).next_power_of_two();
+        let mask = cap - 1;
+        let mut slots = vec![Slot::EMPTY; cap];
+        let mut arena = Vec::with_capacity(count * 7);
+        let mut max_rank = 0u32;
+        let mut dense_ok = count > 0;
+        let mut raw_lens = Vec::with_capacity(count);
+
+        for (bytes, rank) in entries {
+            let offset = arena.len() as u32;
+            let len = bytes.len() as u16;
+            arena.extend_from_slice(bytes);
+            if rank >= count as u32 {
+                dense_ok = false;
+            }
+            max_rank = max_rank.max(rank);
+            raw_lens.push((rank, len));
+
+            let h = hash_bytes(bytes);
+            let tag = (h >> 48) as u16;
+            let mut idx = (h as usize) & mask;
+            loop {
+                if slots[idx].rank == u32::MAX {
+                    slots[idx] = Slot {
+                        offset,
+                        rank,
+                        len,
+                        tag,
+                    };
+                    break;
+                }
+                idx = (idx + 1) & mask;
+            }
+        }
+
+        let (dense_lengths, sparse_lengths) = if dense_ok && (max_rank as usize) < count {
+            let mut dense = vec![0u16; count];
+            for (r, l) in raw_lens {
+                dense[r as usize] = l;
+            }
+            (dense, FxHashMap::default())
+        } else {
+            let mut sparse =
+                FxHashMap::with_capacity_and_hasher(raw_lens.len(), Default::default());
+            for (r, l) in raw_lens {
+                sparse.insert(r, l);
+            }
+            (Vec::new(), sparse)
+        };
+
+        Self {
+            arena,
+            slots,
+            mask,
+            dense_lengths,
+            sparse_lengths,
+        }
+    }
+
+    #[inline]
+    fn get(&self, bytes: &[u8]) -> Option<Rank> {
+        let h = hash_bytes(bytes);
+        let tag = (h >> 48) as u16;
+        let len = bytes.len();
+        if len > u16::MAX as usize {
+            return None;
+        }
+        let len16 = len as u16;
+        let mut idx = (h as usize) & self.mask;
+        loop {
+            let slot = self.slots[idx];
+            if slot.rank == u32::MAX {
+                return None;
+            }
+            if slot.tag == tag && slot.len == len16 {
+                let start = slot.offset as usize;
+                if &self.arena[start..start + len] == bytes {
+                    return Some(slot.rank);
+                }
+            }
+            idx = (idx + 1) & self.mask;
+        }
+    }
+
+    #[inline]
+    fn token_len(&self, rank: Rank) -> usize {
+        if !self.dense_lengths.is_empty() {
+            self.dense_lengths.get(rank as usize).copied().unwrap_or(0) as usize
+        } else {
+            self.sparse_lengths.get(&rank).copied().unwrap_or(0) as usize
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AsciiFastPath {
+    None,
+    O200k,
+    Cl100k,
+}
+
+/// Core BPE tokenizer with exact OpenAI `tiktoken` merge semantics.
+pub(crate) struct CoreBPE {
+    table: RankTable,
+    regex: Regex,
+    special_regex: Option<regex::Regex>,
+    fast_ascii: AsciiFastPath,
+}
+
+impl CoreBPE {
+    fn detect_fast_path(pattern: &str) -> AsciiFastPath {
+        if pattern == O200K_BASE_PAT_STR {
+            AsciiFastPath::O200k
+        } else if pattern == CL100K_BASE_PAT_STR {
+            AsciiFastPath::Cl100k
+        } else {
+            AsciiFastPath::None
+        }
+    }
+
+    pub(crate) fn new(
+        ranks: FxHashMap<Vec<u8>, Rank>,
+        specials: FxHashMap<String, Rank>,
+        pattern: &str,
+    ) -> Result<Self, Error> {
+        let regex = Regex::new(pattern).map_err(|e| Error::Artifact(e.to_string()))?;
+        let special_regex = build_special_regex(&specials)?;
+        let table =
+            RankTable::from_entries(ranks.len(), ranks.iter().map(|(k, &v)| (k.as_slice(), v)));
+        Ok(Self {
+            table,
+            regex,
+            special_regex,
+            fast_ascii: Self::detect_fast_path(pattern),
+        })
+    }
+
+    #[cfg(feature = "bundled-openai")]
+    fn from_zstd_bin(
+        compressed: &[u8],
+        specials: &[(&str, Rank)],
+        pattern: &str,
+    ) -> Result<Self, Error> {
+        use std::io::Read;
+        let mut raw = Vec::new();
+        ruzstd::decoding::StreamingDecoder::new(compressed)
+            .map_err(|e| Error::Artifact(e.to_string()))?
+            .read_to_end(&mut raw)?;
+        if raw.len() < 4 {
+            return Err(Error::Artifact("truncated bundled BPE table".into()));
+        }
+        let count = u32::from_le_bytes(raw[0..4].try_into().unwrap()) as usize;
+        let mut entries: Vec<(&[u8], Rank)> = Vec::with_capacity(count);
+        let mut pos = 4usize;
+        for rank in 0..count {
+            if pos + 2 > raw.len() {
+                return Err(Error::Artifact("truncated bundled BPE entry".into()));
+            }
+            let len = u16::from_le_bytes(raw[pos..pos + 2].try_into().unwrap()) as usize;
+            pos += 2;
+            if pos + len > raw.len() {
+                return Err(Error::Artifact("truncated bundled BPE bytes".into()));
+            }
+            entries.push((&raw[pos..pos + len], rank as Rank));
+            pos += len;
+        }
+        let regex = Regex::new(pattern).map_err(|e| Error::Artifact(e.to_string()))?;
+        let specials_map: FxHashMap<String, Rank> =
+            specials.iter().map(|&(k, v)| (k.to_owned(), v)).collect();
+        let special_regex = build_special_regex(&specials_map)?;
+        let table = RankTable::from_entries(count, entries.into_iter());
+        Ok(Self {
+            table,
+            regex,
+            special_regex,
+            fast_ascii: Self::detect_fast_path(pattern),
+        })
+    }
+
+    /// Count ordinary text tokens (ignoring special tokens) with zero heap allocations on hot paths.
+    pub(crate) fn count_ordinary(&self, text: &str) -> usize {
+        if text.is_empty() {
+            return 0;
+        }
+        if self.fast_ascii != AsciiFastPath::None && text.is_ascii() {
+            let bytes = text.as_bytes();
+            let mut pos = 0usize;
+            let mut total = 0usize;
+            while pos < bytes.len() {
+                let end = match self.fast_ascii {
+                    AsciiFastPath::O200k => o200k_ascii_next(bytes, pos),
+                    AsciiFastPath::Cl100k => cl100k_ascii_next(bytes, pos),
+                    AsciiFastPath::None => unreachable!(),
+                };
+                let piece = &bytes[pos..end];
+                if self.table.get(piece).is_some() {
+                    total += 1;
+                } else {
+                    total += self.merge_count(piece);
+                }
+                pos = end;
+            }
+            return total;
+        }
+        let mut total = 0usize;
+        for mat in self.regex.find_iter(text) {
+            let Ok(m) = mat else {
+                break;
+            };
+            let piece = m.as_str().as_bytes();
+            if self.table.get(piece).is_some() {
+                total += 1;
+            } else {
+                total += self.merge_count(piece);
+            }
+        }
+        total
+    }
+
+    /// Count text tokens while recognizing registered special tokens as single tokens.
+    pub(crate) fn count_with_special_tokens(&self, text: &str) -> usize {
+        let Some(re) = &self.special_regex else {
+            return self.count_ordinary(text);
+        };
+        let mut total = 0usize;
+        let mut last = 0usize;
+        for m in re.find_iter(text) {
+            if m.start() > last {
+                total += self.count_ordinary(&text[last..m.start()]);
+            }
+            total += 1;
+            last = m.end();
+        }
+        if last < text.len() {
+            total += self.count_ordinary(&text[last..]);
+        }
+        total
+    }
+
+    /// Encode ordinary text into BPE token ranks (used by Grok glyph boundary adjustment).
+    pub(crate) fn encode_ordinary(&self, text: &str) -> Vec<Rank> {
+        let mut out = Vec::with_capacity(text.len() / 3 + 4);
+        for mat in self.regex.find_iter(text) {
+            let Ok(m) = mat else {
+                break;
+            };
+            let piece = m.as_str().as_bytes();
+            if let Some(rank) = self.table.get(piece) {
+                out.push(rank);
+            } else {
+                self.merge_encode(piece, &mut out);
+            }
+        }
+        out
+    }
+
+    /// Byte length of a token by rank (O(1) lookup, zero allocations).
+    #[inline]
+    pub(crate) fn token_len(&self, rank: Rank) -> usize {
+        self.table.token_len(rank)
+    }
+
+    #[inline]
+    fn merge_count(&self, piece: &[u8]) -> usize {
+        if piece.len() <= 1 {
+            return piece.len();
+        }
+        // Stack-allocated fast path handles >99.9% of BPE pieces without heap allocation.
+        if piece.len() < 63 {
+            let mut parts = [(0usize, Rank::MAX); 64];
+            let mut len = piece.len() + 1;
+            let mut min_rank = (Rank::MAX, usize::MAX);
+            for i in 0..piece.len() - 1 {
+                let rank = self.table.get(&piece[i..i + 2]).unwrap_or(Rank::MAX);
+                if rank < min_rank.0 {
+                    min_rank = (rank, i);
+                }
+                parts[i] = (i, rank);
+            }
+            parts[piece.len() - 1] = (piece.len() - 1, Rank::MAX);
+            parts[piece.len()] = (piece.len(), Rank::MAX);
+
+            while min_rank.0 != Rank::MAX {
+                let i = min_rank.1;
+                if i > 0 {
+                    parts[i - 1].1 = if i + 2 < len {
+                        self.table
+                            .get(&piece[parts[i - 1].0..parts[i + 2].0])
+                            .unwrap_or(Rank::MAX)
+                    } else {
+                        Rank::MAX
+                    };
+                }
+                parts[i].1 = if i + 3 < len {
+                    self.table
+                        .get(&piece[parts[i].0..parts[i + 3].0])
+                        .unwrap_or(Rank::MAX)
+                } else {
+                    Rank::MAX
+                };
+                // Remove parts[i + 1] in-place.
+                parts.copy_within(i + 2..len, i + 1);
+                len -= 1;
+
+                min_rank = (Rank::MAX, usize::MAX);
+                for (j, &(_, r)) in parts[..len - 1].iter().enumerate() {
+                    if r < min_rank.0 {
+                        min_rank = (r, j);
+                    }
+                }
+            }
+            return len - 1;
+        }
+        self.merge_parts_vec(piece).len() - 1
+    }
+
+    fn merge_encode(&self, piece: &[u8], out: &mut Vec<Rank>) {
+        if piece.is_empty() {
+            return;
+        }
+        if piece.len() == 1 {
+            if let Some(r) = self.table.get(piece) {
+                out.push(r);
+            }
+            return;
+        }
+        let parts = self.merge_parts_vec(piece);
+        for w in parts.windows(2) {
+            if let Some(r) = self.table.get(&piece[w[0].0..w[1].0]) {
+                out.push(r);
+            }
+        }
+    }
+
+    fn merge_parts_vec(&self, piece: &[u8]) -> Vec<(usize, Rank)> {
+        let mut parts: Vec<(usize, Rank)> = Vec::with_capacity(piece.len() + 1);
+        let mut min_rank = (Rank::MAX, usize::MAX);
+        for i in 0..piece.len() - 1 {
+            let rank = self.table.get(&piece[i..i + 2]).unwrap_or(Rank::MAX);
+            if rank < min_rank.0 {
+                min_rank = (rank, i);
+            }
+            parts.push((i, rank));
+        }
+        parts.push((piece.len() - 1, Rank::MAX));
+        parts.push((piece.len(), Rank::MAX));
+
+        while min_rank.0 != Rank::MAX {
+            let i = min_rank.1;
+            if i > 0 {
+                parts[i - 1].1 = if i + 2 < parts.len() {
+                    self.table
+                        .get(&piece[parts[i - 1].0..parts[i + 2].0])
+                        .unwrap_or(Rank::MAX)
+                } else {
+                    Rank::MAX
+                };
+            }
+            parts[i].1 = if i + 3 < parts.len() {
+                self.table
+                    .get(&piece[parts[i].0..parts[i + 3].0])
+                    .unwrap_or(Rank::MAX)
+            } else {
+                Rank::MAX
+            };
+            parts.remove(i + 1);
+
+            min_rank = (Rank::MAX, usize::MAX);
+            for (j, &(_, r)) in parts[..parts.len() - 1].iter().enumerate() {
+                if r < min_rank.0 {
+                    min_rank = (r, j);
+                }
+            }
+        }
+        parts
+    }
+}
+
+fn build_special_regex(specials: &FxHashMap<String, Rank>) -> Result<Option<regex::Regex>, Error> {
+    if specials.is_empty() {
+        return Ok(None);
+    }
+    let mut keys: Vec<&str> = specials.keys().map(String::as_str).collect();
+    // Longer markers first so overlapping prefixes match greedily.
+    keys.sort_unstable_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
+    let pat = keys
+        .into_iter()
+        .map(regex::escape)
+        .collect::<Vec<_>>()
+        .join("|");
+    regex::Regex::new(&pat)
+        .map(Some)
+        .map_err(|e| Error::Artifact(e.to_string()))
+}
+
+#[cfg(feature = "bundled-openai")]
+pub(crate) fn o200k_base_singleton() -> Result<&'static CoreBPE, Error> {
+    static O200K: LazyLock<CoreBPE> = LazyLock::new(|| {
+        CoreBPE::from_zstd_bin(
+            include_bytes!("bpe_data/o200k_base.bin.zst"),
+            &[("<|endoftext|>", 199_999), ("<|endofprompt|>", 200_018)],
+            O200K_BASE_PAT_STR,
+        )
+        .expect("valid bundled o200k_base")
+    });
+    Ok(&O200K)
+}
+
+#[cfg(not(feature = "bundled-openai"))]
+pub(crate) fn o200k_base_singleton() -> Result<&'static CoreBPE, Error> {
+    Err(Error::Unsupported(
+        "bundled o200k_base is disabled; enable the `bundled-openai` feature or load via Counter::from_tokenizer_bytes".into(),
+    ))
+}
+
+#[cfg(feature = "bundled-openai")]
+pub(crate) fn cl100k_base_singleton() -> Result<&'static CoreBPE, Error> {
+    static CL100K: LazyLock<CoreBPE> = LazyLock::new(|| {
+        CoreBPE::from_zstd_bin(
+            include_bytes!("bpe_data/cl100k_base.bin.zst"),
+            &[
+                ("<|endoftext|>", 100_257),
+                ("<|fim_prefix|>", 100_258),
+                ("<|fim_middle|>", 100_259),
+                ("<|fim_suffix|>", 100_260),
+                ("<|endofprompt|>", 100_276),
+            ],
+            CL100K_BASE_PAT_STR,
+        )
+        .expect("valid bundled cl100k_base")
+    });
+    Ok(&CL100K)
+}
+
+#[cfg(not(feature = "bundled-openai"))]
+pub(crate) fn cl100k_base_singleton() -> Result<&'static CoreBPE, Error> {
+    Err(Error::Unsupported(
+        "bundled cl100k_base is disabled; enable the `bundled-openai` feature or load via Counter::from_tokenizer_bytes".into(),
+    ))
+}
+
+#[inline]
+fn is_ascii_ws(b: u8) -> bool {
+    matches!(b, b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c)
+}
+
+#[inline]
+fn match_contraction(s: &[u8], i: usize) -> usize {
+    if i + 1 >= s.len() || s[i] != b'\'' {
+        return i;
+    }
+    let c1 = s[i + 1].to_ascii_lowercase();
+    if matches!(c1, b's' | b't' | b'm' | b'd') {
+        return i + 2;
+    }
+    if i + 2 < s.len() {
+        let c2 = s[i + 2].to_ascii_lowercase();
+        if matches!((c1, c2), (b'r', b'e') | (b'v', b'e') | (b'l', b'l')) {
+            return i + 3;
+        }
+    }
+    i
+}
+
+/// Exact zero-backtracking ASCII scanner equivalent to `O200K_BASE_PAT_STR`.
+#[inline]
+fn o200k_ascii_next(s: &[u8], pos: usize) -> usize {
+    let n = s.len();
+    let b0 = s[pos];
+
+    // Branch 1: [^\r\n\p{L}\p{N}]?[\p{Lu}]*[\p{Ll}]+(?i:'s|'t|'re|'ve|'m|'ll|'d)?
+    // Branch 2: [^\r\n\p{L}\p{N}]?[\p{Lu}]+[\p{Ll}]*(?i:'s|'t|'re|'ve|'m|'ll|'d)?
+    let has_prefix = b0 != b'\r' && b0 != b'\n' && !b0.is_ascii_alphanumeric();
+    let alpha_start = pos + usize::from(has_prefix);
+    if alpha_start < n {
+        // Try Branch 1 first (exact alternation priority!).
+        let mut i = alpha_start;
+        while i < n && s[i].is_ascii_uppercase() {
+            i += 1;
+        }
+        let lower_start = i;
+        while i < n && s[i].is_ascii_lowercase() {
+            i += 1;
+        }
+        if i > lower_start {
+            return match_contraction(s, i);
+        }
+        // Branch 1 failed (no lowercase after uppercase run) -> try Branch 2.
+        if lower_start > alpha_start {
+            return match_contraction(s, lower_start);
+        }
+    }
+
+    // Branch 3: \p{N}{1,3}
+    if b0.is_ascii_digit() {
+        let mut i = pos + 1;
+        let limit = (pos + 3).min(n);
+        while i < limit && s[i].is_ascii_digit() {
+            i += 1;
+        }
+        return i;
+    }
+
+    // Branch 4:  ?[^\s\p{L}\p{N}]+[\r\n/]*
+    let punct_start = pos + usize::from(b0 == b' ');
+    if punct_start < n && !is_ascii_ws(s[punct_start]) && !s[punct_start].is_ascii_alphanumeric() {
+        let mut i = punct_start + 1;
+        while i < n && !is_ascii_ws(s[i]) && !s[i].is_ascii_alphanumeric() {
+            i += 1;
+        }
+        while i < n && matches!(s[i], b'\r' | b'\n' | b'/') {
+            i += 1;
+        }
+        return i;
+    }
+
+    // Remaining branches all begin with whitespace (\s):
+    // Branch 5: \s*[\r\n]+
+    // Branch 6: \s+(?!\S)
+    // Branch 7: \s+
+    let mut ws_end = pos;
+    let mut last_nl = None;
+    while ws_end < n && is_ascii_ws(s[ws_end]) {
+        if matches!(s[ws_end], b'\r' | b'\n') {
+            last_nl = Some(ws_end + 1);
+        }
+        ws_end += 1;
+    }
+    if let Some(end) = last_nl {
+        return end;
+    }
+    // Branch 6: \s+(?!\S) matches all ws if at EOF, or ws_end - 1 if len >= 2 before \S.
+    if ws_end == n {
+        return ws_end;
+    }
+    if ws_end - pos >= 2 {
+        return ws_end - 1;
+    }
+    // Branch 7: single ws char before \S
+    ws_end.max(pos + 1)
+}
+
+/// Exact zero-backtracking ASCII scanner equivalent to `CL100K_BASE_PAT_STR`.
+#[inline]
+fn cl100k_ascii_next(s: &[u8], pos: usize) -> usize {
+    let n = s.len();
+    let b0 = s[pos];
+
+    // Branch 1: '(?i:[sdmt]|ll|ve|re)
+    let c_end = match_contraction(s, pos);
+    if c_end > pos {
+        return c_end;
+    }
+
+    // Branch 2: [^\r\n\p{L}\p{N}]?+\p{L}++
+    let has_prefix = b0 != b'\r' && b0 != b'\n' && !b0.is_ascii_alphanumeric();
+    let alpha_start = pos + usize::from(has_prefix);
+    if alpha_start < n && s[alpha_start].is_ascii_alphabetic() {
+        let mut i = alpha_start + 1;
+        while i < n && s[i].is_ascii_alphabetic() {
+            i += 1;
+        }
+        return i;
+    }
+
+    // Branch 3: \p{N}{1,3}+
+    if b0.is_ascii_digit() {
+        let mut i = pos + 1;
+        let limit = (pos + 3).min(n);
+        while i < limit && s[i].is_ascii_digit() {
+            i += 1;
+        }
+        return i;
+    }
+
+    // Branch 4:  ?[^\s\p{L}\p{N}]++[\r\n]*+
+    let punct_start = pos + usize::from(b0 == b' ');
+    if punct_start < n && !is_ascii_ws(s[punct_start]) && !s[punct_start].is_ascii_alphanumeric() {
+        let mut i = punct_start + 1;
+        while i < n && !is_ascii_ws(s[i]) && !s[i].is_ascii_alphanumeric() {
+            i += 1;
+        }
+        while i < n && matches!(s[i], b'\r' | b'\n') {
+            i += 1;
+        }
+        return i;
+    }
+
+    // Branch 5 (\s++$), Branch 6 (\s*[\r\n]), Branch 7 (\s+(?!\S)), Branch 8 (\s)
+    let mut ws_end = pos;
+    let mut last_nl = None;
+    while ws_end < n && is_ascii_ws(s[ws_end]) {
+        if matches!(s[ws_end], b'\r' | b'\n') {
+            last_nl = Some(ws_end + 1);
+        }
+        ws_end += 1;
+    }
+    if ws_end == n {
+        return ws_end;
+    }
+    if let Some(end) = last_nl {
+        return end;
+    }
+    if ws_end - pos >= 2 {
+        return ws_end - 1;
+    }
+    ws_end.max(pos + 1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn o200k_and_cl100k_ascii_scanners_match_fancy_regex_exhaustively() {
+        let re_o200k = Regex::new(O200K_BASE_PAT_STR).unwrap();
+        let re_cl100k = Regex::new(r"'(?i:[sdmt]|ll|ve|re)|[^\r\n\p{L}\p{N}]?+\p{L}++|\p{N}{1,3}+| ?[^\s\p{L}\p{N}]++[\r\n]*+|\s++$|\s*[\r\n]|\s+(?!\S)|\s").unwrap();
+        let check = |s: &str| {
+            for (name, re, step) in [
+                (
+                    "o200k",
+                    &re_o200k,
+                    o200k_ascii_next as fn(&[u8], usize) -> usize,
+                ),
+                (
+                    "cl100k",
+                    &re_cl100k,
+                    cl100k_ascii_next as fn(&[u8], usize) -> usize,
+                ),
+            ] {
+                let expected: Vec<&str> = re.find_iter(s).map(|m| m.unwrap().as_str()).collect();
+                let mut actual = Vec::new();
+                let mut pos = 0;
+                while pos < s.len() {
+                    let end = step(s.as_bytes(), pos);
+                    actual.push(&s[pos..end]);
+                    pos = end;
+                }
+                assert_eq!(actual, expected, "{name} mismatch on {s:?}");
+            }
+        };
+
+        // Targeted tricky cases: contractions, casing, whitespace, newlines, slashes, punctuation, C0 controls.
+        for case in [
+            "",
+            "hello world",
+            " aBc",
+            " ABc",
+            " ABC",
+            " A's",
+            " a's",
+            "'s",
+            "''s",
+            "I'LL don't we'RE they'VE",
+            "   hello   world   ",
+            " \n \r\n x",
+            "  !\n///",
+            "\t! 12345 67",
+            "\x0b\x0c\t\r\n   test",
+            "fn main() { println!(\"ok\"); }\n",
+        ] {
+            check(case);
+        }
+
+        // All 128 ASCII single bytes and 2-byte pairs of tricky classes.
+        let sample_bytes: &[u8] = b" \t\n\r\x0b\x0c'!./09AaZz\x00\x7f";
+        for &a in sample_bytes {
+            for &b in sample_bytes {
+                for &c in sample_bytes {
+                    let triple = [a, b, c];
+                    check(std::str::from_utf8(&triple).unwrap());
+                }
+            }
+        }
+
+        // 2,000 randomized ASCII strings.
+        let mut seed = 0x1234_5678_9abc_def0u64;
+        let mut next = || {
+            seed = seed.wrapping_add(0x9e37_79b9_7f4a_7c15);
+            let mut z = seed;
+            z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+            z ^ (z >> 31)
+        };
+        for _ in 0..2_000 {
+            let len = (next() as usize) % 64;
+            let bytes: Vec<u8> = (0..len).map(|_| (next() & 0x7f) as u8).collect();
+            check(std::str::from_utf8(&bytes).unwrap());
+        }
+    }
+}

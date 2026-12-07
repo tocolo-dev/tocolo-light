@@ -547,6 +547,11 @@ pub extern "C" fn lexcount_v2_models() -> *mut c_char {
 }
 
 #[unsafe(no_mangle)]
+pub extern "C" fn lexcount_v2_artifacts() -> *mut c_char {
+    output(json!(crate::artifacts()))
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn lexcount_v2_model_info(id: *const c_char) -> *mut c_char {
     match trap(|| {
         let id = unsafe { string(id)? };

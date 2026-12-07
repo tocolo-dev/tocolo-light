@@ -1,3 +1,4 @@
+use crate::backends::bpe::{self, CoreBPE};
 use unicode_segmentation::UnicodeSegmentation;
 
 fn atomic_symbol(ch: char) -> bool {
@@ -5,10 +6,10 @@ fn atomic_symbol(ch: char) -> bool {
         || (matches!(ch, '\u{1d400}'..='\u{1d7ff}') && ch.is_alphanumeric())
 }
 
-fn ordinary_count(text: &str) -> usize {
-    let bpe = tiktoken_rs::o200k_base_singleton();
+fn ordinary_count(text: &str) -> Result<usize, crate::Error> {
+    let bpe = bpe::o200k_base_singleton()?;
     if !text.chars().any(atomic_symbol) {
-        return bpe.count_ordinary(text);
+        return Ok(bpe.count_ordinary(text));
     }
 
     // Drop only token boundaries inside the selected UTF-8 scalars. This
@@ -16,8 +17,8 @@ fn ordinary_count(text: &str) -> usize {
     let tokens = bpe.encode_ordinary(text);
     let mut count = tokens.len();
     let mut end = 0;
-    for bytes in bpe._decode_native_and_split(tokens) {
-        end += bytes.len();
+    for token in tokens {
+        end += bpe.token_len(token);
         if !text.is_char_boundary(end) {
             let start = text.floor_char_boundary(end);
             if text[start..].chars().next().is_some_and(atomic_symbol) {
@@ -25,27 +26,27 @@ fn ordinary_count(text: &str) -> usize {
             }
         }
     }
-    count
+    Ok(count)
 }
 
 /// Count supported emoji clusters and preserve the surrounding text's BPE
 /// boundaries except inside mathematical alphanumerics and box-drawing glyphs.
-pub(crate) fn count(text: &str) -> u64 {
+pub(crate) fn count(text: &str) -> Result<u64, crate::Error> {
     if text.is_ascii() {
-        return tiktoken_rs::o200k_base_singleton().count_ordinary(text) as u64;
+        return Ok(bpe::o200k_base_singleton()?.count_ordinary(text) as u64);
     }
     let mut end_of_last_emoji = 0;
     let mut tokens = 0;
     for (start, cluster) in text.grapheme_indices(true) {
         if !cluster.is_ascii() && emojis::get(cluster).is_some_and(|e| e.as_str() == cluster) {
             if start > end_of_last_emoji {
-                tokens += ordinary_count(&text[end_of_last_emoji..start]);
+                tokens += ordinary_count(&text[end_of_last_emoji..start])?;
             }
             tokens += 1;
             end_of_last_emoji = start + cluster.len();
         }
     }
-    (tokens + ordinary_count(&text[end_of_last_emoji..])) as u64
+    Ok((tokens + ordinary_count(&text[end_of_last_emoji..])?) as u64)
 }
 
 #[derive(serde::Deserialize)]
@@ -59,7 +60,7 @@ struct GrokEntry {
     token: u32,
 }
 
-pub(crate) fn word_ranks(bytes: &[u8]) -> Result<tiktoken_rs::CoreBPE, crate::Error> {
+pub(crate) fn word_ranks(bytes: &[u8]) -> Result<CoreBPE, crate::Error> {
     let file: GrokFile =
         serde_json::from_slice(bytes).map_err(|e| crate::Error::Artifact(e.to_string()))?;
     // Only these byte sequences can participate in a merge inside an ASCII word.
@@ -73,22 +74,18 @@ pub(crate) fn word_ranks(bytes: &[u8]) -> Result<tiktoken_rs::CoreBPE, crate::Er
         })
         .map(|e| (e.bytes, e.token))
         .collect();
-    tiktoken_rs::CoreBPE::new(ranks, Default::default(), "(?s).+")
-        .map_err(|e| crate::Error::Artifact(e.to_string()))
+    CoreBPE::new(ranks, Default::default(), "(?s).+")
 }
 
 /// Public Grok 4.20 and 4.3 streams support Grok 2 ranks within ASCII words.
 /// The o200k pattern provides piece boundaries, including contractions and
 /// adjacent whitespace, and the baseline counts all other pieces.
-pub(crate) fn count_with_word_ranks(
-    words: &tiktoken_rs::CoreBPE,
-    text: &str,
-) -> Result<u64, crate::Error> {
+pub(crate) fn count_with_word_ranks(words: &CoreBPE, text: &str) -> Result<u64, crate::Error> {
     use std::sync::LazyLock;
     static PIECES: LazyLock<fancy_regex::Regex> = LazyLock::new(|| {
-        fancy_regex::Regex::new(tiktoken_rs::O200K_BASE_PAT_STR).expect("valid o200k pattern")
+        fancy_regex::Regex::new(bpe::O200K_BASE_PAT_STR).expect("valid o200k pattern")
     });
-    let generic = tiktoken_rs::o200k_base_singleton();
+    let generic = bpe::o200k_base_singleton()?;
     let mut tokens = 0;
     for piece in PIECES.find_iter(text) {
         let piece = piece

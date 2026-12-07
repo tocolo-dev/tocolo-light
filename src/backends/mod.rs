@@ -1,5 +1,6 @@
 //! Model-specific tokenizer backends (reconstructed Claude, pure-Rust SentencePiece,
 //! ranked BPE / Tekken / Kimi / DashScope, Inkling H200K, Grok, Gemini 4, Nova).
+pub(crate) mod bpe;
 pub(crate) mod claude;
 pub(crate) mod claude_legacy;
 #[cfg(any(feature = "native-spm", feature = "portable-spm"))]

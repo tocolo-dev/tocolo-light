@@ -255,20 +255,23 @@ pub(crate) fn count_tool_definitions(
     if tools.is_empty() {
         return Ok(0);
     }
-    let mut n = 12u64;
-    for tool in tools {
-        let desc = tool
-            .description
-            .as_deref()
-            .unwrap_or("")
-            .strip_suffix('.')
-            .unwrap_or_else(|| tool.description.as_deref().unwrap_or(""));
-        n += 7 + counter.text_tokens(&format!("{}:{desc}", tool.name))?;
-        if let Some(params) = &tool.parameters {
-            n += count_schema_object(counter, params, true)?;
+    let key_bytes = serde_json::to_vec(tools).unwrap_or_default();
+    crate::request::memoized_count(counter, "openai_tools", &key_bytes, || {
+        let mut n = 12u64;
+        for tool in tools {
+            let desc = tool
+                .description
+                .as_deref()
+                .unwrap_or("")
+                .strip_suffix('.')
+                .unwrap_or_else(|| tool.description.as_deref().unwrap_or(""));
+            n += 7 + counter.text_tokens(&format!("{}:{desc}", tool.name))?;
+            if let Some(params) = &tool.parameters {
+                n += count_schema_object(counter, params, true)?;
+            }
         }
-    }
-    Ok(n)
+        Ok(n)
+    })
 }
 
 fn count_schema_object(counter: &Counter, schema: &Value, top_level: bool) -> Result<u64, Error> {
