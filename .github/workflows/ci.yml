@@ -34,8 +34,16 @@ jobs:
           from pathlib import Path
           root = Path(".").resolve()
           link_re = re.compile(r"\[[^\]]+\]\(([^)#\s]+)(?:#[^)\s]*)?\)")
-          md_files = [root / "README.md", root / "AGENTS.md", root / "CHANGELOG.md"]
+          md_files = [
+              root / "README.md",
+              root / "AGENTS.md",
+              root / "CHANGELOG.md",
+              root / "CONTRIBUTING.md",
+              root / "SECURITY.md",
+              root / "llms.txt",
+          ]
           md_files += sorted((root / "docs").glob("*.md"))
+          md_files += sorted((root / "docs/i18n").glob("*.md"))
           md_files += sorted((root / "docs/studies").glob("*.md"))
           broken = [
               (str(md.relative_to(root)), m.group(1))
@@ -53,6 +61,14 @@ jobs:
           cd consumer
           npm install --no-audit --no-fund ../dist/*.tgz
           node ../tests/native_node.mjs
+      - name: Verify C++17 and Ruby native bindings
+        if: runner.os != 'Windows'
+        run: |
+          cargo build --release --locked --features ffi,parallel --lib
+          c++ -std=c++17 -Wall -Wextra -Werror -Ibindings/include -Ibindings/cpp tests/native_cpp.cpp -Ltarget/release -llexcount -Wl,-rpath,$PWD/target/release -o /tmp/test_lexcount_cpp
+          /tmp/test_lexcount_cpp
+          LIB_EXT=$([ "$(uname -s)" = "Darwin" ] && echo dylib || echo so)
+          LEXCOUNT_LIBRARY="$PWD/target/release/liblexcount.$LIB_EXT" ruby tests/native_ruby.rb
       - uses: actions/upload-artifact@v4
         with:
           name: native-${{ matrix.os }}
@@ -148,7 +164,7 @@ jobs:
         env:
           LEXCOUNT_TEST_CACHE: .assets
         run: |
-          for model in Qwen/Qwen3.5-35B-A3B qwen3.6-35b-a3b qwen3.8-max qwen3.8-flash nvidia/nemotron-3.5-content-safety glm-5.4 deepseek-flash stepfun/step-5 meta/muse-wonder; do
+          for model in Qwen/Qwen3.5-35B-A3B qwen3.6-35b-a3b qwen3.8-max qwen3.8-flash nvidia/nemotron-3.5-content-safety glm-5.4 deepseek-flash stepfun/step-5 meta/muse-wonder google/gemma-4-E2B-it google/gemma-4-E4B-it google/gemma-4-12B-it google/gemma-4-26B-A4B-it google/gemma-4-31B-it gemini-3.1-pro-preview LiquidAI/LFM3-1.7B LiquidAI/LFM2.5-24B-A2B Qwen/Qwen3.5-0.8B Qwen/Qwen3.5-2B Qwen/Qwen3.5-4B Qwen/Qwen3.5-9B Qwen/Qwen3.5-27B Qwen/Qwen3.5-397B-A17B Qwen/Qwen3.8-27B Qwen/Qwen3.8-Flash-Next; do
             python3 scripts/fetch_tokenizer.py "$model" --cache .assets
           done
           python3 -c 'import json; print(*json.load(open("docs/evidence/mistral-processor-results.json"))["checkpoints"], sep="\n")' | while read -r model; do

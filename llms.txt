@@ -1,0 +1,64 @@
+# Lexcount
+
+> MIT-licensed, pure-Rust offline library for model-aware token counting, prompt profiling, request budgeting, multimodal sizing, and cost estimation across Rust, Python, Node.js/TypeScript, C, C++17, Swift, Ruby, Go, WebAssembly, and CLI.
+
+## Facts & Scale
+
+- **Zero network on the counting path**: `Counter` and `CounterPool` never open sockets, require API keys, or download assets. Network downloads exist exclusively in `cache` CLI / cache helper modules.
+- **Zero CMake / C++ default build**: Pure-Rust native engines cover all 160 pinned Hugging Face `tokenizer.json` repos (ByteLevel BPE, Metaspace BPE, WordPiece, Unigram), pure-Rust SentencePiece, bundled `o200k_base`/`cl100k_base`, Tekken/tiktoken ranked BPE, reconstructed Claude DFA, Gemini 4, Grok, Kimi, DashScope, and Inkling H200K.
+- **Catalog**: 455 model IDs, 185 SHA-256-pinned artifacts, 149 image models, 120 verified single-user chat template models, 95 audio models, 68 PDF models, 261 priced models (42 with long-context tiers).
+- **Epistemic honesty**: Every result returns `quality` (`exact` | `formula` | `estimate`) and `method`. Setting `exact_text: true` rejects proxy or dated-snapshot fallbacks with `Error::ProxyNotAllowed`.
+- **Integrity**: Corrupt or SHA-256/byte-length-mismatched cached artifacts return `Error::Artifact` and never silently fall back.
+
+## Primary Documentation
+
+- [README.md](README.md): Project overview, quickstarts for all 10 targets, CLI examples, and benchmarks (also in [zh-CN](docs/i18n/README.zh-CN.md), [ja](docs/i18n/README.ja.md), [es](docs/i18n/README.es.md), [ko](docs/i18n/README.ko.md)).
+- [AGENTS.md](AGENTS.md): Core invariants, repository module map, verification commands, and `fossil-mcp` hygiene workflow.
+- [docs/application.md](docs/application.md): Detailed API usage across Rust, Python, Node/TS, C ABI, WASM, and CLI.
+- [docs/architecture.md](docs/architecture.md): Internal tokenizer engines, request adapters, and caching design.
+- [docs/models.md](docs/models.md): Complete list of all 455 catalog model IDs and aliases.
+- [docs/coverage.md](docs/coverage.md): Accuracy matrix, verification sources, and coverage notes.
+- [docs/verification.md](docs/verification.md): Reproducible parity tests and evidence logs.
+- [CONTRIBUTING.md](CONTRIBUTING.md): Contributor guidelines and PR verification checklist.
+- [SECURITY.md](SECURITY.md): Offline security model, SHA-256 verification, and vulnerability disclosure.
+
+## Rust Public API Surface (`src/lib.rs`)
+
+- **Construction**: `Counter::new(model, Options)`, `Counter::from_artifact_bytes(...)`, `Counter::from_tokenizer_bytes(name, CustomFormat, bytes)`, `Counter::from_tokenizer_file(...)`, `CounterPool::new(cache_dir)` (`open`, `compare_text`, `compare_request`).
+- **Text & Spans**: `text`, `text_tokens`, `text_batch`, `token_spans`, `fits`, `truncate`, `chunks`, `chunk_with(text, ChunkOptions)`.
+- **Structured Requests**: `count_request(&Request)`, `profile_request(&Request, Option<&PriceSheet>)`, `count_requests_batch`, `trim_request(&Request, TrimOptions)`, `trim_requests_batch`, `chat_detailed`, `responses_detailed`, `anthropic_detailed`, `gemini_detailed`, `user_message`, `open_chat_detailed`.
+- **Comparison**: `compare_text(&[&str], text, CompareOptions)`, `compare_request(&[&str], &Request, CompareOptions)`.
+- **Context, Batching & Cost**: `check_context`, `estimate_cost(&Usage, Option<&PriceSheet>)`, `BatchPlanner::plan`, `BatchPlanner::plan_with_costs`.
+- **Streaming**: `counter.stream()` -> `StreamCounter` (`push`, `tokens`, `stats`, `cost`, `finish`).
+- **Multimodal**: `image`, `image_bytes`, `image_file`, `audio`, `audio_resampled`, `wav_bytes`, `wav_file`, `audio_bytes`, `audio_file`, `speech_request`, `pdf`, `pdf_bytes`, `pdf_file`, `video`.
+- **Catalog Introspection**: `models()`, `model_info(id)`, `artifacts()`, `PriceSheet::bundled()`, `PriceSheet::empty(name)`.
+
+## C ABI & Language Bindings
+
+- **C Header**: [bindings/include/lexcount.h](bindings/include/lexcount.h) (`lexcount_v2_*`, ABI version 2; implementation in [src/ffi.rs](src/ffi.rs)).
+- **Python**: [bindings/python/lexcount/__init__.py](bindings/python/lexcount/__init__.py) & [bindings/python/lexcount/__init__.pyi](bindings/python/lexcount/__init__.pyi) (`ctypes` + `lexcount.cache`).
+- **Node.js / TypeScript**: [bindings/node/index.js](bindings/node/index.js) & [bindings/node/index.d.ts](bindings/node/index.d.ts) (`koffi` + `lexcount-native/cache`).
+- **C++17**: [bindings/cpp/lexcount.hpp](bindings/cpp/lexcount.hpp) (header-only RAII wrapper).
+- **Swift**: [bindings/swift/Sources/Lexcount/Lexcount.swift](bindings/swift/Sources/Lexcount/Lexcount.swift) (SwiftPM package).
+- **Ruby**: [bindings/ruby/lib/lexcount.rb](bindings/ruby/lib/lexcount.rb) (zero-dependency stdlib `Fiddle` wrapper).
+- **Go**: [bindings/go/lexcount.go](bindings/go/lexcount.go) (cgo module).
+- **WebAssembly**: [src/wasm.rs](src/wasm.rs) (`wasm` and `wasm-slim` Cargo features).
+
+## CLI Commands (`lexcount --features cli,parallel`)
+
+- Text & spans: `text`, `token-spans`, `fits`, `truncate`, `chunks`, `count-dir`
+- Requests & profiling: `request`, `profile`, `chat`, `responses`, `anthropic`, `gemini`, `user-message`, `trim-request`, `batch-jsonl`, `compare`
+- Multimodal: `image`, `image-file`, `audio`, `wav-file`, `audio-file`, `speech`, `pdf`, `pdf-file`, `video`
+- Planning & catalog: `context`, `cost`, `models`, `info`, `artifacts`
+- Offline cache: `cache status|install|install-provider|verify|prune|bundle|import`
+
+## Verification Commands
+
+```sh
+cargo fmt --check
+cargo clippy --locked --all-targets --features cli,ffi,parallel -- -D warnings
+cargo check --locked --no-default-features --lib
+cargo check --locked --target wasm32-unknown-unknown --no-default-features --features wasm
+cargo test --locked --features cli,ffi,parallel
+LEXCOUNT_TEST_CACHE=/path/to/cache cargo test --release --locked --features cli,ffi,parallel -- --include-ignored
+```

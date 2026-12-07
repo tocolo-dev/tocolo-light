@@ -1,16 +1,21 @@
 # Lexcount
 
-Lexcount is an MIT-licensed, pure-Rust library for **offline, model-aware token counting, request budgeting, and cost estimation**. Rust, Python, Node.js, TypeScript, C, and WebAssembly consumers share the same compiled counting core. Counting makes **zero network calls** and requires no API keys or model weights.
+**English** · [中文](docs/i18n/README.zh-CN.md) · [日本語](docs/i18n/README.ja.md) · [Español](docs/i18n/README.es.md) · [한국어](docs/i18n/README.ko.md)
 
-The catalog covers **455 model identifiers** across OpenAI, Anthropic, Google, Qwen/Alibaba, Mistral, DeepSeek, Kimi/Moonshot, GLM/Z.ai, MiniMax, Cohere, Amazon Bedrock/Ergo, xAI, Meta, NVIDIA, LiquidAI, IBM Granite, AllenAI, Baidu, Tencent, StepFun, Reflection, InclusionAI, and speech/embedding checkpoints—including **95 audio, 133 image, 68 PDF, and 261 priced (42 long-context tiered) profiles**. Every count explicitly reports `quality` (`exact`, `formula`, or `estimate`) and `method`. [All model IDs](docs/models.md) · [Accuracy & coverage](docs/coverage.md) · [Agent & contributor guide](AGENTS.md)
+Lexcount is an MIT-licensed, pure-Rust library for **offline, model-aware token counting, request budgeting, prompt profiling, and cost estimation**. Rust, Python, Node.js, TypeScript, C, C++17, Swift, Ruby, Go, and WebAssembly consumers share the same compiled counting core. Counting makes **zero network calls** and requires no API keys, CMake, C++ build toolchains, or model weights.
+
+The catalog covers **455 model identifiers** and **185 SHA-256-pinned tokenizer artifacts** across OpenAI, Anthropic, Google, Qwen/Alibaba, Mistral, DeepSeek, Kimi/Moonshot, GLM/Z.ai, MiniMax, Cohere, Amazon Bedrock/Ergo, xAI, Meta, NVIDIA, LiquidAI, IBM Granite, AllenAI, Baidu, Tencent, StepFun, Reflection, InclusionAI, and speech/embedding checkpoints—including **149 image, 95 audio, 68 PDF, 120 verified chat-template, and 261 priced (42 long-context tiered) profiles**. Every count explicitly reports `quality` (`exact`, `formula`, or `estimate`) and `method`.
+
+> **Quick Navigation**: [Model Catalog](docs/models.md) · [Accuracy & Coverage](docs/coverage.md) · [Feature Guide](docs/application.md) · [Architecture](docs/architecture.md) · [For AI Agents (`llms.txt`)](llms.txt) · [Contributor & Agent Guide (`AGENTS.md`)](AGENTS.md)
 
 ## Key Capabilities
 
-- **Exact & Model-Aware Text Counting**: Bundled `o200k_base`/`cl100k_base`, pure-Rust SentencePiece (zero CMake/C++), Hugging Face `tokenizer.json`, Tekken/tiktoken ranked BPE, reconstructed Claude DFA, Gemini 4, Grok, Kimi, DashScope, and Inkling H200K—plus `Counter::from_tokenizer_bytes` for arbitrary unlisted/private tokenizers.
-- **Structured Requests & Tools**: Canonical `Request` / `RequestCount` with itemized breakdowns (`text`, `framing`, `tools`, `response_format`, `images`, `audio`, `pdf`, `video`, `warnings`) plus adapters for **OpenAI Chat Completions & Responses**, **Anthropic Messages**, **Google Gemini `generateContent`**, and open-weight multi-turn chat templates.
-- **Batching, Shaping, Trimming, Limits & Streaming**: Fast `text_batch` (with optional `rayon` parallelism), O(1)-short-circuited `fits()`, incremental `truncate()`, overlapped & boundary-aware `chunk_with()`, tool-pair-safe conversation trimming (`trim_request`), cost-capped `BatchPlanner`, `ModelLimits::check()`, and O(N) incremental `StreamCounter` for live SSE deltas.
+- **100% Pure-Rust Native Tokenizer Engines**: Zero-CMake default build covering bundled `o200k_base`/`cl100k_base`, pure-Rust Hugging Face `tokenizer.json` (ByteLevel BPE, Metaspace BPE, WordPiece, and Unigram across all 160 pinned Hugging Face repos), pure-Rust SentencePiece, Tekken/tiktoken ranked BPE, reconstructed Claude DFA, Gemini 4, Grok, Kimi, DashScope, and Inkling H200K—plus `Counter::from_tokenizer_bytes` for arbitrary private or unlisted tokenizers.
+- **Core-Adaptive Multi-GiB/s Throughput**: Scales automatically from 1 core to high-core-count machines with zero-copy byte scanning and intra-document parallelism (reaching **1.4–6.1 GB/s** across BPE, Metaspace BPE, Claude, WordPiece, and SentencePiece on large inputs).
+- **Structured Requests, Profiling & Comparison**: Canonical `Request` / `RequestCount` with itemized breakdowns (`text`, `framing`, `tools`, `response_format`, `images`, `audio`, `pdf`, `video`, `warnings`), per-section token/cost attribution via `profile_request`, side-by-side multi-model `compare`, and adapters for **OpenAI Chat Completions & Responses**, **Anthropic Messages**, **Google Gemini `generateContent`**, and open-weight multi-turn chat templates.
+- **Budgeting, Chunking, Trimming, Spans & Streaming**: Fast parallel `text_batch`, O(1)-short-circuited `fits()`, single-pass `truncate()`, exact UTF-8 byte `token_spans()`, overlapped & boundary-aware `chunk_with()`, tool-pair-safe `trim_request()`, cost-capped `BatchPlanner`, `ModelLimits::check()`, and O(N) incremental `StreamCounter` for live SSE deltas.
 - **Overridable Offline Cost Analysis**: Exact integer trillionths-of-a-dollar `PriceSheet` supporting bundled snapshots, custom/merged sheets, batch discounts, and long-context threshold tiers.
-- **Multimodal Inputs**: Image dimensions/headers (bytes & files), native PDFs (with scanned-PDF warnings), PCM/WAV/FLAC/OGG-Opus/MP3 audio header probing (with opt-in sample-rate resampling), and video frame estimation.
+- **Multimodal Inputs & Codebase Counting**: Image dimensions/headers (bytes & files), native PDFs (with scanned-PDF warnings), PCM/WAV/FLAC/OGG-Opus/MP3 audio header probing (with opt-in sample-rate resampling), video frame estimation, and `.gitignore`-aware parallel directory counting (`lexcount count-dir`).
 - **Smart Alias Resolution**: Resolves exact IDs, case-insensitive matches, gateway/provider prefixes (`openai/gpt-4o`, `openrouter/openai/gpt-4o`, `alibaba/Qwen3-8B`), and dated snapshots (automatically downgrading snapshot fallbacks to `estimate`).
 
 ## Rust Quickstart
@@ -18,7 +23,7 @@ The catalog covers **455 model identifiers** across OpenAI, Anthropic, Google, Q
 ```toml
 [dependencies]
 lexcount = { path = "../lexcount" }
-# Optional features: cli, ffi, parallel, wasm, native-spm
+# Optional features: cli, ffi, parallel, wasm, wasm-slim, hf-tokenizers, native-spm
 # Minimal text-only / no-fs build: default-features = false, features = ["portable-spm"]
 ```
 
@@ -31,6 +36,7 @@ use lexcount::{
 fn main() -> Result<(), lexcount::Error> {
     let counter = Counter::new("gpt-4o", Options::default())?;
     assert_eq!(counter.text("hello world")?.tokens, 2);
+    assert_eq!(counter.token_spans("hello world")?, vec![(0, 5), (5, 11)]);
 
     // Batch counting, context checks, and deterministic bin-packing
     let tokens = counter.text_batch(&["hello world", "summarize this"])?;
@@ -39,7 +45,7 @@ fn main() -> Result<(), lexcount::Error> {
         .plan(&tokens, BatchOrder::FirstFitDecreasing)?;
     assert_eq!(batches.len(), 1);
 
-    // Overlapped, paragraph-aware chunking & streaming delta counting
+    // Overlapped, paragraph-aware chunking & incremental streaming delta counting
     let chunks = counter.chunk_with(
         "Para one.\n\nPara two.",
         ChunkOptions { max_tokens: 16, overlap_tokens: 2, boundary: ChunkBoundary::Paragraph },
@@ -62,9 +68,13 @@ fn main() -> Result<(), lexcount::Error> {
 }
 ```
 
-Use `CounterPool` to share loaded verified tokenizers across models/threads, `Counter::from_artifact_bytes` for in-memory pinned artifacts, or `Counter::from_tokenizer_bytes` for private/unlisted tokenizers. Setting `exact_text: true` rejects any proxy or snapshot fallback.
+Use `CounterPool` to share loaded verified tokenizers across models and threads, `Counter::from_artifact_bytes` for in-memory pinned artifacts, or `Counter::from_tokenizer_bytes` for private/unlisted tokenizers. Setting `exact_text: true` rejects any proxy or snapshot fallback.
 
-## Python & Node.js / TypeScript
+## Multi-Language Bindings
+
+All native language bindings link against the same versioned C ABI (`lexcount_v2_*`, defined in [bindings/include/lexcount.h](bindings/include/lexcount.h)). Build the shared library once with `cargo build --release --locked --features ffi,parallel --lib`.
+
+### Python & Node.js / TypeScript
 
 Build host-native packages from the checkout (requires Rust, Python 3.11+, Node 20+, npm; no CMake/C++ needed):
 
@@ -75,36 +85,76 @@ npm install ./dist/lexcount-native-2.0.0-*.tgz
 ```
 
 ```python
-from lexcount import Counter, CounterPool
+from lexcount import Counter, compare_text
 
 with Counter("gpt-4o") as model:
     counts = model.text_batch(["hello world", "こんにちは"])
-    req = model.chat_detailed({
-        "temperature": 0.2,
-        "messages": [{"role": "developer", "content": "Be brief."}, {"role": "user", "content": "Hi"}],
+    spans = model.token_spans("hello world")  # [(0, 5), (5, 11)]
+    profile = model.profile_request({
+        "system": "Be brief.",
+        "messages": [{"role": "user", "content": [{"type": "text", "text": "Hi"}]}],
     })
-    print(req["total"], req["breakdown"])
-    print(model.cost({"input": 1_000, "output": 100})["total_usd"])
+    print(counts, spans, profile["total"], profile["sections"])
     with model.stream() as stream:
         stream.push("Hello ")
         print(stream.push("world"), stream.cost()["total_usd"])
+
+print(compare_text(["gpt-4o", "claude-opus-5-5"], "Hello world"))
 ```
 
 ```ts
-import { Counter } from "lexcount-native";
+import { Counter, compareText } from "lexcount-native";
 
 using counter = new Counter("gpt-4o");
 const counts = counter.textBatch(["hello world", "こんにちは"]);
-console.log(counter.planBatchWithCosts(counts, [250, 250], 500, { max_tokens: 256, max_items: 8 }));
+console.log(counter.tokenSpans("hello world"));
 console.log(counter.chunkWith("one two three four", { maxTokens: 3, overlapTokens: 1 }));
+console.log(compareText(["gpt-4o", "claude-opus-5-5"], "Hello world"));
 using stream = counter.stream();
 stream.push("Hello ");
 console.log(stream.push("world"), stream.finish());
 ```
 
-Python and Node also support `Counter.from_tokenizer_bytes` / `from_tokenizer_file` (`Counter.fromTokenizerBytes` / `fromTokenizerFile`) for arbitrary local tokenizers, plus opt-in stdlib cache provisioning (`from lexcount import cache; cache.install("Qwen/Qwen3-8B", "./tokenizers")` or `python -m lexcount.cache --cache ./tokenizers install Qwen/Qwen3-8B`, and `import { installTokenizer } from "lexcount-native/cache"` in Node) so Python/Node users never need the Rust CLI. See [docs/application.md](docs/application.md), [Python stubs](bindings/python/lexcount/__init__.pyi), [TypeScript definitions](bindings/node/index.d.ts), and the unified `lexcount_v2_*` [C header](bindings/include/lexcount.h).
+Python and Node also bundle stdlib offline cache provisioning (`from lexcount import cache; cache.install("Qwen/Qwen3-8B", "./tokenizers")` or `import { installTokenizer } from "lexcount-native/cache"`), typed stubs ([Python `.pyi`](bindings/python/lexcount/__init__.pyi), [TypeScript `.d.ts`](bindings/node/index.d.ts)), and `from_tokenizer_bytes` / `from_tokenizer_file`.
 
-## WebAssembly
+### C, C++17, Swift, Ruby & Go
+
+| Language | Entry Point | Example |
+| :--- | :--- | :--- |
+| **C** | [bindings/include/lexcount.h](bindings/include/lexcount.h) | Direct `lexcount_v2_*` C ABI with explicit `lexcount_v2_free` |
+| **C++17** | [bindings/cpp/lexcount.hpp](bindings/cpp/lexcount.hpp) | Header-only RAII (`lexcount::Counter`, `StreamCounter`, `CounterPool`) |
+| **Swift** | [bindings/swift/Package.swift](bindings/swift/Package.swift) | SwiftPM package (`Counter`, `StreamCounter`, `CounterPool`) |
+| **Ruby** | [bindings/ruby/lib/lexcount.rb](bindings/ruby/lib/lexcount.rb) | Zero-dependency stdlib `Fiddle` wrapper (`Lexcount::Counter.open`) |
+| **Go** | [bindings/go/lexcount.go](bindings/go/lexcount.go) | Idiomatic cgo wrapper (`lexcount.Open`, `Counter`, `StreamCounter`, `CounterPool`) |
+
+```cpp
+// C++17 (header-only: -Ibindings/include -Ibindings/cpp -llexcount)
+#include "lexcount.hpp"
+auto c = lexcount::Counter::open("gpt-4o", nullptr, true);
+auto tokens = c.text_tokens("hello world"); // 2
+```
+
+```swift
+// Swift (SwiftPM package at bindings/swift)
+import Lexcount
+let counter = try Counter(model: "gpt-4o", exactText: true)
+let tokens = try counter.textTokens("hello world") // 2
+```
+
+```ruby
+# Ruby (zero-dependency stdlib Fiddle at bindings/ruby)
+require "lexcount"
+Lexcount::Counter.open("gpt-4o", exact_text: true) { |c| puts c.text("hello world")["tokens"] }
+```
+
+```go
+// Go (cgo module at bindings/go)
+c, err := lexcount.Open("gpt-4o", "", true)
+defer c.Close()
+tokens, err := c.TextTokens("hello world") // 2
+```
+
+### WebAssembly
 
 ```sh
 cargo build --locked --profile wasm-release --target wasm32-unknown-unknown --no-default-features --features wasm
@@ -112,12 +162,12 @@ python3 scripts/package_wasm.py         # emits dist/lexcount-wasm-2.0.0.tgz
 python3 scripts/package_wasm.py --slim  # emits dist/lexcount-wasm-slim-2.0.0.tgz (no bundled OpenAI tables)
 ```
 
-WASM exposes bundled tokenizers, `Counter.fromArtifact`, `Counter.fromTokenizer`, batching, chunking, context/cost checks, image/audio/video header counting, and all structured request adapters. See [docs/application.md#webassembly](docs/application.md#webassembly).
+WASM exposes bundled tokenizers, `Counter.fromArtifact`, `Counter.fromTokenizer`, batching, chunking, `tokenSpansJson`, `profileRequestJson`, `compareTextJson`, `compareRequestJson`, context/cost checks, image/audio/video header counting, and all structured request adapters. See [docs/application.md#webassembly](docs/application.md#webassembly).
 
 ## CLI & Offline Tokenizer Cache
 
 ```sh
-cargo install --path . --locked --features cli
+cargo install --path . --locked --features cli,parallel
 
 # Provision, verify, prune, or bundle verified artifacts for air-gapped servers
 lexcount --cache ./tokenizers cache install Qwen/Qwen3-8B          # uses HF_TOKEN if set for gated repos
@@ -127,9 +177,12 @@ lexcount --cache ./tokenizers cache prune
 lexcount --cache ./tokenizers cache bundle -o airgap.lxc Qwen/Qwen3-8B
 lexcount --cache ./offline_cache cache import airgap.lxc
 
-# Count text, structured requests, media, context, cost, batch JSONL files, and side-by-side comparisons
+# Count text, codebases, token spans, structured requests, profiling, media, and side-by-side comparisons
 lexcount --cache ./tokenizers --exact-text text Qwen/Qwen3-8B '你好，世界'
-lexcount compare gpt-4o,claude-sonnet-4-6,gemini-2.5-pro "Compare token counts" --table
+lexcount count-dir gpt-4o ./src --top 10 --table                   # .gitignore-aware parallel repo counter
+lexcount profile gpt-4o --table < request.json                     # per-section token & cost attribution
+lexcount token-spans gpt-4o "hello world"                          # exact UTF-8 byte spans per token
+lexcount compare gpt-4o,claude-opus-5-5,gemini-2.5-pro "Compare token counts" --table
 lexcount batch-jsonl gpt-4o requests.jsonl --output-tokens-per-item 200
 lexcount trim-request gpt-4o --max-tokens 4096 --reserved-output 512 < request.json
 lexcount context gpt-4o 120000 4096
@@ -137,36 +190,38 @@ lexcount audio-file gpt-realtime-2.1 clip.flac input --allow-resample
 lexcount video gemini-2.5-pro 10000 --fps 1.0
 ```
 
-## Performance (macOS arm64, `--release --features parallel`)
+## Performance (18-core Apple Silicon, `--release --features parallel`)
 
 Reproduce locally with `cargo run --release --features parallel --example bench_suite`:
 
-| Benchmark | Median | Notes |
-| --- | ---: | --- |
-| `gpt-4o` (`o200k_base`) — 82 B ASCII | 0.21 µs | 349–395 MiB/s ASCII / 235–253 MiB/s mixed Unicode (66 KB) |
-| `gpt-4o` single 1 MB doc (`rayon` intra-doc) | 0.48 ms | **2,075 MiB/s (>2.0 GiB/s)** at zero-crossing boundaries |
-| `text-embedding-3-small` (`cl100k_base`) — 82 B ASCII | 0.17 µs | 470–534 MiB/s ASCII / 283–308 MiB/s mixed Unicode (66 KB) |
-| `claude-opus-5-5` (reconstructed DFA) — 82 B ASCII | 0.58 µs | 384–416 MiB/s ASCII / 235–279 MiB/s mixed Unicode (66 KB) |
-| `mistral-large-4` (Tekken, cached) — 66 KB | 0.21 ms | 485–518 MiB/s ASCII / 310.8 MiB/s mixed Unicode |
-| `qwen-max` (`tiktoken`, cached) — 66 KB | 0.23 ms | 538.9 MiB/s ASCII / 268–283 MiB/s mixed Unicode |
-| `Qwen3-0.6B` (`tokenizer.json`, native BPE) — 66 KB | 0.20 ms | 584.9 MiB/s ASCII / 323.8 MiB/s mixed Unicode |
-| `Llama-3.3-70B` (`tokenizer.json`, native BPE) — 66 KB | 0.19 ms | 519–543 MiB/s ASCII / 355.5 MiB/s mixed Unicode |
-| `Llama-4-Maverick` (`tokenizer.json`, native BPE) — 66 KB | 0.18 ms | 520.3 MiB/s ASCII / 373.5 MiB/s mixed Unicode |
-| `glm-4.5` (`tokenizer.json`, native BPE) — 66 KB | 0.20 ms | 435.6 MiB/s ASCII / 327.9 MiB/s mixed Unicode |
-| `DeepSeek-V3.2` (`tokenizer.json`, native 3-stage BPE) — 66 KB | 0.26 ms | 359–374 MiB/s ASCII / 252.8 MiB/s mixed Unicode |
-| `gemma-4-12B-it` (`tokenizer.json`, native Metaspace BPE) — 66 KB | 0.42 ms | 157.8 MiB/s ASCII / 158.4 MiB/s mixed Unicode |
-| `Amazon-FMR/Ergo` (`tokenizer.json`, native Metaspace BPE) — 66 KB | 0.47 ms | 138.6 MiB/s ASCII / 141.4 MiB/s mixed Unicode |
-| `bge-large-en-v1.5` (`tokenizer.json`, native WordPiece) — 66 KB | 0.80 ms | 267.4 MiB/s ASCII / 82.3 MiB/s mixed Unicode |
-| `bge-m3` (`tokenizer.json`, native Unigram) — 66 KB | 1.95 ms | 58.4 MiB/s ASCII / 33.7 MiB/s mixed Unicode |
-| `kimi-k2.6` (`tiktoken`, cached) — 66 KB | 0.43 ms | 347.6 MiB/s ASCII / 154.7 MiB/s mixed Unicode |
-| `Inkling-2-Mini` (`tml_h200k`, cached) — 66 KB | 0.49 ms | 232.3 MiB/s ASCII / 133.0 MiB/s mixed Unicode |
-| `gemini-2.0-flash` (SentencePiece BPE, cached) — 66 KB | 0.63 ms | 107.2 MiB/s ASCII / 104.8 MiB/s mixed Unicode |
+| Model / Engine | 82 B Latency | 1 MB Throughput | 16.6 MB Throughput |
+| :--- | ---: | ---: | ---: |
+| `Qwen/Qwen3.8-27B` (native `tokenizer.json` BPE) | 0.20 µs | 2.78 GiB/s | **6.09 GB/s** |
+| `Llama-3.3-70B` (native `tokenizer.json` BPE) | 0.19 µs | 2.65 GiB/s | **5.87 GB/s** |
+| `gpt-4o` (`o200k_base`, bundled BPE) | 0.21 µs | 3.02 GiB/s | **5.04 GB/s** |
+| `text-embedding-3-small` (`cl100k_base`, bundled BPE) | 0.17 µs | 3.37 GiB/s | **4.99 GB/s** |
+| `DeepSeek-V4.1-Flash` (native 3-stage BPE) | 0.26 µs | 2.55 GiB/s | **4.56 GB/s** |
+| `bge-large-en-v1.5` (native WordPiece) | 0.55 µs | 2.34 GiB/s | **3.67 GB/s** |
+| `claude-opus-5-5` (reconstructed DFA) | 0.58 µs | 2.50 GiB/s | **3.52 GB/s** |
+| `GLM-5.3-Flash` / `mistral-large-2512` (BPE / Tekken) | 0.20 µs | 2.67–2.95 GiB/s | **>4.0 GB/s** |
+| `gemma-4-12B-it` (native Metaspace BPE) | 0.42 µs | 1.81 GiB/s | **2.17 GB/s** |
+| `Amazon-FMR/Ergo` (native Metaspace BPE) | 0.47 µs | 1.45 GiB/s | **1.97 GB/s** |
+| `gemini-2.5-pro` (pure-Rust SentencePiece BPE) | 0.63 µs | 1.05 GiB/s | **1.38 GB/s** |
+| `bge-m3` (native Unigram Viterbi) | 1.10 µs | 550 MiB/s | **>650 MB/s** |
+
+| Operations & Planning | Median | Notes |
+| :--- | ---: | :--- |
 | `text_batch` (1,024 docs, `rayon`) | 0.21–0.25 ms | ~4.2–5.0M docs/sec |
-| `fits()` O(1) short-circuit (265 KB) | <0.001 µs | skips tokenization |
-| `truncate()` single-pass prefix hint (265 KB → 128 tok) | 4.92–5.04 µs | single-pass BPE/Metaspace/SPM prefix hint |
-| `chunk_with()` (271 KB → 512-tok paragraphs) | 1.06 ms | single-pass O(N) `token_spans` chunker (**5× faster**) |
-| `trim_request()` (120 turns, 12.9k → 4.3k tok) | 0.36 ms | estimate-seeded exact search |
-| `StreamCounter` (200 SSE deltas) | 0.08–0.11 ms | ~2× faster than full recount |
+| `fits()` O(1) short-circuit (265 KB) | <0.001 µs | Skips tokenization via length bounds |
+| `truncate()` single-pass prefix hint (265 KB → 128 tok) | 4.92–5.04 µs | Zero full-document decode |
+| `chunk_with()` (271 KB → 512-tok paragraphs) | 1.06 ms | Single-pass O(N) `token_spans` chunker |
+| `trim_request()` (120 turns, 12.9k → 4.3k tok) | 0.36 ms | Estimate-seeded exact search, tool-pair safe |
+| `StreamCounter` (200 SSE deltas) | 0.08–0.11 ms | Incremental boundary-reparse |
+
+## For AI Agents & Automation
+
+- Read [llms.txt](llms.txt) for a compact, machine-readable index of every API, invariant, binding, and CLI command.
+- Read [AGENTS.md](AGENTS.md) before modifying code, adding models, or extending the C ABI / bindings.
 
 ## Testing & Verification
 
@@ -178,4 +233,4 @@ cargo test --release --locked --features cli,ffi,parallel --lib   # includes exh
 LEXCOUNT_TEST_CACHE=/path/to/cache cargo test --release --locked --features cli,ffi,parallel -- --include-ignored
 ```
 
-[Release verification](docs/verification.md) · [Architecture](docs/architecture.md) · [Changelog](CHANGELOG.md) · [License](LICENSE) · [Notices](NOTICE)
+[Release Verification](docs/verification.md) · [Architecture](docs/architecture.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [License](LICENSE) · [Notices](NOTICE)
