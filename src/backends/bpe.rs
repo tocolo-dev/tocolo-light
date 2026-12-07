@@ -84,19 +84,30 @@ impl RankTable {
         let mask = cap - 1;
         let mut slots = vec![Slot::EMPTY; cap];
         let mut arena = Vec::with_capacity(count * 7);
-        let mut max_rank = 0u32;
+        let mut dense_lengths = vec![0u16; count];
+        let mut sparse_lengths = FxHashMap::default();
         let mut dense_ok = count > 0;
-        let mut raw_lens = Vec::with_capacity(count);
 
         for (bytes, rank) in entries {
             let offset = arena.len() as u32;
             let len = bytes.len() as u16;
             arena.extend_from_slice(bytes);
-            if rank >= count as u32 {
-                dense_ok = false;
+            if dense_ok && (rank as usize) < count {
+                dense_lengths[rank as usize] = len;
+            } else {
+                if dense_ok {
+                    dense_ok = false;
+                    sparse_lengths.reserve(count);
+                    for (r, &l) in dense_lengths.iter().enumerate() {
+                        if l != 0 {
+                            sparse_lengths.insert(r as Rank, l);
+                        }
+                    }
+                    dense_lengths.clear();
+                    dense_lengths.shrink_to_fit();
+                }
+                sparse_lengths.insert(rank, len);
             }
-            max_rank = max_rank.max(rank);
-            raw_lens.push((rank, len));
 
             let h = hash_bytes(bytes);
             let tag = (h >> 48) as u16;
@@ -114,21 +125,6 @@ impl RankTable {
                 idx = (idx + 1) & mask;
             }
         }
-
-        let (dense_lengths, sparse_lengths) = if dense_ok && (max_rank as usize) < count {
-            let mut dense = vec![0u16; count];
-            for (r, l) in raw_lens {
-                dense[r as usize] = l;
-            }
-            (dense, FxHashMap::default())
-        } else {
-            let mut sparse =
-                FxHashMap::with_capacity_and_hasher(raw_lens.len(), Default::default());
-            for (r, l) in raw_lens {
-                sparse.insert(r, l);
-            }
-            (Vec::new(), sparse)
-        };
 
         Self {
             arena,
@@ -264,16 +260,20 @@ impl CoreBPE {
         if text.is_empty() {
             return 0;
         }
-        if self.fast_ascii != AsciiFastPath::None && text.is_ascii() {
+        if self.fast_ascii != AsciiFastPath::None {
             let bytes = text.as_bytes();
             let mut pos = 0usize;
             let mut total = 0usize;
             while pos < bytes.len() {
                 let end = match self.fast_ascii {
-                    AsciiFastPath::O200k => o200k_ascii_next(bytes, pos),
-                    AsciiFastPath::Cl100k => cl100k_ascii_next(bytes, pos),
+                    AsciiFastPath::O200k => o200k_ascii_next_safe(bytes, pos),
+                    AsciiFastPath::Cl100k => cl100k_ascii_next_safe(bytes, pos),
                     AsciiFastPath::None => unreachable!(),
-                };
+                }
+                .unwrap_or_else(|| match self.regex.find_from_pos(text, pos) {
+                    Ok(Some(m)) if m.start() == pos => m.end(),
+                    _ => text.ceil_char_boundary(pos + 1),
+                });
                 let piece = &bytes[pos..end];
                 if self.table.get(piece).is_some() {
                     total += 1;
@@ -544,18 +544,25 @@ fn match_contraction(s: &[u8], i: usize) -> usize {
     i
 }
 
-/// Exact zero-backtracking ASCII scanner equivalent to `O200K_BASE_PAT_STR`.
+/// Exact zero-backtracking ASCII scanner equivalent to `O200K_BASE_PAT_STR` on pure ASCII spans.
+/// Returns `None` whenever the match or its lookahead boundary touches a non-ASCII byte (>= 0x80),
+/// allowing mixed-Unicode strings to run at native ASCII speed and delegate only non-ASCII pieces.
 #[inline]
-fn o200k_ascii_next(s: &[u8], pos: usize) -> usize {
+fn o200k_ascii_next_safe(s: &[u8], pos: usize) -> Option<usize> {
     let n = s.len();
     let b0 = s[pos];
+    if b0 >= 0x80 {
+        return None;
+    }
 
     // Branch 1: [^\r\n\p{L}\p{N}]?[\p{Lu}]*[\p{Ll}]+(?i:'s|'t|'re|'ve|'m|'ll|'d)?
     // Branch 2: [^\r\n\p{L}\p{N}]?[\p{Lu}]+[\p{Ll}]*(?i:'s|'t|'re|'ve|'m|'ll|'d)?
     let has_prefix = b0 != b'\r' && b0 != b'\n' && !b0.is_ascii_alphanumeric();
     let alpha_start = pos + usize::from(has_prefix);
     if alpha_start < n {
-        // Try Branch 1 first (exact alternation priority!).
+        if s[alpha_start] >= 0x80 {
+            return None;
+        }
         let mut i = alpha_start;
         while i < n && s[i].is_ascii_uppercase() {
             i += 1;
@@ -565,11 +572,18 @@ fn o200k_ascii_next(s: &[u8], pos: usize) -> usize {
             i += 1;
         }
         if i > lower_start {
-            return match_contraction(s, i);
+            if i < n && s[i] >= 0x80 {
+                return None;
+            }
+            let end = match_contraction(s, i);
+            return (end == n || s[end] < 0x80).then_some(end);
         }
-        // Branch 1 failed (no lowercase after uppercase run) -> try Branch 2.
         if lower_start > alpha_start {
-            return match_contraction(s, lower_start);
+            if lower_start < n && s[lower_start] >= 0x80 {
+                return None;
+            }
+            let end = match_contraction(s, lower_start);
+            return (end == n || s[end] < 0x80).then_some(end);
         }
     }
 
@@ -580,26 +594,32 @@ fn o200k_ascii_next(s: &[u8], pos: usize) -> usize {
         while i < limit && s[i].is_ascii_digit() {
             i += 1;
         }
-        return i;
+        return (i == n || s[i] < 0x80).then_some(i);
     }
 
     // Branch 4:  ?[^\s\p{L}\p{N}]+[\r\n/]*
     let punct_start = pos + usize::from(b0 == b' ');
-    if punct_start < n && !is_ascii_ws(s[punct_start]) && !s[punct_start].is_ascii_alphanumeric() {
-        let mut i = punct_start + 1;
-        while i < n && !is_ascii_ws(s[i]) && !s[i].is_ascii_alphanumeric() {
-            i += 1;
+    if punct_start < n {
+        let bp = s[punct_start];
+        if bp >= 0x80 {
+            return None;
         }
-        while i < n && matches!(s[i], b'\r' | b'\n' | b'/') {
-            i += 1;
+        if !is_ascii_ws(bp) && !bp.is_ascii_alphanumeric() {
+            let mut i = punct_start + 1;
+            while i < n && s[i] < 0x80 && !is_ascii_ws(s[i]) && !s[i].is_ascii_alphanumeric() {
+                i += 1;
+            }
+            if i < n && s[i] >= 0x80 {
+                return None;
+            }
+            while i < n && matches!(s[i], b'\r' | b'\n' | b'/') {
+                i += 1;
+            }
+            return (i == n || s[i] < 0x80).then_some(i);
         }
-        return i;
     }
 
-    // Remaining branches all begin with whitespace (\s):
-    // Branch 5: \s*[\r\n]+
-    // Branch 6: \s+(?!\S)
-    // Branch 7: \s+
+    // Branch 5 (\s*[\r\n]+), Branch 6 (\s+(?!\S)), Branch 7 (\s+)
     let mut ws_end = pos;
     let mut last_nl = None;
     while ws_end < n && is_ascii_ws(s[ws_end]) {
@@ -608,41 +628,51 @@ fn o200k_ascii_next(s: &[u8], pos: usize) -> usize {
         }
         ws_end += 1;
     }
-    if let Some(end) = last_nl {
-        return end;
+    if ws_end < n && s[ws_end] >= 0x80 {
+        return None;
     }
-    // Branch 6: \s+(?!\S) matches all ws if at EOF, or ws_end - 1 if len >= 2 before \S.
+    if let Some(end) = last_nl {
+        return Some(end);
+    }
     if ws_end == n {
-        return ws_end;
+        return Some(ws_end);
     }
     if ws_end - pos >= 2 {
-        return ws_end - 1;
+        return Some(ws_end - 1);
     }
-    // Branch 7: single ws char before \S
-    ws_end.max(pos + 1)
+    Some(ws_end.max(pos + 1))
 }
 
-/// Exact zero-backtracking ASCII scanner equivalent to `CL100K_BASE_PAT_STR`.
+/// Exact zero-backtracking ASCII scanner equivalent to `CL100K_BASE_PAT_STR` on pure ASCII spans.
+/// Returns `None` whenever the match or its lookahead boundary touches a non-ASCII byte (>= 0x80).
 #[inline]
-fn cl100k_ascii_next(s: &[u8], pos: usize) -> usize {
+fn cl100k_ascii_next_safe(s: &[u8], pos: usize) -> Option<usize> {
     let n = s.len();
     let b0 = s[pos];
+    if b0 >= 0x80 {
+        return None;
+    }
 
     // Branch 1: '(?i:[sdmt]|ll|ve|re)
     let c_end = match_contraction(s, pos);
     if c_end > pos {
-        return c_end;
+        return (c_end == n || s[c_end] < 0x80).then_some(c_end);
     }
 
     // Branch 2: [^\r\n\p{L}\p{N}]?+\p{L}++
     let has_prefix = b0 != b'\r' && b0 != b'\n' && !b0.is_ascii_alphanumeric();
     let alpha_start = pos + usize::from(has_prefix);
-    if alpha_start < n && s[alpha_start].is_ascii_alphabetic() {
-        let mut i = alpha_start + 1;
-        while i < n && s[i].is_ascii_alphabetic() {
-            i += 1;
+    if alpha_start < n {
+        if s[alpha_start] >= 0x80 {
+            return None;
         }
-        return i;
+        if s[alpha_start].is_ascii_alphabetic() {
+            let mut i = alpha_start + 1;
+            while i < n && s[i].is_ascii_alphabetic() {
+                i += 1;
+            }
+            return (i == n || s[i] < 0x80).then_some(i);
+        }
     }
 
     // Branch 3: \p{N}{1,3}+
@@ -652,20 +682,29 @@ fn cl100k_ascii_next(s: &[u8], pos: usize) -> usize {
         while i < limit && s[i].is_ascii_digit() {
             i += 1;
         }
-        return i;
+        return (i == n || s[i] < 0x80).then_some(i);
     }
 
     // Branch 4:  ?[^\s\p{L}\p{N}]++[\r\n]*+
     let punct_start = pos + usize::from(b0 == b' ');
-    if punct_start < n && !is_ascii_ws(s[punct_start]) && !s[punct_start].is_ascii_alphanumeric() {
-        let mut i = punct_start + 1;
-        while i < n && !is_ascii_ws(s[i]) && !s[i].is_ascii_alphanumeric() {
-            i += 1;
+    if punct_start < n {
+        let bp = s[punct_start];
+        if bp >= 0x80 {
+            return None;
         }
-        while i < n && matches!(s[i], b'\r' | b'\n') {
-            i += 1;
+        if !is_ascii_ws(bp) && !bp.is_ascii_alphanumeric() {
+            let mut i = punct_start + 1;
+            while i < n && s[i] < 0x80 && !is_ascii_ws(s[i]) && !s[i].is_ascii_alphanumeric() {
+                i += 1;
+            }
+            if i < n && s[i] >= 0x80 {
+                return None;
+            }
+            while i < n && matches!(s[i], b'\r' | b'\n') {
+                i += 1;
+            }
+            return (i == n || s[i] < 0x80).then_some(i);
         }
-        return i;
     }
 
     // Branch 5 (\s++$), Branch 6 (\s*[\r\n]), Branch 7 (\s+(?!\S)), Branch 8 (\s)
@@ -677,16 +716,19 @@ fn cl100k_ascii_next(s: &[u8], pos: usize) -> usize {
         }
         ws_end += 1;
     }
+    if ws_end < n && s[ws_end] >= 0x80 {
+        return None;
+    }
     if ws_end == n {
-        return ws_end;
+        return Some(ws_end);
     }
     if let Some(end) = last_nl {
-        return end;
+        return Some(end);
     }
     if ws_end - pos >= 2 {
-        return ws_end - 1;
+        return Some(ws_end - 1);
     }
-    ws_end.max(pos + 1)
+    Some(ws_end.max(pos + 1))
 }
 
 #[cfg(test)]
@@ -696,25 +738,29 @@ mod tests {
     #[test]
     fn o200k_and_cl100k_ascii_scanners_match_fancy_regex_exhaustively() {
         let re_o200k = Regex::new(O200K_BASE_PAT_STR).unwrap();
-        let re_cl100k = Regex::new(r"'(?i:[sdmt]|ll|ve|re)|[^\r\n\p{L}\p{N}]?+\p{L}++|\p{N}{1,3}+| ?[^\s\p{L}\p{N}]++[\r\n]*+|\s++$|\s*[\r\n]|\s+(?!\S)|\s").unwrap();
+        let re_cl100k = Regex::new(CL100K_BASE_PAT_STR).unwrap();
         let check = |s: &str| {
             for (name, re, step) in [
                 (
                     "o200k",
                     &re_o200k,
-                    o200k_ascii_next as fn(&[u8], usize) -> usize,
+                    o200k_ascii_next_safe as fn(&[u8], usize) -> Option<usize>,
                 ),
                 (
                     "cl100k",
                     &re_cl100k,
-                    cl100k_ascii_next as fn(&[u8], usize) -> usize,
+                    cl100k_ascii_next_safe as fn(&[u8], usize) -> Option<usize>,
                 ),
             ] {
                 let expected: Vec<&str> = re.find_iter(s).map(|m| m.unwrap().as_str()).collect();
                 let mut actual = Vec::new();
                 let mut pos = 0;
                 while pos < s.len() {
-                    let end = step(s.as_bytes(), pos);
+                    let end = step(s.as_bytes(), pos).unwrap_or_else(|| {
+                        let m = re.find_from_pos(s, pos).unwrap().unwrap();
+                        assert_eq!(m.start(), pos);
+                        m.end()
+                    });
                     actual.push(&s[pos..end]);
                     pos = end;
                 }
@@ -768,6 +814,41 @@ mod tests {
             let len = (next() as usize) % 64;
             let bytes: Vec<u8> = (0..len).map(|_| (next() & 0x7f) as u8).collect();
             check(std::str::from_utf8(&bytes).unwrap());
+        }
+
+        // 2,000 randomized mixed-Unicode strings (combining marks, NBSP, CJK, Arabic digits, emoji, contractions, whitespace).
+        let mixed_pieces = [
+            "hello",
+            " ",
+            "  ",
+            "\t",
+            "\n",
+            "\r\n",
+            "'s",
+            "'RE",
+            "!",
+            "/",
+            "123",
+            "a",
+            "A",
+            "Café",
+            "e\u{0301}",
+            "\u{00a0}",
+            "\u{3000}",
+            "東京",
+            "فارسی",
+            "١٢",
+            "🧪",
+            "👨‍👩‍👧‍👦",
+            "—",
+        ];
+        for _ in 0..2_000 {
+            let count = 1 + ((next() as usize) % 16);
+            let mut s = String::new();
+            for _ in 0..count {
+                s.push_str(mixed_pieces[(next() as usize) % mixed_pieces.len()]);
+            }
+            check(&s);
         }
     }
 }

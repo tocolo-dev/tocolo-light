@@ -604,12 +604,27 @@ impl Counter {
     }
 
     /// Count in input order. An empty batch produces an empty vector.
-    /// When compiled with the `parallel` feature, large batches run across rayon workers.
+    /// Uses Hugging Face's native batch path for `tokenizer.json` engines and
+    /// automatically parallelizes substantial batches across rayon workers when
+    /// compiled with `--features parallel`.
     pub fn text_batch<S: AsRef<str> + Sync>(&self, texts: &[S]) -> Result<Vec<u64>, Error> {
+        if texts.is_empty() {
+            return Ok(Vec::new());
+        }
+        if let Engine::HuggingFace(hf) = self.engine.as_ref()
+            && texts.len() >= 8
+        {
+            let inputs: Vec<&str> = texts.iter().map(AsRef::as_ref).collect();
+            return hf
+                .encode_batch_fast(inputs, false)
+                .map(|encs| encs.into_iter().map(|e| e.len() as u64).collect())
+                .map_err(|e| Error::Tokenization(e.to_string()));
+        }
         #[cfg(feature = "parallel")]
         {
             use rayon::prelude::*;
-            if texts.len() >= 16 {
+            let total_bytes: usize = texts.iter().map(|s| s.as_ref().len()).sum();
+            if texts.len() >= 64 || (texts.len() >= 8 && total_bytes >= 32_768) {
                 return texts
                     .par_iter()
                     .map(|s| self.text_tokens(s.as_ref()))

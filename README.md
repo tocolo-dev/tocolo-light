@@ -143,13 +143,13 @@ Reproduce locally with `cargo run --release --features parallel --example bench_
 
 | Benchmark | Median | Notes |
 | --- | ---: | --- |
-| `gpt-4o` (`o200k_base`) — 82 B ASCII | 0.21 µs | 381.8 MiB/s ASCII / 63.6 MiB/s mixed Unicode (66 KB) |
-| `text-embedding-3-small` (`cl100k_base`) — 82 B ASCII | 0.17 µs | 457.6 MiB/s ASCII / 37.0 MiB/s mixed Unicode (66 KB) |
-| `claude-opus-5-5` (reconstructed DFA) — 82 B ASCII | 0.54 µs | 439.3 MiB/s ASCII / 269.5 MiB/s mixed Unicode (66 KB) |
-| `text_batch` (1,024 docs, `rayon`) | 0.26 ms | ~3.93M docs/sec |
+| `gpt-4o` (`o200k_base`) — 82 B ASCII | 0.21 µs | 426.3 MiB/s ASCII / 216.9 MiB/s mixed Unicode (66 KB) |
+| `text-embedding-3-small` (`cl100k_base`) — 82 B ASCII | 0.17 µs | 436.3 MiB/s ASCII / 157.2 MiB/s mixed Unicode (66 KB) |
+| `claude-opus-5-5` (reconstructed DFA) — 82 B ASCII | 0.58 µs | 430.2 MiB/s ASCII / 271.6 MiB/s mixed Unicode (66 KB) |
+| `text_batch` (1,024 docs, `rayon`) | 0.23 ms | ~4.42M docs/sec |
 | `fits()` O(1) short-circuit (265 KB) | <0.001 µs | skips tokenization |
-| `truncate()` incremental (265 KB → 128 tok) | 72.25 µs | avoids scanning tail |
-| `StreamCounter` (200 SSE deltas) | 0.07 ms | 2.1× faster than full recount |
+| `truncate()` incremental (265 KB → 128 tok) | 23.79 µs | avoids scanning tail |
+| `StreamCounter` (200 SSE deltas) | 0.07 ms | 2.4× faster than full recount |
 
 ## Testing & Verification
 

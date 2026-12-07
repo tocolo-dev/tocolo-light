@@ -527,15 +527,16 @@ pub unsafe extern "C" fn lexcount_v2_text_batch(
         if ends.last() != Some(&len) {
             return Err(Error::Invalid("incomplete batch offsets".into()));
         }
-        let mut counts = Vec::with_capacity(n);
+        let mut slices = Vec::with_capacity(n);
         let mut start = 0;
         for &end in ends {
             let input = text
                 .get(start..end)
                 .ok_or_else(|| Error::Invalid("invalid UTF-8 batch offsets".into()))?;
-            counts.push(counter.text_tokens(input)?);
+            slices.push(input);
             start = end;
         }
+        let counts = counter.text_batch(&slices)?;
         unsafe { ptr::copy_nonoverlapping(counts.as_ptr(), out, n) };
         Ok(())
     }))

@@ -134,7 +134,15 @@ if __name__ == "__main__":
     parser.add_argument("--only", choices=["wheel", "node", "both"], default="both")
     options = parser.parse_args()
     subprocess.run(
-        ["cargo", "build", "--locked", "--release", "--features", "ffi", "--lib"],
+        [
+            "cargo",
+            "build",
+            "--locked",
+            "--release",
+            "--features",
+            "ffi,parallel",
+            "--lib",
+        ],
         cwd=ROOT,
         check=True,
     )
@@ -150,7 +158,7 @@ if __name__ == "__main__":
                 "metadata",
                 "--locked",
                 "--features",
-                "ffi",
+                "ffi,parallel",
                 "--format-version",
                 "1",
                 "--filter-platform",
