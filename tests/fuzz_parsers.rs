@@ -227,6 +227,20 @@ fn property_unicode_slicers_and_streaming_invariants() {
             }
         }
 
+        // Verify token_spans exact count & contiguous coverage on gpt-4o, and clean Unsupported on Claude.
+        let spans = gpt.token_spans(&s).unwrap();
+        assert_eq!(spans.len() as u64, gpt.text_tokens(&s).unwrap());
+        if !s.is_empty() {
+            assert_eq!(spans.first().unwrap().start, 0);
+            assert_eq!(spans.last().unwrap().end, s.len());
+            assert!(
+                spans
+                    .windows(2)
+                    .all(|w| w[0].end == w[1].start && w[0].start < w[0].end)
+            );
+        }
+        assert!(claude.token_spans(&s).is_err());
+
         // StreamCounter split on arbitrary UTF-8 char boundaries matches exact GPT-4o count.
         let mut stream = gpt.stream();
         let mut pos = 0;

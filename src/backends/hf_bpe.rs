@@ -1,8 +1,10 @@
 //! Native high-throughput ByteLevel-BPE counter for Hugging Face `tokenizer.json`.
 //!
-//! Compiles qualifying `Sequence([Split(Regex), ByteLevel])` BPE tokenizers directly into
-//! a flat pair-ID merge table with verified zero-backtracking ASCII scanning, matching
-//! `tokenizers::Tokenizer::encode_fast(text, false)` bit-for-bit at 20x-40x higher speed.
+//! Compiles qualifying ByteLevel-BPE tokenizers (single- or multi-stage `Split`/`Digits`/
+//! `ByteLevel` pre-tokenizers, `None`/`NFC`/empty-`Sequence` normalizers, and full
+//! `added_tokens` matching including `lstrip`/`rstrip`/`single_word`/`normalized`) directly
+//! into a flat pair-ID merge table with verified zero-backtracking ASCII scanning, matching
+//! `tokenizers::Tokenizer::encode_fast(text, false)` bit-for-bit.
 use crate::Error;
 use crate::backends::bpe::{
     AsciiFastPath, CoreBPE, DigitMode, leading_contraction_ascii_next_safe, o200k_ascii_next_safe,
@@ -18,9 +20,14 @@ use unicode_normalization::UnicodeNormalization;
 const EMPTY_KEY: u64 = u64::MAX;
 const EMPTY_OFFSET: u32 = u32::MAX;
 const SMALL_PIECE_MAX_BYTES: usize = 64;
+const GPT2_BYTELEVEL_PAT: &str =
+    r"'s|'t|'re|'ve|'m|'ll|'d| ?\p{L}+| ?\p{N}+| ?[^\s\p{L}\p{N}]+|\s+(?!\S)|\s+";
+const ERNIE_DIGITS_510_PAT: &str = r"\p{Nd}{1,510}(?=(?>\p{Nd}{510})*(?:\P{Nd}|$))|\G\p{Nd}{510}";
+const ERNIE_DIGITS_PREFIX_PAT: &str = r"\A\p{Nd}{1,2}(?=\p{Nd}{3}+\z)";
+const ERNIE_DIGITS_3_PAT: &str = r"\A\p{Nd}{3}|\G\p{Nd}{3}";
 
 /// Open-addressed pair-ID merge table mapping `(left_id, right_id)` -> `(rank, merged_id)`.
-struct MergeTable {
+pub(crate) struct MergeTable {
     slots: Vec<MergeSlot>,
     mask: usize,
 }
@@ -33,7 +40,7 @@ struct MergeSlot {
 }
 
 impl MergeTable {
-    fn build(entries: Vec<(u32, u32, u32, u32)>) -> Self {
+    pub(crate) fn build(entries: Vec<(u32, u32, u32, u32)>) -> Self {
         let cap = (entries.len().saturating_mul(2).max(16)).next_power_of_two();
         let mask = cap - 1;
         let mut slots = vec![
@@ -68,7 +75,7 @@ impl MergeTable {
     }
 
     #[inline(always)]
-    fn get(&self, left: u32, right: u32) -> Option<(u32, u32)> {
+    pub(crate) fn get(&self, left: u32, right: u32) -> Option<(u32, u32)> {
         let key = pair_key(left, right);
         let mut idx = hash_pair(key) & self.mask;
         loop {
@@ -197,23 +204,134 @@ fn hash_bytes(bytes: &[u8]) -> usize {
     (h ^ (h >> 33)) as usize
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct AddedFlags {
+    pub(crate) single_word: bool,
+    pub(crate) lstrip: bool,
+    pub(crate) rstrip: bool,
+}
+
+pub(crate) struct AddedMatcher {
+    ac: AhoCorasick,
+    flags: Vec<AddedFlags>,
+    has_any_flags: bool,
+}
+
+impl AddedMatcher {
+    pub(crate) fn build(entries: &[(&str, AddedFlags)]) -> Result<Option<Self>, Error> {
+        if entries.is_empty() {
+            return Ok(None);
+        }
+        let mut literals = Vec::with_capacity(entries.len());
+        let mut flags = Vec::with_capacity(entries.len());
+        let mut has_any_flags = false;
+        for &(lit, f) in entries {
+            literals.push(lit);
+            flags.push(f);
+            has_any_flags |= f.single_word || f.lstrip || f.rstrip;
+        }
+        let ac = AhoCorasick::builder()
+            .match_kind(MatchKind::LeftmostLongest)
+            .build(literals)
+            .map_err(|e| Error::Artifact(e.to_string()))?;
+        Ok(Some(Self {
+            ac,
+            flags,
+            has_any_flags,
+        }))
+    }
+
+    /// Visit `(is_added_token, start_byte, end_byte)` slices covering `text` in order,
+    /// matching Hugging Face `AddedVocabulary::find_matches`.
+    pub(crate) fn for_each_part(&self, text: &str, mut f: impl FnMut(bool, usize, usize) -> bool) {
+        let mut cursor = 0usize;
+        for m in self.ac.find_iter(text.as_bytes()) {
+            let mut start = m.start();
+            let mut stop = m.end();
+            if self.has_any_flags {
+                let fl = self.flags[m.pattern().as_usize()];
+                if fl.single_word {
+                    let left_ok = start == 0 || !ends_with_word_char(&text[..start]);
+                    let right_ok = stop == text.len() || !starts_with_word_char(&text[stop..]);
+                    if !left_ok || !right_ok {
+                        continue;
+                    }
+                }
+                if fl.lstrip {
+                    let trimmed_len = text[..start].trim_end().len();
+                    start = trimmed_len.max(cursor);
+                }
+                if fl.rstrip {
+                    let ws_len = text[stop..].len() - text[stop..].trim_start().len();
+                    stop += ws_len;
+                }
+            }
+            if start < cursor {
+                continue;
+            }
+            if start > cursor && !f(false, cursor, start) {
+                return;
+            }
+            if !f(true, start, stop) {
+                return;
+            }
+            cursor = stop;
+        }
+        if cursor < text.len() {
+            f(false, cursor, text.len());
+        }
+    }
+}
+
+#[inline]
+fn is_word_char(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
+}
+
+#[inline]
+fn ends_with_word_char(s: &str) -> bool {
+    s.chars().next_back().is_some_and(is_word_char)
+}
+
+#[inline]
+fn starts_with_word_char(s: &str) -> bool {
+    s.chars().next().is_some_and(is_word_char)
+}
+
+enum PreTokStage {
+    Split {
+        regex: Regex,
+        fast_ascii: AsciiFastPath,
+        isolated_gaps: bool,
+    },
+    Digits {
+        individual_digits: bool,
+    },
+    /// Right-aligned decimal-digit (`\p{Nd}`) chunking (replaces Oniguruma `\G` regexes).
+    RightGroupDecimal {
+        group: usize,
+    },
+    /// Matches `\A\p{Nd}{1,2}(?=\p{Nd}{3}+\z)` (splits leading 1–2 digits off a 4+ digit run).
+    LeadingDecimalMod3,
+    /// Matches `\A\p{Nd}{3}|\G\p{Nd}{3}` (splits consecutive leading 3-digit `\p{Nd}` groups).
+    LeadingDecimal3,
+}
+
 /// Native ByteLevel-BPE tokenizer compiled from a qualifying Hugging Face `tokenizer.json`.
 pub(crate) struct ByteLevelBpe {
     byte_ids: [u32; 256],
     merges: MergeTable,
     whole_vocab: Option<PieceSet>,
-    added_tokens: Option<AhoCorasick>,
-    regex: Regex,
-    fast_ascii: AsciiFastPath,
-    isolated_gaps: bool,
+    added_raw: Option<AddedMatcher>,
+    added_normalized: Option<AddedMatcher>,
+    stages: Vec<PreTokStage>,
     nfc: bool,
 }
 
 impl ByteLevelBpe {
     /// Attempt to compile `bytes` (`tokenizer.json`) into the native ByteLevel-BPE fast path.
     /// Returns `Ok(None)` when the tokenizer uses features outside this fast path (WordPiece,
-    /// Unigram, multi-stage pre-tokenizers, exotic normalizers, or `lstrip`/`rstrip`/`single_word`/
-    /// `normalized` added tokens), letting the caller fall back cleanly.
+    /// Unigram, Metaspace/Replace-space BPE, or exotic normalizers), letting the caller fall back.
     pub(crate) fn try_load(
         bytes: &[u8],
         extra_special: Option<&str>,
@@ -221,7 +339,7 @@ impl ByteLevelBpe {
         let parsed: RawTokenizer = match serde_json::from_slice(bytes) {
             Ok(p) => p,
             Err(_) => {
-                // Distinguish genuinely malformed JSON from valid non-BPE models (e.g. WordPiece/Unigram).
+                // Distinguish genuinely malformed JSON from valid non-BPE models (WordPiece/Unigram).
                 serde_json::from_slice::<serde::de::IgnoredAny>(bytes)
                     .map_err(|e| Error::Artifact(e.to_string()))?;
                 return Ok(None);
@@ -232,14 +350,13 @@ impl ByteLevelBpe {
         if parsed.model.kind.as_deref().is_some_and(|k| k != "BPE") {
             return Ok(None);
         }
-        if parsed.model.byte_fallback.unwrap_or(false)
-            || parsed.model.fuse_unk.unwrap_or(false)
-            || parsed.model.unk_token.is_some()
-            || parsed
-                .model
-                .continuing_subword_prefix
-                .as_deref()
-                .is_some_and(|s| !s.is_empty())
+        // All 256 GPT-2 bytes are verified present in `vocab` below, so `unk_token` / `fuse_unk`
+        // / `byte_fallback` are unreachable for ByteLevel BPE.
+        if parsed
+            .model
+            .continuing_subword_prefix
+            .as_deref()
+            .is_some_and(|s| !s.is_empty())
             || parsed
                 .model
                 .end_of_word_suffix
@@ -250,64 +367,53 @@ impl ByteLevelBpe {
             return Ok(None);
         }
 
-        // 2. Normalizer must be absent or pure NFC.
+        // 2. Normalizer must be absent, empty Sequence, or pure NFC.
         let nfc = match parsed.normalizer {
             None => false,
-            Some(ref n) if n.kind == "NFC" => true,
-            Some(_) => return Ok(None),
+            Some(ref n) => match extract_normalizer_nfc(n) {
+                Some(v) => v,
+                None => return Ok(None),
+            },
         };
 
-        // 3. Pre-tokenizer must be Sequence([Split(Regex), ByteLevel(add_prefix_space=false, use_regex=false)]).
+        // 3. Pre-tokenizer must end in ByteLevel (add_prefix_space=false) with Split/Digits stages.
         let Some(pt) = parsed.pre_tokenizer else {
             return Ok(None);
         };
-        if pt.kind != "Sequence" || pt.pretokenizers.len() != 2 {
-            return Ok(None);
-        }
-        let split = &pt.pretokenizers[0];
-        let bl = &pt.pretokenizers[1];
-        if split.kind != "Split" || bl.kind != "ByteLevel" {
-            return Ok(None);
-        }
-        if bl.add_prefix_space.unwrap_or(false) || bl.use_regex.unwrap_or(false) {
-            return Ok(None);
-        }
-        let isolated_gaps = match (split.behavior.as_deref(), split.invert.unwrap_or(false)) {
-            (Some("Isolated"), false) => true,
-            (Some("Removed"), true) => false,
-            _ => return Ok(None),
-        };
-        let Some(pattern) = split.pattern.as_ref().and_then(|p| p.regex.as_deref()) else {
-            return Ok(None);
-        };
-        if pattern.is_empty() {
-            return Ok(None);
-        }
-        let Ok(regex) = Regex::new(pattern) else {
+        let Some(stages) = parse_bytelevel_pretokenizer(&pt)? else {
             return Ok(None);
         };
 
-        // 4. Added tokens must all be plain literal matches (no lstrip/rstrip/single_word/normalized).
-        let mut literals: Vec<&str> = Vec::with_capacity(parsed.added_tokens.len() + 1);
+        // 4. Added tokens partitioned into raw (!normalized) and normalized matchers.
+        let mut raw_entries: Vec<(&str, AddedFlags)> = Vec::new();
+        let mut norm_entries: Vec<(&str, AddedFlags)> = Vec::new();
         for at in &parsed.added_tokens {
-            if at.single_word || at.lstrip || at.rstrip || at.normalized || at.content.is_empty() {
+            if at.content.is_empty() {
                 return Ok(None);
             }
-            literals.push(at.content.as_str());
+            let fl = AddedFlags {
+                single_word: at.single_word,
+                lstrip: at.lstrip,
+                rstrip: at.rstrip,
+            };
+            if at.normalized {
+                norm_entries.push((at.content.as_str(), fl));
+            } else {
+                raw_entries.push((at.content.as_str(), fl));
+            }
         }
         if let Some(extra) = extra_special {
-            literals.push(extra);
+            raw_entries.push((
+                extra,
+                AddedFlags {
+                    single_word: false,
+                    lstrip: false,
+                    rstrip: false,
+                },
+            ));
         }
-        let added_tokens = if literals.is_empty() {
-            None
-        } else {
-            Some(
-                AhoCorasick::builder()
-                    .match_kind(MatchKind::LeftmostLongest)
-                    .build(literals)
-                    .map_err(|e| Error::Artifact(e.to_string()))?,
-            )
-        };
+        let added_raw = AddedMatcher::build(&raw_entries)?;
+        let added_normalized = AddedMatcher::build(&norm_entries)?;
 
         // 5. Resolve GPT-2 ByteLevel single-byte IDs and merge rules.
         let (b2u, u2b) = gpt2_byte_maps();
@@ -315,18 +421,21 @@ impl ByteLevelBpe {
         let mut char_buf = [0u8; 4];
         for b in 0..256usize {
             let s = b2u[b].encode_utf8(&mut char_buf);
-            let Some(&id) = parsed.model.vocab.get(s) else {
+            if let Some(&id) = parsed.model.vocab.get(s) {
+                byte_ids[b] = id;
+            } else if b == 0xC0 || b == 0xC1 || b >= 0xF5 {
+                // Bytes 0xC0, 0xC1, and 0xF5..=0xFF can never appear in valid UTF-8 (`&str`).
+                byte_ids[b] = u32::MAX;
+            } else {
                 return Ok(None);
-            };
-            byte_ids[b] = id;
+            }
         }
 
         let mut merge_entries = Vec::with_capacity(parsed.model.merges.len());
         let mut concat = String::new();
         for (rank_idx, entry) in parsed.model.merges.iter().enumerate() {
-            let (left, right) = match entry.as_pair() {
-                Some(pair) => pair,
-                None => return Ok(None),
+            let Some((left, right)) = entry.as_pair() else {
+                return Ok(None);
             };
             let Some(&left_id) = parsed.model.vocab.get(left) else {
                 continue;
@@ -357,17 +466,206 @@ impl ByteLevelBpe {
             None
         };
 
-        let fast_ascii = CoreBPE::detect_fast_path(pattern);
         Ok(Some(Self {
             byte_ids,
             merges: MergeTable::build(merge_entries),
             whole_vocab,
-            added_tokens,
-            regex,
-            fast_ascii,
-            isolated_gaps,
+            added_raw,
+            added_normalized,
+            stages,
             nfc,
         }))
+    }
+
+    /// Return contiguous UTF-8 byte ranges for every token when no non-ASCII NFC rewrite occurs.
+    pub(crate) fn token_spans(&self, text: &str) -> Option<Vec<std::ops::Range<usize>>> {
+        if self.nfc && !text.is_ascii() {
+            return None;
+        }
+        if text.is_empty() {
+            return Some(Vec::new());
+        }
+        let mut out = Vec::with_capacity(text.len() / 3 + 4);
+        self.visit_raw_and_norm(text, |is_added, start, end| {
+            if is_added {
+                out.push(start..end);
+            } else {
+                let seg = &text[start..end];
+                visit_stages(&self.stages, seg, start, &mut |s, e| {
+                    self.piece_spans(s, &text.as_bytes()[s..e], &mut out);
+                    true
+                });
+            }
+            true
+        });
+        Some(out)
+    }
+
+    /// Single-pass prefix hint for `budget` tokens when no non-ASCII NFC rewrite occurs.
+    pub(crate) fn budget_prefix_hint(
+        &self,
+        text: &str,
+        budget: u64,
+    ) -> Option<(usize, Option<u64>)> {
+        if self.nfc && !text.is_ascii() {
+            return None;
+        }
+        if text.is_empty() || budget == 0 {
+            return Some((0, Some(0)));
+        }
+        let mut tokens = 0u64;
+        let mut cut = text.len();
+        let mut hit = false;
+        self.visit_raw_and_norm(text, |is_added, start, end| {
+            if is_added {
+                if tokens < budget {
+                    tokens += 1;
+                    true
+                } else {
+                    hit = true;
+                    cut = start;
+                    false
+                }
+            } else {
+                let seg = &text[start..end];
+                let mut cont = true;
+                visit_stages(&self.stages, seg, start, &mut |s, e| {
+                    let piece = &text.as_bytes()[s..e];
+                    let pt = self.count_piece(piece) as u64;
+                    if tokens + pt <= budget {
+                        tokens += pt;
+                        true
+                    } else {
+                        hit = true;
+                        cont = false;
+                        let need = (budget - tokens) as usize;
+                        if need == 0 {
+                            cut = s;
+                        } else {
+                            let mut spans = Vec::with_capacity(pt as usize);
+                            self.piece_spans(s, piece, &mut spans);
+                            cut = text.floor_char_boundary(spans[need - 1].end);
+                        }
+                        false
+                    }
+                });
+                cont
+            }
+        });
+        Some(if hit {
+            (cut, None)
+        } else {
+            (text.len(), Some(tokens))
+        })
+    }
+
+    /// Visit added-token and ordinary segments on `text` when NFC does not rewrite `text`.
+    fn visit_raw_and_norm(&self, text: &str, mut f: impl FnMut(bool, usize, usize) -> bool) {
+        match (&self.added_raw, &self.added_normalized) {
+            (None, None) => {
+                f(false, 0, text.len());
+            }
+            (Some(raw), None) => raw.for_each_part(text, f),
+            (None, Some(norm)) => norm.for_each_part(text, f),
+            (Some(raw), Some(norm)) => {
+                raw.for_each_part(text, |is_added, s, e| {
+                    if is_added {
+                        f(true, s, e)
+                    } else {
+                        let mut cont = true;
+                        norm.for_each_part(&text[s..e], |ia2, s2, e2| {
+                            cont = f(ia2, s + s2, s + e2);
+                            cont
+                        });
+                        cont
+                    }
+                });
+            }
+        }
+    }
+
+    fn piece_spans(&self, base: usize, bytes: &[u8], out: &mut Vec<std::ops::Range<usize>>) {
+        let n = bytes.len();
+        if n == 0 {
+            return;
+        }
+        if n == 1 || self.whole_vocab.as_ref().is_some_and(|w| w.contains(bytes)) {
+            out.push(base..base + n);
+            return;
+        }
+        const NONE: u32 = u32::MAX;
+        struct Sym {
+            id: u32,
+            start: u32,
+            end: u32,
+            prev: u32,
+            next: u32,
+            alive: bool,
+        }
+        let mut syms = Vec::with_capacity(n);
+        for (i, &b) in bytes.iter().enumerate() {
+            let idx = i as u32;
+            syms.push(Sym {
+                id: self.byte_ids[b as usize],
+                start: idx,
+                end: idx + 1,
+                prev: idx.wrapping_sub(1),
+                next: if i + 1 < n { idx + 1 } else { NONE },
+                alive: true,
+            });
+        }
+        let mut heap: BinaryHeap<Reverse<(u32, u32, u32)>> = BinaryHeap::with_capacity(n);
+        for i in 0..n - 1 {
+            if let Some((rank, mid)) = self.merges.get(syms[i].id, syms[i + 1].id) {
+                heap.push(Reverse((rank, i as u32, mid)));
+            }
+        }
+        while let Some(Reverse((_, pos, new_id))) = heap.pop() {
+            let p = pos as usize;
+            if !syms[p].alive {
+                continue;
+            }
+            let next_pos = syms[p].next;
+            if next_pos == NONE {
+                continue;
+            }
+            let np = next_pos as usize;
+            if !syms[np].alive {
+                continue;
+            }
+            if self
+                .merges
+                .get(syms[p].id, syms[np].id)
+                .is_none_or(|(_, mid)| mid != new_id)
+            {
+                continue;
+            }
+            syms[p].id = new_id;
+            syms[p].end = syms[np].end;
+            syms[np].alive = false;
+            let after = syms[np].next;
+            syms[p].next = after;
+            if after != NONE {
+                syms[after as usize].prev = pos;
+            }
+            let prev = syms[p].prev;
+            if prev != NONE
+                && let Some((rank, mid)) = self.merges.get(syms[prev as usize].id, new_id)
+            {
+                heap.push(Reverse((rank, prev, mid)));
+            }
+            if after != NONE
+                && let Some((rank, mid)) = self.merges.get(new_id, syms[after as usize].id)
+            {
+                heap.push(Reverse((rank, pos, mid)));
+            }
+        }
+        let mut idx = 0u32;
+        while idx != NONE {
+            let s = &syms[idx as usize];
+            out.push(base + s.start as usize..base + s.end as usize);
+            idx = s.next;
+        }
     }
 
     /// Count tokens matching `tokenizers::Tokenizer::encode_fast(text, false).len()`.
@@ -375,25 +673,22 @@ impl ByteLevelBpe {
         if text.is_empty() {
             return 0;
         }
-        let Some(matcher) = &self.added_tokens else {
-            return self.count_segment(text);
+        let Some(raw) = &self.added_raw else {
+            return self.count_after_raw(text);
         };
         let mut total = 0u64;
-        let mut cursor = 0usize;
-        for m in matcher.find_iter(text.as_bytes()) {
-            if m.start() > cursor {
-                total += self.count_segment(&text[cursor..m.start()]);
+        raw.for_each_part(text, |is_added, start, end| {
+            if is_added {
+                total += 1;
+            } else {
+                total += self.count_after_raw(&text[start..end]);
             }
-            total += 1;
-            cursor = m.end();
-        }
-        if cursor < text.len() {
-            total += self.count_segment(&text[cursor..]);
-        }
+            true
+        });
         total
     }
 
-    fn count_segment(&self, segment: &str) -> u64 {
+    fn count_after_raw(&self, segment: &str) -> u64 {
         if segment.is_empty() {
             return 0;
         }
@@ -405,43 +700,84 @@ impl ByteLevelBpe {
         if normalized.is_empty() {
             return 0;
         }
-        match self.fast_ascii {
-            AsciiFastPath::SplitCase {
-                contractions: true,
-                digits: DigitMode::UpTo3,
-                slash_after_punct: true,
-            } => self.count_scanned(&normalized, o200k_ascii_next_safe),
-            AsciiFastPath::SplitCase {
-                contractions,
-                digits,
-                slash_after_punct,
-            } => self.count_scanned(&normalized, |s, p| {
-                split_case_ascii_next_safe(s, p, contractions, digits, slash_after_punct)
-            }),
-            AsciiFastPath::LeadingContraction {
-                digits: DigitMode::UpTo3,
-                eof_ws_first: false,
-            } => self.count_scanned(&normalized, |s, p| {
-                leading_contraction_ascii_next_safe(s, p, DigitMode::UpTo3, false)
-            }),
-            AsciiFastPath::LeadingContraction {
-                digits: DigitMode::Single,
-                eof_ws_first: false,
-            } => self.count_scanned(&normalized, |s, p| {
-                leading_contraction_ascii_next_safe(s, p, DigitMode::Single, false)
-            }),
-            AsciiFastPath::LeadingContraction {
-                digits,
-                eof_ws_first,
-            } => self.count_scanned(&normalized, |s, p| {
-                leading_contraction_ascii_next_safe(s, p, digits, eof_ws_first)
-            }),
-            AsciiFastPath::None => self.count_regex_fallback(&normalized),
+        let Some(norm_matcher) = &self.added_normalized else {
+            return self.count_pretokenized(&normalized);
+        };
+        let mut total = 0u64;
+        norm_matcher.for_each_part(&normalized, |is_added, start, end| {
+            if is_added {
+                total += 1;
+            } else {
+                total += self.count_pretokenized(&normalized[start..end]);
+            }
+            true
+        });
+        total
+    }
+
+    fn count_pretokenized(&self, text: &str) -> u64 {
+        if text.is_empty() {
+            return 0;
         }
+        // Fast monomorphized single-Split path (covers Llama 3/4, Qwen 2.5/3, GLM, Phi-4, etc.).
+        if let [
+            PreTokStage::Split {
+                regex,
+                fast_ascii,
+                isolated_gaps,
+            },
+        ] = self.stages.as_slice()
+        {
+            return match *fast_ascii {
+                AsciiFastPath::SplitCase {
+                    contractions: true,
+                    digits: DigitMode::UpTo3,
+                    slash_after_punct: true,
+                } => self.count_scanned(text, regex, *isolated_gaps, o200k_ascii_next_safe),
+                AsciiFastPath::SplitCase {
+                    contractions,
+                    digits,
+                    slash_after_punct,
+                } => self.count_scanned(text, regex, *isolated_gaps, |s, p| {
+                    split_case_ascii_next_safe(s, p, contractions, digits, slash_after_punct)
+                }),
+                AsciiFastPath::LeadingContraction {
+                    digits: DigitMode::UpTo3,
+                    eof_ws_first: false,
+                } => self.count_scanned(text, regex, *isolated_gaps, |s, p| {
+                    leading_contraction_ascii_next_safe(s, p, DigitMode::UpTo3, false)
+                }),
+                AsciiFastPath::LeadingContraction {
+                    digits: DigitMode::Single,
+                    eof_ws_first: false,
+                } => self.count_scanned(text, regex, *isolated_gaps, |s, p| {
+                    leading_contraction_ascii_next_safe(s, p, DigitMode::Single, false)
+                }),
+                AsciiFastPath::LeadingContraction {
+                    digits,
+                    eof_ws_first,
+                } => self.count_scanned(text, regex, *isolated_gaps, |s, p| {
+                    leading_contraction_ascii_next_safe(s, p, digits, eof_ws_first)
+                }),
+                AsciiFastPath::None => self.count_regex_fallback(text, regex, *isolated_gaps),
+            };
+        }
+        let mut total = 0u64;
+        visit_stages(&self.stages, text, 0, &mut |s, e| {
+            total += self.count_piece(&text.as_bytes()[s..e]) as u64;
+            true
+        });
+        total
     }
 
     #[inline(always)]
-    fn count_scanned(&self, text: &str, scan: impl Fn(&[u8], usize) -> Option<usize>) -> u64 {
+    fn count_scanned(
+        &self,
+        text: &str,
+        regex: &Regex,
+        isolated_gaps: bool,
+        scan: impl Fn(&[u8], usize) -> Option<usize>,
+    ) -> u64 {
         let bytes = text.as_bytes();
         let mut pos = 0usize;
         let mut total = 0u64;
@@ -450,9 +786,9 @@ impl ByteLevelBpe {
                 total += self.count_piece(&bytes[pos..end]) as u64;
                 pos = end;
             } else {
-                match self.regex.find_from_pos(text, pos) {
+                match regex.find_from_pos(text, pos) {
                     Ok(Some(m)) => {
-                        if m.start() > pos && self.isolated_gaps {
+                        if m.start() > pos && isolated_gaps {
                             total += self.count_piece(&bytes[pos..m.start()]) as u64;
                         }
                         if m.end() > m.start() {
@@ -460,14 +796,14 @@ impl ByteLevelBpe {
                             pos = m.end();
                         } else {
                             let next = text.ceil_char_boundary(pos + 1);
-                            if self.isolated_gaps {
+                            if isolated_gaps {
                                 total += self.count_piece(&bytes[pos..next]) as u64;
                             }
                             pos = next;
                         }
                     }
                     _ => {
-                        if self.isolated_gaps {
+                        if isolated_gaps {
                             total += self.count_piece(&bytes[pos..]) as u64;
                         }
                         break;
@@ -478,15 +814,15 @@ impl ByteLevelBpe {
         total
     }
 
-    fn count_regex_fallback(&self, text: &str) -> u64 {
+    fn count_regex_fallback(&self, text: &str, regex: &Regex, isolated_gaps: bool) -> u64 {
         let bytes = text.as_bytes();
         let mut pos = 0usize;
         let mut total = 0u64;
-        for mat in self.regex.find_iter(text) {
+        for mat in regex.find_iter(text) {
             let Ok(m) = mat else {
                 break;
             };
-            if m.start() > pos && self.isolated_gaps {
+            if m.start() > pos && isolated_gaps {
                 total += self.count_piece(&bytes[pos..m.start()]) as u64;
             }
             if m.end() > m.start() {
@@ -494,7 +830,7 @@ impl ByteLevelBpe {
             }
             pos = m.end();
         }
-        if pos < bytes.len() && self.isolated_gaps {
+        if pos < bytes.len() && isolated_gaps {
             total += self.count_piece(&bytes[pos..]) as u64;
         }
         total
@@ -604,7 +940,6 @@ impl ByteLevelBpe {
                 alive: true,
             });
         }
-        // Min-heap ordered by (rank, pos).
         let mut heap: BinaryHeap<Reverse<(u32, u32, u32)>> = BinaryHeap::with_capacity(n);
         for i in 0..n - 1 {
             if let Some((rank, mid)) = self.merges.get(syms[i].id, syms[i + 1].id) {
@@ -656,6 +991,356 @@ impl ByteLevelBpe {
     }
 }
 
+/// Zero-allocation recursive stage runner for chained `Split` / `Digits` pre-tokenizers.
+fn visit_stages(
+    stages: &[PreTokStage],
+    text: &str,
+    base: usize,
+    f: &mut impl FnMut(usize, usize) -> bool,
+) -> bool {
+    if text.is_empty() {
+        return true;
+    }
+    let Some((first, rest)) = stages.split_first() else {
+        return f(base, base + text.len());
+    };
+    let mut emit = |s: usize, e: usize| -> bool {
+        if s >= e {
+            return true;
+        }
+        if rest.is_empty() {
+            f(base + s, base + e)
+        } else {
+            visit_stages(rest, &text[s..e], base + s, f)
+        }
+    };
+    match first {
+        PreTokStage::RightGroupDecimal { group } => {
+            let mut pos = 0usize;
+            while pos < text.len() {
+                let ch = text[pos..].chars().next().unwrap();
+                if !is_decimal_digit(ch) {
+                    let start = pos;
+                    pos += ch.len_utf8();
+                    while pos < text.len() {
+                        let c = text[pos..].chars().next().unwrap();
+                        if is_decimal_digit(c) {
+                            break;
+                        }
+                        pos += c.len_utf8();
+                    }
+                    if !emit(start, pos) {
+                        return false;
+                    }
+                    continue;
+                }
+                // Collect byte boundaries of this contiguous `\p{Nd}` run.
+                let mut bounds = vec![pos];
+                let mut cur = pos;
+                while cur < text.len() {
+                    let c = text[cur..].chars().next().unwrap();
+                    if !is_decimal_digit(c) {
+                        break;
+                    }
+                    cur += c.len_utf8();
+                    bounds.push(cur);
+                }
+                let count = bounds.len() - 1;
+                let mut idx = 0usize;
+                let rem = count % *group;
+                if rem > 0 {
+                    if !emit(bounds[0], bounds[rem]) {
+                        return false;
+                    }
+                    idx = rem;
+                }
+                while idx < count {
+                    let next = idx + *group;
+                    if !emit(bounds[idx], bounds[next]) {
+                        return false;
+                    }
+                    idx = next;
+                }
+                pos = cur;
+            }
+            true
+        }
+        PreTokStage::LeadingDecimalMod3 => {
+            let mut bounds = Vec::new();
+            let mut all_nd = true;
+            for (i, c) in text.char_indices() {
+                if !is_decimal_digit(c) {
+                    all_nd = false;
+                    break;
+                }
+                bounds.push(i);
+            }
+            if all_nd && bounds.len() >= 4 && bounds.len() % 3 != 0 {
+                let split = bounds[bounds.len() % 3];
+                if !emit(0, split) {
+                    return false;
+                }
+                emit(split, text.len())
+            } else {
+                emit(0, text.len())
+            }
+        }
+        PreTokStage::LeadingDecimal3 => {
+            let mut pos = 0usize;
+            loop {
+                let mut cur = pos;
+                let mut taken = 0usize;
+                while taken < 3 && cur < text.len() {
+                    let c = text[cur..].chars().next().unwrap();
+                    if !is_decimal_digit(c) {
+                        break;
+                    }
+                    cur += c.len_utf8();
+                    taken += 1;
+                }
+                if taken == 3 {
+                    if !emit(pos, cur) {
+                        return false;
+                    }
+                    pos = cur;
+                } else {
+                    break;
+                }
+            }
+            if pos < text.len() {
+                emit(pos, text.len())
+            } else {
+                true
+            }
+        }
+        PreTokStage::Digits { individual_digits } => {
+            if *individual_digits {
+                let mut start = 0usize;
+                for (i, ch) in text.char_indices() {
+                    if ch.is_numeric() {
+                        if i > start && !emit(start, i) {
+                            return false;
+                        }
+                        let end = i + ch.len_utf8();
+                        if !emit(i, end) {
+                            return false;
+                        }
+                        start = end;
+                    }
+                }
+                if start < text.len() && !emit(start, text.len()) {
+                    return false;
+                }
+            } else {
+                let mut start = 0usize;
+                let mut in_num: Option<bool> = None;
+                for (i, ch) in text.char_indices() {
+                    let num = ch.is_numeric();
+                    if let Some(prev) = in_num
+                        && prev != num
+                    {
+                        if !emit(start, i) {
+                            return false;
+                        }
+                        start = i;
+                    }
+                    in_num = Some(num);
+                }
+                if start < text.len() && !emit(start, text.len()) {
+                    return false;
+                }
+            }
+            true
+        }
+        PreTokStage::Split {
+            regex,
+            fast_ascii,
+            isolated_gaps,
+        } => {
+            let bytes = text.as_bytes();
+            let mut pos = 0usize;
+            if *fast_ascii != AsciiFastPath::None {
+                while pos < bytes.len() {
+                    let scanned = match *fast_ascii {
+                        AsciiFastPath::SplitCase {
+                            contractions,
+                            digits,
+                            slash_after_punct,
+                        } => split_case_ascii_next_safe(
+                            bytes,
+                            pos,
+                            contractions,
+                            digits,
+                            slash_after_punct,
+                        ),
+                        AsciiFastPath::LeadingContraction {
+                            digits,
+                            eof_ws_first,
+                        } => leading_contraction_ascii_next_safe(bytes, pos, digits, eof_ws_first),
+                        AsciiFastPath::None => None,
+                    };
+                    if let Some(end) = scanned {
+                        if !emit(pos, end) {
+                            return false;
+                        }
+                        pos = end;
+                    } else {
+                        match regex.find_from_pos(text, pos) {
+                            Ok(Some(m)) => {
+                                if m.start() > pos && *isolated_gaps && !emit(pos, m.start()) {
+                                    return false;
+                                }
+                                if m.end() > m.start() {
+                                    if !emit(m.start(), m.end()) {
+                                        return false;
+                                    }
+                                    pos = m.end();
+                                } else {
+                                    let next = text.ceil_char_boundary(pos + 1);
+                                    if *isolated_gaps && !emit(pos, next) {
+                                        return false;
+                                    }
+                                    pos = next;
+                                }
+                            }
+                            _ => {
+                                if *isolated_gaps && !emit(pos, bytes.len()) {
+                                    return false;
+                                }
+                                return true;
+                            }
+                        }
+                    }
+                }
+                return true;
+            }
+            for mat in regex.find_iter(text) {
+                let Ok(m) = mat else {
+                    break;
+                };
+                if m.start() > pos && *isolated_gaps && !emit(pos, m.start()) {
+                    return false;
+                }
+                if m.end() > m.start() && !emit(m.start(), m.end()) {
+                    return false;
+                }
+                pos = m.end();
+            }
+            !(pos < bytes.len() && *isolated_gaps && !emit(pos, bytes.len()))
+        }
+    }
+}
+
+fn extract_normalizer_nfc(n: &RawNormalizer) -> Option<bool> {
+    match n.kind.as_str() {
+        "NFC" => Some(true),
+        "Sequence" => {
+            let mut nfc = false;
+            for sub in &n.normalizers {
+                nfc |= extract_normalizer_nfc(sub)?;
+            }
+            Some(nfc)
+        }
+        _ => None,
+    }
+}
+
+fn parse_bytelevel_pretokenizer(pt: &RawPreTokenizer) -> Result<Option<Vec<PreTokStage>>, Error> {
+    let mut stages = Vec::new();
+    let mut saw_bytelevel = false;
+    match pt.kind.as_str() {
+        "ByteLevel" => {
+            if pt.add_prefix_space.unwrap_or(false) {
+                return Ok(None);
+            }
+            if pt.use_regex.unwrap_or(true) {
+                let regex =
+                    Regex::new(GPT2_BYTELEVEL_PAT).map_err(|e| Error::Artifact(e.to_string()))?;
+                stages.push(PreTokStage::Split {
+                    regex,
+                    fast_ascii: AsciiFastPath::None,
+                    isolated_gaps: true,
+                });
+            }
+            saw_bytelevel = true;
+        }
+        "Sequence" => {
+            for (idx, sub) in pt.pretokenizers.iter().enumerate() {
+                let is_last = idx + 1 == pt.pretokenizers.len();
+                match sub.kind.as_str() {
+                    "Split" => {
+                        let isolated_gaps =
+                            match (sub.behavior.as_deref(), sub.invert.unwrap_or(false)) {
+                                (Some("Isolated"), false) => true,
+                                (Some("Removed"), true) => false,
+                                _ => return Ok(None),
+                            };
+                        let Some(pat) = sub.pattern.as_ref().and_then(|p| p.regex.as_deref())
+                        else {
+                            return Ok(None);
+                        };
+                        if pat.is_empty() {
+                            return Ok(None);
+                        }
+                        if isolated_gaps {
+                            if pat == ERNIE_DIGITS_510_PAT {
+                                stages.push(PreTokStage::RightGroupDecimal { group: 510 });
+                                continue;
+                            }
+                            if pat == ERNIE_DIGITS_PREFIX_PAT {
+                                stages.push(PreTokStage::LeadingDecimalMod3);
+                                continue;
+                            }
+                            if pat == ERNIE_DIGITS_3_PAT {
+                                stages.push(PreTokStage::LeadingDecimal3);
+                                continue;
+                            }
+                        }
+                        let Ok(regex) = Regex::new(pat) else {
+                            return Ok(None);
+                        };
+                        stages.push(PreTokStage::Split {
+                            regex,
+                            fast_ascii: CoreBPE::detect_fast_path(pat),
+                            isolated_gaps,
+                        });
+                    }
+                    "Digits" => {
+                        stages.push(PreTokStage::Digits {
+                            individual_digits: sub.individual_digits.unwrap_or(false),
+                        });
+                    }
+                    "ByteLevel" if is_last => {
+                        if sub.add_prefix_space.unwrap_or(false) {
+                            return Ok(None);
+                        }
+                        if sub.use_regex.unwrap_or(true) {
+                            let regex = Regex::new(GPT2_BYTELEVEL_PAT)
+                                .map_err(|e| Error::Artifact(e.to_string()))?;
+                            stages.push(PreTokStage::Split {
+                                regex,
+                                fast_ascii: AsciiFastPath::None,
+                                isolated_gaps: true,
+                            });
+                        }
+                        saw_bytelevel = true;
+                    }
+                    _ => return Ok(None),
+                }
+            }
+        }
+        _ => return Ok(None),
+    }
+    Ok(saw_bytelevel.then_some(stages))
+}
+
+#[inline]
+fn is_decimal_digit(c: char) -> bool {
+    c.is_ascii_digit()
+        || unicode_general_category::get_general_category(c)
+            == unicode_general_category::GeneralCategory::DecimalNumber
+}
+
 fn gpt2_byte_maps() -> ([char; 256], FxHashMap<char, u8>) {
     let mut b2u = ['\0'; 256];
     let mut u2b = FxHashMap::default();
@@ -693,22 +1378,24 @@ struct RawTokenizer {
 }
 
 #[derive(Deserialize)]
-struct RawAddedToken {
-    content: String,
+pub(crate) struct RawAddedToken {
+    pub(crate) content: String,
     #[serde(default)]
-    single_word: bool,
+    pub(crate) single_word: bool,
     #[serde(default)]
-    lstrip: bool,
+    pub(crate) lstrip: bool,
     #[serde(default)]
-    rstrip: bool,
+    pub(crate) rstrip: bool,
     #[serde(default)]
-    normalized: bool,
+    pub(crate) normalized: bool,
 }
 
 #[derive(Deserialize)]
 struct RawNormalizer {
     #[serde(rename = "type")]
     kind: String,
+    #[serde(default)]
+    normalizers: Vec<RawNormalizer>,
 }
 
 #[derive(Deserialize)]
@@ -722,6 +1409,7 @@ struct RawPreTokenizer {
     invert: Option<bool>,
     add_prefix_space: Option<bool>,
     use_regex: Option<bool>,
+    individual_digits: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -735,11 +1423,8 @@ struct RawModel {
     #[serde(rename = "type")]
     kind: Option<String>,
     dropout: Option<f32>,
-    unk_token: Option<String>,
     continuing_subword_prefix: Option<String>,
     end_of_word_suffix: Option<String>,
-    fuse_unk: Option<bool>,
-    byte_fallback: Option<bool>,
     ignore_merges: Option<bool>,
     vocab: FxHashMap<String, u32>,
     merges: Vec<RawMerge>,
@@ -747,13 +1432,13 @@ struct RawModel {
 
 #[derive(Deserialize)]
 #[serde(untagged)]
-enum RawMerge {
+pub(crate) enum RawMerge {
     Str(String),
     Pair(String, String),
 }
 
 impl RawMerge {
-    fn as_pair(&self) -> Option<(&str, &str)> {
+    pub(crate) fn as_pair(&self) -> Option<(&str, &str)> {
         match self {
             Self::Pair(a, b) => Some((a.as_str(), b.as_str())),
             Self::Str(s) => s.split_once(' '),
@@ -778,6 +1463,7 @@ mod tests {
             "e\u{301} vs é — NFC normalization check! 👨‍👩‍👧‍👦 🇺🇸 日本語 한국어 العربية",
             "<|im_start|>user\nHello!<|im_end|>\n<|im_start|>assistant\n",
             "<|begin_of_text|><|start_header_id|>user<|end_header_id|>\n\nHi<|eot_id|>",
+            "<think>reasoning 12345</think>  <|0.00|>  <|end|>  ",
             &"a".repeat(200),
             &"abab".repeat(40),
             &" ".repeat(120),
@@ -812,8 +1498,8 @@ mod tests {
             checked += 1;
         }
         assert!(
-            checked >= 75,
-            "expected at least 75 qualifying HF BPE repos, checked {checked}"
+            checked >= 115,
+            "expected at least 115 qualifying HF BPE repos, checked {checked}"
         );
     }
 }

@@ -1,0 +1,946 @@
+//! Native high-throughput Metaspace / Replace-space BPE counter for Hugging Face
+//! `tokenizer.json` (Gemma 4, Amazon Ergo, Mistral-7B-v0.3, Mixtral-8x7B, Breeze-TTS,
+//! Nemotron-3.5-Bolt/Content-Safety, Cohere Transcribe, Parakeet-tdt-0.6b-v3).
+//!
+//! Also provides the pure-Rust SentencePiece `PrecompiledCharsmap` double-array trie
+//! normalizer shared with the native HF-Unigram backend.
+use crate::Error;
+use crate::backends::hf_bpe::{AddedFlags, AddedMatcher, MergeTable, RawAddedToken, RawMerge};
+use base64::Engine as _;
+use regex::Regex;
+use rustc_hash::FxHashMap;
+use serde::Deserialize;
+use std::{borrow::Cow, cmp::Reverse, collections::BinaryHeap};
+use unicode_segmentation::UnicodeSegmentation;
+
+const NONE: u32 = u32::MAX;
+const SMALL_CHUNK_MAX_SYMS: usize = 64;
+const SP_BYTES: &[u8; 3] = "▁".as_bytes().first_chunk::<3>().unwrap();
+
+/// Pure-Rust decoder & normalizer for SentencePiece binary `precompiled_charsmap`
+/// (Darts DoubleArray trie + NUL-terminated UTF-8 replacement pool).
+pub(crate) struct PrecompiledCharsmap {
+    trie: Vec<u32>,
+    normalized: String,
+}
+
+impl PrecompiledCharsmap {
+    pub(crate) fn from_base64(encoded: &str) -> Result<Self, Error> {
+        let raw = base64::engine::general_purpose::STANDARD
+            .decode(encoded)
+            .map_err(|e| Error::Artifact(format!("invalid precompiled_charsmap base64: {e}")))?;
+        Self::from_bytes(&raw)
+    }
+
+    pub(crate) fn from_bytes(raw: &[u8]) -> Result<Self, Error> {
+        if raw.len() < 4 {
+            return Err(Error::Artifact("truncated precompiled_charsmap".into()));
+        }
+        let trie_bytes = u32::from_le_bytes(raw[..4].try_into().unwrap()) as usize;
+        if !trie_bytes.is_multiple_of(4) || 4 + trie_bytes > raw.len() {
+            return Err(Error::Artifact(
+                "malformed precompiled_charsmap trie".into(),
+            ));
+        }
+        let count = trie_bytes / 4;
+        let mut trie = Vec::with_capacity(count);
+        for &chunk in raw[4..4 + trie_bytes].as_chunks::<4>().0 {
+            trie.push(u32::from_le_bytes(chunk));
+        }
+        let normalized = String::from_utf8(raw[4 + trie_bytes..].to_vec())
+            .map_err(|e| Error::Artifact(format!("invalid UTF-8 in charsmap: {e}")))?;
+        Ok(Self { trie, normalized })
+    }
+
+    #[inline]
+    fn first_prefix_match(&self, key: &[u8]) -> Option<&str> {
+        if self.trie.is_empty() {
+            return None;
+        }
+        let mut node_pos = 0usize;
+        let mut unit = self.trie[node_pos] as usize;
+        node_pos ^= da_offset(unit);
+        for &b in key {
+            if b == 0 {
+                break;
+            }
+            node_pos ^= b as usize;
+            let &u = self.trie.get(node_pos)?;
+            unit = u as usize;
+            if da_label(unit) != b as usize {
+                return None;
+            }
+            node_pos ^= da_offset(unit);
+            if da_has_leaf(unit) {
+                let leaf = *self.trie.get(node_pos)? as usize;
+                let start = leaf & ((1usize << 31) - 1);
+                let bytes = self.normalized.as_bytes();
+                if start >= bytes.len() {
+                    return None;
+                }
+                let mut end = start;
+                while end < bytes.len() && bytes[end] != 0 {
+                    end += 1;
+                }
+                return self.normalized.get(start..end);
+            }
+        }
+        None
+    }
+
+    /// Normalize `text` matching `spm_precompiled::Precompiled::normalize_string`.
+    pub(crate) fn normalize(&self, text: &str) -> String {
+        let mut out = String::with_capacity(text.len());
+        for grapheme in text.graphemes(true) {
+            if grapheme.len() < 6
+                && let Some(norm) = self.first_prefix_match(grapheme.as_bytes())
+            {
+                out.push_str(norm);
+                continue;
+            }
+            for (idx, ch) in grapheme.char_indices() {
+                let part = &grapheme[idx..idx + ch.len_utf8()];
+                if let Some(norm) = self.first_prefix_match(part.as_bytes()) {
+                    out.push_str(norm);
+                } else {
+                    out.push(ch);
+                }
+            }
+        }
+        out
+    }
+}
+
+#[inline(always)]
+fn da_has_leaf(unit: usize) -> bool {
+    (unit >> 8) & 1 == 1
+}
+
+#[inline(always)]
+fn da_label(unit: usize) -> usize {
+    unit & ((1usize << 31) | 0xFF)
+}
+
+#[inline(always)]
+fn da_offset(unit: usize) -> usize {
+    (unit >> 10) << ((unit & (1usize << 9)) >> 6)
+}
+
+pub(crate) enum NormStep {
+    ReplaceString { from: String, to: String },
+    ReplaceRegex { regex: Regex, to: String },
+    Prepend(String),
+    Strip { left: bool, right: bool },
+    Precompiled(PrecompiledCharsmap),
+}
+
+pub(crate) fn apply_norm_steps<'a>(steps: &[NormStep], text: &'a str) -> Cow<'a, str> {
+    if steps.is_empty() || text.is_empty() {
+        return Cow::Borrowed(text);
+    }
+    let mut cur: Cow<'a, str> = Cow::Borrowed(text);
+    for step in steps {
+        match step {
+            NormStep::ReplaceString { from, to } => {
+                if from == " " && to == "▁" {
+                    if cur.contains(' ') {
+                        cur = Cow::Owned(escape_spaces(&cur));
+                    }
+                } else if cur.contains(from.as_str()) {
+                    cur = Cow::Owned(cur.replace(from.as_str(), to.as_str()));
+                }
+            }
+            NormStep::ReplaceRegex { regex, to } => {
+                if regex.is_match(&cur) {
+                    cur = Cow::Owned(regex.replace_all(&cur, to.as_str()).into_owned());
+                }
+            }
+            NormStep::Prepend(prefix) => {
+                if !cur.is_empty() {
+                    let mut s = String::with_capacity(prefix.len() + cur.len());
+                    s.push_str(prefix);
+                    s.push_str(&cur);
+                    cur = Cow::Owned(s);
+                }
+            }
+            NormStep::Strip { left, right } => {
+                let s = cur.as_ref();
+                let trimmed = match (*left, *right) {
+                    (true, true) => s.trim(),
+                    (true, false) => s.trim_start(),
+                    (false, true) => s.trim_end(),
+                    (false, false) => s,
+                };
+                if trimmed.len() != s.len() {
+                    cur = Cow::Owned(trimmed.to_owned());
+                }
+            }
+            NormStep::Precompiled(map) => {
+                cur = Cow::Owned(map.normalize(&cur));
+            }
+        }
+    }
+    cur
+}
+
+pub(crate) fn escape_spaces(text: &str) -> String {
+    let spaces = text.bytes().filter(|&b| b == b' ').count();
+    let mut out = String::with_capacity(text.len() + spaces * 2);
+    let mut start = 0usize;
+    for (i, b) in text.bytes().enumerate() {
+        if b == b' ' {
+            out.push_str(&text[start..i]);
+            out.push('▁');
+            start = i + 1;
+        }
+    }
+    out.push_str(&text[start..]);
+    out
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum PrependScheme {
+    Always,
+    First,
+    Never,
+}
+
+enum MetaspacePreTok {
+    None,
+    /// `Split(String(" "), MergedWithPrevious)` (Gemma 4, Breeze-TTS, Nemotron-3.5, SOV-Transcribe).
+    SplitSpaceMergedPrev,
+    Metaspace {
+        replacement: char,
+        prepend: PrependScheme,
+        split: bool,
+    },
+}
+
+/// Native Metaspace / Replace-space BPE counter for Hugging Face `tokenizer.json`.
+pub(crate) struct MetaspaceBpe {
+    ascii_ids: [u32; 128],
+    char_ids: FxHashMap<char, u32>,
+    byte_fallback_ids: Option<[u32; 256]>,
+    unk_id: Option<u32>,
+    fuse_unk: bool,
+    merges: MergeTable,
+    sp_cross_prev: [bool; 256],
+    nl_safe_split: bool,
+    added_raw: Option<AddedMatcher>,
+    added_normalized: Option<AddedMatcher>,
+    norm_steps: Vec<NormStep>,
+    pre_tok: MetaspacePreTok,
+}
+
+impl MetaspaceBpe {
+    pub(crate) fn try_load(bytes: &[u8]) -> Result<Option<Self>, Error> {
+        let parsed: RawTokenizer = match serde_json::from_slice(bytes) {
+            Ok(p) => p,
+            Err(_) => {
+                serde_json::from_slice::<serde::de::IgnoredAny>(bytes)
+                    .map_err(|e| Error::Artifact(e.to_string()))?;
+                return Ok(None);
+            }
+        };
+        if parsed.model.kind.as_deref().is_some_and(|k| k != "BPE") {
+            return Ok(None);
+        }
+        if parsed.model.ignore_merges.unwrap_or(false)
+            || parsed
+                .model
+                .continuing_subword_prefix
+                .as_deref()
+                .is_some_and(|s| !s.is_empty())
+            || parsed
+                .model
+                .end_of_word_suffix
+                .as_deref()
+                .is_some_and(|s| !s.is_empty())
+            || parsed.model.dropout.is_some()
+        {
+            return Ok(None);
+        }
+
+        // 1. Parse normalizer steps.
+        let mut norm_steps = Vec::new();
+        if let Some(ref norm) = parsed.normalizer
+            && !parse_norm_steps(norm, &mut norm_steps)?
+        {
+            return Ok(None);
+        }
+
+        // 2. Parse pre-tokenizer (None, Split(" ", MergedWithPrevious), or Metaspace).
+        let pre_tok = match parsed.pre_tokenizer {
+            None => MetaspacePreTok::None,
+            Some(ref pt) => match pt.kind.as_str() {
+                "Split" => {
+                    let is_space =
+                        pt.pattern.as_ref().and_then(|p| p.string.as_deref()) == Some(" ");
+                    if is_space
+                        && pt.behavior.as_deref() == Some("MergedWithPrevious")
+                        && !pt.invert.unwrap_or(false)
+                    {
+                        MetaspacePreTok::SplitSpaceMergedPrev
+                    } else {
+                        return Ok(None);
+                    }
+                }
+                "Metaspace" => {
+                    let replacement = pt
+                        .replacement
+                        .as_deref()
+                        .and_then(|s| s.chars().next())
+                        .unwrap_or('▁');
+                    let prepend = match pt.prepend_scheme.as_deref() {
+                        Some("always") => PrependScheme::Always,
+                        Some("first") => PrependScheme::First,
+                        Some("never") => PrependScheme::Never,
+                        None => {
+                            if pt.add_prefix_space.unwrap_or(true) {
+                                PrependScheme::Always
+                            } else {
+                                PrependScheme::Never
+                            }
+                        }
+                        _ => return Ok(None),
+                    };
+                    MetaspacePreTok::Metaspace {
+                        replacement,
+                        prepend,
+                        split: pt.split.unwrap_or(true),
+                    }
+                }
+                _ => return Ok(None),
+            },
+        };
+
+        // 3. Added tokens.
+        let mut raw_entries = Vec::new();
+        let mut norm_entries = Vec::new();
+        for at in &parsed.added_tokens {
+            if at.content.is_empty() {
+                return Ok(None);
+            }
+            let fl = AddedFlags {
+                single_word: at.single_word,
+                lstrip: at.lstrip,
+                rstrip: at.rstrip,
+            };
+            if at.normalized {
+                norm_entries.push((at.content.as_str(), fl));
+            } else {
+                raw_entries.push((at.content.as_str(), fl));
+            }
+        }
+        let added_raw = AddedMatcher::build(&raw_entries)?;
+        let added_normalized = AddedMatcher::build(&norm_entries)?;
+
+        // 4. Single-char vocab lookup + optional <0xXX> byte fallback table.
+        let mut ascii_ids = [NONE; 128];
+        let mut char_ids = FxHashMap::default();
+        for (piece, &id) in &parsed.model.vocab {
+            let mut chars = piece.chars();
+            if let Some(ch) = chars.next()
+                && chars.next().is_none()
+            {
+                if (ch as u32) < 128 {
+                    ascii_ids[ch as usize] = id;
+                } else {
+                    char_ids.insert(ch, id);
+                }
+            }
+        }
+
+        let byte_fallback_ids = if parsed.model.byte_fallback.unwrap_or(false) {
+            let mut ids = [NONE; 256];
+            let mut all_present = true;
+            for (b, slot) in ids.iter_mut().enumerate() {
+                let key = format!("<0x{b:02X}>");
+                if let Some(&id) = parsed.model.vocab.get(&key) {
+                    *slot = id;
+                } else {
+                    all_present = false;
+                    break;
+                }
+            }
+            if all_present { Some(ids) } else { None }
+        } else {
+            None
+        };
+        let unk_id = parsed
+            .model
+            .unk_token
+            .as_deref()
+            .and_then(|u| parsed.model.vocab.get(u).copied());
+        let fuse_unk = parsed.model.fuse_unk.unwrap_or(false);
+
+        // 5. Build MergeTable and compute exact zero-crossing ▁ and \n boundary flags.
+        let mut merge_entries = Vec::with_capacity(parsed.model.merges.len());
+        let mut sp_cross_prev = [false; 256];
+        let mut nl_isolated = true;
+        let mut concat = String::new();
+        for (rank_idx, entry) in parsed.model.merges.iter().enumerate() {
+            let Some((left, right)) = entry.as_pair() else {
+                return Ok(None);
+            };
+            let Some(&left_id) = parsed.model.vocab.get(left) else {
+                continue;
+            };
+            let Some(&right_id) = parsed.model.vocab.get(right) else {
+                continue;
+            };
+            concat.clear();
+            concat.push_str(left);
+            concat.push_str(right);
+            let Some(&merged_id) = parsed.model.vocab.get(concat.as_str()) else {
+                continue;
+            };
+            let cbytes = concat.as_bytes();
+            if cbytes.len() > 3 {
+                let mut pos = 1usize;
+                while pos + 3 <= cbytes.len() {
+                    if &cbytes[pos..pos + 3] == SP_BYTES {
+                        if pos < 3 || &cbytes[pos - 3..pos] != SP_BYTES {
+                            sp_cross_prev[cbytes[pos - 1] as usize] = true;
+                        }
+                        pos += 3;
+                    } else {
+                        pos += 1;
+                    }
+                }
+            }
+            if nl_isolated && cbytes.contains(&b'\n') && cbytes.iter().any(|&b| b != b'\n') {
+                nl_isolated = false;
+            }
+            let rank = u32::try_from(rank_idx)
+                .map_err(|_| Error::Artifact("BPE merges exceed u32".into()))?;
+            merge_entries.push((left_id, right_id, rank, merged_id));
+        }
+
+        // Only safe to split on ▁ when ▁ itself is in vocab (never unknown).
+        if !char_ids.contains_key(&'▁') {
+            sp_cross_prev = [true; 256];
+        }
+        let nl_safe_split =
+            nl_isolated && (ascii_ids[b'\n' as usize] != NONE || byte_fallback_ids.is_some());
+
+        Ok(Some(Self {
+            ascii_ids,
+            char_ids,
+            byte_fallback_ids,
+            unk_id,
+            fuse_unk,
+            merges: MergeTable::build(merge_entries),
+            sp_cross_prev,
+            nl_safe_split,
+            added_raw,
+            added_normalized,
+            norm_steps,
+            pre_tok,
+        }))
+    }
+
+    pub(crate) fn count(&self, text: &str) -> u64 {
+        if text.is_empty() {
+            return 0;
+        }
+        let Some(raw) = &self.added_raw else {
+            return self.count_after_raw(text, 0);
+        };
+        let mut total = 0u64;
+        raw.for_each_part(text, |is_added, start, end| {
+            if is_added {
+                total += 1;
+            } else {
+                total += self.count_after_raw(&text[start..end], start);
+            }
+            true
+        });
+        total
+    }
+
+    fn count_after_raw(&self, segment: &str, orig_start: usize) -> u64 {
+        if segment.is_empty() {
+            return 0;
+        }
+        let normalized = apply_norm_steps(&self.norm_steps, segment);
+        if normalized.is_empty() {
+            return 0;
+        }
+        let Some(norm_matcher) = &self.added_normalized else {
+            return self.count_pretokenized(&normalized, orig_start);
+        };
+        let mut total = 0u64;
+        norm_matcher.for_each_part(&normalized, |is_added, start, end| {
+            if is_added {
+                total += 1;
+            } else {
+                total += self.count_pretokenized(&normalized[start..end], orig_start + start);
+            }
+            true
+        });
+        total
+    }
+
+    fn count_pretokenized(&self, text: &str, orig_start: usize) -> u64 {
+        if text.is_empty() {
+            return 0;
+        }
+        match self.pre_tok {
+            MetaspacePreTok::None => self.count_safe_split_span(text),
+            MetaspacePreTok::SplitSpaceMergedPrev => {
+                if !text.contains(' ') {
+                    return self.count_safe_split_span(text);
+                }
+                let mut total = 0u64;
+                let mut start = 0usize;
+                for (i, b) in text.bytes().enumerate() {
+                    if b == b' ' {
+                        total += self.count_safe_split_span(&text[start..=i]);
+                        start = i + 1;
+                    }
+                }
+                if start < text.len() {
+                    total += self.count_safe_split_span(&text[start..]);
+                }
+                total
+            }
+            MetaspacePreTok::Metaspace {
+                replacement,
+                prepend,
+                split,
+            } => {
+                let mut rep_buf = [0u8; 4];
+                let rep_str = replacement.encode_utf8(&mut rep_buf);
+                let mut s: Cow<'_, str> = if text.contains(' ') {
+                    if replacement == '▁' {
+                        Cow::Owned(escape_spaces(text))
+                    } else {
+                        Cow::Owned(text.replace(' ', rep_str))
+                    }
+                } else {
+                    Cow::Borrowed(text)
+                };
+                let should_prepend = match prepend {
+                    PrependScheme::Always => !s.starts_with(replacement),
+                    PrependScheme::First => orig_start == 0 && !s.starts_with(replacement),
+                    PrependScheme::Never => false,
+                };
+                if should_prepend {
+                    let mut owned = String::with_capacity(rep_str.len() + s.len());
+                    owned.push_str(rep_str);
+                    owned.push_str(&s);
+                    s = Cow::Owned(owned);
+                }
+                if !split {
+                    return self.count_safe_split_span(&s);
+                }
+                let mut total = 0u64;
+                let mut start = 0usize;
+                for (i, ch) in s.char_indices() {
+                    if i > start && ch == replacement {
+                        total += self.count_safe_split_span(&s[start..i]);
+                        start = i;
+                    }
+                }
+                if start < s.len() {
+                    total += self.count_safe_split_span(&s[start..]);
+                }
+                total
+            }
+        }
+    }
+
+    /// Split on algebraically proven zero-crossing `▁` and `\n` boundaries so long
+    /// normalized documents run in L1 stack arrays instead of a giant global heap.
+    fn count_safe_split_span(&self, span: &str) -> u64 {
+        let bytes = span.as_bytes();
+        let n = bytes.len();
+        if n == 0 {
+            return 0;
+        }
+        let mut total = 0u64;
+        let mut chunk_start = 0usize;
+        let mut i = 1usize;
+        while i < n {
+            let b = bytes[i];
+            let split_sp = b == SP_BYTES[0]
+                && i + 3 <= n
+                && bytes[i + 1] == SP_BYTES[1]
+                && bytes[i + 2] == SP_BYTES[2]
+                && !self.sp_cross_prev[bytes[i - 1] as usize]
+                && (i < 3 || &bytes[i - 3..i] != SP_BYTES);
+            let split_nl = self.nl_safe_split && ((b == b'\n') != (bytes[i - 1] == b'\n'));
+            if split_sp || split_nl {
+                total += self.count_bpe_chunk(&span[chunk_start..i]);
+                chunk_start = i;
+                i += if split_sp { 3 } else { 1 };
+            } else {
+                i += 1;
+            }
+        }
+        if chunk_start < n {
+            total += self.count_bpe_chunk(&span[chunk_start..]);
+        }
+        total
+    }
+
+    fn count_bpe_chunk(&self, chunk: &str) -> u64 {
+        let mut small = [0u32; SMALL_CHUNK_MAX_SYMS];
+        let mut len = 0usize;
+        let mut prev_unk = false;
+        let mut overflow: Option<Vec<u32>> = None;
+
+        for ch in chunk.chars() {
+            let direct = if (ch as u32) < 128 {
+                let id = self.ascii_ids[ch as usize];
+                (id != NONE).then_some(id)
+            } else {
+                self.char_ids.get(&ch).copied()
+            };
+            if let Some(id) = direct {
+                prev_unk = false;
+                push_sym(&mut small, &mut len, &mut overflow, id);
+            } else if let Some(ref bf) = self.byte_fallback_ids {
+                prev_unk = false;
+                let mut buf = [0u8; 4];
+                for &b in ch.encode_utf8(&mut buf).as_bytes() {
+                    push_sym(&mut small, &mut len, &mut overflow, bf[b as usize]);
+                }
+            } else if let Some(unk) = self.unk_id {
+                if !(self.fuse_unk && prev_unk) {
+                    push_sym(&mut small, &mut len, &mut overflow, unk);
+                }
+                prev_unk = true;
+            }
+        }
+
+        if let Some(syms) = overflow {
+            self.merge_large_ids(&syms) as u64
+        } else {
+            self.merge_small_ids(&mut small, len) as u64
+        }
+    }
+
+    #[inline]
+    fn merge_small_ids(&self, ids: &mut [u32; SMALL_CHUNK_MAX_SYMS], mut len: usize) -> usize {
+        if len <= 1 {
+            return len;
+        }
+        if len == 2 {
+            return if self.merges.get(ids[0], ids[1]).is_some() {
+                1
+            } else {
+                2
+            };
+        }
+        let mut ranks = [NONE; SMALL_CHUNK_MAX_SYMS];
+        let mut merged_ids = [0u32; SMALL_CHUNK_MAX_SYMS];
+        for i in 0..len - 1 {
+            if let Some((rank, mid)) = self.merges.get(ids[i], ids[i + 1]) {
+                ranks[i] = rank;
+                merged_ids[i] = mid;
+            }
+        }
+        while len > 1 {
+            let mut best_rank = NONE;
+            let mut best_idx = 0usize;
+            for (i, &r) in ranks[..len - 1].iter().enumerate() {
+                if r < best_rank {
+                    best_rank = r;
+                    best_idx = i;
+                }
+            }
+            if best_rank == NONE {
+                break;
+            }
+            ids[best_idx] = merged_ids[best_idx];
+            if best_idx + 2 < len {
+                ids.copy_within(best_idx + 2..len, best_idx + 1);
+            }
+            if best_idx + 2 < len - 1 {
+                ranks.copy_within(best_idx + 2..len - 1, best_idx + 1);
+                merged_ids.copy_within(best_idx + 2..len - 1, best_idx + 1);
+            }
+            len -= 1;
+            if best_idx > 0 {
+                if let Some((rank, mid)) = self.merges.get(ids[best_idx - 1], ids[best_idx]) {
+                    ranks[best_idx - 1] = rank;
+                    merged_ids[best_idx - 1] = mid;
+                } else {
+                    ranks[best_idx - 1] = NONE;
+                }
+            }
+            if best_idx + 1 < len {
+                if let Some((rank, mid)) = self.merges.get(ids[best_idx], ids[best_idx + 1]) {
+                    ranks[best_idx] = rank;
+                    merged_ids[best_idx] = mid;
+                } else {
+                    ranks[best_idx] = NONE;
+                }
+            }
+        }
+        len
+    }
+
+    fn merge_large_ids(&self, initial: &[u32]) -> usize {
+        let n = initial.len();
+        if n <= 1 {
+            return n;
+        }
+        struct Sym {
+            id: u32,
+            prev: u32,
+            next: u32,
+            alive: bool,
+        }
+        let mut syms = Vec::with_capacity(n);
+        for (i, &id) in initial.iter().enumerate() {
+            let idx = i as u32;
+            syms.push(Sym {
+                id,
+                prev: idx.wrapping_sub(1),
+                next: if i + 1 < n { idx + 1 } else { NONE },
+                alive: true,
+            });
+        }
+        let mut heap: BinaryHeap<Reverse<(u32, u32, u32)>> = BinaryHeap::with_capacity(n);
+        for i in 0..n - 1 {
+            if let Some((rank, mid)) = self.merges.get(syms[i].id, syms[i + 1].id) {
+                heap.push(Reverse((rank, i as u32, mid)));
+            }
+        }
+        let mut count = n;
+        while let Some(Reverse((_, pos, new_id))) = heap.pop() {
+            let p = pos as usize;
+            if !syms[p].alive {
+                continue;
+            }
+            let next_pos = syms[p].next;
+            if next_pos == NONE {
+                continue;
+            }
+            let np = next_pos as usize;
+            if !syms[np].alive {
+                continue;
+            }
+            if self
+                .merges
+                .get(syms[p].id, syms[np].id)
+                .is_none_or(|(_, mid)| mid != new_id)
+            {
+                continue;
+            }
+            syms[p].id = new_id;
+            syms[np].alive = false;
+            let after = syms[np].next;
+            syms[p].next = after;
+            if after != NONE {
+                syms[after as usize].prev = pos;
+            }
+            count -= 1;
+            let prev = syms[p].prev;
+            if prev != NONE
+                && let Some((rank, mid)) = self.merges.get(syms[prev as usize].id, new_id)
+            {
+                heap.push(Reverse((rank, prev, mid)));
+            }
+            if after != NONE
+                && let Some((rank, mid)) = self.merges.get(new_id, syms[after as usize].id)
+            {
+                heap.push(Reverse((rank, pos, mid)));
+            }
+        }
+        count
+    }
+}
+
+#[inline(always)]
+fn push_sym(
+    small: &mut [u32; SMALL_CHUNK_MAX_SYMS],
+    len: &mut usize,
+    overflow: &mut Option<Vec<u32>>,
+    id: u32,
+) {
+    if let Some(vec) = overflow.as_mut() {
+        vec.push(id);
+    } else if *len < SMALL_CHUNK_MAX_SYMS {
+        small[*len] = id;
+        *len += 1;
+    } else {
+        let mut vec = Vec::with_capacity(SMALL_CHUNK_MAX_SYMS * 2);
+        vec.extend_from_slice(small);
+        vec.push(id);
+        *overflow = Some(vec);
+    }
+}
+
+pub(crate) fn parse_norm_steps(norm: &RawNorm, out: &mut Vec<NormStep>) -> Result<bool, Error> {
+    match norm.kind.as_str() {
+        "Sequence" => {
+            for sub in &norm.normalizers {
+                if !parse_norm_steps(sub, out)? {
+                    return Ok(false);
+                }
+            }
+            Ok(true)
+        }
+        "Replace" => {
+            let Some(ref pat) = norm.pattern else {
+                return Ok(false);
+            };
+            let to = norm.content.clone().unwrap_or_default();
+            if let Some(ref s) = pat.string {
+                out.push(NormStep::ReplaceString {
+                    from: s.clone(),
+                    to,
+                });
+                Ok(true)
+            } else if let Some(ref r) = pat.regex {
+                let Ok(regex) = Regex::new(r) else {
+                    return Ok(false);
+                };
+                out.push(NormStep::ReplaceRegex { regex, to });
+                Ok(true)
+            } else {
+                Ok(false)
+            }
+        }
+        "Prepend" => {
+            let Some(ref p) = norm.prepend else {
+                return Ok(false);
+            };
+            out.push(NormStep::Prepend(p.clone()));
+            Ok(true)
+        }
+        "Strip" => {
+            out.push(NormStep::Strip {
+                left: norm.strip_left.unwrap_or(true),
+                right: norm.strip_right.unwrap_or(true),
+            });
+            Ok(true)
+        }
+        "Precompiled" => {
+            let Some(ref b64) = norm.precompiled_charsmap else {
+                return Ok(false);
+            };
+            out.push(NormStep::Precompiled(PrecompiledCharsmap::from_base64(
+                b64,
+            )?));
+            Ok(true)
+        }
+        _ => Ok(false),
+    }
+}
+
+#[derive(Deserialize)]
+struct RawTokenizer {
+    #[serde(default)]
+    added_tokens: Vec<RawAddedToken>,
+    normalizer: Option<RawNorm>,
+    pre_tokenizer: Option<RawPreTok>,
+    model: RawModel,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct RawNorm {
+    #[serde(rename = "type")]
+    pub(crate) kind: String,
+    #[serde(default)]
+    pub(crate) normalizers: Vec<RawNorm>,
+    pub(crate) pattern: Option<RawPattern>,
+    pub(crate) content: Option<String>,
+    pub(crate) prepend: Option<String>,
+    pub(crate) strip_left: Option<bool>,
+    pub(crate) strip_right: Option<bool>,
+    pub(crate) precompiled_charsmap: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct RawPattern {
+    #[serde(rename = "String")]
+    pub(crate) string: Option<String>,
+    #[serde(rename = "Regex")]
+    pub(crate) regex: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct RawPreTok {
+    #[serde(rename = "type")]
+    kind: String,
+    pattern: Option<RawPattern>,
+    behavior: Option<String>,
+    invert: Option<bool>,
+    replacement: Option<String>,
+    prepend_scheme: Option<String>,
+    add_prefix_space: Option<bool>,
+    split: Option<bool>,
+}
+
+#[derive(Deserialize)]
+struct RawModel {
+    #[serde(rename = "type")]
+    kind: Option<String>,
+    dropout: Option<f32>,
+    unk_token: Option<String>,
+    continuing_subword_prefix: Option<String>,
+    end_of_word_suffix: Option<String>,
+    fuse_unk: Option<bool>,
+    byte_fallback: Option<bool>,
+    ignore_merges: Option<bool>,
+    vocab: FxHashMap<String, u32>,
+    merges: Vec<RawMerge>,
+}
+
+#[cfg(all(test, feature = "hf-tokenizers"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "requires cached HuggingFace tokenizer.json files"]
+    fn native_metaspace_bpe_matches_tokenizers_crate_on_all_15_repos() {
+        let cache = std::env::var("LEXCOUNT_TEST_CACHE").unwrap();
+        let corpus = [
+            "",
+            " ",
+            "   ",
+            "hello world",
+            "The quick brown fox jumps over the lazy dog. Café 南山 🧪 fn main() { println!(\"ok\"); }",
+            "I'll don't 1234567890 !@#$%^&*()\r\n\n\n   trailing   ",
+            "<div>hello</div> </p> >▁</ ▁▁▁  two  spaces   three",
+            "<s>hello world</s> <start_of_turn>user\nHi!<end_of_turn>\n",
+            "System<ctrl0>Be concise.<ctrl100>\nUser<ctrl0>Hi<ctrl100>\nAssistant<ctrl0><ctrl1>",
+            "👨‍👩‍👧‍👦 🇺🇸 日本語 한국어 العربية ﬁ Ⅻ ½",
+            &"a".repeat(200),
+            &" ".repeat(80),
+        ];
+
+        let mut checked = 0usize;
+        for (repo, pin) in crate::artifacts() {
+            if pin.format.is_some() {
+                continue;
+            }
+            let path = std::path::Path::new(&cache).join(&pin.sha256);
+            let Ok(bytes) = std::fs::read(&path) else {
+                continue;
+            };
+            let Some(native) = MetaspaceBpe::try_load(&bytes).unwrap() else {
+                continue;
+            };
+            let mut hf = tokenizers::Tokenizer::from_bytes(&bytes).unwrap();
+            hf.with_padding(None);
+            hf.with_truncation(None).unwrap();
+
+            for text in &corpus {
+                let expected = hf.encode_fast(*text, false).unwrap().len() as u64;
+                let actual = native.count(text);
+                assert_eq!(actual, expected, "{repo} mismatch on {text:?}");
+            }
+            checked += 1;
+        }
+        assert!(
+            checked >= 15,
+            "expected at least 15 Metaspace/Replace-space BPE repos, checked {checked}"
+        );
+    }
+}

@@ -489,6 +489,147 @@ impl CoreBPE {
         self.table.token_len(rank)
     }
 
+    /// Return contiguous UTF-8 byte ranges for every ordinary token in `text`.
+    /// Note: multi-byte UTF-8 characters split across byte-fallback tokens produce
+    /// byte ranges whose endpoints may lie inside a UTF-8 sequence, preserving
+    /// `spans.len() == count_ordinary(text)`.
+    pub(crate) fn token_spans(&self, text: &str) -> Vec<std::ops::Range<usize>> {
+        if text.is_empty() {
+            return Vec::new();
+        }
+        let mut out = Vec::with_capacity(text.len() / 3 + 4);
+        self.for_each_piece(text, |start, end| {
+            let piece = &text.as_bytes()[start..end];
+            if self.table.get(piece).is_some() {
+                out.push(start..end);
+            } else {
+                self.merge_spans(start, piece, &mut out);
+            }
+            true
+        });
+        out
+    }
+
+    /// Single-pass prefix hint for `budget` tokens: stops scanning as soon as cumulative
+    /// tokens exceed `budget`, returning a valid UTF-8 byte boundary near the exact cut.
+    pub(crate) fn budget_prefix_hint(&self, text: &str, budget: u64) -> (usize, Option<u64>) {
+        if text.is_empty() || budget == 0 {
+            return (0, Some(0));
+        }
+        let mut tokens = 0u64;
+        let mut cut = text.len();
+        let mut hit_budget = false;
+        self.for_each_piece(text, |start, end| {
+            let piece = &text.as_bytes()[start..end];
+            let piece_tokens = if self.table.get(piece).is_some() {
+                1
+            } else {
+                self.merge_count(piece)
+            } as u64;
+            if tokens + piece_tokens <= budget {
+                tokens += piece_tokens;
+                true
+            } else {
+                hit_budget = true;
+                let need = (budget - tokens) as usize;
+                if need == 0 {
+                    cut = start;
+                } else {
+                    let parts = self.merge_parts_vec(piece);
+                    let byte_off = parts.get(need).map_or(0, |&(off, _)| off);
+                    cut = text.floor_char_boundary(start + byte_off);
+                }
+                false
+            }
+        });
+        if hit_budget {
+            (cut, None)
+        } else {
+            (text.len(), Some(tokens))
+        }
+    }
+
+    fn for_each_piece(&self, text: &str, mut f: impl FnMut(usize, usize) -> bool) {
+        match self.fast_ascii {
+            AsciiFastPath::SplitCase {
+                contractions: true,
+                digits: DigitMode::UpTo3,
+                slash_after_punct: true,
+            } => self.for_each_scanned(text, o200k_ascii_next_safe, f),
+            AsciiFastPath::SplitCase {
+                contractions,
+                digits,
+                slash_after_punct,
+            } => self.for_each_scanned(
+                text,
+                |s, p| split_case_ascii_next_safe(s, p, contractions, digits, slash_after_punct),
+                f,
+            ),
+            AsciiFastPath::LeadingContraction {
+                digits: DigitMode::UpTo3,
+                eof_ws_first: true,
+            } => self.for_each_scanned(
+                text,
+                |s, p| leading_contraction_ascii_next_safe(s, p, DigitMode::UpTo3, true),
+                f,
+            ),
+            AsciiFastPath::LeadingContraction {
+                digits,
+                eof_ws_first,
+            } => self.for_each_scanned(
+                text,
+                |s, p| leading_contraction_ascii_next_safe(s, p, digits, eof_ws_first),
+                f,
+            ),
+            AsciiFastPath::None => {
+                for mat in self.regex.find_iter(text) {
+                    let Ok(m) = mat else {
+                        break;
+                    };
+                    if !f(m.start(), m.end()) {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    #[inline(always)]
+    fn for_each_scanned(
+        &self,
+        text: &str,
+        scan: impl Fn(&[u8], usize) -> Option<usize>,
+        mut f: impl FnMut(usize, usize) -> bool,
+    ) {
+        let bytes = text.as_bytes();
+        let mut pos = 0usize;
+        while pos < bytes.len() {
+            let end =
+                scan(bytes, pos).unwrap_or_else(|| match self.regex.find_from_pos(text, pos) {
+                    Ok(Some(m)) if m.start() == pos => m.end(),
+                    _ => text.ceil_char_boundary(pos + 1),
+                });
+            if !f(pos, end) {
+                break;
+            }
+            pos = end;
+        }
+    }
+
+    fn merge_spans(&self, base: usize, piece: &[u8], out: &mut Vec<std::ops::Range<usize>>) {
+        if piece.is_empty() {
+            return;
+        }
+        if piece.len() == 1 {
+            out.push(base..base + 1);
+            return;
+        }
+        let parts = self.merge_parts_vec(piece);
+        for w in parts.windows(2) {
+            out.push(base + w[0].0..base + w[1].0);
+        }
+    }
+
     #[inline]
     fn merge_count(&self, piece: &[u8]) -> usize {
         if piece.len() <= 1 {

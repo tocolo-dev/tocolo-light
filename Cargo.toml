@@ -32,7 +32,7 @@ path = "src/main.rs"
 required-features = ["cli"]
 
 [features]
-default = ["fs", "media", "portable-spm", "bundled-openai", "hf-tokenizers"]
+default = ["fs", "media", "portable-spm", "bundled-openai"]
 bundled-openai = []
 hf-tokenizers = ["dep:tokenizers"]
 fs = []
@@ -45,7 +45,7 @@ wav = ["dep:hound"]
 parallel = ["dep:rayon"]
 native-spm = ["dep:sentencepiece"]
 portable-spm = ["dep:sentencepiece-rs"]
-wasm = ["bundled-openai", "portable-spm", "hf-tokenizers", "image", "wav", "dep:wasm-bindgen", "tokenizers/unstable_wasm"]
+wasm = ["bundled-openai", "portable-spm", "image", "wav", "dep:wasm-bindgen"]
 wasm-slim = ["portable-spm", "image", "wav", "dep:wasm-bindgen"]
 
 [profile.dev.package.ruzstd]

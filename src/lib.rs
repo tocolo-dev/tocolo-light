@@ -35,7 +35,10 @@ mod catalog;
 use backends::gemini4;
 #[cfg(all(feature = "portable-spm", not(feature = "native-spm")))]
 use backends::spm::Processor as Spm;
-use backends::{bpe, claude, claude_legacy, grok, hf_bpe, inkling, nova, ranked};
+use backends::{
+    bpe, claude, claude_legacy, grok, hf_bpe, hf_metaspace_bpe, inkling, nova, ranked, unigram,
+    wordpiece,
+};
 #[cfg(feature = "ffi")]
 mod ffi;
 #[cfg(feature = "native-spm")]
@@ -127,6 +130,9 @@ enum Engine {
     ClaudeModern(claude::ClaudeTokenizer),
     Bpe(&'static bpe::CoreBPE),
     HfBpe(Box<hf_bpe::ByteLevelBpe>),
+    HfMetaspaceBpe(Box<hf_metaspace_bpe::MetaspaceBpe>),
+    WordPiece(Box<wordpiece::WordPiece>),
+    HfUnigram(Box<unigram::HfUnigram>),
     #[cfg(feature = "hf-tokenizers")]
     HuggingFace(Box<Tokenizer>),
 }
@@ -268,6 +274,17 @@ fn decode_tokenizer(repo: &str, pin: &Artifact, bytes: &[u8]) -> Result<Engine, 
 fn load_hf_json_engine(bytes: &[u8], extra_special: Option<&str>) -> Result<Engine, Error> {
     if let Some(native) = hf_bpe::ByteLevelBpe::try_load(bytes, extra_special)? {
         return Ok(Engine::HfBpe(Box::new(native)));
+    }
+    if extra_special.is_none() {
+        if let Some(native) = hf_metaspace_bpe::MetaspaceBpe::try_load(bytes)? {
+            return Ok(Engine::HfMetaspaceBpe(Box::new(native)));
+        }
+        if let Some(native) = wordpiece::WordPiece::try_load(bytes)? {
+            return Ok(Engine::WordPiece(Box::new(native)));
+        }
+        if let Some(native) = unigram::HfUnigram::try_load(bytes)? {
+            return Ok(Engine::HfUnigram(Box::new(native)));
+        }
     }
     #[cfg(feature = "hf-tokenizers")]
     {
@@ -610,6 +627,9 @@ impl Counter {
             Engine::ClaudeModern(tokenizer) => tokenizer.content_count(text) as u64,
             Engine::Bpe(bpe) => bpe.count_ordinary(text) as u64,
             Engine::HfBpe(bpe) => bpe.count(text),
+            Engine::HfMetaspaceBpe(bpe) => bpe.count(text),
+            Engine::WordPiece(wp) => wp.count(text),
+            Engine::HfUnigram(uni) => uni.count(text),
             #[cfg(feature = "hf-tokenizers")]
             Engine::HuggingFace(hf) => hf
                 .encode_fast(text, false)
@@ -619,12 +639,54 @@ impl Counter {
         Ok(tokens)
     }
 
+    /// Return contiguous UTF-8 byte ranges for each token in `text` on supported byte-level
+    /// BPE backends (OpenAI `o200k`/`cl100k`, Mistral Tekken, Qwen tiktoken, and native
+    /// `tokenizer.json` ByteLevel-BPE without non-ASCII NFC rewrites).
+    ///
+    /// Returns [`Error::Unsupported`] for backends that do not expose exact source byte spans
+    /// (such as Claude's reconstructed DFA or non-identity normalized tokenizers).
+    pub fn token_spans(&self, text: &str) -> Result<Vec<std::ops::Range<usize>>, Error> {
+        match self.engine.as_ref() {
+            Engine::Bpe(bpe) => Ok(bpe.token_spans(text)),
+            Engine::Ranked(bpe) => Ok(bpe.token_spans(text)),
+            Engine::HfBpe(bpe) => bpe.token_spans(text).ok_or_else(|| {
+                Error::Unsupported(format!(
+                    "token byte spans are unavailable when NFC normalization rewrites non-ASCII text for {}",
+                    self.model.id
+                ))
+            }),
+            _ => Err(Error::Unsupported(format!(
+                "token byte spans are not supported for {} ({})",
+                self.model.id, self.method
+            ))),
+        }
+    }
+
+    pub(crate) fn budget_prefix_hint(
+        &self,
+        text: &str,
+        budget: u64,
+    ) -> Option<(usize, Option<u64>)> {
+        match self.engine.as_ref() {
+            Engine::Bpe(bpe) => Some(bpe.budget_prefix_hint(text, budget)),
+            Engine::Ranked(bpe) => Some(bpe.budget_prefix_hint(text, budget)),
+            Engine::HfBpe(bpe) => bpe.budget_prefix_hint(text, budget),
+            _ => None,
+        }
+    }
+
     pub(crate) fn has_hf_engine(&self) -> bool {
         #[cfg(feature = "hf-tokenizers")]
         if matches!(self.engine.as_ref(), Engine::HuggingFace(_)) {
             return true;
         }
-        matches!(self.engine.as_ref(), Engine::HfBpe(_))
+        matches!(
+            self.engine.as_ref(),
+            Engine::HfBpe(_)
+                | Engine::HfMetaspaceBpe(_)
+                | Engine::WordPiece(_)
+                | Engine::HfUnigram(_)
+        )
     }
 
     /// Count in input order. An empty batch produces an empty vector.

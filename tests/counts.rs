@@ -193,7 +193,7 @@ fn all_pinned_tokenizers_match_reference() {
                     exact_text: true,
                 },
             )
-            .unwrap();
+            .unwrap_or_else(|e| panic!("failed to load {} ({repo}): {e}", model.id));
             vectors(&c, hash);
             // Embedding tokenizers often ship caps. Long raw counts must survive them.
             assert!(c.text(&" hello".repeat(2048)).unwrap().tokens > 1000);

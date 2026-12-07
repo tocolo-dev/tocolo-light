@@ -139,29 +139,71 @@ impl Counter {
         }
         let len = text.len();
         let (mut low, mut low_tokens) = (0usize, 0u64);
-        // Start near the expected capacity so chunking a large document never counts the tail.
-        let guess = usize::try_from(budget.saturating_mul(3)).unwrap_or(usize::MAX);
-        let mut probe = text.ceil_char_boundary(guess.clamp(1, len));
-        let mut extrapolations = 0u32;
-        let (mut high, mut high_tokens) = loop {
-            let tokens = self.text_tokens(&text[..probe])?;
-            if tokens > budget {
-                break (probe, tokens);
+        let mut high_bound: Option<(usize, u64)> = None;
+
+        // On byte-level BPE engines, scan once until the budget is crossed to jump straight
+        // to the exact cut (turning truncate & chunk_with from ~6 probes into 1-2 counts).
+        if let Some((hint, exact_whole)) = self.budget_prefix_hint(text, budget) {
+            if let Some(whole_tokens) = exact_whole {
+                return Ok((&text[..hint], whole_tokens));
             }
-            (low, low_tokens) = (probe, tokens);
-            if low == len {
-                return Ok((text, tokens));
-            }
-            extrapolations += 1;
-            let next = if tokens == 0 || extrapolations > 3 {
-                low.saturating_mul(2)
+            let h = text.floor_char_boundary(hint.min(len));
+            if h > 0 {
+                let ht = self.text_tokens(&text[..h])?;
+                if ht <= budget {
+                    if h == len {
+                        return Ok((text, ht));
+                    }
+                    let next_char = text.ceil_char_boundary(h + 1);
+                    let nt = self.text_tokens(&text[..next_char])?;
+                    if nt > budget {
+                        return Ok((&text[..h], ht));
+                    }
+                    (low, low_tokens) = (next_char, nt);
+                } else {
+                    high_bound = Some((h, ht));
+                }
             } else {
-                // Overshoot the extrapolated boundary slightly so the next probe brackets it.
-                let remaining = u128::from(budget - tokens);
-                let est = low as u128 * remaining / u128::from(tokens);
-                low.saturating_add(usize::try_from(est + est / 16 + 16).unwrap_or(usize::MAX))
+                let first = text.ceil_char_boundary(1);
+                let ft = self.text_tokens(&text[..first])?;
+                if ft > budget {
+                    return Ok(("", 0));
+                }
+                (low, low_tokens) = (first, ft);
+            }
+        }
+
+        let (mut high, mut high_tokens) = if let Some(hb) = high_bound {
+            hb
+        } else {
+            // Start near the expected capacity so chunking a large document never counts the tail.
+            let guess = if low > 0 {
+                low.saturating_add(32)
+            } else {
+                usize::try_from(budget.saturating_mul(3)).unwrap_or(usize::MAX)
             };
-            probe = text.ceil_char_boundary(next.clamp(low + 1, len));
+            let mut probe = text.ceil_char_boundary(guess.clamp(low + 1, len));
+            let mut extrapolations = 0u32;
+            loop {
+                let tokens = self.text_tokens(&text[..probe])?;
+                if tokens > budget {
+                    break (probe, tokens);
+                }
+                (low, low_tokens) = (probe, tokens);
+                if low == len {
+                    return Ok((text, tokens));
+                }
+                extrapolations += 1;
+                let next = if tokens == 0 || extrapolations > 3 {
+                    low.saturating_mul(2)
+                } else {
+                    // Overshoot the extrapolated boundary slightly so the next probe brackets it.
+                    let remaining = u128::from(budget - tokens);
+                    let est = low as u128 * remaining / u128::from(tokens);
+                    low.saturating_add(usize::try_from(est + est / 16 + 16).unwrap_or(usize::MAX))
+                };
+                probe = text.ceil_char_boundary(next.clamp(low + 1, len));
+            }
         };
         let mut bisect_next = false;
         loop {

@@ -1,0 +1,378 @@
+//! Pure-Rust WordPiece counter for Hugging Face `tokenizer.json` (BERT / BGE / E5 / MiniLM / MPNet).
+use crate::Error;
+use crate::backends::hf_bpe::{AddedFlags, AddedMatcher, RawAddedToken};
+use rustc_hash::FxHashSet;
+use serde::Deserialize;
+use unicode_general_category::{GeneralCategory, get_general_category};
+use unicode_normalization::UnicodeNormalization;
+
+pub(crate) struct WordPiece {
+    vocab: FxHashSet<String>,
+    prefix: String,
+    max_input_chars_per_word: usize,
+    clean_text: bool,
+    handle_chinese_chars: bool,
+    strip_accents: bool,
+    lowercase: bool,
+    added_raw: Option<AddedMatcher>,
+    added_normalized: Option<AddedMatcher>,
+}
+
+impl WordPiece {
+    pub(crate) fn try_load(bytes: &[u8]) -> Result<Option<Self>, Error> {
+        let parsed: RawTokenizer = match serde_json::from_slice(bytes) {
+            Ok(p) => p,
+            Err(_) => {
+                serde_json::from_slice::<serde::de::IgnoredAny>(bytes)
+                    .map_err(|e| Error::Artifact(e.to_string()))?;
+                return Ok(None);
+            }
+        };
+        if parsed.model.kind.as_deref() != Some("WordPiece") {
+            return Ok(None);
+        }
+        let Some(ref norm) = parsed.normalizer else {
+            return Ok(None);
+        };
+        if norm.kind != "BertNormalizer" {
+            return Ok(None);
+        }
+        let Some(ref pt) = parsed.pre_tokenizer else {
+            return Ok(None);
+        };
+        if pt.kind != "BertPreTokenizer" {
+            return Ok(None);
+        }
+
+        let mut raw_entries = Vec::new();
+        let mut norm_entries = Vec::new();
+        for at in &parsed.added_tokens {
+            if at.content.is_empty() {
+                return Ok(None);
+            }
+            let fl = AddedFlags {
+                single_word: at.single_word,
+                lstrip: at.lstrip,
+                rstrip: at.rstrip,
+            };
+            if at.normalized {
+                norm_entries.push((at.content.as_str(), fl));
+            } else {
+                raw_entries.push((at.content.as_str(), fl));
+            }
+        }
+        let added_raw = AddedMatcher::build(&raw_entries)?;
+        let added_normalized = AddedMatcher::build(&norm_entries)?;
+
+        let lowercase = norm.lowercase.unwrap_or(true);
+        let strip_accents = norm.strip_accents.unwrap_or(lowercase);
+        let vocab: FxHashSet<String> = parsed.model.vocab.into_keys().collect();
+        let prefix = parsed
+            .model
+            .continuing_subword_prefix
+            .unwrap_or_else(|| "##".into());
+        let max_input_chars_per_word = parsed.model.max_input_chars_per_word.unwrap_or(100);
+
+        Ok(Some(Self {
+            vocab,
+            prefix,
+            max_input_chars_per_word,
+            clean_text: norm.clean_text.unwrap_or(true),
+            handle_chinese_chars: norm.handle_chinese_chars.unwrap_or(true),
+            strip_accents,
+            lowercase,
+            added_raw,
+            added_normalized,
+        }))
+    }
+
+    pub(crate) fn count(&self, text: &str) -> u64 {
+        if text.is_empty() {
+            return 0;
+        }
+        let Some(raw) = &self.added_raw else {
+            return self.count_after_raw(text);
+        };
+        let mut total = 0u64;
+        raw.for_each_part(text, |is_added, start, end| {
+            if is_added {
+                total += 1;
+            } else {
+                total += self.count_after_raw(&text[start..end]);
+            }
+            true
+        });
+        total
+    }
+
+    fn count_after_raw(&self, segment: &str) -> u64 {
+        if segment.is_empty() {
+            return 0;
+        }
+        let normalized = self.bert_normalize(segment);
+        if normalized.is_empty() {
+            return 0;
+        }
+        let Some(norm_matcher) = &self.added_normalized else {
+            return self.count_pretokenized(&normalized);
+        };
+        let mut total = 0u64;
+        norm_matcher.for_each_part(&normalized, |is_added, start, end| {
+            if is_added {
+                total += 1;
+            } else {
+                total += self.count_pretokenized(&normalized[start..end]);
+            }
+            true
+        });
+        total
+    }
+
+    fn bert_normalize(&self, text: &str) -> String {
+        let mut s = String::with_capacity(text.len());
+        if self.clean_text {
+            for c in text.chars() {
+                if c == '\0' || c == '\u{FFFD}' || is_bert_control(c) {
+                    continue;
+                }
+                if is_bert_whitespace(c) {
+                    s.push(' ');
+                } else {
+                    s.push(c);
+                }
+            }
+        } else {
+            s.push_str(text);
+        }
+        if self.handle_chinese_chars && s.chars().any(is_chinese_char) {
+            let mut spaced = String::with_capacity(s.len() + 16);
+            for c in s.chars() {
+                if is_chinese_char(c) {
+                    spaced.push(' ');
+                    spaced.push(c);
+                    spaced.push(' ');
+                } else {
+                    spaced.push(c);
+                }
+            }
+            s = spaced;
+        }
+        if self.strip_accents && !s.is_ascii() {
+            let stripped: String = s
+                .nfd()
+                .filter(|&c| get_general_category(c) != GeneralCategory::NonspacingMark)
+                .collect();
+            s = stripped;
+        }
+        if self.lowercase {
+            if s.is_ascii() {
+                s.make_ascii_lowercase();
+            } else {
+                s = s.to_lowercase();
+            }
+        }
+        s
+    }
+
+    fn count_pretokenized(&self, text: &str) -> u64 {
+        let mut total = 0u64;
+        let mut buf = String::new();
+        for ws_part in text.split(char::is_whitespace) {
+            if ws_part.is_empty() {
+                continue;
+            }
+            // Isolate every BERT punctuation character.
+            let mut start = 0usize;
+            for (i, ch) in ws_part.char_indices() {
+                if is_bert_punc(ch) {
+                    if i > start {
+                        total += self.count_word(&ws_part[start..i], &mut buf);
+                    }
+                    let end = i + ch.len_utf8();
+                    total += self.count_word(&ws_part[i..end], &mut buf);
+                    start = end;
+                }
+            }
+            if start < ws_part.len() {
+                total += self.count_word(&ws_part[start..], &mut buf);
+            }
+        }
+        total
+    }
+
+    fn count_word(&self, word: &str, buf: &mut String) -> u64 {
+        if word.is_empty() {
+            return 0;
+        }
+        if word.chars().count() > self.max_input_chars_per_word {
+            return 1;
+        }
+        // Fast path: whole word directly in vocab (most common English words).
+        if self.vocab.contains(word) {
+            return 1;
+        }
+        let mut start = 0usize;
+        let mut sub_tokens = 0u64;
+        while start < word.len() {
+            let mut end = word.len();
+            let mut found = false;
+            while end > start {
+                let slice = &word[start..end];
+                let hit = if start == 0 {
+                    self.vocab.contains(slice)
+                } else {
+                    buf.clear();
+                    buf.push_str(&self.prefix);
+                    buf.push_str(slice);
+                    self.vocab.contains(buf.as_str())
+                };
+                if hit {
+                    found = true;
+                    break;
+                }
+                end = word.floor_char_boundary(end - 1);
+            }
+            if !found {
+                return 1; // Whole word collapses to a single [UNK] token.
+            }
+            sub_tokens += 1;
+            start = end;
+        }
+        sub_tokens
+    }
+}
+
+#[inline]
+fn is_bert_whitespace(c: char) -> bool {
+    matches!(c, '\t' | '\n' | '\r') || c.is_whitespace()
+}
+
+#[inline]
+fn is_bert_control(c: char) -> bool {
+    if matches!(c, '\t' | '\n' | '\r') {
+        return false;
+    }
+    matches!(
+        get_general_category(c),
+        GeneralCategory::Control
+            | GeneralCategory::Format
+            | GeneralCategory::PrivateUse
+            | GeneralCategory::Surrogate
+            | GeneralCategory::Unassigned
+    )
+}
+
+#[inline]
+fn is_bert_punc(c: char) -> bool {
+    c.is_ascii_punctuation()
+        || matches!(
+            get_general_category(c),
+            GeneralCategory::ConnectorPunctuation
+                | GeneralCategory::DashPunctuation
+                | GeneralCategory::OpenPunctuation
+                | GeneralCategory::ClosePunctuation
+                | GeneralCategory::InitialPunctuation
+                | GeneralCategory::FinalPunctuation
+                | GeneralCategory::OtherPunctuation
+        )
+}
+
+#[inline]
+fn is_chinese_char(c: char) -> bool {
+    matches!(
+        c as u32,
+        0x4E00..=0x9FFF
+            | 0x3400..=0x4DBF
+            | 0x20000..=0x2A6DF
+            | 0x2A700..=0x2B73F
+            | 0x2B740..=0x2B81F
+            | 0x2B920..=0x2CEAF
+            | 0xF900..=0xFAFF
+            | 0x2F800..=0x2FA1F
+    )
+}
+
+#[derive(Deserialize)]
+struct RawTokenizer {
+    #[serde(default)]
+    added_tokens: Vec<RawAddedToken>,
+    normalizer: Option<RawNormalizer>,
+    pre_tokenizer: Option<RawPreTokenizer>,
+    model: RawModel,
+}
+
+#[derive(Deserialize)]
+struct RawNormalizer {
+    #[serde(rename = "type")]
+    kind: String,
+    clean_text: Option<bool>,
+    handle_chinese_chars: Option<bool>,
+    strip_accents: Option<bool>,
+    lowercase: Option<bool>,
+}
+
+#[derive(Deserialize)]
+struct RawPreTokenizer {
+    #[serde(rename = "type")]
+    kind: String,
+}
+
+#[derive(Deserialize)]
+struct RawModel {
+    #[serde(rename = "type")]
+    kind: Option<String>,
+    continuing_subword_prefix: Option<String>,
+    max_input_chars_per_word: Option<usize>,
+    vocab: rustc_hash::FxHashMap<String, u32>,
+}
+
+#[cfg(all(test, feature = "hf-tokenizers"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "requires cached HuggingFace WordPiece tokenizer.json files"]
+    fn native_wordpiece_matches_tokenizers_crate_on_all_5_repos() {
+        let cache = std::env::var("LEXCOUNT_TEST_CACHE").unwrap();
+        let corpus = [
+            "",
+            " ",
+            "hello world",
+            "The quick brown fox jumps over the lazy dog. Café 南山 🧪 fn main() { println!(\"ok\"); }",
+            "Hey friend!     How are you?!? I'll don't 1234567890 !@#$%^&*()\r\n\n\t",
+            "野口里佳 Noguchi Rika — naïve résumé Über \u{0000}\u{FFFD}\u{200b}",
+            "[CLS] hello [SEP] [MASK] [UNK] [PAD]",
+            "supercalifragilisticexpialidocious internationalization",
+            &"a".repeat(150),
+            "👨‍👩‍👧‍👦 🇺🇸 日本語 한국어 العربية",
+        ];
+
+        let mut checked = 0usize;
+        for (repo, pin) in crate::artifacts() {
+            if pin.format.is_some() {
+                continue;
+            }
+            let path = std::path::Path::new(&cache).join(&pin.sha256);
+            let Ok(bytes) = std::fs::read(&path) else {
+                continue;
+            };
+            let Some(native) = WordPiece::try_load(&bytes).unwrap() else {
+                continue;
+            };
+            let mut hf = tokenizers::Tokenizer::from_bytes(&bytes).unwrap();
+            hf.with_padding(None);
+            hf.with_truncation(None).unwrap();
+
+            for text in &corpus {
+                let expected = hf.encode_fast(*text, false).unwrap().len() as u64;
+                let actual = native.count(text);
+                assert_eq!(actual, expected, "{repo} mismatch on {text:?}");
+            }
+            checked += 1;
+        }
+        assert_eq!(
+            checked, 5,
+            "expected all 5 WordPiece repos, checked {checked}"
+        );
+    }
+}
