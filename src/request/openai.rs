@@ -424,7 +424,8 @@ impl Counter {
             return Err(Error::Invalid("chat requires at least one message".into()));
         }
         let canonical = chat_to_canonical(request)?;
-        if let Some(res) = crate::request::templates::count_open_weight_canonical(self, &canonical)
+        if let Some(res) =
+            crate::request::templates::count_open_weight_canonical(self, &canonical, true)
         {
             return res;
         }

@@ -192,17 +192,25 @@ pub(crate) fn count_canonical(counter: &Counter, request: &Request) -> Result<Re
             breakdown.text += counter.text_tokens(reasoning)?;
         }
     }
-    for tool in &request.tools {
-        let mut strs = vec![tool.name.as_str()];
-        if let Some(desc) = tool.description.as_deref() {
-            strs.push(desc);
-        }
-        if let Some(params) = &tool.parameters {
-            json_schema_strings(params, &mut strs);
-        }
-        for s in strs {
-            breakdown.tools += counter.text_tokens(s)?;
-        }
+    if !request.tools.is_empty() {
+        let key_bytes = serde_json::to_vec(&request.tools).unwrap_or_default();
+        breakdown.tools +=
+            crate::request::memoized_count(counter, "gemini_tools", &key_bytes, || {
+                let mut total = 0u64;
+                for tool in &request.tools {
+                    let mut strs = vec![tool.name.as_str()];
+                    if let Some(desc) = tool.description.as_deref() {
+                        strs.push(desc);
+                    }
+                    if let Some(params) = &tool.parameters {
+                        json_schema_strings(params, &mut strs);
+                    }
+                    for s in strs {
+                        total += counter.text_tokens(s)?;
+                    }
+                }
+                Ok(total)
+            })?;
     }
     if let Some(schema) = &request.response_format {
         let mut strs = Vec::new();

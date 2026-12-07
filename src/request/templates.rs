@@ -43,27 +43,60 @@ fn plain_text_only(parts: &[crate::request::ContentPart]) -> Option<String> {
     Some(buf)
 }
 
+pub(crate) fn has_concatenated_template(counter: &Counter) -> bool {
+    let Some(repo) = counter.model().artifact.as_deref() else {
+        return false;
+    };
+    let Some(template) = artifact(repo).and_then(|pin| pin.user_template.as_ref()) else {
+        return false;
+    };
+    matches!(
+        template.style,
+        TemplateStyle::Ergo
+            | TemplateStyle::Qwen
+            | TemplateStyle::DeepseekV4_1
+            | TemplateStyle::Glm5Flash
+            | TemplateStyle::KimiK2
+            | TemplateStyle::KimiK3
+    )
+}
+
 pub(crate) fn count_open_weight_canonical(
     counter: &Counter,
     request: &Request,
+    need_text_split: bool,
 ) -> Option<Result<RequestCount, Error>> {
     let repo = counter.model().artifact.as_deref()?;
     let pin = artifact(repo)?;
     let template = pin.user_template.as_ref()?;
     match template.style {
-        TemplateStyle::Ergo => Some(count_ergo(counter, request)),
-        TemplateStyle::Qwen => Some(count_chatml_family(counter, request, "qwen_chatml", true)),
-        TemplateStyle::DeepseekV4_1 => Some(count_deepseek(counter, request)),
-        TemplateStyle::Glm5Flash => Some(count_glm(counter, request)),
+        TemplateStyle::Ergo => Some(count_ergo(counter, request, need_text_split)),
+        TemplateStyle::Qwen => Some(count_chatml_family(
+            counter,
+            request,
+            "qwen_chatml",
+            true,
+            need_text_split,
+        )),
+        TemplateStyle::DeepseekV4_1 => Some(count_deepseek(counter, request, need_text_split)),
+        TemplateStyle::Glm5Flash => Some(count_glm(counter, request, need_text_split)),
         TemplateStyle::MistralTekken => Some(count_mistral(counter, request)),
-        TemplateStyle::KimiK2 | TemplateStyle::KimiK3 => {
-            Some(count_chatml_family(counter, request, "kimi_chat", false))
-        }
+        TemplateStyle::KimiK2 | TemplateStyle::KimiK3 => Some(count_chatml_family(
+            counter,
+            request,
+            "kimi_chat",
+            false,
+            need_text_split,
+        )),
         _ => None,
     }
 }
 
-fn count_ergo(counter: &Counter, request: &Request) -> Result<RequestCount, Error> {
+fn count_ergo(
+    counter: &Counter,
+    request: &Request,
+    need_text_split: bool,
+) -> Result<RequestCount, Error> {
     if !matches!(counter.engine.as_ref(), Engine::HuggingFace(_)) {
         return Err(Error::Artifact(
             "install the Amazon-FMR/Ergo tokenizer to count chat".into(),
@@ -123,16 +156,20 @@ fn count_ergo(counter: &Counter, request: &Request) -> Result<RequestCount, Erro
     }
     rendered.push_str("\nAssistant<ctrl0><ctrl1>");
 
-    let raw_text_only: u64 = request
-        .system
-        .iter()
-        .flatten()
-        .chain(request.messages.iter().flat_map(|m| &m.content))
-        .filter_map(|p| match p {
-            crate::request::ContentPart::Text { text } => Some(text.as_str()),
-            _ => None,
-        })
-        .try_fold(0u64, |acc, t| Ok::<_, Error>(acc + counter.text_tokens(t)?))?;
+    let raw_text_only: u64 = if need_text_split {
+        request
+            .system
+            .iter()
+            .flatten()
+            .chain(request.messages.iter().flat_map(|m| &m.content))
+            .filter_map(|p| match p {
+                crate::request::ContentPart::Text { text } => Some(text.as_str()),
+                _ => None,
+            })
+            .try_fold(0u64, |acc, t| Ok::<_, Error>(acc + counter.text_tokens(t)?))?
+    } else {
+        0
+    };
 
     let rendered_tokens = counter.text_tokens(&rendered)? + if !has_system { 40 } else { 0 };
     breakdown.text = raw_text_only.min(rendered_tokens);
@@ -171,6 +208,7 @@ fn count_chatml_family(
     request: &Request,
     label: &str,
     require_hf: bool,
+    need_text_split: bool,
 ) -> Result<RequestCount, Error> {
     if require_hf && !matches!(counter.engine.as_ref(), Engine::HuggingFace(_)) {
         return Err(Error::Artifact(format!(
@@ -188,7 +226,9 @@ fn count_chatml_family(
         for p in sys {
             match p {
                 crate::request::ContentPart::Text { text } => {
-                    raw_text += counter.text_tokens(text)?;
+                    if need_text_split {
+                        raw_text += counter.text_tokens(text)?;
+                    }
                     rendered.push_str(text);
                 }
                 other => count_part(counter, other, &mut breakdown, &mut warnings)?,
@@ -207,7 +247,9 @@ fn count_chatml_family(
         for p in &msg.content {
             match p {
                 crate::request::ContentPart::Text { text } => {
-                    raw_text += counter.text_tokens(text)?;
+                    if need_text_split {
+                        raw_text += counter.text_tokens(text)?;
+                    }
                     rendered.push_str(text);
                 }
                 other => count_part(counter, other, &mut breakdown, &mut warnings)?,
@@ -248,6 +290,7 @@ fn count_tagged_template(
     prefix_tokens: u64,
     role_marker: fn(Role) -> &'static str,
     generation_prompt: &str,
+    need_text_split: bool,
 ) -> Result<RequestCount, Error> {
     if !matches!(counter.engine.as_ref(), Engine::HuggingFace(_)) {
         return Err(Error::Artifact(format!(
@@ -264,7 +307,9 @@ fn count_tagged_template(
         for p in sys {
             match p {
                 crate::request::ContentPart::Text { text } => {
-                    raw_text += counter.text_tokens(text)?;
+                    if need_text_split {
+                        raw_text += counter.text_tokens(text)?;
+                    }
                     rendered.push_str(text);
                 }
                 other => count_part(counter, other, &mut breakdown, &mut warnings)?,
@@ -276,7 +321,9 @@ fn count_tagged_template(
         for p in &msg.content {
             match p {
                 crate::request::ContentPart::Text { text } => {
-                    raw_text += counter.text_tokens(text)?;
+                    if need_text_split {
+                        raw_text += counter.text_tokens(text)?;
+                    }
                     rendered.push_str(text);
                 }
                 other => count_part(counter, other, &mut breakdown, &mut warnings)?,
@@ -306,7 +353,11 @@ fn count_tagged_template(
     })
 }
 
-fn count_deepseek(counter: &Counter, request: &Request) -> Result<RequestCount, Error> {
+fn count_deepseek(
+    counter: &Counter,
+    request: &Request,
+    need_text_split: bool,
+) -> Result<RequestCount, Error> {
     count_tagged_template(
         counter,
         request,
@@ -318,10 +369,15 @@ fn count_deepseek(counter: &Counter, request: &Request) -> Result<RequestCount, 
             Role::Assistant => "<｜Assistant｜>",
         },
         "<｜Assistant｜>",
+        need_text_split,
     )
 }
 
-fn count_glm(counter: &Counter, request: &Request) -> Result<RequestCount, Error> {
+fn count_glm(
+    counter: &Counter,
+    request: &Request,
+    need_text_split: bool,
+) -> Result<RequestCount, Error> {
     count_tagged_template(
         counter,
         request,
@@ -334,6 +390,7 @@ fn count_glm(counter: &Counter, request: &Request) -> Result<RequestCount, Error
             Role::Tool => "<|observation|>",
         },
         "<|assistant|>",
+        need_text_split,
     )
 }
 
@@ -380,8 +437,13 @@ fn count_mistral(counter: &Counter, request: &Request) -> Result<RequestCount, E
         }
     }
     if !request.tools.is_empty() {
-        breakdown.tools += 2 + counter.text_tokens(
-            &serde_json::to_string(&request.tools).map_err(|e| Error::Invalid(e.to_string()))?,
+        let serialized =
+            serde_json::to_string(&request.tools).map_err(|e| Error::Invalid(e.to_string()))?;
+        breakdown.tools += crate::request::memoized_count(
+            counter,
+            "mistral_tools",
+            serialized.as_bytes(),
+            || Ok(2 + counter.text_tokens(&serialized)?),
         )?;
     }
     if let Some(schema) = &request.response_format {

@@ -14,7 +14,10 @@ const SP_BYTES: &[u8; 3] = "▁".as_bytes().first_chunk::<3>().unwrap();
 const SMALL_CHUNK_MAX_CHARS: usize = 64;
 
 pub(crate) struct Processor {
-    sp: SentencePieceProcessor,
+    /// Retained only when needed for non-BPE (Unigram) encoding or non-identity normalization.
+    /// Dropped after building `bpe_table` for identity-space BPE models (Gemma/Gemini), saving
+    /// ~15-25 MB of duplicate vocabulary heap per loaded counter.
+    sp: Option<SentencePieceProcessor>,
     bpe_table: Option<PieceTable>,
     user_pieces: Option<AhoCorasick>,
     user_pieces_known: bool,
@@ -65,15 +68,23 @@ impl PieceTable {
         let mut nl_isolated = true;
 
         for (id, p) in pieces.iter().enumerate() {
-            if sp.model().try_piece_to_id(&p.piece) != Some(id) {
+            let bytes = p.piece.as_bytes();
+            let mut idx = hash_bytes(bytes) & mask;
+            let mut duplicate = false;
+            while slots[idx].offset != NONE {
+                let slot = slots[idx];
+                if slot.len as usize == bytes.len() {
+                    let start = slot.offset as usize;
+                    if &arena[start..start + bytes.len()] == bytes {
+                        duplicate = true;
+                        break;
+                    }
+                }
+                idx = (idx + 1) & mask;
+            }
+            if duplicate && sp.model().try_piece_to_id(&p.piece) != Some(id) {
                 continue;
             }
-            let bytes = p.piece.as_bytes();
-            let offset = u32::try_from(arena.len())
-                .map_err(|_| Error::Artifact("SentencePiece vocabulary exceeds 4 GiB".into()))?;
-            let len = u32::try_from(bytes.len())
-                .map_err(|_| Error::Artifact("SentencePiece piece exceeds 4 GiB".into()))?;
-            arena.extend_from_slice(bytes);
             let score_key = if p.kind == PieceType::Normal {
                 max_normal_len = max_normal_len.max(bytes.len());
                 if bytes.len() > 3 {
@@ -99,15 +110,21 @@ impl PieceTable {
             if bytes.len() == 1 && bytes[0] < 128 {
                 ascii_known[bytes[0] as usize] = true;
             }
-            let mut idx = hash_bytes(bytes) & mask;
-            while slots[idx].offset != NONE {
-                idx = (idx + 1) & mask;
+            if duplicate {
+                slots[idx].score_key = score_key;
+            } else {
+                let offset = u32::try_from(arena.len()).map_err(|_| {
+                    Error::Artifact("SentencePiece vocabulary exceeds 4 GiB".into())
+                })?;
+                let len = u32::try_from(bytes.len())
+                    .map_err(|_| Error::Artifact("SentencePiece piece exceeds 4 GiB".into()))?;
+                arena.extend_from_slice(bytes);
+                slots[idx] = PieceSlot {
+                    offset,
+                    len,
+                    score_key,
+                };
             }
-            slots[idx] = PieceSlot {
-                offset,
-                len,
-                score_key,
-            };
         }
 
         Ok(Self {
@@ -270,8 +287,9 @@ impl Processor {
         };
         let byte_fallback = pieces.iter().any(|p| p.kind == PieceType::Byte);
         let identity_spaces = has_identity_space_normalizer(bytes)?;
+        let keep_sp = bpe_table.is_none() || !identity_spaces;
         Ok(Self {
-            sp,
+            sp: keep_sp.then_some(sp),
             bpe_table,
             user_pieces,
             user_pieces_known,
@@ -284,6 +302,8 @@ impl Processor {
         let Some(table) = &self.bpe_table else {
             return self
                 .sp
+                .as_ref()
+                .expect("non-BPE SentencePiece retains processor")
                 .encode_to_ids(text)
                 .map(|x| x.len() as u64)
                 .map_err(|e| Error::Tokenization(e.to_string()));
@@ -293,6 +313,8 @@ impl Processor {
         } else {
             Cow::Owned(
                 self.sp
+                    .as_ref()
+                    .expect("non-identity SentencePiece retains processor")
                     .normalize(text)
                     .map_err(|e| Error::Tokenization(e.to_string()))?,
             )
@@ -738,7 +760,7 @@ mod tests {
                 let norm = if proc.identity_spaces {
                     escape_spaces(text)
                 } else {
-                    Cow::Owned(proc.sp.normalize(text).unwrap())
+                    Cow::Owned(proc.sp.as_ref().unwrap().normalize(text).unwrap())
                 };
                 let mut u1 = false;
                 let mut u2 = false;

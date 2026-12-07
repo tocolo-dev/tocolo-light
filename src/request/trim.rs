@@ -172,9 +172,10 @@ impl Counter {
                 }
                 start
             };
+            let needs_final_split = crate::request::templates::has_concatenated_template(self);
             let probe = |k: usize| -> Result<(Request, RequestCount, usize), Error> {
                 let (cand, dropped) = build_candidate(k);
-                let count = self.count_request(&cand)?;
+                let count = self.count_request_inner(&cand, !needs_final_split)?;
                 Ok((cand, count, dropped))
             };
             // Invariant: `lo` is known over budget (0 = the untrimmed request), and `hi`
@@ -227,9 +228,14 @@ impl Counter {
                         lo = mid;
                     }
                 }
+                let final_count = if needs_final_split {
+                    self.count_request(&best.0)?
+                } else {
+                    best.1
+                };
                 return Ok(TrimResult {
                     request: best.0,
-                    count: best.1,
+                    count: final_count,
                     dropped_messages: best.2,
                     truncated_last: false,
                 });

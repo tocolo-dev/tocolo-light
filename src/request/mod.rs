@@ -340,6 +340,53 @@ impl Counter {
     /// Count a canonical structured request (system prompt, multi-turn messages,
     /// tool definitions, tool calls/results, structured output schemas, and media parts).
     pub fn count_request(&self, request: &Request) -> Result<RequestCount, Error> {
+        self.count_request_inner(request, true)
+    }
+
+    /// Count a batch of structured requests, parallelizing across cores when the `parallel`
+    /// feature is enabled and the batch is large enough to amortize rayon scheduling.
+    pub fn count_requests_batch(&self, requests: &[Request]) -> Result<Vec<RequestCount>, Error> {
+        #[cfg(feature = "parallel")]
+        {
+            use rayon::prelude::*;
+            if requests.len() >= 16 {
+                return requests
+                    .par_iter()
+                    .map(|req| self.count_request(req))
+                    .collect();
+            }
+        }
+        requests.iter().map(|req| self.count_request(req)).collect()
+    }
+
+    /// Trim a batch of structured requests under shared [`TrimOptions`], parallelizing across
+    /// cores when the `parallel` feature is enabled.
+    pub fn trim_requests_batch(
+        &self,
+        requests: &[Request],
+        options: TrimOptions,
+    ) -> Result<Vec<TrimResult>, Error> {
+        #[cfg(feature = "parallel")]
+        {
+            use rayon::prelude::*;
+            if requests.len() >= 8 {
+                return requests
+                    .par_iter()
+                    .map(|req| self.trim_request(req, options))
+                    .collect();
+            }
+        }
+        requests
+            .iter()
+            .map(|req| self.trim_request(req, options))
+            .collect()
+    }
+
+    pub(crate) fn count_request_inner(
+        &self,
+        request: &Request,
+        need_text_split: bool,
+    ) -> Result<RequestCount, Error> {
         if request.messages.is_empty() && request.system.is_none() {
             return Err(Error::Invalid(
                 "request requires at least one message or system prompt".into(),
@@ -351,7 +398,8 @@ impl Counter {
         if self.model().provider == "google" {
             return gemini::count_canonical(self, request);
         }
-        if let Some(result) = templates::count_open_weight_canonical(self, request) {
+        if let Some(result) = templates::count_open_weight_canonical(self, request, need_text_split)
+        {
             return result;
         }
         if self.model().provider == "openai"

@@ -238,6 +238,70 @@ fn property_unicode_slicers_and_streaming_invariants() {
         }
         assert_eq!(stream.tokens().unwrap(), gpt.text_tokens(&s).unwrap());
     }
+
+    // Long ASCII prose (> 512 B flush threshold) streamed across flushes preserves leading-space
+    // BPE tokens and matches full-document count exactly.
+    let long_prose =
+        "The quick brown fox jumps over the lazy dog and writes clean Rust code. ".repeat(30);
+    let mut stream = gpt.stream();
+    for chunk in long_prose.as_bytes().chunks(37) {
+        let delta = std::str::from_utf8(chunk).unwrap();
+        stream.push(delta).unwrap();
+    }
+    let expected = gpt.text_tokens(&long_prose).unwrap();
+    assert_eq!(stream.tokens().unwrap(), expected);
+    assert_eq!(stream.finish().unwrap().tokens, expected);
+}
+
+#[test]
+fn batch_request_counting_and_trimming_match_serial() {
+    let gpt = Counter::new("gpt-4o", Options::default()).unwrap();
+    let requests: Vec<Request> = (0..24)
+        .map(|i| Request {
+            system: Some(vec![ContentPart::Text {
+                text: "You are concise.".into(),
+            }]),
+            messages: (0..8)
+                .map(|t| {
+                    Message::text(
+                        if t % 2 == 0 {
+                            Role::User
+                        } else {
+                            Role::Assistant
+                        },
+                        format!(
+                            "Batch item {i}, turn {t}: {}",
+                            "token ".repeat(4 + (i + t) % 7)
+                        ),
+                    )
+                })
+                .collect(),
+            tools: Vec::new(),
+            response_format: None,
+        })
+        .collect();
+
+    let batch_counts = gpt.count_requests_batch(&requests).unwrap();
+    assert_eq!(batch_counts.len(), requests.len());
+    for (req, cnt) in requests.iter().zip(&batch_counts) {
+        assert_eq!(cnt.total, gpt.count_request(req).unwrap().total);
+    }
+
+    let opts = TrimOptions {
+        max_tokens: 60,
+        reserved_output: 10,
+        strategy: TrimStrategy::DropOldest,
+        preserve_tool_pairs: true,
+        truncate_last: false,
+    };
+    let batch_trims = gpt.trim_requests_batch(&requests, opts).unwrap();
+    assert_eq!(batch_trims.len(), requests.len());
+    for (req, trimmed) in requests.iter().zip(&batch_trims) {
+        let serial = gpt.trim_request(req, opts).unwrap();
+        assert_eq!(trimmed.count.total, serial.count.total);
+        assert_eq!(trimmed.dropped_messages, serial.dropped_messages);
+        assert!(trimmed.count.total <= 50);
+    }
 }
 
 #[test]

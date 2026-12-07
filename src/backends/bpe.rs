@@ -401,6 +401,42 @@ impl CoreBPE {
 
     /// Encode ordinary text into BPE token ranks (used by Grok glyph boundary adjustment).
     pub(crate) fn encode_ordinary(&self, text: &str) -> Vec<Rank> {
+        if text.is_empty() {
+            return Vec::new();
+        }
+        match self.fast_ascii {
+            AsciiFastPath::SplitCase {
+                contractions: true,
+                digits: DigitMode::UpTo3,
+                slash_after_punct: true,
+            } => return self.encode_scanned(text, o200k_ascii_next_safe),
+            AsciiFastPath::SplitCase {
+                contractions,
+                digits,
+                slash_after_punct,
+            } => {
+                return self.encode_scanned(text, |s, p| {
+                    split_case_ascii_next_safe(s, p, contractions, digits, slash_after_punct)
+                });
+            }
+            AsciiFastPath::LeadingContraction {
+                digits: DigitMode::UpTo3,
+                eof_ws_first: true,
+            } => {
+                return self.encode_scanned(text, |s, p| {
+                    leading_contraction_ascii_next_safe(s, p, DigitMode::UpTo3, true)
+                });
+            }
+            AsciiFastPath::LeadingContraction {
+                digits,
+                eof_ws_first,
+            } => {
+                return self.encode_scanned(text, |s, p| {
+                    leading_contraction_ascii_next_safe(s, p, digits, eof_ws_first)
+                });
+            }
+            AsciiFastPath::None => {}
+        }
         let mut out = Vec::with_capacity(text.len() / 3 + 4);
         for mat in self.regex.find_iter(text) {
             let Ok(m) = mat else {
@@ -412,6 +448,32 @@ impl CoreBPE {
             } else {
                 self.merge_encode(piece, &mut out);
             }
+        }
+        out
+    }
+
+    #[inline(always)]
+    fn encode_scanned(
+        &self,
+        text: &str,
+        scan: impl Fn(&[u8], usize) -> Option<usize>,
+    ) -> Vec<Rank> {
+        let bytes = text.as_bytes();
+        let mut out = Vec::with_capacity(bytes.len() / 3 + 4);
+        let mut pos = 0usize;
+        while pos < bytes.len() {
+            let end =
+                scan(bytes, pos).unwrap_or_else(|| match self.regex.find_from_pos(text, pos) {
+                    Ok(Some(m)) if m.start() == pos => m.end(),
+                    _ => text.ceil_char_boundary(pos + 1),
+                });
+            let piece = &bytes[pos..end];
+            if let Some(rank) = self.table.get(piece) {
+                out.push(rank);
+            } else {
+                self.merge_encode(piece, &mut out);
+            }
+            pos = end;
         }
         out
     }

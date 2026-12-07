@@ -9,6 +9,7 @@ const KEEP_TAIL_BYTES: usize = 64;
 struct StreamState {
     confirmed_tokens: u64,
     tail: String,
+    cached_total: Option<u64>,
     total_bytes: usize,
     chunk_count: usize,
 }
@@ -21,6 +22,7 @@ impl StreamState {
         self.total_bytes += delta.len();
         self.chunk_count += 1;
         self.tail.push_str(delta);
+        self.cached_total = None;
 
         if self.tail.len() >= FLUSH_THRESHOLD_BYTES
             && let Some(cut) = find_safe_flush_cut(&self.tail)
@@ -28,16 +30,25 @@ impl StreamState {
             self.confirmed_tokens += counter.text_tokens(&self.tail[..cut])?;
             self.tail.drain(..cut);
         }
-        self.tokens(counter)
+        let total = self.compute_tokens(counter)?;
+        self.cached_total = Some(total);
+        Ok(total)
     }
 
-    fn tokens(&self, counter: &Counter) -> Result<u64, Error> {
+    fn compute_tokens(&self, counter: &Counter) -> Result<u64, Error> {
         let pending = if self.tail.is_empty() {
             0
         } else {
             counter.text_tokens(&self.tail)?
         };
         Ok(self.confirmed_tokens + pending)
+    }
+
+    fn tokens(&self, counter: &Counter) -> Result<u64, Error> {
+        if let Some(total) = self.cached_total {
+            return Ok(total);
+        }
+        self.compute_tokens(counter)
     }
 
     fn count(&self, counter: &Counter) -> Result<Count, Error> {
@@ -152,8 +163,8 @@ impl OwnedStreamCounter {
     }
 }
 
-/// Prefer flushing on a newline or ASCII space boundary leaving at least `KEEP_TAIL_BYTES`
-/// of trailing context so multi-byte / BPE merges across adjacent deltas remain accurate.
+/// Prefer flushing after a newline or *before* an ASCII space (preserving leading-space
+/// BPE tokens like `" word"`) while leaving at least `KEEP_TAIL_BYTES` of trailing context.
 fn find_safe_flush_cut(buf: &str) -> Option<usize> {
     if buf.len() <= KEEP_TAIL_BYTES {
         return None;
@@ -163,7 +174,7 @@ fn find_safe_flush_cut(buf: &str) -> Option<usize> {
     prefix
         .rfind('\n')
         .map(|i| i + 1)
-        .or_else(|| prefix.rfind(' ').map(|i| i + 1))
+        .or_else(|| prefix.rfind(' '))
         .filter(|&cut| cut > 0 && buf.is_char_boundary(cut))
 }
 
