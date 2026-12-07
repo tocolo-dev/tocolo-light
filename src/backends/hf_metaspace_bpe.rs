@@ -1158,19 +1158,9 @@ impl MetaspaceBpe {
     }
 
     fn count_serial(&self, text: &str) -> u64 {
-        let Some(raw) = &self.added_raw else {
-            return self.count_after_raw(text, 0);
-        };
-        let mut total = 0u64;
-        raw.for_each_part(text, |is_added, start, end| {
-            if is_added {
-                total += 1;
-            } else {
-                total += self.count_after_raw(&text[start..end], start);
-            }
-            true
-        });
-        total
+        AddedMatcher::count_with(self.added_raw.as_ref(), text, |seg, start| {
+            self.count_after_raw(seg, start)
+        })
     }
 
     fn count_after_raw(&self, segment: &str, orig_start: usize) -> u64 {
@@ -1178,37 +1168,19 @@ impl MetaspaceBpe {
             return 0;
         }
         if self.simple_replace_space {
-            if let Some(norm_non_sp) = &self.added_norm_non_space {
-                let mut total = 0u64;
-                norm_non_sp.for_each_part(segment, |is_added, s, e| {
-                    if is_added {
-                        total += 1;
-                    } else {
-                        total += self.count_streaming_plain(&segment[s..e]);
-                    }
-                    true
-                });
-                return total;
-            }
-            return self.count_streaming_plain(segment);
+            return AddedMatcher::count_with(
+                self.added_norm_non_space.as_ref(),
+                segment,
+                |seg, _| self.count_streaming_plain(seg),
+            );
         }
         let normalized = apply_norm_steps(&self.norm_steps, segment);
         if normalized.is_empty() {
             return 0;
         }
-        let Some(norm_matcher) = &self.added_normalized else {
-            return self.count_pretokenized(&normalized, orig_start);
-        };
-        let mut total = 0u64;
-        norm_matcher.for_each_part(&normalized, |is_added, start, end| {
-            if is_added {
-                total += 1;
-            } else {
-                total += self.count_pretokenized(&normalized[start..end], orig_start + start);
-            }
-            true
-        });
-        total
+        AddedMatcher::count_with(self.added_normalized.as_ref(), &normalized, |seg, start| {
+            self.count_pretokenized(seg, orig_start + start)
+        })
     }
 
     fn count_pretokenized(&self, text: &str, orig_start: usize) -> u64 {
@@ -1534,74 +1506,7 @@ impl MetaspaceBpe {
     }
 
     fn merge_large_ids(&self, initial: &[u32]) -> usize {
-        let n = initial.len();
-        if n <= 1 {
-            return n;
-        }
-        struct Sym {
-            id: u32,
-            prev: u32,
-            next: u32,
-            alive: bool,
-        }
-        let mut syms = Vec::with_capacity(n);
-        for (i, &id) in initial.iter().enumerate() {
-            let idx = i as u32;
-            syms.push(Sym {
-                id,
-                prev: idx.wrapping_sub(1),
-                next: if i + 1 < n { idx + 1 } else { NONE },
-                alive: true,
-            });
-        }
-        let mut heap: BinaryHeap<Reverse<(u32, u32, u32)>> = BinaryHeap::with_capacity(n);
-        for i in 0..n - 1 {
-            if let Some((rank, mid)) = self.merges.get(syms[i].id, syms[i + 1].id) {
-                heap.push(Reverse((rank, i as u32, mid)));
-            }
-        }
-        let mut count = n;
-        while let Some(Reverse((_, pos, new_id))) = heap.pop() {
-            let p = pos as usize;
-            if !syms[p].alive {
-                continue;
-            }
-            let next_pos = syms[p].next;
-            if next_pos == NONE {
-                continue;
-            }
-            let np = next_pos as usize;
-            if !syms[np].alive {
-                continue;
-            }
-            if self
-                .merges
-                .get(syms[p].id, syms[np].id)
-                .is_none_or(|(_, mid)| mid != new_id)
-            {
-                continue;
-            }
-            syms[p].id = new_id;
-            syms[np].alive = false;
-            let after = syms[np].next;
-            syms[p].next = after;
-            if after != NONE {
-                syms[after as usize].prev = pos;
-            }
-            count -= 1;
-            let prev = syms[p].prev;
-            if prev != NONE
-                && let Some((rank, mid)) = self.merges.get(syms[prev as usize].id, new_id)
-            {
-                heap.push(Reverse((rank, prev, mid)));
-            }
-            if after != NONE
-                && let Some((rank, mid)) = self.merges.get(new_id, syms[after as usize].id)
-            {
-                heap.push(Reverse((rank, pos, mid)));
-            }
-        }
-        count
+        crate::backends::hf_bpe::merge_large_ids(&self.merges, initial)
     }
 }
 
@@ -1774,25 +1679,9 @@ pub(crate) fn find_safe_metaspace_splits(
     min_chunk_bytes: usize,
     allow_space_fallback: bool,
 ) -> Vec<usize> {
-    let n = text.len();
-    let threads = rayon::current_num_threads();
-    if threads <= 1 || n < min_chunk_bytes.saturating_mul(2) {
-        return Vec::new();
-    }
-    let chunks = threads.min(n / min_chunk_bytes).min(64);
-    if chunks < 2 {
-        return Vec::new();
-    }
-    let target_chunk = n / chunks;
-    let window = (target_chunk / 2).clamp(4_096, 32_768);
-    let bytes = text.as_bytes();
-    let mut splits = Vec::with_capacity(chunks + 1);
-    splits.push(0);
-    let mut next_target = target_chunk;
-    while next_target + (min_chunk_bytes / 2) < n {
-        let limit = (next_target + window).min(n - 1);
-        let mut found = None;
-        let mut pos = next_target.max(1);
+    crate::backends::find_parallel_splits(text, min_chunk_bytes, |bytes, start, limit| {
+        let n = bytes.len();
+        let mut pos = start;
         while pos < limit {
             if bytes[pos - 1] == b'\n'
                 && bytes[pos] != b'\n'
@@ -1801,13 +1690,12 @@ pub(crate) fn find_safe_metaspace_splits(
                 && (pos + 3 > n || &bytes[pos..pos + 3] != SP_BYTES)
                 && text.is_char_boundary(pos)
             {
-                found = Some(pos);
-                break;
+                return Some(pos);
             }
             pos += 1;
         }
-        if found.is_none() && allow_space_fallback {
-            let mut pos = next_target.max(1);
+        if allow_space_fallback {
+            let mut pos = start;
             while pos < limit {
                 let prev = bytes[pos - 1];
                 if bytes[pos] == b' '
@@ -1815,21 +1703,13 @@ pub(crate) fn find_safe_metaspace_splits(
                     && !sp_cross_prev[prev as usize]
                     && (pos < 3 || &bytes[pos - 3..pos] != SP_BYTES)
                 {
-                    found = Some(pos);
-                    break;
+                    return Some(pos);
                 }
                 pos += 1;
             }
         }
-        if let Some(cut) = found {
-            splits.push(cut);
-            next_target = cut + target_chunk;
-        } else {
-            next_target += target_chunk;
-        }
-    }
-    splits.push(n);
-    splits
+        None
+    })
 }
 
 #[inline(always)]

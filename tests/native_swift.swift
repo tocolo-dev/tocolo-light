@@ -1,0 +1,40 @@
+import Foundation
+import Lexcount
+
+precondition(Lexcount.abiVersion == 2, "ABI version mismatch")
+let models = try Lexcount.modelsJson()
+precondition(models.contains("gpt-4o"), "missing gpt-4o in catalog")
+
+let counter = try Counter(model: "gpt-4o", exactText: true)
+let nHello = try counter.textTokens("hello world")
+precondition(nHello == 2)
+let nEmpty = try counter.textTokens("")
+precondition(nEmpty == 0)
+
+let batch = try counter.textBatch(["", "hello world", "こんにちは"])
+precondition(batch.count == 3 && batch[0] == 0 && batch[1] == 2 && batch[2] > 0)
+
+let fits = try counter.countJson(#"{"op":"fits","text":"hello world","budget":2}"#)
+precondition(fits == "true")
+let spans = try counter.countJson(#"{"op":"token_spans","text":"hello world"}"#)
+precondition(spans == "[[0,5],[5,11]]")
+
+let cmp = try Lexcount.compareJson(#"{"models":["gpt-4o","claude-opus-5-5"],"text":"hello"}"#)
+precondition(cmp.contains("gpt-4o"))
+
+let stream = try counter.stream()
+let s1 = try stream.push("hello")
+precondition(s1 == 1)
+let s2 = try stream.push(" world")
+precondition(s2 == 2)
+let sTotal = try stream.tokens()
+precondition(sTotal == 2)
+let sFinish = try stream.finishJson()
+precondition(sFinish.contains("\"tokens\":2"))
+
+let pool = try CounterPool(cache: ".")
+let pooled = try pool.open(model: "gpt-4o", exactText: true)
+let nPooled = try pooled.textTokens("hello world")
+precondition(nPooled == 2)
+
+print("Swift native binding passed")

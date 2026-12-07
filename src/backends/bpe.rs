@@ -966,36 +966,18 @@ pub(crate) fn find_safe_bpe_splits(
     min_chunk_bytes: usize,
     allow_inline_fallback: bool,
 ) -> Vec<usize> {
-    let n = text.len();
-    let threads = rayon::current_num_threads();
-    if threads <= 1 || n < min_chunk_bytes.saturating_mul(2) {
-        return Vec::new();
-    }
-    let chunks = threads.min(n / min_chunk_bytes).min(64);
-    if chunks < 2 {
-        return Vec::new();
-    }
-    let target_chunk = n / chunks;
-    let window = (target_chunk / 2).clamp(4_096, 32_768);
-    let bytes = text.as_bytes();
-    let mut splits = Vec::with_capacity(chunks + 1);
-    splits.push(0);
-    let mut next_target = target_chunk;
-    while next_target + (min_chunk_bytes / 2) < n {
-        let limit = (next_target + window).min(n - 1);
-        let mut found = None;
-        let mut pos = next_target.max(1);
+    crate::backends::find_parallel_splits(text, min_chunk_bytes, |bytes, start, limit| {
+        let mut pos = start;
         while pos < limit {
             let b = bytes[pos];
             if bytes[pos - 1] == b'\n' && b < 0x80 && !is_ascii_ws(b) && b != b'/' {
-                found = Some(pos);
-                break;
+                return Some(pos);
             }
             pos += 1;
         }
-        if found.is_none() && allow_inline_fallback {
-            let mut pos = next_target.max(1);
-            let inline_limit = limit.min(n.saturating_sub(1));
+        if allow_inline_fallback {
+            let mut pos = start;
+            let inline_limit = limit.min(bytes.len().saturating_sub(1));
             while pos < inline_limit {
                 if bytes[pos - 1].is_ascii_alphabetic() {
                     let b = bytes[pos];
@@ -1003,22 +985,14 @@ pub(crate) fn find_safe_bpe_splits(
                     if (b == b' ' && next.is_ascii_alphabetic())
                         || (b == b'"' && matches!(next, b',' | b':' | b'}' | b']'))
                     {
-                        found = Some(pos);
-                        break;
+                        return Some(pos);
                     }
                 }
                 pos += 1;
             }
         }
-        if let Some(cut) = found {
-            splits.push(cut);
-            next_target = cut + target_chunk;
-        } else {
-            next_target += target_chunk;
-        }
-    }
-    splits.push(n);
-    splits
+        None
+    })
 }
 
 #[inline]

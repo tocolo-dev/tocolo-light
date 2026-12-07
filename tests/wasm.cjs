@@ -2,7 +2,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { Counter, modelsJson, modelInfoJson } = require(path.resolve(process.argv[2]));
+const { Counter, modelsJson, modelInfoJson, compareTextJson, compareRequestJson } = require(path.resolve(process.argv[2]));
 
 const catalog = JSON.parse(modelsJson());
 assert.ok(catalog.some((m) => m.id === 'gpt-4o'));
@@ -94,6 +94,43 @@ try {
     ),
   );
   assert.ok(trimmed.count.total <= 20 && trimmed.dropped_messages >= 1);
+
+  assert.deepEqual(JSON.parse(gpt.tokenSpansJson('hello world')), [[0, 5], [5, 11]]);
+  const prof = JSON.parse(
+    gpt.profileRequestJson(
+      JSON.stringify({
+        system: [{ type: 'text', text: 'Be brief.' }],
+        messages: [{ role: 'user', content: [{ type: 'text', text: 'Hello profile' }] }],
+      }),
+    ),
+  );
+  assert.ok(prof.total > 0 && prof.sections.length >= 2 && prof.estimated_cost);
+  const batchReqs = JSON.stringify([
+    { messages: [{ role: 'user', content: [{ type: 'text', text: 'hello '.repeat(15) }] }] },
+    { messages: [{ role: 'user', content: [{ type: 'text', text: 'world '.repeat(15) }] }] },
+  ]);
+  assert.equal(JSON.parse(gpt.countRequestsBatchJson(batchReqs)).length, 2);
+  assert.equal(
+    JSON.parse(
+      gpt.trimRequestsBatchJson(batchReqs, JSON.stringify({ max_tokens: 12, truncate_last: true })),
+    ).length,
+    2,
+  );
+  assert.equal(
+    JSON.parse(compareTextJson(JSON.stringify(['gpt-4o', 'claude-opus-5-5']), 'hello', false, JSON.stringify({ sort_by_cost: true }))).length,
+    2,
+  );
+  assert.equal(
+    JSON.parse(
+      compareRequestJson(
+        JSON.stringify(['gpt-4o', 'claude-opus-5-5']),
+        JSON.stringify({ messages: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }] }),
+        false,
+        JSON.stringify({ only_fitting: true }),
+      ),
+    ).length,
+    2,
+  );
 
   const stream = gpt.stream();
   try {

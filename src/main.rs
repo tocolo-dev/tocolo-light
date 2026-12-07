@@ -145,6 +145,8 @@ enum Command {
     },
     /// Count raw UTF-8. Omit the argument to read stdin exactly, including newlines.
     Text { model: String, text: Option<String> },
+    /// Return UTF-8 `[start, end]` byte spans for every token. Omit text to read stdin.
+    TokenSpans { model: String, text: Option<String> },
     /// Count a complete default single-user text prompt. Omit text to read stdin.
     UserMessage { model: String, text: Option<String> },
     /// Count a speech synthesis request with a preset voice. Omit text to read stdin.
@@ -437,6 +439,14 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         Command::Models => serde_json::to_value(models())?,
         Command::Text { model, text } => {
             serde_json::to_value(prepare(&model)?.text(&input_text(text)?)?)?
+        }
+        Command::TokenSpans { model, text } => {
+            let spans: Vec<[usize; 2]> = prepare(&model)?
+                .token_spans(&input_text(text)?)?
+                .into_iter()
+                .map(|r| [r.start, r.end])
+                .collect();
+            serde_json::to_value(spans)?
         }
         Command::SpeechRequest { model, text, voice } => {
             serde_json::to_value(prepare(&model)?.speech_request(&input_text(text)?, &voice)?)?

@@ -124,19 +124,9 @@ impl WordPiece {
     }
 
     fn count_serial(&self, text: &str) -> u64 {
-        let Some(raw) = &self.added_raw else {
-            return self.count_after_raw(text);
-        };
-        let mut total = 0u64;
-        raw.for_each_part(text, |is_added, start, end| {
-            if is_added {
-                total += 1;
-            } else {
-                total += self.count_after_raw(&text[start..end]);
-            }
-            true
-        });
-        total
+        AddedMatcher::count_with(self.added_raw.as_ref(), text, |seg, _| {
+            self.count_after_raw(seg)
+        })
     }
 
     fn count_after_raw(&self, segment: &str) -> u64 {
@@ -150,19 +140,9 @@ impl WordPiece {
         if normalized.is_empty() {
             return 0;
         }
-        let Some(norm_matcher) = &self.added_normalized else {
-            return self.count_pretokenized(&normalized);
-        };
-        let mut total = 0u64;
-        norm_matcher.for_each_part(&normalized, |is_added, start, end| {
-            if is_added {
-                total += 1;
-            } else {
-                total += self.count_pretokenized(&normalized[start..end]);
-            }
-            true
-        });
-        total
+        AddedMatcher::count_with(self.added_normalized.as_ref(), &normalized, |seg, _| {
+            self.count_pretokenized(seg)
+        })
     }
 
     /// Zero-allocation streaming ASCII WordPiece counter: handles `clean_text`, `lowercase`,
@@ -476,44 +456,19 @@ struct RawModel {
 
 #[cfg(feature = "parallel")]
 fn find_safe_ws_splits(text: &str, min_chunk_bytes: usize) -> Vec<usize> {
-    let n = text.len();
-    let threads = rayon::current_num_threads();
-    if threads <= 1 || n < min_chunk_bytes.saturating_mul(2) {
-        return Vec::new();
-    }
-    let chunks = threads.min(n / min_chunk_bytes).min(64);
-    if chunks < 2 {
-        return Vec::new();
-    }
-    let target_chunk = n / chunks;
-    let window = (target_chunk / 2).clamp(4_096, 32_768);
-    let bytes = text.as_bytes();
-    let mut splits = Vec::with_capacity(chunks + 1);
-    splits.push(0);
-    let mut next_target = target_chunk;
-    while next_target + (min_chunk_bytes / 2) < n {
-        let limit = (next_target + window).min(n - 1);
-        let mut found = None;
-        let mut pos = next_target.max(1);
+    crate::backends::find_parallel_splits(text, min_chunk_bytes, |bytes, start, limit| {
+        let mut pos = start;
         while pos < limit {
             if matches!(bytes[pos - 1], b' ' | b'\t' | b'\n' | b'\r')
                 && !matches!(bytes[pos], b' ' | b'\t' | b'\n' | b'\r')
                 && text.is_char_boundary(pos)
             {
-                found = Some(pos);
-                break;
+                return Some(pos);
             }
             pos += 1;
         }
-        if let Some(cut) = found {
-            splits.push(cut);
-            next_target = cut + target_chunk;
-        } else {
-            next_target += target_chunk;
-        }
-    }
-    splits.push(n);
-    splits
+        None
+    })
 }
 
 #[cfg(all(test, feature = "hf-tokenizers"))]

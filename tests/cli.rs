@@ -387,4 +387,13 @@ fn profile_and_count_dir_commands() {
     assert!(!over.status.success());
     let ov: Value = serde_json::from_slice(&over.stdout).unwrap();
     assert_eq!(ov["budget_fits"], false);
+
+    // 3. lexcount token-spans
+    let spans = cmd()
+        .args(["token-spans", "gpt-4o", "hello world"])
+        .output()
+        .unwrap();
+    assert!(spans.status.success());
+    let sv: Value = serde_json::from_slice(&spans.stdout).unwrap();
+    assert_eq!(sv, serde_json::json!([[0, 5], [5, 11]]));
 }

@@ -528,6 +528,9 @@ class Counter(_Handle):
                 _read(self._lib, error)
         return list(counts)
 
+    def fits(self, text, budget):
+        return self.count({"op": "fits", "text": text, "budget": budget})
+
     def truncate(self, text, budget):
         return self.count({"op": "truncate", "text": text, "budget": budget})
 

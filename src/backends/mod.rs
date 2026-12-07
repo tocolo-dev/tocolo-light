@@ -15,3 +15,40 @@ pub(crate) mod ranked;
 pub(crate) mod spm;
 pub(crate) mod unigram;
 pub(crate) mod wordpiece;
+
+/// Partition `text` into core-adaptive zero-crossing chunks for intra-document parallelism.
+/// Returns an empty vector in O(1) when running single-threaded (`threads <= 1`) or when
+/// `text` is shorter than `2 * min_chunk_bytes`.
+#[cfg(feature = "parallel")]
+pub(crate) fn find_parallel_splits(
+    text: &str,
+    min_chunk_bytes: usize,
+    find_cut: impl Fn(&[u8], usize, usize) -> Option<usize>,
+) -> Vec<usize> {
+    let n = text.len();
+    let threads = rayon::current_num_threads();
+    if threads <= 1 || n < min_chunk_bytes.saturating_mul(2) {
+        return Vec::new();
+    }
+    let chunks = threads.min(n / min_chunk_bytes).min(64);
+    if chunks < 2 {
+        return Vec::new();
+    }
+    let target_chunk = n / chunks;
+    let window = (target_chunk / 2).clamp(4_096, 32_768);
+    let bytes = text.as_bytes();
+    let mut splits = Vec::with_capacity(chunks + 1);
+    splits.push(0);
+    let mut next_target = target_chunk;
+    while next_target + (min_chunk_bytes / 2) < n {
+        let limit = (next_target + window).min(n.saturating_sub(1));
+        if let Some(cut) = find_cut(bytes, next_target.max(1), limit) {
+            splits.push(cut);
+            next_target = cut + target_chunk;
+        } else {
+            next_target += target_chunk;
+        }
+    }
+    splits.push(n);
+    splits
+}

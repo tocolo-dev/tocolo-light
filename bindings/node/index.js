@@ -123,23 +123,24 @@ export class CounterPool {
     this.#handle = out[0];
     finalizer.register(this, {close: this.#api.poolClose, handle: this.#handle}, this);
   }
+  #live() {
+    if (!this.#handle) throw new Error('closed pool');
+    return this.#handle;
+  }
   open(model, {exactText = false} = {}) {
     if (typeof model !== 'string' || model.includes('\0')) throw new Error('invalid model');
-    if (!this.#handle) throw new Error('closed pool');
     const out = [null];
-    const err = this.#api.poolOpen(this.#handle, model, Number(Boolean(exactText)), out);
+    const err = this.#api.poolOpen(this.#live(), model, Number(Boolean(exactText)), out);
     if (err) read(this.#api, err);
     return new Counter(model, {[pooled]: {api: this.#api, handle: out[0]}});
   }
   compareText(models, text, options = {}) {
-    if (!this.#handle) throw new Error('closed pool');
     const payload = buildComparePayload(models, { text }, options);
-    return read(this.#api, this.#api.poolCompare(this.#handle, payload));
+    return read(this.#api, this.#api.poolCompare(this.#live(), payload));
   }
   compareRequest(models, request, options = {}) {
-    if (!this.#handle) throw new Error('closed pool');
     const payload = buildComparePayload(models, { request }, options);
-    return read(this.#api, this.#api.poolCompare(this.#handle, payload));
+    return read(this.#api, this.#api.poolCompare(this.#live(), payload));
   }
   close() {
     if (this.#handle) {
@@ -290,6 +291,7 @@ export class Counter {
     if (error) read(this.#api, error);
     return Array.from(counts, Number);
   }
+  fits(text, budget) { return this.count({op: 'fits', text, budget}); }
   truncate(text, budget) { return this.count({op: 'truncate', text, budget}); }
   chunks(text, budget) { return this.count({op: 'chunks', text, budget}); }
   chunkWith(text, { maxTokens, overlapTokens = 0, boundary = 'token' }) {

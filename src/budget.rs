@@ -408,7 +408,16 @@ impl Counter {
                     } else {
                         let (mp, mt) =
                             self.fitting_prefix_counted(&text[start..], options.max_tokens)?;
-                        let s = snap_boundary(mp, options.boundary);
+                        if mp.is_empty() {
+                            return Err(Error::Invalid(
+                                "could not fit a nonempty prefix within the chunk budget".into(),
+                            ));
+                        }
+                        let s = if start + mp.len() == text.len() {
+                            mp
+                        } else {
+                            snap_boundary(mp, options.boundary)
+                        };
                         let t = if s.len() == mp.len() {
                             mt
                         } else {

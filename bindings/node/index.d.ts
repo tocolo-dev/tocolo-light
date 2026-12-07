@@ -114,6 +114,7 @@ export class Counter {
   static fromTokenizerBytes(name: string, format: TokenizerFormat, data: Uint8Array, options?: { pattern?: string; library?: string }): Counter;
   static fromTokenizerFile(name: string, format: TokenizerFormat, path: string, options?: { pattern?: string; library?: string }): Counter;
   stream(): StreamCounter;
+  fits(text:string, budget:number): boolean;
   truncate(text:string, budget:number): string;
   chunks(text:string, budget:number): string[];
   chunkWith(text:string, options:{maxTokens:number; overlapTokens?:number; boundary?:ChunkBoundary}): Chunk[];

@@ -248,6 +248,25 @@ fn chat_to_canonical(request: &ChatRequest) -> Result<Request, Error> {
 
 /// Count function/tool definitions using OpenAI Cookbook TypeScript-style schema rules
 /// for flat object schemas, extended recursively to nested objects/arrays/unions.
+/// Count the marginal body tokens of a single OpenAI tool definition (excluding the shared
+/// 12-token tools-namespace header counted once per request).
+pub(crate) fn count_single_tool_body(
+    counter: &Counter,
+    tool: &ToolDefinition,
+) -> Result<u64, Error> {
+    let desc = tool
+        .description
+        .as_deref()
+        .unwrap_or("")
+        .strip_suffix('.')
+        .unwrap_or_else(|| tool.description.as_deref().unwrap_or(""));
+    let mut n = 7 + counter.text_tokens(&format!("{}:{desc}", tool.name))?;
+    if let Some(params) = &tool.parameters {
+        n += count_schema_object(counter, params, true)?;
+    }
+    Ok(n)
+}
+
 pub(crate) fn count_tool_definitions(
     counter: &Counter,
     tools: &[ToolDefinition],
@@ -259,16 +278,7 @@ pub(crate) fn count_tool_definitions(
     crate::request::memoized_count(counter, "openai_tools", &key_bytes, || {
         let mut n = 12u64;
         for tool in tools {
-            let desc = tool
-                .description
-                .as_deref()
-                .unwrap_or("")
-                .strip_suffix('.')
-                .unwrap_or_else(|| tool.description.as_deref().unwrap_or(""));
-            n += 7 + counter.text_tokens(&format!("{}:{desc}", tool.name))?;
-            if let Some(params) = &tool.parameters {
-                n += count_schema_object(counter, params, true)?;
-            }
+            n += count_single_tool_body(counter, tool)?;
         }
         Ok(n)
     })

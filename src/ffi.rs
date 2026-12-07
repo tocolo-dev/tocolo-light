@@ -65,6 +65,10 @@ enum Request {
         planner: crate::BatchPlanner,
         order: crate::BatchOrder,
     },
+    Fits {
+        text: String,
+        budget: u64,
+    },
     Truncate {
         text: String,
         budget: u64,
@@ -212,6 +216,7 @@ fn dispatch(counter: &Counter, input: &str) -> Result<Value, Error> {
             max_cost_trillionths,
             order
         )?),
+        Request::Fits { text, budget } => json!(counter.fits(&text, budget)?),
         Request::Truncate { text, budget } => json!(counter.truncate(&text, budget)?),
         Request::Chunks { text, budget } => json!(counter.chunks(&text, budget)?),
         Request::ChunkWith { text, options } => json!(counter.chunk_with(&text, options)?),

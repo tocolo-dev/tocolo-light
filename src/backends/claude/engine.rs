@@ -76,45 +76,20 @@ pub(crate) fn count(text: &str, config: FamilyConfig, vocabulary: &Vocabulary) -
 /// normalization, and BOW/EOW state reset completely.
 #[cfg(feature = "parallel")]
 fn find_safe_claude_splits(text: &str, min_chunk_bytes: usize) -> Vec<usize> {
-    let n = text.len();
-    let threads = rayon::current_num_threads();
-    if threads <= 1 || n < min_chunk_bytes.saturating_mul(2) {
-        return Vec::new();
-    }
-    let chunks = threads.min(n / min_chunk_bytes).min(64);
-    if chunks < 2 {
-        return Vec::new();
-    }
-    let target_chunk = n / chunks;
-    let window = (target_chunk / 2).clamp(4_096, 32_768);
-    let bytes = text.as_bytes();
-    let mut splits = Vec::with_capacity(chunks + 1);
-    splits.push(0);
-    let mut next_target = target_chunk;
-    while next_target + (min_chunk_bytes / 2) < n {
-        let limit = (next_target + window).min(n - 1);
-        let mut found = None;
-        let mut pos = next_target.max(2);
+    crate::backends::find_parallel_splits(text, min_chunk_bytes, |bytes, start, limit| {
+        let mut pos = start.max(2);
         while pos < limit {
             if bytes[pos - 1] == b'\n'
                 && bytes[pos].is_ascii_alphabetic()
                 && bytes[pos - 2] < 0x80
                 && !matches!(bytes[pos - 2], b'\r' | b'\n' | b' ')
             {
-                found = Some(pos);
-                break;
+                return Some(pos);
             }
             pos += 1;
         }
-        if let Some(cut) = found {
-            splits.push(cut);
-            next_target = cut + target_chunk;
-        } else {
-            next_target += target_chunk;
-        }
-    }
-    splits.push(n);
-    splits
+        None
+    })
 }
 
 // Direct-mapped word cache, scoped to one normalized document.

@@ -1031,3 +1031,68 @@ fn large_doc_parallel_matches_serial_across_all_engines() {
         }
     }
 }
+
+#[test]
+fn profile_request_multi_tool_attribution_and_emoji_chunk_edge_case() {
+    use lexcount::{ContentPart, Message, Request, Role, ToolDefinition};
+
+    let c = Counter::new("gpt-4o", Options::default()).unwrap();
+    let tools: Vec<ToolDefinition> = (0..5)
+        .map(|i| ToolDefinition {
+            name: format!("tool_{i}"),
+            description: Some(format!("Tool number {i} description.")),
+            parameters: Some(serde_json::json!({
+                "type": "object",
+                "properties": { "q": { "type": "string" } },
+                "required": ["q"]
+            })),
+        })
+        .collect();
+    let req = Request {
+        system: Some(vec![ContentPart::Text {
+            text: "Be concise.".into(),
+        }]),
+        messages: vec![Message::text(Role::User, "Run a check.")],
+        tools,
+        response_format: None,
+    };
+    let prof = c.profile_request(&req, None).unwrap();
+    let sum_sections: u64 = prof.sections.iter().map(|s| s.tokens).sum();
+    assert_eq!(
+        sum_sections, prof.total,
+        "profile sections must sum to total without double-counting shared tool header"
+    );
+    assert!(
+        prof.sections
+            .iter()
+            .any(|s| s.kind == "framing" && s.tokens > 0),
+        "framing section should capture message and shared tool header overhead"
+    );
+
+    // Multi-byte UTF-8 emojis (each emoji > 1 token) with max_tokens=1 on >=1024-byte text
+    // must return Error::Invalid rather than panicking or looping in chunk_with_spans.
+    let emojis = "🚀".repeat(400);
+    assert!(matches!(
+        c.chunk_with(
+            &emojis,
+            lexcount::ChunkOptions {
+                max_tokens: 1,
+                overlap_tokens: 0,
+                boundary: lexcount::ChunkBoundary::Token,
+            },
+        ),
+        Err(lexcount::Error::Invalid(_))
+    ));
+    let chunks = c
+        .chunk_with(
+            &emojis,
+            lexcount::ChunkOptions {
+                max_tokens: 6,
+                overlap_tokens: 0,
+                boundary: lexcount::ChunkBoundary::Token,
+            },
+        )
+        .unwrap();
+    let joined: String = chunks.iter().map(|ch| ch.text).collect();
+    assert_eq!(joined, emojis);
+}

@@ -349,6 +349,8 @@ with Counter("claude-haiku-4-5-20251001") as haiku:
         assert haiku.anthropic_messages(row["request"])["tokens"] == row["tokens"]
 
 with Counter("gpt-4o", exact_text=True) as prof_c:
+    assert prof_c.fits("hello world", 2) is True
+    assert prof_c.fits("hello world", 1) is False
     prof = prof_c.profile_request(
         {
             "system": [{"type": "text", "text": "You are a helpful assistant."}],

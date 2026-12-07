@@ -157,7 +157,9 @@ impl Counter {
         }
 
         for (idx, tool) in request.tools.iter().enumerate() {
-            let tokens = openai::count_tool_definitions(self, std::slice::from_ref(tool))?;
+            // Use the marginal per-tool body cost so the shared tools-namespace header is
+            // never double-counted across multiple tools (residual header goes into `framing`).
+            let tokens = openai::count_single_tool_body(self, tool)?;
             let bd = CountBreakdown {
                 tools: tokens,
                 ..Default::default()

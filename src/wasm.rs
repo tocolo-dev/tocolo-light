@@ -495,6 +495,16 @@ impl WasmCounter {
         serde_json::to_string(&spans).map_err(error)
     }
 
+    #[wasm_bindgen(js_name = userMessageJson)]
+    pub fn user_message_json(&self, text: &str) -> Result<String, JsError> {
+        serde_json::to_string(&self.0.user_message(text).map_err(error)?).map_err(error)
+    }
+
+    #[wasm_bindgen(js_name = speechRequestJson)]
+    pub fn speech_request_json(&self, text: &str, voice: &str) -> Result<String, JsError> {
+        serde_json::to_string(&self.0.speech_request(text, voice).map_err(error)?).map_err(error)
+    }
+
     #[wasm_bindgen(js_name = trimRequestJson)]
     pub fn trim_request_json(
         &self,

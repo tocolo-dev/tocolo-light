@@ -257,6 +257,8 @@ media.close();
 const pool = new CounterPool(process.env.LEXCOUNT_TEST_CACHE ?? '.');
 const pooled = pool.open('gpt-4o',{exactText:true});
 assert.deepEqual(pooled.tokenSpans('hello world'), [[0, 5], [5, 11]]);
+assert.equal(pooled.fits('hello world', 2), true);
+assert.equal(pooled.fits('hello world', 1), false);
 const batchReqs = [
   { messages: [{ role: 'user', content: [{ type: 'text', text: 'hello '.repeat(20) }] }] },
   { messages: [{ role: 'user', content: [{ type: 'text', text: 'world '.repeat(20) }] }] },

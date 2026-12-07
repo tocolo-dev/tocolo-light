@@ -1,0 +1,46 @@
+# frozen_string_literal: true
+
+$LOAD_PATH.unshift(File.expand_path("../bindings/ruby/lib", __dir__))
+require "lexcount"
+
+def assert(cond, msg = "assertion failed")
+  raise msg unless cond
+end
+
+models = Lexcount.models
+assert(models.any? { |m| m["id"] == "gpt-4o" }, "missing gpt-4o")
+assert(Lexcount.model_info("gpt-4o")["limits"]["context_window"] == 128_000)
+
+Lexcount::Counter.open("gpt-4o", exact_text: true) do |c|
+  assert(c.text("hello world")["tokens"] == 2)
+  assert(c.text("")["tokens"] == 0)
+  assert(c.text_batch(["", "hello world", "こんにちは"])[0, 2] == [0, 2])
+  assert(c.fits("hello world", 2) == true)
+  assert(c.fits("hello world", 1) == false)
+  assert(c.truncate("hello world", 1) == "hello")
+  assert(c.token_spans("hello world") == [[0, 5], [5, 11]])
+
+  prof = c.profile_request({
+    system: [{ type: "text", text: "Be brief." }],
+    messages: [{ role: "user", content: [{ type: "text", text: "Hello Ruby!" }] }]
+  })
+  assert(prof["total"] > 0 && prof["sections"].length >= 2 && prof["estimated_cost"])
+
+  c.stream do |s|
+    assert(s.push("hello") == 1)
+    assert(s.push(" world") == 2)
+    assert(s.tokens == 2)
+    assert(s.finish["tokens"] == 2)
+  end
+end
+
+cmp = Lexcount.compare_text(["gpt-4o", "claude-opus-5-5"], "hello world", sort_by_cost: true)
+assert(cmp.length == 2 && cmp.all? { |r| r["tokens"] > 0 })
+
+pool = Lexcount::CounterPool.new(".")
+pc = pool.open("gpt-4o", exact_text: true)
+assert(pc.text("hello world")["tokens"] == 2)
+pc.close
+pool.close
+
+puts "Ruby native binding passed"

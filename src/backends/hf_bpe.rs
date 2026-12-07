@@ -298,6 +298,29 @@ impl AddedMatcher {
             f(false, cursor, text.len());
         }
     }
+
+    /// Count tokens in `text` by counting each added-token match as 1 and delegating
+    /// intervening plain segments `(slice, start_offset)` to `count_segment`.
+    #[inline]
+    pub(crate) fn count_with(
+        matcher: Option<&Self>,
+        text: &str,
+        mut count_segment: impl FnMut(&str, usize) -> u64,
+    ) -> u64 {
+        let Some(m) = matcher else {
+            return count_segment(text, 0);
+        };
+        let mut total = 0u64;
+        m.for_each_part(text, |is_added, start, end| {
+            if is_added {
+                total += 1;
+            } else {
+                total += count_segment(&text[start..end], start);
+            }
+            true
+        });
+        total
+    }
 }
 
 #[inline]
@@ -778,19 +801,9 @@ impl ByteLevelBpe {
     }
 
     fn count_serial(&self, text: &str) -> u64 {
-        let Some(raw) = &self.added_raw else {
-            return self.count_after_raw(text);
-        };
-        let mut total = 0u64;
-        raw.for_each_part(text, |is_added, start, end| {
-            if is_added {
-                total += 1;
-            } else {
-                total += self.count_after_raw(&text[start..end]);
-            }
-            true
-        });
-        total
+        AddedMatcher::count_with(self.added_raw.as_ref(), text, |seg, _| {
+            self.count_after_raw(seg)
+        })
     }
 
     fn count_after_raw(&self, segment: &str) -> u64 {
@@ -808,19 +821,9 @@ impl ByteLevelBpe {
         if normalized.is_empty() {
             return 0;
         }
-        let Some(norm_matcher) = &self.added_normalized else {
-            return self.count_pretokenized(&normalized);
-        };
-        let mut total = 0u64;
-        norm_matcher.for_each_part(&normalized, |is_added, start, end| {
-            if is_added {
-                total += 1;
-            } else {
-                total += self.count_pretokenized(&normalized[start..end]);
-            }
-            true
-        });
-        total
+        AddedMatcher::count_with(self.added_normalized.as_ref(), &normalized, |seg, _| {
+            self.count_pretokenized(seg)
+        })
     }
 
     fn count_pretokenized(&self, text: &str) -> u64 {
@@ -911,7 +914,7 @@ impl ByteLevelBpe {
                     *isolated_gaps,
                     gpt2_bytelevel_ascii_next_safe,
                 ),
-                AsciiFastPath::None => self.count_regex_fallback(text, regex, *isolated_gaps),
+                AsciiFastPath::None => self.count_regex_matches(text, regex, *isolated_gaps),
             };
         }
         let mut total = 0u64;
@@ -969,7 +972,7 @@ impl ByteLevelBpe {
         total
     }
 
-    fn count_regex_fallback(&self, text: &str, regex: &Regex, isolated_gaps: bool) -> u64 {
+    fn count_regex_matches(&self, text: &str, regex: &Regex, isolated_gaps: bool) -> u64 {
         let bytes = text.as_bytes();
         let mut pos = 0usize;
         let mut total = 0u64;
@@ -1026,73 +1029,81 @@ impl ByteLevelBpe {
 
     /// Heap-based fallback for pieces > 64 bytes, matching `tokenizers::models::bpe::Word::merge_all`.
     fn merge_large(&self, bytes: &[u8]) -> usize {
-        const NONE: u32 = u32::MAX;
-        struct Sym {
-            id: u32,
-            prev: u32,
-            next: u32,
-            alive: bool,
-        }
-        let n = bytes.len();
-        let mut syms = Vec::with_capacity(n);
-        for (i, &b) in bytes.iter().enumerate() {
-            let idx = i as u32;
-            syms.push(Sym {
-                id: self.byte_ids[b as usize],
-                prev: idx.wrapping_sub(1),
-                next: if i + 1 < n { idx + 1 } else { NONE },
-                alive: true,
-            });
-        }
-        let mut heap: BinaryHeap<Reverse<(u32, u32, u32)>> = BinaryHeap::with_capacity(n);
-        for i in 0..n - 1 {
-            if let Some((rank, mid)) = self.merges.get(syms[i].id, syms[i + 1].id) {
-                heap.push(Reverse((rank, i as u32, mid)));
-            }
-        }
-        let mut count = n;
-        while let Some(Reverse((_, pos, new_id))) = heap.pop() {
-            let p = pos as usize;
-            if !syms[p].alive {
-                continue;
-            }
-            let next_pos = syms[p].next;
-            if next_pos == NONE {
-                continue;
-            }
-            let np = next_pos as usize;
-            if !syms[np].alive {
-                continue;
-            }
-            if self
-                .merges
-                .get(syms[p].id, syms[np].id)
-                .is_none_or(|(_, mid)| mid != new_id)
-            {
-                continue;
-            }
-            syms[p].id = new_id;
-            syms[np].alive = false;
-            let after = syms[np].next;
-            syms[p].next = after;
-            if after != NONE {
-                syms[after as usize].prev = pos;
-            }
-            count -= 1;
-            let prev = syms[p].prev;
-            if prev != NONE
-                && let Some((rank, mid)) = self.merges.get(syms[prev as usize].id, new_id)
-            {
-                heap.push(Reverse((rank, prev, mid)));
-            }
-            if after != NONE
-                && let Some((rank, mid)) = self.merges.get(new_id, syms[after as usize].id)
-            {
-                heap.push(Reverse((rank, pos, mid)));
-            }
-        }
-        count
+        let ids: Vec<u32> = bytes.iter().map(|&b| self.byte_ids[b as usize]).collect();
+        merge_large_ids(&self.merges, &ids)
     }
+}
+
+/// Heap-based BPE merge counter shared by `ByteLevelBpe` and `MetaspaceBpe` for pieces > 64 symbols.
+pub(crate) fn merge_large_ids(merges: &MergeTable, initial: &[u32]) -> usize {
+    const NONE: u32 = u32::MAX;
+    let n = initial.len();
+    if n <= 1 {
+        return n;
+    }
+    struct HeapSym {
+        id: u32,
+        prev: u32,
+        next: u32,
+        alive: bool,
+    }
+    let mut syms = Vec::with_capacity(n);
+    for (i, &id) in initial.iter().enumerate() {
+        let idx = i as u32;
+        syms.push(HeapSym {
+            id,
+            prev: idx.wrapping_sub(1),
+            next: if i + 1 < n { idx + 1 } else { NONE },
+            alive: true,
+        });
+    }
+    let mut heap: BinaryHeap<Reverse<(u32, u32, u32)>> = BinaryHeap::with_capacity(n);
+    for i in 0..n - 1 {
+        if let Some((rank, mid)) = merges.get(syms[i].id, syms[i + 1].id) {
+            heap.push(Reverse((rank, i as u32, mid)));
+        }
+    }
+    let mut count = n;
+    while let Some(Reverse((_, pos, new_id))) = heap.pop() {
+        let p = pos as usize;
+        if !syms[p].alive {
+            continue;
+        }
+        let next_pos = syms[p].next;
+        if next_pos == NONE {
+            continue;
+        }
+        let np = next_pos as usize;
+        if !syms[np].alive {
+            continue;
+        }
+        if merges
+            .get(syms[p].id, syms[np].id)
+            .is_none_or(|(_, mid)| mid != new_id)
+        {
+            continue;
+        }
+        syms[p].id = new_id;
+        syms[np].alive = false;
+        let after = syms[np].next;
+        syms[p].next = after;
+        if after != NONE {
+            syms[after as usize].prev = pos;
+        }
+        count -= 1;
+        let prev = syms[p].prev;
+        if prev != NONE
+            && let Some((rank, mid)) = merges.get(syms[prev as usize].id, new_id)
+        {
+            heap.push(Reverse((rank, prev, mid)));
+        }
+        if after != NONE
+            && let Some((rank, mid)) = merges.get(new_id, syms[after as usize].id)
+        {
+            heap.push(Reverse((rank, pos, mid)));
+        }
+    }
+    count
 }
 
 /// Zero-allocation recursive stage runner for chained `Split` / `Digits` pre-tokenizers.
