@@ -1,7 +1,8 @@
 /target
+/dist/
 __pycache__/
 *.pyc
+*.egg-info/
 node_modules/
-/dist/
 .ruff_cache/
 .DS_Store

@@ -5,6 +5,7 @@
 //! Also provides the pure-Rust SentencePiece `PrecompiledCharsmap` double-array trie
 //! normalizer shared with the native HF-Unigram backend.
 use crate::Error;
+use crate::backends::SP_BYTES;
 use crate::backends::hf_bpe::{
     AddedFlags, AddedMatcher, MergeTable, PieceSet, RawAddedToken, RawMerge,
 };
@@ -18,7 +19,6 @@ use unicode_segmentation::UnicodeSegmentation;
 const NONE: u32 = u32::MAX;
 const SMALL_CHUNK_MAX_SYMS: usize = 64;
 const VERIFIED_SINGLE_MAX_BYTES: usize = 32;
-const SP_BYTES: &[u8; 3] = "▁".as_bytes().first_chunk::<3>().unwrap();
 
 /// Pure-Rust decoder & normalizer for SentencePiece binary `precompiled_charsmap`
 /// (Darts DoubleArray trie + NUL-terminated UTF-8 replacement pool).

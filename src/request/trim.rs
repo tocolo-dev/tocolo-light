@@ -30,6 +30,7 @@ pub struct TrimOptions {
     /// Tokens reserved for model output; input must fit within `max_tokens - reserved_output`.
     #[serde(default)]
     pub reserved_output: u64,
+    /// Turn-dropping strategy (`drop_oldest` or `keep_first_and_last`).
     #[serde(default)]
     pub strategy: TrimStrategy,
     /// Keep an assistant message with `tool_calls` grouped with its following `tool` responses
@@ -45,9 +46,13 @@ pub struct TrimOptions {
 /// Result of trimming a [`Request`] to fit within a token budget.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct TrimResult {
+    /// Trimmed request that fits within the input budget.
     pub request: Request,
+    /// Token count and breakdown of the trimmed request.
     pub count: RequestCount,
+    /// Number of messages dropped during trimming.
     pub dropped_messages: usize,
+    /// True if the final remaining message's text was truncated to fit.
     pub truncated_last: bool,
 }
 

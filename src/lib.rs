@@ -8,6 +8,7 @@
 //! assert_eq!((result.tokens, result.quality), (2, Quality::Exact));
 //! # Ok::<(), lexcount::Error>(())
 //! ```
+#![warn(missing_docs)]
 pub mod request;
 pub use request::{
     AnthropicMessages, ChatRequest, ContentPart, CountBreakdown, GeminiRequest, Message, Request,
@@ -16,6 +17,7 @@ pub use request::{
 };
 mod budget;
 #[cfg(all(any(feature = "wasm", feature = "wasm-slim"), target_arch = "wasm32"))]
+#[allow(missing_docs)]
 mod wasm;
 pub use budget::{
     Batch, BatchOrder, BatchPlanner, Chunk, ChunkBoundary, ChunkOptions, CompareOptions,
@@ -40,6 +42,7 @@ use backends::{
     wordpiece,
 };
 #[cfg(feature = "ffi")]
+#[allow(missing_docs)]
 mod ffi;
 #[cfg(feature = "native-spm")]
 struct Spm(sentencepiece::SentencePieceProcessor);
@@ -78,43 +81,70 @@ use std::{borrow::Cow, path::Path, sync::Arc};
 #[cfg(feature = "hf-tokenizers")]
 use tokenizers::Tokenizer;
 
+/// Errors returned by counter construction, artifact verification, and counting operations.
+#[non_exhaustive]
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    /// Model identifier was not found in the catalog.
     #[error("unknown model: {0}")]
     UnknownModel(String),
+    /// Exact text tokenization was requested (`exact_text: true`), but only a proxy or fallback is available.
     #[error("exact text tokenizer unavailable: {0}")]
     ExactUnavailable(String),
+    /// Tokenizer artifact is missing, unreadable, or failed byte-length / SHA-256 verification.
     #[error("invalid tokenizer artifact: {0}")]
     Artifact(String),
+    /// Underlying tokenizer engine failed to process the input.
     #[error("tokenization failed: {0}")]
     Tokenization(String),
+    /// Requested modality, detail level, format, or operation is not supported for this model or build.
     #[error("unsupported input or detail: {0}")]
     Unsupported(String),
+    /// Caller-supplied input, JSON payload, file header, or parameter is invalid.
     #[error("invalid input: {0}")]
     Invalid(String),
+    /// Filesystem I/O error.
     #[error(transparent)]
     Io(#[from] std::io::Error),
 }
 
+/// Configuration options for [`Counter::new`].
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Options<'a> {
     /// Directory containing verified tokenizer artifacts named by SHA-256.
     pub cache: Option<&'a Path>,
-    /// Reject text proxies when preparing the counter.
+    /// Reject text proxies and dated-snapshot fallbacks when preparing the counter.
     pub exact_text: bool,
 }
 
+/// Epistemic fidelity tier reported alongside every token count.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum Quality {
+    /// Exact token count from the model's official or pinned checkpoint tokenizer.
     Exact,
+    /// Empirical reconstruction, hosted-route estimate, snapshot fallback, or calibrated proxy.
     Estimate,
+    /// Deterministic vendor-documented multimodal sizing formula (image tiles/patches, audio rate, PDF pages).
     Formula,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+impl std::fmt::Display for Quality {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Exact => "exact",
+            Self::Estimate => "estimate",
+            Self::Formula => "formula",
+        })
+    }
+}
+
+/// Token count result annotated with fidelity [`Quality`] and counting `method`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Count {
+    /// Number of tokens counted.
     pub tokens: u64,
+    /// Fidelity tier of the count (`exact`, `formula`, or `estimate`).
     pub quality: Quality,
     /// Encoding, pinned file hash, or calculation used to obtain the count.
     pub method: String,
@@ -160,12 +190,16 @@ fn claude_engine(id: &str) -> (Engine, &'static str) {
 }
 
 /// Tokenizer format accepted by [`Counter::from_tokenizer_bytes`] and [`Counter::from_tokenizer_file`].
+#[non_exhaustive]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CustomFormat {
     /// Hugging Face `tokenizer.json`.
     HuggingFaceJson,
     /// OpenAI / provider `.tiktoken` base64 rank file with an explicit pre-tokenization regex.
-    Tiktoken { pattern: String },
+    Tiktoken {
+        /// Pre-tokenization regex pattern applied before BPE rank merging.
+        pattern: String,
+    },
     /// Mistral `tekken.json`.
     Tekken,
     /// Google SentencePiece `.model` protobuf.
@@ -190,6 +224,7 @@ impl CustomFormat {
     }
 }
 
+/// Immutable, thread-safe (`Send + Sync`), offline token counter bound to a resolved model.
 #[derive(Clone)]
 pub struct Counter {
     model: Cow<'static, Model>,
@@ -490,44 +525,20 @@ impl Counter {
         let digest = format!("{:x}", Sha256::digest(bytes));
         let (engine, fmt_label) = match format {
             CustomFormat::HuggingFaceJson => (load_hf_json_engine(bytes, None)?, "tokenizer.json"),
-            CustomFormat::Tiktoken { pattern } => {
-                let synthetic = Artifact {
-                    format: Some("tiktoken".into()),
-                    pattern: Some(pattern),
-                    chunking: None,
-                    ordinary_vocab_size: None,
-                    url: None,
-                    revision: String::new(),
-                    sha256: digest.clone(),
-                    bytes: bytes.len() as u64,
-                    license: "custom".into(),
-                    user_template: None,
-                    speech_voices: None,
-                };
-                (
-                    Engine::Ranked(Box::new(ranked::load(bytes, &synthetic)?)),
-                    "tiktoken",
-                )
-            }
-            CustomFormat::Tekken => {
-                let synthetic = Artifact {
-                    format: Some("tekken".into()),
-                    pattern: None,
-                    chunking: None,
-                    ordinary_vocab_size: None,
-                    url: None,
-                    revision: String::new(),
-                    sha256: digest.clone(),
-                    bytes: bytes.len() as u64,
-                    license: "custom".into(),
-                    user_template: None,
-                    speech_voices: None,
-                };
-                (
-                    Engine::Ranked(Box::new(ranked::load(bytes, &synthetic)?)),
-                    "tekken",
-                )
-            }
+            CustomFormat::Tiktoken { pattern } => (
+                Engine::Ranked(Box::new(ranked::load(
+                    bytes,
+                    &synthetic_ranked_artifact("tiktoken", Some(pattern), &digest, bytes.len()),
+                )?)),
+                "tiktoken",
+            ),
+            CustomFormat::Tekken => (
+                Engine::Ranked(Box::new(ranked::load(
+                    bytes,
+                    &synthetic_ranked_artifact("tekken", None, &digest, bytes.len()),
+                )?)),
+                "tekken",
+            ),
             CustomFormat::SentencePiece => {
                 #[cfg(any(feature = "native-spm", feature = "portable-spm"))]
                 {
@@ -565,6 +576,7 @@ impl Counter {
         })
     }
 
+    /// Construct a counter directly from a local tokenizer file on disk.
     #[cfg(feature = "fs")]
     pub fn from_tokenizer_file(
         name: &str,
@@ -602,6 +614,8 @@ impl Counter {
         }
     }
 
+    /// Catalog metadata for the resolved model backing this counter.
+    #[must_use]
     pub fn model(&self) -> &Model {
         self.model.as_ref()
     }
@@ -776,11 +790,42 @@ impl Counter {
         )
     }
 
+    /// Descriptive identifier of the active text counting backend or artifact hash.
+    #[must_use]
     pub fn text_method(&self) -> &str {
         &self.method
     }
 
+    /// Fidelity [`Quality`] tier of the active text counting backend.
+    #[must_use]
     pub fn text_quality(&self) -> Quality {
         self.quality
     }
 }
+
+fn synthetic_ranked_artifact(
+    format: &str,
+    pattern: Option<String>,
+    digest: &str,
+    byte_len: usize,
+) -> Artifact {
+    Artifact {
+        format: Some(format.into()),
+        pattern,
+        chunking: None,
+        ordinary_vocab_size: None,
+        url: None,
+        revision: String::new(),
+        sha256: digest.to_owned(),
+        bytes: byte_len as u64,
+        license: "custom".into(),
+        user_template: None,
+        speech_voices: None,
+    }
+}
+
+const _: fn() = || {
+    fn assert_send_sync<T: Send + Sync>() {}
+    assert_send_sync::<Counter>();
+    assert_send_sync::<OwnedStreamCounter>();
+};

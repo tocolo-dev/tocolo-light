@@ -2,9 +2,13 @@
 name = "lexcount"
 version = "2.0.0"
 edition = "2024"
+rust-version = "1.91"
 license = "MIT"
-description = "Offline model-aware text token counting and multimodal input estimation"
+readme = "README.md"
+description = "Offline model-aware text token counting, request budgeting, prompt profiling, and cost estimation"
 documentation = "https://docs.rs/lexcount"
+keywords = ["tokenizer", "llm", "tokens", "bpe", "ai"]
+categories = ["text-processing", "algorithms", "development-tools"]
 include = [
     "/src/**",
     "/data/*.json",

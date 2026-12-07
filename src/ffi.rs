@@ -308,6 +308,28 @@ fn trap<T>(f: impl FnOnce() -> Result<T, Error>) -> Result<T, Error> {
         .map_err(|_| Error::Invalid("internal tokenizer failure".into()))?
 }
 
+fn json_result(f: impl FnOnce() -> Result<Value, Error>) -> *mut c_char {
+    match trap(f) {
+        Ok(v) => output(v),
+        Err(e) => output(json!({"error": e.to_string()})),
+    }
+}
+
+unsafe fn opt_string<'a>(p: *const c_char) -> Result<Option<&'a str>, Error> {
+    if p.is_null() {
+        Ok(None)
+    } else {
+        Ok(Some(unsafe { string(p)? }))
+    }
+}
+
+unsafe fn parse_custom_format(
+    format: *const c_char,
+    pattern: *const c_char,
+) -> Result<CustomFormat, Error> {
+    CustomFormat::parse(unsafe { string(format)? }, unsafe { opt_string(pattern)? })
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn lexcount_v2_abi_version() -> u32 {
     2
@@ -320,16 +342,11 @@ pub unsafe extern "C" fn lexcount_v2_open(
     strict: u8,
     handle: *mut *mut Counter,
 ) -> *mut c_char {
-    match trap(|| {
-        if handle.is_null() {
-            return Err(Error::Invalid("missing handle destination".into()));
-        }
-        unsafe { *handle = ptr::null_mut() };
-        let cache = if cache.is_null() {
-            None
-        } else {
-            Some(Path::new(unsafe { string(cache)? }))
-        };
+    status(trap(|| {
+        let dest = unsafe { handle.as_mut() }
+            .ok_or_else(|| Error::Invalid("missing handle destination".into()))?;
+        *dest = ptr::null_mut();
+        let cache = unsafe { opt_string(cache)? }.map(Path::new);
         let counter = Counter::new(
             unsafe { string(id)? },
             Options {
@@ -337,12 +354,9 @@ pub unsafe extern "C" fn lexcount_v2_open(
                 exact_text: strict != 0,
             },
         )?;
-        unsafe { *handle = Box::into_raw(Box::new(counter)) };
+        *dest = Box::into_raw(Box::new(counter));
         Ok(())
-    }) {
-        Ok(()) => ptr::null_mut(),
-        Err(e) => output(json!({"error":e.to_string()})),
-    }
+    }))
 }
 
 #[unsafe(no_mangle)]
@@ -358,12 +372,7 @@ pub unsafe extern "C" fn lexcount_v2_open_tokenizer_bytes(
         let dest = unsafe { handle.as_mut() }
             .ok_or_else(|| Error::Invalid("missing handle destination".into()))?;
         *dest = ptr::null_mut();
-        let pat = if pattern.is_null() {
-            None
-        } else {
-            Some(unsafe { string(pattern)? })
-        };
-        let fmt = CustomFormat::parse(unsafe { string(format)? }, pat)?;
+        let fmt = unsafe { parse_custom_format(format, pattern)? };
         let bytes = unsafe { buffer(data, len)? };
         let counter = Counter::from_tokenizer_bytes(unsafe { string(name)? }, fmt, bytes)?;
         *dest = Box::into_raw(Box::new(counter));
@@ -383,12 +392,7 @@ pub unsafe extern "C" fn lexcount_v2_open_tokenizer_file(
         let dest = unsafe { handle.as_mut() }
             .ok_or_else(|| Error::Invalid("missing handle destination".into()))?;
         *dest = ptr::null_mut();
-        let pat = if pattern.is_null() {
-            None
-        } else {
-            Some(unsafe { string(pattern)? })
-        };
-        let fmt = CustomFormat::parse(unsafe { string(format)? }, pat)?;
+        let fmt = unsafe { parse_custom_format(format, pattern)? };
         let counter = Counter::from_tokenizer_file(
             unsafe { string(name)? },
             fmt,
@@ -401,7 +405,7 @@ pub unsafe extern "C" fn lexcount_v2_open_tokenizer_file(
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn lexcount_v2_counter_info(handle: *const Counter) -> *mut c_char {
-    match trap(|| {
+    json_result(|| {
         let counter =
             unsafe { handle.as_ref() }.ok_or_else(|| Error::Invalid("closed counter".into()))?;
         Ok(json!({
@@ -409,10 +413,7 @@ pub unsafe extern "C" fn lexcount_v2_counter_info(handle: *const Counter) -> *mu
             "quality": counter.text_quality(),
             "method": counter.text_method(),
         }))
-    }) {
-        Ok(v) => output(v),
-        Err(e) => output(json!({"error":e.to_string()})),
-    }
+    })
 }
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn lexcount_v2_pool_new(
@@ -457,14 +458,11 @@ pub unsafe extern "C" fn lexcount_v2_count(
     handle: *const Counter,
     request: *const c_char,
 ) -> *mut c_char {
-    match trap(|| {
+    json_result(|| {
         let counter =
             unsafe { handle.as_ref() }.ok_or_else(|| Error::Invalid("closed counter".into()))?;
         dispatch(counter, unsafe { string(request)? })
-    }) {
-        Ok(v) => output(v),
-        Err(e) => output(json!({"error":e.to_string()})),
-    }
+    })
 }
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn lexcount_v2_close(handle: *mut Counter) {
@@ -485,23 +483,13 @@ pub unsafe extern "C" fn lexcount_v2_text(
     utf8: *const u8,
     len: usize,
 ) -> *mut c_char {
-    match trap(|| {
+    json_result(|| {
         let counter =
             unsafe { handle.as_ref() }.ok_or_else(|| Error::Invalid("closed counter".into()))?;
-        let bytes = if len == 0 {
-            &[]
-        } else {
-            if utf8.is_null() || len > isize::MAX as usize {
-                return Err(Error::Invalid("invalid text buffer".into()));
-            }
-            unsafe { std::slice::from_raw_parts(utf8, len) }
-        };
-        let text = std::str::from_utf8(bytes).map_err(|e| Error::Invalid(e.to_string()))?;
+        let text = std::str::from_utf8(unsafe { buffer(utf8, len)? })
+            .map_err(|e| Error::Invalid(e.to_string()))?;
         Ok(json!(counter.text(text)?))
-    }) {
-        Ok(v) => output(v),
-        Err(e) => output(json!({"error":e.to_string()})),
-    }
+    })
 }
 
 unsafe fn buffer<'a>(p: *const u8, len: usize) -> Result<&'a [u8], Error> {
@@ -591,13 +579,12 @@ pub extern "C" fn lexcount_v2_artifacts() -> *mut c_char {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn lexcount_v2_model_info(id: *const c_char) -> *mut c_char {
-    match trap(|| {
+    json_result(|| {
         let id = unsafe { string(id)? };
-        crate::model(id).ok_or_else(|| Error::UnknownModel(id.into()))
-    }) {
-        Ok(model) => output(json!(model)),
-        Err(e) => output(json!({"error":e.to_string()})),
-    }
+        Ok(json!(
+            crate::model(id).ok_or_else(|| Error::UnknownModel(id.into()))?
+        ))
+    })
 }
 
 #[derive(Deserialize)]
@@ -626,7 +613,7 @@ pub unsafe extern "C" fn lexcount_v2_media(
     len: usize,
     options: *const c_char,
 ) -> *mut c_char {
-    match trap(|| {
+    json_result(|| {
         let counter =
             unsafe { handle.as_ref() }.ok_or_else(|| Error::Invalid("closed counter".into()))?;
         let bytes = unsafe { buffer(data, len)? };
@@ -641,10 +628,7 @@ pub unsafe extern "C" fn lexcount_v2_media(
             } => json!(counter.audio_bytes(bytes, direction, allow_resample)?),
             Media::Pdf {} => json!(counter.pdf_bytes(bytes)?),
         })
-    }) {
-        Ok(value) => output(value),
-        Err(e) => output(json!({"error":e.to_string()})),
-    }
+    })
 }
 
 #[unsafe(no_mangle)]
@@ -699,7 +683,7 @@ pub unsafe extern "C" fn lexcount_v2_stream_tokens(
 pub unsafe extern "C" fn lexcount_v2_stream_stats(
     stream: *const OwnedStreamCounter,
 ) -> *mut c_char {
-    match trap(|| {
+    json_result(|| {
         let stream =
             unsafe { stream.as_ref() }.ok_or_else(|| Error::Invalid("closed stream".into()))?;
         let count = stream.snapshot()?;
@@ -710,10 +694,7 @@ pub unsafe extern "C" fn lexcount_v2_stream_stats(
             "total_bytes": stream.total_bytes(),
             "chunk_count": stream.chunk_count(),
         }))
-    }) {
-        Ok(v) => output(v),
-        Err(e) => output(json!({"error": e.to_string()})),
-    }
+    })
 }
 
 #[unsafe(no_mangle)]
@@ -721,35 +702,25 @@ pub unsafe extern "C" fn lexcount_v2_stream_cost(
     stream: *const OwnedStreamCounter,
     prices_json: *const c_char,
 ) -> *mut c_char {
-    match trap(|| {
+    json_result(|| {
         let stream =
             unsafe { stream.as_ref() }.ok_or_else(|| Error::Invalid("closed stream".into()))?;
-        let sheet = if prices_json.is_null() {
-            None
-        } else {
-            Some(crate::PriceSheet::from_json(unsafe {
-                string(prices_json)?
-            })?)
-        };
+        let sheet = unsafe { opt_string(prices_json)? }
+            .map(crate::PriceSheet::from_json)
+            .transpose()?;
         Ok(json!(stream.estimate_output_cost(sheet.as_ref())?))
-    }) {
-        Ok(v) => output(v),
-        Err(e) => output(json!({"error": e.to_string()})),
-    }
+    })
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn lexcount_v2_stream_finish(
     stream: *const OwnedStreamCounter,
 ) -> *mut c_char {
-    match trap(|| {
+    json_result(|| {
         let stream =
             unsafe { stream.as_ref() }.ok_or_else(|| Error::Invalid("closed stream".into()))?;
         Ok(json!(stream.snapshot()?))
-    }) {
-        Ok(v) => output(v),
-        Err(e) => output(json!({"error": e.to_string()})),
-    }
+    })
 }
 
 #[derive(Deserialize)]
@@ -786,49 +757,30 @@ fn run_compare(
         only_fitting: req.only_fitting,
         sort_by_cost: req.sort_by_cost,
     };
+    let open_all = || -> Result<Vec<Counter>, Error> {
+        req.models
+            .iter()
+            .map(|id| {
+                Counter::new(
+                    id,
+                    Options {
+                        cache: req.cache.as_deref(),
+                        exact_text: req.exact_text,
+                    },
+                )
+            })
+            .collect()
+    };
+    let ids: Vec<&str> = req.models.iter().map(String::as_str).collect();
     match (req.text.as_deref(), req.request.as_ref()) {
-        (Some(text), None) => {
-            if let Some(p) = pool {
-                let ids: Vec<&str> = req.models.iter().map(String::as_str).collect();
-                p.compare_text(&ids, text, req.exact_text, opts)
-            } else {
-                let counters: Vec<Counter> = req
-                    .models
-                    .iter()
-                    .map(|id| {
-                        Counter::new(
-                            id,
-                            Options {
-                                cache: req.cache.as_deref(),
-                                exact_text: req.exact_text,
-                            },
-                        )
-                    })
-                    .collect::<Result<_, _>>()?;
-                crate::compare_text(&counters, text, opts)
-            }
-        }
-        (None, Some(request)) => {
-            if let Some(p) = pool {
-                let ids: Vec<&str> = req.models.iter().map(String::as_str).collect();
-                p.compare_request(&ids, request, req.exact_text, opts)
-            } else {
-                let counters: Vec<Counter> = req
-                    .models
-                    .iter()
-                    .map(|id| {
-                        Counter::new(
-                            id,
-                            Options {
-                                cache: req.cache.as_deref(),
-                                exact_text: req.exact_text,
-                            },
-                        )
-                    })
-                    .collect::<Result<_, _>>()?;
-                crate::compare_request(&counters, request, opts)
-            }
-        }
+        (Some(text), None) => match pool {
+            Some(p) => p.compare_text(&ids, text, req.exact_text, opts),
+            None => crate::compare_text(&open_all()?, text, opts),
+        },
+        (None, Some(request)) => match pool {
+            Some(p) => p.compare_request(&ids, request, req.exact_text, opts),
+            None => crate::compare_request(&open_all()?, request, opts),
+        },
         _ => Err(Error::Invalid(
             "compare requires exactly one of `text` or `request`".into(),
         )),
@@ -837,14 +789,11 @@ fn run_compare(
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn lexcount_v2_compare(options_json: *const c_char) -> *mut c_char {
-    match trap(|| {
+    json_result(|| {
         let req: CompareFfiRequest = serde_json::from_str(unsafe { string(options_json)? })
             .map_err(|e| Error::Invalid(e.to_string()))?;
         Ok(json!(run_compare(None, req)?))
-    }) {
-        Ok(v) => output(v),
-        Err(e) => output(json!({"error": e.to_string()})),
-    }
+    })
 }
 
 #[unsafe(no_mangle)]
@@ -852,15 +801,12 @@ pub unsafe extern "C" fn lexcount_v2_pool_compare(
     pool: *const crate::CounterPool,
     options_json: *const c_char,
 ) -> *mut c_char {
-    match trap(|| {
+    json_result(|| {
         let pool = unsafe { pool.as_ref() }.ok_or_else(|| Error::Invalid("closed pool".into()))?;
         let req: CompareFfiRequest = serde_json::from_str(unsafe { string(options_json)? })
             .map_err(|e| Error::Invalid(e.to_string()))?;
         Ok(json!(run_compare(Some(pool), req)?))
-    }) {
-        Ok(v) => output(v),
-        Err(e) => output(json!({"error": e.to_string()})),
-    }
+    })
 }
 
 #[unsafe(no_mangle)]

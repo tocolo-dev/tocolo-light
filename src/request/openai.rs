@@ -8,151 +8,238 @@ use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+/// OpenAI Chat Completions JSON request payload.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct ChatRequest {
+    /// Optional model identifier echoed from the API payload.
     pub model: Option<String>,
+    /// Ordered chat messages.
     pub messages: Vec<ChatMessage>,
+    /// Optional function tool declarations.
     #[serde(default)]
     pub tools: Vec<FunctionTool>,
+    /// Optional structured output / `response_format` schema.
     pub response_format: Option<Value>,
 }
 
+/// One message in an OpenAI [`ChatRequest`].
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct ChatMessage {
+    /// Message role (`system`, `developer`, `user`, `assistant`, or `tool`).
     pub role: String,
+    /// Optional string or multimodal content array.
     #[serde(default)]
     pub content: Option<ChatContent>,
+    /// Optional participant or tool name.
     pub name: Option<String>,
+    /// Tool calls invoked by an assistant message.
     #[serde(default)]
     pub tool_calls: Vec<OpenAiToolCall>,
+    /// Matching call ID for a `tool` role reply.
     pub tool_call_id: Option<String>,
+    /// Optional reasoning/thinking trace on an assistant message.
     pub reasoning_content: Option<String>,
 }
 
+/// Content field of a [`ChatMessage`] (plain text or multimodal parts).
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(untagged)]
 pub enum ChatContent {
+    /// Plain text content.
     Text(String),
+    /// Sequence of typed content parts.
     Parts(Vec<ChatPart>),
 }
 
+/// One typed multimodal content part in an OpenAI [`ChatMessage`].
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ChatPart {
-    Text { text: String },
-    ImageUrl { image_url: ImageUrl },
-    InputAudio { input_audio: InputAudio },
+    /// Plain text block.
+    Text {
+        /// Text content.
+        text: String,
+    },
+    /// Base64 data-URI image block.
+    ImageUrl {
+        /// Image URL payload.
+        image_url: ImageUrl,
+    },
+    /// Inline base64 audio block.
+    InputAudio {
+        /// Audio payload.
+        input_audio: InputAudio,
+    },
 }
 
+/// OpenAI `image_url` payload (offline counting requires a base64 `data:` URI).
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct ImageUrl {
+    /// Base64 `data:` URI containing the encoded image.
     pub url: String,
+    /// Detail tier (`auto`, `low`, `high`, or `original`).
     #[serde(default)]
     pub detail: Detail,
 }
 
+/// OpenAI `input_audio` payload.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct InputAudio {
+    /// Base64-encoded audio data.
     pub data: String,
+    /// Audio container format (e.g. `"wav"`, `"mp3"`, `"flac"`).
     pub format: String,
 }
 
+/// OpenAI assistant tool-call entry.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct OpenAiToolCall {
+    /// Optional call identifier.
     pub id: Option<String>,
+    /// Tool type (typically `"function"`).
     #[serde(rename = "type")]
     pub kind: Option<String>,
+    /// Function call name and JSON arguments.
     pub function: OpenAiFunctionCall,
 }
 
+/// Function name and JSON arguments inside an [`OpenAiToolCall`].
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct OpenAiFunctionCall {
+    /// Invoked function name.
     pub name: String,
+    /// Serialized JSON arguments string.
     pub arguments: String,
 }
 
+/// OpenAI function tool wrapper (`{"type": "function", "function": ...}`).
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(tag = "type", rename_all = "lowercase", deny_unknown_fields)]
 pub enum FunctionTool {
-    Function { function: FunctionDefinition },
+    /// Function declaration tool.
+    Function {
+        /// Function schema definition.
+        function: FunctionDefinition,
+    },
 }
 
+/// OpenAI function tool declaration.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct FunctionDefinition {
+    /// Function name.
     pub name: String,
+    /// Optional description.
     #[serde(default)]
     pub description: Option<String>,
+    /// Optional JSON Schema parameters object.
     #[serde(default)]
     pub parameters: Option<Value>,
 }
 
+/// OpenAI Responses API JSON request payload.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct ResponsesRequest {
+    /// Optional model identifier echoed from the API payload.
     pub model: Option<String>,
+    /// Optional top-level system/developer instructions.
     pub instructions: Option<String>,
+    /// Plain string or structured item list input.
     pub input: ResponsesInput,
+    /// Optional tool declarations.
     #[serde(default)]
     pub tools: Vec<Value>,
+    /// Optional structured text output configuration.
     pub text: Option<ResponsesTextConfig>,
 }
 
+/// Input field of an OpenAI [`ResponsesRequest`].
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(untagged)]
 pub enum ResponsesInput {
+    /// Plain text input string.
     Text(String),
+    /// Structured list of messages and tool call/output items.
     Items(Vec<ResponsesItem>),
 }
 
+/// One item in [`ResponsesInput::Items`].
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(untagged)]
 pub enum ResponsesItem {
+    /// Message item with `role` and `content`.
     Message {
+        /// Message role.
         role: String,
+        /// String or typed parts content.
         content: ResponsesContent,
     },
+    /// Model function-call item.
     FunctionCall {
+        /// Item type (`"function_call"`).
         #[serde(rename = "type")]
         kind: String,
+        /// Function name.
         name: String,
+        /// Serialized JSON arguments string.
         arguments: String,
+        /// Optional call identifier.
         call_id: Option<String>,
     },
+    /// Function-call output item.
     FunctionCallOutput {
+        /// Item type (`"function_call_output"`).
         #[serde(rename = "type")]
         kind: String,
+        /// Serialized tool output text.
         output: String,
+        /// Optional call identifier.
         call_id: Option<String>,
     },
 }
 
+/// Content field of a [`ResponsesItem::Message`].
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(untagged)]
 pub enum ResponsesContent {
+    /// Plain text content.
     Text(String),
+    /// Sequence of typed response content parts.
     Parts(Vec<ResponsesPart>),
 }
 
+/// One typed content part in a Responses API message.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ResponsesPart {
+    /// User/system input text part.
     InputText {
+        /// Text content.
         text: String,
     },
+    /// Assistant output text part.
     OutputText {
+        /// Text content.
         text: String,
     },
+    /// Inline base64 image part.
     InputImage {
+        /// Base64 `data:` URI.
         image_url: Option<String>,
+        /// Image detail tier.
         #[serde(default)]
         detail: Detail,
     },
+    /// Inline base64 PDF file part.
     InputFile {
+        /// Base64 `data:` URI for a PDF document.
         file_data: Option<String>,
     },
 }
 
+/// Structured text output configuration inside [`ResponsesRequest`].
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct ResponsesTextConfig {
+    /// Optional structured output format schema.
     pub format: Option<Value>,
 }
 

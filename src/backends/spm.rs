@@ -2,6 +2,7 @@
 //! BPE uses a heap of adjacent merges, with leftmost tie-breaking and frozen
 //! user-defined pieces. Normalization runs once before the first merge.
 use crate::Error;
+use crate::backends::SP_BYTES;
 use crate::backends::hf_bpe::PieceSet;
 use crate::backends::hf_metaspace_bpe::visit_special_runs;
 use aho_corasick::{AhoCorasick, MatchKind};
@@ -15,7 +16,6 @@ const FLAG_KNOWN: u8 = 1;
 const VERIFIED_SINGLE_BIT: u32 = 1 << 31;
 const LEN_MASK: u32 = !VERIFIED_SINGLE_BIT;
 const VERIFIED_SINGLE_MAX_BYTES: usize = 32;
-const SP_BYTES: &[u8; 3] = "▁".as_bytes().first_chunk::<3>().unwrap();
 const SMALL_CHUNK_MAX_CHARS: usize = 64;
 
 pub(crate) struct Processor {

@@ -30,7 +30,7 @@ This file provides a compact, authoritative map of **Lexcount** so AI agents and
 | `data/` | `models.json`, `artifacts.json`, `pricing.json`, `text_mappings.json`, `featured_models.json`, `kimi_k2_controls.json` |
 | `bindings/` | `include/lexcount.h` (C), `cpp/lexcount.hpp` (C++17), `python/` (`ctypes` + `.pyi` + `lexcount.cache`), `node/` (`koffi` + `.d.ts` + `lexcount-native/cache`), `swift/` (SwiftPM), `ruby/` (`Fiddle` gem), `go/` (cgo module) |
 | `scripts/` | Production tooling (`build_catalog.py`, `package_native.py`, `package_wasm.py`, `calibrate.py`, `fetch_tokenizer.py`, `model_inventory.py`, `validate_live.py`) + historical eval scripts in `scripts/eval/` |
-| `docs/` | Core guides (`application.md`, `architecture.md`, `coverage.md`, `models.md`, `verification.md`), translations in `docs/i18n/`, model studies in `docs/studies/`, raw JSON measurements in `docs/evidence/`, archive in `docs/archive/` |
+| `docs/` | Core guides (`application.md`, `architecture.md`, `coverage.md`, `models.md`, `verification.md`), translations in `docs/i18n/`, model studies in `docs/studies/`, raw JSON measurements in `docs/evidence/` |
 
 ## 3. Standard Verification Commands
 

@@ -3,19 +3,32 @@ use crate::request::{CountBreakdown, Request, RequestCount, Role, count_part};
 use crate::{Count, Counter, Engine, Error, Quality, artifact};
 use serde::{Deserialize, Serialize};
 
+/// Checkpoint chat-template rendering family.
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TemplateStyle {
+    /// Moonshot Kimi K2 chat template.
     KimiK2,
+    /// Moonshot Kimi K3 chat template.
     KimiK3,
+    /// Mistral Tekken `mistral-common` chat template.
     MistralTekken,
+    /// Qwen ChatML (`<|im_start|>...<|im_end|>`) template.
     Qwen,
+    /// NVIDIA Nemotron Content Safety template.
     NemotronContentSafety,
+    /// Amazon Ergo (`<ctrl0>...<ctrl100>`) chat template.
     Ergo,
+    /// Google Vertex Gemini 4 single-user framing.
     Gemini4Vertex,
+    /// DeepSeek V4.1 (`<｜User｜>` / `<｜Assistant｜>`) chat template.
     DeepseekV4_1,
+    /// Z.ai GLM-5 Flash (`<|user|>` / `<|assistant|>`) chat template.
     Glm5Flash,
+    /// Google Gemma 4 (`<|turn>...<turn|>`) chat template.
     Gemma4,
+    /// LiquidAI LFM3 / LFM2.5 ChatML + `<think>` template.
     LfmChat,
 }
 
@@ -25,8 +38,10 @@ pub(crate) struct ObservedFrame<'a> {
     pub overhead: u64,
 }
 
+/// Verified single-user prompt template metadata stored on a pinned [`crate::Artifact`].
 #[derive(Debug, Serialize, Deserialize)]
 pub struct UserTemplate {
+    /// Template rendering family.
     pub style: TemplateStyle,
     /// Count of the fixed tokens outside the isolated message segment.
     pub fixed_tokens: u64,
@@ -102,6 +117,82 @@ pub(crate) fn count_open_weight_canonical(
     }
 }
 
+fn append_parts(
+    counter: &Counter,
+    parts: &[crate::request::ContentPart],
+    out: &mut String,
+    raw_text: &mut u64,
+    need_text_split: bool,
+    breakdown: &mut CountBreakdown,
+    warnings: &mut Vec<String>,
+) -> Result<(), Error> {
+    for p in parts {
+        match p {
+            crate::request::ContentPart::Text { text } => {
+                if need_text_split {
+                    *raw_text += counter.text_tokens(text)?;
+                }
+                out.push_str(text);
+            }
+            other => count_part(counter, other, breakdown, warnings)?,
+        }
+    }
+    Ok(())
+}
+
+fn is_plain_text_template(request: &Request, breakdown: &CountBreakdown) -> bool {
+    request.tools.is_empty()
+        && request.response_format.is_none()
+        && request
+            .messages
+            .iter()
+            .all(|m| m.tool_calls.is_empty() && m.role != Role::Tool)
+        && breakdown.images == 0
+        && breakdown.audio == 0
+        && breakdown.pdf == 0
+        && breakdown.video == 0
+}
+
+#[allow(clippy::too_many_arguments)]
+fn finalize_rendered(
+    counter: &Counter,
+    request: &Request,
+    rendered: &str,
+    extra_framing: u64,
+    raw_text: u64,
+    mut breakdown: CountBreakdown,
+    warnings: Vec<String>,
+    quality: Quality,
+    method: String,
+) -> Result<RequestCount, Error> {
+    let rendered_tokens = counter.text_tokens(rendered)? + extra_framing;
+    breakdown.text = raw_text.min(rendered_tokens);
+    breakdown.framing = rendered_tokens.saturating_sub(breakdown.text);
+    if !request.tools.is_empty() {
+        breakdown.tools += crate::request::openai::count_tool_definitions(counter, &request.tools)?;
+    }
+    if let Some(schema) = &request.response_format {
+        breakdown.response_format = counter.text_tokens(&schema.to_string())?;
+    }
+    Ok(RequestCount {
+        total: breakdown.total(),
+        quality,
+        method,
+        breakdown,
+        warnings,
+    })
+}
+
+fn require_hf_engine(counter: &Counter) -> Result<(), Error> {
+    if !counter.has_hf_engine() {
+        return Err(Error::Artifact(format!(
+            "install the tokenizer for {} to count multi-turn chat",
+            counter.model().id
+        )));
+    }
+    Ok(())
+}
+
 fn count_ergo(
     counter: &Counter,
     request: &Request,
@@ -120,17 +211,19 @@ fn count_ergo(
     let mut breakdown = CountBreakdown::default();
     let mut warnings = Vec::new();
     let mut rendered = String::new();
+    let mut raw_text = 0u64;
 
     if let Some(sys) = &request.system {
-        let mut sys_text = String::new();
-        for p in sys {
-            match p {
-                crate::request::ContentPart::Text { text } => sys_text.push_str(text),
-                other => count_part(counter, other, &mut breakdown, &mut warnings)?,
-            }
-        }
         rendered.push_str("System<ctrl0>");
-        rendered.push_str(&sys_text);
+        append_parts(
+            counter,
+            sys,
+            &mut rendered,
+            &mut raw_text,
+            need_text_split,
+            &mut breakdown,
+            &mut warnings,
+        )?;
         rendered.push_str("<ctrl100>");
     }
 
@@ -151,12 +244,15 @@ fn count_ergo(
             rendered.push_str(msg.reasoning_content.as_deref().unwrap_or(""));
             rendered.push_str("<ctrl2>");
         }
-        for p in &msg.content {
-            match p {
-                crate::request::ContentPart::Text { text } => rendered.push_str(text),
-                other => count_part(counter, other, &mut breakdown, &mut warnings)?,
-            }
-        }
+        append_parts(
+            counter,
+            &msg.content,
+            &mut rendered,
+            &mut raw_text,
+            need_text_split,
+            &mut breakdown,
+            &mut warnings,
+        )?;
         for call in &msg.tool_calls {
             rendered.push_str(&call.name);
             rendered.push(':');
@@ -166,51 +262,24 @@ fn count_ergo(
     }
     rendered.push_str("\nAssistant<ctrl0><ctrl1>");
 
-    let raw_text_only: u64 = if need_text_split {
-        request
-            .system
-            .iter()
-            .flatten()
-            .chain(request.messages.iter().flat_map(|m| &m.content))
-            .filter_map(|p| match p {
-                crate::request::ContentPart::Text { text } => Some(text.as_str()),
-                _ => None,
-            })
-            .try_fold(0u64, |acc, t| Ok::<_, Error>(acc + counter.text_tokens(t)?))?
+    let quality = if is_plain_text_template(request, &breakdown)
+        && counter.model().backend == crate::Backend::Artifact
+    {
+        Quality::Exact
     } else {
-        0
+        Quality::Estimate
     };
-
-    let rendered_tokens = counter.text_tokens(&rendered)? + if !has_system { 40 } else { 0 };
-    breakdown.text = raw_text_only.min(rendered_tokens);
-    breakdown.framing = rendered_tokens.saturating_sub(breakdown.text);
-    if !request.tools.is_empty() {
-        breakdown.tools = crate::request::openai::count_tool_definitions(counter, &request.tools)?;
-    }
-    if let Some(schema) = &request.response_format {
-        breakdown.response_format = counter.text_tokens(&schema.to_string())?;
-    }
-    let exact_template = request.tools.is_empty()
-        && request.response_format.is_none()
-        && request
-            .messages
-            .iter()
-            .all(|m| m.tool_calls.is_empty() && m.role != Role::Tool)
-        && breakdown.images == 0
-        && breakdown.audio == 0
-        && breakdown.pdf == 0
-        && breakdown.video == 0;
-    Ok(RequestCount {
-        total: breakdown.total(),
-        quality: if exact_template && counter.model().backend == crate::Backend::Artifact {
-            Quality::Exact
-        } else {
-            Quality::Estimate
-        },
-        method: "ergo_chat/generation_prompt_e97f1384".into(),
+    finalize_rendered(
+        counter,
+        request,
+        &rendered,
+        if !has_system { 40 } else { 0 },
+        raw_text,
         breakdown,
         warnings,
-    })
+        quality,
+        "ergo_chat/generation_prompt_e97f1384".into(),
+    )
 }
 
 fn count_chatml_family(
@@ -220,11 +289,8 @@ fn count_chatml_family(
     require_hf: bool,
     need_text_split: bool,
 ) -> Result<RequestCount, Error> {
-    if require_hf && !counter.has_hf_engine() {
-        return Err(Error::Artifact(format!(
-            "install the tokenizer for {} to count multi-turn chat",
-            counter.model().id
-        )));
+    if require_hf {
+        require_hf_engine(counter)?;
     }
     let mut breakdown = CountBreakdown::default();
     let mut warnings = Vec::new();
@@ -233,17 +299,15 @@ fn count_chatml_family(
 
     if let Some(sys) = &request.system {
         rendered.push_str("<|im_start|>system\n");
-        for p in sys {
-            match p {
-                crate::request::ContentPart::Text { text } => {
-                    if need_text_split {
-                        raw_text += counter.text_tokens(text)?;
-                    }
-                    rendered.push_str(text);
-                }
-                other => count_part(counter, other, &mut breakdown, &mut warnings)?,
-            }
-        }
+        append_parts(
+            counter,
+            sys,
+            &mut rendered,
+            &mut raw_text,
+            need_text_split,
+            &mut breakdown,
+            &mut warnings,
+        )?;
         rendered.push_str("<|im_end|>\n");
     }
     for msg in &request.messages {
@@ -254,17 +318,15 @@ fn count_chatml_family(
         rendered.push_str("<|im_start|>");
         rendered.push_str(role);
         rendered.push('\n');
-        for p in &msg.content {
-            match p {
-                crate::request::ContentPart::Text { text } => {
-                    if need_text_split {
-                        raw_text += counter.text_tokens(text)?;
-                    }
-                    rendered.push_str(text);
-                }
-                other => count_part(counter, other, &mut breakdown, &mut warnings)?,
-            }
-        }
+        append_parts(
+            counter,
+            &msg.content,
+            &mut rendered,
+            &mut raw_text,
+            need_text_split,
+            &mut breakdown,
+            &mut warnings,
+        )?;
         for call in &msg.tool_calls {
             let chunk = format!(
                 "<tool_call>\n{{\"name\":\"{}\",\"arguments\":{}}}\n</tool_call>",
@@ -275,22 +337,17 @@ fn count_chatml_family(
         rendered.push_str("<|im_end|>\n");
     }
     rendered.push_str("<|im_start|>assistant\n");
-    let rendered_tokens = counter.text_tokens(&rendered)?;
-    breakdown.text = raw_text.min(rendered_tokens);
-    breakdown.framing = rendered_tokens.saturating_sub(breakdown.text);
-    if !request.tools.is_empty() {
-        breakdown.tools += crate::request::openai::count_tool_definitions(counter, &request.tools)?;
-    }
-    if let Some(schema) = &request.response_format {
-        breakdown.response_format = counter.text_tokens(&schema.to_string())?;
-    }
-    Ok(RequestCount {
-        total: breakdown.total(),
-        quality: Quality::Estimate,
-        method: format!("request:{label}/{}", counter.text_method()),
+    finalize_rendered(
+        counter,
+        request,
+        &rendered,
+        0,
+        raw_text,
         breakdown,
         warnings,
-    })
+        Quality::Estimate,
+        format!("request:{label}/{}", counter.text_method()),
+    )
 }
 
 fn count_tagged_template(
@@ -302,65 +359,51 @@ fn count_tagged_template(
     generation_prompt: &str,
     need_text_split: bool,
 ) -> Result<RequestCount, Error> {
-    if !counter.has_hf_engine() {
-        return Err(Error::Artifact(format!(
-            "install the tokenizer for {} to count multi-turn chat",
-            counter.model().id
-        )));
-    }
+    require_hf_engine(counter)?;
     let mut breakdown = CountBreakdown::default();
     let mut warnings = Vec::new();
     let mut rendered = String::new();
     let mut raw_text = 0u64;
     if let Some(sys) = &request.system {
         rendered.push_str(role_marker(Role::System));
-        for p in sys {
-            match p {
-                crate::request::ContentPart::Text { text } => {
-                    if need_text_split {
-                        raw_text += counter.text_tokens(text)?;
-                    }
-                    rendered.push_str(text);
-                }
-                other => count_part(counter, other, &mut breakdown, &mut warnings)?,
-            }
-        }
+        append_parts(
+            counter,
+            sys,
+            &mut rendered,
+            &mut raw_text,
+            need_text_split,
+            &mut breakdown,
+            &mut warnings,
+        )?;
     }
     for msg in &request.messages {
         rendered.push_str(role_marker(msg.role));
-        for p in &msg.content {
-            match p {
-                crate::request::ContentPart::Text { text } => {
-                    if need_text_split {
-                        raw_text += counter.text_tokens(text)?;
-                    }
-                    rendered.push_str(text);
-                }
-                other => count_part(counter, other, &mut breakdown, &mut warnings)?,
-            }
-        }
+        append_parts(
+            counter,
+            &msg.content,
+            &mut rendered,
+            &mut raw_text,
+            need_text_split,
+            &mut breakdown,
+            &mut warnings,
+        )?;
         for call in &msg.tool_calls {
             breakdown.tools +=
                 4 + counter.text_tokens(&call.name)? + counter.text_tokens(&call.arguments)?;
         }
     }
     rendered.push_str(generation_prompt);
-    let rendered_tokens = counter.text_tokens(&rendered)? + prefix_tokens;
-    breakdown.text = raw_text.min(rendered_tokens);
-    breakdown.framing = rendered_tokens.saturating_sub(breakdown.text);
-    if !request.tools.is_empty() {
-        breakdown.tools += crate::request::openai::count_tool_definitions(counter, &request.tools)?;
-    }
-    if let Some(schema) = &request.response_format {
-        breakdown.response_format = counter.text_tokens(&schema.to_string())?;
-    }
-    Ok(RequestCount {
-        total: breakdown.total(),
-        quality: Quality::Estimate,
-        method: format!("request:{label}/{}", counter.text_method()),
+    finalize_rendered(
+        counter,
+        request,
+        &rendered,
+        prefix_tokens,
+        raw_text,
         breakdown,
         warnings,
-    })
+        Quality::Estimate,
+        format!("request:{label}/{}", counter.text_method()),
+    )
 }
 
 fn count_deepseek(
@@ -474,54 +517,36 @@ fn count_gemma4(
     fixed_tokens: u64,
     need_text_split: bool,
 ) -> Result<RequestCount, Error> {
-    if !counter.has_hf_engine() {
-        return Err(Error::Artifact(format!(
-            "install the tokenizer for {} to count multi-turn chat",
-            counter.model().id
-        )));
-    }
+    require_hf_engine(counter)?;
     let trim = |c: char| c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c);
     let mut breakdown = CountBreakdown::default();
     let mut warnings = Vec::new();
     let mut rendered = String::from("<bos>");
     let mut raw_text = 0u64;
 
-    let mut msg_start = 0usize;
-    if let Some(sys) = &request.system {
-        let mut sys_text = String::new();
-        for p in sys {
-            match p {
-                crate::request::ContentPart::Text { text } => {
-                    if need_text_split {
-                        raw_text += counter.text_tokens(text)?;
-                    }
-                    sys_text.push_str(text);
-                }
-                other => count_part(counter, other, &mut breakdown, &mut warnings)?,
-            }
-        }
-        rendered.push_str("<|turn>system\n");
-        rendered.push_str(sys_text.trim_matches(trim));
-        rendered.push_str("<turn|>\n");
+    let (sys_parts, msg_start) = if let Some(sys) = &request.system {
+        (Some(sys.as_slice()), 0)
     } else if let Some(first) = request.messages.first()
         && matches!(first.role, Role::System | Role::Developer)
     {
+        (Some(first.content.as_slice()), 1)
+    } else {
+        (None, 0)
+    };
+    if let Some(sys) = sys_parts {
         let mut sys_text = String::new();
-        for p in &first.content {
-            match p {
-                crate::request::ContentPart::Text { text } => {
-                    if need_text_split {
-                        raw_text += counter.text_tokens(text)?;
-                    }
-                    sys_text.push_str(text);
-                }
-                other => count_part(counter, other, &mut breakdown, &mut warnings)?,
-            }
-        }
+        append_parts(
+            counter,
+            sys,
+            &mut sys_text,
+            &mut raw_text,
+            need_text_split,
+            &mut breakdown,
+            &mut warnings,
+        )?;
         rendered.push_str("<|turn>system\n");
         rendered.push_str(sys_text.trim_matches(trim));
         rendered.push_str("<turn|>\n");
-        msg_start = 1;
     }
 
     for msg in &request.messages[msg_start..] {
@@ -541,17 +566,15 @@ fn count_gemma4(
             rendered.push_str("<channel|>");
         }
         let mut msg_text = String::new();
-        for p in &msg.content {
-            match p {
-                crate::request::ContentPart::Text { text } => {
-                    if need_text_split {
-                        raw_text += counter.text_tokens(text)?;
-                    }
-                    msg_text.push_str(text);
-                }
-                other => count_part(counter, other, &mut breakdown, &mut warnings)?,
-            }
-        }
+        append_parts(
+            counter,
+            &msg.content,
+            &mut msg_text,
+            &mut raw_text,
+            need_text_split,
+            &mut breakdown,
+            &mut warnings,
+        )?;
         if msg.role == Role::Tool {
             rendered.push_str("<|tool_response>");
             rendered.push_str(&msg_text);
@@ -574,38 +597,23 @@ fn count_gemma4(
         rendered.push_str("<|channel>thought\n<channel|>");
     }
 
-    let rendered_tokens = counter.text_tokens(&rendered)?;
-    breakdown.text = raw_text.min(rendered_tokens);
-    breakdown.framing = rendered_tokens.saturating_sub(breakdown.text);
-    if !request.tools.is_empty() {
-        breakdown.tools += crate::request::openai::count_tool_definitions(counter, &request.tools)?;
-    }
-    if let Some(schema) = &request.response_format {
-        breakdown.response_format = counter.text_tokens(&schema.to_string())?;
-    }
-    let repo = counter.model().artifact.as_deref();
-    let exact_template = repo == Some(counter.model().id.as_str())
-        && request.tools.is_empty()
-        && request.response_format.is_none()
-        && request
-            .messages
-            .iter()
-            .all(|m| m.tool_calls.is_empty() && m.role != Role::Tool)
-        && breakdown.images == 0
-        && breakdown.audio == 0
-        && breakdown.pdf == 0
-        && breakdown.video == 0;
-    Ok(RequestCount {
-        total: breakdown.total(),
-        quality: if exact_template {
+    let exact_template = counter.model().artifact.as_deref() == Some(counter.model().id.as_str())
+        && is_plain_text_template(request, &breakdown);
+    finalize_rendered(
+        counter,
+        request,
+        &rendered,
+        0,
+        raw_text,
+        breakdown,
+        warnings,
+        if exact_template {
             Quality::Exact
         } else {
             Quality::Estimate
         },
-        method: format!("request:gemma4_chat/{}", counter.text_method()),
-        breakdown,
-        warnings,
-    })
+        format!("request:gemma4_chat/{}", counter.text_method()),
+    )
 }
 
 fn count_lfm_chat(
@@ -613,12 +621,7 @@ fn count_lfm_chat(
     request: &Request,
     need_text_split: bool,
 ) -> Result<RequestCount, Error> {
-    if !counter.has_hf_engine() {
-        return Err(Error::Artifact(format!(
-            "install the tokenizer for {} to count multi-turn chat",
-            counter.model().id
-        )));
-    }
+    require_hf_engine(counter)?;
     let mut breakdown = CountBreakdown::default();
     let mut warnings = Vec::new();
     let mut rendered = String::from("<|startoftext|>");
@@ -626,17 +629,15 @@ fn count_lfm_chat(
 
     if let Some(sys) = &request.system {
         rendered.push_str("<|im_start|>system\n");
-        for p in sys {
-            match p {
-                crate::request::ContentPart::Text { text } => {
-                    if need_text_split {
-                        raw_text += counter.text_tokens(text)?;
-                    }
-                    rendered.push_str(text);
-                }
-                other => count_part(counter, other, &mut breakdown, &mut warnings)?,
-            }
-        }
+        append_parts(
+            counter,
+            sys,
+            &mut rendered,
+            &mut raw_text,
+            need_text_split,
+            &mut breakdown,
+            &mut warnings,
+        )?;
         rendered.push_str("<|im_end|>\n");
     }
     for msg in &request.messages {
@@ -654,17 +655,15 @@ fn count_lfm_chat(
             rendered.push_str(reasoning);
             rendered.push_str("</think>");
         }
-        for p in &msg.content {
-            match p {
-                crate::request::ContentPart::Text { text } => {
-                    if need_text_split {
-                        raw_text += counter.text_tokens(text)?;
-                    }
-                    rendered.push_str(text);
-                }
-                other => count_part(counter, other, &mut breakdown, &mut warnings)?,
-            }
-        }
+        append_parts(
+            counter,
+            &msg.content,
+            &mut rendered,
+            &mut raw_text,
+            need_text_split,
+            &mut breakdown,
+            &mut warnings,
+        )?;
         for call in &msg.tool_calls {
             let chunk = format!(
                 "<|tool_call_start|>[{}({})]<|tool_call_end|>",
@@ -676,38 +675,23 @@ fn count_lfm_chat(
     }
     rendered.push_str("<|im_start|>assistant\n<think>");
 
-    let rendered_tokens = counter.text_tokens(&rendered)?;
-    breakdown.text = raw_text.min(rendered_tokens);
-    breakdown.framing = rendered_tokens.saturating_sub(breakdown.text);
-    if !request.tools.is_empty() {
-        breakdown.tools += crate::request::openai::count_tool_definitions(counter, &request.tools)?;
-    }
-    if let Some(schema) = &request.response_format {
-        breakdown.response_format = counter.text_tokens(&schema.to_string())?;
-    }
-    let repo = counter.model().artifact.as_deref();
-    let exact_template = repo == Some(counter.model().id.as_str())
-        && request.tools.is_empty()
-        && request.response_format.is_none()
-        && request
-            .messages
-            .iter()
-            .all(|m| m.tool_calls.is_empty() && m.role != Role::Tool)
-        && breakdown.images == 0
-        && breakdown.audio == 0
-        && breakdown.pdf == 0
-        && breakdown.video == 0;
-    Ok(RequestCount {
-        total: breakdown.total(),
-        quality: if exact_template {
+    let exact_template = counter.model().artifact.as_deref() == Some(counter.model().id.as_str())
+        && is_plain_text_template(request, &breakdown);
+    finalize_rendered(
+        counter,
+        request,
+        &rendered,
+        0,
+        raw_text,
+        breakdown,
+        warnings,
+        if exact_template {
             Quality::Exact
         } else {
             Quality::Estimate
         },
-        method: format!("request:lfm_chat/{}", counter.text_method()),
-        breakdown,
-        warnings,
-    })
+        format!("request:lfm_chat/{}", counter.text_method()),
+    )
 }
 
 impl Counter {

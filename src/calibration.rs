@@ -7,12 +7,17 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Calibration {
+    /// Canonical model ID this calibration profile applies to.
     pub model: String,
+    /// Exact proxy `method` string this calibration profile was fitted against.
     pub method: String,
+    /// Total provider-observed tokens across the training corpus.
     pub observed_tokens: u64,
+    /// Total local proxy tokens across the same training corpus.
     pub proxy_tokens: u64,
 }
 impl Counter {
+    /// Count raw text and apply a model- and method-bound workload [`Calibration`] profile.
     pub fn calibrated_text(&self, text: &str, profile: &Calibration) -> Result<Count, Error> {
         self.calibrate(self.text(text)?, profile)
     }

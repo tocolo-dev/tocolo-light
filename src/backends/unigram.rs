@@ -1,6 +1,7 @@
 //! Pure-Rust Hugging Face Unigram (Viterbi DP) counter for `tokenizer.json`
 //! (`BAAI/bge-m3`, `BAAI/bge-reranker-v2-m3`, `intfloat/multilingual-e5-large`).
 use crate::Error;
+use crate::backends::SP_BYTES;
 use crate::backends::hf_bpe::{AddedFlags, AddedMatcher, PieceSet, RawAddedToken};
 use crate::backends::hf_metaspace_bpe::{
     NormStep, PrependScheme, RawNorm, apply_norm_steps, escape_spaces, parse_norm_steps,
@@ -12,7 +13,6 @@ const K_UNK_PENALTY: f64 = 10.0;
 const NONE_NODE: u32 = u32::MAX;
 const STACK_VITERBI_MAX: usize = 127;
 const VERIFIED_SINGLE_MAX_BYTES: usize = 32;
-const SP_BYTES: &[u8; 3] = "▁".as_bytes().first_chunk::<3>().unwrap();
 
 /// Compact flat byte trie for zero-allocation common-prefix search in Viterbi DP.
 struct ByteTrie {

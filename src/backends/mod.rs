@@ -16,6 +16,9 @@ pub(crate) mod spm;
 pub(crate) mod unigram;
 pub(crate) mod wordpiece;
 
+/// UTF-8 bytes of SentencePiece's U+2581 LOWER ONE EIGHTH BLOCK (`▁`) space marker.
+pub(crate) const SP_BYTES: &[u8; 3] = b"\xe2\x96\x81";
+
 /// Partition `text` into core-adaptive zero-crossing chunks for intra-document parallelism.
 /// Returns an empty vector in O(1) when running single-threaded (`threads <= 1`) or when
 /// `text` is shorter than `2 * min_chunk_bytes`.

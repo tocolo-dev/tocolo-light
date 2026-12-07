@@ -101,10 +101,14 @@ impl<'a> StreamCounter<'a> {
         self.state.tokens(self.counter)
     }
 
+    /// Total UTF-8 bytes pushed into this stream so far.
+    #[must_use]
     pub fn total_bytes(&self) -> usize {
         self.state.total_bytes
     }
 
+    /// Number of non-empty deltas pushed into this stream so far.
+    #[must_use]
     pub fn chunk_count(&self) -> usize {
         self.state.chunk_count
     }
@@ -134,30 +138,39 @@ impl OwnedStreamCounter {
         }
     }
 
+    /// Append a streamed UTF-8 delta and return the current cumulative token count.
     pub fn push(&mut self, delta: &str) -> Result<u64, Error> {
         self.state.push(&self.counter, delta)
     }
 
+    /// Current cumulative token count (confirmed flushed segments + active tail).
     pub fn tokens(&self) -> Result<u64, Error> {
         self.state.tokens(&self.counter)
     }
 
+    /// Total UTF-8 bytes pushed into this stream so far.
+    #[must_use]
     pub fn total_bytes(&self) -> usize {
         self.state.total_bytes
     }
 
+    /// Number of non-empty deltas pushed into this stream so far.
+    #[must_use]
     pub fn chunk_count(&self) -> usize {
         self.state.chunk_count
     }
 
+    /// Non-consuming snapshot of the current streaming [`Count`].
     pub fn snapshot(&self) -> Result<Count, Error> {
         self.state.count(&self.counter)
     }
 
+    /// Finalize the stream and return the final [`Count`].
     pub fn finish(self) -> Result<Count, Error> {
         self.state.count(&self.counter)
     }
 
+    /// Estimate accrued output cost so far against a price sheet.
     pub fn estimate_output_cost(&self, sheet: Option<&PriceSheet>) -> Result<CostEstimate, Error> {
         self.state.estimate_output_cost(&self.counter, sheet)
     }

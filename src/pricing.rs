@@ -7,36 +7,51 @@ use std::collections::BTreeMap;
 #[cfg(feature = "fs")]
 use std::path::Path;
 
+/// Long-context rate override applied when total input tokens exceed `threshold`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ContextTier {
     /// Input token threshold above which this tier applies (`total_input_tokens > threshold`).
     pub threshold: u64,
+    /// Input token rate (microdollars per million tokens).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub input: Option<u64>,
+    /// Output token rate (microdollars per million tokens).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub output: Option<u64>,
+    /// Cache-read token rate (microdollars per million tokens).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cache_read: Option<u64>,
+    /// Cache-write token rate (microdollars per million tokens).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cache_write: Option<u64>,
+    /// Reasoning token rate (microdollars per million tokens).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reasoning: Option<u64>,
 }
 
+/// Per-model token rates in integer microdollars per million tokens.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Rates {
+    /// Standard input token rate.
     pub input: Option<u64>,
+    /// Standard output token rate.
     pub output: Option<u64>,
+    /// Prompt cache read token rate.
     pub cache_read: Option<u64>,
+    /// Prompt cache write token rate.
     pub cache_write: Option<u64>,
+    /// Audio input token rate.
     pub input_audio: Option<u64>,
+    /// Audio output token rate.
     pub output_audio: Option<u64>,
+    /// Reasoning token rate (when billed separately from output).
     pub reasoning: Option<u64>,
-    /// Optional explicit batch-API input/output rates (microdollars per million tokens).
+    /// Optional explicit batch-API input rate (microdollars per million tokens).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub batch_input: Option<u64>,
+    /// Optional explicit batch-API output rate (microdollars per million tokens).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub batch_output: Option<u64>,
     /// Optional batch discount in basis points (e.g. 5000 = 50% off standard rates)
@@ -46,14 +61,19 @@ pub struct Rates {
     /// Optional long-context token threshold (e.g. 200_000) above which `long_*` rates apply.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub long_context_threshold: Option<u64>,
+    /// Long-context input rate.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub long_input: Option<u64>,
+    /// Long-context output rate.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub long_output: Option<u64>,
+    /// Long-context cache-read rate.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub long_cache_read: Option<u64>,
+    /// Long-context cache-write rate.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub long_cache_write: Option<u64>,
+    /// Long-context reasoning rate.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub long_reasoning: Option<u64>,
     /// Optional multi-step context tiers (e.g., 32k / 128k / 256k). When non-empty,
@@ -62,15 +82,23 @@ pub struct Rates {
     pub tiers: Vec<ContextTier>,
 }
 
+/// Disjoint token counts billed by [`PriceSheet::estimate`] and [`Counter::estimate_cost`].
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Usage {
+    /// Uncached text input tokens.
     pub input: u64,
+    /// Output completion tokens.
     pub output: u64,
+    /// Cached prompt tokens read from cache.
     pub cache_read: u64,
+    /// Prompt tokens written to cache.
     pub cache_write: u64,
+    /// Audio input tokens.
     pub input_audio: u64,
+    /// Audio output tokens.
     pub output_audio: u64,
+    /// Reasoning tokens (when billed separately).
     pub reasoning: u64,
     /// Set true to apply batch-API rates or `batch_discount_bps`.
     pub batch: bool,
@@ -86,24 +114,34 @@ impl Usage {
     }
 }
 
+/// Collection of per-model [`Rates`] with an explicit provenance label.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PriceSheet {
+    /// Human-readable source identifier (e.g. `"contract"` or snapshot hash).
     pub source: String,
+    /// Map of model IDs to [`Rates`].
     pub models: BTreeMap<String, Rates>,
 }
 
+/// Exact integer-precision USD cost breakdown produced by [`PriceSheet::estimate`].
 #[derive(Clone, Debug, Serialize)]
 pub struct CostEstimate {
+    /// Provenance label copied from the [`PriceSheet`].
     pub source: String,
+    /// Active pricing tier (`"standard"`, `"long_context"`, `"batch"`, or `"batch_long_context"`).
     pub tier: &'static str,
-    /// Decimal strings preserve precision across native and JavaScript consumers.
+    /// Per-category cost in exact trillionths of a dollar (decimal strings preserve precision across JS/native).
     pub trillionths_usd: BTreeMap<&'static str, String>,
+    /// Total cost in exact integer trillionths of a dollar.
     pub total_trillionths_usd: String,
+    /// Total cost formatted as a 12-decimal USD string.
     pub total_usd: String,
 }
 
 impl PriceSheet {
+    /// Return the bundled offline pricing snapshot (`data/pricing.json`).
+    #[must_use]
     pub fn bundled() -> &'static Self {
         static PRICES: std::sync::LazyLock<PriceSheet> = std::sync::LazyLock::new(|| {
             serde_json::from_str(include_str!("../data/pricing.json"))
@@ -112,6 +150,7 @@ impl PriceSheet {
         &PRICES
     }
 
+    /// Create an empty price sheet with the given provenance label.
     pub fn empty(source: impl Into<String>) -> Self {
         Self {
             source: source.into(),
@@ -119,16 +158,19 @@ impl PriceSheet {
         }
     }
 
+    /// Parse a [`PriceSheet`] from JSON.
     pub fn from_json(json: &str) -> Result<Self, Error> {
         serde_json::from_str(json).map_err(|e| Error::Invalid(e.to_string()))
     }
 
+    /// Load a [`PriceSheet`] from a local JSON file.
     #[cfg(feature = "fs")]
     pub fn from_file(path: impl AsRef<Path>) -> Result<Self, Error> {
         let raw = std::fs::read_to_string(path)?;
         Self::from_json(&raw)
     }
 
+    /// Insert or override [`Rates`] for `id` and return `self` for chaining.
     pub fn with_model(mut self, id: impl Into<String>, rates: Rates) -> Self {
         self.models.insert(id.into(), rates);
         self
@@ -144,6 +186,7 @@ impl PriceSheet {
         }
     }
 
+    /// Compute an exact [`CostEstimate`] for `id` and `usage`.
     pub fn estimate(&self, id: &str, usage: &Usage) -> Result<CostEstimate, Error> {
         let r = self
             .models

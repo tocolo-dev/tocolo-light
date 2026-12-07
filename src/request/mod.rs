@@ -57,17 +57,25 @@ pub(crate) fn memoized_count(
     Ok(value)
 }
 
+/// Conversation role in a canonical [`Message`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Role {
+    /// System prompt instructions.
     System,
+    /// OpenAI developer instructions role.
     Developer,
+    /// End-user turn.
     User,
+    /// Model assistant turn.
     Assistant,
+    /// Tool execution result turn.
     Tool,
 }
 
 impl Role {
+    /// Lowercase canonical string name of this role.
+    #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
             Self::System => "system",
@@ -79,70 +87,109 @@ impl Role {
     }
 }
 
+/// One typed content part inside a [`Message`] or [`Request::system`] block.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ContentPart {
+    /// Plain UTF-8 text segment.
     Text {
+        /// Text content.
         text: String,
     },
+    /// Image specified by pixel dimensions.
     ImageDimensions {
+        /// Width in pixels.
         width: u32,
+        /// Height in pixels.
         height: u32,
+        /// Detail tier.
         #[serde(default)]
         detail: Detail,
     },
+    /// Encoded image bytes (PNG, JPEG, WebP, GIF, etc.).
     ImageBytes {
+        /// Raw encoded image bytes.
         data: Vec<u8>,
+        /// Detail tier.
         #[serde(default)]
         detail: Detail,
     },
+    /// Raw PCM audio clip specified by sample frames and sample rate.
     AudioFrames {
+        /// Number of PCM sample frames.
         frames: u64,
+        /// Sample rate in Hz.
         sample_rate: u32,
     },
+    /// Encoded WAV audio bytes.
     WavBytes {
+        /// Raw WAV file bytes.
         data: Vec<u8>,
     },
+    /// Encoded PDF document bytes.
     PdfBytes {
+        /// Raw PDF document bytes.
         data: Vec<u8>,
     },
+    /// Video clip specified by duration, sampling FPS, and optional frame dimensions.
     Video {
+        /// Clip duration in milliseconds.
         duration_ms: u64,
+        /// Sampling frame rate (defaults to 1.0 FPS).
         fps: Option<f64>,
+        /// Optional frame width in pixels.
         width: Option<u32>,
+        /// Optional frame height in pixels.
         height: Option<u32>,
+        /// Detail tier for frame sizing.
         #[serde(default)]
         detail: Detail,
     },
 }
 
+/// One assistant-emitted tool/function invocation inside a [`Message`].
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ToolCall {
+    /// Optional provider call identifier.
     pub id: Option<String>,
+    /// Function/tool name.
     pub name: String,
+    /// Serialized JSON arguments string.
     pub arguments: String,
 }
 
+/// Tool/function declaration supplied to the model.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ToolDefinition {
+    /// Tool/function name.
     pub name: String,
+    /// Optional human-readable description.
     pub description: Option<String>,
+    /// Optional JSON Schema parameters object.
     pub parameters: Option<Value>,
 }
 
+/// One turn in a canonical multi-turn [`Request`].
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Message {
+    /// Speaker role.
     pub role: Role,
+    /// Optional participant or tool name.
     pub name: Option<String>,
+    /// Ordered text and multimodal content parts.
     #[serde(default)]
     pub content: Vec<ContentPart>,
+    /// Tool calls invoked by an assistant turn.
     #[serde(default)]
     pub tool_calls: Vec<ToolCall>,
+    /// Corresponding tool call ID on a [`Role::Tool`] reply.
     pub tool_call_id: Option<String>,
+    /// Optional assistant reasoning / thinking trace included in the prompt.
     pub reasoning_content: Option<String>,
 }
 
 impl Message {
+    /// Construct a plain-text message for the given `role`.
     pub fn text(role: Role, text: impl Into<String>) -> Self {
         Self {
             role,
@@ -155,28 +202,44 @@ impl Message {
     }
 }
 
+/// Canonical, provider-agnostic structured LLM request for [`Counter::count_request`].
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Request {
+    /// Optional top-level system prompt content parts.
     pub system: Option<Vec<ContentPart>>,
+    /// Ordered conversation turns.
     pub messages: Vec<Message>,
+    /// Tool/function definitions available to the model.
     #[serde(default)]
     pub tools: Vec<ToolDefinition>,
+    /// Optional structured output / JSON Schema response format.
     pub response_format: Option<Value>,
 }
 
+/// Per-category token breakdown of a structured request.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CountBreakdown {
+    /// Tokens from plain text content.
     pub text: u64,
+    /// Tokens from chat template markers, role headers, and generation prompts.
     pub framing: u64,
+    /// Tokens from tool definitions and serialized tool calls.
     pub tools: u64,
+    /// Tokens from structured output / response schema constraints.
     pub response_format: u64,
+    /// Tokens from image inputs.
     pub images: u64,
+    /// Tokens from audio inputs.
     pub audio: u64,
+    /// Tokens from native PDF inputs.
     pub pdf: u64,
+    /// Tokens from video inputs.
     pub video: u64,
 }
 
 impl CountBreakdown {
+    /// Sum of all breakdown categories.
+    #[must_use]
     pub fn total(&self) -> u64 {
         self.text
             + self.framing
@@ -189,17 +252,25 @@ impl CountBreakdown {
     }
 }
 
+/// Detailed result returned by [`Counter::count_request`] and provider `*_detailed` adapters.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct RequestCount {
+    /// Total tokens across all categories.
     pub total: u64,
+    /// Fidelity [`Quality`] tier of the count.
     pub quality: Quality,
+    /// Adapter and tokenizer method label.
     pub method: String,
+    /// Itemized token counts by category.
     pub breakdown: CountBreakdown,
+    /// Non-fatal diagnostic warnings (for example, scanned PDFs with zero selectable text).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub warnings: Vec<String>,
 }
 
 impl RequestCount {
+    /// Collapse this detailed breakdown into a flat [`crate::Count`].
+    #[must_use]
     pub fn to_count(&self) -> crate::Count {
         crate::Count {
             tokens: self.total,

@@ -2,7 +2,7 @@
 
 ## 2.0.0
 
-All **105 Rust checks** passed locally on macOS arm64 with the full tokenizer cache, including the exhaustive 39,850-input Claude sweep and the documentation example. Both native bindings (Python and Node/TypeScript) passed their full suites with ABI v2 version validation, and `wasm32-unknown-unknown --no-default-features --features wasm` compiled with zero warnings.
+All **122 Rust checks** (including the exhaustive 39,850-input Claude sweep, 185-artifact parity suite, multi-tool request profiling, large-document parallel-vs-serial parity, and the documentation example) plus **160/160 native Hugging Face `tokenizer.json` differential parity suites** (`HfBpe`, `HfMetaspaceBpe`, `WordPiece`, `HfUnigram` vs `hf-tokenizers`) passed locally on macOS arm64. All five locally installed native language bindings (Python, Node/TypeScript, C++17, Swift, and Ruby) passed their suites with ABI v2 validation, and `wasm32-unknown-unknown --no-default-features --features wasm` and `wasm-slim` both compiled with zero warnings.
 
 ### Tokenizer fidelity and performance
 
@@ -49,7 +49,7 @@ The macOS arm64 wheel and native npm package were built and installed in clean c
 
 ### Notes on remaining distribution work
 
-All planned v2 library capabilities—unified `src/request/` itemized breakdowns, Anthropic multi-turn/tools/media, OpenAI Chat & Responses, Gemini `inlineData`, open-weight chat templates, incremental `StreamCounter`, overlapped/boundary-aware `chunk_with`, cost-capped `BatchPlanner`, multi-tier `PriceSheet`, custom tokenizer loading across Rust/Python/Node/WASM, compressed audio header probing (WAV/FLAC/OGG-Opus/MP3), video estimation, and air-gapped CLI cache bundling—are implemented and verified locally. Publishing precompiled per-platform packages (PyPI wheels, platform-optional npm packages, crates.io, and npm WASM) and verifying Windows/Linux runners via GitHub Actions remain the primary release steps. [Archived 2.0 roadmap](archive/ROADMAP.md)
+All planned v2 library capabilities—pure-Rust native `tokenizer.json` backends across all 160 pinned Hugging Face repos, core-adaptive multi-GiB/s intra-document parallelism, unified `src/request/` itemized breakdowns and `profile_request` section attribution, Anthropic multi-turn/tools/media, OpenAI Chat & Responses, Gemini `inlineData`, 120 verified single-user and open-weight chat templates, exact `token_spans`, incremental `StreamCounter`, overlapped/boundary-aware `chunk_with`, cost-capped `BatchPlanner`, multi-tier `PriceSheet`, custom tokenizer loading, compressed audio header probing (WAV/FLAC/OGG-Opus/MP3), video estimation, `.gitignore`-aware `count-dir`, air-gapped CLI cache bundling, and native bindings for Python, Node/TS, C, C++17, Swift, Ruby, Go, and WebAssembly—are implemented and verified locally. Publishing precompiled per-platform packages (PyPI wheels, platform-optional npm packages, crates.io, and npm WASM) and verifying Windows/Linux runners via GitHub Actions remain the primary release steps.
 
 ## 1.33.0
 

@@ -26,6 +26,7 @@ pub struct CounterPool {
 }
 
 impl CounterPool {
+    /// Create a new pool backed by the given local SHA-256 artifact cache directory.
     pub fn new(directory: impl AsRef<Path>) -> Self {
         Self {
             directory: directory.as_ref().to_owned(),
@@ -33,6 +34,7 @@ impl CounterPool {
         }
     }
 
+    /// Open a [`Counter`] for `id`, reusing any previously loaded verified engine in this pool.
     pub fn open(&self, id: &str, exact_text: bool) -> Result<Counter, Error> {
         Counter::prepare(
             id,

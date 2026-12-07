@@ -8,6 +8,7 @@ use base64::Engine as _;
 use serde::Deserialize;
 use serde_json::Value;
 
+/// Anthropic Messages API JSON request payload.
 #[derive(Debug, Deserialize)]
 pub struct AnthropicMessages {
     model: Option<String>,

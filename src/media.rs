@@ -3,14 +3,19 @@ use serde::{Deserialize, Serialize};
 #[cfg(all(feature = "fs", any(feature = "image", feature = "pdf")))]
 use std::path::Path;
 
+/// Image detail / resolution setting for multimodal vision sizing formulas.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "cli", derive(clap::ValueEnum))]
 #[serde(rename_all = "lowercase")]
 pub enum Detail {
+    /// Model-default detail setting.
     #[default]
     Auto,
+    /// Low-resolution / reduced-token mode.
     Low,
+    /// High-resolution tiled or high-budget patch mode.
     High,
+    /// Native / original-resolution detail tier (supported on select OpenAI & Gemma 4 models).
     Original,
 }
 
@@ -89,12 +94,18 @@ fn openai_patches(w: u64, h: u64, kind: Vision, detail: Detail) -> Result<u64, E
     Ok((count * hundredths).div_ceil(100))
 }
 
+/// Native PDF token breakdown returned by [`Counter::pdf_bytes`] and [`Counter::pdf_file`].
 #[derive(Debug, Serialize)]
 pub struct PdfCount {
+    /// Total estimated or formula tokens (selectable text plus visual page allowance).
     pub tokens: u64,
+    /// Fidelity tier (`Formula` for page-only rules, `Estimate` for text+vision rules).
     pub quality: Quality,
+    /// Number of pages in the PDF.
     pub pages: usize,
+    /// Count of locally extracted selectable text, or `None` for page-only PDF rules.
     pub extracted_text: Option<Count>,
+    /// Per-page visual token allowance summed across all pages.
     pub visual_allowance: u64,
     /// True when a text+vision PDF rule extracted zero selectable text tokens on a nonempty document.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -280,6 +291,7 @@ impl Counter {
         };
         self.image(dimension(size.width)?, dimension(size.height)?, detail)
     }
+    /// Native PDF contribution under default provider processing from a local file path.
     #[cfg(all(feature = "pdf", feature = "fs"))]
     pub fn pdf_file(&self, path: impl AsRef<Path>) -> Result<PdfCount, Error> {
         self.pdf_bytes(&std::fs::read(path)?)

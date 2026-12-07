@@ -2,25 +2,35 @@
 use crate::{Counter, Error};
 use serde::{Deserialize, Serialize};
 
+/// Token limits recorded for a model's context window, input, and output.
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ModelLimits {
+    /// Maximum combined input + output tokens, when known.
     pub context_window: Option<u64>,
+    /// Maximum input tokens, when specified separately from `context_window`.
     pub max_input_tokens: Option<u64>,
+    /// Maximum output tokens per request, when known.
     pub max_output_tokens: Option<u64>,
 }
 
+/// Result of checking `(input_tokens, reserved_output)` against [`ModelLimits`].
 #[derive(Clone, Debug, Serialize)]
 pub struct ContextCheck {
-    /// None when no combined window is known and no known individual bound failed.
+    /// `None` when no combined window is known and no known individual bound failed.
     pub fits: Option<bool>,
+    /// Remaining combined tokens before hitting `context_window`, if known.
     pub remaining_context: Option<u64>,
+    /// Tokens exceeding `max_input_tokens` (0 if within bounds or unknown).
     pub input_overflow: u64,
+    /// Tokens exceeding `max_output_tokens` (0 if within bounds or unknown).
     pub output_overflow: u64,
+    /// Tokens exceeding `context_window` (0 if within bounds), or `None` if unknown.
     pub context_overflow: Option<u64>,
 }
 
 impl ModelLimits {
+    /// Evaluate whether `input + reserved_output` fits within these limits.
     pub fn check(&self, input: u64, reserved_output: u64) -> Result<ContextCheck, Error> {
         let total = input
             .checked_add(reserved_output)
@@ -45,6 +55,7 @@ impl ModelLimits {
     }
 }
 
+/// Boundary preference used when splitting text with [`Counter::chunk_with`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ChunkBoundary {
@@ -59,25 +70,35 @@ pub enum ChunkBoundary {
     Sentence,
 }
 
+/// Configuration for [`Counter::chunk_with`].
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ChunkOptions {
+    /// Maximum token budget per emitted chunk.
     pub max_tokens: u64,
+    /// Number of trailing tokens repeated at the start of the next chunk (must be `< max_tokens`).
     #[serde(default)]
     pub overlap_tokens: u64,
+    /// Preferred split boundary within the token window.
     #[serde(default)]
     pub boundary: ChunkBoundary,
 }
 
+/// One chunk slice emitted by [`Counter::chunk_with`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Chunk<'a> {
+    /// UTF-8 text slice from the original input.
     pub text: &'a str,
+    /// Inclusive UTF-8 start byte offset in the original input.
     pub start_byte: usize,
+    /// Exclusive UTF-8 end byte offset in the original input.
     pub end_byte: usize,
+    /// Independently counted tokens for `text`.
     pub tokens: u64,
 }
 
 impl Counter {
+    /// Check `(input_tokens, reserved_output)` against this model's catalog [`ModelLimits`].
     pub fn check_context(
         &self,
         input_tokens: u64,
@@ -552,32 +573,43 @@ fn snap_boundary(prefix: &str, boundary: ChunkBoundary) -> &str {
     }
 }
 
+/// Ordering strategy used by [`BatchPlanner`].
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BatchOrder {
+    /// Pack items sequentially in input order.
     Input,
+    /// Sort items by descending token count and place each into the first fitting batch.
     FirstFitDecreasing,
 }
 
+/// Deterministic bin-packer for grouping tokenized requests under token, item, and cost caps.
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct BatchPlanner {
+    /// Maximum total tokens allowed per batch (including `overhead_tokens`).
     pub max_tokens: u64,
+    /// Maximum number of items allowed per batch.
     pub max_items: usize,
+    /// Fixed per-batch token overhead added once to every non-empty batch.
     #[serde(default)]
     pub overhead_tokens: u64,
 }
 
+/// One packed batch returned by [`BatchPlanner::plan`] or [`BatchPlanner::plan_with_costs`].
 #[derive(Debug, Serialize)]
 pub struct Batch {
     /// Original indices, including when the planner reorders requests.
     pub items: Vec<usize>,
+    /// Total tokens in this batch (items plus `overhead_tokens`).
     pub tokens: u64,
+    /// Optional total batch cost in trillionths of a dollar when planned with cost caps.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cost_trillionths_usd: Option<String>,
 }
 
 impl BatchPlanner {
+    /// Pack items subject to token and item-count caps.
     pub fn plan(&self, tokens: &[u64], order: BatchOrder) -> Result<Vec<Batch>, Error> {
         self.plan_internal(tokens, None, None, order)
     }
@@ -688,16 +720,27 @@ pub struct CompareOptions<'a> {
 /// Comparison row for one candidate model produced by [`compare_text`] or [`compare_request`].
 #[derive(Clone, Debug, Serialize)]
 pub struct ModelComparison {
+    /// Canonical model ID.
     pub model: String,
+    /// Provider name.
     pub provider: String,
+    /// Input tokens counted for this model.
     pub tokens: u64,
+    /// Expected output tokens used for context and cost checks.
     pub output_tokens: u64,
+    /// Counting fidelity [`crate::Quality`].
     pub quality: crate::Quality,
+    /// Counting backend or template method label.
     pub method: String,
+    /// Whether `tokens + output_tokens` fits the known context window (`None` if unknown).
     pub fits_context: Option<bool>,
+    /// Remaining context capacity after input + output, if known.
     pub remaining_context: Option<u64>,
+    /// Model's catalog context window, if known.
     pub context_window: Option<u64>,
+    /// Estimated total USD cost formatted to 12 decimal places, if priced.
     pub estimated_cost_usd: Option<String>,
+    /// Estimated total cost in exact integer trillionths of a dollar, if priced.
     pub cost_trillionths_usd: Option<String>,
 }
 
@@ -768,20 +811,14 @@ fn finalize_comparisons(
     rows.into_iter().map(|(r, _)| r).collect()
 }
 
-/// Compare raw text across multiple candidate models for token count, context fit, and cost.
-/// Runs across rayon workers when compiled with `--features parallel` and given `>= 4` models.
-pub fn compare_text(
+fn compare_with(
     counters: &[Counter],
-    text: &str,
     options: CompareOptions<'_>,
+    eval: impl Fn(&Counter) -> Result<(ModelComparison, Option<u128>), Error> + Send + Sync,
 ) -> Result<Vec<ModelComparison>, Error> {
     if counters.is_empty() {
         return Ok(Vec::new());
     }
-    let eval = |c: &Counter| -> Result<(ModelComparison, Option<u128>), Error> {
-        let count = c.text(text)?;
-        build_comparison(c, count.tokens, count.quality, count.method, options)
-    };
     #[cfg(feature = "parallel")]
     let rows: Vec<_> = if counters.len() >= 4 {
         use rayon::prelude::*;
@@ -797,6 +834,19 @@ pub fn compare_text(
     Ok(finalize_comparisons(rows, options))
 }
 
+/// Compare raw text across multiple candidate models for token count, context fit, and cost.
+/// Runs across rayon workers when compiled with `--features parallel` and given `>= 4` models.
+pub fn compare_text(
+    counters: &[Counter],
+    text: &str,
+    options: CompareOptions<'_>,
+) -> Result<Vec<ModelComparison>, Error> {
+    compare_with(counters, options, |c| {
+        let count = c.text(text)?;
+        build_comparison(c, count.tokens, count.quality, count.method, options)
+    })
+}
+
 /// Compare a structured multi-turn [`crate::Request`] (system, messages, tools, schemas, media)
 /// across multiple candidate models for token count, context fit, and cost routing.
 pub fn compare_request(
@@ -804,24 +854,8 @@ pub fn compare_request(
     request: &crate::Request,
     options: CompareOptions<'_>,
 ) -> Result<Vec<ModelComparison>, Error> {
-    if counters.is_empty() {
-        return Ok(Vec::new());
-    }
-    let eval = |c: &Counter| -> Result<(ModelComparison, Option<u128>), Error> {
+    compare_with(counters, options, |c| {
         let count = c.count_request(request)?;
         build_comparison(c, count.total, count.quality, count.method, options)
-    };
-    #[cfg(feature = "parallel")]
-    let rows: Vec<_> = if counters.len() >= 4 {
-        use rayon::prelude::*;
-        counters
-            .par_iter()
-            .map(eval)
-            .collect::<Result<Vec<_>, _>>()?
-    } else {
-        counters.iter().map(eval).collect::<Result<Vec<_>, _>>()?
-    };
-    #[cfg(not(feature = "parallel"))]
-    let rows: Vec<_> = counters.iter().map(eval).collect::<Result<Vec<_>, _>>()?;
-    Ok(finalize_comparisons(rows, options))
+    })
 }

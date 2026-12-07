@@ -5,54 +5,94 @@ use std::io::{Read, Seek, SeekFrom};
 #[cfg(feature = "fs")]
 use std::path::Path;
 
+/// Direction of an audio clip relative to the model.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "cli", derive(clap::ValueEnum))]
 #[serde(rename_all = "lowercase")]
 pub enum AudioDirection {
+    /// Audio submitted as input to the model.
     Input,
+    /// Audio generated as output by the model.
     Output,
 }
 
+/// Model-specific audio token or codec-frame accounting method.
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AudioMethod {
+    /// 10 tokens per second.
     Rate10,
+    /// 20 tokens per second.
     Rate20,
+    /// 25 tokens per second.
     Rate25,
+    /// Gemini Embedding 2 (25 tokens/s, up to 180 s).
     GeminiEmbedding,
+    /// 32 tokens per second (Gemini Developer API audio input).
     Rate32,
+    /// Qwen 7 tokens per second.
     Qwen7,
+    /// Qwen 12.5 tokens per second.
     Qwen12_5,
+    /// Qwen3-ASR 16 kHz encoder positions.
     Qwen3Asr,
+    /// Qwen Audio 3.1 ASR Flash 12.5 positions/s (up to 5 min).
     QwenAsrFlash,
+    /// Fish Audio DAC 44.1 kHz semantic codec frames.
     FishDac,
+    /// Breeze TTS 2 24 kHz 16-codebook frames.
     BreezeCodec,
+    /// Ming 3.0 TTS 44.1 kHz acoustic latent positions.
     MingLatents,
+    /// Voxtral Small Transcribe 3 (12.5 positions/s).
     VoxtralTranscribe,
+    /// Voxtral Small 2507 16 kHz chunked encoder positions.
     VoxtralChunked,
+    /// Voxtral TTS 24 kHz reference clip positions.
     VoxtralTtsReference,
+    /// Voxtral TTS semantic output frame rate.
     VoxtralTtsOutput,
+    /// NVIDIA Canary-Qwen SALM 16 kHz encoder positions.
     CanarySalm,
+    /// StepAudio 3 Gen temporal frame rate.
     StepGenFrames,
+    /// NVIDIA Nemotron Transcribe 16 kHz positions.
     NemotronTranscribe,
+    /// Salesforce SOV-Transcribe-1 16 kHz positions.
     SovTranscribe,
+    /// Whisper / Distil-Whisper padded 30 s encoder window (1,500 positions).
     WhisperWindow,
+    /// Cohere Transcribe 16 kHz encoder positions.
     CohereTranscribe,
+    /// Gemma 4 12B Conformer 16 kHz audio placeholder positions.
     Gemma4Conformer,
+    /// Gemma 4 E2B/E4B unified 16 kHz audio placeholder positions.
     Gemma4Unified,
+    /// Meta Muse Spark Open 24 kHz embedded audio positions.
     MuseSparkOpen,
+    /// Meta Muse Voice Transcribe 24 kHz 80 ms acoustic chunks.
     MuseVoiceTranscribe,
+    /// Xiaomi MiMo V2.6 24 kHz SGLang audio patch positions.
     MimoAudioPatches,
+    /// NVIDIA Parakeet TDT v2 NeMo 16 kHz frontend positions.
     ParakeetNemoV2,
+    /// NVIDIA Parakeet TDT v3 Transformers 16 kHz frontend positions.
     ParakeetTransformersV3,
+    /// Gradium Phonon 31M output latent frames.
     PhononLatents,
+    /// Boson Higgs TTS 3 output codec frames (25/s).
     HiggsCodecFrames,
+    /// Qwen TTS Next audio duration pairs.
     QwenTtsNext,
 }
 
+/// Supported input and output [`AudioMethod`] rules for a model.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub struct AudioRules {
+    /// Input audio accounting method, if supported.
     pub input: Option<AudioMethod>,
+    /// Output audio accounting method, if supported.
     pub output: Option<AudioMethod>,
 }
 
@@ -490,6 +530,7 @@ impl Counter {
         ))
     }
 
+    /// Probe a local WAV, FLAC, OGG/Opus, or MP3 file header and count audio tokens.
     #[cfg(feature = "fs")]
     pub fn audio_file(
         &self,
@@ -544,6 +585,7 @@ impl Counter {
         self.wav_reader(std::io::BufReader::new(file), size, direction)
     }
 
+    /// Count a PCM or IEEE-float WAVE clip directly from encoded bytes in memory.
     #[cfg(feature = "wav")]
     pub fn wav_bytes(&self, bytes: &[u8], direction: AudioDirection) -> Result<Count, Error> {
         self.wav_reader(std::io::Cursor::new(bytes), bytes.len() as u64, direction)
@@ -557,33 +599,7 @@ impl Counter {
         direction: AudioDirection,
     ) -> Result<Count, Error> {
         let (spec, duration) = wav_layout(reader, size)?;
-        if spec.channels != 1
-            && matches!(
-                self.model.audio.as_ref().and_then(|a| match direction {
-                    AudioDirection::Input => a.input,
-                    AudioDirection::Output => a.output,
-                }),
-                Some(
-                    AudioMethod::Qwen3Asr
-                        | AudioMethod::FishDac
-                        | AudioMethod::VoxtralTtsReference
-                        | AudioMethod::VoxtralChunked
-                        | AudioMethod::ParakeetNemoV2
-                        | AudioMethod::ParakeetTransformersV3
-                        | AudioMethod::CanarySalm
-                        | AudioMethod::NemotronTranscribe
-                        | AudioMethod::SovTranscribe
-                        | AudioMethod::CohereTranscribe
-                        | AudioMethod::Gemma4Conformer
-                        | AudioMethod::Gemma4Unified
-                        | AudioMethod::WhisperWindow
-                        | AudioMethod::MuseVoiceTranscribe
-                        | AudioMethod::MuseSparkOpen
-                )
-            )
-        {
-            return Err(Error::Invalid("this processor expects a mono WAV".into()));
-        }
+        self.check_mono_channel(spec.channels, direction)?;
         self.audio(duration.into(), spec.sample_rate, direction)
     }
 }

@@ -62,12 +62,23 @@ struct WasmCompareOptions {
     sort_by_cost: bool,
 }
 
-#[wasm_bindgen(js_name = compareTextJson)]
-pub fn compare_text_json(
+impl WasmCompareOptions {
+    fn as_compare_options(&self) -> crate::CompareOptions<'_> {
+        crate::CompareOptions {
+            output_tokens: self.output_tokens,
+            cache_read_tokens: self.cache_read_tokens,
+            batch_pricing: self.batch_pricing,
+            price_sheet: self.prices.as_ref(),
+            only_fitting: self.only_fitting,
+            sort_by_cost: self.sort_by_cost,
+        }
+    }
+}
+
+fn prepare_compare(
     models_json: &str,
-    text: &str,
     options_json: Option<String>,
-) -> Result<String, JsError> {
+) -> Result<(Vec<Counter>, WasmCompareOptions), JsError> {
     let model_ids: Vec<String> = serde_json::from_str(models_json).map_err(error)?;
     let opts: WasmCompareOptions = options_json
         .as_deref()
@@ -75,7 +86,7 @@ pub fn compare_text_json(
         .transpose()
         .map_err(error)?
         .unwrap_or_default();
-    let counters: Vec<Counter> = model_ids
+    let counters = model_ids
         .iter()
         .map(|id| {
             Counter::new(
@@ -86,21 +97,19 @@ pub fn compare_text_json(
                 },
             )
         })
-        .collect::<Result<_, _>>()
+        .collect::<Result<Vec<_>, _>>()
         .map_err(error)?;
-    let cmp = crate::compare_text(
-        &counters,
-        text,
-        crate::CompareOptions {
-            output_tokens: opts.output_tokens,
-            cache_read_tokens: opts.cache_read_tokens,
-            batch_pricing: opts.batch_pricing,
-            price_sheet: opts.prices.as_ref(),
-            only_fitting: opts.only_fitting,
-            sort_by_cost: opts.sort_by_cost,
-        },
-    )
-    .map_err(error)?;
+    Ok((counters, opts))
+}
+
+#[wasm_bindgen(js_name = compareTextJson)]
+pub fn compare_text_json(
+    models_json: &str,
+    text: &str,
+    options_json: Option<String>,
+) -> Result<String, JsError> {
+    let (counters, opts) = prepare_compare(models_json, options_json)?;
+    let cmp = crate::compare_text(&counters, text, opts.as_compare_options()).map_err(error)?;
     serde_json::to_string(&cmp).map_err(error)
 }
 
@@ -110,40 +119,10 @@ pub fn compare_request_json(
     request_json: &str,
     options_json: Option<String>,
 ) -> Result<String, JsError> {
-    let model_ids: Vec<String> = serde_json::from_str(models_json).map_err(error)?;
     let request: Request = serde_json::from_str(request_json).map_err(error)?;
-    let opts: WasmCompareOptions = options_json
-        .as_deref()
-        .map(serde_json::from_str)
-        .transpose()
-        .map_err(error)?
-        .unwrap_or_default();
-    let counters: Vec<Counter> = model_ids
-        .iter()
-        .map(|id| {
-            Counter::new(
-                id,
-                Options {
-                    cache: None,
-                    exact_text: opts.exact_text,
-                },
-            )
-        })
-        .collect::<Result<_, _>>()
-        .map_err(error)?;
-    let cmp = crate::compare_request(
-        &counters,
-        &request,
-        crate::CompareOptions {
-            output_tokens: opts.output_tokens,
-            cache_read_tokens: opts.cache_read_tokens,
-            batch_pricing: opts.batch_pricing,
-            price_sheet: opts.prices.as_ref(),
-            only_fitting: opts.only_fitting,
-            sort_by_cost: opts.sort_by_cost,
-        },
-    )
-    .map_err(error)?;
+    let (counters, opts) = prepare_compare(models_json, options_json)?;
+    let cmp =
+        crate::compare_request(&counters, &request, opts.as_compare_options()).map_err(error)?;
     serde_json::to_string(&cmp).map_err(error)
 }
 

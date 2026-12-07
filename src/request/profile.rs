@@ -34,18 +34,26 @@ pub struct SectionProfile {
 /// Detailed request token and cost profile with per-section attribution and top contributors.
 #[derive(Clone, Debug, Serialize)]
 pub struct RequestProfile {
+    /// Canonical model ID.
     pub model: String,
+    /// Total tokens across the entire request.
     pub total: u64,
+    /// Counting fidelity [`Quality`] tier.
     pub quality: Quality,
+    /// Adapter and tokenizer method label.
     pub method: String,
+    /// Overall per-category token breakdown.
     pub breakdown: CountBreakdown,
+    /// Pre-flight context-window check for `total` input tokens.
     pub context: ContextCheck,
+    /// Estimated input cost when pricing is available.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub estimated_cost: Option<CostEstimate>,
     /// Ordered sections (`system`, `message[i]`, `tool:<name>`, `response_format`, `framing`).
     pub sections: Vec<SectionProfile>,
     /// Sections sorted descending by `tokens` (ties broken by original order).
     pub top_contributors: Vec<SectionProfile>,
+    /// Non-fatal diagnostic warnings.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub warnings: Vec<String>,
 }
@@ -66,7 +74,7 @@ fn share_pct(tokens: u64, total: u64) -> f64 {
 }
 
 impl Counter {
-    /// Profile a canonical structured [`Request`], returning the exact [`RequestCount`]
+    /// Profile a canonical structured [`Request`], returning the exact [`crate::RequestCount`]
     /// totals alongside per-section token and optional input-cost attribution (`system`,
     /// each message, each tool definition, `response_format`, and residual `framing`) plus
     /// `top_contributors` sorted descending by token share.
