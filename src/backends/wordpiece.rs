@@ -15,6 +15,8 @@ pub(crate) struct WordPiece {
     lowercase: bool,
     added_raw: Option<AddedMatcher>,
     added_normalized: Option<AddedMatcher>,
+    #[cfg_attr(not(feature = "parallel"), allow(dead_code))]
+    added_no_ws: bool,
 }
 
 impl WordPiece {
@@ -79,6 +81,16 @@ impl WordPiece {
             .unwrap_or_else(|| "##".into());
         let max_input_chars_per_word = parsed.model.max_input_chars_per_word.unwrap_or(100);
 
+        let added_no_ws = raw_entries
+            .iter()
+            .chain(norm_entries.iter())
+            .all(|(s, fl)| {
+                !fl.lstrip
+                    && !fl.rstrip
+                    && !fl.single_word
+                    && !s.bytes().any(|b| matches!(b, b' ' | b'\t' | b'\n' | b'\r'))
+            });
+
         Ok(Some(Self {
             vocab,
             prefix,
@@ -89,6 +101,7 @@ impl WordPiece {
             lowercase,
             added_raw,
             added_normalized,
+            added_no_ws,
         }))
     }
 
@@ -96,6 +109,21 @@ impl WordPiece {
         if text.is_empty() {
             return 0;
         }
+        #[cfg(feature = "parallel")]
+        if self.added_no_ws && text.len() >= 65_536 {
+            let splits = find_safe_ws_splits(text, 16_384);
+            if splits.len() >= 3 {
+                use rayon::prelude::*;
+                return (0..splits.len() - 1)
+                    .into_par_iter()
+                    .map(|i| self.count_serial(&text[splits[i]..splits[i + 1]]))
+                    .sum();
+            }
+        }
+        self.count_serial(text)
+    }
+
+    fn count_serial(&self, text: &str) -> u64 {
         let Some(raw) = &self.added_raw else {
             return self.count_after_raw(text);
         };
@@ -444,6 +472,48 @@ struct RawModel {
     continuing_subword_prefix: Option<String>,
     max_input_chars_per_word: Option<usize>,
     vocab: rustc_hash::FxHashMap<String, u32>,
+}
+
+#[cfg(feature = "parallel")]
+fn find_safe_ws_splits(text: &str, min_chunk_bytes: usize) -> Vec<usize> {
+    let n = text.len();
+    let threads = rayon::current_num_threads();
+    if threads <= 1 || n < min_chunk_bytes.saturating_mul(2) {
+        return Vec::new();
+    }
+    let chunks = threads.min(n / min_chunk_bytes).min(64);
+    if chunks < 2 {
+        return Vec::new();
+    }
+    let target_chunk = n / chunks;
+    let window = (target_chunk / 2).clamp(4_096, 32_768);
+    let bytes = text.as_bytes();
+    let mut splits = Vec::with_capacity(chunks + 1);
+    splits.push(0);
+    let mut next_target = target_chunk;
+    while next_target + (min_chunk_bytes / 2) < n {
+        let limit = (next_target + window).min(n - 1);
+        let mut found = None;
+        let mut pos = next_target.max(1);
+        while pos < limit {
+            if matches!(bytes[pos - 1], b' ' | b'\t' | b'\n' | b'\r')
+                && !matches!(bytes[pos], b' ' | b'\t' | b'\n' | b'\r')
+                && text.is_char_boundary(pos)
+            {
+                found = Some(pos);
+                break;
+            }
+            pos += 1;
+        }
+        if let Some(cut) = found {
+            splits.push(cut);
+            next_target = cut + target_chunk;
+        } else {
+            next_target += target_chunk;
+        }
+    }
+    splits.push(n);
+    splits
 }
 
 #[cfg(all(test, feature = "hf-tokenizers"))]

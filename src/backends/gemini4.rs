@@ -4,6 +4,29 @@ use unicode_general_category::{GeneralCategory, get_general_category};
 
 /// Count raw text using the reconstructed vocabulary, keeping edge whitespace.
 pub(crate) fn count(sp: &Spm, text: &str) -> Result<u64, Error> {
+    #[cfg(feature = "parallel")]
+    if sp.is_nl_isolated() && text.len() >= 65_536 {
+        use rayon::prelude::*;
+        let splits = crate::backends::hf_metaspace_bpe::find_safe_metaspace_splits(
+            text,
+            &[true; 256],
+            32_768,
+            false,
+        );
+        if splits.len() >= 3 {
+            return (0..splits.len() - 1)
+                .into_par_iter()
+                .try_fold(
+                    || 0u64,
+                    |acc, i| Ok(acc + count_serial(sp, &text[splits[i]..splits[i + 1]])?),
+                )
+                .try_reduce(|| 0u64, |a, b| Ok(a + b));
+        }
+    }
+    count_serial(sp, text)
+}
+
+fn count_serial(sp: &Spm, text: &str) -> Result<u64, Error> {
     let encode = |s: &str| -> Result<u64, Error> {
         if s.is_empty() {
             return Ok(0);

@@ -351,6 +351,12 @@ pub(crate) struct ByteLevelBpe {
     added_normalized: Option<AddedMatcher>,
     stages: Vec<PreTokStage>,
     nfc: bool,
+    /// True when every Split stage has a proven zero-crossing `\n` boundary.
+    #[cfg_attr(not(feature = "parallel"), allow(dead_code))]
+    stages_nl_safe: bool,
+    /// True when no raw/normalized added token contains `\n` or whitespace-stripping/word flags.
+    #[cfg_attr(not(feature = "parallel"), allow(dead_code))]
+    added_nl_safe: bool,
 }
 
 impl ByteLevelBpe {
@@ -538,6 +544,15 @@ impl ByteLevelBpe {
             }
         };
 
+        let stages_nl_safe = !stages.is_empty()
+            && stages.iter().all(|s| match s {
+                PreTokStage::Split { fast_ascii, .. } => *fast_ascii != AsciiFastPath::None,
+                _ => true,
+            });
+        let added_nl_safe = raw_entries
+            .iter()
+            .chain(norm_entries.iter())
+            .all(|(s, fl)| !s.contains('\n') && !fl.lstrip && !fl.rstrip && !fl.single_word);
         Ok(Some(Self {
             byte_ids,
             merges,
@@ -546,6 +561,8 @@ impl ByteLevelBpe {
             added_normalized,
             stages,
             nfc,
+            stages_nl_safe,
+            added_nl_safe,
         }))
     }
 
@@ -745,6 +762,22 @@ impl ByteLevelBpe {
         if text.is_empty() {
             return 0;
         }
+        #[cfg(feature = "parallel")]
+        if self.stages_nl_safe && self.added_nl_safe && text.len() >= 131_072 {
+            use rayon::prelude::*;
+            // Prefer newline splits (100% safe across added_raw, NFC, and all stages).
+            let splits = crate::backends::bpe::find_safe_bpe_splits(text, 32_768, false);
+            if splits.len() >= 3 {
+                return (0..splits.len() - 1)
+                    .into_par_iter()
+                    .map(|i| self.count_serial(&text[splits[i]..splits[i + 1]]))
+                    .sum();
+            }
+        }
+        self.count_serial(text)
+    }
+
+    fn count_serial(&self, text: &str) -> u64 {
         let Some(raw) = &self.added_raw else {
             return self.count_after_raw(text);
         };
@@ -795,20 +828,14 @@ impl ByteLevelBpe {
             return 0;
         }
         #[cfg(feature = "parallel")]
-        if text.len() >= 262_144
-            && matches!(
-                self.stages.as_slice(),
-                [PreTokStage::Split { fast_ascii, .. }] if *fast_ascii != AsciiFastPath::None
-            )
-        {
+        if self.stages_nl_safe && text.len() >= 131_072 {
             use rayon::prelude::*;
-            let splits = crate::backends::bpe::find_safe_bpe_splits(text);
+            // Fires for single-line/minified-JSON inputs or when added_nl_safe was false.
+            let splits = crate::backends::bpe::find_safe_bpe_splits(text, 32_768, true);
             if splits.len() >= 3 {
-                return splits
-                    .windows(2)
-                    .collect::<Vec<_>>()
+                return (0..splits.len() - 1)
                     .into_par_iter()
-                    .map(|w| self.count_pretokenized_serial(&text[w[0]..w[1]]))
+                    .map(|i| self.count_pretokenized_serial(&text[splits[i]..splits[i + 1]]))
                     .sum();
             }
         }

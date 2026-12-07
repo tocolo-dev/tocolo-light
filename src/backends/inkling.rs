@@ -155,12 +155,38 @@ impl Encoder {
     }
 
     pub(crate) fn count(&self, text: &str) -> Result<u64, Error> {
+        #[cfg(feature = "parallel")]
+        if self.o200k_fast && text.len() >= 65_536 {
+            use rayon::prelude::*;
+            let splits = bpe::find_safe_bpe_splits(text, 32_768, true);
+            if splits.len() >= 3 {
+                return (0..splits.len() - 1)
+                    .into_par_iter()
+                    .try_fold(
+                        || 0u64,
+                        |acc, i| Ok(acc + self.count_serial(&text[splits[i]..splits[i + 1]])?),
+                    )
+                    .try_reduce(|| 0u64, |a, b| Ok(a + b));
+            }
+        }
+        self.count_serial(text)
+    }
+
+    fn count_serial(&self, text: &str) -> Result<u64, Error> {
         let mut total = 0;
         if self.o200k_fast {
             let bytes = text.as_bytes();
+            let o200k_mode = bpe::AsciiFastPath::SplitCase {
+                contractions: true,
+                digits: bpe::DigitMode::UpTo3,
+                slash_after_punct: true,
+                split_han: false,
+            };
             let mut pos = 0;
             while pos < bytes.len() {
-                let end = match bpe::o200k_ascii_next_safe(bytes, pos) {
+                let end = match bpe::o200k_ascii_next_safe(bytes, pos)
+                    .or_else(|| bpe::scan_utf8_fast_path(o200k_mode, text, pos))
+                {
                     Some(end) => end,
                     None => self
                         .pieces

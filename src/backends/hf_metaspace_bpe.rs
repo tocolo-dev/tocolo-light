@@ -303,6 +303,14 @@ pub(crate) struct MetaspaceBpe {
     added_norm_non_space: Option<AddedMatcher>,
     /// Bitmask of pure `▁`-run lengths `2..=63` present as flag-free normalized added tokens.
     added_norm_sp_runs: u64,
+    /// Bitmask of pure `\n`-run lengths `1..=63` present as flag-free normalized added tokens.
+    added_norm_nl_runs: u64,
+    /// True when no remaining raw or normalized Aho-Corasick added token contains `\n`.
+    #[cfg_attr(not(feature = "parallel"), allow(dead_code))]
+    added_no_nl: bool,
+    /// True when no raw or normalized added token contains `' '` or `'▁'` (safe for space-split parallelism).
+    #[cfg_attr(not(feature = "parallel"), allow(dead_code))]
+    added_no_space: bool,
     norm_steps: Vec<NormStep>,
     pre_tok: MetaspacePreTok,
 }
@@ -409,15 +417,26 @@ impl MetaspaceBpe {
         }
         let added_raw = AddedMatcher::build(&raw_entries)?;
         let added_normalized = AddedMatcher::build(&norm_entries)?;
+        let raw_has_nl = raw_entries.iter().any(|(lit, _)| lit.contains('\n'));
+        let raw_has_sp = raw_entries
+            .iter()
+            .any(|(lit, _)| lit.contains(' ') || lit.contains('▁'));
         let mut can_stream_norm = true;
         let mut norm_non_space = Vec::new();
         let mut added_norm_sp_runs = 0u64;
+        let mut added_norm_nl_runs = 0u64;
+        let mut norm_other_has_nl = false;
         for &(lit, fl) in &norm_entries {
             if fl.single_word || fl.lstrip || fl.rstrip {
                 can_stream_norm = false;
                 break;
             }
-            if !lit.contains(' ') && !lit.contains('▁') {
+            if lit.bytes().all(|b| b == b'\n') && (1..=63).contains(&lit.len()) {
+                added_norm_nl_runs |= 1u64 << lit.len();
+            } else if !lit.contains(' ') && !lit.contains('▁') {
+                if lit.contains('\n') {
+                    norm_other_has_nl = true;
+                }
                 norm_non_space.push((lit, fl));
             } else if lit.chars().all(|c| c == '▁') {
                 let count = lit.len() / 3;
@@ -432,11 +451,23 @@ impl MetaspaceBpe {
                 break;
             }
         }
+        // If another non-space added token mixes '\n' with other chars, keep '\n' runs in Aho-Corasick.
+        if can_stream_norm && norm_other_has_nl && added_norm_nl_runs != 0 {
+            added_norm_nl_runs = 0;
+            norm_non_space.clear();
+            for &(lit, fl) in &norm_entries {
+                if !lit.contains(' ') && !lit.contains('▁') {
+                    norm_non_space.push((lit, fl));
+                }
+            }
+        }
         let added_norm_non_space = if can_stream_norm {
             AddedMatcher::build(&norm_non_space)?
         } else {
             None
         };
+        let added_no_nl = !raw_has_nl && !norm_other_has_nl;
+        let added_no_space = !raw_has_sp && added_norm_sp_runs == 0;
 
         // 4. Single-char vocab lookup + optional <0xXX> byte fallback table.
         let mut ascii_ids = [NONE; 128];
@@ -555,6 +586,13 @@ impl MetaspaceBpe {
             } else {
                 0
             },
+            added_norm_nl_runs: if can_stream_norm {
+                added_norm_nl_runs
+            } else {
+                0
+            },
+            added_no_nl,
+            added_no_space,
             norm_steps,
             pre_tok,
         };
@@ -617,9 +655,10 @@ impl MetaspaceBpe {
                           hit: &mut bool|
          -> bool {
             let mut cont = true;
-            visit_space_run_splits(
+            visit_special_runs(
                 &text[seg_start..seg_end],
                 self.added_norm_sp_runs,
+                self.added_norm_nl_runs,
                 |is_run, rs, re| {
                     if is_run {
                         if *tokens < budget {
@@ -721,19 +760,24 @@ impl MetaspaceBpe {
         }
         let mut out = Vec::with_capacity(text.len() / 3 + 4);
         let emit_plain = |base: usize, segment: &str, out: &mut Vec<std::ops::Range<usize>>| {
-            visit_space_run_splits(segment, self.added_norm_sp_runs, |is_run, rs, re| {
-                if is_run {
-                    out.push(base + rs..base + re);
-                } else {
-                    let sub = &segment[rs..re];
-                    let sub_base = base + rs;
-                    self.for_each_streaming_chunk(sub, |s, e| {
-                        self.push_raw_chunk_spans(&sub[s..e], sub_base + s, out);
-                        true
-                    });
-                }
-                true
-            });
+            visit_special_runs(
+                segment,
+                self.added_norm_sp_runs,
+                self.added_norm_nl_runs,
+                |is_run, rs, re| {
+                    if is_run {
+                        out.push(base + rs..base + re);
+                    } else {
+                        let sub = &segment[rs..re];
+                        let sub_base = base + rs;
+                        self.for_each_streaming_chunk(sub, |s, e| {
+                            self.push_raw_chunk_spans(&sub[s..e], sub_base + s, out);
+                            true
+                        });
+                    }
+                    true
+                },
+            );
         };
         let emit_segment = |base: usize, segment: &str, out: &mut Vec<std::ops::Range<usize>>| {
             if segment.is_empty() {
@@ -1096,6 +1140,26 @@ impl MetaspaceBpe {
         if text.is_empty() {
             return 0;
         }
+        #[cfg(feature = "parallel")]
+        if self.simple_replace_space
+            && self.nl_safe_split
+            && self.added_no_nl
+            && text.len() >= 65_536
+        {
+            use rayon::prelude::*;
+            let splits =
+                find_safe_metaspace_splits(text, &self.sp_cross_prev, 32_768, self.added_no_space);
+            if splits.len() >= 3 {
+                return (0..splits.len() - 1)
+                    .into_par_iter()
+                    .map(|i| self.count_serial(&text[splits[i]..splits[i + 1]]))
+                    .sum();
+            }
+        }
+        self.count_serial(text)
+    }
+
+    fn count_serial(&self, text: &str) -> u64 {
         let Some(raw) = &self.added_raw else {
             return self.count_after_raw(text, 0);
         };
@@ -1256,36 +1320,24 @@ impl MetaspaceBpe {
         if segment.is_empty() {
             return 0;
         }
-        #[cfg(feature = "parallel")]
-        if self.nl_safe_split && segment.len() >= 262_144 {
-            use rayon::prelude::*;
-            let splits = find_safe_nl_splits(segment);
-            if splits.len() >= 3 {
-                return splits
-                    .windows(2)
-                    .collect::<Vec<_>>()
-                    .into_par_iter()
-                    .map(|w| self.count_streaming_plain_serial(&segment[w[0]..w[1]]))
-                    .sum();
-            }
-        }
-        self.count_streaming_plain_serial(segment)
-    }
-
-    fn count_streaming_plain_serial(&self, segment: &str) -> u64 {
         let mut total = 0u64;
-        visit_space_run_splits(segment, self.added_norm_sp_runs, |is_run, rs, re| {
-            if is_run {
-                total += 1;
-            } else {
-                let sub = &segment[rs..re];
-                self.for_each_streaming_chunk(sub, |s, e| {
-                    total += self.count_raw_chunk(&sub[s..e]);
-                    true
-                });
-            }
-            true
-        });
+        visit_special_runs(
+            segment,
+            self.added_norm_sp_runs,
+            self.added_norm_nl_runs,
+            |is_run, rs, re| {
+                if is_run {
+                    total += 1;
+                } else {
+                    let sub = &segment[rs..re];
+                    self.for_each_streaming_chunk(sub, |s, e| {
+                        total += self.count_raw_chunk(&sub[s..e]);
+                        true
+                    });
+                }
+                true
+            },
+        );
         total
     }
 
@@ -1647,20 +1699,99 @@ pub(crate) fn visit_space_run_splits(
     }
 }
 
-/// Find safe zero-crossing newline split boundaries for intra-document parallelism.
+/// Split `span` on both `LeftmostLongest` `\n`-runs (`nl_run_mask`, bits `1..=63`) and
+/// `' '` / `'▁'`-runs (`sp_run_mask`, bits `2..=63`).
+pub(crate) fn visit_special_runs(
+    span: &str,
+    sp_run_mask: u64,
+    nl_run_mask: u64,
+    mut f: impl FnMut(bool, usize, usize) -> bool,
+) {
+    if span.is_empty() {
+        return;
+    }
+    if nl_run_mask == 0 {
+        visit_space_run_splits(span, sp_run_mask, f);
+        return;
+    }
+    let bytes = span.as_bytes();
+    let n = bytes.len();
+    let mut cursor = 0usize;
+    let mut search = 0usize;
+    while search < n {
+        let Some(rel) = memchr::memchr(b'\n', &bytes[search..]) else {
+            break;
+        };
+        let run_start = search + rel;
+        let mut run_end = run_start + 1;
+        while run_end < n && bytes[run_end] == b'\n' {
+            run_end += 1;
+        }
+        let mut cur = run_start;
+        let mut rem = run_end - run_start;
+        while rem > 0 {
+            let cap = rem.min(63);
+            let allowed = nl_run_mask & ((1u64 << cap) | ((1u64 << cap) - 1));
+            if allowed == 0 {
+                break;
+            }
+            let take = 63 - allowed.leading_zeros() as usize;
+            if cur > cursor {
+                let mut cont = true;
+                visit_space_run_splits(&span[cursor..cur], sp_run_mask, |is_sp, ss, se| {
+                    cont = f(is_sp, cursor + ss, cursor + se);
+                    cont
+                });
+                if !cont {
+                    return;
+                }
+            }
+            if !f(true, cur, cur + take) {
+                return;
+            }
+            cur += take;
+            cursor = cur;
+            rem -= take;
+        }
+        search = run_end;
+    }
+    if cursor < n {
+        visit_space_run_splits(&span[cursor..n], sp_run_mask, |is_sp, ss, se| {
+            f(is_sp, cursor + ss, cursor + se)
+        });
+    }
+}
+
+/// Find safe zero-crossing split boundaries for intra-document Metaspace/SPM parallelism.
+/// Adapts dynamically to `rayon::current_num_threads()` (zero overhead when `<= 1`).
+/// Prefers `\n` boundaries and optionally falls back to proven `!sp_cross_prev` space boundaries
+/// on single-line inputs.
 #[cfg(feature = "parallel")]
-pub(crate) fn find_safe_nl_splits(text: &str) -> Vec<usize> {
+pub(crate) fn find_safe_metaspace_splits(
+    text: &str,
+    sp_cross_prev: &[bool; 256],
+    min_chunk_bytes: usize,
+    allow_space_fallback: bool,
+) -> Vec<usize> {
     let n = text.len();
-    let threads = rayon::current_num_threads().clamp(2, 16);
-    let target_chunk = (n / threads).max(65_536);
+    let threads = rayon::current_num_threads();
+    if threads <= 1 || n < min_chunk_bytes.saturating_mul(2) {
+        return Vec::new();
+    }
+    let chunks = threads.min(n / min_chunk_bytes).min(64);
+    if chunks < 2 {
+        return Vec::new();
+    }
+    let target_chunk = n / chunks;
+    let window = (target_chunk / 2).clamp(4_096, 32_768);
     let bytes = text.as_bytes();
-    let mut splits = Vec::with_capacity(threads + 1);
+    let mut splits = Vec::with_capacity(chunks + 1);
     splits.push(0);
     let mut next_target = target_chunk;
-    while next_target + 32_768 < n {
-        let mut pos = next_target;
-        let limit = (next_target + 32_768).min(n - 1);
+    while next_target + (min_chunk_bytes / 2) < n {
+        let limit = (next_target + window).min(n - 1);
         let mut found = None;
+        let mut pos = next_target.max(1);
         while pos < limit {
             if bytes[pos - 1] == b'\n'
                 && bytes[pos] != b'\n'
@@ -1673,6 +1804,21 @@ pub(crate) fn find_safe_nl_splits(text: &str) -> Vec<usize> {
                 break;
             }
             pos += 1;
+        }
+        if found.is_none() && allow_space_fallback {
+            let mut pos = next_target.max(1);
+            while pos < limit {
+                let prev = bytes[pos - 1];
+                if bytes[pos] == b' '
+                    && prev != b' '
+                    && !sp_cross_prev[prev as usize]
+                    && (pos < 3 || &bytes[pos - 3..pos] != SP_BYTES)
+                {
+                    found = Some(pos);
+                    break;
+                }
+                pos += 1;
+            }
         }
         if let Some(cut) = found {
             splits.push(cut);

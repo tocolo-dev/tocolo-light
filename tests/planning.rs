@@ -972,3 +972,62 @@ fn metaspace_and_spm_token_spans_match_counts_and_chunk_with() {
         }
     }
 }
+
+#[cfg(feature = "parallel")]
+#[test]
+#[ignore = "requires pinned tokenizers in LEXCOUNT_TEST_CACHE"]
+fn large_doc_parallel_matches_serial_across_all_engines() {
+    let cache = std::env::var("LEXCOUNT_TEST_CACHE").unwrap();
+    let opts = Options {
+        cache: Some(std::path::Path::new(&cache)),
+        exact_text: false,
+    };
+    let multiline_ascii =
+        "The quick brown fox jumps over the lazy dog. fn main() { println!(\"ok\"); } // 2026\n"
+            .repeat(4_000);
+    let singleline_ascii =
+        "The quick brown fox jumps over the lazy dog and doesn't stop running quickly "
+            .repeat(4_200);
+    let minified_json = "{\"model\":\"gpt-4o\",\"status\":\"active\",\"items\":[\"alpha\",\"beta\",\"gamma\"],\"count\":12345},".repeat(3_600);
+    let mixed_unicode =
+        "The quick brown fox. Café 南山 🧪 don't\r\n\n\nline two日本語\n".repeat(4_500);
+
+    let serial_pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(1)
+        .build()
+        .unwrap();
+
+    for id in [
+        "gpt-4o",
+        "text-embedding-3-small",
+        "claude-opus-5-5",
+        "mistral-large-2512",
+        "kimi-k2.6",
+        "Qwen/Qwen3.8-27B",
+        "LiquidAI/LFM3-1.7B",
+        "deepseek-ai/DeepSeek-V4.1-Flash-1017",
+        "zai-org/GLM-5.3-Flash",
+        "google/gemma-4-12B-it",
+        "Amazon-FMR/Ergo",
+        "gemini-2.5-pro",
+        "gemini-4-neon",
+        "BAAI/bge-large-en-v1.5",
+        "BAAI/bge-m3",
+        "tinker/thinkingmachines/Inkling-2-Mini",
+    ] {
+        let c = Counter::new(id, opts).unwrap();
+        for (kind, doc) in [
+            ("multiline_ascii", &multiline_ascii),
+            ("singleline_ascii", &singleline_ascii),
+            ("minified_json", &minified_json),
+            ("mixed_unicode", &mixed_unicode),
+        ] {
+            let par_tokens = c.text_tokens(doc).unwrap();
+            let ser_tokens = serial_pool.install(|| c.text_tokens(doc).unwrap());
+            assert_eq!(
+                par_tokens, ser_tokens,
+                "parallel vs serial mismatch for {id} on {kind}"
+            );
+        }
+    }
+}

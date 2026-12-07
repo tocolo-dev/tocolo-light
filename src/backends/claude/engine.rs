@@ -12,6 +12,54 @@ use super::stream::stream_normalized;
 use super::stream::{Output, emit_normalized, mark_word};
 
 pub(crate) fn count(text: &str, config: FamilyConfig, vocabulary: &Vocabulary) -> usize {
+    #[cfg(feature = "parallel")]
+    if text.len() >= 131_072 {
+        let stripped = match config.frame_tail {
+            FrameTail::Keep => text,
+            FrameTail::StripTwoNewlines => text.strip_suffix("\n\n").unwrap_or(text),
+            FrameTail::StripWhitespace => {
+                text.trim_end_matches([' ', '\t', '\n', '\r', '\u{000c}', '\u{000b}'])
+            }
+        };
+        let splits = find_safe_claude_splits(stripped, 32_768);
+        if splits.len() >= 3 {
+            use rayon::prelude::*;
+            let last_idx = splits.len() - 2;
+            let head_space = raw_head_space(text);
+            let inner_config = FamilyConfig {
+                frame_bow: false,
+                frame_tail: FrameTail::Keep,
+                ..config
+            };
+            let first_config = FamilyConfig {
+                frame_tail: FrameTail::Keep,
+                ..config
+            };
+            return (0..=last_idx)
+                .into_par_iter()
+                .map(|i| {
+                    let chunk = &stripped[splits[i]..splits[i + 1]];
+                    let norm = normalize(chunk);
+                    let trailing_nl = norm.bytes().rev().take_while(|&b| b == b'\n').count();
+                    let mut counter = Counter::new(vocabulary);
+                    let (cfg, hs) = if i == 0 {
+                        (first_config, head_space)
+                    } else {
+                        (inner_config, false)
+                    };
+                    emit_normalized(&norm, cfg, hs, &mut counter);
+                    let tail_cost = if i == last_idx {
+                        frame_tail_cost(trailing_nl)
+                    } else if trailing_nl > 0 {
+                        whitespace_cost(b'\n', trailing_nl)
+                    } else {
+                        0
+                    };
+                    counter.dfa.token_count() + tail_cost
+                })
+                .sum();
+        }
+    }
     let prepared = prepare(text, config);
     let trailing_newlines = prepared.trailing_newlines;
     let mut counter = Counter::new(vocabulary);
@@ -22,6 +70,51 @@ pub(crate) fn count(text: &str, config: FamilyConfig, vocabulary: &Vocabulary) -
         &mut counter,
     );
     counter.dfa.token_count() + frame_tail_cost(trailing_newlines)
+}
+
+/// Find zero-crossing `<ascii_alnum>\n<ascii_alpha>` seams where Claude's DFA,
+/// normalization, and BOW/EOW state reset completely.
+#[cfg(feature = "parallel")]
+fn find_safe_claude_splits(text: &str, min_chunk_bytes: usize) -> Vec<usize> {
+    let n = text.len();
+    let threads = rayon::current_num_threads();
+    if threads <= 1 || n < min_chunk_bytes.saturating_mul(2) {
+        return Vec::new();
+    }
+    let chunks = threads.min(n / min_chunk_bytes).min(64);
+    if chunks < 2 {
+        return Vec::new();
+    }
+    let target_chunk = n / chunks;
+    let window = (target_chunk / 2).clamp(4_096, 32_768);
+    let bytes = text.as_bytes();
+    let mut splits = Vec::with_capacity(chunks + 1);
+    splits.push(0);
+    let mut next_target = target_chunk;
+    while next_target + (min_chunk_bytes / 2) < n {
+        let limit = (next_target + window).min(n - 1);
+        let mut found = None;
+        let mut pos = next_target.max(2);
+        while pos < limit {
+            if bytes[pos - 1] == b'\n'
+                && bytes[pos].is_ascii_alphabetic()
+                && bytes[pos - 2] < 0x80
+                && !matches!(bytes[pos - 2], b'\r' | b'\n' | b' ')
+            {
+                found = Some(pos);
+                break;
+            }
+            pos += 1;
+        }
+        if let Some(cut) = found {
+            splits.push(cut);
+            next_target = cut + target_chunk;
+        } else {
+            next_target += target_chunk;
+        }
+    }
+    splits.push(n);
+    splits
 }
 
 // Direct-mapped word cache, scoped to one normalized document.

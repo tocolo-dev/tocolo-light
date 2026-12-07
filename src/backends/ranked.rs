@@ -90,20 +90,63 @@ pub(crate) fn load(bytes: &[u8], pin: &Artifact) -> Result<CoreBPE, Error> {
 /// Moonshot's text encoder resets every 400k Unicode scalars and after each
 /// 25k consecutive whitespace or non-whitespace scalars within that window.
 pub(crate) fn kimi_count(bpe: &CoreBPE, text: &str) -> usize {
-    kimi_chunks(text, |chunk| bpe.count_ordinary(chunk))
+    if text.len() < 25_000 {
+        return bpe.count_ordinary(text);
+    }
+    let ranges = kimi_chunk_ranges(text);
+    #[cfg(feature = "parallel")]
+    if ranges.len() >= 2 && rayon::current_num_threads() > 1 {
+        use rayon::prelude::*;
+        return ranges
+            .into_par_iter()
+            .map(|(s, e)| bpe.count_ordinary(&text[s..e]))
+            .sum();
+    }
+    ranges
+        .into_iter()
+        .map(|(s, e)| bpe.count_ordinary(&text[s..e]))
+        .sum()
 }
 
-fn kimi_chunks(text: &str, count_piece: impl Fn(&str) -> usize) -> usize {
+fn kimi_chunk_ranges(text: &str) -> Vec<(usize, usize)> {
+    if text.is_ascii() {
+        let bytes = text.as_bytes();
+        let mut ranges = Vec::with_capacity(bytes.len() / 400_000 + 1);
+        let mut start = 0usize;
+        let mut window = 0usize;
+        let mut run = 0usize;
+        let mut last_space = false;
+        for (pos, &b) in bytes.iter().enumerate() {
+            // Python str.isspace on ASCII: \t \n \x0b \x0c \r \x1c..\x1f ' '
+            let space = matches!(b, b' ' | 0x09..=0x0d | 0x1c..=0x1f);
+            if window == 400_000 || (run == 25_000 && space == last_space) {
+                ranges.push((start, pos));
+                start = pos;
+                run = 0;
+                if window == 400_000 {
+                    window = 0;
+                }
+            }
+            if space != last_space {
+                run = 0;
+            }
+            last_space = space;
+            run += 1;
+            window += 1;
+        }
+        ranges.push((start, bytes.len()));
+        return ranges;
+    }
+    let mut ranges = Vec::with_capacity(text.len() / 400_000 + 1);
     let mut start = 0;
     let mut window = 0;
     let mut run = 0;
     let mut last_space = false;
-    let mut count = 0;
     for (pos, ch) in text.char_indices() {
         // Python str.isspace additionally includes these four C0 controls.
         let space = ch.is_whitespace() || ('\u{001c}'..='\u{001f}').contains(&ch);
         if window == 400_000 || (run == 25_000 && space == last_space) {
-            count += count_piece(&text[start..pos]);
+            ranges.push((start, pos));
             start = pos;
             run = 0;
             if window == 400_000 {
@@ -117,7 +160,18 @@ fn kimi_chunks(text: &str, count_piece: impl Fn(&str) -> usize) -> usize {
         run += 1;
         window += 1;
     }
-    count + count_piece(&text[start..])
+    ranges.push((start, text.len()));
+    ranges
+}
+
+fn kimi_chunks(text: &str, count_piece: impl Fn(&str) -> usize) -> usize {
+    if text.len() < 25_000 {
+        return count_piece(text);
+    }
+    kimi_chunk_ranges(text)
+        .into_iter()
+        .map(|(s, e)| count_piece(&text[s..e]))
+        .sum()
 }
 
 // Transformers first isolates the configured added tokens. The K2 tokenizer then

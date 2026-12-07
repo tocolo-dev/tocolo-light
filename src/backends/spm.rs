@@ -2,7 +2,7 @@
 //! BPE uses a heap of adjacent merges, with leftmost tie-breaking and frozen
 //! user-defined pieces. Normalization runs once before the first merge.
 use crate::Error;
-use crate::backends::hf_metaspace_bpe::visit_space_run_splits;
+use crate::backends::hf_metaspace_bpe::visit_special_runs;
 use aho_corasick::{AhoCorasick, MatchKind};
 use sentencepiece_rs::{ModelType, PieceType, SentencePieceProcessor};
 use std::{borrow::Cow, cmp::Reverse, collections::BinaryHeap};
@@ -29,6 +29,11 @@ pub(crate) struct Processor {
     user_non_space: Option<AhoCorasick>,
     /// Bitmask of pure `▁`-run lengths `2..=63` present as known `UserDefined` pieces.
     user_sp_runs: u64,
+    /// Bitmask of pure `\n`-run lengths `1..=63` present as known `UserDefined` pieces.
+    user_nl_runs: u64,
+    /// True when no remaining Aho-Corasick `user_non_space` piece contains `\n`.
+    #[cfg_attr(not(feature = "parallel"), allow(dead_code))]
+    user_non_space_no_nl: bool,
     /// True when every `UserDefined` piece is either space-free or a known pure `▁`-run (`2..=63`).
     user_pieces_streamable: bool,
     identity_spaces: bool,
@@ -351,8 +356,18 @@ impl Processor {
         let mut user_pieces_streamable = true;
         let mut non_space_users = Vec::new();
         let mut user_sp_runs = 0u64;
+        let mut user_nl_runs = 0u64;
+        let mut other_user_has_nl = false;
         for &u in &users {
-            if !u.contains(' ') && !u.contains('▁') {
+            if u.bytes().all(|b| b == b'\n')
+                && (1..=63).contains(&u.len())
+                && bpe_table.as_ref().is_some_and(|t| t.contains(u.as_bytes()))
+            {
+                user_nl_runs |= 1u64 << u.len();
+            } else if !u.contains(' ') && !u.contains('▁') {
+                if u.contains('\n') {
+                    other_user_has_nl = true;
+                }
                 non_space_users.push(u);
             } else if u.chars().all(|c| c == '▁') {
                 let count = u.len() / 3;
@@ -368,6 +383,15 @@ impl Processor {
                 break;
             }
         }
+        if user_pieces_streamable && other_user_has_nl && user_nl_runs != 0 {
+            user_nl_runs = 0;
+            non_space_users.clear();
+            for &u in &users {
+                if !u.contains(' ') && !u.contains('▁') {
+                    non_space_users.push(u);
+                }
+            }
+        }
         let user_non_space = if user_pieces_streamable && !non_space_users.is_empty() {
             Some(
                 AhoCorasick::builder()
@@ -378,6 +402,7 @@ impl Processor {
         } else {
             None
         };
+        let user_non_space_no_nl = !other_user_has_nl;
         let user_pieces = if users.is_empty() {
             None
         } else {
@@ -402,6 +427,12 @@ impl Processor {
             } else {
                 0
             },
+            user_nl_runs: if user_pieces_streamable {
+                user_nl_runs
+            } else {
+                0
+            },
+            user_non_space_no_nl,
             user_pieces_streamable,
             identity_spaces,
             byte_fallback,
@@ -434,9 +465,10 @@ impl Processor {
                              hit: &mut bool|
          -> bool {
             let mut cont = true;
-            visit_space_run_splits(
+            visit_special_runs(
                 &text[span_start..span_end],
                 self.user_sp_runs,
+                self.user_nl_runs,
                 |is_run, rs, re| {
                     if is_run {
                         *was_unknown = false;
@@ -546,36 +578,36 @@ impl Processor {
             if text.is_empty() {
                 return Ok(0);
             }
-            let raw_bytes = text.as_bytes();
-            let mut total = 0u64;
-            let mut was_unknown = false;
-            let mut cursor = 0usize;
-            if let Some(matcher) = &self.user_non_space {
-                for m in matcher.find_iter(raw_bytes) {
-                    if m.start() > cursor {
-                        total += self.count_streaming_raw_span(
-                            table,
-                            &text[cursor..m.start()],
-                            &mut was_unknown,
-                        )?;
-                    }
-                    let piece = &raw_bytes[m.start()..m.end()];
-                    let unknown = !(self.user_pieces_known || table.contains(piece));
-                    total += if !unknown {
-                        1
-                    } else if self.byte_fallback {
-                        piece.len() as u64
-                    } else {
-                        u64::from(!was_unknown)
-                    };
-                    was_unknown = unknown;
-                    cursor = m.end();
+            #[cfg(feature = "parallel")]
+            if table.nl_isolated
+                && self.byte_fallback
+                && self.user_non_space_no_nl
+                && text.len() >= 65_536
+            {
+                use rayon::prelude::*;
+                let splits = crate::backends::hf_metaspace_bpe::find_safe_metaspace_splits(
+                    text,
+                    &table.sp_cross_prev,
+                    32_768,
+                    self.user_sp_runs == 0,
+                );
+                if splits.len() >= 3 {
+                    return (0..splits.len() - 1)
+                        .into_par_iter()
+                        .try_fold(
+                            || 0u64,
+                            |acc, i| {
+                                Ok(acc
+                                    + self.count_streaming_top_serial(
+                                        table,
+                                        &text[splits[i]..splits[i + 1]],
+                                    )?)
+                            },
+                        )
+                        .try_reduce(|| 0u64, |a, b| Ok(a + b));
                 }
             }
-            if cursor < text.len() {
-                total += self.count_streaming_raw_span(table, &text[cursor..], &mut was_unknown)?;
-            }
-            return Ok(total);
+            return self.count_streaming_top_serial(table, text);
         }
         let norm = if self.identity_spaces {
             escape_spaces(text)
@@ -738,20 +770,31 @@ impl Processor {
         was_unknown: &mut bool,
         out: &mut Vec<std::ops::Range<usize>>,
     ) {
-        visit_space_run_splits(span, self.user_sp_runs, |is_run, rs, re| {
-            if is_run {
-                *was_unknown = false;
-                out.push(base + rs..base + re);
-            } else {
-                let sub = &span[rs..re];
-                let sub_base = base + rs;
-                for_each_streaming_raw_chunk(table, sub, |s, e| {
-                    self.push_raw_chunk_spans(table, &sub[s..e], sub_base + s, was_unknown, out);
-                    true
-                });
-            }
-            true
-        });
+        visit_special_runs(
+            span,
+            self.user_sp_runs,
+            self.user_nl_runs,
+            |is_run, rs, re| {
+                if is_run {
+                    *was_unknown = false;
+                    out.push(base + rs..base + re);
+                } else {
+                    let sub = &span[rs..re];
+                    let sub_base = base + rs;
+                    for_each_streaming_raw_chunk(table, sub, |s, e| {
+                        self.push_raw_chunk_spans(
+                            table,
+                            &sub[s..e],
+                            sub_base + s,
+                            was_unknown,
+                            out,
+                        );
+                        true
+                    });
+                }
+                true
+            },
+        );
     }
 
     fn push_raw_chunk_spans(
@@ -1004,38 +1047,38 @@ impl Processor {
         }
     }
 
-    fn count_streaming_raw_span(
-        &self,
-        table: &PieceTable,
-        span: &str,
-        was_unknown: &mut bool,
-    ) -> Result<u64, Error> {
-        #[cfg(feature = "parallel")]
-        if table.nl_isolated && self.byte_fallback && span.len() >= 262_144 {
-            use rayon::prelude::*;
-            let splits = crate::backends::hf_metaspace_bpe::find_safe_nl_splits(span);
-            if splits.len() >= 3 {
-                *was_unknown = false;
-                return splits
-                    .windows(2)
-                    .collect::<Vec<_>>()
-                    .into_par_iter()
-                    .try_fold(
-                        || 0u64,
-                        |acc, w| {
-                            let mut local_unk = false;
-                            Ok(acc
-                                + self.count_streaming_raw_span_serial(
-                                    table,
-                                    &span[w[0]..w[1]],
-                                    &mut local_unk,
-                                )?)
-                        },
-                    )
-                    .try_reduce(|| 0u64, |a, b| Ok(a + b));
+    fn count_streaming_top_serial(&self, table: &PieceTable, text: &str) -> Result<u64, Error> {
+        let raw_bytes = text.as_bytes();
+        let mut total = 0u64;
+        let mut was_unknown = false;
+        let mut cursor = 0usize;
+        if let Some(matcher) = &self.user_non_space {
+            for m in matcher.find_iter(raw_bytes) {
+                if m.start() > cursor {
+                    total += self.count_streaming_raw_span_serial(
+                        table,
+                        &text[cursor..m.start()],
+                        &mut was_unknown,
+                    )?;
+                }
+                let piece = &raw_bytes[m.start()..m.end()];
+                let unknown = !(self.user_pieces_known || table.contains(piece));
+                total += if !unknown {
+                    1
+                } else if self.byte_fallback {
+                    piece.len() as u64
+                } else {
+                    u64::from(!was_unknown)
+                };
+                was_unknown = unknown;
+                cursor = m.end();
             }
         }
-        self.count_streaming_raw_span_serial(table, span, was_unknown)
+        if cursor < text.len() {
+            total +=
+                self.count_streaming_raw_span_serial(table, &text[cursor..], &mut was_unknown)?;
+        }
+        Ok(total)
     }
 
     fn count_streaming_raw_span_serial(
@@ -1046,30 +1089,35 @@ impl Processor {
     ) -> Result<u64, Error> {
         let mut total = 0u64;
         let mut err: Option<Error> = None;
-        visit_space_run_splits(span, self.user_sp_runs, |is_run, rs, re| {
-            if is_run {
-                *was_unknown = false;
-                total += 1;
-                true
-            } else {
-                let sub = &span[rs..re];
-                let mut ok = true;
-                for_each_streaming_raw_chunk(table, sub, |s, e| {
-                    match self.count_raw_chunk(table, &sub[s..e], was_unknown) {
-                        Ok(c) => {
-                            total += c;
-                            true
+        visit_special_runs(
+            span,
+            self.user_sp_runs,
+            self.user_nl_runs,
+            |is_run, rs, re| {
+                if is_run {
+                    *was_unknown = false;
+                    total += 1;
+                    true
+                } else {
+                    let sub = &span[rs..re];
+                    let mut ok = true;
+                    for_each_streaming_raw_chunk(table, sub, |s, e| {
+                        match self.count_raw_chunk(table, &sub[s..e], was_unknown) {
+                            Ok(c) => {
+                                total += c;
+                                true
+                            }
+                            Err(e) => {
+                                err = Some(e);
+                                ok = false;
+                                false
+                            }
                         }
-                        Err(e) => {
-                            err = Some(e);
-                            ok = false;
-                            false
-                        }
-                    }
-                });
-                ok
-            }
-        });
+                    });
+                    ok
+                }
+            },
+        );
         if let Some(e) = err {
             return Err(e);
         }

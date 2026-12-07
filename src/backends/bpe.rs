@@ -402,15 +402,13 @@ impl CoreBPE {
             return 0;
         }
         #[cfg(feature = "parallel")]
-        if self.fast_ascii != AsciiFastPath::None && text.len() >= 262_144 {
+        if self.fast_ascii != AsciiFastPath::None && text.len() >= 131_072 {
             use rayon::prelude::*;
-            let splits = find_safe_bpe_splits(text);
+            let splits = find_safe_bpe_splits(text, 32_768, true);
             if splits.len() >= 3 {
-                return splits
-                    .windows(2)
-                    .collect::<Vec<_>>()
+                return (0..splits.len() - 1)
                     .into_par_iter()
-                    .map(|w| self.count_ordinary_serial(&text[w[0]..w[1]]))
+                    .map(|i| self.count_ordinary_serial(&text[splits[i]..splits[i + 1]]))
                     .sum();
             }
         }
@@ -959,22 +957,34 @@ fn is_ascii_ws(b: u8) -> bool {
 }
 
 /// Find mathematically proven zero-crossing split boundaries for intra-document BPE parallelism.
-/// At `bytes[pos - 1] == b'\n'` followed by a non-whitespace, non-`'/'` ASCII byte, no branch of
-/// any supported BPE regex (`o200k`, `cl100k`, `llama3`, `qwen`, `tekken`, `kimi`, `deepseek`,
-/// `gpt2`) can match across `pos`.
+/// Adapts dynamically to `rayon::current_num_threads()` (bailing out in O(1) when `<= 1`).
+/// Prefers `\n` boundaries and, when `allow_inline_fallback` is true, falls back to proven
+/// ASCII word/JSON boundaries on single-line inputs (minified JSON, transcripts).
 #[cfg(feature = "parallel")]
-pub(crate) fn find_safe_bpe_splits(text: &str) -> Vec<usize> {
+pub(crate) fn find_safe_bpe_splits(
+    text: &str,
+    min_chunk_bytes: usize,
+    allow_inline_fallback: bool,
+) -> Vec<usize> {
     let n = text.len();
-    let threads = rayon::current_num_threads().clamp(2, 16);
-    let target_chunk = (n / threads).max(65_536);
+    let threads = rayon::current_num_threads();
+    if threads <= 1 || n < min_chunk_bytes.saturating_mul(2) {
+        return Vec::new();
+    }
+    let chunks = threads.min(n / min_chunk_bytes).min(64);
+    if chunks < 2 {
+        return Vec::new();
+    }
+    let target_chunk = n / chunks;
+    let window = (target_chunk / 2).clamp(4_096, 32_768);
     let bytes = text.as_bytes();
-    let mut splits = Vec::with_capacity(threads + 1);
+    let mut splits = Vec::with_capacity(chunks + 1);
     splits.push(0);
     let mut next_target = target_chunk;
-    while next_target + 32_768 < n {
-        let mut pos = next_target;
-        let limit = (next_target + 32_768).min(n - 1);
+    while next_target + (min_chunk_bytes / 2) < n {
+        let limit = (next_target + window).min(n - 1);
         let mut found = None;
+        let mut pos = next_target.max(1);
         while pos < limit {
             let b = bytes[pos];
             if bytes[pos - 1] == b'\n' && b < 0x80 && !is_ascii_ws(b) && b != b'/' {
@@ -982,6 +992,23 @@ pub(crate) fn find_safe_bpe_splits(text: &str) -> Vec<usize> {
                 break;
             }
             pos += 1;
+        }
+        if found.is_none() && allow_inline_fallback {
+            let mut pos = next_target.max(1);
+            let inline_limit = limit.min(n.saturating_sub(1));
+            while pos < inline_limit {
+                if bytes[pos - 1].is_ascii_alphabetic() {
+                    let b = bytes[pos];
+                    let next = bytes[pos + 1];
+                    if (b == b' ' && next.is_ascii_alphabetic())
+                        || (b == b'"' && matches!(next, b',' | b':' | b'}' | b']'))
+                    {
+                        found = Some(pos);
+                        break;
+                    }
+                }
+                pos += 1;
+            }
         }
         if let Some(cut) = found {
             splits.push(cut);

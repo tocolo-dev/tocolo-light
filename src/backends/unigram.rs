@@ -155,6 +155,8 @@ pub(crate) struct HfUnigram {
     added_normalized: Option<AddedMatcher>,
     norm_steps: Vec<NormStep>,
     pre_tok: UnigramPreTok,
+    #[cfg_attr(not(feature = "parallel"), allow(dead_code))]
+    can_parallel_space_split: bool,
 }
 
 impl HfUnigram {
@@ -220,6 +222,34 @@ impl HfUnigram {
         let unk_score = min_score - K_UNK_PENALTY;
         let trie = ByteTrie::build(&parsed.model.vocab);
 
+        let added_safe = raw_entries
+            .iter()
+            .chain(norm_entries.iter())
+            .all(|(s, fl)| {
+                !fl.rstrip
+                    && !fl.single_word
+                    && (!fl.lstrip || !s.bytes().next().is_some_and(|b| b.is_ascii_alphanumeric()))
+                    && !s.contains(' ')
+                    && !s.contains('▁')
+                    && !s.contains('\n')
+            });
+        let can_parallel_space_split = added_safe
+            && matches!(
+                pre_tok,
+                UnigramPreTok::Metaspace {
+                    replacement: '▁',
+                    split: true,
+                    ..
+                } | UnigramPreTok::WhitespaceThenMetaspace {
+                    replacement: '▁',
+                    split: true,
+                    ..
+                }
+            )
+            && norm_steps
+                .iter()
+                .all(|s| !matches!(s, NormStep::Strip { .. } | NormStep::Prepend(_)));
+
         let mut model = Self {
             trie,
             verified_single: None,
@@ -229,6 +259,7 @@ impl HfUnigram {
             added_normalized,
             norm_steps,
             pre_tok,
+            can_parallel_space_split,
         };
         #[cfg(feature = "parallel")]
         let single_pieces: Vec<Vec<u8>> = {
@@ -276,15 +307,30 @@ impl HfUnigram {
         if text.is_empty() {
             return 0;
         }
+        #[cfg(feature = "parallel")]
+        if self.can_parallel_space_split && text.len() >= 32_768 {
+            let splits = find_safe_unigram_splits(text, 8_192);
+            if splits.len() >= 3 {
+                use rayon::prelude::*;
+                return (0..splits.len() - 1)
+                    .into_par_iter()
+                    .map(|i| self.count_serial(&text[splits[i]..splits[i + 1]], splits[i]))
+                    .sum();
+            }
+        }
+        self.count_serial(text, 0)
+    }
+
+    fn count_serial(&self, text: &str, base_offset: usize) -> u64 {
         let Some(raw) = &self.added_raw else {
-            return self.count_after_raw(text, 0);
+            return self.count_after_raw(text, base_offset);
         };
         let mut total = 0u64;
         raw.for_each_part(text, |is_added, start, end| {
             if is_added {
                 total += 1;
             } else {
-                total += self.count_after_raw(&text[start..end], start);
+                total += self.count_after_raw(&text[start..end], base_offset + start);
             }
             true
         });
@@ -667,6 +713,51 @@ struct RawModel {
     unk_id: Option<u32>,
     byte_fallback: Option<bool>,
     vocab: Vec<(String, f64)>,
+}
+
+/// Find zero-crossing `<ascii_alnum> <ascii_alnum>` boundaries where SentencePiece
+/// Metaspace (`split = true`) starts an independent `▁`-prefixed word without whitespace
+/// collapsing or NFKC interaction across the boundary.
+#[cfg(feature = "parallel")]
+fn find_safe_unigram_splits(text: &str, min_chunk_bytes: usize) -> Vec<usize> {
+    let n = text.len();
+    let threads = rayon::current_num_threads();
+    if threads <= 1 || n < min_chunk_bytes.saturating_mul(2) {
+        return Vec::new();
+    }
+    let chunks = threads.min(n / min_chunk_bytes).min(64);
+    if chunks < 2 {
+        return Vec::new();
+    }
+    let target_chunk = n / chunks;
+    let window = (target_chunk / 2).clamp(4_096, 32_768);
+    let bytes = text.as_bytes();
+    let mut splits = Vec::with_capacity(chunks + 1);
+    splits.push(0);
+    let mut next_target = target_chunk;
+    while next_target + (min_chunk_bytes / 2) < n {
+        let limit = (next_target + window).min(n.saturating_sub(1));
+        let mut found = None;
+        let mut pos = next_target.max(1);
+        while pos < limit {
+            if bytes[pos] == b' '
+                && bytes[pos - 1].is_ascii_alphanumeric()
+                && bytes[pos + 1].is_ascii_alphanumeric()
+            {
+                found = Some(pos);
+                break;
+            }
+            pos += 1;
+        }
+        if let Some(cut) = found {
+            splits.push(cut);
+            next_target = cut + target_chunk;
+        } else {
+            next_target += target_chunk;
+        }
+    }
+    splits.push(n);
+    splits
 }
 
 #[cfg(all(test, feature = "hf-tokenizers"))]
