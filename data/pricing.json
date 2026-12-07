@@ -1,6 +1,21 @@
 {
   "source": "models.dev api.json SHA-256 2153a0df4ae27801735d999e8246e68d2cafb18b8705c23d83c2ade35f636197",
   "models": {
+    "Amazon-FMR/Ergo": {
+      "input": 800000,
+      "output": 2500000,
+      "cache_read": 30000
+    },
+    "LiquidAI/LFM2.5-24B-A2B": {
+      "input": 50000,
+      "output": 700000,
+      "cache_read": 25000
+    },
+    "LiquidAI/LFM3-1.7B": {
+      "input": 80000,
+      "output": 200000,
+      "cache_read": 20000
+    },
     "MiniMax-M2": {
       "input": 300000,
       "output": 1200000
@@ -53,6 +68,35 @@
       "input": 800000,
       "output": 3100000,
       "cache_read": 50000
+    },
+    "MiniMaxAI/MiniMax-M3.1-Flash": {
+      "input": 135000,
+      "output": 540000,
+      "cache_read": 13500
+    },
+    "Qwen/Qwen3.8-2.4T-A95B": {
+      "input": 2000000,
+      "output": 6000000,
+      "cache_read": 250000
+    },
+    "Qwen/Qwen3.8-27B": {
+      "input": 40000,
+      "output": 1350000,
+      "cache_read": 18000
+    },
+    "Qwen/Qwen3.8-Flash-Next": {
+      "input": 150000,
+      "output": 500000,
+      "cache_read": 30000
+    },
+    "Qwen/Qwen4-35B-A3B": {
+      "input": 40000,
+      "output": 300000
+    },
+    "RadixArk/DaisyRose-27B": {
+      "input": 150000,
+      "output": 1875000,
+      "cache_read": 37500
     },
     "amazon.nova-2-lite-v1:0": {
       "input": 330000,
@@ -228,6 +272,11 @@
     "command-r7b-arabic-02-2025": {
       "input": 37500,
       "output": 150000
+    },
+    "deepseek-ai/DeepSeek-V4-Pro-0813": {
+      "input": 1300000,
+      "output": 2600000,
+      "cache_read": 100000
     },
     "deepseek-flash": {
       "input": 150000,
@@ -557,6 +606,16 @@
       "output": 3000000,
       "cache_read": 30000,
       "cache_write": 1250000
+    },
+    "google/gemma-4-26B-A4B-it": {
+      "input": 67500,
+      "output": 225000,
+      "cache_read": 37500
+    },
+    "google/gemma-4-31B-it": {
+      "input": 340000,
+      "output": 100000,
+      "cache_read": 100000
     },
     "gpt-4.1": {
       "input": 2000000,
@@ -909,6 +968,16 @@
       "long_output": 12000000,
       "long_cache_read": 1000000
     },
+    "ibm-granite/granite-4.2-8b": {
+      "input": 60000,
+      "output": 150000,
+      "cache_read": 15000
+    },
+    "inclusionAI/Ling-3.0-flash": {
+      "input": 60000,
+      "output": 180000,
+      "cache_read": 12000
+    },
     "kimi-k2.6": {
       "input": 950000,
       "output": 4000000,
@@ -947,6 +1016,16 @@
       "output": 7500000,
       "cache_read": 150000
     },
+    "meta-models/Muse-Glimmer-30B": {
+      "input": 300000,
+      "output": 1200000,
+      "cache_read": 40000
+    },
+    "meta-models/Muse-Spark-Open-816B-A42B": {
+      "input": 1250000,
+      "output": 4250000,
+      "cache_read": 150000
+    },
     "meta.llama3-1-70b-instruct-v1:0": {
       "input": 720000,
       "output": 720000
@@ -966,6 +1045,20 @@
     "meta.llama4-scout-17b-instruct-v1:0": {
       "input": 170000,
       "output": 660000
+    },
+    "meta/muse-ember": {
+      "input": 100000,
+      "output": 500000,
+      "cache_read": 4000,
+      "long_context_threshold": 200000,
+      "long_input": 300000,
+      "long_output": 1500000,
+      "long_cache_read": 12000
+    },
+    "meta/muse-wonder": {
+      "input": 4000000,
+      "output": 20000000,
+      "cache_read": 200000
     },
     "mimo-v2.6-flash": {
       "input": 140000,
@@ -1057,6 +1150,21 @@
       "output": 2100000,
       "cache_read": 70000
     },
+    "moonshotai/Kimi-K2.7-Code": {
+      "input": 600000,
+      "output": 3000000,
+      "cache_read": 120000
+    },
+    "moonshotai/Kimi-K3": {
+      "input": 276000,
+      "output": 9600000,
+      "cache_read": 130000
+    },
+    "moonshotai/Kimi-K3.1-Pro": {
+      "input": 1340000,
+      "output": 6700000,
+      "cache_read": 134000
+    },
     "moonshotai/kimi-k2.7-code": {
       "input": 630000,
       "output": 3500000,
@@ -1077,6 +1185,21 @@
     "north-small-translate-1.0": {
       "input": 0,
       "output": 0
+    },
+    "nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B-BF16": {
+      "input": 500000,
+      "output": 2150000,
+      "cache_read": 100000
+    },
+    "nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16": {
+      "input": 60000,
+      "output": 160000,
+      "cache_read": 30000
+    },
+    "nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16": {
+      "input": 100000,
+      "output": 400000,
+      "cache_read": 80000
     },
     "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning": {
       "input": 0,
@@ -1375,6 +1498,11 @@
       "cache_read": 75000,
       "cache_write": 1875000
     },
+    "reflection/Beam-1.0-501B-A23B": {
+      "input": 250000,
+      "output": 1000000,
+      "cache_read": 50000
+    },
     "sonar": {
       "input": 1000000,
       "output": 1000000
@@ -1391,6 +1519,21 @@
     "sonar-reasoning-pro": {
       "input": 2000000,
       "output": 8000000
+    },
+    "stepfun/step-5": {
+      "input": 1050430,
+      "output": 3001240,
+      "cache_read": 105040
+    },
+    "tencent/Hy4": {
+      "input": 834000,
+      "output": 2501000,
+      "cache_read": 42000
+    },
+    "tencent/Hy4-flash": {
+      "input": 50000,
+      "output": 200000,
+      "cache_read": 3000
     },
     "text-embedding-3-large": {
       "input": 130000,

@@ -46,6 +46,42 @@
     },
     "released": "2026-03-26"
   },
+  "LiquidAI/LFM2.5-24B-A2B": {
+    "provider": "LiquidAI",
+    "task": "reasoning",
+    "released": "2026-10-13",
+    "backend": "artifact",
+    "artifact": "LiquidAI/LFM2.5-24B-A2B",
+    "limits": {
+      "context_window": 128000,
+      "max_output_tokens": 128000
+    },
+    "source": "https://huggingface.co/LiquidAI/LFM2.5-24B-A2B/tree/3dc4cd09c9a2a99e1e819693e79d3aba5e9bb4f2"
+  },
+  "LiquidAI/LFM3-1.7B": {
+    "provider": "LiquidAI",
+    "task": "reasoning",
+    "released": "2026-10-27",
+    "backend": "artifact",
+    "artifact": "LiquidAI/LFM3-1.7B",
+    "limits": {
+      "context_window": 262144,
+      "max_output_tokens": 8192
+    },
+    "source": "https://huggingface.co/LiquidAI/LFM3-1.7B/tree/f382538cba9c99c6706a608e91c567c7b530b751"
+  },
+  "MiniMaxAI/MiniMax-M3.1-Flash": {
+    "provider": "MiniMaxAI",
+    "task": "reasoning",
+    "released": "2026-10-19",
+    "backend": "artifact",
+    "artifact": "MiniMaxAI/MiniMax-M3.1-Flash",
+    "limits": {
+      "context_window": 1048576,
+      "max_output_tokens": 524288
+    },
+    "source": "https://huggingface.co/MiniMaxAI/MiniMax-M3.1-Flash/tree/ce7f4df87d2e05262f5775f373dac4772f134041"
+  },
   "Qwen/Qwen3-ASR-0.6B-hf": {
     "provider": "Qwen",
     "task": "speech_recognition",
@@ -66,6 +102,102 @@
       "input": "qwen3_asr"
     }
   },
+  "Qwen/Qwen3.5-0.8B": {
+    "provider": "Qwen",
+    "task": "generation",
+    "released": "2026-02-28",
+    "backend": "artifact",
+    "artifact": "Qwen/Qwen3.5-0.8B",
+    "limits": {
+      "context_window": 262144
+    },
+    "vision": "qwen_vl28",
+    "source": "https://huggingface.co/Qwen/Qwen3.5-0.8B/tree/2fc06364715b967f1860aea9cf38778875588b17"
+  },
+  "Qwen/Qwen3.5-2B": {
+    "provider": "Qwen",
+    "task": "generation",
+    "released": "2026-02-28",
+    "backend": "artifact",
+    "artifact": "Qwen/Qwen3.5-2B",
+    "limits": {
+      "context_window": 262144
+    },
+    "vision": "qwen_vl28",
+    "source": "https://huggingface.co/Qwen/Qwen3.5-2B/tree/15852e8c16360a2fea060d615a32b45270f8a8fc"
+  },
+  "Qwen/Qwen3.5-4B": {
+    "provider": "Qwen",
+    "task": "generation",
+    "released": "2026-02-27",
+    "backend": "artifact",
+    "artifact": "Qwen/Qwen3.5-4B",
+    "limits": {
+      "context_window": 262144
+    },
+    "vision": "qwen_vl28",
+    "source": "https://huggingface.co/Qwen/Qwen3.5-4B/tree/851bf6e806efd8d0a36b00ddf55e13ccb7b8cd0a"
+  },
+  "Qwen/Qwen3.8-2.4T-A95B": {
+    "provider": "Qwen",
+    "task": "reasoning",
+    "released": "2026-08-12",
+    "backend": "artifact",
+    "artifact": "Qwen/Qwen3.8-2.4T-A95B",
+    "limits": {
+      "context_window": 1000000,
+      "max_output_tokens": 131072
+    },
+    "source": "https://huggingface.co/Qwen/Qwen3.8-2.4T-A95B/tree/4f885e51d6bbfee5866446d56d3f96f336c39723"
+  },
+  "Qwen/Qwen3.8-27B": {
+    "provider": "Qwen",
+    "task": "reasoning",
+    "released": "2026-08-14",
+    "backend": "artifact",
+    "artifact": "Qwen/Qwen3.8-27B",
+    "limits": {
+      "context_window": 1000000,
+      "max_output_tokens": 131072
+    },
+    "source": "https://huggingface.co/Qwen/Qwen3.8-27B/tree/37561816e66b5b9153b1b64c10968c18c1e6f4a0"
+  },
+  "Qwen/Qwen3.8-Flash-Next": {
+    "provider": "Qwen",
+    "task": "reasoning",
+    "released": "2026-08-27",
+    "backend": "artifact",
+    "artifact": "Qwen/Qwen3.8-Flash-Next",
+    "limits": {
+      "context_window": 262144,
+      "max_output_tokens": 131072
+    },
+    "source": "https://huggingface.co/Qwen/Qwen3.8-Flash-Next/tree/812d96e10a0dd82b69d749e68693698cf6c36daa"
+  },
+  "Qwen/Qwen4-35B-A3B": {
+    "provider": "Qwen",
+    "task": "reasoning",
+    "released": "2026-12-04",
+    "backend": "artifact",
+    "artifact": "Qwen/Qwen4-35B-A3B",
+    "limits": {
+      "context_window": 1048576,
+      "max_output_tokens": 262144
+    },
+    "source": "https://huggingface.co/Qwen/Qwen4-35B-A3B/tree/849378c8db0d4537b7c6731738147378729d8920"
+  },
+  "RadixArk/DaisyRose-27B": {
+    "provider": "RadixArk",
+    "task": "reasoning",
+    "released": "2026-11-18",
+    "backend": "artifact",
+    "artifact": "RadixArk/DaisyRose-27B",
+    "limits": {
+      "context_window": 262144,
+      "max_output_tokens": 262144
+    },
+    "source": "https://huggingface.co/RadixArk/DaisyRose-27B/tree/64a4ec665091bb0c1931babce4e97e686eef3c5c"
+  },
   "XiaomiMiMo/MiMo-V2.6-Flash-RL": {
     "provider": "xiaomi",
     "task": "reasoning",
@@ -85,6 +217,17 @@
     "audio": {
       "input": "mimo_audio_patches"
     }
+  },
+  "allenai/Molmo3-8B": {
+    "provider": "allenai",
+    "task": "generation",
+    "released": "2026-12-02",
+    "backend": "artifact",
+    "artifact": "allenai/Molmo3-8B",
+    "limits": {
+      "context_window": 16384
+    },
+    "source": "https://huggingface.co/allenai/Molmo3-8B/tree/c142d44cd6a01715a847701b4e6c6c40a5476590"
   },
   "amazon.ergo-1.0": {
     "provider": "amazon-bedrock",
@@ -131,6 +274,18 @@
       "output": "higgs_codec_frames"
     },
     "source": "https://huggingface.co/bosonai/higgs-tts-3-4b/tree/239f63fb7b02b1aa085f98d9efae5e35cc5523e8"
+  },
+  "deepseek-ai/DeepSeek-V4-Pro-0813": {
+    "provider": "deepseek-ai",
+    "task": "reasoning",
+    "released": "2026-08-13",
+    "backend": "artifact",
+    "artifact": "deepseek-ai/DeepSeek-V4-Pro-0813",
+    "limits": {
+      "context_window": 1048576,
+      "max_output_tokens": 384000
+    },
+    "source": "https://huggingface.co/deepseek-ai/DeepSeek-V4-Pro-0813/tree/72e1d3230f6c080a530b0a1d46f8eb4602340597"
   },
   "distil-whisper/distil-large-v3": {
     "provider": "distil-whisper",
@@ -293,6 +448,51 @@
     },
     "source": "https://ai.google.dev/gemini-api/docs/pricing"
   },
+  "gemma-4-12b-it": {
+    "provider": "google",
+    "task": "generation",
+    "released": "2026-06-03",
+    "backend": "artifact",
+    "artifact": "google/gemma-4-12B-it",
+    "limits": {
+      "context_window": 262144
+    },
+    "vision": "gemma_vision",
+    "audio": {
+      "input": "gemma4_unified"
+    },
+    "source": "https://huggingface.co/google/gemma-4-12B-it/tree/43c9d014b231474fa7212dbb48a762566c2b255d"
+  },
+  "gemma-4-e2b-it": {
+    "provider": "google",
+    "task": "generation",
+    "released": "2026-04-02",
+    "backend": "artifact",
+    "artifact": "google/gemma-4-E2B-it",
+    "limits": {
+      "context_window": 131072
+    },
+    "vision": "gemma_vision",
+    "audio": {
+      "input": "gemma4_conformer"
+    },
+    "source": "https://huggingface.co/google/gemma-4-E2B-it/tree/4adf15748de9e1a0097b6274cee9c15836c41c37"
+  },
+  "gemma-4-e4b-it": {
+    "provider": "google",
+    "task": "generation",
+    "released": "2026-04-02",
+    "backend": "artifact",
+    "artifact": "google/gemma-4-E4B-it",
+    "limits": {
+      "context_window": 131072
+    },
+    "vision": "gemma_vision",
+    "audio": {
+      "input": "gemma4_conformer"
+    },
+    "source": "https://huggingface.co/google/gemma-4-E4B-it/tree/4ecc2ba63bcac23ba4a767fc87025b1450f84c9c"
+  },
   "global.amazon.ergo-1.0": {
     "provider": "amazon-bedrock",
     "task": "reasoning",
@@ -311,6 +511,19 @@
       "input": "gemma4_unified"
     },
     "released": "2026-06-03"
+  },
+  "google/gemma-4-26B-A4B-it": {
+    "provider": "google",
+    "task": "generation",
+    "released": "2026-04-02",
+    "backend": "artifact",
+    "artifact": "google/gemma-4-26B-A4B-it",
+    "limits": {
+      "context_window": 262144,
+      "max_output_tokens": 32768
+    },
+    "vision": "gemma_vision",
+    "source": "https://huggingface.co/google/gemma-4-26B-A4B-it/tree/4d7ae4984b7db7de8f8457170b3f1a419ee76d52"
   },
   "google/gemma-4-E2B-it": {
     "provider": "google",
@@ -432,6 +645,41 @@
     },
     "released": "2026-10-20"
   },
+  "ibm-granite/granite-4.2-3b": {
+    "provider": "ibm-granite",
+    "task": "reasoning",
+    "released": "2026-08-07",
+    "backend": "artifact",
+    "artifact": "ibm-granite/granite-4.2-3b",
+    "limits": {
+      "context_window": 131072
+    },
+    "source": "https://huggingface.co/ibm-granite/granite-4.2-3b/tree/4e9c275e232f10211ec88644d106a1f6a1b60e06"
+  },
+  "ibm-granite/granite-4.2-8b": {
+    "provider": "ibm-granite",
+    "task": "reasoning",
+    "released": "2026-08-25",
+    "backend": "artifact",
+    "artifact": "ibm-granite/granite-4.2-8b",
+    "limits": {
+      "context_window": 131072,
+      "max_output_tokens": 117964
+    },
+    "source": "https://huggingface.co/ibm-granite/granite-4.2-8b/tree/a7042144125ce5ae64f89610e8289647fc000b9a"
+  },
+  "inclusionAI/Ling-3.0-flash": {
+    "provider": "inclusionAI",
+    "task": "reasoning",
+    "released": "2026-07-23",
+    "backend": "artifact",
+    "artifact": "inclusionAI/Ling-3.0-flash",
+    "limits": {
+      "context_window": 131072,
+      "max_output_tokens": 32768
+    },
+    "source": "https://huggingface.co/inclusionAI/Ling-3.0-flash/tree/fcc60a52b34c69c6271d0ac8a8cb0815020b6a43"
+  },
   "inclusionAI/Ling-3.1-flash": {
     "provider": "inclusionAI",
     "task": "reasoning",
@@ -439,6 +687,17 @@
     "artifact": "inclusionAI/Ling-3.1-flash",
     "source": "https://huggingface.co/inclusionAI/Ling-3.1-flash/tree/c252f7838ab7192c982ec503f3a32b32bad0bd1f",
     "released": "2026-10-22"
+  },
+  "inclusionAI/Ling-3.2-air": {
+    "provider": "inclusionAI",
+    "task": "reasoning",
+    "released": "2026-11-23",
+    "backend": "artifact",
+    "artifact": "inclusionAI/Ling-3.2-air",
+    "limits": {
+      "context_window": 262144
+    },
+    "source": "https://huggingface.co/inclusionAI/Ling-3.2-air/tree/ff099487f6f57165e6fa9386ad61fddfafc78b76"
   },
   "inclusionAI/Ming-3.0-tts-0.5B": {
     "provider": "inclusionAI",
@@ -462,6 +721,18 @@
     },
     "source": "https://huggingface.co/inclusionAI/Ming-3.0-tts-tiny/tree/4eda056fd56d6e368514b6f0aac6271f6e486f6c",
     "released": "2026-10-19"
+  },
+  "meta-models/Muse-Glimmer-30B": {
+    "provider": "meta",
+    "task": "reasoning",
+    "released": "2026-08-10",
+    "backend": "artifact",
+    "artifact": "meta-models/Muse-Glimmer-30B",
+    "limits": {
+      "context_window": 131072,
+      "max_output_tokens": 131072
+    },
+    "source": "https://huggingface.co/meta-models/Muse-Glimmer-30B/tree/1297fd7dfeac4598948a5d15886968435c81c2b7"
   },
   "meta-models/Muse-Spark-Open-816B-A42B": {
     "provider": "meta",
@@ -513,6 +784,47 @@
     "artifact": "XiaomiMiMo/MiMo-V2.6-Pro-RL",
     "source": "https://mimo.mi.com/docs/updates/model",
     "released": "2026-09-22"
+  },
+  "mistralai/Devstral-2-123B-Instruct-2512": {
+    "provider": "mistralai",
+    "task": "reasoning",
+    "released": "2025-12-09",
+    "backend": "artifact",
+    "artifact": "mistralai/Devstral-2-123B-Instruct-2512",
+    "limits": {
+      "context_window": 262144
+    },
+    "source": "https://huggingface.co/mistralai/Devstral-2-123B-Instruct-2512/tree/9e1ea36ef022e0eeee598f0edbd27a54b8e09334"
+  },
+  "mistralai/Devstral-Small-2-24B-Instruct-2512": {
+    "provider": "mistralai",
+    "task": "reasoning",
+    "released": "2025-12-09",
+    "backend": "artifact",
+    "artifact": "mistralai/Devstral-Small-2-24B-Instruct-2512",
+    "limits": {
+      "context_window": 393216
+    },
+    "source": "https://huggingface.co/mistralai/Devstral-Small-2-24B-Instruct-2512/tree/d9ff3a2e073c5593f4d4fef4513eb067e862839f"
+  },
+  "mistralai/Mistral-Multimodal-Embed-1B": {
+    "provider": "mistralai",
+    "task": "embedding",
+    "released": "2026-11-18",
+    "backend": "artifact",
+    "artifact": "mistralai/Mistral-Multimodal-Embed-1B",
+    "source": "https://huggingface.co/mistralai/Mistral-Multimodal-Embed-1B/tree/bfdaf7bd6fd65a1c3c5cbb3cecf884ce153751ff"
+  },
+  "mistralai/Shieldstral-1.0-3B": {
+    "provider": "mistralai",
+    "task": "generation",
+    "released": "2026-07-16",
+    "backend": "artifact",
+    "artifact": "mistralai/Shieldstral-1.0-3B",
+    "limits": {
+      "context_window": 262144
+    },
+    "source": "https://huggingface.co/mistralai/Shieldstral-1.0-3B/tree/2bee23abfda3100a092272f402910449148a4a64"
   },
   "mistralai/Voxtral-4B-TTS-2603": {
     "provider": "mistral",
@@ -569,6 +881,53 @@
       "input": "muse_voice_transcribe"
     },
     "source": "https://research.meta.ai/blog/introducing-muse-voice-transcribe"
+  },
+  "nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B-BF16": {
+    "provider": "nvidia",
+    "task": "reasoning",
+    "released": "2026-06-04",
+    "backend": "artifact",
+    "artifact": "nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B-BF16",
+    "limits": {
+      "context_window": 262144,
+      "max_output_tokens": 128000
+    },
+    "source": "https://huggingface.co/nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B-BF16/tree/77df655d5e9f8362164ed14dd8b48f8bce657498"
+  },
+  "nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-BF16": {
+    "provider": "nvidia",
+    "task": "reasoning",
+    "released": "2026-10-15",
+    "backend": "artifact",
+    "artifact": "nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-BF16",
+    "limits": {
+      "context_window": 262144
+    },
+    "source": "https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-BF16/tree/45cdd367821cb229f1484dfa665954f738f710dc"
+  },
+  "nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16": {
+    "provider": "nvidia",
+    "task": "reasoning",
+    "released": "2026-08-11",
+    "backend": "artifact",
+    "artifact": "nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16",
+    "limits": {
+      "context_window": 262144,
+      "max_output_tokens": 262144
+    },
+    "source": "https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16/tree/a9904d24bcc1d289a1950fa9d2b978c47cf903b9"
+  },
+  "nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16": {
+    "provider": "nvidia",
+    "task": "reasoning",
+    "released": "2026-10-15",
+    "backend": "artifact",
+    "artifact": "nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16",
+    "limits": {
+      "context_window": 1048576,
+      "max_output_tokens": 8192
+    },
+    "source": "https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16/tree/fb0ee0bc6b3f70342afd8d84cb80dbadbaa8a1fe"
   },
   "nvidia/NVIDIA-Nemotron-3.5-Transcribe-30B-A4B": {
     "provider": "nvidia",
@@ -747,6 +1106,18 @@
     },
     "source": "https://docs.qwencloud.com/developer-guides/speech/realtime-multimodal-speech",
     "released": "2026-09-21"
+  },
+  "reflection/Beam-1.0-501B-A23B": {
+    "provider": "reflection",
+    "task": "reasoning",
+    "released": "2026-10-05",
+    "backend": "artifact",
+    "artifact": "reflection/Beam-1.0-501B-A23B",
+    "limits": {
+      "context_window": 1048576,
+      "max_output_tokens": 131072
+    },
+    "source": "https://huggingface.co/reflection/Beam-1.0-501B-A23B/tree/c44fcf32af1019a6d7761d9bf3488dfec85d0b82"
   },
   "salesforce-sovereign-intelligence/SOV-Transcribe-1": {
     "provider": "salesforce-sovereign-intelligence",

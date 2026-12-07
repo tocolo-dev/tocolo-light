@@ -822,4 +822,68 @@ fn catalog_multimodal_rules_and_tiered_bundled_pricing() {
     assert_eq!(owned.total_bytes(), 11);
     assert_eq!(owned.chunk_count(), 2);
     assert_eq!(owned.finish().unwrap().tokens, 2);
+
+    // Recent H2-2026 small/mid/frontier catalog coverage, aliases, verified limits, and pricing.
+    for (id, expected_ctx) in [
+        ("LiquidAI/LFM3-1.7B", 262_144),
+        ("LiquidAI/LFM2.5-24B-A2B", 128_000),
+        ("ibm-granite/granite-4.2-3b", 131_072),
+        ("ibm-granite/granite-4.2-8b", 131_072),
+        ("Qwen/Qwen3.5-0.8B", 262_144),
+        ("Qwen/Qwen3.8-27B", 1_000_000),
+        ("Qwen/Qwen4-35B-A3B", 1_048_576),
+        ("allenai/Molmo3-8B", 16_384),
+        ("meta-models/Muse-Glimmer-30B", 131_072),
+        ("reflection/Beam-1.0-501B-A23B", 1_048_576),
+        ("gemma-4-e2b-it", 131_072),
+        ("gemma-4-e4b-it", 131_072),
+        ("gemma-4-12b-it", 262_144),
+        ("google/gemma-4-26B-A4B-it", 262_144),
+        ("Amazon-FMR/Ergo", 1_048_576),
+        ("baidu/ERNIE-5.5-Flash-Preview", 1_048_576),
+        ("inclusionAI/Ling-3.1-flash", 262_144),
+        ("tencent/Hy4", 1_048_576),
+        ("tinker/thinkingmachines/Inkling-2-Mini", 1_048_576),
+    ] {
+        let m = lexcount::model(id).unwrap_or_else(|| panic!("missing model {id}"));
+        assert_eq!(
+            m.limits.and_then(|l| l.context_window),
+            Some(expected_ctx),
+            "context_window mismatch for {id}"
+        );
+    }
+    assert_eq!(
+        lexcount::model("liquid/lfm3-1.7b").unwrap().id,
+        "LiquidAI/LFM3-1.7B"
+    );
+    assert_eq!(
+        lexcount::model("ibm/granite-4.2-8b").unwrap().id,
+        "ibm-granite/granite-4.2-8b"
+    );
+    let ember = Counter::new("meta/muse-ember", Options::default()).unwrap();
+    assert_eq!(
+        ember
+            .estimate_cost(
+                &Usage {
+                    input: 250_000,
+                    ..Default::default()
+                },
+                None
+            )
+            .unwrap()
+            .tier,
+        "long_context"
+    );
+    let step5 = Counter::new("stepfun/step-5", Options::default()).unwrap();
+    assert!(
+        step5
+            .estimate_cost(
+                &Usage {
+                    input: 1_000_000,
+                    ..Default::default()
+                },
+                None
+            )
+            .is_ok()
+    );
 }

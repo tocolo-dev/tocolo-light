@@ -2,7 +2,7 @@
 
 Lexcount is an MIT-licensed, pure-Rust library for **offline, model-aware token counting, request budgeting, and cost estimation**. Rust, Python, Node.js, TypeScript, C, and WebAssembly consumers share the same compiled counting core. Counting makes **zero network calls** and requires no API keys or model weights.
 
-The catalog covers **424 model identifiers** across OpenAI, Anthropic, Google, Qwen/Alibaba, Mistral, DeepSeek, Kimi/Moonshot, GLM/Z.ai, MiniMax, Cohere, Amazon Bedrock/Ergo, xAI, Meta, NVIDIA, and speech/embedding checkpoints—including **92 audio, 126 image, 68 PDF, and 233 priced (41 long-context tiered) profiles**. Every count explicitly reports `quality` (`exact`, `formula`, or `estimate`) and `method`. [All model IDs](docs/models.md) · [Accuracy & coverage](docs/coverage.md) · [Agent & contributor guide](AGENTS.md)
+The catalog covers **455 model identifiers** across OpenAI, Anthropic, Google, Qwen/Alibaba, Mistral, DeepSeek, Kimi/Moonshot, GLM/Z.ai, MiniMax, Cohere, Amazon Bedrock/Ergo, xAI, Meta, NVIDIA, LiquidAI, IBM Granite, AllenAI, Baidu, Tencent, StepFun, Reflection, InclusionAI, and speech/embedding checkpoints—including **95 audio, 133 image, 68 PDF, and 261 priced (42 long-context tiered) profiles**. Every count explicitly reports `quality` (`exact`, `formula`, or `estimate`) and `method`. [All model IDs](docs/models.md) · [Accuracy & coverage](docs/coverage.md) · [Agent & contributor guide](AGENTS.md)
 
 ## Key Capabilities
 

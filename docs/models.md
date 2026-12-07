@@ -1,6 +1,6 @@
 # Model inventory
 
-The catalog contains 424 canonical model IDs (resolved case-insensitively and with gateway/provider prefixes). The cohort column identifies the 152 IDs that used the generic estimator in 1.1.0. An external tokenizer must be installed to use its counts. The two diagnostic columns show exact matches divided by comparisons on the same 50 strings. One compares with a provider SDK or checkpoint, the other with archived hosted usage. A dash means the corresponding evidence is unavailable in this suite. [Diagnostic measurements](studies/diagnostic-validation.md) · [Validation by model](studies/proxy-coverage.md) · [Artifact hashes, revisions and terms](../data/artifacts.json)
+The catalog contains 455 canonical model IDs (resolved case-insensitively and with gateway/provider prefixes). The cohort column identifies the 152 IDs that used the generic estimator in 1.1.0. An external tokenizer must be installed to use its counts. The two diagnostic columns show exact matches divided by comparisons on the same 50 strings. One compares with a provider SDK or checkpoint, the other with archived hosted usage. A dash means the corresponding evidence is unavailable in this suite. [Diagnostic measurements](studies/diagnostic-validation.md) · [Validation by model](studies/proxy-coverage.md) · [Artifact hashes, revisions and terms](../data/artifacts.json)
 
 ## Audio
 
@@ -49,6 +49,9 @@ Rules apply to a single contiguous clip. [Units, sources and limits](studies/spe
 | `gemini-4-live-translate` | 25 tokens/s | 25 tokens/s |
 | `gemini-4-neon` | Gemini Developer API, 32 tokens/s | — |
 | `gemini-embedding-2` | 25 tokens/s, up to 180 s | — |
+| `gemma-4-12b-it` | One audio placeholder per 640 samples at 16 kHz, rounded up, up to 30 s | — |
+| `gemma-4-e2b-it` | Audio placeholder positions, truncated at 30 s | — |
+| `gemma-4-e4b-it` | Audio placeholder positions, truncated at 30 s | — |
 | `google/gemma-4-12B-it` | One audio placeholder per 640 samples at 16 kHz, rounded up, up to 30 s | — |
 | `google/gemma-4-E2B-it` | Audio placeholder positions, truncated at 30 s | — |
 | `google/gemma-4-E4B-it` | Audio placeholder positions, truncated at 30 s | — |
@@ -208,6 +211,7 @@ These IDs support one text-only user message. Kimi identifiers cover both checkp
 | Provider or repository namespace | Catalog IDs | Generic estimates |
 | --- | ---: | ---: |
 | [alibaba](#alibaba) | 44 | 10 |
+| [allenai](#allenai) | 1 | 0 |
 | [amazon-bedrock](#amazon-bedrock) | 13 | 0 |
 | [Amazon-FMR](#amazon-fmr) | 3 | 0 |
 | [anthropic](#anthropic) | 20 | 0 |
@@ -218,27 +222,31 @@ These IDs support one text-only user message. Kimi identifiers cover both checkp
 | [cloudflare](#cloudflare) | 1 | 0 |
 | [cohere](#cohere) | 20 | 0 |
 | [deepseek](#deepseek) | 4 | 0 |
-| [deepseek-ai](#deepseek-ai) | 8 | 0 |
+| [deepseek-ai](#deepseek-ai) | 9 | 0 |
 | [distil-whisper](#distil-whisper) | 2 | 0 |
 | [fishaudio](#fishaudio) | 2 | 0 |
-| [google](#google) | 55 | 10 |
+| [google](#google) | 59 | 10 |
 | [gradium](#gradium) | 1 | 0 |
 | [HuggingFaceTB](#huggingfacetb) | 1 | 0 |
-| [inclusionAI](#inclusionai) | 3 | 0 |
+| [ibm-granite](#ibm-granite) | 2 | 0 |
+| [inclusionAI](#inclusionai) | 5 | 0 |
 | [intfloat](#intfloat) | 2 | 0 |
-| [meta](#meta) | 4 | 1 |
+| [LiquidAI](#liquidai) | 2 | 0 |
+| [meta](#meta) | 5 | 1 |
 | [meta-llama](#meta-llama) | 4 | 0 |
 | [microsoft](#microsoft) | 2 | 0 |
 | [minimax](#minimax) | 9 | 0 |
-| [MiniMaxAI](#minimaxai) | 5 | 0 |
+| [MiniMaxAI](#minimaxai) | 6 | 0 |
 | [mistral](#mistral) | 27 | 0 |
-| [mistralai](#mistralai) | 12 | 0 |
+| [mistralai](#mistralai) | 16 | 0 |
 | [moonshotai](#moonshotai) | 10 | 0 |
-| [nvidia](#nvidia) | 10 | 0 |
+| [nvidia](#nvidia) | 14 | 0 |
 | [openai](#openai) | 61 | 8 |
 | [openrouter](#openrouter) | 2 | 0 |
 | [perplexity](#perplexity) | 4 | 0 |
-| [Qwen](#qwen) | 29 | 0 |
+| [Qwen](#qwen) | 36 | 0 |
+| [RadixArk](#radixark) | 1 | 0 |
+| [reflection](#reflection) | 1 | 0 |
 | [salesforce-sovereign-intelligence](#salesforce-sovereign-intelligence) | 1 | 0 |
 | [sentence-transformers](#sentence-transformers) | 2 | 0 |
 | [stepfun](#stepfun) | 2 | 1 |
@@ -299,6 +307,12 @@ These IDs support one text-only user message. Kimi identifiers cover both checkp
 | `qwen3.8-omni-flash-realtime` | speech_to_speech | Generic estimate | — | — | — | — |
 | `qwen4-35b-a3b` | reasoning | [Checkpoint or SDK reference](https://huggingface.co/Qwen/Qwen4-35B-A3B/tree/849378c8db0d4537b7c6731738147378729d8920) | `Qwen/Qwen4-35B-A3B` | Yes | 50/50 | — |
 | `qwen4-max` | reasoning | [Inferred family tokenizer](https://huggingface.co/datasets/AJ-Gonzalez/qwen4-max-reasoning-250x/tree/5cd665c093f54824bf202f2240e0f6613c468c94) | `Qwen/Qwen4-35B-A3B` | Yes | — | — |
+
+## allenai
+
+| Identifier | Task | Text method | External tokenizer | In cohort | SDK or checkpoint | Hosted |
+| --- | --- | --- | --- | --- | ---: | ---: |
+| `allenai/Molmo3-8B` | generation | Published tokenizer | `allenai/Molmo3-8B` | — | — | — |
 
 ## amazon-bedrock
 
@@ -430,6 +444,7 @@ These IDs support one text-only user message. Kimi identifiers cover both checkp
 | `deepseek-ai/DeepSeek-V3.2` | generation | Published tokenizer | `deepseek-ai/DeepSeek-V3.2` | — | — | — |
 | `deepseek-ai/DeepSeek-V4-Flash` | generation | Published tokenizer | `deepseek-ai/DeepSeek-V4-Flash` | — | — | — |
 | `deepseek-ai/DeepSeek-V4-Pro` | generation | Published tokenizer | `deepseek-ai/DeepSeek-V4-Pro` | — | — | — |
+| `deepseek-ai/DeepSeek-V4-Pro-0813` | reasoning | Published tokenizer | `deepseek-ai/DeepSeek-V4-Pro-0813` | — | — | — |
 | `deepseek-ai/DeepSeek-V4.1-Flash-1017` | generation | Published tokenizer | `deepseek-ai/DeepSeek-V4.1-Flash-1017` | — | — | — |
 
 ## distil-whisper
@@ -499,9 +514,13 @@ These IDs support one text-only user message. Kimi identifiers cover both checkp
 | `gemini-flash-lite-latest` | reasoning | [Partially matched family tokenizer](https://github.com/samirrc2/ai-foundation-model-aml-false-positives/tree/ecf29b7a33aefa52c3f29c9dd9c3d2120b84d57f/data/capture) | `google/gemma_pytorch` | Yes | — | — |
 | `gemini-live-2.5-flash` | generation | Checkpoint or SDK reference | `google/gemma_pytorch` | — | — | — |
 | `gemini-pro-latest` | reasoning | [Configured from gemini-3.1-pro-preview](https://github.com/agentjido/req_llm/tree/d1acc6d278ac2fe20ab01dc9226efdc5513f0d3f/test/support/fixtures/google/gemini_pro_latest) | `google/gemma-4-E4B-it` | Yes | — | — |
+| `gemma-4-12b-it` | generation | Published tokenizer | `google/gemma-4-12B-it` | — | — | — |
 | `gemma-4-26b-a4b-it` | reasoning | [Checkpoint or SDK reference](https://huggingface.co/google/gemma-4-26B-A4B-it/tree/4d7ae4984b7db7de8f8457170b3f1a419ee76d52) | `google/gemma-4-26B-A4B-it` | Yes | 50/50 | 48/50 |
 | `gemma-4-31b-it` | reasoning | Published tokenizer | `google/gemma-4-31B-it` | — | — | — |
+| `gemma-4-e2b-it` | generation | Published tokenizer | `google/gemma-4-E2B-it` | — | — | — |
+| `gemma-4-e4b-it` | generation | Published tokenizer | `google/gemma-4-E4B-it` | — | — | — |
 | `google/gemma-4-12B-it` | generation | Published tokenizer | `google/gemma-4-12B-it` | — | [50/50 checkpoint](evidence/featured-text-results.json) | — |
+| `google/gemma-4-26B-A4B-it` | generation | Published tokenizer | `google/gemma-4-26B-A4B-it` | — | — | — |
 | `google/gemma-4-31B-it` | generation | Published tokenizer | `google/gemma-4-31B-it` | — | — | — |
 | `google/gemma-4-E2B-it` | generation | Published tokenizer | `google/gemma-4-E2B-it` | — | [50/50 checkpoint](evidence/featured-text-results.json) | — |
 | `google/gemma-4-E4B-it` | generation | Published tokenizer | `google/gemma-4-E4B-it` | — | [50/50 checkpoint](evidence/featured-text-results.json) | — |
@@ -518,11 +537,20 @@ These IDs support one text-only user message. Kimi identifiers cover both checkp
 | --- | --- | --- | --- | --- | ---: | ---: |
 | `HuggingFaceTB/SmolLM3-3B` | generation | Published tokenizer | `HuggingFaceTB/SmolLM3-3B` | — | — | — |
 
+## ibm-granite
+
+| Identifier | Task | Text method | External tokenizer | In cohort | SDK or checkpoint | Hosted |
+| --- | --- | --- | --- | --- | ---: | ---: |
+| `ibm-granite/granite-4.2-3b` | reasoning | Published tokenizer | `ibm-granite/granite-4.2-3b` | — | — | — |
+| `ibm-granite/granite-4.2-8b` | reasoning | Published tokenizer | `ibm-granite/granite-4.2-8b` | — | — | — |
+
 ## inclusionAI
 
 | Identifier | Task | Text method | External tokenizer | In cohort | SDK or checkpoint | Hosted |
 | --- | --- | --- | --- | --- | ---: | ---: |
+| `inclusionAI/Ling-3.0-flash` | reasoning | Published tokenizer | `inclusionAI/Ling-3.0-flash` | — | — | — |
 | `inclusionAI/Ling-3.1-flash` | reasoning | Published tokenizer | `inclusionAI/Ling-3.1-flash` | — | [50/50 checkpoint](evidence/featured-text-results.json) | — |
+| `inclusionAI/Ling-3.2-air` | reasoning | Published tokenizer | `inclusionAI/Ling-3.2-air` | — | — | — |
 | `inclusionAI/Ming-3.0-tts-0.5B` | speech_synthesis | Published tokenizer | `inclusionAI/Ming-3.0-tts-0.5B` | — | [50/50 checkpoint](evidence/featured-text-results.json) | — |
 | `inclusionAI/Ming-3.0-tts-tiny` | speech_synthesis | Published tokenizer | `inclusionAI/Ming-3.0-tts-tiny` | — | [50/50 checkpoint](evidence/featured-text-results.json) | — |
 
@@ -533,10 +561,18 @@ These IDs support one text-only user message. Kimi identifiers cover both checkp
 | `intfloat/e5-large-v2` | embedding | Published tokenizer | `intfloat/e5-large-v2` | — | — | — |
 | `intfloat/multilingual-e5-large` | embedding | Published tokenizer | `intfloat/multilingual-e5-large` | — | — | — |
 
+## LiquidAI
+
+| Identifier | Task | Text method | External tokenizer | In cohort | SDK or checkpoint | Hosted |
+| --- | --- | --- | --- | --- | ---: | ---: |
+| `LiquidAI/LFM2.5-24B-A2B` | reasoning | Published tokenizer | `LiquidAI/LFM2.5-24B-A2B` | — | — | — |
+| `LiquidAI/LFM3-1.7B` | reasoning | Published tokenizer | `LiquidAI/LFM3-1.7B` | — | — | — |
+
 ## meta
 
 | Identifier | Task | Text method | External tokenizer | In cohort | SDK or checkpoint | Hosted |
 | --- | --- | --- | --- | --- | ---: | ---: |
+| `meta-models/Muse-Glimmer-30B` | reasoning | Published tokenizer | `meta-models/Muse-Glimmer-30B` | — | — | — |
 | `meta-models/Muse-Spark-Open-816B-A42B` | reasoning | [Partially matched family tokenizer](https://yfarmx.com/api/model-compare?a=meta%2Fmuse-spark-open&b=openai%2Fgpt-4o) | `meta-llama/Llama-4-Maverick-17B-128E-Instruct` | — | [50/50 checkpoint](evidence/featured-text-results.json) | [50/50 hosted](evidence/muse-spark-results.json) |
 | `meta/muse-ember` | reasoning | [Partially matched family tokenizer](https://github.com/Ikaleio/lm-detector-collections/releases/tag/archive-2026-12-05) | `meta-llama/Llama-4-Maverick-17B-128E-Instruct` | — | [50/50 checkpoint](evidence/featured-text-results.json) | — |
 | `meta/muse-wonder` | reasoning | [Partially matched family tokenizer](https://github.com/Ikaleio/lm-detector-collections/releases/tag/archive-2026-12-05) | `meta-llama/Llama-4-Maverick-17B-128E-Instruct` | — | [50/50 checkpoint](evidence/featured-text-results.json) | [50/50 hosted](studies/route-framing.md) |
@@ -581,6 +617,7 @@ These IDs support one text-only user message. Kimi identifiers cover both checkp
 | `MiniMaxAI/MiniMax-M2.5` | generation | Published tokenizer | `MiniMaxAI/MiniMax-M2.5` | — | — | — |
 | `MiniMaxAI/MiniMax-M2.7` | generation | Published tokenizer | `MiniMaxAI/MiniMax-M2.7` | — | — | — |
 | `MiniMaxAI/MiniMax-M3` | generation | Published tokenizer | `MiniMaxAI/MiniMax-M3` | — | — | — |
+| `MiniMaxAI/MiniMax-M3.1-Flash` | reasoning | Published tokenizer | `MiniMaxAI/MiniMax-M3.1-Flash` | — | — | — |
 
 ## mistral
 
@@ -618,6 +655,8 @@ These IDs support one text-only user message. Kimi identifiers cover both checkp
 
 | Identifier | Task | Text method | External tokenizer | In cohort | SDK or checkpoint | Hosted |
 | --- | --- | --- | --- | --- | ---: | ---: |
+| `mistralai/Devstral-2-123B-Instruct-2512` | reasoning | Published tokenizer | `mistralai/Devstral-2-123B-Instruct-2512` | — | — | — |
+| `mistralai/Devstral-Small-2-24B-Instruct-2512` | reasoning | Published tokenizer | `mistralai/Devstral-Small-2-24B-Instruct-2512` | — | — | — |
 | `mistralai/Magistral-Small-2509` | generation | Published tokenizer | `mistralai/Magistral-Small-2509` | — | — | — |
 | `mistralai/Ministral-3-14B-Instruct-2512` | generation | Published tokenizer | `mistralai/Ministral-3-14B-Instruct-2512` | — | — | — |
 | `mistralai/Ministral-3-3B-Instruct-2512` | generation | Published tokenizer | `mistralai/Ministral-3-3B-Instruct-2512` | — | — | — |
@@ -626,9 +665,11 @@ These IDs support one text-only user message. Kimi identifiers cover both checkp
 | `mistralai/Mistral-Large-3-675B-Instruct-2512` | generation | Published tokenizer | `mistralai/Mistral-Large-3-675B-Instruct-2512` | — | — | — |
 | `mistralai/Mistral-Large-4-1T-A52B` | generation | Published tokenizer | `mistralai/Mistral-Large-4-1T-A52B` | — | — | — |
 | `mistralai/Mistral-Medium-3.5-128B` | generation | Published tokenizer | `mistralai/Mistral-Medium-3.5-128B` | — | — | — |
+| `mistralai/Mistral-Multimodal-Embed-1B` | embedding | Published tokenizer | `mistralai/Mistral-Multimodal-Embed-1B` | — | — | — |
 | `mistralai/Mistral-Small-3.1-24B-Instruct-2503` | generation | Published tokenizer | `mistralai/Mistral-Small-3.1-24B-Instruct-2503` | — | — | — |
 | `mistralai/Mistral-Small-4-119B-2603` | generation | Published tokenizer | `mistralai/Mistral-Small-4-119B-2603` | — | — | — |
 | `mistralai/Mixtral-8x7B-Instruct-v0.1` | generation | Published tokenizer | `mistralai/Mixtral-8x7B-Instruct-v0.1` | — | — | — |
+| `mistralai/Shieldstral-1.0-3B` | generation | Published tokenizer | `mistralai/Shieldstral-1.0-3B` | — | — | — |
 | `mistralai/Voxtral-Small-24B-2507` | generation | Published tokenizer | `mistralai/Voxtral-Small-24B-2507` | — | [50/50 checkpoint](evidence/featured-text-results.json) | — |
 
 ## moonshotai
@@ -650,6 +691,10 @@ These IDs support one text-only user message. Kimi identifiers cover both checkp
 
 | Identifier | Task | Text method | External tokenizer | In cohort | SDK or checkpoint | Hosted |
 | --- | --- | --- | --- | --- | ---: | ---: |
+| `nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B-BF16` | reasoning | Published tokenizer | `nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B-BF16` | — | — | — |
+| `nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-BF16` | reasoning | Published tokenizer | `nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-BF16` | — | — | — |
+| `nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16` | reasoning | Published tokenizer | `nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16` | — | — | — |
+| `nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16` | reasoning | Published tokenizer | `nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16` | — | — | — |
 | `nvidia/NVIDIA-Nemotron-3.5-Transcribe-30B-A4B` | speech_recognition | Published tokenizer | `nvidia/NVIDIA-Nemotron-3.5-Transcribe-30B-A4B` | — | [50/50 checkpoint](evidence/featured-text-results.json) | — |
 | `nvidia/canary-qwen-2.5b` | speech_recognition | Published tokenizer | `nvidia/canary-qwen-2.5b` | — | [50/50 checkpoint](evidence/featured-text-results.json) | — |
 | `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning` | reasoning | [Checkpoint or SDK reference](https://huggingface.co/nvidia/Nemotron-3-Nano-Omni-30B-A3B-Reasoning-BF16/tree/e5e9932441de940c9a62185c870ea5bcd4cd24e2) | `nvidia/Nemotron-3-Nano-Omni-30B-A3B-Reasoning-BF16` | Yes | 50/50 | — |
@@ -771,11 +816,30 @@ These IDs support one text-only user message. Kimi identifiers cover both checkp
 | `Qwen/Qwen3-Reranker-0.6B` | reranking | Published tokenizer | `Qwen/Qwen3-Reranker-0.6B` | — | — | — |
 | `Qwen/Qwen3-Reranker-4B` | reranking | Published tokenizer | `Qwen/Qwen3-Reranker-4B` | — | — | — |
 | `Qwen/Qwen3-Reranker-8B` | reranking | Published tokenizer | `Qwen/Qwen3-Reranker-8B` | — | — | — |
+| `Qwen/Qwen3.5-0.8B` | generation | Published tokenizer | `Qwen/Qwen3.5-0.8B` | — | — | — |
 | `Qwen/Qwen3.5-27B` | generation | Published tokenizer | `Qwen/Qwen3.5-27B` | — | — | — |
+| `Qwen/Qwen3.5-2B` | generation | Published tokenizer | `Qwen/Qwen3.5-2B` | — | — | — |
 | `Qwen/Qwen3.5-35B-A3B` | generation | Published tokenizer | `Qwen/Qwen3.5-35B-A3B` | — | — | — |
 | `Qwen/Qwen3.5-397B-A17B` | generation | Published tokenizer | `Qwen/Qwen3.5-397B-A17B` | — | — | — |
+| `Qwen/Qwen3.5-4B` | generation | Published tokenizer | `Qwen/Qwen3.5-4B` | — | — | — |
 | `Qwen/Qwen3.5-9B` | generation | Published tokenizer | `Qwen/Qwen3.5-9B` | — | — | — |
 | `Qwen/Qwen3.6-27B` | generation | Published tokenizer | `Qwen/Qwen3.6-27B` | — | — | — |
+| `Qwen/Qwen3.8-2.4T-A95B` | reasoning | Published tokenizer | `Qwen/Qwen3.8-2.4T-A95B` | — | — | — |
+| `Qwen/Qwen3.8-27B` | reasoning | Published tokenizer | `Qwen/Qwen3.8-27B` | — | — | — |
+| `Qwen/Qwen3.8-Flash-Next` | reasoning | Published tokenizer | `Qwen/Qwen3.8-Flash-Next` | — | — | — |
+| `Qwen/Qwen4-35B-A3B` | reasoning | Published tokenizer | `Qwen/Qwen4-35B-A3B` | — | — | — |
+
+## RadixArk
+
+| Identifier | Task | Text method | External tokenizer | In cohort | SDK or checkpoint | Hosted |
+| --- | --- | --- | --- | --- | ---: | ---: |
+| `RadixArk/DaisyRose-27B` | reasoning | Published tokenizer | `RadixArk/DaisyRose-27B` | — | — | — |
+
+## reflection
+
+| Identifier | Task | Text method | External tokenizer | In cohort | SDK or checkpoint | Hosted |
+| --- | --- | --- | --- | --- | ---: | ---: |
+| `reflection/Beam-1.0-501B-A23B` | reasoning | Published tokenizer | `reflection/Beam-1.0-501B-A23B` | — | — | — |
 
 ## salesforce-sovereign-intelligence
 

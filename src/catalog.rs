@@ -209,6 +209,15 @@ fn provider_matches(prefix: &str, catalog_provider: &str) -> bool {
         "amazon" | "amazon-bedrock" | "amazon-fmr" => "amazon",
         "google" | "vertex" => "google",
         "moonshot" | "moonshotai" => "moonshotai",
+        "liquid" | "liquidai" => "liquidai",
+        "ibm" | "ibm-granite" => "ibm-granite",
+        "allenai" => "allenai",
+        "baidu" => "baidu",
+        "tencent" => "tencent",
+        "stepfun" | "stepfun-ai" => "stepfun",
+        "inclusionai" => "inclusionai",
+        "reflection" => "reflection",
+        "radixark" => "radixark",
         other => {
             if other == "openai" {
                 "openai"

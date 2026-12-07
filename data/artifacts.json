@@ -94,6 +94,18 @@
     "revision": "c3ef7bbf0b9d866866136c1d08b6314d27f7e151",
     "sha256": "a7d41145c408f3062e824f965be1c29854cd809e111cdf8170aa8b0bcd5d1fab"
   },
+  "LiquidAI/LFM2.5-24B-A2B": {
+    "revision": "3dc4cd09c9a2a99e1e819693e79d3aba5e9bb4f2",
+    "sha256": "695be7802a0e4b8a81048f0ff5ebb7fc811a0ba5a6be63dbb24deb5a81096f41",
+    "bytes": 17905598,
+    "license": "other"
+  },
+  "LiquidAI/LFM3-1.7B": {
+    "revision": "f382538cba9c99c6706a608e91c567c7b530b751",
+    "sha256": "7e226e34bface23ccf6e495d157bf77186c1c30a7659880e1a8994db528c3701",
+    "bytes": 17908635,
+    "license": "other"
+  },
   "MiniMaxAI/MiniMax-M2": {
     "bytes": 9730160,
     "license": "other",
@@ -293,6 +305,12 @@
     "revision": "9c4b90e1e4ba969fd3b5378b57d966d725f1b86c",
     "sha256": "a5d85b6dcc535e6b93115a9ef287e6132fdbf30270da6218194ba742261173c7"
   },
+  "Qwen/Qwen3.5-0.8B": {
+    "revision": "2fc06364715b967f1860aea9cf38778875588b17",
+    "sha256": "5f9e4d4901a92b997e463c1f46055088b6cca5ca61a6522d1b9f64c4bb81cb42",
+    "bytes": 12807982,
+    "license": "Apache-2.0"
+  },
   "Qwen/Qwen3.5-122B-A10B": {
     "asset_only": true,
     "bytes": 12807982,
@@ -305,6 +323,12 @@
     "license": "apache-2.0",
     "revision": "81a287ca484a5e71148f5beb7f367bb5286d70f9",
     "sha256": "5f9e4d4901a92b997e463c1f46055088b6cca5ca61a6522d1b9f64c4bb81cb42"
+  },
+  "Qwen/Qwen3.5-2B": {
+    "revision": "15852e8c16360a2fea060d615a32b45270f8a8fc",
+    "sha256": "5f9e4d4901a92b997e463c1f46055088b6cca5ca61a6522d1b9f64c4bb81cb42",
+    "bytes": 12807982,
+    "license": "Apache-2.0"
   },
   "Qwen/Qwen3.5-35B-A3B": {
     "bytes": 12807982,
@@ -332,6 +356,12 @@
     "license": "apache-2.0",
     "revision": "8472618112abcbd45acbcdc58436aff4233c23f7",
     "sha256": "5f9e4d4901a92b997e463c1f46055088b6cca5ca61a6522d1b9f64c4bb81cb42"
+  },
+  "Qwen/Qwen3.5-4B": {
+    "revision": "851bf6e806efd8d0a36b00ddf55e13ccb7b8cd0a",
+    "sha256": "5f9e4d4901a92b997e463c1f46055088b6cca5ca61a6522d1b9f64c4bb81cb42",
+    "bytes": 12807982,
+    "license": "Apache-2.0"
   },
   "Qwen/Qwen3.5-9B": {
     "bytes": 12807982,
@@ -376,6 +406,12 @@
       ]
     }
   },
+  "Qwen/Qwen3.8-27B": {
+    "revision": "37561816e66b5b9153b1b64c10968c18c1e6f4a0",
+    "sha256": "0997f410c57a1f4e53b09e4be8f4a172d90edd9564368fb0847030937229b9f3",
+    "bytes": 12809320,
+    "license": "Apache-2.0"
+  },
   "Qwen/Qwen3.8-Flash-Next": {
     "asset_only": true,
     "bytes": 12809320,
@@ -403,6 +439,12 @@
     "sha256": "0962a705e31bbe4a227efd28017240ad97378a5aeb16ea0fa0b818048dda7315",
     "url": "https://huggingface.co/Qwen/Qwen4-35B-A3B/resolve/849378c8db0d4537b7c6731738147378729d8920/tiktoken.model"
   },
+  "RadixArk/DaisyRose-27B": {
+    "revision": "64a4ec665091bb0c1931babce4e97e686eef3c5c",
+    "sha256": "0997f410c57a1f4e53b09e4be8f4a172d90edd9564368fb0847030937229b9f3",
+    "bytes": 12809320,
+    "license": "Apache-2.0"
+  },
   "XiaomiMiMo/MiMo-V2.6-Flash-RL": {
     "revision": "9ab15d2b55a7c40b0886b26ca22ef3b52f1d9f92",
     "sha256": "ff15eb925890d6b71b5160de4b846fbd13178438ab463b38ecc953e8cd1dcb3e",
@@ -414,6 +456,12 @@
     "sha256": "ff15eb925890d6b71b5160de4b846fbd13178438ab463b38ecc953e8cd1dcb3e",
     "bytes": 11423823,
     "license": "mit"
+  },
+  "allenai/Molmo3-8B": {
+    "revision": "c142d44cd6a01715a847701b4e6c6c40a5476590",
+    "sha256": "0f668f214176a05a05096f603fc944092ea11ebeeb65970550ff25dd01686b85",
+    "bytes": 11499339,
+    "license": "Apache-2.0"
   },
   "baidu/ERNIE-5.5-Flash-Preview": {
     "revision": "ace1100dcde7bf4eb06add6ae11ce4f43a11ddfe",
@@ -743,11 +791,35 @@
     "format": "sentencepiece",
     "url": "https://huggingface.co/gradium/phonon-31m-en/resolve/8f7a37c94a4c58b04c8287300c53f11d2e208eae/tokenizer.model"
   },
+  "ibm-granite/granite-4.2-3b": {
+    "revision": "4e9c275e232f10211ec88644d106a1f6a1b60e06",
+    "sha256": "883975314d58743726347caaf2c32ac89afd5ad57222cffbc4f052f2ab27b2d7",
+    "bytes": 7153414,
+    "license": "Apache-2.0"
+  },
+  "ibm-granite/granite-4.2-8b": {
+    "revision": "a7042144125ce5ae64f89610e8289647fc000b9a",
+    "sha256": "883975314d58743726347caaf2c32ac89afd5ad57222cffbc4f052f2ab27b2d7",
+    "bytes": 7153414,
+    "license": "Apache-2.0"
+  },
+  "inclusionAI/Ling-3.0-flash": {
+    "revision": "fcc60a52b34c69c6271d0ac8a8cb0815020b6a43",
+    "sha256": "40fb9d7d7795b8bd305aeff39ce9963f3f450915b9553f2938e009be9a1fed60",
+    "bytes": 12205732,
+    "license": "MIT"
+  },
   "inclusionAI/Ling-3.1-flash": {
     "revision": "c252f7838ab7192c982ec503f3a32b32bad0bd1f",
     "sha256": "40fb9d7d7795b8bd305aeff39ce9963f3f450915b9553f2938e009be9a1fed60",
     "bytes": 12205732,
     "license": "mit"
+  },
+  "inclusionAI/Ling-3.2-air": {
+    "revision": "ff099487f6f57165e6fa9386ad61fddfafc78b76",
+    "sha256": "e4089d45b9ad65634649f4d15733bd7c50cff78b8e2b42dbc150f2d60bebe050",
+    "bytes": 7668416,
+    "license": "MIT"
   },
   "inclusionAI/Ming-3.0-tts-0.5B": {
     "revision": "ffd36ab5764c39c7e5565dfed66a3aeeced58ab9",
@@ -805,6 +877,12 @@
     "revision": "92f3b1597a195b523d8d9e5700e57e4fbb8f20d3",
     "sha256": "172c9eb4beafc72601690da3ccfcede5c2e6806a8d5ec1fca33e22acea8023a4"
   },
+  "meta-models/Muse-Glimmer-30B": {
+    "revision": "1297fd7dfeac4598948a5d15886968435c81c2b7",
+    "sha256": "c9dbee66967b58f31a7c27f723c3760da3526ccd0427578e8905b0abb0031c4d",
+    "bytes": 28129897,
+    "license": "Apache-2.0"
+  },
   "microsoft/Phi-4-mini-instruct": {
     "bytes": 15524095,
     "license": "mit",
@@ -816,6 +894,18 @@
     "license": "mit",
     "revision": "2db69c1c3e91a05d2c64a3185acfbaf36f744e25",
     "sha256": "9f38d05d9d25756bb2f181ab5a0cebcd59e638df10336fc7ed1010f7296d0298"
+  },
+  "mistralai/Devstral-2-123B-Instruct-2512": {
+    "revision": "9e1ea36ef022e0eeee598f0edbd27a54b8e09334",
+    "sha256": "99cf274236c60277fcfad861a5a1007518687ad06ba8938760f50b55ffa0b1ef",
+    "bytes": 17077420,
+    "license": "other"
+  },
+  "mistralai/Devstral-Small-2-24B-Instruct-2512": {
+    "revision": "d9ff3a2e073c5593f4d4fef4513eb067e862839f",
+    "sha256": "99cf274236c60277fcfad861a5a1007518687ad06ba8938760f50b55ffa0b1ef",
+    "bytes": 17077420,
+    "license": "Apache-2.0"
   },
   "mistralai/Magistral-Small-2509": {
     "bytes": 19399765,
@@ -985,6 +1075,12 @@
     ],
     "vision": "mistral_1540"
   },
+  "mistralai/Mistral-Multimodal-Embed-1B": {
+    "revision": "bfdaf7bd6fd65a1c3c5cbb3cecf884ce153751ff",
+    "sha256": "4cf03ba7a9f5527b5fb6f948b14d683a17a12e152ff9c7195aef3964b2e98471",
+    "bytes": 17078379,
+    "license": "Apache-2.0"
+  },
   "mistralai/Mistral-Small-3.1-24B-Instruct-2503": {
     "bytes": 17078037,
     "license": "apache-2.0",
@@ -1020,6 +1116,12 @@
     "license": "apache-2.0",
     "revision": "602298b38fe326f77cfaa480a57cd0494aaf3bfb",
     "sha256": "11c08db21487c885d8c792180f0be237f6a261b89a46f128a6a80a3aa4bd1720"
+  },
+  "mistralai/Shieldstral-1.0-3B": {
+    "revision": "2bee23abfda3100a092272f402910449148a4a64",
+    "sha256": "9172cf28b79a17502736f971b560faeced38ee527540cea6882a1f40cce320c0",
+    "bytes": 17077322,
+    "license": "Apache-2.0"
   },
   "mistralai/Voxtral-4B-TTS-2603": {
     "format": "tekken",
@@ -1279,6 +1381,12 @@
     "sha256": "297b13372ac43916285644fb9687add3cc62ee2a1adb60da3dc25cc94c1871fd",
     "bytes": 2710337,
     "license": "mit"
+  },
+  "reflection/Beam-1.0-501B-A23B": {
+    "revision": "c44fcf32af1019a6d7761d9bf3488dfec85d0b82",
+    "sha256": "0327721d51d744a802ba638105e92adf603f1f9cd7ce7b3a3defc7c518c708c1",
+    "bytes": 5971238,
+    "license": "Apache-2.0"
   },
   "salesforce-sovereign-intelligence/SOV-Transcribe-1": {
     "revision": "505d8fae243924c0d8acdc622f7f0abab344eba3",
