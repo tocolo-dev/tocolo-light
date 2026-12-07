@@ -705,6 +705,393 @@ impl MetaspaceBpe {
         })
     }
 
+    pub(crate) fn is_nl_safe_split(&self) -> bool {
+        self.simple_replace_space && self.nl_safe_split
+    }
+
+    /// Return exact contiguous UTF-8 source byte spans for each token when the tokenizer
+    /// uses identity space-replacement (`simple_replace_space`: Gemma 4, Amazon Ergo,
+    /// Nemotron-3.5, Breeze-TTS, SOV-Transcribe).
+    pub(crate) fn token_spans(&self, text: &str) -> Option<Vec<std::ops::Range<usize>>> {
+        if !self.simple_replace_space {
+            return None;
+        }
+        if text.is_empty() {
+            return Some(Vec::new());
+        }
+        let mut out = Vec::with_capacity(text.len() / 3 + 4);
+        let emit_plain = |base: usize, segment: &str, out: &mut Vec<std::ops::Range<usize>>| {
+            visit_space_run_splits(segment, self.added_norm_sp_runs, |is_run, rs, re| {
+                if is_run {
+                    out.push(base + rs..base + re);
+                } else {
+                    let sub = &segment[rs..re];
+                    let sub_base = base + rs;
+                    self.for_each_streaming_chunk(sub, |s, e| {
+                        self.push_raw_chunk_spans(&sub[s..e], sub_base + s, out);
+                        true
+                    });
+                }
+                true
+            });
+        };
+        let emit_segment = |base: usize, segment: &str, out: &mut Vec<std::ops::Range<usize>>| {
+            if segment.is_empty() {
+                return;
+            }
+            if let Some(norm_non_sp) = &self.added_norm_non_space {
+                norm_non_sp.for_each_part(segment, |is_added, s, e| {
+                    if is_added {
+                        out.push(base + s..base + e);
+                    } else {
+                        emit_plain(base + s, &segment[s..e], out);
+                    }
+                    true
+                });
+            } else {
+                emit_plain(base, segment, out);
+            }
+        };
+        if let Some(raw) = &self.added_raw {
+            raw.for_each_part(text, |is_added, start, end| {
+                if is_added {
+                    out.push(start..end);
+                } else {
+                    emit_segment(start, &text[start..end], &mut out);
+                }
+                true
+            });
+        } else {
+            emit_segment(0, text, &mut out);
+        }
+        Some(out)
+    }
+
+    fn push_raw_chunk_spans(&self, raw: &str, base: usize, out: &mut Vec<std::ops::Range<usize>>) {
+        let bytes = raw.as_bytes();
+        if bytes.is_empty() {
+            return;
+        }
+        if bytes.len() == 1 && bytes[0] < 128 && bytes[0] != b' ' {
+            if self.ascii_ids[bytes[0] as usize] != NONE {
+                out.push(base..base + 1);
+                return;
+            }
+        } else if bytes[0] == b' ' {
+            let rest = &bytes[1..];
+            if !rest.contains(&b' ') {
+                let total_len = 3 + rest.len();
+                if total_len <= VERIFIED_SINGLE_MAX_BYTES {
+                    let mut buf = [0u8; VERIFIED_SINGLE_MAX_BYTES];
+                    buf[0..3].copy_from_slice(SP_BYTES);
+                    buf[3..total_len].copy_from_slice(rest);
+                    if self
+                        .verified_single
+                        .as_ref()
+                        .is_some_and(|vs| vs.contains(&buf[..total_len]))
+                    {
+                        out.push(base..base + bytes.len());
+                        return;
+                    }
+                }
+            }
+        } else if !bytes.contains(&b' ')
+            && bytes.len() <= VERIFIED_SINGLE_MAX_BYTES
+            && self
+                .verified_single
+                .as_ref()
+                .is_some_and(|vs| vs.contains(bytes))
+        {
+            out.push(base..base + bytes.len());
+            return;
+        }
+
+        // Uncached chunk: build initial symbols with exact raw source byte spans.
+        type SpanOverflow = (Vec<u32>, Vec<(usize, usize)>);
+        let mut small_ids = [0u32; SMALL_CHUNK_MAX_SYMS];
+        let mut small_starts = [0usize; SMALL_CHUNK_MAX_SYMS];
+        let mut small_ends = [0usize; SMALL_CHUNK_MAX_SYMS];
+        let mut len = 0usize;
+        let mut prev_unk = false;
+        let mut overflow: Option<SpanOverflow> = None;
+
+        let push = |small_ids: &mut [u32; SMALL_CHUNK_MAX_SYMS],
+                    small_starts: &mut [usize; SMALL_CHUNK_MAX_SYMS],
+                    small_ends: &mut [usize; SMALL_CHUNK_MAX_SYMS],
+                    len: &mut usize,
+                    overflow: &mut Option<SpanOverflow>,
+                    id: u32,
+                    s: usize,
+                    e: usize| {
+            if let Some((ids, spans)) = overflow.as_mut() {
+                ids.push(id);
+                spans.push((s, e));
+            } else if *len < SMALL_CHUNK_MAX_SYMS {
+                small_ids[*len] = id;
+                small_starts[*len] = s;
+                small_ends[*len] = e;
+                *len += 1;
+            } else {
+                let mut ids = Vec::with_capacity(SMALL_CHUNK_MAX_SYMS * 2);
+                let mut spans = Vec::with_capacity(SMALL_CHUNK_MAX_SYMS * 2);
+                ids.extend_from_slice(&small_ids[..*len]);
+                for i in 0..*len {
+                    spans.push((small_starts[i], small_ends[i]));
+                }
+                ids.push(id);
+                spans.push((s, e));
+                *overflow = Some((ids, spans));
+            }
+        };
+
+        for (raw_off, raw_ch) in raw.char_indices() {
+            let s = base + raw_off;
+            let e = s + raw_ch.len_utf8();
+            let norm_ch = if raw_ch == ' ' { '▁' } else { raw_ch };
+            let direct = if (norm_ch as u32) < 128 {
+                let id = self.ascii_ids[norm_ch as usize];
+                (id != NONE).then_some(id)
+            } else {
+                self.char_ids.get(&norm_ch).copied()
+            };
+            if let Some(id) = direct {
+                prev_unk = false;
+                push(
+                    &mut small_ids,
+                    &mut small_starts,
+                    &mut small_ends,
+                    &mut len,
+                    &mut overflow,
+                    id,
+                    s,
+                    e,
+                );
+            } else if let Some(ref bf) = self.byte_fallback_ids {
+                prev_unk = false;
+                let mut buf = [0u8; 4];
+                let enc = norm_ch.encode_utf8(&mut buf).as_bytes();
+                if enc.len() == e - s {
+                    for (bi, &b) in enc.iter().enumerate() {
+                        push(
+                            &mut small_ids,
+                            &mut small_starts,
+                            &mut small_ends,
+                            &mut len,
+                            &mut overflow,
+                            bf[b as usize],
+                            s + bi,
+                            s + bi + 1,
+                        );
+                    }
+                } else {
+                    for &b in enc {
+                        push(
+                            &mut small_ids,
+                            &mut small_starts,
+                            &mut small_ends,
+                            &mut len,
+                            &mut overflow,
+                            bf[b as usize],
+                            s,
+                            e,
+                        );
+                    }
+                }
+            } else if let Some(unk) = self.unk_id {
+                if self.fuse_unk && prev_unk {
+                    if let Some((_, spans)) = overflow.as_mut() {
+                        if let Some(last) = spans.last_mut() {
+                            last.1 = e;
+                        }
+                    } else if len > 0 {
+                        small_ends[len - 1] = e;
+                    }
+                } else {
+                    push(
+                        &mut small_ids,
+                        &mut small_starts,
+                        &mut small_ends,
+                        &mut len,
+                        &mut overflow,
+                        unk,
+                        s,
+                        e,
+                    );
+                }
+                prev_unk = true;
+            }
+        }
+
+        if let Some((ids, spans)) = overflow {
+            self.merge_large_ids_spans(&ids, &spans, out);
+        } else {
+            self.merge_small_ids_spans(
+                &mut small_ids,
+                &mut small_starts,
+                &mut small_ends,
+                len,
+                out,
+            );
+        }
+    }
+
+    fn merge_small_ids_spans(
+        &self,
+        ids: &mut [u32; SMALL_CHUNK_MAX_SYMS],
+        starts: &mut [usize; SMALL_CHUNK_MAX_SYMS],
+        ends: &mut [usize; SMALL_CHUNK_MAX_SYMS],
+        mut len: usize,
+        out: &mut Vec<std::ops::Range<usize>>,
+    ) {
+        if len == 0 {
+            return;
+        }
+        if len == 1 {
+            out.push(starts[0]..ends[0]);
+            return;
+        }
+        let mut ranks = [NONE; SMALL_CHUNK_MAX_SYMS];
+        let mut merged_ids = [0u32; SMALL_CHUNK_MAX_SYMS];
+        for i in 0..len - 1 {
+            if let Some((rank, mid)) = self.merges.get(ids[i], ids[i + 1]) {
+                ranks[i] = rank;
+                merged_ids[i] = mid;
+            }
+        }
+        while len > 1 {
+            let mut best_rank = NONE;
+            let mut best_idx = 0usize;
+            for (i, &r) in ranks[..len - 1].iter().enumerate() {
+                if r < best_rank {
+                    best_rank = r;
+                    best_idx = i;
+                }
+            }
+            if best_rank == NONE {
+                break;
+            }
+            ids[best_idx] = merged_ids[best_idx];
+            ends[best_idx] = ends[best_idx + 1];
+            if best_idx + 2 < len {
+                ids.copy_within(best_idx + 2..len, best_idx + 1);
+                starts.copy_within(best_idx + 2..len, best_idx + 1);
+                ends.copy_within(best_idx + 2..len, best_idx + 1);
+            }
+            if best_idx + 2 < len - 1 {
+                ranks.copy_within(best_idx + 2..len - 1, best_idx + 1);
+                merged_ids.copy_within(best_idx + 2..len - 1, best_idx + 1);
+            }
+            len -= 1;
+            if best_idx > 0 {
+                if let Some((rank, mid)) = self.merges.get(ids[best_idx - 1], ids[best_idx]) {
+                    ranks[best_idx - 1] = rank;
+                    merged_ids[best_idx - 1] = mid;
+                } else {
+                    ranks[best_idx - 1] = NONE;
+                }
+            }
+            if best_idx + 1 < len {
+                if let Some((rank, mid)) = self.merges.get(ids[best_idx], ids[best_idx + 1]) {
+                    ranks[best_idx] = rank;
+                    merged_ids[best_idx] = mid;
+                } else {
+                    ranks[best_idx] = NONE;
+                }
+            }
+        }
+        for i in 0..len {
+            out.push(starts[i]..ends[i]);
+        }
+    }
+
+    fn merge_large_ids_spans(
+        &self,
+        initial: &[u32],
+        initial_spans: &[(usize, usize)],
+        out: &mut Vec<std::ops::Range<usize>>,
+    ) {
+        let n = initial.len();
+        if n == 0 {
+            return;
+        }
+        if n == 1 {
+            out.push(initial_spans[0].0..initial_spans[0].1);
+            return;
+        }
+        struct Sym {
+            id: u32,
+            start: usize,
+            end: usize,
+            prev: u32,
+            next: u32,
+            alive: bool,
+        }
+        let mut syms = Vec::with_capacity(n);
+        for (i, (&id, &(s, e))) in initial.iter().zip(initial_spans).enumerate() {
+            let idx = i as u32;
+            syms.push(Sym {
+                id,
+                start: s,
+                end: e,
+                prev: idx.wrapping_sub(1),
+                next: if i + 1 < n { idx + 1 } else { NONE },
+                alive: true,
+            });
+        }
+        let mut heap: BinaryHeap<Reverse<(u32, u32, u32)>> = BinaryHeap::with_capacity(n);
+        for i in 0..n - 1 {
+            if let Some((rank, mid)) = self.merges.get(syms[i].id, syms[i + 1].id) {
+                heap.push(Reverse((rank, i as u32, mid)));
+            }
+        }
+        while let Some(Reverse((_, pos, new_id))) = heap.pop() {
+            let p = pos as usize;
+            if !syms[p].alive {
+                continue;
+            }
+            let next_pos = syms[p].next;
+            if next_pos == NONE {
+                continue;
+            }
+            let np = next_pos as usize;
+            if !syms[np].alive {
+                continue;
+            }
+            if self
+                .merges
+                .get(syms[p].id, syms[np].id)
+                .is_none_or(|(_, mid)| mid != new_id)
+            {
+                continue;
+            }
+            syms[p].id = new_id;
+            syms[p].end = syms[np].end;
+            syms[np].alive = false;
+            let after = syms[np].next;
+            syms[p].next = after;
+            if after != NONE {
+                syms[after as usize].prev = pos;
+            }
+            let prev = syms[p].prev;
+            if prev != NONE
+                && let Some((rank, mid)) = self.merges.get(syms[prev as usize].id, new_id)
+            {
+                heap.push(Reverse((rank, prev, mid)));
+            }
+            if after != NONE
+                && let Some((rank, mid)) = self.merges.get(new_id, syms[after as usize].id)
+            {
+                heap.push(Reverse((rank, pos, mid)));
+            }
+        }
+        let mut cur = 0u32;
+        while cur != NONE {
+            let sym = &syms[cur as usize];
+            out.push(sym.start..sym.end);
+            cur = sym.next;
+        }
+    }
+
     pub(crate) fn count(&self, text: &str) -> u64 {
         if text.is_empty() {
             return 0;

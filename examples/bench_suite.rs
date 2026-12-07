@@ -227,6 +227,64 @@ fn main() -> Result<(), lexcount::Error> {
                 (doc_64k.len() as f64 / (1024.0 * 1024.0)) / d_mixed.as_secs_f64()
             );
         }
+
+        // Large-input (1 MB) throughput survey across every backend family.
+        println!(
+            "\n### 1 MB Single-Document Throughput (parallel={})\n",
+            cfg!(feature = "parallel")
+        );
+        println!("| Model | Engine | 1 MB ASCII | 1 MB Mixed Unicode |");
+        println!("| --- | --- | ---: | ---: |");
+        let mixed_1m = format!("{short}\n").repeat(11_000); // ~1.0 MB mixed Unicode with newlines
+        let ascii_1m_no_nl = ascii_short.repeat(12_500); // ~1.04 MB single-line ASCII (no newlines)
+        for id in [
+            "gpt-4o",
+            "text-embedding-3-small",
+            "claude-opus-5-5",
+            "grok-4",
+            "mistral-large-2512",
+            "kimi-k2.6",
+            "Qwen/Qwen3.8-27B",
+            "LiquidAI/LFM3-1.7B",
+            "deepseek-ai/DeepSeek-V4.1-Flash-1017",
+            "zai-org/GLM-5.3-Flash",
+            "google/gemma-4-12B-it",
+            "Amazon-FMR/Ergo",
+            "gemini-2.5-pro",
+            "gemini-4-neon",
+            "BAAI/bge-large-en-v1.5",
+            "BAAI/bge-m3",
+            "tinker/thinkingmachines/Inkling-2-Mini",
+        ] {
+            let Ok(c) = Counter::new(id, options) else {
+                continue;
+            };
+            let da = bench(2, 10, || {
+                std::hint::black_box(c.text_tokens(&doc_1m).unwrap());
+            });
+            let dm = bench(2, 10, || {
+                std::hint::black_box(c.text_tokens(&mixed_1m).unwrap());
+            });
+            let ra = (doc_1m.len() as f64 / (1024.0 * 1024.0)) / da.as_secs_f64();
+            let rm = (mixed_1m.len() as f64 / (1024.0 * 1024.0)) / dm.as_secs_f64();
+            println!(
+                "| `{id}` | `{}` | {:.1} MiB/s ({:.2} GiB/s) | {:.1} MiB/s ({:.2} GiB/s) |",
+                c.text_method().split(':').next().unwrap_or(""),
+                ra,
+                ra / 1024.0,
+                rm,
+                rm / 1024.0,
+            );
+        }
+        let d_nonl = bench(2, 10, || {
+            std::hint::black_box(gpt4o.text_tokens(&ascii_1m_no_nl).unwrap());
+        });
+        let r_nonl = (ascii_1m_no_nl.len() as f64 / (1024.0 * 1024.0)) / d_nonl.as_secs_f64();
+        println!(
+            "\nNote: `gpt-4o` on 1 MB single-line ASCII (no newlines): {:.1} MiB/s ({:.2} GiB/s)",
+            r_nonl,
+            r_nonl / 1024.0
+        );
     }
 
     Ok(())

@@ -663,6 +663,347 @@ impl Processor {
         Ok(total)
     }
 
+    pub(crate) fn is_nl_isolated(&self) -> bool {
+        self.identity_spaces
+            && self.user_pieces_streamable
+            && self.bpe_table.as_ref().is_some_and(|t| t.nl_isolated)
+    }
+
+    /// Return exact contiguous UTF-8 source byte spans for each token on identity-space
+    /// SentencePiece BPE models (Gemma 2/3, Gemini 2.0–4).
+    pub(crate) fn token_spans(
+        &self,
+        text: &str,
+    ) -> Result<Option<Vec<std::ops::Range<usize>>>, Error> {
+        let Some(table) = &self.bpe_table else {
+            return Ok(None);
+        };
+        if !self.identity_spaces || !self.user_pieces_streamable {
+            return Ok(None);
+        }
+        if text.is_empty() {
+            return Ok(Some(Vec::new()));
+        }
+        if text.len() >= NONE as usize {
+            return Err(Error::Invalid(
+                "input exceeds SentencePiece 4 GiB limit".into(),
+            ));
+        }
+        let mut out = Vec::with_capacity(text.len() / 3 + 4);
+        let raw_bytes = text.as_bytes();
+        let mut was_unknown = false;
+        let mut cursor = 0usize;
+        if let Some(matcher) = &self.user_non_space {
+            for m in matcher.find_iter(raw_bytes) {
+                if m.start() > cursor {
+                    self.push_streaming_raw_spans(
+                        table,
+                        &text[cursor..m.start()],
+                        cursor,
+                        &mut was_unknown,
+                        &mut out,
+                    );
+                }
+                let piece = &raw_bytes[m.start()..m.end()];
+                let unknown = !(self.user_pieces_known || table.contains(piece));
+                push_spm_piece_spans(
+                    unknown,
+                    self.byte_fallback,
+                    piece.len(),
+                    m.start(),
+                    m.end(),
+                    &mut was_unknown,
+                    &mut out,
+                );
+                cursor = m.end();
+            }
+        }
+        if cursor < text.len() {
+            self.push_streaming_raw_spans(
+                table,
+                &text[cursor..],
+                cursor,
+                &mut was_unknown,
+                &mut out,
+            );
+        }
+        Ok(Some(out))
+    }
+
+    fn push_streaming_raw_spans(
+        &self,
+        table: &PieceTable,
+        span: &str,
+        base: usize,
+        was_unknown: &mut bool,
+        out: &mut Vec<std::ops::Range<usize>>,
+    ) {
+        visit_space_run_splits(span, self.user_sp_runs, |is_run, rs, re| {
+            if is_run {
+                *was_unknown = false;
+                out.push(base + rs..base + re);
+            } else {
+                let sub = &span[rs..re];
+                let sub_base = base + rs;
+                for_each_streaming_raw_chunk(table, sub, |s, e| {
+                    self.push_raw_chunk_spans(table, &sub[s..e], sub_base + s, was_unknown, out);
+                    true
+                });
+            }
+            true
+        });
+    }
+
+    fn push_raw_chunk_spans(
+        &self,
+        table: &PieceTable,
+        raw: &str,
+        base: usize,
+        was_unknown: &mut bool,
+        out: &mut Vec<std::ops::Range<usize>>,
+    ) {
+        let bytes = raw.as_bytes();
+        if bytes.is_empty() {
+            return;
+        }
+        if bytes.len() == 1 && bytes[0] < 128 && bytes[0] != b' ' {
+            if table.ascii_known[bytes[0] as usize] {
+                *was_unknown = false;
+                out.push(base..base + 1);
+                return;
+            }
+        } else if bytes[0] == b' ' {
+            let rest = &bytes[1..];
+            if !rest.contains(&b' ') {
+                let total_len = 3 + rest.len();
+                if total_len <= VERIFIED_SINGLE_MAX_BYTES {
+                    let mut buf = [0u8; VERIFIED_SINGLE_MAX_BYTES];
+                    buf[0..3].copy_from_slice(SP_BYTES);
+                    buf[3..total_len].copy_from_slice(rest);
+                    if table.is_verified_single(&buf[..total_len]) {
+                        *was_unknown = false;
+                        out.push(base..base + bytes.len());
+                        return;
+                    }
+                }
+            }
+        } else if !bytes.contains(&b' ')
+            && bytes.len() <= VERIFIED_SINGLE_MAX_BYTES
+            && table.is_verified_single(bytes)
+        {
+            *was_unknown = false;
+            out.push(base..base + bytes.len());
+            return;
+        }
+
+        // Build normalized bytes + parallel raw byte boundaries for each character.
+        let escaped = escape_spaces(raw);
+        let norm_bytes = escaped.as_bytes();
+        let mut norm_starts = [0u32; SMALL_CHUNK_MAX_CHARS + 1];
+        let mut raw_starts = [0usize; SMALL_CHUNK_MAX_CHARS + 1];
+        let mut len = 0usize;
+        let mut norm_pos = 0usize;
+        for (raw_off, ch) in raw.char_indices() {
+            if len == SMALL_CHUNK_MAX_CHARS {
+                self.push_large_chunk_spans(table, raw, norm_bytes, base, was_unknown, out);
+                return;
+            }
+            norm_starts[len] = norm_pos as u32;
+            raw_starts[len] = base + raw_off;
+            norm_pos += if ch == ' ' { 3 } else { ch.len_utf8() };
+            len += 1;
+        }
+        if len == 0 {
+            return;
+        }
+        norm_starts[len] = norm_bytes.len() as u32;
+        raw_starts[len] = base + raw.len();
+
+        if len == 1 {
+            let unknown = !table.contains(norm_bytes);
+            push_spm_piece_spans(
+                unknown,
+                self.byte_fallback,
+                norm_bytes.len(),
+                raw_starts[0],
+                raw_starts[1],
+                was_unknown,
+                out,
+            );
+            return;
+        }
+
+        let mut merged = [false; SMALL_CHUNK_MAX_CHARS];
+        let mut scores = [NO_MERGE_KEY; SMALL_CHUNK_MAX_CHARS];
+        for i in 0..len - 1 {
+            let s = norm_starts[i] as usize;
+            let e = norm_starts[i + 2] as usize;
+            scores[i] = table
+                .normal_score_key(&norm_bytes[s..e])
+                .unwrap_or(NO_MERGE_KEY);
+        }
+        while len > 1 {
+            let mut best_score = NO_MERGE_KEY;
+            let mut best_idx = 0usize;
+            for (i, &sc) in scores[..len - 1].iter().enumerate() {
+                if sc > best_score {
+                    best_score = sc;
+                    best_idx = i;
+                }
+            }
+            if best_score == NO_MERGE_KEY {
+                break;
+            }
+            norm_starts.copy_within(best_idx + 2..=len, best_idx + 1);
+            raw_starts.copy_within(best_idx + 2..=len, best_idx + 1);
+            merged[best_idx] = true;
+            merged.copy_within(best_idx + 2..len, best_idx + 1);
+            if best_idx + 2 < len - 1 {
+                scores.copy_within(best_idx + 2..len - 1, best_idx + 1);
+            }
+            len -= 1;
+            if best_idx > 0 {
+                let s = norm_starts[best_idx - 1] as usize;
+                let e = norm_starts[best_idx + 1] as usize;
+                scores[best_idx - 1] = table
+                    .normal_score_key(&norm_bytes[s..e])
+                    .unwrap_or(NO_MERGE_KEY);
+            }
+            if best_idx + 1 < len {
+                let s = norm_starts[best_idx] as usize;
+                let e = norm_starts[best_idx + 2] as usize;
+                scores[best_idx] = table
+                    .normal_score_key(&norm_bytes[s..e])
+                    .unwrap_or(NO_MERGE_KEY);
+            }
+        }
+        for i in 0..len {
+            let piece = &norm_bytes[norm_starts[i] as usize..norm_starts[i + 1] as usize];
+            let unknown = if merged[i] {
+                false
+            } else {
+                !table.contains(piece)
+            };
+            push_spm_piece_spans(
+                unknown,
+                self.byte_fallback,
+                piece.len(),
+                raw_starts[i],
+                raw_starts[i + 1],
+                was_unknown,
+                out,
+            );
+        }
+    }
+
+    fn push_large_chunk_spans(
+        &self,
+        table: &PieceTable,
+        raw: &str,
+        norm_bytes: &[u8],
+        base: usize,
+        was_unknown: &mut bool,
+        out: &mut Vec<std::ops::Range<usize>>,
+    ) {
+        struct SpanSym {
+            start: u32,
+            end: u32,
+            raw_start: usize,
+            raw_end: usize,
+            prev: u32,
+            next: u32,
+            flags: u8,
+        }
+        let mut symbols = Vec::with_capacity(raw.len());
+        let mut norm_pos = 0u32;
+        for (raw_off, ch) in raw.char_indices() {
+            let idx = symbols.len() as u32;
+            let nlen = if ch == ' ' { 3 } else { ch.len_utf8() as u32 };
+            symbols.push(SpanSym {
+                start: norm_pos,
+                end: norm_pos + nlen,
+                raw_start: base + raw_off,
+                raw_end: base + raw_off + ch.len_utf8(),
+                prev: idx.wrapping_sub(1),
+                next: idx + 1,
+                flags: 0,
+            });
+            norm_pos += nlen;
+        }
+        let Some(last) = symbols.last_mut() else {
+            return;
+        };
+        last.next = NONE;
+
+        let mut queue = BinaryHeap::with_capacity(symbols.len());
+        let offer = |queue: &mut BinaryHeap<Candidate>, s: &[SpanSym], left: u32| {
+            let l = &s[left as usize];
+            let right = l.next;
+            if right == NONE {
+                return;
+            }
+            let r = &s[right as usize];
+            if let Some(score_key) =
+                table.normal_score_key(&norm_bytes[l.start as usize..r.end as usize])
+            {
+                queue.push(Candidate {
+                    score_key,
+                    left: Reverse(left),
+                    right,
+                    end: r.end,
+                });
+            }
+        };
+        for i in 0..symbols.len().saturating_sub(1) {
+            offer(&mut queue, &symbols, i as u32);
+        }
+        while let Some(Candidate {
+            left: Reverse(left),
+            right,
+            end,
+            ..
+        }) = queue.pop()
+        {
+            if symbols[left as usize].next != right || symbols[right as usize].end != end {
+                continue;
+            }
+            let next = symbols[right as usize].next;
+            symbols[left as usize].next = next;
+            symbols[left as usize].end = end;
+            symbols[left as usize].raw_end = symbols[right as usize].raw_end;
+            symbols[left as usize].flags |= FLAG_KNOWN;
+            symbols[right as usize].next = NONE;
+            if next != NONE {
+                symbols[next as usize].prev = left;
+            }
+            let prev = symbols[left as usize].prev;
+            if prev != NONE {
+                offer(&mut queue, &symbols, prev);
+            }
+            offer(&mut queue, &symbols, left);
+        }
+        let mut idx = 0u32;
+        while idx != NONE {
+            let s = &symbols[idx as usize];
+            let piece = &norm_bytes[s.start as usize..s.end as usize];
+            let unknown = if s.flags & FLAG_KNOWN != 0 {
+                false
+            } else {
+                !table.contains(piece)
+            };
+            push_spm_piece_spans(
+                unknown,
+                self.byte_fallback,
+                piece.len(),
+                s.raw_start,
+                s.raw_end,
+                was_unknown,
+                out,
+            );
+            idx = s.next;
+        }
+    }
+
     fn count_streaming_raw_span(
         &self,
         table: &PieceTable,
@@ -977,6 +1318,37 @@ impl Processor {
         }
         Ok(count)
     }
+}
+
+fn push_spm_piece_spans(
+    unknown: bool,
+    byte_fallback: bool,
+    piece_len: usize,
+    raw_start: usize,
+    raw_end: usize,
+    was_unknown: &mut bool,
+    out: &mut Vec<std::ops::Range<usize>>,
+) {
+    if !unknown {
+        out.push(raw_start..raw_end);
+    } else if byte_fallback {
+        if piece_len == raw_end - raw_start {
+            for b in raw_start..raw_end {
+                out.push(b..b + 1);
+            }
+        } else {
+            for _ in 0..piece_len {
+                out.push(raw_start..raw_end);
+            }
+        }
+    } else if *was_unknown {
+        if let Some(last) = out.last_mut() {
+            last.end = raw_end;
+        }
+    } else {
+        out.push(raw_start..raw_end);
+    }
+    *was_unknown = unknown;
 }
 
 /// Verify at load time whether `bytes` (`2..=VERIFIED_SINGLE_MAX_BYTES`) merges down to a

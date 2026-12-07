@@ -11,8 +11,8 @@
 pub mod request;
 pub use request::{
     AnthropicMessages, ChatRequest, ContentPart, CountBreakdown, GeminiRequest, Message, Request,
-    RequestCount, ResponsesRequest, Role, TemplateStyle, ToolCall, ToolDefinition, TrimOptions,
-    TrimResult, TrimStrategy, UserTemplate, openai as chat,
+    RequestCount, RequestProfile, ResponsesRequest, Role, SectionProfile, TemplateStyle, ToolCall,
+    ToolDefinition, TrimOptions, TrimResult, TrimStrategy, UserTemplate, openai as chat,
 };
 mod budget;
 #[cfg(all(any(feature = "wasm", feature = "wasm-slim"), target_arch = "wasm32"))]
@@ -55,6 +55,12 @@ impl Spm {
             .encode(text)
             .map(|p| p.len() as u64)
             .map_err(|e| Error::Tokenization(e.to_string()))
+    }
+    fn is_nl_isolated(&self) -> bool {
+        false
+    }
+    fn token_spans(&self, _text: &str) -> Result<Option<Vec<std::ops::Range<usize>>>, Error> {
+        Ok(None)
     }
 }
 mod media;
@@ -639,9 +645,10 @@ impl Counter {
         Ok(tokens)
     }
 
-    /// Return contiguous UTF-8 byte ranges for each token in `text` on supported byte-level
-    /// BPE backends (OpenAI `o200k`/`cl100k`, Mistral Tekken, Qwen tiktoken, and native
-    /// `tokenizer.json` ByteLevel-BPE without non-ASCII NFC rewrites).
+    /// Return contiguous UTF-8 byte ranges for each token in `text` on supported BPE and
+    /// SentencePiece BPE backends (OpenAI `o200k`/`cl100k`, Mistral Tekken, Qwen tiktoken,
+    /// native `tokenizer.json` ByteLevel-BPE without non-ASCII NFC rewrites, identity
+    /// Metaspace BPE like Gemma 4 & Amazon Ergo, and SentencePiece BPE like Gemini 2.0–4).
     ///
     /// Returns [`Error::Unsupported`] for backends that do not expose exact source byte spans
     /// (such as Claude's reconstructed DFA or non-identity normalized tokenizers).
@@ -655,6 +662,26 @@ impl Counter {
                     self.model.id
                 ))
             }),
+            Engine::HfMetaspaceBpe(bpe) => bpe.token_spans(text).ok_or_else(|| {
+                Error::Unsupported(format!(
+                    "token byte spans require identity space-replacement normalization for {}",
+                    self.model.id
+                ))
+            }),
+            #[cfg(any(feature = "native-spm", feature = "portable-spm"))]
+            Engine::SentencePiece(sp) => sp.token_spans(text)?.ok_or_else(|| {
+                Error::Unsupported(format!(
+                    "token byte spans require identity-space SentencePiece BPE for {}",
+                    self.model.id
+                ))
+            }),
+            #[cfg(any(feature = "native-spm", feature = "portable-spm"))]
+            Engine::Gemini4(sp) => backends::gemini4::token_spans(sp, text)?.ok_or_else(|| {
+                Error::Unsupported(format!(
+                    "token byte spans are unavailable for {}",
+                    self.model.id
+                ))
+            }),
             _ => Err(Error::Unsupported(format!(
                 "token byte spans are not supported for {} ({})",
                 self.model.id, self.method
@@ -663,7 +690,13 @@ impl Counter {
     }
 
     pub(crate) fn is_span_newline_isolated(&self) -> bool {
-        matches!(self.engine.as_ref(), Engine::Bpe(_) | Engine::Ranked(_))
+        match self.engine.as_ref() {
+            Engine::Bpe(_) | Engine::Ranked(_) => true,
+            Engine::HfMetaspaceBpe(bpe) => bpe.is_nl_safe_split(),
+            #[cfg(any(feature = "native-spm", feature = "portable-spm"))]
+            Engine::SentencePiece(sp) | Engine::Gemini4(sp) => sp.is_nl_isolated(),
+            _ => false,
+        }
     }
 
     pub(crate) fn budget_prefix_hint(

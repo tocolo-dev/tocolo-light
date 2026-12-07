@@ -41,6 +41,74 @@ pub(crate) fn count(sp: &Spm, text: &str) -> Result<u64, Error> {
     Ok(count + encode(&text[start..])?)
 }
 
+/// Return exact contiguous UTF-8 source byte spans matching `gemini4::count`.
+pub(crate) fn token_spans(
+    sp: &Spm,
+    text: &str,
+) -> Result<Option<Vec<std::ops::Range<usize>>>, Error> {
+    if text.is_empty() {
+        return Ok(Some(Vec::new()));
+    }
+    let mut out = Vec::with_capacity(text.len() / 3 + 4);
+    let push_sp =
+        |base: usize, s: &str, out: &mut Vec<std::ops::Range<usize>>| -> Result<bool, Error> {
+            if s.is_empty() {
+                return Ok(true);
+            }
+            let Some(spans) = sp.token_spans(s)? else {
+                return Ok(false);
+            };
+            out.extend(spans.into_iter().map(|r| base + r.start..base + r.end));
+            Ok(true)
+        };
+    let mut start = 0usize;
+    let mut chars = text.char_indices().peekable();
+    let mut previous_lower = false;
+    while let Some((offset, ch)) = chars.next() {
+        if ch == '\r' && chars.next_if(|&(_, c)| c == '\n').is_some() {
+            let mut end = offset + 2;
+            while text.as_bytes()[end..].starts_with(b"\r\n") {
+                end += 2;
+                chars.next();
+                chars.next();
+            }
+            if !push_sp(start, &text[start..offset], &mut out)? {
+                return Ok(None);
+            }
+            let mut cur = offset;
+            while cur < end {
+                let next = (cur + 62).min(end);
+                out.push(cur..next);
+                cur = next;
+            }
+            start = end;
+            previous_lower = false;
+        } else if ch == '▁' {
+            if !push_sp(start, &text[start..offset], &mut out)? {
+                return Ok(None);
+            }
+            for b in offset..offset + 3 {
+                out.push(b..b + 1);
+            }
+            start = offset + ch.len_utf8();
+            previous_lower = false;
+        } else {
+            let category = get_general_category(ch);
+            if previous_lower && category == GeneralCategory::UppercaseLetter {
+                if !push_sp(start, &text[start..offset], &mut out)? {
+                    return Ok(None);
+                }
+                start = offset;
+            }
+            previous_lower = category == GeneralCategory::LowercaseLetter;
+        }
+    }
+    if !push_sp(start, &text[start..], &mut out)? {
+        return Ok(None);
+    }
+    Ok(Some(out))
+}
+
 /// Observed normalization of a single user message on the Google Vertex route.
 pub(crate) fn message_content(text: &str) -> &str {
     let text =

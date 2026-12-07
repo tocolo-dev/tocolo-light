@@ -180,9 +180,29 @@ impl Counter {
                 }
             }
             QwenVl28 => {
-                // Qwen2.5/3/3.5-VL resizes to a 28px grid clamped to [4, 16384] visual tokens + 2 markers.
+                // Qwen2.5/3-VL resizes to a 28px grid clamped to [4, 16384] visual tokens + 2 markers.
                 let raw = patches(w, h, 28);
                 raw.clamp(4, 16_384) + 2
+            }
+            QwenVl32 => {
+                // Qwen3.5/3.8/4 Qwen2VLImageProcessorFast: patch_size=16, merge_size=2 (32px grid),
+                // shortest_edge=65536 (64 tokens), longest_edge=16777216 (16384 tokens) + 2 markers.
+                const FACTOR: f64 = 32.0;
+                const MIN_PIXELS: f64 = 65_536.0;
+                const MAX_PIXELS: f64 = 16_777_216.0;
+                let mut h_bar = ((h as f64 / FACTOR).round() as u64).max(1) * 32;
+                let mut w_bar = ((w as f64 / FACTOR).round() as u64).max(1) * 32;
+                let area = (h_bar * w_bar) as f64;
+                if area > MAX_PIXELS {
+                    let beta = ((h as f64 * w as f64) / MAX_PIXELS).sqrt();
+                    h_bar = ((h as f64 / beta / FACTOR).floor() as u64).max(1) * 32;
+                    w_bar = ((w as f64 / beta / FACTOR).floor() as u64).max(1) * 32;
+                } else if area < MIN_PIXELS {
+                    let beta = (MIN_PIXELS / (h as f64 * w as f64)).sqrt();
+                    h_bar = ((h as f64 * beta / FACTOR).ceil() as u64).max(1) * 32;
+                    w_bar = ((w as f64 * beta / FACTOR).ceil() as u64).max(1) * 32;
+                }
+                (h_bar / 32) * (w_bar / 32) + 2
             }
             Llama4Vision => {
                 // Llama 4 splits into 336px tiles (up to 16) plus 1 global overview tile (144 tokens each).
@@ -190,13 +210,42 @@ impl Counter {
                 (tiles + 1) * 144
             }
             GemmaVision => {
-                // Gemma 3/4 encodes an 896x896 base image as 256 tokens (plus pan-and-scan crops at High).
+                // Gemma 3 encodes an 896x896 base image as 256 tokens (plus pan-and-scan crops at High).
                 if detail == Detail::High && w.max(h) > 896 {
                     let crops = patches(w, h, 896).clamp(1, 4);
                     (crops + 1) * 256
                 } else {
                     256
                 }
+            }
+            Gemma4 => {
+                // Gemma 4 UnifiedImageProcessor: patch_size=16, pooling_kernel_size=3 (48px merged stride),
+                // aspect-ratio preserving resize bounded by max_soft_tokens (70/280/560/1120) + 2 (<|image>, <image|>).
+                let max_soft: u64 = match detail {
+                    Detail::Low => 70,
+                    Detail::Auto => 280,
+                    Detail::High => 560,
+                    Detail::Original => 1120,
+                };
+                let target_px = (max_soft * 48 * 48) as f64;
+                let src_px = (w as f64) * (h as f64);
+                let scale = if src_px > target_px {
+                    (target_px / src_px).sqrt()
+                } else {
+                    1.0
+                };
+                let mut gw = ((w as f64 * scale / 48.0).floor() as u64).max(1);
+                let mut gh = ((h as f64 * scale / 48.0).floor() as u64).max(1);
+                while gw * gh > max_soft {
+                    if gw >= gh && gw > 1 {
+                        gw -= 1;
+                    } else if gh > 1 {
+                        gh -= 1;
+                    } else {
+                        break;
+                    }
+                }
+                gw * gh + 2
             }
             Tile85 => tiled(w, h, detail, 85, 170)?,
             Tile70 => tiled(w, h, detail, 70, 140)?,

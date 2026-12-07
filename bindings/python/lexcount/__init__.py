@@ -571,6 +571,11 @@ class Counter(_Handle):
     def count_request(self, request):
         return self.count({"op": "count_request", "request": request})
 
+    def profile_request(self, request, *, prices=None):
+        return self.count(
+            {"op": "profile_request", "request": request, "prices": prices}
+        )
+
     def count_requests_batch(self, requests):
         return self.count({"op": "count_requests_batch", "requests": list(requests)})
 

@@ -103,6 +103,11 @@ enum Request {
     Structured {
         request: crate::Request,
     },
+    #[serde(rename = "profile_request")]
+    Profile {
+        request: crate::Request,
+        prices: Option<crate::PriceSheet>,
+    },
     #[serde(rename = "trim_request")]
     Trim {
         request: crate::Request,
@@ -222,6 +227,9 @@ fn dispatch(counter: &Counter, input: &str) -> Result<Value, Error> {
         Request::ChatDetailed { request } => json!(counter.chat_detailed(&request)?),
         Request::OpenaiResponses { request } => json!(counter.openai_responses(&request)?),
         Request::Structured { request } => json!(counter.count_request(&request)?),
+        Request::Profile { request, prices } => {
+            json!(counter.profile_request(&request, prices.as_ref())?)
+        }
         Request::Trim { request, options } => {
             json!(counter.trim_request(&request, options)?)
         }

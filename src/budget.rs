@@ -10,7 +10,7 @@ pub struct ModelLimits {
     pub max_output_tokens: Option<u64>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub struct ContextCheck {
     /// None when no combined window is known and no known individual bound failed.
     pub fits: Option<bool>,

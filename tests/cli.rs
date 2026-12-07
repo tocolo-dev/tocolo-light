@@ -252,3 +252,139 @@ fn compare_batch_jsonl_and_trim_request_commands() {
     assert!(tv["count"]["total"].as_u64().unwrap() <= 30);
     assert!(tv["dropped_messages"].as_u64().unwrap() >= 1);
 }
+
+#[test]
+fn profile_and_count_dir_commands() {
+    // 1. lexcount profile (JSON + --table)
+    let req = serde_json::json!({
+        "system": [{"type": "text", "text": "You are a careful code reviewer."}],
+        "messages": [
+            {"role": "user", "content": [{"type": "text", "text": "Review this small function."}]},
+            {"role": "assistant", "content": [{"type": "text", "text": "Looks clean and well structured."}]}
+        ],
+        "tools": [
+            {
+                "name": "run_tests",
+                "description": "Execute the workspace test suite and return failing cases.",
+                "parameters": {"type": "object", "properties": {"filter": {"type": "string"}}}
+            }
+        ]
+    });
+    let mut child = cmd()
+        .args(["profile", "gpt-4o"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(req.to_string().as_bytes())
+        .unwrap();
+    let prof_out = child.wait_with_output().unwrap();
+    assert!(
+        prof_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&prof_out.stderr)
+    );
+    let pv: Value = serde_json::from_slice(&prof_out.stdout).unwrap();
+    assert_eq!(pv["model"], "gpt-4o");
+    assert!(pv["total"].as_u64().unwrap() > 20);
+    assert!(pv["sections"].as_array().unwrap().len() >= 4);
+    assert!(pv["estimated_cost"]["total_usd"].is_string());
+
+    let mut tbl_child = cmd()
+        .args(["profile", "gpt-4o", "--table"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    tbl_child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(req.to_string().as_bytes())
+        .unwrap();
+    let tbl_out = tbl_child.wait_with_output().unwrap();
+    assert!(tbl_out.status.success());
+    let tbl_str = String::from_utf8(tbl_out.stdout).unwrap();
+    assert!(tbl_str.contains("| Section | Kind | Tokens |"));
+    assert!(tbl_str.contains("tool:run_tests"));
+
+    // 2. lexcount count-dir (.gitignore, !negation, binary skipping, --ext, --budget)
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join(".gitignore"),
+        "*.log\nignored_dir/\n!keep.log\n",
+    )
+    .unwrap();
+    std::fs::create_dir_all(dir.path().join("src")).unwrap();
+    std::fs::create_dir_all(dir.path().join("ignored_dir")).unwrap();
+    std::fs::write(
+        dir.path().join("src/main.rs"),
+        "fn main() { println!(\"hello world\"); }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("README.md"),
+        "# Demo\n\nSome documentation words.\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("skip.log"),
+        "should be ignored by gitignore",
+    )
+    .unwrap();
+    std::fs::write(dir.path().join("keep.log"), "negated rule keeps this file").unwrap();
+    std::fs::write(dir.path().join("ignored_dir/secret.rs"), "fn nope() {}").unwrap();
+    std::fs::write(dir.path().join("blob.bin"), [0u8, 1, 2, 3, 255]).unwrap();
+
+    let out = cmd()
+        .args(["count-dir", "gpt-4o"])
+        .arg(dir.path())
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let dv: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(dv["files_counted"], 3); // src/main.rs, README.md, keep.log
+    assert_eq!(dv["skipped_binary"], 1);
+    let paths: Vec<&str> = dv["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["path"].as_str().unwrap())
+        .collect();
+    assert!(paths.contains(&"src/main.rs"));
+    assert!(paths.contains(&"README.md"));
+    assert!(paths.contains(&"keep.log"));
+    assert!(!paths.contains(&"skip.log"));
+    assert!(!paths.contains(&"ignored_dir/secret.rs"));
+
+    // --ext rs filters to Rust files only
+    let ext_out = cmd()
+        .args(["count-dir", "gpt-4o"])
+        .arg(dir.path())
+        .args(["--ext", "rs"])
+        .output()
+        .unwrap();
+    assert!(ext_out.status.success());
+    let ev: Value = serde_json::from_slice(&ext_out.stdout).unwrap();
+    assert_eq!(ev["files_counted"], 1);
+    assert_eq!(ev["files"][0]["path"], "src/main.rs");
+
+    // --budget 1 exits non-zero when exceeded
+    let over = cmd()
+        .args(["count-dir", "gpt-4o"])
+        .arg(dir.path())
+        .args(["--budget", "1"])
+        .output()
+        .unwrap();
+    assert!(!over.status.success());
+    let ov: Value = serde_json::from_slice(&over.stdout).unwrap();
+    assert_eq!(ov["budget_fits"], false);
+}

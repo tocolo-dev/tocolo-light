@@ -1,0 +1,417 @@
+//! `.gitignore`-aware parallel directory token counting for `lexcount count-dir`.
+use lexcount::{Counter, PriceSheet, Usage};
+use regex::Regex;
+use serde::Serialize;
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
+
+#[derive(Clone, Debug, Serialize)]
+pub struct FileTokenRow {
+    pub path: String,
+    pub bytes: u64,
+    pub tokens: u64,
+    pub share_pct: f64,
+}
+
+#[derive(Debug, Serialize)]
+pub struct DirCountReport {
+    pub model: String,
+    pub root: String,
+    pub files_counted: usize,
+    pub skipped_binary: usize,
+    pub skipped_large: usize,
+    pub total_bytes: u64,
+    pub total_tokens: u64,
+    pub context: lexcount::ContextCheck,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub estimated_cost: Option<lexcount::CostEstimate>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub budget: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub budget_fits: Option<bool>,
+    pub files: Vec<FileTokenRow>,
+}
+
+pub struct CountDirOptions<'a> {
+    pub root: &'a Path,
+    pub respect_ignore: bool,
+    pub include_hidden: bool,
+    pub extensions: Option<&'a [String]>,
+    pub max_file_bytes: u64,
+    pub top: usize,
+    pub budget: Option<u64>,
+    pub price_sheet: Option<&'a PriceSheet>,
+}
+
+#[derive(Clone)]
+struct IgnoreRule {
+    base: PathBuf,
+    negated: bool,
+    dir_only: bool,
+    basename_only: bool,
+    regex: Regex,
+}
+
+impl IgnoreRule {
+    fn parse(base: &Path, raw_line: &str) -> Option<Self> {
+        let line = raw_line.trim_end_matches(['\r', '\n']);
+        if line.is_empty() || line.starts_with('#') {
+            return None;
+        }
+        let mut pat = line.trim_end_matches(' ');
+        if pat.is_empty() {
+            return None;
+        }
+        let negated = if let Some(rest) = pat.strip_prefix('!') {
+            pat = rest;
+            true
+        } else {
+            false
+        };
+        if let Some(rest) = pat.strip_prefix("\\#").or_else(|| pat.strip_prefix("\\!")) {
+            pat = rest;
+        }
+        let dir_only = if let Some(rest) = pat.strip_suffix('/') {
+            pat = rest;
+            true
+        } else {
+            false
+        };
+        let anchored = if let Some(rest) = pat.strip_prefix('/') {
+            pat = rest;
+            true
+        } else {
+            false
+        };
+        if pat.is_empty() {
+            return None;
+        }
+        let has_slash = pat.contains('/');
+        let basename_only = !anchored && !has_slash;
+        let regex = glob_to_regex(pat)?;
+        Some(Self {
+            base: base.to_path_buf(),
+            negated,
+            dir_only,
+            basename_only,
+            regex,
+        })
+    }
+
+    fn matches(&self, path: &Path, is_dir: bool) -> bool {
+        if self.dir_only && !is_dir {
+            return false;
+        }
+        let Ok(rel) = path.strip_prefix(&self.base) else {
+            return false;
+        };
+        if self.basename_only {
+            let Some(name) = rel.file_name().and_then(|s| s.to_str()) else {
+                return false;
+            };
+            return self.regex.is_match(name);
+        }
+        let rel_str = rel.to_string_lossy().replace('\\', "/");
+        self.regex.is_match(&rel_str)
+    }
+}
+
+fn glob_to_regex(pat: &str) -> Option<Regex> {
+    let bytes = pat.as_bytes();
+    let mut re = String::with_capacity(pat.len() * 2 + 8);
+    re.push('^');
+    let mut i = 0usize;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'*' => {
+                if i + 1 < bytes.len() && bytes[i + 1] == b'*' {
+                    if i + 2 < bytes.len() && bytes[i + 2] == b'/' {
+                        re.push_str("(?:.*/)?");
+                        i += 3;
+                    } else {
+                        re.push_str(".*");
+                        i += 2;
+                    }
+                } else {
+                    re.push_str("[^/]*");
+                    i += 1;
+                }
+            }
+            b'?' => {
+                re.push_str("[^/]");
+                i += 1;
+            }
+            b'[' => {
+                if let Some(close) = pat[i + 1..].find(']') {
+                    re.push('[');
+                    let inner = &pat[i + 1..i + 1 + close];
+                    if let Some(rest) = inner.strip_prefix('!') {
+                        re.push('^');
+                        re.push_str(rest);
+                    } else {
+                        re.push_str(inner);
+                    }
+                    re.push(']');
+                    i += close + 2;
+                } else {
+                    re.push_str("\\[");
+                    i += 1;
+                }
+            }
+            b'\\' if i + 1 < bytes.len() => {
+                re.push_str(&regex::escape(&pat[i + 1..i + 2]));
+                i += 2;
+            }
+            _ => {
+                let ch = pat[i..].chars().next()?;
+                re.push_str(&regex::escape(&ch.to_string()));
+                i += ch.len_utf8();
+            }
+        }
+    }
+    re.push('$');
+    Regex::new(&re).ok()
+}
+
+fn load_ignore_file(base: &Path, file: &Path, rules: &mut Vec<IgnoreRule>) {
+    if let Ok(text) = fs::read_to_string(file) {
+        for line in text.lines() {
+            if let Some(rule) = IgnoreRule::parse(base, line) {
+                rules.push(rule);
+            }
+        }
+    }
+}
+
+fn is_ignored(rules: &[IgnoreRule], path: &Path, is_dir: bool) -> bool {
+    let mut ignored = false;
+    for rule in rules {
+        if rule.matches(path, is_dir) {
+            ignored = !rule.negated;
+        }
+    }
+    ignored
+}
+
+fn collect_files(
+    dir: &Path,
+    opts: &CountDirOptions<'_>,
+    rules: &mut Vec<IgnoreRule>,
+    out: &mut Vec<(PathBuf, u64)>,
+    skipped_large: &mut usize,
+) -> std::io::Result<()> {
+    let prev_len = rules.len();
+    if opts.respect_ignore {
+        load_ignore_file(dir, &dir.join(".gitignore"), rules);
+        load_ignore_file(dir, &dir.join(".lexcountignore"), rules);
+    }
+
+    let mut entries: Vec<_> = fs::read_dir(dir)?.collect::<Result<_, _>>()?;
+    entries.sort_by_key(|e| e.file_name());
+
+    for entry in entries {
+        let name = entry.file_name();
+        let name_str = name.to_string_lossy();
+        if name_str == ".git" {
+            continue;
+        }
+        if !opts.include_hidden && name_str.starts_with('.') {
+            continue;
+        }
+        let path = entry.path();
+        let ft = entry.file_type()?;
+        if ft.is_symlink() {
+            continue;
+        }
+        let is_dir = ft.is_dir();
+        if opts.respect_ignore && is_ignored(rules, &path, is_dir) {
+            continue;
+        }
+        if is_dir {
+            collect_files(&path, opts, rules, out, skipped_large)?;
+        } else if ft.is_file() {
+            if let Some(exts) = opts.extensions {
+                let ext = path
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .map(|s| s.to_ascii_lowercase());
+                if !ext.is_some_and(|e| exts.iter().any(|want| want == &e)) {
+                    continue;
+                }
+            }
+            let size = entry.metadata()?.len();
+            if size > opts.max_file_bytes {
+                *skipped_large += 1;
+                continue;
+            }
+            out.push((path, size));
+        }
+    }
+
+    rules.truncate(prev_len);
+    Ok(())
+}
+
+enum FileOutcome {
+    Counted {
+        rel: String,
+        bytes: u64,
+        tokens: u64,
+    },
+    Binary,
+}
+
+fn count_one_file(
+    counter: &Counter,
+    root: &Path,
+    path: &Path,
+    size: u64,
+) -> Result<FileOutcome, Box<dyn std::error::Error + Send + Sync>> {
+    let raw = fs::read(path)?;
+    let probe_len = raw.len().min(8192);
+    if raw[..probe_len].contains(&0) {
+        return Ok(FileOutcome::Binary);
+    }
+    let Ok(text) = String::from_utf8(raw) else {
+        return Ok(FileOutcome::Binary);
+    };
+    let tokens = counter.text_tokens(&text)?;
+    let rel = path
+        .strip_prefix(root)
+        .unwrap_or(path)
+        .to_string_lossy()
+        .replace('\\', "/");
+    Ok(FileOutcome::Counted {
+        rel,
+        bytes: size,
+        tokens,
+    })
+}
+
+pub fn run_count_dir(
+    counter: &Counter,
+    opts: &CountDirOptions<'_>,
+) -> Result<DirCountReport, Box<dyn std::error::Error>> {
+    let root = opts
+        .root
+        .canonicalize()
+        .unwrap_or_else(|_| opts.root.to_path_buf());
+    let mut rules = Vec::new();
+    if opts.respect_ignore {
+        let exclude = root.join(".git").join("info").join("exclude");
+        if exclude.is_file() {
+            load_ignore_file(&root, &exclude, &mut rules);
+        }
+    }
+    let mut discovered = Vec::new();
+    let mut skipped_large = 0usize;
+    collect_files(&root, opts, &mut rules, &mut discovered, &mut skipped_large)?;
+
+    let outcomes: Vec<FileOutcome> = {
+        #[cfg(feature = "parallel")]
+        {
+            use rayon::prelude::*;
+            discovered
+                .par_iter()
+                .map(|(path, size)| count_one_file(counter, &root, path, *size))
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|e| -> Box<dyn std::error::Error> { e })?
+        }
+        #[cfg(not(feature = "parallel"))]
+        {
+            discovered
+                .iter()
+                .map(|(path, size)| count_one_file(counter, &root, path, *size))
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|e| -> Box<dyn std::error::Error> { e })?
+        }
+    };
+
+    let mut skipped_binary = 0usize;
+    let mut total_bytes = 0u64;
+    let mut total_tokens = 0u64;
+    let mut rows = Vec::with_capacity(outcomes.len());
+    for item in outcomes {
+        match item {
+            FileOutcome::Binary => skipped_binary += 1,
+            FileOutcome::Counted { rel, bytes, tokens } => {
+                total_bytes = total_bytes.saturating_add(bytes);
+                total_tokens = total_tokens.saturating_add(tokens);
+                rows.push((rel, bytes, tokens));
+            }
+        }
+    }
+    rows.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| a.0.cmp(&b.0)));
+
+    let files_counted = rows.len();
+    let limit = if opts.top == 0 {
+        rows.len()
+    } else {
+        opts.top.min(rows.len())
+    };
+    let files: Vec<FileTokenRow> = rows
+        .into_iter()
+        .take(limit)
+        .map(|(path, bytes, tokens)| {
+            let share_pct = if total_tokens == 0 {
+                0.0
+            } else {
+                ((tokens as f64 / total_tokens as f64) * 10_000.0).round() / 100.0
+            };
+            FileTokenRow {
+                path,
+                bytes,
+                tokens,
+                share_pct,
+            }
+        })
+        .collect();
+
+    let context = counter.check_context(total_tokens, 0)?;
+    let estimated_cost = counter
+        .estimate_cost(
+            &Usage {
+                input: total_tokens,
+                ..Default::default()
+            },
+            opts.price_sheet,
+        )
+        .ok();
+    let budget_fits = opts.budget.map(|b| total_tokens <= b);
+
+    Ok(DirCountReport {
+        model: counter.model().id.clone(),
+        root: opts.root.to_string_lossy().into_owned(),
+        files_counted,
+        skipped_binary,
+        skipped_large,
+        total_bytes,
+        total_tokens,
+        context,
+        estimated_cost,
+        budget: opts.budget,
+        budget_fits,
+        files,
+    })
+}
+
+pub fn print_count_dir_table(report: &DirCountReport) {
+    println!(
+        "Model: {} | Files: {} | Total tokens: {} | Bytes: {}",
+        report.model, report.files_counted, report.total_tokens, report.total_bytes
+    );
+    if let Some(cost) = &report.estimated_cost {
+        println!("Estimated input cost: ${} ({})", cost.total_usd, cost.tier);
+    }
+    println!();
+    println!("| File | Tokens | Share | Bytes |");
+    println!("| --- | ---: | ---: | ---: |");
+    for f in &report.files {
+        println!(
+            "| {} | {} | {:.2}% | {} |",
+            f.path, f.tokens, f.share_pct, f.bytes
+        );
+    }
+}

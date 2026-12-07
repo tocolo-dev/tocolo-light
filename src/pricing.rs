@@ -93,7 +93,7 @@ pub struct PriceSheet {
     pub models: BTreeMap<String, Rates>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub struct CostEstimate {
     pub source: String,
     pub tier: &'static str,

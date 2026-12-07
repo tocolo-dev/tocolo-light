@@ -267,6 +267,15 @@ assert.ok(batchCounts.every(r => r.total > 10));
 const batchTrimmed = pooled.trimRequestsBatch(batchReqs, { maxTokens: 15, reservedOutput: 2, truncateLast: true });
 assert.equal(batchTrimmed.length, 2);
 assert.ok(batchTrimmed.every(r => r.count.total <= 13));
+const prof = pooled.profileRequest({
+  system: [{ type: 'text', text: 'You are concise.' }],
+  messages: [{ role: 'user', content: [{ type: 'text', text: 'Hello profile!' }] }],
+  tools: [{ name: 'search', description: 'Search docs', parameters: { type: 'object', properties: { q: { type: 'string' } } } }],
+});
+assert.ok(prof.total > 0);
+assert.ok(prof.sections.length >= 3);
+assert.ok(prof.top_contributors[0].tokens >= prof.top_contributors.at(-1).tokens);
+assert.ok(prof.estimated_cost);
 const cmpText = compareText(['gpt-4o', 'claude-opus-5-5'], 'Compare token counts', { outputTokens: 100, sortByCost: true });
 assert.equal(cmpText.length, 2);
 assert.ok(cmpText.every(r => r.tokens > 0));

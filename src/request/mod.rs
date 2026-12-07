@@ -2,12 +2,14 @@
 pub mod anthropic;
 pub mod gemini;
 pub mod openai;
+pub mod profile;
 pub mod templates;
 pub mod trim;
 
 pub use anthropic::AnthropicMessages;
 pub use gemini::GeminiRequest;
 pub use openai::{ChatMessage, ChatRequest, FunctionDefinition, FunctionTool, ResponsesRequest};
+pub use profile::{RequestProfile, SectionProfile};
 pub use templates::{TemplateStyle, UserTemplate};
 pub use trim::{TrimOptions, TrimResult, TrimStrategy};
 

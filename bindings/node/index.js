@@ -255,7 +255,10 @@ export class Counter {
       request.op === 'anthropic_messages_detailed' ||
       request.op === 'openai_responses' ||
       request.op === 'count_request' ||
+      request.op === 'profile_request' ||
+      request.op === 'count_requests_batch' ||
       request.op === 'trim_request' ||
+      request.op === 'trim_requests_batch' ||
       request.op === 'video';
     const json = JSON.stringify(request, (_key, value) => {
       if (typeof value === 'number' && !(structured ? Number.isFinite(value) : Number.isSafeInteger(value))) {
@@ -304,6 +307,7 @@ export class Counter {
   chatDetailed(request) { return this.count({op: 'chat_detailed', request}); }
   openaiResponses(request) { return this.count({op: 'openai_responses', request}); }
   countRequest(request) { return this.count({op: 'count_request', request}); }
+  profileRequest(request, prices = null) { return this.count({op: 'profile_request', request, prices}); }
   countRequestsBatch(requests) { return this.count({op: 'count_requests_batch', requests: Array.from(requests)}); }
   tokenSpans(text) { return this.count({op: 'token_spans', text}); }
   trimRequest(request, { maxTokens, reservedOutput = 0, strategy = 'drop_oldest', preserveToolPairs = true, truncateLast = false }) {

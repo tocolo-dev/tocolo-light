@@ -1,4 +1,5 @@
 mod cache_cli;
+mod dir_cli;
 use clap::{Parser, Subcommand};
 use lexcount::{
     AudioDirection, Counter, Detail, Options, PriceSheet, TrimOptions, TrimStrategy, Usage, models,
@@ -32,6 +33,45 @@ enum Command {
     Responses { model: String },
     /// Count a canonical LexCount structured request supplied as JSON on stdin.
     Request { model: String },
+    /// Profile a canonical LexCount structured request on stdin with per-section token and cost attribution.
+    Profile {
+        model: String,
+        #[arg(long)]
+        price_sheet: Option<PathBuf>,
+        /// Print a formatted Markdown breakdown table instead of JSON.
+        #[arg(long)]
+        table: bool,
+    },
+    /// Count tokens across a directory recursively while respecting `.gitignore` and `.lexcountignore`.
+    CountDir {
+        model: String,
+        /// Directory to scan (defaults to current working directory).
+        #[arg(default_value = ".")]
+        dir: PathBuf,
+        /// Do not apply `.gitignore` or `.lexcountignore` rules.
+        #[arg(long)]
+        no_ignore: bool,
+        /// Include hidden files and directories (except `.git`).
+        #[arg(long)]
+        hidden: bool,
+        /// Comma-separated file extensions to include (e.g., rs,py,ts,md).
+        #[arg(long)]
+        ext: Option<String>,
+        /// Skip files larger than this byte size (default 16 MiB).
+        #[arg(long, default_value_t = 16 * 1024 * 1024)]
+        max_file_bytes: u64,
+        /// Number of top files to include in the report (0 = all).
+        #[arg(long, default_value_t = 20)]
+        top: usize,
+        /// Optional token budget; exits non-zero when total tokens exceed budget.
+        #[arg(long)]
+        budget: Option<u64>,
+        #[arg(long)]
+        price_sheet: Option<PathBuf>,
+        /// Print a formatted Markdown summary and file table instead of JSON.
+        #[arg(long)]
+        table: bool,
+    },
     /// Trim a canonical LexCount structured request on stdin to fit within a token budget.
     TrimRequest {
         model: String,
@@ -206,6 +246,70 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         Command::Request { model } => serde_json::to_value(
             prepare(&model)?.count_request(&serde_json::from_reader(io::stdin().lock())?)?,
         )?,
+        Command::Profile {
+            model,
+            price_sheet,
+            table,
+        } => {
+            let counter = prepare(&model)?;
+            let custom_sheet = price_sheet.map(PriceSheet::from_file).transpose()?;
+            let req: lexcount::Request = serde_json::from_reader(io::stdin().lock())?;
+            let profile = counter.profile_request(&req, custom_sheet.as_ref())?;
+            if table {
+                print_profile_table(&profile);
+                return Ok(());
+            }
+            serde_json::to_value(profile)?
+        }
+        Command::CountDir {
+            model,
+            dir,
+            no_ignore,
+            hidden,
+            ext,
+            max_file_bytes,
+            top,
+            budget,
+            price_sheet,
+            table,
+        } => {
+            let counter = prepare(&model)?;
+            let custom_sheet = price_sheet.map(PriceSheet::from_file).transpose()?;
+            let extensions: Option<Vec<String>> = ext.map(|csv| {
+                csv.split(',')
+                    .map(|s| s.trim().trim_start_matches('.').to_ascii_lowercase())
+                    .filter(|s| !s.is_empty())
+                    .collect()
+            });
+            let report = dir_cli::run_count_dir(
+                &counter,
+                &dir_cli::CountDirOptions {
+                    root: &dir,
+                    respect_ignore: !no_ignore,
+                    include_hidden: hidden,
+                    extensions: extensions.as_deref(),
+                    max_file_bytes,
+                    top,
+                    budget,
+                    price_sheet: custom_sheet.as_ref(),
+                },
+            )?;
+            let exceeded = report.budget_fits == Some(false);
+            if table {
+                dir_cli::print_count_dir_table(&report);
+            } else {
+                println!("{}", serde_json::to_string(&report)?);
+            }
+            if exceeded {
+                return Err(format!(
+                    "directory token count {} exceeds budget {}",
+                    report.total_tokens,
+                    budget.unwrap_or(0)
+                )
+                .into());
+            }
+            return Ok(());
+        }
         Command::TrimRequest {
             model,
             max_tokens,
@@ -518,6 +622,30 @@ fn print_compare_table(rows: &[lexcount::ModelComparison]) {
         println!(
             "| {} | {} | {:?} | {} | {} | {} |",
             r.model, r.tokens, r.quality, ctx, usd, r.method
+        );
+    }
+}
+
+fn print_profile_table(profile: &lexcount::RequestProfile) {
+    println!(
+        "Model: {} | Total tokens: {} ({:?}) | Method: {}",
+        profile.model, profile.total, profile.quality, profile.method
+    );
+    if let Some(cost) = &profile.estimated_cost {
+        println!("Estimated input cost: ${} ({})", cost.total_usd, cost.tier);
+    }
+    println!();
+    println!("| Section | Kind | Tokens | Share | Est. USD |");
+    println!("| --- | --- | ---: | ---: | ---: |");
+    for s in &profile.top_contributors {
+        let usd = s
+            .estimated_usd
+            .as_deref()
+            .map(|v| format!("${v}"))
+            .unwrap_or_else(|| "—".into());
+        println!(
+            "| {} | {} | {} | {:.2}% | {} |",
+            s.label, s.kind, s.tokens, s.share_pct, usd
         );
     }
 }

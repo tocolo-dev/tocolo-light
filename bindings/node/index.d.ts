@@ -133,6 +133,7 @@ export class Counter {
   chatDetailed(request: Record<string,unknown>): RequestCount;
   openaiResponses(request: Record<string,unknown>): RequestCount;
   countRequest(request: Record<string,unknown>): RequestCount;
+  profileRequest(request: Record<string,unknown>, prices?: PriceSheet): Record<string,unknown>;
   countRequestsBatch(requests: Iterable<Record<string,unknown>>): RequestCount[];
   tokenSpans(text: string): [number, number][];
   trimRequest(request: Record<string,unknown>, options: TrimOptions): TrimResult;

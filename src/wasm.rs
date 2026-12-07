@@ -462,6 +462,27 @@ impl WasmCounter {
         serde_json::to_string(&self.0.count_request(&request).map_err(error)?).map_err(error)
     }
 
+    #[wasm_bindgen(js_name = profileRequestJson)]
+    pub fn profile_request_json(
+        &self,
+        request_json: &str,
+        prices_json: Option<String>,
+    ) -> Result<String, JsError> {
+        let request: Request = serde_json::from_str(request_json).map_err(error)?;
+        let prices = prices_json
+            .as_deref()
+            .map(PriceSheet::from_json)
+            .transpose()
+            .map_err(error)?;
+        serde_json::to_string(
+            &self
+                .0
+                .profile_request(&request, prices.as_ref())
+                .map_err(error)?,
+        )
+        .map_err(error)
+    }
+
     #[wasm_bindgen(js_name = tokenSpansJson)]
     pub fn token_spans_json(&self, text: &str) -> Result<String, JsError> {
         let spans: Vec<[usize; 2]> = self

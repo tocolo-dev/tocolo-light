@@ -702,14 +702,34 @@ fn catalog_multimodal_rules_and_tiered_bundled_pricing() {
     assert_eq!(gem.image(1536, 1536, Detail::High).unwrap().tokens, 4 * 258);
 
     let gemma = Counter::new("gemma-4-31b-it", Options::default()).unwrap();
-    assert_eq!(gemma.image(512, 512, Detail::Auto).unwrap().tokens, 256);
-    assert_eq!(
-        gemma.image(1800, 1800, Detail::High).unwrap().tokens,
-        5 * 256
-    );
+    // 480x480 -> 10x10 48px merged patches + 2 (<|image>, <image|>) = 102 tokens
+    assert_eq!(gemma.image(480, 480, Detail::Auto).unwrap().tokens, 102);
+    // 2048x2048 at Low (max 70 soft), Auto (max 280), High (max 560), Original (max 1120)
+    assert!(gemma.image(2048, 2048, Detail::Low).unwrap().tokens <= 72);
+    assert!(gemma.image(2048, 2048, Detail::Auto).unwrap().tokens <= 282);
+    assert!(gemma.image(2048, 2048, Detail::High).unwrap().tokens <= 562);
+    assert!(gemma.image(2048, 2048, Detail::Original).unwrap().tokens <= 1122);
 
     let qwen_vl = Counter::new("qwen3-vl-plus", Options::default()).unwrap();
     assert_eq!(qwen_vl.image(280, 280, Detail::Auto).unwrap().tokens, 102);
+
+    // Qwen3.5/3.8/4 verified Qwen2VLImageProcessorFast (patch_size=16, merge_size=2 -> 32px stride)
+    let qwen35 = Counter::new("Qwen/Qwen3.5-27B", Options::default()).unwrap();
+    assert_eq!(qwen35.image(320, 320, Detail::Auto).unwrap().tokens, 102);
+    assert_eq!(qwen35.image(64, 64, Detail::Auto).unwrap().tokens, 66); // upscaled to min_pixels=65536
+    let qwen4 = Counter::new("Qwen/Qwen4-35B-A3B", Options::default()).unwrap();
+    assert_eq!(qwen4.image(640, 640, Detail::Auto).unwrap().tokens, 402);
+
+    // Devstral-Small-2-24B verified PixtralImageProcessorFast (1540px, 14px*2=28px)
+    let devstral = Counter::new(
+        "mistralai/Devstral-Small-2-24B-Instruct-2512",
+        Options::default(),
+    )
+    .unwrap();
+    assert_eq!(
+        devstral.image(280, 280, Detail::Auto).unwrap().tokens,
+        11 * 10
+    );
 
     let llama4 = Counter::new(
         "meta-llama/Llama-4-Maverick-17B-128E-Instruct",
@@ -886,4 +906,69 @@ fn catalog_multimodal_rules_and_tiered_bundled_pricing() {
             )
             .is_ok()
     );
+}
+
+#[test]
+#[ignore = "requires pinned Gemma 4, Ergo, and Gemini SentencePiece tokenizers"]
+fn metaspace_and_spm_token_spans_match_counts_and_chunk_with() {
+    let cache = std::env::var("LEXCOUNT_TEST_CACHE").unwrap();
+    let opts = Options {
+        cache: Some(std::path::Path::new(&cache)),
+        exact_text: false,
+    };
+    let samples = [
+        "",
+        "Hello world!",
+        "    indented   with   multi   spaces\n\nline two\r\n\r\nline three",
+        "camelCaseWord and a▁b and 日本語と🚀emoji",
+        "<|turn>user\nHello<turn|>\n<ctrl0>test<ctrl100>",
+    ];
+    let long_doc = "The quick brown fox jumps over the lazy dog.\n    def foo(bar_baz: int) -> str:\n        return f\"{bar_baz} 🚀 日本語\"\n\n".repeat(40);
+    for id in [
+        "google/gemma-4-12B-it",
+        "Amazon-FMR/Ergo",
+        "gemini-2.5-pro",
+        "gemini-4-argon",
+    ] {
+        let c = Counter::new(id, opts).unwrap();
+        for s in samples {
+            let expected = c.text(s).unwrap().tokens as usize;
+            let spans = c.token_spans(s).unwrap();
+            assert_eq!(spans.len(), expected, "{id} span count for {s:?}");
+            if s.is_empty() {
+                assert!(spans.is_empty());
+            } else {
+                assert_eq!(spans.first().unwrap().start, 0, "{id} start");
+                assert_eq!(spans.last().unwrap().end, s.len(), "{id} end");
+                for w in spans.windows(2) {
+                    assert_eq!(w[0].end, w[1].start, "{id} contiguous spans for {s:?}");
+                }
+            }
+        }
+        let long_spans = c.token_spans(&long_doc).unwrap();
+        assert_eq!(
+            long_spans.len(),
+            c.text(&long_doc).unwrap().tokens as usize,
+            "{id} long_doc spans"
+        );
+        let chunks = c
+            .chunk_with(
+                &long_doc,
+                lexcount::ChunkOptions {
+                    max_tokens: 64,
+                    overlap_tokens: 8,
+                    boundary: lexcount::ChunkBoundary::Line,
+                },
+            )
+            .unwrap();
+        assert!(chunks.len() > 5, "{id} expected multiple chunks");
+        for ch in &chunks {
+            assert!(ch.tokens <= 64, "{id} chunk exceeded max_tokens");
+            assert_eq!(
+                ch.tokens,
+                c.text(ch.text).unwrap().tokens,
+                "{id} chunk token count mismatch"
+            );
+        }
+    }
 }
