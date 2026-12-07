@@ -143,29 +143,29 @@ Reproduce locally with `cargo run --release --features parallel --example bench_
 
 | Benchmark | Median | Notes |
 | --- | ---: | --- |
-| `gpt-4o` (`o200k_base`) — 82 B ASCII | 0.21 µs | 346.9–444.6 MiB/s ASCII / 198.7–219.1 MiB/s mixed Unicode (66 KB) |
-| `text-embedding-3-small` (`cl100k_base`) — 82 B ASCII | 0.17 µs | 384.9–438.5 MiB/s ASCII / 150.8–158.6 MiB/s mixed Unicode (66 KB) |
-| `claude-opus-5-5` (reconstructed DFA) — 82 B ASCII | 0.58 µs | 431.1 MiB/s ASCII / 233.0 MiB/s mixed Unicode (66 KB) |
-| `mistral-large-4` (Tekken, cached) — 66 KB | 0.30 ms | 459.3 MiB/s ASCII / 216.8 MiB/s mixed Unicode |
-| `qwen-max` (`tiktoken`, cached) — 66 KB | 0.33 ms | 445.0 MiB/s ASCII / 199.5 MiB/s mixed Unicode |
-| `Llama-4-Maverick` (`tokenizer.json`, native BPE) — 66 KB | 0.26 ms | 541.5 MiB/s ASCII / 251.0 MiB/s mixed Unicode |
-| `Llama-3.3-70B` (`tokenizer.json`, native BPE) — 66 KB | 0.28 ms | 550.6 MiB/s ASCII / 232.5 MiB/s mixed Unicode |
-| `glm-4.5` (`tokenizer.json`, native BPE) — 66 KB | 0.30 ms | 432.0 MiB/s ASCII / 217.0 MiB/s mixed Unicode |
-| `Qwen3-0.6B` (`tokenizer.json`, native BPE) — 66 KB | 1.05 ms | 150.6 MiB/s ASCII / 62.9 MiB/s mixed Unicode |
-| `DeepSeek-V3.2` (`tokenizer.json`, native 3-stage BPE) — 66 KB | 1.67 ms | 32.5 MiB/s ASCII / 39.5 MiB/s mixed Unicode |
-| `gemma-4-12B-it` (`tokenizer.json`, native Metaspace BPE) — 66 KB | 0.59 ms | 107.2 MiB/s ASCII / 111.5 MiB/s mixed Unicode |
-| `Amazon-FMR/Ergo` (`tokenizer.json`, native Metaspace BPE) — 66 KB | 0.67 ms | 96.3 MiB/s ASCII / 98.0 MiB/s mixed Unicode |
-| `bge-large-en-v1.5` (`tokenizer.json`, native WordPiece) — 66 KB | 0.83 ms | 149.4 MiB/s ASCII / 78.8 MiB/s mixed Unicode |
-| `bge-m3` (`tokenizer.json`, native Unigram) — 66 KB | 2.69 ms | 23.4 MiB/s ASCII / 24.4 MiB/s mixed Unicode |
-| `kimi-k2.6` (`tiktoken`, cached) — 66 KB | 0.44 ms | 323.5 MiB/s ASCII / 149.9 MiB/s mixed Unicode |
-| `Inkling-2-Mini` (`tml_h200k`, cached) — 66 KB | 0.50 ms | 223.7 MiB/s ASCII / 131.4 MiB/s mixed Unicode |
-| `gemini-2.0-flash` (SentencePiece BPE, cached) — 66 KB | 1.04 ms | 61.0 MiB/s ASCII / 63.3 MiB/s mixed Unicode |
-| `text_batch` (1,024 docs, `rayon`) | 0.25 ms | ~4.12M docs/sec |
+| `gpt-4o` (`o200k_base`) — 82 B ASCII | 0.25 µs | 322–445 MiB/s ASCII / 186–219 MiB/s mixed Unicode (66 KB) |
+| `text-embedding-3-small` (`cl100k_base`) — 82 B ASCII | 0.17 µs | 427.9 MiB/s ASCII / 152.1 MiB/s mixed Unicode (66 KB) |
+| `claude-opus-5-5` (reconstructed DFA) — 82 B ASCII | 0.62 µs | 431.1 MiB/s ASCII / 261.2 MiB/s mixed Unicode (66 KB) |
+| `mistral-large-4` (Tekken, cached) — 66 KB | 0.31 ms | 497.3 MiB/s ASCII / 214.9 MiB/s mixed Unicode |
+| `qwen-max` (`tiktoken`, cached) — 66 KB | 0.35 ms | 413.9 MiB/s ASCII / 186.9 MiB/s mixed Unicode |
+| `Qwen3-0.6B` (`tokenizer.json`, native BPE) — 66 KB | 0.30 ms | 598.0 MiB/s ASCII / 221.3 MiB/s mixed Unicode |
+| `Llama-3.3-70B` (`tokenizer.json`, native BPE) — 66 KB | 0.28 ms | 536.4 MiB/s ASCII / 235.3 MiB/s mixed Unicode |
+| `Llama-4-Maverick` (`tokenizer.json`, native BPE) — 66 KB | 0.26 ms | 530.0 MiB/s ASCII / 251.3 MiB/s mixed Unicode |
+| `glm-4.5` (`tokenizer.json`, native BPE) — 66 KB | 0.30 ms | 436.1 MiB/s ASCII / 218.4 MiB/s mixed Unicode |
+| `DeepSeek-V3.2` (`tokenizer.json`, native 3-stage BPE) — 66 KB | 0.35 ms | 380–406 MiB/s ASCII / 188.4 MiB/s mixed Unicode |
+| `gemma-4-12B-it` (`tokenizer.json`, native Metaspace BPE) — 66 KB | 0.42 ms | 155.9 MiB/s ASCII / 155.3 MiB/s mixed Unicode |
+| `Amazon-FMR/Ergo` (`tokenizer.json`, native Metaspace BPE) — 66 KB | 0.48 ms | 137.4 MiB/s ASCII / 137.7 MiB/s mixed Unicode |
+| `bge-large-en-v1.5` (`tokenizer.json`, native WordPiece) — 66 KB | 0.83 ms | 154.3 MiB/s ASCII / 79.3 MiB/s mixed Unicode |
+| `bge-m3` (`tokenizer.json`, native Unigram) — 66 KB | 2.54 ms | 37.8 MiB/s ASCII / 25.9 MiB/s mixed Unicode |
+| `kimi-k2.6` (`tiktoken`, cached) — 66 KB | 0.44 ms | 310.9 MiB/s ASCII / 149.0 MiB/s mixed Unicode |
+| `Inkling-2-Mini` (`tml_h200k`, cached) — 66 KB | 0.50 ms | 225.4 MiB/s ASCII / 132.4 MiB/s mixed Unicode |
+| `gemini-2.0-flash` (SentencePiece BPE, cached) — 66 KB | 0.62 ms | 103.6 MiB/s ASCII / 105.4 MiB/s mixed Unicode |
+| `text_batch` (1,024 docs, `rayon`) | 0.21 ms | ~4.87M docs/sec |
 | `fits()` O(1) short-circuit (265 KB) | <0.001 µs | skips tokenization |
-| `truncate()` single-pass BPE hint (265 KB → 128 tok) | 6.29 µs | single-pass BPE prefix hint |
-| `chunk_with()` (271 KB → 512-tok paragraphs) | 5.12 ms | single-pass BPE hint + zero redundant recount |
-| `trim_request()` (120 turns, 12.9k → 4.3k tok) | 0.48 ms | estimate-seeded exact search |
-| `StreamCounter` (200 SSE deltas) | 0.08 ms | 2.3× faster than full recount |
+| `truncate()` single-pass prefix hint (265 KB → 128 tok) | 6.04–8.33 µs | single-pass BPE/Metaspace/SPM prefix hint |
+| `chunk_with()` (271 KB → 512-tok paragraphs) | 5.04–5.24 ms | single-pass prefix hint + zero redundant recount |
+| `trim_request()` (120 turns, 12.9k → 4.3k tok) | 0.47 ms | estimate-seeded exact search |
+| `StreamCounter` (200 SSE deltas) | 0.07–0.08 ms | 2.3–2.4× faster than full recount |
 
 ## Testing & Verification
 

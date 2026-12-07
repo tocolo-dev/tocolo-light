@@ -5,7 +5,9 @@
 //! Also provides the pure-Rust SentencePiece `PrecompiledCharsmap` double-array trie
 //! normalizer shared with the native HF-Unigram backend.
 use crate::Error;
-use crate::backends::hf_bpe::{AddedFlags, AddedMatcher, MergeTable, RawAddedToken, RawMerge};
+use crate::backends::hf_bpe::{
+    AddedFlags, AddedMatcher, MergeTable, PieceSet, RawAddedToken, RawMerge,
+};
 use base64::Engine as _;
 use regex::Regex;
 use rustc_hash::FxHashMap;
@@ -15,6 +17,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
 const NONE: u32 = u32::MAX;
 const SMALL_CHUNK_MAX_SYMS: usize = 64;
+const VERIFIED_SINGLE_MAX_BYTES: usize = 32;
 const SP_BYTES: &[u8; 3] = "▁".as_bytes().first_chunk::<3>().unwrap();
 
 /// Pure-Rust decoder & normalizer for SentencePiece binary `precompiled_charsmap`
@@ -22,6 +25,10 @@ const SP_BYTES: &[u8; 3] = "▁".as_bytes().first_chunk::<3>().unwrap();
 pub(crate) struct PrecompiledCharsmap {
     trie: Vec<u32>,
     normalized: String,
+    /// `ascii_identity[b]` is true when `[b]` is unchanged by `first_prefix_match`.
+    ascii_identity: [bool; 128],
+    /// True when `"\r\n"` is unchanged by both grapheme and per-char matching.
+    crlf_identity: bool,
 }
 
 impl PrecompiledCharsmap {
@@ -49,7 +56,27 @@ impl PrecompiledCharsmap {
         }
         let normalized = String::from_utf8(raw[4 + trie_bytes..].to_vec())
             .map_err(|e| Error::Artifact(format!("invalid UTF-8 in charsmap: {e}")))?;
-        Ok(Self { trie, normalized })
+        let mut map = Self {
+            trie,
+            normalized,
+            ascii_identity: [true; 128],
+            crlf_identity: true,
+        };
+        for b in 0..128u8 {
+            let single = [b];
+            if let Some(norm) = map.first_prefix_match(&single)
+                && norm.as_bytes() != single
+            {
+                map.ascii_identity[b as usize] = false;
+            }
+        }
+        map.crlf_identity = map.ascii_identity[b'\r' as usize]
+            && map.ascii_identity[b'\n' as usize]
+            && match map.first_prefix_match(b"\r\n") {
+                None => true,
+                Some(norm) => norm == "\r\n",
+            };
+        Ok(map)
     }
 
     #[inline]
@@ -89,7 +116,47 @@ impl PrecompiledCharsmap {
     }
 
     /// Normalize `text` matching `spm_precompiled::Precompiled::normalize_string`.
-    pub(crate) fn normalize(&self, text: &str) -> String {
+    pub(crate) fn normalize<'a>(&self, text: &'a str) -> Cow<'a, str> {
+        if text.is_ascii() {
+            let bytes = text.as_bytes();
+            let mut i = 0usize;
+            while i < bytes.len() {
+                let b = bytes[i];
+                if !self.ascii_identity[b as usize]
+                    || (!self.crlf_identity
+                        && b == b'\r'
+                        && i + 1 < bytes.len()
+                        && bytes[i + 1] == b'\n')
+                {
+                    break;
+                }
+                i += 1;
+            }
+            if i == bytes.len() {
+                return Cow::Borrowed(text);
+            }
+            let mut out = String::with_capacity(text.len());
+            out.push_str(&text[..i]);
+            while i < bytes.len() {
+                if bytes[i] == b'\r'
+                    && i + 1 < bytes.len()
+                    && bytes[i + 1] == b'\n'
+                    && let Some(norm) = self.first_prefix_match(b"\r\n")
+                {
+                    out.push_str(norm);
+                    i += 2;
+                    continue;
+                }
+                let single = [bytes[i]];
+                if let Some(norm) = self.first_prefix_match(&single) {
+                    out.push_str(norm);
+                } else {
+                    out.push(bytes[i] as char);
+                }
+                i += 1;
+            }
+            return Cow::Owned(out);
+        }
         let mut out = String::with_capacity(text.len());
         for grapheme in text.graphemes(true) {
             if grapheme.len() < 6
@@ -107,7 +174,7 @@ impl PrecompiledCharsmap {
                 }
             }
         }
-        out
+        Cow::Owned(out)
     }
 }
 
@@ -176,7 +243,9 @@ pub(crate) fn apply_norm_steps<'a>(steps: &[NormStep], text: &'a str) -> Cow<'a,
                 }
             }
             NormStep::Precompiled(map) => {
-                cur = Cow::Owned(map.normalize(&cur));
+                if let Cow::Owned(s) = map.normalize(&cur) {
+                    cur = Cow::Owned(s);
+                }
             }
         }
     }
@@ -224,8 +293,10 @@ pub(crate) struct MetaspaceBpe {
     unk_id: Option<u32>,
     fuse_unk: bool,
     merges: MergeTable,
+    verified_single: Option<PieceSet>,
     sp_cross_prev: [bool; 256],
     nl_safe_split: bool,
+    simple_replace_space: bool,
     added_raw: Option<AddedMatcher>,
     added_normalized: Option<AddedMatcher>,
     norm_steps: Vec<NormStep>,
@@ -423,21 +494,107 @@ impl MetaspaceBpe {
         }
         let nl_safe_split =
             nl_isolated && (ascii_ids[b'\n' as usize] != NONE || byte_fallback_ids.is_some());
+        let simple_replace_space = added_normalized.is_none()
+            && matches!(
+                pre_tok,
+                MetaspacePreTok::None | MetaspacePreTok::SplitSpaceMergedPrev
+            )
+            && matches!(
+                norm_steps.as_slice(),
+                [NormStep::ReplaceString { from, to }] if from == " " && to == "▁"
+            );
 
-        Ok(Some(Self {
+        let mut model = Self {
             ascii_ids,
             char_ids,
             byte_fallback_ids,
             unk_id,
             fuse_unk,
             merges: MergeTable::build(merge_entries),
+            verified_single: None,
             sp_cross_prev,
             nl_safe_split,
+            simple_replace_space,
             added_raw,
             added_normalized,
             norm_steps,
             pre_tok,
-        }))
+        };
+        let mut single_pieces = Vec::with_capacity(parsed.model.vocab.len() / 2);
+        for key in parsed.model.vocab.keys() {
+            if key.len() >= 2
+                && key.len() <= VERIFIED_SINGLE_MAX_BYTES
+                && model.count_bpe_chunk_uncached(key) == 1
+            {
+                single_pieces.push(key.as_bytes().to_vec());
+            }
+        }
+        if !single_pieces.is_empty() {
+            model.verified_single = Some(PieceSet::build(single_pieces)?);
+        }
+
+        Ok(Some(model))
+    }
+
+    /// Single-pass prefix hint for `budget` tokens on simple replace-space models (Gemma 4, Ergo).
+    pub(crate) fn budget_prefix_hint(
+        &self,
+        text: &str,
+        budget: u64,
+    ) -> Option<(usize, Option<u64>)> {
+        if !self.simple_replace_space {
+            return None;
+        }
+        if text.is_empty() || budget == 0 {
+            return Some((0, Some(0)));
+        }
+        let mut tokens = 0u64;
+        let mut cut = text.len();
+        let mut hit = false;
+        let step_segment = |seg_start: usize,
+                            seg_end: usize,
+                            tokens: &mut u64,
+                            cut: &mut usize,
+                            hit: &mut bool|
+         -> bool {
+            let mut cont = true;
+            self.for_each_streaming_chunk(&text[seg_start..seg_end], |s, e| {
+                let ct = self.count_raw_chunk(&text[seg_start + s..seg_start + e]);
+                if *tokens + ct <= budget {
+                    *tokens += ct;
+                    true
+                } else {
+                    *hit = true;
+                    cont = false;
+                    *cut = seg_start + s;
+                    false
+                }
+            });
+            cont
+        };
+        if let Some(raw) = &self.added_raw {
+            raw.for_each_part(text, |is_added, start, end| {
+                if is_added {
+                    if tokens < budget {
+                        tokens += 1;
+                        true
+                    } else {
+                        hit = true;
+                        cut = start;
+                        false
+                    }
+                } else {
+                    step_segment(start, end, &mut tokens, &mut cut, &mut hit)
+                }
+            });
+        } else {
+            step_segment(0, text.len(), &mut tokens, &mut cut, &mut hit);
+        }
+        Some(if hit {
+            (cut, None)
+        } else {
+            (text.len(), Some(tokens))
+        })
     }
 
     pub(crate) fn count(&self, text: &str) -> u64 {
@@ -462,6 +619,14 @@ impl MetaspaceBpe {
     fn count_after_raw(&self, segment: &str, orig_start: usize) -> u64 {
         if segment.is_empty() {
             return 0;
+        }
+        if self.simple_replace_space {
+            let mut total = 0u64;
+            self.for_each_streaming_chunk(segment, |s, e| {
+                total += self.count_raw_chunk(&segment[s..e]);
+                true
+            });
+            return total;
         }
         let normalized = apply_norm_steps(&self.norm_steps, segment);
         if normalized.is_empty() {
@@ -585,7 +750,100 @@ impl MetaspaceBpe {
         total
     }
 
+    /// Stream raw-text chunks on proven zero-crossing ` `/`▁` and `\n` boundaries without
+    /// allocating a full-document `escape_spaces` copy.
+    fn for_each_streaming_chunk(&self, segment: &str, mut f: impl FnMut(usize, usize) -> bool) {
+        let bytes = segment.as_bytes();
+        let n = bytes.len();
+        if n == 0 {
+            return;
+        }
+        let mut chunk_start = 0usize;
+        let mut i = 1usize;
+        while i < n {
+            let b = bytes[i];
+            let prev = bytes[i - 1];
+            let is_space = b == b' ';
+            let is_raw_sp = !is_space
+                && b == SP_BYTES[0]
+                && i + 3 <= n
+                && bytes[i + 1] == SP_BYTES[1]
+                && bytes[i + 2] == SP_BYTES[2];
+            let split_sp = (is_space || is_raw_sp)
+                && prev != b' '
+                && !self.sp_cross_prev[prev as usize]
+                && (i < 3 || &bytes[i - 3..i] != SP_BYTES);
+            let split_nl = self.nl_safe_split && ((b == b'\n') != (prev == b'\n'));
+            if split_sp || split_nl {
+                if !f(chunk_start, i) {
+                    return;
+                }
+                chunk_start = i;
+                i += if is_raw_sp { 3 } else { 1 };
+            } else {
+                i += 1;
+            }
+        }
+        if chunk_start < n {
+            f(chunk_start, n);
+        }
+    }
+
+    #[inline(always)]
+    fn count_raw_chunk(&self, raw: &str) -> u64 {
+        let bytes = raw.as_bytes();
+        if bytes.is_empty() {
+            return 0;
+        }
+        if bytes[0] == b' ' {
+            let rest = &bytes[1..];
+            if !rest.contains(&b' ') {
+                let total_len = 3 + rest.len();
+                if total_len <= 128 {
+                    let mut buf = [0u8; 128];
+                    buf[0..3].copy_from_slice(SP_BYTES);
+                    buf[3..total_len].copy_from_slice(rest);
+                    let slice = &buf[..total_len];
+                    if total_len <= VERIFIED_SINGLE_MAX_BYTES
+                        && self
+                            .verified_single
+                            .as_ref()
+                            .is_some_and(|vs| vs.contains(slice))
+                    {
+                        return 1;
+                    }
+                    let s = std::str::from_utf8(slice).expect("valid UTF-8");
+                    return self.count_bpe_chunk_uncached(s);
+                }
+            }
+            let escaped = escape_spaces(raw);
+            return self.count_bpe_chunk(&escaped);
+        }
+        if bytes.contains(&b' ') {
+            let escaped = escape_spaces(raw);
+            return self.count_bpe_chunk(&escaped);
+        }
+        self.count_bpe_chunk(raw)
+    }
+
+    #[inline(always)]
     fn count_bpe_chunk(&self, chunk: &str) -> u64 {
+        let bytes = chunk.as_bytes();
+        if bytes.len() == 1 && bytes[0] < 128 && self.ascii_ids[bytes[0] as usize] != NONE {
+            return 1;
+        }
+        if bytes.len() <= VERIFIED_SINGLE_MAX_BYTES
+            && self
+                .verified_single
+                .as_ref()
+                .is_some_and(|vs| vs.contains(bytes))
+        {
+            return 1;
+        }
+        self.count_bpe_chunk_uncached(chunk)
+    }
+
+    fn count_bpe_chunk_uncached(&self, chunk: &str) -> u64 {
         let mut small = [0u32; SMALL_CHUNK_MAX_SYMS];
         let mut len = 0usize;
         let mut prev_unk = false;

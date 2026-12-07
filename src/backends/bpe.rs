@@ -34,6 +34,19 @@ const KIMI_PAT_STR: &str = r"[\p{Han}]+|[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{
 const QWEN_7B_PAT_STR: &str = r"(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?\p{L}+|\p{N}| ?[^\s\p{L}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+";
 const QWEN_4_PAT_STR: &str = r"(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?[\p{L}\p{M}]+|\p{N}| ?[^\s\p{L}\p{M}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+";
 const LLAMA3_PAT_STR: &str = r"(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?\p{L}+|\p{N}{1,3}| ?[^\s\p{L}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+";
+pub(crate) const DEEPSEEK_STAGE2_PAT_STR: &str = r##"[!"#$%&'()*+,\-./:;<=>?@\[\\\]^_`{|}~][A-Za-z]+|[^\r\n\p{L}\p{P}\p{S}]?[\p{L}\p{M}]+| ?[\p{P}\p{S}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+"##;
+/// DeepSeek R1/V3/V4, Tencent Hy4, and ERNIE-5.5 embed literal CR/LF bytes inside their JSON regex.
+pub(crate) const DEEPSEEK_STAGE2_LITERAL_PAT_STR: &str = concat!(
+    r##"[!"#$%&'()*+,\-./:;<=>?@\[\\\]^_`{|}~][A-Za-z]+|[^"##,
+    "\r\n",
+    r##"\p{L}\p{P}\p{S}]?[\p{L}\p{M}]+| ?[\p{P}\p{S}]+["##,
+    "\r\n",
+    r##"]*|\s*["##,
+    "\r\n",
+    r##"]+|\s+(?!\S)|\s+"##
+);
+pub(crate) const GPT2_BYTELEVEL_PAT_STR: &str =
+    r"'s|'t|'re|'ve|'m|'ll|'d| ?\p{L}+| ?\p{N}+| ?[^\s\p{L}\p{N}]+|\s+(?!\S)|\s+";
 
 /// Fast non-cryptographic 64-bit hash for short BPE byte slices.
 #[inline]
@@ -197,6 +210,10 @@ pub(crate) enum AsciiFastPath {
         digits: DigitMode,
         eof_ws_first: bool,
     },
+    /// DeepSeek R1/V3/V4, Tencent Hy4, and ERNIE-5.5 stage-2 pattern.
+    DeepSeekStage2,
+    /// Standard GPT-2 ByteLevel `use_regex=true` pattern (Cohere Aya/Command-A, Whisper).
+    Gpt2ByteLevel,
 }
 
 /// Core BPE tokenizer with exact OpenAI `tiktoken` merge semantics.
@@ -242,6 +259,10 @@ impl CoreBPE {
                 digits: DigitMode::Single,
                 eof_ws_first: false,
             },
+            DEEPSEEK_STAGE2_PAT_STR | DEEPSEEK_STAGE2_LITERAL_PAT_STR => {
+                AsciiFastPath::DeepSeekStage2
+            }
+            GPT2_BYTELEVEL_PAT_STR => AsciiFastPath::Gpt2ByteLevel,
             _ => AsciiFastPath::None,
         }
     }
@@ -343,6 +364,12 @@ impl CoreBPE {
                     leading_contraction_ascii_next_safe(s, p, digits, eof_ws_first)
                 });
             }
+            AsciiFastPath::DeepSeekStage2 => {
+                return self.count_scanned(text, deepseek_stage2_ascii_next_safe);
+            }
+            AsciiFastPath::Gpt2ByteLevel => {
+                return self.count_scanned(text, gpt2_bytelevel_ascii_next_safe);
+            }
             AsciiFastPath::None => {}
         }
         let mut total = 0usize;
@@ -439,6 +466,12 @@ impl CoreBPE {
                 return self.encode_scanned(text, |s, p| {
                     leading_contraction_ascii_next_safe(s, p, digits, eof_ws_first)
                 });
+            }
+            AsciiFastPath::DeepSeekStage2 => {
+                return self.encode_scanned(text, deepseek_stage2_ascii_next_safe);
+            }
+            AsciiFastPath::Gpt2ByteLevel => {
+                return self.encode_scanned(text, gpt2_bytelevel_ascii_next_safe);
             }
             AsciiFastPath::None => {}
         }
@@ -581,6 +614,12 @@ impl CoreBPE {
                 |s, p| leading_contraction_ascii_next_safe(s, p, digits, eof_ws_first),
                 f,
             ),
+            AsciiFastPath::DeepSeekStage2 => {
+                self.for_each_scanned(text, deepseek_stage2_ascii_next_safe, f)
+            }
+            AsciiFastPath::Gpt2ByteLevel => {
+                self.for_each_scanned(text, gpt2_bytelevel_ascii_next_safe, f)
+            }
             AsciiFastPath::None => {
                 for mat in self.regex.find_iter(text) {
                     let Ok(m) = mat else {
@@ -878,6 +917,8 @@ fn scan_ascii_piece(mode: AsciiFastPath, s: &[u8], pos: usize) -> Option<usize> 
             digits,
             eof_ws_first,
         } => leading_contraction_ascii_next_safe(s, pos, digits, eof_ws_first),
+        AsciiFastPath::DeepSeekStage2 => deepseek_stage2_ascii_next_safe(s, pos),
+        AsciiFastPath::Gpt2ByteLevel => gpt2_bytelevel_ascii_next_safe(s, pos),
         AsciiFastPath::None => None,
     }
 }
@@ -1029,6 +1070,137 @@ pub(crate) fn leading_contraction_ascii_next_safe(
     scan_ws_safe(s, pos, eof_ws_first)
 }
 
+#[inline(always)]
+pub(crate) fn deepseek_stage2_ascii_next_safe(s: &[u8], pos: usize) -> Option<usize> {
+    let n = s.len();
+    let b0 = s[pos];
+    if b0 >= 0x80 {
+        return None;
+    }
+
+    // Branch 1: `[!"#$%&'()*+,\-./:;<=>?@\[\\\]^_`{|}~][A-Za-z]+`
+    if b0.is_ascii_punctuation() && pos + 1 < n && s[pos + 1].is_ascii_alphabetic() {
+        let mut i = pos + 2;
+        while i < n && s[i].is_ascii_alphabetic() {
+            i += 1;
+        }
+        return (i == n || s[i] < 0x80).then_some(i);
+    }
+
+    // Branch 2: `[^\r\n\p{L}\p{P}\p{S}]?[\p{L}\p{M}]+`
+    let has_prefix =
+        b0 != b'\r' && b0 != b'\n' && !b0.is_ascii_alphabetic() && !b0.is_ascii_punctuation();
+    let alpha_start = pos + usize::from(has_prefix);
+    if alpha_start < n {
+        if s[alpha_start] >= 0x80 {
+            return None;
+        }
+        if s[alpha_start].is_ascii_alphabetic() {
+            let mut i = alpha_start + 1;
+            while i < n && s[i].is_ascii_alphabetic() {
+                i += 1;
+            }
+            return (i == n || s[i] < 0x80).then_some(i);
+        }
+    }
+
+    // Branch 3: ` ?[\p{P}\p{S}]+[\r\n]*`
+    let punct_start = pos + usize::from(b0 == b' ');
+    if punct_start < n {
+        let bp = s[punct_start];
+        if bp >= 0x80 {
+            return None;
+        }
+        if bp.is_ascii_punctuation() {
+            let mut i = punct_start + 1;
+            while i < n && s[i].is_ascii_punctuation() {
+                i += 1;
+            }
+            if i < n && s[i] >= 0x80 {
+                return None;
+            }
+            while i < n && matches!(s[i], b'\r' | b'\n') {
+                i += 1;
+            }
+            return (i == n || s[i] < 0x80).then_some(i);
+        }
+    }
+
+    // Branch 4: `\s*[\r\n]+|\s+(?!\S)|\s+`
+    if is_ascii_ws(b0) {
+        return scan_ws_safe(s, pos, false);
+    }
+
+    // Unmatched ASCII byte (e.g. lone digit or C0 control): fall back to regex for exact gap behavior.
+    None
+}
+
+#[inline(always)]
+pub(crate) fn gpt2_bytelevel_ascii_next_safe(s: &[u8], pos: usize) -> Option<usize> {
+    let n = s.len();
+    let b0 = s[pos];
+    if b0 >= 0x80 {
+        return None;
+    }
+
+    // Branch 1: case-sensitive `'s|'t|'re|'ve|'m|'ll|'d`
+    if b0 == b'\'' && pos + 1 < n {
+        let b1 = s[pos + 1];
+        if matches!(b1, b's' | b't' | b'm' | b'd') {
+            return (pos + 2 == n || s[pos + 2] < 0x80).then_some(pos + 2);
+        }
+        if pos + 2 < n && matches!((b1, s[pos + 2]), (b'r', b'e') | (b'v', b'e') | (b'l', b'l')) {
+            return (pos + 3 == n || s[pos + 3] < 0x80).then_some(pos + 3);
+        }
+    }
+
+    // Branches 2-4: ` ?\p{L}+ | ?\p{N}+ | ?[^\s\p{L}\p{N}]+`
+    let body_start = pos + usize::from(b0 == b' ');
+    if body_start < n {
+        let bb = s[body_start];
+        if bb >= 0x80 {
+            return None;
+        }
+        if bb.is_ascii_alphabetic() {
+            let mut i = body_start + 1;
+            while i < n && s[i].is_ascii_alphabetic() {
+                i += 1;
+            }
+            return (i == n || s[i] < 0x80).then_some(i);
+        }
+        if bb.is_ascii_digit() {
+            let mut i = body_start + 1;
+            while i < n && s[i].is_ascii_digit() {
+                i += 1;
+            }
+            return (i == n || s[i] < 0x80).then_some(i);
+        }
+        if !is_ascii_ws(bb) {
+            let mut i = body_start + 1;
+            while i < n && s[i] < 0x80 && !is_ascii_ws(s[i]) && !s[i].is_ascii_alphanumeric() {
+                i += 1;
+            }
+            return (i == n || s[i] < 0x80).then_some(i);
+        }
+    }
+
+    // Branch 5-6: `\s+(?!\S)|\s+`
+    let mut ws_end = pos;
+    while ws_end < n && is_ascii_ws(s[ws_end]) {
+        ws_end += 1;
+    }
+    if ws_end < n && s[ws_end] >= 0x80 {
+        return None;
+    }
+    if ws_end == n {
+        return Some(ws_end);
+    }
+    if ws_end - pos >= 2 {
+        return Some(ws_end - 1);
+    }
+    Some(ws_end.max(pos + 1))
+}
+
 #[inline]
 fn scan_ws_safe(s: &[u8], pos: usize, eof_ws_first: bool) -> Option<usize> {
     let n = s.len();
@@ -1064,7 +1236,7 @@ mod tests {
 
     #[test]
     fn all_ascii_scanners_match_fancy_regex_exhaustively() {
-        let patterns: [(&str, &str); 8] = [
+        let patterns: &[(&str, &str)] = &[
             ("o200k", O200K_BASE_PAT_STR),
             ("cl100k", CL100K_BASE_PAT_STR),
             ("llama3", LLAMA3_PAT_STR),
@@ -1073,6 +1245,9 @@ mod tests {
             ("kimi", KIMI_PAT_STR),
             ("qwen_7b", QWEN_7B_PAT_STR),
             ("qwen_4", QWEN_4_PAT_STR),
+            ("deepseek_stage2", DEEPSEEK_STAGE2_PAT_STR),
+            ("deepseek_stage2_literal", DEEPSEEK_STAGE2_LITERAL_PAT_STR),
+            ("gpt2_bytelevel", GPT2_BYTELEVEL_PAT_STR),
         ];
         let compiled: Vec<(&str, Regex, AsciiFastPath)> = patterns
             .iter()
@@ -1089,13 +1264,15 @@ mod tests {
                 let mut actual = Vec::new();
                 let mut pos = 0;
                 while pos < s.len() {
-                    let end = scan_ascii_piece(*fp, s.as_bytes(), pos).unwrap_or_else(|| {
-                        let m = re.find_from_pos(s, pos).unwrap().unwrap();
-                        assert_eq!(m.start(), pos);
-                        m.end()
-                    });
-                    actual.push(&s[pos..end]);
-                    pos = end;
+                    if let Some(end) = scan_ascii_piece(*fp, s.as_bytes(), pos) {
+                        actual.push(&s[pos..end]);
+                        pos = end;
+                    } else if let Some(m) = re.find_from_pos(s, pos).unwrap() {
+                        actual.push(&s[m.start()..m.end()]);
+                        pos = m.end();
+                    } else {
+                        break;
+                    }
                 }
                 assert_eq!(actual, expected, "{name} mismatch on {s:?}");
             }

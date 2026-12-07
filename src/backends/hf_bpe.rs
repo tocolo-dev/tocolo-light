@@ -7,7 +7,8 @@
 //! `tokenizers::Tokenizer::encode_fast(text, false)` bit-for-bit.
 use crate::Error;
 use crate::backends::bpe::{
-    AsciiFastPath, CoreBPE, DigitMode, leading_contraction_ascii_next_safe, o200k_ascii_next_safe,
+    AsciiFastPath, CoreBPE, DigitMode, GPT2_BYTELEVEL_PAT_STR, deepseek_stage2_ascii_next_safe,
+    gpt2_bytelevel_ascii_next_safe, leading_contraction_ascii_next_safe, o200k_ascii_next_safe,
     split_case_ascii_next_safe,
 };
 use aho_corasick::{AhoCorasick, MatchKind};
@@ -15,16 +16,17 @@ use fancy_regex::Regex;
 use rustc_hash::FxHashMap;
 use serde::Deserialize;
 use std::{borrow::Cow, cmp::Reverse, collections::BinaryHeap};
-use unicode_normalization::UnicodeNormalization;
+use unicode_normalization::{IsNormalized, UnicodeNormalization, is_nfc_quick};
 
 const EMPTY_KEY: u64 = u64::MAX;
 const EMPTY_OFFSET: u32 = u32::MAX;
 const SMALL_PIECE_MAX_BYTES: usize = 64;
-const GPT2_BYTELEVEL_PAT: &str =
-    r"'s|'t|'re|'ve|'m|'ll|'d| ?\p{L}+| ?\p{N}+| ?[^\s\p{L}\p{N}]+|\s+(?!\S)|\s+";
+const VERIFIED_SINGLE_MAX_BYTES: usize = 32;
 const ERNIE_DIGITS_510_PAT: &str = r"\p{Nd}{1,510}(?=(?>\p{Nd}{510})*(?:\P{Nd}|$))|\G\p{Nd}{510}";
 const ERNIE_DIGITS_PREFIX_PAT: &str = r"\A\p{Nd}{1,2}(?=\p{Nd}{3}+\z)";
 const ERNIE_DIGITS_3_PAT: &str = r"\A\p{Nd}{3}|\G\p{Nd}{3}";
+const DIGITS_UP_TO_3_PAT: &str = r"\p{N}{1,3}";
+const CJK_KANA_RUN_PAT: &str = "[\u{4e00}-\u{9fa5}\u{3040}-\u{309f}\u{30a0}-\u{30ff}]+";
 
 /// Open-addressed pair-ID merge table mapping `(left_id, right_id)` -> `(rank, merged_id)`.
 pub(crate) struct MergeTable {
@@ -102,8 +104,8 @@ fn hash_pair(key: u64) -> usize {
     (h ^ (h >> 33)) as usize
 }
 
-/// Compact byte-arena membership set for `ignore_merges = true` fast whole-piece checks.
-struct PieceSet {
+/// Compact byte-arena membership set for fast verified single-token whole-piece checks.
+pub(crate) struct PieceSet {
     arena: Vec<u8>,
     slots: Vec<PieceSlot>,
     mask: usize,
@@ -117,7 +119,7 @@ struct PieceSlot {
 }
 
 impl PieceSet {
-    fn build(pieces: Vec<Vec<u8>>) -> Result<Self, Error> {
+    pub(crate) fn build(pieces: Vec<Vec<u8>>) -> Result<Self, Error> {
         let cap = (pieces.len().saturating_mul(2).max(16)).next_power_of_two();
         let mask = cap - 1;
         let mut slots = vec![
@@ -164,7 +166,7 @@ impl PieceSet {
     }
 
     #[inline(always)]
-    fn contains(&self, bytes: &[u8]) -> bool {
+    pub(crate) fn contains(&self, bytes: &[u8]) -> bool {
         if bytes.len() > self.max_len {
             return false;
         }
@@ -315,6 +317,14 @@ enum PreTokStage {
     LeadingDecimalMod3,
     /// Matches `\A\p{Nd}{3}|\G\p{Nd}{3}` (splits consecutive leading 3-digit `\p{Nd}` groups).
     LeadingDecimal3,
+    /// Fast ASCII-accelerated `\p{N}{1,3}` isolated split (DeepSeek / Tencent Hy4 stage 0).
+    DigitsUpTo3 {
+        regex: Regex,
+    },
+    /// Fast ASCII-skipped `[一-龥\u3040-ゟ゠-ヿ]+` isolated split (DeepSeek / Hy4 / ERNIE).
+    NonAsciiRun {
+        regex: Regex,
+    },
 }
 
 /// Native ByteLevel-BPE tokenizer compiled from a qualifying Hugging Face `tokenizer.json`.
@@ -454,21 +464,36 @@ impl ByteLevelBpe {
             merge_entries.push((left_id, right_id, rank, merged_id));
         }
 
-        let whole_vocab = if parsed.model.ignore_merges.unwrap_or(false) {
+        let merges = MergeTable::build(merge_entries);
+        let ignore_merges = parsed.model.ignore_merges.unwrap_or(false);
+        let whole_vocab = {
             let mut decoded_pieces = Vec::with_capacity(parsed.model.vocab.len());
             for key in parsed.model.vocab.keys() {
                 if let Some(raw) = decode_gpt2_bytes(key, &u2b) {
-                    decoded_pieces.push(raw);
+                    if ignore_merges {
+                        if raw.len() >= 2 {
+                            decoded_pieces.push(raw);
+                        }
+                    } else if raw.len() >= 3
+                        && raw.len() <= VERIFIED_SINGLE_MAX_BYTES
+                        && raw.iter().all(|&b| byte_ids[b as usize] != u32::MAX)
+                        && merge_small_count(&byte_ids, &merges, &raw) == 1
+                    {
+                        // Exact 1-token shortcut: verified to merge to 1 token under `merges`.
+                        decoded_pieces.push(raw);
+                    }
                 }
             }
-            Some(PieceSet::build(decoded_pieces)?)
-        } else {
-            None
+            if decoded_pieces.is_empty() {
+                None
+            } else {
+                Some(PieceSet::build(decoded_pieces)?)
+            }
         };
 
         Ok(Some(Self {
             byte_ids,
-            merges: MergeTable::build(merge_entries),
+            merges,
             whole_vocab,
             added_raw,
             added_normalized,
@@ -479,7 +504,7 @@ impl ByteLevelBpe {
 
     /// Return contiguous UTF-8 byte ranges for every token when no non-ASCII NFC rewrite occurs.
     pub(crate) fn token_spans(&self, text: &str) -> Option<Vec<std::ops::Range<usize>>> {
-        if self.nfc && !text.is_ascii() {
+        if self.nfc && !text.is_ascii() && is_nfc_quick(text.chars()) != IsNormalized::Yes {
             return None;
         }
         if text.is_empty() {
@@ -507,7 +532,7 @@ impl ByteLevelBpe {
         text: &str,
         budget: u64,
     ) -> Option<(usize, Option<u64>)> {
-        if self.nfc && !text.is_ascii() {
+        if self.nfc && !text.is_ascii() && is_nfc_quick(text.chars()) != IsNormalized::Yes {
             return None;
         }
         if text.is_empty() || budget == 0 {
@@ -692,7 +717,10 @@ impl ByteLevelBpe {
         if segment.is_empty() {
             return 0;
         }
-        let normalized: Cow<'_, str> = if self.nfc && !segment.is_ascii() {
+        let normalized: Cow<'_, str> = if self.nfc
+            && !segment.is_ascii()
+            && is_nfc_quick(segment.chars()) != IsNormalized::Yes
+        {
             Cow::Owned(segment.nfc().collect())
         } else {
             Cow::Borrowed(segment)
@@ -759,6 +787,12 @@ impl ByteLevelBpe {
                 } => self.count_scanned(text, regex, *isolated_gaps, |s, p| {
                     leading_contraction_ascii_next_safe(s, p, digits, eof_ws_first)
                 }),
+                AsciiFastPath::DeepSeekStage2 => {
+                    self.count_scanned(text, regex, *isolated_gaps, deepseek_stage2_ascii_next_safe)
+                }
+                AsciiFastPath::Gpt2ByteLevel => {
+                    self.count_scanned(text, regex, *isolated_gaps, gpt2_bytelevel_ascii_next_safe)
+                }
                 AsciiFastPath::None => self.count_regex_fallback(text, regex, *isolated_gaps),
             };
         }
@@ -866,58 +900,7 @@ impl ByteLevelBpe {
     /// Exact Hugging Face `Word::merge_all` semantics on stack storage (zero heap allocations).
     #[inline]
     fn merge_small(&self, bytes: &[u8]) -> usize {
-        let mut ids = [0u32; SMALL_PIECE_MAX_BYTES];
-        let mut len = bytes.len();
-        for i in 0..len {
-            ids[i] = self.byte_ids[bytes[i] as usize];
-        }
-        let mut ranks = [u32::MAX; SMALL_PIECE_MAX_BYTES];
-        let mut merged_ids = [0u32; SMALL_PIECE_MAX_BYTES];
-        for i in 0..len - 1 {
-            if let Some((rank, mid)) = self.merges.get(ids[i], ids[i + 1]) {
-                ranks[i] = rank;
-                merged_ids[i] = mid;
-            }
-        }
-        while len > 1 {
-            let mut best_rank = u32::MAX;
-            let mut best_idx = 0usize;
-            for (i, &r) in ranks[..len - 1].iter().enumerate() {
-                if r < best_rank {
-                    best_rank = r;
-                    best_idx = i;
-                }
-            }
-            if best_rank == u32::MAX {
-                break;
-            }
-            ids[best_idx] = merged_ids[best_idx];
-            if best_idx + 2 < len {
-                ids.copy_within(best_idx + 2..len, best_idx + 1);
-            }
-            if best_idx + 2 < len - 1 {
-                ranks.copy_within(best_idx + 2..len - 1, best_idx + 1);
-                merged_ids.copy_within(best_idx + 2..len - 1, best_idx + 1);
-            }
-            len -= 1;
-            if best_idx > 0 {
-                if let Some((rank, mid)) = self.merges.get(ids[best_idx - 1], ids[best_idx]) {
-                    ranks[best_idx - 1] = rank;
-                    merged_ids[best_idx - 1] = mid;
-                } else {
-                    ranks[best_idx - 1] = u32::MAX;
-                }
-            }
-            if best_idx + 1 < len {
-                if let Some((rank, mid)) = self.merges.get(ids[best_idx], ids[best_idx + 1]) {
-                    ranks[best_idx] = rank;
-                    merged_ids[best_idx] = mid;
-                } else {
-                    ranks[best_idx] = u32::MAX;
-                }
-            }
-        }
-        len
+        merge_small_count(&self.byte_ids, &self.merges, bytes)
     }
 
     /// Heap-based fallback for pieces > 64 bytes, matching `tokenizers::models::bpe::Word::merge_all`.
@@ -1015,6 +998,66 @@ fn visit_stages(
         }
     };
     match first {
+        PreTokStage::DigitsUpTo3 { regex } => {
+            if text.is_ascii() {
+                let bytes = text.as_bytes();
+                let mut pos = 0usize;
+                let mut gap_start = 0usize;
+                while pos < bytes.len() {
+                    if bytes[pos].is_ascii_digit() {
+                        if pos > gap_start && !emit(gap_start, pos) {
+                            return false;
+                        }
+                        let mut end = pos + 1;
+                        let limit = (pos + 3).min(bytes.len());
+                        while end < limit && bytes[end].is_ascii_digit() {
+                            end += 1;
+                        }
+                        if !emit(pos, end) {
+                            return false;
+                        }
+                        pos = end;
+                        gap_start = end;
+                    } else {
+                        pos += 1;
+                    }
+                }
+                return !(gap_start < bytes.len() && !emit(gap_start, bytes.len()));
+            }
+            let mut pos = 0usize;
+            for mat in regex.find_iter(text) {
+                let Ok(m) = mat else {
+                    break;
+                };
+                if m.start() > pos && !emit(pos, m.start()) {
+                    return false;
+                }
+                if m.end() > m.start() && !emit(m.start(), m.end()) {
+                    return false;
+                }
+                pos = m.end();
+            }
+            !(pos < text.len() && !emit(pos, text.len()))
+        }
+        PreTokStage::NonAsciiRun { regex } => {
+            if text.is_ascii() {
+                return emit(0, text.len());
+            }
+            let mut pos = 0usize;
+            for mat in regex.find_iter(text) {
+                let Ok(m) = mat else {
+                    break;
+                };
+                if m.start() > pos && !emit(pos, m.start()) {
+                    return false;
+                }
+                if m.end() > m.start() && !emit(m.start(), m.end()) {
+                    return false;
+                }
+                pos = m.end();
+            }
+            !(pos < text.len() && !emit(pos, text.len()))
+        }
         PreTokStage::RightGroupDecimal { group } => {
             let mut pos = 0usize;
             while pos < text.len() {
@@ -1159,6 +1202,12 @@ fn visit_stages(
         } => {
             let bytes = text.as_bytes();
             let mut pos = 0usize;
+            if *fast_ascii == AsciiFastPath::DeepSeekStage2
+                && !bytes.is_empty()
+                && bytes.iter().all(u8::is_ascii_digit)
+            {
+                return !(*isolated_gaps && !emit(0, bytes.len()));
+            }
             if *fast_ascii != AsciiFastPath::None {
                 while pos < bytes.len() {
                     let scanned = match *fast_ascii {
@@ -1177,6 +1226,10 @@ fn visit_stages(
                             digits,
                             eof_ws_first,
                         } => leading_contraction_ascii_next_safe(bytes, pos, digits, eof_ws_first),
+                        AsciiFastPath::DeepSeekStage2 => {
+                            deepseek_stage2_ascii_next_safe(bytes, pos)
+                        }
+                        AsciiFastPath::Gpt2ByteLevel => gpt2_bytelevel_ascii_next_safe(bytes, pos),
                         AsciiFastPath::None => None,
                     };
                     if let Some(end) = scanned {
@@ -1254,11 +1307,11 @@ fn parse_bytelevel_pretokenizer(pt: &RawPreTokenizer) -> Result<Option<Vec<PreTo
                 return Ok(None);
             }
             if pt.use_regex.unwrap_or(true) {
-                let regex =
-                    Regex::new(GPT2_BYTELEVEL_PAT).map_err(|e| Error::Artifact(e.to_string()))?;
+                let regex = Regex::new(GPT2_BYTELEVEL_PAT_STR)
+                    .map_err(|e| Error::Artifact(e.to_string()))?;
                 stages.push(PreTokStage::Split {
                     regex,
-                    fast_ascii: AsciiFastPath::None,
+                    fast_ascii: AsciiFastPath::Gpt2ByteLevel,
                     isolated_gaps: true,
                 });
             }
@@ -1295,6 +1348,18 @@ fn parse_bytelevel_pretokenizer(pt: &RawPreTokenizer) -> Result<Option<Vec<PreTo
                                 stages.push(PreTokStage::LeadingDecimal3);
                                 continue;
                             }
+                            if pat == DIGITS_UP_TO_3_PAT {
+                                let regex =
+                                    Regex::new(pat).map_err(|e| Error::Artifact(e.to_string()))?;
+                                stages.push(PreTokStage::DigitsUpTo3 { regex });
+                                continue;
+                            }
+                            if pat == CJK_KANA_RUN_PAT {
+                                let regex =
+                                    Regex::new(pat).map_err(|e| Error::Artifact(e.to_string()))?;
+                                stages.push(PreTokStage::NonAsciiRun { regex });
+                                continue;
+                            }
                         }
                         let Ok(regex) = Regex::new(pat) else {
                             return Ok(None);
@@ -1315,11 +1380,11 @@ fn parse_bytelevel_pretokenizer(pt: &RawPreTokenizer) -> Result<Option<Vec<PreTo
                             return Ok(None);
                         }
                         if sub.use_regex.unwrap_or(true) {
-                            let regex = Regex::new(GPT2_BYTELEVEL_PAT)
+                            let regex = Regex::new(GPT2_BYTELEVEL_PAT_STR)
                                 .map_err(|e| Error::Artifact(e.to_string()))?;
                             stages.push(PreTokStage::Split {
                                 regex,
-                                fast_ascii: AsciiFastPath::None,
+                                fast_ascii: AsciiFastPath::Gpt2ByteLevel,
                                 isolated_gaps: true,
                             });
                         }
@@ -1332,6 +1397,62 @@ fn parse_bytelevel_pretokenizer(pt: &RawPreTokenizer) -> Result<Option<Vec<PreTo
         _ => return Ok(None),
     }
     Ok(saw_bytelevel.then_some(stages))
+}
+
+#[inline]
+fn merge_small_count(byte_ids: &[u32; 256], merges: &MergeTable, bytes: &[u8]) -> usize {
+    let mut ids = [0u32; SMALL_PIECE_MAX_BYTES];
+    let mut len = bytes.len();
+    for i in 0..len {
+        ids[i] = byte_ids[bytes[i] as usize];
+    }
+    let mut ranks = [u32::MAX; SMALL_PIECE_MAX_BYTES];
+    let mut merged_ids = [0u32; SMALL_PIECE_MAX_BYTES];
+    for i in 0..len - 1 {
+        if let Some((rank, mid)) = merges.get(ids[i], ids[i + 1]) {
+            ranks[i] = rank;
+            merged_ids[i] = mid;
+        }
+    }
+    while len > 1 {
+        let mut best_rank = u32::MAX;
+        let mut best_idx = 0usize;
+        for (i, &r) in ranks[..len - 1].iter().enumerate() {
+            if r < best_rank {
+                best_rank = r;
+                best_idx = i;
+            }
+        }
+        if best_rank == u32::MAX {
+            break;
+        }
+        ids[best_idx] = merged_ids[best_idx];
+        if best_idx + 2 < len {
+            ids.copy_within(best_idx + 2..len, best_idx + 1);
+        }
+        if best_idx + 2 < len - 1 {
+            ranks.copy_within(best_idx + 2..len - 1, best_idx + 1);
+            merged_ids.copy_within(best_idx + 2..len - 1, best_idx + 1);
+        }
+        len -= 1;
+        if best_idx > 0 {
+            if let Some((rank, mid)) = merges.get(ids[best_idx - 1], ids[best_idx]) {
+                ranks[best_idx - 1] = rank;
+                merged_ids[best_idx - 1] = mid;
+            } else {
+                ranks[best_idx - 1] = u32::MAX;
+            }
+        }
+        if best_idx + 1 < len {
+            if let Some((rank, mid)) = merges.get(ids[best_idx], ids[best_idx + 1]) {
+                ranks[best_idx] = rank;
+                merged_ids[best_idx] = mid;
+            } else {
+                ranks[best_idx] = u32::MAX;
+            }
+        }
+    }
+    len
 }
 
 #[inline]

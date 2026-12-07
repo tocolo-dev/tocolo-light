@@ -671,6 +671,9 @@ impl Counter {
             Engine::Bpe(bpe) => Some(bpe.budget_prefix_hint(text, budget)),
             Engine::Ranked(bpe) => Some(bpe.budget_prefix_hint(text, budget)),
             Engine::HfBpe(bpe) => bpe.budget_prefix_hint(text, budget),
+            Engine::HfMetaspaceBpe(bpe) => bpe.budget_prefix_hint(text, budget),
+            #[cfg(any(feature = "native-spm", feature = "portable-spm"))]
+            Engine::SentencePiece(sp) => sp.budget_prefix_hint(text, budget),
             _ => None,
         }
     }

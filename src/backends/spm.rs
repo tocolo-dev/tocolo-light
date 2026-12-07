@@ -10,6 +10,9 @@ const NONE: u32 = u32::MAX;
 const NON_NORMAL_KEY: u32 = u32::MAX;
 const NO_MERGE_KEY: u32 = 0;
 const FLAG_KNOWN: u8 = 1;
+const VERIFIED_SINGLE_BIT: u32 = 1 << 31;
+const LEN_MASK: u32 = !VERIFIED_SINGLE_BIT;
+const VERIFIED_SINGLE_MAX_BYTES: usize = 32;
 const SP_BYTES: &[u8; 3] = "▁".as_bytes().first_chunk::<3>().unwrap();
 const SMALL_CHUNK_MAX_CHARS: usize = 64;
 
@@ -21,6 +24,9 @@ pub(crate) struct Processor {
     bpe_table: Option<PieceTable>,
     user_pieces: Option<AhoCorasick>,
     user_pieces_known: bool,
+    /// True when no user-defined piece contains `' '` or `'▁'`, so matching on raw text is
+    /// identical to matching on space-escaped text.
+    user_pieces_no_space: bool,
     identity_spaces: bool,
     byte_fallback: bool,
 }
@@ -73,7 +79,7 @@ impl PieceTable {
             let mut duplicate = false;
             while slots[idx].offset != NONE {
                 let slot = slots[idx];
-                if slot.len as usize == bytes.len() {
+                if (slot.len & LEN_MASK) as usize == bytes.len() {
                     let start = slot.offset as usize;
                     if &arena[start..start + bytes.len()] == bytes {
                         duplicate = true;
@@ -117,7 +123,9 @@ impl PieceTable {
                     Error::Artifact("SentencePiece vocabulary exceeds 4 GiB".into())
                 })?;
                 let len = u32::try_from(bytes.len())
-                    .map_err(|_| Error::Artifact("SentencePiece piece exceeds 4 GiB".into()))?;
+                    .ok()
+                    .filter(|&l| l <= LEN_MASK)
+                    .ok_or_else(|| Error::Artifact("SentencePiece piece exceeds 2 GiB".into()))?;
                 arena.extend_from_slice(bytes);
                 slots[idx] = PieceSlot {
                     offset,
@@ -127,7 +135,7 @@ impl PieceTable {
             }
         }
 
-        Ok(Self {
+        let mut table = Self {
             arena,
             slots,
             mask,
@@ -135,7 +143,23 @@ impl PieceTable {
             ascii_known,
             sp_cross_prev,
             nl_isolated,
-        })
+        };
+        for slot_idx in 0..table.slots.len() {
+            let slot = table.slots[slot_idx];
+            if slot.offset == NONE || slot.score_key == NON_NORMAL_KEY {
+                continue;
+            }
+            let len = (slot.len & LEN_MASK) as usize;
+            if !(2..=VERIFIED_SINGLE_MAX_BYTES).contains(&len) {
+                continue;
+            }
+            let start = slot.offset as usize;
+            let piece_bytes = &table.arena[start..start + len];
+            if merges_to_single_known_token(&table, piece_bytes) {
+                table.slots[slot_idx].len |= VERIFIED_SINGLE_BIT;
+            }
+        }
+        Ok(table)
     }
 
     #[inline(always)]
@@ -147,10 +171,32 @@ impl PieceTable {
             if slot.offset == NONE {
                 return None;
             }
-            if slot.len == target_len {
+            if (slot.len & LEN_MASK) == target_len {
                 let start = slot.offset as usize;
                 if &self.arena[start..start + bytes.len()] == bytes {
                     return Some(slot.score_key);
+                }
+            }
+            idx = (idx + 1) & self.mask;
+        }
+    }
+
+    #[inline(always)]
+    fn is_verified_single(&self, bytes: &[u8]) -> bool {
+        if bytes.len() > VERIFIED_SINGLE_MAX_BYTES {
+            return false;
+        }
+        let mut idx = hash_bytes(bytes) & self.mask;
+        let target_len = (bytes.len() as u32) | VERIFIED_SINGLE_BIT;
+        loop {
+            let slot = self.slots[idx];
+            if slot.offset == NONE {
+                return false;
+            }
+            if slot.len == target_len {
+                let start = slot.offset as usize;
+                if &self.arena[start..start + bytes.len()] == bytes {
+                    return true;
                 }
             }
             idx = (idx + 1) & self.mask;
@@ -275,6 +321,7 @@ impl Processor {
         let user_pieces_known = bpe_table
             .as_ref()
             .is_some_and(|t| users.iter().all(|u| t.contains(u.as_bytes())));
+        let user_pieces_no_space = users.iter().all(|u| !u.contains(' ') && !u.contains('▁'));
         let user_pieces = if users.is_empty() {
             None
         } else {
@@ -293,8 +340,106 @@ impl Processor {
             bpe_table,
             user_pieces,
             user_pieces_known,
+            user_pieces_no_space,
             identity_spaces,
             byte_fallback,
+        })
+    }
+
+    /// Single-pass prefix hint for `budget` tokens on identity-space BPE SentencePiece models
+    /// (Gemma 2/3, Gemini 2.0–3).
+    pub(crate) fn budget_prefix_hint(
+        &self,
+        text: &str,
+        budget: u64,
+    ) -> Option<(usize, Option<u64>)> {
+        let table = self.bpe_table.as_ref()?;
+        if !self.identity_spaces || !self.user_pieces_no_space {
+            return None;
+        }
+        if text.is_empty() || budget == 0 {
+            return Some((0, Some(0)));
+        }
+        let mut tokens = 0u64;
+        let mut was_unknown = false;
+        let mut cut = text.len();
+        let mut hit = false;
+        let step_raw_span = |span_start: usize,
+                             span_end: usize,
+                             tokens: &mut u64,
+                             was_unknown: &mut bool,
+                             cut: &mut usize,
+                             hit: &mut bool|
+         -> bool {
+            let mut cont = true;
+            for_each_streaming_raw_chunk(table, &text[span_start..span_end], |s, e| {
+                let Ok(ct) =
+                    self.count_raw_chunk(table, &text[span_start + s..span_start + e], was_unknown)
+                else {
+                    cont = false;
+                    return false;
+                };
+                if *tokens + ct <= budget {
+                    *tokens += ct;
+                    true
+                } else {
+                    *hit = true;
+                    cont = false;
+                    *cut = span_start + s;
+                    false
+                }
+            });
+            cont
+        };
+        let mut cursor = 0usize;
+        if let Some(matcher) = &self.user_pieces {
+            for m in matcher.find_iter(text.as_bytes()) {
+                if m.start() > cursor
+                    && !step_raw_span(
+                        cursor,
+                        m.start(),
+                        &mut tokens,
+                        &mut was_unknown,
+                        &mut cut,
+                        &mut hit,
+                    )
+                {
+                    break;
+                }
+                let piece = &text.as_bytes()[m.start()..m.end()];
+                let unknown = !(self.user_pieces_known || table.contains(piece));
+                let ct = if !unknown {
+                    1
+                } else if self.byte_fallback {
+                    piece.len() as u64
+                } else {
+                    u64::from(!was_unknown)
+                };
+                was_unknown = unknown;
+                if tokens + ct <= budget {
+                    tokens += ct;
+                } else {
+                    hit = true;
+                    cut = m.start();
+                    break;
+                }
+                cursor = m.end();
+            }
+        }
+        if !hit && cursor < text.len() {
+            step_raw_span(
+                cursor,
+                text.len(),
+                &mut tokens,
+                &mut was_unknown,
+                &mut cut,
+                &mut hit,
+            );
+        }
+        Some(if hit {
+            (cut, None)
+        } else {
+            (text.len(), Some(tokens))
         })
     }
 
@@ -308,6 +453,42 @@ impl Processor {
                 .map(|x| x.len() as u64)
                 .map_err(|e| Error::Tokenization(e.to_string()));
         };
+        if self.identity_spaces && self.user_pieces_no_space {
+            if text.is_empty() {
+                return Ok(0);
+            }
+            // Fast zero-allocation streaming `' '` -> `'▁'` path when safe.
+            let raw_bytes = text.as_bytes();
+            let mut total = 0u64;
+            let mut was_unknown = false;
+            let mut cursor = 0usize;
+            if let Some(matcher) = &self.user_pieces {
+                for m in matcher.find_iter(raw_bytes) {
+                    if m.start() > cursor {
+                        total += self.count_streaming_raw_span(
+                            table,
+                            &text[cursor..m.start()],
+                            &mut was_unknown,
+                        )?;
+                    }
+                    let piece = &raw_bytes[m.start()..m.end()];
+                    let unknown = !(self.user_pieces_known || table.contains(piece));
+                    total += if !unknown {
+                        1
+                    } else if self.byte_fallback {
+                        piece.len() as u64
+                    } else {
+                        u64::from(!was_unknown)
+                    };
+                    was_unknown = unknown;
+                    cursor = m.end();
+                }
+            }
+            if cursor < text.len() {
+                total += self.count_streaming_raw_span(table, &text[cursor..], &mut was_unknown)?;
+            }
+            return Ok(total);
+        }
         let norm = if self.identity_spaces {
             escape_spaces(text)
         } else {
@@ -394,7 +575,90 @@ impl Processor {
         Ok(total)
     }
 
+    fn count_streaming_raw_span(
+        &self,
+        table: &PieceTable,
+        span: &str,
+        was_unknown: &mut bool,
+    ) -> Result<u64, Error> {
+        let mut total = 0u64;
+        let mut err: Option<Error> = None;
+        for_each_streaming_raw_chunk(table, span, |s, e| {
+            match self.count_raw_chunk(table, &span[s..e], was_unknown) {
+                Ok(c) => {
+                    total += c;
+                    true
+                }
+                Err(e) => {
+                    err = Some(e);
+                    false
+                }
+            }
+        });
+        if let Some(e) = err {
+            return Err(e);
+        }
+        Ok(total)
+    }
+
+    #[inline(always)]
+    fn count_raw_chunk(
+        &self,
+        table: &PieceTable,
+        raw: &str,
+        was_unknown: &mut bool,
+    ) -> Result<u64, Error> {
+        let bytes = raw.as_bytes();
+        if bytes.is_empty() {
+            return Ok(0);
+        }
+        if bytes[0] == b' ' {
+            let rest = &bytes[1..];
+            if !rest.contains(&b' ') {
+                let total_len = 3 + rest.len();
+                if total_len <= 128 {
+                    let mut buf = [0u8; 128];
+                    buf[0..3].copy_from_slice(SP_BYTES);
+                    buf[3..total_len].copy_from_slice(rest);
+                    let slice = &buf[..total_len];
+                    if total_len <= VERIFIED_SINGLE_MAX_BYTES && table.is_verified_single(slice) {
+                        *was_unknown = false;
+                        return Ok(1);
+                    }
+                    let s = std::str::from_utf8(slice).expect("valid UTF-8");
+                    return self.count_plain_chunk_uncached(table, s, was_unknown);
+                }
+            }
+            let esc = escape_spaces(raw);
+            return self.count_plain_chunk(table, &esc, was_unknown);
+        }
+        if bytes.contains(&b' ') {
+            let esc = escape_spaces(raw);
+            return self.count_plain_chunk(table, &esc, was_unknown);
+        }
+        self.count_plain_chunk(table, raw, was_unknown)
+    }
+
+    #[inline(always)]
     fn count_plain_chunk(
+        &self,
+        table: &PieceTable,
+        chunk: &str,
+        was_unknown: &mut bool,
+    ) -> Result<u64, Error> {
+        let bytes = chunk.as_bytes();
+        if bytes.len() == 1 && bytes[0] < 128 && table.ascii_known[bytes[0] as usize] {
+            *was_unknown = false;
+            return Ok(1);
+        }
+        if bytes.len() <= VERIFIED_SINGLE_MAX_BYTES && table.is_verified_single(bytes) {
+            *was_unknown = false;
+            return Ok(1);
+        }
+        self.count_plain_chunk_uncached(table, chunk, was_unknown)
+    }
+
+    fn count_plain_chunk_uncached(
         &self,
         table: &PieceTable,
         chunk: &str,
@@ -578,6 +842,108 @@ impl Processor {
             idx = s.next;
         }
         Ok(count)
+    }
+}
+
+/// Verify at load time whether `bytes` (`2..=VERIFIED_SINGLE_MAX_BYTES`) merges down to a
+/// single known token under SentencePiece BPE rules.
+fn merges_to_single_known_token(table: &PieceTable, bytes: &[u8]) -> bool {
+    let mut starts = [0u32; SMALL_CHUNK_MAX_CHARS + 1];
+    let mut len = 0usize;
+    for (i, &b) in bytes.iter().enumerate() {
+        if (b & 0xC0) != 0x80 {
+            if len == SMALL_CHUNK_MAX_CHARS {
+                return false;
+            }
+            starts[len] = i as u32;
+            len += 1;
+        }
+    }
+    if len == 0 {
+        return false;
+    }
+    if len == 1 {
+        return table.contains(bytes);
+    }
+    starts[len] = bytes.len() as u32;
+    let mut merged = [false; SMALL_CHUNK_MAX_CHARS];
+    let mut scores = [NO_MERGE_KEY; SMALL_CHUNK_MAX_CHARS];
+    for i in 0..len - 1 {
+        let s = starts[i] as usize;
+        let e = starts[i + 2] as usize;
+        scores[i] = table.normal_score_key(&bytes[s..e]).unwrap_or(NO_MERGE_KEY);
+    }
+    while len > 1 {
+        let mut best_score = NO_MERGE_KEY;
+        let mut best_idx = 0usize;
+        for (i, &sc) in scores[..len - 1].iter().enumerate() {
+            if sc > best_score {
+                best_score = sc;
+                best_idx = i;
+            }
+        }
+        if best_score == NO_MERGE_KEY {
+            return false;
+        }
+        starts.copy_within(best_idx + 2..=len, best_idx + 1);
+        merged[best_idx] = true;
+        merged.copy_within(best_idx + 2..len, best_idx + 1);
+        if best_idx + 2 < len - 1 {
+            scores.copy_within(best_idx + 2..len - 1, best_idx + 1);
+        }
+        len -= 1;
+        if best_idx > 0 {
+            let s = starts[best_idx - 1] as usize;
+            let e = starts[best_idx + 1] as usize;
+            scores[best_idx - 1] = table.normal_score_key(&bytes[s..e]).unwrap_or(NO_MERGE_KEY);
+        }
+        if best_idx + 1 < len {
+            let s = starts[best_idx] as usize;
+            let e = starts[best_idx + 2] as usize;
+            scores[best_idx] = table.normal_score_key(&bytes[s..e]).unwrap_or(NO_MERGE_KEY);
+        }
+    }
+    len == 1 && merged[0]
+}
+
+fn for_each_streaming_raw_chunk(
+    table: &PieceTable,
+    span: &str,
+    mut f: impl FnMut(usize, usize) -> bool,
+) {
+    let bytes = span.as_bytes();
+    let n = bytes.len();
+    if n == 0 {
+        return;
+    }
+    let mut chunk_start = 0usize;
+    let mut i = 1usize;
+    while i < n {
+        let b = bytes[i];
+        let prev = bytes[i - 1];
+        let is_space = b == b' ';
+        let is_raw_sp = !is_space
+            && b == SP_BYTES[0]
+            && i + 3 <= n
+            && bytes[i + 1] == SP_BYTES[1]
+            && bytes[i + 2] == SP_BYTES[2];
+        let split_sp = (is_space || is_raw_sp)
+            && prev != b' '
+            && !table.sp_cross_prev[prev as usize]
+            && (i < 3 || &bytes[i - 3..i] != SP_BYTES);
+        let split_nl = table.nl_isolated && ((b == b'\n') != (prev == b'\n'));
+        if split_sp || split_nl {
+            if !f(chunk_start, i) {
+                return;
+            }
+            chunk_start = i;
+            i += if is_raw_sp { 3 } else { 1 };
+        } else {
+            i += 1;
+        }
+    }
+    if chunk_start < n {
+        f(chunk_start, n);
     }
 }
 
@@ -768,6 +1134,10 @@ mod tests {
                 let global = proc.count_large_chunk(table, &norm, &mut u2).unwrap();
                 assert_eq!(fast, global, "{repo} mismatch on {text:?}");
                 assert_eq!(u1, u2, "{repo} was_unknown mismatch on {text:?}");
+                if proc.user_pieces.is_none() {
+                    let streamed = proc.count(text).unwrap();
+                    assert_eq!(streamed, global, "{repo} streaming mismatch on {text:?}");
+                }
             }
         }
     }

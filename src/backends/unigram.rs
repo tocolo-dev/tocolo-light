@@ -10,9 +10,13 @@ use std::borrow::Cow;
 
 const K_UNK_PENALTY: f64 = 10.0;
 const NONE_NODE: u32 = u32::MAX;
+const STACK_VITERBI_MAX: usize = 127;
+const SP_BYTES: &[u8; 3] = "▁".as_bytes().first_chunk::<3>().unwrap();
 
 /// Compact flat byte trie for zero-allocation common-prefix search in Viterbi DP.
 struct ByteTrie {
+    /// Direct O(1) first-byte dispatch table from the root node.
+    root_children: [u32; 256],
     /// Flattened `(byte, child_node_idx)` edges sorted by byte per node.
     edges: Vec<(u8, u32)>,
     /// Per-node metadata: `(edge_start, edge_len, optional_vocab_id, score)`.
@@ -65,6 +69,10 @@ impl ByteTrie {
             build[cur].id = id as u32;
             build[cur].score = *score;
         }
+        let mut root_children = [NONE_NODE; 256];
+        for &(b, child) in &build[0].edges {
+            root_children[b as usize] = child;
+        }
         let total_edges: usize = build.iter().map(|n| n.edges.len()).sum();
         let mut edges = Vec::with_capacity(total_edges);
         let mut nodes = Vec::with_capacity(build.len());
@@ -79,13 +87,28 @@ impl ByteTrie {
                 score: bn.score,
             });
         }
-        Self { edges, nodes }
+        Self {
+            root_children,
+            edges,
+            nodes,
+        }
     }
 
-    #[inline]
+    #[inline(always)]
     fn common_prefix_search(&self, bytes: &[u8], mut f: impl FnMut(usize, u32, f64)) {
-        let mut cur = 0usize;
-        for (i, &b) in bytes.iter().enumerate() {
+        let Some(&b0) = bytes.first() else {
+            return;
+        };
+        let first = self.root_children[b0 as usize];
+        if first == NONE_NODE {
+            return;
+        }
+        let mut cur = first as usize;
+        let first_node = self.nodes[cur];
+        if first_node.id != NONE_NODE {
+            f(1, first_node.id, first_node.score);
+        }
+        for (i, &b) in bytes.iter().enumerate().skip(1) {
             let node = self.nodes[cur];
             let start = node.edge_start as usize;
             let slice = &self.edges[start..start + node.edge_len as usize];
@@ -294,6 +317,51 @@ impl HfUnigram {
         if text.is_empty() {
             return 0;
         }
+        // Zero-allocation streaming word path for standard `▁` Metaspace with `split = true`.
+        if split && replacement == '▁' {
+            let bytes = text.as_bytes();
+            let n = bytes.len();
+            let starts_sp = bytes[0] == b' ' || (n >= 3 && &bytes[..3] == SP_BYTES);
+            let should_prepend = match prepend {
+                PrependScheme::Always => !starts_sp,
+                PrependScheme::First => orig_start == 0 && !starts_sp,
+                PrependScheme::Never => false,
+            };
+            let mut total = 0u64;
+            let mut start = 0usize;
+            let mut i = if bytes[0] == b' ' {
+                1
+            } else if n >= 3 && &bytes[..3] == SP_BYTES {
+                3
+            } else {
+                1
+            };
+            while i < n {
+                let b = bytes[i];
+                if b == b' ' {
+                    total +=
+                        self.count_unigram_raw_word(&bytes[start..i], start == 0 && should_prepend);
+                    start = i;
+                    i += 1;
+                } else if b == SP_BYTES[0]
+                    && i + 3 <= n
+                    && bytes[i + 1] == SP_BYTES[1]
+                    && bytes[i + 2] == SP_BYTES[2]
+                {
+                    total +=
+                        self.count_unigram_raw_word(&bytes[start..i], start == 0 && should_prepend);
+                    start = i;
+                    i += 3;
+                } else {
+                    i += 1;
+                }
+            }
+            if start < n {
+                total +=
+                    self.count_unigram_raw_word(&bytes[start..n], start == 0 && should_prepend);
+            }
+            return total;
+        }
         let mut rep_buf = [0u8; 4];
         let rep_str = replacement.encode_utf8(&mut rep_buf);
         let mut s: Cow<'_, str> = if text.contains(' ') {
@@ -333,9 +401,49 @@ impl HfUnigram {
         total
     }
 
+    #[inline(always)]
+    fn count_unigram_raw_word(&self, raw: &[u8], prepend_sp: bool) -> u64 {
+        if raw.is_empty() {
+            return 0;
+        }
+        if raw[0] == b' ' {
+            let rest = &raw[1..];
+            let total_len = 3 + rest.len();
+            if total_len <= STACK_VITERBI_MAX {
+                let mut buf = [0u8; STACK_VITERBI_MAX];
+                buf[0..3].copy_from_slice(SP_BYTES);
+                buf[3..total_len].copy_from_slice(rest);
+                return self.viterbi_count_bytes(&buf[..total_len]);
+            }
+            let mut owned = Vec::with_capacity(total_len);
+            owned.extend_from_slice(SP_BYTES);
+            owned.extend_from_slice(rest);
+            return self.viterbi_count_bytes(&owned);
+        }
+        if prepend_sp {
+            let total_len = 3 + raw.len();
+            if total_len <= STACK_VITERBI_MAX {
+                let mut buf = [0u8; STACK_VITERBI_MAX];
+                buf[0..3].copy_from_slice(SP_BYTES);
+                buf[3..total_len].copy_from_slice(raw);
+                return self.viterbi_count_bytes(&buf[..total_len]);
+            }
+            let mut owned = Vec::with_capacity(total_len);
+            owned.extend_from_slice(SP_BYTES);
+            owned.extend_from_slice(raw);
+            return self.viterbi_count_bytes(&owned);
+        }
+        self.viterbi_count_bytes(raw)
+    }
+
     /// Exact Viterbi dynamic programming matching `tokenizers::models::unigram::Unigram::encode_optimized`.
+    #[inline]
     fn viterbi_count(&self, sentence: &str) -> u64 {
-        let size = sentence.len();
+        self.viterbi_count_bytes(sentence.as_bytes())
+    }
+
+    fn viterbi_count_bytes(&self, bytes: &[u8]) -> u64 {
+        let size = bytes.len();
         if size == 0 {
             return 0;
         }
@@ -345,19 +453,32 @@ impl HfUnigram {
             score: f64,
             starts_at: u32,
         }
-        let mut best = vec![
-            Node {
-                id: 0,
-                score: 0.0,
-                starts_at: NONE_NODE,
-            };
-            size + 1
-        ];
-        let bytes = sentence.as_bytes();
+        const EMPTY_NODE: Node = Node {
+            id: 0,
+            score: 0.0,
+            starts_at: NONE_NODE,
+        };
+        let mut stack_buf = [EMPTY_NODE; STACK_VITERBI_MAX + 1];
+        let mut heap_buf: Vec<Node>;
+        let best: &mut [Node] = if size <= STACK_VITERBI_MAX {
+            &mut stack_buf[..=size]
+        } else {
+            heap_buf = vec![EMPTY_NODE; size + 1];
+            &mut heap_buf
+        };
         let mut starts_at = 0usize;
         while starts_at < size {
             let base_score = best[starts_at].score;
-            let mblen = sentence[starts_at..].chars().next().unwrap().len_utf8();
+            let b0 = bytes[starts_at];
+            let mblen = if b0 < 0x80 {
+                1
+            } else if b0 < 0xE0 {
+                2
+            } else if b0 < 0xF0 {
+                3
+            } else {
+                4
+            };
             let mut has_single = false;
             self.trie
                 .common_prefix_search(&bytes[starts_at..], |len, id, score| {
