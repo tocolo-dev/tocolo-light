@@ -18,7 +18,8 @@ mod budget;
 #[cfg(all(any(feature = "wasm", feature = "wasm-slim"), target_arch = "wasm32"))]
 mod wasm;
 pub use budget::{
-    Batch, BatchOrder, BatchPlanner, Chunk, ChunkBoundary, ChunkOptions, ContextCheck, ModelLimits,
+    Batch, BatchOrder, BatchPlanner, Chunk, ChunkBoundary, ChunkOptions, CompareOptions,
+    ContextCheck, ModelComparison, ModelLimits, compare_request, compare_text,
 };
 mod pricing;
 pub use pricing::{ContextTier, CostEstimate, PriceSheet, Rates, Usage};
@@ -34,7 +35,7 @@ mod catalog;
 use backends::gemini4;
 #[cfg(all(feature = "portable-spm", not(feature = "native-spm")))]
 use backends::spm::Processor as Spm;
-use backends::{bpe, claude, claude_legacy, grok, inkling, nova, ranked};
+use backends::{bpe, claude, claude_legacy, grok, hf_bpe, inkling, nova, ranked};
 #[cfg(feature = "ffi")]
 mod ffi;
 #[cfg(feature = "native-spm")]
@@ -65,6 +66,7 @@ use sha2::{Digest, Sha256};
 #[cfg(feature = "fs")]
 use std::fs;
 use std::{borrow::Cow, path::Path, sync::Arc};
+#[cfg(feature = "hf-tokenizers")]
 use tokenizers::Tokenizer;
 
 #[derive(Debug, thiserror::Error)]
@@ -124,6 +126,8 @@ enum Engine {
     ClaudeLegacy,
     ClaudeModern(claude::ClaudeTokenizer),
     Bpe(&'static bpe::CoreBPE),
+    HfBpe(Box<hf_bpe::ByteLevelBpe>),
+    #[cfg(feature = "hf-tokenizers")]
     HuggingFace(Box<Tokenizer>),
 }
 
@@ -257,16 +261,34 @@ fn decode_tokenizer(repo: &str, pin: &Artifact, bytes: &[u8]) -> Result<Engine, 
             "this tokenizer requires portable-spm or native-spm".into(),
         ));
     }
-    let mut tokenizer = Tokenizer::from_bytes(bytes).map_err(|e| Error::Artifact(e.to_string()))?;
-    if pin.format.as_deref() == Some("canary_salm") {
-        // NeMo SALM registers this locator on the inherited Qwen tokenizer.
-        tokenizer.add_special_tokens(&[tokenizers::AddedToken::from("<|audioplaceholder|>", true)]);
+    let extra = (pin.format.as_deref() == Some("canary_salm")).then_some("<|audioplaceholder|>");
+    load_hf_json_engine(bytes, extra)
+}
+
+fn load_hf_json_engine(bytes: &[u8], extra_special: Option<&str>) -> Result<Engine, Error> {
+    if let Some(native) = hf_bpe::ByteLevelBpe::try_load(bytes, extra_special)? {
+        return Ok(Engine::HfBpe(Box::new(native)));
     }
-    tokenizer.with_padding(None);
-    tokenizer
-        .with_truncation(None)
-        .map_err(|e| Error::Artifact(e.to_string()))?;
-    Ok(Engine::HuggingFace(Box::new(tokenizer)))
+    #[cfg(feature = "hf-tokenizers")]
+    {
+        let mut tokenizer =
+            Tokenizer::from_bytes(bytes).map_err(|e| Error::Artifact(e.to_string()))?;
+        if let Some(tok) = extra_special {
+            // NeMo SALM registers this locator on the inherited Qwen tokenizer.
+            tokenizer.add_special_tokens(&[tokenizers::AddedToken::from(tok, true)]);
+        }
+        tokenizer.with_padding(None);
+        tokenizer
+            .with_truncation(None)
+            .map_err(|e| Error::Artifact(e.to_string()))?;
+        Ok(Engine::HuggingFace(Box::new(tokenizer)))
+    }
+    #[cfg(not(feature = "hf-tokenizers"))]
+    {
+        Err(Error::Unsupported(
+            "this tokenizer.json requires the `hf-tokenizers` feature".into(),
+        ))
+    }
 }
 
 impl Counter {
@@ -444,15 +466,7 @@ impl Counter {
     ) -> Result<Self, Error> {
         let digest = format!("{:x}", Sha256::digest(bytes));
         let (engine, fmt_label) = match format {
-            CustomFormat::HuggingFaceJson => {
-                let mut tokenizer =
-                    Tokenizer::from_bytes(bytes).map_err(|e| Error::Artifact(e.to_string()))?;
-                tokenizer.with_padding(None);
-                tokenizer
-                    .with_truncation(None)
-                    .map_err(|e| Error::Artifact(e.to_string()))?;
-                (Engine::HuggingFace(Box::new(tokenizer)), "tokenizer.json")
-            }
+            CustomFormat::HuggingFaceJson => (load_hf_json_engine(bytes, None)?, "tokenizer.json"),
             CustomFormat::Tiktoken { pattern } => {
                 let synthetic = Artifact {
                     format: Some("tiktoken".into()),
@@ -595,12 +609,22 @@ impl Counter {
             Engine::ClaudeLegacy => claude_legacy::count(text),
             Engine::ClaudeModern(tokenizer) => tokenizer.content_count(text) as u64,
             Engine::Bpe(bpe) => bpe.count_ordinary(text) as u64,
+            Engine::HfBpe(bpe) => bpe.count(text),
+            #[cfg(feature = "hf-tokenizers")]
             Engine::HuggingFace(hf) => hf
                 .encode_fast(text, false)
                 .map_err(|e| Error::Tokenization(e.to_string()))?
                 .len() as u64,
         };
         Ok(tokens)
+    }
+
+    pub(crate) fn has_hf_engine(&self) -> bool {
+        #[cfg(feature = "hf-tokenizers")]
+        if matches!(self.engine.as_ref(), Engine::HuggingFace(_)) {
+            return true;
+        }
+        matches!(self.engine.as_ref(), Engine::HfBpe(_))
     }
 
     /// Count in input order. An empty batch produces an empty vector.
@@ -611,6 +635,7 @@ impl Counter {
         if texts.is_empty() {
             return Ok(Vec::new());
         }
+        #[cfg(feature = "hf-tokenizers")]
         if let Engine::HuggingFace(hf) = self.engine.as_ref()
             && texts.len() >= 8
         {

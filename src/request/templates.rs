@@ -97,7 +97,7 @@ fn count_ergo(
     request: &Request,
     need_text_split: bool,
 ) -> Result<RequestCount, Error> {
-    if !matches!(counter.engine.as_ref(), Engine::HuggingFace(_)) {
+    if !counter.has_hf_engine() {
         return Err(Error::Artifact(
             "install the Amazon-FMR/Ergo tokenizer to count chat".into(),
         ));
@@ -210,7 +210,7 @@ fn count_chatml_family(
     require_hf: bool,
     need_text_split: bool,
 ) -> Result<RequestCount, Error> {
-    if require_hf && !matches!(counter.engine.as_ref(), Engine::HuggingFace(_)) {
+    if require_hf && !counter.has_hf_engine() {
         return Err(Error::Artifact(format!(
             "install the tokenizer for {} to count multi-turn chat",
             counter.model().id
@@ -292,7 +292,7 @@ fn count_tagged_template(
     generation_prompt: &str,
     need_text_split: bool,
 ) -> Result<RequestCount, Error> {
-    if !matches!(counter.engine.as_ref(), Engine::HuggingFace(_)) {
+    if !counter.has_hf_engine() {
         return Err(Error::Artifact(format!(
             "install the tokenizer for {} to count multi-turn chat",
             counter.model().id
@@ -551,7 +551,7 @@ impl Counter {
                     "single_user:vertex",
                 )
             }
-            (Engine::HuggingFace(_), TemplateStyle::DeepseekV4_1) => {
+            (_, TemplateStyle::DeepseekV4_1) if self.has_hf_engine() => {
                 if text.contains("<｜deepseek_image｜>") {
                     return Err(Error::Invalid(
                         "DeepSeek requires an image content block for its image placeholder".into(),
@@ -560,15 +560,15 @@ impl Counter {
                 let segment = format!("<｜User｜>{text}<｜Assistant｜>");
                 (self.text_tokens(&segment)?, "single_user")
             }
-            (Engine::HuggingFace(_), TemplateStyle::Glm5Flash) => {
+            (_, TemplateStyle::Glm5Flash) if self.has_hf_engine() => {
                 let segment = format!("<|user|>{text}<|assistant|>");
                 (self.text_tokens(&segment)?, "single_user")
             }
-            (Engine::HuggingFace(_), TemplateStyle::Ergo) => {
+            (_, TemplateStyle::Ergo) if self.has_hf_engine() => {
                 let segment = format!("<ctrl0>{text}<ctrl100>");
                 (self.text_tokens(&segment)?, "single_user")
             }
-            (Engine::HuggingFace(_), TemplateStyle::Qwen) => {
+            (_, TemplateStyle::Qwen) if self.has_hf_engine() => {
                 let text = text.trim_matches(trim);
                 if text.starts_with("<tool_response>") && text.ends_with("</tool_response>") {
                     return Err(Error::Invalid(
@@ -578,7 +578,7 @@ impl Counter {
                 let segment = format!("<|im_start|>user\n{text}<|im_end|>");
                 (self.text_tokens(&segment)?, "single_user")
             }
-            (Engine::HuggingFace(_), TemplateStyle::NemotronContentSafety) => {
+            (_, TemplateStyle::NemotronContentSafety) if self.has_hf_engine() => {
                 let text = text.trim_matches(trim);
                 let segment = format!("\nuser: {text}\n<END CONVERSATION>\n");
                 (self.text_tokens(&segment)?, "single_user")

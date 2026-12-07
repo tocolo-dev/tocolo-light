@@ -44,6 +44,36 @@ impl CounterPool {
         )
     }
 
+    /// Compare raw text across pooled candidate models for token count, context fit, and cost.
+    pub fn compare_text(
+        &self,
+        model_ids: &[&str],
+        text: &str,
+        exact_text: bool,
+        options: crate::CompareOptions<'_>,
+    ) -> Result<Vec<crate::ModelComparison>, Error> {
+        let counters: Vec<Counter> = model_ids
+            .iter()
+            .map(|id| self.open(id, exact_text))
+            .collect::<Result<_, _>>()?;
+        crate::compare_text(&counters, text, options)
+    }
+
+    /// Compare a structured [`crate::Request`] across pooled candidate models for offline cost routing.
+    pub fn compare_request(
+        &self,
+        model_ids: &[&str],
+        request: &crate::Request,
+        exact_text: bool,
+        options: crate::CompareOptions<'_>,
+    ) -> Result<Vec<crate::ModelComparison>, Error> {
+        let counters: Vec<Counter> = model_ids
+            .iter()
+            .map(|id| self.open(id, exact_text))
+            .collect::<Result<_, _>>()?;
+        crate::compare_request(&counters, request, options)
+    }
+
     pub(super) fn load(
         &self,
         repo: &str,

@@ -6,6 +6,7 @@ pub(crate) mod claude_legacy;
 #[cfg(any(feature = "native-spm", feature = "portable-spm"))]
 pub(crate) mod gemini4;
 pub(crate) mod grok;
+pub(crate) mod hf_bpe;
 pub(crate) mod inkling;
 pub(crate) mod nova;
 pub(crate) mod ranked;

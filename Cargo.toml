@@ -32,8 +32,9 @@ path = "src/main.rs"
 required-features = ["cli"]
 
 [features]
-default = ["fs", "media", "portable-spm", "bundled-openai"]
+default = ["fs", "media", "portable-spm", "bundled-openai", "hf-tokenizers"]
 bundled-openai = []
+hf-tokenizers = ["dep:tokenizers"]
 fs = []
 cli = ["fs", "dep:clap", "dep:tempfile", "media"]
 ffi = ["fs", "media"]
@@ -43,9 +44,9 @@ pdf = ["dep:lopdf"]
 wav = ["dep:hound"]
 parallel = ["dep:rayon"]
 native-spm = ["dep:sentencepiece"]
-portable-spm = ["dep:sentencepiece-rs", "dep:aho-corasick"]
-wasm = ["bundled-openai", "portable-spm", "image", "wav", "dep:wasm-bindgen", "tokenizers/unstable_wasm"]
-wasm-slim = ["portable-spm", "image", "wav", "dep:wasm-bindgen", "tokenizers/unstable_wasm"]
+portable-spm = ["dep:sentencepiece-rs"]
+wasm = ["bundled-openai", "portable-spm", "hf-tokenizers", "image", "wav", "dep:wasm-bindgen", "tokenizers/unstable_wasm"]
+wasm-slim = ["portable-spm", "image", "wav", "dep:wasm-bindgen"]
 
 [profile.dev.package.ruzstd]
 opt-level = 3
@@ -68,7 +69,7 @@ strip = "symbols"
 [dependencies]
 rayon = { version = "1.12", optional = true }
 tempfile = { version = "3", optional = true }
-aho-corasick = { version = "1", optional = true }
+aho-corasick = "1"
 sentencepiece-rs = { version = "=0.2.2", optional = true }
 wasm-bindgen = { version = "0.2", optional = true }
 base64 = "0.22"
@@ -80,7 +81,7 @@ sha2 = "0.10"
 thiserror = "2"
 regex = "1"
 fancy-regex = "0.19"
-tokenizers = { version = "0.22", default-features = false, features = ["fancy-regex"] }
+tokenizers = { version = "0.22", optional = true, default-features = false, features = ["fancy-regex"] }
 lopdf = { optional = true, version = "0.48", default-features = false }
 unicode-properties = { version = "=0.1.3", default-features = false, features = ["general-category"] }
 rustc-hash = "2"

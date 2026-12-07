@@ -33,6 +33,7 @@ const TEKKEN_LARGE4_PAT_STR: &str = r"[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo
 const KIMI_PAT_STR: &str = r"[\p{Han}]+|[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}&&[^\p{Han}]]*[\p{Ll}\p{Lm}\p{Lo}\p{M}&&[^\p{Han}]]+(?i:'s|'t|'re|'ve|'m|'ll|'d)?|[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}&&[^\p{Han}]]+[\p{Ll}\p{Lm}\p{Lo}\p{M}&&[^\p{Han}]]*(?i:'s|'t|'re|'ve|'m|'ll|'d)?|\p{N}{1,3}| ?[^\s\p{L}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+";
 const QWEN_7B_PAT_STR: &str = r"(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?\p{L}+|\p{N}| ?[^\s\p{L}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+";
 const QWEN_4_PAT_STR: &str = r"(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?[\p{L}\p{M}]+|\p{N}| ?[^\s\p{L}\p{M}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+";
+const LLAMA3_PAT_STR: &str = r"(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?\p{L}+|\p{N}{1,3}| ?[^\s\p{L}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+";
 
 /// Fast non-cryptographic 64-bit hash for short BPE byte slices.
 #[inline]
@@ -176,14 +177,14 @@ impl RankTable {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum DigitMode {
+pub(crate) enum DigitMode {
     Single,
     UpTo3,
     RightGroup3,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum AsciiFastPath {
+pub(crate) enum AsciiFastPath {
     None,
     /// o200k-style split-case word rules (OpenAI o200k, Inkling H200K, Mistral Tekken, Kimi).
     SplitCase {
@@ -191,7 +192,7 @@ enum AsciiFastPath {
         digits: DigitMode,
         slash_after_punct: bool,
     },
-    /// cl100k-style leading-contraction word rules (OpenAI cl100k, Qwen-7B / Qwen 4).
+    /// cl100k-style leading-contraction word rules (OpenAI cl100k, Qwen, Llama 3/4).
     LeadingContraction {
         digits: DigitMode,
         eof_ws_first: bool,
@@ -207,7 +208,7 @@ pub(crate) struct CoreBPE {
 }
 
 impl CoreBPE {
-    fn detect_fast_path(pattern: &str) -> AsciiFastPath {
+    pub(crate) fn detect_fast_path(pattern: &str) -> AsciiFastPath {
         match pattern {
             O200K_BASE_PAT_STR => AsciiFastPath::SplitCase {
                 contractions: true,
@@ -232,6 +233,10 @@ impl CoreBPE {
             CL100K_BASE_PAT_STR => AsciiFastPath::LeadingContraction {
                 digits: DigitMode::UpTo3,
                 eof_ws_first: true,
+            },
+            LLAMA3_PAT_STR => AsciiFastPath::LeadingContraction {
+                digits: DigitMode::UpTo3,
+                eof_ws_first: false,
             },
             QWEN_7B_PAT_STR | QWEN_4_PAT_STR => AsciiFastPath::LeadingContraction {
                 digits: DigitMode::Single,
@@ -743,7 +748,7 @@ pub(crate) fn o200k_ascii_next_safe(s: &[u8], pos: usize) -> Option<usize> {
 }
 
 #[inline(always)]
-fn split_case_ascii_next_safe(
+pub(crate) fn split_case_ascii_next_safe(
     s: &[u8],
     pos: usize,
     contractions: bool,
@@ -823,7 +828,7 @@ fn split_case_ascii_next_safe(
 }
 
 #[inline(always)]
-fn leading_contraction_ascii_next_safe(
+pub(crate) fn leading_contraction_ascii_next_safe(
     s: &[u8],
     pos: usize,
     digits: DigitMode,
@@ -918,9 +923,10 @@ mod tests {
 
     #[test]
     fn all_ascii_scanners_match_fancy_regex_exhaustively() {
-        let patterns: [(&str, &str); 7] = [
+        let patterns: [(&str, &str); 8] = [
             ("o200k", O200K_BASE_PAT_STR),
             ("cl100k", CL100K_BASE_PAT_STR),
+            ("llama3", LLAMA3_PAT_STR),
             ("tekken_v7", TEKKEN_V7_PAT_STR),
             ("tekken_large4", TEKKEN_LARGE4_PAT_STR),
             ("kimi", KIMI_PAT_STR),

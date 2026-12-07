@@ -78,6 +78,12 @@ enum Command {
         /// Print a formatted Markdown comparison table instead of JSON.
         #[arg(long)]
         table: bool,
+        /// Sort results by ascending estimated cost (fitting models first).
+        #[arg(long)]
+        sort_cost: bool,
+        /// Filter out models whose context window cannot fit input + output tokens.
+        #[arg(long)]
+        only_fitting: bool,
     },
     /// Estimate a measured Anthropic Messages payload supplied as JSON on stdin.
     AnthropicMessages { model: String },
@@ -252,6 +258,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             output_tokens,
             price_sheet,
             table,
+            sort_cost,
+            only_fitting,
         } => {
             let content = match (text, file) {
                 (Some(t), _) => t,
@@ -259,12 +267,25 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 (None, None) => input_text(None)?,
             };
             let custom_sheet = price_sheet.map(PriceSheet::from_file).transpose()?;
-            let rows = run_compare(
-                &model_csv,
+            let counters: Vec<Counter> = model_csv
+                .split(',')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(&prepare)
+                .collect::<Result<_, _>>()?;
+            if counters.is_empty() {
+                return Err("at least one model ID is required".into());
+            }
+            let rows = lexcount::compare_text(
+                &counters,
                 &content,
-                output_tokens,
-                custom_sheet.as_ref(),
-                &prepare,
+                lexcount::CompareOptions {
+                    output_tokens,
+                    price_sheet: custom_sheet.as_ref(),
+                    only_fitting,
+                    sort_by_cost: sort_cost,
+                    ..Default::default()
+                },
             )?;
             if table {
                 print_compare_table(&rows);
@@ -481,61 +502,7 @@ fn run_batch_jsonl(
     }))
 }
 
-#[derive(serde::Serialize)]
-struct CompareRow {
-    model: String,
-    tokens: u64,
-    quality: lexcount::Quality,
-    method: String,
-    fits_context: Option<bool>,
-    context_window: Option<u64>,
-    estimated_cost_usd: Option<String>,
-}
-
-fn run_compare(
-    model_csv: &str,
-    text: &str,
-    output_tokens: u64,
-    sheet: Option<&PriceSheet>,
-    prepare: &dyn Fn(&str) -> Result<Counter, lexcount::Error>,
-) -> Result<Vec<CompareRow>, Box<dyn std::error::Error>> {
-    let mut rows = Vec::new();
-    for raw in model_csv
-        .split(',')
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        let counter = prepare(raw)?;
-        let count = counter.text(text)?;
-        let ctx = counter.check_context(count.tokens, output_tokens)?;
-        let cost = counter
-            .estimate_cost(
-                &Usage {
-                    input: count.tokens,
-                    output: output_tokens,
-                    ..Default::default()
-                },
-                sheet,
-            )
-            .ok()
-            .map(|c| c.total_usd);
-        rows.push(CompareRow {
-            model: counter.model().id.clone(),
-            tokens: count.tokens,
-            quality: count.quality,
-            method: count.method,
-            fits_context: ctx.fits,
-            context_window: counter.model().limits.and_then(|l| l.context_window),
-            estimated_cost_usd: cost,
-        });
-    }
-    if rows.is_empty() {
-        return Err("at least one model ID is required".into());
-    }
-    Ok(rows)
-}
-
-fn print_compare_table(rows: &[CompareRow]) {
+fn print_compare_table(rows: &[lexcount::ModelComparison]) {
     println!("| Model | Tokens | Quality | Context | Est. USD | Method |");
     println!("| --- | ---: | --- | ---: | ---: | --- |");
     for r in rows {

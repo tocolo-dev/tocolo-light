@@ -429,3 +429,161 @@ impl BatchPlanner {
             .collect())
     }
 }
+
+/// Options for multi-model comparison and offline cost-routing ([`compare_text`], [`compare_request`]).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct CompareOptions<'a> {
+    /// Expected output tokens for both context-window fit and total cost estimation.
+    pub output_tokens: u64,
+    /// Optional cached prompt tokens billed at cache-read rates rather than base input rates.
+    pub cache_read_tokens: u64,
+    /// Apply batch-API pricing when available.
+    pub batch_pricing: bool,
+    /// Optional custom price sheet; defaults to [`crate::PriceSheet::bundled`].
+    pub price_sheet: Option<&'a crate::PriceSheet>,
+    /// Exclude models whose known context window cannot fit `input_tokens + output_tokens`.
+    pub only_fitting: bool,
+    /// Rank results by ascending estimated cost (fitting models first, unpriced models last).
+    pub sort_by_cost: bool,
+}
+
+/// Comparison row for one candidate model produced by [`compare_text`] or [`compare_request`].
+#[derive(Clone, Debug, Serialize)]
+pub struct ModelComparison {
+    pub model: String,
+    pub provider: String,
+    pub tokens: u64,
+    pub output_tokens: u64,
+    pub quality: crate::Quality,
+    pub method: String,
+    pub fits_context: Option<bool>,
+    pub remaining_context: Option<u64>,
+    pub context_window: Option<u64>,
+    pub estimated_cost_usd: Option<String>,
+    pub cost_trillionths_usd: Option<String>,
+}
+
+fn build_comparison(
+    counter: &Counter,
+    tokens: u64,
+    quality: crate::Quality,
+    method: String,
+    options: CompareOptions<'_>,
+) -> Result<(ModelComparison, Option<u128>), Error> {
+    let ctx = counter.check_context(tokens, options.output_tokens)?;
+    let billed_input = tokens.saturating_sub(options.cache_read_tokens);
+    let billed_cache = tokens.min(options.cache_read_tokens);
+    let est = counter
+        .estimate_cost(
+            &crate::Usage {
+                input: billed_input,
+                output: options.output_tokens,
+                cache_read: billed_cache,
+                batch: options.batch_pricing,
+                ..Default::default()
+            },
+            options.price_sheet,
+        )
+        .ok();
+    let numeric_cost = est
+        .as_ref()
+        .and_then(|c| c.total_trillionths_usd.parse::<u128>().ok());
+    let (estimated_cost_usd, cost_trillionths_usd) = match est {
+        Some(c) => (Some(c.total_usd), Some(c.total_trillionths_usd)),
+        None => (None, None),
+    };
+    Ok((
+        ModelComparison {
+            model: counter.model().id.clone(),
+            provider: counter.model().provider.clone(),
+            tokens,
+            output_tokens: options.output_tokens,
+            quality,
+            method,
+            fits_context: ctx.fits,
+            remaining_context: ctx.remaining_context,
+            context_window: counter.model().limits.and_then(|l| l.context_window),
+            estimated_cost_usd,
+            cost_trillionths_usd,
+        },
+        numeric_cost,
+    ))
+}
+
+fn finalize_comparisons(
+    mut rows: Vec<(ModelComparison, Option<u128>)>,
+    options: CompareOptions<'_>,
+) -> Vec<ModelComparison> {
+    if options.only_fitting {
+        rows.retain(|(r, _)| r.fits_context != Some(false));
+    }
+    if options.sort_by_cost {
+        rows.sort_by_key(|(r, cost)| {
+            let fit_rank = match r.fits_context {
+                Some(true) => 0u8,
+                None => 1u8,
+                Some(false) => 2u8,
+            };
+            (fit_rank, cost.is_none(), cost.unwrap_or(u128::MAX))
+        });
+    }
+    rows.into_iter().map(|(r, _)| r).collect()
+}
+
+/// Compare raw text across multiple candidate models for token count, context fit, and cost.
+/// Runs across rayon workers when compiled with `--features parallel` and given `>= 4` models.
+pub fn compare_text(
+    counters: &[Counter],
+    text: &str,
+    options: CompareOptions<'_>,
+) -> Result<Vec<ModelComparison>, Error> {
+    if counters.is_empty() {
+        return Ok(Vec::new());
+    }
+    let eval = |c: &Counter| -> Result<(ModelComparison, Option<u128>), Error> {
+        let count = c.text(text)?;
+        build_comparison(c, count.tokens, count.quality, count.method, options)
+    };
+    #[cfg(feature = "parallel")]
+    let rows: Vec<_> = if counters.len() >= 4 {
+        use rayon::prelude::*;
+        counters
+            .par_iter()
+            .map(eval)
+            .collect::<Result<Vec<_>, _>>()?
+    } else {
+        counters.iter().map(eval).collect::<Result<Vec<_>, _>>()?
+    };
+    #[cfg(not(feature = "parallel"))]
+    let rows: Vec<_> = counters.iter().map(eval).collect::<Result<Vec<_>, _>>()?;
+    Ok(finalize_comparisons(rows, options))
+}
+
+/// Compare a structured multi-turn [`crate::Request`] (system, messages, tools, schemas, media)
+/// across multiple candidate models for token count, context fit, and cost routing.
+pub fn compare_request(
+    counters: &[Counter],
+    request: &crate::Request,
+    options: CompareOptions<'_>,
+) -> Result<Vec<ModelComparison>, Error> {
+    if counters.is_empty() {
+        return Ok(Vec::new());
+    }
+    let eval = |c: &Counter| -> Result<(ModelComparison, Option<u128>), Error> {
+        let count = c.count_request(request)?;
+        build_comparison(c, count.total, count.quality, count.method, options)
+    };
+    #[cfg(feature = "parallel")]
+    let rows: Vec<_> = if counters.len() >= 4 {
+        use rayon::prelude::*;
+        counters
+            .par_iter()
+            .map(eval)
+            .collect::<Result<Vec<_>, _>>()?
+    } else {
+        counters.iter().map(eval).collect::<Result<Vec<_>, _>>()?
+    };
+    #[cfg(not(feature = "parallel"))]
+    let rows: Vec<_> = counters.iter().map(eval).collect::<Result<Vec<_>, _>>()?;
+    Ok(finalize_comparisons(rows, options))
+}

@@ -302,6 +302,41 @@ fn batch_request_counting_and_trimming_match_serial() {
         assert_eq!(trimmed.dropped_messages, serial.dropped_messages);
         assert!(trimmed.count.total <= 50);
     }
+
+    // Multi-model compare & cost-routing across 4 models (exercises rayon parallel path).
+    let counters: Vec<Counter> = [
+        "gpt-4o",
+        "gpt-4o-mini",
+        "claude-sonnet-4-6",
+        "claude-haiku-4-5",
+    ]
+    .into_iter()
+    .map(|id| Counter::new(id, Options::default()).unwrap())
+    .collect();
+    let ranked = lexcount::compare_request(
+        &counters,
+        &requests[0],
+        lexcount::CompareOptions {
+            output_tokens: 200,
+            sort_by_cost: true,
+            only_fitting: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(ranked.len(), 4);
+    let costs: Vec<u128> = ranked
+        .iter()
+        .map(|r| {
+            r.cost_trillionths_usd
+                .as_deref()
+                .unwrap()
+                .parse::<u128>()
+                .unwrap()
+        })
+        .collect();
+    assert!(costs.windows(2).all(|w| w[0] <= w[1]));
+    assert_eq!(ranked[0].model, "gpt-4o-mini");
 }
 
 #[test]
