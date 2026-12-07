@@ -1,7 +1,7 @@
 //! Pure-Rust Hugging Face Unigram (Viterbi DP) counter for `tokenizer.json`
 //! (`BAAI/bge-m3`, `BAAI/bge-reranker-v2-m3`, `intfloat/multilingual-e5-large`).
 use crate::Error;
-use crate::backends::hf_bpe::{AddedFlags, AddedMatcher, RawAddedToken};
+use crate::backends::hf_bpe::{AddedFlags, AddedMatcher, PieceSet, RawAddedToken};
 use crate::backends::hf_metaspace_bpe::{
     NormStep, PrependScheme, RawNorm, apply_norm_steps, escape_spaces, parse_norm_steps,
 };
@@ -11,6 +11,7 @@ use std::borrow::Cow;
 const K_UNK_PENALTY: f64 = 10.0;
 const NONE_NODE: u32 = u32::MAX;
 const STACK_VITERBI_MAX: usize = 127;
+const VERIFIED_SINGLE_MAX_BYTES: usize = 32;
 const SP_BYTES: &[u8; 3] = "▁".as_bytes().first_chunk::<3>().unwrap();
 
 /// Compact flat byte trie for zero-allocation common-prefix search in Viterbi DP.
@@ -147,6 +148,7 @@ enum UnigramPreTok {
 
 pub(crate) struct HfUnigram {
     trie: ByteTrie,
+    verified_single: Option<PieceSet>,
     unk_id: u32,
     unk_score: f64,
     added_raw: Option<AddedMatcher>,
@@ -218,15 +220,56 @@ impl HfUnigram {
         let unk_score = min_score - K_UNK_PENALTY;
         let trie = ByteTrie::build(&parsed.model.vocab);
 
-        Ok(Some(Self {
+        let mut model = Self {
             trie,
+            verified_single: None,
             unk_id,
             unk_score,
             added_raw,
             added_normalized,
             norm_steps,
             pre_tok,
-        }))
+        };
+        #[cfg(feature = "parallel")]
+        let single_pieces: Vec<Vec<u8>> = {
+            use rayon::prelude::*;
+            parsed
+                .model
+                .vocab
+                .par_iter()
+                .filter_map(|(piece, _)| {
+                    let b = piece.as_bytes();
+                    if (2..=VERIFIED_SINGLE_MAX_BYTES).contains(&b.len())
+                        && model.viterbi_count_bytes_uncached(b) == 1
+                    {
+                        Some(b.to_vec())
+                    } else {
+                        None
+                    }
+                })
+                .collect()
+        };
+        #[cfg(not(feature = "parallel"))]
+        let single_pieces: Vec<Vec<u8>> = parsed
+            .model
+            .vocab
+            .iter()
+            .filter_map(|(piece, _)| {
+                let b = piece.as_bytes();
+                if (2..=VERIFIED_SINGLE_MAX_BYTES).contains(&b.len())
+                    && model.viterbi_count_bytes_uncached(b) == 1
+                {
+                    Some(b.to_vec())
+                } else {
+                    None
+                }
+            })
+            .collect();
+        if !single_pieces.is_empty() {
+            model.verified_single = Some(PieceSet::build(single_pieces)?);
+        }
+
+        Ok(Some(model))
     }
 
     pub(crate) fn count(&self, text: &str) -> u64 {
@@ -442,7 +485,24 @@ impl HfUnigram {
         self.viterbi_count_bytes(sentence.as_bytes())
     }
 
+    #[inline(always)]
     fn viterbi_count_bytes(&self, bytes: &[u8]) -> u64 {
+        let size = bytes.len();
+        if size == 0 {
+            return 0;
+        }
+        if size <= VERIFIED_SINGLE_MAX_BYTES
+            && self
+                .verified_single
+                .as_ref()
+                .is_some_and(|vs| vs.contains(bytes))
+        {
+            return 1;
+        }
+        self.viterbi_count_bytes_uncached(bytes)
+    }
+
+    fn viterbi_count_bytes_uncached(&self, bytes: &[u8]) -> u64 {
         let size = bytes.len();
         if size == 0 {
             return 0;

@@ -662,6 +662,10 @@ impl Counter {
         }
     }
 
+    pub(crate) fn is_span_newline_isolated(&self) -> bool {
+        matches!(self.engine.as_ref(), Engine::Bpe(_) | Engine::Ranked(_))
+    }
+
     pub(crate) fn budget_prefix_hint(
         &self,
         text: &str,

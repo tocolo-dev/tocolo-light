@@ -2,6 +2,7 @@
 //! BPE uses a heap of adjacent merges, with leftmost tie-breaking and frozen
 //! user-defined pieces. Normalization runs once before the first merge.
 use crate::Error;
+use crate::backends::hf_metaspace_bpe::visit_space_run_splits;
 use aho_corasick::{AhoCorasick, MatchKind};
 use sentencepiece_rs::{ModelType, PieceType, SentencePieceProcessor};
 use std::{borrow::Cow, cmp::Reverse, collections::BinaryHeap};
@@ -24,9 +25,12 @@ pub(crate) struct Processor {
     bpe_table: Option<PieceTable>,
     user_pieces: Option<AhoCorasick>,
     user_pieces_known: bool,
-    /// True when no user-defined piece contains `' '` or `'▁'`, so matching on raw text is
-    /// identical to matching on space-escaped text.
-    user_pieces_no_space: bool,
+    /// Space-free user-defined pieces (matched directly on raw text when `user_pieces_streamable`).
+    user_non_space: Option<AhoCorasick>,
+    /// Bitmask of pure `▁`-run lengths `2..=63` present as known `UserDefined` pieces.
+    user_sp_runs: u64,
+    /// True when every `UserDefined` piece is either space-free or a known pure `▁`-run (`2..=63`).
+    user_pieces_streamable: bool,
     identity_spaces: bool,
     byte_fallback: bool,
 }
@@ -144,6 +148,29 @@ impl PieceTable {
             sp_cross_prev,
             nl_isolated,
         };
+        #[cfg(feature = "parallel")]
+        {
+            use rayon::prelude::*;
+            let verified: Vec<usize> = (0..table.slots.len())
+                .into_par_iter()
+                .filter(|&slot_idx| {
+                    let slot = table.slots[slot_idx];
+                    if slot.offset == NONE || slot.score_key == NON_NORMAL_KEY {
+                        return false;
+                    }
+                    let len = (slot.len & LEN_MASK) as usize;
+                    if !(2..=VERIFIED_SINGLE_MAX_BYTES).contains(&len) {
+                        return false;
+                    }
+                    let start = slot.offset as usize;
+                    merges_to_single_known_token(&table, &table.arena[start..start + len])
+                })
+                .collect();
+            for slot_idx in verified {
+                table.slots[slot_idx].len |= VERIFIED_SINGLE_BIT;
+            }
+        }
+        #[cfg(not(feature = "parallel"))]
         for slot_idx in 0..table.slots.len() {
             let slot = table.slots[slot_idx];
             if slot.offset == NONE || slot.score_key == NON_NORMAL_KEY {
@@ -321,7 +348,36 @@ impl Processor {
         let user_pieces_known = bpe_table
             .as_ref()
             .is_some_and(|t| users.iter().all(|u| t.contains(u.as_bytes())));
-        let user_pieces_no_space = users.iter().all(|u| !u.contains(' ') && !u.contains('▁'));
+        let mut user_pieces_streamable = true;
+        let mut non_space_users = Vec::new();
+        let mut user_sp_runs = 0u64;
+        for &u in &users {
+            if !u.contains(' ') && !u.contains('▁') {
+                non_space_users.push(u);
+            } else if u.chars().all(|c| c == '▁') {
+                let count = u.len() / 3;
+                let known = bpe_table.as_ref().is_some_and(|t| t.contains(u.as_bytes()));
+                if (2..=63).contains(&count) && known {
+                    user_sp_runs |= 1u64 << count;
+                } else {
+                    user_pieces_streamable = false;
+                    break;
+                }
+            } else {
+                user_pieces_streamable = false;
+                break;
+            }
+        }
+        let user_non_space = if user_pieces_streamable && !non_space_users.is_empty() {
+            Some(
+                AhoCorasick::builder()
+                    .match_kind(MatchKind::LeftmostLongest)
+                    .build(non_space_users)
+                    .map_err(|e| Error::Artifact(e.to_string()))?,
+            )
+        } else {
+            None
+        };
         let user_pieces = if users.is_empty() {
             None
         } else {
@@ -340,7 +396,13 @@ impl Processor {
             bpe_table,
             user_pieces,
             user_pieces_known,
-            user_pieces_no_space,
+            user_non_space,
+            user_sp_runs: if user_pieces_streamable {
+                user_sp_runs
+            } else {
+                0
+            },
+            user_pieces_streamable,
             identity_spaces,
             byte_fallback,
         })
@@ -354,7 +416,7 @@ impl Processor {
         budget: u64,
     ) -> Option<(usize, Option<u64>)> {
         let table = self.bpe_table.as_ref()?;
-        if !self.identity_spaces || !self.user_pieces_no_space {
+        if !self.identity_spaces || !self.user_pieces_streamable {
             return None;
         }
         if text.is_empty() || budget == 0 {
@@ -372,27 +434,54 @@ impl Processor {
                              hit: &mut bool|
          -> bool {
             let mut cont = true;
-            for_each_streaming_raw_chunk(table, &text[span_start..span_end], |s, e| {
-                let Ok(ct) =
-                    self.count_raw_chunk(table, &text[span_start + s..span_start + e], was_unknown)
-                else {
-                    cont = false;
-                    return false;
-                };
-                if *tokens + ct <= budget {
-                    *tokens += ct;
-                    true
-                } else {
-                    *hit = true;
-                    cont = false;
-                    *cut = span_start + s;
-                    false
-                }
-            });
+            visit_space_run_splits(
+                &text[span_start..span_end],
+                self.user_sp_runs,
+                |is_run, rs, re| {
+                    if is_run {
+                        *was_unknown = false;
+                        if *tokens < budget {
+                            *tokens += 1;
+                            true
+                        } else {
+                            *hit = true;
+                            cont = false;
+                            *cut = span_start + rs;
+                            false
+                        }
+                    } else {
+                        let base = span_start + rs;
+                        for_each_streaming_raw_chunk(
+                            table,
+                            &text[base..span_start + re],
+                            |s, e| {
+                                let Ok(ct) = self.count_raw_chunk(
+                                    table,
+                                    &text[base + s..base + e],
+                                    was_unknown,
+                                ) else {
+                                    cont = false;
+                                    return false;
+                                };
+                                if *tokens + ct <= budget {
+                                    *tokens += ct;
+                                    true
+                                } else {
+                                    *hit = true;
+                                    cont = false;
+                                    *cut = base + s;
+                                    false
+                                }
+                            },
+                        );
+                        cont
+                    }
+                },
+            );
             cont
         };
         let mut cursor = 0usize;
-        if let Some(matcher) = &self.user_pieces {
+        if let Some(matcher) = &self.user_non_space {
             for m in matcher.find_iter(text.as_bytes()) {
                 if m.start() > cursor
                     && !step_raw_span(
@@ -453,16 +542,15 @@ impl Processor {
                 .map(|x| x.len() as u64)
                 .map_err(|e| Error::Tokenization(e.to_string()));
         };
-        if self.identity_spaces && self.user_pieces_no_space {
+        if self.identity_spaces && self.user_pieces_streamable {
             if text.is_empty() {
                 return Ok(0);
             }
-            // Fast zero-allocation streaming `' '` -> `'▁'` path when safe.
             let raw_bytes = text.as_bytes();
             let mut total = 0u64;
             let mut was_unknown = false;
             let mut cursor = 0usize;
-            if let Some(matcher) = &self.user_pieces {
+            if let Some(matcher) = &self.user_non_space {
                 for m in matcher.find_iter(raw_bytes) {
                     if m.start() > cursor {
                         total += self.count_streaming_raw_span(
@@ -581,18 +669,64 @@ impl Processor {
         span: &str,
         was_unknown: &mut bool,
     ) -> Result<u64, Error> {
+        #[cfg(feature = "parallel")]
+        if table.nl_isolated && self.byte_fallback && span.len() >= 262_144 {
+            use rayon::prelude::*;
+            let splits = crate::backends::hf_metaspace_bpe::find_safe_nl_splits(span);
+            if splits.len() >= 3 {
+                *was_unknown = false;
+                return splits
+                    .windows(2)
+                    .collect::<Vec<_>>()
+                    .into_par_iter()
+                    .try_fold(
+                        || 0u64,
+                        |acc, w| {
+                            let mut local_unk = false;
+                            Ok(acc
+                                + self.count_streaming_raw_span_serial(
+                                    table,
+                                    &span[w[0]..w[1]],
+                                    &mut local_unk,
+                                )?)
+                        },
+                    )
+                    .try_reduce(|| 0u64, |a, b| Ok(a + b));
+            }
+        }
+        self.count_streaming_raw_span_serial(table, span, was_unknown)
+    }
+
+    fn count_streaming_raw_span_serial(
+        &self,
+        table: &PieceTable,
+        span: &str,
+        was_unknown: &mut bool,
+    ) -> Result<u64, Error> {
         let mut total = 0u64;
         let mut err: Option<Error> = None;
-        for_each_streaming_raw_chunk(table, span, |s, e| {
-            match self.count_raw_chunk(table, &span[s..e], was_unknown) {
-                Ok(c) => {
-                    total += c;
-                    true
-                }
-                Err(e) => {
-                    err = Some(e);
-                    false
-                }
+        visit_space_run_splits(span, self.user_sp_runs, |is_run, rs, re| {
+            if is_run {
+                *was_unknown = false;
+                total += 1;
+                true
+            } else {
+                let sub = &span[rs..re];
+                let mut ok = true;
+                for_each_streaming_raw_chunk(table, sub, |s, e| {
+                    match self.count_raw_chunk(table, &sub[s..e], was_unknown) {
+                        Ok(c) => {
+                            total += c;
+                            true
+                        }
+                        Err(e) => {
+                            err = Some(e);
+                            ok = false;
+                            false
+                        }
+                    }
+                });
+                ok
             }
         });
         if let Some(e) = err {
@@ -1134,10 +1268,13 @@ mod tests {
                 let global = proc.count_large_chunk(table, &norm, &mut u2).unwrap();
                 assert_eq!(fast, global, "{repo} mismatch on {text:?}");
                 assert_eq!(u1, u2, "{repo} was_unknown mismatch on {text:?}");
-                if proc.user_pieces.is_none() {
-                    let streamed = proc.count(text).unwrap();
-                    assert_eq!(streamed, global, "{repo} streaming mismatch on {text:?}");
-                }
+                let sp_ref = SentencePieceProcessor::from_serialized_model(&bytes).unwrap();
+                let streamed = proc.count(text).unwrap();
+                let sp_expected = sp_ref.encode_to_ids(text).unwrap().len() as u64;
+                assert_eq!(
+                    streamed, sp_expected,
+                    "{repo} streaming vs spm mismatch on {text:?}"
+                );
             }
         }
     }

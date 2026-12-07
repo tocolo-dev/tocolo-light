@@ -67,6 +67,17 @@ fn main() -> Result<(), lexcount::Error> {
         );
     }
 
+    let doc_1m = format!("{ascii_short}\n").repeat(12_500); // ~1.04 MB
+    let d_1m = bench(3, 15, || {
+        std::hint::black_box(gpt4o.text_tokens(&doc_1m).unwrap());
+    });
+    println!(
+        "| `gpt-4o` single 1 MB doc (parallel={}) | {:.2} ms | {:.1} MiB/s intra-doc |",
+        cfg!(feature = "parallel"),
+        d_1m.as_secs_f64() * 1e3,
+        (doc_1m.len() as f64 / (1024.0 * 1024.0)) / d_1m.as_secs_f64()
+    );
+
     let d_batch = bench(3, 15, || {
         std::hint::black_box(gpt4o.text_batch(&batch_1024).unwrap());
     });

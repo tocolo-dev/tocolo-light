@@ -8,8 +8,8 @@
 use crate::Error;
 use crate::backends::bpe::{
     AsciiFastPath, CoreBPE, DigitMode, GPT2_BYTELEVEL_PAT_STR, deepseek_stage2_ascii_next_safe,
-    gpt2_bytelevel_ascii_next_safe, leading_contraction_ascii_next_safe, o200k_ascii_next_safe,
-    split_case_ascii_next_safe,
+    gpt2_bytelevel_ascii_next_safe, hot_short_index, leading_contraction_ascii_next_safe,
+    o200k_ascii_next_safe, pack_short_7, scan_utf8_fast_path, split_case_ascii_next_safe,
 };
 use aho_corasick::{AhoCorasick, MatchKind};
 use fancy_regex::Regex;
@@ -110,6 +110,8 @@ pub(crate) struct PieceSet {
     slots: Vec<PieceSlot>,
     mask: usize,
     max_len: usize,
+    /// L1-resident 32 KB direct-mapped cache for frequent `2..=7` byte pieces.
+    hot_short: Box<[u64; 4096]>,
 }
 
 #[derive(Clone, Copy)]
@@ -132,8 +134,13 @@ impl PieceSet {
         let total_bytes: usize = pieces.iter().map(Vec::len).sum();
         let mut arena = Vec::with_capacity(total_bytes);
         let mut max_len = 0usize;
+        let mut hot_short = Box::new([0u64; 4096]);
         for piece in pieces {
             max_len = max_len.max(piece.len());
+            if (2..=7).contains(&piece.len()) {
+                let packed = pack_short_7(&piece);
+                hot_short[hot_short_index(packed)] = packed;
+            }
             let mut idx = hash_bytes(&piece) & mask;
             let mut exists = false;
             while slots[idx].offset != EMPTY_OFFSET {
@@ -162,16 +169,24 @@ impl PieceSet {
             slots,
             mask,
             max_len,
+            hot_short,
         })
     }
 
     #[inline(always)]
     pub(crate) fn contains(&self, bytes: &[u8]) -> bool {
-        if bytes.len() > self.max_len {
+        let len = bytes.len();
+        if len > self.max_len {
             return false;
         }
+        if (2..=7).contains(&len) {
+            let packed = pack_short_7(bytes);
+            if self.hot_short[hot_short_index(packed)] == packed {
+                return true;
+            }
+        }
         let mut idx = hash_bytes(bytes) & self.mask;
-        let target_len = bytes.len() as u32;
+        let target_len = len as u32;
         loop {
             let slot = self.slots[idx];
             if slot.offset == EMPTY_OFFSET {
@@ -179,7 +194,7 @@ impl PieceSet {
             }
             if slot.len == target_len {
                 let start = slot.offset as usize;
-                if &self.arena[start..start + bytes.len()] == bytes {
+                if &self.arena[start..start + len] == bytes {
                     return true;
                 }
             }
@@ -467,23 +482,55 @@ impl ByteLevelBpe {
         let merges = MergeTable::build(merge_entries);
         let ignore_merges = parsed.model.ignore_merges.unwrap_or(false);
         let whole_vocab = {
-            let mut decoded_pieces = Vec::with_capacity(parsed.model.vocab.len());
-            for key in parsed.model.vocab.keys() {
-                if let Some(raw) = decode_gpt2_bytes(key, &u2b) {
-                    if ignore_merges {
-                        if raw.len() >= 2 {
-                            decoded_pieces.push(raw);
-                        }
-                    } else if raw.len() >= 3
-                        && raw.len() <= VERIFIED_SINGLE_MAX_BYTES
-                        && raw.iter().all(|&b| byte_ids[b as usize] != u32::MAX)
-                        && merge_small_count(&byte_ids, &merges, &raw) == 1
-                    {
-                        // Exact 1-token shortcut: verified to merge to 1 token under `merges`.
-                        decoded_pieces.push(raw);
-                    }
+            let decoded_pieces: Vec<Vec<u8>> = if ignore_merges {
+                parsed
+                    .model
+                    .vocab
+                    .keys()
+                    .filter_map(|key| {
+                        let raw = decode_gpt2_bytes(key, &u2b)?;
+                        (raw.len() >= 2).then_some(raw)
+                    })
+                    .collect()
+            } else {
+                #[cfg(feature = "parallel")]
+                {
+                    use rayon::prelude::*;
+                    let keys: Vec<&String> = parsed.model.vocab.keys().collect();
+                    keys.par_iter()
+                        .filter_map(|key| {
+                            let raw = decode_gpt2_bytes(key, &u2b)?;
+                            if (3..=VERIFIED_SINGLE_MAX_BYTES).contains(&raw.len())
+                                && raw.iter().all(|&b| byte_ids[b as usize] != u32::MAX)
+                                && merge_small_count(&byte_ids, &merges, &raw) == 1
+                            {
+                                Some(raw)
+                            } else {
+                                None
+                            }
+                        })
+                        .collect()
                 }
-            }
+                #[cfg(not(feature = "parallel"))]
+                {
+                    parsed
+                        .model
+                        .vocab
+                        .keys()
+                        .filter_map(|key| {
+                            let raw = decode_gpt2_bytes(key, &u2b)?;
+                            if (3..=VERIFIED_SINGLE_MAX_BYTES).contains(&raw.len())
+                                && raw.iter().all(|&b| byte_ids[b as usize] != u32::MAX)
+                                && merge_small_count(&byte_ids, &merges, &raw) == 1
+                            {
+                                Some(raw)
+                            } else {
+                                None
+                            }
+                        })
+                        .collect()
+                }
+            };
             if decoded_pieces.is_empty() {
                 None
             } else {
@@ -747,6 +794,31 @@ impl ByteLevelBpe {
         if text.is_empty() {
             return 0;
         }
+        #[cfg(feature = "parallel")]
+        if text.len() >= 262_144
+            && matches!(
+                self.stages.as_slice(),
+                [PreTokStage::Split { fast_ascii, .. }] if *fast_ascii != AsciiFastPath::None
+            )
+        {
+            use rayon::prelude::*;
+            let splits = crate::backends::bpe::find_safe_bpe_splits(text);
+            if splits.len() >= 3 {
+                return splits
+                    .windows(2)
+                    .collect::<Vec<_>>()
+                    .into_par_iter()
+                    .map(|w| self.count_pretokenized_serial(&text[w[0]..w[1]]))
+                    .sum();
+            }
+        }
+        self.count_pretokenized_serial(text)
+    }
+
+    fn count_pretokenized_serial(&self, text: &str) -> u64 {
+        if text.is_empty() {
+            return 0;
+        }
         // Fast monomorphized single-Split path (covers Llama 3/4, Qwen 2.5/3, GLM, Phi-4, etc.).
         if let [
             PreTokStage::Split {
@@ -761,38 +833,57 @@ impl ByteLevelBpe {
                     contractions: true,
                     digits: DigitMode::UpTo3,
                     slash_after_punct: true,
-                } => self.count_scanned(text, regex, *isolated_gaps, o200k_ascii_next_safe),
+                    split_han: false,
+                } => self.count_scanned(
+                    text,
+                    regex,
+                    *fast_ascii,
+                    *isolated_gaps,
+                    o200k_ascii_next_safe,
+                ),
                 AsciiFastPath::SplitCase {
                     contractions,
                     digits,
                     slash_after_punct,
-                } => self.count_scanned(text, regex, *isolated_gaps, |s, p| {
+                    ..
+                } => self.count_scanned(text, regex, *fast_ascii, *isolated_gaps, |s, p| {
                     split_case_ascii_next_safe(s, p, contractions, digits, slash_after_punct)
                 }),
                 AsciiFastPath::LeadingContraction {
                     digits: DigitMode::UpTo3,
                     eof_ws_first: false,
-                } => self.count_scanned(text, regex, *isolated_gaps, |s, p| {
+                    ..
+                } => self.count_scanned(text, regex, *fast_ascii, *isolated_gaps, |s, p| {
                     leading_contraction_ascii_next_safe(s, p, DigitMode::UpTo3, false)
                 }),
                 AsciiFastPath::LeadingContraction {
                     digits: DigitMode::Single,
                     eof_ws_first: false,
-                } => self.count_scanned(text, regex, *isolated_gaps, |s, p| {
+                    ..
+                } => self.count_scanned(text, regex, *fast_ascii, *isolated_gaps, |s, p| {
                     leading_contraction_ascii_next_safe(s, p, DigitMode::Single, false)
                 }),
                 AsciiFastPath::LeadingContraction {
                     digits,
                     eof_ws_first,
-                } => self.count_scanned(text, regex, *isolated_gaps, |s, p| {
+                    ..
+                } => self.count_scanned(text, regex, *fast_ascii, *isolated_gaps, |s, p| {
                     leading_contraction_ascii_next_safe(s, p, digits, eof_ws_first)
                 }),
-                AsciiFastPath::DeepSeekStage2 => {
-                    self.count_scanned(text, regex, *isolated_gaps, deepseek_stage2_ascii_next_safe)
-                }
-                AsciiFastPath::Gpt2ByteLevel => {
-                    self.count_scanned(text, regex, *isolated_gaps, gpt2_bytelevel_ascii_next_safe)
-                }
+                AsciiFastPath::DeepSeekStage2 => self.count_scanned(
+                    text,
+                    regex,
+                    *fast_ascii,
+                    *isolated_gaps,
+                    deepseek_stage2_ascii_next_safe,
+                ),
+                AsciiFastPath::Gpt2ByteLevel => self.count_scanned(
+                    text,
+                    regex,
+                    *fast_ascii,
+                    *isolated_gaps,
+                    gpt2_bytelevel_ascii_next_safe,
+                ),
                 AsciiFastPath::None => self.count_regex_fallback(text, regex, *isolated_gaps),
             };
         }
@@ -809,6 +900,7 @@ impl ByteLevelBpe {
         &self,
         text: &str,
         regex: &Regex,
+        fast_ascii: AsciiFastPath,
         isolated_gaps: bool,
         scan: impl Fn(&[u8], usize) -> Option<usize>,
     ) -> u64 {
@@ -816,7 +908,9 @@ impl ByteLevelBpe {
         let mut pos = 0usize;
         let mut total = 0u64;
         while pos < bytes.len() {
-            if let Some(end) = scan(bytes, pos) {
+            if let Some(end) =
+                scan(bytes, pos).or_else(|| scan_utf8_fast_path(fast_ascii, text, pos))
+            {
                 total += self.count_piece(&bytes[pos..end]) as u64;
                 pos = end;
             } else {
@@ -1215,6 +1309,7 @@ fn visit_stages(
                             contractions,
                             digits,
                             slash_after_punct,
+                            ..
                         } => split_case_ascii_next_safe(
                             bytes,
                             pos,
@@ -1225,13 +1320,15 @@ fn visit_stages(
                         AsciiFastPath::LeadingContraction {
                             digits,
                             eof_ws_first,
+                            ..
                         } => leading_contraction_ascii_next_safe(bytes, pos, digits, eof_ws_first),
                         AsciiFastPath::DeepSeekStage2 => {
                             deepseek_stage2_ascii_next_safe(bytes, pos)
                         }
                         AsciiFastPath::Gpt2ByteLevel => gpt2_bytelevel_ascii_next_safe(bytes, pos),
                         AsciiFastPath::None => None,
-                    };
+                    }
+                    .or_else(|| scan_utf8_fast_path(*fast_ascii, text, pos));
                     if let Some(end) = scanned {
                         if !emit(pos, end) {
                             return false;

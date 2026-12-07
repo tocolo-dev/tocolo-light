@@ -8,6 +8,7 @@ use fancy_regex::Regex;
 use rustc_hash::FxHashMap;
 #[cfg(feature = "bundled-openai")]
 use std::sync::LazyLock;
+use unicode_general_category::{GeneralCategory, get_general_category};
 
 pub(crate) type Rank = u32;
 
@@ -86,11 +87,34 @@ impl Slot {
     };
 }
 
+const HOT_SHORT_SIZE: usize = 4096;
+const HOT_SHORT_MASK: usize = HOT_SHORT_SIZE - 1;
+
+/// Pack a `2..=7` byte piece losslessly into a non-zero `u64` (`len` in low byte, bytes above).
+#[inline(always)]
+pub(crate) fn pack_short_7(bytes: &[u8]) -> u64 {
+    let mut v = bytes.len() as u64;
+    for (i, &b) in bytes.iter().enumerate() {
+        v |= u64::from(b) << ((i + 1) * 8);
+    }
+    v
+}
+
+#[inline(always)]
+pub(crate) fn hot_short_index(packed: u64) -> usize {
+    let h = packed.wrapping_mul(0x517c_c1b7_2722_0a95);
+    ((h ^ (h >> 33)) as usize) & HOT_SHORT_MASK
+}
+
 /// Compact open-addressed table mapping byte slices in a single flat arena to BPE ranks.
 struct RankTable {
     arena: Vec<u8>,
     slots: Vec<Slot>,
     mask: usize,
+    /// L1-resident 32 KB direct-mapped cache of frequent `2..=7` byte single-token pieces.
+    hot_short: Box<[u64; HOT_SHORT_SIZE]>,
+    /// True when all 256 single bytes are present as valid 1-token entries.
+    all_single_bytes: bool,
     /// Optional O(1) rank -> token byte length table for contiguous dense vocabularies.
     dense_lengths: Vec<u16>,
     /// Fallback rank -> byte length for sparse custom vocabularies.
@@ -106,8 +130,15 @@ impl RankTable {
         let mut dense_lengths = vec![0u16; count];
         let mut sparse_lengths = FxHashMap::default();
         let mut dense_ok = count > 0;
+        let mut seen_single = [false; 256];
+        let mut hot_candidates: Vec<(Rank, u64)> = Vec::with_capacity(HOT_SHORT_SIZE);
 
         for (bytes, rank) in entries {
+            if bytes.len() == 1 {
+                seen_single[bytes[0] as usize] = true;
+            } else if (2..=7).contains(&bytes.len()) && rank < 8192 {
+                hot_candidates.push((rank, pack_short_7(bytes)));
+            }
             let offset = arena.len() as u32;
             let len = bytes.len() as u16;
             arena.extend_from_slice(bytes);
@@ -145,13 +176,38 @@ impl RankTable {
             }
         }
 
+        // Insert highest-rank first so lowest-rank (most frequent) tokens win direct-mapped slots.
+        hot_candidates.sort_unstable_by_key(|a| std::cmp::Reverse(a.0));
+        let mut hot_short = Box::new([0u64; HOT_SHORT_SIZE]);
+        for (_, packed) in hot_candidates {
+            hot_short[hot_short_index(packed)] = packed;
+        }
+        let all_single_bytes = seen_single.iter().all(|&v| v);
+
         Self {
             arena,
             slots,
             mask,
+            hot_short,
+            all_single_bytes,
             dense_lengths,
             sparse_lengths,
         }
+    }
+
+    #[inline(always)]
+    fn is_single_token_fast(&self, bytes: &[u8]) -> bool {
+        let len = bytes.len();
+        if len <= 1 && self.all_single_bytes {
+            return true;
+        }
+        if (2..=7).contains(&len) {
+            let packed = pack_short_7(bytes);
+            if self.hot_short[hot_short_index(packed)] == packed {
+                return true;
+            }
+        }
+        self.get(bytes).is_some()
     }
 
     #[inline]
@@ -204,15 +260,17 @@ pub(crate) enum AsciiFastPath {
         contractions: bool,
         digits: DigitMode,
         slash_after_punct: bool,
+        split_han: bool,
     },
     /// cl100k-style leading-contraction word rules (OpenAI cl100k, Qwen, Llama 3/4).
     LeadingContraction {
         digits: DigitMode,
         eof_ws_first: bool,
+        include_marks: bool,
     },
     /// DeepSeek R1/V3/V4, Tencent Hy4, and ERNIE-5.5 stage-2 pattern.
     DeepSeekStage2,
-    /// Standard GPT-2 ByteLevel `use_regex=true` pattern (Cohere Aya/Command-A, Whisper).
+    /// Standard GPT-2 ByteLevel `use_regex=true` pattern (Cohere Aya/Command-A, Whisper, Granite).
     Gpt2ByteLevel,
 }
 
@@ -231,33 +289,45 @@ impl CoreBPE {
                 contractions: true,
                 digits: DigitMode::UpTo3,
                 slash_after_punct: true,
+                split_han: false,
             },
             KIMI_PAT_STR => AsciiFastPath::SplitCase {
                 contractions: true,
                 digits: DigitMode::UpTo3,
                 slash_after_punct: false,
+                split_han: true,
             },
             TEKKEN_V7_PAT_STR => AsciiFastPath::SplitCase {
                 contractions: false,
                 digits: DigitMode::Single,
                 slash_after_punct: true,
+                split_han: false,
             },
             TEKKEN_LARGE4_PAT_STR => AsciiFastPath::SplitCase {
                 contractions: false,
                 digits: DigitMode::RightGroup3,
                 slash_after_punct: true,
+                split_han: false,
             },
             CL100K_BASE_PAT_STR => AsciiFastPath::LeadingContraction {
                 digits: DigitMode::UpTo3,
                 eof_ws_first: true,
+                include_marks: false,
             },
             LLAMA3_PAT_STR => AsciiFastPath::LeadingContraction {
                 digits: DigitMode::UpTo3,
                 eof_ws_first: false,
+                include_marks: false,
             },
-            QWEN_7B_PAT_STR | QWEN_4_PAT_STR => AsciiFastPath::LeadingContraction {
+            QWEN_7B_PAT_STR => AsciiFastPath::LeadingContraction {
                 digits: DigitMode::Single,
                 eof_ws_first: false,
+                include_marks: false,
+            },
+            QWEN_4_PAT_STR => AsciiFastPath::LeadingContraction {
+                digits: DigitMode::Single,
+                eof_ws_first: false,
+                include_marks: true,
             },
             DEEPSEEK_STAGE2_PAT_STR | DEEPSEEK_STAGE2_LITERAL_PAT_STR => {
                 AsciiFastPath::DeepSeekStage2
@@ -331,6 +401,26 @@ impl CoreBPE {
         if text.is_empty() {
             return 0;
         }
+        #[cfg(feature = "parallel")]
+        if self.fast_ascii != AsciiFastPath::None && text.len() >= 262_144 {
+            use rayon::prelude::*;
+            let splits = find_safe_bpe_splits(text);
+            if splits.len() >= 3 {
+                return splits
+                    .windows(2)
+                    .collect::<Vec<_>>()
+                    .into_par_iter()
+                    .map(|w| self.count_ordinary_serial(&text[w[0]..w[1]]))
+                    .sum();
+            }
+        }
+        self.count_ordinary_serial(text)
+    }
+
+    fn count_ordinary_serial(&self, text: &str) -> usize {
+        if text.is_empty() {
+            return 0;
+        }
         // Dispatch once per call; the hottest OpenAI configurations get monomorphized
         // scanners with their pattern flags folded in as compile-time constants.
         match self.fast_ascii {
@@ -338,11 +428,13 @@ impl CoreBPE {
                 contractions: true,
                 digits: DigitMode::UpTo3,
                 slash_after_punct: true,
+                split_han: false,
             } => return self.count_scanned(text, o200k_ascii_next_safe),
             AsciiFastPath::SplitCase {
                 contractions,
                 digits,
                 slash_after_punct,
+                ..
             } => {
                 return self.count_scanned(text, |s, p| {
                     split_case_ascii_next_safe(s, p, contractions, digits, slash_after_punct)
@@ -351,6 +443,7 @@ impl CoreBPE {
             AsciiFastPath::LeadingContraction {
                 digits: DigitMode::UpTo3,
                 eof_ws_first: true,
+                ..
             } => {
                 return self.count_scanned(text, |s, p| {
                     leading_contraction_ascii_next_safe(s, p, DigitMode::UpTo3, true)
@@ -359,6 +452,7 @@ impl CoreBPE {
             AsciiFastPath::LeadingContraction {
                 digits,
                 eof_ws_first,
+                ..
             } => {
                 return self.count_scanned(text, |s, p| {
                     leading_contraction_ascii_next_safe(s, p, digits, eof_ws_first)
@@ -378,7 +472,7 @@ impl CoreBPE {
                 break;
             };
             let piece = m.as_str().as_bytes();
-            if self.table.get(piece).is_some() {
+            if self.table.is_single_token_fast(piece) {
                 total += 1;
             } else {
                 total += self.merge_count(piece);
@@ -387,21 +481,22 @@ impl CoreBPE {
         total
     }
 
-    /// Fast-path loop: scan verified ASCII pieces inline and fall back to the regex only
-    /// where a piece touches non-ASCII bytes.
+    /// Fast-path loop: scan verified ASCII pieces inline, then pure-Rust UTF-8 scanner,
+    /// falling back to `fancy_regex` only for specialized patterns (e.g. Kimi Han).
     #[inline(always)]
     fn count_scanned(&self, text: &str, scan: impl Fn(&[u8], usize) -> Option<usize>) -> usize {
         let bytes = text.as_bytes();
         let mut pos = 0usize;
         let mut total = 0usize;
         while pos < bytes.len() {
-            let end =
-                scan(bytes, pos).unwrap_or_else(|| match self.regex.find_from_pos(text, pos) {
+            let end = scan(bytes, pos)
+                .or_else(|| scan_utf8_fast_path(self.fast_ascii, text, pos))
+                .unwrap_or_else(|| match self.regex.find_from_pos(text, pos) {
                     Ok(Some(m)) if m.start() == pos => m.end(),
                     _ => text.ceil_char_boundary(pos + 1),
                 });
             let piece = &bytes[pos..end];
-            if self.table.get(piece).is_some() {
+            if self.table.is_single_token_fast(piece) {
                 total += 1;
             } else {
                 total += self.merge_count(piece);
@@ -441,11 +536,13 @@ impl CoreBPE {
                 contractions: true,
                 digits: DigitMode::UpTo3,
                 slash_after_punct: true,
+                split_han: false,
             } => return self.encode_scanned(text, o200k_ascii_next_safe),
             AsciiFastPath::SplitCase {
                 contractions,
                 digits,
                 slash_after_punct,
+                ..
             } => {
                 return self.encode_scanned(text, |s, p| {
                     split_case_ascii_next_safe(s, p, contractions, digits, slash_after_punct)
@@ -454,6 +551,7 @@ impl CoreBPE {
             AsciiFastPath::LeadingContraction {
                 digits: DigitMode::UpTo3,
                 eof_ws_first: true,
+                ..
             } => {
                 return self.encode_scanned(text, |s, p| {
                     leading_contraction_ascii_next_safe(s, p, DigitMode::UpTo3, true)
@@ -462,6 +560,7 @@ impl CoreBPE {
             AsciiFastPath::LeadingContraction {
                 digits,
                 eof_ws_first,
+                ..
             } => {
                 return self.encode_scanned(text, |s, p| {
                     leading_contraction_ascii_next_safe(s, p, digits, eof_ws_first)
@@ -500,8 +599,9 @@ impl CoreBPE {
         let mut out = Vec::with_capacity(bytes.len() / 3 + 4);
         let mut pos = 0usize;
         while pos < bytes.len() {
-            let end =
-                scan(bytes, pos).unwrap_or_else(|| match self.regex.find_from_pos(text, pos) {
+            let end = scan(bytes, pos)
+                .or_else(|| scan_utf8_fast_path(self.fast_ascii, text, pos))
+                .unwrap_or_else(|| match self.regex.find_from_pos(text, pos) {
                     Ok(Some(m)) if m.start() == pos => m.end(),
                     _ => text.ceil_char_boundary(pos + 1),
                 });
@@ -533,7 +633,7 @@ impl CoreBPE {
         let mut out = Vec::with_capacity(text.len() / 3 + 4);
         self.for_each_piece(text, |start, end| {
             let piece = &text.as_bytes()[start..end];
-            if self.table.get(piece).is_some() {
+            if self.table.is_single_token_fast(piece) {
                 out.push(start..end);
             } else {
                 self.merge_spans(start, piece, &mut out);
@@ -554,7 +654,7 @@ impl CoreBPE {
         let mut hit_budget = false;
         self.for_each_piece(text, |start, end| {
             let piece = &text.as_bytes()[start..end];
-            let piece_tokens = if self.table.get(piece).is_some() {
+            let piece_tokens = if self.table.is_single_token_fast(piece) {
                 1
             } else {
                 self.merge_count(piece)
@@ -588,11 +688,13 @@ impl CoreBPE {
                 contractions: true,
                 digits: DigitMode::UpTo3,
                 slash_after_punct: true,
+                split_han: false,
             } => self.for_each_scanned(text, o200k_ascii_next_safe, f),
             AsciiFastPath::SplitCase {
                 contractions,
                 digits,
                 slash_after_punct,
+                ..
             } => self.for_each_scanned(
                 text,
                 |s, p| split_case_ascii_next_safe(s, p, contractions, digits, slash_after_punct),
@@ -601,6 +703,7 @@ impl CoreBPE {
             AsciiFastPath::LeadingContraction {
                 digits: DigitMode::UpTo3,
                 eof_ws_first: true,
+                ..
             } => self.for_each_scanned(
                 text,
                 |s, p| leading_contraction_ascii_next_safe(s, p, DigitMode::UpTo3, true),
@@ -609,6 +712,7 @@ impl CoreBPE {
             AsciiFastPath::LeadingContraction {
                 digits,
                 eof_ws_first,
+                ..
             } => self.for_each_scanned(
                 text,
                 |s, p| leading_contraction_ascii_next_safe(s, p, digits, eof_ws_first),
@@ -643,8 +747,9 @@ impl CoreBPE {
         let bytes = text.as_bytes();
         let mut pos = 0usize;
         while pos < bytes.len() {
-            let end =
-                scan(bytes, pos).unwrap_or_else(|| match self.regex.find_from_pos(text, pos) {
+            let end = scan(bytes, pos)
+                .or_else(|| scan_utf8_fast_path(self.fast_ascii, text, pos))
+                .unwrap_or_else(|| match self.regex.find_from_pos(text, pos) {
                     Ok(Some(m)) if m.start() == pos => m.end(),
                     _ => text.ceil_char_boundary(pos + 1),
                 });
@@ -853,6 +958,42 @@ fn is_ascii_ws(b: u8) -> bool {
     matches!(b, b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c)
 }
 
+/// Find mathematically proven zero-crossing split boundaries for intra-document BPE parallelism.
+/// At `bytes[pos - 1] == b'\n'` followed by a non-whitespace, non-`'/'` ASCII byte, no branch of
+/// any supported BPE regex (`o200k`, `cl100k`, `llama3`, `qwen`, `tekken`, `kimi`, `deepseek`,
+/// `gpt2`) can match across `pos`.
+#[cfg(feature = "parallel")]
+pub(crate) fn find_safe_bpe_splits(text: &str) -> Vec<usize> {
+    let n = text.len();
+    let threads = rayon::current_num_threads().clamp(2, 16);
+    let target_chunk = (n / threads).max(65_536);
+    let bytes = text.as_bytes();
+    let mut splits = Vec::with_capacity(threads + 1);
+    splits.push(0);
+    let mut next_target = target_chunk;
+    while next_target + 32_768 < n {
+        let mut pos = next_target;
+        let limit = (next_target + 32_768).min(n - 1);
+        let mut found = None;
+        while pos < limit {
+            let b = bytes[pos];
+            if bytes[pos - 1] == b'\n' && b < 0x80 && !is_ascii_ws(b) && b != b'/' {
+                found = Some(pos);
+                break;
+            }
+            pos += 1;
+        }
+        if let Some(cut) = found {
+            splits.push(cut);
+            next_target = cut + target_chunk;
+        } else {
+            next_target += target_chunk;
+        }
+    }
+    splits.push(n);
+    splits
+}
+
 #[inline]
 fn match_contraction(s: &[u8], i: usize) -> usize {
     if i + 1 >= s.len() || s[i] != b'\'' {
@@ -906,21 +1047,25 @@ fn scan_digits_safe(s: &[u8], pos: usize, mode: DigitMode) -> Option<usize> {
 /// Inkling patterns (test-only; `count_ordinary` dispatches once per call instead).
 #[cfg(test)]
 #[inline]
-fn scan_ascii_piece(mode: AsciiFastPath, s: &[u8], pos: usize) -> Option<usize> {
-    match mode {
+fn scan_ascii_piece(mode: AsciiFastPath, text: &str, pos: usize) -> Option<usize> {
+    let s = text.as_bytes();
+    let ascii = match mode {
         AsciiFastPath::SplitCase {
             contractions,
             digits,
             slash_after_punct,
+            ..
         } => split_case_ascii_next_safe(s, pos, contractions, digits, slash_after_punct),
         AsciiFastPath::LeadingContraction {
             digits,
             eof_ws_first,
+            ..
         } => leading_contraction_ascii_next_safe(s, pos, digits, eof_ws_first),
         AsciiFastPath::DeepSeekStage2 => deepseek_stage2_ascii_next_safe(s, pos),
         AsciiFastPath::Gpt2ByteLevel => gpt2_bytelevel_ascii_next_safe(s, pos),
         AsciiFastPath::None => None,
-    }
+    };
+    ascii.or_else(|| scan_utf8_fast_path(mode, text, pos))
 }
 
 /// Public crate helper so `inkling::Encoder` shares the exact same verified o200k ASCII scanner.
@@ -1230,6 +1375,473 @@ fn scan_ws_safe(s: &[u8], pos: usize, eof_ws_first: bool) -> Option<usize> {
     Some(ws_end.max(pos + 1))
 }
 
+#[inline(always)]
+fn is_uni_letter(c: char) -> bool {
+    matches!(
+        get_general_category(c),
+        GeneralCategory::UppercaseLetter
+            | GeneralCategory::LowercaseLetter
+            | GeneralCategory::TitlecaseLetter
+            | GeneralCategory::ModifierLetter
+            | GeneralCategory::OtherLetter
+    )
+}
+
+#[inline(always)]
+fn is_uni_mark(c: char) -> bool {
+    matches!(
+        get_general_category(c),
+        GeneralCategory::NonspacingMark
+            | GeneralCategory::SpacingMark
+            | GeneralCategory::EnclosingMark
+    )
+}
+
+#[inline(always)]
+fn is_uni_number(c: char) -> bool {
+    matches!(
+        get_general_category(c),
+        GeneralCategory::DecimalNumber
+            | GeneralCategory::LetterNumber
+            | GeneralCategory::OtherNumber
+    )
+}
+
+#[inline(always)]
+fn is_uni_punct_or_sym(c: char) -> bool {
+    matches!(
+        get_general_category(c),
+        GeneralCategory::ConnectorPunctuation
+            | GeneralCategory::DashPunctuation
+            | GeneralCategory::OpenPunctuation
+            | GeneralCategory::ClosePunctuation
+            | GeneralCategory::InitialPunctuation
+            | GeneralCategory::FinalPunctuation
+            | GeneralCategory::OtherPunctuation
+            | GeneralCategory::MathSymbol
+            | GeneralCategory::CurrencySymbol
+            | GeneralCategory::ModifierSymbol
+            | GeneralCategory::OtherSymbol
+    )
+}
+
+#[inline(always)]
+fn next_char_at(text: &str, pos: usize) -> Option<(char, usize)> {
+    let c = text[pos..].chars().next()?;
+    Some((c, pos + c.len_utf8()))
+}
+
+#[inline]
+fn scan_ws_utf8(text: &str, pos: usize, eof_ws_first: bool, allow_nl_stop: bool) -> Option<usize> {
+    let mut ws_end = pos;
+    let mut prev_ws_end = pos;
+    let mut last_nl = None;
+    while let Some((c, next)) = next_char_at(text, ws_end) {
+        if !c.is_whitespace() {
+            break;
+        }
+        if allow_nl_stop && matches!(c, '\r' | '\n') {
+            last_nl = Some(next);
+        }
+        prev_ws_end = ws_end;
+        ws_end = next;
+    }
+    if ws_end == pos {
+        return None;
+    }
+    if eof_ws_first && ws_end == text.len() {
+        return Some(ws_end);
+    }
+    if let Some(end) = last_nl {
+        return Some(end);
+    }
+    if ws_end == text.len() {
+        return Some(ws_end);
+    }
+    if prev_ws_end > pos {
+        return Some(prev_ws_end);
+    }
+    Some(ws_end)
+}
+
+#[inline]
+fn scan_digits_utf8(text: &str, pos: usize, mode: DigitMode) -> Option<usize> {
+    let (c0, next0) = next_char_at(text, pos)?;
+    if !is_uni_number(c0) {
+        return None;
+    }
+    match mode {
+        DigitMode::Single => Some(next0),
+        DigitMode::UpTo3 => {
+            let mut end = next0;
+            for _ in 0..2 {
+                if let Some((c, next)) = next_char_at(text, end)
+                    && is_uni_number(c)
+                {
+                    end = next;
+                } else {
+                    break;
+                }
+            }
+            Some(end)
+        }
+        DigitMode::RightGroup3 => {
+            let mut count = 1usize;
+            let mut cur = next0;
+            let mut ends = [next0, 0, 0];
+            while let Some((c, next)) = next_char_at(text, cur) {
+                if !is_uni_number(c) {
+                    break;
+                }
+                if count < 3 {
+                    ends[count] = next;
+                }
+                count += 1;
+                cur = next;
+            }
+            let rem = count % 3;
+            let take = if rem == 0 { 3 } else { rem };
+            Some(ends[take - 1])
+        }
+    }
+}
+
+/// Pure-Rust UTF-8 scanner matching `fancy_regex` when the fast ASCII scanner touches non-ASCII bytes.
+#[inline]
+pub(crate) fn scan_utf8_fast_path(mode: AsciiFastPath, text: &str, pos: usize) -> Option<usize> {
+    match mode {
+        AsciiFastPath::SplitCase {
+            contractions,
+            digits,
+            slash_after_punct,
+            split_han: false,
+        } => split_case_utf8_next(text, pos, contractions, digits, slash_after_punct),
+        AsciiFastPath::SplitCase {
+            split_han: true, ..
+        } => None,
+        AsciiFastPath::LeadingContraction {
+            digits,
+            eof_ws_first,
+            include_marks,
+        } => leading_contraction_utf8_next(text, pos, digits, eof_ws_first, include_marks),
+        AsciiFastPath::DeepSeekStage2 => deepseek_stage2_utf8_next(text, pos),
+        AsciiFastPath::Gpt2ByteLevel => gpt2_bytelevel_utf8_next(text, pos),
+        AsciiFastPath::None => None,
+    }
+}
+
+/// Match `U* L+` (Branch 1) or `U+ L*` (Branch 2) starting at `alpha_start` in `o200k`/`Tekken`.
+fn match_split_case_word(text: &str, alpha_start: usize, contractions: bool) -> Option<usize> {
+    let mut u_end = alpha_start;
+    let mut last_both_end: Option<usize> = None;
+    let mut cur = alpha_start;
+    while let Some((c, next)) = next_char_at(text, cur) {
+        match get_general_category(c) {
+            GeneralCategory::UppercaseLetter | GeneralCategory::TitlecaseLetter => {
+                cur = next;
+                u_end = next;
+            }
+            GeneralCategory::ModifierLetter
+            | GeneralCategory::OtherLetter
+            | GeneralCategory::NonspacingMark
+            | GeneralCategory::SpacingMark
+            | GeneralCategory::EnclosingMark => {
+                cur = next;
+                u_end = next;
+                last_both_end = Some(next);
+            }
+            _ => break,
+        }
+    }
+    // Check if `u_end` is followed by `PureL` (`LowercaseLetter`).
+    if let Some((c, next)) = next_char_at(text, u_end)
+        && get_general_category(c) == GeneralCategory::LowercaseLetter
+    {
+        let mut l_end = next;
+        while let Some((cl, n2)) = next_char_at(text, l_end) {
+            if matches!(
+                get_general_category(cl),
+                GeneralCategory::LowercaseLetter
+                    | GeneralCategory::ModifierLetter
+                    | GeneralCategory::OtherLetter
+                    | GeneralCategory::NonspacingMark
+                    | GeneralCategory::SpacingMark
+                    | GeneralCategory::EnclosingMark
+            ) {
+                l_end = n2;
+            } else {
+                break;
+            }
+        }
+        return Some(if contractions {
+            match_contraction(text.as_bytes(), l_end)
+        } else {
+            l_end
+        });
+    }
+    // Branch 1 still succeeds if `U*` consumed at least one `Both` char (`Lm|Lo|M`): backtrack to it.
+    if let Some(both_end) = last_both_end {
+        return Some(if contractions {
+            match_contraction(text.as_bytes(), both_end)
+        } else {
+            both_end
+        });
+    }
+    // Otherwise Branch 1 fails; Branch 2 (`U+ L*`) matches pure-`U` run if non-empty.
+    if u_end > alpha_start {
+        return Some(if contractions {
+            match_contraction(text.as_bytes(), u_end)
+        } else {
+            u_end
+        });
+    }
+    None
+}
+
+fn split_case_utf8_next(
+    text: &str,
+    pos: usize,
+    contractions: bool,
+    digits: DigitMode,
+    slash_after_punct: bool,
+) -> Option<usize> {
+    let (c0, next0) = next_char_at(text, pos)?;
+    let can_prefix = c0 != '\r' && c0 != '\n' && !is_uni_letter(c0) && !is_uni_number(c0);
+    if can_prefix {
+        // Branch 1 & 2 both share `[^\r\n\p{L}\p{N}]?`. Try Branch 1 first with prefix, then
+        // without prefix (needed when `c0` is `\p{M}`, which matches both prefix and `L`),
+        // then Branch 2! Actually `match_split_case_word` checks Branch 1 before Branch 2;
+        // if `c0` is `\p{M}` and `next0` starts a Branch-2-only PureU run (e.g. `e\u{0301}`
+        // followed by `A` where pos starts at `\u{0301}`), Branch 1 with empty prefix matches
+        // `\u{0301}` BEFORE Branch 2 with prefix `\u{0301}A`! So fall back cleanly on leading `\p{M}`.
+        if is_uni_mark(c0) {
+            return None;
+        }
+        if let Some(end) = match_split_case_word(text, next0, contractions) {
+            return Some(end);
+        }
+    } else if is_uni_letter(c0)
+        && let Some(end) = match_split_case_word(text, pos, contractions)
+    {
+        return Some(end);
+    }
+
+    if is_uni_number(c0) {
+        return scan_digits_utf8(text, pos, digits);
+    }
+
+    // Branch 4: ` ?[^\s\p{L}\p{N}]+[\r\n/]*`
+    let punct_start = if c0 == ' ' { next0 } else { pos };
+    if let Some((cp, mut cur)) = next_char_at(text, punct_start)
+        && !cp.is_whitespace()
+        && !is_uni_letter(cp)
+        && !is_uni_number(cp)
+    {
+        while let Some((c, next)) = next_char_at(text, cur) {
+            if c.is_whitespace() || is_uni_letter(c) || is_uni_number(c) {
+                break;
+            }
+            cur = next;
+        }
+        while let Some((c, next)) = next_char_at(text, cur) {
+            if matches!(c, '\r' | '\n') || (slash_after_punct && c == '/') {
+                cur = next;
+            } else {
+                break;
+            }
+        }
+        return Some(cur);
+    }
+
+    scan_ws_utf8(text, pos, false, true)
+}
+
+fn leading_contraction_utf8_next(
+    text: &str,
+    pos: usize,
+    digits: DigitMode,
+    eof_ws_first: bool,
+    include_marks: bool,
+) -> Option<usize> {
+    let c_end = match_contraction(text.as_bytes(), pos);
+    if c_end > pos {
+        return Some(c_end);
+    }
+    let (c0, next0) = next_char_at(text, pos)?;
+    let is_word = |c: char| is_uni_letter(c) || (include_marks && is_uni_mark(c));
+    let can_prefix = c0 != '\r' && c0 != '\n' && !is_uni_letter(c0) && !is_uni_number(c0);
+    if can_prefix {
+        if let Some((c1, mut cur)) = next_char_at(text, next0)
+            && is_word(c1)
+        {
+            while let Some((c, next)) = next_char_at(text, cur) {
+                if !is_word(c) {
+                    break;
+                }
+                cur = next;
+            }
+            return Some(cur);
+        }
+        if include_marks && is_uni_mark(c0) {
+            return Some(next0);
+        }
+    } else if is_word(c0) {
+        let mut cur = next0;
+        while let Some((c, next)) = next_char_at(text, cur) {
+            if !is_word(c) {
+                break;
+            }
+            cur = next;
+        }
+        return Some(cur);
+    }
+
+    if is_uni_number(c0) {
+        return scan_digits_utf8(text, pos, digits);
+    }
+
+    let punct_start = if c0 == ' ' { next0 } else { pos };
+    if let Some((cp, mut cur)) = next_char_at(text, punct_start)
+        && !cp.is_whitespace()
+        && !is_word(cp)
+        && !is_uni_number(cp)
+    {
+        while let Some((c, next)) = next_char_at(text, cur) {
+            if c.is_whitespace() || is_word(c) || is_uni_number(c) {
+                break;
+            }
+            cur = next;
+        }
+        while let Some((c, next)) = next_char_at(text, cur) {
+            if matches!(c, '\r' | '\n') {
+                cur = next;
+            } else {
+                break;
+            }
+        }
+        return Some(cur);
+    }
+
+    scan_ws_utf8(text, pos, eof_ws_first, true)
+}
+
+fn deepseek_stage2_utf8_next(text: &str, pos: usize) -> Option<usize> {
+    let bytes = text.as_bytes();
+    let b0 = bytes[pos];
+    // Branch 1: `[ASCII punct][A-Za-z]+`
+    if b0.is_ascii_punctuation() && pos + 1 < bytes.len() && bytes[pos + 1].is_ascii_alphabetic() {
+        let mut i = pos + 2;
+        while i < bytes.len() && bytes[i].is_ascii_alphabetic() {
+            i += 1;
+        }
+        return Some(i);
+    }
+    let (c0, next0) = next_char_at(text, pos)?;
+    // Branch 2: `[^\r\n\p{L}\p{P}\p{S}]?[\p{L}\p{M}]+`
+    let can_prefix = c0 != '\r' && c0 != '\n' && !is_uni_letter(c0) && !is_uni_punct_or_sym(c0);
+    if can_prefix {
+        if let Some((c1, mut cur)) = next_char_at(text, next0)
+            && (is_uni_letter(c1) || is_uni_mark(c1))
+        {
+            while let Some((c, next)) = next_char_at(text, cur) {
+                if !(is_uni_letter(c) || is_uni_mark(c)) {
+                    break;
+                }
+                cur = next;
+            }
+            return Some(cur);
+        }
+        if is_uni_mark(c0) {
+            return Some(next0);
+        }
+    } else if is_uni_letter(c0) {
+        let mut cur = next0;
+        while let Some((c, next)) = next_char_at(text, cur) {
+            if !(is_uni_letter(c) || is_uni_mark(c)) {
+                break;
+            }
+            cur = next;
+        }
+        return Some(cur);
+    }
+    // Branch 3: ` ?[\p{P}\p{S}]+[\r\n]*`
+    let punct_start = if c0 == ' ' { next0 } else { pos };
+    if let Some((cp, mut cur)) = next_char_at(text, punct_start)
+        && is_uni_punct_or_sym(cp)
+    {
+        while let Some((c, next)) = next_char_at(text, cur) {
+            if !is_uni_punct_or_sym(c) {
+                break;
+            }
+            cur = next;
+        }
+        while let Some((c, next)) = next_char_at(text, cur) {
+            if matches!(c, '\r' | '\n') {
+                cur = next;
+            } else {
+                break;
+            }
+        }
+        return Some(cur);
+    }
+    // Branch 4: `\s*[\r\n]+|\s+(?!\S)|\s+`
+    if c0.is_whitespace() {
+        return scan_ws_utf8(text, pos, false, true);
+    }
+    None
+}
+
+fn gpt2_bytelevel_utf8_next(text: &str, pos: usize) -> Option<usize> {
+    let bytes = text.as_bytes();
+    let n = bytes.len();
+    if bytes[pos] == b'\'' && pos + 1 < n {
+        let b1 = bytes[pos + 1];
+        if matches!(b1, b's' | b't' | b'm' | b'd') {
+            return Some(pos + 2);
+        }
+        if pos + 2 < n
+            && matches!(
+                (b1, bytes[pos + 2]),
+                (b'r', b'e') | (b'v', b'e') | (b'l', b'l')
+            )
+        {
+            return Some(pos + 3);
+        }
+    }
+    let (c0, next0) = next_char_at(text, pos)?;
+    let body_start = if c0 == ' ' { next0 } else { pos };
+    if let Some((cb, mut cur)) = next_char_at(text, body_start) {
+        if is_uni_letter(cb) {
+            while let Some((c, next)) = next_char_at(text, cur) {
+                if !is_uni_letter(c) {
+                    break;
+                }
+                cur = next;
+            }
+            return Some(cur);
+        }
+        if is_uni_number(cb) {
+            while let Some((c, next)) = next_char_at(text, cur) {
+                if !is_uni_number(c) {
+                    break;
+                }
+                cur = next;
+            }
+            return Some(cur);
+        }
+        if !cb.is_whitespace() {
+            while let Some((c, next)) = next_char_at(text, cur) {
+                if c.is_whitespace() || is_uni_letter(c) || is_uni_number(c) {
+                    break;
+                }
+                cur = next;
+            }
+            return Some(cur);
+        }
+    }
+    scan_ws_utf8(text, pos, false, false)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1264,7 +1876,7 @@ mod tests {
                 let mut actual = Vec::new();
                 let mut pos = 0;
                 while pos < s.len() {
-                    if let Some(end) = scan_ascii_piece(*fp, s.as_bytes(), pos) {
+                    if let Some(end) = scan_ascii_piece(*fp, s, pos) {
                         actual.push(&s[pos..end]);
                         pos = end;
                     } else if let Some(m) = re.find_from_pos(s, pos).unwrap() {
@@ -1359,6 +1971,35 @@ mod tests {
                 s.push_str(mixed_pieces[(next() as usize) % mixed_pieces.len()]);
             }
             check(&s);
+        }
+    }
+
+    #[test]
+    fn unicode_categories_match_fancy_regex_all_scalars() {
+        let re_l = Regex::new(r"^\p{L}$").unwrap();
+        let re_m = Regex::new(r"^\p{M}$").unwrap();
+        let re_n = Regex::new(r"^\p{N}$").unwrap();
+        let re_ps = Regex::new(r"^[\p{P}\p{S}]$").unwrap();
+        let re_ws = Regex::new(r"^\s$").unwrap();
+        let mut buf = [0u8; 4];
+        for cp in 0u32..=0x10_FFFF {
+            let Some(c) = char::from_u32(cp) else {
+                continue;
+            };
+            let s = c.encode_utf8(&mut buf);
+            assert_eq!(is_uni_letter(c), re_l.is_match(s).unwrap(), "L U+{cp:04X}");
+            assert_eq!(is_uni_mark(c), re_m.is_match(s).unwrap(), "M U+{cp:04X}");
+            assert_eq!(is_uni_number(c), re_n.is_match(s).unwrap(), "N U+{cp:04X}");
+            assert_eq!(
+                is_uni_punct_or_sym(c),
+                re_ps.is_match(s).unwrap(),
+                "PS U+{cp:04X}"
+            );
+            assert_eq!(
+                c.is_whitespace(),
+                re_ws.is_match(s).unwrap(),
+                "WS U+{cp:04X}"
+            );
         }
     }
 }

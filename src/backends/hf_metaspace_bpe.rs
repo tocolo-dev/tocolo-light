@@ -299,6 +299,10 @@ pub(crate) struct MetaspaceBpe {
     simple_replace_space: bool,
     added_raw: Option<AddedMatcher>,
     added_normalized: Option<AddedMatcher>,
+    /// Space-free normalized added tokens (matched directly on raw text when `simple_replace_space`).
+    added_norm_non_space: Option<AddedMatcher>,
+    /// Bitmask of pure `▁`-run lengths `2..=63` present as flag-free normalized added tokens.
+    added_norm_sp_runs: u64,
     norm_steps: Vec<NormStep>,
     pre_tok: MetaspacePreTok,
 }
@@ -405,6 +409,34 @@ impl MetaspaceBpe {
         }
         let added_raw = AddedMatcher::build(&raw_entries)?;
         let added_normalized = AddedMatcher::build(&norm_entries)?;
+        let mut can_stream_norm = true;
+        let mut norm_non_space = Vec::new();
+        let mut added_norm_sp_runs = 0u64;
+        for &(lit, fl) in &norm_entries {
+            if fl.single_word || fl.lstrip || fl.rstrip {
+                can_stream_norm = false;
+                break;
+            }
+            if !lit.contains(' ') && !lit.contains('▁') {
+                norm_non_space.push((lit, fl));
+            } else if lit.chars().all(|c| c == '▁') {
+                let count = lit.len() / 3;
+                if (2..=63).contains(&count) {
+                    added_norm_sp_runs |= 1u64 << count;
+                } else {
+                    can_stream_norm = false;
+                    break;
+                }
+            } else {
+                can_stream_norm = false;
+                break;
+            }
+        }
+        let added_norm_non_space = if can_stream_norm {
+            AddedMatcher::build(&norm_non_space)?
+        } else {
+            None
+        };
 
         // 4. Single-char vocab lookup + optional <0xXX> byte fallback table.
         let mut ascii_ids = [NONE; 128];
@@ -494,7 +526,7 @@ impl MetaspaceBpe {
         }
         let nl_safe_split =
             nl_isolated && (ascii_ids[b'\n' as usize] != NONE || byte_fallback_ids.is_some());
-        let simple_replace_space = added_normalized.is_none()
+        let simple_replace_space = can_stream_norm
             && matches!(
                 pre_tok,
                 MetaspacePreTok::None | MetaspacePreTok::SplitSpaceMergedPrev
@@ -517,18 +549,45 @@ impl MetaspaceBpe {
             simple_replace_space,
             added_raw,
             added_normalized,
+            added_norm_non_space,
+            added_norm_sp_runs: if can_stream_norm {
+                added_norm_sp_runs
+            } else {
+                0
+            },
             norm_steps,
             pre_tok,
         };
-        let mut single_pieces = Vec::with_capacity(parsed.model.vocab.len() / 2);
-        for key in parsed.model.vocab.keys() {
-            if key.len() >= 2
-                && key.len() <= VERIFIED_SINGLE_MAX_BYTES
-                && model.count_bpe_chunk_uncached(key) == 1
-            {
-                single_pieces.push(key.as_bytes().to_vec());
-            }
-        }
+        #[cfg(feature = "parallel")]
+        let single_pieces: Vec<Vec<u8>> = {
+            use rayon::prelude::*;
+            let keys: Vec<&String> = parsed
+                .model
+                .vocab
+                .keys()
+                .filter(|k| (2..=VERIFIED_SINGLE_MAX_BYTES).contains(&k.len()))
+                .collect();
+            keys.par_iter()
+                .filter_map(|key| {
+                    (model.count_bpe_chunk_uncached(key) == 1).then(|| key.as_bytes().to_vec())
+                })
+                .collect()
+        };
+        #[cfg(not(feature = "parallel"))]
+        let single_pieces: Vec<Vec<u8>> = parsed
+            .model
+            .vocab
+            .keys()
+            .filter_map(|key| {
+                if (2..=VERIFIED_SINGLE_MAX_BYTES).contains(&key.len())
+                    && model.count_bpe_chunk_uncached(key) == 1
+                {
+                    Some(key.as_bytes().to_vec())
+                } else {
+                    None
+                }
+            })
+            .collect();
         if !single_pieces.is_empty() {
             model.verified_single = Some(PieceSet::build(single_pieces)?);
         }
@@ -551,26 +610,75 @@ impl MetaspaceBpe {
         let mut tokens = 0u64;
         let mut cut = text.len();
         let mut hit = false;
+        let step_plain = |seg_start: usize,
+                          seg_end: usize,
+                          tokens: &mut u64,
+                          cut: &mut usize,
+                          hit: &mut bool|
+         -> bool {
+            let mut cont = true;
+            visit_space_run_splits(
+                &text[seg_start..seg_end],
+                self.added_norm_sp_runs,
+                |is_run, rs, re| {
+                    if is_run {
+                        if *tokens < budget {
+                            *tokens += 1;
+                            true
+                        } else {
+                            *hit = true;
+                            cont = false;
+                            *cut = seg_start + rs;
+                            false
+                        }
+                    } else {
+                        let base = seg_start + rs;
+                        self.for_each_streaming_chunk(&text[base..seg_start + re], |s, e| {
+                            let ct = self.count_raw_chunk(&text[base + s..base + e]);
+                            if *tokens + ct <= budget {
+                                *tokens += ct;
+                                true
+                            } else {
+                                *hit = true;
+                                cont = false;
+                                *cut = base + s;
+                                false
+                            }
+                        });
+                        cont
+                    }
+                },
+            );
+            cont
+        };
         let step_segment = |seg_start: usize,
                             seg_end: usize,
                             tokens: &mut u64,
                             cut: &mut usize,
                             hit: &mut bool|
          -> bool {
-            let mut cont = true;
-            self.for_each_streaming_chunk(&text[seg_start..seg_end], |s, e| {
-                let ct = self.count_raw_chunk(&text[seg_start + s..seg_start + e]);
-                if *tokens + ct <= budget {
-                    *tokens += ct;
-                    true
-                } else {
-                    *hit = true;
-                    cont = false;
-                    *cut = seg_start + s;
-                    false
-                }
-            });
-            cont
+            if let Some(norm_non_sp) = &self.added_norm_non_space {
+                let mut cont = true;
+                norm_non_sp.for_each_part(&text[seg_start..seg_end], |is_added, s, e| {
+                    if is_added {
+                        if *tokens < budget {
+                            *tokens += 1;
+                            true
+                        } else {
+                            *hit = true;
+                            cont = false;
+                            *cut = seg_start + s;
+                            false
+                        }
+                    } else {
+                        cont = step_plain(seg_start + s, seg_start + e, tokens, cut, hit);
+                        cont
+                    }
+                });
+                cont
+            } else {
+                step_plain(seg_start, seg_end, tokens, cut, hit)
+            }
         };
         if let Some(raw) = &self.added_raw {
             raw.for_each_part(text, |is_added, start, end| {
@@ -621,12 +729,19 @@ impl MetaspaceBpe {
             return 0;
         }
         if self.simple_replace_space {
-            let mut total = 0u64;
-            self.for_each_streaming_chunk(segment, |s, e| {
-                total += self.count_raw_chunk(&segment[s..e]);
-                true
-            });
-            return total;
+            if let Some(norm_non_sp) = &self.added_norm_non_space {
+                let mut total = 0u64;
+                norm_non_sp.for_each_part(segment, |is_added, s, e| {
+                    if is_added {
+                        total += 1;
+                    } else {
+                        total += self.count_streaming_plain(&segment[s..e]);
+                    }
+                    true
+                });
+                return total;
+            }
+            return self.count_streaming_plain(segment);
         }
         let normalized = apply_norm_steps(&self.norm_steps, segment);
         if normalized.is_empty() {
@@ -747,6 +862,43 @@ impl MetaspaceBpe {
         if chunk_start < n {
             total += self.count_bpe_chunk(&span[chunk_start..]);
         }
+        total
+    }
+
+    fn count_streaming_plain(&self, segment: &str) -> u64 {
+        if segment.is_empty() {
+            return 0;
+        }
+        #[cfg(feature = "parallel")]
+        if self.nl_safe_split && segment.len() >= 262_144 {
+            use rayon::prelude::*;
+            let splits = find_safe_nl_splits(segment);
+            if splits.len() >= 3 {
+                return splits
+                    .windows(2)
+                    .collect::<Vec<_>>()
+                    .into_par_iter()
+                    .map(|w| self.count_streaming_plain_serial(&segment[w[0]..w[1]]))
+                    .sum();
+            }
+        }
+        self.count_streaming_plain_serial(segment)
+    }
+
+    fn count_streaming_plain_serial(&self, segment: &str) -> u64 {
+        let mut total = 0u64;
+        visit_space_run_splits(segment, self.added_norm_sp_runs, |is_run, rs, re| {
+            if is_run {
+                total += 1;
+            } else {
+                let sub = &segment[rs..re];
+                self.for_each_streaming_chunk(sub, |s, e| {
+                    total += self.count_raw_chunk(&sub[s..e]);
+                    true
+                });
+            }
+            true
+        });
         total
     }
 
@@ -1011,6 +1163,139 @@ impl MetaspaceBpe {
         }
         count
     }
+}
+
+/// Split `span` on `LeftmostLongest` runs of consecutive `' '` / `'▁'` characters matching
+/// any set bit `k` (`2..=63`) in `sp_run_mask`. When `sp_run_mask == 0`, calls `f(false, 0, span.len())`.
+pub(crate) fn visit_space_run_splits(
+    span: &str,
+    sp_run_mask: u64,
+    mut f: impl FnMut(bool, usize, usize) -> bool,
+) {
+    if span.is_empty() {
+        return;
+    }
+    if sp_run_mask == 0 {
+        f(false, 0, span.len());
+        return;
+    }
+    let bytes = span.as_bytes();
+    let n = bytes.len();
+    let mut cursor = 0usize;
+    let mut i = 0usize;
+    while i < n {
+        let b = bytes[i];
+        let unit_len = if b == b' ' {
+            1
+        } else if b == SP_BYTES[0]
+            && i + 3 <= n
+            && bytes[i + 1] == SP_BYTES[1]
+            && bytes[i + 2] == SP_BYTES[2]
+        {
+            3
+        } else {
+            i += 1;
+            continue;
+        };
+        let run_start = i;
+        let mut cur = i + unit_len;
+        // Fast check: single space/metaspace (99.9% of spaces) never matches a `>= 2` run.
+        let next_is_sp = cur < n
+            && (bytes[cur] == b' '
+                || (bytes[cur] == SP_BYTES[0]
+                    && cur + 3 <= n
+                    && bytes[cur + 1] == SP_BYTES[1]
+                    && bytes[cur + 2] == SP_BYTES[2]));
+        if !next_is_sp {
+            i = cur;
+            continue;
+        }
+        // Collect byte start offsets of each space/metaspace unit in this contiguous run.
+        let mut starts = Vec::with_capacity(16);
+        starts.push(run_start);
+        starts.push(cur);
+        while cur < n {
+            if bytes[cur] == b' ' {
+                cur += 1;
+                starts.push(cur);
+            } else if bytes[cur] == SP_BYTES[0]
+                && cur + 3 <= n
+                && bytes[cur + 1] == SP_BYTES[1]
+                && bytes[cur + 2] == SP_BYTES[2]
+            {
+                cur += 3;
+                starts.push(cur);
+            } else {
+                break;
+            }
+        }
+        let total_units = starts.len() - 1;
+        let max_check = total_units.min(63);
+        let avail_mask = sp_run_mask & ((u64::MAX >> (63 - max_check)) & !3u64);
+        if avail_mask == 0 {
+            i = cur;
+            continue;
+        }
+        if run_start > cursor && !f(false, cursor, run_start) {
+            return;
+        }
+        let mut idx = 0usize;
+        while total_units - idx >= 2 {
+            let rem = (total_units - idx).min(63);
+            let m = sp_run_mask & ((u64::MAX >> (63 - rem)) & !3u64);
+            if m == 0 {
+                break;
+            }
+            let take = 63 - m.leading_zeros() as usize;
+            if !f(true, starts[idx], starts[idx + take]) {
+                return;
+            }
+            idx += take;
+        }
+        cursor = starts[idx];
+        i = cur;
+    }
+    if cursor < n {
+        f(false, cursor, n);
+    }
+}
+
+/// Find safe zero-crossing newline split boundaries for intra-document parallelism.
+#[cfg(feature = "parallel")]
+pub(crate) fn find_safe_nl_splits(text: &str) -> Vec<usize> {
+    let n = text.len();
+    let threads = rayon::current_num_threads().clamp(2, 16);
+    let target_chunk = (n / threads).max(65_536);
+    let bytes = text.as_bytes();
+    let mut splits = Vec::with_capacity(threads + 1);
+    splits.push(0);
+    let mut next_target = target_chunk;
+    while next_target + 32_768 < n {
+        let mut pos = next_target;
+        let limit = (next_target + 32_768).min(n - 1);
+        let mut found = None;
+        while pos < limit {
+            if bytes[pos - 1] == b'\n'
+                && bytes[pos] != b'\n'
+                && bytes[pos] != b'\r'
+                && bytes[pos] != b' '
+                && (pos + 3 > n || &bytes[pos..pos + 3] != SP_BYTES)
+                && text.is_char_boundary(pos)
+            {
+                found = Some(pos);
+                break;
+            }
+            pos += 1;
+        }
+        if let Some(cut) = found {
+            splits.push(cut);
+            next_target = cut + target_chunk;
+        } else {
+            next_target += target_chunk;
+        }
+    }
+    splits.push(n);
+    splits
 }
 
 #[inline(always)]

@@ -265,6 +265,20 @@ fn property_unicode_slicers_and_streaming_invariants() {
     let expected = gpt.text_tokens(&long_prose).unwrap();
     assert_eq!(stream.tokens().unwrap(), expected);
     assert_eq!(stream.finish().unwrap().tokens, expected);
+
+    // Intra-document parallel splitting (>= 256 KB) matches single-pass token_spans count exactly.
+    let line = "fn main() { println!(\"Café 南山 🧪 2026\"); } // line\n";
+    let huge = line.repeat(6_500); // ~350 KB
+    for id in ["gpt-4o", "text-embedding-3-small"] {
+        let c = Counter::new(id, Options::default()).unwrap();
+        let count = c.text_tokens(&huge).unwrap();
+        let spans = c.token_spans(&huge).unwrap();
+        assert_eq!(
+            count as usize,
+            spans.len(),
+            "intra-doc parallel mismatch for {id}"
+        );
+    }
 }
 
 #[test]

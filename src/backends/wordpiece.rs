@@ -1,13 +1,12 @@
 //! Pure-Rust WordPiece counter for Hugging Face `tokenizer.json` (BERT / BGE / E5 / MiniLM / MPNet).
 use crate::Error;
-use crate::backends::hf_bpe::{AddedFlags, AddedMatcher, RawAddedToken};
-use rustc_hash::FxHashSet;
+use crate::backends::hf_bpe::{AddedFlags, AddedMatcher, PieceSet, RawAddedToken};
 use serde::Deserialize;
 use unicode_general_category::{GeneralCategory, get_general_category};
 use unicode_normalization::UnicodeNormalization;
 
 pub(crate) struct WordPiece {
-    vocab: FxHashSet<String>,
+    vocab: PieceSet,
     prefix: String,
     max_input_chars_per_word: usize,
     clean_text: bool,
@@ -66,7 +65,14 @@ impl WordPiece {
 
         let lowercase = norm.lowercase.unwrap_or(true);
         let strip_accents = norm.strip_accents.unwrap_or(lowercase);
-        let vocab: FxHashSet<String> = parsed.model.vocab.into_keys().collect();
+        let vocab = PieceSet::build(
+            parsed
+                .model
+                .vocab
+                .into_keys()
+                .map(String::into_bytes)
+                .collect(),
+        )?;
         let prefix = parsed
             .model
             .continuing_subword_prefix
@@ -109,6 +115,9 @@ impl WordPiece {
         if segment.is_empty() {
             return 0;
         }
+        if segment.is_ascii() && self.added_normalized.is_none() {
+            return self.count_ascii_streaming(segment.as_bytes());
+        }
         let normalized = self.bert_normalize(segment);
         if normalized.is_empty() {
             return 0;
@@ -126,6 +135,117 @@ impl WordPiece {
             true
         });
         total
+    }
+
+    /// Zero-allocation streaming ASCII WordPiece counter: handles `clean_text`, `lowercase`,
+    /// BERT whitespace/punctuation splitting, and stack-buffered subword probing in one pass.
+    fn count_ascii_streaming(&self, bytes: &[u8]) -> u64 {
+        let mut total = 0u64;
+        let mut word = [0u8; 128];
+        let mut wlen = 0usize;
+        let mut overflow: Option<Vec<u8>> = None;
+        let mut sub_buf = String::new();
+
+        let flush = |wlen: &mut usize,
+                     overflow: &mut Option<Vec<u8>>,
+                     word: &[u8; 128],
+                     sub_buf: &mut String,
+                     total: &mut u64| {
+            if let Some(vec) = overflow.take() {
+                *wlen = 0;
+                if vec.len() > self.max_input_chars_per_word {
+                    *total += 1;
+                } else {
+                    *total += self.count_ascii_word(&vec, sub_buf);
+                }
+            } else if *wlen > 0 {
+                let len = *wlen;
+                *wlen = 0;
+                if len == 1 || len > self.max_input_chars_per_word {
+                    *total += 1;
+                } else {
+                    *total += self.count_ascii_word(&word[..len], sub_buf);
+                }
+            }
+        };
+
+        for &b in bytes {
+            if self.clean_text
+                && (b == 0 || b == 0x7F || (b < 0x20 && !matches!(b, b'\t' | b'\n' | b'\r')))
+            {
+                continue;
+            }
+            if matches!(b, b' ' | b'\t' | b'\n' | b'\r' | 0x0B | 0x0C) {
+                flush(&mut wlen, &mut overflow, &word, &mut sub_buf, &mut total);
+                continue;
+            }
+            if b.is_ascii_punctuation() {
+                flush(&mut wlen, &mut overflow, &word, &mut sub_buf, &mut total);
+                // Any single-character punctuation token always produces exactly 1 token (vocab or [UNK]).
+                total += 1;
+                continue;
+            }
+            let out_b = if self.lowercase {
+                b.to_ascii_lowercase()
+            } else {
+                b
+            };
+            if let Some(vec) = overflow.as_mut() {
+                vec.push(out_b);
+            } else if wlen < word.len() {
+                word[wlen] = out_b;
+                wlen += 1;
+            } else {
+                let mut vec = Vec::with_capacity(256);
+                vec.extend_from_slice(&word);
+                vec.push(out_b);
+                overflow = Some(vec);
+            }
+        }
+        flush(&mut wlen, &mut overflow, &word, &mut sub_buf, &mut total);
+        total
+    }
+
+    #[inline(always)]
+    fn count_ascii_word(&self, word: &[u8], buf: &mut String) -> u64 {
+        if self.vocab.contains(word) {
+            return 1;
+        }
+        let prefix = self.prefix.as_bytes();
+        let mut stack_sub = [0u8; 128];
+        let mut start = 0usize;
+        let mut sub_tokens = 0u64;
+        while start < word.len() {
+            let mut end = word.len();
+            let mut found = false;
+            while end > start {
+                let slice = &word[start..end];
+                let hit = if start == 0 {
+                    self.vocab.contains(slice)
+                } else if prefix.len() + slice.len() <= stack_sub.len() {
+                    let plen = prefix.len();
+                    stack_sub[..plen].copy_from_slice(prefix);
+                    stack_sub[plen..plen + slice.len()].copy_from_slice(slice);
+                    self.vocab.contains(&stack_sub[..plen + slice.len()])
+                } else {
+                    buf.clear();
+                    buf.push_str(&self.prefix);
+                    buf.push_str(std::str::from_utf8(slice).expect("ASCII"));
+                    self.vocab.contains(buf.as_bytes())
+                };
+                if hit {
+                    found = true;
+                    break;
+                }
+                end -= 1;
+            }
+            if !found {
+                return 1;
+            }
+            sub_tokens += 1;
+            start = end;
+        }
+        sub_tokens
     }
 
     fn bert_normalize(&self, text: &str) -> String {
@@ -208,7 +328,7 @@ impl WordPiece {
             return 1;
         }
         // Fast path: whole word directly in vocab (most common English words).
-        if self.vocab.contains(word) {
+        if self.vocab.contains(word.as_bytes()) {
             return 1;
         }
         let mut start = 0usize;
@@ -219,12 +339,12 @@ impl WordPiece {
             while end > start {
                 let slice = &word[start..end];
                 let hit = if start == 0 {
-                    self.vocab.contains(slice)
+                    self.vocab.contains(slice.as_bytes())
                 } else {
                     buf.clear();
                     buf.push_str(&self.prefix);
                     buf.push_str(slice);
-                    self.vocab.contains(buf.as_str())
+                    self.vocab.contains(buf.as_bytes())
                 };
                 if hit {
                     found = true;
