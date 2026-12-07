@@ -1,6 +1,9 @@
 //! Repeatable local performance benchmark suite (zero external dependencies).
 //! Run with: `cargo run --release --features parallel --example bench_suite`
-use lexcount::{Counter, Options};
+use lexcount::{
+    ChunkBoundary, ChunkOptions, ContentPart, Counter, Message, Options, Request, Role,
+    TrimOptions, TrimStrategy,
+};
 use std::time::{Duration, Instant};
 
 fn bench<F: FnMut()>(warmup: usize, iters: usize, mut f: F) -> Duration {
@@ -110,6 +113,101 @@ fn main() -> Result<(), lexcount::Error> {
         d_recount.as_secs_f64() / d_stream.as_secs_f64(),
         d_recount.as_secs_f64() * 1e3
     );
+
+    let paragraphs = format!("{short}\n\n").repeat(3000);
+    let d_chunk = bench(3, 20, || {
+        std::hint::black_box(
+            gpt4o
+                .chunk_with(
+                    &paragraphs,
+                    ChunkOptions {
+                        max_tokens: 512,
+                        overlap_tokens: 0,
+                        boundary: ChunkBoundary::Paragraph,
+                    },
+                )
+                .unwrap(),
+        );
+    });
+    println!(
+        "| `chunk_with()` (271 KB → 512-tok paragraph chunks) | {:.2} ms | interpolated prefix search |",
+        d_chunk.as_secs_f64() * 1e3
+    );
+
+    let conversation = Request {
+        system: Some(vec![ContentPart::Text {
+            text: "You are a helpful assistant.".into(),
+        }]),
+        messages: (0..120)
+            .map(|i| {
+                let role = if i % 2 == 0 {
+                    Role::User
+                } else {
+                    Role::Assistant
+                };
+                Message::text(role, format!("Turn {i}: {}", short.repeat(1 + i % 7)))
+            })
+            .collect(),
+        tools: Vec::new(),
+        response_format: None,
+    };
+    let full = gpt4o.count_request(&conversation)?.total;
+    let d_trim = bench(3, 30, || {
+        std::hint::black_box(
+            gpt4o
+                .trim_request(
+                    &conversation,
+                    TrimOptions {
+                        max_tokens: full / 3,
+                        reserved_output: 0,
+                        strategy: TrimStrategy::DropOldest,
+                        preserve_tool_pairs: true,
+                        truncate_last: false,
+                    },
+                )
+                .unwrap(),
+        );
+    });
+    println!(
+        "| `trim_request()` (120 turns, {full} → {} tok) | {:.2} ms | estimate-seeded exact search |",
+        full / 3,
+        d_trim.as_secs_f64() * 1e3
+    );
+
+    // Optional: cached open-weight and Gemini tokenizers (`LEXCOUNT_TEST_CACHE=<dir>`).
+    if let Ok(cache) = std::env::var("LEXCOUNT_TEST_CACHE") {
+        let options = Options {
+            cache: Some(std::path::Path::new(&cache)),
+            exact_text: false,
+        };
+        for id in [
+            "mistral-large-2512",
+            "mistral-large-4",
+            "kimi-k2.6",
+            "qwen-max",
+            "tinker/thinkingmachines/Inkling-2-Mini",
+            "gemini-2.0-flash",
+            "gemini-4-neon",
+        ] {
+            let Ok(c) = Counter::new(id, options) else {
+                continue;
+            };
+            let d_ascii = bench(3, 20, || {
+                std::hint::black_box(c.text_tokens(&ascii_64k).unwrap());
+            });
+            let d_mixed = bench(3, 20, || {
+                std::hint::black_box(c.text_tokens(&doc_64k).unwrap());
+            });
+            let mib = |d: Duration| (ascii_64k.len() as f64 / (1024.0 * 1024.0)) / d.as_secs_f64();
+            println!(
+                "| `{id}` ({}) | {:.2} ms | {:.1} MiB/s ASCII / {:.1} MiB/s mixed Unicode (66 KB) |",
+                c.text_method().split(':').next().unwrap_or(""),
+                d_mixed.as_secs_f64() * 1e3,
+                mib(d_ascii),
+                (doc_64k.len() as f64 / (1024.0 * 1024.0)) / d_mixed.as_secs_f64()
+            );
+        }
+    }
 
     Ok(())
 }

@@ -119,40 +119,78 @@ impl Counter {
     }
 
     fn fitting_prefix<'a>(&self, text: &'a str, budget: u64) -> Result<&'a str, Error> {
+        Ok(self.fitting_prefix_counted(text, budget)?.0)
+    }
+
+    /// Find a UTF-8 prefix that fits `budget` and whose next character boundary does
+    /// not, returning the prefix with its exact independently counted token cost.
+    ///
+    /// The search extrapolates the observed bytes-per-token ratio until it brackets the
+    /// boundary, then interpolates on token counts. Bisection is interleaved whenever an
+    /// interpolated probe fails to halve the bracket, so worst-case probes stay
+    /// logarithmic while typical text needs a handful of counts instead of ~15.
+    fn fitting_prefix_counted<'a>(
+        &self,
+        text: &'a str,
+        budget: u64,
+    ) -> Result<(&'a str, u64), Error> {
         if text.is_empty() {
-            return Ok(text);
+            return Ok((text, 0));
         }
-        // Start near the expected capacity and expand only as needed. When
-        // chunking or truncating a large document this avoids counting the entire tail.
+        let len = text.len();
+        let (mut low, mut low_tokens) = (0usize, 0u64);
+        // Start near the expected capacity so chunking a large document never counts the tail.
         let guess = usize::try_from(budget.saturating_mul(3)).unwrap_or(usize::MAX);
-        let mut probe = text.ceil_char_boundary(guess.clamp(1, text.len()));
-        let mut low = 0;
-        while self.fits(&text[..probe], budget)? {
-            low = probe;
-            if low == text.len() {
-                return Ok(text);
+        let mut probe = text.ceil_char_boundary(guess.clamp(1, len));
+        let mut extrapolations = 0u32;
+        let (mut high, mut high_tokens) = loop {
+            let tokens = self.text_tokens(&text[..probe])?;
+            if tokens > budget {
+                break (probe, tokens);
             }
-            probe = text.ceil_char_boundary(low.saturating_mul(2).min(text.len()));
-        }
-        let mut high = probe;
-        while low < high {
-            let mid = text.floor_char_boundary(low + (high - low) / 2);
-            if mid == low {
+            (low, low_tokens) = (probe, tokens);
+            if low == len {
+                return Ok((text, tokens));
+            }
+            extrapolations += 1;
+            let next = if tokens == 0 || extrapolations > 3 {
+                low.saturating_mul(2)
+            } else {
+                // Overshoot the extrapolated boundary slightly so the next probe brackets it.
+                let remaining = u128::from(budget - tokens);
+                let est = low as u128 * remaining / u128::from(tokens);
+                low.saturating_add(usize::try_from(est + est / 16 + 16).unwrap_or(usize::MAX))
+            };
+            probe = text.ceil_char_boundary(next.clamp(low + 1, len));
+        };
+        let mut bisect_next = false;
+        loop {
+            let next_char = text.ceil_char_boundary(low + 1);
+            if next_char >= high {
                 break;
             }
-            if self.fits(&text[..mid], budget)? {
-                low = mid;
+            let width = high - low;
+            let target = if bisect_next {
+                low + width / 2
             } else {
-                high = mid;
+                // Interpolate where the token count crosses `budget + 0.5`.
+                let num = 2 * u128::from(budget - low_tokens) + 1;
+                let den = 2 * u128::from(high_tokens - low_tokens);
+                low + usize::try_from(width as u128 * num / den).unwrap_or(width)
+            };
+            let mut mid = text.floor_char_boundary(target.clamp(low + 1, high - 1));
+            if mid <= low {
+                mid = next_char;
             }
-        }
-        if low == 0 && budget > 0 {
-            let first = text.ceil_char_boundary(1);
-            if self.fits(&text[..first], budget)? {
-                return Ok(&text[..first]);
+            let tokens = self.text_tokens(&text[..mid])?;
+            if tokens <= budget {
+                (low, low_tokens) = (mid, tokens);
+            } else {
+                (high, high_tokens) = (mid, tokens);
             }
+            bisect_next = !bisect_next && (high - low) * 2 > width;
         }
-        Ok(&text[..low])
+        Ok((&text[..low], low_tokens))
     }
 
     /// Non-overlapping slices in source order. Concatenation recovers every
@@ -193,7 +231,8 @@ impl Counter {
         let mut start = 0;
         while start < text.len() {
             let remaining = &text[start..];
-            let max_prefix = self.fitting_prefix(remaining, options.max_tokens)?;
+            let (max_prefix, max_tokens) =
+                self.fitting_prefix_counted(remaining, options.max_tokens)?;
             if max_prefix.is_empty() {
                 return Err(Error::Invalid(
                     "could not fit a nonempty prefix within the chunk budget".into(),
@@ -205,7 +244,12 @@ impl Counter {
                 snap_boundary(max_prefix, options.boundary)
             };
             let end = start + slice.len();
-            let tokens = self.text_tokens(slice)?;
+            // The search already counted `max_prefix`; recount only when a boundary snapped it.
+            let tokens = if slice.len() == max_prefix.len() {
+                max_tokens
+            } else {
+                self.text_tokens(slice)?
+            };
             chunks.push(Chunk {
                 text: slice,
                 start_byte: start,

@@ -1,6 +1,6 @@
 //! Tinker's H200K ordinary-text encoder. Pair validation and backtracking are
 //! adapted from GitHub's rust-gems BPE algorithm (docs/licenses/rust-gems.txt).
-use crate::{Artifact, Error};
+use crate::{Artifact, Error, backends::bpe};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use fancy_regex::Regex;
 use rustc_hash::FxHashMap;
@@ -16,12 +16,14 @@ pub(crate) struct Encoder {
     splits: Vec<Pair>,
     merges: FxHashMap<Pair, Rank>,
     pieces: Regex,
+    o200k_fast: bool,
 }
 
 impl Encoder {
     pub(crate) fn load(bytes: &[u8], pin: &Artifact) -> Result<Self, Error> {
         let bad = || Error::Artifact("invalid H200K vocabulary".into());
         let size = pin.ordinary_vocab_size.ok_or_else(bad)? as usize;
+        let pattern = pin.pattern.as_deref().ok_or_else(bad)?;
         let mut encoder = Self {
             ranks: FxHashMap::default(),
             lengths: Vec::with_capacity(size),
@@ -29,8 +31,8 @@ impl Encoder {
             prefix: Vec::with_capacity(size),
             splits: Vec::with_capacity(size),
             merges: FxHashMap::default(),
-            pieces: Regex::new(pin.pattern.as_deref().ok_or_else(bad)?)
-                .map_err(|e| Error::Artifact(e.to_string()))?,
+            pieces: Regex::new(pattern).map_err(|e| Error::Artifact(e.to_string()))?,
+            o200k_fast: pattern == bpe::O200K_BASE_PAT_STR,
         };
         let data = std::str::from_utf8(bytes).map_err(|_| bad())?;
         // The file appends control tokens after its ordinary vocabulary.
@@ -154,6 +156,24 @@ impl Encoder {
 
     pub(crate) fn count(&self, text: &str) -> Result<u64, Error> {
         let mut total = 0;
+        if self.o200k_fast {
+            let bytes = text.as_bytes();
+            let mut pos = 0;
+            while pos < bytes.len() {
+                let end = match bpe::o200k_ascii_next_safe(bytes, pos) {
+                    Some(end) => end,
+                    None => self
+                        .pieces
+                        .find_from_pos(text, pos)
+                        .map_err(|e| Error::Tokenization(e.to_string()))?
+                        .filter(|m| m.start() == pos)
+                        .map_or_else(|| text.ceil_char_boundary(pos + 1), |m| m.end()),
+                };
+                total += self.piece_count(&bytes[pos..end])? as u64;
+                pos = end;
+            }
+            return Ok(total);
+        }
         for part in self.pieces.find_iter(text) {
             let part = part.map_err(|e| Error::Tokenization(e.to_string()))?;
             total += self.piece_count(part.as_str().as_bytes())? as u64;

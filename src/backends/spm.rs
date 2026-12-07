@@ -4,49 +4,232 @@
 use crate::Error;
 use aho_corasick::{AhoCorasick, MatchKind};
 use sentencepiece_rs::{ModelType, PieceType, SentencePieceProcessor};
-use std::{
-    borrow::Cow,
-    cmp::{Ordering, Reverse},
-    collections::BinaryHeap,
-};
+use std::{borrow::Cow, cmp::Reverse, collections::BinaryHeap};
+
+const NONE: u32 = u32::MAX;
+const NON_NORMAL_KEY: u32 = u32::MAX;
+const NO_MERGE_KEY: u32 = 0;
+const FLAG_KNOWN: u8 = 1;
+const SP_BYTES: &[u8; 3] = "▁".as_bytes().first_chunk::<3>().unwrap();
+const SMALL_CHUNK_MAX_CHARS: usize = 64;
 
 pub(crate) struct Processor {
     sp: SentencePieceProcessor,
+    bpe_table: Option<PieceTable>,
     user_pieces: Option<AhoCorasick>,
+    user_pieces_known: bool,
     identity_spaces: bool,
     byte_fallback: bool,
 }
 
+#[derive(Clone, Copy)]
+struct PieceSlot {
+    offset: u32,
+    len: u32,
+    score_key: u32,
+}
+
+struct PieceTable {
+    arena: Vec<u8>,
+    slots: Vec<PieceSlot>,
+    mask: usize,
+    max_normal_len: usize,
+    ascii_known: [bool; 128],
+    /// Bytes `b` for which some `Normal` piece contains `b` immediately before `▁`
+    /// (excluding `▁▁` runs). Any other byte before `▁` is a mathematically proven
+    /// zero-crossing BPE boundary.
+    sp_cross_prev: [bool; 256],
+    /// True when no `Normal` piece mixes `\n` with non-`\n` bytes, so transitions
+    /// between `\n` and non-`\n` are also exact zero-crossing boundaries.
+    nl_isolated: bool,
+}
+
+impl PieceTable {
+    fn build(sp: &SentencePieceProcessor) -> Result<Self, Error> {
+        let pieces = sp.model().pieces();
+        let cap = (pieces.len().saturating_mul(2).max(16)).next_power_of_two();
+        let mask = cap - 1;
+        let mut slots = vec![
+            PieceSlot {
+                offset: NONE,
+                len: 0,
+                score_key: NON_NORMAL_KEY,
+            };
+            cap
+        ];
+        let total_bytes: usize = pieces.iter().map(|p| p.piece.len()).sum();
+        let mut arena = Vec::with_capacity(total_bytes);
+        let mut max_normal_len = 0usize;
+        let mut ascii_known = [false; 128];
+        let mut sp_cross_prev = [false; 256];
+        let mut nl_isolated = true;
+
+        for (id, p) in pieces.iter().enumerate() {
+            if sp.model().try_piece_to_id(&p.piece) != Some(id) {
+                continue;
+            }
+            let bytes = p.piece.as_bytes();
+            let offset = u32::try_from(arena.len())
+                .map_err(|_| Error::Artifact("SentencePiece vocabulary exceeds 4 GiB".into()))?;
+            let len = u32::try_from(bytes.len())
+                .map_err(|_| Error::Artifact("SentencePiece piece exceeds 4 GiB".into()))?;
+            arena.extend_from_slice(bytes);
+            let score_key = if p.kind == PieceType::Normal {
+                max_normal_len = max_normal_len.max(bytes.len());
+                if bytes.len() > 3 {
+                    let mut pos = 1usize;
+                    while pos + 3 <= bytes.len() {
+                        if &bytes[pos..pos + 3] == SP_BYTES {
+                            if pos < 3 || &bytes[pos - 3..pos] != SP_BYTES {
+                                sp_cross_prev[bytes[pos - 1] as usize] = true;
+                            }
+                            pos += 3;
+                        } else {
+                            pos += 1;
+                        }
+                    }
+                }
+                if nl_isolated && bytes.contains(&b'\n') && bytes.iter().any(|&b| b != b'\n') {
+                    nl_isolated = false;
+                }
+                score_to_key(p.score)
+            } else {
+                NON_NORMAL_KEY
+            };
+            if bytes.len() == 1 && bytes[0] < 128 {
+                ascii_known[bytes[0] as usize] = true;
+            }
+            let mut idx = hash_bytes(bytes) & mask;
+            while slots[idx].offset != NONE {
+                idx = (idx + 1) & mask;
+            }
+            slots[idx] = PieceSlot {
+                offset,
+                len,
+                score_key,
+            };
+        }
+
+        Ok(Self {
+            arena,
+            slots,
+            mask,
+            max_normal_len,
+            ascii_known,
+            sp_cross_prev,
+            nl_isolated,
+        })
+    }
+
+    #[inline(always)]
+    fn lookup_raw(&self, bytes: &[u8]) -> Option<u32> {
+        let mut idx = hash_bytes(bytes) & self.mask;
+        let target_len = bytes.len() as u32;
+        loop {
+            let slot = self.slots[idx];
+            if slot.offset == NONE {
+                return None;
+            }
+            if slot.len == target_len {
+                let start = slot.offset as usize;
+                if &self.arena[start..start + bytes.len()] == bytes {
+                    return Some(slot.score_key);
+                }
+            }
+            idx = (idx + 1) & self.mask;
+        }
+    }
+
+    #[inline(always)]
+    fn normal_score_key(&self, bytes: &[u8]) -> Option<u32> {
+        if bytes.len() > self.max_normal_len {
+            return None;
+        }
+        match self.lookup_raw(bytes) {
+            Some(key) if key != NON_NORMAL_KEY => Some(key),
+            _ => None,
+        }
+    }
+
+    #[inline(always)]
+    fn contains(&self, bytes: &[u8]) -> bool {
+        if bytes.len() == 1 && bytes[0] < 128 {
+            return self.ascii_known[bytes[0] as usize];
+        }
+        self.lookup_raw(bytes).is_some()
+    }
+}
+
+/// Map a finite `f32` score to a strictly order-preserving `u32` key (`< u32::MAX`),
+/// normalizing `-0.0` to `+0.0` so tie-breaking matches `f32::partial_cmp`.
+#[inline(always)]
+fn score_to_key(score: f32) -> u32 {
+    let normalized = if score == 0.0 { 0.0 } else { score };
+    let bits = normalized.to_bits();
+    if bits & 0x8000_0000 != 0 {
+        !bits
+    } else {
+        bits ^ 0x8000_0000
+    }
+}
+
+#[inline(always)]
+fn hash_bytes(bytes: &[u8]) -> usize {
+    const K: u64 = 0x517cc1b727220a95;
+    let mut hash = (bytes.len() as u64).wrapping_mul(K);
+    let (chunks, rem) = bytes.as_chunks::<8>();
+    for chunk in chunks {
+        hash = (hash.rotate_left(5) ^ u64::from_ne_bytes(*chunk)).wrapping_mul(K);
+    }
+    let mut tail = rem;
+    if tail.len() >= 4 {
+        let word = u32::from_ne_bytes(tail[..4].try_into().unwrap()) as u64;
+        hash = (hash.rotate_left(5) ^ word).wrapping_mul(K);
+        tail = &tail[4..];
+    }
+    for &b in tail {
+        hash = (hash.rotate_left(5) ^ u64::from(b)).wrapping_mul(K);
+    }
+    // Multiplication only carries entropy upward; fold high bits into the low bits
+    // the open-addressing mask selects.
+    hash ^= hash >> 33;
+    hash = hash.wrapping_mul(0xff51afd7ed558ccd);
+    hash ^= hash >> 29;
+    hash as usize
+}
+
+fn escape_spaces(text: &str) -> Cow<'_, str> {
+    let spaces = text.bytes().filter(|&b| b == b' ').count();
+    if spaces == 0 {
+        return Cow::Borrowed(text);
+    }
+    let mut out = String::with_capacity(text.len() + spaces * 2);
+    let mut start = 0;
+    for (i, b) in text.bytes().enumerate() {
+        if b == b' ' {
+            out.push_str(&text[start..i]);
+            out.push('▁');
+            start = i + 1;
+        }
+    }
+    out.push_str(&text[start..]);
+    Cow::Owned(out)
+}
+
 struct Symbol {
-    start: usize,
-    end: usize,
-    prev: Option<usize>,
-    next: Option<usize>,
-    frozen: bool,
+    start: u32,
+    end: u32,
+    prev: u32,
+    next: u32,
+    flags: u8,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct Candidate {
-    score: Score,
-    left: Reverse<usize>,
-    right: usize,
-    end: usize,
-}
-
-#[derive(Clone, Copy, PartialEq)]
-struct Score(f32);
-impl Eq for Score {}
-impl PartialOrd for Score {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        Some(self.cmp(other))
-    }
-}
-impl Ord for Score {
-    fn cmp(&self, other: &Self) -> Ordering {
-        self.0
-            .partial_cmp(&other.0)
-            .expect("finite vocabulary score")
-    }
+    score_key: u32,
+    left: Reverse<u32>,
+    right: u32,
+    end: u32,
 }
 
 impl Processor {
@@ -62,11 +245,19 @@ impl Processor {
                 "unsupported SentencePiece vocabulary".into(),
             ));
         }
+        let bpe_table = if sp.model().model_type() == ModelType::Bpe {
+            Some(PieceTable::build(&sp)?)
+        } else {
+            None
+        };
         let users: Vec<_> = pieces
             .iter()
             .filter(|p| p.kind == PieceType::UserDefined)
             .map(|p| p.piece.as_str())
             .collect();
+        let user_pieces_known = bpe_table
+            .as_ref()
+            .is_some_and(|t| users.iter().all(|u| t.contains(u.as_bytes())));
         let user_pieces = if users.is_empty() {
             None
         } else {
@@ -81,26 +272,24 @@ impl Processor {
         let identity_spaces = has_identity_space_normalizer(bytes)?;
         Ok(Self {
             sp,
+            bpe_table,
             user_pieces,
+            user_pieces_known,
             identity_spaces,
             byte_fallback,
         })
     }
 
     pub(crate) fn count(&self, text: &str) -> Result<u64, Error> {
-        if self.sp.model().model_type() != ModelType::Bpe {
+        let Some(table) = &self.bpe_table else {
             return self
                 .sp
                 .encode_to_ids(text)
                 .map(|x| x.len() as u64)
                 .map_err(|e| Error::Tokenization(e.to_string()));
-        }
+        };
         let norm = if self.identity_spaces {
-            if text.contains(' ') {
-                Cow::Owned(text.replace(' ', "▁"))
-            } else {
-                Cow::Borrowed(text)
-            }
+            escape_spaces(text)
         } else {
             Cow::Owned(
                 self.sp
@@ -108,59 +297,219 @@ impl Processor {
                     .map_err(|e| Error::Tokenization(e.to_string()))?,
             )
         };
-        let mut symbols = Vec::new();
-        let add = |symbols: &mut Vec<Symbol>, start, end, frozen| {
-            let i = symbols.len();
-            symbols.push(Symbol {
-                start,
-                end,
-                prev: i.checked_sub(1),
-                next: Some(i + 1),
-                frozen,
-            });
-        };
-        let plain = |symbols: &mut Vec<Symbol>, start: usize, end: usize| {
-            for (i, ch) in norm[start..end].char_indices() {
-                add(symbols, start + i, start + i + ch.len_utf8(), false);
-            }
-        };
-        let mut cursor = 0;
+        if norm.is_empty() {
+            return Ok(0);
+        }
+        if norm.len() >= NONE as usize {
+            return Err(Error::Invalid(
+                "input exceeds SentencePiece 4 GiB limit".into(),
+            ));
+        }
+
+        let norm_bytes = norm.as_bytes();
+        let mut total = 0u64;
+        let mut was_unknown = false;
+        let mut cursor = 0usize;
         if let Some(matcher) = &self.user_pieces {
-            for m in matcher.find_iter(norm.as_bytes()) {
-                plain(&mut symbols, cursor, m.start());
-                add(&mut symbols, m.start(), m.end(), true);
+            for m in matcher.find_iter(norm_bytes) {
+                if m.start() > cursor {
+                    total +=
+                        self.count_plain_span(table, &norm[cursor..m.start()], &mut was_unknown)?;
+                }
+                let piece = &norm_bytes[m.start()..m.end()];
+                let unknown = !(self.user_pieces_known || table.contains(piece));
+                total += if !unknown {
+                    1
+                } else if self.byte_fallback {
+                    piece.len() as u64
+                } else {
+                    u64::from(!was_unknown)
+                };
+                was_unknown = unknown;
                 cursor = m.end();
             }
         }
-        plain(&mut symbols, cursor, norm.len());
+        if cursor < norm.len() {
+            total += self.count_plain_span(table, &norm[cursor..], &mut was_unknown)?;
+        }
+        Ok(total)
+    }
+
+    /// Split a user-piece-free normalized span only at mathematically proven zero-crossing
+    /// `Normal`-piece boundaries (`▁` after a non-crossing byte, and `\n` transitions when
+    /// `\n` is isolated in the vocabulary), then count each independent chunk.
+    fn count_plain_span(
+        &self,
+        table: &PieceTable,
+        span: &str,
+        was_unknown: &mut bool,
+    ) -> Result<u64, Error> {
+        let bytes = span.as_bytes();
+        let n = bytes.len();
+        let mut total = 0u64;
+        let mut chunk_start = 0usize;
+        let mut i = 1usize;
+        while i < n {
+            let b = bytes[i];
+            let split_sp = b == SP_BYTES[0]
+                && i + 3 <= n
+                && bytes[i + 1] == SP_BYTES[1]
+                && bytes[i + 2] == SP_BYTES[2]
+                && !table.sp_cross_prev[bytes[i - 1] as usize]
+                && (i < 3 || &bytes[i - 3..i] != SP_BYTES);
+            let split_nl = table.nl_isolated && ((b == b'\n') != (bytes[i - 1] == b'\n'));
+            if split_sp || split_nl {
+                total += self.count_plain_chunk(table, &span[chunk_start..i], was_unknown)?;
+                chunk_start = i;
+                i += if split_sp { 3 } else { 1 };
+            } else {
+                i += 1;
+            }
+        }
+        if chunk_start < n {
+            total += self.count_plain_chunk(table, &span[chunk_start..], was_unknown)?;
+        }
+        Ok(total)
+    }
+
+    fn count_plain_chunk(
+        &self,
+        table: &PieceTable,
+        chunk: &str,
+        was_unknown: &mut bool,
+    ) -> Result<u64, Error> {
+        let bytes = chunk.as_bytes();
+        let mut starts = [0u32; SMALL_CHUNK_MAX_CHARS + 1];
+        let mut len = 0usize;
+        for (i, &b) in bytes.iter().enumerate() {
+            if (b & 0xC0) != 0x80 {
+                if len == SMALL_CHUNK_MAX_CHARS {
+                    return self.count_large_chunk(table, chunk, was_unknown);
+                }
+                starts[len] = i as u32;
+                len += 1;
+            }
+        }
+        if len == 0 {
+            return Ok(0);
+        }
+        starts[len] = bytes.len() as u32;
+        if len == 1 {
+            let unknown = !table.contains(bytes);
+            let count = if !unknown {
+                1
+            } else if self.byte_fallback {
+                bytes.len() as u64
+            } else {
+                u64::from(!*was_unknown)
+            };
+            *was_unknown = unknown;
+            return Ok(count);
+        }
+
+        let mut merged = [false; SMALL_CHUNK_MAX_CHARS];
+        let mut scores = [NO_MERGE_KEY; SMALL_CHUNK_MAX_CHARS];
+        for i in 0..len - 1 {
+            let s = starts[i] as usize;
+            let e = starts[i + 2] as usize;
+            scores[i] = table.normal_score_key(&bytes[s..e]).unwrap_or(NO_MERGE_KEY);
+        }
+
+        while len > 1 {
+            let mut best_score = NO_MERGE_KEY;
+            let mut best_idx = 0usize;
+            for (i, &sc) in scores[..len - 1].iter().enumerate() {
+                if sc > best_score {
+                    best_score = sc;
+                    best_idx = i;
+                }
+            }
+            if best_score == NO_MERGE_KEY {
+                break;
+            }
+            starts.copy_within(best_idx + 2..=len, best_idx + 1);
+            merged[best_idx] = true;
+            merged.copy_within(best_idx + 2..len, best_idx + 1);
+            if best_idx + 2 < len - 1 {
+                scores.copy_within(best_idx + 2..len - 1, best_idx + 1);
+            }
+            len -= 1;
+            if best_idx > 0 {
+                let s = starts[best_idx - 1] as usize;
+                let e = starts[best_idx + 1] as usize;
+                scores[best_idx - 1] = table.normal_score_key(&bytes[s..e]).unwrap_or(NO_MERGE_KEY);
+            }
+            if best_idx + 1 < len {
+                let s = starts[best_idx] as usize;
+                let e = starts[best_idx + 2] as usize;
+                scores[best_idx] = table.normal_score_key(&bytes[s..e]).unwrap_or(NO_MERGE_KEY);
+            }
+        }
+
+        let mut count = 0u64;
+        for i in 0..len {
+            let piece = &bytes[starts[i] as usize..starts[i + 1] as usize];
+            let unknown = if merged[i] {
+                false
+            } else {
+                !table.contains(piece)
+            };
+            count += if !unknown {
+                1
+            } else if self.byte_fallback {
+                piece.len() as u64
+            } else {
+                u64::from(!*was_unknown)
+            };
+            *was_unknown = unknown;
+        }
+        Ok(count)
+    }
+
+    fn count_large_chunk(
+        &self,
+        table: &PieceTable,
+        chunk: &str,
+        was_unknown: &mut bool,
+    ) -> Result<u64, Error> {
+        let norm_bytes = chunk.as_bytes();
+        let mut symbols = Vec::with_capacity(chunk.len());
+        for (i, ch) in chunk.char_indices() {
+            let idx = symbols.len() as u32;
+            symbols.push(Symbol {
+                start: i as u32,
+                end: (i + ch.len_utf8()) as u32,
+                prev: idx.wrapping_sub(1),
+                next: idx + 1,
+                flags: 0,
+            });
+        }
         let Some(last) = symbols.last_mut() else {
             return Ok(0);
         };
-        last.next = None;
-        let mut queue = BinaryHeap::new();
-        let offer = |queue: &mut BinaryHeap<Candidate>, s: &[Symbol], left: usize| {
-            let Some(right) = s[left].next else { return };
-            if s[left].frozen || s[right].frozen {
+        last.next = NONE;
+
+        let mut queue = BinaryHeap::with_capacity(symbols.len());
+        let offer = |queue: &mut BinaryHeap<Candidate>, s: &[Symbol], left: u32| {
+            let l = &s[left as usize];
+            let right = l.next;
+            if right == NONE {
                 return;
             }
-            if let Some(id) = self
-                .sp
-                .model()
-                .try_piece_to_id(&norm[s[left].start..s[right].end])
+            let r = &s[right as usize];
+            if let Some(score_key) =
+                table.normal_score_key(&norm_bytes[l.start as usize..r.end as usize])
             {
-                let piece = &self.sp.model().pieces()[id];
-                if piece.kind == PieceType::Normal {
-                    queue.push(Candidate {
-                        score: Score(piece.score),
-                        left: Reverse(left),
-                        right,
-                        end: s[right].end,
-                    });
-                }
+                queue.push(Candidate {
+                    score_key,
+                    left: Reverse(left),
+                    right,
+                    end: r.end,
+                });
             }
         };
-        for i in 0..symbols.len() - 1 {
-            offer(&mut queue, &symbols, i);
+        for i in 0..symbols.len().saturating_sub(1) {
+            offer(&mut queue, &symbols, i as u32);
         }
         while let Some(Candidate {
             left: Reverse(left),
@@ -169,38 +518,42 @@ impl Processor {
             ..
         }) = queue.pop()
         {
-            // A previous merge can remove an endpoint or extend the right span.
-            if symbols[left].next != Some(right) || symbols[right].end != end {
+            if symbols[left as usize].next != right || symbols[right as usize].end != end {
                 continue;
             }
-            let next = symbols[right].next;
-            symbols[left].next = next;
-            symbols[left].end = end;
-            symbols[right].next = None;
-            if let Some(n) = next {
-                symbols[n].prev = Some(left);
+            let next = symbols[right as usize].next;
+            symbols[left as usize].next = next;
+            symbols[left as usize].end = end;
+            symbols[left as usize].flags |= FLAG_KNOWN;
+            symbols[right as usize].next = NONE;
+            if next != NONE {
+                symbols[next as usize].prev = left;
             }
-            if let Some(prev) = symbols[left].prev {
+            let prev = symbols[left as usize].prev;
+            if prev != NONE {
                 offer(&mut queue, &symbols, prev);
             }
             offer(&mut queue, &symbols, left);
         }
-        let mut i = Some(0);
-        let mut count = 0;
-        let mut was_unknown = false;
-        while let Some(j) = i {
-            let s = &symbols[j];
-            let piece = &norm[s.start..s.end];
-            let unknown = self.sp.model().try_piece_to_id(piece).is_none();
+        let mut idx = 0u32;
+        let mut count = 0u64;
+        while idx != NONE {
+            let s = &symbols[idx as usize];
+            let piece = &norm_bytes[s.start as usize..s.end as usize];
+            let unknown = if s.flags & FLAG_KNOWN != 0 {
+                false
+            } else {
+                !table.contains(piece)
+            };
             count += if !unknown {
                 1
             } else if self.byte_fallback {
                 piece.len() as u64
             } else {
-                u64::from(!was_unknown)
+                u64::from(!*was_unknown)
             };
-            was_unknown = unknown;
-            i = s.next;
+            *was_unknown = unknown;
+            idx = s.next;
         }
         Ok(count)
     }
@@ -314,5 +667,86 @@ fn skip_wire(bytes: &[u8], pos: &mut usize, wire: u64) -> Result<(), Error> {
         _ => Err(Error::Artifact(format!(
             "unsupported protobuf wire type {wire}"
         ))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn score_keys_preserve_finite_order_and_sentinels() {
+        let vals = [
+            -f32::MAX,
+            -1e6,
+            -1.0,
+            -f32::MIN_POSITIVE,
+            -0.0,
+            0.0,
+            f32::MIN_POSITIVE,
+            1.0,
+            1e6,
+            f32::MAX,
+        ];
+        let keys: Vec<u32> = vals.iter().map(|&v| score_to_key(v)).collect();
+        for &k in &keys {
+            assert_ne!(k, NO_MERGE_KEY);
+            assert_ne!(k, NON_NORMAL_KEY);
+        }
+        assert_eq!(score_to_key(-0.0), score_to_key(0.0));
+        for w in vals.windows(2) {
+            if w[0] < w[1] {
+                assert!(score_to_key(w[0]) < score_to_key(w[1]));
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "requires cached SentencePiece models"]
+    fn safe_boundary_chunking_matches_global_heap_bpe() {
+        let cache = std::env::var("LEXCOUNT_TEST_CACHE").unwrap();
+        let a63 = "a".repeat(63);
+        let a64 = "a".repeat(64);
+        let a65 = "a".repeat(65);
+        let boundary = format!("{a64} {} {}", "b".repeat(65), "▁".repeat(20));
+        let cases = [
+            "",
+            " ",
+            "   ",
+            "\n\n\n",
+            "hello world",
+            "<div>hello</div> </p> <b>> </b> >▁</ a> </b>",
+            "The quick brown fox jumps over the lazy dog.\n\nCafé 南山 🧪 fn main() { println!(\"ok\"); }",
+            a63.as_str(),
+            a64.as_str(),
+            a65.as_str(),
+            boundary.as_str(),
+            "👨‍👩‍👧‍👦 🇺🇸 你好世界 日本語 한국어\nline2\n\nline3   trailing   ",
+            "1234567890 !@#$%^&*()_+-=[]{}|;':\",./<>?\r\n\t",
+        ];
+        for repo in [
+            "google/gemma_pytorch",
+            "google/gemma_pytorch-gemma2",
+            "mistralai/mistral-common-v1",
+            "nvidia/parakeet-tdt-0.6b-v2",
+        ] {
+            let sha = &crate::artifact(repo).unwrap().sha256;
+            let bytes = std::fs::read(std::path::Path::new(&cache).join(sha)).unwrap();
+            let proc = Processor::load(&bytes).unwrap();
+            let table = proc.bpe_table.as_ref().unwrap();
+            for text in cases {
+                let norm = if proc.identity_spaces {
+                    escape_spaces(text)
+                } else {
+                    Cow::Owned(proc.sp.normalize(text).unwrap())
+                };
+                let mut u1 = false;
+                let mut u2 = false;
+                let fast = proc.count_plain_span(table, &norm, &mut u1).unwrap();
+                let global = proc.count_large_chunk(table, &norm, &mut u2).unwrap();
+                assert_eq!(fast, global, "{repo} mismatch on {text:?}");
+                assert_eq!(u1, u2, "{repo} was_unknown mismatch on {text:?}");
+            }
+        }
     }
 }

@@ -143,13 +143,20 @@ Reproduce locally with `cargo run --release --features parallel --example bench_
 
 | Benchmark | Median | Notes |
 | --- | ---: | --- |
-| `gpt-4o` (`o200k_base`) — 82 B ASCII | 0.21 µs | 426.3 MiB/s ASCII / 216.9 MiB/s mixed Unicode (66 KB) |
-| `text-embedding-3-small` (`cl100k_base`) — 82 B ASCII | 0.17 µs | 436.3 MiB/s ASCII / 157.2 MiB/s mixed Unicode (66 KB) |
-| `claude-opus-5-5` (reconstructed DFA) — 82 B ASCII | 0.58 µs | 430.2 MiB/s ASCII / 271.6 MiB/s mixed Unicode (66 KB) |
-| `text_batch` (1,024 docs, `rayon`) | 0.23 ms | ~4.42M docs/sec |
+| `gpt-4o` (`o200k_base`) — 82 B ASCII | 0.21 µs | 346.9–444.6 MiB/s ASCII / 198.7–219.1 MiB/s mixed Unicode (66 KB) |
+| `text-embedding-3-small` (`cl100k_base`) — 82 B ASCII | 0.17 µs | 384.9–438.5 MiB/s ASCII / 150.8–158.6 MiB/s mixed Unicode (66 KB) |
+| `claude-opus-5-5` (reconstructed DFA) — 82 B ASCII | 0.58 µs | 431.1 MiB/s ASCII / 233.0 MiB/s mixed Unicode (66 KB) |
+| `mistral-large-4` (Tekken, cached) — 66 KB | 0.32 ms | 436.9 MiB/s ASCII / 207.9 MiB/s mixed Unicode |
+| `qwen-max` (`tiktoken`, cached) — 66 KB | 0.34 ms | 443.4 MiB/s ASCII / 191.5 MiB/s mixed Unicode |
+| `kimi-k2.6` (`tiktoken`, cached) — 66 KB | 0.45 ms | 305.0 MiB/s ASCII / 146.3 MiB/s mixed Unicode |
+| `Inkling-2-Mini` (`tml_h200k`, cached) — 66 KB | 0.51 ms | 221.7 MiB/s ASCII / 129.6 MiB/s mixed Unicode |
+| `gemini-2.0-flash` (SentencePiece BPE, cached) — 66 KB | 1.11 ms | 57.2 MiB/s ASCII / 59.2 MiB/s mixed Unicode |
+| `text_batch` (1,024 docs, `rayon`) | 0.20 ms | ~5.13M docs/sec |
 | `fits()` O(1) short-circuit (265 KB) | <0.001 µs | skips tokenization |
-| `truncate()` incremental (265 KB → 128 tok) | 23.79 µs | avoids scanning tail |
-| `StreamCounter` (200 SSE deltas) | 0.07 ms | 2.4× faster than full recount |
+| `truncate()` incremental (265 KB → 128 tok) | 15.96 µs | interpolated prefix search |
+| `chunk_with()` (271 KB → 512-tok paragraphs) | 11.85 ms | interpolated prefix search + zero redundant recount |
+| `trim_request()` (120 turns, 12.9k → 4.3k tok) | 0.46 ms | estimate-seeded exact search |
+| `StreamCounter` (200 SSE deltas) | 0.08 ms | 2.2× faster than full recount |
 
 ## Testing & Verification
 

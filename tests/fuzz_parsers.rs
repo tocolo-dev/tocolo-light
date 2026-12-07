@@ -198,6 +198,11 @@ fn property_unicode_slicers_and_streaming_invariants() {
             let t = counter.truncate(&s, budget).unwrap();
             assert!(s.starts_with(t));
             assert!(counter.fits(t, budget).unwrap());
+            // Maximal at character granularity: one more character no longer fits.
+            if t.len() < s.len() {
+                let next = s.ceil_char_boundary(t.len() + 1);
+                assert!(!counter.fits(&s[..next], budget).unwrap());
+            }
 
             let chunks = counter.chunk_with(
                 &s,
@@ -232,6 +237,100 @@ fn property_unicode_slicers_and_streaming_invariants() {
             pos = next;
         }
         assert_eq!(stream.tokens().unwrap(), gpt.text_tokens(&s).unwrap());
+    }
+}
+
+#[test]
+fn trim_request_drops_the_minimum_number_of_turns() {
+    let mut rng = Rng::new(0x7e57_7a1e_0000_0001);
+    let words = [
+        "alpha ",
+        "beta ",
+        "Café ",
+        "東京 ",
+        "fn main() ",
+        "12345 ",
+        "\n",
+    ];
+    let counters = [
+        Counter::new("gpt-4o", Options::default()).unwrap(),
+        Counter::new("claude-sonnet-4-6", Options::default()).unwrap(),
+    ];
+    for counter in &counters {
+        for turns in [2usize, 3, 5, 9, 33, 120] {
+            let messages: Vec<Message> = (0..turns)
+                .map(|i| {
+                    let role = if i % 2 == 0 {
+                        Role::User
+                    } else {
+                        Role::Assistant
+                    };
+                    let mut text = String::new();
+                    for _ in 0..1 + rng.next_usize(60) {
+                        text.push_str(words[rng.next_usize(words.len())]);
+                    }
+                    Message::text(role, text)
+                })
+                .collect();
+            let req = Request {
+                system: Some(vec![ContentPart::Text {
+                    text: "Be concise.".into(),
+                }]),
+                messages,
+                tools: Vec::new(),
+                response_format: None,
+            };
+            let with = |kept: Vec<Message>| Request {
+                messages: kept,
+                ..req.clone()
+            };
+            let full = counter.count_request(&req).unwrap().total;
+            let last_only = counter
+                .count_request(&with(vec![req.messages[turns - 1].clone()]))
+                .unwrap()
+                .total;
+            for _ in 0..6 {
+                let budget = last_only + rng.next_u64() % (full - last_only).max(1);
+                for strategy in [TrimStrategy::DropOldest, TrimStrategy::KeepFirstAndLast] {
+                    let result = counter.trim_request(
+                        &req,
+                        TrimOptions {
+                            max_tokens: budget,
+                            reserved_output: 0,
+                            strategy,
+                            preserve_tool_pairs: true,
+                            truncate_last: false,
+                        },
+                    );
+                    let Ok(result) = result else {
+                        continue;
+                    };
+                    assert!(result.count.total <= budget);
+                    let k = result.dropped_messages;
+                    assert_eq!(
+                        result.count.total,
+                        counter.count_request(&result.request).unwrap().total
+                    );
+                    if k == 0 {
+                        continue;
+                    }
+                    // Restoring the most recently dropped turn must exceed the budget.
+                    let fewer: Vec<Message> = match strategy {
+                        TrimStrategy::DropOldest => req.messages[k - 1..].to_vec(),
+                        TrimStrategy::KeepFirstAndLast => {
+                            let mut kept = vec![req.messages[0].clone()];
+                            kept.extend_from_slice(&req.messages[k..]);
+                            kept
+                        }
+                    };
+                    assert!(
+                        counter.count_request(&with(fewer)).unwrap().total > budget,
+                        "{} turns={turns} budget={budget} {strategy:?} dropped {k} but fewer fit",
+                        counter.model().id
+                    );
+                }
+            }
+        }
     }
 }
 

@@ -28,6 +28,11 @@ pub(crate) const O200K_BASE_PAT_STR: &str = concat!(
 );
 
 const CL100K_BASE_PAT_STR: &str = r"'(?i:[sdmt]|ll|ve|re)|[^\r\n\p{L}\p{N}]?+\p{L}++|\p{N}{1,3}+| ?[^\s\p{L}\p{N}]++[\r\n]*+|\s++$|\s*[\r\n]|\s+(?!\S)|\s";
+const TEKKEN_V7_PAT_STR: &str = r"[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]*[\p{Ll}\p{Lm}\p{Lo}\p{M}]+|[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]+[\p{Ll}\p{Lm}\p{Lo}\p{M}]*|\p{N}| ?[^\s\p{L}\p{N}]+[\r\n/]*|\s*[\r\n]+|\s+(?!\S)|\s+";
+const TEKKEN_LARGE4_PAT_STR: &str = r"[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]*[\p{Ll}\p{Lm}\p{Lo}\p{M}]+|[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]+[\p{Ll}\p{Lm}\p{Lo}\p{M}]*|\p{N}{1,3}(?=(?:\p{N}{3})*(?!\p{N}))|\p{N}{1,2}| ?[^\s\p{L}\p{N}]+[\r\n/]*|\s*[\r\n]+|\s+(?!\S)|\s+";
+const KIMI_PAT_STR: &str = r"[\p{Han}]+|[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}&&[^\p{Han}]]*[\p{Ll}\p{Lm}\p{Lo}\p{M}&&[^\p{Han}]]+(?i:'s|'t|'re|'ve|'m|'ll|'d)?|[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}&&[^\p{Han}]]+[\p{Ll}\p{Lm}\p{Lo}\p{M}&&[^\p{Han}]]*(?i:'s|'t|'re|'ve|'m|'ll|'d)?|\p{N}{1,3}| ?[^\s\p{L}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+";
+const QWEN_7B_PAT_STR: &str = r"(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?\p{L}+|\p{N}| ?[^\s\p{L}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+";
+const QWEN_4_PAT_STR: &str = r"(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?[\p{L}\p{M}]+|\p{N}| ?[^\s\p{L}\p{M}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+";
 
 /// Fast non-cryptographic 64-bit hash for short BPE byte slices.
 #[inline]
@@ -171,10 +176,26 @@ impl RankTable {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
+enum DigitMode {
+    Single,
+    UpTo3,
+    RightGroup3,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum AsciiFastPath {
     None,
-    O200k,
-    Cl100k,
+    /// o200k-style split-case word rules (OpenAI o200k, Inkling H200K, Mistral Tekken, Kimi).
+    SplitCase {
+        contractions: bool,
+        digits: DigitMode,
+        slash_after_punct: bool,
+    },
+    /// cl100k-style leading-contraction word rules (OpenAI cl100k, Qwen-7B / Qwen 4).
+    LeadingContraction {
+        digits: DigitMode,
+        eof_ws_first: bool,
+    },
 }
 
 /// Core BPE tokenizer with exact OpenAI `tiktoken` merge semantics.
@@ -187,12 +208,36 @@ pub(crate) struct CoreBPE {
 
 impl CoreBPE {
     fn detect_fast_path(pattern: &str) -> AsciiFastPath {
-        if pattern == O200K_BASE_PAT_STR {
-            AsciiFastPath::O200k
-        } else if pattern == CL100K_BASE_PAT_STR {
-            AsciiFastPath::Cl100k
-        } else {
-            AsciiFastPath::None
+        match pattern {
+            O200K_BASE_PAT_STR => AsciiFastPath::SplitCase {
+                contractions: true,
+                digits: DigitMode::UpTo3,
+                slash_after_punct: true,
+            },
+            KIMI_PAT_STR => AsciiFastPath::SplitCase {
+                contractions: true,
+                digits: DigitMode::UpTo3,
+                slash_after_punct: false,
+            },
+            TEKKEN_V7_PAT_STR => AsciiFastPath::SplitCase {
+                contractions: false,
+                digits: DigitMode::Single,
+                slash_after_punct: true,
+            },
+            TEKKEN_LARGE4_PAT_STR => AsciiFastPath::SplitCase {
+                contractions: false,
+                digits: DigitMode::RightGroup3,
+                slash_after_punct: true,
+            },
+            CL100K_BASE_PAT_STR => AsciiFastPath::LeadingContraction {
+                digits: DigitMode::UpTo3,
+                eof_ws_first: true,
+            },
+            QWEN_7B_PAT_STR | QWEN_4_PAT_STR => AsciiFastPath::LeadingContraction {
+                digits: DigitMode::Single,
+                eof_ws_first: false,
+            },
+            _ => AsciiFastPath::None,
         }
     }
 
@@ -260,29 +305,40 @@ impl CoreBPE {
         if text.is_empty() {
             return 0;
         }
-        if self.fast_ascii != AsciiFastPath::None {
-            let bytes = text.as_bytes();
-            let mut pos = 0usize;
-            let mut total = 0usize;
-            while pos < bytes.len() {
-                let end = match self.fast_ascii {
-                    AsciiFastPath::O200k => o200k_ascii_next_safe(bytes, pos),
-                    AsciiFastPath::Cl100k => cl100k_ascii_next_safe(bytes, pos),
-                    AsciiFastPath::None => unreachable!(),
-                }
-                .unwrap_or_else(|| match self.regex.find_from_pos(text, pos) {
-                    Ok(Some(m)) if m.start() == pos => m.end(),
-                    _ => text.ceil_char_boundary(pos + 1),
+        // Dispatch once per call; the hottest OpenAI configurations get monomorphized
+        // scanners with their pattern flags folded in as compile-time constants.
+        match self.fast_ascii {
+            AsciiFastPath::SplitCase {
+                contractions: true,
+                digits: DigitMode::UpTo3,
+                slash_after_punct: true,
+            } => return self.count_scanned(text, o200k_ascii_next_safe),
+            AsciiFastPath::SplitCase {
+                contractions,
+                digits,
+                slash_after_punct,
+            } => {
+                return self.count_scanned(text, |s, p| {
+                    split_case_ascii_next_safe(s, p, contractions, digits, slash_after_punct)
                 });
-                let piece = &bytes[pos..end];
-                if self.table.get(piece).is_some() {
-                    total += 1;
-                } else {
-                    total += self.merge_count(piece);
-                }
-                pos = end;
             }
-            return total;
+            AsciiFastPath::LeadingContraction {
+                digits: DigitMode::UpTo3,
+                eof_ws_first: true,
+            } => {
+                return self.count_scanned(text, |s, p| {
+                    leading_contraction_ascii_next_safe(s, p, DigitMode::UpTo3, true)
+                });
+            }
+            AsciiFastPath::LeadingContraction {
+                digits,
+                eof_ws_first,
+            } => {
+                return self.count_scanned(text, |s, p| {
+                    leading_contraction_ascii_next_safe(s, p, digits, eof_ws_first)
+                });
+            }
+            AsciiFastPath::None => {}
         }
         let mut total = 0usize;
         for mat in self.regex.find_iter(text) {
@@ -295,6 +351,30 @@ impl CoreBPE {
             } else {
                 total += self.merge_count(piece);
             }
+        }
+        total
+    }
+
+    /// Fast-path loop: scan verified ASCII pieces inline and fall back to the regex only
+    /// where a piece touches non-ASCII bytes.
+    #[inline(always)]
+    fn count_scanned(&self, text: &str, scan: impl Fn(&[u8], usize) -> Option<usize>) -> usize {
+        let bytes = text.as_bytes();
+        let mut pos = 0usize;
+        let mut total = 0usize;
+        while pos < bytes.len() {
+            let end =
+                scan(bytes, pos).unwrap_or_else(|| match self.regex.find_from_pos(text, pos) {
+                    Ok(Some(m)) if m.start() == pos => m.end(),
+                    _ => text.ceil_char_boundary(pos + 1),
+                });
+            let piece = &bytes[pos..end];
+            if self.table.get(piece).is_some() {
+                total += 1;
+            } else {
+                total += self.merge_count(piece);
+            }
+            pos = end;
         }
         total
     }
@@ -544,19 +624,76 @@ fn match_contraction(s: &[u8], i: usize) -> usize {
     i
 }
 
-/// Exact zero-backtracking ASCII scanner equivalent to `O200K_BASE_PAT_STR` on pure ASCII spans.
-/// Returns `None` whenever the match or its lookahead boundary touches a non-ASCII byte (>= 0x80),
-/// allowing mixed-Unicode strings to run at native ASCII speed and delegate only non-ASCII pieces.
+/// Scan a digit run according to `DigitMode`, returning `None` if a non-ASCII byte touches the boundary.
 #[inline]
-fn o200k_ascii_next_safe(s: &[u8], pos: usize) -> Option<usize> {
+fn scan_digits_safe(s: &[u8], pos: usize, mode: DigitMode) -> Option<usize> {
+    let n = s.len();
+    match mode {
+        DigitMode::Single => {
+            let end = pos + 1;
+            (end == n || s[end] < 0x80).then_some(end)
+        }
+        DigitMode::UpTo3 => {
+            let mut i = pos + 1;
+            let limit = (pos + 3).min(n);
+            while i < limit && s[i].is_ascii_digit() {
+                i += 1;
+            }
+            (i == n || s[i] < 0x80).then_some(i)
+        }
+        DigitMode::RightGroup3 => {
+            let mut run_end = pos + 1;
+            while run_end < n && s[run_end].is_ascii_digit() {
+                run_end += 1;
+            }
+            if run_end < n && s[run_end] >= 0x80 {
+                return None;
+            }
+            let rem = (run_end - pos) % 3;
+            Some(pos + if rem == 0 { 3 } else { rem })
+        }
+    }
+}
+
+/// Dispatch our verified zero-backtracking ASCII scanner across OpenAI, Mistral, Kimi, Qwen, and
+/// Inkling patterns (test-only; `count_ordinary` dispatches once per call instead).
+#[cfg(test)]
+#[inline]
+fn scan_ascii_piece(mode: AsciiFastPath, s: &[u8], pos: usize) -> Option<usize> {
+    match mode {
+        AsciiFastPath::SplitCase {
+            contractions,
+            digits,
+            slash_after_punct,
+        } => split_case_ascii_next_safe(s, pos, contractions, digits, slash_after_punct),
+        AsciiFastPath::LeadingContraction {
+            digits,
+            eof_ws_first,
+        } => leading_contraction_ascii_next_safe(s, pos, digits, eof_ws_first),
+        AsciiFastPath::None => None,
+    }
+}
+
+/// Public crate helper so `inkling::Encoder` shares the exact same verified o200k ASCII scanner.
+#[inline]
+pub(crate) fn o200k_ascii_next_safe(s: &[u8], pos: usize) -> Option<usize> {
+    split_case_ascii_next_safe(s, pos, true, DigitMode::UpTo3, true)
+}
+
+#[inline(always)]
+fn split_case_ascii_next_safe(
+    s: &[u8],
+    pos: usize,
+    contractions: bool,
+    digits: DigitMode,
+    slash_after_punct: bool,
+) -> Option<usize> {
     let n = s.len();
     let b0 = s[pos];
     if b0 >= 0x80 {
         return None;
     }
 
-    // Branch 1: [^\r\n\p{L}\p{N}]?[\p{Lu}]*[\p{Ll}]+(?i:'s|'t|'re|'ve|'m|'ll|'d)?
-    // Branch 2: [^\r\n\p{L}\p{N}]?[\p{Lu}]+[\p{Ll}]*(?i:'s|'t|'re|'ve|'m|'ll|'d)?
     let has_prefix = b0 != b'\r' && b0 != b'\n' && !b0.is_ascii_alphanumeric();
     let alpha_start = pos + usize::from(has_prefix);
     if alpha_start < n {
@@ -575,29 +712,30 @@ fn o200k_ascii_next_safe(s: &[u8], pos: usize) -> Option<usize> {
             if i < n && s[i] >= 0x80 {
                 return None;
             }
-            let end = match_contraction(s, i);
+            let end = if contractions {
+                match_contraction(s, i)
+            } else {
+                i
+            };
             return (end == n || s[end] < 0x80).then_some(end);
         }
         if lower_start > alpha_start {
             if lower_start < n && s[lower_start] >= 0x80 {
                 return None;
             }
-            let end = match_contraction(s, lower_start);
+            let end = if contractions {
+                match_contraction(s, lower_start)
+            } else {
+                lower_start
+            };
             return (end == n || s[end] < 0x80).then_some(end);
         }
     }
 
-    // Branch 3: \p{N}{1,3}
     if b0.is_ascii_digit() {
-        let mut i = pos + 1;
-        let limit = (pos + 3).min(n);
-        while i < limit && s[i].is_ascii_digit() {
-            i += 1;
-        }
-        return (i == n || s[i] < 0x80).then_some(i);
+        return scan_digits_safe(s, pos, digits);
     }
 
-    // Branch 4:  ?[^\s\p{L}\p{N}]+[\r\n/]*
     let punct_start = pos + usize::from(b0 == b' ');
     if punct_start < n {
         let bp = s[punct_start];
@@ -612,54 +750,34 @@ fn o200k_ascii_next_safe(s: &[u8], pos: usize) -> Option<usize> {
             if i < n && s[i] >= 0x80 {
                 return None;
             }
-            while i < n && matches!(s[i], b'\r' | b'\n' | b'/') {
+            while i < n && (matches!(s[i], b'\r' | b'\n') || (slash_after_punct && s[i] == b'/')) {
                 i += 1;
             }
             return (i == n || s[i] < 0x80).then_some(i);
         }
     }
 
-    // Branch 5 (\s*[\r\n]+), Branch 6 (\s+(?!\S)), Branch 7 (\s+)
-    let mut ws_end = pos;
-    let mut last_nl = None;
-    while ws_end < n && is_ascii_ws(s[ws_end]) {
-        if matches!(s[ws_end], b'\r' | b'\n') {
-            last_nl = Some(ws_end + 1);
-        }
-        ws_end += 1;
-    }
-    if ws_end < n && s[ws_end] >= 0x80 {
-        return None;
-    }
-    if let Some(end) = last_nl {
-        return Some(end);
-    }
-    if ws_end == n {
-        return Some(ws_end);
-    }
-    if ws_end - pos >= 2 {
-        return Some(ws_end - 1);
-    }
-    Some(ws_end.max(pos + 1))
+    scan_ws_safe(s, pos, false)
 }
 
-/// Exact zero-backtracking ASCII scanner equivalent to `CL100K_BASE_PAT_STR` on pure ASCII spans.
-/// Returns `None` whenever the match or its lookahead boundary touches a non-ASCII byte (>= 0x80).
-#[inline]
-fn cl100k_ascii_next_safe(s: &[u8], pos: usize) -> Option<usize> {
+#[inline(always)]
+fn leading_contraction_ascii_next_safe(
+    s: &[u8],
+    pos: usize,
+    digits: DigitMode,
+    eof_ws_first: bool,
+) -> Option<usize> {
     let n = s.len();
     let b0 = s[pos];
     if b0 >= 0x80 {
         return None;
     }
 
-    // Branch 1: '(?i:[sdmt]|ll|ve|re)
     let c_end = match_contraction(s, pos);
     if c_end > pos {
         return (c_end == n || s[c_end] < 0x80).then_some(c_end);
     }
 
-    // Branch 2: [^\r\n\p{L}\p{N}]?+\p{L}++
     let has_prefix = b0 != b'\r' && b0 != b'\n' && !b0.is_ascii_alphanumeric();
     let alpha_start = pos + usize::from(has_prefix);
     if alpha_start < n {
@@ -675,17 +793,10 @@ fn cl100k_ascii_next_safe(s: &[u8], pos: usize) -> Option<usize> {
         }
     }
 
-    // Branch 3: \p{N}{1,3}+
     if b0.is_ascii_digit() {
-        let mut i = pos + 1;
-        let limit = (pos + 3).min(n);
-        while i < limit && s[i].is_ascii_digit() {
-            i += 1;
-        }
-        return (i == n || s[i] < 0x80).then_some(i);
+        return scan_digits_safe(s, pos, digits);
     }
 
-    // Branch 4:  ?[^\s\p{L}\p{N}]++[\r\n]*+
     let punct_start = pos + usize::from(b0 == b' ');
     if punct_start < n {
         let bp = s[punct_start];
@@ -707,7 +818,12 @@ fn cl100k_ascii_next_safe(s: &[u8], pos: usize) -> Option<usize> {
         }
     }
 
-    // Branch 5 (\s++$), Branch 6 (\s*[\r\n]), Branch 7 (\s+(?!\S)), Branch 8 (\s)
+    scan_ws_safe(s, pos, eof_ws_first)
+}
+
+#[inline]
+fn scan_ws_safe(s: &[u8], pos: usize, eof_ws_first: bool) -> Option<usize> {
+    let n = s.len();
     let mut ws_end = pos;
     let mut last_nl = None;
     while ws_end < n && is_ascii_ws(s[ws_end]) {
@@ -719,11 +835,14 @@ fn cl100k_ascii_next_safe(s: &[u8], pos: usize) -> Option<usize> {
     if ws_end < n && s[ws_end] >= 0x80 {
         return None;
     }
-    if ws_end == n {
+    if eof_ws_first && ws_end == n {
         return Some(ws_end);
     }
     if let Some(end) = last_nl {
         return Some(end);
+    }
+    if ws_end == n {
+        return Some(ws_end);
     }
     if ws_end - pos >= 2 {
         return Some(ws_end - 1);
@@ -736,27 +855,32 @@ mod tests {
     use super::*;
 
     #[test]
-    fn o200k_and_cl100k_ascii_scanners_match_fancy_regex_exhaustively() {
-        let re_o200k = Regex::new(O200K_BASE_PAT_STR).unwrap();
-        let re_cl100k = Regex::new(CL100K_BASE_PAT_STR).unwrap();
+    fn all_ascii_scanners_match_fancy_regex_exhaustively() {
+        let patterns: [(&str, &str); 7] = [
+            ("o200k", O200K_BASE_PAT_STR),
+            ("cl100k", CL100K_BASE_PAT_STR),
+            ("tekken_v7", TEKKEN_V7_PAT_STR),
+            ("tekken_large4", TEKKEN_LARGE4_PAT_STR),
+            ("kimi", KIMI_PAT_STR),
+            ("qwen_7b", QWEN_7B_PAT_STR),
+            ("qwen_4", QWEN_4_PAT_STR),
+        ];
+        let compiled: Vec<(&str, Regex, AsciiFastPath)> = patterns
+            .iter()
+            .map(|&(name, pat)| {
+                let fp = CoreBPE::detect_fast_path(pat);
+                assert!(fp != AsciiFastPath::None, "missing fast path for {name}");
+                (name, Regex::new(pat).unwrap(), fp)
+            })
+            .collect();
+
         let check = |s: &str| {
-            for (name, re, step) in [
-                (
-                    "o200k",
-                    &re_o200k,
-                    o200k_ascii_next_safe as fn(&[u8], usize) -> Option<usize>,
-                ),
-                (
-                    "cl100k",
-                    &re_cl100k,
-                    cl100k_ascii_next_safe as fn(&[u8], usize) -> Option<usize>,
-                ),
-            ] {
+            for (name, re, fp) in &compiled {
                 let expected: Vec<&str> = re.find_iter(s).map(|m| m.unwrap().as_str()).collect();
                 let mut actual = Vec::new();
                 let mut pos = 0;
                 while pos < s.len() {
-                    let end = step(s.as_bytes(), pos).unwrap_or_else(|| {
+                    let end = scan_ascii_piece(*fp, s.as_bytes(), pos).unwrap_or_else(|| {
                         let m = re.find_from_pos(s, pos).unwrap().unwrap();
                         assert_eq!(m.start(), pos);
                         m.end()

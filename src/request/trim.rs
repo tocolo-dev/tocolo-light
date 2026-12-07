@@ -1,7 +1,7 @@
 //! Context-window conversation trimming that preserves system prompts, tools, and tool-call pairs.
 use crate::{
     Counter, Error,
-    request::{ContentPart, Request, RequestCount, Role},
+    request::{ContentPart, CountBreakdown, Message, Request, RequestCount, Role, count_part},
 };
 use serde::{Deserialize, Serialize};
 
@@ -146,23 +146,85 @@ impl Counter {
             )
         };
 
-        // Binary-search the minimum prefix of `drop_order` whose removal fits `input_budget`.
-        if !drop_order.is_empty() {
-            let (min_req, min_dropped) = build_candidate(drop_order.len());
-            let min_count = self.count_request(&min_req)?;
-            if min_count.total <= input_budget {
-                let mut lo = 1usize;
-                let mut hi = drop_order.len();
-                let mut best = (min_req, min_count, min_dropped);
-                while lo < hi {
-                    let mid = lo + (hi - lo) / 2;
-                    let (cand, n_dropped) = build_candidate(mid);
-                    let cnt = self.count_request(&cand)?;
-                    if cnt.total <= input_budget {
-                        best = (cand, cnt, n_dropped);
-                        hi = mid;
+        // Find the minimum prefix of `drop_order` whose removal fits `input_budget`.
+        //
+        // Every probe below is an exact `count_request`, so the answer matches a plain
+        // binary search for every template. The probes just start at an estimate: each
+        // group's standalone cost is counted once (O(N) tokenization total), prefix sums
+        // pick the likely drop count, and an exponential search from there brackets the
+        // exact boundary, usually in 1-3 recounts instead of ceil(log2 N) + 1.
+        let n = drop_order.len();
+        let mut min_candidate = None;
+        if n > 0 {
+            let start = if n <= 4 {
+                n.div_ceil(2)
+            } else {
+                let mut removed = 0u64;
+                let mut start = n;
+                for (k, &g) in drop_order.iter().enumerate() {
+                    for &idx in &groups[g] {
+                        removed += self.message_cost_estimate(&request.messages[idx])?;
+                    }
+                    if initial.total.saturating_sub(removed) <= input_budget {
+                        start = k + 1;
+                        break;
+                    }
+                }
+                start
+            };
+            let probe = |k: usize| -> Result<(Request, RequestCount, usize), Error> {
+                let (cand, dropped) = build_candidate(k);
+                let count = self.count_request(&cand)?;
+                Ok((cand, count, dropped))
+            };
+            // Invariant: `lo` is known over budget (0 = the untrimmed request), and `hi`
+            // (when present) is the smallest known fitting drop count with its result.
+            let mut lo = 0usize;
+            let mut hi: Option<(usize, (Request, RequestCount, usize))> = None;
+            let first = probe(start)?;
+            let mut step = 1usize;
+            if first.1.total <= input_budget {
+                hi = Some((start, first));
+                while let Some((h, _)) = hi.as_ref()
+                    && h - lo > 1
+                {
+                    let k = h.saturating_sub(step).max(lo + 1);
+                    let result = probe(k)?;
+                    if result.1.total <= input_budget {
+                        hi = Some((k, result));
+                        step = step.saturating_mul(2);
                     } else {
-                        lo = mid + 1;
+                        lo = k;
+                        break;
+                    }
+                }
+            } else {
+                lo = start;
+                if start == n {
+                    min_candidate = Some(first);
+                }
+                while lo < n {
+                    let k = lo.saturating_add(step).min(n);
+                    let result = probe(k)?;
+                    if result.1.total <= input_budget {
+                        hi = Some((k, result));
+                        break;
+                    }
+                    lo = k;
+                    step = step.saturating_mul(2);
+                    if k == n {
+                        min_candidate = Some(result);
+                    }
+                }
+            }
+            if let Some((mut h, mut best)) = hi {
+                while h - lo > 1 {
+                    let mid = lo + (h - lo) / 2;
+                    let result = probe(mid)?;
+                    if result.1.total <= input_budget {
+                        (h, best) = (mid, result);
+                    } else {
+                        lo = mid;
                     }
                 }
                 return Ok(TrimResult {
@@ -175,8 +237,14 @@ impl Counter {
         }
 
         // All droppable history removed, still over budget.
-        let (mut cand, dropped_messages) = build_candidate(drop_order.len());
-        let mut count = self.count_request(&cand)?;
+        let (mut cand, mut count, dropped_messages) = match min_candidate {
+            Some(found) => found,
+            None => {
+                let (cand, dropped) = build_candidate(n);
+                let count = self.count_request(&cand)?;
+                (cand, count, dropped)
+            }
+        };
         if options.truncate_last
             && let Some((msg_idx, part_idx)) = cand
                 .messages
@@ -225,5 +293,26 @@ impl Counter {
             "request overhead ({} tokens) exceeds input budget ({} tokens)",
             count.total, input_budget
         )))
+    }
+
+    /// Approximate standalone cost of one message (content, tool calls, reasoning, and a
+    /// ChatML-sized frame). Used only to choose where the exact search starts.
+    fn message_cost_estimate(&self, msg: &Message) -> Result<u64, Error> {
+        let mut breakdown = CountBreakdown::default();
+        let mut warnings = Vec::new();
+        for part in &msg.content {
+            count_part(self, part, &mut breakdown, &mut warnings)?;
+        }
+        let mut cost = breakdown.total() + 4;
+        if let Some(name) = &msg.name {
+            cost += 1 + self.text_tokens(name)?;
+        }
+        for call in &msg.tool_calls {
+            cost += 4 + self.text_tokens(&call.name)? + self.text_tokens(&call.arguments)?;
+        }
+        if let Some(reasoning) = &msg.reasoning_content {
+            cost += self.text_tokens(reasoning)?;
+        }
+        Ok(cost)
     }
 }
