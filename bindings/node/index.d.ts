@@ -60,7 +60,7 @@ export type ChunkBoundary = 'token' | 'line' | 'paragraph' | 'sentence';
 export interface Chunk { text: string; start_byte: number; end_byte: number; tokens: number }
 export type TokenizerFormat = 'hf_json' | 'tokenizer.json' | 'tiktoken' | 'tekken' | 'sentencepiece';
 export interface Batch { items: number[]; tokens: number; cost_trillionths_usd?: string }
-export interface StreamStats { tokens: number; quality: 'exact' | 'formula' | 'estimate'; method: string; total_bytes: number; chunk_count: number }
+export interface StreamStats { tokens: number; quality: Quality; method: string; total_bytes: number; chunk_count: number }
 export interface Model { id: string; provider: string; task: string; backend: string; artifact: string | null; released: string | null; limits?: Limits; vision: string | null; pdf: string | null; audio?: { input?: string | null; output?: string | null }; single_user?: boolean }
 export interface ChatMessage { role: string; content: string; name?: string; reasoning_content?: string }
 export interface ChatRequest { model?: string; messages: ChatMessage[]; tools?: {type: 'function'; function: {name: string; description: string; parameters: {type:'object'; properties: Record<string,{type:string;description:string;enum?:string[]}>; required?:string[]}}}[] }
@@ -81,7 +81,7 @@ export interface ModelComparison {
   provider: string;
   tokens: number;
   output_tokens: number;
-  quality: 'exact' | 'formula' | 'estimate';
+  quality: Quality;
   method: string;
   fits_context: boolean | null;
   remaining_context: number | null;
@@ -102,11 +102,52 @@ export class CounterPool {
   [Symbol.dispose]():void;
   close():void;
 }
+export interface SampleOptions {
+  maxRelativeError?: number;
+  windowBytes?: number;
+  minStrata?: number;
+  maxStrata?: number;
+  maxSampleFraction?: number;
+}
+export interface SampleEstimate {
+  tokens: number;
+  lower_bound_95: number;
+  upper_bound_95: number;
+  quality: Quality;
+  method: string;
+  relative_error_95: number;
+  sampled_bytes: number;
+  total_bytes: number;
+  strata: number;
+  exact_fallback: boolean;
+}
+export interface SectionProfile {
+  label: string;
+  kind: 'system' | 'message' | 'tool' | 'response_format' | 'framing';
+  index?: number;
+  role?: string;
+  tokens: number;
+  share_pct: number;
+  breakdown: CountBreakdown;
+  estimated_usd?: string;
+}
+export interface RequestProfile {
+  model: string;
+  total: number;
+  quality: Quality;
+  method: string;
+  breakdown: CountBreakdown;
+  context: ContextCheck;
+  estimated_cost?: CostEstimate;
+  sections: SectionProfile[];
+  top_contributors: SectionProfile[];
+  warnings?: string[];
+}
 export class StreamCounter {
   push(delta: string): number;
   tokens(): number;
   stats(): StreamStats;
-  cost(prices?: PriceSheet): CostEstimate;
+  cost(prices?: PriceSheet | null): CostEstimate;
   finish(): Count;
   [Symbol.dispose](): void;
   close(): void;
@@ -116,9 +157,9 @@ export class Counter {
   static fromTokenizerFile(name: string, format: TokenizerFormat, path: string, options?: { pattern?: string; library?: string }): Counter;
   stream(): StreamCounter;
   textWithSpecial(text: string, special?: 'default' | 'ordinary_only' | 'allow_all'): Count;
-  estimateSampled(text: string, options?: { maxRelativeError?: number; windowBytes?: number; minStrata?: number; maxStrata?: number; maxSampleFraction?: number }): { tokens: number; lower_bound_95: number; upper_bound_95: number; quality: Quality; method: string; relative_error_95: number; sampled_bytes: number; total_bytes: number; strata: number; exact_fallback: boolean };
-  estimateFileSampled(path: string, options?: { maxRelativeError?: number; windowBytes?: number; minStrata?: number; maxStrata?: number; maxSampleFraction?: number }): { tokens: number; lower_bound_95: number; upper_bound_95: number; quality: Quality; method: string; relative_error_95: number; sampled_bytes: number; total_bytes: number; strata: number; exact_fallback: boolean };
-  checkContextSampled(text: string, reservedOutput?: number, options?: { limits?: Limits; maxRelativeError?: number; windowBytes?: number; minStrata?: number; maxStrata?: number; maxSampleFraction?: number }): { estimate: { tokens: number; lower_bound_95: number; upper_bound_95: number; quality: Quality; method: string; relative_error_95: number; sampled_bytes: number; total_bytes: number; strata: number; exact_fallback: boolean }; context: ContextCheck };
+  estimateSampled(text: string, options?: SampleOptions): SampleEstimate;
+  estimateFileSampled(path: string, options?: SampleOptions): SampleEstimate;
+  checkContextSampled(text: string, reservedOutput?: number, options?: SampleOptions & { limits?: Limits }): { estimate: SampleEstimate; context: ContextCheck };
   fits(text:string, budget:number): boolean;
   truncate(text:string, budget:number): string;
   chunks(text:string, budget:number): string[];
@@ -139,7 +180,7 @@ export class Counter {
   chatDetailed(request: Record<string,unknown>): RequestCount;
   openaiResponses(request: Record<string,unknown>): RequestCount;
   countRequest(request: Record<string,unknown>): RequestCount;
-  profileRequest(request: Record<string,unknown>, prices?: PriceSheet): Record<string,unknown>;
+  profileRequest(request: Record<string,unknown>, prices?: PriceSheet): RequestProfile;
   countRequestsBatch(requests: Iterable<Record<string,unknown>>): RequestCount[];
   tokenSpans(text: string): [number, number][];
   trimRequest(request: Record<string,unknown>, options: TrimOptions): TrimResult;

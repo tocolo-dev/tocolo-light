@@ -68,16 +68,23 @@ def main():
                 {
                     "name": "lexcount-wasm-slim" if args.slim else "lexcount-wasm",
                     "version": VERSION,
+                    "description": (
+                        "Offline WebAssembly token counting, budgeting, and cost estimation (slim bundle; bring your own tokenizer artifacts)"
+                        if args.slim
+                        else "Offline WebAssembly token counting, budgeting, profiling, and cost estimation"
+                    ),
+                    "keywords": ["tokenizer", "llm", "tokens", "bpe", "wasm", "ai"],
                     "type": "module",
                     "main": "./lexcount.js",
                     "types": "./lexcount.d.ts",
                     "license": "MIT",
-                    "files": ["*.js", "*.wasm", "*.d.ts", "THIRD_PARTY.txt", "LICENSE"],
+                    "files": ["*.js", "*.wasm", "*.d.ts", "README.md", "THIRD_PARTY.txt", "LICENSE"],
                 },
                 indent=2,
             ),
             encoding="utf-8",
         )
+        shutil.copy(ROOT / "README.md", stage / "README.md")
         shutil.copy(ROOT / "LICENSE", stage / "LICENSE")
         (stage / "THIRD_PARTY.txt").write_bytes(licenses(metadata))
         tar = json.loads(

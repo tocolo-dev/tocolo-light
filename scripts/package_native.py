@@ -67,6 +67,12 @@ def licenses(metadata):
 
 
 def wheel(native, notices):
+    pyproject = tomllib.loads(
+        (ROOT / "bindings/python/pyproject.toml").read_text(encoding="utf-8")
+    )
+    if pyproject["project"]["version"] != VERSION:
+        raise ValueError("pyproject.toml version mismatch")
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
     tag = sysconfig.get_platform().replace("-", "_").replace(".", "_")
     if sys.platform == "darwin":
         # A universal Python interpreter can load a single-architecture dylib locally.
@@ -92,7 +98,19 @@ def wheel(native, notices):
         f"lexcount/{LIB}": native.read_bytes(),
         f"{dist_info}/licenses/LICENSE": (ROOT / "LICENSE").read_bytes(),
         f"{dist_info}/licenses/THIRD_PARTY.txt": notices,
-        f"{dist_info}/METADATA": f"Metadata-Version: 2.4\nName: lexcount-native\nVersion: {VERSION}\nRequires-Python: >=3.10\nLicense-Expression: MIT\nSummary: In-process Rust token counting\n".encode(),
+        f"{dist_info}/METADATA": (
+            f"Metadata-Version: 2.4\n"
+            f"Name: lexcount-native\n"
+            f"Version: {VERSION}\n"
+            f"Requires-Python: >=3.10\n"
+            f"License-Expression: MIT\n"
+            f"License-File: LICENSE\n"
+            f"License-File: THIRD_PARTY.txt\n"
+            f"Summary: In-process Rust token counting, budgeting, profiling, and cost estimation\n"
+            f"Description-Content-Type: text/markdown\n"
+            f"\n"
+            f"{readme}"
+        ).encode("utf-8"),
         f"{dist_info}/WHEEL": f"Wheel-Version: 1.0\nGenerator: lexcount\nRoot-Is-Purelib: false\nTag: {suffix}\n".encode(),
     }
     record = io.StringIO(newline="")
@@ -127,6 +145,7 @@ def node(native, notices):
         )
         package.update(os=[host], cpu=[arch])
         (stage / "package.json").write_text(json.dumps(package, indent=2), encoding="utf-8")
+        shutil.copy(ROOT / "README.md", stage / "README.md")
         shutil.copy(ROOT / "LICENSE", stage / "LICENSE")
         (stage / "THIRD_PARTY.txt").write_bytes(notices)
         (stage / "native").mkdir()

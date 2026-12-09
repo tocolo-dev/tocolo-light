@@ -509,3 +509,61 @@ pub fn print_count_dir_table(report: &DirCountReport) {
         );
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fuzz_gitignore_glob_parser_never_panics_and_handles_edge_cases() {
+        let base = Path::new("/repo");
+        // Verify concrete edge cases fixed during audit.
+        let hash = IgnoreRule::parse(base, r"\#notes.txt").unwrap();
+        assert!(hash.matches(Path::new("/repo/#notes.txt"), false));
+        let bang = IgnoreRule::parse(base, r"\!important.md").unwrap();
+        assert!(!bang.negated && bang.matches(Path::new("/repo/!important.md"), false));
+        let trail = IgnoreRule::parse(base, r"foo\   ").unwrap();
+        assert!(trail.matches(Path::new("/repo/foo "), false));
+        let non_ascii = IgnoreRule::parse(base, r"\é.rs").unwrap();
+        assert!(non_ascii.matches(Path::new("/repo/é.rs"), false));
+        let neg_cls = IgnoreRule::parse(base, "[!a-z].txt").unwrap();
+        assert!(neg_cls.matches(Path::new("/repo/1.txt"), false));
+        assert!(!neg_cls.matches(Path::new("/repo/a.txt"), false));
+        let dir_only = IgnoreRule::parse(base, "build/").unwrap();
+        assert!(dir_only.matches(Path::new("/repo/build"), true));
+        assert!(!dir_only.matches(Path::new("/repo/build"), false));
+
+        // Deterministic fuzz sweep over 500 adversarial patterns (never panics).
+        let tokens = [
+            "*", "**", "**/", "?", "/", "\\", "[", "]", "!", "^", "#", " ", "a", "z", "-", "é",
+            "南", "🧪", "\\ ", "\\!", "\\#", "[!]", "[]", "[a-z]", "\r\n",
+        ];
+        let mut state: u64 = 0x6171_606e_f022_0001;
+        let mut next = || {
+            state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+            let mut z = state;
+            z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+            (z ^ (z >> 31)) as usize
+        };
+        let probes = [
+            Path::new("/repo/a.rs"),
+            Path::new("/repo/sub/dir/é.txt"),
+            Path::new("/repo/#weird "),
+            Path::new("/repo/!bang/南/🧪"),
+        ];
+        for _ in 0..500 {
+            let n = 1 + next() % 12;
+            let mut pat = String::new();
+            for _ in 0..n {
+                pat.push_str(tokens[next() % tokens.len()]);
+            }
+            if let Some(rule) = IgnoreRule::parse(base, &pat) {
+                for p in probes {
+                    let _ = rule.matches(p, false);
+                    let _ = rule.matches(p, true);
+                }
+            }
+        }
+    }
+}

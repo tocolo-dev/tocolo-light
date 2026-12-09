@@ -188,6 +188,7 @@ assert.equal(stream.push(' world'), 2);
 assert.equal(stream.tokens(), 2);
 assert.equal(stream.stats().chunk_count, 2);
 assert.ok(stream.cost().total_usd.startsWith('0.'));
+assert.ok(stream.cost(null).total_usd.startsWith('0.'));
 assert.equal(stream.finish().tokens, 2);
 stream.close();
 assert.throws(() => stream.tokens(), /closed/);
@@ -276,6 +277,7 @@ const prof = pooled.profileRequest({
 });
 assert.ok(prof.total > 0);
 assert.ok(prof.sections.length >= 3);
+assert.ok(typeof prof.sections[0].share_pct === 'number' && Number.isFinite(prof.sections[0].share_pct));
 assert.ok(prof.top_contributors[0].tokens >= prof.top_contributors.at(-1).tokens);
 assert.ok(prof.estimated_cost);
 const cmpText = compareText(['gpt-4o', 'claude-opus-5-5'], 'Compare token counts', { outputTokens: 100, sortByCost: true });
@@ -300,8 +302,10 @@ assert.equal(samp.lower_bound_95, 2);
 assert.equal(samp.upper_bound_95, 2);
 const fSamp = pooled.estimateFileSampled(new URL('../README.md', import.meta.url).pathname);
 assert.ok(fSamp.tokens > 100 && fSamp.lower_bound_95 <= fSamp.tokens && fSamp.tokens <= fSamp.upper_bound_95);
+assert.ok(typeof fSamp.relative_error_95 === 'number' && Number.isFinite(fSamp.relative_error_95));
 assert.equal(pooled.checkContextSampled('hello world', 100).context.fits, true);
 pooled.close();
+assert.throws(() => pooled.textBatch([]), /closed/);
 
 const haiku=new Counter('claude-haiku-4-5-20251001');
 for(const row of JSON.parse(readFileSync(fixture('anthropic_chat.json')))) assert.equal(haiku.anthropicMessages(row.request).tokens,row.tokens);

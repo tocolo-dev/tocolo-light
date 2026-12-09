@@ -36,5 +36,17 @@ let pool = try CounterPool(cache: ".")
 let pooled = try pool.open(model: "gpt-4o", exactText: true)
 let nPooled = try pooled.textTokens("hello world")
 precondition(nPooled == 2)
+let emptyBatch = try pooled.textBatch([])
+precondition(emptyBatch.isEmpty)
+let samp = try pooled.countJson(#"{"op":"estimate_sampled","text":"hello world"}"#)
+precondition(samp.contains("\"tokens\":2"))
+
+var caughtUnknown = false
+do {
+    _ = try Counter(model: "nonexistent-swift-model", exactText: false)
+} catch {
+    caughtUnknown = true
+}
+precondition(caughtUnknown, "expected error for unknown model")
 
 print("Swift native binding passed")

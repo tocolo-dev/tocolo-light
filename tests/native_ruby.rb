@@ -48,7 +48,29 @@ assert(cmp.length == 2 && cmp.all? { |r| r["tokens"] > 0 })
 pool = Lexcount::CounterPool.new(".")
 pc = pool.open("gpt-4o", exact_text: true)
 assert(pc.text("hello world")["tokens"] == 2)
+assert(pc.text_batch([]) == [])
 pc.close
 pool.close
+
+# Repeated Native.load calls must reuse the cached Fiddle handle.
+assert(Lexcount::Native.load.equal?(Lexcount::Native.load), "Native.load did not cache handle")
+
+# Closed counter must reject even empty text_batch calls.
+closed_err = false
+begin
+  pc.text_batch([])
+rescue Lexcount::Error
+  closed_err = true
+end
+assert(closed_err, "closed counter accepted empty text_batch")
+
+# Embedded NUL bytes in metadata parameters must be rejected.
+nul_err = false
+begin
+  Lexcount.model_info("gpt-4o\0extra")
+rescue Lexcount::Error
+  nul_err = true
+end
+assert(nul_err, "NUL byte in model ID was not rejected")
 
 puts "Ruby native binding passed"

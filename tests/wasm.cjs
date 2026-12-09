@@ -16,6 +16,11 @@ try {
   assert.deepEqual(JSON.parse(gpt.textBatchJson(JSON.stringify(['', 'hello world', 'a\0b']))), [0, 2, 3]);
   assert.equal(gpt.fits('hello world', 2n), true);
   assert.equal(gpt.fits('hello world', 1n), false);
+  assert.equal(gpt.fits('hello world', 2), true);
+  assert.equal(gpt.fits('hello world', 1), false);
+  assert.throws(() => gpt.fits('hello world', -1n), /non-negative/);
+  assert.throws(() => gpt.fits('hello world', -1), /non-negative/);
+  assert.throws(() => gpt.fits('hello world', 1.5), /non-negative/);
   assert.equal(gpt.truncate('hello world', 1n), 'hello');
   assert.deepEqual(JSON.parse(gpt.chunksJson('hello world', 1n)), ['hello', ' world']);
   const overlapped = JSON.parse(
@@ -49,6 +54,17 @@ try {
   assert.equal(costBatches.length, 2);
   assert.equal(costBatches[0].cost_trillionths_usd, '600');
   assert.equal(costBatches[1].cost_trillionths_usd, '1000');
+  const hugeCostBatches = JSON.parse(
+    gpt.planBatchWithCostsJson(
+      JSON.stringify([10, 10]),
+      JSON.stringify(['20000000000000000000', '20000000000000000000']),
+      '30000000000000000000',
+      JSON.stringify({ max_tokens: 100, max_items: 10, overhead_tokens: 0 }),
+      'input',
+    ),
+  );
+  assert.equal(hugeCostBatches.length, 2);
+  assert.equal(hugeCostBatches[0].cost_trillionths_usd, '20000000000000000000');
 
   assert.equal(JSON.parse(gpt.imageJson(1024, 1024, 'high')).tokens, 765);
   const png = fs.readFileSync(path.join(__dirname, 'fixtures/square.png'));
@@ -117,7 +133,13 @@ try {
     2,
   );
   assert.equal(
-    JSON.parse(compareTextJson(JSON.stringify(['gpt-4o', 'claude-opus-5-5']), 'hello', false, JSON.stringify({ sort_by_cost: true }))).length,
+    JSON.parse(
+      compareTextJson(
+        JSON.stringify(['gpt-4o', 'claude-opus-5-5']),
+        'hello',
+        JSON.stringify({ exact_text: false, sort_by_cost: true }),
+      ),
+    ).length,
     2,
   );
   assert.equal(
@@ -125,8 +147,7 @@ try {
       compareRequestJson(
         JSON.stringify(['gpt-4o', 'claude-opus-5-5']),
         JSON.stringify({ messages: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }] }),
-        false,
-        JSON.stringify({ only_fitting: true }),
+        JSON.stringify({ exact_text: false, only_fitting: true }),
       ),
     ).length,
     2,
@@ -137,8 +158,8 @@ try {
     assert.equal(stream.push('hello'), 1n);
     assert.equal(stream.push(' world'), 2n);
     assert.equal(stream.tokens(), 2n);
-    assert.equal(stream.totalBytes(), 11);
-    assert.equal(stream.chunkCount(), 2);
+    assert.equal(stream.totalBytes(), 11n);
+    assert.equal(stream.chunkCount(), 2n);
     assert.ok(JSON.parse(stream.costJson()).total_usd.startsWith('0.'));
     assert.equal(JSON.parse(stream.finishJson()).tokens, 2);
   } finally {
@@ -229,5 +250,18 @@ if (process.env.LEXCOUNT_TEST_CACHE) {
       c.free();
     }
   }
+  const qwenBytes = fs.readFileSync(path.join(process.env.LEXCOUNT_TEST_CACHE, pins['Qwen/Qwen3-8B'].sha256));
+  const cmpWithArtifact = JSON.parse(
+    compareTextJson(
+      JSON.stringify(['gpt-4o', 'Qwen/Qwen3-8B']),
+      'hello world',
+      JSON.stringify({
+        exact_text: true,
+        artifacts: { 'Qwen/Qwen3-8B': qwenBytes.toString('base64') },
+      }),
+    ),
+  );
+  assert.equal(cmpWithArtifact.length, 2);
+  assert.ok(cmpWithArtifact.every((r) => r.tokens === 2));
 }
 console.log('WebAssembly package passed');

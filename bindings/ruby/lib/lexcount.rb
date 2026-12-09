@@ -77,7 +77,7 @@ module Lexcount
       raise Error, "lexcount returned NULL" if ptr.null?
 
       raw = begin
-        ptr.to_s
+        ptr.to_s.force_encoding(Encoding::UTF_8)
       ensure
         api[:free].call(ptr)
       end
@@ -311,13 +311,7 @@ module Lexcount
       count({
         op: "estimate_sampled",
         text: str,
-        options: {
-          max_relative_error: max_relative_error,
-          window_bytes: window_bytes,
-          min_strata: min_strata,
-          max_strata: max_strata,
-          max_sample_fraction: max_sample_fraction
-        }
+        options: sample_options(max_relative_error, window_bytes, min_strata, max_strata, max_sample_fraction)
       })
     end
 
@@ -325,13 +319,7 @@ module Lexcount
       count({
         op: "estimate_file_sampled",
         path: path.to_s,
-        options: {
-          max_relative_error: max_relative_error,
-          window_bytes: window_bytes,
-          min_strata: min_strata,
-          max_strata: max_strata,
-          max_sample_fraction: max_sample_fraction
-        }
+        options: sample_options(max_relative_error, window_bytes, min_strata, max_strata, max_sample_fraction)
       })
     end
 
@@ -341,13 +329,7 @@ module Lexcount
         text: str,
         reserved_output: reserved_output,
         limits: limits,
-        options: {
-          max_relative_error: max_relative_error,
-          window_bytes: window_bytes,
-          min_strata: min_strata,
-          max_strata: max_strata,
-          max_sample_fraction: max_sample_fraction
-        }
+        options: sample_options(max_relative_error, window_bytes, min_strata, max_strata, max_sample_fraction)
       })
     end
 
@@ -419,6 +401,18 @@ module Lexcount
       ensure
         s.close
       end
+    end
+
+    private
+
+    def sample_options(max_relative_error, window_bytes, min_strata, max_strata, max_sample_fraction)
+      {
+        max_relative_error: max_relative_error,
+        window_bytes: window_bytes,
+        min_strata: min_strata,
+        max_strata: max_strata,
+        max_sample_fraction: max_sample_fraction
+      }
     end
   end
 

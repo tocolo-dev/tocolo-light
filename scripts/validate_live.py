@@ -15,7 +15,7 @@ Examples:
 
   # 3. Budget-capped OpenRouter max_tokens=1 probe (dry-run first to inspect projected cost!)
   PYTHONPATH=bindings/python python3 scripts/validate_live.py \
-      --provider openrouter --models openai/gpt-4o,deepseek/deepseek-chat --budget-usd 0.05
+      --provider openrouter --models openai/gpt-4o,deepseek/deepseek-chat=deepseek-ai/DeepSeek-V3 --budget-usd 0.05
 """
 
 import argparse
@@ -176,10 +176,25 @@ def call_live(provider: str, model: str, probe: dict) -> int:
     return int(usage["prompt_tokens"])
 
 
+def open_counter(model_id: str, cache: str | None) -> tuple[str, str, Counter]:
+    """Open a local Lexcount Counter, supporting `api_model=local_model` overrides and
+    gateway-prefixed OpenRouter slugs (e.g., `openai/gpt-4o` -> `gpt-4o`)."""
+    if "=" in model_id:
+        api_id, local_id = model_id.split("=", 1)
+        return api_id, local_id, Counter(local_id, cache=cache)
+    try:
+        return model_id, model_id, Counter(model_id, cache=cache)
+    except ValueError:
+        if "/" in model_id:
+            local_id = model_id.split("/", 1)[1]
+            return model_id, local_id, Counter(local_id, cache=cache)
+        raise
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--provider", choices=["anthropic", "gemini", "openrouter"], required=True)
-    ap.add_argument("--models", required=True, help="Comma-separated model IDs")
+    ap.add_argument("--models", required=True, help="Comma-separated model IDs (optional api_id=lexcount_id)")
     ap.add_argument("--cache", default=None, help="Optional Lexcount tokenizer cache directory")
     ap.add_argument("--budget-usd", type=Decimal, default=Decimal("0.25"), help="Hard projected USD cap")
     ap.add_argument("--execute", action="store_true", help="Actually send network requests (default: dry-run)")
@@ -190,10 +205,11 @@ def main() -> int:
     plan = []
     projected_usd = Decimal("0")
 
-    for model_id in model_ids:
-        with Counter(model_id, cache=args.cache) as counter:
+    for spec in model_ids:
+        api_model, local_model, counter = open_counter(spec, args.cache)
+        with counter:
             for probe in DEFAULT_PROBES:
-                local = estimate_local(counter, args.provider, model_id, probe)
+                local = estimate_local(counter, args.provider, local_model, probe)
                 est_usd = Decimal("0")
                 if args.provider == "openrouter":
                     try:
@@ -202,7 +218,7 @@ def main() -> int:
                     except ValueError:
                         est_usd = Decimal("0.001")  # conservative fallback if unpriced
                 projected_usd += est_usd
-                plan.append({"model": model_id, "probe": probe, "local": local, "est_usd": est_usd})
+                plan.append({"model": api_model, "probe": probe, "local": local, "est_usd": est_usd})
 
     print(f"Provider: {args.provider} | Probes: {len(plan)} | Projected cost: ${projected_usd:.6f} (cap: ${args.budget_usd})")
     if projected_usd > args.budget_usd:

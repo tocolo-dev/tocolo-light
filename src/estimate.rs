@@ -583,8 +583,17 @@ impl Counter {
             });
         }
         // Conservative ~3.9σ + minimum 1% guard band before trusting a sampled fit/overflow verdict.
-        // Never trust an all-zero sample on non-empty text (e.g., sparse WordPiece whitespace).
-        if est.tokens == 0 && !text.is_empty() {
+        // Never trust an all-zero or anomalously sparse (< 0.05 tok/byte, e.g., whitespace/padding)
+        // sample when the raw byte length could still exceed the context limit if unsampled regions
+        // contain dense text (catches sparse WordPiece whitespace and BPE space-padded bursts).
+        let sparse_sample = !text.is_empty()
+            && (est.tokens == 0 || est.tokens.saturating_mul(20) < text.len() as u64);
+        if sparse_sample
+            && active_limits
+                .check(text.len() as u64, reserved_output)?
+                .fits
+                != Some(true)
+        {
             let exact = self.text_tokens(text)?;
             let context = active_limits.check(exact, reserved_output)?;
             return Ok(SampledContextCheck {

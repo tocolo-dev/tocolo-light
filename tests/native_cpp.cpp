@@ -45,6 +45,28 @@ int main() {
     auto pool = lexcount::CounterPool::open(".");
     auto pc = pool.open_counter("gpt-4o", true);
     assert(pc.text_tokens("hello world") == 2);
+    assert(pc.text_batch({}).empty());
+
+    // Moved-from Counter must reject even empty text_batch calls.
+    auto moved_target = std::move(pc);
+    assert(moved_target.text_tokens("hello world") == 2);
+    bool caught_closed = false;
+    try {
+        (void)pc.text_batch({});
+    } catch (const lexcount::Error&) {
+        caught_closed = true;
+    }
+    assert(caught_closed);
+
+    // Embedded NUL bytes in C-string metadata parameters must be rejected.
+    bool caught_nul = false;
+    try {
+        std::string bad_model("gpt-4o\0extra", 12);
+        (void)lexcount::model_info_json(bad_model);
+    } catch (const lexcount::Error&) {
+        caught_nul = true;
+    }
+    assert(caught_nul);
 
     std::cout << "C++17 native binding passed\n";
     return 0;

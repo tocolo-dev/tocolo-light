@@ -3,7 +3,8 @@
 #![cfg(feature = "media")]
 use lexcount::{
     AudioDirection, ChunkBoundary, ChunkOptions, ContentPart, Counter, CustomFormat, Detail,
-    Message, Options, Request, Role, ToolCall, TrimOptions, TrimStrategy,
+    Message, ModelLimits, Options, Request, Role, SampleOptions, ToolCall, TrimOptions,
+    TrimStrategy,
 };
 
 /// Fast deterministic PRNG (SplitMix64) so fuzz/property runs need zero extra crates.
@@ -582,4 +583,521 @@ fn trim_request_preserves_tool_pairs_strategies_and_truncation() {
         )
         .is_err()
     );
+}
+
+#[test]
+fn fuzz_adversarial_audio_containers_never_panic_and_enforce_invariants() {
+    let mut rng = Rng::new(0x0a0d_1000_f022_2026);
+    let audio = Counter::new("gpt-realtime-2.1", Options::default()).unwrap();
+
+    // 1. Pure-Rust WAV adversarial seeds:
+    // (a) WAVE_FORMAT_EXTENSIBLE (0xFFFE, 40-byte fmt) + odd-sized JUNK chunk + LIST-smuggled "data".
+    let mut wav_ext = Vec::new();
+    wav_ext.extend_from_slice(b"RIFF");
+    wav_ext.extend_from_slice(&0u32.to_le_bytes()); // patched below
+    wav_ext.extend_from_slice(b"WAVE");
+    // Odd-sized JUNK chunk (5 bytes + 1 pad byte)
+    wav_ext.extend_from_slice(b"JUNK");
+    wav_ext.extend_from_slice(&5u32.to_le_bytes());
+    wav_ext.extend_from_slice(b"hello\0");
+    // LIST chunk smuggling a fake "data" header inside its body
+    wav_ext.extend_from_slice(b"LIST");
+    wav_ext.extend_from_slice(&16u32.to_le_bytes());
+    wav_ext.extend_from_slice(b"INFOdata");
+    wav_ext.extend_from_slice(&0x00ff_ffffu32.to_le_bytes());
+    wav_ext.extend_from_slice(b"xxxx");
+    // WAVE_FORMAT_EXTENSIBLE fmt chunk (40 bytes): 24 kHz, mono, 16-bit PCM (block_align = 2)
+    wav_ext.extend_from_slice(b"fmt ");
+    wav_ext.extend_from_slice(&40u32.to_le_bytes());
+    wav_ext.extend_from_slice(&0xFFFEu16.to_le_bytes());
+    wav_ext.extend_from_slice(&1u16.to_le_bytes()); // channels
+    wav_ext.extend_from_slice(&24_000u32.to_le_bytes()); // sample rate
+    wav_ext.extend_from_slice(&48_000u32.to_le_bytes()); // byte rate
+    wav_ext.extend_from_slice(&2u16.to_le_bytes()); // block align
+    wav_ext.extend_from_slice(&16u16.to_le_bytes()); // bits per sample
+    wav_ext.extend_from_slice(&22u16.to_le_bytes()); // cbSize
+    wav_ext.extend_from_slice(&16u16.to_le_bytes()); // valid bits
+    wav_ext.extend_from_slice(&4u32.to_le_bytes()); // channel mask
+    wav_ext.extend_from_slice(&[
+        0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10, 0x00, 0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b,
+        0x71,
+    ]);
+    // Real data chunk: 48,000 bytes = 24,000 frames = 1.0 s -> 10 input tokens on gpt-realtime-2.1
+    wav_ext.extend_from_slice(b"data");
+    wav_ext.extend_from_slice(&48_000u32.to_le_bytes());
+    wav_ext.resize(wav_ext.len() + 48_000, 0);
+    let riff_size = (wav_ext.len() - 8) as u32;
+    wav_ext[4..8].copy_from_slice(&riff_size.to_le_bytes());
+    assert_eq!(
+        audio
+            .wav_bytes(&wav_ext, AudioDirection::Input)
+            .unwrap()
+            .tokens,
+        10
+    );
+
+    // (b) Streamed WAV (0xFFFFFFFF data size) with 24,000 bytes actually present = 0.5 s = 5 tokens.
+    let mut wav_streamed = Vec::new();
+    wav_streamed.extend_from_slice(b"RIFF");
+    wav_streamed.extend_from_slice(&0xFFFF_FFFFu32.to_le_bytes());
+    wav_streamed.extend_from_slice(b"WAVEfmt ");
+    wav_streamed.extend_from_slice(&16u32.to_le_bytes());
+    wav_streamed.extend_from_slice(&1u16.to_le_bytes());
+    wav_streamed.extend_from_slice(&1u16.to_le_bytes());
+    wav_streamed.extend_from_slice(&24_000u32.to_le_bytes());
+    wav_streamed.extend_from_slice(&48_000u32.to_le_bytes());
+    wav_streamed.extend_from_slice(&2u16.to_le_bytes());
+    wav_streamed.extend_from_slice(&16u16.to_le_bytes());
+    wav_streamed.extend_from_slice(b"data");
+    wav_streamed.extend_from_slice(&0xFFFF_FFFFu32.to_le_bytes());
+    wav_streamed.resize(wav_streamed.len() + 24_000, 0);
+    assert_eq!(
+        audio
+            .wav_bytes(&wav_streamed, AudioDirection::Input)
+            .unwrap()
+            .tokens,
+        5
+    );
+
+    // (c) Malformed WAV headers (channels = 0, block_align = 0) must fail cleanly.
+    let mut wav_bad_ch = wav_streamed[..64].to_vec();
+    wav_bad_ch[22..24].copy_from_slice(&0u16.to_le_bytes());
+    assert!(audio.wav_bytes(&wav_bad_ch, AudioDirection::Input).is_err());
+    let mut wav_bad_align = wav_streamed[..64].to_vec();
+    wav_bad_align[32..34].copy_from_slice(&0u16.to_le_bytes());
+    assert!(
+        audio
+            .wav_bytes(&wav_bad_align, AudioDirection::Input)
+            .is_err()
+    );
+
+    // 2. MP3 adversarial seeds: CRC-16 + Xing, VBRI, ID3v2.4 with footer, and JPEG APP2 trap.
+    // MPEG-1 Layer III, 128 kbps, 44.1 kHz, mono, CRC protected (0xFF 0xFA, frame len = 417 B).
+    let mut mp3_crc_xing = vec![0u8; 417];
+    mp3_crc_xing[0..4].copy_from_slice(&[0xff, 0xfa, 0x90, 0xc4]);
+    // Side info for MPEG-1 mono is 17 bytes + 2 bytes CRC => Xing starts at 4 + 2 + 17 = 23.
+    mp3_crc_xing[23..27].copy_from_slice(b"Xing");
+    mp3_crc_xing[27..31].copy_from_slice(&1u32.to_be_bytes()); // frames flag
+    mp3_crc_xing[31..35].copy_from_slice(&39u32.to_be_bytes()); // 39 * 1152 / 44100 ≈ 1.02 s
+    assert!(
+        audio
+            .audio_bytes(&mp3_crc_xing, AudioDirection::Input, true)
+            .is_ok()
+    );
+
+    // VBRI header at offset 36 inside MPEG-1 Layer III stereo (no CRC).
+    let mut mp3_vbri = vec![0u8; 417];
+    mp3_vbri[0..4].copy_from_slice(&[0xff, 0xfb, 0x90, 0x00]);
+    mp3_vbri[36..40].copy_from_slice(b"VBRI");
+    mp3_vbri[50..54].copy_from_slice(&38u32.to_be_bytes());
+    assert!(
+        audio
+            .audio_bytes(&mp3_vbri, AudioDirection::Input, true)
+            .is_ok()
+    );
+
+    // ID3v2.4 tag with footer flag (0x10) prepended before mp3_vbri.
+    let mut mp3_id3_footer = Vec::new();
+    mp3_id3_footer.extend_from_slice(b"ID3");
+    mp3_id3_footer.extend_from_slice(&[4, 0, 0x10, 0, 0, 0, 10]); // 10-byte body + 10-byte footer
+    mp3_id3_footer.extend_from_slice(&[0; 20]);
+    mp3_id3_footer.extend_from_slice(&mp3_vbri);
+    assert!(
+        audio
+            .audio_bytes(&mp3_id3_footer, AudioDirection::Input, true)
+            .is_ok()
+    );
+
+    // JPEG APP2 (FF D8 FF E2 ...) mutated buffers MUST NEVER be misidentified as MP3!
+    let mut jpeg_seed = vec![0xff, 0xd8, 0xff, 0xe2, 0x00, 0x18];
+    jpeg_seed.extend_from_slice(b"ICC_PROFILE\0\x01\x01");
+    jpeg_seed.extend_from_slice(&[0xff, 0xfb, 0x90, 0x64, 0x00, 0x00, 0x00, 0x00]);
+    for _ in 0..80 {
+        let mut m = rng.mutate(&jpeg_seed);
+        if m.len() >= 2 {
+            m[0] = 0xff;
+            m[1] = 0xd8;
+        }
+        assert!(
+            audio.audio_bytes(&m, AudioDirection::Input, true).is_err(),
+            "JPEG SOI buffer was mistakenly accepted as MP3"
+        );
+    }
+
+    // 3. Empty 0-sample FLAC (no trailing audio frames) vs streamed FLAC (total_samples == 0 + audio frames).
+    let mut flac_empty = Vec::new();
+    flac_empty.extend_from_slice(b"fLaC");
+    flac_empty.push(0x80);
+    flac_empty.extend_from_slice(&[0, 0, 34]);
+    flac_empty.extend_from_slice(&[0; 10]);
+    // 24 kHz sample rate (0x05DC0), 1 channel, 16 bps, 0 total samples
+    flac_empty.extend_from_slice(&[0x05, 0xdc, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]);
+    flac_empty.extend_from_slice(&[0; 16]);
+    assert_eq!(
+        audio
+            .audio_bytes(&flac_empty, AudioDirection::Input, true)
+            .unwrap()
+            .tokens,
+        0
+    );
+    let mut flac_stream = flac_empty.clone();
+    flac_stream.extend_from_slice(&[0xff, 0xf8, 0x69, 0x02, 0x00, 0x00, 0x00, 0x00]);
+    assert!(
+        audio
+            .audio_bytes(&flac_stream, AudioDirection::Input, true)
+            .is_err()
+    );
+
+    // 4. Multi-page OGG/Opus with spoofed "OggS\0" inside payload + mismatched serial + channels == 0.
+    let make_ogg_page = |flags: u8, granule: u64, serial: u32, seq: u32, payload: &[u8]| {
+        let mut p = Vec::new();
+        p.extend_from_slice(b"OggS");
+        p.push(0);
+        p.push(flags);
+        p.extend_from_slice(&granule.to_le_bytes());
+        p.extend_from_slice(&serial.to_le_bytes());
+        p.extend_from_slice(&seq.to_le_bytes());
+        p.extend_from_slice(&0u32.to_le_bytes()); // crc
+        p.push(1);
+        p.push(payload.len() as u8);
+        p.extend_from_slice(payload);
+        p
+    };
+    let mut opus_head = Vec::new();
+    opus_head.extend_from_slice(b"OpusHead");
+    opus_head.extend_from_slice(&[1, 1, 0, 0, 0x80, 0xbb, 0, 0, 0, 0, 0]); // 1 ch, preskip 0
+    let mut ogg_multi = make_ogg_page(0x02, 0, 42, 0, &opus_head);
+    // Page with embedded "OggS\0" payload bytes on the right serial (48,000 samples = 1.0 s)
+    ogg_multi.extend_from_slice(&make_ogg_page(0x04, 48_000, 42, 1, b"OggS\0fake_header"));
+    // Unrelated serial page with huge granule should be ignored.
+    ogg_multi.extend_from_slice(&make_ogg_page(0x04, 48_000_000, 99, 1, b"other"));
+    assert_eq!(
+        audio
+            .audio_bytes(&ogg_multi, AudioDirection::Input, true)
+            .unwrap()
+            .tokens,
+        10
+    );
+
+    let mut opus_zero_ch = opus_head.clone();
+    opus_zero_ch[9] = 0; // channels == 0
+    let ogg_bad_ch = make_ogg_page(0x02, 48_000, 7, 0, &opus_zero_ch);
+    assert!(
+        audio
+            .audio_bytes(&ogg_bad_ch, AudioDirection::Input, true)
+            .is_err()
+    );
+
+    // Mutate all adversarial seeds heavily to guarantee zero panics / OOB / overflow.
+    for seed in [
+        &wav_ext[..wav_ext.len().min(256)],
+        &wav_streamed[..wav_streamed.len().min(256)],
+        &mp3_crc_xing,
+        &mp3_vbri,
+        &mp3_id3_footer,
+        &flac_stream,
+        &ogg_multi,
+        &ogg_bad_ch,
+    ] {
+        for _ in 0..60 {
+            let m = rng.mutate(seed);
+            let _ = audio.wav_bytes(&m, AudioDirection::Input);
+            let _ = audio.audio_bytes(&m, AudioDirection::Input, true);
+            let _ = audio.audio_bytes(&m, AudioDirection::Output, false);
+        }
+    }
+}
+
+#[test]
+fn property_stream_counter_matches_exact_across_flushes_and_adversarial_utf8() {
+    let mut rng = Rng::new(0x57ea_11ed_c0de_2026);
+    let fragments = [
+        "hello",
+        " world",
+        "\n",
+        "\n\n",
+        "\r\n",
+        "   \n  ",
+        "'s",
+        "'ſ",
+        "don't",
+        "{\"a\":1,\"b\":\"x\"}",
+        "!@#\n/api",
+        "   ",
+        "\t\t",
+        "Café",
+        "e\u{301}",
+        "東京",
+        "🧪",
+        "👨‍👩‍👧‍👦",
+        "\0",
+        "1234567890",
+    ];
+    let counters = [
+        Counter::new("gpt-4o", Options::default()).unwrap(),
+        Counter::new("text-embedding-3-small", Options::default()).unwrap(),
+        Counter::new("claude-opus-5-5", Options::default()).unwrap(),
+    ];
+
+    for case in 0..30 {
+        // Ensure each doc is 1.2–2.5 KB so StreamCounter crosses multiple 512 B flush boundaries.
+        let mut s = String::with_capacity(2048);
+        while s.len() < 1_400 + rng.next_usize(900) {
+            s.push_str(fragments[rng.next_usize(fragments.len())]);
+        }
+        for counter in &counters {
+            let exact = counter.text_tokens(&s).unwrap();
+            let mut stream = counter.stream();
+            let mut pos = 0;
+            let mut pushes = 0u64;
+            while pos < s.len() {
+                let step = if rng.next_usize(10) == 0 {
+                    300 + rng.next_usize(350)
+                } else {
+                    1 + rng.next_usize(95)
+                };
+                let next = s.ceil_char_boundary((pos + step).min(s.len()));
+                stream.push(&s[pos..next]).unwrap();
+                pushes += 1;
+                pos = next;
+            }
+            assert_eq!(stream.total_bytes(), s.len());
+            assert_eq!(stream.chunk_count(), pushes as usize);
+            assert_eq!(
+                stream.tokens().unwrap(),
+                exact,
+                "stream mismatch for {} case {case}",
+                counter.model().id
+            );
+            assert_eq!(stream.finish().unwrap().tokens, exact);
+        }
+    }
+}
+
+#[test]
+fn property_parallel_matches_serial_on_adversarial_large_docs() {
+    let mut rng = Rng::new(0x9a1a_11e1_5ea1_2026);
+    let lines = [
+        "  \"key\": \"Café 南山 🧪 'ſ don't\",\n",
+        "!@#\n/api/v2/items?a=1&b=2\r\n",
+        "\n\n    fn add(x: u64) -> u64 { x + 1 } // 123456\n",
+        "{\"nested\":{\"arr\":[1,2,3],\"ok\":true}}\n",
+        "    \t   leading spaces and tabs\n\n",
+    ];
+    let mut doc = String::with_capacity(320 * 1024);
+    while doc.len() < 300 * 1024 {
+        doc.push_str(lines[rng.next_usize(lines.len())]);
+    }
+
+    // 1. Span-capable BPE engines: text_tokens (parallel >= 256 KB) == token_spans (serial).
+    for id in ["gpt-4o", "text-embedding-3-small"] {
+        let c = Counter::new(id, Options::default()).unwrap();
+        let par = c.text_tokens(&doc).unwrap();
+        let ser = c.token_spans(&doc).unwrap().len() as u64;
+        assert_eq!(par, ser, "parallel vs serial mismatch on {id}");
+    }
+
+    // 2. Claude DFA engines: text_tokens (parallel >= 256 KB) == StreamCounter fed in 4 KB pieces
+    //    (each flush stays well below the parallel threshold, exercising serial counting).
+    for id in ["claude-opus-5-5", "claude-haiku-4-5-20251001"] {
+        let c = Counter::new(id, Options::default()).unwrap();
+        let par = c.text_tokens(&doc).unwrap();
+        let mut stream = c.stream();
+        let mut pos = 0;
+        while pos < doc.len() {
+            let next = doc.ceil_char_boundary((pos + 4096).min(doc.len()));
+            stream.push(&doc[pos..next]).unwrap();
+            pos = next;
+        }
+        let ser = stream.finish().unwrap().tokens;
+        assert_eq!(par, ser, "parallel vs serial mismatch on {id}");
+    }
+}
+
+#[test]
+fn property_estimate_sampled_and_check_context_invariants() {
+    let mut rng = Rng::new(0xe571_a7e0_5a11_2026);
+    let gpt = Counter::new("gpt-4o", Options::default()).unwrap();
+    let claude = Counter::new("claude-opus-5-5", Options::default()).unwrap();
+
+    let docs = [
+        String::new(),
+        "hello world Café 🧪".to_string(),
+        "fn main() { println!(\"hello 2026 南山\"); }\n".repeat(120),
+        "The quick brown fox jumps over the lazy dog. {\"k\":123}\n".repeat(600),
+    ];
+
+    let special_floats = [
+        -1.0,
+        0.0,
+        0.01,
+        0.05,
+        0.25,
+        0.99,
+        1.5,
+        f64::NAN,
+        f64::INFINITY,
+    ];
+    for counter in [&gpt, &claude] {
+        for doc in &docs {
+            let exact = counter.text_tokens(doc).unwrap();
+            for _ in 0..10 {
+                let min_strata = match rng.next_usize(5) {
+                    0 => 0,
+                    1 => 1,
+                    2 => 4 + rng.next_usize(12),
+                    3 => 16,
+                    _ => usize::MAX / 2,
+                };
+                let max_strata = match rng.next_usize(5) {
+                    0 => 0,
+                    1 => 2,
+                    2 => 8 + rng.next_usize(24),
+                    3 => min_strata.saturating_sub(4),
+                    _ => usize::MAX,
+                };
+                let window_bytes = match rng.next_usize(5) {
+                    0 => 0,
+                    1 => 1,
+                    2 => 64 + rng.next_usize(256),
+                    3 => 1_000_000,
+                    _ => usize::MAX,
+                };
+                let opts = SampleOptions {
+                    max_relative_error: special_floats[rng.next_usize(special_floats.len())],
+                    window_bytes,
+                    min_strata,
+                    max_strata,
+                    max_sample_fraction: special_floats[rng.next_usize(special_floats.len())],
+                };
+                let expected_valid = opts.max_relative_error.is_finite()
+                    && opts.max_relative_error > 0.0
+                    && opts.max_relative_error < 1.0
+                    && opts.window_bytes >= 64
+                    && opts.max_sample_fraction.is_finite()
+                    && opts.max_sample_fraction > 0.0
+                    && opts.max_sample_fraction <= 1.0
+                    && opts.min_strata <= 65_536
+                    && opts.max_strata <= 65_536;
+                match counter.estimate_sampled(doc, opts) {
+                    Ok(est) => {
+                        assert!(
+                            expected_valid,
+                            "estimate_sampled accepted invalid options: {:?}",
+                            opts
+                        );
+                        assert_eq!(est.total_bytes, doc.len());
+                        assert!(
+                            est.lower_bound_95 <= est.tokens && est.tokens <= est.upper_bound_95,
+                            "inverted CI on {}: {:?}",
+                            counter.model().id,
+                            est
+                        );
+                        if est.exact_fallback {
+                            assert_eq!(est.tokens, exact);
+                            assert_eq!(est.lower_bound_95, exact);
+                            assert_eq!(est.upper_bound_95, exact);
+                        }
+                    }
+                    Err(_) => {
+                        assert!(
+                            !expected_valid,
+                            "unexpected estimate_sampled error for valid options: {:?}",
+                            opts
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    // Sparse-burst adversarial document: mostly whitespace with a dense high-token core.
+    // check_context_sampled must escalate rather than falsely reporting fits == true.
+    let mut sparse_burst = " ".repeat(200_000);
+    sparse_burst.push_str(&"a,b,c,d,e,f,g,h,i,j,k,l,m,n,o,p;".repeat(400));
+    sparse_burst.push_str(&" ".repeat(200_000));
+    let exact = gpt.text_tokens(&sparse_burst).unwrap();
+    let tight_limits = ModelLimits {
+        context_window: Some(exact - 1),
+        max_input_tokens: None,
+        max_output_tokens: None,
+    };
+    let checked = gpt
+        .check_context_sampled(
+            &sparse_burst,
+            0,
+            Some(tight_limits),
+            SampleOptions::default(),
+        )
+        .unwrap();
+    assert_eq!(checked.context.fits, Some(false));
+}
+
+#[test]
+#[ignore = "requires pinned tokenizers in LEXCOUNT_TEST_CACHE"]
+fn property_stream_and_parallel_invariants_across_cached_engines() {
+    let cache = std::env::var_os("LEXCOUNT_TEST_CACHE")
+        .expect("set LEXCOUNT_TEST_CACHE to run cached engine property tests");
+    let cache_path = std::path::PathBuf::from(&cache);
+    let mut rng = Rng::new(0xcac4_e000_1234_9999);
+    let lines = [
+        "  \"msg\": \"Hello world Café 南山 🧪 'ſ\",\n",
+        "!@#\n/v1/chat\r\n",
+        "\n\nfn main() { let x = 42; }\n",
+        "   leading spaces   \n",
+    ];
+    let mut small = String::new();
+    while small.len() < 1_800 {
+        small.push_str(lines[rng.next_usize(lines.len())]);
+    }
+    let mut large = String::with_capacity(300 * 1024);
+    while large.len() < 280 * 1024 {
+        large.push_str(lines[rng.next_usize(lines.len())]);
+    }
+
+    for id in [
+        "Qwen/Qwen3-8B",
+        "google/gemma-4-12B-it",
+        "command-a-03-2025",
+        "BAAI/bge-m3",
+        "gemini-2.5-pro",
+    ] {
+        let c = Counter::new(
+            id,
+            Options {
+                cache: Some(cache_path.as_path()),
+                exact_text: false,
+            },
+        )
+        .unwrap();
+        // Multi-flush streaming == exact.
+        let exact_small = c.text_tokens(&small).unwrap();
+        let mut s = c.stream();
+        let mut pos = 0;
+        while pos < small.len() {
+            let next = small.ceil_char_boundary((pos + 73).min(small.len()));
+            s.push(&small[pos..next]).unwrap();
+            pos = next;
+        }
+        assert_eq!(
+            s.finish().unwrap().tokens,
+            exact_small,
+            "stream mismatch on {id}"
+        );
+
+        // Large parallel == serial stream.
+        let par = c.text_tokens(&large).unwrap();
+        let mut ls = c.stream();
+        let mut lpos = 0;
+        while lpos < large.len() {
+            let next = large.ceil_char_boundary((lpos + 4096).min(large.len()));
+            ls.push(&large[lpos..next]).unwrap();
+            lpos = next;
+        }
+        assert_eq!(
+            par,
+            ls.finish().unwrap().tokens,
+            "parallel mismatch on {id}"
+        );
+    }
 }

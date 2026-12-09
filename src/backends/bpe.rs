@@ -8,6 +8,7 @@ use fancy_regex::Regex;
 use rustc_hash::FxHashMap;
 #[cfg(feature = "bundled-openai")]
 use std::sync::LazyLock;
+use std::{cmp::Reverse, collections::BinaryHeap};
 use unicode_general_category::{GeneralCategory, get_general_category};
 
 pub(crate) type Rank = u32;
@@ -884,6 +885,9 @@ impl CoreBPE {
     }
 
     fn merge_parts_vec(&self, piece: &[u8]) -> Vec<(usize, Rank)> {
+        if piece.len() > 128 {
+            return self.merge_parts_large(piece);
+        }
         let mut parts: Vec<(usize, Rank)> = Vec::with_capacity(piece.len() + 1);
         let mut min_rank = (Rank::MAX, usize::MAX);
         for i in 0..piece.len() - 1 {
@@ -923,6 +927,72 @@ impl CoreBPE {
                 }
             }
         }
+        parts
+    }
+
+    /// O(N log N) priority-queue + doubly-linked-list BPE merge for long pieces (`> 128` bytes),
+    /// eliminating quadratic DoS on pathological single-regex matches (e.g., 200 KB whitespace,
+    /// base64, or repeated-character runs) while preserving exact leftmost tie-breaking.
+    fn merge_parts_large(&self, piece: &[u8]) -> Vec<(usize, Rank)> {
+        const NONE: usize = usize::MAX;
+        let n = piece.len();
+        let mut prev = vec![NONE; n];
+        let mut next = vec![NONE; n];
+        let mut end = vec![0usize; n];
+        let mut alive = vec![true; n];
+        for i in 0..n {
+            if i > 0 {
+                prev[i] = i - 1;
+            }
+            if i + 1 < n {
+                next[i] = i + 1;
+            }
+            end[i] = i + 1;
+        }
+
+        // Heap entries: Reverse((rank, left, right, end_right)).
+        // Since `left` is the immutable byte start offset, smallest `rank` then smallest `left`
+        // matches the exact leftmost-minimum merge order of `merge_parts_vec`.
+        let mut heap: BinaryHeap<Reverse<(Rank, usize, usize, usize)>> =
+            BinaryHeap::with_capacity(n);
+        for i in 0..n.saturating_sub(1) {
+            if let Some(rank) = self.table.get(&piece[i..i + 2]) {
+                heap.push(Reverse((rank, i, i + 1, i + 2)));
+            }
+        }
+
+        while let Some(Reverse((_, left, right, end_right))) = heap.pop() {
+            if !alive[left] || next[left] != right || !alive[right] || end[right] != end_right {
+                continue;
+            }
+            end[left] = end_right;
+            alive[right] = false;
+            let after = next[right];
+            next[left] = after;
+            if after != NONE {
+                prev[after] = left;
+            }
+
+            let before = prev[left];
+            if before != NONE
+                && let Some(rank) = self.table.get(&piece[before..end[left]])
+            {
+                heap.push(Reverse((rank, before, left, end[left])));
+            }
+            if after != NONE
+                && let Some(rank) = self.table.get(&piece[left..end[after]])
+            {
+                heap.push(Reverse((rank, left, after, end[after])));
+            }
+        }
+
+        let mut parts = Vec::new();
+        let mut cur = 0usize;
+        while cur != NONE {
+            parts.push((cur, Rank::MAX));
+            cur = next[cur];
+        }
+        parts.push((n, Rank::MAX));
         parts
     }
 }
@@ -2048,5 +2118,96 @@ mod tests {
                 "WS U+{cp:04X}"
             );
         }
+    }
+
+    #[cfg(feature = "bundled-openai")]
+    #[test]
+    fn merge_parts_large_matches_reference_and_handles_pathological_runs() {
+        let bpe = o200k_base_singleton().unwrap();
+        let naive = |piece: &[u8]| -> Vec<usize> {
+            let mut parts: Vec<(usize, Rank)> = Vec::with_capacity(piece.len() + 1);
+            let mut min_rank = (Rank::MAX, usize::MAX);
+            for i in 0..piece.len() - 1 {
+                let rank = bpe.table.get(&piece[i..i + 2]).unwrap_or(Rank::MAX);
+                if rank < min_rank.0 {
+                    min_rank = (rank, i);
+                }
+                parts.push((i, rank));
+            }
+            parts.push((piece.len() - 1, Rank::MAX));
+            parts.push((piece.len(), Rank::MAX));
+            while min_rank.0 != Rank::MAX {
+                let i = min_rank.1;
+                if i > 0 {
+                    parts[i - 1].1 = if i + 2 < parts.len() {
+                        bpe.table
+                            .get(&piece[parts[i - 1].0..parts[i + 2].0])
+                            .unwrap_or(Rank::MAX)
+                    } else {
+                        Rank::MAX
+                    };
+                }
+                parts[i].1 = if i + 3 < parts.len() {
+                    bpe.table
+                        .get(&piece[parts[i].0..parts[i + 3].0])
+                        .unwrap_or(Rank::MAX)
+                } else {
+                    Rank::MAX
+                };
+                parts.remove(i + 1);
+                min_rank = (Rank::MAX, usize::MAX);
+                for (j, &(_, r)) in parts[..parts.len() - 1].iter().enumerate() {
+                    if r < min_rank.0 {
+                        min_rank = (r, j);
+                    }
+                }
+            }
+            parts.into_iter().map(|(pos, _)| pos).collect()
+        };
+
+        let samples: Vec<Vec<u8>> = vec![
+            b" ".repeat(257),
+            b"a".repeat(311),
+            b"supercalifragilisticexpialidocious".repeat(8),
+            b"0123456789abcdefABCDEF+/=".repeat(12),
+            "南山東京Café🧪".repeat(20).into_bytes(),
+        ];
+        for s in &samples {
+            let fast: Vec<usize> = bpe
+                .merge_parts_large(s)
+                .into_iter()
+                .map(|(p, _)| p)
+                .collect();
+            assert_eq!(fast, naive(s), "mismatch on len={}", s.len());
+        }
+
+        // Randomized byte sequences (len 2..=320) verifying exact equivalence.
+        let mut seed = 0x0b0e_1a46_5eed_2026u64;
+        let mut next = || {
+            seed = seed.wrapping_add(0x9e37_79b9_7f4a_7c15);
+            let mut z = seed;
+            z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+            z ^ (z >> 31)
+        };
+        let alphabet = b" abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789=_/\n\t";
+        for _ in 0..80 {
+            let len = 2 + (next() as usize % 300);
+            let piece: Vec<u8> = (0..len)
+                .map(|_| alphabet[(next() as usize) % alphabet.len()])
+                .collect();
+            let fast: Vec<usize> = bpe
+                .merge_parts_large(&piece)
+                .into_iter()
+                .map(|(p, _)| p)
+                .collect();
+            assert_eq!(fast, naive(&piece));
+        }
+
+        // Pathological 200 KB single-token runs must complete in milliseconds, not seconds/minutes.
+        let spaces_200k = " ".repeat(200_000);
+        let a_200k = "a".repeat(200_000);
+        assert!(bpe.count_ordinary(&spaces_200k) > 0);
+        assert!(bpe.count_ordinary(&a_200k) > 0);
     }
 }
