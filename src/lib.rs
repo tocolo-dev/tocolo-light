@@ -16,6 +16,7 @@ pub use request::{
     ToolDefinition, TrimOptions, TrimResult, TrimStrategy, UserTemplate, openai as chat,
 };
 mod budget;
+mod estimate;
 #[cfg(all(any(feature = "wasm", feature = "wasm-slim"), target_arch = "wasm32"))]
 #[allow(missing_docs)]
 mod wasm;
@@ -23,6 +24,7 @@ pub use budget::{
     Batch, BatchOrder, BatchPlanner, Chunk, ChunkBoundary, ChunkOptions, CompareOptions,
     ContextCheck, ModelComparison, ModelLimits, compare_request, compare_text,
 };
+pub use estimate::{SampleOptions, SampledCount};
 mod pricing;
 pub use pricing::{ContextTier, CostEstimate, PriceSheet, Rates, Usage};
 mod stream;
@@ -137,6 +139,24 @@ impl std::fmt::Display for Quality {
             Self::Formula => "formula",
         })
     }
+}
+
+/// Controls how special or added control tokens appearing literally in user text
+/// (such as `<|endoftext|>`, `<|im_start|>`, or `<bos>`) are counted.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "cli", derive(clap::ValueEnum))]
+#[serde(rename_all = "snake_case")]
+pub enum SpecialTokens {
+    /// Follow each tokenizer family's upstream SDK default: ordinary encoding for OpenAI
+    /// (`tiktoken.encode_ordinary`) and `added_tokens` matching for Hugging Face
+    /// (`Tokenizer::encode(text, false)`).
+    #[default]
+    Default,
+    /// Treat all special/added control tokens as ordinary literal text (prompt-injection safe).
+    OrdinaryOnly,
+    /// Recognize registered special tokens as single tokens across OpenAI (`o200k`/`cl100k`),
+    /// ranked BPE, and Hugging Face `tokenizer.json` backends.
+    AllowAll,
 }
 
 /// Token count result annotated with fidelity [`Quality`] and counting `method`.
@@ -627,6 +647,48 @@ impl Counter {
             quality: self.quality,
             method: self.method.clone(),
         })
+    }
+
+    /// Count raw input text with explicit [`SpecialTokens`] control (`Default`, `OrdinaryOnly`, or `AllowAll`).
+    pub fn text_with_special(&self, text: &str, special: SpecialTokens) -> Result<Count, Error> {
+        let tokens = self.text_tokens_with_special(text, special)?;
+        let method = match special {
+            SpecialTokens::Default => self.method.clone(),
+            SpecialTokens::OrdinaryOnly => format!("ordinary:{}", self.method),
+            SpecialTokens::AllowAll => format!("allow_special:{}", self.method),
+        };
+        Ok(Count {
+            tokens,
+            quality: self.quality,
+            method,
+        })
+    }
+
+    /// Count raw input tokens with explicit [`SpecialTokens`] control without allocating a method label.
+    pub fn text_tokens_with_special(
+        &self,
+        text: &str,
+        special: SpecialTokens,
+    ) -> Result<u64, Error> {
+        if special == SpecialTokens::Default {
+            return self.text_tokens(text);
+        }
+        let tokens = match (self.engine.as_ref(), special) {
+            (Engine::Bpe(bpe), SpecialTokens::AllowAll) => {
+                bpe.count_with_special_tokens(text) as u64
+            }
+            (Engine::Ranked(bpe), SpecialTokens::AllowAll) => {
+                bpe.count_with_special_tokens(text) as u64
+            }
+            (Engine::Bpe(bpe), SpecialTokens::OrdinaryOnly) => bpe.count_ordinary(text) as u64,
+            (Engine::Ranked(bpe), SpecialTokens::OrdinaryOnly) => bpe.count_ordinary(text) as u64,
+            (Engine::HfBpe(bpe), SpecialTokens::OrdinaryOnly) => bpe.count_ordinary(text),
+            (Engine::HfMetaspaceBpe(bpe), SpecialTokens::OrdinaryOnly) => bpe.count_ordinary(text),
+            (Engine::WordPiece(wp), SpecialTokens::OrdinaryOnly) => wp.count_ordinary(text),
+            (Engine::HfUnigram(uni), SpecialTokens::OrdinaryOnly) => uni.count_ordinary(text),
+            _ => self.text_tokens(text)?,
+        };
+        Ok(tokens)
     }
 
     /// Count without allocating a method label for each string.

@@ -187,7 +187,17 @@ try {
   haiku.free();
 }
 
-assert.throws(() => Counter.fromArtifact('Qwen/Qwen3-8B', new Uint8Array(2), true), /checksum/);
+  assert.throws(() => Counter.fromArtifact('Qwen/Qwen3-8B', new Uint8Array(2), true), /checksum/);
+  {
+    const g = new Counter('gpt-4o', true);
+    try {
+      assert.equal(JSON.parse(g.textWithSpecialJson('hello <|endoftext|> world', 'allow_all')).tokens, 4);
+      assert.equal(JSON.parse(g.estimateFastJson('hello world')).quality, 'estimate');
+      assert.equal(JSON.parse(g.estimateSampledJson('hello world', null)).tokens, 2);
+    } finally {
+      g.free();
+    }
+  }
 if (process.env.LEXCOUNT_TEST_CACHE) {
   const pins = require('../data/artifacts.json');
   for (const [repo, id, quality] of [

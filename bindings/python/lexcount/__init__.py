@@ -528,6 +528,36 @@ class Counter(_Handle):
                 _read(self._lib, error)
         return list(counts)
 
+    def text_with_special(self, text, special="default"):
+        return self.count({"op": "text_with_special", "text": text, "special": special})
+
+    def estimate_fast(self, text):
+        return self.count({"op": "estimate_fast", "text": text})
+
+    def estimate_sampled(
+        self,
+        text,
+        *,
+        max_relative_error=0.01,
+        window_bytes=2048,
+        min_strata=32,
+        max_strata=256,
+        max_sample_fraction=0.25,
+    ):
+        return self.count(
+            {
+                "op": "estimate_sampled",
+                "text": text,
+                "options": {
+                    "max_relative_error": max_relative_error,
+                    "window_bytes": window_bytes,
+                    "min_strata": min_strata,
+                    "max_strata": max_strata,
+                    "max_sample_fraction": max_sample_fraction,
+                },
+            }
+        )
+
     def fits(self, text, budget):
         return self.count({"op": "fits", "text": text, "budget": budget})
 

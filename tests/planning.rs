@@ -1096,3 +1096,96 @@ fn profile_request_multi_tool_attribution_and_emoji_chunk_edge_case() {
     let joined: String = chunks.iter().map(|ch| ch.text).collect();
     assert_eq!(joined, emojis);
 }
+
+#[test]
+fn special_tokens_anthropic_cache_control_and_fast_estimators() {
+    use lexcount::{AnthropicMessages, Quality, SampleOptions, SpecialTokens};
+
+    // 1. SpecialTokens on OpenAI o200k_base: Default/OrdinaryOnly splits `<|endoftext|>`, AllowAll counts 1.
+    let gpt = Counter::new("gpt-4o", Options::default()).unwrap();
+    let lit = "hello <|endoftext|> world";
+    let ord = gpt
+        .text_with_special(lit, SpecialTokens::OrdinaryOnly)
+        .unwrap();
+    let def = gpt.text(lit).unwrap();
+    let allow = gpt.text_with_special(lit, SpecialTokens::AllowAll).unwrap();
+    assert_eq!(ord.tokens, def.tokens);
+    assert!(ord.tokens > allow.tokens);
+    assert_eq!(allow.tokens, 4); // "hello", " ", "<|endoftext|>", " world"
+    assert!(ord.method.starts_with("ordinary:"));
+    assert!(allow.method.starts_with("allow_special:"));
+
+    // 2. Anthropic cache_control breakpoint prefix tracking (`tools` -> `system` -> `messages`).
+    let claude = Counter::new("claude-sonnet-4-6", Options::default()).unwrap();
+    let payload: AnthropicMessages = serde_json::from_value(serde_json::json!({
+        "system": [
+            {"type": "text", "text": "You are a precise Rust systems architect.", "cache_control": {"type": "ephemeral"}}
+        ],
+        "messages": [
+            {"role": "user", "content": [{"type": "text", "text": "Summarize zero-copy parsing."}]}
+        ]
+    }))
+    .unwrap();
+    let rc = claude.anthropic_messages_detailed(&payload).unwrap();
+    let cached = rc
+        .cached_input_tokens
+        .expect("cache_control must populate cached_input_tokens");
+    assert!(cached > 0 && cached < rc.total);
+
+    // Without cache_control, cached_input_tokens remains None.
+    let plain: AnthropicMessages = serde_json::from_value(serde_json::json!({
+        "system": "You are a precise Rust systems architect.",
+        "messages": [{"role": "user", "content": "Summarize zero-copy parsing."}]
+    }))
+    .unwrap();
+    assert!(
+        claude
+            .anthropic_messages_detailed(&plain)
+            .unwrap()
+            .cached_input_tokens
+            .is_none()
+    );
+
+    // 3. estimate_fast & estimate_sampled accuracy and exact-fallback contracts.
+    assert_eq!(gpt.estimate_fast("").tokens, 0);
+    let fast_small = gpt.estimate_fast("hello world");
+    assert_eq!(fast_small.quality, Quality::Estimate);
+    assert!(fast_small.method.starts_with("fast_structural:"));
+    assert!(fast_small.tokens >= 1);
+
+    let sampled_small = gpt
+        .estimate_sampled("hello world", SampleOptions::default())
+        .unwrap();
+    assert!(sampled_small.exact_fallback);
+    assert_eq!(sampled_small.tokens, 2);
+    assert_eq!(sampled_small.relative_error_95, 0.0);
+
+    // Large ~2 MB realistic mixed prose + code document: estimate_sampled stays within < 1.0% error
+    // while sampling a small fraction of bytes.
+    let block = "fn count_tokens(input: &str) -> u64 {\n    // Zero-copy UTF-8 scanner for offline LLM budgeting.\n    let mut total = 0u64;\n    for line in input.lines() {\n        total += line.split_whitespace().count() as u64;\n    }\n    total\n}\n\n\
+The quick brown fox jumps over the lazy dog while benchmarking tokenization throughput across 18 CPU cores.\n\
+日本語のテキストと中文测试以及한국어 문장도 함께 포함합니다.\n";
+    let large = block.repeat(6_000); // ~2.2 MB
+    let exact = gpt.text_tokens(&large).unwrap();
+    let sampled = gpt
+        .estimate_sampled(&large, SampleOptions::default())
+        .unwrap();
+    assert!(!sampled.exact_fallback);
+    assert_eq!(sampled.quality, Quality::Estimate);
+    assert!(sampled.sampled_bytes < large.len() / 4);
+    let rel_err = (sampled.tokens as f64 - exact as f64).abs() / (exact as f64);
+    assert!(
+        rel_err < 0.01,
+        "sampled estimate error {:.3}% exceeded 1% (est={}, exact={})",
+        rel_err * 100.0,
+        sampled.tokens,
+        exact
+    );
+    let fast_large = gpt.estimate_fast(&large);
+    let fast_err = (fast_large.tokens as f64 - exact as f64).abs() / (exact as f64);
+    assert!(
+        fast_err < 0.10,
+        "fast structural estimate error {:.2}% unexpectedly high",
+        fast_err * 100.0
+    );
+}

@@ -228,6 +228,7 @@ pub(crate) fn count_canonical(counter: &Counter, request: &Request) -> Result<Re
             counter.text_method()
         ),
         breakdown,
+        cached_input_tokens: None,
         warnings,
     })
 }
@@ -341,6 +342,7 @@ impl Counter {
             quality: Quality::Estimate,
             method: format!("google_genai/local_count_d4c3c9ef/{}", self.text_method()),
             breakdown,
+            cached_input_tokens: None,
             warnings,
         })
     }

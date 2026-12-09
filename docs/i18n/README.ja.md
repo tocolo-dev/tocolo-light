@@ -11,7 +11,8 @@ Lexcount は MIT ライセンスの純粋な Rust 製ライブラリであり、
 ## 主な機能
 
 - **100% 純 Rust ネイティブ・トークナイザーエンジン**: CMake 不要のデフォルト構成で、内蔵 `o200k_base`/`cl100k_base`、純 Rust 版 Hugging Face `tokenizer.json`（全 160 個の固定リポジトリにおける ByteLevel BPE、Metaspace BPE、WordPiece、Unigram）、純 Rust SentencePiece、Tekken/tiktoken ランク付き BPE、再構成 Claude DFA、Gemini 4、Grok、Kimi、DashScope、Inkling H200K に対応。さらに `Counter::from_tokenizer_bytes` で独自の非公開トークナイザーも読み込めます。
-- **コア数適応型のマルチ GiB/s スループット**: 1 コア環境からメニーコア環境まで自動スケールし、ゼロコピー走査とドキュメント内並列処理により大容量入力で **1.4–6.1 GB/s** を達成します。
+- **デュアルパス処理（マルチ GiB/s 厳密計測 + 低消費電力 <1% 推定）**: 厳密モードはコア数に応じて自動スケールし大容量入力で **1.4–6.1 GB/s** を達成。さらに超大容量文書向けに、ジッター付き層化抽出と 95% 信頼区間で **54–142+ GB/s**・実測誤差 **0.08%–0.14%**（16 MB 中約 63 KB のみ走査）を実現する `estimate_sampled` と、外部トークナイザー不要・単一コア約 **1.6 GB/s** のゼロアロケーション単一パス推定 `estimate_fast` を備えます。
+- **特殊トークン制御とプロンプトキャッシュ**: `text_with_special` により `default` / `ordinary_only` / `allow_all` を明示指定可能。Anthropic Messages アダプターは `cache_control` ブレークポイントを解析し `cached_input_tokens` を算出します。
 - **構造化リクエスト・プロファイリング・モデル比較**: 統一型 `Request` / `RequestCount` による内訳出力（`text`、`framing`、`tools`、`response_format`、`images`、`audio`、`pdf`、`video`、`warnings`）、セクション別のトークン・コスト内訳を算出する `profile_request`、複数モデルを横並び比較する `compare`、および **OpenAI Chat Completions & Responses**・**Anthropic Messages**・**Google Gemini `generateContent`**・オープンウェイト多ターンテンプレートのアダプターを備えます。
 - **予算管理・チャンク分割・トリミング・スパン取得・ストリーミング**: 高速並列 `text_batch`、O(1) 短絡 `fits()`、単一パス `truncate()`、正確な UTF-8 バイト範囲を返す `token_spans()`、オーバーラップ・境界指定対応 `chunk_with()`、ツール呼び出しペアを壊さない `trim_request()`、コスト上限対応 `BatchPlanner`、`ModelLimits::check()`、SSE 差分向け O(N) `StreamCounter`。
 - **上書き可能なオフライン料金計算**: 1 兆分の 1 ドル単位の厳密整数演算による `PriceSheet`。内蔵スナップショット、独自レートの上書き、バッチ割引、ロングコンテキスト閾値ティアに対応。

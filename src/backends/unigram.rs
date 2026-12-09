@@ -327,6 +327,15 @@ impl HfUnigram {
         })
     }
 
+    /// Count tokens treating all added/special tokens as ordinary literal text.
+    pub(crate) fn count_ordinary(&self, text: &str) -> u64 {
+        if text.is_empty() {
+            return 0;
+        }
+        let normalized = apply_norm_steps(&self.norm_steps, text);
+        self.count_pretokenized(&normalized, 0)
+    }
+
     fn count_after_raw(&self, segment: &str, orig_start: usize) -> u64 {
         if segment.is_empty() {
             return 0;

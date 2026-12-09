@@ -144,7 +144,30 @@ enum Command {
         price_sheet: Option<PathBuf>,
     },
     /// Count raw UTF-8. Omit the argument to read stdin exactly, including newlines.
-    Text { model: String, text: Option<String> },
+    Text {
+        model: String,
+        text: Option<String>,
+        /// Special-token handling (`default`, `ordinary-only`, or `allow-all`).
+        #[arg(long, value_enum, default_value = "default")]
+        special: lexcount::SpecialTokens,
+    },
+    /// High-bandwidth, low-energy token estimation (`sampled` for <1% empirical 95% CI, or `fast` single-pass).
+    Estimate {
+        model: String,
+        text: Option<String>,
+        /// Read UTF-8 text from a file instead of inline text or stdin.
+        #[arg(long)]
+        file: Option<PathBuf>,
+        /// Estimation mode: `sampled` (adaptive stratified <1% CI) or `fast` (zero-alloc single-pass).
+        #[arg(long, default_value = "sampled")]
+        mode: String,
+        /// Target 95% confidence relative error for `sampled` mode (default `0.01` = 1%).
+        #[arg(long, default_value_t = 0.01)]
+        max_error: f64,
+        /// Sample window size in UTF-8 bytes for `sampled` mode (default `2048`).
+        #[arg(long, default_value_t = 2048)]
+        window_bytes: usize,
+    },
     /// Return UTF-8 `[start, end]` byte spans for every token. Omit text to read stdin.
     TokenSpans { model: String, text: Option<String> },
     /// Count a complete default single-user text prompt. Omit text to read stdin.
@@ -437,8 +460,50 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 .ok_or("--cache DIRECTORY is required")?,
         )?,
         Command::Models => serde_json::to_value(models())?,
-        Command::Text { model, text } => {
-            serde_json::to_value(prepare(&model)?.text(&input_text(text)?)?)?
+        Command::Text {
+            model,
+            text,
+            special,
+        } => {
+            let input = input_text(text)?;
+            let counter = prepare(&model)?;
+            let res = if special == lexcount::SpecialTokens::Default {
+                counter.text(&input)?
+            } else {
+                counter.text_with_special(&input, special)?
+            };
+            serde_json::to_value(res)?
+        }
+        Command::Estimate {
+            model,
+            text,
+            file,
+            mode,
+            max_error,
+            window_bytes,
+        } => {
+            let input = match file {
+                Some(path) => std::fs::read_to_string(path)?,
+                None => input_text(text)?,
+            };
+            let counter = prepare(&model)?;
+            match mode.as_str() {
+                "fast" => serde_json::to_value(counter.estimate_fast(&input))?,
+                "sampled" => serde_json::to_value(counter.estimate_sampled(
+                    &input,
+                    lexcount::SampleOptions {
+                        max_relative_error: max_error,
+                        window_bytes,
+                        ..Default::default()
+                    },
+                )?)?,
+                other => {
+                    return Err(lexcount::Error::Invalid(format!(
+                        "unknown estimate mode {other} (expected `sampled` or `fast`)"
+                    ))
+                    .into());
+                }
+            }
         }
         Command::TokenSpans { model, text } => {
             let spans: Vec<[usize; 2]> = prepare(&model)?

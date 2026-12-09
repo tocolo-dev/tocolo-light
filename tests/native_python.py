@@ -370,3 +370,8 @@ with Counter("gpt-4o", exact_text=True) as prof_c:
     assert len(prof["sections"]) >= 3
     assert prof["top_contributors"][0]["tokens"] >= prof["top_contributors"][-1]["tokens"]
     assert prof["estimated_cost"] is not None
+    assert prof_c.text_with_special("hello <|endoftext|> world", "allow_all")["tokens"] == 4
+    assert prof_c.text_with_special("hello <|endoftext|> world", "ordinary_only")["tokens"] > 4
+    assert prof_c.estimate_fast("hello world")["quality"] == "estimate"
+    samp = prof_c.estimate_sampled("hello world")
+    assert samp["tokens"] == 2 and samp["exact_fallback"] is True

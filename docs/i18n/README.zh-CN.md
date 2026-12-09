@@ -11,7 +11,8 @@ Lexcount 是一个采用 MIT 许可证的纯 Rust 库，用于**离线、感知�
 ## 核心能力
 
 - **100% 纯 Rust 原生分词引擎**：默认构建无需 CMake，内置 `o200k_base`/`cl100k_base`、纯 Rust Hugging Face `tokenizer.json`（覆盖全部 160 个锁定仓库的 ByteLevel BPE、Metaspace BPE、WordPiece 与 Unigram）、纯 Rust SentencePiece、Tekken/tiktoken 排序 BPE、重建 Claude DFA、Gemini 4、Grok、Kimi、DashScope 与 Inkling H200K——并支持通过 `Counter::from_tokenizer_bytes` 加载任意私有或未收录的分词器。
-- **自适应多核多 GiB/s 吞吐**：从单核到多核环境自动扩展，结合零拷贝字节扫描与单文档内部并行（大文本在 BPE、Metaspace BPE、Claude、WordPiece 与 SentencePiece 引擎上可达 **1.4–6.1 GB/s**）。
+- **双路径吞吐（多 GiB/s 精确计数 + 超低能耗 <1% 估算）**：精确模式自适应多核扩展（大文本 **1.4–6.1 GB/s**）；面向海量文档/数据集，`estimate_sampled` 通过抖动分层采样与 Cochran 95% 置信区间实现 **54–142+ GB/s** 等效带宽与 **0.08%–0.14%** 实测误差（16 MB 仅采样约 63 KB），`estimate_fast` 则提供单核零分配单遍结构估算（约 **1.6 GB/s**，无需下载外部分词器）。
+- **特殊 Token 控制与提示词缓存**：通过 `text_with_special` 支持 `default`、`ordinary_only` 与 `allow_all` 三种特殊 Token 处理策略；Anthropic Messages 适配器支持解析 `cache_control` 断点并报告 `cached_input_tokens`。
 - **结构化请求、画像分析与多模型对比**：统一的 `Request` / `RequestCount` 提供分项统计（`text`、`framing`、`tools`、`response_format`、`images`、`audio`、`pdf`、`video`、`warnings`），支持按段落归因 Token 与费用的 `profile_request`、多模型横向对比 `compare`，以及 **OpenAI Chat Completions & Responses**、**Anthropic Messages**、**Google Gemini `generateContent`** 与开源多轮对话模板适配器。
 - **预算控制、分块、裁剪、Token 偏移与流式计数**：高速并行 `text_batch`、O(1) 短路 `fits()`、单遍 `truncate()`、精确 UTF-8 字节区间 `token_spans()`、支持重叠与语义边界的 `chunk_with()`、保持工具调用配对完整的 `trim_request()`、按费用上限分批的 `BatchPlanner`、`ModelLimits::check()` 以及适用于实时 SSE 增量的 O(N) `StreamCounter`。
 - **可覆盖的离线费用分析**：使用万亿分之一美元整数精度的 `PriceSheet`，支持内置价格快照、自定义/合并价目表、批处理折扣以及长上下文阈值阶梯。

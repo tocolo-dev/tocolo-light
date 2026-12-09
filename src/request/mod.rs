@@ -263,6 +263,10 @@ pub struct RequestCount {
     pub method: String,
     /// Itemized token counts by category.
     pub breakdown: CountBreakdown,
+    /// Estimated cacheable prefix tokens when the provider request specifies explicit
+    /// prompt-caching breakpoints (for example, Anthropic `cache_control` markers).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cached_input_tokens: Option<u64>,
     /// Non-fatal diagnostic warnings (for example, scanned PDFs with zero selectable text).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub warnings: Vec<String>,
@@ -405,6 +409,7 @@ pub(crate) fn single_user_request_count(
         quality: single.quality,
         method: single.method,
         breakdown,
+        cached_input_tokens: None,
         warnings: Vec::new(),
     })
 }
@@ -520,6 +525,7 @@ impl Counter {
             quality: Quality::Estimate,
             method: format!("request:generic_chat/{}", self.text_method()),
             breakdown,
+            cached_input_tokens: None,
             warnings,
         })
     }

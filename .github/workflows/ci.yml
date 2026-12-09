@@ -24,6 +24,7 @@ jobs:
         with:
           node-version: '22'
       - run: cargo fmt --check && cargo clippy --locked --features cli,ffi,parallel --all-targets -- -D warnings
+      - run: RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps --features parallel
       - run: cargo test --release --locked --features cli,ffi,parallel
       - run: cargo check --locked --no-default-features --lib
       - name: Verify local documentation links
@@ -61,7 +62,7 @@ jobs:
           cd consumer
           npm install --no-audit --no-fund ../dist/*.tgz
           node ../tests/native_node.mjs
-      - name: Verify C++17 and Ruby native bindings
+      - name: Verify C++17, Ruby, and Go native bindings
         if: runner.os != 'Windows'
         run: |
           cargo build --release --locked --features ffi,parallel --lib
@@ -69,6 +70,9 @@ jobs:
           /tmp/test_lexcount_cpp
           LIB_EXT=$([ "$(uname -s)" = "Darwin" ] && echo dylib || echo so)
           LEXCOUNT_LIBRARY="$PWD/target/release/liblexcount.$LIB_EXT" ruby tests/native_ruby.rb
+          if [ "$(uname -s)" = "Linux" ] && command -v go >/dev/null 2>&1; then
+            (cd bindings/go && CGO_LDFLAGS="-L$PWD/../../target/release -Wl,-rpath,$PWD/../../target/release" go test -v ./...)
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: native-${{ matrix.os }}

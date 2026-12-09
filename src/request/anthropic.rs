@@ -36,26 +36,51 @@ enum Content {
 enum Block {
     Text {
         text: String,
+        #[serde(default)]
+        cache_control: Option<Value>,
     },
     Thinking {
         thinking: String,
+        #[serde(default)]
+        cache_control: Option<Value>,
     },
     ToolUse {
         id: Option<String>,
         name: String,
         #[serde(default)]
         input: Value,
+        #[serde(default)]
+        cache_control: Option<Value>,
     },
     ToolResult {
         #[serde(default)]
         content: Option<ToolResultContent>,
+        #[serde(default)]
+        cache_control: Option<Value>,
     },
     Image {
         source: MediaSource,
+        #[serde(default)]
+        cache_control: Option<Value>,
     },
     Document {
         source: MediaSource,
+        #[serde(default)]
+        cache_control: Option<Value>,
     },
+}
+
+impl Block {
+    fn has_cache_control(&self) -> bool {
+        match self {
+            Self::Text { cache_control, .. }
+            | Self::Thinking { cache_control, .. }
+            | Self::ToolUse { cache_control, .. }
+            | Self::ToolResult { cache_control, .. }
+            | Self::Image { cache_control, .. }
+            | Self::Document { cache_control, .. } => cache_control.is_some(),
+        }
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -80,6 +105,8 @@ struct AnthropicTool {
     description: Option<String>,
     #[serde(default)]
     input_schema: Option<Value>,
+    #[serde(default)]
+    cache_control: Option<Value>,
 }
 
 impl Content {
@@ -87,7 +114,12 @@ impl Content {
         match self {
             Self::String(s) => Some(s),
             Self::Blocks(blocks) => match blocks.as_slice() {
-                [Block::Text { text }] => Some(text),
+                [
+                    Block::Text {
+                        text,
+                        cache_control: None,
+                    },
+                ] => Some(text),
                 _ => None,
             },
         }
@@ -101,18 +133,20 @@ fn push_block(
     reasoning: &mut Option<String>,
 ) -> Result<(), Error> {
     match block {
-        Block::Text { text } => parts.push(ContentPart::Text { text: text.clone() }),
-        Block::Thinking { thinking } => {
+        Block::Text { text, .. } => parts.push(ContentPart::Text { text: text.clone() }),
+        Block::Thinking { thinking, .. } => {
             reasoning.get_or_insert_with(String::new).push_str(thinking);
         }
-        Block::ToolUse { id, name, input } => {
+        Block::ToolUse {
+            id, name, input, ..
+        } => {
             tool_calls.push(ToolCall {
                 id: id.clone(),
                 name: name.clone(),
                 arguments: input.to_string(),
             });
         }
-        Block::ToolResult { content } => match content {
+        Block::ToolResult { content, .. } => match content {
             Some(ToolResultContent::String(s)) => {
                 parts.push(ContentPart::Text { text: s.clone() });
             }
@@ -123,7 +157,7 @@ fn push_block(
             }
             None => {}
         },
-        Block::Image { source } => {
+        Block::Image { source, .. } => {
             if source.kind != "base64" {
                 return Err(Error::Unsupported(
                     "only base64 Anthropic image sources are supported offline".into(),
@@ -141,7 +175,7 @@ fn push_block(
                 detail: Detail::Auto,
             });
         }
-        Block::Document { source } => {
+        Block::Document { source, .. } => {
             if source.kind != "base64" {
                 return Err(Error::Unsupported(
                     "only base64 Anthropic document sources are supported offline".into(),
@@ -293,8 +327,98 @@ pub(crate) fn count_canonical(counter: &Counter, request: &Request) -> Result<Re
         quality: Quality::Estimate,
         method,
         breakdown,
+        cached_input_tokens: None,
         warnings,
     })
+}
+
+fn block_tokens(counter: &Counter, block: &Block) -> Result<u64, Error> {
+    let mut parts = Vec::new();
+    let mut calls = Vec::new();
+    let mut reasoning = None;
+    push_block(block, &mut parts, &mut calls, &mut reasoning)?;
+    let mut breakdown = CountBreakdown::default();
+    let mut warnings = Vec::new();
+    for part in &parts {
+        count_part(counter, part, &mut breakdown, &mut warnings)?;
+    }
+    for call in &calls {
+        breakdown.tools +=
+            12 + counter.text_tokens(&call.name)? + counter.text_tokens(&call.arguments)?;
+    }
+    if let Some(r) = reasoning {
+        breakdown.text += counter.text_tokens(&r)?;
+    }
+    Ok(breakdown.total())
+}
+
+/// Compute cumulative cacheable prefix tokens up to the final `cache_control` breakpoint
+/// in Anthropic's prefix order (`tools` -> `system` -> `messages`).
+fn compute_cached_prefix(
+    counter: &Counter,
+    request: &AnthropicMessages,
+    total: u64,
+) -> Result<Option<u64>, Error> {
+    let has_any = request.tools.iter().any(|t| t.cache_control.is_some())
+        || matches!(&request.system, Some(Content::Blocks(bs)) if bs.iter().any(Block::has_cache_control))
+        || request
+            .messages
+            .iter()
+            .any(|m| matches!(&m.content, Content::Blocks(bs) if bs.iter().any(Block::has_cache_control)));
+    if !has_any {
+        return Ok(None);
+    }
+
+    let mut running = 0u64;
+    let mut last_breakpoint = 0u64;
+
+    if !request.tools.is_empty() {
+        running += 313;
+        for tool in &request.tools {
+            running += 16 + counter.text_tokens(&tool.name)?;
+            if let Some(desc) = &tool.description {
+                running += counter.text_tokens(desc)?;
+            }
+            if let Some(schema) = &tool.input_schema {
+                running += counter.text_tokens(&schema.to_string())?;
+            }
+            if tool.cache_control.is_some() {
+                last_breakpoint = running;
+            }
+        }
+    }
+
+    if let Some(sys) = &request.system {
+        match sys {
+            Content::String(s) => running += counter.text_tokens(s)?,
+            Content::Blocks(blocks) => {
+                for b in blocks {
+                    running += block_tokens(counter, b)?;
+                    if b.has_cache_control() {
+                        last_breakpoint = running;
+                    }
+                }
+            }
+        }
+    }
+
+    let base = claude_base_overhead(counter);
+    for (idx, msg) in request.messages.iter().enumerate() {
+        running += if idx == 0 { base } else { 3 };
+        match &msg.content {
+            Content::String(s) => running += counter.text_tokens(s)?,
+            Content::Blocks(blocks) => {
+                for b in blocks {
+                    running += block_tokens(counter, b)?;
+                    if b.has_cache_control() {
+                        last_breakpoint = running;
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(Some(last_breakpoint.min(total)))
 }
 
 impl Counter {
@@ -372,7 +496,9 @@ impl Counter {
             tools,
             response_format: None,
         };
-        count_canonical(self, &canonical)
+        let mut count = count_canonical(self, &canonical)?;
+        count.cached_input_tokens = compute_cached_prefix(self, request, count.total)?;
+        Ok(count)
     }
 
     /// Count an Anthropic Messages API payload.

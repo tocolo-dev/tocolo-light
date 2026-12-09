@@ -11,7 +11,8 @@ Lexcount는 **오프라인 모델 인식 토큰 카운팅, 요청 예산 관리,
 ## 핵심 기능
 
 - **100% 순수 Rust 네이티브 토크나이저 엔진**: CMake 없이 기본 빌드되며, 내장 `o200k_base`/`cl100k_base`, 순수 Rust Hugging Face `tokenizer.json`(고정된 160개 저장소 전체의 ByteLevel BPE, Metaspace BPE, WordPiece, Unigram), 순수 Rust SentencePiece, Tekken/tiktoken 랭크 BPE, 재구성된 Claude DFA, Gemini 4, Grok, Kimi, DashScope, Inkling H200K를 지원하며 `Counter::from_tokenizer_bytes`로 비공개 커스텀 토크나이저도 불러올 수 있습니다.
-- **코어 수 적응형 멀티 GiB/s 처리량**: 1코어 환경부터 다중 코어 서버까지 자동으로 확장되며, 제로카피 바이트 스캐닝과 문서 내부 병렬화를 통해 대용량 입력에서 **1.4–6.1 GB/s**를 달성합니다.
+- **이중 경로 처리량 (멀티 GiB/s 정확 카운팅 + 저전력 <1% 추정)**: 정확 모드는 코어 수에 맞춰 자동 확장되어 대용량 입력에서 **1.4–6.1 GB/s**를 달성합니다. 초대용량 문서·데이터셋용 `estimate_sampled`는 지터드 층화 샘플링과 95% 신뢰구간으로 **54–142+ GB/s** 실효 대역폭 및 **0.08%–0.14%** 실측 오차(16 MB 중 약 63 KB만 스캔)를 제공하며, `estimate_fast`는 외부 토크나이저 없이도 단일 코어 약 **1.6 GB/s**의 제로 할당 단일 패스 추정을 지원합니다.
+- **특수 토큰 제어 및 프롬프트 캐싱**: `text_with_special`로 `default` / `ordinary_only` / `allow_all` 모드를 명시적으로 제어할 수 있으며, Anthropic Messages 어댑터는 `cache_control` 중단점을 추적해 `cached_input_tokens`를 보고합니다.
 - **구조화 요청, 프로파일링 및 다중 모델 비교**: 표준 `Request` / `RequestCount` 항목별 분석(`text`, `framing`, `tools`, `response_format`, `images`, `audio`, `pdf`, `video`, `warnings`), 섹션별 토큰·비용 귀속 분석(`profile_request`), 다중 모델 비교(`compare`), **OpenAI Chat Completions & Responses**, **Anthropic Messages**, **Google Gemini `generateContent`** 및 오픈웨이트 멀티턴 채팅 템플릿 어댑터를 제공합니다.
 - **예산 관리, 청킹, 트리밍, 토큰 스팬 및 스트리밍**: 고속 병렬 `text_batch`, O(1) 단락 평가 `fits()`, 단일 패스 `truncate()`, 정확한 UTF-8 바이트 범위를 반환하는 `token_spans()`, 겹침·의미 경계 지원 `chunk_with()`, 도구 호출 쌍을 보존하는 `trim_request()`, 비용 상한 지원 `BatchPlanner`, `ModelLimits::check()`, 실시간 SSE 델타용 O(N) `StreamCounter`.
 - **재정의 가능한 오프라인 비용 분석**: 1조 분의 1달러 단위 정수 정밀도의 `PriceSheet`로 내장 스냅샷, 사용자 정의 요금표 병합, 배치 할인, 장문 컨텍스트 구간 요금을 지원합니다.

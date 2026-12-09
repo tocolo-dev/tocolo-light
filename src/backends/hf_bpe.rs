@@ -806,6 +806,20 @@ impl ByteLevelBpe {
         })
     }
 
+    /// Count tokens treating all added/special tokens as ordinary literal text.
+    pub(crate) fn count_ordinary(&self, text: &str) -> u64 {
+        if text.is_empty() {
+            return 0;
+        }
+        let normalized: Cow<'_, str> =
+            if self.nfc && !text.is_ascii() && is_nfc_quick(text.chars()) != IsNormalized::Yes {
+                Cow::Owned(text.nfc().collect())
+            } else {
+                Cow::Borrowed(text)
+            };
+        self.count_pretokenized(&normalized)
+    }
+
     fn count_after_raw(&self, segment: &str) -> u64 {
         if segment.is_empty() {
             return 0;

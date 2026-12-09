@@ -179,6 +179,7 @@ fn finalize_rendered(
         quality,
         method,
         breakdown,
+        cached_input_tokens: None,
         warnings,
     })
 }
@@ -507,6 +508,7 @@ fn count_mistral(counter: &Counter, request: &Request) -> Result<RequestCount, E
         quality: Quality::Estimate,
         method: format!("request:mistral_tekken/{}", counter.text_method()),
         breakdown,
+        cached_input_tokens: None,
         warnings,
     })
 }

@@ -293,6 +293,9 @@ if (process.env.LEXCOUNT_TEST_CACHE) {
 pool.close();
 assert.throws(() => pool.open('gpt-4o'),/closed/);
 assert.deepEqual(pooled.chunks('hello world',1),['hello',' world']);
+assert.equal(pooled.textWithSpecial('hello <|endoftext|> world', 'allow_all').tokens, 4);
+assert.equal(pooled.estimateFast('hello world').quality, 'estimate');
+assert.equal(pooled.estimateSampled('hello world').tokens, 2);
 pooled.close();
 
 const haiku=new Counter('claude-haiku-4-5-20251001');

@@ -291,6 +291,31 @@ export class Counter {
     if (error) read(this.#api, error);
     return Array.from(counts, Number);
   }
+  textWithSpecial(text, special = 'default') {
+    return this.count({ op: 'text_with_special', text, special });
+  }
+  estimateFast(text) {
+    return this.count({ op: 'estimate_fast', text });
+  }
+  estimateSampled(text, {
+    maxRelativeError = 0.01,
+    windowBytes = 2048,
+    minStrata = 32,
+    maxStrata = 256,
+    maxSampleFraction = 0.25,
+  } = {}) {
+    return this.count({
+      op: 'estimate_sampled',
+      text,
+      options: {
+        max_relative_error: maxRelativeError,
+        window_bytes: windowBytes,
+        min_strata: minStrata,
+        max_strata: maxStrata,
+        max_sample_fraction: maxSampleFraction,
+      },
+    });
+  }
   fits(text, budget) { return this.count({op: 'fits', text, budget}); }
   truncate(text, budget) { return this.count({op: 'truncate', text, budget}); }
   chunks(text, budget) { return this.count({op: 'chunks', text, budget}); }

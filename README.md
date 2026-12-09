@@ -2,17 +2,17 @@
 
 **English** · [中文](docs/i18n/README.zh-CN.md) · [日本語](docs/i18n/README.ja.md) · [Español](docs/i18n/README.es.md) · [한국어](docs/i18n/README.ko.md)
 
-Lexcount is an MIT-licensed, pure-Rust library for **offline, model-aware token counting, request budgeting, prompt profiling, and cost estimation**. Rust, Python, Node.js, TypeScript, C, C++17, Swift, Ruby, Go, and WebAssembly consumers share the same compiled counting core. Counting makes **zero network calls** and requires no API keys, CMake, C++ build toolchains, or model weights.
+Lexcount is an MIT-licensed, pure-Rust library for **offline, model-aware token counting, UTF-8 byte-span extraction, request budgeting, prompt profiling, and cost estimation**. Rust, Python, Node.js, TypeScript, C, C++17, Swift, Ruby, Go, and WebAssembly consumers share the same compiled counting core. Counting makes **zero network calls** and requires no API keys, CMake, C++ build toolchains, or model weights. *(Scope note: Lexcount intentionally focuses on counts, exact source byte spans, and request/cost budgeting rather than vocabulary-ID `decode()`, enabling uniform support across both open-weight checkpoints and closed models like Claude, Grok, and Gemini 4.)*
 
-The catalog covers **455 model identifiers** and **185 SHA-256-pinned tokenizer artifacts** across OpenAI, Anthropic, Google, Qwen/Alibaba, Mistral, DeepSeek, Kimi/Moonshot, GLM/Z.ai, MiniMax, Cohere, Amazon Bedrock/Ergo, xAI, Meta, NVIDIA, LiquidAI, IBM Granite, AllenAI, Baidu, Tencent, StepFun, Reflection, InclusionAI, and speech/embedding checkpoints—including **149 image, 95 audio, 68 PDF, 120 verified chat-template, and 261 priced (42 long-context tiered) profiles**. Every count explicitly reports `quality` (`exact`, `formula`, or `estimate`) and `method`.
+The catalog (**December 2026 snapshot**: `models.dev` + SHA-256-pinned upstream revisions) covers **455 model identifiers** and **185 pinned tokenizer artifacts** across OpenAI, Anthropic, Google, Qwen/Alibaba, Mistral, DeepSeek, Kimi/Moonshot, GLM/Z.ai, MiniMax, Cohere, Amazon Bedrock/Ergo, xAI, Meta, NVIDIA, LiquidAI, IBM Granite, AllenAI, Baidu, Tencent, StepFun, Reflection, InclusionAI, and speech/embedding checkpoints—including **149 image, 95 audio, 68 PDF, 120 verified chat-template, and 261 priced (42 long-context tiered) profiles**. Every count explicitly reports `quality` (`exact`, `formula`, or `estimate`) and `method`.
 
 > **Quick Navigation**: [Model Catalog](docs/models.md) · [Accuracy & Coverage](docs/coverage.md) · [Feature Guide](docs/application.md) · [Architecture](docs/architecture.md) · [For AI Agents (`llms.txt`)](llms.txt) · [Contributor & Agent Guide (`AGENTS.md`)](AGENTS.md)
 
 ## Key Capabilities
 
-- **100% Pure-Rust Native Tokenizer Engines**: Zero-CMake default build covering bundled `o200k_base`/`cl100k_base`, pure-Rust Hugging Face `tokenizer.json` (ByteLevel BPE, Metaspace BPE, WordPiece, and Unigram across all 160 pinned Hugging Face repos), pure-Rust SentencePiece, Tekken/tiktoken ranked BPE, reconstructed Claude DFA, Gemini 4, Grok, Kimi, DashScope, and Inkling H200K—plus `Counter::from_tokenizer_bytes` for arbitrary private or unlisted tokenizers.
-- **Core-Adaptive Multi-GiB/s Throughput**: Scales automatically from 1 core to high-core-count machines with zero-copy byte scanning and intra-document parallelism (reaching **1.4–6.1 GB/s** across BPE, Metaspace BPE, Claude, WordPiece, and SentencePiece on large inputs).
-- **Structured Requests, Profiling & Comparison**: Canonical `Request` / `RequestCount` with itemized breakdowns (`text`, `framing`, `tools`, `response_format`, `images`, `audio`, `pdf`, `video`, `warnings`), per-section token/cost attribution via `profile_request`, side-by-side multi-model `compare`, and adapters for **OpenAI Chat Completions & Responses**, **Anthropic Messages**, **Google Gemini `generateContent`**, and open-weight multi-turn chat templates.
+- **100% Pure-Rust Native Tokenizer Engines & Special-Token Control**: Zero-CMake default build covering bundled `o200k_base`/`cl100k_base`, pure-Rust Hugging Face `tokenizer.json` (ByteLevel BPE, Metaspace BPE, WordPiece, and Unigram across all 160 pinned Hugging Face repos), pure-Rust SentencePiece, Tekken/tiktoken ranked BPE, reconstructed Claude DFA, Gemini 4, Grok, Kimi, DashScope, and Inkling H200K—plus `Counter::from_tokenizer_bytes` for private tokenizers and explicit `SpecialTokens::{Default, OrdinaryOnly, AllowAll}` control (`text_with_special`).
+- **Dual-Path Throughput (Exact Multi-GiB/s + Low-Energy <1% Estimation)**: Exact counting scales automatically across cores (**1.4–6.1 GB/s** on large inputs). For massive files/datasets where energy and latency dominate, `estimate_sampled` runs adaptive jittered stratified sampling with Cochran 95% confidence bounds (**54–142+ GB/s** effective bandwidth at **0.08%–0.14% actual error**, touching only ~63 KB of a 16 MB file), and `estimate_fast` offers a zero-allocation single-pass structural estimator (~**1.6 GB/s** on 1 core, even without external artifacts).
+- **Structured Requests, Prompt Caching, Profiling & Comparison**: Canonical `Request` / `RequestCount` with itemized breakdowns (`text`, `framing`, `tools`, `response_format`, `images`, `audio`, `pdf`, `video`, `cached_input_tokens`, `warnings`), per-section token/cost attribution via `profile_request`, side-by-side multi-model `compare`, and adapters for **OpenAI Chat Completions & Responses**, **Anthropic Messages** (with `cache_control` prefix breakpoint tracking), **Google Gemini `generateContent`**, and open-weight multi-turn chat templates. *(Note: populated `reasoning_content` fields are included in message counts.)*
 - **Budgeting, Chunking, Trimming, Spans & Streaming**: Fast parallel `text_batch`, O(1)-short-circuited `fits()`, single-pass `truncate()`, exact UTF-8 byte `token_spans()`, overlapped & boundary-aware `chunk_with()`, tool-pair-safe `trim_request()`, cost-capped `BatchPlanner`, `ModelLimits::check()`, and O(N) incremental `StreamCounter` for live SSE deltas.
 - **Overridable Offline Cost Analysis**: Exact integer trillionths-of-a-dollar `PriceSheet` supporting bundled snapshots, custom/merged sheets, batch discounts, and long-context threshold tiers.
 - **Multimodal Inputs & Codebase Counting**: Image dimensions/headers (bytes & files), native PDFs (with scanned-PDF warnings), PCM/WAV/FLAC/OGG-Opus/MP3 audio header probing (with opt-in sample-rate resampling), video frame estimation, and `.gitignore`-aware parallel directory counting (`lexcount count-dir`).
@@ -177,8 +177,11 @@ lexcount --cache ./tokenizers cache prune
 lexcount --cache ./tokenizers cache bundle -o airgap.lxc Qwen/Qwen3-8B
 lexcount --cache ./offline_cache cache import airgap.lxc
 
-# Count text, codebases, token spans, structured requests, profiling, media, and side-by-side comparisons
+# Count text, codebases, fast estimates, token spans, structured requests, profiling, media, and comparisons
 lexcount --cache ./tokenizers --exact-text text Qwen/Qwen3-8B '你好，世界'
+lexcount text gpt-4o 'hello <|endoftext|> world' --special allow-all
+lexcount estimate gpt-4o --file big_corpus.txt --mode sampled --max-error 0.01
+lexcount estimate gpt-4o --file big_corpus.txt --mode fast
 lexcount count-dir gpt-4o ./src --top 10 --table                   # .gitignore-aware parallel repo counter
 lexcount profile gpt-4o --table < request.json                     # per-section token & cost attribution
 lexcount token-spans gpt-4o "hello world"                          # exact UTF-8 byte spans per token
@@ -217,6 +220,17 @@ Reproduce locally with `cargo run --release --features parallel --example bench_
 | `chunk_with()` (271 KB → 512-tok paragraphs) | 1.06 ms | Single-pass O(N) `token_spans` chunker |
 | `trim_request()` (120 turns, 12.9k → 4.3k tok) | 0.36 ms | Estimate-seeded exact search, tool-pair safe |
 | `StreamCounter` (200 SSE deltas) | 0.08–0.11 ms | Incremental boundary-reparse |
+
+### High-Bandwidth / Low-Energy Estimation Path (16 MB Mixed Document)
+
+| Model | Exact (16 MB, all cores) | `estimate_sampled` (<1% CI) | Actual Error (Bytes Touched) | `estimate_fast` (1-core) |
+| :--- | ---: | ---: | ---: | ---: |
+| `gpt-4o` | 4.73 ms (3.46 GB/s) | **0.11 ms (142.5 GB/s)** | **0.14%** (63 KB) | 10.15 ms (1.61 GB/s) |
+| `Qwen/Qwen3.8-27B` | 3.96 ms (4.14 GB/s) | **0.12 ms (131.7 GB/s)** | **0.13%** (63 KB) | 9.89 ms (1.65 GB/s) |
+| `google/gemma-4-12B-it` | 7.37 ms (2.22 GB/s) | **0.13 ms (125.7 GB/s)** | **0.14%** (63 KB) | 10.14 ms (1.61 GB/s) |
+| `claude-opus-5-5` | 5.42 ms (3.02 GB/s) | **0.15 ms (110.0 GB/s)** | **0.08%** (63 KB) | 9.80 ms (1.67 GB/s) |
+| `gemini-2.5-pro` | 9.55 ms (1.71 GB/s) | **0.15 ms (111.8 GB/s)** | **0.14%** (63 KB) | 10.01 ms (1.63 GB/s) |
+| `BAAI/bge-m3` | 33.97 ms (0.48 GB/s) | **0.30 ms (54.3 GB/s)** | **0.11%** (63 KB) | 9.94 ms (1.65 GB/s) |
 
 ## For AI Agents & Automation
 

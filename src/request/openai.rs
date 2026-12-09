@@ -502,6 +502,7 @@ pub(crate) fn count_canonical(counter: &Counter, request: &Request) -> Result<Re
         quality: Quality::Estimate,
         method,
         breakdown,
+        cached_input_tokens: None,
         warnings,
     })
 }

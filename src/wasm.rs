@@ -193,6 +193,35 @@ impl WasmCounter {
         self.0.text_method().into()
     }
 
+    #[wasm_bindgen(js_name = textWithSpecialJson)]
+    pub fn text_with_special_json(&self, text: &str, special: &str) -> Result<String, JsError> {
+        let mode: crate::SpecialTokens =
+            serde_json::from_str(&format!("\"{special}\"")).map_err(error)?;
+        let count = self.0.text_with_special(text, mode).map_err(error)?;
+        serde_json::to_string(&count).map_err(error)
+    }
+
+    #[wasm_bindgen(js_name = estimateFastJson)]
+    pub fn estimate_fast_json(&self, text: &str) -> Result<String, JsError> {
+        serde_json::to_string(&self.0.estimate_fast(text)).map_err(error)
+    }
+
+    #[wasm_bindgen(js_name = estimateSampledJson)]
+    pub fn estimate_sampled_json(
+        &self,
+        text: &str,
+        options_json: Option<String>,
+    ) -> Result<String, JsError> {
+        let opts: crate::SampleOptions = options_json
+            .as_deref()
+            .map(serde_json::from_str)
+            .transpose()
+            .map_err(error)?
+            .unwrap_or_default();
+        let res = self.0.estimate_sampled(text, opts).map_err(error)?;
+        serde_json::to_string(&res).map_err(error)
+    }
+
     pub fn fits(&self, text: &str, budget: u64) -> Result<bool, JsError> {
         self.0.fits(text, budget).map_err(error)
     }

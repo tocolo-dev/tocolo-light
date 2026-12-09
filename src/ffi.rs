@@ -127,6 +127,19 @@ enum Request {
     TokenSpans {
         text: String,
     },
+    TextWithSpecial {
+        text: String,
+        #[serde(default)]
+        special: crate::SpecialTokens,
+    },
+    EstimateFast {
+        text: String,
+    },
+    EstimateSampled {
+        text: String,
+        #[serde(default)]
+        options: crate::SampleOptions,
+    },
     Text {
         text: String,
         calibration: Option<crate::Calibration>,
@@ -251,6 +264,13 @@ fn dispatch(counter: &Counter, input: &str) -> Result<Value, Error> {
                 .map(|r| [r.start, r.end])
                 .collect();
             json!(spans)
+        }
+        Request::TextWithSpecial { text, special } => {
+            json!(counter.text_with_special(&text, special)?)
+        }
+        Request::EstimateFast { text } => json!(counter.estimate_fast(&text)),
+        Request::EstimateSampled { text, options } => {
+            json!(counter.estimate_sampled(&text, options)?)
         }
         Request::Text { text, calibration } => json!(match calibration {
             Some(profile) => counter.calibrated_text(&text, &profile)?,

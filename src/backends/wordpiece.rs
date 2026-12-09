@@ -129,6 +129,18 @@ impl WordPiece {
         })
     }
 
+    /// Count tokens treating all added/special tokens as ordinary literal text.
+    pub(crate) fn count_ordinary(&self, text: &str) -> u64 {
+        if text.is_empty() {
+            return 0;
+        }
+        if text.is_ascii() {
+            return self.count_ascii_streaming(text.as_bytes());
+        }
+        let normalized = self.bert_normalize(text);
+        self.count_pretokenized(&normalized)
+    }
+
     fn count_after_raw(&self, segment: &str) -> u64 {
         if segment.is_empty() {
             return 0;

@@ -114,6 +114,9 @@ export class Counter {
   static fromTokenizerBytes(name: string, format: TokenizerFormat, data: Uint8Array, options?: { pattern?: string; library?: string }): Counter;
   static fromTokenizerFile(name: string, format: TokenizerFormat, path: string, options?: { pattern?: string; library?: string }): Counter;
   stream(): StreamCounter;
+  textWithSpecial(text: string, special?: 'default' | 'ordinary_only' | 'allow_all'): Count;
+  estimateFast(text: string): Count;
+  estimateSampled(text: string, options?: { maxRelativeError?: number; windowBytes?: number; minStrata?: number; maxStrata?: number; maxSampleFraction?: number }): { tokens: number; quality: Quality; method: string; relative_error_95: number; sampled_bytes: number; total_bytes: number; strata: number; exact_fallback: boolean };
   fits(text:string, budget:number): boolean;
   truncate(text:string, budget:number): string;
   chunks(text:string, budget:number): string[];
