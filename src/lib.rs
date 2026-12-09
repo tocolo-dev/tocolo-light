@@ -814,72 +814,109 @@ impl Counter {
     pub(crate) fn count_interior_slice(&self, text: &str) -> Result<u64, Error> {
         match self.engine.as_ref() {
             Engine::ClaudeModern(tokenizer) => Ok(tokenizer.interior_count(text) as u64),
+            Engine::ClaudeLegacy => Ok(backends::claude_legacy::count_interior(text)),
             Engine::HfMetaspaceBpe(bpe) => Ok(bpe.count_interior(text)),
             Engine::HfUnigram(uni) => Ok(uni.count_interior(text)),
             _ => self.text_tokens(text),
         }
     }
 
-    /// Find the rightmost mathematically proven zero-crossing flush seam `<= max_cut` for
-    /// incremental [`StreamCounter`] flushing, or `None` if no proven seam exists.
-    pub(crate) fn find_stream_flush_cut(&self, buf: &str, max_cut: usize) -> Option<usize> {
+    /// Find the rightmost mathematically proven zero-crossing flush seam in `[min_cut, max_cut]`
+    /// for incremental [`StreamCounter`] flushing, or `None` if no proven seam exists.
+    pub(crate) fn find_stream_flush_cut(
+        &self,
+        buf: &str,
+        min_cut: usize,
+        max_cut: usize,
+    ) -> Option<usize> {
         let bytes = buf.as_bytes();
         let hi = max_cut.min(bytes.len().saturating_sub(1));
-        if hi == 0 {
+        let lo = min_cut.max(1);
+        if hi < lo {
             return None;
         }
         let is_ascii_ws = |b: u8| matches!(b, b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c);
-        match self.engine.as_ref() {
-            Engine::Bpe(bpe) if bpe.is_nl_safe() => {
-                for pos in (1..=hi).rev() {
-                    let b = bytes[pos];
-                    if bytes[pos - 1] == b'\n' && b < 0x80 && !is_ascii_ws(b) && b != b'/' {
-                        return Some(pos);
-                    }
+        let is_safe_nl_next = |pos: usize| -> bool {
+            let b = bytes[pos];
+            if b < 0x80 {
+                !is_ascii_ws(b) && b != b'/'
+            } else if buf.is_char_boundary(pos) {
+                buf[pos..].chars().next().is_some_and(|ch| {
+                    !ch.is_whitespace()
+                        && !matches!(
+                            unicode_general_category::get_general_category(ch),
+                            unicode_general_category::GeneralCategory::NonspacingMark
+                                | unicode_general_category::GeneralCategory::SpacingMark
+                                | unicode_general_category::GeneralCategory::EnclosingMark
+                        )
+                })
+            } else {
+                false
+            }
+        };
+        let find_o200k_seam = |allow_inline: bool| -> Option<usize> {
+            for pos in (lo..=hi).rev() {
+                if bytes[pos - 1] == b'\n' && is_safe_nl_next(pos) {
+                    return Some(pos);
                 }
-                for pos in (1..=hi.min(bytes.len().saturating_sub(2))).rev() {
-                    if bytes[pos - 1].is_ascii_alphabetic() {
-                        let b = bytes[pos];
-                        let next = bytes[pos + 1];
-                        if (b == b' ' && next.is_ascii_alphabetic())
-                            || (b == b'"' && matches!(next, b',' | b':' | b'}' | b']'))
-                        {
-                            return Some(pos);
+            }
+            if allow_inline {
+                let inline_hi = hi.min(bytes.len().saturating_sub(2));
+                if inline_hi >= lo {
+                    for pos in (lo..=inline_hi).rev() {
+                        if bytes[pos - 1].is_ascii_alphabetic() {
+                            let b = bytes[pos];
+                            let next = bytes[pos + 1];
+                            if (b == b' ' && next.is_ascii_alphabetic())
+                                || (b == b'"' && matches!(next, b',' | b':' | b'}' | b']'))
+                            {
+                                return Some(pos);
+                            }
                         }
                     }
                 }
-                None
             }
-            Engine::Ranked(bpe) if bpe.is_nl_safe() => {
-                for pos in (1..=hi).rev() {
-                    let b = bytes[pos];
-                    if bytes[pos - 1] == b'\n' && b < 0x80 && !is_ascii_ws(b) && b != b'/' {
+            None
+        };
+        match self.engine.as_ref() {
+            Engine::Bpe(bpe) if bpe.is_nl_safe() => find_o200k_seam(true),
+            Engine::Ranked(bpe) if bpe.is_nl_safe() => find_o200k_seam(false),
+            Engine::GrokUnicode => find_o200k_seam(false),
+            Engine::GrokWords(_) => find_o200k_seam(true),
+            Engine::Inkling(enc) if enc.is_o200k_fast() => find_o200k_seam(true),
+            Engine::NovaDigits => {
+                for pos in (lo..=hi).rev() {
+                    if bytes[pos - 1].is_ascii_digit()
+                        || (bytes[pos - 1] == b'\n' && is_safe_nl_next(pos))
+                    {
                         return Some(pos);
                     }
                 }
                 None
             }
             Engine::HfBpe(bpe) if bpe.can_nl_split() => {
-                for pos in (1..=hi).rev() {
-                    let b = bytes[pos];
-                    if bytes[pos - 1] == b'\n' && b < 0x80 && !is_ascii_ws(b) && b != b'/' {
+                for pos in (lo..=hi).rev() {
+                    if bytes[pos - 1] == b'\n' && is_safe_nl_next(pos) {
                         return Some(pos);
                     }
                 }
                 if bpe.can_inline_split() {
-                    for pos in (1..=hi.min(bytes.len().saturating_sub(2))).rev() {
-                        if bytes[pos] == b' '
-                            && bytes[pos - 1].is_ascii_alphabetic()
-                            && bytes[pos + 1].is_ascii_alphabetic()
-                        {
-                            return Some(pos);
+                    let inline_hi = hi.min(bytes.len().saturating_sub(2));
+                    if inline_hi >= lo {
+                        for pos in (lo..=inline_hi).rev() {
+                            if bytes[pos] == b' '
+                                && bytes[pos - 1].is_ascii_alphabetic()
+                                && bytes[pos + 1].is_ascii_alphabetic()
+                            {
+                                return Some(pos);
+                            }
                         }
                     }
                 }
                 None
             }
             Engine::HfMetaspaceBpe(bpe) if bpe.is_nl_safe_split() => {
-                for pos in (1..=hi).rev() {
+                for pos in (lo..=hi).rev() {
                     let b = bytes[pos];
                     if bytes[pos - 1] == b'\n'
                         && !matches!(b, b'\n' | b'\r' | b' ')
@@ -893,7 +930,7 @@ impl Counter {
             }
             #[cfg(any(feature = "native-spm", feature = "portable-spm"))]
             Engine::SentencePiece(sp) if sp.is_nl_isolated() => {
-                for pos in (1..=hi).rev() {
+                for pos in (lo..=hi).rev() {
                     let b = bytes[pos];
                     if bytes[pos - 1] == b'\n'
                         && !matches!(b, b'\n' | b'\r' | b' ')
@@ -905,10 +942,38 @@ impl Counter {
                 }
                 None
             }
-            Engine::ClaudeModern(_) => (2..=hi)
+            #[cfg(any(feature = "native-spm", feature = "portable-spm"))]
+            Engine::Gemini4(sp) if sp.is_nl_isolated() => {
+                for pos in (lo..=hi).rev() {
+                    let b = bytes[pos];
+                    if bytes[pos - 1] == b'\n'
+                        && (pos < 2 || bytes[pos - 2] != b'\r')
+                        && !matches!(b, b'\n' | b'\r' | b' ')
+                        && buf.is_char_boundary(pos)
+                        && (pos + 3 > bytes.len() || &bytes[pos..pos + 3] != backends::SP_BYTES)
+                    {
+                        return Some(pos);
+                    }
+                }
+                None
+            }
+            Engine::WordPiece(wp) if wp.can_ws_split() => {
+                for pos in (lo..=hi).rev() {
+                    if matches!(bytes[pos - 1], b' ' | b'\t' | b'\n' | b'\r')
+                        && buf.is_char_boundary(pos)
+                    {
+                        return Some(pos);
+                    }
+                }
+                None
+            }
+            Engine::ClaudeModern(_) => (lo.max(2)..=hi)
                 .rev()
                 .find(|&pos| claude::ClaudeTokenizer::is_safe_seam(bytes, pos)),
-            Engine::HfUnigram(uni) => (1..=hi).rev().find(|&pos| uni.is_safe_seam_at(bytes, pos)),
+            Engine::ClaudeLegacy => (lo.max(2)..=hi)
+                .rev()
+                .find(|&pos| backends::claude_legacy::is_safe_seam(bytes, pos)),
+            Engine::HfUnigram(uni) => (lo..=hi).rev().find(|&pos| uni.is_safe_seam_at(bytes, pos)),
             _ => None,
         }
     }
@@ -924,6 +989,9 @@ impl Counter {
             Engine::ClaudeModern(tokenizer) => {
                 Ok(tokenizer.stream_chunk_count(text, is_first, is_last) as u64)
             }
+            Engine::ClaudeLegacy => Ok(backends::claude_legacy::count_stream_chunk(
+                text, is_first, is_last,
+            )),
             Engine::HfUnigram(uni) => Ok(if is_first {
                 uni.count(text)
             } else {

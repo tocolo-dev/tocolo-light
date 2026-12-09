@@ -1448,7 +1448,7 @@
       "output": "rate25"
     },
     "limits": {
-      "context_window": 8192,
+      "max_input_tokens": 8192,
       "max_output_tokens": 16384
     }
   },
@@ -1605,7 +1605,7 @@
     "artifact": "google/gemma_pytorch",
     "released": "2026-04-15",
     "limits": {
-      "context_window": 8192,
+      "max_input_tokens": 8192,
       "max_output_tokens": 16384
     }
   },
@@ -1931,6 +1931,9 @@
     "limits": {
       "context_window": 1048576,
       "max_output_tokens": 65536
+    },
+    "audio": {
+      "input": "rate32"
     }
   },
   {
@@ -1966,6 +1969,9 @@
     "limits": {
       "context_window": 1048576,
       "max_output_tokens": 65536
+    },
+    "audio": {
+      "input": "rate32"
     }
   },
   {
@@ -2448,7 +2454,9 @@
     "limits": {
       "context_window": 128000,
       "max_output_tokens": 16384
-    }
+    },
+    "vision": "tile85",
+    "pdf": "openai"
   },
   {
     "id": "gpt-4o-2024-11-20",
@@ -2459,7 +2467,9 @@
     "limits": {
       "context_window": 128000,
       "max_output_tokens": 16384
-    }
+    },
+    "vision": "tile85",
+    "pdf": "openai"
   },
   {
     "id": "gpt-4o-mini",
@@ -2693,7 +2703,9 @@
       "context_window": 1050000,
       "max_input_tokens": 922000,
       "max_output_tokens": 128000
-    }
+    },
+    "vision": "patch56",
+    "pdf": "openai"
   },
   {
     "id": "gpt-5.6-luna",
@@ -3820,7 +3832,8 @@
     "limits": {
       "context_window": 1048576,
       "max_output_tokens": 262144
-    }
+    },
+    "vision": "mistral_1540"
   },
   {
     "id": "moonshotai/Kimi-K2.6",
@@ -4152,13 +4165,21 @@
     "limits": {
       "context_window": 200000,
       "max_output_tokens": 100000
-    }
+    },
+    "vision": "tile75",
+    "pdf": "openai"
   },
   {
     "id": "o4-mini",
     "provider": "openai",
     "task": "reasoning",
-    "backend": "o200k_base"
+    "backend": "o200k_base",
+    "vision": "tile75",
+    "pdf": "openai",
+    "limits": {
+      "context_window": 200000,
+      "max_output_tokens": 100000
+    }
   },
   {
     "id": "openai/whisper-large-v2",

@@ -284,17 +284,18 @@ fn run_sampled_estimator(
     let win = options.window_bytes;
     let max_budget_bytes = ((n as f64) * options.max_sample_fraction).floor() as usize;
     let seed = (n as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
-    let cap = max_strata
-        .min((max_budget_bytes / win).max(min_strata))
-        .min(4096);
+    let budget_strata = (max_budget_bytes / win)
+        .max(min_strata)
+        .checked_next_multiple_of(2)
+        .unwrap_or(max_strata)
+        .min(max_strata);
+    let effective_max_strata = budget_strata.max(min_strata);
+    let cap = effective_max_strata.min(4096);
     let mut samples: Vec<StratumSample> = Vec::with_capacity(cap);
     let mut num_sub = min_strata;
     let mut last_ci95 = 1.0f64;
 
     loop {
-        if num_sub.saturating_mul(win) > max_budget_bytes && !samples.is_empty() {
-            break;
-        }
         let sub_len = (n as f64) / (num_sub as f64);
         let mut occupied = vec![false; num_sub];
         for s in &samples {
@@ -343,7 +344,7 @@ fn run_sampled_estimator(
         let ci95 = ratio_ci95_successive(&samples, n, r_hat, sampled_bytes);
         last_ci95 = ci95;
 
-        if ci95 <= options.max_relative_error || num_sub >= max_strata {
+        if ci95 <= options.max_relative_error || num_sub >= effective_max_strata {
             let est = (r_hat * (n as f64)).round() as u64;
             return Ok(make_sampled_count(
                 counter,
@@ -354,7 +355,7 @@ fn run_sampled_estimator(
                 samples.len(),
             ));
         }
-        num_sub = num_sub.saturating_mul(2).min(max_strata);
+        num_sub = num_sub.saturating_mul(2).min(effective_max_strata);
     }
 
     let sampled_bytes: usize = samples.iter().map(|s| s.bytes).sum();
@@ -406,19 +407,21 @@ fn read_exact_at_offset(file: &File, buf: &mut [u8], offset: u64) -> std::io::Re
     }
 }
 
-/// Trim up to 3 leading UTF-8 continuation bytes and up to 3 trailing incomplete UTF-8 lead
-/// bytes from a random-offset file slice, returning `(valid_str, trim_left)` or an error if
-/// interior bytes are genuinely invalid UTF-8.
+/// Trim up to 3 leading UTF-8 continuation bytes (when not at BOF) and up to 3 trailing
+/// incomplete UTF-8 lead bytes (when not at EOF) from a random-offset file slice, returning
+/// `(valid_str, trim_left)` or an error if bytes are genuinely invalid UTF-8.
 #[cfg(feature = "fs")]
-fn trim_utf8_window(raw: &[u8]) -> Result<(&str, usize), Error> {
+fn trim_utf8_window(raw: &[u8], at_bof: bool, at_eof: bool) -> Result<(&str, usize), Error> {
     let mut lo = 0usize;
-    let max_lead = raw.len().min(3);
-    while lo < max_lead && (raw[lo] & 0xC0) == 0x80 {
-        lo += 1;
+    if !at_bof {
+        let max_lead = raw.len().min(3);
+        while lo < max_lead && (raw[lo] & 0xC0) == 0x80 {
+            lo += 1;
+        }
     }
     match std::str::from_utf8(&raw[lo..]) {
         Ok(s) => Ok((s, lo)),
-        Err(e) if e.error_len().is_none() => {
+        Err(e) if !at_eof && e.error_len().is_none() => {
             let valid = std::str::from_utf8(&raw[lo..lo + e.valid_up_to()])
                 .map_err(|err| Error::Invalid(format!("file is not valid UTF-8: {err}")))?;
             Ok((valid, lo))
@@ -451,7 +454,7 @@ fn eval_file_window(
         &mut heap_buf
     };
     read_exact_at_offset(file, raw, read_start as u64)?;
-    let (valid, trim_left) = trim_utf8_window(raw)?;
+    let (valid, trim_left) = trim_utf8_window(raw, read_start == 0, read_end == file_len)?;
     if valid.is_empty() {
         return Ok((0, 0));
     }
@@ -546,7 +549,7 @@ impl Counter {
         }
 
         let use_halo = self.token_spans("a").is_ok();
-        run_sampled_estimator(self, n, options, min_strata, max_strata, |targets| {
+        match run_sampled_estimator(self, n, options, min_strata, max_strata, |targets| {
             let eval_one =
                 |&(s, e): &(usize, usize)| eval_file_window(self, &file, n, s, e, use_halo);
             #[cfg(feature = "parallel")]
@@ -555,7 +558,19 @@ impl Counter {
                 return targets.par_iter().map(eval_one).collect();
             }
             targets.iter().map(eval_one).collect()
-        })
+        }) {
+            Ok(est) => Ok(est),
+            // If the file shrank concurrently between metadata() and pread(), rewind and fall
+            // back cleanly to reading the open handle instead of failing with UnexpectedEof.
+            Err(Error::Io(ref io_err)) if io_err.kind() == std::io::ErrorKind::UnexpectedEof => {
+                use std::io::{Read, Seek, SeekFrom};
+                file.seek(SeekFrom::Start(0))?;
+                let mut text = String::new();
+                file.read_to_string(&mut text)?;
+                self.estimate_sampled(&text, options)
+            }
+            Err(e) => Err(e),
+        }
     }
 
     /// Two-stage confidence-bounded context check for large texts.
@@ -575,7 +590,9 @@ impl Counter {
     ) -> Result<SampledContextCheck, Error> {
         let active_limits = limits.or(self.model().limits).unwrap_or_default();
         let est = self.estimate_sampled(text, options)?;
-        if est.exact_fallback {
+        if est.exact_fallback
+            || (active_limits.context_window.is_none() && active_limits.max_input_tokens.is_none())
+        {
             let context = active_limits.check(est.tokens, reserved_output)?;
             return Ok(SampledContextCheck {
                 estimate: est,
@@ -590,9 +607,8 @@ impl Counter {
             && (est.tokens == 0 || est.tokens.saturating_mul(20) < text.len() as u64);
         if sparse_sample
             && active_limits
-                .check(text.len() as u64, reserved_output)?
-                .fits
-                != Some(true)
+                .check(text.len() as u64, reserved_output)
+                .map_or(true, |c| c.fits != Some(true))
         {
             let exact = self.text_tokens(text)?;
             let context = active_limits.check(exact, reserved_output)?;
@@ -606,14 +622,20 @@ impl Counter {
         if guard > 0 {
             let lo = est.tokens.saturating_sub(guard);
             let hi = est.tokens.saturating_add(guard);
-            let check_lo = active_limits.check(lo, reserved_output)?;
-            let check_hi = active_limits.check(hi, reserved_output)?;
-            if check_lo.fits == check_hi.fits {
-                let context = active_limits.check(est.tokens, reserved_output)?;
-                return Ok(SampledContextCheck {
-                    estimate: est,
-                    context,
-                });
+            if hi.checked_add(reserved_output).is_some() {
+                let check_lo = active_limits.check(lo, reserved_output)?;
+                let check_hi = active_limits.check(hi, reserved_output)?;
+                if check_lo.fits == check_hi.fits
+                    && (check_lo.input_overflow == 0) == (check_hi.input_overflow == 0)
+                    && (check_lo.context_overflow == Some(0))
+                        == (check_hi.context_overflow == Some(0))
+                {
+                    let context = active_limits.check(est.tokens, reserved_output)?;
+                    return Ok(SampledContextCheck {
+                        estimate: est,
+                        context,
+                    });
+                }
             }
         }
         // Near the context-window boundary: escalate to exact counting for 0.00% error.

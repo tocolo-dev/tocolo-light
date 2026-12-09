@@ -11,7 +11,7 @@ Examples:
 
   # 2. Free Google Gemini official countTokens check ($0.00 cost)
   GEMINI_API_KEY=... PYTHONPATH=bindings/python python3 scripts/validate_live.py \
-      --provider gemini --models gemini-2.5-pro,gemini-2.5-flash --execute
+      --provider gemini --models gemini-2.5-pro,gemini-2.5-flash --cache /path/to/cache --execute
 
   # 3. Budget-capped OpenRouter max_tokens=1 probe (dry-run first to inspect projected cost!)
   PYTHONPATH=bindings/python python3 scripts/validate_live.py \
@@ -112,6 +112,20 @@ def to_anthropic_payload(probe: dict, model: str) -> dict:
     return req
 
 
+def _uppercase_gemini_schema(schema: dict) -> dict:
+    out = {}
+    for k, v in schema.items():
+        if k == "type" and isinstance(v, str):
+            out[k] = v.upper()
+        elif isinstance(v, dict):
+            out[k] = _uppercase_gemini_schema(v)
+        elif isinstance(v, list):
+            out[k] = [_uppercase_gemini_schema(item) if isinstance(item, dict) else item for item in v]
+        else:
+            out[k] = v
+    return out
+
+
 def to_gemini_payload(probe: dict) -> dict:
     contents = []
     for m in probe["messages"]:
@@ -121,7 +135,13 @@ def to_gemini_payload(probe: dict) -> dict:
     if "system" in probe:
         req["systemInstruction"] = {"parts": [{"text": probe["system"]}]}
     if "tools" in probe:
-        req["tools"] = [{"functionDeclarations": probe["tools"]}]
+        decls = []
+        for t in probe["tools"]:
+            decl = dict(t)
+            if isinstance(decl.get("parameters"), dict):
+                decl["parameters"] = _uppercase_gemini_schema(decl["parameters"])
+            decls.append(decl)
+        req["tools"] = [{"functionDeclarations": decls}]
     return req
 
 
@@ -200,6 +220,8 @@ def main() -> int:
     ap.add_argument("--execute", action="store_true", help="Actually send network requests (default: dry-run)")
     ap.add_argument("--out", type=Path, default=None, help="Optional JSON report output path")
     args = ap.parse_args()
+    if not args.budget_usd.is_finite() or args.budget_usd < 0:
+        ap.error("--budget-usd must be a non-negative finite decimal")
 
     model_ids = [m.strip() for m in args.models.split(",") if m.strip()]
     plan = []

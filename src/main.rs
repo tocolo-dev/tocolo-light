@@ -1,41 +1,86 @@
 mod cache_cli;
 mod dir_cli;
-use clap::{Parser, Subcommand};
+use clap::{Parser, Subcommand, ValueEnum};
 use lexcount::{
-    AudioDirection, Counter, Detail, Options, PriceSheet, TrimOptions, TrimStrategy, Usage, models,
+    AudioDirection, ChunkBoundary, ChunkOptions, ContentPart, Counter, Detail, Message, Options,
+    PriceSheet, Request, Role, ToolCall, ToolDefinition, TrimOptions, TrimStrategy, Usage, models,
 };
+use serde_json::Value;
 use std::{
     io::{self, BufRead, Read},
-    path::PathBuf,
+    path::{Path, PathBuf},
 };
+
+#[derive(Clone, Copy, Debug, Default, ValueEnum)]
+enum CliChunkBoundary {
+    #[default]
+    Token,
+    Line,
+    Paragraph,
+    Sentence,
+}
+
+impl From<CliChunkBoundary> for ChunkBoundary {
+    fn from(value: CliChunkBoundary) -> Self {
+        match value {
+            CliChunkBoundary::Token => Self::Token,
+            CliChunkBoundary::Line => Self::Line,
+            CliChunkBoundary::Paragraph => Self::Paragraph,
+            CliChunkBoundary::Sentence => Self::Sentence,
+        }
+    }
+}
+
 #[derive(Parser)]
 #[command(version, about)]
 struct Cli {
+    /// Directory containing verified SHA-256 tokenizer artifacts (or set LEXCOUNT_CACHE; defaults to OS cache dir).
     #[arg(long, global = true)]
     cache: Option<PathBuf>,
+    /// Require an exact tokenizer rather than falling back to an estimate.
     #[arg(long, global = true)]
     exact_text: bool,
+    /// Print bare scalar output (token count, USD string, boolean, or text) for shell pipelines.
+    #[arg(short = 'q', long, global = true)]
+    raw: bool,
     #[command(subcommand)]
     command: Command,
 }
+
 #[derive(Subcommand)]
 enum Command {
     /// List model IDs, tokenizer capabilities, and media rules as JSON.
     Models,
-    /// Inspect or provision an artifact in the directory selected by --cache.
+    /// Show resolved catalog metadata, limits, artifact info, and bundled pricing for one model.
+    Info { model: String },
+    /// Inspect or provision an artifact in the cache directory (--cache, LEXCOUNT_CACHE, or OS default).
     Cache {
         #[command(subcommand)]
         action: cache_cli::CacheCommand,
     },
-    /// Count an OpenAI Chat Completions request supplied as JSON on stdin.
-    Chat { model: String },
-    /// Count an OpenAI Responses API payload supplied as JSON on stdin.
-    Responses { model: String },
-    /// Count a canonical LexCount structured request supplied as JSON on stdin.
-    Request { model: String },
-    /// Profile a canonical LexCount structured request on stdin with per-section token and cost attribution.
+    /// Count an OpenAI Chat Completions request supplied as JSON on stdin or --file.
+    Chat {
+        model: String,
+        #[arg(long)]
+        file: Option<PathBuf>,
+    },
+    /// Count an OpenAI Responses API payload supplied as JSON on stdin or --file.
+    Responses {
+        model: String,
+        #[arg(long)]
+        file: Option<PathBuf>,
+    },
+    /// Count a canonical LexCount structured request supplied as JSON on stdin or --file.
+    Request {
+        model: String,
+        #[arg(long)]
+        file: Option<PathBuf>,
+    },
+    /// Profile a canonical, OpenAI Chat, Anthropic Messages, or Gemini JSON request with per-section token and cost attribution.
     Profile {
         model: String,
+        #[arg(long)]
+        file: Option<PathBuf>,
         #[arg(long)]
         price_sheet: Option<PathBuf>,
         /// Print a formatted Markdown breakdown table instead of JSON.
@@ -57,6 +102,9 @@ enum Command {
         /// Comma-separated file extensions to include (e.g., rs,py,ts,md).
         #[arg(long)]
         ext: Option<String>,
+        /// Additional gitignore-style glob patterns to exclude (repeatable).
+        #[arg(long = "exclude")]
+        excludes: Vec<String>,
         /// Skip files larger than this byte size (default 16 MiB exact, unlimited with `--sampled`).
         #[arg(long)]
         max_file_bytes: Option<u64>,
@@ -78,9 +126,11 @@ enum Command {
         #[arg(long, default_value_t = 0.01)]
         max_error: f64,
     },
-    /// Trim a canonical LexCount structured request on stdin to fit within a token budget.
+    /// Trim a canonical LexCount structured request on stdin or --file to fit within a token budget.
     TrimRequest {
         model: String,
+        #[arg(long)]
+        file: Option<PathBuf>,
         /// Total token budget (defaults to the model's known context_window).
         #[arg(long)]
         max_tokens: Option<u64>,
@@ -108,6 +158,12 @@ enum Command {
         /// Estimated output tokens per item to include in cost projection.
         #[arg(long, default_value_t = 0)]
         output_tokens_per_item: u64,
+        /// Strip per-row `"model"` fields when simulating migration to a different target model.
+        #[arg(long)]
+        override_model: bool,
+        /// Record malformed or unsupported rows in `errors` and continue processing remaining lines.
+        #[arg(long)]
+        continue_on_error: bool,
     },
     /// Compare token counts, context fit, and estimated cost across comma-separated models.
     Compare {
@@ -132,28 +188,93 @@ enum Command {
         #[arg(long)]
         only_fitting: bool,
     },
-    /// Estimate a measured Anthropic Messages payload supplied as JSON on stdin.
-    AnthropicMessages { model: String },
+    /// Estimate a measured Anthropic Messages payload supplied as JSON on stdin or --file.
+    AnthropicMessages {
+        model: String,
+        #[arg(long)]
+        file: Option<PathBuf>,
+    },
     /// Count text, tool and schema contributions with the Google SDK profile.
-    GeminiRequest { model: String },
-    /// Count a JSON array of strings on stdin.
-    TextBatch { model: String },
+    GeminiRequest {
+        model: String,
+        #[arg(long)]
+        file: Option<PathBuf>,
+    },
+    /// Count a JSON array of strings on stdin or --file.
+    TextBatch {
+        model: String,
+        #[arg(long)]
+        file: Option<PathBuf>,
+    },
+    /// Check whether UTF-8 text fits within a token budget. Omit text to read --file or stdin.
+    Fits {
+        model: String,
+        #[arg(conflicts_with = "file")]
+        text: Option<String>,
+        #[arg(long, conflicts_with = "text")]
+        file: Option<PathBuf>,
+        #[arg(long)]
+        budget: u64,
+    },
+    /// Truncate UTF-8 text to the longest prefix fitting within a token budget.
+    Truncate {
+        model: String,
+        #[arg(conflicts_with = "file")]
+        text: Option<String>,
+        #[arg(long, conflicts_with = "text")]
+        file: Option<PathBuf>,
+        #[arg(long)]
+        budget: u64,
+    },
+    /// Split UTF-8 text into budget-bounded chunks with optional overlap and semantic boundaries.
+    Chunk {
+        model: String,
+        #[arg(conflicts_with = "file")]
+        text: Option<String>,
+        #[arg(long, conflicts_with = "text")]
+        file: Option<PathBuf>,
+        #[arg(long)]
+        max_tokens: u64,
+        #[arg(long, default_value_t = 0)]
+        overlap: u64,
+        #[arg(long, value_enum, default_value = "token")]
+        boundary: CliChunkBoundary,
+    },
     /// Check a known context window and output reservation.
     Context {
         model: String,
         input_tokens: u64,
         reserved_output: u64,
     },
-    /// Price disjoint token usage supplied as JSON on stdin.
+    /// Price disjoint token usage from flags (--input/--output/...) or JSON on stdin.
     Cost {
         model: String,
         #[arg(long)]
         price_sheet: Option<PathBuf>,
+        #[arg(long)]
+        input: Option<u64>,
+        #[arg(long)]
+        output: Option<u64>,
+        #[arg(long)]
+        cache_read: Option<u64>,
+        #[arg(long)]
+        cache_write: Option<u64>,
+        #[arg(long)]
+        input_audio: Option<u64>,
+        #[arg(long)]
+        output_audio: Option<u64>,
+        #[arg(long)]
+        reasoning: Option<u64>,
+        #[arg(long)]
+        batch: bool,
     },
-    /// Count raw UTF-8. Omit the argument to read stdin exactly, including newlines.
+    /// Count raw UTF-8. Omit text to read --file or stdin exactly, including newlines.
     Text {
         model: String,
+        #[arg(conflicts_with = "file")]
         text: Option<String>,
+        #[arg(long, conflicts_with = "text")]
+        file: Option<PathBuf>,
         /// Special-token handling (`default`, `ordinary-only`, or `allow-all`).
         #[arg(long, value_enum, default_value = "default")]
         special: lexcount::SpecialTokens,
@@ -176,15 +297,30 @@ enum Command {
         #[arg(long, default_value_t = 1024)]
         max_strata: usize,
     },
-    /// Return UTF-8 `[start, end]` byte spans for every token. Omit text to read stdin.
-    TokenSpans { model: String, text: Option<String> },
-    /// Count a complete default single-user text prompt. Omit text to read stdin.
-    UserMessage { model: String, text: Option<String> },
-    /// Count a speech synthesis request with a preset voice. Omit text to read stdin.
+    /// Return UTF-8 `[start, end]` byte spans for every token. Omit text to read --file or stdin.
+    TokenSpans {
+        model: String,
+        #[arg(conflicts_with = "file")]
+        text: Option<String>,
+        #[arg(long, conflicts_with = "text")]
+        file: Option<PathBuf>,
+    },
+    /// Count a complete default single-user text prompt. Omit text to read --file or stdin.
+    UserMessage {
+        model: String,
+        #[arg(conflicts_with = "file")]
+        text: Option<String>,
+        #[arg(long, conflicts_with = "text")]
+        file: Option<PathBuf>,
+    },
+    /// Count a speech synthesis request with a preset voice. Omit text to read --file or stdin.
     SpeechRequest {
         model: String,
         voice: String,
+        #[arg(conflicts_with = "file")]
         text: Option<String>,
+        #[arg(long, conflicts_with = "text")]
+        file: Option<PathBuf>,
     },
     /// Read dimensions from an image header.
     Image {
@@ -243,6 +379,98 @@ enum Command {
     /// Estimate a native PDF input using the model’s default processing rule.
     Pdf { model: String, file: PathBuf },
 }
+
+fn default_cache_dir() -> Option<PathBuf> {
+    if let Ok(xdg) = std::env::var("XDG_CACHE_HOME")
+        && !xdg.is_empty()
+    {
+        return Some(PathBuf::from(xdg).join("lexcount"));
+    }
+    #[cfg(target_os = "macos")]
+    if let Ok(home) = std::env::var("HOME")
+        && !home.is_empty()
+    {
+        return Some(
+            PathBuf::from(home)
+                .join("Library")
+                .join("Caches")
+                .join("lexcount"),
+        );
+    }
+    #[cfg(windows)]
+    if let Ok(local) = std::env::var("LOCALAPPDATA")
+        && !local.is_empty()
+    {
+        return Some(PathBuf::from(local).join("lexcount"));
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    if let Ok(home) = std::env::var("HOME")
+        && !home.is_empty()
+    {
+        return Some(PathBuf::from(home).join(".cache").join("lexcount"));
+    }
+    None
+}
+
+fn read_json_input<T: serde::de::DeserializeOwned>(
+    file: Option<PathBuf>,
+) -> Result<T, Box<dyn std::error::Error>> {
+    match file {
+        Some(path) => Ok(serde_json::from_reader(io::BufReader::new(
+            std::fs::File::open(path)?,
+        ))?),
+        None => Ok(serde_json::from_reader(io::stdin().lock())?),
+    }
+}
+
+fn input_text_or_file(text: Option<String>, file: Option<PathBuf>) -> io::Result<String> {
+    match (text, file) {
+        (Some(t), _) => Ok(t),
+        (None, Some(path)) => std::fs::read_to_string(path),
+        (None, None) => {
+            let mut buf = String::new();
+            io::stdin().read_to_string(&mut buf)?;
+            Ok(buf)
+        }
+    }
+}
+
+fn print_raw_or_json(value: &Value, raw: bool) -> Result<(), Box<dyn std::error::Error>> {
+    if raw {
+        if let Some(n) = value
+            .get("tokens")
+            .or_else(|| value.get("total"))
+            .or_else(|| value.get("total_tokens"))
+            .and_then(|v| v.as_u64())
+        {
+            println!("{n}");
+            return Ok(());
+        }
+        if let Some(s) = value.get("total_usd").and_then(|v| v.as_str()) {
+            println!("{s}");
+            return Ok(());
+        }
+        if let Some(b) = value.get("fits").and_then(|v| v.as_bool()) {
+            println!("{b}");
+            return Ok(());
+        }
+        if let Some(s) = value.get("text").and_then(|v| v.as_str()) {
+            print!("{s}");
+            return Ok(());
+        }
+        if let Some(s) = value.as_str() {
+            print!("{s}");
+            return Ok(());
+        }
+        if let Some(b) = value.as_bool() {
+            println!("{b}");
+            return Ok(());
+        }
+    }
+    println!("{}", serde_json::to_string(value)?);
+    Ok(())
+}
+
 fn main() -> std::process::ExitCode {
     match run() {
         Ok(()) => std::process::ExitCode::SUCCESS,
@@ -252,41 +480,67 @@ fn main() -> std::process::ExitCode {
         }
     }
 }
+
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     let cli = Cli::parse();
+    let explicit_cache = cli.cache.clone().or_else(|| {
+        std::env::var_os("LEXCOUNT_CACHE")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+    });
+    let count_cache = explicit_cache
+        .clone()
+        .or_else(|| default_cache_dir().filter(|p| p.is_dir()));
     let prepare = |id: &str| {
         Counter::new(
             id,
             Options {
-                cache: cli.cache.as_deref(),
+                cache: count_cache.as_deref(),
                 exact_text: cli.exact_text,
             },
         )
     };
     let result = match cli.command {
-        Command::GeminiRequest { model } => serde_json::to_value(
-            prepare(&model)?.gemini_request(&serde_json::from_reader(io::stdin().lock())?)?,
-        )?,
-        Command::AnthropicMessages { model } => serde_json::to_value(
-            prepare(&model)?.anthropic_messages(&serde_json::from_reader(io::stdin().lock())?)?,
-        )?,
-        Command::Chat { model } => serde_json::to_value(
-            prepare(&model)?.chat_detailed(&serde_json::from_reader(io::stdin().lock())?)?,
-        )?,
-        Command::Responses { model } => serde_json::to_value(
-            prepare(&model)?.openai_responses(&serde_json::from_reader(io::stdin().lock())?)?,
-        )?,
-        Command::Request { model } => serde_json::to_value(
-            prepare(&model)?.count_request(&serde_json::from_reader(io::stdin().lock())?)?,
-        )?,
+        Command::Info { model } => {
+            let m = lexcount::model(&model).ok_or(lexcount::Error::UnknownModel(model))?;
+            let mut val = serde_json::to_value(m)?;
+            if let Some(obj) = val.as_object_mut() {
+                if let Some(repo) = m.artifact.as_deref()
+                    && let Some(pin) = lexcount::artifact(repo)
+                {
+                    obj.insert("artifact_info".into(), serde_json::to_value(pin)?);
+                }
+                if let Some(rates) = lexcount::PriceSheet::bundled().models.get(&m.id) {
+                    obj.insert("pricing".into(), serde_json::to_value(rates)?);
+                }
+            }
+            val
+        }
+        Command::GeminiRequest { model, file } => {
+            serde_json::to_value(prepare(&model)?.gemini_request(&read_json_input(file)?)?)?
+        }
+        Command::AnthropicMessages { model, file } => {
+            serde_json::to_value(prepare(&model)?.anthropic_messages(&read_json_input(file)?)?)?
+        }
+        Command::Chat { model, file } => {
+            serde_json::to_value(prepare(&model)?.chat_detailed(&read_json_input(file)?)?)?
+        }
+        Command::Responses { model, file } => {
+            serde_json::to_value(prepare(&model)?.openai_responses(&read_json_input(file)?)?)?
+        }
+        Command::Request { model, file } => {
+            serde_json::to_value(prepare(&model)?.count_request(&read_json_input(file)?)?)?
+        }
         Command::Profile {
             model,
+            file,
             price_sheet,
             table,
         } => {
             let counter = prepare(&model)?;
             let custom_sheet = price_sheet.map(PriceSheet::from_file).transpose()?;
-            let req: lexcount::Request = serde_json::from_reader(io::stdin().lock())?;
+            let raw_val: Value = read_json_input(file)?;
+            let req = parse_profile_request(&raw_val)?;
             let profile = counter.profile_request(&req, custom_sheet.as_ref())?;
             if table {
                 print_profile_table(&profile);
@@ -300,6 +554,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             no_ignore,
             hidden,
             ext,
+            excludes,
             max_file_bytes,
             top,
             budget,
@@ -335,6 +590,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     respect_ignore: !no_ignore,
                     include_hidden: hidden,
                     extensions: extensions.as_deref(),
+                    excludes: &excludes,
                     max_file_bytes: effective_max_file_bytes,
                     top,
                     budget,
@@ -348,6 +604,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             let exceeded = report.budget_fits == Some(false);
             if table {
                 dir_cli::print_count_dir_table(&report);
+            } else if cli.raw {
+                println!("{}", report.total_tokens);
             } else {
                 println!("{}", serde_json::to_string(&report)?);
             }
@@ -363,6 +621,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         Command::TrimRequest {
             model,
+            file,
             max_tokens,
             reserved_output,
             strategy,
@@ -377,7 +636,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                         "--max-tokens is required when model context_window is unknown".into(),
                     )
                 })?;
-            let req: lexcount::Request = serde_json::from_reader(io::stdin().lock())?;
+            let req: lexcount::Request = read_json_input(file)?;
             serde_json::to_value(counter.trim_request(
                 &req,
                 TrimOptions {
@@ -395,6 +654,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             price_sheet,
             standard_pricing,
             output_tokens_per_item,
+            override_model,
+            continue_on_error,
         } => {
             let counter = prepare(&model)?;
             let custom_sheet = price_sheet.map(PriceSheet::from_file).transpose()?;
@@ -404,6 +665,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 custom_sheet.as_ref(),
                 !standard_pricing,
                 output_tokens_per_item,
+                override_model,
+                continue_on_error,
             )?
         }
         Command::Compare {
@@ -416,11 +679,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             sort_cost,
             only_fitting,
         } => {
-            let content = match (text, file) {
-                (Some(t), _) => t,
-                (None, Some(path)) => std::fs::read_to_string(path)?,
-                (None, None) => input_text(None)?,
-            };
+            let content = input_text_or_file(text, file)?;
             let custom_sheet = price_sheet.map(PriceSheet::from_file).transpose()?;
             let counters: Vec<Counter> = model_csv
                 .split(',')
@@ -448,9 +707,59 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
             serde_json::to_value(rows)?
         }
-        Command::TextBatch { model } => {
-            let values: Vec<String> = serde_json::from_reader(io::stdin().lock())?;
+        Command::TextBatch { model, file } => {
+            let values: Vec<String> = read_json_input(file)?;
             serde_json::to_value(prepare(&model)?.text_batch(&values)?)?
+        }
+        Command::Fits {
+            model,
+            text,
+            file,
+            budget,
+        } => {
+            let content = input_text_or_file(text, file)?;
+            let counter = prepare(&model)?;
+            let fits = counter.fits(&content, budget)?;
+            serde_json::json!({
+                "model": counter.model().id,
+                "budget": budget,
+                "fits": fits,
+            })
+        }
+        Command::Truncate {
+            model,
+            text,
+            file,
+            budget,
+        } => {
+            let content = input_text_or_file(text, file)?;
+            let counter = prepare(&model)?;
+            let truncated = counter.truncate(&content, budget)?;
+            serde_json::json!({
+                "model": counter.model().id,
+                "budget": budget,
+                "text": truncated,
+            })
+        }
+        Command::Chunk {
+            model,
+            text,
+            file,
+            max_tokens,
+            overlap,
+            boundary,
+        } => {
+            let content = input_text_or_file(text, file)?;
+            let counter = prepare(&model)?;
+            let chunks = counter.chunk_with(
+                &content,
+                ChunkOptions {
+                    max_tokens,
+                    overlap_tokens: overlap,
+                    boundary: boundary.into(),
+                },
+            )?;
+            serde_json::to_value(chunks)?
         }
         Command::Context {
             model,
@@ -464,34 +773,62 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     .check(input_tokens, reserved_output)?,
             )?
         }
-        Command::Cost { model, price_sheet } => {
-            let sheet = price_sheet
-                .map(
-                    |path| -> Result<lexcount::PriceSheet, Box<dyn std::error::Error>> {
-                        Ok(serde_json::from_reader(std::fs::File::open(path)?)?)
-                    },
-                )
-                .transpose()?;
+        Command::Cost {
+            model,
+            price_sheet,
+            input,
+            output,
+            cache_read,
+            cache_write,
+            input_audio,
+            output_audio,
+            reasoning,
+            batch,
+        } => {
+            let sheet = price_sheet.map(PriceSheet::from_file).transpose()?;
+            let has_flags = input.is_some()
+                || output.is_some()
+                || cache_read.is_some()
+                || cache_write.is_some()
+                || input_audio.is_some()
+                || output_audio.is_some()
+                || reasoning.is_some()
+                || batch;
+            let usage: Usage = if has_flags {
+                Usage {
+                    input: input.unwrap_or(0),
+                    output: output.unwrap_or(0),
+                    cache_read: cache_read.unwrap_or(0),
+                    cache_write: cache_write.unwrap_or(0),
+                    input_audio: input_audio.unwrap_or(0),
+                    output_audio: output_audio.unwrap_or(0),
+                    reasoning: reasoning.unwrap_or(0),
+                    batch,
+                }
+            } else {
+                serde_json::from_reader(io::stdin().lock())?
+            };
             serde_json::to_value(
                 sheet
                     .as_ref()
                     .unwrap_or_else(|| lexcount::PriceSheet::bundled())
-                    .estimate(&model, &serde_json::from_reader(io::stdin().lock())?)?,
+                    .estimate(&model, &usage)?,
             )?
         }
-        Command::Cache { action } => cache_cli::run(
-            action,
-            cli.cache
-                .as_deref()
-                .ok_or("--cache DIRECTORY is required")?,
-        )?,
+        Command::Cache { action } => {
+            let cache_dir = explicit_cache
+                .or_else(default_cache_dir)
+                .ok_or("--cache DIRECTORY or LEXCOUNT_CACHE is required")?;
+            cache_cli::run(action, &cache_dir)?
+        }
         Command::Models => serde_json::to_value(models())?,
         Command::Text {
             model,
             text,
+            file,
             special,
         } => {
-            let input = input_text(text)?;
+            let input = input_text_or_file(text, file)?;
             let counter = prepare(&model)?;
             let res = if special == lexcount::SpecialTokens::Default {
                 counter.text(&input)?
@@ -517,23 +854,28 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             };
             let res = match file {
                 Some(path) => counter.estimate_file_sampled(&path, opts)?,
-                None => counter.estimate_sampled(&input_text(text)?, opts)?,
+                None => counter.estimate_sampled(&input_text_or_file(text, None)?, opts)?,
             };
             serde_json::to_value(res)?
         }
-        Command::TokenSpans { model, text } => {
+        Command::TokenSpans { model, text, file } => {
             let spans: Vec<[usize; 2]> = prepare(&model)?
-                .token_spans(&input_text(text)?)?
+                .token_spans(&input_text_or_file(text, file)?)?
                 .into_iter()
                 .map(|r| [r.start, r.end])
                 .collect();
             serde_json::to_value(spans)?
         }
-        Command::SpeechRequest { model, text, voice } => {
-            serde_json::to_value(prepare(&model)?.speech_request(&input_text(text)?, &voice)?)?
-        }
-        Command::UserMessage { model, text } => {
-            serde_json::to_value(prepare(&model)?.user_message(&input_text(text)?)?)?
+        Command::SpeechRequest {
+            model,
+            voice,
+            text,
+            file,
+        } => serde_json::to_value(
+            prepare(&model)?.speech_request(&input_text_or_file(text, file)?, &voice)?,
+        )?,
+        Command::UserMessage { model, text, file } => {
+            serde_json::to_value(prepare(&model)?.user_message(&input_text_or_file(text, file)?)?)?
         }
         Command::Image {
             model,
@@ -585,26 +927,267 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         } => serde_json::to_value(prepare(&model)?.wav_file(file, direction)?)?,
         Command::Pdf { model, file } => serde_json::to_value(prepare(&model)?.pdf_file(file)?)?,
     };
-    println!("{}", serde_json::to_string(&result)?);
-    Ok(())
+    print_raw_or_json(&result, cli.raw)
 }
 
-fn input_text(argument: Option<String>) -> io::Result<String> {
-    if let Some(text) = argument {
-        return Ok(text);
+/// Convert canonical, OpenAI Chat, Anthropic Messages, or Gemini JSON into a canonical [`Request`]
+/// so `lexcount profile` works directly on real provider API payloads.
+fn parse_profile_request(value: &Value) -> Result<Request, lexcount::Error> {
+    if let Ok(req) = serde_json::from_value::<Request>(value.clone())
+        && (!req.messages.is_empty() || req.system.is_some())
+    {
+        return Ok(req);
     }
-    let mut text = String::new();
-    io::stdin().read_to_string(&mut text)?;
-    Ok(text)
+    // Gemini `contents` payload
+    if let Some(contents) = value.get("contents").and_then(|v| v.as_array()) {
+        let mut system = Vec::new();
+        if let Some(parts) = value
+            .get("systemInstruction")
+            .or_else(|| value.get("system_instruction"))
+            .and_then(|s| s.get("parts"))
+            .and_then(|p| p.as_array())
+        {
+            for p in parts {
+                if let Some(t) = p.get("text").and_then(|v| v.as_str()) {
+                    system.push(ContentPart::Text { text: t.to_owned() });
+                }
+            }
+        }
+        let mut messages = Vec::new();
+        for c in contents {
+            let role = match c.get("role").and_then(|r| r.as_str()) {
+                Some("model") => Role::Assistant,
+                Some("function") => Role::Tool,
+                _ => Role::User,
+            };
+            let mut parts = Vec::new();
+            let mut tool_calls = Vec::new();
+            if let Some(arr) = c.get("parts").and_then(|p| p.as_array()) {
+                for p in arr {
+                    if let Some(t) = p.get("text").and_then(|v| v.as_str()) {
+                        parts.push(ContentPart::Text { text: t.to_owned() });
+                    }
+                    if let Some(fc) = p.get("functionCall") {
+                        tool_calls.push(ToolCall {
+                            id: None,
+                            name: fc
+                                .get("name")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or_default()
+                                .to_owned(),
+                            arguments: fc.get("args").map(|a| a.to_string()).unwrap_or_default(),
+                        });
+                    }
+                    if let Some(fr) = p.get("functionResponse") {
+                        parts.push(ContentPart::Text {
+                            text: fr.to_string(),
+                        });
+                    }
+                }
+            }
+            messages.push(Message {
+                role,
+                name: None,
+                content: parts,
+                tool_calls,
+                tool_call_id: None,
+                reasoning_content: None,
+            });
+        }
+        let mut tools = Vec::new();
+        if let Some(tool_groups) = value.get("tools").and_then(|v| v.as_array()) {
+            for grp in tool_groups {
+                if let Some(decls) = grp.get("functionDeclarations").and_then(|d| d.as_array()) {
+                    for d in decls {
+                        tools.push(ToolDefinition {
+                            name: d
+                                .get("name")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or_default()
+                                .to_owned(),
+                            description: d
+                                .get("description")
+                                .and_then(|v| v.as_str())
+                                .map(str::to_owned),
+                            parameters: d.get("parameters").cloned(),
+                        });
+                    }
+                }
+            }
+        }
+        return Ok(Request {
+            system: (!system.is_empty()).then_some(system),
+            messages,
+            tools,
+            response_format: None,
+        });
+    }
+    // OpenAI Chat or Anthropic Messages payload
+    if let Some(raw_msgs) = value.get("messages").and_then(|v| v.as_array()) {
+        let mut system = Vec::new();
+        if let Some(sys) = value.get("system") {
+            match sys {
+                Value::String(s) => system.push(ContentPart::Text { text: s.clone() }),
+                Value::Array(blocks) => {
+                    for b in blocks {
+                        if let Some(t) = b.get("text").and_then(|v| v.as_str()) {
+                            system.push(ContentPart::Text { text: t.to_owned() });
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        let mut messages = Vec::new();
+        for m in raw_msgs {
+            let role = match m.get("role").and_then(|r| r.as_str()) {
+                Some("system") => Role::System,
+                Some("developer") => Role::Developer,
+                Some("assistant") => Role::Assistant,
+                Some("tool") => Role::Tool,
+                _ => Role::User,
+            };
+            let mut parts = Vec::new();
+            let mut tool_calls = Vec::new();
+            let mut tool_call_id = m
+                .get("tool_call_id")
+                .and_then(|v| v.as_str())
+                .map(str::to_owned);
+            let mut reasoning = m
+                .get("reasoning_content")
+                .or_else(|| m.get("reasoning"))
+                .and_then(|v| v.as_str())
+                .map(str::to_owned);
+            if let Some(content) = m.get("content") {
+                match content {
+                    Value::String(s) => parts.push(ContentPart::Text { text: s.clone() }),
+                    Value::Array(blocks) => {
+                        for b in blocks {
+                            match b.get("type").and_then(|v| v.as_str()) {
+                                Some("text") => {
+                                    if let Some(t) = b.get("text").and_then(|v| v.as_str()) {
+                                        parts.push(ContentPart::Text { text: t.to_owned() });
+                                    }
+                                }
+                                Some("thinking") => {
+                                    if let Some(t) = b.get("thinking").and_then(|v| v.as_str()) {
+                                        reasoning.get_or_insert_with(String::new).push_str(t);
+                                    }
+                                }
+                                Some("tool_use") => {
+                                    tool_calls.push(ToolCall {
+                                        id: b.get("id").and_then(|v| v.as_str()).map(str::to_owned),
+                                        name: b
+                                            .get("name")
+                                            .and_then(|v| v.as_str())
+                                            .unwrap_or_default()
+                                            .to_owned(),
+                                        arguments: b
+                                            .get("input")
+                                            .map(|v| v.to_string())
+                                            .unwrap_or_default(),
+                                    });
+                                }
+                                Some("tool_result") => {
+                                    if tool_call_id.is_none() {
+                                        tool_call_id = b
+                                            .get("tool_use_id")
+                                            .and_then(|v| v.as_str())
+                                            .map(str::to_owned);
+                                    }
+                                    if let Some(rc) = b.get("content") {
+                                        match rc {
+                                            Value::String(s) => {
+                                                parts.push(ContentPart::Text { text: s.clone() });
+                                            }
+                                            Value::Array(sub) => {
+                                                for sb in sub {
+                                                    if let Some(t) =
+                                                        sb.get("text").and_then(|v| v.as_str())
+                                                    {
+                                                        parts.push(ContentPart::Text {
+                                                            text: t.to_owned(),
+                                                        });
+                                                    }
+                                                }
+                                            }
+                                            _ => {}
+                                        }
+                                    }
+                                }
+                                _ => {
+                                    if let Some(t) = b.get("text").and_then(|v| v.as_str()) {
+                                        parts.push(ContentPart::Text { text: t.to_owned() });
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            if let Some(calls) = m.get("tool_calls").and_then(|v| v.as_array()) {
+                for tc in calls {
+                    let func = tc.get("function").unwrap_or(tc);
+                    tool_calls.push(ToolCall {
+                        id: tc.get("id").and_then(|v| v.as_str()).map(str::to_owned),
+                        name: func
+                            .get("name")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or_default()
+                            .to_owned(),
+                        arguments: func
+                            .get("arguments")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or_default()
+                            .to_owned(),
+                    });
+                }
+            }
+            messages.push(Message {
+                role,
+                name: m.get("name").and_then(|v| v.as_str()).map(str::to_owned),
+                content: parts,
+                tool_calls,
+                tool_call_id,
+                reasoning_content: reasoning,
+            });
+        }
+        let mut tools = Vec::new();
+        if let Some(raw_tools) = value.get("tools").and_then(|v| v.as_array()) {
+            for t in raw_tools {
+                let func = t.get("function").unwrap_or(t);
+                if let Some(name) = func.get("name").and_then(|v| v.as_str()) {
+                    tools.push(ToolDefinition {
+                        name: name.to_owned(),
+                        description: func
+                            .get("description")
+                            .and_then(|v| v.as_str())
+                            .map(str::to_owned),
+                        parameters: func
+                            .get("parameters")
+                            .or_else(|| func.get("input_schema"))
+                            .cloned(),
+                    });
+                }
+            }
+        }
+        return Ok(Request {
+            system: (!system.is_empty()).then_some(system),
+            messages,
+            tools,
+            response_format: None,
+        });
+    }
+    Err(lexcount::Error::Invalid(
+        "unrecognized request payload for profile (expected canonical Request, OpenAI Chat, Anthropic Messages, or Gemini JSON)".into(),
+    ))
 }
 
-fn count_embedding_input(
-    counter: &Counter,
-    input: &serde_json::Value,
-) -> Result<Option<u64>, lexcount::Error> {
+fn count_embedding_input(counter: &Counter, input: &Value) -> Result<Option<u64>, lexcount::Error> {
     match input {
-        serde_json::Value::String(s) => Ok(Some(counter.text_tokens(s)?)),
-        serde_json::Value::Array(items) if items.iter().all(|v| v.is_string()) => {
+        Value::String(s) => Ok(Some(counter.text_tokens(s)?)),
+        Value::Array(items) if items.iter().all(|v| v.is_string()) => {
             let mut total = 0u64;
             for item in items {
                 if let Some(s) = item.as_str() {
@@ -617,14 +1200,11 @@ fn count_embedding_input(
     }
 }
 
-fn is_canonical_request_shape(payload: &serde_json::Value) -> bool {
-    if payload.get("response_format").is_some() {
-        return true;
-    }
+fn has_openai_chat_markers(payload: &Value) -> bool {
     if payload
         .get("tools")
         .and_then(|v| v.as_array())
-        .is_some_and(|arr| arr.iter().any(|t| t.get("parameters").is_some()))
+        .is_some_and(|arr| arr.iter().any(|t| t.get("function").is_some()))
     {
         return true;
     }
@@ -641,16 +1221,43 @@ fn is_canonical_request_shape(payload: &serde_json::Value) -> bool {
         })
 }
 
+fn is_canonical_request_shape(payload: &Value) -> bool {
+    if payload.get("response_format").is_some() {
+        return true;
+    }
+    if payload
+        .get("tools")
+        .and_then(|v| v.as_array())
+        .is_some_and(|arr| arr.iter().any(|t| t.get("parameters").is_some()))
+    {
+        return true;
+    }
+    has_openai_chat_markers(payload)
+}
+
 fn count_jsonl_payload(
     counter: &Counter,
-    value: &serde_json::Value,
+    value: &Value,
+    override_model: bool,
 ) -> Result<u64, lexcount::Error> {
-    // Support OpenAI/Anthropic Batch API envelopes (`body` or `params` JSON objects) as well as raw objects.
-    let payload = value
+    // Support OpenAI (`body`), Anthropic (`params`), and Gemini (`request`) Batch API envelopes.
+    let raw_payload = value
         .get("body")
         .filter(|v| v.is_object())
         .or_else(|| value.get("params").filter(|v| v.is_object()))
+        .or_else(|| value.get("request").filter(|v| v.is_object()))
         .unwrap_or(value);
+    let owned_payload;
+    let payload = if override_model && raw_payload.get("model").is_some() {
+        let mut cloned = raw_payload.clone();
+        if let Some(obj) = cloned.as_object_mut() {
+            obj.remove("model");
+        }
+        owned_payload = cloned;
+        &owned_payload
+    } else {
+        raw_payload
+    };
 
     // Handle `/v1/embeddings` batch envelopes or embedding models without adding Responses framing.
     let is_embeddings_row = value
@@ -684,7 +1291,8 @@ fn count_jsonl_payload(
             .map_err(|e| lexcount::Error::Invalid(e.to_string()))?;
         return Ok(counter.openai_responses(&req)?.total);
     }
-    // Check Anthropic Messages before canonical `Request` so Anthropic `tools[*].input_schema` is preserved.
+    // Check Anthropic Messages before canonical `Request` so Anthropic `tools[*].input_schema` is preserved,
+    // unless the payload clearly uses OpenAI Chat roles (`system`/`developer`/`tool`) or `tools[*].function`.
     if counter.model().provider == "anthropic"
         && !is_canonical_request_shape(payload)
         && let Ok(req) = serde_json::from_value::<lexcount::AnthropicMessages>(payload.clone())
@@ -695,6 +1303,13 @@ fn count_jsonl_payload(
         && (!req.messages.is_empty() || req.system.is_some())
     {
         return Ok(counter.count_request(&req)?.total);
+    }
+    // If OpenAI Chat roles/tools are present (e.g., `role: "system"` on a Claude model), route to
+    // ChatRequest before AnthropicMessages so standard OpenAI JSONL files work across providers.
+    if has_openai_chat_markers(payload)
+        && let Ok(req) = serde_json::from_value::<lexcount::ChatRequest>(payload.clone())
+    {
+        return Ok(counter.chat(&req)?.tokens);
     }
     if counter.model().provider == "anthropic"
         && let Ok(req) = serde_json::from_value::<lexcount::AnthropicMessages>(payload.clone())
@@ -709,26 +1324,126 @@ fn count_jsonl_payload(
     ))
 }
 
+fn process_jsonl_line(
+    counter: &Counter,
+    line_no: usize,
+    trimmed: &str,
+    override_model: bool,
+) -> Result<u64, String> {
+    let value: Value =
+        serde_json::from_str(trimmed).map_err(|e| format!("line {line_no}: invalid JSON: {e}"))?;
+    count_jsonl_payload(counter, &value, override_model).map_err(|e| format!("line {line_no}: {e}"))
+}
+
 fn run_batch_jsonl(
     counter: &Counter,
-    path: &std::path::Path,
+    path: &Path,
     sheet: Option<&PriceSheet>,
     batch_pricing: bool,
     output_tokens_per_item: u64,
-) -> Result<serde_json::Value, Box<dyn std::error::Error>> {
+    override_model: bool,
+    continue_on_error: bool,
+) -> Result<Value, Box<dyn std::error::Error>> {
     use std::collections::BTreeMap;
+
+    const MAX_ERRORS: usize = 50;
+    const CHUNK_LINES: usize = 4096;
 
     let reader = io::BufReader::new(std::fs::File::open(path)?);
     let mut items = 0u64;
+    let mut failed_items = 0u64;
+    let mut errors: Vec<String> = Vec::new();
     let mut total_input = 0u64;
     let mut min_tokens = u64::MAX;
     let mut max_tokens = 0u64;
     // Price each row individually so long-context thresholds apply per request rather than to the batch sum.
-    let mut pricing_ok = true;
+    let mut pricing_error: Option<String> = None;
     let mut cost_source = String::new();
     let mut cost_tier: Option<&'static str> = None;
     let mut total_trillionths = 0u128;
     let mut line_trillionths: BTreeMap<String, u128> = BTreeMap::new();
+
+    let mut chunk: Vec<(usize, String)> = Vec::with_capacity(CHUNK_LINES);
+    let mut process_chunk = |chunk: &mut Vec<(usize, String)>| -> Result<(), String> {
+        if chunk.is_empty() {
+            return Ok(());
+        }
+        let results: Vec<Result<u64, String>> = {
+            #[cfg(feature = "parallel")]
+            if chunk.len() >= 16 {
+                use rayon::prelude::*;
+                chunk
+                    .par_iter()
+                    .map(|(line_no, s)| process_jsonl_line(counter, *line_no, s, override_model))
+                    .collect()
+            } else {
+                chunk
+                    .iter()
+                    .map(|(line_no, s)| process_jsonl_line(counter, *line_no, s, override_model))
+                    .collect()
+            }
+            #[cfg(not(feature = "parallel"))]
+            chunk
+                .iter()
+                .map(|(line_no, s)| process_jsonl_line(counter, *line_no, s, override_model))
+                .collect()
+        };
+        chunk.clear();
+
+        for res in results {
+            let tokens = match res {
+                Ok(t) => t,
+                Err(msg) => {
+                    if !continue_on_error {
+                        return Err(msg);
+                    }
+                    failed_items += 1;
+                    if errors.len() < MAX_ERRORS {
+                        errors.push(msg);
+                    }
+                    continue;
+                }
+            };
+            items += 1;
+            total_input = total_input.saturating_add(tokens);
+            min_tokens = min_tokens.min(tokens);
+            max_tokens = max_tokens.max(tokens);
+
+            if pricing_error.is_none() {
+                match counter.estimate_cost(
+                    &Usage {
+                        input: tokens,
+                        output: output_tokens_per_item,
+                        batch: batch_pricing,
+                        ..Default::default()
+                    },
+                    sheet,
+                ) {
+                    Ok(est) => {
+                        if cost_source.is_empty() {
+                            cost_source = est.source;
+                        }
+                        cost_tier = match cost_tier {
+                            None => Some(est.tier),
+                            Some(prev) if prev == est.tier => Some(prev),
+                            Some(_) => Some("mixed"),
+                        };
+                        if let Ok(t) = est.total_trillionths_usd.parse::<u128>() {
+                            total_trillionths = total_trillionths.saturating_add(t);
+                        }
+                        for (k, v) in est.trillionths_usd {
+                            if let Ok(n) = v.parse::<u128>() {
+                                let entry = line_trillionths.entry(k.to_owned()).or_insert(0);
+                                *entry = entry.saturating_add(n);
+                            }
+                        }
+                    }
+                    Err(e) => pricing_error = Some(e.to_string()),
+                }
+            }
+        }
+        Ok(())
+    };
 
     for (idx, line) in reader.lines().enumerate() {
         let line = line?;
@@ -736,61 +1451,29 @@ fn run_batch_jsonl(
         if trimmed.is_empty() {
             continue;
         }
-        let value: serde_json::Value = serde_json::from_str(trimmed)
-            .map_err(|e| format!("line {}: invalid JSON: {e}", idx + 1))?;
-        let tokens =
-            count_jsonl_payload(counter, &value).map_err(|e| format!("line {}: {e}", idx + 1))?;
-        items += 1;
-        total_input = total_input.saturating_add(tokens);
-        min_tokens = min_tokens.min(tokens);
-        max_tokens = max_tokens.max(tokens);
-
-        if pricing_ok {
-            match counter.estimate_cost(
-                &Usage {
-                    input: tokens,
-                    output: output_tokens_per_item,
-                    batch: batch_pricing,
-                    ..Default::default()
-                },
-                sheet,
-            ) {
-                Ok(est) => {
-                    if cost_source.is_empty() {
-                        cost_source = est.source;
-                    }
-                    cost_tier = match cost_tier {
-                        None => Some(est.tier),
-                        Some(prev) if prev == est.tier => Some(prev),
-                        Some(_) => Some("mixed"),
-                    };
-                    if let Ok(t) = est.total_trillionths_usd.parse::<u128>() {
-                        total_trillionths = total_trillionths.saturating_add(t);
-                    }
-                    for (k, v) in est.trillionths_usd {
-                        if let Ok(n) = v.parse::<u128>() {
-                            *line_trillionths.entry(k.to_owned()).or_insert(0) += n;
-                        }
-                    }
-                }
-                Err(_) => pricing_ok = false,
-            }
+        chunk.push((idx + 1, trimmed.to_owned()));
+        if chunk.len() >= CHUNK_LINES {
+            process_chunk(&mut chunk).map_err(io::Error::other)?;
         }
     }
+    process_chunk(&mut chunk).map_err(io::Error::other)?;
 
     let total_output = items.saturating_mul(output_tokens_per_item);
     let estimated_cost = if items == 0 {
-        counter
-            .estimate_cost(
-                &Usage {
-                    batch: batch_pricing,
-                    ..Default::default()
-                },
-                sheet,
-            )
-            .ok()
-            .and_then(|c| serde_json::to_value(c).ok())
-    } else if pricing_ok {
+        match counter.estimate_cost(
+            &Usage {
+                batch: batch_pricing,
+                ..Default::default()
+            },
+            sheet,
+        ) {
+            Ok(c) => serde_json::to_value(c).ok(),
+            Err(e) => {
+                pricing_error = Some(e.to_string());
+                None
+            }
+        }
+    } else if pricing_error.is_none() {
         const SCALE: u128 = 1_000_000_000_000;
         let items_map: BTreeMap<String, String> = line_trillionths
             .into_iter()
@@ -807,7 +1490,7 @@ fn run_batch_jsonl(
         None
     };
 
-    Ok(serde_json::json!({
+    let mut report = serde_json::json!({
         "model": counter.model().id,
         "items": items,
         "total_input_tokens": total_input,
@@ -816,7 +1499,21 @@ fn run_batch_jsonl(
         "max_tokens": max_tokens,
         "mean_tokens": if items == 0 { 0.0 } else { total_input as f64 / items as f64 },
         "estimated_cost": estimated_cost,
-    }))
+    });
+    if let Some(obj) = report.as_object_mut() {
+        if let Some(err) = pricing_error {
+            obj.insert("pricing_error".into(), Value::String(err));
+        }
+        if failed_items > 0 {
+            obj.insert("failed_items".into(), Value::from(failed_items));
+            obj.insert("errors".into(), serde_json::to_value(errors)?);
+        }
+    }
+    Ok(report)
+}
+
+fn escape_md_cell(s: &str) -> String {
+    s.replace('|', "\\|").replace(['\r', '\n'], " ")
 }
 
 fn print_compare_table(rows: &[lexcount::ModelComparison]) {
@@ -834,7 +1531,12 @@ fn print_compare_table(rows: &[lexcount::ModelComparison]) {
             .unwrap_or_else(|| "—".into());
         println!(
             "| {} | {} | {:?} | {} | {} | {} |",
-            r.model, r.tokens, r.quality, ctx, usd, r.method
+            escape_md_cell(&r.model),
+            r.tokens,
+            r.quality,
+            ctx,
+            usd,
+            escape_md_cell(&r.method)
         );
     }
 }
@@ -858,7 +1560,11 @@ fn print_profile_table(profile: &lexcount::RequestProfile) {
             .unwrap_or_else(|| "—".into());
         println!(
             "| {} | {} | {} | {:.2}% | {} |",
-            s.label, s.kind, s.tokens, s.share_pct, usd
+            escape_md_cell(&s.label),
+            escape_md_cell(s.kind),
+            s.tokens,
+            s.share_pct,
+            usd
         );
     }
 }

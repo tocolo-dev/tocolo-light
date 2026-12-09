@@ -36,6 +36,63 @@ pub(crate) fn count(text: &str) -> u64 {
     u64::from(tiler.finish()) + u64::from(VOCAB.ladder_tail_cost(tail, 2))
 }
 
+/// Count an interior slice of a larger document without prompt-start `frame_bow` absorption
+/// or EOF trailing-newline ladder framing.
+pub(crate) fn count_interior(text: &str) -> u64 {
+    if text.is_empty() {
+        return 0;
+    }
+    let mut params = VOCAB.frame_params();
+    params.frame_bow = false;
+    params.ladder = false;
+    let text = crate::backends::claude::strip_namespace(text);
+    let norm = normalize::nfc(&text, params.fold_quotes);
+    let mut tiler = VOCAB.tiler();
+    normalize::stream_norm(&norm, &params, false, |chunk| tiler.push(chunk));
+    u64::from(tiler.finish())
+}
+
+/// True when `pos` sits at a proven zero-crossing `<ascii-alnum>\n<ascii-letter>` boundary
+/// where `ctok_v3` normalization, run classification, namespace stripping, and min-cost tiling
+/// decouple cleanly across the seam.
+#[inline]
+pub(crate) fn is_safe_seam(bytes: &[u8], pos: usize) -> bool {
+    if VOCAB.nl_crosses_word() || pos < 2 || pos >= bytes.len() {
+        return false;
+    }
+    bytes[pos - 1] == b'\n'
+        && bytes[pos - 2].is_ascii_alphanumeric()
+        && bytes[pos].is_ascii_alphabetic()
+}
+
+/// Count one segment of a seam-split stream with exact head/tail framing semantics.
+pub(crate) fn count_stream_chunk(text: &str, is_first: bool, is_last: bool) -> u64 {
+    if text.is_empty() {
+        return 0;
+    }
+    if is_first && is_last {
+        return count(text);
+    }
+    if !is_first && !is_last {
+        return count_interior(text);
+    }
+    let mut params = VOCAB.frame_params();
+    params.frame_bow = is_first;
+    params.ladder = is_last;
+    let text = crate::backends::claude::strip_namespace(text);
+    let norm = normalize::nfc(&text, params.fold_quotes);
+    let tail = if is_last {
+        norm.bytes().rev().take_while(|&b| b == b'\n').count()
+    } else {
+        0
+    };
+    let mut tiler = VOCAB.tiler();
+    normalize::stream_norm(&norm, &params, is_first && text.starts_with(' '), |chunk| {
+        tiler.push(chunk)
+    });
+    u64::from(tiler.finish()) + u64::from(VOCAB.ladder_tail_cost(tail, 2))
+}
+
 pub(crate) fn message_count(text: &str) -> u64 {
     count(text) + u64::from(VOCAB.frame_params().message_overhead)
 }

@@ -151,6 +151,8 @@ def node(native, notices):
         (stage / "native").mkdir()
         shutil.copy(native, stage / "native" / LIB)
         npm = shutil.which("npm")
+        if not npm:
+            raise RuntimeError("npm is required to pack lexcount-native but was not found in PATH")
         name = json.loads(
             subprocess.check_output(
                 [npm, "pack", "--json", "--pack-destination", str(stage)], cwd=stage

@@ -273,7 +273,7 @@ fn provider_matches(prefix: &str, catalog_provider: &str) -> bool {
     let norm = |s: &str| match s.to_ascii_lowercase().as_str() {
         "qwen" | "alibaba" | "dashscope" => "alibaba",
         "mistral" | "mistralai" => "mistral",
-        "zai" | "zai-org" | "zhipu" => "zai",
+        "zai" | "zai-org" | "z-ai" | "zhipu" => "zai",
         "deepseek" | "deepseek-ai" => "deepseek",
         "minimax" | "minimaxai" => "minimax",
         "meta" | "meta-llama" | "meta-models" => "meta",
@@ -283,6 +283,7 @@ fn provider_matches(prefix: &str, catalog_provider: &str) -> bool {
         "liquid" | "liquidai" => "liquidai",
         "ibm" | "ibm-granite" => "ibm-granite",
         "stepfun" | "stepfun-ai" => "stepfun",
+        "xiaomi" | "xiaomimimo" => "xiaomi",
         "xai" | "x-ai" => "xai",
         "cohere" | "coherelabs" => "cohere",
         "openai" => "openai",
@@ -369,6 +370,11 @@ mod tests {
             assert!(model(bad).is_none());
         }
         assert_eq!(model("openrouter/openai/gpt-4o").unwrap().id, "gpt-4o");
+        assert_eq!(model("openrouter/z-ai/glm-5").unwrap().id, "glm-5");
+        assert_eq!(
+            model("openrouter/xiaomimimo/mimo-v2.6-pro").unwrap().id,
+            "mimo-v2.6-pro"
+        );
         let (resolved, fallback) = resolve_model("gpt-4o-2099-01-01").unwrap();
         assert_eq!((resolved.id.as_str(), fallback), ("gpt-4o", true));
     }

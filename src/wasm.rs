@@ -675,7 +675,7 @@ impl WasmStreamCounter {
     }
 
     #[wasm_bindgen(js_name = finishJson)]
-    pub fn finish_json(&self) -> Result<String, JsError> {
-        serde_json::to_string(&self.0.snapshot().map_err(error)?).map_err(error)
+    pub fn finish_json(&mut self) -> Result<String, JsError> {
+        serde_json::to_string(&self.0.finish_in_place().map_err(error)?).map_err(error)
     }
 }

@@ -15,7 +15,6 @@ pub(crate) struct WordPiece {
     lowercase: bool,
     added_raw: Option<AddedMatcher>,
     added_normalized: Option<AddedMatcher>,
-    #[cfg_attr(not(feature = "parallel"), allow(dead_code))]
     added_no_ws: bool,
 }
 
@@ -121,6 +120,11 @@ impl WordPiece {
             added_normalized,
             added_no_ws,
         }))
+    }
+
+    #[inline]
+    pub(crate) fn can_ws_split(&self) -> bool {
+        self.added_no_ws
     }
 
     pub(crate) fn count(&self, text: &str) -> u64 {

@@ -1,13 +1,16 @@
 """Rebuild the shipped registry from a models.dev api.json snapshot and reviewed pins."""
 
+import argparse
 import json
 import math
-import sys
 from decimal import Decimal
 from hashlib import sha256
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+_parser = argparse.ArgumentParser(description=__doc__)
+_parser.add_argument("snapshot", type=Path, help="Path to a models.dev api.json snapshot")
+_args = _parser.parse_args()
 providers = [
     "openai",
     "anthropic",
@@ -24,7 +27,7 @@ providers = [
     "amazon-bedrock",
     "nvidia",
 ]
-raw_snapshot = Path(sys.argv[1]).read_bytes()
+raw_snapshot = _args.snapshot.read_bytes()
 snapshot = json.loads(raw_snapshot)
 pins = json.loads((ROOT / "data/artifacts.json").read_text(encoding="utf-8"))
 text_mappings = json.loads((ROOT / "data/text_mappings.json").read_text(encoding="utf-8"))

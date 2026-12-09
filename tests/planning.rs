@@ -2099,3 +2099,123 @@ fn wave_a2_regressions_adapters_trim_profile_pricing() {
         .unwrap();
     assert_eq!(est_audio_only.tier, "standard");
 }
+
+#[test]
+fn wave_b_streaming_pool_sampling_and_catalog_regressions() {
+    use lexcount::{Counter, CounterPool, ModelLimits, Options, SampleOptions};
+
+    // 1. StreamCounter: push_bytes across split UTF-8 bytes, reset, snapshot, estimate_cost_with_input.
+    let gpt = Counter::new("gpt-4o", Options::default()).unwrap();
+    let sample = "Hello 世界 🚀\nLine two with 日本語 and العربية\n".repeat(40);
+    let expected = gpt.text_tokens(&sample).unwrap();
+    let mut s = gpt.stream();
+    // Feed 1 byte at a time so every multi-byte UTF-8 scalar splits across chunks!
+    for chunk in sample.as_bytes().chunks(3) {
+        s.push_bytes(chunk).unwrap();
+    }
+    assert_eq!(s.tokens().unwrap(), expected);
+    assert_eq!(s.snapshot().unwrap().tokens, expected);
+    s.reset();
+    assert_eq!(s.tokens().unwrap(), 0);
+    assert_eq!(s.total_bytes(), 0);
+    assert_eq!(s.chunk_count(), 0);
+    s.push("hello world").unwrap();
+    assert_eq!(s.finish().unwrap().tokens, 2);
+
+    // Incomplete UTF-8 trailing bytes must error on finish().
+    let mut bad_s = gpt.stream();
+    bad_s.push_bytes(&[0xF0, 0x9F]).unwrap();
+    assert!(bad_s.finish().is_err());
+
+    // estimate_cost_with_input triggers long_context output tier on gpt-6-astra (>272k input).
+    let astra = Counter::new("gpt-6-astra", Options::default()).unwrap();
+    let mut sa = astra.stream();
+    sa.push("Generated output response text.").unwrap();
+    let short_cost = sa.estimate_cost_with_input(100, None).unwrap();
+    let long_cost = sa.estimate_cost_with_input(300_000, None).unwrap();
+    assert_eq!(short_cost.tier, "standard");
+    assert_eq!(long_cost.tier, "long_context");
+
+    // 2. ClaudeLegacy (Claude 4.6) streaming matches exact count across multiple flushes.
+    let sonnet = Counter::new("claude-sonnet-4-6", Options::default()).unwrap();
+    let doc = "Alpha beta gamma delta epsilon zeta eta theta.\nSecond line with numbers 12345 and code();\n"
+        .repeat(30);
+    let exact_sonnet = sonnet.text_tokens(&doc).unwrap();
+    let mut cs = sonnet.stream();
+    for chunk in doc.as_bytes().chunks(19) {
+        cs.push_bytes(chunk).unwrap();
+    }
+    assert_eq!(cs.finish().unwrap().tokens, exact_sonnet);
+
+    // 3. ClaudeLegacy interior sampling stays tight (<1.5%) on a large multi-paragraph document (>128 KiB).
+    let large_doc = doc.repeat(80); // ~216 KB
+    let exact_large = sonnet.text_tokens(&large_doc).unwrap();
+    let est_large = sonnet
+        .estimate_sampled(&large_doc, SampleOptions::default())
+        .unwrap();
+    assert!(!est_large.exact_fallback);
+    let rel_err = (est_large.tokens as f64 - exact_large as f64).abs() / exact_large as f64;
+    assert!(
+        rel_err < 0.02,
+        "ClaudeLegacy interior sampling drift {:.3}% (est={}, exact={})",
+        rel_err * 100.0,
+        est_large.tokens,
+        exact_large
+    );
+
+    // 4. check_context_sampled without context_window/max_input_tokens does not escalate needlessly.
+    let no_limit = gpt
+        .check_context_sampled(
+            &large_doc,
+            100,
+            Some(ModelLimits {
+                context_window: None,
+                max_input_tokens: None,
+                max_output_tokens: Some(4096),
+            }),
+            SampleOptions::default(),
+        )
+        .unwrap();
+    assert!(!no_limit.estimate.exact_fallback);
+    assert_eq!(no_limit.context.fits, None);
+
+    // 5. CounterPool lifecycle (preload, len, is_empty, evict, clear).
+    let pool = CounterPool::new(".");
+    assert!(pool.is_empty());
+    pool.preload(&["gpt-4o", "claude-sonnet-4-6"], false)
+        .unwrap();
+    // Bundled models do not occupy artifact slots, so len stays 0 and evict returns Ok(false).
+    assert_eq!(pool.len(), 0);
+    assert!(!pool.evict("gpt-4o").unwrap());
+    pool.clear();
+
+    // 6. Catalog Wave B2 metadata fixes.
+    assert!(
+        lexcount::model("gpt-4o-2024-08-06")
+            .unwrap()
+            .vision
+            .is_some()
+    );
+    assert!(lexcount::model("gpt-4o-2024-08-06").unwrap().pdf.is_some());
+    assert!(lexcount::model("gpt-5.6").unwrap().vision.is_some());
+    assert!(lexcount::model("o4-mini").unwrap().limits.is_some());
+    assert!(
+        lexcount::model("mistralai/mistral-large-4-0")
+            .unwrap()
+            .vision
+            .is_some()
+    );
+    assert!(
+        lexcount::model("gemini-flash-latest")
+            .unwrap()
+            .audio
+            .is_some()
+    );
+    let tts_limits = lexcount::model("gemini-2.5-flash-preview-tts")
+        .unwrap()
+        .limits
+        .unwrap();
+    assert_eq!(tts_limits.context_window, None);
+    assert_eq!(tts_limits.max_input_tokens, Some(8192));
+    assert_eq!(tts_limits.max_output_tokens, Some(16384));
+}

@@ -1,11 +1,13 @@
 //! `.gitignore`-aware parallel directory token counting for `lexcount count-dir`.
 use lexcount::{Counter, PriceSheet, Usage};
-use regex::Regex;
+use regex::{Regex, RegexSet};
 use serde::Serialize;
 use std::{
     fs,
     path::{Path, PathBuf},
 };
+
+const MAX_WARNINGS: usize = 50;
 
 #[derive(Clone, Debug, Serialize)]
 pub struct FileTokenRow {
@@ -22,8 +24,18 @@ pub struct DirCountReport {
     pub files_counted: usize,
     pub skipped_binary: usize,
     pub skipped_large: usize,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub skipped_symlinks: usize,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub skipped_unreadable: usize,
     pub total_bytes: u64,
     pub total_tokens: u64,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub sampled: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lower_bound_95: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub upper_bound_95: Option<u64>,
     pub context: lexcount::ContextCheck,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub estimated_cost: Option<lexcount::CostEstimate>,
@@ -31,7 +43,13 @@ pub struct DirCountReport {
     pub budget: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub budget_fits: Option<bool>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
     pub files: Vec<FileTokenRow>,
+}
+
+fn is_zero(n: &usize) -> bool {
+    *n == 0
 }
 
 pub struct CountDirOptions<'a> {
@@ -39,6 +57,7 @@ pub struct CountDirOptions<'a> {
     pub respect_ignore: bool,
     pub include_hidden: bool,
     pub extensions: Option<&'a [String]>,
+    pub excludes: &'a [String],
     pub max_file_bytes: u64,
     pub top: usize,
     pub budget: Option<u64>,
@@ -48,92 +67,208 @@ pub struct CountDirOptions<'a> {
 
 #[derive(Clone)]
 struct IgnoreRule {
-    base: PathBuf,
     negated: bool,
     dir_only: bool,
     basename_only: bool,
     regex: Regex,
 }
 
-impl IgnoreRule {
-    fn parse(base: &Path, raw_line: &str) -> Option<Self> {
-        let line = raw_line.trim_end_matches(['\r', '\n']);
-        if line.is_empty() || line.starts_with('#') {
-            return None;
-        }
-        // Strip only unescaped trailing spaces (`\ ` preserves a literal trailing space).
-        let lb = line.as_bytes();
-        let mut end = lb.len();
-        while end > 0 && lb[end - 1] == b' ' {
-            let mut bs = 0usize;
-            while bs < end - 1 && lb[end - 2 - bs] == b'\\' {
-                bs += 1;
+/// A compiled directory scope of `.gitignore` / `.lexcountignore` rules.
+/// When a scope contains no negated (`!`) rules, basename and relative-path rules are compiled
+/// into two [`RegexSet`] matchers for O(1)-pass matching instead of iterating every rule regex.
+struct IgnoreScope {
+    base: PathBuf,
+    has_negated: bool,
+    basename_any: Option<RegexSet>,
+    basename_dir: Option<RegexSet>,
+    rel_any: Option<RegexSet>,
+    rel_dir: Option<RegexSet>,
+    rules: Vec<IgnoreRule>,
+}
+
+impl IgnoreScope {
+    fn from_lines(base: &Path, lines: impl Iterator<Item = String>) -> Option<Self> {
+        let mut parsed = Vec::new();
+        let mut has_negated = false;
+        for line in lines {
+            if let Some((rule, pattern)) = parse_ignore_rule(&line) {
+                if rule.negated {
+                    has_negated = true;
+                }
+                parsed.push((rule, pattern));
             }
-            if bs % 2 == 1 {
-                break;
+        }
+        if parsed.is_empty() {
+            return None;
+        }
+        if !has_negated {
+            let mut b_any = Vec::new();
+            let mut b_dir = Vec::new();
+            let mut r_any = Vec::new();
+            let mut r_dir = Vec::new();
+            for (rule, pat) in &parsed {
+                match (rule.basename_only, rule.dir_only) {
+                    (true, false) => b_any.push(pat.as_str()),
+                    (true, true) => b_dir.push(pat.as_str()),
+                    (false, false) => r_any.push(pat.as_str()),
+                    (false, true) => r_dir.push(pat.as_str()),
+                }
             }
-            end -= 1;
+            let compile = |pats: Vec<&str>| {
+                if pats.is_empty() {
+                    None
+                } else {
+                    RegexSet::new(pats).ok()
+                }
+            };
+            return Some(Self {
+                base: base.to_path_buf(),
+                has_negated: false,
+                basename_any: compile(b_any),
+                basename_dir: compile(b_dir),
+                rel_any: compile(r_any),
+                rel_dir: compile(r_dir),
+                rules: parsed.into_iter().map(|(r, _)| r).collect(),
+            });
         }
-        let mut pat = &line[..end];
-        if pat.is_empty() {
-            return None;
-        }
-        let negated = if let Some(rest) = pat.strip_prefix('!') {
-            pat = rest;
-            true
-        } else {
-            false
-        };
-        if pat.starts_with("\\#") || pat.starts_with("\\!") {
-            pat = &pat[1..];
-        }
-        let dir_only = if let Some(rest) = pat.strip_suffix('/') {
-            pat = rest;
-            true
-        } else {
-            false
-        };
-        let anchored = if let Some(rest) = pat.strip_prefix('/') {
-            pat = rest;
-            true
-        } else {
-            false
-        };
-        if pat.is_empty() {
-            return None;
-        }
-        let has_slash = pat.contains('/');
-        let basename_only = !anchored && !has_slash;
-        let regex = glob_to_regex(pat)?;
         Some(Self {
             base: base.to_path_buf(),
+            has_negated: true,
+            basename_any: None,
+            basename_dir: None,
+            rel_any: None,
+            rel_dir: None,
+            rules: parsed.into_iter().map(|(r, _)| r).collect(),
+        })
+    }
+
+    fn apply(&self, path: &Path, name_str: &str, is_dir: bool, ignored: &mut bool) {
+        let Ok(rel) = path.strip_prefix(&self.base) else {
+            return;
+        };
+        if !self.has_negated {
+            if *ignored {
+                return;
+            }
+            if self
+                .basename_any
+                .as_ref()
+                .is_some_and(|s| s.is_match(name_str))
+                || (is_dir
+                    && self
+                        .basename_dir
+                        .as_ref()
+                        .is_some_and(|s| s.is_match(name_str)))
+            {
+                *ignored = true;
+                return;
+            }
+            if self.rel_any.is_some() || (is_dir && self.rel_dir.is_some()) {
+                let rel_str = rel.to_string_lossy().replace('\\', "/");
+                if self.rel_any.as_ref().is_some_and(|s| s.is_match(&rel_str))
+                    || (is_dir && self.rel_dir.as_ref().is_some_and(|s| s.is_match(&rel_str)))
+                {
+                    *ignored = true;
+                }
+            }
+            return;
+        }
+        let mut rel_str: Option<String> = None;
+        for rule in &self.rules {
+            if rule.dir_only && !is_dir {
+                continue;
+            }
+            let matched = if rule.basename_only {
+                rule.regex.is_match(name_str)
+            } else {
+                let s = rel_str.get_or_insert_with(|| rel.to_string_lossy().replace('\\', "/"));
+                rule.regex.is_match(s)
+            };
+            if matched {
+                *ignored = !rule.negated;
+            }
+        }
+    }
+}
+
+fn parse_ignore_rule(raw_line: &str) -> Option<(IgnoreRule, String)> {
+    let line = raw_line.trim_end_matches(['\r', '\n']);
+    if line.is_empty() || line.starts_with('#') {
+        return None;
+    }
+    // Strip only unescaped trailing spaces (`\ ` preserves a literal trailing space).
+    let lb = line.as_bytes();
+    let mut end = lb.len();
+    while end > 0 && lb[end - 1] == b' ' {
+        let mut bs = 0usize;
+        while bs < end - 1 && lb[end - 2 - bs] == b'\\' {
+            bs += 1;
+        }
+        if bs % 2 == 1 {
+            break;
+        }
+        end -= 1;
+    }
+    let mut pat = &line[..end];
+    if pat.is_empty() {
+        return None;
+    }
+    let negated = if let Some(rest) = pat.strip_prefix('!') {
+        pat = rest;
+        true
+    } else {
+        false
+    };
+    if pat.starts_with("\\#") || pat.starts_with("\\!") {
+        pat = &pat[1..];
+    }
+    let dir_only = if let Some(rest) = pat.strip_suffix('/') {
+        pat = rest;
+        true
+    } else {
+        false
+    };
+    let anchored = if let Some(rest) = pat.strip_prefix('/') {
+        pat = rest;
+        true
+    } else {
+        false
+    };
+    if pat.is_empty() {
+        return None;
+    }
+    let has_slash = pat.contains('/');
+    let basename_only = !anchored && !has_slash;
+    let re_str = glob_to_regex_str(pat)?;
+    let regex = Regex::new(&re_str).ok()?;
+    Some((
+        IgnoreRule {
             negated,
             dir_only,
             basename_only,
             regex,
-        })
-    }
-
-    fn matches(&self, path: &Path, is_dir: bool) -> bool {
-        if self.dir_only && !is_dir {
-            return false;
-        }
-        let Ok(rel) = path.strip_prefix(&self.base) else {
-            return false;
-        };
-        if self.basename_only {
-            let Some(name) = rel.file_name() else {
-                return false;
-            };
-            let name_str = name.to_string_lossy();
-            return self.regex.is_match(&name_str);
-        }
-        let rel_str = rel.to_string_lossy().replace('\\', "/");
-        self.regex.is_match(&rel_str)
-    }
+        },
+        re_str,
+    ))
 }
 
-fn glob_to_regex(pat: &str) -> Option<Regex> {
+fn find_char_class_close(s: &str) -> Option<usize> {
+    let bytes = s.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] == b'\\' && i + 1 < bytes.len() {
+            i += 2;
+            continue;
+        }
+        if bytes[i] == b']' && i > 0 {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+fn glob_to_regex_str(pat: &str) -> Option<String> {
     let bytes = pat.as_bytes();
     let mut re = String::with_capacity(pat.len() * 2 + 8);
     re.push('^');
@@ -142,11 +277,16 @@ fn glob_to_regex(pat: &str) -> Option<Regex> {
         match bytes[i] {
             b'*' => {
                 if i + 1 < bytes.len() && bytes[i + 1] == b'*' {
-                    if i + 2 < bytes.len() && bytes[i + 2] == b'/' {
+                    let at_segment_start = i == 0 || bytes[i - 1] == b'/';
+                    if at_segment_start && i + 2 < bytes.len() && bytes[i + 2] == b'/' {
                         re.push_str("(?:.*/)?");
                         i += 3;
-                    } else {
+                    } else if at_segment_start && i + 2 == bytes.len() {
                         re.push_str(".*");
+                        i += 2;
+                    } else {
+                        // Mid-segment `foo**bar`: treat as wildcard within path segments.
+                        re.push_str("[^/]*");
                         i += 2;
                     }
                 } else {
@@ -159,9 +299,7 @@ fn glob_to_regex(pat: &str) -> Option<Regex> {
                 i += 1;
             }
             b'[' => {
-                if let Some(close) = pat[i + 1..].find(']')
-                    && close > 0
-                {
+                if let Some(close) = find_char_class_close(&pat[i + 1..]) {
                     let inner = &pat[i + 1..i + 1 + close];
                     let (neg, body) =
                         match inner.strip_prefix('!').or_else(|| inner.strip_prefix('^')) {
@@ -190,8 +328,13 @@ fn glob_to_regex(pat: &str) -> Option<Regex> {
                                     re.push('\\');
                                     re.push(c);
                                 }
+                                '/' if !neg => {}
                                 _ => re.push(c),
                             }
+                        }
+                        if !neg {
+                            // Never let a positive character range (e.g. `[.-0]`) cross `/`.
+                            re.push_str("&&[^/]");
                         }
                         re.push(']');
                         i += close + 2;
@@ -214,43 +357,85 @@ fn glob_to_regex(pat: &str) -> Option<Regex> {
         }
     }
     re.push('$');
-    Regex::new(&re).ok()
+    Some(re)
 }
 
-fn load_ignore_file(base: &Path, file: &Path, rules: &mut Vec<IgnoreRule>) {
-    if let Ok(text) = fs::read_to_string(file) {
-        for line in text.lines() {
-            if let Some(rule) = IgnoreRule::parse(base, line) {
-                rules.push(rule);
-            }
+fn load_ignore_scope(base: &Path, files: &[PathBuf], scopes: &mut Vec<IgnoreScope>) {
+    let mut lines = Vec::new();
+    for file in files {
+        if let Ok(text) = fs::read_to_string(file) {
+            lines.extend(text.lines().map(str::to_owned));
         }
+    }
+    if let Some(scope) = IgnoreScope::from_lines(base, lines.into_iter()) {
+        scopes.push(scope);
     }
 }
 
-fn is_ignored(rules: &[IgnoreRule], path: &Path, is_dir: bool) -> bool {
+fn is_ignored(scopes: &[IgnoreScope], path: &Path, name_str: &str, is_dir: bool) -> bool {
     let mut ignored = false;
-    for rule in rules {
-        if rule.matches(path, is_dir) {
-            ignored = !rule.negated;
-        }
+    for scope in scopes {
+        scope.apply(path, name_str, is_dir, &mut ignored);
     }
     ignored
+}
+
+fn push_warning(warnings: &mut Vec<String>, msg: String) {
+    if warnings.len() < MAX_WARNINGS {
+        warnings.push(msg);
+    }
+}
+
+struct WalkStats {
+    skipped_large: usize,
+    skipped_symlinks: usize,
+    skipped_unreadable: usize,
+    warnings: Vec<String>,
 }
 
 fn collect_files(
     dir: &Path,
     opts: &CountDirOptions<'_>,
-    rules: &mut Vec<IgnoreRule>,
+    scopes: &mut Vec<IgnoreScope>,
+    exclude_scope: Option<&IgnoreScope>,
     out: &mut Vec<(PathBuf, u64)>,
-    skipped_large: &mut usize,
-) -> std::io::Result<()> {
-    let prev_len = rules.len();
+    stats: &mut WalkStats,
+) {
+    let prev_len = scopes.len();
     if opts.respect_ignore {
-        load_ignore_file(dir, &dir.join(".gitignore"), rules);
-        load_ignore_file(dir, &dir.join(".lexcountignore"), rules);
+        load_ignore_scope(
+            dir,
+            &[dir.join(".gitignore"), dir.join(".lexcountignore")],
+            scopes,
+        );
     }
 
-    let mut entries: Vec<_> = fs::read_dir(dir)?.collect::<Result<_, _>>()?;
+    let read_dir = match fs::read_dir(dir) {
+        Ok(rd) => rd,
+        Err(err) => {
+            stats.skipped_unreadable += 1;
+            push_warning(
+                &mut stats.warnings,
+                format!("skipped unreadable directory {}: {err}", dir.display()),
+            );
+            scopes.truncate(prev_len);
+            return;
+        }
+    };
+
+    let mut entries = Vec::new();
+    for entry in read_dir {
+        match entry {
+            Ok(e) => entries.push(e),
+            Err(err) => {
+                stats.skipped_unreadable += 1;
+                push_warning(
+                    &mut stats.warnings,
+                    format!("skipped unreadable entry in {}: {err}", dir.display()),
+                );
+            }
+        }
+    }
     entries.sort_by_key(|e| e.file_name());
 
     for entry in entries {
@@ -263,16 +448,34 @@ fn collect_files(
             continue;
         }
         let path = entry.path();
-        let ft = entry.file_type()?;
+        let ft = match entry.file_type() {
+            Ok(ft) => ft,
+            Err(err) => {
+                stats.skipped_unreadable += 1;
+                push_warning(
+                    &mut stats.warnings,
+                    format!("skipped {}: {err}", path.display()),
+                );
+                continue;
+            }
+        };
         if ft.is_symlink() {
+            stats.skipped_symlinks += 1;
             continue;
         }
         let is_dir = ft.is_dir();
-        if opts.respect_ignore && is_ignored(rules, &path, is_dir) {
+        if opts.respect_ignore && is_ignored(scopes, &path, &name_str, is_dir) {
             continue;
         }
+        if let Some(ex) = exclude_scope {
+            let mut excluded = false;
+            ex.apply(&path, &name_str, is_dir, &mut excluded);
+            if excluded {
+                continue;
+            }
+        }
         if is_dir {
-            collect_files(&path, opts, rules, out, skipped_large)?;
+            collect_files(&path, opts, scopes, exclude_scope, out, stats);
         } else if ft.is_file() {
             if let Some(exts) = opts.extensions {
                 let ext = path
@@ -283,26 +486,39 @@ fn collect_files(
                     continue;
                 }
             }
-            let size = entry.metadata()?.len();
+            let size = match entry.metadata() {
+                Ok(m) => m.len(),
+                Err(err) => {
+                    stats.skipped_unreadable += 1;
+                    push_warning(
+                        &mut stats.warnings,
+                        format!("skipped {}: {err}", path.display()),
+                    );
+                    continue;
+                }
+            };
             if size > opts.max_file_bytes {
-                *skipped_large += 1;
+                stats.skipped_large += 1;
                 continue;
             }
             out.push((path, size));
         }
     }
 
-    rules.truncate(prev_len);
-    Ok(())
+    scopes.truncate(prev_len);
 }
 
 enum FileOutcome {
     Counted {
+        path: PathBuf,
         rel: String,
         bytes: u64,
         tokens: u64,
+        half_width_95: f64,
+        was_sampled: bool,
     },
     Binary,
+    Unreadable(String),
 }
 
 fn count_one_file(
@@ -312,49 +528,127 @@ fn count_one_file(
     size: u64,
     sampled: Option<lexcount::SampleOptions>,
 ) -> Result<FileOutcome, Box<dyn std::error::Error + Send + Sync>> {
-    let tokens = if let Some(so) = sampled
-        && size >= 131_072
-    {
-        // Fast 8 KiB binary probe + random-access pread sampling without reading huge files into RAM.
-        use std::io::Read;
-        let mut f = fs::File::open(path)?;
-        let mut probe = [0u8; 8192];
-        let n = f.read(&mut probe)?;
-        if probe[..n].contains(&0) {
-            return Ok(FileOutcome::Binary);
-        }
-        match counter.estimate_file_sampled(path, so) {
-            Ok(est) => est.tokens,
-            Err(lexcount::Error::Invalid(_)) => return Ok(FileOutcome::Binary),
-            Err(lexcount::Error::Io(e)) if e.kind() == std::io::ErrorKind::InvalidData => {
-                return Ok(FileOutcome::Binary);
-            }
-            Err(e) => return Err(e.into()),
-        }
-    } else {
-        let raw = fs::read(path)?;
-        let probe_len = raw.len().min(8192);
-        if raw[..probe_len].contains(&0) {
-            return Ok(FileOutcome::Binary);
-        }
-        let Ok(text) = String::from_utf8(raw) else {
-            return Ok(FileOutcome::Binary);
-        };
-        match sampled {
-            Some(so) => counter.estimate_sampled(&text, so)?.tokens,
-            None => counter.text_tokens(&text)?,
-        }
-    };
     let rel = path
         .strip_prefix(root)
         .unwrap_or(path)
         .to_string_lossy()
         .replace('\\', "/");
+
+    if let Some(so) = sampled
+        && size >= 131_072
+    {
+        use std::io::Read;
+        let mut f = match fs::File::open(path) {
+            Ok(f) => f,
+            Err(err) => return Ok(FileOutcome::Unreadable(format!("{rel}: {err}"))),
+        };
+        let mut probe = [0u8; 8192];
+        let n = match f.read(&mut probe) {
+            Ok(n) => n,
+            Err(err) => return Ok(FileOutcome::Unreadable(format!("{rel}: {err}"))),
+        };
+        if probe[..n].contains(&0) {
+            return Ok(FileOutcome::Binary);
+        }
+        match counter.estimate_file_sampled(path, so) {
+            Ok(est) => {
+                let half_width_95 = if est.exact_fallback {
+                    0.0
+                } else {
+                    est.upper_bound_95.saturating_sub(est.tokens) as f64
+                };
+                return Ok(FileOutcome::Counted {
+                    path: path.to_path_buf(),
+                    rel,
+                    bytes: est.total_bytes as u64,
+                    tokens: est.tokens,
+                    half_width_95,
+                    was_sampled: !est.exact_fallback,
+                });
+            }
+            Err(lexcount::Error::Invalid(ref msg)) if msg.contains("UTF-8") => {
+                return Ok(FileOutcome::Binary);
+            }
+            Err(lexcount::Error::Io(ref e)) if e.kind() == std::io::ErrorKind::InvalidData => {
+                return Ok(FileOutcome::Binary);
+            }
+            Err(lexcount::Error::Io(e)) => {
+                return Ok(FileOutcome::Unreadable(format!("{rel}: {e}")));
+            }
+            Err(e) => return Err(e.into()),
+        }
+    }
+
+    let raw = match fs::read(path) {
+        Ok(raw) => raw,
+        Err(err) => return Ok(FileOutcome::Unreadable(format!("{rel}: {err}"))),
+    };
+    let actual_bytes = raw.len() as u64;
+    let probe_len = raw.len().min(8192);
+    if raw[..probe_len].contains(&0) {
+        return Ok(FileOutcome::Binary);
+    }
+    let Ok(text) = String::from_utf8(raw) else {
+        return Ok(FileOutcome::Binary);
+    };
+    let (tokens, half_width_95, was_sampled) = match sampled {
+        Some(so) => {
+            let est = counter.estimate_sampled(&text, so)?;
+            let hw = if est.exact_fallback {
+                0.0
+            } else {
+                est.upper_bound_95.saturating_sub(est.tokens) as f64
+            };
+            (est.tokens, hw, !est.exact_fallback)
+        }
+        None => (counter.text_tokens(&text)?, 0.0, false),
+    };
     Ok(FileOutcome::Counted {
+        path: path.to_path_buf(),
         rel,
-        bytes: size,
+        bytes: actual_bytes,
         tokens,
+        half_width_95,
+        was_sampled,
     })
+}
+
+fn resolve_git_exclude(git_root: &Path) -> Option<PathBuf> {
+    let dot_git = git_root.join(".git");
+    if dot_git.is_dir() {
+        let p = dot_git.join("info").join("exclude");
+        return p.is_file().then_some(p);
+    }
+    // Support git worktrees / submodules where `.git` is a regular file containing `gitdir: <path>`.
+    if dot_git.is_file()
+        && let Ok(text) = fs::read_to_string(&dot_git)
+        && let Some(raw_dir) = text.lines().next().and_then(|l| l.strip_prefix("gitdir:"))
+    {
+        let raw_dir = raw_dir.trim();
+        let git_dir = if Path::new(raw_dir).is_absolute() {
+            PathBuf::from(raw_dir)
+        } else {
+            git_root.join(raw_dir)
+        };
+        let p = git_dir.join("info").join("exclude");
+        if p.is_file() {
+            return Some(p);
+        }
+        // Linked worktrees point at `<common>/worktrees/<name>`; also check `<commondir>/info/exclude`.
+        if let Ok(common) = fs::read_to_string(git_dir.join("commondir")) {
+            let common = common.trim();
+            let common_dir = if Path::new(common).is_absolute() {
+                PathBuf::from(common)
+            } else {
+                git_dir.join(common)
+            };
+            let cp = common_dir.join("info").join("exclude");
+            if cp.is_file() {
+                return Some(cp);
+            }
+        }
+    }
+    None
 }
 
 pub fn run_count_dir(
@@ -369,7 +663,10 @@ pub fn run_count_dir(
         .root
         .canonicalize()
         .unwrap_or_else(|_| opts.root.to_path_buf());
-    let mut rules = Vec::new();
+    if !root.is_dir() {
+        return Err(format!("directory not found: {}", opts.root.display()).into());
+    }
+    let mut scopes = Vec::new();
     if opts.respect_ignore {
         let mut ancestors = Vec::new();
         let mut cur = Some(root.as_path());
@@ -383,25 +680,48 @@ pub fn run_count_dir(
             cur = dir.parent();
         }
         if let Some(groot) = git_root {
-            let exclude = groot.join(".git").join("info").join("exclude");
-            if exclude.is_file() {
-                load_ignore_file(&groot, &exclude, &mut rules);
+            if let Some(exclude) = resolve_git_exclude(&groot) {
+                load_ignore_scope(&groot, &[exclude], &mut scopes);
             }
             if groot != root {
-                load_ignore_file(&groot, &groot.join(".gitignore"), &mut rules);
-                load_ignore_file(&groot, &groot.join(".lexcountignore"), &mut rules);
+                load_ignore_scope(
+                    &groot,
+                    &[groot.join(".gitignore"), groot.join(".lexcountignore")],
+                    &mut scopes,
+                );
                 for anc in ancestors.iter().rev() {
                     if anc != &root {
-                        load_ignore_file(anc, &anc.join(".gitignore"), &mut rules);
-                        load_ignore_file(anc, &anc.join(".lexcountignore"), &mut rules);
+                        load_ignore_scope(
+                            anc,
+                            &[anc.join(".gitignore"), anc.join(".lexcountignore")],
+                            &mut scopes,
+                        );
                     }
                 }
             }
         }
     }
+    let exclude_scope = if opts.excludes.is_empty() {
+        None
+    } else {
+        IgnoreScope::from_lines(&root, opts.excludes.iter().cloned())
+    };
+
     let mut discovered = Vec::new();
-    let mut skipped_large = 0usize;
-    collect_files(&root, opts, &mut rules, &mut discovered, &mut skipped_large)?;
+    let mut walk_stats = WalkStats {
+        skipped_large: 0,
+        skipped_symlinks: 0,
+        skipped_unreadable: 0,
+        warnings: Vec::new(),
+    };
+    collect_files(
+        &root,
+        opts,
+        &mut scopes,
+        exclude_scope.as_ref(),
+        &mut discovered,
+        &mut walk_stats,
+    );
 
     let outcomes: Vec<FileOutcome> = {
         #[cfg(feature = "parallel")]
@@ -426,18 +746,64 @@ pub fn run_count_dir(
     let mut skipped_binary = 0usize;
     let mut total_bytes = 0u64;
     let mut total_tokens = 0u64;
-    let mut rows = Vec::with_capacity(outcomes.len());
+    let mut sum_hw_sq = 0.0f64;
+    let mut any_sampled = false;
+    let mut rows: Vec<(PathBuf, String, u64, u64, bool)> = Vec::with_capacity(outcomes.len());
     for item in outcomes {
         match item {
             FileOutcome::Binary => skipped_binary += 1,
-            FileOutcome::Counted { rel, bytes, tokens } => {
+            FileOutcome::Unreadable(msg) => {
+                walk_stats.skipped_unreadable += 1;
+                push_warning(&mut walk_stats.warnings, format!("skipped {msg}"));
+            }
+            FileOutcome::Counted {
+                path,
+                rel,
+                bytes,
+                tokens,
+                half_width_95,
+                was_sampled,
+            } => {
                 total_bytes = total_bytes.saturating_add(bytes);
                 total_tokens = total_tokens.saturating_add(tokens);
-                rows.push((rel, bytes, tokens));
+                if was_sampled {
+                    any_sampled = true;
+                    sum_hw_sq += half_width_95 * half_width_95;
+                }
+                rows.push((path, rel, bytes, tokens, was_sampled));
             }
         }
     }
-    rows.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| a.0.cmp(&b.0)));
+
+    let mut agg_hw = sum_hw_sq.sqrt().ceil() as u64;
+    // If `--sampled` and `--budget` are both active and the 95% confidence band straddles `budget`,
+    // automatically escalate sampled files to exact counts so `--budget` never false-passes/fails.
+    if any_sampled
+        && let Some(b) = opts.budget
+        && total_tokens.saturating_sub(agg_hw) <= b
+        && total_tokens.saturating_add(agg_hw) >= b
+    {
+        let mut exact_total = 0u64;
+        let mut exact_bytes = 0u64;
+        for row in &mut rows {
+            if row.4
+                && let Ok(text) = fs::read_to_string(&row.0)
+            {
+                let tok = counter.text_tokens(&text)?;
+                row.2 = text.len() as u64;
+                row.3 = tok;
+                row.4 = false;
+            }
+            exact_bytes = exact_bytes.saturating_add(row.2);
+            exact_total = exact_total.saturating_add(row.3);
+        }
+        total_bytes = exact_bytes;
+        total_tokens = exact_total;
+        any_sampled = false;
+        agg_hw = 0;
+    }
+
+    rows.sort_by(|a, b| b.3.cmp(&a.3).then_with(|| a.1.cmp(&b.1)));
 
     let files_counted = rows.len();
     let limit = if opts.top == 0 {
@@ -448,7 +814,7 @@ pub fn run_count_dir(
     let files: Vec<FileTokenRow> = rows
         .into_iter()
         .take(limit)
-        .map(|(path, bytes, tokens)| {
+        .map(|(_, path, bytes, tokens, _)| {
             let share_pct = if total_tokens == 0 {
                 0.0
             } else {
@@ -462,6 +828,15 @@ pub fn run_count_dir(
             }
         })
         .collect();
+
+    let (lower_bound_95, upper_bound_95) = if any_sampled {
+        (
+            Some(total_tokens.saturating_sub(agg_hw)),
+            Some(total_tokens.saturating_add(agg_hw)),
+        )
+    } else {
+        (None, None)
+    };
 
     let context = counter.check_context(total_tokens, 0)?;
     let estimated_cost = counter
@@ -480,21 +855,35 @@ pub fn run_count_dir(
         root: opts.root.to_string_lossy().into_owned(),
         files_counted,
         skipped_binary,
-        skipped_large,
+        skipped_large: walk_stats.skipped_large,
+        skipped_symlinks: walk_stats.skipped_symlinks,
+        skipped_unreadable: walk_stats.skipped_unreadable,
         total_bytes,
         total_tokens,
+        sampled: any_sampled,
+        lower_bound_95,
+        upper_bound_95,
         context,
         estimated_cost,
         budget: opts.budget,
         budget_fits,
+        warnings: walk_stats.warnings,
         files,
     })
 }
 
+fn escape_md_cell(s: &str) -> String {
+    s.replace('|', "\\|").replace(['\r', '\n'], " ")
+}
+
 pub fn print_count_dir_table(report: &DirCountReport) {
+    let ci_note = match (report.lower_bound_95, report.upper_bound_95) {
+        (Some(lo), Some(hi)) => format!(" (95% CI: {lo}..={hi})"),
+        _ => String::new(),
+    };
     println!(
-        "Model: {} | Files: {} | Total tokens: {} | Bytes: {}",
-        report.model, report.files_counted, report.total_tokens, report.total_bytes
+        "Model: {} | Files: {} | Total tokens: {}{} | Bytes: {}",
+        report.model, report.files_counted, report.total_tokens, ci_note, report.total_bytes
     );
     if let Some(cost) = &report.estimated_cost {
         println!("Estimated input cost: ${} ({})", cost.total_usd, cost.tier);
@@ -505,7 +894,10 @@ pub fn print_count_dir_table(report: &DirCountReport) {
     for f in &report.files {
         println!(
             "| {} | {} | {:.2}% | {} |",
-            f.path, f.tokens, f.share_pct, f.bytes
+            escape_md_cell(&f.path),
+            f.tokens,
+            f.share_pct,
+            f.bytes
         );
     }
 }
@@ -514,29 +906,44 @@ pub fn print_count_dir_table(report: &DirCountReport) {
 mod tests {
     use super::*;
 
+    fn rule_matches(pat: &str, path: &str, is_dir: bool) -> bool {
+        let scope = IgnoreScope::from_lines(Path::new("/repo"), [pat.to_owned()].into_iter())
+            .expect("valid pattern");
+        let p = Path::new(path);
+        let name = p
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let mut ignored = false;
+        scope.apply(p, &name, is_dir, &mut ignored);
+        ignored
+    }
+
     #[test]
     fn fuzz_gitignore_glob_parser_never_panics_and_handles_edge_cases() {
-        let base = Path::new("/repo");
-        // Verify concrete edge cases fixed during audit.
-        let hash = IgnoreRule::parse(base, r"\#notes.txt").unwrap();
-        assert!(hash.matches(Path::new("/repo/#notes.txt"), false));
-        let bang = IgnoreRule::parse(base, r"\!important.md").unwrap();
-        assert!(!bang.negated && bang.matches(Path::new("/repo/!important.md"), false));
-        let trail = IgnoreRule::parse(base, r"foo\   ").unwrap();
-        assert!(trail.matches(Path::new("/repo/foo "), false));
-        let non_ascii = IgnoreRule::parse(base, r"\é.rs").unwrap();
-        assert!(non_ascii.matches(Path::new("/repo/é.rs"), false));
-        let neg_cls = IgnoreRule::parse(base, "[!a-z].txt").unwrap();
-        assert!(neg_cls.matches(Path::new("/repo/1.txt"), false));
-        assert!(!neg_cls.matches(Path::new("/repo/a.txt"), false));
-        let dir_only = IgnoreRule::parse(base, "build/").unwrap();
-        assert!(dir_only.matches(Path::new("/repo/build"), true));
-        assert!(!dir_only.matches(Path::new("/repo/build"), false));
+        assert!(rule_matches(r"\#notes.txt", "/repo/#notes.txt", false));
+        assert!(rule_matches(
+            r"\!important.md",
+            "/repo/!important.md",
+            false
+        ));
+        assert!(rule_matches(r"foo\   ", "/repo/foo ", false));
+        assert!(rule_matches(r"\é.rs", "/repo/é.rs", false));
+        assert!(rule_matches("[!a-z].txt", "/repo/1.txt", false));
+        assert!(!rule_matches("[!a-z].txt", "/repo/a.txt", false));
+        assert!(rule_matches("build/", "/repo/build", true));
+        assert!(!rule_matches("build/", "/repo/build", false));
+        // Wave B2 edge cases: escaped `]`, mid-segment `**`, positive range never crosses `/`.
+        assert!(rule_matches(r"[a\]b].txt", "/repo/].txt", false));
+        assert!(!rule_matches("foo**bar", "/repo/foo/x/bar", false));
+        assert!(rule_matches("foo**bar", "/repo/fooxbar", false));
+        assert!(!rule_matches("a[.-0]b", "/repo/a/b", false));
+        assert!(rule_matches("a[.-0]b", "/repo/a.b", false));
 
         // Deterministic fuzz sweep over 500 adversarial patterns (never panics).
         let tokens = [
             "*", "**", "**/", "?", "/", "\\", "[", "]", "!", "^", "#", " ", "a", "z", "-", "é",
-            "南", "🧪", "\\ ", "\\!", "\\#", "[!]", "[]", "[a-z]", "\r\n",
+            "南", "🧪", "\\ ", "\\!", "\\#", "[!]", "[]", "[a-z]", r"\]", "\r\n",
         ];
         let mut state: u64 = 0x6171_606e_f022_0001;
         let mut next = || {
@@ -558,10 +965,15 @@ mod tests {
             for _ in 0..n {
                 pat.push_str(tokens[next() % tokens.len()]);
             }
-            if let Some(rule) = IgnoreRule::parse(base, &pat) {
+            if let Some(scope) = IgnoreScope::from_lines(Path::new("/repo"), [pat].into_iter()) {
                 for p in probes {
-                    let _ = rule.matches(p, false);
-                    let _ = rule.matches(p, true);
+                    let name = p
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_default();
+                    let mut ignored = false;
+                    scope.apply(p, &name, false, &mut ignored);
+                    scope.apply(p, &name, true, &mut ignored);
                 }
             }
         }

@@ -4,9 +4,11 @@ import argparse
 import json
 import shutil
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from package_native import DIST, ROOT, VERSION, licenses
 
 TARGET = "wasm32-unknown-unknown"
@@ -62,7 +64,20 @@ def main():
         if wasm_opt := shutil.which("wasm-opt"):
             bg = stage / "lexcount_bg.wasm"
             if bg.is_file():
-                subprocess.run([wasm_opt, "-Oz", str(bg), "-o", str(bg)], check=True)
+                subprocess.run(
+                    [
+                        wasm_opt,
+                        "-Oz",
+                        "--enable-bulk-memory",
+                        "--enable-nontrapping-float-to-int",
+                        "--enable-sign-ext",
+                        "--enable-mutable-globals",
+                        str(bg),
+                        "-o",
+                        str(bg),
+                    ],
+                    check=True,
+                )
         (stage / "package.json").write_text(
             json.dumps(
                 {
@@ -87,9 +102,12 @@ def main():
         shutil.copy(ROOT / "README.md", stage / "README.md")
         shutil.copy(ROOT / "LICENSE", stage / "LICENSE")
         (stage / "THIRD_PARTY.txt").write_bytes(licenses(metadata))
+        npm = shutil.which("npm")
+        if not npm:
+            raise RuntimeError("npm is required to pack lexcount-wasm but was not found in PATH")
         tar = json.loads(
             subprocess.check_output(
-                [shutil.which("npm"), "pack", "--json", "--pack-destination", DIST],
+                [npm, "pack", "--json", "--pack-destination", DIST],
                 cwd=stage,
             ),
             encoding="utf-8",

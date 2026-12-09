@@ -120,9 +120,47 @@ impl Encoder {
             .find_map(|n| self.ranks.get(&bytes[..n]).copied())
     }
 
+    #[inline]
+    pub(crate) fn is_o200k_fast(&self) -> bool {
+        self.o200k_fast
+    }
+
     fn piece_count(&self, bytes: &[u8]) -> Result<usize, Error> {
         if self.ranks.contains_key(bytes) {
             return Ok(1);
+        }
+        if bytes.len() <= 64 {
+            let mut stack = [0 as Rank; 64];
+            let mut slen = 0usize;
+            let mut dead = [false; 65];
+            let mut pos = 0usize;
+            let mut next = self.longest(bytes);
+            while pos < bytes.len() {
+                if let Some(rank) = next {
+                    let end = pos + self.lengths[rank as usize];
+                    if !dead[end]
+                        && (slen == 0
+                            || Self::valid(&self.splits, &self.merges, stack[slen - 1], rank))
+                    {
+                        stack[slen] = rank;
+                        slen += 1;
+                        pos = end;
+                        next = self.longest(&bytes[pos..]);
+                    } else {
+                        next = self.prefix[rank as usize];
+                    }
+                } else {
+                    dead[pos] = true;
+                    if slen == 0 {
+                        return Err(Error::Tokenization("invalid H200K segmentation".into()));
+                    }
+                    slen -= 1;
+                    let last = stack[slen];
+                    pos -= self.lengths[last as usize];
+                    next = self.prefix[last as usize];
+                }
+            }
+            return Ok(slen);
         }
         let mut stack = Vec::new();
         let mut dead = vec![false; bytes.len() + 1];

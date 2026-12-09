@@ -787,8 +787,8 @@ pub unsafe extern "C" fn lexcount_v2_stream_finish(stream: *const FfiStream) -> 
     json_result(|| {
         let stream =
             unsafe { stream.as_ref() }.ok_or_else(|| Error::Invalid("closed stream".into()))?;
-        let guard = stream.0.lock().unwrap_or_else(|e| e.into_inner());
-        Ok(json!(guard.snapshot()?))
+        let mut guard = stream.0.lock().unwrap_or_else(|e| e.into_inner());
+        Ok(json!(guard.finish_in_place()?))
     })
 }
 

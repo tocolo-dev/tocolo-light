@@ -233,15 +233,19 @@ pub fn run(command: CacheCommand, directory: &Path) -> Result<Value, Error> {
                     match low.as_str() {
                         "qwen" | "alibaba" | "dashscope" => "alibaba".to_owned(),
                         "mistral" | "mistralai" => "mistral".to_owned(),
-                        "zai" | "zai-org" | "zhipu" => "zai".to_owned(),
+                        "zai" | "zai-org" | "z-ai" | "zhipu" => "zai".to_owned(),
                         "deepseek" | "deepseek-ai" => "deepseek".to_owned(),
                         "moonshot" | "moonshotai" => "moonshot".to_owned(),
-                        "meta" | "meta-llama" => "meta".to_owned(),
-                        "google" | "gemini" => "google".to_owned(),
+                        "meta" | "meta-llama" | "meta-models" => "meta".to_owned(),
+                        "google" | "gemini" | "vertex" => "google".to_owned(),
                         "xai" | "x-ai" => "xai".to_owned(),
                         "minimax" | "minimaxai" => "minimax".to_owned(),
                         "cohere" | "coherelabs" => "cohere".to_owned(),
                         "xiaomi" | "xiaomimimo" => "xiaomi".to_owned(),
+                        "amazon" | "amazon-bedrock" | "amazon-fmr" => "amazon".to_owned(),
+                        "liquid" | "liquidai" => "liquid".to_owned(),
+                        "ibm" | "ibm-granite" => "ibm".to_owned(),
+                        "stepfun" | "stepfun-ai" => "stepfun".to_owned(),
                         _ => low,
                     }
                 };
@@ -249,6 +253,7 @@ pub fn run(command: CacheCommand, directory: &Path) -> Result<Value, Error> {
             };
             let mut seen = BTreeSet::new();
             let mut installed = Vec::new();
+            let mut failed = Vec::new();
             for m in lexcount::models() {
                 if !provider_matches(&m.provider, &m.id) {
                     continue;
@@ -262,21 +267,44 @@ pub fn run(command: CacheCommand, directory: &Path) -> Result<Value, Error> {
                 if !seen.insert(pin.sha256.as_str()) {
                     continue;
                 }
-                let (id, repo, pin, _, path, _) = install_one(&m.id, directory, None)?;
-                installed.push(json!({
-                    "model": id,
-                    "artifact": repo,
-                    "sha256": pin.sha256,
-                    "bytes": pin.bytes,
-                    "path": path,
-                }));
+                match install_one(&m.id, directory, None) {
+                    Ok((id, repo, pin, _, path, _)) => {
+                        installed.push(json!({
+                            "model": id,
+                            "artifact": repo,
+                            "sha256": pin.sha256,
+                            "bytes": pin.bytes,
+                            "path": path,
+                        }));
+                    }
+                    Err(err) => {
+                        failed.push(json!({
+                            "model": m.id,
+                            "artifact": repo,
+                            "error": err.to_string(),
+                        }));
+                    }
+                }
             }
-            if installed.is_empty() {
+            if installed.is_empty() && failed.is_empty() {
                 return Err(Error::Invalid(format!(
                     "no external artifacts found for provider {provider}"
                 )));
             }
-            Ok(json!({ "provider": provider, "installed": installed }))
+            if installed.is_empty() {
+                return Err(Error::Artifact(format!(
+                    "all {} artifacts failed to install for provider {provider}: {}",
+                    failed.len(),
+                    failed[0]["error"].as_str().unwrap_or("unknown error")
+                )));
+            }
+            Ok(json!({
+                "provider": provider,
+                "installed_count": installed.len(),
+                "failed_count": failed.len(),
+                "installed": installed,
+                "failed": failed,
+            }))
         }
         CacheCommand::Verify => {
             let known = pin_by_sha256();

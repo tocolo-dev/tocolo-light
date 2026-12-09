@@ -13,15 +13,142 @@ struct StreamState {
     total_bytes: u64,
     chunk_count: u64,
     has_flushed: bool,
+    last_seam_scan_pos: usize,
+    pending_utf8: [u8; 4],
+    pending_utf8_len: u8,
+    finished: bool,
 }
 
 impl StreamState {
+    fn reset(&mut self) {
+        self.confirmed_tokens = 0;
+        self.tail.clear();
+        self.cached_total = Some(0);
+        self.total_bytes = 0;
+        self.chunk_count = 0;
+        self.has_flushed = false;
+        self.last_seam_scan_pos = 0;
+        self.pending_utf8_len = 0;
+        self.finished = false;
+    }
+
     fn push(&mut self, counter: &Counter, delta: &str) -> Result<u64, Error> {
+        if self.finished {
+            return Err(Error::Invalid("stream already finished".into()));
+        }
+        if self.pending_utf8_len > 0 {
+            return Err(Error::Invalid(
+                "incomplete UTF-8 sequence pending from push_bytes".into(),
+            ));
+        }
+        self.push_str_inner(counter, delta, true)
+    }
+
+    fn push_bytes(&mut self, counter: &Counter, bytes: &[u8]) -> Result<u64, Error> {
+        if self.finished {
+            return Err(Error::Invalid("stream already finished".into()));
+        }
+        if bytes.is_empty() {
+            return self.tokens(counter);
+        }
+        // Snapshot pending UTF-8 state so an invalid byte sequence leaves state untouched.
+        let saved_pending = self.pending_utf8;
+        let saved_len = self.pending_utf8_len;
+        let mut rest = bytes;
+        let mut completed_char_buf = [0u8; 4];
+        let mut completed_len = 0usize;
+
+        if self.pending_utf8_len > 0 {
+            let mut plen = self.pending_utf8_len as usize;
+            let mut scratch = self.pending_utf8;
+            while !rest.is_empty() && plen < 4 {
+                scratch[plen] = rest[0];
+                plen += 1;
+                rest = &rest[1..];
+                match std::str::from_utf8(&scratch[..plen]) {
+                    Ok(_) => {
+                        completed_char_buf[..plen].copy_from_slice(&scratch[..plen]);
+                        completed_len = plen;
+                        plen = 0;
+                        break;
+                    }
+                    Err(e) if e.error_len().is_none() => continue,
+                    Err(e) => {
+                        return Err(Error::Invalid(format!("invalid UTF-8 in stream: {e}")));
+                    }
+                }
+            }
+            if completed_len == 0 {
+                // Still an incomplete valid prefix (e.g. byte-by-byte multi-byte scalar).
+                self.pending_utf8 = scratch;
+                self.pending_utf8_len = plen as u8;
+                self.total_bytes = self.total_bytes.saturating_add(bytes.len() as u64);
+                self.chunk_count = self.chunk_count.saturating_add(1);
+                return self.tokens(counter);
+            }
+        }
+
+        let (valid_str, trailing_incomplete): (&str, &[u8]) = match std::str::from_utf8(rest) {
+            Ok(s) => (s, &[]),
+            Err(e) if e.error_len().is_none() => {
+                let valid = std::str::from_utf8(&rest[..e.valid_up_to()])
+                    .map_err(|err| Error::Invalid(format!("invalid UTF-8 in stream: {err}")))?;
+                (valid, &rest[e.valid_up_to()..])
+            }
+            Err(e) => return Err(Error::Invalid(format!("invalid UTF-8 in stream: {e}"))),
+        };
+
+        let mut staged = String::new();
+        let combined: &str = if completed_len > 0 {
+            let lead = std::str::from_utf8(&completed_char_buf[..completed_len])
+                .expect("validated UTF-8 scalar");
+            if valid_str.is_empty() {
+                lead
+            } else {
+                staged.reserve(lead.len() + valid_str.len());
+                staged.push_str(lead);
+                staged.push_str(valid_str);
+                &staged
+            }
+        } else {
+            valid_str
+        };
+
+        let total = if combined.is_empty() {
+            self.tokens(counter)?
+        } else {
+            match self.push_str_inner(counter, combined, false) {
+                Ok(t) => t,
+                Err(e) => {
+                    self.pending_utf8 = saved_pending;
+                    self.pending_utf8_len = saved_len;
+                    return Err(e);
+                }
+            }
+        };
+
+        self.pending_utf8_len = trailing_incomplete.len() as u8;
+        self.pending_utf8[..trailing_incomplete.len()].copy_from_slice(trailing_incomplete);
+        self.total_bytes = self.total_bytes.saturating_add(bytes.len() as u64);
+        self.chunk_count = self.chunk_count.saturating_add(1);
+        Ok(total)
+    }
+
+    fn push_str_inner(
+        &mut self,
+        counter: &Counter,
+        delta: &str,
+        account_stats: bool,
+    ) -> Result<u64, Error> {
         if delta.is_empty() {
             return self.tokens(counter);
         }
-        self.total_bytes = self.total_bytes.saturating_add(delta.len() as u64);
-        self.chunk_count = self.chunk_count.saturating_add(1);
+        let old_tail_len = self.tail.len();
+        let old_confirmed = self.confirmed_tokens;
+        let old_has_flushed = self.has_flushed;
+        let old_scan_pos = self.last_seam_scan_pos;
+        let old_cached = self.cached_total;
+
         self.tail.push_str(delta);
         self.cached_total = None;
 
@@ -29,14 +156,46 @@ impl StreamState {
             let max_cut = self
                 .tail
                 .floor_char_boundary(self.tail.len() - KEEP_TAIL_BYTES);
-            if let Some(cut) = counter.find_stream_flush_cut(&self.tail, max_cut) {
-                self.confirmed_tokens +=
-                    counter.count_stream_segment(&self.tail[..cut], !self.has_flushed, false)?;
-                self.tail.drain(..cut);
-                self.has_flushed = true;
+            let min_cut = self.last_seam_scan_pos.saturating_sub(64).max(1);
+            if let Some(cut) = counter.find_stream_flush_cut(&self.tail, min_cut, max_cut) {
+                match counter.count_stream_segment(&self.tail[..cut], !self.has_flushed, false) {
+                    Ok(seg_tokens) => {
+                        self.confirmed_tokens = self.confirmed_tokens.saturating_add(seg_tokens);
+                        self.tail.drain(..cut);
+                        self.has_flushed = true;
+                        self.last_seam_scan_pos = 0;
+                    }
+                    Err(e) => {
+                        self.tail.truncate(old_tail_len);
+                        self.confirmed_tokens = old_confirmed;
+                        self.has_flushed = old_has_flushed;
+                        self.last_seam_scan_pos = old_scan_pos;
+                        self.cached_total = old_cached;
+                        return Err(e);
+                    }
+                }
+            } else {
+                self.last_seam_scan_pos = max_cut;
             }
         }
-        let total = self.compute_tokens(counter)?;
+        let total = match self.compute_tokens(counter) {
+            Ok(t) => t,
+            Err(e) => {
+                // Only roll back tail if we did not flush; if a flush occurred, compute_tokens
+                // can only fail if the engine itself errors mid-stream.
+                if !self.has_flushed || self.has_flushed == old_has_flushed {
+                    self.tail.truncate(old_tail_len);
+                    self.confirmed_tokens = old_confirmed;
+                    self.last_seam_scan_pos = old_scan_pos;
+                    self.cached_total = old_cached;
+                }
+                return Err(e);
+            }
+        };
+        if account_stats {
+            self.total_bytes = self.total_bytes.saturating_add(delta.len() as u64);
+            self.chunk_count = self.chunk_count.saturating_add(1);
+        }
         self.cached_total = Some(total);
         Ok(total)
     }
@@ -47,7 +206,7 @@ impl StreamState {
         } else {
             counter.count_stream_segment(&self.tail, !self.has_flushed, true)?
         };
-        Ok(self.confirmed_tokens + pending)
+        Ok(self.confirmed_tokens.saturating_add(pending))
     }
 
     fn tokens(&self, counter: &Counter) -> Result<u64, Error> {
@@ -66,6 +225,17 @@ impl StreamState {
         })
     }
 
+    fn finish_count(&mut self, counter: &Counter) -> Result<Count, Error> {
+        if self.pending_utf8_len > 0 {
+            return Err(Error::Invalid(
+                "stream ended with an incomplete UTF-8 byte sequence".into(),
+            ));
+        }
+        let count = self.count(counter)?;
+        self.finished = true;
+        Ok(count)
+    }
+
     fn estimate_output_cost(
         &self,
         counter: &Counter,
@@ -74,6 +244,23 @@ impl StreamState {
         let output = self.tokens(counter)?;
         counter.estimate_cost(
             &Usage {
+                output,
+                ..Default::default()
+            },
+            sheet,
+        )
+    }
+
+    fn estimate_cost_with_input(
+        &self,
+        counter: &Counter,
+        input_tokens: u64,
+        sheet: Option<&PriceSheet>,
+    ) -> Result<CostEstimate, Error> {
+        let output = self.tokens(counter)?;
+        counter.estimate_cost(
+            &Usage {
+                input: input_tokens,
                 output,
                 ..Default::default()
             },
@@ -102,6 +289,12 @@ impl<'a> StreamCounter<'a> {
         self.state.push(self.counter, delta)
     }
 
+    /// Append raw UTF-8 bytes from a chunked SSE / HTTP stream, safely buffering multi-byte
+    /// UTF-8 scalars split across packet boundaries.
+    pub fn push_bytes(&mut self, bytes: &[u8]) -> Result<u64, Error> {
+        self.state.push_bytes(self.counter, bytes)
+    }
+
     /// Current cumulative token count (confirmed flushed segments + active tail).
     pub fn tokens(&self) -> Result<u64, Error> {
         self.state.tokens(self.counter)
@@ -119,14 +312,36 @@ impl<'a> StreamCounter<'a> {
         usize::try_from(self.state.chunk_count).unwrap_or(usize::MAX)
     }
 
-    /// Finalize the stream and return a [`Count`] with the counter's quality & method.
-    pub fn finish(self) -> Result<Count, Error> {
+    /// Clear all buffered stream state so this counter can be reused for another response.
+    pub fn reset(&mut self) {
+        self.state.reset();
+    }
+
+    /// Non-consuming snapshot of the current streaming [`Count`].
+    pub fn snapshot(&self) -> Result<Count, Error> {
         self.state.count(self.counter)
     }
 
-    /// Estimate accrued output cost so far against a price sheet.
+    /// Finalize the stream and return a [`Count`] with the counter's quality & method.
+    pub fn finish(mut self) -> Result<Count, Error> {
+        self.state.finish_count(self.counter)
+    }
+
+    /// Estimate accrued output cost so far against a price sheet (output tokens only).
     pub fn estimate_output_cost(&self, sheet: Option<&PriceSheet>) -> Result<CostEstimate, Error> {
         self.state.estimate_output_cost(self.counter, sheet)
+    }
+
+    /// Estimate total accrued cost (including long-context output tiers triggered by prompt
+    /// `input_tokens`) against a price sheet. The output-only component is available under
+    /// `estimate.trillionths_usd["output"]`.
+    pub fn estimate_cost_with_input(
+        &self,
+        input_tokens: u64,
+        sheet: Option<&PriceSheet>,
+    ) -> Result<CostEstimate, Error> {
+        self.state
+            .estimate_cost_with_input(self.counter, input_tokens, sheet)
     }
 }
 
@@ -147,6 +362,12 @@ impl OwnedStreamCounter {
     /// Append a streamed UTF-8 delta and return the current cumulative token count.
     pub fn push(&mut self, delta: &str) -> Result<u64, Error> {
         self.state.push(&self.counter, delta)
+    }
+
+    /// Append raw UTF-8 bytes from a chunked SSE / HTTP stream, safely buffering multi-byte
+    /// UTF-8 scalars split across packet boundaries.
+    pub fn push_bytes(&mut self, bytes: &[u8]) -> Result<u64, Error> {
+        self.state.push_bytes(&self.counter, bytes)
     }
 
     /// Current cumulative token count (confirmed flushed segments + active tail).
@@ -178,19 +399,41 @@ impl OwnedStreamCounter {
         self.state.chunk_count
     }
 
+    /// Clear all buffered stream state so this counter can be reused for another response.
+    pub fn reset(&mut self) {
+        self.state.reset();
+    }
+
     /// Non-consuming snapshot of the current streaming [`Count`].
     pub fn snapshot(&self) -> Result<Count, Error> {
         self.state.count(&self.counter)
     }
 
-    /// Finalize the stream and return the final [`Count`].
-    pub fn finish(self) -> Result<Count, Error> {
-        self.state.count(&self.counter)
+    /// Finalize in place (used by FFI/WASM bindings to seal the stream against further pushes).
+    #[cfg(any(feature = "ffi", feature = "wasm", feature = "wasm-slim"))]
+    pub(crate) fn finish_in_place(&mut self) -> Result<Count, Error> {
+        self.state.finish_count(&self.counter)
     }
 
-    /// Estimate accrued output cost so far against a price sheet.
+    /// Finalize the stream and return the final [`Count`].
+    pub fn finish(mut self) -> Result<Count, Error> {
+        self.state.finish_count(&self.counter)
+    }
+
+    /// Estimate accrued output cost so far against a price sheet (output tokens only).
     pub fn estimate_output_cost(&self, sheet: Option<&PriceSheet>) -> Result<CostEstimate, Error> {
         self.state.estimate_output_cost(&self.counter, sheet)
+    }
+
+    /// Estimate total accrued cost (including long-context output tiers triggered by prompt
+    /// `input_tokens`) against a price sheet.
+    pub fn estimate_cost_with_input(
+        &self,
+        input_tokens: u64,
+        sheet: Option<&PriceSheet>,
+    ) -> Result<CostEstimate, Error> {
+        self.state
+            .estimate_cost_with_input(&self.counter, input_tokens, sheet)
     }
 }
 

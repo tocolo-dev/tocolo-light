@@ -461,6 +461,10 @@ pub struct VocabCore {
     /// Sorted lengths of the pure-newline pieces; coins for the
     /// trailing-newline ladder, where nothing else can match.
     newline_ladder: Vec<u32>,
+    /// True if any piece in the vocabulary contains `'\n'` immediately followed by
+    /// a word-opening marker (`BOW`, `SHIFT`, `CAPS`). When false, `<alnum>\n<ascii-letter>`
+    /// is a mathematically proven zero-crossing boundary for streaming and chunking.
+    nl_crosses_word: bool,
     floor: ByteFloor,
 }
 
@@ -495,6 +499,7 @@ impl VocabCore {
         let mut builder = Builder::new(piece_count as usize);
         let mut unit_pieces = Vec::new();
         let mut newline_ladder = Vec::new();
+        let mut nl_crosses_word = false;
         let mut scratch: Vec<u8> = Vec::with_capacity(64);
         for _ in 0..piece_count {
             let shared = cur.varint();
@@ -511,6 +516,15 @@ impl VocabCore {
                 std::str::from_utf8(&scratch).is_ok(),
                 "ctok piece should be UTF-8"
             );
+            if scratch.windows(2).any(|w| {
+                w[0] == b'\n'
+                    && matches!(
+                        w[1],
+                        super::constants::BOW | super::constants::SHIFT | super::constants::CAPS
+                    )
+            }) {
+                nl_crosses_word = true;
+            }
             if scratch.iter().all(|&b| b == b'\n') {
                 newline_ladder.push(scratch.len() as u32);
             }
@@ -540,8 +554,13 @@ impl VocabCore {
             vocab: builder.freeze(),
             unit_pieces,
             newline_ladder,
+            nl_crosses_word,
             floor: ByteFloor { tokens, max_len },
         }
+    }
+
+    pub const fn nl_crosses_word(&self) -> bool {
+        self.nl_crosses_word
     }
 
     /// One character standing where the vocabulary covers nothing: markers and

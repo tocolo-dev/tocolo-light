@@ -3,10 +3,10 @@ use crate::{Artifact, Counter, Engine, Error, Options, load_tokenizer};
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, RwLock},
 };
 
-#[derive(Hash, Eq, PartialEq)]
+#[derive(Hash, Eq, PartialEq, Clone, Copy)]
 struct Key {
     digest: &'static str,
     format: Option<&'static str>,
@@ -15,14 +15,26 @@ struct Key {
     ordinary_vocab_size: Option<u32>,
 }
 
+impl Key {
+    fn from_pin(pin: &'static Artifact) -> Self {
+        Self {
+            digest: &pin.sha256,
+            format: pin.format.as_deref(),
+            chunking: pin.chunking.as_deref(),
+            pattern: pin.pattern.as_deref(),
+            ordinary_vocab_size: pin.ordinary_vocab_size,
+        }
+    }
+}
+
 type Slot = Mutex<Option<Arc<Engine>>>;
 
 /// Reuses a verified in-memory snapshot for the lifetime of this pool.
-/// Create a new pool to pick up repairs or changes in the cache directory.
-/// Missing files and failed loads are never cached.
+/// Create a new pool (or call [`CounterPool::evict`] / [`CounterPool::clear`]) to pick up repairs
+/// or changes in the cache directory. Missing files and failed loads are never cached.
 pub struct CounterPool {
     directory: PathBuf,
-    engines: Mutex<HashMap<Key, Arc<Slot>>>,
+    engines: RwLock<HashMap<Key, Arc<Slot>>>,
 }
 
 impl CounterPool {
@@ -30,7 +42,7 @@ impl CounterPool {
     pub fn new(directory: impl AsRef<Path>) -> Self {
         Self {
             directory: directory.as_ref().to_owned(),
-            engines: Mutex::default(),
+            engines: RwLock::default(),
         }
     }
 
@@ -44,6 +56,54 @@ impl CounterPool {
             },
             Some(self),
         )
+    }
+
+    /// Number of verified tokenizer engines currently resident in this pool.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        let map = self.engines.read().unwrap_or_else(|e| e.into_inner());
+        map.values()
+            .filter(|slot| slot.lock().unwrap_or_else(|e| e.into_inner()).is_some())
+            .count()
+    }
+
+    /// True when no tokenizer engines are currently cached in this pool.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// Eagerly load and verify the tokenizers for `model_ids` into this pool.
+    pub fn preload(&self, model_ids: &[&str], exact_text: bool) -> Result<(), Error> {
+        for &id in model_ids {
+            let _ = self.open(id, exact_text)?;
+        }
+        Ok(())
+    }
+
+    /// Evict the cached engine backing `model_id`, if present. Returns `true` if an entry was
+    /// removed; counters already opened remain valid because they hold their own `Arc`.
+    pub fn evict(&self, model_id: &str) -> Result<bool, Error> {
+        let (model, _) = crate::catalog::resolve_model(model_id)
+            .ok_or_else(|| Error::UnknownModel(model_id.into()))?;
+        let Some(repo) = model.artifact.as_deref() else {
+            return Ok(false);
+        };
+        let Some(pin) = crate::artifact(repo) else {
+            return Ok(false);
+        };
+        let key = Key::from_pin(pin);
+        let mut map = self.engines.write().unwrap_or_else(|e| e.into_inner());
+        Ok(map.remove(&key).is_some())
+    }
+
+    /// Evict all cached tokenizer engines from this pool. Existing [`Counter`] instances remain
+    /// valid until dropped.
+    pub fn clear(&self) {
+        self.engines
+            .write()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
     }
 
     /// Compare raw text across pooled candidate models for token count, context fit, and cost.
@@ -81,23 +141,22 @@ impl CounterPool {
         repo: &str,
         pin: &'static Artifact,
     ) -> Result<Option<Arc<Engine>>, Error> {
-        let key = Key {
-            digest: &pin.sha256,
-            format: pin.format.as_deref(),
-            chunking: pin.chunking.as_deref(),
-            pattern: pin.pattern.as_deref(),
-            ordinary_vocab_size: pin.ordinary_vocab_size,
+        let key = Key::from_pin(pin);
+        let slot = {
+            let map = self.engines.read().unwrap_or_else(|e| e.into_inner());
+            map.get(&key).cloned()
         };
-        let slot = self
-            .engines
-            .lock()
-            .map_err(|_| Error::Artifact("tokenizer pool lock poisoned".into()))?
-            .entry(key)
-            .or_default()
-            .clone();
-        let mut engine = slot
-            .lock()
-            .map_err(|_| Error::Artifact("tokenizer load lock poisoned".into()))?;
+        let slot = match slot {
+            Some(s) => s,
+            None => self
+                .engines
+                .write()
+                .unwrap_or_else(|e| e.into_inner())
+                .entry(key)
+                .or_default()
+                .clone(),
+        };
+        let mut engine = slot.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(cached) = engine.as_ref() {
             return Ok(Some(Arc::clone(cached)));
         }
