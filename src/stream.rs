@@ -388,12 +388,14 @@ impl OwnedStreamCounter {
     }
 
     /// Total UTF-8 bytes pushed into this stream so far as `u64` (avoids 4 GiB saturation on 32-bit targets).
+    #[cfg(any(feature = "ffi", feature = "wasm", feature = "wasm-slim"))]
     #[must_use]
     pub(crate) fn total_bytes_u64(&self) -> u64 {
         self.state.total_bytes
     }
 
     /// Number of non-empty deltas pushed into this stream so far as `u64`.
+    #[cfg(any(feature = "ffi", feature = "wasm", feature = "wasm-slim"))]
     #[must_use]
     pub(crate) fn chunk_count_u64(&self) -> u64 {
         self.state.chunk_count
