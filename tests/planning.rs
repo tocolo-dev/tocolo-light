@@ -1816,3 +1816,68 @@ fn wave2_regressions_catalog_pricing_requests_video_and_contractions() {
         );
     }
 }
+
+#[test]
+fn wave3_regressions_custom_tiktoken_replace_regex_noexpand() {
+    use lexcount::CustomFormat;
+
+    // 1. BUG-42: Rank u32::MAX sentinel is rejected cleanly instead of hanging/corrupting RankTable.
+    let bad_rank = format!("YQ== {}\n", u32::MAX);
+    assert!(
+        Counter::from_tokenizer_bytes(
+            "bad-rank",
+            CustomFormat::Tiktoken {
+                pattern: r"\w+".into()
+            },
+            bad_rank.as_bytes()
+        )
+        .is_err()
+    );
+
+    // 2. BUG-42: Custom Tiktoken with distinct patterns on same rank bytes get distinct text_method()
+    // (avoiding memoized_count cache collisions) and accept ChatRequest with matching custom model ID.
+    let ranks = "YQ== 0\nYg== 1\nIA== 2\n";
+    let c1 = Counter::from_tokenizer_bytes(
+        "my-custom-tok",
+        CustomFormat::Tiktoken {
+            pattern: r"[a-z]+".into(),
+        },
+        ranks.as_bytes(),
+    )
+    .unwrap();
+    let c2 = Counter::from_tokenizer_bytes(
+        "my-custom-tok",
+        CustomFormat::Tiktoken {
+            pattern: r"[a-z]".into(),
+        },
+        ranks.as_bytes(),
+    )
+    .unwrap();
+    assert_ne!(c1.text_method(), c2.text_method());
+    let chat_req: lexcount::ChatRequest = serde_json::from_str(
+        r#"{"model":"my-custom-tok","messages":[{"role":"user","content":"ab"}]}"#,
+    )
+    .unwrap();
+    assert!(c1.chat(&chat_req).is_ok());
+
+    // 3. BUG-42: NormStep::ReplaceRegex uses literal replacement (NoExpand), not `$0` capture expansion.
+    let replace_noexpand = r#"{
+        "version": "1.0",
+        "added_tokens": [],
+        "normalizer": {"type": "Replace", "pattern": {"Regex": "foo"}, "content": "$0"},
+        "pre_tokenizer": null,
+        "model": {
+            "type": "BPE",
+            "vocab": {"<unk>": 0, "$": 1, "0": 2, "f": 3, "o": 4},
+            "merges": []
+        }
+    }"#;
+    let re_c = Counter::from_tokenizer_bytes(
+        "replace-noexpand",
+        CustomFormat::HuggingFaceJson,
+        replace_noexpand.as_bytes(),
+    )
+    .unwrap();
+    // "foo" -> literal "$0" = 2 tokens ("$", "0"), NOT "foo" = 3 tokens ("f", "o", "o").
+    assert_eq!(re_c.text_tokens("foo").unwrap(), 2);
+}

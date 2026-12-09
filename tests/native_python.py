@@ -398,3 +398,13 @@ assert (
     lc_cache._artifact_download_url("custom/repo", {"url": "https://example.com/tok.json"})
     == "https://example.com/tok.json"
 )
+# BUG-47: truthy int exact_text=256 coerces to True, and closed CounterPool reports "closed pool".
+with Counter("gpt-4o", exact_text=256) as c256:
+    assert c256.text("hello")["tokens"] == 1
+pool_closed = CounterPool(tempfile.gettempdir())
+pool_closed.close()
+try:
+    pool_closed.open("gpt-4o")
+    raise AssertionError("expected closed pool error")
+except ValueError as exc:
+    assert "closed pool" in str(exc), f"unexpected error: {exc}"

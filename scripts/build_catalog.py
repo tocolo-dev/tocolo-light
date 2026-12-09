@@ -1,6 +1,7 @@
 """Rebuild the shipped registry from a models.dev api.json snapshot and reviewed pins."""
 
 import json
+import math
 import sys
 from decimal import Decimal
 from hashlib import sha256
@@ -25,8 +26,8 @@ providers = [
 ]
 raw_snapshot = Path(sys.argv[1]).read_bytes()
 snapshot = json.loads(raw_snapshot)
-pins = json.loads((ROOT / "data/artifacts.json").read_text())
-text_mappings = json.loads((ROOT / "data/text_mappings.json").read_text())
+pins = json.loads((ROOT / "data/artifacts.json").read_text(encoding="utf-8"))
+text_mappings = json.loads((ROOT / "data/text_mappings.json").read_text(encoding="utf-8"))
 models = {}
 
 # Explicit reviewed mappings keep future snapshots on the proxy until verified.
@@ -109,8 +110,8 @@ def add(model, provider, task="generation", date=None, artifact=None):
             or model.endswith("-5")
             else "claude_standard"
         )
-        # 4.5 dated snapshots also contain "-5-" across the version/date boundary.
-        if "-4-5" in model:
+        # 3.5 and 4.5 models/dated snapshots also contain "-5-" or end with "-5".
+        if "-3-5" in model or "-4-5" in model:
             vision = "claude_standard"
     pdf = (
         "claude"
@@ -290,15 +291,8 @@ for name, model in models.items():
         model.setdefault("vision", "gemini_tiled")
         if "-image" not in name:
             model.setdefault("pdf", "gemini25")
-    elif name in (
-        "gemma-4-26b-a4b-it",
-        "gemma-4-31b-it",
-        "google/gemma-4-12B-it",
-        "google/gemma-4-31B-it",
-        "google/gemma-4-E2B-it",
-        "google/gemma-4-E4B-it",
-    ):
-        model.setdefault("vision", "gemma_vision")
+    elif name.startswith(("gemma-4-", "google/gemma-4-")):
+        model.setdefault("vision", "gemma4")
     elif name in (
         "qwen-vl-ocr",
         "qwen3-vl-30b-a3b",
@@ -313,6 +307,19 @@ for name, model in models.items():
         "qwen3.8-omni-flash-realtime",
     ):
         model.setdefault("vision", "qwen_vl28")
+    elif name.startswith(
+        (
+            "Qwen/Qwen3.5-",
+            "Qwen/Qwen3.8-",
+            "Qwen/Qwen4-",
+            "qwen3.5-",
+            "qwen3.8-",
+            "qwen4-",
+        )
+    ) and "omni" not in name.lower():
+        model.setdefault("vision", "qwen_vl32")
+    elif name == "mistralai/Devstral-Small-2-24B-Instruct-2512":
+        model.setdefault("vision", "mistral_1540")
     elif name in (
         "meta-llama/Llama-4-Maverick-17B-128E-Instruct",
         "meta-llama/Llama-4-Scout-17B-16E-Instruct",
@@ -405,15 +412,25 @@ for name, model in models.items():
             ("reasoning", "long_reasoning"),
         )
 
+        def is_number(val):
+            return isinstance(val, (int, float)) and not isinstance(val, bool)
+
         def scale_micro(val):
+            if not is_number(val) or not math.isfinite(val):
+                return None
             dec = Decimal(str(val)) * 1_000_000
             if dec >= 0 and dec == dec.to_integral_value():
                 return int(dec)
             return None
 
+        # Process explicit `tiers` before legacy `context_over_200k` regardless of JSON key order.
+        ordered_cost = sorted(
+            cost.items(),
+            key=lambda kv: 0 if kv[0] == "tiers" else (2 if kv[0] == "context_over_200k" else 1),
+        )
         has_exact_tier = False
-        for k, v in cost.items():
-            if k in fields and isinstance(v, (int, float)):
+        for k, v in ordered_cost:
+            if k in fields and is_number(v):
                 micro = scale_micro(v)
                 if micro is None:
                     ok = False
@@ -427,7 +444,7 @@ for name, model in models.items():
                         if isinstance(t, dict)
                         and isinstance(t.get("tier"), dict)
                         and t["tier"].get("type") == "context"
-                        and isinstance(t["tier"].get("size"), int)
+                        and type(t["tier"].get("size")) is int
                         and t["tier"]["size"] > 0
                     ],
                     key=lambda t: t["tier"]["size"],
@@ -437,7 +454,7 @@ for name, model in models.items():
                     scaled["long_context_threshold"] = chosen["tier"]["size"]
                     has_exact_tier = True
                     for sub_k, dest_k in long_fields:
-                        if sub_k in chosen and isinstance(chosen[sub_k], (int, float)):
+                        if sub_k in chosen and is_number(chosen[sub_k]):
                             micro = scale_micro(chosen[sub_k])
                             if micro is None:
                                 ok = False
@@ -450,7 +467,7 @@ for name, model in models.items():
                     for chosen in ctx_tiers:
                         entry = {"threshold": chosen["tier"]["size"]}
                         for sub_k, _ in long_fields:
-                            if sub_k in chosen and isinstance(chosen[sub_k], (int, float)):
+                            if sub_k in chosen and is_number(chosen[sub_k]):
                                 micro = scale_micro(chosen[sub_k])
                                 if micro is None:
                                     ok = False
@@ -467,7 +484,7 @@ for name, model in models.items():
                 if not has_exact_tier:
                     scaled["long_context_threshold"] = 200_000
                     for sub_k, dest_k in long_fields:
-                        if sub_k in v and isinstance(v[sub_k], (int, float)):
+                        if sub_k in v and is_number(v[sub_k]):
                             micro = scale_micro(v[sub_k])
                             if micro is None:
                                 ok = False
@@ -488,9 +505,11 @@ for name, model in models.items():
         },
         indent=2,
     )
-    + "\n"
+    + "\n",
+    encoding="utf-8",
 )
 
 (ROOT / "data/models.json").write_text(
-    json.dumps(sorted(models.values(), key=lambda m: m["id"]), indent=2) + "\n"
+    json.dumps(sorted(models.values(), key=lambda m: m["id"]), indent=2) + "\n",
+    encoding="utf-8",
 )

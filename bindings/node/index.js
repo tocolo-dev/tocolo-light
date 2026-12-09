@@ -181,7 +181,7 @@ export class StreamCounter {
     return read(this.#api, this.#api.streamStats(this.#live()));
   }
   cost(prices) {
-    const json = prices === undefined ? null : JSON.stringify(prices);
+    const json = prices == null ? null : JSON.stringify(prices);
     return read(this.#api, this.#api.streamCost(this.#live(), json));
   }
   finish() {
@@ -205,7 +205,7 @@ export class Counter {
     if (model.includes('\0') || cache?.includes('\0')) throw new Error('model and cache must be NUL-free');
     this.#api = shared?.api ?? native(library);
     const out = [shared?.handle ?? null];
-    const error = shared ? null : this.#api.open(model, cache, Number(exactText), out);
+    const error = shared ? null : this.#api.open(model, cache, Number(Boolean(exactText)), out);
     if (error) read(this.#api, error);
     this.#handle = out[0];
     finalizer.register(this, { close: this.#api.close, handle: this.#handle }, this);

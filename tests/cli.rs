@@ -512,4 +512,46 @@ fn profile_and_count_dir_commands() {
     assert!(emb_out.status.success());
     let ev: Value = serde_json::from_slice(&emb_out.stdout).unwrap();
     assert_eq!(ev["total_input_tokens"], 2);
+
+    // Wave 3: .gitignore escaping (`\#`, `\ `, `[!a]`, `[[...slug]]`), enclosing parent .gitignore,
+    // `--ext ""` rejection, and `compare` `text` + `--file` conflict rejection.
+    let repo_dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(repo_dir.path().join(".git")).unwrap();
+    std::fs::write(
+        repo_dir.path().join(".gitignore"),
+        "\\#hash.txt\nignored_from_parent.txt\n[!a].txt\n[[...slug]]\n",
+    )
+    .unwrap();
+    let sub = repo_dir.path().join("sub");
+    std::fs::create_dir(&sub).unwrap();
+    std::fs::write(sub.join("#hash.txt"), "should be ignored").unwrap();
+    std::fs::write(sub.join("ignored_from_parent.txt"), "should be ignored too").unwrap();
+    std::fs::write(sub.join("a.txt"), "kept").unwrap();
+    std::fs::write(sub.join("b.txt"), "ignored by [!a].txt").unwrap();
+    let sub_out = cmd()
+        .args(["count-dir", "gpt-4o"])
+        .arg(&sub)
+        .output()
+        .unwrap();
+    assert!(sub_out.status.success());
+    let sv: Value = serde_json::from_slice(&sub_out.stdout).unwrap();
+    assert_eq!(
+        sv["files_counted"], 1,
+        "expected only a.txt counted, got {sv}"
+    );
+
+    let empty_ext = cmd()
+        .args(["count-dir", "gpt-4o"])
+        .arg(&sub)
+        .args(["--ext", ""])
+        .output()
+        .unwrap();
+    assert!(!empty_ext.status.success());
+
+    let conflict_cmp = cmd()
+        .args(["compare", "gpt-4o", "inline text", "--file"])
+        .arg(sub.join("a.txt"))
+        .output()
+        .unwrap();
+    assert!(!conflict_cmp.status.success());
 }

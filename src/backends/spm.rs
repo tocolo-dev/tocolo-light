@@ -1616,6 +1616,11 @@ fn has_identity_space_normalizer(bytes: &[u8]) -> Result<bool, Error> {
                     (3, 0) => add_dummy_prefix = read_varint(sub, &mut spos)? != 0,
                     (4, 0) => remove_extra_whitespaces = read_varint(sub, &mut spos)? != 0,
                     (5, 0) => escape_whitespaces = read_varint(sub, &mut spos)? != 0,
+                    (6, 2) => {
+                        if !read_bytes(sub, &mut spos)?.is_empty() {
+                            has_charsmap = true;
+                        }
+                    }
                     _ => skip_wire(sub, &mut spos, swire)?,
                 }
             }

@@ -1,9 +1,10 @@
 /// <reference lib="esnext.disposable" />
 export type AudioDirection = 'input' | 'output';
 export type Detail = 'auto' | 'high' | 'low' | 'original';
+export type Quality = 'exact' | 'formula' | 'estimate';
 export interface Calibration {model:string;method:string;observed_tokens:number;proxy_tokens:number}
-export interface Count { tokens: number; quality: 'exact' | 'formula' | 'estimate'; method: string }
-export interface PdfCount { tokens: number; quality: 'estimate' | 'formula'; pages: number; extracted_text: Count | null; visual_allowance: number }
+export interface Count { tokens: number; quality: Quality; method: string }
+export interface PdfCount { tokens: number; quality: 'estimate' | 'formula'; pages: number; extracted_text: Count | null; visual_allowance: number; scanned_warning: boolean }
 export interface ModelLimits { context_window?: number | null; max_input_tokens?: number | null; max_output_tokens?: number | null }
 export type Limits = ModelLimits;
 export interface ContextCheck { fits: boolean | null; remaining_context: number | null; context_overflow: number | null; input_overflow: number; output_overflow: number }
@@ -50,7 +51,7 @@ export interface CountBreakdown { text: number; framing: number; tools: number; 
 export type TrimStrategy = 'drop_oldest' | 'keep_first_and_last';
 export interface TrimOptions { maxTokens: number; reservedOutput?: number; strategy?: TrimStrategy; preserveToolPairs?: boolean; truncateLast?: boolean }
 export interface TrimResult { request: Record<string, unknown>; count: RequestCount; dropped_messages: number; truncated_last: boolean }
-export interface RequestCount { total: number; quality: 'exact' | 'formula' | 'estimate'; method: string; breakdown: CountBreakdown; warnings?: string[] }
+export interface RequestCount { total: number; quality: Quality; method: string; breakdown: CountBreakdown; cached_input_tokens?: number | null; warnings?: string[] }
 export interface BatchPlanner { max_tokens: number; max_items: number; overhead_tokens?: number }
 export type Planner = BatchPlanner;
 export type BatchOrder = 'input' | 'first_fit_decreasing';

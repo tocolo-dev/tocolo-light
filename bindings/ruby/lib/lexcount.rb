@@ -9,35 +9,59 @@ module Lexcount
   class Error < StandardError; end
 
   module Native
+    VOIDP_PACK = Fiddle::SIZEOF_VOIDP == 8 ? "Q" : "L"
+    SIZE_T_PACK = Fiddle::SIZEOF_SIZE_T == 8 ? "Q*" : "L*"
+    U64_PACK = "Q"
+    U64_ARRAY_PACK = "Q*"
+
+    @cache_mutex = Mutex.new
+    @cache = {}
+
     def self.load(library = nil)
       path = library || ENV["LEXCOUNT_LIBRARY"] || ENV["LEXCOUNT_LIB"] || default_library_path
       path = File.expand_path(path) if File.exist?(path)
-      lib = Fiddle.dlopen(path)
-      {
-        abi_version: Fiddle::Function.new(lib["lexcount_v2_abi_version"], [], -Fiddle::TYPE_INT),
-        open: Fiddle::Function.new(lib["lexcount_v2_open"], [Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP, Fiddle::TYPE_CHAR, Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
-        close: Fiddle::Function.new(lib["lexcount_v2_close"], [Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOID),
-        counter_info: Fiddle::Function.new(lib["lexcount_v2_counter_info"], [Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
-        count: Fiddle::Function.new(lib["lexcount_v2_count"], [Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
-        text_tokens: Fiddle::Function.new(lib["lexcount_v2_text_tokens"], [Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP, Fiddle::TYPE_SIZE_T, Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
-        text_batch: Fiddle::Function.new(lib["lexcount_v2_text_batch"], [Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP, Fiddle::TYPE_SIZE_T, Fiddle::TYPE_VOIDP, Fiddle::TYPE_SIZE_T, Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
-        compare: Fiddle::Function.new(lib["lexcount_v2_compare"], [Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
-        pool_new: Fiddle::Function.new(lib["lexcount_v2_pool_new"], [Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
-        pool_open: Fiddle::Function.new(lib["lexcount_v2_pool_open"], [Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP, Fiddle::TYPE_CHAR, Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
-        pool_compare: Fiddle::Function.new(lib["lexcount_v2_pool_compare"], [Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
-        pool_close: Fiddle::Function.new(lib["lexcount_v2_pool_close"], [Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOID),
-        stream_new: Fiddle::Function.new(lib["lexcount_v2_stream_new"], [Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
-        stream_push: Fiddle::Function.new(lib["lexcount_v2_stream_push"], [Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP, Fiddle::TYPE_SIZE_T, Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
-        stream_tokens: Fiddle::Function.new(lib["lexcount_v2_stream_tokens"], [Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
-        stream_stats: Fiddle::Function.new(lib["lexcount_v2_stream_stats"], [Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
-        stream_cost: Fiddle::Function.new(lib["lexcount_v2_stream_cost"], [Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
-        stream_finish: Fiddle::Function.new(lib["lexcount_v2_stream_finish"], [Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
-        stream_close: Fiddle::Function.new(lib["lexcount_v2_stream_close"], [Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOID),
-        models: Fiddle::Function.new(lib["lexcount_v2_models"], [], Fiddle::TYPE_VOIDP),
-        model_info: Fiddle::Function.new(lib["lexcount_v2_model_info"], [Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
-        artifacts: Fiddle::Function.new(lib["lexcount_v2_artifacts"], [], Fiddle::TYPE_VOIDP),
-        free: Fiddle::Function.new(lib["lexcount_v2_free"], [Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOID)
-      }
+      @cache_mutex.synchronize do
+        return @cache[path] if @cache.key?(path)
+
+        lib = Fiddle.dlopen(path)
+        abi_fn = Fiddle::Function.new(lib["lexcount_v2_abi_version"], [], -Fiddle::TYPE_INT)
+        ver = abi_fn.call
+        raise Error, "incompatible lexcount ABI version: expected 2, got #{ver}" unless ver == 2
+
+        @cache[path] = {
+          _lib: lib,
+          abi_version: abi_fn,
+          open: Fiddle::Function.new(lib["lexcount_v2_open"], [Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP, -Fiddle::TYPE_CHAR, Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
+          close: Fiddle::Function.new(lib["lexcount_v2_close"], [Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOID),
+          counter_info: Fiddle::Function.new(lib["lexcount_v2_counter_info"], [Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
+          count: Fiddle::Function.new(lib["lexcount_v2_count"], [Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
+          text_tokens: Fiddle::Function.new(lib["lexcount_v2_text_tokens"], [Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP, Fiddle::TYPE_SIZE_T, Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
+          text_batch: Fiddle::Function.new(lib["lexcount_v2_text_batch"], [Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP, Fiddle::TYPE_SIZE_T, Fiddle::TYPE_VOIDP, Fiddle::TYPE_SIZE_T, Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
+          compare: Fiddle::Function.new(lib["lexcount_v2_compare"], [Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
+          pool_new: Fiddle::Function.new(lib["lexcount_v2_pool_new"], [Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
+          pool_open: Fiddle::Function.new(lib["lexcount_v2_pool_open"], [Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP, -Fiddle::TYPE_CHAR, Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
+          pool_compare: Fiddle::Function.new(lib["lexcount_v2_pool_compare"], [Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
+          pool_close: Fiddle::Function.new(lib["lexcount_v2_pool_close"], [Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOID),
+          stream_new: Fiddle::Function.new(lib["lexcount_v2_stream_new"], [Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
+          stream_push: Fiddle::Function.new(lib["lexcount_v2_stream_push"], [Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP, Fiddle::TYPE_SIZE_T, Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
+          stream_tokens: Fiddle::Function.new(lib["lexcount_v2_stream_tokens"], [Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
+          stream_stats: Fiddle::Function.new(lib["lexcount_v2_stream_stats"], [Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
+          stream_cost: Fiddle::Function.new(lib["lexcount_v2_stream_cost"], [Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
+          stream_finish: Fiddle::Function.new(lib["lexcount_v2_stream_finish"], [Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
+          stream_close: Fiddle::Function.new(lib["lexcount_v2_stream_close"], [Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOID),
+          models: Fiddle::Function.new(lib["lexcount_v2_models"], [], Fiddle::TYPE_VOIDP),
+          model_info: Fiddle::Function.new(lib["lexcount_v2_model_info"], [Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
+          artifacts: Fiddle::Function.new(lib["lexcount_v2_artifacts"], [], Fiddle::TYPE_VOIDP),
+          free: Fiddle::Function.new(lib["lexcount_v2_free"], [Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOID)
+        }
+      end
+    end
+
+    def self.cstr(str, label = "string")
+      utf8 = str.to_s.encode("UTF-8")
+      raise Error, "#{label} must not contain NUL bytes" if utf8.include?("\0")
+
+      utf8
     end
 
     def self.default_library_path
@@ -52,8 +76,11 @@ module Lexcount
     def self.read_json(api, ptr)
       raise Error, "lexcount returned NULL" if ptr.null?
 
-      raw = ptr.to_s
-      api[:free].call(ptr)
+      raw = begin
+        ptr.to_s
+      ensure
+        api[:free].call(ptr)
+      end
       parsed = JSON.parse(raw)
       if parsed.is_a?(Hash) && parsed.key?("error")
         raise Error, parsed["error"]
@@ -78,24 +105,49 @@ module Lexcount
         prices: prices
       }
       body[:cache] = cache unless cache.nil?
-      JSON.generate(body)
+      cstr(JSON.generate(body), "payload")
     end
   end
 
   module HandleLifecycle
-    def close
-      return unless @handle
+    def self.make_finalizer(api, close_sym, box, mutex)
+      proc do
+        handle = mutex.synchronize do
+          h = box[0]
+          box[0] = nil
+          h
+        end
+        api[close_sym].call(handle) if handle
+      end
+    end
 
-      @api[@close_sym].call(@handle)
-      @handle = nil
+    def init_handle(api, handle, close_sym, handle_kind)
+      @api = api
+      @close_sym = close_sym
+      @handle_kind = handle_kind
+      @mutex = Mutex.new
+      @handle_box = [handle]
+      ObjectSpace.define_finalizer(self, HandleLifecycle.make_finalizer(api, close_sym, @handle_box, @mutex))
+    end
+
+    def close
+      handle = @mutex.synchronize do
+        h = @handle_box[0]
+        @handle_box[0] = nil
+        h
+      end
+      @api[@close_sym].call(handle) if handle
     end
 
     private
 
-    def live
-      raise Error, "closed #{@handle_kind}" unless @handle
+    def with_handle
+      @mutex.synchronize do
+        h = @handle_box[0]
+        raise Error, "closed #{@handle_kind}" unless h
 
-      @handle
+        yield h
+      end
     end
   end
 
@@ -106,7 +158,7 @@ module Lexcount
 
   def self.model_info(id, library: nil)
     api = Native.load(library)
-    Native.read_json(api, api[:model_info].call(id.encode("UTF-8")))
+    Native.read_json(api, api[:model_info].call(Native.cstr(id, "model")))
   end
 
   def self.artifacts(library: nil)
@@ -130,45 +182,46 @@ module Lexcount
     include HandleLifecycle
 
     def initialize(api, handle)
-      @api = api
-      @handle = handle
-      @close_sym = :stream_close
-      @handle_kind = "stream"
+      init_handle(api, handle, :stream_close, "stream")
     end
 
     def push(delta)
       utf8 = delta.encode("UTF-8")
-      out = Fiddle::Pointer.malloc(8)
-      begin
-        err = @api[:stream_push].call(live, utf8.empty? ? Fiddle::NULL : Fiddle::Pointer[utf8], utf8.bytesize, out)
-        Native.check_err(@api, err)
-        out[0, 8].unpack1("Q<")
-      ensure
-        Fiddle.free(out)
+      with_handle do |h|
+        out = Fiddle::Pointer.malloc(8)
+        begin
+          err = @api[:stream_push].call(h, utf8.empty? ? Fiddle::NULL : Fiddle::Pointer[utf8], utf8.bytesize, out)
+          Native.check_err(@api, err)
+          out[0, 8].unpack1(Native::U64_PACK)
+        ensure
+          Fiddle.free(out)
+        end
       end
     end
 
     def tokens
-      out = Fiddle::Pointer.malloc(8)
-      begin
-        Native.check_err(@api, @api[:stream_tokens].call(live, out))
-        out[0, 8].unpack1("Q<")
-      ensure
-        Fiddle.free(out)
+      with_handle do |h|
+        out = Fiddle::Pointer.malloc(8)
+        begin
+          Native.check_err(@api, @api[:stream_tokens].call(h, out))
+          out[0, 8].unpack1(Native::U64_PACK)
+        ensure
+          Fiddle.free(out)
+        end
       end
     end
 
     def stats
-      Native.read_json(@api, @api[:stream_stats].call(live))
+      with_handle { |h| Native.read_json(@api, @api[:stream_stats].call(h)) }
     end
 
     def cost(prices: nil)
-      ptr = prices ? JSON.generate(prices) : Fiddle::NULL
-      Native.read_json(@api, @api[:stream_cost].call(live, ptr))
+      ptr = prices ? Native.cstr(JSON.generate(prices), "prices") : Fiddle::NULL
+      with_handle { |h| Native.read_json(@api, @api[:stream_cost].call(h, ptr)) }
     end
 
     def finish
-      Native.read_json(@api, @api[:stream_finish].call(live))
+      with_handle { |h| Native.read_json(@api, @api[:stream_finish].call(h)) }
     end
   end
 
@@ -188,59 +241,65 @@ module Lexcount
 
     def initialize(model, cache: nil, exact_text: false, library: nil, _api: nil, _handle: nil)
       if _api && _handle
-        @api = _api
-        @handle = _handle
+        api = _api
+        handle = _handle
       else
-        @api = Native.load(library)
+        api = Native.load(library)
+        m = Native.cstr(model, "model")
+        c = cache ? Native.cstr(cache, "cache") : Fiddle::NULL
         out = Fiddle::Pointer.malloc(Fiddle::SIZEOF_VOIDP)
         begin
-          err = @api[:open].call(model.encode("UTF-8"), cache ? cache.encode("UTF-8") : Fiddle::NULL, exact_text ? 1 : 0, out)
-          Native.check_err(@api, err)
-          @handle = Fiddle::Pointer.new(out[0, Fiddle::SIZEOF_VOIDP].unpack1(Fiddle::SIZEOF_VOIDP == 8 ? "Q<" : "L<"))
+          err = api[:open].call(m, c, exact_text ? 1 : 0, out)
+          Native.check_err(api, err)
+          handle = Fiddle::Pointer.new(out[0, Fiddle::SIZEOF_VOIDP].unpack1(Native::VOIDP_PACK))
         ensure
           Fiddle.free(out)
         end
       end
-      @close_sym = :close
-      @handle_kind = "counter"
-      info = Native.read_json(@api, @api[:counter_info].call(@handle))
+      init_handle(api, handle, :close, "counter")
+      info = with_handle { |h| Native.read_json(@api, @api[:counter_info].call(h)) }
       @quality = info["quality"]
       @method = info["method"]
     end
 
     def count(request)
-      Native.read_json(@api, @api[:count].call(live, JSON.generate(request)))
+      payload = Native.cstr(JSON.generate(request), "request")
+      with_handle { |h| Native.read_json(@api, @api[:count].call(h, payload)) }
     end
 
     def text(str)
       utf8 = str.encode("UTF-8")
-      out = Fiddle::Pointer.malloc(8)
-      begin
-        err = @api[:text_tokens].call(live, utf8.empty? ? Fiddle::NULL : Fiddle::Pointer[utf8], utf8.bytesize, out)
-        Native.check_err(@api, err)
-        { "tokens" => out[0, 8].unpack1("Q<"), "quality" => @quality, "method" => @method }
-      ensure
-        Fiddle.free(out)
+      with_handle do |h|
+        out = Fiddle::Pointer.malloc(8)
+        begin
+          err = @api[:text_tokens].call(h, utf8.empty? ? Fiddle::NULL : Fiddle::Pointer[utf8], utf8.bytesize, out)
+          Native.check_err(@api, err)
+          { "tokens" => out[0, 8].unpack1(Native::U64_PACK), "quality" => @quality, "method" => @method }
+        ensure
+          Fiddle.free(out)
+        end
       end
     end
 
     def text_batch(texts)
       items = texts.map { |s| s.encode("UTF-8") }
-      return [] if items.empty?
+      with_handle do |h|
+        return [] if items.empty?
 
-      joined = items.join
-      ends = []
-      acc = 0
-      items.each { |s| acc += s.bytesize; ends << acc }
-      ends_pack = ends.pack(Fiddle::SIZEOF_SIZE_T == 8 ? "Q<*" : "L<*")
-      out = Fiddle::Pointer.malloc(items.length * 8)
-      begin
-        data_ptr = joined.empty? ? Fiddle::NULL : Fiddle::Pointer[joined]
-        err = @api[:text_batch].call(live, data_ptr, joined.bytesize, Fiddle::Pointer[ends_pack], items.length, out)
-        Native.check_err(@api, err)
-        out[0, items.length * 8].unpack("Q<*")
-      ensure
-        Fiddle.free(out)
+        joined = items.join
+        ends = []
+        acc = 0
+        items.each { |s| acc += s.bytesize; ends << acc }
+        ends_pack = ends.pack(Native::SIZE_T_PACK)
+        out = Fiddle::Pointer.malloc(items.length * 8)
+        begin
+          data_ptr = joined.empty? ? Fiddle::NULL : Fiddle::Pointer[joined]
+          err = @api[:text_batch].call(h, data_ptr, joined.bytesize, Fiddle::Pointer[ends_pack], items.length, out)
+          Native.check_err(@api, err)
+          out[0, items.length * 8].unpack(Native::U64_ARRAY_PACK)
+        ensure
+          Fiddle.free(out)
+        end
       end
     end
 
@@ -343,12 +402,14 @@ module Lexcount
     end
 
     def stream
-      out = Fiddle::Pointer.malloc(Fiddle::SIZEOF_VOIDP)
-      begin
-        Native.check_err(@api, @api[:stream_new].call(live, out))
-        ptr = Fiddle::Pointer.new(out[0, Fiddle::SIZEOF_VOIDP].unpack1(Fiddle::SIZEOF_VOIDP == 8 ? "Q<" : "L<"))
-      ensure
-        Fiddle.free(out)
+      ptr = with_handle do |h|
+        out = Fiddle::Pointer.malloc(Fiddle::SIZEOF_VOIDP)
+        begin
+          Native.check_err(@api, @api[:stream_new].call(h, out))
+          Fiddle::Pointer.new(out[0, Fiddle::SIZEOF_VOIDP].unpack1(Native::VOIDP_PACK))
+        ensure
+          Fiddle.free(out)
+        end
       end
       s = StreamCounter.new(@api, ptr)
       return s unless block_given?
@@ -365,37 +426,40 @@ module Lexcount
     include HandleLifecycle
 
     def initialize(cache, library: nil)
-      @api = Native.load(library)
-      @close_sym = :pool_close
-      @handle_kind = "pool"
+      api = Native.load(library)
+      c = Native.cstr(cache, "cache")
       out = Fiddle::Pointer.malloc(Fiddle::SIZEOF_VOIDP)
       begin
-        Native.check_err(@api, @api[:pool_new].call(cache.encode("UTF-8"), out))
-        @handle = Fiddle::Pointer.new(out[0, Fiddle::SIZEOF_VOIDP].unpack1(Fiddle::SIZEOF_VOIDP == 8 ? "Q<" : "L<"))
+        Native.check_err(api, api[:pool_new].call(c, out))
+        handle = Fiddle::Pointer.new(out[0, Fiddle::SIZEOF_VOIDP].unpack1(Native::VOIDP_PACK))
       ensure
         Fiddle.free(out)
       end
+      init_handle(api, handle, :pool_close, "pool")
     end
 
     def open(model, exact_text: false)
-      out = Fiddle::Pointer.malloc(Fiddle::SIZEOF_VOIDP)
-      begin
-        Native.check_err(@api, @api[:pool_open].call(live, model.encode("UTF-8"), exact_text ? 1 : 0, out))
-        ptr = Fiddle::Pointer.new(out[0, Fiddle::SIZEOF_VOIDP].unpack1(Fiddle::SIZEOF_VOIDP == 8 ? "Q<" : "L<"))
-      ensure
-        Fiddle.free(out)
+      m = Native.cstr(model, "model")
+      ptr = with_handle do |h|
+        out = Fiddle::Pointer.malloc(Fiddle::SIZEOF_VOIDP)
+        begin
+          Native.check_err(@api, @api[:pool_open].call(h, m, exact_text ? 1 : 0, out))
+          Fiddle::Pointer.new(out[0, Fiddle::SIZEOF_VOIDP].unpack1(Native::VOIDP_PACK))
+        ensure
+          Fiddle.free(out)
+        end
       end
       Counter.new(model, _api: @api, _handle: ptr)
     end
 
     def compare_text(models, text, exact_text: false, output_tokens: 0, sort_by_cost: false, only_fitting: false, prices: nil)
       payload = Native.compare_payload(models, :text, text.encode("UTF-8"), cache: nil, exact_text: exact_text, output_tokens: output_tokens, sort_by_cost: sort_by_cost, only_fitting: only_fitting, prices: prices)
-      Native.read_json(@api, @api[:pool_compare].call(live, payload))
+      with_handle { |h| Native.read_json(@api, @api[:pool_compare].call(h, payload)) }
     end
 
     def compare_request(models, request, exact_text: false, output_tokens: 0, sort_by_cost: false, only_fitting: false, prices: nil)
       payload = Native.compare_payload(models, :request, request, cache: nil, exact_text: exact_text, output_tokens: output_tokens, sort_by_cost: sort_by_cost, only_fitting: only_fitting, prices: prices)
-      Native.read_json(@api, @api[:pool_compare].call(live, payload))
+      with_handle { |h| Native.read_json(@api, @api[:pool_compare].call(h, payload)) }
     end
   end
 end

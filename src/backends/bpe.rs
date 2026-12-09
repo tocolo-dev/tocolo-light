@@ -122,7 +122,10 @@ struct RankTable {
 }
 
 impl RankTable {
-    fn from_entries<'a>(count: usize, entries: impl Iterator<Item = (&'a [u8], Rank)>) -> Self {
+    fn from_entries<'a>(
+        count: usize,
+        entries: impl Iterator<Item = (&'a [u8], Rank)>,
+    ) -> Result<Self, Error> {
         let cap = (count * 2).max(16).next_power_of_two();
         let mask = cap - 1;
         let mut slots = vec![Slot::EMPTY; cap];
@@ -134,12 +137,23 @@ impl RankTable {
         let mut hot_candidates: Vec<(Rank, u64)> = Vec::with_capacity(HOT_SHORT_SIZE);
 
         for (bytes, rank) in entries {
+            if rank == u32::MAX {
+                return Err(Error::Artifact(
+                    "BPE rank u32::MAX is reserved as empty-slot sentinel".into(),
+                ));
+            }
+            if bytes.len() > u16::MAX as usize {
+                return Err(Error::Artifact(
+                    "BPE token exceeds 65535-byte length limit".into(),
+                ));
+            }
             if bytes.len() == 1 {
                 seen_single[bytes[0] as usize] = true;
             } else if (2..=7).contains(&bytes.len()) && rank < 8192 {
                 hot_candidates.push((rank, pack_short_7(bytes)));
             }
-            let offset = arena.len() as u32;
+            let offset = u32::try_from(arena.len())
+                .map_err(|_| Error::Artifact("BPE vocabulary arena exceeds 4 GiB".into()))?;
             let len = bytes.len() as u16;
             arena.extend_from_slice(bytes);
             if dense_ok && (rank as usize) < count {
@@ -184,7 +198,7 @@ impl RankTable {
         }
         let all_single_bytes = seen_single.iter().all(|&v| v);
 
-        Self {
+        Ok(Self {
             arena,
             slots,
             mask,
@@ -192,13 +206,13 @@ impl RankTable {
             all_single_bytes,
             dense_lengths,
             sparse_lengths,
-        }
+        })
     }
 
     #[inline(always)]
     fn is_single_token_fast(&self, bytes: &[u8]) -> bool {
         let len = bytes.len();
-        if len <= 1 && self.all_single_bytes {
+        if len == 1 && self.all_single_bytes {
             return true;
         }
         if (2..=7).contains(&len) {
@@ -355,7 +369,7 @@ impl CoreBPE {
         let regex = Regex::new(pattern).map_err(|e| Error::Artifact(e.to_string()))?;
         let special_regex = build_special_regex(&specials)?;
         let table =
-            RankTable::from_entries(ranks.len(), ranks.iter().map(|(k, &v)| (k.as_slice(), v)));
+            RankTable::from_entries(ranks.len(), ranks.iter().map(|(k, &v)| (k.as_slice(), v)))?;
         Ok(Self {
             table,
             regex,
@@ -397,7 +411,7 @@ impl CoreBPE {
         let specials_map: FxHashMap<String, Rank> =
             specials.iter().map(|&(k, v)| (k.to_owned(), v)).collect();
         let special_regex = build_special_regex(&specials_map)?;
-        let table = RankTable::from_entries(count, entries.into_iter());
+        let table = RankTable::from_entries(count, entries.into_iter())?;
         Ok(Self {
             table,
             regex,
@@ -502,19 +516,29 @@ impl CoreBPE {
         let mut pos = 0usize;
         let mut total = 0usize;
         while pos < bytes.len() {
-            let end = scan(bytes, pos)
+            let end = match scan(bytes, pos)
                 .or_else(|| scan_utf8_fast_path(self.fast_ascii, text, pos))
-                .unwrap_or_else(|| match self.regex.find_from_pos(text, pos) {
-                    Ok(Some(m)) if m.start() == pos => m.end(),
-                    _ => text.ceil_char_boundary(pos + 1),
-                });
+            {
+                Some(end) => end,
+                None => match self.regex.find_from_pos(text, pos) {
+                    Ok(Some(m)) => {
+                        if m.start() > pos {
+                            pos = m.start();
+                        }
+                        m.end()
+                    }
+                    _ => break,
+                },
+            };
             let piece = &bytes[pos..end];
-            if self.table.is_single_token_fast(piece) {
-                total += 1;
-            } else {
-                total += self.merge_count(piece);
+            if !piece.is_empty() {
+                if self.table.is_single_token_fast(piece) {
+                    total += 1;
+                } else {
+                    total += self.merge_count(piece);
+                }
             }
-            pos = end;
+            pos = end.max(text.ceil_char_boundary(pos + 1));
         }
         total
     }

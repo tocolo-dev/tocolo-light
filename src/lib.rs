@@ -814,6 +814,7 @@ impl Counter {
     pub(crate) fn count_interior_slice(&self, text: &str) -> Result<u64, Error> {
         match self.engine.as_ref() {
             Engine::ClaudeModern(tokenizer) => Ok(tokenizer.interior_count(text) as u64),
+            Engine::HfMetaspaceBpe(bpe) => Ok(bpe.count_interior(text)),
             Engine::HfUnigram(uni) => Ok(uni.count_interior(text)),
             _ => self.text_tokens(text),
         }
@@ -837,11 +838,14 @@ impl Counter {
                     }
                 }
                 for pos in (1..=hi.min(bytes.len().saturating_sub(2))).rev() {
-                    if bytes[pos] == b' '
-                        && bytes[pos - 1].is_ascii_alphabetic()
-                        && bytes[pos + 1].is_ascii_alphabetic()
-                    {
-                        return Some(pos);
+                    if bytes[pos - 1].is_ascii_alphabetic() {
+                        let b = bytes[pos];
+                        let next = bytes[pos + 1];
+                        if (b == b' ' && next.is_ascii_alphabetic())
+                            || (b == b'"' && matches!(next, b',' | b':' | b'}' | b']'))
+                        {
+                            return Some(pos);
+                        }
                     }
                 }
                 None

@@ -19,16 +19,19 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 DIST = ROOT / "dist"
-VERSION = tomllib.loads((ROOT / "Cargo.toml").read_text())["package"]["version"]
+VERSION = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))["package"]["version"]
 LIB = {"win32": "lexcount.dll", "darwin": "liblexcount.dylib"}.get(
     sys.platform, "liblexcount.so"
 )
 
 
 def licenses(metadata):
-    parts = [(ROOT / "NOTICE").read_text(), (ROOT / "LICENSE").read_text()]
+    parts = [
+        (ROOT / "NOTICE").read_text(encoding="utf-8"),
+        (ROOT / "LICENSE").read_text(encoding="utf-8"),
+    ]
     for path in sorted((ROOT / "docs/licenses").glob("*.txt")):
-        parts.extend([path.name, path.read_text()])
+        parts.extend([path.name, path.read_text(encoding="utf-8")])
     active = {n["id"] for n in metadata["resolve"]["nodes"]}
     for p in sorted(metadata["packages"], key=lambda p: (p["name"], p["version"])):
         if p["id"] not in active or p["source"] is None:
@@ -37,20 +40,30 @@ def licenses(metadata):
         parts.append(
             f"{p['name']} {p['version']}  |  {p['license']}  |  {p['repository']}"
         )
+        seen_files = set()
         for file in sorted(directory.iterdir()):
             if file.is_file() and file.name.upper().startswith(
                 ("LICENSE", "COPYING", "NOTICE", "UNLICENSE", "LICENCE")
             ):
-                parts.append(file.read_text(errors="replace"))
+                resolved = file.resolve()
+                if resolved not in seen_files:
+                    seen_files.add(resolved)
+                    parts.append(file.read_text(encoding="utf-8", errors="replace"))
         if p["name"] == "sentencepiece-sys":
             # The statically linked C++ runtime vendors additional third-party code.
             for file in sorted((directory / "source").rglob("LICENSE")):
-                parts.extend([str(file.relative_to(directory)), file.read_text()])
+                parts.extend([str(file.relative_to(directory)), file.read_text(encoding="utf-8")])
         for subdir in ("licenses", "LICENSES"):
-            for file in sorted((directory / subdir).glob("*")):
+            sub_path = directory / subdir
+            if not sub_path.is_dir():
+                continue
+            for file in sorted(sub_path.glob("*")):
                 if file.is_file():
-                    parts.append(file.read_text(errors="replace"))
-    return "\n\n".join(parts).encode()
+                    resolved = file.resolve()
+                    if resolved not in seen_files:
+                        seen_files.add(resolved)
+                        parts.append(file.read_text(encoding="utf-8", errors="replace"))
+    return "\n\n".join(parts).encode("utf-8")
 
 
 def wheel(native, notices):
@@ -104,7 +117,7 @@ def node(native, notices):
         src = ROOT / "bindings/node"
         for f in ("index.js", "index.d.ts", "cache.js", "cache.d.ts"):
             shutil.copy(src / f, stage / f)
-        package = json.loads((src / "package.json").read_text())
+        package = json.loads((src / "package.json").read_text(encoding="utf-8"))
         if package["version"] != VERSION:
             raise ValueError("Package version mismatch")
         host, arch = json.loads(
@@ -113,7 +126,7 @@ def node(native, notices):
             )
         )
         package.update(os=[host], cpu=[arch])
-        (stage / "package.json").write_text(json.dumps(package, indent=2))
+        (stage / "package.json").write_text(json.dumps(package, indent=2), encoding="utf-8")
         shutil.copy(ROOT / "LICENSE", stage / "LICENSE")
         (stage / "THIRD_PARTY.txt").write_bytes(notices)
         (stage / "native").mkdir()

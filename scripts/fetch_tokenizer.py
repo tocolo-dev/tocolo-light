@@ -12,11 +12,11 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def install(model, cache, local=None):
-    models = {m["id"]: m for m in json.loads((ROOT / "data/models.json").read_text())}
+    models = {m["id"]: m for m in json.loads((ROOT / "data/models.json").read_text(encoding="utf-8"))}
     repo = models.get(model, {}).get("artifact")
     if not repo:
         raise ValueError(f"No pinned external tokenizer for {model}")
-    pin = json.loads((ROOT / "data/artifacts.json").read_text())[repo]
+    pin = json.loads((ROOT / "data/artifacts.json").read_text(encoding="utf-8"))[repo]
     url = pin.get(
         "url", f"https://huggingface.co/{repo}/resolve/{pin['revision']}/tokenizer.json"
     )

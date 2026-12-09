@@ -28,15 +28,23 @@ private func checkStatus(_ err: UnsafeMutablePointer<CChar>?) throws {
     }
 }
 
+private func checkNul(_ s: String, _ name: String) throws {
+    if s.utf8.contains(0) {
+        throw LexcountError("\(name) must not contain NUL bytes")
+    }
+}
+
 public enum Lexcount {
     public static var abiVersion: UInt32 { lexcount_v2_abi_version() }
     public static func modelsJson() throws -> String { try takeJsonOrThrow(lexcount_v2_models()) }
     public static func artifactsJson() throws -> String { try takeJsonOrThrow(lexcount_v2_artifacts()) }
     public static func modelInfoJson(_ id: String) throws -> String {
-        try id.withCString { try takeJsonOrThrow(lexcount_v2_model_info($0)) }
+        try checkNul(id, "model")
+        return try id.withCString { try takeJsonOrThrow(lexcount_v2_model_info($0)) }
     }
     public static func compareJson(_ optionsJson: String) throws -> String {
-        try optionsJson.withCString { try takeJsonOrThrow(lexcount_v2_compare($0)) }
+        try checkNul(optionsJson, "optionsJson")
+        return try optionsJson.withCString { try takeJsonOrThrow(lexcount_v2_compare($0)) }
     }
 }
 
@@ -99,6 +107,8 @@ public final class Counter {
     private var handle: OpaquePointer?
 
     public init(model: String, cache: String? = nil, exactText: Bool = false) throws {
+        try checkNul(model, "model")
+        if let cache { try checkNul(cache, "cache") }
         var raw: OpaquePointer?
         try model.withCString { m in
             if let cache {
@@ -175,7 +185,8 @@ public final class Counter {
     }
 
     public func countJson(_ requestJson: String) throws -> String {
-        try withHandle { h in
+        try checkNul(requestJson, "requestJson")
+        return try withHandle { h in
             try requestJson.withCString { try takeJsonOrThrow(lexcount_v2_count(h, $0)) }
         }
     }
@@ -195,6 +206,7 @@ public final class CounterPool {
     private var handle: OpaquePointer?
 
     public init(cache: String) throws {
+        try checkNul(cache, "cache")
         var raw: OpaquePointer?
         try cache.withCString { try checkStatus(lexcount_v2_pool_new($0, &raw)) }
         guard let opened = raw else { throw LexcountError("failed to open pool") }
@@ -214,7 +226,8 @@ public final class CounterPool {
     }
 
     public func open(model: String, exactText: Bool = false) throws -> Counter {
-        try withExtendedLifetime(self) {
+        try checkNul(model, "model")
+        return try withExtendedLifetime(self) {
             lock.lock()
             defer { lock.unlock() }
             guard let h = handle else { throw LexcountError("closed pool") }

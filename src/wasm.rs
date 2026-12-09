@@ -4,10 +4,58 @@ use crate::{
     Detail, ModelLimits, Options, OwnedStreamCounter, PriceSheet, Request, ResponsesRequest,
     TrimOptions, Usage,
 };
+use base64::Engine as _;
+use std::collections::BTreeMap;
 use wasm_bindgen::prelude::*;
 
 fn error(e: impl std::fmt::Display) -> JsError {
     JsError::new(&e.to_string())
+}
+
+/// Accept either a JS non-negative safe `number` (`0..=2^53-1`) or a JS `BigInt` (`0..=2^64-1`),
+/// rejecting negative values, fractional/non-finite numbers, and overflowing BigInts.
+fn parse_u64(v: JsValue, name: &str) -> Result<u64, JsError> {
+    if let Some(n) = v.as_f64() {
+        if !n.is_finite() || n < 0.0 || n.fract() != 0.0 || n > 9_007_199_254_740_991.0 {
+            return Err(JsError::new(&format!(
+                "{name} must be a non-negative safe integer or u64 BigInt"
+            )));
+        }
+        return Ok(n as u64);
+    }
+    u64::try_from(v).map_err(|_| {
+        JsError::new(&format!(
+            "{name} must be a non-negative safe integer or u64 BigInt"
+        ))
+    })
+}
+
+/// Deserialize a JSON integer (`u64` or `u128`) or decimal string as `u128`.
+struct WasmU128(u128);
+
+impl<'de> serde::Deserialize<'de> for WasmU128 {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        struct V;
+        impl serde::de::Visitor<'_> for V {
+            type Value = WasmU128;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a non-negative integer or decimal string")
+            }
+            fn visit_u64<E: serde::de::Error>(self, v: u64) -> Result<Self::Value, E> {
+                Ok(WasmU128(u128::from(v)))
+            }
+            fn visit_u128<E: serde::de::Error>(self, v: u128) -> Result<Self::Value, E> {
+                Ok(WasmU128(v))
+            }
+            fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<Self::Value, E> {
+                v.parse::<u128>().map(WasmU128).map_err(E::custom)
+            }
+        }
+        deserializer.deserialize_any(V)
+    }
 }
 
 fn parse_detail(detail: Option<&str>) -> Result<Detail, JsError> {
@@ -60,6 +108,10 @@ struct WasmCompareOptions {
     only_fitting: bool,
     #[serde(default)]
     sort_by_cost: bool,
+    /// Optional base64-encoded tokenizer artifact bytes keyed by model ID or artifact repo
+    /// (enables exact comparison and `wasm-slim` usage without bundled OpenAI tables).
+    #[serde(default)]
+    artifacts: BTreeMap<String, String>,
 }
 
 impl WasmCompareOptions {
@@ -89,6 +141,19 @@ fn prepare_compare(
     let counters = model_ids
         .iter()
         .map(|id| {
+            let repo = crate::model(id).and_then(|m| m.artifact.as_deref());
+            let supplied = opts
+                .artifacts
+                .get(id)
+                .or_else(|| repo.and_then(|r| opts.artifacts.get(r)));
+            if let Some(b64) = supplied {
+                let raw = base64::engine::general_purpose::STANDARD
+                    .decode(b64.trim())
+                    .map_err(|e| {
+                        crate::Error::Invalid(format!("invalid artifact base64 for {id}: {e}"))
+                    })?;
+                return Counter::from_artifact_bytes(id, &raw, opts.exact_text);
+            }
             Counter::new(
                 id,
                 Options {
@@ -221,10 +286,11 @@ impl WasmCounter {
     pub fn check_context_sampled_json(
         &self,
         text: &str,
-        reserved_output: u64,
+        reserved_output: JsValue,
         limits_json: Option<String>,
         options_json: Option<String>,
     ) -> Result<String, JsError> {
+        let reserved_output = parse_u64(reserved_output, "reserved_output")?;
         let limits: Option<ModelLimits> = limits_json
             .as_deref()
             .map(serde_json::from_str)
@@ -243,11 +309,13 @@ impl WasmCounter {
         serde_json::to_string(&res).map_err(error)
     }
 
-    pub fn fits(&self, text: &str, budget: u64) -> Result<bool, JsError> {
+    pub fn fits(&self, text: &str, budget: JsValue) -> Result<bool, JsError> {
+        let budget = parse_u64(budget, "budget")?;
         self.0.fits(text, budget).map_err(error)
     }
 
-    pub fn truncate(&self, text: &str, budget: u64) -> Result<String, JsError> {
+    pub fn truncate(&self, text: &str, budget: JsValue) -> Result<String, JsError> {
+        let budget = parse_u64(budget, "budget")?;
         self.0
             .truncate(text, budget)
             .map(str::to_owned)
@@ -255,7 +323,8 @@ impl WasmCounter {
     }
 
     #[wasm_bindgen(js_name = chunksJson)]
-    pub fn chunks_json(&self, text: &str, budget: u64) -> Result<String, JsError> {
+    pub fn chunks_json(&self, text: &str, budget: JsValue) -> Result<String, JsError> {
+        let budget = parse_u64(budget, "budget")?;
         let chunks = self.0.chunks(text, budget).map_err(error)?;
         serde_json::to_string(&chunks).map_err(error)
     }
@@ -270,10 +339,12 @@ impl WasmCounter {
     #[wasm_bindgen(js_name = checkContextJson)]
     pub fn check_context_json(
         &self,
-        input_tokens: u64,
-        reserved_output: u64,
+        input_tokens: JsValue,
+        reserved_output: JsValue,
         limits_json: Option<String>,
     ) -> Result<String, JsError> {
+        let input_tokens = parse_u64(input_tokens, "input_tokens")?;
+        let reserved_output = parse_u64(reserved_output, "reserved_output")?;
         let limits: Option<ModelLimits> = limits_json
             .as_deref()
             .map(serde_json::from_str)
@@ -329,20 +400,8 @@ impl WasmCounter {
         order: &str,
     ) -> Result<String, JsError> {
         let tokens: Vec<u64> = serde_json::from_str(tokens_json).map_err(error)?;
-        let raw_costs: Vec<serde_json::Value> = serde_json::from_str(costs_json).map_err(error)?;
-        let costs: Vec<u128> = raw_costs
-            .into_iter()
-            .map(|v| match v {
-                serde_json::Value::Number(n) => n
-                    .as_u64()
-                    .map(u128::from)
-                    .ok_or_else(|| JsError::new("cost entries must be non-negative integers")),
-                serde_json::Value::String(s) => s.parse::<u128>().map_err(error),
-                _ => Err(JsError::new(
-                    "cost entries must be integer or decimal string",
-                )),
-            })
-            .collect::<Result<Vec<_>, _>>()?;
+        let raw_costs: Vec<WasmU128> = serde_json::from_str(costs_json).map_err(error)?;
+        let costs: Vec<u128> = raw_costs.into_iter().map(|c| c.0).collect();
         let max_cost: u128 = max_cost_trillionths.parse().map_err(error)?;
         let planner: BatchPlanner = serde_json::from_str(planner_json).map_err(error)?;
         let order = parse_batch_order(order)?;
@@ -379,11 +438,12 @@ impl WasmCounter {
     #[wasm_bindgen(js_name = audioJson)]
     pub fn audio_json(
         &self,
-        frames: u64,
+        frames: JsValue,
         sample_rate: u32,
         direction: &str,
         allow_resample: bool,
     ) -> Result<String, JsError> {
+        let frames = parse_u64(frames, "frames")?;
         let dir = parse_direction(direction)?;
         serde_json::to_string(
             &self
@@ -420,12 +480,13 @@ impl WasmCounter {
     #[wasm_bindgen(js_name = videoJson)]
     pub fn video_json(
         &self,
-        duration_ms: u64,
+        duration_ms: JsValue,
         fps: Option<f64>,
         width: Option<u32>,
         height: Option<u32>,
         detail: Option<String>,
     ) -> Result<String, JsError> {
+        let duration_ms = parse_u64(duration_ms, "duration_ms")?;
         let detail = parse_detail(detail.as_deref())?;
         serde_json::to_string(
             &self
@@ -593,13 +654,13 @@ impl WasmStreamCounter {
     }
 
     #[wasm_bindgen(js_name = totalBytes)]
-    pub fn total_bytes(&self) -> usize {
-        self.0.total_bytes()
+    pub fn total_bytes(&self) -> u64 {
+        self.0.total_bytes_u64()
     }
 
     #[wasm_bindgen(js_name = chunkCount)]
-    pub fn chunk_count(&self) -> usize {
-        self.0.chunk_count()
+    pub fn chunk_count(&self) -> u64 {
+        self.0.chunk_count_u64()
     }
 
     #[wasm_bindgen(js_name = costJson)]

@@ -61,7 +61,20 @@ impl IgnoreRule {
         if line.is_empty() || line.starts_with('#') {
             return None;
         }
-        let mut pat = line.trim_end_matches(' ');
+        // Strip only unescaped trailing spaces (`\ ` preserves a literal trailing space).
+        let lb = line.as_bytes();
+        let mut end = lb.len();
+        while end > 0 && lb[end - 1] == b' ' {
+            let mut bs = 0usize;
+            while bs < end - 1 && lb[end - 2 - bs] == b'\\' {
+                bs += 1;
+            }
+            if bs % 2 == 1 {
+                break;
+            }
+            end -= 1;
+        }
+        let mut pat = &line[..end];
         if pat.is_empty() {
             return None;
         }
@@ -71,8 +84,8 @@ impl IgnoreRule {
         } else {
             false
         };
-        if let Some(rest) = pat.strip_prefix("\\#").or_else(|| pat.strip_prefix("\\!")) {
-            pat = rest;
+        if pat.starts_with("\\#") || pat.starts_with("\\!") {
+            pat = &pat[1..];
         }
         let dir_only = if let Some(rest) = pat.strip_suffix('/') {
             pat = rest;
@@ -109,10 +122,11 @@ impl IgnoreRule {
             return false;
         };
         if self.basename_only {
-            let Some(name) = rel.file_name().and_then(|s| s.to_str()) else {
+            let Some(name) = rel.file_name() else {
                 return false;
             };
-            return self.regex.is_match(name);
+            let name_str = name.to_string_lossy();
+            return self.regex.is_match(&name_str);
         }
         let rel_str = rel.to_string_lossy().replace('\\', "/");
         self.regex.is_match(&rel_str)
@@ -145,17 +159,43 @@ fn glob_to_regex(pat: &str) -> Option<Regex> {
                 i += 1;
             }
             b'[' => {
-                if let Some(close) = pat[i + 1..].find(']') {
-                    re.push('[');
+                if let Some(close) = pat[i + 1..].find(']')
+                    && close > 0
+                {
                     let inner = &pat[i + 1..i + 1 + close];
-                    if let Some(rest) = inner.strip_prefix('!') {
-                        re.push('^');
-                        re.push_str(rest);
+                    let (neg, body) =
+                        match inner.strip_prefix('!').or_else(|| inner.strip_prefix('^')) {
+                            Some(rest) => (true, rest),
+                            None => (false, inner),
+                        };
+                    if body.is_empty() {
+                        re.push_str("\\[");
+                        i += 1;
                     } else {
-                        re.push_str(inner);
+                        re.push('[');
+                        if neg {
+                            re.push_str("^/");
+                        }
+                        let mut chars = body.chars();
+                        while let Some(c) = chars.next() {
+                            match c {
+                                '\\' => {
+                                    if let Some(esc) = chars.next() {
+                                        re.push_str(&regex::escape(&esc.to_string()));
+                                    } else {
+                                        re.push_str("\\\\");
+                                    }
+                                }
+                                '[' | ']' | '^' | '&' | '~' => {
+                                    re.push('\\');
+                                    re.push(c);
+                                }
+                                _ => re.push(c),
+                            }
+                        }
+                        re.push(']');
+                        i += close + 2;
                     }
-                    re.push(']');
-                    i += close + 2;
                 } else {
                     re.push_str("\\[");
                     i += 1;
@@ -331,9 +371,32 @@ pub fn run_count_dir(
         .unwrap_or_else(|_| opts.root.to_path_buf());
     let mut rules = Vec::new();
     if opts.respect_ignore {
-        let exclude = root.join(".git").join("info").join("exclude");
-        if exclude.is_file() {
-            load_ignore_file(&root, &exclude, &mut rules);
+        let mut ancestors = Vec::new();
+        let mut cur = Some(root.as_path());
+        let mut git_root = None;
+        while let Some(dir) = cur {
+            if dir.join(".git").exists() {
+                git_root = Some(dir.to_path_buf());
+                break;
+            }
+            ancestors.push(dir.to_path_buf());
+            cur = dir.parent();
+        }
+        if let Some(groot) = git_root {
+            let exclude = groot.join(".git").join("info").join("exclude");
+            if exclude.is_file() {
+                load_ignore_file(&groot, &exclude, &mut rules);
+            }
+            if groot != root {
+                load_ignore_file(&groot, &groot.join(".gitignore"), &mut rules);
+                load_ignore_file(&groot, &groot.join(".lexcountignore"), &mut rules);
+                for anc in ancestors.iter().rev() {
+                    if anc != &root {
+                        load_ignore_file(anc, &anc.join(".gitignore"), &mut rules);
+                        load_ignore_file(anc, &anc.join(".lexcountignore"), &mut rules);
+                    }
+                }
+            }
         }
     }
     let mut discovered = Vec::new();

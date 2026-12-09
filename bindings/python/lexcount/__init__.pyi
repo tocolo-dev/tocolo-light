@@ -4,18 +4,19 @@ from os import PathLike
 from typing import Any, Literal, TypeAlias, TypedDict
 
 if sys.version_info >= (3, 11):
-    from typing import Self
+    from typing import NotRequired, Self
 else:
-    from typing_extensions import Self
+    from typing_extensions import NotRequired, Self
 
 Path: TypeAlias = str | PathLike[str]
 Detail: TypeAlias = Literal["auto", "high", "low", "original"]
 Direction: TypeAlias = Literal["input", "output"]
+Quality: TypeAlias = Literal["exact", "estimate", "formula"]
 Buffer: TypeAlias = bytes | bytearray | memoryview
 
 class Count(TypedDict):
     tokens: int
-    quality: Literal["exact", "estimate", "formula"]
+    quality: Quality
     method: str
 
 class PdfCount(TypedDict):
@@ -24,6 +25,7 @@ class PdfCount(TypedDict):
     pages: int
     extracted_text: Count | None
     visual_allowance: int
+    scanned_warning: bool
 
 class ContextCheck(TypedDict):
     fits: bool | None
@@ -45,7 +47,7 @@ TokenizerFormat: TypeAlias = Literal["hf_json", "tokenizer.json", "tiktoken", "t
 class Batch(TypedDict):
     items: list[int]
     tokens: int
-    cost_trillionths_usd: str
+    cost_trillionths_usd: NotRequired[str]
 
 class StreamStats(TypedDict):
     tokens: int
@@ -74,10 +76,11 @@ class TrimResult(TypedDict):
 
 class RequestCount(TypedDict):
     total: int
-    quality: Literal["exact", "estimate", "formula"]
+    quality: Quality
     method: str
     breakdown: CountBreakdown
-    warnings: list[str]
+    cached_input_tokens: NotRequired[int | None]
+    warnings: NotRequired[list[str]]
 
 class CostEstimate(TypedDict):
     source: str

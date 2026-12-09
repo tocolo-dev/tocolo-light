@@ -287,6 +287,8 @@ class _Handle:
 class CounterPool(_Handle):
     """Share verified engines while the pool is open. Returned counters own their handles."""
 
+    _closed_error = "closed pool"
+
     def __init__(self, cache, *, library=None):
         self._initialize(_library(library))
         path = os.fsencode(cache)
@@ -307,7 +309,7 @@ class CounterPool(_Handle):
         result._initialize(self._lib)
         with self._use() as handle:
             error = self._lib.lexcount_v2_pool_open(
-                handle, name, exact_text, c.byref(result._handle)
+                handle, name, bool(exact_text), c.byref(result._handle)
             )
         result._finish_open(error)
         return result
@@ -417,7 +419,7 @@ class Counter(_Handle):
         error = self._lib.lexcount_v2_open(
             model.encode(),
             os.fsencode(cache) if cache is not None else None,
-            exact_text,
+            bool(exact_text),
             c.byref(self._handle),
         )
         self._finish_open(error)

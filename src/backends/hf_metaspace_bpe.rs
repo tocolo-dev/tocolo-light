@@ -231,7 +231,11 @@ pub(crate) fn apply_norm_steps<'a>(steps: &[NormStep], text: &'a str) -> Cow<'a,
             }
             NormStep::ReplaceRegex { regex, to } => {
                 if regex.is_match(&cur) {
-                    cur = Cow::Owned(regex.replace_all(&cur, to.as_str()).into_owned());
+                    cur = Cow::Owned(
+                        regex
+                            .replace_all(&cur, regex::NoExpand(to.as_str()))
+                            .into_owned(),
+                    );
                 }
             }
             NormStep::Prepend(prefix) => {
@@ -1195,6 +1199,17 @@ impl MetaspaceBpe {
     fn count_serial(&self, text: &str) -> u64 {
         AddedMatcher::count_with(self.added_raw.as_ref(), text, |seg, start| {
             self.count_after_raw(seg, start)
+        })
+    }
+
+    /// Count an interior slice of a larger document (`orig_start > 0`), suppressing
+    /// `PrependScheme::First` synthetic leading `▁` prefixes.
+    pub(crate) fn count_interior(&self, text: &str) -> u64 {
+        if text.is_empty() {
+            return 0;
+        }
+        AddedMatcher::count_with(self.added_raw.as_ref(), text, |seg, start| {
+            self.count_after_raw(seg, 1 + start)
         })
     }
 

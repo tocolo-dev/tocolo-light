@@ -10,8 +10,8 @@ struct StreamState {
     confirmed_tokens: u64,
     tail: String,
     cached_total: Option<u64>,
-    total_bytes: usize,
-    chunk_count: usize,
+    total_bytes: u64,
+    chunk_count: u64,
     has_flushed: bool,
 }
 
@@ -20,7 +20,7 @@ impl StreamState {
         if delta.is_empty() {
             return self.tokens(counter);
         }
-        self.total_bytes = self.total_bytes.saturating_add(delta.len());
+        self.total_bytes = self.total_bytes.saturating_add(delta.len() as u64);
         self.chunk_count = self.chunk_count.saturating_add(1);
         self.tail.push_str(delta);
         self.cached_total = None;
@@ -110,13 +110,13 @@ impl<'a> StreamCounter<'a> {
     /// Total UTF-8 bytes pushed into this stream so far.
     #[must_use]
     pub fn total_bytes(&self) -> usize {
-        self.state.total_bytes
+        usize::try_from(self.state.total_bytes).unwrap_or(usize::MAX)
     }
 
     /// Number of non-empty deltas pushed into this stream so far.
     #[must_use]
     pub fn chunk_count(&self) -> usize {
-        self.state.chunk_count
+        usize::try_from(self.state.chunk_count).unwrap_or(usize::MAX)
     }
 
     /// Finalize the stream and return a [`Count`] with the counter's quality & method.
@@ -157,12 +157,26 @@ impl OwnedStreamCounter {
     /// Total UTF-8 bytes pushed into this stream so far.
     #[must_use]
     pub fn total_bytes(&self) -> usize {
-        self.state.total_bytes
+        usize::try_from(self.state.total_bytes).unwrap_or(usize::MAX)
     }
 
     /// Number of non-empty deltas pushed into this stream so far.
     #[must_use]
     pub fn chunk_count(&self) -> usize {
+        usize::try_from(self.state.chunk_count).unwrap_or(usize::MAX)
+    }
+
+    /// Total UTF-8 bytes pushed into this stream so far as `u64` (avoids 4 GiB saturation on `wasm32`).
+    #[cfg(any(feature = "wasm", feature = "wasm-slim"))]
+    #[must_use]
+    pub(crate) fn total_bytes_u64(&self) -> u64 {
+        self.state.total_bytes
+    }
+
+    /// Number of non-empty deltas pushed into this stream so far as `u64`.
+    #[cfg(any(feature = "wasm", feature = "wasm-slim"))]
+    #[must_use]
+    pub(crate) fn chunk_count_u64(&self) -> u64 {
         self.state.chunk_count
     }
 

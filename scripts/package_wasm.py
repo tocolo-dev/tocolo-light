@@ -75,7 +75,8 @@ def main():
                     "files": ["*.js", "*.wasm", "*.d.ts", "THIRD_PARTY.txt", "LICENSE"],
                 },
                 indent=2,
-            )
+            ),
+            encoding="utf-8",
         )
         shutil.copy(ROOT / "LICENSE", stage / "LICENSE")
         (stage / "THIRD_PARTY.txt").write_bytes(licenses(metadata))
@@ -83,7 +84,8 @@ def main():
             subprocess.check_output(
                 [shutil.which("npm"), "pack", "--json", "--pack-destination", DIST],
                 cwd=stage,
-            )
+            ),
+            encoding="utf-8",
         )[0]["filename"]
         print(DIST / tar)
 

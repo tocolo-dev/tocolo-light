@@ -54,8 +54,18 @@ func ModelsJSON() (string, error) { return takeJSON(C.lexcount_v2_models()) }
 // ArtifactsJSON returns the pinned tokenizer artifact catalog as a JSON object string.
 func ArtifactsJSON() (string, error) { return takeJSON(C.lexcount_v2_artifacts()) }
 
+func checkNul(s, name string) error {
+	if strings.IndexByte(s, 0) >= 0 {
+		return fmt.Errorf("%s must not contain NUL bytes", name)
+	}
+	return nil
+}
+
 // ModelInfoJSON resolves a model ID (exact, provider-prefixed, or dated snapshot) as JSON.
 func ModelInfoJSON(id string) (string, error) {
+	if err := checkNul(id, "model"); err != nil {
+		return "", err
+	}
 	cid := C.CString(id)
 	defer C.free(unsafe.Pointer(cid))
 	return takeJSON(C.lexcount_v2_model_info(cid))
@@ -63,6 +73,9 @@ func ModelInfoJSON(id string) (string, error) {
 
 // CompareJSON compares text or a structured request across multiple models and returns JSON.
 func CompareJSON(optionsJSON string) (string, error) {
+	if err := checkNul(optionsJSON, "optionsJSON"); err != nil {
+		return "", err
+	}
 	copt := C.CString(optionsJSON)
 	defer C.free(unsafe.Pointer(copt))
 	return takeJSON(C.lexcount_v2_compare(copt))
@@ -76,6 +89,12 @@ type Counter struct {
 
 // Open opens a model counter. Pass cache == "" for no on-disk tokenizer cache.
 func Open(model, cache string, exactText bool) (*Counter, error) {
+	if err := checkNul(model, "model"); err != nil {
+		return nil, err
+	}
+	if err := checkNul(cache, "cache"); err != nil {
+		return nil, err
+	}
 	cmodel := C.CString(model)
 	defer C.free(unsafe.Pointer(cmodel))
 	var ccache *C.char
@@ -175,6 +194,9 @@ func (c *Counter) TextBatch(texts []string) ([]uint64, error) {
 // CountJSON dispatches any structured `lexcount_v2_count` JSON request
 // (`count_request`, `profile_request`, `trim_request`, `token_spans`, `fits`, `chunk_with`, `cost`, etc.).
 func (c *Counter) CountJSON(requestJSON string) (string, error) {
+	if err := checkNul(requestJSON, "requestJSON"); err != nil {
+		return "", err
+	}
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	if c.handle == nil {

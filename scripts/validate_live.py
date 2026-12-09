@@ -80,8 +80,9 @@ def http_json(url: str, payload: dict, headers: dict) -> dict:
         with urllib.request.urlopen(req, timeout=30) as resp:
             return json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as e:
+        safe_url = url.split("?", 1)[0]
         detail = e.read().decode("utf-8", errors="replace")[:400]
-        raise RuntimeError(f"HTTP {e.code} from {url}: {detail}") from e
+        raise RuntimeError(f"HTTP {e.code} from {safe_url}: {detail}") from e
 
 
 def to_openai_chat(probe: dict, model: str) -> dict:
@@ -152,9 +153,9 @@ def call_live(provider: str, model: str, probe: dict) -> int:
         if not key:
             raise RuntimeError("GEMINI_API_KEY is required")
         resp = http_json(
-            f"https://generativelanguage.googleapis.com/v1beta/models/{model}:countTokens?key={key}",
+            f"https://generativelanguage.googleapis.com/v1beta/models/{model}:countTokens",
             to_gemini_payload(probe),
-            {},
+            {"x-goog-api-key": key},
         )
         return int(resp["totalTokens"])
 
@@ -239,7 +240,10 @@ def main() -> int:
         )
 
     if args.out:
-        args.out.write_text(json.dumps({"provider": args.provider, "results": results}, indent=2) + "\n")
+        args.out.write_text(
+            json.dumps({"provider": args.provider, "results": results}, indent=2) + "\n",
+            encoding="utf-8",
+        )
         print(f"Saved report to {args.out}")
     return 0
 

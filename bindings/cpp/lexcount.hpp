@@ -19,13 +19,27 @@ public:
 
 namespace detail {
 
+struct FreeGuard {
+    char* ptr;
+    ~FreeGuard() noexcept {
+        if (ptr) {
+            lexcount_v2_free(ptr);
+        }
+    }
+};
+
+inline void check_nul(std::string_view s, const char* name) {
+    if (s.find('\0') != std::string_view::npos) {
+        throw Error(std::string(name) + " must not contain NUL bytes");
+    }
+}
+
 inline std::string take_owned(char* raw) {
     if (!raw) {
         throw Error("lexcount returned null response");
     }
-    std::string out(raw);
-    lexcount_v2_free(raw);
-    return out;
+    FreeGuard guard{raw};
+    return std::string(raw);
 }
 
 inline void check_status(char* err) {
@@ -64,10 +78,12 @@ inline std::string models_json() { return detail::take_json_or_throw(lexcount_v2
 inline std::string artifacts_json() { return detail::take_json_or_throw(lexcount_v2_artifacts()); }
 
 inline std::string model_info_json(const std::string& id) {
+    detail::check_nul(id, "model");
     return detail::take_json_or_throw(lexcount_v2_model_info(id.c_str()));
 }
 
 inline std::string compare_json(const std::string& options_json) {
+    detail::check_nul(options_json, "options_json");
     return detail::take_json_or_throw(lexcount_v2_compare(options_json.c_str()));
 }
 
@@ -120,6 +136,7 @@ private:
 class Counter {
 public:
     static Counter open(const std::string& model, const char* cache = nullptr, bool exact_text = false) {
+        detail::check_nul(model, "model");
         LexcountCounter* raw = nullptr;
         detail::check_status(lexcount_v2_open(model.c_str(), cache, exact_text ? 1 : 0, &raw));
         return Counter(raw);
@@ -132,6 +149,8 @@ public:
         size_t len,
         const char* pattern = nullptr
     ) {
+        detail::check_nul(name, "name");
+        detail::check_nul(format, "format");
         LexcountCounter* raw = nullptr;
         detail::check_status(lexcount_v2_open_tokenizer_bytes(
             name.c_str(), format.c_str(), pattern, data, len, &raw
@@ -145,6 +164,9 @@ public:
         const std::string& path,
         const char* pattern = nullptr
     ) {
+        detail::check_nul(name, "name");
+        detail::check_nul(format, "format");
+        detail::check_nul(path, "path");
         LexcountCounter* raw = nullptr;
         detail::check_status(lexcount_v2_open_tokenizer_file(
             name.c_str(), format.c_str(), pattern, path.c_str(), &raw
@@ -175,6 +197,7 @@ public:
     }
 
     std::vector<uint64_t> text_batch(const std::vector<std::string>& texts) const {
+        auto* handle = live();
         if (texts.empty()) {
             return {};
         }
@@ -193,16 +216,18 @@ public:
         std::vector<uint64_t> out(texts.size(), 0);
         const uint8_t* data_ptr = buf.empty() ? nullptr : buf.data();
         detail::check_status(
-            lexcount_v2_text_batch(live(), data_ptr, buf.size(), ends.data(), ends.size(), out.data())
+            lexcount_v2_text_batch(handle, data_ptr, buf.size(), ends.data(), ends.size(), out.data())
         );
         return out;
     }
 
     std::string count_json(const std::string& request_json) const {
+        detail::check_nul(request_json, "request_json");
         return detail::take_json_or_throw(lexcount_v2_count(live(), request_json.c_str()));
     }
 
     std::string media_json(const uint8_t* data, size_t len, const std::string& options_json) const {
+        detail::check_nul(options_json, "options_json");
         return detail::take_json_or_throw(
             lexcount_v2_media(live(), data, len, options_json.c_str())
         );
@@ -230,6 +255,7 @@ private:
 class CounterPool {
 public:
     static CounterPool open(const std::string& cache) {
+        detail::check_nul(cache, "cache");
         LexcountPool* raw = nullptr;
         detail::check_status(lexcount_v2_pool_new(cache.c_str(), &raw));
         return CounterPool(raw);
@@ -242,12 +268,14 @@ public:
     CounterPool& operator=(const CounterPool&) = delete;
 
     Counter open_counter(const std::string& model, bool exact_text = false) const {
+        detail::check_nul(model, "model");
         LexcountCounter* raw = nullptr;
         detail::check_status(lexcount_v2_pool_open(live(), model.c_str(), exact_text ? 1 : 0, &raw));
         return Counter(raw);
     }
 
     std::string compare_json(const std::string& options_json) const {
+        detail::check_nul(options_json, "options_json");
         return detail::take_json_or_throw(lexcount_v2_pool_compare(live(), options_json.c_str()));
     }
 

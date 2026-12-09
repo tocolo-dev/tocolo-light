@@ -121,13 +121,30 @@ fn install_one(
                     "--output",
                 ])
                 .arg(temp.path());
+                let mut auth_header: Option<String> = None;
                 if url.starts_with("https://huggingface.co/")
                     && let Ok(token) = std::env::var("HF_TOKEN")
                     && !token.is_empty()
                 {
-                    cmd.arg("-H").arg(format!("Authorization: Bearer {token}"));
+                    if token.bytes().any(|b| b == b'\r' || b == b'\n') {
+                        return Err(Error::Invalid(
+                            "HF_TOKEN must not contain newline characters".into(),
+                        ));
+                    }
+                    let escaped = token.replace('\\', "\\\\").replace('"', "\\\"");
+                    auth_header = Some(format!("header = \"Authorization: Bearer {escaped}\"\n"));
+                    cmd.arg("--config").arg("-");
+                    cmd.stdin(std::process::Stdio::piped());
                 }
-                let status = cmd.arg(&url).status()?;
+                let status = if let Some(cfg) = auth_header {
+                    let mut child = cmd.arg(&url).spawn()?;
+                    if let Some(mut stdin) = child.stdin.take() {
+                        stdin.write_all(cfg.as_bytes())?;
+                    }
+                    child.wait()?
+                } else {
+                    cmd.arg(&url).status()?
+                };
                 if !status.success() {
                     return Err(Error::Artifact(format!("curl failed for {repo}: {status}")));
                 }
@@ -189,10 +206,39 @@ pub fn run(command: CacheCommand, directory: &Path) -> Result<Value, Error> {
             }))
         }
         CacheCommand::InstallProvider { provider } => {
+            let provider_matches = |catalog_provider: &str, model_id: &str| {
+                if catalog_provider.eq_ignore_ascii_case(&provider) {
+                    return true;
+                }
+                if model_id
+                    .split_once('/')
+                    .is_some_and(|(ns, _)| ns.eq_ignore_ascii_case(&provider))
+                {
+                    return true;
+                }
+                let norm = |s: &str| {
+                    let low = s.to_ascii_lowercase();
+                    match low.as_str() {
+                        "qwen" | "alibaba" | "dashscope" => "alibaba".to_owned(),
+                        "mistral" | "mistralai" => "mistral".to_owned(),
+                        "zai" | "zai-org" | "zhipu" => "zai".to_owned(),
+                        "deepseek" | "deepseek-ai" => "deepseek".to_owned(),
+                        "moonshot" | "moonshotai" => "moonshot".to_owned(),
+                        "meta" | "meta-llama" => "meta".to_owned(),
+                        "google" | "gemini" => "google".to_owned(),
+                        "xai" | "x-ai" => "xai".to_owned(),
+                        "minimax" | "minimaxai" => "minimax".to_owned(),
+                        "cohere" | "coherelabs" => "cohere".to_owned(),
+                        "xiaomi" | "xiaomimimo" => "xiaomi".to_owned(),
+                        _ => low,
+                    }
+                };
+                norm(&provider) == norm(catalog_provider)
+            };
             let mut seen = BTreeSet::new();
             let mut installed = Vec::new();
             for m in lexcount::models() {
-                if !m.provider.eq_ignore_ascii_case(&provider) {
+                if !provider_matches(&m.provider, &m.id) {
                     continue;
                 }
                 let Some(repo) = m.artifact.as_deref() else {
@@ -308,26 +354,43 @@ pub fn run(command: CacheCommand, directory: &Path) -> Result<Value, Error> {
                 }
                 entries.push((repo, pin, path));
             }
-            if let Some(parent) = output.parent()
-                && !parent.as_os_str().is_empty()
-            {
-                fs::create_dir_all(parent)?;
-            }
-            let mut out = io::BufWriter::new(fs::File::create(&output)?);
-            out.write_all(BUNDLE_MAGIC)?;
-            out.write_all(&(entries.len() as u32).to_le_bytes())?;
+            let parent_dir = output
+                .parent()
+                .filter(|p| !p.as_os_str().is_empty())
+                .unwrap_or_else(|| Path::new("."));
+            fs::create_dir_all(parent_dir)?;
+            let mut temp = NamedTempFile::new_in(parent_dir)?;
             let mut total_bytes = 0u64;
-            for (_, pin, path) in &entries {
-                out.write_all(pin.sha256.as_bytes())?;
-                out.write_all(&pin.bytes.to_le_bytes())?;
-                let mut src = fs::File::open(path)?;
-                let copied = io::copy(&mut src, &mut out)?;
-                if copied != pin.bytes {
-                    return Err(Error::Artifact("artifact changed during bundle".into()));
+            {
+                let mut out = io::BufWriter::new(temp.as_file_mut());
+                out.write_all(BUNDLE_MAGIC)?;
+                out.write_all(&(entries.len() as u32).to_le_bytes())?;
+                let mut buf = [0u8; 65_536];
+                for (repo, pin, path) in &entries {
+                    out.write_all(pin.sha256.as_bytes())?;
+                    out.write_all(&pin.bytes.to_le_bytes())?;
+                    let mut src = fs::File::open(path)?;
+                    let mut hasher = Sha256::new();
+                    let mut copied = 0u64;
+                    loop {
+                        let n = src.read(&mut buf)?;
+                        if n == 0 {
+                            break;
+                        }
+                        hasher.update(&buf[..n]);
+                        out.write_all(&buf[..n])?;
+                        copied += n as u64;
+                    }
+                    if copied != pin.bytes || format!("{:x}", hasher.finalize()) != pin.sha256 {
+                        return Err(Error::Artifact(format!(
+                            "artifact changed or failed verification during bundle for {repo}"
+                        )));
+                    }
+                    total_bytes += copied;
                 }
-                total_bytes += copied;
+                out.flush()?;
             }
-            out.flush()?;
+            temp.persist(&output).map_err(|e| e.error)?;
             Ok(json!({
                 "output": output,
                 "artifact_count": entries.len(),
@@ -348,9 +411,15 @@ pub fn run(command: CacheCommand, directory: &Path) -> Result<Value, Error> {
             reader
                 .read_exact(&mut count_buf)
                 .map_err(|_| Error::Artifact("truncated bundle count".into()))?;
-            let count = u32::from_le_bytes(count_buf);
+            let count = u32::from_le_bytes(count_buf) as usize;
+            if count > known.len() {
+                return Err(Error::Artifact(format!(
+                    "bundle entry count {count} exceeds registry size"
+                )));
+            }
             fs::create_dir_all(directory)?;
-            let mut imported = Vec::new();
+            let mut seen = BTreeSet::new();
+            let mut staged: Vec<(NamedTempFile, PathBuf, Value)> = Vec::with_capacity(count);
             for _ in 0..count {
                 let mut sha_buf = [0u8; 64];
                 reader
@@ -366,6 +435,11 @@ pub fn run(command: CacheCommand, directory: &Path) -> Result<Value, Error> {
                 let (repo, pin) = known.get(sha).ok_or_else(|| {
                     Error::Artifact(format!("bundle contains unknown artifact {sha}"))
                 })?;
+                if !seen.insert(pin.sha256.as_str()) {
+                    return Err(Error::Artifact(format!(
+                        "bundle contains duplicate artifact {repo}"
+                    )));
+                }
                 if len != pin.bytes {
                     return Err(Error::Artifact(format!(
                         "bundle length mismatch for {repo}"
@@ -380,8 +454,22 @@ pub fn run(command: CacheCommand, directory: &Path) -> Result<Value, Error> {
                     )));
                 }
                 let dest = directory.join(&pin.sha256);
+                staged.push((
+                    temp,
+                    dest,
+                    json!({"artifact": repo, "sha256": pin.sha256, "bytes": len}),
+                ));
+            }
+            let mut trailing = [0u8; 1];
+            if reader.read(&mut trailing)? != 0 {
+                return Err(Error::Artifact(
+                    "unexpected trailing bytes in bundle".into(),
+                ));
+            }
+            let mut imported = Vec::with_capacity(staged.len());
+            for (temp, dest, meta) in staged {
                 temp.persist(&dest).map_err(|e| e.error)?;
-                imported.push(json!({"artifact": repo, "sha256": pin.sha256, "bytes": len}));
+                imported.push(meta);
             }
             Ok(json!({
                 "directory": directory,

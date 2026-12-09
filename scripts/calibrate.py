@@ -4,11 +4,13 @@ import argparse
 import json
 from pathlib import Path
 
-from lexcount import Counter
+from lexcount import Counter, model_info
 
 
 def records(path):
-    for line in path.read_text().splitlines():
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
         row = json.loads(line)
         if (
             not isinstance(row["text"], str)
@@ -21,8 +23,9 @@ def records(path):
 
 def fit(counter, model, train, holdout, *, user_message=False):
     count_tokens = counter.user_message if user_message else counter.text
+    canonical = model_info(model)["id"]
     profile = {
-        "model": model,
+        "model": canonical,
         "method": count_tokens(".")["method"],
         "observed_tokens": 0,
         "proxy_tokens": 0,

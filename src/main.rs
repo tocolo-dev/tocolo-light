@@ -114,8 +114,9 @@ enum Command {
         /// Comma-separated model IDs (e.g., gpt-4o,claude-sonnet-4-6,gemini-2.5-pro).
         models: String,
         /// Optional inline text; omit to read from --file or stdin.
+        #[arg(conflicts_with = "file")]
         text: Option<String>,
-        #[arg(long)]
+        #[arg(long, conflicts_with = "text")]
         file: Option<PathBuf>,
         #[arg(long, default_value_t = 0)]
         output_tokens: u64,
@@ -160,9 +161,10 @@ enum Command {
     /// High-bandwidth, low-energy adaptive stratified token estimation (<1% empirical 95% CI, exact fallback on small inputs).
     Estimate {
         model: String,
+        #[arg(conflicts_with = "file")]
         text: Option<String>,
         /// Read UTF-8 text from a file instead of inline text or stdin.
-        #[arg(long)]
+        #[arg(long, conflicts_with = "text")]
         file: Option<PathBuf>,
         /// Target 95% confidence relative error (default `0.01` = 1%).
         #[arg(long, default_value_t = 0.01)]
@@ -308,12 +310,22 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         } => {
             let counter = prepare(&model)?;
             let custom_sheet = price_sheet.map(PriceSheet::from_file).transpose()?;
-            let extensions: Option<Vec<String>> = ext.map(|csv| {
-                csv.split(',')
-                    .map(|s| s.trim().trim_start_matches('.').to_ascii_lowercase())
-                    .filter(|s| !s.is_empty())
-                    .collect()
-            });
+            let extensions: Option<Vec<String>> = match ext {
+                Some(csv) => {
+                    let parsed: Vec<String> = csv
+                        .split(',')
+                        .map(|s| s.trim().trim_start_matches('.').to_ascii_lowercase())
+                        .filter(|s| !s.is_empty())
+                        .collect();
+                    if parsed.is_empty() {
+                        return Err(
+                            "invalid --ext filter: expected at least one file extension".into()
+                        );
+                    }
+                    Some(parsed)
+                }
+                None => None,
+            };
             let effective_max_file_bytes =
                 max_file_bytes.unwrap_or(if sampled { u64::MAX } else { 16 * 1024 * 1024 });
             let report = dir_cli::run_count_dir(

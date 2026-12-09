@@ -198,7 +198,7 @@ for provider, group in groupby(ordered, key=lambda m: m["provider"]):
             + f" {reference} | {diagnostic} |"
         )
     lines.append("")
-(ROOT / "docs/models.md").write_text("\n".join(lines))
+(ROOT / "docs/models.md").write_text("\n".join(lines), encoding="utf-8")
 
 
 # Keep comparisons on the same inputs together, preserving which kind of
@@ -255,4 +255,4 @@ for name in sorted(cohort):
         ),
     ]
     rows.append("| " + " | ".join(cells) + " |")
-(ROOT / "docs/studies/cohort-accuracy.md").write_text("\n".join(rows) + "\n")
+(ROOT / "docs/studies/cohort-accuracy.md").write_text("\n".join(rows) + "\n", encoding="utf-8")

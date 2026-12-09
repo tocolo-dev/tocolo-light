@@ -20,7 +20,7 @@
 use crate::{ContextCheck, Count, Counter, Error, ModelLimits, Quality};
 use serde::{Deserialize, Serialize};
 #[cfg(feature = "fs")]
-use std::{fs, fs::File, path::Path};
+use std::{fs::File, path::Path};
 
 const HALO_BYTES: usize = 32;
 const MAX_ALLOWED_STRATA: usize = 1 << 20;
@@ -519,9 +519,12 @@ impl Counter {
         options: SampleOptions,
     ) -> Result<SampledCount, Error> {
         let (min_strata, max_strata, win) = validate_sample_options(options)?;
-        let meta = fs::metadata(path)?;
+        // Open the file descriptor first and stat the open handle to avoid path TOCTOU races.
+        let mut file = File::open(path)?;
+        let meta = file.metadata()?;
         if !meta.is_file() {
-            let text = fs::read_to_string(path)?;
+            let mut text = String::new();
+            std::io::Read::read_to_string(&mut file, &mut text)?;
             return self.estimate_sampled(&text, options);
         }
         let n = usize::try_from(meta.len())
@@ -532,7 +535,8 @@ impl Counter {
             || min_strata.saturating_mul(win) >= max_budget_bytes
             || n < win.saturating_mul(min_strata)
         {
-            let text = fs::read_to_string(path)?;
+            let mut text = String::with_capacity(n);
+            std::io::Read::read_to_string(&mut file, &mut text)?;
             let exact = if text.is_empty() {
                 0
             } else {
@@ -541,7 +545,6 @@ impl Counter {
             return Ok(exact_sampled_count(self, exact, text.len()));
         }
 
-        let file = File::open(path)?;
         let use_halo = self.token_spans("a").is_ok();
         run_sampled_estimator(self, n, options, min_strata, max_strata, |targets| {
             let eval_one =
