@@ -1,0 +1,809 @@
+const PRESETS = {
+  code: `fn count_tokens(input: &str) -> u64 {\n    // Offline UTF-8 tokenization across Rust, Python, Node, and WASM.\n    let label = "Lexcount: 日本語 & Français 🚀";\n    input.len() as u64 + label.len() as u64\n}\n\nHello world! Token boundaries match exact UTF-8 byte spans.`,
+  json: JSON.stringify(
+    {
+      name: "lookup_docs",
+      description: "Search offline API documentation with deterministic token budgets.",
+      parameters: {
+        type: "object",
+        properties: {
+          query: { type: "string", description: "Search keywords" },
+          max_results: { type: "integer", description: "Upper bound on results" },
+          languages: { type: "array", items: { type: "string" } },
+        },
+        required: ["query"],
+      },
+    },
+    null,
+    2,
+  ),
+  special: `Literal special-token handling:\n<|endoftext|> and <|endofprompt|> appear in user text.\nSwitch "Special Tokens" between default, ordinary_only, and allow_all to compare counts.`,
+  prompt: `You are a concise, accurate systems architect.\n\nConstraints:\n1. Zero network calls on the counting path.\n2. Always report quality (exact | formula | estimate) and method.\n3. Verify cached tokenizer artifacts with SHA-256 before loading.\n\nSummarize the tradeoffs between exact BPE counting and 32-byte halo stratified sampling.`,
+};
+
+const COMPARE_MODELS = [
+  "gpt-4o",
+  "gpt-4o-mini",
+  "gpt-5",
+  "claude-haiku-4-5-20251001",
+  "claude-sonnet-4-6",
+  "claude-opus-5-5",
+];
+
+const BENCH_EXACT = [
+  { label: "Qwen/Qwen3.8-27B (native HF BPE)", val: 6.09, unit: "GB/s" },
+  { label: "Llama-3.3-70B (native HF BPE)", val: 5.87, unit: "GB/s" },
+  { label: "gpt-4o (o200k_base)", val: 5.04, unit: "GB/s" },
+  { label: "DeepSeek-V4.1-Flash (3-stage BPE)", val: 4.56, unit: "GB/s" },
+  { label: "bge-large-en-v1.5 (WordPiece)", val: 3.67, unit: "GB/s" },
+  { label: "claude-opus-5-5 (reconstructed DFA)", val: 3.52, unit: "GB/s" },
+  { label: "gemma-4-12B-it (Metaspace BPE)", val: 2.17, unit: "GB/s" },
+  { label: "gemini-2.5-pro (pure-Rust SPM)", val: 1.38, unit: "GB/s" },
+];
+
+const BENCH_SAMPLED = [
+  { label: "claude-opus-5-5 (0.01% err)", val: 321, unit: "GB/s" },
+  { label: "gpt-4o (0.01% err)", val: 279, unit: "GB/s" },
+  { label: "Qwen/Qwen3.8-27B (0.01% err)", val: 226, unit: "GB/s" },
+  { label: "google/gemma-4-12B-it (0.02% err)", val: 169, unit: "GB/s" },
+  { label: "BAAI/bge-m3 (0.03% err)", val: 157, unit: "GB/s" },
+  { label: "gemini-2.5-pro (0.02% err)", val: 147, unit: "GB/s" },
+];
+
+const QUICKSTARTS = [
+  {
+    id: "rust",
+    label: "Rust",
+    caption: "Cargo.toml: lexcount = \"2\" (pure Rust, zero CMake)",
+    code: `use lexcount::{
+    BatchOrder, BatchPlanner, ChunkBoundary, ChunkOptions, Counter, Options, PriceSheet, Rates,
+    Usage,
+};
+
+fn main() -> Result<(), lexcount::Error> {
+    let counter = Counter::new("gpt-4o", Options::default())?;
+    assert_eq!(counter.text("hello world")?.tokens, 2);
+    assert_eq!(counter.token_spans("hello world")?, vec![0..5, 5..11]);
+
+    let tokens = counter.text_batch(&["hello world", "summarize this"])?;
+    assert_eq!(counter.check_context(tokens[0], 256)?.fits, Some(true));
+    let batches = BatchPlanner { max_tokens: 256, max_items: 8, overhead_tokens: 0 }
+        .plan(&tokens, BatchOrder::FirstFitDecreasing)?;
+
+    let chunks = counter.chunk_with(
+        "Para one.\\n\\nPara two.",
+        ChunkOptions { max_tokens: 16, overlap_tokens: 2, boundary: ChunkBoundary::Paragraph },
+    )?;
+
+    let mut stream = counter.stream();
+    stream.push("Hello ")?;
+    stream.push("world")?;
+    assert_eq!(stream.tokens()?, 2);
+
+    let sheet = PriceSheet::empty("contract").with_model(
+        "gpt-4o",
+        Rates { input: Some(2_500_000), output: Some(10_000_000), batch_discount_bps: Some(5_000), ..Default::default() },
+    );
+    let cost = counter.estimate_cost(&Usage { input: 1_000, output: 200, batch: true, ..Default::default() }, Some(&sheet))?;
+    assert_eq!(cost.tier, "batch");
+    println!("batches={} chunks={} cost=\${}", batches.len(), chunks.len(), cost.total_usd);
+    Ok(())
+}`,
+  },
+  {
+    id: "python",
+    label: "Python",
+    caption: "python3 scripts/package_native.py && pip install dist/lexcount_native-*.whl",
+    code: `from lexcount import Counter, compare_text
+
+with Counter("gpt-4o") as model:
+    counts = model.text_batch(["hello world", "こんにちは"])
+    spans = model.token_spans("hello world")  # [(0, 5), (5, 11)]
+    profile = model.profile_request({
+        "system": [{"type": "text", "text": "Be brief."}],
+        "messages": [{"role": "user", "content": [{"type": "text", "text": "Hi"}]}],
+    })
+    print(counts, spans, profile["total"], profile["sections"])
+    with model.stream() as stream:
+        stream.push("Hello ")
+        print(stream.push("world"), stream.cost()["total_usd"])
+
+print(compare_text(["gpt-4o", "claude-opus-5-5"], "Hello world"))`,
+  },
+  {
+    id: "ts",
+    label: "TypeScript / Node",
+    caption: "npm install ./dist/lexcount-native-*.tgz (koffi native C ABI + full .d.ts types)",
+    code: `import { Counter, compareText } from "lexcount-native";
+
+const counter = new Counter("gpt-4o");
+try {
+  const counts = counter.textBatch(["hello world", "こんにちは"]);
+  console.log(counts, counter.tokenSpans("hello world"));
+  console.log(counter.chunkWith("one two three four", { maxTokens: 3, overlapTokens: 1 }));
+  console.log(compareText(["gpt-4o", "claude-opus-5-5"], "Hello world"));
+  const stream = counter.stream();
+  try {
+    stream.push("Hello ");
+    console.log(stream.push("world"), stream.finish());
+  } finally {
+    stream.close();
+  }
+} finally {
+  counter.close();
+}`,
+  },
+  {
+    id: "cli",
+    label: "CLI",
+    caption: "cargo install --path . --locked --features cli,parallel",
+    code: `# Provision verified artifacts (uses --cache, LEXCOUNT_CACHE, or OS default cache dir)
+lexcount cache install Qwen/Qwen3-8B
+lexcount cache verify
+
+# Inspect models, count text/repos, budget/chunk, estimate, profile, and price
+lexcount info gpt-4o
+lexcount -q text gpt-4o "hello world"
+lexcount fits gpt-4o --file prompt.txt --budget 4096
+lexcount chunk gpt-4o --file doc.md --max-tokens 512 --overlap 32 --boundary paragraph
+lexcount estimate gpt-4o --file big_corpus.txt --max-error 0.01
+lexcount count-dir gpt-4o ./src --top 10 --exclude '*.lock' --table
+lexcount profile gpt-4o --table < request.json
+lexcount compare gpt-4o,claude-opus-5-5,gemini-2.5-pro "Compare token counts" --table
+lexcount cost gpt-4o --input 10000 --output 2000 --batch`,
+  },
+  {
+    id: "wasm",
+    label: "WebAssembly",
+    caption: "python3 scripts/package_wasm.py (or --slim without bundled OpenAI tables)",
+    code: `import init, { Counter, compareTextJson } from "./pkg/lexcount.js";
+
+await init();
+const counter = new Counter("gpt-4o", true);
+try {
+  console.log(counter.textTokens("hello world"));         // 2n
+  console.log(JSON.parse(counter.tokenSpansJson("hello world"))); // [[0,5],[5,11]]
+  console.log(JSON.parse(counter.estimateSampledJson(bigDoc)));
+} finally {
+  counter.free();
+}
+console.log(JSON.parse(compareTextJson(JSON.stringify(["gpt-4o", "claude-opus-5-5"]), "hello")));`,
+  },
+  {
+    id: "cpp",
+    label: "C++17",
+    caption: "Header-only RAII: c++ -std=c++17 -Ibindings/include -Ibindings/cpp -llexcount",
+    code: `#include "lexcount.hpp"
+#include <iostream>
+
+int main() {
+    auto counter = lexcount::Counter::open("gpt-4o", nullptr, true);
+    std::cout << counter.text_tokens("hello world") << "\\n"; // 2
+    auto stream = counter.stream();
+    stream.push("hello");
+    std::cout << stream.push(" world") << "\\n";              // 2
+}`,
+  },
+  {
+    id: "swift",
+    label: "Swift",
+    caption: "SwiftPM package at bindings/swift (Sendable + RWLock concurrent reads)",
+    code: `import Lexcount
+
+let counter = try Counter(model: "gpt-4o", exactText: true)
+let tokens = try counter.textTokens("hello world") // 2
+let stream = try counter.stream()
+_ = try stream.push("hello")
+let total = try stream.push(" world")              // 2`,
+  },
+  {
+    id: "go",
+    label: "Go",
+    caption: "Self-contained cgo module at bindings/go (with GC finalizers & CounterPool)",
+    code: `package main
+
+import (
+    "fmt"
+    "lexcount"
+)
+
+func main() {
+    c, err := lexcount.Open("gpt-4o", "", true)
+    if err != nil { panic(err) }
+    defer c.Close()
+    n, _ := c.TextTokens("hello world")
+    fmt.Println(n) // 2
+}`,
+  },
+  {
+    id: "ruby",
+    label: "Ruby",
+    caption: "Zero-dependency stdlib Fiddle wrapper at bindings/ruby",
+    code: `require "lexcount"
+
+Lexcount::Counter.open("gpt-4o", exact_text: true) do |c|
+  puts c.text("hello world")["tokens"]          # 2
+  p c.token_spans("hello world")                # [[0, 5], [5, 11]]
+  c.stream do |s|
+    s.push("hello")
+    puts s.push(" world")                       # 2
+  end
+end`,
+  },
+  {
+    id: "c",
+    label: "C",
+    caption: "Versioned C ABI v2 at bindings/include/lexcount.h",
+    code: `#include "lexcount.h"
+#include <stdio.h>
+
+int main(void) {
+    LexcountCounter *c = NULL;
+    char *err = lexcount_v2_open("gpt-4o", NULL, 1, &c);
+    if (err) { fprintf(stderr, "%s\\n", err); lexcount_v2_free(err); return 1; }
+    uint64_t n = 0;
+    const char *msg = "hello world";
+    err = lexcount_v2_text_tokens(c, (const uint8_t *)msg, 11, &n);
+    if (err) { lexcount_v2_free(err); lexcount_v2_close(c); return 1; }
+    printf("%llu\\n", (unsigned long long)n); // 2
+    lexcount_v2_close(c);
+    return 0;
+}`,
+  },
+];
+
+// Theme toggle
+const rootEl = document.documentElement;
+const themeBtn = document.getElementById("theme-toggle");
+const themeIcon = document.getElementById("theme-icon");
+
+function setTheme(theme) {
+  rootEl.setAttribute("data-theme", theme);
+  themeIcon.textContent = theme === "dark" ? "\u2600" : "\u263E";
+  try { localStorage.setItem("lexcount-theme", theme); } catch {}
+}
+const savedTheme = (() => {
+  try { return localStorage.getItem("lexcount-theme"); } catch { return null; }
+})();
+setTheme(savedTheme || (window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark"));
+themeBtn.addEventListener("click", () => {
+  setTheme(rootEl.getAttribute("data-theme") === "dark" ? "light" : "dark");
+});
+
+// Benchmark bar charts
+function renderBars(containerId, items, maxVal, fillClass) {
+  const el = document.getElementById(containerId);
+  el.textContent = "";
+  for (const item of items) {
+    const row = document.createElement("div");
+    row.className = "bar-row";
+    const meta = document.createElement("div");
+    meta.className = "bar-meta";
+    const lbl = document.createElement("span");
+    lbl.textContent = item.label;
+    const val = document.createElement("strong");
+    val.textContent = `${item.val} ${item.unit}`;
+    meta.append(lbl, val);
+    const track = document.createElement("div");
+    track.className = "bar-track";
+    const fill = document.createElement("div");
+    fill.className = `bar-fill ${fillClass || ""}`;
+    fill.style.width = `${Math.max(4, (item.val / maxVal) * 100).toFixed(1)}%`;
+    track.append(fill);
+    row.append(meta, track);
+    el.append(row);
+  }
+}
+renderBars("chart-exact", BENCH_EXACT, 6.2, "");
+renderBars("chart-sampled", BENCH_SAMPLED, 340, "bar-fill-sampled");
+
+// Quickstart tabs
+const langTabs = document.getElementById("lang-tabs");
+const codeCaption = document.getElementById("code-caption");
+const codeContent = document.getElementById("code-content");
+const copyBtn = document.getElementById("copy-code");
+let activeQuickstart = QUICKSTARTS[0];
+
+function selectQuickstart(id) {
+  activeQuickstart = QUICKSTARTS.find((q) => q.id === id) || QUICKSTARTS[0];
+  for (const btn of langTabs.querySelectorAll(".tab-btn")) {
+    const isSel = btn.dataset.lang === activeQuickstart.id;
+    btn.classList.toggle("active", isSel);
+    btn.setAttribute("aria-selected", String(isSel));
+  }
+  codeCaption.textContent = activeQuickstart.caption;
+  codeContent.textContent = activeQuickstart.code;
+}
+for (const q of QUICKSTARTS) {
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.role = "tab";
+  btn.className = "tab-btn";
+  btn.dataset.lang = q.id;
+  btn.textContent = q.label;
+  btn.addEventListener("click", () => selectQuickstart(q.id));
+  langTabs.append(btn);
+}
+selectQuickstart("rust");
+
+copyBtn.addEventListener("click", async () => {
+  try {
+    await navigator.clipboard.writeText(activeQuickstart.code);
+    copyBtn.textContent = "Copied!";
+    setTimeout(() => { copyBtn.textContent = "Copy"; }, 1400);
+  } catch {
+    copyBtn.textContent = "Select & Copy";
+    setTimeout(() => { copyBtn.textContent = "Copy"; }, 1400);
+  }
+});
+
+// Model & Pricing Explorer (loaded from site/data.json)
+let catalogModels = [];
+let activeFilter = "all";
+let visibleLimit = 30;
+const catSearch = document.getElementById("cat-search");
+const catProvider = document.getElementById("cat-provider");
+const catTbody = document.getElementById("cat-tbody");
+const catCount = document.getElementById("catalog-count");
+const catMore = document.getElementById("cat-more");
+
+function fmtInt(n) {
+  return typeof n === "number" ? n.toLocaleString("en-US") : "—";
+}
+function fmtUsdPerM(n) {
+  if (typeof n !== "number") return "—";
+  return n < 0.01 ? `$${n.toFixed(4)}` : `$${n.toFixed(2)}`;
+}
+
+function renderCatalog() {
+  const q = catSearch.value.trim().toLowerCase();
+  const prov = catProvider.value;
+  const filtered = catalogModels.filter((m) => {
+    if (prov && m.provider !== prov) return false;
+    if (activeFilter === "bundled" && !["o200k_base", "cl100k_base", "claude"].includes(m.backend)) return false;
+    if (activeFilter === "vision" && !m.vision) return false;
+    if (activeFilter === "audio" && !m.audio) return false;
+    if (activeFilter === "pdf" && !m.pdf) return false;
+    if (activeFilter === "priced" && m.in_usd == null && m.out_usd == null) return false;
+    if (activeFilter === "tiered" && !m.tiered) return false;
+    if (q) {
+      const hay = `${m.id} ${m.provider} ${m.task} ${m.backend} ${m.artifact || ""}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+
+  catCount.textContent = `Showing ${Math.min(visibleLimit, filtered.length)} of ${filtered.length} matching models (${catalogModels.length} total)`;
+  catTbody.textContent = "";
+  const slice = filtered.slice(0, visibleLimit);
+  if (slice.length === 0) {
+    const tr = document.createElement("tr");
+    const td = document.createElement("td");
+    td.colSpan = 8;
+    td.className = "muted";
+    td.textContent = "No matching models found.";
+    tr.append(td);
+    catTbody.append(tr);
+  } else {
+    const frag = document.createDocumentFragment();
+    for (const m of slice) {
+      const tr = document.createElement("tr");
+      const idTd = document.createElement("td");
+      idTd.className = "model-id-cell";
+      idTd.textContent = m.id;
+
+      const provTd = document.createElement("td");
+      provTd.textContent = m.provider;
+
+      const taskTd = document.createElement("td");
+      taskTd.className = "muted";
+      taskTd.textContent = m.task;
+
+      const ctxTd = document.createElement("td");
+      ctxTd.className = "num";
+      ctxTd.textContent = fmtInt(m.ctx || m.max_in);
+
+      const modTd = document.createElement("td");
+      if (m.vision) {
+        const b = document.createElement("span");
+        b.className = "badge badge-mod";
+        b.textContent = "IMG";
+        b.title = `Vision: ${m.vision}`;
+        modTd.append(b);
+      }
+      if (m.audio) {
+        const b = document.createElement("span");
+        b.className = "badge badge-mod";
+        b.textContent = "AUD";
+        modTd.append(b);
+      }
+      if (m.pdf) {
+        const b = document.createElement("span");
+        b.className = "badge badge-mod";
+        b.textContent = "PDF";
+        modTd.append(b);
+      }
+      if (m.tiered) {
+        const b = document.createElement("span");
+        b.className = "badge badge-formula";
+        b.textContent = "tiered";
+        modTd.append(b);
+      }
+      if (!modTd.childNodes.length) modTd.textContent = "—";
+
+      const inTd = document.createElement("td");
+      inTd.className = "num";
+      inTd.textContent = fmtUsdPerM(m.in_usd);
+
+      const outTd = document.createElement("td");
+      outTd.className = "num";
+      outTd.textContent = fmtUsdPerM(m.out_usd);
+
+      const backTd = document.createElement("td");
+      const code = document.createElement("code");
+      code.textContent = m.backend;
+      backTd.append(code);
+
+      tr.append(idTd, provTd, taskTd, ctxTd, modTd, inTd, outTd, backTd);
+      frag.append(tr);
+    }
+    catTbody.append(frag);
+  }
+  catMore.classList.toggle("hidden", filtered.length <= visibleLimit);
+}
+
+async function loadCatalog() {
+  try {
+    const resp = await fetch("./data.json");
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const data = await resp.json();
+    catalogModels = data.models || [];
+    const s = data.stats;
+    if (s) {
+      document.getElementById("stat-models").textContent = String(s.models);
+      document.getElementById("stat-artifacts").textContent = String(s.artifacts);
+      document.getElementById("stat-priced").textContent = String(s.priced);
+      document.getElementById("stat-multimodal").textContent = `${s.vision} vision \u00B7 ${s.audio} audio \u00B7 ${s.pdf} PDF`;
+      document.getElementById("stat-tiered").textContent = `${s.tiered} long-context tiered \u00B7 trillionths USD`;
+    }
+    const providers = [...new Set(catalogModels.map((m) => m.provider))].sort();
+    for (const p of providers) {
+      const opt = document.createElement("option");
+      opt.value = p;
+      opt.textContent = p;
+      catProvider.append(opt);
+    }
+    renderCatalog();
+  } catch (err) {
+    catCount.textContent = `Could not load data.json (${err.message})`;
+  }
+}
+
+catSearch.addEventListener("input", () => { visibleLimit = 30; renderCatalog(); });
+catProvider.addEventListener("change", () => { visibleLimit = 30; renderCatalog(); });
+catMore.addEventListener("click", () => { visibleLimit += 60; renderCatalog(); });
+for (const chip of document.querySelectorAll(".filter-chips .chip-btn")) {
+  chip.addEventListener("click", () => {
+    for (const c of document.querySelectorAll(".filter-chips .chip-btn")) c.classList.remove("active");
+    chip.classList.add("active");
+    activeFilter = chip.dataset.filter;
+    visibleLimit = 30;
+    renderCatalog();
+  });
+}
+
+// Live WebAssembly Playground
+const wasmStatus = document.getElementById("wasm-status");
+const pgModel = document.getElementById("pg-model");
+const pgSpecial = document.getElementById("pg-special");
+const pgInput = document.getElementById("pg-input");
+const pgSpans = document.getElementById("pg-spans");
+const inputMeta = document.getElementById("input-meta");
+const spansMeta = document.getElementById("spans-meta");
+const mTokens = document.getElementById("m-tokens");
+const mQuality = document.getElementById("m-quality");
+const mMethod = document.getElementById("m-method");
+const mCost = document.getElementById("m-cost");
+const mContext = document.getElementById("m-context");
+const mTime = document.getElementById("m-time");
+const cmpOutput = document.getElementById("cmp-output");
+const cmpSort = document.getElementById("cmp-sort");
+const cmpTbody = document.getElementById("cmp-tbody");
+const run1MbBtn = document.getElementById("run-1mb-btn");
+const bench1MbOut = document.getElementById("bench-1mb-out");
+
+const textEncoder = new TextEncoder();
+const textDecoder = new TextDecoder("utf-8", { fatal: false });
+
+let wasmMod = null;
+const counterCache = new Map();
+
+function getCounter(modelId) {
+  if (!counterCache.has(modelId)) {
+    counterCache.set(modelId, new wasmMod.Counter(modelId, false));
+  }
+  return counterCache.get(modelId);
+}
+
+function qualityBadgeClass(q) {
+  if (q === "exact") return "badge badge-exact";
+  if (q === "formula") return "badge badge-formula";
+  return "badge badge-estimate";
+}
+
+function formatUsdShort(usdStr) {
+  if (!usdStr) return "—";
+  const num = Number(usdStr);
+  if (!Number.isFinite(num)) return `$${usdStr}`;
+  if (num === 0) return "$0.000000";
+  if (num < 0.0001) return `$${num.toFixed(7)}`;
+  if (num < 0.01) return `$${num.toFixed(6)}`;
+  return `$${num.toFixed(4)}`;
+}
+
+function updatePlayground() {
+  const text = pgInput.value;
+  const utf8Bytes = textEncoder.encode(text);
+  inputMeta.textContent = `${text.length.toLocaleString()} chars \u00B7 ${utf8Bytes.length.toLocaleString()} UTF-8 bytes`;
+  if (!wasmMod) return;
+
+  const modelId = pgModel.value;
+  const special = pgSpecial.value;
+  const counter = getCounter(modelId);
+
+  const t0 = performance.now();
+  let countObj;
+  if (special === "default") {
+    const tokens = Number(counter.textTokens(text));
+    countObj = { tokens, quality: counter.quality(), method: counter.method() };
+  } else {
+    countObj = JSON.parse(counter.textWithSpecialJson(text, special));
+  }
+  const elapsedMs = performance.now() - t0;
+
+  mTokens.textContent = countObj.tokens.toLocaleString("en-US");
+  mQuality.textContent = countObj.quality;
+  mQuality.className = qualityBadgeClass(countObj.quality);
+  mMethod.textContent = countObj.method;
+  mTime.textContent = elapsedMs < 1 ? `${(elapsedMs * 1000).toFixed(0)} \u00B5s` : `${elapsedMs.toFixed(2)} ms`;
+
+  // Cost & Context
+  try {
+    const cost = JSON.parse(counter.costJson(JSON.stringify({ input: countObj.tokens })));
+    mCost.textContent = formatUsdShort(cost.total_usd);
+    mCost.title = `Exact: $${cost.total_usd} (${cost.tier})`;
+  } catch {
+    mCost.textContent = "unpriced";
+  }
+
+  try {
+    const ctx = JSON.parse(counter.checkContextJson(countObj.tokens, 0));
+    const info = JSON.parse(wasmMod.modelInfoJson(modelId));
+    const win = info.limits?.context_window;
+    if (win) {
+      const pct = ((countObj.tokens / win) * 100).toFixed(countObj.tokens / win < 0.01 ? 4 : 2);
+      mContext.textContent = `${pct}% of ${(win / 1000).toLocaleString()}k`;
+    } else {
+      mContext.textContent = ctx.fits == null ? "unknown" : String(ctx.fits);
+    }
+  } catch {
+    mContext.textContent = "—";
+  }
+
+  // Token spans visualization (only when special === default and backend supports spans)
+  pgSpans.textContent = "";
+  if (special !== "default") {
+    spansMeta.textContent = `Special mode: ${special}`;
+    const note = document.createElement("div");
+    note.className = "muted";
+    note.textContent = `Token-span highlighting runs in default mode. In "${special}" mode, ${modelId} counted ${countObj.tokens.toLocaleString()} tokens (${countObj.method}).`;
+    pgSpans.append(note);
+  } else {
+    try {
+      const spans = JSON.parse(counter.tokenSpansJson(text));
+      const maxRender = 600;
+      const limit = Math.min(spans.length, maxRender);
+      const frag = document.createDocumentFragment();
+      for (let i = 0; i < limit; i++) {
+        const [start, end] = spans[i];
+        const span = document.createElement("span");
+        span.className = `tok tok-${i % 6}`;
+        const piece = textDecoder.decode(utf8Bytes.subarray(start, end));
+        span.textContent = piece;
+        span.title = `Token #${i + 1} \u00B7 bytes [${start}..${end}] (${end - start} B)`;
+        frag.append(span);
+      }
+      if (spans.length > maxRender) {
+        const more = document.createElement("div");
+        more.className = "muted small";
+        more.style.marginTop = "10px";
+        more.textContent = `... showing first ${maxRender.toLocaleString()} of ${spans.length.toLocaleString()} exact token spans.`;
+        frag.append(more);
+      }
+      pgSpans.append(frag);
+      spansMeta.textContent = `${spans.length.toLocaleString()} exact UTF-8 spans`;
+    } catch {
+      spansMeta.textContent = "DFA count-only backend (no byte spans)";
+      const note = document.createElement("div");
+      note.className = "muted";
+      note.textContent = `${modelId} uses Lexcount's reconstructed Claude DFA (${countObj.method}), which counts exact/estimated totals directly without exposing source byte spans. Switch to gpt-4o, gpt-5, or text-embedding-3-small to inspect live colored byte spans.`;
+      pgSpans.append(note);
+    }
+  }
+
+  // Multi-model comparison table
+  try {
+    const outTok = Number(cmpOutput.value) || 0;
+    const rows = JSON.parse(
+      wasmMod.compareTextJson(
+        JSON.stringify(COMPARE_MODELS),
+        text,
+        JSON.stringify({
+          exact_text: false,
+          output_tokens: outTok,
+          sort_by_cost: cmpSort.checked,
+        }),
+      ),
+    );
+    cmpTbody.textContent = "";
+    const frag = document.createDocumentFragment();
+    for (const r of rows) {
+      const tr = document.createElement("tr");
+      const tdModel = document.createElement("td");
+      tdModel.className = "model-id-cell";
+      tdModel.textContent = r.model;
+
+      const tdProv = document.createElement("td");
+      tdProv.textContent = r.provider;
+
+      const tdTok = document.createElement("td");
+      tdTok.className = "num";
+      tdTok.textContent = r.tokens.toLocaleString("en-US");
+
+      const tdQual = document.createElement("td");
+      const qb = document.createElement("span");
+      qb.className = qualityBadgeClass(r.quality);
+      qb.textContent = r.quality;
+      tdQual.append(qb);
+
+      const tdMethod = document.createElement("td");
+      const mc = document.createElement("code");
+      mc.textContent = r.method;
+      tdMethod.append(mc);
+
+      const tdCtx = document.createElement("td");
+      tdCtx.className = "num";
+      tdCtx.textContent = r.context_window ? `${(r.context_window / 1000).toLocaleString()}k` : "—";
+
+      const tdUsd = document.createElement("td");
+      tdUsd.className = "num";
+      tdUsd.textContent = formatUsdShort(r.estimated_cost_usd);
+      if (r.estimated_cost_usd) tdUsd.title = `$${r.estimated_cost_usd}`;
+
+      tr.append(tdModel, tdProv, tdTok, tdQual, tdMethod, tdCtx, tdUsd);
+      frag.append(tr);
+    }
+    cmpTbody.append(frag);
+  } catch (err) {
+    cmpTbody.textContent = "";
+    const tr = document.createElement("tr");
+    const td = document.createElement("td");
+    td.colSpan = 7;
+    td.className = "muted";
+    td.textContent = `Comparison error: ${err.message}`;
+    tr.append(td);
+    cmpTbody.append(tr);
+  }
+}
+
+run1MbBtn.addEventListener("click", () => {
+  if (!wasmMod) return;
+  run1MbBtn.disabled = true;
+  run1MbBtn.textContent = "Running 1 MB benchmark...";
+  setTimeout(() => {
+    try {
+      const modelId = pgModel.value;
+      const counter = getCounter(modelId);
+      const chunk =
+        "fn tokenize_stream(buf: &str) -> u64 {\n    // Zero-copy UTF-8 scanner with 32-byte halo stratified sampling.\n    let msg = \"日本語のテキストと Français & Español — offline multi-GiB/s\";\n    (buf.len() + msg.len()) as u64\n}\n" +
+        "The quick brown fox jumps over the lazy dog while verifying exact token boundaries and confidence intervals.\n\n";
+      const repeats = Math.ceil((1024 * 1024) / chunk.length);
+      const doc = chunk.repeat(repeats);
+      const docBytes = textEncoder.encode(doc).length;
+
+      const tExact0 = performance.now();
+      const exactTokens = Number(counter.textTokens(doc));
+      const exactMs = performance.now() - tExact0;
+
+      const tSamp0 = performance.now();
+      const sampled = JSON.parse(counter.estimateSampledJson(doc));
+      const sampMs = performance.now() - tSamp0;
+
+      const errPct = exactTokens > 0 ? (Math.abs(sampled.tokens - exactTokens) / exactTokens) * 100 : 0;
+      const exactMbS = (docBytes / (1024 * 1024)) / (exactMs / 1000);
+      const sampGbS = (docBytes / (1024 * 1024 * 1024)) / (sampMs / 1000);
+      const speedup = exactMs / Math.max(sampMs, 0.001);
+
+      const kpis = [
+        {
+          label: `Exact (${modelId})`,
+          val: `${exactMs.toFixed(2)} ms`,
+          sub: `${exactTokens.toLocaleString()} tok \u00B7 ${exactMbS.toFixed(0)} MB/s`,
+        },
+        {
+          label: "32B-Halo Sampled",
+          val: `${sampMs.toFixed(2)} ms`,
+          sub: `${sampled.tokens.toLocaleString()} tok \u00B7 ${sampGbS.toFixed(2)} GB/s`,
+        },
+        {
+          label: "Actual Error (95% CI)",
+          val: `${errPct.toFixed(2)}%`,
+          sub: `[${sampled.lower_bound_95.toLocaleString()}..${sampled.upper_bound_95.toLocaleString()}]`,
+        },
+        {
+          label: "Browser Speedup",
+          val: `${speedup.toFixed(1)}\u00D7 faster`,
+          sub: `Scanned ${(sampled.sampled_bytes / 1024).toFixed(1)} KB (${((sampled.sampled_bytes / docBytes) * 100).toFixed(1)}%)`,
+        },
+      ];
+      bench1MbOut.textContent = "";
+      for (const k of kpis) {
+        const div = document.createElement("div");
+        div.className = "bench-kpi";
+        const l = document.createElement("div");
+        l.className = "k-label";
+        l.textContent = k.label;
+        const v = document.createElement("div");
+        v.className = "k-val";
+        v.textContent = k.val;
+        const s = document.createElement("div");
+        s.className = "k-sub";
+        s.textContent = k.sub;
+        div.append(l, v, s);
+        bench1MbOut.append(div);
+      }
+      bench1MbOut.classList.remove("hidden");
+    } finally {
+      run1MbBtn.disabled = false;
+      run1MbBtn.textContent = "Run 1 MB WASM Benchmark";
+    }
+  }, 16);
+});
+
+for (const btn of document.querySelectorAll(".preset-bar .chip-btn")) {
+  btn.addEventListener("click", () => {
+    const key = btn.dataset.preset;
+    if (PRESETS[key]) {
+      pgInput.value = PRESETS[key];
+      if (key === "special") pgSpecial.value = "allow_all";
+      else pgSpecial.value = "default";
+      updatePlayground();
+    }
+  });
+}
+
+pgInput.addEventListener("input", updatePlayground);
+pgModel.addEventListener("change", updatePlayground);
+pgSpecial.addEventListener("change", updatePlayground);
+cmpOutput.addEventListener("change", updatePlayground);
+cmpSort.addEventListener("change", updatePlayground);
+
+async function initWasm() {
+  try {
+    const mod = await import("./pkg/lexcount.js");
+    await mod.default();
+    wasmMod = mod;
+    wasmStatus.textContent = "WASM ready \u00B7 100% offline in browser";
+    wasmStatus.className = "status-pill status-ready";
+    run1MbBtn.disabled = false;
+    updatePlayground();
+  } catch (err) {
+    wasmStatus.textContent = "WASM bundle not built (run wasm-bindgen into site/pkg)";
+    wasmStatus.className = "status-pill status-warn";
+    spansMeta.textContent = "Offline preview mode";
+    pgSpans.textContent = `Build the WebAssembly bundle locally with:\n  cargo build --profile wasm-release --target wasm32-unknown-unknown --no-default-features --features wasm\n  wasm-bindgen target/wasm32-unknown-unknown/wasm-release/lexcount.wasm --target web --out-dir site/pkg\n\n(${err.message})`;
+  }
+}
+
+loadCatalog();
+initWasm();

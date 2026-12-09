@@ -1,0 +1,360 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Lexcount — Offline, Model-Aware Token Counting at Multi-GiB/s</title>
+  <meta name="description" content="MIT-licensed pure-Rust library for offline token counting, exact UTF-8 byte spans, request profiling, budgeting, and cost estimation across 10 targets and 455 models." />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <header class="site-header">
+    <div class="container header-inner">
+      <a href="#top" class="brand" aria-label="Lexcount home">
+        <svg class="brand-mark" width="26" height="26" viewBox="0 0 28 28" fill="none" aria-hidden="true">
+          <rect x="2" y="2" width="24" height="24" rx="6" stroke="currentColor" stroke-width="2" />
+          <path d="M8 9h4v10h8" stroke="var(--accent)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" />
+          <circle cx="19" cy="10" r="2.2" fill="var(--exact)" />
+        </svg>
+        <span class="brand-name">Lexcount</span>
+        <span class="version-pill">v2.0</span>
+      </a>
+      <nav class="nav-links" aria-label="Primary navigation">
+        <a href="#playground">Playground</a>
+        <a href="#benchmarks">Benchmarks</a>
+        <a href="#models">Models</a>
+        <a href="#quickstart">Quickstart</a>
+      </nav>
+      <div class="header-actions">
+        <span class="offline-pill" title="Counting runs 100% locally in WebAssembly with zero network calls">
+          <span class="dot"></span> 0 network calls
+        </span>
+        <button id="theme-toggle" class="icon-btn" type="button" aria-label="Toggle light and dark theme" title="Toggle theme">
+          <span id="theme-icon" aria-hidden="true">&#9728;</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main id="top">
+    <section class="hero">
+      <div class="container hero-inner">
+        <div class="eyebrow">
+          <span class="badge badge-exact">exact</span>
+          <span class="badge badge-formula">formula</span>
+          <span class="badge badge-estimate">estimate</span>
+          <span class="eyebrow-text">Pure Rust &middot; Zero CMake &middot; MIT Licensed</span>
+        </div>
+        <h1>Offline, model-aware token counting at multi&#8209;GiB/s.</h1>
+        <p class="hero-lead">
+          One compiled Rust core shared across <strong>Rust, Python, Node.js, TypeScript, C, C++17, Swift, Ruby, Go, WebAssembly, and CLI</strong>.
+          Exact UTF-8 byte spans, structured request profiling, multimodal sizing, exact integer pricing, and confidence-bounded &lt;1% sampling &mdash; with zero network calls or API keys.
+        </p>
+        <div class="hero-cta">
+          <a href="#playground" class="btn btn-primary">Try Live WASM Playground</a>
+          <a href="#quickstart" class="btn btn-secondary">10-Target Quickstart</a>
+          <a href="#models" class="btn btn-ghost">Explore 455 Models</a>
+        </div>
+
+        <div class="stat-grid" aria-label="Catalog summary">
+          <div class="stat-card">
+            <div class="stat-val" id="stat-models">455</div>
+            <div class="stat-label">Catalog Model IDs</div>
+            <div class="stat-sub" id="stat-multimodal">149 vision &middot; 95 audio &middot; 68 PDF</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-val" id="stat-artifacts">185</div>
+            <div class="stat-label">SHA-256 Pinned Artifacts</div>
+            <div class="stat-sub">Pure-Rust BPE, Metaspace, SPM, Unigram, WordPiece</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-val">6.1 GB/s</div>
+            <div class="stat-label">Exact Throughput</div>
+            <div class="stat-sub">Up to 321 GB/s via 32B-halo <code>pread</code> sampling</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-val" id="stat-priced">261</div>
+            <div class="stat-label">Offline Priced Models</div>
+            <div class="stat-sub" id="stat-tiered">42 long-context tiered &middot; trillionths USD</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="playground" class="section">
+      <div class="container">
+        <div class="section-head">
+          <div>
+            <h2>Live Offline WebAssembly Playground</h2>
+            <p class="section-sub">
+              Runs the real compiled <code>lexcount.wasm</code> tokenizer directly in your browser tab &mdash; nothing you type ever leaves your device.
+            </p>
+          </div>
+          <div id="wasm-status" class="status-pill status-loading">Loading WebAssembly core&hellip;</div>
+        </div>
+
+        <div class="panel playground-panel">
+          <div class="toolbar">
+            <div class="control-group">
+              <label for="pg-model">Model</label>
+              <select id="pg-model">
+                <option value="gpt-4o" selected>gpt-4o (o200k_base &middot; exact)</option>
+                <option value="gpt-5">gpt-5 (o200k_base &middot; exact)</option>
+                <option value="gpt-4o-mini">gpt-4o-mini (o200k_base &middot; exact)</option>
+                <option value="text-embedding-3-small">text-embedding-3-small (cl100k_base &middot; exact)</option>
+                <option value="claude-opus-5-5">claude-opus-5-5 (Claude DFA &middot; estimate)</option>
+                <option value="claude-sonnet-4-6">claude-sonnet-4-6 (Claude v3 DFA &middot; estimate)</option>
+                <option value="claude-haiku-4-5-20251001">claude-haiku-4-5-20251001 (Claude v3 DFA &middot; estimate)</option>
+              </select>
+            </div>
+            <div class="control-group">
+              <label for="pg-special">Special Tokens</label>
+              <select id="pg-special">
+                <option value="default" selected>default</option>
+                <option value="ordinary_only">ordinary_only</option>
+                <option value="allow_all">allow_all</option>
+              </select>
+            </div>
+            <div class="preset-bar" role="group" aria-label="Sample text presets">
+              <button type="button" class="chip-btn" data-preset="code">Rust + Multilingual</button>
+              <button type="button" class="chip-btn" data-preset="json">Tool Schema JSON</button>
+              <button type="button" class="chip-btn" data-preset="special">Special Tokens</button>
+              <button type="button" class="chip-btn" data-preset="prompt">System Prompt</button>
+            </div>
+          </div>
+
+          <div class="metrics-strip">
+            <div class="metric">
+              <span class="metric-label">Tokens</span>
+              <span class="metric-value" id="m-tokens">&mdash;</span>
+            </div>
+            <div class="metric">
+              <span class="metric-label">Quality &amp; Method</span>
+              <span class="metric-value metric-badges">
+                <span id="m-quality" class="badge badge-exact">&mdash;</span>
+                <code id="m-method">&mdash;</code>
+              </span>
+            </div>
+            <div class="metric">
+              <span class="metric-label">Est. Input Cost</span>
+              <span class="metric-value" id="m-cost">&mdash;</span>
+            </div>
+            <div class="metric">
+              <span class="metric-label">Context Usage</span>
+              <span class="metric-value" id="m-context">&mdash;</span>
+            </div>
+            <div class="metric">
+              <span class="metric-label">WASM Time</span>
+              <span class="metric-value" id="m-time">&mdash;</span>
+            </div>
+          </div>
+
+          <div class="split-editor">
+            <div class="pane">
+              <div class="pane-head">
+                <span>Input Text</span>
+                <span class="pane-meta" id="input-meta">0 chars &middot; 0 UTF-8 bytes</span>
+              </div>
+              <textarea id="pg-input" spellcheck="false" rows="10" aria-label="Text to tokenize">fn count_tokens(input: &amp;str) -&gt; u64 {
+    // Offline UTF-8 tokenization across Rust, Python, Node, and WASM.
+    let label = "Lexcount: 日本語 &amp; Français 🚀";
+    input.len() as u64 + label.len() as u64
+}
+
+Hello world! Token boundaries match exact UTF-8 byte spans.</textarea>
+            </div>
+            <div class="pane">
+              <div class="pane-head">
+                <span>Token Spans Visualizer</span>
+                <span class="pane-meta" id="spans-meta">Hover any token for byte offsets</span>
+              </div>
+              <div id="pg-spans" class="spans-box" aria-live="polite"></div>
+            </div>
+          </div>
+
+          <div class="subpanel">
+            <div class="subpanel-head">
+              <h3>Multi-Model Cost &amp; Fit Comparison (Live WASM)</h3>
+              <div class="compare-controls">
+                <label class="inline-field">
+                  Assumed output tokens
+                  <select id="cmp-output">
+                    <option value="0">0</option>
+                    <option value="500" selected>500</option>
+                    <option value="2000">2,000</option>
+                  </select>
+                </label>
+                <label class="inline-check">
+                  <input type="checkbox" id="cmp-sort" checked />
+                  Sort by cost
+                </label>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table" id="cmp-table">
+                <thead>
+                  <tr>
+                    <th>Model</th>
+                    <th>Provider</th>
+                    <th class="num">Input Tokens</th>
+                    <th>Quality</th>
+                    <th>Method</th>
+                    <th class="num">Context</th>
+                    <th class="num">Est. Total USD</th>
+                  </tr>
+                </thead>
+                <tbody id="cmp-tbody">
+                  <tr><td colspan="7" class="muted">Waiting for WebAssembly module&hellip;</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="subpanel bench-live">
+            <div class="subpanel-head">
+              <div>
+                <h3>Live 1 MB Browser Benchmark: Exact vs. 32B-Halo Stratified Sampling</h3>
+                <p class="muted small">
+                  Generates a 1 MB mixed Rust + English + CJK + French document in memory and runs both <code>textTokens()</code> and <code>estimateSampledJson()</code> in single-threaded WebAssembly.
+                </p>
+              </div>
+              <button id="run-1mb-btn" type="button" class="btn btn-primary" disabled>Run 1 MB WASM Benchmark</button>
+            </div>
+            <div id="bench-1mb-out" class="bench-result-grid hidden"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="benchmarks" class="section section-alt">
+      <div class="container">
+        <div class="section-head">
+          <div>
+            <h2>Dual-Path Throughput &amp; Epistemic Honesty</h2>
+            <p class="section-sub">
+              Measured on 18-core Apple Silicon (<code>--release --features parallel</code>). Reproduce locally via <code>cargo run --release --features parallel --example bench_suite</code>.
+            </p>
+          </div>
+        </div>
+
+        <div class="two-col">
+          <div class="panel">
+            <h3>Exact Counting (16.6 MB Document)</h3>
+            <p class="muted small">Core-adaptive intra-document parallelism across symmetric and asymmetric cores.</p>
+            <div class="bar-list" id="chart-exact"></div>
+          </div>
+          <div class="panel">
+            <h3>512 MB Disk Sampling (<code>estimate_file_sampled</code>)</h3>
+            <p class="muted small">Safe random-access <code>pread</code> / <code>seek_read</code> with 32-byte halo &amp; ~1 MB RAM (0.01%&ndash;0.03% actual error).</p>
+            <div class="bar-list" id="chart-sampled"></div>
+          </div>
+        </div>
+
+        <div class="honesty-grid">
+          <div class="panel honesty-card">
+            <span class="badge badge-exact">exact</span>
+            <h4>Verified Exact Tokenizers</h4>
+            <p class="muted">Bundled OpenAI <code>o200k_base</code> / <code>cl100k_base</code> and all 185 SHA-256-pinned open-weight checkpoints. Setting <code>exact_text: true</code> enforces this guarantee and rejects any fallback.</p>
+          </div>
+          <div class="panel honesty-card">
+            <span class="badge badge-formula">formula</span>
+            <h4>Deterministic Multimodal Rules</h4>
+            <p class="muted">Published provider image-tiling, audio-frame, and PDF visual-allowance formulas probed straight from headers without decoding pixels or PCM waveforms.</p>
+          </div>
+          <div class="panel honesty-card">
+            <span class="badge badge-estimate">estimate</span>
+            <h4>Honest Closed-Model &amp; Sampled Estimates</h4>
+            <p class="muted">Reconstructed DFAs (Claude), dated-snapshot fallbacks, and confidence-bounded stratified sampling (<code>lower_bound_95</code>..<code>upper_bound_95</code>) are always labeled explicitly.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="models" class="section">
+      <div class="container">
+        <div class="section-head">
+          <div>
+            <h2>Searchable Model &amp; Pricing Explorer</h2>
+            <p class="section-sub">
+              Generated directly from <code>data/models.json</code>, <code>data/pricing.json</code>, and <code>data/artifacts.json</code>.
+            </p>
+          </div>
+          <div id="catalog-count" class="muted small">Loading catalog&hellip;</div>
+        </div>
+
+        <div class="panel">
+          <div class="explorer-controls">
+            <input id="cat-search" type="search" placeholder="Search 455 models by ID, provider, backend, or artifact (e.g. qwen3.8, claude, gemma-4, tekken)..." aria-label="Search models" />
+            <select id="cat-provider" aria-label="Filter by provider">
+              <option value="">All providers</option>
+            </select>
+          </div>
+          <div class="filter-chips" role="group" aria-label="Capability filters">
+            <button type="button" class="chip-btn active" data-filter="all">All</button>
+            <button type="button" class="chip-btn" data-filter="bundled">Bundled Offline</button>
+            <button type="button" class="chip-btn" data-filter="vision">Vision</button>
+            <button type="button" class="chip-btn" data-filter="audio">Audio</button>
+            <button type="button" class="chip-btn" data-filter="pdf">PDF</button>
+            <button type="button" class="chip-btn" data-filter="priced">Priced</button>
+            <button type="button" class="chip-btn" data-filter="tiered">Long-Context Tiered</button>
+          </div>
+
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Model ID</th>
+                  <th>Provider</th>
+                  <th>Task</th>
+                  <th class="num">Context</th>
+                  <th>Modalities</th>
+                  <th class="num">Input $/1M</th>
+                  <th class="num">Output $/1M</th>
+                  <th>Backend</th>
+                </tr>
+              </thead>
+              <tbody id="cat-tbody"></tbody>
+            </table>
+          </div>
+          <div class="pager">
+            <button id="cat-more" type="button" class="btn btn-secondary hidden">Show more models</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="quickstart" class="section section-alt">
+      <div class="container">
+        <div class="section-head">
+          <div>
+            <h2>10-Target Quickstart</h2>
+            <p class="section-sub">Every native binding links against the same versioned C ABI (<code>lexcount_v2_*</code>); WebAssembly runs pure Rust with zero JS dependencies.</p>
+          </div>
+        </div>
+
+        <div class="panel code-panel">
+          <div class="tab-bar" id="lang-tabs" role="tablist" aria-label="Target languages"></div>
+          <div class="code-toolbar">
+            <span id="code-caption" class="muted small"></span>
+            <button id="copy-code" type="button" class="btn btn-ghost btn-sm">Copy</button>
+          </div>
+          <pre class="code-block"><code id="code-content"></code></pre>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div>
+        <strong>Lexcount</strong> &middot; MIT License &middot; Pure Rust Offline Token Counting
+      </div>
+      <div class="footer-links">
+        <span>Docs in repo: <code>README.md</code> (EN &middot; 中文 &middot; 日本語 &middot; ES &middot; FR &middot; 한국어) &middot; <code>llms.txt</code> &middot; <code>AGENTS.md</code></span>
+      </div>
+    </div>
+  </footer>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
