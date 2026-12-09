@@ -192,8 +192,10 @@ try {
     const g = new Counter('gpt-4o', true);
     try {
       assert.equal(JSON.parse(g.textWithSpecialJson('hello <|endoftext|> world', 'allow_all')).tokens, 4);
-      assert.equal(JSON.parse(g.estimateFastJson('hello world')).quality, 'estimate');
-      assert.equal(JSON.parse(g.estimateSampledJson('hello world', null)).tokens, 2);
+      const samp = JSON.parse(g.estimateSampledJson('hello world', null));
+      assert.equal(samp.tokens, 2);
+      assert.equal(samp.upper_bound_95, 2);
+      assert.equal(JSON.parse(g.checkContextSampledJson('hello world', 100n, null, null)).context.fits, true);
     } finally {
       g.free();
     }

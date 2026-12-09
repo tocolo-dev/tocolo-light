@@ -24,7 +24,7 @@ pub use budget::{
     Batch, BatchOrder, BatchPlanner, Chunk, ChunkBoundary, ChunkOptions, CompareOptions,
     ContextCheck, ModelComparison, ModelLimits, compare_request, compare_text,
 };
-pub use estimate::{SampleOptions, SampledCount};
+pub use estimate::{SampleOptions, SampledContextCheck, SampledCount};
 mod pricing;
 pub use pricing::{ContextTier, CostEstimate, PriceSheet, Rates, Usage};
 mod stream;

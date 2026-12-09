@@ -294,8 +294,11 @@ pool.close();
 assert.throws(() => pool.open('gpt-4o'),/closed/);
 assert.deepEqual(pooled.chunks('hello world',1),['hello',' world']);
 assert.equal(pooled.textWithSpecial('hello <|endoftext|> world', 'allow_all').tokens, 4);
-assert.equal(pooled.estimateFast('hello world').quality, 'estimate');
-assert.equal(pooled.estimateSampled('hello world').tokens, 2);
+const samp = pooled.estimateSampled('hello world');
+assert.equal(samp.tokens, 2);
+assert.equal(samp.lower_bound_95, 2);
+assert.equal(samp.upper_bound_95, 2);
+assert.equal(pooled.checkContextSampled('hello world', 100).context.fits, true);
 pooled.close();
 
 const haiku=new Counter('claude-haiku-4-5-20251001');

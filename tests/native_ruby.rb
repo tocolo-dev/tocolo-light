@@ -21,9 +21,10 @@ Lexcount::Counter.open("gpt-4o", exact_text: true) do |c|
   assert(c.token_spans("hello world") == [[0, 5], [5, 11]])
   assert(c.text_with_special("hello <|endoftext|> world", "allow_all")["tokens"] == 4)
   assert(c.text_with_special("hello <|endoftext|> world", "ordinary_only")["tokens"] > 4)
-  assert(c.estimate_fast("hello world")["quality"] == "estimate")
   samp = c.estimate_sampled("hello world")
-  assert(samp["tokens"] == 2 && samp["exact_fallback"] == true)
+  assert(samp["tokens"] == 2 && samp["lower_bound_95"] == 2 && samp["upper_bound_95"] == 2 && samp["exact_fallback"] == true)
+  ctx_s = c.check_context_sampled("hello world", 100)
+  assert(ctx_s["estimate"]["tokens"] == 2 && ctx_s["context"]["fits"] == true)
 
   prof = c.profile_request({
     system: [{ type: "text", text: "Be brief." }],

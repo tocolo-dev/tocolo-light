@@ -286,12 +286,12 @@ fn main() -> Result<(), lexcount::Error> {
             r_nonl / 1024.0
         );
 
-        // High-bandwidth, low-energy estimation paths on a 16 MB mixed document.
+        // High-bandwidth, low-energy adaptive stratified sampling on a 16 MB mixed document.
         println!(
-            "\n### 16 MB High-Bandwidth / Low-Energy Estimation (`estimate_sampled` vs `estimate_fast` vs exact)\n"
+            "\n### 16 MB High-Bandwidth / Low-Energy Estimation (`estimate_sampled` with 32B halo vs exact)\n"
         );
         println!(
-            "| Model | Exact (16 MB) | `estimate_sampled` (<1% CI) | Sampled Error / Bytes | `estimate_fast` (1-core) |"
+            "| Model | Exact (16 MB) | `estimate_sampled` (<1% CI) | Actual Error (CI95) | Bytes Touched |"
         );
         println!("| --- | ---: | ---: | ---: | ---: |");
         let doc_16m = mixed_1m.repeat(16);
@@ -320,24 +320,18 @@ fn main() -> Result<(), lexcount::Error> {
                         .unwrap(),
                 );
             });
-            let fast_tok = c.estimate_fast_tokens(&doc_16m);
-            let d_fast = bench(2, 10, || {
-                std::hint::black_box(c.estimate_fast_tokens(&doc_16m));
-            });
             let samp_err =
                 (samp.tokens as f64 - exact_tok as f64).abs() / (exact_tok as f64) * 100.0;
-            let fast_err = (fast_tok as f64 - exact_tok as f64).abs() / (exact_tok as f64) * 100.0;
             println!(
-                "| `{id}` | {:.2} ms ({:.2} GB/s) | {:.2} ms (**{:.1} GB/s**) | {:.2}% ({} KB) | {:.2} ms ({:.2} GB/s, {:.2}% err) |",
+                "| `{id}` | {:.2} ms ({:.2} GB/s) | {:.2} ms (**{:.1} GB/s**) | {:.2}% (±{:.2}%) | {} KB ({:.2}%) |",
                 d_exact.as_secs_f64() * 1e3,
                 gb_16m / d_exact.as_secs_f64(),
                 d_samp.as_secs_f64() * 1e3,
                 gb_16m / d_samp.as_secs_f64(),
                 samp_err,
+                samp.relative_error_95 * 100.0,
                 samp.sampled_bytes / 1024,
-                d_fast.as_secs_f64() * 1e3,
-                gb_16m / d_fast.as_secs_f64(),
-                fast_err,
+                samp.sampled_bytes as f64 / doc_16m.len() as f64 * 100.0,
             );
         }
     }

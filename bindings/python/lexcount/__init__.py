@@ -531,15 +531,12 @@ class Counter(_Handle):
     def text_with_special(self, text, special="default"):
         return self.count({"op": "text_with_special", "text": text, "special": special})
 
-    def estimate_fast(self, text):
-        return self.count({"op": "estimate_fast", "text": text})
-
     def estimate_sampled(
         self,
         text,
         *,
         max_relative_error=0.01,
-        window_bytes=2048,
+        window_bytes=1024,
         min_strata=32,
         max_strata=256,
         max_sample_fraction=0.25,
@@ -548,6 +545,34 @@ class Counter(_Handle):
             {
                 "op": "estimate_sampled",
                 "text": text,
+                "options": {
+                    "max_relative_error": max_relative_error,
+                    "window_bytes": window_bytes,
+                    "min_strata": min_strata,
+                    "max_strata": max_strata,
+                    "max_sample_fraction": max_sample_fraction,
+                },
+            }
+        )
+
+    def check_context_sampled(
+        self,
+        text,
+        reserved_output=0,
+        *,
+        limits=None,
+        max_relative_error=0.01,
+        window_bytes=1024,
+        min_strata=32,
+        max_strata=256,
+        max_sample_fraction=0.25,
+    ):
+        return self.count(
+            {
+                "op": "check_context_sampled",
+                "text": text,
+                "reserved_output": reserved_output,
+                "limits": limits,
                 "options": {
                     "max_relative_error": max_relative_error,
                     "window_bytes": window_bytes,

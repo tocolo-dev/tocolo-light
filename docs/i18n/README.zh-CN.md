@@ -11,12 +11,12 @@ Lexcount 是一个采用 MIT 许可证的纯 Rust 库，用于**离线、感知�
 ## 核心能力
 
 - **100% 纯 Rust 原生分词引擎**：默认构建无需 CMake，内置 `o200k_base`/`cl100k_base`、纯 Rust Hugging Face `tokenizer.json`（覆盖全部 160 个锁定仓库的 ByteLevel BPE、Metaspace BPE、WordPiece 与 Unigram）、纯 Rust SentencePiece、Tekken/tiktoken 排序 BPE、重建 Claude DFA、Gemini 4、Grok、Kimi、DashScope 与 Inkling H200K——并支持通过 `Counter::from_tokenizer_bytes` 加载任意私有或未收录的分词器。
-- **双路径吞吐（多 GiB/s 精确计数 + 超低能耗 <1% 估算）**：精确模式自适应多核扩展（大文本 **1.4–6.1 GB/s**）；面向海量文档/数据集，`estimate_sampled` 通过抖动分层采样与 Cochran 95% 置信区间实现 **54–142+ GB/s** 等效带宽与 **0.08%–0.14%** 实测误差（16 MB 仅采样约 63 KB），`estimate_fast` 则提供单核零分配单遍结构估算（约 **1.6 GB/s**，无需下载外部分词器）。
+- **双路径吞吐（多 GiB/s 精确计数 + 零偏差 32B 上下文光环分层采样）**：精确模式自适应多核扩展（大文本 **1.4–6.1 GB/s**）；面向海量文档、数据集与大型代码库，`estimate_sampled` 采用带 **32 字节上下文光环**（消除边界切分偏差）的自适应抖动分层采样与 Cochran 95% 置信区间（`lower_bound_95` / `upper_bound_95`），单核即达 **47–125 GB/s**、多核达 **84–150+ GB/s**，实测误差仅 **0.01%–0.18%**（16 MB 仅采样约 31 KB = 0.20%）；`check_context_sampled` 则以保守 ~3.9σ 保护带快速判断上下文窗口，仅在接近上限的窄区间自动升级为精确计数。
 - **特殊 Token 控制与提示词缓存**：通过 `text_with_special` 支持 `default`、`ordinary_only` 与 `allow_all` 三种特殊 Token 处理策略；Anthropic Messages 适配器支持解析 `cache_control` 断点并报告 `cached_input_tokens`。
 - **结构化请求、画像分析与多模型对比**：统一的 `Request` / `RequestCount` 提供分项统计（`text`、`framing`、`tools`、`response_format`、`images`、`audio`、`pdf`、`video`、`warnings`），支持按段落归因 Token 与费用的 `profile_request`、多模型横向对比 `compare`，以及 **OpenAI Chat Completions & Responses**、**Anthropic Messages**、**Google Gemini `generateContent`** 与开源多轮对话模板适配器。
 - **预算控制、分块、裁剪、Token 偏移与流式计数**：高速并行 `text_batch`、O(1) 短路 `fits()`、单遍 `truncate()`、精确 UTF-8 字节区间 `token_spans()`、支持重叠与语义边界的 `chunk_with()`、保持工具调用配对完整的 `trim_request()`、按费用上限分批的 `BatchPlanner`、`ModelLimits::check()` 以及适用于实时 SSE 增量的 O(N) `StreamCounter`。
 - **可覆盖的离线费用分析**：使用万亿分之一美元整数精度的 `PriceSheet`，支持内置价格快照、自定义/合并价目表、批处理折扣以及长上下文阈值阶梯。
-- **多模态输入与代码库统计**：图像尺寸/文件头解析（字节与文件）、原生 PDF 计数（含扫描版 PDF 告警）、PCM/WAV/FLAC/OGG-Opus/MP3 音频头解析（支持可选重采样）、视频帧估算，以及遵循 `.gitignore` 的并行目录统计（`lexcount count-dir`）。
+- **多模态输入与代码库统计**：图像尺寸/文件头解析（字节与文件）、原生 PDF 计数（含扫描版 PDF 告警）、PCM/WAV/FLAC/OGG-Opus/MP3 音频头解析（支持可选重采样）、视频帧估算，以及遵循 `.gitignore` 的并行目录统计（`lexcount count-dir`，支持大文件低能耗 `--sampled` 模式）。
 - **智能别名解析**：支持精确 ID、忽略大小写匹配、网关/供应商前缀（`openai/gpt-4o`、`openrouter/openai/gpt-4o`、`alibaba/Qwen3-8B`）及日期快照（快照回退会自动降级为 `estimate`）。
 
 ## Rust 快速上手

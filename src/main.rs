@@ -71,6 +71,12 @@ enum Command {
         /// Print a formatted Markdown summary and file table instead of JSON.
         #[arg(long)]
         table: bool,
+        /// Use adaptive stratified sampling (`estimate_sampled`) on large files for high-bandwidth, low-energy counting.
+        #[arg(long)]
+        sampled: bool,
+        /// Target 95% confidence relative error when `--sampled` is enabled (default `0.01` = 1%).
+        #[arg(long, default_value_t = 0.01)]
+        max_error: f64,
     },
     /// Trim a canonical LexCount structured request on stdin to fit within a token budget.
     TrimRequest {
@@ -151,22 +157,22 @@ enum Command {
         #[arg(long, value_enum, default_value = "default")]
         special: lexcount::SpecialTokens,
     },
-    /// High-bandwidth, low-energy token estimation (`sampled` for <1% empirical 95% CI, or `fast` single-pass).
+    /// High-bandwidth, low-energy adaptive stratified token estimation (<1% empirical 95% CI, exact fallback on small inputs).
     Estimate {
         model: String,
         text: Option<String>,
         /// Read UTF-8 text from a file instead of inline text or stdin.
         #[arg(long)]
         file: Option<PathBuf>,
-        /// Estimation mode: `sampled` (adaptive stratified <1% CI) or `fast` (zero-alloc single-pass).
-        #[arg(long, default_value = "sampled")]
-        mode: String,
-        /// Target 95% confidence relative error for `sampled` mode (default `0.01` = 1%).
+        /// Target 95% confidence relative error (default `0.01` = 1%).
         #[arg(long, default_value_t = 0.01)]
         max_error: f64,
-        /// Sample window size in UTF-8 bytes for `sampled` mode (default `2048`).
-        #[arg(long, default_value_t = 2048)]
+        /// Sample window size in UTF-8 bytes (default `1024`).
+        #[arg(long, default_value_t = 1024)]
         window_bytes: usize,
+        /// Maximum strata to evaluate before stopping (default `256`).
+        #[arg(long, default_value_t = 256)]
+        max_strata: usize,
     },
     /// Return UTF-8 `[start, end]` byte spans for every token. Omit text to read stdin.
     TokenSpans { model: String, text: Option<String> },
@@ -297,6 +303,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             budget,
             price_sheet,
             table,
+            sampled,
+            max_error,
         } => {
             let counter = prepare(&model)?;
             let custom_sheet = price_sheet.map(PriceSheet::from_file).transpose()?;
@@ -317,6 +325,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     top,
                     budget,
                     price_sheet: custom_sheet.as_ref(),
+                    sampled: sampled.then_some(lexcount::SampleOptions {
+                        max_relative_error: max_error,
+                        ..Default::default()
+                    }),
                 },
             )?;
             let exceeded = report.budget_fits == Some(false);
@@ -478,32 +490,24 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             model,
             text,
             file,
-            mode,
             max_error,
             window_bytes,
+            max_strata,
         } => {
             let input = match file {
                 Some(path) => std::fs::read_to_string(path)?,
                 None => input_text(text)?,
             };
             let counter = prepare(&model)?;
-            match mode.as_str() {
-                "fast" => serde_json::to_value(counter.estimate_fast(&input))?,
-                "sampled" => serde_json::to_value(counter.estimate_sampled(
-                    &input,
-                    lexcount::SampleOptions {
-                        max_relative_error: max_error,
-                        window_bytes,
-                        ..Default::default()
-                    },
-                )?)?,
-                other => {
-                    return Err(lexcount::Error::Invalid(format!(
-                        "unknown estimate mode {other} (expected `sampled` or `fast`)"
-                    ))
-                    .into());
-                }
-            }
+            serde_json::to_value(counter.estimate_sampled(
+                &input,
+                lexcount::SampleOptions {
+                    max_relative_error: max_error,
+                    window_bytes,
+                    max_strata,
+                    ..Default::default()
+                },
+            )?)?
         }
         Command::TokenSpans { model, text } => {
             let spans: Vec<[usize; 2]> = prepare(&model)?

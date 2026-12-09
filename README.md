@@ -11,11 +11,11 @@ The catalog (**December 2026 snapshot**: `models.dev` + SHA-256-pinned upstream 
 ## Key Capabilities
 
 - **100% Pure-Rust Native Tokenizer Engines & Special-Token Control**: Zero-CMake default build covering bundled `o200k_base`/`cl100k_base`, pure-Rust Hugging Face `tokenizer.json` (ByteLevel BPE, Metaspace BPE, WordPiece, and Unigram across all 160 pinned Hugging Face repos), pure-Rust SentencePiece, Tekken/tiktoken ranked BPE, reconstructed Claude DFA, Gemini 4, Grok, Kimi, DashScope, and Inkling H200K—plus `Counter::from_tokenizer_bytes` for private tokenizers and explicit `SpecialTokens::{Default, OrdinaryOnly, AllowAll}` control (`text_with_special`).
-- **Dual-Path Throughput (Exact Multi-GiB/s + Low-Energy <1% Estimation)**: Exact counting scales automatically across cores (**1.4–6.1 GB/s** on large inputs). For massive files/datasets where energy and latency dominate, `estimate_sampled` runs adaptive jittered stratified sampling with Cochran 95% confidence bounds (**54–142+ GB/s** effective bandwidth at **0.08%–0.14% actual error**, touching only ~63 KB of a 16 MB file), and `estimate_fast` offers a zero-allocation single-pass structural estimator (~**1.6 GB/s** on 1 core, even without external artifacts).
+- **Dual-Path Throughput (Exact Multi-GiB/s + Zero-Bias Halo Stratified Sampling)**: Exact counting scales automatically across cores (**1.4–6.1 GB/s** on large inputs). For massive files, datasets, and monorepos where bandwidth and energy dominate, `estimate_sampled` runs adaptive jittered stratified sampling with a **32-byte context halo** (partition-of-unity edge-bias elimination) and Cochran 95% confidence bounds (`lower_bound_95` / `upper_bound_95`), hitting **47–125 GB/s on a single core** and **84–150+ GB/s multi-core** at **0.01%–0.18% actual error** (touching only ~31 KB = 0.20% of a 16 MB file). For pushing 1M-token context windows safely to the limit, `check_context_sampled` gates on conservative ~3.9σ bounds and automatically escalates to exact counting only when inside the narrow uncertainty band near the limit.
 - **Structured Requests, Prompt Caching, Profiling & Comparison**: Canonical `Request` / `RequestCount` with itemized breakdowns (`text`, `framing`, `tools`, `response_format`, `images`, `audio`, `pdf`, `video`, `cached_input_tokens`, `warnings`), per-section token/cost attribution via `profile_request`, side-by-side multi-model `compare`, and adapters for **OpenAI Chat Completions & Responses**, **Anthropic Messages** (with `cache_control` prefix breakpoint tracking), **Google Gemini `generateContent`**, and open-weight multi-turn chat templates. *(Note: populated `reasoning_content` fields are included in message counts.)*
 - **Budgeting, Chunking, Trimming, Spans & Streaming**: Fast parallel `text_batch`, O(1)-short-circuited `fits()`, single-pass `truncate()`, exact UTF-8 byte `token_spans()`, overlapped & boundary-aware `chunk_with()`, tool-pair-safe `trim_request()`, cost-capped `BatchPlanner`, `ModelLimits::check()`, and O(N) incremental `StreamCounter` for live SSE deltas.
 - **Overridable Offline Cost Analysis**: Exact integer trillionths-of-a-dollar `PriceSheet` supporting bundled snapshots, custom/merged sheets, batch discounts, and long-context threshold tiers.
-- **Multimodal Inputs & Codebase Counting**: Image dimensions/headers (bytes & files), native PDFs (with scanned-PDF warnings), PCM/WAV/FLAC/OGG-Opus/MP3 audio header probing (with opt-in sample-rate resampling), video frame estimation, and `.gitignore`-aware parallel directory counting (`lexcount count-dir`).
+- **Multimodal Inputs & Codebase Counting**: Image dimensions/headers (bytes & files), native PDFs (with scanned-PDF warnings), PCM/WAV/FLAC/OGG-Opus/MP3 audio header probing (with opt-in sample-rate resampling), video frame estimation, and `.gitignore`-aware parallel directory counting (`lexcount count-dir`, with `--sampled` for large files).
 - **Smart Alias Resolution**: Resolves exact IDs, case-insensitive matches, gateway/provider prefixes (`openai/gpt-4o`, `openrouter/openai/gpt-4o`, `alibaba/Qwen3-8B`), and dated snapshots (automatically downgrading snapshot fallbacks to `estimate`).
 
 ## Rust Quickstart
@@ -180,9 +180,9 @@ lexcount --cache ./offline_cache cache import airgap.lxc
 # Count text, codebases, fast estimates, token spans, structured requests, profiling, media, and comparisons
 lexcount --cache ./tokenizers --exact-text text Qwen/Qwen3-8B '你好，世界'
 lexcount text gpt-4o 'hello <|endoftext|> world' --special allow-all
-lexcount estimate gpt-4o --file big_corpus.txt --mode sampled --max-error 0.01
-lexcount estimate gpt-4o --file big_corpus.txt --mode fast
+lexcount estimate gpt-4o --file big_corpus.txt --max-error 0.01
 lexcount count-dir gpt-4o ./src --top 10 --table                   # .gitignore-aware parallel repo counter
+lexcount count-dir gpt-4o ./huge_dataset --sampled --max-error 0.01
 lexcount profile gpt-4o --table < request.json                     # per-section token & cost attribution
 lexcount token-spans gpt-4o "hello world"                          # exact UTF-8 byte spans per token
 lexcount compare gpt-4o,claude-opus-5-5,gemini-2.5-pro "Compare token counts" --table
@@ -221,16 +221,18 @@ Reproduce locally with `cargo run --release --features parallel --example bench_
 | `trim_request()` (120 turns, 12.9k → 4.3k tok) | 0.36 ms | Estimate-seeded exact search, tool-pair safe |
 | `StreamCounter` (200 SSE deltas) | 0.08–0.11 ms | Incremental boundary-reparse |
 
-### High-Bandwidth / Low-Energy Estimation Path (16 MB Mixed Document)
+### High-Bandwidth / Low-Energy Sampling Path (16 MB Mixed Document, 32-Byte Halo)
 
-| Model | Exact (16 MB, all cores) | `estimate_sampled` (<1% CI) | Actual Error (Bytes Touched) | `estimate_fast` (1-core) |
+| Model | Exact (1 core) | `estimate_sampled` (1 core) | `estimate_sampled` (18 cores) | Actual Error (Bytes Touched) |
 | :--- | ---: | ---: | ---: | ---: |
-| `gpt-4o` | 4.73 ms (3.46 GB/s) | **0.11 ms (142.5 GB/s)** | **0.14%** (63 KB) | 10.15 ms (1.61 GB/s) |
-| `Qwen/Qwen3.8-27B` | 3.96 ms (4.14 GB/s) | **0.12 ms (131.7 GB/s)** | **0.13%** (63 KB) | 9.89 ms (1.65 GB/s) |
-| `google/gemma-4-12B-it` | 7.37 ms (2.22 GB/s) | **0.13 ms (125.7 GB/s)** | **0.14%** (63 KB) | 10.14 ms (1.61 GB/s) |
-| `claude-opus-5-5` | 5.42 ms (3.02 GB/s) | **0.15 ms (110.0 GB/s)** | **0.08%** (63 KB) | 9.80 ms (1.67 GB/s) |
-| `gemini-2.5-pro` | 9.55 ms (1.71 GB/s) | **0.15 ms (111.8 GB/s)** | **0.14%** (63 KB) | 10.01 ms (1.63 GB/s) |
-| `BAAI/bge-m3` | 33.97 ms (0.48 GB/s) | **0.30 ms (54.3 GB/s)** | **0.11%** (63 KB) | 9.94 ms (1.65 GB/s) |
+| `gpt-4o` | 52.90 ms (0.31 GB/s) | **0.15 ms (107.5 GB/s)** | **0.17 ms (95.2 GB/s)** | **0.01%** (31 KB / 0.20%) |
+| `Qwen/Qwen3.8-27B` | 51.02 ms (0.32 GB/s) | **0.21 ms (77.3 GB/s)** | **0.19 ms (84.3 GB/s)** | **0.02%** (31 KB / 0.20%) |
+| `google/gemma-4-12B-it` | 85.71 ms (0.19 GB/s) | **0.22 ms (73.6 GB/s)** | **0.11 ms (150.8 GB/s)** | **0.01%** (31 KB / 0.20%) |
+| `claude-opus-5-5` | 57.00 ms (0.29 GB/s) | **0.13 ms (125.3 GB/s)** | **0.14 ms (116.8 GB/s)** | **0.18%** (31 KB / 0.20%) |
+| `gemini-2.5-pro` | 133.54 ms (0.12 GB/s) | **0.35 ms (47.3 GB/s)** | **0.17 ms (94.2 GB/s)** | **0.01%** (31 KB / 0.20%) |
+| `BAAI/bge-m3` | 433.63 ms (0.04 GB/s) | **0.86 ms (19.0 GB/s)** | **0.92 ms (17.7 GB/s)** | **0.25%** (31 KB / 0.20%) |
+
+*On a genuinely non-repeated 3.91 MB (1.16M–1.62M token) heterogeneous corpus of all 232 repo files (Rust, Markdown, Python, JSON, multilingual), default `estimate_sampled` (`window_bytes = 1024`, sampling 256 KB = 6.5%) achieved **0.01%–0.13% actual error** across all 6 architectures (~150–2,100 tokens on ~1.5M tokens).*
 
 ## For AI Agents & Automation
 

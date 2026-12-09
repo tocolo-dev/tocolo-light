@@ -294,12 +294,9 @@ export class Counter {
   textWithSpecial(text, special = 'default') {
     return this.count({ op: 'text_with_special', text, special });
   }
-  estimateFast(text) {
-    return this.count({ op: 'estimate_fast', text });
-  }
   estimateSampled(text, {
     maxRelativeError = 0.01,
-    windowBytes = 2048,
+    windowBytes = 1024,
     minStrata = 32,
     maxStrata = 256,
     maxSampleFraction = 0.25,
@@ -307,6 +304,28 @@ export class Counter {
     return this.count({
       op: 'estimate_sampled',
       text,
+      options: {
+        max_relative_error: maxRelativeError,
+        window_bytes: windowBytes,
+        min_strata: minStrata,
+        max_strata: maxStrata,
+        max_sample_fraction: maxSampleFraction,
+      },
+    });
+  }
+  checkContextSampled(text, reservedOutput = 0, {
+    limits,
+    maxRelativeError = 0.01,
+    windowBytes = 1024,
+    minStrata = 32,
+    maxStrata = 256,
+    maxSampleFraction = 0.25,
+  } = {}) {
+    return this.count({
+      op: 'check_context_sampled',
+      text,
+      reserved_output: reservedOutput,
+      limits,
       options: {
         max_relative_error: maxRelativeError,
         window_bytes: windowBytes,

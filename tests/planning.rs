@@ -1146,22 +1146,18 @@ fn special_tokens_anthropic_cache_control_and_fast_estimators() {
             .is_none()
     );
 
-    // 3. estimate_fast & estimate_sampled accuracy and exact-fallback contracts.
-    assert_eq!(gpt.estimate_fast("").tokens, 0);
-    let fast_small = gpt.estimate_fast("hello world");
-    assert_eq!(fast_small.quality, Quality::Estimate);
-    assert!(fast_small.method.starts_with("fast_structural:"));
-    assert!(fast_small.tokens >= 1);
-
+    // 3. estimate_sampled (zero-bias halo + confidence bounds) and check_context_sampled escalation.
     let sampled_small = gpt
         .estimate_sampled("hello world", SampleOptions::default())
         .unwrap();
     assert!(sampled_small.exact_fallback);
     assert_eq!(sampled_small.tokens, 2);
+    assert_eq!(sampled_small.lower_bound_95, 2);
+    assert_eq!(sampled_small.upper_bound_95, 2);
     assert_eq!(sampled_small.relative_error_95, 0.0);
 
-    // Large ~2 MB realistic mixed prose + code document: estimate_sampled stays within < 1.0% error
-    // while sampling a small fraction of bytes.
+    // Large ~2.2 MB realistic mixed prose + code + multilingual document:
+    // estimate_sampled stays within < 1.0% error while sampling a tiny fraction of bytes.
     let block = "fn count_tokens(input: &str) -> u64 {\n    // Zero-copy UTF-8 scanner for offline LLM budgeting.\n    let mut total = 0u64;\n    for line in input.lines() {\n        total += line.split_whitespace().count() as u64;\n    }\n    total\n}\n\n\
 The quick brown fox jumps over the lazy dog while benchmarking tokenization throughput across 18 CPU cores.\n\
 日本語のテキストと中文测试以及한국어 문장도 함께 포함합니다.\n";
@@ -1173,6 +1169,7 @@ The quick brown fox jumps over the lazy dog while benchmarking tokenization thro
     assert!(!sampled.exact_fallback);
     assert_eq!(sampled.quality, Quality::Estimate);
     assert!(sampled.sampled_bytes < large.len() / 4);
+    assert!(sampled.lower_bound_95 <= sampled.tokens && sampled.tokens <= sampled.upper_bound_95);
     let rel_err = (sampled.tokens as f64 - exact as f64).abs() / (exact as f64);
     assert!(
         rel_err < 0.01,
@@ -1181,11 +1178,52 @@ The quick brown fox jumps over the lazy dog while benchmarking tokenization thro
         sampled.tokens,
         exact
     );
-    let fast_large = gpt.estimate_fast(&large);
-    let fast_err = (fast_large.tokens as f64 - exact as f64).abs() / (exact as f64);
+
+    // check_context_sampled: fast-path when safely under/over limit; automatic exact escalation
+    // when pushing right against the context limit.
+    let safe_fit = gpt
+        .check_context_sampled(
+            &large,
+            0,
+            Some(lexcount::ModelLimits {
+                context_window: Some(exact + 100_000),
+                ..Default::default()
+            }),
+            SampleOptions::default(),
+        )
+        .unwrap();
+    assert!(!safe_fit.estimate.exact_fallback);
+    assert_eq!(safe_fit.context.fits, Some(true));
+
+    let safe_over = gpt
+        .check_context_sampled(
+            &large,
+            0,
+            Some(lexcount::ModelLimits {
+                context_window: Some(exact.saturating_sub(100_000)),
+                ..Default::default()
+            }),
+            SampleOptions::default(),
+        )
+        .unwrap();
+    assert!(!safe_over.estimate.exact_fallback);
+    assert_eq!(safe_over.context.fits, Some(false));
+
+    let razor_edge = gpt
+        .check_context_sampled(
+            &large,
+            0,
+            Some(lexcount::ModelLimits {
+                context_window: Some(exact),
+                ..Default::default()
+            }),
+            SampleOptions::default(),
+        )
+        .unwrap();
     assert!(
-        fast_err < 0.10,
-        "fast structural estimate error {:.2}% unexpectedly high",
-        fast_err * 100.0
+        razor_edge.estimate.exact_fallback,
+        "limit inside uncertainty guard must escalate to exact counting"
     );
+    assert_eq!(razor_edge.estimate.tokens, exact);
+    assert_eq!(razor_edge.context.fits, Some(true));
 }

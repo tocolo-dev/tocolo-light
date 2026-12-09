@@ -201,11 +201,6 @@ impl WasmCounter {
         serde_json::to_string(&count).map_err(error)
     }
 
-    #[wasm_bindgen(js_name = estimateFastJson)]
-    pub fn estimate_fast_json(&self, text: &str) -> Result<String, JsError> {
-        serde_json::to_string(&self.0.estimate_fast(text)).map_err(error)
-    }
-
     #[wasm_bindgen(js_name = estimateSampledJson)]
     pub fn estimate_sampled_json(
         &self,
@@ -219,6 +214,32 @@ impl WasmCounter {
             .map_err(error)?
             .unwrap_or_default();
         let res = self.0.estimate_sampled(text, opts).map_err(error)?;
+        serde_json::to_string(&res).map_err(error)
+    }
+
+    #[wasm_bindgen(js_name = checkContextSampledJson)]
+    pub fn check_context_sampled_json(
+        &self,
+        text: &str,
+        reserved_output: u64,
+        limits_json: Option<String>,
+        options_json: Option<String>,
+    ) -> Result<String, JsError> {
+        let limits: Option<ModelLimits> = limits_json
+            .as_deref()
+            .map(serde_json::from_str)
+            .transpose()
+            .map_err(error)?;
+        let opts: crate::SampleOptions = options_json
+            .as_deref()
+            .map(serde_json::from_str)
+            .transpose()
+            .map_err(error)?
+            .unwrap_or_default();
+        let res = self
+            .0
+            .check_context_sampled(text, reserved_output, limits, opts)
+            .map_err(error)?;
         serde_json::to_string(&res).map_err(error)
     }
 

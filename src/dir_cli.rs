@@ -43,6 +43,7 @@ pub struct CountDirOptions<'a> {
     pub top: usize,
     pub budget: Option<u64>,
     pub price_sheet: Option<&'a PriceSheet>,
+    pub sampled: Option<lexcount::SampleOptions>,
 }
 
 #[derive(Clone)]
@@ -268,6 +269,7 @@ fn count_one_file(
     root: &Path,
     path: &Path,
     size: u64,
+    sampled: Option<lexcount::SampleOptions>,
 ) -> Result<FileOutcome, Box<dyn std::error::Error + Send + Sync>> {
     let raw = fs::read(path)?;
     let probe_len = raw.len().min(8192);
@@ -277,7 +279,10 @@ fn count_one_file(
     let Ok(text) = String::from_utf8(raw) else {
         return Ok(FileOutcome::Binary);
     };
-    let tokens = counter.text_tokens(&text)?;
+    let tokens = match sampled {
+        Some(so) => counter.estimate_sampled(&text, so)?.tokens,
+        None => counter.text_tokens(&text)?,
+    };
     let rel = path
         .strip_prefix(root)
         .unwrap_or(path)
@@ -315,7 +320,7 @@ pub fn run_count_dir(
             use rayon::prelude::*;
             discovered
                 .par_iter()
-                .map(|(path, size)| count_one_file(counter, &root, path, *size))
+                .map(|(path, size)| count_one_file(counter, &root, path, *size, opts.sampled))
                 .collect::<Result<Vec<_>, _>>()
                 .map_err(|e| -> Box<dyn std::error::Error> { e })?
         }
@@ -323,7 +328,7 @@ pub fn run_count_dir(
         {
             discovered
                 .iter()
-                .map(|(path, size)| count_one_file(counter, &root, path, *size))
+                .map(|(path, size)| count_one_file(counter, &root, path, *size, opts.sampled))
                 .collect::<Result<Vec<_>, _>>()
                 .map_err(|e| -> Box<dyn std::error::Error> { e })?
         }

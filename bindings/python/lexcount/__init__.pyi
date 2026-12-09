@@ -213,11 +213,22 @@ class Counter:
         text: str,
         special: Literal["default", "ordinary_only", "allow_all"] = ...,
     ) -> Count: ...
-    def estimate_fast(self, text: str) -> Count: ...
     def estimate_sampled(
         self,
         text: str,
         *,
+        max_relative_error: float = ...,
+        window_bytes: int = ...,
+        min_strata: int = ...,
+        max_strata: int = ...,
+        max_sample_fraction: float = ...,
+    ) -> dict[str, Any]: ...
+    def check_context_sampled(
+        self,
+        text: str,
+        reserved_output: int = ...,
+        *,
+        limits: Mapping[str, Any] | None = ...,
         max_relative_error: float = ...,
         window_bytes: int = ...,
         min_strata: int = ...,

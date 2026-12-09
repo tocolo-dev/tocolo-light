@@ -132,11 +132,16 @@ enum Request {
         #[serde(default)]
         special: crate::SpecialTokens,
     },
-    EstimateFast {
-        text: String,
-    },
     EstimateSampled {
         text: String,
+        #[serde(default)]
+        options: crate::SampleOptions,
+    },
+    CheckContextSampled {
+        text: String,
+        #[serde(default)]
+        reserved_output: u64,
+        limits: Option<crate::ModelLimits>,
         #[serde(default)]
         options: crate::SampleOptions,
     },
@@ -268,10 +273,15 @@ fn dispatch(counter: &Counter, input: &str) -> Result<Value, Error> {
         Request::TextWithSpecial { text, special } => {
             json!(counter.text_with_special(&text, special)?)
         }
-        Request::EstimateFast { text } => json!(counter.estimate_fast(&text)),
         Request::EstimateSampled { text, options } => {
             json!(counter.estimate_sampled(&text, options)?)
         }
+        Request::CheckContextSampled {
+            text,
+            reserved_output,
+            limits,
+            options,
+        } => json!(counter.check_context_sampled(&text, reserved_output, limits, options)?),
         Request::Text { text, calibration } => json!(match calibration {
             Some(profile) => counter.calibrated_text(&text, &profile)?,
             None => counter.text(&text)?,

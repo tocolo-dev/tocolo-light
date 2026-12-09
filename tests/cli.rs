@@ -397,7 +397,7 @@ fn profile_and_count_dir_commands() {
     let sv: Value = serde_json::from_slice(&spans.stdout).unwrap();
     assert_eq!(sv, serde_json::json!([[0, 5], [5, 11]]));
 
-    // 4. lexcount text --special allow-all & lexcount estimate
+    // 4. lexcount text --special allow-all, lexcount estimate, & lexcount count-dir --sampled
     let sp_out = cmd()
         .args([
             "text",
@@ -412,21 +412,24 @@ fn profile_and_count_dir_commands() {
     let spv: Value = serde_json::from_slice(&sp_out.stdout).unwrap();
     assert_eq!(spv["tokens"], 4);
 
-    let est_fast = cmd()
-        .args(["estimate", "gpt-4o", "hello world", "--mode", "fast"])
-        .output()
-        .unwrap();
-    assert!(est_fast.status.success());
-    let efv: Value = serde_json::from_slice(&est_fast.stdout).unwrap();
-    assert_eq!(efv["quality"], "estimate");
-    assert!(efv["tokens"].as_u64().unwrap() >= 1);
-
     let est_samp = cmd()
-        .args(["estimate", "gpt-4o", "hello world", "--mode", "sampled"])
+        .args(["estimate", "gpt-4o", "hello world"])
         .output()
         .unwrap();
     assert!(est_samp.status.success());
     let esv: Value = serde_json::from_slice(&est_samp.stdout).unwrap();
     assert_eq!(esv["tokens"], 2);
+    assert_eq!(esv["lower_bound_95"], 2);
+    assert_eq!(esv["upper_bound_95"], 2);
     assert_eq!(esv["exact_fallback"], true);
+
+    let dir_samp = cmd()
+        .args(["count-dir", "gpt-4o"])
+        .arg(dir.path())
+        .args(["--sampled", "--max-error", "0.01"])
+        .output()
+        .unwrap();
+    assert!(dir_samp.status.success());
+    let dsv: Value = serde_json::from_slice(&dir_samp.stdout).unwrap();
+    assert_eq!(dsv["total_tokens"], dv["total_tokens"]);
 }
