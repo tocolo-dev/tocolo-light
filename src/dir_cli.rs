@@ -271,17 +271,35 @@ fn count_one_file(
     size: u64,
     sampled: Option<lexcount::SampleOptions>,
 ) -> Result<FileOutcome, Box<dyn std::error::Error + Send + Sync>> {
-    let raw = fs::read(path)?;
-    let probe_len = raw.len().min(8192);
-    if raw[..probe_len].contains(&0) {
-        return Ok(FileOutcome::Binary);
-    }
-    let Ok(text) = String::from_utf8(raw) else {
-        return Ok(FileOutcome::Binary);
-    };
-    let tokens = match sampled {
-        Some(so) => counter.estimate_sampled(&text, so)?.tokens,
-        None => counter.text_tokens(&text)?,
+    let tokens = if let Some(so) = sampled
+        && size >= 131_072
+    {
+        // Fast 8 KiB binary probe + random-access pread sampling without reading huge files into RAM.
+        use std::io::Read;
+        let mut f = fs::File::open(path)?;
+        let mut probe = [0u8; 8192];
+        let n = f.read(&mut probe)?;
+        if probe[..n].contains(&0) {
+            return Ok(FileOutcome::Binary);
+        }
+        match counter.estimate_file_sampled(path, so) {
+            Ok(est) => est.tokens,
+            Err(lexcount::Error::Invalid(_)) => return Ok(FileOutcome::Binary),
+            Err(e) => return Err(e.into()),
+        }
+    } else {
+        let raw = fs::read(path)?;
+        let probe_len = raw.len().min(8192);
+        if raw[..probe_len].contains(&0) {
+            return Ok(FileOutcome::Binary);
+        }
+        let Ok(text) = String::from_utf8(raw) else {
+            return Ok(FileOutcome::Binary);
+        };
+        match sampled {
+            Some(so) => counter.estimate_sampled(&text, so)?.tokens,
+            None => counter.text_tokens(&text)?,
+        }
     };
     let rel = path
         .strip_prefix(root)

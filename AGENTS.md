@@ -19,7 +19,7 @@ This file provides a compact, authoritative map of **Lexcount** so AI agents and
 | `src/pool.rs` | `CounterPool` (`#[cfg(feature = "fs")]`), per-artifact slot locking, `Send + Sync` static assertions |
 | `src/request/` | Unified structured request engine: `mod.rs` (`Request`, `RequestCount`, `CountBreakdown`), `profile.rs` (`profile_request` section/cost attribution), `openai.rs` (Chat + Responses), `anthropic.rs` (Messages), `gemini.rs` (`generateContent`), `templates.rs` (single-user + open-weight multi-turn), `trim.rs` (`trim_request` with tool-pair atomicity) |
 | `src/budget.rs` | `ModelLimits`, `ContextCheck`, `fits()`, incremental `truncate()`, `chunks()`, `chunk_with()`, `BatchPlanner` |
-| `src/estimate.rs` | High-bandwidth low-energy halo stratified sampling (`estimate_sampled` with `lower_bound_95`/`upper_bound_95`) & confidence-gated `check_context_sampled` |
+| `src/estimate.rs` | High-bandwidth low-energy 32B-halo / telescoping-left-halo stratified sampling (`estimate_sampled`, `pread`-based `estimate_file_sampled`, `lower_bound_95`/`upper_bound_95`) & confidence-gated `check_context_sampled` |
 | `src/pricing.rs` | Exact-precision `PriceSheet`, `Rates`, `Usage`, `CostEstimate` (batch discounts + long-context tiers) |
 | `src/stream.rs` | `StreamCounter` — O(N) incremental SSE output token & cost counter |
 | `src/media.rs` | Image formulas (`Vision`), native PDFs (`PdfRule` + `scanned_warning`), `Counter::video()` |

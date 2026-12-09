@@ -989,6 +989,7 @@ fn large_doc_parallel_matches_serial_across_all_engines() {
         "The quick brown fox jumps over the lazy dog and doesn't stop running quickly "
             .repeat(4_200);
     let minified_json = "{\"model\":\"gpt-4o\",\"status\":\"active\",\"items\":[\"alpha\",\"beta\",\"gamma\"],\"count\":12345},".repeat(3_600);
+    let indented_json = "{\n  \"model\": \"claude-opus-5-5\",\n  \"status\": \"active\",\n  \"items\": [\n    \"alpha\",\n    \"beta\",\n    \"日本語テスト\"\n  ],\n  \"count\": 12345\n},\n".repeat(2_800);
     let mixed_unicode =
         "The quick brown fox. Café 南山 🧪 don't\r\n\n\nline two日本語\n".repeat(4_500);
 
@@ -1020,6 +1021,7 @@ fn large_doc_parallel_matches_serial_across_all_engines() {
             ("multiline_ascii", &multiline_ascii),
             ("singleline_ascii", &singleline_ascii),
             ("minified_json", &minified_json),
+            ("indented_json", &indented_json),
             ("mixed_unicode", &mixed_unicode),
         ] {
             let par_tokens = c.text_tokens(doc).unwrap();
@@ -1226,4 +1228,60 @@ The quick brown fox jumps over the lazy dog while benchmarking tokenization thro
     );
     assert_eq!(razor_edge.estimate.tokens, exact);
     assert_eq!(razor_edge.context.fits, Some(true));
+
+    // Claude forward-snapped interior sampling + pread estimate_file_sampled on large UTF-8 & invalid files.
+    let claude = Counter::new("claude-opus-5-5", Options::default()).unwrap();
+    let claude_exact = claude.text_tokens(&large).unwrap();
+    let claude_sampled = claude
+        .estimate_sampled(&large, SampleOptions::default())
+        .unwrap();
+    assert!(!claude_sampled.exact_fallback);
+    let claude_err =
+        (claude_sampled.tokens as f64 - claude_exact as f64).abs() / (claude_exact as f64);
+    assert!(
+        claude_err < 0.005,
+        "Claude interior sampled error {:.3}% exceeded 0.5% (est={}, exact={})",
+        claude_err * 100.0,
+        claude_sampled.tokens,
+        claude_exact
+    );
+
+    let tmp_dir = tempfile::tempdir().unwrap();
+    let small_file = tmp_dir.path().join("small.txt");
+    std::fs::write(&small_file, "hello world").unwrap();
+    let small_f = gpt
+        .estimate_file_sampled(&small_file, SampleOptions::default())
+        .unwrap();
+    assert!(small_f.exact_fallback);
+    assert_eq!(small_f.tokens, 2);
+
+    let large_file = tmp_dir.path().join("large_utf8.txt");
+    std::fs::write(&large_file, &large).unwrap();
+    for (name, counter, expected) in [
+        ("gpt-4o", &gpt, exact),
+        ("claude-opus-5-5", &claude, claude_exact),
+    ] {
+        let f_est = counter
+            .estimate_file_sampled(&large_file, SampleOptions::default())
+            .unwrap();
+        assert!(!f_est.exact_fallback, "{name} should sample large file");
+        assert_eq!(f_est.total_bytes, large.len());
+        assert!(f_est.sampled_bytes < large.len() / 4);
+        assert!(f_est.lower_bound_95 <= f_est.tokens && f_est.tokens <= f_est.upper_bound_95);
+        let f_err = (f_est.tokens as f64 - expected as f64).abs() / (expected as f64);
+        assert!(
+            f_err < 0.01,
+            "{name} pread file estimate error {:.3}% exceeded 1% (est={}, exact={})",
+            f_err * 100.0,
+            f_est.tokens,
+            expected
+        );
+    }
+
+    let bad_file = tmp_dir.path().join("invalid_utf8.bin");
+    std::fs::write(&bad_file, vec![0xFFu8; 256 * 1024]).unwrap();
+    assert!(matches!(
+        gpt.estimate_file_sampled(&bad_file, SampleOptions::default()),
+        Err(lexcount::Error::Invalid(_))
+    ));
 }

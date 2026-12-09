@@ -33,12 +33,20 @@ pub(crate) fn find_parallel_splits(
     if threads <= 1 || n < min_chunk_bytes.saturating_mul(2) {
         return Vec::new();
     }
-    let chunks = threads.min(n / min_chunk_bytes).min(64);
+    // Oversubscribe 4x threads (and cap chunk size near 2 MiB on huge documents) so faster
+    // cores dynamically steal work from slower cores/regions and per-chunk scratch stays L2-warm,
+    // without over-splitting medium inputs (<= 4 * min_chunk_bytes per chunk).
+    let max_chunks = (n / min_chunk_bytes).min(1024);
+    let desired = threads.saturating_mul(4).max(n / (2 * 1024 * 1024));
+    let oversub_cap = (n / min_chunk_bytes.saturating_mul(4)).max(threads);
+    let chunks = desired.min(oversub_cap).min(max_chunks);
     if chunks < 2 {
         return Vec::new();
     }
     let target_chunk = n / chunks;
-    let window = (target_chunk / 2).clamp(4_096, 32_768);
+    // Allow scanning up to 256 KiB (bounded by half a target chunk) so long lines such as
+    // 40-100 KiB JSON records do not silently drop a split and create a 2x straggler chunk.
+    let window = (target_chunk / 2).clamp(4_096, 262_144);
     let bytes = text.as_bytes();
     let mut splits = Vec::with_capacity(chunks + 1);
     splits.push(0);

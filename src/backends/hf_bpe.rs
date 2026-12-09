@@ -380,6 +380,9 @@ pub(crate) struct ByteLevelBpe {
     /// True when no raw/normalized added token contains `\n` or whitespace-stripping/word flags.
     #[cfg_attr(not(feature = "parallel"), allow(dead_code))]
     added_nl_safe: bool,
+    /// True when `added_nl_safe` and no added token contains `' '` or `'"'` (safe for inline JSON/word seams).
+    #[cfg_attr(not(feature = "parallel"), allow(dead_code))]
+    added_inline_safe: bool,
 }
 
 impl ByteLevelBpe {
@@ -576,6 +579,11 @@ impl ByteLevelBpe {
             .iter()
             .chain(norm_entries.iter())
             .all(|(s, fl)| !s.contains('\n') && !fl.lstrip && !fl.rstrip && !fl.single_word);
+        let added_inline_safe = added_nl_safe
+            && raw_entries
+                .iter()
+                .chain(norm_entries.iter())
+                .all(|(s, _)| !s.contains(' ') && !s.contains('"'));
         Ok(Some(Self {
             byte_ids,
             merges,
@@ -586,6 +594,7 @@ impl ByteLevelBpe {
             nfc,
             stages_nl_safe,
             added_nl_safe,
+            added_inline_safe,
         }))
     }
 
@@ -788,8 +797,9 @@ impl ByteLevelBpe {
         #[cfg(feature = "parallel")]
         if self.stages_nl_safe && self.added_nl_safe && text.len() >= 131_072 {
             use rayon::prelude::*;
-            // Prefer newline splits (100% safe across added_raw, NFC, and all stages).
-            let splits = crate::backends::bpe::find_safe_bpe_splits(text, 32_768, false);
+            // Prefer newline splits, falling back to inline ASCII/JSON seams when added tokens allow.
+            let splits =
+                crate::backends::bpe::find_safe_bpe_splits(text, 32_768, self.added_inline_safe);
             if splits.len() >= 3 {
                 return (0..splits.len() - 1)
                     .into_par_iter()

@@ -432,4 +432,33 @@ fn profile_and_count_dir_commands() {
     assert!(dir_samp.status.success());
     let dsv: Value = serde_json::from_slice(&dir_samp.stdout).unwrap();
     assert_eq!(dsv["total_tokens"], dv["total_tokens"]);
+
+    // Large UTF-8 file exercises pread random-access sampling via both `estimate --file` and `count-dir --sampled`.
+    let big_file = dir.path().join("large_corpus.txt");
+    let big_text = "fn tokenize_line(s: &str) -> usize { s.split_whitespace().count() }\nThe quick brown fox jumps over the lazy dog. 日本語テスト\n".repeat(4_000);
+    std::fs::write(&big_file, &big_text).unwrap();
+    let est_file = cmd()
+        .args(["estimate", "gpt-4o", "--file"])
+        .arg(&big_file)
+        .output()
+        .unwrap();
+    assert!(
+        est_file.status.success(),
+        "{}",
+        String::from_utf8_lossy(&est_file.stderr)
+    );
+    let efv: Value = serde_json::from_slice(&est_file.stdout).unwrap();
+    assert_eq!(efv["exact_fallback"], false);
+    assert_eq!(efv["total_bytes"].as_u64().unwrap(), big_text.len() as u64);
+    assert!(efv["tokens"].as_u64().unwrap() > 10_000);
+
+    let dir_big_samp = cmd()
+        .args(["count-dir", "gpt-4o"])
+        .arg(dir.path())
+        .args(["--sampled", "--max-error", "0.02"])
+        .output()
+        .unwrap();
+    assert!(dir_big_samp.status.success());
+    let dbsv: Value = serde_json::from_slice(&dir_big_samp.stdout).unwrap();
+    assert!(dbsv["total_tokens"].as_u64().unwrap() > 10_000);
 }

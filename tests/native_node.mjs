@@ -298,6 +298,8 @@ const samp = pooled.estimateSampled('hello world');
 assert.equal(samp.tokens, 2);
 assert.equal(samp.lower_bound_95, 2);
 assert.equal(samp.upper_bound_95, 2);
+const fSamp = pooled.estimateFileSampled(new URL('../README.md', import.meta.url).pathname);
+assert.ok(fSamp.tokens > 100 && fSamp.lower_bound_95 <= fSamp.tokens && fSamp.tokens <= fSamp.upper_bound_95);
 assert.equal(pooled.checkContextSampled('hello world', 100).context.fits, true);
 pooled.close();
 

@@ -248,7 +248,7 @@ module Lexcount
       count({ op: "text_with_special", text: str, special: special })
     end
 
-    def estimate_sampled(str, max_relative_error: 0.01, window_bytes: 1024, min_strata: 32, max_strata: 256, max_sample_fraction: 0.25)
+    def estimate_sampled(str, max_relative_error: 0.01, window_bytes: 1024, min_strata: 32, max_strata: 1024, max_sample_fraction: 0.25)
       count({
         op: "estimate_sampled",
         text: str,
@@ -262,7 +262,21 @@ module Lexcount
       })
     end
 
-    def check_context_sampled(str, reserved_output = 0, limits: nil, max_relative_error: 0.01, window_bytes: 1024, min_strata: 32, max_strata: 256, max_sample_fraction: 0.25)
+    def estimate_file_sampled(path, max_relative_error: 0.01, window_bytes: 1024, min_strata: 32, max_strata: 1024, max_sample_fraction: 0.25)
+      count({
+        op: "estimate_file_sampled",
+        path: path.to_s,
+        options: {
+          max_relative_error: max_relative_error,
+          window_bytes: window_bytes,
+          min_strata: min_strata,
+          max_strata: max_strata,
+          max_sample_fraction: max_sample_fraction
+        }
+      })
+    end
+
+    def check_context_sampled(str, reserved_output = 0, limits: nil, max_relative_error: 0.01, window_bytes: 1024, min_strata: 32, max_strata: 1024, max_sample_fraction: 0.25)
       count({
         op: "check_context_sampled",
         text: str,

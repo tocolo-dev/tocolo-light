@@ -11,7 +11,7 @@ The catalog (**December 2026 snapshot**: `models.dev` + SHA-256-pinned upstream 
 ## Key Capabilities
 
 - **100% Pure-Rust Native Tokenizer Engines & Special-Token Control**: Zero-CMake default build covering bundled `o200k_base`/`cl100k_base`, pure-Rust Hugging Face `tokenizer.json` (ByteLevel BPE, Metaspace BPE, WordPiece, and Unigram across all 160 pinned Hugging Face repos), pure-Rust SentencePiece, Tekken/tiktoken ranked BPE, reconstructed Claude DFA, Gemini 4, Grok, Kimi, DashScope, and Inkling H200K—plus `Counter::from_tokenizer_bytes` for private tokenizers and explicit `SpecialTokens::{Default, OrdinaryOnly, AllowAll}` control (`text_with_special`).
-- **Dual-Path Throughput (Exact Multi-GiB/s + Zero-Bias Halo Stratified Sampling)**: Exact counting scales automatically across cores (**1.4–6.1 GB/s** on large inputs). For massive files, datasets, and monorepos where bandwidth and energy dominate, `estimate_sampled` runs adaptive jittered stratified sampling with a **32-byte context halo** (partition-of-unity edge-bias elimination) and Cochran 95% confidence bounds (`lower_bound_95` / `upper_bound_95`), hitting **47–125 GB/s on a single core** and **84–150+ GB/s multi-core** at **0.01%–0.18% actual error** (touching only ~31 KB = 0.20% of a 16 MB file). For pushing 1M-token context windows safely to the limit, `check_context_sampled` gates on conservative ~3.9σ bounds and automatically escalates to exact counting only when inside the narrow uncertainty band near the limit.
+- **Dual-Path Throughput (Exact Multi-GiB/s + Universal 32B-Halo Sampling & `pread` Disk Sampling)**: Exact counting scales monotonically across symmetric and asymmetric cores (**1.4–6.1 GB/s** on large inputs; **13.2×–14.8×** on 18-core Apple Silicon). For massive texts, datasets, and multi-GB files on disk, `estimate_sampled` and `estimate_file_sampled` (safe random-access `pread` / `seek_read` without loading the full file into RAM) pair jittered binary-tree stratified sampling with a **32-byte context halo** (partition-of-unity `token_spans` on span-capable engines, telescoping frame-free left-halo on Claude DFA, Unigram, and all other engines) and Taylor-linearized successive-differences 95% confidence bounds (`lower_bound_95` / `upper_bound_95`), hitting **74–141+ GB/s** at **0.01%–0.03% actual error** on 16 MB (touching ~32 KB = 0.20%) and **147–321+ GB/s** directly on 512 MB disk files (~1 MB RAM). For pushing large context windows safely to the limit, `check_context_sampled` gates on conservative ~3.9σ bounds and automatically escalates to exact counting only inside the narrow uncertainty band near the limit.
 - **Structured Requests, Prompt Caching, Profiling & Comparison**: Canonical `Request` / `RequestCount` with itemized breakdowns (`text`, `framing`, `tools`, `response_format`, `images`, `audio`, `pdf`, `video`, `cached_input_tokens`, `warnings`), per-section token/cost attribution via `profile_request`, side-by-side multi-model `compare`, and adapters for **OpenAI Chat Completions & Responses**, **Anthropic Messages** (with `cache_control` prefix breakpoint tracking), **Google Gemini `generateContent`**, and open-weight multi-turn chat templates. *(Note: populated `reasoning_content` fields are included in message counts.)*
 - **Budgeting, Chunking, Trimming, Spans & Streaming**: Fast parallel `text_batch`, O(1)-short-circuited `fits()`, single-pass `truncate()`, exact UTF-8 byte `token_spans()`, overlapped & boundary-aware `chunk_with()`, tool-pair-safe `trim_request()`, cost-capped `BatchPlanner`, `ModelLimits::check()`, and O(N) incremental `StreamCounter` for live SSE deltas.
 - **Overridable Offline Cost Analysis**: Exact integer trillionths-of-a-dollar `PriceSheet` supporting bundled snapshots, custom/merged sheets, batch discounts, and long-context threshold tiers.
@@ -221,18 +221,18 @@ Reproduce locally with `cargo run --release --features parallel --example bench_
 | `trim_request()` (120 turns, 12.9k → 4.3k tok) | 0.36 ms | Estimate-seeded exact search, tool-pair safe |
 | `StreamCounter` (200 SSE deltas) | 0.08–0.11 ms | Incremental boundary-reparse |
 
-### High-Bandwidth / Low-Energy Sampling Path (16 MB Mixed Document, 32-Byte Halo)
+### High-Bandwidth / Low-Energy Sampling Path (32-Byte Halo + `pread` Disk Sampling)
 
-| Model | Exact (1 core) | `estimate_sampled` (1 core) | `estimate_sampled` (18 cores) | Actual Error (Bytes Touched) |
+| Model | Exact (16 MB) | `estimate_sampled` (16 MB, 18c) | Actual Error (95% CI) | 512 MB Disk (`estimate_file_sampled`, `pread`) |
 | :--- | ---: | ---: | ---: | ---: |
-| `gpt-4o` | 52.90 ms (0.31 GB/s) | **0.15 ms (107.5 GB/s)** | **0.17 ms (95.2 GB/s)** | **0.01%** (31 KB / 0.20%) |
-| `Qwen/Qwen3.8-27B` | 51.02 ms (0.32 GB/s) | **0.21 ms (77.3 GB/s)** | **0.19 ms (84.3 GB/s)** | **0.02%** (31 KB / 0.20%) |
-| `google/gemma-4-12B-it` | 85.71 ms (0.19 GB/s) | **0.22 ms (73.6 GB/s)** | **0.11 ms (150.8 GB/s)** | **0.01%** (31 KB / 0.20%) |
-| `claude-opus-5-5` | 57.00 ms (0.29 GB/s) | **0.13 ms (125.3 GB/s)** | **0.14 ms (116.8 GB/s)** | **0.18%** (31 KB / 0.20%) |
-| `gemini-2.5-pro` | 133.54 ms (0.12 GB/s) | **0.35 ms (47.3 GB/s)** | **0.17 ms (94.2 GB/s)** | **0.01%** (31 KB / 0.20%) |
-| `BAAI/bge-m3` | 433.63 ms (0.04 GB/s) | **0.86 ms (19.0 GB/s)** | **0.92 ms (17.7 GB/s)** | **0.25%** (31 KB / 0.20%) |
+| `gpt-4o` | 4.07 ms (4.02 GB/s) | **0.16 ms (100.6 GB/s)** | **0.01%** (±0.05%, 32 KB) | **1.92 ms (279 GB/s)** · ~1 MB RAM |
+| `Qwen/Qwen3.8-27B` | 4.00 ms (4.09 GB/s) | **0.22 ms (74.3 GB/s)** | **0.01%** (±0.05%, 32 KB) | **2.37 ms (226 GB/s)** · ~1 MB RAM |
+| `google/gemma-4-12B-it` | 6.58 ms (2.49 GB/s) | **0.12 ms (141.4 GB/s)** | **0.02%** (±0.05%, 32 KB) | **3.18 ms (169 GB/s)** · ~1 MB RAM |
+| `claude-opus-5-5` | 4.81 ms (3.41 GB/s) | **0.12 ms (140.7 GB/s)** | **0.01%** (±0.04%, 32 KB) | **1.67 ms (321 GB/s)** · ~1 MB RAM |
+| `gemini-2.5-pro` | 10.21 ms (1.60 GB/s) | **0.17 ms (95.3 GB/s)** | **0.02%** (±0.05%, 32 KB) | **3.65 ms (147 GB/s)** · ~1 MB RAM |
+| `BAAI/bge-m3` | 35.41 ms (0.46 GB/s) | **0.15 ms (106.7 GB/s)** | **0.03%** (±0.04%, 32 KB) | **3.41 ms (157 GB/s)** · ~1 MB RAM |
 
-*On a genuinely non-repeated 3.91 MB (1.16M–1.62M token) heterogeneous corpus of all 232 repo files (Rust, Markdown, Python, JSON, multilingual), default `estimate_sampled` (`window_bytes = 1024`, sampling 256 KB = 6.5%) achieved **0.01%–0.13% actual error** across all 6 architectures (~150–2,100 tokens on ~1.5M tokens).*
+*On a genuinely non-repeated 4.36 MB (1.36M–1.92M token) heterogeneous corpus of the full repository (Rust, Markdown, Python, JSON, multilingual), default `estimate_sampled` converged below 1% CI (±0.63%–±0.79%) with **0.05%–0.39% actual error** across all 6 architectures (`claude-opus-5-5`: -0.09%, `BAAI/bge-m3`: -0.05%). On 1 GB macro-heterogeneous in-RAM inputs (311M–460M tokens), `estimate_sampled` completes in **0.94–3.24 ms** (332–1,147 GB/s effective).*
 
 ## For AI Agents & Automation
 

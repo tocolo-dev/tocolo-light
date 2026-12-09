@@ -116,6 +116,7 @@ export class Counter {
   stream(): StreamCounter;
   textWithSpecial(text: string, special?: 'default' | 'ordinary_only' | 'allow_all'): Count;
   estimateSampled(text: string, options?: { maxRelativeError?: number; windowBytes?: number; minStrata?: number; maxStrata?: number; maxSampleFraction?: number }): { tokens: number; lower_bound_95: number; upper_bound_95: number; quality: Quality; method: string; relative_error_95: number; sampled_bytes: number; total_bytes: number; strata: number; exact_fallback: boolean };
+  estimateFileSampled(path: string, options?: { maxRelativeError?: number; windowBytes?: number; minStrata?: number; maxStrata?: number; maxSampleFraction?: number }): { tokens: number; lower_bound_95: number; upper_bound_95: number; quality: Quality; method: string; relative_error_95: number; sampled_bytes: number; total_bytes: number; strata: number; exact_fallback: boolean };
   checkContextSampled(text: string, reservedOutput?: number, options?: { limits?: Limits; maxRelativeError?: number; windowBytes?: number; minStrata?: number; maxStrata?: number; maxSampleFraction?: number }): { estimate: { tokens: number; lower_bound_95: number; upper_bound_95: number; quality: Quality; method: string; relative_error_95: number; sampled_bytes: number; total_bytes: number; strata: number; exact_fallback: boolean }; context: ContextCheck };
   fits(text:string, budget:number): boolean;
   truncate(text:string, budget:number): string;

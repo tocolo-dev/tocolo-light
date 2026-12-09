@@ -26,11 +26,6 @@ pub(crate) fn count(text: &str, config: FamilyConfig, vocabulary: &Vocabulary) -
             use rayon::prelude::*;
             let last_idx = splits.len() - 2;
             let head_space = raw_head_space(text);
-            let inner_config = FamilyConfig {
-                frame_bow: false,
-                frame_tail: FrameTail::Keep,
-                ..config
-            };
             let first_config = FamilyConfig {
                 frame_tail: FrameTail::Keep,
                 ..config
@@ -39,13 +34,23 @@ pub(crate) fn count(text: &str, config: FamilyConfig, vocabulary: &Vocabulary) -
                 .into_par_iter()
                 .map(|i| {
                     let chunk = &stripped[splits[i]..splits[i + 1]];
+                    if i > 0 && i < last_idx {
+                        return count_interior(chunk, config, vocabulary);
+                    }
                     let norm = normalize(chunk);
                     let trailing_nl = norm.bytes().rev().take_while(|&b| b == b'\n').count();
                     let mut counter = Counter::new(vocabulary);
                     let (cfg, hs) = if i == 0 {
                         (first_config, head_space)
                     } else {
-                        (inner_config, false)
+                        (
+                            FamilyConfig {
+                                frame_bow: false,
+                                frame_tail: FrameTail::Keep,
+                                ..config
+                            },
+                            false,
+                        )
                     };
                     emit_normalized(&norm, cfg, hs, &mut counter);
                     let tail_cost = if i == last_idx {
@@ -72,18 +77,58 @@ pub(crate) fn count(text: &str, config: FamilyConfig, vocabulary: &Vocabulary) -
     counter.dfa.token_count() + frame_tail_cost(trailing_newlines)
 }
 
-/// Find zero-crossing `<ascii_alnum>\n<ascii_alpha>` seams where Claude's DFA,
-/// normalization, and BOW/EOW state reset completely.
+/// Return true when `pos` sits immediately after a `<printable-ascii>\n` boundary followed by
+/// zero or more ASCII spaces and a printable ASCII byte — a proven zero-crossing seam where
+/// Claude's normalization, `Class::Space` run accounting, BOW/EOW markers, and DFA state reset.
+#[cfg(any(feature = "parallel", test))]
+#[inline]
+pub(crate) fn is_safe_claude_seam(bytes: &[u8], pos: usize) -> bool {
+    if pos < 2 || pos >= bytes.len() || bytes[pos - 1] != b'\n' {
+        return false;
+    }
+    let prev = bytes[pos - 2];
+    if !(0x21..=0x7e).contains(&prev) {
+        return false;
+    }
+    let mut p = pos;
+    let max_scan = (pos + 64).min(bytes.len());
+    while p < max_scan && bytes[p] == b' ' {
+        p += 1;
+    }
+    p < bytes.len() && (0x21..=0x7e).contains(&bytes[p])
+}
+
+/// Count an interior chunk (between two safe seams, or inside a larger document) without
+/// applying prompt-start `frame_bow` or EOF `frame_tail` stripping.
+pub(crate) fn count_interior(text: &str, config: FamilyConfig, vocabulary: &Vocabulary) -> usize {
+    if text.is_empty() {
+        return 0;
+    }
+    let inner_config = FamilyConfig {
+        frame_bow: false,
+        frame_tail: FrameTail::Keep,
+        ..config
+    };
+    let norm = normalize(text);
+    let trailing_nl = norm.bytes().rev().take_while(|&b| b == b'\n').count();
+    let mut counter = Counter::new(vocabulary);
+    emit_normalized(&norm, inner_config, false, &mut counter);
+    let tail_cost = if trailing_nl > 0 {
+        whitespace_cost(b'\n', trailing_nl)
+    } else {
+        0
+    };
+    counter.dfa.token_count() + tail_cost
+}
+
+/// Find zero-crossing `<printable-ascii>\n[ ]*<printable-ascii>` seams where Claude's DFA,
+/// normalization, and BOW/EOW state reset completely (covering prose, code, and indented JSON).
 #[cfg(feature = "parallel")]
 fn find_safe_claude_splits(text: &str, min_chunk_bytes: usize) -> Vec<usize> {
     crate::backends::find_parallel_splits(text, min_chunk_bytes, |bytes, start, limit| {
         let mut pos = start.max(2);
         while pos < limit {
-            if bytes[pos - 1] == b'\n'
-                && bytes[pos].is_ascii_alphabetic()
-                && bytes[pos - 2] < 0x80
-                && !matches!(bytes[pos - 2], b'\r' | b'\n' | b' ')
-            {
+            if is_safe_claude_seam(bytes, pos) {
                 return Some(pos);
             }
             pos += 1;
@@ -411,6 +456,84 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn indented_json_and_space_seams_match_unsplit_across_all_versions() {
+        let vocabulary = vocabulary();
+        let sample = "{\n  \"model\": \"claude-opus-5-5\",\n  \"items\": [\n    \"don't stop\",\n    'quoted',\n    \"日本語 café 🧪\",\n    \"a b c\"\n  ],\n 'single_indent': true,\n  \"ok\": 123\n}\nplain line\n  indented_word\n's contraction\n 's indented\n";
+        let bytes = sample.as_bytes();
+        let seams: Vec<usize> = (2..bytes.len())
+            .filter(|&p| is_safe_claude_seam(bytes, p))
+            .collect();
+        assert!(
+            seams.len() >= 10,
+            "expected indented JSON/code seams, got {}",
+            seams.len()
+        );
+        for version in [
+            ClaudeVersion::V4_7,
+            ClaudeVersion::V4_8,
+            ClaudeVersion::V5,
+            ClaudeVersion::FableV5_1,
+            ClaudeVersion::V5_5,
+        ] {
+            let config = FamilyConfig::for_version(version);
+            let stripped = match config.frame_tail {
+                FrameTail::Keep => sample,
+                FrameTail::StripTwoNewlines => sample.strip_suffix("\n\n").unwrap_or(sample),
+                FrameTail::StripWhitespace => {
+                    sample.trim_end_matches([' ', '\t', '\n', '\r', '\u{000c}', '\u{000b}'])
+                }
+            };
+            let expected = count(sample, config, vocabulary);
+            // Split at every detected seam simultaneously: interior chunks use count_interior.
+            let mut cuts = vec![0usize];
+            cuts.extend(seams.iter().copied().filter(|&p| p < stripped.len()));
+            cuts.push(stripped.len());
+            let last_idx = cuts.len() - 2;
+            let head_space = raw_head_space(sample);
+            let first_config = FamilyConfig {
+                frame_tail: FrameTail::Keep,
+                ..config
+            };
+            let mut split_sum = 0usize;
+            for i in 0..=last_idx {
+                let chunk = &stripped[cuts[i]..cuts[i + 1]];
+                if i > 0 && i < last_idx {
+                    split_sum += count_interior(chunk, config, vocabulary);
+                } else {
+                    let norm = normalize(chunk);
+                    let trailing_nl = norm.bytes().rev().take_while(|&b| b == b'\n').count();
+                    let mut counter = Counter::new(vocabulary);
+                    let (cfg, hs) = if i == 0 {
+                        (first_config, head_space)
+                    } else {
+                        (
+                            FamilyConfig {
+                                frame_bow: false,
+                                frame_tail: FrameTail::Keep,
+                                ..config
+                            },
+                            false,
+                        )
+                    };
+                    emit_normalized(&norm, cfg, hs, &mut counter);
+                    let tail_cost = if i == last_idx {
+                        frame_tail_cost(trailing_nl)
+                    } else if trailing_nl > 0 {
+                        whitespace_cost(b'\n', trailing_nl)
+                    } else {
+                        0
+                    };
+                    split_sum += counter.dfa.token_count() + tail_cost;
+                }
+            }
+            assert_eq!(
+                split_sum, expected,
+                "Claude seam split mismatch for {version:?}"
+            );
         }
     }
 

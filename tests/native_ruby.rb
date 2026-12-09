@@ -23,6 +23,8 @@ Lexcount::Counter.open("gpt-4o", exact_text: true) do |c|
   assert(c.text_with_special("hello <|endoftext|> world", "ordinary_only")["tokens"] > 4)
   samp = c.estimate_sampled("hello world")
   assert(samp["tokens"] == 2 && samp["lower_bound_95"] == 2 && samp["upper_bound_95"] == 2 && samp["exact_fallback"] == true)
+  f_samp = c.estimate_file_sampled(File.expand_path("../README.md", __dir__))
+  assert(f_samp["tokens"] > 100 && f_samp["lower_bound_95"] <= f_samp["tokens"] && f_samp["tokens"] <= f_samp["upper_bound_95"])
   ctx_s = c.check_context_sampled("hello world", 100)
   assert(ctx_s["estimate"]["tokens"] == 2 && ctx_s["context"]["fits"] == true)
 

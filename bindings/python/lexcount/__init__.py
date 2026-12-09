@@ -538,13 +538,37 @@ class Counter(_Handle):
         max_relative_error=0.01,
         window_bytes=1024,
         min_strata=32,
-        max_strata=256,
+        max_strata=1024,
         max_sample_fraction=0.25,
     ):
         return self.count(
             {
                 "op": "estimate_sampled",
                 "text": text,
+                "options": {
+                    "max_relative_error": max_relative_error,
+                    "window_bytes": window_bytes,
+                    "min_strata": min_strata,
+                    "max_strata": max_strata,
+                    "max_sample_fraction": max_sample_fraction,
+                },
+            }
+        )
+
+    def estimate_file_sampled(
+        self,
+        path,
+        *,
+        max_relative_error=0.01,
+        window_bytes=1024,
+        min_strata=32,
+        max_strata=1024,
+        max_sample_fraction=0.25,
+    ):
+        return self.count(
+            {
+                "op": "estimate_file_sampled",
+                "path": os.fspath(path),
                 "options": {
                     "max_relative_error": max_relative_error,
                     "window_bytes": window_bytes,
@@ -564,7 +588,7 @@ class Counter(_Handle):
         max_relative_error=0.01,
         window_bytes=1024,
         min_strata=32,
-        max_strata=256,
+        max_strata=1024,
         max_sample_fraction=0.25,
     ):
         return self.count(

@@ -967,8 +967,9 @@ pub(crate) fn find_safe_bpe_splits(
     allow_inline_fallback: bool,
 ) -> Vec<usize> {
     crate::backends::find_parallel_splits(text, min_chunk_bytes, |bytes, start, limit| {
-        let mut pos = start;
-        while pos < limit {
+        let lim = limit.min(bytes.len());
+        let mut pos = start.max(1);
+        while pos < lim {
             let b = bytes[pos];
             if bytes[pos - 1] == b'\n' && b < 0x80 && !is_ascii_ws(b) && b != b'/' {
                 return Some(pos);
@@ -976,8 +977,8 @@ pub(crate) fn find_safe_bpe_splits(
             pos += 1;
         }
         if allow_inline_fallback {
-            let mut pos = start;
-            let inline_limit = limit.min(bytes.len().saturating_sub(1));
+            let mut pos = start.max(1);
+            let inline_limit = lim.min(bytes.len().saturating_sub(1));
             while pos < inline_limit {
                 if bytes[pos - 1].is_ascii_alphabetic() {
                     let b = bytes[pos];

@@ -223,6 +223,16 @@ class Counter:
         max_strata: int = ...,
         max_sample_fraction: float = ...,
     ) -> dict[str, Any]: ...
+    def estimate_file_sampled(
+        self,
+        path: Path,
+        *,
+        max_relative_error: float = ...,
+        window_bytes: int = ...,
+        min_strata: int = ...,
+        max_strata: int = ...,
+        max_sample_fraction: float = ...,
+    ) -> dict[str, Any]: ...
     def check_context_sampled(
         self,
         text: str,

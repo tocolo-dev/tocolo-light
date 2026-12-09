@@ -775,6 +775,16 @@ impl Counter {
         }
     }
 
+    /// Count an interior slice of a larger document without prompt-start framing or synthetic
+    /// document-start prefixes (e.g. Claude `frame_bow`/`frame_tail` or Unigram `orig_start == 0`).
+    pub(crate) fn count_interior_slice(&self, text: &str) -> Result<u64, Error> {
+        match self.engine.as_ref() {
+            Engine::ClaudeModern(tokenizer) => Ok(tokenizer.interior_count(text) as u64),
+            Engine::HfUnigram(uni) => Ok(uni.count_interior(text)),
+            _ => self.text_tokens(text),
+        }
+    }
+
     pub(crate) fn budget_prefix_hint(
         &self,
         text: &str,

@@ -133,6 +133,14 @@ impl ClaudeTokenizer {
         self.token_count(text) - FamilyConfig::for_version(self.version).message_overhead
     }
 
+    pub(crate) fn interior_count(self, text: &str) -> usize {
+        if text.is_empty() {
+            return 0;
+        }
+        let config = FamilyConfig::for_version(self.version);
+        engine::count_interior(&strip_namespace(text), config, vocabulary())
+    }
+
     /// Counts one user message, including the family-specific message frame.
     #[must_use]
     pub fn token_count(self, text: &str) -> usize {

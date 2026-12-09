@@ -57,9 +57,9 @@ enum Command {
         /// Comma-separated file extensions to include (e.g., rs,py,ts,md).
         #[arg(long)]
         ext: Option<String>,
-        /// Skip files larger than this byte size (default 16 MiB).
-        #[arg(long, default_value_t = 16 * 1024 * 1024)]
-        max_file_bytes: u64,
+        /// Skip files larger than this byte size (default 16 MiB exact, unlimited with `--sampled`).
+        #[arg(long)]
+        max_file_bytes: Option<u64>,
         /// Number of top files to include in the report (0 = all).
         #[arg(long, default_value_t = 20)]
         top: usize,
@@ -170,8 +170,8 @@ enum Command {
         /// Sample window size in UTF-8 bytes (default `1024`).
         #[arg(long, default_value_t = 1024)]
         window_bytes: usize,
-        /// Maximum strata to evaluate before stopping (default `256`).
-        #[arg(long, default_value_t = 256)]
+        /// Maximum strata to evaluate before stopping (default `1024`).
+        #[arg(long, default_value_t = 1024)]
         max_strata: usize,
     },
     /// Return UTF-8 `[start, end]` byte spans for every token. Omit text to read stdin.
@@ -314,6 +314,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     .filter(|s| !s.is_empty())
                     .collect()
             });
+            let effective_max_file_bytes =
+                max_file_bytes.unwrap_or(if sampled { u64::MAX } else { 16 * 1024 * 1024 });
             let report = dir_cli::run_count_dir(
                 &counter,
                 &dir_cli::CountDirOptions {
@@ -321,7 +323,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     respect_ignore: !no_ignore,
                     include_hidden: hidden,
                     extensions: extensions.as_deref(),
-                    max_file_bytes,
+                    max_file_bytes: effective_max_file_bytes,
                     top,
                     budget,
                     price_sheet: custom_sheet.as_ref(),
@@ -494,20 +496,18 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             window_bytes,
             max_strata,
         } => {
-            let input = match file {
-                Some(path) => std::fs::read_to_string(path)?,
-                None => input_text(text)?,
-            };
             let counter = prepare(&model)?;
-            serde_json::to_value(counter.estimate_sampled(
-                &input,
-                lexcount::SampleOptions {
-                    max_relative_error: max_error,
-                    window_bytes,
-                    max_strata,
-                    ..Default::default()
-                },
-            )?)?
+            let opts = lexcount::SampleOptions {
+                max_relative_error: max_error,
+                window_bytes,
+                max_strata,
+                ..Default::default()
+            };
+            let res = match file {
+                Some(path) => counter.estimate_file_sampled(&path, opts)?,
+                None => counter.estimate_sampled(&input_text(text)?, opts)?,
+            };
+            serde_json::to_value(res)?
         }
         Command::TokenSpans { model, text } => {
             let spans: Vec<[usize; 2]> = prepare(&model)?

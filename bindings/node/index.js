@@ -260,6 +260,9 @@ export class Counter {
       request.op === 'count_requests_batch' ||
       request.op === 'trim_request' ||
       request.op === 'trim_requests_batch' ||
+      request.op === 'estimate_sampled' ||
+      request.op === 'estimate_file_sampled' ||
+      request.op === 'check_context_sampled' ||
       request.op === 'video';
     const json = JSON.stringify(request, (_key, value) => {
       if (typeof value === 'number' && !(structured ? Number.isFinite(value) : Number.isSafeInteger(value))) {
@@ -298,7 +301,7 @@ export class Counter {
     maxRelativeError = 0.01,
     windowBytes = 1024,
     minStrata = 32,
-    maxStrata = 256,
+    maxStrata = 1024,
     maxSampleFraction = 0.25,
   } = {}) {
     return this.count({
@@ -313,12 +316,31 @@ export class Counter {
       },
     });
   }
+  estimateFileSampled(path, {
+    maxRelativeError = 0.01,
+    windowBytes = 1024,
+    minStrata = 32,
+    maxStrata = 1024,
+    maxSampleFraction = 0.25,
+  } = {}) {
+    return this.count({
+      op: 'estimate_file_sampled',
+      path,
+      options: {
+        max_relative_error: maxRelativeError,
+        window_bytes: windowBytes,
+        min_strata: minStrata,
+        max_strata: maxStrata,
+        max_sample_fraction: maxSampleFraction,
+      },
+    });
+  }
   checkContextSampled(text, reservedOutput = 0, {
     limits,
     maxRelativeError = 0.01,
     windowBytes = 1024,
     minStrata = 32,
-    maxStrata = 256,
+    maxStrata = 1024,
     maxSampleFraction = 0.25,
   } = {}) {
     return this.count({

@@ -137,6 +137,11 @@ enum Request {
         #[serde(default)]
         options: crate::SampleOptions,
     },
+    EstimateFileSampled {
+        path: PathBuf,
+        #[serde(default)]
+        options: crate::SampleOptions,
+    },
     CheckContextSampled {
         text: String,
         #[serde(default)]
@@ -275,6 +280,9 @@ fn dispatch(counter: &Counter, input: &str) -> Result<Value, Error> {
         }
         Request::EstimateSampled { text, options } => {
             json!(counter.estimate_sampled(&text, options)?)
+        }
+        Request::EstimateFileSampled { path, options } => {
+            json!(counter.estimate_file_sampled(&path, options)?)
         }
         Request::CheckContextSampled {
             text,

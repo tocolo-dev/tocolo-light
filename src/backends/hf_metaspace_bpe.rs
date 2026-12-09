@@ -1693,22 +1693,24 @@ pub(crate) fn find_safe_metaspace_splits(
 ) -> Vec<usize> {
     crate::backends::find_parallel_splits(text, min_chunk_bytes, |bytes, start, limit| {
         let n = bytes.len();
-        let mut pos = start;
-        while pos < limit {
+        let lim = limit.min(n);
+        let mut pos = start.max(1);
+        while pos < lim {
+            let b = bytes[pos];
             if bytes[pos - 1] == b'\n'
-                && bytes[pos] != b'\n'
-                && bytes[pos] != b'\r'
-                && bytes[pos] != b' '
+                && b != b'\n'
+                && b != b'\r'
+                && b != b' '
+                && (b & 0xC0) != 0x80
                 && (pos + 3 > n || &bytes[pos..pos + 3] != SP_BYTES)
-                && text.is_char_boundary(pos)
             {
                 return Some(pos);
             }
             pos += 1;
         }
         if allow_space_fallback {
-            let mut pos = start;
-            while pos < limit {
+            let mut pos = start.max(1);
+            while pos < lim {
                 let prev = bytes[pos - 1];
                 if bytes[pos] == b' '
                     && prev != b' '

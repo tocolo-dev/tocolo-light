@@ -157,6 +157,8 @@ pub(crate) struct HfUnigram {
     pre_tok: UnigramPreTok,
     #[cfg_attr(not(feature = "parallel"), allow(dead_code))]
     can_parallel_space_split: bool,
+    #[cfg_attr(not(feature = "parallel"), allow(dead_code))]
+    added_lstrip_ascii: [bool; 128],
 }
 
 impl HfUnigram {
@@ -222,13 +224,21 @@ impl HfUnigram {
         let unk_score = min_score - K_UNK_PENALTY;
         let trie = ByteTrie::build(&parsed.model.vocab);
 
+        let mut added_lstrip_ascii = [false; 128];
+        for (s, fl) in raw_entries.iter().chain(norm_entries.iter()) {
+            if fl.lstrip
+                && let Some(&b) = s.as_bytes().first()
+                && b < 128
+            {
+                added_lstrip_ascii[b as usize] = true;
+            }
+        }
         let added_safe = raw_entries
             .iter()
             .chain(norm_entries.iter())
             .all(|(s, fl)| {
                 !fl.rstrip
                     && !fl.single_word
-                    && (!fl.lstrip || !s.bytes().next().is_some_and(|b| b.is_ascii_alphanumeric()))
                     && !s.contains(' ')
                     && !s.contains('▁')
                     && !s.contains('\n')
@@ -246,9 +256,10 @@ impl HfUnigram {
                     ..
                 }
             )
-            && norm_steps
-                .iter()
-                .all(|s| !matches!(s, NormStep::Strip { .. } | NormStep::Prepend(_)));
+            && norm_steps.iter().all(|s| {
+                !matches!(s, NormStep::Strip { .. } | NormStep::Prepend(_))
+                    && !matches!(s, NormStep::ReplaceString { from, .. } if from.contains(' '))
+            });
 
         let mut model = Self {
             trie,
@@ -260,6 +271,7 @@ impl HfUnigram {
             norm_steps,
             pre_tok,
             can_parallel_space_split,
+            added_lstrip_ascii,
         };
         #[cfg(feature = "parallel")]
         let single_pieces: Vec<Vec<u8>> = {
@@ -303,13 +315,48 @@ impl HfUnigram {
         Ok(Some(model))
     }
 
+    #[cfg(feature = "parallel")]
+    fn find_seam(&self, bytes: &[u8], start: usize, limit: usize) -> Option<usize> {
+        if !self.can_parallel_space_split {
+            return None;
+        }
+        let lim = limit.min(bytes.len().saturating_sub(1));
+        let mut pos = start.max(1);
+        while pos < lim {
+            if bytes[pos] == b' ' {
+                let prev = bytes[pos - 1];
+                let next = bytes[pos + 1];
+                if (0x21..=0x7e).contains(&prev)
+                    && (0x21..=0x7e).contains(&next)
+                    && !self.added_lstrip_ascii[next as usize]
+                {
+                    return Some(pos);
+                }
+            }
+            pos += 1;
+        }
+        None
+    }
+
+    /// Count an interior slice of a larger document (`base_offset > 0`), suppressing
+    /// `PrependScheme::First` synthetic leading `▁` prefixes.
+    pub(crate) fn count_interior(&self, text: &str) -> u64 {
+        if text.is_empty() {
+            return 0;
+        }
+        self.count_serial(text, 1)
+    }
+
     pub(crate) fn count(&self, text: &str) -> u64 {
         if text.is_empty() {
             return 0;
         }
         #[cfg(feature = "parallel")]
         if self.can_parallel_space_split && text.len() >= 32_768 {
-            let splits = find_safe_unigram_splits(text, 8_192);
+            let splits =
+                crate::backends::find_parallel_splits(text, 8_192, |bytes, start, limit| {
+                    self.find_seam(bytes, start, limit)
+                });
             if splits.len() >= 3 {
                 use rayon::prelude::*;
                 return (0..splits.len() - 1)
@@ -702,26 +749,6 @@ struct RawModel {
     unk_id: Option<u32>,
     byte_fallback: Option<bool>,
     vocab: Vec<(String, f64)>,
-}
-
-/// Find zero-crossing `<ascii_alnum> <ascii_alnum>` boundaries where SentencePiece
-/// Metaspace (`split = true`) starts an independent `▁`-prefixed word without whitespace
-/// collapsing or NFKC interaction across the boundary.
-#[cfg(feature = "parallel")]
-fn find_safe_unigram_splits(text: &str, min_chunk_bytes: usize) -> Vec<usize> {
-    crate::backends::find_parallel_splits(text, min_chunk_bytes, |bytes, start, limit| {
-        let mut pos = start;
-        while pos < limit {
-            if bytes[pos] == b' '
-                && bytes[pos - 1].is_ascii_alphanumeric()
-                && bytes[pos + 1].is_ascii_alphanumeric()
-            {
-                return Some(pos);
-            }
-            pos += 1;
-        }
-        None
-    })
 }
 
 #[cfg(all(test, feature = "hf-tokenizers"))]
