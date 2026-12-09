@@ -80,7 +80,6 @@ pub(crate) fn count(text: &str, config: FamilyConfig, vocabulary: &Vocabulary) -
 /// Return true when `pos` sits immediately after a `<printable-ascii>\n` boundary followed by
 /// zero or more ASCII spaces and a printable ASCII byte — a proven zero-crossing seam where
 /// Claude's normalization, `Class::Space` run accounting, BOW/EOW markers, and DFA state reset.
-#[cfg(any(feature = "parallel", test))]
 #[inline]
 pub(crate) fn is_safe_claude_seam(bytes: &[u8], pos: usize) -> bool {
     if pos < 2 || pos >= bytes.len() || bytes[pos - 1] != b'\n' {
@@ -114,6 +113,66 @@ pub(crate) fn count_interior(text: &str, config: FamilyConfig, vocabulary: &Voca
     let mut counter = Counter::new(vocabulary);
     emit_normalized(&norm, inner_config, false, &mut counter);
     let tail_cost = if trailing_nl > 0 {
+        whitespace_cost(b'\n', trailing_nl)
+    } else {
+        0
+    };
+    counter.dfa.token_count() + tail_cost
+}
+
+/// Count one segment of a seam-split stream or parallel partition with exact head/tail framing.
+pub(crate) fn count_stream_chunk(
+    text: &str,
+    config: FamilyConfig,
+    vocabulary: &Vocabulary,
+    is_first: bool,
+    is_last: bool,
+) -> usize {
+    if text.is_empty() {
+        return 0;
+    }
+    if is_first && is_last {
+        return count(text, config, vocabulary);
+    }
+    if !is_first && !is_last {
+        return count_interior(text, config, vocabulary);
+    }
+    let stripped = if is_last {
+        match config.frame_tail {
+            FrameTail::Keep => text,
+            FrameTail::StripTwoNewlines => text.strip_suffix("\n\n").unwrap_or(text),
+            FrameTail::StripWhitespace => {
+                text.trim_end_matches([' ', '\t', '\n', '\r', '\u{000c}', '\u{000b}'])
+            }
+        }
+    } else {
+        text
+    };
+    let norm = normalize(stripped);
+    let trailing_nl = norm.bytes().rev().take_while(|&b| b == b'\n').count();
+    let mut counter = Counter::new(vocabulary);
+    let (cfg, hs) = if is_first {
+        (
+            FamilyConfig {
+                frame_tail: FrameTail::Keep,
+                ..config
+            },
+            raw_head_space(text),
+        )
+    } else {
+        (
+            FamilyConfig {
+                frame_bow: false,
+                frame_tail: FrameTail::Keep,
+                ..config
+            },
+            false,
+        )
+    };
+    emit_normalized(&norm, cfg, hs, &mut counter);
+    let tail_cost = if is_last {
+        frame_tail_cost(trailing_nl)
+    } else if trailing_nl > 0 {
         whitespace_cost(b'\n', trailing_nl)
     } else {
         0

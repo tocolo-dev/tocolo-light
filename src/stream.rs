@@ -12,6 +12,7 @@ struct StreamState {
     cached_total: Option<u64>,
     total_bytes: usize,
     chunk_count: usize,
+    has_flushed: bool,
 }
 
 impl StreamState {
@@ -19,16 +20,21 @@ impl StreamState {
         if delta.is_empty() {
             return self.tokens(counter);
         }
-        self.total_bytes += delta.len();
-        self.chunk_count += 1;
+        self.total_bytes = self.total_bytes.saturating_add(delta.len());
+        self.chunk_count = self.chunk_count.saturating_add(1);
         self.tail.push_str(delta);
         self.cached_total = None;
 
-        if self.tail.len() >= FLUSH_THRESHOLD_BYTES
-            && let Some(cut) = find_safe_flush_cut(&self.tail)
-        {
-            self.confirmed_tokens += counter.text_tokens(&self.tail[..cut])?;
-            self.tail.drain(..cut);
+        if self.tail.len() >= FLUSH_THRESHOLD_BYTES && self.tail.len() > KEEP_TAIL_BYTES {
+            let max_cut = self
+                .tail
+                .floor_char_boundary(self.tail.len() - KEEP_TAIL_BYTES);
+            if let Some(cut) = counter.find_stream_flush_cut(&self.tail, max_cut) {
+                self.confirmed_tokens +=
+                    counter.count_stream_segment(&self.tail[..cut], !self.has_flushed, false)?;
+                self.tail.drain(..cut);
+                self.has_flushed = true;
+            }
         }
         let total = self.compute_tokens(counter)?;
         self.cached_total = Some(total);
@@ -39,7 +45,7 @@ impl StreamState {
         let pending = if self.tail.is_empty() {
             0
         } else {
-            counter.text_tokens(&self.tail)?
+            counter.count_stream_segment(&self.tail, !self.has_flushed, true)?
         };
         Ok(self.confirmed_tokens + pending)
     }
@@ -174,21 +180,6 @@ impl OwnedStreamCounter {
     pub fn estimate_output_cost(&self, sheet: Option<&PriceSheet>) -> Result<CostEstimate, Error> {
         self.state.estimate_output_cost(&self.counter, sheet)
     }
-}
-
-/// Prefer flushing after a newline or *before* an ASCII space (preserving leading-space
-/// BPE tokens like `" word"`) while leaving at least `KEEP_TAIL_BYTES` of trailing context.
-fn find_safe_flush_cut(buf: &str) -> Option<usize> {
-    if buf.len() <= KEEP_TAIL_BYTES {
-        return None;
-    }
-    let search_end = buf.floor_char_boundary(buf.len() - KEEP_TAIL_BYTES);
-    let prefix = &buf[..search_end];
-    prefix
-        .rfind('\n')
-        .map(|i| i + 1)
-        .or_else(|| prefix.rfind(' '))
-        .filter(|&cut| cut > 0 && buf.is_char_boundary(cut))
 }
 
 impl Counter {

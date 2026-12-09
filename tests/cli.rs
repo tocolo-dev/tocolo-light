@@ -461,4 +461,21 @@ fn profile_and_count_dir_commands() {
     assert!(dir_big_samp.status.success());
     let dbsv: Value = serde_json::from_slice(&dir_big_samp.stdout).unwrap();
     assert!(dbsv["total_tokens"].as_u64().unwrap() > 10_000);
+
+    // Non-ASCII backslash escape in .gitignore must never panic; invalid --max-error must fail.
+    std::fs::write(dir.path().join(".lexcountignore"), "\\é\n").unwrap();
+    let ign_ok = cmd()
+        .args(["count-dir", "gpt-4o"])
+        .arg(dir.path())
+        .output()
+        .unwrap();
+    assert!(ign_ok.status.success());
+
+    let bad_err = cmd()
+        .args(["count-dir", "gpt-4o"])
+        .arg(dir.path())
+        .args(["--sampled", "--max-error", "2.0"])
+        .output()
+        .unwrap();
+    assert!(!bad_err.status.success());
 }

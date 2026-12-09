@@ -41,50 +41,61 @@ public enum Lexcount {
 }
 
 public final class StreamCounter {
+    private let lock = NSLock()
     private var handle: OpaquePointer?
 
     fileprivate init(handle: OpaquePointer) { self.handle = handle }
     deinit { close() }
 
     public func close() {
-        if let h = handle {
+        lock.lock()
+        let h = handle
+        handle = nil
+        lock.unlock()
+        if let h {
             lexcount_v2_stream_close(h)
-            handle = nil
         }
     }
 
-    private func live() throws -> OpaquePointer {
-        guard let h = handle else { throw LexcountError("closed stream") }
-        return h
+    private func withHandle<T>(_ body: (OpaquePointer) throws -> T) throws -> T {
+        try withExtendedLifetime(self) {
+            lock.lock()
+            defer { lock.unlock() }
+            guard let h = handle else { throw LexcountError("closed stream") }
+            return try body(h)
+        }
     }
 
     public func push(_ delta: String) throws -> UInt64 {
-        let h = try live()
         let utf8 = Array(delta.utf8)
-        var out: UInt64 = 0
-        try utf8.withUnsafeBufferPointer { buf in
-            try checkStatus(lexcount_v2_stream_push(h, buf.baseAddress, buf.count, &out))
+        return try withHandle { h in
+            var out: UInt64 = 0
+            try utf8.withUnsafeBufferPointer { buf in
+                try checkStatus(lexcount_v2_stream_push(h, buf.baseAddress, buf.count, &out))
+            }
+            return out
         }
-        return out
     }
 
     public func tokens() throws -> UInt64 {
-        let h = try live()
-        var out: UInt64 = 0
-        try checkStatus(lexcount_v2_stream_tokens(h, &out))
-        return out
+        try withHandle { h in
+            var out: UInt64 = 0
+            try checkStatus(lexcount_v2_stream_tokens(h, &out))
+            return out
+        }
     }
 
     public func statsJson() throws -> String {
-        try takeJsonOrThrow(lexcount_v2_stream_stats(try live()))
+        try withHandle { h in try takeJsonOrThrow(lexcount_v2_stream_stats(h)) }
     }
 
     public func finishJson() throws -> String {
-        try takeJsonOrThrow(lexcount_v2_stream_finish(try live()))
+        try withHandle { h in try takeJsonOrThrow(lexcount_v2_stream_finish(h)) }
     }
 }
 
 public final class Counter {
+    private let lock = NSLock()
     private var handle: OpaquePointer?
 
     public init(model: String, cache: String? = nil, exactText: Bool = false) throws {
@@ -106,34 +117,40 @@ public final class Counter {
     deinit { close() }
 
     public func close() {
-        if let h = handle {
+        lock.lock()
+        let h = handle
+        handle = nil
+        lock.unlock()
+        if let h {
             lexcount_v2_close(h)
-            handle = nil
         }
     }
 
-    private func live() throws -> OpaquePointer {
-        guard let h = handle else { throw LexcountError("closed counter") }
-        return h
+    private func withHandle<T>(_ body: (OpaquePointer) throws -> T) throws -> T {
+        try withExtendedLifetime(self) {
+            lock.lock()
+            defer { lock.unlock() }
+            guard let h = handle else { throw LexcountError("closed counter") }
+            return try body(h)
+        }
     }
 
     public func infoJson() throws -> String {
-        try takeJsonOrThrow(lexcount_v2_counter_info(try live()))
+        try withHandle { h in try takeJsonOrThrow(lexcount_v2_counter_info(h)) }
     }
 
     public func textTokens(_ text: String) throws -> UInt64 {
-        let h = try live()
         let utf8 = Array(text.utf8)
-        var out: UInt64 = 0
-        try utf8.withUnsafeBufferPointer { buf in
-            try checkStatus(lexcount_v2_text_tokens(h, buf.baseAddress, buf.count, &out))
+        return try withHandle { h in
+            var out: UInt64 = 0
+            try utf8.withUnsafeBufferPointer { buf in
+                try checkStatus(lexcount_v2_text_tokens(h, buf.baseAddress, buf.count, &out))
+            }
+            return out
         }
-        return out
     }
 
     public func textBatch(_ texts: [String]) throws -> [UInt64] {
-        let h = try live()
-        if texts.isEmpty { return [] }
         var joined: [UInt8] = []
         var ends: [Int] = []
         ends.reserveCapacity(texts.count)
@@ -141,34 +158,40 @@ public final class Counter {
             joined.append(contentsOf: s.utf8)
             ends.append(joined.count)
         }
-        var out = Array(repeating: UInt64(0), count: texts.count)
-        try joined.withUnsafeBufferPointer { dataBuf in
-            try ends.withUnsafeBufferPointer { endsBuf in
-                try out.withUnsafeMutableBufferPointer { outBuf in
-                    try checkStatus(lexcount_v2_text_batch(
-                        h, dataBuf.baseAddress, dataBuf.count, endsBuf.baseAddress, endsBuf.count, outBuf.baseAddress
-                    ))
+        return try withHandle { h in
+            if texts.isEmpty { return [] }
+            var out = Array(repeating: UInt64(0), count: texts.count)
+            try joined.withUnsafeBufferPointer { dataBuf in
+                try ends.withUnsafeBufferPointer { endsBuf in
+                    try out.withUnsafeMutableBufferPointer { outBuf in
+                        try checkStatus(lexcount_v2_text_batch(
+                            h, dataBuf.baseAddress, dataBuf.count, endsBuf.baseAddress, endsBuf.count, outBuf.baseAddress
+                        ))
+                    }
                 }
             }
+            return out
         }
-        return out
     }
 
     public func countJson(_ requestJson: String) throws -> String {
-        let h = try live()
-        return try requestJson.withCString { try takeJsonOrThrow(lexcount_v2_count(h, $0)) }
+        try withHandle { h in
+            try requestJson.withCString { try takeJsonOrThrow(lexcount_v2_count(h, $0)) }
+        }
     }
 
     public func stream() throws -> StreamCounter {
-        let h = try live()
-        var raw: OpaquePointer?
-        try checkStatus(lexcount_v2_stream_new(h, &raw))
-        guard let opened = raw else { throw LexcountError("failed to create stream") }
-        return StreamCounter(handle: opened)
+        try withHandle { h in
+            var raw: OpaquePointer?
+            try checkStatus(lexcount_v2_stream_new(h, &raw))
+            guard let opened = raw else { throw LexcountError("failed to create stream") }
+            return StreamCounter(handle: opened)
+        }
     }
 }
 
 public final class CounterPool {
+    private let lock = NSLock()
     private var handle: OpaquePointer?
 
     public init(cache: String) throws {
@@ -181,19 +204,26 @@ public final class CounterPool {
     deinit { close() }
 
     public func close() {
-        if let h = handle {
+        lock.lock()
+        let h = handle
+        handle = nil
+        lock.unlock()
+        if let h {
             lexcount_v2_pool_close(h)
-            handle = nil
         }
     }
 
     public func open(model: String, exactText: Bool = false) throws -> Counter {
-        guard let h = handle else { throw LexcountError("closed pool") }
-        var raw: OpaquePointer?
-        try model.withCString {
-            try checkStatus(lexcount_v2_pool_open(h, $0, exactText ? 1 : 0, &raw))
+        try withExtendedLifetime(self) {
+            lock.lock()
+            defer { lock.unlock() }
+            guard let h = handle else { throw LexcountError("closed pool") }
+            var raw: OpaquePointer?
+            try model.withCString {
+                try checkStatus(lexcount_v2_pool_open(h, $0, exactText ? 1 : 0, &raw))
+            }
+            guard let opened = raw else { throw LexcountError("failed to open pooled counter") }
+            return Counter(handle: opened)
         }
-        guard let opened = raw else { throw LexcountError("failed to open pooled counter") }
-        return Counter(handle: opened)
     }
 }

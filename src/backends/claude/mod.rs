@@ -141,6 +141,25 @@ impl ClaudeTokenizer {
         engine::count_interior(&strip_namespace(text), config, vocabulary())
     }
 
+    pub(crate) fn stream_chunk_count(self, text: &str, is_first: bool, is_last: bool) -> usize {
+        if text.is_empty() {
+            return 0;
+        }
+        let config = FamilyConfig::for_version(self.version);
+        engine::count_stream_chunk(
+            &strip_namespace(text),
+            config,
+            vocabulary(),
+            is_first,
+            is_last,
+        )
+    }
+
+    #[inline]
+    pub(crate) fn is_safe_seam(bytes: &[u8], pos: usize) -> bool {
+        engine::is_safe_claude_seam(bytes, pos)
+    }
+
     /// Counts one user message, including the family-specific message frame.
     #[must_use]
     pub fn token_count(self, text: &str) -> usize {

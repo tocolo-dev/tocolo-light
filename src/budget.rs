@@ -310,18 +310,25 @@ impl Counter {
                     "could not fit a nonempty prefix within the chunk budget".into(),
                 ));
             }
-            let slice = if start + max_prefix.len() == text.len() {
+            let snapped = if start + max_prefix.len() == text.len() {
                 max_prefix
             } else {
                 snap_boundary(max_prefix, options.boundary)
             };
-            let end = start + slice.len();
             // The search already counted `max_prefix`; recount only when a boundary snapped it.
-            let tokens = if slice.len() == max_prefix.len() {
-                max_tokens
+            // If shortening un-merges a boundary token and pushes the snapped slice over budget,
+            // fall back to the verified `max_prefix`.
+            let (slice, tokens) = if snapped.len() == max_prefix.len() {
+                (max_prefix, max_tokens)
             } else {
-                self.text_tokens(slice)?
+                let t = self.text_tokens(snapped)?;
+                if t <= options.max_tokens {
+                    (snapped, t)
+                } else {
+                    (max_prefix, max_tokens)
+                }
             };
+            let end = start + slice.len();
             chunks.push(Chunk {
                 text: slice,
                 start_byte: start,
@@ -372,7 +379,7 @@ impl Counter {
                     && span_cursor < spans.len()
                     && spans[span_cursor].start == start
                     && bytes[start - 1] == b'\n'
-                    && !matches!(bytes[start], b'\r' | b'\n'));
+                    && !matches!(bytes[start], b'\r' | b'\n' | b'/'));
 
             let cand_tok = span_cursor.saturating_add(max_tok).min(spans.len());
             let cand_end = if cand_tok == spans.len() {
@@ -400,10 +407,15 @@ impl Counter {
                     } else {
                         snap_boundary(mp, options.boundary)
                     };
-                    let tok = if s.len() == mp.len() {
-                        mt
+                    let (s, tok) = if s.len() == mp.len() {
+                        (mp, mt)
                     } else {
-                        self.text_tokens(s)?
+                        let t = self.text_tokens(s)?;
+                        if t <= options.max_tokens {
+                            (s, t)
+                        } else {
+                            (mp, mt)
+                        }
                     };
                     (s, tok, None)
                 }
@@ -418,7 +430,7 @@ impl Counter {
                     && end_tok.is_some()
                     && end > start
                     && bytes[end - 1] == b'\n'
-                    && !matches!(bytes[end], b'\r' | b'\n');
+                    && !matches!(bytes[end], b'\r' | b'\n' | b'/');
                 if snapped.len() < cand_end - start && end_clean {
                     let et = end_tok.unwrap();
                     (snapped, (et - span_cursor) as u64, Some(et))
@@ -439,10 +451,15 @@ impl Counter {
                         } else {
                             snap_boundary(mp, options.boundary)
                         };
-                        let t = if s.len() == mp.len() {
-                            mt
+                        let (s, t) = if s.len() == mp.len() {
+                            (mp, mt)
                         } else {
-                            self.text_tokens(s)?
+                            let st = self.text_tokens(s)?;
+                            if st <= options.max_tokens {
+                                (s, st)
+                            } else {
+                                (mp, mt)
+                            }
                         };
                         (s, t, None)
                     }
@@ -467,10 +484,15 @@ impl Counter {
                         } else {
                             snap_boundary(mp, options.boundary)
                         };
-                        let t = if s.len() == mp.len() {
-                            mt
+                        let (s, t) = if s.len() == mp.len() {
+                            (mp, mt)
                         } else {
-                            self.text_tokens(s)?
+                            let st = self.text_tokens(s)?;
+                            if st <= options.max_tokens {
+                                (s, st)
+                            } else {
+                                (mp, mt)
+                            }
                         };
                         (s, t, None)
                     }
@@ -555,7 +577,15 @@ fn snap_boundary(prefix: &str, boundary: ChunkBoundary) -> &str {
             if matches!(ch, '.' | '!' | '?') {
                 let after = i + ch.len_utf8();
                 if after >= min_keep && after < bytes.len() && bytes[after].is_ascii_whitespace() {
-                    best = Some(after + 1);
+                    let end = if bytes[after] == b'\r'
+                        && after + 1 < bytes.len()
+                        && bytes[after + 1] == b'\n'
+                    {
+                        after + 2
+                    } else {
+                        after + 1
+                    };
+                    best = Some(end);
                 }
             }
         }

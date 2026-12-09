@@ -992,6 +992,7 @@ fn large_doc_parallel_matches_serial_across_all_engines() {
     let indented_json = "{\n  \"model\": \"claude-opus-5-5\",\n  \"status\": \"active\",\n  \"items\": [\n    \"alpha\",\n    \"beta\",\n    \"日本語テスト\"\n  ],\n  \"count\": 12345\n},\n".repeat(2_800);
     let mixed_unicode =
         "The quick brown fox. Café 南山 🧪 don't\r\n\n\nline two日本語\n".repeat(4_500);
+    let double_newline = "hello world\n\n".repeat(12_000);
 
     let serial_pool = rayon::ThreadPoolBuilder::new()
         .num_threads(1)
@@ -1002,6 +1003,7 @@ fn large_doc_parallel_matches_serial_across_all_engines() {
         "gpt-4o",
         "text-embedding-3-small",
         "claude-opus-5-5",
+        "command-a-03-2025",
         "mistral-large-2512",
         "kimi-k2.6",
         "Qwen/Qwen3.8-27B",
@@ -1023,6 +1025,7 @@ fn large_doc_parallel_matches_serial_across_all_engines() {
             ("minified_json", &minified_json),
             ("indented_json", &indented_json),
             ("mixed_unicode", &mixed_unicode),
+            ("double_newline", &double_newline),
         ] {
             let par_tokens = c.text_tokens(doc).unwrap();
             let ser_tokens = serial_pool.install(|| c.text_tokens(doc).unwrap());
@@ -1284,4 +1287,129 @@ The quick brown fox jumps over the lazy dog while benchmarking tokenization thro
         gpt.estimate_file_sampled(&bad_file, SampleOptions::default()),
         Err(lexcount::Error::Invalid(_))
     ));
+}
+
+#[test]
+fn wave1_regressions_stream_chunk_estimate_qwenvl32() {
+    use lexcount::{ChunkBoundary, ChunkOptions, Detail, ModelLimits, SampleOptions};
+
+    // 1. StreamCounter exactness across flush boundaries on gpt-4o (\n\n) and Claude (multi-line).
+    let gpt = Counter::new("gpt-4o", Options::default()).unwrap();
+    let dbl_nl = format!("{}\n\n{}", "a".repeat(447), "b".repeat(63));
+    let mut s = gpt.stream();
+    s.push(&dbl_nl).unwrap();
+    assert_eq!(
+        s.finish().unwrap().tokens,
+        gpt.text_tokens(&dbl_nl).unwrap()
+    );
+
+    let claude = Counter::new("claude-opus-5-5", Options::default()).unwrap();
+    let multi = "hello world\n".repeat(50);
+    let mut cs = claude.stream();
+    for _ in 0..50 {
+        cs.push("hello world\n").unwrap();
+    }
+    assert_eq!(
+        cs.finish().unwrap().tokens,
+        claude.text_tokens(&multi).unwrap()
+    );
+
+    // 2. chunk_with Sentence CRLF preservation + max_tokens invariant + o200k !@#\n/api exactness.
+    let crlf_chunks = gpt
+        .chunk_with(
+            "foo.\r\nbar",
+            ChunkOptions {
+                max_tokens: 2,
+                overlap_tokens: 0,
+                boundary: ChunkBoundary::Sentence,
+            },
+        )
+        .unwrap();
+    for ch in &crlf_chunks {
+        assert!(ch.tokens <= 2, "chunk exceeded max_tokens: {ch:?}");
+        assert_eq!(ch.tokens, gpt.text_tokens(ch.text).unwrap());
+    }
+    assert_eq!(
+        crlf_chunks.iter().map(|c| c.text).collect::<String>(),
+        "foo.\r\nbar"
+    );
+
+    let slash_doc = "a b c d e!@#\n/api\n".repeat(80);
+    let slash_chunks = gpt
+        .chunk_with(
+            &slash_doc,
+            ChunkOptions {
+                max_tokens: 10,
+                overlap_tokens: 0,
+                boundary: ChunkBoundary::Line,
+            },
+        )
+        .unwrap();
+    for ch in &slash_chunks {
+        assert_eq!(ch.tokens, gpt.text_tokens(ch.text).unwrap());
+        assert!(ch.tokens <= 10);
+    }
+
+    // 3. SampleOptions rejects usize::MAX / excessive strata cleanly (no wrap/panic/OOM).
+    assert!(matches!(
+        gpt.estimate_sampled(
+            "hello",
+            SampleOptions {
+                min_strata: usize::MAX,
+                ..Default::default()
+            }
+        ),
+        Err(lexcount::Error::Invalid(_))
+    ));
+    assert!(matches!(
+        gpt.estimate_sampled(
+            "hello",
+            SampleOptions {
+                max_strata: usize::MAX,
+                ..Default::default()
+            }
+        ),
+        Err(lexcount::Error::Invalid(_))
+    ));
+
+    // 4. QwenVl32 huge dimensions never overflow u64 or upscale thin strips over ceiling.
+    let qwen35 = Counter::new("Qwen/Qwen3.5-27B", Options::default()).unwrap();
+    assert_eq!(
+        qwen35
+            .image(u32::MAX, u32::MAX, Detail::Auto)
+            .unwrap()
+            .tokens,
+        16_386
+    );
+    assert!(qwen35.image(1_000_000, 1, Detail::Auto).unwrap().tokens <= 16_386);
+    assert!(qwen35.image(u32::MAX, 1, Detail::Auto).unwrap().tokens <= 16_386);
+
+    // 5. Optional cached checks: Command-A GPT-2 parallel parity and WordPiece sparse gate.
+    if let Ok(cache) = std::env::var("LEXCOUNT_TEST_CACHE") {
+        let copts = Options {
+            cache: Some(std::path::Path::new(&cache)),
+            exact_text: true,
+        };
+        let wp = Counter::new("BAAI/bge-large-en-v1.5", copts).unwrap();
+        let sparse = format!(
+            "{}{}{}",
+            " ".repeat(250_000),
+            "a,".repeat(1_000),
+            " ".repeat(250_000)
+        );
+        let gate = wp
+            .check_context_sampled(
+                &sparse,
+                0,
+                Some(ModelLimits {
+                    context_window: Some(512),
+                    ..Default::default()
+                }),
+                SampleOptions::default(),
+            )
+            .unwrap();
+        assert_eq!(gate.context.fits, Some(false));
+        assert!(gate.estimate.exact_fallback);
+        assert_eq!(gate.estimate.tokens, 2_000);
+    }
 }

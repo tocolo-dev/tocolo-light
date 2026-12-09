@@ -103,3 +103,6 @@ sentencepiece = { optional = true, version = "=0.14.0", features = ["static"] }
 emojis = "=0.9.1"
 unicode-segmentation = "=1.13.3"
 hound = { version = "3.5.1", optional = true }
+
+[dev-dependencies]
+tempfile = "3"

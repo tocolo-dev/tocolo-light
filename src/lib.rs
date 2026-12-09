@@ -67,6 +67,9 @@ impl Spm {
     fn token_spans(&self, _text: &str) -> Result<Option<Vec<std::ops::Range<usize>>>, Error> {
         Ok(None)
     }
+    fn budget_prefix_hint(&self, _text: &str, _budget: u64) -> Option<(usize, Option<u64>)> {
+        None
+    }
 }
 mod media;
 #[cfg(feature = "fs")]
@@ -767,7 +770,8 @@ impl Counter {
 
     pub(crate) fn is_span_newline_isolated(&self) -> bool {
         match self.engine.as_ref() {
-            Engine::Bpe(_) | Engine::Ranked(_) => true,
+            Engine::Bpe(bpe) => bpe.is_nl_safe(),
+            Engine::Ranked(bpe) => bpe.is_nl_safe(),
             Engine::HfMetaspaceBpe(bpe) => bpe.is_nl_safe_split(),
             #[cfg(any(feature = "native-spm", feature = "portable-spm"))]
             Engine::SentencePiece(sp) | Engine::Gemini4(sp) => sp.is_nl_isolated(),
@@ -781,6 +785,116 @@ impl Counter {
         match self.engine.as_ref() {
             Engine::ClaudeModern(tokenizer) => Ok(tokenizer.interior_count(text) as u64),
             Engine::HfUnigram(uni) => Ok(uni.count_interior(text)),
+            _ => self.text_tokens(text),
+        }
+    }
+
+    /// Find the rightmost mathematically proven zero-crossing flush seam `<= max_cut` for
+    /// incremental [`StreamCounter`] flushing, or `None` if no proven seam exists.
+    pub(crate) fn find_stream_flush_cut(&self, buf: &str, max_cut: usize) -> Option<usize> {
+        let bytes = buf.as_bytes();
+        let hi = max_cut.min(bytes.len().saturating_sub(1));
+        if hi == 0 {
+            return None;
+        }
+        let is_ascii_ws = |b: u8| matches!(b, b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c);
+        match self.engine.as_ref() {
+            Engine::Bpe(bpe) if bpe.is_nl_safe() => {
+                for pos in (1..=hi).rev() {
+                    let b = bytes[pos];
+                    if bytes[pos - 1] == b'\n' && b < 0x80 && !is_ascii_ws(b) && b != b'/' {
+                        return Some(pos);
+                    }
+                }
+                for pos in (1..=hi.min(bytes.len().saturating_sub(2))).rev() {
+                    if bytes[pos] == b' '
+                        && bytes[pos - 1].is_ascii_alphabetic()
+                        && bytes[pos + 1].is_ascii_alphabetic()
+                    {
+                        return Some(pos);
+                    }
+                }
+                None
+            }
+            Engine::Ranked(bpe) if bpe.is_nl_safe() => {
+                for pos in (1..=hi).rev() {
+                    let b = bytes[pos];
+                    if bytes[pos - 1] == b'\n' && b < 0x80 && !is_ascii_ws(b) && b != b'/' {
+                        return Some(pos);
+                    }
+                }
+                None
+            }
+            Engine::HfBpe(bpe) if bpe.can_nl_split() => {
+                for pos in (1..=hi).rev() {
+                    let b = bytes[pos];
+                    if bytes[pos - 1] == b'\n' && b < 0x80 && !is_ascii_ws(b) && b != b'/' {
+                        return Some(pos);
+                    }
+                }
+                if bpe.can_inline_split() {
+                    for pos in (1..=hi.min(bytes.len().saturating_sub(2))).rev() {
+                        if bytes[pos] == b' '
+                            && bytes[pos - 1].is_ascii_alphabetic()
+                            && bytes[pos + 1].is_ascii_alphabetic()
+                        {
+                            return Some(pos);
+                        }
+                    }
+                }
+                None
+            }
+            Engine::HfMetaspaceBpe(bpe) if bpe.is_nl_safe_split() => {
+                for pos in (1..=hi).rev() {
+                    let b = bytes[pos];
+                    if bytes[pos - 1] == b'\n'
+                        && !matches!(b, b'\n' | b'\r' | b' ')
+                        && buf.is_char_boundary(pos)
+                        && (pos + 3 > bytes.len() || &bytes[pos..pos + 3] != backends::SP_BYTES)
+                    {
+                        return Some(pos);
+                    }
+                }
+                None
+            }
+            #[cfg(any(feature = "native-spm", feature = "portable-spm"))]
+            Engine::SentencePiece(sp) if sp.is_nl_isolated() => {
+                for pos in (1..=hi).rev() {
+                    let b = bytes[pos];
+                    if bytes[pos - 1] == b'\n'
+                        && !matches!(b, b'\n' | b'\r' | b' ')
+                        && buf.is_char_boundary(pos)
+                        && (pos + 3 > bytes.len() || &bytes[pos..pos + 3] != backends::SP_BYTES)
+                    {
+                        return Some(pos);
+                    }
+                }
+                None
+            }
+            Engine::ClaudeModern(_) => (2..=hi)
+                .rev()
+                .find(|&pos| claude::ClaudeTokenizer::is_safe_seam(bytes, pos)),
+            Engine::HfUnigram(uni) => (1..=hi).rev().find(|&pos| uni.is_safe_seam_at(bytes, pos)),
+            _ => None,
+        }
+    }
+
+    /// Count a seam-split streaming segment with exact head/tail framing semantics.
+    pub(crate) fn count_stream_segment(
+        &self,
+        text: &str,
+        is_first: bool,
+        is_last: bool,
+    ) -> Result<u64, Error> {
+        match self.engine.as_ref() {
+            Engine::ClaudeModern(tokenizer) => {
+                Ok(tokenizer.stream_chunk_count(text, is_first, is_last) as u64)
+            }
+            Engine::HfUnigram(uni) => Ok(if is_first {
+                uni.count(text)
+            } else {
+                uni.count_interior(text)
+            }),
             _ => self.text_tokens(text),
         }
     }

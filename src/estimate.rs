@@ -23,6 +23,7 @@ use serde::{Deserialize, Serialize};
 use std::{fs, fs::File, path::Path};
 
 const HALO_BYTES: usize = 32;
+const MAX_ALLOWED_STRATA: usize = 1 << 20;
 
 /// Configuration for [`Counter::estimate_sampled`], [`Counter::estimate_file_sampled`], and
 /// [`Counter::check_context_sampled`].
@@ -137,8 +138,21 @@ fn validate_sample_options(options: SampleOptions) -> Result<(usize, usize, usiz
             "max_sample_fraction must be in (0.0, 1.0]".into(),
         ));
     }
-    let min_strata = options.min_strata.max(4).next_multiple_of(2);
-    let max_strata = options.max_strata.max(min_strata).next_multiple_of(2);
+    if options.min_strata > MAX_ALLOWED_STRATA || options.max_strata > MAX_ALLOWED_STRATA {
+        return Err(Error::Invalid(format!(
+            "min_strata and max_strata must be <= {MAX_ALLOWED_STRATA}"
+        )));
+    }
+    let min_strata = options
+        .min_strata
+        .max(4)
+        .checked_next_multiple_of(2)
+        .ok_or_else(|| Error::Invalid("min_strata overflow".into()))?;
+    let max_strata = options
+        .max_strata
+        .max(min_strata)
+        .checked_next_multiple_of(2)
+        .ok_or_else(|| Error::Invalid("max_strata overflow".into()))?;
     Ok((min_strata, max_strata, options.window_bytes))
 }
 
@@ -241,7 +255,7 @@ fn ratio_ci95_successive(
 ) -> f64 {
     let m = samples.len();
     if m < 3 || r_hat <= 0.0 || sampled_bytes == 0 {
-        return 0.0;
+        return 1.0;
     }
     let b_bar = (sampled_bytes as f64) / (m as f64);
     let f = ((sampled_bytes as f64) / (n as f64)).min(1.0);
@@ -270,7 +284,10 @@ fn run_sampled_estimator(
     let win = options.window_bytes;
     let max_budget_bytes = ((n as f64) * options.max_sample_fraction).floor() as usize;
     let seed = (n as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
-    let mut samples: Vec<StratumSample> = Vec::with_capacity(max_strata);
+    let cap = max_strata
+        .min((max_budget_bytes / win).max(min_strata))
+        .min(4096);
+    let mut samples: Vec<StratumSample> = Vec::with_capacity(cap);
     let mut num_sub = min_strata;
     let mut last_ci95 = 1.0f64;
 
@@ -337,7 +354,7 @@ fn run_sampled_estimator(
                 samples.len(),
             ));
         }
-        num_sub = (num_sub * 2).min(max_strata);
+        num_sub = num_sub.saturating_mul(2).min(max_strata);
     }
 
     let sampled_bytes: usize = samples.iter().map(|s| s.bytes).sum();
@@ -563,18 +580,29 @@ impl Counter {
             });
         }
         // Conservative ~3.9σ + minimum 1% guard band before trusting a sampled fit/overflow verdict.
-        let guard_rel = (est.relative_error_95 * 2.0).max(0.01);
-        let guard = ((est.tokens as f64) * guard_rel).ceil() as u64;
-        let lo = est.tokens.saturating_sub(guard);
-        let hi = est.tokens.saturating_add(guard);
-        let check_lo = active_limits.check(lo, reserved_output)?;
-        let check_hi = active_limits.check(hi, reserved_output)?;
-        if check_lo.fits == check_hi.fits {
-            let context = active_limits.check(est.tokens, reserved_output)?;
+        // Never trust an all-zero sample on non-empty text (e.g., sparse WordPiece whitespace).
+        if est.tokens == 0 && !text.is_empty() {
+            let exact = self.text_tokens(text)?;
+            let context = active_limits.check(exact, reserved_output)?;
             return Ok(SampledContextCheck {
-                estimate: est,
+                estimate: exact_sampled_count(self, exact, text.len()),
                 context,
             });
+        }
+        let guard_rel = (est.relative_error_95 * 2.0).max(0.01);
+        let guard = ((est.tokens as f64) * guard_rel).ceil() as u64;
+        if guard > 0 {
+            let lo = est.tokens.saturating_sub(guard);
+            let hi = est.tokens.saturating_add(guard);
+            let check_lo = active_limits.check(lo, reserved_output)?;
+            let check_hi = active_limits.check(hi, reserved_output)?;
+            if check_lo.fits == check_hi.fits {
+                let context = active_limits.check(est.tokens, reserved_output)?;
+                return Ok(SampledContextCheck {
+                    estimate: est,
+                    context,
+                });
+            }
         }
         // Near the context-window boundary: escalate to exact counting for 0.00% error.
         let exact = self.text_tokens(text)?;

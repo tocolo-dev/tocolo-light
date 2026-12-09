@@ -374,6 +374,16 @@ with Counter("gpt-4o", exact_text=True) as prof_c:
     assert prof_c.text_with_special("hello <|endoftext|> world", "ordinary_only")["tokens"] > 4
     samp = prof_c.estimate_sampled("hello world")
     assert samp["tokens"] == 2 and samp["lower_bound_95"] == 2 and samp["upper_bound_95"] == 2 and samp["exact_fallback"] is True
+    # Numeric JSON integers in plan_batch_with_costs (U128Input)
+    pb_int = prof_c.count({
+        "op": "plan_batch_with_costs",
+        "tokens": [10, 20],
+        "costs_trillionths": [100, 200],
+        "max_cost_trillionths": 500,
+        "planner": {"max_tokens": 100, "max_items": 5},
+        "order": "input",
+    })
+    assert len(pb_int) == 1 and pb_int[0]["cost_trillionths_usd"] == "300"
     f_samp = prof_c.estimate_file_sampled(fixtures.parents[1] / "README.md")
     assert f_samp["tokens"] > 100 and f_samp["lower_bound_95"] <= f_samp["tokens"] <= f_samp["upper_bound_95"]
     ctx_s = prof_c.check_context_sampled("hello world", 100)

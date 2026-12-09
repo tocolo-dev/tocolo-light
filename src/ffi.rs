@@ -12,14 +12,14 @@ use std::{
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum U128Input {
-    Num(u128),
+    Num(u64),
     Str(String),
 }
 
 impl U128Input {
     fn into_u128(self) -> Result<u128, String> {
         match self {
-            Self::Num(n) => Ok(n),
+            Self::Num(n) => Ok(u128::from(n)),
             Self::Str(s) => s.parse::<u128>().map_err(|e| e.to_string()),
         }
     }
@@ -669,10 +669,14 @@ pub unsafe extern "C" fn lexcount_v2_media(
     })
 }
 
+/// Thread-safe FFI handle wrapping [`OwnedStreamCounter`] so concurrent calls from any host
+/// language (Python, Go, Swift, Ruby, C/C++) never form aliasing `&mut` references in Rust.
+pub struct FfiStream(std::sync::Mutex<OwnedStreamCounter>);
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn lexcount_v2_stream_new(
     handle: *const Counter,
-    out: *mut *mut OwnedStreamCounter,
+    out: *mut *mut FfiStream,
 ) -> *mut c_char {
     status(trap(|| {
         let dest = unsafe { out.as_mut() }
@@ -680,64 +684,67 @@ pub unsafe extern "C" fn lexcount_v2_stream_new(
         *dest = ptr::null_mut();
         let counter =
             unsafe { handle.as_ref() }.ok_or_else(|| Error::Invalid("closed counter".into()))?;
-        *dest = Box::into_raw(Box::new(counter.stream_owned()));
+        *dest = Box::into_raw(Box::new(FfiStream(std::sync::Mutex::new(
+            counter.stream_owned(),
+        ))));
         Ok(())
     }))
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn lexcount_v2_stream_push(
-    stream: *mut OwnedStreamCounter,
+    stream: *mut FfiStream,
     utf8: *const u8,
     len: usize,
     out: *mut u64,
 ) -> *mut c_char {
     status(trap(|| {
         let stream =
-            unsafe { stream.as_mut() }.ok_or_else(|| Error::Invalid("closed stream".into()))?;
+            unsafe { stream.as_ref() }.ok_or_else(|| Error::Invalid("closed stream".into()))?;
         let dest = unsafe { out.as_mut() }.ok_or_else(|| Error::Invalid("null output".into()))?;
         let delta = std::str::from_utf8(unsafe { buffer(utf8, len)? })
             .map_err(|e| Error::Invalid(e.to_string()))?;
-        *dest = stream.push(delta)?;
+        let mut guard = stream.0.lock().unwrap_or_else(|e| e.into_inner());
+        *dest = guard.push(delta)?;
         Ok(())
     }))
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn lexcount_v2_stream_tokens(
-    stream: *const OwnedStreamCounter,
+    stream: *const FfiStream,
     out: *mut u64,
 ) -> *mut c_char {
     status(trap(|| {
         let stream =
             unsafe { stream.as_ref() }.ok_or_else(|| Error::Invalid("closed stream".into()))?;
         let dest = unsafe { out.as_mut() }.ok_or_else(|| Error::Invalid("null output".into()))?;
-        *dest = stream.tokens()?;
+        let guard = stream.0.lock().unwrap_or_else(|e| e.into_inner());
+        *dest = guard.tokens()?;
         Ok(())
     }))
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn lexcount_v2_stream_stats(
-    stream: *const OwnedStreamCounter,
-) -> *mut c_char {
+pub unsafe extern "C" fn lexcount_v2_stream_stats(stream: *const FfiStream) -> *mut c_char {
     json_result(|| {
         let stream =
             unsafe { stream.as_ref() }.ok_or_else(|| Error::Invalid("closed stream".into()))?;
-        let count = stream.snapshot()?;
+        let guard = stream.0.lock().unwrap_or_else(|e| e.into_inner());
+        let count = guard.snapshot()?;
         Ok(json!({
             "tokens": count.tokens,
             "quality": count.quality,
             "method": count.method,
-            "total_bytes": stream.total_bytes(),
-            "chunk_count": stream.chunk_count(),
+            "total_bytes": guard.total_bytes(),
+            "chunk_count": guard.chunk_count(),
         }))
     })
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn lexcount_v2_stream_cost(
-    stream: *const OwnedStreamCounter,
+    stream: *const FfiStream,
     prices_json: *const c_char,
 ) -> *mut c_char {
     json_result(|| {
@@ -746,18 +753,18 @@ pub unsafe extern "C" fn lexcount_v2_stream_cost(
         let sheet = unsafe { opt_string(prices_json)? }
             .map(crate::PriceSheet::from_json)
             .transpose()?;
-        Ok(json!(stream.estimate_output_cost(sheet.as_ref())?))
+        let guard = stream.0.lock().unwrap_or_else(|e| e.into_inner());
+        Ok(json!(guard.estimate_output_cost(sheet.as_ref())?))
     })
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn lexcount_v2_stream_finish(
-    stream: *const OwnedStreamCounter,
-) -> *mut c_char {
+pub unsafe extern "C" fn lexcount_v2_stream_finish(stream: *const FfiStream) -> *mut c_char {
     json_result(|| {
         let stream =
             unsafe { stream.as_ref() }.ok_or_else(|| Error::Invalid("closed stream".into()))?;
-        Ok(json!(stream.snapshot()?))
+        let guard = stream.0.lock().unwrap_or_else(|e| e.into_inner());
+        Ok(json!(guard.snapshot()?))
     })
 }
 
@@ -848,7 +855,7 @@ pub unsafe extern "C" fn lexcount_v2_pool_compare(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn lexcount_v2_stream_close(stream: *mut OwnedStreamCounter) {
+pub unsafe extern "C" fn lexcount_v2_stream_close(stream: *mut FfiStream) {
     if !stream.is_null() {
         drop(unsafe { Box::from_raw(stream) });
     }

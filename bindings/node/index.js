@@ -49,7 +49,7 @@ function read(api, pointer) {
   let result;
   try {
     result = JSON.parse(koffi.decode(pointer, 'char', -1), (_key, value) => {
-      if (typeof value === 'number' && !Number.isSafeInteger(value)) {
+      if (typeof value === 'number' && (Number.isInteger(value) ? !Number.isSafeInteger(value) : !Number.isFinite(value))) {
         throw new RangeError('native result exceeds safe integer range');
       }
       return value;

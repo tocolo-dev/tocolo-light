@@ -162,8 +162,9 @@ fn glob_to_regex(pat: &str) -> Option<Regex> {
                 }
             }
             b'\\' if i + 1 < bytes.len() => {
-                re.push_str(&regex::escape(&pat[i + 1..i + 2]));
-                i += 2;
+                let ch = pat[i + 1..].chars().next()?;
+                re.push_str(&regex::escape(&ch.to_string()));
+                i += 1 + ch.len_utf8();
             }
             _ => {
                 let ch = pat[i..].chars().next()?;
@@ -285,6 +286,9 @@ fn count_one_file(
         match counter.estimate_file_sampled(path, so) {
             Ok(est) => est.tokens,
             Err(lexcount::Error::Invalid(_)) => return Ok(FileOutcome::Binary),
+            Err(lexcount::Error::Io(e)) if e.kind() == std::io::ErrorKind::InvalidData => {
+                return Ok(FileOutcome::Binary);
+            }
             Err(e) => return Err(e.into()),
         }
     } else {
@@ -317,6 +321,10 @@ pub fn run_count_dir(
     counter: &Counter,
     opts: &CountDirOptions<'_>,
 ) -> Result<DirCountReport, Box<dyn std::error::Error>> {
+    if let Some(so) = opts.sampled {
+        // Validate sampling options upfront so invalid `--max-error` never gets misclassified as binary files.
+        counter.estimate_sampled("", so)?;
+    }
     let root = opts
         .root
         .canonicalize()

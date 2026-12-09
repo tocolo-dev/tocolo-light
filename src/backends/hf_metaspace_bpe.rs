@@ -79,6 +79,8 @@ impl PrecompiledCharsmap {
         Ok(map)
     }
 
+    /// Returns the first prefix match (`common_prefix_search(key)[0]`), intentionally
+    /// matching HuggingFace `spm_precompiled::Precompiled::transform` semantics.
     #[inline]
     fn first_prefix_match(&self, key: &[u8]) -> Option<&str> {
         if self.trie.is_empty() {
@@ -417,10 +419,12 @@ impl MetaspaceBpe {
         }
         let added_raw = AddedMatcher::build(&raw_entries)?;
         let added_normalized = AddedMatcher::build(&norm_entries)?;
-        let raw_has_nl = raw_entries.iter().any(|(lit, _)| lit.contains('\n'));
+        let raw_has_nl = raw_entries
+            .iter()
+            .any(|(lit, fl)| lit.contains('\n') || fl.lstrip || fl.rstrip);
         let raw_has_sp = raw_entries
             .iter()
-            .any(|(lit, _)| lit.contains(' ') || lit.contains('▁'));
+            .any(|(lit, fl)| lit.contains(' ') || lit.contains('▁') || fl.lstrip || fl.rstrip);
         let mut can_stream_norm = true;
         let mut norm_non_space = Vec::new();
         let mut added_norm_sp_runs = 0u64;
@@ -536,6 +540,12 @@ impl MetaspaceBpe {
                     if &cbytes[pos..pos + 3] == SP_BYTES {
                         if pos < 3 || &cbytes[pos - 3..pos] != SP_BYTES {
                             sp_cross_prev[cbytes[pos - 1] as usize] = true;
+                            if byte_fallback_ids.is_some()
+                                && pos >= 6
+                                && let Some(fb) = decode_byte_fallback(&cbytes[pos - 6..pos])
+                            {
+                                sp_cross_prev[fb as usize] = true;
+                            }
                         }
                         pos += 3;
                     } else {
@@ -543,7 +553,12 @@ impl MetaspaceBpe {
                     }
                 }
             }
-            if nl_isolated && cbytes.contains(&b'\n') && cbytes.iter().any(|&b| b != b'\n') {
+            if nl_isolated
+                && ((cbytes.contains(&b'\n') && cbytes.iter().any(|&b| b != b'\n'))
+                    || (byte_fallback_ids.is_some()
+                        && concat.contains("<0x0A>")
+                        && !concat.replace("<0x0A>", "").is_empty()))
+            {
                 nl_isolated = false;
             }
             let rank = u32::try_from(rank_idx)
@@ -762,7 +777,7 @@ impl MetaspaceBpe {
     }
 
     pub(crate) fn is_nl_safe_split(&self) -> bool {
-        self.simple_replace_space && self.nl_safe_split
+        self.simple_replace_space && self.nl_safe_split && self.added_no_nl
     }
 
     /// Return exact contiguous UTF-8 source byte spans for each token when the tokenizer
@@ -1724,6 +1739,20 @@ pub(crate) fn find_safe_metaspace_splits(
         }
         None
     })
+}
+
+#[inline]
+fn decode_byte_fallback(b: &[u8]) -> Option<u8> {
+    if b.len() != 6 || &b[..3] != b"<0x" || b[5] != b'>' {
+        return None;
+    }
+    let hex = |c: u8| match c {
+        b'0'..=b'9' => Some(c - b'0'),
+        b'A'..=b'F' => Some(c - b'A' + 10),
+        b'a'..=b'f' => Some(c - b'a' + 10),
+        _ => None,
+    };
+    Some((hex(b[3])? << 4) | hex(b[4])?)
 }
 
 #[inline(always)]

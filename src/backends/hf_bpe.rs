@@ -375,13 +375,10 @@ pub(crate) struct ByteLevelBpe {
     stages: Vec<PreTokStage>,
     nfc: bool,
     /// True when every Split stage has a proven zero-crossing `\n` boundary.
-    #[cfg_attr(not(feature = "parallel"), allow(dead_code))]
     stages_nl_safe: bool,
     /// True when no raw/normalized added token contains `\n` or whitespace-stripping/word flags.
-    #[cfg_attr(not(feature = "parallel"), allow(dead_code))]
     added_nl_safe: bool,
     /// True when `added_nl_safe` and no added token contains `' '` or `'"'` (safe for inline JSON/word seams).
-    #[cfg_attr(not(feature = "parallel"), allow(dead_code))]
     added_inline_safe: bool,
 }
 
@@ -570,11 +567,17 @@ impl ByteLevelBpe {
             }
         };
 
+        let mut has_nl_safe_split = false;
         let stages_nl_safe = !stages.is_empty()
             && stages.iter().all(|s| match s {
-                PreTokStage::Split { fast_ascii, .. } => *fast_ascii != AsciiFastPath::None,
+                PreTokStage::Split { fast_ascii, .. } => {
+                    let ok = fast_ascii.is_nl_safe();
+                    has_nl_safe_split |= ok;
+                    ok
+                }
                 _ => true,
-            });
+            })
+            && has_nl_safe_split;
         let added_nl_safe = raw_entries
             .iter()
             .chain(norm_entries.iter())
@@ -787,6 +790,16 @@ impl ByteLevelBpe {
             out.push(base + s.start as usize..base + s.end as usize);
             idx = s.next;
         }
+    }
+
+    #[inline]
+    pub(crate) fn can_nl_split(&self) -> bool {
+        self.stages_nl_safe && self.added_nl_safe
+    }
+
+    #[inline]
+    pub(crate) fn can_inline_split(&self) -> bool {
+        self.stages_nl_safe && self.added_inline_safe
     }
 
     /// Count tokens matching `tokenizers::Tokenizer::encode_fast(text, false).len()`.

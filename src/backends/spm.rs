@@ -726,6 +726,8 @@ impl Processor {
     pub(crate) fn is_nl_isolated(&self) -> bool {
         self.identity_spaces
             && self.user_pieces_streamable
+            && self.byte_fallback
+            && self.user_non_space_no_nl
             && self.bpe_table.as_ref().is_some_and(|t| t.nl_isolated)
     }
 

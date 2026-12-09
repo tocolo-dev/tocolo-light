@@ -203,17 +203,32 @@ impl Counter {
                 const MAX_PIXELS: f64 = 16_777_216.0;
                 let mut h_bar = ((h as f64 / FACTOR).round() as u64).max(1) * 32;
                 let mut w_bar = ((w as f64 / FACTOR).round() as u64).max(1) * 32;
-                let area = (h_bar * w_bar) as f64;
+                let area = (h_bar as f64) * (w_bar as f64);
+                let raw_area = (h as f64) * (w as f64);
                 if area > MAX_PIXELS {
-                    let beta = ((h as f64 * w as f64) / MAX_PIXELS).sqrt();
+                    let beta = (if raw_area > MAX_PIXELS {
+                        raw_area
+                    } else {
+                        area
+                    } / MAX_PIXELS)
+                        .sqrt();
                     h_bar = ((h as f64 / beta / FACTOR).floor() as u64).max(1) * 32;
                     w_bar = ((w as f64 / beta / FACTOR).floor() as u64).max(1) * 32;
+                    // Re-bound the wider edge if clamping the thin edge to 32px exceeded MAX_PIXELS.
+                    if (h_bar as f64) * (w_bar as f64) > MAX_PIXELS {
+                        let max_patches = (MAX_PIXELS / (FACTOR * FACTOR)) as u64;
+                        if h_bar <= w_bar {
+                            w_bar = (max_patches / (h_bar / 32)).max(1) * 32;
+                        } else {
+                            h_bar = (max_patches / (w_bar / 32)).max(1) * 32;
+                        }
+                    }
                 } else if area < MIN_PIXELS {
-                    let beta = (MIN_PIXELS / (h as f64 * w as f64)).sqrt();
+                    let beta = (MIN_PIXELS / raw_area).sqrt();
                     h_bar = ((h as f64 * beta / FACTOR).ceil() as u64).max(1) * 32;
                     w_bar = ((w as f64 * beta / FACTOR).ceil() as u64).max(1) * 32;
                 }
-                (h_bar / 32) * (w_bar / 32) + 2
+                (h_bar / 32).saturating_mul(w_bar / 32).saturating_add(2)
             }
             Llama4Vision => {
                 // Llama 4 splits into 336px tiles (up to 16) plus 1 global overview tile (144 tokens each).

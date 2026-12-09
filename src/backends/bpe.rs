@@ -274,6 +274,16 @@ pub(crate) enum AsciiFastPath {
     Gpt2ByteLevel,
 }
 
+impl AsciiFastPath {
+    /// True when the pattern isolates `\n` transitions (`\s*[\r\n]+`), making cuts right after
+    /// `\n` (before ASCII non-whitespace non-`/`) mathematically zero-crossing. Excludes
+    /// `Gpt2ByteLevel`, whose `\s+(?!\S)|\s+` lookahead splits `\n\n` differently at EOF.
+    #[inline]
+    pub(crate) fn is_nl_safe(self) -> bool {
+        !matches!(self, Self::None | Self::Gpt2ByteLevel)
+    }
+}
+
 /// Core BPE tokenizer with exact OpenAI `tiktoken` merge semantics.
 pub(crate) struct CoreBPE {
     table: RankTable,
@@ -396,13 +406,18 @@ impl CoreBPE {
         })
     }
 
+    #[inline]
+    pub(crate) fn is_nl_safe(&self) -> bool {
+        self.fast_ascii.is_nl_safe()
+    }
+
     /// Count ordinary text tokens (ignoring special tokens) with zero heap allocations on hot paths.
     pub(crate) fn count_ordinary(&self, text: &str) -> usize {
         if text.is_empty() {
             return 0;
         }
         #[cfg(feature = "parallel")]
-        if self.fast_ascii != AsciiFastPath::None && text.len() >= 131_072 {
+        if self.fast_ascii.is_nl_safe() && text.len() >= 131_072 {
             use rayon::prelude::*;
             let splits = find_safe_bpe_splits(text, 32_768, true);
             if splits.len() >= 3 {

@@ -155,9 +155,7 @@ pub(crate) struct HfUnigram {
     added_normalized: Option<AddedMatcher>,
     norm_steps: Vec<NormStep>,
     pre_tok: UnigramPreTok,
-    #[cfg_attr(not(feature = "parallel"), allow(dead_code))]
     can_parallel_space_split: bool,
-    #[cfg_attr(not(feature = "parallel"), allow(dead_code))]
     added_lstrip_ascii: [bool; 128],
 }
 
@@ -315,6 +313,17 @@ impl HfUnigram {
         Ok(Some(model))
     }
 
+    #[inline]
+    pub(crate) fn is_safe_seam_at(&self, bytes: &[u8], pos: usize) -> bool {
+        self.can_parallel_space_split
+            && pos >= 1
+            && pos + 1 < bytes.len()
+            && bytes[pos] == b' '
+            && (0x21..=0x7e).contains(&bytes[pos - 1])
+            && (0x21..=0x7e).contains(&bytes[pos + 1])
+            && !self.added_lstrip_ascii[bytes[pos + 1] as usize]
+    }
+
     #[cfg(feature = "parallel")]
     fn find_seam(&self, bytes: &[u8], start: usize, limit: usize) -> Option<usize> {
         if !self.can_parallel_space_split {
@@ -323,15 +332,8 @@ impl HfUnigram {
         let lim = limit.min(bytes.len().saturating_sub(1));
         let mut pos = start.max(1);
         while pos < lim {
-            if bytes[pos] == b' ' {
-                let prev = bytes[pos - 1];
-                let next = bytes[pos + 1];
-                if (0x21..=0x7e).contains(&prev)
-                    && (0x21..=0x7e).contains(&next)
-                    && !self.added_lstrip_ascii[next as usize]
-                {
-                    return Some(pos);
-                }
+            if self.is_safe_seam_at(bytes, pos) {
+                return Some(pos);
             }
             pos += 1;
         }

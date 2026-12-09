@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"unsafe"
 )
 
@@ -69,6 +70,7 @@ func CompareJSON(optionsJSON string) (string, error) {
 
 // Counter wraps an opaque native `LexcountCounter` handle.
 type Counter struct {
+	mu     sync.RWMutex
 	handle *C.LexcountCounter
 }
 
@@ -92,35 +94,33 @@ func Open(model, cache string, exactText bool) (*Counter, error) {
 	return &Counter{handle: raw}, nil
 }
 
-// Close releases the native handle. Safe to call multiple times.
+// Close releases the native handle. Safe to call concurrently and multiple times.
 func (c *Counter) Close() {
-	if c.handle != nil {
-		C.lexcount_v2_close(c.handle)
-		c.handle = nil
+	c.mu.Lock()
+	h := c.handle
+	c.handle = nil
+	c.mu.Unlock()
+	if h != nil {
+		C.lexcount_v2_close(h)
 	}
-}
-
-func (c *Counter) live() (*C.LexcountCounter, error) {
-	if c.handle == nil {
-		return nil, errors.New("closed counter")
-	}
-	return c.handle, nil
 }
 
 // InfoJSON returns `{"model": ..., "quality": ..., "method": ...}`.
 func (c *Counter) InfoJSON() (string, error) {
-	h, err := c.live()
-	if err != nil {
-		return "", err
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	if c.handle == nil {
+		return "", errors.New("closed counter")
 	}
-	return takeJSON(C.lexcount_v2_counter_info(h))
+	return takeJSON(C.lexcount_v2_counter_info(c.handle))
 }
 
 // TextTokens counts raw UTF-8 text tokens with zero JSON overhead.
 func (c *Counter) TextTokens(text string) (uint64, error) {
-	h, err := c.live()
-	if err != nil {
-		return 0, err
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	if c.handle == nil {
+		return 0, errors.New("closed counter")
 	}
 	var ptr *C.uint8_t
 	var buf []byte
@@ -129,7 +129,7 @@ func (c *Counter) TextTokens(text string) (uint64, error) {
 		ptr = (*C.uint8_t)(unsafe.Pointer(&buf[0]))
 	}
 	var out C.uint64_t
-	if err := checkErr(C.lexcount_v2_text_tokens(h, ptr, C.size_t(len(buf)), &out)); err != nil {
+	if err := checkErr(C.lexcount_v2_text_tokens(c.handle, ptr, C.size_t(len(buf)), &out)); err != nil {
 		return 0, err
 	}
 	return uint64(out), nil
@@ -137,9 +137,10 @@ func (c *Counter) TextTokens(text string) (uint64, error) {
 
 // TextBatch counts a slice of UTF-8 strings in a single native FFI call.
 func (c *Counter) TextBatch(texts []string) ([]uint64, error) {
-	h, err := c.live()
-	if err != nil {
-		return nil, err
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	if c.handle == nil {
+		return nil, errors.New("closed counter")
 	}
 	if len(texts) == 0 {
 		return []uint64{}, nil
@@ -160,7 +161,7 @@ func (c *Counter) TextBatch(texts []string) ([]uint64, error) {
 		dataPtr = (*C.uint8_t)(unsafe.Pointer(&buf[0]))
 	}
 	if err := checkErr(C.lexcount_v2_text_batch(
-		h, dataPtr, C.size_t(len(buf)), &ends[0], C.size_t(len(ends)), &out[0],
+		c.handle, dataPtr, C.size_t(len(buf)), &ends[0], C.size_t(len(ends)), &out[0],
 	)); err != nil {
 		return nil, err
 	}
@@ -174,13 +175,14 @@ func (c *Counter) TextBatch(texts []string) ([]uint64, error) {
 // CountJSON dispatches any structured `lexcount_v2_count` JSON request
 // (`count_request`, `profile_request`, `trim_request`, `token_spans`, `fits`, `chunk_with`, `cost`, etc.).
 func (c *Counter) CountJSON(requestJSON string) (string, error) {
-	h, err := c.live()
-	if err != nil {
-		return "", err
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	if c.handle == nil {
+		return "", errors.New("closed counter")
 	}
 	creq := C.CString(requestJSON)
 	defer C.free(unsafe.Pointer(creq))
-	return takeJSON(C.lexcount_v2_count(h, creq))
+	return takeJSON(C.lexcount_v2_count(c.handle, creq))
 }
 
 // Fits checks whether text fits within budget tokens.
@@ -202,17 +204,19 @@ func (c *Counter) Fits(text string, budget uint64) (bool, error) {
 
 // StreamCounter wraps an incremental O(N) `LexcountStream` handle.
 type StreamCounter struct {
+	mu     sync.Mutex
 	handle *C.LexcountStream
 }
 
 // Stream opens a new incremental streaming token counter.
 func (c *Counter) Stream() (*StreamCounter, error) {
-	h, err := c.live()
-	if err != nil {
-		return nil, err
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	if c.handle == nil {
+		return nil, errors.New("closed counter")
 	}
 	var raw *C.LexcountStream
-	if err := checkErr(C.lexcount_v2_stream_new(h, &raw)); err != nil {
+	if err := checkErr(C.lexcount_v2_stream_new(c.handle, &raw)); err != nil {
 		return nil, err
 	}
 	return &StreamCounter{handle: raw}, nil
@@ -220,6 +224,8 @@ func (c *Counter) Stream() (*StreamCounter, error) {
 
 // Push feeds the next UTF-8 output delta and returns cumulative output tokens.
 func (s *StreamCounter) Push(delta string) (uint64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.handle == nil {
 		return 0, errors.New("closed stream")
 	}
@@ -236,10 +242,13 @@ func (s *StreamCounter) Push(delta string) (uint64, error) {
 	return uint64(out), nil
 }
 
-// Close releases the native stream handle.
+// Close releases the native stream handle. Safe to call concurrently and multiple times.
 func (s *StreamCounter) Close() {
-	if s.handle != nil {
-		C.lexcount_v2_stream_close(s.handle)
-		s.handle = nil
+	s.mu.Lock()
+	h := s.handle
+	s.handle = nil
+	s.mu.Unlock()
+	if h != nil {
+		C.lexcount_v2_stream_close(h)
 	}
 }
