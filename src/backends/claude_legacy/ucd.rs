@@ -8,8 +8,20 @@
 //! change counts, so the test below fails if any dependency's Unicode data
 //! version changes.
 
-use unicode_properties::UnicodeGeneralCategory;
-pub use unicode_properties::{GeneralCategory, GeneralCategoryGroup};
+pub use unicode_general_category::GeneralCategory;
+use unicode_general_category::get_general_category;
+
+/// Broad Unicode `General_Category` major group.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum GeneralCategoryGroup {
+    Letter,
+    Mark,
+    Number,
+    Punctuation,
+    Symbol,
+    Separator,
+    Other,
+}
 
 /// Unicode data generation of every lookup here.
 #[cfg(test)]
@@ -26,7 +38,7 @@ pub trait Ucd: Copy {
 
 impl Ucd for char {
     fn general_category(self) -> GeneralCategory {
-        UnicodeGeneralCategory::general_category(self)
+        get_general_category(self)
     }
 }
 
@@ -59,7 +71,7 @@ pub fn group(category: GeneralCategory) -> GeneralCategoryGroup {
         | C::OtherPunctuation => G::Punctuation,
         C::MathSymbol | C::CurrencySymbol | C::ModifierSymbol | C::OtherSymbol => G::Symbol,
         C::SpaceSeparator | C::LineSeparator | C::ParagraphSeparator => G::Separator,
-        C::Control | C::Format | C::Surrogate | C::PrivateUse | C::Unassigned => G::Other,
+        C::Control | C::Format | C::Surrogate | C::PrivateUse | C::Unassigned | _ => G::Other,
     }
 }
 
@@ -90,6 +102,6 @@ mod tests {
     #[test]
     fn every_lookup_is_on_unicode_16() {
         assert_eq!(super::UCD_VERSION, (16, 0, 0));
-        assert_eq!(unicode_properties::UNICODE_VERSION, (16, 0, 0));
+        assert_eq!(unicode_general_category::UNICODE_VERSION, (16, 0, 0));
     }
 }

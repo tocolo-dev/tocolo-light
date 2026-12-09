@@ -763,7 +763,6 @@ dependencies = [
  "tokenizers",
  "unicode-general-category",
  "unicode-normalization",
- "unicode-properties",
  "unicode-segmentation",
  "wasm-bindgen",
 ]

@@ -99,12 +99,11 @@ fancy-regex = "0.19"
 tokenizers = { version = "0.22", optional = true, default-features = false, features = ["fancy-regex"] }
 lopdf = { optional = true, version = "0.48", default-features = false }
 # Pinned to Unicode 16.0.0 for deterministic Claude UCD parity (see src/backends/claude_legacy/ucd.rs).
-unicode-properties = { version = "=0.1.3", default-features = false, features = ["general-category"] }
+unicode-general-category = "=1.1.0"
+unicode-normalization = "=0.1.24"
 rustc-hash = "2"
 memchr = "2"
 ruzstd = "0.9.1"
-unicode-general-category = "=1.1.0"
-unicode-normalization = "=0.1.24"
 sentencepiece = { optional = true, version = "0.14.0", features = ["static"] }
 emojis = "0.9.1"
 unicode-segmentation = "1.13.3"
