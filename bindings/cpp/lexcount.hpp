@@ -142,6 +142,20 @@ public:
         return Counter(raw);
     }
 
+    static Counter from_artifact_bytes(
+        const std::string& model,
+        const uint8_t* data,
+        size_t len,
+        bool exact_text = false
+    ) {
+        detail::check_nul(model, "model");
+        LexcountCounter* raw = nullptr;
+        detail::check_status(
+            lexcount_v2_open_artifact(model.c_str(), data, len, exact_text ? 1 : 0, &raw)
+        );
+        return Counter(raw);
+    }
+
     static Counter from_tokenizer_bytes(
         const std::string& name,
         const std::string& format,

@@ -78,26 +78,21 @@ pub(crate) fn word_ranks(bytes: &[u8]) -> Result<CoreBPE, crate::Error> {
 }
 
 /// Public Grok 4.20 and 4.3 streams support Grok 2 ranks within ASCII words.
-/// The o200k pattern provides piece boundaries, including contractions and
-/// adjacent whitespace, and the baseline counts all other pieces.
+/// Uses `o200k_base`'s verified linear scanner (zero `fancy_regex` backtracking) to partition
+/// pieces and scores ASCII words with Grok 2 ranks directly via `count_piece`.
 pub(crate) fn count_with_word_ranks(words: &CoreBPE, text: &str) -> Result<u64, crate::Error> {
-    use std::sync::LazyLock;
-    static PIECES: LazyLock<fancy_regex::Regex> = LazyLock::new(|| {
-        fancy_regex::Regex::new(bpe::O200K_BASE_PAT_STR).expect("valid o200k pattern")
-    });
     let generic = bpe::o200k_base_singleton()?;
-    let mut tokens = 0;
-    for piece in PIECES.find_iter(text) {
-        let piece = piece
-            .map_err(|e| crate::Error::Tokenization(e.to_string()))?
-            .as_str();
+    let mut tokens = 0u64;
+    generic.for_each_piece(text, |start, end| {
+        let piece = &text[start..end];
         let word = piece.strip_prefix(' ').unwrap_or(piece);
         let encoder = if !word.is_empty() && word.bytes().all(|b| b.is_ascii_alphabetic()) {
             words
         } else {
             generic
         };
-        tokens += encoder.count_ordinary(piece) as u64;
-    }
+        tokens += encoder.count_piece(piece.as_bytes()) as u64;
+        true
+    });
     Ok(tokens)
 }

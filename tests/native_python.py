@@ -408,3 +408,33 @@ try:
     raise AssertionError("expected closed pool error")
 except ValueError as exc:
     assert "closed pool" in str(exc), f"unexpected error: {exc}"
+
+# Wave A3 regressions: HTTPS redirect enforcement, staging file ignore, artifact bytes, pool compare.
+import urllib.error
+import urllib.request
+
+_redir = lc_cache._SafeRedirectHandler()
+_orig_req = urllib.request.Request(
+    "https://huggingface.co/repo/resolve/rev/tokenizer.json",
+    headers={"Authorization": "Bearer secret"},
+)
+try:
+    _redir.redirect_request(_orig_req, None, 302, "Found", {}, "http://huggingface.co/downgraded")
+    raise AssertionError("allowed HTTPS->HTTP redirect downgrade")
+except urllib.error.URLError:
+    pass
+_cross = _redir.redirect_request(_orig_req, None, 302, "Found", {}, "https://cdn-lfs.huggingface.co/blob")
+assert _cross is not None and not _cross.has_header("Authorization")
+
+with tempfile.TemporaryDirectory() as staging_dir:
+    (Path(staging_dir) / ".lexcount-tmp-active").write_bytes(b"in-flight")
+    assert lc_cache.verify(staging_dir)["orphaned_count"] == 0
+    assert lc_cache.prune(staging_dir)["removed_count"] == 0
+    assert (Path(staging_dir) / ".lexcount-tmp-active").exists()
+
+if os.environ.get("LEXCOUNT_TEST_CACHE"):
+    _qwen_sha = all_pins["Qwen/Qwen3-8B"]["sha256"]
+    _qwen_bytes = (Path(os.environ["LEXCOUNT_TEST_CACHE"]) / _qwen_sha).read_bytes()
+    with Counter.from_artifact_bytes("Qwen/Qwen3-8B", _qwen_bytes) as art_c:
+        assert art_c.text("hello world")["tokens"] == 2
+        assert art_c.text("hello world")["quality"] == "exact"

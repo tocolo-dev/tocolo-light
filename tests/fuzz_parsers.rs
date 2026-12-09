@@ -1101,3 +1101,123 @@ fn property_stream_and_parallel_invariants_across_cached_engines() {
         );
     }
 }
+
+#[test]
+fn wave_a1_adversarial_complexity_overflow_and_tokenizer_bombs() {
+    // 1. C1: Leading combining mark + 500k uppercase letters must NEVER hit fancy_regex backtrack limit
+    //    or silently truncate gpt-4o to 0 tokens.
+    let gpt = Counter::new("gpt-4o", Options::default()).unwrap();
+    let mut combining_bomb = String::with_capacity(500_020);
+    combining_bomb.push('\u{0301}');
+    for _ in 0..500_005 {
+        combining_bomb.push('A');
+    }
+    combining_bomb.push_str(" hello world");
+    let c_comb = gpt.text_tokens(&combining_bomb).unwrap();
+    assert!(c_comb > 10_000, "combining bomb truncated to {c_comb}");
+    assert_eq!(
+        c_comb as usize,
+        gpt.token_spans(&combining_bomb).unwrap().len()
+    );
+
+    // 2. C2: CountBreakdown u64 overflow on extreme Video part must return Err, never wrap/panic.
+    let claude = Counter::new("claude-opus-5-5", Options::default()).unwrap();
+    let overflow_req = Request {
+        system: None,
+        messages: vec![Message {
+            role: Role::User,
+            name: None,
+            content: vec![ContentPart::Video {
+                duration_ms: u64::MAX,
+                fps: Some(1000.0),
+                width: Some(1),
+                height: Some(1),
+                detail: Detail::Auto,
+            }],
+            tool_calls: Vec::new(),
+            tool_call_id: None,
+            reasoning_content: None,
+        }],
+        tools: Vec::new(),
+        response_format: None,
+    };
+    assert!(claude.count_request(&overflow_req).is_err());
+
+    // 3. C3: Custom tokenizer.json stack-overflow bomb (200 flat Sequence stages) and
+    //    exponential OOM bomb (35 Replace "a" -> "aa" normalizer steps) must fail cleanly.
+    let stages: String = std::iter::repeat_n(r#"{"type":"Digits","individual_digits":true}"#, 200)
+        .collect::<Vec<_>>()
+        .join(",");
+    let seq_bomb = format!(
+        r#"{{"version":"1.0","pre_tokenizer":{{"type":"Sequence","pretokenizers":[{stages},{{"type":"ByteLevel"}}]}},"model":{{"type":"BPE","vocab":{{"a":0}},"merges":[]}}}}"#
+    );
+    assert!(
+        Counter::from_tokenizer_bytes(
+            "seq-bomb",
+            CustomFormat::HuggingFaceJson,
+            seq_bomb.as_bytes()
+        )
+        .is_err()
+    );
+    let reps: String = std::iter::repeat_n(
+        r#"{"type":"Replace","pattern":{"String":"a"},"content":"aa"}"#,
+        35,
+    )
+    .collect::<Vec<_>>()
+    .join(",");
+    let oom_bomb = format!(
+        r#"{{"version":"1.0","normalizer":{{"type":"Sequence","normalizers":[{reps}]}},"pre_tokenizer":{{"type":"Metaspace","replacement":"▁"}},"model":{{"type":"Unigram","unk_id":0,"vocab":[["<unk>",0.0],["a",-1.0]]}}}}"#
+    );
+    assert!(
+        Counter::from_tokenizer_bytes(
+            "oom-bomb",
+            CustomFormat::HuggingFaceJson,
+            oom_bomb.as_bytes()
+        )
+        .is_err()
+    );
+
+    // 4. H2: chunk_with / chunks on long single-piece whitespace runs finishes fast and respects max_tokens.
+    let long_spaces = " ".repeat(50_000);
+    let chunks = gpt
+        .chunk_with(
+            &long_spaces,
+            ChunkOptions {
+                max_tokens: 16,
+                overlap_tokens: 2,
+                boundary: ChunkBoundary::Token,
+            },
+        )
+        .unwrap();
+    assert!(!chunks.is_empty());
+    assert!(chunks.iter().all(|c| c.tokens <= 16));
+
+    // 5. H4: Vision::Gemma4 extreme aspect ratio (u32::MAX, 1) completes in O(1).
+    let gemma4 = Counter::new("google/gemma-4-12B-it", Options::default()).unwrap();
+    assert!(gemma4.image(u32::MAX, 1, Detail::Original).unwrap().tokens <= 1122);
+    assert!(
+        gemma4
+            .video(1000, Some(1.0), None, None, Detail::Auto)
+            .is_err()
+    );
+
+    // 6. H13: Truncated OGG/Opus page must return Err instead of silently returning 0 tokens.
+    let audio = Counter::new("gpt-realtime-2.1", Options::default()).unwrap();
+    let mut ogg_trunc = Vec::new();
+    ogg_trunc.extend_from_slice(b"OggS");
+    ogg_trunc.extend_from_slice(&[0, 2]);
+    ogg_trunc.extend_from_slice(&0u64.to_le_bytes());
+    ogg_trunc.extend_from_slice(&1u32.to_le_bytes());
+    ogg_trunc.extend_from_slice(&0u32.to_le_bytes());
+    ogg_trunc.extend_from_slice(&0u32.to_le_bytes());
+    ogg_trunc.push(1);
+    ogg_trunc.push(19);
+    ogg_trunc.extend_from_slice(b"OpusHead");
+    ogg_trunc.extend_from_slice(&[1, 1, 0, 0, 0x80, 0xbb, 0, 0, 0, 0, 0]);
+    ogg_trunc.extend_from_slice(b"OggS\x00\x04\x00\x00");
+    assert!(
+        audio
+            .audio_bytes(&ogg_trunc, AudioDirection::Input, true)
+            .is_err()
+    );
+}

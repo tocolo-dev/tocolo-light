@@ -262,7 +262,7 @@ impl HfUnigram {
             )
             && norm_steps.iter().all(|s| match s {
                 NormStep::Strip { .. } | NormStep::Prepend(_) => false,
-                NormStep::ReplaceString { from, .. } => !from.contains(' '),
+                NormStep::ReplaceString { from, to } => !from.contains(' ') && !to.contains(' '),
                 NormStep::ReplaceRegex { regex, to } => regex.as_str() == " {2,}" && to == " ",
                 NormStep::Precompiled(map) => map.printable_ascii_no_space(),
             });

@@ -574,7 +574,7 @@ fn compressed_audio_probing_resampling_and_video() {
     assert!(resampled.method.ends_with("+resampled"));
 
     // Synthetic OGG/Opus with 48,000 granule samples (1.0s at 48kHz) and pre_skip = 0.
-    let mut ogg = vec![0u8; 64];
+    let mut ogg = vec![0u8; 47];
     ogg[0..4].copy_from_slice(b"OggS");
     ogg[4] = 0; // version
     ogg[6..14].copy_from_slice(&48_000u64.to_le_bytes());
@@ -1880,4 +1880,222 @@ fn wave3_regressions_custom_tiktoken_replace_regex_noexpand() {
     .unwrap();
     // "foo" -> literal "$0" = 2 tokens ("$", "0"), NOT "foo" = 3 tokens ("f", "o", "o").
     assert_eq!(re_c.text_tokens("foo").unwrap(), 2);
+}
+
+#[test]
+fn wave_a2_regressions_adapters_trim_profile_pricing() {
+    let gpt = Counter::new("gpt-4o", Options::default()).unwrap();
+    let claude = Counter::new("claude-sonnet-4-6", Options::default()).unwrap();
+
+    // 1. C5: Gemini multi-key Part payloads (thought, thoughtSignature, function role, null args).
+    let gem_req: lexcount::GeminiRequest = serde_json::from_str(
+        r#"{
+            "contents": [
+                {"role": "user", "parts": [{"text": "Weather in Tokyo?"}]},
+                {"role": "model", "parts": [
+                    {"text": "Checking weather...", "thought": true},
+                    {"functionCall": {"name": "get_weather", "args": null}, "thoughtSignature": "sig123"}
+                ]},
+                {"role": "function", "parts": [
+                    {"functionResponse": {"name": "get_weather", "response": {"temp": "20C"}}}
+                ]}
+            ]
+        }"#,
+    )
+    .unwrap();
+    let gem = Counter::new("gemini-4-argon", Options::default()).unwrap();
+    assert!(gem.gemini_request_detailed(&gem_req).unwrap().total > 0);
+
+    // 2. H9: Anthropic plain-text document, redacted_thinking, and nested tool_result cache_control.
+    let anth_req: lexcount::AnthropicMessages = serde_json::from_str(
+        r#"{
+            "messages": [
+                {"role": "user", "content": [
+                    {"type": "document", "source": {"type": "text", "media_type": "text/plain", "data": "Hello plain doc"}}
+                ]},
+                {"role": "assistant", "content": [
+                    {"type": "redacted_thinking", "data": "opaque_sig"},
+                    {"type": "tool_use", "id": "tu_1", "name": "lookup", "input": {"q": "rust"}}
+                ]},
+                {"role": "user", "content": [
+                    {"type": "tool_result", "tool_use_id": "tu_1", "content": [
+                        {"type": "text", "text": "result body", "cache_control": {"type": "ephemeral"}}
+                    ]}
+                ]}
+            ]
+        }"#,
+    )
+    .unwrap();
+    let anth_cnt = claude.anthropic_messages_detailed(&anth_req).unwrap();
+    assert!(anth_cnt.total > 20);
+    assert!(anth_cnt.cached_input_tokens.is_some_and(|c| c > 0));
+
+    // 3. C6: trim_request groups Anthropic Role::User tool_result (tool_call_id: Some) with Assistant tool_calls.
+    let anth_trim_req = lexcount::Request {
+        system: Some(vec![lexcount::ContentPart::Text {
+            text: "Be concise.".into(),
+        }]),
+        messages: vec![
+            lexcount::Message::text(lexcount::Role::User, "First question"),
+            lexcount::Message {
+                role: lexcount::Role::Assistant,
+                name: None,
+                content: Vec::new(),
+                tool_calls: vec![lexcount::ToolCall {
+                    id: Some("tu_1".into()),
+                    name: "search".into(),
+                    arguments: r#"{"query":"a very long query repeated many times for trimming"}"#
+                        .into(),
+                }],
+                tool_call_id: None,
+                reasoning_content: None,
+            },
+            lexcount::Message {
+                role: lexcount::Role::User,
+                name: None,
+                content: vec![lexcount::ContentPart::Text {
+                    text: "Tool output payload ".repeat(12),
+                }],
+                tool_calls: Vec::new(),
+                tool_call_id: Some("tu_1".into()),
+                reasoning_content: None,
+            },
+            lexcount::Message::text(lexcount::Role::User, "Final short question?"),
+        ],
+        tools: Vec::new(),
+        response_format: None,
+    };
+    let full = claude.count_request(&anth_trim_req).unwrap().total;
+    let trimmed = claude
+        .trim_request(
+            &anth_trim_req,
+            lexcount::TrimOptions {
+                max_tokens: full - 10,
+                reserved_output: 0,
+                strategy: lexcount::TrimStrategy::DropOldest,
+                preserve_tool_pairs: true,
+                truncate_last: false,
+            },
+        )
+        .unwrap();
+    // Never leave an orphaned User(tool_call_id) without its preceding Assistant(tool_calls).
+    for (idx, m) in trimmed.request.messages.iter().enumerate() {
+        if m.tool_call_id.is_some() {
+            assert!(idx > 0 && !trimmed.request.messages[idx - 1].tool_calls.is_empty());
+        }
+    }
+
+    // 4. C7: profile_request never exceeds 100% share or total on Claude msg.name or Gemini tool_calls.
+    let named_claude_req = lexcount::Request {
+        system: None,
+        messages: vec![lexcount::Message {
+            role: lexcount::Role::User,
+            name: Some("very_long_username_that_claude_ignores_completely".into()),
+            content: vec![lexcount::ContentPart::Text { text: "hi".into() }],
+            tool_calls: Vec::new(),
+            tool_call_id: None,
+            reasoning_content: None,
+        }],
+        tools: Vec::new(),
+        response_format: None,
+    };
+    let claude_prof = claude.profile_request(&named_claude_req, None).unwrap();
+    let sec_sum: u64 = claude_prof.sections.iter().map(|s| s.tokens).sum();
+    assert_eq!(sec_sum, claude_prof.total);
+    assert!(claude_prof.sections.iter().all(|s| s.share_pct <= 100.0));
+
+    // 5. H10: OpenAI strict schema nullable type array `["object", "null"]` preserves nested properties.
+    let nullable_chat: lexcount::ChatRequest = serde_json::from_str(
+        r#"{
+            "messages": [{"role": "user", "content": "hi"}],
+            "tools": [{
+                "type": "function",
+                "function": {
+                    "name": "save",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "meta": {
+                                "type": ["object", "null"],
+                                "properties": {
+                                    "author": {"type": "string", "description": "Author full name"},
+                                    "tags": {"type": ["array", "null"], "items": {"type": "string"}}
+                                }
+                            }
+                        }
+                    }
+                }
+            }]
+        }"#,
+    )
+    .unwrap();
+    let plain_chat: lexcount::ChatRequest = serde_json::from_str(
+        r#"{
+            "messages": [{"role": "user", "content": "hi"}],
+            "tools": [{
+                "type": "function",
+                "function": {
+                    "name": "save",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "meta": {"type": "null"}
+                        }
+                    }
+                }
+            }]
+        }"#,
+    )
+    .unwrap();
+    assert!(
+        gpt.chat_detailed(&nullable_chat).unwrap().breakdown.tools
+            > gpt.chat_detailed(&plain_chat).unwrap().breakdown.tools + 10
+    );
+
+    // 6. H10: openai_responses rejects empty Items and warns on built-in non-function tools.
+    let empty_resp: lexcount::ResponsesRequest = serde_json::from_str(r#"{"input":[]}"#).unwrap();
+    assert!(gpt.openai_responses(&empty_resp).is_err());
+    let builtin_resp: lexcount::ResponsesRequest =
+        serde_json::from_str(r#"{"input":"hello","tools":[{"type":"web_search"}]}"#).unwrap();
+    assert!(
+        !gpt.openai_responses(&builtin_resp)
+            .unwrap()
+            .warnings
+            .is_empty()
+    );
+
+    // 7. H12: PriceSheet batch_discount_bps = 0 does not claim "batch", and audio-only usage does not claim "long_context".
+    let sheet = lexcount::PriceSheet::empty("test").with_model(
+        "gpt-4o",
+        lexcount::Rates {
+            input: Some(1_000_000),
+            output: Some(2_000_000),
+            input_audio: Some(5_000_000),
+            batch_discount_bps: Some(0),
+            long_context_threshold: Some(100),
+            long_input: Some(3_000_000),
+            ..Default::default()
+        },
+    );
+    let est_zero_bps = gpt
+        .estimate_cost(
+            &lexcount::Usage {
+                input: 10,
+                batch: true,
+                ..Default::default()
+            },
+            Some(&sheet),
+        )
+        .unwrap();
+    assert_eq!(est_zero_bps.tier, "standard");
+    let est_audio_only = gpt
+        .estimate_cost(
+            &lexcount::Usage {
+                input_audio: 500,
+                ..Default::default()
+            },
+            Some(&sheet),
+        )
+        .unwrap();
+    assert_eq!(est_audio_only.tier, "standard");
 }

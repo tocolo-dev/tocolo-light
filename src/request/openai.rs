@@ -1,10 +1,9 @@
 //! OpenAI Chat Completions and Responses API payload adapters.
 use crate::request::{
     ContentPart, CountBreakdown, Message, Request, RequestCount, Role, ToolCall, ToolDefinition,
-    count_part, decode_data_uri,
+    count_part, decode_base64_relaxed, decode_data_uri,
 };
 use crate::{Backend, Count, Counter, Detail, Error, Quality};
-use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -279,13 +278,15 @@ fn chat_to_canonical(request: &ChatRequest) -> Result<Request, Error> {
                             });
                         }
                         ChatPart::InputAudio { input_audio } => {
-                            let bytes = base64::engine::general_purpose::STANDARD
-                                .decode(input_audio.data.trim())
-                                .map_err(|e| {
-                                    Error::Invalid(format!("invalid audio base64: {e}"))
-                                })?;
-                            if input_audio.format.eq_ignore_ascii_case("wav") {
+                            let bytes = decode_base64_relaxed(&input_audio.data)?;
+                            let fmt = input_audio.format.trim().to_ascii_lowercase();
+                            if fmt == "wav" {
                                 content.push(ContentPart::WavBytes { data: bytes });
+                            } else if matches!(
+                                fmt.as_str(),
+                                "mp3" | "mpeg" | "flac" | "ogg" | "opus"
+                            ) {
+                                content.push(ContentPart::AudioBytes { data: bytes });
                             } else {
                                 return Err(Error::Unsupported(format!(
                                     "unsupported inline audio format {}",
@@ -371,11 +372,23 @@ pub(crate) fn count_tool_definitions(
     })
 }
 
+fn schema_primary_type(obj: &serde_json::Map<String, Value>) -> &str {
+    match obj.get("type") {
+        Some(Value::String(s)) => s.as_str(),
+        Some(Value::Array(arr)) => arr
+            .iter()
+            .filter_map(Value::as_str)
+            .find(|&t| t != "null")
+            .unwrap_or("null"),
+        _ => "any",
+    }
+}
+
 fn count_schema_object(counter: &Counter, schema: &Value, top_level: bool) -> Result<u64, Error> {
     let Some(obj) = schema.as_object() else {
         return counter.text_tokens(&schema.to_string());
     };
-    if top_level && obj.get("type").and_then(Value::as_str) != Some("object") {
+    if top_level && schema_primary_type(obj) != "object" {
         if let Some(kind) = obj.get("type").and_then(Value::as_str) {
             return Err(Error::Invalid(format!(
                 "expected an object tool parameter schema, got {kind}"
@@ -394,15 +407,28 @@ fn count_schema_object(counter: &Counter, schema: &Value, top_level: bool) -> Re
             "expected an object schema with declared required properties".into(),
         ));
     }
-    let Some(props_map) = props else {
-        return Ok(0);
-    };
-    if props_map.is_empty() {
-        return Ok(0);
+    let mut n = 0u64;
+    if let Some(props_map) = props
+        && !props_map.is_empty()
+    {
+        n += 3;
+        for (name, prop) in props_map {
+            n += count_schema_property(counter, name, prop)?;
+        }
     }
-    let mut n = 3u64;
-    for (name, prop) in props_map {
-        n += count_schema_property(counter, name, prop)?;
+    if let Some(ap) = obj.get("additionalProperties").filter(|v| v.is_object()) {
+        n += 3 + count_schema_property(counter, "additionalProperties", ap)?;
+    }
+    if let Some(variants) = obj
+        .get("anyOf")
+        .or_else(|| obj.get("oneOf"))
+        .or_else(|| obj.get("allOf"))
+        .and_then(Value::as_array)
+    {
+        n += 3;
+        for v in variants {
+            n += counter.text_tokens(&v.to_string())?;
+        }
     }
     Ok(n)
 }
@@ -411,7 +437,7 @@ fn count_schema_property(counter: &Counter, name: &str, prop: &Value) -> Result<
     let Some(obj) = prop.as_object() else {
         return counter.text_tokens(&format!("{name}:{prop}"));
     };
-    let kind = obj.get("type").and_then(Value::as_str).unwrap_or("any");
+    let kind = schema_primary_type(obj);
     let desc = obj
         .get("description")
         .and_then(Value::as_str)
@@ -441,6 +467,7 @@ fn count_schema_property(counter: &Counter, name: &str, prop: &Value) -> Result<
     } else if let Some(variants) = obj
         .get("anyOf")
         .or_else(|| obj.get("oneOf"))
+        .or_else(|| obj.get("allOf"))
         .and_then(Value::as_array)
     {
         n += 3;
@@ -498,7 +525,7 @@ pub(crate) fn count_canonical(counter: &Counter, request: &Request) -> Result<Re
         _ => format!("openai_chat_completions/{}", counter.text_method()),
     };
     Ok(RequestCount {
-        total: breakdown.total(),
+        total: breakdown.checked_total()?,
         quality: Quality::Estimate,
         method,
         breakdown,
@@ -612,19 +639,30 @@ impl Counter {
                                                         "input_file requires inline file_data offline".into(),
                                                     )
                                                 })?;
-                                                let bytes = match decode_data_uri(raw)? {
-                                                    Some((_mime, b)) => b,
-                                                    None => {
-                                                        base64::engine::general_purpose::STANDARD
-                                                            .decode(raw.trim())
-                                                            .map_err(|e| {
+                                                match decode_data_uri(raw)? {
+                                                    Some((mime, b))
+                                                        if mime.starts_with("text/") =>
+                                                    {
+                                                        let text =
+                                                            String::from_utf8(b).map_err(|e| {
                                                                 Error::Invalid(format!(
-                                                                    "invalid file_data base64: {e}"
+                                                                    "non-UTF-8 text file_data: {e}"
                                                                 ))
-                                                            })?
+                                                            })?;
+                                                        parts.push(ContentPart::Text { text });
                                                     }
-                                                };
-                                                parts.push(ContentPart::PdfBytes { data: bytes });
+                                                    Some((_mime, b)) => {
+                                                        parts.push(ContentPart::PdfBytes {
+                                                            data: b,
+                                                        });
+                                                    }
+                                                    None => {
+                                                        let b = decode_base64_relaxed(raw)?;
+                                                        parts.push(ContentPart::PdfBytes {
+                                                            data: b,
+                                                        });
+                                                    }
+                                                }
                                             }
                                         }
                                     }
@@ -676,23 +714,35 @@ impl Counter {
                 }
             }
         }
+        if canonical.messages.is_empty() && canonical.system.is_none() {
+            return Err(Error::Invalid(
+                "Responses API request requires non-empty input or instructions".into(),
+            ));
+        }
+        let mut extra_warnings = Vec::new();
         for tool in &request.tools {
-            if let Some(obj) = tool.as_object()
-                && obj.get("type").and_then(Value::as_str) == Some("function")
-                && let Some(name) = obj.get("name").and_then(Value::as_str)
-            {
-                canonical.tools.push(ToolDefinition {
-                    name: name.to_owned(),
-                    description: obj
-                        .get("description")
-                        .and_then(Value::as_str)
-                        .map(str::to_owned),
-                    parameters: obj.get("parameters").cloned(),
-                });
+            if let Some(obj) = tool.as_object() {
+                if obj.get("type").and_then(Value::as_str) == Some("function")
+                    && let Some(name) = obj.get("name").and_then(Value::as_str)
+                {
+                    canonical.tools.push(ToolDefinition {
+                        name: name.to_owned(),
+                        description: obj
+                            .get("description")
+                            .and_then(Value::as_str)
+                            .map(str::to_owned),
+                        parameters: obj.get("parameters").cloned(),
+                    });
+                } else if let Some(kind) = obj.get("type").and_then(Value::as_str) {
+                    extra_warnings.push(format!(
+                        "built-in Responses tool `{kind}` server prompt overhead is not publicly documented; omitted from offline count"
+                    ));
+                }
             }
         }
         canonical.response_format = request.text.as_ref().and_then(|t| t.format.clone());
         let mut res = count_canonical(self, &canonical)?;
+        res.warnings.extend(extra_warnings);
         res.method = format!("openai_responses/{}", self.text_method());
         Ok(res)
     }

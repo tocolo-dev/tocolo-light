@@ -4,7 +4,7 @@ export type Detail = 'auto' | 'high' | 'low' | 'original';
 export type Quality = 'exact' | 'formula' | 'estimate';
 export interface Calibration {model:string;method:string;observed_tokens:number;proxy_tokens:number}
 export interface Count { tokens: number; quality: Quality; method: string }
-export interface PdfCount { tokens: number; quality: 'estimate' | 'formula'; pages: number; extracted_text: Count | null; visual_allowance: number; scanned_warning: boolean }
+export interface PdfCount { tokens: number; quality: 'estimate' | 'formula'; pages: number; extracted_text: Count | null; visual_allowance: number; scanned_warning?: boolean }
 export interface ModelLimits { context_window?: number | null; max_input_tokens?: number | null; max_output_tokens?: number | null }
 export type Limits = ModelLimits;
 export interface ContextCheck { fits: boolean | null; remaining_context: number | null; context_overflow: number | null; input_overflow: number; output_overflow: number }
@@ -62,16 +62,16 @@ export type TokenizerFormat = 'hf_json' | 'tokenizer.json' | 'tiktoken' | 'tekke
 export interface Batch { items: number[]; tokens: number; cost_trillionths_usd?: string }
 export interface StreamStats { tokens: number; quality: Quality; method: string; total_bytes: number; chunk_count: number }
 export interface Model { id: string; provider: string; task: string; backend: string; artifact: string | null; released: string | null; limits?: Limits; vision: string | null; pdf: string | null; audio?: { input?: string | null; output?: string | null }; single_user?: boolean }
-export interface ChatMessage { role: string; content: string; name?: string; reasoning_content?: string }
-export interface ChatRequest { model?: string; messages: ChatMessage[]; tools?: {type: 'function'; function: {name: string; description: string; parameters: {type:'object'; properties: Record<string,{type:string;description:string;enum?:string[]}>; required?:string[]}}}[] }
+export interface ChatMessage { role: string; content: string | Record<string, unknown>[] | null; name?: string; reasoning_content?: string; tool_calls?: Record<string, unknown>[]; tool_call_id?: string }
+export interface ChatRequest { model?: string; messages: ChatMessage[]; tools?: Record<string, unknown>[]; response_format?: Record<string, unknown>; [key: string]: unknown }
 export interface ArtifactInfo { url?: string | null; revision: string; sha256: string; bytes: number; license: string; format?: string | null }
 export interface CompareOptions {
-  cache?: string;
+  cache?: string | null;
   exactText?: boolean;
   outputTokens?: number;
   cacheReadTokens?: number;
   batchPricing?: boolean;
-  prices?: PriceSheet;
+  prices?: PriceSheet | null;
   onlyFitting?: boolean;
   sortByCost?: boolean;
   library?: string;
@@ -144,6 +144,7 @@ export interface RequestProfile {
   warnings?: string[];
 }
 export class StreamCounter {
+  private constructor();
   push(delta: string): number;
   tokens(): number;
   stats(): StreamStats;
@@ -153,20 +154,27 @@ export class StreamCounter {
   close(): void;
 }
 export class Counter {
-  static fromTokenizerBytes(name: string, format: TokenizerFormat, data: Uint8Array, options?: { pattern?: string; library?: string }): Counter;
-  static fromTokenizerFile(name: string, format: TokenizerFormat, path: string, options?: { pattern?: string; library?: string }): Counter;
+  static fromArtifactBytes(model: string, data: Uint8Array, options?: { exactText?: boolean; library?: string }): Counter;
+  static fromTokenizerBytes(name: string, format: TokenizerFormat, data: Uint8Array, options?: { pattern?: string | null; library?: string }): Counter;
+  static fromTokenizerFile(name: string, format: TokenizerFormat, path: string, options?: { pattern?: string | null; library?: string }): Counter;
   stream(): StreamCounter;
   textWithSpecial(text: string, special?: 'default' | 'ordinary_only' | 'allow_all'): Count;
   estimateSampled(text: string, options?: SampleOptions): SampleEstimate;
   estimateFileSampled(path: string, options?: SampleOptions): SampleEstimate;
-  checkContextSampled(text: string, reservedOutput?: number, options?: SampleOptions & { limits?: Limits }): { estimate: SampleEstimate; context: ContextCheck };
+  checkContextSampled(text: string, reservedOutput?: number, options?: SampleOptions & { limits?: Limits | null }): { estimate: SampleEstimate; context: ContextCheck };
   fits(text:string, budget:number): boolean;
   truncate(text:string, budget:number): string;
   chunks(text:string, budget:number): string[];
   chunkWith(text:string, options:{maxTokens:number; overlapTokens?:number; boundary?:ChunkBoundary}): Chunk[];
-  count(request:{op:"chunks"; text:string; budget:number}): string[];
-  count(request:{op:"chunk_with"; text:string; options:{max_tokens:number; overlap_tokens?:number; boundary?:ChunkBoundary}}): Chunk[];
-  count(request:{op:"truncate"; text:string; budget:number}): string;
+  count(request:{op:'fits'; text:string; budget:number}): boolean;
+  count(request:{op:'chunks'; text:string; budget:number}): string[];
+  count(request:{op:'chunk_with'; text:string; options:{max_tokens:number; overlap_tokens?:number; boundary?:ChunkBoundary}}): Chunk[];
+  count(request:{op:'truncate'; text:string; budget:number}): string;
+  count(request:{op:'token_spans'; text:string}): [number, number][];
+  count(request:{op:'text_with_special'; text:string; special?:'default' | 'ordinary_only' | 'allow_all'}): Count;
+  count(request:{op:'estimate_sampled'; text:string; options?:Record<string, unknown>}): SampleEstimate;
+  count(request:{op:'estimate_file_sampled'; path:string; options?:Record<string, unknown>}): SampleEstimate;
+  count(request:{op:'check_context_sampled'; text:string; reserved_output?:number; limits?:Limits | null; options?:Record<string, unknown>}): { estimate: SampleEstimate; context: ContextCheck };
   textBatch(texts: Iterable<string>): number[];
   anthropicMessages(request: Record<string,unknown>): Count;
   anthropicMessagesDetailed(request: Record<string,unknown>): RequestCount;
@@ -178,28 +186,36 @@ export class Counter {
   count(request: {op:'gemini_request_detailed';request:Record<string,unknown>}): RequestCount;
   chat(request: Record<string,unknown>): Count;
   chatDetailed(request: Record<string,unknown>): RequestCount;
+  count(request: {op:'chat_detailed';request:Record<string,unknown>}): RequestCount;
   openaiResponses(request: Record<string,unknown>): RequestCount;
+  count(request: {op:'openai_responses';request:Record<string,unknown>}): RequestCount;
   countRequest(request: Record<string,unknown>): RequestCount;
-  profileRequest(request: Record<string,unknown>, prices?: PriceSheet): RequestProfile;
+  count(request: {op:'count_request';request:Record<string,unknown>}): RequestCount;
+  profileRequest(request: Record<string,unknown>, prices?: PriceSheet | null): RequestProfile;
+  count(request: {op:'profile_request';request:Record<string,unknown>;prices?:PriceSheet | null}): RequestProfile;
   countRequestsBatch(requests: Iterable<Record<string,unknown>>): RequestCount[];
+  count(request: {op:'count_requests_batch';requests:Record<string,unknown>[]}): RequestCount[];
   tokenSpans(text: string): [number, number][];
   trimRequest(request: Record<string,unknown>, options: TrimOptions): TrimResult;
+  count(request: {op:'trim_request';request:Record<string,unknown>;options:Record<string,unknown>}): TrimResult;
   trimRequestsBatch(requests: Iterable<Record<string,unknown>>, options: TrimOptions): TrimResult[];
-  checkContext(inputTokens: number, reservedOutput?: number, limits?: Limits): ContextCheck;
-  cost(usage: Usage, prices?: PriceSheet): CostEstimate;
+  count(request: {op:'trim_requests_batch';requests:Record<string,unknown>[];options:Record<string,unknown>}): TrimResult[];
+  checkContext(inputTokens: number, reservedOutput?: number, limits?: Limits | null): ContextCheck;
+  cost(usage: Usage, prices?: PriceSheet | null): CostEstimate;
   planBatch(tokens: number[], planner: Planner, order?: Order): Batch[];
   planBatchWithCosts(tokens: number[], costsTrillionths: Iterable<number | string | bigint>, maxCostTrillionths: number | string | bigint, planner: Planner, order?: Order): Batch[];
+  count(request: {op:'plan_batch_with_costs';tokens:number[];costs_trillionths:(number | string)[];max_cost_trillionths:number | string;planner:Planner;order:Order}): Batch[];
   imageFile(path:string, detail?: Detail): Count;
   imageBytes(data:Uint8Array, detail?: Detail): Count;
   wavBytes(data:Uint8Array, direction: AudioDirection): Count;
   pdfBytes(data:Uint8Array): PdfCount;
   count(request: {op:'chat';request:ChatRequest}): Count;
-  count(request: {op:'cost';usage:Usage;prices?:PriceSheet}): CostEstimate;
-  count(request: {op:'check_context';input_tokens:number;reserved_output:number;limits?:Limits}): ContextCheck;
+  count(request: {op:'cost';usage:Usage;prices?:PriceSheet | null}): CostEstimate;
+  count(request: {op:'check_context';input_tokens:number;reserved_output:number;limits?:Limits | null}): ContextCheck;
   count(request: {op:'plan_batch';tokens:number[];planner:Planner;order:Order}): Batch[];
-  constructor(model: string, options?: {library?: string; cache?: string; exactText?: boolean});
-  text(text: string, calibration?: Calibration): Count;
-  userMessage(text: string, calibration?: Calibration): Count;
+  constructor(model: string, options?: {library?: string; cache?: string | null; exactText?: boolean});
+  text(text: string, calibration?: Calibration | null): Count;
+  userMessage(text: string, calibration?: Calibration | null): Count;
   speechRequest(text: string, voice: string): Count;
   image(width: number, height: number, detail?: Detail): Count;
   audio(frames: number, sampleRate: number, direction: AudioDirection, options?: { allowResample?: boolean }): Count;
@@ -209,7 +225,7 @@ export class Counter {
   wavFile(path: string, direction: AudioDirection): Count;
   pdfFile(path: string): PdfCount;
   pdf(path: string): PdfCount;
-  count(request: {op:'text';text:string;calibration?:Calibration} | {op:'user_message';text:string;calibration?:Calibration} | {op:'speech_request';text:string;voice:string} | {op:'audio';frames:number;sample_rate:number;direction:AudioDirection} | {op:'wav_file';path:string;direction:AudioDirection} | {op:'image';width:number;height:number;detail?:Detail} | {op:'image_file';path:string;detail?:Detail}): Count;
+  count(request: {op:'text';text:string;calibration?:Calibration | null} | {op:'user_message';text:string;calibration?:Calibration | null} | {op:'speech_request';text:string;voice:string} | {op:'audio';frames:number;sample_rate:number;direction:AudioDirection;allow_resample?:boolean} | {op:'audio_file';path:string;direction:AudioDirection;allow_resample?:boolean} | {op:'video';duration_ms:number;fps?:number;width?:number;height?:number;detail?:Detail} | {op:'wav_file';path:string;direction:AudioDirection} | {op:'image';width:number;height:number;detail?:Detail} | {op:'image_file';path:string;detail?:Detail}): Count;
   count(request: {op:'pdf_file';path:string}): PdfCount;
   [Symbol.dispose]():void;
   close(): void;

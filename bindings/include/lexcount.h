@@ -16,6 +16,9 @@ uint32_t lexcount_v2_abi_version(void);
    On failure *out is NULL and the caller owns the JSON error string. */
 char *lexcount_v2_open(const char *model, const char *cache, uint8_t exact_text, LexcountCounter **out);
 
+/* Open a catalog model using in-memory artifact bytes verified against its pinned SHA-256. */
+char *lexcount_v2_open_artifact(const char *model, const uint8_t *data, size_t len, uint8_t exact_text, LexcountCounter **out);
+
 /* Load a custom local tokenizer ("hf_json", "tiktoken", "tekken", "sentencepiece").
    pattern may be NULL except when format is "tiktoken". Returns NULL on success. */
 char *lexcount_v2_open_tokenizer_bytes(const char *name, const char *format, const char *pattern, const uint8_t *data, size_t len, LexcountCounter **out);
@@ -38,7 +41,7 @@ char *lexcount_v2_text(const LexcountCounter *counter, const uint8_t *utf8, size
 char *lexcount_v2_text_tokens(const LexcountCounter *counter, const uint8_t *utf8, size_t len, uint64_t *out);
 char *lexcount_v2_text_batch(const LexcountCounter *counter, const uint8_t *utf8, size_t len, const size_t *ends, size_t n, uint64_t *out);
 
-/* options selects image (detail), wav (direction), or pdf; returns owned JSON. */
+/* options selects image (detail), wav (direction), audio (direction, allow_resample), or pdf; returns owned JSON. */
 char *lexcount_v2_media(const LexcountCounter *counter, const uint8_t *data, size_t len, const char *options);
 
 /* Pools share verified tokenizers. Close the pool after pending opens finish.

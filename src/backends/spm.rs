@@ -519,6 +519,16 @@ impl Processor {
                             table,
                             &text[base..span_start + re],
                             |s, e| {
+                                let rem = budget - *tokens;
+                                let max_eager = usize::try_from(rem.saturating_mul(16))
+                                    .unwrap_or(usize::MAX)
+                                    .max(4096);
+                                if e - s > max_eager {
+                                    *hit = true;
+                                    cont = false;
+                                    *cut = base + s;
+                                    return false;
+                                }
                                 let Ok(ct) = self.count_raw_chunk(
                                     table,
                                     &text[base + s..base + e],
@@ -660,6 +670,11 @@ impl Processor {
         if self.identity_spaces && self.user_pieces_streamable {
             if text.is_empty() {
                 return Ok(0);
+            }
+            if text.len() >= NONE as usize {
+                return Err(Error::Invalid(
+                    "input exceeds SentencePiece 4 GiB limit".into(),
+                ));
             }
             #[cfg(feature = "parallel")]
             if table.nl_isolated
@@ -1363,6 +1378,11 @@ impl Processor {
         was_unknown: &mut bool,
     ) -> Result<u64, Error> {
         let norm_bytes = chunk.as_bytes();
+        if norm_bytes.len() >= NONE as usize {
+            return Err(Error::Invalid(
+                "normalized chunk exceeds SentencePiece 4 GiB limit".into(),
+            ));
+        }
         let mut symbols = Vec::with_capacity(chunk.len());
         for (i, ch) in chunk.char_indices() {
             let idx = symbols.len() as u32;

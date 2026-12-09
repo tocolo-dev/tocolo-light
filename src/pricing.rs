@@ -258,21 +258,26 @@ impl PriceSheet {
         };
         let long_tier = active_tier.is_some();
 
-        // Returns `(rate_per_token_trillionths, apply_bps_discount, used_batch_pricing)`.
+        // Returns `(rate_per_token_trillionths, apply_bps_discount, used_batch_pricing, used_long_override)`.
+        let bps_nonzero = r.batch_discount_bps.is_some_and(|bps| bps > 0);
         let resolve_rate = |base: Option<u64>,
                             long: Option<u64>,
                             explicit_batch: Option<u64>|
-         -> Option<(u64, bool, bool)> {
-            let selected = if long_tier { long.or(base) } else { base };
+         -> Option<(u64, bool, bool, bool)> {
+            let (selected, used_long) = if long_tier && long.is_some() {
+                (long, true)
+            } else {
+                (base, false)
+            };
             if !usage.batch {
-                return selected.map(|rate| (rate, false, false));
+                return selected.map(|rate| (rate, false, false, used_long));
             }
-            if !long_tier && let Some(b) = explicit_batch {
-                return Some((b, false, true));
+            if !used_long && let Some(b) = explicit_batch {
+                return Some((b, false, true, false));
             }
             match selected {
-                Some(rate) if r.batch_discount_bps.is_some() => Some((rate, true, true)),
-                Some(rate) => Some((rate, false, false)),
+                Some(rate) if bps_nonzero => Some((rate, true, true, used_long)),
+                Some(rate) => Some((rate, false, false, used_long)),
                 None => None,
             }
         };
@@ -308,6 +313,7 @@ impl PriceSheet {
         let mut items = BTreeMap::new();
         let mut total = 0u128;
         let mut any_batch_applied = false;
+        let mut any_long_applied = false;
         let mut nonzero_lines = 0usize;
         let discount_factor = u128::from(10_000 - r.batch_discount_bps.unwrap_or(0));
         for (key, n, price) in [
@@ -323,10 +329,13 @@ impl PriceSheet {
                 continue;
             }
             nonzero_lines += 1;
-            let (rate, apply_bps, used_batch) =
+            let (rate, apply_bps, used_batch, used_long) =
                 price.ok_or_else(|| Error::Unsupported(format!("no {key} rate for {id}")))?;
             if used_batch {
                 any_batch_applied = true;
+            }
+            if used_long {
+                any_long_applied = true;
             }
             let raw = u128::from(n)
                 .checked_mul(u128::from(rate))
@@ -344,11 +353,12 @@ impl PriceSheet {
                 .ok_or_else(|| Error::Invalid("total cost overflow".into()))?;
             items.insert(key, amount.to_string());
         }
-        let has_batch_pricing = r.batch_discount_bps.is_some()
-            || (!long_tier && (r.batch_input.is_some() || r.batch_output.is_some()));
+        let has_batch_pricing =
+            bps_nonzero || (!long_tier && (r.batch_input.is_some() || r.batch_output.is_some()));
         let effective_batch =
             usage.batch && (any_batch_applied || (nonzero_lines == 0 && has_batch_pricing));
-        let tier = match (effective_batch, long_tier) {
+        let effective_long = long_tier && (any_long_applied || nonzero_lines == 0);
+        let tier = match (effective_batch, effective_long) {
             (false, false) => "standard",
             (false, true) => "long_context",
             (true, false) => "batch",

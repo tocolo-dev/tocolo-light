@@ -22,6 +22,11 @@ export interface CachePruneReport {
   removed: string[];
 }
 
+export interface CacheImportReport {
+  imported_count: number;
+  imported: { artifact: string; sha256: string }[];
+}
+
 export function cacheStatus(model: string, cacheDir: string, options?: { library?: string }): CacheStatus;
 export function installTokenizer(
   model: string,
@@ -30,3 +35,8 @@ export function installTokenizer(
 ): Promise<string>;
 export function verifyCache(cacheDir: string, options?: { library?: string }): CacheVerifyReport;
 export function pruneCache(cacheDir: string, options?: { library?: string }): CachePruneReport;
+export function importBundle(
+  bundlePath: string,
+  cacheDir: string,
+  options?: { library?: string },
+): CacheImportReport;

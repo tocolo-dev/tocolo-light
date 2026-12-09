@@ -262,13 +262,17 @@ impl Counter {
                 };
                 let mut gw = ((w as f64 * scale / 48.0).floor() as u64).max(1);
                 let mut gh = ((h as f64 * scale / 48.0).floor() as u64).max(1);
-                while gw * gh > max_soft {
-                    if gw >= gh && gw > 1 {
-                        gw -= 1;
-                    } else if gh > 1 {
-                        gh -= 1;
+                if gw.saturating_mul(gh) > max_soft {
+                    if gw >= gh {
+                        gw = (max_soft / gh).max(1);
+                        if gw.saturating_mul(gh) > max_soft {
+                            gh = (max_soft / gw).max(1);
+                        }
                     } else {
-                        break;
+                        gh = (max_soft / gw).max(1);
+                        if gw.saturating_mul(gh) > max_soft {
+                            gw = (max_soft / gh).max(1);
+                        }
                     }
                 }
                 gw * gh + 2
@@ -399,7 +403,8 @@ impl Counter {
                 return Err(Error::Invalid("video frame count overflows u64".into()));
             }
             let c = raw.ceil();
-            if c > u64::MAX as f64 {
+            // Note: `u64::MAX as f64` rounds up to `2^64`, so `>=` rejects exact `2^64`.
+            if c >= u64::MAX as f64 {
                 return Err(Error::Invalid("video frame count overflows u64".into()));
             }
             c as u64
@@ -409,7 +414,7 @@ impl Counter {
                 let img = self.image(w, h, detail)?;
                 (img.tokens, format!("video:{}@{fps}fps", img.method))
             }
-            (None, None) if self.model.provider == "google" && self.model.vision.is_some() => {
+            (None, None) if self.model.vision == Some(Vision::GeminiTiled) => {
                 let tok = if detail == Detail::Low { 66 } else { 258 };
                 (tok, format!("video:gemini_{tok}tok@{fps}fps"))
             }

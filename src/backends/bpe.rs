@@ -494,19 +494,43 @@ impl CoreBPE {
             }
             AsciiFastPath::None => {}
         }
+        let bytes = text.as_bytes();
+        let mut pos = 0usize;
         let mut total = 0usize;
-        for mat in self.regex.find_iter(text) {
-            let Ok(m) = mat else {
-                break;
-            };
-            let piece = m.as_str().as_bytes();
-            if self.table.is_single_token_fast(piece) {
-                total += 1;
-            } else {
-                total += self.merge_count(piece);
+        while pos < bytes.len() {
+            match self.regex.find_from_pos(text, pos) {
+                Ok(Some(m)) => {
+                    let start = m.start();
+                    let end = m.end();
+                    if end > start {
+                        total += self.count_piece(&bytes[start..end]);
+                        pos = end;
+                    } else {
+                        pos = text.ceil_char_boundary(start.max(pos) + 1);
+                    }
+                }
+                Ok(None) => break,
+                Err(_) => {
+                    // Never silently truncate the document if a custom regex hits backtrack limits.
+                    let next = text.ceil_char_boundary(pos + 1);
+                    total += self.count_piece(&bytes[pos..next]);
+                    pos = next;
+                }
             }
         }
         total
+    }
+
+    /// Count tokens in a single pre-tokenized byte piece without re-running pre-tokenization.
+    #[inline(always)]
+    pub(crate) fn count_piece(&self, piece: &[u8]) -> usize {
+        if piece.is_empty() {
+            0
+        } else if self.table.is_single_token_fast(piece) {
+            1
+        } else {
+            self.merge_count(piece)
+        }
     }
 
     /// Fast-path loop: scan verified ASCII pieces inline, then pure-Rust UTF-8 scanner,
@@ -514,30 +538,39 @@ impl CoreBPE {
     #[inline(always)]
     fn count_scanned(&self, text: &str, scan: impl Fn(&[u8], usize) -> Option<usize>) -> usize {
         let bytes = text.as_bytes();
+        let right_group3 = matches!(
+            self.fast_ascii,
+            AsciiFastPath::SplitCase {
+                digits: DigitMode::RightGroup3,
+                ..
+            }
+        );
+        let mut digit_run_end = 0usize;
         let mut pos = 0usize;
         let mut total = 0usize;
         while pos < bytes.len() {
-            let end = match scan(bytes, pos)
-                .or_else(|| scan_utf8_fast_path(self.fast_ascii, text, pos))
+            let end = if right_group3
+                && let Some(e) = scan_right_group3_cached(text, pos, &mut digit_run_end)
             {
-                Some(end) => end,
-                None => match self.regex.find_from_pos(text, pos) {
-                    Ok(Some(m)) => {
-                        if m.start() > pos {
-                            pos = m.start();
+                e
+            } else {
+                match scan(bytes, pos).or_else(|| scan_utf8_fast_path(self.fast_ascii, text, pos)) {
+                    Some(end) => end,
+                    None => match self.regex.find_from_pos(text, pos) {
+                        Ok(Some(m)) => {
+                            if m.start() > pos {
+                                pos = m.start();
+                            }
+                            m.end()
                         }
-                        m.end()
-                    }
-                    _ => break,
-                },
+                        Ok(None) => break,
+                        Err(_) => text.ceil_char_boundary(pos + 1),
+                    },
+                }
             };
             let piece = &bytes[pos..end];
             if !piece.is_empty() {
-                if self.table.is_single_token_fast(piece) {
-                    total += 1;
-                } else {
-                    total += self.merge_count(piece);
-                }
+                total += self.count_piece(piece);
             }
             pos = end.max(text.ceil_char_boundary(pos + 1));
         }
@@ -634,22 +667,36 @@ impl CoreBPE {
         scan: impl Fn(&[u8], usize) -> Option<usize>,
     ) -> Vec<Rank> {
         let bytes = text.as_bytes();
+        let right_group3 = matches!(
+            self.fast_ascii,
+            AsciiFastPath::SplitCase {
+                digits: DigitMode::RightGroup3,
+                ..
+            }
+        );
+        let mut digit_run_end = 0usize;
         let mut out = Vec::with_capacity(bytes.len() / 3 + 4);
         let mut pos = 0usize;
         while pos < bytes.len() {
-            let end = scan(bytes, pos)
-                .or_else(|| scan_utf8_fast_path(self.fast_ascii, text, pos))
-                .unwrap_or_else(|| match self.regex.find_from_pos(text, pos) {
-                    Ok(Some(m)) if m.start() == pos => m.end(),
-                    _ => text.ceil_char_boundary(pos + 1),
-                });
+            let end = if right_group3
+                && let Some(e) = scan_right_group3_cached(text, pos, &mut digit_run_end)
+            {
+                e
+            } else {
+                scan(bytes, pos)
+                    .or_else(|| scan_utf8_fast_path(self.fast_ascii, text, pos))
+                    .unwrap_or_else(|| match self.regex.find_from_pos(text, pos) {
+                        Ok(Some(m)) if m.start() == pos => m.end(),
+                        _ => text.ceil_char_boundary(pos + 1),
+                    })
+            };
             let piece = &bytes[pos..end];
             if let Some(rank) = self.table.get(piece) {
                 out.push(rank);
             } else {
                 self.merge_encode(piece, &mut out);
             }
-            pos = end;
+            pos = end.max(text.ceil_char_boundary(pos + 1));
         }
         out
     }
@@ -692,25 +739,61 @@ impl CoreBPE {
         let mut hit_budget = false;
         self.for_each_piece(text, |start, end| {
             let piece = &text.as_bytes()[start..end];
-            let piece_tokens = if self.table.is_single_token_fast(piece) {
-                1
-            } else {
-                self.merge_count(piece)
-            } as u64;
-            if tokens + piece_tokens <= budget {
-                tokens += piece_tokens;
-                true
-            } else {
+            let rem = budget - tokens;
+            // Avoid merging giant single pieces (e.g., 200 KiB whitespace/repeated runs) when the
+            // remaining budget is small: let bounded prefix search locate the exact cut instead.
+            let max_eager = usize::try_from(rem.saturating_mul(16))
+                .unwrap_or(usize::MAX)
+                .max(4096);
+            if piece.len() > max_eager {
                 hit_budget = true;
-                let need = (budget - tokens) as usize;
-                if need == 0 {
-                    cut = start;
-                } else {
-                    let parts = self.merge_parts_vec(piece);
-                    let byte_off = parts.get(need).map_or(0, |&(off, _)| off);
-                    cut = text.floor_char_boundary(start + byte_off);
+                cut = start;
+                return false;
+            }
+            if self.table.is_single_token_fast(piece) {
+                if tokens < budget {
+                    tokens += 1;
+                    return true;
                 }
-                false
+                hit_budget = true;
+                cut = start;
+                return false;
+            }
+            if piece.len() >= 63 {
+                // Merge large pieces at most once instead of calling merge_count + merge_parts_vec.
+                let parts = self.merge_parts_vec(piece);
+                let piece_tokens = (parts.len() - 1) as u64;
+                if tokens + piece_tokens <= budget {
+                    tokens += piece_tokens;
+                    true
+                } else {
+                    hit_budget = true;
+                    let need = rem as usize;
+                    cut = if need == 0 {
+                        start
+                    } else {
+                        let byte_off = parts.get(need).map_or(0, |&(off, _)| off);
+                        text.floor_char_boundary(start + byte_off)
+                    };
+                    false
+                }
+            } else {
+                let piece_tokens = self.merge_count(piece) as u64;
+                if tokens + piece_tokens <= budget {
+                    tokens += piece_tokens;
+                    true
+                } else {
+                    hit_budget = true;
+                    let need = rem as usize;
+                    if need == 0 {
+                        cut = start;
+                    } else {
+                        let parts = self.merge_parts_vec(piece);
+                        let byte_off = parts.get(need).map_or(0, |&(off, _)| off);
+                        cut = text.floor_char_boundary(start + byte_off);
+                    }
+                    false
+                }
             }
         });
         if hit_budget {
@@ -720,7 +803,7 @@ impl CoreBPE {
         }
     }
 
-    fn for_each_piece(&self, text: &str, mut f: impl FnMut(usize, usize) -> bool) {
+    pub(crate) fn for_each_piece(&self, text: &str, mut f: impl FnMut(usize, usize) -> bool) {
         match self.fast_ascii {
             AsciiFastPath::SplitCase {
                 contractions: true,
@@ -763,12 +846,30 @@ impl CoreBPE {
                 self.for_each_scanned(text, gpt2_bytelevel_ascii_next_safe, f)
             }
             AsciiFastPath::None => {
-                for mat in self.regex.find_iter(text) {
-                    let Ok(m) = mat else {
-                        break;
-                    };
-                    if !f(m.start(), m.end()) {
-                        break;
+                let bytes = text.as_bytes();
+                let mut pos = 0usize;
+                while pos < bytes.len() {
+                    match self.regex.find_from_pos(text, pos) {
+                        Ok(Some(m)) => {
+                            let start = m.start();
+                            let end = m.end();
+                            if end > start {
+                                if !f(start, end) {
+                                    break;
+                                }
+                                pos = end;
+                            } else {
+                                pos = text.ceil_char_boundary(start.max(pos) + 1);
+                            }
+                        }
+                        Ok(None) => break,
+                        Err(_) => {
+                            let next = text.ceil_char_boundary(pos + 1);
+                            if !f(pos, next) {
+                                break;
+                            }
+                            pos = next;
+                        }
                     }
                 }
             }
@@ -783,18 +884,32 @@ impl CoreBPE {
         mut f: impl FnMut(usize, usize) -> bool,
     ) {
         let bytes = text.as_bytes();
+        let right_group3 = matches!(
+            self.fast_ascii,
+            AsciiFastPath::SplitCase {
+                digits: DigitMode::RightGroup3,
+                ..
+            }
+        );
+        let mut digit_run_end = 0usize;
         let mut pos = 0usize;
         while pos < bytes.len() {
-            let end = scan(bytes, pos)
-                .or_else(|| scan_utf8_fast_path(self.fast_ascii, text, pos))
-                .unwrap_or_else(|| match self.regex.find_from_pos(text, pos) {
-                    Ok(Some(m)) if m.start() == pos => m.end(),
-                    _ => text.ceil_char_boundary(pos + 1),
-                });
+            let end = if right_group3
+                && let Some(e) = scan_right_group3_cached(text, pos, &mut digit_run_end)
+            {
+                e
+            } else {
+                scan(bytes, pos)
+                    .or_else(|| scan_utf8_fast_path(self.fast_ascii, text, pos))
+                    .unwrap_or_else(|| match self.regex.find_from_pos(text, pos) {
+                        Ok(Some(m)) if m.start() == pos => m.end(),
+                        _ => text.ceil_char_boundary(pos + 1),
+                    })
+            };
             if !f(pos, end) {
                 break;
             }
-            pos = end;
+            pos = end.max(text.ceil_char_boundary(pos + 1));
         }
     }
 
@@ -1646,8 +1761,73 @@ pub(crate) fn scan_utf8_fast_path(mode: AsciiFastPath, text: &str, pos: usize) -
     }
 }
 
-/// Match `U* L+` (Branch 1) or `U+ L*` (Branch 2) starting at `alpha_start` in `o200k`/`Tekken`.
-fn match_split_case_word(text: &str, alpha_start: usize, contractions: bool) -> Option<usize> {
+/// O(1)-amortized scanner for `DigitMode::RightGroup3` (Mistral Tekken Large 4):
+/// scans each contiguous `\p{N}` run once, caches `run_end`, and steps 3 digits at a time.
+#[inline]
+pub(crate) fn scan_right_group3_cached(
+    text: &str,
+    pos: usize,
+    run_end: &mut usize,
+) -> Option<usize> {
+    let bytes = text.as_bytes();
+    if pos >= bytes.len() {
+        return None;
+    }
+    if pos < *run_end {
+        if bytes[pos].is_ascii_digit()
+            && pos + 3 <= *run_end
+            && bytes[pos + 1].is_ascii_digit()
+            && bytes[pos + 2].is_ascii_digit()
+        {
+            return Some(pos + 3);
+        }
+        let mut cur = pos;
+        for _ in 0..3 {
+            if cur >= *run_end {
+                break;
+            }
+            cur = next_char_at(text, cur)?.1;
+        }
+        return Some(cur);
+    }
+    let b0 = bytes[pos];
+    if b0 < 0x80 {
+        if !b0.is_ascii_digit() {
+            return None;
+        }
+        let mut end = pos + 1;
+        while end < bytes.len() && bytes[end].is_ascii_digit() {
+            end += 1;
+        }
+        if end == bytes.len() || bytes[end] < 0x80 {
+            *run_end = end;
+            let rem = (end - pos) % 3;
+            return Some(pos + if rem == 0 { 3 } else { rem });
+        }
+    } else if !is_uni_number(next_char_at(text, pos)?.0) {
+        return None;
+    }
+    let mut count = 0usize;
+    let mut cur = pos;
+    let mut ends = [0usize; 3];
+    while let Some((c, next)) = next_char_at(text, cur) {
+        if !is_uni_number(c) {
+            break;
+        }
+        if count < 3 {
+            ends[count] = next;
+        }
+        count += 1;
+        cur = next;
+    }
+    *run_end = cur;
+    let rem = count % 3;
+    let take = if rem == 0 { 3 } else { rem };
+    Some(ends[take - 1])
+}
+
+/// Match Branch 1 (`U* L+`) of `o200k`/`Tekken` starting at `alpha_start`, returning `None` if no `L` exists.
+fn match_split_case_branch1(text: &str, alpha_start: usize, contractions: bool) -> Option<usize> {
     let mut u_end = alpha_start;
     let mut last_both_end: Option<usize> = None;
     let mut cur = alpha_start;
@@ -1669,7 +1849,6 @@ fn match_split_case_word(text: &str, alpha_start: usize, contractions: bool) -> 
             _ => break,
         }
     }
-    // Check if `u_end` is followed by `PureL` (`LowercaseLetter`).
     if let Some((c, next)) = next_char_at(text, u_end)
         && get_general_category(c) == GeneralCategory::LowercaseLetter
     {
@@ -1695,7 +1874,6 @@ fn match_split_case_word(text: &str, alpha_start: usize, contractions: bool) -> 
             l_end
         });
     }
-    // Branch 1 still succeeds if `U*` consumed at least one `Both` char (`Lm|Lo|M`): backtrack to it.
     if let Some(both_end) = last_both_end {
         return Some(if contractions {
             match_contraction(text.as_bytes(), both_end)
@@ -1703,7 +1881,26 @@ fn match_split_case_word(text: &str, alpha_start: usize, contractions: bool) -> 
             both_end
         });
     }
-    // Otherwise Branch 1 fails; Branch 2 (`U+ L*`) matches pure-`U` run if non-empty.
+    None
+}
+
+/// Match `U* L+` (Branch 1) or `U+ L*` (Branch 2) starting at `alpha_start` in `o200k`/`Tekken`.
+fn match_split_case_word(text: &str, alpha_start: usize, contractions: bool) -> Option<usize> {
+    if let Some(end) = match_split_case_branch1(text, alpha_start, contractions) {
+        return Some(end);
+    }
+    // Branch 1 failed (no `L` or `Both` char); Branch 2 (`U+ L*`) matches pure-`U` run if non-empty.
+    let mut u_end = alpha_start;
+    while let Some((c, next)) = next_char_at(text, u_end) {
+        if matches!(
+            get_general_category(c),
+            GeneralCategory::UppercaseLetter | GeneralCategory::TitlecaseLetter
+        ) {
+            u_end = next;
+        } else {
+            break;
+        }
+    }
     if u_end > alpha_start {
         return Some(if contractions {
             match_contraction(text.as_bytes(), u_end)
@@ -1724,14 +1921,12 @@ fn split_case_utf8_next(
     let (c0, next0) = next_char_at(text, pos)?;
     let can_prefix = c0 != '\r' && c0 != '\n' && !is_uni_letter(c0) && !is_uni_number(c0);
     if can_prefix {
-        // Branch 1 & 2 both share `[^\r\n\p{L}\p{N}]?`. Try Branch 1 first with prefix, then
-        // without prefix (needed when `c0` is `\p{M}`, which matches both prefix and `L`),
-        // then Branch 2! Actually `match_split_case_word` checks Branch 1 before Branch 2;
-        // if `c0` is `\p{M}` and `next0` starts a Branch-2-only PureU run (e.g. `e\u{0301}`
-        // followed by `A` where pos starts at `\u{0301}`), Branch 1 with empty prefix matches
-        // `\u{0301}` BEFORE Branch 2 with prefix `\u{0301}A`! So fall back cleanly on leading `\p{M}`.
+        // When `c0` is a combining mark (`\p{M}`), it belongs to both `[^\r\n\p{L}\p{N}]` and `L`.
+        // Branch 1 tries with prefix `c0` first; if that fails (e.g. `\u{0301}AAA`), Branch 1
+        // without prefix matches `c0` itself (plus any following `U*L+`) before Branch 2 can run.
         if is_uni_mark(c0) {
-            return None;
+            return match_split_case_branch1(text, next0, contractions)
+                .or_else(|| match_split_case_branch1(text, pos, contractions));
         }
         if let Some(end) = match_split_case_word(text, next0, contractions) {
             return Some(end);

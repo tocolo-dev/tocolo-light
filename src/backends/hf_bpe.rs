@@ -9,7 +9,8 @@ use crate::Error;
 use crate::backends::bpe::{
     AsciiFastPath, CoreBPE, DigitMode, GPT2_BYTELEVEL_PAT_STR, deepseek_stage2_ascii_next_safe,
     gpt2_bytelevel_ascii_next_safe, hot_short_index, leading_contraction_ascii_next_safe,
-    o200k_ascii_next_safe, pack_short_7, scan_utf8_fast_path, split_case_ascii_next_safe,
+    o200k_ascii_next_safe, pack_short_7, scan_right_group3_cached, scan_utf8_fast_path,
+    split_case_ascii_next_safe,
 };
 use aho_corasick::{AhoCorasick, Input, MatchKind};
 use fancy_regex::Regex;
@@ -174,6 +175,11 @@ impl PieceSet {
     }
 
     #[inline(always)]
+    pub(crate) fn max_len(&self) -> usize {
+        self.max_len
+    }
+
+    #[inline(always)]
     pub(crate) fn contains(&self, bytes: &[u8]) -> bool {
         let len = bytes.len();
         if len > self.max_len {
@@ -300,8 +306,8 @@ impl AddedMatcher {
                 }
             }
             if fl.lstrip {
-                let trimmed_len = text[..start].trim_end().len();
-                start = trimmed_len.max(cursor);
+                let trimmed_len = cursor + text[cursor..start].trim_end().len();
+                start = trimmed_len;
             }
             if fl.rstrip {
                 let ws_len = text[stop..].len() - text[stop..].trim_start().len();
@@ -694,6 +700,16 @@ impl ByteLevelBpe {
                 let mut cont = true;
                 visit_stages(&self.stages, seg, start, &mut |s, e| {
                     let piece = &text.as_bytes()[s..e];
+                    let rem = budget - tokens;
+                    let max_eager = usize::try_from(rem.saturating_mul(16))
+                        .unwrap_or(usize::MAX)
+                        .max(4096);
+                    if piece.len() > max_eager {
+                        hit = true;
+                        cont = false;
+                        cut = s;
+                        return false;
+                    }
                     let pt = self.count_piece(piece) as u64;
                     if tokens + pt <= budget {
                         tokens += pt;
@@ -701,7 +717,7 @@ impl ByteLevelBpe {
                     } else {
                         hit = true;
                         cont = false;
-                        let need = (budget - tokens) as usize;
+                        let need = rem as usize;
                         if need == 0 {
                             cut = s;
                         } else {
@@ -783,7 +799,7 @@ impl ByteLevelBpe {
                 heap.push(Reverse((rank, i as u32, mid)));
             }
         }
-        while let Some(Reverse((_, pos, new_id))) = heap.pop() {
+        while let Some(Reverse((pop_rank, pos, new_id))) = heap.pop() {
             let p = pos as usize;
             if !syms[p].alive {
                 continue;
@@ -799,7 +815,7 @@ impl ByteLevelBpe {
             if self
                 .merges
                 .get(syms[p].id, syms[np].id)
-                .is_none_or(|(_, mid)| mid != new_id)
+                .is_none_or(|(r, mid)| r != pop_rank || mid != new_id)
             {
                 continue;
             }
@@ -1011,12 +1027,25 @@ impl ByteLevelBpe {
         scan: impl Fn(&[u8], usize) -> Option<usize>,
     ) -> u64 {
         let bytes = text.as_bytes();
+        let right_group3 = matches!(
+            fast_ascii,
+            AsciiFastPath::SplitCase {
+                digits: DigitMode::RightGroup3,
+                ..
+            }
+        );
+        let mut digit_run_end = 0usize;
         let mut pos = 0usize;
         let mut total = 0u64;
         while pos < bytes.len() {
-            if let Some(end) =
-                scan(bytes, pos).or_else(|| scan_utf8_fast_path(fast_ascii, text, pos))
-            {
+            let scanned = if right_group3 {
+                scan_right_group3_cached(text, pos, &mut digit_run_end)
+            } else {
+                None
+            }
+            .or_else(|| scan(bytes, pos))
+            .or_else(|| scan_utf8_fast_path(fast_ascii, text, pos));
+            if let Some(end) = scanned {
                 total += self.count_piece(&bytes[pos..end]) as u64;
                 pos = end;
             } else {
@@ -1036,11 +1065,17 @@ impl ByteLevelBpe {
                             pos = next;
                         }
                     }
-                    _ => {
+                    Ok(None) => {
                         if isolated_gaps {
                             total += self.count_piece(&bytes[pos..]) as u64;
                         }
                         break;
+                    }
+                    Err(_) => {
+                        // Never silently drop remaining document text on backtrack limit errors.
+                        let next = text.ceil_char_boundary(pos + 1);
+                        total += self.count_piece(&bytes[pos..next]) as u64;
+                        pos = next;
                     }
                 }
             }
@@ -1052,20 +1087,35 @@ impl ByteLevelBpe {
         let bytes = text.as_bytes();
         let mut pos = 0usize;
         let mut total = 0u64;
-        for mat in regex.find_iter(text) {
-            let Ok(m) = mat else {
-                break;
-            };
-            if m.start() > pos && isolated_gaps {
-                total += self.count_piece(&bytes[pos..m.start()]) as u64;
+        while pos < bytes.len() {
+            match regex.find_from_pos(text, pos) {
+                Ok(Some(m)) => {
+                    if m.start() > pos && isolated_gaps {
+                        total += self.count_piece(&bytes[pos..m.start()]) as u64;
+                    }
+                    if m.end() > m.start() {
+                        total += self.count_piece(&bytes[m.start()..m.end()]) as u64;
+                        pos = m.end();
+                    } else {
+                        let next = text.ceil_char_boundary(pos + 1);
+                        if isolated_gaps {
+                            total += self.count_piece(&bytes[pos..next]) as u64;
+                        }
+                        pos = next;
+                    }
+                }
+                Ok(None) => {
+                    if isolated_gaps {
+                        total += self.count_piece(&bytes[pos..]) as u64;
+                    }
+                    break;
+                }
+                Err(_) => {
+                    let next = text.ceil_char_boundary(pos + 1);
+                    total += self.count_piece(&bytes[pos..next]) as u64;
+                    pos = next;
+                }
             }
-            if m.end() > m.start() {
-                total += self.count_piece(&bytes[m.start()..m.end()]) as u64;
-            }
-            pos = m.end();
-        }
-        if pos < bytes.len() && isolated_gaps {
-            total += self.count_piece(&bytes[pos..]) as u64;
         }
         total
     }
@@ -1140,7 +1190,7 @@ pub(crate) fn merge_large_ids(merges: &MergeTable, initial: &[u32]) -> usize {
         }
     }
     let mut count = n;
-    while let Some(Reverse((_, pos, new_id))) = heap.pop() {
+    while let Some(Reverse((pop_rank, pos, new_id))) = heap.pop() {
         let p = pos as usize;
         if !syms[p].alive {
             continue;
@@ -1155,7 +1205,7 @@ pub(crate) fn merge_large_ids(merges: &MergeTable, initial: &[u32]) -> usize {
         }
         if merges
             .get(syms[p].id, syms[np].id)
-            .is_none_or(|(_, mid)| mid != new_id)
+            .is_none_or(|(r, mid)| r != pop_rank || mid != new_id)
         {
             continue;
         }
@@ -1417,8 +1467,21 @@ fn visit_stages(
                 return !(*isolated_gaps && !emit(0, bytes.len()));
             }
             if *fast_ascii != AsciiFastPath::None {
+                let right_group3 = matches!(
+                    *fast_ascii,
+                    AsciiFastPath::SplitCase {
+                        digits: DigitMode::RightGroup3,
+                        ..
+                    }
+                );
+                let mut digit_run_end = 0usize;
                 while pos < bytes.len() {
-                    let scanned = match *fast_ascii {
+                    let scanned = if right_group3 {
+                        scan_right_group3_cached(text, pos, &mut digit_run_end)
+                    } else {
+                        None
+                    }
+                    .or_else(|| match *fast_ascii {
                         AsciiFastPath::SplitCase {
                             contractions,
                             digits,
@@ -1441,7 +1504,7 @@ fn visit_stages(
                         }
                         AsciiFastPath::Gpt2ByteLevel => gpt2_bytelevel_ascii_next_safe(bytes, pos),
                         AsciiFastPath::None => None,
-                    }
+                    })
                     .or_else(|| scan_utf8_fast_path(*fast_ascii, text, pos));
                     if let Some(end) = scanned {
                         if !emit(pos, end) {
@@ -1467,30 +1530,59 @@ fn visit_stages(
                                     pos = next;
                                 }
                             }
-                            _ => {
+                            Ok(None) => {
                                 if *isolated_gaps && !emit(pos, bytes.len()) {
                                     return false;
                                 }
                                 return true;
+                            }
+                            Err(_) => {
+                                let next = text.ceil_char_boundary(pos + 1);
+                                if !emit(pos, next) {
+                                    return false;
+                                }
+                                pos = next;
                             }
                         }
                     }
                 }
                 return true;
             }
-            for mat in regex.find_iter(text) {
-                let Ok(m) = mat else {
-                    break;
-                };
-                if m.start() > pos && *isolated_gaps && !emit(pos, m.start()) {
-                    return false;
+            while pos < bytes.len() {
+                match regex.find_from_pos(text, pos) {
+                    Ok(Some(m)) => {
+                        if m.start() > pos && *isolated_gaps && !emit(pos, m.start()) {
+                            return false;
+                        }
+                        if m.end() > m.start() {
+                            if !emit(m.start(), m.end()) {
+                                return false;
+                            }
+                            pos = m.end();
+                        } else {
+                            let next = text.ceil_char_boundary(pos + 1);
+                            if *isolated_gaps && !emit(pos, next) {
+                                return false;
+                            }
+                            pos = next;
+                        }
+                    }
+                    Ok(None) => {
+                        if *isolated_gaps && !emit(pos, bytes.len()) {
+                            return false;
+                        }
+                        return true;
+                    }
+                    Err(_) => {
+                        let next = text.ceil_char_boundary(pos + 1);
+                        if !emit(pos, next) {
+                            return false;
+                        }
+                        pos = next;
+                    }
                 }
-                if m.end() > m.start() && !emit(m.start(), m.end()) {
-                    return false;
-                }
-                pos = m.end();
             }
-            !(pos < bytes.len() && *isolated_gaps && !emit(pos, bytes.len()))
+            true
         }
     }
 }
@@ -1529,6 +1621,9 @@ fn parse_bytelevel_pretokenizer(pt: &RawPreTokenizer) -> Result<Option<Vec<PreTo
             saw_bytelevel = true;
         }
         "Sequence" => {
+            if pt.pretokenizers.len() > 16 {
+                return Ok(None);
+            }
             for (idx, sub) in pt.pretokenizers.iter().enumerate() {
                 let is_last = idx + 1 == pt.pretokenizers.len();
                 match sub.kind.as_str() {

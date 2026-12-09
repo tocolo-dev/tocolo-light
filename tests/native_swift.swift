@@ -29,8 +29,19 @@ let s2 = try stream.push(" world")
 precondition(s2 == 2)
 let sTotal = try stream.tokens()
 precondition(sTotal == 2)
+let sCost = try stream.costJson()
+precondition(sCost.contains("\"total_usd\""))
 let sFinish = try stream.finishJson()
 precondition(sFinish.contains("\"tokens\":2"))
+
+let custom = try Counter.fromTokenizerBytes(
+    name: "custom-swift",
+    format: "tiktoken",
+    data: Data("aGVsbG8= 0\nIHdvcmxk 1\n".utf8),
+    pattern: #"\s*\S+"#
+)
+let nCustom = try custom.textTokens("hello world")
+precondition(nCustom == 2)
 
 let pool = try CounterPool(cache: ".")
 let pooled = try pool.open(model: "gpt-4o", exactText: true)
@@ -38,8 +49,23 @@ let nPooled = try pooled.textTokens("hello world")
 precondition(nPooled == 2)
 let emptyBatch = try pooled.textBatch([])
 precondition(emptyBatch.isEmpty)
+let poolCmp = try pool.compareJson(#"{"models":["gpt-4o","claude-opus-5-5"],"text":"hello"}"#)
+precondition(poolCmp.contains("gpt-4o"))
 let samp = try pooled.countJson(#"{"op":"estimate_sampled","text":"hello world"}"#)
 precondition(samp.contains("\"tokens\":2"))
+
+// Concurrent read verification under RWLock + Sendable.
+let group = DispatchGroup()
+let q = DispatchQueue.global(qos: .userInitiated)
+for _ in 0..<8 {
+    group.enter()
+    q.async {
+        defer { group.leave() }
+        let n = (try? pooled.textTokens("hello world")) ?? 0
+        precondition(n == 2)
+    }
+}
+group.wait()
 
 var caughtUnknown = false
 do {

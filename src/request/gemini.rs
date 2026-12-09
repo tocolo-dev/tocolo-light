@@ -1,10 +1,19 @@
 //! Google Gen AI SDK `generateContent` request accounting (text, tools, schemas, inline media).
-use crate::request::{ContentPart, CountBreakdown, Request, RequestCount, count_part};
+use crate::request::{
+    ContentPart, CountBreakdown, Request, RequestCount, count_part, decode_base64_relaxed,
+};
 use crate::{Backend, Count, Counter, Detail, Error, Quality};
-use base64::Engine as _;
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::BTreeMap;
+
+fn de_null_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    T: Default + Deserialize<'de>,
+    D: serde::Deserializer<'de>,
+{
+    Ok(Option::<T>::deserialize(deserializer)?.unwrap_or_default())
+}
 
 /// Google Gemini `generateContent` JSON request payload.
 #[derive(Debug, Deserialize)]
@@ -26,12 +35,26 @@ struct Content {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-enum Part {
-    Text(String),
-    FunctionCall(Call),
-    FunctionResponse(Response),
-    InlineData(Blob),
-    FileData(#[allow(dead_code)] Value),
+struct Part {
+    #[serde(default)]
+    text: Option<String>,
+    #[serde(default)]
+    function_call: Option<Call>,
+    #[serde(default)]
+    function_response: Option<Response>,
+    #[serde(default)]
+    inline_data: Option<Blob>,
+    #[serde(default)]
+    file_data: Option<Value>,
+    #[serde(default)]
+    #[allow(dead_code)]
+    thought: Option<bool>,
+    #[serde(default)]
+    #[allow(dead_code)]
+    thought_signature: Option<String>,
+    #[serde(default)]
+    #[allow(dead_code)]
+    video_metadata: Option<Value>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -44,13 +67,14 @@ struct Blob {
 #[derive(Debug, Deserialize)]
 struct Call {
     name: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_null_default")]
     args: BTreeMap<String, Value>,
 }
 
 #[derive(Debug, Deserialize)]
 struct Response {
     name: String,
+    #[serde(default, deserialize_with = "de_null_default")]
     response: BTreeMap<String, Value>,
 }
 
@@ -162,6 +186,23 @@ fn json_schema_strings<'a>(schema: &'a Value, out: &mut Vec<&'a str>) {
     }
 }
 
+pub(crate) fn count_tool_call_tokens(
+    counter: &Counter,
+    call: &crate::request::ToolCall,
+) -> Result<u64, Error> {
+    let mut n = counter.text_tokens(&call.name)?;
+    if let Ok(val) = serde_json::from_str::<Value>(&call.arguments) {
+        let mut strs = Vec::new();
+        value_strings(&val, &mut strs);
+        for s in strs {
+            n = n.saturating_add(counter.text_tokens(s)?);
+        }
+    } else {
+        n = n.saturating_add(counter.text_tokens(&call.arguments)?);
+    }
+    Ok(n)
+}
+
 pub(crate) fn count_canonical(counter: &Counter, request: &Request) -> Result<RequestCount, Error> {
     if request.messages.is_empty() && request.system.is_none() {
         return Err(Error::Invalid("empty contents".into()));
@@ -178,19 +219,16 @@ pub(crate) fn count_canonical(counter: &Counter, request: &Request) -> Result<Re
             count_part(counter, part, &mut breakdown, &mut warnings)?;
         }
         for call in &msg.tool_calls {
-            breakdown.tools += counter.text_tokens(&call.name)?;
-            if let Ok(val) = serde_json::from_str::<Value>(&call.arguments) {
-                let mut strs = Vec::new();
-                value_strings(&val, &mut strs);
-                for s in strs {
-                    breakdown.tools += counter.text_tokens(s)?;
-                }
-            } else {
-                breakdown.tools += counter.text_tokens(&call.arguments)?;
-            }
+            breakdown.tools = breakdown
+                .tools
+                .checked_add(count_tool_call_tokens(counter, call)?)
+                .ok_or_else(|| Error::Invalid("request token count exceeds u64".into()))?;
         }
         if let Some(reasoning) = &msg.reasoning_content {
-            breakdown.text += counter.text_tokens(reasoning)?;
+            breakdown.text = breakdown
+                .text
+                .checked_add(counter.text_tokens(reasoning)?)
+                .ok_or_else(|| Error::Invalid("request token count exceeds u64".into()))?;
         }
     }
     if !request.tools.is_empty() {
@@ -221,7 +259,7 @@ pub(crate) fn count_canonical(counter: &Counter, request: &Request) -> Result<Re
         }
     }
     Ok(RequestCount {
-        total: breakdown.total(),
+        total: breakdown.checked_total()?,
         quality: Quality::Estimate,
         method: format!(
             "google_genai/local_count_d4c3c9ef/{}",
@@ -271,50 +309,68 @@ impl Counter {
             if content
                 .role
                 .as_deref()
-                .is_some_and(|r| !matches!(r, "user" | "model" | "system"))
+                .is_some_and(|r| !matches!(r, "user" | "model" | "system" | "function"))
             {
                 return Err(Error::Invalid("unknown Gemini role".into()));
             }
             for part in &content.parts {
-                match part {
-                    Part::Text(s) => text_items.push(s.as_str()),
-                    Part::FunctionCall(c) => {
-                        tool_items.push(c.name.as_str());
-                        object_strings(c.args.iter(), &mut tool_items);
-                    }
-                    Part::FunctionResponse(r) => {
-                        tool_items.push(r.name.as_str());
-                        object_strings(r.response.iter(), &mut tool_items);
-                    }
-                    Part::InlineData(blob) => {
-                        let bytes = base64::engine::general_purpose::STANDARD
-                            .decode(blob.data.trim())
-                            .map_err(|e| {
-                                Error::Invalid(format!("invalid inlineData base64: {e}"))
-                            })?;
-                        let mime = blob.mime_type.as_str();
-                        let part = if mime.starts_with("image/") {
-                            ContentPart::ImageBytes {
-                                data: bytes,
-                                detail: Detail::Auto,
-                            }
-                        } else if mime == "application/pdf" {
-                            ContentPart::PdfBytes { data: bytes }
-                        } else if mime == "audio/wav" || mime == "audio/x-wav" {
-                            ContentPart::WavBytes { data: bytes }
-                        } else {
-                            return Err(Error::Unsupported(format!(
-                                "unsupported Gemini inlineData mimeType {mime}"
-                            )));
-                        };
-                        count_part(self, &part, &mut breakdown, &mut warnings)?;
-                    }
-                    Part::FileData(_) => {
-                        return Err(Error::Unsupported(
-                            "Gemini fileData URIs cannot be fetched offline; pass inlineData bytes"
-                                .into(),
-                        ));
-                    }
+                let mut recognized = false;
+                if let Some(s) = part.text.as_deref() {
+                    text_items.push(s);
+                    recognized = true;
+                }
+                if let Some(c) = &part.function_call {
+                    tool_items.push(c.name.as_str());
+                    object_strings(c.args.iter(), &mut tool_items);
+                    recognized = true;
+                }
+                if let Some(r) = &part.function_response {
+                    tool_items.push(r.name.as_str());
+                    object_strings(r.response.iter(), &mut tool_items);
+                    recognized = true;
+                }
+                if let Some(blob) = &part.inline_data {
+                    let bytes = decode_base64_relaxed(&blob.data)?;
+                    let mime = blob.mime_type.trim().to_ascii_lowercase();
+                    let cp = if mime.starts_with("image/") {
+                        ContentPart::ImageBytes {
+                            data: bytes,
+                            detail: Detail::Auto,
+                        }
+                    } else if mime == "application/pdf" {
+                        ContentPart::PdfBytes { data: bytes }
+                    } else if mime == "audio/wav" || mime == "audio/x-wav" {
+                        ContentPart::WavBytes { data: bytes }
+                    } else if matches!(
+                        mime.as_str(),
+                        "audio/mp3" | "audio/mpeg" | "audio/flac" | "audio/ogg" | "audio/opus"
+                    ) {
+                        ContentPart::AudioBytes { data: bytes }
+                    } else if mime.starts_with("text/") {
+                        let text = String::from_utf8(bytes).map_err(|e| {
+                            Error::Invalid(format!("non-UTF-8 text inlineData: {e}"))
+                        })?;
+                        ContentPart::Text { text }
+                    } else {
+                        return Err(Error::Unsupported(format!(
+                            "unsupported Gemini inlineData mimeType {}",
+                            blob.mime_type
+                        )));
+                    };
+                    count_part(self, &cp, &mut breakdown, &mut warnings)?;
+                    recognized = true;
+                }
+                if part.file_data.is_some() {
+                    return Err(Error::Unsupported(
+                        "Gemini fileData URIs cannot be fetched offline; pass inlineData bytes"
+                            .into(),
+                    ));
+                }
+                if !recognized {
+                    return Err(Error::Invalid(
+                        "Gemini part must contain text, functionCall, functionResponse, or inlineData"
+                            .into(),
+                    ));
                 }
             }
         }
@@ -342,7 +398,7 @@ impl Counter {
             breakdown.response_format += self.text_tokens(t)?;
         }
         Ok(RequestCount {
-            total: breakdown.total(),
+            total: breakdown.checked_total()?,
             quality: Quality::Estimate,
             method: format!("google_genai/local_count_d4c3c9ef/{}", self.text_method()),
             breakdown,

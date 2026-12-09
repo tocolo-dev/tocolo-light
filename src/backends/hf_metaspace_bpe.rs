@@ -44,7 +44,7 @@ impl PrecompiledCharsmap {
             return Err(Error::Artifact("truncated precompiled_charsmap".into()));
         }
         let trie_bytes = u32::from_le_bytes(raw[..4].try_into().unwrap()) as usize;
-        if !trie_bytes.is_multiple_of(4) || 4 + trie_bytes > raw.len() {
+        if !trie_bytes.is_multiple_of(4) || trie_bytes > raw.len() - 4 {
             return Err(Error::Artifact(
                 "malformed precompiled_charsmap trie".into(),
             ));
@@ -729,6 +729,16 @@ impl MetaspaceBpe {
                     } else {
                         let base = seg_start + rs;
                         self.for_each_streaming_chunk(&text[base..seg_start + re], |s, e| {
+                            let rem = budget - *tokens;
+                            let max_eager = usize::try_from(rem.saturating_mul(16))
+                                .unwrap_or(usize::MAX)
+                                .max(4096);
+                            if e - s > max_eager {
+                                *hit = true;
+                                cont = false;
+                                *cut = base + s;
+                                return false;
+                            }
                             let ct = self.count_raw_chunk(&text[base + s..base + e]);
                             if *tokens + ct <= budget {
                                 *tokens += ct;
@@ -1125,7 +1135,7 @@ impl MetaspaceBpe {
                 heap.push(Reverse((rank, i as u32, mid)));
             }
         }
-        while let Some(Reverse((_, pos, new_id))) = heap.pop() {
+        while let Some(Reverse((pop_rank, pos, new_id))) = heap.pop() {
             let p = pos as usize;
             if !syms[p].alive {
                 continue;
@@ -1141,7 +1151,7 @@ impl MetaspaceBpe {
             if self
                 .merges
                 .get(syms[p].id, syms[np].id)
-                .is_none_or(|(_, mid)| mid != new_id)
+                .is_none_or(|(r, mid)| r != pop_rank || mid != new_id)
             {
                 continue;
             }
@@ -1816,10 +1826,44 @@ fn push_sym(
 }
 
 pub(crate) fn parse_norm_steps(norm: &RawNorm, out: &mut Vec<NormStep>) -> Result<bool, Error> {
+    const MAX_NORM_STEPS: usize = 32;
+    const MAX_NORM_EXPANSION: usize = 64;
+    let mut expansion = 1usize;
+    parse_norm_steps_bounded(
+        norm,
+        out,
+        0,
+        &mut expansion,
+        MAX_NORM_STEPS,
+        MAX_NORM_EXPANSION,
+    )
+}
+
+fn parse_norm_steps_bounded(
+    norm: &RawNorm,
+    out: &mut Vec<NormStep>,
+    depth: usize,
+    expansion: &mut usize,
+    max_steps: usize,
+    max_expansion: usize,
+) -> Result<bool, Error> {
+    if depth > 16 || out.len() >= max_steps {
+        return Ok(false);
+    }
     match norm.kind.as_str() {
         "Sequence" => {
+            if norm.normalizers.len() > max_steps {
+                return Ok(false);
+            }
             for sub in &norm.normalizers {
-                if !parse_norm_steps(sub, out)? {
+                if !parse_norm_steps_bounded(
+                    sub,
+                    out,
+                    depth + 1,
+                    expansion,
+                    max_steps,
+                    max_expansion,
+                )? {
                     return Ok(false);
                 }
             }
@@ -1831,6 +1875,17 @@ pub(crate) fn parse_norm_steps(norm: &RawNorm, out: &mut Vec<NormStep>) -> Resul
             };
             let to = norm.content.clone().unwrap_or_default();
             if let Some(ref s) = pat.string {
+                // Reject empty-string replacement or exponential amplification chains (e.g. 35× "a" -> "aa").
+                if s.is_empty() {
+                    return Ok(false);
+                }
+                if to.len() > s.len() {
+                    let factor = to.len().div_ceil(s.len());
+                    *expansion = expansion.saturating_mul(factor);
+                    if *expansion > max_expansion {
+                        return Ok(false);
+                    }
+                }
                 out.push(NormStep::ReplaceString {
                     from: s.clone(),
                     to,
@@ -1840,6 +1895,9 @@ pub(crate) fn parse_norm_steps(norm: &RawNorm, out: &mut Vec<NormStep>) -> Resul
                 let Ok(regex) = Regex::new(r) else {
                     return Ok(false);
                 };
+                if to.len() > 64 {
+                    return Ok(false);
+                }
                 out.push(NormStep::ReplaceRegex { regex, to });
                 Ok(true)
             } else {
@@ -1850,6 +1908,9 @@ pub(crate) fn parse_norm_steps(norm: &RawNorm, out: &mut Vec<NormStep>) -> Resul
             let Some(ref p) = norm.prepend else {
                 return Ok(false);
             };
+            if p.len() > 64 {
+                return Ok(false);
+            }
             out.push(NormStep::Prepend(p.clone()));
             Ok(true)
         }

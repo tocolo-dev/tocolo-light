@@ -18,7 +18,7 @@ module Lexcount
     @cache = {}
 
     def self.load(library = nil)
-      path = library || ENV["LEXCOUNT_LIBRARY"] || ENV["LEXCOUNT_LIB"] || default_library_path
+      path = [library, ENV["LEXCOUNT_LIBRARY"], ENV["LEXCOUNT_LIB"]].find { |v| v && !v.to_s.empty? } || default_library_path
       path = File.expand_path(path) if File.exist?(path)
       @cache_mutex.synchronize do
         return @cache[path] if @cache.key?(path)
@@ -32,9 +32,13 @@ module Lexcount
           _lib: lib,
           abi_version: abi_fn,
           open: Fiddle::Function.new(lib["lexcount_v2_open"], [Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP, -Fiddle::TYPE_CHAR, Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
+          open_artifact: Fiddle::Function.new(lib["lexcount_v2_open_artifact"], [Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP, Fiddle::TYPE_SIZE_T, -Fiddle::TYPE_CHAR, Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
+          open_tokenizer_bytes: Fiddle::Function.new(lib["lexcount_v2_open_tokenizer_bytes"], [Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP, Fiddle::TYPE_SIZE_T, Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
+          open_tokenizer_file: Fiddle::Function.new(lib["lexcount_v2_open_tokenizer_file"], [Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
           close: Fiddle::Function.new(lib["lexcount_v2_close"], [Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOID),
           counter_info: Fiddle::Function.new(lib["lexcount_v2_counter_info"], [Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
           count: Fiddle::Function.new(lib["lexcount_v2_count"], [Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
+          media: Fiddle::Function.new(lib["lexcount_v2_media"], [Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP, Fiddle::TYPE_SIZE_T, Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
           text_tokens: Fiddle::Function.new(lib["lexcount_v2_text_tokens"], [Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP, Fiddle::TYPE_SIZE_T, Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
           text_batch: Fiddle::Function.new(lib["lexcount_v2_text_batch"], [Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP, Fiddle::TYPE_SIZE_T, Fiddle::TYPE_VOIDP, Fiddle::TYPE_SIZE_T, Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
           compare: Fiddle::Function.new(lib["lexcount_v2_compare"], [Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
@@ -65,12 +69,12 @@ module Lexcount
     end
 
     def self.default_library_path
-      ext = case RbConfig::CONFIG["host_os"]
-            when /darwin/ then "dylib"
-            when /mswin|mingw|cygwin/ then "dll"
-            else "so"
-            end
-      File.expand_path("../../../target/release/liblexcount.#{ext}", __dir__)
+      name = case RbConfig::CONFIG["host_os"]
+             when /darwin/ then "liblexcount.dylib"
+             when /mswin|mingw|cygwin/ then "lexcount.dll"
+             else "liblexcount.so"
+             end
+      File.expand_path("../../../target/release/#{name}", __dir__)
     end
 
     def self.read_json(api, ptr)
@@ -94,12 +98,14 @@ module Lexcount
       read_json(api, ptr)
     end
 
-    def self.compare_payload(models, input_key, value, cache:, exact_text:, output_tokens:, sort_by_cost:, only_fitting:, prices:)
+    def self.compare_payload(models, input_key, value, cache:, exact_text:, output_tokens:, cache_read_tokens:, batch_pricing:, sort_by_cost:, only_fitting:, prices:)
       body = {
         models: models.to_a,
         input_key => value,
         exact_text: exact_text,
         output_tokens: output_tokens,
+        cache_read_tokens: cache_read_tokens,
+        batch_pricing: batch_pricing,
         sort_by_cost: sort_by_cost,
         only_fitting: only_fitting,
         prices: prices
@@ -166,15 +172,15 @@ module Lexcount
     Native.read_json(api, api[:artifacts].call)
   end
 
-  def self.compare_text(models, text, cache: nil, exact_text: false, output_tokens: 0, sort_by_cost: false, only_fitting: false, prices: nil, library: nil)
+  def self.compare_text(models, text, cache: nil, exact_text: false, output_tokens: 0, cache_read_tokens: 0, batch_pricing: false, sort_by_cost: false, only_fitting: false, prices: nil, library: nil)
     api = Native.load(library)
-    payload = Native.compare_payload(models, :text, text.encode("UTF-8"), cache: cache, exact_text: exact_text, output_tokens: output_tokens, sort_by_cost: sort_by_cost, only_fitting: only_fitting, prices: prices)
+    payload = Native.compare_payload(models, :text, text.encode("UTF-8"), cache: cache, exact_text: exact_text, output_tokens: output_tokens, cache_read_tokens: cache_read_tokens, batch_pricing: batch_pricing, sort_by_cost: sort_by_cost, only_fitting: only_fitting, prices: prices)
     Native.read_json(api, api[:compare].call(payload))
   end
 
-  def self.compare_request(models, request, cache: nil, exact_text: false, output_tokens: 0, sort_by_cost: false, only_fitting: false, prices: nil, library: nil)
+  def self.compare_request(models, request, cache: nil, exact_text: false, output_tokens: 0, cache_read_tokens: 0, batch_pricing: false, sort_by_cost: false, only_fitting: false, prices: nil, library: nil)
     api = Native.load(library)
-    payload = Native.compare_payload(models, :request, request, cache: cache, exact_text: exact_text, output_tokens: output_tokens, sort_by_cost: sort_by_cost, only_fitting: only_fitting, prices: prices)
+    payload = Native.compare_payload(models, :request, request, cache: cache, exact_text: exact_text, output_tokens: output_tokens, cache_read_tokens: cache_read_tokens, batch_pricing: batch_pricing, sort_by_cost: sort_by_cost, only_fitting: only_fitting, prices: prices)
     Native.read_json(api, api[:compare].call(payload))
   end
 
@@ -230,6 +236,76 @@ module Lexcount
 
     def self.open(model, cache: nil, exact_text: false, library: nil)
       counter = new(model, cache: cache, exact_text: exact_text, library: library)
+      return counter unless block_given?
+
+      begin
+        yield counter
+      ensure
+        counter.close
+      end
+    end
+
+    def self.from_artifact_bytes(model, data, exact_text: false, library: nil)
+      api = Native.load(library)
+      m = Native.cstr(model, "model")
+      bytes = data.b
+      out = Fiddle::Pointer.malloc(Fiddle::SIZEOF_VOIDP)
+      handle = begin
+        err = api[:open_artifact].call(m, bytes.empty? ? Fiddle::NULL : Fiddle::Pointer[bytes], bytes.bytesize, exact_text ? 1 : 0, out)
+        Native.check_err(api, err)
+        Fiddle::Pointer.new(out[0, Fiddle::SIZEOF_VOIDP].unpack1(Native::VOIDP_PACK))
+      ensure
+        Fiddle.free(out)
+      end
+      counter = new(model, _api: api, _handle: handle)
+      return counter unless block_given?
+
+      begin
+        yield counter
+      ensure
+        counter.close
+      end
+    end
+
+    def self.from_tokenizer_bytes(name, format, data, pattern: nil, library: nil)
+      api = Native.load(library)
+      n = Native.cstr(name, "name")
+      f = Native.cstr(format, "format")
+      p = pattern ? Native.cstr(pattern, "pattern") : Fiddle::NULL
+      bytes = data.b
+      out = Fiddle::Pointer.malloc(Fiddle::SIZEOF_VOIDP)
+      handle = begin
+        err = api[:open_tokenizer_bytes].call(n, f, p, bytes.empty? ? Fiddle::NULL : Fiddle::Pointer[bytes], bytes.bytesize, out)
+        Native.check_err(api, err)
+        Fiddle::Pointer.new(out[0, Fiddle::SIZEOF_VOIDP].unpack1(Native::VOIDP_PACK))
+      ensure
+        Fiddle.free(out)
+      end
+      counter = new(name, _api: api, _handle: handle)
+      return counter unless block_given?
+
+      begin
+        yield counter
+      ensure
+        counter.close
+      end
+    end
+
+    def self.from_tokenizer_file(name, format, path, pattern: nil, library: nil)
+      api = Native.load(library)
+      n = Native.cstr(name, "name")
+      f = Native.cstr(format, "format")
+      p = pattern ? Native.cstr(pattern, "pattern") : Fiddle::NULL
+      fp = Native.cstr(path, "path")
+      out = Fiddle::Pointer.malloc(Fiddle::SIZEOF_VOIDP)
+      handle = begin
+        err = api[:open_tokenizer_file].call(n, f, p, fp, out)
+        Native.check_err(api, err)
+        Fiddle::Pointer.new(out[0, Fiddle::SIZEOF_VOIDP].unpack1(Native::VOIDP_PACK))
+      ensure
+        Fiddle.free(out)
+      end
+      counter = new(name, _api: api, _handle: handle)
       return counter unless block_given?
 
       begin
@@ -383,6 +459,22 @@ module Lexcount
       count({ op: "cost", usage: usage, prices: prices })
     end
 
+    def image_bytes(data, detail: "auto")
+      media_bytes(data, { op: "image", detail: detail })
+    end
+
+    def wav_bytes(data, direction)
+      media_bytes(data, { op: "wav", direction: direction })
+    end
+
+    def audio_bytes(data, direction, allow_resample: false)
+      media_bytes(data, { op: "audio", direction: direction, allow_resample: allow_resample })
+    end
+
+    def pdf_bytes(data)
+      media_bytes(data, { op: "pdf" })
+    end
+
     def stream
       ptr = with_handle do |h|
         out = Fiddle::Pointer.malloc(Fiddle::SIZEOF_VOIDP)
@@ -404,6 +496,15 @@ module Lexcount
     end
 
     private
+
+    def media_bytes(data, options)
+      bytes = data.b
+      opts = Native.cstr(JSON.generate(options), "options")
+      with_handle do |h|
+        ptr = bytes.empty? ? Fiddle::NULL : Fiddle::Pointer[bytes]
+        Native.read_json(@api, @api[:media].call(h, ptr, bytes.bytesize, opts))
+      end
+    end
 
     def sample_options(max_relative_error, window_bytes, min_strata, max_strata, max_sample_fraction)
       {
@@ -446,13 +547,13 @@ module Lexcount
       Counter.new(model, _api: @api, _handle: ptr)
     end
 
-    def compare_text(models, text, exact_text: false, output_tokens: 0, sort_by_cost: false, only_fitting: false, prices: nil)
-      payload = Native.compare_payload(models, :text, text.encode("UTF-8"), cache: nil, exact_text: exact_text, output_tokens: output_tokens, sort_by_cost: sort_by_cost, only_fitting: only_fitting, prices: prices)
+    def compare_text(models, text, exact_text: false, output_tokens: 0, cache_read_tokens: 0, batch_pricing: false, sort_by_cost: false, only_fitting: false, prices: nil)
+      payload = Native.compare_payload(models, :text, text.encode("UTF-8"), cache: nil, exact_text: exact_text, output_tokens: output_tokens, cache_read_tokens: cache_read_tokens, batch_pricing: batch_pricing, sort_by_cost: sort_by_cost, only_fitting: only_fitting, prices: prices)
       with_handle { |h| Native.read_json(@api, @api[:pool_compare].call(h, payload)) }
     end
 
-    def compare_request(models, request, exact_text: false, output_tokens: 0, sort_by_cost: false, only_fitting: false, prices: nil)
-      payload = Native.compare_payload(models, :request, request, cache: nil, exact_text: exact_text, output_tokens: output_tokens, sort_by_cost: sort_by_cost, only_fitting: only_fitting, prices: prices)
+    def compare_request(models, request, exact_text: false, output_tokens: 0, cache_read_tokens: 0, batch_pricing: false, sort_by_cost: false, only_fitting: false, prices: nil)
+      payload = Native.compare_payload(models, :request, request, cache: nil, exact_text: exact_text, output_tokens: output_tokens, cache_read_tokens: cache_read_tokens, batch_pricing: batch_pricing, sort_by_cost: sort_by_cost, only_fitting: only_fitting, prices: prices)
       with_handle { |h| Native.read_json(@api, @api[:pool_compare].call(h, payload)) }
     end
   end

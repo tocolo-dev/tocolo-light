@@ -42,8 +42,17 @@ Lexcount::Counter.open("gpt-4o", exact_text: true) do |c|
   end
 end
 
-cmp = Lexcount.compare_text(["gpt-4o", "claude-opus-5-5"], "hello world", sort_by_cost: true)
+cmp = Lexcount.compare_text(["gpt-4o", "claude-opus-5-5"], "hello world", cache_read_tokens: 1, batch_pricing: true, sort_by_cost: true)
 assert(cmp.length == 2 && cmp.all? { |r| r["tokens"] > 0 })
+
+Lexcount::Counter.from_tokenizer_bytes("custom-rb", "tiktoken", "aGVsbG8= 0\nIHdvcmxk 1\n", pattern: '\s*\S+') do |custom|
+  assert(custom.text("hello world")["tokens"] == 2)
+end
+
+png = File.binread(File.expand_path("fixtures/square.png", __dir__))
+Lexcount::Counter.open("gpt-4o", exact_text: true) do |c|
+  assert(c.image_bytes(png, detail: "low")["tokens"] == 85)
+end
 
 pool = Lexcount::CounterPool.new(".")
 pc = pool.open("gpt-4o", exact_text: true)

@@ -1,9 +1,25 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import {
+  closeSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  readSync,
+  renameSync,
+  statSync,
+  unlinkSync,
+  writeSync,
+} from 'node:fs';
 import { join } from 'node:path';
 import { artifacts, modelInfo } from './index.js';
 
+const BUNDLE_MAGIC = Buffer.from('LXCB0001', 'ascii');
 const HF_PREFIX = 'https://huggingface.co/';
+const TEMP_PREFIX = '.lexcount-tmp-';
+const CHUNK_SIZE = 65_536;
+const MAX_REDIRECTS = 5;
 
 function artifactDownloadUrl(repo, pin) {
   if (pin.url) return pin.url;
@@ -21,10 +37,63 @@ function resolvePin(model, { library } = {}) {
 }
 
 function verifyFile(path, expectedBytes, expectedSha) {
-  const st = statSync(path, { throwIfNoEntry: false });
-  if (!st || !st.isFile()) return false;
-  const data = readFileSync(path);
-  return data.byteLength === expectedBytes && createHash('sha256').update(data).digest('hex') === expectedSha;
+  const st = lstatSync(path, { throwIfNoEntry: false });
+  if (!st || !st.isFile() || st.size !== expectedBytes) return false;
+  const hash = createHash('sha256');
+  const buf = Buffer.allocUnsafe(CHUNK_SIZE);
+  const fd = openSync(path, 'r');
+  let total = 0;
+  try {
+    while (true) {
+      const n = readSync(fd, buf, 0, buf.length, null);
+      if (n === 0) break;
+      total += n;
+      if (total > expectedBytes) return false;
+      hash.update(buf.subarray(0, n));
+    }
+  } finally {
+    closeSync(fd);
+  }
+  return total === expectedBytes && hash.digest('hex') === expectedSha;
+}
+
+function makeTempPath(cacheDir) {
+  return join(cacheDir, `${TEMP_PREFIX}${process.pid}-${randomBytes(8).toString('hex')}`);
+}
+
+async function fetchHttpsSafe(url, headers) {
+  let currentUrl = url;
+  const currentHeaders = { ...headers };
+  const deadline = Date.now() + 60_000;
+  for (let hops = 0; hops <= MAX_REDIRECTS; hops++) {
+    const parsed = new URL(currentUrl);
+    if (parsed.protocol !== 'https:') {
+      throw new Error(`refusing non-HTTPS URL: ${parsed.protocol}`);
+    }
+    const remainingMs = Math.max(1_000, deadline - Date.now());
+    const resp = await fetch(currentUrl, {
+      headers: currentHeaders,
+      redirect: 'manual',
+      signal: AbortSignal.timeout(remainingMs),
+    });
+    if (resp.status >= 300 && resp.status < 400) {
+      const loc = resp.headers.get('location');
+      if (!loc) throw new Error(`redirect HTTP ${resp.status} missing Location header`);
+      if (hops === MAX_REDIRECTS) throw new Error('too many redirects');
+      const next = new URL(loc, currentUrl);
+      if (next.protocol !== 'https:') {
+        throw new Error(`refusing non-HTTPS redirect to ${next.protocol}`);
+      }
+      if (next.host.toLowerCase() !== parsed.host.toLowerCase()) {
+        delete currentHeaders.Authorization;
+      }
+      await resp.body?.cancel().catch(() => {});
+      currentUrl = next.toString();
+      continue;
+    }
+    return resp;
+  }
+  throw new Error('too many redirects');
 }
 
 export function cacheStatus(model, cacheDir, { library } = {}) {
@@ -47,32 +116,77 @@ export async function installTokenizer(model, cacheDir, { file, token, library }
   const dest = join(cacheDir, pin.sha256);
   if (verifyFile(dest, pin.bytes, pin.sha256)) return dest;
 
-  let raw;
-  if (file) {
-    raw = readFileSync(file);
-  } else {
-    const url = artifactDownloadUrl(repo, pin);
-    if (!url) {
-      throw new Error(`${repo} has no public download URL; supply { file } to install from a local artifact`);
-    }
-    const headers = { 'User-Agent': 'lexcount-node-cache' };
-    const auth = token ?? process.env.HF_TOKEN;
-    if (auth && url.startsWith(HF_PREFIX)) headers.Authorization = `Bearer ${auth}`;
-    const resp = await fetch(url, { headers });
-    if (!resp.ok) throw new Error(`download failed for ${repo}: HTTP ${resp.status}`);
-    raw = Buffer.from(await resp.arrayBuffer());
-  }
-
-  const actualSha = createHash('sha256').update(raw).digest('hex');
-  if (raw.byteLength !== pin.bytes || actualSha !== pin.sha256) {
-    throw new Error(`checksum mismatch for ${repo}: expected ${pin.bytes} bytes (${pin.sha256}), got ${raw.byteLength} bytes (${actualSha})`);
-  }
-
-  const tmp = join(cacheDir, `.lexcount-${process.pid}-${randomBytes(8).toString('hex')}.tmp`);
+  const tmp = makeTempPath(cacheDir);
+  const hash = createHash('sha256');
+  let total = 0;
+  let outFd = null;
   try {
-    writeFileSync(tmp, raw, { flag: 'wx' });
+    outFd = openSync(tmp, 'wx');
+    if (file) {
+      const st = statSync(file);
+      if (st.size !== pin.bytes) {
+        throw new Error(`length mismatch for ${repo}: expected ${pin.bytes} bytes, got ${st.size}`);
+      }
+      const srcFd = openSync(file, 'r');
+      const buf = Buffer.allocUnsafe(CHUNK_SIZE);
+      try {
+        while (true) {
+          const n = readSync(srcFd, buf, 0, buf.length, null);
+          if (n === 0) break;
+          total += n;
+          if (total > pin.bytes) {
+            throw new Error(`file size exceeded pinned ${pin.bytes} bytes for ${repo}`);
+          }
+          const slice = buf.subarray(0, n);
+          hash.update(slice);
+          writeSync(outFd, slice);
+        }
+      } finally {
+        closeSync(srcFd);
+      }
+    } else {
+      const url = artifactDownloadUrl(repo, pin);
+      if (!url) {
+        throw new Error(`${repo} has no public download URL; supply { file } to install from a local artifact`);
+      }
+      const headers = { 'User-Agent': 'lexcount-node-cache' };
+      const auth = token !== undefined ? token : process.env.HF_TOKEN;
+      if (auth && url.startsWith(HF_PREFIX)) {
+        if (/[\r\n]/.test(auth)) throw new Error('HF_TOKEN must not contain newline characters');
+        headers.Authorization = `Bearer ${auth}`;
+      }
+      const resp = await fetchHttpsSafe(url, headers);
+      if (!resp.ok) throw new Error(`download failed for ${repo}: HTTP ${resp.status}`);
+      if (!resp.body) throw new Error(`empty response body for ${repo}`);
+      const reader = resp.body.getReader();
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          total += value.byteLength;
+          if (total > pin.bytes) {
+            await reader.cancel().catch(() => {});
+            throw new Error(`download size exceeded pinned ${pin.bytes} bytes for ${repo}`);
+          }
+          hash.update(value);
+          writeSync(outFd, value);
+        }
+      } finally {
+        reader.releaseLock();
+      }
+    }
+    closeSync(outFd);
+    outFd = null;
+
+    const actualSha = hash.digest('hex');
+    if (total !== pin.bytes || actualSha !== pin.sha256) {
+      throw new Error(`checksum mismatch for ${repo}: expected ${pin.bytes} bytes (${pin.sha256}), got ${total} bytes (${actualSha})`);
+    }
     renameSync(tmp, dest);
   } catch (err) {
+    if (outFd !== null) {
+      try { closeSync(outFd); } catch {}
+    }
     try { unlinkSync(tmp); } catch {}
     throw err;
   }
@@ -86,7 +200,7 @@ export function verifyCache(cacheDir, { library } = {}) {
   const orphaned = [];
   if (existsSync(cacheDir)) {
     for (const entry of readdirSync(cacheDir, { withFileTypes: true })) {
-      if (!entry.isFile()) continue;
+      if (entry.isSymbolicLink() || !entry.isFile() || entry.name.startsWith(TEMP_PREFIX)) continue;
       const full = join(cacheDir, entry.name);
       const match = bySha.get(entry.name);
       if (!match) {
@@ -111,13 +225,104 @@ export function verifyCache(cacheDir, { library } = {}) {
 export function pruneCache(cacheDir, { library } = {}) {
   const report = verifyCache(cacheDir, { library });
   const removed = [];
-  for (const item of report.corrupt) {
-    if (existsSync(item.path)) unlinkSync(item.path);
-    removed.push(item.path);
-  }
-  for (const path of report.orphaned) {
-    if (existsSync(path)) unlinkSync(path);
-    removed.push(path);
-  }
+  const unlinkSafe = (p) => {
+    try {
+      unlinkSync(p);
+      removed.push(p);
+    } catch (err) {
+      if (err?.code !== 'ENOENT') throw err;
+    }
+  };
+  for (const item of report.corrupt) unlinkSafe(item.path);
+  for (const path of report.orphaned) unlinkSafe(path);
   return { removed_count: removed.length, removed };
+}
+
+function readExactFd(fd, len, errMsg) {
+  const buf = Buffer.allocUnsafe(len);
+  let off = 0;
+  while (off < len) {
+    const n = readSync(fd, buf, off, len - off, null);
+    if (n === 0) throw new Error(errMsg);
+    off += n;
+  }
+  return buf;
+}
+
+export function importBundle(bundlePath, cacheDir, { library } = {}) {
+  const bySha = new Map(Object.entries(artifacts({ library })).map(([repo, pin]) => [pin.sha256, { repo, pin }]));
+  mkdirSync(cacheDir, { recursive: true });
+  const staged = [];
+  const seen = new Set();
+  let inFd = null;
+  try {
+    inFd = openSync(bundlePath, 'r');
+    const header = readExactFd(inFd, 12, 'invalid Lexcount bundle header');
+    if (!header.subarray(0, 8).equals(BUNDLE_MAGIC)) {
+      throw new Error('invalid Lexcount bundle header');
+    }
+    const count = header.readUInt32LE(8);
+    if (count > bySha.size) {
+      throw new Error(`bundle entry count ${count} exceeds known artifact registry size`);
+    }
+    const chunkBuf = Buffer.allocUnsafe(CHUNK_SIZE);
+    for (let i = 0; i < count; i++) {
+      const meta = readExactFd(inFd, 72, 'truncated Lexcount bundle');
+      const sha = meta.subarray(0, 64).toString('ascii');
+      const lenBig = meta.readBigUInt64LE(64);
+      if (lenBig > BigInt(Number.MAX_SAFE_INTEGER)) {
+        throw new Error(`bundle entry length overflow for ${sha}`);
+      }
+      const len = Number(lenBig);
+      if (seen.has(sha)) throw new Error(`bundle contains duplicate artifact digest ${sha}`);
+      seen.add(sha);
+      const match = bySha.get(sha);
+      if (!match) throw new Error(`bundle contains unknown artifact digest ${sha}`);
+      const { repo, pin } = match;
+      if (len !== pin.bytes) throw new Error(`length mismatch in bundle for ${repo}`);
+
+      const tmp = makeTempPath(cacheDir);
+      staged.push({ repo, sha, tmp });
+      const hash = createHash('sha256');
+      let remaining = len;
+      const outFd = openSync(tmp, 'wx');
+      try {
+        while (remaining > 0) {
+          const want = Math.min(CHUNK_SIZE, remaining);
+          const n = readSync(inFd, chunkBuf, 0, want, null);
+          if (n === 0) throw new Error(`truncated Lexcount bundle payload for ${repo}`);
+          const slice = chunkBuf.subarray(0, n);
+          hash.update(slice);
+          writeSync(outFd, slice);
+          remaining -= n;
+        }
+      } finally {
+        closeSync(outFd);
+      }
+      if (hash.digest('hex') !== sha) {
+        throw new Error(`checksum mismatch in bundle for ${repo}`);
+      }
+    }
+    const trailing = Buffer.allocUnsafe(1);
+    if (readSync(inFd, trailing, 0, 1, null) !== 0) {
+      throw new Error('unexpected trailing bytes in Lexcount bundle');
+    }
+    closeSync(inFd);
+    inFd = null;
+
+    const imported = [];
+    for (const { repo, sha, tmp } of staged) {
+      renameSync(tmp, join(cacheDir, sha));
+      imported.push({ artifact: repo, sha256: sha });
+    }
+    return { imported_count: imported.length, imported };
+  } catch (err) {
+    if (inFd !== null) {
+      try { closeSync(inFd); } catch {}
+    }
+    for (const { tmp } of staged) {
+      try { unlinkSync(tmp); } catch {}
+    }
+    throw err;
+  }
 }

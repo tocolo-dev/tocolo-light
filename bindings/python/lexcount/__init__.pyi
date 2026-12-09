@@ -25,7 +25,7 @@ class PdfCount(TypedDict):
     pages: int
     extracted_text: Count | None
     visual_allowance: int
-    scanned_warning: bool
+    scanned_warning: NotRequired[bool]
 
 class ContextCheck(TypedDict):
     fits: bool | None
@@ -101,6 +101,44 @@ class ModelComparison(TypedDict):
     context_window: int | None
     estimated_cost_usd: str | None
     cost_trillionths_usd: str | None
+
+class SampleEstimate(TypedDict):
+    tokens: int
+    lower_bound_95: int
+    upper_bound_95: int
+    quality: Quality
+    method: str
+    relative_error_95: float
+    sampled_bytes: int
+    total_bytes: int
+    strata: int
+    exact_fallback: bool
+
+class ContextSampleCheck(TypedDict):
+    estimate: SampleEstimate
+    context: ContextCheck
+
+class SectionProfile(TypedDict):
+    label: str
+    kind: Literal["system", "message", "tool", "response_format", "framing"]
+    index: NotRequired[int]
+    role: NotRequired[str]
+    tokens: int
+    share_pct: float
+    breakdown: CountBreakdown
+    estimated_usd: NotRequired[str]
+
+class RequestProfile(TypedDict):
+    model: str
+    total: int
+    quality: Quality
+    method: str
+    breakdown: CountBreakdown
+    context: ContextCheck
+    estimated_cost: NotRequired[CostEstimate]
+    sections: list[SectionProfile]
+    top_contributors: list[SectionProfile]
+    warnings: NotRequired[list[str]]
 
 def models(*, library: Path | None = ...) -> list[dict[str, Any]]: ...
 def model_info(model: str, *, library: Path | None = ...) -> dict[str, Any]: ...
@@ -187,6 +225,15 @@ class Counter:
         library: Path | None = ...,
     ) -> None: ...
     @classmethod
+    def from_artifact_bytes(
+        cls,
+        model: str,
+        data: Buffer,
+        *,
+        exact_text: bool = ...,
+        library: Path | None = ...,
+    ) -> Counter: ...
+    @classmethod
     def from_tokenizer_bytes(
         cls,
         name: str,
@@ -225,7 +272,7 @@ class Counter:
         min_strata: int = ...,
         max_strata: int = ...,
         max_sample_fraction: float = ...,
-    ) -> dict[str, Any]: ...
+    ) -> SampleEstimate: ...
     def estimate_file_sampled(
         self,
         path: Path,
@@ -235,7 +282,7 @@ class Counter:
         min_strata: int = ...,
         max_strata: int = ...,
         max_sample_fraction: float = ...,
-    ) -> dict[str, Any]: ...
+    ) -> SampleEstimate: ...
     def check_context_sampled(
         self,
         text: str,
@@ -247,7 +294,7 @@ class Counter:
         min_strata: int = ...,
         max_strata: int = ...,
         max_sample_fraction: float = ...,
-    ) -> dict[str, Any]: ...
+    ) -> ContextSampleCheck: ...
     def text_batch(self, texts: Iterable[str]) -> list[int]: ...
     def fits(self, text: str, budget: int) -> bool: ...
     def truncate(self, text: str, budget: int) -> str: ...
@@ -273,7 +320,7 @@ class Counter:
         request: Mapping[str, Any],
         *,
         prices: Mapping[str, Any] | None = ...,
-    ) -> dict[str, Any]: ...
+    ) -> RequestProfile: ...
     def count_requests_batch(self, requests: Iterable[Mapping[str, Any]]) -> list[RequestCount]: ...
     def token_spans(self, text: str) -> list[tuple[int, int]]: ...
     def trim_request(
@@ -301,7 +348,7 @@ class Counter:
         input_tokens: int,
         reserved_output: int = ...,
         *,
-        limits: Mapping[str, int] | None = ...,
+        limits: Mapping[str, Any] | None = ...,
     ) -> ContextCheck: ...
     def cost(
         self, usage: Mapping[str, int], *, prices: Mapping[str, Any] | None = ...

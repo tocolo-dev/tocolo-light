@@ -126,6 +126,11 @@ pub enum ContentPart {
         /// Raw WAV file bytes.
         data: Vec<u8>,
     },
+    /// Encoded audio container bytes (WAV, FLAC, OGG/Opus, or MP3; resampled when needed).
+    AudioBytes {
+        /// Raw encoded audio container bytes.
+        data: Vec<u8>,
+    },
     /// Encoded PDF document bytes.
     PdfBytes {
         /// Raw PDF document bytes.
@@ -238,18 +243,38 @@ pub struct CountBreakdown {
 }
 
 impl CountBreakdown {
-    /// Sum of all breakdown categories.
+    /// Sum of all breakdown categories (saturating at `u64::MAX`).
     #[must_use]
     pub fn total(&self) -> u64 {
         self.text
-            + self.framing
-            + self.tools
-            + self.response_format
-            + self.images
-            + self.audio
-            + self.pdf
-            + self.video
+            .saturating_add(self.framing)
+            .saturating_add(self.tools)
+            .saturating_add(self.response_format)
+            .saturating_add(self.images)
+            .saturating_add(self.audio)
+            .saturating_add(self.pdf)
+            .saturating_add(self.video)
     }
+
+    /// Checked sum of all breakdown categories, returning `Error::Invalid` on `u64` overflow.
+    pub fn checked_total(&self) -> Result<u64, Error> {
+        self.text
+            .checked_add(self.framing)
+            .and_then(|n| n.checked_add(self.tools))
+            .and_then(|n| n.checked_add(self.response_format))
+            .and_then(|n| n.checked_add(self.images))
+            .and_then(|n| n.checked_add(self.audio))
+            .and_then(|n| n.checked_add(self.pdf))
+            .and_then(|n| n.checked_add(self.video))
+            .ok_or_else(|| Error::Invalid("request token count exceeds u64".into()))
+    }
+}
+
+pub(crate) fn add_tokens(acc: &mut u64, delta: u64) -> Result<(), Error> {
+    *acc = acc
+        .checked_add(delta)
+        .ok_or_else(|| Error::Invalid("request token count exceeds u64".into()))?;
+    Ok(())
 }
 
 /// Detailed result returned by [`Counter::count_request`] and provider `*_detailed` adapters.
@@ -284,21 +309,38 @@ impl RequestCount {
     }
 }
 
-pub(crate) fn decode_data_uri(uri: &str) -> Result<Option<(&str, Vec<u8>)>, Error> {
-    let Some(rest) = uri.strip_prefix("data:") else {
+pub(crate) fn decode_base64_relaxed(raw: &str) -> Result<Vec<u8>, Error> {
+    let trimmed = raw.trim();
+    if trimmed.bytes().any(|b| b.is_ascii_whitespace()) {
+        let compact: Vec<u8> = trimmed
+            .bytes()
+            .filter(|b| !b.is_ascii_whitespace())
+            .collect();
+        base64::engine::general_purpose::STANDARD
+            .decode(&compact)
+            .map_err(|e| Error::Invalid(format!("invalid base64: {e}")))
+    } else {
+        base64::engine::general_purpose::STANDARD
+            .decode(trimmed)
+            .map_err(|e| Error::Invalid(format!("invalid base64: {e}")))
+    }
+}
+
+pub(crate) fn decode_data_uri(uri: &str) -> Result<Option<(String, Vec<u8>)>, Error> {
+    if uri.len() < 5 || !uri[..5].eq_ignore_ascii_case("data:") {
         return Ok(None);
-    };
+    }
+    let rest = &uri[5..];
     let Some((header, payload)) = rest.split_once(',') else {
         return Err(Error::Invalid("malformed data URI".into()));
     };
-    let Some(mime) = header.strip_suffix(";base64") else {
+    if header.len() < 7 || !header[header.len() - 7..].eq_ignore_ascii_case(";base64") {
         return Err(Error::Unsupported(
             "only base64-encoded data URIs are supported offline".into(),
         ));
-    };
-    let bytes = base64::engine::general_purpose::STANDARD
-        .decode(payload.trim())
-        .map_err(|e| Error::Invalid(format!("invalid base64 data URI: {e}")))?;
+    }
+    let mime = header[..header.len() - 7].trim().to_ascii_lowercase();
+    let bytes = decode_base64_relaxed(payload)?;
     Ok(Some((mime, bytes)))
 }
 
@@ -311,19 +353,25 @@ pub(crate) fn count_part(
     let _ = &warnings;
     match part {
         ContentPart::Text { text } => {
-            breakdown.text += counter.text_tokens(text)?;
+            add_tokens(&mut breakdown.text, counter.text_tokens(text)?)?;
         }
         ContentPart::ImageDimensions {
             width,
             height,
             detail,
         } => {
-            breakdown.images += counter.image(*width, *height, *detail)?.tokens;
+            add_tokens(
+                &mut breakdown.images,
+                counter.image(*width, *height, *detail)?.tokens,
+            )?;
         }
         ContentPart::ImageBytes { data, detail } => {
             #[cfg(feature = "image")]
             {
-                breakdown.images += counter.image_bytes(data, *detail)?.tokens;
+                add_tokens(
+                    &mut breakdown.images,
+                    counter.image_bytes(data, *detail)?.tokens,
+                )?;
             }
             #[cfg(not(feature = "image"))]
             {
@@ -337,14 +385,20 @@ pub(crate) fn count_part(
             frames,
             sample_rate,
         } => {
-            breakdown.audio += counter
-                .audio(*frames, *sample_rate, AudioDirection::Input)?
-                .tokens;
+            add_tokens(
+                &mut breakdown.audio,
+                counter
+                    .audio(*frames, *sample_rate, AudioDirection::Input)?
+                    .tokens,
+            )?;
         }
         ContentPart::WavBytes { data } => {
             #[cfg(feature = "wav")]
             {
-                breakdown.audio += counter.wav_bytes(data, AudioDirection::Input)?.tokens;
+                add_tokens(
+                    &mut breakdown.audio,
+                    counter.wav_bytes(data, AudioDirection::Input)?.tokens,
+                )?;
             }
             #[cfg(not(feature = "wav"))]
             {
@@ -354,20 +408,25 @@ pub(crate) fn count_part(
                 ));
             }
         }
+        ContentPart::AudioBytes { data } => {
+            add_tokens(
+                &mut breakdown.audio,
+                counter
+                    .audio_bytes(data, AudioDirection::Input, true)?
+                    .tokens,
+            )?;
+        }
         ContentPart::PdfBytes { data } => {
             #[cfg(feature = "pdf")]
             {
                 let pdf = counter.pdf_bytes(data)?;
-                if let Some(ref extracted) = pdf.extracted_text
-                    && extracted.tokens == 0
-                    && pdf.pages > 0
-                {
+                if pdf.scanned_warning {
                     warnings.push(
                         "scanned PDF detected: no selectable text extracted (visual allowance only)"
                             .into(),
                     );
                 }
-                breakdown.pdf += pdf.tokens;
+                add_tokens(&mut breakdown.pdf, pdf.tokens)?;
             }
             #[cfg(not(feature = "pdf"))]
             {
@@ -384,9 +443,12 @@ pub(crate) fn count_part(
             height,
             detail,
         } => {
-            breakdown.video += counter
-                .video(*duration_ms, *fps, *width, *height, *detail)?
-                .tokens;
+            add_tokens(
+                &mut breakdown.video,
+                counter
+                    .video(*duration_ms, *fps, *width, *height, *detail)?
+                    .tokens,
+            )?;
         }
     }
     Ok(())
@@ -521,7 +583,7 @@ impl Counter {
             breakdown.response_format += self.text_tokens(&schema.to_string())?;
         }
         Ok(RequestCount {
-            total: breakdown.total(),
+            total: breakdown.checked_total()?,
             quality: Quality::Estimate,
             method: format!("request:generic_chat/{}", self.text_method()),
             breakdown,

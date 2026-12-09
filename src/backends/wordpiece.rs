@@ -93,7 +93,11 @@ impl WordPiece {
             .model
             .continuing_subword_prefix
             .unwrap_or_else(|| "##".into());
-        let max_input_chars_per_word = parsed.model.max_input_chars_per_word.unwrap_or(100);
+        let max_input_chars_per_word = parsed
+            .model
+            .max_input_chars_per_word
+            .unwrap_or(100)
+            .min(4096);
 
         let added_no_ws = raw_entries
             .iter()
@@ -178,14 +182,21 @@ impl WordPiece {
         let mut word = [0u8; 128];
         let mut wlen = 0usize;
         let mut overflow: Option<Vec<u8>> = None;
+        let mut oversized = false;
         let mut sub_buf = String::new();
 
         let flush = |wlen: &mut usize,
                      overflow: &mut Option<Vec<u8>>,
+                     oversized: &mut bool,
                      word: &[u8; 128],
                      sub_buf: &mut String,
                      total: &mut u64| {
-            if let Some(vec) = overflow.take() {
+            if *oversized {
+                *oversized = false;
+                *wlen = 0;
+                *overflow = None;
+                *total += 1;
+            } else if let Some(vec) = overflow.take() {
                 *wlen = 0;
                 if vec.len() > self.max_input_chars_per_word {
                     *total += 1;
@@ -210,13 +221,30 @@ impl WordPiece {
                 continue;
             }
             if matches!(b, b' ' | b'\t' | b'\n' | b'\r' | 0x0B | 0x0C) {
-                flush(&mut wlen, &mut overflow, &word, &mut sub_buf, &mut total);
+                flush(
+                    &mut wlen,
+                    &mut overflow,
+                    &mut oversized,
+                    &word,
+                    &mut sub_buf,
+                    &mut total,
+                );
                 continue;
             }
             if b.is_ascii_punctuation() {
-                flush(&mut wlen, &mut overflow, &word, &mut sub_buf, &mut total);
+                flush(
+                    &mut wlen,
+                    &mut overflow,
+                    &mut oversized,
+                    &word,
+                    &mut sub_buf,
+                    &mut total,
+                );
                 // Any single-character punctuation token always produces exactly 1 token (vocab or [UNK]).
                 total += 1;
+                continue;
+            }
+            if oversized {
                 continue;
             }
             let out_b = if self.lowercase {
@@ -225,18 +253,32 @@ impl WordPiece {
                 b
             };
             if let Some(vec) = overflow.as_mut() {
-                vec.push(out_b);
+                if vec.len() >= self.max_input_chars_per_word {
+                    oversized = true;
+                    overflow = None;
+                } else {
+                    vec.push(out_b);
+                }
+            } else if wlen >= self.max_input_chars_per_word {
+                oversized = true;
             } else if wlen < word.len() {
                 word[wlen] = out_b;
                 wlen += 1;
             } else {
-                let mut vec = Vec::with_capacity(256);
+                let mut vec = Vec::with_capacity(self.max_input_chars_per_word.min(256));
                 vec.extend_from_slice(&word);
                 vec.push(out_b);
                 overflow = Some(vec);
             }
         }
-        flush(&mut wlen, &mut overflow, &word, &mut sub_buf, &mut total);
+        flush(
+            &mut wlen,
+            &mut overflow,
+            &mut oversized,
+            &word,
+            &mut sub_buf,
+            &mut total,
+        );
         total
     }
 
@@ -246,11 +288,17 @@ impl WordPiece {
             return 1;
         }
         let prefix = self.prefix.as_bytes();
+        let max_len = self.vocab.max_len();
         let mut stack_sub = [0u8; 128];
         let mut start = 0usize;
         let mut sub_tokens = 0u64;
         while start < word.len() {
-            let mut end = word.len();
+            let max_sub = if start == 0 {
+                max_len
+            } else {
+                max_len.saturating_sub(prefix.len())
+            };
+            let mut end = word.len().min(start.saturating_add(max_sub));
             let mut found = false;
             while end > start {
                 let slice = &word[start..end];
@@ -329,10 +377,16 @@ impl WordPiece {
         if self.vocab.contains(word.as_bytes()) {
             return 1;
         }
+        let max_len = self.vocab.max_len();
         let mut start = 0usize;
         let mut sub_tokens = 0u64;
         while start < word.len() {
-            let mut end = word.len();
+            let max_sub = if start == 0 {
+                max_len
+            } else {
+                max_len.saturating_sub(self.prefix.len())
+            };
+            let mut end = word.floor_char_boundary(word.len().min(start.saturating_add(max_sub)));
             let mut found = false;
             while end > start {
                 let slice = &word[start..end];

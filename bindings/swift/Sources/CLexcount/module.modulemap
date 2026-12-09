@@ -1,5 +1,5 @@
 module CLexcount [system] {
-    header "../../../include/lexcount.h"
+    header "lexcount.h"
     link "lexcount"
     export *
 }

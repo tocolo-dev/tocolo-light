@@ -7,7 +7,7 @@ const libraries = new Map();
 const pooled = Symbol();
 function native(library = process.env.LEXCOUNT_LIBRARY) {
   const file = { win32: 'lexcount.dll', darwin: 'liblexcount.dylib' }[process.platform] ?? 'liblexcount.so';
-  library ??= fileURLToPath(new URL('./native/' + file, import.meta.url));
+  library = library || fileURLToPath(new URL('./native/' + file, import.meta.url));
   if (libraries.has(library)) return libraries.get(library);
   const lib = koffi.load(library);
   const abiVersion = lib.func('uint32_t lexcount_v2_abi_version(void)')();
@@ -16,6 +16,7 @@ function native(library = process.env.LEXCOUNT_LIBRARY) {
   }
   const api = {
     open: lib.func('void *lexcount_v2_open(const char *id, const char *cache, uint8_t strict, _Out_ void **handle)'),
+    openArtifact: lib.func('void *lexcount_v2_open_artifact(const char *id, const uint8_t *data, size_t len, uint8_t strict, _Out_ void **handle)'),
     openTokenizerBytes: lib.func('void *lexcount_v2_open_tokenizer_bytes(const char *name, const char *format, const char *pattern, const uint8_t *data, size_t len, _Out_ void **handle)'),
     openTokenizerFile: lib.func('void *lexcount_v2_open_tokenizer_file(const char *name, const char *format, const char *pattern, const char *path, _Out_ void **handle)'),
     counterInfo: lib.func('void *lexcount_v2_counter_info(const void *handle)'),
@@ -45,6 +46,14 @@ function native(library = process.env.LEXCOUNT_LIBRARY) {
   return api;
 }
 
+function safeNumber(v) {
+  const n = Number(v);
+  if (!Number.isSafeInteger(n)) {
+    throw new RangeError('native result exceeds safe integer range');
+  }
+  return n;
+}
+
 function read(api, pointer) {
   let result;
   try {
@@ -56,7 +65,7 @@ function read(api, pointer) {
     });
   }
   finally { api.free(pointer); }
-  if (result.error) throw new Error(result.error);
+  if (result && typeof result === 'object' && 'error' in result) throw new Error(result.error);
   return result;
 }
 export function models({library} = {}) {
@@ -82,6 +91,12 @@ function buildComparePayload(models, extra, {
   onlyFitting = false,
   sortByCost = false,
 } = {}) {
+  if (!Number.isSafeInteger(outputTokens) || outputTokens < 0) {
+    throw new RangeError('outputTokens must be a non-negative safe integer');
+  }
+  if (!Number.isSafeInteger(cacheReadTokens) || cacheReadTokens < 0) {
+    throw new RangeError('cacheReadTokens must be a non-negative safe integer');
+  }
   const payload = {
     models: Array.from(models),
     ...extra,
@@ -92,8 +107,8 @@ function buildComparePayload(models, extra, {
     only_fitting: Boolean(onlyFitting),
     sort_by_cost: Boolean(sortByCost),
   };
-  if (cache !== undefined) payload.cache = cache;
-  if (prices !== undefined) payload.prices = prices;
+  if (cache !== undefined && cache !== null) payload.cache = cache;
+  if (prices !== undefined && prices !== null) payload.prices = prices;
   return JSON.stringify(payload);
 }
 export function compareText(models, text, options = {}) {
@@ -169,13 +184,13 @@ export class StreamCounter {
     const out = [0];
     const err = this.#api.streamPush(this.#live(), raw, raw.length, out);
     if (err) read(this.#api, err);
-    return Number(out[0]);
+    return safeNumber(out[0]);
   }
   tokens() {
     const out = [0];
     const err = this.#api.streamTokens(this.#live(), out);
     if (err) read(this.#api, err);
-    return Number(out[0]);
+    return safeNumber(out[0]);
   }
   stats() {
     return read(this.#api, this.#api.streamStats(this.#live()));
@@ -211,6 +226,17 @@ export class Counter {
     finalizer.register(this, { close: this.#api.close, handle: this.#handle }, this);
     const meta = read(this.#api, this.#api.counterInfo(this.#handle));
     this.#profile = { quality: meta.quality, method: meta.method };
+  }
+  static fromArtifactBytes(model, data, { exactText = false, library } = {}) {
+    if (typeof model !== 'string' || model.includes('\0')) {
+      throw new Error('model must be NUL-free');
+    }
+    if (!(data instanceof Uint8Array)) throw new TypeError('expected a Uint8Array');
+    const api = native(library);
+    const out = [null];
+    const err = api.openArtifact(model, data, data.byteLength, Number(Boolean(exactText)), out);
+    if (err) read(api, err);
+    return new Counter(model, { [pooled]: { api, handle: out[0] } });
   }
   static fromTokenizerBytes(name, format, data, { pattern = null, library } = {}) {
     if (name.includes('\0') || format.includes('\0') || pattern?.includes('\0')) {
@@ -274,13 +300,13 @@ export class Counter {
     return result;
   }
   text(text, calibration) {
-    if (calibration) return this.count({ op: 'text', text, calibration });
+    if (calibration !== undefined && calibration !== null) return this.count({ op: 'text', text, calibration });
     const handle = this.#live();
     const raw = encode(text);
     const out = [0];
     const error = this.#api.tokens(handle, raw, raw.length, out);
     if (error) read(this.#api, error);
-    return {...this.#profile, tokens: Number(out[0])};
+    return {...this.#profile, tokens: safeNumber(out[0])};
   }
   textBatch(texts) {
     const handle = this.#live();
@@ -292,7 +318,7 @@ export class Counter {
     const counts = new BigUint64Array(ends.length);
     const error = this.#api.batch(handle, data, size, ends, ends.length, counts);
     if (error) read(this.#api, error);
-    return Array.from(counts, Number);
+    return Array.from(counts, safeNumber);
   }
   textWithSpecial(text, special = 'default') {
     return this.count({ op: 'text_with_special', text, special });

@@ -117,15 +117,49 @@ impl Counter {
         let total_trillionths = estimated_cost
             .as_ref()
             .and_then(|c| c.total_trillionths_usd.parse::<u128>().ok());
+        let audio_total_trillionths = estimated_cost
+            .as_ref()
+            .and_then(|c| c.trillionths_usd.get("input_audio"))
+            .and_then(|s| s.parse::<u128>().ok());
+        let non_audio_total_tokens = count.total.saturating_sub(count.breakdown.audio);
+        let non_audio_total_trillionths = match (total_trillionths, audio_total_trillionths) {
+            (Some(tot), Some(aud)) => Some(tot.saturating_sub(aud)),
+            (Some(tot), None) => Some(tot),
+            _ => None,
+        };
 
-        let section_cost = |tokens: u64| -> Option<String> {
+        // Attribute costs by modality so mixed text+audio requests do not distort text sections
+        // with higher audio token rates.
+        let section_cost = |tokens: u64, bd: &CountBreakdown| -> Option<String> {
             let total_cost = total_trillionths?;
             if count.total == 0 {
                 return Some(format_trillionths(0));
             }
+            if let Some(aud_cost) = audio_total_trillionths
+                && count.breakdown.audio > 0
+            {
+                let sec_aud = bd.audio.min(tokens);
+                let sec_non_aud = tokens.saturating_sub(sec_aud);
+                let aud_part = aud_cost.saturating_mul(u128::from(sec_aud))
+                    / u128::from(count.breakdown.audio);
+                let non_aud_part = if non_audio_total_tokens > 0 {
+                    non_audio_total_trillionths
+                        .unwrap_or(0)
+                        .saturating_mul(u128::from(sec_non_aud))
+                        / u128::from(non_audio_total_tokens)
+                } else {
+                    0
+                };
+                return Some(format_trillionths(aud_part.saturating_add(non_aud_part)));
+            }
             let portion = total_cost.saturating_mul(u128::from(tokens)) / u128::from(count.total);
             Some(format_trillionths(portion))
         };
+
+        let counts_msg_name = self.model.provider != "anthropic"
+            && self.model.provider != "google"
+            && !crate::request::templates::uses_open_weight_template(self);
+        let is_gemini = self.model.provider == "google";
 
         let mut sections = Vec::with_capacity(request.messages.len() + request.tools.len() + 3);
         let mut scratch_warnings = Vec::new();
@@ -136,7 +170,8 @@ impl Counter {
             for part in system {
                 count_part(self, part, &mut bd, &mut scratch_warnings)?;
             }
-            let tokens = bd.total();
+            let raw_tokens = bd.total();
+            let tokens = raw_tokens.min(count.total.saturating_sub(attributed_total));
             attributed_total = attributed_total.saturating_add(tokens);
             sections.push(SectionProfile {
                 label: "system".into(),
@@ -145,28 +180,36 @@ impl Counter {
                 role: Some(Role::System),
                 tokens,
                 share_pct: share_pct(tokens, count.total),
+                estimated_usd: section_cost(tokens, &bd),
                 breakdown: bd,
-                estimated_usd: section_cost(tokens),
             });
         }
 
         let mut msg_tool_tokens = 0u64;
         for (idx, msg) in request.messages.iter().enumerate() {
             let mut bd = CountBreakdown::default();
-            if let Some(name) = &msg.name {
-                bd.framing += self.text_tokens(name)?;
+            if counts_msg_name && let Some(name) = &msg.name {
+                bd.framing = bd.framing.saturating_add(self.text_tokens(name)?);
             }
             for part in &msg.content {
                 count_part(self, part, &mut bd, &mut scratch_warnings)?;
             }
             if let Some(reasoning) = &msg.reasoning_content {
-                bd.text += self.text_tokens(reasoning)?;
+                bd.text = bd.text.saturating_add(self.text_tokens(reasoning)?);
             }
             for call in &msg.tool_calls {
-                bd.tools += self.text_tokens(&call.name)? + self.text_tokens(&call.arguments)?;
+                let ct = if is_gemini {
+                    crate::request::gemini::count_tool_call_tokens(self, call)?
+                } else {
+                    self.text_tokens(&call.name)?
+                        .saturating_add(self.text_tokens(&call.arguments)?)
+                };
+                bd.tools = bd.tools.saturating_add(ct);
             }
-            msg_tool_tokens = msg_tool_tokens.saturating_add(bd.tools);
-            let tokens = bd.total();
+            let remaining = count.total.saturating_sub(attributed_total);
+            let raw_tokens = bd.total();
+            let tokens = raw_tokens.min(remaining);
+            msg_tool_tokens = msg_tool_tokens.saturating_add(bd.tools.min(tokens));
             attributed_total = attributed_total.saturating_add(tokens);
             let label = match &msg.name {
                 Some(name) if !name.is_empty() => {
@@ -181,8 +224,8 @@ impl Counter {
                 role: Some(msg.role),
                 tokens,
                 share_pct: share_pct(tokens, count.total),
+                estimated_usd: section_cost(tokens, &bd),
                 breakdown: bd,
-                estimated_usd: section_cost(tokens),
             });
         }
 
@@ -228,14 +271,32 @@ impl Counter {
                 .tools
                 .saturating_sub(msg_tool_tokens)
                 .min(count.total.saturating_sub(attributed_total));
-            for (idx, (tool, raw_w)) in request.tools.iter().zip(raw_weights).enumerate() {
-                let tokens = if raw_sum <= tool_cap {
-                    raw_w
-                } else if raw_sum == 0 {
-                    0
-                } else {
-                    ((u128::from(raw_w) * u128::from(tool_cap)) / u128::from(raw_sum)) as u64
-                };
+            // Allocate tool_cap proportionally and distribute any integer rounding remainder across
+            // the first `rem` tools so tool tokens never leak into residual "framing".
+            let mut allocs: Vec<u64> = if raw_sum <= tool_cap {
+                raw_weights.clone()
+            } else if raw_sum == 0 {
+                vec![0; request.tools.len()]
+            } else {
+                raw_weights
+                    .iter()
+                    .map(|&raw_w| {
+                        ((u128::from(raw_w) * u128::from(tool_cap)) / u128::from(raw_sum)) as u64
+                    })
+                    .collect()
+            };
+            if raw_sum > tool_cap && raw_sum > 0 {
+                let allocated: u64 = allocs.iter().sum();
+                let mut rem = tool_cap.saturating_sub(allocated);
+                for slot in &mut allocs {
+                    if rem == 0 {
+                        break;
+                    }
+                    *slot += 1;
+                    rem -= 1;
+                }
+            }
+            for (idx, (tool, tokens)) in request.tools.iter().zip(allocs).enumerate() {
                 let bd = CountBreakdown {
                     tools: tokens,
                     ..Default::default()
@@ -248,8 +309,8 @@ impl Counter {
                     role: None,
                     tokens,
                     share_pct: share_pct(tokens, count.total),
+                    estimated_usd: section_cost(tokens, &bd),
                     breakdown: bd,
-                    estimated_usd: section_cost(tokens),
                 });
             }
         }
@@ -273,8 +334,8 @@ impl Counter {
                 role: None,
                 tokens,
                 share_pct: share_pct(tokens, count.total),
+                estimated_usd: section_cost(tokens, &bd),
                 breakdown: bd,
-                estimated_usd: section_cost(tokens),
             });
         }
 
@@ -291,8 +352,8 @@ impl Counter {
                 role: None,
                 tokens: framing_tokens,
                 share_pct: share_pct(framing_tokens, count.total),
+                estimated_usd: section_cost(framing_tokens, &bd),
                 breakdown: bd,
-                estimated_usd: section_cost(framing_tokens),
             });
         }
 

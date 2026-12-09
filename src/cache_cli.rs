@@ -10,9 +10,10 @@ use std::{
     path::{Path, PathBuf},
     process::Command,
 };
-use tempfile::NamedTempFile;
+use tempfile::{Builder as TempBuilder, TempPath};
 
 const BUNDLE_MAGIC: &[u8; 8] = b"LXCB0001";
+const TEMP_PREFIX: &str = ".lexcount-tmp-";
 
 #[derive(Subcommand)]
 pub enum CacheCommand {
@@ -98,12 +99,15 @@ fn install_one(
     let mut ready = verified(&path, pin)?;
     if !ready {
         fs::create_dir_all(directory)?;
-        let mut temp = NamedTempFile::new_in(directory)?;
+        let mut temp = TempBuilder::new()
+            .prefix(TEMP_PREFIX)
+            .tempfile_in(directory)?;
         match file {
             Some(file) => {
                 io::copy(&mut fs::File::open(file)?, temp.as_file_mut())?;
             }
             None => {
+                let max_bytes = pin.bytes.to_string();
                 let mut cmd = Command::new("curl");
                 cmd.args([
                     "--proto",
@@ -114,8 +118,12 @@ fn install_one(
                     "--location",
                     "--retry",
                     "2",
+                    "--connect-timeout",
+                    "15",
                     "--max-time",
                     "120",
+                    "--max-filesize",
+                    &max_bytes,
                     "--silent",
                     "--show-error",
                     "--output",
@@ -138,10 +146,14 @@ fn install_one(
                 }
                 let status = if let Some(cfg) = auth_header {
                     let mut child = cmd.arg(&url).spawn()?;
-                    if let Some(mut stdin) = child.stdin.take() {
-                        stdin.write_all(cfg.as_bytes())?;
-                    }
-                    child.wait()?
+                    let write_res = if let Some(mut stdin) = child.stdin.take() {
+                        stdin.write_all(cfg.as_bytes())
+                    } else {
+                        Ok(())
+                    };
+                    let status = child.wait()?;
+                    write_res?;
+                    status
                 } else {
                     cmd.arg(&url).status()?
                 };
@@ -275,10 +287,18 @@ pub fn run(command: CacheCommand, directory: &Path) -> Result<Value, Error> {
                 for entry in fs::read_dir(directory)? {
                     let entry = entry?;
                     let path = entry.path();
-                    if !path.is_file() {
+                    let meta = match fs::symlink_metadata(&path) {
+                        Ok(m) => m,
+                        Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+                        Err(e) => return Err(e.into()),
+                    };
+                    if !meta.is_file() {
                         continue;
                     }
                     let name = entry.file_name().to_string_lossy().into_owned();
+                    if name.starts_with(TEMP_PREFIX) {
+                        continue;
+                    }
                     match known.get(name.as_str()) {
                         Some((repo, pin)) => {
                             if verified(&path, pin)? {
@@ -311,18 +331,31 @@ pub fn run(command: CacheCommand, directory: &Path) -> Result<Value, Error> {
                 for entry in fs::read_dir(directory)? {
                     let entry = entry?;
                     let path = entry.path();
-                    if !path.is_file() {
+                    let meta = match fs::symlink_metadata(&path) {
+                        Ok(m) => m,
+                        Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+                        Err(e) => return Err(e.into()),
+                    };
+                    if !meta.is_file() {
                         continue;
                     }
                     let name = entry.file_name().to_string_lossy().into_owned();
+                    if name.starts_with(TEMP_PREFIX) {
+                        continue;
+                    }
                     let keep = match known.get(name.as_str()) {
                         Some((_, pin)) => verified(&path, pin)?,
                         None => false,
                     };
                     if !keep {
-                        reclaimed_bytes += entry.metadata()?.len();
-                        fs::remove_file(&path)?;
-                        removed.push(name);
+                        match fs::remove_file(&path) {
+                            Ok(()) => {
+                                reclaimed_bytes = reclaimed_bytes.saturating_add(meta.len());
+                                removed.push(name);
+                            }
+                            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                            Err(e) => return Err(e.into()),
+                        }
                     }
                 }
             }
@@ -359,7 +392,9 @@ pub fn run(command: CacheCommand, directory: &Path) -> Result<Value, Error> {
                 .filter(|p| !p.as_os_str().is_empty())
                 .unwrap_or_else(|| Path::new("."));
             fs::create_dir_all(parent_dir)?;
-            let mut temp = NamedTempFile::new_in(parent_dir)?;
+            let mut temp = TempBuilder::new()
+                .prefix(TEMP_PREFIX)
+                .tempfile_in(parent_dir)?;
             let mut total_bytes = 0u64;
             {
                 let mut out = io::BufWriter::new(temp.as_file_mut());
@@ -419,7 +454,8 @@ pub fn run(command: CacheCommand, directory: &Path) -> Result<Value, Error> {
             }
             fs::create_dir_all(directory)?;
             let mut seen = BTreeSet::new();
-            let mut staged: Vec<(NamedTempFile, PathBuf, Value)> = Vec::with_capacity(count);
+            let mut staged: Vec<(TempPath, PathBuf, Value)> = Vec::with_capacity(count);
+            let mut copy_buf = [0u8; 65_536];
             for _ in 0..count {
                 let mut sha_buf = [0u8; 64];
                 reader
@@ -445,17 +481,34 @@ pub fn run(command: CacheCommand, directory: &Path) -> Result<Value, Error> {
                         "bundle length mismatch for {repo}"
                     )));
                 }
-                let mut temp = NamedTempFile::new_in(directory)?;
-                let mut limited = (&mut reader).take(len);
-                let copied = io::copy(&mut limited, temp.as_file_mut())?;
-                if copied != len || !verified(temp.path(), pin)? {
+                let mut temp = TempBuilder::new()
+                    .prefix(TEMP_PREFIX)
+                    .tempfile_in(directory)?;
+                let mut remaining = len;
+                let mut hasher = Sha256::new();
+                while remaining > 0 {
+                    let want = usize::try_from(remaining.min(copy_buf.len() as u64)).unwrap();
+                    let n = reader.read(&mut copy_buf[..want])?;
+                    if n == 0 {
+                        return Err(Error::Artifact(format!(
+                            "truncated bundle payload for {repo}"
+                        )));
+                    }
+                    hasher.update(&copy_buf[..n]);
+                    temp.as_file_mut().write_all(&copy_buf[..n])?;
+                    remaining -= n as u64;
+                }
+                if format!("{:x}", hasher.finalize()) != pin.sha256 {
                     return Err(Error::Artifact(format!(
                         "bundle checksum verification failed for {repo}"
                     )));
                 }
+                // Close the staging file descriptor immediately so importing many artifacts
+                // never exhausts process FD limits while still auto-removing on error.
+                let temp_path = temp.into_temp_path();
                 let dest = directory.join(&pin.sha256);
                 staged.push((
-                    temp,
+                    temp_path,
                     dest,
                     json!({"artifact": repo, "sha256": pin.sha256, "bytes": len}),
                 ));
@@ -467,8 +520,8 @@ pub fn run(command: CacheCommand, directory: &Path) -> Result<Value, Error> {
                 ));
             }
             let mut imported = Vec::with_capacity(staged.len());
-            for (temp, dest, meta) in staged {
-                temp.persist(&dest).map_err(|e| e.error)?;
+            for (temp_path, dest, meta) in staged {
+                temp_path.persist(&dest).map_err(|e| e.error)?;
                 imported.push(meta);
             }
             Ok(json!({

@@ -9,34 +9,39 @@ use std::{
     ptr,
 };
 
-#[derive(Deserialize)]
-#[serde(untagged)]
-enum U128Input {
-    Num(u64),
-    Str(String),
-}
+struct U128Input(u128);
 
-impl U128Input {
-    fn into_u128(self) -> Result<u128, String> {
-        match self {
-            Self::Num(n) => Ok(u128::from(n)),
-            Self::Str(s) => s.parse::<u128>().map_err(|e| e.to_string()),
+impl<'de> Deserialize<'de> for U128Input {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct V;
+        impl serde::de::Visitor<'_> for V {
+            type Value = U128Input;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a non-negative integer or decimal string")
+            }
+            fn visit_u64<E: serde::de::Error>(self, v: u64) -> Result<Self::Value, E> {
+                Ok(U128Input(u128::from(v)))
+            }
+            fn visit_u128<E: serde::de::Error>(self, v: u128) -> Result<Self::Value, E> {
+                Ok(U128Input(v))
+            }
+            fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<Self::Value, E> {
+                v.parse::<u128>().map(U128Input).map_err(E::custom)
+            }
         }
+        deserializer.deserialize_any(V)
     }
 }
 
 fn de_u128<'de, D: Deserializer<'de>>(d: D) -> Result<u128, D::Error> {
-    U128Input::deserialize(d)?
-        .into_u128()
-        .map_err(serde::de::Error::custom)
+    Ok(U128Input::deserialize(d)?.0)
 }
 
 fn de_u128_vec<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<u128>, D::Error> {
-    Vec::<U128Input>::deserialize(d)?
+    Ok(Vec::<U128Input>::deserialize(d)?
         .into_iter()
-        .map(U128Input::into_u128)
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(serde::de::Error::custom)
+        .map(|v| v.0)
+        .collect())
 }
 
 #[derive(Deserialize)]
@@ -398,6 +403,25 @@ pub unsafe extern "C" fn lexcount_v2_open(
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn lexcount_v2_open_artifact(
+    id: *const c_char,
+    data: *const u8,
+    len: usize,
+    strict: u8,
+    handle: *mut *mut Counter,
+) -> *mut c_char {
+    status(trap(|| {
+        let dest = unsafe { handle.as_mut() }
+            .ok_or_else(|| Error::Invalid("missing handle destination".into()))?;
+        *dest = ptr::null_mut();
+        let bytes = unsafe { buffer(data, len)? };
+        let counter = Counter::from_artifact_bytes(unsafe { string(id)? }, bytes, strict != 0)?;
+        *dest = Box::into_raw(Box::new(counter));
+        Ok(())
+    }))
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn lexcount_v2_open_tokenizer_bytes(
     name: *const c_char,
     format: *const c_char,
@@ -607,12 +631,12 @@ pub unsafe extern "C" fn lexcount_v2_text_batch(
 
 #[unsafe(no_mangle)]
 pub extern "C" fn lexcount_v2_models() -> *mut c_char {
-    output(json!(crate::models()))
+    json_result(|| Ok(json!(crate::models())))
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn lexcount_v2_artifacts() -> *mut c_char {
-    output(json!(crate::artifacts()))
+    json_result(|| Ok(json!(crate::artifacts())))
 }
 
 #[unsafe(no_mangle)]
@@ -736,8 +760,8 @@ pub unsafe extern "C" fn lexcount_v2_stream_stats(stream: *const FfiStream) -> *
             "tokens": count.tokens,
             "quality": count.quality,
             "method": count.method,
-            "total_bytes": guard.total_bytes(),
-            "chunk_count": guard.chunk_count(),
+            "total_bytes": guard.total_bytes_u64(),
+            "chunk_count": guard.chunk_count_u64(),
         }))
     })
 }
@@ -850,6 +874,11 @@ pub unsafe extern "C" fn lexcount_v2_pool_compare(
         let pool = unsafe { pool.as_ref() }.ok_or_else(|| Error::Invalid("closed pool".into()))?;
         let req: CompareFfiRequest = serde_json::from_str(unsafe { string(options_json)? })
             .map_err(|e| Error::Invalid(e.to_string()))?;
+        if req.cache.is_some() {
+            return Err(Error::Invalid(
+                "pool compare uses the pool cache; omit `cache`".into(),
+            ));
+        }
         Ok(json!(run_compare(Some(pool), req)?))
     })
 }

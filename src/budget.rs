@@ -509,10 +509,15 @@ impl Counter {
                 } else {
                     snap_boundary(mp, options.boundary)
                 };
-                let t = if s.len() == mp.len() {
-                    mt
+                let (s, t) = if s.len() == mp.len() {
+                    (mp, mt)
                 } else {
-                    self.text_tokens(s)?
+                    let t = self.text_tokens(s)?;
+                    if t <= options.max_tokens {
+                        (s, t)
+                    } else {
+                        (mp, mt)
+                    }
                 };
                 (s, t, None)
             };
@@ -678,6 +683,8 @@ impl BatchPlanner {
             indices.sort_by_key(|&i| std::cmp::Reverse(tokens[i]));
         }
         let mut batches: Vec<(Batch, u128)> = Vec::new();
+        let min_remaining_tokens = indices.last().map_or(0, |&i| tokens[i]);
+        let mut open_ffd: Vec<usize> = Vec::new();
         for index in indices {
             let n = tokens[index];
             let c = costs.map_or(0, |arr| arr[index]);
@@ -693,29 +700,50 @@ impl BatchPlanner {
                     "item {index} exceeds batch cost capacity"
                 )));
             }
-            let accepts = |entry: &&mut (Batch, u128)| {
+            let fits_in = |entry: &(Batch, u128)| {
                 let (b, b_cost) = entry;
                 b.items.len() < self.max_items
                     && n <= self.max_tokens - b.tokens
                     && max_cost.is_none_or(|cap| c <= cap - *b_cost)
             };
-            let target = match order {
-                BatchOrder::Input => batches.last_mut().filter(accepts),
-                BatchOrder::FirstFitDecreasing => batches.iter_mut().find(accepts),
+            let target_idx = match order {
+                BatchOrder::Input => batches
+                    .len()
+                    .checked_sub(1)
+                    .filter(|&bi| fits_in(&batches[bi])),
+                BatchOrder::FirstFitDecreasing => {
+                    open_ffd.iter().copied().find(|&bi| fits_in(&batches[bi]))
+                }
             };
-            if let Some((batch, b_cost)) = target {
+            if let Some(bi) = target_idx {
+                let (batch, b_cost) = &mut batches[bi];
                 batch.items.push(index);
                 batch.tokens += n;
                 *b_cost += c;
+                if matches!(order, BatchOrder::FirstFitDecreasing)
+                    && (batch.items.len() >= self.max_items
+                        || self.max_tokens - batch.tokens < min_remaining_tokens)
+                    && let Some(pos) = open_ffd.iter().position(|&x| x == bi)
+                {
+                    open_ffd.remove(pos);
+                }
             } else {
+                let bi = batches.len();
+                let init_tokens = self.overhead_tokens + n;
                 batches.push((
                     Batch {
                         items: vec![index],
-                        tokens: self.overhead_tokens + n,
+                        tokens: init_tokens,
                         cost_trillionths_usd: None,
                     },
                     c,
                 ));
+                if matches!(order, BatchOrder::FirstFitDecreasing)
+                    && self.max_items > 1
+                    && self.max_tokens - init_tokens >= min_remaining_tokens
+                {
+                    open_ffd.push(bi);
+                }
             }
         }
         Ok(batches
@@ -777,17 +805,22 @@ pub struct ModelComparison {
 fn build_comparison(
     counter: &Counter,
     tokens: u64,
+    audio_tokens: u64,
     quality: crate::Quality,
     method: String,
     options: CompareOptions<'_>,
 ) -> Result<(ModelComparison, Option<u128>), Error> {
     let ctx = counter.check_context(tokens, options.output_tokens)?;
-    let billed_input = tokens.saturating_sub(options.cache_read_tokens);
-    let billed_cache = tokens.min(options.cache_read_tokens);
+    let non_audio = tokens.saturating_sub(audio_tokens);
+    let billed_cache = non_audio.min(options.cache_read_tokens);
+    let billed_input = non_audio.saturating_sub(billed_cache);
+    // Try exact modality + cache_read split first; gracefully fall back when a candidate model
+    // lacks dedicated `input_audio` or `cache_read` rates instead of marking it unpriced.
     let est = counter
         .estimate_cost(
             &crate::Usage {
                 input: billed_input,
+                input_audio: audio_tokens,
                 output: options.output_tokens,
                 cache_read: billed_cache,
                 batch: options.batch_pricing,
@@ -795,6 +828,53 @@ fn build_comparison(
             },
             options.price_sheet,
         )
+        .or_else(|_| {
+            if audio_tokens > 0 {
+                counter.estimate_cost(
+                    &crate::Usage {
+                        input: tokens.saturating_sub(tokens.min(options.cache_read_tokens)),
+                        output: options.output_tokens,
+                        cache_read: tokens.min(options.cache_read_tokens),
+                        batch: options.batch_pricing,
+                        ..Default::default()
+                    },
+                    options.price_sheet,
+                )
+            } else {
+                Err(Error::Unsupported(String::new()))
+            }
+        })
+        .or_else(|_| {
+            if billed_cache > 0 {
+                counter.estimate_cost(
+                    &crate::Usage {
+                        input: non_audio,
+                        input_audio: audio_tokens,
+                        output: options.output_tokens,
+                        batch: options.batch_pricing,
+                        ..Default::default()
+                    },
+                    options.price_sheet,
+                )
+            } else {
+                Err(Error::Unsupported(String::new()))
+            }
+        })
+        .or_else(|_| {
+            if audio_tokens > 0 || billed_cache > 0 {
+                counter.estimate_cost(
+                    &crate::Usage {
+                        input: tokens,
+                        output: options.output_tokens,
+                        batch: options.batch_pricing,
+                        ..Default::default()
+                    },
+                    options.price_sheet,
+                )
+            } else {
+                Err(Error::Unsupported(String::new()))
+            }
+        })
         .ok();
     let numeric_cost = est
         .as_ref()
@@ -873,7 +953,7 @@ pub fn compare_text(
 ) -> Result<Vec<ModelComparison>, Error> {
     compare_with(counters, options, |c| {
         let count = c.text(text)?;
-        build_comparison(c, count.tokens, count.quality, count.method, options)
+        build_comparison(c, count.tokens, 0, count.quality, count.method, options)
     })
 }
 
@@ -886,6 +966,13 @@ pub fn compare_request(
 ) -> Result<Vec<ModelComparison>, Error> {
     compare_with(counters, options, |c| {
         let count = c.count_request(request)?;
-        build_comparison(c, count.total, count.quality, count.method, options)
+        build_comparison(
+            c,
+            count.total,
+            count.breakdown.audio,
+            count.quality,
+            count.method,
+            options,
+        )
     })
 }

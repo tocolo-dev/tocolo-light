@@ -60,6 +60,26 @@ fn plain_text_only(parts: &[crate::request::ContentPart]) -> Option<String> {
     Some(buf)
 }
 
+pub(crate) fn uses_open_weight_template(counter: &Counter) -> bool {
+    let Some(repo) = counter.model().artifact.as_deref() else {
+        return false;
+    };
+    let Some(template) = artifact(repo).and_then(|pin| pin.user_template.as_ref()) else {
+        return false;
+    };
+    matches!(
+        template.style,
+        TemplateStyle::Ergo
+            | TemplateStyle::Qwen
+            | TemplateStyle::DeepseekV4_1
+            | TemplateStyle::Glm5Flash
+            | TemplateStyle::MistralTekken
+            | TemplateStyle::KimiK2
+            | TemplateStyle::KimiK3
+            | TemplateStyle::LfmChat
+    ) || (matches!(template.style, TemplateStyle::Gemma4) && counter.model().single_user)
+}
+
 pub(crate) fn has_concatenated_template(counter: &Counter) -> bool {
     let Some(repo) = counter.model().artifact.as_deref() else {
         return false;
@@ -94,20 +114,27 @@ pub(crate) fn count_open_weight_canonical(
             request,
             "qwen_chatml",
             true,
+            template.fixed_tokens.saturating_sub(6),
             need_text_split,
         )),
-        TemplateStyle::DeepseekV4_1 => Some(count_deepseek(counter, request, need_text_split)),
-        TemplateStyle::Glm5Flash => Some(count_glm(counter, request, need_text_split)),
+        TemplateStyle::DeepseekV4_1 => Some(count_deepseek(
+            counter,
+            request,
+            template.fixed_tokens,
+            need_text_split,
+        )),
+        TemplateStyle::Glm5Flash => Some(count_glm(
+            counter,
+            request,
+            template.fixed_tokens,
+            need_text_split,
+        )),
         TemplateStyle::MistralTekken => {
             Some(count_mistral(counter, request, template.fixed_tokens))
         }
-        TemplateStyle::KimiK2 | TemplateStyle::KimiK3 => Some(count_chatml_family(
-            counter,
-            request,
-            "kimi_chat",
-            false,
-            need_text_split,
-        )),
+        TemplateStyle::KimiK2 | TemplateStyle::KimiK3 => {
+            Some(count_kimi(counter, request, template.fixed_tokens))
+        }
         TemplateStyle::Gemma4 if counter.model().single_user => Some(count_gemma4(
             counter,
             request,
@@ -177,7 +204,7 @@ fn finalize_rendered(
         breakdown.response_format = counter.text_tokens(&schema.to_string())?;
     }
     Ok(RequestCount {
-        total: breakdown.total(),
+        total: breakdown.checked_total()?,
         quality,
         method,
         breakdown,
@@ -262,9 +289,8 @@ fn count_ergo(
             &mut warnings,
         )?;
         for call in &msg.tool_calls {
-            rendered.push_str(&call.name);
-            rendered.push(':');
-            rendered.push_str(&call.arguments);
+            let chunk = format!("{}:{}", call.name, call.arguments);
+            breakdown.tools = breakdown.tools.saturating_add(counter.text_tokens(&chunk)?);
         }
         rendered.push_str("<ctrl100>");
     }
@@ -296,6 +322,7 @@ fn count_chatml_family(
     request: &Request,
     label: &str,
     require_hf: bool,
+    extra_preamble: u64,
     need_text_split: bool,
 ) -> Result<RequestCount, Error> {
     if require_hf {
@@ -360,13 +387,77 @@ fn count_chatml_family(
         counter,
         request,
         &rendered,
-        0,
+        extra_preamble,
         raw_text,
         breakdown,
         warnings,
         Quality::Estimate,
         format!("request:{label}/{}", counter.text_method()),
     )
+}
+
+fn count_kimi(
+    counter: &Counter,
+    request: &Request,
+    fixed_tokens: u64,
+) -> Result<RequestCount, Error> {
+    // Delegate plain single-user requests to the verified Kimi single-user profile.
+    if request.system.is_none()
+        && request.tools.is_empty()
+        && request.response_format.is_none()
+        && let [msg] = request.messages.as_slice()
+        && msg.role == Role::User
+        && msg.tool_calls.is_empty()
+        && msg.reasoning_content.is_none()
+        && counter.model().single_user
+        && let Some(text) = plain_text_only(&msg.content)
+    {
+        return crate::request::single_user_request_count(counter, &text);
+    }
+    let mut breakdown = CountBreakdown::default();
+    let mut warnings = Vec::new();
+    let base_overhead = crate::catalog::observed_user_frame(&counter.model)
+        .map(|f| f.overhead)
+        .unwrap_or(fixed_tokens);
+    // Kimi special control tokens (`<|im_user|>`, `<|im_middle|>`, `<|im_end|>`) are counted as
+    // single control tokens rather than ordinary BPE text strings.
+    breakdown.framing += base_overhead.saturating_sub(3).max(1);
+    if let Some(sys) = &request.system {
+        breakdown.framing += 3;
+        for p in sys {
+            crate::request::count_part(counter, p, &mut breakdown, &mut warnings)?;
+        }
+    }
+    for msg in &request.messages {
+        breakdown.framing += 3;
+        for p in &msg.content {
+            crate::request::count_part(counter, p, &mut breakdown, &mut warnings)?;
+        }
+        if let Some(reasoning) = &msg.reasoning_content
+            && !reasoning.is_empty()
+        {
+            breakdown.text += counter.text_tokens(reasoning)?;
+            breakdown.framing += 2;
+        }
+        for call in &msg.tool_calls {
+            breakdown.tools +=
+                4 + counter.text_tokens(&call.name)? + counter.text_tokens(&call.arguments)?;
+        }
+    }
+    if !request.tools.is_empty() {
+        breakdown.tools += crate::request::openai::count_tool_definitions(counter, &request.tools)?;
+    }
+    if let Some(schema) = &request.response_format {
+        breakdown.response_format = counter.text_tokens(&schema.to_string())?;
+    }
+    Ok(RequestCount {
+        total: breakdown.checked_total()?,
+        quality: Quality::Estimate,
+        method: format!("request:kimi_chat/{}", counter.text_method()),
+        breakdown,
+        cached_input_tokens: None,
+        warnings,
+    })
 }
 
 fn count_tagged_template(
@@ -438,13 +529,14 @@ fn count_tagged_template(
 fn count_deepseek(
     counter: &Counter,
     request: &Request,
+    fixed_tokens: u64,
     need_text_split: bool,
 ) -> Result<RequestCount, Error> {
     count_tagged_template(
         counter,
         request,
         "deepseek_chat",
-        1,
+        fixed_tokens.saturating_sub(2).max(1),
         |role| match role {
             Role::System | Role::Developer => "",
             Role::User | Role::Tool => "<｜User｜>",
@@ -458,13 +550,14 @@ fn count_deepseek(
 fn count_glm(
     counter: &Counter,
     request: &Request,
+    fixed_tokens: u64,
     need_text_split: bool,
 ) -> Result<RequestCount, Error> {
     count_tagged_template(
         counter,
         request,
         "glm_chat",
-        2,
+        fixed_tokens.saturating_sub(2).max(2),
         |role| match role {
             Role::System | Role::Developer => "<|system|>",
             Role::User => "<|user|>",
@@ -502,8 +595,12 @@ fn count_mistral(
     }
     let mut breakdown = CountBreakdown::default();
     let mut warnings = Vec::new();
-    // Base framing matches the checkpoint's single-user preamble (fixed_tokens - [INST]/[/INST]).
-    breakdown.framing += fixed_tokens.saturating_sub(2).max(1);
+    // Base framing matches the model's observed single-user preamble (or checkpoint fixed_tokens)
+    // so multi-turn conversations remain strictly monotonic with single-user counts.
+    let single_overhead = crate::catalog::observed_user_frame(&counter.model)
+        .map(|f| f.overhead)
+        .unwrap_or(fixed_tokens);
+    breakdown.framing += single_overhead.saturating_sub(2).max(1);
     if let Some(sys) = &request.system {
         breakdown.framing += 2; // [SYSTEM_PROMPT] ... [/SYSTEM_PROMPT]
         for p in sys {
@@ -542,7 +639,7 @@ fn count_mistral(
         breakdown.response_format = counter.text_tokens(&schema.to_string())?;
     }
     Ok(RequestCount {
-        total: breakdown.total(),
+        total: breakdown.checked_total()?,
         quality: Quality::Estimate,
         method: format!("request:mistral_tekken/{}", counter.text_method()),
         breakdown,

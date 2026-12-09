@@ -26,6 +26,14 @@ def _load(path):
         c.POINTER(c.c_void_p),
     ]
     lib.lexcount_v2_open.restype = c.c_void_p
+    lib.lexcount_v2_open_artifact.argtypes = [
+        c.c_char_p,
+        c.c_char_p,
+        c.c_size_t,
+        c.c_uint8,
+        c.POINTER(c.c_void_p),
+    ]
+    lib.lexcount_v2_open_artifact.restype = c.c_void_p
     lib.lexcount_v2_open_tokenizer_bytes.argtypes = [
         c.c_char_p,
         c.c_char_p,
@@ -423,6 +431,25 @@ class Counter(_Handle):
             c.byref(self._handle),
         )
         self._finish_open(error)
+
+    @classmethod
+    def from_artifact_bytes(cls, model, data, *, exact_text=False, library=None):
+        """Open a catalog model using in-memory artifact bytes verified against its pinned SHA-256."""
+        if "\0" in model:
+            raise ValueError("model must be NUL-free")
+        if type(data) is not bytes:
+            data = memoryview(data).tobytes()
+        result = cls.__new__(cls)
+        result._initialize(_library(library))
+        error = result._lib.lexcount_v2_open_artifact(
+            model.encode(),
+            data,
+            len(data),
+            bool(exact_text),
+            c.byref(result._handle),
+        )
+        result._finish_open(error)
+        return result
 
     @classmethod
     def from_tokenizer_bytes(cls, name, format, data, *, pattern=None, library=None):

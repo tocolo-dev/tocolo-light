@@ -99,8 +99,14 @@ impl Counter {
                 let mut group = vec![i];
                 i += 1;
                 while i < request.messages.len() {
-                    match request.messages[i].role {
+                    let next_msg = &request.messages[i];
+                    match next_msg.role {
                         Role::Tool => {
+                            group.push(i);
+                            i += 1;
+                        }
+                        // Anthropic encodes tool_result blocks on `Role::User` messages carrying `tool_call_id`.
+                        Role::User if next_msg.tool_call_id.is_some() => {
                             group.push(i);
                             i += 1;
                         }
@@ -303,6 +309,16 @@ impl Counter {
                         Ok(next_count) => {
                             count = next_count;
                             if count.total <= input_budget {
+                                // Drop emptied trailing text parts so multi-part messages never
+                                // carry API-invalid empty text blocks.
+                                let had_nonempty = cand.messages[msg_idx].content.iter().any(
+                                    |p| !matches!(p, ContentPart::Text { text } if text.is_empty()),
+                                );
+                                if had_nonempty {
+                                    cand.messages[msg_idx].content.retain(|p| {
+                                        !matches!(p, ContentPart::Text { text } if text.is_empty())
+                                    });
+                                }
                                 return Ok(TrimResult {
                                     request: cand,
                                     count,
@@ -317,8 +333,8 @@ impl Counter {
                             target = target.saturating_sub(overshoot.max(1));
                         }
                         Err(_) => {
-                            // E.g. Claude rejects an empty single-part text message when overhead
-                            // alone exceeds `input_budget`; restore and surface the budget error.
+                            // E.g. Claude rejects an empty text message when overhead alone
+                            // exceeds `input_budget`; restore and surface the budget error.
                             if let ContentPart::Text { text } =
                                 &mut cand.messages[msg_idx].content[part_idx]
                             {
@@ -345,7 +361,7 @@ impl Counter {
         for part in &msg.content {
             count_part(self, part, &mut breakdown, &mut warnings)?;
         }
-        let mut cost = breakdown.total() + 4;
+        let mut cost = breakdown.total().saturating_add(4);
         if let Some(name) = &msg.name {
             cost += 1 + self.text_tokens(name)?;
         }

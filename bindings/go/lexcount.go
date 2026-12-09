@@ -2,7 +2,7 @@
 package lexcount
 
 /*
-#cgo CFLAGS: -I../include
+#cgo CFLAGS: -I.
 #cgo LDFLAGS: -llexcount
 #include <stdlib.h>
 #include "lexcount.h"
@@ -13,8 +13,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"runtime"
 	"strings"
 	"sync"
+	"unicode/utf8"
 	"unsafe"
 )
 
@@ -26,13 +28,23 @@ func takeOwned(raw *C.char) (string, error) {
 	return C.GoString(raw), nil
 }
 
+func extractError(raw string) error {
+	var payload struct {
+		Error *string `json:"error"`
+	}
+	if json.Unmarshal([]byte(raw), &payload) == nil && payload.Error != nil {
+		return errors.New(*payload.Error)
+	}
+	return errors.New(raw)
+}
+
 func takeJSON(raw *C.char) (string, error) {
 	out, err := takeOwned(raw)
 	if err != nil {
 		return "", err
 	}
 	if strings.HasPrefix(out, `{"error":`) {
-		return "", errors.New(out)
+		return "", extractError(out)
 	}
 	return out, nil
 }
@@ -41,8 +53,25 @@ func checkErr(raw *C.char) error {
 	if raw == nil {
 		return nil
 	}
-	msg, _ := takeOwned(raw)
-	return errors.New(msg)
+	msg, err := takeOwned(raw)
+	if err != nil {
+		return err
+	}
+	return extractError(msg)
+}
+
+func checkNul(s, name string) error {
+	if strings.IndexByte(s, 0) >= 0 {
+		return fmt.Errorf("%s must not contain NUL bytes", name)
+	}
+	return nil
+}
+
+func bytePtr(data []byte) *C.uint8_t {
+	if len(data) == 0 {
+		return nil
+	}
+	return (*C.uint8_t)(unsafe.Pointer(&data[0]))
 }
 
 // ABIVersion returns the compiled C ABI major version (2).
@@ -53,13 +82,6 @@ func ModelsJSON() (string, error) { return takeJSON(C.lexcount_v2_models()) }
 
 // ArtifactsJSON returns the pinned tokenizer artifact catalog as a JSON object string.
 func ArtifactsJSON() (string, error) { return takeJSON(C.lexcount_v2_artifacts()) }
-
-func checkNul(s, name string) error {
-	if strings.IndexByte(s, 0) >= 0 {
-		return fmt.Errorf("%s must not contain NUL bytes", name)
-	}
-	return nil
-}
 
 // ModelInfoJSON resolves a model ID (exact, provider-prefixed, or dated snapshot) as JSON.
 func ModelInfoJSON(id string) (string, error) {
@@ -87,6 +109,12 @@ type Counter struct {
 	handle *C.LexcountCounter
 }
 
+func newCounter(raw *C.LexcountCounter) *Counter {
+	c := &Counter{handle: raw}
+	runtime.SetFinalizer(c, (*Counter).Close)
+	return c
+}
+
 // Open opens a model counter. Pass cache == "" for no on-disk tokenizer cache.
 func Open(model, cache string, exactText bool) (*Counter, error) {
 	if err := checkNul(model, "model"); err != nil {
@@ -110,7 +138,90 @@ func Open(model, cache string, exactText bool) (*Counter, error) {
 	if err := checkErr(C.lexcount_v2_open(cmodel, ccache, exact, &raw)); err != nil {
 		return nil, err
 	}
-	return &Counter{handle: raw}, nil
+	return newCounter(raw), nil
+}
+
+// OpenArtifact opens a catalog model using in-memory artifact bytes verified against its pinned SHA-256.
+func OpenArtifact(model string, data []byte, exactText bool) (*Counter, error) {
+	if err := checkNul(model, "model"); err != nil {
+		return nil, err
+	}
+	cmodel := C.CString(model)
+	defer C.free(unsafe.Pointer(cmodel))
+	var exact C.uint8_t
+	if exactText {
+		exact = 1
+	}
+	var raw *C.LexcountCounter
+	err := checkErr(C.lexcount_v2_open_artifact(cmodel, bytePtr(data), C.size_t(len(data)), exact, &raw))
+	runtime.KeepAlive(data)
+	if err != nil {
+		return nil, err
+	}
+	return newCounter(raw), nil
+}
+
+// OpenTokenizerBytes loads a custom local tokenizer ("hf_json", "tiktoken", "tekken", "sentencepiece") from raw bytes.
+// Pass pattern == "" except when format is "tiktoken".
+func OpenTokenizerBytes(name, format, pattern string, data []byte) (*Counter, error) {
+	if err := checkNul(name, "name"); err != nil {
+		return nil, err
+	}
+	if err := checkNul(format, "format"); err != nil {
+		return nil, err
+	}
+	if err := checkNul(pattern, "pattern"); err != nil {
+		return nil, err
+	}
+	cname := C.CString(name)
+	defer C.free(unsafe.Pointer(cname))
+	cfmt := C.CString(format)
+	defer C.free(unsafe.Pointer(cfmt))
+	var cpat *C.char
+	if pattern != "" {
+		cpat = C.CString(pattern)
+		defer C.free(unsafe.Pointer(cpat))
+	}
+	var raw *C.LexcountCounter
+	err := checkErr(C.lexcount_v2_open_tokenizer_bytes(cname, cfmt, cpat, bytePtr(data), C.size_t(len(data)), &raw))
+	runtime.KeepAlive(data)
+	if err != nil {
+		return nil, err
+	}
+	return newCounter(raw), nil
+}
+
+// OpenTokenizerFile loads a custom local tokenizer from a filesystem path.
+// Pass pattern == "" except when format is "tiktoken".
+func OpenTokenizerFile(name, format, pattern, path string) (*Counter, error) {
+	if err := checkNul(name, "name"); err != nil {
+		return nil, err
+	}
+	if err := checkNul(format, "format"); err != nil {
+		return nil, err
+	}
+	if err := checkNul(pattern, "pattern"); err != nil {
+		return nil, err
+	}
+	if err := checkNul(path, "path"); err != nil {
+		return nil, err
+	}
+	cname := C.CString(name)
+	defer C.free(unsafe.Pointer(cname))
+	cfmt := C.CString(format)
+	defer C.free(unsafe.Pointer(cfmt))
+	cpath := C.CString(path)
+	defer C.free(unsafe.Pointer(cpath))
+	var cpat *C.char
+	if pattern != "" {
+		cpat = C.CString(pattern)
+		defer C.free(unsafe.Pointer(cpat))
+	}
+	var raw *C.LexcountCounter
+	if err := checkErr(C.lexcount_v2_open_tokenizer_file(cname, cfmt, cpat, cpath, &raw)); err != nil {
+		return nil, err
+	}
+	return newCounter(raw), nil
 }
 
 // Close releases the native handle. Safe to call concurrently and multiple times.
@@ -120,6 +231,7 @@ func (c *Counter) Close() {
 	c.handle = nil
 	c.mu.Unlock()
 	if h != nil {
+		runtime.SetFinalizer(c, nil)
 		C.lexcount_v2_close(h)
 	}
 }
@@ -131,7 +243,9 @@ func (c *Counter) InfoJSON() (string, error) {
 	if c.handle == nil {
 		return "", errors.New("closed counter")
 	}
-	return takeJSON(C.lexcount_v2_counter_info(c.handle))
+	out, err := takeJSON(C.lexcount_v2_counter_info(c.handle))
+	runtime.KeepAlive(c)
+	return out, err
 }
 
 // TextTokens counts raw UTF-8 text tokens with zero JSON overhead.
@@ -141,14 +255,15 @@ func (c *Counter) TextTokens(text string) (uint64, error) {
 	if c.handle == nil {
 		return 0, errors.New("closed counter")
 	}
-	var ptr *C.uint8_t
 	var buf []byte
 	if len(text) > 0 {
 		buf = []byte(text)
-		ptr = (*C.uint8_t)(unsafe.Pointer(&buf[0]))
 	}
 	var out C.uint64_t
-	if err := checkErr(C.lexcount_v2_text_tokens(c.handle, ptr, C.size_t(len(buf)), &out)); err != nil {
+	err := checkErr(C.lexcount_v2_text_tokens(c.handle, bytePtr(buf), C.size_t(len(buf)), &out))
+	runtime.KeepAlive(buf)
+	runtime.KeepAlive(c)
+	if err != nil {
 		return 0, err
 	}
 	return uint64(out), nil
@@ -175,13 +290,14 @@ func (c *Counter) TextBatch(texts []string) ([]uint64, error) {
 		ends[i] = C.size_t(len(buf))
 	}
 	out := make([]C.uint64_t, len(texts))
-	var dataPtr *C.uint8_t
-	if len(buf) > 0 {
-		dataPtr = (*C.uint8_t)(unsafe.Pointer(&buf[0]))
-	}
-	if err := checkErr(C.lexcount_v2_text_batch(
-		c.handle, dataPtr, C.size_t(len(buf)), &ends[0], C.size_t(len(ends)), &out[0],
-	)); err != nil {
+	err := checkErr(C.lexcount_v2_text_batch(
+		c.handle, bytePtr(buf), C.size_t(len(buf)), &ends[0], C.size_t(len(ends)), &out[0],
+	))
+	runtime.KeepAlive(buf)
+	runtime.KeepAlive(ends)
+	runtime.KeepAlive(out)
+	runtime.KeepAlive(c)
+	if err != nil {
 		return nil, err
 	}
 	res := make([]uint64, len(out))
@@ -204,11 +320,34 @@ func (c *Counter) CountJSON(requestJSON string) (string, error) {
 	}
 	creq := C.CString(requestJSON)
 	defer C.free(unsafe.Pointer(creq))
-	return takeJSON(C.lexcount_v2_count(c.handle, creq))
+	out, err := takeJSON(C.lexcount_v2_count(c.handle, creq))
+	runtime.KeepAlive(c)
+	return out, err
 }
 
-// Fits checks whether text fits within budget tokens.
+// MediaJSON counts raw encoded media bytes (image, wav, audio, pdf) using a JSON options object.
+func (c *Counter) MediaJSON(data []byte, optionsJSON string) (string, error) {
+	if err := checkNul(optionsJSON, "optionsJSON"); err != nil {
+		return "", err
+	}
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	if c.handle == nil {
+		return "", errors.New("closed counter")
+	}
+	copt := C.CString(optionsJSON)
+	defer C.free(unsafe.Pointer(copt))
+	out, err := takeJSON(C.lexcount_v2_media(c.handle, bytePtr(data), C.size_t(len(data)), copt))
+	runtime.KeepAlive(data)
+	runtime.KeepAlive(c)
+	return out, err
+}
+
+// Fits checks whether valid UTF-8 text fits within budget tokens.
 func (c *Counter) Fits(text string, budget uint64) (bool, error) {
+	if !utf8.ValidString(text) {
+		return false, errors.New("text must be valid UTF-8")
+	}
 	payload, err := json.Marshal(map[string]any{"op": "fits", "text": text, "budget": budget})
 	if err != nil {
 		return false, err
@@ -230,6 +369,12 @@ type StreamCounter struct {
 	handle *C.LexcountStream
 }
 
+func newStreamCounter(raw *C.LexcountStream) *StreamCounter {
+	s := &StreamCounter{handle: raw}
+	runtime.SetFinalizer(s, (*StreamCounter).Close)
+	return s
+}
+
 // Stream opens a new incremental streaming token counter.
 func (c *Counter) Stream() (*StreamCounter, error) {
 	c.mu.RLock()
@@ -238,10 +383,12 @@ func (c *Counter) Stream() (*StreamCounter, error) {
 		return nil, errors.New("closed counter")
 	}
 	var raw *C.LexcountStream
-	if err := checkErr(C.lexcount_v2_stream_new(c.handle, &raw)); err != nil {
+	err := checkErr(C.lexcount_v2_stream_new(c.handle, &raw))
+	runtime.KeepAlive(c)
+	if err != nil {
 		return nil, err
 	}
-	return &StreamCounter{handle: raw}, nil
+	return newStreamCounter(raw), nil
 }
 
 // Push feeds the next UTF-8 output delta and returns cumulative output tokens.
@@ -251,17 +398,78 @@ func (s *StreamCounter) Push(delta string) (uint64, error) {
 	if s.handle == nil {
 		return 0, errors.New("closed stream")
 	}
-	var ptr *C.uint8_t
 	var buf []byte
 	if len(delta) > 0 {
 		buf = []byte(delta)
-		ptr = (*C.uint8_t)(unsafe.Pointer(&buf[0]))
 	}
 	var out C.uint64_t
-	if err := checkErr(C.lexcount_v2_stream_push(s.handle, ptr, C.size_t(len(buf)), &out)); err != nil {
+	err := checkErr(C.lexcount_v2_stream_push(s.handle, bytePtr(buf), C.size_t(len(buf)), &out))
+	runtime.KeepAlive(buf)
+	runtime.KeepAlive(s)
+	if err != nil {
 		return 0, err
 	}
 	return uint64(out), nil
+}
+
+// Tokens returns the current cumulative streamed output token count.
+func (s *StreamCounter) Tokens() (uint64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.handle == nil {
+		return 0, errors.New("closed stream")
+	}
+	var out C.uint64_t
+	err := checkErr(C.lexcount_v2_stream_tokens(s.handle, &out))
+	runtime.KeepAlive(s)
+	if err != nil {
+		return 0, err
+	}
+	return uint64(out), nil
+}
+
+// StatsJSON returns JSON streaming stats (`tokens`, `quality`, `method`, `total_bytes`, `chunk_count`).
+func (s *StreamCounter) StatsJSON() (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.handle == nil {
+		return "", errors.New("closed stream")
+	}
+	out, err := takeJSON(C.lexcount_v2_stream_stats(s.handle))
+	runtime.KeepAlive(s)
+	return out, err
+}
+
+// CostJSON estimates accrued output cost as JSON. Pass pricesJSON == "" to use the bundled price sheet.
+func (s *StreamCounter) CostJSON(pricesJSON string) (string, error) {
+	if err := checkNul(pricesJSON, "pricesJSON"); err != nil {
+		return "", err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.handle == nil {
+		return "", errors.New("closed stream")
+	}
+	var cprices *C.char
+	if pricesJSON != "" {
+		cprices = C.CString(pricesJSON)
+		defer C.free(unsafe.Pointer(cprices))
+	}
+	out, err := takeJSON(C.lexcount_v2_stream_cost(s.handle, cprices))
+	runtime.KeepAlive(s)
+	return out, err
+}
+
+// FinishJSON returns the final streaming Count JSON.
+func (s *StreamCounter) FinishJSON() (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.handle == nil {
+		return "", errors.New("closed stream")
+	}
+	out, err := takeJSON(C.lexcount_v2_stream_finish(s.handle))
+	runtime.KeepAlive(s)
+	return out, err
 }
 
 // Close releases the native stream handle. Safe to call concurrently and multiple times.
@@ -271,6 +479,83 @@ func (s *StreamCounter) Close() {
 	s.handle = nil
 	s.mu.Unlock()
 	if h != nil {
+		runtime.SetFinalizer(s, nil)
 		C.lexcount_v2_stream_close(h)
+	}
+}
+
+// CounterPool shares verified tokenizer engines across models loaded from a cache directory.
+type CounterPool struct {
+	mu     sync.RWMutex
+	handle *C.LexcountPool
+}
+
+// NewPool creates a new CounterPool backed by cache.
+func NewPool(cache string) (*CounterPool, error) {
+	if err := checkNul(cache, "cache"); err != nil {
+		return nil, err
+	}
+	ccache := C.CString(cache)
+	defer C.free(unsafe.Pointer(ccache))
+	var raw *C.LexcountPool
+	if err := checkErr(C.lexcount_v2_pool_new(ccache, &raw)); err != nil {
+		return nil, err
+	}
+	p := &CounterPool{handle: raw}
+	runtime.SetFinalizer(p, (*CounterPool).Close)
+	return p, nil
+}
+
+// Open opens a counter backed by the pool's shared tokenizer cache.
+func (p *CounterPool) Open(model string, exactText bool) (*Counter, error) {
+	if err := checkNul(model, "model"); err != nil {
+		return nil, err
+	}
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	if p.handle == nil {
+		return nil, errors.New("closed pool")
+	}
+	cmodel := C.CString(model)
+	defer C.free(unsafe.Pointer(cmodel))
+	var exact C.uint8_t
+	if exactText {
+		exact = 1
+	}
+	var raw *C.LexcountCounter
+	err := checkErr(C.lexcount_v2_pool_open(p.handle, cmodel, exact, &raw))
+	runtime.KeepAlive(p)
+	if err != nil {
+		return nil, err
+	}
+	return newCounter(raw), nil
+}
+
+// CompareJSON compares text or a structured request across multiple models reusing pooled tokenizers.
+func (p *CounterPool) CompareJSON(optionsJSON string) (string, error) {
+	if err := checkNul(optionsJSON, "optionsJSON"); err != nil {
+		return "", err
+	}
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	if p.handle == nil {
+		return "", errors.New("closed pool")
+	}
+	copt := C.CString(optionsJSON)
+	defer C.free(unsafe.Pointer(copt))
+	out, err := takeJSON(C.lexcount_v2_pool_compare(p.handle, copt))
+	runtime.KeepAlive(p)
+	return out, err
+}
+
+// Close releases the native pool handle. Safe to call concurrently and multiple times.
+func (p *CounterPool) Close() {
+	p.mu.Lock()
+	h := p.handle
+	p.handle = nil
+	p.mu.Unlock()
+	if h != nil {
+		runtime.SetFinalizer(p, nil)
+		C.lexcount_v2_pool_close(h)
 	}
 }
