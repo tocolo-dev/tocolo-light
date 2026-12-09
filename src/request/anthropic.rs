@@ -54,6 +54,8 @@ enum Block {
     },
     ToolResult {
         #[serde(default)]
+        tool_use_id: Option<String>,
+        #[serde(default)]
         content: Option<ToolResultContent>,
         #[serde(default)]
         cache_control: Option<Value>,
@@ -131,6 +133,7 @@ fn push_block(
     parts: &mut Vec<ContentPart>,
     tool_calls: &mut Vec<ToolCall>,
     reasoning: &mut Option<String>,
+    tool_call_id: &mut Option<String>,
 ) -> Result<(), Error> {
     match block {
         Block::Text { text, .. } => parts.push(ContentPart::Text { text: text.clone() }),
@@ -146,17 +149,26 @@ fn push_block(
                 arguments: input.to_string(),
             });
         }
-        Block::ToolResult { content, .. } => match content {
-            Some(ToolResultContent::String(s)) => {
-                parts.push(ContentPart::Text { text: s.clone() });
+        Block::ToolResult {
+            tool_use_id,
+            content,
+            ..
+        } => {
+            if tool_call_id.is_none() {
+                *tool_call_id = Some(tool_use_id.clone().unwrap_or_default());
             }
-            Some(ToolResultContent::Blocks(blocks)) => {
-                for b in blocks {
-                    push_block(b, parts, tool_calls, reasoning)?;
+            match content {
+                Some(ToolResultContent::String(s)) => {
+                    parts.push(ContentPart::Text { text: s.clone() });
                 }
+                Some(ToolResultContent::Blocks(blocks)) => {
+                    for b in blocks {
+                        push_block(b, parts, tool_calls, reasoning, tool_call_id)?;
+                    }
+                }
+                None => {}
             }
-            None => {}
-        },
+        }
         Block::Image { source, .. } => {
             if source.kind != "base64" {
                 return Err(Error::Unsupported(
@@ -204,17 +216,19 @@ struct ParsedContent {
     parts: Vec<ContentPart>,
     calls: Vec<ToolCall>,
     reasoning: Option<String>,
+    tool_call_id: Option<String>,
 }
 
 fn content_to_parts(content: &Content) -> Result<ParsedContent, Error> {
     let mut parts = Vec::new();
     let mut calls = Vec::new();
     let mut reasoning = None;
+    let mut tool_call_id = None;
     match content {
         Content::String(s) => parts.push(ContentPart::Text { text: s.clone() }),
         Content::Blocks(blocks) => {
             for b in blocks {
-                push_block(b, &mut parts, &mut calls, &mut reasoning)?;
+                push_block(b, &mut parts, &mut calls, &mut reasoning, &mut tool_call_id)?;
             }
         }
     }
@@ -222,12 +236,17 @@ fn content_to_parts(content: &Content) -> Result<ParsedContent, Error> {
         parts,
         calls,
         reasoning,
+        tool_call_id,
     })
 }
 
 /// Measured base frame overhead for a Claude model family.
 fn claude_base_overhead(counter: &Counter) -> u64 {
-    match counter.text_method() {
+    let base_method = counter
+        .text_method()
+        .strip_prefix("snapshot_alias:")
+        .unwrap_or(counter.text_method());
+    match base_method {
         "claude_v4_7_r2" => 11,
         "claude_v4_8_r2" | "claude_v5_r2" => 6,
         "claude_fable_v5_1_r2" | "claude_v5_5_r2" => 8,
@@ -248,6 +267,8 @@ pub(crate) fn count_canonical(counter: &Counter, request: &Request) -> Result<Re
         && let [msg] = request.messages.as_slice()
         && msg.role == Role::User
         && msg.tool_calls.is_empty()
+        && msg.tool_call_id.is_none()
+        && msg.reasoning_content.is_none()
         && let [ContentPart::Text { text }] = msg.content.as_slice()
         && counter.model().single_user
     {
@@ -269,7 +290,13 @@ pub(crate) fn count_canonical(counter: &Counter, request: &Request) -> Result<Re
         }
     }
     for msg in &request.messages {
-        if msg.content.is_empty() && msg.tool_calls.is_empty() {
+        let has_reasoning = msg
+            .reasoning_content
+            .as_deref()
+            .is_some_and(|s| !s.is_empty());
+        let is_tool_result = msg.role == Role::Tool || msg.tool_call_id.is_some();
+        if msg.content.is_empty() && msg.tool_calls.is_empty() && !has_reasoning && !is_tool_result
+        {
             return Err(Error::Invalid("empty Claude message".into()));
         }
         for part in &msg.content {
@@ -277,6 +304,8 @@ pub(crate) fn count_canonical(counter: &Counter, request: &Request) -> Result<Re
                 && text.is_empty()
                 && msg.content.len() == 1
                 && msg.tool_calls.is_empty()
+                && !has_reasoning
+                && !is_tool_result
             {
                 return Err(Error::Invalid("empty Claude message".into()));
             }
@@ -336,7 +365,14 @@ fn block_tokens(counter: &Counter, block: &Block) -> Result<u64, Error> {
     let mut parts = Vec::new();
     let mut calls = Vec::new();
     let mut reasoning = None;
-    push_block(block, &mut parts, &mut calls, &mut reasoning)?;
+    let mut tool_call_id = None;
+    push_block(
+        block,
+        &mut parts,
+        &mut calls,
+        &mut reasoning,
+        &mut tool_call_id,
+    )?;
     let mut breakdown = CountBreakdown::default();
     let mut warnings = Vec::new();
     for part in &parts {
@@ -433,11 +469,9 @@ impl Counter {
                 self.model.id
             )));
         }
-        if request
-            .model
-            .as_ref()
-            .is_some_and(|id| crate::model(id).is_none_or(|m| m.id != self.model.id))
-        {
+        if request.model.as_ref().is_some_and(|id| {
+            id != &self.model.id && crate::model(id).is_none_or(|m| m.id != self.model.id)
+        }) {
             return Err(Error::Invalid("request model differs from counter".into()));
         }
         if request.messages.is_empty() {
@@ -477,7 +511,7 @@ impl Counter {
                 name: None,
                 content: parsed.parts,
                 tool_calls: parsed.calls,
-                tool_call_id: None,
+                tool_call_id: parsed.tool_call_id,
                 reasoning_content: parsed.reasoning,
             });
         }

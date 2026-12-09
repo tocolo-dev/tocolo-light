@@ -70,6 +70,9 @@ impl Spm {
     fn budget_prefix_hint(&self, _text: &str, _budget: u64) -> Option<(usize, Option<u64>)> {
         None
     }
+    fn count_ordinary(&self, text: &str) -> Result<u64, Error> {
+        self.count(text)
+    }
 }
 mod media;
 #[cfg(feature = "fs")]
@@ -547,27 +550,33 @@ impl Counter {
     ) -> Result<Self, Error> {
         let digest = format!("{:x}", Sha256::digest(bytes));
         let (engine, fmt_label) = match format {
-            CustomFormat::HuggingFaceJson => (load_hf_json_engine(bytes, None)?, "tokenizer.json"),
-            CustomFormat::Tiktoken { pattern } => (
-                Engine::Ranked(Box::new(ranked::load(
-                    bytes,
-                    &synthetic_ranked_artifact("tiktoken", Some(pattern), &digest, bytes.len()),
-                )?)),
-                "tiktoken",
+            CustomFormat::HuggingFaceJson => (
+                load_hf_json_engine(bytes, None)?,
+                Cow::Borrowed("tokenizer.json"),
             ),
+            CustomFormat::Tiktoken { pattern } => {
+                let pat_hash = format!("{:x}", Sha256::digest(pattern.as_bytes()));
+                (
+                    Engine::Ranked(Box::new(ranked::load(
+                        bytes,
+                        &synthetic_ranked_artifact("tiktoken", Some(pattern), &digest, bytes.len()),
+                    )?)),
+                    Cow::Owned(format!("tiktoken:{}", &pat_hash[..16])),
+                )
+            }
             CustomFormat::Tekken => (
                 Engine::Ranked(Box::new(ranked::load(
                     bytes,
                     &synthetic_ranked_artifact("tekken", None, &digest, bytes.len()),
                 )?)),
-                "tekken",
+                Cow::Borrowed("tekken"),
             ),
             CustomFormat::SentencePiece => {
                 #[cfg(any(feature = "native-spm", feature = "portable-spm"))]
                 {
                     (
                         Engine::SentencePiece(Box::new(Spm::load(bytes)?)),
-                        "sentencepiece",
+                        Cow::Borrowed("sentencepiece"),
                     )
                 }
                 #[cfg(not(any(feature = "native-spm", feature = "portable-spm")))]
@@ -683,12 +692,33 @@ impl Counter {
             (Engine::Ranked(bpe), SpecialTokens::AllowAll) => {
                 bpe.count_with_special_tokens(text) as u64
             }
+            (Engine::Kimi(bpe), SpecialTokens::AllowAll) => {
+                ranked::kimi_k2_message_content(bpe, text) as u64
+            }
             (Engine::Bpe(bpe), SpecialTokens::OrdinaryOnly) => bpe.count_ordinary(text) as u64,
             (Engine::Ranked(bpe), SpecialTokens::OrdinaryOnly) => bpe.count_ordinary(text) as u64,
+            (Engine::DashScope(bpe), SpecialTokens::OrdinaryOnly) => {
+                ranked::dashscope_count_ordinary(bpe, text) as u64
+            }
+            #[cfg(any(feature = "native-spm", feature = "portable-spm"))]
+            (Engine::SentencePiece(sp), SpecialTokens::OrdinaryOnly) => sp.count_ordinary(text)?,
+            #[cfg(any(feature = "native-spm", feature = "portable-spm"))]
+            (Engine::Gemini4(sp), SpecialTokens::OrdinaryOnly) => {
+                gemini4::count_ordinary(sp, text)?
+            }
             (Engine::HfBpe(bpe), SpecialTokens::OrdinaryOnly) => bpe.count_ordinary(text),
             (Engine::HfMetaspaceBpe(bpe), SpecialTokens::OrdinaryOnly) => bpe.count_ordinary(text),
             (Engine::WordPiece(wp), SpecialTokens::OrdinaryOnly) => wp.count_ordinary(text),
             (Engine::HfUnigram(uni), SpecialTokens::OrdinaryOnly) => uni.count_ordinary(text),
+            #[cfg(feature = "hf-tokenizers")]
+            (Engine::HuggingFace(hf), SpecialTokens::OrdinaryOnly) => {
+                let mut cloned = (**hf).clone();
+                cloned.set_encode_special_tokens(true);
+                cloned
+                    .encode_fast(text, false)
+                    .map_err(|e| Error::Tokenization(e.to_string()))?
+                    .len() as u64
+            }
             _ => self.text_tokens(text)?,
         };
         Ok(tokens)

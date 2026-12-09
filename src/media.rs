@@ -355,7 +355,7 @@ impl Counter {
             _ => 1568,
         };
         let visual = per_page_visual * pages.len() as u64;
-        let scanned_warning = text.tokens == 0;
+        let scanned_warning = extracted.trim().is_empty() || text.tokens == 0;
         Ok(PdfCount {
             tokens: text.tokens + visual,
             quality: Quality::Estimate,
@@ -379,17 +379,37 @@ impl Counter {
         if !fps.is_finite() || fps <= 0.0 {
             return Err(Error::Invalid("video fps must be positive".into()));
         }
+        if width.is_some() != height.is_some() {
+            return Err(Error::Invalid(
+                "video width and height must both be provided or both omitted".into(),
+            ));
+        }
         let frames = if duration_ms == 0 {
-            0
+            0u64
+        } else if fps.fract() == 0.0 && fps <= u64::MAX as f64 {
+            let exact = u128::from(duration_ms)
+                .checked_mul(fps as u128)
+                .map(|p| p.div_ceil(1000))
+                .ok_or_else(|| Error::Invalid("video frame count overflows u64".into()))?;
+            u64::try_from(exact)
+                .map_err(|_| Error::Invalid("video frame count overflows u64".into()))?
         } else {
-            ((duration_ms as f64 / 1000.0) * fps).ceil() as u64
+            let raw = (duration_ms as f64) * fps / 1000.0;
+            if !raw.is_finite() || raw < 0.0 {
+                return Err(Error::Invalid("video frame count overflows u64".into()));
+            }
+            let c = raw.ceil();
+            if c > u64::MAX as f64 {
+                return Err(Error::Invalid("video frame count overflows u64".into()));
+            }
+            c as u64
         };
         let (per_frame, method) = match (width, height) {
             (Some(w), Some(h)) if self.model.vision.is_some() => {
                 let img = self.image(w, h, detail)?;
                 (img.tokens, format!("video:{}@{fps}fps", img.method))
             }
-            _ if self.model.provider == "google" => {
+            (None, None) if self.model.provider == "google" && self.model.vision.is_some() => {
                 let tok = if detail == Detail::Low { 66 } else { 258 };
                 (tok, format!("video:gemini_{tok}tok@{fps}fps"))
             }
@@ -400,8 +420,11 @@ impl Counter {
                 )));
             }
         };
+        let tokens = frames
+            .checked_mul(per_frame)
+            .ok_or_else(|| Error::Invalid("video token count overflows u64".into()))?;
         Ok(Count {
-            tokens: frames.saturating_mul(per_frame),
+            tokens,
             quality: Quality::Estimate,
             method,
         })

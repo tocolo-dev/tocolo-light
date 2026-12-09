@@ -98,7 +98,9 @@ pub(crate) fn count_open_weight_canonical(
         )),
         TemplateStyle::DeepseekV4_1 => Some(count_deepseek(counter, request, need_text_split)),
         TemplateStyle::Glm5Flash => Some(count_glm(counter, request, need_text_split)),
-        TemplateStyle::MistralTekken => Some(count_mistral(counter, request)),
+        TemplateStyle::MistralTekken => {
+            Some(count_mistral(counter, request, template.fixed_tokens))
+        }
         TemplateStyle::KimiK2 | TemplateStyle::KimiK3 => Some(count_chatml_family(
             counter,
             request,
@@ -242,7 +244,12 @@ fn count_ergo(
         rendered.push_str("<ctrl0>");
         if msg.role == Role::Assistant {
             rendered.push_str("<ctrl1>");
-            rendered.push_str(msg.reasoning_content.as_deref().unwrap_or(""));
+            if let Some(reasoning) = &msg.reasoning_content {
+                if need_text_split {
+                    raw_text += counter.text_tokens(reasoning)?;
+                }
+                rendered.push_str(reasoning);
+            }
             rendered.push_str("<ctrl2>");
         }
         append_parts(
@@ -264,6 +271,7 @@ fn count_ergo(
     rendered.push_str("\nAssistant<ctrl0><ctrl1>");
 
     let quality = if is_plain_text_template(request, &breakdown)
+        && counter.text_quality() == Quality::Exact
         && counter.model().backend == crate::Backend::Artifact
     {
         Quality::Exact
@@ -319,6 +327,16 @@ fn count_chatml_family(
         rendered.push_str("<|im_start|>");
         rendered.push_str(role);
         rendered.push('\n');
+        if let Some(reasoning) = &msg.reasoning_content
+            && !reasoning.is_empty()
+        {
+            if need_text_split {
+                raw_text += counter.text_tokens(reasoning)?;
+            }
+            rendered.push_str("<think>\n");
+            rendered.push_str(reasoning);
+            rendered.push_str("\n</think>\n");
+        }
         append_parts(
             counter,
             &msg.content,
@@ -379,6 +397,16 @@ fn count_tagged_template(
     }
     for msg in &request.messages {
         rendered.push_str(role_marker(msg.role));
+        if let Some(reasoning) = &msg.reasoning_content
+            && !reasoning.is_empty()
+        {
+            if need_text_split {
+                raw_text += counter.text_tokens(reasoning)?;
+            }
+            rendered.push_str("<think>");
+            rendered.push_str(reasoning);
+            rendered.push_str("</think>");
+        }
         append_parts(
             counter,
             &msg.content,
@@ -448,7 +476,11 @@ fn count_glm(
     )
 }
 
-fn count_mistral(counter: &Counter, request: &Request) -> Result<RequestCount, Error> {
+fn count_mistral(
+    counter: &Counter,
+    request: &Request,
+    fixed_tokens: u64,
+) -> Result<RequestCount, Error> {
     if !matches!(counter.engine.as_ref(), Engine::Ranked(_)) {
         return Err(Error::Artifact(format!(
             "install the Tekken tokenizer for {} to count multi-turn chat",
@@ -462,13 +494,16 @@ fn count_mistral(counter: &Counter, request: &Request) -> Result<RequestCount, E
         && let [msg] = request.messages.as_slice()
         && msg.role == Role::User
         && msg.tool_calls.is_empty()
+        && msg.reasoning_content.is_none()
+        && counter.model().single_user
         && let Some(text) = plain_text_only(&msg.content)
     {
         return crate::request::single_user_request_count(counter, &text);
     }
     let mut breakdown = CountBreakdown::default();
     let mut warnings = Vec::new();
-    breakdown.framing += 1; // BOS
+    // Base framing matches the checkpoint's single-user preamble (fixed_tokens - [INST]/[/INST]).
+    breakdown.framing += fixed_tokens.saturating_sub(2).max(1);
     if let Some(sys) = &request.system {
         breakdown.framing += 2; // [SYSTEM_PROMPT] ... [/SYSTEM_PROMPT]
         for p in sys {
@@ -484,6 +519,9 @@ fn count_mistral(counter: &Counter, request: &Request) -> Result<RequestCount, E
         };
         for p in &msg.content {
             count_part(counter, p, &mut breakdown, &mut warnings)?;
+        }
+        if let Some(reasoning) = &msg.reasoning_content {
+            breakdown.text += counter.text_tokens(reasoning)?;
         }
         for call in &msg.tool_calls {
             breakdown.tools +=
@@ -563,6 +601,9 @@ fn count_gemma4(
         if msg.role == Role::Assistant
             && let Some(reasoning) = &msg.reasoning_content
         {
+            if need_text_split {
+                raw_text += counter.text_tokens(reasoning)?;
+            }
             rendered.push_str("<|channel>thought\n");
             rendered.push_str(reasoning);
             rendered.push_str("<channel|>");
@@ -599,7 +640,8 @@ fn count_gemma4(
         rendered.push_str("<|channel>thought\n<channel|>");
     }
 
-    let exact_template = counter.model().artifact.as_deref() == Some(counter.model().id.as_str())
+    let exact_template = counter.text_quality() == Quality::Exact
+        && counter.model().artifact.as_deref() == Some(counter.model().id.as_str())
         && is_plain_text_template(request, &breakdown);
     finalize_rendered(
         counter,
@@ -653,6 +695,9 @@ fn count_lfm_chat(
         if msg.role == Role::Assistant
             && let Some(reasoning) = &msg.reasoning_content
         {
+            if need_text_split {
+                raw_text += counter.text_tokens(reasoning)?;
+            }
             rendered.push_str("<think>");
             rendered.push_str(reasoning);
             rendered.push_str("</think>");
@@ -677,7 +722,8 @@ fn count_lfm_chat(
     }
     rendered.push_str("<|im_start|>assistant\n<think>");
 
-    let exact_template = counter.model().artifact.as_deref() == Some(counter.model().id.as_str())
+    let exact_template = counter.text_quality() == Quality::Exact
+        && counter.model().artifact.as_deref() == Some(counter.model().id.as_str())
         && is_plain_text_template(request, &breakdown);
     finalize_rendered(
         counter,
@@ -839,7 +885,7 @@ impl Counter {
         let tokens = content + profile.fixed_tokens;
         Ok(Count {
             tokens,
-            quality: if self.model.id == repo {
+            quality: if self.text_quality() == Quality::Exact && self.model.id == repo {
                 Quality::Exact
             } else {
                 Quality::Estimate

@@ -242,9 +242,13 @@ impl Counter {
                 self.model.id
             )));
         }
+        let base_method = self
+            .text_method()
+            .strip_prefix("snapshot_alias:")
+            .unwrap_or(self.text_method());
         if self.model.backend == Backend::Reference
             && self.model.artifact.as_deref() == Some("google/gemma_pytorch")
-            && !self.text_method().starts_with("sentencepiece:")
+            && !base_method.starts_with("sentencepiece:")
         {
             return Err(Error::Artifact(
                 "install the pinned Gemini SDK tokenizer".into(),

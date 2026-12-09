@@ -478,4 +478,38 @@ fn profile_and_count_dir_commands() {
         .output()
         .unwrap();
     assert!(!bad_err.status.success());
+
+    // Wave 2: batch-jsonl Anthropic input_schema preservation, /v1/embeddings rows, and per-item tier pricing.
+    let anth_jsonl = dir.path().join("anthropic_batch.jsonl");
+    std::fs::write(
+        &anth_jsonl,
+        "{\"params\":{\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}],\"tools\":[{\"name\":\"search\",\"description\":\"Find docs\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"query\":{\"type\":\"string\",\"description\":\"search query text\"}}}}]}}\n",
+    )
+    .unwrap();
+    let anth_out = cmd()
+        .args(["batch-jsonl", "claude-sonnet-4-6"])
+        .arg(&anth_jsonl)
+        .output()
+        .unwrap();
+    assert!(anth_out.status.success());
+    let av: Value = serde_json::from_slice(&anth_out.stdout).unwrap();
+    assert!(
+        av["total_input_tokens"].as_u64().unwrap() > 350,
+        "Anthropic input_schema should be counted, got {av}"
+    );
+
+    let emb_jsonl = dir.path().join("embeddings_batch.jsonl");
+    std::fs::write(
+        &emb_jsonl,
+        "{\"custom_id\":\"e1\",\"url\":\"/v1/embeddings\",\"body\":{\"input\":\"hello world\"}}\n",
+    )
+    .unwrap();
+    let emb_out = cmd()
+        .args(["batch-jsonl", "text-embedding-3-small"])
+        .arg(&emb_jsonl)
+        .output()
+        .unwrap();
+    assert!(emb_out.status.success());
+    let ev: Value = serde_json::from_slice(&emb_out.stdout).unwrap();
+    assert_eq!(ev["total_input_tokens"], 2);
 }

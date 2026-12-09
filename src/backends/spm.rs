@@ -203,7 +203,11 @@ impl PieceTable {
             let start = slot.offset as usize;
             let len = (slot.len & LEN_MASK) as usize;
             table.slots[slot_idx].len |= VERIFIED_SINGLE_BIT;
-            raw_pieces.push(table.arena[start..start + len].to_vec());
+            let slice = &table.arena[start..start + len];
+            // Exclude pieces containing literal ASCII `' '` from raw pre-escape lookup.
+            if !slice.contains(&b' ') {
+                raw_pieces.push(slice.to_vec());
+            }
         }
         for &(_, slot_idx) in &verified {
             let slot = table.slots[slot_idx];
@@ -590,6 +594,57 @@ impl Processor {
         } else {
             (text.len(), Some(tokens))
         })
+    }
+
+    /// Count tokens treating user-defined / control pieces as ordinary literal text.
+    pub(crate) fn count_ordinary(&self, text: &str) -> Result<u64, Error> {
+        let Some(table) = &self.bpe_table else {
+            return self.count(text);
+        };
+        if text.is_empty() {
+            return Ok(0);
+        }
+        if text.len() >= NONE as usize {
+            return Err(Error::Invalid(
+                "input exceeds SentencePiece 4 GiB limit".into(),
+            ));
+        }
+        let mut was_unknown = false;
+        if self.identity_spaces {
+            let mut total = 0u64;
+            let mut err: Option<Error> = None;
+            for_each_streaming_raw_chunk(table, text, |s, e| {
+                match self.count_raw_chunk(table, &text[s..e], &mut was_unknown) {
+                    Ok(n) => {
+                        total += n;
+                        true
+                    }
+                    Err(e) => {
+                        err = Some(e);
+                        false
+                    }
+                }
+            });
+            if let Some(e) = err {
+                return Err(e);
+            }
+            return Ok(total);
+        }
+        let norm = self
+            .sp
+            .as_ref()
+            .expect("non-identity SentencePiece retains processor")
+            .normalize(text)
+            .map_err(|e| Error::Tokenization(e.to_string()))?;
+        if norm.is_empty() {
+            return Ok(0);
+        }
+        if norm.len() >= NONE as usize {
+            return Err(Error::Invalid(
+                "input exceeds SentencePiece 4 GiB limit".into(),
+            ));
+        }
+        self.count_plain_span(table, &norm, &mut was_unknown)
     }
 
     pub(crate) fn count(&self, text: &str) -> Result<u64, Error> {

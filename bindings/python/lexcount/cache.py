@@ -13,6 +13,7 @@ import json
 import os
 import struct
 import tempfile
+import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Any
@@ -20,6 +21,31 @@ from typing import Any
 from lexcount import artifacts, model_info
 
 _BUNDLE_MAGIC = b"LXCB0001"
+_HF_PREFIX = "https://huggingface.co/"
+
+
+class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Strip Authorization headers when following cross-host redirects."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        new_req = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new_req is not None:
+            old_host = urllib.parse.urlparse(req.full_url).netloc.lower()
+            new_host = urllib.parse.urlparse(new_req.full_url).netloc.lower()
+            if old_host != new_host:
+                new_req.remove_header("Authorization")
+                new_req.unredirected_hdrs.pop("Authorization", None)
+        return new_req
+
+
+def _artifact_download_url(repo: str, pin: dict[str, Any]) -> str | None:
+    url = pin.get("url")
+    if url:
+        return url
+    revision = pin.get("revision")
+    if revision:
+        return f"{_HF_PREFIX}{repo}/resolve/{revision}/tokenizer.json"
+    return None
 
 
 def _resolve_pin(model: str, *, library=None) -> tuple[str, str, dict[str, Any]]:
@@ -80,17 +106,18 @@ def install(
     if file is not None:
         raw = Path(file).read_bytes()
     else:
-        url = pin.get("url")
+        url = _artifact_download_url(repo, pin)
         if not url:
             raise ValueError(
                 f"{repo} has no public download URL; supply file= to install from a local artifact"
             )
         headers = {"User-Agent": "lexcount-python-cache"}
         auth = token or os.environ.get("HF_TOKEN")
-        if auth:
+        if auth and url.startswith(_HF_PREFIX):
             headers["Authorization"] = f"Bearer {auth}"
         req = urllib.request.Request(url, headers=headers)
-        with urllib.request.urlopen(req, timeout=60) as resp:
+        opener = urllib.request.build_opener(_SafeRedirectHandler())
+        with opener.open(req, timeout=60) as resp:
             raw = resp.read()
 
     actual_sha = hashlib.sha256(raw).hexdigest()
@@ -170,7 +197,10 @@ def import_bundle(
     cache_path = Path(cache_dir)
     cache_path.mkdir(parents=True, exist_ok=True)
     pos = 12
-    imported = []
+    staged: list[tuple[str, str, bytes]] = []
+    seen: set[str] = set()
+    if count > len(by_sha):
+        raise ValueError(f"bundle entry count {count} exceeds known artifact registry size")
     for _ in range(count):
         if pos + 72 > len(raw):
             raise ValueError("truncated Lexcount bundle")
@@ -181,12 +211,20 @@ def import_bundle(
             raise ValueError("truncated Lexcount bundle payload")
         payload = raw[pos : pos + length]
         pos += length
+        if sha in seen:
+            raise ValueError(f"bundle contains duplicate artifact digest {sha}")
+        seen.add(sha)
         match = by_sha.get(sha)
         if match is None:
             raise ValueError(f"bundle contains unknown artifact digest {sha}")
         repo, pin = match
         if len(payload) != pin["bytes"] or hashlib.sha256(payload).hexdigest() != sha:
             raise ValueError(f"checksum mismatch in bundle for {repo}")
+        staged.append((repo, sha, payload))
+    if pos != len(raw):
+        raise ValueError("unexpected trailing bytes in Lexcount bundle")
+    imported = []
+    for repo, sha, payload in staged:
         dest = cache_path / sha
         fd, tmp_name = tempfile.mkstemp(dir=cache_path, prefix=".lexcount-")
         try:

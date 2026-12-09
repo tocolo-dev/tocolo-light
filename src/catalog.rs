@@ -214,10 +214,13 @@ fn resolve_without_snapshot_fallback(id: &str) -> Option<&'static Model> {
     if let Some(m) = exact_model(id) {
         return Some(m);
     }
+    if let Some(m) = find_case_insensitive(id) {
+        return Some(m);
+    }
     // Strip well-known gateway/region routing prefixes (e.g. `openrouter/`, `vertex/`, `bedrock/`, `us.`).
     let stripped = strip_routing_prefix(id);
     if stripped != id
-        && let Some(m) = exact_model(stripped)
+        && let Some(m) = exact_model(stripped).or_else(|| find_case_insensitive(stripped))
     {
         return Some(m);
     }
@@ -236,8 +239,7 @@ fn resolve_without_snapshot_fallback(id: &str) -> Option<&'static Model> {
             return Some(m);
         }
     }
-    // Finally, try direct case-insensitive lookup on the unprefixed or gateway-stripped identifier.
-    find_case_insensitive(stripped)
+    None
 }
 
 fn strip_routing_prefix(mut id: &str) -> &str {
@@ -254,8 +256,8 @@ fn strip_routing_prefix(mut id: &str) -> &str {
             && id.as_bytes()[..region.len()].eq_ignore_ascii_case(region.as_bytes())
         {
             let candidate = &id[region.len()..];
-            // Only strip if the un-regioned ID isn't itself an exact catalog entry (e.g. `us.amazon.ergo-1.0`).
-            if exact_model(id).is_none() {
+            // Only strip if the un-regioned ID isn't itself a catalog entry (e.g. `us.amazon.ergo-1.0`).
+            if find_case_insensitive(id).is_none() {
                 id = candidate;
             }
             break;

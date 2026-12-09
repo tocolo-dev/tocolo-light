@@ -194,7 +194,7 @@ impl HfUnigram {
         };
 
         let mut raw_entries = Vec::new();
-        let mut norm_entries = Vec::new();
+        let mut norm_owned: Vec<(Cow<'_, str>, AddedFlags)> = Vec::new();
         for at in &parsed.added_tokens {
             if at.content.is_empty() {
                 return Ok(None);
@@ -205,11 +205,17 @@ impl HfUnigram {
                 rstrip: at.rstrip,
             };
             if at.normalized {
-                norm_entries.push((at.content.as_str(), fl));
+                let normed = apply_norm_steps(&norm_steps, &at.content);
+                if normed.is_empty() {
+                    return Ok(None);
+                }
+                norm_owned.push((normed, fl));
             } else {
                 raw_entries.push((at.content.as_str(), fl));
             }
         }
+        let norm_entries: Vec<(&str, AddedFlags)> =
+            norm_owned.iter().map(|(s, fl)| (s.as_ref(), *fl)).collect();
         let added_raw = AddedMatcher::build(&raw_entries)?;
         let added_normalized = AddedMatcher::build(&norm_entries)?;
 
@@ -254,9 +260,11 @@ impl HfUnigram {
                     ..
                 }
             )
-            && norm_steps.iter().all(|s| {
-                !matches!(s, NormStep::Strip { .. } | NormStep::Prepend(_))
-                    && !matches!(s, NormStep::ReplaceString { from, .. } if from.contains(' '))
+            && norm_steps.iter().all(|s| match s {
+                NormStep::Strip { .. } | NormStep::Prepend(_) => false,
+                NormStep::ReplaceString { from, .. } => !from.contains(' '),
+                NormStep::ReplaceRegex { regex, to } => regex.as_str() == " {2,}" && to == " ",
+                NormStep::Precompiled(map) => map.printable_ascii_no_space(),
             });
 
         let mut model = Self {

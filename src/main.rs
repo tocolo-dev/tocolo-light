@@ -586,15 +586,74 @@ fn input_text(argument: Option<String>) -> io::Result<String> {
     Ok(text)
 }
 
+fn count_embedding_input(
+    counter: &Counter,
+    input: &serde_json::Value,
+) -> Result<Option<u64>, lexcount::Error> {
+    match input {
+        serde_json::Value::String(s) => Ok(Some(counter.text_tokens(s)?)),
+        serde_json::Value::Array(items) if items.iter().all(|v| v.is_string()) => {
+            let mut total = 0u64;
+            for item in items {
+                if let Some(s) = item.as_str() {
+                    total = total.saturating_add(counter.text_tokens(s)?);
+                }
+            }
+            Ok(Some(total))
+        }
+        _ => Ok(None),
+    }
+}
+
+fn is_canonical_request_shape(payload: &serde_json::Value) -> bool {
+    if payload.get("response_format").is_some() {
+        return true;
+    }
+    if payload
+        .get("tools")
+        .and_then(|v| v.as_array())
+        .is_some_and(|arr| arr.iter().any(|t| t.get("parameters").is_some()))
+    {
+        return true;
+    }
+    payload
+        .get("messages")
+        .and_then(|v| v.as_array())
+        .is_some_and(|arr| {
+            arr.iter().any(|m| {
+                matches!(
+                    m.get("role").and_then(|r| r.as_str()),
+                    Some("developer" | "tool" | "system")
+                )
+            })
+        })
+}
+
 fn count_jsonl_payload(
     counter: &Counter,
     value: &serde_json::Value,
 ) -> Result<u64, lexcount::Error> {
-    // Support OpenAI/Anthropic Batch API envelopes (`body` or `params`) as well as raw objects.
+    // Support OpenAI/Anthropic Batch API envelopes (`body` or `params` JSON objects) as well as raw objects.
     let payload = value
         .get("body")
-        .or_else(|| value.get("params"))
+        .filter(|v| v.is_object())
+        .or_else(|| value.get("params").filter(|v| v.is_object()))
         .unwrap_or(value);
+
+    // Handle `/v1/embeddings` batch envelopes or embedding models without adding Responses framing.
+    let is_embeddings_row = value
+        .get("url")
+        .and_then(|v| v.as_str())
+        .is_some_and(|u| u.ends_with("/embeddings"))
+        || counter.model().task == "embedding";
+    if is_embeddings_row
+        && payload.get("messages").is_none()
+        && payload.get("contents").is_none()
+        && let Some(input) = payload.get("input")
+        && let Some(tokens) = count_embedding_input(counter, input)?
+    {
+        return Ok(tokens);
+    }
 
     if let Some(text) = payload.get("text").and_then(|v| v.as_str())
         && payload.get("messages").is_none()
@@ -613,8 +672,15 @@ fn count_jsonl_payload(
             .map_err(|e| lexcount::Error::Invalid(e.to_string()))?;
         return Ok(counter.openai_responses(&req)?.total);
     }
+    // Check Anthropic Messages before canonical `Request` so Anthropic `tools[*].input_schema` is preserved.
+    if counter.model().provider == "anthropic"
+        && !is_canonical_request_shape(payload)
+        && let Ok(req) = serde_json::from_value::<lexcount::AnthropicMessages>(payload.clone())
+    {
+        return Ok(counter.anthropic_messages(&req)?.tokens);
+    }
     if let Ok(req) = serde_json::from_value::<lexcount::Request>(payload.clone())
-        && !req.messages.is_empty()
+        && (!req.messages.is_empty() || req.system.is_some())
     {
         return Ok(counter.count_request(&req)?.total);
     }
@@ -627,7 +693,7 @@ fn count_jsonl_payload(
         return Ok(counter.chat(&req)?.tokens);
     }
     Err(lexcount::Error::Invalid(
-        "unrecognized JSONL row shape (expected chat, responses, anthropic, gemini, canonical request, or {\"text\": ...})".into(),
+        "unrecognized JSONL row shape (expected chat, responses, anthropic, gemini, embeddings, canonical request, or {\"text\": ...})".into(),
     ))
 }
 
@@ -638,11 +704,19 @@ fn run_batch_jsonl(
     batch_pricing: bool,
     output_tokens_per_item: u64,
 ) -> Result<serde_json::Value, Box<dyn std::error::Error>> {
+    use std::collections::BTreeMap;
+
     let reader = io::BufReader::new(std::fs::File::open(path)?);
     let mut items = 0u64;
     let mut total_input = 0u64;
     let mut min_tokens = u64::MAX;
     let mut max_tokens = 0u64;
+    // Price each row individually so long-context thresholds apply per request rather than to the batch sum.
+    let mut pricing_ok = true;
+    let mut cost_source = String::new();
+    let mut cost_tier: Option<&'static str> = None;
+    let mut total_trillionths = 0u128;
+    let mut line_trillionths: BTreeMap<String, u128> = BTreeMap::new();
 
     for (idx, line) in reader.lines().enumerate() {
         let line = line?;
@@ -658,20 +732,68 @@ fn run_batch_jsonl(
         total_input = total_input.saturating_add(tokens);
         min_tokens = min_tokens.min(tokens);
         max_tokens = max_tokens.max(tokens);
+
+        if pricing_ok {
+            match counter.estimate_cost(
+                &Usage {
+                    input: tokens,
+                    output: output_tokens_per_item,
+                    batch: batch_pricing,
+                    ..Default::default()
+                },
+                sheet,
+            ) {
+                Ok(est) => {
+                    if cost_source.is_empty() {
+                        cost_source = est.source;
+                    }
+                    cost_tier = match cost_tier {
+                        None => Some(est.tier),
+                        Some(prev) if prev == est.tier => Some(prev),
+                        Some(_) => Some("mixed"),
+                    };
+                    if let Ok(t) = est.total_trillionths_usd.parse::<u128>() {
+                        total_trillionths = total_trillionths.saturating_add(t);
+                    }
+                    for (k, v) in est.trillionths_usd {
+                        if let Ok(n) = v.parse::<u128>() {
+                            *line_trillionths.entry(k.to_owned()).or_insert(0) += n;
+                        }
+                    }
+                }
+                Err(_) => pricing_ok = false,
+            }
+        }
     }
 
     let total_output = items.saturating_mul(output_tokens_per_item);
-    let estimated_cost = counter
-        .estimate_cost(
-            &Usage {
-                input: total_input,
-                output: total_output,
-                batch: batch_pricing,
-                ..Default::default()
-            },
-            sheet,
-        )
-        .ok();
+    let estimated_cost = if items == 0 {
+        counter
+            .estimate_cost(
+                &Usage {
+                    batch: batch_pricing,
+                    ..Default::default()
+                },
+                sheet,
+            )
+            .ok()
+            .and_then(|c| serde_json::to_value(c).ok())
+    } else if pricing_ok {
+        const SCALE: u128 = 1_000_000_000_000;
+        let items_map: BTreeMap<String, String> = line_trillionths
+            .into_iter()
+            .map(|(k, v)| (k, v.to_string()))
+            .collect();
+        Some(serde_json::json!({
+            "source": cost_source,
+            "tier": cost_tier.unwrap_or("standard"),
+            "trillionths_usd": items_map,
+            "total_trillionths_usd": total_trillionths.to_string(),
+            "total_usd": format!("{}.{:012}", total_trillionths / SCALE, total_trillionths % SCALE),
+        }))
+    } else {
+        None
+    };
 
     Ok(serde_json::json!({
         "model": counter.model().id,

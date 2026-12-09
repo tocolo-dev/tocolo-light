@@ -1016,7 +1016,12 @@ fn match_contraction(s: &[u8], i: usize) -> usize {
     if i + 1 >= s.len() || s[i] != b'\'' {
         return i;
     }
-    let c1 = s[i + 1].to_ascii_lowercase();
+    let b1 = s[i + 1];
+    if b1 == 0xC5 && i + 2 < s.len() && s[i + 2] == 0xBF {
+        // Unicode simple case-folding of `(?i:'s)` matches U+017F (`ſ`, UTF-8 `[0xC5, 0xBF]`).
+        return i + 3;
+    }
+    let c1 = b1.to_ascii_lowercase();
     if matches!(c1, b's' | b't' | b'm' | b'd') {
         return i + 2;
     }
@@ -1965,6 +1970,7 @@ mod tests {
             "\r\n",
             "'s",
             "'RE",
+            "'\u{017F}",
             "!",
             "/",
             "123",

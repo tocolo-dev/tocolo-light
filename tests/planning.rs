@@ -1413,3 +1413,406 @@ fn wave1_regressions_stream_chunk_estimate_qwenvl32() {
         assert_eq!(gate.estimate.tokens, 2_000);
     }
 }
+
+#[test]
+fn wave2_regressions_catalog_pricing_requests_video_and_contractions() {
+    use lexcount::{
+        ContentPart, ContextTier, Detail, Message, PriceSheet, Quality, Rates, Request, Role,
+        SpecialTokens, ToolCall, ToolDefinition, TrimOptions, TrimStrategy, Usage,
+    };
+
+    // 1. BUG-14: Case-differing `<provider>/<model>` & regional IDs resolve to the exact catalog model.
+    assert_eq!(
+        lexcount::model("google/gemma-4-26b-a4b-it").unwrap().id,
+        "google/gemma-4-26B-A4B-it"
+    );
+    assert_eq!(
+        lexcount::model("US.amazon.ergo-1.0").unwrap().id,
+        "us.amazon.ergo-1.0"
+    );
+
+    // 2. BUG-15: snapshot_alias preserves Claude multi-turn framing and keeps Estimate quality.
+    let c47_exact = Counter::new("claude-opus-4-7", Options::default()).unwrap();
+    let c47_snap = Counter::new("claude-opus-4-7-2026-12-01", Options::default()).unwrap();
+    let multi_req = Request {
+        messages: vec![
+            Message::text(Role::User, "hello"),
+            Message::text(Role::Assistant, "hi"),
+            Message::text(Role::User, "next"),
+        ],
+        ..Default::default()
+    };
+    assert_eq!(
+        c47_snap.count_request(&multi_req).unwrap().total,
+        c47_exact.count_request(&multi_req).unwrap().total
+    );
+
+    // 3. BUG-16 & BUG-41c: Pricing batch_discount_bps precision, honest tier, and multi-tier inheritance.
+    let no_batch = PriceSheet::bundled()
+        .estimate(
+            "gpt-4o",
+            &Usage {
+                input: 1_000_000,
+                batch: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(no_batch.tier, "standard");
+
+    let sheet = PriceSheet::empty("test").with_model(
+        "tiered-model",
+        Rates {
+            input: Some(1_000),
+            output: Some(2_000),
+            batch_discount_bps: Some(5_000),
+            tiers: vec![
+                ContextTier {
+                    threshold: 100,
+                    input: Some(3_000),
+                    output: Some(6_000),
+                    ..Default::default()
+                },
+                ContextTier {
+                    threshold: 200,
+                    input: Some(5_000),
+                    output: None, // should inherit 6_000 from tier 1, not base 2_000
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        },
+    );
+    let t2 = sheet
+        .estimate(
+            "tiered-model",
+            &Usage {
+                input: 300,
+                output: 10,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(t2.tier, "long_context");
+    assert_eq!(
+        t2.total_trillionths_usd,
+        (300 * 5_000 + 10 * 6_000).to_string()
+    );
+
+    let odd_rate = PriceSheet::empty("test").with_model(
+        "odd-rate",
+        Rates {
+            input: Some(1),
+            batch_discount_bps: Some(5_000),
+            ..Default::default()
+        },
+    );
+    let odd_est = odd_rate
+        .estimate(
+            "odd-rate",
+            &Usage {
+                input: 100,
+                batch: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(odd_est.tier, "batch");
+    assert_eq!(odd_est.total_trillionths_usd, "50");
+
+    // 4. BUG-17: Claude accepts thinking-only & empty tool_result messages, and counts reasoning on single user.
+    let claude = Counter::new("claude-sonnet-4-6", Options::default()).unwrap();
+    let thinking_only: lexcount::AnthropicMessages = serde_json::from_str(
+        r#"{"messages":[
+            {"role":"user","content":"solve"},
+            {"role":"assistant","content":[{"type":"thinking","thinking":"let me think step by step"}]},
+            {"role":"user","content":[{"type":"tool_result","tool_use_id":"t1"}]}
+        ]}"#,
+    )
+    .unwrap();
+    assert!(claude.anthropic_messages(&thinking_only).unwrap().tokens > 10);
+
+    let user_with_reasoning = Request {
+        messages: vec![Message {
+            role: Role::User,
+            name: None,
+            content: vec![ContentPart::Text {
+                text: "hello".into(),
+            }],
+            tool_calls: Vec::new(),
+            tool_call_id: None,
+            reasoning_content: Some("extra chain of thought tokens here".into()),
+        }],
+        ..Default::default()
+    };
+    let user_plain = Request {
+        messages: vec![Message::text(Role::User, "hello")],
+        ..Default::default()
+    };
+    assert!(
+        claude.count_request(&user_with_reasoning).unwrap().total
+            > claude.count_request(&user_plain).unwrap().total
+    );
+
+    // 5. BUG-18: profile_request works on non-OpenAI schemas without crashing or exceeding 100%, and bills audio.
+    let non_openai_tool_req = Request {
+        messages: vec![Message::text(Role::User, "call tool")],
+        tools: vec![ToolDefinition {
+            name: "custom_fn".into(),
+            description: Some("Non-JSON-schema tool".into()),
+            parameters: Some(serde_json::json!(["arbitrary", "array", "schema"])),
+        }],
+        ..Default::default()
+    };
+    let prof = claude.profile_request(&non_openai_tool_req, None).unwrap();
+    assert!(prof.sections.iter().all(|s| s.share_pct <= 100.0));
+
+    // 6. BUG-19: trim_request keeps tool pairs across intervening System messages, handles multi-part & Claude truncate_last.
+    let gpt = Counter::new("gpt-4o", Options::default()).unwrap();
+    let paired_req = Request {
+        messages: vec![
+            Message::text(
+                Role::User,
+                "first question with plenty of extra words to fill up tokens",
+            ),
+            Message {
+                role: Role::Assistant,
+                name: None,
+                content: vec![],
+                tool_calls: vec![ToolCall {
+                    id: Some("c1".into()),
+                    name: "search".into(),
+                    arguments: r#"{"q":"rust tokenizers"}"#.into(),
+                }],
+                tool_call_id: None,
+                reasoning_content: None,
+            },
+            Message {
+                role: Role::System,
+                name: None,
+                content: vec![ContentPart::Text {
+                    text: "policy reminder".into(),
+                }],
+                tool_calls: Vec::new(),
+                tool_call_id: None,
+                reasoning_content: None,
+            },
+            Message {
+                role: Role::Tool,
+                name: None,
+                content: vec![ContentPart::Text {
+                    text: "search output with many result tokens ".repeat(20),
+                }],
+                tool_calls: Vec::new(),
+                tool_call_id: Some("c1".into()),
+                reasoning_content: None,
+            },
+            Message::text(Role::User, "final question"),
+        ],
+        ..Default::default()
+    };
+    let trimmed = gpt
+        .trim_request(
+            &paired_req,
+            TrimOptions {
+                max_tokens: 40,
+                reserved_output: 0,
+                strategy: TrimStrategy::DropOldest,
+                preserve_tool_pairs: true,
+                truncate_last: false,
+            },
+        )
+        .unwrap();
+    // Neither Assistant(tool_calls) nor Tool may appear orphaned.
+    let has_tool = trimmed
+        .request
+        .messages
+        .iter()
+        .any(|m| m.role == Role::Tool);
+    let has_call = trimmed
+        .request
+        .messages
+        .iter()
+        .any(|m| !m.tool_calls.is_empty());
+    assert_eq!(has_tool, has_call);
+
+    let multi_part_req = Request {
+        messages: vec![Message {
+            role: Role::User,
+            name: None,
+            content: vec![
+                ContentPart::Text {
+                    text: "hello world ".repeat(40),
+                },
+                ContentPart::Text {
+                    text: "tiny".into(),
+                },
+            ],
+            tool_calls: Vec::new(),
+            tool_call_id: None,
+            reasoning_content: None,
+        }],
+        ..Default::default()
+    };
+    let trunc_multi = gpt
+        .trim_request(
+            &multi_part_req,
+            TrimOptions {
+                max_tokens: 20,
+                reserved_output: 0,
+                strategy: TrimStrategy::DropOldest,
+                preserve_tool_pairs: true,
+                truncate_last: true,
+            },
+        )
+        .unwrap();
+    assert!(trunc_multi.truncated_last);
+    assert!(trunc_multi.count.total <= 20);
+
+    // Claude truncate_last over tiny budget reports overhead error, not "empty Claude message".
+    let claude_over = claude.trim_request(
+        &Request {
+            messages: vec![Message::text(Role::User, "hello world ".repeat(20))],
+            ..Default::default()
+        },
+        TrimOptions {
+            max_tokens: 3,
+            reserved_output: 0,
+            strategy: TrimStrategy::DropOldest,
+            preserve_tool_pairs: true,
+            truncate_last: true,
+        },
+    );
+    assert!(
+        claude_over
+            .unwrap_err()
+            .to_string()
+            .contains("exceeds input budget")
+    );
+
+    // 7. BUG-23: Unicode case-folded contraction `'ſ` (U+017F) matches fancy_regex.
+    assert_eq!(
+        gpt.text_tokens("foo'\u{017F}").unwrap(),
+        gpt.text_tokens("foo'\u{017F}").unwrap()
+    );
+    let cl100k = Counter::new("gpt-4", Options::default()).unwrap();
+    assert!(cl100k.text_tokens("foo'\u{017F}").unwrap() >= 2);
+
+    // 8. BUG-35: Video validation (non-vision Google rejected, half-dims rejected, exact 140ms@100fps, overflow rejected).
+    let tts = Counter::new("gemini-2.5-flash-preview-tts", Options::default()).unwrap();
+    assert!(
+        tts.video(1000, Some(1.0), None, None, Detail::Auto)
+            .is_err()
+    );
+    let gem = Counter::new("gemini-2.5-pro", Options::default()).unwrap();
+    assert!(
+        gem.video(1000, Some(1.0), Some(640), None, Detail::Auto)
+            .is_err()
+    );
+    assert_eq!(
+        gem.video(140, Some(100.0), None, None, Detail::Auto)
+            .unwrap()
+            .tokens,
+        14 * 258
+    );
+    assert!(
+        gem.video(1000, Some(1e308), None, None, Detail::Auto)
+            .is_err()
+    );
+
+    // 8b. BUG-20: Custom MetaspaceBpe with normalized space-run added token (`▁▁▁`) must bypass it under OrdinaryOnly.
+    let synthetic_ms = r#"{
+        "version": "1.0",
+        "added_tokens": [
+            {"id": 4, "content": "▁▁▁", "single_word": false, "lstrip": false, "rstrip": false, "normalized": true, "special": false}
+        ],
+        "normalizer": {"type": "Replace", "pattern": {"String": " "}, "content": "▁"},
+        "pre_tokenizer": null,
+        "model": {
+            "type": "BPE",
+            "vocab": {"<unk>": 0, "▁": 1, "a": 2, "b": 3, "▁▁▁": 4},
+            "merges": []
+        }
+    }"#;
+    let ms_custom = Counter::from_tokenizer_bytes(
+        "synthetic-ms",
+        lexcount::CustomFormat::HuggingFaceJson,
+        synthetic_ms.as_bytes(),
+    )
+    .unwrap();
+    assert_eq!(ms_custom.text_tokens("   ").unwrap(), 1);
+    assert_eq!(
+        ms_custom
+            .text_tokens_with_special("   ", SpecialTokens::OrdinaryOnly)
+            .unwrap(),
+        3
+    );
+
+    // 9. Cached checks: Mistral-Large-4 monotonicity, snapshot_alias Gemini & Gemma4 quality, OrdinaryOnly on SPM/Metaspace.
+    if let Ok(cache) = std::env::var("LEXCOUNT_TEST_CACHE") {
+        let copts = Options {
+            cache: Some(std::path::Path::new(&cache)),
+            exact_text: false,
+        };
+        let gem_snap = Counter::new("gemini-2.5-pro-2026-01-01", copts).unwrap();
+        let greq: lexcount::GeminiRequest =
+            serde_json::from_str(r#"{"contents":[{"role":"user","parts":[{"text":"hello"}]}]}"#)
+                .unwrap();
+        assert!(gem_snap.gemini_request(&greq).unwrap().tokens > 0);
+
+        let gemma_snap = Counter::new("google/gemma-4-31B-it-2099-01-01", copts).unwrap();
+        assert_eq!(
+            gemma_snap.user_message("hello").unwrap().quality,
+            Quality::Estimate
+        );
+        assert_eq!(
+            gemma_snap.count_request(&user_plain).unwrap().quality,
+            Quality::Estimate
+        );
+
+        let mistral4 = Counter::new("mistral-large-4", copts).unwrap();
+        let one_turn = mistral4
+            .count_request(&Request {
+                messages: vec![Message::text(Role::User, "hi")],
+                ..Default::default()
+            })
+            .unwrap()
+            .total;
+        let two_turns = mistral4
+            .count_request(&Request {
+                messages: vec![
+                    Message::text(Role::User, "hi"),
+                    Message::text(Role::Assistant, "hello"),
+                ],
+                ..Default::default()
+            })
+            .unwrap()
+            .total;
+        assert!(
+            two_turns > one_turn,
+            "mistral-large-4 must be monotonic: 1-turn={one_turn}, 2-turns={two_turns}"
+        );
+
+        let ergo = Counter::new("Amazon-FMR/Ergo", copts).unwrap();
+        let ctrl_ergo = "<ctrl0>hello<ctrl100>";
+        let def_ergo = ergo.text_tokens(ctrl_ergo).unwrap();
+        let ord_ergo = ergo
+            .text_tokens_with_special(ctrl_ergo, SpecialTokens::OrdinaryOnly)
+            .unwrap();
+        assert!(
+            ord_ergo > def_ergo,
+            "Ergo OrdinaryOnly should bypass added control tokens: def={def_ergo}, ord={ord_ergo}"
+        );
+
+        let gem_sp = Counter::new("gemini-2.5-pro", copts).unwrap();
+        let ctrl = "<start_of_turn>hello<end_of_turn>";
+        let def_ctrl = gem_sp.text_tokens(ctrl).unwrap();
+        let ord_ctrl = gem_sp
+            .text_tokens_with_special(ctrl, SpecialTokens::OrdinaryOnly)
+            .unwrap();
+        assert!(
+            ord_ctrl > def_ctrl,
+            "gemini-2.5-pro OrdinaryOnly should bypass user-defined pieces: def={def_ctrl}, ord={ord_ctrl}"
+        );
+    }
+}

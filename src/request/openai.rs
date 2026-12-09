@@ -511,11 +511,9 @@ impl Counter {
     /// Count an OpenAI-compatible Chat Completions request with full breakdown.
     /// Supports OpenAI models and open-weight chat templates (Ergo, Qwen, DeepSeek, GLM, Mistral, Kimi).
     pub fn chat_detailed(&self, request: &ChatRequest) -> Result<RequestCount, Error> {
-        if request
-            .model
-            .as_ref()
-            .is_some_and(|id| crate::model(id).is_none_or(|m| m.id != self.model.id))
-        {
+        if request.model.as_ref().is_some_and(|id| {
+            id != &self.model.id && crate::model(id).is_none_or(|m| m.id != self.model.id)
+        }) {
             return Err(Error::Invalid("request model differs from counter".into()));
         }
         if request.messages.is_empty() {
@@ -545,11 +543,9 @@ impl Counter {
 
     /// Count an OpenAI Responses API payload (`instructions`, `input`, `tools`, `text.format`).
     pub fn openai_responses(&self, request: &ResponsesRequest) -> Result<RequestCount, Error> {
-        if request
-            .model
-            .as_ref()
-            .is_some_and(|id| crate::model(id).is_none_or(|m| m.id != self.model.id))
-        {
+        if request.model.as_ref().is_some_and(|id| {
+            id != &self.model.id && crate::model(id).is_none_or(|m| m.id != self.model.id)
+        }) {
             return Err(Error::Invalid("request model differs from counter".into()));
         }
         // Single plain-string input with no instructions/tools/schema delegates to measured user_message when available.

@@ -388,3 +388,13 @@ with Counter("gpt-4o", exact_text=True) as prof_c:
     assert f_samp["tokens"] > 100 and f_samp["lower_bound_95"] <= f_samp["tokens"] <= f_samp["upper_bound_95"]
     ctx_s = prof_c.check_context_sampled("hello world", 100)
     assert ctx_s["estimate"]["tokens"] == 2 and ctx_s["context"]["fits"] is True
+
+import lexcount.cache as lc_cache
+assert (
+    lc_cache._artifact_download_url("Qwen/Qwen3-8B", {"revision": "abc123"})
+    == "https://huggingface.co/Qwen/Qwen3-8B/resolve/abc123/tokenizer.json"
+)
+assert (
+    lc_cache._artifact_download_url("custom/repo", {"url": "https://example.com/tok.json"})
+    == "https://example.com/tok.json"
+)

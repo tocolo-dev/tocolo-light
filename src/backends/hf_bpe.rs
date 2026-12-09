@@ -11,7 +11,7 @@ use crate::backends::bpe::{
     gpt2_bytelevel_ascii_next_safe, hot_short_index, leading_contraction_ascii_next_safe,
     o200k_ascii_next_safe, pack_short_7, scan_utf8_fast_path, split_case_ascii_next_safe,
 };
-use aho_corasick::{AhoCorasick, MatchKind};
+use aho_corasick::{AhoCorasick, Input, MatchKind};
 use fancy_regex::Regex;
 use rustc_hash::FxHashMap;
 use serde::Deserialize;
@@ -262,28 +262,53 @@ impl AddedMatcher {
     /// matching Hugging Face `AddedVocabulary::find_matches`.
     pub(crate) fn for_each_part(&self, text: &str, mut f: impl FnMut(bool, usize, usize) -> bool) {
         let mut cursor = 0usize;
-        for m in self.ac.find_iter(text.as_bytes()) {
+        if !self.has_any_flags {
+            for m in self.ac.find_iter(text.as_bytes()) {
+                let start = m.start();
+                let stop = m.end();
+                if start > cursor && !f(false, cursor, start) {
+                    return;
+                }
+                if !f(true, start, stop) {
+                    return;
+                }
+                cursor = stop;
+            }
+            if cursor < text.len() {
+                f(false, cursor, text.len());
+            }
+            return;
+        }
+        let bytes = text.as_bytes();
+        let mut search_pos = 0usize;
+        while search_pos < bytes.len() {
+            let Some(m) = self
+                .ac
+                .find(Input::new(bytes).span(search_pos..bytes.len()))
+            else {
+                break;
+            };
             let mut start = m.start();
             let mut stop = m.end();
-            if self.has_any_flags {
-                let fl = self.flags[m.pattern().as_usize()];
-                if fl.single_word {
-                    let left_ok = start == 0 || !ends_with_word_char(&text[..start]);
-                    let right_ok = stop == text.len() || !starts_with_word_char(&text[stop..]);
-                    if !left_ok || !right_ok {
-                        continue;
-                    }
-                }
-                if fl.lstrip {
-                    let trimmed_len = text[..start].trim_end().len();
-                    start = trimmed_len.max(cursor);
-                }
-                if fl.rstrip {
-                    let ws_len = text[stop..].len() - text[stop..].trim_start().len();
-                    stop += ws_len;
+            let fl = self.flags[m.pattern().as_usize()];
+            if fl.single_word {
+                let left_ok = start == 0 || !ends_with_word_char(&text[..start]);
+                let right_ok = stop == text.len() || !starts_with_word_char(&text[stop..]);
+                if !left_ok || !right_ok {
+                    search_pos = stop.max(search_pos + 1);
+                    continue;
                 }
             }
+            if fl.lstrip {
+                let trimmed_len = text[..start].trim_end().len();
+                start = trimmed_len.max(cursor);
+            }
+            if fl.rstrip {
+                let ws_len = text[stop..].len() - text[stop..].trim_start().len();
+                stop += ws_len;
+            }
             if start < cursor {
+                search_pos = cursor;
                 continue;
             }
             if start > cursor && !f(false, cursor, start) {
@@ -293,6 +318,7 @@ impl AddedMatcher {
                 return;
             }
             cursor = stop;
+            search_pos = cursor;
         }
         if cursor < text.len() {
             f(false, cursor, text.len());
@@ -440,7 +466,7 @@ impl ByteLevelBpe {
 
         // 4. Added tokens partitioned into raw (!normalized) and normalized matchers.
         let mut raw_entries: Vec<(&str, AddedFlags)> = Vec::new();
-        let mut norm_entries: Vec<(&str, AddedFlags)> = Vec::new();
+        let mut norm_owned: Vec<(Cow<'_, str>, AddedFlags)> = Vec::new();
         for at in &parsed.added_tokens {
             if at.content.is_empty() {
                 return Ok(None);
@@ -451,11 +477,24 @@ impl ByteLevelBpe {
                 rstrip: at.rstrip,
             };
             if at.normalized {
-                norm_entries.push((at.content.as_str(), fl));
+                let normed: Cow<'_, str> = if nfc
+                    && !at.content.is_ascii()
+                    && is_nfc_quick(at.content.chars()) != IsNormalized::Yes
+                {
+                    Cow::Owned(at.content.nfc().collect())
+                } else {
+                    Cow::Borrowed(at.content.as_str())
+                };
+                if normed.is_empty() {
+                    return Ok(None);
+                }
+                norm_owned.push((normed, fl));
             } else {
                 raw_entries.push((at.content.as_str(), fl));
             }
         }
+        let norm_entries: Vec<(&str, AddedFlags)> =
+            norm_owned.iter().map(|(s, fl)| (s.as_ref(), *fl)).collect();
         if let Some(extra) = extra_special {
             raw_entries.push((
                 extra,

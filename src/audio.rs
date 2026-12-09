@@ -487,16 +487,12 @@ impl Counter {
         if bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WAVE" {
             #[cfg(feature = "wav")]
             {
-                let (spec, duration) = wav_layout(std::io::Cursor::new(bytes), bytes.len() as u64)?;
+                let (channels, sample_rate, duration) =
+                    wav_layout(std::io::Cursor::new(bytes), bytes.len() as u64)?;
                 if !allow_resample {
-                    self.check_mono_channel(spec.channels, direction)?;
+                    self.check_mono_channel(channels, direction)?;
                 }
-                return self.audio_resampled(
-                    duration.into(),
-                    spec.sample_rate,
-                    direction,
-                    allow_resample,
-                );
+                return self.audio_resampled(duration, sample_rate, direction, allow_resample);
             }
             #[cfg(not(feature = "wav"))]
             {
@@ -598,50 +594,148 @@ impl Counter {
         size: u64,
         direction: AudioDirection,
     ) -> Result<Count, Error> {
-        let (spec, duration) = wav_layout(reader, size)?;
-        self.check_mono_channel(spec.channels, direction)?;
-        self.audio(duration.into(), spec.sample_rate, direction)
+        let (channels, sample_rate, duration) = wav_layout(reader, size)?;
+        self.check_mono_channel(channels, direction)?;
+        self.audio(duration, sample_rate, direction)
     }
 }
 
-/// Some pipe writers leave both the RIFF and data sizes at 0xffffffff.
-/// In that case the terminal data chunk runs to EOF. Give hound the actual
-/// length so it can validate the format, block alignment and number of frames.
+/// Parse RIFF/WAVE `fmt ` and `data` chunks in a single pass with strict RIFF word-alignment
+/// and truncation checks, supporting PCM, IEEE-float, `WAVE_FORMAT_EXTENSIBLE`, and streamed
+/// `0xffffffff` sizes without second-parser differentials.
 #[cfg(feature = "wav")]
-fn wav_layout(mut reader: impl Read + Seek, size: u64) -> Result<(hound::WavSpec, u32), Error> {
-    let invalid = |e: hound::Error| Error::Invalid(format!("invalid WAV: {e}"));
-    let riff_size = hound::read_wave_header(&mut reader).map_err(invalid)?;
+fn wav_layout(mut reader: impl Read + Seek, size: u64) -> Result<(u16, u32, u64), Error> {
+    const EXTENSIBLE_GUID_TAIL: [u8; 14] = [
+        0x00, 0x00, 0x00, 0x00, 0x10, 0x00, 0x80, 0x00, 0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71,
+    ];
+    let mut riff = [0u8; 12];
+    reader
+        .read_exact(&mut riff)
+        .map_err(|e| Error::Invalid(format!("invalid WAV header: {e}")))?;
+    if &riff[0..4] != b"RIFF" || &riff[8..12] != b"WAVE" {
+        return Err(Error::Invalid(
+            "invalid WAV: missing RIFF/WAVE header".into(),
+        ));
+    }
+    let riff_size = u32::from_le_bytes(riff[4..8].try_into().unwrap());
+    let mut fmt: Option<(u16, u32, u16)> = None;
+
     loop {
-        let mut chunk = [0; 8];
+        let mut chunk = [0u8; 8];
         reader
             .read_exact(&mut chunk)
             .map_err(|e| Error::Invalid(format!("incomplete WAV chunk: {e}")))?;
         let start = reader.stream_position()?;
         let declared = u32::from_le_bytes(chunk[4..].try_into().unwrap());
         let remaining = size.saturating_sub(start);
-        if &chunk[..4] == b"data" {
-            let len = if declared == u32::MAX && riff_size == u64::from(u32::MAX) + 8 {
-                u32::try_from(remaining)
-                    .map_err(|_| Error::Invalid("WAV data exceeds RIFF capacity".into()))?
-            } else {
-                declared
-            };
-            if u64::from(len) > remaining {
-                return Err(Error::Invalid("truncated WAV data".into()));
+
+        if &chunk[..4] == b"fmt " {
+            if declared < 16 || u64::from(declared) > remaining {
+                return Err(Error::Invalid("invalid or truncated WAV fmt chunk".into()));
             }
-            reader.rewind()?;
-            // The format parser stops at the data payload. No sample read or decode.
-            let header = reader
-                .take(start - 4)
-                .chain(std::io::Cursor::new(len.to_le_bytes()));
-            let wav = hound::WavReader::new(header).map_err(invalid)?;
-            return Ok((wav.spec(), wav.duration()));
+            let mut head = [0u8; 16];
+            reader
+                .read_exact(&mut head)
+                .map_err(|e| Error::Invalid(format!("truncated WAV fmt chunk: {e}")))?;
+            let format_tag = u16::from_le_bytes([head[0], head[1]]);
+            let channels = u16::from_le_bytes([head[2], head[3]]);
+            let sample_rate = u32::from_le_bytes(head[4..8].try_into().unwrap());
+            let block_align = u16::from_le_bytes([head[12], head[13]]);
+            let bits_per_sample = u16::from_le_bytes([head[14], head[15]]);
+            if channels == 0 || sample_rate == 0 || block_align == 0 || bits_per_sample == 0 {
+                return Err(Error::Invalid("invalid WAV format parameters".into()));
+            }
+            let mut read_so_far = 16u64;
+            let effective_tag = if format_tag == 0xFFFE {
+                if declared < 40 {
+                    return Err(Error::Invalid(
+                        "truncated WAVE_FORMAT_EXTENSIBLE fmt chunk".into(),
+                    ));
+                }
+                let mut ext = [0u8; 24];
+                reader
+                    .read_exact(&mut ext)
+                    .map_err(|e| Error::Invalid(format!("truncated WAV extensible header: {e}")))?;
+                read_so_far = 40;
+                let cb_size = u16::from_le_bytes([ext[0], ext[1]]);
+                if cb_size < 22 || ext[10..24] != EXTENSIBLE_GUID_TAIL {
+                    return Err(Error::Invalid(
+                        "unsupported WAVE_FORMAT_EXTENSIBLE GUID".into(),
+                    ));
+                }
+                u16::from_le_bytes([ext[8], ext[9]])
+            } else {
+                format_tag
+            };
+            match effective_tag {
+                1 => {
+                    if bits_per_sample > 32 {
+                        return Err(Error::Invalid("unsupported PCM bit depth".into()));
+                    }
+                    let expected_align = channels.saturating_mul(bits_per_sample.div_ceil(8));
+                    if block_align != expected_align {
+                        return Err(Error::Invalid(
+                            "inconsistent WAV PCM block alignment".into(),
+                        ));
+                    }
+                }
+                3 => {
+                    if bits_per_sample != 32 || block_align != channels.saturating_mul(4) {
+                        return Err(Error::Invalid("unsupported WAV IEEE-float format".into()));
+                    }
+                }
+                _ => {
+                    return Err(Error::Invalid(format!(
+                        "unsupported WAV format tag {effective_tag}"
+                    )));
+                }
+            }
+            fmt = Some((channels, sample_rate, block_align));
+            let leftover = u64::from(declared) - read_so_far;
+            let pad = u64::from(declared % 2);
+            let skip = leftover
+                + if u64::from(declared) + pad <= remaining {
+                    pad
+                } else {
+                    0
+                };
+            if skip > 0 {
+                reader.seek(SeekFrom::Current(skip as i64))?;
+            }
+            continue;
         }
-        let padded = u64::from(declared) + u64::from(declared % 2);
-        if padded > remaining {
+
+        if &chunk[..4] == b"data" {
+            let (channels, sample_rate, block_align) = fmt.ok_or_else(|| {
+                Error::Invalid("WAV data chunk encountered before fmt chunk".into())
+            })?;
+            let len = if declared == u32::MAX && riff_size == u32::MAX {
+                remaining
+            } else {
+                let d = u64::from(declared);
+                if d > remaining {
+                    return Err(Error::Invalid("truncated WAV data".into()));
+                }
+                d
+            };
+            if len % u64::from(block_align) != 0 {
+                return Err(Error::Invalid("incomplete WAV frame".into()));
+            }
+            return Ok((channels, sample_rate, len / u64::from(block_align)));
+        }
+
+        let declared_u64 = u64::from(declared);
+        if declared_u64 > remaining {
             return Err(Error::Invalid("truncated WAV chunk".into()));
         }
-        reader.seek(SeekFrom::Current(padded as i64))?;
+        let pad = u64::from(declared % 2);
+        let skip = declared_u64
+            + if declared_u64 + pad <= remaining {
+                pad
+            } else {
+                0
+            };
+        reader.seek(SeekFrom::Current(skip as i64))?;
     }
 }
 
@@ -707,16 +801,38 @@ fn probe_flac(bytes: &[u8]) -> Result<Option<(u64, u32, u16)>, Error> {
     if sr == 0 {
         return Err(Error::Invalid("FLAC sample rate is zero".into()));
     }
+    if total_samples == 0 {
+        // In FLAC, total_samples == 0 denotes an unknown streamed length; reject if audio frames follow.
+        let mut pos = 4usize;
+        while pos + 4 <= bytes.len() {
+            let is_last = (bytes[pos] & 0x80) != 0;
+            let len = ((bytes[pos + 1] as usize) << 16)
+                | ((bytes[pos + 2] as usize) << 8)
+                | (bytes[pos + 3] as usize);
+            pos = pos.saturating_add(4).saturating_add(len);
+            if pos > bytes.len() {
+                return Err(Error::Invalid("truncated FLAC metadata block".into()));
+            }
+            if is_last {
+                break;
+            }
+        }
+        if pos < bytes.len() {
+            return Err(Error::Invalid(
+                "FLAC STREAMINFO has unknown sample count (total_samples=0); supply duration or decode to WAV".into(),
+            ));
+        }
+    }
     Ok(Some((total_samples, sr, channels)))
 }
 
-/// Pure-Rust OGG/Opus header probe: parses OpusHead pre-skip/channels and the final OggS granule (48 kHz).
+/// Pure-Rust OGG/Opus header probe: parses OpusHead pre-skip/channels and walks Ogg pages for the final granule (48 kHz).
 fn probe_ogg_opus(bytes: &[u8]) -> Result<Option<(u64, u32, u16)>, Error> {
     if bytes.len() < 4 || &bytes[..4] != b"OggS" {
         return Ok(None);
     }
-    if bytes.len() < 47 {
-        return Err(Error::Invalid("truncated OGG container".into()));
+    if bytes.len() < 47 || bytes[4] != 0 {
+        return Err(Error::Invalid("truncated or invalid OGG container".into()));
     }
     let seg_count = bytes[26] as usize;
     let payload_start = 27 + seg_count;
@@ -726,120 +842,194 @@ fn probe_ogg_opus(bytes: &[u8]) -> Result<Option<(u64, u32, u16)>, Error> {
         ));
     }
     let channels = u16::from(bytes[payload_start + 9]);
+    if channels == 0 {
+        return Err(Error::Invalid("OpusHead channel count is zero".into()));
+    }
     let pre_skip = u16::from_le_bytes([bytes[payload_start + 10], bytes[payload_start + 11]]);
+    let opus_serial = &bytes[14..18];
 
-    // Scan backwards for the last valid `OggS` page to read its 64-bit granule position (48 kHz).
+    // Walk framed Ogg pages sequentially so payload/tag bytes containing `OggS\0` cannot spoof granule.
     let mut last_granule = 0u64;
-    let mut i = bytes.len().saturating_sub(27);
-    loop {
-        if &bytes[i..i + 4] == b"OggS" && bytes[i + 4] == 0 {
-            let g = u64::from_le_bytes(bytes[i + 6..i + 14].try_into().unwrap());
-            if g != u64::MAX {
-                last_granule = g;
-                break;
-            }
-        }
-        if i == 0 {
+    let mut pos = 0usize;
+    while pos + 27 <= bytes.len() && &bytes[pos..pos + 4] == b"OggS" && bytes[pos + 4] == 0 {
+        let segs = bytes[pos + 26] as usize;
+        if pos + 27 + segs > bytes.len() {
             break;
         }
-        i -= 1;
-    }
-    let frames = last_granule.saturating_sub(u64::from(pre_skip));
-    Ok(Some((frames, 48_000, channels.max(1))))
-}
-
-/// Pure-Rust MP3 header probe: skips ID3v2 tags, reads MPEG frame header + Xing/Info VBR or CBR duration.
-fn probe_mp3(bytes: &[u8]) -> Result<Option<(u64, u32, u16)>, Error> {
-    let mut offset = 0usize;
-    if bytes.len() >= 10 && &bytes[..3] == b"ID3" {
-        let size = ((bytes[6] as usize & 0x7f) << 21)
-            | ((bytes[7] as usize & 0x7f) << 14)
-            | ((bytes[8] as usize & 0x7f) << 7)
-            | (bytes[9] as usize & 0x7f);
-        offset = 10 + size;
-    }
-    // Search for an MPEG audio frame sync word (11 set bits: 0xFF 0xE0..0xFF).
-    let limit = (offset + 4096).min(bytes.len().saturating_sub(4));
-    let mut hdr_pos = None;
-    let mut i = offset;
-    while i < limit {
-        if bytes[i] == 0xff && (bytes[i + 1] & 0xe0) == 0xe0 {
-            let version_bits = (bytes[i + 1] >> 3) & 0x03;
-            let layer_bits = (bytes[i + 1] >> 1) & 0x03;
-            let bitrate_idx = (bytes[i + 2] >> 4) & 0x0f;
-            let sr_idx = (bytes[i + 2] >> 2) & 0x03;
-            if version_bits != 1
-                && layer_bits == 1
-                && bitrate_idx != 0
-                && bitrate_idx != 15
-                && sr_idx != 3
-            {
-                hdr_pos = Some(i);
-                break;
+        let body_len: usize = bytes[pos + 27..pos + 27 + segs]
+            .iter()
+            .map(|&b| b as usize)
+            .sum();
+        let Some(next_pos) = (pos + 27 + segs).checked_add(body_len) else {
+            break;
+        };
+        if next_pos > bytes.len() {
+            break;
+        }
+        if &bytes[pos + 14..pos + 18] == opus_serial {
+            let g = u64::from_le_bytes(bytes[pos + 6..pos + 14].try_into().unwrap());
+            if g != u64::MAX {
+                last_granule = g;
             }
         }
-        i += 1;
+        pos = next_pos;
     }
-    let Some(pos) = hdr_pos else {
-        return Ok(None);
-    };
+    let frames = last_granule.saturating_sub(u64::from(pre_skip));
+    Ok(Some((frames, 48_000, channels)))
+}
+
+#[derive(Clone, Copy)]
+struct Mp3FrameHeader {
+    version: u8,
+    sr_idx: usize,
+    sample_rate: u32,
+    kbps: u64,
+    channels: u16,
+    samples_per_frame: u64,
+    has_crc: bool,
+    frame_len: usize,
+}
+
+fn parse_mp3_frame_header(bytes: &[u8], pos: usize) -> Option<Mp3FrameHeader> {
+    const SR_MPEG1: [u32; 3] = [44_100, 48_000, 32_000];
+    const SR_MPEG2: [u32; 3] = [22_050, 24_000, 16_000];
+    const SR_MPEG25: [u32; 3] = [11_025, 12_000, 8_000];
+    const BR_MPEG1_L3: [u64; 15] = [
+        0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320,
+    ];
+    const BR_MPEG2_L3: [u64; 15] = [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160];
+
+    if pos + 4 > bytes.len() || bytes[pos] != 0xff || (bytes[pos + 1] & 0xe0) != 0xe0 {
+        return None;
+    }
     let h1 = bytes[pos + 1];
     let h2 = bytes[pos + 2];
     let h3 = bytes[pos + 3];
     let version = (h1 >> 3) & 0x03; // 3 = MPEG1, 2 = MPEG2, 0 = MPEG2.5
+    let layer = (h1 >> 1) & 0x03;
     let bitrate_idx = ((h2 >> 4) & 0x0f) as usize;
     let sr_idx = ((h2 >> 2) & 0x03) as usize;
-    let channel_mode = (h3 >> 6) & 0x03;
-    let channels: u16 = if channel_mode == 3 { 1 } else { 2 };
-
-    const SR_MPEG1: [u32; 3] = [44_100, 48_000, 32_000];
-    const SR_MPEG2: [u32; 3] = [22_050, 24_000, 16_000];
-    const SR_MPEG25: [u32; 3] = [11_025, 12_000, 8_000];
+    if version == 1 || layer != 1 || bitrate_idx == 0 || bitrate_idx == 15 || sr_idx == 3 {
+        return None;
+    }
     let sample_rate = match version {
         3 => SR_MPEG1[sr_idx],
         2 => SR_MPEG2[sr_idx],
         _ => SR_MPEG25[sr_idx],
     };
-    let samples_per_frame: u64 = if version == 3 { 1152 } else { 576 };
-
-    // Check for Xing / Info VBR header inside the first frame.
-    let side_info = match (version == 3, channels == 1) {
-        (true, true) => 17,
-        (true, false) => 32,
-        (false, true) => 9,
-        (false, false) => 17,
-    };
-    let xing_pos = pos + 4 + side_info;
-    if xing_pos + 12 <= bytes.len()
-        && (&bytes[xing_pos..xing_pos + 4] == b"Xing" || &bytes[xing_pos..xing_pos + 4] == b"Info")
-    {
-        let flags = u32::from_be_bytes(bytes[xing_pos + 4..xing_pos + 8].try_into().unwrap());
-        if (flags & 0x01) != 0 {
-            let num_frames =
-                u32::from_be_bytes(bytes[xing_pos + 8..xing_pos + 12].try_into().unwrap());
-            return Ok(Some((
-                u64::from(num_frames) * samples_per_frame,
-                sample_rate,
-                channels,
-            )));
-        }
-    }
-
-    // Fallback to CBR duration estimation from audio byte length and bitrate.
-    const BR_MPEG1_L3: [u64; 15] = [
-        0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320,
-    ];
-    const BR_MPEG2_L3: [u64; 15] = [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160];
     let kbps = if version == 3 {
         BR_MPEG1_L3[bitrate_idx]
     } else {
         BR_MPEG2_L3[bitrate_idx]
     };
+    let padding = usize::from((h2 >> 1) & 0x01);
+    let coeff = if version == 3 { 144usize } else { 72usize };
+    let frame_len = (coeff * (kbps as usize) * 1000) / (sample_rate as usize) + padding;
+    if frame_len < 4 {
+        return None;
+    }
+    let channel_mode = (h3 >> 6) & 0x03;
+    let channels = if channel_mode == 3 { 1 } else { 2 };
+    let samples_per_frame = if version == 3 { 1152 } else { 576 };
+    let has_crc = (h1 & 0x01) == 0;
+    Some(Mp3FrameHeader {
+        version,
+        sr_idx,
+        sample_rate,
+        kbps,
+        channels,
+        samples_per_frame,
+        has_crc,
+        frame_len,
+    })
+}
+
+fn mp3_vbr_frames(bytes: &[u8], pos: usize, hdr: Mp3FrameHeader) -> Option<u32> {
+    // Check Xing / Info header (accounts for 2-byte CRC-16 when protection_bit == 0).
+    let side_info = match (hdr.version == 3, hdr.channels == 1) {
+        (true, true) => 17,
+        (true, false) => 32,
+        (false, true) => 9,
+        (false, false) => 17,
+    };
+    let crc_len = if hdr.has_crc { 2 } else { 0 };
+    let xing_pos = pos + 4 + crc_len + side_info;
+    if xing_pos + 12 <= bytes.len()
+        && (&bytes[xing_pos..xing_pos + 4] == b"Xing" || &bytes[xing_pos..xing_pos + 4] == b"Info")
+    {
+        let flags = u32::from_be_bytes(bytes[xing_pos + 4..xing_pos + 8].try_into().unwrap());
+        if (flags & 0x01) != 0 {
+            return Some(u32::from_be_bytes(
+                bytes[xing_pos + 8..xing_pos + 12].try_into().unwrap(),
+            ));
+        }
+    }
+    // Check Fraunhofer VBRI header at fixed offset +36 from frame start.
+    let vbri_pos = pos + 36;
+    if vbri_pos + 18 <= bytes.len() && &bytes[vbri_pos..vbri_pos + 4] == b"VBRI" {
+        return Some(u32::from_be_bytes(
+            bytes[vbri_pos + 14..vbri_pos + 18].try_into().unwrap(),
+        ));
+    }
+    None
+}
+
+/// Pure-Rust MP3 header probe: skips ID3v2 tags, validates MPEG Layer III framing + Xing/Info/VBRI VBR or CBR duration.
+fn probe_mp3(bytes: &[u8]) -> Result<Option<(u64, u32, u16)>, Error> {
+    // Never misidentify JPEG images (SOI `FF D8 FF`, e.g. APP2 ICC profiles `FF E2`) as raw MP3.
+    if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
+        return Ok(None);
+    }
+    let mut offset = 0usize;
+    if bytes.len() >= 10 && &bytes[..3] == b"ID3" {
+        if bytes[6..10].iter().any(|&b| (b & 0x80) != 0) {
+            return Err(Error::Invalid("invalid ID3v2 synchsafe size".into()));
+        }
+        let size = ((bytes[6] as usize & 0x7f) << 21)
+            | ((bytes[7] as usize & 0x7f) << 14)
+            | ((bytes[8] as usize & 0x7f) << 7)
+            | (bytes[9] as usize & 0x7f);
+        let footer = if (bytes[5] & 0x10) != 0 { 10 } else { 0 };
+        offset = 10usize.saturating_add(size).saturating_add(footer);
+    }
+    if bytes.len() < offset.saturating_add(4) {
+        return Ok(None);
+    }
+    // Search for a validated MPEG Layer III frame sync word (11 set bits: 0xFF 0xE0..0xFF).
+    let limit = (offset + 4096).min(bytes.len() - 4);
+    let mut found = None;
+    let mut i = offset;
+    while i <= limit {
+        if let Some(hdr) = parse_mp3_frame_header(bytes, i) {
+            let has_vbr = mp3_vbr_frames(bytes, i, hdr).is_some();
+            let next_pos = i.saturating_add(hdr.frame_len);
+            let next_valid = parse_mp3_frame_header(bytes, next_pos)
+                .is_some_and(|n| n.version == hdr.version && n.sr_idx == hdr.sr_idx);
+            let is_single_frame = i == offset
+                && next_pos <= bytes.len()
+                && bytes.len().saturating_sub(next_pos) <= 128;
+            if has_vbr || next_valid || is_single_frame {
+                found = Some((i, hdr));
+                break;
+            }
+        }
+        i += 1;
+    }
+    let Some((pos, hdr)) = found else {
+        return Ok(None);
+    };
+    if let Some(num_frames) = mp3_vbr_frames(bytes, pos, hdr) {
+        return Ok(Some((
+            u64::from(num_frames) * hdr.samples_per_frame,
+            hdr.sample_rate,
+            hdr.channels,
+        )));
+    }
     let mut audio_bytes = bytes.len().saturating_sub(pos);
     if audio_bytes >= 128 && &bytes[bytes.len() - 128..bytes.len() - 125] == b"TAG" {
         audio_bytes -= 128;
     }
-    let frames = (u128::from(audio_bytes as u64) * 8 * u128::from(sample_rate))
-        .div_ceil(u128::from(kbps) * 1000) as u64;
-    Ok(Some((frames, sample_rate, channels)))
+    let frames = (u128::from(audio_bytes as u64) * 8 * u128::from(hdr.sample_rate))
+        .div_ceil(u128::from(hdr.kbps) * 1000) as u64;
+    Ok(Some((frames, hdr.sample_rate, hdr.channels)))
 }

@@ -194,13 +194,53 @@ impl PriceSheet {
             .or_else(|| crate::model(id).and_then(|m| self.models.get(&m.id)))
             .ok_or_else(|| Error::Unsupported(format!("no pricing for {id}")))?;
 
+        if let Some(bps) = r.batch_discount_bps
+            && bps > 10_000
+        {
+            return Err(Error::Invalid(
+                "batch_discount_bps cannot exceed 10000".into(),
+            ));
+        }
+
         let total_input = usage.total_input_tokens();
         let active_tier: Option<ContextTier> = if !r.tiers.is_empty() {
-            r.tiers
+            let mut exceeded: Vec<&ContextTier> = r
+                .tiers
                 .iter()
                 .filter(|t| total_input > t.threshold)
-                .max_by_key(|t| t.threshold)
-                .cloned()
+                .collect();
+            exceeded.sort_by_key(|t| t.threshold);
+            if exceeded.is_empty() {
+                None
+            } else {
+                // Merge ascending so higher tiers inherit overridden fields from lower exceeded tiers.
+                let mut merged = ContextTier {
+                    threshold: exceeded.last().unwrap().threshold,
+                    input: None,
+                    output: None,
+                    cache_read: None,
+                    cache_write: None,
+                    reasoning: None,
+                };
+                for t in exceeded {
+                    if t.input.is_some() {
+                        merged.input = t.input;
+                    }
+                    if t.output.is_some() {
+                        merged.output = t.output;
+                    }
+                    if t.cache_read.is_some() {
+                        merged.cache_read = t.cache_read;
+                    }
+                    if t.cache_write.is_some() {
+                        merged.cache_write = t.cache_write;
+                    }
+                    if t.reasoning.is_some() {
+                        merged.reasoning = t.reasoning;
+                    }
+                }
+                Some(merged)
+            }
         } else if r
             .long_context_threshold
             .is_some_and(|threshold| total_input > threshold)
@@ -217,39 +257,23 @@ impl PriceSheet {
             None
         };
         let long_tier = active_tier.is_some();
-        let tier = match (usage.batch, long_tier) {
-            (false, false) => "standard",
-            (false, true) => "long_context",
-            (true, false) => "batch",
-            (true, true) => "batch_long_context",
-        };
 
-        let apply_batch_discount = |rate: u64| -> Result<u64, Error> {
-            let bps = r.batch_discount_bps.unwrap_or(0);
-            if bps > 10_000 {
-                return Err(Error::Invalid(
-                    "batch_discount_bps cannot exceed 10000".into(),
-                ));
-            }
-            Ok((u128::from(rate) * u128::from(10_000 - bps) / 10_000) as u64)
-        };
-
+        // Returns `(rate_per_token_trillionths, apply_bps_discount, used_batch_pricing)`.
         let resolve_rate = |base: Option<u64>,
                             long: Option<u64>,
                             explicit_batch: Option<u64>|
-         -> Result<Option<u64>, Error> {
+         -> Option<(u64, bool, bool)> {
             let selected = if long_tier { long.or(base) } else { base };
             if !usage.batch {
-                return Ok(selected);
+                return selected.map(|rate| (rate, false, false));
             }
             if !long_tier && let Some(b) = explicit_batch {
-                return Ok(Some(b));
+                return Some((b, false, true));
             }
             match selected {
-                Some(rate) if r.batch_discount_bps.is_some() => {
-                    Ok(Some(apply_batch_discount(rate)?))
-                }
-                other => Ok(other),
+                Some(rate) if r.batch_discount_bps.is_some() => Some((rate, true, true)),
+                Some(rate) => Some((rate, false, false)),
+                None => None,
             }
         };
 
@@ -257,32 +281,35 @@ impl PriceSheet {
             r.input,
             active_tier.as_ref().and_then(|t| t.input),
             r.batch_input,
-        )?;
+        );
         let effective_output = resolve_rate(
             r.output,
             active_tier.as_ref().and_then(|t| t.output),
             r.batch_output,
-        )?;
+        );
         let effective_cache_read = resolve_rate(
             r.cache_read,
             active_tier.as_ref().and_then(|t| t.cache_read),
             None,
-        )?;
+        );
         let effective_cache_write = resolve_rate(
             r.cache_write,
             active_tier.as_ref().and_then(|t| t.cache_write),
             None,
-        )?;
-        let effective_input_audio = resolve_rate(r.input_audio, None, None)?;
-        let effective_output_audio = resolve_rate(r.output_audio, None, None)?;
+        );
+        let effective_input_audio = resolve_rate(r.input_audio, None, None);
+        let effective_output_audio = resolve_rate(r.output_audio, None, None);
         let effective_reasoning = resolve_rate(
             r.reasoning,
             active_tier.as_ref().and_then(|t| t.reasoning),
             None,
-        )?;
+        );
 
         let mut items = BTreeMap::new();
         let mut total = 0u128;
+        let mut any_batch_applied = false;
+        let mut nonzero_lines = 0usize;
+        let discount_factor = u128::from(10_000 - r.batch_discount_bps.unwrap_or(0));
         for (key, n, price) in [
             ("input", usage.input, effective_input),
             ("output", usage.output, effective_output),
@@ -295,14 +322,38 @@ impl PriceSheet {
             if n == 0 {
                 continue;
             }
-            let rate =
+            nonzero_lines += 1;
+            let (rate, apply_bps, used_batch) =
                 price.ok_or_else(|| Error::Unsupported(format!("no {key} rate for {id}")))?;
-            let amount = u128::from(n) * u128::from(rate);
+            if used_batch {
+                any_batch_applied = true;
+            }
+            let raw = u128::from(n)
+                .checked_mul(u128::from(rate))
+                .ok_or_else(|| Error::Invalid("total cost overflow".into()))?;
+            let amount = if apply_bps {
+                (raw / 10_000)
+                    .checked_mul(discount_factor)
+                    .and_then(|q| q.checked_add((raw % 10_000) * discount_factor / 10_000))
+                    .ok_or_else(|| Error::Invalid("total cost overflow".into()))?
+            } else {
+                raw
+            };
             total = total
                 .checked_add(amount)
                 .ok_or_else(|| Error::Invalid("total cost overflow".into()))?;
             items.insert(key, amount.to_string());
         }
+        let has_batch_pricing = r.batch_discount_bps.is_some()
+            || (!long_tier && (r.batch_input.is_some() || r.batch_output.is_some()));
+        let effective_batch =
+            usage.batch && (any_batch_applied || (nonzero_lines == 0 && has_batch_pricing));
+        let tier = match (effective_batch, long_tier) {
+            (false, false) => "standard",
+            (false, true) => "long_context",
+            (true, false) => "batch",
+            (true, true) => "batch_long_context",
+        };
         const SCALE: u128 = 1_000_000_000_000;
         Ok(CostEstimate {
             source: self.source.clone(),

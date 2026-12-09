@@ -4,6 +4,15 @@ use unicode_general_category::{GeneralCategory, get_general_category};
 
 /// Count raw text using the reconstructed vocabulary, keeping edge whitespace.
 pub(crate) fn count(sp: &Spm, text: &str) -> Result<u64, Error> {
+    count_inner(sp, text, false)
+}
+
+/// Count raw text treating user-defined / control pieces as ordinary literal text.
+pub(crate) fn count_ordinary(sp: &Spm, text: &str) -> Result<u64, Error> {
+    count_inner(sp, text, true)
+}
+
+fn count_inner(sp: &Spm, text: &str, ordinary_only: bool) -> Result<u64, Error> {
     #[cfg(feature = "parallel")]
     if sp.is_nl_isolated() && text.len() >= 65_536 {
         use rayon::prelude::*;
@@ -18,20 +27,26 @@ pub(crate) fn count(sp: &Spm, text: &str) -> Result<u64, Error> {
                 .into_par_iter()
                 .try_fold(
                     || 0u64,
-                    |acc, i| Ok(acc + count_serial(sp, &text[splits[i]..splits[i + 1]])?),
+                    |acc, i| {
+                        Ok(acc + count_serial(sp, &text[splits[i]..splits[i + 1]], ordinary_only)?)
+                    },
                 )
                 .try_reduce(|| 0u64, |a, b| Ok(a + b));
         }
     }
-    count_serial(sp, text)
+    count_serial(sp, text, ordinary_only)
 }
 
-fn count_serial(sp: &Spm, text: &str) -> Result<u64, Error> {
+fn count_serial(sp: &Spm, text: &str, ordinary_only: bool) -> Result<u64, Error> {
     let encode = |s: &str| -> Result<u64, Error> {
         if s.is_empty() {
             return Ok(0);
         }
-        sp.count(s)
+        if ordinary_only {
+            sp.count_ordinary(s)
+        } else {
+            sp.count(s)
+        }
     };
     let mut count = 0;
     let mut start = 0;

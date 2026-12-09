@@ -85,15 +85,35 @@ impl Counter {
     ) -> Result<RequestProfile, Error> {
         let count = self.count_request(request)?;
         let context = self.check_context(count.total, 0)?;
-        let estimated_cost = self
-            .estimate_cost(
+        let estimated_cost = if count.breakdown.audio > 0 {
+            self.estimate_cost(
+                &Usage {
+                    input: count.total.saturating_sub(count.breakdown.audio),
+                    input_audio: count.breakdown.audio,
+                    ..Default::default()
+                },
+                prices,
+            )
+            .or_else(|_| {
+                self.estimate_cost(
+                    &Usage {
+                        input: count.total,
+                        ..Default::default()
+                    },
+                    prices,
+                )
+            })
+            .ok()
+        } else {
+            self.estimate_cost(
                 &Usage {
                     input: count.total,
                     ..Default::default()
                 },
                 prices,
             )
-            .ok();
+            .ok()
+        };
         let total_trillionths = estimated_cost
             .as_ref()
             .and_then(|c| c.total_trillionths_usd.parse::<u128>().ok());
@@ -130,6 +150,7 @@ impl Counter {
             });
         }
 
+        let mut msg_tool_tokens = 0u64;
         for (idx, msg) in request.messages.iter().enumerate() {
             let mut bd = CountBreakdown::default();
             if let Some(name) = &msg.name {
@@ -144,6 +165,7 @@ impl Counter {
             for call in &msg.tool_calls {
                 bd.tools += self.text_tokens(&call.name)? + self.text_tokens(&call.arguments)?;
             }
+            msg_tool_tokens = msg_tool_tokens.saturating_add(bd.tools);
             let tokens = bd.total();
             attributed_total = attributed_total.saturating_add(tokens);
             let label = match &msg.name {
@@ -164,32 +186,80 @@ impl Counter {
             });
         }
 
-        for (idx, tool) in request.tools.iter().enumerate() {
-            // Use the marginal per-tool body cost so the shared tools-namespace header is
-            // never double-counted across multiple tools (residual header goes into `framing`).
-            let tokens = openai::count_single_tool_body(self, tool)?;
-            let bd = CountBreakdown {
-                tools: tokens,
-                ..Default::default()
-            };
-            attributed_total = attributed_total.saturating_add(tokens);
-            sections.push(SectionProfile {
-                label: format!("tool:{}", tool.name),
-                kind: "tool",
-                index: Some(idx),
-                role: None,
-                tokens,
-                share_pct: share_pct(tokens, count.total),
-                breakdown: bd,
-                estimated_usd: section_cost(tokens),
-            });
+        if !request.tools.is_empty() {
+            let uses_openai_tools = self.model.provider != "anthropic"
+                && self.model.provider != "google"
+                && !matches!(
+                    self.model
+                        .artifact
+                        .as_deref()
+                        .and_then(crate::artifact)
+                        .and_then(|pin| pin.user_template.as_ref())
+                        .map(|t| t.style),
+                    Some(crate::request::TemplateStyle::MistralTekken)
+                );
+            let mut raw_weights = Vec::with_capacity(request.tools.len());
+            let mut raw_sum = 0u64;
+            for tool in &request.tools {
+                let w = if uses_openai_tools
+                    && let Ok(n) = openai::count_single_tool_body(self, tool)
+                {
+                    n
+                } else {
+                    let mut n: u64 = if self.model.backend == crate::Backend::Claude {
+                        16
+                    } else {
+                        0
+                    };
+                    n = n.saturating_add(self.text_tokens(&tool.name)?);
+                    if let Some(desc) = &tool.description {
+                        n = n.saturating_add(self.text_tokens(desc)?);
+                    }
+                    if let Some(schema) = &tool.parameters {
+                        n = n.saturating_add(self.text_tokens(&schema.to_string())?);
+                    }
+                    n
+                };
+                raw_sum = raw_sum.saturating_add(w);
+                raw_weights.push(w);
+            }
+            let tool_cap = count
+                .breakdown
+                .tools
+                .saturating_sub(msg_tool_tokens)
+                .min(count.total.saturating_sub(attributed_total));
+            for (idx, (tool, raw_w)) in request.tools.iter().zip(raw_weights).enumerate() {
+                let tokens = if raw_sum <= tool_cap {
+                    raw_w
+                } else if raw_sum == 0 {
+                    0
+                } else {
+                    ((u128::from(raw_w) * u128::from(tool_cap)) / u128::from(raw_sum)) as u64
+                };
+                let bd = CountBreakdown {
+                    tools: tokens,
+                    ..Default::default()
+                };
+                attributed_total = attributed_total.saturating_add(tokens);
+                sections.push(SectionProfile {
+                    label: format!("tool:{}", tool.name),
+                    kind: "tool",
+                    index: Some(idx),
+                    role: None,
+                    tokens,
+                    share_pct: share_pct(tokens, count.total),
+                    breakdown: bd,
+                    estimated_usd: section_cost(tokens),
+                });
+            }
         }
 
         if let Some(schema) = &request.response_format {
+            let remaining = count.total.saturating_sub(attributed_total);
             let tokens = if count.breakdown.response_format > 0 {
-                count.breakdown.response_format
+                count.breakdown.response_format.min(remaining)
             } else {
-                self.text_tokens(&schema.to_string())?
+                self.text_tokens(&schema.to_string())?.min(remaining)
             };
             let bd = CountBreakdown {
                 response_format: tokens,

@@ -222,6 +222,15 @@ pub(crate) fn kimi_k2_message_content(bpe: &CoreBPE, text: &str) -> usize {
 /// pieces into windows of at most 100,000 Unicode scalars. A single long
 /// line is itself split into pieces at that limit.
 pub(crate) fn dashscope_count(bpe: &CoreBPE, text: &str) -> usize {
+    dashscope_count_inner(bpe, text, true)
+}
+
+/// DashScope counting treating registered special tokens as ordinary literal text.
+pub(crate) fn dashscope_count_ordinary(bpe: &CoreBPE, text: &str) -> usize {
+    dashscope_count_inner(bpe, text, false)
+}
+
+fn dashscope_count_inner(bpe: &CoreBPE, text: &str, allow_special: bool) -> usize {
     use unicode_normalization::{IsNormalized, UnicodeNormalization, is_nfc_quick};
 
     const LIMIT: usize = 100_000;
@@ -233,7 +242,7 @@ pub(crate) fn dashscope_count(bpe: &CoreBPE, text: &str) -> usize {
         text
     };
     let count = |s: &str| {
-        if s.contains("<|") {
+        if allow_special && s.contains("<|") {
             bpe.count_with_special_tokens(s)
         } else {
             bpe.count_ordinary(s)

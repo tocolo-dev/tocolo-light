@@ -678,3 +678,138 @@ fn canary_context_positions_and_step_gen_temporal_frames() {
         }
     }
 }
+
+#[test]
+fn wave2_audio_container_hardening() {
+    let realtime = model("gpt-realtime-2.1");
+
+    // 1. BUG-27: WAV with odd-length JUNK metadata chunk succeeds cleanly.
+    let mut odd_wav = Vec::new();
+    odd_wav.extend_from_slice(b"RIFF");
+    odd_wav.extend_from_slice(&0u32.to_le_bytes());
+    odd_wav.extend_from_slice(b"WAVE");
+    odd_wav.extend_from_slice(b"JUNK");
+    odd_wav.extend_from_slice(&5u32.to_le_bytes()); // odd length 5 + 1 pad byte
+    odd_wav.extend_from_slice(&[0u8; 6]);
+    odd_wav.extend_from_slice(b"fmt ");
+    odd_wav.extend_from_slice(&16u32.to_le_bytes());
+    odd_wav.extend_from_slice(&1u16.to_le_bytes()); // PCM
+    odd_wav.extend_from_slice(&1u16.to_le_bytes()); // mono
+    odd_wav.extend_from_slice(&24_000u32.to_le_bytes()); // 24 kHz
+    odd_wav.extend_from_slice(&48_000u32.to_le_bytes()); // byte rate
+    odd_wav.extend_from_slice(&2u16.to_le_bytes()); // block align
+    odd_wav.extend_from_slice(&16u16.to_le_bytes()); // 16-bit
+    odd_wav.extend_from_slice(b"data");
+    odd_wav.extend_from_slice(&(24_000u32 * 2).to_le_bytes());
+    odd_wav.resize(odd_wav.len() + 24_000 * 2, 0);
+    let riff_len = (odd_wav.len() - 8) as u32;
+    odd_wav[4..8].copy_from_slice(&riff_len.to_le_bytes());
+    assert_eq!(realtime.wav_bytes(&odd_wav, Input).unwrap().tokens, 10);
+
+    // 2. BUG-27: Crafted 64-byte WAV smuggling a fake `data` header inside a `fact` chunk cannot bypass truncation.
+    let mut smuggled = Vec::new();
+    smuggled.extend_from_slice(b"RIFF\x38\x00\x00\x00WAVE");
+    smuggled.extend_from_slice(
+        b"fmt \x10\x00\x00\x00\x01\x00\x01\x00\xc0\x5d\x00\x00\x80\xbb\x00\x00\x02\x00\x10\x00",
+    );
+    smuggled.extend_from_slice(b"fact\x0c\x00\x00\x00\x00\x00\x00\x00data\x00\x00\x00\x40"); // smuggled 1 GiB data inside fact
+    smuggled.extend_from_slice(b"data\x00\x00\x00\x00"); // real 0-byte data
+    assert_eq!(realtime.wav_bytes(&smuggled, Input).unwrap().tokens, 0);
+
+    // 3. BUG-28 & BUG-36: MP3 CRC-16 Xing offset, VBRI header, and JPEG APP2 non-MP3 rejection.
+    // JPEG starting with FF D8 FF E2 (APP2 ICC profile) must NOT be misidentified as MP3.
+    let jpeg_app2 = [
+        0xff, 0xd8, 0xff, 0xe2, 0x02, 0x1c, 0x49, 0x43, 0x43, 0x5f, 0x50, 0x52, 0x4f, 0x46,
+    ];
+    assert!(matches!(
+        realtime.audio_bytes(&jpeg_app2, Input, false),
+        Err(Error::Invalid(_))
+    ));
+
+    // MPEG1 Layer III mono 128kbps 48kHz WITH CRC-16 (h1 bit 0 = 0 => 0xFA) + Xing header at +4+2+17 = +23.
+    let mut mp3_crc = vec![0u8; 384];
+    mp3_crc[0] = 0xff;
+    mp3_crc[1] = 0xfa; // MPEG1, Layer III, protection_bit=0 (has 2-byte CRC-16)
+    mp3_crc[2] = 0x94; // 128 kbps, 48 kHz
+    mp3_crc[3] = 0xc0; // mono
+    let xing_off = 4 + 2 + 17;
+    mp3_crc[xing_off..xing_off + 4].copy_from_slice(b"Xing");
+    mp3_crc[xing_off + 4..xing_off + 8].copy_from_slice(&1u32.to_be_bytes());
+    mp3_crc[xing_off + 8..xing_off + 12].copy_from_slice(&100u32.to_be_bytes()); // 100 * 1152 / 48000 = 2.4s => 24 tokens
+    assert_eq!(
+        realtime.audio_bytes(&mp3_crc, Input, false).unwrap().tokens,
+        24
+    );
+
+    // Fraunhofer VBRI header at fixed offset +36.
+    let mut mp3_vbri = vec![0u8; 384];
+    mp3_vbri[0..4].copy_from_slice(&[0xff, 0xfb, 0x94, 0xc0]); // MPEG1 L3 no-CRC 128kbps 48kHz mono
+    mp3_vbri[36..40].copy_from_slice(b"VBRI");
+    mp3_vbri[50..54].copy_from_slice(&100u32.to_be_bytes()); // 100 frames => 2.4s => 24 tokens
+    assert_eq!(
+        realtime
+            .audio_bytes(&mp3_vbri, Input, false)
+            .unwrap()
+            .tokens,
+        24
+    );
+
+    // 4. BUG-36: Streamed FLAC (total_samples == 0 with trailing audio bytes) is rejected cleanly.
+    let mut streamed_flac = Vec::new();
+    streamed_flac.extend_from_slice(b"fLaC");
+    streamed_flac.extend_from_slice(&[0x80, 0x00, 0x00, 34]);
+    let mut finfo = [0u8; 34];
+    let sr: u32 = 16_000;
+    finfo[10] = (sr >> 12) as u8;
+    finfo[11] = (sr >> 4) as u8;
+    finfo[12] = ((sr & 0x0f) << 4) as u8;
+    finfo[13] = 0xf0; // total_samples = 0
+    streamed_flac.extend_from_slice(&finfo);
+    streamed_flac.extend_from_slice(&[0xff, 0xf8, 0x00, 0x00]); // trailing FLAC audio frame
+    assert!(matches!(
+        realtime.audio_bytes(&streamed_flac, Input, false),
+        Err(Error::Invalid(_))
+    ));
+
+    // 5. BUG-36: OGG/Opus rejects channels == 0 and ignores fake `OggS\0` inside page payload.
+    let mut ogg_zero_ch = vec![0u8; 47];
+    ogg_zero_ch[0..4].copy_from_slice(b"OggS");
+    ogg_zero_ch[26] = 1;
+    ogg_zero_ch[27] = 19;
+    ogg_zero_ch[28..36].copy_from_slice(b"OpusHead");
+    ogg_zero_ch[37] = 0; // invalid 0 channels
+    assert!(matches!(
+        realtime.audio_bytes(&ogg_zero_ch, Input, false),
+        Err(Error::Invalid(_))
+    ));
+
+    // OGG/Opus with a 2nd page (OpusTags) whose payload embeds a spoofed `OggS\0` with giant granule.
+    let mut ogg_spoof = Vec::new();
+    let mut p0 = vec![0u8; 47];
+    p0[0..4].copy_from_slice(b"OggS");
+    p0[6..14].copy_from_slice(&48_000u64.to_le_bytes()); // real granule = 1.0s => 10 tokens
+    p0[14..18].copy_from_slice(&[1, 2, 3, 4]); // serial
+    p0[26] = 1;
+    p0[27] = 19;
+    p0[28..36].copy_from_slice(b"OpusHead");
+    p0[37] = 1;
+    ogg_spoof.extend_from_slice(&p0);
+    let mut fake_inside = vec![0u8; 32];
+    fake_inside[0..5].copy_from_slice(b"OggS\0");
+    fake_inside[6..14].copy_from_slice(&(48_000u64 * 1000).to_le_bytes());
+    let mut p1 = vec![0u8; 28 + fake_inside.len()];
+    p1[0..4].copy_from_slice(b"OggS");
+    p1[6..14].copy_from_slice(&48_000u64.to_le_bytes());
+    p1[14..18].copy_from_slice(&[1, 2, 3, 4]);
+    p1[26] = 1;
+    p1[27] = fake_inside.len() as u8;
+    p1[28..].copy_from_slice(&fake_inside);
+    ogg_spoof.extend_from_slice(&p1);
+    assert_eq!(
+        realtime
+            .audio_bytes(&ogg_spoof, Input, false)
+            .unwrap()
+            .tokens,
+        10
+    );
+}

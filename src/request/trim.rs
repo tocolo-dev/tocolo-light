@@ -98,9 +98,19 @@ impl Counter {
             {
                 let mut group = vec![i];
                 i += 1;
-                while i < request.messages.len() && request.messages[i].role == Role::Tool {
-                    group.push(i);
-                    i += 1;
+                while i < request.messages.len() {
+                    match request.messages[i].role {
+                        Role::Tool => {
+                            group.push(i);
+                            i += 1;
+                        }
+                        Role::System | Role::Developer => {
+                            // System/developer messages are never dropped, so continue scanning
+                            // past them to keep paired tool responses in the same atomic group.
+                            i += 1;
+                        }
+                        _ => break,
+                    }
                 }
                 groups.push(group);
             } else {
@@ -257,46 +267,67 @@ impl Counter {
             }
         };
         if options.truncate_last
-            && let Some((msg_idx, part_idx)) = cand
+            && let Some(msg_idx) = cand
                 .messages
                 .iter()
                 .enumerate()
                 .rev()
                 .find(|(_, m)| !matches!(m.role, Role::System | Role::Developer))
-                .and_then(|(mi, m)| {
-                    m.content
-                        .iter()
-                        .enumerate()
-                        .rev()
-                        .find(|(_, p)| matches!(p, ContentPart::Text { .. }))
-                        .map(|(pi, _)| (mi, pi))
-                })
+                .map(|(mi, _)| mi)
         {
-            let original = match &cand.messages[msg_idx].content[part_idx] {
-                ContentPart::Text { text } => text.clone(),
-                _ => unreachable!(),
-            };
-            let orig_tokens = self.text_tokens(&original)?;
-            let excess = count.total.saturating_sub(input_budget);
-            let mut target = orig_tokens.saturating_sub(excess);
-            loop {
-                if let ContentPart::Text { text } = &mut cand.messages[msg_idx].content[part_idx] {
-                    *text = self.truncate(&original, target)?.to_owned();
+            let text_parts: Vec<usize> = cand.messages[msg_idx]
+                .content
+                .iter()
+                .enumerate()
+                .rev()
+                .filter_map(|(pi, p)| matches!(p, ContentPart::Text { .. }).then_some(pi))
+                .collect();
+            for part_idx in text_parts {
+                let original = match &cand.messages[msg_idx].content[part_idx] {
+                    ContentPart::Text { text } => text.clone(),
+                    _ => unreachable!(),
+                };
+                if original.is_empty() {
+                    continue;
                 }
-                count = self.count_request(&cand)?;
-                if count.total <= input_budget {
-                    return Ok(TrimResult {
-                        request: cand,
-                        count,
-                        dropped_messages,
-                        truncated_last: true,
-                    });
+                let orig_tokens = self.text_tokens(&original)?;
+                let excess = count.total.saturating_sub(input_budget);
+                let mut target = orig_tokens.saturating_sub(excess);
+                loop {
+                    if let ContentPart::Text { text } =
+                        &mut cand.messages[msg_idx].content[part_idx]
+                    {
+                        *text = self.truncate(&original, target)?.to_owned();
+                    }
+                    match self.count_request(&cand) {
+                        Ok(next_count) => {
+                            count = next_count;
+                            if count.total <= input_budget {
+                                return Ok(TrimResult {
+                                    request: cand,
+                                    count,
+                                    dropped_messages,
+                                    truncated_last: true,
+                                });
+                            }
+                            if target == 0 {
+                                break;
+                            }
+                            let overshoot = count.total - input_budget;
+                            target = target.saturating_sub(overshoot.max(1));
+                        }
+                        Err(_) => {
+                            // E.g. Claude rejects an empty single-part text message when overhead
+                            // alone exceeds `input_budget`; restore and surface the budget error.
+                            if let ContentPart::Text { text } =
+                                &mut cand.messages[msg_idx].content[part_idx]
+                            {
+                                *text = original;
+                            }
+                            break;
+                        }
+                    }
                 }
-                if target == 0 {
-                    break;
-                }
-                let overshoot = count.total - input_budget;
-                target = target.saturating_sub(overshoot.max(1));
             }
         }
 

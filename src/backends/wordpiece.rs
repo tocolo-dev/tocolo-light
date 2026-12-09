@@ -45,8 +45,13 @@ impl WordPiece {
             return Ok(None);
         }
 
+        let clean_text = norm.clean_text.unwrap_or(true);
+        let handle_chinese_chars = norm.handle_chinese_chars.unwrap_or(true);
+        let lowercase = norm.lowercase.unwrap_or(true);
+        let strip_accents = norm.strip_accents.unwrap_or(lowercase);
+
         let mut raw_entries = Vec::new();
-        let mut norm_entries = Vec::new();
+        let mut norm_owned: Vec<(String, AddedFlags)> = Vec::new();
         for at in &parsed.added_tokens {
             if at.content.is_empty() {
                 return Ok(None);
@@ -57,16 +62,25 @@ impl WordPiece {
                 rstrip: at.rstrip,
             };
             if at.normalized {
-                norm_entries.push((at.content.as_str(), fl));
+                let normed = bert_normalize_text(
+                    &at.content,
+                    clean_text,
+                    handle_chinese_chars,
+                    strip_accents,
+                    lowercase,
+                );
+                if normed.is_empty() {
+                    return Ok(None);
+                }
+                norm_owned.push((normed, fl));
             } else {
                 raw_entries.push((at.content.as_str(), fl));
             }
         }
+        let norm_entries: Vec<(&str, AddedFlags)> =
+            norm_owned.iter().map(|(s, fl)| (s.as_str(), *fl)).collect();
         let added_raw = AddedMatcher::build(&raw_entries)?;
         let added_normalized = AddedMatcher::build(&norm_entries)?;
-
-        let lowercase = norm.lowercase.unwrap_or(true);
-        let strip_accents = norm.strip_accents.unwrap_or(lowercase);
         let vocab = PieceSet::build(
             parsed
                 .model
@@ -95,8 +109,8 @@ impl WordPiece {
             vocab,
             prefix,
             max_input_chars_per_word,
-            clean_text: norm.clean_text.unwrap_or(true),
-            handle_chinese_chars: norm.handle_chinese_chars.unwrap_or(true),
+            clean_text,
+            handle_chinese_chars,
             strip_accents,
             lowercase,
             added_raw,
@@ -269,49 +283,13 @@ impl WordPiece {
     }
 
     fn bert_normalize(&self, text: &str) -> String {
-        let mut s = String::with_capacity(text.len());
-        if self.clean_text {
-            for c in text.chars() {
-                if c == '\0' || c == '\u{FFFD}' || is_bert_control(c) {
-                    continue;
-                }
-                if is_bert_whitespace(c) {
-                    s.push(' ');
-                } else {
-                    s.push(c);
-                }
-            }
-        } else {
-            s.push_str(text);
-        }
-        if self.handle_chinese_chars && s.chars().any(is_chinese_char) {
-            let mut spaced = String::with_capacity(s.len() + 16);
-            for c in s.chars() {
-                if is_chinese_char(c) {
-                    spaced.push(' ');
-                    spaced.push(c);
-                    spaced.push(' ');
-                } else {
-                    spaced.push(c);
-                }
-            }
-            s = spaced;
-        }
-        if self.strip_accents && !s.is_ascii() {
-            let stripped: String = s
-                .nfd()
-                .filter(|&c| get_general_category(c) != GeneralCategory::NonspacingMark)
-                .collect();
-            s = stripped;
-        }
-        if self.lowercase {
-            if s.is_ascii() {
-                s.make_ascii_lowercase();
-            } else {
-                s = s.to_lowercase();
-            }
-        }
-        s
+        bert_normalize_text(
+            text,
+            self.clean_text,
+            self.handle_chinese_chars,
+            self.strip_accents,
+            self.lowercase,
+        )
     }
 
     fn count_pretokenized(&self, text: &str) -> u64 {
@@ -380,6 +358,58 @@ impl WordPiece {
         }
         sub_tokens
     }
+}
+
+fn bert_normalize_text(
+    text: &str,
+    clean_text: bool,
+    handle_chinese_chars: bool,
+    strip_accents: bool,
+    lowercase: bool,
+) -> String {
+    let mut s = String::with_capacity(text.len());
+    if clean_text {
+        for c in text.chars() {
+            if c == '\0' || c == '\u{FFFD}' || is_bert_control(c) {
+                continue;
+            }
+            if is_bert_whitespace(c) {
+                s.push(' ');
+            } else {
+                s.push(c);
+            }
+        }
+    } else {
+        s.push_str(text);
+    }
+    if handle_chinese_chars && s.chars().any(is_chinese_char) {
+        let mut spaced = String::with_capacity(s.len() + 16);
+        for c in s.chars() {
+            if is_chinese_char(c) {
+                spaced.push(' ');
+                spaced.push(c);
+                spaced.push(' ');
+            } else {
+                spaced.push(c);
+            }
+        }
+        s = spaced;
+    }
+    if strip_accents && !s.is_ascii() {
+        let stripped: String = s
+            .nfd()
+            .filter(|&c| get_general_category(c) != GeneralCategory::NonspacingMark)
+            .collect();
+        s = stripped;
+    }
+    if lowercase {
+        if s.is_ascii() {
+            s.make_ascii_lowercase();
+        } else {
+            s = s.to_lowercase();
+        }
+    }
+    s
 }
 
 #[inline]

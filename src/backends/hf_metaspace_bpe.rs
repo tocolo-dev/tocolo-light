@@ -79,6 +79,16 @@ impl PrecompiledCharsmap {
         Ok(map)
     }
 
+    /// True when no printable non-space ASCII byte (`0x21..=0x7E`) normalizes to a string
+    /// containing ASCII space `' '` (needed to keep isolated-space parallel splits safe).
+    pub(crate) fn printable_ascii_no_space(&self) -> bool {
+        (0x21u8..=0x7eu8).all(|b| {
+            let single = [b];
+            self.first_prefix_match(&single)
+                .is_none_or(|norm| !norm.contains(' '))
+        })
+    }
+
     /// Returns the first prefix match (`common_prefix_search(key)[0]`), intentionally
     /// matching HuggingFace `spm_precompiled::Precompiled::transform` semantics.
     #[inline]
@@ -401,7 +411,7 @@ impl MetaspaceBpe {
 
         // 3. Added tokens.
         let mut raw_entries = Vec::new();
-        let mut norm_entries = Vec::new();
+        let mut norm_owned: Vec<(Cow<'_, str>, AddedFlags)> = Vec::new();
         for at in &parsed.added_tokens {
             if at.content.is_empty() {
                 return Ok(None);
@@ -412,11 +422,17 @@ impl MetaspaceBpe {
                 rstrip: at.rstrip,
             };
             if at.normalized {
-                norm_entries.push((at.content.as_str(), fl));
+                let normed = apply_norm_steps(&norm_steps, &at.content);
+                if normed.is_empty() {
+                    return Ok(None);
+                }
+                norm_owned.push((normed, fl));
             } else {
                 raw_entries.push((at.content.as_str(), fl));
             }
         }
+        let norm_entries: Vec<(&str, AddedFlags)> =
+            norm_owned.iter().map(|(s, fl)| (s.as_ref(), *fl)).collect();
         let added_raw = AddedMatcher::build(&raw_entries)?;
         let added_normalized = AddedMatcher::build(&norm_entries)?;
         let raw_has_nl = raw_entries
@@ -647,7 +663,11 @@ impl MetaspaceBpe {
         let mut single_pieces: Vec<Vec<u8>> =
             Vec::with_capacity(verified_with_id.len() * if simple_replace_space { 2 } else { 1 });
         for &(_, key) in &verified_with_id {
-            single_pieces.push(key.as_bytes().to_vec());
+            // When raw text is probed directly (`simple_replace_space`), exclude pieces
+            // containing literal ASCII `' '` because raw `' '` normalizes to `'▁'`.
+            if !simple_replace_space || !key.contains(' ') {
+                single_pieces.push(key.as_bytes().to_vec());
+            }
         }
         if simple_replace_space {
             // Also index raw `' '` spellings (2 bytes shorter than `'▁'`) so raw-text chunks hit
@@ -1184,7 +1204,12 @@ impl MetaspaceBpe {
             return 0;
         }
         if self.simple_replace_space {
-            return self.count_streaming_plain(text);
+            let mut total = 0u64;
+            self.for_each_streaming_chunk(text, |s, e| {
+                total += self.count_raw_chunk(&text[s..e]);
+                true
+            });
+            return total;
         }
         let normalized = apply_norm_steps(&self.norm_steps, text);
         self.count_pretokenized(&normalized, 0)

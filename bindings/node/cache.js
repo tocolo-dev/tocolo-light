@@ -1,7 +1,15 @@
-import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { createHash, randomBytes } from 'node:crypto';
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { artifacts, modelInfo } from './index.js';
+
+const HF_PREFIX = 'https://huggingface.co/';
+
+function artifactDownloadUrl(repo, pin) {
+  if (pin.url) return pin.url;
+  if (pin.revision) return `${HF_PREFIX}${repo}/resolve/${pin.revision}/tokenizer.json`;
+  return null;
+}
 
 function resolvePin(model, { library } = {}) {
   const info = modelInfo(model, { library });
@@ -13,7 +21,8 @@ function resolvePin(model, { library } = {}) {
 }
 
 function verifyFile(path, expectedBytes, expectedSha) {
-  if (!existsSync(path)) return false;
+  const st = statSync(path, { throwIfNoEntry: false });
+  if (!st || !st.isFile()) return false;
   const data = readFileSync(path);
   return data.byteLength === expectedBytes && createHash('sha256').update(data).digest('hex') === expectedSha;
 }
@@ -42,13 +51,14 @@ export async function installTokenizer(model, cacheDir, { file, token, library }
   if (file) {
     raw = readFileSync(file);
   } else {
-    if (!pin.url) {
+    const url = artifactDownloadUrl(repo, pin);
+    if (!url) {
       throw new Error(`${repo} has no public download URL; supply { file } to install from a local artifact`);
     }
     const headers = { 'User-Agent': 'lexcount-node-cache' };
     const auth = token ?? process.env.HF_TOKEN;
-    if (auth) headers.Authorization = `Bearer ${auth}`;
-    const resp = await fetch(pin.url, { headers });
+    if (auth && url.startsWith(HF_PREFIX)) headers.Authorization = `Bearer ${auth}`;
+    const resp = await fetch(url, { headers });
     if (!resp.ok) throw new Error(`download failed for ${repo}: HTTP ${resp.status}`);
     raw = Buffer.from(await resp.arrayBuffer());
   }
@@ -58,12 +68,12 @@ export async function installTokenizer(model, cacheDir, { file, token, library }
     throw new Error(`checksum mismatch for ${repo}: expected ${pin.bytes} bytes (${pin.sha256}), got ${raw.byteLength} bytes (${actualSha})`);
   }
 
-  const tmp = join(cacheDir, `.lexcount-${process.pid}-${Date.now()}.tmp`);
+  const tmp = join(cacheDir, `.lexcount-${process.pid}-${randomBytes(8).toString('hex')}.tmp`);
   try {
-    writeFileSync(tmp, raw);
+    writeFileSync(tmp, raw, { flag: 'wx' });
     renameSync(tmp, dest);
   } catch (err) {
-    if (existsSync(tmp)) unlinkSync(tmp);
+    try { unlinkSync(tmp); } catch {}
     throw err;
   }
   return dest;
