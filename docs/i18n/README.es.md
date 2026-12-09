@@ -1,6 +1,6 @@
 # Lexcount
 
-[English](../../README.md) · [中文](README.zh-CN.md) · [日本語](README.ja.md) · **Español** · [한국어](README.ko.md)
+[English](../../README.md) · [中文](README.zh-CN.md) · [日本語](README.ja.md) · **Español** · [Français](README.fr.md) · [한국어](README.ko.md)
 
 Lexcount es una biblioteca en Rust puro bajo licencia MIT para **conteo de tokens sin conexión y consciente del modelo, presupuestación de solicitudes, perfilado de prompts y estimación de costos**. Los consumidores de Rust, Python, Node.js, TypeScript, C, C++17, Swift, Ruby, Go y WebAssembly comparten el mismo núcleo compilado. El conteo realiza **cero llamadas de red** y no requiere claves API, CMake, compiladores C++ ni pesos de modelos.
 
@@ -25,7 +25,7 @@ El catálogo cubre **455 identificadores de modelos** y **185 artefactos de toke
 [dependencies]
 lexcount = { path = "../lexcount" }
 # Características opcionales: cli, ffi, parallel, wasm, wasm-slim, hf-tokenizers, native-spm
-# Compilación mínima sin sistema de archivos: default-features = false, features = ["portable-spm"]
+# Compilación mínima sin sistema de archivos: default-features = false, features = ["bundled-openai", "portable-spm"]
 ```
 
 ```rust
@@ -37,7 +37,7 @@ use lexcount::{
 fn main() -> Result<(), lexcount::Error> {
     let counter = Counter::new("gpt-4o", Options::default())?;
     assert_eq!(counter.text("hello world")?.tokens, 2);
-    assert_eq!(counter.token_spans("hello world")?, vec![(0, 5), (5, 11)]);
+    assert_eq!(counter.token_spans("hello world")?, vec![0..5, 5..11]);
 
     let tokens = counter.text_batch(&["hello world", "summarize this"])?;
     assert_eq!(counter.check_context(tokens[0], 256)?.fits, Some(true));
@@ -85,7 +85,7 @@ with Counter("gpt-4o") as model:
     counts = model.text_batch(["hello world", "hola mundo"])
     spans = model.token_spans("hello world")
     profile = model.profile_request({
-        "system": "Sé breve.",
+        "system": [{"type": "text", "text": "Sé breve."}],
         "messages": [{"role": "user", "content": [{"type": "text", "text": "Hola"}]}],
     })
     print(counts, spans, profile["total"])
@@ -96,10 +96,14 @@ print(compare_text(["gpt-4o", "claude-opus-5-5"], "Hola mundo"))
 ```ts
 import { Counter, compareText } from "lexcount-native";
 
-using counter = new Counter("gpt-4o");
-console.log(counter.textBatch(["hello world", "hola mundo"]));
-console.log(counter.tokenSpans("hello world"));
-console.log(compareText(["gpt-4o", "claude-opus-5-5"], "Hola mundo"));
+const counter = new Counter("gpt-4o");
+try {
+  console.log(counter.textBatch(["hello world", "hola mundo"]));
+  console.log(counter.tokenSpans("hello world"));
+  console.log(compareText(["gpt-4o", "claude-opus-5-5"], "Hola mundo"));
+} finally {
+  counter.close();
+}
 ```
 
 Python y Node también incluyen provisión de caché sin dependencias externas (`lexcount.cache` y `lexcount-native/cache`), tipado completo ([Python `.pyi`](../../bindings/python/lexcount/__init__.pyi), [TypeScript `.d.ts`](../../bindings/node/index.d.ts)) y carga de tokenizadores locales.

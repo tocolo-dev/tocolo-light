@@ -1568,3 +1568,71 @@ fn print_profile_table(profile: &lexcount::RequestProfile) {
         );
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::Cli;
+    use clap::CommandFactory;
+    use std::collections::BTreeSet;
+
+    #[test]
+    fn llms_txt_cli_commands_match_clap_exactly() {
+        let llms = include_str!("../llms.txt");
+        let section = llms
+            .split("## CLI Commands")
+            .nth(1)
+            .and_then(|rest| rest.split("\n## ").next())
+            .expect("missing ## CLI Commands section in llms.txt");
+
+        let mut doc_top = BTreeSet::new();
+        let mut doc_cache = BTreeSet::new();
+        for line in section.lines() {
+            let trimmed = line.trim();
+            if !trimmed.starts_with("- ") {
+                continue;
+            }
+            let is_cache = trimmed.contains("Offline cache:");
+            let mut rest = trimmed;
+            let mut first_in_cache = true;
+            while let Some((_, after)) = rest.split_once('`') {
+                let Some((token, tail)) = after.split_once('`') else {
+                    break;
+                };
+                if is_cache {
+                    if first_in_cache {
+                        doc_top.insert(token.to_owned());
+                        first_in_cache = false;
+                    } else {
+                        doc_cache.insert(token.to_owned());
+                    }
+                } else {
+                    doc_top.insert(token.to_owned());
+                }
+                rest = tail;
+            }
+        }
+
+        let cmd = Cli::command();
+        let clap_top: BTreeSet<String> = cmd
+            .get_subcommands()
+            .filter(|s| s.get_name() != "help")
+            .map(|s| s.get_name().to_owned())
+            .collect();
+        assert_eq!(
+            doc_top, clap_top,
+            "llms.txt CLI subcommands drifted from clap Command"
+        );
+
+        let clap_cache: BTreeSet<String> = cmd
+            .find_subcommand("cache")
+            .expect("cache subcommand")
+            .get_subcommands()
+            .filter(|s| s.get_name() != "help")
+            .map(|s| s.get_name().to_owned())
+            .collect();
+        assert_eq!(
+            doc_cache, clap_cache,
+            "llms.txt cache subcommands drifted from clap CacheCommand"
+        );
+    }
+}

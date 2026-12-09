@@ -1,6 +1,6 @@
 # Lexcount
 
-**English** · [中文](docs/i18n/README.zh-CN.md) · [日本語](docs/i18n/README.ja.md) · [Español](docs/i18n/README.es.md) · [한국어](docs/i18n/README.ko.md)
+**English** · [中文](docs/i18n/README.zh-CN.md) · [日本語](docs/i18n/README.ja.md) · [Español](docs/i18n/README.es.md) · [Français](docs/i18n/README.fr.md) · [한국어](docs/i18n/README.ko.md)
 
 Lexcount is an MIT-licensed, pure-Rust library for **offline, model-aware token counting, UTF-8 byte-span extraction, request budgeting, prompt profiling, and cost estimation**. Rust, Python, Node.js, TypeScript, C, C++17, Swift, Ruby, Go, and WebAssembly consumers share the same compiled counting core. Counting makes **zero network calls** and requires no API keys, CMake, C++ build toolchains, or model weights. *(Scope note: Lexcount intentionally focuses on counts, exact source byte spans, and request/cost budgeting rather than vocabulary-ID `decode()`, enabling uniform support across both open-weight checkpoints and closed models like Claude, Grok, and Gemini 4.)*
 
@@ -24,7 +24,7 @@ The catalog (**December 2026 snapshot**: `models.dev` + SHA-256-pinned upstream 
 [dependencies]
 lexcount = { path = "../lexcount" }
 # Optional features: cli, ffi, parallel, wasm, wasm-slim, hf-tokenizers, native-spm
-# Minimal text-only / no-fs build: default-features = false, features = ["portable-spm"]
+# Minimal text-only / no-fs build: default-features = false, features = ["bundled-openai", "portable-spm"]
 ```
 
 ```rust
@@ -36,7 +36,7 @@ use lexcount::{
 fn main() -> Result<(), lexcount::Error> {
     let counter = Counter::new("gpt-4o", Options::default())?;
     assert_eq!(counter.text("hello world")?.tokens, 2);
-    assert_eq!(counter.token_spans("hello world")?, vec![(0, 5), (5, 11)]);
+    assert_eq!(counter.token_spans("hello world")?, vec![0..5, 5..11]);
 
     // Batch counting, context checks, and deterministic bin-packing
     let tokens = counter.text_batch(&["hello world", "summarize this"])?;
@@ -91,7 +91,7 @@ with Counter("gpt-4o") as model:
     counts = model.text_batch(["hello world", "こんにちは"])
     spans = model.token_spans("hello world")  # [(0, 5), (5, 11)]
     profile = model.profile_request({
-        "system": "Be brief.",
+        "system": [{"type": "text", "text": "Be brief."}],
         "messages": [{"role": "user", "content": [{"type": "text", "text": "Hi"}]}],
     })
     print(counts, spans, profile["total"], profile["sections"])
@@ -105,14 +105,23 @@ print(compare_text(["gpt-4o", "claude-opus-5-5"], "Hello world"))
 ```ts
 import { Counter, compareText } from "lexcount-native";
 
-using counter = new Counter("gpt-4o");
-const counts = counter.textBatch(["hello world", "こんにちは"]);
-console.log(counter.tokenSpans("hello world"));
-console.log(counter.chunkWith("one two three four", { maxTokens: 3, overlapTokens: 1 }));
-console.log(compareText(["gpt-4o", "claude-opus-5-5"], "Hello world"));
-using stream = counter.stream();
-stream.push("Hello ");
-console.log(stream.push("world"), stream.finish());
+const counter = new Counter("gpt-4o");
+try {
+  const counts = counter.textBatch(["hello world", "こんにちは"]);
+  console.log(counts, counter.tokenSpans("hello world"));
+  console.log(counter.chunkWith("one two three four", { maxTokens: 3, overlapTokens: 1 }));
+  console.log(compareText(["gpt-4o", "claude-opus-5-5"], "Hello world"));
+  const stream = counter.stream();
+  try {
+    stream.push("Hello ");
+    console.log(stream.push("world"), stream.finish());
+  } finally {
+    stream.close();
+  }
+} finally {
+  counter.close();
+}
+// Supports Explicit Resource Management (`using counter = ...`) on TypeScript 5.2+ / Node 24+.
 ```
 
 Python and Node also bundle stdlib offline cache provisioning (`from lexcount import cache; cache.install("Qwen/Qwen3-8B", "./tokenizers")` or `import { installTokenizer } from "lexcount-native/cache"`), typed stubs ([Python `.pyi`](bindings/python/lexcount/__init__.pyi), [TypeScript `.d.ts`](bindings/node/index.d.ts)), and `from_tokenizer_bytes` / `from_tokenizer_file`.
@@ -169,24 +178,30 @@ WASM exposes bundled tokenizers, `Counter.fromArtifact`, `Counter.fromTokenizer`
 ```sh
 cargo install --path . --locked --features cli,parallel
 
-# Provision, verify, prune, or bundle verified artifacts for air-gapped servers
-lexcount --cache ./tokenizers cache install Qwen/Qwen3-8B          # uses HF_TOKEN if set for gated repos
-lexcount --cache ./tokenizers cache status Qwen/Qwen3-8B
-lexcount --cache ./tokenizers cache verify
-lexcount --cache ./tokenizers cache prune
-lexcount --cache ./tokenizers cache bundle -o airgap.lxc Qwen/Qwen3-8B
+# Provision, verify, prune, or bundle verified artifacts (uses --cache, LEXCOUNT_CACHE, or OS default cache dir)
+lexcount cache install Qwen/Qwen3-8B                               # uses HF_TOKEN if set for gated repos
+lexcount cache status Qwen/Qwen3-8B
+lexcount cache verify
+lexcount cache prune
+lexcount cache bundle -o airgap.lxc Qwen/Qwen3-8B
 lexcount --cache ./offline_cache cache import airgap.lxc
 
-# Count text, codebases, fast estimates, token spans, structured requests, profiling, media, and comparisons
-lexcount --cache ./tokenizers --exact-text text Qwen/Qwen3-8B '你好，世界'
+# Inspect models, count text/codebases, budget/chunk, estimate, profile, price, and compare
+lexcount info gpt-4o                                               # model limits, capabilities, and pricing
+lexcount -q text gpt-4o "hello world"                              # bare count (`2`) for shell scripts
+lexcount --exact-text text Qwen/Qwen3-8B '你好，世界'
 lexcount text gpt-4o 'hello <|endoftext|> world' --special allow-all
+lexcount fits gpt-4o --file prompt.txt --budget 4096
+lexcount truncate gpt-4o --file prompt.txt --budget 128 -q
+lexcount chunk gpt-4o --file doc.md --max-tokens 512 --overlap 32 --boundary paragraph
 lexcount estimate gpt-4o --file big_corpus.txt --max-error 0.01
-lexcount count-dir gpt-4o ./src --top 10 --table                   # .gitignore-aware parallel repo counter
+lexcount count-dir gpt-4o ./src --top 10 --exclude '*.lock' --table
 lexcount count-dir gpt-4o ./huge_dataset --sampled --max-error 0.01
-lexcount profile gpt-4o --table < request.json                     # per-section token & cost attribution
+lexcount profile gpt-4o --table < request.json                     # auto-detects canonical, OpenAI, Anthropic, or Gemini JSON
 lexcount token-spans gpt-4o "hello world"                          # exact UTF-8 byte spans per token
 lexcount compare gpt-4o,claude-opus-5-5,gemini-2.5-pro "Compare token counts" --table
-lexcount batch-jsonl gpt-4o requests.jsonl --output-tokens-per-item 200
+lexcount cost gpt-4o --input 10000 --output 2000 --batch           # direct flag pricing (or JSON on stdin)
+lexcount batch-jsonl gpt-4o requests.jsonl --output-tokens-per-item 200 --override-model
 lexcount trim-request gpt-4o --max-tokens 4096 --reserved-output 512 < request.json
 lexcount context gpt-4o 120000 4096
 lexcount audio-file gpt-realtime-2.1 clip.flac input --allow-resample

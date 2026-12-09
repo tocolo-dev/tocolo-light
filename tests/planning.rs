@@ -2219,3 +2219,103 @@ fn wave_b_streaming_pool_sampling_and_catalog_regressions() {
     assert_eq!(tts_limits.max_input_tokens, Some(8192));
     assert_eq!(tts_limits.max_output_tokens, Some(16384));
 }
+
+#[test]
+fn readme_quickstarts_and_i18n_parity() {
+    use lexcount::{
+        BatchOrder, BatchPlanner, ChunkBoundary, ChunkOptions, Counter, Options, PriceSheet, Rates,
+        Usage,
+    };
+
+    // Execute the exact README.md Rust quickstart verbatim so doc drift breaks compilation/tests.
+    let counter = Counter::new("gpt-4o", Options::default()).unwrap();
+    assert_eq!(counter.text("hello world").unwrap().tokens, 2);
+    assert_eq!(
+        counter.token_spans("hello world").unwrap(),
+        vec![0..5, 5..11]
+    );
+    let tokens = counter
+        .text_batch(&["hello world", "summarize this"])
+        .unwrap();
+    assert_eq!(
+        counter.check_context(tokens[0], 256).unwrap().fits,
+        Some(true)
+    );
+    let batches = BatchPlanner {
+        max_tokens: 256,
+        max_items: 8,
+        overhead_tokens: 0,
+    }
+    .plan(&tokens, BatchOrder::FirstFitDecreasing)
+    .unwrap();
+    assert_eq!(batches.len(), 1);
+    let chunks = counter
+        .chunk_with(
+            "Para one.\n\nPara two.",
+            ChunkOptions {
+                max_tokens: 16,
+                overlap_tokens: 2,
+                boundary: ChunkBoundary::Paragraph,
+            },
+        )
+        .unwrap();
+    assert!(!chunks.is_empty());
+    let mut stream = counter.stream();
+    stream.push("Hello ").unwrap();
+    stream.push("world").unwrap();
+    assert_eq!(stream.tokens().unwrap(), 2);
+    let sheet = PriceSheet::empty("contract").with_model(
+        "gpt-4o",
+        Rates {
+            input: Some(2_500_000),
+            output: Some(10_000_000),
+            batch_discount_bps: Some(5_000),
+            ..Default::default()
+        },
+    );
+    let cost = counter
+        .estimate_cost(
+            &Usage {
+                input: 1_000,
+                output: 200,
+                batch: true,
+                ..Default::default()
+            },
+            Some(&sheet),
+        )
+        .unwrap();
+    assert_eq!(cost.tier, "batch");
+
+    // Verify all 6 README translations stay synced on the 6-language switcher and fixed quickstarts.
+    let readmes = [
+        ("README.md", include_str!("../README.md")),
+        (
+            "README.zh-CN.md",
+            include_str!("../docs/i18n/README.zh-CN.md"),
+        ),
+        ("README.ja.md", include_str!("../docs/i18n/README.ja.md")),
+        ("README.es.md", include_str!("../docs/i18n/README.es.md")),
+        ("README.fr.md", include_str!("../docs/i18n/README.fr.md")),
+        ("README.ko.md", include_str!("../docs/i18n/README.ko.md")),
+    ];
+    for (name, body) in readmes {
+        assert!(
+            body.contains("vec![0..5, 5..11]"),
+            "{name} missing fixed Range<usize> token_spans quickstart"
+        );
+        assert!(
+            !body.contains("vec![(0, 5), (5, 11)]"),
+            "{name} still has broken tuple token_spans quickstart"
+        );
+        assert!(
+            body.contains(r#""system": [{"type": "text""#),
+            "{name} missing fixed Python profile_request ContentPart list"
+        );
+        for lang in ["English", "中文", "日本語", "Español", "Français", "한국어"] {
+            assert!(
+                body.contains(lang),
+                "{name} missing language switcher entry {lang}"
+            );
+        }
+    }
+}

@@ -77,6 +77,16 @@ jobs:
           cargo test --manifest-path target/package/lexcount-*/Cargo.toml --locked --features cli,ffi,parallel
       - run: python scripts/package_native.py
       - run: python -m pip install --no-index dist/*.whl && python tests/native_python.py
+      - name: Execute verbatim Python quickstart from README.md
+        run: |
+          python - <<'PY'
+          import re
+          from pathlib import Path
+          readme = Path("README.md").read_text(encoding="utf-8")
+          m = re.search(r"```python\n(.*?)\n```", readme, re.S)
+          assert m, "Python quickstart fence not found in README.md"
+          exec(compile(m.group(1), "README.md:python", "exec"), {})
+          PY
       - run: |
           mkdir consumer
           cd consumer

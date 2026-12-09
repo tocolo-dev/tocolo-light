@@ -1,6 +1,6 @@
 # Lexcount
 
-[English](../../README.md) · [中文](README.zh-CN.md) · **日本語** · [Español](README.es.md) · [한국어](README.ko.md)
+[English](../../README.md) · [中文](README.zh-CN.md) · **日本語** · [Español](README.es.md) · [Français](README.fr.md) · [한국어](README.ko.md)
 
 Lexcount は MIT ライセンスの純粋な Rust 製ライブラリであり、**オフラインかつモデル対応のトークン数計測、リクエスト予算管理、プロンプトのプロファイリング、コスト見積もり**を提供します。Rust、Python、Node.js、TypeScript、C、C++17、Swift、Ruby、Go、WebAssembly のすべてが同一のコンパイル済みコアエンジンを共有します。計測時に**ネットワーク通信は一切発生せず**、API キー、CMake、C++ ビルドツールチェーン、モデル重みも不要です。
 
@@ -25,7 +25,7 @@ Lexcount は MIT ライセンスの純粋な Rust 製ライブラリであり、
 [dependencies]
 lexcount = { path = "../lexcount" }
 # オプション feature: cli, ffi, parallel, wasm, wasm-slim, hf-tokenizers, native-spm
-# 最小テキスト専用 / no-fs 構成: default-features = false, features = ["portable-spm"]
+# 最小テキスト専用 / no-fs 構成: default-features = false, features = ["bundled-openai", "portable-spm"]
 ```
 
 ```rust
@@ -37,7 +37,7 @@ use lexcount::{
 fn main() -> Result<(), lexcount::Error> {
     let counter = Counter::new("gpt-4o", Options::default())?;
     assert_eq!(counter.text("hello world")?.tokens, 2);
-    assert_eq!(counter.token_spans("hello world")?, vec![(0, 5), (5, 11)]);
+    assert_eq!(counter.token_spans("hello world")?, vec![0..5, 5..11]);
 
     // バッチ計測・コンテキスト上限チェック・決定論的ビンパッキング
     let tokens = counter.text_batch(&["hello world", "summarize this"])?;
@@ -88,7 +88,7 @@ with Counter("gpt-4o") as model:
     counts = model.text_batch(["hello world", "こんにちは"])
     spans = model.token_spans("hello world")
     profile = model.profile_request({
-        "system": "簡潔に答えてください。",
+        "system": [{"type": "text", "text": "簡潔に答えてください。"}],
         "messages": [{"role": "user", "content": [{"type": "text", "text": "こんにちは"}]}],
     })
     print(counts, spans, profile["total"])
@@ -99,10 +99,14 @@ print(compare_text(["gpt-4o", "claude-opus-5-5"], "こんにちは"))
 ```ts
 import { Counter, compareText } from "lexcount-native";
 
-using counter = new Counter("gpt-4o");
-console.log(counter.textBatch(["hello world", "こんにちは"]));
-console.log(counter.tokenSpans("hello world"));
-console.log(compareText(["gpt-4o", "claude-opus-5-5"], "こんにちは"));
+const counter = new Counter("gpt-4o");
+try {
+  console.log(counter.textBatch(["hello world", "こんにちは"]));
+  console.log(counter.tokenSpans("hello world"));
+  console.log(compareText(["gpt-4o", "claude-opus-5-5"], "こんにちは"));
+} finally {
+  counter.close();
+}
 ```
 
 Python と Node には標準ライブラリ製のオフラインキャッシュ管理モジュール（`lexcount.cache` / `lexcount-native/cache`）および型定義（[Python `.pyi`](../../bindings/python/lexcount/__init__.pyi)、[TypeScript `.d.ts`](../../bindings/node/index.d.ts)）が同梱されています。

@@ -1,6 +1,6 @@
 # Lexcount
 
-[English](../../README.md) · [中文](README.zh-CN.md) · [日本語](README.ja.md) · [Español](README.es.md) · **한국어**
+[English](../../README.md) · [中文](README.zh-CN.md) · [日本語](README.ja.md) · [Español](README.es.md) · [Français](README.fr.md) · **한국어**
 
 Lexcount는 **오프라인 모델 인식 토큰 카운팅, 요청 예산 관리, 프롬프트 프로파일링 및 비용 추정**을 위한 MIT 라이선스 순수 Rust 라이브러리입니다. Rust, Python, Node.js, TypeScript, C, C++17, Swift, Ruby, Go, WebAssembly 모두 동일한 컴파일 코어를 공유합니다. 카운팅 과정에서는 **네트워크 호출이 전혀 발생하지 않으며** API 키, CMake, C++ 빌드 툴체인 또는 모델 가중치가 필요하지 않습니다.
 
@@ -25,7 +25,7 @@ Lexcount는 **오프라인 모델 인식 토큰 카운팅, 요청 예산 관리,
 [dependencies]
 lexcount = { path = "../lexcount" }
 # 선택적 기능: cli, ffi, parallel, wasm, wasm-slim, hf-tokenizers, native-spm
-# 최소 텍스트 전용 / no-fs 빌드: default-features = false, features = ["portable-spm"]
+# 최소 텍스트 전용 / no-fs 빌드: default-features = false, features = ["bundled-openai", "portable-spm"]
 ```
 
 ```rust
@@ -37,7 +37,7 @@ use lexcount::{
 fn main() -> Result<(), lexcount::Error> {
     let counter = Counter::new("gpt-4o", Options::default())?;
     assert_eq!(counter.text("hello world")?.tokens, 2);
-    assert_eq!(counter.token_spans("hello world")?, vec![(0, 5), (5, 11)]);
+    assert_eq!(counter.token_spans("hello world")?, vec![0..5, 5..11]);
 
     let tokens = counter.text_batch(&["hello world", "summarize this"])?;
     assert_eq!(counter.check_context(tokens[0], 256)?.fits, Some(true));
@@ -85,7 +85,7 @@ with Counter("gpt-4o") as model:
     counts = model.text_batch(["hello world", "안녕하세요"])
     spans = model.token_spans("hello world")
     profile = model.profile_request({
-        "system": "간결하게 답하세요.",
+        "system": [{"type": "text", "text": "간결하게 답하세요."}],
         "messages": [{"role": "user", "content": [{"type": "text", "text": "안녕"}]}],
     })
     print(counts, spans, profile["total"])
@@ -96,10 +96,14 @@ print(compare_text(["gpt-4o", "claude-opus-5-5"], "안녕하세요"))
 ```ts
 import { Counter, compareText } from "lexcount-native";
 
-using counter = new Counter("gpt-4o");
-console.log(counter.textBatch(["hello world", "안녕하세요"]));
-console.log(counter.tokenSpans("hello world"));
-console.log(compareText(["gpt-4o", "claude-opus-5-5"], "안녕하세요"));
+const counter = new Counter("gpt-4o");
+try {
+  console.log(counter.textBatch(["hello world", "안녕하세요"]));
+  console.log(counter.tokenSpans("hello world"));
+  console.log(compareText(["gpt-4o", "claude-opus-5-5"], "안녕하세요"));
+} finally {
+  counter.close();
+}
 ```
 
 Python 및 Node 패키지에는 표준 라이브러리 기반 오프라인 캐시 도구(`lexcount.cache`, `lexcount-native/cache`)와 완전한 타입 정의([Python `.pyi`](../../bindings/python/lexcount/__init__.pyi), [TypeScript `.d.ts`](../../bindings/node/index.d.ts))가 포함되어 있습니다.

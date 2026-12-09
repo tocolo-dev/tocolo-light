@@ -1,6 +1,6 @@
 # Lexcount
 
-[English](../../README.md) · **中文** · [日本語](README.ja.md) · [Español](README.es.md) · [한국어](README.ko.md)
+[English](../../README.md) · **中文** · [日本語](README.ja.md) · [Español](README.es.md) · [Français](README.fr.md) · [한국어](README.ko.md)
 
 Lexcount 是一个采用 MIT 许可证的纯 Rust 库，用于**离线、感知模型的 Token 计数、请求预算规划、提示词耗时与成本画像以及费用估算**。Rust、Python、Node.js、TypeScript、C、C++17、Swift、Ruby、Go 和 WebAssembly 均共享同一份编译后的核心计数引擎。计数过程**零网络调用**，无需 API 密钥、CMake、C++ 编译工具链或模型权重。
 
@@ -25,7 +25,7 @@ Lexcount 是一个采用 MIT 许可证的纯 Rust 库，用于**离线、感知�
 [dependencies]
 lexcount = { path = "../lexcount" }
 # 可选特性：cli, ffi, parallel, wasm, wasm-slim, hf-tokenizers, native-spm
-# 最小纯文本/无文件系统构建：default-features = false, features = ["portable-spm"]
+# 最小纯文本/无文件系统构建：default-features = false, features = ["bundled-openai", "portable-spm"]
 ```
 
 ```rust
@@ -37,7 +37,7 @@ use lexcount::{
 fn main() -> Result<(), lexcount::Error> {
     let counter = Counter::new("gpt-4o", Options::default())?;
     assert_eq!(counter.text("hello world")?.tokens, 2);
-    assert_eq!(counter.token_spans("hello world")?, vec![(0, 5), (5, 11)]);
+    assert_eq!(counter.token_spans("hello world")?, vec![0..5, 5..11]);
 
     // 批量计数、上下文检查与确定性装箱
     let tokens = counter.text_batch(&["hello world", "summarize this"])?;
@@ -92,7 +92,7 @@ with Counter("gpt-4o") as model:
     counts = model.text_batch(["hello world", "你好世界"])
     spans = model.token_spans("hello world")  # [(0, 5), (5, 11)]
     profile = model.profile_request({
-        "system": "Be brief.",
+        "system": [{"type": "text", "text": "Be brief."}],
         "messages": [{"role": "user", "content": [{"type": "text", "text": "Hi"}]}],
     })
     print(counts, spans, profile["total"], profile["sections"])
@@ -106,14 +106,22 @@ print(compare_text(["gpt-4o", "claude-opus-5-5"], "Hello world"))
 ```ts
 import { Counter, compareText } from "lexcount-native";
 
-using counter = new Counter("gpt-4o");
-const counts = counter.textBatch(["hello world", "你好世界"]);
-console.log(counter.tokenSpans("hello world"));
-console.log(counter.chunkWith("one two three four", { maxTokens: 3, overlapTokens: 1 }));
-console.log(compareText(["gpt-4o", "claude-opus-5-5"], "Hello world"));
-using stream = counter.stream();
-stream.push("Hello ");
-console.log(stream.push("world"), stream.finish());
+const counter = new Counter("gpt-4o");
+try {
+  const counts = counter.textBatch(["hello world", "你好世界"]);
+  console.log(counts, counter.tokenSpans("hello world"));
+  console.log(counter.chunkWith("one two three four", { maxTokens: 3, overlapTokens: 1 }));
+  console.log(compareText(["gpt-4o", "claude-opus-5-5"], "Hello world"));
+  const stream = counter.stream();
+  try {
+    stream.push("Hello ");
+    console.log(stream.push("world"), stream.finish());
+  } finally {
+    stream.close();
+  }
+} finally {
+  counter.close();
+}
 ```
 
 Python 与 Node 同时内置标准库离线缓存工具（`from lexcount import cache; cache.install("Qwen/Qwen3-8B", "./tokenizers")` 或 `import { installTokenizer } from "lexcount-native/cache"`）、完整类型定义（[Python `.pyi`](../../bindings/python/lexcount/__init__.pyi)、[TypeScript `.d.ts`](../../bindings/node/index.d.ts)）以及 `from_tokenizer_bytes` / `from_tokenizer_file`。
