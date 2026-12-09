@@ -2,27 +2,132 @@
 
 **English** · [中文](docs/i18n/README.zh-CN.md) · [日本語](docs/i18n/README.ja.md) · [Español](docs/i18n/README.es.md) · [Français](docs/i18n/README.fr.md) · [한국어](docs/i18n/README.ko.md)
 
-Lexcount is an MIT-licensed, pure-Rust library for **offline, model-aware token counting, UTF-8 byte-span extraction, request budgeting, prompt profiling, and cost estimation**. Rust, Python, Node.js, TypeScript, C, C++17, Swift, Ruby, Go, and WebAssembly consumers share the same compiled counting core. Counting makes **zero network calls** and requires no API keys, CMake, C++ build toolchains, or model weights. *(Scope note: Lexcount intentionally focuses on counts, exact source byte spans, and request/cost budgeting rather than vocabulary-ID `decode()`, enabling uniform support across both open-weight checkpoints and closed models like Claude, Grok, and Gemini 4.)*
+![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)
+![Pure Rust · Zero CMake](https://img.shields.io/badge/build-pure%20Rust%20%C2%B7%200%20CMake-orange.svg)
+![MSRV: 1.91+](https://img.shields.io/badge/MSRV-1.91%2B-informational.svg)
+![Catalog: 455 Models · 185 Artifacts](https://img.shields.io/badge/catalog-455%20models%20%C2%B7%20185%20artifacts-2ea44f.svg)
+![Targets: 10 Languages + WASM](https://img.shields.io/badge/targets-10%20languages%20%2B%20WASM-8250df.svg)
+![Network: Zero on Counting Path](https://img.shields.io/badge/runtime%20network-0%20calls-0e8a6d.svg)
 
-The catalog (**December 2026 snapshot**: `models.dev` + SHA-256-pinned upstream revisions) covers **455 model identifiers** and **185 pinned tokenizer artifacts** across OpenAI, Anthropic, Google, Qwen/Alibaba, Mistral, DeepSeek, Kimi/Moonshot, GLM/Z.ai, MiniMax, Cohere, Amazon Bedrock/Ergo, xAI, Meta, NVIDIA, LiquidAI, IBM Granite, AllenAI, Baidu, Tencent, StepFun, Reflection, InclusionAI, and speech/embedding checkpoints—including **149 image, 95 audio, 68 PDF, 120 verified chat-template, and 261 priced (42 long-context tiered) profiles**. Every count explicitly reports `quality` (`exact`, `formula`, or `estimate`) and `method`.
+**Lexcount** is an MIT-licensed, pure-Rust library for **offline, model-aware token counting, exact UTF-8 byte-span extraction, structured API request budgeting, prompt profiling, multimodal sizing, and cost estimation** across **455 open-weight and closed models**. Rust, Python, Node.js, TypeScript, C, C++17, Swift, Ruby, Go, and WebAssembly share the exact same compiled counting core—making **zero network calls** on the counting path and requiring no API keys, CMake, C++ toolchains, or model weights.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/architecture-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/architecture-light.svg">
+    <img alt="Lexcount Dual-Path Architecture" src="docs/assets/architecture-light.svg" width="860">
+  </picture>
+</p>
 
 > **Quick Navigation**: [Model Catalog](docs/models.md) · [Accuracy & Coverage](docs/coverage.md) · [Feature Guide](docs/application.md) · [Architecture](docs/architecture.md) · [For AI Agents (`llms.txt`)](llms.txt) · [Contributor & Agent Guide (`AGENTS.md`)](AGENTS.md)
 
+## Why Lexcount? (And How It Differs from Tokenizers)
+
+Most tokenizer libraries (`tiktoken`, Hugging Face `tokenizers`, `gigatoken`) are built to **encode text into `Vec<u32>` token IDs for model inference or training**—which leaves application developers to stitch together separate libraries for closed models (Claude, Gemini, Grok), chat/tool framing, images/audio/PDFs, context-window checks, and billing math.
+
+Lexcount is purpose-built for the **pre-flight counting, budgeting, and cost-analysis layer**, and exposes **two complementary counting paths** in one zero-network core:
+
+- **Path 1 — Exact & Model-Aware Core (`1–6.9 GB/s`)**: For prompts, API requests, chat turns, RAG chunking, exact UTF-8 `token_spans`, streaming SSE deltas, and billing reconciliation. Skips `Vec<u32>` ID allocation and runs 16 pure-Rust tokenizer families with explicit `quality` (`exact`, `formula`, or `estimate`).
+- **Path 2 — `<1%` Stratified Sampling Core (`83–337 GB/s` RAM · `142–311 GB/s` Disk)**: For multi-megabyte documents, codebases, and multi-GB files on disk (`pread` / `seek_read` in ~1 MB RAM). Uses jittered binary-tree sampling + a 32-byte context halo to return calibrated 95% confidence bounds, and `check_context_sampled` auto-escalates to Path 1 only inside the narrow uncertainty band near a context limit.
+
+| Capability | **Lexcount** | `tiktoken` | HF `tokenizers` | `gigatoken` |
+| :--- | :---: | :---: | :---: | :---: |
+| **Primary focus** | Counting, spans, budgeting & pricing | OpenAI ID encoding | General ID encoding | High-speed BPE encoding |
+| **Closed + open models** (OpenAI, Claude, Gemini, Grok, Qwen, Llama, Mistral, Gemma, DeepSeek…) | **455 models / 16 engines** | OpenAI BPE only | Open `tokenizer.json` only | BPE vocabs only |
+| **Structured requests, tool framing, prompt caching & multimodal** (image/audio/PDF/video) | **Built-in** | No | No | No |
+| **Offline pricing, prompt profiling, chunking, trimming & streaming** | **Built-in** | No | No | No |
+| **Sub-ms `<1%` sampling + `pread` disk counting (~1 MB RAM)** | **Built-in (all engines)** | No | No | No |
+| **Pure Rust · 0 CMake · 10 targets + Browser WASM** | **Yes** | Rust/Python | Rust/Python/Node | Rust/Python |
+| **`encode()` / `decode()` vocabulary IDs** | No *(by design)* | Yes | Yes | Yes |
+
+The bundled catalog (**December 2026 snapshot**: `models.dev` + SHA-256-pinned upstream revisions) covers **455 model identifiers** and **185 pinned tokenizer artifacts** across OpenAI, Anthropic, Google, Qwen/Alibaba, Mistral, DeepSeek, Kimi/Moonshot, GLM/Z.ai, MiniMax, Cohere, Amazon Bedrock/Ergo, xAI, Meta, NVIDIA, LiquidAI, IBM Granite, AllenAI, Baidu, Tencent, StepFun, Reflection, InclusionAI, and speech/embedding checkpoints—including **155 image, 97 audio, 73 PDF, 120 verified chat-template, and 261 priced (42 long-context tiered) profiles**.
+
 ## Key Capabilities
 
-- **100% Pure-Rust Native Tokenizer Engines & Special-Token Control**: Zero-CMake default build covering bundled `o200k_base`/`cl100k_base`, pure-Rust Hugging Face `tokenizer.json` (ByteLevel BPE, Metaspace BPE, WordPiece, and Unigram across all 160 pinned Hugging Face repos), pure-Rust SentencePiece, Tekken/tiktoken ranked BPE, reconstructed Claude DFA, Gemini 4, Grok, Kimi, DashScope, and Inkling H200K—plus `Counter::from_tokenizer_bytes` for private tokenizers and explicit `SpecialTokens::{Default, OrdinaryOnly, AllowAll}` control (`text_with_special`).
-- **Dual-Path Throughput (Exact Multi-GiB/s + Universal 32B-Halo Sampling & `pread` Disk Sampling)**: Exact counting scales monotonically across symmetric and asymmetric cores (**1.4–6.1 GB/s** on large inputs; **13.2×–14.8×** on 18-core Apple Silicon). For massive texts, datasets, and multi-GB files on disk, `estimate_sampled` and `estimate_file_sampled` (safe random-access `pread` / `seek_read` without loading the full file into RAM) pair jittered binary-tree stratified sampling with a **32-byte context halo** (partition-of-unity `token_spans` on span-capable engines, telescoping frame-free left-halo on Claude DFA, Unigram, and all other engines) and Taylor-linearized successive-differences 95% confidence bounds (`lower_bound_95` / `upper_bound_95`), hitting **74–141+ GB/s** at **0.01%–0.03% actual error** on 16 MB (touching ~32 KB = 0.20%) and **147–321+ GB/s** directly on 512 MB disk files (~1 MB RAM). For pushing large context windows safely to the limit, `check_context_sampled` gates on conservative ~3.9σ bounds and automatically escalates to exact counting only inside the narrow uncertainty band near the limit.
+- **100% Pure-Rust Native Engines & Special-Token Control**: Zero-CMake default build covering bundled `o200k_base`/`cl100k_base`, pure-Rust Hugging Face `tokenizer.json` (ByteLevel BPE, Metaspace BPE, WordPiece, and Unigram across all 160 pinned Hugging Face repos with 100% verified parity), pure-Rust SentencePiece, Tekken/tiktoken ranked BPE, reconstructed Claude DFA, Gemini 4, Grok, Kimi, DashScope, and Inkling H200K—plus `Counter::from_tokenizer_bytes` for private tokenizers and explicit `SpecialTokens::{Default, OrdinaryOnly, AllowAll}` control (`text_with_special`).
+- **Dual-Path Throughput (Exact Multi-GB/s + Universal 32B-Halo Sampling & `pread` Disk Sampling)**: Exact counting scales across symmetric and asymmetric cores (**0.8–6.9 GB/s** on 16 MB inputs; **2.5×–42× faster** single-core and **30×–286× faster** multi-core than Hugging Face `tokenizers` `encode_fast` on the same `tokenizer.json`). For huge texts and multi-GB files on disk, `estimate_sampled` and `estimate_file_sampled` hit **83–337 GB/s** on 16 MB RAM (**0.01%–0.03% actual error**, touching 32 KB) and **142–311 GB/s** directly on 512 MB heterogeneous disk files (~1 MB RAM).
 - **Structured Requests, Prompt Caching, Profiling & Comparison**: Canonical `Request` / `RequestCount` with itemized breakdowns (`text`, `framing`, `tools`, `response_format`, `images`, `audio`, `pdf`, `video`, `cached_input_tokens`, `warnings`), per-section token/cost attribution via `profile_request`, side-by-side multi-model `compare`, and adapters for **OpenAI Chat Completions & Responses**, **Anthropic Messages** (with `cache_control` prefix breakpoint tracking), **Google Gemini `generateContent`**, and open-weight multi-turn chat templates. *(Note: populated `reasoning_content` fields are included in message counts.)*
 - **Budgeting, Chunking, Trimming, Spans & Streaming**: Fast parallel `text_batch`, O(1)-short-circuited `fits()`, single-pass `truncate()`, exact UTF-8 byte `token_spans()`, overlapped & boundary-aware `chunk_with()`, tool-pair-safe `trim_request()`, cost-capped `BatchPlanner`, `ModelLimits::check()`, and O(N) incremental `StreamCounter` for live SSE deltas.
 - **Overridable Offline Cost Analysis**: Exact integer trillionths-of-a-dollar `PriceSheet` supporting bundled snapshots, custom/merged sheets, batch discounts, and long-context threshold tiers.
 - **Multimodal Inputs & Codebase Counting**: Image dimensions/headers (bytes & files), native PDFs (with scanned-PDF warnings), PCM/WAV/FLAC/OGG-Opus/MP3 audio header probing (with opt-in sample-rate resampling), video frame estimation, and `.gitignore`-aware parallel directory counting (`lexcount count-dir`, with `--sampled` for large files).
 - **Smart Alias Resolution**: Resolves exact IDs, case-insensitive matches, gateway/provider prefixes (`openai/gpt-4o`, `openrouter/openai/gpt-4o`, `alibaba/Qwen3-8B`), and dated snapshots (automatically downgrading snapshot fallbacks to `estimate`).
 
+## Benchmarks
+
+Measured on Apple M5 Max (18 cores), Rust `1.100`, release profile (`--features parallel,hf-tokenizers`), reporting consistent **decimal GB/s (10⁹ B/s)** medians.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/benchmarks-vs-hf-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/benchmarks-vs-hf-light.svg">
+    <img alt="Lexcount Pure-Rust Exact vs Hugging Face tokenizers 0.22" src="docs/assets/benchmarks-vs-hf-light.svg" width="860">
+  </picture>
+</p>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/benchmarks-dual-path-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/benchmarks-dual-path-light.svg">
+    <img alt="Lexcount Multi-Engine Exact and Dual-Path Sampling Throughput" src="docs/assets/benchmarks-dual-path-light.svg" width="860">
+  </picture>
+</p>
+
+> **Benchmark Transparency**: Lexcount computes exact token counts (`usize`) without allocating a `Vec<u32>` ID array. Hugging Face `tokenizers` v0.22 has no dedicated count-only API, so the baseline calls `encode_fast(text, false).len()` / `encode_batch_fast(..., false)` (its fastest mode, skipping offset tracking), with 100% verified exact token-count equality (`lexcount == hf_tokenizers`) on every model. Reproduce every number locally:
+> ```sh
+> LEXCOUNT_TEST_CACHE=/path/to/cache LEXCOUNT_BENCH_EXTENDED=1 \
+>   cargo run --release --locked --features parallel,hf-tokenizers --example bench_suite
+> ```
+
+<details>
+<summary><strong>Full Benchmark Tables (Exact 1c / 18c, Planning Ops, 16 MB &amp; 512 MB Sampling, and Real 5.09 MB Repo Corpus)</strong></summary>
+
+### Exact Multi-Engine Throughput (Decimal GB/s)
+
+| Model / Engine | 82 B Latency | 16 MB ASCII (1 core) | 16 MB ASCII (18 cores) | 16 MB Mixed Unicode (18 cores) |
+| :--- | ---: | ---: | ---: | ---: |
+| `Qwen/Qwen3.8-27B` (native `tokenizer.json` BPE) | 0.20 µs | 0.56 GB/s | **6.91 GB/s** | 4.21 GB/s |
+| `Llama-3.3-70B` (native `tokenizer.json` BPE) | 0.19 µs | 0.52 GB/s | **6.68 GB/s** | 5.16 GB/s |
+| `text-embedding-3-small` (`cl100k_base`, bundled BPE) | 0.17 µs | 0.57 GB/s | **6.55 GB/s** | 4.25 GB/s |
+| `gpt-4o` (`o200k_base`, bundled BPE) | 0.21 µs | 0.47 GB/s | **5.99 GB/s** | 3.78 GB/s |
+| `zai-org/GLM-5.3-Flash` (native `tokenizer.json` BPE) | 0.21 µs | 0.43 GB/s | **5.57 GB/s** | 4.35 GB/s |
+| `mistral-large-2512` (native Tekken BPE) | 0.24 µs | 0.49 GB/s | **5.56 GB/s** | 3.43 GB/s |
+| `DeepSeek-V4.1-Flash` (native 3-stage BPE) | 0.25 µs | 0.39 GB/s | **5.21 GB/s** | 1.78 GB/s |
+| `claude-opus-5-5` (reconstructed DFA) | 0.62 µs | 0.47 GB/s | **4.96 GB/s** | 3.29 GB/s |
+| `bge-large-en-v1.5` (native WordPiece) | 0.28 µs | 0.32 GB/s | **3.80 GB/s** | 1.15 GB/s |
+| `gemma-4-12B-it` (native Metaspace BPE) | 0.22 µs | 0.20 GB/s | **2.58 GB/s** | 2.52 GB/s |
+| `Amazon-FMR/Ergo` (native Metaspace BPE) | 0.38 µs | 0.18 GB/s | **2.38 GB/s** | 2.64 GB/s |
+| `gemini-2.5-pro` (pure-Rust SentencePiece BPE) | 0.60 µs | 0.12 GB/s | **1.55 GB/s** | 1.72 GB/s |
+| `bge-m3` (native Unigram Viterbi) | 0.43 µs | 0.06 GB/s | **0.82 GB/s** | 0.46 GB/s |
+
+### Planning & Streaming Operations
+
+| Operation | Median | Notes |
+| :--- | ---: | :--- |
+| `text_batch` (1,024 docs, `rayon`) | 0.18–0.24 ms | ~4.2–5.5M docs/sec |
+| `fits()` O(1) short-circuit (265 KB) | <0.001 µs | Skips tokenization via length bounds |
+| `truncate()` single-pass prefix hint (265 KB → 128 tok) | 4.88–5.25 µs | Zero full-document decode |
+| `chunk_with()` (271 KB → 512-tok paragraphs) | 1.01–1.06 ms | Single-pass O(N) `token_spans` chunker |
+| `trim_request()` (120 turns, 12.9k → 4.3k tok) | 0.34–0.36 ms | Estimate-seeded exact search, tool-pair safe |
+| `StreamCounter` (200 SSE deltas) | 0.08–0.09 ms | Incremental boundary-reparse |
+
+### Path 2 — Stratified Sampling (32B Halo + `pread` Disk Access)
+
+| Model | Exact (16 MB RAM) | `estimate_sampled` (16 MB RAM, 32 KB touched) | Actual Error (95% CI) | Real 5.09 MB Repo Corpus Error | 512 MB Heterogeneous Disk (`pread`, ~1 MB RAM) |
+| :--- | ---: | ---: | ---: | ---: | ---: |
+| `claude-opus-5-5` | 4.95 ms (3.30 GB/s) | **0.05 ms (305.5 GB/s)** | **0.01%** (±0.04%) | **0.21%** (±0.63%) | **1.73 ms (311.1 GB/s)** |
+| `gpt-4o` | 4.17 ms (3.92 GB/s) | **0.11 ms (144.8 GB/s)** | **0.01%** (±0.05%) | **0.31%** (±0.70%) | **1.87 ms (289.2 GB/s)** |
+| `Qwen/Qwen3.8-27B` | 3.87 ms (4.23 GB/s) | **0.20 ms (83.5 GB/s)** | **0.01%** (±0.05%) | **0.38%** (±0.81%) | **2.25 ms (240.1 GB/s)** |
+| `google/gemma-4-12B-it` | 5.97 ms (2.74 GB/s) | **0.05 ms (336.9 GB/s)** | **0.02%** (±0.05%) | **0.38%** (±0.79%) | **3.58 ms (150.8 GB/s)** |
+| `gemini-2.5-pro` | 9.47 ms (1.73 GB/s) | **0.12 ms (131.0 GB/s)** | **0.02%** (±0.05%) | **0.40%** (±0.79%) | **3.80 ms (141.9 GB/s)** |
+| `BAAI/bge-m3` | 32.27 ms (0.51 GB/s) | **0.19 ms (85.3 GB/s)** | **0.03%** (±0.04%) | **0.47%** (±0.77%) | **3.37 ms (160.2 GB/s)** |
+
+</details>
+
 ## Rust Quickstart
 
 ```toml
 [dependencies]
-lexcount = { path = "../lexcount" }
+lexcount = "2.0" # From a local checkout: lexcount = { path = "../lexcount" }
 # Optional features: cli, ffi, parallel, wasm, wasm-slim, hf-tokenizers, native-spm
 # Minimal text-only / no-fs build: default-features = false, features = ["bundled-openai", "portable-spm"]
 ```
@@ -207,47 +312,6 @@ lexcount context gpt-4o 120000 4096
 lexcount audio-file gpt-realtime-2.1 clip.flac input --allow-resample
 lexcount video gemini-2.5-pro 10000 --fps 1.0
 ```
-
-## Performance (18-core Apple Silicon, `--release --features parallel`)
-
-Reproduce locally with `cargo run --release --features parallel --example bench_suite`:
-
-| Model / Engine | 82 B Latency | 1 MB Throughput | 16.6 MB Throughput |
-| :--- | ---: | ---: | ---: |
-| `Qwen/Qwen3.8-27B` (native `tokenizer.json` BPE) | 0.20 µs | 2.78 GiB/s | **6.09 GB/s** |
-| `Llama-3.3-70B` (native `tokenizer.json` BPE) | 0.19 µs | 2.65 GiB/s | **5.87 GB/s** |
-| `gpt-4o` (`o200k_base`, bundled BPE) | 0.21 µs | 3.02 GiB/s | **5.04 GB/s** |
-| `text-embedding-3-small` (`cl100k_base`, bundled BPE) | 0.17 µs | 3.37 GiB/s | **4.99 GB/s** |
-| `DeepSeek-V4.1-Flash` (native 3-stage BPE) | 0.26 µs | 2.55 GiB/s | **4.56 GB/s** |
-| `bge-large-en-v1.5` (native WordPiece) | 0.55 µs | 2.34 GiB/s | **3.67 GB/s** |
-| `claude-opus-5-5` (reconstructed DFA) | 0.58 µs | 2.50 GiB/s | **3.52 GB/s** |
-| `GLM-5.3-Flash` / `mistral-large-2512` (BPE / Tekken) | 0.20 µs | 2.67–2.95 GiB/s | **>4.0 GB/s** |
-| `gemma-4-12B-it` (native Metaspace BPE) | 0.42 µs | 1.81 GiB/s | **2.17 GB/s** |
-| `Amazon-FMR/Ergo` (native Metaspace BPE) | 0.47 µs | 1.45 GiB/s | **1.97 GB/s** |
-| `gemini-2.5-pro` (pure-Rust SentencePiece BPE) | 0.63 µs | 1.05 GiB/s | **1.38 GB/s** |
-| `bge-m3` (native Unigram Viterbi) | 1.10 µs | 550 MiB/s | **>650 MB/s** |
-
-| Operations & Planning | Median | Notes |
-| :--- | ---: | :--- |
-| `text_batch` (1,024 docs, `rayon`) | 0.21–0.25 ms | ~4.2–5.0M docs/sec |
-| `fits()` O(1) short-circuit (265 KB) | <0.001 µs | Skips tokenization via length bounds |
-| `truncate()` single-pass prefix hint (265 KB → 128 tok) | 4.92–5.04 µs | Zero full-document decode |
-| `chunk_with()` (271 KB → 512-tok paragraphs) | 1.06 ms | Single-pass O(N) `token_spans` chunker |
-| `trim_request()` (120 turns, 12.9k → 4.3k tok) | 0.36 ms | Estimate-seeded exact search, tool-pair safe |
-| `StreamCounter` (200 SSE deltas) | 0.08–0.11 ms | Incremental boundary-reparse |
-
-### High-Bandwidth / Low-Energy Sampling Path (32-Byte Halo + `pread` Disk Sampling)
-
-| Model | Exact (16 MB) | `estimate_sampled` (16 MB, 18c) | Actual Error (95% CI) | 512 MB Disk (`estimate_file_sampled`, `pread`) |
-| :--- | ---: | ---: | ---: | ---: |
-| `gpt-4o` | 4.07 ms (4.02 GB/s) | **0.16 ms (100.6 GB/s)** | **0.01%** (±0.05%, 32 KB) | **1.92 ms (279 GB/s)** · ~1 MB RAM |
-| `Qwen/Qwen3.8-27B` | 4.00 ms (4.09 GB/s) | **0.22 ms (74.3 GB/s)** | **0.01%** (±0.05%, 32 KB) | **2.37 ms (226 GB/s)** · ~1 MB RAM |
-| `google/gemma-4-12B-it` | 6.58 ms (2.49 GB/s) | **0.12 ms (141.4 GB/s)** | **0.02%** (±0.05%, 32 KB) | **3.18 ms (169 GB/s)** · ~1 MB RAM |
-| `claude-opus-5-5` | 4.81 ms (3.41 GB/s) | **0.12 ms (140.7 GB/s)** | **0.01%** (±0.04%, 32 KB) | **1.67 ms (321 GB/s)** · ~1 MB RAM |
-| `gemini-2.5-pro` | 10.21 ms (1.60 GB/s) | **0.17 ms (95.3 GB/s)** | **0.02%** (±0.05%, 32 KB) | **3.65 ms (147 GB/s)** · ~1 MB RAM |
-| `BAAI/bge-m3` | 35.41 ms (0.46 GB/s) | **0.15 ms (106.7 GB/s)** | **0.03%** (±0.04%, 32 KB) | **3.41 ms (157 GB/s)** · ~1 MB RAM |
-
-*On a genuinely non-repeated 4.36 MB (1.36M–1.92M token) heterogeneous corpus of the full repository (Rust, Markdown, Python, JSON, multilingual), default `estimate_sampled` converged below 1% CI (±0.63%–±0.79%) with **0.05%–0.39% actual error** across all 6 architectures (`claude-opus-5-5`: -0.09%, `BAAI/bge-m3`: -0.05%). On 1 GB macro-heterogeneous in-RAM inputs (311M–460M tokens), `estimate_sampled` completes in **0.94–3.24 ms** (332–1,147 GB/s effective).*
 
 ## For AI Agents & Automation
 

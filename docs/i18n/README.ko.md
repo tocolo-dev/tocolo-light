@@ -4,7 +4,15 @@
 
 Lexcount는 **오프라인 모델 인식 토큰 카운팅, 요청 예산 관리, 프롬프트 프로파일링 및 비용 추정**을 위한 MIT 라이선스 순수 Rust 라이브러리입니다. Rust, Python, Node.js, TypeScript, C, C++17, Swift, Ruby, Go, WebAssembly 모두 동일한 컴파일 코어를 공유합니다. 카운팅 과정에서는 **네트워크 호출이 전혀 발생하지 않으며** API 키, CMake, C++ 빌드 툴체인 또는 모델 가중치가 필요하지 않습니다.
 
-카탈로그는 OpenAI, Anthropic, Google, Qwen/Alibaba, Mistral, DeepSeek, Kimi/Moonshot, GLM/Z.ai, MiniMax, Cohere, Amazon Bedrock/Ergo, xAI, Meta, NVIDIA, LiquidAI, IBM Granite, AllenAI, Baidu, Tencent, StepFun, Reflection, InclusionAI 및 음성·임베딩 모델을 포함해 **455개 모델 식별자**와 **185개 SHA-256 고정 토크나이저 아티팩트**를 지원합니다(**이미지 149개, 오디오 95개, PDF 68개, 검증된 채팅 템플릿 120개, 요금 프로필 261개(장문 컨텍스트 구간 요금 42개 포함)**). 모든 결과는 `quality`(`exact`, `formula`, `estimate`)와 `method`를 명시적으로 보고합니다.
+카탈로그는 OpenAI, Anthropic, Google, Qwen/Alibaba, Mistral, DeepSeek, Kimi/Moonshot, GLM/Z.ai, MiniMax, Cohere, Amazon Bedrock/Ergo, xAI, Meta, NVIDIA, LiquidAI, IBM Granite, AllenAI, Baidu, Tencent, StepFun, Reflection, InclusionAI 및 음성·임베딩 모델을 포함해 **455개 모델 식별자**와 **185개 SHA-256 고정 토크나이저 아티팩트**를 지원합니다(**이미지 155개, 오디오 97개, PDF 73개, 검증된 채팅 템플릿 120개, 요금 프로필 261개(장문 컨텍스트 구간 요금 42개 포함)**). 모든 결과는 `quality`(`exact`, `formula`, `estimate`)와 `method`를 명시적으로 보고합니다.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="../assets/architecture-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="../assets/architecture-light.svg">
+    <img alt="Lexcount Dual-Path Architecture" src="../assets/architecture-light.svg" width="860">
+  </picture>
+</p>
 
 > **빠른 탐색**: [모델 카탈로그](../models.md) · [정확도 및 커버리지](../coverage.md) · [기능 가이드](../application.md) · [아키텍처](../architecture.md) · [AI 에이전트용 (`llms.txt`)](../../llms.txt) · [기여자 및 에이전트 가이드 (`AGENTS.md`)](../../AGENTS.md)
 

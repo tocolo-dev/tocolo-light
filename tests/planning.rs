@@ -2318,4 +2318,36 @@ fn readme_quickstarts_and_i18n_parity() {
             );
         }
     }
+
+    // Verify README.md catalog headline stats stay synced with live catalog metadata.
+    let readme = include_str!("../README.md");
+    let all_models = lexcount::models();
+    let all_artifacts = lexcount::artifacts();
+    let vision_count = all_models.iter().filter(|m| m.vision.is_some()).count();
+    let audio_count = all_models.iter().filter(|m| m.audio.is_some()).count();
+    let pdf_count = all_models.iter().filter(|m| m.pdf.is_some()).count();
+    let sheet = lexcount::PriceSheet::bundled();
+    let priced_count = all_models
+        .iter()
+        .filter(|m| sheet.models.contains_key(&m.id))
+        .count();
+    let tiered_count = sheet
+        .models
+        .values()
+        .filter(|r| r.long_context_threshold.is_some() || !r.tiers.is_empty())
+        .count();
+    for expected in [
+        format!("**{} model identifiers**", all_models.len()),
+        format!("**{} pinned tokenizer artifacts**", all_artifacts.len()),
+        format!("{vision_count} image"),
+        format!("{audio_count} audio"),
+        format!("{pdf_count} PDF"),
+        format!("{priced_count} priced"),
+        format!("{tiered_count} long-context tiered"),
+    ] {
+        assert!(
+            readme.contains(&expected),
+            "README.md drifted from live catalog stat: missing `{expected}`"
+        );
+    }
 }

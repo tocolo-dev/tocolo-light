@@ -4,7 +4,15 @@
 
 Lexcount es una biblioteca en Rust puro bajo licencia MIT para **conteo de tokens sin conexión y consciente del modelo, presupuestación de solicitudes, perfilado de prompts y estimación de costos**. Los consumidores de Rust, Python, Node.js, TypeScript, C, C++17, Swift, Ruby, Go y WebAssembly comparten el mismo núcleo compilado. El conteo realiza **cero llamadas de red** y no requiere claves API, CMake, compiladores C++ ni pesos de modelos.
 
-El catálogo cubre **455 identificadores de modelos** y **185 artefactos de tokenizador fijados con SHA-256** de OpenAI, Anthropic, Google, Qwen/Alibaba, Mistral, DeepSeek, Kimi/Moonshot, GLM/Z.ai, MiniMax, Cohere, Amazon Bedrock/Ergo, xAI, Meta, NVIDIA, LiquidAI, IBM Granite, AllenAI, Baidu, Tencent, StepFun, Reflection, InclusionAI y modelos de voz/embeddings—incluyendo **149 perfiles de imagen, 95 de audio, 68 de PDF, 120 plantillas de chat verificadas y 261 modelos con tarifas (42 con tramos de contexto largo)**. Cada conteo informa explícitamente `quality` (`exact`, `formula` o `estimate`) y `method`.
+El catálogo cubre **455 identificadores de modelos** y **185 artefactos de tokenizador fijados con SHA-256** de OpenAI, Anthropic, Google, Qwen/Alibaba, Mistral, DeepSeek, Kimi/Moonshot, GLM/Z.ai, MiniMax, Cohere, Amazon Bedrock/Ergo, xAI, Meta, NVIDIA, LiquidAI, IBM Granite, AllenAI, Baidu, Tencent, StepFun, Reflection, InclusionAI y modelos de voz/embeddings—incluyendo **155 perfiles de imagen, 97 de audio, 73 de PDF, 120 plantillas de chat verificadas y 261 modelos con tarifas (42 con tramos de contexto largo)**. Cada conteo informa explícitamente `quality` (`exact`, `formula` o `estimate`) y `method`.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="../assets/architecture-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="../assets/architecture-light.svg">
+    <img alt="Lexcount Dual-Path Architecture" src="../assets/architecture-light.svg" width="860">
+  </picture>
+</p>
 
 > **Navegación rápida**: [Catálogo de modelos](../models.md) · [Precisión y cobertura](../coverage.md) · [Guía de funciones](../application.md) · [Arquitectura](../architecture.md) · [Para agentes de IA (`llms.txt`)](../../llms.txt) · [Guía de agentes y colaboradores (`AGENTS.md`)](../../AGENTS.md)
 

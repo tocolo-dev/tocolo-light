@@ -4,7 +4,15 @@
 
 Lexcount 是一个采用 MIT 许可证的纯 Rust 库，用于**离线、感知模型的 Token 计数、请求预算规划、提示词耗时与成本画像以及费用估算**。Rust、Python、Node.js、TypeScript、C、C++17、Swift、Ruby、Go 和 WebAssembly 均共享同一份编译后的核心计数引擎。计数过程**零网络调用**，无需 API 密钥、CMake、C++ 编译工具链或模型权重。
 
-内置目录覆盖 **455 个模型标识符**和 **185 个经过 SHA-256 校验锁定的分词器文件**，涵盖 OpenAI、Anthropic、Google、Qwen/阿里云、Mistral、DeepSeek、Kimi/月之暗面、GLM/智谱、MiniMax、Cohere、Amazon Bedrock/Ergo、xAI、Meta、NVIDIA、LiquidAI、IBM Granite、AllenAI、百度、腾讯、阶跃星辰、Reflection、InclusionAI 以及语音/向量模型——包括 **149 个图像、95 个音频、68 个 PDF、120 个已验证对话模板以及 261 个定价配置（其中 42 个支持长上下文阶梯定价）**。每次计数都会显式返回 `quality`（`exact`、`formula` 或 `estimate`）与 `method`。
+内置目录覆盖 **455 个模型标识符**和 **185 个经过 SHA-256 校验锁定的分词器文件**，涵盖 OpenAI、Anthropic、Google、Qwen/阿里云、Mistral、DeepSeek、Kimi/月之暗面、GLM/智谱、MiniMax、Cohere、Amazon Bedrock/Ergo、xAI、Meta、NVIDIA、LiquidAI、IBM Granite、AllenAI、百度、腾讯、阶跃星辰、Reflection、InclusionAI 以及语音/向量模型——包括 **155 个图像、97 个音频、73 个 PDF、120 个已验证对话模板以及 261 个定价配置（其中 42 个支持长上下文阶梯定价）**。每次计数都会显式返回 `quality`（`exact`、`formula` 或 `estimate`）与 `method`。
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="../assets/architecture-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="../assets/architecture-light.svg">
+    <img alt="Lexcount Dual-Path Architecture" src="../assets/architecture-light.svg" width="860">
+  </picture>
+</p>
 
 > **快速导航**：[模型目录](../models.md) · [准确率与覆盖率](../coverage.md) · [功能指南](../application.md) · [架构设计](../architecture.md) · [AI 代理索引 (`llms.txt`)](../../llms.txt) · [贡献与代理指南 (`AGENTS.md`)](../../AGENTS.md)
 

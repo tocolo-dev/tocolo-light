@@ -4,7 +4,15 @@
 
 Lexcount est une bibliothèque Rust pure sous licence MIT dédiée au **comptage de tokens hors ligne sensible au modèle, à l'extraction d'intervalles d'octets UTF-8, à la gestion de budget de requêtes, au profilage de prompts et à l'estimation de coûts**. Rust, Python, Node.js, TypeScript, C, C++17, Swift, Ruby, Go et WebAssembly partagent exactement le même moteur compilé. Le comptage n'effectue **aucun appel réseau** et ne nécessite aucune clé API, CMake, compilateur C++ ni poids de modèle.
 
-Le catalogue (**instantané de décembre 2026** : `models.dev` + révisions amont épinglées par SHA-256) couvre **455 identifiants de modèles** et **185 artefacts de tokeniseurs vérifiés par SHA-256** chez OpenAI, Anthropic, Google, Qwen/Alibaba, Mistral, DeepSeek, Kimi/Moonshot, GLM/Z.ai, MiniMax, Cohere, Amazon Bedrock/Ergo, xAI, Meta, NVIDIA, LiquidAI, IBM Granite, AllenAI, Baidu, Tencent, StepFun, Reflection, InclusionAI ainsi que des modèles audio et d'embeddings—incluant **149 profils vision, 95 audio, 68 PDF, 120 modèles de chat vérifiés et 261 grilles tarifaires (dont 42 avec paliers de contexte long)**. Chaque comptage indique explicitement `quality` (`exact`, `formula` ou `estimate`) et `method`.
+Le catalogue (**instantané de décembre 2026** : `models.dev` + révisions amont épinglées par SHA-256) couvre **455 identifiants de modèles** et **185 artefacts de tokeniseurs vérifiés par SHA-256** chez OpenAI, Anthropic, Google, Qwen/Alibaba, Mistral, DeepSeek, Kimi/Moonshot, GLM/Z.ai, MiniMax, Cohere, Amazon Bedrock/Ergo, xAI, Meta, NVIDIA, LiquidAI, IBM Granite, AllenAI, Baidu, Tencent, StepFun, Reflection, InclusionAI ainsi que des modèles audio et d'embeddings—incluant **155 profils vision, 97 audio, 73 PDF, 120 modèles de chat vérifiés et 261 grilles tarifaires (dont 42 avec paliers de contexte long)**. Chaque comptage indique explicitement `quality` (`exact`, `formula` ou `estimate`) et `method`.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="../assets/architecture-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="../assets/architecture-light.svg">
+    <img alt="Lexcount Dual-Path Architecture" src="../assets/architecture-light.svg" width="860">
+  </picture>
+</p>
 
 > **Navigation rapide** : [Catalogue des modèles](../models.md) · [Précision et couverture](../coverage.md) · [Guide des fonctionnalités](../application.md) · [Architecture](../architecture.md) · [Pour les agents IA (`llms.txt`)](../../llms.txt) · [Guide contributeurs et agents (`AGENTS.md`)](../../AGENTS.md)
 

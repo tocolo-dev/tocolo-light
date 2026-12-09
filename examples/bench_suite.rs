@@ -334,6 +334,292 @@ fn main() -> Result<(), lexcount::Error> {
                 samp.sampled_bytes as f64 / doc_16m.len() as f64 * 100.0,
             );
         }
+
+        // Optional extended suite (`LEXCOUNT_BENCH_EXTENDED=1`):
+        // - 16 MB exact throughput across all primary model families (consistent decimal GB/s)
+        // - Real non-repeated heterogeneous repository corpus (exact vs sampled)
+        // - 512 MB disk file `estimate_file_sampled` (`pread` / `seek_read`)
+        if std::env::var_os("LEXCOUNT_BENCH_EXTENDED").is_some() {
+            println!(
+                "\n### 16 MB Exact Throughput Survey (parallel={}, decimal GB/s)\n",
+                cfg!(feature = "parallel")
+            );
+            println!("| Model | 16 MB ASCII (GB/s) | 16 MB Mixed Unicode (GB/s) |");
+            println!("| --- | ---: | ---: |");
+            let ascii_16m = doc_1m.repeat(16);
+            let gb_ascii_16m = ascii_16m.len() as f64 / 1e9;
+            for id in [
+                "Qwen/Qwen3.8-27B",
+                "meta-llama/Llama-3.3-70B-Instruct",
+                "gpt-4o",
+                "text-embedding-3-small",
+                "deepseek-ai/DeepSeek-V4.1-Flash-1017",
+                "zai-org/GLM-5.3-Flash",
+                "mistral-large-2512",
+                "BAAI/bge-large-en-v1.5",
+                "claude-opus-5-5",
+                "google/gemma-4-12B-it",
+                "Amazon-FMR/Ergo",
+                "gemini-2.5-pro",
+                "BAAI/bge-m3",
+            ] {
+                let Ok(c) = Counter::new(id, options) else {
+                    continue;
+                };
+                let da = bench(1, 5, || {
+                    std::hint::black_box(c.text_tokens(&ascii_16m).unwrap());
+                });
+                let dm = bench(1, 5, || {
+                    std::hint::black_box(c.text_tokens(&doc_16m).unwrap());
+                });
+                println!(
+                    "| `{id}` | {:.2} GB/s ({:.2} ms) | {:.2} GB/s ({:.2} ms) |",
+                    gb_ascii_16m / da.as_secs_f64(),
+                    da.as_secs_f64() * 1e3,
+                    gb_16m / dm.as_secs_f64(),
+                    dm.as_secs_f64() * 1e3,
+                );
+            }
+
+            // Build a genuinely non-repeated heterogeneous corpus from local repo text files.
+            let mut repo_corpus = String::new();
+            fn collect_text(dir: &std::path::Path, out: &mut String) {
+                let Ok(entries) = std::fs::read_dir(dir) else {
+                    return;
+                };
+                let mut paths: Vec<_> = entries.flatten().map(|e| e.path()).collect();
+                paths.sort();
+                for path in paths {
+                    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                    if matches!(name, ".git" | "target" | "dist" | "node_modules" | "pkg") {
+                        continue;
+                    }
+                    if path.is_dir() {
+                        collect_text(&path, out);
+                    } else if matches!(
+                        path.extension().and_then(|e| e.to_str()),
+                        Some(
+                            "rs" | "md"
+                                | "py"
+                                | "js"
+                                | "ts"
+                                | "json"
+                                | "toml"
+                                | "txt"
+                                | "h"
+                                | "hpp"
+                                | "go"
+                                | "rb"
+                                | "swift"
+                                | "html"
+                                | "css"
+                        )
+                    ) && let Ok(text) = std::fs::read_to_string(&path)
+                    {
+                        out.push_str(&text);
+                        out.push('\n');
+                    }
+                }
+            }
+            collect_text(std::path::Path::new("."), &mut repo_corpus);
+            if repo_corpus.len() > 100_000 {
+                let repo_gb = repo_corpus.len() as f64 / 1e9;
+                println!(
+                    "\n### Real Non-Repeated Repository Corpus ({:.2} MB, parallel={})\n",
+                    repo_corpus.len() as f64 / 1e6,
+                    cfg!(feature = "parallel")
+                );
+                println!(
+                    "| Model | Exact | `estimate_sampled` | Actual Error (95% CI) | Bytes Touched |"
+                );
+                println!("| --- | ---: | ---: | ---: | ---: |");
+                for id in [
+                    "gpt-4o",
+                    "Qwen/Qwen3.8-27B",
+                    "claude-opus-5-5",
+                    "google/gemma-4-12B-it",
+                    "gemini-2.5-pro",
+                    "BAAI/bge-m3",
+                ] {
+                    let Ok(c) = Counter::new(id, options) else {
+                        continue;
+                    };
+                    let exact_tok = c.text_tokens(&repo_corpus).unwrap();
+                    let d_ex = bench(1, 5, || {
+                        std::hint::black_box(c.text_tokens(&repo_corpus).unwrap());
+                    });
+                    let samp = c
+                        .estimate_sampled(&repo_corpus, lexcount::SampleOptions::default())
+                        .unwrap();
+                    let d_sa = bench(2, 10, || {
+                        std::hint::black_box(
+                            c.estimate_sampled(&repo_corpus, lexcount::SampleOptions::default())
+                                .unwrap(),
+                        );
+                    });
+                    let err =
+                        (samp.tokens as f64 - exact_tok as f64).abs() / exact_tok as f64 * 100.0;
+                    println!(
+                        "| `{id}` | {:.2} ms ({:.2} GB/s, {} tok) | {:.2} ms ({:.1} GB/s) | {:.2}% (±{:.2}%) | {} KB ({:.2}%) |",
+                        d_ex.as_secs_f64() * 1e3,
+                        repo_gb / d_ex.as_secs_f64(),
+                        exact_tok,
+                        d_sa.as_secs_f64() * 1e3,
+                        repo_gb / d_sa.as_secs_f64(),
+                        err,
+                        samp.relative_error_95 * 100.0,
+                        samp.sampled_bytes / 1024,
+                        samp.sampled_bytes as f64 / repo_corpus.len() as f64 * 100.0,
+                    );
+                }
+            }
+
+            // 512 MB heterogeneous disk file benchmark via `estimate_file_sampled` (`pread` / ~1 MB RAM).
+            // Built from the real heterogeneous repo corpus (Rust, JSON, Markdown, Python, 6-language UTF-8)
+            // rather than a single repeated line so variance reflects realistic multi-file workloads.
+            let disk_seed = if repo_corpus.len() > 100_000 {
+                repo_corpus.as_bytes()
+            } else {
+                doc_16m.as_bytes()
+            };
+            let tmp_path = std::env::temp_dir().join("lexcount_bench_512mb.txt");
+            {
+                use std::io::Write;
+                let mut f = std::fs::File::create(&tmp_path)?;
+                let mut written = 0usize;
+                while written < 512 * 1024 * 1024 {
+                    f.write_all(disk_seed)?;
+                    written += disk_seed.len();
+                }
+                f.flush()?;
+            }
+            let file_bytes = std::fs::metadata(&tmp_path)?.len();
+            let file_gb = file_bytes as f64 / 1e9;
+            println!("\n### 512 MB Disk File (`estimate_file_sampled`, `pread` / ~1 MB RAM)\n");
+            println!("| Model | Latency | Effective Throughput | CI95 | Bytes Touched |");
+            println!("| --- | ---: | ---: | ---: | ---: |");
+            for id in [
+                "gpt-4o",
+                "Qwen/Qwen3.8-27B",
+                "claude-opus-5-5",
+                "google/gemma-4-12B-it",
+                "gemini-2.5-pro",
+                "BAAI/bge-m3",
+            ] {
+                let Ok(c) = Counter::new(id, options) else {
+                    continue;
+                };
+                let samp = c
+                    .estimate_file_sampled(&tmp_path, lexcount::SampleOptions::default())
+                    .unwrap();
+                let d_file = bench(2, 10, || {
+                    std::hint::black_box(
+                        c.estimate_file_sampled(&tmp_path, lexcount::SampleOptions::default())
+                            .unwrap(),
+                    );
+                });
+                println!(
+                    "| `{id}` | {:.2} ms | {:.1} GB/s | ±{:.2}% | {} KB |",
+                    d_file.as_secs_f64() * 1e3,
+                    file_gb / d_file.as_secs_f64(),
+                    samp.relative_error_95 * 100.0,
+                    samp.sampled_bytes / 1024,
+                );
+            }
+            let _ = std::fs::remove_file(&tmp_path);
+        }
+
+        // Optional apples-to-apples comparison against Hugging Face `tokenizers` (`encode_fast` / `encode_batch_fast`).
+        // Run with: `LEXCOUNT_TEST_CACHE=/path/to/cache cargo run --release --features parallel,hf-tokenizers --example bench_suite`
+        #[cfg(feature = "hf-tokenizers")]
+        {
+            println!(
+                "\n### Lexcount Pure-Rust Exact vs. Hugging Face `tokenizers` 0.22 (`encode_fast`, parallel={})\n",
+                cfg!(feature = "parallel")
+            );
+            println!(
+                "| Model | 1 MB Single-Doc: Lexcount | 1 MB Single-Doc: HF `encode_fast` | Speedup | 1,024-Doc Batch: Lexcount | 1,024-Doc Batch: HF `encode_batch_fast` | Batch Speedup |"
+            );
+            println!("| --- | ---: | ---: | ---: | ---: | ---: | ---: |");
+            let gb_mixed_1m = mixed_1m.len() as f64 / 1e9;
+            let batch_mixed: Vec<String> =
+                (0..1024).map(|i| format!("Doc #{i}: {short}")).collect();
+            let batch_refs: Vec<&str> = batch_mixed.iter().map(String::as_str).collect();
+            let gb_batch: f64 = batch_mixed.iter().map(|s| s.len() as f64).sum::<f64>() / 1e9;
+            for id in [
+                "Qwen/Qwen3.8-27B",
+                "meta-llama/Llama-3.3-70B-Instruct",
+                "deepseek-ai/DeepSeek-V4.1-Flash-1017",
+                "google/gemma-4-12B-it",
+                "BAAI/bge-large-en-v1.5",
+                "BAAI/bge-m3",
+            ] {
+                let (Ok(c), Some(meta)) = (Counter::new(id, options), lexcount::model(id)) else {
+                    continue;
+                };
+                let Some(art_name) = meta.artifact.as_deref() else {
+                    continue;
+                };
+                let Some(art) = lexcount::artifact(art_name) else {
+                    continue;
+                };
+                let art_path = std::path::Path::new(&cache).join(&art.sha256);
+                let Ok(raw) = std::fs::read(&art_path) else {
+                    continue;
+                };
+                let Ok(mut hf) = tokenizers::Tokenizer::from_bytes(&raw) else {
+                    continue;
+                };
+                hf.with_padding(None);
+                let _ = hf.with_truncation(None);
+
+                // Verify 100% exact count parity before timing.
+                let lc_tok = c.text_tokens(&mixed_1m).unwrap();
+                let hf_tok = hf.encode_fast(mixed_1m.as_str(), false).unwrap().len() as u64;
+                assert_eq!(lc_tok, hf_tok, "count mismatch vs HF tokenizers for {id}");
+                let lc_batch = c.text_batch(&batch_refs).unwrap();
+                let hf_batch: Vec<u64> = hf
+                    .encode_batch_fast(batch_refs.clone(), false)
+                    .unwrap()
+                    .into_iter()
+                    .map(|e| e.len() as u64)
+                    .collect();
+                assert_eq!(
+                    lc_batch, hf_batch,
+                    "batch mismatch vs HF tokenizers for {id}"
+                );
+
+                let d_lc = bench(2, 10, || {
+                    std::hint::black_box(c.text_tokens(&mixed_1m).unwrap());
+                });
+                let d_hf = bench(1, 5, || {
+                    std::hint::black_box(hf.encode_fast(mixed_1m.as_str(), false).unwrap().len());
+                });
+                let d_lc_b = bench(2, 15, || {
+                    std::hint::black_box(c.text_batch(&batch_refs).unwrap());
+                });
+                let d_hf_b = bench(1, 10, || {
+                    std::hint::black_box(hf.encode_batch_fast(batch_refs.clone(), false).unwrap());
+                });
+                let lc_gbs = gb_mixed_1m / d_lc.as_secs_f64();
+                let hf_gbs = gb_mixed_1m / d_hf.as_secs_f64();
+                let lc_b_gbs = gb_batch / d_lc_b.as_secs_f64();
+                let hf_b_gbs = gb_batch / d_hf_b.as_secs_f64();
+                println!(
+                    "| `{id}` | {:.2} GB/s ({:.2} ms) | {:.3} GB/s ({:.2} ms) | {:.1}× | {:.2} GB/s ({:.2} ms) | {:.3} GB/s ({:.2} ms) | {:.1}× |",
+                    lc_gbs,
+                    d_lc.as_secs_f64() * 1e3,
+                    hf_gbs,
+                    d_hf.as_secs_f64() * 1e3,
+                    d_hf.as_secs_f64() / d_lc.as_secs_f64(),
+                    lc_b_gbs,
+                    d_lc_b.as_secs_f64() * 1e3,
+                    hf_b_gbs,
+                    d_hf_b.as_secs_f64() * 1e3,
+                    d_hf_b.as_secs_f64() / d_lc_b.as_secs_f64(),
+                );
+            }
+        }
     }
 
     Ok(())

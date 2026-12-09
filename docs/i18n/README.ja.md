@@ -4,7 +4,15 @@
 
 Lexcount は MIT ライセンスの純粋な Rust 製ライブラリであり、**オフラインかつモデル対応のトークン数計測、リクエスト予算管理、プロンプトのプロファイリング、コスト見積もり**を提供します。Rust、Python、Node.js、TypeScript、C、C++17、Swift、Ruby、Go、WebAssembly のすべてが同一のコンパイル済みコアエンジンを共有します。計測時に**ネットワーク通信は一切発生せず**、API キー、CMake、C++ ビルドツールチェーン、モデル重みも不要です。
 
-カタログには **455 種類のモデル識別子**と **185 個の SHA-256 検証済みトークナイザーファイル**を収録しており、OpenAI、Anthropic、Google、Qwen/Alibaba、Mistral、DeepSeek、Kimi/Moonshot、GLM/Z.ai、MiniMax、Cohere、Amazon Bedrock/Ergo、xAI、Meta、NVIDIA、LiquidAI、IBM Granite、AllenAI、Baidu、Tencent、StepFun、Reflection、InclusionAI、および音声・埋め込みモデルに対応しています（**画像 149、音声 95、PDF 68、検証済みチャットテンプレート 120、料金設定 261 モデル（うち 42 モデルはロングコンテキスト段階料金対応）**）。すべての計測結果は `quality`（`exact`・`formula`・`estimate`）と `method` を明示します。
+カタログには **455 種類のモデル識別子**と **185 個の SHA-256 検証済みトークナイザーファイル**を収録しており、OpenAI、Anthropic、Google、Qwen/Alibaba、Mistral、DeepSeek、Kimi/Moonshot、GLM/Z.ai、MiniMax、Cohere、Amazon Bedrock/Ergo、xAI、Meta、NVIDIA、LiquidAI、IBM Granite、AllenAI、Baidu、Tencent、StepFun、Reflection、InclusionAI、および音声・埋め込みモデルに対応しています（**画像 155、音声 97、PDF 73、検証済みチャットテンプレート 120、料金設定 261 モデル（うち 42 モデルはロングコンテキスト段階料金対応）**）。すべての計測結果は `quality`（`exact`・`formula`・`estimate`）と `method` を明示します。
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="../assets/architecture-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="../assets/architecture-light.svg">
+    <img alt="Lexcount Dual-Path Architecture" src="../assets/architecture-light.svg" width="860">
+  </picture>
+</p>
 
 > **クイックナビゲーション**: [モデル一覧](../models.md) · [精度とカバレッジ](../coverage.md) · [機能ガイド](../application.md) · [アーキテクチャ](../architecture.md) · [AI エージェント向け (`llms.txt`)](../../llms.txt) · [開発者・エージェントガイド (`AGENTS.md`)](../../AGENTS.md)
 

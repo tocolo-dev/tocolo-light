@@ -34,8 +34,9 @@ jobs:
           import ast, json, re, tomllib
           from pathlib import Path
           root = Path(".").resolve()
-          # 1. Verify all local markdown links resolve.
+          # 1. Verify all local markdown links and HTML image/source assets resolve.
           link_re = re.compile(r"\[[^\]]+\]\(([^)#\s]+)(?:#[^)\s]*)?\)")
+          asset_re = re.compile(r'(?:src|srcset)="([^"]+)"')
           md_files = [
               root / "README.md",
               root / "AGENTS.md",
@@ -47,14 +48,18 @@ jobs:
           md_files += sorted((root / "docs").glob("*.md"))
           md_files += sorted((root / "docs/i18n").glob("*.md"))
           md_files += sorted((root / "docs/studies").glob("*.md"))
-          broken = [
-              (str(md.relative_to(root)), m.group(1))
-              for md in md_files
-              for m in link_re.finditer(md.read_text(encoding="utf-8"))
-              if not m.group(1).startswith(("http://", "https://", "mailto:"))
-              and not (md.parent / m.group(1)).resolve().exists()
-          ]
-          assert not broken, f"Broken local markdown links: {broken}"
+          broken = []
+          for md in md_files:
+              text = md.read_text(encoding="utf-8")
+              for m in link_re.finditer(text):
+                  target = m.group(1)
+                  if not target.startswith(("http://", "https://", "mailto:")) and not (md.parent / target).resolve().exists():
+                      broken.append((str(md.relative_to(root)), target))
+              for m in asset_re.finditer(text):
+                  target = m.group(1)
+                  if not target.startswith(("http://", "https://", "data:")) and not (md.parent / target).resolve().exists():
+                      broken.append((str(md.relative_to(root)), target))
+          assert not broken, f"Broken local markdown/asset links: {broken}"
           # 2. Verify all package manifests agree on the crate version.
           cargo_ver = tomllib.loads((root / "Cargo.toml").read_text(encoding="utf-8"))["package"]["version"]
           py_ver = tomllib.loads((root / "bindings/python/pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]

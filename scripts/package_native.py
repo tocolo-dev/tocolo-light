@@ -84,6 +84,23 @@ def wheel(native, notices):
     suffix = f"py3-none-{tag}"
     stem = f"lexcount_native-{VERSION}"
     dist_info = f"{stem}.dist-info"
+    keywords = ",".join(pyproject["project"].get("keywords", []))
+    classifiers = "".join(
+        f"Classifier: {c}\n" for c in pyproject["project"].get("classifiers", [])
+    )
+    metadata_headers = (
+        f"Metadata-Version: 2.4\n"
+        f"Name: lexcount-native\n"
+        f"Version: {VERSION}\n"
+        f"Requires-Python: {pyproject['project'].get('requires-python', '>=3.10')}\n"
+        f"License-Expression: MIT\n"
+        f"License-File: LICENSE\n"
+        f"License-File: THIRD_PARTY.txt\n"
+        f"Summary: {pyproject['project'].get('description', 'In-process Rust token counting, budgeting, profiling, and cost estimation')}\n"
+        + (f"Keywords: {keywords}\n" if keywords else "")
+        + classifiers
+        + "Description-Content-Type: text/markdown\n\n"
+    )
     files = {
         "lexcount/__init__.py": (
             ROOT / "bindings/python/lexcount/__init__.py"
@@ -98,19 +115,7 @@ def wheel(native, notices):
         f"lexcount/{LIB}": native.read_bytes(),
         f"{dist_info}/licenses/LICENSE": (ROOT / "LICENSE").read_bytes(),
         f"{dist_info}/licenses/THIRD_PARTY.txt": notices,
-        f"{dist_info}/METADATA": (
-            f"Metadata-Version: 2.4\n"
-            f"Name: lexcount-native\n"
-            f"Version: {VERSION}\n"
-            f"Requires-Python: >=3.10\n"
-            f"License-Expression: MIT\n"
-            f"License-File: LICENSE\n"
-            f"License-File: THIRD_PARTY.txt\n"
-            f"Summary: In-process Rust token counting, budgeting, profiling, and cost estimation\n"
-            f"Description-Content-Type: text/markdown\n"
-            f"\n"
-            f"{readme}"
-        ).encode("utf-8"),
+        f"{dist_info}/METADATA": (metadata_headers + readme).encode("utf-8"),
         f"{dist_info}/WHEEL": f"Wheel-Version: 1.0\nGenerator: lexcount\nRoot-Is-Purelib: false\nTag: {suffix}\n".encode(),
     }
     record = io.StringIO(newline="")

@@ -20,13 +20,13 @@ See docs/licenses/token-count-compare.txt and docs/licenses/token-counter.txt.
 The four Google evaluation prompts are from gnana70's gemini-4-hydrogen-tests.
 See docs/licenses/gemini-4-hydrogen-tests.txt.
 
-The archived token deltas in docs/differential-results.json are derived from the MIT-licensed stealthprint project. See docs/licenses/stealthprint.txt. The aggregate comparisons in docs/hosted-comparisons.json are attributed to YFarmX AI Fingerprinting under its published citation terms.
+The archived token deltas in docs/evidence/differential-results.json are derived from the MIT-licensed stealthprint project. See docs/licenses/stealthprint.txt. The aggregate comparisons in docs/evidence/hosted-comparisons.json are attributed to YFarmX AI Fingerprinting under its published citation terms.
 
 The embedding evaluation includes short request examples and measurements from PydanticAI, RubyLLM and llm-gemini. Their notices are in docs/licenses/pydantic-ai.txt, ruby-llm.txt and llm-gemini.txt. The diagnostic comparison credits YFarmX AI Fingerprinting. Its public sample text and hosted measurement vectors are fetched only by the optional evaluation script.
 
 The Gemini 4 validation report summarizes input and output measurements from the Cloudflare AI model documentation and the gemini-4-hydrogen-tests experiment. The public documents and replies are used only during validation. Qwen Max uses separately provisioned Qwen-7B-Chat ranks under the upstream Tongyi Qianwen license agreement.
 
-The Mistral Embed evaluation also uses OpenLLMetry cassettes from Traceloop (see docs/licenses/openllmetry.txt) and a published example from the Mistral AI Cookbook. Source revisions appear in docs/embedding-results.json.
+The Mistral Embed evaluation also uses OpenLLMetry cassettes from Traceloop (see docs/licenses/openllmetry.txt) and a published example from the Mistral AI Cookbook. Source revisions appear in docs/evidence/embedding-results.json.
 
 The Gemini Flash alias evaluation uses public measurements and prompts from Samir Chincholikar and Robin Chawla. See docs/licenses/aml-false-positives.txt. The Qwen Character audit uses Alibaba Cloud's published vocabulary table and examples, and the Qwen Flash comparison uses aggregate measurements from the belliedmonkey-translator project. The reports retain numerical comparisons and link their sources.
 
@@ -39,13 +39,13 @@ MIT-licensed rust-gems implementation. See docs/licenses/rust-gems.txt.
 
 The optional Grok rank comparison uses the V1 splitting pattern from vLLM 0.14.0, copyright contributors to the vLLM project, licensed under Apache 2.0. See docs/licenses/vllm.txt. The Salesforce and Gradium checkpoint assets are obtained separately.
 
-The Gemini 4 boundary rules are based on the oh-my-pi authors’ published measurements and MIT-licensed implementation (docs/licenses/oh-my-pi.txt). The separately provisioned Gemini 4 count vocabulary is the oh-my-pi authors’ modified Gemma 3 model, subject to the Gemma Terms of Use. Its upstream notice and terms are linked in docs/gemini4-and-qwen.md. The associated evaluation summarizes public oh-my-pi recordings and Jonhisking / TokenSave Language Tax Index v1.2 (CC BY 4.0), with attribution and source links in the report.
+The Gemini 4 boundary rules are based on the oh-my-pi authors’ published measurements and MIT-licensed implementation (docs/licenses/oh-my-pi.txt). The separately provisioned Gemini 4 count vocabulary is the oh-my-pi authors’ modified Gemma 3 model, subject to the Gemma Terms of Use. Its upstream notice and terms are linked in docs/studies/gemini4-and-qwen.md. The associated evaluation summarizes public oh-my-pi recordings and Jonhisking / TokenSave Language Tax Index v1.2 (CC BY 4.0), with attribution and source links in the report.
 
-The bilingual reading comparison uses prompt definitions and numerical usage from the CC0-licensed 7shi/bou-thakuranir_haat benchmark. The MiniMax comparison uses numerical observations from the MIT-licensed MiniMax-AI/MiniMax-Provider-Verifier. See docs/reading-validation.md for source revisions. Whisper tokenizer and processor assets and Amazon Ergo template files are obtained separately.
+The bilingual reading comparison uses prompt definitions and numerical usage from the CC0-licensed 7shi/bou-thakuranir_haat benchmark. The MiniMax comparison uses numerical observations from the MIT-licensed MiniMax-AI/MiniMax-Provider-Verifier. See docs/studies/reading-validation.md for source revisions. Whisper tokenizer and processor assets and Amazon Ergo template files are obtained separately.
 
-The Claude Messages comparison uses publicly recorded Cloudflare catalog examples, Token Count Compare measurements, ctok holdouts, and tokwc development fixtures. Attribution and exact revisions appear in docs/claude-messages.md. The Gemini reading calibration reuses the sources credited in docs/reading-validation.md.
+The Claude Messages comparison uses publicly recorded Cloudflare catalog examples, Token Count Compare measurements, ctok holdouts, and tokwc development fixtures. Attribution and exact revisions appear in docs/studies/claude-messages.md. The Gemini reading calibration reuses the sources credited in docs/studies/reading-validation.md.
 
-The Cohere Transcribe and Google Gemma 4 tokenizer files are installed separately from the revisions in data/artifacts.json under Apache-2.0. The public Braintrust Google GenAI SDK cassettes and RubyLLM cassettes used for additional verification are identified by fixture path and Git revision in docs/gemini-sdk-archive.json and docs/embedding-media-results.json.
+The Cohere Transcribe and Google Gemma 4 tokenizer files are installed separately from the revisions in data/artifacts.json under Apache-2.0. The public Braintrust Google GenAI SDK cassettes and RubyLLM cassettes used for additional verification are identified by fixture path and Git revision in docs/evidence/gemini-sdk-archive.json and docs/evidence/embedding-media-results.json.
 
 Breeze TTS 2 and Fish S2 Pro tokenizer files are provisioned separately from their pinned Hugging Face repositories. The respective upstream BreezeBlue and Fish Audio research licenses apply to those files. Refer to data/artifacts.json for the revisions.
 The GPT-4o chat example fixtures are from the OpenAI Cookbook (MIT).
