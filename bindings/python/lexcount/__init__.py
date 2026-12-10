@@ -83,9 +83,19 @@ def _load(path):
         c.c_uint8,
         c.POINTER(c.c_void_p),
     ]
+    lib.lexcount_v2_pool_len.argtypes = [c.c_void_p, c.POINTER(c.c_size_t)]
+    lib.lexcount_v2_pool_preload.argtypes = [c.c_void_p, c.c_char_p, c.c_uint8]
+    lib.lexcount_v2_pool_evict.argtypes = [
+        c.c_void_p,
+        c.c_char_p,
+        c.POINTER(c.c_uint8),
+    ]
+    lib.lexcount_v2_pool_clear.argtypes = [c.c_void_p]
     lib.lexcount_v2_pool_compare.argtypes = [c.c_void_p, c.c_char_p]
     lib.lexcount_v2_compare.argtypes = [c.c_char_p]
     lib.lexcount_v2_pool_new.restype = lib.lexcount_v2_pool_open.restype = c.c_void_p
+    lib.lexcount_v2_pool_len.restype = lib.lexcount_v2_pool_preload.restype = c.c_void_p
+    lib.lexcount_v2_pool_evict.restype = lib.lexcount_v2_pool_clear.restype = c.c_void_p
     lib.lexcount_v2_pool_compare.restype = lib.lexcount_v2_compare.restype = c.c_void_p
     lib.lexcount_v2_pool_close.argtypes = [c.c_void_p]
     lib.lexcount_v2_pool_close.restype = None
@@ -96,9 +106,21 @@ def _load(path):
         c.c_size_t,
         c.POINTER(c.c_uint64),
     ]
+    lib.lexcount_v2_stream_push_bytes.argtypes = [
+        c.c_void_p,
+        c.c_char_p,
+        c.c_size_t,
+        c.POINTER(c.c_uint64),
+    ]
+    lib.lexcount_v2_stream_reset.argtypes = [c.c_void_p]
     lib.lexcount_v2_stream_tokens.argtypes = [c.c_void_p, c.POINTER(c.c_uint64)]
     lib.lexcount_v2_stream_stats.argtypes = [c.c_void_p]
     lib.lexcount_v2_stream_cost.argtypes = [c.c_void_p, c.c_char_p]
+    lib.lexcount_v2_stream_cost_with_input.argtypes = [
+        c.c_void_p,
+        c.c_uint64,
+        c.c_char_p,
+    ]
     lib.lexcount_v2_stream_finish.argtypes = [c.c_void_p]
     lib.lexcount_v2_stream_close.argtypes = [c.c_void_p]
     lib.lexcount_v2_stream_close.restype = None
@@ -110,9 +132,12 @@ def _load(path):
         lib.lexcount_v2_text_batch,
         lib.lexcount_v2_stream_new,
         lib.lexcount_v2_stream_push,
+        lib.lexcount_v2_stream_push_bytes,
+        lib.lexcount_v2_stream_reset,
         lib.lexcount_v2_stream_tokens,
         lib.lexcount_v2_stream_stats,
         lib.lexcount_v2_stream_cost,
+        lib.lexcount_v2_stream_cost_with_input,
         lib.lexcount_v2_stream_finish,
         lib.lexcount_v2_models,
         lib.lexcount_v2_model_info,
@@ -135,6 +160,8 @@ def _library(library=None):
 
 
 def _read(lib, pointer):
+    if not pointer:
+        raise RuntimeError("lexcount returned NULL")
     try:
         result = json.loads(c.string_at(pointer))
     finally:
@@ -192,7 +219,7 @@ def _build_compare_payload(
         payload["cache"] = os.fspath(cache)
     if prices is not None:
         payload["prices"] = prices
-    return json.dumps(payload).encode()
+    return json.dumps(payload, allow_nan=False).encode()
 
 
 def compare_text(
@@ -376,6 +403,44 @@ class CounterPool(_Handle):
         with self._use() as handle:
             return _read(self._lib, self._lib.lexcount_v2_pool_compare(handle, payload))
 
+    def len(self):
+        out = c.c_size_t()
+        with self._use() as handle:
+            error = self._lib.lexcount_v2_pool_len(handle, c.byref(out))
+            if error:
+                _read(self._lib, error)
+        return out.value
+
+    def __len__(self):
+        return self.len()
+
+    def preload(self, models, *, exact_text=False):
+        payload = json.dumps(list(models), allow_nan=False).encode()
+        with self._use() as handle:
+            error = self._lib.lexcount_v2_pool_preload(
+                handle, payload, bool(exact_text)
+            )
+            if error:
+                _read(self._lib, error)
+
+    def evict(self, model):
+        if "\0" in model:
+            raise ValueError("model must be NUL-free")
+        evicted = c.c_uint8()
+        with self._use() as handle:
+            error = self._lib.lexcount_v2_pool_evict(
+                handle, model.encode(), c.byref(evicted)
+            )
+            if error:
+                _read(self._lib, error)
+        return bool(evicted.value)
+
+    def clear(self):
+        with self._use() as handle:
+            error = self._lib.lexcount_v2_pool_clear(handle)
+            if error:
+                _read(self._lib, error)
+
 
 class StreamCounter(_Handle):
     """Incremental O(N) streaming output token & cost counter."""
@@ -393,6 +458,24 @@ class StreamCounter(_Handle):
                 _read(self._lib, error)
         return tokens.value
 
+    def push_bytes(self, chunk):
+        if type(chunk) is not bytes:
+            chunk = memoryview(chunk).tobytes()
+        tokens = c.c_uint64()
+        with self._use() as handle:
+            error = self._lib.lexcount_v2_stream_push_bytes(
+                handle, chunk, len(chunk), c.byref(tokens)
+            )
+            if error:
+                _read(self._lib, error)
+        return tokens.value
+
+    def reset(self):
+        with self._use() as handle:
+            error = self._lib.lexcount_v2_stream_reset(handle)
+            if error:
+                _read(self._lib, error)
+
     def tokens(self):
         tokens = c.c_uint64()
         with self._use() as handle:
@@ -406,10 +489,34 @@ class StreamCounter(_Handle):
             return _read(self._lib, self._lib.lexcount_v2_stream_stats(handle))
 
     def cost(self, *, prices=None):
-        prices_bytes = json.dumps(prices).encode() if prices is not None else None
+        prices_bytes = (
+            json.dumps(prices, allow_nan=False).encode()
+            if prices is not None
+            else None
+        )
         with self._use() as handle:
             return _read(
                 self._lib, self._lib.lexcount_v2_stream_cost(handle, prices_bytes)
+            )
+
+    def cost_with_input(self, input_tokens, *, prices=None):
+        if (
+            isinstance(input_tokens, bool)
+            or not isinstance(input_tokens, int)
+            or input_tokens < 0
+        ):
+            raise ValueError("input_tokens must be a non-negative integer")
+        prices_bytes = (
+            json.dumps(prices, allow_nan=False).encode()
+            if prices is not None
+            else None
+        )
+        with self._use() as handle:
+            return _read(
+                self._lib,
+                self._lib.lexcount_v2_stream_cost_with_input(
+                    handle, input_tokens, prices_bytes
+                ),
             )
 
     def finish(self):
@@ -517,7 +624,7 @@ class Counter(_Handle):
         self._method, self._quality = profile["method"], profile["quality"]
 
     def count(self, request):
-        data = json.dumps(request).encode()
+        data = json.dumps(request, allow_nan=False).encode()
         with self._use() as handle:
             return _read(self._lib, self._lib.lexcount_v2_count(handle, data))
 
@@ -799,7 +906,7 @@ class Counter(_Handle):
     def _media(self, data, options):
         if type(data) is not bytes:
             data = memoryview(data).tobytes()
-        request = json.dumps(options).encode()
+        request = json.dumps(options, allow_nan=False).encode()
         with self._use() as handle:
             return _read(
                 self._lib, self._lib.lexcount_v2_media(handle, data, len(data), request)

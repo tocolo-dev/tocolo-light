@@ -46,8 +46,6 @@ pub enum Vision {
     QwenVl32,
     /// Llama 4 Scout/Maverick 336px tiles plus overview tokens.
     Llama4Vision,
-    /// Gemma 3 896px vision crop sizing.
-    GemmaVision,
     /// Gemma 4 variable aspect-ratio vision patch sizing.
     Gemma4,
     /// OpenAI 512px tile rule (85 base + 170/tile).
@@ -93,7 +91,8 @@ pub enum PdfRule {
 }
 
 /// A cataloged model entry. Hosted aliases can change upstream.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Model {
     /// Canonical catalog identifier.
     pub id: String,
@@ -123,7 +122,8 @@ pub struct Model {
 }
 
 /// Pinned external tokenizer artifact metadata (`data/artifacts.json`).
-#[derive(Debug, Serialize, Deserialize)]
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Artifact {
     /// Tokenizer file format (`None` for standard `tokenizer.json`, or `"tiktoken"`, `"tekken"`, `"sentencepiece"`, etc.).
     pub format: Option<String>,
@@ -190,6 +190,7 @@ pub fn models() -> &'static [Model] {
 /// Resolve an exact catalog ID, a provider-prefixed ID (including common routing prefixes
 /// like `openrouter/`, `vertex/`, `bedrock/`, `us.`/`eu.`/`apac.`/`global.`), case-insensitive
 /// match, or an unrecognized dated snapshot (`-YYYY-MM-DD` / `-YYYYMMDD`) falling back to its base model.
+#[must_use]
 pub fn model(id: &str) -> Option<&'static Model> {
     resolve_model(id).map(|(m, _)| m)
 }

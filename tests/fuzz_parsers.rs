@@ -450,6 +450,7 @@ fn trim_request_drops_the_minimum_number_of_turns() {
                             kept.extend_from_slice(&req.messages[k..]);
                             kept
                         }
+                        _ => unreachable!(),
                     };
                     assert!(
                         counter.count_request(&with(fewer)).unwrap().total > budget,
@@ -861,8 +862,8 @@ fn property_stream_counter_matches_exact_across_flushes_and_adversarial_utf8() {
                 pushes += 1;
                 pos = next;
             }
-            assert_eq!(stream.total_bytes(), s.len());
-            assert_eq!(stream.chunk_count(), pushes as usize);
+            assert_eq!(stream.total_bytes(), s.len() as u64);
+            assert_eq!(stream.chunk_count(), pushes);
             assert_eq!(
                 stream.tokens().unwrap(),
                 exact,
@@ -986,7 +987,7 @@ fn property_estimate_sampled_and_check_context_invariants() {
                             "estimate_sampled accepted invalid options: {:?}",
                             opts
                         );
-                        assert_eq!(est.total_bytes, doc.len());
+                        assert_eq!(est.total_bytes, doc.len() as u64);
                         assert!(
                             est.lower_bound_95 <= est.tokens && est.tokens <= est.upper_bound_95,
                             "inverted CI on {}: {:?}",

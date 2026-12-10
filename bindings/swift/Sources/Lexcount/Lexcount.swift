@@ -75,15 +75,30 @@ private func checkNul(_ s: String, _ name: String) throws {
     }
 }
 
+private func ensureAbi() throws {
+    let ver = lexcount_v2_abi_version()
+    if ver != 2 {
+        throw LexcountError("incompatible Lexcount native library ABI version \(ver) (expected 2)")
+    }
+}
+
 public enum Lexcount {
     public static var abiVersion: UInt32 { lexcount_v2_abi_version() }
-    public static func modelsJson() throws -> String { try takeJsonOrThrow(lexcount_v2_models()) }
-    public static func artifactsJson() throws -> String { try takeJsonOrThrow(lexcount_v2_artifacts()) }
+    public static func modelsJson() throws -> String {
+        try ensureAbi()
+        return try takeJsonOrThrow(lexcount_v2_models())
+    }
+    public static func artifactsJson() throws -> String {
+        try ensureAbi()
+        return try takeJsonOrThrow(lexcount_v2_artifacts())
+    }
     public static func modelInfoJson(_ id: String) throws -> String {
+        try ensureAbi()
         try checkNul(id, "model")
         return try id.withCString { try takeJsonOrThrow(lexcount_v2_model_info($0)) }
     }
     public static func compareJson(_ optionsJson: String) throws -> String {
+        try ensureAbi()
         try checkNul(optionsJson, "optionsJson")
         return try optionsJson.withCString { try takeJsonOrThrow(lexcount_v2_compare($0)) }
     }
@@ -126,6 +141,23 @@ public final class StreamCounter: @unchecked Sendable {
         }
     }
 
+    public func pushBytes(_ data: Data) throws -> UInt64 {
+        try withHandle { h in
+            var out: UInt64 = 0
+            try data.withUnsafeBytes { buf in
+                let ptr = buf.baseAddress?.assumingMemoryBound(to: UInt8.self)
+                try checkStatus(lexcount_v2_stream_push_bytes(h, ptr, buf.count, &out))
+            }
+            return out
+        }
+    }
+
+    public func reset() throws {
+        try withHandle { h in
+            try checkStatus(lexcount_v2_stream_reset(h))
+        }
+    }
+
     public func tokens() throws -> UInt64 {
         try withHandle { h in
             var out: UInt64 = 0
@@ -148,6 +180,18 @@ public final class StreamCounter: @unchecked Sendable {
         }
     }
 
+    public func costWithInputJson(inputTokens: UInt64, pricesJson: String? = nil) throws -> String {
+        if let pricesJson { try checkNul(pricesJson, "pricesJson") }
+        return try withHandle { h in
+            if let pricesJson {
+                return try pricesJson.withCString {
+                    try takeJsonOrThrow(lexcount_v2_stream_cost_with_input(h, inputTokens, $0))
+                }
+            }
+            return try takeJsonOrThrow(lexcount_v2_stream_cost_with_input(h, inputTokens, nil))
+        }
+    }
+
     public func finishJson() throws -> String {
         try withHandle { h in try takeJsonOrThrow(lexcount_v2_stream_finish(h)) }
     }
@@ -158,6 +202,7 @@ public final class Counter: @unchecked Sendable {
     private var handle: OpaquePointer?
 
     public init(model: String, cache: String? = nil, exactText: Bool = false) throws {
+        try ensureAbi()
         try checkNul(model, "model")
         if let cache { try checkNul(cache, "cache") }
         var raw: OpaquePointer?
@@ -175,6 +220,7 @@ public final class Counter: @unchecked Sendable {
     }
 
     public static func fromArtifactBytes(model: String, data: Data, exactText: Bool = false) throws -> Counter {
+        try ensureAbi()
         try checkNul(model, "model")
         var raw: OpaquePointer?
         try model.withCString { m in
@@ -193,6 +239,7 @@ public final class Counter: @unchecked Sendable {
         data: Data,
         pattern: String? = nil
     ) throws -> Counter {
+        try ensureAbi()
         try checkNul(name, "name")
         try checkNul(format, "format")
         if let pattern { try checkNul(pattern, "pattern") }
@@ -221,6 +268,7 @@ public final class Counter: @unchecked Sendable {
         path: String,
         pattern: String? = nil
     ) throws -> Counter {
+        try ensureAbi()
         try checkNul(name, "name")
         try checkNul(format, "format")
         try checkNul(path, "path")
@@ -278,6 +326,15 @@ public final class Counter: @unchecked Sendable {
                 try checkStatus(lexcount_v2_text_tokens(h, buf.baseAddress, buf.count, &out))
             }
             return out
+        }
+    }
+
+    public func textJson(_ text: String) throws -> String {
+        let utf8 = Array(text.utf8)
+        return try withHandle { h in
+            try utf8.withUnsafeBufferPointer { buf in
+                try takeJsonOrThrow(lexcount_v2_text(h, buf.baseAddress, buf.count))
+            }
         }
     }
 
@@ -339,6 +396,7 @@ public final class CounterPool: @unchecked Sendable {
     private var handle: OpaquePointer?
 
     public init(cache: String) throws {
+        try ensureAbi()
         try checkNul(cache, "cache")
         var raw: OpaquePointer?
         try cache.withCString { try checkStatus(lexcount_v2_pool_new($0, &raw)) }
@@ -377,6 +435,40 @@ public final class CounterPool: @unchecked Sendable {
             }
             guard let opened = raw else { throw LexcountError("failed to open pooled counter") }
             return Counter(handle: opened)
+        }
+    }
+
+    public func len() throws -> Int {
+        try withHandle { h in
+            var out: Int = 0
+            try checkStatus(lexcount_v2_pool_len(h, &out))
+            return out
+        }
+    }
+
+    public func preloadJson(_ modelsJson: String, exactText: Bool = false) throws {
+        try checkNul(modelsJson, "modelsJson")
+        try withHandle { h in
+            try modelsJson.withCString {
+                try checkStatus(lexcount_v2_pool_preload(h, $0, exactText ? 1 : 0))
+            }
+        }
+    }
+
+    public func evict(_ model: String) throws -> Bool {
+        try checkNul(model, "model")
+        return try withHandle { h in
+            var evicted: UInt8 = 0
+            try model.withCString {
+                try checkStatus(lexcount_v2_pool_evict(h, $0, &evicted))
+            }
+            return evicted != 0
+        }
+    }
+
+    public func clear() throws {
+        try withHandle { h in
+            try checkStatus(lexcount_v2_pool_clear(h))
         }
     }
 

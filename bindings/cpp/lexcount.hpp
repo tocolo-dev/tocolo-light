@@ -1,7 +1,17 @@
 #ifndef LEXCOUNT_HPP
 #define LEXCOUNT_HPP
 
+#if defined(__has_include)
+#if __has_include("lexcount.h")
+#include "lexcount.h"
+#elif __has_include(<lexcount/lexcount.h>)
+#include <lexcount/lexcount.h>
+#else
 #include "../include/lexcount.h"
+#endif
+#else
+#include "../include/lexcount.h"
+#endif
 #include <cstdint>
 #include <memory>
 #include <stdexcept>
@@ -42,17 +52,53 @@ inline std::string take_owned(char* raw) {
     return std::string(raw);
 }
 
+inline void ensure_abi() {
+    uint32_t ver = lexcount_v2_abi_version();
+    if (ver != 2) {
+        throw Error("incompatible Lexcount native library ABI version " + std::to_string(ver) + " (expected 2)");
+    }
+}
+
+inline std::string extract_error_message(const std::string& raw) {
+    constexpr std::string_view prefix = "{\"error\":\"";
+    if (raw.size() < prefix.size() + 2 || raw.compare(0, prefix.size(), prefix) != 0) {
+        return raw;
+    }
+    std::string decoded;
+    decoded.reserve(raw.size() - prefix.size());
+    for (size_t i = prefix.size(); i < raw.size(); ++i) {
+        char ch = raw[i];
+        if (ch == '\\' && i + 1 < raw.size()) {
+            char esc = raw[++i];
+            switch (esc) {
+                case '"': decoded.push_back('"'); break;
+                case '\\': decoded.push_back('\\'); break;
+                case '/': decoded.push_back('/'); break;
+                case 'n': decoded.push_back('\n'); break;
+                case 'r': decoded.push_back('\r'); break;
+                case 't': decoded.push_back('\t'); break;
+                default: decoded.push_back(esc); break;
+            }
+        } else if (ch == '"') {
+            return decoded;
+        } else {
+            decoded.push_back(ch);
+        }
+    }
+    return raw;
+}
+
 inline void check_status(char* err) {
     if (err) {
         std::string msg = take_owned(err);
-        throw Error(msg);
+        throw Error(extract_error_message(msg));
     }
 }
 
 inline std::string take_json_or_throw(char* raw) {
     std::string out = take_owned(raw);
     if (out.rfind("{\"error\":", 0) == 0) {
-        throw Error(out);
+        throw Error(extract_error_message(out));
     }
     return out;
 }
@@ -73,16 +119,24 @@ struct StreamDeleter {
 
 inline uint32_t abi_version() noexcept { return lexcount_v2_abi_version(); }
 
-inline std::string models_json() { return detail::take_json_or_throw(lexcount_v2_models()); }
+inline std::string models_json() {
+    detail::ensure_abi();
+    return detail::take_json_or_throw(lexcount_v2_models());
+}
 
-inline std::string artifacts_json() { return detail::take_json_or_throw(lexcount_v2_artifacts()); }
+inline std::string artifacts_json() {
+    detail::ensure_abi();
+    return detail::take_json_or_throw(lexcount_v2_artifacts());
+}
 
 inline std::string model_info_json(const std::string& id) {
+    detail::ensure_abi();
     detail::check_nul(id, "model");
     return detail::take_json_or_throw(lexcount_v2_model_info(id.c_str()));
 }
 
 inline std::string compare_json(const std::string& options_json) {
+    detail::ensure_abi();
     detail::check_nul(options_json, "options_json");
     return detail::take_json_or_throw(lexcount_v2_compare(options_json.c_str()));
 }
@@ -102,6 +156,17 @@ public:
         return out;
     }
 
+    uint64_t push_bytes(const uint8_t* data, size_t len) {
+        uint64_t out = 0;
+        const auto* ptr = len == 0 ? nullptr : data;
+        detail::check_status(lexcount_v2_stream_push_bytes(live(), ptr, len, &out));
+        return out;
+    }
+
+    void reset() {
+        detail::check_status(lexcount_v2_stream_reset(live()));
+    }
+
     uint64_t tokens() const {
         uint64_t out = 0;
         detail::check_status(lexcount_v2_stream_tokens(live(), &out));
@@ -114,6 +179,12 @@ public:
 
     std::string cost_json(const char* prices_json = nullptr) const {
         return detail::take_json_or_throw(lexcount_v2_stream_cost(live(), prices_json));
+    }
+
+    std::string cost_with_input_json(uint64_t input_tokens, const char* prices_json = nullptr) const {
+        return detail::take_json_or_throw(
+            lexcount_v2_stream_cost_with_input(live(), input_tokens, prices_json)
+        );
     }
 
     std::string finish_json() {
@@ -136,6 +207,7 @@ private:
 class Counter {
 public:
     static Counter open(const std::string& model, const char* cache = nullptr, bool exact_text = false) {
+        detail::ensure_abi();
         detail::check_nul(model, "model");
         LexcountCounter* raw = nullptr;
         detail::check_status(lexcount_v2_open(model.c_str(), cache, exact_text ? 1 : 0, &raw));
@@ -148,6 +220,7 @@ public:
         size_t len,
         bool exact_text = false
     ) {
+        detail::ensure_abi();
         detail::check_nul(model, "model");
         LexcountCounter* raw = nullptr;
         detail::check_status(
@@ -163,6 +236,7 @@ public:
         size_t len,
         const char* pattern = nullptr
     ) {
+        detail::ensure_abi();
         detail::check_nul(name, "name");
         detail::check_nul(format, "format");
         LexcountCounter* raw = nullptr;
@@ -178,6 +252,7 @@ public:
         const std::string& path,
         const char* pattern = nullptr
     ) {
+        detail::ensure_abi();
         detail::check_nul(name, "name");
         detail::check_nul(format, "format");
         detail::check_nul(path, "path");
@@ -269,6 +344,7 @@ private:
 class CounterPool {
 public:
     static CounterPool open(const std::string& cache) {
+        detail::ensure_abi();
         detail::check_nul(cache, "cache");
         LexcountPool* raw = nullptr;
         detail::check_status(lexcount_v2_pool_new(cache.c_str(), &raw));
@@ -286,6 +362,30 @@ public:
         LexcountCounter* raw = nullptr;
         detail::check_status(lexcount_v2_pool_open(live(), model.c_str(), exact_text ? 1 : 0, &raw));
         return Counter(raw);
+    }
+
+    size_t len() const {
+        size_t out = 0;
+        detail::check_status(lexcount_v2_pool_len(live(), &out));
+        return out;
+    }
+
+    void preload_json(const std::string& models_json, bool exact_text = false) const {
+        detail::check_nul(models_json, "models_json");
+        detail::check_status(
+            lexcount_v2_pool_preload(live(), models_json.c_str(), exact_text ? 1 : 0)
+        );
+    }
+
+    bool evict(const std::string& model) const {
+        detail::check_nul(model, "model");
+        uint8_t evicted = 0;
+        detail::check_status(lexcount_v2_pool_evict(live(), model.c_str(), &evicted));
+        return evicted != 0;
+    }
+
+    void clear() const {
+        detail::check_status(lexcount_v2_pool_clear(live()));
     }
 
     std::string compare_json(const std::string& options_json) const {

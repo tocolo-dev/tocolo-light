@@ -27,7 +27,7 @@ const MAX_ALLOWED_STRATA: usize = 1 << 20;
 
 /// Configuration for [`Counter::estimate_sampled`], [`Counter::estimate_file_sampled`], and
 /// [`Counter::check_context_sampled`].
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct SampleOptions {
     /// Target 95% confidence relative error half-width (default `0.01` = 1.0%).
@@ -57,7 +57,8 @@ impl Default for SampleOptions {
 
 /// Result returned by [`Counter::estimate_sampled`] and [`Counter::estimate_file_sampled`],
 /// including empirical 95% confidence bounds.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SampledCount {
     /// Estimated (or exact, when `exact_fallback` is true) token count.
     pub tokens: u64,
@@ -72,9 +73,9 @@ pub struct SampledCount {
     /// Empirical 95% confidence relative error half-width (e.g., `0.008` = `±0.8%`; `0.0` on exact fallback).
     pub relative_error_95: f64,
     /// Total UTF-8 bytes tokenized across all sampled strata (equals `total_bytes` on exact fallback).
-    pub sampled_bytes: usize,
+    pub sampled_bytes: u64,
     /// Total UTF-8 byte length of the input document.
-    pub total_bytes: usize,
+    pub total_bytes: u64,
     /// Number of strata evaluated (`0` on exact fallback).
     pub strata: usize,
     /// True when the input was small enough (or near a context limit) that exact counting ran directly.
@@ -95,7 +96,8 @@ impl SampledCount {
 
 /// Result returned by [`Counter::check_context_sampled`], combining the sampled/exact count
 /// with the verified [`ContextCheck`].
-#[derive(Clone, Debug, Serialize)]
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct SampledContextCheck {
     /// Sampled count (or exact count when escalated near the context window boundary).
     pub estimate: SampledCount,
@@ -160,6 +162,7 @@ fn validate_sample_options(options: SampleOptions) -> Result<(usize, usize, usiz
 }
 
 fn exact_sampled_count(counter: &Counter, tokens: u64, total_bytes: usize) -> SampledCount {
+    let total_bytes = total_bytes as u64;
     SampledCount {
         tokens,
         lower_bound_95: tokens,
@@ -190,8 +193,8 @@ fn make_sampled_count(
         quality: Quality::Estimate,
         method: format!("sampled:{}", counter.text_method()),
         relative_error_95: ci95,
-        sampled_bytes,
-        total_bytes,
+        sampled_bytes: sampled_bytes as u64,
+        total_bytes: total_bytes as u64,
         strata,
         exact_fallback: false,
     }
@@ -486,10 +489,7 @@ impl Counter {
         let n = text.len();
         let max_budget_bytes = ((n as f64) * options.max_sample_fraction).floor() as usize;
 
-        if n == 0
-            || min_strata.saturating_mul(win) >= max_budget_bytes
-            || n < win.saturating_mul(min_strata)
-        {
+        if n == 0 || min_strata.saturating_mul(win) >= max_budget_bytes {
             let exact = if n == 0 { 0 } else { self.text_tokens(text)? };
             return Ok(exact_sampled_count(self, exact, n));
         }
@@ -521,12 +521,12 @@ impl Counter {
     #[cfg(feature = "fs")]
     pub fn estimate_file_sampled(
         &self,
-        path: &Path,
+        path: impl AsRef<Path>,
         options: SampleOptions,
     ) -> Result<SampledCount, Error> {
         let (min_strata, max_strata, win) = validate_sample_options(options)?;
         // Open the file descriptor first and stat the open handle to avoid path TOCTOU races.
-        let mut file = File::open(path)?;
+        let mut file = File::open(path.as_ref())?;
         let meta = file.metadata()?;
         if !meta.is_file() {
             let mut text = String::new();
@@ -537,10 +537,7 @@ impl Counter {
             .map_err(|_| Error::Invalid("file exceeds addressable size".into()))?;
         let max_budget_bytes = ((n as f64) * options.max_sample_fraction).floor() as usize;
 
-        if n == 0
-            || min_strata.saturating_mul(win) >= max_budget_bytes
-            || n < win.saturating_mul(min_strata)
-        {
+        if n == 0 || min_strata.saturating_mul(win) >= max_budget_bytes {
             let mut text = String::with_capacity(n);
             std::io::Read::read_to_string(&mut file, &mut text)?;
             let exact = if text.is_empty() {

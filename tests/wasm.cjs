@@ -11,6 +11,8 @@ assert.equal(JSON.parse(modelInfoJson('gpt-4o')).limits.context_window, 128000);
 const gpt = new Counter('gpt-4o', true);
 try {
   assert.equal(gpt.textTokens('hello world'), 2n);
+  assert.equal(JSON.parse(gpt.textJson('hello world')).tokens, 2);
+  assert.equal(JSON.parse(gpt.infoJson()).method, 'o200k_base');
   assert.equal(gpt.quality(), 'exact');
   assert.equal(gpt.method(), 'o200k_base');
   assert.deepEqual(JSON.parse(gpt.textBatchJson(JSON.stringify(['', 'hello world', 'a\0b']))), [0, 2, 3]);
@@ -160,8 +162,14 @@ try {
     assert.equal(stream.tokens(), 2n);
     assert.equal(stream.totalBytes(), 11n);
     assert.equal(stream.chunkCount(), 2n);
+    assert.equal(JSON.parse(stream.statsJson()).chunk_count, 2);
     assert.ok(JSON.parse(stream.costJson()).total_usd.startsWith('0.'));
+    assert.ok(JSON.parse(stream.costWithInputJson(1000n)).total_usd.startsWith('0.'));
     assert.equal(JSON.parse(stream.finishJson()).tokens, 2);
+    stream.reset();
+    assert.equal(stream.tokens(), 0n);
+    stream.pushBytes(new Uint8Array([0xf0, 0x9f]));
+    assert.ok(stream.pushBytes(new Uint8Array([0x9a, 0x80])) >= 1n);
   } finally {
     stream.free();
   }

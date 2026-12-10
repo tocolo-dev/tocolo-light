@@ -20,6 +20,9 @@ func TestCounterAndStream(t *testing.T) {
 	if err != nil || n != 2 {
 		t.Fatalf("expected 2 tokens, got %d (err=%v)", n, err)
 	}
+	if tj, err := c.TextJSON("hello world"); err != nil || !strings.Contains(tj, `"tokens":2`) {
+		t.Fatalf("unexpected TextJSON: %s (err=%v)", tj, err)
+	}
 	batch, err := c.TextBatch([]string{"", "hello world", "こんにちは"})
 	if err != nil || len(batch) != 3 || batch[0] != 0 || batch[1] != 2 || batch[2] == 0 {
 		t.Fatalf("unexpected batch: %v (err=%v)", batch, err)
@@ -70,8 +73,23 @@ func TestCounterAndStream(t *testing.T) {
 	if cost, err := s.CostJSON(""); err != nil || !strings.Contains(cost, `"total_usd"`) {
 		t.Fatalf("unexpected CostJSON: %s (err=%v)", cost, err)
 	}
+	if costIn, err := s.CostWithInputJSON(1000, ""); err != nil || !strings.Contains(costIn, `"total_usd"`) {
+		t.Fatalf("unexpected CostWithInputJSON: %s (err=%v)", costIn, err)
+	}
 	if fin, err := s.FinishJSON(); err != nil || !strings.Contains(fin, `"tokens":2`) {
 		t.Fatalf("unexpected FinishJSON: %s (err=%v)", fin, err)
+	}
+	if err := s.Reset(); err != nil {
+		t.Fatalf("Reset failed: %v", err)
+	}
+	if tok, err := s.Tokens(); err != nil || tok != 0 {
+		t.Fatalf("expected Tokens()=0 after Reset, got %d (err=%v)", tok, err)
+	}
+	if _, err := s.PushBytes([]byte{0xf0, 0x9f}); err != nil {
+		t.Fatalf("PushBytes first half failed: %v", err)
+	}
+	if tok, err := s.PushBytes([]byte{0x9a, 0x80}); err != nil || tok == 0 {
+		t.Fatalf("PushBytes second half failed: %d (err=%v)", tok, err)
 	}
 
 	pool, err := NewPool(".")
@@ -79,6 +97,18 @@ func TestCounterAndStream(t *testing.T) {
 		t.Fatalf("NewPool failed: %v", err)
 	}
 	defer pool.Close()
+	if err := pool.PreloadJSON(`["gpt-4o"]`, true); err != nil {
+		t.Fatalf("pool.PreloadJSON failed: %v", err)
+	}
+	if plen, err := pool.Len(); err != nil || plen != 0 {
+		t.Fatalf("expected pool.Len()=0, got %d (err=%v)", plen, err)
+	}
+	if ev, err := pool.Evict("gpt-4o"); err != nil || ev {
+		t.Fatalf("expected pool.Evict=false, got %v (err=%v)", ev, err)
+	}
+	if err := pool.Clear(); err != nil {
+		t.Fatalf("pool.Clear failed: %v", err)
+	}
 	pc, err := pool.Open("gpt-4o", true)
 	if err != nil {
 		t.Fatalf("pool.Open failed: %v", err)

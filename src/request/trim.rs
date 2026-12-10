@@ -10,8 +10,8 @@ fn default_true() -> bool {
 }
 
 /// Strategy for selecting which conversation turns to drop when trimming a [`Request`].
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "cli", derive(clap::ValueEnum))]
 #[serde(rename_all = "snake_case")]
 pub enum TrimStrategy {
     /// Drop the oldest non-system turns first, keeping the newest turns intact.
@@ -22,7 +22,7 @@ pub enum TrimStrategy {
 }
 
 /// Budget and preservation options for [`Counter::trim_request`].
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TrimOptions {
     /// Total token budget (input + reserved output).
@@ -43,8 +43,21 @@ pub struct TrimOptions {
     pub truncate_last: bool,
 }
 
+impl Default for TrimOptions {
+    fn default() -> Self {
+        Self {
+            max_tokens: 0,
+            reserved_output: 0,
+            strategy: TrimStrategy::DropOldest,
+            preserve_tool_pairs: true,
+            truncate_last: false,
+        }
+    }
+}
+
 /// Result of trimming a [`Request`] to fit within a token budget.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct TrimResult {
     /// Trimmed request that fits within the input budget.
     pub request: Request,
@@ -193,7 +206,7 @@ impl Counter {
                 }
                 start
             };
-            let needs_final_split = crate::request::templates::has_concatenated_template(self);
+            let needs_final_split = crate::request::templates::uses_open_weight_template(self);
             let probe = |k: usize| -> Result<(Request, RequestCount, usize), Error> {
                 let (cand, dropped) = build_candidate(k);
                 let count = self.count_request_inner(&cand, !needs_final_split)?;

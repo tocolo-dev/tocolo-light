@@ -359,7 +359,11 @@ def import_bundle(
 
 def _main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m lexcount.cache")
-    ap.add_argument("--cache", required=True, help="Tokenizer cache directory")
+    ap.add_argument(
+        "--cache",
+        default=os.environ.get("LEXCOUNT_CACHE") or None,
+        help="Tokenizer cache directory (or set LEXCOUNT_CACHE)",
+    )
     sub = ap.add_subparsers(dest="cmd", required=True)
     p_st = sub.add_parser("status")
     p_st.add_argument("model")
@@ -372,6 +376,8 @@ def _main(argv: list[str] | None = None) -> int:
     p_imp.add_argument("bundle")
 
     args = ap.parse_args(argv)
+    if not args.cache:
+        ap.error("--cache is required (or set LEXCOUNT_CACHE)")
     if args.cmd == "status":
         out = status(args.model, args.cache)
     elif args.cmd == "install":

@@ -48,6 +48,10 @@ char *lexcount_v2_media(const LexcountCounter *counter, const uint8_t *data, siz
    Each opened counter lives independently and is closed using lexcount_v2_close. */
 char *lexcount_v2_pool_new(const char *cache, LexcountPool **out);
 char *lexcount_v2_pool_open(const LexcountPool *pool, const char *model, uint8_t exact_text, LexcountCounter **out);
+char *lexcount_v2_pool_len(const LexcountPool *pool, size_t *out);
+char *lexcount_v2_pool_preload(const LexcountPool *pool, const char *models_json, uint8_t exact_text);
+char *lexcount_v2_pool_evict(const LexcountPool *pool, const char *model, uint8_t *out_evicted);
+char *lexcount_v2_pool_clear(const LexcountPool *pool);
 char *lexcount_v2_pool_compare(const LexcountPool *pool, const char *options_json);
 void lexcount_v2_pool_close(LexcountPool *pool);
 
@@ -61,13 +65,16 @@ char *lexcount_v2_artifacts(void);
 
 /* Incremental O(N) streaming token counter. Owns a clone of the counter engine;
    close with lexcount_v2_stream_close independently of the parent counter.
-   prices_json in lexcount_v2_stream_cost may be NULL to use the bundled price sheet. */
+   prices_json in lexcount_v2_stream_cost* may be NULL to use the bundled price sheet. */
 char *lexcount_v2_stream_new(const LexcountCounter *counter, LexcountStream **out);
 char *lexcount_v2_stream_push(LexcountStream *stream, const uint8_t *utf8, size_t len, uint64_t *out);
+char *lexcount_v2_stream_push_bytes(LexcountStream *stream, const uint8_t *bytes, size_t len, uint64_t *out);
+char *lexcount_v2_stream_reset(LexcountStream *stream);
 char *lexcount_v2_stream_tokens(const LexcountStream *stream, uint64_t *out);
 char *lexcount_v2_stream_stats(const LexcountStream *stream);
 char *lexcount_v2_stream_cost(const LexcountStream *stream, const char *prices_json);
-char *lexcount_v2_stream_finish(const LexcountStream *stream);
+char *lexcount_v2_stream_cost_with_input(const LexcountStream *stream, uint64_t input_tokens, const char *prices_json);
+char *lexcount_v2_stream_finish(LexcountStream *stream);
 void lexcount_v2_stream_close(LexcountStream *stream);
 
 void lexcount_v2_free(char *response);

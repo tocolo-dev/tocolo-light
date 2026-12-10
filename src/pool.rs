@@ -37,8 +37,18 @@ pub struct CounterPool {
     engines: RwLock<HashMap<Key, Arc<Slot>>>,
 }
 
+impl std::fmt::Debug for CounterPool {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CounterPool")
+            .field("directory", &self.directory)
+            .field("loaded_engines", &self.len())
+            .finish()
+    }
+}
+
 impl CounterPool {
     /// Create a new pool backed by the given local SHA-256 artifact cache directory.
+    #[must_use]
     pub fn new(directory: impl AsRef<Path>) -> Self {
         Self {
             directory: directory.as_ref().to_owned(),
@@ -78,9 +88,9 @@ impl CounterPool {
     }
 
     /// Eagerly load and verify the tokenizers for `model_ids` into this pool.
-    pub fn preload(&self, model_ids: &[&str], exact_text: bool) -> Result<(), Error> {
-        for &id in model_ids {
-            let _ = self.open(id, exact_text)?;
+    pub fn preload<S: AsRef<str>>(&self, model_ids: &[S], exact_text: bool) -> Result<(), Error> {
+        for id in model_ids {
+            let _ = self.open(id.as_ref(), exact_text)?;
         }
         Ok(())
     }
@@ -129,31 +139,31 @@ impl CounterPool {
     }
 
     /// Compare raw text across pooled candidate models for token count, context fit, and cost.
-    pub fn compare_text(
+    pub fn compare_text<S: AsRef<str>>(
         &self,
-        model_ids: &[&str],
+        model_ids: &[S],
         text: &str,
         exact_text: bool,
         options: crate::CompareOptions<'_>,
     ) -> Result<Vec<crate::ModelComparison>, Error> {
         let counters: Vec<Counter> = model_ids
             .iter()
-            .map(|id| self.open(id, exact_text))
+            .map(|id| self.open(id.as_ref(), exact_text))
             .collect::<Result<_, _>>()?;
         crate::compare_text(&counters, text, options)
     }
 
     /// Compare a structured [`crate::Request`] across pooled candidate models for offline cost routing.
-    pub fn compare_request(
+    pub fn compare_request<S: AsRef<str>>(
         &self,
-        model_ids: &[&str],
+        model_ids: &[S],
         request: &crate::Request,
         exact_text: bool,
         options: crate::CompareOptions<'_>,
     ) -> Result<Vec<crate::ModelComparison>, Error> {
         let counters: Vec<Counter> = model_ids
             .iter()
-            .map(|id| self.open(id, exact_text))
+            .map(|id| self.open(id.as_ref(), exact_text))
             .collect::<Result<_, _>>()?;
         crate::compare_request(&counters, request, options)
     }

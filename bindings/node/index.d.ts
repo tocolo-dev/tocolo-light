@@ -64,7 +64,7 @@ export interface StreamStats { tokens: number; quality: Quality; method: string;
 export interface Model { id: string; provider: string; task: string; backend: string; artifact: string | null; released: string | null; limits?: Limits; vision: string | null; pdf: string | null; audio?: { input?: string | null; output?: string | null }; single_user?: boolean }
 export interface ChatMessage { role: string; content: string | Record<string, unknown>[] | null; name?: string; reasoning_content?: string; tool_calls?: Record<string, unknown>[]; tool_call_id?: string }
 export interface ChatRequest { model?: string; messages: ChatMessage[]; tools?: Record<string, unknown>[]; response_format?: Record<string, unknown>; [key: string]: unknown }
-export interface ArtifactInfo { url?: string | null; revision: string; sha256: string; bytes: number; license: string; format?: string | null }
+export interface ArtifactInfo { url?: string | null; revision?: string | null; sha256: string; bytes: number; license: string; format?: string | null }
 export interface CompareOptions {
   cache?: string | null;
   exactText?: boolean;
@@ -97,6 +97,10 @@ export function compareRequest(models: Iterable<string>, request: Record<string,
 export class CounterPool {
   constructor(cache:string,options?:{library?:string});
   open(model:string,options?:{exactText?:boolean}): Counter;
+  len(): number;
+  preload(models: Iterable<string>, options?: { exactText?: boolean }): void;
+  evict(model: string): boolean;
+  clear(): void;
   compareText(models: Iterable<string>, text: string, options?: Omit<CompareOptions, 'cache' | 'library'>): ModelComparison[];
   compareRequest(models: Iterable<string>, request: Record<string, unknown>, options?: Omit<CompareOptions, 'cache' | 'library'>): ModelComparison[];
   [Symbol.dispose]():void;
@@ -146,9 +150,12 @@ export interface RequestProfile {
 export class StreamCounter {
   private constructor();
   push(delta: string): number;
+  pushBytes(chunk: Uint8Array): number;
+  reset(): void;
   tokens(): number;
   stats(): StreamStats;
   cost(prices?: PriceSheet | null): CostEstimate;
+  costWithInput(inputTokens: number, prices?: PriceSheet | null): CostEstimate;
   finish(): Count;
   [Symbol.dispose](): void;
   close(): void;

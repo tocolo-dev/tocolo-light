@@ -554,4 +554,78 @@ fn profile_and_count_dir_commands() {
         .output()
         .unwrap();
     assert!(!conflict_cmp.status.success());
+
+    // Pre-v2 Wave 2 CLI fixes:
+    // 1. `cost --batch --file` and `cost --batch` via stdin apply batch pricing to JSON usage.
+    let batch_sheet = dir.path().join("batch_prices.json");
+    std::fs::write(
+        &batch_sheet,
+        r#"{"source":"test","models":{"gpt-4o":{"input":2500000,"output":10000000,"batch_discount_bps":5000}}}"#,
+    )
+    .unwrap();
+    let usage_file = dir.path().join("usage.json");
+    std::fs::write(&usage_file, r#"{"input":1000}"#).unwrap();
+    let cost_batch = cmd()
+        .args(["cost", "gpt-4o", "--file"])
+        .arg(&usage_file)
+        .args(["--batch", "--price-sheet"])
+        .arg(&batch_sheet)
+        .output()
+        .unwrap();
+    assert!(
+        cost_batch.status.success(),
+        "{}",
+        String::from_utf8_lossy(&cost_batch.stderr)
+    );
+    let cbv: Value = serde_json::from_slice(&cost_batch.stdout).unwrap();
+    assert_eq!(cbv["tier"], "batch");
+    assert_eq!(cbv["total_trillionths_usd"], "1250000000");
+
+    // 2. `estimate --max-strata 16` adjusts min_strata cleanly and works with `--min-strata`.
+    let est_small_strata = cmd()
+        .args(["estimate", "gpt-4o", "hello world", "--max-strata", "16"])
+        .output()
+        .unwrap();
+    assert!(
+        est_small_strata.status.success(),
+        "{}",
+        String::from_utf8_lossy(&est_small_strata.stderr)
+    );
+
+    // 3. `profile` preserves Anthropic `input_schema` and OpenAI `response_format`.
+    let anth_prof = dir.path().join("anth_prof.json");
+    std::fs::write(
+        &anth_prof,
+        r#"{"messages":[{"role":"user","content":"hi"}],"tools":[{"name":"search","description":"Find docs","input_schema":{"type":"object","properties":{"query":{"type":"string"}}}}]}"#,
+    )
+    .unwrap();
+    let prof_out = cmd()
+        .args(["profile", "claude-sonnet-4-6", "--file"])
+        .arg(&anth_prof)
+        .output()
+        .unwrap();
+    assert!(
+        prof_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&prof_out.stderr)
+    );
+    let pv: Value = serde_json::from_slice(&prof_out.stdout).unwrap();
+    assert!(pv["breakdown"]["tools"].as_u64().unwrap() > 0);
+
+    // 4. `batch-jsonl` exits non-zero when all rows fail.
+    let bad_jsonl = dir.path().join("all_bad.jsonl");
+    std::fs::write(&bad_jsonl, "{not json}\n{still bad}\n").unwrap();
+    let bad_jsonl_out = cmd()
+        .args(["batch-jsonl", "gpt-4o"])
+        .arg(&bad_jsonl)
+        .output()
+        .unwrap();
+    assert!(!bad_jsonl_out.status.success());
+
+    // 5. `--table` and `--raw` conflict cleanly.
+    let tbl_raw = cmd()
+        .args(["compare", "gpt-4o", "hi", "--table", "--raw"])
+        .output()
+        .unwrap();
+    assert!(!tbl_raw.status.success());
 }

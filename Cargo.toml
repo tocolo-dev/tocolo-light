@@ -98,9 +98,9 @@ regex = "1"
 fancy-regex = "0.19"
 tokenizers = { version = "0.22", optional = true, default-features = false, features = ["fancy-regex"] }
 lopdf = { optional = true, version = "0.48", default-features = false }
-# Pinned to Unicode 16.0.0 for deterministic Claude UCD parity (see src/backends/claude_legacy/ucd.rs).
-unicode-general-category = "=1.1.0"
-unicode-normalization = "=0.1.24"
+# Tested against Unicode 16.0.0 in Cargo.lock for Claude UCD parity (see src/backends/claude_legacy/ucd.rs).
+unicode-general-category = "1.1.0"
+unicode-normalization = "0.1.24"
 rustc-hash = "2"
 memchr = "2"
 ruzstd = "0.9.1"

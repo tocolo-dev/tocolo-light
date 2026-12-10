@@ -31,6 +31,75 @@ impl From<CliChunkBoundary> for ChunkBoundary {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, ValueEnum)]
+enum CliSpecialTokens {
+    #[default]
+    Default,
+    OrdinaryOnly,
+    AllowAll,
+}
+
+impl From<CliSpecialTokens> for lexcount::SpecialTokens {
+    fn from(value: CliSpecialTokens) -> Self {
+        match value {
+            CliSpecialTokens::Default => Self::Default,
+            CliSpecialTokens::OrdinaryOnly => Self::OrdinaryOnly,
+            CliSpecialTokens::AllowAll => Self::AllowAll,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, ValueEnum)]
+enum CliTrimStrategy {
+    #[default]
+    DropOldest,
+    KeepFirstAndLast,
+}
+
+impl From<CliTrimStrategy> for TrimStrategy {
+    fn from(value: CliTrimStrategy) -> Self {
+        match value {
+            CliTrimStrategy::DropOldest => Self::DropOldest,
+            CliTrimStrategy::KeepFirstAndLast => Self::KeepFirstAndLast,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, ValueEnum)]
+enum CliDetail {
+    #[default]
+    Auto,
+    Low,
+    High,
+    Original,
+}
+
+impl From<CliDetail> for Detail {
+    fn from(value: CliDetail) -> Self {
+        match value {
+            CliDetail::Auto => Self::Auto,
+            CliDetail::Low => Self::Low,
+            CliDetail::High => Self::High,
+            CliDetail::Original => Self::Original,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, ValueEnum)]
+enum CliAudioDirection {
+    Input,
+    Output,
+}
+
+impl From<CliAudioDirection> for AudioDirection {
+    fn from(value: CliAudioDirection) -> Self {
+        match value {
+            CliAudioDirection::Input => Self::Input,
+            CliAudioDirection::Output => Self::Output,
+        }
+    }
+}
+
 #[derive(Parser)]
 #[command(version, about)]
 struct Cli {
@@ -84,7 +153,7 @@ enum Command {
         #[arg(long)]
         price_sheet: Option<PathBuf>,
         /// Print a formatted Markdown breakdown table instead of JSON.
-        #[arg(long)]
+        #[arg(long, conflicts_with = "raw")]
         table: bool,
     },
     /// Count tokens across a directory recursively while respecting `.gitignore` and `.lexcountignore`.
@@ -117,7 +186,7 @@ enum Command {
         #[arg(long)]
         price_sheet: Option<PathBuf>,
         /// Print a formatted Markdown summary and file table instead of JSON.
-        #[arg(long)]
+        #[arg(long, conflicts_with = "raw")]
         table: bool,
         /// Use adaptive stratified sampling (`estimate_sampled`) on large files for high-bandwidth, low-energy counting.
         #[arg(long)]
@@ -138,7 +207,7 @@ enum Command {
         #[arg(long, default_value_t = 0)]
         reserved_output: u64,
         #[arg(long, value_enum, default_value = "drop-oldest")]
-        strategy: TrimStrategy,
+        strategy: CliTrimStrategy,
         /// Allow splitting assistant tool_calls from their following tool replies.
         #[arg(long)]
         allow_split_tool_pairs: bool,
@@ -179,7 +248,7 @@ enum Command {
         #[arg(long)]
         price_sheet: Option<PathBuf>,
         /// Print a formatted Markdown comparison table instead of JSON.
-        #[arg(long)]
+        #[arg(long, conflicts_with = "raw")]
         table: bool,
         /// Sort results by ascending estimated cost (fitting models first).
         #[arg(long)]
@@ -246,9 +315,11 @@ enum Command {
         input_tokens: u64,
         reserved_output: u64,
     },
-    /// Price disjoint token usage from flags (--input/--output/...) or JSON on stdin.
+    /// Price disjoint token usage from flags (--input/--output/...) or JSON on stdin / --file.
     Cost {
         model: String,
+        #[arg(long)]
+        file: Option<PathBuf>,
         #[arg(long)]
         price_sheet: Option<PathBuf>,
         #[arg(long)]
@@ -277,7 +348,7 @@ enum Command {
         file: Option<PathBuf>,
         /// Special-token handling (`default`, `ordinary-only`, or `allow-all`).
         #[arg(long, value_enum, default_value = "default")]
-        special: lexcount::SpecialTokens,
+        special: CliSpecialTokens,
     },
     /// High-bandwidth, low-energy adaptive stratified token estimation (<1% empirical 95% CI, exact fallback on small inputs).
     Estimate {
@@ -293,9 +364,15 @@ enum Command {
         /// Sample window size in UTF-8 bytes (default `1024`).
         #[arg(long, default_value_t = 1024)]
         window_bytes: usize,
+        /// Minimum strata to evaluate before early stopping (default `32`, clamped to `--max-strata`).
+        #[arg(long)]
+        min_strata: Option<usize>,
         /// Maximum strata to evaluate before stopping (default `1024`).
         #[arg(long, default_value_t = 1024)]
         max_strata: usize,
+        /// Maximum fraction of document bytes to sample before exact fallback (default `0.25`).
+        #[arg(long, default_value_t = 0.25)]
+        max_sample_fraction: f64,
     },
     /// Return UTF-8 `[start, end]` byte spans for every token. Omit text to read --file or stdin.
     TokenSpans {
@@ -327,7 +404,7 @@ enum Command {
         model: String,
         file: PathBuf,
         #[arg(long, value_enum, default_value = "auto")]
-        detail: Detail,
+        detail: CliDetail,
     },
     /// Calculate image tokens from dimensions directly.
     Dimensions {
@@ -335,7 +412,7 @@ enum Command {
         width: u32,
         height: u32,
         #[arg(long, value_enum, default_value = "auto")]
-        detail: Detail,
+        detail: CliDetail,
     },
     /// Count audio from PCM sample frames and sample rate.
     Audio {
@@ -343,7 +420,7 @@ enum Command {
         frames: u64,
         sample_rate: u32,
         #[arg(value_enum)]
-        direction: AudioDirection,
+        direction: CliAudioDirection,
         #[arg(long)]
         allow_resample: bool,
     },
@@ -352,7 +429,7 @@ enum Command {
         model: String,
         file: PathBuf,
         #[arg(value_enum)]
-        direction: AudioDirection,
+        direction: CliAudioDirection,
         #[arg(long)]
         allow_resample: bool,
     },
@@ -367,14 +444,14 @@ enum Command {
         #[arg(long)]
         height: Option<u32>,
         #[arg(long, value_enum, default_value = "auto")]
-        detail: Detail,
+        detail: CliDetail,
     },
     /// Count audio from a WAV file.
     Wav {
         model: String,
         file: PathBuf,
         #[arg(value_enum)]
-        direction: AudioDirection,
+        direction: CliAudioDirection,
     },
     /// Estimate a native PDF input using the model’s default processing rule.
     Pdf { model: String, file: PathBuf },
@@ -441,6 +518,8 @@ fn print_raw_or_json(value: &Value, raw: bool) -> Result<(), Box<dyn std::error:
             .get("tokens")
             .or_else(|| value.get("total"))
             .or_else(|| value.get("total_tokens"))
+            .or_else(|| value.get("total_input_tokens"))
+            .or_else(|| value.get("count").and_then(|c| c.get("total")))
             .and_then(|v| v.as_u64())
         {
             println!("{n}");
@@ -450,7 +529,17 @@ fn print_raw_or_json(value: &Value, raw: bool) -> Result<(), Box<dyn std::error:
             println!("{s}");
             return Ok(());
         }
-        if let Some(b) = value.get("fits").and_then(|v| v.as_bool()) {
+        if let Some(fits) = value.get("fits") {
+            if let Some(b) = fits.as_bool() {
+                println!("{b}");
+                return Ok(());
+            }
+            if fits.is_null() {
+                println!("unknown");
+                return Ok(());
+            }
+        }
+        if let Some(b) = value.get("verified").and_then(|v| v.as_bool()) {
             println!("{b}");
             return Ok(());
         }
@@ -483,11 +572,15 @@ fn main() -> std::process::ExitCode {
 
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     let cli = Cli::parse();
-    let explicit_cache = cli.cache.clone().or_else(|| {
-        std::env::var_os("LEXCOUNT_CACHE")
-            .filter(|v| !v.is_empty())
-            .map(PathBuf::from)
-    });
+    let explicit_cache = cli
+        .cache
+        .clone()
+        .filter(|p| !p.as_os_str().is_empty())
+        .or_else(|| {
+            std::env::var_os("LEXCOUNT_CACHE")
+                .filter(|v| !v.is_empty())
+                .map(PathBuf::from)
+        });
     let count_cache = explicit_cache
         .clone()
         .or_else(|| default_cache_dir().filter(|p| p.is_dir()));
@@ -642,7 +735,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 TrimOptions {
                     max_tokens: budget,
                     reserved_output,
-                    strategy,
+                    strategy: strategy.into(),
                     preserve_tool_pairs: !allow_split_tool_pairs,
                     truncate_last,
                 },
@@ -679,7 +772,6 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             sort_cost,
             only_fitting,
         } => {
-            let content = input_text_or_file(text, file)?;
             let custom_sheet = price_sheet.map(PriceSheet::from_file).transpose()?;
             let counters: Vec<Counter> = model_csv
                 .split(',')
@@ -690,6 +782,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             if counters.is_empty() {
                 return Err("at least one model ID is required".into());
             }
+            let content = input_text_or_file(text, file)?;
             let rows = lexcount::compare_text(
                 &counters,
                 &content,
@@ -708,8 +801,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             serde_json::to_value(rows)?
         }
         Command::TextBatch { model, file } => {
+            let counter = prepare(&model)?;
             let values: Vec<String> = read_json_input(file)?;
-            serde_json::to_value(prepare(&model)?.text_batch(&values)?)?
+            serde_json::to_value(counter.text_batch(&values)?)?
         }
         Command::Fits {
             model,
@@ -717,8 +811,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             file,
             budget,
         } => {
-            let content = input_text_or_file(text, file)?;
             let counter = prepare(&model)?;
+            let content = input_text_or_file(text, file)?;
             let fits = counter.fits(&content, budget)?;
             serde_json::json!({
                 "model": counter.model().id,
@@ -732,8 +826,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             file,
             budget,
         } => {
-            let content = input_text_or_file(text, file)?;
             let counter = prepare(&model)?;
+            let content = input_text_or_file(text, file)?;
             let truncated = counter.truncate(&content, budget)?;
             serde_json::json!({
                 "model": counter.model().id,
@@ -749,8 +843,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             overlap,
             boundary,
         } => {
-            let content = input_text_or_file(text, file)?;
             let counter = prepare(&model)?;
+            let content = input_text_or_file(text, file)?;
             let chunks = counter.chunk_with(
                 &content,
                 ChunkOptions {
@@ -775,6 +869,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         Command::Cost {
             model,
+            file,
             price_sheet,
             input,
             output,
@@ -792,9 +887,14 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 || cache_write.is_some()
                 || input_audio.is_some()
                 || output_audio.is_some()
-                || reasoning.is_some()
-                || batch;
-            let usage: Usage = if has_flags {
+                || reasoning.is_some();
+            let mut usage: Usage = if has_flags {
+                if file.is_some() {
+                    return Err(
+                        "cannot combine --file with scalar usage flags (--input/--output/...)"
+                            .into(),
+                    );
+                }
                 Usage {
                     input: input.unwrap_or(0),
                     output: output.unwrap_or(0),
@@ -806,8 +906,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     batch,
                 }
             } else {
-                serde_json::from_reader(io::stdin().lock())?
+                read_json_input(file)?
             };
+            if batch {
+                usage.batch = true;
+            }
             serde_json::to_value(
                 sheet
                     .as_ref()
@@ -828,8 +931,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             file,
             special,
         } => {
-            let input = input_text_or_file(text, file)?;
             let counter = prepare(&model)?;
+            let input = input_text_or_file(text, file)?;
+            let special: lexcount::SpecialTokens = special.into();
             let res = if special == lexcount::SpecialTokens::Default {
                 counter.text(&input)?
             } else {
@@ -843,14 +947,28 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             file,
             max_error,
             window_bytes,
+            min_strata,
             max_strata,
+            max_sample_fraction,
         } => {
             let counter = prepare(&model)?;
+            let default_opts = lexcount::SampleOptions::default();
+            let effective_min = match min_strata {
+                Some(m) if m > max_strata => {
+                    return Err(format!(
+                        "--min-strata ({m}) cannot exceed --max-strata ({max_strata})"
+                    )
+                    .into());
+                }
+                Some(m) => m,
+                None => default_opts.min_strata.min(max_strata),
+            };
             let opts = lexcount::SampleOptions {
                 max_relative_error: max_error,
                 window_bytes,
+                min_strata: effective_min,
                 max_strata,
-                ..Default::default()
+                max_sample_fraction,
             };
             let res = match file {
                 Some(path) => counter.estimate_file_sampled(&path, opts)?,
@@ -881,13 +999,13 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             model,
             file,
             detail,
-        } => serde_json::to_value(prepare(&model)?.image_file(file, detail)?)?,
+        } => serde_json::to_value(prepare(&model)?.image_file(file, detail.into())?)?,
         Command::Dimensions {
             model,
             width,
             height,
             detail,
-        } => serde_json::to_value(prepare(&model)?.image(width, height, detail)?)?,
+        } => serde_json::to_value(prepare(&model)?.image(width, height, detail.into())?)?,
         Command::Audio {
             model,
             frames,
@@ -897,7 +1015,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         } => serde_json::to_value(prepare(&model)?.audio_resampled(
             frames,
             sample_rate,
-            direction,
+            direction.into(),
             allow_resample,
         )?)?,
         Command::AudioFile {
@@ -905,7 +1023,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             file,
             direction,
             allow_resample,
-        } => serde_json::to_value(prepare(&model)?.audio_file(file, direction, allow_resample)?)?,
+        } => serde_json::to_value(prepare(&model)?.audio_file(
+            file,
+            direction.into(),
+            allow_resample,
+        )?)?,
         Command::Video {
             model,
             duration_ms,
@@ -918,22 +1040,57 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             fps,
             width,
             height,
-            detail,
+            detail.into(),
         )?)?,
         Command::Wav {
             model,
             file,
             direction,
-        } => serde_json::to_value(prepare(&model)?.wav_file(file, direction)?)?,
+        } => serde_json::to_value(prepare(&model)?.wav_file(file, direction.into())?)?,
         Command::Pdf { model, file } => serde_json::to_value(prepare(&model)?.pdf_file(file)?)?,
     };
     print_raw_or_json(&result, cli.raw)
 }
 
+fn has_anthropic_specific_markers(value: &Value) -> bool {
+    if value
+        .get("tools")
+        .and_then(|v| v.as_array())
+        .is_some_and(|arr| arr.iter().any(|t| t.get("input_schema").is_some()))
+    {
+        return true;
+    }
+    if value.get("system").is_some_and(|s| s.is_string()) {
+        return true;
+    }
+    if value
+        .get("messages")
+        .and_then(|v| v.as_array())
+        .is_some_and(|msgs| {
+            msgs.iter().any(|m| {
+                m.get("content")
+                    .and_then(|c| c.as_array())
+                    .is_some_and(|parts| {
+                        parts.iter().any(|p| {
+                            matches!(
+                                p.get("type").and_then(|t| t.as_str()),
+                                Some("tool_use" | "tool_result" | "thinking")
+                            )
+                        })
+                    })
+            })
+        })
+    {
+        return true;
+    }
+    false
+}
+
 /// Convert canonical, OpenAI Chat, Anthropic Messages, or Gemini JSON into a canonical [`Request`]
 /// so `lexcount profile` works directly on real provider API payloads.
 fn parse_profile_request(value: &Value) -> Result<Request, lexcount::Error> {
-    if let Ok(req) = serde_json::from_value::<Request>(value.clone())
+    if !has_anthropic_specific_markers(value)
+        && let Ok(req) = serde_json::from_value::<Request>(value.clone())
         && (!req.messages.is_empty() || req.system.is_some())
     {
         return Ok(req);
@@ -1019,7 +1176,7 @@ fn parse_profile_request(value: &Value) -> Result<Request, lexcount::Error> {
             system: (!system.is_empty()).then_some(system),
             messages,
             tools,
-            response_format: None,
+            response_format: value.get("response_format").cloned(),
         });
     }
     // OpenAI Chat or Anthropic Messages payload
@@ -1176,7 +1333,7 @@ fn parse_profile_request(value: &Value) -> Result<Request, lexcount::Error> {
             system: (!system.is_empty()).then_some(system),
             messages,
             tools,
-            response_format: None,
+            response_format: value.get("response_format").cloned(),
         });
     }
     Err(lexcount::Error::Invalid(
@@ -1292,14 +1449,15 @@ fn count_jsonl_payload(
         return Ok(counter.openai_responses(&req)?.total);
     }
     // Check Anthropic Messages before canonical `Request` so Anthropic `tools[*].input_schema` is preserved,
-    // unless the payload clearly uses OpenAI Chat roles (`system`/`developer`/`tool`) or `tools[*].function`.
-    if counter.model().provider == "anthropic"
+    // including cross-provider `--override-model` migration runs.
+    if (counter.model().provider == "anthropic" || has_anthropic_specific_markers(payload))
         && !is_canonical_request_shape(payload)
         && let Ok(req) = serde_json::from_value::<lexcount::AnthropicMessages>(payload.clone())
     {
         return Ok(counter.anthropic_messages(&req)?.tokens);
     }
-    if let Ok(req) = serde_json::from_value::<lexcount::Request>(payload.clone())
+    if !has_anthropic_specific_markers(payload)
+        && let Ok(req) = serde_json::from_value::<lexcount::Request>(payload.clone())
         && (!req.messages.is_empty() || req.system.is_some())
     {
         return Ok(counter.count_request(&req)?.total);
@@ -1506,8 +1664,18 @@ fn run_batch_jsonl(
         }
         if failed_items > 0 {
             obj.insert("failed_items".into(), Value::from(failed_items));
-            obj.insert("errors".into(), serde_json::to_value(errors)?);
+            obj.insert("errors".into(), serde_json::to_value(&errors)?);
         }
+    }
+    if items == 0 && failed_items > 0 {
+        return Err(format!(
+            "all {failed_items} JSONL rows failed (first error: {})",
+            errors
+                .first()
+                .map(String::as_str)
+                .unwrap_or("unknown error")
+        )
+        .into());
     }
     Ok(report)
 }

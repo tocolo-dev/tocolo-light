@@ -1173,7 +1173,7 @@ The quick brown fox jumps over the lazy dog while benchmarking tokenization thro
         .unwrap();
     assert!(!sampled.exact_fallback);
     assert_eq!(sampled.quality, Quality::Estimate);
-    assert!(sampled.sampled_bytes < large.len() / 4);
+    assert!(sampled.sampled_bytes < (large.len() / 4) as u64);
     assert!(sampled.lower_bound_95 <= sampled.tokens && sampled.tokens <= sampled.upper_bound_95);
     let rel_err = (sampled.tokens as f64 - exact as f64).abs() / (exact as f64);
     assert!(
@@ -1268,8 +1268,8 @@ The quick brown fox jumps over the lazy dog while benchmarking tokenization thro
             .estimate_file_sampled(&large_file, SampleOptions::default())
             .unwrap();
         assert!(!f_est.exact_fallback, "{name} should sample large file");
-        assert_eq!(f_est.total_bytes, large.len());
-        assert!(f_est.sampled_bytes < large.len() / 4);
+        assert_eq!(f_est.total_bytes, large.len() as u64);
+        assert!(f_est.sampled_bytes < (large.len() / 4) as u64);
         assert!(f_est.lower_bound_95 <= f_est.tokens && f_est.tokens <= f_est.upper_bound_95);
         let f_err = (f_est.tokens as f64 - expected as f64).abs() / (expected as f64);
         assert!(
@@ -2520,4 +2520,45 @@ fn pre_v2_wave1_safety_and_parser_regressions() {
         );
         assert!(matches!(err, Err(lexcount::Error::Artifact(_))));
     }
+}
+
+#[test]
+fn pre_v2_wave2_api_traits_and_generics() {
+    let c = Counter::new("gpt-4o", Options::default()).unwrap();
+    assert!(format!("{c:?}").contains("gpt-4o"));
+    let s = c.stream();
+    assert!(format!("{s:?}").contains("gpt-4o"));
+    let os = c.stream_owned();
+    assert!(format!("{os:?}").contains("gpt-4o"));
+    let tmp = tempfile::tempdir().unwrap();
+    let pool = lexcount::CounterPool::new(tmp.path());
+    assert!(format!("{pool:?}").contains("CounterPool"));
+    let models = vec!["gpt-4o".to_string()];
+    pool.preload(&models, true).unwrap();
+    let cmp = pool
+        .compare_text(
+            &models,
+            "hello world",
+            true,
+            lexcount::CompareOptions::default(),
+        )
+        .unwrap();
+    assert_eq!(cmp.len(), 1);
+    assert_eq!(cmp[0].tokens, 2);
+
+    assert!(lexcount::TrimOptions::default().preserve_tool_pairs);
+    assert_eq!(lexcount::BatchOrder::default(), lexcount::BatchOrder::Input);
+    assert_eq!(
+        lexcount::ChunkOptions::default().boundary,
+        lexcount::ChunkBoundary::Token
+    );
+    assert_eq!(Options::default(), Options::default());
+
+    let f = tmp.path().join("sample.txt");
+    std::fs::write(&f, "hello world").unwrap();
+    let est = c
+        .estimate_file_sampled(&f, lexcount::SampleOptions::default())
+        .unwrap();
+    assert_eq!(est.total_bytes, 11u64);
+    assert_eq!(est.tokens, 2);
 }

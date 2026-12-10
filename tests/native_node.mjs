@@ -189,7 +189,14 @@ assert.equal(stream.tokens(), 2);
 assert.equal(stream.stats().chunk_count, 2);
 assert.ok(stream.cost().total_usd.startsWith('0.'));
 assert.ok(stream.cost(null).total_usd.startsWith('0.'));
+assert.ok(stream.costWithInput(1000).total_usd.startsWith('0.'));
 assert.equal(stream.finish().tokens, 2);
+stream.reset();
+assert.equal(stream.tokens(), 0);
+stream.pushBytes(new Uint8Array([0xf0, 0x9f]));
+assert.ok(stream.pushBytes(new Uint8Array([0x9a, 0x80])) >= 1);
+assert.throws(() => stream.cost({ source: 'bad', models: { 'gpt-4o': { input: Number.NaN } } }), RangeError);
+assert.throws(() => chat.video(1.5), RangeError);
 stream.close();
 assert.throws(() => stream.tokens(), /closed/);
 assert.equal(chat.pdfBytes(readFileSync(fixture('two-pages.pdf'))).pages, 2);
@@ -256,6 +263,10 @@ assert.deepEqual(media.wavBytes(readFileSync(fixture('silence.wav')),'input'),me
 media.close();
 
 const pool = new CounterPool(process.env.LEXCOUNT_TEST_CACHE ?? '.');
+pool.preload(['gpt-4o'], { exactText: true });
+assert.equal(pool.len(), 0);
+assert.equal(pool.evict('gpt-4o'), false);
+pool.clear();
 const pooled = pool.open('gpt-4o',{exactText:true});
 assert.deepEqual(pooled.tokenSpans('hello world'), [[0, 5], [5, 11]]);
 assert.equal(pooled.fits('hello world', 2), true);

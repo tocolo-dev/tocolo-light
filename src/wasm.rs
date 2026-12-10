@@ -1,4 +1,4 @@
-//! Synchronous WebAssembly bindings with full feature parity. The host owns artifact storage.
+//! Synchronous WebAssembly bindings for browser and edge JS runtimes. The host owns artifact storage.
 use crate::{
     AudioDirection, BatchOrder, BatchPlanner, ChatRequest, ChunkOptions, Counter, CustomFormat,
     Detail, ModelLimits, Options, OwnedStreamCounter, PriceSheet, Request, ResponsesRequest,
@@ -28,6 +28,18 @@ fn parse_u64(v: JsValue, name: &str) -> Result<u64, JsError> {
             "{name} must be a non-negative safe integer or u64 BigInt"
         ))
     })
+}
+
+fn parse_u32(v: JsValue, name: &str) -> Result<u32, JsError> {
+    let n = parse_u64(v, name)?;
+    u32::try_from(n).map_err(|_| JsError::new(&format!("{name} must fit in u32 (0..=4294967295)")))
+}
+
+fn parse_opt_u32(v: JsValue, name: &str) -> Result<Option<u32>, JsError> {
+    if v.is_null() || v.is_undefined() {
+        return Ok(None);
+    }
+    parse_u32(v, name).map(Some)
 }
 
 /// Deserialize a JSON integer (`u64` or `u128`) or decimal string as `u128`.
@@ -233,6 +245,21 @@ impl WasmCounter {
         WasmStreamCounter(self.0.stream_owned())
     }
 
+    #[wasm_bindgen(js_name = textJson)]
+    pub fn text_json(&self, text: &str) -> Result<String, JsError> {
+        serde_json::to_string(&self.0.text(text).map_err(error)?).map_err(error)
+    }
+
+    #[wasm_bindgen(js_name = infoJson)]
+    pub fn info_json(&self) -> Result<String, JsError> {
+        serde_json::to_string(&serde_json::json!({
+            "model": self.0.model().id,
+            "quality": self.0.text_quality(),
+            "method": self.0.text_method(),
+        }))
+        .map_err(error)
+    }
+
     #[wasm_bindgen(js_name = textTokens)]
     pub fn text_tokens(&self, text: &str) -> Result<u64, JsError> {
         self.0.text_tokens(text).map_err(error)
@@ -260,8 +287,12 @@ impl WasmCounter {
 
     #[wasm_bindgen(js_name = textWithSpecialJson)]
     pub fn text_with_special_json(&self, text: &str, special: &str) -> Result<String, JsError> {
-        let mode: crate::SpecialTokens =
-            serde_json::from_str(&format!("\"{special}\"")).map_err(error)?;
+        let mode = match special {
+            "default" => crate::SpecialTokens::Default,
+            "ordinary_only" => crate::SpecialTokens::OrdinaryOnly,
+            "allow_all" => crate::SpecialTokens::AllowAll,
+            other => return Err(JsError::new(&format!("invalid special mode: {other}"))),
+        };
         let count = self.0.text_with_special(text, mode).map_err(error)?;
         serde_json::to_string(&count).map_err(error)
     }
@@ -416,10 +447,12 @@ impl WasmCounter {
     #[wasm_bindgen(js_name = imageJson)]
     pub fn image_json(
         &self,
-        width: u32,
-        height: u32,
+        width: JsValue,
+        height: JsValue,
         detail: Option<String>,
     ) -> Result<String, JsError> {
+        let width = parse_u32(width, "width")?;
+        let height = parse_u32(height, "height")?;
         let detail = parse_detail(detail.as_deref())?;
         serde_json::to_string(&self.0.image(width, height, detail).map_err(error)?).map_err(error)
     }
@@ -439,11 +472,12 @@ impl WasmCounter {
     pub fn audio_json(
         &self,
         frames: JsValue,
-        sample_rate: u32,
+        sample_rate: JsValue,
         direction: &str,
         allow_resample: bool,
     ) -> Result<String, JsError> {
         let frames = parse_u64(frames, "frames")?;
+        let sample_rate = parse_u32(sample_rate, "sample_rate")?;
         let dir = parse_direction(direction)?;
         serde_json::to_string(
             &self
@@ -482,11 +516,13 @@ impl WasmCounter {
         &self,
         duration_ms: JsValue,
         fps: Option<f64>,
-        width: Option<u32>,
-        height: Option<u32>,
+        width: JsValue,
+        height: JsValue,
         detail: Option<String>,
     ) -> Result<String, JsError> {
         let duration_ms = parse_u64(duration_ms, "duration_ms")?;
+        let width = parse_opt_u32(width, "width")?;
+        let height = parse_opt_u32(height, "height")?;
         let detail = parse_detail(detail.as_deref())?;
         serde_json::to_string(
             &self
@@ -649,18 +685,40 @@ impl WasmStreamCounter {
         self.0.push(delta).map_err(error)
     }
 
+    #[wasm_bindgen(js_name = pushBytes)]
+    pub fn push_bytes(&mut self, bytes: &[u8]) -> Result<u64, JsError> {
+        self.0.push_bytes(bytes).map_err(error)
+    }
+
+    pub fn reset(&mut self) {
+        self.0.reset();
+    }
+
     pub fn tokens(&self) -> Result<u64, JsError> {
         self.0.tokens().map_err(error)
     }
 
     #[wasm_bindgen(js_name = totalBytes)]
     pub fn total_bytes(&self) -> u64 {
-        self.0.total_bytes_u64()
+        self.0.total_bytes()
     }
 
     #[wasm_bindgen(js_name = chunkCount)]
     pub fn chunk_count(&self) -> u64 {
-        self.0.chunk_count_u64()
+        self.0.chunk_count()
+    }
+
+    #[wasm_bindgen(js_name = statsJson)]
+    pub fn stats_json(&self) -> Result<String, JsError> {
+        let count = self.0.snapshot().map_err(error)?;
+        serde_json::to_string(&serde_json::json!({
+            "tokens": count.tokens,
+            "quality": count.quality,
+            "method": count.method,
+            "total_bytes": self.0.total_bytes(),
+            "chunk_count": self.0.chunk_count(),
+        }))
+        .map_err(error)
     }
 
     #[wasm_bindgen(js_name = costJson)]
@@ -672,6 +730,27 @@ impl WasmStreamCounter {
             .map_err(error)?;
         serde_json::to_string(&self.0.estimate_output_cost(sheet.as_ref()).map_err(error)?)
             .map_err(error)
+    }
+
+    #[wasm_bindgen(js_name = costWithInputJson)]
+    pub fn cost_with_input_json(
+        &self,
+        input_tokens: JsValue,
+        prices_json: Option<String>,
+    ) -> Result<String, JsError> {
+        let input_tokens = parse_u64(input_tokens, "input_tokens")?;
+        let sheet: Option<PriceSheet> = prices_json
+            .as_deref()
+            .map(PriceSheet::from_json)
+            .transpose()
+            .map_err(error)?;
+        serde_json::to_string(
+            &self
+                .0
+                .estimate_cost_with_input(input_tokens, sheet.as_ref())
+                .map_err(error)?,
+        )
+        .map_err(error)
     }
 
     #[wasm_bindgen(js_name = finishJson)]

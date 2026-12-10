@@ -41,6 +41,7 @@ pub struct ChatMessage {
 }
 
 /// Content field of a [`ChatMessage`] (plain text or multimodal parts).
+#[non_exhaustive]
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(untagged)]
 pub enum ChatContent {
@@ -51,6 +52,7 @@ pub enum ChatContent {
 }
 
 /// One typed multimodal content part in an OpenAI [`ChatMessage`].
+#[non_exhaustive]
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ChatPart {
@@ -112,8 +114,9 @@ pub struct OpenAiFunctionCall {
 }
 
 /// OpenAI function tool wrapper (`{"type": "function", "function": ...}`).
+#[non_exhaustive]
 #[derive(Debug, Clone, Deserialize, Serialize)]
-#[serde(tag = "type", rename_all = "lowercase", deny_unknown_fields)]
+#[serde(tag = "type", rename_all = "lowercase")]
 pub enum FunctionTool {
     /// Function declaration tool.
     Function {
@@ -152,6 +155,7 @@ pub struct ResponsesRequest {
 }
 
 /// Input field of an OpenAI [`ResponsesRequest`].
+#[non_exhaustive]
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(untagged)]
 pub enum ResponsesInput {
@@ -162,6 +166,7 @@ pub enum ResponsesInput {
 }
 
 /// One item in [`ResponsesInput::Items`].
+#[non_exhaustive]
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(untagged)]
 pub enum ResponsesItem {
@@ -197,6 +202,7 @@ pub enum ResponsesItem {
 }
 
 /// Content field of a [`ResponsesItem::Message`].
+#[non_exhaustive]
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(untagged)]
 pub enum ResponsesContent {
@@ -207,6 +213,7 @@ pub enum ResponsesContent {
 }
 
 /// One typed content part in a Responses API message.
+#[non_exhaustive]
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ResponsesPart {

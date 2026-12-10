@@ -117,7 +117,7 @@ pub enum Error {
 }
 
 /// Configuration options for [`Counter::new`].
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Options<'a> {
     /// Directory containing verified tokenizer artifacts named by SHA-256.
     pub cache: Option<&'a Path>,
@@ -126,6 +126,7 @@ pub struct Options<'a> {
 }
 
 /// Epistemic fidelity tier reported alongside every token count.
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum Quality {
@@ -149,8 +150,8 @@ impl std::fmt::Display for Quality {
 
 /// Controls how special or added control tokens appearing literally in user text
 /// (such as `<|endoftext|>`, `<|im_start|>`, or `<bos>`) are counted.
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "cli", derive(clap::ValueEnum))]
 #[serde(rename_all = "snake_case")]
 pub enum SpecialTokens {
     /// Follow each tokenizer family's upstream SDK default: ordinary encoding for OpenAI
@@ -166,6 +167,7 @@ pub enum SpecialTokens {
 }
 
 /// Token count result annotated with fidelity [`Quality`] and counting `method`.
+#[non_exhaustive]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Count {
     /// Number of tokens counted.
@@ -257,6 +259,16 @@ pub struct Counter {
     engine: Arc<Engine>,
     quality: Quality,
     method: String,
+}
+
+impl std::fmt::Debug for Counter {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Counter")
+            .field("model", &self.model.id)
+            .field("quality", &self.quality)
+            .field("method", &self.method)
+            .finish()
+    }
 }
 #[cfg(feature = "fs")]
 pub(crate) fn open_regular_nofollow(path: &Path) -> std::io::Result<fs::File> {

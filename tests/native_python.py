@@ -212,7 +212,18 @@ with Counter("gpt-4o") as c:
         stats = stream.stats()
         assert stats["tokens"] == 2 and stats["chunk_count"] == 2 and stats["total_bytes"] == 11
         assert stream.cost()["total_usd"].startswith("0.")
+        assert stream.cost_with_input(1000)["total_usd"].startswith("0.")
         assert stream.finish()["tokens"] == 2
+        stream.reset()
+        assert stream.tokens() == 0
+        emoji = "🚀".encode()
+        stream.push_bytes(emoji[:2])
+        assert stream.push_bytes(emoji[2:]) >= 1
+    try:
+        c.estimate_sampled("hello world", max_relative_error=float("nan"))
+        raise AssertionError("expected allow_nan=False rejection")
+    except ValueError:
+        pass
     try:
         stream.tokens()
         raise AssertionError("expected closed stream error")

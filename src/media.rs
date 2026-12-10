@@ -4,8 +4,8 @@ use serde::{Deserialize, Serialize};
 use std::path::Path;
 
 /// Image detail / resolution setting for multimodal vision sizing formulas.
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "cli", derive(clap::ValueEnum))]
 #[serde(rename_all = "lowercase")]
 pub enum Detail {
     /// Model-default detail setting.
@@ -95,14 +95,15 @@ fn openai_patches(w: u64, h: u64, kind: Vision, detail: Detail) -> Result<u64, E
 }
 
 /// Native PDF token breakdown returned by [`Counter::pdf_bytes`] and [`Counter::pdf_file`].
-#[derive(Debug, Serialize)]
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct PdfCount {
     /// Total estimated or formula tokens (selectable text plus visual page allowance).
     pub tokens: u64,
     /// Fidelity tier (`Formula` for page-only rules, `Estimate` for text+vision rules).
     pub quality: Quality,
     /// Number of pages in the PDF.
-    pub pages: usize,
+    pub pages: u64,
     /// Count of locally extracted selectable text, or `None` for page-only PDF rules.
     pub extracted_text: Option<Count>,
     /// Per-page visual token allowance summed across all pages.
@@ -235,15 +236,6 @@ impl Counter {
                 let tiles = patches(w, h, 336).clamp(1, 16);
                 (tiles + 1) * 144
             }
-            GemmaVision => {
-                // Gemma 3 encodes an 896x896 base image as 256 tokens (plus pan-and-scan crops at High).
-                if detail == Detail::High && w.max(h) > 896 {
-                    let crops = patches(w, h, 896).clamp(1, 4);
-                    (crops + 1) * 256
-                } else {
-                    256
-                }
-            }
             Gemma4 => {
                 // Gemma 4 UnifiedImageProcessor: patch_size=16, pooling_kernel_size=3 (48px merged stride),
                 // aspect-ratio preserving resize bounded by max_soft_tokens (70/280/560/1120) + 2 (<|image>, <image|>).
@@ -343,7 +335,7 @@ impl Counter {
             let visual = 258 * pages.len() as u64;
             return Ok(PdfCount {
                 tokens: visual,
-                pages: pages.len(),
+                pages: pages.len() as u64,
                 extracted_text: None,
                 visual_allowance: visual,
                 quality: Quality::Formula,
@@ -363,7 +355,7 @@ impl Counter {
         Ok(PdfCount {
             tokens: text.tokens + visual,
             quality: Quality::Estimate,
-            pages: pages.len(),
+            pages: pages.len() as u64,
             extracted_text: Some(text),
             visual_allowance: visual,
             scanned_warning,
@@ -433,12 +425,6 @@ impl Counter {
             quality: Quality::Estimate,
             method,
         })
-    }
-
-    /// Alias for [`Counter::pdf_bytes`]. Prefer `pdf_bytes` / `pdf_file` for cross-language clarity.
-    #[cfg(feature = "pdf")]
-    pub fn pdf(&self, bytes: &[u8]) -> Result<PdfCount, Error> {
-        self.pdf_bytes(bytes)
     }
 }
 

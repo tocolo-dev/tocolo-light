@@ -527,6 +527,59 @@ pub unsafe extern "C" fn lexcount_v2_pool_open(
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn lexcount_v2_pool_len(
+    pool: *const crate::CounterPool,
+    out: *mut usize,
+) -> *mut c_char {
+    status(trap(|| {
+        let pool = unsafe { aligned_ref(pool, "closed pool")? };
+        let dest = unsafe { aligned_mut(out, "null output")? };
+        *dest = pool.len();
+        Ok(())
+    }))
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn lexcount_v2_pool_preload(
+    pool: *const crate::CounterPool,
+    models_json: *const c_char,
+    strict: u8,
+) -> *mut c_char {
+    status(trap(|| {
+        let pool = unsafe { aligned_ref(pool, "closed pool")? };
+        let models: Vec<String> = serde_json::from_str(unsafe { string(models_json)? })
+            .map_err(|e| Error::Invalid(e.to_string()))?;
+        pool.preload(&models, strict != 0)?;
+        Ok(())
+    }))
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn lexcount_v2_pool_evict(
+    pool: *const crate::CounterPool,
+    id: *const c_char,
+    out_evicted: *mut u8,
+) -> *mut c_char {
+    status(trap(|| {
+        let pool = unsafe { aligned_ref(pool, "closed pool")? };
+        let evicted = pool.evict(unsafe { string(id)? })?;
+        if !out_evicted.is_null() {
+            unsafe { *out_evicted = u8::from(evicted) };
+        }
+        Ok(())
+    }))
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn lexcount_v2_pool_clear(pool: *const crate::CounterPool) -> *mut c_char {
+    status(trap(|| {
+        let pool = unsafe { aligned_ref(pool, "closed pool")? };
+        pool.clear();
+        Ok(())
+    }))
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn lexcount_v2_pool_close(pool: *mut crate::CounterPool) {
     if !pool.is_null() && pool.is_aligned() {
         let _ = catch_unwind(AssertUnwindSafe(|| drop(unsafe { Box::from_raw(pool) })));
@@ -751,6 +804,33 @@ pub unsafe extern "C" fn lexcount_v2_stream_push(
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn lexcount_v2_stream_push_bytes(
+    stream: *mut FfiStream,
+    bytes: *const u8,
+    len: usize,
+    out: *mut u64,
+) -> *mut c_char {
+    status(trap(|| {
+        let stream = unsafe { aligned_ref(stream, "closed stream")? };
+        let dest = unsafe { aligned_mut(out, "null output")? };
+        let raw = unsafe { buffer(bytes, len)? };
+        let mut guard = stream.0.lock().unwrap_or_else(|e| e.into_inner());
+        *dest = guard.push_bytes(raw)?;
+        Ok(())
+    }))
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn lexcount_v2_stream_reset(stream: *mut FfiStream) -> *mut c_char {
+    status(trap(|| {
+        let stream = unsafe { aligned_ref(stream, "closed stream")? };
+        let mut guard = stream.0.lock().unwrap_or_else(|e| e.into_inner());
+        guard.reset();
+        Ok(())
+    }))
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn lexcount_v2_stream_tokens(
     stream: *const FfiStream,
     out: *mut u64,
@@ -774,8 +854,8 @@ pub unsafe extern "C" fn lexcount_v2_stream_stats(stream: *const FfiStream) -> *
             "tokens": count.tokens,
             "quality": count.quality,
             "method": count.method,
-            "total_bytes": guard.total_bytes_u64(),
-            "chunk_count": guard.chunk_count_u64(),
+            "total_bytes": guard.total_bytes(),
+            "chunk_count": guard.chunk_count(),
         }))
     })
 }
@@ -796,7 +876,25 @@ pub unsafe extern "C" fn lexcount_v2_stream_cost(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn lexcount_v2_stream_finish(stream: *const FfiStream) -> *mut c_char {
+pub unsafe extern "C" fn lexcount_v2_stream_cost_with_input(
+    stream: *const FfiStream,
+    input_tokens: u64,
+    prices_json: *const c_char,
+) -> *mut c_char {
+    json_result(|| {
+        let stream = unsafe { aligned_ref(stream, "closed stream")? };
+        let sheet = unsafe { opt_string(prices_json)? }
+            .map(crate::PriceSheet::from_json)
+            .transpose()?;
+        let guard = stream.0.lock().unwrap_or_else(|e| e.into_inner());
+        Ok(json!(
+            guard.estimate_cost_with_input(input_tokens, sheet.as_ref())?
+        ))
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn lexcount_v2_stream_finish(stream: *mut FfiStream) -> *mut c_char {
     json_result(|| {
         let stream = unsafe { aligned_ref(stream, "closed stream")? };
         let mut guard = stream.0.lock().unwrap_or_else(|e| e.into_inner());

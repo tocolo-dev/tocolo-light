@@ -58,6 +58,7 @@ pub(crate) fn memoized_count(
 }
 
 /// Conversation role in a canonical [`Message`].
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Role {
@@ -88,7 +89,8 @@ impl Role {
 }
 
 /// One typed content part inside a [`Message`] or [`Request::system`] block.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ContentPart {
     /// Plain UTF-8 text segment.
@@ -153,7 +155,7 @@ pub enum ContentPart {
 }
 
 /// One assistant-emitted tool/function invocation inside a [`Message`].
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ToolCall {
     /// Optional provider call identifier.
     pub id: Option<String>,
@@ -164,7 +166,7 @@ pub struct ToolCall {
 }
 
 /// Tool/function declaration supplied to the model.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ToolDefinition {
     /// Tool/function name.
     pub name: String,
@@ -175,7 +177,7 @@ pub struct ToolDefinition {
 }
 
 /// One turn in a canonical multi-turn [`Request`].
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Message {
     /// Speaker role.
     pub role: Role,
@@ -195,6 +197,7 @@ pub struct Message {
 
 impl Message {
     /// Construct a plain-text message for the given `role`.
+    #[must_use]
     pub fn text(role: Role, text: impl Into<String>) -> Self {
         Self {
             role,
@@ -208,7 +211,7 @@ impl Message {
 }
 
 /// Canonical, provider-agnostic structured LLM request for [`Counter::count_request`].
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Request {
     /// Optional top-level system prompt content parts.
     pub system: Option<Vec<ContentPart>>,
@@ -222,6 +225,7 @@ pub struct Request {
 }
 
 /// Per-category token breakdown of a structured request.
+#[non_exhaustive]
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CountBreakdown {
     /// Tokens from plain text content.
@@ -278,7 +282,8 @@ pub(crate) fn add_tokens(acc: &mut u64, delta: u64) -> Result<(), Error> {
 }
 
 /// Detailed result returned by [`Counter::count_request`] and provider `*_detailed` adapters.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RequestCount {
     /// Total tokens across all categories.
     pub total: u64,

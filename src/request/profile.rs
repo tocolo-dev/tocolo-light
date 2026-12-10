@@ -7,7 +7,8 @@ const USD_SCALE: u128 = 1_000_000_000_000;
 
 /// Token and cost attribution for one logical section of a structured request
 /// (system prompt, individual message, tool definition, response schema, or framing).
-#[derive(Clone, Debug, Serialize)]
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct SectionProfile {
     /// Human-readable identifier (e.g., `"system"`, `"message[0]:user"`, `"tool:search"`,
     /// `"response_format"`, `"framing"`).
@@ -32,7 +33,8 @@ pub struct SectionProfile {
 }
 
 /// Detailed request token and cost profile with per-section attribution and top contributors.
-#[derive(Clone, Debug, Serialize)]
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct RequestProfile {
     /// Canonical model ID.
     pub model: String,

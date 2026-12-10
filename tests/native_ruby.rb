@@ -38,7 +38,13 @@ Lexcount::Counter.open("gpt-4o", exact_text: true) do |c|
     assert(s.push("hello") == 1)
     assert(s.push(" world") == 2)
     assert(s.tokens == 2)
+    assert(s.cost_with_input(1000)["total_usd"].start_with?("0."))
     assert(s.finish["tokens"] == 2)
+    s.reset
+    assert(s.tokens == 0)
+    emoji = "🚀".b
+    s.push_bytes(emoji.byteslice(0, 2))
+    assert(s.push_bytes(emoji.byteslice(2, 2)) >= 1)
   end
 end
 
@@ -55,6 +61,10 @@ Lexcount::Counter.open("gpt-4o", exact_text: true) do |c|
 end
 
 pool = Lexcount::CounterPool.new(".")
+pool.preload(["gpt-4o"], exact_text: true)
+assert(pool.len == 0)
+assert(pool.evict("gpt-4o") == false)
+pool.clear
 pc = pool.open("gpt-4o", exact_text: true)
 assert(pc.text("hello world")["tokens"] == 2)
 assert(pc.text_batch([]) == [])

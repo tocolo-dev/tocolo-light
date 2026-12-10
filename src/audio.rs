@@ -7,7 +7,6 @@ use std::path::Path;
 
 /// Direction of an audio clip relative to the model.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "cli", derive(clap::ValueEnum))]
 #[serde(rename_all = "lowercase")]
 pub enum AudioDirection {
     /// Audio submitted as input to the model.
@@ -18,7 +17,7 @@ pub enum AudioDirection {
 
 /// Model-specific audio token or codec-frame accounting method.
 #[non_exhaustive]
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AudioMethod {
     /// 10 tokens per second.
@@ -88,7 +87,7 @@ pub enum AudioMethod {
 }
 
 /// Supported input and output [`AudioMethod`] rules for a model.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AudioRules {
     /// Input audio accounting method, if supported.
     pub input: Option<AudioMethod>,

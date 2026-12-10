@@ -44,13 +44,20 @@ module Lexcount
           compare: Fiddle::Function.new(lib["lexcount_v2_compare"], [Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
           pool_new: Fiddle::Function.new(lib["lexcount_v2_pool_new"], [Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
           pool_open: Fiddle::Function.new(lib["lexcount_v2_pool_open"], [Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP, -Fiddle::TYPE_CHAR, Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
+          pool_len: Fiddle::Function.new(lib["lexcount_v2_pool_len"], [Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
+          pool_preload: Fiddle::Function.new(lib["lexcount_v2_pool_preload"], [Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP, -Fiddle::TYPE_CHAR], Fiddle::TYPE_VOIDP),
+          pool_evict: Fiddle::Function.new(lib["lexcount_v2_pool_evict"], [Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
+          pool_clear: Fiddle::Function.new(lib["lexcount_v2_pool_clear"], [Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
           pool_compare: Fiddle::Function.new(lib["lexcount_v2_pool_compare"], [Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
           pool_close: Fiddle::Function.new(lib["lexcount_v2_pool_close"], [Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOID),
           stream_new: Fiddle::Function.new(lib["lexcount_v2_stream_new"], [Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
           stream_push: Fiddle::Function.new(lib["lexcount_v2_stream_push"], [Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP, Fiddle::TYPE_SIZE_T, Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
+          stream_push_bytes: Fiddle::Function.new(lib["lexcount_v2_stream_push_bytes"], [Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP, Fiddle::TYPE_SIZE_T, Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
+          stream_reset: Fiddle::Function.new(lib["lexcount_v2_stream_reset"], [Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
           stream_tokens: Fiddle::Function.new(lib["lexcount_v2_stream_tokens"], [Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
           stream_stats: Fiddle::Function.new(lib["lexcount_v2_stream_stats"], [Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
           stream_cost: Fiddle::Function.new(lib["lexcount_v2_stream_cost"], [Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
+          stream_cost_with_input: Fiddle::Function.new(lib["lexcount_v2_stream_cost_with_input"], [Fiddle::TYPE_VOIDP, -Fiddle::TYPE_LONG_LONG, Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
           stream_finish: Fiddle::Function.new(lib["lexcount_v2_stream_finish"], [Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
           stream_close: Fiddle::Function.new(lib["lexcount_v2_stream_close"], [Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOID),
           models: Fiddle::Function.new(lib["lexcount_v2_models"], [], Fiddle::TYPE_VOIDP),
@@ -74,7 +81,8 @@ module Lexcount
              when /mswin|mingw|cygwin/ then "lexcount.dll"
              else "liblexcount.so"
              end
-      File.expand_path("../../../target/release/#{name}", __dir__)
+      local = File.expand_path("../../../target/release/#{name}", __dir__)
+      File.exist?(local) ? local : name
     end
 
     def self.read_json(api, ptr)
@@ -205,6 +213,25 @@ module Lexcount
       end
     end
 
+    def push_bytes(chunk)
+      bytes = chunk.b
+      with_handle do |h|
+        out = Fiddle::Pointer.malloc(8)
+        begin
+          err = @api[:stream_push_bytes].call(h, bytes.empty? ? Fiddle::NULL : Fiddle::Pointer[bytes], bytes.bytesize, out)
+          Native.check_err(@api, err)
+          out[0, 8].unpack1(Native::U64_PACK)
+        ensure
+          Fiddle.free(out)
+        end
+      end
+    end
+
+    def reset
+      with_handle { |h| Native.check_err(@api, @api[:stream_reset].call(h)) }
+      self
+    end
+
     def tokens
       with_handle do |h|
         out = Fiddle::Pointer.malloc(8)
@@ -224,6 +251,13 @@ module Lexcount
     def cost(prices: nil)
       ptr = prices ? Native.cstr(JSON.generate(prices), "prices") : Fiddle::NULL
       with_handle { |h| Native.read_json(@api, @api[:stream_cost].call(h, ptr)) }
+    end
+
+    def cost_with_input(input_tokens, prices: nil)
+      raise Error, "input_tokens must be a non-negative integer" unless input_tokens.is_a?(Integer) && input_tokens >= 0
+
+      ptr = prices ? Native.cstr(JSON.generate(prices), "prices") : Fiddle::NULL
+      with_handle { |h| Native.read_json(@api, @api[:stream_cost_with_input].call(h, input_tokens, ptr)) }
     end
 
     def finish
@@ -548,6 +582,44 @@ module Lexcount
         end
       end
       Counter.new(model, _api: @api, _handle: ptr)
+    end
+
+    def len
+      with_handle do |h|
+        out = Fiddle::Pointer.malloc(Fiddle::SIZEOF_SIZE_T)
+        begin
+          Native.check_err(@api, @api[:pool_len].call(h, out))
+          out[0, Fiddle::SIZEOF_SIZE_T].unpack1(Fiddle::SIZEOF_SIZE_T == 8 ? "Q" : "L")
+        ensure
+          Fiddle.free(out)
+        end
+      end
+    end
+    alias size len
+    alias length len
+
+    def preload(models, exact_text: false)
+      payload = Native.cstr(JSON.generate(models.to_a), "models")
+      with_handle { |h| Native.check_err(@api, @api[:pool_preload].call(h, payload, exact_text ? 1 : 0)) }
+      self
+    end
+
+    def evict(model)
+      m = Native.cstr(model, "model")
+      with_handle do |h|
+        out = Fiddle::Pointer.malloc(1)
+        begin
+          Native.check_err(@api, @api[:pool_evict].call(h, m, out))
+          out[0, 1].unpack1("C") != 0
+        ensure
+          Fiddle.free(out)
+        end
+      end
+    end
+
+    def clear
+      with_handle { |h| Native.check_err(@api, @api[:pool_clear].call(h)) }
+      self
     end
 
     def compare_text(models, text, exact_text: false, output_tokens: 0, cache_read_tokens: 0, batch_pricing: false, sort_by_cost: false, only_fitting: false, prices: nil)

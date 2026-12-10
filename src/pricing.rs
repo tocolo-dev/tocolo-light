@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 /// Long-context rate override applied when total input tokens exceed `threshold`.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ContextTier {
     /// Input token threshold above which this tier applies (`total_input_tokens > threshold`).
@@ -31,7 +31,7 @@ pub struct ContextTier {
 }
 
 /// Per-model token rates in integer microdollars per million tokens.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Rates {
     /// Standard input token rate.
@@ -83,7 +83,7 @@ pub struct Rates {
 }
 
 /// Disjoint token counts billed by [`PriceSheet::estimate`] and [`Counter::estimate_cost`].
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Usage {
     /// Uncached text input tokens.
@@ -106,6 +106,7 @@ pub struct Usage {
 
 impl Usage {
     /// Total input-side tokens used to evaluate long-context threshold tiers.
+    #[must_use]
     pub fn total_input_tokens(&self) -> u64 {
         self.input
             .saturating_add(self.cache_read)
@@ -115,7 +116,7 @@ impl Usage {
 }
 
 /// Collection of per-model [`Rates`] with an explicit provenance label.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PriceSheet {
     /// Human-readable source identifier (e.g. `"contract"` or snapshot hash).
@@ -125,7 +126,8 @@ pub struct PriceSheet {
 }
 
 /// Exact integer-precision USD cost breakdown produced by [`PriceSheet::estimate`].
-#[derive(Clone, Debug, Serialize)]
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct CostEstimate {
     /// Provenance label copied from the [`PriceSheet`].
     pub source: String,
@@ -151,6 +153,7 @@ impl PriceSheet {
     }
 
     /// Create an empty price sheet with the given provenance label.
+    #[must_use]
     pub fn empty(source: impl Into<String>) -> Self {
         Self {
             source: source.into(),
@@ -171,6 +174,7 @@ impl PriceSheet {
     }
 
     /// Insert or override [`Rates`] for `id` and return `self` for chaining.
+    #[must_use]
     pub fn with_model(mut self, id: impl Into<String>, rates: Rates) -> Self {
         self.models.insert(id.into(), rates);
         self

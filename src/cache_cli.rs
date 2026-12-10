@@ -409,10 +409,11 @@ pub fn run(command: CacheCommand, directory: &Path) -> Result<Value, Error> {
                     "no external artifacts found for provider {provider}"
                 )));
             }
-            if installed.is_empty() {
+            if !failed.is_empty() {
                 return Err(Error::Artifact(format!(
-                    "all {} artifacts failed to install for provider {provider}: {}",
+                    "{} of {} artifacts failed to install for provider {provider} (first error: {})",
                     failed.len(),
+                    installed.len() + failed.len(),
                     failed[0]["error"].as_str().unwrap_or("unknown error")
                 )));
             }

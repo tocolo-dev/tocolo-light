@@ -278,6 +278,17 @@ pub struct StreamCounter<'a> {
     state: StreamState,
 }
 
+impl std::fmt::Debug for StreamCounter<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("StreamCounter")
+            .field("model", &self.counter.model().id)
+            .field("total_bytes", &self.state.total_bytes)
+            .field("chunk_count", &self.state.chunk_count)
+            .field("finished", &self.state.finished)
+            .finish()
+    }
+}
+
 impl<'a> StreamCounter<'a> {
     pub(crate) fn new(counter: &'a Counter) -> Self {
         Self {
@@ -304,14 +315,14 @@ impl<'a> StreamCounter<'a> {
 
     /// Total UTF-8 bytes pushed into this stream so far.
     #[must_use]
-    pub fn total_bytes(&self) -> usize {
-        usize::try_from(self.state.total_bytes).unwrap_or(usize::MAX)
+    pub fn total_bytes(&self) -> u64 {
+        self.state.total_bytes
     }
 
     /// Number of non-empty deltas pushed into this stream so far.
     #[must_use]
-    pub fn chunk_count(&self) -> usize {
-        usize::try_from(self.state.chunk_count).unwrap_or(usize::MAX)
+    pub fn chunk_count(&self) -> u64 {
+        self.state.chunk_count
     }
 
     /// Clear all buffered stream state so this counter can be reused for another response.
@@ -353,6 +364,17 @@ pub struct OwnedStreamCounter {
     state: StreamState,
 }
 
+impl std::fmt::Debug for OwnedStreamCounter {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OwnedStreamCounter")
+            .field("model", &self.counter.model().id)
+            .field("total_bytes", &self.state.total_bytes)
+            .field("chunk_count", &self.state.chunk_count)
+            .field("finished", &self.state.finished)
+            .finish()
+    }
+}
+
 impl OwnedStreamCounter {
     pub(crate) fn new(counter: Counter) -> Self {
         Self {
@@ -379,27 +401,13 @@ impl OwnedStreamCounter {
 
     /// Total UTF-8 bytes pushed into this stream so far.
     #[must_use]
-    pub fn total_bytes(&self) -> usize {
-        usize::try_from(self.state.total_bytes).unwrap_or(usize::MAX)
+    pub fn total_bytes(&self) -> u64 {
+        self.state.total_bytes
     }
 
     /// Number of non-empty deltas pushed into this stream so far.
     #[must_use]
-    pub fn chunk_count(&self) -> usize {
-        usize::try_from(self.state.chunk_count).unwrap_or(usize::MAX)
-    }
-
-    /// Total UTF-8 bytes pushed into this stream so far as `u64` (avoids 4 GiB saturation on 32-bit targets).
-    #[cfg(any(feature = "ffi", feature = "wasm", feature = "wasm-slim"))]
-    #[must_use]
-    pub(crate) fn total_bytes_u64(&self) -> u64 {
-        self.state.total_bytes
-    }
-
-    /// Number of non-empty deltas pushed into this stream so far as `u64`.
-    #[cfg(any(feature = "ffi", feature = "wasm", feature = "wasm-slim"))]
-    #[must_use]
-    pub(crate) fn chunk_count_u64(&self) -> u64 {
+    pub fn chunk_count(&self) -> u64 {
         self.state.chunk_count
     }
 
@@ -443,11 +451,13 @@ impl OwnedStreamCounter {
 
 impl Counter {
     /// Start an incremental streaming counter borrowing this counter.
+    #[must_use]
     pub fn stream(&self) -> StreamCounter<'_> {
         StreamCounter::new(self)
     }
 
     /// Start an owned `'static` incremental streaming counter backed by a cheap clone of this counter.
+    #[must_use]
     pub fn stream_owned(&self) -> OwnedStreamCounter {
         OwnedStreamCounter::new(self.clone())
     }

@@ -22,15 +22,22 @@ function native(library = process.env.LEXCOUNT_LIBRARY) {
     counterInfo: lib.func('void *lexcount_v2_counter_info(const void *handle)'),
     poolNew: lib.func('void *lexcount_v2_pool_new(const char *cache, _Out_ void **out)'),
     poolOpen: lib.func('void *lexcount_v2_pool_open(const void *pool, const char *id, uint8_t strict, _Out_ void **out)'),
+    poolLen: lib.func('void *lexcount_v2_pool_len(const void *pool, _Out_ size_t *out)'),
+    poolPreload: lib.func('void *lexcount_v2_pool_preload(const void *pool, const char *models_json, uint8_t exact_text)'),
+    poolEvict: lib.func('void *lexcount_v2_pool_evict(const void *pool, const char *model, _Out_ uint8_t *out_evicted)'),
+    poolClear: lib.func('void *lexcount_v2_pool_clear(const void *pool)'),
     poolCompare: lib.func('void *lexcount_v2_pool_compare(const void *pool, const char *options_json)'),
     poolClose: lib.func('void lexcount_v2_pool_close(void *pool)'),
     compare: lib.func('void *lexcount_v2_compare(const char *options_json)'),
     streamNew: lib.func('void *lexcount_v2_stream_new(const void *handle, _Out_ void **out)'),
     streamPush: lib.func('void *lexcount_v2_stream_push(void *stream, const uint8_t *utf8, size_t len, _Out_ uint64_t *out)'),
+    streamPushBytes: lib.func('void *lexcount_v2_stream_push_bytes(void *stream, const uint8_t *bytes, size_t len, _Out_ uint64_t *out)'),
+    streamReset: lib.func('void *lexcount_v2_stream_reset(void *stream)'),
     streamTokens: lib.func('void *lexcount_v2_stream_tokens(const void *stream, _Out_ uint64_t *out)'),
     streamStats: lib.func('void *lexcount_v2_stream_stats(const void *stream)'),
     streamCost: lib.func('void *lexcount_v2_stream_cost(const void *stream, const char *prices_json)'),
-    streamFinish: lib.func('void *lexcount_v2_stream_finish(const void *stream)'),
+    streamCostWithInput: lib.func('void *lexcount_v2_stream_cost_with_input(const void *stream, uint64_t input_tokens, const char *prices_json)'),
+    streamFinish: lib.func('void *lexcount_v2_stream_finish(void *stream)'),
     streamClose: lib.func('void lexcount_v2_stream_close(void *stream)'),
     count: lib.func('void *lexcount_v2_count(const void *handle, const char *request)'),
     tokens: lib.func('void *lexcount_v2_text_tokens(const void *handle, const uint8_t *text, size_t size, _Out_ uint64_t *tokens)'),
@@ -54,7 +61,23 @@ function safeNumber(v) {
   return n;
 }
 
+function stringifyFinite(value) {
+  return JSON.stringify(value, (_key, v) => {
+    if (typeof v === 'number' && !Number.isFinite(v)) {
+      throw new RangeError('numeric fields must be finite');
+    }
+    return v;
+  });
+}
+
+function assertNonNegSafeInt(value, name) {
+  if (!Number.isSafeInteger(value) || value < 0) {
+    throw new RangeError(`${name} must be a non-negative safe integer`);
+  }
+}
+
 function read(api, pointer) {
+  if (!pointer) throw new Error('lexcount returned NULL');
   let result;
   try {
     result = JSON.parse(koffi.decode(pointer, 'char', -1), (_key, value) => {
@@ -109,7 +132,7 @@ function buildComparePayload(models, extra, {
   };
   if (cache !== undefined && cache !== null) payload.cache = cache;
   if (prices !== undefined && prices !== null) payload.prices = prices;
-  return JSON.stringify(payload);
+  return stringifyFinite(payload);
 }
 export function compareText(models, text, options = {}) {
   const api = native(options.library);
@@ -157,6 +180,28 @@ export class CounterPool {
     const payload = buildComparePayload(models, { request }, options);
     return read(this.#api, this.#api.poolCompare(this.#live(), payload));
   }
+  len() {
+    const out = [0];
+    const err = this.#api.poolLen(this.#live(), out);
+    if (err) read(this.#api, err);
+    return safeNumber(out[0]);
+  }
+  preload(models, { exactText = false } = {}) {
+    const payload = stringifyFinite(Array.from(models));
+    const err = this.#api.poolPreload(this.#live(), payload, Number(Boolean(exactText)));
+    if (err) read(this.#api, err);
+  }
+  evict(model) {
+    if (typeof model !== 'string' || model.includes('\0')) throw new Error('invalid model');
+    const out = [0];
+    const err = this.#api.poolEvict(this.#live(), model, out);
+    if (err) read(this.#api, err);
+    return Boolean(out[0]);
+  }
+  clear() {
+    const err = this.#api.poolClear(this.#live());
+    if (err) read(this.#api, err);
+  }
   close() {
     if (this.#handle) {
       finalizer.unregister(this);
@@ -186,6 +231,17 @@ export class StreamCounter {
     if (err) read(this.#api, err);
     return safeNumber(out[0]);
   }
+  pushBytes(chunk) {
+    if (!(chunk instanceof Uint8Array)) throw new TypeError('expected a Uint8Array');
+    const out = [0];
+    const err = this.#api.streamPushBytes(this.#live(), chunk, chunk.byteLength, out);
+    if (err) read(this.#api, err);
+    return safeNumber(out[0]);
+  }
+  reset() {
+    const err = this.#api.streamReset(this.#live());
+    if (err) read(this.#api, err);
+  }
   tokens() {
     const out = [0];
     const err = this.#api.streamTokens(this.#live(), out);
@@ -196,8 +252,13 @@ export class StreamCounter {
     return read(this.#api, this.#api.streamStats(this.#live()));
   }
   cost(prices) {
-    const json = prices == null ? null : JSON.stringify(prices);
+    const json = prices == null ? null : stringifyFinite(prices);
     return read(this.#api, this.#api.streamCost(this.#live(), json));
+  }
+  costWithInput(inputTokens, prices) {
+    assertNonNegSafeInt(inputTokens, 'inputTokens');
+    const json = prices == null ? null : stringifyFinite(prices);
+    return read(this.#api, this.#api.streamCostWithInput(this.#live(), inputTokens, json));
   }
   finish() {
     return read(this.#api, this.#api.streamFinish(this.#live()));
@@ -330,6 +391,9 @@ export class Counter {
     maxStrata = 1024,
     maxSampleFraction = 0.25,
   } = {}) {
+    assertNonNegSafeInt(windowBytes, 'windowBytes');
+    assertNonNegSafeInt(minStrata, 'minStrata');
+    assertNonNegSafeInt(maxStrata, 'maxStrata');
     return this.count({
       op: 'estimate_sampled',
       text,
@@ -349,6 +413,9 @@ export class Counter {
     maxStrata = 1024,
     maxSampleFraction = 0.25,
   } = {}) {
+    assertNonNegSafeInt(windowBytes, 'windowBytes');
+    assertNonNegSafeInt(minStrata, 'minStrata');
+    assertNonNegSafeInt(maxStrata, 'maxStrata');
     return this.count({
       op: 'estimate_file_sampled',
       path,
@@ -369,6 +436,10 @@ export class Counter {
     maxStrata = 1024,
     maxSampleFraction = 0.25,
   } = {}) {
+    assertNonNegSafeInt(reservedOutput, 'reservedOutput');
+    assertNonNegSafeInt(windowBytes, 'windowBytes');
+    assertNonNegSafeInt(minStrata, 'minStrata');
+    assertNonNegSafeInt(maxStrata, 'maxStrata');
     return this.count({
       op: 'check_context_sampled',
       text,
@@ -405,6 +476,8 @@ export class Counter {
   countRequestsBatch(requests) { return this.count({op: 'count_requests_batch', requests: Array.from(requests)}); }
   tokenSpans(text) { return this.count({op: 'token_spans', text}); }
   trimRequest(request, { maxTokens, reservedOutput = 0, strategy = 'drop_oldest', preserveToolPairs = true, truncateLast = false }) {
+    assertNonNegSafeInt(maxTokens, 'maxTokens');
+    assertNonNegSafeInt(reservedOutput, 'reservedOutput');
     return this.count({
       op: 'trim_request',
       request,
@@ -418,6 +491,8 @@ export class Counter {
     });
   }
   trimRequestsBatch(requests, { maxTokens, reservedOutput = 0, strategy = 'drop_oldest', preserveToolPairs = true, truncateLast = false }) {
+    assertNonNegSafeInt(maxTokens, 'maxTokens');
+    assertNonNegSafeInt(reservedOutput, 'reservedOutput');
     return this.count({
       op: 'trim_requests_batch',
       requests: Array.from(requests),
@@ -459,6 +534,9 @@ export class Counter {
     return this.count({op: 'audio_file', path, direction, allow_resample: allowResample});
   }
   video(durationMs, { fps, width, height, detail = 'auto' } = {}) {
+    assertNonNegSafeInt(durationMs, 'durationMs');
+    if (width !== undefined && width !== null) assertNonNegSafeInt(width, 'width');
+    if (height !== undefined && height !== null) assertNonNegSafeInt(height, 'height');
     return this.count({op: 'video', duration_ms: durationMs, fps, width, height, detail});
   }
   wavBytes(data, direction) { return this.#media(data, {op: 'wav', direction}); }

@@ -360,10 +360,26 @@ fn glob_to_regex_str(pat: &str) -> Option<String> {
     Some(re)
 }
 
+const MAX_IGNORE_FILE_BYTES: u64 = 1024 * 1024;
+const MAX_ESCALATION_FILE_BYTES: u64 = 256 * 1024 * 1024;
+
+fn read_small_text(path: &Path, limit: u64) -> Option<String> {
+    use std::io::Read;
+    let file = fs::File::open(path).ok()?;
+    let mut buf = Vec::new();
+    file.take(limit.saturating_add(1))
+        .read_to_end(&mut buf)
+        .ok()?;
+    if buf.len() as u64 > limit {
+        return None;
+    }
+    String::from_utf8(buf).ok()
+}
+
 fn load_ignore_scope(base: &Path, files: &[PathBuf], scopes: &mut Vec<IgnoreScope>) {
     let mut lines = Vec::new();
     for file in files {
-        if let Ok(text) = fs::read_to_string(file) {
+        if let Some(text) = read_small_text(file, MAX_IGNORE_FILE_BYTES) {
             lines.extend(text.lines().map(str::to_owned));
         }
     }
@@ -526,6 +542,7 @@ fn count_one_file(
     root: &Path,
     path: &Path,
     size: u64,
+    max_file_bytes: u64,
     sampled: Option<lexcount::SampleOptions>,
 ) -> Result<FileOutcome, Box<dyn std::error::Error + Send + Sync>> {
     let rel = path
@@ -560,7 +577,7 @@ fn count_one_file(
                 return Ok(FileOutcome::Counted {
                     path: path.to_path_buf(),
                     rel,
-                    bytes: est.total_bytes as u64,
+                    bytes: est.total_bytes,
                     tokens: est.tokens,
                     half_width_95,
                     was_sampled: !est.exact_fallback,
@@ -579,9 +596,25 @@ fn count_one_file(
         }
     }
 
-    let raw = match fs::read(path) {
-        Ok(raw) => raw,
-        Err(err) => return Ok(FileOutcome::Unreadable(format!("{rel}: {err}"))),
+    let raw = {
+        use std::io::Read;
+        let file = match fs::File::open(path) {
+            Ok(f) => f,
+            Err(err) => return Ok(FileOutcome::Unreadable(format!("{rel}: {err}"))),
+        };
+        let mut buf = Vec::new();
+        if let Err(err) = file
+            .take(max_file_bytes.saturating_add(1))
+            .read_to_end(&mut buf)
+        {
+            return Ok(FileOutcome::Unreadable(format!("{rel}: {err}")));
+        }
+        if buf.len() as u64 > max_file_bytes {
+            return Ok(FileOutcome::Unreadable(format!(
+                "{rel}: file grew past max_file_bytes ({max_file_bytes})"
+            )));
+        }
+        buf
     };
     let actual_bytes = raw.len() as u64;
     let probe_len = raw.len().min(8192);
@@ -621,7 +654,7 @@ fn resolve_git_exclude(git_root: &Path) -> Option<PathBuf> {
     }
     // Support git worktrees / submodules where `.git` is a regular file containing `gitdir: <path>`.
     if dot_git.is_file()
-        && let Ok(text) = fs::read_to_string(&dot_git)
+        && let Some(text) = read_small_text(&dot_git, MAX_IGNORE_FILE_BYTES)
         && let Some(raw_dir) = text.lines().next().and_then(|l| l.strip_prefix("gitdir:"))
     {
         let raw_dir = raw_dir.trim();
@@ -635,7 +668,7 @@ fn resolve_git_exclude(git_root: &Path) -> Option<PathBuf> {
             return Some(p);
         }
         // Linked worktrees point at `<common>/worktrees/<name>`; also check `<commondir>/info/exclude`.
-        if let Ok(common) = fs::read_to_string(git_dir.join("commondir")) {
+        if let Some(common) = read_small_text(&git_dir.join("commondir"), MAX_IGNORE_FILE_BYTES) {
             let common = common.trim();
             let common_dir = if Path::new(common).is_absolute() {
                 PathBuf::from(common)
@@ -729,7 +762,16 @@ pub fn run_count_dir(
             use rayon::prelude::*;
             discovered
                 .par_iter()
-                .map(|(path, size)| count_one_file(counter, &root, path, *size, opts.sampled))
+                .map(|(path, size)| {
+                    count_one_file(
+                        counter,
+                        &root,
+                        path,
+                        *size,
+                        opts.max_file_bytes,
+                        opts.sampled,
+                    )
+                })
                 .collect::<Result<Vec<_>, _>>()
                 .map_err(|e| -> Box<dyn std::error::Error> { e })?
         }
@@ -737,7 +779,16 @@ pub fn run_count_dir(
         {
             discovered
                 .iter()
-                .map(|(path, size)| count_one_file(counter, &root, path, *size, opts.sampled))
+                .map(|(path, size)| {
+                    count_one_file(
+                        counter,
+                        &root,
+                        path,
+                        *size,
+                        opts.max_file_bytes,
+                        opts.sampled,
+                    )
+                })
                 .collect::<Result<Vec<_>, _>>()
                 .map_err(|e| -> Box<dyn std::error::Error> { e })?
         }
@@ -748,7 +799,7 @@ pub fn run_count_dir(
     let mut total_tokens = 0u64;
     let mut sum_hw_sq = 0.0f64;
     let mut any_sampled = false;
-    let mut rows: Vec<(PathBuf, String, u64, u64, bool)> = Vec::with_capacity(outcomes.len());
+    let mut rows: Vec<(PathBuf, String, u64, u64, bool, f64)> = Vec::with_capacity(outcomes.len());
     for item in outcomes {
         match item {
             FileOutcome::Binary => skipped_binary += 1,
@@ -770,7 +821,7 @@ pub fn run_count_dir(
                     any_sampled = true;
                     sum_hw_sq += half_width_95 * half_width_95;
                 }
-                rows.push((path, rel, bytes, tokens, was_sampled));
+                rows.push((path, rel, bytes, tokens, was_sampled, half_width_95));
             }
         }
     }
@@ -785,22 +836,41 @@ pub fn run_count_dir(
     {
         let mut exact_total = 0u64;
         let mut exact_bytes = 0u64;
+        let mut residual_hw_sq = 0.0f64;
+        let mut remaining_sampled = false;
         for row in &mut rows {
-            if row.4
-                && let Ok(text) = fs::read_to_string(&row.0)
-            {
-                let tok = counter.text_tokens(&text)?;
-                row.2 = text.len() as u64;
-                row.3 = tok;
-                row.4 = false;
+            if row.4 {
+                if row.2 <= MAX_ESCALATION_FILE_BYTES
+                    && let Some(text) = read_small_text(&row.0, MAX_ESCALATION_FILE_BYTES)
+                {
+                    let tok = counter.text_tokens(&text)?;
+                    row.2 = text.len() as u64;
+                    row.3 = tok;
+                    row.4 = false;
+                    row.5 = 0.0;
+                } else {
+                    remaining_sampled = true;
+                    residual_hw_sq += row.5 * row.5;
+                    push_warning(
+                        &mut walk_stats.warnings,
+                        format!(
+                            "retained sampled estimate for {} during budget escalation",
+                            row.1
+                        ),
+                    );
+                }
             }
             exact_bytes = exact_bytes.saturating_add(row.2);
             exact_total = exact_total.saturating_add(row.3);
         }
         total_bytes = exact_bytes;
         total_tokens = exact_total;
-        any_sampled = false;
-        agg_hw = 0;
+        any_sampled = remaining_sampled;
+        agg_hw = if remaining_sampled {
+            residual_hw_sq.sqrt().ceil() as u64
+        } else {
+            0
+        };
     }
 
     rows.sort_by(|a, b| b.3.cmp(&a.3).then_with(|| a.1.cmp(&b.1)));
@@ -814,7 +884,7 @@ pub fn run_count_dir(
     let files: Vec<FileTokenRow> = rows
         .into_iter()
         .take(limit)
-        .map(|(_, path, bytes, tokens, _)| {
+        .map(|(_, path, bytes, tokens, _, _)| {
             let share_pct = if total_tokens == 0 {
                 0.0
             } else {

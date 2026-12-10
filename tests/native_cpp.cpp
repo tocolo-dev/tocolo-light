@@ -40,9 +40,19 @@ int main() {
     assert(s.push("hello") == 1);
     assert(s.push(" world") == 2);
     assert(s.tokens() == 2);
+    assert(s.cost_with_input_json(1000).find("\"total_usd\"") != std::string::npos);
     assert(s.finish_json().find("\"tokens\":2") != std::string::npos);
+    s.reset();
+    assert(s.tokens() == 0);
+    const uint8_t emoji[] = {0xF0, 0x9F, 0x9A, 0x80};
+    (void)s.push_bytes(emoji, 2);
+    assert(s.push_bytes(emoji + 2, 2) >= 1);
 
     auto pool = lexcount::CounterPool::open(".");
+    pool.preload_json(R"(["gpt-4o"])", true);
+    assert(pool.len() == 0); // built-in models don't occupy external cache slots
+    assert(!pool.evict("gpt-4o"));
+    pool.clear();
     auto pc = pool.open_counter("gpt-4o", true);
     assert(pc.text_tokens("hello world") == 2);
     assert(pc.text_batch({}).empty());
@@ -67,6 +77,18 @@ int main() {
         caught_nul = true;
     }
     assert(caught_nul);
+
+    // Unknown model errors should extract the clean message (not raw JSON envelope).
+    bool caught_unknown = false;
+    try {
+        (void)lexcount::model_info_json("nonexistent-cpp-model");
+    } catch (const lexcount::Error& e) {
+        std::string msg = e.what();
+        assert(msg.find("{\"error\":") == std::string::npos);
+        assert(!msg.empty());
+        caught_unknown = true;
+    }
+    assert(caught_unknown);
 
     std::cout << "C++17 native binding passed\n";
     return 0;

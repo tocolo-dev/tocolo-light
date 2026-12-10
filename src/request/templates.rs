@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 /// Checkpoint chat-template rendering family.
 #[non_exhaustive]
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TemplateStyle {
     /// Moonshot Kimi K2 chat template.
@@ -39,7 +39,8 @@ pub(crate) struct ObservedFrame<'a> {
 }
 
 /// Verified single-user prompt template metadata stored on a pinned [`crate::Artifact`].
-#[derive(Debug, Serialize, Deserialize)]
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UserTemplate {
     /// Template rendering family.
     pub style: TemplateStyle,
@@ -74,25 +75,6 @@ pub(crate) fn uses_open_weight_template(counter: &Counter) -> bool {
             | TemplateStyle::DeepseekV4_1
             | TemplateStyle::Glm5Flash
             | TemplateStyle::MistralTekken
-            | TemplateStyle::KimiK2
-            | TemplateStyle::KimiK3
-            | TemplateStyle::LfmChat
-    ) || (matches!(template.style, TemplateStyle::Gemma4) && counter.model().single_user)
-}
-
-pub(crate) fn has_concatenated_template(counter: &Counter) -> bool {
-    let Some(repo) = counter.model().artifact.as_deref() else {
-        return false;
-    };
-    let Some(template) = artifact(repo).and_then(|pin| pin.user_template.as_ref()) else {
-        return false;
-    };
-    matches!(
-        template.style,
-        TemplateStyle::Ergo
-            | TemplateStyle::Qwen
-            | TemplateStyle::DeepseekV4_1
-            | TemplateStyle::Glm5Flash
             | TemplateStyle::KimiK2
             | TemplateStyle::KimiK3
             | TemplateStyle::LfmChat

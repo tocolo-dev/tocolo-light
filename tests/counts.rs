@@ -170,7 +170,7 @@ fn media_limits() {
             .image(16, 16, Detail::Auto)
             .is_err()
     );
-    assert!(prepare("claude-opus-5-5").pdf(b"broken").is_err());
+    assert!(prepare("claude-opus-5-5").pdf_bytes(b"broken").is_err());
 }
 #[test]
 #[ignore = "set LEXCOUNT_TEST_CACHE to the fully provisioned artifact directory"]
@@ -204,14 +204,14 @@ fn all_pinned_tokenizers_match_reference() {
 #[test]
 fn files_use_native_media_semantics() {
     let pdf = include_bytes!("fixtures/two-pages.pdf");
-    let c = prepare("claude-opus-5-5").pdf(pdf).unwrap();
+    let c = prepare("claude-opus-5-5").pdf_bytes(pdf).unwrap();
     assert_eq!((c.pages, c.visual_allowance), (2, 3136));
     assert!(c.extracted_text.as_ref().unwrap().tokens >= 4);
     assert_eq!(
         c.tokens,
         c.visual_allowance + c.extracted_text.unwrap().tokens
     );
-    let g = prepare("gemini-2.5-pro").pdf(pdf).unwrap();
+    let g = prepare("gemini-2.5-pro").pdf_bytes(pdf).unwrap();
     assert_eq!(g.tokens, 516);
     assert!(g.extracted_text.is_none());
     let image = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/square.png");
@@ -610,7 +610,9 @@ fn gemini_embedding_visual_inputs_follow_the_fixed_budget() {
         c.image(128, 128, Detail::High),
         Err(Error::Unsupported(_))
     ));
-    let pdf = c.pdf(include_bytes!("fixtures/two-pages.pdf")).unwrap();
+    let pdf = c
+        .pdf_bytes(include_bytes!("fixtures/two-pages.pdf"))
+        .unwrap();
     assert_eq!((pdf.pages, pdf.tokens, pdf.visual_allowance), (2, 516, 516));
     assert!(pdf.extracted_text.is_none());
 
@@ -634,9 +636,9 @@ fn gemini_embedding_visual_inputs_follow_the_fixed_budget() {
         let mut bytes = Vec::new();
         doc.save_to(&mut bytes).unwrap();
         if limit == 6 {
-            assert_eq!(c.pdf(&bytes).unwrap().tokens, 1548);
+            assert_eq!(c.pdf_bytes(&bytes).unwrap().tokens, 1548);
         } else {
-            assert!(matches!(c.pdf(&bytes), Err(Error::Invalid(_))));
+            assert!(matches!(c.pdf_bytes(&bytes), Err(Error::Invalid(_))));
         }
     }
 }
