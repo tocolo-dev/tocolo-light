@@ -50,14 +50,40 @@ pub(crate) const DEEPSEEK_STAGE2_LITERAL_PAT_STR: &str = concat!(
 pub(crate) const GPT2_BYTELEVEL_PAT_STR: &str =
     r"'s|'t|'re|'ve|'m|'ll|'d| ?\p{L}+| ?\p{N}+| ?[^\s\p{L}\p{N}]+|\s+(?!\S)|\s+";
 
-/// Fast non-cryptographic 64-bit hash for short BPE byte slices.
+pub(crate) const MAX_REGEX_BACKTRACK_ERRORS: usize = 16;
+const MAX_REGEX_PATTERN_BYTES: usize = 8192;
+
+/// Generate a per-table randomized 64-bit seed using stdlib SipHash entropy
+/// so untrusted vocabularies cannot trigger deterministic open-addressed collisions.
+pub(crate) fn random_hash_seed() -> u64 {
+    use std::collections::hash_map::RandomState;
+    use std::hash::BuildHasher;
+    RandomState::new().hash_one(0x9e37_79b9_7f4a_7c15u64)
+}
+
+/// Compile a `fancy_regex::Regex` with bounded pattern length, backtrack budget, and DFA size
+/// to defend against catastrophic ReDoS in untrusted custom or `tokenizer.json` patterns.
+pub(crate) fn compile_bounded_fancy_regex(pattern: &str) -> Result<Regex, Error> {
+    if pattern.len() > MAX_REGEX_PATTERN_BYTES {
+        return Err(Error::Artifact(format!(
+            "tokenizer regex exceeds maximum length of {MAX_REGEX_PATTERN_BYTES} bytes"
+        )));
+    }
+    fancy_regex::RegexBuilder::new(pattern)
+        .backtrack_limit(100_000)
+        .delegate_size_limit(2 * 1024 * 1024)
+        .build()
+        .map_err(|e| Error::Artifact(e.to_string()))
+}
+
+/// Fast non-cryptographic 64-bit hash for short BPE byte slices (per-table seeded).
 #[inline]
-fn hash_bytes(bytes: &[u8]) -> u64 {
+fn hash_bytes(bytes: &[u8], seed: u64) -> u64 {
     const K: u64 = 0x517c_c1b7_2722_0a95;
-    let mut h = (bytes.len() as u64).wrapping_mul(K);
+    let mut h = (bytes.len() as u64 ^ seed).wrapping_mul(K);
     let (chunks, rem) = bytes.as_chunks::<8>();
     for &c in chunks {
-        let word = u64::from_ne_bytes(c);
+        let word = u64::from_le_bytes(c);
         h = (h.rotate_left(5) ^ word).wrapping_mul(K);
     }
     if !rem.is_empty() {
@@ -112,6 +138,7 @@ struct RankTable {
     arena: Vec<u8>,
     slots: Vec<Slot>,
     mask: usize,
+    seed: u64,
     /// L1-resident 32 KB direct-mapped cache of frequent `2..=7` byte single-token pieces.
     hot_short: Box<[u64; HOT_SHORT_SIZE]>,
     /// True when all 256 single bytes are present as valid 1-token entries.
@@ -127,10 +154,14 @@ impl RankTable {
         count: usize,
         entries: impl Iterator<Item = (&'a [u8], Rank)>,
     ) -> Result<Self, Error> {
-        let cap = (count * 2).max(16).next_power_of_two();
+        let cap = count
+            .checked_mul(2)
+            .and_then(|n| n.max(16).checked_next_power_of_two())
+            .ok_or_else(|| Error::Artifact("BPE vocabulary exceeds table capacity".into()))?;
         let mask = cap - 1;
+        let seed = random_hash_seed();
         let mut slots = vec![Slot::EMPTY; cap];
-        let mut arena = Vec::with_capacity(count * 7);
+        let mut arena = Vec::with_capacity(count.saturating_mul(7).min(64 * 1024 * 1024));
         let mut dense_lengths = vec![0u16; count];
         let mut sparse_lengths = FxHashMap::default();
         let mut dense_ok = count > 0;
@@ -174,7 +205,7 @@ impl RankTable {
                 sparse_lengths.insert(rank, len);
             }
 
-            let h = hash_bytes(bytes);
+            let h = hash_bytes(bytes, seed);
             let tag = (h >> 48) as u16;
             let mut idx = (h as usize) & mask;
             loop {
@@ -203,6 +234,7 @@ impl RankTable {
             arena,
             slots,
             mask,
+            seed,
             hot_short,
             all_single_bytes,
             dense_lengths,
@@ -227,7 +259,7 @@ impl RankTable {
 
     #[inline]
     fn get(&self, bytes: &[u8]) -> Option<Rank> {
-        let h = hash_bytes(bytes);
+        let h = hash_bytes(bytes, self.seed);
         let tag = (h >> 48) as u16;
         let len = bytes.len();
         if len > u16::MAX as usize {
@@ -363,11 +395,11 @@ impl CoreBPE {
     }
 
     pub(crate) fn new(
-        ranks: FxHashMap<Vec<u8>, Rank>,
-        specials: FxHashMap<String, Rank>,
+        ranks: std::collections::HashMap<Vec<u8>, Rank>,
+        specials: std::collections::HashMap<String, Rank>,
         pattern: &str,
     ) -> Result<Self, Error> {
-        let regex = Regex::new(pattern).map_err(|e| Error::Artifact(e.to_string()))?;
+        let regex = compile_bounded_fancy_regex(pattern)?;
         let special_regex = build_special_regex(&specials)?;
         let table =
             RankTable::from_entries(ranks.len(), ranks.iter().map(|(k, &v)| (k.as_slice(), v)))?;
@@ -408,8 +440,8 @@ impl CoreBPE {
             entries.push((&raw[pos..pos + len], rank as Rank));
             pos += len;
         }
-        let regex = Regex::new(pattern).map_err(|e| Error::Artifact(e.to_string()))?;
-        let specials_map: FxHashMap<String, Rank> =
+        let regex = compile_bounded_fancy_regex(pattern)?;
+        let specials_map: std::collections::HashMap<String, Rank> =
             specials.iter().map(|&(k, v)| (k.to_owned(), v)).collect();
         let special_regex = build_special_regex(&specials_map)?;
         let table = RankTable::from_entries(count, entries.into_iter())?;
@@ -497,7 +529,19 @@ impl CoreBPE {
         let bytes = text.as_bytes();
         let mut pos = 0usize;
         let mut total = 0usize;
+        let mut backtrack_errors = 0usize;
         while pos < bytes.len() {
+            if backtrack_errors >= MAX_REGEX_BACKTRACK_ERRORS {
+                let end = text.floor_char_boundary((pos + 256).min(bytes.len()));
+                let next = if end > pos {
+                    end
+                } else {
+                    text.ceil_char_boundary(pos + 1)
+                };
+                total += self.count_piece(&bytes[pos..next]);
+                pos = next;
+                continue;
+            }
             match self.regex.find_from_pos(text, pos) {
                 Ok(Some(m)) => {
                     let start = m.start();
@@ -511,7 +555,8 @@ impl CoreBPE {
                 }
                 Ok(None) => break,
                 Err(_) => {
-                    // Never silently truncate the document if a custom regex hits backtrack limits.
+                    // Never silently truncate or spin O(N * backtrack_limit) on pathological regexes.
+                    backtrack_errors += 1;
                     let next = text.ceil_char_boundary(pos + 1);
                     total += self.count_piece(&bytes[pos..next]);
                     pos = next;
@@ -548,6 +593,7 @@ impl CoreBPE {
         let mut digit_run_end = 0usize;
         let mut pos = 0usize;
         let mut total = 0usize;
+        let mut backtrack_errors = 0usize;
         while pos < bytes.len() {
             let end = if right_group3
                 && let Some(e) = scan_right_group3_cached(text, pos, &mut digit_run_end)
@@ -556,6 +602,9 @@ impl CoreBPE {
             } else {
                 match scan(bytes, pos).or_else(|| scan_utf8_fast_path(self.fast_ascii, text, pos)) {
                     Some(end) => end,
+                    None if backtrack_errors >= MAX_REGEX_BACKTRACK_ERRORS => {
+                        text.ceil_char_boundary(pos + 1)
+                    }
                     None => match self.regex.find_from_pos(text, pos) {
                         Ok(Some(m)) => {
                             if m.start() > pos {
@@ -564,7 +613,10 @@ impl CoreBPE {
                             m.end()
                         }
                         Ok(None) => break,
-                        Err(_) => text.ceil_char_boundary(pos + 1),
+                        Err(_) => {
+                            backtrack_errors += 1;
+                            text.ceil_char_boundary(pos + 1)
+                        }
                     },
                 }
             };
@@ -648,7 +700,24 @@ impl CoreBPE {
         let bytes = text.as_bytes();
         let mut pos = 0usize;
         let mut out = Vec::with_capacity(bytes.len() / 3 + 4);
+        let mut backtrack_errors = 0usize;
         while pos < bytes.len() {
+            if backtrack_errors >= MAX_REGEX_BACKTRACK_ERRORS {
+                let end = text.floor_char_boundary((pos + 256).min(bytes.len()));
+                let next = if end > pos {
+                    end
+                } else {
+                    text.ceil_char_boundary(pos + 1)
+                };
+                let piece = &bytes[pos..next];
+                if let Some(rank) = self.table.get(piece) {
+                    out.push(rank);
+                } else {
+                    self.merge_encode(piece, &mut out);
+                }
+                pos = next;
+                continue;
+            }
             match self.regex.find_from_pos(text, pos) {
                 Ok(Some(m)) => {
                     let start = m.start();
@@ -667,6 +736,7 @@ impl CoreBPE {
                 }
                 Ok(None) => break,
                 Err(_) => {
+                    backtrack_errors += 1;
                     let next = text.ceil_char_boundary(pos + 1);
                     let piece = &bytes[pos..next];
                     if let Some(rank) = self.table.get(piece) {
@@ -698,6 +768,7 @@ impl CoreBPE {
         let mut digit_run_end = 0usize;
         let mut out = Vec::with_capacity(bytes.len() / 3 + 4);
         let mut pos = 0usize;
+        let mut backtrack_errors = 0usize;
         while pos < bytes.len() {
             let end = if right_group3
                 && let Some(e) = scan_right_group3_cached(text, pos, &mut digit_run_end)
@@ -706,6 +777,9 @@ impl CoreBPE {
             } else {
                 match scan(bytes, pos).or_else(|| scan_utf8_fast_path(self.fast_ascii, text, pos)) {
                     Some(end) => end,
+                    None if backtrack_errors >= MAX_REGEX_BACKTRACK_ERRORS => {
+                        text.ceil_char_boundary(pos + 1)
+                    }
                     None => match self.regex.find_from_pos(text, pos) {
                         Ok(Some(m)) => {
                             if m.start() > pos {
@@ -714,7 +788,10 @@ impl CoreBPE {
                             m.end()
                         }
                         Ok(None) => break,
-                        Err(_) => text.ceil_char_boundary(pos + 1),
+                        Err(_) => {
+                            backtrack_errors += 1;
+                            text.ceil_char_boundary(pos + 1)
+                        }
                     },
                 }
             };
@@ -878,7 +955,21 @@ impl CoreBPE {
             AsciiFastPath::None => {
                 let bytes = text.as_bytes();
                 let mut pos = 0usize;
+                let mut backtrack_errors = 0usize;
                 while pos < bytes.len() {
+                    if backtrack_errors >= MAX_REGEX_BACKTRACK_ERRORS {
+                        let end = text.floor_char_boundary((pos + 256).min(bytes.len()));
+                        let next = if end > pos {
+                            end
+                        } else {
+                            text.ceil_char_boundary(pos + 1)
+                        };
+                        if !f(pos, next) {
+                            break;
+                        }
+                        pos = next;
+                        continue;
+                    }
                     match self.regex.find_from_pos(text, pos) {
                         Ok(Some(m)) => {
                             let start = m.start();
@@ -894,6 +985,7 @@ impl CoreBPE {
                         }
                         Ok(None) => break,
                         Err(_) => {
+                            backtrack_errors += 1;
                             let next = text.ceil_char_boundary(pos + 1);
                             if !f(pos, next) {
                                 break;
@@ -923,6 +1015,7 @@ impl CoreBPE {
         );
         let mut digit_run_end = 0usize;
         let mut pos = 0usize;
+        let mut backtrack_errors = 0usize;
         while pos < bytes.len() {
             let end = if right_group3
                 && let Some(e) = scan_right_group3_cached(text, pos, &mut digit_run_end)
@@ -931,6 +1024,9 @@ impl CoreBPE {
             } else {
                 match scan(bytes, pos).or_else(|| scan_utf8_fast_path(self.fast_ascii, text, pos)) {
                     Some(end) => end,
+                    None if backtrack_errors >= MAX_REGEX_BACKTRACK_ERRORS => {
+                        text.ceil_char_boundary(pos + 1)
+                    }
                     None => match self.regex.find_from_pos(text, pos) {
                         Ok(Some(m)) => {
                             if m.start() > pos {
@@ -939,7 +1035,10 @@ impl CoreBPE {
                             m.end()
                         }
                         Ok(None) => break,
-                        Err(_) => text.ceil_char_boundary(pos + 1),
+                        Err(_) => {
+                            backtrack_errors += 1;
+                            text.ceil_char_boundary(pos + 1)
+                        }
                     },
                 }
             };
@@ -1149,7 +1248,9 @@ impl CoreBPE {
     }
 }
 
-fn build_special_regex(specials: &FxHashMap<String, Rank>) -> Result<Option<regex::Regex>, Error> {
+fn build_special_regex(
+    specials: &std::collections::HashMap<String, Rank>,
+) -> Result<Option<regex::Regex>, Error> {
     if specials.is_empty() {
         return Ok(None);
     }

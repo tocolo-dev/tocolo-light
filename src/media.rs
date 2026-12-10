@@ -332,6 +332,7 @@ impl Counter {
         const MAX_PDF_FILE_BYTES: usize = 100 * 1024 * 1024;
         const MAX_PDF_PAGES: usize = 10_000;
         const MAX_PDF_EXTRACTED_BYTES: usize = 64 * 1024 * 1024;
+        const MAX_PDF_DECOMPRESSED_BYTES: usize = 64 * 1024 * 1024;
         let rule = self
             .model
             .pdf
@@ -342,7 +343,11 @@ impl Counter {
                 MAX_PDF_FILE_BYTES / (1024 * 1024)
             )));
         }
-        let pdf = lopdf::Document::load_mem(bytes).map_err(|e| Error::Invalid(e.to_string()))?;
+        let pdf = lopdf::Document::load_mem_with_options(
+            bytes,
+            lopdf::LoadOptions::with_max_decompressed_size(MAX_PDF_DECOMPRESSED_BYTES),
+        )
+        .map_err(|e| Error::Invalid(e.to_string()))?;
         if pdf.is_encrypted() {
             return Err(Error::Invalid("encrypted PDF".into()));
         }
@@ -363,7 +368,7 @@ impl Counter {
                     "duplicate or cyclic PDF page object reference".into(),
                 ));
             }
-            pages.push(page_num);
+            pages.push((page_num, obj_id));
         }
         if rule == crate::PdfRule::GeminiEmbedding && pages.len() > 6 {
             return Err(Error::Invalid(
@@ -385,10 +390,43 @@ impl Counter {
             });
         }
         let mut extracted = String::new();
-        for (idx, &page_num) in pages.iter().enumerate() {
+        let mut remaining_decompressed = MAX_PDF_DECOMPRESSED_BYTES;
+        let mut content_stream_sizes: std::collections::HashMap<lopdf::ObjectId, usize> =
+            std::collections::HashMap::new();
+        for (idx, &(page_num, page_id)) in pages.iter().enumerate() {
+            // Account for each page's decompressed content streams against a cumulative budget
+            // before invoking `extract_text_with_limit` so thousands of pages sharing one huge
+            // non-text `/Contents` stream cannot amplify CPU/RAM 10,000×.
+            let mut page_content_bytes = 0usize;
+            for content_id in pdf.get_page_contents(page_id) {
+                let stream_len = if let Some(&cached) = content_stream_sizes.get(&content_id) {
+                    cached
+                } else {
+                    let len = match pdf.get_object(content_id) {
+                        Ok(lopdf::Object::Stream(stream)) => {
+                            let budget = remaining_decompressed.saturating_sub(page_content_bytes);
+                            let decoded = stream
+                                .decompressed_content_with_limit(budget)
+                                .map_err(|e| Error::Invalid(e.to_string()))?;
+                            decoded.len()
+                        }
+                        _ => 0,
+                    };
+                    content_stream_sizes.insert(content_id, len);
+                    len
+                };
+                page_content_bytes = page_content_bytes.saturating_add(stream_len);
+                if page_content_bytes > remaining_decompressed {
+                    return Err(Error::Invalid(format!(
+                        "PDF decompressed content exceeds maximum supported size of {} MiB",
+                        MAX_PDF_DECOMPRESSED_BYTES / (1024 * 1024)
+                    )));
+                }
+            }
             let page_text = pdf
-                .extract_text(&[page_num])
+                .extract_text_with_limit(&[page_num], remaining_decompressed.max(1))
                 .map_err(|e| Error::Invalid(e.to_string()))?;
+            remaining_decompressed = remaining_decompressed.saturating_sub(page_content_bytes);
             if idx > 0 && !extracted.is_empty() && !page_text.is_empty() {
                 extracted.push('\n');
             }

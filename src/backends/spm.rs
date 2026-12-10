@@ -64,13 +64,21 @@ struct PieceTable {
     /// L1-accelerated `PieceSet` indexing verified single-token pieces under both `'▁'`
     /// and raw `' '` spellings for zero-copy streaming lookups.
     verified_raw_single: Option<PieceSet>,
+    seed: u64,
 }
 
 impl PieceTable {
     fn build(sp: &SentencePieceProcessor) -> Result<Self, Error> {
         let pieces = sp.model().pieces();
-        let cap = (pieces.len().saturating_mul(2).max(16)).next_power_of_two();
+        let cap = pieces
+            .len()
+            .checked_mul(2)
+            .and_then(|n| n.max(16).checked_next_power_of_two())
+            .ok_or_else(|| {
+                Error::Artifact("SentencePiece vocabulary exceeds table capacity".into())
+            })?;
         let mask = cap - 1;
+        let seed = crate::backends::bpe::random_hash_seed();
         let mut slots = vec![
             PieceSlot {
                 offset: NONE,
@@ -79,8 +87,10 @@ impl PieceTable {
             };
             cap
         ];
-        let total_bytes: usize = pieces.iter().map(|p| p.piece.len()).sum();
-        let mut arena = Vec::with_capacity(total_bytes);
+        let total_bytes: usize = pieces
+            .iter()
+            .fold(0usize, |acc, p| acc.saturating_add(p.piece.len()));
+        let mut arena = Vec::with_capacity(total_bytes.min(64 * 1024 * 1024));
         let mut max_normal_len = 0usize;
         let mut ascii_known = [false; 128];
         let mut sp_cross_prev = [false; 256];
@@ -91,7 +101,7 @@ impl PieceTable {
                 continue;
             }
             let bytes = p.piece.as_bytes();
-            let mut idx = hash_bytes(bytes) & mask;
+            let mut idx = hash_bytes(bytes, seed) & mask;
             let mut duplicate = false;
             while slots[idx].offset != NONE {
                 let slot = slots[idx];
@@ -124,6 +134,11 @@ impl PieceTable {
                 }
                 if nl_isolated && bytes.contains(&b'\n') && bytes.iter().any(|&b| b != b'\n') {
                     nl_isolated = false;
+                }
+                if !p.score.is_finite() {
+                    return Err(Error::Artifact(
+                        "non-finite SentencePiece piece score".into(),
+                    ));
                 }
                 score_to_key(p.score)
             } else {
@@ -160,6 +175,7 @@ impl PieceTable {
             sp_cross_prev,
             nl_isolated,
             verified_raw_single: None,
+            seed,
         };
         #[cfg(feature = "parallel")]
         let mut verified: Vec<(u32, usize)> = {
@@ -200,7 +216,8 @@ impl PieceTable {
         // Sort ascending by score_key so highest-score (most frequent) pieces are inserted last
         // into `PieceSet` and win L1 `hot_short` slots.
         verified.sort_unstable_by_key(|&(score_key, _)| score_key);
-        let mut raw_pieces: Vec<Vec<u8>> = Vec::with_capacity(verified.len() * 2);
+        let mut raw_pieces: Vec<Vec<u8>> =
+            Vec::with_capacity(verified.len().saturating_mul(2).min(1_048_576));
         for &(_, slot_idx) in &verified {
             let slot = table.slots[slot_idx];
             let start = slot.offset as usize;
@@ -231,7 +248,7 @@ impl PieceTable {
 
     #[inline(always)]
     fn lookup_raw(&self, bytes: &[u8]) -> Option<u32> {
-        let mut idx = hash_bytes(bytes) & self.mask;
+        let mut idx = hash_bytes(bytes, self.seed) & self.mask;
         let target_len = bytes.len() as u32;
         loop {
             let slot = self.slots[idx];
@@ -253,7 +270,7 @@ impl PieceTable {
         if bytes.len() > VERIFIED_SINGLE_MAX_BYTES {
             return false;
         }
-        let mut idx = hash_bytes(bytes) & self.mask;
+        let mut idx = hash_bytes(bytes, self.seed) & self.mask;
         let target_len = (bytes.len() as u32) | VERIFIED_SINGLE_BIT;
         loop {
             let slot = self.slots[idx];
@@ -304,16 +321,16 @@ fn score_to_key(score: f32) -> u32 {
 }
 
 #[inline(always)]
-fn hash_bytes(bytes: &[u8]) -> usize {
+fn hash_bytes(bytes: &[u8], seed: u64) -> usize {
     const K: u64 = 0x517cc1b727220a95;
-    let mut hash = (bytes.len() as u64).wrapping_mul(K);
+    let mut hash = (bytes.len() as u64 ^ seed).wrapping_mul(K);
     let (chunks, rem) = bytes.as_chunks::<8>();
     for chunk in chunks {
-        hash = (hash.rotate_left(5) ^ u64::from_ne_bytes(*chunk)).wrapping_mul(K);
+        hash = (hash.rotate_left(5) ^ u64::from_le_bytes(*chunk)).wrapping_mul(K);
     }
     let mut tail = rem;
     if tail.len() >= 4 {
-        let word = u32::from_ne_bytes(tail[..4].try_into().unwrap()) as u64;
+        let word = u32::from_le_bytes(tail[..4].try_into().unwrap()) as u64;
         hash = (hash.rotate_left(5) ^ word).wrapping_mul(K);
         tail = &tail[4..];
     }

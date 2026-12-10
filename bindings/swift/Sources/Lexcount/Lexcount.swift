@@ -18,10 +18,14 @@ public struct LexcountError: Error, LocalizedError, CustomStringConvertible, Sen
 private final class RWLock {
     private let lock: UnsafeMutablePointer<pthread_rwlock_t>
 
-    init() {
-        lock = UnsafeMutablePointer<pthread_rwlock_t>.allocate(capacity: 1)
-        let rc = pthread_rwlock_init(lock, nil)
-        precondition(rc == 0, "pthread_rwlock_init failed with status \(rc)")
+    init() throws {
+        let ptr = UnsafeMutablePointer<pthread_rwlock_t>.allocate(capacity: 1)
+        let rc = pthread_rwlock_init(ptr, nil)
+        if rc != 0 {
+            ptr.deallocate()
+            throw LexcountError("pthread_rwlock_init failed with status \(rc)")
+        }
+        lock = ptr
     }
 
     deinit {
@@ -155,8 +159,8 @@ public final class StreamCounter: @unchecked Sendable {
         try withHandle { h in
             var out: UInt64 = 0
             try data.withUnsafeBytes { buf in
-                let ptr = buf.count == 0 ? nil : buf.bindMemory(to: UInt8.self).baseAddress
-                try checkStatus(lexcount_v2_stream_push_bytes(h, ptr, buf.count, &out))
+                let ptr = buf.count == 0 ? nil : buf.baseAddress
+                try checkStatus(lexcount_swift_stream_push_bytes(h, ptr, buf.count, &out))
             }
             return out
         }
@@ -208,13 +212,14 @@ public final class StreamCounter: @unchecked Sendable {
 }
 
 public final class Counter: @unchecked Sendable {
-    private let lock = RWLock()
+    private let lock: RWLock
     private var handle: OpaquePointer?
 
     public init(model: String, cache: String? = nil, exactText: Bool = false) throws {
         try ensureAbi()
         try checkNul(model, "model")
         if let cache { try checkNul(cache, "cache") }
+        self.lock = try RWLock()
         var raw: OpaquePointer?
         try model.withCString { m in
             if let cache {
@@ -232,15 +237,16 @@ public final class Counter: @unchecked Sendable {
     public static func fromArtifactBytes(model: String, data: Data, exactText: Bool = false) throws -> Counter {
         try ensureAbi()
         try checkNul(model, "model")
+        let lock = try RWLock()
         var raw: OpaquePointer?
         try model.withCString { m in
             try data.withUnsafeBytes { buf in
-                let ptr = buf.count == 0 ? nil : buf.bindMemory(to: UInt8.self).baseAddress
-                try checkStatus(lexcount_v2_open_artifact(m, ptr, buf.count, exactText ? 1 : 0, &raw))
+                let ptr = buf.count == 0 ? nil : buf.baseAddress
+                try checkStatus(lexcount_swift_open_artifact(m, ptr, buf.count, exactText ? 1 : 0, &raw))
             }
         }
         guard let opened = raw else { throw LexcountError("failed to open artifact counter") }
-        return Counter(handle: opened)
+        return Counter(lock: lock, handle: opened)
     }
 
     public static func fromTokenizerBytes(
@@ -253,23 +259,24 @@ public final class Counter: @unchecked Sendable {
         try checkNul(name, "name")
         try checkNul(format, "format")
         if let pattern { try checkNul(pattern, "pattern") }
+        let lock = try RWLock()
         var raw: OpaquePointer?
         try name.withCString { n in
             try format.withCString { f in
                 try data.withUnsafeBytes { buf in
-                    let ptr = buf.count == 0 ? nil : buf.bindMemory(to: UInt8.self).baseAddress
+                    let ptr = buf.count == 0 ? nil : buf.baseAddress
                     if let pattern {
                         try pattern.withCString { p in
-                            try checkStatus(lexcount_v2_open_tokenizer_bytes(n, f, p, ptr, buf.count, &raw))
+                            try checkStatus(lexcount_swift_open_tokenizer_bytes(n, f, p, ptr, buf.count, &raw))
                         }
                     } else {
-                        try checkStatus(lexcount_v2_open_tokenizer_bytes(n, f, nil, ptr, buf.count, &raw))
+                        try checkStatus(lexcount_swift_open_tokenizer_bytes(n, f, nil, ptr, buf.count, &raw))
                     }
                 }
             }
         }
         guard let opened = raw else { throw LexcountError("failed to open custom tokenizer") }
-        return Counter(handle: opened)
+        return Counter(lock: lock, handle: opened)
     }
 
     public static func fromTokenizerFile(
@@ -283,6 +290,7 @@ public final class Counter: @unchecked Sendable {
         try checkNul(format, "format")
         try checkNul(path, "path")
         if let pattern { try checkNul(pattern, "pattern") }
+        let lock = try RWLock()
         var raw: OpaquePointer?
         try name.withCString { n in
             try format.withCString { f in
@@ -298,10 +306,13 @@ public final class Counter: @unchecked Sendable {
             }
         }
         guard let opened = raw else { throw LexcountError("failed to open custom tokenizer file") }
-        return Counter(handle: opened)
+        return Counter(lock: lock, handle: opened)
     }
 
-    fileprivate init(handle: OpaquePointer) { self.handle = handle }
+    fileprivate init(lock: RWLock, handle: OpaquePointer) {
+        self.lock = lock
+        self.handle = handle
+    }
     deinit { close() }
 
     public func close() {
@@ -384,8 +395,8 @@ public final class Counter: @unchecked Sendable {
         return try withHandle { h in
             try optionsJson.withCString { opt in
                 try data.withUnsafeBytes { buf in
-                    let ptr = buf.count == 0 ? nil : buf.bindMemory(to: UInt8.self).baseAddress
-                    return try takeJsonOrThrow(lexcount_v2_media(h, ptr, buf.count, opt))
+                    let ptr = buf.count == 0 ? nil : buf.baseAddress
+                    return try takeJsonOrThrow(lexcount_swift_media(h, ptr, buf.count, opt))
                 }
             }
         }
@@ -402,12 +413,13 @@ public final class Counter: @unchecked Sendable {
 }
 
 public final class CounterPool: @unchecked Sendable {
-    private let lock = RWLock()
+    private let lock: RWLock
     private var handle: OpaquePointer?
 
     public init(cache: String) throws {
         try ensureAbi()
         try checkNul(cache, "cache")
+        self.lock = try RWLock()
         var raw: OpaquePointer?
         try cache.withCString { try checkStatus(lexcount_v2_pool_new($0, &raw)) }
         guard let opened = raw else { throw LexcountError("failed to open pool") }
@@ -438,13 +450,14 @@ public final class CounterPool: @unchecked Sendable {
 
     public func open(model: String, exactText: Bool = false) throws -> Counter {
         try checkNul(model, "model")
+        let counterLock = try RWLock()
         return try withHandle { h in
             var raw: OpaquePointer?
             try model.withCString {
                 try checkStatus(lexcount_v2_pool_open(h, $0, exactText ? 1 : 0, &raw))
             }
             guard let opened = raw else { throw LexcountError("failed to open pooled counter") }
-            return Counter(handle: opened)
+            return Counter(lock: counterLock, handle: opened)
         }
     }
 

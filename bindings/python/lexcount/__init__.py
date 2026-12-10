@@ -321,6 +321,7 @@ class _Handle:
             self._closing = True
             self._condition.wait_for(lambda: self._active == 0)
             cleanup = getattr(self, "_cleanup", None)
+            self._handle = c.c_void_p()
             if cleanup is not None:
                 cleanup()
 
@@ -345,8 +346,9 @@ class CounterPool(_Handle):
         if error:
             _read(self._lib, error)
         self._cleanup = weakref.finalize(
-            self, self._lib.lexcount_v2_pool_close, self._handle
+            self, self._lib.lexcount_v2_pool_close, c.c_void_p(self._handle.value)
         )
+        self._cleanup.atexit = False
 
     def open(self, model, *, exact_text=False):
         if "\0" in model:
@@ -616,15 +618,19 @@ class Counter(_Handle):
         if error:
             _read(self._lib, error)
         result._cleanup = weakref.finalize(
-            result, self._lib.lexcount_v2_stream_close, result._handle
+            result, self._lib.lexcount_v2_stream_close, c.c_void_p(result._handle.value)
         )
+        result._cleanup.atexit = False
         return result
 
     def _finish_open(self, error):
         lib = self._lib
         if error:
             _read(lib, error)
-        self._cleanup = weakref.finalize(self, lib.lexcount_v2_close, self._handle)
+        self._cleanup = weakref.finalize(
+            self, lib.lexcount_v2_close, c.c_void_p(self._handle.value)
+        )
+        self._cleanup.atexit = False
 
         profile = _read(lib, lib.lexcount_v2_counter_info(self._handle))
         self._method, self._quality = profile["method"], profile["quality"]

@@ -2,7 +2,6 @@
 use crate::backends::bpe::CoreBPE;
 use crate::{Artifact, Error};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use rustc_hash::FxHashMap;
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -32,7 +31,7 @@ struct TekkenEntry {
     token_bytes: String,
 }
 
-type Ranks = FxHashMap<Vec<u8>, u32>;
+type Ranks = std::collections::HashMap<Vec<u8>, u32>;
 
 fn insert(ranks: &mut Ranks, token: &str, rank: u32) -> Result<(), Error> {
     let bytes = STANDARD
@@ -46,7 +45,7 @@ fn insert(ranks: &mut Ranks, token: &str, rank: u32) -> Result<(), Error> {
 
 pub(crate) fn load(bytes: &[u8], pin: &Artifact) -> Result<CoreBPE, Error> {
     let mut ranks = Ranks::default();
-    let mut specials = FxHashMap::default();
+    let mut specials = std::collections::HashMap::default();
     let pattern = if pin.format.as_deref() == Some("tekken") {
         let file: Tekken =
             serde_json::from_slice(bytes).map_err(|e| Error::Artifact(e.to_string()))?;
@@ -102,7 +101,7 @@ pub(crate) fn load(bytes: &[u8], pin: &Artifact) -> Result<CoreBPE, Error> {
             specials.insert(marker, 151_643 + i as u32);
         }
     }
-    CoreBPE::new(ranks, specials, &pattern).map_err(|e| Error::Artifact(e.to_string()))
+    CoreBPE::new(ranks, specials, &pattern)
 }
 
 /// Moonshot's text encoder resets every 400k Unicode scalars and after each

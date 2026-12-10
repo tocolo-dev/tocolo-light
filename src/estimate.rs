@@ -282,7 +282,8 @@ fn ratio_ci95_successive(
         prev_z = z;
     }
     let var_r = (1.0 - f) * diff_ss / (2.0 * (m as f64) * ((m - 1) as f64));
-    1.96 * var_r.max(0.0).sqrt() / r_hat
+    let ci = 1.96 * var_r.max(0.0).sqrt() / r_hat;
+    if ci.is_finite() { ci } else { 1.0 }
 }
 
 fn unique_union_bytes(sorted_samples: &[StratumSample]) -> u64 {
@@ -323,12 +324,18 @@ fn run_sampled_estimator(
     let mut last_ci95 = 1.0f64;
 
     loop {
-        let sub_len = (n as f64) / (num_sub as f64);
         let mut occupied = vec![false; num_sub];
+        let num_sub_u128 = u128::from(num_sub as u64);
+        let n_u128 = u128::from(n);
         for s in &samples {
-            let first = ((s.start as f64) / sub_len).floor() as usize;
-            let last = ((s.end.saturating_sub(1) as f64) / sub_len).floor() as usize;
-            for slot in &mut occupied[first.min(num_sub - 1)..=last.min(num_sub - 1)] {
+            let first = usize::try_from((u128::from(s.start) * num_sub_u128) / n_u128)
+                .unwrap_or(num_sub - 1)
+                .min(num_sub - 1);
+            let last =
+                usize::try_from((u128::from(s.end.saturating_sub(1)) * num_sub_u128) / n_u128)
+                    .unwrap_or(num_sub - 1)
+                    .min(num_sub - 1);
+            for slot in &mut occupied[first..=last] {
                 *slot = true;
             }
         }
@@ -338,8 +345,8 @@ fn run_sampled_estimator(
             if taken {
                 continue;
             }
-            let lo = ((s as f64) * sub_len).floor() as u64;
-            let hi = ((((s + 1) as f64) * sub_len).floor() as u64).min(n);
+            let lo = ((u128::from(s as u64) * n_u128) / num_sub_u128) as u64;
+            let hi = (((u128::from((s + 1) as u64) * n_u128) / num_sub_u128) as u64).min(n);
             let len = hi.saturating_sub(lo);
             if len == 0 {
                 continue;
@@ -418,7 +425,7 @@ fn run_sampled_estimator(
     ))
 }
 
-#[cfg(feature = "fs")]
+#[cfg(all(feature = "fs", any(unix, windows)))]
 fn read_exact_at_offset(file: &File, buf: &mut [u8], offset: u64) -> std::io::Result<()> {
     #[cfg(unix)]
     {
@@ -430,7 +437,10 @@ fn read_exact_at_offset(file: &File, buf: &mut [u8], offset: u64) -> std::io::Re
         use std::os::windows::fs::FileExt;
         let mut done = 0usize;
         while done < buf.len() {
-            let n = file.seek_read(&mut buf[done..], offset + done as u64)?;
+            let pos = offset.checked_add(done as u64).ok_or_else(|| {
+                std::io::Error::new(std::io::ErrorKind::InvalidInput, "file offset overflow")
+            })?;
+            let n = file.seek_read(&mut buf[done..], pos)?;
             if n == 0 {
                 return Err(std::io::Error::new(
                     std::io::ErrorKind::UnexpectedEof,
@@ -441,13 +451,17 @@ fn read_exact_at_offset(file: &File, buf: &mut [u8], offset: u64) -> std::io::Re
         }
         Ok(())
     }
-    #[cfg(not(any(unix, windows)))]
-    {
-        use std::io::{Read, Seek, SeekFrom};
-        let mut cloned = file.try_clone()?;
-        cloned.seek(SeekFrom::Start(offset))?;
-        cloned.read_exact(buf)
-    }
+}
+
+#[cfg(all(feature = "fs", not(any(unix, windows))))]
+fn read_exact_at_offset_serial(
+    file: &mut File,
+    buf: &mut [u8],
+    offset: u64,
+) -> std::io::Result<()> {
+    use std::io::{Read, Seek, SeekFrom};
+    file.seek(SeekFrom::Start(offset))?;
+    file.read_exact(buf)
 }
 
 /// Trim up to 3 leading UTF-8 continuation bytes (when not at BOF) and up to 3 trailing
@@ -474,15 +488,18 @@ fn trim_utf8_window(raw: &[u8], at_bof: bool, at_eof: bool) -> Result<(&str, usi
 }
 
 #[cfg(feature = "fs")]
-fn eval_file_window(
+fn eval_file_window_with_reader(
     counter: &Counter,
     file: &File,
     file_len: u64,
     start: u64,
     end: u64,
     use_halo: bool,
+    read_at: impl FnOnce(&mut [u8], u64) -> std::io::Result<()>,
 ) -> Result<(u64, u64), Error> {
-    let margin = (HALO_BYTES + 4) as u64;
+    // 4-byte UTF-8 scalars at both `start` and `floor(start) - HALO_BYTES` can back up
+    // by up to 3 bytes each (3 + 32 + 3 = 38 bytes); +8 guarantees full halo alignment.
+    let margin = (HALO_BYTES + 8) as u64;
     let read_start = start.saturating_sub(margin);
     let read_end = end.saturating_add(margin).min(file_len);
     let read_len = usize::try_from(read_end.saturating_sub(read_start))
@@ -498,13 +515,74 @@ fn eval_file_window(
         heap_buf = vec![0u8; read_len];
         &mut heap_buf
     };
-    read_exact_at_offset(file, raw, read_start)?;
+    read_at(raw, read_start)?;
     let at_eof = read_end == file_len;
     let (valid, trim_left) = match trim_utf8_window(raw, read_start == 0, at_eof) {
         Ok(res) => res,
         Err(e) if at_eof && file.metadata().ok().is_some_and(|m| m.len() > file_len) => {
             // File grew concurrently past `file_len` mid-scalar; treat trailing incomplete scalar
             // as an interior cut rather than an invalid EOF sequence.
+            trim_utf8_window(raw, read_start == 0, false).map_err(|_| e)?
+        }
+        Err(e) => return Err(e),
+    };
+    if valid.is_empty() {
+        return Ok((0, 0));
+    }
+    let origin = read_start + trim_left as u64;
+    let rel_start_raw = usize::try_from(start.saturating_sub(origin)).unwrap_or(valid.len());
+    let rel_end_raw = usize::try_from(end.saturating_sub(origin)).unwrap_or(valid.len());
+    let rel_start = valid.floor_char_boundary(rel_start_raw.min(valid.len()));
+    let rel_end = valid.floor_char_boundary(rel_end_raw.min(valid.len()));
+    eval_window_in_slice(counter, valid, rel_start, rel_end, use_halo)
+}
+
+#[cfg(all(feature = "fs", any(unix, windows)))]
+fn eval_file_window(
+    counter: &Counter,
+    file: &File,
+    file_len: u64,
+    start: u64,
+    end: u64,
+    use_halo: bool,
+) -> Result<(u64, u64), Error> {
+    eval_file_window_with_reader(counter, file, file_len, start, end, use_halo, |buf, off| {
+        read_exact_at_offset(file, buf, off)
+    })
+}
+
+#[cfg(all(feature = "fs", not(any(unix, windows))))]
+fn eval_file_window_serial(
+    counter: &Counter,
+    file: &mut File,
+    file_len: u64,
+    start: u64,
+    end: u64,
+    use_halo: bool,
+) -> Result<(u64, u64), Error> {
+    // Non-Unix/non-Windows targets (e.g. WASI) lack stateless pread; read serially with `&mut File`
+    // without `try_clone()` to avoid shared-offset data races and WASI `Unsupported` errors.
+    let mut stack_buf = [0u8; 1280];
+    let mut heap_buf;
+    let margin = (HALO_BYTES + 8) as u64;
+    let read_start = start.saturating_sub(margin);
+    let read_end = end.saturating_add(margin).min(file_len);
+    let read_len = usize::try_from(read_end.saturating_sub(read_start))
+        .map_err(|_| Error::Invalid("sampled window exceeds addressable size".into()))?;
+    if read_len == 0 {
+        return Ok((0, 0));
+    }
+    let raw: &mut [u8] = if read_len <= stack_buf.len() {
+        &mut stack_buf[..read_len]
+    } else {
+        heap_buf = vec![0u8; read_len];
+        &mut heap_buf
+    };
+    read_exact_at_offset_serial(file, raw, read_start)?;
+    let at_eof = read_end == file_len;
+    let (valid, trim_left) = match trim_utf8_window(raw, read_start == 0, at_eof) {
+        Ok(res) => res,
+        Err(e) if at_eof && file.metadata().ok().is_some_and(|m| m.len() > file_len) => {
             trim_utf8_window(raw, read_start == 0, false).map_err(|_| e)?
         }
         Err(e) => return Err(e),
@@ -599,15 +677,32 @@ impl Counter {
         }
 
         let use_halo = self.token_spans("a").is_ok();
-        match run_sampled_estimator(self, n, options, min_strata, max_strata, |targets| {
-            let eval_one = |&(s, e): &(u64, u64)| eval_file_window(self, &file, n, s, e, use_halo);
-            #[cfg(feature = "parallel")]
-            if targets.len() >= 16 {
-                use rayon::prelude::*;
-                return targets.par_iter().map(eval_one).collect();
+        #[cfg(not(any(unix, windows)))]
+        let file_cell = std::cell::RefCell::new(&mut file);
+        let result = run_sampled_estimator(self, n, options, min_strata, max_strata, |targets| {
+            #[cfg(any(unix, windows))]
+            {
+                let eval_one =
+                    |&(s, e): &(u64, u64)| eval_file_window(self, &file, n, s, e, use_halo);
+                #[cfg(feature = "parallel")]
+                if targets.len() >= 16 {
+                    use rayon::prelude::*;
+                    return targets.par_iter().map(eval_one).collect();
+                }
+                targets.iter().map(eval_one).collect()
             }
-            targets.iter().map(eval_one).collect()
-        }) {
+            #[cfg(not(any(unix, windows)))]
+            {
+                let mut f = file_cell.borrow_mut();
+                targets
+                    .iter()
+                    .map(|&(s, e)| eval_file_window_serial(self, &mut f, n, s, e, use_halo))
+                    .collect()
+            }
+        });
+        #[cfg(not(any(unix, windows)))]
+        drop(file_cell);
+        match result {
             Ok(est) => Ok(est),
             // If the file shrank concurrently between metadata() and pread(), rewind and fall
             // back cleanly to reading the open handle instead of failing with UnexpectedEof.

@@ -265,10 +265,11 @@ export class CounterPool {
     if (err) read(this.#api, err);
   }
   close() {
-    if (this.#handle) {
-      finalizer.unregister(this);
-      this.#api.poolClose(this.#handle);
+    const handle = this.#handle;
+    if (handle) {
       this.#handle = null;
+      finalizer.unregister(this);
+      this.#api.poolClose(handle);
     }
   }
 }
@@ -327,10 +328,11 @@ export class StreamCounter {
     return read(this.#api, this.#api.streamFinish(this.#live()));
   }
   close() {
-    if (this.#handle) {
-      finalizer.unregister(this);
-      this.#api.streamClose(this.#handle);
+    const handle = this.#handle;
+    if (handle) {
       this.#handle = null;
+      finalizer.unregister(this);
+      this.#api.streamClose(handle);
     }
   }
 }
@@ -445,14 +447,14 @@ export class Counter {
     return {...this.#profile, tokens: safeNumber(out[0])};
   }
   textBatch(texts) {
-    const handle = this.#live();
+    this.#live();
     if (typeof texts === 'string' || typeof texts?.[Symbol.iterator] !== 'function') throw new TypeError('expected an iterable of strings');
     const buffers = Array.from(texts, encode);
     const data = Buffer.concat(buffers);
     let size = 0;
     const ends = buffers.map(b => (size += b.length));
     const counts = new BigUint64Array(ends.length);
-    const error = this.#api.batch(handle, data, size, ends, ends.length, counts);
+    const error = this.#api.batch(this.#live(), data, size, ends, ends.length, counts);
     if (error) read(this.#api, error);
     return Array.from(counts, safeNumber);
   }
@@ -626,10 +628,11 @@ export class Counter {
   wavFile(path, direction) { return this.count({ op: 'wav_file', path, direction }); }
   pdfFile(path) { return this.count({ op: 'pdf_file', path }); }
   close() {
-    if (this.#handle) {
-      finalizer.unregister(this);
-      this.#api.close(this.#handle);
+    const handle = this.#handle;
+    if (handle) {
       this.#handle = null;
+      finalizer.unregister(this);
+      this.#api.close(handle);
     }
   }
 }

@@ -300,21 +300,13 @@ impl Counter {
                 })
                 .collect();
             for msg_idx in target_msgs {
-                let text_parts: Vec<usize> = cand.messages[msg_idx]
-                    .content
-                    .iter()
-                    .enumerate()
-                    .rev()
-                    .filter_map(|(pi, p)| matches!(p, ContentPart::Text { .. }).then_some(pi))
-                    .collect();
-                for part_idx in text_parts {
+                let mut part_idx = cand.messages[msg_idx].content.len();
+                while part_idx > 0 {
+                    part_idx -= 1;
                     let original = match &cand.messages[msg_idx].content[part_idx] {
-                        ContentPart::Text { text } => text.clone(),
-                        _ => unreachable!(),
+                        ContentPart::Text { text } if !text.is_empty() => text.clone(),
+                        _ => continue,
                     };
-                    if original.is_empty() {
-                        continue;
-                    }
                     let orig_tokens = self.text_tokens(&original)?;
                     let excess = count.total.saturating_sub(input_budget);
                     let mut target = orig_tokens.saturating_sub(excess);
@@ -350,6 +342,8 @@ impl Counter {
                                                 });
                                             }
                                             Ok(recounted) => {
+                                                part_idx = part_idx
+                                                    .min(cand.messages[msg_idx].content.len());
                                                 count = recounted;
                                                 break;
                                             }

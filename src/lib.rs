@@ -498,7 +498,185 @@ fn decode_tokenizer(repo: &str, pin: &Artifact, bytes: &[u8]) -> Result<Engine, 
     load_hf_json_engine(bytes, extra)
 }
 
+const MAX_CUSTOM_TOKENIZER_BYTES: usize = 64 * 1024 * 1024;
+
+/// Enforce adversarial DoS policy limits on Hugging Face `tokenizer.json` normalizers and
+/// pre-tokenizers BEFORE any native loader or `hf-tokenizers` fallback runs, so enabling
+/// `--features hf-tokenizers` can never silently bypass native safety bounds.
+fn validate_hf_json_safety(bytes: &[u8]) -> Result<(), Error> {
+    #[derive(serde::Deserialize)]
+    struct PartialHeader {
+        normalizer: Option<serde_json::Value>,
+        pre_tokenizer: Option<serde_json::Value>,
+    }
+
+    fn walk_norm(
+        val: &serde_json::Value,
+        depth: usize,
+        steps: &mut usize,
+        expansion: &mut usize,
+    ) -> Result<(), Error> {
+        const MAX_DEPTH: usize = 16;
+        const MAX_STEPS: usize = 32;
+        const MAX_EXPANSION: usize = 256;
+        if depth > MAX_DEPTH || *steps >= MAX_STEPS {
+            return Err(Error::Artifact(
+                "normalizer nesting or step count exceeds safety limit".into(),
+            ));
+        }
+        let Some(obj) = val.as_object() else {
+            return Ok(());
+        };
+        match obj.get("type").and_then(|v| v.as_str()) {
+            Some("Sequence") => {
+                if let Some(arr) = obj.get("normalizers").and_then(|v| v.as_array()) {
+                    if arr.len() > MAX_STEPS {
+                        return Err(Error::Artifact(
+                            "normalizer sequence exceeds safety limit".into(),
+                        ));
+                    }
+                    for sub in arr {
+                        walk_norm(sub, depth + 1, steps, expansion)?;
+                    }
+                }
+            }
+            Some("Replace") => {
+                *steps += 1;
+                let to_len = obj
+                    .get("content")
+                    .and_then(|v| v.as_str())
+                    .map_or(0, str::len);
+                if let Some(pat) = obj.get("pattern").and_then(|v| v.as_object()) {
+                    if let Some(s) = pat.get("String").and_then(|v| v.as_str()) {
+                        if s.is_empty() {
+                            return Err(Error::Artifact(
+                                "empty-string Replace normalizer is not permitted".into(),
+                            ));
+                        }
+                        if to_len > s.len() {
+                            *expansion = expansion.saturating_mul(to_len.div_ceil(s.len()));
+                            if *expansion > MAX_EXPANSION {
+                                return Err(Error::Artifact(
+                                    "normalizer expansion factor exceeds safety limit".into(),
+                                ));
+                            }
+                        }
+                    } else if let Some(r) = pat.get("Regex").and_then(|v| v.as_str()) {
+                        if r.len() > 8192 || to_len > 64 {
+                            return Err(Error::Artifact(
+                                "regex Replace normalizer exceeds safety limit".into(),
+                            ));
+                        }
+                        let re =
+                            regex::Regex::new(r).map_err(|e| Error::Artifact(e.to_string()))?;
+                        if re.is_match("") {
+                            return Err(Error::Artifact(
+                                "empty-matching regex Replace normalizer is not permitted".into(),
+                            ));
+                        }
+                        if to_len > 1 {
+                            *expansion = expansion.saturating_mul(to_len);
+                            if *expansion > MAX_EXPANSION {
+                                return Err(Error::Artifact(
+                                    "normalizer expansion factor exceeds safety limit".into(),
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
+            Some("Prepend") => {
+                *steps += 1;
+                if obj
+                    .get("prepend")
+                    .and_then(|v| v.as_str())
+                    .is_some_and(|p| p.len() > 64)
+                {
+                    return Err(Error::Artifact(
+                        "Prepend normalizer string exceeds 64-byte safety limit".into(),
+                    ));
+                }
+            }
+            Some("Precompiled") => {
+                *steps += 1;
+                if let Some(b64) = obj.get("precompiled_charsmap").and_then(|v| v.as_str()) {
+                    let map = hf_metaspace_bpe::PrecompiledCharsmap::from_base64(b64)?;
+                    *expansion = expansion.saturating_mul(map.max_expansion_factor());
+                    if *expansion > MAX_EXPANSION {
+                        return Err(Error::Artifact(
+                            "PrecompiledCharsmap normalizer expansion exceeds safety limit".into(),
+                        ));
+                    }
+                }
+            }
+            _ => {
+                *steps += 1;
+            }
+        }
+        Ok(())
+    }
+
+    fn walk_pretok(val: &serde_json::Value, depth: usize, splits: &mut usize) -> Result<(), Error> {
+        if depth > 16 {
+            return Err(Error::Artifact(
+                "pre-tokenizer nesting exceeds safety limit".into(),
+            ));
+        }
+        let Some(obj) = val.as_object() else {
+            return Ok(());
+        };
+        match obj.get("type").and_then(|v| v.as_str()) {
+            Some("Sequence") => {
+                if let Some(arr) = obj.get("pretokenizers").and_then(|v| v.as_array()) {
+                    if arr.len() > 16 {
+                        return Err(Error::Artifact(
+                            "pre-tokenizer sequence exceeds safety limit".into(),
+                        ));
+                    }
+                    for sub in arr {
+                        walk_pretok(sub, depth + 1, splits)?;
+                    }
+                }
+            }
+            Some("Split") => {
+                *splits += 1;
+                if *splits > 8 {
+                    return Err(Error::Artifact(
+                        "Split pre-tokenizer count exceeds safety limit".into(),
+                    ));
+                }
+                if let Some(r) = obj
+                    .get("pattern")
+                    .and_then(|p| p.get("Regex"))
+                    .and_then(|v| v.as_str())
+                    && (r.is_empty() || r.len() > 8192)
+                {
+                    return Err(Error::Artifact(
+                        "Split pre-tokenizer regex exceeds safety limit".into(),
+                    ));
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    let parsed: PartialHeader =
+        serde_json::from_slice(bytes).map_err(|e| Error::Artifact(e.to_string()))?;
+    if let Some(ref norm) = parsed.normalizer {
+        let mut steps = 0usize;
+        let mut expansion = 1usize;
+        walk_norm(norm, 0, &mut steps, &mut expansion)?;
+    }
+    if let Some(ref pt) = parsed.pre_tokenizer {
+        let mut splits = 0usize;
+        walk_pretok(pt, 0, &mut splits)?;
+    }
+    Ok(())
+}
+
 fn load_hf_json_engine(bytes: &[u8], extra_special: Option<&str>) -> Result<Engine, Error> {
+    validate_hf_json_safety(bytes)?;
     if let Some(native) = hf_bpe::ByteLevelBpe::try_load(bytes, extra_special)? {
         return Ok(Engine::HfBpe(Box::new(native)));
     }
@@ -710,6 +888,12 @@ impl Counter {
         format: CustomFormat,
         bytes: &[u8],
     ) -> Result<Self, Error> {
+        if bytes.len() > MAX_CUSTOM_TOKENIZER_BYTES {
+            return Err(Error::Artifact(format!(
+                "custom tokenizer exceeds maximum supported size of {} MiB",
+                MAX_CUSTOM_TOKENIZER_BYTES / (1024 * 1024)
+            )));
+        }
         let digest = format!("{:x}", Sha256::digest(bytes));
         let (engine, fmt_label) = match format {
             CustomFormat::HuggingFaceJson => (
@@ -777,7 +961,23 @@ impl Counter {
         format: CustomFormat,
         path: impl AsRef<Path>,
     ) -> Result<Self, Error> {
-        let bytes = fs::read(path)?;
+        use std::io::Read;
+        let file = fs::File::open(path.as_ref())?;
+        let meta = file.metadata()?;
+        if !meta.is_file() {
+            return Err(Error::Invalid(
+                "custom tokenizer path is not a regular file".into(),
+            ));
+        }
+        if meta.len() > MAX_CUSTOM_TOKENIZER_BYTES as u64 {
+            return Err(Error::Artifact(format!(
+                "custom tokenizer file exceeds maximum supported size of {} MiB",
+                MAX_CUSTOM_TOKENIZER_BYTES / (1024 * 1024)
+            )));
+        }
+        let mut bytes = Vec::with_capacity(usize::try_from(meta.len()).unwrap_or(0));
+        file.take(MAX_CUSTOM_TOKENIZER_BYTES as u64 + 1)
+            .read_to_end(&mut bytes)?;
         Self::from_tokenizer_bytes(name, format, &bytes)
     }
 

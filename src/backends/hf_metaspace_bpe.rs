@@ -29,10 +29,18 @@ pub(crate) struct PrecompiledCharsmap {
     ascii_identity: [bool; 128],
     /// True when `"\r\n"` is unchanged by both grapheme and per-char matching.
     crlf_identity: bool,
+    /// Maximum byte length of any single NUL-delimited replacement entry in `normalized`.
+    max_entry_len: usize,
 }
 
 impl PrecompiledCharsmap {
     pub(crate) fn from_base64(encoded: &str) -> Result<Self, Error> {
+        const MAX_PRECOMPILED_B64_BYTES: usize = 6 * 1024 * 1024;
+        if encoded.len() > MAX_PRECOMPILED_B64_BYTES {
+            return Err(Error::Artifact(
+                "precompiled_charsmap base64 exceeds 6 MiB safety limit".into(),
+            ));
+        }
         let raw = base64::engine::general_purpose::STANDARD
             .decode(encoded)
             .map_err(|e| Error::Artifact(format!("invalid precompiled_charsmap base64: {e}")))?;
@@ -40,6 +48,13 @@ impl PrecompiledCharsmap {
     }
 
     pub(crate) fn from_bytes(raw: &[u8]) -> Result<Self, Error> {
+        const MAX_PRECOMPILED_RAW_BYTES: usize = 4 * 1024 * 1024;
+        const MAX_PRECOMPILED_ENTRY_BYTES: usize = 64;
+        if raw.len() > MAX_PRECOMPILED_RAW_BYTES {
+            return Err(Error::Artifact(
+                "precompiled_charsmap exceeds 4 MiB safety limit".into(),
+            ));
+        }
         if raw.len() < 4 {
             return Err(Error::Artifact("truncated precompiled_charsmap".into()));
         }
@@ -56,11 +71,21 @@ impl PrecompiledCharsmap {
         }
         let normalized = String::from_utf8(raw[4 + trie_bytes..].to_vec())
             .map_err(|e| Error::Artifact(format!("invalid UTF-8 in charsmap: {e}")))?;
+        let mut max_entry_len = 1usize;
+        for entry in normalized.split('\0') {
+            if entry.len() > MAX_PRECOMPILED_ENTRY_BYTES {
+                return Err(Error::Artifact(format!(
+                    "precompiled_charsmap entry exceeds {MAX_PRECOMPILED_ENTRY_BYTES}-byte safety limit"
+                )));
+            }
+            max_entry_len = max_entry_len.max(entry.len());
+        }
         let mut map = Self {
             trie,
             normalized,
             ascii_identity: [true; 128],
             crlf_identity: true,
+            max_entry_len,
         };
         for b in 0..128u8 {
             let single = [b];
@@ -77,6 +102,11 @@ impl PrecompiledCharsmap {
                 Some(norm) => norm == "\r\n",
             };
         Ok(map)
+    }
+
+    #[inline]
+    pub(crate) fn max_expansion_factor(&self) -> usize {
+        self.max_entry_len.max(1)
     }
 
     /// True when no printable non-space ASCII byte (`0x21..=0x7E`) normalizes to `""`,
@@ -642,7 +672,7 @@ impl MetaspaceBpe {
             byte_fallback_ids,
             unk_id,
             fuse_unk,
-            merges: MergeTable::build(merge_entries),
+            merges: MergeTable::build(merge_entries)?,
             verified_single: None,
             sp_cross_prev,
             nl_safe_split,
@@ -698,8 +728,12 @@ impl MetaspaceBpe {
             .collect();
         // Insert descending by vocab ID so highest-frequency (lowest ID) words win L1 `hot_short`.
         verified_with_id.sort_unstable_by_key(|&(id, _)| Reverse(id));
-        let mut single_pieces: Vec<Vec<u8>> =
-            Vec::with_capacity(verified_with_id.len() * if simple_replace_space { 2 } else { 1 });
+        let mut single_pieces: Vec<Vec<u8>> = Vec::with_capacity(
+            verified_with_id
+                .len()
+                .saturating_mul(if simple_replace_space { 2 } else { 1 })
+                .min(1_048_576),
+        );
         for &(_, key) in &verified_with_id {
             // When raw text is probed directly (`simple_replace_space`), exclude pieces
             // containing literal ASCII `' '` because raw `' '` normalizes to `'▁'`.
@@ -1883,7 +1917,7 @@ fn push_sym(
 
 pub(crate) fn parse_norm_steps(norm: &RawNorm, out: &mut Vec<NormStep>) -> Result<bool, Error> {
     const MAX_NORM_STEPS: usize = 32;
-    const MAX_NORM_EXPANSION: usize = 64;
+    const MAX_NORM_EXPANSION: usize = 256;
     let mut expansion = 1usize;
     parse_norm_steps_bounded(
         norm,
@@ -1904,12 +1938,16 @@ fn parse_norm_steps_bounded(
     max_expansion: usize,
 ) -> Result<bool, Error> {
     if depth > 16 || out.len() >= max_steps {
-        return Ok(false);
+        return Err(Error::Artifact(
+            "normalizer nesting or step count exceeds safety limit".into(),
+        ));
     }
     match norm.kind.as_str() {
         "Sequence" => {
             if norm.normalizers.len() > max_steps {
-                return Ok(false);
+                return Err(Error::Artifact(
+                    "normalizer sequence exceeds safety limit".into(),
+                ));
             }
             for sub in &norm.normalizers {
                 if !parse_norm_steps_bounded(
@@ -1933,13 +1971,17 @@ fn parse_norm_steps_bounded(
             if let Some(ref s) = pat.string {
                 // Reject empty-string replacement or exponential amplification chains (e.g. 35× "a" -> "aa").
                 if s.is_empty() {
-                    return Ok(false);
+                    return Err(Error::Artifact(
+                        "empty-string Replace normalizer is not permitted".into(),
+                    ));
                 }
                 if to.len() > s.len() {
                     let factor = to.len().div_ceil(s.len());
                     *expansion = expansion.saturating_mul(factor);
                     if *expansion > max_expansion {
-                        return Ok(false);
+                        return Err(Error::Artifact(
+                            "normalizer expansion factor exceeds safety limit".into(),
+                        ));
                     }
                 }
                 out.push(NormStep::ReplaceString {
@@ -1948,17 +1990,19 @@ fn parse_norm_steps_bounded(
                 });
                 Ok(true)
             } else if let Some(ref r) = pat.regex {
-                let Ok(regex) = Regex::new(r) else {
-                    return Ok(false);
-                };
+                let regex = Regex::new(r).map_err(|e| Error::Artifact(e.to_string()))?;
                 // Reject empty-matching regexes and cap cumulative amplification against OOM bombs.
                 if regex.is_match("") || to.len() > 64 {
-                    return Ok(false);
+                    return Err(Error::Artifact(
+                        "unsafe regex Replace normalizer exceeds safety limit".into(),
+                    ));
                 }
                 if to.len() > 1 {
                     *expansion = expansion.saturating_mul(to.len());
                     if *expansion > max_expansion {
-                        return Ok(false);
+                        return Err(Error::Artifact(
+                            "normalizer expansion factor exceeds safety limit".into(),
+                        ));
                     }
                 }
                 out.push(NormStep::ReplaceRegex { regex, to });
@@ -1972,7 +2016,9 @@ fn parse_norm_steps_bounded(
                 return Ok(false);
             };
             if p.len() > 64 {
-                return Ok(false);
+                return Err(Error::Artifact(
+                    "Prepend normalizer string exceeds 64-byte safety limit".into(),
+                ));
             }
             out.push(NormStep::Prepend(p.clone()));
             Ok(true)
@@ -1988,9 +2034,14 @@ fn parse_norm_steps_bounded(
             let Some(ref b64) = norm.precompiled_charsmap else {
                 return Ok(false);
             };
-            out.push(NormStep::Precompiled(PrecompiledCharsmap::from_base64(
-                b64,
-            )?));
+            let map = PrecompiledCharsmap::from_base64(b64)?;
+            *expansion = expansion.saturating_mul(map.max_expansion_factor());
+            if *expansion > max_expansion {
+                return Err(Error::Artifact(
+                    "PrecompiledCharsmap normalizer expansion exceeds safety limit".into(),
+                ));
+            }
+            out.push(NormStep::Precompiled(map));
             Ok(true)
         }
         _ => Ok(false),
@@ -2052,7 +2103,7 @@ struct RawModel {
     fuse_unk: Option<bool>,
     byte_fallback: Option<bool>,
     ignore_merges: Option<bool>,
-    vocab: FxHashMap<String, u32>,
+    vocab: std::collections::HashMap<String, u32>,
     merges: Vec<RawMerge>,
 }
 

@@ -34,12 +34,17 @@ struct TrieNode {
 }
 
 impl ByteTrie {
-    fn build(vocab: &[(String, f64)]) -> Self {
+    fn build(vocab: &[(String, f64)]) -> Result<Self, Error> {
         // Temporary builder trie using sorted Vec edges (fast & compact for 250k pieces).
         struct BuildNode {
             edges: Vec<(u8, u32)>,
             id: u32,
             score: f64,
+        }
+        if vocab.len() >= NONE_NODE as usize {
+            return Err(Error::Artifact(
+                "Unigram vocabulary exceeds 4G piece limit".into(),
+            ));
         }
         let mut build = vec![BuildNode {
             edges: Vec::new(),
@@ -55,7 +60,12 @@ impl ByteTrie {
                 let next = match build[cur].edges.binary_search_by_key(&b, |&(eb, _)| eb) {
                     Ok(pos) => build[cur].edges[pos].1 as usize,
                     Err(pos) => {
-                        let new_idx = build.len() as u32;
+                        let new_idx = u32::try_from(build.len())
+                            .ok()
+                            .filter(|&n| n < NONE_NODE)
+                            .ok_or_else(|| {
+                                Error::Artifact("Unigram trie exceeds 4G node limit".into())
+                            })?;
                         build[cur].edges.insert(pos, (b, new_idx));
                         build.push(BuildNode {
                             edges: Vec::new(),
@@ -75,7 +85,12 @@ impl ByteTrie {
         for &(b, child) in &build[0].edges {
             root_children[b as usize] = child;
         }
-        let total_edges: usize = build.iter().map(|n| n.edges.len()).sum();
+        let total_edges: usize = build
+            .iter()
+            .fold(0usize, |acc, n| acc.saturating_add(n.edges.len()));
+        if total_edges >= NONE_NODE as usize {
+            return Err(Error::Artifact("Unigram trie exceeds 4G edge limit".into()));
+        }
         let mut edges = Vec::with_capacity(total_edges);
         let mut nodes = Vec::with_capacity(build.len());
         for bn in build {
@@ -89,11 +104,11 @@ impl ByteTrie {
                 score: bn.score,
             });
         }
-        Self {
+        Ok(Self {
             root_children,
             edges,
             nodes,
-        }
+        })
     }
 
     #[inline(always)]
@@ -220,14 +235,33 @@ impl HfUnigram {
         let added_raw = AddedMatcher::build(&raw_entries)?;
         let added_normalized = AddedMatcher::build(&norm_entries)?;
 
+        const MAX_UNIGRAM_PIECE_BYTES: usize = 1024;
+        if parsed.model.vocab.is_empty() {
+            return Err(Error::Artifact("empty Unigram vocabulary".into()));
+        }
+        if (unk_id as usize) >= parsed.model.vocab.len() {
+            return Err(Error::Artifact(
+                "Unigram unk_id out of vocabulary bounds".into(),
+            ));
+        }
         let mut min_score = f64::INFINITY;
-        for &(_, s) in &parsed.model.vocab {
-            if s < min_score {
-                min_score = s;
+        for (piece, s) in &parsed.model.vocab {
+            if piece.len() > MAX_UNIGRAM_PIECE_BYTES {
+                return Err(Error::Artifact(format!(
+                    "Unigram vocab piece exceeds {MAX_UNIGRAM_PIECE_BYTES}-byte safety limit"
+                )));
+            }
+            if !s.is_finite() || s.abs() > 1e100 {
+                return Err(Error::Artifact(
+                    "non-finite or out-of-range Unigram piece score".into(),
+                ));
+            }
+            if *s < min_score {
+                min_score = *s;
             }
         }
         let unk_score = min_score - K_UNK_PENALTY;
-        let trie = ByteTrie::build(&parsed.model.vocab);
+        let trie = ByteTrie::build(&parsed.model.vocab)?;
 
         let mut added_lstrip_ascii = [false; 128];
         let mut has_non_ascii_lstrip = false;
@@ -622,12 +656,13 @@ impl HfUnigram {
         struct Node {
             id: u32,
             score: f64,
-            starts_at: u32,
+            starts_at: usize,
         }
+        const EMPTY_START: usize = usize::MAX;
         const EMPTY_NODE: Node = Node {
             id: 0,
             score: 0.0,
-            starts_at: NONE_NODE,
+            starts_at: EMPTY_START,
         };
         let mut stack_buf = [EMPTY_NODE; STACK_VITERBI_MAX + 1];
         let mut heap_buf: Vec<Node>;
@@ -655,10 +690,13 @@ impl HfUnigram {
                 .common_prefix_search(&bytes[starts_at..], |len, id, score| {
                     let key_pos = starts_at + len;
                     let cand = base_score + score;
+                    if !cand.is_finite() {
+                        return;
+                    }
                     let target = &mut best[key_pos];
-                    if target.starts_at == NONE_NODE || cand > target.score {
+                    if target.starts_at == EMPTY_START || cand > target.score {
                         target.score = cand;
-                        target.starts_at = starts_at as u32;
+                        target.starts_at = starts_at;
                         target.id = id;
                     }
                     if len == mblen {
@@ -669,9 +707,9 @@ impl HfUnigram {
                 let key_pos = starts_at + mblen;
                 let cand = base_score + self.unk_score;
                 let target = &mut best[key_pos];
-                if target.starts_at == NONE_NODE || cand > target.score {
+                if target.starts_at == EMPTY_START || (cand.is_finite() && cand > target.score) {
                     target.score = cand;
-                    target.starts_at = starts_at as u32;
+                    target.starts_at = starts_at;
                     target.id = self.unk_id;
                 }
             }
@@ -693,7 +731,7 @@ impl HfUnigram {
                 count += 1;
                 in_unk = false;
             }
-            ends_at = node.starts_at as usize;
+            ends_at = node.starts_at;
         }
         count
     }

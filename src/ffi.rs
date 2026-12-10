@@ -347,7 +347,24 @@ fn output(v: Value) -> *mut c_char {
             .unwrap_or_else(|_| CString::new(r#"{"error":"serialization error"}"#).unwrap())
             .into_raw()
     }))
-    .unwrap_or(ptr::null_mut())
+    .unwrap_or_else(|_| {
+        CString::new(r#"{"error":"internal error"}"#)
+            .unwrap()
+            .into_raw()
+    })
+}
+fn output_error(e: &Error) -> *mut c_char {
+    catch_unwind(AssertUnwindSafe(|| {
+        let v = json!({"error": e.to_string()});
+        CString::new(v.to_string())
+            .unwrap_or_else(|_| CString::new(r#"{"error":"serialization error"}"#).unwrap())
+            .into_raw()
+    }))
+    .unwrap_or_else(|_| {
+        CString::new(r#"{"error":"internal error"}"#)
+            .unwrap()
+            .into_raw()
+    })
 }
 fn trap<T>(f: impl FnOnce() -> Result<T, Error>) -> Result<T, Error> {
     catch_unwind(AssertUnwindSafe(f))
@@ -371,7 +388,7 @@ unsafe fn aligned_mut<'a, T>(p: *mut T, msg: &str) -> Result<&'a mut T, Error> {
 fn json_result(f: impl FnOnce() -> Result<Value, Error>) -> *mut c_char {
     match trap(f) {
         Ok(v) => output(v),
-        Err(e) => output(json!({"error": e.to_string()})),
+        Err(e) => output_error(&e),
     }
 }
 
@@ -635,7 +652,7 @@ unsafe fn buffer<'a>(p: *const u8, len: usize) -> Result<&'a [u8], Error> {
 fn status(result: Result<(), Error>) -> *mut c_char {
     match result {
         Ok(()) => ptr::null_mut(),
-        Err(e) => output(json!({"error":e.to_string()})),
+        Err(e) => output_error(&e),
     }
 }
 
@@ -648,10 +665,15 @@ pub unsafe extern "C" fn lexcount_v2_text_tokens(
 ) -> *mut c_char {
     status(trap(|| {
         let counter = unsafe { aligned_ref(handle, "closed counter")? };
-        let dest = unsafe { aligned_mut(out, "null output")? };
-        let text = std::str::from_utf8(unsafe { buffer(data, len)? })
-            .map_err(|e| Error::Invalid(e.to_string()))?;
-        *dest = counter.text_tokens(text)?;
+        if out.is_null() || !out.is_aligned() {
+            return Err(Error::Invalid("null output".into()));
+        }
+        let tokens = {
+            let text = std::str::from_utf8(unsafe { buffer(data, len)? })
+                .map_err(|e| Error::Invalid(e.to_string()))?;
+            counter.text_tokens(text)?
+        };
+        unsafe { out.write(tokens) };
         Ok(())
     }))
 }
@@ -679,7 +701,7 @@ pub unsafe extern "C" fn lexcount_v2_text_batch(
             || !ends.is_aligned()
             || out.is_null()
             || !out.is_aligned()
-            || n > isize::MAX as usize / 8
+            || n > isize::MAX as usize / std::mem::size_of::<&str>().max(std::mem::size_of::<u64>())
         {
             return Err(Error::Invalid("invalid batch buffers".into()));
         }
@@ -794,11 +816,16 @@ pub unsafe extern "C" fn lexcount_v2_stream_push(
 ) -> *mut c_char {
     status(trap(|| {
         let stream = unsafe { aligned_ref(stream, "closed stream")? };
-        let dest = unsafe { aligned_mut(out, "null output")? };
-        let delta = std::str::from_utf8(unsafe { buffer(utf8, len)? })
-            .map_err(|e| Error::Invalid(e.to_string()))?;
-        let mut guard = stream.0.lock().unwrap_or_else(|e| e.into_inner());
-        *dest = guard.push(delta)?;
+        if out.is_null() || !out.is_aligned() {
+            return Err(Error::Invalid("null output".into()));
+        }
+        let tokens = {
+            let delta = std::str::from_utf8(unsafe { buffer(utf8, len)? })
+                .map_err(|e| Error::Invalid(e.to_string()))?;
+            let mut guard = stream.0.lock().unwrap_or_else(|e| e.into_inner());
+            guard.push(delta)?
+        };
+        unsafe { out.write(tokens) };
         Ok(())
     }))
 }
@@ -812,10 +839,15 @@ pub unsafe extern "C" fn lexcount_v2_stream_push_bytes(
 ) -> *mut c_char {
     status(trap(|| {
         let stream = unsafe { aligned_ref(stream, "closed stream")? };
-        let dest = unsafe { aligned_mut(out, "null output")? };
-        let raw = unsafe { buffer(bytes, len)? };
-        let mut guard = stream.0.lock().unwrap_or_else(|e| e.into_inner());
-        *dest = guard.push_bytes(raw)?;
+        if out.is_null() || !out.is_aligned() {
+            return Err(Error::Invalid("null output".into()));
+        }
+        let tokens = {
+            let raw = unsafe { buffer(bytes, len)? };
+            let mut guard = stream.0.lock().unwrap_or_else(|e| e.into_inner());
+            guard.push_bytes(raw)?
+        };
+        unsafe { out.write(tokens) };
         Ok(())
     }))
 }
