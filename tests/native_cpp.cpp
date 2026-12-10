@@ -42,6 +42,13 @@ int main() {
     assert(s.tokens() == 2);
     assert(s.cost_with_input_json(1000).find("\"total_usd\"") != std::string::npos);
     assert(s.finish_json().find("\"tokens\":2") != std::string::npos);
+    bool caught_double_finish = false;
+    try {
+        (void)s.finish_json();
+    } catch (const lexcount::Error& e) {
+        caught_double_finish = std::string(e.what()).find("already finished") != std::string::npos;
+    }
+    assert(caught_double_finish);
     s.reset();
     assert(s.tokens() == 0);
     const uint8_t emoji[] = {0xF0, 0x9F, 0x9A, 0x80};
@@ -89,6 +96,23 @@ int main() {
         caught_unknown = true;
     }
     assert(caught_unknown);
+
+    // Control characters escaped as \u0001 in error JSON must decode cleanly, and empty cache in compare must succeed.
+    bool caught_ctrl = false;
+    try {
+        (void)lexcount::model_info_json(std::string("bad\x01model"));
+    } catch (const lexcount::Error& e) {
+        std::string msg = e.what();
+        assert(msg.find('\x01') != std::string::npos);
+        assert(msg.find("\\u0001") == std::string::npos);
+        caught_ctrl = true;
+    }
+    assert(caught_ctrl);
+
+    auto cmp_empty_cache = lexcount::compare_json(
+        R"({"models":["gpt-4o"],"text":"hello world","cache":""})"
+    );
+    assert(cmp_empty_cache.find("\"tokens\":2") != std::string::npos);
 
     std::cout << "C++17 native binding passed\n";
     return 0;

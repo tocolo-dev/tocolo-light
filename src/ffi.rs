@@ -943,7 +943,7 @@ fn run_compare(
                 Counter::new(
                     id,
                     Options {
-                        cache: req.cache.as_deref(),
+                        cache: req.cache.as_deref().filter(|p| !p.as_os_str().is_empty()),
                         exact_text: req.exact_text,
                     },
                 )

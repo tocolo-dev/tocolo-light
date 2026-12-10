@@ -7,7 +7,7 @@ import { pathToFileURL, fileURLToPath } from 'node:url';
 // Resolve the installed package from the caller's clean consumer directory.
 const require = createRequire(resolve('package.json'));
 const { Counter, CounterPool, models, modelInfo, artifacts, compareText, compareRequest } = await import(pathToFileURL(require.resolve('lexcount-native')));
-const { cacheStatus, installTokenizer, verifyCache, pruneCache } = await import(pathToFileURL(require.resolve('lexcount-native/cache')));
+const { cacheStatus, installTokenizer, verifyCache, pruneCache, importBundle } = await import(pathToFileURL(require.resolve('lexcount-native/cache')));
 const c = new Counter('gpt-4o', { exactText: true });
 for (const text of ['', 'hello world', 'a\0b', '🧪 فارسی']) {
   assert.deepEqual(c.text(text), c.count({op:'text', text}));
@@ -182,6 +182,8 @@ const costBatches = chat.planBatchWithCosts([10, 10, 10], [600, 600, 400], 1000,
 assert.equal(costBatches.length, 2);
 assert.equal(costBatches[0].cost_trillionths_usd, '600');
 assert.equal(costBatches[1].cost_trillionths_usd, '1000');
+assert.throws(() => chat.planBatchWithCosts([10], [Number.MAX_SAFE_INTEGER + 1], 1000, { max_items: 10, max_tokens: 100 }), RangeError);
+assert.throws(() => chat.planBatchWithCosts([10], [100], Number.MAX_SAFE_INTEGER + 1, { max_items: 10, max_tokens: 100 }), RangeError);
 const stream = chat.stream();
 assert.equal(stream.push('hello'), 1);
 assert.equal(stream.push(' world'), 2);
@@ -191,6 +193,7 @@ assert.ok(stream.cost().total_usd.startsWith('0.'));
 assert.ok(stream.cost(null).total_usd.startsWith('0.'));
 assert.ok(stream.costWithInput(1000).total_usd.startsWith('0.'));
 assert.equal(stream.finish().tokens, 2);
+assert.throws(() => stream.finish(), /already finished/);
 stream.reset();
 assert.equal(stream.tokens(), 0);
 stream.pushBytes(new Uint8Array([0xf0, 0x9f]));
@@ -212,6 +215,15 @@ const trimmed = chat.trimRequest(
   { maxTokens: 30, reservedOutput: 5, strategy: 'drop_oldest' },
 );
 assert.ok(trimmed.count.total <= 25 && trimmed.dropped_messages >= 1);
+const trimmedLargeSchema = chat.trimRequest(
+  {
+    messages: [{ role: 'user', content: [{ type: 'text', text: 'Hi' }] }],
+    tools: [{ name: 'calc', parameters: { type: 'object', properties: { n: { type: 'number', maximum: 1e20 } } } }],
+  },
+  { maxTokens: 1000, reservedOutput: 0 },
+);
+assert.equal(trimmedLargeSchema.request.tools[0].parameters.properties.n.maximum, 1e20);
+assert.throws(() => compareText('gpt-4o', 'hello'), TypeError);
 const tiktokenBytes = Buffer.from('aGVsbG8= 0\nIHdvcmxk 1\n');
 const customMem = Counter.fromTokenizerBytes('custom-node', 'tiktoken', tiktokenBytes, { pattern: '\\s*\\S+' });
 assert.equal(customMem.text('hello world').tokens, 2);
@@ -239,6 +251,15 @@ try {
   writeFileSync(join(tmpCacheDir, 'junk.tmp'), 'stray');
   assert.equal(verifyCache(tmpCacheDir).orphaned_count, 1);
   assert.equal(pruneCache(tmpCacheDir).removed_count, 1);
+  const badBundle = join(tmpCacheDir, 'bad.lxcb');
+  const badHdr = Buffer.alloc(12 + 72);
+  badHdr.write('LXCB0001', 0, 'ascii');
+  badHdr.writeUInt32LE(1, 8);
+  badHdr.fill(0x80 | 0x30, 12, 12 + 64);
+  badHdr.writeBigUInt64LE(0n, 12 + 64);
+  writeFileSync(badBundle, badHdr);
+  assert.throws(() => importBundle(badBundle, tmpCacheDir), /non-ASCII/);
+  unlinkSync(badBundle);
   if (process.env.LEXCOUNT_TEST_CACHE) {
     const srcArt = join(process.env.LEXCOUNT_TEST_CACHE, allPins['Qwen/Qwen3-8B'].sha256);
     await installTokenizer('Qwen/Qwen3-8B', tmpCacheDir, { file: srcArt });
@@ -258,7 +279,7 @@ assert.deepEqual(chat.imageBytes(readFileSync(fixture('square.png'))),chat.image
 chat.close();
 const media = new Counter('gemini-embedding-2');
 assert.deepEqual(media.pdfBytes(readFileSync(fixture('two-pages.pdf'))),media.pdfFile(fixture('two-pages.pdf')));
-assert.deepEqual(media.pdfBytes(readFileSync(fixture('two-pages.pdf'))),media.pdf(fixture('two-pages.pdf')));
+assert.equal('pdf' in media, false);
 assert.deepEqual(media.wavBytes(readFileSync(fixture('silence.wav')),'input'),media.wavFile(fixture('silence.wav'),'input'));
 media.close();
 
@@ -311,7 +332,7 @@ const samp = pooled.estimateSampled('hello world');
 assert.equal(samp.tokens, 2);
 assert.equal(samp.lower_bound_95, 2);
 assert.equal(samp.upper_bound_95, 2);
-const fSamp = pooled.estimateFileSampled(new URL('../README.md', import.meta.url).pathname);
+const fSamp = pooled.estimateFileSampled(fileURLToPath(new URL('../README.md', import.meta.url)));
 assert.ok(fSamp.tokens > 100 && fSamp.lower_bound_95 <= fSamp.tokens && fSamp.tokens <= fSamp.upper_bound_95);
 assert.ok(typeof fSamp.relative_error_95 === 'number' && Number.isFinite(fSamp.relative_error_95));
 assert.equal(pooled.checkContextSampled('hello world', 100).context.fits, true);

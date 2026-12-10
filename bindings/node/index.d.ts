@@ -64,7 +64,19 @@ export interface StreamStats { tokens: number; quality: Quality; method: string;
 export interface Model { id: string; provider: string; task: string; backend: string; artifact: string | null; released: string | null; limits?: Limits; vision: string | null; pdf: string | null; audio?: { input?: string | null; output?: string | null }; single_user?: boolean }
 export interface ChatMessage { role: string; content: string | Record<string, unknown>[] | null; name?: string; reasoning_content?: string; tool_calls?: Record<string, unknown>[]; tool_call_id?: string }
 export interface ChatRequest { model?: string; messages: ChatMessage[]; tools?: Record<string, unknown>[]; response_format?: Record<string, unknown>; [key: string]: unknown }
-export interface ArtifactInfo { url?: string | null; revision?: string | null; sha256: string; bytes: number; license: string; format?: string | null }
+export interface ArtifactInfo {
+  url?: string | null;
+  revision?: string | null;
+  sha256: string;
+  bytes: number;
+  license: string;
+  format?: string | null;
+  pattern?: string | null;
+  chunking?: string | null;
+  ordinary_vocab_size?: number | null;
+  user_template?: string | null;
+  speech_voices?: Record<string, unknown> | null;
+}
 export interface CompareOptions {
   cache?: string | null;
   exactText?: boolean;
@@ -209,14 +221,14 @@ export class Counter {
   count(request: {op:'trim_requests_batch';requests:Record<string,unknown>[];options:Record<string,unknown>}): TrimResult[];
   checkContext(inputTokens: number, reservedOutput?: number, limits?: Limits | null): ContextCheck;
   cost(usage: Usage, prices?: PriceSheet | null): CostEstimate;
-  planBatch(tokens: number[], planner: Planner, order?: Order): Batch[];
-  planBatchWithCosts(tokens: number[], costsTrillionths: Iterable<number | string | bigint>, maxCostTrillionths: number | string | bigint, planner: Planner, order?: Order): Batch[];
+  planBatch(tokens: Iterable<number>, planner: Planner, order?: Order): Batch[];
+  planBatchWithCosts(tokens: Iterable<number>, costsTrillionths: Iterable<number | string | bigint>, maxCostTrillionths: number | string | bigint, planner: Planner, order?: Order): Batch[];
   count(request: {op:'plan_batch_with_costs';tokens:number[];costs_trillionths:(number | string)[];max_cost_trillionths:number | string;planner:Planner;order:Order}): Batch[];
   imageFile(path:string, detail?: Detail): Count;
   imageBytes(data:Uint8Array, detail?: Detail): Count;
   wavBytes(data:Uint8Array, direction: AudioDirection): Count;
   pdfBytes(data:Uint8Array): PdfCount;
-  count(request: {op:'chat';request:ChatRequest}): Count;
+  count(request: {op:'chat';request:ChatRequest | Record<string, unknown>}): Count;
   count(request: {op:'cost';usage:Usage;prices?:PriceSheet | null}): CostEstimate;
   count(request: {op:'check_context';input_tokens:number;reserved_output:number;limits?:Limits | null}): ContextCheck;
   count(request: {op:'plan_batch';tokens:number[];planner:Planner;order:Order}): Batch[];
@@ -228,11 +240,10 @@ export class Counter {
   audio(frames: number, sampleRate: number, direction: AudioDirection, options?: { allowResample?: boolean }): Count;
   audioBytes(data: Uint8Array, direction: AudioDirection, options?: { allowResample?: boolean }): Count;
   audioFile(path: string, direction: AudioDirection, options?: { allowResample?: boolean }): Count;
-  video(durationMs: number, options?: { fps?: number; width?: number; height?: number; detail?: Detail }): Count;
+  video(durationMs: number, options?: { fps?: number | null; width?: number | null; height?: number | null; detail?: Detail }): Count;
   wavFile(path: string, direction: AudioDirection): Count;
   pdfFile(path: string): PdfCount;
-  pdf(path: string): PdfCount;
-  count(request: {op:'text';text:string;calibration?:Calibration | null} | {op:'user_message';text:string;calibration?:Calibration | null} | {op:'speech_request';text:string;voice:string} | {op:'audio';frames:number;sample_rate:number;direction:AudioDirection;allow_resample?:boolean} | {op:'audio_file';path:string;direction:AudioDirection;allow_resample?:boolean} | {op:'video';duration_ms:number;fps?:number;width?:number;height?:number;detail?:Detail} | {op:'wav_file';path:string;direction:AudioDirection} | {op:'image';width:number;height:number;detail?:Detail} | {op:'image_file';path:string;detail?:Detail}): Count;
+  count(request: {op:'text';text:string;calibration?:Calibration | null} | {op:'user_message';text:string;calibration?:Calibration | null} | {op:'speech_request';text:string;voice:string} | {op:'audio';frames:number;sample_rate:number;direction:AudioDirection;allow_resample?:boolean} | {op:'audio_file';path:string;direction:AudioDirection;allow_resample?:boolean} | {op:'video';duration_ms:number;fps?:number | null;width?:number | null;height?:number | null;detail?:Detail} | {op:'wav_file';path:string;direction:AudioDirection} | {op:'image';width:number;height:number;detail?:Detail} | {op:'image_file';path:string;detail?:Detail}): Count;
   count(request: {op:'pdf_file';path:string}): PdfCount;
   [Symbol.dispose]():void;
   close(): void;

@@ -188,6 +188,16 @@ def artifacts(*, library=None):
     return _read(lib, lib.lexcount_v2_artifacts())
 
 
+def _json_bytes(value):
+    return json.dumps(value, allow_nan=False, ensure_ascii=False).encode("utf-8")
+
+
+def _model_list(models):
+    if isinstance(models, (str, bytes, bytearray)):
+        raise TypeError("expected an iterable of model names")
+    return list(models)
+
+
 def _build_compare_payload(
     models,
     *,
@@ -203,7 +213,7 @@ def _build_compare_payload(
     sort_by_cost=False,
 ):
     payload = {
-        "models": list(models),
+        "models": _model_list(models),
         "exact_text": bool(exact_text),
         "output_tokens": output_tokens,
         "cache_read_tokens": cache_read_tokens,
@@ -219,7 +229,7 @@ def _build_compare_payload(
         payload["cache"] = os.fspath(cache)
     if prices is not None:
         payload["prices"] = prices
-    return json.dumps(payload, allow_nan=False).encode()
+    return _json_bytes(payload)
 
 
 def compare_text(
@@ -310,7 +320,9 @@ class _Handle:
         with self._condition:
             self._closing = True
             self._condition.wait_for(lambda: self._active == 0)
-            self._cleanup()
+            cleanup = getattr(self, "_cleanup", None)
+            if cleanup is not None:
+                cleanup()
 
     def __enter__(self):
         return self
@@ -415,7 +427,7 @@ class CounterPool(_Handle):
         return self.len()
 
     def preload(self, models, *, exact_text=False):
-        payload = json.dumps(list(models), allow_nan=False).encode()
+        payload = _json_bytes(_model_list(models))
         with self._use() as handle:
             error = self._lib.lexcount_v2_pool_preload(
                 handle, payload, bool(exact_text)
@@ -489,11 +501,7 @@ class StreamCounter(_Handle):
             return _read(self._lib, self._lib.lexcount_v2_stream_stats(handle))
 
     def cost(self, *, prices=None):
-        prices_bytes = (
-            json.dumps(prices, allow_nan=False).encode()
-            if prices is not None
-            else None
-        )
+        prices_bytes = _json_bytes(prices) if prices is not None else None
         with self._use() as handle:
             return _read(
                 self._lib, self._lib.lexcount_v2_stream_cost(handle, prices_bytes)
@@ -504,13 +512,10 @@ class StreamCounter(_Handle):
             isinstance(input_tokens, bool)
             or not isinstance(input_tokens, int)
             or input_tokens < 0
+            or input_tokens > 0xFFFFFFFFFFFFFFFF
         ):
-            raise ValueError("input_tokens must be a non-negative integer")
-        prices_bytes = (
-            json.dumps(prices, allow_nan=False).encode()
-            if prices is not None
-            else None
-        )
+            raise ValueError("input_tokens must be an integer in 0..=2^64-1")
+        prices_bytes = _json_bytes(prices) if prices is not None else None
         with self._use() as handle:
             return _read(
                 self._lib,
@@ -529,11 +534,12 @@ class Counter(_Handle):
 
     def __init__(self, model, *, cache=None, exact_text=False, library=None):
         self._initialize(_library(library))
-        if "\0" in model or (cache is not None and b"\0" in os.fsencode(cache)):
+        cache_bytes = os.fsencode(cache) if cache is not None else None
+        if "\0" in model or (cache_bytes is not None and b"\0" in cache_bytes):
             raise ValueError("model and cache must be NUL-free")
         error = self._lib.lexcount_v2_open(
             model.encode(),
-            os.fsencode(cache) if cache is not None else None,
+            cache_bytes,
             bool(exact_text),
             c.byref(self._handle),
         )
@@ -624,7 +630,7 @@ class Counter(_Handle):
         self._method, self._quality = profile["method"], profile["quality"]
 
     def count(self, request):
-        data = json.dumps(request, allow_nan=False).encode()
+        data = _json_bytes(request)
         with self._use() as handle:
             return _read(self._lib, self._lib.lexcount_v2_count(handle, data))
 
@@ -647,7 +653,7 @@ class Counter(_Handle):
 
     def text_batch(self, texts):
         """Return raw token counts in input order using one native call."""
-        if isinstance(texts, str):
+        if isinstance(texts, (str, bytes, bytearray)):
             raise TypeError("expected an iterable of strings")
         buf = bytearray()
         ends = []
@@ -906,7 +912,7 @@ class Counter(_Handle):
     def _media(self, data, options):
         if type(data) is not bytes:
             data = memoryview(data).tobytes()
-        request = json.dumps(options, allow_nan=False).encode()
+        request = _json_bytes(options)
         with self._use() as handle:
             return _read(
                 self._lib, self._lib.lexcount_v2_media(handle, data, len(data), request)
@@ -986,6 +992,3 @@ class Counter(_Handle):
 
     def pdf_file(self, path):
         return self.count({"op": "pdf_file", "path": os.fspath(path)})
-
-    def pdf(self, path):
-        return self.pdf_file(path)

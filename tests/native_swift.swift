@@ -37,6 +37,13 @@ let sCostIn = try stream.costWithInputJson(inputTokens: 1000)
 precondition(sCostIn.contains("\"total_usd\""))
 let sFinish = try stream.finishJson()
 precondition(sFinish.contains("\"tokens\":2"))
+var caughtDoubleFinish = false
+do {
+    _ = try stream.finishJson()
+} catch {
+    caughtDoubleFinish = true
+}
+precondition(caughtDoubleFinish, "expected double finish error")
 try stream.reset()
 let sAfterReset = try stream.tokens()
 precondition(sAfterReset == 0)

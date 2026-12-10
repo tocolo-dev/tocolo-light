@@ -228,6 +228,9 @@ impl StreamState {
     }
 
     fn finish_count(&mut self, counter: &Counter) -> Result<Count, Error> {
+        if self.finished {
+            return Err(Error::Invalid("stream already finished".into()));
+        }
         if self.pending_utf8_len > 0 {
             return Err(Error::Invalid(
                 "stream ended with an incomplete UTF-8 byte sequence".into(),

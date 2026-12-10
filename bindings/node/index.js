@@ -61,13 +61,10 @@ function safeNumber(v) {
   return n;
 }
 
-function stringifyFinite(value) {
-  return JSON.stringify(value, (_key, v) => {
-    if (typeof v === 'number' && !Number.isFinite(v)) {
-      throw new RangeError('numeric fields must be finite');
-    }
-    return v;
-  });
+function assertCString(value, name) {
+  if (typeof value !== 'string' || value.includes('\0') || !value.isWellFormed()) {
+    throw new TypeError(`${name} must be a well-formed NUL-free string`);
+  }
 }
 
 function assertNonNegSafeInt(value, name) {
@@ -76,16 +73,81 @@ function assertNonNegSafeInt(value, name) {
   }
 }
 
-function read(api, pointer) {
+const MAX_U128 = (1n << 128n) - 1n;
+
+function formatU128(value, name) {
+  if (typeof value === 'bigint') {
+    if (value < 0n || value > MAX_U128) {
+      throw new RangeError(`${name} must be an integer in 0..=2^128-1`);
+    }
+    return value.toString();
+  }
+  if (typeof value === 'number') {
+    if (!Number.isSafeInteger(value) || value < 0) {
+      throw new RangeError(`${name} must be a non-negative safe integer, BigInt, or decimal string`);
+    }
+    return String(value);
+  }
+  if (typeof value === 'string') {
+    if (!/^\d+$/.test(value) || BigInt(value) > MAX_U128) {
+      throw new RangeError(`${name} must be a decimal integer in 0..=2^128-1`);
+    }
+    return value;
+  }
+  throw new RangeError(`${name} must be a non-negative safe integer, BigInt, or decimal string`);
+}
+
+function modelList(models) {
+  if (typeof models === 'string' || typeof models?.[Symbol.iterator] !== 'function') {
+    throw new TypeError('expected an iterable of model names');
+  }
+  const list = Array.from(models);
+  for (const m of list) assertCString(m, 'model');
+  return list;
+}
+
+function validateSafeCountInts(count) {
+  if (!count || typeof count !== 'object') return;
+  if (typeof count.total === 'number') safeNumber(count.total);
+  if (typeof count.cached_input_tokens === 'number') safeNumber(count.cached_input_tokens);
+  if (count.breakdown && typeof count.breakdown === 'object') {
+    for (const v of Object.values(count.breakdown)) {
+      if (typeof v === 'number') safeNumber(v);
+    }
+  }
+}
+
+function validateTrimResultInts(res) {
+  if (!res || typeof res !== 'object') return;
+  if (typeof res.dropped_messages === 'number') safeNumber(res.dropped_messages);
+  validateSafeCountInts(res.count);
+}
+
+function stringifyFinite(value) {
+  return JSON.stringify(value, (_key, v) => {
+    if (typeof v === 'number' && !Number.isFinite(v)) {
+      throw new RangeError('numeric fields must be finite');
+    }
+    if (typeof v === 'string' && !v.isWellFormed()) {
+      throw new TypeError('string fields must be well-formed Unicode');
+    }
+    return v;
+  });
+}
+
+function read(api, pointer, { checkSafeInts = true } = {}) {
   if (!pointer) throw new Error('lexcount returned NULL');
   let result;
   try {
-    result = JSON.parse(koffi.decode(pointer, 'char', -1), (_key, value) => {
-      if (typeof value === 'number' && (Number.isInteger(value) ? !Number.isSafeInteger(value) : !Number.isFinite(value))) {
-        throw new RangeError('native result exceeds safe integer range');
-      }
-      return value;
-    });
+    const raw = koffi.decode(pointer, 'char', -1);
+    result = checkSafeInts
+      ? JSON.parse(raw, (_key, value) => {
+          if (typeof value === 'number' && (Number.isInteger(value) ? !Number.isSafeInteger(value) : !Number.isFinite(value))) {
+            throw new RangeError('native result exceeds safe integer range');
+          }
+          return value;
+        })
+      : JSON.parse(raw);
   }
   finally { api.free(pointer); }
   if (result && typeof result === 'object' && 'error' in result) throw new Error(result.error);
@@ -96,7 +158,7 @@ export function models({library} = {}) {
   return read(api, api.models());
 }
 export function modelInfo(id, {library} = {}) {
-  if (id.includes('\0')) throw new Error('model must be NUL-free');
+  assertCString(id, 'model');
   const api = native(library);
   return read(api, api.info(id));
 }
@@ -121,7 +183,7 @@ function buildComparePayload(models, extra, {
     throw new RangeError('cacheReadTokens must be a non-negative safe integer');
   }
   const payload = {
-    models: Array.from(models),
+    models: modelList(models),
     ...extra,
     exact_text: Boolean(exactText),
     output_tokens: outputTokens,
@@ -153,7 +215,7 @@ export class CounterPool {
   #api;
   #handle;
   constructor(cache, {library} = {}) {
-    if (typeof cache !== 'string' || cache.includes('\0')) throw new Error('invalid cache path');
+    assertCString(cache, 'cache');
     this.#api = native(library);
     const out = [null];
     const err = this.#api.poolNew(cache, out);
@@ -166,7 +228,7 @@ export class CounterPool {
     return this.#handle;
   }
   open(model, {exactText = false} = {}) {
-    if (typeof model !== 'string' || model.includes('\0')) throw new Error('invalid model');
+    assertCString(model, 'model');
     const out = [null];
     const err = this.#api.poolOpen(this.#live(), model, Number(Boolean(exactText)), out);
     if (err) read(this.#api, err);
@@ -187,12 +249,12 @@ export class CounterPool {
     return safeNumber(out[0]);
   }
   preload(models, { exactText = false } = {}) {
-    const payload = stringifyFinite(Array.from(models));
+    const payload = stringifyFinite(modelList(models));
     const err = this.#api.poolPreload(this.#live(), payload, Number(Boolean(exactText)));
     if (err) read(this.#api, err);
   }
   evict(model) {
-    if (typeof model !== 'string' || model.includes('\0')) throw new Error('invalid model');
+    assertCString(model, 'model');
     const out = [0];
     const err = this.#api.poolEvict(this.#live(), model, out);
     if (err) read(this.#api, err);
@@ -209,7 +271,6 @@ export class CounterPool {
       this.#handle = null;
     }
   }
-  [Symbol.dispose]() { this.close(); }
 }
 
 export class StreamCounter {
@@ -253,11 +314,13 @@ export class StreamCounter {
   }
   cost(prices) {
     const json = prices == null ? null : stringifyFinite(prices);
+    if (json !== null && typeof json !== 'string') throw new TypeError('prices must be JSON-serializable');
     return read(this.#api, this.#api.streamCost(this.#live(), json));
   }
   costWithInput(inputTokens, prices) {
     assertNonNegSafeInt(inputTokens, 'inputTokens');
     const json = prices == null ? null : stringifyFinite(prices);
+    if (json !== null && typeof json !== 'string') throw new TypeError('prices must be JSON-serializable');
     return read(this.#api, this.#api.streamCostWithInput(this.#live(), inputTokens, json));
   }
   finish() {
@@ -270,7 +333,6 @@ export class StreamCounter {
       this.#handle = null;
     }
   }
-  [Symbol.dispose]() { this.close(); }
 }
 
 export class Counter {
@@ -278,7 +340,8 @@ export class Counter {
   #api;
   #profile;
   constructor(model, { library, cache = null, exactText = false, [pooled]: shared } = {}) {
-    if (model.includes('\0') || cache?.includes('\0')) throw new Error('model and cache must be NUL-free');
+    assertCString(model, 'model');
+    if (cache !== null) assertCString(cache, 'cache');
     this.#api = shared?.api ?? native(library);
     const out = [shared?.handle ?? null];
     const error = shared ? null : this.#api.open(model, cache, Number(Boolean(exactText)), out);
@@ -289,9 +352,7 @@ export class Counter {
     this.#profile = { quality: meta.quality, method: meta.method };
   }
   static fromArtifactBytes(model, data, { exactText = false, library } = {}) {
-    if (typeof model !== 'string' || model.includes('\0')) {
-      throw new Error('model must be NUL-free');
-    }
+    assertCString(model, 'model');
     if (!(data instanceof Uint8Array)) throw new TypeError('expected a Uint8Array');
     const api = native(library);
     const out = [null];
@@ -300,9 +361,9 @@ export class Counter {
     return new Counter(model, { [pooled]: { api, handle: out[0] } });
   }
   static fromTokenizerBytes(name, format, data, { pattern = null, library } = {}) {
-    if (name.includes('\0') || format.includes('\0') || pattern?.includes('\0')) {
-      throw new Error('name, format, and pattern must be NUL-free');
-    }
+    assertCString(name, 'name');
+    assertCString(format, 'format');
+    if (pattern !== null) assertCString(pattern, 'pattern');
     if (!(data instanceof Uint8Array)) throw new TypeError('expected a Uint8Array');
     const api = native(library);
     const out = [null];
@@ -311,9 +372,10 @@ export class Counter {
     return new Counter(name, { [pooled]: { api, handle: out[0] } });
   }
   static fromTokenizerFile(name, format, path, { pattern = null, library } = {}) {
-    if (name.includes('\0') || format.includes('\0') || path.includes('\0') || pattern?.includes('\0')) {
-      throw new Error('name, format, path, and pattern must be NUL-free');
-    }
+    assertCString(name, 'name');
+    assertCString(format, 'format');
+    assertCString(path, 'path');
+    if (pattern !== null) assertCString(pattern, 'pattern');
     const api = native(library);
     const out = [null];
     const err = api.openTokenizerFile(name, format, pattern, path, out);
@@ -331,6 +393,9 @@ export class Counter {
     return this.#handle;
   }
   count(request) {
+    if (!request || typeof request !== 'object' || Array.isArray(request)) {
+      throw new TypeError('request must be a plain object');
+    }
     if (request.op === 'audio' && (!Number.isSafeInteger(request.frames) || request.frames < 0)) {
       throw new RangeError('frames must be a nonnegative safe integer');
     }
@@ -355,9 +420,19 @@ export class Counter {
       if (typeof value === 'number' && !(structured ? Number.isFinite(value) : Number.isSafeInteger(value))) {
         throw new RangeError('numeric request fields must be safe integers');
       }
+      if (typeof value === 'string' && !value.isWellFormed()) {
+        throw new TypeError('string request fields must be well-formed Unicode');
+      }
       return value;
     });
-    const result = read(this.#api, this.#api.count(this.#live(), json));
+    if (typeof json !== 'string') throw new TypeError('request must be JSON-serializable');
+    const isTrim = request.op === 'trim_request' || request.op === 'trim_requests_batch';
+    const result = read(this.#api, this.#api.count(this.#live(), json), { checkSafeInts: !isTrim });
+    if (request.op === 'trim_request') {
+      validateTrimResultInts(result);
+    } else if (request.op === 'trim_requests_batch' && Array.isArray(result)) {
+      for (const item of result) validateTrimResultInts(item);
+    }
     return result;
   }
   text(text, calibration) {
@@ -509,13 +584,13 @@ export class Counter {
     return this.count({op: 'check_context', input_tokens: inputTokens, reserved_output: reservedOutput, limits});
   }
   cost(usage, prices) { return this.count({op: 'cost', usage, prices}); }
-  planBatch(tokens, planner, order = 'input') { return this.count({op: 'plan_batch', tokens, planner, order}); }
+  planBatch(tokens, planner, order = 'input') { return this.count({op: 'plan_batch', tokens: Array.from(tokens), planner, order}); }
   planBatchWithCosts(tokens, costsTrillionths, maxCostTrillionths, planner, order = 'input') {
     return this.count({
       op: 'plan_batch_with_costs',
-      tokens,
-      costs_trillionths: Array.from(costsTrillionths, String),
-      max_cost_trillionths: String(maxCostTrillionths),
+      tokens: Array.from(tokens),
+      costs_trillionths: Array.from(costsTrillionths, (v) => formatU128(v, 'costsTrillionths')),
+      max_cost_trillionths: formatU128(maxCostTrillionths, 'maxCostTrillionths'),
       planner,
       order,
     });
@@ -542,7 +617,6 @@ export class Counter {
   wavBytes(data, direction) { return this.#media(data, {op: 'wav', direction}); }
   pdfBytes(data) { return this.#media(data, {op: 'pdf'}); }
   imageFile(path, detail = 'auto') { return this.count({op: 'image_file', path, detail}); }
-  [Symbol.dispose]() { this.close(); }
   userMessage(text, calibration) { return this.count({ op: 'user_message', text, calibration }); }
   speechRequest(text, voice) { return this.count({ op: 'speech_request', text, voice }); }
   image(width, height, detail = 'auto') { return this.count({ op: 'image', width, height, detail }); }
@@ -551,7 +625,6 @@ export class Counter {
   }
   wavFile(path, direction) { return this.count({ op: 'wav_file', path, direction }); }
   pdfFile(path) { return this.count({ op: 'pdf_file', path }); }
-  pdf(path) { return this.pdfFile(path); }
   close() {
     if (this.#handle) {
       finalizer.unregister(this);
@@ -559,4 +632,10 @@ export class Counter {
       this.#handle = null;
     }
   }
+}
+
+if (typeof Symbol.dispose === 'symbol') {
+  CounterPool.prototype[Symbol.dispose] = CounterPool.prototype.close;
+  StreamCounter.prototype[Symbol.dispose] = StreamCounter.prototype.close;
+  Counter.prototype[Symbol.dispose] = Counter.prototype.close;
 }

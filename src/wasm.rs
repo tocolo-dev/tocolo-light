@@ -1,8 +1,8 @@
 //! Synchronous WebAssembly bindings for browser and edge JS runtimes. The host owns artifact storage.
 use crate::{
-    AudioDirection, BatchOrder, BatchPlanner, ChatRequest, ChunkOptions, Counter, CustomFormat,
-    Detail, ModelLimits, Options, OwnedStreamCounter, PriceSheet, Request, ResponsesRequest,
-    TrimOptions, Usage,
+    AudioDirection, BatchOrder, BatchPlanner, Calibration, ChatRequest, ChunkOptions, Counter,
+    CustomFormat, Detail, ModelLimits, Options, OwnedStreamCounter, PriceSheet, Request,
+    ResponsesRequest, TrimOptions, Usage,
 };
 use base64::Engine as _;
 use std::collections::BTreeMap;
@@ -28,6 +28,13 @@ fn parse_u64(v: JsValue, name: &str) -> Result<u64, JsError> {
             "{name} must be a non-negative safe integer or u64 BigInt"
         ))
     })
+}
+
+fn parse_opt_u64(v: JsValue, name: &str, default: u64) -> Result<u64, JsError> {
+    if v.is_null() || v.is_undefined() {
+        return Ok(default);
+    }
+    parse_u64(v, name)
 }
 
 fn parse_u32(v: JsValue, name: &str) -> Result<u32, JsError> {
@@ -246,8 +253,19 @@ impl WasmCounter {
     }
 
     #[wasm_bindgen(js_name = textJson)]
-    pub fn text_json(&self, text: &str) -> Result<String, JsError> {
-        serde_json::to_string(&self.0.text(text).map_err(error)?).map_err(error)
+    pub fn text_json(
+        &self,
+        text: &str,
+        calibration_json: Option<String>,
+    ) -> Result<String, JsError> {
+        let count = match calibration_json.as_deref() {
+            Some(raw) => {
+                let cal: Calibration = serde_json::from_str(raw).map_err(error)?;
+                self.0.calibrated_text(text, &cal).map_err(error)?
+            }
+            None => self.0.text(text).map_err(error)?,
+        };
+        serde_json::to_string(&count).map_err(error)
     }
 
     #[wasm_bindgen(js_name = infoJson)]
@@ -286,8 +304,12 @@ impl WasmCounter {
     }
 
     #[wasm_bindgen(js_name = textWithSpecialJson)]
-    pub fn text_with_special_json(&self, text: &str, special: &str) -> Result<String, JsError> {
-        let mode = match special {
+    pub fn text_with_special_json(
+        &self,
+        text: &str,
+        special: Option<String>,
+    ) -> Result<String, JsError> {
+        let mode = match special.as_deref().unwrap_or("default") {
             "default" => crate::SpecialTokens::Default,
             "ordinary_only" => crate::SpecialTokens::OrdinaryOnly,
             "allow_all" => crate::SpecialTokens::AllowAll,
@@ -321,7 +343,7 @@ impl WasmCounter {
         limits_json: Option<String>,
         options_json: Option<String>,
     ) -> Result<String, JsError> {
-        let reserved_output = parse_u64(reserved_output, "reserved_output")?;
+        let reserved_output = parse_opt_u64(reserved_output, "reserved_output", 0)?;
         let limits: Option<ModelLimits> = limits_json
             .as_deref()
             .map(serde_json::from_str)
@@ -375,7 +397,7 @@ impl WasmCounter {
         limits_json: Option<String>,
     ) -> Result<String, JsError> {
         let input_tokens = parse_u64(input_tokens, "input_tokens")?;
-        let reserved_output = parse_u64(reserved_output, "reserved_output")?;
+        let reserved_output = parse_opt_u64(reserved_output, "reserved_output", 0)?;
         let limits: Option<ModelLimits> = limits_json
             .as_deref()
             .map(serde_json::from_str)
@@ -413,11 +435,11 @@ impl WasmCounter {
         &self,
         tokens_json: &str,
         planner_json: &str,
-        order: &str,
+        order: Option<String>,
     ) -> Result<String, JsError> {
         let tokens: Vec<u64> = serde_json::from_str(tokens_json).map_err(error)?;
         let planner: BatchPlanner = serde_json::from_str(planner_json).map_err(error)?;
-        let order = parse_batch_order(order)?;
+        let order = parse_batch_order(order.as_deref().unwrap_or("input"))?;
         serde_json::to_string(&planner.plan(&tokens, order).map_err(error)?).map_err(error)
     }
 
@@ -428,14 +450,14 @@ impl WasmCounter {
         costs_json: &str,
         max_cost_trillionths: &str,
         planner_json: &str,
-        order: &str,
+        order: Option<String>,
     ) -> Result<String, JsError> {
         let tokens: Vec<u64> = serde_json::from_str(tokens_json).map_err(error)?;
         let raw_costs: Vec<WasmU128> = serde_json::from_str(costs_json).map_err(error)?;
         let costs: Vec<u128> = raw_costs.into_iter().map(|c| c.0).collect();
         let max_cost: u128 = max_cost_trillionths.parse().map_err(error)?;
         let planner: BatchPlanner = serde_json::from_str(planner_json).map_err(error)?;
-        let order = parse_batch_order(order)?;
+        let order = parse_batch_order(order.as_deref().unwrap_or("input"))?;
         serde_json::to_string(
             &planner
                 .plan_with_costs(&tokens, &costs, max_cost, order)
@@ -622,8 +644,19 @@ impl WasmCounter {
     }
 
     #[wasm_bindgen(js_name = userMessageJson)]
-    pub fn user_message_json(&self, text: &str) -> Result<String, JsError> {
-        serde_json::to_string(&self.0.user_message(text).map_err(error)?).map_err(error)
+    pub fn user_message_json(
+        &self,
+        text: &str,
+        calibration_json: Option<String>,
+    ) -> Result<String, JsError> {
+        let count = match calibration_json.as_deref() {
+            Some(raw) => {
+                let cal: Calibration = serde_json::from_str(raw).map_err(error)?;
+                self.0.calibrated_user_message(text, &cal).map_err(error)?
+            }
+            None => self.0.user_message(text).map_err(error)?,
+        };
+        serde_json::to_string(&count).map_err(error)
     }
 
     #[wasm_bindgen(js_name = speechRequestJson)]

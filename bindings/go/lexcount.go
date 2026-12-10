@@ -165,6 +165,9 @@ func Open(model, cache string, exactText bool) (*Counter, error) {
 	if err := checkErr(C.lexcount_v2_open(cmodel, ccache, exact, &raw)); err != nil {
 		return nil, err
 	}
+	if raw == nil {
+		return nil, errors.New("lexcount returned null counter")
+	}
 	return newCounter(raw), nil
 }
 
@@ -187,6 +190,9 @@ func OpenArtifact(model string, data []byte, exactText bool) (*Counter, error) {
 	runtime.KeepAlive(data)
 	if err != nil {
 		return nil, err
+	}
+	if raw == nil {
+		return nil, errors.New("lexcount returned null counter")
 	}
 	return newCounter(raw), nil
 }
@@ -220,6 +226,9 @@ func OpenTokenizerBytes(name, format, pattern string, data []byte) (*Counter, er
 	runtime.KeepAlive(data)
 	if err != nil {
 		return nil, err
+	}
+	if raw == nil {
+		return nil, errors.New("lexcount returned null counter")
 	}
 	return newCounter(raw), nil
 }
@@ -256,6 +265,9 @@ func OpenTokenizerFile(name, format, pattern, path string) (*Counter, error) {
 	var raw *C.LexcountCounter
 	if err := checkErr(C.lexcount_v2_open_tokenizer_file(cname, cfmt, cpat, cpath, &raw)); err != nil {
 		return nil, err
+	}
+	if raw == nil {
+		return nil, errors.New("lexcount returned null counter")
 	}
 	return newCounter(raw), nil
 }
@@ -332,8 +344,12 @@ func (c *Counter) TextBatch(texts []string) ([]uint64, error) {
 	if len(texts) == 0 {
 		return []uint64{}, nil
 	}
+	const maxInt = int(^uint(0) >> 1)
 	total := 0
 	for _, s := range texts {
+		if len(s) > maxInt-total {
+			return nil, errors.New("batch input exceeds maximum buffer size")
+		}
 		total += len(s)
 	}
 	buf := make([]byte, 0, total)
@@ -440,6 +456,9 @@ func (c *Counter) Stream() (*StreamCounter, error) {
 	runtime.KeepAlive(c)
 	if err != nil {
 		return nil, err
+	}
+	if raw == nil {
+		return nil, errors.New("lexcount returned null stream")
 	}
 	return newStreamCounter(raw), nil
 }
@@ -607,6 +626,9 @@ func NewPool(cache string) (*CounterPool, error) {
 	if err := checkErr(C.lexcount_v2_pool_new(ccache, &raw)); err != nil {
 		return nil, err
 	}
+	if raw == nil {
+		return nil, errors.New("lexcount returned null pool")
+	}
 	p := &CounterPool{handle: raw}
 	runtime.SetFinalizer(p, (*CounterPool).Close)
 	return p, nil
@@ -633,6 +655,9 @@ func (p *CounterPool) Open(model string, exactText bool) (*Counter, error) {
 	runtime.KeepAlive(p)
 	if err != nil {
 		return nil, err
+	}
+	if raw == nil {
+		return nil, errors.New("lexcount returned null counter")
 	}
 	return newCounter(raw), nil
 }

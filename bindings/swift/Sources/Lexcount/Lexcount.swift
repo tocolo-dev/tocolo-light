@@ -4,6 +4,8 @@ import Foundation
 import Darwin
 #elseif canImport(Glibc)
 import Glibc
+#elseif canImport(Musl)
+import Musl
 #endif
 
 public struct LexcountError: Error, LocalizedError, CustomStringConvertible, Sendable {
@@ -28,14 +30,22 @@ private final class RWLock {
     }
 
     func read<T>(_ body: () throws -> T) rethrows -> T {
-        pthread_rwlock_rdlock(lock)
-        defer { pthread_rwlock_unlock(lock) }
+        let rc = pthread_rwlock_rdlock(lock)
+        precondition(rc == 0, "pthread_rwlock_rdlock failed with status \(rc)")
+        defer {
+            let urc = pthread_rwlock_unlock(lock)
+            precondition(urc == 0, "pthread_rwlock_unlock failed with status \(urc)")
+        }
         return try body()
     }
 
     func write<T>(_ body: () throws -> T) rethrows -> T {
-        pthread_rwlock_wrlock(lock)
-        defer { pthread_rwlock_unlock(lock) }
+        let rc = pthread_rwlock_wrlock(lock)
+        precondition(rc == 0, "pthread_rwlock_wrlock failed with status \(rc)")
+        defer {
+            let urc = pthread_rwlock_unlock(lock)
+            precondition(urc == 0, "pthread_rwlock_unlock failed with status \(urc)")
+        }
         return try body()
     }
 }
@@ -131,10 +141,10 @@ public final class StreamCounter: @unchecked Sendable {
     }
 
     public func push(_ delta: String) throws -> UInt64 {
-        let utf8 = Array(delta.utf8)
+        var copy = delta
         return try withHandle { h in
             var out: UInt64 = 0
-            try utf8.withUnsafeBufferPointer { buf in
+            try copy.withUTF8 { buf in
                 try checkStatus(lexcount_v2_stream_push(h, buf.baseAddress, buf.count, &out))
             }
             return out
@@ -145,7 +155,7 @@ public final class StreamCounter: @unchecked Sendable {
         try withHandle { h in
             var out: UInt64 = 0
             try data.withUnsafeBytes { buf in
-                let ptr = buf.baseAddress?.assumingMemoryBound(to: UInt8.self)
+                let ptr = buf.count == 0 ? nil : buf.bindMemory(to: UInt8.self).baseAddress
                 try checkStatus(lexcount_v2_stream_push_bytes(h, ptr, buf.count, &out))
             }
             return out
@@ -225,7 +235,7 @@ public final class Counter: @unchecked Sendable {
         var raw: OpaquePointer?
         try model.withCString { m in
             try data.withUnsafeBytes { buf in
-                let ptr = buf.baseAddress?.assumingMemoryBound(to: UInt8.self)
+                let ptr = buf.count == 0 ? nil : buf.bindMemory(to: UInt8.self).baseAddress
                 try checkStatus(lexcount_v2_open_artifact(m, ptr, buf.count, exactText ? 1 : 0, &raw))
             }
         }
@@ -247,7 +257,7 @@ public final class Counter: @unchecked Sendable {
         try name.withCString { n in
             try format.withCString { f in
                 try data.withUnsafeBytes { buf in
-                    let ptr = buf.baseAddress?.assumingMemoryBound(to: UInt8.self)
+                    let ptr = buf.count == 0 ? nil : buf.bindMemory(to: UInt8.self).baseAddress
                     if let pattern {
                         try pattern.withCString { p in
                             try checkStatus(lexcount_v2_open_tokenizer_bytes(n, f, p, ptr, buf.count, &raw))
@@ -319,10 +329,10 @@ public final class Counter: @unchecked Sendable {
     }
 
     public func textTokens(_ text: String) throws -> UInt64 {
-        let utf8 = Array(text.utf8)
+        var copy = text
         return try withHandle { h in
             var out: UInt64 = 0
-            try utf8.withUnsafeBufferPointer { buf in
+            try copy.withUTF8 { buf in
                 try checkStatus(lexcount_v2_text_tokens(h, buf.baseAddress, buf.count, &out))
             }
             return out
@@ -330,9 +340,9 @@ public final class Counter: @unchecked Sendable {
     }
 
     public func textJson(_ text: String) throws -> String {
-        let utf8 = Array(text.utf8)
+        var copy = text
         return try withHandle { h in
-            try utf8.withUnsafeBufferPointer { buf in
+            try copy.withUTF8 { buf in
                 try takeJsonOrThrow(lexcount_v2_text(h, buf.baseAddress, buf.count))
             }
         }
@@ -374,7 +384,7 @@ public final class Counter: @unchecked Sendable {
         return try withHandle { h in
             try optionsJson.withCString { opt in
                 try data.withUnsafeBytes { buf in
-                    let ptr = buf.baseAddress?.assumingMemoryBound(to: UInt8.self)
+                    let ptr = buf.count == 0 ? nil : buf.bindMemory(to: UInt8.self).baseAddress
                     return try takeJsonOrThrow(lexcount_v2_media(h, ptr, buf.count, opt))
                 }
             }

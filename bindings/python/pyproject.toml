@@ -7,6 +7,7 @@ name = "lexcount-native"
 version = "2.0.0"
 description = "In-process Rust token counting, budgeting, profiling, and cost estimation"
 requires-python = ">=3.10"
+dependencies = ['typing-extensions>=4.0; python_version < "3.11"']
 license = "MIT"
 keywords = ["tokenizer", "llm", "tokens", "bpe", "ai", "cost-estimation"]
 classifiers = [

@@ -31,6 +31,11 @@ _CHUNK_SIZE = 65_536
 class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
     """Enforce HTTPS-only redirects and strip Authorization headers on cross-host hops."""
 
+    max_redirections = 5
+
+    if not hasattr(urllib.request.HTTPRedirectHandler, "http_error_308"):
+        http_error_308 = urllib.request.HTTPRedirectHandler.http_error_307
+
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         new_req = super().redirect_request(req, fp, code, msg, headers, newurl)
         if new_req is not None:
@@ -41,8 +46,9 @@ class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
                     f"refusing non-HTTPS redirect to {new_parsed.scheme or 'unknown'} scheme"
                 )
             if old_parsed.netloc.lower() != new_parsed.netloc.lower():
-                new_req.remove_header("Authorization")
-                new_req.unredirected_hdrs.pop("Authorization", None)
+                for hdr_map in (new_req.headers, new_req.unredirected_hdrs):
+                    for key in [k for k in hdr_map if k.lower() == "authorization"]:
+                        hdr_map.pop(key, None)
         return new_req
 
 
@@ -77,14 +83,16 @@ def _verify_file(path: Path, expected_bytes: int, expected_sha256: str) -> bool:
         fd = os.open(path, flags)
     except OSError:
         return False
+    fd_owned = True
     digest = hashlib.sha256()
     total = 0
     try:
         st = os.fstat(fd)
         if not stat.S_ISREG(st.st_mode) or st.st_size != expected_bytes:
-            os.close(fd)
             return False
-        with os.fdopen(fd, "rb") as handle:
+        handle = os.fdopen(fd, "rb")
+        fd_owned = False
+        with handle:
             while True:
                 chunk = handle.read(_CHUNK_SIZE)
                 if not chunk:
@@ -95,6 +103,12 @@ def _verify_file(path: Path, expected_bytes: int, expected_sha256: str) -> bool:
                 digest.update(chunk)
     except OSError:
         return False
+    finally:
+        if fd_owned:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
     return total == expected_bytes and digest.hexdigest() == expected_sha256
 
 
@@ -136,10 +150,13 @@ def _stream_into_temp(
     repo: str,
 ) -> str:
     fd, tmp_name = tempfile.mkstemp(dir=cache_path, prefix=_TEMP_PREFIX)
+    fd_owned = True
     try:
         digest = hashlib.sha256()
         total = 0
-        with os.fdopen(fd, "wb") as out:
+        out = os.fdopen(fd, "wb")
+        fd_owned = False
+        with out:
             while True:
                 to_read = min(_CHUNK_SIZE, expected_bytes - total + 1)
                 chunk = reader.read(to_read)
@@ -160,6 +177,11 @@ def _stream_into_temp(
             )
         return tmp_name
     except BaseException:
+        if fd_owned:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
         try:
             os.unlink(tmp_name)
         except OSError:
@@ -263,20 +285,32 @@ def verify(cache_dir: str | os.PathLike[str], *, library=None) -> dict[str, Any]
 
 def prune(cache_dir: str | os.PathLike[str], *, library=None) -> dict[str, Any]:
     """Remove corrupt and orphaned files from `cache_dir`."""
-    report = verify(cache_dir, library=library)
+    cache_path = Path(cache_dir)
+    by_sha = {pin["sha256"]: (repo, pin) for repo, pin in artifacts(library=library).items()}
     removed = []
-    for item in report["corrupt"]:
-        try:
-            Path(item["path"]).unlink()
-            removed.append(item["path"])
-        except FileNotFoundError:
-            pass
-    for path in report["orphaned"]:
-        try:
-            Path(path).unlink()
-            removed.append(path)
-        except FileNotFoundError:
-            pass
+    if cache_path.is_dir():
+        for entry in sorted(cache_path.iterdir()):
+            try:
+                st = os.lstat(entry)
+            except OSError:
+                continue
+            if (not stat.S_ISREG(st.st_mode) and not stat.S_ISLNK(st.st_mode)) or entry.name.startswith(_TEMP_PREFIX):
+                continue
+            match = by_sha.get(entry.name)
+            should_remove = match is None or stat.S_ISLNK(st.st_mode) or not _verify_file(
+                entry, match[1]["bytes"], match[1]["sha256"]
+            )
+            if not should_remove:
+                continue
+            try:
+                entry.unlink()
+                removed.append(str(entry))
+            except (FileNotFoundError, IsADirectoryError):
+                pass
+            except PermissionError:
+                if match is not None and _verify_file(entry, match[1]["bytes"], match[1]["sha256"]):
+                    continue
+                raise
     return {"removed_count": len(removed), "removed": removed}
 
 
@@ -326,17 +360,27 @@ def import_bundle(
                 if length != pin["bytes"]:
                     raise ValueError(f"length mismatch in bundle for {repo}")
                 fd, tmp_name = tempfile.mkstemp(dir=cache_path, prefix=_TEMP_PREFIX)
+                fd_owned = True
                 staged.append((repo, sha, length, tmp_name))
                 digest = hashlib.sha256()
                 remaining = length
-                with os.fdopen(fd, "wb") as out:
-                    while remaining > 0:
-                        chunk = reader.read(min(_CHUNK_SIZE, remaining))
-                        if not chunk:
-                            raise ValueError("truncated Lexcount bundle payload")
-                        digest.update(chunk)
-                        out.write(chunk)
-                        remaining -= len(chunk)
+                try:
+                    out = os.fdopen(fd, "wb")
+                    fd_owned = False
+                    with out:
+                        while remaining > 0:
+                            chunk = reader.read(min(_CHUNK_SIZE, remaining))
+                            if not chunk:
+                                raise ValueError("truncated Lexcount bundle payload")
+                            digest.update(chunk)
+                            out.write(chunk)
+                            remaining -= len(chunk)
+                finally:
+                    if fd_owned:
+                        try:
+                            os.close(fd)
+                        except OSError:
+                            pass
                 if digest.hexdigest() != sha:
                     raise ValueError(f"checksum mismatch in bundle for {repo}")
             if reader.read(1):
@@ -358,6 +402,12 @@ def import_bundle(
 
 
 def _main(argv: list[str] | None = None) -> int:
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument(
+        "--cache",
+        default=argparse.SUPPRESS,
+        help="Tokenizer cache directory (or set LEXCOUNT_CACHE)",
+    )
     ap = argparse.ArgumentParser(prog="python -m lexcount.cache")
     ap.add_argument(
         "--cache",
@@ -365,14 +415,14 @@ def _main(argv: list[str] | None = None) -> int:
         help="Tokenizer cache directory (or set LEXCOUNT_CACHE)",
     )
     sub = ap.add_subparsers(dest="cmd", required=True)
-    p_st = sub.add_parser("status")
+    p_st = sub.add_parser("status", parents=[common])
     p_st.add_argument("model")
-    p_in = sub.add_parser("install")
+    p_in = sub.add_parser("install", parents=[common])
     p_in.add_argument("model")
     p_in.add_argument("--file", default=None)
-    sub.add_parser("verify")
-    sub.add_parser("prune")
-    p_imp = sub.add_parser("import-bundle")
+    sub.add_parser("verify", parents=[common])
+    sub.add_parser("prune", parents=[common])
+    p_imp = sub.add_parser("import-bundle", parents=[common])
     p_imp.add_argument("bundle")
 
     args = ap.parse_args(argv)

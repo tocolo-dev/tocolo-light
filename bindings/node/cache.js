@@ -2,7 +2,6 @@ import { createHash, randomBytes } from 'node:crypto';
 import {
   closeSync,
   constants as fsConstants,
-  existsSync,
   fstatSync,
   lstatSync,
   mkdirSync,
@@ -60,7 +59,12 @@ function atomicRenameVerified(tmp, dest, expectedBytes, expectedSha) {
 }
 
 function verifyFile(path, expectedBytes, expectedSha) {
-  const st = lstatSync(path, { throwIfNoEntry: false });
+  let st;
+  try {
+    st = lstatSync(path, { throwIfNoEntry: false });
+  } catch {
+    return false;
+  }
   if (!st || !st.isFile() || st.size !== expectedBytes) return false;
   const hash = createHash('sha256');
   const buf = Buffer.allocUnsafe(CHUNK_SIZE);
@@ -81,8 +85,10 @@ function verifyFile(path, expectedBytes, expectedSha) {
       if (total > expectedBytes) return false;
       hash.update(buf.subarray(0, n));
     }
+  } catch {
+    return false;
   } finally {
-    closeSync(fd);
+    try { closeSync(fd); } catch {}
   }
   return total === expectedBytes && hash.digest('hex') === expectedSha;
 }
@@ -118,7 +124,9 @@ async function fetchHttpsSafe(url, headers) {
         throw new Error(`refusing non-HTTPS redirect to ${next.protocol}`);
       }
       if (next.host.toLowerCase() !== parsed.host.toLowerCase()) {
-        delete currentHeaders.Authorization;
+        for (const k of Object.keys(currentHeaders)) {
+          if (k.toLowerCase() === 'authorization') delete currentHeaders[k];
+        }
       }
       await resp.body?.cancel().catch(() => {});
       currentUrl = next.toString();
@@ -155,9 +163,7 @@ export async function installTokenizer(model, cacheDir, { file, token, library }
   let outFd = null;
   let createdTmp = false;
   try {
-    outFd = openSync(tmp, 'wx');
-    createdTmp = true;
-    if (file) {
+    if (file !== undefined && file !== null) {
       const st = statSync(file);
       if (!st.isFile()) {
         throw new Error(`artifact source is not a regular file: ${file}`);
@@ -168,6 +174,8 @@ export async function installTokenizer(model, cacheDir, { file, token, library }
       const srcFd = openSync(file, 'r');
       const buf = Buffer.allocUnsafe(CHUNK_SIZE);
       try {
+        outFd = openSync(tmp, 'wx');
+        createdTmp = true;
         while (true) {
           const n = readSync(srcFd, buf, 0, buf.length, null);
           if (n === 0) break;
@@ -196,6 +204,8 @@ export async function installTokenizer(model, cacheDir, { file, token, library }
       const resp = await fetchHttpsSafe(url, headers);
       if (!resp.ok) throw new Error(`download failed for ${repo}: HTTP ${resp.status}`);
       if (!resp.body) throw new Error(`empty response body for ${repo}`);
+      outFd = openSync(tmp, 'wx');
+      createdTmp = true;
       const reader = resp.body.getReader();
       try {
         while (true) {
@@ -238,15 +248,22 @@ export function verifyCache(cacheDir, { library } = {}) {
   const verified = [];
   const corrupt = [];
   const orphaned = [];
-  if (existsSync(cacheDir)) {
-    for (const entry of readdirSync(cacheDir, { withFileTypes: true })) {
-      if ((!entry.isFile() && !entry.isSymbolicLink()) || entry.name.startsWith(TEMP_PREFIX)) continue;
-      const full = join(cacheDir, entry.name);
-      const match = bySha.get(entry.name);
+  if (statSync(cacheDir, { throwIfNoEntry: false })?.isDirectory()) {
+    for (const name of readdirSync(cacheDir).sort()) {
+      if (name.startsWith(TEMP_PREFIX)) continue;
+      const full = join(cacheDir, name);
+      let st;
+      try {
+        st = lstatSync(full, { throwIfNoEntry: false });
+      } catch {
+        continue;
+      }
+      if (!st || (!st.isFile() && !st.isSymbolicLink())) continue;
+      const match = bySha.get(name);
       if (!match) {
         orphaned.push(full);
-      } else if (!entry.isSymbolicLink() && verifyFile(full, match.pin.bytes, match.pin.sha256)) {
-        verified.push({ artifact: match.repo, sha256: entry.name });
+      } else if (!st.isSymbolicLink() && verifyFile(full, match.pin.bytes, match.pin.sha256)) {
+        verified.push({ artifact: match.repo, sha256: name });
       } else {
         corrupt.push({ artifact: match.repo, path: full });
       }
@@ -263,18 +280,34 @@ export function verifyCache(cacheDir, { library } = {}) {
 }
 
 export function pruneCache(cacheDir, { library } = {}) {
-  const report = verifyCache(cacheDir, { library });
+  const bySha = new Map(Object.entries(artifacts({ library })).map(([repo, pin]) => [pin.sha256, { repo, pin }]));
   const removed = [];
-  const unlinkSafe = (p) => {
-    try {
-      unlinkSync(p);
-      removed.push(p);
-    } catch (err) {
-      if (err?.code !== 'ENOENT') throw err;
+  if (statSync(cacheDir, { throwIfNoEntry: false })?.isDirectory()) {
+    for (const name of readdirSync(cacheDir).sort()) {
+      if (name.startsWith(TEMP_PREFIX)) continue;
+      const full = join(cacheDir, name);
+      let st;
+      try {
+        st = lstatSync(full, { throwIfNoEntry: false });
+      } catch {
+        continue;
+      }
+      if (!st || (!st.isFile() && !st.isSymbolicLink())) continue;
+      const match = bySha.get(name);
+      const shouldRemove = !match || st.isSymbolicLink() || !verifyFile(full, match.pin.bytes, match.pin.sha256);
+      if (!shouldRemove) continue;
+      try {
+        unlinkSync(full);
+        removed.push(full);
+      } catch (err) {
+        if (err?.code === 'ENOENT' || err?.code === 'EISDIR') continue;
+        if ((err?.code === 'EPERM' || err?.code === 'EACCES') && match && verifyFile(full, match.pin.bytes, match.pin.sha256)) {
+          continue;
+        }
+        throw err;
+      }
     }
-  };
-  for (const item of report.corrupt) unlinkSafe(item.path);
-  for (const path of report.orphaned) unlinkSafe(path);
+  }
   return { removed_count: removed.length, removed };
 }
 
@@ -308,7 +341,13 @@ export function importBundle(bundlePath, cacheDir, { library } = {}) {
     const chunkBuf = Buffer.allocUnsafe(CHUNK_SIZE);
     for (let i = 0; i < count; i++) {
       const meta = readExactFd(inFd, 72, 'truncated Lexcount bundle');
-      const sha = meta.subarray(0, 64).toString('ascii');
+      const shaBytes = meta.subarray(0, 64);
+      for (let j = 0; j < 64; j++) {
+        if (shaBytes[j] >= 0x80) {
+          throw new Error('non-ASCII digest in Lexcount bundle');
+        }
+      }
+      const sha = shaBytes.toString('utf8');
       const lenBig = meta.readBigUInt64LE(64);
       if (lenBig > BigInt(Number.MAX_SAFE_INTEGER)) {
         throw new Error(`bundle entry length overflow for ${sha}`);

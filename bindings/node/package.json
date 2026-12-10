@@ -6,6 +6,16 @@
   "type": "module",
   "main": "index.js",
   "types": "index.d.ts",
+  "files": [
+    "index.js",
+    "index.d.ts",
+    "cache.js",
+    "cache.d.ts",
+    "native/**",
+    "README.md",
+    "LICENSE",
+    "THIRD_PARTY.txt"
+  ],
   "exports": {
     ".": {
       "types": "./index.d.ts",

@@ -39,7 +39,21 @@ Lexcount::Counter.open("gpt-4o", exact_text: true) do |c|
     assert(s.push(" world") == 2)
     assert(s.tokens == 2)
     assert(s.cost_with_input(1000)["total_usd"].start_with?("0."))
+    overflow_err = false
+    begin
+      s.cost_with_input(1 << 64)
+    rescue Lexcount::Error
+      overflow_err = true
+    end
+    assert(overflow_err, "cost_with_input accepted >= 2^64")
     assert(s.finish["tokens"] == 2)
+    double_finish_err = false
+    begin
+      s.finish
+    rescue Lexcount::Error => e
+      double_finish_err = e.message.include?("already finished")
+    end
+    assert(double_finish_err, "stream accepted double finish")
     s.reset
     assert(s.tokens == 0)
     emoji = "🚀".b
@@ -91,5 +105,33 @@ rescue Lexcount::Error
   nul_err = true
 end
 assert(nul_err, "NUL byte in model ID was not rejected")
+
+# Wave A Marathon Audit regressions: GC.compact safety, invalid UTF-8 rejection, calibration, block pool.open.
+GC.compact if GC.respond_to?(:compact)
+Lexcount::Counter.open("gpt-4o", exact_text: true) do |c|
+  50.times do |i|
+    s = "short #{i}"
+    GC.compact if (i % 10).zero? && GC.respond_to?(:compact)
+    assert(c.text(s)["tokens"] >= 2)
+  end
+  bad_utf8 = "\xFF\xFE".dup.force_encoding(Encoding::UTF_8)
+  utf8_err = false
+  begin
+    c.text(bad_utf8)
+  rescue Lexcount::Error
+    utf8_err = true
+  end
+  assert(utf8_err, "invalid UTF-8 string was not rejected")
+end
+
+Lexcount::Counter.open("claude-opus-5-5") do |claude|
+  cal = { model: "claude-opus-5-5", method: claude.text("")["method"], observed_tokens: 5, proxy_tokens: 2 }
+  assert(claude.text("a", calibration: cal)["tokens"] == 3)
+end
+
+Lexcount::CounterPool.open(".") do |p2|
+  res = p2.open("gpt-4o", exact_text: true) { |c| c.text("hello world")["tokens"] }
+  assert(res == 2)
+end
 
 puts "Ruby native binding passed"

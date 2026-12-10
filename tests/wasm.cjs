@@ -33,6 +33,17 @@ try {
   );
   assert.ok(overlapped.length >= 2 && overlapped.every((c) => c.tokens <= 3));
   assert.equal(JSON.parse(gpt.checkContextJson(128000n, 1n)).context_overflow, 1);
+  assert.equal(JSON.parse(gpt.checkContextJson(10n)).fits, true);
+  assert.equal(JSON.parse(gpt.textWithSpecialJson('hello world')).tokens, 2);
+  assert.deepEqual(
+    JSON.parse(
+      gpt.planBatchJson(
+        JSON.stringify([3, 1]),
+        JSON.stringify({ max_tokens: 4, max_items: 2, overhead_tokens: 0 }),
+      ),
+    ),
+    [{ items: [0, 1], tokens: 4 }],
+  );
   assert.equal(JSON.parse(gpt.costJson(JSON.stringify({ input: 1 }))).total_usd, '0.000002500000');
   assert.deepEqual(
     JSON.parse(
@@ -166,6 +177,7 @@ try {
     assert.ok(JSON.parse(stream.costJson()).total_usd.startsWith('0.'));
     assert.ok(JSON.parse(stream.costWithInputJson(1000n)).total_usd.startsWith('0.'));
     assert.equal(JSON.parse(stream.finishJson()).tokens, 2);
+    assert.throws(() => stream.finishJson(), /already finished/);
     stream.reset();
     assert.equal(stream.tokens(), 0n);
     stream.pushBytes(new Uint8Array([0xf0, 0x9f]));
@@ -225,8 +237,23 @@ try {
       assert.equal(samp.tokens, 2);
       assert.equal(samp.upper_bound_95, 2);
       assert.equal(JSON.parse(g.checkContextSampledJson('hello world', 100n, null, null)).context.fits, true);
+      assert.equal(JSON.parse(g.checkContextSampledJson('hello world')).context.fits, true);
     } finally {
       g.free();
+    }
+  }
+  {
+    const claude = new Counter('claude-opus-5-5', false);
+    try {
+      const cal = JSON.stringify({
+        model: 'claude-opus-5-5',
+        method: claude.method(),
+        observed_tokens: 5,
+        proxy_tokens: 2,
+      });
+      assert.equal(JSON.parse(claude.textJson('a', cal)).tokens, 3);
+    } finally {
+      claude.free();
     }
   }
 if (process.env.LEXCOUNT_TEST_CACHE) {

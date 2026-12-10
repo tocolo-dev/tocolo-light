@@ -26,7 +26,8 @@ try:
 except ValueError:
     pass
 with Counter("claude-opus-5-5") as c:
-    assert c.pdf(fixtures / "two-pages.pdf")["pages"] == 2
+    assert c.pdf_file(fixtures / "two-pages.pdf")["pages"] == 2
+    assert not hasattr(c, "pdf")
     p = {
         "model": "claude-opus-5-5",
         "method": c.text("")["method"],
@@ -150,7 +151,7 @@ with Counter("claude-fable-5-2") as model:
 with Counter("gemini-embedding-2") as embedding:
     assert embedding.audio(88800, 24000, "input")["tokens"] == 93
     assert embedding.image(128, 128)["tokens"] == 258
-    assert embedding.pdf(fixtures / "two-pages.pdf")["tokens"] == 516
+    assert embedding.pdf_file(fixtures / "two-pages.pdf")["tokens"] == 516
 
 for checkpoint, expected in (
     ("CohereLabs/cohere-transcribe-03-2026", 1),
@@ -213,7 +214,17 @@ with Counter("gpt-4o") as c:
         assert stats["tokens"] == 2 and stats["chunk_count"] == 2 and stats["total_bytes"] == 11
         assert stream.cost()["total_usd"].startswith("0.")
         assert stream.cost_with_input(1000)["total_usd"].startswith("0.")
+        try:
+            stream.cost_with_input(1 << 64)
+            raise AssertionError("expected 2^64 overflow rejection")
+        except ValueError:
+            pass
         assert stream.finish()["tokens"] == 2
+        try:
+            stream.finish()
+            raise AssertionError("expected double finish error")
+        except ValueError as exc:
+            assert "already finished" in str(exc)
         stream.reset()
         assert stream.tokens() == 0
         emoji = "🚀".encode()
@@ -223,6 +234,11 @@ with Counter("gpt-4o") as c:
         c.estimate_sampled("hello world", max_relative_error=float("nan"))
         raise AssertionError("expected allow_nan=False rejection")
     except ValueError:
+        pass
+    try:
+        c.fits("\ud800\udc00", 10)
+        raise AssertionError("expected surrogate pair rejection")
+    except UnicodeEncodeError:
         pass
     try:
         stream.tokens()
@@ -263,10 +279,10 @@ import tempfile
 tiktoken_data = b"aGVsbG8= 0\nIHdvcmxk 1\n"
 with Counter.from_tokenizer_bytes("custom-tok", "tiktoken", tiktoken_data, pattern=r"\s*\S+") as custom:
     assert custom.text("hello world")["tokens"] == 2
-with tempfile.NamedTemporaryFile(suffix=".tiktoken") as tf:
-    tf.write(tiktoken_data)
-    tf.flush()
-    with Counter.from_tokenizer_file("custom-file", "tiktoken", tf.name, pattern=r"\s*\S+") as custom_f:
+with tempfile.TemporaryDirectory() as tok_dir:
+    tok_path = Path(tok_dir) / "custom.tiktoken"
+    tok_path.write_bytes(tiktoken_data)
+    with Counter.from_tokenizer_file("custom-file", "tiktoken", tok_path, pattern=r"\s*\S+") as custom_f:
         assert custom_f.text("hello world")["tokens"] == 2
 
 with Counter("gemini-2.5-pro") as gem:
@@ -308,7 +324,7 @@ with tempfile.TemporaryDirectory() as tmp_cache:
         assert lex_cache.verify(tmp_cache)["verified_count"] == 1
 with Counter("gemini-embedding-2") as c:
     pdf = fixtures / "two-pages.pdf"
-    assert c.pdf_bytes(pdf.read_bytes()) == c.pdf_file(pdf) == c.pdf(pdf)
+    assert c.pdf_bytes(pdf.read_bytes()) == c.pdf_file(pdf)
     wav = fixtures / "silence.wav"
     assert c.wav_bytes(wav.read_bytes(), "input") == c.wav_file(wav, "input")
 
@@ -449,3 +465,24 @@ if os.environ.get("LEXCOUNT_TEST_CACHE"):
     with Counter.from_artifact_bytes("Qwen/Qwen3-8B", _qwen_bytes) as art_c:
         assert art_c.text("hello world")["tokens"] == 2
         assert art_c.text("hello world")["quality"] == "exact"
+
+# Wave A Marathon Audit regressions: bare str rejection, CLI --cache after subcommand, import_bundle.
+for fn in (
+    lambda: compare_text("gpt-4o", "hello"),
+    lambda: compare_request("gpt-4o", {"messages": [{"role": "user", "content": [{"type": "text", "text": "hi"}]}]}),
+):
+    try:
+        fn()
+        raise AssertionError("expected TypeError for bare string models")
+    except TypeError:
+        pass
+with tempfile.TemporaryDirectory() as cli_cache:
+    assert lc_cache._main(["verify", "--cache", cli_cache]) == 0
+    assert lc_cache._main(["--cache", cli_cache, "prune"]) == 0
+    bad_bundle = Path(cli_cache) / "bad.lxcb"
+    bad_bundle.write_bytes(b"LXCB0001" + (1).to_bytes(4, "little") + bytes([0xB0] * 64) + (0).to_bytes(8, "little"))
+    try:
+        lc_cache.import_bundle(bad_bundle, cli_cache)
+        raise AssertionError("expected non-ASCII bundle digest rejection")
+    except ValueError as exc:
+        assert "non-ASCII" in str(exc)

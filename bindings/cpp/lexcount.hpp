@@ -12,6 +12,7 @@
 #else
 #include "../include/lexcount.h"
 #endif
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <stdexcept>
@@ -59,6 +60,39 @@ inline void ensure_abi() {
     }
 }
 
+inline bool parse_hex4(std::string_view s, size_t pos, uint32_t& out) {
+    if (pos + 4 > s.size()) return false;
+    uint32_t v = 0;
+    for (size_t j = 0; j < 4; ++j) {
+        char c = s[pos + j];
+        v <<= 4;
+        if (c >= '0' && c <= '9') v |= static_cast<uint32_t>(c - '0');
+        else if (c >= 'a' && c <= 'f') v |= static_cast<uint32_t>(c - 'a' + 10);
+        else if (c >= 'A' && c <= 'F') v |= static_cast<uint32_t>(c - 'A' + 10);
+        else return false;
+    }
+    out = v;
+    return true;
+}
+
+inline void append_utf8(std::string& dst, uint32_t cp) {
+    if (cp <= 0x7F) {
+        dst.push_back(static_cast<char>(cp));
+    } else if (cp <= 0x7FF) {
+        dst.push_back(static_cast<char>(0xC0 | (cp >> 6)));
+        dst.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+    } else if (cp <= 0xFFFF) {
+        dst.push_back(static_cast<char>(0xE0 | (cp >> 12)));
+        dst.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+        dst.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+    } else if (cp <= 0x10FFFF) {
+        dst.push_back(static_cast<char>(0xF0 | (cp >> 18)));
+        dst.push_back(static_cast<char>(0x80 | ((cp >> 12) & 0x3F)));
+        dst.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+        dst.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+    }
+}
+
 inline std::string extract_error_message(const std::string& raw) {
     constexpr std::string_view prefix = "{\"error\":\"";
     if (raw.size() < prefix.size() + 2 || raw.compare(0, prefix.size(), prefix) != 0) {
@@ -74,9 +108,25 @@ inline std::string extract_error_message(const std::string& raw) {
                 case '"': decoded.push_back('"'); break;
                 case '\\': decoded.push_back('\\'); break;
                 case '/': decoded.push_back('/'); break;
+                case 'b': decoded.push_back('\b'); break;
+                case 'f': decoded.push_back('\f'); break;
                 case 'n': decoded.push_back('\n'); break;
                 case 'r': decoded.push_back('\r'); break;
                 case 't': decoded.push_back('\t'); break;
+                case 'u': {
+                    uint32_t cp = 0;
+                    if (!parse_hex4(raw, i + 1, cp)) return raw;
+                    i += 4;
+                    if (cp >= 0xD800 && cp <= 0xDBFF && i + 2 < raw.size() && raw[i + 1] == '\\' && raw[i + 2] == 'u') {
+                        uint32_t low = 0;
+                        if (parse_hex4(raw, i + 3, low) && low >= 0xDC00 && low <= 0xDFFF) {
+                            cp = 0x10000 + (((cp - 0xD800) << 10) | (low - 0xDC00));
+                            i += 6;
+                        }
+                    }
+                    append_utf8(decoded, cp);
+                    break;
+                }
                 default: decoded.push_back(esc); break;
             }
         } else if (ch == '"') {
@@ -211,6 +261,7 @@ public:
         detail::check_nul(model, "model");
         LexcountCounter* raw = nullptr;
         detail::check_status(lexcount_v2_open(model.c_str(), cache, exact_text ? 1 : 0, &raw));
+        if (!raw) throw Error("lexcount returned null counter");
         return Counter(raw);
     }
 
@@ -226,6 +277,7 @@ public:
         detail::check_status(
             lexcount_v2_open_artifact(model.c_str(), data, len, exact_text ? 1 : 0, &raw)
         );
+        if (!raw) throw Error("lexcount returned null counter");
         return Counter(raw);
     }
 
@@ -243,6 +295,7 @@ public:
         detail::check_status(lexcount_v2_open_tokenizer_bytes(
             name.c_str(), format.c_str(), pattern, data, len, &raw
         ));
+        if (!raw) throw Error("lexcount returned null counter");
         return Counter(raw);
     }
 
@@ -260,6 +313,7 @@ public:
         detail::check_status(lexcount_v2_open_tokenizer_file(
             name.c_str(), format.c_str(), pattern, path.c_str(), &raw
         ));
+        if (!raw) throw Error("lexcount returned null counter");
         return Counter(raw);
     }
 
@@ -325,6 +379,7 @@ public:
     StreamCounter stream() const {
         LexcountStream* raw = nullptr;
         detail::check_status(lexcount_v2_stream_new(live(), &raw));
+        if (!raw) throw Error("lexcount returned null stream");
         return StreamCounter(raw);
     }
 
@@ -348,6 +403,7 @@ public:
         detail::check_nul(cache, "cache");
         LexcountPool* raw = nullptr;
         detail::check_status(lexcount_v2_pool_new(cache.c_str(), &raw));
+        if (!raw) throw Error("lexcount returned null pool");
         return CounterPool(raw);
     }
 
@@ -361,6 +417,7 @@ public:
         detail::check_nul(model, "model");
         LexcountCounter* raw = nullptr;
         detail::check_status(lexcount_v2_pool_open(live(), model.c_str(), exact_text ? 1 : 0, &raw));
+        if (!raw) throw Error("lexcount returned null counter");
         return Counter(raw);
     }
 
