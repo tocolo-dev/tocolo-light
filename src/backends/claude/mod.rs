@@ -5,7 +5,7 @@
 //!
 //! The implementation and vocabulary are adapted from
 //! [ctok](https://github.com/sanderland/ctok), licensed under the MIT License. The original license
-//! text is included in `src/claude/data/LICENSE.claudetok`.
+//! text is included in `docs/licenses/ctok.txt`.
 
 mod character;
 mod compression;

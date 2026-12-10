@@ -422,7 +422,9 @@ def _rebuild(snapshot_path: Path, *, cutoff: str | None = None) -> None:
                 ("input", "max_input_tokens"),
                 ("output", "max_output_tokens"),
             )
-            if type(bounds.get(key)) is int and bounds[key] > 0
+            if type(bounds.get(key)) is int
+            and bounds[key] > 0
+            and not (dest == "max_output_tokens" and model.get("task") == "embedding")
         }
         if limits:
             model["limits"] = limits
@@ -523,7 +525,23 @@ def _rebuild(snapshot_path: Path, *, cutoff: str | None = None) -> None:
                     ok = False
                     break
             if ok and scaled:
-                prices[name] = scaled
+                inp_r = scaled.get("input")
+                out_r = scaled.get("output")
+                free_tiers = {"glm-4.5-flash", "glm-4.6v-flash", "glm-4.7-flash"}
+                if inp_r == 0 and (out_r is None or out_r == 0) and name not in free_tiers:
+                    print(f"warning: skipping placeholder $0/$0 pricing for {name}", file=sys.stderr)
+                elif (
+                    model.get("task") != "embedding"
+                    and inp_r is not None
+                    and out_r is not None
+                    and inp_r > out_r
+                ):
+                    print(
+                        f"warning: skipping inverted pricing for {name} (input={inp_r} > output={out_r})",
+                        file=sys.stderr,
+                    )
+                else:
+                    prices[name] = scaled
     (ROOT / "data/pricing.json").write_text(
         json.dumps(
             {

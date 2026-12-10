@@ -1898,8 +1898,7 @@
     "backend": "inferred",
     "artifact": "google/gemma_pytorch-gemma2",
     "limits": {
-      "context_window": 2048,
-      "max_output_tokens": 1
+      "context_window": 2048
     }
   },
   {
@@ -1915,8 +1914,7 @@
     "vision": "gemini_embedding",
     "pdf": "gemini_embedding",
     "limits": {
-      "context_window": 8192,
-      "max_output_tokens": 1
+      "context_window": 8192
     }
   },
   {
@@ -1948,6 +1946,9 @@
     "limits": {
       "context_window": 1048576,
       "max_output_tokens": 65536
+    },
+    "audio": {
+      "input": "rate32"
     }
   },
   {
@@ -3561,8 +3562,7 @@
     "backend": "inferred",
     "artifact": "mistralai/mistral-common-v1",
     "limits": {
-      "context_window": 8000,
-      "max_output_tokens": 3072
+      "context_window": 8000
     }
   },
   {
@@ -4930,8 +4930,7 @@
     "released": "2024-01-25",
     "backend": "cl100k_base",
     "limits": {
-      "context_window": 8191,
-      "max_output_tokens": 3072
+      "context_window": 8191
     }
   },
   {
@@ -4941,8 +4940,7 @@
     "released": "2024-01-25",
     "backend": "cl100k_base",
     "limits": {
-      "context_window": 8191,
-      "max_output_tokens": 1536
+      "context_window": 8191
     }
   },
   {
@@ -4952,8 +4950,7 @@
     "released": "2022-12-15",
     "backend": "cl100k_base",
     "limits": {
-      "context_window": 8192,
-      "max_output_tokens": 1536
+      "context_window": 8192
     }
   },
   {

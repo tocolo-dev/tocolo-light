@@ -155,7 +155,7 @@ On macOS arm64, all 40 Rust checks passed in release mode with the full tokenize
 
 ## 1.0.0 verification
 
-## Reference counts
+### Reference counts
 
 The fixture contains 11 raw inputs, including English, Chinese, Japanese, Arabic, composed and decomposed accents, emoji, code, CRLF, literal special-token spellings, an embedded NUL and the empty string. It records counts from Python tiktoken 0.14.0 for the two bundled encodings and Python tokenizers 0.22.2 for 33 distinct external tokenizer files. The 67 pinned upstream repositories share some byte-identical files. The Rust release suite matched all 385 reference counts. HF comparisons exercise a second language binding to the same tokenizer implementation. They check artifact selection and library configuration. [Reference fixture](../tests/fixtures/vectors.json) · [Generator](../scripts/eval/reference_vectors.py)
 
@@ -168,9 +168,9 @@ cargo test --locked --offline
 LEXCOUNT_TEST_CACHE=/path/to/cache cargo test --release --locked -- --include-ignored
 ```
 
-Use `scripts/fetch_tokenizer.py MODEL --cache DIR` for public artifacts and its local-file option for authorized gated files. To regenerate the fixture, install the pinned Python reference versions and run `python scripts/reference_vectors.py /path/to/cache`. Python tiktoken can acquire its reference vocabularies on first use.
+Use `scripts/fetch_tokenizer.py MODEL --cache DIR` for public artifacts and its local-file option for authorized gated files. To regenerate the fixture, install the pinned Python reference versions and run `python scripts/eval/reference_vectors.py /path/to/cache`. Python tiktoken can acquire its reference vocabularies on first use.
 
-## Proxy error
+### Proxy error
 
 The proxy is a real alternate tokenizer. Its count can differ materially on the same bytes. On the small fixture above, withholding each pinned tokenizer gave these weighted absolute percentage errors. This comparison illustrates error on edge cases. It supplies no error bound for production prompts or closed providers.
 
@@ -183,7 +183,7 @@ The proxy is a real alternate tokenizer. Its count can differ materially on the 
 
 Provider-side Claude and GPT-6 usage has not been independently validated for this release. For closed models, the optional calibration tool reports both unadjusted and calibrated errors on a separate workload holdout. [Calibration contract](architecture.md#workload-calibration)
 
-## Performance
+### Performance
 
 One release-mode run on an Apple M5 Max with Rust 1.100.1. The example measures a single thread calling the Rust library directly on a repeated mixed English, Chinese and code sample. The cold column includes model preparation and the first count. Each warm measurement reuses the counter. Disk caching, hardware, prompt shape, tokenizer and concurrency affect the numbers.
 
@@ -197,7 +197,7 @@ cargo run --release --locked --example throughput
 cargo run --release --locked --example throughput -- Qwen/Qwen3-8B /path/to/cache
 ```
 
-## Packaging and platforms
+### Packaging and platforms
 
 The wheel and npm tarball were built and installed into clean consumers on macOS arm64. The Python test used 3.13 and the Node test used 22. A TypeScript consumer was type-checked against the packaged declaration file. Host-native builds and smoke tests for Linux, macOS and Windows are defined in the GitHub workflow. Linux and Windows execution is pending external CI. The Linux build emits a host-platform wheel without a manylinux portability certification. [CI workflow](../.github/workflows/ci.yml)
 

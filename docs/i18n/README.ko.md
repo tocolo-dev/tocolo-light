@@ -4,7 +4,7 @@
 
 Lexcount는 **오프라인 모델 인식 토큰 카운팅, 요청 예산 관리, 프롬프트 프로파일링 및 비용 추정**을 위한 MIT 라이선스 순수 Rust 라이브러리입니다. Rust, Python, Node.js, TypeScript, C, C++17, Swift, Ruby, Go, WebAssembly 모두 동일한 컴파일 코어를 공유합니다. 카운팅 과정에서는 **네트워크 호출이 전혀 발생하지 않으며** API 키, CMake, C++ 빌드 툴체인 또는 모델 가중치가 필요하지 않습니다.
 
-카탈로그는 OpenAI, Anthropic, Google, Qwen/Alibaba, Mistral, DeepSeek, Kimi/Moonshot, GLM/Z.ai, MiniMax, Cohere, Amazon Bedrock/Ergo, xAI, Meta, NVIDIA, LiquidAI, IBM Granite, AllenAI, Baidu, Tencent, StepFun, Reflection, InclusionAI 및 음성·임베딩 모델을 포함해 **455개 모델 식별자**와 **185개 SHA-256 고정 토크나이저 아티팩트**를 지원합니다(**이미지 155개, 오디오 97개, PDF 73개, 검증된 채팅 템플릿 120개, 요금 프로필 261개(장문 컨텍스트 구간 요금 42개 포함)**). 모든 결과는 `quality`(`exact`, `formula`, `estimate`)와 `method`를 명시적으로 보고합니다.
+카탈로그는 OpenAI, Anthropic, Google, Qwen/Alibaba, Mistral, DeepSeek, Kimi/Moonshot, GLM/Z.ai, MiniMax, Cohere, Amazon Bedrock/Ergo, xAI, Meta, NVIDIA, LiquidAI, IBM Granite, AllenAI, Baidu, Tencent, StepFun, Reflection, InclusionAI 및 음성·임베딩 모델을 포함해 **455개 모델 식별자**와 **185개 SHA-256 고정 토크나이저 아티팩트**를 지원합니다(**이미지 155개, 오디오 98개, PDF 73개, 검증된 채팅 템플릿 120개, 요금 프로필 247개(장문 컨텍스트 구간 요금 42개 포함)**). 모든 결과는 `quality`(`exact`, `formula`, `estimate`)와 `method`를 명시적으로 보고합니다.
 
 <p align="center">
   <picture>
@@ -19,7 +19,7 @@ Lexcount는 **오프라인 모델 인식 토큰 카운팅, 요청 예산 관리,
 ## 핵심 기능
 
 - **100% 순수 Rust 네이티브 토크나이저 엔진**: CMake 없이 기본 빌드되며, 내장 `o200k_base`/`cl100k_base`, 순수 Rust Hugging Face `tokenizer.json`(고정된 160개 저장소 전체의 ByteLevel BPE, Metaspace BPE, WordPiece, Unigram), 순수 Rust SentencePiece, Tekken/tiktoken 랭크 BPE, 재구성된 Claude DFA, Gemini 4, Grok, Kimi, DashScope, Inkling H200K를 지원하며 `Counter::from_tokenizer_bytes`로 비공개 커스텀 토크나이저도 불러올 수 있습니다.
-- **이중 경로 처리량 (멀티 GiB/s 정확 카운팅 + 범용 32B 헤일로 샘플링 및 `pread` 파일 직접 샘플링)**: 정확 모드는 비대칭 멀티코어에서도 매끄럽게 확장되며(**1.4–6.1 GB/s**, 18코어 **13.2×–14.8×**), 초대용량 문서·파일용 `estimate_sampled`와 `estimate_file_sampled`(전체 파일을 메모리에 올리지 않는 안전한 `pread`/`seek_read`)는 32바이트 컨텍스트 헤일로/텔레스코핑 좌측 헤일로와 95% 신뢰구간(`lower_bound_95` / `upper_bound_95`)으로 16 MB에서 **74–141 GB/s**·6개 전 엔진 **0.01%–0.03%** 실측 오차(약 32 KB 스캔), 512 MB 디스크 파일에서 **147–321 GB/s**(약 1 MB RAM)를 달성합니다. `check_context_sampled`는 ~3.9σ 가드 밴드로 판정하고 경계 부근에서만 자동으로 정확 카운팅으로 전환합니다.
+- **이중 경로 처리량 (멀티 GB/s 정확 카운팅 + 범용 32B 헤일로 샘플링 및 `pread` 파일 직접 샘플링)**: 정확 모드는 비대칭 멀티코어에서도 매끄럽게 확장되며(16 MB 입력 **0.8–6.9 GB/s**, Hugging Face `tokenizers` `encode_fast` 대비 단일 코어 **2.5×–42×**·18코어 **30×–286×**, 1,024건 병렬 배치 **4×–26×** 빠름), 초대용량 문서·파일용 `estimate_sampled`와 `estimate_file_sampled`(전체 파일을 메모리에 올리지 않는 안전한 `pread`/`seek_read`)는 32바이트 컨텍스트 헤일로와 95% 신뢰구간(`lower_bound_95` / `upper_bound_95`)으로 16 MB에서 **83–337 GB/s**·6개 전 엔진 **0.01%–0.03%** 실측 오차(약 32 KB 스캔), 512 MB 디스크 파일에서 **142–311 GB/s**(약 1 MB RAM)를 달성합니다. `check_context_sampled`는 경계 부근에서만 자동으로 정확 카운팅으로 전환합니다.
 - **특수 토큰 제어 및 프롬프트 캐싱**: `text_with_special`로 `default` / `ordinary_only` / `allow_all` 모드를 명시적으로 제어할 수 있으며, Anthropic Messages 어댑터는 `cache_control` 중단점을 추적해 `cached_input_tokens`를 보고합니다.
 - **구조화 요청, 프로파일링 및 다중 모델 비교**: 표준 `Request` / `RequestCount` 항목별 분석(`text`, `framing`, `tools`, `response_format`, `images`, `audio`, `pdf`, `video`, `warnings`), 섹션별 토큰·비용 귀속 분석(`profile_request`), 다중 모델 비교(`compare`), **OpenAI Chat Completions & Responses**, **Anthropic Messages**, **Google Gemini `generateContent`** 및 오픈웨이트 멀티턴 채팅 템플릿 어댑터를 제공합니다.
 - **예산 관리, 청킹, 트리밍, 토큰 스팬 및 스트리밍**: 고속 병렬 `text_batch`, O(1) 단락 평가 `fits()`, 단일 패스 `truncate()`, 정확한 UTF-8 바이트 범위를 반환하는 `token_spans()`, 겹침·의미 경계 지원 `chunk_with()`, 도구 호출 쌍을 보존하는 `trim_request()`, 비용 상한 지원 `BatchPlanner`, `ModelLimits::check()`, 실시간 SSE 델타용 O(N) `StreamCounter`.
@@ -31,7 +31,7 @@ Lexcount는 **오프라인 모델 인식 토큰 카운팅, 요청 예산 관리,
 
 ```toml
 [dependencies]
-lexcount = { path = "../lexcount" }
+lexcount = "2.0" # 로컬 체크아웃: lexcount = { path = "../lexcount" }
 # 선택적 기능: cli, ffi, parallel, wasm, wasm-slim, hf-tokenizers, native-spm
 # 최소 텍스트 전용 / no-fs 빌드: default-features = false, features = ["bundled-openai", "portable-spm"]
 ```

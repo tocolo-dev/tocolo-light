@@ -3,8 +3,10 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Lexcount — Offline, Model-Aware Token Counting at Multi-GiB/s</title>
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'" />
+  <title>Lexcount — Offline, Model-Aware Token Counting at Multi-GB/s</title>
   <meta name="description" content="MIT-licensed pure-Rust library for offline token counting, exact UTF-8 byte spans, request profiling, budgeting, and cost estimation across 10 targets and 455 models." />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28'%3E%3Crect width='28' height='28' rx='7' fill='%230b0e14'/%3E%3Cpath d='M8 8h4v12h8' fill='none' stroke='%2338bdf8' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='19' cy='10' r='2.4' fill='%2334d399'/%3E%3C/svg%3E" />
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
@@ -45,7 +47,7 @@
           <span class="badge badge-estimate">estimate</span>
           <span class="eyebrow-text">Pure Rust &middot; Zero CMake &middot; MIT Licensed</span>
         </div>
-        <h1>Offline, model-aware token counting at multi&#8209;GiB/s.</h1>
+        <h1>Offline, model-aware token counting at multi&#8209;GB/s.</h1>
         <p class="hero-lead">
           One compiled Rust core shared across <strong>Rust, Python, Node.js, TypeScript, C, C++17, Swift, Ruby, Go, WebAssembly, and CLI</strong>.
           Exact UTF-8 byte spans, structured request profiling, multimodal sizing, exact integer pricing, and confidence-bounded &lt;1% sampling &mdash; with zero network calls or API keys.
@@ -60,7 +62,7 @@
           <div class="stat-card">
             <div class="stat-val" id="stat-models">455</div>
             <div class="stat-label">Catalog Model IDs</div>
-            <div class="stat-sub" id="stat-multimodal">149 vision &middot; 95 audio &middot; 68 PDF</div>
+            <div class="stat-sub" id="stat-multimodal">155 vision &middot; 98 audio &middot; 73 PDF</div>
           </div>
           <div class="stat-card">
             <div class="stat-val" id="stat-artifacts">185</div>
@@ -68,12 +70,12 @@
             <div class="stat-sub">Pure-Rust BPE, Metaspace, SPM, Unigram, WordPiece</div>
           </div>
           <div class="stat-card">
-            <div class="stat-val">6.1 GB/s</div>
+            <div class="stat-val">0.8&ndash;6.9 GB/s</div>
             <div class="stat-label">Exact Throughput</div>
-            <div class="stat-sub">Up to 321 GB/s via 32B-halo <code>pread</code> sampling</div>
+            <div class="stat-sub">Up to 337 GB/s RAM &middot; 311 GB/s disk <code>pread</code> sampling</div>
           </div>
           <div class="stat-card">
-            <div class="stat-val" id="stat-priced">261</div>
+            <div class="stat-val" id="stat-priced">247</div>
             <div class="stat-label">Offline Priced Models</div>
             <div class="stat-sub" id="stat-tiered">42 long-context tiered &middot; trillionths USD</div>
           </div>
@@ -90,7 +92,7 @@
               Runs the real compiled <code>lexcount.wasm</code> tokenizer directly in your browser tab &mdash; nothing you type ever leaves your device.
             </p>
           </div>
-          <div id="wasm-status" class="status-pill status-loading">Loading WebAssembly core&hellip;</div>
+          <div id="wasm-status" class="status-pill status-loading" aria-live="polite">Loading WebAssembly core&hellip;</div>
         </div>
 
         <div class="panel playground-panel">
@@ -166,9 +168,9 @@ Hello world! Token boundaries match exact UTF-8 byte spans.</textarea>
             <div class="pane">
               <div class="pane-head">
                 <span>Token Spans Visualizer</span>
-                <span class="pane-meta" id="spans-meta">Hover any token for byte offsets</span>
+                <span class="pane-meta" id="spans-meta" aria-live="polite">Hover any token for byte offsets</span>
               </div>
-              <div id="pg-spans" class="spans-box" aria-live="polite"></div>
+              <div id="pg-spans" class="spans-box"></div>
             </div>
           </div>
 
@@ -232,14 +234,14 @@ Hello world! Token boundaries match exact UTF-8 byte spans.</textarea>
           <div>
             <h2>Dual-Path Throughput &amp; Epistemic Honesty</h2>
             <p class="section-sub">
-              Measured on 18-core Apple Silicon (<code>--release --features parallel</code>). Reproduce locally via <code>cargo run --release --features parallel --example bench_suite</code>.
+              Measured on 18-core Apple Silicon (<code>--release --features parallel</code>, decimal GB/s). Reproduce locally via <code>LEXCOUNT_BENCH_EXTENDED=1 cargo run --release --features parallel --example bench_suite</code>.
             </p>
           </div>
         </div>
 
         <div class="two-col">
           <div class="panel">
-            <h3>Exact Counting (16.6 MB Document)</h3>
+            <h3>Exact Counting (16 MB ASCII Document)</h3>
             <p class="muted small">Core-adaptive intra-document parallelism across symmetric and asymmetric cores.</p>
             <div class="bar-list" id="chart-exact"></div>
           </div>

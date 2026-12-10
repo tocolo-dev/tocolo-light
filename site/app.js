@@ -31,30 +31,32 @@ const COMPARE_MODELS = [
 ];
 
 const BENCH_EXACT = [
-  { label: "Qwen/Qwen3.8-27B (native HF BPE)", val: 6.09, unit: "GB/s" },
-  { label: "Llama-3.3-70B (native HF BPE)", val: 5.87, unit: "GB/s" },
-  { label: "gpt-4o (o200k_base)", val: 5.04, unit: "GB/s" },
-  { label: "DeepSeek-V4.1-Flash (3-stage BPE)", val: 4.56, unit: "GB/s" },
-  { label: "bge-large-en-v1.5 (WordPiece)", val: 3.67, unit: "GB/s" },
-  { label: "claude-opus-5-5 (reconstructed DFA)", val: 3.52, unit: "GB/s" },
-  { label: "gemma-4-12B-it (Metaspace BPE)", val: 2.17, unit: "GB/s" },
-  { label: "gemini-2.5-pro (pure-Rust SPM)", val: 1.38, unit: "GB/s" },
+  { label: "Qwen/Qwen3.8-27B (HF ByteLevel BPE)", val: 6.91, unit: "GB/s" },
+  { label: "Llama-3.3-70B (HF ByteLevel BPE)", val: 6.68, unit: "GB/s" },
+  { label: "text-embedding-3-small (cl100k_base)", val: 6.55, unit: "GB/s" },
+  { label: "gpt-4o (o200k_base)", val: 5.99, unit: "GB/s" },
+  { label: "DeepSeek-V4.1-Flash (3-stage BPE)", val: 5.21, unit: "GB/s" },
+  { label: "claude-opus-5-5 (reconstructed DFA)", val: 4.96, unit: "GB/s" },
+  { label: "bge-large-en-v1.5 (WordPiece)", val: 3.80, unit: "GB/s" },
+  { label: "gemma-4-12B-it (Metaspace BPE)", val: 2.58, unit: "GB/s" },
+  { label: "gemini-2.5-pro (pure-Rust SPM)", val: 1.55, unit: "GB/s" },
+  { label: "bge-m3 (Unigram Viterbi)", val: 0.82, unit: "GB/s" },
 ];
 
 const BENCH_SAMPLED = [
-  { label: "claude-opus-5-5 (0.01% err)", val: 321, unit: "GB/s" },
-  { label: "gpt-4o (0.01% err)", val: 279, unit: "GB/s" },
-  { label: "Qwen/Qwen3.8-27B (0.01% err)", val: 226, unit: "GB/s" },
-  { label: "google/gemma-4-12B-it (0.02% err)", val: 169, unit: "GB/s" },
-  { label: "BAAI/bge-m3 (0.03% err)", val: 157, unit: "GB/s" },
-  { label: "gemini-2.5-pro (0.02% err)", val: 147, unit: "GB/s" },
+  { label: "claude-opus-5-5 (0.01% err)", val: 311.1, unit: "GB/s" },
+  { label: "gpt-4o (0.01% err)", val: 289.2, unit: "GB/s" },
+  { label: "Qwen/Qwen3.8-27B (0.01% err)", val: 240.1, unit: "GB/s" },
+  { label: "BAAI/bge-m3 (0.03% err)", val: 160.2, unit: "GB/s" },
+  { label: "google/gemma-4-12B-it (0.02% err)", val: 150.8, unit: "GB/s" },
+  { label: "gemini-2.5-pro (0.02% err)", val: 141.9, unit: "GB/s" },
 ];
 
 const QUICKSTARTS = [
   {
     id: "rust",
     label: "Rust",
-    caption: "Cargo.toml: lexcount = \"2\" (pure Rust, zero CMake)",
+    caption: "Cargo.toml: lexcount = \"2.0\" (pure Rust, zero CMake)",
     code: `use lexcount::{
     BatchOrder, BatchPlanner, ChunkBoundary, ChunkOptions, Counter, Options, PriceSheet, Rates,
     Usage,
@@ -199,12 +201,12 @@ let total = try stream.push(" world")              // 2`,
   {
     id: "go",
     label: "Go",
-    caption: "Self-contained cgo module at bindings/go (with GC finalizers & CounterPool)",
+    caption: "Self-contained cgo module at bindings/go/v2 (with GC finalizers & CounterPool)",
     code: `package main
 
 import (
     "fmt"
-    "lexcount"
+    lexcount "github.com/lexcount/lexcount/bindings/go/v2"
 )
 
 func main() {
@@ -294,7 +296,7 @@ function renderBars(containerId, items, maxVal, fillClass) {
     el.append(row);
   }
 }
-renderBars("chart-exact", BENCH_EXACT, 6.2, "");
+renderBars("chart-exact", BENCH_EXACT, 7.2, "");
 renderBars("chart-sampled", BENCH_SAMPLED, 340, "bar-fill-sampled");
 
 // Quickstart tabs
@@ -304,17 +306,20 @@ const codeContent = document.getElementById("code-content");
 const copyBtn = document.getElementById("copy-code");
 let activeQuickstart = QUICKSTARTS[0];
 
-function selectQuickstart(id) {
+function selectQuickstart(id, focusTab = false) {
   activeQuickstart = QUICKSTARTS.find((q) => q.id === id) || QUICKSTARTS[0];
   for (const btn of langTabs.querySelectorAll(".tab-btn")) {
     const isSel = btn.dataset.lang === activeQuickstart.id;
     btn.classList.toggle("active", isSel);
     btn.setAttribute("aria-selected", String(isSel));
+    btn.tabIndex = isSel ? 0 : -1;
+    if (isSel && focusTab) btn.focus();
   }
   codeCaption.textContent = activeQuickstart.caption;
   codeContent.textContent = activeQuickstart.code;
 }
-for (const q of QUICKSTARTS) {
+for (let i = 0; i < QUICKSTARTS.length; i++) {
+  const q = QUICKSTARTS[i];
   const btn = document.createElement("button");
   btn.type = "button";
   btn.role = "tab";
@@ -322,6 +327,21 @@ for (const q of QUICKSTARTS) {
   btn.dataset.lang = q.id;
   btn.textContent = q.label;
   btn.addEventListener("click", () => selectQuickstart(q.id));
+  btn.addEventListener("keydown", (ev) => {
+    if (ev.key === "ArrowRight") {
+      ev.preventDefault();
+      selectQuickstart(QUICKSTARTS[(i + 1) % QUICKSTARTS.length].id, true);
+    } else if (ev.key === "ArrowLeft") {
+      ev.preventDefault();
+      selectQuickstart(QUICKSTARTS[(i - 1 + QUICKSTARTS.length) % QUICKSTARTS.length].id, true);
+    } else if (ev.key === "Home") {
+      ev.preventDefault();
+      selectQuickstart(QUICKSTARTS[0].id, true);
+    } else if (ev.key === "End") {
+      ev.preventDefault();
+      selectQuickstart(QUICKSTARTS[QUICKSTARTS.length - 1].id, true);
+    }
+  });
   langTabs.append(btn);
 }
 selectQuickstart("rust");
@@ -350,9 +370,25 @@ const catMore = document.getElementById("cat-more");
 function fmtInt(n) {
   return typeof n === "number" ? n.toLocaleString("en-US") : "—";
 }
+function fmtCtxShort(n) {
+  if (typeof n !== "number" || n <= 0) return "—";
+  if (n >= 1_000_000) {
+    const m = n / 1_000_000;
+    return `${Number.isInteger(m) ? m.toFixed(0) : m.toFixed(2).replace(/\.?0+$/, "")}M`;
+  }
+  if (n >= 1_000) {
+    const k = n / 1_000;
+    return `${Number.isInteger(k) ? k.toFixed(0) : k.toFixed(1).replace(/\.0$/, "")}k`;
+  }
+  return String(n);
+}
 function fmtUsdPerM(n) {
   if (typeof n !== "number") return "—";
-  return n < 0.01 ? `$${n.toFixed(4)}` : `$${n.toFixed(2)}`;
+  if (n === 0) return "$0.00";
+  if (n < 0.1 || Math.round(n * 100) / 100 !== n) {
+    return `$${n.toFixed(4).replace(/0+$/, "").replace(/\.$/, ".00")}`;
+  }
+  return `$${n.toFixed(2)}`;
 }
 
 function renderCatalog() {
@@ -360,7 +396,7 @@ function renderCatalog() {
   const prov = catProvider.value;
   const filtered = catalogModels.filter((m) => {
     if (prov && m.provider !== prov) return false;
-    if (activeFilter === "bundled" && !["o200k_base", "cl100k_base", "claude"].includes(m.backend)) return false;
+    if (activeFilter === "bundled" && !(m.artifact == null && m.backend !== "proxy")) return false;
     if (activeFilter === "vision" && !m.vision) return false;
     if (activeFilter === "audio" && !m.audio) return false;
     if (activeFilter === "pdf" && !m.pdf) return false;
@@ -415,12 +451,17 @@ function renderCatalog() {
         const b = document.createElement("span");
         b.className = "badge badge-mod";
         b.textContent = "AUD";
+        const parts = [];
+        if (m.audio.input) parts.push(`in: ${m.audio.input}`);
+        if (m.audio.output) parts.push(`out: ${m.audio.output}`);
+        b.title = `Audio (${parts.join(", ") || "supported"})`;
         modTd.append(b);
       }
       if (m.pdf) {
         const b = document.createElement("span");
         b.className = "badge badge-mod";
         b.textContent = "PDF";
+        b.title = `PDF: ${m.pdf}`;
         modTd.append(b);
       }
       if (m.tiered) {
@@ -513,7 +554,16 @@ const run1MbBtn = document.getElementById("run-1mb-btn");
 const bench1MbOut = document.getElementById("bench-1mb-out");
 
 const textEncoder = new TextEncoder();
-const textDecoder = new TextDecoder("utf-8", { fatal: false });
+const textDecoderStrict = new TextDecoder("utf-8", { fatal: true });
+
+function formatSpanBytes(slice) {
+  try {
+    return { text: textDecoderStrict.decode(slice), partial: false };
+  } catch {
+    const hex = Array.from(slice, (b) => b.toString(16).padStart(2, "0")).join(" ");
+    return { text: `\u2039${hex}\u203A`, partial: true };
+  }
+}
 
 let wasmMod = null;
 const counterCache = new Map();
@@ -549,17 +599,31 @@ function updatePlayground() {
 
   const modelId = pgModel.value;
   const special = pgSpecial.value;
-  const counter = getCounter(modelId);
-
-  const t0 = performance.now();
+  let counter;
   let countObj;
-  if (special === "default") {
-    const tokens = Number(counter.textTokens(text));
-    countObj = { tokens, quality: counter.quality(), method: counter.method() };
-  } else {
-    countObj = JSON.parse(counter.textWithSpecialJson(text, special));
+  let elapsedMs;
+  try {
+    counter = getCounter(modelId);
+    const t0 = performance.now();
+    if (special === "default") {
+      const tokens = Number(counter.textTokens(text));
+      countObj = { tokens, quality: counter.quality(), method: counter.method() };
+    } else {
+      countObj = JSON.parse(counter.textWithSpecialJson(text, special));
+    }
+    elapsedMs = performance.now() - t0;
+  } catch (err) {
+    mTokens.textContent = "error";
+    mMethod.textContent = "—";
+    mCost.textContent = "—";
+    mCost.title = "";
+    mContext.textContent = "—";
+    mContext.classList.remove("context-overflow");
+    mTime.textContent = "—";
+    spansMeta.textContent = "Tokenization error";
+    pgSpans.textContent = `Could not count with ${modelId}: ${err.message}`;
+    return;
   }
-  const elapsedMs = performance.now() - t0;
 
   mTokens.textContent = countObj.tokens.toLocaleString("en-US");
   mQuality.textContent = countObj.quality;
@@ -574,19 +638,25 @@ function updatePlayground() {
     mCost.title = `Exact: $${cost.total_usd} (${cost.tier})`;
   } catch {
     mCost.textContent = "unpriced";
+    mCost.title = "";
   }
 
   try {
     const ctx = JSON.parse(counter.checkContextJson(countObj.tokens, 0));
     const info = JSON.parse(wasmMod.modelInfoJson(modelId));
     const win = info.limits?.context_window;
+    const overflows = ctx.fits === false;
+    mContext.classList.toggle("context-overflow", overflows);
     if (win) {
       const pct = ((countObj.tokens / win) * 100).toFixed(countObj.tokens / win < 0.01 ? 4 : 2);
-      mContext.textContent = `${pct}% of ${(win / 1000).toLocaleString()}k`;
+      mContext.textContent = overflows
+        ? `${pct}% of ${fmtCtxShort(win)} (+${(ctx.context_overflow || 0).toLocaleString()} over)`
+        : `${pct}% of ${fmtCtxShort(win)}`;
     } else {
       mContext.textContent = ctx.fits == null ? "unknown" : String(ctx.fits);
     }
   } catch {
+    mContext.classList.remove("context-overflow");
     mContext.textContent = "—";
   }
 
@@ -607,10 +677,12 @@ function updatePlayground() {
       for (let i = 0; i < limit; i++) {
         const [start, end] = spans[i];
         const span = document.createElement("span");
-        span.className = `tok tok-${i % 6}`;
-        const piece = textDecoder.decode(utf8Bytes.subarray(start, end));
-        span.textContent = piece;
-        span.title = `Token #${i + 1} \u00B7 bytes [${start}..${end}] (${end - start} B)`;
+        const formatted = formatSpanBytes(utf8Bytes.subarray(start, end));
+        span.className = formatted.partial ? `tok tok-${i % 6} tok-bytes` : `tok tok-${i % 6}`;
+        span.textContent = formatted.text;
+        span.title = formatted.partial
+          ? `Token #${i + 1} \u00B7 partial UTF-8 bytes [${start}..${end}] (${end - start} B)`
+          : `Token #${i + 1} \u00B7 bytes [${start}..${end}] (${end - start} B)`;
         frag.append(span);
       }
       if (spans.length > maxRender) {
@@ -673,7 +745,7 @@ function updatePlayground() {
 
       const tdCtx = document.createElement("td");
       tdCtx.className = "num";
-      tdCtx.textContent = r.context_window ? `${(r.context_window / 1000).toLocaleString()}k` : "—";
+      tdCtx.textContent = fmtCtxShort(r.context_window);
 
       const tdUsd = document.createElement("td");
       tdUsd.className = "num";
@@ -713,16 +785,23 @@ run1MbBtn.addEventListener("click", () => {
 
       const tExact0 = performance.now();
       const exactTokens = Number(counter.textTokens(doc));
-      const exactMs = performance.now() - tExact0;
+      const exactMs = Math.max(performance.now() - tExact0, 0.01);
 
+      let sampled = null;
+      let sampIters = 0;
       const tSamp0 = performance.now();
-      const sampled = JSON.parse(counter.estimateSampledJson(doc));
-      const sampMs = performance.now() - tSamp0;
+      let sampTotalMs = 0;
+      while (sampTotalMs < 5 && sampIters < 50) {
+        sampled = JSON.parse(counter.estimateSampledJson(doc));
+        sampIters += 1;
+        sampTotalMs = performance.now() - tSamp0;
+      }
+      const sampMs = Math.max(sampTotalMs / Math.max(sampIters, 1), 0.01);
 
       const errPct = exactTokens > 0 ? (Math.abs(sampled.tokens - exactTokens) / exactTokens) * 100 : 0;
-      const exactMbS = (docBytes / (1024 * 1024)) / (exactMs / 1000);
-      const sampGbS = (docBytes / (1024 * 1024 * 1024)) / (sampMs / 1000);
-      const speedup = exactMs / Math.max(sampMs, 0.001);
+      const exactMbS = (docBytes / 1_000_000) / (exactMs / 1000);
+      const sampGbS = (docBytes / 1_000_000_000) / (sampMs / 1000);
+      const speedup = exactMs / sampMs;
 
       const kpis = [
         {
@@ -763,6 +842,13 @@ run1MbBtn.addEventListener("click", () => {
         bench1MbOut.append(div);
       }
       bench1MbOut.classList.remove("hidden");
+    } catch (err) {
+      bench1MbOut.textContent = "";
+      const errBox = document.createElement("div");
+      errBox.className = "bench-error";
+      errBox.textContent = `Benchmark failed: ${err.message}`;
+      bench1MbOut.append(errBox);
+      bench1MbOut.classList.remove("hidden");
     } finally {
       run1MbBtn.disabled = false;
       run1MbBtn.textContent = "Run 1 MB WASM Benchmark";
@@ -782,7 +868,13 @@ for (const btn of document.querySelectorAll(".preset-bar .chip-btn")) {
   });
 }
 
-pgInput.addEventListener("input", updatePlayground);
+let pgDebounce = null;
+pgInput.addEventListener("input", () => {
+  const text = pgInput.value;
+  inputMeta.textContent = `${text.length.toLocaleString()} chars \u00B7 ${textEncoder.encode(text).length.toLocaleString()} UTF-8 bytes`;
+  clearTimeout(pgDebounce);
+  pgDebounce = setTimeout(updatePlayground, 80);
+});
 pgModel.addEventListener("change", updatePlayground);
 pgSpecial.addEventListener("change", updatePlayground);
 cmpOutput.addEventListener("change", updatePlayground);
@@ -796,13 +888,14 @@ async function initWasm() {
     wasmStatus.textContent = "WASM ready \u00B7 100% offline in browser";
     wasmStatus.className = "status-pill status-ready";
     run1MbBtn.disabled = false;
-    updatePlayground();
   } catch (err) {
     wasmStatus.textContent = "WASM bundle not built (run wasm-bindgen into site/pkg)";
     wasmStatus.className = "status-pill status-warn";
     spansMeta.textContent = "Offline preview mode";
     pgSpans.textContent = `Build the WebAssembly bundle locally with:\n  cargo build --profile wasm-release --target wasm32-unknown-unknown --no-default-features --features wasm\n  wasm-bindgen target/wasm32-unknown-unknown/wasm-release/lexcount.wasm --target web --out-dir site/pkg\n\n(${err.message})`;
+    return;
   }
+  updatePlayground();
 }
 
 loadCatalog();

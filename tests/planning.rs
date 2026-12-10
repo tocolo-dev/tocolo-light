@@ -2561,4 +2561,46 @@ fn pre_v2_wave2_api_traits_and_generics() {
         .unwrap();
     assert_eq!(est.total_bytes, 11u64);
     assert_eq!(est.tokens, 2);
+
+    // Wave 4 catalog hygiene invariants:
+    // - Exact match takes precedence for Kimi checkpoint vs hosted route pairs.
+    assert_eq!(
+        lexcount::model("moonshotai/Kimi-K3.1-Pro").unwrap().id,
+        "moonshotai/Kimi-K3.1-Pro"
+    );
+    assert_eq!(
+        lexcount::model("moonshotai/kimi-k3.1-pro").unwrap().id,
+        "moonshotai/kimi-k3.1-pro"
+    );
+    // - No embedding model exposes a bogus max_output_tokens vector dimension.
+    for m in lexcount::models() {
+        if m.task == "embedding" {
+            assert!(
+                m.limits.and_then(|l| l.max_output_tokens).is_none(),
+                "embedding model {} should not set max_output_tokens",
+                m.id
+            );
+        }
+    }
+    // - No non-embedding priced model has inverted input > output pricing.
+    let sheet = lexcount::PriceSheet::bundled();
+    for m in lexcount::models() {
+        if m.task != "embedding"
+            && let Some(r) = sheet.models.get(&m.id)
+            && let (Some(inp), Some(out)) = (r.input, r.output)
+        {
+            assert!(
+                inp <= out,
+                "inverted pricing for {}: input={inp} > output={out}",
+                m.id
+            );
+        }
+    }
+    // - gemini-flash-lite-latest audio rule matches its bundled input_audio pricing.
+    assert!(
+        lexcount::model("gemini-flash-lite-latest")
+            .unwrap()
+            .audio
+            .is_some()
+    );
 }

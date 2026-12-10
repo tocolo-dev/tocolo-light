@@ -49,6 +49,9 @@ Rules apply to a single contiguous clip. [Units, sources and limits](studies/spe
 | `gemini-4-live-translate` | 25 tokens/s | 25 tokens/s |
 | `gemini-4-neon` | Gemini Developer API, 32 tokens/s | — |
 | `gemini-embedding-2` | 25 tokens/s, up to 180 s | — |
+| `gemini-flash-latest` | Gemini Developer API, 32 tokens/s | — |
+| `gemini-flash-lite-latest` | Gemini Developer API, 32 tokens/s | — |
+| `gemini-pro-latest` | Gemini Developer API, 32 tokens/s | — |
 | `gemma-4-12b-it` | One audio placeholder per 640 samples at 16 kHz, rounded up, up to 30 s | — |
 | `gemma-4-e2b-it` | Audio placeholder positions, truncated at 30 s | — |
 | `gemma-4-e4b-it` | Audio placeholder positions, truncated at 30 s | — |

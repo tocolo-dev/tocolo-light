@@ -153,7 +153,6 @@
     "sha256": "bb1f1626cf01448f1e3b6036d0a061ffc66c91d9046aada14ea23a5441b5ad6e"
   },
   "MiniMaxAI/MiniMax-M3.1-Flash": {
-    "asset_only": true,
     "bytes": 9731500,
     "license": "other",
     "revision": "ce7f4df87d2e05262f5775f373dac4772f134041",
@@ -457,7 +456,6 @@
     }
   },
   "Qwen/Qwen3.8-2.4T-A95B": {
-    "asset_only": true,
     "bytes": 12809320,
     "license": "other",
     "revision": "4f885e51d6bbfee5866446d56d3f96f336c39723",
@@ -488,7 +486,6 @@
     }
   },
   "Qwen/Qwen3.8-Flash-Next": {
-    "asset_only": true,
     "bytes": 12809320,
     "license": "other",
     "revision": "812d96e10a0dd82b69d749e68693698cf6c36daa",
@@ -504,7 +501,6 @@
     }
   },
   "Qwen/Qwen4-35B-A3B": {
-    "asset_only": true,
     "bytes": 4827458,
     "format": "tiktoken",
     "license": "apache-2.0",
@@ -765,7 +761,6 @@
     "sha256": "8f9f37ca37fdc4f5fd36d5cf4d3b0e8392edb4e894fd10cc0d70b4957c8633cf"
   },
   "deepseek-ai/DeepSeek-V4-Pro-0813": {
-    "asset_only": true,
     "bytes": 6367146,
     "license": "mit",
     "revision": "72e1d3230f6c080a530b0a1d46f8eb4602340597",
@@ -827,7 +822,6 @@
     }
   },
   "google/gemma-4-26B-A4B-it": {
-    "asset_only": true,
     "bytes": 32169626,
     "license": "apache-2.0",
     "revision": "4d7ae4984b7db7de8f8457170b3f1a419ee76d52",
@@ -1408,28 +1402,24 @@
     ]
   },
   "nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B-BF16": {
-    "asset_only": true,
     "bytes": 17077484,
     "license": "other",
     "revision": "77df655d5e9f8362164ed14dd8b48f8bce657498",
     "sha256": "623c34567aebb18582765289fbe23d901c62704d6518d71866e0e58db892b5b7"
   },
   "nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-BF16": {
-    "asset_only": true,
     "bytes": 32169626,
     "license": "other",
     "revision": "45cdd367821cb229f1484dfa665954f738f710dc",
     "sha256": "cc8d3a0ce36466ccc1278bf987df5f71db1719b9ca6b4118264f45cb627bfe0f"
   },
   "nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16": {
-    "asset_only": true,
     "bytes": 17077484,
     "license": "other",
     "revision": "a9904d24bcc1d289a1950fa9d2b978c47cf903b9",
     "sha256": "623c34567aebb18582765289fbe23d901c62704d6518d71866e0e58db892b5b7"
   },
   "nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16": {
-    "asset_only": true,
     "bytes": 17077366,
     "license": "other",
     "revision": "fb0ee0bc6b3f70342afd8d84cb80dbadbaa8a1fe",

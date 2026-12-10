@@ -4,7 +4,7 @@
 
 Lexcount 是一个采用 MIT 许可证的纯 Rust 库，用于**离线、感知模型的 Token 计数、请求预算规划、提示词耗时与成本画像以及费用估算**。Rust、Python、Node.js、TypeScript、C、C++17、Swift、Ruby、Go 和 WebAssembly 均共享同一份编译后的核心计数引擎。计数过程**零网络调用**，无需 API 密钥、CMake、C++ 编译工具链或模型权重。
 
-内置目录覆盖 **455 个模型标识符**和 **185 个经过 SHA-256 校验锁定的分词器文件**，涵盖 OpenAI、Anthropic、Google、Qwen/阿里云、Mistral、DeepSeek、Kimi/月之暗面、GLM/智谱、MiniMax、Cohere、Amazon Bedrock/Ergo、xAI、Meta、NVIDIA、LiquidAI、IBM Granite、AllenAI、百度、腾讯、阶跃星辰、Reflection、InclusionAI 以及语音/向量模型——包括 **155 个图像、97 个音频、73 个 PDF、120 个已验证对话模板以及 261 个定价配置（其中 42 个支持长上下文阶梯定价）**。每次计数都会显式返回 `quality`（`exact`、`formula` 或 `estimate`）与 `method`。
+内置目录覆盖 **455 个模型标识符**和 **185 个经过 SHA-256 校验锁定的分词器文件**，涵盖 OpenAI、Anthropic、Google、Qwen/阿里云、Mistral、DeepSeek、Kimi/月之暗面、GLM/智谱、MiniMax、Cohere、Amazon Bedrock/Ergo、xAI、Meta、NVIDIA、LiquidAI、IBM Granite、AllenAI、百度、腾讯、阶跃星辰、Reflection、InclusionAI 以及语音/向量模型——包括 **155 个图像、98 个音频、73 个 PDF、120 个已验证对话模板以及 247 个定价配置（其中 42 个支持长上下文阶梯定价）**。每次计数都会显式返回 `quality`（`exact`、`formula` 或 `estimate`）与 `method`。
 
 <p align="center">
   <picture>
@@ -19,7 +19,7 @@ Lexcount 是一个采用 MIT 许可证的纯 Rust 库，用于**离线、感知�
 ## 核心能力
 
 - **100% 纯 Rust 原生分词引擎**：默认构建无需 CMake，内置 `o200k_base`/`cl100k_base`、纯 Rust Hugging Face `tokenizer.json`（覆盖全部 160 个锁定仓库的 ByteLevel BPE、Metaspace BPE、WordPiece 与 Unigram）、纯 Rust SentencePiece、Tekken/tiktoken 排序 BPE、重建 Claude DFA、Gemini 4、Grok、Kimi、DashScope 与 Inkling H200K——并支持通过 `Counter::from_tokenizer_bytes` 加载任意私有或未收录的分词器。
-- **双路径吞吐（多 GiB/s 精确计数 + 通用 32B 上下文光环采样与 `pread` 随机文件采样）**：精确模式通过超额分片自适应对称与异构多核（大文本 **1.4–6.1 GB/s**，18 核 Apple Silicon 加速达 **13.2×–14.8×**）；面向海量文档与大文件，`estimate_sampled` 与 `estimate_file_sampled`（基于安全 `pread`/`seek_read` 无需整文件读入内存）结合 32 字节上下文光环/伸缩左光环与连续差分 95% 置信区间（`lower_bound_95` / `upper_bound_95`），16 MB 达到 **74–141 GB/s**、全部 6 类架构实测误差仅 **0.01%–0.03%**（仅扫描约 32 KB），512 MB 磁盘文件直采达 **147–321 GB/s**（峰值内存约 1 MB）；`check_context_sampled` 则以保守 ~3.9σ 保护带快速判定，仅在接近上下文上限时自动升级精确计数。
+- **双路径吞吐（多 GB/s 精确计数 + 通用 32B 上下文光环采样与 `pread` 随机文件采样）**：精确模式通过超额分片自适应对称与异构多核（16 MB 文本 **0.8–6.9 GB/s**，单核比 Hugging Face `tokenizers` `encode_fast` 快 **2.5×–42×**、18 核快 **30×–286×**，1,024 文档多线程批处理快 **4×–26×**）；面向海量文档与大文件，`estimate_sampled` 与 `estimate_file_sampled`（基于安全 `pread`/`seek_read` 无需整文件读入内存）结合 32 字节上下文光环与 95% 置信区间（`lower_bound_95` / `upper_bound_95`），16 MB 达到 **83–337 GB/s**、全部 6 类架构实测误差仅 **0.01%–0.03%**（仅扫描约 32 KB），512 MB 磁盘文件直采达 **142–311 GB/s**（峰值内存约 1 MB）；`check_context_sampled` 仅在接近上下文上限时自动升级精确计数。
 - **特殊 Token 控制与提示词缓存**：通过 `text_with_special` 支持 `default`、`ordinary_only` 与 `allow_all` 三种特殊 Token 处理策略；Anthropic Messages 适配器支持解析 `cache_control` 断点并报告 `cached_input_tokens`。
 - **结构化请求、画像分析与多模型对比**：统一的 `Request` / `RequestCount` 提供分项统计（`text`、`framing`、`tools`、`response_format`、`images`、`audio`、`pdf`、`video`、`warnings`），支持按段落归因 Token 与费用的 `profile_request`、多模型横向对比 `compare`，以及 **OpenAI Chat Completions & Responses**、**Anthropic Messages**、**Google Gemini `generateContent`** 与开源多轮对话模板适配器。
 - **预算控制、分块、裁剪、Token 偏移与流式计数**：高速并行 `text_batch`、O(1) 短路 `fits()`、单遍 `truncate()`、精确 UTF-8 字节区间 `token_spans()`、支持重叠与语义边界的 `chunk_with()`、保持工具调用配对完整的 `trim_request()`、按费用上限分批的 `BatchPlanner`、`ModelLimits::check()` 以及适用于实时 SSE 增量的 O(N) `StreamCounter`。
@@ -31,7 +31,7 @@ Lexcount 是一个采用 MIT 许可证的纯 Rust 库，用于**离线、感知�
 
 ```toml
 [dependencies]
-lexcount = { path = "../lexcount" }
+lexcount = "2.0" # 本地检出：lexcount = { path = "../lexcount" }
 # 可选特性：cli, ffi, parallel, wasm, wasm-slim, hf-tokenizers, native-spm
 # 最小纯文本/无文件系统构建：default-features = false, features = ["bundled-openai", "portable-spm"]
 ```

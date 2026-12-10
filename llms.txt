@@ -6,7 +6,7 @@
 
 - **Zero network on the counting path**: `Counter` and `CounterPool` never open sockets, require API keys, or download assets. Network downloads exist exclusively in `cache` CLI / cache helper modules.
 - **Zero CMake / C++ default build**: Pure-Rust native engines cover all 160 pinned Hugging Face `tokenizer.json` repos (ByteLevel BPE, Metaspace BPE, WordPiece, Unigram), pure-Rust SentencePiece, bundled `o200k_base`/`cl100k_base`, Tekken/tiktoken ranked BPE, reconstructed Claude DFA, Gemini 4, Grok, Kimi, DashScope, and Inkling H200K.
-- **Catalog**: 455 model IDs, 185 SHA-256-pinned artifacts, 155 image models, 120 verified single-user chat template models, 97 audio models, 73 PDF models, 261 priced models (42 with long-context tiers).
+- **Catalog**: 455 model IDs, 185 SHA-256-pinned artifacts, 155 image models, 120 verified single-user chat template models, 98 audio models, 73 PDF models, 247 priced models (42 with long-context tiers).
 - **Epistemic honesty**: Every result returns `quality` (`exact` | `formula` | `estimate`) and `method`. Setting `exact_text: true` rejects proxy or dated-snapshot fallbacks with `Error::ExactUnavailable`.
 - **Integrity**: Corrupt or SHA-256/byte-length-mismatched cached artifacts return `Error::Artifact` and never silently fall back.
 
@@ -30,7 +30,7 @@
 - **Comparison**: `compare_text(&[Counter], text, CompareOptions)`, `compare_request(&[Counter], &Request, CompareOptions)` (or `CounterPool::compare_text(&[&str], ...)` / `CounterPool::compare_request(&[&str], ...)`).
 - **Context, Batching & Cost**: `check_context`, `estimate_cost(&Usage, Option<&PriceSheet>)`, `BatchPlanner::plan`, `BatchPlanner::plan_with_costs`.
 - **Streaming**: `counter.stream()` -> `StreamCounter` and `counter.stream_owned()` -> `OwnedStreamCounter` (`push`, `push_bytes`, `tokens`, `total_bytes`, `chunk_count`, `reset`, `snapshot`, `finish`, `estimate_output_cost`, `estimate_cost_with_input`).
-- **Multimodal**: `image`, `image_bytes`, `image_file`, `audio`, `audio_resampled`, `wav_bytes`, `wav_file`, `audio_bytes`, `audio_file`, `speech_request`, `pdf`, `pdf_bytes`, `pdf_file`, `video`.
+- **Multimodal**: `image`, `image_bytes`, `image_file`, `audio`, `audio_resampled`, `wav_bytes`, `wav_file`, `audio_bytes`, `audio_file`, `speech_request`, `pdf_bytes`, `pdf_file`, `video`.
 - **Catalog Introspection**: `models()`, `model(id)`, `artifact(repo)`, `artifacts()`, `PriceSheet::bundled()`, `PriceSheet::empty(source)`, `PriceSheet::from_json(json)`, `PriceSheet::from_file(path)`.
 
 ## C ABI & Language Bindings
@@ -41,7 +41,7 @@
 - **C++17**: [bindings/cpp/lexcount.hpp](bindings/cpp/lexcount.hpp) (header-only RAII wrapper).
 - **Swift**: [bindings/swift/Sources/Lexcount/Lexcount.swift](bindings/swift/Sources/Lexcount/Lexcount.swift) (SwiftPM package, `RWLock` + `Sendable`).
 - **Ruby**: [bindings/ruby/lib/lexcount.rb](bindings/ruby/lib/lexcount.rb) (zero-dependency stdlib `Fiddle` wrapper).
-- **Go**: [bindings/go/lexcount.go](bindings/go/lexcount.go) (self-contained cgo module with GC finalizers).
+- **Go**: [bindings/go/lexcount.go](bindings/go/lexcount.go) (self-contained cgo module `bindings/go/v2` with GC finalizers).
 - **WebAssembly**: [src/wasm.rs](src/wasm.rs) (`wasm` and `wasm-slim` Cargo features).
 
 ## CLI Commands (`lexcount --features cli,parallel`)

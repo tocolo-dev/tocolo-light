@@ -14,11 +14,11 @@ This file provides a compact, authoritative map of **Lexcount** so AI agents and
 
 | Path | Responsibility |
 | :--- | :--- |
-| `src/lib.rs` | `Counter`, `Options`, `Quality`, `Count`, `Error`, `CustomFormat`, engine dispatch, `text_batch`, `compare_text`, `compare_request`, `token_spans` |
+| `src/lib.rs` | `Counter`, `Options`, `Quality`, `Count`, `Error`, `CustomFormat`, engine dispatch, `text_batch`, `token_spans`, re-exports |
 | `src/catalog.rs` | Embedded `data/models.json` & `data/artifacts.json`, smart alias & dated-snapshot resolution |
 | `src/pool.rs` | `CounterPool` (`#[cfg(feature = "fs")]`), per-artifact slot locking, `Send + Sync` static assertions |
 | `src/request/` | Unified structured request engine: `mod.rs` (`Request`, `RequestCount`, `CountBreakdown`), `profile.rs` (`profile_request` section/cost attribution), `openai.rs` (Chat + Responses), `anthropic.rs` (Messages), `gemini.rs` (`generateContent`), `templates.rs` (single-user + open-weight multi-turn), `trim.rs` (`trim_request` with tool-pair atomicity) |
-| `src/budget.rs` | `ModelLimits`, `ContextCheck`, `fits()`, incremental `truncate()`, `chunks()`, `chunk_with()`, `BatchPlanner` |
+| `src/budget.rs` | `ModelLimits`, `ContextCheck`, `fits()`, incremental `truncate()`, `chunks()`, `chunk_with()`, `BatchPlanner`, `compare_text`, `compare_request` |
 | `src/estimate.rs` | High-bandwidth low-energy 32B-halo / telescoping-left-halo stratified sampling (`estimate_sampled`, `pread`-based `estimate_file_sampled`, `lower_bound_95`/`upper_bound_95`) & confidence-gated `check_context_sampled` |
 | `src/pricing.rs` | Exact-precision `PriceSheet`, `Rates`, `Usage`, `CostEstimate` (batch discounts + long-context tiers) |
 | `src/stream.rs` | `StreamCounter` — O(N) incremental SSE output token & cost counter |
@@ -26,11 +26,11 @@ This file provides a compact, authoritative map of **Lexcount** so AI agents and
 | `src/audio.rs` | Audio formulas (`AudioMethod`), opt-in `audio_resampled()`, pure-Rust WAV/FLAC/OGG-Opus/MP3 header probing |
 | `src/backends/` | Pure-Rust tokenizer backends + shared `find_parallel_splits`: `bpe.rs` (OpenAI + verified ASCII scanners), `hf_bpe.rs` (native ByteLevel `tokenizer.json`), `hf_metaspace_bpe.rs` (native Metaspace BPE with raw-space indexing), `wordpiece.rs`, `unigram.rs`, `claude/`, `claude_legacy/`, `spm.rs` (pure-Rust SentencePiece + protobuf normalizer reader), `ranked.rs` (Tekken/tiktoken/Kimi/DashScope), `inkling.rs`, `grok.rs`, `gemini4.rs`, `nova.rs` |
 | `src/ffi.rs` & `bindings/include/lexcount.h` | Uniform `lexcount_v2_*` C ABI (`#[cfg(feature = "ffi")]`) |
-| `src/wasm.rs` | `wasm-bindgen` exports (`#[cfg(all(feature = "wasm", target_arch = "wasm32"))]`) |
+| `src/wasm.rs` | `wasm-bindgen` exports (`#[cfg(all(any(feature = "wasm", feature = "wasm-slim"), target_arch = "wasm32"))]`) |
 | `src/main.rs`, `src/cache_cli.rs`, `src/dir_cli.rs` | CLI entrypoint, offline cache (`status`, `install`, `install-provider`, `verify`, `prune`, `bundle`, `import`), and `.gitignore`-aware parallel `count-dir` (`#[cfg(feature = "cli")]`) |
 | `data/` | `models.json`, `artifacts.json`, `pricing.json`, `text_mappings.json`, `featured_models.json`, `kimi_k2_controls.json` |
-| `bindings/` | `include/lexcount.h` (C), `cpp/lexcount.hpp` (C++17), `python/` (`ctypes` + `.pyi` + `lexcount.cache`), `node/` (`koffi` + `.d.ts` + `lexcount-native/cache`), `swift/` (SwiftPM), `ruby/` (`Fiddle` gem), `go/` (cgo module) |
-| `scripts/` | Production tooling (`build_catalog.py`, `package_native.py`, `package_wasm.py`, `calibrate.py`, `fetch_tokenizer.py`, `model_inventory.py`, `validate_live.py`) + historical eval scripts in `scripts/eval/` |
+| `bindings/` | `include/lexcount.h` (C), `cpp/lexcount.hpp` (C++17), `python/` (`ctypes` + `.pyi` + `lexcount.cache`), `node/` (`koffi` + `.d.ts` + `lexcount-native/cache`), `swift/` (SwiftPM), `ruby/` (`Fiddle` gem), `go/` (cgo module `v2`) |
+| `scripts/` | Production tooling (`build_catalog.py`, `build_site_data.py`, `build_readme_charts.py`, `package_native.py`, `package_wasm.py`, `calibrate.py`, `fetch_tokenizer.py`, `model_inventory.py`, `validate_live.py`) + historical eval scripts in `scripts/eval/` |
 | `docs/` | Core guides (`application.md`, `architecture.md`, `coverage.md`, `models.md`, `verification.md`), translations in `docs/i18n/`, model studies in `docs/studies/`, raw JSON measurements in `docs/evidence/` |
 
 ## 3. Standard Verification Commands

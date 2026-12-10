@@ -111,7 +111,7 @@
     "limits": {
       "context_window": 262144
     },
-    "vision": "qwen_vl28",
+    "vision": "qwen_vl32",
     "source": "https://huggingface.co/Qwen/Qwen3.5-0.8B/tree/2fc06364715b967f1860aea9cf38778875588b17"
   },
   "Qwen/Qwen3.5-2B": {
@@ -123,7 +123,7 @@
     "limits": {
       "context_window": 262144
     },
-    "vision": "qwen_vl28",
+    "vision": "qwen_vl32",
     "source": "https://huggingface.co/Qwen/Qwen3.5-2B/tree/15852e8c16360a2fea060d615a32b45270f8a8fc"
   },
   "Qwen/Qwen3.5-4B": {
@@ -135,7 +135,7 @@
     "limits": {
       "context_window": 262144
     },
-    "vision": "qwen_vl28",
+    "vision": "qwen_vl32",
     "source": "https://huggingface.co/Qwen/Qwen3.5-4B/tree/851bf6e806efd8d0a36b00ddf55e13ccb7b8cd0a"
   },
   "Qwen/Qwen3.8-2.4T-A95B": {
@@ -160,7 +160,8 @@
       "context_window": 1000000,
       "max_output_tokens": 131072
     },
-    "source": "https://huggingface.co/Qwen/Qwen3.8-27B/tree/37561816e66b5b9153b1b64c10968c18c1e6f4a0"
+    "source": "https://huggingface.co/Qwen/Qwen3.8-27B/tree/37561816e66b5b9153b1b64c10968c18c1e6f4a0",
+    "vision": "qwen_vl32"
   },
   "Qwen/Qwen3.8-Flash-Next": {
     "provider": "Qwen",
@@ -172,7 +173,8 @@
       "context_window": 262144,
       "max_output_tokens": 131072
     },
-    "source": "https://huggingface.co/Qwen/Qwen3.8-Flash-Next/tree/812d96e10a0dd82b69d749e68693698cf6c36daa"
+    "source": "https://huggingface.co/Qwen/Qwen3.8-Flash-Next/tree/812d96e10a0dd82b69d749e68693698cf6c36daa",
+    "vision": "qwen_vl32"
   },
   "Qwen/Qwen4-35B-A3B": {
     "provider": "Qwen",
@@ -184,7 +186,8 @@
       "context_window": 1048576,
       "max_output_tokens": 262144
     },
-    "source": "https://huggingface.co/Qwen/Qwen4-35B-A3B/tree/849378c8db0d4537b7c6731738147378729d8920"
+    "source": "https://huggingface.co/Qwen/Qwen4-35B-A3B/tree/849378c8db0d4537b7c6731738147378729d8920",
+    "vision": "qwen_vl32"
   },
   "RadixArk/DaisyRose-27B": {
     "provider": "RadixArk",
@@ -457,7 +460,7 @@
     "limits": {
       "context_window": 262144
     },
-    "vision": "gemma_vision",
+    "vision": "gemma4",
     "audio": {
       "input": "gemma4_unified"
     },
@@ -472,7 +475,7 @@
     "limits": {
       "context_window": 131072
     },
-    "vision": "gemma_vision",
+    "vision": "gemma4",
     "audio": {
       "input": "gemma4_conformer"
     },
@@ -487,7 +490,7 @@
     "limits": {
       "context_window": 131072
     },
-    "vision": "gemma_vision",
+    "vision": "gemma4",
     "audio": {
       "input": "gemma4_conformer"
     },
@@ -510,7 +513,8 @@
     "audio": {
       "input": "gemma4_unified"
     },
-    "released": "2026-06-03"
+    "released": "2026-06-03",
+    "vision": "gemma4"
   },
   "google/gemma-4-26B-A4B-it": {
     "provider": "google",
@@ -522,7 +526,7 @@
       "context_window": 262144,
       "max_output_tokens": 32768
     },
-    "vision": "gemma_vision",
+    "vision": "gemma4",
     "source": "https://huggingface.co/google/gemma-4-26B-A4B-it/tree/4d7ae4984b7db7de8f8457170b3f1a419ee76d52"
   },
   "google/gemma-4-E2B-it": {
@@ -534,7 +538,8 @@
     "audio": {
       "input": "gemma4_conformer"
     },
-    "released": "2026-04-02"
+    "released": "2026-04-02",
+    "vision": "gemma4"
   },
   "google/gemma-4-E4B-it": {
     "provider": "google",
@@ -545,7 +550,8 @@
     "audio": {
       "input": "gemma4_conformer"
     },
-    "released": "2026-04-02"
+    "released": "2026-04-02",
+    "vision": "gemma4"
   },
   "gpt-4o-mini-tts": {
     "provider": "openai",
@@ -805,7 +811,8 @@
     "limits": {
       "context_window": 393216
     },
-    "source": "https://huggingface.co/mistralai/Devstral-Small-2-24B-Instruct-2512/tree/d9ff3a2e073c5593f4d4fef4513eb067e862839f"
+    "source": "https://huggingface.co/mistralai/Devstral-Small-2-24B-Instruct-2512/tree/d9ff3a2e073c5593f4d4fef4513eb067e862839f",
+    "vision": "mistral_1540"
   },
   "mistralai/Mistral-Multimodal-Embed-1B": {
     "provider": "mistralai",
@@ -854,7 +861,8 @@
     "released": "2026-10-06",
     "backend": "reference",
     "artifact": "mistralai/Mistral-Large-4-1T-A52B",
-    "source": "https://github.com/tokenwaster/llm-testing-public/tree/0edab2520244ef34e1572959d0b3c1be335a46a4/runs/2026-10-10_090304"
+    "source": "https://github.com/tokenwaster/llm-testing-public/tree/0edab2520244ef34e1572959d0b3c1be335a46a4/runs/2026-10-10_090304",
+    "vision": "mistral_1540"
   },
   "moonshotai/kimi-k2.7-code": {
     "provider": "openrouter",
@@ -862,7 +870,8 @@
     "released": "2026-06-12",
     "backend": "reference",
     "artifact": "moonshotai/Kimi-K2.7-Code",
-    "source": "https://github.com/tokenwaster/llm-testing-public/tree/0edab2520244ef34e1572959d0b3c1be335a46a4/runs"
+    "source": "https://github.com/tokenwaster/llm-testing-public/tree/0edab2520244ef34e1572959d0b3c1be335a46a4/runs",
+    "vision": "kimi_k2"
   },
   "moonshotai/kimi-k3.1-pro": {
     "provider": "cloudflare",
@@ -870,7 +879,8 @@
     "released": "2026-10-23",
     "backend": "reference",
     "artifact": "moonshotai/Kimi-K3.1-Pro",
-    "source": "https://github.com/cloudflare/cloudflare-docs/blob/d249ca92b72d010e182c746768489e7ac5e0edd6/src/content/catalog-models/moonshotai-kimi-k3.1-pro.json"
+    "source": "https://github.com/cloudflare/cloudflare-docs/blob/d249ca92b72d010e182c746768489e7ac5e0edd6/src/content/catalog-models/moonshotai-kimi-k3.1-pro.json",
+    "vision": "kimi_k3"
   },
   "muse-voice-transcribe-1.0": {
     "provider": "meta",
@@ -1074,7 +1084,8 @@
       "input": "qwen12_5",
       "output": "qwen12_5"
     },
-    "source": "https://docs.qwencloud.com/developer-guides/speech/realtime-multimodal-speech"
+    "source": "https://docs.qwencloud.com/developer-guides/speech/realtime-multimodal-speech",
+    "vision": "qwen_vl28"
   },
   "qwen3.5-omni-flash-realtime": {
     "provider": "alibaba",
@@ -1084,7 +1095,8 @@
       "input": "qwen7",
       "output": "qwen12_5"
     },
-    "source": "https://docs.qwencloud.com/developer-guides/speech/realtime-multimodal-speech"
+    "source": "https://docs.qwencloud.com/developer-guides/speech/realtime-multimodal-speech",
+    "vision": "qwen_vl28"
   },
   "qwen3.5-omni-plus-realtime": {
     "provider": "alibaba",
@@ -1094,7 +1106,8 @@
       "input": "qwen7",
       "output": "qwen12_5"
     },
-    "source": "https://docs.qwencloud.com/developer-guides/speech/realtime-multimodal-speech"
+    "source": "https://docs.qwencloud.com/developer-guides/speech/realtime-multimodal-speech",
+    "vision": "qwen_vl28"
   },
   "qwen3.8-omni-flash-realtime": {
     "provider": "alibaba",
@@ -1105,7 +1118,8 @@
       "output": "qwen12_5"
     },
     "source": "https://docs.qwencloud.com/developer-guides/speech/realtime-multimodal-speech",
-    "released": "2026-09-21"
+    "released": "2026-09-21",
+    "vision": "qwen_vl28"
   },
   "reflection/Beam-1.0-501B-A23B": {
     "provider": "reflection",
