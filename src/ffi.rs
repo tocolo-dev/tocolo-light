@@ -1037,4 +1037,101 @@ mod tests {
         assert_eq!(info["quality"], "exact");
         assert_eq!(info["method"], "o200k_base");
     }
+
+    #[test]
+    fn ffi_null_guards_artifact_validation_pool_and_stream_safety() {
+        use std::ffi::CString;
+
+        let take_err = |ptr: *mut c_char| -> String {
+            assert!(!ptr.is_null());
+            let s = unsafe { CStr::from_ptr(ptr) }.to_str().unwrap().to_owned();
+            unsafe { lexcount_v2_free(ptr) };
+            s
+        };
+        let take_json = |ptr: *mut c_char| -> Value {
+            let s = take_err(ptr);
+            serde_json::from_str(&s).unwrap()
+        };
+
+        // 1. NULL pointer guards across entry points.
+        let mut handle: *mut Counter = ptr::null_mut();
+        let gpt = CString::new("gpt-4o").unwrap();
+        let err = take_err(unsafe { lexcount_v2_open(ptr::null(), ptr::null(), 0, &mut handle) });
+        assert!(err.contains("null"));
+        assert!(handle.is_null());
+        let err =
+            take_err(unsafe { lexcount_v2_open(gpt.as_ptr(), ptr::null(), 0, ptr::null_mut()) });
+        assert!(!err.is_empty());
+
+        let mut out_tok = 0u64;
+        let err = take_err(unsafe {
+            lexcount_v2_text_tokens(ptr::null(), b"hi".as_ptr(), 2, &mut out_tok)
+        });
+        assert!(err.contains("closed"));
+        let res =
+            take_json(unsafe { lexcount_v2_media(ptr::null(), b"x".as_ptr(), 1, ptr::null()) });
+        assert!(res["error"].is_string());
+
+        // 2. Corrupt SHA-256 bytes rejected by lexcount_v2_open_artifact.
+        let qwen = CString::new("Qwen/Qwen3-8B").unwrap();
+        let err = take_err(unsafe {
+            lexcount_v2_open_artifact(qwen.as_ptr(), b"corrupt".as_ptr(), 7, 1, &mut handle)
+        });
+        assert!(!err.is_empty());
+        assert!(handle.is_null());
+
+        // 3. Open valid counter, test compare mutual-exclusion, pool_compare cache rejection, and stream lifecycle.
+        let ok = unsafe { lexcount_v2_open(gpt.as_ptr(), ptr::null(), 1, &mut handle) };
+        assert!(ok.is_null());
+        assert!(!handle.is_null());
+
+        let bad_cmp =
+            CString::new(r#"{"models":["gpt-4o"],"text":"a","request":{"messages":[]}}"#).unwrap();
+        let res = take_json(unsafe { lexcount_v2_compare(bad_cmp.as_ptr()) });
+        assert!(res["error"].as_str().unwrap().contains("exactly one"));
+
+        let tmp = tempfile::tempdir().unwrap();
+        let cache_c = CString::new(tmp.path().to_str().unwrap()).unwrap();
+        let mut pool: *mut crate::CounterPool = ptr::null_mut();
+        assert!(unsafe { lexcount_v2_pool_new(cache_c.as_ptr(), &mut pool) }.is_null());
+        let bad_pool_cmp =
+            CString::new(r#"{"models":["gpt-4o"],"text":"hi","cache":"/tmp"}"#).unwrap();
+        let res = take_json(unsafe { lexcount_v2_pool_compare(pool, bad_pool_cmp.as_ptr()) });
+        assert!(res["error"].as_str().unwrap().contains("omit `cache`"));
+        unsafe { lexcount_v2_pool_close(pool) };
+
+        let mut stream: *mut FfiStream = ptr::null_mut();
+        assert!(unsafe { lexcount_v2_stream_new(handle, &mut stream) }.is_null());
+        let rocket = "🚀".as_bytes();
+        assert!(
+            unsafe { lexcount_v2_stream_push_bytes(stream, rocket.as_ptr(), 2, &mut out_tok) }
+                .is_null()
+        );
+        // Pushing str while partial UTF-8 is buffered must fail cleanly.
+        let err =
+            take_err(unsafe { lexcount_v2_stream_push(stream, b"x".as_ptr(), 1, &mut out_tok) });
+        assert!(!err.is_empty());
+        // Completing the rocket succeeds, finish succeeds, double finish & post-finish push fail, reset recovers.
+        assert!(
+            unsafe { lexcount_v2_stream_push_bytes(stream, rocket[2..].as_ptr(), 2, &mut out_tok) }
+                .is_null()
+        );
+        let fin = take_json(unsafe { lexcount_v2_stream_finish(stream) });
+        assert!(fin["tokens"].as_u64().unwrap() > 0);
+        let fin2 = take_json(unsafe { lexcount_v2_stream_finish(stream) });
+        assert!(fin2["error"].as_str().unwrap().contains("finished"));
+        let err =
+            take_err(unsafe { lexcount_v2_stream_push(stream, b"a".as_ptr(), 1, &mut out_tok) });
+        assert!(err.contains("finished"));
+        assert!(unsafe { lexcount_v2_stream_reset(stream) }.is_null());
+        assert!(
+            unsafe { lexcount_v2_stream_push(stream, b"hello world".as_ptr(), 11, &mut out_tok) }
+                .is_null()
+        );
+        assert_eq!(out_tok, 2);
+        unsafe {
+            lexcount_v2_stream_close(stream);
+            lexcount_v2_close(handle);
+        }
+    }
 }

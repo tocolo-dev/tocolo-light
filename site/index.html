@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-theme="dark">
+<html lang="en">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -7,6 +7,7 @@
   <title>Lexcount — Offline, Model-Aware Token Counting at Multi-GB/s</title>
   <meta name="description" content="MIT-licensed pure-Rust library for offline token counting, exact UTF-8 byte spans, request profiling, budgeting, and cost estimation across 10 targets and 455 models." />
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28'%3E%3Crect width='28' height='28' rx='7' fill='%230b0e14'/%3E%3Cpath d='M8 8h4v12h8' fill='none' stroke='%2338bdf8' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='19' cy='10' r='2.4' fill='%2334d399'/%3E%3C/svg%3E" />
+  <script src="./theme.js"></script>
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
@@ -19,7 +20,7 @@
           <circle cx="19" cy="10" r="2.2" fill="var(--exact)" />
         </svg>
         <span class="brand-name">Lexcount</span>
-        <span class="version-pill">v2.0</span>
+        <span class="version-pill" id="version-pill">v2.0</span>
       </a>
       <nav class="nav-links" aria-label="Primary navigation">
         <a href="#playground">Playground</a>
@@ -55,7 +56,7 @@
         <div class="hero-cta">
           <a href="#playground" class="btn btn-primary">Try Live WASM Playground</a>
           <a href="#quickstart" class="btn btn-secondary">10-Target Quickstart</a>
-          <a href="#models" class="btn btn-ghost">Explore 455 Models</a>
+          <a href="#models" class="btn btn-ghost" id="hero-models-cta">Explore 455 Models</a>
         </div>
 
         <div class="stat-grid" aria-label="Catalog summary">
@@ -234,7 +235,7 @@ Hello world! Token boundaries match exact UTF-8 byte spans.</textarea>
           <div>
             <h2>Dual-Path Throughput &amp; Epistemic Honesty</h2>
             <p class="section-sub">
-              Measured on 18-core Apple Silicon (<code>--release --features parallel</code>, decimal GB/s). Reproduce locally via <code>LEXCOUNT_BENCH_EXTENDED=1 cargo run --release --features parallel --example bench_suite</code>.
+              Measured on 18-core Apple Silicon (<code>--release --features parallel</code>, decimal GB/s). Reproduce bundled models via <code>LEXCOUNT_BENCH_EXTENDED=1 cargo run --release --features parallel --example bench_suite</code> (add <code>LEXCOUNT_TEST_CACHE=/path/to/cache</code> for pinned open-weight checkpoints).
             </p>
           </div>
         </div>
@@ -247,7 +248,7 @@ Hello world! Token boundaries match exact UTF-8 byte spans.</textarea>
           </div>
           <div class="panel">
             <h3>512 MB Disk Sampling (<code>estimate_file_sampled</code>)</h3>
-            <p class="muted small">Safe random-access <code>pread</code> / <code>seek_read</code> with 32-byte halo &amp; ~1 MB RAM (0.01%&ndash;0.03% actual error).</p>
+            <p class="muted small">Safe random-access <code>pread</code> / <code>seek_read</code> with 32-byte halo &amp; ~1 MB RAM (CI95 &le; 1%; 0.01%&ndash;0.03% err on 16 MB RAM, 0.21%&ndash;0.47% on 5.09 MB repo corpus).</p>
             <div class="bar-list" id="chart-sampled"></div>
           </div>
         </div>
@@ -281,7 +282,7 @@ Hello world! Token boundaries match exact UTF-8 byte spans.</textarea>
               Generated directly from <code>data/models.json</code>, <code>data/pricing.json</code>, and <code>data/artifacts.json</code>.
             </p>
           </div>
-          <div id="catalog-count" class="muted small">Loading catalog&hellip;</div>
+          <div id="catalog-count" class="muted small" aria-live="polite">Loading catalog&hellip;</div>
         </div>
 
         <div class="panel">
@@ -292,13 +293,13 @@ Hello world! Token boundaries match exact UTF-8 byte spans.</textarea>
             </select>
           </div>
           <div class="filter-chips" role="group" aria-label="Capability filters">
-            <button type="button" class="chip-btn active" data-filter="all">All</button>
-            <button type="button" class="chip-btn" data-filter="bundled">Bundled Offline</button>
-            <button type="button" class="chip-btn" data-filter="vision">Vision</button>
-            <button type="button" class="chip-btn" data-filter="audio">Audio</button>
-            <button type="button" class="chip-btn" data-filter="pdf">PDF</button>
-            <button type="button" class="chip-btn" data-filter="priced">Priced</button>
-            <button type="button" class="chip-btn" data-filter="tiered">Long-Context Tiered</button>
+            <button type="button" class="chip-btn active" data-filter="all" aria-pressed="true">All</button>
+            <button type="button" class="chip-btn" data-filter="bundled" aria-pressed="false">Bundled Offline</button>
+            <button type="button" class="chip-btn" data-filter="vision" aria-pressed="false">Vision</button>
+            <button type="button" class="chip-btn" data-filter="audio" aria-pressed="false">Audio</button>
+            <button type="button" class="chip-btn" data-filter="pdf" aria-pressed="false">PDF</button>
+            <button type="button" class="chip-btn" data-filter="priced" aria-pressed="false">Priced</button>
+            <button type="button" class="chip-btn" data-filter="tiered" aria-pressed="false">Long-Context Tiered</button>
           </div>
 
           <div class="table-wrap">
@@ -336,11 +337,13 @@ Hello world! Token boundaries match exact UTF-8 byte spans.</textarea>
 
         <div class="panel code-panel">
           <div class="tab-bar" id="lang-tabs" role="tablist" aria-label="Target languages"></div>
-          <div class="code-toolbar">
-            <span id="code-caption" class="muted small"></span>
-            <button id="copy-code" type="button" class="btn btn-ghost btn-sm">Copy</button>
+          <div id="lang-tabpanel" role="tabpanel" aria-labelledby="tab-rust">
+            <div class="code-toolbar">
+              <span id="code-caption" class="muted small"></span>
+              <button id="copy-code" type="button" class="btn btn-ghost btn-sm">Copy</button>
+            </div>
+            <pre class="code-block"><code id="code-content"></code></pre>
           </div>
-          <pre class="code-block"><code id="code-content"></code></pre>
         </div>
       </div>
     </section>

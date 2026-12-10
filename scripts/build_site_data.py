@@ -14,7 +14,7 @@ SITE = ROOT / "site"
 def micro_to_usd_per_m(val: int | None) -> float | None:
     if val is None:
         return None
-    return round(val / 1_000_000, 4)
+    return round(val / 1_000_000, 6)
 
 
 def main() -> None:

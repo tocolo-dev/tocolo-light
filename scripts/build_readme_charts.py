@@ -382,7 +382,7 @@ def build_dual_path(theme_name: str) -> str:
     )
     out.append(
         f'  <text x="20" y="51" font-family="{FONT_SANS}" font-size="11" fill="{t["muted"]}">'
-        "Consistent decimal GB/s (10⁹ B/s) · Apple M5 Max (18 cores) · Reproducible with LEXCOUNT_BENCH_EXTENDED=1</text>"
+        "Consistent decimal GB/s (10⁹ B/s) · Apple M5 Max (18 cores) · Reproducible with LEXCOUNT_BENCH_EXTENDED=1 LEXCOUNT_TEST_CACHE=...</text>"
     )
 
     # Top Panel: x=20..840 (w=820)
@@ -491,9 +491,9 @@ def build_dual_path(theme_name: str) -> str:
         out.append(
             f'  <text x="{sbx + sbw + 10}" y="{y + 13}" font-family="{FONT_MONO}" font-size="9" fill="{t["text"]}">'
             f'<tspan fill="{t["teal"]}" font-weight="700">{sa:5.1f}</tspan>'
-            f'<tspan fill="{t["muted"]}"> · </tspan>'
+            f'<tspan fill="{t["muted"]}"> ({err}) · </tspan>'
             f'<tspan fill="{t["purple"]}" font-weight="700">{dk:5.1f}</tspan>'
-            f'<tspan fill="{t["muted"]}"> GB/s ({err})</tspan></text>'
+            f'<tspan fill="{t["muted"]}"> GB/s</tspan></text>'
         )
 
     out.append(

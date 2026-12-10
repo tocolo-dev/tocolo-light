@@ -5,7 +5,11 @@
     "backend": "artifact",
     "artifact": "Amazon-FMR/Ergo",
     "source": "https://huggingface.co/Amazon-FMR/Ergo/tree/6c3135eb42c8ef2ae46eb693e1a503f57432ff26",
-    "released": "2026-12-01"
+    "released": "2026-12-01",
+    "limits": {
+      "context_window": 1048576,
+      "max_output_tokens": 131072
+    }
   },
   "Amazon-FMR/Ergo-bf16": {
     "provider": "Amazon-FMR",
@@ -13,7 +17,11 @@
     "backend": "artifact",
     "artifact": "Amazon-FMR/Ergo-bf16",
     "source": "https://huggingface.co/Amazon-FMR/Ergo-bf16/tree/173c7520f36aca27fd694aeb5835c42b1a182827",
-    "released": "2026-12-01"
+    "released": "2026-12-01",
+    "limits": {
+      "context_window": 1048576,
+      "max_output_tokens": 131072
+    }
   },
   "Amazon-FMR/Ergo-mxfp8": {
     "provider": "Amazon-FMR",
@@ -21,7 +29,11 @@
     "backend": "artifact",
     "artifact": "Amazon-FMR/Ergo-mxfp8",
     "source": "https://huggingface.co/Amazon-FMR/Ergo-mxfp8/tree/b6194d88041d5270a533cafe46c3855cdc378edb",
-    "released": "2026-12-01"
+    "released": "2026-12-01",
+    "limits": {
+      "context_window": 1048576,
+      "max_output_tokens": 131072
+    }
   },
   "BreezeBlue/Breeze-TTS-2": {
     "provider": "BreezeBlue",
@@ -238,7 +250,11 @@
     "backend": "reference",
     "released": "2026-12-01",
     "artifact": "Amazon-FMR/Ergo",
-    "source": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-ergo-1-0.html"
+    "source": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-ergo-1-0.html",
+    "limits": {
+      "context_window": 1048576,
+      "max_output_tokens": 131072
+    }
   },
   "amazon/ergo-1.0": {
     "provider": "amazon-bedrock",
@@ -246,7 +262,11 @@
     "backend": "reference",
     "released": "2026-12-01",
     "artifact": "Amazon-FMR/Ergo",
-    "source": "https://openrouter.ai/amazon/ergo-1.0"
+    "source": "https://openrouter.ai/amazon/ergo-1.0",
+    "limits": {
+      "context_window": 1048576,
+      "max_output_tokens": 131072
+    }
   },
   "baidu/ERNIE-5.5-Flash-Preview": {
     "provider": "baidu",
@@ -254,7 +274,10 @@
     "backend": "artifact",
     "artifact": "baidu/ERNIE-5.5-Flash-Preview",
     "source": "https://huggingface.co/baidu/ERNIE-5.5-Flash-Preview/tree/ace1100dcde7bf4eb06add6ae11ce4f43a11ddfe",
-    "released": "2026-11-23"
+    "released": "2026-11-23",
+    "limits": {
+      "context_window": 1048576
+    }
   },
   "bosonai/higgs-audio-v3-tts-4b": {
     "provider": "bosonai",
@@ -339,7 +362,11 @@
     "audio": {
       "output": "rate25"
     },
-    "source": "https://mxchat.ai/gemini-tts-pricing-tokens-per-second/"
+    "source": "https://mxchat.ai/gemini-tts-pricing-tokens-per-second/",
+    "limits": {
+      "max_input_tokens": 8192,
+      "max_output_tokens": 16384
+    }
   },
   "gemini-3.1-flash-live-preview": {
     "provider": "google",
@@ -351,7 +378,11 @@
       "input": "rate25",
       "output": "rate25"
     },
-    "source": "https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/live-api/start-manage-session"
+    "source": "https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/live-api/start-manage-session",
+    "limits": {
+      "context_window": 131072,
+      "max_output_tokens": 65536
+    }
   },
   "gemini-3.1-flash-tts-preview": {
     "provider": "google",
@@ -362,7 +393,11 @@
     },
     "source": "https://ai.google.dev/gemini-api/docs/pricing",
     "artifact": "google/gemma_pytorch",
-    "released": "2026-04-15"
+    "released": "2026-04-15",
+    "limits": {
+      "max_input_tokens": 8192,
+      "max_output_tokens": 16384
+    }
   },
   "gemini-3.5-live-translate-preview": {
     "provider": "google",
@@ -373,7 +408,11 @@
       "output": "rate25"
     },
     "source": "https://ai.google.dev/gemini-api/docs/pricing",
-    "released": "2026-06-09"
+    "released": "2026-06-09",
+    "limits": {
+      "context_window": 16384,
+      "max_output_tokens": 16384
+    }
   },
   "gemini-3.5-transcribe": {
     "provider": "google",
@@ -502,7 +541,11 @@
     "backend": "reference",
     "released": "2026-12-01",
     "artifact": "Amazon-FMR/Ergo",
-    "source": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-ergo-1-0.html"
+    "source": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-ergo-1-0.html",
+    "limits": {
+      "context_window": 1048576,
+      "max_output_tokens": 131072
+    }
   },
   "google/gemma-4-12B-it": {
     "provider": "google",
@@ -514,7 +557,10 @@
       "input": "gemma4_unified"
     },
     "released": "2026-06-03",
-    "vision": "gemma4"
+    "vision": "gemma4",
+    "limits": {
+      "context_window": 262144
+    }
   },
   "google/gemma-4-26B-A4B-it": {
     "provider": "google",
@@ -539,7 +585,10 @@
       "input": "gemma4_conformer"
     },
     "released": "2026-04-02",
-    "vision": "gemma4"
+    "vision": "gemma4",
+    "limits": {
+      "context_window": 131072
+    }
   },
   "google/gemma-4-E4B-it": {
     "provider": "google",
@@ -551,7 +600,10 @@
       "input": "gemma4_conformer"
     },
     "released": "2026-04-02",
-    "vision": "gemma4"
+    "vision": "gemma4",
+    "limits": {
+      "context_window": 131072
+    }
   },
   "gpt-4o-mini-tts": {
     "provider": "openai",
@@ -692,7 +744,10 @@
     "backend": "artifact",
     "artifact": "inclusionAI/Ling-3.1-flash",
     "source": "https://huggingface.co/inclusionAI/Ling-3.1-flash/tree/c252f7838ab7192c982ec503f3a32b32bad0bd1f",
-    "released": "2026-10-22"
+    "released": "2026-10-22",
+    "limits": {
+      "context_window": 262144
+    }
   },
   "inclusionAI/Ling-3.2-air": {
     "provider": "inclusionAI",
@@ -749,7 +804,11 @@
     "audio": {
       "input": "muse_spark_open"
     },
-    "source": "https://dev.meta.ai/docs/muse-spark-open"
+    "source": "https://dev.meta.ai/docs/muse-spark-open",
+    "limits": {
+      "context_window": 1048576,
+      "max_output_tokens": 131072
+    }
   },
   "meta/muse-ember": {
     "provider": "meta",
@@ -757,7 +816,11 @@
     "backend": "inferred",
     "artifact": "meta-llama/Llama-4-Maverick-17B-128E-Instruct",
     "source": "https://artificialanalysis.ai/models/muse-ember",
-    "released": "2026-11-09"
+    "released": "2026-11-09",
+    "limits": {
+      "context_window": 1048576,
+      "max_output_tokens": 524288
+    }
   },
   "meta/muse-wonder": {
     "provider": "meta",
@@ -765,7 +828,11 @@
     "backend": "inferred",
     "artifact": "meta-llama/Llama-4-Maverick-17B-128E-Instruct",
     "source": "https://artificialanalysis.ai/models/muse-wonder",
-    "released": "2026-10-12"
+    "released": "2026-10-12",
+    "limits": {
+      "context_window": 1048576,
+      "max_output_tokens": 131072
+    }
   },
   "mimo-v2.6-flash": {
     "provider": "xiaomi",
@@ -773,7 +840,11 @@
     "backend": "reference",
     "artifact": "XiaomiMiMo/MiMo-V2.6-Flash-RL",
     "source": "https://mimo.mi.com/docs/updates/model",
-    "released": "2026-09-22"
+    "released": "2026-09-22",
+    "limits": {
+      "context_window": 1048576,
+      "max_output_tokens": 131072
+    }
   },
   "mimo-v2.6-pro": {
     "provider": "xiaomi",
@@ -781,7 +852,11 @@
     "backend": "reference",
     "artifact": "XiaomiMiMo/MiMo-V2.6-Pro-RL",
     "source": "https://mimo.mi.com/docs/updates/model",
-    "released": "2026-09-22"
+    "released": "2026-09-22",
+    "limits": {
+      "context_window": 1048576,
+      "max_output_tokens": 131072
+    }
   },
   "mimo-v2.6-pro-ultraspeed": {
     "provider": "xiaomi",
@@ -789,7 +864,11 @@
     "backend": "reference",
     "artifact": "XiaomiMiMo/MiMo-V2.6-Pro-RL",
     "source": "https://mimo.mi.com/docs/updates/model",
-    "released": "2026-09-22"
+    "released": "2026-09-22",
+    "limits": {
+      "context_window": 1048576,
+      "max_output_tokens": 131072
+    }
   },
   "mistralai/Devstral-2-123B-Instruct-2512": {
     "provider": "mistralai",
@@ -862,7 +941,11 @@
     "backend": "reference",
     "artifact": "mistralai/Mistral-Large-4-1T-A52B",
     "source": "https://github.com/tokenwaster/llm-testing-public/tree/0edab2520244ef34e1572959d0b3c1be335a46a4/runs/2026-10-10_090304",
-    "vision": "mistral_1540"
+    "vision": "mistral_1540",
+    "limits": {
+      "context_window": 1048576,
+      "max_output_tokens": 262144
+    }
   },
   "moonshotai/kimi-k2.7-code": {
     "provider": "openrouter",
@@ -871,7 +954,11 @@
     "backend": "reference",
     "artifact": "moonshotai/Kimi-K2.7-Code",
     "source": "https://github.com/tokenwaster/llm-testing-public/tree/0edab2520244ef34e1572959d0b3c1be335a46a4/runs",
-    "vision": "kimi_k2"
+    "vision": "kimi_k2",
+    "limits": {
+      "context_window": 262144,
+      "max_output_tokens": 262144
+    }
   },
   "moonshotai/kimi-k3.1-pro": {
     "provider": "cloudflare",
@@ -880,7 +967,11 @@
     "backend": "reference",
     "artifact": "moonshotai/Kimi-K3.1-Pro",
     "source": "https://github.com/cloudflare/cloudflare-docs/blob/d249ca92b72d010e182c746768489e7ac5e0edd6/src/content/catalog-models/moonshotai-kimi-k3.1-pro.json",
-    "vision": "kimi_k3"
+    "vision": "kimi_k3",
+    "limits": {
+      "context_window": 1048576,
+      "max_output_tokens": 1048576
+    }
   },
   "muse-voice-transcribe-1.0": {
     "provider": "meta",
@@ -1161,7 +1252,10 @@
     "backend": "artifact",
     "artifact": "stepfun-ai/Step-5-Preview",
     "source": "https://huggingface.co/stepfun-ai/Step-5-Preview/tree/364b3b03fed2477aa0953fe855a2c4c8c48ee3cc",
-    "released": "2026-09-18"
+    "released": "2026-09-18",
+    "limits": {
+      "context_window": 1048576
+    }
   },
   "stepfun/step-5": {
     "provider": "stepfun",
@@ -1169,7 +1263,12 @@
     "backend": "inferred",
     "artifact": "stepfun-ai/Step-5-Preview",
     "source": "https://artificialanalysis.ai/models/step-5",
-    "released": "2026-11-30"
+    "released": "2026-11-30",
+    "limits": {
+      "context_window": 1000000,
+      "max_input_tokens": 1000000,
+      "max_output_tokens": 65536
+    }
   },
   "tencent/Hy4": {
     "provider": "tencent",
@@ -1177,7 +1276,12 @@
     "backend": "artifact",
     "artifact": "tencent/Hy4",
     "source": "https://huggingface.co/tencent/Hy4/tree/d5189e504c89ca3bcf58a2d1b58e5a9f2ecdbe3d",
-    "released": "2026-11-03"
+    "released": "2026-11-03",
+    "limits": {
+      "context_window": 1048576,
+      "max_input_tokens": 983040,
+      "max_output_tokens": 65536
+    }
   },
   "tencent/Hy4-flash": {
     "provider": "tencent",
@@ -1185,7 +1289,12 @@
     "backend": "artifact",
     "artifact": "tencent/Hy4-flash",
     "source": "https://huggingface.co/tencent/Hy4-flash/tree/1e3e4005da28b6ef7f53c1298b09c8e00bfc659e",
-    "released": "2026-11-16"
+    "released": "2026-11-16",
+    "limits": {
+      "context_window": 1048576,
+      "max_input_tokens": 983040,
+      "max_output_tokens": 65536
+    }
   },
   "thinkingmachines/Inkling": {
     "provider": "thinkingmachines",
@@ -1193,7 +1302,11 @@
     "backend": "artifact",
     "artifact": "thinkingmachines/Inkling",
     "source": "https://huggingface.co/thinkingmachines/Inkling/tree/828496eeae4c243ff1a22f7f28ff83694f2f7bc9",
-    "released": "2026-07-15"
+    "released": "2026-07-15",
+    "limits": {
+      "context_window": 65536,
+      "max_output_tokens": 65536
+    }
   },
   "thinkingmachines/Inkling-2-Mini": {
     "provider": "thinkingmachines",
@@ -1201,7 +1314,11 @@
     "backend": "artifact",
     "artifact": "thinkingmachines/Inkling-2-Mini",
     "source": "https://huggingface.co/thinkingmachines/Inkling-2-Mini/tree/fcd43a4241eb71e9f56f5f4d4bb125438cc613d9",
-    "released": "2026-11-20"
+    "released": "2026-11-20",
+    "limits": {
+      "context_window": 1048576,
+      "max_output_tokens": 65536
+    }
   },
   "thinkingmachines/Inkling-2-Small": {
     "provider": "thinkingmachines",
@@ -1209,7 +1326,11 @@
     "backend": "artifact",
     "artifact": "thinkingmachines/Inkling-2-Small",
     "source": "https://huggingface.co/thinkingmachines/Inkling-2-Small/tree/885d78bfca61a7e9a498e33cfa7ad35850533b8c",
-    "released": "2026-11-05"
+    "released": "2026-11-05",
+    "limits": {
+      "context_window": 1048576,
+      "max_output_tokens": 262144
+    }
   },
   "thinkingmachines/Inkling-Small": {
     "provider": "thinkingmachines",
@@ -1217,7 +1338,11 @@
     "backend": "artifact",
     "artifact": "thinkingmachines/Inkling-Small",
     "source": "https://huggingface.co/thinkingmachines/Inkling-Small/tree/8cc5877b44d343f88b92086aa1fb72897950f06a",
-    "released": "2026-07-30"
+    "released": "2026-07-30",
+    "limits": {
+      "context_window": 65536,
+      "max_output_tokens": 65536
+    }
   },
   "us.amazon.ergo-1.0": {
     "provider": "amazon-bedrock",
@@ -1225,7 +1350,11 @@
     "backend": "reference",
     "released": "2026-12-01",
     "artifact": "Amazon-FMR/Ergo",
-    "source": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-ergo-1-0.html"
+    "source": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-ergo-1-0.html",
+    "limits": {
+      "context_window": 1048576,
+      "max_output_tokens": 131072
+    }
   },
   "voxtral-mini-transcribe-3": {
     "provider": "mistral",

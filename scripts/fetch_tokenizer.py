@@ -14,14 +14,37 @@ HF_PREFIX = "https://huggingface.co/"
 CHUNK_SIZE = 65_536
 
 
-def _resolve_model(models_list, model):
-    for m in models_list:
-        if m["id"] == model:
-            return m
+def _resolve_artifact_repo(models_list, artifacts_map, model):
+    if model in artifacts_map:
+        return model
     low = model.lower()
-    for m in models_list:
-        if m["id"].lower() == low:
-            return m
+    for repo in artifacts_map:
+        if repo.lower() == low:
+            return repo
+    candidates = [model]
+    for prefix in (
+        "openrouter/",
+        "openai/",
+        "anthropic/",
+        "google/",
+        "bedrock/",
+        "vertex/",
+        "cloudflare/",
+        "us.",
+        "eu.",
+        "apac.",
+        "global.",
+    ):
+        if low.startswith(prefix):
+            candidates.append(model[len(prefix):])
+    for cand in candidates:
+        for m in models_list:
+            if m["id"] == cand:
+                return m.get("artifact")
+        cand_low = cand.lower()
+        for m in models_list:
+            if m["id"].lower() == cand_low:
+                return m.get("artifact")
     return None
 
 
@@ -37,11 +60,16 @@ def _verify_file(path: Path, expected_bytes: int, expected_sha256: str) -> bool:
     digest = hashlib.sha256()
     total = 0
     try:
-        st = os.fstat(fd)
-        if not stat.S_ISREG(st.st_mode) or st.st_size != expected_bytes:
+        try:
+            st = os.fstat(fd)
+            if not stat.S_ISREG(st.st_mode) or st.st_size != expected_bytes:
+                os.close(fd)
+                return False
+            handle = os.fdopen(fd, "rb")
+        except OSError:
             os.close(fd)
             return False
-        with os.fdopen(fd, "rb") as handle:
+        with handle:
             while True:
                 chunk = handle.read(CHUNK_SIZE)
                 if not chunk:
@@ -67,11 +95,11 @@ def _atomic_replace(temp: Path, dest: Path, expected_bytes: int, expected_sha256
 
 def install(model, cache, local=None):
     models_list = json.loads((ROOT / "data/models.json").read_text(encoding="utf-8"))
-    entry = _resolve_model(models_list, model)
-    repo = entry.get("artifact") if entry else None
+    artifacts_map = json.loads((ROOT / "data/artifacts.json").read_text(encoding="utf-8"))
+    repo = _resolve_artifact_repo(models_list, artifacts_map, model)
     if not repo:
         raise ValueError(f"No pinned external tokenizer for {model}")
-    pin = json.loads((ROOT / "data/artifacts.json").read_text(encoding="utf-8"))[repo]
+    pin = artifacts_map[repo]
     url = pin.get("url")
     if not url:
         revision = pin.get("revision")

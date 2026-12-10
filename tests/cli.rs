@@ -844,3 +844,303 @@ fn marathon_wave_c_cli_regressions() {
     assert!(pru.status.success());
     assert!(!bogus_dir.exists());
 }
+
+#[test]
+fn marathon_wave_d_cli_subcommand_and_bundle_coverage() {
+    let dir = tempfile::tempdir().unwrap();
+
+    // 1. `models` and `info`
+    let models_out = cmd().arg("models").output().unwrap();
+    assert!(models_out.status.success());
+    let models_val: Value = serde_json::from_slice(&models_out.stdout).unwrap();
+    assert!(models_val.as_array().unwrap().len() >= 400);
+
+    let info_out = cmd().args(["info", "gpt-4o"]).output().unwrap();
+    assert!(info_out.status.success());
+    let info_val: Value = serde_json::from_slice(&info_out.stdout).unwrap();
+    assert_eq!(info_val["id"], "gpt-4o");
+    assert!(info_val["pricing"].is_object());
+
+    // 2. `chat`, `responses`, `request`, `gemini-request`
+    let chat_file = dir.path().join("chat.json");
+    std::fs::write(
+        &chat_file,
+        r#"{"messages":[{"role":"user","content":"hello world"}]}"#,
+    )
+    .unwrap();
+    let chat_out = cmd()
+        .args(["chat", "gpt-4o", "--file"])
+        .arg(&chat_file)
+        .output()
+        .unwrap();
+    assert!(chat_out.status.success());
+    assert!(
+        serde_json::from_slice::<Value>(&chat_out.stdout).unwrap()["total"]
+            .as_u64()
+            .unwrap()
+            > 2
+    );
+
+    let resp_file = dir.path().join("resp.json");
+    std::fs::write(
+        &resp_file,
+        r#"{"instructions":"Be terse.","input":"hello"}"#,
+    )
+    .unwrap();
+    let resp_out = cmd()
+        .args(["responses", "gpt-4o", "--file"])
+        .arg(&resp_file)
+        .output()
+        .unwrap();
+    assert!(resp_out.status.success());
+    assert!(
+        serde_json::from_slice::<Value>(&resp_out.stdout).unwrap()["total"]
+            .as_u64()
+            .unwrap()
+            > 2
+    );
+
+    let req_file = dir.path().join("req.json");
+    std::fs::write(
+        &req_file,
+        r#"{"messages":[{"role":"user","content":[{"type":"text","text":"hello"}]}]}"#,
+    )
+    .unwrap();
+    let req_out = cmd()
+        .args(["request", "gpt-4o", "--file"])
+        .arg(&req_file)
+        .output()
+        .unwrap();
+    assert!(req_out.status.success());
+    assert!(
+        serde_json::from_slice::<Value>(&req_out.stdout).unwrap()["total"]
+            .as_u64()
+            .unwrap()
+            > 1
+    );
+
+    let gem_file = dir.path().join("gem.json");
+    std::fs::write(
+        &gem_file,
+        r#"{"contents":[{"role":"user","parts":[{"text":"hello world"}]}]}"#,
+    )
+    .unwrap();
+    let gem_out = cmd()
+        .args(["gemini-request", "gemini-4-argon", "--file"])
+        .arg(&gem_file)
+        .output()
+        .unwrap();
+    assert!(gem_out.status.success());
+    let gv: Value = serde_json::from_slice(&gem_out.stdout).unwrap();
+    assert!(gv["total"].as_u64().unwrap() > 0 && gv["breakdown"].is_object());
+
+    // 3. `fits`, `truncate`, `chunk`, `context`, `user-message`
+    let fits_raw = cmd()
+        .args(["--raw", "fits", "gpt-4o", "hello world", "--budget", "5"])
+        .output()
+        .unwrap();
+    assert!(fits_raw.status.success());
+    assert_eq!(String::from_utf8(fits_raw.stdout).unwrap().trim(), "true");
+
+    let trunc_raw = cmd()
+        .args([
+            "--raw",
+            "truncate",
+            "gpt-4o",
+            "one two three four",
+            "--budget",
+            "2",
+        ])
+        .output()
+        .unwrap();
+    assert!(trunc_raw.status.success());
+    assert_eq!(String::from_utf8(trunc_raw.stdout).unwrap(), "one two");
+
+    let chunk_out = cmd()
+        .args([
+            "chunk",
+            "gpt-4o",
+            "one two three four five six",
+            "--max-tokens",
+            "2",
+        ])
+        .output()
+        .unwrap();
+    assert!(chunk_out.status.success());
+    assert!(
+        serde_json::from_slice::<Value>(&chunk_out.stdout)
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .len()
+            >= 3
+    );
+
+    let ctx_out = cmd()
+        .args(["context", "gpt-4o", "1000", "500"])
+        .output()
+        .unwrap();
+    assert!(ctx_out.status.success());
+    assert_eq!(
+        serde_json::from_slice::<Value>(&ctx_out.stdout).unwrap()["fits"],
+        true
+    );
+
+    let um_out = cmd()
+        .args(["user-message", "claude-sonnet-4-6", "hello world"])
+        .output()
+        .unwrap();
+    assert!(um_out.status.success());
+    assert!(
+        serde_json::from_slice::<Value>(&um_out.stdout).unwrap()["tokens"]
+            .as_u64()
+            .unwrap()
+            > 2
+    );
+
+    // 4. Multimodal CLI subcommands: `dimensions`, `image`, `video`, `wav`, `audio-file`, `pdf`
+    let dim_out = cmd()
+        .args(["dimensions", "gpt-4o", "512", "512", "--detail", "low"])
+        .output()
+        .unwrap();
+    assert!(dim_out.status.success());
+    assert_eq!(
+        serde_json::from_slice::<Value>(&dim_out.stdout).unwrap()["tokens"],
+        85
+    );
+
+    let img_out = cmd()
+        .args([
+            "image",
+            "gpt-4o",
+            "tests/fixtures/square.png",
+            "--detail",
+            "low",
+        ])
+        .output()
+        .unwrap();
+    assert!(img_out.status.success());
+    assert_eq!(
+        serde_json::from_slice::<Value>(&img_out.stdout).unwrap()["tokens"],
+        85
+    );
+
+    let vid_out = cmd()
+        .args([
+            "video", "gpt-4o", "10000", "--fps", "1", "--width", "512", "--height", "512",
+            "--detail", "low",
+        ])
+        .output()
+        .unwrap();
+    assert!(vid_out.status.success());
+    assert_eq!(
+        serde_json::from_slice::<Value>(&vid_out.stdout).unwrap()["tokens"],
+        850
+    );
+
+    let wav_out = cmd()
+        .args([
+            "wav",
+            "gpt-realtime-2",
+            "tests/fixtures/silence.wav",
+            "input",
+        ])
+        .output()
+        .unwrap();
+    assert!(wav_out.status.success());
+    assert!(
+        serde_json::from_slice::<Value>(&wav_out.stdout).unwrap()["tokens"]
+            .as_u64()
+            .unwrap()
+            > 0
+    );
+
+    let af_out = cmd()
+        .args([
+            "audio-file",
+            "gpt-realtime-2",
+            "tests/fixtures/silence.wav",
+            "input",
+        ])
+        .output()
+        .unwrap();
+    assert!(af_out.status.success());
+    assert!(
+        serde_json::from_slice::<Value>(&af_out.stdout).unwrap()["tokens"]
+            .as_u64()
+            .unwrap()
+            > 0
+    );
+
+    let pdf_out = cmd()
+        .args(["pdf", "gpt-4o", "tests/fixtures/two-pages.pdf"])
+        .output()
+        .unwrap();
+    assert!(pdf_out.status.success());
+    assert_eq!(
+        serde_json::from_slice::<Value>(&pdf_out.stdout).unwrap()["pages"],
+        2
+    );
+
+    // 5. `count-dir` flags (`--table`, `--no-ignore`, `--hidden`), `batch-jsonl --continue-on-error --standard-pricing`, and `cache import` error handling.
+    let sub = tempfile::tempdir().unwrap();
+    std::fs::write(sub.path().join(".gitignore"), "ignored.txt\n").unwrap();
+    std::fs::write(sub.path().join("ignored.txt"), "hello world").unwrap();
+    std::fs::write(sub.path().join(".hidden.txt"), "secret text").unwrap();
+    let cd_all = cmd()
+        .args(["count-dir", "gpt-4o"])
+        .arg(sub.path())
+        .args(["--no-ignore", "--hidden"])
+        .output()
+        .unwrap();
+    assert!(cd_all.status.success());
+    let cdv: Value = serde_json::from_slice(&cd_all.stdout).unwrap();
+    assert!(cdv["files_counted"].as_u64().unwrap() >= 2);
+    let cd_tbl = cmd()
+        .args(["count-dir", "gpt-4o"])
+        .arg(sub.path())
+        .arg("--table")
+        .output()
+        .unwrap();
+    assert!(cd_tbl.status.success());
+    assert!(String::from_utf8(cd_tbl.stdout).unwrap().contains("Total"));
+
+    let mixed_jsonl = dir.path().join("mixed.jsonl");
+    std::fs::write(
+        &mixed_jsonl,
+        "{\"text\":\"good row\"}\n{bad json\n{\"text\":\"second good row\"}\n",
+    )
+    .unwrap();
+    let bj_out = cmd()
+        .args(["batch-jsonl", "gpt-4o"])
+        .arg(&mixed_jsonl)
+        .args(["--continue-on-error", "--standard-pricing"])
+        .output()
+        .unwrap();
+    assert!(bj_out.status.success());
+    let bjv: Value = serde_json::from_slice(&bj_out.stdout).unwrap();
+    assert_eq!(bjv["items"], 2);
+    assert_eq!(bjv["failed_items"], 1);
+    assert_eq!(bjv["estimated_cost"]["tier"], "standard");
+
+    let bad_bundle = dir.path().join("bad.lxc");
+    std::fs::write(&bad_bundle, b"NOT_A_BUNDLE").unwrap();
+    let imp_bad = cmd()
+        .arg("--cache")
+        .arg(dir.path())
+        .args(["cache", "import"])
+        .arg(&bad_bundle)
+        .output()
+        .unwrap();
+    assert!(!imp_bad.status.success());
+    let trunc_bundle = dir.path().join("trunc.lxc");
+    std::fs::write(&trunc_bundle, b"LXCB0001\x01\x00\x00\x00short").unwrap();
+    let imp_trunc = cmd()
+        .arg("--cache")
+        .arg(dir.path())
+        .args(["cache", "import"])
+        .arg(&trunc_bundle)
+        .output()
+        .unwrap();
+    assert!(!imp_trunc.status.success());
+}

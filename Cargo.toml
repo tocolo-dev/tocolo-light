@@ -46,6 +46,10 @@ name = "lexcount"
 path = "src/main.rs"
 required-features = ["cli"]
 
+[[example]]
+name = "bench_suite"
+required-features = ["fs"]
+
 [features]
 default = ["fs", "media", "portable-spm", "bundled-openai"]
 bundled-openai = []

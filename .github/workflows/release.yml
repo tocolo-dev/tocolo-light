@@ -120,12 +120,14 @@ jobs:
         run: |
           rm -rf linux-so consumer target/wasm-js
           cargo package --locked
+      - name: Stage flat release artifacts for upload
+        run: |
+          mkdir -p release-stage
+          cp dist/*.tgz target/package/*.crate release-stage/
       - uses: actions/upload-artifact@v4
         with:
           name: release-linux-npm-wasm
-          path: |
-            dist/*.tgz
-            target/package/*.crate
+          path: release-stage/*
 
   publish:
     needs: [build-native, build-linux, build-linux-node-and-wasm]
@@ -154,29 +156,35 @@ jobs:
           fi
       - uses: actions/download-artifact@v4
         with:
-          path: release-assets
+          path: ${{ runner.temp }}/release-assets
           merge-multiple: true
       - name: Remove internal intermediate artifacts before release upload
-        run: rm -f release-assets/liblexcount.so
+        run: rm -f "${{ runner.temp }}/release-assets/liblexcount.so"
       - name: List built release artifacts
-        run: ls -lh release-assets
+        run: ls -lh "${{ runner.temp }}/release-assets"
       - name: Create draft GitHub Release (tags only)
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
           draft: true
           generate_release_notes: true
-          files: release-assets/*
+          files: ${{ runner.temp }}/release-assets/*
       - name: Publish to PyPI (explicit opt-in only)
         if: inputs.publish == true && vars.ENABLE_REGISTRY_PUBLISH == 'true'
         env:
           TWINE_USERNAME: __token__
           TWINE_PASSWORD: ${{ secrets.PYPI_API_TOKEN }}
         run: |
+          shopt -s nullglob
+          wheels=("${{ runner.temp }}/release-assets"/*.whl)
+          if [ ${#wheels[@]} -eq 0 ]; then
+            echo "No wheel artifacts found to publish" >&2
+            exit 1
+          fi
           python3 -m venv /tmp/twine-venv
           /tmp/twine-venv/bin/pip install --upgrade twine
-          /tmp/twine-venv/bin/twine check release-assets/*.whl
-          /tmp/twine-venv/bin/twine upload release-assets/*.whl
+          /tmp/twine-venv/bin/twine check "${wheels[@]}"
+          /tmp/twine-venv/bin/twine upload "${wheels[@]}"
       - name: Publish to crates.io (explicit opt-in only)
         if: inputs.publish == true && vars.ENABLE_REGISTRY_PUBLISH == 'true'
         env:
@@ -189,6 +197,12 @@ jobs:
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
-          for pkg in release-assets/lexcount-wasm-*.tgz; do
+          shopt -s nullglob
+          pkgs=("${{ runner.temp }}/release-assets"/lexcount-wasm-*.tgz)
+          if [ ${#pkgs[@]} -eq 0 ]; then
+            echo "No lexcount-wasm-*.tgz tarballs found to publish" >&2
+            exit 1
+          fi
+          for pkg in "${pkgs[@]}"; do
             npm publish "$pkg" --access public
           done

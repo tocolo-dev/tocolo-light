@@ -107,7 +107,9 @@ def wheel(native, notices):
     if sys.platform == "darwin":
         # A universal Python interpreter can load a single-architecture dylib locally.
         load_commands = subprocess.check_output(["otool", "-l", str(native)], text=True)
-        minimum = re.search(r"\bminos (\d+)\.(\d+)", load_commands)
+        minimum = re.search(r"\bminos (\d+)\.(\d+)", load_commands) or re.search(
+            r"LC_VERSION_MIN_MACOSX\b[\s\S]*?\bversion (\d+)\.(\d+)", load_commands
+        )
         if minimum is None:
             raise RuntimeError("Missing Mach-O deployment target")
         archs = subprocess.check_output(["lipo", "-archs", str(native)], text=True).split()
@@ -202,11 +204,11 @@ def node(native, notices):
             raise RuntimeError("npm is required to pack lexcount-native but was not found in PATH")
         name = json.loads(
             subprocess.check_output(
-                [npm, "pack", "--json", "--pack-destination", str(stage)], cwd=stage
+                [npm, "pack", "--json", "--pack-destination", str(DIST)], cwd=stage
             ).decode("utf-8")
         )[0]["filename"]
         path = DIST / f"lexcount-native-{VERSION}-{host}-{arch}.tgz"
-        shutil.move(stage / name, path)
+        shutil.move(DIST / name, path)
         print(path)
 
 

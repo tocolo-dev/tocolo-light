@@ -1690,13 +1690,23 @@ fn wave2_regressions_catalog_pricing_requests_video_and_contractions() {
             .contains("exceeds input budget")
     );
 
-    // 7. BUG-23: Unicode case-folded contraction `'ſ` (U+017F) matches fancy_regex.
-    assert_eq!(
-        gpt.text_tokens("foo'\u{017F}").unwrap(),
-        gpt.text_tokens("foo'\u{017F}").unwrap()
+    // 7. BUG-23: Unicode case-folded contraction `'ſ` (U+017F) matches fancy_regex exact counts & spans.
+    // On o200k_base (`'s` matches only ASCII s/S; U+017F is a letter), `"foo'\u{017F}"` splits as ["foo", "'", "\u{017F}"].
+    let long_s = "foo'\u{017F}";
+    let gpt_spans = gpt.token_spans(long_s).unwrap();
+    assert_eq!(gpt.text_tokens(long_s).unwrap(), gpt_spans.len() as u64);
+    assert_eq!(gpt_spans.first().map(|r| r.start), Some(0));
+    assert_eq!(gpt_spans.last().map(|r| r.end), Some(long_s.len()));
+    // Must not fuse `'\u{017F}` into ASCII `'s` contraction (which produces ["foo", "'s"] = 2 tokens).
+    assert_eq!(gpt.text_tokens("foo's").unwrap(), 2);
+    assert!(
+        gpt.text_tokens(long_s).unwrap() >= 3,
+        "o200k_base must split U+017F long-s cleanly, got spans {gpt_spans:?}"
     );
     let cl100k = Counter::new("gpt-4", Options::default()).unwrap();
-    assert!(cl100k.text_tokens("foo'\u{017F}").unwrap() >= 2);
+    let cl_spans = cl100k.token_spans(long_s).unwrap();
+    assert_eq!(cl100k.text_tokens(long_s).unwrap(), cl_spans.len() as u64);
+    assert!(cl100k.text_tokens(long_s).unwrap() >= 3);
 
     // 8. BUG-35: Video validation (non-vision Google rejected, half-dims rejected, exact 140ms@100fps, overflow rejected).
     let tts = Counter::new("gemini-2.5-flash-preview-tts", Options::default()).unwrap();
@@ -3244,4 +3254,131 @@ fn marathon_wave_c_requests_media_pricing_and_pool_regressions() {
     .unwrap();
     let gj = gem.gemini_request_detailed(&gem_json_schema).unwrap();
     assert!(gj.breakdown.tools > 0 && gj.breakdown.response_format > 0);
+}
+
+#[test]
+fn marathon_wave_d_stream_media_custom_and_calibration_coverage() {
+    use lexcount::{Calibration, CustomFormat, Detail, Quality};
+
+    let gpt = Counter::new("gpt-4o", Options::default()).unwrap();
+    let claude = Counter::new("claude-sonnet-4-6", Options::default()).unwrap();
+
+    // 1. OwnedStreamCounter lifecycle: push_bytes split UTF-8, invalid UTF-8 atomicity,
+    //    push while pending UTF-8 bytes exist, finish_in_place double-finish rejection, reset, snapshot, cost_with_input.
+    let mut owned = gpt.stream_owned();
+    let rocket = "🚀".as_bytes();
+    assert_eq!(owned.push_bytes(&rocket[..2]).unwrap(), 0);
+    // Calling str `push` while incomplete multi-byte UTF-8 is buffered must fail cleanly without losing buffered bytes.
+    assert!(owned.push("x").is_err());
+    // Invalid UTF-8 continuation must fail atomically without corrupting buffered state.
+    assert!(owned.push_bytes(&[0xff]).is_err());
+    // Completing the valid UTF-8 sequence succeeds.
+    assert!(owned.push_bytes(&rocket[2..]).unwrap() > 0);
+    assert!(owned.push(" world").unwrap() >= 2);
+    let snap = owned.snapshot().unwrap();
+    let cost = owned.estimate_cost_with_input(100, None).unwrap();
+    assert!(cost.total_trillionths_usd.parse::<u128>().unwrap() > 0);
+    owned.reset();
+    assert_eq!(owned.push("hello world").unwrap(), 2);
+    let fin = owned.finish().unwrap();
+    assert_eq!(fin.tokens, 2);
+    assert!(snap.tokens >= 2);
+
+    // 2. Media: JPEG, GIF, and WebP header parsing + scanned PDF warning.
+    // Minimal GIF89a 100x50 header.
+    let gif_hdr = [
+        b'G', b'I', b'F', b'8', b'9', b'a', 100, 0, 50, 0, 0x80, 0, 0,
+    ];
+    let gif_cnt = gpt.image_bytes(&gif_hdr, Detail::High).unwrap();
+    assert_eq!(
+        gif_cnt.tokens,
+        gpt.image(100, 50, Detail::High).unwrap().tokens
+    );
+    // Minimal WebP VP8X 320x240 header.
+    let mut webp = Vec::new();
+    webp.extend_from_slice(b"RIFF");
+    webp.extend_from_slice(&22u32.to_le_bytes());
+    webp.extend_from_slice(b"WEBP");
+    webp.extend_from_slice(b"VP8X");
+    webp.extend_from_slice(&10u32.to_le_bytes());
+    webp.extend_from_slice(&[0u8; 4]);
+    let w_m1: u32 = 320 - 1;
+    let h_m1: u32 = 240 - 1;
+    webp.extend_from_slice(&w_m1.to_le_bytes()[..3]);
+    webp.extend_from_slice(&h_m1.to_le_bytes()[..3]);
+    let webp_cnt = gpt.image_bytes(&webp, Detail::High).unwrap();
+    assert_eq!(
+        webp_cnt.tokens,
+        gpt.image(320, 240, Detail::High).unwrap().tokens
+    );
+    // Minimal 1-page blank PDF -> scanned_warning == true on OpenAI & Claude.
+    let blank_pdf = b"%PDF-1.4\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >> endobj\nxref\n0 4\n0000000000 65535 f \n0000000009 00000 n \n0000000058 00000 n \n0000000115 00000 n \ntrailer << /Size 4 /Root 1 0 R >>\nstartxref\n190\n%%EOF\n";
+    let pdf_gpt = gpt.pdf_bytes(blank_pdf).unwrap();
+    assert!(pdf_gpt.scanned_warning);
+    assert_eq!(pdf_gpt.pages, 1);
+    assert!(pdf_gpt.tokens > 0);
+    let pdf_claude = claude.pdf_bytes(blank_pdf).unwrap();
+    assert!(pdf_claude.scanned_warning);
+    assert!(pdf_claude.tokens > 0);
+
+    // 3. CustomFormat::Tekken valid round-trip counting.
+    let tekken_json = serde_json::json!({
+        "config": {
+            "pattern": "[^\\s]+|\\s+",
+            "num_vocab_tokens": 260,
+            "default_vocab_size": 260,
+            "default_num_special_tokens": 2,
+            "version": "v7"
+        },
+        "vocab": (0u8..=255u8).map(|b| {
+            use base64::Engine as _;
+            serde_json::json!({
+                "rank": b,
+                "token_bytes": base64::engine::general_purpose::STANDARD.encode([b]),
+                "token_str": null
+            })
+        }).chain([
+            serde_json::json!({"rank": 256, "token_bytes": "aGVsbG8=", "token_str": "hello"}),
+            serde_json::json!({"rank": 257, "token_bytes": "d29ybGQ=", "token_str": "world"}),
+        ]).collect::<Vec<_>>(),
+        "special_tokens": [
+            {"rank": 0, "token_str": "<s>", "is_control": true},
+            {"rank": 1, "token_str": "</s>", "is_control": true}
+        ]
+    });
+    let custom_tekken = Counter::from_tokenizer_bytes(
+        "custom-tekken",
+        CustomFormat::Tekken,
+        tekken_json.to_string().as_bytes(),
+    )
+    .unwrap();
+    // "hello" (1) + " " (1) + "world" (1) = 3 tokens.
+    assert_eq!(custom_tekken.text_tokens("hello world").unwrap(), 3);
+    assert_eq!(
+        custom_tekken.token_spans("hello world").unwrap(),
+        vec![0..5, 5..6, 6..11]
+    );
+
+    // 4. Calibration rejects Quality::Exact calibration and rejects u64 overflow cleanly.
+    let exact_cnt = gpt.text("hello world").unwrap();
+    assert_eq!(exact_cnt.quality, Quality::Exact);
+    let exact_cal = Calibration {
+        model: gpt.model().id.clone(),
+        method: exact_cnt.method.clone(),
+        observed_tokens: 3,
+        proxy_tokens: 2,
+    };
+    assert!(gpt.calibrated_text("hello world", &exact_cal).is_err());
+    let est_cnt = claude.text("hello world").unwrap();
+    let overflow_cal = Calibration {
+        model: claude.model().id.clone(),
+        method: est_cnt.method.clone(),
+        observed_tokens: u64::MAX,
+        proxy_tokens: 1,
+    };
+    assert!(
+        claude
+            .calibrated_text("hello world", &overflow_cal)
+            .is_err()
+    );
 }

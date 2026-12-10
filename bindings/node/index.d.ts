@@ -74,8 +74,8 @@ export interface ArtifactInfo {
   pattern?: string | null;
   chunking?: string | null;
   ordinary_vocab_size?: number | null;
-  user_template?: string | null;
-  speech_voices?: Record<string, unknown> | null;
+  user_template?: { style: string; fixed_tokens: number; sha256: string } | null;
+  speech_voices?: Record<string, number> | null;
 }
 export interface CompareOptions {
   cache?: string | null;

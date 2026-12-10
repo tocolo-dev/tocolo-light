@@ -542,6 +542,15 @@ def _rebuild(snapshot_path: Path, *, cutoff: str | None = None) -> None:
                     )
                 else:
                     prices[name] = scaled
+    overrides_path = ROOT / "data/pricing_overrides.json"
+    if overrides_path.exists():
+        overrides = json.loads(overrides_path.read_text(encoding="utf-8"))
+        for name, lim in overrides.get("limits", {}).items():
+            if name in models and "limits" not in models[name]:
+                models[name]["limits"] = lim
+        for name, rates in overrides.get("models", {}).items():
+            if name in models and name not in prices:
+                prices[name] = rates
     (ROOT / "data/pricing.json").write_text(
         json.dumps(
             {

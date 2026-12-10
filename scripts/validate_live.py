@@ -44,9 +44,10 @@ class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
                     f"refusing non-HTTPS redirect to {new_parsed.scheme or 'unknown'} scheme"
                 )
             if old_parsed.netloc.lower() != new_parsed.netloc.lower():
-                for hdr in ("Authorization", "x-api-key", "x-goog-api-key", "X-Api-Key", "X-Goog-Api-Key"):
-                    new_req.remove_header(hdr)
-                    new_req.unredirected_hdrs.pop(hdr, None)
+                strip = {"authorization", "x-api-key", "x-goog-api-key"}
+                for hdr_map in (new_req.headers, new_req.unredirected_hdrs):
+                    for k in [k for k in hdr_map if k.lower() in strip]:
+                        del hdr_map[k]
         return new_req
 
 DEFAULT_PROBES = [

@@ -44,12 +44,12 @@ const BENCH_EXACT = [
 ];
 
 const BENCH_SAMPLED = [
-  { label: "claude-opus-5-5 (0.01% err)", val: 311.1, unit: "GB/s" },
-  { label: "gpt-4o (0.01% err)", val: 289.2, unit: "GB/s" },
-  { label: "Qwen/Qwen3.8-27B (0.01% err)", val: 240.1, unit: "GB/s" },
-  { label: "BAAI/bge-m3 (0.03% err)", val: 160.2, unit: "GB/s" },
-  { label: "google/gemma-4-12B-it (0.02% err)", val: 150.8, unit: "GB/s" },
-  { label: "gemini-2.5-pro (0.02% err)", val: 141.9, unit: "GB/s" },
+  { label: "claude-opus-5-5 (CI95 <= 1%)", val: 311.1, unit: "GB/s" },
+  { label: "gpt-4o (CI95 <= 1%)", val: 289.2, unit: "GB/s" },
+  { label: "Qwen/Qwen3.8-27B (CI95 <= 1%)", val: 240.1, unit: "GB/s" },
+  { label: "BAAI/bge-m3 (CI95 <= 1%)", val: 160.2, unit: "GB/s" },
+  { label: "google/gemma-4-12B-it (CI95 <= 1%)", val: 150.8, unit: "GB/s" },
+  { label: "gemini-2.5-pro (CI95 <= 1%)", val: 141.9, unit: "GB/s" },
 ];
 
 const QUICKSTARTS = [
@@ -301,10 +301,12 @@ renderBars("chart-sampled", BENCH_SAMPLED, 340, "bar-fill-sampled");
 
 // Quickstart tabs
 const langTabs = document.getElementById("lang-tabs");
+const langTabpanel = document.getElementById("lang-tabpanel");
 const codeCaption = document.getElementById("code-caption");
 const codeContent = document.getElementById("code-content");
 const copyBtn = document.getElementById("copy-code");
 let activeQuickstart = QUICKSTARTS[0];
+let copyTimer = null;
 
 function selectQuickstart(id, focusTab = false) {
   activeQuickstart = QUICKSTARTS.find((q) => q.id === id) || QUICKSTARTS[0];
@@ -315,6 +317,9 @@ function selectQuickstart(id, focusTab = false) {
     btn.tabIndex = isSel ? 0 : -1;
     if (isSel && focusTab) btn.focus();
   }
+  if (langTabpanel) {
+    langTabpanel.setAttribute("aria-labelledby", `tab-${activeQuickstart.id}`);
+  }
   codeCaption.textContent = activeQuickstart.caption;
   codeContent.textContent = activeQuickstart.code;
 }
@@ -322,7 +327,9 @@ for (let i = 0; i < QUICKSTARTS.length; i++) {
   const q = QUICKSTARTS[i];
   const btn = document.createElement("button");
   btn.type = "button";
-  btn.role = "tab";
+  btn.id = `tab-${q.id}`;
+  btn.setAttribute("role", "tab");
+  btn.setAttribute("aria-controls", "lang-tabpanel");
   btn.className = "tab-btn";
   btn.dataset.lang = q.id;
   btn.textContent = q.label;
@@ -347,14 +354,14 @@ for (let i = 0; i < QUICKSTARTS.length; i++) {
 selectQuickstart("rust");
 
 copyBtn.addEventListener("click", async () => {
+  clearTimeout(copyTimer);
   try {
     await navigator.clipboard.writeText(activeQuickstart.code);
     copyBtn.textContent = "Copied!";
-    setTimeout(() => { copyBtn.textContent = "Copy"; }, 1400);
   } catch {
     copyBtn.textContent = "Select & Copy";
-    setTimeout(() => { copyBtn.textContent = "Copy"; }, 1400);
   }
+  copyTimer = setTimeout(() => { copyBtn.textContent = "Copy"; }, 1400);
 });
 
 // Model & Pricing Explorer (loaded from site/data.json)
@@ -386,7 +393,7 @@ function fmtUsdPerM(n) {
   if (typeof n !== "number") return "—";
   if (n === 0) return "$0.00";
   if (n < 0.1 || Math.round(n * 100) / 100 !== n) {
-    return `$${n.toFixed(4).replace(/0+$/, "").replace(/\.$/, ".00")}`;
+    return `$${n.toFixed(6).replace(/0+$/, "").replace(/\.$/, ".00")}`;
   }
   return `$${n.toFixed(2)}`;
 }
@@ -499,6 +506,10 @@ async function loadCatalog() {
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
     const data = await resp.json();
     catalogModels = data.models || [];
+    if (data.version) {
+      const verEl = document.getElementById("version-pill");
+      if (verEl) verEl.textContent = `v${data.version.split(".").slice(0, 2).join(".")}`;
+    }
     const s = data.stats;
     if (s) {
       document.getElementById("stat-models").textContent = String(s.models);
@@ -506,6 +517,9 @@ async function loadCatalog() {
       document.getElementById("stat-priced").textContent = String(s.priced);
       document.getElementById("stat-multimodal").textContent = `${s.vision} vision \u00B7 ${s.audio} audio \u00B7 ${s.pdf} PDF`;
       document.getElementById("stat-tiered").textContent = `${s.tiered} long-context tiered \u00B7 trillionths USD`;
+      const heroCta = document.getElementById("hero-models-cta");
+      if (heroCta) heroCta.textContent = `Explore ${s.models} Models`;
+      catSearch.placeholder = `Search ${s.models} models by ID, provider, backend, or artifact (e.g. qwen3.8, claude, gemma-4, tekken)...`;
     }
     const providers = [...new Set(catalogModels.map((m) => m.provider))].sort();
     for (const p of providers) {
@@ -525,8 +539,12 @@ catProvider.addEventListener("change", () => { visibleLimit = 30; renderCatalog(
 catMore.addEventListener("click", () => { visibleLimit += 60; renderCatalog(); });
 for (const chip of document.querySelectorAll(".filter-chips .chip-btn")) {
   chip.addEventListener("click", () => {
-    for (const c of document.querySelectorAll(".filter-chips .chip-btn")) c.classList.remove("active");
+    for (const c of document.querySelectorAll(".filter-chips .chip-btn")) {
+      c.classList.remove("active");
+      c.setAttribute("aria-pressed", "false");
+    }
     chip.classList.add("active");
+    chip.setAttribute("aria-pressed", "true");
     activeFilter = chip.dataset.filter;
     visibleLimit = 30;
     renderCatalog();
@@ -567,12 +585,37 @@ function formatSpanBytes(slice) {
 
 let wasmMod = null;
 const counterCache = new Map();
+const modelInfoCache = new Map();
+const MAX_SPAN_CHARS = 16_384;
+const AUTO_COMPARE_MAX_CHARS = 200_000;
 
 function getCounter(modelId) {
   if (!counterCache.has(modelId)) {
     counterCache.set(modelId, new wasmMod.Counter(modelId, false));
   }
   return counterCache.get(modelId);
+}
+
+function getModelInfo(modelId) {
+  if (!modelInfoCache.has(modelId)) {
+    modelInfoCache.set(modelId, JSON.parse(wasmMod.modelInfoJson(modelId)));
+  }
+  return modelInfoCache.get(modelId);
+}
+
+window.addEventListener("pagehide", () => {
+  for (const counter of counterCache.values()) {
+    try { counter.free(); } catch {}
+  }
+  counterCache.clear();
+});
+
+function safeSlicePrefix(str, maxChars) {
+  if (str.length <= maxChars) return str;
+  let cut = maxChars;
+  const code = str.charCodeAt(cut - 1);
+  if (code >= 0xd800 && code <= 0xdbff) cut -= 1;
+  return str.slice(0, cut);
 }
 
 function qualityBadgeClass(q) {
@@ -643,14 +686,15 @@ function updatePlayground() {
 
   try {
     const ctx = JSON.parse(counter.checkContextJson(countObj.tokens, 0));
-    const info = JSON.parse(wasmMod.modelInfoJson(modelId));
+    const info = getModelInfo(modelId);
     const win = info.limits?.context_window;
     const overflows = ctx.fits === false;
     mContext.classList.toggle("context-overflow", overflows);
     if (win) {
       const pct = ((countObj.tokens / win) * 100).toFixed(countObj.tokens / win < 0.01 ? 4 : 2);
+      const over = ctx.context_overflow || ctx.input_overflow || ctx.output_overflow || 0;
       mContext.textContent = overflows
-        ? `${pct}% of ${fmtCtxShort(win)} (+${(ctx.context_overflow || 0).toLocaleString()} over)`
+        ? `${pct}% of ${fmtCtxShort(win)} (+${over.toLocaleString()} over)`
         : `${pct}% of ${fmtCtxShort(win)}`;
     } else {
       mContext.textContent = ctx.fits == null ? "unknown" : String(ctx.fits);
@@ -670,30 +714,39 @@ function updatePlayground() {
     pgSpans.append(note);
   } else {
     try {
-      const spans = JSON.parse(counter.tokenSpansJson(text));
+      const spanTruncated = text.length > MAX_SPAN_CHARS;
+      const spanInput = spanTruncated ? safeSlicePrefix(text, MAX_SPAN_CHARS) : text;
+      const spanBytes = spanTruncated ? textEncoder.encode(spanInput) : utf8Bytes;
+      const spans = JSON.parse(counter.tokenSpansJson(spanInput));
       const maxRender = 600;
       const limit = Math.min(spans.length, maxRender);
       const frag = document.createDocumentFragment();
       for (let i = 0; i < limit; i++) {
         const [start, end] = spans[i];
         const span = document.createElement("span");
-        const formatted = formatSpanBytes(utf8Bytes.subarray(start, end));
+        const formatted = formatSpanBytes(spanBytes.subarray(start, end));
         span.className = formatted.partial ? `tok tok-${i % 6} tok-bytes` : `tok tok-${i % 6}`;
         span.textContent = formatted.text;
-        span.title = formatted.partial
+        span.tabIndex = 0;
+        const label = formatted.partial
           ? `Token #${i + 1} \u00B7 partial UTF-8 bytes [${start}..${end}] (${end - start} B)`
           : `Token #${i + 1} \u00B7 bytes [${start}..${end}] (${end - start} B)`;
+        span.title = label;
+        span.setAttribute("aria-label", label);
         frag.append(span);
       }
-      if (spans.length > maxRender) {
+      if (spanTruncated || spans.length > maxRender) {
         const more = document.createElement("div");
-        more.className = "muted small";
-        more.style.marginTop = "10px";
-        more.textContent = `... showing first ${maxRender.toLocaleString()} of ${spans.length.toLocaleString()} exact token spans.`;
+        more.className = "muted small spans-more";
+        more.textContent = spanTruncated
+          ? `... showing first ${limit.toLocaleString()} exact spans from the initial ${spanInput.length.toLocaleString()} chars (${countObj.tokens.toLocaleString()} total tokens counted).`
+          : `... showing first ${maxRender.toLocaleString()} of ${spans.length.toLocaleString()} exact token spans.`;
         frag.append(more);
       }
       pgSpans.append(frag);
-      spansMeta.textContent = `${spans.length.toLocaleString()} exact UTF-8 spans`;
+      spansMeta.textContent = spanTruncated
+        ? `Showing first ${limit.toLocaleString()} of ${countObj.tokens.toLocaleString()} exact spans`
+        : `${spans.length.toLocaleString()} exact UTF-8 spans`;
     } catch {
       spansMeta.textContent = "DFA count-only backend (no byte spans)";
       const note = document.createElement("div");
@@ -703,7 +756,28 @@ function updatePlayground() {
     }
   }
 
-  // Multi-model comparison table
+  // Multi-model comparison table (gated on large pastes to keep the UI thread responsive)
+  if (text.length > AUTO_COMPARE_MAX_CHARS) {
+    cmpTbody.textContent = "";
+    const tr = document.createElement("tr");
+    const td = document.createElement("td");
+    td.colSpan = 7;
+    td.className = "muted";
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "btn btn-secondary btn-sm";
+    btn.textContent = `Compare ${COMPARE_MODELS.length} models on this ${(utf8Bytes.length / 1024).toFixed(0)} KB input`;
+    btn.addEventListener("click", () => renderComparison(text));
+    td.append("Auto-comparison paused for large input (>200K chars) to keep typing responsive. ", btn);
+    tr.append(td);
+    cmpTbody.append(tr);
+  } else {
+    renderComparison(text);
+  }
+}
+
+function renderComparison(text) {
+  if (!wasmMod) return;
   try {
     const outTok = Number(cmpOutput.value) || 0;
     const rows = JSON.parse(
@@ -871,7 +945,10 @@ for (const btn of document.querySelectorAll(".preset-bar .chip-btn")) {
 let pgDebounce = null;
 pgInput.addEventListener("input", () => {
   const text = pgInput.value;
-  inputMeta.textContent = `${text.length.toLocaleString()} chars \u00B7 ${textEncoder.encode(text).length.toLocaleString()} UTF-8 bytes`;
+  inputMeta.textContent =
+    text.length <= 50_000
+      ? `${text.length.toLocaleString()} chars \u00B7 ${textEncoder.encode(text).length.toLocaleString()} UTF-8 bytes`
+      : `${text.length.toLocaleString()} chars \u00B7 counting...`;
   clearTimeout(pgDebounce);
   pgDebounce = setTimeout(updatePlayground, 80);
 });
