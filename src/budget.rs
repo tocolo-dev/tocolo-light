@@ -3,7 +3,7 @@ use crate::{Counter, Error};
 use serde::{Deserialize, Serialize};
 
 /// Token limits recorded for a model's context window, input, and output.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ModelLimits {
     /// Maximum combined input + output tokens, when known.
@@ -16,7 +16,7 @@ pub struct ModelLimits {
 
 /// Result of checking `(input_tokens, reserved_output)` against [`ModelLimits`].
 #[non_exhaustive]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ContextCheck {
     /// `None` when no combined window is known and no known individual bound failed.
     pub fits: Option<bool>,
@@ -58,7 +58,7 @@ impl ModelLimits {
 
 /// Boundary preference used when splitting text with [`Counter::chunk_with`].
 #[non_exhaustive]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ChunkBoundary {
     /// Split at the exact UTF-8 character boundary fitting the token budget.
@@ -73,7 +73,7 @@ pub enum ChunkBoundary {
 }
 
 /// Configuration for [`Counter::chunk_with`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ChunkOptions {
     /// Maximum token budget per emitted chunk.
@@ -657,7 +657,7 @@ fn snap_boundary(prefix: &str, boundary: ChunkBoundary, next_byte: Option<u8>) -
 
 /// Ordering strategy used by [`BatchPlanner`].
 #[non_exhaustive]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BatchOrder {
     /// Pack items sequentially in input order.
@@ -668,7 +668,7 @@ pub enum BatchOrder {
 }
 
 /// Deterministic bin-packer for grouping tokenized requests under token, item, and cost caps.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct BatchPlanner {
     /// Maximum total tokens allowed per batch (including `overhead_tokens`).
@@ -682,7 +682,7 @@ pub struct BatchPlanner {
 
 /// One packed batch returned by [`BatchPlanner::plan`] or [`BatchPlanner::plan_with_costs`].
 #[non_exhaustive]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Batch {
     /// Original indices, including when the planner reorders requests.
     pub items: Vec<usize>,
@@ -812,7 +812,7 @@ impl BatchPlanner {
 }
 
 /// Options for multi-model comparison and offline cost-routing ([`compare_text`], [`compare_request`]).
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct CompareOptions<'a> {
     /// Expected output tokens for both context-window fit and total cost estimation.
     pub output_tokens: u64,
@@ -830,7 +830,7 @@ pub struct CompareOptions<'a> {
 
 /// Comparison row for one candidate model produced by [`compare_text`] or [`compare_request`].
 #[non_exhaustive]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModelComparison {
     /// Canonical model ID.
     pub model: String,

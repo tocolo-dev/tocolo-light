@@ -6,7 +6,7 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
 /// Direction of an audio clip relative to the model.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum AudioDirection {
     /// Audio submitted as input to the model.
@@ -15,9 +15,18 @@ pub enum AudioDirection {
     Output,
 }
 
+impl std::fmt::Display for AudioDirection {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Input => "input",
+            Self::Output => "output",
+        })
+    }
+}
+
 /// Model-specific audio token or codec-frame accounting method.
 #[non_exhaustive]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AudioMethod {
     /// 10 tokens per second.
@@ -87,7 +96,8 @@ pub enum AudioMethod {
 }
 
 /// Supported input and output [`AudioMethod`] rules for a model.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct AudioRules {
     /// Input audio accounting method, if supported.
     pub input: Option<AudioMethod>,
@@ -116,7 +126,7 @@ impl Counter {
                 AudioDirection::Output => rules.output,
             })
             .ok_or_else(|| {
-                Error::Unsupported(format!("{direction:?} audio for {}", self.model.id))
+                Error::Unsupported(format!("{direction} audio for {}", self.model.id))
             })?;
         let (tokens, quality, name) = match method {
             AudioMethod::QwenAsrFlash => {
@@ -457,7 +467,7 @@ impl Counter {
                 AudioDirection::Output => rules.output,
             })
             .ok_or_else(|| {
-                Error::Unsupported(format!("{direction:?} audio for {}", self.model.id))
+                Error::Unsupported(format!("{direction} audio for {}", self.model.id))
             })?;
         if allow_resample
             && let Some(target_sr) = required_sample_rate(method)
@@ -534,7 +544,7 @@ impl Counter {
                 true,
             );
         }
-        Err(Error::Invalid(
+        Err(Error::Unsupported(
             "unrecognized audio container (supported: WAV, FLAC, OGG/Opus, MP3)".into(),
         ))
     }
@@ -704,6 +714,15 @@ impl Counter {
     }
 }
 
+#[cfg(any(feature = "wav", feature = "fs"))]
+fn map_eof(err: std::io::Error, msg: impl Into<String>) -> Error {
+    if err.kind() == std::io::ErrorKind::UnexpectedEof {
+        Error::Invalid(msg.into())
+    } else {
+        Error::Io(err)
+    }
+}
+
 /// Parse RIFF/WAVE `fmt ` and `data` chunks in a single pass with strict RIFF word-alignment
 /// and truncation checks, supporting PCM, IEEE-float, `WAVE_FORMAT_EXTENSIBLE`, and streamed
 /// `0xffffffff` sizes without second-parser differentials.
@@ -715,7 +734,7 @@ fn wav_layout(mut reader: impl Read + Seek, size: u64) -> Result<(u16, u32, u64)
     let mut riff = [0u8; 12];
     reader
         .read_exact(&mut riff)
-        .map_err(|e| Error::Invalid(format!("invalid WAV header: {e}")))?;
+        .map_err(|e| map_eof(e, "invalid WAV header: truncated RIFF/WAVE prefix"))?;
     if &riff[0..4] != b"RIFF" || &riff[8..12] != b"WAVE" {
         return Err(Error::Invalid(
             "invalid WAV: missing RIFF/WAVE header".into(),
@@ -728,7 +747,7 @@ fn wav_layout(mut reader: impl Read + Seek, size: u64) -> Result<(u16, u32, u64)
         let mut chunk = [0u8; 8];
         reader
             .read_exact(&mut chunk)
-            .map_err(|e| Error::Invalid(format!("incomplete WAV chunk: {e}")))?;
+            .map_err(|e| map_eof(e, "incomplete WAV chunk"))?;
         let start = reader.stream_position()?;
         let declared = u32::from_le_bytes(chunk[4..].try_into().unwrap());
         let remaining = size.saturating_sub(start);
@@ -740,7 +759,7 @@ fn wav_layout(mut reader: impl Read + Seek, size: u64) -> Result<(u16, u32, u64)
             let mut head = [0u8; 16];
             reader
                 .read_exact(&mut head)
-                .map_err(|e| Error::Invalid(format!("truncated WAV fmt chunk: {e}")))?;
+                .map_err(|e| map_eof(e, "truncated WAV fmt chunk"))?;
             let format_tag = u16::from_le_bytes([head[0], head[1]]);
             let channels = u16::from_le_bytes([head[2], head[3]]);
             let sample_rate = u32::from_le_bytes(head[4..8].try_into().unwrap());
@@ -759,7 +778,7 @@ fn wav_layout(mut reader: impl Read + Seek, size: u64) -> Result<(u16, u32, u64)
                 let mut ext = [0u8; 24];
                 reader
                     .read_exact(&mut ext)
-                    .map_err(|e| Error::Invalid(format!("truncated WAV extensible header: {e}")))?;
+                    .map_err(|e| map_eof(e, "truncated WAV extensible header"))?;
                 read_so_far = 40;
                 let cb_size = u16::from_le_bytes([ext[0], ext[1]]);
                 if cb_size < 22 || ext[10..24] != EXTENSIBLE_GUID_TAIL {
@@ -944,7 +963,7 @@ fn probe_flac_reader(mut reader: impl Read + Seek, size: u64) -> Result<(u64, u3
     let mut head = [0u8; 42];
     reader
         .read_exact(&mut head)
-        .map_err(|_| Error::Invalid("truncated FLAC STREAMINFO".into()))?;
+        .map_err(|e| map_eof(e, "truncated FLAC STREAMINFO"))?;
     if &head[..4] != b"fLaC" {
         return Err(Error::Invalid("invalid FLAC magic".into()));
     }
@@ -973,7 +992,7 @@ fn probe_flac_reader(mut reader: impl Read + Seek, size: u64) -> Result<(u64, u3
             let mut blk = [0u8; 4];
             reader
                 .read_exact(&mut blk)
-                .map_err(|_| Error::Invalid("truncated FLAC metadata block".into()))?;
+                .map_err(|e| map_eof(e, "truncated FLAC metadata block"))?;
             is_last = (blk[0] & 0x80) != 0;
             let len = ((blk[1] as u64) << 16) | ((blk[2] as u64) << 8) | (blk[3] as u64);
             pos = pos.saturating_add(4).saturating_add(len);
@@ -1125,7 +1144,7 @@ fn probe_ogg_opus_reader(
         let mut hdr = [0u8; 27];
         reader
             .read_exact(&mut hdr)
-            .map_err(|_| Error::Invalid("truncated or corrupt OGG page header".into()))?;
+            .map_err(|e| map_eof(e, "truncated or corrupt OGG page header"))?;
         if &hdr[..4] != b"OggS" || hdr[4] != 0 {
             return Err(Error::Invalid(
                 "truncated or corrupt OGG page header".into(),
@@ -1141,7 +1160,7 @@ fn probe_ogg_opus_reader(
         }
         reader
             .read_exact(&mut seg_buf[..segs])
-            .map_err(|_| Error::Invalid("truncated OGG segment table".into()))?;
+            .map_err(|e| map_eof(e, "truncated OGG segment table"))?;
         let body_len: u64 = seg_buf[..segs].iter().map(|&b| u64::from(b)).sum();
         let Some(next_pos) = body_start.checked_add(body_len) else {
             return Err(Error::Invalid("OGG page body overflow".into()));
@@ -1157,7 +1176,7 @@ fn probe_ogg_opus_reader(
                 let mut head = [0u8; 19];
                 reader
                     .read_exact(&mut head)
-                    .map_err(|_| Error::Invalid("truncated OGG page payload".into()))?;
+                    .map_err(|e| map_eof(e, "truncated OGG page payload"))?;
                 consumed = 19;
                 if &head[..8] == b"OpusHead" {
                     if (head[8] & 0xF0) != 0 {

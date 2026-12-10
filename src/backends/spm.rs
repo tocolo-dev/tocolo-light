@@ -33,7 +33,6 @@ pub(crate) struct Processor {
     /// Bitmask of pure `\n`-run lengths `1..=63` present as known `UserDefined` pieces.
     user_nl_runs: u64,
     /// True when no remaining Aho-Corasick `user_non_space` piece contains `\n`.
-    #[cfg_attr(not(feature = "parallel"), allow(dead_code))]
     user_non_space_no_nl: bool,
     /// True when every `UserDefined` piece is either space-free or a known pure `▁`-run (`2..=63`).
     user_pieces_streamable: bool,

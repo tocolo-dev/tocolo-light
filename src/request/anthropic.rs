@@ -12,7 +12,7 @@ fn is_cache_control(v: &Option<Value>) -> bool {
 }
 
 /// Anthropic Messages API JSON request payload.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct AnthropicMessages {
     model: Option<String>,
     system: Option<Content>,
@@ -25,20 +25,20 @@ pub struct AnthropicMessages {
     cache_control: Option<Value>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 struct AnthropicMessage {
     role: String,
     content: Content,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(untagged)]
 enum Content {
     String(String),
     Blocks(Vec<Block>),
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 enum Block {
     Text {
@@ -122,14 +122,14 @@ impl Block {
     }
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(untagged)]
 enum ToolResultContent {
     String(String),
     Blocks(Vec<Block>),
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 struct MediaSource {
     #[serde(rename = "type")]
     kind: String,
@@ -139,7 +139,7 @@ struct MediaSource {
     content: Option<ToolResultContent>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 struct AnthropicTool {
     name: String,
     #[serde(default)]

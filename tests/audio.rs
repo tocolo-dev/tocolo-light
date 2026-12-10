@@ -723,7 +723,7 @@ fn wave2_audio_container_hardening() {
     ];
     assert!(matches!(
         realtime.audio_bytes(&jpeg_app2, Input, false),
-        Err(Error::Invalid(_))
+        Err(Error::Unsupported(_))
     ));
 
     // MPEG1 Layer III mono 128kbps 48kHz WITH CRC-16 (h1 bit 0 = 0 => 0xFA) + Xing header at +4+2+17 = +23.

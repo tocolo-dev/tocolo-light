@@ -1,10 +1,10 @@
 //! Unified structured request accounting and provider payload adapters.
-pub mod anthropic;
-pub mod gemini;
+pub(crate) mod anthropic;
+pub(crate) mod gemini;
 pub mod openai;
-pub mod profile;
-pub mod templates;
-pub mod trim;
+pub(crate) mod profile;
+pub(crate) mod templates;
+pub(crate) mod trim;
 
 pub use anthropic::AnthropicMessages;
 pub use gemini::GeminiRequest;
@@ -59,7 +59,7 @@ pub(crate) fn memoized_count(
 
 /// Conversation role in a canonical [`Message`].
 #[non_exhaustive]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Role {
     /// System prompt instructions.
@@ -85,6 +85,12 @@ impl Role {
             Self::Assistant => "assistant",
             Self::Tool => "tool",
         }
+    }
+}
+
+impl std::fmt::Display for Role {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
     }
 }
 
@@ -155,7 +161,7 @@ pub enum ContentPart {
 }
 
 /// One assistant-emitted tool/function invocation inside a [`Message`].
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ToolCall {
     /// Optional provider call identifier.
     pub id: Option<String>,
@@ -166,7 +172,7 @@ pub struct ToolCall {
 }
 
 /// Tool/function declaration supplied to the model.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ToolDefinition {
     /// Tool/function name.
     pub name: String,
@@ -193,6 +199,19 @@ pub struct Message {
     pub tool_call_id: Option<String>,
     /// Optional assistant reasoning / thinking trace included in the prompt.
     pub reasoning_content: Option<String>,
+}
+
+impl Default for Message {
+    fn default() -> Self {
+        Self {
+            role: Role::User,
+            name: None,
+            content: Vec::new(),
+            tool_calls: Vec::new(),
+            tool_call_id: None,
+            reasoning_content: None,
+        }
+    }
 }
 
 impl Message {

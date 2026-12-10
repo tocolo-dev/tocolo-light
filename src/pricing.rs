@@ -3,12 +3,13 @@
 //! in trillionths of a dollar so sub-microdollar line items retain exact precision.
 use crate::{Counter, Error};
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 #[cfg(feature = "fs")]
 use std::path::Path;
 
 /// Long-context rate override applied when total input tokens exceed `threshold`.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ContextTier {
     /// Input token threshold above which this tier applies (`total_input_tokens > threshold`).
@@ -83,7 +84,7 @@ pub struct Rates {
 }
 
 /// Disjoint token counts billed by [`PriceSheet::estimate`] and [`Counter::estimate_cost`].
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Usage {
     /// Uncached text input tokens.
@@ -135,18 +136,26 @@ pub struct PriceSheet {
 
 /// Exact integer-precision USD cost breakdown produced by [`PriceSheet::estimate`].
 #[non_exhaustive]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CostEstimate {
     /// Provenance label copied from the [`PriceSheet`].
     pub source: String,
     /// Active pricing tier (`"standard"`, `"long_context"`, `"batch"`, or `"batch_long_context"`).
-    pub tier: &'static str,
+    pub tier: Cow<'static, str>,
     /// Per-category cost in exact trillionths of a dollar (decimal strings preserve precision across JS/native).
-    pub trillionths_usd: BTreeMap<&'static str, String>,
+    pub trillionths_usd: BTreeMap<Cow<'static, str>, String>,
     /// Total cost in exact integer trillionths of a dollar.
     pub total_trillionths_usd: String,
     /// Total cost formatted as a 12-decimal USD string.
     pub total_usd: String,
+}
+
+impl CostEstimate {
+    /// Total cost as an exact integer count of trillionths of a US dollar (`10^-12` USD).
+    #[must_use]
+    pub fn total_trillionths(&self) -> u128 {
+        self.total_trillionths_usd.parse().unwrap_or(0)
+    }
 }
 
 impl PriceSheet {
@@ -372,19 +381,19 @@ impl PriceSheet {
             total = total
                 .checked_add(amount)
                 .ok_or_else(|| Error::Invalid("total cost overflow".into()))?;
-            items.insert(key, amount.to_string());
+            items.insert(Cow::Borrowed(key), amount.to_string());
         }
         let has_batch_pricing =
             bps_nonzero || (!long_tier && (r.batch_input.is_some() || r.batch_output.is_some()));
         let effective_batch =
             usage.batch && (any_batch_applied || (nonzero_lines == 0 && has_batch_pricing));
         let effective_long = long_tier && (any_long_applied || nonzero_lines == 0);
-        let tier = match (effective_batch, effective_long) {
+        let tier = Cow::Borrowed(match (effective_batch, effective_long) {
             (false, false) => "standard",
             (false, true) => "long_context",
             (true, false) => "batch",
             (true, true) => "batch_long_context",
-        };
+        });
         const SCALE: u128 = 1_000_000_000_000;
         Ok(CostEstimate {
             source: self.source.clone(),

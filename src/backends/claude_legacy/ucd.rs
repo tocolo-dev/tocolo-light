@@ -42,14 +42,6 @@ impl Ucd for char {
     }
 }
 
-/// A value that is not a scalar value (a surrogate or past U+10FFFF) is
-/// unassigned and has no script, as upstream treats it.
-impl Ucd for u32 {
-    fn general_category(self) -> GeneralCategory {
-        char::from_u32(self).map_or(GeneralCategory::Unassigned, Ucd::general_category)
-    }
-}
-
 /// The group a category belongs to.
 pub fn group(category: GeneralCategory) -> GeneralCategoryGroup {
     use GeneralCategory as C;

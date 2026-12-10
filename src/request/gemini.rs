@@ -9,7 +9,7 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 
 /// Google Gemini `generateContent` JSON request payload.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GeminiRequest {
     contents: Vec<Content>,
@@ -21,14 +21,14 @@ pub struct GeminiRequest {
     generation_config: Option<Generation>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Content {
     role: Option<String>,
     parts: Vec<Part>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Part {
     #[serde(default)]
@@ -42,38 +42,35 @@ struct Part {
     #[serde(default)]
     file_data: Option<Value>,
     #[serde(default)]
-    #[allow(dead_code)]
     thought: Option<bool>,
     #[serde(default)]
-    #[allow(dead_code)]
     thought_signature: Option<String>,
     #[serde(default)]
-    #[allow(dead_code)]
     video_metadata: Option<Value>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Blob {
     mime_type: String,
     data: String,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 struct Call {
     name: String,
     #[serde(default, deserialize_with = "de_null_default")]
     args: BTreeMap<String, Value>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 struct Response {
     name: String,
     #[serde(default, deserialize_with = "de_null_default")]
     response: BTreeMap<String, Value>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Tool {
     #[serde(
@@ -84,7 +81,7 @@ struct Tool {
     function_declarations: Vec<Declaration>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Declaration {
     name: String,
@@ -97,7 +94,7 @@ struct Declaration {
     response_json_schema: Option<Value>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Generation {
     #[serde(default, alias = "response_schema")]
@@ -106,7 +103,7 @@ struct Generation {
     response_json_schema: Option<Value>,
 }
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Schema {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -254,7 +251,30 @@ pub(crate) fn json_schema_strings<'a>(schema: &'a Value, out: &mut Vec<&'a str>)
     }
 }
 
-fn decode_inline_blob(blob: &Blob) -> Result<ContentPart, Error> {
+fn parse_protobuf_duration_ms(v: &Value) -> Result<u64, Error> {
+    let raw = v.as_str().ok_or_else(|| {
+        Error::Invalid("Gemini videoMetadata offset must be a duration string".into())
+    })?;
+    let trimmed = raw.trim();
+    let secs_str = trimmed
+        .strip_suffix('s')
+        .ok_or_else(|| Error::Invalid(format!("invalid Gemini duration {raw:?}")))?;
+    let secs: f64 = secs_str
+        .parse()
+        .map_err(|_| Error::Invalid(format!("invalid Gemini duration {raw:?}")))?;
+    if !secs.is_finite() || secs < 0.0 {
+        return Err(Error::Invalid(format!("invalid Gemini duration {raw:?}")));
+    }
+    let ms = (secs * 1000.0).round();
+    if !ms.is_finite() || ms > u64::MAX as f64 {
+        return Err(Error::Invalid(
+            "Gemini videoMetadata duration exceeds u64".into(),
+        ));
+    }
+    Ok(ms as u64)
+}
+
+fn decode_inline_blob(blob: &Blob, video_metadata: Option<&Value>) -> Result<ContentPart, Error> {
     let bytes = decode_base64_relaxed(&blob.data)?;
     let mime = strip_mime_params(&blob.mime_type);
     if mime.starts_with("image/") {
@@ -279,6 +299,31 @@ fn decode_inline_blob(blob: &Blob) -> Result<ContentPart, Error> {
         let text = String::from_utf8(bytes)
             .map_err(|e| Error::Invalid(format!("non-UTF-8 text inlineData: {e}")))?;
         Ok(ContentPart::Text { text })
+    } else if mime.starts_with("video/") {
+        if let Some(meta) = video_metadata.and_then(Value::as_object)
+            && let Some(end_val) = meta.get("endOffset").or_else(|| meta.get("end_offset"))
+        {
+            let start_ms = match meta.get("startOffset").or_else(|| meta.get("start_offset")) {
+                Some(v) => parse_protobuf_duration_ms(v)?,
+                None => 0,
+            };
+            let end_ms = parse_protobuf_duration_ms(end_val)?;
+            let duration_ms = end_ms.checked_sub(start_ms).ok_or_else(|| {
+                Error::Invalid("Gemini videoMetadata endOffset must be >= startOffset".into())
+            })?;
+            let fps = meta.get("fps").and_then(Value::as_f64);
+            return Ok(ContentPart::Video {
+                duration_ms,
+                fps,
+                width: None,
+                height: None,
+                detail: Detail::Auto,
+            });
+        }
+        Err(Error::Unsupported(format!(
+            "unsupported Gemini video inlineData {} without videoMetadata endOffset",
+            blob.mime_type
+        )))
     } else {
         Err(Error::Unsupported(format!(
             "unsupported Gemini inlineData mimeType {}",
@@ -293,65 +338,92 @@ impl GeminiRequest {
         if self.contents.is_empty() {
             return Err(Error::Invalid("empty contents".into()));
         }
-        let convert_content =
-            |content: &Content| -> Result<(Vec<ContentPart>, Vec<ToolCall>), Error> {
-                if content
-                    .role
-                    .as_deref()
-                    .is_some_and(|r| !matches!(r, "user" | "model" | "system" | "function"))
-                {
-                    return Err(Error::Invalid("unknown Gemini role".into()));
-                }
-                let mut parts = Vec::new();
-                let mut calls = Vec::new();
-                for part in &content.parts {
-                    let mut recognized = false;
-                    if let Some(s) = part.text.as_deref() {
-                        parts.push(ContentPart::Text { text: s.to_owned() });
-                        recognized = true;
-                    }
-                    if let Some(c) = &part.function_call {
-                        calls.push(ToolCall {
-                            id: None,
-                            name: c.name.clone(),
-                            arguments: serde_json::to_string(&c.args).unwrap_or_default(),
-                        });
-                        recognized = true;
-                    }
-                    if let Some(r) = &part.function_response {
-                        let mut strs = vec![r.name.as_str()];
-                        object_strings(r.response.iter(), &mut strs);
-                        for s in strs {
-                            parts.push(ContentPart::Text { text: s.to_owned() });
+        struct ConvertedContent {
+            parts: Vec<ContentPart>,
+            calls: Vec<ToolCall>,
+            reasoning: Option<String>,
+        }
+        let convert_content = |content: &Content| -> Result<ConvertedContent, Error> {
+            if content
+                .role
+                .as_deref()
+                .is_some_and(|r| !matches!(r, "user" | "model" | "system" | "function"))
+            {
+                return Err(Error::Invalid("unknown Gemini role".into()));
+            }
+            let mut parts = Vec::new();
+            let mut calls = Vec::new();
+            let mut reasoning: Option<String> = None;
+            for part in &content.parts {
+                let mut recognized = false;
+                let is_thought = part.thought == Some(true);
+                if let Some(s) = part.text.as_deref() {
+                    if is_thought {
+                        match &mut reasoning {
+                            Some(buf) => {
+                                buf.push('\n');
+                                buf.push_str(s);
+                            }
+                            None => reasoning = Some(s.to_owned()),
                         }
-                        recognized = true;
+                    } else {
+                        parts.push(ContentPart::Text { text: s.to_owned() });
                     }
-                    if let Some(blob) = &part.inline_data {
-                        parts.push(decode_inline_blob(blob)?);
-                        recognized = true;
+                    recognized = true;
+                }
+                if let Some(c) = &part.function_call {
+                    calls.push(ToolCall {
+                        id: None,
+                        name: c.name.clone(),
+                        arguments: serde_json::to_string(&c.args).unwrap_or_default(),
+                    });
+                    recognized = true;
+                }
+                if let Some(r) = &part.function_response {
+                    let mut strs = vec![r.name.as_str()];
+                    object_strings(r.response.iter(), &mut strs);
+                    for s in strs {
+                        parts.push(ContentPart::Text { text: s.to_owned() });
                     }
-                    if part.file_data.is_some() {
-                        return Err(Error::Unsupported(
-                            "Gemini fileData URIs cannot be fetched offline; pass inlineData bytes"
-                                .into(),
-                        ));
-                    }
-                    if part.thought_signature.is_some() {
-                        recognized = true;
-                    }
-                    if !recognized {
-                        return Err(Error::Invalid(
+                    recognized = true;
+                }
+                if let Some(blob) = &part.inline_data {
+                    parts.push(decode_inline_blob(blob, part.video_metadata.as_ref())?);
+                    recognized = true;
+                }
+                if part.file_data.is_some() {
+                    return Err(Error::Unsupported(
+                        "Gemini fileData URIs cannot be fetched offline; pass inlineData bytes"
+                            .into(),
+                    ));
+                }
+                if part.thought_signature.is_some() {
+                    recognized = true;
+                }
+                if !recognized {
+                    return Err(Error::Invalid(
                         "Gemini part must contain text, functionCall, functionResponse, or inlineData"
                             .into(),
                     ));
-                    }
                 }
-                Ok((parts, calls))
-            };
+            }
+            Ok(ConvertedContent {
+                parts,
+                calls,
+                reasoning,
+            })
+        };
 
         let system = match &self.system_instruction {
             Some(sys) => {
-                let (mut parts, calls) = convert_content(sys)?;
+                let ConvertedContent {
+                    mut parts,
+                    calls,
+                    reasoning,
+                } = convert_content(sys)?;
+                if let Some(r) = reasoning {
+                    parts.push(ContentPart::Text { text: r });
+                }
                 for call in calls {
                     parts.push(ContentPart::Text { text: call.name });
                     parts.push(ContentPart::Text {
@@ -371,14 +443,18 @@ impl GeminiRequest {
                 Some("user") | None => Role::User,
                 Some(_) => return Err(Error::Invalid("unknown Gemini role".into())),
             };
-            let (parts, calls) = convert_content(content)?;
+            let ConvertedContent {
+                parts,
+                calls,
+                reasoning,
+            } = convert_content(content)?;
             messages.push(Message {
                 role,
                 name: None,
                 content: parts,
                 tool_calls: calls,
                 tool_call_id: None,
-                reasoning_content: None,
+                reasoning_content: reasoning,
             });
         }
         let mut tools = Vec::new();
@@ -575,9 +651,14 @@ impl Counter {
                     recognized = true;
                 }
                 if let Some(blob) = &part.inline_data {
-                    let cp = decode_inline_blob(blob)?;
+                    let cp = decode_inline_blob(blob, part.video_metadata.as_ref())?;
                     count_part(self, &cp, &mut breakdown, &mut warnings)?;
                     recognized = true;
+                } else if part.video_metadata.as_ref().is_some_and(|v| !v.is_null()) {
+                    warnings.push(
+                        "Gemini videoMetadata was provided without video inlineData and was ignored"
+                            .into(),
+                    );
                 }
                 if part.file_data.is_some() {
                     return Err(Error::Unsupported(

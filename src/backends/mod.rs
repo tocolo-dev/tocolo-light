@@ -11,7 +11,7 @@ pub(crate) mod hf_metaspace_bpe;
 pub(crate) mod inkling;
 pub(crate) mod nova;
 pub(crate) mod ranked;
-#[cfg(all(feature = "portable-spm", not(feature = "native-spm")))]
+#[cfg(feature = "portable-spm")]
 pub(crate) mod spm;
 pub(crate) mod unigram;
 pub(crate) mod wordpiece;

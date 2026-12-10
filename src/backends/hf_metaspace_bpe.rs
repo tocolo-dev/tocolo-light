@@ -377,10 +377,9 @@ pub(crate) struct MetaspaceBpe {
     /// Bitmask of pure `\n`-run lengths `1..=63` present as flag-free normalized added tokens.
     added_norm_nl_runs: u64,
     /// True when no remaining raw or normalized Aho-Corasick added token contains `\n`.
-    #[cfg_attr(not(feature = "parallel"), allow(dead_code))]
     added_no_nl: bool,
     /// True when no raw or normalized added token contains `' '` or `'▁'` (safe for space-split parallelism).
-    #[cfg_attr(not(feature = "parallel"), allow(dead_code))]
+    #[cfg(feature = "parallel")]
     added_no_space: bool,
     norm_steps: Vec<NormStep>,
     pre_tok: MetaspacePreTok,
@@ -497,6 +496,7 @@ impl MetaspaceBpe {
         let raw_has_nl = raw_entries
             .iter()
             .any(|(lit, fl)| lit.contains('\n') || fl.lstrip || fl.rstrip);
+        #[cfg(feature = "parallel")]
         let raw_has_sp = raw_entries
             .iter()
             .any(|(lit, fl)| lit.contains(' ') || lit.contains('▁') || fl.lstrip || fl.rstrip);
@@ -546,6 +546,7 @@ impl MetaspaceBpe {
             None
         };
         let added_no_nl = !raw_has_nl && !norm_other_has_nl;
+        #[cfg(feature = "parallel")]
         let added_no_space = !raw_has_sp && added_norm_sp_runs == 0;
 
         // 4. Single-char vocab lookup + optional <0xXX> byte fallback table.
@@ -691,6 +692,7 @@ impl MetaspaceBpe {
                 0
             },
             added_no_nl,
+            #[cfg(feature = "parallel")]
             added_no_space,
             norm_steps,
             pre_tok,

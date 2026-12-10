@@ -11,7 +11,7 @@ fn default_true() -> bool {
 
 /// Strategy for selecting which conversation turns to drop when trimming a [`Request`].
 #[non_exhaustive]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TrimStrategy {
     /// Drop the oldest non-system turns first, keeping the newest turns intact.
@@ -22,7 +22,7 @@ pub enum TrimStrategy {
 }
 
 /// Budget and preservation options for [`Counter::trim_request`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TrimOptions {
     /// Total token budget (input + reserved output).

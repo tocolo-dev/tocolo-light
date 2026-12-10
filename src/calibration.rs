@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 /// Totals from representative, paired raw-text or complete-message measurements. Keep training and
 /// evaluation prompts separate. A profile binds to both the model and proxy.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Calibration {
     /// Canonical model ID this calibration profile applies to.

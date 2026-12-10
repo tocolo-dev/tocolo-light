@@ -447,7 +447,10 @@ impl OwnedStreamCounter {
     }
 
     /// Finalize in place (used by FFI/WASM bindings to seal the stream against further pushes).
-    #[cfg(any(feature = "ffi", feature = "wasm", feature = "wasm-slim"))]
+    #[cfg(any(
+        feature = "ffi",
+        all(any(feature = "wasm", feature = "wasm-slim"), target_arch = "wasm32")
+    ))]
     pub(crate) fn finish_in_place(&mut self) -> Result<Count, Error> {
         self.state.finish_count(&self.counter)
     }

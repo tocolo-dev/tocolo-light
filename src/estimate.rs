@@ -97,7 +97,7 @@ impl SampledCount {
 /// Result returned by [`Counter::check_context_sampled`], combining the sampled/exact count
 /// with the verified [`ContextCheck`].
 #[non_exhaustive]
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SampledContextCheck {
     /// Sampled count (or exact count when escalated near the context window boundary).
     pub estimate: SampledCount,

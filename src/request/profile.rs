@@ -1,25 +1,26 @@
 //! Per-section token and cost profiling for structured [`Request`] payloads.
 use crate::request::{CountBreakdown, Request, Role, count_part, openai};
 use crate::{ContextCheck, CostEstimate, Counter, Error, PriceSheet, Quality, Usage};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 
 const USD_SCALE: u128 = 1_000_000_000_000;
 
 /// Token and cost attribution for one logical section of a structured request
 /// (system prompt, individual message, tool definition, response schema, or framing).
 #[non_exhaustive]
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SectionProfile {
     /// Human-readable identifier (e.g., `"system"`, `"message[0]:user"`, `"tool:search"`,
     /// `"response_format"`, `"framing"`).
     pub label: String,
     /// Category: `"system"`, `"message"`, `"tool"`, `"response_format"`, or `"framing"`.
-    pub kind: &'static str,
+    pub kind: Cow<'static, str>,
     /// Optional 0-based index within `messages` or `tools`.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub index: Option<usize>,
     /// Message role when `kind == "message"`.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub role: Option<Role>,
     /// Tokens attributed to this section.
     pub tokens: u64,
@@ -28,13 +29,13 @@ pub struct SectionProfile {
     /// Per-modality token breakdown within this section.
     pub breakdown: CountBreakdown,
     /// Optional pro-rata input cost (USD string with 12 decimal places) when pricing is known.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub estimated_usd: Option<String>,
 }
 
 /// Detailed request token and cost profile with per-section attribution and top contributors.
 #[non_exhaustive]
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct RequestProfile {
     /// Canonical model ID.
     pub model: String,
@@ -49,7 +50,7 @@ pub struct RequestProfile {
     /// Pre-flight context-window check for `total` input tokens.
     pub context: ContextCheck,
     /// Estimated input cost when pricing is available.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub estimated_cost: Option<CostEstimate>,
     /// Ordered sections (`system`, `message[i]`, `tool:<name>`, `response_format`, `framing`).
     pub sections: Vec<SectionProfile>,
@@ -232,7 +233,7 @@ impl Counter {
             attributed_total = attributed_total.saturating_add(tokens);
             sections.push(SectionProfile {
                 label: "system".into(),
-                kind: "system",
+                kind: Cow::Borrowed("system"),
                 index: None,
                 role: Some(Role::System),
                 tokens,
@@ -306,7 +307,7 @@ impl Counter {
             };
             sections.push(SectionProfile {
                 label,
-                kind: "message",
+                kind: Cow::Borrowed("message"),
                 index: Some(idx),
                 role: Some(msg.role),
                 tokens,
@@ -393,7 +394,7 @@ impl Counter {
                 attributed_total = attributed_total.saturating_add(tokens);
                 sections.push(SectionProfile {
                     label: format!("tool:{}", tool.name),
-                    kind: "tool",
+                    kind: Cow::Borrowed("tool"),
                     index: Some(idx),
                     role: None,
                     tokens,
@@ -411,7 +412,7 @@ impl Counter {
                 attributed_total = attributed_total.saturating_add(tools_overhead);
                 sections.push(SectionProfile {
                     label: "tools_overhead".into(),
-                    kind: "tool",
+                    kind: Cow::Borrowed("tool"),
                     index: None,
                     role: None,
                     tokens: tools_overhead,
@@ -432,7 +433,7 @@ impl Counter {
             attributed_total = attributed_total.saturating_add(tokens);
             sections.push(SectionProfile {
                 label: "response_format".into(),
-                kind: "response_format",
+                kind: Cow::Borrowed("response_format"),
                 index: None,
                 role: None,
                 tokens,
@@ -450,7 +451,7 @@ impl Counter {
             };
             sections.push(SectionProfile {
                 label: "framing".into(),
-                kind: "framing",
+                kind: Cow::Borrowed("framing"),
                 index: None,
                 role: None,
                 tokens: framing_tokens,

@@ -5,7 +5,7 @@ use std::path::Path;
 
 /// Image detail / resolution setting for multimodal vision sizing formulas.
 #[non_exhaustive]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Detail {
     /// Model-default detail setting.
@@ -96,7 +96,7 @@ fn openai_patches(w: u64, h: u64, kind: Vision, detail: Detail) -> Result<u64, E
 
 /// Native PDF token breakdown returned by [`Counter::pdf_bytes`] and [`Counter::pdf_file`].
 #[non_exhaustive]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PdfCount {
     /// Total estimated or formula tokens (selectable text plus visual page allowance).
     pub tokens: u64,
@@ -284,7 +284,10 @@ impl Counter {
     /// Inspect the file header without decoding pixels.
     #[cfg(all(feature = "image", feature = "fs"))]
     pub fn image_file(&self, path: impl AsRef<Path>, detail: Detail) -> Result<Count, Error> {
-        let size = imagesize::size(path).map_err(|e| Error::Invalid(e.to_string()))?;
+        let size = imagesize::size(path).map_err(|e| match e {
+            imagesize::ImageError::IoError(io_err) => Error::Io(io_err),
+            other => Error::Invalid(other.to_string()),
+        })?;
         self.image_size(size, detail)
     }
 

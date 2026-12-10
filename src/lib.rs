@@ -13,7 +13,7 @@ pub mod request;
 pub use request::{
     AnthropicMessages, ChatRequest, ContentPart, CountBreakdown, GeminiRequest, Message, Request,
     RequestCount, RequestProfile, ResponsesRequest, Role, SectionProfile, TemplateStyle, ToolCall,
-    ToolDefinition, TrimOptions, TrimResult, TrimStrategy, UserTemplate, openai as chat,
+    ToolDefinition, TrimOptions, TrimResult, TrimStrategy, UserTemplate,
 };
 mod budget;
 mod estimate;
@@ -37,7 +37,7 @@ mod backends;
 mod catalog;
 #[cfg(any(feature = "native-spm", feature = "portable-spm"))]
 use backends::gemini4;
-#[cfg(all(feature = "portable-spm", not(feature = "native-spm")))]
+#[cfg(feature = "portable-spm")]
 use backends::spm::Processor as Spm;
 use backends::{
     bpe, claude, claude_legacy, grok, hf_bpe, hf_metaspace_bpe, inkling, nova, ranked, unigram,
@@ -46,9 +46,9 @@ use backends::{
 #[cfg(feature = "ffi")]
 #[allow(missing_docs)]
 mod ffi;
-#[cfg(feature = "native-spm")]
+#[cfg(all(feature = "native-spm", not(feature = "portable-spm")))]
 struct Spm(sentencepiece::SentencePieceProcessor);
-#[cfg(feature = "native-spm")]
+#[cfg(all(feature = "native-spm", not(feature = "portable-spm")))]
 impl Spm {
     fn load(bytes: &[u8]) -> Result<Self, Error> {
         sentencepiece::SentencePieceProcessor::from_serialized_proto(bytes)
@@ -109,7 +109,7 @@ pub enum Error {
     #[error("tokenization failed: {0}")]
     Tokenization(String),
     /// Requested modality, detail level, format, or operation is not supported for this model or build.
-    #[error("unsupported input or detail: {0}")]
+    #[error("unsupported: {0}")]
     Unsupported(String),
     /// Caller-supplied input, JSON payload, file header, or parameter is invalid.
     #[error("invalid input: {0}")]
@@ -120,7 +120,7 @@ pub enum Error {
 }
 
 /// Configuration options for [`Counter::new`].
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Options<'a> {
     /// Directory containing verified tokenizer artifacts named by SHA-256.
     pub cache: Option<&'a Path>,
@@ -130,7 +130,7 @@ pub struct Options<'a> {
 
 /// Epistemic fidelity tier reported alongside every token count.
 #[non_exhaustive]
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, Hash)]
 #[serde(rename_all = "snake_case")]
 pub enum Quality {
     /// Exact token count from the model's official or pinned checkpoint tokenizer.
@@ -154,7 +154,7 @@ impl std::fmt::Display for Quality {
 /// Controls how special or added control tokens appearing literally in user text
 /// (such as `<|endoftext|>`, `<|im_start|>`, or `<bos>`) are counted.
 #[non_exhaustive]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SpecialTokens {
     /// Follow each tokenizer family's upstream SDK default: ordinary encoding for OpenAI
@@ -260,7 +260,7 @@ fn claude_engine(id: &str) -> (Engine, &'static str) {
 
 /// Tokenizer format accepted by [`Counter::from_tokenizer_bytes`] and [`Counter::from_tokenizer_file`].
 #[non_exhaustive]
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum CustomFormat {
     /// Hugging Face `tokenizer.json`.
     HuggingFaceJson,
@@ -535,8 +535,19 @@ fn load_tokenizer(
     ))
 }
 
+fn sha256_hex(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let digest = Sha256::digest(bytes);
+    let mut out = String::with_capacity(digest.len() * 2);
+    for &b in digest.as_slice() {
+        out.push(HEX[(b >> 4) as usize] as char);
+        out.push(HEX[(b & 0x0f) as usize] as char);
+    }
+    out
+}
+
 fn decode_tokenizer(repo: &str, pin: &Artifact, bytes: &[u8]) -> Result<Engine, Error> {
-    if bytes.len() as u64 != pin.bytes || format!("{:x}", Sha256::digest(bytes)) != pin.sha256 {
+    if bytes.len() as u64 != pin.bytes || sha256_hex(bytes) != pin.sha256 {
         return Err(Error::Artifact(format!("checksum mismatch for {repo}")));
     }
     if pin.format.as_deref() == Some("tml_h200k") {
@@ -989,14 +1000,14 @@ impl Counter {
                 MAX_CUSTOM_TOKENIZER_BYTES / (1024 * 1024)
             )));
         }
-        let digest = format!("{:x}", Sha256::digest(bytes));
+        let digest = sha256_hex(bytes);
         let (engine, fmt_label) = match format {
             CustomFormat::HuggingFaceJson => (
                 load_hf_json_engine(bytes, None)?,
                 Cow::Borrowed("tokenizer.json"),
             ),
             CustomFormat::Tiktoken { pattern } => {
-                let pat_hash = format!("{:x}", Sha256::digest(pattern.as_bytes()));
+                let pat_hash = sha256_hex(pattern.as_bytes());
                 (
                     Engine::Ranked(Box::new(ranked::load(
                         bytes,
@@ -1573,5 +1584,8 @@ fn synthetic_ranked_artifact(
 const _: fn() = || {
     fn assert_send_sync<T: Send + Sync>() {}
     assert_send_sync::<Counter>();
+    assert_send_sync::<StreamCounter<'_>>();
     assert_send_sync::<OwnedStreamCounter>();
+    #[cfg(feature = "fs")]
+    assert_send_sync::<CounterPool>();
 };

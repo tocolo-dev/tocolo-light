@@ -1513,7 +1513,7 @@ fn run_batch_jsonl(
     // Price each row individually so long-context thresholds apply per request rather than to the batch sum.
     let mut pricing_error: Option<String> = None;
     let mut cost_source = String::new();
-    let mut cost_tier: Option<&'static str> = None;
+    let mut cost_tier: Option<std::borrow::Cow<'static, str>> = None;
     let mut total_trillionths = 0u128;
     let mut line_trillionths: BTreeMap<String, u128> = BTreeMap::new();
 
@@ -1617,17 +1617,17 @@ fn run_batch_jsonl(
                         if cost_source.is_empty() {
                             cost_source = est.source;
                         }
-                        cost_tier = match cost_tier {
-                            None => Some(est.tier),
-                            Some(prev) if prev == est.tier => Some(prev),
-                            Some(_) => Some("mixed"),
-                        };
+                        match &cost_tier {
+                            None => cost_tier = Some(est.tier),
+                            Some(prev) if *prev == est.tier => {}
+                            Some(_) => cost_tier = Some(std::borrow::Cow::Borrowed("mixed")),
+                        }
                         if let Ok(t) = est.total_trillionths_usd.parse::<u128>() {
                             total_trillionths = total_trillionths.saturating_add(t);
                         }
                         for (k, v) in est.trillionths_usd {
                             if let Ok(n) = v.parse::<u128>() {
-                                let entry = line_trillionths.entry(k.to_owned()).or_insert(0);
+                                let entry = line_trillionths.entry(k.into_owned()).or_insert(0);
                                 *entry = entry.saturating_add(n);
                             }
                         }
@@ -1678,7 +1678,7 @@ fn run_batch_jsonl(
             .collect();
         Some(serde_json::json!({
             "source": cost_source,
-            "tier": cost_tier.unwrap_or("standard"),
+            "tier": cost_tier.as_deref().unwrap_or("standard"),
             "trillionths_usd": items_map,
             "total_trillionths_usd": total_trillionths.to_string(),
             "total_usd": format!("{}.{:012}", total_trillionths / SCALE, total_trillionths % SCALE),
@@ -1771,7 +1771,7 @@ fn print_profile_table(profile: &lexcount::RequestProfile) {
         println!(
             "| {} | {} | {} | {:.2}% | {} |",
             escape_md_cell(&s.label),
-            escape_md_cell(s.kind),
+            escape_md_cell(&s.kind),
             s.tokens,
             s.share_pct,
             usd

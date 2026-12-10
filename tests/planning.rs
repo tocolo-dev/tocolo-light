@@ -2379,7 +2379,7 @@ fn pre_v2_wave1_safety_and_parser_regressions() {
             }]
         })
         .to_string();
-        let req: lexcount::chat::ChatRequest = serde_json::from_str(&payload).unwrap();
+        let req: lexcount::request::openai::ChatRequest = serde_json::from_str(&payload).unwrap();
         let _ = gpt4o.chat_detailed(&req);
     }
 

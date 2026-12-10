@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 /// OpenAI Chat Completions JSON request payload.
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
 pub struct ChatRequest {
     /// Optional model identifier echoed from the API payload.
     pub model: Option<String>,
@@ -25,7 +25,7 @@ pub struct ChatRequest {
 }
 
 /// One message in an OpenAI [`ChatRequest`].
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
 pub struct ChatMessage {
     /// Message role (`system`, `developer`, `user`, `assistant`, `tool`, or legacy `function`).
     pub role: String,
@@ -48,7 +48,7 @@ pub struct ChatMessage {
 
 /// Content field of a [`ChatMessage`] (plain text or multimodal parts).
 #[non_exhaustive]
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(untagged)]
 pub enum ChatContent {
     /// Plain text content.
@@ -59,7 +59,7 @@ pub enum ChatContent {
 
 /// One typed multimodal content part in an OpenAI [`ChatMessage`].
 #[non_exhaustive]
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ChatPart {
     /// Plain text block.
@@ -90,7 +90,7 @@ pub enum ChatPart {
 }
 
 /// OpenAI Chat Completions inline file payload.
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
 pub struct ChatFile {
     /// Base64 data URI or raw base64 document payload.
     #[serde(default)]
@@ -104,7 +104,7 @@ pub struct ChatFile {
 }
 
 /// OpenAI `image_url` payload (offline counting requires a base64 `data:` URI).
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
 pub struct ImageUrl {
     /// Base64 `data:` URI containing the encoded image.
     pub url: String,
@@ -114,7 +114,7 @@ pub struct ImageUrl {
 }
 
 /// OpenAI `input_audio` payload.
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
 pub struct InputAudio {
     /// Base64-encoded audio data.
     pub data: String,
@@ -123,7 +123,7 @@ pub struct InputAudio {
 }
 
 /// OpenAI assistant tool-call entry.
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
 pub struct OpenAiToolCall {
     /// Optional call identifier.
     pub id: Option<String>,
@@ -135,7 +135,7 @@ pub struct OpenAiToolCall {
 }
 
 /// Function name and JSON arguments inside an [`OpenAiToolCall`].
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
 pub struct OpenAiFunctionCall {
     /// Invoked function name.
     pub name: String,
@@ -145,7 +145,7 @@ pub struct OpenAiFunctionCall {
 
 /// OpenAI function tool wrapper (`{"type": "function", "function": ...}`).
 #[non_exhaustive]
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum FunctionTool {
     /// Function declaration tool.
@@ -156,7 +156,7 @@ pub enum FunctionTool {
 }
 
 /// OpenAI function tool declaration.
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
 pub struct FunctionDefinition {
     /// Function name.
     pub name: String,
@@ -169,7 +169,7 @@ pub struct FunctionDefinition {
 }
 
 /// OpenAI Responses API JSON request payload.
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
 pub struct ResponsesRequest {
     /// Optional model identifier echoed from the API payload.
     pub model: Option<String>,
@@ -186,7 +186,7 @@ pub struct ResponsesRequest {
 
 /// Input field of an OpenAI [`ResponsesRequest`].
 #[non_exhaustive]
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(untagged)]
 pub enum ResponsesInput {
     /// Plain text input string.
@@ -195,9 +195,15 @@ pub enum ResponsesInput {
     Items(Vec<ResponsesItem>),
 }
 
+impl Default for ResponsesInput {
+    fn default() -> Self {
+        Self::Text(String::new())
+    }
+}
+
 /// Output payload of a [`ResponsesItem::FunctionCallOutput`].
 #[non_exhaustive]
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(untagged)]
 pub enum ResponsesToolOutput {
     /// Serialized tool output text.
@@ -210,7 +216,7 @@ pub enum ResponsesToolOutput {
 
 /// One item in [`ResponsesInput::Items`].
 #[non_exhaustive]
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(untagged)]
 pub enum ResponsesItem {
     /// Message item with `role` and `content`.
@@ -246,7 +252,7 @@ pub enum ResponsesItem {
 
 /// Content field of a [`ResponsesItem::Message`].
 #[non_exhaustive]
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(untagged)]
 pub enum ResponsesContent {
     /// Plain text content.
@@ -257,7 +263,7 @@ pub enum ResponsesContent {
 
 /// One typed content part in a Responses API message.
 #[non_exhaustive]
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ResponsesPart {
     /// User/system input text part.
@@ -294,7 +300,7 @@ pub enum ResponsesPart {
 }
 
 /// Structured text output configuration inside [`ResponsesRequest`].
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
 pub struct ResponsesTextConfig {
     /// Optional structured output format schema.
     pub format: Option<Value>,

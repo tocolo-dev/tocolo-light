@@ -308,6 +308,16 @@ fn is_symlink_open_errno(errno: Option<i32>) -> bool {
     }
 }
 
+fn digest_hex(digest: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(digest.len() * 2);
+    for &b in digest {
+        out.push(HEX[(b >> 4) as usize] as char);
+        out.push(HEX[(b & 0x0f) as usize] as char);
+    }
+    out
+}
+
 fn verified(file: &Path, pin: &Artifact) -> Result<bool, Error> {
     let input = match open_cache_regular_nofollow(file) {
         Ok(f) => f,
@@ -326,8 +336,18 @@ fn verified(file: &Path, pin: &Artifact) -> Result<bool, Error> {
         return Ok(false);
     }
     let mut digest = Sha256::new();
-    let copied = io::copy(&mut input.take(pin.bytes.saturating_add(1)), &mut digest)?;
-    Ok(copied == pin.bytes && format!("{:x}", digest.finalize()) == pin.sha256)
+    let mut buf = [0u8; 65_536];
+    let mut copied = 0u64;
+    let mut limited = input.take(pin.bytes.saturating_add(1));
+    loop {
+        let n = limited.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        copied = copied.saturating_add(n as u64);
+        digest.update(&buf[..n]);
+    }
+    Ok(copied == pin.bytes && digest_hex(digest.finalize().as_slice()) == pin.sha256)
 }
 
 fn pin_by_sha256() -> BTreeMap<&'static str, (&'static str, &'static Artifact)> {
@@ -364,7 +384,7 @@ fn copy_and_hash_bounded(
         writer.write_all(&buf[..n])?;
     }
     writer.flush()?;
-    if total != pin.bytes || format!("{:x}", digest.finalize()) != pin.sha256 {
+    if total != pin.bytes || digest_hex(digest.finalize().as_slice()) != pin.sha256 {
         return Err(Error::Artifact(format!(
             "checksum or length mismatch for {repo}"
         )));
@@ -878,7 +898,8 @@ pub fn run(command: CacheCommand, directory: &Path) -> Result<Value, Error> {
                         hasher.update(&buf[..n]);
                         out.write_all(&buf[..n])?;
                     }
-                    if copied != pin.bytes || format!("{:x}", hasher.finalize()) != pin.sha256 {
+                    if copied != pin.bytes || digest_hex(hasher.finalize().as_slice()) != pin.sha256
+                    {
                         return Err(Error::Artifact(format!(
                             "artifact changed or failed verification during bundle for {repo}"
                         )));
@@ -961,7 +982,7 @@ pub fn run(command: CacheCommand, directory: &Path) -> Result<Value, Error> {
                     temp.as_file_mut().write_all(&copy_buf[..n])?;
                     remaining -= n as u64;
                 }
-                if format!("{:x}", hasher.finalize()) != pin.sha256 {
+                if digest_hex(hasher.finalize().as_slice()) != pin.sha256 {
                     return Err(Error::Artifact(format!(
                         "bundle checksum verification failed for {repo}"
                     )));

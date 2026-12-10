@@ -3,7 +3,7 @@ use std::{collections::BTreeMap, sync::LazyLock};
 
 /// Text tokenization backend category recorded for a catalog [`Model`].
 #[non_exhaustive]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Backend {
     /// Bundled OpenAI `cl100k_base` BPE encoding.
@@ -26,7 +26,7 @@ pub enum Backend {
 
 /// Model-specific image token sizing rule.
 #[non_exhaustive]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Vision {
     /// Kimi K2 14px patch grid (2x2 merged).
@@ -76,7 +76,7 @@ pub enum Vision {
 
 /// Model-specific native PDF page accounting rule.
 #[non_exhaustive]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PdfRule {
     /// Claude selectable text plus standard-tier per-page visual allowance.
