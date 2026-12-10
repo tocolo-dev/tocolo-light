@@ -168,23 +168,30 @@ pub fn nfc(text: &str, fold_quotes: bool) -> Cow<'_, str> {
 /// every fold [`nfc`] documents. `cap` is a capacity hint in bytes.
 fn fold_chars(chars: impl Iterator<Item = char>, fold_quotes: bool, cap: usize) -> String {
     let mut out = String::with_capacity(cap);
+    let mut prev_was_nikhahit = false;
     for c in chars {
         if is_stripped_control(c) {
+            prev_was_nikhahit = false;
             continue;
         }
         let c = if c == '\0' { ' ' } else { c };
         // Claude composes decomposed Thai SARA AM, whose compatibility
-        // decomposition NFC leaves alone. Lao SARA AM does not fold.
-        if c == '\u{0e32}' && out.ends_with('\u{0e4d}') {
+        // decomposition NFC leaves alone. Lao SARA AM does not fold, and
+        // stripped control/private characters break adjacency.
+        if c == '\u{0e32}' && prev_was_nikhahit {
             out.pop();
             out.push('\u{0e33}');
+            prev_was_nikhahit = false;
             continue;
         }
         if is_stripped_private(c) {
+            prev_was_nikhahit = false;
             continue;
         }
         let c = if fold_quotes { fold_quote(c) } else { c };
-        out.push(if is_funny_space(c) { ' ' } else { c });
+        let emitted = if is_funny_space(c) { ' ' } else { c };
+        out.push(emitted);
+        prev_was_nikhahit = emitted == '\u{0e4d}';
     }
     out
 }

@@ -60,7 +60,7 @@ impl WordPiece {
                 lstrip: at.lstrip,
                 rstrip: at.rstrip,
             };
-            if at.normalized {
+            if at.is_normalized() {
                 let normed = bert_normalize_text(
                     &at.content,
                     clean_text,
@@ -92,11 +92,7 @@ impl WordPiece {
             .model
             .continuing_subword_prefix
             .unwrap_or_else(|| "##".into());
-        let max_input_chars_per_word = parsed
-            .model
-            .max_input_chars_per_word
-            .unwrap_or(100)
-            .min(4096);
+        let max_input_chars_per_word = parsed.model.max_input_chars_per_word.unwrap_or(100);
 
         let added_no_ws = raw_entries
             .iter()
@@ -464,7 +460,7 @@ fn bert_normalize_text(
         if s.is_ascii() {
             s.make_ascii_lowercase();
         } else {
-            s = s.to_lowercase();
+            s = s.chars().flat_map(char::to_lowercase).collect();
         }
     }
     s

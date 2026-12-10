@@ -115,9 +115,10 @@ fn splitmix64(mut x: u64) -> u64 {
 
 #[derive(Clone, Copy)]
 struct StratumSample {
-    mid: usize,
+    start: u64,
+    end: u64,
     tokens: u64,
-    bytes: usize,
+    bytes: u64,
 }
 
 fn validate_sample_options(options: SampleOptions) -> Result<(usize, usize, usize), Error> {
@@ -143,6 +144,12 @@ fn validate_sample_options(options: SampleOptions) -> Result<(usize, usize, usiz
             "max_sample_fraction must be in (0.0, 1.0]".into(),
         ));
     }
+    if options.max_strata == 0 {
+        return Err(Error::Invalid("max_strata must be > 0".into()));
+    }
+    if options.max_strata < options.min_strata {
+        return Err(Error::Invalid("max_strata must be >= min_strata".into()));
+    }
     if options.min_strata > MAX_ALLOWED_STRATA || options.max_strata > MAX_ALLOWED_STRATA {
         return Err(Error::Invalid(format!(
             "min_strata and max_strata must be <= {MAX_ALLOWED_STRATA}"
@@ -161,8 +168,7 @@ fn validate_sample_options(options: SampleOptions) -> Result<(usize, usize, usiz
     Ok((min_strata, max_strata, options.window_bytes))
 }
 
-fn exact_sampled_count(counter: &Counter, tokens: u64, total_bytes: usize) -> SampledCount {
-    let total_bytes = total_bytes as u64;
+fn exact_sampled_count(counter: &Counter, tokens: u64, total_bytes: u64) -> SampledCount {
     SampledCount {
         tokens,
         lower_bound_95: tokens,
@@ -181,8 +187,8 @@ fn make_sampled_count(
     counter: &Counter,
     tokens: u64,
     ci95: f64,
-    sampled_bytes: usize,
-    total_bytes: usize,
+    sampled_bytes: u64,
+    total_bytes: u64,
     strata: usize,
 ) -> SampledCount {
     let margin = ((tokens as f64) * ci95).ceil() as u64;
@@ -193,8 +199,8 @@ fn make_sampled_count(
         quality: Quality::Estimate,
         method: format!("sampled:{}", counter.text_method()),
         relative_error_95: ci95,
-        sampled_bytes: sampled_bytes as u64,
-        total_bytes: total_bytes as u64,
+        sampled_bytes,
+        total_bytes,
         strata,
         exact_fallback: false,
     }
@@ -214,7 +220,7 @@ fn eval_window_in_slice(
     start: usize,
     end: usize,
     use_halo: bool,
-) -> Result<(u64, usize), Error> {
+) -> Result<(u64, u64), Error> {
     if end <= start || start >= slice.len() {
         return Ok((0, 0));
     }
@@ -232,7 +238,7 @@ fn eval_window_in_slice(
                     .into_iter()
                     .filter(|r| r.start >= rel_start && r.start < rel_end)
                     .count() as u64;
-                return Ok((tok, end - start));
+                return Ok((tok, (end - start) as u64));
             }
             Err(Error::Unsupported(_)) => {}
             Err(e) => return Err(e),
@@ -248,23 +254,25 @@ fn eval_window_in_slice(
     } else {
         0
     };
-    Ok((full.saturating_sub(prefix), end - start))
+    Ok((full.saturating_sub(prefix), (end - start) as u64))
 }
 
 /// Compute Wolter's overlapping successive-differences Taylor-linearized ratio 95% relative CI
-/// across position-sorted strata (`z_i = (t_i - r_hat * b_i) / b_bar`).
+/// across position-sorted strata (`z_i = (t_i - r_hat * b_i) / b_bar`), using deduplicated
+/// unique byte coverage for the finite-population correction `1 - f`.
 fn ratio_ci95_successive(
     samples: &[StratumSample],
-    n: usize,
+    n: u64,
     r_hat: f64,
-    sampled_bytes: usize,
+    sampled_bytes: u64,
+    unique_covered_bytes: u64,
 ) -> f64 {
     let m = samples.len();
     if m < 3 || r_hat <= 0.0 || sampled_bytes == 0 {
         return 1.0;
     }
     let b_bar = (sampled_bytes as f64) / (m as f64);
-    let f = ((sampled_bytes as f64) / (n as f64)).min(1.0);
+    let f = ((unique_covered_bytes as f64) / (n as f64)).min(1.0);
     let mut diff_ss = 0.0f64;
     let mut prev_z = ((samples[0].tokens as f64) - r_hat * (samples[0].bytes as f64)) / b_bar;
     for s in &samples[1..] {
@@ -277,20 +285,33 @@ fn ratio_ci95_successive(
     1.96 * var_r.max(0.0).sqrt() / r_hat
 }
 
+fn unique_union_bytes(sorted_samples: &[StratumSample]) -> u64 {
+    let mut total = 0u64;
+    let mut cur_end = 0u64;
+    for s in sorted_samples {
+        if s.end > cur_end {
+            total = total.saturating_add(s.end - s.start.max(cur_end));
+            cur_end = s.end;
+        }
+    }
+    total
+}
+
 /// Shared adaptive jittered stratified sampling loop used by both in-memory `&str` and
 /// random-access `pread` file estimation.
 fn run_sampled_estimator(
     counter: &Counter,
-    n: usize,
+    n: u64,
     options: SampleOptions,
     min_strata: usize,
     max_strata: usize,
-    eval_batch: impl Fn(&[(usize, usize)]) -> Result<Vec<(u64, usize)>, Error>,
+    eval_batch: impl Fn(&[(u64, u64)]) -> Result<Vec<(u64, u64)>, Error>,
 ) -> Result<SampledCount, Error> {
-    let win = options.window_bytes;
-    let max_budget_bytes = ((n as f64) * options.max_sample_fraction).floor() as usize;
-    let seed = (n as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
-    let budget_strata = (max_budget_bytes / win)
+    let win = options.window_bytes as u64;
+    let max_budget_bytes = ((n as f64) * options.max_sample_fraction).floor() as u64;
+    let seed = n.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    let budget_strata = usize::try_from(max_budget_bytes / win)
+        .unwrap_or(max_strata)
         .max(min_strata)
         .checked_next_multiple_of(2)
         .unwrap_or(max_strata)
@@ -305,25 +326,36 @@ fn run_sampled_estimator(
         let sub_len = (n as f64) / (num_sub as f64);
         let mut occupied = vec![false; num_sub];
         for s in &samples {
-            let idx = ((s.mid as f64) / sub_len).floor() as usize;
-            occupied[idx.min(num_sub - 1)] = true;
+            let first = ((s.start as f64) / sub_len).floor() as usize;
+            let last = ((s.end.saturating_sub(1) as f64) / sub_len).floor() as usize;
+            for slot in &mut occupied[first.min(num_sub - 1)..=last.min(num_sub - 1)] {
+                *slot = true;
+            }
         }
 
-        let mut targets: Vec<(usize, usize)> = Vec::new();
+        let mut targets: Vec<(u64, u64)> = Vec::new();
         for (s, &taken) in occupied.iter().enumerate() {
             if taken {
                 continue;
             }
-            let lo = ((s as f64) * sub_len).floor() as usize;
-            let hi = (((s + 1) as f64) * sub_len).floor() as usize;
-            let span = hi.saturating_sub(lo).saturating_sub(win).max(1) as u64;
+            let lo = ((s as f64) * sub_len).floor() as u64;
+            let hi = ((((s + 1) as f64) * sub_len).floor() as u64).min(n);
+            let len = hi.saturating_sub(lo);
+            if len == 0 {
+                continue;
+            }
+            // Partition [lo, hi) into disjoint equal-width blocks (<= win bytes each) and draw one
+            // uniformly so every byte — including document and stratum boundaries — has exact 1/k
+            // inclusion probability with zero cross-stratum overlap.
+            let blocks = len.div_ceil(win).max(1);
             let h = splitmix64(
                 seed ^ ((num_sub as u64)
                     .wrapping_mul(1_000_003)
                     .wrapping_add((s as u64).wrapping_mul(2_654_435_761))),
             );
-            let start = (lo + (h % span) as usize).min(n);
-            let end = start.saturating_add(win).min(n);
+            let j = h % blocks;
+            let start = lo + ((u128::from(j) * u128::from(len)) / u128::from(blocks)) as u64;
+            let end = lo + ((u128::from(j + 1) * u128::from(len)) / u128::from(blocks)) as u64;
             if end > start {
                 targets.push((start, end));
             }
@@ -333,30 +365,34 @@ fn run_sampled_estimator(
         for ((start, end), (tokens, bytes)) in targets.into_iter().zip(results) {
             if bytes > 0 {
                 samples.push(StratumSample {
-                    mid: start + (end - start) / 2,
+                    start,
+                    end,
                     tokens,
                     bytes,
                 });
             }
         }
 
-        samples.sort_unstable_by_key(|s| s.mid);
-        let sampled_bytes: usize = samples.iter().map(|s| s.bytes).sum();
+        samples.sort_unstable_by_key(|s| (s.start, s.end));
+        let sampled_bytes: u64 = samples.iter().map(|s| s.bytes).sum();
         let sampled_tokens: u64 = samples.iter().map(|s| s.tokens).sum();
         if sampled_bytes == 0 {
             break;
         }
+        let unique_bytes = unique_union_bytes(&samples);
         let r_hat = (sampled_tokens as f64) / (sampled_bytes as f64);
-        let ci95 = ratio_ci95_successive(&samples, n, r_hat, sampled_bytes);
+        let ci95 = ratio_ci95_successive(&samples, n, r_hat, sampled_bytes, unique_bytes);
         last_ci95 = ci95;
 
-        if ci95 <= options.max_relative_error || num_sub >= effective_max_strata {
+        // Stop early on all-zero documents after one doubling rather than burning max_strata.
+        let zero_doc_done = sampled_tokens == 0 && num_sub >= min_strata.saturating_mul(2);
+        if ci95 <= options.max_relative_error || num_sub >= effective_max_strata || zero_doc_done {
             let est = (r_hat * (n as f64)).round() as u64;
             return Ok(make_sampled_count(
                 counter,
                 est,
                 ci95,
-                sampled_bytes,
+                unique_bytes,
                 n,
                 samples.len(),
             ));
@@ -364,7 +400,8 @@ fn run_sampled_estimator(
         num_sub = num_sub.saturating_mul(2).min(effective_max_strata);
     }
 
-    let sampled_bytes: usize = samples.iter().map(|s| s.bytes).sum();
+    let unique_bytes = unique_union_bytes(&samples);
+    let sampled_bytes: u64 = samples.iter().map(|s| s.bytes).sum();
     let sampled_tokens: u64 = samples.iter().map(|s| s.tokens).sum();
     let est = if sampled_bytes > 0 {
         (((sampled_tokens as f64) / (sampled_bytes as f64)) * (n as f64)).round() as u64
@@ -375,7 +412,7 @@ fn run_sampled_estimator(
         counter,
         est,
         last_ci95,
-        sampled_bytes,
+        unique_bytes,
         n,
         samples.len(),
     ))
@@ -440,14 +477,16 @@ fn trim_utf8_window(raw: &[u8], at_bof: bool, at_eof: bool) -> Result<(&str, usi
 fn eval_file_window(
     counter: &Counter,
     file: &File,
-    file_len: usize,
-    start: usize,
-    end: usize,
+    file_len: u64,
+    start: u64,
+    end: u64,
     use_halo: bool,
-) -> Result<(u64, usize), Error> {
-    let read_start = start.saturating_sub(HALO_BYTES + 4);
-    let read_end = end.saturating_add(HALO_BYTES + 4).min(file_len);
-    let read_len = read_end.saturating_sub(read_start);
+) -> Result<(u64, u64), Error> {
+    let margin = (HALO_BYTES + 4) as u64;
+    let read_start = start.saturating_sub(margin);
+    let read_end = end.saturating_add(margin).min(file_len);
+    let read_len = usize::try_from(read_end.saturating_sub(read_start))
+        .map_err(|_| Error::Invalid("sampled window exceeds addressable size".into()))?;
     if read_len == 0 {
         return Ok((0, 0));
     }
@@ -459,14 +498,25 @@ fn eval_file_window(
         heap_buf = vec![0u8; read_len];
         &mut heap_buf
     };
-    read_exact_at_offset(file, raw, read_start as u64)?;
-    let (valid, trim_left) = trim_utf8_window(raw, read_start == 0, read_end == file_len)?;
+    read_exact_at_offset(file, raw, read_start)?;
+    let at_eof = read_end == file_len;
+    let (valid, trim_left) = match trim_utf8_window(raw, read_start == 0, at_eof) {
+        Ok(res) => res,
+        Err(e) if at_eof && file.metadata().ok().is_some_and(|m| m.len() > file_len) => {
+            // File grew concurrently past `file_len` mid-scalar; treat trailing incomplete scalar
+            // as an interior cut rather than an invalid EOF sequence.
+            trim_utf8_window(raw, read_start == 0, false).map_err(|_| e)?
+        }
+        Err(e) => return Err(e),
+    };
     if valid.is_empty() {
         return Ok((0, 0));
     }
-    let origin = read_start + trim_left;
-    let rel_start = valid.floor_char_boundary(start.saturating_sub(origin).min(valid.len()));
-    let rel_end = valid.floor_char_boundary(end.saturating_sub(origin).min(valid.len()));
+    let origin = read_start + trim_left as u64;
+    let rel_start_raw = usize::try_from(start.saturating_sub(origin)).unwrap_or(valid.len());
+    let rel_end_raw = usize::try_from(end.saturating_sub(origin)).unwrap_or(valid.len());
+    let rel_start = valid.floor_char_boundary(rel_start_raw.min(valid.len()));
+    let rel_end = valid.floor_char_boundary(rel_end_raw.min(valid.len()));
     eval_window_in_slice(counter, valid, rel_start, rel_end, use_halo)
 }
 
@@ -486,19 +536,19 @@ impl Counter {
         options: SampleOptions,
     ) -> Result<SampledCount, Error> {
         let (min_strata, max_strata, win) = validate_sample_options(options)?;
-        let n = text.len();
-        let max_budget_bytes = ((n as f64) * options.max_sample_fraction).floor() as usize;
+        let n = text.len() as u64;
+        let max_budget_bytes = ((n as f64) * options.max_sample_fraction).floor() as u64;
 
-        if n == 0 || min_strata.saturating_mul(win) >= max_budget_bytes {
+        if n == 0 || (min_strata as u64).saturating_mul(win as u64) >= max_budget_bytes {
             let exact = if n == 0 { 0 } else { self.text_tokens(text)? };
             return Ok(exact_sampled_count(self, exact, n));
         }
 
         let use_halo = self.token_spans("a").is_ok();
         run_sampled_estimator(self, n, options, min_strata, max_strata, |targets| {
-            let eval_one = |&(raw_s, raw_e): &(usize, usize)| {
-                let s = text.floor_char_boundary(raw_s);
-                let e = text.floor_char_boundary(raw_e);
+            let eval_one = |&(raw_s, raw_e): &(u64, u64)| {
+                let s = text.floor_char_boundary(raw_s as usize);
+                let e = text.floor_char_boundary(raw_e as usize);
                 eval_window_in_slice(self, text, s, e, use_halo)
             };
             #[cfg(feature = "parallel")]
@@ -513,10 +563,11 @@ impl Counter {
     /// Random-access stratified sampling directly on a UTF-8 text file on disk without reading
     /// the entire file into memory.
     ///
-    /// Small files (where sampling would cover `>= options.max_sample_fraction`) or non-regular
-    /// files (such as pipes) fall back seamlessly to reading the file and running exact counting.
-    /// For large files (megabytes to tens of gigabytes), only the sampled ~1.3 KiB windows are
-    /// read via safe `pread` / `seek_read` calls, keeping memory usage under ~1 MiB and avoiding
+    /// Small files (where sampling would cover `>= options.max_sample_fraction`) fall back to
+    /// exact counting; non-regular files (such as pipes) are read into memory and passed to
+    /// [`Counter::estimate_sampled`]. For large regular files (megabytes to tens of gigabytes,
+    /// including `>= 4 GiB` files on 32-bit hosts), only the sampled ~1.3 KiB windows are read
+    /// via safe `pread` / `seek_read` calls, keeping memory usage under ~1 MiB and avoiding
     /// whole-file I/O and UTF-8 validation bottlenecks.
     #[cfg(feature = "fs")]
     pub fn estimate_file_sampled(
@@ -533,25 +584,23 @@ impl Counter {
             std::io::Read::read_to_string(&mut file, &mut text)?;
             return self.estimate_sampled(&text, options);
         }
-        let n = usize::try_from(meta.len())
-            .map_err(|_| Error::Invalid("file exceeds addressable size".into()))?;
-        let max_budget_bytes = ((n as f64) * options.max_sample_fraction).floor() as usize;
+        let n = meta.len();
+        let max_budget_bytes = ((n as f64) * options.max_sample_fraction).floor() as u64;
 
-        if n == 0 || min_strata.saturating_mul(win) >= max_budget_bytes {
-            let mut text = String::with_capacity(n);
+        if n == 0 || (min_strata as u64).saturating_mul(win as u64) >= max_budget_bytes {
+            let mut text = String::with_capacity(usize::try_from(n).unwrap_or(0));
             std::io::Read::read_to_string(&mut file, &mut text)?;
             let exact = if text.is_empty() {
                 0
             } else {
                 self.text_tokens(&text)?
             };
-            return Ok(exact_sampled_count(self, exact, text.len()));
+            return Ok(exact_sampled_count(self, exact, text.len() as u64));
         }
 
         let use_halo = self.token_spans("a").is_ok();
         match run_sampled_estimator(self, n, options, min_strata, max_strata, |targets| {
-            let eval_one =
-                |&(s, e): &(usize, usize)| eval_file_window(self, &file, n, s, e, use_halo);
+            let eval_one = |&(s, e): &(u64, u64)| eval_file_window(self, &file, n, s, e, use_halo);
             #[cfg(feature = "parallel")]
             if targets.len() >= 16 {
                 use rayon::prelude::*;
@@ -613,7 +662,7 @@ impl Counter {
             let exact = self.text_tokens(text)?;
             let context = active_limits.check(exact, reserved_output)?;
             return Ok(SampledContextCheck {
-                estimate: exact_sampled_count(self, exact, text.len()),
+                estimate: exact_sampled_count(self, exact, text.len() as u64),
                 context,
             });
         }
@@ -642,7 +691,7 @@ impl Counter {
         let exact = self.text_tokens(text)?;
         let context = active_limits.check(exact, reserved_output)?;
         Ok(SampledContextCheck {
-            estimate: exact_sampled_count(self, exact, text.len()),
+            estimate: exact_sampled_count(self, exact, text.len() as u64),
             context,
         })
     }

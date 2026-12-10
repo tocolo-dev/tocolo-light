@@ -70,8 +70,11 @@ impl Spm {
     fn budget_prefix_hint(&self, _text: &str, _budget: u64) -> Option<(usize, Option<u64>)> {
         None
     }
-    fn count_ordinary(&self, text: &str) -> Result<u64, Error> {
-        self.count(text)
+    fn count_ordinary(&self, _text: &str) -> Result<u64, Error> {
+        Err(Error::Unsupported(
+            "SpecialTokens::OrdinaryOnly requires the default portable-spm backend for SentencePiece"
+                .into(),
+        ))
     }
 }
 mod media;
@@ -198,7 +201,45 @@ enum Engine {
     WordPiece(Box<wordpiece::WordPiece>),
     HfUnigram(Box<unigram::HfUnigram>),
     #[cfg(feature = "hf-tokenizers")]
-    HuggingFace(Box<Tokenizer>),
+    HuggingFace(Box<HfFallbackEngine>),
+}
+
+#[cfg(feature = "hf-tokenizers")]
+struct HfFallbackEngine {
+    default: Tokenizer,
+    ordinary: std::sync::OnceLock<Result<Tokenizer, String>>,
+}
+
+#[cfg(feature = "hf-tokenizers")]
+impl HfFallbackEngine {
+    fn new(default: Tokenizer) -> Self {
+        Self {
+            default,
+            ordinary: std::sync::OnceLock::new(),
+        }
+    }
+
+    fn ordinary_tokenizer(&self) -> Result<&Tokenizer, Error> {
+        let res = self.ordinary.get_or_init(|| {
+            let json_str = self.default.to_string(false).map_err(|e| e.to_string())?;
+            let mut val: serde_json::Value =
+                serde_json::from_str(&json_str).map_err(|e| e.to_string())?;
+            if let Some(arr) = val.get_mut("added_tokens").and_then(|v| v.as_array_mut()) {
+                for tok in arr {
+                    if let Some(obj) = tok.as_object_mut() {
+                        obj.insert("special".into(), serde_json::Value::Bool(true));
+                    }
+                }
+            }
+            let raw = serde_json::to_vec(&val).map_err(|e| e.to_string())?;
+            let mut tok = Tokenizer::from_bytes(&raw).map_err(|e| e.to_string())?;
+            tok.set_encode_special_tokens(true);
+            tok.with_padding(None);
+            tok.with_truncation(None).map_err(|e| e.to_string())?;
+            Ok(tok)
+        });
+        res.as_ref().map_err(|e| Error::Tokenization(e.clone()))
+    }
 }
 
 fn claude_engine(id: &str) -> (Engine, &'static str) {
@@ -302,13 +343,42 @@ const fn libc_o_nofollow() -> i32 {
     {
         0x0100
     }
-    #[cfg(all(target_os = "linux", any(target_arch = "aarch64", target_arch = "arm")))]
+    #[cfg(all(
+        target_os = "linux",
+        any(
+            target_arch = "aarch64",
+            target_arch = "arm",
+            target_arch = "powerpc",
+            target_arch = "powerpc64"
+        )
+    ))]
     {
         0o100000
     }
     #[cfg(all(
         target_os = "linux",
-        not(any(target_arch = "aarch64", target_arch = "arm"))
+        any(
+            target_arch = "mips",
+            target_arch = "mips64",
+            target_arch = "sparc",
+            target_arch = "sparc64"
+        )
+    ))]
+    {
+        0x20000
+    }
+    #[cfg(all(
+        target_os = "linux",
+        not(any(
+            target_arch = "aarch64",
+            target_arch = "arm",
+            target_arch = "powerpc",
+            target_arch = "powerpc64",
+            target_arch = "mips",
+            target_arch = "mips64",
+            target_arch = "sparc",
+            target_arch = "sparc64"
+        ))
     ))]
     {
         0o400000
@@ -455,7 +525,9 @@ fn load_hf_json_engine(bytes: &[u8], extra_special: Option<&str>) -> Result<Engi
         tokenizer
             .with_truncation(None)
             .map_err(|e| Error::Artifact(e.to_string()))?;
-        Ok(Engine::HuggingFace(Box::new(tokenizer)))
+        Ok(Engine::HuggingFace(Box::new(HfFallbackEngine::new(
+            tokenizer,
+        ))))
     }
     #[cfg(not(feature = "hf-tokenizers"))]
     {
@@ -801,14 +873,11 @@ impl Counter {
             (Engine::WordPiece(wp), SpecialTokens::OrdinaryOnly) => wp.count_ordinary(text),
             (Engine::HfUnigram(uni), SpecialTokens::OrdinaryOnly) => uni.count_ordinary(text),
             #[cfg(feature = "hf-tokenizers")]
-            (Engine::HuggingFace(hf), SpecialTokens::OrdinaryOnly) => {
-                let mut cloned = (**hf).clone();
-                cloned.set_encode_special_tokens(true);
-                cloned
-                    .encode_fast(text, false)
-                    .map_err(|e| Error::Tokenization(e.to_string()))?
-                    .len() as u64
-            }
+            (Engine::HuggingFace(hf), SpecialTokens::OrdinaryOnly) => hf
+                .ordinary_tokenizer()?
+                .encode_fast(text, false)
+                .map_err(|e| Error::Tokenization(e.to_string()))?
+                .len() as u64,
             _ => self.text_tokens(text)?,
         };
         Ok(tokens)
@@ -837,6 +906,7 @@ impl Counter {
             Engine::HfUnigram(uni) => uni.count(text),
             #[cfg(feature = "hf-tokenizers")]
             Engine::HuggingFace(hf) => hf
+                .default
                 .encode_fast(text, false)
                 .map_err(|e| Error::Tokenization(e.to_string()))?
                 .len() as u64,
@@ -1135,6 +1205,7 @@ impl Counter {
         {
             let inputs: Vec<&str> = texts.iter().map(AsRef::as_ref).collect();
             return hf
+                .default
                 .encode_batch_fast(inputs, false)
                 .map(|encs| encs.into_iter().map(|e| e.len() as u64).collect())
                 .map_err(|e| Error::Tokenization(e.to_string()));

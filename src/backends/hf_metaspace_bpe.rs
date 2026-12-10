@@ -79,13 +79,27 @@ impl PrecompiledCharsmap {
         Ok(map)
     }
 
-    /// True when no printable non-space ASCII byte (`0x21..=0x7E`) normalizes to a string
-    /// containing ASCII space `' '` (needed to keep isolated-space parallel splits safe).
-    pub(crate) fn printable_ascii_no_space(&self) -> bool {
+    /// True when no printable non-space ASCII byte (`0x21..=0x7E`) normalizes to `""`,
+    /// whitespace / `'▁'`, or an `lstrip` added-token prefix (needed to keep isolated-space
+    /// parallel/stream splits sound).
+    pub(crate) fn printable_ascii_space_split_safe(
+        &self,
+        blocked_lstrip_ascii: &[bool; 128],
+        has_non_ascii_lstrip: bool,
+    ) -> bool {
         (0x21u8..=0x7eu8).all(|b| {
             let single = [b];
-            self.first_prefix_match(&single)
-                .is_none_or(|norm| !norm.contains(' '))
+            self.first_prefix_match(&single).is_none_or(|norm| {
+                !norm.is_empty()
+                    && !norm.contains(' ')
+                    && !norm.contains('▁')
+                    && !norm.chars().any(char::is_whitespace)
+                    && match norm.as_bytes().first().copied() {
+                        Some(first) if first < 128 => !blocked_lstrip_ascii[first as usize],
+                        Some(_) => !has_non_ascii_lstrip,
+                        None => false,
+                    }
+            })
         })
     }
 
@@ -214,10 +228,18 @@ pub(crate) enum NormStep {
 }
 
 pub(crate) fn apply_norm_steps<'a>(steps: &[NormStep], text: &'a str) -> Cow<'a, str> {
+    apply_norm_steps_tracked(steps, text).0
+}
+
+pub(crate) fn apply_norm_steps_tracked<'a>(
+    steps: &[NormStep],
+    text: &'a str,
+) -> (Cow<'a, str>, bool) {
     if steps.is_empty() || text.is_empty() {
-        return Cow::Borrowed(text);
+        return (Cow::Borrowed(text), false);
     }
     let mut cur: Cow<'a, str> = Cow::Borrowed(text);
+    let mut stripped_leading = false;
     for step in steps {
         match step {
             NormStep::ReplaceString { from, to } => {
@@ -248,11 +270,14 @@ pub(crate) fn apply_norm_steps<'a>(steps: &[NormStep], text: &'a str) -> Cow<'a,
             }
             NormStep::Strip { left, right } => {
                 let s = cur.as_ref();
-                let trimmed = match (*left, *right) {
-                    (true, true) => s.trim(),
-                    (true, false) => s.trim_start(),
-                    (false, true) => s.trim_end(),
-                    (false, false) => s,
+                let left_trimmed = if *left { s.trim_start() } else { s };
+                if left_trimmed.len() != s.len() {
+                    stripped_leading = true;
+                }
+                let trimmed = if *right {
+                    left_trimmed.trim_end()
+                } else {
+                    left_trimmed
                 };
                 if trimmed.len() != s.len() {
                     cur = Cow::Owned(trimmed.to_owned());
@@ -265,7 +290,7 @@ pub(crate) fn apply_norm_steps<'a>(steps: &[NormStep], text: &'a str) -> Cow<'a,
             }
         }
     }
-    cur
+    (cur, stripped_leading)
 }
 
 pub(crate) fn escape_spaces(text: &str) -> String {
@@ -425,7 +450,7 @@ impl MetaspaceBpe {
                 lstrip: at.lstrip,
                 rstrip: at.rstrip,
             };
-            if at.normalized {
+            if at.is_normalized() {
                 let normed = apply_norm_steps(&norm_steps, &at.content);
                 if normed.is_empty() {
                     return Ok(None);
@@ -514,25 +539,26 @@ impl MetaspaceBpe {
 
         let byte_fallback_ids = if parsed.model.byte_fallback.unwrap_or(false) {
             let mut ids = [NONE; 256];
-            let mut all_present = true;
             for (b, slot) in ids.iter_mut().enumerate() {
                 let key = format!("<0x{b:02X}>");
                 if let Some(&id) = parsed.model.vocab.get(&key) {
                     *slot = id;
+                } else if b == 0xC0 || b == 0xC1 || b >= 0xF5 {
+                    // Bytes 0xC0, 0xC1, and 0xF5..=0xFF can never appear in valid UTF-8 (`&str`).
+                    *slot = NONE;
                 } else {
-                    all_present = false;
-                    break;
+                    return Ok(None);
                 }
             }
-            if all_present { Some(ids) } else { None }
+            Some(ids)
         } else {
             None
         };
-        let unk_id = parsed
-            .model
-            .unk_token
-            .as_deref()
-            .and_then(|u| parsed.model.vocab.get(u).copied());
+        let unk_token_str = parsed.model.unk_token.as_deref().filter(|s| !s.is_empty());
+        let unk_id = unk_token_str.and_then(|u| parsed.model.vocab.get(u).copied());
+        if unk_token_str.is_some() && unk_id.is_none() {
+            return Ok(None);
+        }
         let fuse_unk = parsed.model.fuse_unk.unwrap_or(false);
 
         // 5. Build MergeTable and compute exact zero-crossing ▁ and \n boundary flags.
@@ -568,6 +594,11 @@ impl MetaspaceBpe {
                                 && let Some(fb) = decode_byte_fallback(&cbytes[pos - 6..pos])
                             {
                                 sp_cross_prev[fb as usize] = true;
+                            }
+                            if let Some(unk) = unk_token_str
+                                && cbytes[..pos].ends_with(unk.as_bytes())
+                            {
+                                sp_cross_prev = [true; 256];
                             }
                         }
                         pos += 3;
@@ -821,7 +852,7 @@ impl MetaspaceBpe {
     /// uses identity space-replacement (`simple_replace_space`: Gemma 4, Amazon Ergo,
     /// Nemotron-3.5, Breeze-TTS, SOV-Transcribe).
     pub(crate) fn token_spans(&self, text: &str) -> Option<Vec<std::ops::Range<usize>>> {
-        if !self.simple_replace_space {
+        if !self.simple_replace_space || !self.char_ids.contains_key(&'▁') {
             return None;
         }
         if text.is_empty() {
@@ -1239,8 +1270,8 @@ impl MetaspaceBpe {
             });
             return total;
         }
-        let normalized = apply_norm_steps(&self.norm_steps, text);
-        self.count_pretokenized(&normalized, 0)
+        let (normalized, stripped_leading) = apply_norm_steps_tracked(&self.norm_steps, text);
+        self.count_pretokenized(&normalized, usize::from(stripped_leading))
     }
 
     fn count_after_raw(&self, segment: &str, orig_start: usize) -> u64 {
@@ -1254,12 +1285,13 @@ impl MetaspaceBpe {
                 |seg, _| self.count_streaming_plain(seg),
             );
         }
-        let normalized = apply_norm_steps(&self.norm_steps, segment);
+        let (normalized, stripped_leading) = apply_norm_steps_tracked(&self.norm_steps, segment);
         if normalized.is_empty() {
             return 0;
         }
+        let base = orig_start.max(usize::from(stripped_leading));
         AddedMatcher::count_with(self.added_normalized.as_ref(), &normalized, |seg, start| {
-            self.count_pretokenized(seg, orig_start + start)
+            self.count_pretokenized(seg, base + start)
         })
     }
 

@@ -332,7 +332,11 @@ impl Counter {
             let snapped = if start + max_prefix.len() == text.len() {
                 max_prefix
             } else {
-                snap_boundary(max_prefix, options.boundary)
+                snap_boundary(
+                    max_prefix,
+                    options.boundary,
+                    remaining.as_bytes().get(max_prefix.len()).copied(),
+                )
             };
             // The search already counted `max_prefix`; recount only when a boundary snapped it.
             // If shortening un-merges a boundary token and pushes the snapped slice over budget,
@@ -424,7 +428,7 @@ impl Counter {
                     let s = if start + mp.len() == text.len() {
                         mp
                     } else {
-                        snap_boundary(mp, options.boundary)
+                        snap_boundary(mp, options.boundary, bytes.get(start + mp.len()).copied())
                     };
                     let (s, tok) = if s.len() == mp.len() {
                         (mp, mt)
@@ -439,12 +443,15 @@ impl Counter {
                     (s, tok, None)
                 }
             } else if cand_end > start && start_clean && cand_end < text.len() {
-                let snapped = snap_boundary(&text[start..cand_end], options.boundary);
+                let snapped = snap_boundary(
+                    &text[start..cand_end],
+                    options.boundary,
+                    bytes.get(cand_end).copied(),
+                );
                 let end = start + snapped.len();
-                let end_tok = spans[span_cursor..cand_tok]
-                    .binary_search_by_key(&end, |r| r.end)
-                    .ok()
-                    .map(|rel| span_cursor + rel + 1);
+                let rel = spans[span_cursor..cand_tok].partition_point(|r| r.end <= end);
+                let end_tok = (rel > 0 && spans[span_cursor + rel - 1].end == end)
+                    .then_some(span_cursor + rel);
                 let end_clean = nl_isolated
                     && end_tok.is_some()
                     && end > start
@@ -456,7 +463,11 @@ impl Counter {
                 } else if snapped.len() < cand_end - start {
                     let tok = self.text_tokens(snapped)?;
                     if tok <= options.max_tokens {
-                        (snapped, tok, end_tok)
+                        (
+                            snapped,
+                            tok,
+                            end_tok.filter(|&et| (et - span_cursor) as u64 == tok),
+                        )
                     } else {
                         let (mp, mt) =
                             self.fitting_prefix_counted(&text[start..], options.max_tokens)?;
@@ -468,7 +479,11 @@ impl Counter {
                         let s = if start + mp.len() == text.len() {
                             mp
                         } else {
-                            snap_boundary(mp, options.boundary)
+                            snap_boundary(
+                                mp,
+                                options.boundary,
+                                bytes.get(start + mp.len()).copied(),
+                            )
                         };
                         let (s, t) = if s.len() == mp.len() {
                             (mp, mt)
@@ -489,7 +504,11 @@ impl Counter {
                     if tok <= options.max_tokens
                         && self.text_tokens(&text[start..next_end])? > options.max_tokens
                     {
-                        (snapped, tok, Some(cand_tok))
+                        (
+                            snapped,
+                            tok,
+                            ((cand_tok - span_cursor) as u64 == tok).then_some(cand_tok),
+                        )
                     } else {
                         let (mp, mt) =
                             self.fitting_prefix_counted(&text[start..], options.max_tokens)?;
@@ -501,7 +520,11 @@ impl Counter {
                         let s = if start + mp.len() == text.len() {
                             mp
                         } else {
-                            snap_boundary(mp, options.boundary)
+                            snap_boundary(
+                                mp,
+                                options.boundary,
+                                bytes.get(start + mp.len()).copied(),
+                            )
                         };
                         let (s, t) = if s.len() == mp.len() {
                             (mp, mt)
@@ -526,7 +549,7 @@ impl Counter {
                 let s = if start + mp.len() == text.len() {
                     mp
                 } else {
-                    snap_boundary(mp, options.boundary)
+                    snap_boundary(mp, options.boundary, bytes.get(start + mp.len()).copied())
                 };
                 let (s, t) = if s.len() == mp.len() {
                     (mp, mt)
@@ -582,16 +605,15 @@ impl Counter {
     }
 }
 
-fn snap_boundary(prefix: &str, boundary: ChunkBoundary) -> &str {
+fn snap_boundary(prefix: &str, boundary: ChunkBoundary, next_byte: Option<u8>) -> &str {
     if matches!(boundary, ChunkBoundary::Token) {
         return prefix;
     }
     let min_keep = prefix.len() / 2;
     let find_paragraph = || {
-        prefix
-            .rfind("\n\n")
-            .map(|i| i + 2)
-            .filter(|&i| i >= min_keep)
+        let lf = prefix.rfind("\n\n").map(|i| i + 2);
+        let crlf = prefix.rfind("\r\n\r\n").map(|i| i + 4);
+        lf.into_iter().chain(crlf).filter(|&i| i >= min_keep).max()
     };
     let find_line = || prefix.rfind('\n').map(|i| i + 1).filter(|&i| i >= min_keep);
     let find_sentence = || {
@@ -600,7 +622,10 @@ fn snap_boundary(prefix: &str, boundary: ChunkBoundary) -> &str {
         for (i, ch) in prefix.char_indices() {
             if matches!(ch, '.' | '!' | '?') {
                 let after = i + ch.len_utf8();
-                if after >= min_keep && after < bytes.len() && bytes[after].is_ascii_whitespace() {
+                if after < min_keep {
+                    continue;
+                }
+                if after < bytes.len() && bytes[after].is_ascii_whitespace() {
                     let end = if bytes[after] == b'\r'
                         && after + 1 < bytes.len()
                         && bytes[after + 1] == b'\n'
@@ -610,6 +635,9 @@ fn snap_boundary(prefix: &str, boundary: ChunkBoundary) -> &str {
                         after + 1
                     };
                     best = Some(end);
+                } else if after == bytes.len() && next_byte.is_some_and(|b| b.is_ascii_whitespace())
+                {
+                    best = Some(after);
                 }
             }
         }
@@ -706,6 +734,7 @@ impl BatchPlanner {
         }
         let mut batches: Vec<(Batch, u128)> = Vec::new();
         let min_remaining_tokens = indices.last().map_or(0, |&i| tokens[i]);
+        let min_remaining_cost = costs.map_or(0, |arr| arr.iter().copied().min().unwrap_or(0));
         let mut open_ffd: Vec<usize> = Vec::new();
         for index in indices {
             let n = tokens[index];
@@ -744,7 +773,8 @@ impl BatchPlanner {
                 *b_cost += c;
                 if matches!(order, BatchOrder::FirstFitDecreasing)
                     && (batch.items.len() >= self.max_items
-                        || self.max_tokens - batch.tokens < min_remaining_tokens)
+                        || self.max_tokens - batch.tokens < min_remaining_tokens
+                        || max_cost.is_some_and(|cap| cap - *b_cost < min_remaining_cost))
                     && let Some(pos) = open_ffd.iter().position(|&x| x == bi)
                 {
                     open_ffd.remove(pos);
@@ -763,6 +793,7 @@ impl BatchPlanner {
                 if matches!(order, BatchOrder::FirstFitDecreasing)
                     && self.max_items > 1
                     && self.max_tokens - init_tokens >= min_remaining_tokens
+                    && max_cost.is_none_or(|cap| cap - c >= min_remaining_cost)
                 {
                     open_ffd.push(bi);
                 }
@@ -837,68 +868,50 @@ fn build_comparison(
     let non_audio = tokens.saturating_sub(audio_tokens);
     let billed_cache = non_audio.min(options.cache_read_tokens);
     let billed_input = non_audio.saturating_sub(billed_cache);
-    // Try exact modality + cache_read split first; gracefully fall back when a candidate model
-    // lacks dedicated `input_audio` or `cache_read` rates instead of marking it unpriced.
-    let est = counter
-        .estimate_cost(
-            &crate::Usage {
-                input: billed_input,
-                input_audio: audio_tokens,
-                output: options.output_tokens,
-                cache_read: billed_cache,
-                batch: options.batch_pricing,
-                ..Default::default()
-            },
-            options.price_sheet,
-        )
-        .or_else(|_| {
-            if audio_tokens > 0 {
-                counter.estimate_cost(
-                    &crate::Usage {
-                        input: tokens.saturating_sub(tokens.min(options.cache_read_tokens)),
-                        output: options.output_tokens,
-                        cache_read: tokens.min(options.cache_read_tokens),
-                        batch: options.batch_pricing,
-                        ..Default::default()
-                    },
-                    options.price_sheet,
-                )
-            } else {
-                Err(Error::Unsupported(String::new()))
-            }
-        })
-        .or_else(|_| {
-            if billed_cache > 0 {
-                counter.estimate_cost(
-                    &crate::Usage {
-                        input: non_audio,
-                        input_audio: audio_tokens,
-                        output: options.output_tokens,
-                        batch: options.batch_pricing,
-                        ..Default::default()
-                    },
-                    options.price_sheet,
-                )
-            } else {
-                Err(Error::Unsupported(String::new()))
-            }
-        })
-        .or_else(|_| {
-            if audio_tokens > 0 || billed_cache > 0 {
-                counter.estimate_cost(
-                    &crate::Usage {
-                        input: tokens,
-                        output: options.output_tokens,
-                        batch: options.batch_pricing,
-                        ..Default::default()
-                    },
-                    options.price_sheet,
-                )
-            } else {
-                Err(Error::Unsupported(String::new()))
-            }
-        })
-        .ok();
+    // Try exact modality + cache_read split first; gracefully fall back ONLY on `Unsupported`
+    // when a candidate model lacks dedicated `input_audio` or `cache_read` rates, while
+    // propagating `Error::Invalid` (e.g. malformed caller PriceSheet or cost overflow).
+    let try_cost = |usage: &crate::Usage| -> Result<Option<crate::CostEstimate>, Error> {
+        match counter.estimate_cost(usage, options.price_sheet) {
+            Ok(est) => Ok(Some(est)),
+            Err(Error::Unsupported(_)) => Ok(None),
+            Err(e) => Err(e),
+        }
+    };
+    let mut est = try_cost(&crate::Usage {
+        input: billed_input,
+        input_audio: audio_tokens,
+        output: options.output_tokens,
+        cache_read: billed_cache,
+        batch: options.batch_pricing,
+        ..Default::default()
+    })?;
+    if est.is_none() && audio_tokens > 0 {
+        est = try_cost(&crate::Usage {
+            input: billed_input.saturating_add(audio_tokens),
+            output: options.output_tokens,
+            cache_read: billed_cache,
+            batch: options.batch_pricing,
+            ..Default::default()
+        })?;
+    }
+    if est.is_none() && billed_cache > 0 {
+        est = try_cost(&crate::Usage {
+            input: non_audio,
+            input_audio: audio_tokens,
+            output: options.output_tokens,
+            batch: options.batch_pricing,
+            ..Default::default()
+        })?;
+    }
+    if est.is_none() && (audio_tokens > 0 || billed_cache > 0) {
+        est = try_cost(&crate::Usage {
+            input: tokens,
+            output: options.output_tokens,
+            batch: options.batch_pricing,
+            ..Default::default()
+        })?;
+    }
     let numeric_cost = est
         .as_ref()
         .and_then(|c| c.total_trillionths_usd.parse::<u128>().ok());

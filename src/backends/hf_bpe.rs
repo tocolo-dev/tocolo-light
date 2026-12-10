@@ -12,7 +12,7 @@ use crate::backends::bpe::{
     o200k_ascii_next_safe, pack_short_7, scan_right_group3_cached, scan_utf8_fast_path,
     split_case_ascii_next_safe,
 };
-use aho_corasick::{AhoCorasick, Input, MatchKind};
+use aho_corasick::{AhoCorasick, MatchKind};
 use fancy_regex::Regex;
 use rustc_hash::FxHashMap;
 use serde::Deserialize;
@@ -286,14 +286,7 @@ impl AddedMatcher {
             return;
         }
         let bytes = text.as_bytes();
-        let mut search_pos = 0usize;
-        while search_pos < bytes.len() {
-            let Some(m) = self
-                .ac
-                .find(Input::new(bytes).span(search_pos..bytes.len()))
-            else {
-                break;
-            };
+        for m in self.ac.find_iter(bytes) {
             let mut start = m.start();
             let mut stop = m.end();
             let fl = self.flags[m.pattern().as_usize()];
@@ -301,26 +294,28 @@ impl AddedMatcher {
                 let left_ok = start == 0 || !ends_with_word_char(&text[..start]);
                 let right_ok = stop == text.len() || !starts_with_word_char(&text[stop..]);
                 if !left_ok || !right_ok {
-                    search_pos = text.ceil_char_boundary(start + 1);
                     continue;
                 }
             }
             if fl.lstrip {
-                let trimmed_len = cursor + text[cursor..start].trim_end().len();
-                start = trimmed_len;
+                let new_start = text[..start].trim_end().len();
+                start = new_start.max(cursor);
             }
             if fl.rstrip {
                 let ws_len = text[stop..].len() - text[stop..].trim_start().len();
                 stop += ws_len;
             }
-            if start > cursor && !f(false, cursor, start) {
+            if stop <= cursor {
+                continue;
+            }
+            let emit_start = start.max(cursor);
+            if emit_start > cursor && !f(false, cursor, emit_start) {
                 return;
             }
-            if !f(true, start, stop) {
+            if !f(true, emit_start, stop) {
                 return;
             }
             cursor = stop;
-            search_pos = cursor;
         }
         if cursor < text.len() {
             f(false, cursor, text.len());
@@ -353,7 +348,19 @@ impl AddedMatcher {
 
 #[inline]
 fn is_word_char(c: char) -> bool {
-    c.is_alphanumeric() || c == '_'
+    if c.is_ascii() {
+        return c.is_ascii_alphanumeric() || c == '_';
+    }
+    c.is_alphabetic()
+        || matches!(c, '\u{200C}' | '\u{200D}')
+        || matches!(
+            unicode_general_category::get_general_category(c),
+            unicode_general_category::GeneralCategory::NonspacingMark
+                | unicode_general_category::GeneralCategory::SpacingMark
+                | unicode_general_category::GeneralCategory::EnclosingMark
+                | unicode_general_category::GeneralCategory::DecimalNumber
+                | unicode_general_category::GeneralCategory::ConnectorPunctuation
+        )
 }
 
 #[inline]
@@ -478,7 +485,7 @@ impl ByteLevelBpe {
                 lstrip: at.lstrip,
                 rstrip: at.rstrip,
             };
-            if at.normalized {
+            if at.is_normalized() {
                 let normed: Cow<'_, str> = if nfc
                     && !at.content.is_ascii()
                     && is_nfc_quick(at.content.chars()) != IsNormalized::Yes
@@ -612,6 +619,7 @@ impl ByteLevelBpe {
         };
 
         let mut has_nl_safe_split = false;
+        let mut digits_isolated = false;
         let stages_nl_safe = !stages.is_empty()
             && stages.iter().all(|s| match s {
                 PreTokStage::Split { fast_ascii, .. } => {
@@ -619,7 +627,14 @@ impl ByteLevelBpe {
                     has_nl_safe_split |= ok;
                     ok
                 }
-                _ => true,
+                PreTokStage::Digits { .. }
+                | PreTokStage::DigitsUpTo3 { .. }
+                | PreTokStage::RightGroupDecimal { .. } => {
+                    digits_isolated = true;
+                    true
+                }
+                PreTokStage::LeadingDecimalMod3 | PreTokStage::LeadingDecimal3 => digits_isolated,
+                PreTokStage::NonAsciiRun { .. } => true,
             })
             && has_nl_safe_split;
         let added_nl_safe = raw_entries
@@ -1827,7 +1842,16 @@ pub(crate) struct RawAddedToken {
     #[serde(default)]
     pub(crate) rstrip: bool,
     #[serde(default)]
-    pub(crate) normalized: bool,
+    pub(crate) normalized: Option<bool>,
+    #[serde(default)]
+    pub(crate) special: bool,
+}
+
+impl RawAddedToken {
+    #[inline]
+    pub(crate) fn is_normalized(&self) -> bool {
+        self.normalized.unwrap_or(!self.special)
+    }
 }
 
 #[derive(Deserialize)]

@@ -9,6 +9,14 @@ use serde::Deserialize;
 struct Tekken {
     config: TekkenConfig,
     vocab: Vec<TekkenEntry>,
+    #[serde(default)]
+    special_tokens: Vec<TekkenSpecial>,
+}
+
+#[derive(Deserialize)]
+struct TekkenSpecial {
+    rank: u32,
+    token_str: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -38,6 +46,7 @@ fn insert(ranks: &mut Ranks, token: &str, rank: u32) -> Result<(), Error> {
 
 pub(crate) fn load(bytes: &[u8], pin: &Artifact) -> Result<CoreBPE, Error> {
     let mut ranks = Ranks::default();
+    let mut specials = FxHashMap::default();
     let pattern = if pin.format.as_deref() == Some("tekken") {
         let file: Tekken =
             serde_json::from_slice(bytes).map_err(|e| Error::Artifact(e.to_string()))?;
@@ -56,10 +65,20 @@ pub(crate) fn load(bytes: &[u8], pin: &Artifact) -> Result<CoreBPE, Error> {
             }
             insert(&mut ranks, &token.token_bytes, token.rank)?;
         }
+        for sp in file.special_tokens {
+            if let Some(tok) = sp.token_str
+                && !tok.is_empty()
+            {
+                specials.insert(tok, sp.rank);
+            }
+        }
         file.config.pattern
     } else {
         let text = std::str::from_utf8(bytes).map_err(|e| Error::Artifact(e.to_string()))?;
         for line in text.lines() {
+            if line.is_empty() {
+                continue;
+            }
             let (token, rank) = line
                 .split_once(' ')
                 .ok_or_else(|| Error::Artifact("invalid BPE rank line".into()))?;
@@ -72,7 +91,6 @@ pub(crate) fn load(bytes: &[u8], pin: &Artifact) -> Result<CoreBPE, Error> {
             .clone()
             .ok_or_else(|| Error::Artifact("missing BPE pattern".into()))?
     };
-    let mut specials = FxHashMap::default();
     if pin.chunking.as_deref() == Some("dashscope") {
         let markers = ["<|endoftext|>", "<|im_start|>", "<|im_end|>"];
         for (i, marker) in markers

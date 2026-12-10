@@ -1,4 +1,9 @@
-//! Incremental O(N) streaming token counter for live assistant output chunks (SSE deltas).
+//! Incremental streaming token counter for live assistant output chunks (SSE deltas).
+//!
+//! Runs in amortized `O(N)` total work on engines with proven zero-crossing flush seams
+//! (`o200k`/`cl100k`, HF ByteLevel/Metaspace BPE, WordPiece, SentencePiece BPE, Claude,
+//! HF Unigram). Engines without flush seams (or long seam-free runs) retain the tail
+//! buffer and recount it on each push (`O(N²)` worst case).
 use crate::{CostEstimate, Count, Counter, Error, PriceSheet, Usage};
 
 /// Flush threshold for the boundary-preserving tail buffer.
@@ -80,11 +85,13 @@ impl StreamState {
             }
             if completed_len == 0 {
                 // Still an incomplete valid prefix (e.g. byte-by-byte multi-byte scalar).
+                // Validate/compute current token count before mutating state so errors stay atomic.
+                let total = self.tokens(counter)?;
                 self.pending_utf8 = scratch;
                 self.pending_utf8_len = plen as u8;
                 self.total_bytes = self.total_bytes.saturating_add(bytes.len() as u64);
                 self.chunk_count = self.chunk_count.saturating_add(1);
-                return self.tokens(counter);
+                return Ok(total);
             }
         }
 
@@ -144,14 +151,13 @@ impl StreamState {
             return self.tokens(counter);
         }
         let old_tail_len = self.tail.len();
-        let old_confirmed = self.confirmed_tokens;
-        let old_has_flushed = self.has_flushed;
-        let old_scan_pos = self.last_seam_scan_pos;
         let old_cached = self.cached_total;
 
         self.tail.push_str(delta);
         self.cached_total = None;
-        let mut did_flush = false;
+
+        let mut flush_plan: Option<(usize, u64)> = None;
+        let mut new_scan_pos = self.last_seam_scan_pos;
 
         if self.tail.len() >= FLUSH_THRESHOLD_BYTES && self.tail.len() > KEEP_TAIL_BYTES {
             let max_cut = self
@@ -161,39 +167,55 @@ impl StreamState {
             if let Some(cut) = counter.find_stream_flush_cut(&self.tail, min_cut, max_cut) {
                 match counter.count_stream_segment(&self.tail[..cut], !self.has_flushed, false) {
                     Ok(seg_tokens) => {
-                        self.confirmed_tokens = self.confirmed_tokens.saturating_add(seg_tokens);
-                        self.tail.drain(..cut);
-                        self.has_flushed = true;
-                        did_flush = true;
-                        self.last_seam_scan_pos = 0;
+                        flush_plan = Some((cut, seg_tokens));
                     }
                     Err(e) => {
                         self.tail.truncate(old_tail_len);
-                        self.confirmed_tokens = old_confirmed;
-                        self.has_flushed = old_has_flushed;
-                        self.last_seam_scan_pos = old_scan_pos;
                         self.cached_total = old_cached;
                         return Err(e);
                     }
                 }
             } else {
-                self.last_seam_scan_pos = max_cut;
+                new_scan_pos = max_cut;
             }
         }
-        let total = match self.compute_tokens(counter) {
-            Ok(t) => t,
-            Err(e) => {
-                // Only roll back tail if we did not flush during this push; once drained,
-                // old_tail_len no longer refers to a valid prefix of self.tail.
-                if !did_flush {
-                    self.tail.truncate(old_tail_len);
-                    self.confirmed_tokens = old_confirmed;
-                    self.last_seam_scan_pos = old_scan_pos;
-                    self.cached_total = old_cached;
-                }
-                return Err(e);
+
+        // Compute the post-push total BEFORE mutating confirmed_tokens / tail / has_flushed so
+        // any error leaves StreamState 100% unchanged.
+        let total = match flush_plan {
+            Some((cut, seg_tokens)) => {
+                let pending = if cut < self.tail.len() {
+                    match counter.count_stream_segment(&self.tail[cut..], false, true) {
+                        Ok(n) => n,
+                        Err(e) => {
+                            self.tail.truncate(old_tail_len);
+                            self.cached_total = old_cached;
+                            return Err(e);
+                        }
+                    }
+                } else {
+                    0
+                };
+                let next_confirmed = self.confirmed_tokens.saturating_add(seg_tokens);
+                self.confirmed_tokens = next_confirmed;
+                self.tail.drain(..cut);
+                self.has_flushed = true;
+                self.last_seam_scan_pos = 0;
+                next_confirmed.saturating_add(pending)
             }
+            None => match self.compute_tokens(counter) {
+                Ok(t) => {
+                    self.last_seam_scan_pos = new_scan_pos;
+                    t
+                }
+                Err(e) => {
+                    self.tail.truncate(old_tail_len);
+                    self.cached_total = old_cached;
+                    return Err(e);
+                }
+            },
         };
+
         if account_stats {
             self.total_bytes = self.total_bytes.saturating_add(delta.len() as u64);
             self.chunk_count = self.chunk_count.saturating_add(1);

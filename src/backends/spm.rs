@@ -87,6 +87,9 @@ impl PieceTable {
         let mut nl_isolated = true;
 
         for (id, p) in pieces.iter().enumerate() {
+            if p.kind == PieceType::Unused {
+                continue;
+            }
             let bytes = p.piece.as_bytes();
             let mut idx = hash_bytes(bytes) & mask;
             let mut duplicate = false;
@@ -364,10 +367,7 @@ impl Processor {
         let sp = SentencePieceProcessor::from_serialized_model(bytes)
             .map_err(|e| Error::Artifact(e.to_string()))?;
         let pieces = sp.model().pieces();
-        if pieces
-            .iter()
-            .any(|p| p.kind == PieceType::Unused || !p.score.is_finite())
-        {
+        if pieces.iter().any(|p| !p.score.is_finite()) {
             return Err(Error::Artifact(
                 "unsupported SentencePiece vocabulary".into(),
             ));
@@ -622,6 +622,12 @@ impl Processor {
     /// Count tokens treating user-defined / control pieces as ordinary literal text.
     pub(crate) fn count_ordinary(&self, text: &str) -> Result<u64, Error> {
         let Some(table) = &self.bpe_table else {
+            if self.user_pieces.is_some() {
+                return Err(Error::Unsupported(
+                    "SpecialTokens::OrdinaryOnly is not supported for SentencePiece Unigram models with user-defined pieces"
+                        .into(),
+                ));
+            }
             return self.count(text);
         };
         if text.is_empty() {
@@ -823,7 +829,7 @@ impl Processor {
         let Some(table) = &self.bpe_table else {
             return Ok(None);
         };
-        if !self.identity_spaces || !self.user_pieces_streamable {
+        if !self.identity_spaces || !self.user_pieces_streamable || !table.contains(SP_BYTES) {
             return Ok(None);
         }
         if text.is_empty() {

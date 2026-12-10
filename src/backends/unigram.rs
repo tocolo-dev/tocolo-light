@@ -4,7 +4,8 @@ use crate::Error;
 use crate::backends::SP_BYTES;
 use crate::backends::hf_bpe::{AddedFlags, AddedMatcher, PieceSet, RawAddedToken};
 use crate::backends::hf_metaspace_bpe::{
-    NormStep, PrependScheme, RawNorm, apply_norm_steps, escape_spaces, parse_norm_steps,
+    NormStep, PrependScheme, RawNorm, apply_norm_steps, apply_norm_steps_tracked, escape_spaces,
+    parse_norm_steps,
 };
 use serde::Deserialize;
 use std::borrow::Cow;
@@ -204,7 +205,7 @@ impl HfUnigram {
                 lstrip: at.lstrip,
                 rstrip: at.rstrip,
             };
-            if at.normalized {
+            if at.is_normalized() {
                 let normed = apply_norm_steps(&norm_steps, &at.content);
                 if normed.is_empty() {
                     return Ok(None);
@@ -229,12 +230,16 @@ impl HfUnigram {
         let trie = ByteTrie::build(&parsed.model.vocab);
 
         let mut added_lstrip_ascii = [false; 128];
+        let mut has_non_ascii_lstrip = false;
         for (s, fl) in raw_entries.iter().chain(norm_entries.iter()) {
             if fl.lstrip
                 && let Some(&b) = s.as_bytes().first()
-                && b < 128
             {
-                added_lstrip_ascii[b as usize] = true;
+                if b < 128 {
+                    added_lstrip_ascii[b as usize] = true;
+                } else {
+                    has_non_ascii_lstrip = true;
+                }
             }
         }
         let added_safe = raw_entries
@@ -262,9 +267,22 @@ impl HfUnigram {
             )
             && norm_steps.iter().all(|s| match s {
                 NormStep::Strip { .. } | NormStep::Prepend(_) => false,
-                NormStep::ReplaceString { from, to } => !from.contains(' ') && !to.contains(' '),
+                NormStep::ReplaceString { from, to } => {
+                    !from.contains(' ')
+                        && !to.is_empty()
+                        && !to.contains(' ')
+                        && !to.contains('▁')
+                        && !to.chars().any(char::is_whitespace)
+                        && match to.as_bytes().first().copied() {
+                            Some(first) if first < 128 => !added_lstrip_ascii[first as usize],
+                            Some(_) => !has_non_ascii_lstrip,
+                            None => false,
+                        }
+                }
                 NormStep::ReplaceRegex { regex, to } => regex.as_str() == " {2,}" && to == " ",
-                NormStep::Precompiled(map) => map.printable_ascii_no_space(),
+                NormStep::Precompiled(map) => {
+                    map.printable_ascii_space_split_safe(&added_lstrip_ascii, has_non_ascii_lstrip)
+                }
             });
 
         let mut model = Self {
@@ -389,20 +407,21 @@ impl HfUnigram {
         if text.is_empty() {
             return 0;
         }
-        let normalized = apply_norm_steps(&self.norm_steps, text);
-        self.count_pretokenized(&normalized, 0)
+        let (normalized, stripped_leading) = apply_norm_steps_tracked(&self.norm_steps, text);
+        self.count_pretokenized(&normalized, usize::from(stripped_leading))
     }
 
     fn count_after_raw(&self, segment: &str, orig_start: usize) -> u64 {
         if segment.is_empty() {
             return 0;
         }
-        let normalized = apply_norm_steps(&self.norm_steps, segment);
+        let (normalized, stripped_leading) = apply_norm_steps_tracked(&self.norm_steps, segment);
         if normalized.is_empty() {
             return 0;
         }
+        let base = orig_start.max(usize::from(stripped_leading));
         AddedMatcher::count_with(self.added_normalized.as_ref(), &normalized, |seg, start| {
-            self.count_pretokenized(seg, orig_start + start)
+            self.count_pretokenized(seg, base + start)
         })
     }
 

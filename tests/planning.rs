@@ -2425,7 +2425,7 @@ fn pre_v2_wave1_safety_and_parser_regressions() {
         .is_err()
     );
 
-    // 4. AddedMatcher single_word rejection must not skip overlapping added tokens ("bc" inside "xabc").
+    // 4. AddedMatcher matches HF tokenizers-0.22.2 LeftmostLongest find_iter semantics on single_word rejection.
     let overlap_json = serde_json::json!({
         "version": "1.0",
         "added_tokens": [
@@ -2442,8 +2442,10 @@ fn pre_v2_wave1_safety_and_parser_regressions() {
         overlap_json.as_bytes(),
     )
     .unwrap();
-    // "xabc" -> "▁", "x", "a", "<bc>" = 4 tokens (if "bc" were skipped it would be 5: "▁","x","a","b","c")
-    assert_eq!(overlap.text_tokens("xabc").unwrap(), 4);
+    // HF tokenizers LeftmostLongest `find_iter` matches "ab" at 1..3, discards it via single_word,
+    // and advances past 3 -> "▁","x","a","b","c" = 5 tokens; standalone "x bc" matches "<bc>" = 4 tokens.
+    assert_eq!(overlap.text_tokens("xabc").unwrap(), 5);
+    assert_eq!(overlap.text_tokens("x bc").unwrap(), 4);
 
     // 5. SampleOptions::window_bytes upper bound must reject huge values.
     let huge_win = SampleOptions {
@@ -2602,5 +2604,220 @@ fn pre_v2_wave2_api_traits_and_generics() {
             .unwrap()
             .audio
             .is_some()
+    );
+}
+
+#[test]
+fn marathon_wave_b_core_engine_regressions() {
+    // 1. WordPiece Greek Final_Sigma + AddedMatcher Unicode \w (`\p{M}` vs `\p{No}`) + omitted `normalized`.
+    let wp_json = r###"{
+        "version": "1.0",
+        "added_tokens": [
+            {"id": 5, "content": "e", "single_word": true, "lstrip": false, "rstrip": false, "special": false},
+            {"id": 6, "content": "a", "single_word": true, "lstrip": false, "rstrip": false, "special": false}
+        ],
+        "normalizer": {"type": "BertNormalizer", "clean_text": true, "handle_chinese_chars": true, "strip_accents": false, "lowercase": true},
+        "pre_tokenizer": {"type": "BertPreTokenizer"},
+        "model": {
+            "type": "WordPiece",
+            "unk_token": "[UNK]",
+            "continuing_subword_prefix": "##",
+            "max_input_chars_per_word": 100,
+            "vocab": {"[UNK]": 0, "a": 1, "##σ": 2, "e": 3, "½": 4, "##\u0301": 7}
+        }
+    }"###;
+    let wp = Counter::from_tokenizer_bytes(
+        "wp-sigma",
+        lexcount::CustomFormat::HuggingFaceJson,
+        wp_json.as_bytes(),
+    )
+    .unwrap();
+    // Greek final Sigma maps to U+03C3 ('σ'), not final sigma U+03C2 ('ς') -> "a" + "##σ" = 2 tokens.
+    assert_eq!(wp.text_tokens("aΣ").unwrap(), 2);
+    // `½` is `\p{No}` (not `\w`), so single_word "a" matches before `½` -> "a" (added) + "½" = 2 tokens.
+    assert_eq!(wp.text_tokens("a½").unwrap(), 2);
+    // Combining acute `\u{0301}` IS `\p{M}` (in `\w`), so single_word "e" does NOT match before `\u{0301}`;
+    // falls through to WordPiece -> "e" + "##\u{0301}" = 2 tokens (same count, verify no panic/divergence).
+    assert_eq!(wp.text_tokens("e\u{0301}").unwrap(), 2);
+
+    // 2. .tiktoken blank lines and Tekken special_tokens under AllowAll.
+    let tiktoken_blank = b"\naGVsbG8= 0\n\nIHdvcmxk 1\n\n";
+    let custom_tik = Counter::from_tokenizer_bytes(
+        "blank-lines",
+        lexcount::CustomFormat::Tiktoken {
+            pattern: r"\s*\S+".into(),
+        },
+        tiktoken_blank,
+    )
+    .unwrap();
+    assert_eq!(custom_tik.text_tokens("hello world").unwrap(), 2);
+
+    let tekken_json = r#"{
+        "config": {
+            "default_vocab_size": 3,
+            "default_num_special_tokens": 1,
+            "pattern": "\\s*\\S+"
+        },
+        "vocab": [
+            {"rank": 0, "token_bytes": "aGVsbG8="},
+            {"rank": 1, "token_bytes": "IHdvcmxk"}
+        ],
+        "special_tokens": [
+            {"rank": 2, "token_str": "[INST]"}
+        ]
+    }"#;
+    let tekken = Counter::from_tokenizer_bytes(
+        "tekken-special",
+        lexcount::CustomFormat::Tekken,
+        tekken_json.as_bytes(),
+    )
+    .unwrap();
+    assert_eq!(
+        tekken
+            .text_tokens_with_special("hello[INST] world", lexcount::SpecialTokens::AllowAll)
+            .unwrap(),
+        3
+    );
+
+    // 3. HfUnigram deleting printable ASCII must NOT diverge under streaming / parallel.
+    let uni_json = r#"{
+        "version": "1.0",
+        "added_tokens": [],
+        "normalizer": {
+            "type": "Sequence",
+            "normalizers": [
+                {"type": "Replace", "pattern": {"String": "x"}, "content": ""},
+                {"type": "Replace", "pattern": {"Regex": " {2,}"}, "content": " "}
+            ]
+        },
+        "pre_tokenizer": {"type": "Metaspace", "replacement": "▁", "prepend_scheme": "always", "split": true},
+        "model": {
+            "type": "Unigram",
+            "unk_id": 0,
+            "vocab": [["<unk>", 0.0], ["▁", -1.0], ["▁y", -0.5], ["y", -1.5]]
+        }
+    }"#;
+    let uni = Counter::from_tokenizer_bytes(
+        "uni-del",
+        lexcount::CustomFormat::HuggingFaceJson,
+        uni_json.as_bytes(),
+    )
+    .unwrap();
+    let payload = "  x y".repeat(250);
+    let exact_uni = uni.text_tokens(&payload).unwrap();
+    let mut s = uni.stream();
+    for chunk in payload.as_bytes().chunks(13) {
+        s.push(std::str::from_utf8(chunk).unwrap()).unwrap();
+    }
+    assert_eq!(s.finish().unwrap().tokens, exact_uni);
+
+    // 4. MetaspaceBpe Strip { left: true } + PrependScheme::First.
+    let ms_strip = r#"{
+        "version": "1.0",
+        "added_tokens": [],
+        "normalizer": {"type": "Strip", "strip_left": true, "strip_right": false},
+        "pre_tokenizer": {"type": "Metaspace", "replacement": "▁", "prepend_scheme": "first", "split": true},
+        "model": {
+            "type": "BPE",
+            "unk_token": "<unk>",
+            "vocab": {"<unk>": 0, "▁": 1, "a": 2},
+            "merges": []
+        }
+    }"#;
+    let ms = Counter::from_tokenizer_bytes(
+        "ms-strip",
+        lexcount::CustomFormat::HuggingFaceJson,
+        ms_strip.as_bytes(),
+    )
+    .unwrap();
+    // Leading spaces were stripped from byte 0, so orig_start > 0 and First must NOT prepend `▁`.
+    assert_eq!(ms.text_tokens("   a").unwrap(), 1);
+    assert_eq!(ms.text_tokens("a").unwrap(), 2);
+
+    // 5. estimate_sampled rejects max_strata == 0 and max_strata < min_strata, and never returns
+    //    bogus 0.00% CI when max_sample_fraction == 1.0 on heterogeneous text.
+    let gpt = Counter::new("gpt-4o", Options::default()).unwrap();
+    assert!(
+        gpt.estimate_sampled(
+            "hello world",
+            lexcount::SampleOptions {
+                max_strata: 0,
+                ..Default::default()
+            }
+        )
+        .is_err()
+    );
+    assert!(
+        gpt.estimate_sampled(
+            "hello world",
+            lexcount::SampleOptions {
+                min_strata: 32,
+                max_strata: 16,
+                ..Default::default()
+            }
+        )
+        .is_err()
+    );
+    let mut hetero = String::with_capacity(200_000);
+    for i in 0..4000 {
+        if i % 2 == 0 {
+            hetero.push_str("The quick brown fox jumps over the lazy dog.\n");
+        } else {
+            hetero.push_str("0xDEADBEEF,123456789,日本語テスト,🚀🧪✨\n");
+        }
+    }
+    let est = gpt
+        .estimate_sampled(
+            &hetero,
+            lexcount::SampleOptions {
+                max_sample_fraction: 1.0,
+                max_relative_error: 0.0001,
+                min_strata: 4,
+                max_strata: 64,
+                window_bytes: 1024,
+            },
+        )
+        .unwrap();
+    assert!(est.sampled_bytes < est.total_bytes);
+    assert!(
+        est.relative_error_95 > 0.0,
+        "unsampled doc must not report 0.00% CI: {est:?}"
+    );
+
+    // 6. snap_boundary CRLF paragraph & end-of-prefix sentence endings.
+    let crlf_text = "Alpha beta gamma delta.\r\n\r\nEpsilon zeta eta theta.\r\n\r\nIota kappa.";
+    let crlf_chunks = gpt
+        .chunk_with(
+            crlf_text,
+            lexcount::ChunkOptions {
+                max_tokens: 10,
+                overlap_tokens: 0,
+                boundary: lexcount::ChunkBoundary::Paragraph,
+            },
+        )
+        .unwrap();
+    assert!(
+        crlf_chunks[0].text.ends_with("\r\n\r\n"),
+        "expected CRLF paragraph snap, got {:?}",
+        crlf_chunks[0].text
+    );
+
+    // 7. compare_text propagates Error::Invalid on invalid caller PriceSheet (batch_discount_bps > 10000).
+    let bad_sheet = lexcount::PriceSheet::from_json(
+        r#"{"source":"bad","models":{"gpt-4o":{"input":2500000,"output":10000000,"batch_discount_bps":20000}}}"#,
+    )
+    .unwrap();
+    let err = lexcount::compare_text(
+        std::slice::from_ref(&gpt),
+        "hello world",
+        lexcount::CompareOptions {
+            batch_pricing: true,
+            price_sheet: Some(&bad_sheet),
+            ..Default::default()
+        },
+    );
+    assert!(
+        matches!(err, Err(lexcount::Error::Invalid(_))),
+        "expected Invalid error propagation, got {err:?}"
     );
 }

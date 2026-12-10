@@ -64,11 +64,38 @@ fn open_cache_regular_nofollow(path: &Path) -> io::Result<fs::File> {
             target_os = "dragonfly"
         ))]
         const O_NOFOLLOW: i32 = 0x0100;
-        #[cfg(all(target_os = "linux", any(target_arch = "aarch64", target_arch = "arm")))]
+        #[cfg(all(
+            target_os = "linux",
+            any(
+                target_arch = "aarch64",
+                target_arch = "arm",
+                target_arch = "powerpc",
+                target_arch = "powerpc64"
+            )
+        ))]
         const O_NOFOLLOW: i32 = 0o100000;
         #[cfg(all(
             target_os = "linux",
-            not(any(target_arch = "aarch64", target_arch = "arm"))
+            any(
+                target_arch = "mips",
+                target_arch = "mips64",
+                target_arch = "sparc",
+                target_arch = "sparc64"
+            )
+        ))]
+        const O_NOFOLLOW: i32 = 0x20000;
+        #[cfg(all(
+            target_os = "linux",
+            not(any(
+                target_arch = "aarch64",
+                target_arch = "arm",
+                target_arch = "powerpc",
+                target_arch = "powerpc64",
+                target_arch = "mips",
+                target_arch = "mips64",
+                target_arch = "sparc",
+                target_arch = "sparc64"
+            ))
         ))]
         const O_NOFOLLOW: i32 = 0o400000;
         #[cfg(not(any(

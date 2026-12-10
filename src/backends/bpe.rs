@@ -645,16 +645,37 @@ impl CoreBPE {
             }
             AsciiFastPath::None => {}
         }
-        let mut out = Vec::with_capacity(text.len() / 3 + 4);
-        for mat in self.regex.find_iter(text) {
-            let Ok(m) = mat else {
-                break;
-            };
-            let piece = m.as_str().as_bytes();
-            if let Some(rank) = self.table.get(piece) {
-                out.push(rank);
-            } else {
-                self.merge_encode(piece, &mut out);
+        let bytes = text.as_bytes();
+        let mut pos = 0usize;
+        let mut out = Vec::with_capacity(bytes.len() / 3 + 4);
+        while pos < bytes.len() {
+            match self.regex.find_from_pos(text, pos) {
+                Ok(Some(m)) => {
+                    let start = m.start();
+                    let end = m.end();
+                    if end > start {
+                        let piece = &bytes[start..end];
+                        if let Some(rank) = self.table.get(piece) {
+                            out.push(rank);
+                        } else {
+                            self.merge_encode(piece, &mut out);
+                        }
+                        pos = end;
+                    } else {
+                        pos = text.ceil_char_boundary(start.max(pos) + 1);
+                    }
+                }
+                Ok(None) => break,
+                Err(_) => {
+                    let next = text.ceil_char_boundary(pos + 1);
+                    let piece = &bytes[pos..next];
+                    if let Some(rank) = self.table.get(piece) {
+                        out.push(rank);
+                    } else {
+                        self.merge_encode(piece, &mut out);
+                    }
+                    pos = next;
+                }
             }
         }
         out
