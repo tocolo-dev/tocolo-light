@@ -28,7 +28,7 @@ cargo test --locked --features cli,ffi,parallel
 
 - [ ] `cargo fmt --check` passes cleanly.
 - [ ] `cargo clippy --locked --all-targets --features cli,ffi,parallel -- -D warnings` passes with zero warnings.
-- [ ] `cargo check --locked --no-default-features --lib` and `cargo check --locked --target wasm32-unknown-unknown --no-default-features --features wasm` both pass.
+- [ ] `cargo check --locked --no-default-features --lib`, `cargo check --locked --target wasm32-unknown-unknown --no-default-features --features wasm`, and `cargo check --locked --target wasm32-unknown-unknown --no-default-features --features wasm-slim` all pass.
 - [ ] Unit and integration tests cover new behavior and bug fixes (`cargo test --locked --features cli,ffi,parallel`).
 - [ ] If adding or changing an FFI operation, update `src/ffi.rs`, `bindings/include/lexcount.h` (and its Go/Swift copies), language bindings, `src/wasm.rs`, and cross-language smoke tests.
 - [ ] If changing user-facing documentation or catalog stats in `README.md`, keep `docs/i18n/README.*.md` and `llms.txt` consistent and ensure all relative markdown links resolve.

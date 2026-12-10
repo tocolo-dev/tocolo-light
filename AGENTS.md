@@ -7,7 +7,7 @@ This file provides a compact, authoritative map of **Lexcount** so AI agents and
 1. **Zero network calls on the counting path**: `Counter` and `CounterPool` never open sockets, require API keys, or download tokenizers at count time. Network downloads live strictly in the CLI (`src/cache_cli.rs`, gated by `--features cli`) and opt-in cache helper modules (`lexcount.cache`, `lexcount-native/cache`).
 2. **Epistemic honesty (`Quality`)**: Every count reports `Quality::Exact`, `Quality::Formula`, or `Quality::Estimate` plus a descriptive `method` string. `Options { exact_text: true, .. }` MUST fail rather than silently falling back to a proxy or dated-snapshot alias.
 3. **Strict artifact integrity**: Corrupt or length/SHA-256-mismatched cached artifacts MUST return `Error::Artifact` and never silently degrade to a proxy.
-4. **Pure-Rust & WASM portability**: Default features (`fs`, `media`, `portable-spm`, `bundled-openai`) must compile without CMake or a C++ compiler and handle all 160 pinned Hugging Face `tokenizer.json` repos natively (`hf-tokenizers` is strictly opt-in). `wasm32-unknown-unknown --no-default-features --features wasm` and `wasm-slim` must always compile with zero warnings (gate filesystem code with `#[cfg(feature = "fs")]`).
+4. **Pure-Rust & WASM portability**: Default features (`fs`, `media`, `portable-spm`, `bundled-openai`) must compile without CMake or a C++ compiler and handle all 160 pinned `tokenizer.json` artifacts natively (`hf-tokenizers` is strictly opt-in). `wasm32-unknown-unknown --no-default-features --features wasm` and `wasm-slim` must always compile with zero warnings (gate filesystem code with `#[cfg(feature = "fs")]`).
 5. **Cross-language API symmetry**: Prefer explicit `*_bytes` / `*_file` pairs (`image_bytes`/`image_file`, `wav_bytes`/`wav_file`, `audio_bytes`/`audio_file`, `pdf_bytes`/`pdf_file`) across Rust, Python, Node/TS, and WASM. Keep `bindings/include/lexcount.h` (and its self-contained copies at `bindings/go/lexcount.h` and `bindings/swift/Sources/CLexcount/lexcount.h`), `src/ffi.rs`, `bindings/python/lexcount/__init__.py` + `__init__.pyi`, `bindings/node/index.js` + `index.d.ts`, `bindings/cpp/lexcount.hpp`, `bindings/swift/`, `bindings/ruby/`, `bindings/go/`, and `src/wasm.rs` in sync.
 
 ## 2. Repository Map
@@ -21,14 +21,14 @@ This file provides a compact, authoritative map of **Lexcount** so AI agents and
 | `src/budget.rs` | `ModelLimits`, `ContextCheck`, `fits()`, incremental `truncate()`, `chunks()`, `chunk_with()`, `BatchPlanner`, `compare_text`, `compare_request` |
 | `src/estimate.rs` | High-bandwidth low-energy 32B-halo / telescoping-left-halo stratified sampling (`estimate_sampled`, `pread`-based `estimate_file_sampled`, `lower_bound_95`/`upper_bound_95`) & confidence-gated `check_context_sampled` |
 | `src/pricing.rs` | Exact-precision `PriceSheet`, `Rates`, `Usage`, `CostEstimate` (batch discounts + long-context tiers) |
-| `src/stream.rs` | `StreamCounter` — O(N) incremental SSE output token & cost counter |
+| `src/stream.rs` | `StreamCounter` & `OwnedStreamCounter` — O(N) incremental SSE output token & cost counters |
 | `src/media.rs` | Image formulas (`Vision`), native PDFs (`PdfRule` + `scanned_warning`), `Counter::video()` |
 | `src/audio.rs` | Audio formulas (`AudioMethod`), opt-in `audio_resampled()`, pure-Rust WAV/FLAC/OGG-Opus/MP3 header probing |
 | `src/backends/` | Pure-Rust tokenizer backends + shared `find_parallel_splits`: `bpe.rs` (OpenAI + verified ASCII scanners), `hf_bpe.rs` (native ByteLevel `tokenizer.json`), `hf_metaspace_bpe.rs` (native Metaspace BPE with raw-space indexing), `wordpiece.rs`, `unigram.rs`, `claude/`, `claude_legacy/`, `spm.rs` (pure-Rust SentencePiece + protobuf normalizer reader), `ranked.rs` (Tekken/tiktoken/Kimi/DashScope), `inkling.rs`, `grok.rs`, `gemini4.rs`, `nova.rs` |
 | `src/ffi.rs` & `bindings/include/lexcount.h` | Uniform `lexcount_v2_*` C ABI (`#[cfg(feature = "ffi")]`) |
 | `src/wasm.rs` | `wasm-bindgen` exports (`#[cfg(all(any(feature = "wasm", feature = "wasm-slim"), target_arch = "wasm32"))]`) |
 | `src/main.rs`, `src/cache_cli.rs`, `src/dir_cli.rs` | CLI entrypoint, offline cache (`status`, `install`, `install-provider`, `verify`, `prune`, `bundle`, `import`), and `.gitignore`-aware parallel `count-dir` (`#[cfg(feature = "cli")]`) |
-| `data/` | `models.json`, `artifacts.json`, `pricing.json`, `text_mappings.json`, `featured_models.json`, `kimi_k2_controls.json` |
+| `data/` | `models.json`, `artifacts.json`, `pricing.json`, `pricing_overrides.json`, `text_mappings.json`, `featured_models.json`, `kimi_k2_controls.json` |
 | `bindings/` | `include/lexcount.h` (C), `cpp/lexcount.hpp` (C++17), `python/` (`ctypes` + `.pyi` + `lexcount.cache`), `node/` (`koffi` + `.d.ts` + `lexcount-native/cache`), `swift/` (SwiftPM), `ruby/` (`Fiddle` gem), `go/` (cgo module `v2`) |
 | `scripts/` | Production tooling (`build_catalog.py`, `build_site_data.py`, `build_readme_charts.py`, `package_native.py`, `package_wasm.py`, `calibrate.py`, `fetch_tokenizer.py`, `model_inventory.py`, `validate_live.py`) + historical eval scripts in `scripts/eval/` |
 | `docs/` | Core guides (`application.md`, `architecture.md`, `coverage.md`, `models.md`, `verification.md`), translations in `docs/i18n/`, model studies in `docs/studies/`, raw JSON measurements in `docs/evidence/` |
@@ -76,12 +76,12 @@ fossil-mcp dead-code src
 
 Note on expected benign findings:
 - `src/pool.rs` `send_sync`: intentional compile-time `Send + Sync` assertion inside `const _: fn()`.
-- `src/ffi.rs` `de_u128`, `de_u128_vec`, `into_u128`: invoked by `serde(deserialize_with = ...)`.
+- `src/ffi.rs` `de_u128`, `de_u128_vec`: invoked by `serde(deserialize_with = ...)`.
 - `src/backends/hf_bpe.rs` / `hf_metaspace_bpe.rs` local `Sym`: function-local linked-list node structs inside `merge_large_*_spans`.
 - `src/backends/claude_legacy/ctok_v3.bin.zst`: embedded Claude v3 vocabulary data, not a temporary file.
 
 ## 5. Adding a New Model or Capability
 
-- **New catalog model**: Update `data/artifacts.json` (pinned commit, exact `bytes`, `sha256`, `license`) and `data/featured_models.json` or `data/text_mappings.json`, then regenerate `data/models.json` and `data/pricing.json` via `python3 scripts/build_catalog.py <models-dev-api.json>`.
+- **New catalog model**: Update `data/artifacts.json` (pinned commit, exact `bytes`, `sha256`, `license`) and `data/featured_models.json`, `data/pricing_overrides.json`, or `data/text_mappings.json`, then regenerate `data/models.json` and `data/pricing.json` via `python3 scripts/build_catalog.py <models-dev-api.json>`, `docs/models.md` via `python3 scripts/model_inventory.py`, and `site/data.json` via `python3 scripts/build_site_data.py`.
 - **New FFI operation**: Add the request/method in `src/ffi.rs` (and `bindings/include/lexcount.h` if adding a C symbol), mirror it in `bindings/python/lexcount/__init__.py` + `__init__.pyi`, `bindings/node/index.js` + `index.d.ts`, `bindings/cpp/lexcount.hpp`, `bindings/swift/`, `bindings/ruby/`, `bindings/go/`, and `src/wasm.rs`, and add assertions in `tests/planning.rs`, `tests/native_python.py`, and `tests/native_node.mjs`.
 - **Documentation updates**: When updating top-level capabilities, CLI commands, or numbers in `README.md`, keep `docs/i18n/README.{zh-CN,ja,es,fr,ko}.md` and `llms.txt` in sync and run the CI local markdown link & doc-parity checks.
