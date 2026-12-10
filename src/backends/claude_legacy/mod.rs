@@ -33,7 +33,7 @@ pub(crate) fn count(text: &str) -> u64 {
     normalize::stream_norm(&norm, &params, text.starts_with(' '), |chunk| {
         tiler.push(chunk)
     });
-    u64::from(tiler.finish()) + u64::from(VOCAB.ladder_tail_cost(tail, 2))
+    tiler.finish() + VOCAB.ladder_tail_cost(tail, 2)
 }
 
 /// Count an interior slice of a larger document without prompt-start `frame_bow` absorption
@@ -49,7 +49,7 @@ pub(crate) fn count_interior(text: &str) -> u64 {
     let norm = normalize::nfc(&text, params.fold_quotes);
     let mut tiler = VOCAB.tiler();
     normalize::stream_norm(&norm, &params, false, |chunk| tiler.push(chunk));
-    u64::from(tiler.finish())
+    tiler.finish()
 }
 
 /// True when `pos` sits at a proven zero-crossing `<ascii-alnum>\n<ascii-letter>` boundary
@@ -90,7 +90,7 @@ pub(crate) fn count_stream_chunk(text: &str, is_first: bool, is_last: bool) -> u
     normalize::stream_norm(&norm, &params, is_first && text.starts_with(' '), |chunk| {
         tiler.push(chunk)
     });
-    u64::from(tiler.finish()) + u64::from(VOCAB.ladder_tail_cost(tail, 2))
+    tiler.finish() + VOCAB.ladder_tail_cost(tail, 2)
 }
 
 pub(crate) fn message_count(text: &str) -> u64 {

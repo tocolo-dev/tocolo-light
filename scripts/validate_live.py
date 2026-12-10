@@ -31,8 +31,18 @@ from pathlib import Path
 from lexcount import Counter, model_info
 
 
+_MAX_RESPONSE_BYTES = 4 * 1024 * 1024
+_MAX_ERROR_PREVIEW_BYTES = 4096
+_MAX_API_KEY_BYTES = 8192
+
+
 class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
     """Enforce HTTPS-only redirects and strip auth headers across host changes."""
+
+    max_redirections = 5
+
+    if not hasattr(urllib.request.HTTPRedirectHandler, "http_error_308"):
+        http_error_308 = urllib.request.HTTPRedirectHandler.http_error_307
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         new_req = super().redirect_request(req, fp, code, msg, headers, newurl)
@@ -94,6 +104,17 @@ DEFAULT_PROBES = [
 ]
 
 
+def _require_api_key(env_name: str) -> str:
+    key = os.environ.get(env_name)
+    if not key:
+        raise RuntimeError(f"{env_name} is required")
+    if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in key):
+        raise RuntimeError(f"{env_name} must not contain control characters")
+    if len(key.encode("utf-8")) > _MAX_API_KEY_BYTES:
+        raise RuntimeError(f"{env_name} exceeds {_MAX_API_KEY_BYTES} bytes")
+    return key
+
+
 def http_json(url: str, payload: dict, headers: dict) -> dict:
     if not url.startswith("https://"):
         raise ValueError(f"refusing non-HTTPS URL: {url}")
@@ -102,10 +123,13 @@ def http_json(url: str, payload: dict, headers: dict) -> dict:
     opener = urllib.request.build_opener(_SafeRedirectHandler())
     try:
         with opener.open(req, timeout=30) as resp:
-            return json.loads(resp.read().decode("utf-8"))
+            raw = resp.read(_MAX_RESPONSE_BYTES + 1)
+            if len(raw) > _MAX_RESPONSE_BYTES:
+                raise RuntimeError(f"response from {url.split('?', 1)[0]} exceeded {_MAX_RESPONSE_BYTES} bytes")
+            return json.loads(raw.decode("utf-8"))
     except urllib.error.HTTPError as e:
         safe_url = url.split("?", 1)[0]
-        detail = e.read().decode("utf-8", errors="replace")[:400]
+        detail = e.read(_MAX_ERROR_PREVIEW_BYTES).decode("utf-8", errors="replace")[:400]
         raise RuntimeError(f"HTTP {e.code} from {safe_url}: {detail}") from e
 
 
@@ -182,9 +206,7 @@ def estimate_local(counter: Counter, provider: str, model: str, probe: dict) -> 
 
 def call_live(provider: str, model: str, probe: dict) -> int:
     if provider == "anthropic":
-        key = os.environ.get("ANTHROPIC_API_KEY")
-        if not key:
-            raise RuntimeError("ANTHROPIC_API_KEY is required")
+        key = _require_api_key("ANTHROPIC_API_KEY")
         resp = http_json(
             "https://api.anthropic.com/v1/messages/count_tokens",
             to_anthropic_payload(probe, model),
@@ -193,9 +215,7 @@ def call_live(provider: str, model: str, probe: dict) -> int:
         return int(resp["input_tokens"])
 
     if provider == "gemini":
-        key = os.environ.get("GEMINI_API_KEY")
-        if not key:
-            raise RuntimeError("GEMINI_API_KEY is required")
+        key = _require_api_key("GEMINI_API_KEY")
         gemini_model = model.removeprefix("google/").removeprefix("models/")
         encoded_model = urllib.parse.quote(gemini_model, safe="")
         resp = http_json(
@@ -205,9 +225,7 @@ def call_live(provider: str, model: str, probe: dict) -> int:
         )
         return int(resp["totalTokens"])
 
-    key = os.environ.get("OPENROUTER_API_KEY")
-    if not key:
-        raise RuntimeError("OPENROUTER_API_KEY is required")
+    key = _require_api_key("OPENROUTER_API_KEY")
     payload = to_openai_chat(probe, model)
     payload["max_tokens"] = 1
     payload["temperature"] = 0

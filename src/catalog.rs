@@ -285,7 +285,7 @@ fn provider_matches(prefix: &str, catalog_provider: &str) -> bool {
         "minimax" | "minimaxai" => "minimax",
         "meta" | "meta-llama" | "meta-models" => "meta",
         "amazon" | "amazon-bedrock" | "amazon-fmr" => "amazon",
-        "google" | "vertex" => "google",
+        "google" | "gemini" | "vertex" => "google",
         "moonshot" | "moonshotai" => "moonshotai",
         "liquid" | "liquidai" => "liquidai",
         "ibm" | "ibm-granite" => "ibm-granite",

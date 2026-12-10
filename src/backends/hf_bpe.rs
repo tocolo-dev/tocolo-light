@@ -800,44 +800,38 @@ impl ByteLevelBpe {
             out.push(base..base + n);
             return;
         }
-        const NONE: u32 = u32::MAX;
+        const NONE_IDX: usize = usize::MAX;
         struct Sym {
             id: u32,
-            start: u32,
-            end: u32,
-            prev: u32,
-            next: u32,
+            start: usize,
+            end: usize,
+            prev: usize,
+            next: usize,
             alive: bool,
         }
         let mut syms = Vec::with_capacity(n);
         for (i, &b) in bytes.iter().enumerate() {
-            let idx = i as u32;
             syms.push(Sym {
                 id: self.byte_ids[b as usize],
-                start: idx,
-                end: idx + 1,
-                prev: idx.wrapping_sub(1),
-                next: if i + 1 < n { idx + 1 } else { NONE },
+                start: i,
+                end: i + 1,
+                prev: i.wrapping_sub(1),
+                next: if i + 1 < n { i + 1 } else { NONE_IDX },
                 alive: true,
             });
         }
-        let mut heap: BinaryHeap<Reverse<(u32, u32, u32)>> = BinaryHeap::with_capacity(n);
+        let mut heap: BinaryHeap<Reverse<(u32, usize, u32)>> = BinaryHeap::with_capacity(n);
         for i in 0..n - 1 {
             if let Some((rank, mid)) = self.merges.get(syms[i].id, syms[i + 1].id) {
-                heap.push(Reverse((rank, i as u32, mid)));
+                heap.push(Reverse((rank, i, mid)));
             }
         }
-        while let Some(Reverse((pop_rank, pos, new_id))) = heap.pop() {
-            let p = pos as usize;
+        while let Some(Reverse((pop_rank, p, new_id))) = heap.pop() {
             if !syms[p].alive {
                 continue;
             }
-            let next_pos = syms[p].next;
-            if next_pos == NONE {
-                continue;
-            }
-            let np = next_pos as usize;
-            if !syms[np].alive {
+            let np = syms[p].next;
+            if np == NONE_IDX || !syms[np].alive {
                 continue;
             }
             if self
@@ -852,25 +846,25 @@ impl ByteLevelBpe {
             syms[np].alive = false;
             let after = syms[np].next;
             syms[p].next = after;
-            if after != NONE {
-                syms[after as usize].prev = pos;
+            if after != NONE_IDX {
+                syms[after].prev = p;
             }
             let prev = syms[p].prev;
-            if prev != NONE
-                && let Some((rank, mid)) = self.merges.get(syms[prev as usize].id, new_id)
+            if prev != NONE_IDX
+                && let Some((rank, mid)) = self.merges.get(syms[prev].id, new_id)
             {
                 heap.push(Reverse((rank, prev, mid)));
             }
-            if after != NONE
-                && let Some((rank, mid)) = self.merges.get(new_id, syms[after as usize].id)
+            if after != NONE_IDX
+                && let Some((rank, mid)) = self.merges.get(new_id, syms[after].id)
             {
-                heap.push(Reverse((rank, pos, mid)));
+                heap.push(Reverse((rank, p, mid)));
             }
         }
-        let mut idx = 0u32;
-        while idx != NONE {
-            let s = &syms[idx as usize];
-            out.push(base + s.start as usize..base + s.end as usize);
+        let mut idx = 0usize;
+        while idx != NONE_IDX {
+            let s = &syms[idx];
+            out.push(base + s.start..base + s.end);
             idx = s.next;
         }
     }
@@ -1209,45 +1203,39 @@ impl ByteLevelBpe {
 
 /// Heap-based BPE merge counter shared by `ByteLevelBpe` and `MetaspaceBpe` for pieces > 64 symbols.
 pub(crate) fn merge_large_ids(merges: &MergeTable, initial: &[u32]) -> usize {
-    const NONE: u32 = u32::MAX;
+    const NONE_IDX: usize = usize::MAX;
     let n = initial.len();
     if n <= 1 {
         return n;
     }
     struct HeapSym {
         id: u32,
-        prev: u32,
-        next: u32,
+        prev: usize,
+        next: usize,
         alive: bool,
     }
     let mut syms = Vec::with_capacity(n);
     for (i, &id) in initial.iter().enumerate() {
-        let idx = i as u32;
         syms.push(HeapSym {
             id,
-            prev: idx.wrapping_sub(1),
-            next: if i + 1 < n { idx + 1 } else { NONE },
+            prev: i.wrapping_sub(1),
+            next: if i + 1 < n { i + 1 } else { NONE_IDX },
             alive: true,
         });
     }
-    let mut heap: BinaryHeap<Reverse<(u32, u32, u32)>> = BinaryHeap::with_capacity(n);
+    let mut heap: BinaryHeap<Reverse<(u32, usize, u32)>> = BinaryHeap::with_capacity(n);
     for i in 0..n - 1 {
         if let Some((rank, mid)) = merges.get(syms[i].id, syms[i + 1].id) {
-            heap.push(Reverse((rank, i as u32, mid)));
+            heap.push(Reverse((rank, i, mid)));
         }
     }
     let mut count = n;
-    while let Some(Reverse((pop_rank, pos, new_id))) = heap.pop() {
-        let p = pos as usize;
+    while let Some(Reverse((pop_rank, p, new_id))) = heap.pop() {
         if !syms[p].alive {
             continue;
         }
-        let next_pos = syms[p].next;
-        if next_pos == NONE {
-            continue;
-        }
-        let np = next_pos as usize;
-        if !syms[np].alive {
+        let np = syms[p].next;
+        if np == NONE_IDX || !syms[np].alive {
             continue;
         }
         if merges
@@ -1260,20 +1248,20 @@ pub(crate) fn merge_large_ids(merges: &MergeTable, initial: &[u32]) -> usize {
         syms[np].alive = false;
         let after = syms[np].next;
         syms[p].next = after;
-        if after != NONE {
-            syms[after as usize].prev = pos;
+        if after != NONE_IDX {
+            syms[after].prev = p;
         }
         count -= 1;
         let prev = syms[p].prev;
-        if prev != NONE
-            && let Some((rank, mid)) = merges.get(syms[prev as usize].id, new_id)
+        if prev != NONE_IDX
+            && let Some((rank, mid)) = merges.get(syms[prev].id, new_id)
         {
             heap.push(Reverse((rank, prev, mid)));
         }
-        if after != NONE
-            && let Some((rank, mid)) = merges.get(new_id, syms[after as usize].id)
+        if after != NONE_IDX
+            && let Some((rank, mid)) = merges.get(new_id, syms[after].id)
         {
-            heap.push(Reverse((rank, pos, mid)));
+            heap.push(Reverse((rank, p, mid)));
         }
     }
     count

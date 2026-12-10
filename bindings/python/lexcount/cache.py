@@ -11,9 +11,11 @@ import argparse
 import hashlib
 import json
 import os
+import shutil
 import stat
 import struct
 import tempfile
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -26,6 +28,9 @@ _BUNDLE_MAGIC = b"LXCB0001"
 _HF_PREFIX = "https://huggingface.co/"
 _TEMP_PREFIX = ".lexcount-tmp-"
 _CHUNK_SIZE = 65_536
+_MAX_HF_TOKEN_BYTES = 8192
+_TOTAL_DOWNLOAD_TIMEOUT_SECS = 120.0
+_STALE_TEMP_SECS = 3600.0
 
 
 class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
@@ -75,7 +80,12 @@ def _resolve_pin(model: str, *, library=None) -> tuple[str, str, dict[str, Any]]
 
 
 def _verify_file(path: Path, expected_bytes: int, expected_sha256: str) -> bool:
-    flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
+    flags = (
+        os.O_RDONLY
+        | getattr(os, "O_BINARY", 0)
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_NONBLOCK", 0)
+    )
     try:
         lstat = os.lstat(path)
         if not stat.S_ISREG(lstat.st_mode) or lstat.st_size != expected_bytes:
@@ -148,6 +158,8 @@ def _stream_into_temp(
     expected_bytes: int,
     expected_sha256: str,
     repo: str,
+    *,
+    deadline: float | None = None,
 ) -> str:
     fd, tmp_name = tempfile.mkstemp(dir=cache_path, prefix=_TEMP_PREFIX)
     fd_owned = True
@@ -158,6 +170,8 @@ def _stream_into_temp(
         fd_owned = False
         with out:
             while True:
+                if deadline is not None and time.monotonic() > deadline:
+                    raise TimeoutError(f"download timed out for {repo}")
                 to_read = min(_CHUNK_SIZE, expected_bytes - total + 1)
                 chunk = reader.read(to_read)
                 if not chunk:
@@ -212,15 +226,27 @@ def install(
 
     if file is not None:
         src = Path(file)
-        st = src.stat()
-        if not stat.S_ISREG(st.st_mode):
-            raise ValueError(f"artifact source is not a regular file: {src}")
-        if st.st_size != pin["bytes"]:
-            raise ValueError(
-                f"length mismatch for {repo}: expected {pin['bytes']} bytes, got {st.st_size}"
-            )
-        with open(src, "rb") as reader:
-            tmp_name = _stream_into_temp(reader, cache_path, pin["bytes"], pin["sha256"], repo)
+        flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NONBLOCK", 0)
+        src_fd = os.open(src, flags)
+        src_fd_owned = True
+        try:
+            st = os.fstat(src_fd)
+            if not stat.S_ISREG(st.st_mode):
+                raise ValueError(f"artifact source is not a regular file: {src}")
+            if st.st_size != pin["bytes"]:
+                raise ValueError(
+                    f"length mismatch for {repo}: expected {pin['bytes']} bytes, got {st.st_size}"
+                )
+            reader = os.fdopen(src_fd, "rb")
+            src_fd_owned = False
+            with reader:
+                tmp_name = _stream_into_temp(reader, cache_path, pin["bytes"], pin["sha256"], repo)
+        finally:
+            if src_fd_owned:
+                try:
+                    os.close(src_fd)
+                except OSError:
+                    pass
     else:
         url = _artifact_download_url(repo, pin)
         if not url:
@@ -234,11 +260,21 @@ def install(
         if auth and url.startswith(_HF_PREFIX):
             if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in auth):
                 raise ValueError("HF_TOKEN must not contain control characters")
+            if len(auth.encode("utf-8")) > _MAX_HF_TOKEN_BYTES:
+                raise ValueError(f"HF_TOKEN exceeds {_MAX_HF_TOKEN_BYTES} bytes")
             headers["Authorization"] = f"Bearer {auth}"
         req = urllib.request.Request(url, headers=headers)
         opener = urllib.request.build_opener(_SafeRedirectHandler())
+        deadline = time.monotonic() + _TOTAL_DOWNLOAD_TIMEOUT_SECS
         with opener.open(req, timeout=60) as resp:
-            tmp_name = _stream_into_temp(resp, cache_path, pin["bytes"], pin["sha256"], repo)
+            tmp_name = _stream_into_temp(
+                resp,
+                cache_path,
+                pin["bytes"],
+                pin["sha256"],
+                repo,
+                deadline=deadline,
+            )
 
     try:
         _atomic_replace(tmp_name, dest, pin["bytes"], pin["sha256"])
@@ -258,13 +294,17 @@ def verify(cache_dir: str | os.PathLike[str], *, library=None) -> dict[str, Any]
     verified, corrupt, orphaned = [], [], []
     if cache_path.is_dir():
         for entry in sorted(cache_path.iterdir()):
+            if entry.name.startswith(_TEMP_PREFIX):
+                continue
             try:
                 st = os.lstat(entry)
             except OSError:
                 continue
-            if (not stat.S_ISREG(st.st_mode) and not stat.S_ISLNK(st.st_mode)) or entry.name.startswith(_TEMP_PREFIX):
-                continue
             match = by_sha.get(entry.name)
+            if not stat.S_ISREG(st.st_mode) and not stat.S_ISLNK(st.st_mode):
+                if match is not None:
+                    corrupt.append({"artifact": match[0], "path": str(entry)})
+                continue
             if match is None:
                 orphaned.append(str(entry))
             else:
@@ -284,19 +324,37 @@ def verify(cache_dir: str | os.PathLike[str], *, library=None) -> dict[str, Any]
 
 
 def prune(cache_dir: str | os.PathLike[str], *, library=None) -> dict[str, Any]:
-    """Remove corrupt and orphaned files from `cache_dir`."""
+    """Remove corrupt, orphaned, and stale temporary files from `cache_dir`."""
     cache_path = Path(cache_dir)
     by_sha = {pin["sha256"]: (repo, pin) for repo, pin in artifacts(library=library).items()}
     removed = []
+    now = time.time()
     if cache_path.is_dir():
         for entry in sorted(cache_path.iterdir()):
             try:
                 st = os.lstat(entry)
             except OSError:
                 continue
-            if (not stat.S_ISREG(st.st_mode) and not stat.S_ISLNK(st.st_mode)) or entry.name.startswith(_TEMP_PREFIX):
+            if entry.name.startswith(_TEMP_PREFIX):
+                if (
+                    (stat.S_ISREG(st.st_mode) or stat.S_ISLNK(st.st_mode))
+                    and (now - st.st_mtime) >= _STALE_TEMP_SECS
+                ):
+                    try:
+                        entry.unlink()
+                        removed.append(str(entry))
+                    except (FileNotFoundError, IsADirectoryError):
+                        pass
                 continue
             match = by_sha.get(entry.name)
+            if not stat.S_ISREG(st.st_mode) and not stat.S_ISLNK(st.st_mode):
+                if match is not None and stat.S_ISDIR(st.st_mode):
+                    try:
+                        shutil.rmtree(entry)
+                        removed.append(str(entry))
+                    except FileNotFoundError:
+                        pass
+                continue
             should_remove = match is None or stat.S_ISLNK(st.st_mode) or not _verify_file(
                 entry, match[1]["bytes"], match[1]["sha256"]
             )
@@ -334,7 +392,21 @@ def import_bundle(
     staged: list[tuple[str, str, int, str]] = []
     seen: set[str] = set()
     try:
-        with open(bundle_path, "rb") as reader:
+        in_flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NONBLOCK", 0)
+        in_fd = os.open(bundle_path, in_flags)
+        in_fd_owned = True
+        try:
+            if not stat.S_ISREG(os.fstat(in_fd).st_mode):
+                raise ValueError(f"bundle path is not a regular file: {bundle_path}")
+            reader = os.fdopen(in_fd, "rb")
+            in_fd_owned = False
+        finally:
+            if in_fd_owned:
+                try:
+                    os.close(in_fd)
+                except OSError:
+                    pass
+        with reader:
             header = reader.read(12)
             if len(header) < 12 or header[:8] != _BUNDLE_MAGIC:
                 raise ValueError("invalid Lexcount bundle header")

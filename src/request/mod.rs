@@ -331,7 +331,14 @@ pub(crate) fn strip_mime_params(mime: &str) -> String {
 }
 
 pub(crate) fn decode_base64_relaxed(raw: &str) -> Result<Vec<u8>, Error> {
+    const MAX_BASE64_INPUT_BYTES: usize = 140 * 1024 * 1024;
     let trimmed = raw.trim();
+    if trimmed.len() > MAX_BASE64_INPUT_BYTES {
+        return Err(Error::Invalid(format!(
+            "base64 payload exceeds maximum supported size of {} MiB",
+            MAX_BASE64_INPUT_BYTES / (1024 * 1024)
+        )));
+    }
     if trimmed.bytes().any(|b| b.is_ascii_whitespace()) {
         let compact: Vec<u8> = trimmed
             .bytes()

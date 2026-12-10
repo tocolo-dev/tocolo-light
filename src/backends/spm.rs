@@ -870,7 +870,7 @@ impl Processor {
                         cursor,
                         &mut was_unknown,
                         &mut out,
-                    );
+                    )?;
                 }
                 let piece = &raw_bytes[m.start()..m.end()];
                 let unknown = !(self.user_pieces_known || table.contains(piece));
@@ -893,7 +893,7 @@ impl Processor {
                 cursor,
                 &mut was_unknown,
                 &mut out,
-            );
+            )?;
         }
         Ok(Some(out))
     }
@@ -905,7 +905,8 @@ impl Processor {
         base: usize,
         was_unknown: &mut bool,
         out: &mut Vec<std::ops::Range<usize>>,
-    ) {
+    ) -> Result<(), Error> {
+        let mut err: Option<Error> = None;
         visit_special_runs(
             span,
             self.user_sp_runs,
@@ -918,19 +919,26 @@ impl Processor {
                     let sub = &span[rs..re];
                     let sub_base = base + rs;
                     for_each_streaming_raw_chunk(table, sub, |s, e| {
-                        self.push_raw_chunk_spans(
+                        if let Err(e) = self.push_raw_chunk_spans(
                             table,
                             &sub[s..e],
                             sub_base + s,
                             was_unknown,
                             out,
-                        );
+                        ) {
+                            err = Some(e);
+                            return false;
+                        }
                         true
                     });
                 }
-                true
+                err.is_none()
             },
         );
+        if let Some(e) = err {
+            return Err(e);
+        }
+        Ok(())
     }
 
     fn push_raw_chunk_spans(
@@ -940,16 +948,16 @@ impl Processor {
         base: usize,
         was_unknown: &mut bool,
         out: &mut Vec<std::ops::Range<usize>>,
-    ) {
+    ) -> Result<(), Error> {
         let bytes = raw.as_bytes();
         if bytes.is_empty() {
-            return;
+            return Ok(());
         }
         if bytes.len() == 1 && bytes[0] < 128 && bytes[0] != b' ' {
             if table.ascii_known[bytes[0] as usize] {
                 *was_unknown = false;
                 out.push(base..base + 1);
-                return;
+                return Ok(());
             }
         } else if bytes.len() <= VERIFIED_SINGLE_MAX_BYTES
             && table
@@ -959,7 +967,7 @@ impl Processor {
         {
             *was_unknown = false;
             out.push(base..base + bytes.len());
-            return;
+            return Ok(());
         }
 
         // Build normalized bytes + parallel raw byte boundaries for each character.
@@ -971,8 +979,7 @@ impl Processor {
         let mut norm_pos = 0usize;
         for (raw_off, ch) in raw.char_indices() {
             if len == SMALL_CHUNK_MAX_CHARS {
-                self.push_large_chunk_spans(table, raw, norm_bytes, base, was_unknown, out);
-                return;
+                return self.push_large_chunk_spans(table, raw, norm_bytes, base, was_unknown, out);
             }
             norm_starts[len] = norm_pos as u32;
             raw_starts[len] = base + raw_off;
@@ -980,7 +987,7 @@ impl Processor {
             len += 1;
         }
         if len == 0 {
-            return;
+            return Ok(());
         }
         norm_starts[len] = norm_bytes.len() as u32;
         raw_starts[len] = base + raw.len();
@@ -996,7 +1003,7 @@ impl Processor {
                 was_unknown,
                 out,
             );
-            return;
+            return Ok(());
         }
 
         let mut merged = [false; SMALL_CHUNK_MAX_CHARS];
@@ -1060,6 +1067,7 @@ impl Processor {
                 out,
             );
         }
+        Ok(())
     }
 
     fn push_large_chunk_spans(
@@ -1070,7 +1078,12 @@ impl Processor {
         base: usize,
         was_unknown: &mut bool,
         out: &mut Vec<std::ops::Range<usize>>,
-    ) {
+    ) -> Result<(), Error> {
+        if norm_bytes.len() >= NONE as usize {
+            return Err(Error::Invalid(
+                "normalized chunk exceeds SentencePiece 4 GiB limit".into(),
+            ));
+        }
         struct SpanSym {
             start: u32,
             end: u32,
@@ -1097,7 +1110,7 @@ impl Processor {
             norm_pos += nlen;
         }
         let Some(last) = symbols.last_mut() else {
-            return;
+            return Ok(());
         };
         last.next = NONE;
 
@@ -1168,6 +1181,7 @@ impl Processor {
             );
             idx = s.next;
         }
+        Ok(())
     }
 
     fn count_streaming_top_serial(&self, table: &PieceTable, text: &str) -> Result<u64, Error> {

@@ -713,9 +713,9 @@ const fn prev_char_start(out: &[u8], at: usize) -> usize {
 struct Stream<F: FnMut(&[u8])> {
     out: Vec<u8>,
     /// Stream bytes already handed to `sink`.
-    flushed: usize,
+    flushed: u64,
     /// Stream offset just past the last seam-dropped space's ⟨bow⟩.
-    guard: usize,
+    guard: u64,
     sink: F,
 }
 
@@ -742,7 +742,7 @@ impl<F: FnMut(&[u8])> Stream<F> {
         let seam = case_at >= 3
             && out[case_at - 1] == b' '
             && out[case_at - 2] == EOW
-            && self.flushed + prev_char_start(out, case_at - 2) >= self.guard;
+            && self.flushed + prev_char_start(out, case_at - 2) as u64 >= self.guard;
         if seam {
             // Drop the space, sliding this run's case markers down over it.
             out.copy_within(case_at.., case_at - 1);
@@ -750,7 +750,7 @@ impl<F: FnMut(&[u8])> Stream<F> {
         }
         out.push(BOW);
         if seam {
-            self.guard = self.flushed + out.len();
+            self.guard = self.flushed + out.len() as u64;
         }
     }
 
@@ -763,7 +763,7 @@ impl<F: FnMut(&[u8])> Stream<F> {
         (self.sink)(&self.out);
         let k = body.len() - Self::KEEP;
         (self.sink)(&body[..k]);
-        self.flushed += self.out.len() + k;
+        self.flushed += (self.out.len() + k) as u64;
         self.out.clear();
         self.out.extend_from_slice(&body[k..]);
     }
@@ -807,7 +807,7 @@ impl<F: FnMut(&[u8])> Stream<F> {
             let k = self.out.len() - Self::KEEP;
             (self.sink)(&self.out[..k]);
             self.out.drain(..k);
-            self.flushed += k;
+            self.flushed += k as u64;
         }
     }
 }

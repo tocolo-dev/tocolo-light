@@ -1177,43 +1177,38 @@ impl MetaspaceBpe {
             out.push(initial_spans[0].0..initial_spans[0].1);
             return;
         }
+        const NONE_IDX: usize = usize::MAX;
         struct Sym {
             id: u32,
             start: usize,
             end: usize,
-            prev: u32,
-            next: u32,
+            prev: usize,
+            next: usize,
             alive: bool,
         }
         let mut syms = Vec::with_capacity(n);
         for (i, (&id, &(s, e))) in initial.iter().zip(initial_spans).enumerate() {
-            let idx = i as u32;
             syms.push(Sym {
                 id,
                 start: s,
                 end: e,
-                prev: idx.wrapping_sub(1),
-                next: if i + 1 < n { idx + 1 } else { NONE },
+                prev: i.wrapping_sub(1),
+                next: if i + 1 < n { i + 1 } else { NONE_IDX },
                 alive: true,
             });
         }
-        let mut heap: BinaryHeap<Reverse<(u32, u32, u32)>> = BinaryHeap::with_capacity(n);
+        let mut heap: BinaryHeap<Reverse<(u32, usize, u32)>> = BinaryHeap::with_capacity(n);
         for i in 0..n - 1 {
             if let Some((rank, mid)) = self.merges.get(syms[i].id, syms[i + 1].id) {
-                heap.push(Reverse((rank, i as u32, mid)));
+                heap.push(Reverse((rank, i, mid)));
             }
         }
-        while let Some(Reverse((pop_rank, pos, new_id))) = heap.pop() {
-            let p = pos as usize;
+        while let Some(Reverse((pop_rank, p, new_id))) = heap.pop() {
             if !syms[p].alive {
                 continue;
             }
-            let next_pos = syms[p].next;
-            if next_pos == NONE {
-                continue;
-            }
-            let np = next_pos as usize;
-            if !syms[np].alive {
+            let np = syms[p].next;
+            if np == NONE_IDX || !syms[np].alive {
                 continue;
             }
             if self
@@ -1228,24 +1223,24 @@ impl MetaspaceBpe {
             syms[np].alive = false;
             let after = syms[np].next;
             syms[p].next = after;
-            if after != NONE {
-                syms[after as usize].prev = pos;
+            if after != NONE_IDX {
+                syms[after].prev = p;
             }
             let prev = syms[p].prev;
-            if prev != NONE
-                && let Some((rank, mid)) = self.merges.get(syms[prev as usize].id, new_id)
+            if prev != NONE_IDX
+                && let Some((rank, mid)) = self.merges.get(syms[prev].id, new_id)
             {
                 heap.push(Reverse((rank, prev, mid)));
             }
-            if after != NONE
-                && let Some((rank, mid)) = self.merges.get(new_id, syms[after as usize].id)
+            if after != NONE_IDX
+                && let Some((rank, mid)) = self.merges.get(new_id, syms[after].id)
             {
-                heap.push(Reverse((rank, pos, mid)));
+                heap.push(Reverse((rank, p, mid)));
             }
         }
-        let mut cur = 0u32;
-        while cur != NONE {
-            let sym = &syms[cur as usize];
+        let mut cur = 0usize;
+        while cur != NONE_IDX {
+            let sym = &syms[cur];
             out.push(sym.start..sym.end);
             cur = sym.next;
         }

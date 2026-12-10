@@ -476,7 +476,7 @@ impl Counter {
         let scaled_milli = fps * 1000.0;
         let is_exact_milli = scaled_milli.is_finite()
             && (1.0..=1e15).contains(&scaled_milli)
-            && (scaled_milli - scaled_milli.round()).abs() <= 1e-9 * scaled_milli;
+            && (scaled_milli - scaled_milli.round()).abs() <= 1e-12 * scaled_milli;
         let frames = if duration_ms == 0 {
             0u64
         } else if fps.fract() == 0.0 && fps <= u64::MAX as f64 {

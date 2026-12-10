@@ -683,40 +683,52 @@ fn count_mistral(
     let single_overhead = crate::catalog::observed_user_frame(&counter.model)
         .map(|f| f.overhead)
         .unwrap_or(fixed_tokens);
-    breakdown.framing += single_overhead.saturating_sub(2).max(1);
+    add_tokens(
+        &mut breakdown.framing,
+        single_overhead.saturating_sub(2).max(1),
+    )?;
     if let Some(sys) = &request.system {
-        breakdown.framing += 2; // [SYSTEM_PROMPT] ... [/SYSTEM_PROMPT]
+        add_tokens(&mut breakdown.framing, 2)?; // [SYSTEM_PROMPT] ... [/SYSTEM_PROMPT]
         for p in sys {
             count_part(counter, p, &mut breakdown, &mut warnings)?;
         }
     }
     for msg in &request.messages {
-        breakdown.framing += match msg.role {
-            Role::System | Role::Developer => 2,
-            Role::User => 2,      // [INST] ... [/INST]
-            Role::Assistant => 1, // EOS
-            Role::Tool => 2,      // [TOOL_RESULTS] ... [/TOOL_RESULTS]
-        };
+        add_tokens(
+            &mut breakdown.framing,
+            match msg.role {
+                Role::System | Role::Developer => 2,
+                Role::User => 2,      // [INST] ... [/INST]
+                Role::Assistant => 1, // EOS
+                Role::Tool => 2,      // [TOOL_RESULTS] ... [/TOOL_RESULTS]
+            },
+        )?;
         for p in &msg.content {
             count_part(counter, p, &mut breakdown, &mut warnings)?;
         }
         if let Some(reasoning) = &msg.reasoning_content {
-            breakdown.text += counter.text_tokens(reasoning)?;
+            add_tokens(&mut breakdown.text, counter.text_tokens(reasoning)?)?;
         }
         for call in &msg.tool_calls {
-            breakdown.tools +=
-                3 + counter.text_tokens(&call.name)? + counter.text_tokens(&call.arguments)?;
+            add_tokens(&mut breakdown.tools, 3)?;
+            add_tokens(&mut breakdown.tools, counter.text_tokens(&call.name)?)?;
+            add_tokens(&mut breakdown.tools, counter.text_tokens(&call.arguments)?)?;
         }
     }
     if !request.tools.is_empty() {
         let serialized =
             serde_json::to_string(&request.tools).map_err(|e| Error::Invalid(e.to_string()))?;
-        breakdown.tools += crate::request::memoized_count(
+        let tool_tokens = crate::request::memoized_count(
             counter,
             "mistral_tools",
             serialized.as_bytes(),
-            || Ok(2 + counter.text_tokens(&serialized)?),
+            || {
+                let mut total = 2u64;
+                add_tokens(&mut total, counter.text_tokens(&serialized)?)?;
+                Ok(total)
+            },
         )?;
+        add_tokens(&mut breakdown.tools, tool_tokens)?;
     }
     if let Some(schema) = &request.response_format {
         breakdown.response_format = counter.text_tokens(&schema.to_string())?;
@@ -959,7 +971,7 @@ impl Counter {
     pub fn user_message(&self, text: &str) -> Result<Count, Error> {
         if self.model.single_user {
             let claude_tokens = match self.engine.as_ref() {
-                Engine::ClaudeModern(tokenizer) => Some(tokenizer.token_count(text) as u64),
+                Engine::ClaudeModern(tokenizer) => Some(tokenizer.token_count(text)),
                 Engine::ClaudeLegacy => Some(crate::backends::claude_legacy::message_count(text)),
                 _ => None,
             };

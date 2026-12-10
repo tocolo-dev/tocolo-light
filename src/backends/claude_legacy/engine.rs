@@ -279,11 +279,11 @@ pub struct Tiler<'a> {
     /// start of the final character (≤ 4 bytes back), so a ring over that
     /// reach replaces a stream-length array. Offsets inside a character are
     /// never written or read, so their stale slots are harmless.
-    best: Vec<u32>,
+    best: Vec<u64>,
     mask: usize,
     state: u32,
     /// Stream bytes consumed so far.
-    end: usize,
+    end: u64,
     /// The character being consumed: its bytes so far and its full length,
     /// known from the lead byte (the stream is valid UTF-8).
     ch: [u8; 4],
@@ -321,24 +321,27 @@ impl Tiler<'_> {
             if ch_len < ch_need {
                 continue;
             }
-            let mut cost = u32::MAX;
+            let mut cost = u64::MAX;
             let mut spelled = false;
             for len in vocab.matches(state) {
-                cost = cost.min(best[(end - len) & mask] + 1);
+                cost = cost.min(best[(end.wrapping_sub(len as u64) as usize) & mask] + 1);
                 spelled |= len == ch_len;
             }
             if !spelled {
-                cost = cost.min(best[(end - ch_len) & mask] + core.uncovered_cost(&ch[..ch_len]));
+                cost = cost.min(
+                    best[(end.wrapping_sub(ch_len as u64) as usize) & mask]
+                        + u64::from(core.uncovered_cost(&ch[..ch_len])),
+                );
             }
-            best[end & mask] = cost;
+            best[(end as usize) & mask] = cost;
         }
         (self.state, self.end) = (state, end);
         (self.ch, self.ch_len, self.ch_need) = (ch, ch_len, ch_need);
     }
 
     /// Token count of everything pushed (0 for an empty stream).
-    pub fn finish(&self) -> u32 {
-        self.best[self.end & self.mask]
+    pub fn finish(&self) -> u64 {
+        self.best[(self.end as usize) & self.mask]
     }
 }
 
@@ -601,7 +604,7 @@ impl VocabCore {
     /// into them, so the run the tokenizer sees is `n_tail + 2`; the
     /// sonnet/fable-5 frame appends nothing (`appended = 0`). In both cases
     /// the frame already pays for one token of the run.
-    pub fn ladder_tail_cost(&self, n_tail: usize, appended: usize) -> u32 {
+    pub fn ladder_tail_cost(&self, n_tail: usize, appended: usize) -> u64 {
         if n_tail == 0 {
             return 0;
         }
@@ -613,7 +616,7 @@ impl VocabCore {
         // Ring over the longest ladder piece: no read reaches further back.
         let mask =
             (self.newline_ladder.last().map_or(1, |&l| l as usize) + 1).next_power_of_two() - 1;
-        let mut best = vec![0u32; mask + 1];
+        let mut best = vec![0u64; mask + 1];
         for end in 1..=m {
             let mut cost = best[(end - 1) & mask] + 1;
             for &len in &self.newline_ladder {

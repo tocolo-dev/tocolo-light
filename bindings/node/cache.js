@@ -9,6 +9,7 @@ import {
   readdirSync,
   readSync,
   renameSync,
+  rmSync,
   statSync,
   unlinkSync,
   writeSync,
@@ -21,6 +22,9 @@ const HF_PREFIX = 'https://huggingface.co/';
 const TEMP_PREFIX = '.lexcount-tmp-';
 const CHUNK_SIZE = 65_536;
 const MAX_REDIRECTS = 5;
+const MAX_HF_TOKEN_BYTES = 8192;
+const STALE_TEMP_MS = 3_600_000;
+const DOWNLOAD_TIMEOUT_MS = 120_000;
 
 function artifactDownloadUrl(repo, pin) {
   if (pin.url) return pin.url;
@@ -70,7 +74,10 @@ function verifyFile(path, expectedBytes, expectedSha) {
   const buf = Buffer.allocUnsafe(CHUNK_SIZE);
   let fd;
   try {
-    fd = openSync(path, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW || 0));
+    fd = openSync(
+      path,
+      fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW || 0) | (fsConstants.O_NONBLOCK || 0),
+    );
   } catch {
     return false;
   }
@@ -100,7 +107,7 @@ function makeTempPath(cacheDir) {
 async function fetchHttpsSafe(url, headers) {
   let currentUrl = url;
   const currentHeaders = { ...headers };
-  const deadline = Date.now() + 60_000;
+  const deadline = Date.now() + DOWNLOAD_TIMEOUT_MS;
   for (let hops = 0; hops <= MAX_REDIRECTS; hops++) {
     const parsed = new URL(currentUrl);
     if (parsed.protocol !== 'https:') {
@@ -164,17 +171,17 @@ export async function installTokenizer(model, cacheDir, { file, token, library }
   let createdTmp = false;
   try {
     if (file !== undefined && file !== null) {
-      const st = statSync(file);
-      if (!st.isFile()) {
-        throw new Error(`artifact source is not a regular file: ${file}`);
-      }
-      if (st.size !== pin.bytes) {
-        throw new Error(`length mismatch for ${repo}: expected ${pin.bytes} bytes, got ${st.size}`);
-      }
-      const srcFd = openSync(file, 'r');
+      const srcFd = openSync(file, fsConstants.O_RDONLY | (fsConstants.O_NONBLOCK || 0));
       const buf = Buffer.allocUnsafe(CHUNK_SIZE);
       try {
-        outFd = openSync(tmp, 'wx');
+        const st = fstatSync(srcFd);
+        if (!st.isFile()) {
+          throw new Error(`artifact source is not a regular file: ${file}`);
+        }
+        if (st.size !== pin.bytes) {
+          throw new Error(`length mismatch for ${repo}: expected ${pin.bytes} bytes, got ${st.size}`);
+        }
+        outFd = openSync(tmp, 'wx', 0o600);
         createdTmp = true;
         while (true) {
           const n = readSync(srcFd, buf, 0, buf.length, null);
@@ -199,12 +206,15 @@ export async function installTokenizer(model, cacheDir, { file, token, library }
       const auth = token !== undefined ? token : process.env.HF_TOKEN;
       if (auth && url.startsWith(HF_PREFIX)) {
         if (/[\x00-\x1f\x7f]/.test(auth)) throw new Error('HF_TOKEN must not contain control characters');
+        if (Buffer.byteLength(auth, 'utf8') > MAX_HF_TOKEN_BYTES) {
+          throw new Error(`HF_TOKEN exceeds ${MAX_HF_TOKEN_BYTES} bytes`);
+        }
         headers.Authorization = `Bearer ${auth}`;
       }
       const resp = await fetchHttpsSafe(url, headers);
       if (!resp.ok) throw new Error(`download failed for ${repo}: HTTP ${resp.status}`);
       if (!resp.body) throw new Error(`empty response body for ${repo}`);
-      outFd = openSync(tmp, 'wx');
+      outFd = openSync(tmp, 'wx', 0o600);
       createdTmp = true;
       const reader = resp.body.getReader();
       try {
@@ -258,8 +268,12 @@ export function verifyCache(cacheDir, { library } = {}) {
       } catch {
         continue;
       }
-      if (!st || (!st.isFile() && !st.isSymbolicLink())) continue;
+      if (!st) continue;
       const match = bySha.get(name);
+      if (!st.isFile() && !st.isSymbolicLink()) {
+        if (match) corrupt.push({ artifact: match.repo, path: full });
+        continue;
+      }
       if (!match) {
         orphaned.push(full);
       } else if (!st.isSymbolicLink() && verifyFile(full, match.pin.bytes, match.pin.sha256)) {
@@ -282,9 +296,9 @@ export function verifyCache(cacheDir, { library } = {}) {
 export function pruneCache(cacheDir, { library } = {}) {
   const bySha = new Map(Object.entries(artifacts({ library })).map(([repo, pin]) => [pin.sha256, { repo, pin }]));
   const removed = [];
+  const nowMs = Date.now();
   if (statSync(cacheDir, { throwIfNoEntry: false })?.isDirectory()) {
     for (const name of readdirSync(cacheDir).sort()) {
-      if (name.startsWith(TEMP_PREFIX)) continue;
       const full = join(cacheDir, name);
       let st;
       try {
@@ -292,8 +306,26 @@ export function pruneCache(cacheDir, { library } = {}) {
       } catch {
         continue;
       }
-      if (!st || (!st.isFile() && !st.isSymbolicLink())) continue;
+      if (!st) continue;
+      if (name.startsWith(TEMP_PREFIX)) {
+        if ((st.isFile() || st.isSymbolicLink()) && (nowMs - st.mtimeMs) >= STALE_TEMP_MS) {
+          try {
+            unlinkSync(full);
+            removed.push(full);
+          } catch (err) {
+            if (err?.code !== 'ENOENT' && err?.code !== 'EISDIR') throw err;
+          }
+        }
+        continue;
+      }
       const match = bySha.get(name);
+      if (!st.isFile() && !st.isSymbolicLink()) {
+        if (match && st.isDirectory()) {
+          rmSync(full, { recursive: true, force: true });
+          removed.push(full);
+        }
+        continue;
+      }
       const shouldRemove = !match || st.isSymbolicLink() || !verifyFile(full, match.pin.bytes, match.pin.sha256);
       if (!shouldRemove) continue;
       try {
@@ -329,7 +361,10 @@ export function importBundle(bundlePath, cacheDir, { library } = {}) {
   const seen = new Set();
   let inFd = null;
   try {
-    inFd = openSync(bundlePath, 'r');
+    inFd = openSync(bundlePath, fsConstants.O_RDONLY | (fsConstants.O_NONBLOCK || 0));
+    if (!fstatSync(inFd).isFile()) {
+      throw new Error(`bundle path is not a regular file: ${bundlePath}`);
+    }
     const header = readExactFd(inFd, 12, 'invalid Lexcount bundle header');
     if (!header.subarray(0, 8).equals(BUNDLE_MAGIC)) {
       throw new Error('invalid Lexcount bundle header');
@@ -363,7 +398,7 @@ export function importBundle(bundlePath, cacheDir, { library } = {}) {
       const tmp = makeTempPath(cacheDir);
       const hash = createHash('sha256');
       let remaining = len;
-      const outFd = openSync(tmp, 'wx');
+      const outFd = openSync(tmp, 'wx', 0o600);
       staged.push({ repo, sha, bytes: pin.bytes, tmp });
       try {
         while (remaining > 0) {

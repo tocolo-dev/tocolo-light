@@ -7,7 +7,7 @@ use lexcount::{
 };
 use serde_json::Value;
 use std::{
-    io::{self, BufRead, Read},
+    io::{self, Read},
     path::{Path, PathBuf},
 };
 
@@ -458,13 +458,13 @@ enum Command {
 }
 
 fn default_cache_dir() -> Option<PathBuf> {
-    if let Ok(xdg) = std::env::var("XDG_CACHE_HOME")
+    if let Some(xdg) = std::env::var_os("XDG_CACHE_HOME")
         && !xdg.is_empty()
     {
         return Some(PathBuf::from(xdg).join("lexcount"));
     }
     #[cfg(target_os = "macos")]
-    if let Ok(home) = std::env::var("HOME")
+    if let Some(home) = std::env::var_os("HOME")
         && !home.is_empty()
     {
         return Some(
@@ -475,18 +475,52 @@ fn default_cache_dir() -> Option<PathBuf> {
         );
     }
     #[cfg(windows)]
-    if let Ok(local) = std::env::var("LOCALAPPDATA")
-        && !local.is_empty()
     {
-        return Some(PathBuf::from(local).join("lexcount"));
+        if let Some(local) = std::env::var_os("LOCALAPPDATA")
+            && !local.is_empty()
+        {
+            return Some(PathBuf::from(local).join("lexcount"));
+        }
+        if let Some(profile) = std::env::var_os("USERPROFILE")
+            && !profile.is_empty()
+        {
+            return Some(
+                PathBuf::from(profile)
+                    .join("AppData")
+                    .join("Local")
+                    .join("lexcount"),
+            );
+        }
     }
     #[cfg(all(unix, not(target_os = "macos")))]
-    if let Ok(home) = std::env::var("HOME")
+    if let Some(home) = std::env::var_os("HOME")
         && !home.is_empty()
     {
         return Some(PathBuf::from(home).join(".cache").join("lexcount"));
     }
     None
+}
+
+/// Escape ASCII C0, DEL, 8-bit C1, and Unicode BiDi override controls to prevent terminal
+/// escape-sequence injection (CSI/OSC/spoofing) from untrusted filenames, labels, or error text.
+pub(crate) fn sanitize_terminal_text(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        let code = ch as u32;
+        let unsafe_ctrl = (code < 0x20 && ch != '\t')
+            || code == 0x7f
+            || (0x80..=0x9f).contains(&code)
+            || matches!(
+                code,
+                0x061C | 0x200E | 0x200F | 0x202A..=0x202E | 0x2066..=0x2069
+            );
+        if unsafe_ctrl {
+            out.push_str(&format!("\\u{{{:04X}}}", code));
+        } else {
+            out.push(ch);
+        }
+    }
+    out
 }
 
 fn read_json_input<T: serde::de::DeserializeOwned>(
@@ -561,10 +595,16 @@ fn print_raw_or_json(value: &Value, raw: bool) -> Result<(), Box<dyn std::error:
 }
 
 fn main() -> std::process::ExitCode {
+    use std::io::IsTerminal;
     match run() {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("{e}");
+            let msg = e.to_string();
+            if io::stderr().is_terminal() {
+                eprintln!("{}", sanitize_terminal_text(&msg));
+            } else {
+                eprintln!("{msg}");
+            }
             std::process::ExitCode::FAILURE
         }
     }
@@ -1394,13 +1434,57 @@ fn count_jsonl_payload(
 
 fn process_jsonl_line(
     counter: &Counter,
-    line_no: usize,
+    line_no: u64,
     trimmed: &str,
     override_model: bool,
 ) -> Result<JsonlRowCount, String> {
     let value: Value =
         serde_json::from_str(trimmed).map_err(|e| format!("line {line_no}: invalid JSON: {e}"))?;
     count_jsonl_payload(counter, &value, override_model).map_err(|e| format!("line {line_no}: {e}"))
+}
+
+fn read_bounded_line(
+    reader: &mut impl io::BufRead,
+    buf: &mut Vec<u8>,
+    max_bytes: usize,
+) -> io::Result<Option<String>> {
+    buf.clear();
+    let mut total = 0usize;
+    loop {
+        let avail = reader.fill_buf()?;
+        if avail.is_empty() {
+            if buf.is_empty() {
+                return Ok(None);
+            }
+            break;
+        }
+        if let Some(nl) = avail.iter().position(|&b| b == b'\n') {
+            let take = nl + 1;
+            total = total.saturating_add(take);
+            if total > max_bytes {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("JSONL line exceeds maximum supported length of {max_bytes} bytes"),
+                ));
+            }
+            buf.extend_from_slice(&avail[..take]);
+            reader.consume(take);
+            break;
+        }
+        let n = avail.len();
+        total = total.saturating_add(n);
+        if total > max_bytes {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("JSONL line exceeds maximum supported length of {max_bytes} bytes"),
+            ));
+        }
+        buf.extend_from_slice(avail);
+        reader.consume(n);
+    }
+    String::from_utf8(std::mem::take(buf))
+        .map(Some)
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
 }
 
 fn run_batch_jsonl(
@@ -1417,8 +1501,9 @@ fn run_batch_jsonl(
     const MAX_ERRORS: usize = 50;
     const CHUNK_LINES: usize = 4096;
     const CHUNK_MAX_BYTES: usize = 16 * 1024 * 1024;
+    const MAX_JSONL_LINE_BYTES: usize = 64 * 1024 * 1024;
 
-    let reader = io::BufReader::new(std::fs::File::open(path)?);
+    let mut reader = io::BufReader::new(std::fs::File::open(path)?);
     let mut items = 0u64;
     let mut failed_items = 0u64;
     let mut errors: Vec<String> = Vec::new();
@@ -1432,9 +1517,9 @@ fn run_batch_jsonl(
     let mut total_trillionths = 0u128;
     let mut line_trillionths: BTreeMap<String, u128> = BTreeMap::new();
 
-    let mut chunk: Vec<(usize, String)> = Vec::with_capacity(CHUNK_LINES);
+    let mut chunk: Vec<(u64, String)> = Vec::with_capacity(CHUNK_LINES);
     let mut chunk_bytes = 0usize;
-    let mut process_chunk = |chunk: &mut Vec<(usize, String)>,
+    let mut process_chunk = |chunk: &mut Vec<(u64, String)>,
                              chunk_bytes: &mut usize|
      -> Result<(), String> {
         if chunk.is_empty() {
@@ -1501,16 +1586,20 @@ fn run_batch_jsonl(
                             },
                             sheet,
                         )
-                        .or_else(|_| {
-                            counter.estimate_cost(
-                                &Usage {
-                                    input: tokens,
-                                    output: output_tokens_per_item,
-                                    batch: batch_pricing,
-                                    ..Default::default()
-                                },
-                                sheet,
-                            )
+                        .or_else(|e| {
+                            if matches!(e, lexcount::Error::Unsupported(_)) {
+                                counter.estimate_cost(
+                                    &Usage {
+                                        input: tokens,
+                                        output: output_tokens_per_item,
+                                        batch: batch_pricing,
+                                        ..Default::default()
+                                    },
+                                    sheet,
+                                )
+                            } else {
+                                Err(e)
+                            }
                         })
                 } else {
                     counter.estimate_cost(
@@ -1550,14 +1639,16 @@ fn run_batch_jsonl(
         Ok(())
     };
 
-    for (idx, line) in reader.lines().enumerate() {
-        let line = line?;
+    let mut line_buf = Vec::new();
+    let mut line_no = 0u64;
+    while let Some(line) = read_bounded_line(&mut reader, &mut line_buf, MAX_JSONL_LINE_BYTES)? {
+        line_no = line_no.saturating_add(1);
         let trimmed = line.trim();
         if trimmed.is_empty() {
             continue;
         }
         chunk_bytes = chunk_bytes.saturating_add(trimmed.len());
-        chunk.push((idx + 1, trimmed.to_owned()));
+        chunk.push((line_no, trimmed.to_owned()));
         if chunk.len() >= CHUNK_LINES || chunk_bytes >= CHUNK_MAX_BYTES {
             process_chunk(&mut chunk, &mut chunk_bytes).map_err(io::Error::other)?;
         }
@@ -1629,7 +1720,7 @@ fn run_batch_jsonl(
 }
 
 fn escape_md_cell(s: &str) -> String {
-    s.replace('|', "\\|").replace(['\r', '\n'], " ")
+    sanitize_terminal_text(&s.replace('|', "\\|").replace(['\r', '\n'], " "))
 }
 
 fn print_compare_table(rows: &[lexcount::ModelComparison]) {
@@ -1660,7 +1751,10 @@ fn print_compare_table(rows: &[lexcount::ModelComparison]) {
 fn print_profile_table(profile: &lexcount::RequestProfile) {
     println!(
         "Model: {} | Total tokens: {} ({:?}) | Method: {}",
-        profile.model, profile.total, profile.quality, profile.method
+        sanitize_terminal_text(&profile.model),
+        profile.total,
+        profile.quality,
+        sanitize_terminal_text(&profile.method)
     );
     if let Some(cost) = &profile.estimated_cost {
         println!("Estimated input cost: ${} ({})", cost.total_usd, cost.tier);

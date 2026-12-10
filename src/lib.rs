@@ -325,9 +325,35 @@ pub(crate) fn open_regular_nofollow(path: &Path) -> std::io::Result<fs::File> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        opts.custom_flags(libc_o_nofollow());
+        opts.custom_flags(libc_o_nofollow() | libc_o_nonblock());
     }
-    opts.open(path)
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+        const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+        opts.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+        let file = opts.open(path)?;
+        let meta = file.metadata()?;
+        if !meta.is_file() || (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "path is not a regular file",
+            ));
+        }
+        return Ok(file);
+    }
+    #[cfg(not(windows))]
+    {
+        let file = opts.open(path)?;
+        if !file.metadata()?.is_file() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "path is not a regular file",
+            ));
+        }
+        Ok(file)
+    }
 }
 
 #[cfg(all(feature = "fs", unix))]
@@ -344,19 +370,20 @@ const fn libc_o_nofollow() -> i32 {
         0x0100
     }
     #[cfg(all(
-        target_os = "linux",
+        any(target_os = "linux", target_os = "android"),
         any(
             target_arch = "aarch64",
             target_arch = "arm",
             target_arch = "powerpc",
-            target_arch = "powerpc64"
+            target_arch = "powerpc64",
+            target_arch = "m68k"
         )
     ))]
     {
         0o100000
     }
     #[cfg(all(
-        target_os = "linux",
+        any(target_os = "linux", target_os = "android"),
         any(
             target_arch = "mips",
             target_arch = "mips64",
@@ -368,12 +395,13 @@ const fn libc_o_nofollow() -> i32 {
         0x20000
     }
     #[cfg(all(
-        target_os = "linux",
+        any(target_os = "linux", target_os = "android"),
         not(any(
             target_arch = "aarch64",
             target_arch = "arm",
             target_arch = "powerpc",
             target_arch = "powerpc64",
+            target_arch = "m68k",
             target_arch = "mips",
             target_arch = "mips64",
             target_arch = "sparc",
@@ -383,6 +411,10 @@ const fn libc_o_nofollow() -> i32 {
     {
         0o400000
     }
+    #[cfg(any(target_os = "solaris", target_os = "illumos"))]
+    {
+        0x20000
+    }
     #[cfg(not(any(
         target_os = "macos",
         target_os = "ios",
@@ -390,7 +422,70 @@ const fn libc_o_nofollow() -> i32 {
         target_os = "netbsd",
         target_os = "openbsd",
         target_os = "dragonfly",
-        target_os = "linux"
+        target_os = "linux",
+        target_os = "android",
+        target_os = "solaris",
+        target_os = "illumos"
+    )))]
+    {
+        0
+    }
+}
+
+#[cfg(all(feature = "fs", unix))]
+const fn libc_o_nonblock() -> i32 {
+    #[cfg(any(
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "freebsd",
+        target_os = "netbsd",
+        target_os = "openbsd",
+        target_os = "dragonfly"
+    ))]
+    {
+        0x0004
+    }
+    #[cfg(all(
+        any(target_os = "linux", target_os = "android"),
+        any(target_arch = "mips", target_arch = "mips64")
+    ))]
+    {
+        0x0080
+    }
+    #[cfg(all(
+        any(target_os = "linux", target_os = "android"),
+        any(target_arch = "sparc", target_arch = "sparc64")
+    ))]
+    {
+        0x4000
+    }
+    #[cfg(all(
+        any(target_os = "linux", target_os = "android"),
+        not(any(
+            target_arch = "mips",
+            target_arch = "mips64",
+            target_arch = "sparc",
+            target_arch = "sparc64"
+        ))
+    ))]
+    {
+        0o4000
+    }
+    #[cfg(any(target_os = "solaris", target_os = "illumos"))]
+    {
+        0x80
+    }
+    #[cfg(not(any(
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "freebsd",
+        target_os = "netbsd",
+        target_os = "openbsd",
+        target_os = "dragonfly",
+        target_os = "linux",
+        target_os = "android",
+        target_os = "solaris",
+        target_os = "illumos"
     )))]
     {
         0
@@ -1098,7 +1193,7 @@ impl Counter {
             #[cfg(any(feature = "native-spm", feature = "portable-spm"))]
             Engine::SentencePiece(sp) => sp.count(text)?,
             Engine::ClaudeLegacy => claude_legacy::count(text),
-            Engine::ClaudeModern(tokenizer) => tokenizer.content_count(text) as u64,
+            Engine::ClaudeModern(tokenizer) => tokenizer.content_count(text),
             Engine::Bpe(bpe) => bpe.count_ordinary(text) as u64,
             Engine::HfBpe(bpe) => bpe.count(text),
             Engine::HfMetaspaceBpe(bpe) => bpe.count(text),
@@ -1173,7 +1268,7 @@ impl Counter {
     /// document-start prefixes (e.g. Claude `frame_bow`/`frame_tail` or Unigram `orig_start == 0`).
     pub(crate) fn count_interior_slice(&self, text: &str) -> Result<u64, Error> {
         match self.engine.as_ref() {
-            Engine::ClaudeModern(tokenizer) => Ok(tokenizer.interior_count(text) as u64),
+            Engine::ClaudeModern(tokenizer) => Ok(tokenizer.interior_count(text)),
             Engine::ClaudeLegacy => Ok(backends::claude_legacy::count_interior(text)),
             Engine::HfMetaspaceBpe(bpe) => Ok(bpe.count_interior(text)),
             Engine::HfUnigram(uni) => Ok(uni.count_interior(text)),
@@ -1347,7 +1442,7 @@ impl Counter {
     ) -> Result<u64, Error> {
         match self.engine.as_ref() {
             Engine::ClaudeModern(tokenizer) => {
-                Ok(tokenizer.stream_chunk_count(text, is_first, is_last) as u64)
+                Ok(tokenizer.stream_chunk_count(text, is_first, is_last))
             }
             Engine::ClaudeLegacy => Ok(backends::claude_legacy::count_stream_chunk(
                 text, is_first, is_last,
@@ -1413,7 +1508,9 @@ impl Counter {
         #[cfg(feature = "parallel")]
         {
             use rayon::prelude::*;
-            let total_bytes: usize = texts.iter().map(|s| s.as_ref().len()).sum();
+            let total_bytes: usize = texts
+                .iter()
+                .fold(0usize, |acc, s| acc.saturating_add(s.as_ref().len()));
             if texts.len() >= 64 || (texts.len() >= 8 && total_bytes >= 32_768) {
                 return texts
                     .par_iter()

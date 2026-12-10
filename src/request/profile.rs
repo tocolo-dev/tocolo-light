@@ -123,14 +123,18 @@ impl Counter {
                 },
                 prices,
             )
-            .or_else(|_| {
-                self.estimate_cost(
-                    &Usage {
-                        input: count.total,
-                        ..Default::default()
-                    },
-                    prices,
-                )
+            .or_else(|e| {
+                if matches!(e, Error::Unsupported(_)) {
+                    self.estimate_cost(
+                        &Usage {
+                            input: count.total,
+                            ..Default::default()
+                        },
+                        prices,
+                    )
+                } else {
+                    Err(e)
+                }
             })
             .ok()
         } else {

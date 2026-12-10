@@ -11,7 +11,7 @@ use super::stream::raw_head_space;
 use super::stream::stream_normalized;
 use super::stream::{Output, emit_normalized, mark_word};
 
-pub(crate) fn count(text: &str, config: FamilyConfig, vocabulary: &Vocabulary) -> usize {
+pub(crate) fn count(text: &str, config: FamilyConfig, vocabulary: &Vocabulary) -> u64 {
     #[cfg(feature = "parallel")]
     if text.len() >= 131_072 {
         let stripped = match config.frame_tail {
@@ -60,7 +60,7 @@ pub(crate) fn count(text: &str, config: FamilyConfig, vocabulary: &Vocabulary) -
                     } else {
                         0
                     };
-                    counter.dfa.token_count() + tail_cost
+                    counter.dfa.token_count() + tail_cost as u64
                 })
                 .sum();
         }
@@ -74,7 +74,7 @@ pub(crate) fn count(text: &str, config: FamilyConfig, vocabulary: &Vocabulary) -
         raw_head_space(text),
         &mut counter,
     );
-    counter.dfa.token_count() + frame_tail_cost(trailing_newlines)
+    counter.dfa.token_count() + frame_tail_cost(trailing_newlines) as u64
 }
 
 /// Return true when `pos` sits immediately after a `<printable-ascii>\n` boundary followed by
@@ -99,7 +99,7 @@ pub(crate) fn is_safe_claude_seam(bytes: &[u8], pos: usize) -> bool {
 
 /// Count an interior chunk (between two safe seams, or inside a larger document) without
 /// applying prompt-start `frame_bow` or EOF `frame_tail` stripping.
-pub(crate) fn count_interior(text: &str, config: FamilyConfig, vocabulary: &Vocabulary) -> usize {
+pub(crate) fn count_interior(text: &str, config: FamilyConfig, vocabulary: &Vocabulary) -> u64 {
     if text.is_empty() {
         return 0;
     }
@@ -117,7 +117,7 @@ pub(crate) fn count_interior(text: &str, config: FamilyConfig, vocabulary: &Voca
     } else {
         0
     };
-    counter.dfa.token_count() + tail_cost
+    counter.dfa.token_count() + tail_cost as u64
 }
 
 /// Count one segment of a seam-split stream or parallel partition with exact head/tail framing.
@@ -127,7 +127,7 @@ pub(crate) fn count_stream_chunk(
     vocabulary: &Vocabulary,
     is_first: bool,
     is_last: bool,
-) -> usize {
+) -> u64 {
     if text.is_empty() {
         return 0;
     }
@@ -177,7 +177,7 @@ pub(crate) fn count_stream_chunk(
     } else {
         0
     };
-    counter.dfa.token_count() + tail_cost
+    counter.dfa.token_count() + tail_cost as u64
 }
 
 /// Find zero-crossing `<printable-ascii>\n[ ]*<printable-ascii>` seams where Claude's DFA,
@@ -203,8 +203,8 @@ struct Counter<'a, 'v> {
     dfa: DfaCounter<'v>,
     // Checkpoint after EOW, before space + SHIFT*. A following BOW absorbs that
     // space; restoring the state also restores the exact segmentation cost.
-    space: Option<(State, isize, usize)>,
-    cache: [Option<(&'a str, usize)>; CACHE_SLOTS],
+    space: Option<(State, i64, usize)>,
+    cache: [Option<(&'a str, u64)>; CACHE_SLOTS],
     after_eow: bool,
 }
 
@@ -221,17 +221,17 @@ impl<'v> Counter<'_, 'v> {
     fn independent_scalars<'b>(&mut self, body: &'b str) -> &'b str {
         // A scalar absent from all multi-scalar pieces cannot merge with either neighbor.
         // Consume that independent prefix once, then let the DFA handle the rest.
-        let mut cost = 0;
+        let mut cost = 0u64;
         let mut remaining = "";
         for (offset, ch) in body.char_indices() {
             if !scalar_only(ch) {
                 remaining = &body[offset..];
                 break;
             }
-            cost += char_cost(ch);
+            cost += char_cost(ch) as u64;
         }
         if cost > 0 {
-            self.dfa.total += cost as isize;
+            self.dfa.total += cost as i64;
             self.dfa.state = State::ROOT;
             self.space = None;
             self.after_eow = false;
@@ -279,7 +279,7 @@ impl<'a> Output<'a> for Counter<'a, '_> {
     fn digits(&mut self, body: &str) {
         // ASCII digits never share a vocabulary piece with another class, and
         // every one-, two- and three-digit sequence is present.
-        self.dfa.total += body.len().div_ceil(3) as isize;
+        self.dfa.total += body.len().div_ceil(3) as i64;
         self.dfa.state = State::ROOT;
         self.space = None;
         self.after_eow = false;
@@ -308,7 +308,7 @@ impl<'a> Output<'a> for Counter<'a, '_> {
             while offset < bytes.len() && bytes[offset] == byte {
                 offset += 1;
             }
-            self.dfa.total += whitespace_cost(byte, offset - start) as isize;
+            self.dfa.total += whitespace_cost(byte, offset - start) as i64;
         }
         self.dfa.state = State::ROOT;
         self.space = None;
@@ -322,7 +322,7 @@ impl<'a> Output<'a> for Counter<'a, '_> {
         debug_assert!(!fused);
         self.absorb_space();
         if let Some(cost) = super::model::short_word_cost(body) {
-            self.dfa.total += cost as isize;
+            self.dfa.total += cost as i64;
             self.dfa.state = State::ROOT;
             self.after_eow = true;
             return;
@@ -342,7 +342,7 @@ impl<'a> Output<'a> for Counter<'a, '_> {
         // No vocabulary piece crosses a BOW except its own leading SHIFT, and
         // EOW only occurs at piece ends. Thus this whole marked word is an
         // independent segmentation, even beside punctuation or another word.
-        self.dfa.total += cost as isize;
+        self.dfa.total += cost as i64;
         self.dfa.state = State::ROOT;
         self.after_eow = true;
     }
@@ -353,7 +353,7 @@ impl<'a> Output<'a> for Counter<'a, '_> {
 struct DfaCounter<'v> {
     vocabulary: &'v Vocabulary,
     state: State,
-    total: isize,
+    total: i64,
 }
 
 impl<'v> DfaCounter<'v> {
@@ -369,11 +369,11 @@ impl<'v> DfaCounter<'v> {
     fn byte(&mut self, byte: u8) {
         let (state, delta) = self.vocabulary.step(self.state, byte);
         self.state = state;
-        self.total += isize::from(delta);
+        self.total += i64::from(delta);
     }
 
-    fn token_count(&self) -> usize {
-        usize::try_from(self.total).expect("DFA token count cannot be negative")
+    fn token_count(&self) -> u64 {
+        u64::try_from(self.total).expect("DFA token count cannot be negative")
     }
 }
 
@@ -394,7 +394,7 @@ impl Output<'_> for DfaCounter<'_> {
     }
 }
 
-fn word_cost(body: &str, vocabulary: &Vocabulary) -> usize {
+fn word_cost(body: &str, vocabulary: &Vocabulary) -> u64 {
     let mut counter = DfaCounter::new(vocabulary);
     mark_word(&mut counter, body, false, true);
     counter.token_count()
@@ -468,7 +468,7 @@ mod tests {
                     word.push(char::from(b));
                 }
                 assert_eq!(
-                    super::super::model::short_word_cost(&word),
+                    super::super::model::short_word_cost(&word).map(|c| c as u64),
                     Some(word_cost(&word, vocabulary())),
                     "{word:?}"
                 );
@@ -505,8 +505,8 @@ mod tests {
                             stream_normalized(&prepared.normalized, config, raw_head_space(&text));
                         let mut counter = DfaCounter::new(vocabulary);
                         counter.push_str(&marked);
-                        let expected =
-                            counter.token_count() + frame_tail_cost(prepared.trailing_newlines);
+                        let expected = counter.token_count()
+                            + frame_tail_cost(prepared.trailing_newlines) as u64;
                         assert_eq!(
                             count(&text, config, vocabulary),
                             expected,
@@ -557,7 +557,7 @@ mod tests {
                 frame_tail: FrameTail::Keep,
                 ..config
             };
-            let mut split_sum = 0usize;
+            let mut split_sum = 0u64;
             for i in 0..=last_idx {
                 let chunk = &stripped[cuts[i]..cuts[i + 1]];
                 if i > 0 && i < last_idx {
@@ -586,7 +586,7 @@ mod tests {
                     } else {
                         0
                     };
-                    split_sum += counter.dfa.token_count() + tail_cost;
+                    split_sum += counter.dfa.token_count() + tail_cost as u64;
                 }
             }
             assert_eq!(
@@ -630,8 +630,8 @@ mod tests {
                     );
                     feed(&mut fingerprints[index][stage], text.as_bytes());
                 }
-                let tokens = config.message_overhead + count(text, config, vocabulary());
-                feed(&mut fingerprints[index][2], &(tokens as u64).to_le_bytes());
+                let tokens = (config.message_overhead as u64) + count(text, config, vocabulary());
+                feed(&mut fingerprints[index][2], &tokens.to_le_bytes());
             }
             inputs += 1;
         });

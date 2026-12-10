@@ -126,14 +126,14 @@ impl ClaudeTokenizer {
         Self { version }
     }
 
-    pub(crate) fn content_count(self, text: &str) -> usize {
+    pub(crate) fn content_count(self, text: &str) -> u64 {
         if text.is_empty() {
             return 0;
         }
-        self.token_count(text) - FamilyConfig::for_version(self.version).message_overhead
+        self.token_count(text) - FamilyConfig::for_version(self.version).message_overhead as u64
     }
 
-    pub(crate) fn interior_count(self, text: &str) -> usize {
+    pub(crate) fn interior_count(self, text: &str) -> u64 {
         if text.is_empty() {
             return 0;
         }
@@ -141,7 +141,7 @@ impl ClaudeTokenizer {
         engine::count_interior(&strip_namespace(text), config, vocabulary())
     }
 
-    pub(crate) fn stream_chunk_count(self, text: &str, is_first: bool, is_last: bool) -> usize {
+    pub(crate) fn stream_chunk_count(self, text: &str, is_first: bool, is_last: bool) -> u64 {
         if text.is_empty() {
             return 0;
         }
@@ -162,9 +162,9 @@ impl ClaudeTokenizer {
 
     /// Counts one user message, including the family-specific message frame.
     #[must_use]
-    pub fn token_count(self, text: &str) -> usize {
+    pub fn token_count(self, text: &str) -> u64 {
         let config = FamilyConfig::for_version(self.version);
-        config.message_overhead + engine::count(&strip_namespace(text), config, vocabulary())
+        config.message_overhead as u64 + engine::count(&strip_namespace(text), config, vocabulary())
     }
 }
 

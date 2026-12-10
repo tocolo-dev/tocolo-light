@@ -111,9 +111,8 @@ def install(model, cache, local=None):
     dest = cache / pin["sha256"]
     if _verify_file(dest, pin["bytes"], pin["sha256"]):
         return dest
-    with tempfile.NamedTemporaryFile(dir=cache, prefix=".lexcount-tmp-", delete=False) as out:
-        temp = Path(out.name)
-    try:
+    with tempfile.TemporaryDirectory(dir=cache, prefix=".lexcount-tmp-") as stage_dir:
+        temp = Path(stage_dir) / "download"
         if local is None:
             if not url:
                 raise ValueError(
@@ -123,6 +122,7 @@ def install(model, cache, local=None):
                 raise ValueError(f"Refusing non-HTTPS artifact URL for {repo}")
             cmd = [
                 "curl",
+                "--disable",
                 "--proto",
                 "=https",
                 "--proto-redir",
@@ -147,6 +147,8 @@ def install(model, cache, local=None):
             curl_input = None
             token = os.environ.get("HF_TOKEN", "")
             if token and url.startswith(HF_PREFIX):
+                if len(token.encode("utf-8")) > 8192:
+                    raise ValueError("HF_TOKEN exceeds 8192-byte limit")
                 if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in token):
                     raise ValueError("HF_TOKEN must not contain control characters")
                 escaped = token.replace("\\", "\\\\").replace('"', '\\"')
@@ -155,33 +157,38 @@ def install(model, cache, local=None):
             cmd.extend(["--", url])
             subprocess.run(cmd, input=curl_input, check=True)
         else:
-            st = local.stat()
-            if not stat.S_ISREG(st.st_mode):
-                raise ValueError(f"Artifact source is not a regular file: {local}")
-            if st.st_size != pin["bytes"]:
-                raise ValueError(
-                    f"Length mismatch for {model}: expected {pin['bytes']} bytes, got {st.st_size}"
-                )
-            digest = hashlib.sha256()
-            total = 0
-            with open(local, "rb") as src_f, open(temp, "wb") as dst_f:
-                while True:
-                    chunk = src_f.read(min(CHUNK_SIZE, pin["bytes"] - total + 1))
-                    if not chunk:
-                        break
-                    total += len(chunk)
-                    if total > pin["bytes"]:
-                        raise ValueError(f"Source file grew beyond pinned {pin['bytes']} bytes")
-                    digest.update(chunk)
-                    dst_f.write(chunk)
-            if total != pin["bytes"] or digest.hexdigest() != pin["sha256"]:
-                raise ValueError(f"Tokenizer does not match the pinned bytes for {model}")
+            flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0)
+            src_fd = os.open(local, flags)
+            try:
+                st = os.fstat(src_fd)
+                if not stat.S_ISREG(st.st_mode):
+                    raise ValueError(f"Artifact source is not a regular file: {local}")
+                if st.st_size != pin["bytes"]:
+                    raise ValueError(
+                        f"Length mismatch for {model}: expected {pin['bytes']} bytes, got {st.st_size}"
+                    )
+                digest = hashlib.sha256()
+                total = 0
+                with os.fdopen(src_fd, "rb") as src_f, open(temp, "wb") as dst_f:
+                    src_fd = -1
+                    while True:
+                        chunk = src_f.read(min(CHUNK_SIZE, pin["bytes"] - total + 1))
+                        if not chunk:
+                            break
+                        total += len(chunk)
+                        if total > pin["bytes"]:
+                            raise ValueError(f"Source file grew beyond pinned {pin['bytes']} bytes")
+                        digest.update(chunk)
+                        dst_f.write(chunk)
+                if total != pin["bytes"] or digest.hexdigest() != pin["sha256"]:
+                    raise ValueError(f"Tokenizer does not match the pinned bytes for {model}")
+            finally:
+                if src_fd >= 0:
+                    os.close(src_fd)
         if not _verify_file(temp, pin["bytes"], pin["sha256"]):
             raise ValueError(f"Tokenizer does not match the pinned bytes for {model}")
         _atomic_replace(temp, dest, pin["bytes"], pin["sha256"])
         return dest
-    finally:
-        temp.unlink(missing_ok=True)
 
 
 if __name__ == "__main__":

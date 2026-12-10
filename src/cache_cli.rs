@@ -42,7 +42,7 @@ pub enum CacheCommand {
     Import { file: PathBuf },
 }
 
-fn open_cache_regular_nofollow(path: &Path) -> io::Result<fs::File> {
+pub(crate) fn open_cache_regular_nofollow(path: &Path) -> io::Result<fs::File> {
     let lmeta = fs::symlink_metadata(path)?;
     if !lmeta.file_type().is_file() {
         return Err(io::Error::new(
@@ -55,60 +55,7 @@ fn open_cache_regular_nofollow(path: &Path) -> io::Result<fs::File> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        #[cfg(any(
-            target_os = "macos",
-            target_os = "ios",
-            target_os = "freebsd",
-            target_os = "netbsd",
-            target_os = "openbsd",
-            target_os = "dragonfly"
-        ))]
-        const O_NOFOLLOW: i32 = 0x0100;
-        #[cfg(all(
-            target_os = "linux",
-            any(
-                target_arch = "aarch64",
-                target_arch = "arm",
-                target_arch = "powerpc",
-                target_arch = "powerpc64"
-            )
-        ))]
-        const O_NOFOLLOW: i32 = 0o100000;
-        #[cfg(all(
-            target_os = "linux",
-            any(
-                target_arch = "mips",
-                target_arch = "mips64",
-                target_arch = "sparc",
-                target_arch = "sparc64"
-            )
-        ))]
-        const O_NOFOLLOW: i32 = 0x20000;
-        #[cfg(all(
-            target_os = "linux",
-            not(any(
-                target_arch = "aarch64",
-                target_arch = "arm",
-                target_arch = "powerpc",
-                target_arch = "powerpc64",
-                target_arch = "mips",
-                target_arch = "mips64",
-                target_arch = "sparc",
-                target_arch = "sparc64"
-            ))
-        ))]
-        const O_NOFOLLOW: i32 = 0o400000;
-        #[cfg(not(any(
-            target_os = "macos",
-            target_os = "ios",
-            target_os = "freebsd",
-            target_os = "netbsd",
-            target_os = "openbsd",
-            target_os = "dragonfly",
-            target_os = "linux"
-        )))]
-        const O_NOFOLLOW: i32 = 0;
-        opts.custom_flags(O_NOFOLLOW);
+        opts.custom_flags(unix_o_nofollow() | unix_o_nonblock());
     }
     #[cfg(windows)]
     {
@@ -127,7 +74,238 @@ fn open_cache_regular_nofollow(path: &Path) -> io::Result<fs::File> {
         return Ok(file);
     }
     #[cfg(not(windows))]
-    opts.open(path)
+    {
+        let file = opts.open(path)?;
+        if !file.metadata()?.is_file() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "path is not a regular file",
+            ));
+        }
+        Ok(file)
+    }
+}
+
+/// Open a user-specified input file without blocking on FIFOs and verify it is a regular file.
+fn open_regular_nonblock(path: &Path) -> io::Result<fs::File> {
+    let mut opts = fs::OpenOptions::new();
+    opts.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.custom_flags(unix_o_nonblock());
+    }
+    let file = opts.open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "path is not a regular file",
+        ));
+    }
+    Ok(file)
+}
+
+#[cfg(unix)]
+const fn unix_o_nofollow() -> i32 {
+    #[cfg(any(
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "freebsd",
+        target_os = "netbsd",
+        target_os = "openbsd",
+        target_os = "dragonfly"
+    ))]
+    {
+        0x0100
+    }
+    #[cfg(all(
+        any(target_os = "linux", target_os = "android"),
+        any(
+            target_arch = "aarch64",
+            target_arch = "arm",
+            target_arch = "powerpc",
+            target_arch = "powerpc64",
+            target_arch = "m68k"
+        )
+    ))]
+    {
+        0o100000
+    }
+    #[cfg(all(
+        any(target_os = "linux", target_os = "android"),
+        any(
+            target_arch = "mips",
+            target_arch = "mips64",
+            target_arch = "sparc",
+            target_arch = "sparc64"
+        )
+    ))]
+    {
+        0x20000
+    }
+    #[cfg(all(
+        any(target_os = "linux", target_os = "android"),
+        not(any(
+            target_arch = "aarch64",
+            target_arch = "arm",
+            target_arch = "powerpc",
+            target_arch = "powerpc64",
+            target_arch = "m68k",
+            target_arch = "mips",
+            target_arch = "mips64",
+            target_arch = "sparc",
+            target_arch = "sparc64"
+        ))
+    ))]
+    {
+        0o400000
+    }
+    #[cfg(any(target_os = "solaris", target_os = "illumos"))]
+    {
+        0x20000
+    }
+    #[cfg(not(any(
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "freebsd",
+        target_os = "netbsd",
+        target_os = "openbsd",
+        target_os = "dragonfly",
+        target_os = "linux",
+        target_os = "android",
+        target_os = "solaris",
+        target_os = "illumos"
+    )))]
+    {
+        0
+    }
+}
+
+#[cfg(unix)]
+const fn unix_o_nonblock() -> i32 {
+    #[cfg(any(
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "freebsd",
+        target_os = "netbsd",
+        target_os = "openbsd",
+        target_os = "dragonfly"
+    ))]
+    {
+        0x0004
+    }
+    #[cfg(all(
+        any(target_os = "linux", target_os = "android"),
+        any(target_arch = "mips", target_arch = "mips64")
+    ))]
+    {
+        0x0080
+    }
+    #[cfg(all(
+        any(target_os = "linux", target_os = "android"),
+        any(target_arch = "sparc", target_arch = "sparc64")
+    ))]
+    {
+        0x4000
+    }
+    #[cfg(all(
+        any(target_os = "linux", target_os = "android"),
+        not(any(
+            target_arch = "mips",
+            target_arch = "mips64",
+            target_arch = "sparc",
+            target_arch = "sparc64"
+        ))
+    ))]
+    {
+        0o4000
+    }
+    #[cfg(any(target_os = "solaris", target_os = "illumos"))]
+    {
+        0x80
+    }
+    #[cfg(not(any(
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "freebsd",
+        target_os = "netbsd",
+        target_os = "openbsd",
+        target_os = "dragonfly",
+        target_os = "linux",
+        target_os = "android",
+        target_os = "solaris",
+        target_os = "illumos"
+    )))]
+    {
+        0
+    }
+}
+
+#[cfg(unix)]
+fn is_symlink_open_errno(errno: Option<i32>) -> bool {
+    #[cfg(any(
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "openbsd",
+        target_os = "dragonfly"
+    ))]
+    {
+        matches!(errno, Some(62)) // ELOOP
+    }
+    #[cfg(target_os = "freebsd")]
+    {
+        matches!(errno, Some(31 | 62)) // EMLINK / ELOOP
+    }
+    #[cfg(target_os = "netbsd")]
+    {
+        matches!(errno, Some(62 | 79)) // ELOOP / EFTYPE
+    }
+    #[cfg(all(
+        any(target_os = "linux", target_os = "android"),
+        any(target_arch = "mips", target_arch = "mips64")
+    ))]
+    {
+        matches!(errno, Some(90)) // ELOOP
+    }
+    #[cfg(all(
+        any(target_os = "linux", target_os = "android"),
+        any(target_arch = "sparc", target_arch = "sparc64")
+    ))]
+    {
+        matches!(errno, Some(62)) // ELOOP
+    }
+    #[cfg(all(
+        any(target_os = "linux", target_os = "android"),
+        not(any(
+            target_arch = "mips",
+            target_arch = "mips64",
+            target_arch = "sparc",
+            target_arch = "sparc64"
+        ))
+    ))]
+    {
+        matches!(errno, Some(40)) // ELOOP
+    }
+    #[cfg(any(target_os = "solaris", target_os = "illumos"))]
+    {
+        matches!(errno, Some(90)) // ELOOP
+    }
+    #[cfg(not(any(
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "freebsd",
+        target_os = "netbsd",
+        target_os = "openbsd",
+        target_os = "dragonfly",
+        target_os = "linux",
+        target_os = "android",
+        target_os = "solaris",
+        target_os = "illumos"
+    )))]
+    {
+        let _ = errno;
+        false
+    }
 }
 
 fn verified(file: &Path, pin: &Artifact) -> Result<bool, Error> {
@@ -137,9 +315,7 @@ fn verified(file: &Path, pin: &Artifact) -> Result<bool, Error> {
         Err(e) if e.kind() == io::ErrorKind::InvalidInput => return Ok(false),
         Err(e) => {
             #[cfg(unix)]
-            if matches!(e.raw_os_error(), Some(31 | 40 | 62 | 79)) {
-                // ELOOP (Linux=40, macOS/BSD=62), EMLINK (FreeBSD=31), EFTYPE (NetBSD=79):
-                // symlink inside cache directory is not valid.
+            if is_symlink_open_errno(e.raw_os_error()) {
                 return Ok(false);
             }
             return Err(e.into());
@@ -196,31 +372,104 @@ fn copy_and_hash_bounded(
     Ok(())
 }
 
-fn verify_file_bounded(path: &Path, pin: &Artifact, repo: &str) -> Result<(), Error> {
-    let mut input = open_cache_regular_nofollow(path)?;
-    let mut buf = [0u8; 65_536];
-    let mut digest = Sha256::new();
-    let mut total = 0u64;
-    loop {
-        let n = input.read(&mut buf)?;
-        if n == 0 {
-            break;
-        }
-        total = total.saturating_add(n as u64);
-        if total > pin.bytes {
-            return Err(Error::Artifact(format!(
-                "download or file size exceeded pinned {} bytes for {repo}",
-                pin.bytes
-            )));
-        }
-        digest.update(&buf[..n]);
-    }
-    if total != pin.bytes || format!("{:x}", digest.finalize()) != pin.sha256 {
-        return Err(Error::Artifact(format!(
-            "checksum or length mismatch for {repo}"
+fn download_via_curl_bounded(
+    url: &str,
+    directory: &Path,
+    pin: &Artifact,
+    repo: &str,
+) -> Result<TempPath, Error> {
+    const MAX_HF_TOKEN_BYTES: usize = 8192;
+    if !url.starts_with("https://") {
+        return Err(Error::Invalid(format!(
+            "refusing non-HTTPS artifact URL for {repo}"
         )));
     }
-    Ok(())
+    let mut auth_header: Option<String> = None;
+    if url.starts_with("https://huggingface.co/")
+        && let Ok(token) = std::env::var("HF_TOKEN")
+        && !token.is_empty()
+    {
+        if token.len() > MAX_HF_TOKEN_BYTES {
+            return Err(Error::Invalid("HF_TOKEN exceeds 8192-byte limit".into()));
+        }
+        if token.bytes().any(|b| b < 0x20 || b == 0x7f) {
+            return Err(Error::Invalid(
+                "HF_TOKEN must not contain control characters".into(),
+            ));
+        }
+        let escaped = token.replace('\\', "\\\\").replace('"', "\\\"");
+        auth_header = Some(format!("header = \"Authorization: Bearer {escaped}\"\n"));
+    }
+    let max_bytes = pin.bytes.to_string();
+    let mut last_err: Option<Error> = None;
+    for attempt in 0..3 {
+        let mut temp = TempBuilder::new()
+            .prefix(TEMP_PREFIX)
+            .tempfile_in(directory)?;
+        let mut cmd = Command::new("curl");
+        // `--disable` MUST come first so `~/.curlrc` cannot inject `--insecure` or `--location-trusted`.
+        // Streaming stdout directly into an already-open 0600 temp file avoids both `--output`
+        // symlink TOCTOU races and chunked `--max-filesize` disk-fill bypasses.
+        cmd.args([
+            "--disable",
+            "--proto",
+            "=https",
+            "--proto-redir",
+            "=https",
+            "--fail",
+            "--location",
+            "--max-redirs",
+            "5",
+            "--connect-timeout",
+            "15",
+            "--max-time",
+            "120",
+            "--max-filesize",
+            &max_bytes,
+            "--silent",
+            "--show-error",
+        ])
+        .stdout(std::process::Stdio::piped());
+        if auth_header.is_some() {
+            cmd.arg("--config").arg("-");
+            cmd.stdin(std::process::Stdio::piped());
+        }
+        let mut child = cmd.arg("--").arg(url).spawn()?;
+        let write_res = if let Some(ref cfg) = auth_header {
+            if let Some(mut stdin) = child.stdin.take() {
+                stdin.write_all(cfg.as_bytes())
+            } else {
+                Ok(())
+            }
+        } else {
+            Ok(())
+        };
+        let copy_res = if let Some(mut stdout) = child.stdout.take() {
+            copy_and_hash_bounded(&mut stdout, temp.as_file_mut(), pin, repo)
+        } else {
+            Err(Error::Artifact(format!(
+                "missing curl stdout pipe for {repo}"
+            )))
+        };
+        if copy_res.is_err() {
+            let _ = child.kill();
+        }
+        let status = child.wait()?;
+        if let Err(e) = write_res {
+            last_err = Some(e.into());
+        } else if !status.success() {
+            last_err = Some(Error::Artifact(format!("curl failed for {repo}: {status}")));
+        } else {
+            match copy_res {
+                Ok(()) => return Ok(temp.into_temp_path()),
+                Err(e) => last_err = Some(e),
+            }
+        }
+        if attempt < 2 {
+            std::thread::sleep(std::time::Duration::from_millis(250 * (attempt + 1) as u64));
+        }
+    }
+    Err(last_err.unwrap_or_else(|| Error::Artifact(format!("curl failed for {repo}"))))
 }
 
 fn persist_verified(temp: tempfile::TempPath, dest: &Path, pin: &Artifact) -> Result<(), Error> {
@@ -276,14 +525,8 @@ fn install_one(
                 let mut temp = TempBuilder::new()
                     .prefix(TEMP_PREFIX)
                     .tempfile_in(directory)?;
-                let mut src = fs::File::open(file)?;
+                let mut src = open_regular_nonblock(file)?;
                 let meta = src.metadata()?;
-                if !meta.is_file() {
-                    return Err(Error::Invalid(format!(
-                        "artifact source is not a regular file: {}",
-                        file.display()
-                    )));
-                }
                 if meta.len() != pin.bytes {
                     return Err(Error::Artifact(format!(
                         "length mismatch for {repo}: expected {} bytes, got {}",
@@ -294,70 +537,7 @@ fn install_one(
                 copy_and_hash_bounded(&mut src, temp.as_file_mut(), pin, repo)?;
                 temp.into_temp_path()
             }
-            None => {
-                // Download directly to a closed temp path so `curl --retry 2` cleanly overwrites
-                // the temp file on transient failures instead of corrupting streamed stdout.
-                let dl_path = TempBuilder::new()
-                    .prefix(TEMP_PREFIX)
-                    .tempfile_in(directory)?
-                    .into_temp_path();
-                let max_bytes = pin.bytes.to_string();
-                let mut cmd = Command::new("curl");
-                cmd.args([
-                    "--proto",
-                    "=https",
-                    "--proto-redir",
-                    "=https",
-                    "--fail",
-                    "--location",
-                    "--max-redirs",
-                    "5",
-                    "--retry",
-                    "2",
-                    "--connect-timeout",
-                    "15",
-                    "--max-time",
-                    "120",
-                    "--max-filesize",
-                    &max_bytes,
-                    "--silent",
-                    "--show-error",
-                ])
-                .arg("--output")
-                .arg(&*dl_path);
-                let mut auth_header: Option<String> = None;
-                if url.starts_with("https://huggingface.co/")
-                    && let Ok(token) = std::env::var("HF_TOKEN")
-                    && !token.is_empty()
-                {
-                    if token.bytes().any(|b| b < 0x20 || b == 0x7f) {
-                        return Err(Error::Invalid(
-                            "HF_TOKEN must not contain control characters".into(),
-                        ));
-                    }
-                    let escaped = token.replace('\\', "\\\\").replace('"', "\\\"");
-                    auth_header = Some(format!("header = \"Authorization: Bearer {escaped}\"\n"));
-                    cmd.arg("--config").arg("-");
-                    cmd.stdin(std::process::Stdio::piped());
-                }
-                let mut child = cmd.arg("--").arg(&url).spawn()?;
-                let write_res = if let Some(cfg) = auth_header {
-                    if let Some(mut stdin) = child.stdin.take() {
-                        stdin.write_all(cfg.as_bytes())
-                    } else {
-                        Ok(())
-                    }
-                } else {
-                    Ok(())
-                };
-                let status = child.wait()?;
-                write_res?;
-                if !status.success() {
-                    return Err(Error::Artifact(format!("curl failed for {repo}: {status}")));
-                }
-                verify_file_bounded(&dl_path, pin, repo)?;
-                dl_path
-            }
+            None => download_via_curl_bounded(&url, directory, pin, repo)?,
         };
         persist_verified(temp_path, &path, pin)?;
         ready = true;
@@ -390,7 +570,7 @@ pub fn run(command: CacheCommand, directory: &Path) -> Result<Value, Error> {
                 "bytes": pin.bytes,
                 "license": pin.license,
                 "url": url,
-                "path": path,
+                "path": path.to_string_lossy(),
                 "verified": ready,
             }))
         }
@@ -405,7 +585,7 @@ pub fn run(command: CacheCommand, directory: &Path) -> Result<Value, Error> {
                 "bytes": pin.bytes,
                 "license": pin.license,
                 "url": url,
-                "path": path,
+                "path": path.to_string_lossy(),
                 "verified": ready,
             }))
         }
@@ -427,7 +607,7 @@ pub fn run(command: CacheCommand, directory: &Path) -> Result<Value, Error> {
                         "mistral" | "mistralai" => "mistral".to_owned(),
                         "zai" | "zai-org" | "z-ai" | "zhipu" => "zai".to_owned(),
                         "deepseek" | "deepseek-ai" => "deepseek".to_owned(),
-                        "moonshot" | "moonshotai" => "moonshot".to_owned(),
+                        "moonshot" | "moonshotai" => "moonshotai".to_owned(),
                         "meta" | "meta-llama" | "meta-models" => "meta".to_owned(),
                         "google" | "gemini" | "vertex" => "google".to_owned(),
                         "xai" | "x-ai" => "xai".to_owned(),
@@ -435,8 +615,8 @@ pub fn run(command: CacheCommand, directory: &Path) -> Result<Value, Error> {
                         "cohere" | "coherelabs" => "cohere".to_owned(),
                         "xiaomi" | "xiaomimimo" => "xiaomi".to_owned(),
                         "amazon" | "amazon-bedrock" | "amazon-fmr" => "amazon".to_owned(),
-                        "liquid" | "liquidai" => "liquid".to_owned(),
-                        "ibm" | "ibm-granite" => "ibm".to_owned(),
+                        "liquid" | "liquidai" => "liquidai".to_owned(),
+                        "ibm" | "ibm-granite" => "ibm-granite".to_owned(),
                         "stepfun" | "stepfun-ai" => "stepfun".to_owned(),
                         _ => low,
                     }
@@ -466,7 +646,7 @@ pub fn run(command: CacheCommand, directory: &Path) -> Result<Value, Error> {
                             "artifact": repo,
                             "sha256": pin.sha256,
                             "bytes": pin.bytes,
-                            "path": path,
+                            "path": path.to_string_lossy(),
                         }));
                     }
                     Err(err) => {
@@ -518,8 +698,10 @@ pub fn run(command: CacheCommand, directory: &Path) -> Result<Value, Error> {
             let mut corrupt = Vec::new();
             let mut orphaned = Vec::new();
             if directory.exists() {
-                for entry in fs::read_dir(directory)? {
-                    let entry = entry?;
+                let mut entries: Vec<_> =
+                    fs::read_dir(directory)?.collect::<Result<Vec<_>, _>>()?;
+                entries.sort_by_key(|e| e.file_name());
+                for entry in entries {
                     let path = entry.path();
                     let meta = match fs::symlink_metadata(&path) {
                         Ok(m) => m,
@@ -555,7 +737,7 @@ pub fn run(command: CacheCommand, directory: &Path) -> Result<Value, Error> {
                 }
             }
             Ok(json!({
-                "directory": directory,
+                "directory": directory.to_string_lossy(),
                 "valid_count": valid.len(),
                 "corrupt_count": corrupt.len(),
                 "orphaned_count": orphaned.len(),
@@ -570,8 +752,10 @@ pub fn run(command: CacheCommand, directory: &Path) -> Result<Value, Error> {
             let mut removed = Vec::new();
             let mut reclaimed_bytes = 0u64;
             if directory.exists() {
-                for entry in fs::read_dir(directory)? {
-                    let entry = entry?;
+                let mut entries: Vec<_> =
+                    fs::read_dir(directory)?.collect::<Result<Vec<_>, _>>()?;
+                entries.sort_by_key(|e| e.file_name());
+                for entry in entries {
                     let path = entry.path();
                     let meta = match fs::symlink_metadata(&path) {
                         Ok(m) => m,
@@ -632,7 +816,7 @@ pub fn run(command: CacheCommand, directory: &Path) -> Result<Value, Error> {
                 }
             }
             Ok(json!({
-                "directory": directory,
+                "directory": directory.to_string_lossy(),
                 "removed_count": removed.len(),
                 "reclaimed_bytes": reclaimed_bytes,
                 "removed": removed,
@@ -705,14 +889,14 @@ pub fn run(command: CacheCommand, directory: &Path) -> Result<Value, Error> {
             }
             temp.persist(&output).map_err(|e| e.error)?;
             Ok(json!({
-                "output": output,
+                "output": output.to_string_lossy(),
                 "artifact_count": entries.len(),
                 "payload_bytes": total_bytes,
             }))
         }
         CacheCommand::Import { file } => {
             let known = pin_by_sha256();
-            let mut reader = io::BufReader::new(fs::File::open(&file)?);
+            let mut reader = io::BufReader::new(open_regular_nonblock(&file)?);
             let mut magic = [0u8; 8];
             reader
                 .read_exact(&mut magic)
@@ -805,7 +989,7 @@ pub fn run(command: CacheCommand, directory: &Path) -> Result<Value, Error> {
                 imported.push(meta);
             }
             Ok(json!({
-                "directory": directory,
+                "directory": directory.to_string_lossy(),
                 "imported_count": imported.len(),
                 "imported": imported,
             }))
