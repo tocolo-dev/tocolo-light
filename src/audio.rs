@@ -595,9 +595,31 @@ impl Counter {
                 false,
             );
         }
-        let mut bytes = Vec::with_capacity(usize::try_from(size).unwrap_or(0));
-        file.read_to_end(&mut bytes)?;
-        self.audio_bytes(&bytes, direction, allow_resample)
+        if read_len >= 4 && &magic[..4] == b"OggS" {
+            let (frames, sample_rate, channels) =
+                probe_ogg_opus_reader(std::io::BufReader::new(file), size)?;
+            return self.finish_audio_probe(
+                frames,
+                sample_rate,
+                channels,
+                direction,
+                allow_resample,
+                false,
+            );
+        }
+        if let Some((frames, sample_rate, channels)) = probe_mp3_reader(file, size)? {
+            return self.finish_audio_probe(
+                frames,
+                sample_rate,
+                channels,
+                direction,
+                allow_resample,
+                true,
+            );
+        }
+        Err(Error::Unsupported(
+            "unrecognized audio container (expected WAV, FLAC, OGG/Opus, or MP3)".into(),
+        ))
     }
 
     fn finish_audio_probe(
@@ -766,10 +788,14 @@ fn wav_layout(mut reader: impl Read + Seek, size: u64) -> Result<(u16, u32, u64)
                     }
                 }
                 3 => {
-                    let expected_align = channels.checked_mul(4).ok_or_else(|| {
-                        Error::Invalid("WAV IEEE-float block alignment exceeds u16".into())
-                    })?;
-                    if bits_per_sample != 32 || block_align != expected_align {
+                    if !matches!(bits_per_sample, 32 | 64) {
+                        return Err(Error::Invalid("unsupported WAV IEEE-float format".into()));
+                    }
+                    let expected_align =
+                        channels.checked_mul(bits_per_sample / 8).ok_or_else(|| {
+                            Error::Invalid("WAV IEEE-float block alignment exceeds u16".into())
+                        })?;
+                    if block_align != expected_align {
                         return Err(Error::Invalid("unsupported WAV IEEE-float format".into()));
                     }
                 }
@@ -986,6 +1012,9 @@ fn probe_ogg_opus(bytes: &[u8]) -> Result<Option<(u64, u32, u16)>, Error> {
             "only Opus streams inside OGG containers are supported".into(),
         ));
     }
+    if (bytes[payload_start + 8] & 0xF0) != 0 {
+        return Err(Error::Invalid("unsupported OpusHead major version".into()));
+    }
     let mut channels = u16::from(bytes[payload_start + 9]);
     if channels == 0 {
         return Err(Error::Invalid("OpusHead channel count is zero".into()));
@@ -1031,6 +1060,9 @@ fn probe_ogg_opus(bytes: &[u8]) -> Result<Option<(u64, u32, u16)>, Error> {
             && body_len >= 19
             && &bytes[body_start..body_start + 8] == b"OpusHead"
         {
+            if (bytes[body_start + 8] & 0xF0) != 0 {
+                return Err(Error::Invalid("unsupported OpusHead major version".into()));
+            }
             let ch = u16::from(bytes[body_start + 9]);
             if ch == 0 {
                 return Err(Error::Invalid("OpusHead channel count is zero".into()));
@@ -1049,9 +1081,14 @@ fn probe_ogg_opus(bytes: &[u8]) -> Result<Option<(u64, u32, u16)>, Error> {
             cur_granule = 0;
         }
         if page_serial == cur_serial {
-            let g = u64::from_le_bytes(bytes[pos + 6..pos + 14].try_into().unwrap());
-            if g != u64::MAX {
-                cur_granule = g;
+            let g_signed = i64::from_le_bytes(bytes[pos + 6..pos + 14].try_into().unwrap());
+            if g_signed < -1 {
+                return Err(Error::Invalid(
+                    "invalid negative OGG granule position".into(),
+                ));
+            }
+            if g_signed >= 0 {
+                cur_granule = g_signed as u64;
             }
         }
         pos = next_pos;
@@ -1060,6 +1097,123 @@ fn probe_ogg_opus(bytes: &[u8]) -> Result<Option<(u64, u32, u16)>, Error> {
         .checked_add(cur_granule.saturating_sub(cur_pre_skip))
         .ok_or_else(|| Error::Invalid("OGG/Opus sample count overflows u64".into()))?;
     Ok(Some((frames, 48_000, channels)))
+}
+
+/// O(1)-RAM streaming OGG/Opus reader for `audio_file` that seeks over page payloads.
+#[cfg(feature = "fs")]
+fn probe_ogg_opus_reader(
+    mut reader: impl Read + Seek,
+    size: u64,
+) -> Result<(u64, u32, u16), Error> {
+    if size < 47 {
+        return Err(Error::Invalid("truncated or invalid OGG container".into()));
+    }
+    let mut total_frames = 0u64;
+    let mut channels = 0u16;
+    let mut cur_serial = [0u8; 4];
+    let mut cur_pre_skip = 0u64;
+    let mut cur_granule = 0u64;
+    let mut pos = 0u64;
+    let mut seg_buf = [0u8; 255];
+
+    while pos < size {
+        if size - pos < 27 {
+            return Err(Error::Invalid(
+                "truncated or corrupt OGG page header".into(),
+            ));
+        }
+        let mut hdr = [0u8; 27];
+        reader
+            .read_exact(&mut hdr)
+            .map_err(|_| Error::Invalid("truncated or corrupt OGG page header".into()))?;
+        if &hdr[..4] != b"OggS" || hdr[4] != 0 {
+            return Err(Error::Invalid(
+                "truncated or corrupt OGG page header".into(),
+            ));
+        }
+        let header_type = hdr[5];
+        let segs = hdr[26] as usize;
+        let Some(body_start) = pos.checked_add(27 + segs as u64) else {
+            return Err(Error::Invalid("OGG segment table overflow".into()));
+        };
+        if body_start > size {
+            return Err(Error::Invalid("truncated OGG segment table".into()));
+        }
+        reader
+            .read_exact(&mut seg_buf[..segs])
+            .map_err(|_| Error::Invalid("truncated OGG segment table".into()))?;
+        let body_len: u64 = seg_buf[..segs].iter().map(|&b| u64::from(b)).sum();
+        let Some(next_pos) = body_start.checked_add(body_len) else {
+            return Err(Error::Invalid("OGG page body overflow".into()));
+        };
+        if next_pos > size {
+            return Err(Error::Invalid("truncated OGG page payload".into()));
+        }
+        let page_serial: [u8; 4] = hdr[14..18].try_into().unwrap();
+        let is_bos = pos == 0 || (header_type & 0x02) != 0;
+        let mut consumed = 0u64;
+        if is_bos {
+            if body_len >= 19 {
+                let mut head = [0u8; 19];
+                reader
+                    .read_exact(&mut head)
+                    .map_err(|_| Error::Invalid("truncated OGG page payload".into()))?;
+                consumed = 19;
+                if &head[..8] == b"OpusHead" {
+                    if (head[8] & 0xF0) != 0 {
+                        return Err(Error::Invalid("unsupported OpusHead major version".into()));
+                    }
+                    let ch = u16::from(head[9]);
+                    if ch == 0 {
+                        return Err(Error::Invalid("OpusHead channel count is zero".into()));
+                    }
+                    if pos == 0 {
+                        channels = ch;
+                    } else {
+                        if ch != 1 {
+                            channels = ch;
+                        }
+                        total_frames = total_frames
+                            .checked_add(cur_granule.saturating_sub(cur_pre_skip))
+                            .ok_or_else(|| {
+                                Error::Invalid("OGG/Opus sample count overflows u64".into())
+                            })?;
+                    }
+                    cur_serial = page_serial;
+                    cur_pre_skip = u64::from(u16::from_le_bytes([head[10], head[11]]));
+                    cur_granule = 0;
+                } else if pos == 0 {
+                    return Err(Error::Unsupported(
+                        "only Opus streams inside OGG containers are supported".into(),
+                    ));
+                }
+            } else if pos == 0 {
+                return Err(Error::Unsupported(
+                    "only Opus streams inside OGG containers are supported".into(),
+                ));
+            }
+        }
+        if page_serial == cur_serial {
+            let g_signed = i64::from_le_bytes(hdr[6..14].try_into().unwrap());
+            if g_signed < -1 {
+                return Err(Error::Invalid(
+                    "invalid negative OGG granule position".into(),
+                ));
+            }
+            if g_signed >= 0 {
+                cur_granule = g_signed as u64;
+            }
+        }
+        let skip = body_len - consumed;
+        if skip > 0 {
+            reader.seek(SeekFrom::Current(skip as i64))?;
+        }
+        pos = next_pos;
+    }
+    let frames = total_frames
+        .checked_add(cur_granule.saturating_sub(cur_pre_skip))
+        .ok_or_else(|| Error::Invalid("OGG/Opus sample count overflows u64".into()))?;
+    Ok((frames, 48_000, channels))
 }
 
 #[derive(Clone, Copy)]
@@ -1128,7 +1282,15 @@ fn parse_mp3_frame_header(bytes: &[u8], pos: usize) -> Option<Mp3FrameHeader> {
     })
 }
 
-fn mp3_vbr_frames(bytes: &[u8], pos: usize, hdr: Mp3FrameHeader) -> Option<u32> {
+enum Mp3VbrHeader {
+    None,
+    /// Xing/Info metadata frame without a frame count field (`flags & 0x01 == 0`).
+    MetaNoCount,
+    /// Xing/Info/VBRI header carrying an explicit frame count.
+    Frames(u32),
+}
+
+fn mp3_vbr_header(bytes: &[u8], pos: usize, hdr: Mp3FrameHeader) -> Mp3VbrHeader {
     let frame_end = pos.saturating_add(hdr.frame_len).min(bytes.len());
     // Check Xing / Info header (accounts for 2-byte CRC-16 when protection_bit == 0).
     let side_info = match (hdr.version == 3, hdr.channels == 1) {
@@ -1139,60 +1301,49 @@ fn mp3_vbr_frames(bytes: &[u8], pos: usize, hdr: Mp3FrameHeader) -> Option<u32> 
     };
     let crc_len = if hdr.has_crc { 2 } else { 0 };
     let xing_pos = pos + 4 + crc_len + side_info;
-    if xing_pos + 12 <= frame_end
+    if xing_pos + 8 <= frame_end
         && (&bytes[xing_pos..xing_pos + 4] == b"Xing" || &bytes[xing_pos..xing_pos + 4] == b"Info")
     {
         let flags = u32::from_be_bytes(bytes[xing_pos + 4..xing_pos + 8].try_into().unwrap());
-        if (flags & 0x01) != 0 {
-            return Some(u32::from_be_bytes(
+        if (flags & 0x01) != 0 && xing_pos + 12 <= frame_end {
+            return Mp3VbrHeader::Frames(u32::from_be_bytes(
                 bytes[xing_pos + 8..xing_pos + 12].try_into().unwrap(),
             ));
         }
+        return Mp3VbrHeader::MetaNoCount;
     }
     // Check Fraunhofer VBRI header at fixed offset +36 from frame start.
     let vbri_pos = pos + 36;
     if vbri_pos + 18 <= frame_end && &bytes[vbri_pos..vbri_pos + 4] == b"VBRI" {
-        return Some(u32::from_be_bytes(
+        return Mp3VbrHeader::Frames(u32::from_be_bytes(
             bytes[vbri_pos + 14..vbri_pos + 18].try_into().unwrap(),
         ));
     }
-    None
+    Mp3VbrHeader::None
 }
 
-/// Pure-Rust MP3 header probe: skips ID3v2 tags, validates MPEG Layer III framing + Xing/Info/VBRI VBR or CBR duration.
-fn probe_mp3(bytes: &[u8]) -> Result<Option<(u64, u32, u16)>, Error> {
-    // Never misidentify JPEG images (SOI `FF D8 FF`, e.g. APP2 ICC profiles `FF E2`) as raw MP3.
-    if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
-        return Ok(None);
-    }
-    let mut offset = 0usize;
-    if bytes.len() >= 10 && &bytes[..3] == b"ID3" {
-        if bytes[6..10].iter().any(|&b| (b & 0x80) != 0) {
-            return Err(Error::Invalid("invalid ID3v2 synchsafe size".into()));
-        }
-        let size = ((bytes[6] as usize & 0x7f) << 21)
-            | ((bytes[7] as usize & 0x7f) << 14)
-            | ((bytes[8] as usize & 0x7f) << 7)
-            | (bytes[9] as usize & 0x7f);
-        let footer = if (bytes[5] & 0x10) != 0 { 10 } else { 0 };
-        offset = 10usize.saturating_add(size).saturating_add(footer);
-    }
-    if bytes.len() < offset.saturating_add(4) {
+fn probe_mp3_window(
+    window: &[u8],
+    total_audio_bytes: u64,
+    window_is_full_audio: bool,
+) -> Result<Option<(u64, u32, u16)>, Error> {
+    if window.len() < 4 {
         return Ok(None);
     }
     // Search for a validated MPEG Layer III frame sync word (11 set bits: 0xFF 0xE0..0xFF).
-    let limit = (offset + 4096).min(bytes.len() - 4);
+    let limit = 4096usize.min(window.len() - 4);
     let mut found = None;
-    let mut i = offset;
+    let mut i = 0usize;
     while i <= limit {
-        if let Some(hdr) = parse_mp3_frame_header(bytes, i) {
-            let has_vbr = mp3_vbr_frames(bytes, i, hdr).is_some();
+        if let Some(hdr) = parse_mp3_frame_header(window, i) {
+            let has_vbr = !matches!(mp3_vbr_header(window, i, hdr), Mp3VbrHeader::None);
             let next_pos = i.saturating_add(hdr.frame_len);
-            let next_valid = parse_mp3_frame_header(bytes, next_pos)
+            let next_valid = parse_mp3_frame_header(window, next_pos)
                 .is_some_and(|n| n.version == hdr.version && n.sr_idx == hdr.sr_idx);
-            let is_single_frame = i == offset
-                && next_pos <= bytes.len()
-                && bytes.len().saturating_sub(next_pos) <= 128;
+            let is_single_frame = i == 0
+                && window_is_full_audio
+                && next_pos <= window.len()
+                && window.len().saturating_sub(next_pos) <= 128;
             if has_vbr || next_valid || is_single_frame {
                 found = Some((i, hdr));
                 break;
@@ -1203,60 +1354,176 @@ fn probe_mp3(bytes: &[u8]) -> Result<Option<(u64, u32, u16)>, Error> {
     let Some((pos, hdr)) = found else {
         return Ok(None);
     };
-    if let Some(num_frames) = mp3_vbr_frames(bytes, pos, hdr) {
-        if num_frames > 0 {
+    let mut audio_start = pos;
+    match mp3_vbr_header(window, pos, hdr) {
+        Mp3VbrHeader::Frames(0) => {
+            let next_pos = pos.saturating_add(hdr.frame_len);
+            if parse_mp3_frame_header(window, next_pos).is_none() {
+                return Ok(Some((0, hdr.sample_rate, hdr.channels)));
+            }
+            audio_start = next_pos;
+        }
+        Mp3VbrHeader::Frames(num_frames) => {
             return Ok(Some((
                 u64::from(num_frames) * hdr.samples_per_frame,
                 hdr.sample_rate,
                 hdr.channels,
             )));
         }
-        // A zero frame count in Xing/VBRI when additional MP3 frames follow is malformed/incomplete;
-        // fall through to frame-based estimation if more frames exist, or return 0 for an empty tag.
-        let next_pos = pos.saturating_add(hdr.frame_len);
-        if parse_mp3_frame_header(bytes, next_pos).is_none() {
-            return Ok(Some((0, hdr.sample_rate, hdr.channels)));
+        Mp3VbrHeader::MetaNoCount => {
+            // Skip metadata-only Xing/Info frame so it does not skew sampled bitrate or frame count.
+            audio_start = pos.saturating_add(hdr.frame_len);
         }
+        Mp3VbrHeader::None => {}
     }
-    let mut audio_end = bytes.len();
-    if audio_end.saturating_sub(pos) >= 128 && &bytes[audio_end - 128..audio_end - 125] == b"TAG" {
-        audio_end -= 128;
-    }
-    // Sample up to 64 consecutive frames to measure average bitrate accurately on headerless VBR MP3s.
-    let mut cur = pos;
+
+    let window_end = if window_is_full_audio
+        && window.len().saturating_sub(pos) >= 128
+        && &window[window.len() - 128..window.len() - 125] == b"TAG"
+    {
+        window.len() - 128
+    } else {
+        window.len()
+    };
+    let audio_bytes = total_audio_bytes.saturating_sub(audio_start as u64);
+
+    // Sample up to 64 consecutive audio frames to measure exact bytes/frame ratio.
+    let mut cur = audio_start;
     let mut sampled_frames = 0u64;
     let mut sampled_bytes = 0u64;
-    let mut bitrate_sum = 0u128;
-    while sampled_frames < 64 && cur + 4 <= audio_end {
-        let Some(fh) = parse_mp3_frame_header(bytes, cur) else {
+    while sampled_frames < 64 && cur + 4 <= window_end {
+        let Some(fh) = parse_mp3_frame_header(window, cur) else {
             break;
         };
         if fh.version != hdr.version || fh.sr_idx != hdr.sr_idx {
             break;
         }
         let next = cur.saturating_add(fh.frame_len);
-        if next > audio_end {
+        if next > window_end {
             break;
         }
         sampled_frames += 1;
         sampled_bytes += fh.frame_len as u64;
-        bitrate_sum += u128::from(fh.kbps);
         cur = next;
     }
-    if sampled_frames > 0 && cur >= audio_end.saturating_sub(4) {
+    if sampled_frames > 0 && window_is_full_audio && cur >= window_end.saturating_sub(4) {
         return Ok(Some((
             sampled_frames * hdr.samples_per_frame,
             hdr.sample_rate,
             hdr.channels,
         )));
     }
-    let audio_bytes = audio_end.saturating_sub(pos) as u64;
-    let frames = if sampled_frames >= 2 && sampled_bytes > 0 {
-        let avg_kbps = (bitrate_sum / u128::from(sampled_frames)).max(1);
-        (u128::from(audio_bytes) * 8 * u128::from(hdr.sample_rate)).div_ceil(avg_kbps * 1000) as u64
+    let frames_u128 = if sampled_frames >= 1 && sampled_bytes > 0 {
+        (u128::from(audio_bytes) * u128::from(sampled_frames) * u128::from(hdr.samples_per_frame))
+            .div_ceil(u128::from(sampled_bytes))
     } else {
         (u128::from(audio_bytes) * 8 * u128::from(hdr.sample_rate))
-            .div_ceil(u128::from(hdr.kbps) * 1000) as u64
+            .div_ceil(u128::from(hdr.kbps) * 1000)
     };
+    let frames = u64::try_from(frames_u128)
+        .map_err(|_| Error::Invalid("MP3 sample count overflows u64".into()))?;
     Ok(Some((frames, hdr.sample_rate, hdr.channels)))
+}
+
+/// Pure-Rust MP3 header probe: skips stacked ID3v2 tags, validates MPEG Layer III framing + Xing/Info/VBRI VBR or CBR duration.
+fn probe_mp3(bytes: &[u8]) -> Result<Option<(u64, u32, u16)>, Error> {
+    // Never misidentify JPEG images (SOI `FF D8 FF`, e.g. APP2 ICC profiles `FF E2`) as raw MP3.
+    if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
+        return Ok(None);
+    }
+    let mut offset = 0usize;
+    while offset + 10 <= bytes.len() && &bytes[offset..offset + 3] == b"ID3" {
+        if bytes[offset + 6..offset + 10]
+            .iter()
+            .any(|&b| (b & 0x80) != 0)
+        {
+            return Err(Error::Invalid("invalid ID3v2 synchsafe size".into()));
+        }
+        let size = ((bytes[offset + 6] as usize & 0x7f) << 21)
+            | ((bytes[offset + 7] as usize & 0x7f) << 14)
+            | ((bytes[offset + 8] as usize & 0x7f) << 7)
+            | (bytes[offset + 9] as usize & 0x7f);
+        let footer = if bytes[offset + 3] == 4 && (bytes[offset + 5] & 0x10) != 0 {
+            10
+        } else {
+            0
+        };
+        offset = offset
+            .saturating_add(10)
+            .saturating_add(size)
+            .saturating_add(footer);
+    }
+    if bytes.len() < offset.saturating_add(4) {
+        return Ok(None);
+    }
+    let slice = &bytes[offset..];
+    let mut total_audio_bytes = slice.len() as u64;
+    if slice.len() >= 128 && &slice[slice.len() - 128..slice.len() - 125] == b"TAG" {
+        total_audio_bytes -= 128;
+    }
+    probe_mp3_window(slice, total_audio_bytes, true)
+}
+
+/// O(1)-RAM streaming MP3 probe for `audio_file`: seeks past stacked ID3v2 tags, reads at most
+/// 128 KiB of initial frames, and checks the trailing 128-byte ID3v1 tag via Seek.
+#[cfg(feature = "fs")]
+fn probe_mp3_reader(
+    mut reader: impl Read + Seek,
+    size: u64,
+) -> Result<Option<(u64, u32, u16)>, Error> {
+    if size < 4 {
+        return Ok(None);
+    }
+    let mut offset = 0u64;
+    let mut checked_jpeg = false;
+    while size.saturating_sub(offset) >= 10 {
+        reader.seek(SeekFrom::Start(offset))?;
+        let mut hdr = [0u8; 10];
+        reader.read_exact(&mut hdr)?;
+        if !checked_jpeg {
+            checked_jpeg = true;
+            if hdr[..3] == [0xff, 0xd8, 0xff] {
+                return Ok(None);
+            }
+        }
+        if &hdr[..3] != b"ID3" {
+            break;
+        }
+        if hdr[6..10].iter().any(|&b| (b & 0x80) != 0) {
+            return Err(Error::Invalid("invalid ID3v2 synchsafe size".into()));
+        }
+        let tag_size = ((hdr[6] as u64 & 0x7f) << 21)
+            | ((hdr[7] as u64 & 0x7f) << 14)
+            | ((hdr[8] as u64 & 0x7f) << 7)
+            | (hdr[9] as u64 & 0x7f);
+        let footer = if hdr[3] == 4 && (hdr[5] & 0x10) != 0 {
+            10
+        } else {
+            0
+        };
+        offset = offset
+            .saturating_add(10)
+            .saturating_add(tag_size)
+            .saturating_add(footer);
+    }
+    if size.saturating_sub(offset) < 4 {
+        return Ok(None);
+    }
+    let remaining = size - offset;
+    // Check trailing 128-byte ID3v1 tag without reading the full file.
+    let mut has_id3v1 = false;
+    if remaining >= 128 {
+        reader.seek(SeekFrom::Start(size - 128))?;
+        let mut tag = [0u8; 3];
+        if reader.read_exact(&mut tag).is_ok() && &tag == b"TAG" {
+            has_id3v1 = true;
+        }
+    }
+    let total_audio_bytes = remaining - if has_id3v1 { 128 } else { 0 };
+    // 128 KiB covers 4 KiB sync search + 64 worst-case 320 kbps MPEG1 frames (~67 KiB).
+    let win_len = (remaining.min(128 * 1024)) as usize;
+    reader.seek(SeekFrom::Start(offset))?;
+    let mut window = vec![0u8; win_len];
+    reader.read_exact(&mut window)?;
+    probe_mp3_window(&window, total_audio_bytes, win_len as u64 == remaining)
 }

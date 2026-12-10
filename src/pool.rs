@@ -3,7 +3,10 @@ use crate::{Artifact, Counter, Engine, Error, Options, load_tokenizer};
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, RwLock},
+    sync::{
+        Arc, Mutex, RwLock,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    },
 };
 
 #[derive(Hash, Eq, PartialEq, Clone, Copy)]
@@ -27,7 +30,19 @@ impl Key {
     }
 }
 
-type Slot = Mutex<Option<Arc<Engine>>>;
+struct Slot {
+    loaded: AtomicBool,
+    engine: Mutex<Option<Arc<Engine>>>,
+}
+
+impl Default for Slot {
+    fn default() -> Self {
+        Self {
+            loaded: AtomicBool::new(false),
+            engine: Mutex::new(None),
+        }
+    }
+}
 
 /// Reuses a verified in-memory snapshot for the lifetime of this pool.
 /// Create a new pool (or call [`CounterPool::evict`] / [`CounterPool::clear`]) to pick up repairs
@@ -35,6 +50,7 @@ type Slot = Mutex<Option<Arc<Engine>>>;
 pub struct CounterPool {
     directory: PathBuf,
     engines: RwLock<HashMap<Key, Arc<Slot>>>,
+    loaded_count: AtomicUsize,
 }
 
 impl std::fmt::Debug for CounterPool {
@@ -53,6 +69,7 @@ impl CounterPool {
         Self {
             directory: directory.as_ref().to_owned(),
             engines: RwLock::default(),
+            loaded_count: AtomicUsize::new(0),
         }
     }
 
@@ -71,14 +88,7 @@ impl CounterPool {
     /// Number of verified tokenizer engines currently resident in this pool.
     #[must_use]
     pub fn len(&self) -> usize {
-        let slots: Vec<Arc<Mutex<Option<Arc<Engine>>>>> = {
-            let map = self.engines.read().unwrap_or_else(|e| e.into_inner());
-            map.values().cloned().collect()
-        };
-        slots
-            .iter()
-            .filter(|slot| slot.lock().unwrap_or_else(|e| e.into_inner()).is_some())
-            .count()
+        self.loaded_count.load(Ordering::Acquire)
     }
 
     /// True when no tokenizer engines are currently cached in this pool.
@@ -89,6 +99,23 @@ impl CounterPool {
 
     /// Eagerly load and verify the tokenizers for `model_ids` into this pool.
     pub fn preload<S: AsRef<str>>(&self, model_ids: &[S], exact_text: bool) -> Result<(), Error> {
+        // Validate all model IDs upfront before doing any disk I/O.
+        for id in model_ids {
+            let s = id.as_ref();
+            let (model, snapshot_fallback) =
+                crate::catalog::resolve_model(s).ok_or_else(|| Error::UnknownModel(s.into()))?;
+            if exact_text
+                && (snapshot_fallback
+                    || !matches!(
+                        model.backend,
+                        crate::Backend::Cl100kBase
+                            | crate::Backend::O200kBase
+                            | crate::Backend::Artifact
+                    ))
+            {
+                return Err(Error::ExactUnavailable(s.into()));
+            }
+        }
         for id in model_ids {
             let _ = self.open(id.as_ref(), exact_text)?;
         }
@@ -107,22 +134,19 @@ impl CounterPool {
             return Ok(false);
         };
         let key = Key::from_pin(pin);
-        let removed = {
+        let fb_key = (pin.format.as_deref() == Some("gemini4_spm_v1"))
+            .then(|| crate::artifact("google/gemma_pytorch").map(Key::from_pin))
+            .flatten();
+        let (removed, fb_removed) = {
             let mut map = self.engines.write().unwrap_or_else(|e| e.into_inner());
-            map.remove(&key)
+            let r1 = map.remove(&key);
+            let r2 = fb_key.and_then(|k| map.remove(&k));
+            (r1, r2)
         };
-        let mut evicted =
-            removed.is_some_and(|slot| slot.lock().unwrap_or_else(|e| e.into_inner()).is_some());
-        if pin.format.as_deref() == Some("gemini4_spm_v1")
-            && let Some(fallback_pin) = crate::artifact("google/gemma_pytorch")
-        {
-            let fb_removed = {
-                let mut map = self.engines.write().unwrap_or_else(|e| e.into_inner());
-                map.remove(&Key::from_pin(fallback_pin))
-            };
-            if fb_removed
-                .is_some_and(|slot| slot.lock().unwrap_or_else(|e| e.into_inner()).is_some())
-            {
+        let mut evicted = false;
+        for slot in removed.into_iter().chain(fb_removed) {
+            if slot.loaded.swap(false, Ordering::AcqRel) {
+                self.loaded_count.fetch_sub(1, Ordering::AcqRel);
                 evicted = true;
             }
         }
@@ -132,10 +156,19 @@ impl CounterPool {
     /// Evict all cached tokenizer engines from this pool. Existing [`Counter`] instances remain
     /// valid until dropped.
     pub fn clear(&self) {
-        self.engines
-            .write()
-            .unwrap_or_else(|e| e.into_inner())
-            .clear();
+        let drained: Vec<Arc<Slot>> = {
+            let mut map = self.engines.write().unwrap_or_else(|e| e.into_inner());
+            map.drain().map(|(_, slot)| slot).collect()
+        };
+        let mut count = 0usize;
+        for slot in drained {
+            if slot.loaded.swap(false, Ordering::AcqRel) {
+                count += 1;
+            }
+        }
+        if count > 0 {
+            self.loaded_count.fetch_sub(count, Ordering::AcqRel);
+        }
     }
 
     /// Compare raw text across pooled candidate models for token count, context fit, and cost.
@@ -188,13 +221,39 @@ impl CounterPool {
                 .or_default()
                 .clone(),
         };
-        let mut engine = slot.lock().unwrap_or_else(|e| e.into_inner());
+        let mut engine = slot.engine.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(cached) = engine.as_ref() {
             return Ok(Some(Arc::clone(cached)));
         }
-        let loaded = load_tokenizer(repo, pin, &self.directory)?.map(Arc::new);
-        engine.clone_from(&loaded);
-        Ok(loaded)
+        match load_tokenizer(repo, pin, &self.directory) {
+            Ok(Some(tok)) => {
+                let arc = Arc::new(tok);
+                *engine = Some(Arc::clone(&arc));
+                // Only count this slot as resident if it is still registered in `self.engines`
+                // (guards against concurrent `evict()` / `clear()` while disk I/O was in flight).
+                let map = self.engines.read().unwrap_or_else(|e| e.into_inner());
+                if map.get(&key).is_some_and(|cur| Arc::ptr_eq(cur, &slot))
+                    && !slot.loaded.swap(true, Ordering::AcqRel)
+                {
+                    self.loaded_count.fetch_add(1, Ordering::AcqRel);
+                }
+                Ok(Some(arc))
+            }
+            Ok(None) => {
+                let mut map = self.engines.write().unwrap_or_else(|e| e.into_inner());
+                if map.get(&key).is_some_and(|cur| Arc::ptr_eq(cur, &slot)) {
+                    map.remove(&key);
+                }
+                Ok(None)
+            }
+            Err(e) => {
+                let mut map = self.engines.write().unwrap_or_else(|e| e.into_inner());
+                if map.get(&key).is_some_and(|cur| Arc::ptr_eq(cur, &slot)) {
+                    map.remove(&key);
+                }
+                Err(e)
+            }
+        }
     }
 }
 

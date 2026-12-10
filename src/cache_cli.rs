@@ -110,6 +110,23 @@ fn open_cache_regular_nofollow(path: &Path) -> io::Result<fs::File> {
         const O_NOFOLLOW: i32 = 0;
         opts.custom_flags(O_NOFOLLOW);
     }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+        const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+        opts.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+        let file = opts.open(path)?;
+        let meta = file.metadata()?;
+        if !meta.is_file() || (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "path is not a regular file",
+            ));
+        }
+        return Ok(file);
+    }
+    #[cfg(not(windows))]
     opts.open(path)
 }
 
@@ -120,8 +137,9 @@ fn verified(file: &Path, pin: &Artifact) -> Result<bool, Error> {
         Err(e) if e.kind() == io::ErrorKind::InvalidInput => return Ok(false),
         Err(e) => {
             #[cfg(unix)]
-            if e.raw_os_error() == Some(40) || e.raw_os_error() == Some(62) {
-                // ELOOP (Linux=40, macOS/BSD=62): symlink inside cache directory is not valid.
+            if matches!(e.raw_os_error(), Some(31 | 40 | 62 | 79)) {
+                // ELOOP (Linux=40, macOS/BSD=62), EMLINK (FreeBSD=31), EFTYPE (NetBSD=79):
+                // symlink inside cache directory is not valid.
                 return Ok(false);
             }
             return Err(e.into());
@@ -178,10 +196,40 @@ fn copy_and_hash_bounded(
     Ok(())
 }
 
+fn verify_file_bounded(path: &Path, pin: &Artifact, repo: &str) -> Result<(), Error> {
+    let mut input = open_cache_regular_nofollow(path)?;
+    let mut buf = [0u8; 65_536];
+    let mut digest = Sha256::new();
+    let mut total = 0u64;
+    loop {
+        let n = input.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        total = total.saturating_add(n as u64);
+        if total > pin.bytes {
+            return Err(Error::Artifact(format!(
+                "download or file size exceeded pinned {} bytes for {repo}",
+                pin.bytes
+            )));
+        }
+        digest.update(&buf[..n]);
+    }
+    if total != pin.bytes || format!("{:x}", digest.finalize()) != pin.sha256 {
+        return Err(Error::Artifact(format!(
+            "checksum or length mismatch for {repo}"
+        )));
+    }
+    Ok(())
+}
+
 fn persist_verified(temp: tempfile::TempPath, dest: &Path, pin: &Artifact) -> Result<(), Error> {
     match temp.persist(dest) {
         Ok(()) => Ok(()),
-        Err(e) if e.error.kind() == io::ErrorKind::PermissionDenied => {
+        Err(e)
+            if e.error.kind() == io::ErrorKind::PermissionDenied
+                || (cfg!(windows) && e.error.raw_os_error() == Some(32)) =>
+        {
             if verified(dest, pin)? {
                 Ok(())
             } else {
@@ -223,11 +271,11 @@ fn install_one(
     let mut ready = verified(&path, pin)?;
     if !ready {
         fs::create_dir_all(directory)?;
-        let mut temp = TempBuilder::new()
-            .prefix(TEMP_PREFIX)
-            .tempfile_in(directory)?;
-        match file {
+        let temp_path = match file {
             Some(file) => {
+                let mut temp = TempBuilder::new()
+                    .prefix(TEMP_PREFIX)
+                    .tempfile_in(directory)?;
                 let mut src = fs::File::open(file)?;
                 let meta = src.metadata()?;
                 if !meta.is_file() {
@@ -244,8 +292,15 @@ fn install_one(
                     )));
                 }
                 copy_and_hash_bounded(&mut src, temp.as_file_mut(), pin, repo)?;
+                temp.into_temp_path()
             }
             None => {
+                // Download directly to a closed temp path so `curl --retry 2` cleanly overwrites
+                // the temp file on transient failures instead of corrupting streamed stdout.
+                let dl_path = TempBuilder::new()
+                    .prefix(TEMP_PREFIX)
+                    .tempfile_in(directory)?
+                    .into_temp_path();
                 let max_bytes = pin.bytes.to_string();
                 let mut cmd = Command::new("curl");
                 cmd.args([
@@ -268,7 +323,8 @@ fn install_one(
                     "--silent",
                     "--show-error",
                 ])
-                .stdout(std::process::Stdio::piped());
+                .arg("--output")
+                .arg(&*dl_path);
                 let mut auth_header: Option<String> = None;
                 if url.starts_with("https://huggingface.co/")
                     && let Ok(token) = std::env::var("HF_TOKEN")
@@ -294,25 +350,16 @@ fn install_one(
                 } else {
                     Ok(())
                 };
-                let copy_res = if let Some(mut stdout) = child.stdout.take() {
-                    copy_and_hash_bounded(&mut stdout, temp.as_file_mut(), pin, repo)
-                } else {
-                    Err(Error::Artifact(format!(
-                        "failed to capture curl stdout for {repo}"
-                    )))
-                };
-                if copy_res.is_err() {
-                    let _ = child.kill();
-                }
                 let status = child.wait()?;
+                write_res?;
                 if !status.success() {
                     return Err(Error::Artifact(format!("curl failed for {repo}: {status}")));
                 }
-                write_res?;
-                copy_res?;
+                verify_file_bounded(&dl_path, pin, repo)?;
+                dl_path
             }
-        }
-        persist_verified(temp.into_temp_path(), &path, pin)?;
+        };
+        persist_verified(temp_path, &path, pin)?;
         ready = true;
     }
     Ok((m.id.clone(), repo, pin, url, path, ready))
@@ -437,11 +484,24 @@ pub fn run(command: CacheCommand, directory: &Path) -> Result<Value, Error> {
                 )));
             }
             if !failed.is_empty() {
+                let details: Vec<String> = failed
+                    .iter()
+                    .take(3)
+                    .map(|f| {
+                        format!(
+                            "{} ({}): {}",
+                            f["artifact"].as_str().unwrap_or("unknown"),
+                            f["model"].as_str().unwrap_or("unknown"),
+                            f["error"].as_str().unwrap_or("unknown error")
+                        )
+                    })
+                    .collect();
                 return Err(Error::Artifact(format!(
-                    "{} of {} artifacts failed to install for provider {provider} (first error: {})",
+                    "{} of {} artifacts failed to install for provider {provider} ({} installed): {}",
                     failed.len(),
                     installed.len() + failed.len(),
-                    failed[0]["error"].as_str().unwrap_or("unknown error")
+                    installed.len(),
+                    details.join("; ")
                 )));
             }
             Ok(json!({
@@ -466,11 +526,18 @@ pub fn run(command: CacheCommand, directory: &Path) -> Result<Value, Error> {
                         Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
                         Err(e) => return Err(e.into()),
                     };
-                    if !meta.file_type().is_file() && !meta.file_type().is_symlink() {
-                        continue;
-                    }
                     let name = entry.file_name().to_string_lossy().into_owned();
                     if name.starts_with(TEMP_PREFIX) {
+                        continue;
+                    }
+                    if !meta.file_type().is_file() && !meta.file_type().is_symlink() {
+                        if let Some((repo, _)) = known.get(name.as_str()) {
+                            corrupt.push(json!({
+                                "sha256": name,
+                                "artifact": repo,
+                                "reason": "expected regular file"
+                            }));
+                        }
                         continue;
                     }
                     match known.get(name.as_str()) {
@@ -498,6 +565,7 @@ pub fn run(command: CacheCommand, directory: &Path) -> Result<Value, Error> {
             }))
         }
         CacheCommand::Prune => {
+            const STALE_TEMP_AGE: std::time::Duration = std::time::Duration::from_secs(3600);
             let known = pin_by_sha256();
             let mut removed = Vec::new();
             let mut reclaimed_bytes = 0u64;
@@ -510,11 +578,37 @@ pub fn run(command: CacheCommand, directory: &Path) -> Result<Value, Error> {
                         Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
                         Err(e) => return Err(e.into()),
                     };
-                    if !meta.file_type().is_file() && !meta.file_type().is_symlink() {
-                        continue;
-                    }
                     let name = entry.file_name().to_string_lossy().into_owned();
                     if name.starts_with(TEMP_PREFIX) {
+                        let is_stale = meta
+                            .modified()
+                            .ok()
+                            .and_then(|t| t.elapsed().ok())
+                            .is_some_and(|age| age >= STALE_TEMP_AGE);
+                        if is_stale && (meta.file_type().is_file() || meta.file_type().is_symlink())
+                        {
+                            match fs::remove_file(&path) {
+                                Ok(()) => {
+                                    reclaimed_bytes = reclaimed_bytes.saturating_add(meta.len());
+                                    removed.push(name);
+                                }
+                                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                                Err(e) => return Err(e.into()),
+                            }
+                        }
+                        continue;
+                    }
+                    if meta.file_type().is_dir() {
+                        if known.contains_key(name.as_str()) {
+                            match fs::remove_dir_all(&path) {
+                                Ok(()) => removed.push(name),
+                                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                                Err(e) => return Err(e.into()),
+                            }
+                        }
+                        continue;
+                    }
+                    if !meta.file_type().is_file() && !meta.file_type().is_symlink() {
                         continue;
                     }
                     let keep = if meta.file_type().is_symlink() {

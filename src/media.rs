@@ -305,23 +305,65 @@ impl Counter {
     /// Native PDF contribution under default provider processing from a local file path.
     #[cfg(all(feature = "pdf", feature = "fs"))]
     pub fn pdf_file(&self, path: impl AsRef<Path>) -> Result<PdfCount, Error> {
-        self.pdf_bytes(&std::fs::read(path)?)
+        use std::io::Read;
+        const MAX_PDF_FILE_BYTES: u64 = 100 * 1024 * 1024;
+        let file = std::fs::File::open(path)?;
+        let len = file.metadata()?.len();
+        if len > MAX_PDF_FILE_BYTES {
+            return Err(Error::Invalid(format!(
+                "PDF exceeds maximum supported size of {} MiB",
+                MAX_PDF_FILE_BYTES / (1024 * 1024)
+            )));
+        }
+        let mut bytes = Vec::with_capacity(usize::try_from(len).unwrap_or(0));
+        file.take(MAX_PDF_FILE_BYTES + 1).read_to_end(&mut bytes)?;
+        if bytes.len() as u64 > MAX_PDF_FILE_BYTES {
+            return Err(Error::Invalid(format!(
+                "PDF exceeds maximum supported size of {} MiB",
+                MAX_PDF_FILE_BYTES / (1024 * 1024)
+            )));
+        }
+        self.pdf_bytes(&bytes)
     }
 
     /// Native PDF contribution under default provider processing from encoded bytes.
     #[cfg(feature = "pdf")]
     pub fn pdf_bytes(&self, bytes: &[u8]) -> Result<PdfCount, Error> {
+        const MAX_PDF_FILE_BYTES: usize = 100 * 1024 * 1024;
+        const MAX_PDF_PAGES: usize = 10_000;
+        const MAX_PDF_EXTRACTED_BYTES: usize = 64 * 1024 * 1024;
         let rule = self
             .model
             .pdf
             .ok_or_else(|| Error::Unsupported(format!("native PDF for {}", self.model.id)))?;
+        if bytes.len() > MAX_PDF_FILE_BYTES {
+            return Err(Error::Invalid(format!(
+                "PDF exceeds maximum supported size of {} MiB",
+                MAX_PDF_FILE_BYTES / (1024 * 1024)
+            )));
+        }
         let pdf = lopdf::Document::load_mem(bytes).map_err(|e| Error::Invalid(e.to_string()))?;
         if pdf.is_encrypted() {
             return Err(Error::Invalid("encrypted PDF".into()));
         }
-        let pages: Vec<_> = pdf.get_pages().into_keys().collect();
-        if pages.is_empty() {
+        let page_map = pdf.get_pages();
+        if page_map.is_empty() {
             return Err(Error::Invalid("empty PDF page tree".into()));
+        }
+        if page_map.len() > MAX_PDF_PAGES {
+            return Err(Error::Invalid(format!(
+                "PDF exceeds maximum supported page count ({MAX_PDF_PAGES})"
+            )));
+        }
+        let mut seen_ids = std::collections::HashSet::with_capacity(page_map.len());
+        let mut pages = Vec::with_capacity(page_map.len());
+        for (&page_num, &obj_id) in &page_map {
+            if !seen_ids.insert(obj_id) {
+                return Err(Error::Invalid(
+                    "duplicate or cyclic PDF page object reference".into(),
+                ));
+            }
+            pages.push(page_num);
         }
         if rule == crate::PdfRule::GeminiEmbedding && pages.len() > 6 {
             return Err(Error::Invalid(
@@ -342,9 +384,22 @@ impl Counter {
                 scanned_warning: false,
             });
         }
-        let extracted = pdf
-            .extract_text(&pages)
-            .map_err(|e| Error::Invalid(e.to_string()))?;
+        let mut extracted = String::new();
+        for (idx, &page_num) in pages.iter().enumerate() {
+            let page_text = pdf
+                .extract_text(&[page_num])
+                .map_err(|e| Error::Invalid(e.to_string()))?;
+            if idx > 0 && !extracted.is_empty() && !page_text.is_empty() {
+                extracted.push('\n');
+            }
+            if extracted.len().saturating_add(page_text.len()) > MAX_PDF_EXTRACTED_BYTES {
+                return Err(Error::Invalid(format!(
+                    "extracted PDF text exceeds maximum supported size of {} MiB",
+                    MAX_PDF_EXTRACTED_BYTES / (1024 * 1024)
+                )));
+            }
+            extracted.push_str(&page_text);
+        }
         let text = self.text(&extracted)?;
         let per_page_visual = match rule {
             crate::PdfRule::OpenAi => 1105,
@@ -380,6 +435,10 @@ impl Counter {
                 "video width and height must both be provided or both omitted".into(),
             ));
         }
+        let scaled_milli = fps * 1000.0;
+        let is_exact_milli = scaled_milli.is_finite()
+            && (1.0..=1e15).contains(&scaled_milli)
+            && (scaled_milli - scaled_milli.round()).abs() <= 1e-9 * scaled_milli;
         let frames = if duration_ms == 0 {
             0u64
         } else if fps.fract() == 0.0 && fps <= u64::MAX as f64 {
@@ -389,12 +448,26 @@ impl Counter {
                 .ok_or_else(|| Error::Invalid("video frame count overflows u64".into()))?;
             u64::try_from(exact)
                 .map_err(|_| Error::Invalid("video frame count overflows u64".into()))?
+        } else if is_exact_milli {
+            let fps_milli = scaled_milli.round() as u128;
+            let exact = u128::from(duration_ms)
+                .checked_mul(fps_milli)
+                .map(|p| p.div_ceil(1_000_000))
+                .ok_or_else(|| Error::Invalid("video frame count overflows u64".into()))?;
+            u64::try_from(exact)
+                .map_err(|_| Error::Invalid("video frame count overflows u64".into()))?
         } else {
             let raw = (duration_ms as f64) * fps / 1000.0;
             if !raw.is_finite() || raw < 0.0 {
                 return Err(Error::Invalid("video frame count overflows u64".into()));
             }
-            let c = raw.ceil();
+            let nearest = raw.round();
+            let c = if raw >= nearest && (raw - nearest) <= 1e-12 * nearest.max(1.0) {
+                nearest
+            } else {
+                raw.ceil()
+            }
+            .max(1.0);
             // Note: `u64::MAX as f64` rounds up to `2^64`, so `>=` rejects exact `2^64`.
             if c >= u64::MAX as f64 {
                 return Err(Error::Invalid("video frame count overflows u64".into()));

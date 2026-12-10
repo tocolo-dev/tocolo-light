@@ -197,7 +197,8 @@ impl Counter {
                 let mut start = n;
                 for (k, &g) in drop_order.iter().enumerate() {
                     for &idx in &groups[g] {
-                        removed += self.message_cost_estimate(&request.messages[idx])?;
+                        removed = removed
+                            .saturating_add(self.message_cost_estimate(&request.messages[idx])?);
                     }
                     if initial.total.saturating_sub(removed) <= input_budget {
                         start = k + 1;
@@ -285,75 +286,143 @@ impl Counter {
                 (cand, count, dropped)
             }
         };
-        if options.truncate_last
-            && let Some(msg_idx) = cand
+        let pre_trunc_total = count.total;
+        if options.truncate_last {
+            // Walk backwards across all non-system messages in the final preserved atomic group
+            // (e.g. an Assistant tool_call plus its multiple Tool replies).
+            let target_msgs: Vec<usize> = cand
                 .messages
                 .iter()
                 .enumerate()
                 .rev()
-                .find(|(_, m)| !matches!(m.role, Role::System | Role::Developer))
-                .map(|(mi, _)| mi)
-        {
-            let text_parts: Vec<usize> = cand.messages[msg_idx]
-                .content
-                .iter()
-                .enumerate()
-                .rev()
-                .filter_map(|(pi, p)| matches!(p, ContentPart::Text { .. }).then_some(pi))
+                .filter_map(|(mi, m)| {
+                    (!matches!(m.role, Role::System | Role::Developer)).then_some(mi)
+                })
                 .collect();
-            for part_idx in text_parts {
-                let original = match &cand.messages[msg_idx].content[part_idx] {
-                    ContentPart::Text { text } => text.clone(),
-                    _ => unreachable!(),
-                };
-                if original.is_empty() {
-                    continue;
-                }
-                let orig_tokens = self.text_tokens(&original)?;
-                let excess = count.total.saturating_sub(input_budget);
-                let mut target = orig_tokens.saturating_sub(excess);
-                loop {
-                    if let ContentPart::Text { text } =
-                        &mut cand.messages[msg_idx].content[part_idx]
-                    {
-                        *text = self.truncate(&original, target)?.to_owned();
+            for msg_idx in target_msgs {
+                let text_parts: Vec<usize> = cand.messages[msg_idx]
+                    .content
+                    .iter()
+                    .enumerate()
+                    .rev()
+                    .filter_map(|(pi, p)| matches!(p, ContentPart::Text { .. }).then_some(pi))
+                    .collect();
+                for part_idx in text_parts {
+                    let original = match &cand.messages[msg_idx].content[part_idx] {
+                        ContentPart::Text { text } => text.clone(),
+                        _ => unreachable!(),
+                    };
+                    if original.is_empty() {
+                        continue;
                     }
-                    match self.count_request(&cand) {
-                        Ok(next_count) => {
-                            count = next_count;
-                            if count.total <= input_budget {
-                                // Drop emptied trailing text parts so multi-part messages never
-                                // carry API-invalid empty text blocks.
-                                let had_nonempty = cand.messages[msg_idx].content.iter().any(
-                                    |p| !matches!(p, ContentPart::Text { text } if text.is_empty()),
-                                );
-                                if had_nonempty {
-                                    cand.messages[msg_idx].content.retain(|p| {
-                                        !matches!(p, ContentPart::Text { text } if text.is_empty())
+                    let orig_tokens = self.text_tokens(&original)?;
+                    let excess = count.total.saturating_sub(input_budget);
+                    let mut target = orig_tokens.saturating_sub(excess);
+                    let mut tried_one_after_zero_err = false;
+                    loop {
+                        if let ContentPart::Text { text } =
+                            &mut cand.messages[msg_idx].content[part_idx]
+                        {
+                            *text = self.truncate(&original, target)?.to_owned();
+                        }
+                        match self.count_request(&cand) {
+                            Ok(next_count) => {
+                                count = next_count;
+                                if count.total <= input_budget {
+                                    // Drop emptied trailing text parts so multi-part messages never
+                                    // carry API-invalid empty text blocks, and recount so `count`
+                                    // always matches `self.count_request(&cand)`.
+                                    let had_nonempty = cand.messages[msg_idx].content.iter().any(
+                                        |p| !matches!(p, ContentPart::Text { text } if text.is_empty()),
+                                    );
+                                    if had_nonempty {
+                                        let before_retain = cand.messages[msg_idx].content.clone();
+                                        cand.messages[msg_idx].content.retain(|p| {
+                                            !matches!(p, ContentPart::Text { text } if text.is_empty())
+                                        });
+                                        match self.count_request(&cand) {
+                                            Ok(recounted) if recounted.total <= input_budget => {
+                                                return Ok(TrimResult {
+                                                    request: cand,
+                                                    count: recounted,
+                                                    dropped_messages,
+                                                    truncated_last: true,
+                                                });
+                                            }
+                                            Ok(recounted) => {
+                                                count = recounted;
+                                                break;
+                                            }
+                                            Err(_) => {
+                                                cand.messages[msg_idx].content = before_retain;
+                                            }
+                                        }
+                                    }
+                                    return Ok(TrimResult {
+                                        request: cand,
+                                        count,
+                                        dropped_messages,
+                                        truncated_last: true,
                                     });
                                 }
-                                return Ok(TrimResult {
-                                    request: cand,
-                                    count,
-                                    dropped_messages,
-                                    truncated_last: true,
-                                });
+                                if target == 0 || tried_one_after_zero_err {
+                                    break;
+                                }
+                                let overshoot = count.total - input_budget;
+                                target = target.saturating_sub(overshoot.max(1));
                             }
-                            if target == 0 {
+                            Err(_) => {
+                                // E.g. Claude rejects an empty text message when `target == 0`;
+                                // try keeping 1 token once before giving up on this part.
+                                if target == 0 && !tried_one_after_zero_err && orig_tokens > 0 {
+                                    tried_one_after_zero_err = true;
+                                    target = 1;
+                                    continue;
+                                }
+                                if let ContentPart::Text { text } =
+                                    &mut cand.messages[msg_idx].content[part_idx]
+                                {
+                                    *text = original;
+                                }
                                 break;
                             }
-                            let overshoot = count.total - input_budget;
-                            target = target.saturating_sub(overshoot.max(1));
                         }
-                        Err(_) => {
-                            // E.g. Claude rejects an empty text message when overhead alone
-                            // exceeds `input_budget`; restore and surface the budget error.
-                            if let ContentPart::Text { text } =
-                                &mut cand.messages[msg_idx].content[part_idx]
-                            {
-                                *text = original;
+                    }
+                }
+                if let Some(original_reasoning) = cand.messages[msg_idx].reasoning_content.clone()
+                    && !original_reasoning.is_empty()
+                {
+                    let orig_tokens = self.text_tokens(&original_reasoning)?;
+                    let excess = count.total.saturating_sub(input_budget);
+                    let mut target = orig_tokens.saturating_sub(excess);
+                    loop {
+                        let truncated = self.truncate(&original_reasoning, target)?;
+                        cand.messages[msg_idx].reasoning_content = if truncated.is_empty() {
+                            None
+                        } else {
+                            Some(truncated.to_owned())
+                        };
+                        match self.count_request(&cand) {
+                            Ok(next_count) => {
+                                count = next_count;
+                                if count.total <= input_budget {
+                                    return Ok(TrimResult {
+                                        request: cand,
+                                        count,
+                                        dropped_messages,
+                                        truncated_last: true,
+                                    });
+                                }
+                                if target == 0 {
+                                    break;
+                                }
+                                let overshoot = count.total - input_budget;
+                                target = target.saturating_sub(overshoot.max(1));
                             }
-                            break;
+                            Err(_) => {
+                                cand.messages[msg_idx].reasoning_content = Some(original_reasoning);
+                                break;
+                            }
                         }
                     }
                 }
@@ -362,7 +431,7 @@ impl Counter {
 
         Err(Error::Invalid(format!(
             "request overhead ({} tokens) exceeds input budget ({} tokens)",
-            count.total, input_budget
+            pre_trunc_total, input_budget
         )))
     }
 
@@ -376,13 +445,18 @@ impl Counter {
         }
         let mut cost = breakdown.total().saturating_add(4);
         if let Some(name) = &msg.name {
-            cost += 1 + self.text_tokens(name)?;
+            cost = cost
+                .saturating_add(1)
+                .saturating_add(self.text_tokens(name)?);
         }
         for call in &msg.tool_calls {
-            cost += 4 + self.text_tokens(&call.name)? + self.text_tokens(&call.arguments)?;
+            cost = cost
+                .saturating_add(4)
+                .saturating_add(self.text_tokens(&call.name)?)
+                .saturating_add(self.text_tokens(&call.arguments)?);
         }
         if let Some(reasoning) = &msg.reasoning_content {
-            cost += self.text_tokens(reasoning)?;
+            cost = cost.saturating_add(self.text_tokens(reasoning)?);
         }
         Ok(cost)
     }

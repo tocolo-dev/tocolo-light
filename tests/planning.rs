@@ -2821,3 +2821,427 @@ fn marathon_wave_b_core_engine_regressions() {
         "expected Invalid error propagation, got {err:?}"
     );
 }
+
+#[test]
+fn marathon_wave_c_requests_media_pricing_and_pool_regressions() {
+    use base64::Engine as _;
+    use lexcount::Detail;
+
+    let gpt = Counter::new("gpt-4o", Options::default()).unwrap();
+    let claude = Counter::new("claude-sonnet-4-6", Options::default()).unwrap();
+    let gem = Counter::new("gemini-4-argon", Options::default()).unwrap();
+
+    // 1. M2: Counter::video exact fractional FPS (0.14, 0.28) and subnormal underflow clamp.
+    let v14 = gpt
+        .video(100_000, Some(0.14), Some(512), Some(512), Detail::Low)
+        .unwrap();
+    let per_frame = gpt.image(512, 512, Detail::Low).unwrap().tokens;
+    assert_eq!(
+        v14.tokens,
+        14 * per_frame,
+        "0.14 fps * 100s must be 14 frames"
+    );
+    let v_sub = gpt
+        .video(1, Some(1e-322), Some(512), Some(512), Detail::Low)
+        .unwrap();
+    assert_eq!(
+        v_sub.tokens, per_frame,
+        "non-zero duration with tiny positive fps must count at least 1 frame"
+    );
+
+    // 2. M5/H8/H9: 64-bit IEEE float WAV, Ogg Opus version/negative granule rejection, stacked ID3v2 MP3, O(1) sparse audio_file rejection.
+    let mut wav64 = Vec::new();
+    let data_bytes = 16_000u32 * 8; // 1 second @ 16 kHz, 1 channel, 64-bit IEEE float
+    wav64.extend_from_slice(b"RIFF");
+    wav64.extend_from_slice(&(36u32 + data_bytes).to_le_bytes());
+    wav64.extend_from_slice(b"WAVE");
+    wav64.extend_from_slice(b"fmt ");
+    wav64.extend_from_slice(&16u32.to_le_bytes());
+    wav64.extend_from_slice(&3u16.to_le_bytes()); // IEEE float
+    wav64.extend_from_slice(&1u16.to_le_bytes()); // mono
+    wav64.extend_from_slice(&16_000u32.to_le_bytes());
+    wav64.extend_from_slice(&(16_000u32 * 8).to_le_bytes());
+    wav64.extend_from_slice(&8u16.to_le_bytes());
+    wav64.extend_from_slice(&64u16.to_le_bytes());
+    wav64.extend_from_slice(b"data");
+    wav64.extend_from_slice(&data_bytes.to_le_bytes());
+    wav64.resize(wav64.len() + data_bytes as usize, 0);
+    assert!(
+        gem.wav_bytes(&wav64, lexcount::AudioDirection::Input)
+            .unwrap()
+            .tokens
+            > 0
+    );
+
+    // Ogg Opus with bad major version (0x10) must fail.
+    let mut bad_ogg = Vec::new();
+    bad_ogg.extend_from_slice(b"OggS");
+    bad_ogg.push(0); // version
+    bad_ogg.push(2); // BOS
+    bad_ogg.extend_from_slice(&0u64.to_le_bytes()); // granule
+    bad_ogg.extend_from_slice(&1u32.to_le_bytes()); // serial
+    bad_ogg.extend_from_slice(&0u32.to_le_bytes()); // seq
+    bad_ogg.extend_from_slice(&0u32.to_le_bytes()); // crc
+    bad_ogg.push(1); // 1 segment
+    bad_ogg.push(19); // 19 bytes
+    bad_ogg.extend_from_slice(b"OpusHead");
+    bad_ogg.push(0x10); // invalid major version 1
+    bad_ogg.push(1); // channels
+    bad_ogg.extend_from_slice(&312u16.to_le_bytes());
+    bad_ogg.extend_from_slice(&48_000u32.to_le_bytes());
+    bad_ogg.extend_from_slice(&0i16.to_le_bytes());
+    bad_ogg.push(0);
+    assert!(
+        gem.audio_bytes(&bad_ogg, lexcount::AudioDirection::Input, true)
+            .is_err()
+    );
+
+    // Stacked ID3v2 tags before valid MPEG1 Layer III 128kbps 44.1kHz stereo frame (417 bytes).
+    let mut stacked_mp3 = Vec::new();
+    for _ in 0..2 {
+        stacked_mp3.extend_from_slice(b"ID3\x03\x00\x00\x00\x00\x00\x04");
+        stacked_mp3.extend_from_slice(b"TEST");
+    }
+    let frame_start = stacked_mp3.len();
+    stacked_mp3.extend_from_slice(&[0xff, 0xfb, 0x90, 0x00]); // MPEG1 L3 128kbps 44100Hz stereo (417 bytes)
+    stacked_mp3.resize(frame_start + 417, 0);
+    let second_start = stacked_mp3.len();
+    stacked_mp3.extend_from_slice(&[0xff, 0xfb, 0x90, 0x00]);
+    stacked_mp3.resize(second_start + 417, 0);
+    let mp3_cnt = gem
+        .audio_bytes(&stacked_mp3, lexcount::AudioDirection::Input, true)
+        .unwrap();
+    assert!(mp3_cnt.tokens > 0);
+    let tmp = tempfile::tempdir().unwrap();
+    let mp3_file = tmp.path().join("stacked.mp3");
+    std::fs::write(&mp3_file, &stacked_mp3).unwrap();
+    assert_eq!(
+        gem.audio_file(&mp3_file, lexcount::AudioDirection::Input, true)
+            .unwrap()
+            .tokens,
+        mp3_cnt.tokens
+    );
+
+    // 3. H10/L1: Pricing alias lookup, batch+long_context consistency, and merged tiers + long_context_threshold.
+    let alias_sheet = lexcount::PriceSheet::from_json(
+        r#"{"source":"custom","models":{"openai/gpt-4o":{"input":1000000,"output":2000000,"batch_input":500000,"batch_output":1000000,"long_context_threshold":1000,"long_input":2000000}}}"#,
+    )
+    .unwrap();
+    let est_alias = gpt
+        .estimate_cost(
+            &lexcount::Usage {
+                input: 500,
+                output: 500,
+                ..Default::default()
+            },
+            Some(&alias_sheet),
+        )
+        .unwrap();
+    assert_eq!(est_alias.total_trillionths_usd, "1500000000");
+    let est_batch_long = gpt
+        .estimate_cost(
+            &lexcount::Usage {
+                input: 2000,
+                output: 100,
+                batch: true,
+                ..Default::default()
+            },
+            Some(&alias_sheet),
+        )
+        .unwrap();
+    assert_ne!(
+        est_batch_long.tier, "batch_long_context",
+        "must not emit misleading batch_long_context without batch_discount_bps"
+    );
+
+    // 4. M7: Catalog cloudflare/ prefix and invalid dated-suffix rejection.
+    assert!(lexcount::model("cloudflare/moonshotai/kimi-k3.1-pro").is_some());
+    assert!(lexcount::model("gpt-4o-0000-99-99").is_none());
+    assert!(lexcount::model("gpt-4o-99999999").is_none());
+
+    // 5. M8: CounterPool preload validates upfront without partial loads.
+    let pool = lexcount::CounterPool::new(tmp.path());
+    assert!(
+        pool.preload(&["gpt-4o", "nonexistent-model-xyz"], false)
+            .is_err()
+    );
+    assert_eq!(pool.len(), 0);
+
+    // 6. H1/H2/M4: profile_request tool preamble stays out of framing, overflow-free huge Video cost, clamped breakdown invariant.
+    let claude_tool_req = lexcount::Request {
+        system: None,
+        messages: vec![lexcount::Message::text(lexcount::Role::User, "hi")],
+        tools: vec![lexcount::ToolDefinition {
+            name: "search".into(),
+            description: Some("Find docs.".into()),
+            parameters: Some(serde_json::json!({
+                "type": "object",
+                "properties": {"q": {"type": "string"}}
+            })),
+        }],
+        response_format: None,
+    };
+    let claude_prof = claude.profile_request(&claude_tool_req, None).unwrap();
+    let framing_sec = claude_prof
+        .sections
+        .iter()
+        .find(|s| s.kind == "framing")
+        .unwrap();
+    assert!(
+        framing_sec.tokens < 50,
+        "Anthropic 313-token tool preamble must not leak into framing: {framing_sec:?}"
+    );
+    assert!(
+        claude_prof
+            .sections
+            .iter()
+            .any(|s| s.label == "tools_overhead" && s.kind == "tool" && s.tokens == 313)
+    );
+    for sec in &claude_prof.sections {
+        assert_eq!(sec.breakdown.total(), sec.tokens);
+    }
+
+    let huge_video_req = lexcount::Request {
+        system: None,
+        messages: vec![lexcount::Message {
+            role: lexcount::Role::User,
+            name: None,
+            content: vec![lexcount::ContentPart::Video {
+                duration_ms: 100_000_000_000_000_000,
+                fps: Some(10.0),
+                width: None,
+                height: None,
+                detail: Detail::Auto,
+            }],
+            tool_calls: Vec::new(),
+            tool_call_id: None,
+            reasoning_content: None,
+        }],
+        tools: Vec::new(),
+        response_format: None,
+    };
+    let gem_pro = Counter::new("gemini-2.5-pro", Options::default()).unwrap();
+    let huge_prof = gem_pro.profile_request(&huge_video_req, None).unwrap();
+    assert_eq!(
+        huge_prof.sections[0].estimated_usd.as_deref(),
+        huge_prof
+            .estimated_cost
+            .as_ref()
+            .map(|c| c.total_usd.as_str()),
+        "mul_div_u128 must match exact total_usd without u128::saturating_mul overflow"
+    );
+
+    // 7. H4/L3: trim_request recounts after retaining non-empty parts and truncates multi-tool final group.
+    let multi_part_claude = lexcount::Request {
+        system: None,
+        messages: vec![lexcount::Message {
+            role: lexcount::Role::User,
+            name: None,
+            content: vec![
+                lexcount::ContentPart::Text {
+                    text: "hello ".into(),
+                },
+                lexcount::ContentPart::Text {
+                    text: "world ".repeat(50),
+                },
+            ],
+            tool_calls: Vec::new(),
+            tool_call_id: None,
+            reasoning_content: None,
+        }],
+        tools: Vec::new(),
+        response_format: None,
+    };
+    let trimmed_claude = claude
+        .trim_request(
+            &multi_part_claude,
+            lexcount::TrimOptions {
+                max_tokens: 15,
+                reserved_output: 0,
+                strategy: lexcount::TrimStrategy::DropOldest,
+                preserve_tool_pairs: true,
+                truncate_last: true,
+            },
+        )
+        .unwrap();
+    let recounted = claude.count_request(&trimmed_claude.request).unwrap();
+    assert_eq!(
+        trimmed_claude.count, recounted,
+        "TrimResult.count must stay synchronized after dropping empty trailing parts"
+    );
+
+    let multi_tool_final = lexcount::Request {
+        system: None,
+        messages: vec![
+            lexcount::Message {
+                role: lexcount::Role::Assistant,
+                name: None,
+                content: Vec::new(),
+                tool_calls: vec![
+                    lexcount::ToolCall {
+                        id: Some("c1".into()),
+                        name: "fetch".into(),
+                        arguments: "{}".into(),
+                    },
+                    lexcount::ToolCall {
+                        id: Some("c2".into()),
+                        name: "ping".into(),
+                        arguments: "{}".into(),
+                    },
+                ],
+                tool_call_id: None,
+                reasoning_content: None,
+            },
+            lexcount::Message {
+                role: lexcount::Role::Tool,
+                name: None,
+                content: vec![lexcount::ContentPart::Text {
+                    text: "payload ".repeat(200),
+                }],
+                tool_calls: Vec::new(),
+                tool_call_id: Some("c1".into()),
+                reasoning_content: None,
+            },
+            lexcount::Message {
+                role: lexcount::Role::Tool,
+                name: None,
+                content: vec![lexcount::ContentPart::Text { text: "ok".into() }],
+                tool_calls: Vec::new(),
+                tool_call_id: Some("c2".into()),
+                reasoning_content: None,
+            },
+        ],
+        tools: Vec::new(),
+        response_format: None,
+    };
+    let trimmed_multi = gpt
+        .trim_request(
+            &multi_tool_final,
+            lexcount::TrimOptions {
+                max_tokens: 80,
+                reserved_output: 0,
+                strategy: lexcount::TrimStrategy::DropOldest,
+                preserve_tool_pairs: true,
+                truncate_last: true,
+            },
+        )
+        .unwrap();
+    assert!(trimmed_multi.truncated_last);
+    assert!(trimmed_multi.count.total <= 80);
+
+    // 8. H5/L5: Anthropic nested cache_control stops at sub-block, rejects false cache_control, accepts null tools & MIME params.
+    let nested_cc: lexcount::AnthropicMessages = serde_json::from_str(&format!(
+        r#"{{"tools": null, "messages":[{{"role":"user","content":[{{"type":"tool_result","tool_use_id":"t1","content":[{{"type":"text","text":"short","cache_control":{{"type":"ephemeral"}}}},{{"type":"text","text":"{}"}}]}}]}}]}}"#,
+        "uncached ".repeat(500)
+    ))
+    .unwrap();
+    let ncc = claude.anthropic_messages_detailed(&nested_cc).unwrap();
+    assert!(
+        ncc.cached_input_tokens.unwrap() < 50 && ncc.total > 400,
+        "trailing uncached sibling must not be counted as cached: {ncc:?}"
+    );
+    let false_cc: lexcount::AnthropicMessages = serde_json::from_str(
+        r#"{"messages":[{"role":"user","content":[{"type":"text","text":"hi","cache_control":false}]}]}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        claude
+            .anthropic_messages_detailed(&false_cc)
+            .unwrap()
+            .cached_input_tokens,
+        None
+    );
+
+    // 9. H6/H7/L4: OpenAI null arrays, legacy functions/function_call, stereo WAV auto-downmix, schema validation & $defs, Responses validation.
+    let legacy_chat: lexcount::ChatRequest = serde_json::from_str(
+        r#"{
+            "tools": null,
+            "functions": [{"name": "lookup", "description": "Look up item.", "parameters": {
+                "type": "object",
+                "properties": {"id": {"type": "string"}},
+                "$defs": {"Extra": {"type": "object", "properties": {"note": {"type": "string"}}}}
+            }}],
+            "messages": [
+                {"role": "user", "content": [{"type": "text", "text": "find"}, {"type": "refusal", "refusal": "nope"}]},
+                {"role": "assistant", "content": null, "tool_calls": null, "function_call": {"name": "lookup", "arguments": "{\"id\":\"1\"}"}},
+                {"role": "function", "name": "lookup", "content": "found"}
+            ]
+        }"#,
+    )
+    .unwrap();
+    let legacy_cnt = gpt.chat_detailed(&legacy_chat).unwrap();
+    assert!(legacy_cnt.breakdown.tools > 30);
+
+    // Stereo 44.1kHz PCM WAV in ChatPart::InputAudio & Gemini inlineData succeeds on mono model via AudioBytes auto-downmix.
+    let mut stereo_wav = Vec::new();
+    let stereo_bytes = 44_100u32 * 4;
+    stereo_wav.extend_from_slice(b"RIFF");
+    stereo_wav.extend_from_slice(&(36u32 + stereo_bytes).to_le_bytes());
+    stereo_wav.extend_from_slice(b"WAVE");
+    stereo_wav.extend_from_slice(b"fmt ");
+    stereo_wav.extend_from_slice(&16u32.to_le_bytes());
+    stereo_wav.extend_from_slice(&1u16.to_le_bytes()); // PCM
+    stereo_wav.extend_from_slice(&2u16.to_le_bytes()); // stereo
+    stereo_wav.extend_from_slice(&44_100u32.to_le_bytes());
+    stereo_wav.extend_from_slice(&(44_100u32 * 4).to_le_bytes());
+    stereo_wav.extend_from_slice(&4u16.to_le_bytes());
+    stereo_wav.extend_from_slice(&16u16.to_le_bytes());
+    stereo_wav.extend_from_slice(b"data");
+    stereo_wav.extend_from_slice(&stereo_bytes.to_le_bytes());
+    stereo_wav.resize(stereo_wav.len() + stereo_bytes as usize, 0);
+    let wav_b64 = base64::engine::general_purpose::STANDARD.encode(&stereo_wav);
+    let mono_asr = Counter::new("Qwen/Qwen3-ASR-1.7B-hf", Options::default()).unwrap();
+    let stereo_chat: lexcount::ChatRequest = serde_json::from_str(&format!(
+        r#"{{"messages":[{{"role":"user","content":[{{"type":"input_audio","input_audio":{{"data":"{wav_b64}","format":"wav"}}}}]}}]}}"#
+    ))
+    .unwrap();
+    assert!(
+        mono_asr
+            .chat_detailed(&stereo_chat)
+            .unwrap()
+            .breakdown
+            .audio
+            > 0
+    );
+    let stereo_gem: lexcount::GeminiRequest = serde_json::from_str(&format!(
+        r#"{{"tools":null,"contents":[{{"role":"user","parts":[{{"inlineData":{{"mimeType":"audio/wav; charset=binary","data":"{wav_b64}"}}}},{{"thoughtSignature":"sig_abc"}}]}}]}}"#
+    ))
+    .unwrap();
+    assert!(
+        gem.gemini_request_detailed(&stereo_gem)
+            .unwrap()
+            .breakdown
+            .audio
+            > 0
+    );
+
+    // Schema edge-case validations & ResponsesItem kind validation.
+    let bad_schema_type: lexcount::ChatRequest = serde_json::from_str(
+        r#"{"messages":[{"role":"user","content":"hi"}],"tools":[{"type":"function","function":{"name":"f","parameters":{"type":["string","null"]}}}]}"#,
+    )
+    .unwrap();
+    assert!(gpt.chat(&bad_schema_type).is_err());
+    let bad_schema_req: lexcount::ChatRequest = serde_json::from_str(
+        r#"{"messages":[{"role":"user","content":"hi"}],"tools":[{"type":"function","function":{"name":"f","parameters":{"type":"object","required":["missing"]}}}]}"#,
+    )
+    .unwrap();
+    assert!(gpt.chat(&bad_schema_req).is_err());
+    let bad_resp_kind: lexcount::ResponsesRequest =
+        serde_json::from_str(r#"{"input":[{"type":"bogus","output":"x"}]}"#).unwrap();
+    assert!(gpt.openai_responses(&bad_resp_kind).is_err());
+    let missing_fn_name: lexcount::ResponsesRequest =
+        serde_json::from_str(r#"{"input":"hi","tools":[{"type":"function"}]}"#).unwrap();
+    assert!(gpt.openai_responses(&missing_fn_name).is_err());
+
+    // Gemini numeric enum & *JsonSchema & OpenAI-shaped response_format unwrap.
+    let gem_json_schema: lexcount::GeminiRequest = serde_json::from_str(
+        r#"{
+            "contents":[{"role":"user","parts":[{"text":"hi"}]}],
+            "tools":[{"functionDeclarations":[{"name":"pick","parametersJsonSchema":{"type":"object","properties":{"level":{"enum":[1,2,"high"]}},"anyOf":[{"description":"variant one"}]}}]}],
+            "generationConfig":{"responseJsonSchema":{"type":"object","title":"Result","properties":{"ok":{"description":"status flag"}}}}
+        }"#,
+    )
+    .unwrap();
+    let gj = gem.gemini_request_detailed(&gem_json_schema).unwrap();
+    assert!(gj.breakdown.tools > 0 && gj.breakdown.response_format > 0);
+}

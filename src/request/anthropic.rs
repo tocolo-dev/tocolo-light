@@ -1,11 +1,15 @@
 //! Anthropic Messages API request accounting (single-user, multi-turn, tools, images, PDFs).
 use crate::request::{
     ContentPart, CountBreakdown, Message, Request, RequestCount, Role, ToolCall, ToolDefinition,
-    count_part, decode_base64_relaxed,
+    add_tokens, count_part, de_null_default, decode_base64_relaxed, strip_mime_params,
 };
 use crate::{Backend, Count, Counter, Detail, Error, Quality};
 use serde::Deserialize;
 use serde_json::Value;
+
+fn is_cache_control(v: &Option<Value>) -> bool {
+    v.as_ref().is_some_and(Value::is_object)
+}
 
 /// Anthropic Messages API JSON request payload.
 #[derive(Debug, Deserialize)]
@@ -13,8 +17,12 @@ pub struct AnthropicMessages {
     model: Option<String>,
     system: Option<Content>,
     messages: Vec<AnthropicMessage>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_null_default")]
     tools: Vec<AnthropicTool>,
+    #[serde(default)]
+    output_config: Option<Value>,
+    #[serde(default)]
+    cache_control: Option<Value>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -72,6 +80,10 @@ enum Block {
     Document {
         source: MediaSource,
         #[serde(default)]
+        title: Option<String>,
+        #[serde(default)]
+        context: Option<String>,
+        #[serde(default)]
         cache_control: Option<Value>,
     },
 }
@@ -83,13 +95,13 @@ impl Block {
             | Self::Thinking { cache_control, .. }
             | Self::RedactedThinking { cache_control, .. }
             | Self::ToolUse { cache_control, .. }
-            | Self::Image { cache_control, .. } => cache_control.is_some(),
+            | Self::Image { cache_control, .. } => is_cache_control(cache_control),
             Self::ToolResult {
                 content,
                 cache_control,
                 ..
             } => {
-                cache_control.is_some()
+                is_cache_control(cache_control)
                     || matches!(
                         content,
                         Some(ToolResultContent::Blocks(bs)) if bs.iter().any(Block::has_cache_control)
@@ -100,7 +112,7 @@ impl Block {
                 cache_control,
                 ..
             } => {
-                cache_control.is_some()
+                is_cache_control(cache_control)
                     || matches!(
                         &source.content,
                         Some(ToolResultContent::Blocks(bs)) if bs.iter().any(Block::has_cache_control)
@@ -146,9 +158,9 @@ impl Content {
                 [
                     Block::Text {
                         text,
-                        cache_control: None,
+                        cache_control,
                     },
-                ] => Some(text),
+                ] if !is_cache_control(cache_control) => Some(text),
                 _ => None,
             },
         }
@@ -215,57 +227,67 @@ fn push_block(
                 detail: Detail::Auto,
             });
         }
-        Block::Document { source, .. } => match source.kind.as_str() {
-            "text" => {
-                let text = source
-                    .data
-                    .as_deref()
-                    .ok_or_else(|| Error::Invalid("missing Anthropic text document data".into()))?;
-                parts.push(ContentPart::Text {
-                    text: text.to_owned(),
-                });
+        Block::Document {
+            source,
+            title,
+            context,
+            ..
+        } => {
+            if let Some(t) = title.as_deref().filter(|s| !s.is_empty()) {
+                parts.push(ContentPart::Text { text: t.to_owned() });
             }
-            "content" => match &source.content {
-                Some(ToolResultContent::String(s)) => {
-                    parts.push(ContentPart::Text { text: s.clone() });
+            if let Some(c) = context.as_deref().filter(|s| !s.is_empty()) {
+                parts.push(ContentPart::Text { text: c.to_owned() });
+            }
+            match source.kind.as_str() {
+                "text" => {
+                    let text = source.data.as_deref().ok_or_else(|| {
+                        Error::Invalid("missing Anthropic text document data".into())
+                    })?;
+                    parts.push(ContentPart::Text {
+                        text: text.to_owned(),
+                    });
                 }
-                Some(ToolResultContent::Blocks(blocks)) => {
-                    for b in blocks {
-                        push_block(b, parts, tool_calls, reasoning, tool_call_id)?;
+                "content" => match &source.content {
+                    Some(ToolResultContent::String(s)) => {
+                        parts.push(ContentPart::Text { text: s.clone() });
+                    }
+                    Some(ToolResultContent::Blocks(blocks)) => {
+                        for b in blocks {
+                            push_block(b, parts, tool_calls, reasoning, tool_call_id)?;
+                        }
+                    }
+                    None => {
+                        return Err(Error::Invalid(
+                            "missing Anthropic content document blocks".into(),
+                        ));
+                    }
+                },
+                "base64" => {
+                    let data = source
+                        .data
+                        .as_deref()
+                        .ok_or_else(|| Error::Invalid("missing Anthropic document data".into()))?;
+                    let bytes = decode_base64_relaxed(data)?;
+                    let mime = strip_mime_params(
+                        source.media_type.as_deref().unwrap_or("application/pdf"),
+                    );
+                    if mime == "application/pdf" {
+                        parts.push(ContentPart::PdfBytes { data: bytes });
+                    } else {
+                        let text = String::from_utf8(bytes)
+                            .map_err(|e| Error::Invalid(format!("non-UTF-8 text document: {e}")))?;
+                        parts.push(ContentPart::Text { text });
                     }
                 }
-                None => {
-                    return Err(Error::Invalid(
-                        "missing Anthropic content document blocks".into(),
+                _ => {
+                    return Err(Error::Unsupported(
+                        "only base64, text, and content Anthropic document sources are supported offline"
+                            .into(),
                     ));
                 }
-            },
-            "base64" => {
-                let data = source
-                    .data
-                    .as_deref()
-                    .ok_or_else(|| Error::Invalid("missing Anthropic document data".into()))?;
-                let bytes = decode_base64_relaxed(data)?;
-                let mime = source
-                    .media_type
-                    .as_deref()
-                    .unwrap_or("application/pdf")
-                    .to_ascii_lowercase();
-                if mime == "application/pdf" {
-                    parts.push(ContentPart::PdfBytes { data: bytes });
-                } else {
-                    let text = String::from_utf8(bytes)
-                        .map_err(|e| Error::Invalid(format!("non-UTF-8 text document: {e}")))?;
-                    parts.push(ContentPart::Text { text });
-                }
             }
-            _ => {
-                return Err(Error::Unsupported(
-                    "only base64, text, and content Anthropic document sources are supported offline"
-                        .into(),
-                ));
-            }
-        },
+        }
     }
     Ok(())
 }
@@ -345,7 +367,10 @@ pub(crate) fn count_canonical(counter: &Counter, request: &Request) -> Result<Re
         .filter(|m| !matches!(m.role, Role::System | Role::Developer))
         .count();
     let extra_turns = non_system_turns.saturating_sub(1) as u64;
-    breakdown.framing += base + extra_turns * 3;
+    add_tokens(
+        &mut breakdown.framing,
+        base.saturating_add(extra_turns.saturating_mul(3)),
+    )?;
 
     if let Some(system) = &request.system {
         for part in system {
@@ -369,34 +394,41 @@ pub(crate) fn count_canonical(counter: &Counter, request: &Request) -> Result<Re
             count_part(counter, part, &mut breakdown, &mut warnings)?;
         }
         for call in &msg.tool_calls {
-            breakdown.tools +=
-                12 + counter.text_tokens(&call.name)? + counter.text_tokens(&call.arguments)?;
+            add_tokens(&mut breakdown.tools, 12)?;
+            add_tokens(&mut breakdown.tools, counter.text_tokens(&call.name)?)?;
+            add_tokens(&mut breakdown.tools, counter.text_tokens(&call.arguments)?)?;
         }
         if let Some(reasoning) = &msg.reasoning_content {
-            breakdown.text += counter.text_tokens(reasoning)?;
+            add_tokens(&mut breakdown.text, counter.text_tokens(reasoning)?)?;
         }
     }
 
     if !request.tools.is_empty() {
         // Anthropic injects a system tool-use preamble plus JSON schema serialization per tool.
         let key_bytes = serde_json::to_vec(&request.tools).unwrap_or_default();
-        breakdown.tools +=
+        add_tokens(
+            &mut breakdown.tools,
             crate::request::memoized_count(counter, "anthropic_tools", &key_bytes, || {
                 let mut total = 313u64;
                 for tool in &request.tools {
-                    total += 16 + counter.text_tokens(&tool.name)?;
+                    add_tokens(&mut total, 16)?;
+                    add_tokens(&mut total, counter.text_tokens(&tool.name)?)?;
                     if let Some(desc) = &tool.description {
-                        total += counter.text_tokens(desc)?;
+                        add_tokens(&mut total, counter.text_tokens(desc)?)?;
                     }
                     if let Some(schema) = &tool.parameters {
-                        total += counter.text_tokens(&schema.to_string())?;
+                        add_tokens(&mut total, counter.text_tokens(&schema.to_string())?)?;
                     }
                 }
                 Ok(total)
-            })?;
+            })?,
+        )?;
     }
     if let Some(schema) = &request.response_format {
-        breakdown.response_format += counter.text_tokens(&schema.to_string())?;
+        add_tokens(
+            &mut breakdown.response_format,
+            counter.text_tokens(&schema.to_string())?,
+        )?;
     }
 
     let method = if matches!(
@@ -418,7 +450,7 @@ pub(crate) fn count_canonical(counter: &Counter, request: &Request) -> Result<Re
     })
 }
 
-fn block_tokens(counter: &Counter, block: &Block) -> Result<u64, Error> {
+fn leaf_block_tokens(counter: &Counter, block: &Block) -> Result<u64, Error> {
     let mut parts = Vec::new();
     let mut calls = Vec::new();
     let mut reasoning = None;
@@ -436,13 +468,83 @@ fn block_tokens(counter: &Counter, block: &Block) -> Result<u64, Error> {
         count_part(counter, part, &mut breakdown, &mut warnings)?;
     }
     for call in &calls {
-        breakdown.tools +=
-            12 + counter.text_tokens(&call.name)? + counter.text_tokens(&call.arguments)?;
+        add_tokens(&mut breakdown.tools, 12)?;
+        add_tokens(&mut breakdown.tools, counter.text_tokens(&call.name)?)?;
+        add_tokens(&mut breakdown.tools, counter.text_tokens(&call.arguments)?)?;
     }
     if let Some(r) = reasoning {
-        breakdown.text += counter.text_tokens(&r)?;
+        add_tokens(&mut breakdown.text, counter.text_tokens(&r)?)?;
     }
     breakdown.checked_total()
+}
+
+fn walk_block(
+    counter: &Counter,
+    block: &Block,
+    running: &mut u64,
+    last_breakpoint: &mut u64,
+) -> Result<(), Error> {
+    match block {
+        Block::ToolResult {
+            content,
+            cache_control,
+            ..
+        } => {
+            match content {
+                Some(ToolResultContent::String(s)) => {
+                    add_tokens(running, counter.text_tokens(s)?)?;
+                }
+                Some(ToolResultContent::Blocks(bs)) => {
+                    for b in bs {
+                        walk_block(counter, b, running, last_breakpoint)?;
+                    }
+                }
+                None => {}
+            }
+            if is_cache_control(cache_control) {
+                *last_breakpoint = *running;
+            }
+        }
+        Block::Document {
+            source,
+            title,
+            context,
+            cache_control,
+        } if source.kind == "content"
+            && matches!(&source.content, Some(ToolResultContent::Blocks(_))) =>
+        {
+            if let Some(t) = title.as_deref().filter(|s| !s.is_empty()) {
+                add_tokens(running, counter.text_tokens(t)?)?;
+            }
+            if let Some(c) = context.as_deref().filter(|s| !s.is_empty()) {
+                add_tokens(running, counter.text_tokens(c)?)?;
+            }
+            if let Some(ToolResultContent::Blocks(bs)) = &source.content {
+                for b in bs {
+                    walk_block(counter, b, running, last_breakpoint)?;
+                }
+            }
+            if is_cache_control(cache_control) {
+                *last_breakpoint = *running;
+            }
+        }
+        other => {
+            add_tokens(running, leaf_block_tokens(counter, other)?)?;
+            let outer_cc = match other {
+                Block::Text { cache_control, .. }
+                | Block::Thinking { cache_control, .. }
+                | Block::RedactedThinking { cache_control, .. }
+                | Block::ToolUse { cache_control, .. }
+                | Block::Image { cache_control, .. }
+                | Block::Document { cache_control, .. } => is_cache_control(cache_control),
+                Block::ToolResult { .. } => unreachable!(),
+            };
+            if outer_cc {
+                *last_breakpoint = *running;
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Compute cumulative cacheable prefix tokens up to the final `cache_control` breakpoint
@@ -452,7 +554,10 @@ fn compute_cached_prefix(
     request: &AnthropicMessages,
     total: u64,
 ) -> Result<Option<u64>, Error> {
-    let has_any = request.tools.iter().any(|t| t.cache_control.is_some())
+    if is_cache_control(&request.cache_control) {
+        return Ok(Some(total));
+    }
+    let has_any = request.tools.iter().any(|t| is_cache_control(&t.cache_control))
         || matches!(&request.system, Some(Content::Blocks(bs)) if bs.iter().any(Block::has_cache_control))
         || request
             .messages
@@ -466,16 +571,17 @@ fn compute_cached_prefix(
     let mut last_breakpoint = 0u64;
 
     if !request.tools.is_empty() {
-        running += 313;
+        add_tokens(&mut running, 313)?;
         for tool in &request.tools {
-            running += 16 + counter.text_tokens(&tool.name)?;
+            add_tokens(&mut running, 16)?;
+            add_tokens(&mut running, counter.text_tokens(&tool.name)?)?;
             if let Some(desc) = &tool.description {
-                running += counter.text_tokens(desc)?;
+                add_tokens(&mut running, counter.text_tokens(desc)?)?;
             }
             if let Some(schema) = &tool.input_schema {
-                running += counter.text_tokens(&schema.to_string())?;
+                add_tokens(&mut running, counter.text_tokens(&schema.to_string())?)?;
             }
-            if tool.cache_control.is_some() {
+            if is_cache_control(&tool.cache_control) {
                 last_breakpoint = running;
             }
         }
@@ -483,13 +589,10 @@ fn compute_cached_prefix(
 
     if let Some(sys) = &request.system {
         match sys {
-            Content::String(s) => running += counter.text_tokens(s)?,
+            Content::String(s) => add_tokens(&mut running, counter.text_tokens(s)?)?,
             Content::Blocks(blocks) => {
                 for b in blocks {
-                    running += block_tokens(counter, b)?;
-                    if b.has_cache_control() {
-                        last_breakpoint = running;
-                    }
+                    walk_block(counter, b, &mut running, &mut last_breakpoint)?;
                 }
             }
         }
@@ -497,21 +600,86 @@ fn compute_cached_prefix(
 
     let base = claude_base_overhead(counter);
     for (idx, msg) in request.messages.iter().enumerate() {
-        running += if idx == 0 { base } else { 3 };
+        add_tokens(&mut running, if idx == 0 { base } else { 3 })?;
         match &msg.content {
-            Content::String(s) => running += counter.text_tokens(s)?,
+            Content::String(s) => add_tokens(&mut running, counter.text_tokens(s)?)?,
             Content::Blocks(blocks) => {
                 for b in blocks {
-                    running += block_tokens(counter, b)?;
-                    if b.has_cache_control() {
-                        last_breakpoint = running;
-                    }
+                    walk_block(counter, b, &mut running, &mut last_breakpoint)?;
                 }
             }
         }
     }
 
     Ok(Some(last_breakpoint.min(total)))
+}
+
+impl AnthropicMessages {
+    fn response_format_schema(&self) -> Option<Value> {
+        self.output_config
+            .as_ref()
+            .and_then(|cfg| cfg.get("format"))
+            .filter(|v| !v.is_null())
+            .cloned()
+    }
+
+    /// Convert this Anthropic Messages API payload into a canonical [`Request`].
+    pub fn to_canonical(&self) -> Result<Request, Error> {
+        if self.messages.is_empty() {
+            return Err(Error::Invalid(
+                "Anthropic Messages requires at least one message".into(),
+            ));
+        }
+        let system = match &self.system {
+            Some(sys) => {
+                let parsed = content_to_parts(sys)?;
+                if !parsed.calls.is_empty() || parsed.reasoning.is_some() {
+                    return Err(Error::Invalid(
+                        "Anthropic system prompt does not support tool_use or thinking blocks"
+                            .into(),
+                    ));
+                }
+                Some(parsed.parts)
+            }
+            None => None,
+        };
+        let mut messages = Vec::with_capacity(self.messages.len());
+        for m in &self.messages {
+            let role = match m.role.as_str() {
+                "user" => Role::User,
+                "assistant" => Role::Assistant,
+                other => {
+                    return Err(Error::Invalid(format!(
+                        "unsupported Anthropic role {other}"
+                    )));
+                }
+            };
+            let parsed = content_to_parts(&m.content)?;
+            messages.push(Message {
+                role,
+                name: None,
+                content: parsed.parts,
+                tool_calls: parsed.calls,
+                tool_call_id: parsed.tool_call_id,
+                reasoning_content: parsed.reasoning,
+            });
+        }
+        let tools = self
+            .tools
+            .iter()
+            .map(|t| ToolDefinition {
+                name: t.name.clone(),
+                description: t.description.clone(),
+                parameters: t.input_schema.clone(),
+            })
+            .collect();
+        Ok(Request {
+            system,
+            messages,
+            tools,
+            response_format: self.response_format_schema(),
+        })
+    }
 }
 
 impl Counter {
@@ -541,52 +709,15 @@ impl Counter {
             && message.role == "user"
             && request.system.is_none()
             && request.tools.is_empty()
+            && request.response_format_schema().is_none()
+            && !is_cache_control(&request.cache_control)
             && self.model.single_user
             && let Some(text) = message.content.plain()
         {
             return crate::request::single_user_request_count(self, text);
         }
 
-        let system = match &request.system {
-            Some(sys) => Some(content_to_parts(sys)?.parts),
-            None => None,
-        };
-        let mut messages = Vec::with_capacity(request.messages.len());
-        for m in &request.messages {
-            let role = match m.role.as_str() {
-                "user" => Role::User,
-                "assistant" => Role::Assistant,
-                other => {
-                    return Err(Error::Invalid(format!(
-                        "unsupported Anthropic role {other}"
-                    )));
-                }
-            };
-            let parsed = content_to_parts(&m.content)?;
-            messages.push(Message {
-                role,
-                name: None,
-                content: parsed.parts,
-                tool_calls: parsed.calls,
-                tool_call_id: parsed.tool_call_id,
-                reasoning_content: parsed.reasoning,
-            });
-        }
-        let tools = request
-            .tools
-            .iter()
-            .map(|t| ToolDefinition {
-                name: t.name.clone(),
-                description: t.description.clone(),
-                parameters: t.input_schema.clone(),
-            })
-            .collect();
-        let canonical = Request {
-            system,
-            messages,
-            tools,
-            response_format: None,
-        };
+        let canonical = request.to_canonical()?;
         let mut count = count_canonical(self, &canonical)?;
         count.cached_input_tokens = compute_cached_prefix(self, request, count.total)?;
         Ok(count)

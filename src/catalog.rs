@@ -244,7 +244,13 @@ fn resolve_without_snapshot_fallback(id: &str) -> Option<&'static Model> {
 }
 
 fn strip_routing_prefix(mut id: &str) -> &str {
-    for prefix in ["openrouter/", "vertex/", "bedrock/", "azure/"] {
+    for prefix in [
+        "openrouter/",
+        "vertex/",
+        "bedrock/",
+        "azure/",
+        "cloudflare/",
+    ] {
         if id.len() > prefix.len()
             && id.as_bytes()[..prefix.len()].eq_ignore_ascii_case(prefix.as_bytes())
         {
@@ -302,6 +308,18 @@ fn provider_matches(prefix: &str, catalog_provider: &str) -> bool {
     !a.is_empty() && a == norm(catalog_provider)
 }
 
+fn valid_snapshot_date(year: &[u8], month: &[u8], day: &[u8]) -> bool {
+    let parse_u16 = |b: &[u8]| {
+        std::str::from_utf8(b)
+            .ok()
+            .and_then(|s| s.parse::<u16>().ok())
+    };
+    let (Some(y), Some(m), Some(d)) = (parse_u16(year), parse_u16(month), parse_u16(day)) else {
+        return false;
+    };
+    (2020..=2099).contains(&y) && (1..=12).contains(&m) && (1..=31).contains(&d)
+}
+
 fn strip_dated_suffix(id: &str) -> Option<&str> {
     let bytes = id.as_bytes();
     // Match `-YYYY-MM-DD` (11 ASCII bytes)
@@ -314,6 +332,7 @@ fn strip_dated_suffix(id: &str) -> Option<&str> {
             && b[1..5].iter().all(u8::is_ascii_digit)
             && b[6..8].iter().all(u8::is_ascii_digit)
             && b[9..11].iter().all(u8::is_ascii_digit)
+            && valid_snapshot_date(&b[1..5], &b[6..8], &b[9..11])
         {
             return Some(&id[..split]);
         }
@@ -322,7 +341,10 @@ fn strip_dated_suffix(id: &str) -> Option<&str> {
     if bytes.len() > 9 {
         let split = bytes.len() - 9;
         let b = &bytes[split..];
-        if b[0] == b'-' && b[1..9].iter().all(u8::is_ascii_digit) {
+        if b[0] == b'-'
+            && b[1..9].iter().all(u8::is_ascii_digit)
+            && valid_snapshot_date(&b[1..5], &b[5..7], &b[7..9])
+        {
             return Some(&id[..split]);
         }
     }

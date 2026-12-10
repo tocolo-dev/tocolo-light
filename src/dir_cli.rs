@@ -114,22 +114,35 @@ impl IgnoreScope {
                     (false, true) => r_dir.push(pat.as_str()),
                 }
             }
-            let compile = |pats: Vec<&str>| {
+            let mut compiled_ok = true;
+            let mut compile = |pats: Vec<&str>| {
                 if pats.is_empty() {
                     None
                 } else {
-                    RegexSet::new(pats).ok()
+                    match RegexSet::new(pats) {
+                        Ok(set) => Some(set),
+                        Err(_) => {
+                            compiled_ok = false;
+                            None
+                        }
+                    }
                 }
             };
-            return Some(Self {
-                base: base.to_path_buf(),
-                has_negated: false,
-                basename_any: compile(b_any),
-                basename_dir: compile(b_dir),
-                rel_any: compile(r_any),
-                rel_dir: compile(r_dir),
-                rules: parsed.into_iter().map(|(r, _)| r).collect(),
-            });
+            let basename_any = compile(b_any);
+            let basename_dir = compile(b_dir);
+            let rel_any = compile(r_any);
+            let rel_dir = compile(r_dir);
+            if compiled_ok {
+                return Some(Self {
+                    base: base.to_path_buf(),
+                    has_negated: false,
+                    basename_any,
+                    basename_dir,
+                    rel_any,
+                    rel_dir,
+                    rules: parsed.into_iter().map(|(r, _)| r).collect(),
+                });
+            }
         }
         Some(Self {
             base: base.to_path_buf(),
@@ -310,33 +323,64 @@ fn glob_to_regex_str(pat: &str) -> Option<String> {
                         re.push_str("\\[");
                         i += 1;
                     } else {
-                        re.push('[');
-                        if neg {
-                            re.push_str("^/");
-                        }
-                        let mut chars = body.chars();
+                        let mut class_body = String::new();
+                        let mut chars = body.chars().peekable();
+                        let mut can_start_range = false;
                         while let Some(c) = chars.next() {
                             match c {
                                 '\\' => {
                                     if let Some(esc) = chars.next() {
-                                        re.push_str(&regex::escape(&esc.to_string()));
+                                        if esc == '/' && !neg {
+                                            can_start_range = false;
+                                        } else {
+                                            class_body.push_str(&regex::escape(&esc.to_string()));
+                                            can_start_range = true;
+                                        }
                                     } else {
-                                        re.push_str("\\\\");
+                                        class_body.push_str("\\\\");
+                                        can_start_range = true;
                                     }
                                 }
                                 '[' | ']' | '^' | '&' | '~' => {
-                                    re.push('\\');
-                                    re.push(c);
+                                    class_body.push('\\');
+                                    class_body.push(c);
+                                    can_start_range = true;
                                 }
-                                '/' if !neg => {}
-                                _ => re.push(c),
+                                '-' => {
+                                    let next_ok =
+                                        chars.peek().is_some_and(|&nc| !(nc == '/' && !neg));
+                                    if can_start_range && next_ok {
+                                        class_body.push('-');
+                                        can_start_range = false;
+                                    } else {
+                                        class_body.push_str("\\-");
+                                        can_start_range = true;
+                                    }
+                                }
+                                '/' if !neg => {
+                                    can_start_range = false;
+                                }
+                                _ => {
+                                    class_body.push(c);
+                                    can_start_range = true;
+                                }
                             }
                         }
-                        if !neg {
-                            // Never let a positive character range (e.g. `[.-0]`) cross `/`.
-                            re.push_str("&&[^/]");
+                        if !neg && class_body.is_empty() {
+                            // Positive class containing only `/` (e.g. `[/]`) matches nothing in a segment.
+                            re.push_str("[^\\s\\S]");
+                        } else {
+                            re.push('[');
+                            if neg {
+                                re.push_str("^/");
+                            }
+                            re.push_str(&class_body);
+                            if !neg {
+                                // Never let a positive character range (e.g. `[.-0]`) cross `/`.
+                                re.push_str("&&[^/]");
+                            }
+                            re.push(']');
                         }
-                        re.push(']');
                         i += close + 2;
                     }
                 } else {
@@ -559,6 +603,13 @@ fn count_one_file(
             Ok(f) => f,
             Err(err) => return Ok(FileOutcome::Unreadable(format!("{rel}: {err}"))),
         };
+        if let Ok(meta) = f.metadata()
+            && meta.len() > max_file_bytes
+        {
+            return Ok(FileOutcome::Unreadable(format!(
+                "{rel}: file grew past max_file_bytes ({max_file_bytes})"
+            )));
+        }
         let mut probe = [0u8; 8192];
         let n = match f.read(&mut probe) {
             Ok(n) => n,
@@ -827,12 +878,20 @@ pub fn run_count_dir(
     }
 
     let mut agg_hw = sum_hw_sq.sqrt().ceil() as u64;
-    // If `--sampled` and `--budget` are both active and the 95% confidence band straddles `budget`,
-    // automatically escalate sampled files to exact counts so `--budget` never false-passes/fails.
+    // Mirror `Counter::check_context_sampled`: escalate sampled files to exact counts whenever
+    // `budget` sits inside a conservative ~3.9-sigma + 1% floor guard band, or when any sampled
+    // file looks suspiciously sparse (e.g. mostly whitespace with a hidden dense payload).
+    let guard_band = agg_hw
+        .saturating_mul(2)
+        .max(((total_tokens as f64) * 0.01).ceil() as u64);
+    let has_sparse_sampled = rows
+        .iter()
+        .any(|row| row.4 && (row.3 == 0 || row.3.saturating_mul(20) < row.2));
     if any_sampled
         && let Some(b) = opts.budget
-        && total_tokens.saturating_sub(agg_hw) <= b
-        && total_tokens.saturating_add(agg_hw) >= b
+        && ((total_tokens.saturating_sub(guard_band) <= b
+            && total_tokens.saturating_add(guard_band) >= b)
+            || (has_sparse_sampled && total_bytes > b))
     {
         let mut exact_total = 0u64;
         let mut exact_bytes = 0u64;

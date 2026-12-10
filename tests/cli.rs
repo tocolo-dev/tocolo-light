@@ -78,7 +78,8 @@ fn cache_rejects_bad_import_without_replacing_previous_bytes() {
         false
     );
 
-    // Verify & prune clean up corrupt/orphaned cache files.
+    // Verify exits non-zero when corrupt artifacts are present while still emitting JSON,
+    // and prune cleans up corrupt/orphaned cache files so subsequent verify succeeds.
     std::fs::write(dir.path().join("stray.tmp"), b"junk").unwrap();
     let verify = cmd()
         .arg("--cache")
@@ -86,7 +87,7 @@ fn cache_rejects_bad_import_without_replacing_previous_bytes() {
         .args(["cache", "verify"])
         .output()
         .unwrap();
-    assert!(verify.status.success());
+    assert!(!verify.status.success());
     let v: Value = serde_json::from_slice(&verify.stdout).unwrap();
     assert_eq!(v["corrupt_count"], 1);
     assert_eq!(v["orphaned_count"], 2);
@@ -101,6 +102,16 @@ fn cache_rejects_bad_import_without_replacing_previous_bytes() {
     let p: Value = serde_json::from_slice(&prune.stdout).unwrap();
     assert_eq!(p["removed_count"], 3);
     assert!(!dest.exists());
+
+    let verify_clean = cmd()
+        .arg("--cache")
+        .arg(dir.path())
+        .args(["cache", "verify"])
+        .output()
+        .unwrap();
+    assert!(verify_clean.status.success());
+    let vc: Value = serde_json::from_slice(&verify_clean.stdout).unwrap();
+    assert_eq!(vc["corrupt_count"], 0);
 }
 
 #[test]
@@ -628,4 +639,208 @@ fn profile_and_count_dir_commands() {
         .output()
         .unwrap();
     assert!(!tbl_raw.status.success());
+}
+
+#[test]
+fn marathon_wave_c_cli_regressions() {
+    let dir = tempfile::tempdir().unwrap();
+
+    // 1. C1: cross-provider `batch-jsonl --override-model` for Anthropic and Gemini envelopes.
+    let cross_jsonl = dir.path().join("cross.jsonl");
+    std::fs::write(
+        &cross_jsonl,
+        concat!(
+            "{\"params\":{\"model\":\"claude-sonnet-4-6\",\"system\":\"Be brief.\",\"messages\":[{\"role\":\"user\",\"content\":\"hello from anthropic\"}]}}\n",
+            "{\"request\":{\"contents\":[{\"role\":\"user\",\"parts\":[{\"text\":\"hello from gemini\"}]}]}}\n",
+        ),
+    )
+    .unwrap();
+    let cross_out = cmd()
+        .args(["batch-jsonl", "gpt-4o"])
+        .arg(&cross_jsonl)
+        .arg("--override-model")
+        .output()
+        .unwrap();
+    assert!(
+        cross_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&cross_out.stderr)
+    );
+    let cv: Value = serde_json::from_slice(&cross_out.stdout).unwrap();
+    assert_eq!(cv["items"], 2);
+    assert!(cv["total_input_tokens"].as_u64().unwrap() > 15);
+
+    // 2. C2: `lexcount profile` preserves multimodal image_url, Responses API, and Gemini responseSchema.
+    // 1x1 PNG base64
+    let png_1x1 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+    let chat_img = dir.path().join("chat_img.json");
+    std::fs::write(
+        &chat_img,
+        format!(
+            r#"{{"messages":[{{"role":"user","content":[{{"type":"text","text":"Describe"}},{{"type":"image_url","image_url":{{"url":"data:image/png;base64,{png_1x1}"}}}}]}}]}}"#
+        ),
+    )
+    .unwrap();
+    let prof_img = cmd()
+        .args(["profile", "gpt-4o", "--file"])
+        .arg(&chat_img)
+        .output()
+        .unwrap();
+    assert!(
+        prof_img.status.success(),
+        "{}",
+        String::from_utf8_lossy(&prof_img.stderr)
+    );
+    let piv: Value = serde_json::from_slice(&prof_img.stdout).unwrap();
+    assert!(
+        piv["breakdown"]["images"].as_u64().unwrap() > 0,
+        "profile must preserve multimodal image_url tokens: {piv}"
+    );
+
+    let resp_json = dir.path().join("responses.json");
+    std::fs::write(
+        &resp_json,
+        r#"{"instructions":"Be brief.","input":"Explain Rust ownership."}"#,
+    )
+    .unwrap();
+    let prof_resp = cmd()
+        .args(["profile", "gpt-4o", "--file"])
+        .arg(&resp_json)
+        .output()
+        .unwrap();
+    assert!(
+        prof_resp.status.success(),
+        "{}",
+        String::from_utf8_lossy(&prof_resp.stderr)
+    );
+    let prv: Value = serde_json::from_slice(&prof_resp.stdout).unwrap();
+    assert!(prv["total"].as_u64().unwrap() > 10);
+
+    // 3. M10: `anthropic-messages` & `gemini-request` return detailed RequestCount (with --raw printing total),
+    // `text-batch --raw` prints newline-separated integers, and embedding token-ID arrays succeed.
+    let anth_file = dir.path().join("anth.json");
+    std::fs::write(
+        &anth_file,
+        r#"{"messages":[{"role":"user","content":[{"type":"text","text":"hello world","cache_control":{"type":"ephemeral"}}]}]}"#,
+    )
+    .unwrap();
+    let anth_det = cmd()
+        .args(["anthropic-messages", "claude-sonnet-4-6", "--file"])
+        .arg(&anth_file)
+        .output()
+        .unwrap();
+    assert!(anth_det.status.success());
+    let adv: Value = serde_json::from_slice(&anth_det.stdout).unwrap();
+    assert!(adv["total"].as_u64().unwrap() > 0);
+    assert!(adv["breakdown"].is_object());
+    assert!(adv["cached_input_tokens"].as_u64().unwrap() > 0);
+
+    let anth_raw = cmd()
+        .args(["--raw", "anthropic-messages", "claude-sonnet-4-6", "--file"])
+        .arg(&anth_file)
+        .output()
+        .unwrap();
+    assert!(anth_raw.status.success());
+    assert_eq!(
+        String::from_utf8(anth_raw.stdout).unwrap().trim(),
+        adv["total"].as_u64().unwrap().to_string()
+    );
+
+    let batch_txt = dir.path().join("texts.json");
+    std::fs::write(&batch_txt, r#"["hello","hello world"]"#).unwrap();
+    let tb_raw = cmd()
+        .args(["--raw", "text-batch", "gpt-4o", "--file"])
+        .arg(&batch_txt)
+        .output()
+        .unwrap();
+    assert!(tb_raw.status.success());
+    assert_eq!(String::from_utf8(tb_raw.stdout).unwrap(), "1\n2\n");
+
+    let emb_ids = dir.path().join("emb_ids.jsonl");
+    std::fs::write(
+        &emb_ids,
+        "{\"url\":\"/v1/embeddings\",\"body\":{\"input\":[15496,995,42]}}\n",
+    )
+    .unwrap();
+    let emb_out = cmd()
+        .args(["batch-jsonl", "text-embedding-3-small"])
+        .arg(&emb_ids)
+        .output()
+        .unwrap();
+    assert!(emb_out.status.success());
+    let eiv: Value = serde_json::from_slice(&emb_out.stdout).unwrap();
+    assert_eq!(eiv["total_input_tokens"], 3);
+
+    // 4. H11/H12/L6: `.gitignore` `[--0]` and `[/]`, `--max-error` validation without `--sampled`,
+    // `estimate --max-strata 0` rejection, and sparse-file `--sampled --budget` escalation.
+    let ign_dir = tempfile::tempdir().unwrap();
+    std::fs::write(ign_dir.path().join(".gitignore"), "[--0]*.log\n[/]*.txt\n").unwrap();
+    std::fs::write(ign_dir.path().join("-skip.log"), "ignored").unwrap();
+    std::fs::write(ign_dir.path().join("0skip.log"), "ignored").unwrap();
+    std::fs::write(ign_dir.path().join("keep.txt"), "kept").unwrap();
+    let ign_out = cmd()
+        .args(["count-dir", "gpt-4o"])
+        .arg(ign_dir.path())
+        .output()
+        .unwrap();
+    assert!(ign_out.status.success());
+    let igv: Value = serde_json::from_slice(&ign_out.stdout).unwrap();
+    assert_eq!(igv["files_counted"], 1);
+    assert_eq!(igv["files"][0]["path"], "keep.txt");
+
+    let bad_me = cmd()
+        .args(["count-dir", "gpt-4o"])
+        .arg(ign_dir.path())
+        .args(["--max-error", "-0.5"])
+        .output()
+        .unwrap();
+    assert!(!bad_me.status.success());
+
+    let bad_strata = cmd()
+        .args(["estimate", "gpt-4o", "hello", "--max-strata", "0"])
+        .output()
+        .unwrap();
+    assert!(!bad_strata.status.success());
+
+    // Sparse file: 220 KB spaces + 40 KB dense words + 220 KB spaces; sampled budget 5000 must escalate and fail budget.
+    let sparse_dir = tempfile::tempdir().unwrap();
+    let mut sparse = " ".repeat(220_000);
+    sparse.push_str(&"alpha beta gamma delta epsilon zeta ".repeat(1_200));
+    sparse.push_str(&" ".repeat(220_000));
+    std::fs::write(sparse_dir.path().join("sparse.txt"), sparse).unwrap();
+    let sparse_out = cmd()
+        .args(["count-dir", "gpt-4o"])
+        .arg(sparse_dir.path())
+        .args(["--sampled", "--budget", "5000"])
+        .output()
+        .unwrap();
+    assert!(
+        !sparse_out.status.success(),
+        "sparse file with >5000 real tokens must escalate and fail --budget"
+    );
+    let spv: Value = serde_json::from_slice(&sparse_out.stdout).unwrap();
+    assert_eq!(spv["budget_fits"], false);
+
+    // 5. M9: directory named `<sha256>` in cache is reported corrupt by `cache verify` and removed by `cache prune`.
+    let cache_dir = tempfile::tempdir().unwrap();
+    let pin = lexcount::artifact("Qwen/Qwen3-8B").unwrap();
+    let bogus_dir = cache_dir.path().join(&pin.sha256);
+    std::fs::create_dir(&bogus_dir).unwrap();
+    let ver = cmd()
+        .arg("--cache")
+        .arg(cache_dir.path())
+        .args(["cache", "verify"])
+        .output()
+        .unwrap();
+    assert!(!ver.status.success());
+    let vv: Value = serde_json::from_slice(&ver.stdout).unwrap();
+    assert_eq!(vv["corrupt_count"], 1);
+    let pru = cmd()
+        .arg("--cache")
+        .arg(cache_dir.path())
+        .args(["cache", "prune"])
+        .output()
+        .unwrap();
+    assert!(pru.status.success());
+    assert!(!bogus_dir.exists());
 }

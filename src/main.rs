@@ -2,8 +2,8 @@ mod cache_cli;
 mod dir_cli;
 use clap::{Parser, Subcommand, ValueEnum};
 use lexcount::{
-    AudioDirection, ChunkBoundary, ChunkOptions, ContentPart, Counter, Detail, Message, Options,
-    PriceSheet, Request, Role, ToolCall, ToolDefinition, TrimOptions, TrimStrategy, Usage, models,
+    AudioDirection, ChunkBoundary, ChunkOptions, Counter, Detail, Options, PriceSheet, Request,
+    TrimOptions, TrimStrategy, Usage, models,
 };
 use serde_json::Value;
 use std::{
@@ -609,12 +609,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
             val
         }
-        Command::GeminiRequest { model, file } => {
-            serde_json::to_value(prepare(&model)?.gemini_request(&read_json_input(file)?)?)?
-        }
-        Command::AnthropicMessages { model, file } => {
-            serde_json::to_value(prepare(&model)?.anthropic_messages(&read_json_input(file)?)?)?
-        }
+        Command::GeminiRequest { model, file } => serde_json::to_value(
+            prepare(&model)?.gemini_request_detailed(&read_json_input(file)?)?,
+        )?,
+        Command::AnthropicMessages { model, file } => serde_json::to_value(
+            prepare(&model)?.anthropic_messages_detailed(&read_json_input(file)?)?,
+        )?,
         Command::Chat { model, file } => {
             serde_json::to_value(prepare(&model)?.chat_detailed(&read_json_input(file)?)?)?
         }
@@ -657,6 +657,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             max_error,
         } => {
             let counter = prepare(&model)?;
+            if !max_error.is_finite() || max_error <= 0.0 || max_error >= 1.0 {
+                return Err(
+                    "--max-error must be a finite fraction strictly between 0.0 and 1.0".into(),
+                );
+            }
             let custom_sheet = price_sheet.map(PriceSheet::from_file).transpose()?;
             let extensions: Option<Vec<String>> = match ext {
                 Some(csv) => {
@@ -803,7 +808,14 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         Command::TextBatch { model, file } => {
             let counter = prepare(&model)?;
             let values: Vec<String> = read_json_input(file)?;
-            serde_json::to_value(counter.text_batch(&values)?)?
+            let counts = counter.text_batch(&values)?;
+            if cli.raw {
+                for count in &counts {
+                    println!("{count}");
+                }
+                return Ok(());
+            }
+            serde_json::to_value(counts)?
         }
         Command::Fits {
             model,
@@ -922,7 +934,21 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             let cache_dir = explicit_cache
                 .or_else(default_cache_dir)
                 .ok_or("--cache DIRECTORY or LEXCOUNT_CACHE is required")?;
-            cache_cli::run(action, &cache_dir)?
+            let is_verify = matches!(action, cache_cli::CacheCommand::Verify);
+            let val = cache_cli::run(action, &cache_dir)?;
+            if is_verify {
+                let corrupt_count = val["corrupt_count"].as_u64().unwrap_or(0);
+                print_raw_or_json(&val, cli.raw)?;
+                if corrupt_count > 0 {
+                    return Err(format!(
+                        "cache verification failed: {corrupt_count} corrupt artifact(s) in {}",
+                        cache_dir.display()
+                    )
+                    .into());
+                }
+                return Ok(());
+            }
+            val
         }
         Command::Models => serde_json::to_value(models())?,
         Command::Text {
@@ -952,6 +978,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             max_sample_fraction,
         } => {
             let counter = prepare(&model)?;
+            if max_strata == 0 {
+                return Err("--max-strata must be at least 1".into());
+            }
             let default_opts = lexcount::SampleOptions::default();
             let effective_min = match min_strata {
                 Some(m) if m > max_strata => {
@@ -1060,7 +1089,32 @@ fn has_anthropic_specific_markers(value: &Value) -> bool {
     {
         return true;
     }
-    if value.get("system").is_some_and(|s| s.is_string()) {
+    if value.get("system").is_some_and(|s| s.is_string())
+        || value.get("output_config").is_some()
+        || value.get("cache_control").is_some()
+    {
+        return true;
+    }
+    let has_anthropic_block = |parts: &[Value]| {
+        parts.iter().any(|p| {
+            matches!(
+                p.get("type").and_then(|t| t.as_str()),
+                Some(
+                    "tool_use"
+                        | "tool_result"
+                        | "thinking"
+                        | "redacted_thinking"
+                        | "image"
+                        | "document"
+                )
+            )
+        })
+    };
+    if value
+        .get("system")
+        .and_then(|s| s.as_array())
+        .is_some_and(|parts| has_anthropic_block(parts))
+    {
         return true;
     }
     if value
@@ -1070,14 +1124,7 @@ fn has_anthropic_specific_markers(value: &Value) -> bool {
             msgs.iter().any(|m| {
                 m.get("content")
                     .and_then(|c| c.as_array())
-                    .is_some_and(|parts| {
-                        parts.iter().any(|p| {
-                            matches!(
-                                p.get("type").and_then(|t| t.as_str()),
-                                Some("tool_use" | "tool_result" | "thinking")
-                            )
-                        })
-                    })
+                    .is_some_and(|parts| has_anthropic_block(parts))
             })
         })
     {
@@ -1086,271 +1133,84 @@ fn has_anthropic_specific_markers(value: &Value) -> bool {
     false
 }
 
-/// Convert canonical, OpenAI Chat, Anthropic Messages, or Gemini JSON into a canonical [`Request`]
-/// so `lexcount profile` works directly on real provider API payloads.
+/// Convert canonical, OpenAI Chat, OpenAI Responses, Anthropic Messages, or Gemini JSON into a
+/// canonical [`Request`] using the exact provider adapters so `lexcount profile` preserves all
+/// multimodal inputs, tools, thinking blocks, and schemas.
 fn parse_profile_request(value: &Value) -> Result<Request, lexcount::Error> {
-    if !has_anthropic_specific_markers(value)
+    if value.get("contents").is_some() {
+        let req: lexcount::GeminiRequest = serde_json::from_value(value.clone())
+            .map_err(|e| lexcount::Error::Invalid(e.to_string()))?;
+        return req.to_canonical();
+    }
+    if value.get("input").is_some() && value.get("messages").is_none() {
+        let req: lexcount::ResponsesRequest = serde_json::from_value(value.clone())
+            .map_err(|e| lexcount::Error::Invalid(e.to_string()))?;
+        return req.to_canonical();
+    }
+    let anth_markers = has_anthropic_specific_markers(value);
+    if anth_markers && !is_canonical_request_shape(value) {
+        let req: lexcount::AnthropicMessages = serde_json::from_value(value.clone())
+            .map_err(|e| lexcount::Error::Invalid(e.to_string()))?;
+        return req.to_canonical();
+    }
+    if !anth_markers
         && let Ok(req) = serde_json::from_value::<Request>(value.clone())
         && (!req.messages.is_empty() || req.system.is_some())
     {
         return Ok(req);
     }
-    // Gemini `contents` payload
-    if let Some(contents) = value.get("contents").and_then(|v| v.as_array()) {
-        let mut system = Vec::new();
-        if let Some(parts) = value
-            .get("systemInstruction")
-            .or_else(|| value.get("system_instruction"))
-            .and_then(|s| s.get("parts"))
-            .and_then(|p| p.as_array())
-        {
-            for p in parts {
-                if let Some(t) = p.get("text").and_then(|v| v.as_str()) {
-                    system.push(ContentPart::Text { text: t.to_owned() });
-                }
-            }
-        }
-        let mut messages = Vec::new();
-        for c in contents {
-            let role = match c.get("role").and_then(|r| r.as_str()) {
-                Some("model") => Role::Assistant,
-                Some("function") => Role::Tool,
-                _ => Role::User,
-            };
-            let mut parts = Vec::new();
-            let mut tool_calls = Vec::new();
-            if let Some(arr) = c.get("parts").and_then(|p| p.as_array()) {
-                for p in arr {
-                    if let Some(t) = p.get("text").and_then(|v| v.as_str()) {
-                        parts.push(ContentPart::Text { text: t.to_owned() });
-                    }
-                    if let Some(fc) = p.get("functionCall") {
-                        tool_calls.push(ToolCall {
-                            id: None,
-                            name: fc
-                                .get("name")
-                                .and_then(|v| v.as_str())
-                                .unwrap_or_default()
-                                .to_owned(),
-                            arguments: fc.get("args").map(|a| a.to_string()).unwrap_or_default(),
-                        });
-                    }
-                    if let Some(fr) = p.get("functionResponse") {
-                        parts.push(ContentPart::Text {
-                            text: fr.to_string(),
-                        });
-                    }
-                }
-            }
-            messages.push(Message {
-                role,
-                name: None,
-                content: parts,
-                tool_calls,
-                tool_call_id: None,
-                reasoning_content: None,
-            });
-        }
-        let mut tools = Vec::new();
-        if let Some(tool_groups) = value.get("tools").and_then(|v| v.as_array()) {
-            for grp in tool_groups {
-                if let Some(decls) = grp.get("functionDeclarations").and_then(|d| d.as_array()) {
-                    for d in decls {
-                        tools.push(ToolDefinition {
-                            name: d
-                                .get("name")
-                                .and_then(|v| v.as_str())
-                                .unwrap_or_default()
-                                .to_owned(),
-                            description: d
-                                .get("description")
-                                .and_then(|v| v.as_str())
-                                .map(str::to_owned),
-                            parameters: d.get("parameters").cloned(),
-                        });
-                    }
-                }
-            }
-        }
-        return Ok(Request {
-            system: (!system.is_empty()).then_some(system),
-            messages,
-            tools,
-            response_format: value.get("response_format").cloned(),
-        });
+    if value.get("system").is_some()
+        && !has_openai_chat_markers(value)
+        && let Ok(req) = serde_json::from_value::<lexcount::AnthropicMessages>(value.clone())
+    {
+        return req.to_canonical();
     }
-    // OpenAI Chat or Anthropic Messages payload
-    if let Some(raw_msgs) = value.get("messages").and_then(|v| v.as_array()) {
-        let mut system = Vec::new();
-        if let Some(sys) = value.get("system") {
-            match sys {
-                Value::String(s) => system.push(ContentPart::Text { text: s.clone() }),
-                Value::Array(blocks) => {
-                    for b in blocks {
-                        if let Some(t) = b.get("text").and_then(|v| v.as_str()) {
-                            system.push(ContentPart::Text { text: t.to_owned() });
-                        }
-                    }
+    if value.get("messages").is_some() {
+        if has_openai_chat_markers(value) {
+            let req: lexcount::ChatRequest = serde_json::from_value(value.clone())
+                .map_err(|e| lexcount::Error::Invalid(e.to_string()))?;
+            return req.to_canonical();
+        }
+        match serde_json::from_value::<lexcount::ChatRequest>(value.clone()) {
+            Ok(req) => return req.to_canonical(),
+            Err(chat_err) => {
+                if let Ok(req) =
+                    serde_json::from_value::<lexcount::AnthropicMessages>(value.clone())
+                {
+                    return req.to_canonical();
                 }
-                _ => {}
+                return Err(lexcount::Error::Invalid(chat_err.to_string()));
             }
         }
-        let mut messages = Vec::new();
-        for m in raw_msgs {
-            let role = match m.get("role").and_then(|r| r.as_str()) {
-                Some("system") => Role::System,
-                Some("developer") => Role::Developer,
-                Some("assistant") => Role::Assistant,
-                Some("tool") => Role::Tool,
-                _ => Role::User,
-            };
-            let mut parts = Vec::new();
-            let mut tool_calls = Vec::new();
-            let mut tool_call_id = m
-                .get("tool_call_id")
-                .and_then(|v| v.as_str())
-                .map(str::to_owned);
-            let mut reasoning = m
-                .get("reasoning_content")
-                .or_else(|| m.get("reasoning"))
-                .and_then(|v| v.as_str())
-                .map(str::to_owned);
-            if let Some(content) = m.get("content") {
-                match content {
-                    Value::String(s) => parts.push(ContentPart::Text { text: s.clone() }),
-                    Value::Array(blocks) => {
-                        for b in blocks {
-                            match b.get("type").and_then(|v| v.as_str()) {
-                                Some("text") => {
-                                    if let Some(t) = b.get("text").and_then(|v| v.as_str()) {
-                                        parts.push(ContentPart::Text { text: t.to_owned() });
-                                    }
-                                }
-                                Some("thinking") => {
-                                    if let Some(t) = b.get("thinking").and_then(|v| v.as_str()) {
-                                        reasoning.get_or_insert_with(String::new).push_str(t);
-                                    }
-                                }
-                                Some("tool_use") => {
-                                    tool_calls.push(ToolCall {
-                                        id: b.get("id").and_then(|v| v.as_str()).map(str::to_owned),
-                                        name: b
-                                            .get("name")
-                                            .and_then(|v| v.as_str())
-                                            .unwrap_or_default()
-                                            .to_owned(),
-                                        arguments: b
-                                            .get("input")
-                                            .map(|v| v.to_string())
-                                            .unwrap_or_default(),
-                                    });
-                                }
-                                Some("tool_result") => {
-                                    if tool_call_id.is_none() {
-                                        tool_call_id = b
-                                            .get("tool_use_id")
-                                            .and_then(|v| v.as_str())
-                                            .map(str::to_owned);
-                                    }
-                                    if let Some(rc) = b.get("content") {
-                                        match rc {
-                                            Value::String(s) => {
-                                                parts.push(ContentPart::Text { text: s.clone() });
-                                            }
-                                            Value::Array(sub) => {
-                                                for sb in sub {
-                                                    if let Some(t) =
-                                                        sb.get("text").and_then(|v| v.as_str())
-                                                    {
-                                                        parts.push(ContentPart::Text {
-                                                            text: t.to_owned(),
-                                                        });
-                                                    }
-                                                }
-                                            }
-                                            _ => {}
-                                        }
-                                    }
-                                }
-                                _ => {
-                                    if let Some(t) = b.get("text").and_then(|v| v.as_str()) {
-                                        parts.push(ContentPart::Text { text: t.to_owned() });
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    _ => {}
-                }
-            }
-            if let Some(calls) = m.get("tool_calls").and_then(|v| v.as_array()) {
-                for tc in calls {
-                    let func = tc.get("function").unwrap_or(tc);
-                    tool_calls.push(ToolCall {
-                        id: tc.get("id").and_then(|v| v.as_str()).map(str::to_owned),
-                        name: func
-                            .get("name")
-                            .and_then(|v| v.as_str())
-                            .unwrap_or_default()
-                            .to_owned(),
-                        arguments: func
-                            .get("arguments")
-                            .and_then(|v| v.as_str())
-                            .unwrap_or_default()
-                            .to_owned(),
-                    });
-                }
-            }
-            messages.push(Message {
-                role,
-                name: m.get("name").and_then(|v| v.as_str()).map(str::to_owned),
-                content: parts,
-                tool_calls,
-                tool_call_id,
-                reasoning_content: reasoning,
-            });
-        }
-        let mut tools = Vec::new();
-        if let Some(raw_tools) = value.get("tools").and_then(|v| v.as_array()) {
-            for t in raw_tools {
-                let func = t.get("function").unwrap_or(t);
-                if let Some(name) = func.get("name").and_then(|v| v.as_str()) {
-                    tools.push(ToolDefinition {
-                        name: name.to_owned(),
-                        description: func
-                            .get("description")
-                            .and_then(|v| v.as_str())
-                            .map(str::to_owned),
-                        parameters: func
-                            .get("parameters")
-                            .or_else(|| func.get("input_schema"))
-                            .cloned(),
-                    });
-                }
-            }
-        }
-        return Ok(Request {
-            system: (!system.is_empty()).then_some(system),
-            messages,
-            tools,
-            response_format: value.get("response_format").cloned(),
-        });
     }
     Err(lexcount::Error::Invalid(
-        "unrecognized request payload for profile (expected canonical Request, OpenAI Chat, Anthropic Messages, or Gemini JSON)".into(),
+        "unrecognized request payload for profile (expected canonical Request, OpenAI Chat, OpenAI Responses, Anthropic Messages, or Gemini JSON)".into(),
     ))
 }
 
 fn count_embedding_input(counter: &Counter, input: &Value) -> Result<Option<u64>, lexcount::Error> {
     match input {
         Value::String(s) => Ok(Some(counter.text_tokens(s)?)),
-        Value::Array(items) if items.iter().all(|v| v.is_string()) => {
+        Value::Array(items) if items.is_empty() => Ok(Some(0)),
+        Value::Array(items) if items.iter().all(Value::is_string) => {
             let mut total = 0u64;
             for item in items {
                 if let Some(s) = item.as_str() {
                     total = total.saturating_add(counter.text_tokens(s)?);
                 }
             }
+            Ok(Some(total))
+        }
+        Value::Array(items) if items.iter().all(Value::is_u64) => Ok(Some(items.len() as u64)),
+        Value::Array(items)
+            if items
+                .iter()
+                .all(|v| v.as_array().is_some_and(|a| a.iter().all(Value::is_u64))) =>
+        {
+            let total = items
+                .iter()
+                .filter_map(Value::as_array)
+                .fold(0u64, |acc, a| acc.saturating_add(a.len() as u64));
             Ok(Some(total))
         }
         _ => Ok(None),
@@ -1362,6 +1222,7 @@ fn has_openai_chat_markers(payload: &Value) -> bool {
         .get("tools")
         .and_then(|v| v.as_array())
         .is_some_and(|arr| arr.iter().any(|t| t.get("function").is_some()))
+        || payload.get("functions").is_some()
     {
         return true;
     }
@@ -1372,8 +1233,9 @@ fn has_openai_chat_markers(payload: &Value) -> bool {
             arr.iter().any(|m| {
                 matches!(
                     m.get("role").and_then(|r| r.as_str()),
-                    Some("developer" | "tool" | "system")
-                )
+                    Some("developer" | "tool" | "system" | "function")
+                ) || m.get("tool_calls").is_some()
+                    || m.get("function_call").is_some()
             })
         })
 }
@@ -1392,11 +1254,36 @@ fn is_canonical_request_shape(payload: &Value) -> bool {
     has_openai_chat_markers(payload)
 }
 
+#[derive(Clone, Copy)]
+struct JsonlRowCount {
+    total: u64,
+    audio: u64,
+    cached: u64,
+}
+
+impl JsonlRowCount {
+    fn from_request_count(rc: &lexcount::RequestCount) -> Self {
+        Self {
+            total: rc.total,
+            audio: rc.breakdown.audio,
+            cached: rc.cached_input_tokens.unwrap_or(0),
+        }
+    }
+
+    fn plain(total: u64) -> Self {
+        Self {
+            total,
+            audio: 0,
+            cached: 0,
+        }
+    }
+}
+
 fn count_jsonl_payload(
     counter: &Counter,
     value: &Value,
     override_model: bool,
-) -> Result<u64, lexcount::Error> {
+) -> Result<JsonlRowCount, lexcount::Error> {
     // Support OpenAI (`body`), Anthropic (`params`), and Gemini (`request`) Batch API envelopes.
     let raw_payload = value
         .get("body")
@@ -1428,7 +1315,7 @@ fn count_jsonl_payload(
         && let Some(input) = payload.get("input")
         && let Some(tokens) = count_embedding_input(counter, input)?
     {
-        return Ok(tokens);
+        return Ok(JsonlRowCount::plain(tokens));
     }
 
     if let Some(text) = payload.get("text").and_then(|v| v.as_str())
@@ -1436,17 +1323,24 @@ fn count_jsonl_payload(
         && payload.get("contents").is_none()
         && payload.get("input").is_none()
     {
-        return counter.text_tokens(text);
+        return Ok(JsonlRowCount::plain(counter.text_tokens(text)?));
     }
     if payload.get("contents").is_some() {
         let req: lexcount::GeminiRequest = serde_json::from_value(payload.clone())
             .map_err(|e| lexcount::Error::Invalid(e.to_string()))?;
-        return Ok(counter.gemini_request(&req)?.tokens);
+        let rc = if counter.model().provider == "google" {
+            counter.gemini_request_detailed(&req)?
+        } else {
+            counter.count_request(&req.to_canonical()?)?
+        };
+        return Ok(JsonlRowCount::from_request_count(&rc));
     }
     if payload.get("input").is_some() && payload.get("messages").is_none() {
         let req: lexcount::ResponsesRequest = serde_json::from_value(payload.clone())
             .map_err(|e| lexcount::Error::Invalid(e.to_string()))?;
-        return Ok(counter.openai_responses(&req)?.total);
+        return Ok(JsonlRowCount::from_request_count(
+            &counter.openai_responses(&req)?,
+        ));
     }
     // Check Anthropic Messages before canonical `Request` so Anthropic `tools[*].input_schema` is preserved,
     // including cross-provider `--override-model` migration runs.
@@ -1454,28 +1348,44 @@ fn count_jsonl_payload(
         && !is_canonical_request_shape(payload)
         && let Ok(req) = serde_json::from_value::<lexcount::AnthropicMessages>(payload.clone())
     {
-        return Ok(counter.anthropic_messages(&req)?.tokens);
+        let rc = if counter.model().backend == lexcount::Backend::Claude {
+            counter.anthropic_messages_detailed(&req)?
+        } else {
+            counter.count_request(&req.to_canonical()?)?
+        };
+        return Ok(JsonlRowCount::from_request_count(&rc));
     }
     if !has_anthropic_specific_markers(payload)
         && let Ok(req) = serde_json::from_value::<lexcount::Request>(payload.clone())
         && (!req.messages.is_empty() || req.system.is_some())
     {
-        return Ok(counter.count_request(&req)?.total);
+        return Ok(JsonlRowCount::from_request_count(
+            &counter.count_request(&req)?,
+        ));
     }
     // If OpenAI Chat roles/tools are present (e.g., `role: "system"` on a Claude model), route to
     // ChatRequest before AnthropicMessages so standard OpenAI JSONL files work across providers.
     if has_openai_chat_markers(payload)
         && let Ok(req) = serde_json::from_value::<lexcount::ChatRequest>(payload.clone())
     {
-        return Ok(counter.chat(&req)?.tokens);
+        return Ok(JsonlRowCount::from_request_count(
+            &counter.chat_detailed(&req)?,
+        ));
     }
     if counter.model().provider == "anthropic"
         && let Ok(req) = serde_json::from_value::<lexcount::AnthropicMessages>(payload.clone())
     {
-        return Ok(counter.anthropic_messages(&req)?.tokens);
+        let rc = if counter.model().backend == lexcount::Backend::Claude {
+            counter.anthropic_messages_detailed(&req)?
+        } else {
+            counter.count_request(&req.to_canonical()?)?
+        };
+        return Ok(JsonlRowCount::from_request_count(&rc));
     }
     if let Ok(req) = serde_json::from_value::<lexcount::ChatRequest>(payload.clone()) {
-        return Ok(counter.chat(&req)?.tokens);
+        return Ok(JsonlRowCount::from_request_count(
+            &counter.chat_detailed(&req)?,
+        ));
     }
     Err(lexcount::Error::Invalid(
         "unrecognized JSONL row shape (expected chat, responses, anthropic, gemini, embeddings, canonical request, or {\"text\": ...})".into(),
@@ -1487,7 +1397,7 @@ fn process_jsonl_line(
     line_no: usize,
     trimmed: &str,
     override_model: bool,
-) -> Result<u64, String> {
+) -> Result<JsonlRowCount, String> {
     let value: Value =
         serde_json::from_str(trimmed).map_err(|e| format!("line {line_no}: invalid JSON: {e}"))?;
     count_jsonl_payload(counter, &value, override_model).map_err(|e| format!("line {line_no}: {e}"))
@@ -1506,6 +1416,7 @@ fn run_batch_jsonl(
 
     const MAX_ERRORS: usize = 50;
     const CHUNK_LINES: usize = 4096;
+    const CHUNK_MAX_BYTES: usize = 16 * 1024 * 1024;
 
     let reader = io::BufReader::new(std::fs::File::open(path)?);
     let mut items = 0u64;
@@ -1522,11 +1433,14 @@ fn run_batch_jsonl(
     let mut line_trillionths: BTreeMap<String, u128> = BTreeMap::new();
 
     let mut chunk: Vec<(usize, String)> = Vec::with_capacity(CHUNK_LINES);
-    let mut process_chunk = |chunk: &mut Vec<(usize, String)>| -> Result<(), String> {
+    let mut chunk_bytes = 0usize;
+    let mut process_chunk = |chunk: &mut Vec<(usize, String)>,
+                             chunk_bytes: &mut usize|
+     -> Result<(), String> {
         if chunk.is_empty() {
             return Ok(());
         }
-        let results: Vec<Result<u64, String>> = {
+        let results: Vec<Result<JsonlRowCount, String>> = {
             #[cfg(feature = "parallel")]
             if chunk.len() >= 16 {
                 use rayon::prelude::*;
@@ -1547,10 +1461,11 @@ fn run_batch_jsonl(
                 .collect()
         };
         chunk.clear();
+        *chunk_bytes = 0;
 
         for res in results {
-            let tokens = match res {
-                Ok(t) => t,
+            let row = match res {
+                Ok(r) => r,
                 Err(msg) => {
                     if !continue_on_error {
                         return Err(msg);
@@ -1562,21 +1477,53 @@ fn run_batch_jsonl(
                     continue;
                 }
             };
+            let tokens = row.total;
             items += 1;
             total_input = total_input.saturating_add(tokens);
             min_tokens = min_tokens.min(tokens);
             max_tokens = max_tokens.max(tokens);
 
             if pricing_error.is_none() {
-                match counter.estimate_cost(
-                    &Usage {
-                        input: tokens,
-                        output: output_tokens_per_item,
-                        batch: batch_pricing,
-                        ..Default::default()
-                    },
-                    sheet,
-                ) {
+                let audio = row.audio.min(tokens);
+                let non_audio = tokens.saturating_sub(audio);
+                let cached = row.cached.min(non_audio);
+                let uncached_input = non_audio.saturating_sub(cached);
+                let est_res = if audio > 0 || cached > 0 {
+                    counter
+                        .estimate_cost(
+                            &Usage {
+                                input: uncached_input,
+                                cache_read: cached,
+                                input_audio: audio,
+                                output: output_tokens_per_item,
+                                batch: batch_pricing,
+                                ..Default::default()
+                            },
+                            sheet,
+                        )
+                        .or_else(|_| {
+                            counter.estimate_cost(
+                                &Usage {
+                                    input: tokens,
+                                    output: output_tokens_per_item,
+                                    batch: batch_pricing,
+                                    ..Default::default()
+                                },
+                                sheet,
+                            )
+                        })
+                } else {
+                    counter.estimate_cost(
+                        &Usage {
+                            input: tokens,
+                            output: output_tokens_per_item,
+                            batch: batch_pricing,
+                            ..Default::default()
+                        },
+                        sheet,
+                    )
+                };
+                match est_res {
                     Ok(est) => {
                         if cost_source.is_empty() {
                             cost_source = est.source;
@@ -1609,12 +1556,13 @@ fn run_batch_jsonl(
         if trimmed.is_empty() {
             continue;
         }
+        chunk_bytes = chunk_bytes.saturating_add(trimmed.len());
         chunk.push((idx + 1, trimmed.to_owned()));
-        if chunk.len() >= CHUNK_LINES {
-            process_chunk(&mut chunk).map_err(io::Error::other)?;
+        if chunk.len() >= CHUNK_LINES || chunk_bytes >= CHUNK_MAX_BYTES {
+            process_chunk(&mut chunk, &mut chunk_bytes).map_err(io::Error::other)?;
         }
     }
-    process_chunk(&mut chunk).map_err(io::Error::other)?;
+    process_chunk(&mut chunk, &mut chunk_bytes).map_err(io::Error::other)?;
 
     let total_output = items.saturating_mul(output_tokens_per_item);
     let estimated_cost = if items == 0 {

@@ -314,6 +314,22 @@ impl RequestCount {
     }
 }
 
+pub(crate) fn de_null_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    T: Default + Deserialize<'de>,
+    D: serde::Deserializer<'de>,
+{
+    Ok(Option::<T>::deserialize(deserializer)?.unwrap_or_default())
+}
+
+pub(crate) fn strip_mime_params(mime: &str) -> String {
+    mime.split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase()
+}
+
 pub(crate) fn decode_base64_relaxed(raw: &str) -> Result<Vec<u8>, Error> {
     let trimmed = raw.trim();
     if trimmed.bytes().any(|b| b.is_ascii_whitespace()) {
@@ -344,7 +360,7 @@ pub(crate) fn decode_data_uri(uri: &str) -> Result<Option<(String, Vec<u8>)>, Er
             "only base64-encoded data URIs are supported offline".into(),
         ));
     }
-    let mime = header[..header.len() - 7].trim().to_ascii_lowercase();
+    let mime = strip_mime_params(&header[..header.len() - 7]);
     let bytes = decode_base64_relaxed(payload)?;
     Ok(Some((mime, bytes)))
 }
@@ -559,33 +575,45 @@ impl Counter {
         let mut breakdown = CountBreakdown::default();
         let mut warnings = vec!["generic_chat_framing".into()];
         if let Some(system) = &request.system {
-            breakdown.framing += 4;
+            add_tokens(&mut breakdown.framing, 4)?;
             for part in system {
                 count_part(self, part, &mut breakdown, &mut warnings)?;
             }
         }
         for msg in &request.messages {
-            breakdown.framing += 4;
+            add_tokens(&mut breakdown.framing, 4)?;
             if let Some(name) = &msg.name {
-                breakdown.framing += 1 + self.text_tokens(name)?;
+                add_tokens(&mut breakdown.framing, 1)?;
+                add_tokens(&mut breakdown.framing, self.text_tokens(name)?)?;
+            }
+            if let Some(id) = &msg.tool_call_id {
+                add_tokens(&mut breakdown.framing, 1)?;
+                add_tokens(&mut breakdown.framing, self.text_tokens(id)?)?;
             }
             for part in &msg.content {
                 count_part(self, part, &mut breakdown, &mut warnings)?;
             }
             for call in &msg.tool_calls {
-                breakdown.tools +=
-                    4 + self.text_tokens(&call.name)? + self.text_tokens(&call.arguments)?;
+                add_tokens(&mut breakdown.tools, 4)?;
+                add_tokens(&mut breakdown.tools, self.text_tokens(&call.name)?)?;
+                add_tokens(&mut breakdown.tools, self.text_tokens(&call.arguments)?)?;
             }
             if let Some(reasoning) = &msg.reasoning_content {
-                breakdown.text += self.text_tokens(reasoning)?;
+                add_tokens(&mut breakdown.text, self.text_tokens(reasoning)?)?;
             }
         }
-        breakdown.framing += 3; // assistant reply primer
+        add_tokens(&mut breakdown.framing, 3)?; // assistant reply primer
         if !request.tools.is_empty() {
-            breakdown.tools += openai::count_tool_definitions(self, &request.tools)?;
+            add_tokens(
+                &mut breakdown.tools,
+                openai::count_tool_definitions(self, &request.tools)?,
+            )?;
         }
         if let Some(schema) = &request.response_format {
-            breakdown.response_format += self.text_tokens(&schema.to_string())?;
+            add_tokens(
+                &mut breakdown.response_format,
+                self.text_tokens(&schema.to_string())?,
+            )?;
         }
         Ok(RequestCount {
             total: breakdown.checked_total()?,

@@ -1,28 +1,23 @@
 //! Google Gen AI SDK `generateContent` request accounting (text, tools, schemas, inline media).
 use crate::request::{
-    ContentPart, CountBreakdown, Request, RequestCount, count_part, decode_base64_relaxed,
+    ContentPart, CountBreakdown, Message, Request, RequestCount, Role, ToolCall, ToolDefinition,
+    add_tokens, count_part, de_null_default, decode_base64_relaxed, strip_mime_params,
 };
 use crate::{Backend, Count, Counter, Detail, Error, Quality};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
-
-fn de_null_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
-where
-    T: Default + Deserialize<'de>,
-    D: serde::Deserializer<'de>,
-{
-    Ok(Option::<T>::deserialize(deserializer)?.unwrap_or_default())
-}
 
 /// Google Gemini `generateContent` JSON request payload.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GeminiRequest {
     contents: Vec<Content>,
+    #[serde(default, alias = "system_instruction")]
     system_instruction: Option<Content>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_null_default")]
     tools: Vec<Tool>,
+    #[serde(default, alias = "generation_config")]
     generation_config: Option<Generation>,
 }
 
@@ -81,36 +76,81 @@ struct Response {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Tool {
-    #[serde(default)]
+    #[serde(
+        default,
+        alias = "function_declarations",
+        deserialize_with = "de_null_default"
+    )]
     function_declarations: Vec<Declaration>,
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct Declaration {
     name: String,
     description: Option<String>,
     parameters: Option<Schema>,
+    #[serde(default, alias = "parameters_json_schema")]
+    parameters_json_schema: Option<Value>,
     response: Option<Schema>,
+    #[serde(default, alias = "response_json_schema")]
+    response_json_schema: Option<Value>,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Generation {
+    #[serde(default, alias = "response_schema")]
     response_schema: Option<Schema>,
+    #[serde(default, alias = "response_json_schema")]
+    response_json_schema: Option<Value>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Schema {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     format: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     description: Option<String>,
-    #[serde(rename = "enum", default)]
-    values: Vec<String>,
-    #[serde(default)]
+    #[serde(
+        rename = "enum",
+        default,
+        deserialize_with = "de_null_default",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    values: Vec<Value>,
+    #[serde(
+        default,
+        deserialize_with = "de_null_default",
+        skip_serializing_if = "Vec::is_empty"
+    )]
     required: Vec<String>,
+    #[serde(
+        default,
+        alias = "property_ordering",
+        deserialize_with = "de_null_default",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    property_ordering: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     items: Option<Box<Schema>>,
-    #[serde(default)]
+    #[serde(
+        default,
+        deserialize_with = "de_null_default",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
     properties: BTreeMap<String, Schema>,
+    #[serde(
+        default,
+        alias = "any_of",
+        deserialize_with = "de_null_default",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    any_of: Vec<Schema>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     example: Option<Value>,
 }
 
@@ -140,9 +180,14 @@ fn value_strings<'a>(v: &'a Value, out: &mut Vec<&'a str>) {
 
 impl Schema {
     fn strings<'a>(&'a self, out: &mut Vec<&'a str>) {
+        out.extend(self.title.as_deref());
         out.extend(self.format.as_deref());
         out.extend(self.description.as_deref());
-        out.extend(self.values.iter().chain(&self.required).map(String::as_str));
+        for v in &self.values {
+            value_strings(v, out);
+        }
+        out.extend(self.required.iter().map(String::as_str));
+        out.extend(self.property_ordering.iter().map(String::as_str));
         if let Some(s) = &self.items {
             s.strings(out);
         }
@@ -150,22 +195,30 @@ impl Schema {
             out.push(k);
             s.strings(out);
         }
+        for sub in &self.any_of {
+            sub.strings(out);
+        }
         if let Some(ex) = &self.example {
             value_strings(ex, out);
         }
     }
 }
 
-fn json_schema_strings<'a>(schema: &'a Value, out: &mut Vec<&'a str>) {
+pub(crate) fn json_schema_strings<'a>(schema: &'a Value, out: &mut Vec<&'a str>) {
     let Some(obj) = schema.as_object() else {
         return;
     };
-    for key in ["format", "description"] {
+    for key in ["title", "format", "description"] {
         if let Some(s) = obj.get(key).and_then(Value::as_str) {
             out.push(s);
         }
     }
-    for key in ["enum", "required"] {
+    if let Some(arr) = obj.get("enum").and_then(Value::as_array) {
+        for v in arr {
+            value_strings(v, out);
+        }
+    }
+    for key in ["required", "propertyOrdering", "property_ordering"] {
         if let Some(arr) = obj.get(key).and_then(Value::as_array) {
             for s in arr.iter().filter_map(Value::as_str) {
                 out.push(s);
@@ -181,8 +234,196 @@ fn json_schema_strings<'a>(schema: &'a Value, out: &mut Vec<&'a str>) {
             json_schema_strings(v, out);
         }
     }
+    for key in ["anyOf", "any_of", "oneOf", "allOf"] {
+        if let Some(arr) = obj.get(key).and_then(Value::as_array) {
+            for sub in arr {
+                json_schema_strings(sub, out);
+            }
+        }
+    }
+    for defs_key in ["$defs", "definitions"] {
+        if let Some(defs) = obj.get(defs_key).and_then(Value::as_object) {
+            for (k, v) in defs {
+                out.push(k);
+                json_schema_strings(v, out);
+            }
+        }
+    }
     if let Some(ex) = obj.get("example") {
         value_strings(ex, out);
+    }
+}
+
+fn decode_inline_blob(blob: &Blob) -> Result<ContentPart, Error> {
+    let bytes = decode_base64_relaxed(&blob.data)?;
+    let mime = strip_mime_params(&blob.mime_type);
+    if mime.starts_with("image/") {
+        Ok(ContentPart::ImageBytes {
+            data: bytes,
+            detail: Detail::Auto,
+        })
+    } else if mime == "application/pdf" {
+        Ok(ContentPart::PdfBytes { data: bytes })
+    } else if matches!(
+        mime.as_str(),
+        "audio/wav"
+            | "audio/x-wav"
+            | "audio/mp3"
+            | "audio/mpeg"
+            | "audio/flac"
+            | "audio/ogg"
+            | "audio/opus"
+    ) {
+        Ok(ContentPart::AudioBytes { data: bytes })
+    } else if mime.starts_with("text/") {
+        let text = String::from_utf8(bytes)
+            .map_err(|e| Error::Invalid(format!("non-UTF-8 text inlineData: {e}")))?;
+        Ok(ContentPart::Text { text })
+    } else {
+        Err(Error::Unsupported(format!(
+            "unsupported Gemini inlineData mimeType {}",
+            blob.mime_type
+        )))
+    }
+}
+
+impl GeminiRequest {
+    /// Convert this Google Gemini `generateContent` payload into a canonical [`Request`].
+    pub fn to_canonical(&self) -> Result<Request, Error> {
+        if self.contents.is_empty() {
+            return Err(Error::Invalid("empty contents".into()));
+        }
+        let convert_content =
+            |content: &Content| -> Result<(Vec<ContentPart>, Vec<ToolCall>), Error> {
+                if content
+                    .role
+                    .as_deref()
+                    .is_some_and(|r| !matches!(r, "user" | "model" | "system" | "function"))
+                {
+                    return Err(Error::Invalid("unknown Gemini role".into()));
+                }
+                let mut parts = Vec::new();
+                let mut calls = Vec::new();
+                for part in &content.parts {
+                    let mut recognized = false;
+                    if let Some(s) = part.text.as_deref() {
+                        parts.push(ContentPart::Text { text: s.to_owned() });
+                        recognized = true;
+                    }
+                    if let Some(c) = &part.function_call {
+                        calls.push(ToolCall {
+                            id: None,
+                            name: c.name.clone(),
+                            arguments: serde_json::to_string(&c.args).unwrap_or_default(),
+                        });
+                        recognized = true;
+                    }
+                    if let Some(r) = &part.function_response {
+                        let mut strs = vec![r.name.as_str()];
+                        object_strings(r.response.iter(), &mut strs);
+                        for s in strs {
+                            parts.push(ContentPart::Text { text: s.to_owned() });
+                        }
+                        recognized = true;
+                    }
+                    if let Some(blob) = &part.inline_data {
+                        parts.push(decode_inline_blob(blob)?);
+                        recognized = true;
+                    }
+                    if part.file_data.is_some() {
+                        return Err(Error::Unsupported(
+                            "Gemini fileData URIs cannot be fetched offline; pass inlineData bytes"
+                                .into(),
+                        ));
+                    }
+                    if part.thought_signature.is_some() {
+                        recognized = true;
+                    }
+                    if !recognized {
+                        return Err(Error::Invalid(
+                        "Gemini part must contain text, functionCall, functionResponse, or inlineData"
+                            .into(),
+                    ));
+                    }
+                }
+                Ok((parts, calls))
+            };
+
+        let system = match &self.system_instruction {
+            Some(sys) => {
+                let (mut parts, calls) = convert_content(sys)?;
+                for call in calls {
+                    parts.push(ContentPart::Text { text: call.name });
+                    parts.push(ContentPart::Text {
+                        text: call.arguments,
+                    });
+                }
+                Some(parts)
+            }
+            None => None,
+        };
+        let mut messages = Vec::with_capacity(self.contents.len());
+        for content in &self.contents {
+            let role = match content.role.as_deref() {
+                Some("model") => Role::Assistant,
+                Some("system") => Role::System,
+                Some("function") => Role::Tool,
+                Some("user") | None => Role::User,
+                Some(_) => return Err(Error::Invalid("unknown Gemini role".into())),
+            };
+            let (parts, calls) = convert_content(content)?;
+            messages.push(Message {
+                role,
+                name: None,
+                content: parts,
+                tool_calls: calls,
+                tool_call_id: None,
+                reasoning_content: None,
+            });
+        }
+        let mut tools = Vec::new();
+        for f in self.tools.iter().flat_map(|t| &t.function_declarations) {
+            let mut param_schemas: Vec<Value> = Vec::new();
+            if let Some(s) = &f.parameters
+                && let Ok(v) = serde_json::to_value(s)
+            {
+                param_schemas.push(v);
+            }
+            if let Some(v) = &f.parameters_json_schema {
+                param_schemas.push(v.clone());
+            }
+            if let Some(s) = &f.response
+                && let Ok(v) = serde_json::to_value(s)
+            {
+                param_schemas.push(v);
+            }
+            if let Some(v) = &f.response_json_schema {
+                param_schemas.push(v.clone());
+            }
+            let parameters = match param_schemas.len() {
+                0 => None,
+                1 => param_schemas.into_iter().next(),
+                _ => Some(serde_json::json!({ "allOf": param_schemas })),
+            };
+            tools.push(ToolDefinition {
+                name: f.name.clone(),
+                description: f.description.clone(),
+                parameters,
+            });
+        }
+        let response_format = self.generation_config.as_ref().and_then(|g| {
+            g.response_json_schema.clone().or_else(|| {
+                g.response_schema
+                    .as_ref()
+                    .and_then(|s| serde_json::to_value(s).ok())
+            })
+        });
+        Ok(Request {
+            system,
+            messages,
+            tools,
+            response_format,
+        })
     }
 }
 
@@ -233,7 +474,8 @@ pub(crate) fn count_canonical(counter: &Counter, request: &Request) -> Result<Re
     }
     if !request.tools.is_empty() {
         let key_bytes = serde_json::to_vec(&request.tools).unwrap_or_default();
-        breakdown.tools +=
+        add_tokens(
+            &mut breakdown.tools,
             crate::request::memoized_count(counter, "gemini_tools", &key_bytes, || {
                 let mut total = 0u64;
                 for tool in &request.tools {
@@ -245,17 +487,24 @@ pub(crate) fn count_canonical(counter: &Counter, request: &Request) -> Result<Re
                         json_schema_strings(params, &mut strs);
                     }
                     for s in strs {
-                        total += counter.text_tokens(s)?;
+                        add_tokens(&mut total, counter.text_tokens(s)?)?;
                     }
                 }
                 Ok(total)
-            })?;
+            })?,
+        )?;
     }
     if let Some(schema) = &request.response_format {
+        let effective = schema
+            .as_object()
+            .filter(|o| o.get("type").and_then(Value::as_str) == Some("json_schema"))
+            .and_then(|o| o.get("json_schema"))
+            .and_then(|js| js.get("schema").or(Some(js)))
+            .unwrap_or(schema);
         let mut strs = Vec::new();
-        json_schema_strings(schema, &mut strs);
+        json_schema_strings(effective, &mut strs);
         for s in strs {
-            breakdown.response_format += counter.text_tokens(s)?;
+            add_tokens(&mut breakdown.response_format, counter.text_tokens(s)?)?;
         }
     }
     Ok(RequestCount {
@@ -280,13 +529,9 @@ impl Counter {
                 self.model.id
             )));
         }
-        let base_method = self
-            .text_method()
-            .strip_prefix("snapshot_alias:")
-            .unwrap_or(self.text_method());
         if self.model.backend == Backend::Reference
-            && self.model.artifact.as_deref() == Some("google/gemma_pytorch")
-            && !base_method.starts_with("sentencepiece:")
+            && self.model.artifact.is_some()
+            && matches!(self.engine.as_ref(), crate::Engine::Bpe(_))
         {
             return Err(Error::Artifact(
                 "install the pinned Gemini SDK tokenizer".into(),
@@ -330,33 +575,7 @@ impl Counter {
                     recognized = true;
                 }
                 if let Some(blob) = &part.inline_data {
-                    let bytes = decode_base64_relaxed(&blob.data)?;
-                    let mime = blob.mime_type.trim().to_ascii_lowercase();
-                    let cp = if mime.starts_with("image/") {
-                        ContentPart::ImageBytes {
-                            data: bytes,
-                            detail: Detail::Auto,
-                        }
-                    } else if mime == "application/pdf" {
-                        ContentPart::PdfBytes { data: bytes }
-                    } else if mime == "audio/wav" || mime == "audio/x-wav" {
-                        ContentPart::WavBytes { data: bytes }
-                    } else if matches!(
-                        mime.as_str(),
-                        "audio/mp3" | "audio/mpeg" | "audio/flac" | "audio/ogg" | "audio/opus"
-                    ) {
-                        ContentPart::AudioBytes { data: bytes }
-                    } else if mime.starts_with("text/") {
-                        let text = String::from_utf8(bytes).map_err(|e| {
-                            Error::Invalid(format!("non-UTF-8 text inlineData: {e}"))
-                        })?;
-                        ContentPart::Text { text }
-                    } else {
-                        return Err(Error::Unsupported(format!(
-                            "unsupported Gemini inlineData mimeType {}",
-                            blob.mime_type
-                        )));
-                    };
+                    let cp = decode_inline_blob(blob)?;
                     count_part(self, &cp, &mut breakdown, &mut warnings)?;
                     recognized = true;
                 }
@@ -365,6 +584,9 @@ impl Counter {
                         "Gemini fileData URIs cannot be fetched offline; pass inlineData bytes"
                             .into(),
                     ));
+                }
+                if part.thought_signature.is_some() {
+                    recognized = true;
                 }
                 if !recognized {
                     return Err(Error::Invalid(
@@ -380,22 +602,30 @@ impl Counter {
             for schema in f.parameters.iter().chain(&f.response) {
                 schema.strings(&mut tool_items);
             }
+            for json_schema in f
+                .parameters_json_schema
+                .iter()
+                .chain(&f.response_json_schema)
+            {
+                json_schema_strings(json_schema, &mut tool_items);
+            }
         }
-        if let Some(schema) = request
-            .generation_config
-            .as_ref()
-            .and_then(|g| g.response_schema.as_ref())
-        {
-            schema.strings(&mut schema_items);
+        if let Some(gen_cfg) = request.generation_config.as_ref() {
+            if let Some(schema) = gen_cfg.response_schema.as_ref() {
+                schema.strings(&mut schema_items);
+            }
+            if let Some(json_schema) = gen_cfg.response_json_schema.as_ref() {
+                json_schema_strings(json_schema, &mut schema_items);
+            }
         }
         for t in text_items {
-            breakdown.text += self.text_tokens(t)?;
+            add_tokens(&mut breakdown.text, self.text_tokens(t)?)?;
         }
         for t in tool_items {
-            breakdown.tools += self.text_tokens(t)?;
+            add_tokens(&mut breakdown.tools, self.text_tokens(t)?)?;
         }
         for t in schema_items {
-            breakdown.response_format += self.text_tokens(t)?;
+            add_tokens(&mut breakdown.response_format, self.text_tokens(t)?)?;
         }
         Ok(RequestCount {
             total: breakdown.checked_total()?,

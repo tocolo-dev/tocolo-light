@@ -1,7 +1,7 @@
 //! OpenAI Chat Completions and Responses API payload adapters.
 use crate::request::{
     ContentPart, CountBreakdown, Message, Request, RequestCount, Role, ToolCall, ToolDefinition,
-    count_part, decode_base64_relaxed, decode_data_uri,
+    add_tokens, count_part, de_null_default, decode_base64_relaxed, decode_data_uri,
 };
 use crate::{Backend, Count, Counter, Detail, Error, Quality};
 use serde::{Deserialize, Serialize};
@@ -15,8 +15,11 @@ pub struct ChatRequest {
     /// Ordered chat messages.
     pub messages: Vec<ChatMessage>,
     /// Optional function tool declarations.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_null_default")]
     pub tools: Vec<FunctionTool>,
+    /// Legacy OpenAI Chat Completions `functions` declarations.
+    #[serde(default, deserialize_with = "de_null_default")]
+    pub functions: Vec<FunctionDefinition>,
     /// Optional structured output / `response_format` schema.
     pub response_format: Option<Value>,
 }
@@ -24,7 +27,7 @@ pub struct ChatRequest {
 /// One message in an OpenAI [`ChatRequest`].
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct ChatMessage {
-    /// Message role (`system`, `developer`, `user`, `assistant`, or `tool`).
+    /// Message role (`system`, `developer`, `user`, `assistant`, `tool`, or legacy `function`).
     pub role: String,
     /// Optional string or multimodal content array.
     #[serde(default)]
@@ -32,8 +35,11 @@ pub struct ChatMessage {
     /// Optional participant or tool name.
     pub name: Option<String>,
     /// Tool calls invoked by an assistant message.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_null_default")]
     pub tool_calls: Vec<OpenAiToolCall>,
+    /// Legacy OpenAI Chat Completions `function_call` invocation.
+    #[serde(default)]
+    pub function_call: Option<OpenAiFunctionCall>,
     /// Matching call ID for a `tool` role reply.
     pub tool_call_id: Option<String>,
     /// Optional reasoning/thinking trace on an assistant message.
@@ -71,6 +77,30 @@ pub enum ChatPart {
         /// Audio payload.
         input_audio: InputAudio,
     },
+    /// Inline file attachment block (`{"type": "file", "file": {...}}`).
+    File {
+        /// Inline file payload.
+        file: ChatFile,
+    },
+    /// Model refusal text block (`{"type": "refusal", "refusal": "..."}`).
+    Refusal {
+        /// Refusal text content.
+        refusal: String,
+    },
+}
+
+/// OpenAI Chat Completions inline file payload.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct ChatFile {
+    /// Base64 data URI or raw base64 document payload.
+    #[serde(default)]
+    pub file_data: Option<String>,
+    /// Optional server-side file identifier (not fetchable offline).
+    #[serde(default)]
+    pub file_id: Option<String>,
+    /// Optional original filename.
+    #[serde(default)]
+    pub filename: Option<String>,
 }
 
 /// OpenAI `image_url` payload (offline counting requires a base64 `data:` URI).
@@ -148,7 +178,7 @@ pub struct ResponsesRequest {
     /// Plain string or structured item list input.
     pub input: ResponsesInput,
     /// Optional tool declarations.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_null_default")]
     pub tools: Vec<Value>,
     /// Optional structured text output configuration.
     pub text: Option<ResponsesTextConfig>,
@@ -163,6 +193,19 @@ pub enum ResponsesInput {
     Text(String),
     /// Structured list of messages and tool call/output items.
     Items(Vec<ResponsesItem>),
+}
+
+/// Output payload of a [`ResponsesItem::FunctionCallOutput`].
+#[non_exhaustive]
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(untagged)]
+pub enum ResponsesToolOutput {
+    /// Serialized tool output text.
+    Text(String),
+    /// Structured multimodal content parts returned by a tool.
+    Parts(Vec<ResponsesPart>),
+    /// Arbitrary structured JSON output value.
+    Json(Value),
 }
 
 /// One item in [`ResponsesInput::Items`].
@@ -194,8 +237,8 @@ pub enum ResponsesItem {
         /// Item type (`"function_call_output"`).
         #[serde(rename = "type")]
         kind: String,
-        /// Serialized tool output text.
-        output: String,
+        /// Serialized tool output text or structured parts.
+        output: ResponsesToolOutput,
         /// Optional call identifier.
         call_id: Option<String>,
     },
@@ -227,6 +270,11 @@ pub enum ResponsesPart {
         /// Text content.
         text: String,
     },
+    /// Model refusal text part.
+    Refusal {
+        /// Refusal text content.
+        refusal: String,
+    },
     /// Inline base64 image part.
     InputImage {
         /// Base64 `data:` URI.
@@ -235,10 +283,13 @@ pub enum ResponsesPart {
         #[serde(default)]
         detail: Detail,
     },
-    /// Inline base64 PDF file part.
+    /// Inline base64 file part (PDF, text, image, or audio).
     InputFile {
-        /// Base64 `data:` URI for a PDF document.
+        /// Base64 `data:` URI or raw base64 PDF payload.
         file_data: Option<String>,
+        /// Optional remote file URL (unsupported offline).
+        #[serde(default)]
+        file_url: Option<String>,
     },
 }
 
@@ -255,8 +306,64 @@ fn parse_role(role: &str) -> Result<Role, Error> {
         "developer" => Ok(Role::Developer),
         "user" => Ok(Role::User),
         "assistant" => Ok(Role::Assistant),
-        "tool" => Ok(Role::Tool),
+        "tool" | "function" => Ok(Role::Tool),
         other => Err(Error::Invalid(format!("unknown chat role {other}"))),
+    }
+}
+
+fn decode_inline_file(file_data: Option<&str>, label: &str) -> Result<ContentPart, Error> {
+    let raw = file_data
+        .ok_or_else(|| Error::Unsupported(format!("{label} requires inline file_data offline")))?;
+    let trimmed = raw.trim();
+    if trimmed.len() >= 7
+        && (trimmed.as_bytes()[..7].eq_ignore_ascii_case(b"http://")
+            || (trimmed.len() >= 8 && trimmed.as_bytes()[..8].eq_ignore_ascii_case(b"https://")))
+    {
+        return Err(Error::Unsupported(
+            "remote file URLs cannot be fetched offline; supply a base64 data URI".into(),
+        ));
+    }
+    match decode_data_uri(trimmed)? {
+        Some((mime, b)) if mime.starts_with("text/") => {
+            let text = String::from_utf8(b)
+                .map_err(|e| Error::Invalid(format!("non-UTF-8 text file_data: {e}")))?;
+            Ok(ContentPart::Text { text })
+        }
+        Some((mime, b)) if mime.starts_with("image/") => Ok(ContentPart::ImageBytes {
+            data: b,
+            detail: Detail::Auto,
+        }),
+        Some((mime, b))
+            if matches!(
+                mime.as_str(),
+                "audio/wav"
+                    | "audio/x-wav"
+                    | "audio/mp3"
+                    | "audio/mpeg"
+                    | "audio/flac"
+                    | "audio/ogg"
+                    | "audio/opus"
+            ) =>
+        {
+            Ok(ContentPart::AudioBytes { data: b })
+        }
+        Some((mime, b)) if mime == "application/pdf" || mime.is_empty() => {
+            Ok(ContentPart::PdfBytes { data: b })
+        }
+        Some((mime, _)) => Err(Error::Unsupported(format!(
+            "unsupported inline file MIME type {mime}"
+        ))),
+        None => {
+            let b = decode_base64_relaxed(trimmed)?;
+            Ok(ContentPart::PdfBytes { data: b })
+        }
+    }
+}
+
+impl ChatRequest {
+    /// Convert this OpenAI Chat Completions payload into a canonical [`Request`].
+    pub fn to_canonical(&self) -> Result<Request, Error> {
+        chat_to_canonical(self)
     }
 }
 
@@ -273,6 +380,11 @@ fn chat_to_canonical(request: &ChatRequest) -> Result<Request, Error> {
                         ChatPart::Text { text } => {
                             content.push(ContentPart::Text { text: text.clone() });
                         }
+                        ChatPart::Refusal { refusal } => {
+                            content.push(ContentPart::Text {
+                                text: refusal.clone(),
+                            });
+                        }
                         ChatPart::ImageUrl { image_url } => {
                             let Some((_mime, bytes)) = decode_data_uri(&image_url.url)? else {
                                 return Err(Error::Unsupported(
@@ -287,11 +399,9 @@ fn chat_to_canonical(request: &ChatRequest) -> Result<Request, Error> {
                         ChatPart::InputAudio { input_audio } => {
                             let bytes = decode_base64_relaxed(&input_audio.data)?;
                             let fmt = input_audio.format.trim().to_ascii_lowercase();
-                            if fmt == "wav" {
-                                content.push(ContentPart::WavBytes { data: bytes });
-                            } else if matches!(
+                            if matches!(
                                 fmt.as_str(),
-                                "mp3" | "mpeg" | "flac" | "ogg" | "opus"
+                                "wav" | "mp3" | "mpeg" | "flac" | "ogg" | "opus"
                             ) {
                                 content.push(ContentPart::AudioBytes { data: bytes });
                             } else {
@@ -301,12 +411,18 @@ fn chat_to_canonical(request: &ChatRequest) -> Result<Request, Error> {
                                 )));
                             }
                         }
+                        ChatPart::File { file } => {
+                            content.push(decode_inline_file(
+                                file.file_data.as_deref(),
+                                "chat file part",
+                            )?);
+                        }
                     }
                 }
             }
             None => {}
         }
-        let tool_calls = m
+        let mut tool_calls: Vec<ToolCall> = m
             .tool_calls
             .iter()
             .map(|c| ToolCall {
@@ -315,6 +431,13 @@ fn chat_to_canonical(request: &ChatRequest) -> Result<Request, Error> {
                 arguments: c.function.arguments.clone(),
             })
             .collect();
+        if let Some(fc) = &m.function_call {
+            tool_calls.push(ToolCall {
+                id: None,
+                name: fc.name.clone(),
+                arguments: fc.arguments.clone(),
+            });
+        }
         messages.push(Message {
             role,
             name: m.name.clone(),
@@ -324,7 +447,7 @@ fn chat_to_canonical(request: &ChatRequest) -> Result<Request, Error> {
             reasoning_content: m.reasoning_content.clone(),
         });
     }
-    let tools = request
+    let mut tools: Vec<ToolDefinition> = request
         .tools
         .iter()
         .map(|FunctionTool::Function { function }| ToolDefinition {
@@ -333,6 +456,13 @@ fn chat_to_canonical(request: &ChatRequest) -> Result<Request, Error> {
             parameters: function.parameters.clone(),
         })
         .collect();
+    for function in &request.functions {
+        tools.push(ToolDefinition {
+            name: function.name.clone(),
+            description: function.description.clone(),
+            parameters: function.parameters.clone(),
+        });
+    }
     Ok(Request {
         system: None,
         messages,
@@ -355,9 +485,13 @@ pub(crate) fn count_single_tool_body(
         .unwrap_or("")
         .strip_suffix('.')
         .unwrap_or_else(|| tool.description.as_deref().unwrap_or(""));
-    let mut n = 7 + counter.text_tokens(&format!("{}:{desc}", tool.name))?;
+    let mut n = 7u64;
+    add_tokens(
+        &mut n,
+        counter.text_tokens(&format!("{}:{desc}", tool.name))?,
+    )?;
     if let Some(params) = &tool.parameters {
-        n += count_schema_object(counter, params, true)?;
+        add_tokens(&mut n, count_schema_object(counter, params, true)?)?;
     }
     Ok(n)
 }
@@ -373,7 +507,7 @@ pub(crate) fn count_tool_definitions(
     crate::request::memoized_count(counter, "openai_tools", &key_bytes, || {
         let mut n = 12u64;
         for tool in tools {
-            n += count_single_tool_body(counter, tool)?;
+            add_tokens(&mut n, count_single_tool_body(counter, tool)?)?;
         }
         Ok(n)
     })
@@ -396,45 +530,63 @@ fn count_schema_object(counter: &Counter, schema: &Value, top_level: bool) -> Re
         return counter.text_tokens(&schema.to_string());
     };
     if top_level && schema_primary_type(obj) != "object" {
-        if let Some(kind) = obj.get("type").and_then(Value::as_str) {
+        if let Some(kind_val) = obj.get("type")
+            && !kind_val.is_null()
+        {
             return Err(Error::Invalid(format!(
-                "expected an object tool parameter schema, got {kind}"
+                "expected an object tool parameter schema, got {kind_val}"
             )));
         }
         return counter.text_tokens(&schema.to_string());
     }
     let props = obj.get("properties").and_then(Value::as_object);
-    if let (Some(req), Some(props_map)) = (obj.get("required").and_then(Value::as_array), props)
-        && req
-            .iter()
-            .filter_map(Value::as_str)
-            .any(|k| !props_map.contains_key(k))
-    {
-        return Err(Error::Invalid(
-            "expected an object schema with declared required properties".into(),
-        ));
+    if let Some(req) = obj.get("required").and_then(Value::as_array) {
+        let has_undeclared = match props {
+            Some(props_map) => req
+                .iter()
+                .filter_map(Value::as_str)
+                .any(|k| !props_map.contains_key(k)),
+            None => req.iter().any(|v| v.as_str().is_some()),
+        };
+        if has_undeclared {
+            return Err(Error::Invalid(
+                "expected an object schema with declared required properties".into(),
+            ));
+        }
     }
     let mut n = 0u64;
     if let Some(props_map) = props
         && !props_map.is_empty()
     {
-        n += 3;
+        add_tokens(&mut n, 3)?;
         for (name, prop) in props_map {
-            n += count_schema_property(counter, name, prop)?;
+            add_tokens(&mut n, count_schema_property(counter, name, prop)?)?;
         }
     }
     if let Some(ap) = obj.get("additionalProperties").filter(|v| v.is_object()) {
-        n += 3 + count_schema_property(counter, "additionalProperties", ap)?;
+        add_tokens(&mut n, 3)?;
+        add_tokens(
+            &mut n,
+            count_schema_property(counter, "additionalProperties", ap)?,
+        )?;
     }
-    if let Some(variants) = obj
-        .get("anyOf")
-        .or_else(|| obj.get("oneOf"))
-        .or_else(|| obj.get("allOf"))
-        .and_then(Value::as_array)
-    {
-        n += 3;
-        for v in variants {
-            n += counter.text_tokens(&v.to_string())?;
+    for defs_key in ["$defs", "definitions"] {
+        if let Some(defs) = obj.get(defs_key).and_then(Value::as_object) {
+            for (def_name, def_schema) in defs {
+                add_tokens(&mut n, 3)?;
+                add_tokens(
+                    &mut n,
+                    count_schema_property(counter, def_name, def_schema)?,
+                )?;
+            }
+        }
+    }
+    for key in ["anyOf", "oneOf", "allOf"] {
+        if let Some(variants) = obj.get(key).and_then(Value::as_array) {
+            add_tokens(&mut n, 3)?;
+            for v in variants {
+                add_tokens(&mut n, counter.text_tokens(&v.to_string())?)?;
+            }
         }
     }
     Ok(n)
@@ -462,27 +614,31 @@ fn count_schema_property(counter: &Counter, name: &str, prop: &Value) -> Result<
                 Some(s) => s.to_owned(),
                 None => v.to_string(),
             };
-            n += 3 + counter.text_tokens(&s)?;
+            add_tokens(&mut n, 3)?;
+            add_tokens(&mut n, counter.text_tokens(&s)?)?;
         }
     } else if kind == "object" {
-        n += 3 + count_schema_object(counter, prop, false)?;
+        add_tokens(&mut n, 3)?;
+        add_tokens(&mut n, count_schema_object(counter, prop, false)?)?;
     } else if kind == "array" {
-        n += 3;
+        add_tokens(&mut n, 3)?;
         if let Some(items) = obj.get("items") {
-            n += count_schema_property(counter, "item", items)?;
-        }
-    } else if let Some(variants) = obj
-        .get("anyOf")
-        .or_else(|| obj.get("oneOf"))
-        .or_else(|| obj.get("allOf"))
-        .and_then(Value::as_array)
-    {
-        n += 3;
-        for v in variants {
-            n += counter.text_tokens(&v.to_string())?;
+            add_tokens(&mut n, count_schema_property(counter, "item", items)?)?;
         }
     } else {
-        n += 3;
+        let mut had_combinator = false;
+        for key in ["anyOf", "oneOf", "allOf"] {
+            if let Some(variants) = obj.get(key).and_then(Value::as_array) {
+                had_combinator = true;
+                add_tokens(&mut n, 3)?;
+                for v in variants {
+                    add_tokens(&mut n, counter.text_tokens(&v.to_string())?)?;
+                }
+            }
+        }
+        if !had_combinator {
+            add_tokens(&mut n, 3)?;
+        }
     }
     Ok(n)
 }
@@ -491,39 +647,53 @@ pub(crate) fn count_canonical(counter: &Counter, request: &Request) -> Result<Re
     let mut breakdown = CountBreakdown::default();
     let mut warnings = Vec::new();
     // Assistant reply primer (OpenAI Cookbook Chat Completions framing).
-    breakdown.framing += 3;
+    add_tokens(&mut breakdown.framing, 3)?;
 
     if let Some(system) = &request.system {
-        breakdown.framing += 3 + counter.text_tokens("system")?;
+        add_tokens(&mut breakdown.framing, 3)?;
+        add_tokens(&mut breakdown.framing, counter.text_tokens("system")?)?;
         for part in system {
             count_part(counter, part, &mut breakdown, &mut warnings)?;
         }
     }
     for msg in &request.messages {
-        breakdown.framing += 3 + counter.text_tokens(msg.role.as_str())?;
+        add_tokens(&mut breakdown.framing, 3)?;
+        add_tokens(
+            &mut breakdown.framing,
+            counter.text_tokens(msg.role.as_str())?,
+        )?;
         if let Some(name) = &msg.name {
-            breakdown.framing += 1 + counter.text_tokens(name)?;
+            add_tokens(&mut breakdown.framing, 1)?;
+            add_tokens(&mut breakdown.framing, counter.text_tokens(name)?)?;
         }
         if let Some(id) = &msg.tool_call_id {
-            breakdown.framing += 1 + counter.text_tokens(id)?;
+            add_tokens(&mut breakdown.framing, 1)?;
+            add_tokens(&mut breakdown.framing, counter.text_tokens(id)?)?;
         }
         for part in &msg.content {
             count_part(counter, part, &mut breakdown, &mut warnings)?;
         }
         for call in &msg.tool_calls {
-            breakdown.tools +=
-                4 + counter.text_tokens(&call.name)? + counter.text_tokens(&call.arguments)?;
+            add_tokens(&mut breakdown.tools, 4)?;
+            add_tokens(&mut breakdown.tools, counter.text_tokens(&call.name)?)?;
+            add_tokens(&mut breakdown.tools, counter.text_tokens(&call.arguments)?)?;
             if let Some(id) = &call.id {
-                breakdown.tools += counter.text_tokens(id)?;
+                add_tokens(&mut breakdown.tools, counter.text_tokens(id)?)?;
             }
         }
         if let Some(reasoning) = &msg.reasoning_content {
-            breakdown.text += counter.text_tokens(reasoning)?;
+            add_tokens(&mut breakdown.text, counter.text_tokens(reasoning)?)?;
         }
     }
-    breakdown.tools += count_tool_definitions(counter, &request.tools)?;
+    add_tokens(
+        &mut breakdown.tools,
+        count_tool_definitions(counter, &request.tools)?,
+    )?;
     if let Some(schema) = &request.response_format {
-        breakdown.response_format += counter.text_tokens(&schema.to_string())?;
+        add_tokens(
+            &mut breakdown.response_format,
+            counter.text_tokens(&schema.to_string())?,
+        )?;
     }
     let method = match counter.model().id.as_str() {
         "gpt-4o" | "gpt-4o-mini" | "gpt-4o-2024-08-06" => {
@@ -539,6 +709,180 @@ pub(crate) fn count_canonical(counter: &Counter, request: &Request) -> Result<Re
         cached_input_tokens: None,
         warnings,
     })
+}
+
+fn convert_responses_parts(ps: &[ResponsesPart]) -> Result<Vec<ContentPart>, Error> {
+    let mut parts = Vec::with_capacity(ps.len());
+    for p in ps {
+        match p {
+            ResponsesPart::InputText { text } | ResponsesPart::OutputText { text } => {
+                parts.push(ContentPart::Text { text: text.clone() });
+            }
+            ResponsesPart::Refusal { refusal } => {
+                parts.push(ContentPart::Text {
+                    text: refusal.clone(),
+                });
+            }
+            ResponsesPart::InputImage { image_url, detail } => {
+                let url = image_url.as_deref().ok_or_else(|| {
+                    Error::Unsupported("input_image requires an inline data URI offline".into())
+                })?;
+                let Some((_mime, bytes)) = decode_data_uri(url)? else {
+                    return Err(Error::Unsupported(
+                        "remote image URLs cannot be fetched offline".into(),
+                    ));
+                };
+                parts.push(ContentPart::ImageBytes {
+                    data: bytes,
+                    detail: *detail,
+                });
+            }
+            ResponsesPart::InputFile {
+                file_data,
+                file_url,
+            } => {
+                if file_data.is_none() && file_url.is_some() {
+                    return Err(Error::Unsupported(
+                        "remote file URLs cannot be fetched offline; supply inline file_data"
+                            .into(),
+                    ));
+                }
+                parts.push(decode_inline_file(file_data.as_deref(), "input_file")?);
+            }
+        }
+    }
+    Ok(parts)
+}
+
+impl ResponsesRequest {
+    /// Convert this OpenAI Responses API payload into a canonical [`Request`].
+    pub fn to_canonical(&self) -> Result<Request, Error> {
+        Ok(self.to_canonical_with_warnings()?.0)
+    }
+
+    pub(crate) fn to_canonical_with_warnings(&self) -> Result<(Request, Vec<String>), Error> {
+        let mut canonical = Request::default();
+        if let Some(instructions) = &self.instructions {
+            canonical.system = Some(vec![ContentPart::Text {
+                text: instructions.clone(),
+            }]);
+        }
+        match &self.input {
+            ResponsesInput::Text(s) => canonical.messages.push(Message::text(Role::User, s)),
+            ResponsesInput::Items(items) => {
+                for item in items {
+                    match item {
+                        ResponsesItem::Message { role, content } => {
+                            let role = parse_role(role)?;
+                            let parts = match content {
+                                ResponsesContent::Text(s) => {
+                                    vec![ContentPart::Text { text: s.clone() }]
+                                }
+                                ResponsesContent::Parts(ps) => convert_responses_parts(ps)?,
+                            };
+                            canonical.messages.push(Message {
+                                role,
+                                name: None,
+                                content: parts,
+                                tool_calls: Vec::new(),
+                                tool_call_id: None,
+                                reasoning_content: None,
+                            });
+                        }
+                        ResponsesItem::FunctionCall {
+                            kind,
+                            name,
+                            arguments,
+                            call_id,
+                        } => {
+                            if kind != "function_call" {
+                                return Err(Error::Invalid(format!(
+                                    "unexpected Responses item type {kind}"
+                                )));
+                            }
+                            canonical.messages.push(Message {
+                                role: Role::Assistant,
+                                name: None,
+                                content: Vec::new(),
+                                tool_calls: vec![ToolCall {
+                                    id: call_id.clone(),
+                                    name: name.clone(),
+                                    arguments: arguments.clone(),
+                                }],
+                                tool_call_id: None,
+                                reasoning_content: None,
+                            });
+                        }
+                        ResponsesItem::FunctionCallOutput {
+                            kind,
+                            output,
+                            call_id,
+                        } => {
+                            if kind != "function_call_output" {
+                                return Err(Error::Invalid(format!(
+                                    "unexpected Responses item type {kind}"
+                                )));
+                            }
+                            let parts = match output {
+                                ResponsesToolOutput::Text(s) => {
+                                    vec![ContentPart::Text { text: s.clone() }]
+                                }
+                                ResponsesToolOutput::Parts(ps) => convert_responses_parts(ps)?,
+                                ResponsesToolOutput::Json(v) => {
+                                    vec![ContentPart::Text {
+                                        text: v.to_string(),
+                                    }]
+                                }
+                            };
+                            canonical.messages.push(Message {
+                                role: Role::Tool,
+                                name: None,
+                                content: parts,
+                                tool_calls: Vec::new(),
+                                tool_call_id: call_id.clone(),
+                                reasoning_content: None,
+                            });
+                        }
+                    }
+                }
+            }
+        }
+        if canonical.messages.is_empty() && canonical.system.is_none() {
+            return Err(Error::Invalid(
+                "Responses API request requires non-empty input or instructions".into(),
+            ));
+        }
+        let mut extra_warnings = Vec::new();
+        for tool in &self.tools {
+            if let Some(obj) = tool.as_object() {
+                if obj.get("type").and_then(Value::as_str) == Some("function") {
+                    let name = obj
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.is_empty())
+                        .ok_or_else(|| {
+                            Error::Invalid(
+                                "Responses function tool requires a non-empty `name`".into(),
+                            )
+                        })?;
+                    canonical.tools.push(ToolDefinition {
+                        name: name.to_owned(),
+                        description: obj
+                            .get("description")
+                            .and_then(Value::as_str)
+                            .map(str::to_owned),
+                        parameters: obj.get("parameters").cloned(),
+                    });
+                } else if let Some(kind) = obj.get("type").and_then(Value::as_str) {
+                    extra_warnings.push(format!(
+                        "built-in Responses tool `{kind}` server prompt overhead is not publicly documented; omitted from offline count"
+                    ));
+                }
+            }
+        }
+        canonical.response_format = self.text.as_ref().and_then(|t| t.format.clone());
+        Ok((canonical, extra_warnings))
+    }
 }
 
 impl Counter {
@@ -582,8 +926,14 @@ impl Counter {
         }) {
             return Err(Error::Invalid("request model differs from counter".into()));
         }
+        let is_openai_family = self.model.provider == "openai"
+            || matches!(
+                self.model.backend,
+                Backend::O200kBase | Backend::Cl100kBase | Backend::MeasuredO200k
+            );
         // Single plain-string input with no instructions/tools/schema delegates to measured user_message when available.
-        if request.instructions.is_none()
+        if is_openai_family
+            && request.instructions.is_none()
             && request.tools.is_empty()
             && request
                 .text
@@ -597,160 +947,15 @@ impl Counter {
             return Ok(single);
         }
 
-        let mut canonical = Request::default();
-        if let Some(instructions) = &request.instructions {
-            canonical.system = Some(vec![ContentPart::Text {
-                text: instructions.clone(),
-            }]);
-        }
-        match &request.input {
-            ResponsesInput::Text(s) => canonical.messages.push(Message::text(Role::User, s)),
-            ResponsesInput::Items(items) => {
-                for item in items {
-                    match item {
-                        ResponsesItem::Message { role, content } => {
-                            let role = parse_role(role)?;
-                            let mut parts = Vec::new();
-                            match content {
-                                ResponsesContent::Text(s) => {
-                                    parts.push(ContentPart::Text { text: s.clone() });
-                                }
-                                ResponsesContent::Parts(ps) => {
-                                    for p in ps {
-                                        match p {
-                                            ResponsesPart::InputText { text }
-                                            | ResponsesPart::OutputText { text } => {
-                                                parts
-                                                    .push(ContentPart::Text { text: text.clone() });
-                                            }
-                                            ResponsesPart::InputImage { image_url, detail } => {
-                                                let url = image_url.as_deref().ok_or_else(|| {
-                                                    Error::Unsupported(
-                                                        "input_image requires an inline data URI offline".into(),
-                                                    )
-                                                })?;
-                                                let Some((_mime, bytes)) = decode_data_uri(url)?
-                                                else {
-                                                    return Err(Error::Unsupported(
-                                                        "remote image URLs cannot be fetched offline".into(),
-                                                    ));
-                                                };
-                                                parts.push(ContentPart::ImageBytes {
-                                                    data: bytes,
-                                                    detail: *detail,
-                                                });
-                                            }
-                                            ResponsesPart::InputFile { file_data } => {
-                                                let raw = file_data.as_deref().ok_or_else(|| {
-                                                    Error::Unsupported(
-                                                        "input_file requires inline file_data offline".into(),
-                                                    )
-                                                })?;
-                                                match decode_data_uri(raw)? {
-                                                    Some((mime, b))
-                                                        if mime.starts_with("text/") =>
-                                                    {
-                                                        let text =
-                                                            String::from_utf8(b).map_err(|e| {
-                                                                Error::Invalid(format!(
-                                                                    "non-UTF-8 text file_data: {e}"
-                                                                ))
-                                                            })?;
-                                                        parts.push(ContentPart::Text { text });
-                                                    }
-                                                    Some((_mime, b)) => {
-                                                        parts.push(ContentPart::PdfBytes {
-                                                            data: b,
-                                                        });
-                                                    }
-                                                    None => {
-                                                        let b = decode_base64_relaxed(raw)?;
-                                                        parts.push(ContentPart::PdfBytes {
-                                                            data: b,
-                                                        });
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                            canonical.messages.push(Message {
-                                role,
-                                name: None,
-                                content: parts,
-                                tool_calls: Vec::new(),
-                                tool_call_id: None,
-                                reasoning_content: None,
-                            });
-                        }
-                        ResponsesItem::FunctionCall {
-                            name,
-                            arguments,
-                            call_id,
-                            ..
-                        } => {
-                            canonical.messages.push(Message {
-                                role: Role::Assistant,
-                                name: None,
-                                content: Vec::new(),
-                                tool_calls: vec![ToolCall {
-                                    id: call_id.clone(),
-                                    name: name.clone(),
-                                    arguments: arguments.clone(),
-                                }],
-                                tool_call_id: None,
-                                reasoning_content: None,
-                            });
-                        }
-                        ResponsesItem::FunctionCallOutput {
-                            output, call_id, ..
-                        } => {
-                            canonical.messages.push(Message {
-                                role: Role::Tool,
-                                name: None,
-                                content: vec![ContentPart::Text {
-                                    text: output.clone(),
-                                }],
-                                tool_calls: Vec::new(),
-                                tool_call_id: call_id.clone(),
-                                reasoning_content: None,
-                            });
-                        }
-                    }
-                }
-            }
-        }
-        if canonical.messages.is_empty() && canonical.system.is_none() {
-            return Err(Error::Invalid(
-                "Responses API request requires non-empty input or instructions".into(),
-            ));
-        }
-        let mut extra_warnings = Vec::new();
-        for tool in &request.tools {
-            if let Some(obj) = tool.as_object() {
-                if obj.get("type").and_then(Value::as_str) == Some("function")
-                    && let Some(name) = obj.get("name").and_then(Value::as_str)
-                {
-                    canonical.tools.push(ToolDefinition {
-                        name: name.to_owned(),
-                        description: obj
-                            .get("description")
-                            .and_then(Value::as_str)
-                            .map(str::to_owned),
-                        parameters: obj.get("parameters").cloned(),
-                    });
-                } else if let Some(kind) = obj.get("type").and_then(Value::as_str) {
-                    extra_warnings.push(format!(
-                        "built-in Responses tool `{kind}` server prompt overhead is not publicly documented; omitted from offline count"
-                    ));
-                }
-            }
-        }
-        canonical.response_format = request.text.as_ref().and_then(|t| t.format.clone());
-        let mut res = count_canonical(self, &canonical)?;
+        let (canonical, extra_warnings) = request.to_canonical_with_warnings()?;
+        let mut res = if is_openai_family {
+            let mut r = count_canonical(self, &canonical)?;
+            r.method = format!("openai_responses/{}", self.text_method());
+            r
+        } else {
+            self.count_request(&canonical)?
+        };
         res.warnings.extend(extra_warnings);
-        res.method = format!("openai_responses/{}", self.text_method());
         Ok(res)
     }
 }

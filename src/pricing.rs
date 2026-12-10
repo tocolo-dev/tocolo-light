@@ -113,6 +113,14 @@ impl Usage {
             .saturating_add(self.cache_write)
             .saturating_add(self.input_audio)
     }
+
+    #[inline]
+    fn total_input_tokens_u128(&self) -> u128 {
+        u128::from(self.input)
+            + u128::from(self.cache_read)
+            + u128::from(self.cache_write)
+            + u128::from(self.input_audio)
+    }
 }
 
 /// Collection of per-model [`Rates`] with an explicit provenance label.
@@ -192,10 +200,19 @@ impl PriceSheet {
 
     /// Compute an exact [`CostEstimate`] for `id` and `usage`.
     pub fn estimate(&self, id: &str, usage: &Usage) -> Result<CostEstimate, Error> {
+        let canonical = crate::model(id);
         let r = self
             .models
             .get(id)
-            .or_else(|| crate::model(id).and_then(|m| self.models.get(&m.id)))
+            .or_else(|| canonical.and_then(|m| self.models.get(&m.id)))
+            .or_else(|| {
+                let canon_id = canonical?.id.as_str();
+                self.models.iter().find_map(|(k, rates)| {
+                    crate::model(k)
+                        .is_some_and(|km| km.id == canon_id)
+                        .then_some(rates)
+                })
+            })
             .ok_or_else(|| Error::Unsupported(format!("no pricing for {id}")))?;
 
         if let Some(bps) = r.batch_discount_bps
@@ -206,59 +223,56 @@ impl PriceSheet {
             ));
         }
 
-        let total_input = usage.total_input_tokens();
-        let active_tier: Option<ContextTier> = if !r.tiers.is_empty() {
-            let mut exceeded: Vec<&ContextTier> = r
-                .tiers
-                .iter()
-                .filter(|t| total_input > t.threshold)
-                .collect();
-            exceeded.sort_by_key(|t| t.threshold);
-            if exceeded.is_empty() {
-                None
-            } else {
-                // Merge ascending so higher tiers inherit overridden fields from lower exceeded tiers.
-                let mut merged = ContextTier {
-                    threshold: exceeded.last().unwrap().threshold,
-                    input: None,
-                    output: None,
-                    cache_read: None,
-                    cache_write: None,
-                    reasoning: None,
-                };
-                for t in exceeded {
-                    if t.input.is_some() {
-                        merged.input = t.input;
-                    }
-                    if t.output.is_some() {
-                        merged.output = t.output;
-                    }
-                    if t.cache_read.is_some() {
-                        merged.cache_read = t.cache_read;
-                    }
-                    if t.cache_write.is_some() {
-                        merged.cache_write = t.cache_write;
-                    }
-                    if t.reasoning.is_some() {
-                        merged.reasoning = t.reasoning;
-                    }
-                }
-                Some(merged)
-            }
-        } else if r
-            .long_context_threshold
-            .is_some_and(|threshold| total_input > threshold)
+        let total_input = usage.total_input_tokens_u128();
+        let mut exceeded: Vec<ContextTier> = r
+            .tiers
+            .iter()
+            .filter(|t| total_input > u128::from(t.threshold))
+            .cloned()
+            .collect();
+        if let Some(threshold) = r.long_context_threshold
+            && total_input > u128::from(threshold)
         {
-            Some(ContextTier {
-                threshold: r.long_context_threshold.unwrap_or(0),
+            exceeded.push(ContextTier {
+                threshold,
                 input: r.long_input,
                 output: r.long_output,
                 cache_read: r.long_cache_read,
                 cache_write: r.long_cache_write,
                 reasoning: r.long_reasoning,
-            })
-        } else {
+            });
+        }
+        let active_tier: Option<ContextTier> = if exceeded.is_empty() {
             None
+        } else {
+            exceeded.sort_by_key(|t| t.threshold);
+            // Merge ascending so higher tiers inherit overridden fields from lower exceeded tiers.
+            let mut merged = ContextTier {
+                threshold: exceeded.last().unwrap().threshold,
+                input: None,
+                output: None,
+                cache_read: None,
+                cache_write: None,
+                reasoning: None,
+            };
+            for t in exceeded {
+                if t.input.is_some() {
+                    merged.input = t.input;
+                }
+                if t.output.is_some() {
+                    merged.output = t.output;
+                }
+                if t.cache_read.is_some() {
+                    merged.cache_read = t.cache_read;
+                }
+                if t.cache_write.is_some() {
+                    merged.cache_write = t.cache_write;
+                }
+                if t.reasoning.is_some() {
+                    merged.reasoning = t.reasoning;
+                }
+            }
+            Some(merged)
         };
         let long_tier = active_tier.is_some();
 
@@ -276,7 +290,10 @@ impl PriceSheet {
             if !usage.batch {
                 return selected.map(|rate| (rate, false, false, used_long));
             }
-            if !used_long && let Some(b) = explicit_batch {
+            // Standard-context explicit `batch_input`/`batch_output` rates apply only below the
+            // long-context threshold; above the threshold, combine with long-context rates only
+            // when `batch_discount_bps` is configured.
+            if !long_tier && let Some(b) = explicit_batch {
                 return Some((b, false, true, false));
             }
             match selected {

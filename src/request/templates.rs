@@ -1,5 +1,5 @@
 //! Single-user and multi-turn checkpoint prompt templates.
-use crate::request::{CountBreakdown, Request, RequestCount, Role, count_part};
+use crate::request::{CountBreakdown, Request, RequestCount, Role, add_tokens, count_part};
 use crate::{Count, Counter, Engine, Error, Quality, artifact};
 use serde::{Deserialize, Serialize};
 
@@ -96,7 +96,7 @@ pub(crate) fn count_open_weight_canonical(
             request,
             "qwen_chatml",
             true,
-            template.fixed_tokens.saturating_sub(6),
+            template.fixed_tokens,
             need_text_split,
         )),
         TemplateStyle::DeepseekV4_1 => Some(count_deepseek(
@@ -137,31 +137,69 @@ fn append_parts(
     breakdown: &mut CountBreakdown,
     warnings: &mut Vec<String>,
 ) -> Result<(), Error> {
+    let mut prev_was_non_text = false;
     for p in parts {
         match p {
             crate::request::ContentPart::Text { text } => {
+                if prev_was_non_text && !out.is_empty() && !text.is_empty() {
+                    out.push(' ');
+                }
                 if need_text_split {
-                    *raw_text += counter.text_tokens(text)?;
+                    add_tokens(raw_text, counter.text_tokens(text)?)?;
                 }
                 out.push_str(text);
+                prev_was_non_text = false;
             }
-            other => count_part(counter, other, breakdown, warnings)?,
+            other => {
+                count_part(counter, other, breakdown, warnings)?;
+                prev_was_non_text = true;
+            }
         }
     }
     Ok(())
 }
 
 fn is_plain_text_template(request: &Request, breakdown: &CountBreakdown) -> bool {
-    request.tools.is_empty()
-        && request.response_format.is_none()
-        && request
+    let system_count = usize::from(request.system.is_some())
+        + request
             .messages
             .iter()
-            .all(|m| m.tool_calls.is_empty() && m.role != Role::Tool)
+            .filter(|m| matches!(m.role, Role::System | Role::Developer))
+            .count();
+    system_count <= 1
+        && request.tools.is_empty()
+        && request.response_format.is_none()
+        && request.messages.iter().all(|m| {
+            m.tool_calls.is_empty()
+                && m.role != Role::Tool
+                && m.name.is_none()
+                && m.tool_call_id.is_none()
+        })
         && breakdown.images == 0
         && breakdown.audio == 0
         && breakdown.pdf == 0
         && breakdown.video == 0
+}
+
+fn try_single_user_plain(
+    counter: &Counter,
+    request: &Request,
+) -> Option<Result<RequestCount, Error>> {
+    if request.system.is_none()
+        && request.tools.is_empty()
+        && request.response_format.is_none()
+        && let [msg] = request.messages.as_slice()
+        && msg.role == Role::User
+        && msg.tool_calls.is_empty()
+        && msg.tool_call_id.is_none()
+        && msg.name.is_none()
+        && msg.reasoning_content.is_none()
+        && counter.model().single_user
+        && let Some(text) = plain_text_only(&msg.content)
+    {
+        return Some(crate::request::single_user_request_count(counter, &text));
+    }
+    None
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -176,11 +214,15 @@ fn finalize_rendered(
     quality: Quality,
     method: String,
 ) -> Result<RequestCount, Error> {
-    let rendered_tokens = counter.text_tokens(rendered)? + extra_framing;
+    let mut rendered_tokens = counter.text_tokens(rendered)?;
+    add_tokens(&mut rendered_tokens, extra_framing)?;
     breakdown.text = raw_text.min(rendered_tokens);
     breakdown.framing = rendered_tokens.saturating_sub(breakdown.text);
     if !request.tools.is_empty() {
-        breakdown.tools += crate::request::openai::count_tool_definitions(counter, &request.tools)?;
+        add_tokens(
+            &mut breakdown.tools,
+            crate::request::openai::count_tool_definitions(counter, &request.tools)?,
+        )?;
     }
     if let Some(schema) = &request.response_format {
         breakdown.response_format = counter.text_tokens(&schema.to_string())?;
@@ -220,6 +262,16 @@ fn count_ergo(
             .messages
             .iter()
             .any(|m| matches!(m.role, Role::System | Role::Developer));
+    let has_leading_system = request.system.is_some()
+        || request
+            .messages
+            .first()
+            .is_some_and(|m| matches!(m.role, Role::System | Role::Developer));
+    if crate::catalog::observed_user_frame(&counter.model).is_some()
+        && let Some(res) = try_single_user_plain(counter, request)
+    {
+        return res;
+    }
     let mut breakdown = CountBreakdown::default();
     let mut warnings = Vec::new();
     let mut rendered = String::new();
@@ -246,7 +298,7 @@ fn count_ergo(
             Role::Assistant => "Assistant",
             Role::Tool => "Tool",
         };
-        if !has_system || !rendered.is_empty() {
+        if !has_leading_system || !rendered.is_empty() {
             rendered.push('\n');
         }
         rendered.push_str(role);
@@ -255,7 +307,7 @@ fn count_ergo(
             rendered.push_str("<ctrl1>");
             if let Some(reasoning) = &msg.reasoning_content {
                 if need_text_split {
-                    raw_text += counter.text_tokens(reasoning)?;
+                    add_tokens(&mut raw_text, counter.text_tokens(reasoning)?)?;
                 }
                 rendered.push_str(reasoning);
             }
@@ -272,12 +324,19 @@ fn count_ergo(
         )?;
         for call in &msg.tool_calls {
             let chunk = format!("{}:{}", call.name, call.arguments);
-            breakdown.tools = breakdown.tools.saturating_add(counter.text_tokens(&chunk)?);
+            add_tokens(&mut breakdown.tools, counter.text_tokens(&chunk)?)?;
         }
         rendered.push_str("<ctrl100>");
     }
     rendered.push_str("\nAssistant<ctrl0><ctrl1>");
 
+    let default_system_overhead = if has_system {
+        0
+    } else if let Some(frame) = crate::catalog::observed_user_frame(&counter.model) {
+        frame.overhead.saturating_sub(8)
+    } else {
+        40
+    };
     let quality = if is_plain_text_template(request, &breakdown)
         && counter.text_quality() == Quality::Exact
         && counter.model().backend == crate::Backend::Artifact
@@ -290,7 +349,7 @@ fn count_ergo(
         counter,
         request,
         &rendered,
-        if !has_system { 40 } else { 0 },
+        default_system_overhead,
         raw_text,
         breakdown,
         warnings,
@@ -304,12 +363,20 @@ fn count_chatml_family(
     request: &Request,
     label: &str,
     require_hf: bool,
-    extra_preamble: u64,
+    fixed_tokens: u64,
     need_text_split: bool,
 ) -> Result<RequestCount, Error> {
     if require_hf {
         require_hf_engine(counter)?;
     }
+    if let Some(res) = try_single_user_plain(counter, request) {
+        return res;
+    }
+    let has_system = request.system.is_some()
+        || request
+            .messages
+            .iter()
+            .any(|m| matches!(m.role, Role::System | Role::Developer));
     let mut breakdown = CountBreakdown::default();
     let mut warnings = Vec::new();
     let mut rendered = String::new();
@@ -340,7 +407,7 @@ fn count_chatml_family(
             && !reasoning.is_empty()
         {
             if need_text_split {
-                raw_text += counter.text_tokens(reasoning)?;
+                add_tokens(&mut raw_text, counter.text_tokens(reasoning)?)?;
             }
             rendered.push_str("<think>\n");
             rendered.push_str(reasoning);
@@ -360,11 +427,22 @@ fn count_chatml_family(
                 "<tool_call>\n{{\"name\":\"{}\",\"arguments\":{}}}\n</tool_call>",
                 call.name, call.arguments
             );
-            breakdown.tools += counter.text_tokens(&chunk)?;
+            add_tokens(&mut breakdown.tools, counter.text_tokens(&chunk)?)?;
         }
         rendered.push_str("<|im_end|>\n");
     }
     rendered.push_str("<|im_start|>assistant\n");
+    // Rendered trailing `\n<|im_start|>assistant\n` accounts for 4 tokens of `fixed_tokens`;
+    // the remainder is `<think>\n` (2-4 tokens) plus any default system preamble when `!has_system`.
+    let extra_preamble = if has_system {
+        if fixed_tokens >= 6 {
+            fixed_tokens.min(8).saturating_sub(4)
+        } else {
+            0
+        }
+    } else {
+        fixed_tokens.saturating_sub(4)
+    };
     finalize_rendered(
         counter,
         request,
@@ -383,18 +461,15 @@ fn count_kimi(
     request: &Request,
     fixed_tokens: u64,
 ) -> Result<RequestCount, Error> {
+    if !matches!(counter.engine.as_ref(), Engine::Kimi(_)) {
+        return Err(Error::Artifact(format!(
+            "install the Kimi tokenizer for {} to count multi-turn chat",
+            counter.model().id
+        )));
+    }
     // Delegate plain single-user requests to the verified Kimi single-user profile.
-    if request.system.is_none()
-        && request.tools.is_empty()
-        && request.response_format.is_none()
-        && let [msg] = request.messages.as_slice()
-        && msg.role == Role::User
-        && msg.tool_calls.is_empty()
-        && msg.reasoning_content.is_none()
-        && counter.model().single_user
-        && let Some(text) = plain_text_only(&msg.content)
-    {
-        return crate::request::single_user_request_count(counter, &text);
+    if let Some(res) = try_single_user_plain(counter, request) {
+        return res;
     }
     let mut breakdown = CountBreakdown::default();
     let mut warnings = Vec::new();
@@ -403,31 +478,38 @@ fn count_kimi(
         .unwrap_or(fixed_tokens);
     // Kimi special control tokens (`<|im_user|>`, `<|im_middle|>`, `<|im_end|>`) are counted as
     // single control tokens rather than ordinary BPE text strings.
-    breakdown.framing += base_overhead.saturating_sub(3).max(1);
+    add_tokens(
+        &mut breakdown.framing,
+        base_overhead.saturating_sub(3).max(1),
+    )?;
     if let Some(sys) = &request.system {
-        breakdown.framing += 3;
+        add_tokens(&mut breakdown.framing, 3)?;
         for p in sys {
             crate::request::count_part(counter, p, &mut breakdown, &mut warnings)?;
         }
     }
     for msg in &request.messages {
-        breakdown.framing += 3;
+        add_tokens(&mut breakdown.framing, 3)?;
         for p in &msg.content {
             crate::request::count_part(counter, p, &mut breakdown, &mut warnings)?;
         }
         if let Some(reasoning) = &msg.reasoning_content
             && !reasoning.is_empty()
         {
-            breakdown.text += counter.text_tokens(reasoning)?;
-            breakdown.framing += 2;
+            add_tokens(&mut breakdown.text, counter.text_tokens(reasoning)?)?;
+            add_tokens(&mut breakdown.framing, 2)?;
         }
         for call in &msg.tool_calls {
-            breakdown.tools +=
-                4 + counter.text_tokens(&call.name)? + counter.text_tokens(&call.arguments)?;
+            add_tokens(&mut breakdown.tools, 4)?;
+            add_tokens(&mut breakdown.tools, counter.text_tokens(&call.name)?)?;
+            add_tokens(&mut breakdown.tools, counter.text_tokens(&call.arguments)?)?;
         }
     }
     if !request.tools.is_empty() {
-        breakdown.tools += crate::request::openai::count_tool_definitions(counter, &request.tools)?;
+        add_tokens(
+            &mut breakdown.tools,
+            crate::request::openai::count_tool_definitions(counter, &request.tools)?,
+        )?;
     }
     if let Some(schema) = &request.response_format {
         breakdown.response_format = counter.text_tokens(&schema.to_string())?;
@@ -474,7 +556,7 @@ fn count_tagged_template(
             && !reasoning.is_empty()
         {
             if need_text_split {
-                raw_text += counter.text_tokens(reasoning)?;
+                add_tokens(&mut raw_text, counter.text_tokens(reasoning)?)?;
             }
             rendered.push_str("<think>");
             rendered.push_str(reasoning);
@@ -490,8 +572,9 @@ fn count_tagged_template(
             &mut warnings,
         )?;
         for call in &msg.tool_calls {
-            breakdown.tools +=
-                4 + counter.text_tokens(&call.name)? + counter.text_tokens(&call.arguments)?;
+            add_tokens(&mut breakdown.tools, 4)?;
+            add_tokens(&mut breakdown.tools, counter.text_tokens(&call.name)?)?;
+            add_tokens(&mut breakdown.tools, counter.text_tokens(&call.arguments)?)?;
         }
     }
     rendered.push_str(generation_prompt);
@@ -514,11 +597,20 @@ fn count_deepseek(
     fixed_tokens: u64,
     need_text_split: bool,
 ) -> Result<RequestCount, Error> {
+    require_hf_engine(counter)?;
+    if let Some(res) = try_single_user_plain(counter, request) {
+        return res;
+    }
+    let has_system = request.system.is_some()
+        || request
+            .messages
+            .iter()
+            .any(|m| matches!(m.role, Role::System | Role::Developer));
     count_tagged_template(
         counter,
         request,
         "deepseek_chat",
-        fixed_tokens.saturating_sub(2).max(1),
+        if has_system { 1 } else { fixed_tokens },
         |role| match role {
             Role::System | Role::Developer => "",
             Role::User | Role::Tool => "<｜User｜>",
@@ -535,11 +627,20 @@ fn count_glm(
     fixed_tokens: u64,
     need_text_split: bool,
 ) -> Result<RequestCount, Error> {
+    require_hf_engine(counter)?;
+    if let Some(res) = try_single_user_plain(counter, request) {
+        return res;
+    }
+    let has_system = request.system.is_some()
+        || request
+            .messages
+            .iter()
+            .any(|m| matches!(m.role, Role::System | Role::Developer));
     count_tagged_template(
         counter,
         request,
         "glm_chat",
-        fixed_tokens.saturating_sub(2).max(2),
+        if has_system { 2 } else { fixed_tokens },
         |role| match role {
             Role::System | Role::Developer => "<|system|>",
             Role::User => "<|user|>",
@@ -679,9 +780,10 @@ fn count_gemma4(
         rendered.push('\n');
         if msg.role == Role::Assistant
             && let Some(reasoning) = &msg.reasoning_content
+            && !reasoning.is_empty()
         {
             if need_text_split {
-                raw_text += counter.text_tokens(reasoning)?;
+                add_tokens(&mut raw_text, counter.text_tokens(reasoning)?)?;
             }
             rendered.push_str("<|channel>thought\n");
             rendered.push_str(reasoning);
@@ -707,8 +809,13 @@ fn count_gemma4(
             rendered.push_str(msg_text.trim_matches(trim));
         }
         for call in &msg.tool_calls {
-            let chunk = format!("<|call>call:{}{{{}}}<call|>", call.name, call.arguments);
-            breakdown.tools += counter.text_tokens(&chunk)?;
+            let trimmed_args = call.arguments.trim();
+            let args_inner = trimmed_args
+                .strip_prefix('{')
+                .and_then(|s| s.strip_suffix('}'))
+                .unwrap_or(trimmed_args);
+            let chunk = format!("<|call>call:{}{{{}}}<call|>", call.name, args_inner);
+            add_tokens(&mut breakdown.tools, counter.text_tokens(&chunk)?)?;
         }
         rendered.push_str("<turn|>\n");
     }
@@ -773,9 +880,10 @@ fn count_lfm_chat(
         rendered.push('\n');
         if msg.role == Role::Assistant
             && let Some(reasoning) = &msg.reasoning_content
+            && !reasoning.is_empty()
         {
             if need_text_split {
-                raw_text += counter.text_tokens(reasoning)?;
+                add_tokens(&mut raw_text, counter.text_tokens(reasoning)?)?;
             }
             rendered.push_str("<think>");
             rendered.push_str(reasoning);
@@ -795,7 +903,7 @@ fn count_lfm_chat(
                 "<|tool_call_start|>[{}({})]<|tool_call_end|>",
                 call.name, call.arguments
             );
-            breakdown.tools += counter.text_tokens(&chunk)?;
+            add_tokens(&mut breakdown.tools, counter.text_tokens(&chunk)?)?;
         }
         rendered.push_str("<|im_end|>\n");
     }
