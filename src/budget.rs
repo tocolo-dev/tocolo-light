@@ -180,6 +180,9 @@ impl Counter {
                     if nt > budget {
                         return Ok((&text[..h], ht));
                     }
+                    if next_char == len {
+                        return Ok((text, nt));
+                    }
                     (low, low_tokens) = (next_char, nt);
                 } else {
                     high_bound = Some((h, ht));
@@ -189,6 +192,9 @@ impl Counter {
                 let ft = self.text_tokens(&text[..first])?;
                 if ft > budget {
                     return Ok(("", 0));
+                }
+                if first == len {
+                    return Ok((text, ft));
                 }
                 (low, low_tokens) = (first, ft);
             }

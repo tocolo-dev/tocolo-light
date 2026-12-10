@@ -973,7 +973,7 @@ fn property_estimate_sampled_and_check_context_invariants() {
                 let expected_valid = opts.max_relative_error.is_finite()
                     && opts.max_relative_error > 0.0
                     && opts.max_relative_error < 1.0
-                    && opts.window_bytes >= 64
+                    && (64..=(1 << 20)).contains(&opts.window_bytes)
                     && opts.max_sample_fraction.is_finite()
                     && opts.max_sample_fraction > 0.0
                     && opts.max_sample_fraction <= 1.0

@@ -127,8 +127,11 @@ fn validate_sample_options(options: SampleOptions) -> Result<(usize, usize, usiz
             "max_relative_error must be in (0.0, 1.0)".into(),
         ));
     }
-    if options.window_bytes < 64 {
-        return Err(Error::Invalid("window_bytes must be at least 64".into()));
+    const MAX_WINDOW_BYTES: usize = 1 << 20;
+    if options.window_bytes < 64 || options.window_bytes > MAX_WINDOW_BYTES {
+        return Err(Error::Invalid(format!(
+            "window_bytes must be in [64, {MAX_WINDOW_BYTES}]"
+        )));
     }
     if !options.max_sample_fraction.is_finite()
         || options.max_sample_fraction <= 0.0

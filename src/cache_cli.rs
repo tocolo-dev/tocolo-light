@@ -42,30 +42,127 @@ pub enum CacheCommand {
     Import { file: PathBuf },
 }
 
+fn open_cache_regular_nofollow(path: &Path) -> io::Result<fs::File> {
+    let lmeta = fs::symlink_metadata(path)?;
+    if !lmeta.file_type().is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "path is not a regular file",
+        ));
+    }
+    let mut opts = fs::OpenOptions::new();
+    opts.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        #[cfg(any(
+            target_os = "macos",
+            target_os = "ios",
+            target_os = "freebsd",
+            target_os = "netbsd",
+            target_os = "openbsd",
+            target_os = "dragonfly"
+        ))]
+        const O_NOFOLLOW: i32 = 0x0100;
+        #[cfg(all(target_os = "linux", any(target_arch = "aarch64", target_arch = "arm")))]
+        const O_NOFOLLOW: i32 = 0o100000;
+        #[cfg(all(
+            target_os = "linux",
+            not(any(target_arch = "aarch64", target_arch = "arm"))
+        ))]
+        const O_NOFOLLOW: i32 = 0o400000;
+        #[cfg(not(any(
+            target_os = "macos",
+            target_os = "ios",
+            target_os = "freebsd",
+            target_os = "netbsd",
+            target_os = "openbsd",
+            target_os = "dragonfly",
+            target_os = "linux"
+        )))]
+        const O_NOFOLLOW: i32 = 0;
+        opts.custom_flags(O_NOFOLLOW);
+    }
+    opts.open(path)
+}
+
 fn verified(file: &Path, pin: &Artifact) -> Result<bool, Error> {
-    let mut input = match fs::File::open(file) {
+    let input = match open_cache_regular_nofollow(file) {
         Ok(f) => f,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
-        Err(e) => return Err(e.into()),
+        Err(e) if e.kind() == io::ErrorKind::InvalidInput => return Ok(false),
+        Err(e) => {
+            #[cfg(unix)]
+            if e.raw_os_error() == Some(40) || e.raw_os_error() == Some(62) {
+                // ELOOP (Linux=40, macOS/BSD=62): symlink inside cache directory is not valid.
+                return Ok(false);
+            }
+            return Err(e.into());
+        }
     };
-    if input.metadata()?.len() != pin.bytes {
+    let meta = input.metadata()?;
+    if !meta.is_file() || meta.len() != pin.bytes {
         return Ok(false);
     }
     let mut digest = Sha256::new();
-    io::copy(&mut input, &mut digest)?;
-    Ok(format!("{:x}", digest.finalize()) == pin.sha256)
+    let copied = io::copy(&mut input.take(pin.bytes.saturating_add(1)), &mut digest)?;
+    Ok(copied == pin.bytes && format!("{:x}", digest.finalize()) == pin.sha256)
 }
 
 fn pin_by_sha256() -> BTreeMap<&'static str, (&'static str, &'static Artifact)> {
     let mut map = BTreeMap::new();
-    for m in lexcount::models() {
-        if let Some(repo) = m.artifact.as_deref()
-            && let Some(pin) = lexcount::artifact(repo)
-        {
-            map.entry(pin.sha256.as_str()).or_insert((repo, pin));
-        }
+    for (repo, pin) in lexcount::artifacts() {
+        map.entry(pin.sha256.as_str())
+            .or_insert((repo.as_str(), pin));
     }
     map
+}
+
+fn copy_and_hash_bounded(
+    reader: &mut impl Read,
+    writer: &mut impl Write,
+    pin: &Artifact,
+    repo: &str,
+) -> Result<(), Error> {
+    let mut buf = [0u8; 65_536];
+    let mut digest = Sha256::new();
+    let mut total = 0u64;
+    loop {
+        let n = reader.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        total = total.saturating_add(n as u64);
+        if total > pin.bytes {
+            return Err(Error::Artifact(format!(
+                "download or file size exceeded pinned {} bytes for {repo}",
+                pin.bytes
+            )));
+        }
+        digest.update(&buf[..n]);
+        writer.write_all(&buf[..n])?;
+    }
+    writer.flush()?;
+    if total != pin.bytes || format!("{:x}", digest.finalize()) != pin.sha256 {
+        return Err(Error::Artifact(format!(
+            "checksum or length mismatch for {repo}"
+        )));
+    }
+    Ok(())
+}
+
+fn persist_verified(temp: tempfile::TempPath, dest: &Path, pin: &Artifact) -> Result<(), Error> {
+    match temp.persist(dest) {
+        Ok(()) => Ok(()),
+        Err(e) if e.error.kind() == io::ErrorKind::PermissionDenied => {
+            if verified(dest, pin)? {
+                Ok(())
+            } else {
+                Err(e.error.into())
+            }
+        }
+        Err(e) => Err(e.error.into()),
+    }
 }
 
 fn install_one(
@@ -104,7 +201,22 @@ fn install_one(
             .tempfile_in(directory)?;
         match file {
             Some(file) => {
-                io::copy(&mut fs::File::open(file)?, temp.as_file_mut())?;
+                let mut src = fs::File::open(file)?;
+                let meta = src.metadata()?;
+                if !meta.is_file() {
+                    return Err(Error::Invalid(format!(
+                        "artifact source is not a regular file: {}",
+                        file.display()
+                    )));
+                }
+                if meta.len() != pin.bytes {
+                    return Err(Error::Artifact(format!(
+                        "length mismatch for {repo}: expected {} bytes, got {}",
+                        pin.bytes,
+                        meta.len()
+                    )));
+                }
+                copy_and_hash_bounded(&mut src, temp.as_file_mut(), pin, repo)?;
             }
             None => {
                 let max_bytes = pin.bytes.to_string();
@@ -116,6 +228,8 @@ fn install_one(
                     "=https",
                     "--fail",
                     "--location",
+                    "--max-redirs",
+                    "5",
                     "--retry",
                     "2",
                     "--connect-timeout",
@@ -126,17 +240,16 @@ fn install_one(
                     &max_bytes,
                     "--silent",
                     "--show-error",
-                    "--output",
                 ])
-                .arg(temp.path());
+                .stdout(std::process::Stdio::piped());
                 let mut auth_header: Option<String> = None;
                 if url.starts_with("https://huggingface.co/")
                     && let Ok(token) = std::env::var("HF_TOKEN")
                     && !token.is_empty()
                 {
-                    if token.bytes().any(|b| b == b'\r' || b == b'\n') {
+                    if token.bytes().any(|b| b < 0x20 || b == 0x7f) {
                         return Err(Error::Invalid(
-                            "HF_TOKEN must not contain newline characters".into(),
+                            "HF_TOKEN must not contain control characters".into(),
                         ));
                     }
                     let escaped = token.replace('\\', "\\\\").replace('"', "\\\"");
@@ -144,30 +257,35 @@ fn install_one(
                     cmd.arg("--config").arg("-");
                     cmd.stdin(std::process::Stdio::piped());
                 }
-                let status = if let Some(cfg) = auth_header {
-                    let mut child = cmd.arg(&url).spawn()?;
-                    let write_res = if let Some(mut stdin) = child.stdin.take() {
+                let mut child = cmd.arg("--").arg(&url).spawn()?;
+                let write_res = if let Some(cfg) = auth_header {
+                    if let Some(mut stdin) = child.stdin.take() {
                         stdin.write_all(cfg.as_bytes())
                     } else {
                         Ok(())
-                    };
-                    let status = child.wait()?;
-                    write_res?;
-                    status
+                    }
                 } else {
-                    cmd.arg(&url).status()?
+                    Ok(())
                 };
+                let copy_res = if let Some(mut stdout) = child.stdout.take() {
+                    copy_and_hash_bounded(&mut stdout, temp.as_file_mut(), pin, repo)
+                } else {
+                    Err(Error::Artifact(format!(
+                        "failed to capture curl stdout for {repo}"
+                    )))
+                };
+                if copy_res.is_err() {
+                    let _ = child.kill();
+                }
+                let status = child.wait()?;
                 if !status.success() {
                     return Err(Error::Artifact(format!("curl failed for {repo}: {status}")));
                 }
+                write_res?;
+                copy_res?;
             }
         }
-        if !verified(temp.path(), pin)? {
-            return Err(Error::Artifact(format!(
-                "checksum or length mismatch for {repo}"
-            )));
-        }
-        temp.persist(&path).map_err(|e| e.error)?;
+        persist_verified(temp.into_temp_path(), &path, pin)?;
         ready = true;
     }
     Ok((m.id.clone(), repo, pin, url, path, ready))
@@ -320,7 +438,7 @@ pub fn run(command: CacheCommand, directory: &Path) -> Result<Value, Error> {
                         Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
                         Err(e) => return Err(e.into()),
                     };
-                    if !meta.is_file() {
+                    if !meta.file_type().is_file() && !meta.file_type().is_symlink() {
                         continue;
                     }
                     let name = entry.file_name().to_string_lossy().into_owned();
@@ -329,7 +447,7 @@ pub fn run(command: CacheCommand, directory: &Path) -> Result<Value, Error> {
                     }
                     match known.get(name.as_str()) {
                         Some((repo, pin)) => {
-                            if verified(&path, pin)? {
+                            if !meta.file_type().is_symlink() && verified(&path, pin)? {
                                 valid.push(
                                     json!({"sha256": name, "artifact": repo, "bytes": pin.bytes}),
                                 );
@@ -364,16 +482,20 @@ pub fn run(command: CacheCommand, directory: &Path) -> Result<Value, Error> {
                         Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
                         Err(e) => return Err(e.into()),
                     };
-                    if !meta.is_file() {
+                    if !meta.file_type().is_file() && !meta.file_type().is_symlink() {
                         continue;
                     }
                     let name = entry.file_name().to_string_lossy().into_owned();
                     if name.starts_with(TEMP_PREFIX) {
                         continue;
                     }
-                    let keep = match known.get(name.as_str()) {
-                        Some((_, pin)) => verified(&path, pin)?,
-                        None => false,
+                    let keep = if meta.file_type().is_symlink() {
+                        false
+                    } else {
+                        match known.get(name.as_str()) {
+                            Some((_, pin)) => verified(&path, pin)?,
+                            None => false,
+                        }
                     };
                     if !keep {
                         match fs::remove_file(&path) {
@@ -432,7 +554,7 @@ pub fn run(command: CacheCommand, directory: &Path) -> Result<Value, Error> {
                 for (repo, pin, path) in &entries {
                     out.write_all(pin.sha256.as_bytes())?;
                     out.write_all(&pin.bytes.to_le_bytes())?;
-                    let mut src = fs::File::open(path)?;
+                    let mut src = open_cache_regular_nofollow(path)?;
                     let mut hasher = Sha256::new();
                     let mut copied = 0u64;
                     loop {
@@ -440,9 +562,15 @@ pub fn run(command: CacheCommand, directory: &Path) -> Result<Value, Error> {
                         if n == 0 {
                             break;
                         }
+                        copied = copied.saturating_add(n as u64);
+                        if copied > pin.bytes {
+                            return Err(Error::Artifact(format!(
+                                "artifact grew beyond pinned {} bytes during bundle for {repo}",
+                                pin.bytes
+                            )));
+                        }
                         hasher.update(&buf[..n]);
                         out.write_all(&buf[..n])?;
-                        copied += n as u64;
                     }
                     if copied != pin.bytes || format!("{:x}", hasher.finalize()) != pin.sha256 {
                         return Err(Error::Artifact(format!(
@@ -482,7 +610,8 @@ pub fn run(command: CacheCommand, directory: &Path) -> Result<Value, Error> {
             }
             fs::create_dir_all(directory)?;
             let mut seen = BTreeSet::new();
-            let mut staged: Vec<(TempPath, PathBuf, Value)> = Vec::with_capacity(count);
+            let mut staged: Vec<(TempPath, PathBuf, &'static Artifact, Value)> =
+                Vec::with_capacity(count);
             let mut copy_buf = [0u8; 65_536];
             for _ in 0..count {
                 let mut sha_buf = [0u8; 64];
@@ -538,6 +667,7 @@ pub fn run(command: CacheCommand, directory: &Path) -> Result<Value, Error> {
                 staged.push((
                     temp_path,
                     dest,
+                    pin,
                     json!({"artifact": repo, "sha256": pin.sha256, "bytes": len}),
                 ));
             }
@@ -548,8 +678,8 @@ pub fn run(command: CacheCommand, directory: &Path) -> Result<Value, Error> {
                 ));
             }
             let mut imported = Vec::with_capacity(staged.len());
-            for (temp_path, dest, meta) in staged {
-                temp_path.persist(&dest).map_err(|e| e.error)?;
+            for (temp_path, dest, pin, meta) in staged {
+                persist_verified(temp_path, &dest, pin)?;
                 imported.push(meta);
             }
             Ok(json!({

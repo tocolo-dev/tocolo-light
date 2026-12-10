@@ -367,13 +367,16 @@ module Lexcount
         acc = 0
         items.each { |s| acc += s.bytesize; ends << acc }
         ends_pack = ends.pack(Native::SIZE_T_PACK)
+        ends_buf = Fiddle::Pointer.malloc(ends_pack.bytesize)
         out = Fiddle::Pointer.malloc(items.length * 8)
         begin
+          ends_buf[0, ends_pack.bytesize] = ends_pack
           data_ptr = joined.empty? ? Fiddle::NULL : Fiddle::Pointer[joined]
-          err = @api[:text_batch].call(h, data_ptr, joined.bytesize, Fiddle::Pointer[ends_pack], items.length, out)
+          err = @api[:text_batch].call(h, data_ptr, joined.bytesize, ends_buf, items.length, out)
           Native.check_err(@api, err)
           out[0, items.length * 8].unpack(Native::U64_ARRAY_PACK)
         ensure
+          Fiddle.free(ends_buf)
           Fiddle.free(out)
         end
       end

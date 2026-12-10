@@ -61,8 +61,12 @@ impl CounterPool {
     /// Number of verified tokenizer engines currently resident in this pool.
     #[must_use]
     pub fn len(&self) -> usize {
-        let map = self.engines.read().unwrap_or_else(|e| e.into_inner());
-        map.values()
+        let slots: Vec<Arc<Mutex<Option<Arc<Engine>>>>> = {
+            let map = self.engines.read().unwrap_or_else(|e| e.into_inner());
+            map.values().cloned().collect()
+        };
+        slots
+            .iter()
             .filter(|slot| slot.lock().unwrap_or_else(|e| e.into_inner()).is_some())
             .count()
     }
@@ -93,8 +97,26 @@ impl CounterPool {
             return Ok(false);
         };
         let key = Key::from_pin(pin);
-        let mut map = self.engines.write().unwrap_or_else(|e| e.into_inner());
-        Ok(map.remove(&key).is_some())
+        let removed = {
+            let mut map = self.engines.write().unwrap_or_else(|e| e.into_inner());
+            map.remove(&key)
+        };
+        let mut evicted =
+            removed.is_some_and(|slot| slot.lock().unwrap_or_else(|e| e.into_inner()).is_some());
+        if pin.format.as_deref() == Some("gemini4_spm_v1")
+            && let Some(fallback_pin) = crate::artifact("google/gemma_pytorch")
+        {
+            let fb_removed = {
+                let mut map = self.engines.write().unwrap_or_else(|e| e.into_inner());
+                map.remove(&Key::from_pin(fallback_pin))
+            };
+            if fb_removed
+                .is_some_and(|slot| slot.lock().unwrap_or_else(|e| e.into_inner()).is_some())
+            {
+                evicted = true;
+            }
+        }
+        Ok(evicted)
     }
 
     /// Evict all cached tokenizer engines from this pool. Existing [`Counter`] instances remain

@@ -69,23 +69,32 @@ def _resolve_pin(model: str, *, library=None) -> tuple[str, str, dict[str, Any]]
 
 
 def _verify_file(path: Path, expected_bytes: int, expected_sha256: str) -> bool:
+    flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
     try:
-        st = os.lstat(path)
+        lstat = os.lstat(path)
+        if not stat.S_ISREG(lstat.st_mode) or lstat.st_size != expected_bytes:
+            return False
+        fd = os.open(path, flags)
     except OSError:
-        return False
-    if not stat.S_ISREG(st.st_mode) or st.st_size != expected_bytes:
         return False
     digest = hashlib.sha256()
     total = 0
-    with open(path, "rb") as handle:
-        while True:
-            chunk = handle.read(_CHUNK_SIZE)
-            if not chunk:
-                break
-            total += len(chunk)
-            if total > expected_bytes:
-                return False
-            digest.update(chunk)
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_size != expected_bytes:
+            os.close(fd)
+            return False
+        with os.fdopen(fd, "rb") as handle:
+            while True:
+                chunk = handle.read(_CHUNK_SIZE)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > expected_bytes:
+                    return False
+                digest.update(chunk)
+    except OSError:
+        return False
     return total == expected_bytes and digest.hexdigest() == expected_sha256
 
 
@@ -181,9 +190,12 @@ def install(
 
     if file is not None:
         src = Path(file)
-        if src.stat().st_size != pin["bytes"]:
+        st = src.stat()
+        if not stat.S_ISREG(st.st_mode):
+            raise ValueError(f"artifact source is not a regular file: {src}")
+        if st.st_size != pin["bytes"]:
             raise ValueError(
-                f"length mismatch for {repo}: expected {pin['bytes']} bytes, got {src.stat().st_size}"
+                f"length mismatch for {repo}: expected {pin['bytes']} bytes, got {st.st_size}"
             )
         with open(src, "rb") as reader:
             tmp_name = _stream_into_temp(reader, cache_path, pin["bytes"], pin["sha256"], repo)
@@ -198,8 +210,8 @@ def install(
         headers = {"User-Agent": "lexcount-python-cache"}
         auth = token if token is not None else os.environ.get("HF_TOKEN")
         if auth and url.startswith(_HF_PREFIX):
-            if "\r" in auth or "\n" in auth:
-                raise ValueError("HF_TOKEN must not contain newline characters")
+            if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in auth):
+                raise ValueError("HF_TOKEN must not contain control characters")
             headers["Authorization"] = f"Bearer {auth}"
         req = urllib.request.Request(url, headers=headers)
         opener = urllib.request.build_opener(_SafeRedirectHandler())
@@ -228,14 +240,14 @@ def verify(cache_dir: str | os.PathLike[str], *, library=None) -> dict[str, Any]
                 st = os.lstat(entry)
             except OSError:
                 continue
-            if not stat.S_ISREG(st.st_mode) or entry.name.startswith(_TEMP_PREFIX):
+            if (not stat.S_ISREG(st.st_mode) and not stat.S_ISLNK(st.st_mode)) or entry.name.startswith(_TEMP_PREFIX):
                 continue
             match = by_sha.get(entry.name)
             if match is None:
                 orphaned.append(str(entry))
             else:
                 repo, pin = match
-                if _verify_file(entry, pin["bytes"], pin["sha256"]):
+                if not stat.S_ISLNK(st.st_mode) and _verify_file(entry, pin["bytes"], pin["sha256"]):
                     verified.append({"artifact": repo, "sha256": entry.name})
                 else:
                     corrupt.append({"artifact": repo, "path": str(entry)})
@@ -254,11 +266,17 @@ def prune(cache_dir: str | os.PathLike[str], *, library=None) -> dict[str, Any]:
     report = verify(cache_dir, library=library)
     removed = []
     for item in report["corrupt"]:
-        Path(item["path"]).unlink(missing_ok=True)
-        removed.append(item["path"])
+        try:
+            Path(item["path"]).unlink()
+            removed.append(item["path"])
+        except FileNotFoundError:
+            pass
     for path in report["orphaned"]:
-        Path(path).unlink(missing_ok=True)
-        removed.append(path)
+        try:
+            Path(path).unlink()
+            removed.append(path)
+        except FileNotFoundError:
+            pass
     return {"removed_count": len(removed), "removed": removed}
 
 

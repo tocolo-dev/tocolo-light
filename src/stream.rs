@@ -151,6 +151,7 @@ impl StreamState {
 
         self.tail.push_str(delta);
         self.cached_total = None;
+        let mut did_flush = false;
 
         if self.tail.len() >= FLUSH_THRESHOLD_BYTES && self.tail.len() > KEEP_TAIL_BYTES {
             let max_cut = self
@@ -163,6 +164,7 @@ impl StreamState {
                         self.confirmed_tokens = self.confirmed_tokens.saturating_add(seg_tokens);
                         self.tail.drain(..cut);
                         self.has_flushed = true;
+                        did_flush = true;
                         self.last_seam_scan_pos = 0;
                     }
                     Err(e) => {
@@ -181,9 +183,9 @@ impl StreamState {
         let total = match self.compute_tokens(counter) {
             Ok(t) => t,
             Err(e) => {
-                // Only roll back tail if we did not flush; if a flush occurred, compute_tokens
-                // can only fail if the engine itself errors mid-stream.
-                if !self.has_flushed || self.has_flushed == old_has_flushed {
+                // Only roll back tail if we did not flush during this push; once drained,
+                // old_tail_len no longer refers to a valid prefix of self.tail.
+                if !did_flush {
                     self.tail.truncate(old_tail_len);
                     self.confirmed_tokens = old_confirmed;
                     self.last_seam_scan_pos = old_scan_pos;

@@ -494,6 +494,9 @@ impl MetaspaceBpe {
         let added_no_space = !raw_has_sp && added_norm_sp_runs == 0;
 
         // 4. Single-char vocab lookup + optional <0xXX> byte fallback table.
+        if parsed.model.vocab.values().any(|&id| id == NONE) {
+            return Ok(None);
+        }
         let mut ascii_ids = [NONE; 128];
         let mut char_ids = FxHashMap::default();
         for (piece, &id) in &parsed.model.vocab {
@@ -1632,34 +1635,55 @@ pub(crate) fn visit_space_run_splits(
             i = cur;
             continue;
         }
-        // Collect byte start offsets of each space/metaspace unit in this contiguous run.
-        let mut starts = Vec::with_capacity(16);
-        starts.push(run_start);
-        starts.push(cur);
+        // Collect space/metaspace offsets into an O(1)-memory stack buffer, greedily
+        // flushing max-length chunks whenever a run reaches the largest registered pattern.
+        let max_k = 63 - (sp_run_mask & !3u64).leading_zeros() as usize;
+        let mut starts = [0usize; 64];
+        starts[0] = run_start;
+        starts[1] = cur;
+        let mut slen = 2usize;
+        let mut emitted_prefix = false;
         while cur < n {
+            if slen - 1 == max_k {
+                if !emitted_prefix {
+                    if run_start > cursor && !f(false, cursor, run_start) {
+                        return;
+                    }
+                    emitted_prefix = true;
+                }
+                if !f(true, starts[0], starts[max_k]) {
+                    return;
+                }
+                starts[0] = starts[max_k];
+                slen = 1;
+            }
             if bytes[cur] == b' ' {
                 cur += 1;
-                starts.push(cur);
+                starts[slen] = cur;
+                slen += 1;
             } else if bytes[cur] == SP_BYTES[0]
                 && cur + 3 <= n
                 && bytes[cur + 1] == SP_BYTES[1]
                 && bytes[cur + 2] == SP_BYTES[2]
             {
                 cur += 3;
-                starts.push(cur);
+                starts[slen] = cur;
+                slen += 1;
             } else {
                 break;
             }
         }
-        let total_units = starts.len() - 1;
-        let max_check = total_units.min(63);
-        let avail_mask = sp_run_mask & ((u64::MAX >> (63 - max_check)) & !3u64);
-        if avail_mask == 0 {
-            i = cur;
-            continue;
-        }
-        if run_start > cursor && !f(false, cursor, run_start) {
-            return;
+        let total_units = slen - 1;
+        if !emitted_prefix {
+            let max_check = total_units.min(63);
+            let avail_mask = sp_run_mask & ((u64::MAX >> (63 - max_check)) & !3u64);
+            if avail_mask == 0 {
+                i = cur;
+                continue;
+            }
+            if run_start > cursor && !f(false, cursor, run_start) {
+                return;
+            }
         }
         let mut idx = 0usize;
         while total_units - idx >= 2 {
@@ -1895,8 +1919,15 @@ fn parse_norm_steps_bounded(
                 let Ok(regex) = Regex::new(r) else {
                     return Ok(false);
                 };
-                if to.len() > 64 {
+                // Reject empty-matching regexes and cap cumulative amplification against OOM bombs.
+                if regex.is_match("") || to.len() > 64 {
                     return Ok(false);
+                }
+                if to.len() > 1 {
+                    *expansion = expansion.saturating_mul(to.len());
+                    if *expansion > max_expansion {
+                        return Ok(false);
+                    }
                 }
                 out.push(NormStep::ReplaceRegex { regex, to });
                 Ok(true)

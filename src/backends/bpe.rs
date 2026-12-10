@@ -683,18 +683,27 @@ impl CoreBPE {
             {
                 e
             } else {
-                scan(bytes, pos)
-                    .or_else(|| scan_utf8_fast_path(self.fast_ascii, text, pos))
-                    .unwrap_or_else(|| match self.regex.find_from_pos(text, pos) {
-                        Ok(Some(m)) if m.start() == pos => m.end(),
-                        _ => text.ceil_char_boundary(pos + 1),
-                    })
+                match scan(bytes, pos).or_else(|| scan_utf8_fast_path(self.fast_ascii, text, pos)) {
+                    Some(end) => end,
+                    None => match self.regex.find_from_pos(text, pos) {
+                        Ok(Some(m)) => {
+                            if m.start() > pos {
+                                pos = m.start();
+                            }
+                            m.end()
+                        }
+                        Ok(None) => break,
+                        Err(_) => text.ceil_char_boundary(pos + 1),
+                    },
+                }
             };
             let piece = &bytes[pos..end];
-            if let Some(rank) = self.table.get(piece) {
-                out.push(rank);
-            } else {
-                self.merge_encode(piece, &mut out);
+            if !piece.is_empty() {
+                if let Some(rank) = self.table.get(piece) {
+                    out.push(rank);
+                } else {
+                    self.merge_encode(piece, &mut out);
+                }
             }
             pos = end.max(text.ceil_char_boundary(pos + 1));
         }
@@ -899,14 +908,21 @@ impl CoreBPE {
             {
                 e
             } else {
-                scan(bytes, pos)
-                    .or_else(|| scan_utf8_fast_path(self.fast_ascii, text, pos))
-                    .unwrap_or_else(|| match self.regex.find_from_pos(text, pos) {
-                        Ok(Some(m)) if m.start() == pos => m.end(),
-                        _ => text.ceil_char_boundary(pos + 1),
-                    })
+                match scan(bytes, pos).or_else(|| scan_utf8_fast_path(self.fast_ascii, text, pos)) {
+                    Some(end) => end,
+                    None => match self.regex.find_from_pos(text, pos) {
+                        Ok(Some(m)) => {
+                            if m.start() > pos {
+                                pos = m.start();
+                            }
+                            m.end()
+                        }
+                        Ok(None) => break,
+                        Err(_) => text.ceil_char_boundary(pos + 1),
+                    },
+                }
             };
-            if !f(pos, end) {
+            if end > pos && !f(pos, end) {
                 break;
             }
             pos = end.max(text.ceil_char_boundary(pos + 1));

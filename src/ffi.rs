@@ -342,13 +342,30 @@ unsafe fn string<'a>(p: *const c_char) -> Result<&'a str, Error> {
         .map_err(|e| Error::Invalid(e.to_string()))
 }
 fn output(v: Value) -> *mut c_char {
-    CString::new(v.to_string())
-        .expect("JSON escapes NUL")
-        .into_raw()
+    catch_unwind(AssertUnwindSafe(|| {
+        CString::new(v.to_string())
+            .unwrap_or_else(|_| CString::new(r#"{"error":"serialization error"}"#).unwrap())
+            .into_raw()
+    }))
+    .unwrap_or(ptr::null_mut())
 }
 fn trap<T>(f: impl FnOnce() -> Result<T, Error>) -> Result<T, Error> {
     catch_unwind(AssertUnwindSafe(f))
         .map_err(|_| Error::Invalid("internal tokenizer failure".into()))?
+}
+
+unsafe fn aligned_ref<'a, T>(p: *const T, msg: &str) -> Result<&'a T, Error> {
+    if p.is_null() || !p.is_aligned() {
+        return Err(Error::Invalid(msg.into()));
+    }
+    Ok(unsafe { &*p })
+}
+
+unsafe fn aligned_mut<'a, T>(p: *mut T, msg: &str) -> Result<&'a mut T, Error> {
+    if p.is_null() || !p.is_aligned() {
+        return Err(Error::Invalid(msg.into()));
+    }
+    Ok(unsafe { &mut *p })
 }
 
 fn json_result(f: impl FnOnce() -> Result<Value, Error>) -> *mut c_char {
@@ -386,10 +403,11 @@ pub unsafe extern "C" fn lexcount_v2_open(
     handle: *mut *mut Counter,
 ) -> *mut c_char {
     status(trap(|| {
-        let dest = unsafe { handle.as_mut() }
-            .ok_or_else(|| Error::Invalid("missing handle destination".into()))?;
+        let dest = unsafe { aligned_mut(handle, "missing handle destination")? };
         *dest = ptr::null_mut();
-        let cache = unsafe { opt_string(cache)? }.map(Path::new);
+        let cache = unsafe { opt_string(cache)? }
+            .filter(|s| !s.is_empty())
+            .map(Path::new);
         let counter = Counter::new(
             unsafe { string(id)? },
             Options {
@@ -411,8 +429,7 @@ pub unsafe extern "C" fn lexcount_v2_open_artifact(
     handle: *mut *mut Counter,
 ) -> *mut c_char {
     status(trap(|| {
-        let dest = unsafe { handle.as_mut() }
-            .ok_or_else(|| Error::Invalid("missing handle destination".into()))?;
+        let dest = unsafe { aligned_mut(handle, "missing handle destination")? };
         *dest = ptr::null_mut();
         let bytes = unsafe { buffer(data, len)? };
         let counter = Counter::from_artifact_bytes(unsafe { string(id)? }, bytes, strict != 0)?;
@@ -431,8 +448,7 @@ pub unsafe extern "C" fn lexcount_v2_open_tokenizer_bytes(
     handle: *mut *mut Counter,
 ) -> *mut c_char {
     status(trap(|| {
-        let dest = unsafe { handle.as_mut() }
-            .ok_or_else(|| Error::Invalid("missing handle destination".into()))?;
+        let dest = unsafe { aligned_mut(handle, "missing handle destination")? };
         *dest = ptr::null_mut();
         let fmt = unsafe { parse_custom_format(format, pattern)? };
         let bytes = unsafe { buffer(data, len)? };
@@ -451,8 +467,7 @@ pub unsafe extern "C" fn lexcount_v2_open_tokenizer_file(
     handle: *mut *mut Counter,
 ) -> *mut c_char {
     status(trap(|| {
-        let dest = unsafe { handle.as_mut() }
-            .ok_or_else(|| Error::Invalid("missing handle destination".into()))?;
+        let dest = unsafe { aligned_mut(handle, "missing handle destination")? };
         *dest = ptr::null_mut();
         let fmt = unsafe { parse_custom_format(format, pattern)? };
         let counter = Counter::from_tokenizer_file(
@@ -468,8 +483,7 @@ pub unsafe extern "C" fn lexcount_v2_open_tokenizer_file(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn lexcount_v2_counter_info(handle: *const Counter) -> *mut c_char {
     json_result(|| {
-        let counter =
-            unsafe { handle.as_ref() }.ok_or_else(|| Error::Invalid("closed counter".into()))?;
+        let counter = unsafe { aligned_ref(handle, "closed counter")? };
         Ok(json!({
             "model": counter.model().id,
             "quality": counter.text_quality(),
@@ -483,10 +497,15 @@ pub unsafe extern "C" fn lexcount_v2_pool_new(
     out: *mut *mut crate::CounterPool,
 ) -> *mut c_char {
     status(trap(|| {
-        let dest = unsafe { out.as_mut() }
-            .ok_or_else(|| Error::Invalid("null pool destination".into()))?;
+        let dest = unsafe { aligned_mut(out, "null pool destination")? };
         *dest = ptr::null_mut();
-        *dest = Box::into_raw(Box::new(crate::CounterPool::new(unsafe { string(cache)? })));
+        let cache_dir = unsafe { string(cache)? };
+        if cache_dir.is_empty() {
+            return Err(Error::Invalid(
+                "pool cache directory must not be empty".into(),
+            ));
+        }
+        *dest = Box::into_raw(Box::new(crate::CounterPool::new(cache_dir)));
         Ok(())
     }))
 }
@@ -499,10 +518,9 @@ pub unsafe extern "C" fn lexcount_v2_pool_open(
     out: *mut *mut Counter,
 ) -> *mut c_char {
     status(trap(|| {
-        let dest = unsafe { out.as_mut() }
-            .ok_or_else(|| Error::Invalid("null counter destination".into()))?;
+        let dest = unsafe { aligned_mut(out, "null counter destination")? };
         *dest = ptr::null_mut();
-        let pool = unsafe { pool.as_ref() }.ok_or_else(|| Error::Invalid("closed pool".into()))?;
+        let pool = unsafe { aligned_ref(pool, "closed pool")? };
         *dest = Box::into_raw(Box::new(pool.open(unsafe { string(id)? }, strict != 0)?));
         Ok(())
     }))
@@ -510,8 +528,8 @@ pub unsafe extern "C" fn lexcount_v2_pool_open(
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn lexcount_v2_pool_close(pool: *mut crate::CounterPool) {
-    if !pool.is_null() {
-        drop(unsafe { Box::from_raw(pool) });
+    if !pool.is_null() && pool.is_aligned() {
+        let _ = catch_unwind(AssertUnwindSafe(|| drop(unsafe { Box::from_raw(pool) })));
     }
 }
 
@@ -521,21 +539,20 @@ pub unsafe extern "C" fn lexcount_v2_count(
     request: *const c_char,
 ) -> *mut c_char {
     json_result(|| {
-        let counter =
-            unsafe { handle.as_ref() }.ok_or_else(|| Error::Invalid("closed counter".into()))?;
+        let counter = unsafe { aligned_ref(handle, "closed counter")? };
         dispatch(counter, unsafe { string(request)? })
     })
 }
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn lexcount_v2_close(handle: *mut Counter) {
-    if !handle.is_null() {
-        drop(unsafe { Box::from_raw(handle) })
+    if !handle.is_null() && handle.is_aligned() {
+        let _ = catch_unwind(AssertUnwindSafe(|| drop(unsafe { Box::from_raw(handle) })));
     }
 }
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn lexcount_v2_free(s: *mut c_char) {
     if !s.is_null() {
-        drop(unsafe { CString::from_raw(s) })
+        let _ = catch_unwind(AssertUnwindSafe(|| drop(unsafe { CString::from_raw(s) })));
     }
 }
 
@@ -546,8 +563,7 @@ pub unsafe extern "C" fn lexcount_v2_text(
     len: usize,
 ) -> *mut c_char {
     json_result(|| {
-        let counter =
-            unsafe { handle.as_ref() }.ok_or_else(|| Error::Invalid("closed counter".into()))?;
+        let counter = unsafe { aligned_ref(handle, "closed counter")? };
         let text = std::str::from_utf8(unsafe { buffer(utf8, len)? })
             .map_err(|e| Error::Invalid(e.to_string()))?;
         Ok(json!(counter.text(text)?))
@@ -578,9 +594,8 @@ pub unsafe extern "C" fn lexcount_v2_text_tokens(
     out: *mut u64,
 ) -> *mut c_char {
     status(trap(|| {
-        let counter =
-            unsafe { handle.as_ref() }.ok_or_else(|| Error::Invalid("closed counter".into()))?;
-        let dest = unsafe { out.as_mut() }.ok_or_else(|| Error::Invalid("null output".into()))?;
+        let counter = unsafe { aligned_ref(handle, "closed counter")? };
+        let dest = unsafe { aligned_mut(out, "null output")? };
         let text = std::str::from_utf8(unsafe { buffer(data, len)? })
             .map_err(|e| Error::Invalid(e.to_string()))?;
         *dest = counter.text_tokens(text)?;
@@ -600,14 +615,19 @@ pub unsafe extern "C" fn lexcount_v2_text_batch(
     out: *mut u64,
 ) -> *mut c_char {
     status(trap(|| {
-        let counter =
-            unsafe { handle.as_ref() }.ok_or_else(|| Error::Invalid("closed counter".into()))?;
+        let counter = unsafe { aligned_ref(handle, "closed counter")? };
         let bytes = unsafe { buffer(data, len)? };
         let text = std::str::from_utf8(bytes).map_err(|e| Error::Invalid(e.to_string()))?;
         if n == 0 && len == 0 {
             return Ok(());
         }
-        if n == 0 || ends.is_null() || out.is_null() || n > isize::MAX as usize / 8 {
+        if n == 0
+            || ends.is_null()
+            || !ends.is_aligned()
+            || out.is_null()
+            || !out.is_aligned()
+            || n > isize::MAX as usize / 8
+        {
             return Err(Error::Invalid("invalid batch buffers".into()));
         }
         let ends = unsafe { std::slice::from_raw_parts(ends, n) };
@@ -676,8 +696,7 @@ pub unsafe extern "C" fn lexcount_v2_media(
     options: *const c_char,
 ) -> *mut c_char {
     json_result(|| {
-        let counter =
-            unsafe { handle.as_ref() }.ok_or_else(|| Error::Invalid("closed counter".into()))?;
+        let counter = unsafe { aligned_ref(handle, "closed counter")? };
         let bytes = unsafe { buffer(data, len)? };
         let media: Media = serde_json::from_str(unsafe { string(options)? })
             .map_err(|e| Error::Invalid(e.to_string()))?;
@@ -703,11 +722,9 @@ pub unsafe extern "C" fn lexcount_v2_stream_new(
     out: *mut *mut FfiStream,
 ) -> *mut c_char {
     status(trap(|| {
-        let dest = unsafe { out.as_mut() }
-            .ok_or_else(|| Error::Invalid("null stream destination".into()))?;
+        let dest = unsafe { aligned_mut(out, "null stream destination")? };
         *dest = ptr::null_mut();
-        let counter =
-            unsafe { handle.as_ref() }.ok_or_else(|| Error::Invalid("closed counter".into()))?;
+        let counter = unsafe { aligned_ref(handle, "closed counter")? };
         *dest = Box::into_raw(Box::new(FfiStream(std::sync::Mutex::new(
             counter.stream_owned(),
         ))));
@@ -723,9 +740,8 @@ pub unsafe extern "C" fn lexcount_v2_stream_push(
     out: *mut u64,
 ) -> *mut c_char {
     status(trap(|| {
-        let stream =
-            unsafe { stream.as_ref() }.ok_or_else(|| Error::Invalid("closed stream".into()))?;
-        let dest = unsafe { out.as_mut() }.ok_or_else(|| Error::Invalid("null output".into()))?;
+        let stream = unsafe { aligned_ref(stream, "closed stream")? };
+        let dest = unsafe { aligned_mut(out, "null output")? };
         let delta = std::str::from_utf8(unsafe { buffer(utf8, len)? })
             .map_err(|e| Error::Invalid(e.to_string()))?;
         let mut guard = stream.0.lock().unwrap_or_else(|e| e.into_inner());
@@ -740,9 +756,8 @@ pub unsafe extern "C" fn lexcount_v2_stream_tokens(
     out: *mut u64,
 ) -> *mut c_char {
     status(trap(|| {
-        let stream =
-            unsafe { stream.as_ref() }.ok_or_else(|| Error::Invalid("closed stream".into()))?;
-        let dest = unsafe { out.as_mut() }.ok_or_else(|| Error::Invalid("null output".into()))?;
+        let stream = unsafe { aligned_ref(stream, "closed stream")? };
+        let dest = unsafe { aligned_mut(out, "null output")? };
         let guard = stream.0.lock().unwrap_or_else(|e| e.into_inner());
         *dest = guard.tokens()?;
         Ok(())
@@ -752,8 +767,7 @@ pub unsafe extern "C" fn lexcount_v2_stream_tokens(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn lexcount_v2_stream_stats(stream: *const FfiStream) -> *mut c_char {
     json_result(|| {
-        let stream =
-            unsafe { stream.as_ref() }.ok_or_else(|| Error::Invalid("closed stream".into()))?;
+        let stream = unsafe { aligned_ref(stream, "closed stream")? };
         let guard = stream.0.lock().unwrap_or_else(|e| e.into_inner());
         let count = guard.snapshot()?;
         Ok(json!({
@@ -772,8 +786,7 @@ pub unsafe extern "C" fn lexcount_v2_stream_cost(
     prices_json: *const c_char,
 ) -> *mut c_char {
     json_result(|| {
-        let stream =
-            unsafe { stream.as_ref() }.ok_or_else(|| Error::Invalid("closed stream".into()))?;
+        let stream = unsafe { aligned_ref(stream, "closed stream")? };
         let sheet = unsafe { opt_string(prices_json)? }
             .map(crate::PriceSheet::from_json)
             .transpose()?;
@@ -785,8 +798,7 @@ pub unsafe extern "C" fn lexcount_v2_stream_cost(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn lexcount_v2_stream_finish(stream: *const FfiStream) -> *mut c_char {
     json_result(|| {
-        let stream =
-            unsafe { stream.as_ref() }.ok_or_else(|| Error::Invalid("closed stream".into()))?;
+        let stream = unsafe { aligned_ref(stream, "closed stream")? };
         let mut guard = stream.0.lock().unwrap_or_else(|e| e.into_inner());
         Ok(json!(guard.finish_in_place()?))
     })
@@ -871,7 +883,7 @@ pub unsafe extern "C" fn lexcount_v2_pool_compare(
     options_json: *const c_char,
 ) -> *mut c_char {
     json_result(|| {
-        let pool = unsafe { pool.as_ref() }.ok_or_else(|| Error::Invalid("closed pool".into()))?;
+        let pool = unsafe { aligned_ref(pool, "closed pool")? };
         let req: CompareFfiRequest = serde_json::from_str(unsafe { string(options_json)? })
             .map_err(|e| Error::Invalid(e.to_string()))?;
         if req.cache.is_some() {
@@ -885,8 +897,8 @@ pub unsafe extern "C" fn lexcount_v2_pool_compare(
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn lexcount_v2_stream_close(stream: *mut FfiStream) {
-    if !stream.is_null() {
-        drop(unsafe { Box::from_raw(stream) });
+    if !stream.is_null() && stream.is_aligned() {
+        let _ = catch_unwind(AssertUnwindSafe(|| drop(unsafe { Box::from_raw(stream) })));
     }
 }
 

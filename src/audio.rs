@@ -1,6 +1,6 @@
 use crate::{Count, Counter, Error, Quality};
 use serde::{Deserialize, Serialize};
-#[cfg(feature = "wav")]
+#[cfg(any(feature = "wav", feature = "fs"))]
 use std::io::{Read, Seek, SeekFrom};
 #[cfg(feature = "fs")]
 use std::path::Path;
@@ -893,9 +893,10 @@ fn probe_flac(bytes: &[u8]) -> Result<Option<(u64, u32, u16)>, Error> {
     }
     if total_samples == 0 {
         // In FLAC, total_samples == 0 denotes an unknown streamed length; reject if audio frames follow.
+        let mut is_last = false;
         let mut pos = 4usize;
-        while pos + 4 <= bytes.len() {
-            let is_last = (bytes[pos] & 0x80) != 0;
+        while !is_last && pos + 4 <= bytes.len() {
+            is_last = (bytes[pos] & 0x80) != 0;
             let len = ((bytes[pos + 1] as usize) << 16)
                 | ((bytes[pos + 2] as usize) << 8)
                 | (bytes[pos + 3] as usize);
@@ -903,11 +904,8 @@ fn probe_flac(bytes: &[u8]) -> Result<Option<(u64, u32, u16)>, Error> {
             if pos > bytes.len() {
                 return Err(Error::Invalid("truncated FLAC metadata block".into()));
             }
-            if is_last {
-                break;
-            }
         }
-        if pos < bytes.len() {
+        if !is_last || pos < bytes.len() {
             return Err(Error::Invalid(
                 "FLAC STREAMINFO has unknown sample count (total_samples=0); supply duration or decode to WAV".into(),
             ));
@@ -977,12 +975,19 @@ fn probe_ogg_opus(bytes: &[u8]) -> Result<Option<(u64, u32, u16)>, Error> {
     }
     let seg_count = bytes[26] as usize;
     let payload_start = 27 + seg_count;
-    if bytes.len() < payload_start + 19 || &bytes[payload_start..payload_start + 8] != b"OpusHead" {
+    if bytes.len() < payload_start {
+        return Err(Error::Invalid("truncated OGG segment table".into()));
+    }
+    let page0_body_len: usize = bytes[27..payload_start].iter().map(|&b| b as usize).sum();
+    if page0_body_len < 19
+        || bytes.len() < payload_start + page0_body_len
+        || &bytes[payload_start..payload_start + 8] != b"OpusHead"
+    {
         return Err(Error::Unsupported(
             "only Opus streams inside OGG containers are supported".into(),
         ));
     }
-    let channels = u16::from(bytes[payload_start + 9]);
+    let mut channels = u16::from(bytes[payload_start + 9]);
     if channels == 0 {
         return Err(Error::Invalid("OpusHead channel count is zero".into()));
     }
@@ -1030,6 +1035,9 @@ fn probe_ogg_opus(bytes: &[u8]) -> Result<Option<(u64, u32, u16)>, Error> {
             let ch = u16::from(bytes[body_start + 9]);
             if ch == 0 {
                 return Err(Error::Invalid("OpusHead channel count is zero".into()));
+            }
+            if ch != 1 {
+                channels = ch;
             }
             total_frames = total_frames
                 .checked_add(cur_granule.saturating_sub(cur_pre_skip))

@@ -382,6 +382,11 @@ impl Processor {
             .filter(|p| p.kind == PieceType::UserDefined)
             .map(|p| p.piece.as_str())
             .collect();
+        if users.iter().any(|u| u.is_empty()) {
+            return Err(Error::Artifact(
+                "SentencePiece model contains empty user-defined piece".into(),
+            ));
+        }
         let user_pieces_known = bpe_table
             .as_ref()
             .is_some_and(|t| users.iter().all(|u| t.contains(u.as_bytes())));
@@ -489,12 +494,14 @@ impl Processor {
         let mut was_unknown = false;
         let mut cut = text.len();
         let mut hit = false;
+        let mut had_err = false;
         let step_raw_span = |span_start: usize,
                              span_end: usize,
                              tokens: &mut u64,
                              was_unknown: &mut bool,
                              cut: &mut usize,
-                             hit: &mut bool|
+                             hit: &mut bool,
+                             had_err: &mut bool|
          -> bool {
             let mut cont = true;
             visit_special_runs(
@@ -534,6 +541,7 @@ impl Processor {
                                     &text[base + s..base + e],
                                     was_unknown,
                                 ) else {
+                                    *had_err = true;
                                     cont = false;
                                     return false;
                                 };
@@ -565,6 +573,7 @@ impl Processor {
                         &mut was_unknown,
                         &mut cut,
                         &mut hit,
+                        &mut had_err,
                     )
                 {
                     break;
@@ -589,7 +598,7 @@ impl Processor {
                 cursor = m.end();
             }
         }
-        if !hit && cursor < text.len() {
+        if !hit && !had_err && cursor < text.len() {
             step_raw_span(
                 cursor,
                 text.len(),
@@ -597,7 +606,11 @@ impl Processor {
                 &mut was_unknown,
                 &mut cut,
                 &mut hit,
+                &mut had_err,
             );
+        }
+        if had_err {
+            return None;
         }
         Some(if hit {
             (cut, None)

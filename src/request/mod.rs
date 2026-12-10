@@ -327,14 +327,14 @@ pub(crate) fn decode_base64_relaxed(raw: &str) -> Result<Vec<u8>, Error> {
 }
 
 pub(crate) fn decode_data_uri(uri: &str) -> Result<Option<(String, Vec<u8>)>, Error> {
-    if uri.len() < 5 || !uri[..5].eq_ignore_ascii_case("data:") {
+    if uri.len() < 5 || !uri.as_bytes()[..5].eq_ignore_ascii_case(b"data:") {
         return Ok(None);
     }
     let rest = &uri[5..];
     let Some((header, payload)) = rest.split_once(',') else {
         return Err(Error::Invalid("malformed data URI".into()));
     };
-    if header.len() < 7 || !header[header.len() - 7..].eq_ignore_ascii_case(";base64") {
+    if header.len() < 7 || !header.as_bytes()[header.len() - 7..].eq_ignore_ascii_case(b";base64") {
         return Err(Error::Unsupported(
             "only base64-encoded data URIs are supported offline".into(),
         ));

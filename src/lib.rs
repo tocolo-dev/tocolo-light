@@ -259,12 +259,90 @@ pub struct Counter {
     method: String,
 }
 #[cfg(feature = "fs")]
+pub(crate) fn open_regular_nofollow(path: &Path) -> std::io::Result<fs::File> {
+    let lmeta = fs::symlink_metadata(path)?;
+    if !lmeta.file_type().is_file() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "path is not a regular file",
+        ));
+    }
+    let mut opts = fs::OpenOptions::new();
+    opts.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.custom_flags(libc_o_nofollow());
+    }
+    opts.open(path)
+}
+
+#[cfg(all(feature = "fs", unix))]
+const fn libc_o_nofollow() -> i32 {
+    #[cfg(any(
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "freebsd",
+        target_os = "netbsd",
+        target_os = "openbsd",
+        target_os = "dragonfly"
+    ))]
+    {
+        0x0100
+    }
+    #[cfg(all(target_os = "linux", any(target_arch = "aarch64", target_arch = "arm")))]
+    {
+        0o100000
+    }
+    #[cfg(all(
+        target_os = "linux",
+        not(any(target_arch = "aarch64", target_arch = "arm"))
+    ))]
+    {
+        0o400000
+    }
+    #[cfg(not(any(
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "freebsd",
+        target_os = "netbsd",
+        target_os = "openbsd",
+        target_os = "dragonfly",
+        target_os = "linux"
+    )))]
+    {
+        0
+    }
+}
+
+#[cfg(feature = "fs")]
 fn load_tokenizer(repo: &str, pin: &Artifact, directory: &Path) -> Result<Option<Engine>, Error> {
-    let bytes = match fs::read(directory.join(&pin.sha256)) {
-        Ok(bytes) => bytes,
+    use std::io::Read;
+    let path = directory.join(&pin.sha256);
+    let file = match open_regular_nofollow(&path) {
+        Ok(file) => file,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(e.into()),
+        Err(e) => {
+            // ELOOP on symlink (or other open failure) is an integrity error, never a silent miss.
+            return Err(Error::Artifact(format!(
+                "cannot open cached artifact for {repo}: {e}"
+            )));
+        }
     };
+    let meta = file.metadata()?;
+    if !meta.is_file() {
+        return Err(Error::Artifact(format!(
+            "cached artifact for {repo} is not a regular file"
+        )));
+    }
+    if meta.len() != pin.bytes {
+        return Err(Error::Artifact(format!("checksum mismatch for {repo}")));
+    }
+    let cap = usize::try_from(pin.bytes)
+        .map_err(|_| Error::Artifact(format!("artifact size overflows usize for {repo}")))?;
+    let mut bytes = Vec::with_capacity(cap);
+    file.take(pin.bytes.saturating_add(1))
+        .read_to_end(&mut bytes)?;
     decode_tokenizer(repo, pin, &bytes).map(Some)
 }
 

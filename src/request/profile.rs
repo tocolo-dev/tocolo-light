@@ -315,13 +315,9 @@ impl Counter {
             }
         }
 
-        if let Some(schema) = &request.response_format {
+        if request.response_format.is_some() {
             let remaining = count.total.saturating_sub(attributed_total);
-            let tokens = if count.breakdown.response_format > 0 {
-                count.breakdown.response_format.min(remaining)
-            } else {
-                self.text_tokens(&schema.to_string())?.min(remaining)
-            };
+            let tokens = count.breakdown.response_format.min(remaining);
             let bd = CountBreakdown {
                 response_format: tokens,
                 ..Default::default()

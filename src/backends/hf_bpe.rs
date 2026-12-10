@@ -301,7 +301,7 @@ impl AddedMatcher {
                 let left_ok = start == 0 || !ends_with_word_char(&text[..start]);
                 let right_ok = stop == text.len() || !starts_with_word_char(&text[stop..]);
                 if !left_ok || !right_ok {
-                    search_pos = stop.max(search_pos + 1);
+                    search_pos = text.ceil_char_boundary(start + 1);
                     continue;
                 }
             }
@@ -312,10 +312,6 @@ impl AddedMatcher {
             if fl.rstrip {
                 let ws_len = text[stop..].len() - text[stop..].trim_start().len();
                 stop += ws_len;
-            }
-            if start < cursor {
-                search_pos = cursor;
-                continue;
             }
             if start > cursor && !f(false, cursor, start) {
                 return;
@@ -515,6 +511,9 @@ impl ByteLevelBpe {
         let added_normalized = AddedMatcher::build(&norm_entries)?;
 
         // 5. Resolve GPT-2 ByteLevel single-byte IDs and merge rules.
+        if parsed.model.vocab.values().any(|&id| id == u32::MAX) {
+            return Ok(None);
+        }
         let (b2u, u2b) = gpt2_byte_maps();
         let mut byte_ids = [0u32; 256];
         let mut char_buf = [0u8; 4];
@@ -1335,8 +1334,8 @@ fn visit_stages(
                     }
                     continue;
                 }
-                // Collect byte boundaries of this contiguous `\p{Nd}` run.
-                let mut bounds = vec![pos];
+                // Count contiguous `\p{Nd}` digits in pass 1, then emit chunks in O(1) memory.
+                let mut count = 0usize;
                 let mut cur = pos;
                 while cur < text.len() {
                     let c = text[cur..].chars().next().unwrap();
@@ -1344,40 +1343,54 @@ fn visit_stages(
                         break;
                     }
                     cur += c.len_utf8();
-                    bounds.push(cur);
+                    count += 1;
                 }
-                let count = bounds.len() - 1;
-                let mut idx = 0usize;
+                let run_end = cur;
+                let mut chunk_start = pos;
                 let rem = count % *group;
                 if rem > 0 {
-                    if !emit(bounds[0], bounds[rem]) {
+                    let mut p = chunk_start;
+                    for _ in 0..rem {
+                        p += text[p..].chars().next().unwrap().len_utf8();
+                    }
+                    if !emit(chunk_start, p) {
                         return false;
                     }
-                    idx = rem;
+                    chunk_start = p;
                 }
-                while idx < count {
-                    let next = idx + *group;
-                    if !emit(bounds[idx], bounds[next]) {
+                while chunk_start < run_end {
+                    let mut p = chunk_start;
+                    for _ in 0..*group {
+                        p += text[p..].chars().next().unwrap().len_utf8();
+                    }
+                    if !emit(chunk_start, p) {
                         return false;
                     }
-                    idx = next;
+                    chunk_start = p;
                 }
-                pos = cur;
+                pos = run_end;
             }
             true
         }
         PreTokStage::LeadingDecimalMod3 => {
-            let mut bounds = Vec::new();
+            let mut count = 0usize;
+            let mut split1 = 0usize;
+            let mut split2 = 0usize;
             let mut all_nd = true;
             for (i, c) in text.char_indices() {
                 if !is_decimal_digit(c) {
                     all_nd = false;
                     break;
                 }
-                bounds.push(i);
+                if count == 1 {
+                    split1 = i;
+                } else if count == 2 {
+                    split2 = i;
+                }
+                count += 1;
             }
-            if all_nd && bounds.len() >= 4 && bounds.len() % 3 != 0 {
-                let split = bounds[bounds.len() % 3];
+            if all_nd && count >= 4 && !count.is_multiple_of(3) {
+                let split = if count % 3 == 1 { split1 } else { split2 };
                 if !emit(0, split) {
                     return false;
                 }

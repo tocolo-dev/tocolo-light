@@ -2351,3 +2351,173 @@ fn readme_quickstarts_and_i18n_parity() {
         );
     }
 }
+
+#[test]
+fn pre_v2_wave1_safety_and_parser_regressions() {
+    use lexcount::{
+        AudioDirection, Counter, CounterPool, CustomFormat, Message, Options, Request, Role,
+        SampleOptions,
+    };
+
+    // 1. Non-ASCII image_url values must never panic on byte-slicing inside decode_data_uri.
+    let gpt4o = Counter::new("gpt-4o", Options::default()).unwrap();
+    for bad_url in ["日本語", "data:日本語,", "data:image/png;日本語,"] {
+        let payload = serde_json::json!({
+            "messages": [{
+                "role": "user",
+                "content": [{"type": "image_url", "image_url": {"url": bad_url}}]
+            }]
+        })
+        .to_string();
+        let req: lexcount::chat::ChatRequest = serde_json::from_str(&payload).unwrap();
+        let _ = gpt4o.chat_detailed(&req);
+    }
+
+    // 2. ReplaceRegex exponential OOM bomb and empty-matching regexes must be rejected.
+    let mut bomb_steps = Vec::new();
+    for _ in 0..10 {
+        bomb_steps.push(serde_json::json!({
+            "type": "Replace",
+            "pattern": {"Regex": "a"},
+            "content": "aaaaaaaaaaaaaaaa"
+        }));
+    }
+    let bomb_json = serde_json::json!({
+        "version": "1.0",
+        "normalizer": {"type": "Sequence", "normalizers": bomb_steps},
+        "pre_tokenizer": {"type": "Metaspace", "replacement": "▁"},
+        "model": {"type": "BPE", "vocab": {"a": 0, "▁": 1}, "merges": []}
+    })
+    .to_string();
+    assert!(
+        Counter::from_tokenizer_bytes("bomb", CustomFormat::HuggingFaceJson, bomb_json.as_bytes())
+            .is_err()
+    );
+    let empty_rx_json = serde_json::json!({
+        "version": "1.0",
+        "normalizer": {"type": "Replace", "pattern": {"Regex": ""}, "content": "xx"},
+        "pre_tokenizer": {"type": "Metaspace", "replacement": "▁"},
+        "model": {"type": "BPE", "vocab": {"x": 0, "▁": 1}, "merges": []}
+    })
+    .to_string();
+    assert!(
+        Counter::from_tokenizer_bytes(
+            "empty-rx",
+            CustomFormat::HuggingFaceJson,
+            empty_rx_json.as_bytes()
+        )
+        .is_err()
+    );
+
+    // 3. Vocab ID u32::MAX sentinel must be rejected in MetaspaceBpe.
+    let max_id_json = serde_json::json!({
+        "version": "1.0",
+        "pre_tokenizer": {"type": "Metaspace", "replacement": "▁"},
+        "model": {"type": "BPE", "vocab": {"a": 4294967295u64, "▁": 1}, "merges": []}
+    })
+    .to_string();
+    assert!(
+        Counter::from_tokenizer_bytes(
+            "u32max",
+            CustomFormat::HuggingFaceJson,
+            max_id_json.as_bytes()
+        )
+        .is_err()
+    );
+
+    // 4. AddedMatcher single_word rejection must not skip overlapping added tokens ("bc" inside "xabc").
+    let overlap_json = serde_json::json!({
+        "version": "1.0",
+        "added_tokens": [
+            {"id": 3, "content": "ab", "single_word": true, "lstrip": false, "rstrip": false, "normalized": false, "special": true},
+            {"id": 4, "content": "bc", "single_word": false, "lstrip": false, "rstrip": false, "normalized": false, "special": true}
+        ],
+        "pre_tokenizer": {"type": "Metaspace", "replacement": "▁"},
+        "model": {"type": "BPE", "vocab": {"▁": 0, "x": 1, "a": 2, "b": 5, "c": 6}, "merges": []}
+    })
+    .to_string();
+    let overlap = Counter::from_tokenizer_bytes(
+        "overlap",
+        CustomFormat::HuggingFaceJson,
+        overlap_json.as_bytes(),
+    )
+    .unwrap();
+    // "xabc" -> "▁", "x", "a", "<bc>" = 4 tokens (if "bc" were skipped it would be 5: "▁","x","a","b","c")
+    assert_eq!(overlap.text_tokens("xabc").unwrap(), 4);
+
+    // 5. SampleOptions::window_bytes upper bound must reject huge values.
+    let huge_win = SampleOptions {
+        window_bytes: 256 * 1024 * 1024,
+        ..Default::default()
+    };
+    assert!(gpt4o.estimate_sampled("hello world", huge_win).is_err());
+
+    // 6. CounterPool::evict returns false after a failed/uncached open.
+    let tmp = tempfile::tempdir().unwrap();
+    let pool = CounterPool::new(tmp.path());
+    let _ = pool.open("Qwen/Qwen3-8B", false).unwrap();
+    assert_eq!(pool.len(), 0);
+    assert!(!pool.evict("Qwen/Qwen3-8B").unwrap());
+
+    // 7. Gemini profile_request must not steal framing tokens when breakdown.response_format == 0.
+    let gemini = Counter::new("gemini-2.5-pro", Options::default()).unwrap();
+    let req = Request {
+        system: None,
+        messages: vec![Message::text(Role::User, "Hi")],
+        tools: Vec::new(),
+        response_format: Some(serde_json::json!({"type": "object"})),
+    };
+    let prof = gemini.profile_request(&req, None).unwrap();
+    let rf_section = prof
+        .sections
+        .iter()
+        .find(|s| s.kind == "response_format")
+        .unwrap();
+    assert_eq!(rf_section.tokens, prof.breakdown.response_format);
+
+    // 8. Truncated FLAC (is_last=0, total_samples=0) and malformed OGG Page 0 (body_len=8) must be rejected.
+    let audio_model = Counter::new("gemini-2.5-flash", Options::default()).unwrap();
+    let mut flac = Vec::new();
+    flac.extend_from_slice(b"fLaC");
+    flac.push(0x00); // STREAMINFO, is_last = false
+    flac.extend_from_slice(&[0, 0, 34]);
+    let mut si = [0u8; 34];
+    // 16000 Hz, 1 channel, 16 bps, 0 total_samples
+    si[10] = (16000u32 >> 12) as u8;
+    si[11] = ((16000u32 >> 4) & 0xff) as u8;
+    si[12] = ((16000u32 & 0x0f) << 4) as u8;
+    flac.extend_from_slice(&si);
+    assert!(
+        audio_model
+            .audio_bytes(&flac, AudioDirection::Input, false)
+            .is_err()
+    );
+
+    let mut ogg = vec![0u8; 64];
+    ogg[0..4].copy_from_slice(b"OggS");
+    ogg[26] = 1; // 1 segment
+    ogg[27] = 8; // body_len = 8 (< 19 required for OpusHead)
+    ogg[28..36].copy_from_slice(b"OpusHead");
+    assert!(
+        audio_model
+            .audio_bytes(&ogg, AudioDirection::Input, false)
+            .is_err()
+    );
+
+    // 9. Symlink inside cache directory must be rejected by load_tokenizer (Error::Artifact).
+    #[cfg(unix)]
+    {
+        let art = lexcount::artifact("Qwen/Qwen3-8B").unwrap();
+        let target = tmp.path().join("outside.bin");
+        std::fs::write(&target, b"not a tokenizer").unwrap();
+        std::os::unix::fs::symlink(&target, tmp.path().join(&art.sha256)).unwrap();
+        let err = Counter::new(
+            "Qwen/Qwen3-8B",
+            Options {
+                cache: Some(tmp.path()),
+                exact_text: false,
+            },
+        );
+        assert!(matches!(err, Err(lexcount::Error::Artifact(_))));
+    }
+}
