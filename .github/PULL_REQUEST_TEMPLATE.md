@@ -16,5 +16,6 @@
 - [ ] `cargo clippy --locked --all-targets --features cli,ffi,parallel -- -D warnings`
 - [ ] `RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps --features cli,ffi,parallel`
 - [ ] `cargo test --locked --features cli,ffi,parallel`
-- [ ] `cargo check --locked --no-default-features --lib` and WASM `wasm32-unknown-unknown` target build cleanly
+- [ ] Feature matrix (`--no-default-features`, `--features fs`, `wasm`, `wasm-slim`) builds cleanly
+- [ ] If `data/` changed: `python3 scripts/build_site_data.py` updated `site/data.json`
 - [ ] Zero network calls introduced on the counting path (`Counter` / `CounterPool`)

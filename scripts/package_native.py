@@ -6,6 +6,7 @@ import csv
 import hashlib
 import io
 import json
+import os
 import platform
 import re
 import shutil
@@ -15,6 +16,7 @@ import sysconfig
 import tempfile
 import tomllib
 import zipfile
+from collections import deque
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -25,6 +27,29 @@ LIB = {"win32": "lexcount.dll", "darwin": "liblexcount.dylib"}.get(
 )
 
 
+def _runtime_dep_ids(metadata):
+    """Collect active runtime + build dependency package IDs, excluding dev-only dependencies."""
+    nodes = {n["id"]: n for n in metadata["resolve"]["nodes"]}
+    root = metadata["resolve"].get("root")
+    if root not in nodes:
+        return set(nodes)
+    seen = {root}
+    queue = deque([root])
+    while queue:
+        node = nodes.get(queue.popleft())
+        if not node:
+            continue
+        for dep in node.get("deps", []):
+            kinds = dep.get("dep_kinds") or []
+            if kinds and all(k.get("kind") == "dev" for k in kinds):
+                continue
+            pkg = dep["pkg"]
+            if pkg not in seen:
+                seen.add(pkg)
+                queue.append(pkg)
+    return seen
+
+
 def licenses(metadata):
     parts = [
         (ROOT / "NOTICE").read_text(encoding="utf-8"),
@@ -32,7 +57,7 @@ def licenses(metadata):
     ]
     for path in sorted((ROOT / "docs/licenses").glob("*.txt")):
         parts.extend([path.name, path.read_text(encoding="utf-8")])
-    active = {n["id"] for n in metadata["resolve"]["nodes"]}
+    active = _runtime_dep_ids(metadata)
     for p in sorted(metadata["packages"], key=lambda p: (p["name"], p["version"])):
         if p["id"] not in active or p["source"] is None:
             continue
@@ -52,7 +77,12 @@ def licenses(metadata):
         if p["name"] == "sentencepiece-sys":
             # The statically linked C++ runtime vendors additional third-party code.
             for file in sorted((directory / "source").rglob("LICENSE")):
-                parts.extend([str(file.relative_to(directory)), file.read_text(encoding="utf-8")])
+                parts.extend(
+                    [
+                        str(file.relative_to(directory)),
+                        file.read_text(encoding="utf-8", errors="replace"),
+                    ]
+                )
         for subdir in ("licenses", "LICENSES"):
             sub_path = directory / subdir
             if not sub_path.is_dir():
@@ -80,7 +110,9 @@ def wheel(native, notices):
         minimum = re.search(r"\bminos (\d+)\.(\d+)", load_commands)
         if minimum is None:
             raise RuntimeError("Missing Mach-O deployment target")
-        tag = f"macosx_{minimum[1]}_{minimum[2]}_{platform.machine()}"
+        archs = subprocess.check_output(["lipo", "-archs", str(native)], text=True).split()
+        arch = "universal2" if len(archs) > 1 else (archs[0] if archs else platform.machine())
+        tag = f"macosx_{minimum[1]}_{minimum[2]}_{arch}"
     suffix = f"py3-none-{tag}"
     stem = f"lexcount_native-{VERSION}"
     dist_info = f"{stem}.dist-info"
@@ -130,7 +162,11 @@ def wheel(native, notices):
     path = DIST / f"{stem}-{suffix}.whl"
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
         for name, data in files.items():
-            archive.writestr(name, data)
+            info = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
+            info.compress_type = zipfile.ZIP_DEFLATED
+            mode = 0o755 if name == f"lexcount/{LIB}" else 0o644
+            info.external_attr = mode << 16
+            archive.writestr(info, data)
     print(path)
 
 
@@ -143,10 +179,13 @@ def node(native, notices):
         package = json.loads((src / "package.json").read_text(encoding="utf-8"))
         if package["version"] != VERSION:
             raise ValueError("Package version mismatch")
+        node_bin = shutil.which("node")
+        if not node_bin:
+            raise RuntimeError("node is required to pack lexcount-native but was not found in PATH")
         host, arch = json.loads(
             subprocess.check_output(
-                ["node", "-p", "JSON.stringify([process.platform,process.arch])"]
-            )
+                [node_bin, "-p", "JSON.stringify([process.platform,process.arch])"]
+            ).decode("utf-8")
         )
         package.update(os=[host], cpu=[arch])
         (stage / "package.json").write_text(json.dumps(package, indent=2), encoding="utf-8")
@@ -154,14 +193,17 @@ def node(native, notices):
         shutil.copy(ROOT / "LICENSE", stage / "LICENSE")
         (stage / "THIRD_PARTY.txt").write_bytes(notices)
         (stage / "native").mkdir()
-        shutil.copy(native, stage / "native" / LIB)
+        dest_lib = stage / "native" / LIB
+        shutil.copy2(native, dest_lib)
+        if sys.platform != "win32":
+            os.chmod(dest_lib, 0o755)
         npm = shutil.which("npm")
         if not npm:
             raise RuntimeError("npm is required to pack lexcount-native but was not found in PATH")
         name = json.loads(
             subprocess.check_output(
                 [npm, "pack", "--json", "--pack-destination", str(stage)], cwd=stage
-            )
+            ).decode("utf-8")
         )[0]["filename"]
         path = DIST / f"lexcount-native-{VERSION}-{host}-{arch}.tgz"
         shutil.move(stage / name, path)
@@ -171,20 +213,33 @@ def node(native, notices):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--only", choices=["wheel", "node", "both"], default="both")
-    options = parser.parse_args()
-    subprocess.run(
-        [
-            "cargo",
-            "build",
-            "--locked",
-            "--release",
-            "--features",
-            "ffi,parallel",
-            "--lib",
-        ],
-        cwd=ROOT,
-        check=True,
+    parser.add_argument(
+        "--prebuilt-lib",
+        type=Path,
+        default=None,
+        help="Optional prebuilt native shared library (skips cargo build; useful for manylinux Node packaging)",
     )
+    options = parser.parse_args()
+    build_env = os.environ.copy()
+    if sys.platform == "darwin" and "MACOSX_DEPLOYMENT_TARGET" not in build_env:
+        build_env["MACOSX_DEPLOYMENT_TARGET"] = (
+            "11.0" if platform.machine() == "arm64" else "10.15"
+        )
+    if options.prebuilt_lib is None:
+        subprocess.run(
+            [
+                "cargo",
+                "build",
+                "--locked",
+                "--release",
+                "--features",
+                "ffi,parallel",
+                "--lib",
+            ],
+            cwd=ROOT,
+            env=build_env,
+            check=True,
+        )
     host = next(
         line.split(": ", 1)[1]
         for line in subprocess.check_output(["rustc", "-vV"], text=True).splitlines()
@@ -206,12 +261,18 @@ if __name__ == "__main__":
             cwd=ROOT,
         )
     )
-    native = Path(metadata["target_directory"]) / "release" / LIB
+    native = (
+        options.prebuilt_lib.resolve()
+        if options.prebuilt_lib is not None
+        else Path(metadata["target_directory"]) / "release" / LIB
+    )
     DIST.mkdir(exist_ok=True)
     notices = licenses(metadata)
     with tempfile.TemporaryDirectory() as tmp:
         packaged = Path(tmp) / LIB
-        shutil.copyfile(native, packaged)
+        shutil.copy2(native, packaged)
+        if sys.platform != "win32":
+            os.chmod(packaged, 0o755)
         if sys.platform == "darwin":
             subprocess.run(
                 ["install_name_tool", "-id", "@rpath/" + LIB, packaged], check=True

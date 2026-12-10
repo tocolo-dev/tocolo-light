@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -77,8 +78,9 @@ def main() -> None:
         }
         rows.append(row)
 
+    version = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))["package"]["version"]
     payload = {
-        "version": "2.0.0",
+        "version": version,
         "stats": {
             "models": len(models),
             "artifacts": len(artifacts),

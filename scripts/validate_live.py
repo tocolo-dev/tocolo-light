@@ -23,11 +23,31 @@ import json
 import os
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 from decimal import Decimal
 from pathlib import Path
 
-from lexcount import Counter
+from lexcount import Counter, model_info
+
+
+class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Enforce HTTPS-only redirects and strip auth headers across host changes."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        new_req = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new_req is not None:
+            old_parsed = urllib.parse.urlparse(req.full_url)
+            new_parsed = urllib.parse.urlparse(new_req.full_url)
+            if new_parsed.scheme.lower() != "https":
+                raise urllib.error.URLError(
+                    f"refusing non-HTTPS redirect to {new_parsed.scheme or 'unknown'} scheme"
+                )
+            if old_parsed.netloc.lower() != new_parsed.netloc.lower():
+                for hdr in ("Authorization", "x-api-key", "x-goog-api-key", "X-Api-Key", "X-Goog-Api-Key"):
+                    new_req.remove_header(hdr)
+                    new_req.unredirected_hdrs.pop(hdr, None)
+        return new_req
 
 DEFAULT_PROBES = [
     {
@@ -74,10 +94,13 @@ DEFAULT_PROBES = [
 
 
 def http_json(url: str, payload: dict, headers: dict) -> dict:
+    if not url.startswith("https://"):
+        raise ValueError(f"refusing non-HTTPS URL: {url}")
     body = json.dumps(payload).encode("utf-8")
     req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json", **headers})
+    opener = urllib.request.build_opener(_SafeRedirectHandler())
     try:
-        with urllib.request.urlopen(req, timeout=30) as resp:
+        with opener.open(req, timeout=30) as resp:
             return json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as e:
         safe_url = url.split("?", 1)[0]
@@ -172,8 +195,10 @@ def call_live(provider: str, model: str, probe: dict) -> int:
         key = os.environ.get("GEMINI_API_KEY")
         if not key:
             raise RuntimeError("GEMINI_API_KEY is required")
+        gemini_model = model.removeprefix("google/").removeprefix("models/")
+        encoded_model = urllib.parse.quote(gemini_model, safe="")
         resp = http_json(
-            f"https://generativelanguage.googleapis.com/v1beta/models/{model}:countTokens",
+            f"https://generativelanguage.googleapis.com/v1beta/models/{encoded_model}:countTokens",
             to_gemini_payload(probe),
             {"x-goog-api-key": key},
         )
@@ -203,9 +228,10 @@ def open_counter(model_id: str, cache: str | None) -> tuple[str, str, Counter]:
         api_id, local_id = model_id.split("=", 1)
         return api_id, local_id, Counter(local_id, cache=cache)
     try:
+        model_info(model_id)
         return model_id, model_id, Counter(model_id, cache=cache)
-    except ValueError:
-        if "/" in model_id:
+    except ValueError as err:
+        if "/" in model_id and "unknown model" in str(err).lower():
             local_id = model_id.split("/", 1)[1]
             return model_id, local_id, Counter(local_id, cache=cache)
         raise
@@ -224,6 +250,8 @@ def main() -> int:
         ap.error("--budget-usd must be a non-negative finite decimal")
 
     model_ids = [m.strip() for m in args.models.split(",") if m.strip()]
+    if not model_ids:
+        ap.error("--models must contain at least one model ID")
     plan = []
     projected_usd = Decimal("0")
 
@@ -259,30 +287,31 @@ def main() -> int:
     results = []
     print(f"{'Model':36} {'Probe':24} {'Local':>7} {'Live':>7} {'Diff':>7}")
     print("-" * 86)
-    for item in plan:
-        live_tokens = call_live(args.provider, item["model"], item["probe"])
-        diff = item["local"]["tokens"] - live_tokens
-        print(
-            f"{item['model']:36} {item['probe']['name']:24} {item['local']['tokens']:7d} {live_tokens:7d} {diff:+7d}"
-        )
-        results.append(
-            {
-                "model": item["model"],
-                "probe": item["probe"]["name"],
-                "local_tokens": item["local"]["tokens"],
-                "live_tokens": live_tokens,
-                "diff": diff,
-                "quality": item["local"]["quality"],
-                "method": item["local"]["method"],
-            }
-        )
-
-    if args.out:
-        args.out.write_text(
-            json.dumps({"provider": args.provider, "results": results}, indent=2) + "\n",
-            encoding="utf-8",
-        )
-        print(f"Saved report to {args.out}")
+    try:
+        for item in plan:
+            live_tokens = call_live(args.provider, item["model"], item["probe"])
+            diff = item["local"]["tokens"] - live_tokens
+            print(
+                f"{item['model']:36} {item['probe']['name']:24} {item['local']['tokens']:7d} {live_tokens:7d} {diff:+7d}"
+            )
+            results.append(
+                {
+                    "model": item["model"],
+                    "probe": item["probe"]["name"],
+                    "local_tokens": item["local"]["tokens"],
+                    "live_tokens": live_tokens,
+                    "diff": diff,
+                    "quality": item["local"]["quality"],
+                    "method": item["local"]["method"],
+                }
+            )
+    finally:
+        if args.out and results:
+            args.out.write_text(
+                json.dumps({"provider": args.provider, "results": results}, indent=2) + "\n",
+                encoding="utf-8",
+            )
+            print(f"Saved report to {args.out}")
     return 0
 
 

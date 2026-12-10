@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -64,6 +65,7 @@ def main():
         if wasm_opt := shutil.which("wasm-opt"):
             bg = stage / "lexcount_bg.wasm"
             if bg.is_file():
+                bg_opt = stage / "lexcount_bg.opt.wasm"
                 subprocess.run(
                     [
                         wasm_opt,
@@ -72,12 +74,15 @@ def main():
                         "--enable-nontrapping-float-to-int",
                         "--enable-sign-ext",
                         "--enable-mutable-globals",
+                        "--enable-reference-types",
+                        "--enable-multivalue",
                         str(bg),
                         "-o",
-                        str(bg),
+                        str(bg_opt),
                     ],
                     check=True,
                 )
+                os.replace(bg_opt, bg)
         (stage / "package.json").write_text(
             json.dumps(
                 {
@@ -107,10 +112,9 @@ def main():
             raise RuntimeError("npm is required to pack lexcount-wasm but was not found in PATH")
         tar = json.loads(
             subprocess.check_output(
-                [npm, "pack", "--json", "--pack-destination", DIST],
+                [npm, "pack", "--json", "--pack-destination", str(DIST)],
                 cwd=stage,
-            ),
-            encoding="utf-8",
+            ).decode("utf-8")
         )[0]["filename"]
         print(DIST / tar)
 

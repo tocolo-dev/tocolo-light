@@ -3,516 +3,544 @@
 import argparse
 import json
 import math
+import sys
 from decimal import Decimal
 from hashlib import sha256
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-_parser = argparse.ArgumentParser(description=__doc__)
-_parser.add_argument("snapshot", type=Path, help="Path to a models.dev api.json snapshot")
-_args = _parser.parse_args()
-providers = [
-    "openai",
-    "anthropic",
-    "google",
-    "minimax",
-    "deepseek",
-    "alibaba",
-    "moonshotai",
-    "zai",
-    "mistral",
-    "xai",
-    "cohere",
-    "perplexity",
-    "amazon-bedrock",
-    "nvidia",
-]
-raw_snapshot = _args.snapshot.read_bytes()
-snapshot = json.loads(raw_snapshot)
-pins = json.loads((ROOT / "data/artifacts.json").read_text(encoding="utf-8"))
-text_mappings = json.loads((ROOT / "data/text_mappings.json").read_text(encoding="utf-8"))
-models = {}
-
-# Explicit reviewed mappings keep future snapshots on the proxy until verified.
-claude_message_models = {
-    "claude-fable-5",
-    "claude-fable-5-1",
-    "claude-fable-5-2",
-    "claude-haiku-4-5",
-    "claude-haiku-4-5-20251001",
-    "claude-haiku-5-5",
-    "claude-opus-4-5",
-    "claude-opus-4-5-20251101",
-    "claude-opus-4-6",
-    "claude-opus-4-7",
-    "claude-opus-4-8",
-    "claude-opus-5",
-    "claude-opus-5-5",
-    "claude-sonnet-4-5",
-    "claude-sonnet-4-5-20250929",
-    "claude-sonnet-4-6",
-    "claude-sonnet-5",
-    "claude-sonnet-5-5",
-}
-
-claude_models = claude_message_models | {"claude-opus-4-1", "claude-sonnet-4-20250514"}
-
-gemma3_models = {
-    "gemini-2.0-flash",
-    "gemini-2.0-flash-001",
-    "gemini-2.0-flash-lite",
-    "gemini-2.0-flash-lite-001",
-    "gemini-2.5-flash",
-    "gemini-2.5-flash-lite",
-    "gemini-2.5-flash-lite-preview-06-17",
-    "gemini-2.5-flash-preview-04-17",
-    "gemini-2.5-flash-preview-05-20",
-    "gemini-2.5-pro",
-    "gemini-2.5-pro-exp-03-25",
-    "gemini-2.5-pro-preview-05-06",
-    "gemini-2.5-pro-preview-06-05",
-    "gemini-3-flash-preview",
-    "gemini-3-pro-preview",
-    "gemini-live-2.5-flash",
-}
 
 
-def add(model, provider, task="generation", date=None, artifact=None):
-    backend = "artifact" if artifact else "proxy"
-    vision = None
-    if provider == "openai":
-        if model.startswith(("gpt-5", "gpt-4.1", "gpt-4o", "o3", "o1", "o4-mini")):
-            backend = "o200k_base"
-        elif model.startswith("text-embedding") or model in ("gpt-4", "gpt-3.5-turbo"):
-            backend = "cl100k_base"
-        vision = {
-            "gpt-4o": "tile85",
-            "gpt-4o-mini": "tile2833",
-            "gpt-4.1": "tile85",
-            "gpt-5": "tile70",
-            "gpt-5.1": "tile70",
-            "o1": "tile75",
-            "o3": "tile75",
-            "gpt-6-astra": "patch6",
-            "gpt-5.6-sol": "patch56",
-            "gpt-5.6-terra": "patch56",
-            "gpt-5.6-luna": "patch56",
-            "gpt-5.5": "patch55",
-            "gpt-5.4": "patch54",
-            "gpt-5.4-mini": "patch54",
-            "gpt-5.4-nano": "patch54",
-            "gpt-5.2": "patch52",
-            "gpt-4.1-mini": "patch41mini",
-        }.get(model)
-    if provider == "anthropic":
-        if model in claude_models:
-            backend = "claude"
-        vision = (
-            "claude_high"
-            if any(s in model for s in ("-5-", "opus-4-7", "opus-4-8"))
-            or model.endswith("-5")
-            else "claude_standard"
-        )
-        # 3.5 and 4.5 models/dated snapshots also contain "-5-" or end with "-5".
-        if "-3-5" in model or "-4-5" in model:
-            vision = "claude_standard"
-    pdf = (
-        "claude"
-        if provider == "anthropic"
-        else "openai"
-        if provider == "openai" and vision is not None
-        else "gemini25"
-        if model in ("gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.5-flash-lite")
-        else None
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("snapshot", type=Path, help="Path to a models.dev api.json snapshot")
+    parser.add_argument(
+        "--cutoff",
+        default=None,
+        help="Optional ISO release-date upper bound (YYYY-MM-DD) to exclude newer entries",
     )
-    if model in ("gemini-3.5-flash", "gemini-3.1-flash-lite", "gemini-3.1-pro-preview"):
-        artifact = "google/gemma-4-E4B-it"
-        backend = "reference"
-    if model in gemma3_models:
-        backend, artifact = "reference", "google/gemma_pytorch"
-    if model in text_mappings:
-        mapping = text_mappings[model]
-        artifact = mapping.get("artifact")
-        backend = {
-            "published_tokenizer": "artifact",
-            "usage_fit": "inferred",
-            "documented_family": "inferred",
-            "digit_fit": "inferred",
-            "grok_unicode_fit": "inferred",
-            "partial_fit": "inferred",
-            "measured_o200k": "measured_o200k",
-        }.get(mapping["basis"], "reference")
-    models[model] = {
-        k: v
-        for k, v in {
-            "id": model,
-            "provider": provider,
-            "task": task,
-            "released": date,
-            "backend": backend,
-            "artifact": artifact,
-            "vision": vision,
-            "pdf": pdf,
-        }.items()
-        if v
+    args = parser.parse_args()
+    _rebuild(args.snapshot, cutoff=args.cutoff)
+
+
+def _rebuild(snapshot_path: Path, *, cutoff: str | None = None) -> None:
+    providers = [
+        "openai",
+        "anthropic",
+        "google",
+        "minimax",
+        "deepseek",
+        "alibaba",
+        "moonshotai",
+        "zai",
+        "mistral",
+        "xai",
+        "cohere",
+        "perplexity",
+        "amazon-bedrock",
+        "nvidia",
+    ]
+    raw_snapshot = snapshot_path.read_bytes()
+    snapshot = json.loads(raw_snapshot)
+    pins = json.loads((ROOT / "data/artifacts.json").read_text(encoding="utf-8"))
+    text_mappings = json.loads((ROOT / "data/text_mappings.json").read_text(encoding="utf-8"))
+    models = {}
+
+    # Explicit reviewed mappings keep future snapshots on the proxy until verified.
+    claude_message_models = {
+        "claude-fable-5",
+        "claude-fable-5-1",
+        "claude-fable-5-2",
+        "claude-haiku-4-5",
+        "claude-haiku-4-5-20251001",
+        "claude-haiku-5-5",
+        "claude-opus-4-5",
+        "claude-opus-4-5-20251101",
+        "claude-opus-4-6",
+        "claude-opus-4-7",
+        "claude-opus-4-8",
+        "claude-opus-5",
+        "claude-opus-5-5",
+        "claude-sonnet-4-5",
+        "claude-sonnet-4-5-20250929",
+        "claude-sonnet-4-6",
+        "claude-sonnet-5",
+        "claude-sonnet-5-5",
+    }
+
+    claude_models = claude_message_models | {"claude-opus-4-1", "claude-sonnet-4-20250514"}
+
+    gemma3_models = {
+        "gemini-2.0-flash",
+        "gemini-2.0-flash-001",
+        "gemini-2.0-flash-lite",
+        "gemini-2.0-flash-lite-001",
+        "gemini-2.5-flash",
+        "gemini-2.5-flash-lite",
+        "gemini-2.5-flash-lite-preview-06-17",
+        "gemini-2.5-flash-preview-04-17",
+        "gemini-2.5-flash-preview-05-20",
+        "gemini-2.5-pro",
+        "gemini-2.5-pro-exp-03-25",
+        "gemini-2.5-pro-preview-05-06",
+        "gemini-2.5-pro-preview-06-05",
+        "gemini-3-flash-preview",
+        "gemini-3-pro-preview",
+        "gemini-live-2.5-flash",
     }
 
 
-for provider in providers:
-    for model, record in snapshot[provider]["models"].items():
-        modes = record.get("modalities", {})
-        if "text" not in modes.get("input", []) or "text" not in modes.get(
-            "output", []
-        ):
-            continue
-        if provider == "amazon-bedrock" and not model.startswith(
-            ("amazon.nova", "meta.llama")
-        ):
-            continue
-        if provider == "nvidia" and not model.startswith("nvidia/nemotron"):
-            continue
-        if provider == "alibaba" and not model.startswith("qwen"):
-            continue
-        if provider == "mistral" and model.startswith(("zai-", "deepseek-")):
-            continue
-        if provider == "google" and not model.startswith(("gemma", "gemini")):
-            continue
-        if record.get("release_date", "") > "2026-12-05":
+    def add(model, provider, task="generation", date=None, artifact=None):
+        backend = "artifact" if artifact else "proxy"
+        vision = None
+        if provider == "openai":
+            if model.startswith(("gpt-5", "gpt-4.1", "gpt-4o", "o3", "o1", "o4-mini")):
+                backend = "o200k_base"
+            elif model.startswith("text-embedding") or model in ("gpt-4", "gpt-3.5-turbo"):
+                backend = "cl100k_base"
+            vision = {
+                "gpt-4o": "tile85",
+                "gpt-4o-mini": "tile2833",
+                "gpt-4.1": "tile85",
+                "gpt-5": "tile70",
+                "gpt-5.1": "tile70",
+                "o1": "tile75",
+                "o3": "tile75",
+                "gpt-6-astra": "patch6",
+                "gpt-5.6-sol": "patch56",
+                "gpt-5.6-terra": "patch56",
+                "gpt-5.6-luna": "patch56",
+                "gpt-5.5": "patch55",
+                "gpt-5.4": "patch54",
+                "gpt-5.4-mini": "patch54",
+                "gpt-5.4-nano": "patch54",
+                "gpt-5.2": "patch52",
+                "gpt-4.1-mini": "patch41mini",
+            }.get(model)
+        if provider == "anthropic":
+            if model in claude_models:
+                backend = "claude"
+            vision = (
+                "claude_high"
+                if any(s in model for s in ("-5-", "opus-4-7", "opus-4-8"))
+                or model.endswith("-5")
+                else "claude_standard"
+            )
+            # 3.5 and 4.5 models/dated snapshots also contain "-5-" or end with "-5".
+            if "-3-5" in model or "-4-5" in model:
+                vision = "claude_standard"
+        pdf = (
+            "claude"
+            if provider == "anthropic"
+            else "openai"
+            if provider == "openai" and vision is not None
+            else "gemini25"
+            if model in ("gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.5-flash-lite")
+            else None
+        )
+        if model in ("gemini-3.5-flash", "gemini-3.1-flash-lite", "gemini-3.1-pro-preview"):
+            artifact = "google/gemma-4-E4B-it"
+            backend = "reference"
+        if model in gemma3_models:
+            backend, artifact = "reference", "google/gemma_pytorch"
+        if model in text_mappings:
+            mapping = text_mappings[model]
+            artifact = mapping.get("artifact")
+            backend = {
+                "published_tokenizer": "artifact",
+                "usage_fit": "inferred",
+                "documented_family": "inferred",
+                "digit_fit": "inferred",
+                "grok_unicode_fit": "inferred",
+                "partial_fit": "inferred",
+                "measured_o200k": "measured_o200k",
+            }.get(mapping["basis"], "reference")
+        models[model] = {
+            k: v
+            for k, v in {
+                "id": model,
+                "provider": provider,
+                "task": task,
+                "released": date,
+                "backend": backend,
+                "artifact": artifact,
+                "vision": vision,
+                "pdf": pdf,
+            }.items()
+            if v
+        }
+
+
+    for provider in providers:
+        for model, record in snapshot.get(provider, {}).get("models", {}).items():
+            modes = record.get("modalities", {})
+            if "text" not in modes.get("input", []) or "text" not in modes.get(
+                "output", []
+            ):
+                continue
+            if provider == "amazon-bedrock" and not model.startswith(
+                ("amazon.nova", "meta.llama")
+            ):
+                continue
+            if provider == "nvidia" and not model.startswith("nvidia/nemotron"):
+                continue
+            if provider == "alibaba" and not model.startswith("qwen"):
+                continue
+            if provider == "mistral" and model.startswith(("zai-", "deepseek-")):
+                continue
+            if provider == "google" and not model.startswith(("gemma", "gemini")):
+                continue
+            if cutoff and record.get("release_date", "") > cutoff:
+                continue
+            task = (
+                "embedding"
+                if "embed" in model
+                else "reasoning"
+                if record.get("reasoning")
+                else "generation"
+            )
+            namespaces = {
+                "minimax": "MiniMaxAI",
+                "alibaba": "Qwen",
+                "deepseek": "deepseek-ai",
+                "zai": "zai-org",
+                "google": "google",
+            }
+            repo = next(
+                (
+                    r
+                    for r in pins
+                    if r.lower() == f"{namespaces.get(provider, '')}/{model}".lower()
+                ),
+                None,
+            )
+            add(model, provider, task, record.get("release_date"), repo)
+
+    for model in ["gpt-4", "gpt-3.5-turbo", "o1", "o4-mini"]:
+        add(model, "openai", "reasoning" if model.startswith("o") else "generation")
+    for model in ["gpt-5.1-codex", "gpt-5.1-codex-max", "gpt-5.2-codex"]:
+        add(model, "openai", "reasoning")
+    for model in [
+        "claude-sonnet-4-5",
+        "claude-sonnet-4-5-20250929",
+        "claude-opus-4-1",
+        "claude-sonnet-4-20250514",
+    ]:
+        add(model, "anthropic", "reasoning")
+    for model in sorted(gemma3_models - models.keys()):
+        add(model, "google")
+    for repo in pins:
+        if pins[repo].get("asset_only") or pins[repo].get("format") == "sentencepiece":
             continue
         task = (
-            "embedding"
-            if "embed" in model
-            else "reasoning"
-            if record.get("reasoning")
+            "reranking"
+            if "rerank" in repo.lower()
+            else "embedding"
+            if any(
+                word in repo.lower()
+                for word in ("embedding", "bge-", "e5-", "sentence-transformers/")
+            )
             else "generation"
         )
-        namespaces = {
-            "minimax": "MiniMaxAI",
-            "alibaba": "Qwen",
-            "deepseek": "deepseek-ai",
-            "zai": "zai-org",
-            "google": "google",
-        }
-        repo = next(
+        add(repo, repo.split("/")[0], task, artifact=repo)
+    # A configured route inherits only the raw text tokenizer of its named model.
+    # All inherited routes keep estimate quality, independent of the base model.
+    for route, mapping in text_mappings.items():
+        if mapping["basis"] != "configured_model":
+            continue
+        base = models.get(mapping["base_model"])
+        if base is None:
+            # Some documented base models have no independently listed catalog ID.
+            base = {"backend": mapping["base_encoding"]}
+        if base["backend"] in ("reference", "inferred") and "artifact" in base:
+            models[route]["artifact"] = base["artifact"]
+        elif base["backend"] not in ("o200k_base", "measured_o200k"):
+            raise ValueError(f"Unreviewed tokenizer inheritance for {route}")
+        models[route]["backend"] = "inferred"
+
+    # Reviewed additions may cover newer releases or speech-only model APIs
+    # outside the text-to-text snapshot. Keep the provenance in the source registry.
+    for name, entry in json.loads(
+        (ROOT / "data/featured_models.json").read_bytes()
+    ).items():
+        if entry.get("artifact") is not None and entry["artifact"] not in pins:
+            raise ValueError(f"Unknown tokenizer for {name}")
+        models[name] = {"id": name, **{k: v for k, v in entry.items() if k != "source"}}
+
+    # https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/embeddings/get-multimodal-embeddings
+    if "gemini-embedding-2" in models:
+        models["gemini-embedding-2"].update(
+            audio={"input": "gemini_embedding"},
+            vision="gemini_embedding",
+            pdf="gemini_embedding",
+        )
+
+    # Reviewed standard audio-understanding routes. Live, TTS, embedding and
+    # Decisions use separate modalities and metering.
+    # https://ai.google.dev/gemini-api/docs/audio
+    for name in (
+        "gemini-2.5-flash",
+        "gemini-2.5-flash-lite",
+        "gemini-2.5-pro",
+        "gemini-3-flash-preview",
+        "gemini-3.1-flash-lite",
+        "gemini-3.1-pro-preview",
+        "gemini-3.1-pro-preview-customtools",
+        "gemini-3.5-flash",
+        "gemini-3.5-flash-lite",
+        "gemini-3.6-flash",
+        "gemini-3.7-flash",
+        "gemini-3.8-flash",
+        "gemini-4-argon",
+        "gemini-4-carbon",
+        "gemini-4-hydrogen",
+        "gemini-4-neon",
+        "gemini-flash-lite-latest",
+    ):
+        if name in models:
+            models[name]["audio"] = {"input": "rate32"}
+
+    # Reviewed multimodal image & PDF rules for Gemini, Gemma 4, Qwen VL/Omni, and Llama 4.
+    for name, model in models.items():
+        if (
+            name.startswith("gemini-")
+            and not name.startswith("gemini-live-")
+            and model["task"] in ("generation", "reasoning")
+        ):
+            model.setdefault("vision", "gemini_tiled")
+            if "-image" not in name:
+                model.setdefault("pdf", "gemini25")
+        elif name.startswith(("gemma-4-", "google/gemma-4-")):
+            model.setdefault("vision", "gemma4")
+        elif name in (
+            "qwen-vl-ocr",
+            "qwen3-vl-30b-a3b",
+            "qwen3-vl-plus",
+            "qwen3-omni-flash",
+            "qwen3-omni-flash-realtime-2025-09-15",
+            "qwen3.5-omni-flash",
+            "qwen3.5-omni-flash-realtime",
+            "qwen3.5-omni-plus",
+            "qwen3.5-omni-plus-realtime",
+            "qwen3.8-omni-flash",
+            "qwen3.8-omni-flash-realtime",
+        ):
+            model.setdefault("vision", "qwen_vl28")
+        elif name.startswith(
             (
-                r
-                for r in pins
-                if r.lower() == f"{namespaces.get(provider, '')}/{model}".lower()
-            ),
-            None,
-        )
-        add(model, provider, task, record.get("release_date"), repo)
+                "Qwen/Qwen3.5-",
+                "Qwen/Qwen3.8-",
+                "Qwen/Qwen4-",
+                "qwen3.5-",
+                "qwen3.8-",
+                "qwen4-",
+            )
+        ) and "omni" not in name.lower():
+            model.setdefault("vision", "qwen_vl32")
+        elif name == "mistralai/Devstral-Small-2-24B-Instruct-2512":
+            model.setdefault("vision", "mistral_1540")
+        elif name in (
+            "meta-llama/Llama-4-Maverick-17B-128E-Instruct",
+            "meta-llama/Llama-4-Scout-17B-16E-Instruct",
+            "meta.llama4-maverick-17b-instruct-v1:0",
+            "meta.llama4-scout-17b-instruct-v1:0",
+        ):
+            model.setdefault("vision", "llama4_vision")
 
-for model in ["gpt-4", "gpt-3.5-turbo", "o1", "o4-mini"]:
-    add(model, "openai", "reasoning" if model.startswith("o") else "generation")
-for model in ["gpt-5.1-codex", "gpt-5.1-codex-max", "gpt-5.2-codex"]:
-    add(model, "openai", "reasoning")
-for model in [
-    "claude-sonnet-4-5",
-    "claude-sonnet-4-5-20250929",
-    "claude-opus-4-1",
-    "claude-sonnet-4-20250514",
-]:
-    add(model, "anthropic", "reasoning")
-for model in sorted(gemma3_models - models.keys()):
-    add(model, "google")
-for repo in pins:
-    if pins[repo].get("asset_only") or pins[repo].get("format") == "sentencepiece":
-        continue
-    task = (
-        "reranking"
-        if "rerank" in repo.lower()
-        else "embedding"
-        if any(
-            word in repo.lower()
-            for word in ("embedding", "bge-", "e5-", "sentence-transformers/")
-        )
-        else "generation"
-    )
-    add(repo, repo.split("/")[0], task, artifact=repo)
-# A configured route inherits only the raw text tokenizer of its named model.
-# All inherited routes keep estimate quality, independent of the base model.
-for route, mapping in text_mappings.items():
-    if mapping["basis"] != "configured_model":
-        continue
-    base = models.get(mapping["base_model"])
-    if base is None:
-        # Some documented base models have no independently listed catalog ID.
-        base = {"backend": mapping["base_encoding"]}
-    if base["backend"] in ("reference", "inferred") and "artifact" in base:
-        models[route]["artifact"] = base["artifact"]
-    elif base["backend"] not in ("o200k_base", "measured_o200k"):
-        raise ValueError(f"Unreviewed tokenizer inheritance for {route}")
-    models[route]["backend"] = "inferred"
+    # https://docs.qwencloud.com/developer-guides/speech/multimodal-speech
+    for name in ("qwen3.5-omni-flash", "qwen3.5-omni-plus"):
+        if name in models:
+            models[name]["audio"] = {"input": "qwen7", "output": "qwen12_5"}
+    if "qwen3-omni-flash" in models:
+        models["qwen3-omni-flash"]["audio"] = {"input": "qwen12_5", "output": "qwen12_5"}
+    if "qwen3.8-omni-flash" in models:
+        models["qwen3.8-omni-flash"]["audio"] = {"input": "qwen7"}
 
-# Reviewed additions may cover newer releases or speech-only model APIs
-# outside the text-to-text snapshot. Keep the provenance in the source registry.
-for name, entry in json.loads(
-    (ROOT / "data/featured_models.json").read_bytes()
-).items():
-    if entry.get("artifact") is not None and entry["artifact"] not in pins:
-        raise ValueError(f"Unknown tokenizer for {name}")
-    models[name] = {"id": name, **{k: v for k, v in entry.items() if k != "source"}}
+    # The 2507 processor pads each clip to complete 30-second chunks.
+    for name in ("voxtral-small-2507", "voxtral-small-latest"):
+        if name in models:
+            models[name]["audio"] = {"input": "voxtral_chunked"}
 
-# https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/embeddings/get-multimodal-embeddings
-models["gemini-embedding-2"].update(
-    audio={"input": "gemini_embedding"},
-    vision="gemini_embedding",
-    pdf="gemini_embedding",
-)
+    # Keep checkpoint tokenization and the Tinker ordinary-text SDK selectable.
+    # https://github.com/thinking-machines-lab/tinker-cookbook/blob/4fa3ab8949b7f172ce37256bfcd8203f85d88e37/tinker_cookbook/tokenizer_utils.py#L108-L116
+    for checkpoint in ("Inkling", "Inkling-Small", "Inkling-2-Small", "Inkling-2-Mini"):
+        base = models.get("thinkingmachines/" + checkpoint)
+        if base is None:
+            continue
+        route = "tinker/" + base["id"]
+        item = {**base, "id": route, "provider": "tinker"}
+        if checkpoint.startswith("Inkling-2-"):
+            item["artifact"] = "thinkingmachines/h200k_base_chat"
+        else:
+            item["backend"] = "o200k_base"
+            del item["artifact"]
+        models[route] = item
 
-# Reviewed standard audio-understanding routes. Live, TTS, embedding and
-# Decisions use separate modalities and metering.
-# https://ai.google.dev/gemini-api/docs/audio
-for name in (
-    "gemini-2.5-flash",
-    "gemini-2.5-flash-lite",
-    "gemini-2.5-pro",
-    "gemini-3-flash-preview",
-    "gemini-3.1-flash-lite",
-    "gemini-3.1-pro-preview",
-    "gemini-3.1-pro-preview-customtools",
-    "gemini-3.5-flash",
-    "gemini-3.5-flash-lite",
-    "gemini-3.6-flash",
-    "gemini-3.7-flash",
-    "gemini-3.8-flash",
-    "gemini-4-argon",
-    "gemini-4-carbon",
-    "gemini-4-hydrogen",
-    "gemini-4-neon",
-):
-    models[name]["audio"] = {"input": "rate32"}
-
-# Reviewed multimodal image & PDF rules for Gemini, Gemma 4, Qwen VL/Omni, and Llama 4.
-for name, model in models.items():
-    if (
-        name.startswith("gemini-")
-        and not name.startswith("gemini-live-")
-        and model["task"] in ("generation", "reasoning")
-    ):
-        model.setdefault("vision", "gemini_tiled")
-        if "-image" not in name:
-            model.setdefault("pdf", "gemini25")
-    elif name.startswith(("gemma-4-", "google/gemma-4-")):
-        model.setdefault("vision", "gemma4")
-    elif name in (
-        "qwen-vl-ocr",
-        "qwen3-vl-30b-a3b",
-        "qwen3-vl-plus",
-        "qwen3-omni-flash",
-        "qwen3-omni-flash-realtime-2025-09-15",
-        "qwen3.5-omni-flash",
-        "qwen3.5-omni-flash-realtime",
-        "qwen3.5-omni-plus",
-        "qwen3.5-omni-plus-realtime",
-        "qwen3.8-omni-flash",
-        "qwen3.8-omni-flash-realtime",
-    ):
-        model.setdefault("vision", "qwen_vl28")
-    elif name.startswith(
-        (
-            "Qwen/Qwen3.5-",
-            "Qwen/Qwen3.8-",
-            "Qwen/Qwen4-",
-            "qwen3.5-",
-            "qwen3.8-",
-            "qwen4-",
-        )
-    ) and "omni" not in name.lower():
-        model.setdefault("vision", "qwen_vl32")
-    elif name == "mistralai/Devstral-Small-2-24B-Instruct-2512":
-        model.setdefault("vision", "mistral_1540")
-    elif name in (
-        "meta-llama/Llama-4-Maverick-17B-128E-Instruct",
-        "meta-llama/Llama-4-Scout-17B-16E-Instruct",
-        "meta.llama4-maverick-17b-instruct-v1:0",
-        "meta.llama4-scout-17b-instruct-v1:0",
-    ):
-        model.setdefault("vision", "llama4_vision")
-
-# https://docs.qwencloud.com/developer-guides/speech/multimodal-speech
-for name in ("qwen3.5-omni-flash", "qwen3.5-omni-plus"):
-    models[name]["audio"] = {"input": "qwen7", "output": "qwen12_5"}
-models["qwen3-omni-flash"]["audio"] = {"input": "qwen12_5", "output": "qwen12_5"}
-models["qwen3.8-omni-flash"]["audio"] = {"input": "qwen7"}
-
-# The 2507 processor pads each clip to complete 30-second chunks.
-for name in ("voxtral-small-2507", "voxtral-small-latest"):
-    models[name]["audio"] = {"input": "voxtral_chunked"}
-
-# Keep checkpoint tokenization and the Tinker ordinary-text SDK selectable.
-# https://github.com/thinking-machines-lab/tinker-cookbook/blob/4fa3ab8949b7f172ce37256bfcd8203f85d88e37/tinker_cookbook/tokenizer_utils.py#L108-L116
-for checkpoint in ("Inkling", "Inkling-Small", "Inkling-2-Small", "Inkling-2-Mini"):
-    base = models["thinkingmachines/" + checkpoint]
-    route = "tinker/" + base["id"]
-    item = {**base, "id": route, "provider": "tinker"}
-    if checkpoint.startswith("Inkling-2-"):
-        item["artifact"] = "thinkingmachines/h200k_base_chat"
-    else:
-        item["backend"] = "o200k_base"
-        del item["artifact"]
-    models[route] = item
-
-# Public Messages receipts cover these Claude routes and the dated revisions they returned.
-for name in claude_message_models:
-    models[name]["single_user"] = True
-
-for name, mapping in text_mappings.items():
-    if mapping.get("user_frame"):
-        models[name]["single_user"] = True
-
-for repo, pin in pins.items():
-    for name in pin.get("vision_models", []):
-        if models[name].get("artifact") != repo:
-            raise ValueError(f"Image processor and tokenizer differ for {name}")
-        models[name]["vision"] = pin["vision"]
-    if template := pin.get("user_template"):
-        for name in template["models"]:
-            if models[name].get("artifact") != repo:
-                raise ValueError(f"Template and tokenizer revisions differ for {name}")
+    # Public Messages receipts cover these Claude routes and the dated revisions they returned.
+    for name in claude_message_models:
+        if name in models:
             models[name]["single_user"] = True
 
-for name, model in models.items():
-    if model["backend"] == "inferred" and not text_mappings.get(name, {}).get("basis"):
-        raise ValueError(f"Missing inference basis for {name}")
+    for name, mapping in text_mappings.items():
+        if mapping.get("user_frame") and name in models:
+            models[name]["single_user"] = True
 
-# Only exact provider and ID matches carry operational metadata. A tokenizer
-# alias can share vocabulary while having a different price or context window.
-prices = {}
-fields = {
-    "input",
-    "output",
-    "cache_read",
-    "cache_write",
-    "input_audio",
-    "output_audio",
-    "reasoning",
-}
-for name, model in models.items():
-    record = snapshot.get(model["provider"], {}).get("models", {}).get(name, {})
-    bounds = record.get("limit", {})
-    limits = {
-        dest: bounds[key]
-        for key, dest in (
-            ("context", "context_window"),
-            ("input", "max_input_tokens"),
-            ("output", "max_output_tokens"),
-        )
-        if type(bounds.get(key)) is int and bounds[key] > 0
+    for repo, pin in pins.items():
+        for name in pin.get("vision_models", []):
+            if models[name].get("artifact") != repo:
+                raise ValueError(f"Image processor and tokenizer differ for {name}")
+            models[name]["vision"] = pin["vision"]
+        if template := pin.get("user_template"):
+            for name in template["models"]:
+                if models[name].get("artifact") != repo:
+                    raise ValueError(f"Template and tokenizer revisions differ for {name}")
+                models[name]["single_user"] = True
+
+    for name, model in models.items():
+        if model["backend"] == "inferred" and not text_mappings.get(name, {}).get("basis"):
+            raise ValueError(f"Missing inference basis for {name}")
+
+    # Only exact provider and ID matches carry operational metadata. A tokenizer
+    # alias can share vocabulary while having a different price or context window.
+    prices = {}
+    fields = {
+        "input",
+        "output",
+        "cache_read",
+        "cache_write",
+        "input_audio",
+        "output_audio",
+        "reasoning",
     }
-    if limits:
-        model["limits"] = limits
-    cost = record.get("cost", {})
-    if "input" in cost:
-        scaled = {}
-        ok = True
-        long_fields = (
-            ("input", "long_input"),
-            ("output", "long_output"),
-            ("cache_read", "long_cache_read"),
-            ("cache_write", "long_cache_write"),
-            ("reasoning", "long_reasoning"),
-        )
+    for name, model in models.items():
+        record = snapshot.get(model["provider"], {}).get("models", {}).get(name, {})
+        bounds = record.get("limit", {})
+        limits = {
+            dest: bounds[key]
+            for key, dest in (
+                ("context", "context_window"),
+                ("input", "max_input_tokens"),
+                ("output", "max_output_tokens"),
+            )
+            if type(bounds.get(key)) is int and bounds[key] > 0
+        }
+        if limits:
+            model["limits"] = limits
+        cost = record.get("cost", {})
+        if "input" in cost:
+            scaled = {}
+            ok = True
+            long_fields = (
+                ("input", "long_input"),
+                ("output", "long_output"),
+                ("cache_read", "long_cache_read"),
+                ("cache_write", "long_cache_write"),
+                ("reasoning", "long_reasoning"),
+            )
 
-        def is_number(val):
-            return isinstance(val, (int, float)) and not isinstance(val, bool)
+            def is_number(val):
+                return isinstance(val, (int, float)) and not isinstance(val, bool)
 
-        def scale_micro(val):
-            if not is_number(val) or not math.isfinite(val):
+            def scale_micro(val):
+                if not is_number(val) or not math.isfinite(val):
+                    return None
+                dec = Decimal(str(val)) * 1_000_000
+                if dec >= 0 and dec == dec.to_integral_value():
+                    return int(dec)
                 return None
-            dec = Decimal(str(val)) * 1_000_000
-            if dec >= 0 and dec == dec.to_integral_value():
-                return int(dec)
-            return None
 
-        # Process explicit `tiers` before legacy `context_over_200k` regardless of JSON key order.
-        ordered_cost = sorted(
-            cost.items(),
-            key=lambda kv: 0 if kv[0] == "tiers" else (2 if kv[0] == "context_over_200k" else 1),
-        )
-        has_exact_tier = False
-        for k, v in ordered_cost:
-            if k in fields and is_number(v):
-                micro = scale_micro(v)
-                if micro is None:
-                    ok = False
-                    break
-                scaled[k] = micro
-            elif k == "tiers" and isinstance(v, list):
-                ctx_tiers = sorted(
-                    [
-                        t
-                        for t in v
-                        if isinstance(t, dict)
-                        and isinstance(t.get("tier"), dict)
-                        and t["tier"].get("type") == "context"
-                        and type(t["tier"].get("size")) is int
-                        and t["tier"]["size"] > 0
-                    ],
-                    key=lambda t: t["tier"]["size"],
-                )
-                if len(ctx_tiers) == 1:
-                    chosen = ctx_tiers[0]
-                    scaled["long_context_threshold"] = chosen["tier"]["size"]
-                    has_exact_tier = True
-                    for sub_k, dest_k in long_fields:
-                        if sub_k in chosen and is_number(chosen[sub_k]):
-                            micro = scale_micro(chosen[sub_k])
-                            if micro is None:
-                                ok = False
-                                break
-                            scaled[dest_k] = micro
-                    if not ok:
+            # Process explicit `tiers` before legacy `context_over_200k` regardless of JSON key order.
+            ordered_cost = sorted(
+                cost.items(),
+                key=lambda kv: 0 if kv[0] == "tiers" else (2 if kv[0] == "context_over_200k" else 1),
+            )
+            has_exact_tier = False
+            for k, v in ordered_cost:
+                if k in fields and is_number(v):
+                    micro = scale_micro(v)
+                    if micro is None:
+                        ok = False
                         break
-                elif len(ctx_tiers) > 1:
-                    parsed_tiers = []
-                    for chosen in ctx_tiers:
-                        entry = {"threshold": chosen["tier"]["size"]}
-                        for sub_k, _ in long_fields:
+                    scaled[k] = micro
+                elif k == "tiers" and isinstance(v, list):
+                    ctx_tiers = sorted(
+                        [
+                            t
+                            for t in v
+                            if isinstance(t, dict)
+                            and isinstance(t.get("tier"), dict)
+                            and t["tier"].get("type") == "context"
+                            and type(t["tier"].get("size")) is int
+                            and t["tier"]["size"] > 0
+                        ],
+                        key=lambda t: t["tier"]["size"],
+                    )
+                    if len(ctx_tiers) == 1:
+                        chosen = ctx_tiers[0]
+                        scaled["long_context_threshold"] = chosen["tier"]["size"]
+                        has_exact_tier = True
+                        for sub_k, dest_k in long_fields:
                             if sub_k in chosen and is_number(chosen[sub_k]):
                                 micro = scale_micro(chosen[sub_k])
                                 if micro is None:
                                     ok = False
                                     break
-                                entry[sub_k] = micro
+                                scaled[dest_k] = micro
                         if not ok:
                             break
-                        parsed_tiers.append(entry)
-                    if not ok:
-                        break
-                    scaled["tiers"] = parsed_tiers
-                    has_exact_tier = True
-            elif k == "context_over_200k" and isinstance(v, dict):
-                if not has_exact_tier:
-                    scaled["long_context_threshold"] = 200_000
-                    for sub_k, dest_k in long_fields:
-                        if sub_k in v and is_number(v[sub_k]):
-                            micro = scale_micro(v[sub_k])
-                            if micro is None:
-                                ok = False
+                    elif len(ctx_tiers) > 1:
+                        parsed_tiers = []
+                        for chosen in ctx_tiers:
+                            entry = {"threshold": chosen["tier"]["size"]}
+                            for sub_k, _ in long_fields:
+                                if sub_k in chosen and is_number(chosen[sub_k]):
+                                    micro = scale_micro(chosen[sub_k])
+                                    if micro is None:
+                                        ok = False
+                                        break
+                                    entry[sub_k] = micro
+                            if not ok:
                                 break
-                            scaled[dest_k] = micro
-                    if not ok:
-                        break
-            else:
-                ok = False
-                break
-        if ok and scaled:
-            prices[name] = scaled
-(ROOT / "data/pricing.json").write_text(
-    json.dumps(
-        {
-            "source": f"models.dev api.json SHA-256 {sha256(raw_snapshot).hexdigest()}",
-            "models": dict(sorted(prices.items())),
-        },
-        indent=2,
+                            parsed_tiers.append(entry)
+                        if not ok:
+                            break
+                        scaled["tiers"] = parsed_tiers
+                        has_exact_tier = True
+                elif k == "context_over_200k" and isinstance(v, dict):
+                    if not has_exact_tier:
+                        scaled["long_context_threshold"] = 200_000
+                        for sub_k, dest_k in long_fields:
+                            if sub_k in v and is_number(v[sub_k]):
+                                micro = scale_micro(v[sub_k])
+                                if micro is None:
+                                    ok = False
+                                    break
+                                scaled[dest_k] = micro
+                        if not ok:
+                            break
+                else:
+                    print(f"warning: skipping pricing for {name}: unrecognized cost field {k!r}", file=sys.stderr)
+                    ok = False
+                    break
+            if ok and scaled:
+                prices[name] = scaled
+    (ROOT / "data/pricing.json").write_text(
+        json.dumps(
+            {
+                "source": f"models.dev api.json SHA-256 {sha256(raw_snapshot).hexdigest()}",
+                "models": dict(sorted(prices.items())),
+            },
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
     )
-    + "\n",
-    encoding="utf-8",
-)
 
-(ROOT / "data/models.json").write_text(
-    json.dumps(sorted(models.values(), key=lambda m: m["id"]), indent=2) + "\n",
-    encoding="utf-8",
-)
+    (ROOT / "data/models.json").write_text(
+        json.dumps(sorted(models.values(), key=lambda m: m["id"]), indent=2) + "\n",
+        encoding="utf-8",
+    )
+
+
+if __name__ == "__main__":
+    main()

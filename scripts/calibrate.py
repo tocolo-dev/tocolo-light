@@ -8,16 +8,22 @@ from lexcount import Counter, model_info
 
 
 def records(path):
-    for line in path.read_text(encoding="utf-8").splitlines():
+    for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
         if not line.strip():
             continue
         row = json.loads(line)
+        if not isinstance(row, dict) or "text" not in row or "tokens" not in row:
+            raise ValueError(
+                f"{path}:{lineno}: expected JSON object with 'text' and 'tokens' keys"
+            )
         if (
             not isinstance(row["text"], str)
             or type(row["tokens"]) is not int
             or row["tokens"] < 0
         ):
-            raise ValueError("Expected text and a nonnegative integer tokens value")
+            raise ValueError(
+                f"{path}:{lineno}: expected string 'text' and nonnegative integer 'tokens'"
+            )
         yield row
 
 

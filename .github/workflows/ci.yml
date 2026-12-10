@@ -26,7 +26,12 @@ jobs:
       - run: cargo fmt --check && cargo clippy --locked --features cli,ffi,parallel --all-targets -- -D warnings
       - run: RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps --features cli,ffi,parallel
       - run: cargo test --release --locked --features cli,ffi,parallel
-      - run: cargo check --locked --no-default-features --lib
+      - run: |
+          cargo check --locked --no-default-features --lib
+          cargo check --locked --no-default-features --features fs --lib
+          cargo check --locked --no-default-features --features image --lib
+          cargo check --locked --no-default-features --features pdf --lib
+          cargo check --locked --no-default-features --features wav --lib
       - name: Verify local documentation links, manifests, and type stubs
         if: runner.os == 'Linux'
         run: |
@@ -70,13 +75,15 @@ jobs:
           assert cargo_ver == py_ver == node_ver == gem_m.group(1), (
               f"Version drift: Cargo={cargo_ver}, Python={py_ver}, Node={node_ver}, Ruby={gem_m.group(1)}"
           )
-          # 3. Verify Python stub and cache module parse cleanly, and C header copies match.
+          # 3. Verify Python stub and cache module parse cleanly, C header copies match, and Ruby LICENSE matches.
           for py_file in ("bindings/python/lexcount/__init__.pyi", "bindings/python/lexcount/cache.py"):
               ast.parse((root / py_file).read_text(encoding="utf-8"), filename=py_file)
           canonical_h = (root / "bindings/include/lexcount.h").read_bytes()
           for copy_h in ("bindings/go/lexcount.h", "bindings/swift/Sources/CLexcount/lexcount.h"):
               assert (root / copy_h).read_bytes() == canonical_h, f"{copy_h} drifted from bindings/include/lexcount.h"
+          assert (root / "bindings/ruby/LICENSE").read_bytes() == (root / "LICENSE").read_bytes(), "bindings/ruby/LICENSE drifted from LICENSE"
           PY
+          python3 scripts/build_site_data.py && git diff --exit-code site/data.json
           node --check bindings/node/index.js bindings/node/cache.js tests/native_node.mjs tests/wasm.cjs
           cargo package --locked
           cargo test --manifest-path target/package/lexcount-*/Cargo.toml --locked --features cli,ffi,parallel
@@ -101,7 +108,7 @@ jobs:
         if: runner.os != 'Windows'
         run: |
           cargo build --release --locked --features ffi,parallel --lib
-          c++ -std=c++17 -Wall -Wextra -Werror -Ibindings/include -Ibindings/cpp tests/native_cpp.cpp -Ltarget/release -llexcount -Wl,-rpath,$PWD/target/release -o /tmp/test_lexcount_cpp
+          c++ -std=c++17 -Wall -Wextra -Werror -Ibindings/include -Ibindings/cpp tests/native_cpp.cpp -Ltarget/release -llexcount -Wl,-rpath,"$PWD/target/release" -o /tmp/test_lexcount_cpp
           /tmp/test_lexcount_cpp
           LIB_EXT=$([ "$(uname -s)" = "Darwin" ] && echo dylib || echo so)
           LEXCOUNT_LIBRARY="$PWD/target/release/liblexcount.$LIB_EXT" ruby tests/native_ruby.rb
@@ -148,12 +155,25 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
       - run: sudo apt-get update && sudo apt-get install -y binaryen
       - run: RUSTFLAGS="-D warnings" cargo build --profile wasm-release --locked --target wasm32-unknown-unknown --no-default-features --features wasm
-      - run: RUSTFLAGS="-D warnings" cargo check --locked --target wasm32-unknown-unknown --no-default-features --features wasm-slim
-      - run: cargo install --locked wasm-bindgen-cli --version 0.2.130
-      - run: wasm-bindgen target/wasm32-unknown-unknown/wasm-release/lexcount.wasm --target nodejs --out-dir target/wasm-js
-      - run: node tests/wasm.cjs target/wasm-js/lexcount.js
+      - run: RUSTFLAGS="-D warnings" cargo build --profile wasm-release --locked --target wasm32-unknown-unknown --no-default-features --features wasm-slim
+      - name: Install matching wasm-bindgen-cli from Cargo.lock
+        run: |
+          WBG_VER=$(python3 -c 'import tomllib; pkgs = tomllib.loads(open("Cargo.lock", encoding="utf-8").read())["package"]; print(next(p["version"] for p in pkgs if p["name"] == "wasm-bindgen"))')
+          cargo install --locked wasm-bindgen-cli --version "$WBG_VER"
+      - name: Verify full WASM (post-wasm-opt) and slim WASM
+        run: |
+          wasm-bindgen target/wasm32-unknown-unknown/wasm-release/lexcount.wasm --target nodejs --out-dir target/wasm-js-slim
+          node -e "const { Counter } = require('./target/wasm-js-slim/lexcount.js'); const c = new Counter('claude-opus-5-5', false); if (c.textTokens('hello world') <= 0n) process.exit(1); c.free();"
+          cargo build --profile wasm-release --locked --target wasm32-unknown-unknown --no-default-features --features wasm
+          wasm-bindgen target/wasm32-unknown-unknown/wasm-release/lexcount.wasm --target nodejs --out-dir target/wasm-js
+          wasm-opt -Oz --enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext --enable-mutable-globals --enable-reference-types --enable-multivalue target/wasm-js/lexcount_bg.wasm -o target/wasm-js/lexcount_bg.opt.wasm
+          mv target/wasm-js/lexcount_bg.opt.wasm target/wasm-js/lexcount_bg.wasm
+          node tests/wasm.cjs target/wasm-js/lexcount.js
       - run: python3 scripts/package_wasm.py && python3 scripts/package_wasm.py --slim
       - uses: actions/upload-artifact@v4
         with:
@@ -161,9 +181,17 @@ jobs:
           path: dist/lexcount-wasm*.tgz
   asset-parity:
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/cache@v4
+        with:
+          path: .assets
+          key: lexcount-assets-${{ hashFiles('data/artifacts.json') }}
+          restore-keys: lexcount-assets-
       - run: python3 scripts/fetch_tokenizer.py Qwen/Qwen3-8B --cache .assets
       - run: cargo run --locked --release --features cli -- --cache .assets --exact-text text Qwen/Qwen3-8B "hello world"
       - run: cargo test --locked --release --test counts one_provisioned_tokenizer -- --ignored
@@ -209,6 +237,7 @@ jobs:
         env:
           LEXCOUNT_TEST_CACHE: .assets
         run: |
+          set -euo pipefail
           for model in Qwen/Qwen3.5-35B-A3B qwen3.6-35b-a3b qwen3.8-max qwen3.8-flash nvidia/nemotron-3.5-content-safety glm-5.4 deepseek-flash stepfun/step-5 meta/muse-wonder google/gemma-4-E2B-it google/gemma-4-E4B-it google/gemma-4-12B-it google/gemma-4-26B-A4B-it google/gemma-4-31B-it gemini-3.1-pro-preview LiquidAI/LFM3-1.7B LiquidAI/LFM2.5-24B-A2B Qwen/Qwen3.5-0.8B Qwen/Qwen3.5-2B Qwen/Qwen3.5-4B Qwen/Qwen3.5-9B Qwen/Qwen3.5-27B Qwen/Qwen3.5-397B-A17B Qwen/Qwen3.8-27B Qwen/Qwen3.8-Flash-Next; do
             python3 scripts/fetch_tokenizer.py "$model" --cache .assets
           done

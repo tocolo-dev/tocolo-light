@@ -12,12 +12,14 @@ and single-thread:
 from __future__ import annotations
 
 import html
+import json
 import math
 from pathlib import Path
 import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
 ASSETS = ROOT / "docs" / "assets"
+MODEL_COUNT = len(json.loads((ROOT / "data" / "models.json").read_text(encoding="utf-8")))
 
 FONT_SANS = "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif"
 FONT_MONO = "'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace"
@@ -98,7 +100,7 @@ def build_architecture(theme_name: str) -> str:
     )
     out.append(
         f'  <text x="20" y="51" font-family="{FONT_SANS}" font-size="11" fill="{t["muted"]}">'
-        "Offline token counting, UTF-8 byte spans, request budgeting, and cost estimation across 455 open &amp; closed models (zero network calls)</text>"
+        f"Offline token counting, UTF-8 byte spans, request budgeting, and cost estimation across {MODEL_COUNT} open &amp; closed models (zero network calls)</text>"
     )
 
     # Left Column: Inputs (x=20..198, w=178)
@@ -146,7 +148,7 @@ def build_architecture(theme_name: str) -> str:
         f'  <text x="304" y="95" font-family="{FONT_SANS}" font-size="12.5" font-weight="700" fill="{t["text"]}">Exact &amp; Model-Aware Core</text>'
     )
     out.append(
-        f'  <text x="604" y="95" text-anchor="end" font-family="{FONT_MONO}" font-size="10.5" font-weight="700" fill="{t["blue"]}">1–6.9 GB/s</text>'
+        f'  <text x="604" y="95" text-anchor="end" font-family="{FONT_MONO}" font-size="10.5" font-weight="700" fill="{t["blue"]}">0.8–6.9 GB/s</text>'
     )
     p1_lines = [
         "• 100% pure-Rust engines (16 families, 0 CMake): BPE, Metaspace, WordPiece,",
@@ -358,7 +360,7 @@ def build_vs_hf(theme_name: str) -> str:
 
     out.append(
         f'  <text x="20" y="458" font-family="{FONT_SANS}" font-size="9.6" fill="{t["muted"]}">'
-        "Methodology: Lexcount computes exact token counts (usize) without allocating a Vec&lt;u32&gt; token-ID buffer. Hugging Face tokenizers v0.22 has no count-only API,</text>"
+        "Methodology: Lexcount computes exact token counts (u64) without allocating a Vec&lt;u32&gt; token-ID buffer. Hugging Face tokenizers v0.22 has no count-only API,</text>"
     )
     out.append(
         f'  <text x="20" y="473" font-family="{FONT_SANS}" font-size="9.6" fill="{t["muted"]}">'
