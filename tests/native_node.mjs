@@ -342,3 +342,37 @@ assert.throws(() => pooled.textBatch([]), /closed/);
 const haiku=new Counter('claude-haiku-4-5-20251001');
 for(const row of JSON.parse(readFileSync(fixture('anthropic_chat.json')))) assert.equal(haiku.anthropicMessages(row.request).tokens,row.tokens);
 haiku.close();
+
+// Security & Quality Audit Wave 1 & 2 regressions:
+// 1. textBatch must re-verify handle liveness after iterating user-supplied iterables (prevents UAF).
+const reentrant = new Counter('gpt-4o');
+const closingIter = {
+  *[Symbol.iterator]() {
+    yield 'hello';
+    reentrant.close();
+    yield 'world';
+  },
+};
+assert.throws(() => reentrant.textBatch(closingIter), /closed/);
+
+// 2. verifyCache / pruneCache handle known-SHA directories and stale (>1h) .lexcount-tmp-* files.
+const { utimesSync, existsSync } = await import('node:fs');
+const cacheDir2 = join(tmpdir(), `lexcount-node-cache2-${process.pid}`);
+const firstSha = Object.values(allPins)[0].sha256;
+mkdirSync(join(cacheDir2, firstSha), { recursive: true });
+try {
+  writeFileSync(join(cacheDir2, firstSha, 'nested'), 'x');
+  const stale = join(cacheDir2, '.lexcount-tmp-stale');
+  writeFileSync(stale, 'old');
+  const twoHoursAgo = new Date(Date.now() - 7200 * 1000);
+  utimesSync(stale, twoHoursAgo, twoHoursAgo);
+  const fresh = join(cacheDir2, '.lexcount-tmp-fresh');
+  writeFileSync(fresh, 'new');
+  assert.equal(verifyCache(cacheDir2).corrupt_count, 1);
+  assert.equal(pruneCache(cacheDir2).removed_count, 2);
+  assert.equal(existsSync(join(cacheDir2, firstSha)), false);
+  assert.equal(existsSync(stale), false);
+  assert.equal(existsSync(fresh), true);
+} finally {
+  rmSync(cacheDir2, { recursive: true, force: true });
+}

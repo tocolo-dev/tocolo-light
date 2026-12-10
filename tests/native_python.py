@@ -486,3 +486,35 @@ with tempfile.TemporaryDirectory() as cli_cache:
         raise AssertionError("expected non-ASCII bundle digest rejection")
     except ValueError as exc:
         assert "non-ASCII" in str(exc)
+
+# Security & Quality Audit Wave 1 & 2 regressions:
+# 1. weakref.finalize disables atexit so interpreter shutdown never races live worker threads.
+with Counter("gpt-4o") as c_fin:
+    assert c_fin._cleanup.atexit is False
+    with c_fin.stream() as s_fin:
+        assert s_fin._cleanup.atexit is False
+with CounterPool(tempfile.gettempdir()) as p_fin:
+    assert p_fin._cleanup.atexit is False
+
+# 2. cache.verify flags known-SHA directories as corrupt; cache.prune removes them and stale (>1h)
+#    .lexcount-tmp-* files while keeping fresh in-flight staging files untouched.
+import time
+
+_known_sha = next(iter(all_pins.values()))["sha256"]
+with tempfile.TemporaryDirectory() as cache_dir2:
+    cp = Path(cache_dir2)
+    (cp / _known_sha).mkdir()
+    (cp / _known_sha / "nested").write_bytes(b"payload")
+    stale_tmp = cp / ".lexcount-tmp-stale"
+    stale_tmp.write_bytes(b"old")
+    old_ts = time.time() - 7200
+    os.utime(stale_tmp, (old_ts, old_ts))
+    fresh_tmp = cp / ".lexcount-tmp-fresh"
+    fresh_tmp.write_bytes(b"new")
+    v2 = lc_cache.verify(cp)
+    assert v2["corrupt_count"] == 1, v2
+    pr2 = lc_cache.prune(cp)
+    assert pr2["removed_count"] == 2, pr2
+    assert not (cp / _known_sha).exists()
+    assert not stale_tmp.exists()
+    assert fresh_tmp.exists()

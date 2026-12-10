@@ -1144,3 +1144,87 @@ fn marathon_wave_d_cli_subcommand_and_bundle_coverage() {
         .unwrap();
     assert!(!imp_trunc.status.success());
 }
+
+#[test]
+fn security_audit_wave2_cli_hardening_regressions() {
+    let dir = tempfile::tempdir().unwrap();
+
+    // 1. `cache verify` and `cache prune` return deterministically sorted paths.
+    let cache_dir = dir.path().join("cache");
+    std::fs::create_dir(&cache_dir).unwrap();
+    for name in ["z_orphan", "a_orphan", "m_orphan"] {
+        std::fs::write(cache_dir.join(name), b"junk").unwrap();
+    }
+    let verify_out = cmd()
+        .arg("--cache")
+        .arg(&cache_dir)
+        .args(["cache", "verify"])
+        .output()
+        .unwrap();
+    assert!(verify_out.status.success());
+    let vv: Value = serde_json::from_slice(&verify_out.stdout).unwrap();
+    let orphaned: Vec<&str> = vv["orphaned"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_str().unwrap())
+        .collect();
+    let mut sorted = orphaned.clone();
+    sorted.sort();
+    assert_eq!(orphaned, sorted);
+    assert_eq!(orphaned.len(), 3);
+
+    let prune_out = cmd()
+        .arg("--cache")
+        .arg(&cache_dir)
+        .args(["cache", "prune"])
+        .output()
+        .unwrap();
+    assert!(prune_out.status.success());
+    let pv: Value = serde_json::from_slice(&prune_out.stdout).unwrap();
+    let removed: Vec<&str> = pv["removed"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_str().unwrap())
+        .collect();
+    let mut sorted_rm = removed.clone();
+    sorted_rm.sort();
+    assert_eq!(removed, sorted_rm);
+    assert_eq!(removed.len(), 3);
+
+    // 2. `count-dir` handles >2,000 .gitignore rules cleanly (capped) and sanitizes ANSI
+    //    escape sequences in `--table` output.
+    let repo = dir.path().join("repo");
+    std::fs::create_dir(&repo).unwrap();
+    let mut big_ignore = String::new();
+    for i in 0..2_500 {
+        big_ignore.push_str(&format!("ignored_{i}.tmp\n"));
+    }
+    std::fs::write(repo.join(".gitignore"), big_ignore).unwrap();
+    std::fs::write(repo.join("normal.txt"), "hello world").unwrap();
+    #[cfg(unix)]
+    std::fs::write(repo.join("evil\x1b[31m.txt"), "ansi escape test").unwrap();
+
+    let cd_out = cmd()
+        .args(["count-dir", "gpt-4o"])
+        .arg(&repo)
+        .arg("--table")
+        .output()
+        .unwrap();
+    assert!(
+        cd_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&cd_out.stderr)
+    );
+    let table = String::from_utf8(cd_out.stdout).unwrap();
+    assert!(
+        !table.contains('\x1b'),
+        "raw ANSI ESC leaked into --table output: {table:?}"
+    );
+    #[cfg(unix)]
+    assert!(
+        table.contains("\\u{001B}"),
+        "expected escaped ESC marker in --table output: {table:?}"
+    );
+}

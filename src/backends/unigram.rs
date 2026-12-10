@@ -188,6 +188,33 @@ impl HfUnigram {
         if parsed.model.kind.as_deref() != Some("Unigram") {
             return Ok(None);
         }
+        const MAX_UNIGRAM_PIECE_BYTES: usize = 1024;
+        if parsed.model.vocab.is_empty() {
+            return Err(Error::Artifact("empty Unigram vocabulary".into()));
+        }
+        if let Some(uid) = parsed.model.unk_id
+            && (uid as usize) >= parsed.model.vocab.len()
+        {
+            return Err(Error::Artifact(
+                "Unigram unk_id out of vocabulary bounds".into(),
+            ));
+        }
+        let mut min_score = f64::INFINITY;
+        for (piece, s) in &parsed.model.vocab {
+            if piece.len() > MAX_UNIGRAM_PIECE_BYTES {
+                return Err(Error::Artifact(format!(
+                    "Unigram vocab piece exceeds {MAX_UNIGRAM_PIECE_BYTES}-byte safety limit"
+                )));
+            }
+            if !s.is_finite() || s.abs() > 1e100 {
+                return Err(Error::Artifact(
+                    "non-finite or out-of-range Unigram piece score".into(),
+                ));
+            }
+            if *s < min_score {
+                min_score = *s;
+            }
+        }
         if parsed.model.byte_fallback.unwrap_or(false) {
             return Ok(None);
         }
@@ -234,32 +261,6 @@ impl HfUnigram {
             norm_owned.iter().map(|(s, fl)| (s.as_ref(), *fl)).collect();
         let added_raw = AddedMatcher::build(&raw_entries)?;
         let added_normalized = AddedMatcher::build(&norm_entries)?;
-
-        const MAX_UNIGRAM_PIECE_BYTES: usize = 1024;
-        if parsed.model.vocab.is_empty() {
-            return Err(Error::Artifact("empty Unigram vocabulary".into()));
-        }
-        if (unk_id as usize) >= parsed.model.vocab.len() {
-            return Err(Error::Artifact(
-                "Unigram unk_id out of vocabulary bounds".into(),
-            ));
-        }
-        let mut min_score = f64::INFINITY;
-        for (piece, s) in &parsed.model.vocab {
-            if piece.len() > MAX_UNIGRAM_PIECE_BYTES {
-                return Err(Error::Artifact(format!(
-                    "Unigram vocab piece exceeds {MAX_UNIGRAM_PIECE_BYTES}-byte safety limit"
-                )));
-            }
-            if !s.is_finite() || s.abs() > 1e100 {
-                return Err(Error::Artifact(
-                    "non-finite or out-of-range Unigram piece score".into(),
-                ));
-            }
-            if *s < min_score {
-                min_score = *s;
-            }
-        }
         let unk_score = min_score - K_UNK_PENALTY;
         let trie = ByteTrie::build(&parsed.model.vocab)?;
 

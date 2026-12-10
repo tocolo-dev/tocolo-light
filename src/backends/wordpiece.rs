@@ -31,6 +31,24 @@ impl WordPiece {
         if parsed.model.kind.as_deref() != Some("WordPiece") {
             return Ok(None);
         }
+        const MAX_WORDPIECE_WORD_CHARS: usize = 1024;
+        const MAX_WORDPIECE_TOKEN_BYTES: usize = 1024;
+        let max_input_chars_per_word = parsed.model.max_input_chars_per_word.unwrap_or(100);
+        if max_input_chars_per_word > MAX_WORDPIECE_WORD_CHARS {
+            return Err(Error::Artifact(format!(
+                "WordPiece max_input_chars_per_word ({max_input_chars_per_word}) exceeds limit ({MAX_WORDPIECE_WORD_CHARS})"
+            )));
+        }
+        if parsed
+            .model
+            .vocab
+            .keys()
+            .any(|k| k.len() > MAX_WORDPIECE_TOKEN_BYTES)
+        {
+            return Err(Error::Artifact(format!(
+                "WordPiece vocab piece exceeds {MAX_WORDPIECE_TOKEN_BYTES}-byte safety limit"
+            )));
+        }
         let Some(ref norm) = parsed.normalizer else {
             return Ok(None);
         };
@@ -80,24 +98,6 @@ impl WordPiece {
             norm_owned.iter().map(|(s, fl)| (s.as_str(), *fl)).collect();
         let added_raw = AddedMatcher::build(&raw_entries)?;
         let added_normalized = AddedMatcher::build(&norm_entries)?;
-        const MAX_WORDPIECE_WORD_CHARS: usize = 1024;
-        const MAX_WORDPIECE_TOKEN_BYTES: usize = 1024;
-        let max_input_chars_per_word = parsed.model.max_input_chars_per_word.unwrap_or(100);
-        if max_input_chars_per_word > MAX_WORDPIECE_WORD_CHARS {
-            return Err(Error::Artifact(format!(
-                "WordPiece max_input_chars_per_word ({max_input_chars_per_word}) exceeds limit ({MAX_WORDPIECE_WORD_CHARS})"
-            )));
-        }
-        if parsed
-            .model
-            .vocab
-            .keys()
-            .any(|k| k.len() > MAX_WORDPIECE_TOKEN_BYTES)
-        {
-            return Err(Error::Artifact(format!(
-                "WordPiece vocab piece exceeds {MAX_WORDPIECE_TOKEN_BYTES}-byte safety limit"
-            )));
-        }
         let vocab = PieceSet::build(
             parsed
                 .model

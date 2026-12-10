@@ -1224,3 +1224,235 @@ fn wave_a1_adversarial_complexity_overflow_and_tokenizer_bombs() {
             .is_err()
     );
 }
+
+fn zlib_repeated_byte(byte: u8, count: usize) -> Vec<u8> {
+    // Minimal RFC 1950 + RFC 1951 fixed-Huffman stream encoding `byte` followed by
+    // (length=258, distance=1) back-references.
+    struct BitWriter {
+        out: Vec<u8>,
+        cur: u32,
+        bits: u32,
+    }
+    impl BitWriter {
+        fn push_lsb(&mut self, val: u32, n: u32) {
+            self.cur |= val << self.bits;
+            self.bits += n;
+            while self.bits >= 8 {
+                self.out.push((self.cur & 0xff) as u8);
+                self.cur >>= 8;
+                self.bits -= 8;
+            }
+        }
+        fn push_msb(&mut self, val: u32, n: u32) {
+            for i in (0..n).rev() {
+                self.push_lsb((val >> i) & 1, 1);
+            }
+        }
+        fn emit_lit(&mut self, b: u8) {
+            if b <= 143 {
+                self.push_msb(0x30 + u32::from(b), 8);
+            } else {
+                self.push_msb(0x190 + u32::from(b - 144), 9);
+            }
+        }
+        fn finish(mut self) -> Vec<u8> {
+            if self.bits > 0 {
+                self.out.push((self.cur & 0xff) as u8);
+            }
+            self.out
+        }
+    }
+    let mut bw = BitWriter {
+        out: vec![0x78, 0x9c], // zlib header (DEFLATE, 32K window)
+        cur: 0,
+        bits: 0,
+    };
+    bw.push_lsb(1, 1); // BFINAL = 1
+    bw.push_lsb(1, 2); // BTYPE = 01 (fixed Huffman)
+    if count > 0 {
+        bw.emit_lit(byte);
+        let mut rem = count - 1;
+        while rem >= 258 {
+            bw.push_msb(0b1100_0101, 8); // symbol 285 (len 258): 197 = 0xC5 (8 bits)
+            bw.push_msb(0, 5); // distance code 0 (dist 1)
+            rem -= 258;
+        }
+        for _ in 0..rem {
+            bw.emit_lit(byte);
+        }
+    }
+    bw.push_msb(0, 7); // symbol 256 (end of block)
+    let mut out = bw.finish();
+    // Adler-32 checksum of `count` copies of `byte`.
+    let mut s1 = 1u64;
+    let mut s2 = 0u64;
+    for _ in 0..count {
+        s1 = (s1 + u64::from(byte)) % 65521;
+        s2 = (s2 + s1) % 65521;
+    }
+    let adler = ((s2 as u32) << 16) | (s1 as u32);
+    out.extend_from_slice(&adler.to_be_bytes());
+    out
+}
+
+#[test]
+fn security_audit_wave1_to_wave3_dos_and_parser_regressions() {
+    use std::time::Instant;
+
+    // 1. Hostile Replace bomb attached to a ByteLevel BPE model must be rejected both with
+    //    and without `--features hf-tokenizers`.
+    let reps: String = std::iter::repeat_n(
+        r#"{"type":"Replace","pattern":{"String":"a"},"content":"aa"}"#,
+        20,
+    )
+    .collect::<Vec<_>>()
+    .join(",");
+    let bpe_bomb = format!(
+        r#"{{"version":"1.0","normalizer":{{"type":"Sequence","normalizers":[{reps}]}},"pre_tokenizer":{{"type":"ByteLevel","add_prefix_space":false}},"model":{{"type":"BPE","vocab":{{"a":0}},"merges":[]}}}}"#
+    );
+    assert!(
+        Counter::from_tokenizer_bytes(
+            "bpe-replace-bomb",
+            CustomFormat::HuggingFaceJson,
+            bpe_bomb.as_bytes()
+        )
+        .is_err()
+    );
+
+    // 2. Oversized PrecompiledCharsmap (>6 MiB base64) rejected cleanly.
+    let huge_b64 = "A".repeat(7 * 1024 * 1024);
+    let precomp_bomb = format!(
+        r#"{{"version":"1.0","normalizer":{{"type":"Precompiled","precompiled_charsmap":"{huge_b64}"}},"pre_tokenizer":{{"type":"Metaspace","replacement":"▁"}},"model":{{"type":"Unigram","unk_id":0,"vocab":[["<unk>",0.0],["a",-1.0]]}}}}"#
+    );
+    assert!(
+        Counter::from_tokenizer_bytes(
+            "precomp-bomb",
+            CustomFormat::HuggingFaceJson,
+            precomp_bomb.as_bytes()
+        )
+        .is_err()
+    );
+
+    // 3. Catastrophic ReDoS pattern via CustomFormat::Tiktoken finishes fast due to bounded
+    //    backtrack limit and MAX_REGEX_BACKTRACK_ERRORS cap.
+    let redos_tok = Counter::from_tokenizer_bytes(
+        "redos-tiktoken",
+        CustomFormat::Tiktoken {
+            pattern: "(a+)+$".into(),
+        },
+        b"YQ== 0\n",
+    )
+    .unwrap();
+    let redos_input = format!("{}!", "a".repeat(30)).repeat(200);
+    let t0 = Instant::now();
+    let _ = redos_tok.text_tokens(&redos_input);
+    assert!(
+        t0.elapsed().as_secs() < 5,
+        "ReDoS input stalled for {:?}",
+        t0.elapsed()
+    );
+
+    // 4. AddedMatcher lstrip/rstrip whitespace O(N^2) stress completes in milliseconds.
+    let added_json = r#"{"version":"1.0","added_tokens":[{"id":1,"content":"<tok>","lstrip":true,"rstrip":true,"single_word":false,"normalized":false,"special":true}],"pre_tokenizer":{"type":"Metaspace","replacement":"▁","prepend_scheme":"always"},"model":{"type":"BPE","vocab":{"▁":0,"<tok>":1,"x":2},"merges":[]}}"#;
+    let added_c = Counter::from_tokenizer_bytes(
+        "added-lstrip-stress",
+        CustomFormat::HuggingFaceJson,
+        added_json.as_bytes(),
+    )
+    .unwrap();
+    let ws_stress = format!("{}<tok>{}x", " ".repeat(20_000), " ".repeat(20_000));
+    let t1 = Instant::now();
+    assert!(added_c.text_tokens(&ws_stress).unwrap() >= 2);
+    assert!(
+        t1.elapsed().as_secs() < 2,
+        "AddedMatcher lstrip/rstrip took {:?}",
+        t1.elapsed()
+    );
+
+    // 5. Hostile WordPiece and HfUnigram parameters are rejected cleanly.
+    let wp_huge_chars = r###"{"version":"1.0","model":{"type":"WordPiece","unk_token":"[UNK]","continuing_subword_prefix":"##","max_input_chars_per_word":1000000,"vocab":{"[UNK]":0,"a":1}}}"###;
+    assert!(
+        Counter::from_tokenizer_bytes(
+            "wp-huge-chars",
+            CustomFormat::HuggingFaceJson,
+            wp_huge_chars.as_bytes()
+        )
+        .is_err()
+    );
+    let huge_piece = "a".repeat(2048);
+    let wp_huge_piece = format!(
+        r###"{{"version":"1.0","model":{{"type":"WordPiece","unk_token":"[UNK]","continuing_subword_prefix":"##","max_input_chars_per_word":100,"vocab":{{"[UNK]":0,"{huge_piece}":1}}}}}}"###
+    );
+    assert!(
+        Counter::from_tokenizer_bytes(
+            "wp-huge-piece",
+            CustomFormat::HuggingFaceJson,
+            wp_huge_piece.as_bytes()
+        )
+        .is_err()
+    );
+    let uni_empty = r#"{"version":"1.0","model":{"type":"Unigram","unk_id":0,"vocab":[]}}"#;
+    assert!(
+        Counter::from_tokenizer_bytes(
+            "uni-empty",
+            CustomFormat::HuggingFaceJson,
+            uni_empty.as_bytes()
+        )
+        .is_err()
+    );
+    let uni_oob =
+        r#"{"version":"1.0","model":{"type":"Unigram","unk_id":5,"vocab":[["<unk>",0.0]]}}"#;
+    assert!(
+        Counter::from_tokenizer_bytes("uni-oob", CustomFormat::HuggingFaceJson, uni_oob.as_bytes())
+            .is_err()
+    );
+    let uni_huge_score = r#"{"version":"1.0","model":{"type":"Unigram","unk_id":0,"vocab":[["<unk>",0.0],["a",1e200]]}}"#;
+    assert!(
+        Counter::from_tokenizer_bytes(
+            "uni-huge-score",
+            CustomFormat::HuggingFaceJson,
+            uni_huge_score.as_bytes()
+        )
+        .is_err()
+    );
+
+    // 6. PDF shared /Contents FlateDecode decompression bomb (>64 MiB cumulative) is rejected
+    //    cleanly without OOM.
+    let stream_z = zlib_repeated_byte(b' ', 1024 * 1024); // 1 MiB decompressed, ~5 KB compressed
+    let refs = std::iter::repeat_n("4 0 R", 70)
+        .collect::<Vec<_>>()
+        .join(" ");
+    let mut pdf = Vec::new();
+    pdf.extend_from_slice(b"%PDF-1.4\n");
+    let o1 = pdf.len();
+    pdf.extend_from_slice(b"1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n");
+    let o2 = pdf.len();
+    pdf.extend_from_slice(b"2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n");
+    let o3 = pdf.len();
+    pdf.extend_from_slice(
+        format!("3 0 obj << /Type /Page /Parent 2 0 R /Contents [{refs}] >> endobj\n").as_bytes(),
+    );
+    let o4 = pdf.len();
+    pdf.extend_from_slice(
+        format!(
+            "4 0 obj << /Filter /FlateDecode /Length {} >>\nstream\n",
+            stream_z.len()
+        )
+        .as_bytes(),
+    );
+    pdf.extend_from_slice(&stream_z);
+    pdf.extend_from_slice(b"\nendstream\nendobj\n");
+    let xref = pdf.len();
+    pdf.extend_from_slice(
+        format!(
+            "xref\n0 5\n0000000000 65535 f \n{o1:010} 00000 n \n{o2:010} 00000 n \n{o3:010} 00000 n \n{o4:010} 00000 n \ntrailer << /Size 5 /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n"
+        )
+        .as_bytes(),
+    );
+    let gpt = Counter::new("gpt-4o", Options::default()).unwrap();
+    let pdf_err = gpt.pdf_bytes(&pdf).unwrap_err();
+    assert!(
+        pdf_err.to_string().contains("decompressed") || pdf_err.to_string().contains("64 MiB"),
+        "expected PDF decompression budget error, got: {pdf_err}"
+    );
+}

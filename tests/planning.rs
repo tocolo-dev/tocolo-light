@@ -3382,3 +3382,280 @@ fn marathon_wave_d_stream_media_custom_and_calibration_coverage() {
             .is_err()
     );
 }
+
+#[test]
+fn security_audit_wave1_to_wave3_api_trim_and_halo_regressions() {
+    use lexcount::request::openai::{ChatMessage, ChatRequest, ResponsesRequest};
+    use lexcount::{
+        AnthropicMessages, AudioDirection, Backend, Batch, BatchOrder, BatchPlanner, Calibration,
+        ChunkBoundary, ChunkOptions, CompareOptions, ContentPart, ContextCheck, ContextTier,
+        CostEstimate, CustomFormat, Detail, Error, GeminiRequest, Message, ModelComparison,
+        ModelLimits, Options, PdfCount, PriceSheet, Quality, Request, RequestProfile, Role,
+        SampleOptions, SampledContextCheck, SectionProfile, SpecialTokens, ToolCall,
+        ToolDefinition, TrimOptions, TrimStrategy, Usage, compare_text,
+    };
+    use std::collections::HashSet;
+
+    let gpt = Counter::new("gpt-4o", Options::default()).unwrap();
+
+    // 1. Wave 1: trim_request with empty Text part + non-Text part + long Text part must never
+    //    panic on stale indices after Vec::retain during truncate_last.
+    let tricky_req = Request {
+        system: None,
+        messages: vec![Message {
+            role: Role::User,
+            content: vec![
+                ContentPart::Text { text: "foo".into() },
+                ContentPart::ImageDimensions {
+                    width: 64,
+                    height: 64,
+                    detail: Detail::Low,
+                },
+                ContentPart::Text { text: "".into() },
+                ContentPart::Text { text: "bar".into() },
+                ContentPart::Text {
+                    text: "extra token text ".repeat(200),
+                },
+            ],
+            ..Default::default()
+        }],
+        tools: Vec::new(),
+        response_format: None,
+    };
+    let trimmed = gpt
+        .trim_request(
+            &tricky_req,
+            TrimOptions {
+                max_tokens: 100,
+                reserved_output: 0,
+                truncate_last: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert!(trimmed.truncated_last);
+    assert!(trimmed.count.total <= 100);
+
+    // 2. Wave 1: estimate_file_sampled matches estimate_sampled bit-for-bit across 4-byte UTF-8
+    //    characters landing right on the 32-byte left-halo boundary.
+    let mut utf8_doc = String::new();
+    for i in 0..4_000 {
+        utf8_doc.push_str("alpha beta 🧪 café 南山 ");
+        if i % 7 == 0 {
+            utf8_doc.push_str("🧪🧪🧪\n");
+        }
+    }
+    let tmp = tempfile::NamedTempFile::new().unwrap();
+    std::fs::write(tmp.path(), utf8_doc.as_bytes()).unwrap();
+    let opts = SampleOptions {
+        max_relative_error: 0.02,
+        min_strata: 16,
+        max_strata: 64,
+        ..Default::default()
+    };
+    let in_mem = gpt.estimate_sampled(&utf8_doc, opts).unwrap();
+    let on_disk = gpt.estimate_file_sampled(tmp.path(), opts).unwrap();
+    assert_eq!(in_mem.tokens, on_disk.tokens);
+    assert_eq!(in_mem.lower_bound_95, on_disk.lower_bound_95);
+    assert_eq!(in_mem.upper_bound_95, on_disk.upper_bound_95);
+    assert_eq!(in_mem.sampled_bytes, on_disk.sampled_bytes);
+
+    // 3. Wave 3: Deserialize roundtrip on all 8 newly-Deserializable output structs + total_trillionths().
+    let cost = gpt
+        .estimate_cost(
+            &Usage {
+                input: 1_000,
+                output: 250,
+                ..Default::default()
+            },
+            Some(PriceSheet::bundled()),
+        )
+        .unwrap();
+    let cost_rt: CostEstimate =
+        serde_json::from_str(&serde_json::to_string(&cost).unwrap()).unwrap();
+    assert_eq!(cost, cost_rt);
+    assert_eq!(
+        cost_rt.total_trillionths(),
+        cost_rt.total_trillionths_usd.parse::<u128>().unwrap()
+    );
+
+    let ctx = gpt.check_context(100, 50).unwrap();
+    let ctx_rt: ContextCheck = serde_json::from_str(&serde_json::to_string(&ctx).unwrap()).unwrap();
+    assert_eq!(ctx, ctx_rt);
+
+    let batches = BatchPlanner {
+        max_tokens: 100,
+        max_items: 4,
+        overhead_tokens: 0,
+    }
+    .plan(&[10, 20], BatchOrder::Input)
+    .unwrap();
+    let batch_rt: Vec<Batch> =
+        serde_json::from_str(&serde_json::to_string(&batches).unwrap()).unwrap();
+    assert_eq!(batches, batch_rt);
+
+    let cmp = compare_text(
+        std::slice::from_ref(&gpt),
+        "hello world",
+        CompareOptions::default(),
+    )
+    .unwrap();
+    let cmp_rt: Vec<ModelComparison> =
+        serde_json::from_str(&serde_json::to_string(&cmp).unwrap()).unwrap();
+    assert_eq!(cmp, cmp_rt);
+
+    let sctx = gpt
+        .check_context_sampled("hello world", 10, None, SampleOptions::default())
+        .unwrap();
+    let sctx_rt: SampledContextCheck =
+        serde_json::from_str(&serde_json::to_string(&sctx).unwrap()).unwrap();
+    assert_eq!(sctx, sctx_rt);
+
+    let prof = gpt
+        .profile_request(
+            &Request {
+                system: Some(vec![ContentPart::Text {
+                    text: "Be concise.".into(),
+                }]),
+                messages: vec![Message::text(Role::User, "Hello")],
+                tools: Vec::new(),
+                response_format: None,
+            },
+            Some(PriceSheet::bundled()),
+        )
+        .unwrap();
+    let prof_rt: RequestProfile =
+        serde_json::from_str(&serde_json::to_string(&prof).unwrap()).unwrap();
+    assert_eq!(prof, prof_rt);
+    let sec_rt: SectionProfile =
+        serde_json::from_str(&serde_json::to_string(&prof.sections[0]).unwrap()).unwrap();
+    assert_eq!(prof.sections[0], sec_rt);
+
+    let pdf_bytes = include_bytes!("fixtures/two-pages.pdf");
+    let pdf = gpt.pdf_bytes(pdf_bytes).unwrap();
+    let pdf_rt: PdfCount = serde_json::from_str(&serde_json::to_string(&pdf).unwrap()).unwrap();
+    assert_eq!(pdf, pdf_rt);
+
+    // 4. Wave 3: Default, Hash, Copy, Display, Clone/PartialEq, Gemini thought/videoMetadata,
+    //    image_file IO error, and Error::Unsupported display wording.
+    assert_eq!(ChatRequest::default(), ChatRequest::default());
+    assert_eq!(ChatMessage::default(), ChatMessage::default());
+    assert_eq!(ResponsesRequest::default(), ResponsesRequest::default());
+    assert_eq!(Message::default().role, Role::User);
+    assert_eq!(ToolCall::default().name, "");
+    assert_eq!(ToolDefinition::default().name, "");
+    assert_eq!(Role::Developer.to_string(), "developer");
+    assert_eq!(AudioDirection::Output.to_string(), "output");
+
+    let u1 = Usage {
+        input: 42,
+        ..Default::default()
+    };
+    let u2 = u1; // Copy
+    assert_eq!(u1, u2);
+    let t1 = ContextTier {
+        threshold: 1000,
+        ..Default::default()
+    };
+    let t2 = t1; // Copy
+    assert_eq!(t1, t2);
+
+    let mut hs_q = HashSet::new();
+    hs_q.insert(Quality::Exact);
+    let mut hs_s = HashSet::new();
+    hs_s.insert(SpecialTokens::OrdinaryOnly);
+    let mut hs_cf = HashSet::new();
+    hs_cf.insert(CustomFormat::HuggingFaceJson);
+    let mut hs_b = HashSet::new();
+    hs_b.insert(Backend::O200kBase);
+    let mut hs_d = HashSet::new();
+    hs_d.insert(Detail::High);
+    let mut hs_r = HashSet::new();
+    hs_r.insert(Role::Assistant);
+    let mut hs_cb = HashSet::new();
+    hs_cb.insert(ChunkBoundary::Paragraph);
+    let mut hs_ts = HashSet::new();
+    hs_ts.insert(TrimStrategy::KeepFirstAndLast);
+    let mut hs_ad = HashSet::new();
+    hs_ad.insert(AudioDirection::Input);
+    let mut hs_opt = HashSet::new();
+    hs_opt.insert(Options::default());
+    let mut hs_lim = HashSet::new();
+    hs_lim.insert(ModelLimits::default());
+    let mut hs_co = HashSet::new();
+    hs_co.insert(ChunkOptions::default());
+    let mut hs_bp = HashSet::new();
+    hs_bp.insert(BatchPlanner {
+        max_tokens: 10,
+        max_items: 1,
+        overhead_tokens: 0,
+    });
+    let mut hs_to = HashSet::new();
+    hs_to.insert(TrimOptions::default());
+    let mut hs_u = HashSet::new();
+    hs_u.insert(u1);
+    let mut hs_cal = HashSet::new();
+    hs_cal.insert(Calibration {
+        model: "m".into(),
+        method: "p".into(),
+        observed_tokens: 1,
+        proxy_tokens: 1,
+    });
+    assert_eq!(
+        hs_q.len()
+            + hs_s.len()
+            + hs_cf.len()
+            + hs_b.len()
+            + hs_d.len()
+            + hs_r.len()
+            + hs_cb.len()
+            + hs_ts.len()
+            + hs_ad.len()
+            + hs_opt.len()
+            + hs_lim.len()
+            + hs_co.len()
+            + hs_bp.len()
+            + hs_to.len()
+            + hs_u.len()
+            + hs_cal.len(),
+        16
+    );
+
+    let anth: AnthropicMessages =
+        serde_json::from_str(r#"{"messages":[{"role":"user","content":"hi"}]}"#).unwrap();
+    assert_eq!(anth.clone(), anth);
+
+    let gem: GeminiRequest = serde_json::from_str(
+        r#"{"contents":[{"role":"model","parts":[{"text":"let me think","thought":true},{"text":"answer"}]},{"role":"user","parts":[{"text":"hi","videoMetadata":{"startOffset":"0s","endOffset":"2s"}}]}]}"#,
+    )
+    .unwrap();
+    assert_eq!(gem.clone(), gem);
+    let gem_canon = gem.to_canonical().unwrap();
+    assert_eq!(
+        gem_canon.messages[0].reasoning_content.as_deref(),
+        Some("let me think")
+    );
+    assert_eq!(gem_canon.messages[0].content.len(), 1);
+    let gem_c = Counter::new("gemini-2.5-pro", Options::default()).unwrap();
+    // Gemini with o200k proxy rejects gemini_request_detailed without artifact, so verify canonical count works
+    let gem_cnt = gem_c.count_request(&gem_canon).unwrap();
+    assert!(gem_cnt.total > 0);
+
+    // image_file missing path surfaces Error::Io (not Error::Invalid).
+    let io_err = gpt
+        .image_file("/nonexistent-lexcount-path-12345.png", Detail::Auto)
+        .unwrap_err();
+    assert!(
+        matches!(io_err, Error::Io(_)),
+        "expected Error::Io, got {io_err:?}"
+    );
+
+    // Error::Unsupported display starts with "unsupported: " and AudioDirection uses lowercase Display.
+    let unsup = gpt
+        .audio(16_000, 16_000, AudioDirection::Input)
+        .unwrap_err();
+    assert!(
+        unsup.to_string().starts_with("unsupported: input audio"),
+        "unexpected unsupported display: {unsup}"
+    );
+}
