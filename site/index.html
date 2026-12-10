@@ -3,14 +3,21 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'" />
+  <meta name="referrer" content="no-referrer" />
+  <meta name="color-scheme" content="dark light" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'" />
   <title>Lexcount — Offline, Model-Aware Token Counting at Multi-GB/s</title>
   <meta name="description" content="MIT-licensed pure-Rust library for offline token counting, exact UTF-8 byte spans, request profiling, budgeting, and cost estimation across 10 targets and 455 models." />
+  <meta property="og:title" content="Lexcount — Offline, Model-Aware Token Counting at Multi-GB/s" />
+  <meta property="og:description" content="MIT-licensed pure-Rust library for offline token counting, exact UTF-8 byte spans, request profiling, budgeting, and cost estimation across 10 targets and 455 models." />
+  <meta property="og:type" content="website" />
+  <meta name="twitter:card" content="summary" />
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28'%3E%3Crect width='28' height='28' rx='7' fill='%230b0e14'/%3E%3Cpath d='M8 8h4v12h8' fill='none' stroke='%2338bdf8' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='19' cy='10' r='2.4' fill='%2334d399'/%3E%3C/svg%3E" />
   <script src="./theme.js"></script>
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
+  <a class="skip-link" href="#top">Skip to main content</a>
   <header class="site-header">
     <div class="container header-inner">
       <a href="#top" class="brand" aria-label="Lexcount home">
@@ -32,7 +39,7 @@
         <span class="offline-pill" title="Counting runs 100% locally in WebAssembly with zero network calls">
           <span class="dot"></span> 0 network calls
         </span>
-        <button id="theme-toggle" class="icon-btn" type="button" aria-label="Toggle light and dark theme" title="Toggle theme">
+        <button id="theme-toggle" class="icon-btn" type="button" aria-label="Toggle light and dark theme" aria-pressed="false" title="Toggle theme">
           <span id="theme-icon" aria-hidden="true">&#9728;</span>
         </button>
       </div>
@@ -155,10 +162,10 @@
           <div class="split-editor">
             <div class="pane">
               <div class="pane-head">
-                <span>Input Text</span>
+                <label for="pg-input">Input Text</label>
                 <span class="pane-meta" id="input-meta">0 chars &middot; 0 UTF-8 bytes</span>
               </div>
-              <textarea id="pg-input" spellcheck="false" rows="10" aria-label="Text to tokenize">fn count_tokens(input: &amp;str) -&gt; u64 {
+              <textarea id="pg-input" spellcheck="false" rows="10">fn count_tokens(input: &amp;str) -&gt; u64 {
     // Offline UTF-8 tokenization across Rust, Python, Node, and WASM.
     let label = "Lexcount: 日本語 &amp; Français 🚀";
     input.len() as u64 + label.len() as u64
@@ -169,15 +176,15 @@ Hello world! Token boundaries match exact UTF-8 byte spans.</textarea>
             <div class="pane">
               <div class="pane-head">
                 <span>Token Spans Visualizer</span>
-                <span class="pane-meta" id="spans-meta" aria-live="polite">Hover any token for byte offsets</span>
+                <span class="pane-meta" id="spans-meta" aria-live="polite">Hover or arrow through tokens for byte offsets</span>
               </div>
-              <div id="pg-spans" class="spans-box"></div>
+              <div id="pg-spans" class="spans-box" role="list" aria-label="Token spans"></div>
             </div>
           </div>
 
           <div class="subpanel">
             <div class="subpanel-head">
-              <h3>Multi-Model Cost &amp; Fit Comparison (Live WASM)</h3>
+              <h3 id="cmp-heading">Multi-Model Cost &amp; Fit Comparison (Live WASM)</h3>
               <div class="compare-controls">
                 <label class="inline-field">
                   Assumed output tokens
@@ -193,17 +200,17 @@ Hello world! Token boundaries match exact UTF-8 byte spans.</textarea>
                 </label>
               </div>
             </div>
-            <div class="table-wrap">
-              <table class="data-table" id="cmp-table">
+            <div class="table-wrap" tabindex="0" role="region" aria-labelledby="cmp-heading">
+              <table class="data-table" id="cmp-table" aria-labelledby="cmp-heading">
                 <thead>
                   <tr>
-                    <th>Model</th>
-                    <th>Provider</th>
-                    <th class="num">Input Tokens</th>
-                    <th>Quality</th>
-                    <th>Method</th>
-                    <th class="num">Context</th>
-                    <th class="num">Est. Total USD</th>
+                    <th scope="col">Model</th>
+                    <th scope="col">Provider</th>
+                    <th scope="col" class="num">Input Tokens</th>
+                    <th scope="col">Quality</th>
+                    <th scope="col">Method</th>
+                    <th scope="col" class="num">Context</th>
+                    <th scope="col" class="num">Est. Total USD</th>
                   </tr>
                 </thead>
                 <tbody id="cmp-tbody">
@@ -223,7 +230,7 @@ Hello world! Token boundaries match exact UTF-8 byte spans.</textarea>
               </div>
               <button id="run-1mb-btn" type="button" class="btn btn-primary" disabled>Run 1 MB WASM Benchmark</button>
             </div>
-            <div id="bench-1mb-out" class="bench-result-grid hidden"></div>
+            <div id="bench-1mb-out" class="bench-result-grid hidden" aria-live="polite"></div>
           </div>
         </div>
       </div>
@@ -256,17 +263,17 @@ Hello world! Token boundaries match exact UTF-8 byte spans.</textarea>
         <div class="honesty-grid">
           <div class="panel honesty-card">
             <span class="badge badge-exact">exact</span>
-            <h4>Verified Exact Tokenizers</h4>
+            <h3>Verified Exact Tokenizers</h3>
             <p class="muted">Bundled OpenAI <code>o200k_base</code> / <code>cl100k_base</code> and all 185 SHA-256-pinned open-weight checkpoints. Setting <code>exact_text: true</code> enforces this guarantee and rejects any fallback.</p>
           </div>
           <div class="panel honesty-card">
             <span class="badge badge-formula">formula</span>
-            <h4>Deterministic Multimodal Rules</h4>
+            <h3>Deterministic Multimodal Rules</h3>
             <p class="muted">Published provider image-tiling, audio-frame, and PDF visual-allowance formulas probed straight from headers without decoding pixels or PCM waveforms.</p>
           </div>
           <div class="panel honesty-card">
             <span class="badge badge-estimate">estimate</span>
-            <h4>Honest Closed-Model &amp; Sampled Estimates</h4>
+            <h3>Honest Closed-Model &amp; Sampled Estimates</h3>
             <p class="muted">Reconstructed DFAs (Claude), dated-snapshot fallbacks, and confidence-bounded stratified sampling (<code>lower_bound_95</code>..<code>upper_bound_95</code>) are always labeled explicitly.</p>
           </div>
         </div>
@@ -277,7 +284,7 @@ Hello world! Token boundaries match exact UTF-8 byte spans.</textarea>
       <div class="container">
         <div class="section-head">
           <div>
-            <h2>Searchable Model &amp; Pricing Explorer</h2>
+            <h2 id="models-heading">Searchable Model &amp; Pricing Explorer</h2>
             <p class="section-sub">
               Generated directly from <code>data/models.json</code>, <code>data/pricing.json</code>, and <code>data/artifacts.json</code>.
             </p>
@@ -302,18 +309,18 @@ Hello world! Token boundaries match exact UTF-8 byte spans.</textarea>
             <button type="button" class="chip-btn" data-filter="tiered" aria-pressed="false">Long-Context Tiered</button>
           </div>
 
-          <div class="table-wrap">
-            <table class="data-table">
+          <div class="table-wrap" tabindex="0" role="region" aria-labelledby="models-heading">
+            <table class="data-table" aria-labelledby="models-heading">
               <thead>
                 <tr>
-                  <th>Model ID</th>
-                  <th>Provider</th>
-                  <th>Task</th>
-                  <th class="num">Context</th>
-                  <th>Modalities</th>
-                  <th class="num">Input $/1M</th>
-                  <th class="num">Output $/1M</th>
-                  <th>Backend</th>
+                  <th scope="col">Model ID</th>
+                  <th scope="col">Provider</th>
+                  <th scope="col">Task</th>
+                  <th scope="col" class="num">Context</th>
+                  <th scope="col">Modalities</th>
+                  <th scope="col" class="num">Input $/1M</th>
+                  <th scope="col" class="num">Output $/1M</th>
+                  <th scope="col">Backend</th>
                 </tr>
               </thead>
               <tbody id="cat-tbody"></tbody>
@@ -341,8 +348,9 @@ Hello world! Token boundaries match exact UTF-8 byte spans.</textarea>
             <div class="code-toolbar">
               <span id="code-caption" class="muted small"></span>
               <button id="copy-code" type="button" class="btn btn-ghost btn-sm">Copy</button>
+              <span id="copy-status" class="sr-only" aria-live="polite"></span>
             </div>
-            <pre class="code-block"><code id="code-content"></code></pre>
+            <pre class="code-block" tabindex="0" role="region" aria-label="Quickstart code snippet"><code id="code-content"></code></pre>
           </div>
         </div>
       </div>

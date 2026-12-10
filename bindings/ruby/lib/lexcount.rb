@@ -97,8 +97,12 @@ module Lexcount
              when /mswin|mingw|cygwin/ then "lexcount.dll"
              else "liblexcount.so"
              end
-      local = File.expand_path("../../../target/release/#{name}", __dir__)
-      File.exist?(local) ? local : name
+      repo_root = File.expand_path("../../..", __dir__)
+      if File.exist?(File.join(repo_root, "Cargo.toml"))
+        local = File.join(repo_root, "target", "release", name)
+        return local if File.exist?(local)
+      end
+      name
     end
 
     def self.read_json(api, ptr)

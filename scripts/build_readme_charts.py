@@ -38,7 +38,7 @@ THEMES = {
         "blue_soft": "#ddf4ff",
         "blue_border": "#54aeff",
         "blue_dark": "#0550ae",
-        "teal": "#0e8a6d",
+        "teal": "#0a6c55",
         "teal_soft": "#dafbe1",
         "teal_border": "#4ac26b",
         "purple": "#8250df",
@@ -46,6 +46,7 @@ THEMES = {
         "purple_border": "#c297ff",
         "gray_bar": "#9aa4b2",
         "pill_bg": "#ffffff",
+        "badge_fg": "#ffffff",
     },
     "dark": {
         "bg": "#0d1117",
@@ -68,6 +69,7 @@ THEMES = {
         "purple_border": "#8957e5",
         "gray_bar": "#6e7681",
         "pill_bg": "#0d1117",
+        "badge_fg": "#0d1117",
     },
 }
 
@@ -76,22 +78,48 @@ def esc(text: str) -> str:
     return html.escape(text, quote=True)
 
 
-def svg_header(width: int, height: int, title: str, t: dict[str, str]) -> list[str]:
-    return [
-        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {height}" width="{width}" height="{height}" role="img" aria-label="{esc(title)}">',
+def svg_header(
+    width: int,
+    height: int,
+    title: str,
+    desc: str,
+    desc_id: str,
+    t: dict[str, str],
+    *,
+    include_markers: bool = False,
+) -> list[str]:
+    lines = [
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {height}" width="{width}" height="{height}" role="img" aria-label="{esc(title)}" aria-describedby="{esc(desc_id)}">',
         f"  <title>{esc(title)}</title>",
-        "  <defs>",
-        f'    <marker id="arrow-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="{t["blue"]}"/></marker>',
-        f'    <marker id="arrow-teal" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="{t["teal"]}"/></marker>',
-        "  </defs>",
-        f'  <rect x="0.5" y="0.5" width="{width - 1}" height="{height - 1}" rx="12" fill="{t["bg"]}" stroke="{t["card_border"]}"/>',
+        f'  <desc id="{esc(desc_id)}">{esc(desc)}</desc>',
     ]
+    if include_markers:
+        lines.extend(
+            [
+                "  <defs>",
+                f'    <marker id="arrow-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="{t["blue"]}"/></marker>',
+                f'    <marker id="arrow-teal" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="{t["teal"]}"/></marker>',
+                "  </defs>",
+            ]
+        )
+    lines.append(
+        f'  <rect x="0.5" y="0.5" width="{width - 1}" height="{height - 1}" rx="12" fill="{t["bg"]}" stroke="{t["card_border"]}"/>'
+    )
+    return lines
 
 
 def build_architecture(theme_name: str) -> str:
     t = THEMES[theme_name]
     w, h = 860, 386
-    out = svg_header(w, h, "Lexcount Dual-Path Architecture", t)
+    out = svg_header(
+        w,
+        h,
+        "Lexcount Dual-Path Architecture",
+        f"Diagram showing Lexcount's pure-Rust core routing raw text, structured API requests, multimodal assets, and multi-GB files through Path 1 (0.8-6.9 GB/s exact engines across {MODEL_COUNT} models) or Path 2 (83-337 GB/s <1% stratified sampling) into counts, spans, chunking, profiling, and cost outputs across 10 language targets.",
+        f"desc-arch-{theme_name}",
+        t,
+        include_markers=True,
+    )
 
     # Header
     out.append(
@@ -142,7 +170,7 @@ def build_architecture(theme_name: str) -> str:
     )
     out.append(f'  <rect x="242" y="82" width="54" height="18" rx="4" fill="{t["blue"]}"/>')
     out.append(
-        f'  <text x="269" y="94.5" text-anchor="middle" font-family="{FONT_SANS}" font-size="9" font-weight="700" fill="#ffffff">PATH 1</text>'
+        f'  <text x="269" y="94.5" text-anchor="middle" font-family="{FONT_SANS}" font-size="9" font-weight="700" fill="{t["badge_fg"]}">PATH 1</text>'
     )
     out.append(
         f'  <text x="304" y="95" font-family="{FONT_SANS}" font-size="12.5" font-weight="700" fill="{t["text"]}">Exact &amp; Model-Aware Core</text>'
@@ -151,14 +179,14 @@ def build_architecture(theme_name: str) -> str:
         f'  <text x="604" y="95" text-anchor="end" font-family="{FONT_MONO}" font-size="10.5" font-weight="700" fill="{t["blue"]}">0.8–6.9 GB/s</text>'
     )
     p1_lines = [
-        "• 100% pure-Rust engines (16 families, 0 CMake): BPE, Metaspace, WordPiece,",
-        "  Unigram Viterbi, SentencePiece, Tekken, Claude DFA, Gemini 4, Grok, Inkling",
-        "• Explicit Quality (exact / formula / estimate) &amp; SHA-256 pinned artifacts",
-        "• Core-adaptive intra-doc parallelism + O(N) streaming &amp; exact token_spans",
+        (242, "• 100% pure-Rust engines (16 families, 0 CMake): BPE, Metaspace, WordPiece,"),
+        (249, "Unigram Viterbi, SentencePiece, Tekken, Claude DFA, Gemini 4, Grok, Inkling"),
+        (242, "• Explicit Quality (exact / formula / estimate) &amp; SHA-256 pinned artifacts"),
+        (242, "• Core-adaptive intra-doc parallelism + O(N) streaming &amp; exact token_spans"),
     ]
-    for idx, line in enumerate(p1_lines):
+    for idx, (lx_pos, line) in enumerate(p1_lines):
         out.append(
-            f'  <text x="242" y="{115 + idx * 14.5:.1f}" font-family="{FONT_SANS}" font-size="9.8" fill="{t["text"]}">{line}</text>'
+            f'  <text x="{lx_pos}" y="{115 + idx * 14.5:.1f}" font-family="{FONT_SANS}" font-size="9.8" fill="{t["text"]}">{line}</text>'
         )
 
     # Center-Bottom: Path 2 (x=230..616, w=386)
@@ -167,7 +195,7 @@ def build_architecture(theme_name: str) -> str:
     )
     out.append(f'  <rect x="242" y="202" width="54" height="18" rx="4" fill="{t["teal"]}"/>')
     out.append(
-        f'  <text x="269" y="214.5" text-anchor="middle" font-family="{FONT_SANS}" font-size="9" font-weight="700" fill="#ffffff">PATH 2</text>'
+        f'  <text x="269" y="214.5" text-anchor="middle" font-family="{FONT_SANS}" font-size="9" font-weight="700" fill="{t["badge_fg"]}">PATH 2</text>'
     )
     out.append(
         f'  <text x="304" y="215" font-family="{FONT_SANS}" font-size="12.5" font-weight="700" fill="{t["text"]}">&lt;1% Stratified Sampling Core</text>'
@@ -247,7 +275,14 @@ def build_vs_hf(theme_name: str) -> str:
     """Two-panel chart comparing Lexcount Pure-Rust Exact vs HF tokenizers 0.22."""
     t = THEMES[theme_name]
     w, h = 860, 492
-    out = svg_header(w, h, "Lexcount Pure-Rust Exact vs Hugging Face tokenizers 0.22", t)
+    out = svg_header(
+        w,
+        h,
+        "Lexcount Pure-Rust Exact vs Hugging Face tokenizers 0.22",
+        "Bar charts on Apple M5 Max comparing Lexcount pure-Rust exact token counting against Hugging Face tokenizers 0.22 across Llama-3.3-70B, Qwen3.8-27B, gemma-4-12B-it, DeepSeek-V4.1, bge-large-en-v1.5, and bge-m3 on 1 MB single documents (0.42-2.50 GB/s vs 0.008-0.014 GB/s) and 1,024-doc multi-threaded batches (0.22-0.45 ms vs 1.00-5.91 ms).",
+        f"desc-vs-hf-{theme_name}",
+        t,
+    )
 
     out.append(
         f'  <text x="20" y="32" font-family="{FONT_SANS}" font-size="15.5" font-weight="700" fill="{t["text"]}">'
@@ -363,8 +398,8 @@ def build_vs_hf(theme_name: str) -> str:
         "Methodology: Lexcount computes exact token counts (u64) without allocating a Vec&lt;u32&gt; token-ID buffer. Hugging Face tokenizers v0.22 has no count-only API,</text>"
     )
     out.append(
-        f'  <text x="20" y="473" font-family="{FONT_SANS}" font-size="9.6" fill="{t["muted"]}">'
-        "so encode_fast / encode_batch_fast materialize full IDs (skipping offsets). Reproduce: cargo run --release --features parallel,hf-tokenizers --example bench_suite</text>"
+        f'  <text x="20" y="473" font-family="{FONT_SANS}" font-size="9.2" fill="{t["muted"]}">'
+        "so encode_fast / encode_batch_fast materialize full IDs (skipping offsets). Reproduce: LEXCOUNT_TEST_CACHE=... LEXCOUNT_BENCH_EXTENDED=1 cargo run --release --locked --features parallel,hf-tokenizers --example bench_suite</text>"
     )
     out.append("</svg>")
     return "\n".join(out) + "\n"
@@ -374,7 +409,14 @@ def build_dual_path(theme_name: str) -> str:
     """Two-panel chart: Top = 11-engine Exact (18c vs 1c), Bottom = Dual-Path Sampling (log scale)."""
     t = THEMES[theme_name]
     w, h = 860, 616
-    out = svg_header(w, h, "Lexcount Multi-Engine Exact and Dual-Path Sampling Throughput", t)
+    out = svg_header(
+        w,
+        h,
+        "Lexcount Multi-Engine Exact and Dual-Path Sampling Throughput",
+        "Two-panel throughput chart on Apple M5 Max (18 cores) showing 11 pure-Rust exact engines from 0.82 to 6.91 GB/s on 16 MB ASCII documents, and log-scale dual-path sampling comparing exact counting against 83.5-336.9 GB/s in-memory estimate_sampled and 141.9-311.1 GB/s 512 MB disk pread estimate_file_sampled.",
+        f"desc-dual-{theme_name}",
+        t,
+    )
 
     out.append(
         f'  <text x="20" y="32" font-family="{FONT_SANS}" font-size="15.5" font-weight="700" fill="{t["text"]}">'
@@ -488,11 +530,13 @@ def build_dual_path(theme_name: str) -> str:
         out.append(f'  <rect x="{sbx}" y="{y}" width="{w_ex:.1f}" height="5.5" rx="2" fill="{t["blue"]}"/>')
         out.append(f'  <rect x="{sbx}" y="{y + 6.5}" width="{w_sa:.1f}" height="5.5" rx="2" fill="{t["teal"]}"/>')
         out.append(f'  <rect x="{sbx}" y="{y + 13}" width="{w_dk:.1f}" height="5.5" rx="2" fill="{t["purple"]}"/>')
+        sa_col = f"{sa:5.1f}".replace(" ", "\u00a0")
+        dk_col = f"{dk:5.1f}".replace(" ", "\u00a0")
         out.append(
             f'  <text x="{sbx + sbw + 10}" y="{y + 13}" font-family="{FONT_MONO}" font-size="9" fill="{t["text"]}">'
-            f'<tspan fill="{t["teal"]}" font-weight="700">{sa:5.1f}</tspan>'
+            f'<tspan fill="{t["teal"]}" font-weight="700">{sa_col}</tspan>'
             f'<tspan fill="{t["muted"]}"> ({err}) · </tspan>'
-            f'<tspan fill="{t["purple"]}" font-weight="700">{dk:5.1f}</tspan>'
+            f'<tspan fill="{t["purple"]}" font-weight="700">{dk_col}</tspan>'
             f'<tspan fill="{t["muted"]}"> GB/s</tspan></text>'
         )
 

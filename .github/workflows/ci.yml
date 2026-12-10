@@ -14,6 +14,8 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt
@@ -94,7 +96,9 @@ jobs:
           canonical_h = (root / "bindings/include/lexcount.h").read_bytes()
           for copy_h in ("bindings/go/lexcount.h", "bindings/swift/Sources/CLexcount/lexcount.h"):
               assert (root / copy_h).read_bytes() == canonical_h, f"{copy_h} drifted from bindings/include/lexcount.h"
-          assert (root / "bindings/ruby/LICENSE").read_bytes() == (root / "LICENSE").read_bytes(), "bindings/ruby/LICENSE drifted from LICENSE"
+          canonical_lic = (root / "LICENSE").read_bytes()
+          for copy_lic in ("bindings/ruby/LICENSE", "bindings/go/LICENSE", "bindings/swift/LICENSE"):
+              assert (root / copy_lic).read_bytes() == canonical_lic, f"{copy_lic} drifted from LICENSE"
           PY
           python3 scripts/build_site_data.py && git diff --exit-code site/data.json
           node --check bindings/node/index.js bindings/node/cache.js tests/native_node.mjs tests/wasm.cjs site/app.js site/theme.js
@@ -121,14 +125,17 @@ jobs:
         if: runner.os != 'Windows'
         run: |
           cargo build --release --locked --features ffi,parallel --lib
-          c++ -std=c++17 -Wall -Wextra -Werror -Ibindings/include -Ibindings/cpp tests/native_cpp.cpp -Ltarget/release -llexcount -Wl,-rpath,"$PWD/target/release" -o /tmp/test_lexcount_cpp
-          /tmp/test_lexcount_cpp
+          BUILD_TMP="${{ runner.temp }}/lexcount-native-tests"
+          mkdir -p "$BUILD_TMP"
+          c++ -std=c++17 -Wall -Wextra -Werror -Ibindings/include -Ibindings/cpp tests/native_cpp.cpp -Ltarget/release -llexcount -Wl,-rpath,"$PWD/target/release" -o "$BUILD_TMP/test_lexcount_cpp"
+          "$BUILD_TMP/test_lexcount_cpp"
           LIB_EXT=$([ "$(uname -s)" = "Darwin" ] && echo dylib || echo so)
           LEXCOUNT_LIBRARY="$PWD/target/release/liblexcount.$LIB_EXT" ruby tests/native_ruby.rb
           if [ "$(uname -s)" = "Darwin" ]; then
-            swiftc -O -emit-module -emit-library -module-name Lexcount -I bindings/swift/Sources/CLexcount bindings/swift/Sources/Lexcount/Lexcount.swift -L target/release -llexcount -o /tmp/libLexcountSwift.dylib
-            swiftc -O -I /tmp -I bindings/swift/Sources/CLexcount tests/native_swift.swift -L /tmp -lLexcountSwift -L target/release -llexcount -Xlinker -rpath -Xlinker /tmp -Xlinker -rpath -Xlinker "$PWD/target/release" -o /tmp/test_lexcount_swift
-            /tmp/test_lexcount_swift
+            (cd bindings/swift && swift build --scratch-path "$BUILD_TMP/swift-pm" -Xlinker -L"$PWD/../../target/release" -Xlinker -rpath -Xlinker "$PWD/../../target/release")
+            swiftc -O -emit-module -emit-library -module-name Lexcount -I bindings/swift/Sources/CLexcount bindings/swift/Sources/Lexcount/Lexcount.swift -L target/release -llexcount -o "$BUILD_TMP/libLexcountSwift.dylib"
+            swiftc -O -I "$BUILD_TMP" -I bindings/swift/Sources/CLexcount tests/native_swift.swift -L "$BUILD_TMP" -lLexcountSwift -L target/release -llexcount -Xlinker -rpath -Xlinker "$BUILD_TMP" -Xlinker -rpath -Xlinker "$PWD/target/release" -o "$BUILD_TMP/test_lexcount_swift"
+            "$BUILD_TMP/test_lexcount_swift"
           fi
           if [ "$(uname -s)" = "Linux" ]; then
             (cd bindings/go && CGO_LDFLAGS="-L$PWD/../../target/release -Wl,-rpath,$PWD/../../target/release" go test -v ./...)
@@ -142,6 +149,8 @@ jobs:
     container: quay.io/pypa/manylinux_2_28_x86_64
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
       - name: Build and audit the Linux wheel
         shell: bash
@@ -151,9 +160,10 @@ jobs:
       - name: Exercise the repaired package
         shell: bash
         run: |
-          /opt/python/cp313-cp313/bin/python -m venv /tmp/lexcount-consumer
-          /tmp/lexcount-consumer/bin/pip install --no-index wheelhouse/*.whl
-          /tmp/lexcount-consumer/bin/python tests/native_python.py
+          VENV_DIR="$(mktemp -d)"
+          /opt/python/cp313-cp313/bin/python -m venv "$VENV_DIR"
+          "$VENV_DIR/bin/pip" install --no-index wheelhouse/*.whl
+          "$VENV_DIR/bin/python" tests/native_python.py
       - uses: actions/upload-artifact@v4
         with:
           name: manylinux-x86_64
@@ -162,6 +172,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: wasm32-unknown-unknown
@@ -189,11 +201,12 @@ jobs:
           node tests/wasm.cjs target/wasm-js/lexcount.js
       - run: |
           python3 scripts/package_wasm.py && python3 scripts/package_wasm.py --slim
-          mkdir -p /tmp/wasm-web-full /tmp/wasm-web-slim
-          tar -xzf dist/lexcount-wasm-[0-9]*.tgz -C /tmp/wasm-web-full
-          tar -xzf dist/lexcount-wasm-slim-*.tgz -C /tmp/wasm-web-slim
-          node --input-type=module -e "import { readFileSync } from 'node:fs'; import { initSync, Counter, compareTextJson } from '/tmp/wasm-web-full/package/lexcount.js'; initSync({ module: readFileSync('/tmp/wasm-web-full/package/lexcount_bg.wasm') }); const c = new Counter('gpt-4o', true); if (c.textTokens('hello world') !== 2n) process.exit(1); c.free(); const cmp = JSON.parse(compareTextJson(JSON.stringify(['gpt-4o','claude-opus-5-5']), 'hello world')); if (cmp.length !== 2) process.exit(1);"
-          node --input-type=module -e "import { readFileSync } from 'node:fs'; import { initSync, Counter } from '/tmp/wasm-web-slim/package/lexcount.js'; initSync({ module: readFileSync('/tmp/wasm-web-slim/package/lexcount_bg.wasm') }); const c = new Counter('claude-opus-5-5', false); if (c.textTokens('hello world') <= 0n) process.exit(1); c.free();"
+          WASM_TMP="${{ runner.temp }}/wasm-verify"
+          mkdir -p "$WASM_TMP/full" "$WASM_TMP/slim"
+          tar -xzf dist/lexcount-wasm-[0-9]*.tgz -C "$WASM_TMP/full"
+          tar -xzf dist/lexcount-wasm-slim-*.tgz -C "$WASM_TMP/slim"
+          WASM_TMP="$WASM_TMP" node --input-type=module -e "import { readFileSync } from 'node:fs'; import { pathToFileURL } from 'node:url'; const base = process.env.WASM_TMP + '/full/package'; const { initSync, Counter, compareTextJson } = await import(pathToFileURL(base + '/lexcount.js').href); initSync({ module: readFileSync(base + '/lexcount_bg.wasm') }); const c = new Counter('gpt-4o', true); if (c.textTokens('hello world') !== 2n) process.exit(1); c.free(); const cmp = JSON.parse(compareTextJson(JSON.stringify(['gpt-4o','claude-opus-5-5']), 'hello world')); if (cmp.length !== 2) process.exit(1);"
+          WASM_TMP="$WASM_TMP" node --input-type=module -e "import { readFileSync } from 'node:fs'; import { pathToFileURL } from 'node:url'; const base = process.env.WASM_TMP + '/slim/package'; const { initSync, Counter } = await import(pathToFileURL(base + '/lexcount.js').href); initSync({ module: readFileSync(base + '/lexcount_bg.wasm') }); const c = new Counter('claude-opus-5-5', false); if (c.textTokens('hello world') <= 0n) process.exit(1); c.free();"
       - uses: actions/upload-artifact@v4
         with:
           name: wasm-web
@@ -205,6 +218,8 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
       - uses: actions/cache@v4
         with:

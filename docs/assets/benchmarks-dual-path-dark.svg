@@ -1,9 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 616" width="860" height="616" role="img" aria-label="Lexcount Multi-Engine Exact and Dual-Path Sampling Throughput">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 616" width="860" height="616" role="img" aria-label="Lexcount Multi-Engine Exact and Dual-Path Sampling Throughput" aria-describedby="desc-dual-dark">
   <title>Lexcount Multi-Engine Exact and Dual-Path Sampling Throughput</title>
-  <defs>
-    <marker id="arrow-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#58a6ff"/></marker>
-    <marker id="arrow-teal" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#3fb950"/></marker>
-  </defs>
+  <desc id="desc-dual-dark">Two-panel throughput chart on Apple M5 Max (18 cores) showing 11 pure-Rust exact engines from 0.82 to 6.91 GB/s on 16 MB ASCII documents, and log-scale dual-path sampling comparing exact counting against 83.5-336.9 GB/s in-memory estimate_sampled and 141.9-311.1 GB/s 512 MB disk pread estimate_file_sampled.</desc>
   <rect x="0.5" y="0.5" width="859" height="615" rx="12" fill="#0d1117" stroke="#30363d"/>
   <text x="20" y="32" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="15.5" font-weight="700" fill="#e6edf3">Multi-Engine Exact Throughput &amp; &lt;1% Dual-Path Sampling</text>
   <text x="20" y="51" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" fill="#8b949e">Consistent decimal GB/s (10⁹ B/s) · Apple M5 Max (18 cores) · Reproducible with LEXCOUNT_BENCH_EXTENDED=1 LEXCOUNT_TEST_CACHE=...</text>
@@ -109,7 +106,7 @@
   <rect x="146" y="454" width="169.3" height="5.5" rx="2" fill="#58a6ff"/>
   <rect x="146" y="460.5" width="360.2" height="5.5" rx="2" fill="#3fb950"/>
   <rect x="146" y="467" width="427.8" height="5.5" rx="2" fill="#bc8cff"/>
-  <text x="624" y="467" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="9" fill="#e6edf3"><tspan fill="#3fb950" font-weight="700"> 83.5</tspan><tspan fill="#8b949e"> (0.01%) · </tspan><tspan fill="#bc8cff" font-weight="700">240.1</tspan><tspan fill="#8b949e"> GB/s</tspan></text>
+  <text x="624" y="467" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="9" fill="#e6edf3"><tspan fill="#3fb950" font-weight="700"> 83.5</tspan><tspan fill="#8b949e"> (0.01%) · </tspan><tspan fill="#bc8cff" font-weight="700">240.1</tspan><tspan fill="#8b949e"> GB/s</tspan></text>
   <text x="138" y="490" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10" font-weight="600" fill="#e6edf3">gemma-4-12B-it</text>
   <rect x="146" y="477" width="141.5" height="5.5" rx="2" fill="#58a6ff"/>
   <rect x="146" y="483.5" width="449.5" height="5.5" rx="2" fill="#3fb950"/>
@@ -124,7 +121,7 @@
   <rect x="146" y="523" width="34.0" height="5.5" rx="2" fill="#58a6ff"/>
   <rect x="146" y="529.5" width="361.6" height="5.5" rx="2" fill="#3fb950"/>
   <rect x="146" y="536" width="401.9" height="5.5" rx="2" fill="#bc8cff"/>
-  <text x="624" y="536" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="9" fill="#e6edf3"><tspan fill="#3fb950" font-weight="700"> 85.3</tspan><tspan fill="#8b949e"> (0.03%) · </tspan><tspan fill="#bc8cff" font-weight="700">160.2</tspan><tspan fill="#8b949e"> GB/s</tspan></text>
+  <text x="624" y="536" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="9" fill="#e6edf3"><tspan fill="#3fb950" font-weight="700"> 85.3</tspan><tspan fill="#8b949e"> (0.03%) · </tspan><tspan fill="#bc8cff" font-weight="700">160.2</tspan><tspan fill="#8b949e"> GB/s</tspan></text>
   <text x="20" y="590" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.4" fill="#8b949e">Note: 16 MB sampling converges at 32 KB touched (0.01%–0.03% actual error). On a non-repeated 5.09 MB heterogeneous repo corpus (Rust, JSON, Markdown, Python, 6 languages),</text>
   <text x="20" y="604" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.4" fill="#8b949e">estimate_sampled achieves 0.21%–0.47% actual error (within 1% CI95) across all 6 architectures. 512 MB disk benchmarks read heterogeneous repo content via pread (~1 MB RAM).</text>
 </svg>

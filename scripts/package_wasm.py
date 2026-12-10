@@ -83,6 +83,11 @@ def main():
                     check=True,
                 )
                 os.replace(bg_opt, bg)
+        else:
+            print(
+                "WARNING: wasm-opt not found in PATH; packaging unoptimized .wasm binary",
+                file=sys.stderr,
+            )
         (stage / "package.json").write_text(
             json.dumps(
                 {
@@ -95,8 +100,17 @@ def main():
                     ),
                     "keywords": ["tokenizer", "llm", "tokens", "bpe", "wasm", "ai"],
                     "type": "module",
+                    "sideEffects": False,
                     "main": "./lexcount.js",
                     "types": "./lexcount.d.ts",
+                    "exports": {
+                        ".": {
+                            "types": "./lexcount.d.ts",
+                            "import": "./lexcount.js",
+                            "default": "./lexcount.js",
+                        },
+                        "./lexcount_bg.wasm": "./lexcount_bg.wasm",
+                    },
                     "license": "MIT",
                     "files": ["*.js", "*.wasm", "*.d.ts", "README.md", "THIRD_PARTY.txt", "LICENSE"],
                 },

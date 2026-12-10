@@ -262,7 +262,7 @@ Lexcount::Counter.open("gpt-4o", exact_text: true) { |c| puts c.text("hello worl
 ```
 
 ```go
-// Go (module cgo dans bindings/go/v2)
+// Go (module cgo dans bindings/go)
 c, err := lexcount.Open("gpt-4o", "", true)
 defer c.Close()
 tokens, err := c.TextTokens("hello world") // 2

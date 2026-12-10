@@ -10,6 +10,7 @@ import os
 import platform
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import sysconfig
@@ -118,19 +119,27 @@ def wheel(native, notices):
     suffix = f"py3-none-{tag}"
     stem = f"lexcount_native-{VERSION}"
     dist_info = f"{stem}.dist-info"
-    keywords = ",".join(pyproject["project"].get("keywords", []))
+    project = pyproject["project"]
+    keywords = ",".join(project.get("keywords", []))
     classifiers = "".join(
-        f"Classifier: {c}\n" for c in pyproject["project"].get("classifiers", [])
+        f"Classifier: {c}\n" for c in project.get("classifiers", [])
     )
+    requires_dist = "".join(
+        f"Requires-Dist: {dep}\n" for dep in project.get("dependencies", [])
+    )
+    license_expr = project.get("license", "MIT")
+    if isinstance(license_expr, dict):
+        license_expr = license_expr.get("text", "MIT")
     metadata_headers = (
         f"Metadata-Version: 2.4\n"
-        f"Name: lexcount-native\n"
+        f"Name: {project.get('name', 'lexcount-native')}\n"
         f"Version: {VERSION}\n"
-        f"Requires-Python: {pyproject['project'].get('requires-python', '>=3.10')}\n"
-        f"License-Expression: MIT\n"
+        f"Requires-Python: {project.get('requires-python', '>=3.10')}\n"
+        + requires_dist
+        + f"License-Expression: {license_expr}\n"
         f"License-File: LICENSE\n"
         f"License-File: THIRD_PARTY.txt\n"
-        f"Summary: {pyproject['project'].get('description', 'In-process Rust token counting, budgeting, profiling, and cost estimation')}\n"
+        f"Summary: {project.get('description', 'In-process Rust token counting, budgeting, profiling, and cost estimation')}\n"
         + (f"Keywords: {keywords}\n" if keywords else "")
         + classifiers
         + "Description-Content-Type: text/markdown\n\n"
@@ -154,7 +163,7 @@ def wheel(native, notices):
     }
     record = io.StringIO(newline="")
     writer = csv.writer(record)
-    for name, data in files.items():
+    for name, data in sorted(files.items()):
         digest = (
             base64.urlsafe_b64encode(hashlib.sha256(data).digest()).decode().rstrip("=")
         )
@@ -163,11 +172,12 @@ def wheel(native, notices):
     files[f"{dist_info}/RECORD"] = record.getvalue().encode()
     path = DIST / f"{stem}-{suffix}.whl"
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
-        for name, data in files.items():
+        for name, data in sorted(files.items()):
             info = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
             info.compress_type = zipfile.ZIP_DEFLATED
+            info.create_system = 3
             mode = 0o755 if name == f"lexcount/{LIB}" else 0o644
-            info.external_attr = mode << 16
+            info.external_attr = (stat.S_IFREG | mode) << 16
             archive.writestr(info, data)
     print(path)
 
@@ -198,7 +208,9 @@ def node(native, notices):
         dest_lib = stage / "native" / LIB
         shutil.copy2(native, dest_lib)
         if sys.platform != "win32":
-            os.chmod(dest_lib, 0o755)
+            for staged_file in stage.rglob("*"):
+                if staged_file.is_file():
+                    os.chmod(staged_file, 0o755 if staged_file == dest_lib else 0o644)
         npm = shutil.which("npm")
         if not npm:
             raise RuntimeError("npm is required to pack lexcount-native but was not found in PATH")

@@ -201,7 +201,7 @@ let total = try stream.push(" world")              // 2`,
   {
     id: "go",
     label: "Go",
-    caption: "Self-contained cgo module at bindings/go/v2 (with GC finalizers & CounterPool)",
+    caption: "Self-contained cgo module at bindings/go (module github.com/lexcount/lexcount/bindings/go/v2)",
     code: `package main
 
 import (
@@ -260,19 +260,30 @@ const themeBtn = document.getElementById("theme-toggle");
 const themeIcon = document.getElementById("theme-icon");
 
 function setTheme(theme) {
-  rootEl.setAttribute("data-theme", theme);
-  themeIcon.textContent = theme === "dark" ? "\u2600" : "\u263E";
-  try { localStorage.setItem("lexcount-theme", theme); } catch {}
+  const valid = theme === "light" ? "light" : "dark";
+  rootEl.setAttribute("data-theme", valid);
+  themeIcon.textContent = valid === "dark" ? "\u2600" : "\u263E";
+  themeBtn.setAttribute("aria-pressed", String(valid === "dark"));
+  themeBtn.setAttribute(
+    "aria-label",
+    valid === "dark" ? "Switch to light theme" : "Switch to dark theme",
+  );
+  try { localStorage.setItem("lexcount-theme", valid); } catch {}
 }
 const savedTheme = (() => {
-  try { return localStorage.getItem("lexcount-theme"); } catch { return null; }
+  try {
+    const val = localStorage.getItem("lexcount-theme");
+    return val === "light" || val === "dark" ? val : null;
+  } catch {
+    return null;
+  }
 })();
 setTheme(savedTheme || (window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark"));
 themeBtn.addEventListener("click", () => {
   setTheme(rootEl.getAttribute("data-theme") === "dark" ? "light" : "dark");
 });
 
-// Benchmark bar charts
+// Benchmark bar charts (semantic <progress>, zero inline styles for strict style-src 'self' CSP)
 function renderBars(containerId, items, maxVal, fillClass) {
   const el = document.getElementById(containerId);
   el.textContent = "";
@@ -286,18 +297,17 @@ function renderBars(containerId, items, maxVal, fillClass) {
     const val = document.createElement("strong");
     val.textContent = `${item.val} ${item.unit}`;
     meta.append(lbl, val);
-    const track = document.createElement("div");
-    track.className = "bar-track";
-    const fill = document.createElement("div");
-    fill.className = `bar-fill ${fillClass || ""}`;
-    fill.style.width = `${Math.max(4, (item.val / maxVal) * 100).toFixed(1)}%`;
-    track.append(fill);
-    row.append(meta, track);
+    const bar = document.createElement("progress");
+    bar.className = fillClass ? `bar-progress ${fillClass}` : "bar-progress";
+    bar.max = maxVal;
+    bar.value = Math.max(maxVal * 0.04, item.val);
+    bar.setAttribute("aria-label", `${item.label}: ${item.val} ${item.unit}`);
+    row.append(meta, bar);
     el.append(row);
   }
 }
 renderBars("chart-exact", BENCH_EXACT, 7.2, "");
-renderBars("chart-sampled", BENCH_SAMPLED, 340, "bar-fill-sampled");
+renderBars("chart-sampled", BENCH_SAMPLED, 340, "bar-progress-sampled");
 
 // Quickstart tabs
 const langTabs = document.getElementById("lang-tabs");
@@ -305,6 +315,7 @@ const langTabpanel = document.getElementById("lang-tabpanel");
 const codeCaption = document.getElementById("code-caption");
 const codeContent = document.getElementById("code-content");
 const copyBtn = document.getElementById("copy-code");
+const copyStatus = document.getElementById("copy-status");
 let activeQuickstart = QUICKSTARTS[0];
 let copyTimer = null;
 
@@ -358,8 +369,10 @@ copyBtn.addEventListener("click", async () => {
   try {
     await navigator.clipboard.writeText(activeQuickstart.code);
     copyBtn.textContent = "Copied!";
+    if (copyStatus) copyStatus.textContent = `${activeQuickstart.label} quickstart copied to clipboard.`;
   } catch {
     copyBtn.textContent = "Select & Copy";
+    if (copyStatus) copyStatus.textContent = "Clipboard unavailable; please select and copy the code block.";
   }
   copyTimer = setTimeout(() => { copyBtn.textContent = "Copy"; }, 1400);
 });
@@ -534,7 +547,12 @@ async function loadCatalog() {
   }
 }
 
-catSearch.addEventListener("input", () => { visibleLimit = 30; renderCatalog(); });
+let catSearchDebounce = null;
+catSearch.addEventListener("input", () => {
+  visibleLimit = 30;
+  clearTimeout(catSearchDebounce);
+  catSearchDebounce = setTimeout(renderCatalog, 120);
+});
 catProvider.addEventListener("change", () => { visibleLimit = 30; renderCatalog(); });
 catMore.addEventListener("click", () => { visibleLimit += 60; renderCatalog(); });
 for (const chip of document.querySelectorAll(".filter-chips .chip-btn")) {
@@ -588,6 +606,41 @@ const counterCache = new Map();
 const modelInfoCache = new Map();
 const MAX_SPAN_CHARS = 16_384;
 const AUTO_COMPARE_MAX_CHARS = 200_000;
+const MAX_PLAYGROUND_CHARS = 4_000_000;
+
+function utf8ByteLength(str) {
+  let bytes = 0;
+  for (let i = 0; i < str.length; i++) {
+    const c = str.charCodeAt(i);
+    if (c < 0x80) {
+      bytes += 1;
+    } else if (c < 0x800) {
+      bytes += 2;
+    } else if (c >= 0xd800 && c <= 0xdbff && i + 1 < str.length) {
+      const next = str.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        bytes += 4;
+        i += 1;
+      } else {
+        bytes += 3;
+      }
+    } else {
+      bytes += 3;
+    }
+  }
+  return bytes;
+}
+
+function resetWasmOnTrap(err) {
+  if (typeof WebAssembly !== "undefined" && err instanceof WebAssembly.RuntimeError) {
+    counterCache.clear();
+    modelInfoCache.clear();
+    wasmMod = null;
+    wasmStatus.textContent = "WASM trapped — reinitializing\u2026";
+    wasmStatus.className = "status-pill status-warn";
+    setTimeout(() => { initWasm(); }, 50);
+  }
+}
 
 function getCounter(modelId) {
   if (!counterCache.has(modelId)) {
@@ -636,9 +689,25 @@ function formatUsdShort(usdStr) {
 
 function updatePlayground() {
   const text = pgInput.value;
-  const utf8Bytes = textEncoder.encode(text);
-  inputMeta.textContent = `${text.length.toLocaleString()} chars \u00B7 ${utf8Bytes.length.toLocaleString()} UTF-8 bytes`;
+  const byteLen = text.length <= MAX_SPAN_CHARS ? textEncoder.encode(text).length : utf8ByteLength(text);
+  inputMeta.textContent = `${text.length.toLocaleString()} chars \u00B7 ${byteLen.toLocaleString()} UTF-8 bytes`;
   if (!wasmMod) return;
+
+  if (text.length > MAX_PLAYGROUND_CHARS) {
+    mTokens.textContent = "input too large";
+    mQuality.textContent = "—";
+    mQuality.className = "badge badge-estimate";
+    mMethod.textContent = "—";
+    mCost.textContent = "—";
+    mCost.title = "";
+    mContext.textContent = "—";
+    mContext.classList.remove("context-overflow");
+    mTime.textContent = "—";
+    spansMeta.textContent = "Interactive limit exceeded";
+    pgSpans.textContent = `Interactive browser counting is capped at ${(MAX_PLAYGROUND_CHARS / 1_000_000).toFixed(0)}M characters to protect tab memory. Use the native CLI or estimate_file_sampled for multi-GB files.`;
+    cmpTbody.textContent = "";
+    return;
+  }
 
   const modelId = pgModel.value;
   const special = pgSpecial.value;
@@ -656,7 +725,10 @@ function updatePlayground() {
     }
     elapsedMs = performance.now() - t0;
   } catch (err) {
+    resetWasmOnTrap(err);
     mTokens.textContent = "error";
+    mQuality.textContent = "—";
+    mQuality.className = "badge badge-estimate";
     mMethod.textContent = "—";
     mCost.textContent = "—";
     mCost.title = "";
@@ -665,6 +737,14 @@ function updatePlayground() {
     mTime.textContent = "—";
     spansMeta.textContent = "Tokenization error";
     pgSpans.textContent = `Could not count with ${modelId}: ${err.message}`;
+    cmpTbody.textContent = "";
+    const tr = document.createElement("tr");
+    const td = document.createElement("td");
+    td.colSpan = 7;
+    td.className = "muted";
+    td.textContent = "Comparison unavailable while counting fails.";
+    tr.append(td);
+    cmpTbody.append(tr);
     return;
   }
 
@@ -716,7 +796,7 @@ function updatePlayground() {
     try {
       const spanTruncated = text.length > MAX_SPAN_CHARS;
       const spanInput = spanTruncated ? safeSlicePrefix(text, MAX_SPAN_CHARS) : text;
-      const spanBytes = spanTruncated ? textEncoder.encode(spanInput) : utf8Bytes;
+      const spanBytes = textEncoder.encode(spanInput);
       const spans = JSON.parse(counter.tokenSpansJson(spanInput));
       const maxRender = 600;
       const limit = Math.min(spans.length, maxRender);
@@ -727,12 +807,15 @@ function updatePlayground() {
         const formatted = formatSpanBytes(spanBytes.subarray(start, end));
         span.className = formatted.partial ? `tok tok-${i % 6} tok-bytes` : `tok tok-${i % 6}`;
         span.textContent = formatted.text;
-        span.tabIndex = 0;
-        const label = formatted.partial
+        span.setAttribute("role", "listitem");
+        span.tabIndex = i === 0 ? 0 : -1;
+        const preview = formatted.text.replace(/\n/g, "\\n").replace(/\t/g, "\\t");
+        const metaText = formatted.partial
           ? `Token #${i + 1} \u00B7 partial UTF-8 bytes [${start}..${end}] (${end - start} B)`
           : `Token #${i + 1} \u00B7 bytes [${start}..${end}] (${end - start} B)`;
-        span.title = label;
-        span.setAttribute("aria-label", label);
+        span.title = metaText;
+        span.dataset.meta = metaText;
+        span.setAttribute("aria-label", `${metaText}: ${preview}`);
         frag.append(span);
       }
       if (spanTruncated || spans.length > maxRender) {
@@ -766,8 +849,12 @@ function updatePlayground() {
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "btn btn-secondary btn-sm";
-    btn.textContent = `Compare ${COMPARE_MODELS.length} models on this ${(utf8Bytes.length / 1024).toFixed(0)} KB input`;
-    btn.addEventListener("click", () => renderComparison(text));
+    btn.textContent = `Compare ${COMPARE_MODELS.length} models on this ${(byteLen / 1024).toFixed(0)} KB input`;
+    btn.addEventListener("click", () => {
+      btn.disabled = true;
+      btn.textContent = "Comparing\u2026";
+      setTimeout(() => renderComparison(text), 16);
+    });
     td.append("Auto-comparison paused for large input (>200K chars) to keep typing responsive. ", btn);
     tr.append(td);
     cmpTbody.append(tr);
@@ -831,6 +918,7 @@ function renderComparison(text) {
     }
     cmpTbody.append(frag);
   } catch (err) {
+    resetWasmOnTrap(err);
     cmpTbody.textContent = "";
     const tr = document.createElement("tr");
     const td = document.createElement("td");
@@ -865,7 +953,7 @@ run1MbBtn.addEventListener("click", () => {
       let sampIters = 0;
       const tSamp0 = performance.now();
       let sampTotalMs = 0;
-      while (sampTotalMs < 5 && sampIters < 50) {
+      while (sampTotalMs < 5 && sampIters < 10) {
         sampled = JSON.parse(counter.estimateSampledJson(doc));
         sampIters += 1;
         sampTotalMs = performance.now() - tSamp0;
@@ -917,9 +1005,11 @@ run1MbBtn.addEventListener("click", () => {
       }
       bench1MbOut.classList.remove("hidden");
     } catch (err) {
+      resetWasmOnTrap(err);
       bench1MbOut.textContent = "";
       const errBox = document.createElement("div");
       errBox.className = "bench-error";
+      errBox.setAttribute("role", "alert");
       errBox.textContent = `Benchmark failed: ${err.message}`;
       bench1MbOut.append(errBox);
       bench1MbOut.classList.remove("hidden");
@@ -942,20 +1032,62 @@ for (const btn of document.querySelectorAll(".preset-bar .chip-btn")) {
   });
 }
 
+function setActiveSpan(target) {
+  if (!target || !target.classList?.contains("tok")) return;
+  for (const el of pgSpans.querySelectorAll(".tok[tabindex='0']")) {
+    el.tabIndex = -1;
+  }
+  target.tabIndex = 0;
+  if (target.dataset.meta) spansMeta.textContent = target.dataset.meta;
+}
+pgSpans.addEventListener("pointerover", (ev) => {
+  const tok = ev.target.closest?.(".tok");
+  if (tok && tok.dataset.meta) spansMeta.textContent = tok.dataset.meta;
+});
+pgSpans.addEventListener("focusin", (ev) => {
+  const tok = ev.target.closest?.(".tok");
+  if (tok) setActiveSpan(tok);
+});
+pgSpans.addEventListener("click", (ev) => {
+  const tok = ev.target.closest?.(".tok");
+  if (tok) setActiveSpan(tok);
+});
+pgSpans.addEventListener("keydown", (ev) => {
+  const tok = ev.target.closest?.(".tok");
+  if (!tok) return;
+  const items = Array.from(pgSpans.querySelectorAll(".tok"));
+  const idx = items.indexOf(tok);
+  if (idx === -1) return;
+  let nextIdx = -1;
+  if (ev.key === "ArrowRight" || ev.key === "ArrowDown") nextIdx = Math.min(items.length - 1, idx + 1);
+  else if (ev.key === "ArrowLeft" || ev.key === "ArrowUp") nextIdx = Math.max(0, idx - 1);
+  else if (ev.key === "Home") nextIdx = 0;
+  else if (ev.key === "End") nextIdx = items.length - 1;
+  if (nextIdx >= 0 && nextIdx !== idx) {
+    ev.preventDefault();
+    setActiveSpan(items[nextIdx]);
+    items[nextIdx].focus();
+  }
+});
+
 let pgDebounce = null;
 pgInput.addEventListener("input", () => {
   const text = pgInput.value;
   inputMeta.textContent =
     text.length <= 50_000
-      ? `${text.length.toLocaleString()} chars \u00B7 ${textEncoder.encode(text).length.toLocaleString()} UTF-8 bytes`
+      ? `${text.length.toLocaleString()} chars \u00B7 ${utf8ByteLength(text).toLocaleString()} UTF-8 bytes`
       : `${text.length.toLocaleString()} chars \u00B7 counting...`;
   clearTimeout(pgDebounce);
   pgDebounce = setTimeout(updatePlayground, 80);
 });
 pgModel.addEventListener("change", updatePlayground);
 pgSpecial.addEventListener("change", updatePlayground);
-cmpOutput.addEventListener("change", updatePlayground);
-cmpSort.addEventListener("change", updatePlayground);
+cmpOutput.addEventListener("change", () => {
+  if (pgInput.value.length <= MAX_PLAYGROUND_CHARS) renderComparison(pgInput.value);
+});
+cmpSort.addEventListener("change", () => {
+  if (pgInput.value.length <= MAX_PLAYGROUND_CHARS) renderComparison(pgInput.value);
+});
 
 async function initWasm() {
   try {

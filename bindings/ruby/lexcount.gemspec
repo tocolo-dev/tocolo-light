@@ -10,4 +10,7 @@ Gem::Specification.new do |spec|
   spec.files = ["lib/lexcount.rb", "LICENSE", "README.md"]
   spec.require_paths = ["lib"]
   spec.required_ruby_version = ">= 3.1"
+  spec.metadata = {
+    "rubygems_mfa_required" => "true",
+  }
 end

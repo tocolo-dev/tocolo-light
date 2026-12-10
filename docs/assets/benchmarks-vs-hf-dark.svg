@@ -1,9 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 492" width="860" height="492" role="img" aria-label="Lexcount Pure-Rust Exact vs Hugging Face tokenizers 0.22">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 492" width="860" height="492" role="img" aria-label="Lexcount Pure-Rust Exact vs Hugging Face tokenizers 0.22" aria-describedby="desc-vs-hf-dark">
   <title>Lexcount Pure-Rust Exact vs Hugging Face tokenizers 0.22</title>
-  <defs>
-    <marker id="arrow-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#58a6ff"/></marker>
-    <marker id="arrow-teal" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#3fb950"/></marker>
-  </defs>
+  <desc id="desc-vs-hf-dark">Bar charts on Apple M5 Max comparing Lexcount pure-Rust exact token counting against Hugging Face tokenizers 0.22 across Llama-3.3-70B, Qwen3.8-27B, gemma-4-12B-it, DeepSeek-V4.1, bge-large-en-v1.5, and bge-m3 on 1 MB single documents (0.42-2.50 GB/s vs 0.008-0.014 GB/s) and 1,024-doc multi-threaded batches (0.22-0.45 ms vs 1.00-5.91 ms).</desc>
   <rect x="0.5" y="0.5" width="859" height="491" rx="12" fill="#0d1117" stroke="#30363d"/>
   <text x="20" y="32" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="15.5" font-weight="700" fill="#e6edf3">Pure-Rust Exact Counting vs. Hugging Face tokenizers 0.22</text>
   <text x="20" y="51" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" fill="#8b949e">Same pinned tokenizer.json files · 100% verified exact count parity · Apple M5 Max (18 cores) · Higher is faster (left) / Lower is faster (right)</text>
@@ -126,5 +123,5 @@
   <rect x="478" y="378" width="137.7" height="9" rx="2.5" fill="#6e7681"/>
   <text x="621.7" y="385.5" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="8.8" fill="#8b949e">3.07 ms</text>
   <text x="20" y="458" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.6" fill="#8b949e">Methodology: Lexcount computes exact token counts (u64) without allocating a Vec&lt;u32&gt; token-ID buffer. Hugging Face tokenizers v0.22 has no count-only API,</text>
-  <text x="20" y="473" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.6" fill="#8b949e">so encode_fast / encode_batch_fast materialize full IDs (skipping offsets). Reproduce: cargo run --release --features parallel,hf-tokenizers --example bench_suite</text>
+  <text x="20" y="473" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.2" fill="#8b949e">so encode_fast / encode_batch_fast materialize full IDs (skipping offsets). Reproduce: LEXCOUNT_TEST_CACHE=... LEXCOUNT_BENCH_EXTENDED=1 cargo run --release --locked --features parallel,hf-tokenizers --example bench_suite</text>
 </svg>

@@ -1,5 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 386" width="860" height="386" role="img" aria-label="Lexcount Dual-Path Architecture">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 386" width="860" height="386" role="img" aria-label="Lexcount Dual-Path Architecture" aria-describedby="desc-arch-dark">
   <title>Lexcount Dual-Path Architecture</title>
+  <desc id="desc-arch-dark">Diagram showing Lexcount&#x27;s pure-Rust core routing raw text, structured API requests, multimodal assets, and multi-GB files through Path 1 (0.8-6.9 GB/s exact engines across 455 models) or Path 2 (83-337 GB/s &lt;1% stratified sampling) into counts, spans, chunking, profiling, and cost outputs across 10 language targets.</desc>
   <defs>
     <marker id="arrow-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#58a6ff"/></marker>
     <marker id="arrow-teal" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#3fb950"/></marker>
@@ -25,16 +26,16 @@
   <path d="M 198 232 C 214 232, 212 242, 226 242" fill="none" stroke="#3fb950" stroke-width="2" marker-end="url(#arrow-teal)"/>
   <rect x="230" y="70" width="386" height="108" rx="10" fill="#12263f" stroke="#388bfd" stroke-width="1.5"/>
   <rect x="242" y="82" width="54" height="18" rx="4" fill="#58a6ff"/>
-  <text x="269" y="94.5" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9" font-weight="700" fill="#ffffff">PATH 1</text>
+  <text x="269" y="94.5" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9" font-weight="700" fill="#0d1117">PATH 1</text>
   <text x="304" y="95" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12.5" font-weight="700" fill="#e6edf3">Exact &amp; Model-Aware Core</text>
   <text x="604" y="95" text-anchor="end" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="10.5" font-weight="700" fill="#58a6ff">0.8–6.9 GB/s</text>
   <text x="242" y="115.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.8" fill="#e6edf3">• 100% pure-Rust engines (16 families, 0 CMake): BPE, Metaspace, WordPiece,</text>
-  <text x="242" y="129.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.8" fill="#e6edf3">  Unigram Viterbi, SentencePiece, Tekken, Claude DFA, Gemini 4, Grok, Inkling</text>
+  <text x="249" y="129.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.8" fill="#e6edf3">Unigram Viterbi, SentencePiece, Tekken, Claude DFA, Gemini 4, Grok, Inkling</text>
   <text x="242" y="144.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.8" fill="#e6edf3">• Explicit Quality (exact / formula / estimate) &amp; SHA-256 pinned artifacts</text>
   <text x="242" y="158.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.8" fill="#e6edf3">• Core-adaptive intra-doc parallelism + O(N) streaming &amp; exact token_spans</text>
   <rect x="230" y="190" width="386" height="104" rx="10" fill="#112b1f" stroke="#2ea043" stroke-width="1.5"/>
   <rect x="242" y="202" width="54" height="18" rx="4" fill="#3fb950"/>
-  <text x="269" y="214.5" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9" font-weight="700" fill="#ffffff">PATH 2</text>
+  <text x="269" y="214.5" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9" font-weight="700" fill="#0d1117">PATH 2</text>
   <text x="304" y="215" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12.5" font-weight="700" fill="#e6edf3">&lt;1% Stratified Sampling Core</text>
   <text x="604" y="215" text-anchor="end" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="10.5" font-weight="700" fill="#3fb950">83–337 GB/s</text>
   <text x="242" y="235.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.8" fill="#e6edf3">• Jittered binary-tree stratified windows + 32-byte context halo (all engines)</text>
