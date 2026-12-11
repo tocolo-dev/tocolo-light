@@ -192,10 +192,47 @@ try {
 const realtime = new Counter('gpt-realtime-2.1', false);
 try {
   assert.equal(JSON.parse(realtime.audioJson(24000n, 24000, 'output', false)).tokens, 20);
+  assert.equal(JSON.parse(realtime.audioJson(24000n, 24000, 'output')).tokens, 20);
   const wav = fs.readFileSync(path.join(__dirname, 'fixtures/silence.wav'));
   assert.equal(JSON.parse(realtime.audioBytesJson(wav, 'input', false)).tokens, 1);
+  assert.equal(JSON.parse(realtime.audioBytesJson(wav, 'input')).tokens, 1);
+  assert.equal(JSON.parse(realtime.wavBytesJson(wav, 'input')).tokens, 1);
 } finally {
   realtime.free();
+}
+
+// Deep Audit Wave 4 regressions: optional constructor/video params + numeric/BigInt max_cost_trillionths.
+{
+  const optC = new Counter('gpt-4o');
+  try {
+    assert.equal(optC.textTokens('hello world'), 2n);
+    const numCostBatches = JSON.parse(
+      optC.planBatchWithCostsJson(
+        JSON.stringify([10, 10]),
+        JSON.stringify([600, 600]),
+        1000,
+        JSON.stringify({ max_tokens: 100, max_items: 10, overhead_tokens: 0 }),
+      ),
+    );
+    assert.equal(numCostBatches.length, 2);
+    const bigCostBatches = JSON.parse(
+      optC.planBatchWithCostsJson(
+        JSON.stringify([10, 10]),
+        JSON.stringify([600, 600]),
+        1000n,
+        JSON.stringify({ max_tokens: 100, max_items: 10, overhead_tokens: 0 }),
+      ),
+    );
+    assert.equal(bigCostBatches.length, 2);
+  } finally {
+    optC.free();
+  }
+  const gemVid = new Counter('gemini-2.5-pro');
+  try {
+    assert.ok(JSON.parse(gemVid.videoJson(2000n)).tokens > 0);
+  } finally {
+    gemVid.free();
+  }
 }
 
 const custom = Counter.fromTokenizer(

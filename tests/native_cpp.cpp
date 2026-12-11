@@ -114,6 +114,19 @@ int main() {
     );
     assert(cmp_empty_cache.find("\"tokens\":2") != std::string::npos);
 
+    // Deep Audit Wave 4 regressions: is_open(), CounterPool::is_empty(), zero-length null normalization.
+    assert(c.is_open());
+    assert(s.is_open());
+    assert(pool.is_open());
+    assert(pool.is_empty());
+    s.close();
+    assert(!s.is_open());
+    c.close();
+    assert(!c.is_open());
+    pool.close();
+    assert(!pool.is_open());
+    assert(!pc.is_open());
+
     std::cout << "C++17 native binding passed\n";
     return 0;
 }

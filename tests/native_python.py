@@ -518,3 +518,27 @@ with tempfile.TemporaryDirectory() as cache_dir2:
     assert not (cp / _known_sha).exists()
     assert not stale_tmp.exists()
     assert fresh_tmp.exists()
+
+# Deep Audit Wave 4 regressions: StreamCounter direct-init guard, bare str rejection, __all__.
+import lexcount as _lc_mod
+
+assert set(_lc_mod.__all__) >= {"Counter", "CounterPool", "StreamCounter", "models", "model_info", "artifacts", "compare_text", "compare_request"}
+assert set(lc_cache.__all__) >= {"status", "install", "verify", "prune", "import_bundle"}
+try:
+    _lc_mod.StreamCounter()
+    raise AssertionError("expected TypeError for direct StreamCounter()")
+except TypeError:
+    pass
+with Counter("gpt-4o", exact_text=True) as _c_w4:
+    for bad_call in (
+        lambda: _c_w4.plan_batch("1234", max_tokens=100, max_items=10),
+        lambda: _c_w4.plan_batch_with_costs([1, 2, 3, 4], "1000", 1000, max_tokens=100, max_items=10),
+        lambda: _c_w4.plan_batch_with_costs("1234", [1, 2, 3, 4], 1000, max_tokens=100, max_items=10),
+        lambda: _c_w4.count_requests_batch("nope"),
+        lambda: _c_w4.trim_requests_batch("nope", max_tokens=100),
+    ):
+        try:
+            bad_call()
+            raise AssertionError("expected TypeError for bare string iterable")
+        except TypeError:
+            pass

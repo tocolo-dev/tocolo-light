@@ -3659,3 +3659,459 @@ fn security_audit_wave1_to_wave3_api_trim_and_halo_regressions() {
         "unexpected unsupported display: {unsup}"
     );
 }
+
+#[test]
+fn deep_audit_waves_1_to_5_regressions() {
+    use lexcount::{
+        AnthropicMessages, AudioDirection, BatchOrder, BatchPlanner, ChunkBoundary, ChunkOptions,
+        ContentPart, ContextTier, Counter, CustomFormat, Error, GeminiRequest, Message,
+        ModelLimits, Options, PriceSheet, Rates, Request, Role, SampleOptions, SpecialTokens,
+        ToolCall, Usage,
+    };
+
+    // --- Wave 1: Tokenization, Unicode, chunking, and sampling invariants ---
+    // 1. SpecialTokens::AllowAll honesty across wrappers and count-only backends.
+    let grok = Counter::new("grok-4.7", Options::default()).unwrap();
+    let nova = Counter::new("amazon.nova-lite-v1:0", Options::default()).unwrap();
+    for c in [&grok, &nova] {
+        let allow = c
+            .text_with_special("a<|endoftext|>b", SpecialTokens::AllowAll)
+            .unwrap();
+        let ord = c
+            .text_with_special("a<|endoftext|>b", SpecialTokens::OrdinaryOnly)
+            .unwrap();
+        assert_eq!(
+            allow.tokens,
+            3,
+            "wrapper {} should recognize o200k specials",
+            c.model().id
+        );
+        assert!(ord.tokens > 3);
+    }
+    let claude = Counter::new("claude-opus-5-5", Options::default()).unwrap();
+    assert!(matches!(
+        claude.text_with_special("a<|endoftext|>b", SpecialTokens::AllowAll),
+        Err(Error::Unsupported(_))
+    ));
+    let custom_tik = Counter::from_tokenizer_bytes(
+        "custom-tik",
+        CustomFormat::Tiktoken {
+            pattern: r"\s*\S+".into(),
+        },
+        b"aGVsbG8= 0\nIHdvcmxk 1\n",
+    )
+    .unwrap();
+    assert!(matches!(
+        custom_tik.text_with_special("hello world", SpecialTokens::AllowAll),
+        Err(Error::Unsupported(_))
+    ));
+
+    // 2. HfBpe IsNormalized::Maybe ("x\u{0301}" is already NFC, must still expose token_spans).
+    let mut bl_vocab = serde_json::Map::new();
+    let mut extra = 0u32;
+    for b in 0u32..=255 {
+        let ch = if (b'!' as u32..=b'~' as u32).contains(&b)
+            || (0xA1..=0xAC).contains(&b)
+            || (0xAE..=0xFF).contains(&b)
+        {
+            char::from_u32(b).unwrap()
+        } else {
+            let c = char::from_u32(256 + extra).unwrap();
+            extra += 1;
+            c
+        };
+        bl_vocab.insert(ch.to_string(), serde_json::json!(b));
+    }
+    let nfc_bpe_json = serde_json::json!({
+        "version": "1.0",
+        "normalizer": { "type": "NFC" },
+        "pre_tokenizer": { "type": "ByteLevel", "add_prefix_space": false, "trim_offsets": true, "use_regex": false },
+        "model": {
+            "type": "BPE",
+            "vocab": bl_vocab,
+            "merges": []
+        },
+        "added_tokens": []
+    })
+    .to_string();
+    let nfc_bpe = Counter::from_tokenizer_bytes(
+        "nfc-bpe",
+        CustomFormat::HuggingFaceJson,
+        nfc_bpe_json.as_bytes(),
+    )
+    .unwrap();
+    let maybe_nfc = "x\u{0301}";
+    let nfc_spans = nfc_bpe.token_spans(maybe_nfc).unwrap();
+    assert_eq!(
+        nfc_spans.len() as u64,
+        nfc_bpe.text_tokens(maybe_nfc).unwrap()
+    );
+    assert_eq!(nfc_spans.last().unwrap().end, maybe_nfc.len());
+
+    // 3. SentencePiece PieceTable: Unknown 3-byte unk_piece falls back to byte tokens, UserDefined gated by OrdinaryOnly.
+    fn encode_varint(mut v: u64, out: &mut Vec<u8>) {
+        loop {
+            let mut b = (v & 0x7f) as u8;
+            v >>= 7;
+            if v != 0 {
+                b |= 0x80;
+            }
+            out.push(b);
+            if v == 0 {
+                break;
+            }
+        }
+    }
+    fn encode_field_bytes(tag: u32, data: &[u8], out: &mut Vec<u8>) {
+        encode_varint(((tag as u64) << 3) | 2, out);
+        encode_varint(data.len() as u64, out);
+        out.extend_from_slice(data);
+    }
+    fn encode_spm_piece(piece: &str, score: f32, ty: u64) -> Vec<u8> {
+        let mut p = Vec::new();
+        encode_field_bytes(1, piece.as_bytes(), &mut p);
+        encode_varint((2 << 3) | 5, &mut p);
+        p.extend_from_slice(&score.to_le_bytes());
+        encode_varint(3 << 3, &mut p);
+        encode_varint(ty, &mut p);
+        p
+    }
+    let mut spm_proto = Vec::new();
+    encode_field_bytes(1, &encode_spm_piece("⁇", 0.0, 2), &mut spm_proto); // UNKNOWN (3-byte UTF-8)
+    encode_field_bytes(1, &encode_spm_piece("★", 0.0, 4), &mut spm_proto); // USER_DEFINED (3-byte UTF-8)
+    encode_field_bytes(1, &encode_spm_piece("▁", -1.0, 1), &mut spm_proto); // NORMAL
+    for b in 0u8..=255 {
+        let label = format!("<0x{b:02X}>");
+        encode_field_bytes(1, &encode_spm_piece(&label, 0.0, 6), &mut spm_proto); // BYTE
+    }
+    let mut trainer = Vec::new();
+    encode_varint(3 << 3, &mut trainer); // model_type = BPE (2)
+    encode_varint(2, &mut trainer);
+    encode_varint(35 << 3, &mut trainer); // byte_fallback = true
+    encode_varint(1, &mut trainer);
+    encode_field_bytes(2, &trainer, &mut spm_proto);
+    let mut norm = Vec::new();
+    encode_varint(3 << 3, &mut norm); // add_dummy_prefix = false
+    encode_varint(0, &mut norm);
+    encode_varint(4 << 3, &mut norm); // remove_extra_whitespaces = false
+    encode_varint(0, &mut norm);
+    encode_field_bytes(3, &norm, &mut spm_proto);
+    let spm_custom =
+        Counter::from_tokenizer_bytes("tiny-spm", CustomFormat::SentencePiece, &spm_proto).unwrap();
+    // "⁇" is 3 UTF-8 bytes and UNKNOWN (not Normal), so byte-fallback emits 3 tokens, NOT 1.
+    assert_eq!(spm_custom.text_tokens("⁇").unwrap(), 3);
+    // "★" is UserDefined: Default matches 1 token, OrdinaryOnly falls back to 3 byte tokens.
+    assert_eq!(
+        spm_custom
+            .text_with_special("★", SpecialTokens::Default)
+            .unwrap()
+            .tokens,
+        1
+    );
+    assert_eq!(
+        spm_custom
+            .text_with_special("★", SpecialTokens::OrdinaryOnly)
+            .unwrap()
+            .tokens,
+        3
+    );
+
+    // 4. chunk_with CRLF preservation, high-overlap snap guard, and >=1024B budget invariant.
+    let gpt = Counter::new(
+        "gpt-4o",
+        Options {
+            cache: None,
+            exact_text: true,
+        },
+    )
+    .unwrap();
+    let crlf_doc =
+        "First sentence here.\r\nSecond sentence here.\r\nThird sentence here.\r\n".repeat(30);
+    let crlf_chunks = gpt
+        .chunk_with(
+            &crlf_doc,
+            ChunkOptions {
+                max_tokens: 12,
+                overlap_tokens: 2,
+                boundary: ChunkBoundary::Sentence,
+            },
+        )
+        .unwrap();
+    assert!(!crlf_chunks.is_empty());
+    for ch in &crlf_chunks {
+        assert!(ch.tokens <= 12);
+        assert!(
+            !ch.text.ends_with('\r') && !ch.text.starts_with('\n'),
+            "Sentence boundary split CRLF: {:?}",
+            ch.text
+        );
+    }
+    let overlap_doc = "alpha beta gamma delta epsilon zeta eta theta. ".repeat(40);
+    let overlap_chunks = gpt
+        .chunk_with(
+            &overlap_doc,
+            ChunkOptions {
+                max_tokens: 10,
+                overlap_tokens: 8,
+                boundary: ChunkBoundary::Sentence,
+            },
+        )
+        .unwrap();
+    assert!(
+        overlap_chunks.len() < 400,
+        "overlap snapping should not degrade to 1-char stepping (got {} chunks)",
+        overlap_chunks.len()
+    );
+    assert!(overlap_chunks.iter().all(|c| c.tokens <= 10));
+
+    // 5. estimate_sampled & check_context_sampled edge cases.
+    assert!(matches!(
+        gpt.estimate_sampled(
+            "hello world",
+            SampleOptions {
+                max_strata: 3,
+                ..SampleOptions::default()
+            }
+        ),
+        Err(Error::Invalid(_))
+    ));
+    let overflow_err =
+        gpt.check_context_sampled("hello world", u64::MAX, None, SampleOptions::default());
+    assert!(matches!(overflow_err, Err(Error::Invalid(_))));
+    let zero_ctx = gpt
+        .check_context_sampled("", 100, None, SampleOptions::default())
+        .unwrap();
+    assert_eq!(zero_ctx.estimate.tokens, 0);
+    assert_eq!(zero_ctx.context.fits, Some(true));
+    let mut bimodal = " ".repeat(120_000);
+    bimodal.push_str(&"x+y*z/w=1; ".repeat(6_000));
+    let exact_bi = gpt.text_tokens(&bimodal).unwrap();
+    let bi_check = gpt
+        .check_context_sampled(
+            &bimodal,
+            0,
+            Some(ModelLimits {
+                context_window: Some(exact_bi - 1),
+                max_input_tokens: None,
+                max_output_tokens: None,
+            }),
+            SampleOptions::default(),
+        )
+        .unwrap();
+    assert_eq!(bi_check.context.fits, Some(false));
+
+    // --- Wave 2: Catalog, pricing, multimodal, and request-adapter fidelity ---
+    // 6. PriceSheet::merge alias override, dated-snapshot isolation, and all-None tier batch pricing.
+    let mut merged = PriceSheet::bundled().clone();
+    let overlay = PriceSheet::empty("override").with_model(
+        "openai/gpt-4o",
+        Rates {
+            input: Some(1_000_000),
+            ..Rates::default()
+        },
+    );
+    merged.merge(overlay);
+    let merged_est = merged
+        .estimate(
+            "gpt-4o",
+            &Usage {
+                input: 1_000_000,
+                ..Usage::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(merged_est.total_trillionths(), 1_000_000_000_000);
+    let snapshot_only_sheet = PriceSheet::empty("snap").with_model(
+        "gpt-4o-2099-01-01",
+        Rates {
+            input: Some(9_999_000),
+            ..Rates::default()
+        },
+    );
+    assert!(matches!(
+        snapshot_only_sheet.estimate(
+            "gpt-4o",
+            &Usage {
+                input: 100,
+                ..Usage::default()
+            }
+        ),
+        Err(Error::Unsupported(_))
+    ));
+    let empty_tier_sheet = PriceSheet::empty("tiered").with_model(
+        "gpt-4o",
+        Rates {
+            input: Some(2_000_000),
+            batch_discount_bps: Some(5_000),
+            tiers: vec![ContextTier {
+                threshold: 100,
+                input: None,
+                output: None,
+                cache_read: None,
+                cache_write: None,
+                reasoning: None,
+            }],
+            ..Rates::default()
+        },
+    );
+    let tier_batch = empty_tier_sheet
+        .estimate(
+            "gpt-4o",
+            &Usage {
+                input: 1_000,
+                batch: true,
+                ..Usage::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(tier_batch.tier, "batch");
+    assert_eq!(tier_batch.total_trillionths(), 1_000_000_000);
+
+    // 7. Catalog cross-gateway isolation & mistral/ prefix.
+    let or_kimi = lexcount::model("openrouter/moonshotai/kimi-k3.1-pro").unwrap();
+    assert!(or_kimi.id.eq_ignore_ascii_case("moonshotai/kimi-k3.1-pro"));
+    assert_ne!(or_kimi.provider, "cloudflare");
+    let cf_kimi = lexcount::model("cloudflare/moonshotai/kimi-k2.7-code").unwrap();
+    assert_eq!(cf_kimi.id, "moonshotai/Kimi-K2.7-Code");
+    assert_ne!(cf_kimi.provider, "openrouter");
+    assert!(lexcount::model("vertex/gpt-4o").is_none());
+    assert!(lexcount::model("mistral/mistral-large-4-0").is_some());
+
+    // 8. Gemini validation (duration >= u64::MAX, non-number fps, multi-part thought, functionResponse tool_call_id).
+    let gem_bad_fps: GeminiRequest = serde_json::from_str(
+        r#"{"contents":[{"role":"user","parts":[{"inlineData":{"mimeType":"video/mp4","data":"AAAA"},"videoMetadata":{"startOffset":"0s","endOffset":"2s","fps":"fast"}}]}]}"#,
+    )
+    .unwrap();
+    assert!(matches!(gem_bad_fps.to_canonical(), Err(Error::Invalid(_))));
+    let gem_big_dur: GeminiRequest = serde_json::from_str(
+        r#"{"contents":[{"role":"user","parts":[{"inlineData":{"mimeType":"video/mp4","data":"AAAA"},"videoMetadata":{"startOffset":"0s","endOffset":"18446744073709551.616s"}}]}]}"#,
+    )
+    .unwrap();
+    assert!(matches!(gem_big_dur.to_canonical(), Err(Error::Invalid(_))));
+    let gem_multi_thought: GeminiRequest = serde_json::from_str(
+        r#"{"contents":[{"role":"model","parts":[{"text":"first","thought":true},{"text":"second","thought":true},{"text":"final"}]}]}"#,
+    )
+    .unwrap();
+    let canon_mt = gem_multi_thought.to_canonical().unwrap();
+    assert_eq!(
+        canon_mt.messages[0].reasoning_content.as_deref(),
+        Some("first")
+    );
+    assert_eq!(canon_mt.messages[0].content.len(), 2);
+    let gem_fn_resp: GeminiRequest = serde_json::from_str(
+        r#"{"contents":[{"role":"user","parts":[{"functionResponse":{"name":"lookup","response":{"ok":true}}}]}]}"#,
+    )
+    .unwrap();
+    let canon_fr = gem_fn_resp.to_canonical().unwrap();
+    assert_eq!(canon_fr.messages[0].tool_call_id.as_deref(), Some("lookup"));
+
+    // 9. profile_request: Gemma 4 non-Gemini routing, generic_chat call.id parity, bad PriceSheet propagation.
+    let gemma4 = Counter::new("google/gemma-4-12B-it", Options::default()).unwrap();
+    let tool_call_req = Request {
+        system: None,
+        messages: vec![Message {
+            role: Role::Assistant,
+            name: None,
+            content: vec![ContentPart::Text {
+                text: "answer".into(),
+            }],
+            tool_calls: vec![ToolCall {
+                id: Some("call_12345".into()),
+                name: "search".into(),
+                arguments: r#"{"q":"rust"}"#.into(),
+            }],
+            tool_call_id: None,
+            reasoning_content: None,
+        }],
+        tools: Vec::new(),
+        response_format: None,
+    };
+    assert!(matches!(
+        gemma4.profile_request(&tool_call_req, None),
+        Err(Error::Artifact(_))
+    ));
+    let grok_cnt = grok.count_request(&tool_call_req).unwrap();
+    let grok_prof = grok.profile_request(&tool_call_req, None).unwrap();
+    assert_eq!(grok_prof.total, grok_cnt.total);
+    assert_eq!(
+        grok_prof.sections.iter().map(|s| s.tokens).sum::<u64>(),
+        grok_prof.total
+    );
+    let bad_sheet = PriceSheet::empty("bad").with_model(
+        "gpt-4o",
+        Rates {
+            input: Some(1_000_000),
+            batch_discount_bps: Some(10_001),
+            ..Rates::default()
+        },
+    );
+    let simple_req = Request {
+        system: None,
+        messages: vec![Message::text(Role::User, "hello world")],
+        tools: Vec::new(),
+        response_format: None,
+    };
+    assert!(matches!(
+        gpt.profile_request(&simple_req, Some(&bad_sheet)),
+        Err(Error::Invalid(_))
+    ));
+
+    // 10. Anthropic Document cache_control guard & binary base64 MIME guard.
+    let anth_doc_cc: AnthropicMessages = serde_json::from_str(
+        r#"{"messages":[{"role":"user","content":[{"type":"document","source":{"type":"text","media_type":"text/plain","data":"hello","content":[{"type":"text","text":"ignored","cache_control":{"type":"ephemeral"}}]}}]}]}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        claude
+            .anthropic_messages_detailed(&anth_doc_cc)
+            .unwrap()
+            .cached_input_tokens,
+        None
+    );
+    let anth_bin_doc: AnthropicMessages = serde_json::from_str(
+        r#"{"messages":[{"role":"user","content":[{"type":"document","source":{"type":"base64","media_type":"application/octet-stream","data":"aGVsbG8="}}]}]}"#,
+    )
+    .unwrap();
+    assert!(matches!(
+        claude.anthropic_messages_detailed(&anth_bin_doc),
+        Err(Error::Unsupported(_))
+    ));
+
+    // 11. Upfront modality check on pdf_file / audio_file before filesystem I/O.
+    let text_only = Counter::new("text-embedding-3-small", Options::default()).unwrap();
+    assert!(matches!(
+        text_only.pdf_file("/nonexistent-lexcount-file-99999.pdf"),
+        Err(Error::Unsupported(_))
+    ));
+    assert!(matches!(
+        text_only.audio_file(
+            "/nonexistent-lexcount-file-99999.wav",
+            AudioDirection::Input,
+            false
+        ),
+        Err(Error::Unsupported(_))
+    ));
+    // Truncated OGG page 0 parity: audio_bytes returns Error::Invalid (matching audio_file).
+    let rt = Counter::new("gpt-realtime-2.1", Options::default()).unwrap();
+    assert!(matches!(
+        rt.audio_bytes(b"OggS\x00\x02", AudioDirection::Input, false),
+        Err(Error::Invalid(_))
+    ));
+
+    // --- Wave 3: O(N log N) BatchPlanner FFD & StreamCounter::reset() shrink ---
+    let items_10k: Vec<u64> = (0..10_000).map(|i| 10 + (i % 97) as u64).collect();
+    let batches = BatchPlanner {
+        max_tokens: 1_000,
+        max_items: 32,
+        overhead_tokens: 10,
+    }
+    .plan(&items_10k, BatchOrder::FirstFitDecreasing)
+    .unwrap();
+    let packed_count: usize = batches.iter().map(|b| b.items.len()).sum();
+    assert_eq!(packed_count, 10_000);
+    assert!(
+        batches
+            .iter()
+            .all(|b| b.tokens <= 1_000 && b.items.len() <= 32)
+    );
+}

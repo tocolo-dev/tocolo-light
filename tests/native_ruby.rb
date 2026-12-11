@@ -134,4 +134,63 @@ Lexcount::CounterPool.open(".") do |p2|
   assert(res == 2)
 end
 
+# Deep Audit Wave 4 regressions: full 39/39 Counter parity (*_file, chat, responses, batch, plan), Pathname, UTF-8 guards, RW concurrency.
+require "pathname"
+fixtures_dir = Pathname.new(File.expand_path("fixtures", __dir__))
+Lexcount::Counter.open("gpt-4o", exact_text: true) do |c|
+  assert(c.image(1024, 1024, detail: "high")["tokens"] == 765)
+  assert(c.image_file(fixtures_dir.join("square.png"), detail: "low") == c.image_bytes(png, detail: "low"))
+  assert(c.pdf_file(fixtures_dir.join("two-pages.pdf"))["pages"] == 2)
+  assert(c.video(2000, fps: 1.0, width: 1024, height: 1024, detail: "high")["tokens"] == 1530)
+  assert(c.plan_batch([3, 1], max_tokens: 4, max_items: 2) == [{ "items" => [0, 1], "tokens" => 4 }])
+  pb_cost = c.plan_batch_with_costs([10, 10, 10], [600, 600, 400], 1000, max_tokens: 100, max_items: 10)
+  assert(pb_cost.length == 2 && pb_cost[0]["cost_trillionths_usd"] == "600")
+  reqs = [
+    { messages: [{ role: "user", content: [{ type: "text", text: "hello " * 15 }] }] },
+    { messages: [{ role: "user", content: [{ type: "text", text: "world " * 15 }] }] }
+  ]
+  assert(c.count_requests_batch(reqs).length == 2)
+  assert(c.trim_requests_batch(reqs, max_tokens: 12, truncate_last: true).all? { |r| r["count"]["total"] <= 12 })
+  assert(c.chat({ messages: [{ role: "user", content: "hello" }] })["tokens"] > 0)
+  assert(c.chat_detailed({ messages: [{ role: "user", content: "hello" }] })["total"] > 0)
+  assert(c.openai_responses({ instructions: "Terse", input: "hello world" })["total"] > 2)
+
+  bad_str = "\xFF\xFE".dup.force_encoding(Encoding::UTF_8)
+  %i[fits truncate chunks token_spans].each do |m|
+    raised = false
+    begin
+      m == :token_spans ? c.token_spans(bad_str) : c.public_send(m, bad_str, 5)
+    rescue Lexcount::Error
+      raised = true
+    end
+    assert(raised, "#{m} accepted invalid UTF-8")
+  end
+  bare_str_err = false
+  begin
+    c.plan_batch("1234", max_tokens: 10, max_items: 4)
+  rescue Lexcount::Error
+    bare_str_err = true
+  end
+  assert(bare_str_err, "plan_batch accepted bare String")
+
+  threads = 4.times.map do
+    Thread.new { 25.times { assert(c.text("hello world")["tokens"] == 2) } }
+  end
+  threads.each(&:join)
+end
+
+Lexcount::Counter.open("gpt-realtime-2.1") do |rt|
+  wav_path = fixtures_dir.join("silence.wav")
+  assert(rt.audio(24_000, 24_000, "output")["tokens"] == 20)
+  assert(rt.wav_file(wav_path, "input")["tokens"] == 1)
+  assert(rt.audio_file(wav_path, "input") == rt.audio_bytes(File.binread(wav_path), "input"))
+end
+
+Lexcount::Counter.open("claude-haiku-4-5-20251001") do |anth|
+  req = { messages: [{ role: "user", content: "hello" }], max_tokens: 64 }
+  assert(anth.anthropic_messages(req)["tokens"] > 0)
+  assert(anth.anthropic_messages_detailed(req)["total"] > 0)
+  assert(anth.user_message("hello")["tokens"] > 0)
+end
+
 puts "Ruby native binding passed"

@@ -376,3 +376,23 @@ try {
 } finally {
   rmSync(cacheDir2, { recursive: true, force: true });
 }
+
+// Deep Audit Wave 4 regressions: Symbol.dispose fallback, StreamCounter guard, bare str rejection, null options.
+const { StreamCounter } = await import('../bindings/node/index.js');
+const disposeSym = typeof Symbol.dispose === 'symbol' ? Symbol.dispose : Symbol.for('Symbol.dispose');
+assert.equal(typeof Counter.prototype[disposeSym], 'function');
+assert.equal(typeof StreamCounter.prototype[disposeSym], 'function');
+assert.equal(typeof CounterPool.prototype[disposeSym], 'function');
+assert.throws(() => new StreamCounter(), TypeError);
+assert.equal(compareText(['gpt-4o'], 'hello world', null)[0].tokens, 2);
+const w4c = new Counter('gpt-4o', { exactText: true });
+try {
+  assert.throws(() => w4c.planBatch('1234', { max_tokens: 100, max_items: 10 }), TypeError);
+  assert.throws(() => w4c.planBatchWithCosts([1, 2, 3, 4], '1000', 1000, { max_tokens: 100, max_items: 10 }), TypeError);
+  assert.throws(() => w4c.planBatchWithCosts('1234', [1, 2, 3, 4], 1000, { max_tokens: 100, max_items: 10 }), TypeError);
+  assert.throws(() => w4c.countRequestsBatch('nope'), TypeError);
+  assert.throws(() => w4c.trimRequestsBatch('nope', { maxTokens: 100 }), TypeError);
+} finally {
+  w4c[disposeSym]();
+}
+assert.throws(() => w4c.text('after dispose'), /closed/);

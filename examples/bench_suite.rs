@@ -257,7 +257,7 @@ fn main() -> Result<(), lexcount::Error> {
             "gpt-4o",
             "text-embedding-3-small",
             "claude-opus-5-5",
-            "grok-4",
+            "grok-4.7",
             "mistral-large-2512",
             "kimi-k2.6",
             "Qwen/Qwen3.8-27B",
