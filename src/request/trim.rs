@@ -74,7 +74,7 @@ impl Counter {
     ///
     /// System/developer messages, tools, and `response_format` are always preserved. When
     /// `options.preserve_tool_pairs` is enabled (the default), an assistant turn with `tool_calls`
-    /// and its immediately following `Role::Tool` replies are dropped atomically.
+    /// (including consecutive parallel calls) and its replies are dropped atomically.
     pub fn trim_request(
         &self,
         request: &Request,
@@ -111,26 +111,27 @@ impl Counter {
                 && !msg.tool_calls.is_empty()
             {
                 let mut group = vec![i];
+                let mut saw_result = false;
                 i += 1;
                 while i < request.messages.len() {
-                    let next_msg = &request.messages[i];
-                    match next_msg.role {
-                        Role::Tool => {
-                            group.push(i);
-                            i += 1;
-                        }
-                        // Anthropic encodes tool_result blocks on `Role::User` messages carrying `tool_call_id`.
-                        Role::User if next_msg.tool_call_id.is_some() => {
-                            group.push(i);
-                            i += 1;
-                        }
-                        Role::System | Role::Developer => {
-                            // System/developer messages are never dropped, so continue scanning
-                            // past them to keep paired tool responses in the same atomic group.
-                            i += 1;
-                        }
-                        _ => break,
+                    let next = &request.messages[i];
+                    if matches!(next.role, Role::System | Role::Developer) {
+                        // Retain pinned messages even when they occur inside a tool turn.
+                        i += 1;
+                        continue;
                     }
+                    // Responses supplies one assistant item per parallel function call.
+                    // Once results start, another call begins a separate turn.
+                    let parallel_call =
+                        !saw_result && next.role == Role::Assistant && !next.tool_calls.is_empty();
+                    let result = next.role == Role::Tool
+                        || (next.role == Role::User && next.tool_call_id.is_some());
+                    if !parallel_call && !result {
+                        break;
+                    }
+                    saw_result |= result;
+                    group.push(i);
+                    i += 1;
                 }
                 groups.push(group);
             } else {

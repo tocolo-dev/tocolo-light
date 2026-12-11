@@ -35,25 +35,26 @@ struct Content {
 struct Part {
     #[serde(default)]
     text: Option<String>,
-    #[serde(default)]
+    #[serde(default, alias = "function_call")]
     function_call: Option<Call>,
-    #[serde(default)]
+    #[serde(default, alias = "function_response")]
     function_response: Option<Response>,
-    #[serde(default)]
+    #[serde(default, alias = "inline_data")]
     inline_data: Option<Blob>,
-    #[serde(default)]
+    #[serde(default, alias = "file_data")]
     file_data: Option<Value>,
     #[serde(default)]
     thought: Option<bool>,
-    #[serde(default)]
+    #[serde(default, alias = "thought_signature")]
     thought_signature: Option<String>,
-    #[serde(default)]
+    #[serde(default, alias = "video_metadata")]
     video_metadata: Option<Value>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Blob {
+    #[serde(alias = "mime_type")]
     mime_type: String,
     data: String,
 }
@@ -70,6 +71,30 @@ struct Response {
     name: String,
     #[serde(default, deserialize_with = "de_null_default")]
     response: BTreeMap<String, Value>,
+    #[serde(default, deserialize_with = "de_null_default")]
+    parts: Vec<ResponsePart>,
+}
+
+// Gemini tool results can carry media alongside the JSON response.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum ResponsePart {
+    #[serde(alias = "inline_data")]
+    InlineData(Blob),
+    #[serde(alias = "file_data")]
+    FileData(Value),
+}
+
+impl ResponsePart {
+    fn decode(&self, warnings: &mut Vec<String>) -> Result<ContentPart, Error> {
+        match self {
+            Self::InlineData(blob) => decode_inline_blob(blob, None, warnings),
+            Self::FileData(_) => Err(Error::Unsupported(
+                "Gemini functionResponse fileData cannot be fetched offline; pass inlineData bytes"
+                    .into(),
+            )),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
@@ -418,6 +443,9 @@ impl GeminiRequest {
                     object_strings(r.response.iter(), &mut strs);
                     for s in strs {
                         parts.push(ContentPart::Text { text: s.to_owned() });
+                    }
+                    for media in &r.parts {
+                        parts.push(media.decode(warnings)?);
                     }
                     recognized = true;
                 }
@@ -773,6 +801,14 @@ impl Counter {
                 if let Some(r) = &part.function_response {
                     tool_items.push(r.name.as_str());
                     object_strings(r.response.iter(), &mut tool_items);
+                    for media in &r.parts {
+                        match media.decode(&mut warnings)? {
+                            ContentPart::Text { text } => {
+                                add_tokens(&mut breakdown.tools, self.text_tokens(&text)?)?;
+                            }
+                            part => count_part(self, &part, &mut breakdown, &mut warnings)?,
+                        }
+                    }
                     recognized = true;
                 }
                 if let Some(blob) = &part.inline_data {

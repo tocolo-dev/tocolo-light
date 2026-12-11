@@ -974,3 +974,39 @@ fn cross_domain_parity_and_invariants() {
             .all(|b| b.tokens <= 1_000 && b.items.len() <= 32)
     );
 }
+
+#[test]
+fn with_model_overrides_aliases_without_overwriting_dated_snapshots() {
+    let usage = Usage {
+        input: 1,
+        ..Default::default()
+    };
+    let rates = |input| lexcount::Rates {
+        input: Some(input),
+        ..Default::default()
+    };
+    let mut sheet = PriceSheet::bundled()
+        .clone()
+        .with_model("openai/gpt-4o", rates(7));
+    let counter = Counter::new("openai/gpt-4o", Options::default()).unwrap();
+    assert_eq!(
+        counter
+            .estimate_cost(&usage, Some(&sheet))
+            .unwrap()
+            .total_trillionths(),
+        7
+    );
+    sheet = sheet
+        .with_model("gpt-4o", rates(11))
+        .with_model("gpt-4o-2099-01-01", rates(19));
+    for (id, expected) in [
+        ("openai/gpt-4o", 11),
+        ("gpt-4o", 11),
+        ("gpt-4o-2099-01-01", 19),
+    ] {
+        assert_eq!(
+            sheet.estimate(id, &usage).unwrap().total_trillionths(),
+            expected
+        );
+    }
+}

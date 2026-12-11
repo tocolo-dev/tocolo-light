@@ -1358,3 +1358,83 @@ fn remote_context_with_caller_supplied_prior_and_cached_tokens() {
         assert!(res.total > 4_096);
     }
 }
+
+#[test]
+fn gemini_multimodal_function_results_survive_canonicalization() {
+    use lexcount::{Error, GeminiRequest};
+    use serde_json::json;
+    let gem = Counter::new("gemini-4-argon", Options::default()).unwrap();
+    let with_part = |part| {
+        serde_json::from_value::<GeminiRequest>(json!({
+            "contents": [{"role":"user","parts":[{"functionResponse":{
+                "name":"lookup", "response":{"status":"ok"}, "parts":[part]
+            }}]}]
+        }))
+        .unwrap()
+    };
+    let image = with_part(json!({"inlineData": {
+        "mimeType": "image/png",
+        "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+    }}));
+    let count = gem.gemini_request_detailed(&image).unwrap();
+    assert!(count.breakdown.images > 0 && count.breakdown.tools > 0);
+    let canonical = image.to_canonical().unwrap();
+    assert_eq!(
+        gem.count_request(&canonical).unwrap().breakdown,
+        count.breakdown
+    );
+    let inline_text =
+        with_part(json!({"inline_data":{"mime_type":"text/plain","data":"SGVsbG8="}}));
+    let text_count = gem.gemini_request_detailed(&inline_text).unwrap();
+    assert_eq!(
+        text_count.breakdown.tools,
+        count.breakdown.tools + gem.text_tokens("Hello").unwrap()
+    );
+    assert_eq!(
+        gem.count_request(&inline_text.to_canonical().unwrap())
+            .unwrap()
+            .breakdown,
+        text_count.breakdown
+    );
+    let remote = with_part(json!({"fileData":{"fileUri":"gs://bucket/photo.jpg"}}));
+    assert!(matches!(
+        gem.gemini_request_detailed(&remote),
+        Err(Error::Unsupported(_))
+    ));
+    assert!(matches!(remote.to_canonical(), Err(Error::Unsupported(_))));
+}
+
+#[test]
+fn trim_never_separates_parallel_responses_calls_from_their_results() {
+    use lexcount::{ResponsesRequest, TrimOptions};
+    let c = Counter::new("gpt-4o", Options::default()).unwrap();
+    let payload: ResponsesRequest = serde_json::from_value(serde_json::json!({"input":[
+        {"type":"function_call","call_id":"a","name":"weather","arguments":"{}"},
+        {"type":"function_call","call_id":"b","name":"time","arguments":"{}"},
+        {"type":"function_call_output","call_id":"b","output":"noon"},
+        {"type":"function_call_output","call_id":"a","output":"rain"},
+        {"type":"function_call","call_id":"c","name":"forecast","arguments":"{}"},
+        {"type":"function_call_output","call_id":"c","output":"sun"},
+        {"role":"user","content":"summarize"}
+    ]}))
+    .unwrap();
+    let request = payload.to_canonical().unwrap();
+    let opts = TrimOptions {
+        max_tokens: c.count_request(&request).unwrap().total - 1,
+        ..Default::default()
+    };
+    let trimmed = c.trim_request(&request, opts).unwrap();
+    assert_eq!(trimmed.request.messages, request.messages[4..]);
+    assert_eq!(trimmed.dropped_messages, 4);
+    assert_eq!(trimmed.count, c.count_request(&trimmed.request).unwrap());
+    let unpaired = c
+        .trim_request(
+            &request,
+            TrimOptions {
+                preserve_tool_pairs: false,
+                ..opts
+            },
+        )
+        .unwrap();
+    assert_eq!(unpaired.dropped_messages, 1);
+}

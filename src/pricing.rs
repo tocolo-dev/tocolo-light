@@ -190,10 +190,18 @@ impl PriceSheet {
         Self::from_json(&raw)
     }
 
-    /// Insert or override [`Rates`] for `id` and return `self` for chaining.
+    /// Override rates for `id` and its catalog aliases, preserving the sheet's source.
+    /// Use [`Self::merge`] to apply many overrides in one pass.
     #[must_use]
     pub fn with_model(mut self, id: impl Into<String>, rates: Rates) -> Self {
-        self.models.insert(id.into(), rates);
+        if self.models.is_empty() {
+            self.models.insert(id.into(), rates);
+        } else {
+            self.merge(Self {
+                source: String::new(),
+                models: BTreeMap::from([(id.into(), rates)]),
+            });
+        }
         self
     }
 
