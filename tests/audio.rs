@@ -813,3 +813,37 @@ fn wave2_audio_container_hardening() {
         10
     );
 }
+
+#[cfg(feature = "fs")]
+#[test]
+fn headerless_vbr_uses_the_same_bounded_frame_samples_from_disk_and_bytes() {
+    // MPEG-1 Layer III at 48 kHz. Both bitrates encode 1,152 samples per
+    // frame, despite occupying 96 and 960 bytes respectively.
+    let frame = |rate: u8, len: usize| {
+        let mut bytes = vec![0xff, 0xfb, rate, 0xc0];
+        bytes.resize(len, 0);
+        bytes
+    };
+    let intro = frame(0x14, 96).repeat(64);
+    let body = frame(0xe4, 960);
+    let c = model("gpt-realtime-2.1");
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("mixed.mp3");
+    for body_frames in [64, 640] {
+        let mut clip = b"ID3\x03\x00\x00\x00\x00\x00\x04TEST".to_vec();
+        clip.extend_from_slice(&intro);
+        clip.extend_from_slice(&body.repeat(body_frames));
+        clip.extend_from_slice(b"TAG");
+        clip.extend_from_slice(&[0; 125]);
+        std::fs::write(&path, &clip).unwrap();
+
+        let expected = c
+            .audio((64 + body_frames as u64) * 1152, 48_000, Input)
+            .unwrap();
+        let bytes = c.audio_bytes(&clip, Input, false).unwrap();
+        assert_eq!(bytes, c.audio_file(&path, Input, false).unwrap());
+        assert_eq!(bytes.tokens, expected.tokens);
+        assert_eq!(bytes.unit, expected.unit);
+        assert_eq!(bytes.quality, Quality::Estimate);
+    }
+}

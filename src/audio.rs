@@ -1,5 +1,6 @@
 use crate::{Count, CountUnit, Counter, Error, Quality};
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 #[cfg(any(feature = "wav", feature = "fs"))]
 use std::io::{Read, Seek, SeekFrom};
 #[cfg(feature = "fs")]
@@ -157,17 +158,7 @@ impl Counter {
         if sample_rate == 0 {
             return Err(Error::Invalid("audio sample rate must be positive".into()));
         }
-        let method = self
-            .model
-            .audio
-            .as_ref()
-            .and_then(|rules| match direction {
-                AudioDirection::Input => rules.input,
-                AudioDirection::Output => rules.output,
-            })
-            .ok_or_else(|| {
-                Error::Unsupported(format!("{direction} audio for {}", self.model.id))
-            })?;
+        let method = self.audio_method(direction)?;
         let (tokens, quality, name) = match method {
             AudioMethod::QwenAsrFlash => {
                 if frames > u64::from(sample_rate) * 300 {
@@ -499,17 +490,7 @@ impl Counter {
         if sample_rate == 0 {
             return Err(Error::Invalid("audio sample rate must be positive".into()));
         }
-        let method = self
-            .model
-            .audio
-            .as_ref()
-            .and_then(|rules| match direction {
-                AudioDirection::Input => rules.input,
-                AudioDirection::Output => rules.output,
-            })
-            .ok_or_else(|| {
-                Error::Unsupported(format!("{direction} audio for {}", self.model.id))
-            })?;
+        let method = self.audio_method(direction)?;
         if allow_resample
             && let Some(target_sr) = required_sample_rate(method)
             && target_sr != sample_rate
@@ -1415,14 +1396,25 @@ fn mp3_vbr_header(bytes: &[u8], pos: usize, hdr: Mp3FrameHeader) -> Mp3VbrHeader
     Mp3VbrHeader::None
 }
 
-fn probe_mp3_window(
-    window: &[u8],
+/// Probe at most 128 KiB of MPEG frame data after removing ID3 tags. Read
+/// the prefix in full for short clips. For longer clips reserve half of the
+/// budget for two regions outside the introduction.
+fn probe_mp3_window<'a>(
     total_audio_bytes: u64,
-    window_is_full_audio: bool,
+    mut read: impl FnMut(u64, usize) -> Result<Cow<'a, [u8]>, Error>,
 ) -> Result<Option<(u64, u32, u16)>, Error> {
-    if window.len() < 4 {
+    if total_audio_bytes < 4 {
         return Ok(None);
     }
+    const REGION: u64 = 32 * 1024;
+    let window_is_full_audio = total_audio_bytes <= 4 * REGION;
+    let prefix_len = if window_is_full_audio {
+        total_audio_bytes
+    } else {
+        2 * REGION
+    };
+    let prefix = read(0, prefix_len as usize)?;
+    let window = prefix.as_ref();
     // Search for a validated MPEG Layer III frame sync word (11 set bits: 0xFF 0xE0..0xFF).
     let limit = 4096usize.min(window.len() - 4);
     let mut found = None;
@@ -1470,85 +1462,62 @@ fn probe_mp3_window(
         Mp3VbrHeader::None => {}
     }
 
-    let window_end = if window_is_full_audio
-        && window.len().saturating_sub(pos) >= 128
-        && &window[window.len() - 128..window.len() - 125] == b"TAG"
-    {
-        window.len() - 128
-    } else {
-        window.len()
-    };
-    let audio_bytes = total_audio_bytes.saturating_sub(audio_start as u64);
-
-    // Sample consecutive audio frames; for large headerless in-memory VBR files (>128 KiB),
-    // sample 3 regions (start, 50%, 85%) to avoid intro-silence bitrate bias.
-    let mut sampled_frames = 0u64;
-    let mut sampled_bytes = 0u64;
-    let mut sample_run = |start_pos: usize, limit_frames: u64| -> usize {
-        let mut cur = start_pos;
-        let mut count = 0u64;
-        while count < limit_frames && cur + 4 <= window_end {
-            let Some(fh) = parse_mp3_frame_header(window, cur) else {
-                break;
-            };
-            if fh.version != hdr.version || fh.sr_idx != hdr.sr_idx {
+    // Walk complete, consecutive headers. A silence-heavy intro can have
+    // a radically different bitrate, so count its frames once and extrapolate
+    // only over bytes not accounted for by the prefix.
+    let same_stream =
+        |header: Mp3FrameHeader| header.version == hdr.version && header.sr_idx == hdr.sr_idx;
+    let run = |data: &[u8], start: usize| {
+        let mut cur = start;
+        let mut frames = 0u64;
+        while let Some(frame) = parse_mp3_frame_header(data, cur).filter(|h| same_stream(*h)) {
+            let next = cur + frame.frame_len;
+            if next > data.len() {
                 break;
             }
-            let next = cur.saturating_add(fh.frame_len);
-            if next > window_end {
-                break;
-            }
-            sampled_frames += 1;
-            sampled_bytes += fh.frame_len as u64;
-            count += 1;
+            frames += 1;
             cur = next;
         }
-        cur
+        (frames, (cur - start) as u64)
     };
-    let cur = if window_is_full_audio && window_end.saturating_sub(audio_start) > 131_072 {
-        let end0 = sample_run(audio_start, 22);
-        let span = window_end - audio_start;
-        for frac in [50usize, 85usize] {
-            let probe_base = audio_start + (span * frac) / 100;
-            let search_lim = (probe_base + 4096).min(window_end.saturating_sub(8));
-            let mut sync = None;
-            let mut p = probe_base;
-            while p < search_lim {
-                if let Some(fh) = parse_mp3_frame_header(window, p)
-                    && fh.version == hdr.version
-                    && fh.sr_idx == hdr.sr_idx
-                    && let Some(next_p) = p.checked_add(fh.frame_len)
-                    && next_p + 4 <= window_end
-                    && parse_mp3_frame_header(window, next_p)
-                        .is_some_and(|n| n.version == hdr.version && n.sr_idx == hdr.sr_idx)
-                {
-                    sync = Some(p);
-                    break;
-                }
-                p += 1;
-            }
-            if let Some(s) = sync {
-                let _ = sample_run(s, 21);
+    let (intro_frames, intro_bytes) = run(window, audio_start);
+    let remaining = total_audio_bytes.saturating_sub(audio_start as u64 + intro_bytes);
+    let mut sampled_frames = 0u64;
+    let mut sampled_bytes = 0u64;
+    if !window_is_full_audio {
+        let tail = total_audio_bytes - REGION;
+        for offset in [prefix_len + (tail - prefix_len - REGION) / 2, tail] {
+            let region = read(offset, REGION as usize)?;
+            // Require a second header at the expected frame boundary, so
+            // apparent sync bytes in the payload cannot start a sample.
+            let sync = (0..4096).find(|&p| {
+                parse_mp3_frame_header(&region, p).is_some_and(|frame| {
+                    same_stream(frame)
+                        && parse_mp3_frame_header(&region, p + frame.frame_len)
+                            .is_some_and(same_stream)
+                })
+            });
+            if let Some(start) = sync {
+                let (frames, bytes) = run(&region, start);
+                sampled_frames += frames;
+                sampled_bytes += bytes;
             }
         }
-        end0
-    } else {
-        sample_run(audio_start, 64)
-    };
-    if sampled_frames > 0 && window_is_full_audio && cur >= window_end.saturating_sub(4) {
-        return Ok(Some((
-            sampled_frames * hdr.samples_per_frame,
-            hdr.sample_rate,
-            hdr.channels,
-        )));
     }
-    let frames_u128 = if sampled_frames >= 1 && sampled_bytes > 0 {
-        (u128::from(audio_bytes) * u128::from(sampled_frames) * u128::from(hdr.samples_per_frame))
+    if sampled_frames == 0 {
+        sampled_frames = intro_frames;
+        sampled_bytes = intro_bytes;
+    }
+    let extra_samples = if remaining <= 4 && intro_frames != 0 {
+        0
+    } else if sampled_bytes > 0 {
+        (u128::from(remaining) * u128::from(sampled_frames) * u128::from(hdr.samples_per_frame))
             .div_ceil(u128::from(sampled_bytes))
     } else {
-        (u128::from(audio_bytes) * 8 * u128::from(hdr.sample_rate))
+        (u128::from(remaining) * 8 * u128::from(hdr.sample_rate))
             .div_ceil(u128::from(hdr.kbps) * 1000)
     };
+    let frames_u128 = u128::from(intro_frames * hdr.samples_per_frame) + extra_samples;
     let frames = u64::try_from(frames_u128)
         .map_err(|_| Error::Invalid("MP3 sample count overflows u64".into()))?;
     Ok(Some((frames, hdr.sample_rate, hdr.channels)))
@@ -1590,11 +1559,13 @@ fn probe_mp3(bytes: &[u8]) -> Result<Option<(u64, u32, u16)>, Error> {
     if slice.len() >= 128 && &slice[slice.len() - 128..slice.len() - 125] == b"TAG" {
         total_audio_bytes -= 128;
     }
-    probe_mp3_window(slice, total_audio_bytes, true)
+    probe_mp3_window(total_audio_bytes, |pos, len| {
+        let start = pos as usize;
+        Ok(Cow::Borrowed(&slice[start..start + len]))
+    })
 }
 
-/// O(1)-RAM streaming MP3 probe for `audio_file`: seeks past stacked ID3v2 tags, reads at most
-/// 128 KiB of initial frames, and checks the trailing 128-byte ID3v1 tag via Seek.
+/// Streaming MP3 probe for `audio_file` with the same sample positions as `audio_bytes`.
 #[cfg(feature = "fs")]
 fn probe_mp3_reader(
     mut reader: impl Read + Seek,
@@ -1648,10 +1619,10 @@ fn probe_mp3_reader(
         }
     }
     let total_audio_bytes = remaining - if has_id3v1 { 128 } else { 0 };
-    // 128 KiB covers 4 KiB sync search + 64 worst-case 320 kbps MPEG1 frames (~67 KiB).
-    let win_len = (remaining.min(128 * 1024)) as usize;
-    reader.seek(SeekFrom::Start(offset))?;
-    let mut window = vec![0u8; win_len];
-    reader.read_exact(&mut window)?;
-    probe_mp3_window(&window, total_audio_bytes, win_len as u64 == remaining)
+    probe_mp3_window(total_audio_bytes, |pos, len| {
+        reader.seek(SeekFrom::Start(offset + pos))?;
+        let mut region = vec![0; len];
+        reader.read_exact(&mut region)?;
+        Ok(Cow::Owned(region))
+    })
 }

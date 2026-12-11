@@ -545,3 +545,28 @@ fn wave1_and_wave2_ogg_eos_granule_and_multipage_pdf_regressions() {
         "expected >= 20 extracted tokens, got {expected_tok}"
     );
 }
+
+#[cfg(feature = "pdf")]
+#[test]
+fn pdf_text_spacing_does_not_depend_on_numeric_spelling() {
+    let counter = Counter::new("gpt-4o", Options::default()).unwrap();
+    let tokens = |offset: &str| {
+        let mut pdf = lopdf::Document::load_mem(include_bytes!("fixtures/two-pages.pdf")).unwrap();
+        let text =
+            format!("BT /F1 12 Tf [(foo) {offset} (bar) {offset} (foo) {offset} (bar)] TJ ET");
+        pdf.change_page_content(pdf.get_pages()[&1], text.into_bytes())
+            .unwrap();
+        let mut bytes = Vec::new();
+        pdf.save_to(&mut bytes).unwrap();
+        counter
+            .pdf_bytes(&bytes)
+            .unwrap()
+            .extracted_text
+            .unwrap()
+            .tokens
+    };
+    let spaced = tokens("-220");
+    assert_ne!(spaced, tokens("0"));
+    assert_eq!(spaced, tokens("-220.0"));
+    assert_eq!(spaced, tokens("-220.5"));
+}

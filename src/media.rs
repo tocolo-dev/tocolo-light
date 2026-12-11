@@ -439,7 +439,9 @@ impl Counter {
                         collect_pdf_text(out, encoding, arr)?;
                         out.push(' ');
                     }
-                    lopdf::Object::Integer(i) if *i < -100 => {
+                    // TJ adjustments use the same units for integer and real
+                    // operands. Apply the word-gap heuristic to both forms.
+                    value if value.as_float_f64().is_ok_and(|offset| offset < -100.0) => {
                         out.push(' ');
                     }
                     _ => {}
