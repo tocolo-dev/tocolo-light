@@ -256,13 +256,6 @@ impl PieceSetBuilder {
 }
 
 impl PieceSet {
-    #[allow(dead_code)]
-    pub(crate) fn memory_bytes(&self) -> usize {
-        self.arena.capacity()
-            + self.slots.capacity() * std::mem::size_of::<PieceSlot>()
-            + std::mem::size_of::<[u64; 4096]>()
-    }
-
     #[inline(always)]
     pub(crate) fn max_len(&self) -> usize {
         self.max_len
