@@ -7,7 +7,7 @@
 use crate::Error;
 use crate::backends::SP_BYTES;
 use crate::backends::hf_bpe::{
-    AddedFlags, AddedMatcher, MergeTable, PieceSet, RawAddedToken, RawMerge,
+    AddedFlags, AddedMatcher, MergeTable, PieceSet, PieceSetBuilder, RawAddedToken, RawMerge,
 };
 use base64::Engine as _;
 use regex::Regex;
@@ -172,30 +172,29 @@ impl PrecompiledCharsmap {
     }
 
     /// Normalize `text` matching `spm_precompiled::Precompiled::normalize_string`.
+    /// Bulk-skips identity ASCII runs and returns `Cow::Borrowed` whenever no character changes.
     pub(crate) fn normalize<'a>(&self, text: &'a str) -> Cow<'a, str> {
+        let bytes = text.as_bytes();
+        let n = bytes.len();
         if text.is_ascii() {
-            let bytes = text.as_bytes();
             let mut i = 0usize;
-            while i < bytes.len() {
+            while i < n {
                 let b = bytes[i];
                 if !self.ascii_identity[b as usize]
-                    || (!self.crlf_identity
-                        && b == b'\r'
-                        && i + 1 < bytes.len()
-                        && bytes[i + 1] == b'\n')
+                    || (!self.crlf_identity && b == b'\r' && i + 1 < n && bytes[i + 1] == b'\n')
                 {
                     break;
                 }
                 i += 1;
             }
-            if i == bytes.len() {
+            if i == n {
                 return Cow::Borrowed(text);
             }
-            let mut out = String::with_capacity(text.len());
+            let mut out = String::with_capacity(n);
             out.push_str(&text[..i]);
-            while i < bytes.len() {
+            while i < n {
                 if bytes[i] == b'\r'
-                    && i + 1 < bytes.len()
+                    && i + 1 < n
                     && bytes[i + 1] == b'\n'
                     && let Some(norm) = self.first_prefix_match(b"\r\n")
                 {
@@ -213,24 +212,89 @@ impl PrecompiledCharsmap {
             }
             return Cow::Owned(out);
         }
-        let mut out = String::with_capacity(text.len());
-        for grapheme in text.graphemes(true) {
-            if grapheme.len() < 6
-                && let Some(norm) = self.first_prefix_match(grapheme.as_bytes())
-            {
-                out.push_str(norm);
-                continue;
-            }
-            for (idx, ch) in grapheme.char_indices() {
-                let part = &grapheme[idx..idx + ch.len_utf8()];
-                if let Some(norm) = self.first_prefix_match(part.as_bytes()) {
-                    out.push_str(norm);
-                } else {
-                    out.push(ch);
+
+        let mut out: Option<String> = None;
+        let mut copied = 0usize;
+        let mut i = 0usize;
+        while i < n {
+            let b = bytes[i];
+            if b < 0x80 {
+                if b == b'\r' && i + 1 < n && bytes[i + 1] == b'\n' {
+                    if self.crlf_identity && (i + 2 == n || bytes[i + 2] < 0x80) {
+                        i += 2;
+                        continue;
+                    }
+                } else if i + 1 == n || bytes[i + 1] < 0x80 {
+                    // Standalone ASCII byte followed by ASCII or EOF is a guaranteed UAX #29
+                    // grapheme cluster boundary (no ASCII scalar is Prepend/Extend/ZWJ/SpacingMark).
+                    if self.ascii_identity[b as usize] {
+                        i += 1;
+                        continue;
+                    }
+                    let buf = out.get_or_insert_with(|| String::with_capacity(n));
+                    buf.push_str(&text[copied..i]);
+                    let single = [b];
+                    if let Some(norm) = self.first_prefix_match(&single) {
+                        buf.push_str(norm);
+                    } else {
+                        buf.push(b as char);
+                    }
+                    i += 1;
+                    copied = i;
+                    continue;
                 }
             }
+            // Mixed/non-ASCII span: advance to the next guaranteed ASCII|ASCII grapheme boundary
+            // (two consecutive ASCII bytes other than CR+LF).
+            let mut span_end = i + 1;
+            while span_end < n {
+                if bytes[span_end] < 0x80
+                    && bytes[span_end - 1] < 0x80
+                    && !(bytes[span_end - 1] == b'\r' && bytes[span_end] == b'\n')
+                {
+                    break;
+                }
+                span_end += 1;
+            }
+            let mut g_off = i;
+            for grapheme in text[i..span_end].graphemes(true) {
+                let g_end = g_off + grapheme.len();
+                if grapheme.len() < 6
+                    && let Some(norm) = self.first_prefix_match(grapheme.as_bytes())
+                {
+                    if norm != grapheme {
+                        let buf = out.get_or_insert_with(|| String::with_capacity(n));
+                        buf.push_str(&text[copied..g_off]);
+                        buf.push_str(norm);
+                        copied = g_end;
+                    }
+                    g_off = g_end;
+                    continue;
+                }
+                for (idx, ch) in grapheme.char_indices() {
+                    let c_start = g_off + idx;
+                    let c_end = c_start + ch.len_utf8();
+                    let part = &grapheme[idx..idx + ch.len_utf8()];
+                    if let Some(norm) = self.first_prefix_match(part.as_bytes())
+                        && norm != part
+                    {
+                        let buf = out.get_or_insert_with(|| String::with_capacity(n));
+                        buf.push_str(&text[copied..c_start]);
+                        buf.push_str(norm);
+                        copied = c_end;
+                    }
+                }
+                g_off = g_end;
+            }
+            i = span_end;
         }
-        Cow::Owned(out)
+        match out {
+            Some(mut buf) => {
+                buf.push_str(&text[copied..]);
+                Cow::Owned(buf)
+            }
+            None => Cow::Borrowed(text),
+        }
     }
 }
 
@@ -282,12 +346,13 @@ pub(crate) fn apply_norm_steps_tracked<'a>(
                 }
             }
             NormStep::ReplaceRegex { regex, to } => {
-                if regex.is_match(&cur) {
-                    cur = Cow::Owned(
-                        regex
-                            .replace_all(&cur, regex::NoExpand(to.as_str()))
-                            .into_owned(),
-                    );
+                if regex.as_str() == " {2,}" && to == " " {
+                    if let Some(collapsed) = collapse_multi_spaces(&cur) {
+                        cur = Cow::Owned(collapsed);
+                    }
+                } else if let Cow::Owned(s) = regex.replace_all(&cur, regex::NoExpand(to.as_str()))
+                {
+                    cur = Cow::Owned(s);
                 }
             }
             NormStep::Prepend(prefix) => {
@@ -299,18 +364,28 @@ pub(crate) fn apply_norm_steps_tracked<'a>(
                 }
             }
             NormStep::Strip { left, right } => {
-                let s = cur.as_ref();
-                let left_trimmed = if *left { s.trim_start() } else { s };
-                if left_trimmed.len() != s.len() {
-                    stripped_leading = true;
-                }
-                let trimmed = if *right {
-                    left_trimmed.trim_end()
-                } else {
-                    left_trimmed
+                let orig_len = cur.len();
+                let (trim_start, trim_end) = {
+                    let s = cur.as_ref();
+                    let lt = if *left { s.trim_start() } else { s };
+                    let start_off = orig_len - lt.len();
+                    if start_off > 0 {
+                        stripped_leading = true;
+                    }
+                    let rt = if *right { lt.trim_end() } else { lt };
+                    (start_off, start_off + rt.len())
                 };
-                if trimmed.len() != s.len() {
-                    cur = Cow::Owned(trimmed.to_owned());
+                if trim_start > 0 || trim_end < orig_len {
+                    cur = match cur {
+                        Cow::Borrowed(s) => Cow::Borrowed(&s[trim_start..trim_end]),
+                        Cow::Owned(mut s) => {
+                            s.truncate(trim_end);
+                            if trim_start > 0 {
+                                s.drain(..trim_start);
+                            }
+                            Cow::Owned(s)
+                        }
+                    };
                 }
             }
             NormStep::Precompiled(map) => {
@@ -321,6 +396,41 @@ pub(crate) fn apply_norm_steps_tracked<'a>(
         }
     }
     (cur, stripped_leading)
+}
+
+fn collapse_multi_spaces(text: &str) -> Option<String> {
+    let bytes = text.as_bytes();
+    let mut pos = 0usize;
+    let mut first_run = None;
+    while let Some(rel) = memchr::memchr(b' ', &bytes[pos..]) {
+        let idx = pos + rel;
+        if idx + 1 < bytes.len() && bytes[idx + 1] == b' ' {
+            first_run = Some(idx);
+            break;
+        }
+        pos = idx + 1;
+    }
+    let start_run = first_run?;
+    let mut out = String::with_capacity(text.len());
+    out.push_str(&text[..start_run]);
+    let mut i = start_run;
+    while i < bytes.len() {
+        if bytes[i] == b' ' {
+            out.push(' ');
+            while i < bytes.len() && bytes[i] == b' ' {
+                i += 1;
+            }
+        } else {
+            let seg_start = i;
+            if let Some(rel) = memchr::memchr(b' ', &bytes[i..]) {
+                i += rel;
+            } else {
+                i = bytes.len();
+            }
+            out.push_str(&text[seg_start..i]);
+        }
+    }
+    Some(out)
 }
 
 pub(crate) fn escape_spaces(text: &str) -> String {
@@ -335,6 +445,23 @@ pub(crate) fn escape_spaces(text: &str) -> String {
     }
     out.push_str(&text[start..]);
     out
+}
+
+fn replace_sp_into(slice: &[u8], out: &mut Vec<u8>) -> bool {
+    out.clear();
+    let mut i = 0usize;
+    let mut changed = false;
+    while i < slice.len() {
+        if i + 3 <= slice.len() && &slice[i..i + 3] == SP_BYTES {
+            out.push(b' ');
+            i += 3;
+            changed = true;
+        } else {
+            out.push(slice[i]);
+            i += 1;
+        }
+    }
+    changed
 }
 
 #[derive(Clone, Copy)]
@@ -367,6 +494,9 @@ pub(crate) struct MetaspaceBpe {
     sp_cross_prev: [bool; 256],
     nl_safe_split: bool,
     simple_replace_space: bool,
+    /// True when `simple_replace_space` also prepends a synthetic `'▁'` at the start of each
+    /// non-empty post-raw segment (`[Prepend("▁"), Replace(" ", "▁")]`, e.g. Mistral-7B-v0.3 / Mixtral).
+    prepend_first_sp: bool,
     added_raw: Option<AddedMatcher>,
     added_normalized: Option<AddedMatcher>,
     /// Space-free normalized added tokens (matched directly on raw text when `simple_replace_space`).
@@ -671,7 +801,7 @@ impl MetaspaceBpe {
                 || byte_fallback_ids
                     .as_ref()
                     .is_some_and(|bf| bf[b'\n' as usize] != NONE));
-        let simple_replace_space = can_stream_norm
+        let plain_replace_space = can_stream_norm
             && matches!(
                 pre_tok,
                 MetaspacePreTok::None | MetaspacePreTok::SplitSpaceMergedPrev
@@ -680,6 +810,26 @@ impl MetaspaceBpe {
                 norm_steps.as_slice(),
                 [NormStep::ReplaceString { from, to }] if from == " " && to == "▁"
             );
+        let prepend_first_sp = !plain_replace_space
+            && added_normalized.is_none()
+            && char_ids.contains_key(&'▁')
+            && matches!(pre_tok, MetaspacePreTok::None)
+            && matches!(
+                norm_steps.as_slice(),
+                [NormStep::Prepend(p), NormStep::ReplaceString { from, to }]
+                    if p == "▁" && from == " " && to == "▁"
+            );
+        let simple_replace_space = plain_replace_space || prepend_first_sp;
+        let index_raw_spaces = simple_replace_space
+            || (char_ids.contains_key(&'▁')
+                && matches!(
+                    pre_tok,
+                    MetaspacePreTok::Metaspace {
+                        replacement: '▁',
+                        split: true,
+                        ..
+                    }
+                ));
 
         let mut model = Self {
             ascii_ids,
@@ -692,6 +842,7 @@ impl MetaspaceBpe {
             sp_cross_prev,
             nl_safe_split,
             simple_replace_space,
+            prepend_first_sp,
             added_raw,
             added_normalized,
             added_norm_non_space,
@@ -722,7 +873,8 @@ impl MetaspaceBpe {
                 .collect();
             keys.par_iter()
                 .filter_map(|&(key, id)| {
-                    (model.count_bpe_chunk_uncached(key) == 1).then_some((id, key.as_str()))
+                    (model.count_bpe_chunk_uncached(key, false, false) == 1)
+                        .then_some((id, key.as_str()))
                 })
                 .collect()
         };
@@ -733,7 +885,7 @@ impl MetaspaceBpe {
             .iter()
             .filter_map(|(key, &id)| {
                 if (2..=VERIFIED_SINGLE_MAX_BYTES).contains(&key.len())
-                    && model.count_bpe_chunk_uncached(key) == 1
+                    && model.count_bpe_chunk_uncached(key, false, false) == 1
                 {
                     Some((id, key.as_str()))
                 } else {
@@ -743,26 +895,29 @@ impl MetaspaceBpe {
             .collect();
         // Insert descending by vocab ID so highest-frequency (lowest ID) words win L1 `hot_short`.
         verified_with_id.sort_unstable_by_key(|&(id, _)| Reverse(id));
-        let mut single_pieces: Vec<Vec<u8>> = Vec::with_capacity(
-            verified_with_id
-                .len()
-                .saturating_mul(if simple_replace_space { 2 } else { 1 })
-                .min(1_048_576),
-        );
-        for &(_, key) in &verified_with_id {
-            // When raw text is probed directly (`simple_replace_space`), exclude pieces
-            // containing literal ASCII `' '` because raw `' '` normalizes to `'▁'`.
-            // Interleave `'▁'` and `' '` spellings in one descending-ID pass so high-frequency
-            // pieces always win L1 `hot_short` slots.
-            if !simple_replace_space || !key.contains(' ') {
-                single_pieces.push(key.as_bytes().to_vec());
-                if simple_replace_space && key.contains('▁') {
-                    single_pieces.push(key.replace('▁', " ").into_bytes());
+        if !verified_with_id.is_empty() {
+            let mut builder = PieceSetBuilder::with_capacity(
+                verified_with_id
+                    .len()
+                    .saturating_mul(if index_raw_spaces { 2 } else { 1 }),
+                verified_with_id.len().saturating_mul(16),
+            )?;
+            let mut scratch = Vec::with_capacity(VERIFIED_SINGLE_MAX_BYTES);
+            for &(_, key) in &verified_with_id {
+                // When raw text is probed directly (`index_raw_spaces`), exclude pieces
+                // containing literal ASCII `' '` because raw `' '` normalizes to `'▁'`.
+                // Interleave `'▁'` and `' '` spellings in one descending-ID pass so high-frequency
+                // pieces always win L1 `hot_short` slots.
+                if !index_raw_spaces || !key.contains(' ') {
+                    builder.insert(key.as_bytes())?;
+                    if index_raw_spaces && replace_sp_into(key.as_bytes(), &mut scratch) {
+                        builder.insert(&scratch)?;
+                    }
                 }
             }
-        }
-        if !single_pieces.is_empty() {
-            model.verified_single = Some(PieceSet::build(single_pieces)?);
+            if !builder.is_empty() {
+                model.verified_single = Some(builder.finish());
+            }
         }
 
         Ok(Some(model))
@@ -821,7 +976,10 @@ impl MetaspaceBpe {
                                 *cut = base + s;
                                 return false;
                             }
-                            let ct = self.count_raw_chunk(&text[base + s..base + e]);
+                            let ct = self.count_raw_chunk_ex(
+                                &text[base + s..base + e],
+                                self.prepend_first_sp && rs == 0 && s == 0,
+                            );
                             if *tokens + ct <= budget {
                                 *tokens += ct;
                                 true
@@ -904,11 +1062,14 @@ impl MetaspaceBpe {
     }
 
     pub(crate) fn is_nl_safe_split(&self) -> bool {
-        self.simple_replace_space && self.nl_safe_split && self.added_no_nl
+        self.simple_replace_space
+            && !self.prepend_first_sp
+            && self.nl_safe_split
+            && self.added_no_nl
     }
 
     pub(crate) fn is_byte_bounded(&self) -> bool {
-        self.simple_replace_space && self.char_ids.contains_key(&'▁')
+        self.simple_replace_space && !self.prepend_first_sp && self.char_ids.contains_key(&'▁')
     }
 
     pub(crate) fn stream_space_cross_prev(&self) -> Option<&[bool; 256]> {
@@ -929,7 +1090,8 @@ impl MetaspaceBpe {
         out: &mut Vec<std::ops::Range<usize>>,
     ) -> bool {
         out.clear();
-        if !self.simple_replace_space || !self.char_ids.contains_key(&'▁') {
+        if !self.simple_replace_space || self.prepend_first_sp || !self.char_ids.contains_key(&'▁')
+        {
             return false;
         }
         if text.is_empty() {
@@ -1308,27 +1470,29 @@ impl MetaspaceBpe {
             if splits.len() >= 3 {
                 return (0..splits.len() - 1)
                     .into_par_iter()
-                    .map(|i| self.count_serial(&text[splits[i]..splits[i + 1]]))
+                    .map(|i| {
+                        self.count_serial_with_prepend(&text[splits[i]..splits[i + 1]], i == 0)
+                    })
                     .sum();
             }
         }
-        self.count_serial(text)
+        self.count_serial_with_prepend(text, true)
     }
 
-    fn count_serial(&self, text: &str) -> u64 {
+    fn count_serial_with_prepend(&self, text: &str, allow_prepend_at_zero: bool) -> u64 {
         AddedMatcher::count_with(self.added_raw.as_ref(), text, |seg, start| {
-            self.count_after_raw(seg, start)
+            self.count_after_raw(seg, start, allow_prepend_at_zero || start > 0)
         })
     }
 
     /// Count an interior slice of a larger document (`orig_start > 0`), suppressing
-    /// `PrependScheme::First` synthetic leading `▁` prefixes.
+    /// `PrependScheme::First` and `prepend_first_sp` synthetic leading `▁` prefixes.
     pub(crate) fn count_interior(&self, text: &str) -> u64 {
         if text.is_empty() {
             return 0;
         }
         AddedMatcher::count_with(self.added_raw.as_ref(), text, |seg, start| {
-            self.count_after_raw(seg, 1 + start)
+            self.count_after_raw(seg, 1 + start, start > 0)
         })
     }
 
@@ -1340,7 +1504,7 @@ impl MetaspaceBpe {
         if self.simple_replace_space {
             let mut total = 0u64;
             self.for_each_streaming_chunk(text, |s, e| {
-                total += self.count_raw_chunk(&text[s..e]);
+                total += self.count_raw_chunk_ex(&text[s..e], self.prepend_first_sp && s == 0);
                 true
             });
             return total;
@@ -1349,15 +1513,16 @@ impl MetaspaceBpe {
         self.count_pretokenized(&normalized, usize::from(stripped_leading))
     }
 
-    fn count_after_raw(&self, segment: &str, orig_start: usize) -> u64 {
+    fn count_after_raw(&self, segment: &str, orig_start: usize, allow_prepend: bool) -> u64 {
         if segment.is_empty() {
             return 0;
         }
         if self.simple_replace_space {
+            let prepend_sp = self.prepend_first_sp && allow_prepend;
             return AddedMatcher::count_with(
                 self.added_norm_non_space.as_ref(),
                 segment,
-                |seg, _| self.count_streaming_plain(seg),
+                |seg, _| self.count_streaming_plain(seg, prepend_sp),
             );
         }
         let (normalized, stripped_leading) = apply_norm_steps_tracked(&self.norm_steps, segment);
@@ -1398,6 +1563,51 @@ impl MetaspaceBpe {
                 prepend,
                 split,
             } => {
+                // Zero-allocation streaming word path for standard `▁` Metaspace with `split = true`.
+                if split && replacement == '▁' && self.char_ids.contains_key(&'▁') {
+                    let bytes = text.as_bytes();
+                    let n = bytes.len();
+                    let starts_sp = bytes[0] == b' ' || (n >= 3 && &bytes[..3] == SP_BYTES);
+                    let should_prepend = match prepend {
+                        PrependScheme::Always => !starts_sp,
+                        PrependScheme::First => orig_start == 0 && !starts_sp,
+                        PrependScheme::Never => false,
+                    };
+                    let mut total = 0u64;
+                    let mut start = 0usize;
+                    let mut i = if bytes[0] == b' ' {
+                        1
+                    } else if n >= 3 && &bytes[..3] == SP_BYTES {
+                        3
+                    } else {
+                        1
+                    };
+                    while i < n {
+                        let b = bytes[i];
+                        if b == b' ' {
+                            total += self
+                                .count_raw_chunk_ex(&text[start..i], start == 0 && should_prepend);
+                            start = i;
+                            i += 1;
+                        } else if b == SP_BYTES[0]
+                            && i + 3 <= n
+                            && bytes[i + 1] == SP_BYTES[1]
+                            && bytes[i + 2] == SP_BYTES[2]
+                        {
+                            total += self
+                                .count_raw_chunk_ex(&text[start..i], start == 0 && should_prepend);
+                            start = i;
+                            i += 3;
+                        } else {
+                            i += 1;
+                        }
+                    }
+                    if start < n {
+                        total +=
+                            self.count_raw_chunk_ex(&text[start..n], start == 0 && should_prepend);
+                    }
+                    return total;
+                }
                 let mut rep_buf = [0u8; 4];
                 let rep_str = replacement.encode_utf8(&mut rep_buf);
                 let mut s: Cow<'_, str> = if text.contains(' ') {
@@ -1473,7 +1683,7 @@ impl MetaspaceBpe {
         total
     }
 
-    fn count_streaming_plain(&self, segment: &str) -> u64 {
+    fn count_streaming_plain(&self, segment: &str, prepend_sp: bool) -> u64 {
         if segment.is_empty() {
             return 0;
         }
@@ -1488,7 +1698,8 @@ impl MetaspaceBpe {
                 } else {
                     let sub = &segment[rs..re];
                     self.for_each_streaming_chunk(sub, |s, e| {
-                        total += self.count_raw_chunk(&sub[s..e]);
+                        total +=
+                            self.count_raw_chunk_ex(&sub[s..e], prepend_sp && rs == 0 && s == 0);
                         true
                     });
                 }
@@ -1538,43 +1749,43 @@ impl MetaspaceBpe {
     }
 
     #[inline(always)]
-    fn count_raw_chunk(&self, raw: &str) -> u64 {
+    fn count_raw_chunk_ex(&self, raw: &str, prepend_sp: bool) -> u64 {
         let bytes = raw.as_bytes();
         if bytes.is_empty() {
             return 0;
         }
-        if bytes.len() == 1 && bytes[0] < 128 && bytes[0] != b' ' {
-            if self.ascii_ids[bytes[0] as usize] != NONE {
+        if !prepend_sp {
+            if bytes.len() == 1 {
+                let b = bytes[0];
+                if b == b' ' {
+                    if self.char_ids.contains_key(&'▁') {
+                        return 1;
+                    }
+                } else if b < 128 && self.ascii_ids[b as usize] != NONE {
+                    return 1;
+                }
+            } else if bytes.len() <= VERIFIED_SINGLE_MAX_BYTES
+                && self
+                    .verified_single
+                    .as_ref()
+                    .is_some_and(|vs| vs.contains(bytes))
+            {
                 return 1;
             }
-        } else if bytes.len() <= VERIFIED_SINGLE_MAX_BYTES
-            && self
-                .verified_single
-                .as_ref()
-                .is_some_and(|vs| vs.contains(bytes))
+            return self.count_bpe_chunk_uncached(raw, true, false);
+        }
+        let raw_len = 1 + bytes.len();
+        if raw_len <= VERIFIED_SINGLE_MAX_BYTES
+            && let Some(vs) = &self.verified_single
         {
-            return 1;
-        }
-        if bytes[0] == b' ' {
-            let rest = &bytes[1..];
-            if !rest.contains(&b' ') {
-                let total_len = 3 + rest.len();
-                if total_len <= 128 {
-                    let mut buf = [0u8; 128];
-                    buf[0..3].copy_from_slice(SP_BYTES);
-                    buf[3..total_len].copy_from_slice(rest);
-                    let s = std::str::from_utf8(&buf[..total_len]).expect("valid UTF-8");
-                    return self.count_bpe_chunk_uncached(s);
-                }
+            let mut probe = [0u8; VERIFIED_SINGLE_MAX_BYTES];
+            probe[0] = b' ';
+            probe[1..raw_len].copy_from_slice(bytes);
+            if vs.contains(&probe[..raw_len]) {
+                return 1;
             }
-            let escaped = escape_spaces(raw);
-            return self.count_bpe_chunk_uncached(&escaped);
         }
-        if bytes.contains(&b' ') {
-            let escaped = escape_spaces(raw);
-            return self.count_bpe_chunk_uncached(&escaped);
-        }
-        self.count_bpe_chunk_uncached(raw)
+        self.count_bpe_chunk_uncached(raw, true, true)
     }
 
     #[inline(always)]
@@ -1591,16 +1802,26 @@ impl MetaspaceBpe {
         {
             return 1;
         }
-        self.count_bpe_chunk_uncached(chunk)
+        self.count_bpe_chunk_uncached(chunk, false, false)
     }
 
-    fn count_bpe_chunk_uncached(&self, chunk: &str) -> u64 {
+    fn count_bpe_chunk_uncached(&self, chunk: &str, map_spaces: bool, prepend_sp: bool) -> u64 {
         let mut small = [0u32; SMALL_CHUNK_MAX_SYMS];
         let mut len = 0usize;
         let mut prev_unk = false;
         let mut overflow: Option<Vec<u32>> = None;
 
-        for ch in chunk.chars() {
+        if prepend_sp && let Some(&sp_id) = self.char_ids.get(&'▁') {
+            small[0] = sp_id;
+            len = 1;
+        }
+
+        for raw_ch in chunk.chars() {
+            let ch = if map_spaces && raw_ch == ' ' {
+                '▁'
+            } else {
+                raw_ch
+            };
             let direct = if (ch as u32) < 128 {
                 let id = self.ascii_ids[ch as usize];
                 (id != NONE).then_some(id)
@@ -2209,5 +2430,68 @@ mod tests {
             checked >= 15,
             "expected at least 15 Metaspace/Replace-space BPE repos, checked {checked}"
         );
+    }
+}
+
+#[cfg(test)]
+mod unit_tests {
+    use super::*;
+
+    #[test]
+    fn collapse_multi_spaces_and_prepend_first_sp_match_reference() {
+        let re = Regex::new(" {2,}").unwrap();
+        for s in [
+            "",
+            " ",
+            "  ",
+            "   ",
+            "a b c",
+            "a  b   c    ",
+            "   leading   and   trailing   ",
+            "café  日本語   🚀    end",
+        ] {
+            let expected = re.replace_all(s, regex::NoExpand(" "));
+            let actual = match collapse_multi_spaces(s) {
+                Some(owned) => Cow::Owned(owned),
+                None => Cow::Borrowed(s),
+            };
+            assert_eq!(actual, expected, "collapse_multi_spaces on {s:?}");
+        }
+
+        // Synthetic Mistral-style `[Prepend("▁"), Replace(" ", "▁")]` MetaspaceBpe.
+        let tok_json = serde_json::json!({
+            "version": "1.0",
+            "normalizer": {
+                "type": "Sequence",
+                "normalizers": [
+                    { "type": "Prepend", "prepend": "▁" },
+                    { "type": "Replace", "pattern": { "String": " " }, "content": "▁" }
+                ]
+            },
+            "pre_tokenizer": null,
+            "model": {
+                "type": "BPE",
+                "unk_token": "<unk>",
+                "vocab": {
+                    "<unk>": 0, "▁": 1, "a": 2, "b": 3, "c": 4, "\n": 5,
+                    "▁a": 6, "▁ab": 7, "▁c": 8
+                },
+                "merges": [["▁", "a"], ["▁a", "b"], ["▁", "c"]]
+            }
+        })
+        .to_string();
+        let m = MetaspaceBpe::try_load(tok_json.as_bytes())
+            .unwrap()
+            .unwrap();
+        assert!(m.simple_replace_space && m.prepend_first_sp);
+        assert!(!m.is_byte_bounded());
+        assert!(!m.is_nl_safe_split());
+        // "ab c\nab" -> "▁ab▁c\n▁ab" -> ["▁ab", "▁c", "\n", "▁ab"]? Wait: "\nab" -> "▁ab▁c\nab" -> ["▁ab", "▁c", "\n", "a", "b"] = 5.
+        assert_eq!(m.count("ab c\nab"), 5);
+        assert_eq!(m.count_ordinary("ab c\nab"), 5);
+        assert_eq!(m.count("ab c"), 2);
+        let big = "ab c\n".repeat(20_000);
+        // Verify parallel split matches serial count identically!
+        assert_eq!(m.count(&big), m.count_serial_with_prepend(&big, true));
     }
 }

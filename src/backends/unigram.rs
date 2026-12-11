@@ -2,7 +2,7 @@
 //! (`BAAI/bge-m3`, `BAAI/bge-reranker-v2-m3`, `intfloat/multilingual-e5-large`).
 use crate::Error;
 use crate::backends::SP_BYTES;
-use crate::backends::hf_bpe::{AddedFlags, AddedMatcher, PieceSet, RawAddedToken};
+use crate::backends::hf_bpe::{AddedFlags, AddedMatcher, PieceSet, PieceSetBuilder, RawAddedToken};
 use crate::backends::hf_metaspace_bpe::{
     NormStep, PrependScheme, RawNorm, apply_norm_steps, apply_norm_steps_tracked, escape_spaces,
     parse_norm_steps,
@@ -15,12 +15,16 @@ const NONE_NODE: u32 = u32::MAX;
 const STACK_VITERBI_MAX: usize = 127;
 const VERIFIED_SINGLE_MAX_BYTES: usize = 32;
 
-/// Compact flat byte trie for zero-allocation common-prefix search in Viterbi DP.
+/// Compact flat Structure-of-Arrays byte trie for zero-allocation common-prefix search in Viterbi DP.
+/// Splitting `(u8, u32)` edges into parallel `edge_bytes` + `edge_targets` eliminates 3 bytes
+/// of alignment padding per edge (-37.5% edge RAM) and packs 64 edge bytes per L1 cache line.
 struct ByteTrie {
     /// Direct O(1) first-byte dispatch table from the root node.
     root_children: [u32; 256],
-    /// Flattened `(byte, child_node_idx)` edges sorted by byte per node.
-    edges: Vec<(u8, u32)>,
+    /// Flattened transition bytes sorted ascending per node.
+    edge_bytes: Vec<u8>,
+    /// Parallel child node indices aligned with `edge_bytes`.
+    edge_targets: Vec<u32>,
     /// Per-node metadata: `(edge_start, edge_len, optional_vocab_id, score)`.
     nodes: Vec<TrieNode>,
 }
@@ -91,12 +95,16 @@ impl ByteTrie {
         if total_edges >= NONE_NODE as usize {
             return Err(Error::Artifact("Unigram trie exceeds 4G edge limit".into()));
         }
-        let mut edges = Vec::with_capacity(total_edges);
+        let mut edge_bytes = Vec::with_capacity(total_edges);
+        let mut edge_targets = Vec::with_capacity(total_edges);
         let mut nodes = Vec::with_capacity(build.len());
         for bn in build {
-            let edge_start = edges.len() as u32;
+            let edge_start = edge_bytes.len() as u32;
             let edge_len = bn.edges.len() as u16;
-            edges.extend(bn.edges);
+            for (b, child) in bn.edges {
+                edge_bytes.push(b);
+                edge_targets.push(child);
+            }
             nodes.push(TrieNode {
                 edge_start,
                 edge_len,
@@ -106,7 +114,8 @@ impl ByteTrie {
         }
         Ok(Self {
             root_children,
-            edges,
+            edge_bytes,
+            edge_targets,
             nodes,
         })
     }
@@ -128,19 +137,19 @@ impl ByteTrie {
         for (i, &b) in bytes.iter().enumerate().skip(1) {
             let node = self.nodes[cur];
             let start = node.edge_start as usize;
-            let slice = &self.edges[start..start + node.edge_len as usize];
-            let found = if slice.len() <= 8 {
-                slice.iter().find(|&&(eb, _)| eb == b).map(|&(_, c)| c)
-            } else {
+            let slice = &self.edge_bytes[start..start + node.edge_len as usize];
+            let pos = if slice.len() <= 16 {
                 slice
-                    .binary_search_by_key(&b, |&(eb, _)| eb)
-                    .ok()
-                    .map(|pos| slice[pos].1)
+                    .iter()
+                    .position(|&eb| eb >= b)
+                    .filter(|&p| slice[p] == b)
+            } else {
+                slice.binary_search(&b).ok()
             };
-            let Some(next) = found else {
+            let Some(pos) = pos else {
                 break;
             };
-            cur = next as usize;
+            cur = self.edge_targets[start + pos] as usize;
             let next_node = self.nodes[cur];
             if next_node.id != NONE_NODE {
                 f(i + 1, next_node.id, next_node.score);
@@ -332,8 +341,20 @@ impl HfUnigram {
             can_parallel_space_split,
             added_lstrip_ascii,
         };
+        let uses_sp_split = matches!(
+            model.pre_tok,
+            UnigramPreTok::Metaspace {
+                replacement: '▁',
+                split: true,
+                ..
+            } | UnigramPreTok::WhitespaceThenMetaspace {
+                replacement: '▁',
+                split: true,
+                ..
+            }
+        );
         #[cfg(feature = "parallel")]
-        let mut single_with_score: Vec<(f64, Vec<u8>)> = {
+        let mut single_with_score: Vec<(f64, &str)> = {
             use rayon::prelude::*;
             parsed
                 .model
@@ -344,7 +365,7 @@ impl HfUnigram {
                     if (2..=VERIFIED_SINGLE_MAX_BYTES).contains(&b.len())
                         && model.viterbi_count_bytes_uncached(b) == 1
                     {
-                        Some((*score, b.to_vec()))
+                        Some((*score, piece.as_str()))
                     } else {
                         None
                     }
@@ -352,7 +373,7 @@ impl HfUnigram {
                 .collect()
         };
         #[cfg(not(feature = "parallel"))]
-        let mut single_with_score: Vec<(f64, Vec<u8>)> = parsed
+        let mut single_with_score: Vec<(f64, &str)> = parsed
             .model
             .vocab
             .iter()
@@ -361,7 +382,7 @@ impl HfUnigram {
                 if (2..=VERIFIED_SINGLE_MAX_BYTES).contains(&b.len())
                     && model.viterbi_count_bytes_uncached(b) == 1
                 {
-                    Some((*score, b.to_vec()))
+                    Some((*score, piece.as_str()))
                 } else {
                     None
                 }
@@ -370,9 +391,37 @@ impl HfUnigram {
         // Sort ascending by log-prob score so highest-probability (most frequent) pieces are
         // inserted last into `PieceSet` and win L1 `hot_short` direct-mapped slots.
         single_with_score.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
-        let single_pieces: Vec<Vec<u8>> = single_with_score.into_iter().map(|(_, p)| p).collect();
-        if !single_pieces.is_empty() {
-            model.verified_single = Some(PieceSet::build(single_pieces)?);
+        if !single_with_score.is_empty() {
+            let mut builder = PieceSetBuilder::with_capacity(
+                single_with_score
+                    .len()
+                    .saturating_mul(if uses_sp_split { 2 } else { 1 }),
+                single_with_score.len().saturating_mul(16),
+            )?;
+            let mut raw_buf = [0u8; VERIFIED_SINGLE_MAX_BYTES];
+            for (_, piece) in single_with_score {
+                let b = piece.as_bytes();
+                if uses_sp_split {
+                    // Exclude pieces containing literal ASCII `' '` so raw pre-escape probes
+                    // (`" word"` representing `"▁word"`) can hit L1 `hot_short` directly.
+                    if b.contains(&b' ') {
+                        continue;
+                    }
+                    builder.insert(b)?;
+                    if b.len() >= 3 && &b[..3] == SP_BYTES && !piece[3..].contains('▁') {
+                        let rest = &b[3..];
+                        let raw_len = 1 + rest.len();
+                        raw_buf[0] = b' ';
+                        raw_buf[1..raw_len].copy_from_slice(rest);
+                        builder.insert(&raw_buf[..raw_len])?;
+                    }
+                } else {
+                    builder.insert(b)?;
+                }
+            }
+            if !builder.is_empty() {
+                model.verified_single = Some(builder.finish());
+            }
         }
 
         Ok(Some(model))
@@ -600,31 +649,50 @@ impl HfUnigram {
             return 0;
         }
         if raw[0] == b' ' {
+            if raw.len() <= VERIFIED_SINGLE_MAX_BYTES
+                && self
+                    .verified_single
+                    .as_ref()
+                    .is_some_and(|vs| vs.contains(raw))
+            {
+                return 1;
+            }
             let rest = &raw[1..];
             let total_len = 3 + rest.len();
             if total_len <= STACK_VITERBI_MAX {
                 let mut buf = [0u8; STACK_VITERBI_MAX];
                 buf[0..3].copy_from_slice(SP_BYTES);
                 buf[3..total_len].copy_from_slice(rest);
-                return self.viterbi_count_bytes(&buf[..total_len]);
+                return self.viterbi_count_bytes_uncached(&buf[..total_len]);
             }
             let mut owned = Vec::with_capacity(total_len);
             owned.extend_from_slice(SP_BYTES);
             owned.extend_from_slice(rest);
-            return self.viterbi_count_bytes(&owned);
+            return self.viterbi_count_bytes_uncached(&owned);
         }
         if prepend_sp {
+            let raw_len = 1 + raw.len();
+            if raw_len <= VERIFIED_SINGLE_MAX_BYTES
+                && let Some(vs) = &self.verified_single
+            {
+                let mut probe = [0u8; VERIFIED_SINGLE_MAX_BYTES];
+                probe[0] = b' ';
+                probe[1..raw_len].copy_from_slice(raw);
+                if vs.contains(&probe[..raw_len]) {
+                    return 1;
+                }
+            }
             let total_len = 3 + raw.len();
             if total_len <= STACK_VITERBI_MAX {
                 let mut buf = [0u8; STACK_VITERBI_MAX];
                 buf[0..3].copy_from_slice(SP_BYTES);
                 buf[3..total_len].copy_from_slice(raw);
-                return self.viterbi_count_bytes(&buf[..total_len]);
+                return self.viterbi_count_bytes_uncached(&buf[..total_len]);
             }
             let mut owned = Vec::with_capacity(total_len);
             owned.extend_from_slice(SP_BYTES);
             owned.extend_from_slice(raw);
-            return self.viterbi_count_bytes(&owned);
+            return self.viterbi_count_bytes_uncached(&owned);
         }
         self.viterbi_count_bytes(raw)
     }
@@ -659,19 +727,28 @@ impl HfUnigram {
         }
         #[derive(Clone, Copy)]
         struct Node {
-            id: u32,
             score: f64,
-            starts_at: usize,
+            /// `EMPTY_START` when unvisited; otherwise `(starts_at as u32) | (if is_unk { UNK_BIT } else { 0 })`.
+            starts_at_and_unk: u32,
         }
-        const EMPTY_START: usize = usize::MAX;
+        const EMPTY_START: u32 = u32::MAX;
+        const UNK_BIT: u32 = 1 << 31;
+        const START_MASK: u32 = !UNK_BIT;
+        const TINY_VITERBI_MAX: usize = 31;
         const EMPTY_NODE: Node = Node {
-            id: 0,
             score: 0.0,
-            starts_at: EMPTY_START,
+            starts_at_and_unk: EMPTY_START,
         };
-        let mut stack_buf = [EMPTY_NODE; STACK_VITERBI_MAX + 1];
+        if size >= START_MASK as usize {
+            return self.viterbi_count_bytes_huge(bytes);
+        }
+        let mut tiny_buf = [EMPTY_NODE; TINY_VITERBI_MAX + 1];
+        let mut stack_buf: [Node; STACK_VITERBI_MAX + 1];
         let mut heap_buf: Vec<Node>;
-        let best: &mut [Node] = if size <= STACK_VITERBI_MAX {
+        let best: &mut [Node] = if size <= TINY_VITERBI_MAX {
+            &mut tiny_buf[..=size]
+        } else if size <= STACK_VITERBI_MAX {
+            stack_buf = [EMPTY_NODE; STACK_VITERBI_MAX + 1];
             &mut stack_buf[..=size]
         } else {
             heap_buf = vec![EMPTY_NODE; size + 1];
@@ -691,6 +768,7 @@ impl HfUnigram {
                 4
             };
             let mut has_single = false;
+            let unk_id = self.unk_id;
             self.trie
                 .common_prefix_search(&bytes[starts_at..], |len, id, score| {
                     let key_pos = starts_at + len;
@@ -699,10 +777,10 @@ impl HfUnigram {
                         return;
                     }
                     let target = &mut best[key_pos];
-                    if target.starts_at == EMPTY_START || cand > target.score {
+                    if target.starts_at_and_unk == EMPTY_START || cand > target.score {
                         target.score = cand;
-                        target.starts_at = starts_at;
-                        target.id = id;
+                        target.starts_at_and_unk =
+                            (starts_at as u32) | if id == unk_id { UNK_BIT } else { 0 };
                     }
                     if len == mblen {
                         has_single = true;
@@ -712,10 +790,11 @@ impl HfUnigram {
                 let key_pos = starts_at + mblen;
                 let cand = base_score + self.unk_score;
                 let target = &mut best[key_pos];
-                if target.starts_at == EMPTY_START || (cand.is_finite() && cand > target.score) {
+                if target.starts_at_and_unk == EMPTY_START
+                    || (cand.is_finite() && cand > target.score)
+                {
                     target.score = cand;
-                    target.starts_at = starts_at;
-                    target.id = self.unk_id;
+                    target.starts_at_and_unk = (starts_at as u32) | UNK_BIT;
                 }
             }
             starts_at += mblen;
@@ -727,7 +806,87 @@ impl HfUnigram {
         let mut ends_at = size;
         while ends_at > 0 {
             let node = best[ends_at];
-            if node.id == self.unk_id {
+            if (node.starts_at_and_unk & UNK_BIT) != 0 {
+                if !in_unk {
+                    count += 1;
+                    in_unk = true;
+                }
+            } else {
+                count += 1;
+                in_unk = false;
+            }
+            ends_at = (node.starts_at_and_unk & START_MASK) as usize;
+        }
+        count
+    }
+
+    #[cold]
+    fn viterbi_count_bytes_huge(&self, bytes: &[u8]) -> u64 {
+        #[derive(Clone, Copy)]
+        struct HugeNode {
+            score: f64,
+            starts_at: usize,
+            is_unk: bool,
+        }
+        let size = bytes.len();
+        let mut best = vec![
+            HugeNode {
+                score: 0.0,
+                starts_at: usize::MAX,
+                is_unk: false,
+            };
+            size + 1
+        ];
+        let mut starts_at = 0usize;
+        while starts_at < size {
+            let base_score = best[starts_at].score;
+            let b0 = bytes[starts_at];
+            let mblen = if b0 < 0x80 {
+                1
+            } else if b0 < 0xE0 {
+                2
+            } else if b0 < 0xF0 {
+                3
+            } else {
+                4
+            };
+            let mut has_single = false;
+            let unk_id = self.unk_id;
+            self.trie
+                .common_prefix_search(&bytes[starts_at..], |len, id, score| {
+                    let key_pos = starts_at + len;
+                    let cand = base_score + score;
+                    if !cand.is_finite() {
+                        return;
+                    }
+                    let target = &mut best[key_pos];
+                    if target.starts_at == usize::MAX || cand > target.score {
+                        target.score = cand;
+                        target.starts_at = starts_at;
+                        target.is_unk = id == unk_id;
+                    }
+                    if len == mblen {
+                        has_single = true;
+                    }
+                });
+            if !has_single {
+                let key_pos = starts_at + mblen;
+                let cand = base_score + self.unk_score;
+                let target = &mut best[key_pos];
+                if target.starts_at == usize::MAX || (cand.is_finite() && cand > target.score) {
+                    target.score = cand;
+                    target.starts_at = starts_at;
+                    target.is_unk = true;
+                }
+            }
+            starts_at += mblen;
+        }
+        let mut count = 0u64;
+        let mut in_unk = false;
+        let mut ends_at = size;
+        while ends_at > 0 {
+            let node = best[ends_at];
+            if node.is_unk {
                 if !in_unk {
                     count += 1;
                     in_unk = true;

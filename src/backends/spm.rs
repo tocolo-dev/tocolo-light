@@ -3,7 +3,7 @@
 //! user-defined pieces. Normalization runs once before the first merge.
 use crate::Error;
 use crate::backends::SP_BYTES;
-use crate::backends::hf_bpe::PieceSet;
+use crate::backends::hf_bpe::{PieceSet, PieceSetBuilder};
 use crate::backends::hf_metaspace_bpe::visit_special_runs;
 use aho_corasick::{AhoCorasick, MatchKind};
 use sentencepiece_rs::{ModelType, PieceType, SentencePieceProcessor};
@@ -14,7 +14,9 @@ const NON_NORMAL_KEY: u32 = u32::MAX;
 const NO_MERGE_KEY: u32 = 0;
 const FLAG_KNOWN: u8 = 1;
 const VERIFIED_SINGLE_BIT: u32 = 1 << 31;
-const LEN_MASK: u32 = !VERIFIED_SINGLE_BIT;
+const TAG_SHIFT: u32 = 15;
+const LEN_MASK: u32 = (1 << TAG_SHIFT) - 1;
+const LEN_TAG_MASK: u32 = !VERIFIED_SINGLE_BIT;
 const VERIFIED_SINGLE_MAX_BYTES: usize = 32;
 const SMALL_CHUNK_MAX_CHARS: usize = 64;
 
@@ -100,11 +102,13 @@ impl PieceTable {
                 continue;
             }
             let bytes = p.piece.as_bytes();
-            let mut idx = hash_bytes(bytes, seed) & mask;
+            let h = hash_bytes(bytes, seed);
+            let len_tag = pack_len_tag(bytes.len(), h);
+            let mut idx = (h as usize) & mask;
             let mut duplicate = false;
             while slots[idx].offset != NONE {
                 let slot = slots[idx];
-                if (slot.len & LEN_MASK) as usize == bytes.len() {
+                if (slot.len & LEN_TAG_MASK) == len_tag {
                     let start = slot.offset as usize;
                     if &arena[start..start + bytes.len()] == bytes {
                         duplicate = true;
@@ -155,14 +159,15 @@ impl PieceTable {
                 let offset = u32::try_from(arena.len()).map_err(|_| {
                     Error::Artifact("SentencePiece vocabulary exceeds 4 GiB".into())
                 })?;
-                let len = u32::try_from(bytes.len())
-                    .ok()
-                    .filter(|&l| l <= LEN_MASK)
-                    .ok_or_else(|| Error::Artifact("SentencePiece piece exceeds 2 GiB".into()))?;
+                if bytes.len() > LEN_MASK as usize {
+                    return Err(Error::Artifact(
+                        "SentencePiece piece exceeds 32767-byte table limit".into(),
+                    ));
+                }
                 arena.extend_from_slice(bytes);
                 slots[idx] = PieceSlot {
                     offset,
-                    len,
+                    len: len_tag,
                     score_key,
                 };
             }
@@ -218,42 +223,49 @@ impl PieceTable {
         // Sort ascending by score_key so highest-score (most frequent) pieces are inserted last
         // into `PieceSet` and win L1 `hot_short` slots.
         verified.sort_unstable_by_key(|&(score_key, _)| score_key);
-        let mut raw_pieces: Vec<Vec<u8>> =
-            Vec::with_capacity(verified.len().saturating_mul(2).min(1_048_576));
-        for &(_, slot_idx) in &verified {
-            let slot = table.slots[slot_idx];
-            let start = slot.offset as usize;
-            let len = (slot.len & LEN_MASK) as usize;
-            table.slots[slot_idx].len |= VERIFIED_SINGLE_BIT;
-            let slice = &table.arena[start..start + len];
-            // Exclude pieces containing literal ASCII `' '` from raw pre-escape lookup,
-            // and interleave `'▁'` and `' '` spellings in one ascending-score pass so
-            // high-frequency pieces always win L1 `hot_short` slots.
-            if !slice.contains(&b' ') {
-                raw_pieces.push(slice.to_vec());
-                if let Ok(s) = std::str::from_utf8(slice)
-                    && s.contains('▁')
-                {
-                    raw_pieces.push(s.replace('▁', " ").into_bytes());
+        if !verified.is_empty() {
+            let mut builder = PieceSetBuilder::with_capacity(
+                verified.len().saturating_mul(2),
+                verified.len().saturating_mul(16),
+            )?;
+            let mut scratch = Vec::with_capacity(VERIFIED_SINGLE_MAX_BYTES);
+            for &(_, slot_idx) in &verified {
+                let slot = table.slots[slot_idx];
+                let start = slot.offset as usize;
+                let len = (slot.len & LEN_MASK) as usize;
+                table.slots[slot_idx].len |= VERIFIED_SINGLE_BIT;
+                let slice = &table.arena[start..start + len];
+                // Exclude pieces containing literal ASCII `' '` from raw pre-escape lookup,
+                // and interleave `'▁'` and `' '` spellings in one ascending-score pass so
+                // high-frequency pieces always win L1 `hot_short` slots.
+                if !slice.contains(&b' ') {
+                    builder.insert(slice)?;
+                    if replace_sp_bytes_into(slice, &mut scratch) {
+                        builder.insert(&scratch)?;
+                    }
                 }
             }
-        }
-        if !raw_pieces.is_empty() {
-            table.verified_raw_single = Some(PieceSet::build(raw_pieces)?);
+            if !builder.is_empty() {
+                table.verified_raw_single = Some(builder.finish());
+            }
         }
         Ok(table)
     }
 
     #[inline(always)]
     fn lookup_raw(&self, bytes: &[u8]) -> Option<u32> {
-        let mut idx = hash_bytes(bytes, self.seed) & self.mask;
-        let target_len = bytes.len() as u32;
+        if bytes.len() > LEN_MASK as usize {
+            return None;
+        }
+        let h = hash_bytes(bytes, self.seed);
+        let target = pack_len_tag(bytes.len(), h);
+        let mut idx = (h as usize) & self.mask;
         loop {
             let slot = self.slots[idx];
             if slot.offset == NONE {
                 return None;
             }
-            if (slot.len & LEN_MASK) == target_len {
+            if (slot.len & LEN_TAG_MASK) == target {
                 let start = slot.offset as usize;
                 if &self.arena[start..start + bytes.len()] == bytes {
                     return Some(slot.score_key);
@@ -268,14 +280,15 @@ impl PieceTable {
         if bytes.len() > VERIFIED_SINGLE_MAX_BYTES {
             return false;
         }
-        let mut idx = hash_bytes(bytes, self.seed) & self.mask;
-        let target_len = (bytes.len() as u32) | VERIFIED_SINGLE_BIT;
+        let h = hash_bytes(bytes, self.seed);
+        let target = pack_len_tag(bytes.len(), h) | VERIFIED_SINGLE_BIT;
+        let mut idx = (h as usize) & self.mask;
         loop {
             let slot = self.slots[idx];
             if slot.offset == NONE {
                 return false;
             }
-            if slot.len == target_len {
+            if slot.len == target {
                 let start = slot.offset as usize;
                 if &self.arena[start..start + bytes.len()] == bytes {
                     return true;
@@ -324,7 +337,31 @@ fn score_to_key(score: f32) -> u32 {
 }
 
 #[inline(always)]
-fn hash_bytes(bytes: &[u8], seed: u64) -> usize {
+fn pack_len_tag(len: usize, hash: u64) -> u32 {
+    (len as u32 & LEN_MASK) | ((((hash >> 32) as u32) & 0xFFFF) << TAG_SHIFT)
+}
+
+/// Replace all UTF-8 `▁` (`SP_BYTES`) occurrences in `slice` with ASCII `' '` into `out`.
+/// Returns `true` if at least one `▁` was replaced.
+fn replace_sp_bytes_into(slice: &[u8], out: &mut Vec<u8>) -> bool {
+    out.clear();
+    let mut i = 0usize;
+    let mut changed = false;
+    while i < slice.len() {
+        if i + 3 <= slice.len() && &slice[i..i + 3] == SP_BYTES {
+            out.push(b' ');
+            i += 3;
+            changed = true;
+        } else {
+            out.push(slice[i]);
+            i += 1;
+        }
+    }
+    changed
+}
+
+#[inline(always)]
+fn hash_bytes(bytes: &[u8], seed: u64) -> u64 {
     const K: u64 = 0x517cc1b727220a95;
     let mut hash = (bytes.len() as u64 ^ seed).wrapping_mul(K);
     let (chunks, rem) = bytes.as_chunks::<8>();
@@ -344,8 +381,7 @@ fn hash_bytes(bytes: &[u8], seed: u64) -> usize {
     // the open-addressing mask selects.
     hash ^= hash >> 33;
     hash = hash.wrapping_mul(0xff51afd7ed558ccd);
-    hash ^= hash >> 29;
-    hash as usize
+    hash ^ (hash >> 29)
 }
 
 fn escape_spaces(text: &str) -> Cow<'_, str> {

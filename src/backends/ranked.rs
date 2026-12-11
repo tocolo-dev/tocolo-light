@@ -387,7 +387,11 @@ pub(crate) fn kimi_k2_message_content(bpe: &CoreBPE, text: &str) -> usize {
     }
     with_controls(text, &NAMED, |segment| {
         kimi_chunks(segment, |chunk| {
-            with_controls(chunk, &RESERVED, |ordinary| bpe.count_ordinary(ordinary))
+            if chunk.contains("<|reserved_token_") {
+                with_controls(chunk, &RESERVED, |ordinary| bpe.count_ordinary(ordinary))
+            } else {
+                bpe.count_ordinary(chunk)
+            }
         })
     })
 }

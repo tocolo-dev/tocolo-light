@@ -1,6 +1,6 @@
 //! Pure-Rust WordPiece counter for Hugging Face `tokenizer.json` (BERT / BGE / E5 / MiniLM / MPNet).
 use crate::Error;
-use crate::backends::hf_bpe::{AddedFlags, AddedMatcher, PieceSet, RawAddedToken};
+use crate::backends::hf_bpe::{AddedFlags, AddedMatcher, PieceSet, PieceSetBuilder, RawAddedToken};
 use serde::Deserialize;
 use unicode_general_category::{GeneralCategory, get_general_category};
 use unicode_normalization::UnicodeNormalization;
@@ -106,12 +106,12 @@ impl WordPiece {
             .collect();
         // Insert descending by vocab ID so lowest-ID (most frequent) tokens win L1 `hot_short`.
         vocab_items.sort_unstable_by_key(|&(id, _)| std::cmp::Reverse(id));
-        let vocab = PieceSet::build(
-            vocab_items
-                .into_iter()
-                .map(|(_, k)| k.into_bytes())
-                .collect(),
-        )?;
+        let mut vocab_builder =
+            PieceSetBuilder::with_capacity(vocab_items.len(), vocab_items.len().saturating_mul(8))?;
+        for (_, k) in vocab_items {
+            vocab_builder.insert(k.as_bytes())?;
+        }
+        let vocab = vocab_builder.finish();
         let prefix = parsed
             .model
             .continuing_subword_prefix
@@ -375,28 +375,37 @@ impl WordPiece {
             } else {
                 max_len.saturating_sub(prefix.len())
             };
-            let mut end = word.len().min(start.saturating_add(max_sub));
+            let max_end = word.len().min(start.saturating_add(max_sub));
+            let mut end = max_end;
             let mut found = false;
-            while end > start {
-                let slice = &word[start..end];
-                let hit = if start == 0 {
-                    self.vocab.contains(slice)
-                } else if prefix.len() + slice.len() <= stack_sub.len() {
-                    let plen = prefix.len();
+            if start == 0 {
+                while end > start {
+                    if self.vocab.contains(&word[start..end]) {
+                        found = true;
+                        break;
+                    }
+                    end -= 1;
+                }
+            } else {
+                let plen = prefix.len();
+                let full_len = plen + (max_end - start);
+                let probe_buf: &[u8] = if full_len <= stack_sub.len() {
                     stack_sub[..plen].copy_from_slice(prefix);
-                    stack_sub[plen..plen + slice.len()].copy_from_slice(slice);
-                    self.vocab.contains(&stack_sub[..plen + slice.len()])
+                    stack_sub[plen..full_len].copy_from_slice(&word[start..max_end]);
+                    &stack_sub[..full_len]
                 } else {
                     buf.clear();
                     buf.push_str(&self.prefix);
-                    buf.push_str(std::str::from_utf8(slice).expect("ASCII"));
-                    self.vocab.contains(buf.as_bytes())
+                    buf.push_str(std::str::from_utf8(&word[start..max_end]).expect("ASCII"));
+                    buf.as_bytes()
                 };
-                if hit {
-                    found = true;
-                    break;
+                while end > start {
+                    if self.vocab.contains(&probe_buf[..plen + (end - start)]) {
+                        found = true;
+                        break;
+                    }
+                    end -= 1;
                 }
-                end -= 1;
             }
             if !found {
                 return 1;
@@ -462,29 +471,36 @@ impl WordPiece {
         let max_len = self.vocab.max_len();
         let mut start = 0usize;
         let mut sub_tokens = 0u64;
+        let plen = self.prefix.len();
         while start < word.len() {
             let max_sub = if start == 0 {
                 max_len
             } else {
-                max_len.saturating_sub(self.prefix.len())
+                max_len.saturating_sub(plen)
             };
-            let mut end = word.floor_char_boundary(word.len().min(start.saturating_add(max_sub)));
+            let max_end = word.floor_char_boundary(word.len().min(start.saturating_add(max_sub)));
+            let mut end = max_end;
             let mut found = false;
-            while end > start {
-                let slice = &word[start..end];
-                let hit = if start == 0 {
-                    self.vocab.contains(slice.as_bytes())
-                } else {
-                    buf.clear();
-                    buf.push_str(&self.prefix);
-                    buf.push_str(slice);
-                    self.vocab.contains(buf.as_bytes())
-                };
-                if hit {
-                    found = true;
-                    break;
+            if start == 0 {
+                while end > start {
+                    if self.vocab.contains(&word.as_bytes()[start..end]) {
+                        found = true;
+                        break;
+                    }
+                    end = word.floor_char_boundary(end - 1);
                 }
-                end = word.floor_char_boundary(end - 1);
+            } else {
+                buf.clear();
+                buf.push_str(&self.prefix);
+                buf.push_str(&word[start..max_end]);
+                let probe_bytes = buf.as_bytes();
+                while end > start {
+                    if self.vocab.contains(&probe_bytes[..plen + (end - start)]) {
+                        found = true;
+                        break;
+                    }
+                    end = word.floor_char_boundary(end - 1);
+                }
             }
             if !found {
                 return 1; // Whole word collapses to a single [UNK] token.
@@ -503,49 +519,77 @@ fn bert_normalize_text(
     strip_accents: bool,
     lowercase: bool,
 ) -> String {
-    let mut s = String::with_capacity(text.len());
-    if clean_text {
-        for c in text.chars() {
-            if c == '\0' || c == '\u{FFFD}' || is_bert_control(c) {
-                continue;
+    // Single-allocation fused pipeline: clean_text -> handle_chinese_chars -> strip_accents -> lowercase.
+    struct CleanAndChinese<'a> {
+        chars: std::str::Chars<'a>,
+        clean_text: bool,
+        handle_chinese_chars: bool,
+        pending: [Option<char>; 2],
+        pending_len: usize,
+    }
+    impl Iterator for CleanAndChinese<'_> {
+        type Item = char;
+        #[inline]
+        fn next(&mut self) -> Option<char> {
+            if self.pending_len > 0 {
+                self.pending_len -= 1;
+                return self.pending[self.pending_len].take();
             }
-            if is_bert_whitespace(c) {
-                s.push(' ');
+            for c in self.chars.by_ref() {
+                let c = if self.clean_text {
+                    if c == '\0' || c == '\u{FFFD}' || is_bert_control(c) {
+                        continue;
+                    }
+                    if is_bert_whitespace(c) { ' ' } else { c }
+                } else {
+                    c
+                };
+                if self.handle_chinese_chars && !c.is_ascii() && is_chinese_char(c) {
+                    // Emit `' '`, `c`, `' '` (pending stack is LIFO).
+                    self.pending[0] = Some(' ');
+                    self.pending[1] = Some(c);
+                    self.pending_len = 2;
+                    return Some(' ');
+                }
+                return Some(c);
+            }
+            None
+        }
+    }
+
+    let mut out = String::with_capacity(text.len());
+    let stream = CleanAndChinese {
+        chars: text.chars(),
+        clean_text,
+        handle_chinese_chars,
+        pending: [None, None],
+        pending_len: 0,
+    };
+    let push_final = |out: &mut String, c: char| {
+        if lowercase {
+            if c.is_ascii() {
+                out.push(c.to_ascii_lowercase());
             } else {
-                s.push(c);
+                for lc in c.to_lowercase() {
+                    out.push(lc);
+                }
+            }
+        } else {
+            out.push(c);
+        }
+    };
+    if strip_accents && !text.is_ascii() {
+        for c in stream.nfd() {
+            if c.is_ascii() || get_general_category(c) != GeneralCategory::NonspacingMark {
+                push_final(&mut out, c);
             }
         }
     } else {
-        s.push_str(text);
-    }
-    if handle_chinese_chars && s.chars().any(is_chinese_char) {
-        let mut spaced = String::with_capacity(s.len() + 16);
-        for c in s.chars() {
-            if is_chinese_char(c) {
-                spaced.push(' ');
-                spaced.push(c);
-                spaced.push(' ');
-            } else {
-                spaced.push(c);
-            }
-        }
-        s = spaced;
-    }
-    if strip_accents && !s.is_ascii() {
-        let stripped: String = s
-            .nfd()
-            .filter(|&c| get_general_category(c) != GeneralCategory::NonspacingMark)
-            .collect();
-        s = stripped;
-    }
-    if lowercase {
-        if s.is_ascii() {
-            s.make_ascii_lowercase();
-        } else {
-            s = s.chars().flat_map(char::to_lowercase).collect();
+        for c in stream {
+            push_final(&mut out, c);
         }
     }
-    s
+    out
 }
 
 #[inline]
@@ -697,5 +741,83 @@ mod tests {
             checked, 5,
             "expected all 5 WordPiece repos, checked {checked}"
         );
+    }
+}
+
+#[cfg(test)]
+mod unit_tests {
+    use super::*;
+
+    fn reference_bert_normalize(
+        text: &str,
+        clean_text: bool,
+        handle_chinese_chars: bool,
+        strip_accents: bool,
+        lowercase: bool,
+    ) -> String {
+        let mut s = String::with_capacity(text.len());
+        if clean_text {
+            for c in text.chars() {
+                if c == '\0' || c == '\u{FFFD}' || is_bert_control(c) {
+                    continue;
+                }
+                if is_bert_whitespace(c) {
+                    s.push(' ');
+                } else {
+                    s.push(c);
+                }
+            }
+        } else {
+            s.push_str(text);
+        }
+        if handle_chinese_chars && s.chars().any(is_chinese_char) {
+            let mut spaced = String::with_capacity(s.len() + 16);
+            for c in s.chars() {
+                if is_chinese_char(c) {
+                    spaced.push(' ');
+                    spaced.push(c);
+                    spaced.push(' ');
+                } else {
+                    spaced.push(c);
+                }
+            }
+            s = spaced;
+        }
+        if strip_accents && !s.is_ascii() {
+            s = s
+                .nfd()
+                .filter(|&c| get_general_category(c) != GeneralCategory::NonspacingMark)
+                .collect();
+        }
+        if lowercase {
+            s = s.chars().flat_map(char::to_lowercase).collect();
+        }
+        s
+    }
+
+    #[test]
+    fn fused_bert_normalize_matches_reference_across_all_flag_combos() {
+        let inputs = [
+            "",
+            "Hello World 123!",
+            "Café naïve résumé Über İstanbul ẞ",
+            "e\u{0301}\u{0327} vs é vs \u{F900}中文漢字ABC\t\r\n\u{0000}\u{FFFD}\u{200B}test",
+            "👨‍👩‍👧‍👦 日本語 한국어 العربية 123",
+        ];
+        for clean in [false, true] {
+            for cjk in [false, true] {
+                for accents in [false, true] {
+                    for lower in [false, true] {
+                        for &inp in &inputs {
+                            assert_eq!(
+                                bert_normalize_text(inp, clean, cjk, accents, lower),
+                                reference_bert_normalize(inp, clean, cjk, accents, lower),
+                                "mismatch for ({clean}, {cjk}, {accents}, {lower}) on {inp:?}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
     }
 }

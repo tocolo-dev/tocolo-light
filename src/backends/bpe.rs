@@ -302,7 +302,8 @@ pub(crate) struct CoreBPE {
     table: RankTable,
     pattern: String,
     regex: OnceLock<Regex>,
-    special_regex: Option<regex::Regex>,
+    special_literals: Vec<String>,
+    special_matcher: OnceLock<aho_corasick::AhoCorasick>,
     fast_ascii: AsciiFastPath,
 }
 
@@ -380,14 +381,15 @@ impl CoreBPE {
             let compiled = compile_bounded_fancy_regex(pattern)?;
             let _ = regex.set(compiled);
         }
-        let special_regex = build_special_regex(&specials)?;
+        let special_literals = collect_special_literals(&specials);
         let table =
             RankTable::from_entries(ranks.len(), ranks.iter().map(|(k, &v)| (k.as_slice(), v)))?;
         Ok(Self {
             table,
             pattern: pattern.to_owned(),
             regex,
-            special_regex,
+            special_literals,
+            special_matcher: OnceLock::new(),
             fast_ascii,
         })
     }
@@ -427,15 +429,18 @@ impl CoreBPE {
             let compiled = compile_bounded_fancy_regex(pattern)?;
             let _ = regex.set(compiled);
         }
-        let specials_map: std::collections::HashMap<String, Rank> =
-            specials.iter().map(|&(k, v)| (k.to_owned(), v)).collect();
-        let special_regex = build_special_regex(&specials_map)?;
+        let special_literals: Vec<String> = specials
+            .iter()
+            .filter(|&&(k, _)| !k.is_empty())
+            .map(|&(k, _)| k.to_owned())
+            .collect();
         let table = RankTable::from_entries(count, entries.into_iter())?;
         Ok(Self {
             table,
             pattern: pattern.to_owned(),
             regex,
-            special_regex,
+            special_literals,
+            special_matcher: OnceLock::new(),
             fast_ascii,
         })
     }
@@ -626,7 +631,20 @@ impl CoreBPE {
 
     #[inline]
     pub(crate) fn has_special_tokens(&self) -> bool {
-        self.special_regex.is_some()
+        !self.special_literals.is_empty()
+    }
+
+    #[inline]
+    fn special_matcher(&self) -> Option<&aho_corasick::AhoCorasick> {
+        if self.special_literals.is_empty() {
+            return None;
+        }
+        Some(self.special_matcher.get_or_init(|| {
+            aho_corasick::AhoCorasick::builder()
+                .match_kind(aho_corasick::MatchKind::LeftmostLongest)
+                .build(&self.special_literals)
+                .expect("non-empty special literals")
+        }))
     }
 
     /// Count text tokens while recognizing registered special tokens as single tokens,
@@ -636,12 +654,12 @@ impl CoreBPE {
         text: &str,
         mut count_ordinary_seg: impl FnMut(&str) -> Result<u64, Error>,
     ) -> Result<u64, Error> {
-        let Some(re) = &self.special_regex else {
+        let Some(ac) = self.special_matcher() else {
             return count_ordinary_seg(text);
         };
         let mut total = 0u64;
         let mut last = 0usize;
-        for m in re.find_iter(text) {
+        for m in ac.find_iter(text) {
             if m.start() > last {
                 total += count_ordinary_seg(&text[last..m.start()])?;
             }
@@ -656,12 +674,12 @@ impl CoreBPE {
 
     /// Count text tokens while recognizing registered special tokens as single tokens.
     pub(crate) fn count_with_special_tokens(&self, text: &str) -> usize {
-        let Some(re) = &self.special_regex else {
+        let Some(ac) = self.special_matcher() else {
             return self.count_ordinary(text);
         };
         let mut total = 0usize;
         let mut last = 0usize;
-        for m in re.find_iter(text) {
+        for m in ac.find_iter(text) {
             if m.start() > last {
                 total += self.count_ordinary(&text[last..m.start()]);
             }
@@ -1175,23 +1193,8 @@ impl CoreBPE {
     }
 }
 
-fn build_special_regex(
-    specials: &std::collections::HashMap<String, Rank>,
-) -> Result<Option<regex::Regex>, Error> {
-    if specials.is_empty() {
-        return Ok(None);
-    }
-    let mut keys: Vec<&str> = specials.keys().map(String::as_str).collect();
-    // Longer markers first so overlapping prefixes match greedily.
-    keys.sort_unstable_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
-    let pat = keys
-        .into_iter()
-        .map(regex::escape)
-        .collect::<Vec<_>>()
-        .join("|");
-    regex::Regex::new(&pat)
-        .map(Some)
-        .map_err(|e| Error::Artifact(e.to_string()))
+fn collect_special_literals(specials: &std::collections::HashMap<String, Rank>) -> Vec<String> {
+    specials.keys().filter(|k| !k.is_empty()).cloned().collect()
 }
 
 #[cfg(feature = "bundled-openai")]
@@ -1698,7 +1701,7 @@ fn is_uni_mark(c: char) -> bool {
 }
 
 #[inline(always)]
-fn is_uni_number(c: char) -> bool {
+pub(crate) fn is_uni_number(c: char) -> bool {
     matches!(
         get_general_category(c),
         GeneralCategory::DecimalNumber
