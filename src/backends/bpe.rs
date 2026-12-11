@@ -635,7 +635,7 @@ impl CoreBPE {
     }
 
     #[inline]
-    fn special_matcher(&self) -> Option<&aho_corasick::AhoCorasick> {
+    pub(super) fn special_matcher(&self) -> Option<&aho_corasick::AhoCorasick> {
         if self.special_literals.is_empty() {
             return None;
         }

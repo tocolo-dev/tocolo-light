@@ -208,16 +208,13 @@ pub(crate) fn dashscope_budget_prefix_hint(
         });
     }
     const LIMIT: usize = 100_000;
-    if text.len() <= LIMIT {
-        return Some(bpe.budget_prefix_hint(text, budget));
-    }
     let bytes = text.as_bytes();
     let mut tokens = 0u64;
     let mut window_start = 0usize;
     let mut window_len = 0usize;
     let mut piece_start = 0usize;
     let mut piece_len = 0usize;
-    let step = |s: usize, e: usize, tokens: &mut u64| -> Option<crate::PrefixHint> {
+    let ordinary = |s: usize, e: usize, tokens: &mut u64| -> Option<crate::PrefixHint> {
         let rem = budget - *tokens;
         match bpe.budget_prefix_hint(&text[s..e], rem) {
             crate::PrefixHint::Fits(ct) => {
@@ -234,6 +231,36 @@ pub(crate) fn dashscope_budget_prefix_hint(
             }),
         }
     };
+    // Match specials within each encoder window, exactly as dashscope_count_inner
+    // does. Keep ordinary BPE's early exit, including between adjacent markers.
+    let step = |start: usize, end: usize, tokens: &mut u64| {
+        let window = &text[start..end];
+        let mut pos = start;
+        if memchr::memmem::find(window.as_bytes(), b"<|").is_some()
+            && let Some(matcher) = bpe.special_matcher()
+        {
+            for m in matcher.find_iter(window) {
+                let marker = start + m.start();
+                if pos < marker
+                    && let Some(hint) = ordinary(pos, marker, tokens)
+                {
+                    return Some(hint);
+                }
+                if *tokens == budget {
+                    return Some(crate::PrefixHint::Exceeded {
+                        cut: marker,
+                        tokens_at_cut: None,
+                    });
+                }
+                *tokens += 1;
+                pos = start + m.end();
+            }
+        }
+        ordinary(pos, end, tokens)
+    };
+    if text.len() <= LIMIT {
+        return Some(step(0, text.len(), &mut tokens).unwrap_or(crate::PrefixHint::Fits(tokens)));
+    }
     for (i, &b) in bytes.iter().enumerate() {
         if b == b'\n' || piece_len == LIMIT {
             if window_len + piece_len > LIMIT {

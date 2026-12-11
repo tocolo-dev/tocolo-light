@@ -180,6 +180,61 @@ fn concurrent_counters_and_shaping_invariants() {
 }
 
 #[test]
+#[ignore = "requires provisioned Qwen3 and DashScope tokenizers"]
+fn prefix_hints_respect_normalization_and_registered_markers() {
+    let cache = std::env::var("LEXCOUNT_TEST_CACHE").unwrap();
+    let opts = Options {
+        cache: Some(std::path::Path::new(&cache)),
+        exact_text: false,
+    };
+    let qwen = Counter::new("Qwen/Qwen3-8B", opts).unwrap();
+    let dash = Counter::new("qwen-max", opts).unwrap();
+    assert_eq!(qwen.text_tokens("e\u{301}").unwrap(), 1);
+    assert_eq!(dash.text_tokens("<|endoftext|>").unwrap(), 1);
+
+    let check = |c: &Counter, s: &str| {
+        let n = c.text_tokens(s).unwrap();
+        assert!(n > 0);
+        for limit in [n - 1, n, n + 1] {
+            assert_eq!(
+                c.fits(s, limit).unwrap(),
+                n <= limit,
+                "budget {limit}, count {n}"
+            );
+        }
+        assert_eq!(c.truncate(s, n).unwrap(), s);
+        assert_eq!(c.chunks(s, n).unwrap(), [s]);
+    };
+    for s in [
+        "e\u{301}",
+        "a\u{308}b",
+        "cafe\u{301}!",
+        "\u{1100}\u{1161}",
+        "か\u{3099}",
+    ] {
+        check(&qwen, s);
+    }
+    // A late combining mark can still compose with the initial starter.
+    check(&qwen, &format!("A{}\u{30a}", "\u{323}".repeat(64)));
+    for s in [
+        "<|endoftext|>",
+        "a<|im_start|><|im_end|>b",
+        "<|ordinary|>",
+        "<|im_start|>\nhello",
+    ] {
+        check(&dash, s);
+    }
+    // Special matching resets at DashScope's 100,000-scalar window boundary.
+    for offset in [99_997, 100_000] {
+        let text = format!(
+            "{}<|endoftext|>",
+            "a ".repeat(50_000).get(..offset).unwrap()
+        );
+        check(&dash, &text);
+    }
+}
+
+#[test]
 #[ignore = "requires pinned Gemma 4, Ergo, and Gemini SentencePiece tokenizers"]
 fn metaspace_and_spm_token_spans_match_counts_and_chunk_with() {
     let cache = std::env::var("LEXCOUNT_TEST_CACHE").unwrap();

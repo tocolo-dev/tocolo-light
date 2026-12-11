@@ -393,9 +393,10 @@ fn escape_spaces(text: &str) -> Cow<'_, str> {
     let mut out = String::with_capacity(text.len() + spaces * 2);
     out.push_str(&text[..first]);
     out.push('▁');
-    let mut start = first + 1;
-    for rel in memchr::memchr_iter(b' ', &bytes[start..]) {
-        let i = start + rel;
+    let base = first + 1;
+    let mut start = base;
+    for rel in memchr::memchr_iter(b' ', &bytes[base..]) {
+        let i = base + rel;
         out.push_str(&text[start..i]);
         out.push('▁');
         start = i + 1;
@@ -1888,6 +1889,13 @@ mod tests {
             if w[0] < w[1] {
                 assert!(score_to_key(w[0]) < score_to_key(w[1]));
             }
+        }
+    }
+
+    #[test]
+    fn space_escape_uses_fixed_offsets_for_repeated_matches() {
+        for text in ["", "a▁b", " ", "   ", " a b c ", "é 東京 x y 🧪"] {
+            assert_eq!(escape_spaces(text), text.replace(' ', "▁"));
         }
     }
 

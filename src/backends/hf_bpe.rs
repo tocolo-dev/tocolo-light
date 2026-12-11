@@ -825,46 +825,19 @@ impl ByteLevelBpe {
         }
         let bytes = text.as_bytes();
         let mut tokens = 0u64;
-        let mut cut = text.len();
-        let mut outcome = 0u8; // 0 = fits, 1 = exceeded, 2 = aborted, 3 = needs_nfc_fallback
-        let check_nfc_slice = |s: usize, e: usize| -> bool {
-            if !self.nfc {
-                return true;
-            }
-            let slice = &text[s..e];
-            slice.is_ascii() || is_already_nfc(slice)
-        };
-        // When stopping early on an NFC model, verify the boundary at `boundary` cannot combine
-        // across the cut with following combining marks (extend at most past non-ASCII bytes).
-        let boundary_nfc_safe = |boundary: usize| -> bool {
-            if !self.nfc || boundary >= bytes.len() {
-                return true;
-            }
-            if bytes[boundary] < 0x80 && (boundary + 1 >= bytes.len() || bytes[boundary + 1] < 0x80)
-            {
-                return true;
-            }
-            let back = text.floor_char_boundary(boundary.saturating_sub(16));
-            let mut fwd = boundary;
-            let cap = (boundary + 64).min(bytes.len());
-            while fwd < cap && bytes[fwd] >= 0x80 {
-                fwd += 1;
-            }
-            let fwd = text.ceil_char_boundary(fwd.min(bytes.len()));
-            is_already_nfc(&text[back..fwd])
-        };
+        let mut hint = None;
+        let mut visited = text.len();
         self.visit_raw_and_norm(text, |is_added, start, end| {
             if is_added {
-                if !check_nfc_slice(start, end) {
-                    outcome = 3;
-                    return false;
-                }
                 if tokens < budget {
                     tokens += 1;
                     true
                 } else {
-                    outcome = if boundary_nfc_safe(end) { 1 } else { 3 };
-                    cut = start;
+                    visited = end;
+                    hint = Some(crate::PrefixHint::Exceeded {
+                        cut: start,
+                        tokens_at_cut: None,
+                    });
                     false
                 }
             } else {
@@ -877,13 +850,11 @@ impl ByteLevelBpe {
                         .unwrap_or(usize::MAX)
                         .max(4096);
                     if piece.len() > max_eager {
-                        outcome = 2;
-                        cont = false;
-                        cut = s;
-                        return false;
-                    }
-                    if !check_nfc_slice(s, e) {
-                        outcome = 3;
+                        visited = s;
+                        hint = Some(crate::PrefixHint::Aborted {
+                            cut: s,
+                            tokens_at_cut: None,
+                        });
                         cont = false;
                         return false;
                     }
@@ -892,39 +863,44 @@ impl ByteLevelBpe {
                         tokens += pt;
                         true
                     } else {
-                        if !boundary_nfc_safe(e) {
-                            outcome = 3;
-                            cont = false;
-                            return false;
-                        }
-                        outcome = 1;
+                        visited = e;
                         cont = false;
-                        let need = rem as usize;
-                        if need == 0 {
-                            cut = s;
+                        let cut = if rem == 0 {
+                            s
                         } else {
                             let mut spans = Vec::with_capacity(pt as usize);
                             self.piece_spans(s, piece, &mut spans);
-                            cut = text.floor_char_boundary(spans[need - 1].end);
-                        }
+                            text.floor_char_boundary(spans[rem as usize - 1].end)
+                        };
+                        hint = Some(crate::PrefixHint::Exceeded {
+                            cut,
+                            tokens_at_cut: None,
+                        });
                         false
                     }
                 });
                 cont
             }
         });
-        match outcome {
-            0 => Some(crate::PrefixHint::Fits(tokens)),
-            1 => Some(crate::PrefixHint::Exceeded {
-                cut,
-                tokens_at_cut: None,
-            }),
-            2 => Some(crate::PrefixHint::Aborted {
-                cut,
-                tokens_at_cut: None,
-            }),
-            _ => None,
+        // NFC can compose across regex pieces (e.g. "e" + U+0301). Validate the
+        // complete visited prefix once, including the piece proving overflow.
+        // A following non-starter or possible composition partner (including
+        // Hangul Jamo) makes the boundary uncertain. Use the normalizing path
+        // then, without imposing a fixed look-behind limit on combining marks.
+        if self.nfc {
+            let prefix = &text[..visited];
+            if !prefix.is_ascii() && !is_already_nfc(prefix) {
+                return None;
+            }
+            if let Some(next) = text[visited..].chars().next()
+                && !next.is_ascii()
+                && (unicode_normalization::char::canonical_combining_class(next) != 0
+                    || is_nfc_quick(std::iter::once(next)) != IsNormalized::Yes)
+            {
+                return None;
+            }
         }
+        Some(hint.unwrap_or(crate::PrefixHint::Fits(tokens)))
     }
 
     /// Visit added-token and ordinary segments on `text` when NFC does not rewrite `text`.
