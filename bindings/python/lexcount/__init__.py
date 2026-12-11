@@ -3,6 +3,7 @@
 import ctypes as c
 import json
 import os
+import struct
 import sys
 import weakref
 from contextlib import contextmanager
@@ -1006,7 +1007,9 @@ class Counter(_Handle):
                 n = count.value
                 if n == 0:
                     return []
-                ends = list((c.c_uint64 * n).from_address(ends_ptr.value))
+                ends = struct.unpack(
+                    f"={n}Q", (c.c_ubyte * (n * 8)).from_address(ends_ptr.value)
+                )
             finally:
                 if ends_ptr.value:
                     self._lib.lexcount_v2_free_u64_array(ends_ptr)
@@ -1045,24 +1048,24 @@ class Counter(_Handle):
                 n = count.value
                 if n == 0:
                     return []
-                vals = list((c.c_uint64 * (n * 3)).from_address(triples_ptr.value))
+                triples = list(
+                    struct.iter_unpack(
+                        "=QQQ", (c.c_ubyte * (n * 24)).from_address(triples_ptr.value)
+                    )
+                )
             finally:
                 if triples_ptr.value:
                     self._lib.lexcount_v2_free_u64_array(triples_ptr)
-        out = []
-        for i in range(0, len(vals), 3):
-            s = vals[i]
-            e = vals[i + 1]
-            t = vals[i + 2]
-            out.append(
-                {
-                    "text": text if (s == 0 and e == len(data)) else data[s:e].decode("utf-8"),
-                    "start_byte": s,
-                    "end_byte": e,
-                    "tokens": t,
-                }
-            )
-        return out
+        data_len = len(data)
+        return [
+            {
+                "text": text if (s == 0 and e == data_len) else data[s:e].decode("utf-8"),
+                "start_byte": s,
+                "end_byte": e,
+                "tokens": t,
+            }
+            for s, e, t in triples
+        ]
 
     def anthropic_messages(self, request):
         return self.count({"op": "anthropic_messages", "request": request})
@@ -1121,11 +1124,14 @@ class Counter(_Handle):
                 n = count.value
                 if n == 0:
                     return []
-                vals = list((c.c_uint64 * (n * 2)).from_address(pairs_ptr.value))
+                return list(
+                    struct.iter_unpack(
+                        "=QQ", (c.c_ubyte * (n * 16)).from_address(pairs_ptr.value)
+                    )
+                )
             finally:
                 if pairs_ptr.value:
                     self._lib.lexcount_v2_free_u64_array(pairs_ptr)
-        return [(vals[i], vals[i + 1]) for i in range(0, len(vals), 2)]
 
     def trim_request(
         self,
