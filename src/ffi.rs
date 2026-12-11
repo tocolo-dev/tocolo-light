@@ -854,6 +854,233 @@ pub unsafe extern "C" fn lexcount_v2_check_context_sampled(
     })
 }
 
+/// Allocate a heap-backed `u64` array with an internal 1-element length header at `base[0]`
+/// so `lexcount_v2_free_u64_array(ptr)` frees safely without caller-supplied length mismatches.
+fn alloc_u64_array(vals: &[u64]) -> Result<*mut u64, Error> {
+    if vals.is_empty() {
+        return Ok(ptr::null_mut());
+    }
+    let total = vals
+        .len()
+        .checked_add(1)
+        .ok_or_else(|| Error::Invalid("native output array size overflow".into()))?;
+    let layout = std::alloc::Layout::array::<u64>(total)
+        .map_err(|_| Error::Invalid("native output array layout overflow".into()))?;
+    let base = unsafe { std::alloc::alloc(layout) as *mut u64 };
+    if base.is_null() {
+        std::alloc::handle_alloc_error(layout);
+    }
+    unsafe {
+        base.write(vals.len() as u64);
+        ptr::copy_nonoverlapping(vals.as_ptr(), base.add(1), vals.len());
+        Ok(base.add(1))
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn lexcount_v2_free_u64_array(ptr: *mut u64) {
+    if ptr.is_null() || !ptr.is_aligned() {
+        return;
+    }
+    let _ = catch_unwind(AssertUnwindSafe(|| unsafe {
+        let base = ptr.sub(1);
+        let len = usize::try_from(base.read()).unwrap_or(0);
+        if let Some(total) = len.checked_add(1)
+            && let Ok(layout) = std::alloc::Layout::array::<u64>(total)
+        {
+            std::alloc::dealloc(base.cast::<u8>(), layout);
+        }
+    }));
+}
+
+fn parse_special_mode(mode: u8) -> Result<crate::SpecialTokens, Error> {
+    match mode {
+        0 => Ok(crate::SpecialTokens::Default),
+        1 => Ok(crate::SpecialTokens::OrdinaryOnly),
+        2 => Ok(crate::SpecialTokens::AllowAll),
+        other => Err(Error::Invalid(format!(
+            "invalid special_mode {other} (expected 0=default, 1=ordinary_only, 2=allow_all)"
+        ))),
+    }
+}
+
+fn parse_chunk_boundary(boundary: u8) -> Result<crate::ChunkBoundary, Error> {
+    match boundary {
+        0 => Ok(crate::ChunkBoundary::Token),
+        1 => Ok(crate::ChunkBoundary::Line),
+        2 => Ok(crate::ChunkBoundary::Paragraph),
+        3 => Ok(crate::ChunkBoundary::Sentence),
+        other => Err(Error::Invalid(format!(
+            "invalid chunk boundary {other} (expected 0=token, 1=line, 2=paragraph, 3=sentence)"
+        ))),
+    }
+}
+
+/// Direct UTF-8 buffer budget fit check without JSON serialization.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn lexcount_v2_fits(
+    handle: *const Counter,
+    data: *const u8,
+    len: usize,
+    budget: u64,
+    out_fits: *mut u8,
+) -> *mut c_char {
+    status(trap(|| {
+        let counter = unsafe { aligned_ref(handle, "closed counter")? };
+        let dest = unsafe { aligned_mut(out_fits, "null output")? };
+        let text = std::str::from_utf8(unsafe { buffer(data, len)? })
+            .map_err(|e| Error::Invalid(e.to_string()))?;
+        *dest = u8::from(counter.fits(text, budget)?);
+        Ok(())
+    }))
+}
+
+/// Direct UTF-8 buffer prefix truncation returning the exact UTF-8 byte length of the prefix.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn lexcount_v2_truncate_byte_len(
+    handle: *const Counter,
+    data: *const u8,
+    len: usize,
+    budget: u64,
+    out_byte_len: *mut usize,
+) -> *mut c_char {
+    status(trap(|| {
+        let counter = unsafe { aligned_ref(handle, "closed counter")? };
+        let dest = unsafe { aligned_mut(out_byte_len, "null output")? };
+        let text = std::str::from_utf8(unsafe { buffer(data, len)? })
+            .map_err(|e| Error::Invalid(e.to_string()))?;
+        *dest = counter.truncate(text, budget)?.len();
+        Ok(())
+    }))
+}
+
+/// Direct UTF-8 buffer token count with explicit special-token mode (`0=default, 1=ordinary_only, 2=allow_all`).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn lexcount_v2_text_tokens_with_special(
+    handle: *const Counter,
+    data: *const u8,
+    len: usize,
+    special_mode: u8,
+    out_tokens: *mut u64,
+) -> *mut c_char {
+    status(trap(|| {
+        let counter = unsafe { aligned_ref(handle, "closed counter")? };
+        let dest = unsafe { aligned_mut(out_tokens, "null output")? };
+        let mode = parse_special_mode(special_mode)?;
+        let text = std::str::from_utf8(unsafe { buffer(data, len)? })
+            .map_err(|e| Error::Invalid(e.to_string()))?;
+        *dest = counter.text_tokens_with_special(text, mode)?;
+        Ok(())
+    }))
+}
+
+/// Direct UTF-8 buffer token spans returning flat `[start0, end0, ...]` (`2 * out_count` `u64`s).
+/// Caller owns `*out_pairs` (NULL when `*out_count == 0`) and frees it via `lexcount_v2_free_u64_array`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn lexcount_v2_token_spans(
+    handle: *const Counter,
+    data: *const u8,
+    len: usize,
+    out_pairs: *mut *mut u64,
+    out_count: *mut usize,
+) -> *mut c_char {
+    status(trap(|| {
+        let pairs_dest = unsafe { aligned_mut(out_pairs, "null pairs output")? };
+        let count_dest = unsafe { aligned_mut(out_count, "null count output")? };
+        *pairs_dest = ptr::null_mut();
+        *count_dest = 0;
+        let counter = unsafe { aligned_ref(handle, "closed counter")? };
+        let text = std::str::from_utf8(unsafe { buffer(data, len)? })
+            .map_err(|e| Error::Invalid(e.to_string()))?;
+        let spans = counter.token_spans(text)?;
+        let count = spans.len();
+        let mut flat = Vec::with_capacity(count.saturating_mul(2));
+        for r in spans {
+            flat.push(r.start as u64);
+            flat.push(r.end as u64);
+        }
+        *pairs_dest = alloc_u64_array(&flat)?;
+        *count_dest = count;
+        Ok(())
+    }))
+}
+
+/// Direct UTF-8 buffer fixed-budget chunking returning cumulative UTF-8 end byte offsets.
+/// Caller owns `*out_ends` (NULL when `*out_count == 0`) and frees it via `lexcount_v2_free_u64_array`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn lexcount_v2_chunks_ends(
+    handle: *const Counter,
+    data: *const u8,
+    len: usize,
+    budget: u64,
+    out_ends: *mut *mut u64,
+    out_count: *mut usize,
+) -> *mut c_char {
+    status(trap(|| {
+        let ends_dest = unsafe { aligned_mut(out_ends, "null ends output")? };
+        let count_dest = unsafe { aligned_mut(out_count, "null count output")? };
+        *ends_dest = ptr::null_mut();
+        *count_dest = 0;
+        let counter = unsafe { aligned_ref(handle, "closed counter")? };
+        let text = std::str::from_utf8(unsafe { buffer(data, len)? })
+            .map_err(|e| Error::Invalid(e.to_string()))?;
+        let chunks = counter.chunks(text, budget)?;
+        let count = chunks.len();
+        let mut ends = Vec::with_capacity(count);
+        let mut cur = 0usize;
+        for ch in chunks {
+            cur += ch.len();
+            ends.push(cur as u64);
+        }
+        *ends_dest = alloc_u64_array(&ends)?;
+        *count_dest = count;
+        Ok(())
+    }))
+}
+
+/// Direct UTF-8 buffer semantic/overlapping chunking returning flat `[start0, end0, tokens0, ...]`
+/// (`3 * out_count` `u64`s). Caller frees `*out_triples` via `lexcount_v2_free_u64_array`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn lexcount_v2_chunk_with_meta(
+    handle: *const Counter,
+    data: *const u8,
+    len: usize,
+    max_tokens: u64,
+    overlap_tokens: u64,
+    boundary: u8,
+    out_triples: *mut *mut u64,
+    out_count: *mut usize,
+) -> *mut c_char {
+    status(trap(|| {
+        let triples_dest = unsafe { aligned_mut(out_triples, "null triples output")? };
+        let count_dest = unsafe { aligned_mut(out_count, "null count output")? };
+        *triples_dest = ptr::null_mut();
+        *count_dest = 0;
+        let counter = unsafe { aligned_ref(handle, "closed counter")? };
+        let boundary = parse_chunk_boundary(boundary)?;
+        let text = std::str::from_utf8(unsafe { buffer(data, len)? })
+            .map_err(|e| Error::Invalid(e.to_string()))?;
+        let chunks = counter.chunk_with(
+            text,
+            crate::ChunkOptions {
+                max_tokens,
+                overlap_tokens,
+                boundary,
+            },
+        )?;
+        let count = chunks.len();
+        let mut triples = Vec::with_capacity(count.saturating_mul(3));
+        for ch in chunks {
+            triples.push(ch.start_byte as u64);
+            triples.push(ch.end_byte as u64);
+            triples.push(ch.tokens);
+        }
+        *triples_dest = alloc_u64_array(&triples)?;
+        *count_dest = count;
+        Ok(())
+    }))
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn lexcount_v2_models() -> *mut c_char {
     json_str_result(|| serialize_json(crate::models()))
@@ -1042,6 +1269,38 @@ pub unsafe extern "C" fn lexcount_v2_stream_tokens(
     }))
 }
 
+/// O(1) non-flushing read of streamed `total_bytes` and/or `chunk_count`.
+/// Either out pointer may be NULL, but not both.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn lexcount_v2_stream_counters(
+    stream: *const FfiStream,
+    out_total_bytes: *mut u64,
+    out_chunk_count: *mut u64,
+) -> *mut c_char {
+    status(trap(|| {
+        let stream = unsafe { aligned_ref(stream, "closed stream")? };
+        if out_total_bytes.is_null() && out_chunk_count.is_null() {
+            return Err(Error::Invalid("null output".into()));
+        }
+        if (!out_total_bytes.is_null() && !out_total_bytes.is_aligned())
+            || (!out_chunk_count.is_null() && !out_chunk_count.is_aligned())
+        {
+            return Err(Error::Invalid("unaligned output".into()));
+        }
+        let guard = stream.0.lock().unwrap_or_else(|e| e.into_inner());
+        let tb = guard.total_bytes();
+        let cc = guard.chunk_count();
+        drop(guard);
+        if !out_total_bytes.is_null() {
+            unsafe { out_total_bytes.write(tb) };
+        }
+        if !out_chunk_count.is_null() {
+            unsafe { out_chunk_count.write(cc) };
+        }
+        Ok(())
+    }))
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn lexcount_v2_stream_stats(stream: *const FfiStream) -> *mut c_char {
     json_result(|| {
@@ -1124,6 +1383,7 @@ struct CompareFfiRequest {
 fn run_compare(
     pool: Option<&crate::CounterPool>,
     req: CompareFfiRequest,
+    text_override: Option<&str>,
 ) -> Result<Vec<crate::ModelComparison>, Error> {
     let opts = crate::CompareOptions {
         output_tokens: req.output_tokens,
@@ -1133,29 +1393,90 @@ fn run_compare(
         only_fitting: req.only_fitting,
         sort_by_cost: req.sort_by_cost,
     };
-    let open_all = || -> Result<Vec<Counter>, Error> {
-        req.models
-            .iter()
-            .map(|id| {
-                Counter::new(
-                    id,
-                    Options {
-                        cache: req.cache.as_deref().filter(|p| !p.as_os_str().is_empty()),
-                        exact_text: req.exact_text,
-                    },
-                )
-            })
-            .collect()
-    };
+    let cache_dir = req.cache.as_deref().filter(|p| !p.as_os_str().is_empty());
     let ids: Vec<&str> = req.models.iter().map(String::as_str).collect();
+    if let Some(text) = text_override {
+        if req.text.is_some() || req.request.is_some() {
+            return Err(Error::Invalid(
+                "compare_text options_json must omit `text` and `request`".into(),
+            ));
+        }
+        return match pool {
+            Some(p) => p.compare_text(&ids, text, req.exact_text, opts),
+            None => {
+                if let Some(dir) = cache_dir
+                    && req.models.len() >= 2
+                {
+                    let tmp = crate::CounterPool::new(dir);
+                    return tmp.compare_text(&ids, text, req.exact_text, opts);
+                }
+                let counters = req
+                    .models
+                    .iter()
+                    .map(|id| {
+                        Counter::new(
+                            id,
+                            Options {
+                                cache: cache_dir,
+                                exact_text: req.exact_text,
+                            },
+                        )
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                crate::compare_text(&counters, text, opts)
+            }
+        };
+    }
     match (req.text.as_deref(), req.request.as_ref()) {
         (Some(text), None) => match pool {
             Some(p) => p.compare_text(&ids, text, req.exact_text, opts),
-            None => crate::compare_text(&open_all()?, text, opts),
+            None => {
+                if let Some(dir) = cache_dir
+                    && req.models.len() >= 2
+                {
+                    let tmp = crate::CounterPool::new(dir);
+                    return tmp.compare_text(&ids, text, req.exact_text, opts);
+                }
+                let counters = req
+                    .models
+                    .iter()
+                    .map(|id| {
+                        Counter::new(
+                            id,
+                            Options {
+                                cache: cache_dir,
+                                exact_text: req.exact_text,
+                            },
+                        )
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                crate::compare_text(&counters, text, opts)
+            }
         },
         (None, Some(request)) => match pool {
             Some(p) => p.compare_request(&ids, request, req.exact_text, opts),
-            None => crate::compare_request(&open_all()?, request, opts),
+            None => {
+                if let Some(dir) = cache_dir
+                    && req.models.len() >= 2
+                {
+                    let tmp = crate::CounterPool::new(dir);
+                    return tmp.compare_request(&ids, request, req.exact_text, opts);
+                }
+                let counters = req
+                    .models
+                    .iter()
+                    .map(|id| {
+                        Counter::new(
+                            id,
+                            Options {
+                                cache: cache_dir,
+                                exact_text: req.exact_text,
+                            },
+                        )
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                crate::compare_request(&counters, request, opts)
+            }
         },
         _ => Err(Error::Invalid(
             "compare requires exactly one of `text` or `request`".into(),
@@ -1168,7 +1489,23 @@ pub unsafe extern "C" fn lexcount_v2_compare(options_json: *const c_char) -> *mu
     json_str_result(|| {
         let req: CompareFfiRequest = serde_json::from_str(unsafe { string(options_json)? })
             .map_err(|e| Error::Invalid(e.to_string()))?;
-        serialize_json(&run_compare(None, req)?)
+        serialize_json(&run_compare(None, req, None)?)
+    })
+}
+
+/// Direct UTF-8 buffer multi-model text comparison without JSON-escaping the document.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn lexcount_v2_compare_text(
+    data: *const u8,
+    len: usize,
+    options_json: *const c_char,
+) -> *mut c_char {
+    json_str_result(|| {
+        let text = std::str::from_utf8(unsafe { buffer(data, len)? })
+            .map_err(|e| Error::Invalid(e.to_string()))?;
+        let req: CompareFfiRequest = serde_json::from_str(unsafe { string(options_json)? })
+            .map_err(|e| Error::Invalid(e.to_string()))?;
+        serialize_json(&run_compare(None, req, Some(text))?)
     })
 }
 
@@ -1186,7 +1523,30 @@ pub unsafe extern "C" fn lexcount_v2_pool_compare(
                 "pool compare uses the pool cache; omit `cache`".into(),
             ));
         }
-        serialize_json(&run_compare(Some(pool), req)?)
+        serialize_json(&run_compare(Some(pool), req, None)?)
+    })
+}
+
+/// Direct UTF-8 buffer pooled multi-model text comparison without JSON-escaping the document.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn lexcount_v2_pool_compare_text(
+    pool: *const crate::CounterPool,
+    data: *const u8,
+    len: usize,
+    options_json: *const c_char,
+) -> *mut c_char {
+    json_str_result(|| {
+        let pool = unsafe { aligned_ref(pool, "closed pool")? };
+        let text = std::str::from_utf8(unsafe { buffer(data, len)? })
+            .map_err(|e| Error::Invalid(e.to_string()))?;
+        let req: CompareFfiRequest = serde_json::from_str(unsafe { string(options_json)? })
+            .map_err(|e| Error::Invalid(e.to_string()))?;
+        if req.cache.is_some() {
+            return Err(Error::Invalid(
+                "pool compare uses the pool cache; omit `cache`".into(),
+            ));
+        }
+        serialize_json(&run_compare(Some(pool), req, Some(text))?)
     })
 }
 
@@ -1330,5 +1690,183 @@ mod tests {
             lexcount_v2_stream_close(stream);
             lexcount_v2_close(handle);
         }
+    }
+
+    #[test]
+    fn wave4_binary_ffi_fast_paths_and_guards() {
+        use std::ffi::CString;
+
+        let c = Counter::new("gpt-4o", Options::default()).unwrap();
+        let text = "Hello world! Café 日本語 🚀\nSecond line here.";
+        let raw = text.as_bytes();
+
+        // 1. lexcount_v2_fits & lexcount_v2_truncate_byte_len
+        let mut fits_val = 99u8;
+        assert!(
+            unsafe { lexcount_v2_fits(&c, raw.as_ptr(), raw.len(), 100, &mut fits_val) }.is_null()
+        );
+        assert_eq!(fits_val, 1);
+        assert!(
+            unsafe { lexcount_v2_fits(&c, raw.as_ptr(), raw.len(), 2, &mut fits_val) }.is_null()
+        );
+        assert_eq!(fits_val, 0);
+
+        let mut byte_len = 0usize;
+        assert!(
+            unsafe { lexcount_v2_truncate_byte_len(&c, raw.as_ptr(), raw.len(), 3, &mut byte_len) }
+                .is_null()
+        );
+        assert_eq!(&text[..byte_len], c.truncate(text, 3).unwrap());
+
+        // 2. lexcount_v2_text_tokens_with_special
+        let sp = "hi <|endoftext|> bye";
+        let mut t_def = 0u64;
+        let mut t_ord = 0u64;
+        let mut t_all = 0u64;
+        assert!(
+            unsafe {
+                lexcount_v2_text_tokens_with_special(&c, sp.as_ptr(), sp.len(), 0, &mut t_def)
+            }
+            .is_null()
+        );
+        assert!(
+            unsafe {
+                lexcount_v2_text_tokens_with_special(&c, sp.as_ptr(), sp.len(), 1, &mut t_ord)
+            }
+            .is_null()
+        );
+        assert!(
+            unsafe {
+                lexcount_v2_text_tokens_with_special(&c, sp.as_ptr(), sp.len(), 2, &mut t_all)
+            }
+            .is_null()
+        );
+        assert_eq!(t_def, t_ord);
+        assert!(t_all < t_ord);
+        let bad_mode = unsafe {
+            lexcount_v2_text_tokens_with_special(&c, sp.as_ptr(), sp.len(), 9, &mut t_all)
+        };
+        assert!(!bad_mode.is_null());
+        unsafe { lexcount_v2_free(bad_mode) };
+
+        // 3. lexcount_v2_token_spans + lexcount_v2_free_u64_array
+        let mut pairs: *mut u64 = ptr::null_mut();
+        let mut span_cnt = 0usize;
+        assert!(
+            unsafe {
+                lexcount_v2_token_spans(&c, raw.as_ptr(), raw.len(), &mut pairs, &mut span_cnt)
+            }
+            .is_null()
+        );
+        let expected_spans = c.token_spans(text).unwrap();
+        assert_eq!(span_cnt, expected_spans.len());
+        let slice = unsafe { std::slice::from_raw_parts(pairs, span_cnt * 2) };
+        for (i, r) in expected_spans.iter().enumerate() {
+            assert_eq!(slice[i * 2] as usize, r.start);
+            assert_eq!(slice[i * 2 + 1] as usize, r.end);
+        }
+        unsafe { lexcount_v2_free_u64_array(pairs) };
+
+        // Empty input returns NULL array pointer and 0 count; free(NULL) is a safe no-op.
+        assert!(
+            unsafe { lexcount_v2_token_spans(&c, ptr::null(), 0, &mut pairs, &mut span_cnt) }
+                .is_null()
+        );
+        assert!(pairs.is_null() && span_cnt == 0);
+        unsafe { lexcount_v2_free_u64_array(ptr::null_mut()) };
+
+        // 4. lexcount_v2_chunks_ends & lexcount_v2_chunk_with_meta
+        let mut ends: *mut u64 = ptr::null_mut();
+        let mut end_cnt = 0usize;
+        assert!(
+            unsafe {
+                lexcount_v2_chunks_ends(&c, raw.as_ptr(), raw.len(), 4, &mut ends, &mut end_cnt)
+            }
+            .is_null()
+        );
+        let expected_chunks = c.chunks(text, 4).unwrap();
+        assert_eq!(end_cnt, expected_chunks.len());
+        let ends_slice = unsafe { std::slice::from_raw_parts(ends, end_cnt) };
+        let mut prev = 0usize;
+        for (i, &e) in ends_slice.iter().enumerate() {
+            assert_eq!(&text[prev..e as usize], expected_chunks[i]);
+            prev = e as usize;
+        }
+        unsafe { lexcount_v2_free_u64_array(ends) };
+
+        let mut triples: *mut u64 = ptr::null_mut();
+        let mut meta_cnt = 0usize;
+        assert!(
+            unsafe {
+                lexcount_v2_chunk_with_meta(
+                    &c,
+                    raw.as_ptr(),
+                    raw.len(),
+                    6,
+                    2,
+                    1,
+                    &mut triples,
+                    &mut meta_cnt,
+                )
+            }
+            .is_null()
+        );
+        let expected_meta = c
+            .chunk_with(
+                text,
+                crate::ChunkOptions {
+                    max_tokens: 6,
+                    overlap_tokens: 2,
+                    boundary: crate::ChunkBoundary::Line,
+                },
+            )
+            .unwrap();
+        assert_eq!(meta_cnt, expected_meta.len());
+        let tri_slice = unsafe { std::slice::from_raw_parts(triples, meta_cnt * 3) };
+        for (i, ch) in expected_meta.iter().enumerate() {
+            assert_eq!(tri_slice[i * 3] as usize, ch.start_byte);
+            assert_eq!(tri_slice[i * 3 + 1] as usize, ch.end_byte);
+            assert_eq!(tri_slice[i * 3 + 2], ch.tokens);
+        }
+        unsafe { lexcount_v2_free_u64_array(triples) };
+
+        // 5. lexcount_v2_stream_counters (O(1) non-flushing)
+        let mut stream: *mut FfiStream = ptr::null_mut();
+        assert!(unsafe { lexcount_v2_stream_new(&c, &mut stream) }.is_null());
+        assert!(unsafe { lexcount_v2_stream_feed(stream, b"hello".as_ptr(), 5) }.is_null());
+        assert!(unsafe { lexcount_v2_stream_feed(stream, b" world".as_ptr(), 6) }.is_null());
+        let mut tb = 0u64;
+        let mut cc = 0u64;
+        assert!(unsafe { lexcount_v2_stream_counters(stream, &mut tb, &mut cc) }.is_null());
+        assert_eq!((tb, cc), (11, 2));
+        // Both null rejected cleanly.
+        let both_null =
+            unsafe { lexcount_v2_stream_counters(stream, ptr::null_mut(), ptr::null_mut()) };
+        assert!(!both_null.is_null());
+        unsafe { lexcount_v2_free(both_null) };
+        unsafe { lexcount_v2_stream_close(stream) };
+
+        // 6. lexcount_v2_compare_text & lexcount_v2_pool_compare_text
+        let opts =
+            CString::new(r#"{"models":["gpt-4o","claude-opus-5-5"],"sort_by_cost":true}"#).unwrap();
+        let res_ptr = unsafe { lexcount_v2_compare_text(raw.as_ptr(), raw.len(), opts.as_ptr()) };
+        assert!(!res_ptr.is_null());
+        let res_val: Value =
+            serde_json::from_str(unsafe { CStr::from_ptr(res_ptr) }.to_str().unwrap()).unwrap();
+        unsafe { lexcount_v2_free(res_ptr) };
+        assert_eq!(res_val.as_array().unwrap().len(), 2);
+
+        let tmp = tempfile::tempdir().unwrap();
+        let cache_c = CString::new(tmp.path().to_str().unwrap()).unwrap();
+        let mut pool: *mut crate::CounterPool = ptr::null_mut();
+        assert!(unsafe { lexcount_v2_pool_new(cache_c.as_ptr(), &mut pool) }.is_null());
+        let pool_ptr =
+            unsafe { lexcount_v2_pool_compare_text(pool, raw.as_ptr(), raw.len(), opts.as_ptr()) };
+        assert!(!pool_ptr.is_null());
+        let pool_val: Value =
+            serde_json::from_str(unsafe { CStr::from_ptr(pool_ptr) }.to_str().unwrap()).unwrap();
+        unsafe { lexcount_v2_free(pool_ptr) };
+        assert_eq!(pool_val, res_val);
+        unsafe { lexcount_v2_pool_close(pool) };
     }
 }

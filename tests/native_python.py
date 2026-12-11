@@ -614,3 +614,33 @@ for _rc in _contract["remote_context_cases"]:
     with Counter(_rc["model"], exact_text=True) as _cc:
         _res = _cc.openai_responses(_rc["request"], prior_tokens=_rc["prior_tokens"])
         assert _res["total"] >= _rc["min_total"]
+
+# Wave 4 binary FFI fast-path parity & edge-case tests.
+with Counter("gpt-4o", exact_text=True) as _w4:
+    for _sample in ("", "hello world", "hello 世界 🚀\nsecond line.\n\nthird paragraph.", "a\0b"):
+        assert _w4.fits(_sample, 100) is _w4.count({"op": "fits", "text": _sample, "budget": 100})
+        assert _w4.fits(_sample, 1) is _w4.count({"op": "fits", "text": _sample, "budget": 1})
+        assert _w4.truncate(_sample, 3) == _w4.count({"op": "truncate", "text": _sample, "budget": 3})
+        assert _w4.token_spans(_sample) == [tuple(p) for p in _w4.count({"op": "token_spans", "text": _sample})]
+        assert _w4.chunks(_sample, 3) == _w4.count({"op": "chunks", "text": _sample, "budget": 3})
+        assert _w4.chunks(_sample, 1000) == _w4.count({"op": "chunks", "text": _sample, "budget": 1000})
+        for _bnd in ("token", "line", "paragraph", "sentence"):
+            assert _w4.chunk_with(_sample, max_tokens=4, overlap_tokens=1, boundary=_bnd) == _w4.count(
+                {"op": "chunk_with", "text": _sample, "options": {"max_tokens": 4, "overlap_tokens": 1, "boundary": _bnd}}
+            )
+    _sp_text = "hello <|endoftext|> world"
+    for _mode in ("default", "ordinary_only", "allow_all"):
+        assert _w4.text_with_special(_sp_text, special=_mode) == _w4.count(
+            {"op": "text_with_special", "text": _sp_text, "special": _mode}
+        )
+    with _w4.stream() as _ws:
+        assert _ws.counters() == {"total_bytes": 0, "chunk_count": 0}
+        _ws.feed("hello")
+        _ws.feed(" 世界")
+        assert _ws.counters() == {"total_bytes": len("hello 世界".encode("utf-8")), "chunk_count": 2}
+        assert _ws.finish()["tokens"] == _w4.text("hello 世界")["tokens"]
+assert compare_text(["gpt-4o", "claude-opus-5-5"], "hello 世界", sort_by_cost=True)[0]["tokens"] > 0
+with CounterPool(tempfile.gettempdir()) as _wp:
+    _pcmp = _wp.compare_text(["gpt-4o", "claude-opus-5-5"], "hello 世界", sort_by_cost=True)
+    assert len(_pcmp) == 2 and all(r["tokens"] > 0 for r in _pcmp)
+

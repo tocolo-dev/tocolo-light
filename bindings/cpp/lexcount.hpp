@@ -159,6 +159,15 @@ inline std::string take_json_or_throw(char* raw) {
     return out;
 }
 
+struct U64ArrayGuard {
+    uint64_t* ptr;
+    ~U64ArrayGuard() noexcept {
+        if (ptr) {
+            lexcount_v2_free_u64_array(ptr);
+        }
+    }
+};
+
 struct CounterDeleter {
     void operator()(LexcountCounter* p) const noexcept { lexcount_v2_close(p); }
 };
@@ -191,10 +200,48 @@ inline std::string model_info_json(const std::string& id) {
     return detail::take_json_or_throw(lexcount_v2_model_info(id.c_str()));
 }
 
+struct TokenSpan {
+    uint64_t start;
+    uint64_t end;
+};
+
+struct ChunkMeta {
+    uint64_t start_byte;
+    uint64_t end_byte;
+    uint64_t tokens;
+};
+
+struct StreamCounters {
+    uint64_t total_bytes;
+    uint64_t chunk_count;
+};
+
+enum class SpecialTokens : uint8_t {
+    Default = 0,
+    OrdinaryOnly = 1,
+    AllowAll = 2,
+};
+
+enum class ChunkBoundary : uint8_t {
+    Token = 0,
+    Line = 1,
+    Paragraph = 2,
+    Sentence = 3,
+};
+
 inline std::string compare_json(const std::string& options_json) {
     detail::ensure_abi();
     detail::check_nul(options_json, "options_json");
     return detail::take_json_or_throw(lexcount_v2_compare(options_json.c_str()));
+}
+
+inline std::string compare_text_json(std::string_view text, const std::string& options_json) {
+    detail::ensure_abi();
+    detail::check_nul(options_json, "options_json");
+    const auto* ptr = text.empty() ? nullptr : reinterpret_cast<const uint8_t*>(text.data());
+    return detail::take_json_or_throw(
+        lexcount_v2_compare_text(ptr, text.size(), options_json.c_str())
+    );
 }
 
 class StreamCounter {
@@ -236,6 +283,14 @@ public:
     uint64_t tokens() const {
         uint64_t out = 0;
         detail::check_status(lexcount_v2_stream_tokens(live(), &out));
+        return out;
+    }
+
+    StreamCounters counters() const {
+        StreamCounters out{0, 0};
+        detail::check_status(
+            lexcount_v2_stream_counters(live(), &out.total_bytes, &out.chunk_count)
+        );
         return out;
     }
 
@@ -351,6 +406,96 @@ public:
         uint64_t out = 0;
         const auto* ptr = text.empty() ? nullptr : reinterpret_cast<const uint8_t*>(text.data());
         detail::check_status(lexcount_v2_text_tokens(live(), ptr, text.size(), &out));
+        return out;
+    }
+
+    uint64_t text_tokens_with_special(
+        std::string_view text,
+        SpecialTokens mode = SpecialTokens::Default
+    ) const {
+        uint64_t out = 0;
+        const auto* ptr = text.empty() ? nullptr : reinterpret_cast<const uint8_t*>(text.data());
+        detail::check_status(lexcount_v2_text_tokens_with_special(
+            live(), ptr, text.size(), static_cast<uint8_t>(mode), &out
+        ));
+        return out;
+    }
+
+    bool fits(std::string_view text, uint64_t budget) const {
+        uint8_t out = 0;
+        const auto* ptr = text.empty() ? nullptr : reinterpret_cast<const uint8_t*>(text.data());
+        detail::check_status(lexcount_v2_fits(live(), ptr, text.size(), budget, &out));
+        return out != 0;
+    }
+
+    std::string_view truncate(std::string_view text, uint64_t budget) const {
+        size_t byte_len = 0;
+        const auto* ptr = text.empty() ? nullptr : reinterpret_cast<const uint8_t*>(text.data());
+        detail::check_status(
+            lexcount_v2_truncate_byte_len(live(), ptr, text.size(), budget, &byte_len)
+        );
+        return text.substr(0, byte_len);
+    }
+
+    std::vector<TokenSpan> token_spans(std::string_view text) const {
+        uint64_t* raw = nullptr;
+        size_t count = 0;
+        const auto* ptr = text.empty() ? nullptr : reinterpret_cast<const uint8_t*>(text.data());
+        char* err = lexcount_v2_token_spans(live(), ptr, text.size(), &raw, &count);
+        detail::U64ArrayGuard guard{raw};
+        detail::check_status(err);
+        std::vector<TokenSpan> out;
+        out.reserve(count);
+        for (size_t i = 0; i < count; ++i) {
+            out.push_back(TokenSpan{raw[i * 2], raw[i * 2 + 1]});
+        }
+        return out;
+    }
+
+    std::vector<std::string_view> chunks(std::string_view text, uint64_t budget) const {
+        uint64_t* raw = nullptr;
+        size_t count = 0;
+        const auto* ptr = text.empty() ? nullptr : reinterpret_cast<const uint8_t*>(text.data());
+        char* err = lexcount_v2_chunks_ends(live(), ptr, text.size(), budget, &raw, &count);
+        detail::U64ArrayGuard guard{raw};
+        detail::check_status(err);
+        std::vector<std::string_view> out;
+        out.reserve(count);
+        size_t prev = 0;
+        for (size_t i = 0; i < count; ++i) {
+            size_t end = static_cast<size_t>(raw[i]);
+            out.push_back(text.substr(prev, end - prev));
+            prev = end;
+        }
+        return out;
+    }
+
+    std::vector<ChunkMeta> chunk_with(
+        std::string_view text,
+        uint64_t max_tokens,
+        uint64_t overlap_tokens = 0,
+        ChunkBoundary boundary = ChunkBoundary::Token
+    ) const {
+        uint64_t* raw = nullptr;
+        size_t count = 0;
+        const auto* ptr = text.empty() ? nullptr : reinterpret_cast<const uint8_t*>(text.data());
+        char* err = lexcount_v2_chunk_with_meta(
+            live(),
+            ptr,
+            text.size(),
+            max_tokens,
+            overlap_tokens,
+            static_cast<uint8_t>(boundary),
+            &raw,
+            &count
+        );
+        detail::U64ArrayGuard guard{raw};
+        detail::check_status(err);
+        std::vector<ChunkMeta> out;
+        out.reserve(count);
+        for (size_t i = 0; i < count; ++i) {
+            out.push_back(ChunkMeta{raw[i * 3], raw[i * 3 + 1], raw[i * 3 + 2]});
+        }
         return out;
     }
 
@@ -497,6 +642,14 @@ public:
     std::string compare_json(const std::string& options_json) const {
         detail::check_nul(options_json, "options_json");
         return detail::take_json_or_throw(lexcount_v2_pool_compare(live(), options_json.c_str()));
+    }
+
+    std::string compare_text_json(std::string_view text, const std::string& options_json) const {
+        detail::check_nul(options_json, "options_json");
+        const auto* ptr = text.empty() ? nullptr : reinterpret_cast<const uint8_t*>(text.data());
+        return detail::take_json_or_throw(
+            lexcount_v2_pool_compare_text(live(), ptr, text.size(), options_json.c_str())
+        );
     }
 
     void close() noexcept { handle_.reset(); }

@@ -97,6 +97,54 @@ def _load(path):
         c.c_uint8,
         c.c_char_p,
     ]
+    lib.lexcount_v2_fits.argtypes = [
+        c.c_void_p,
+        c.c_char_p,
+        c.c_size_t,
+        c.c_uint64,
+        c.POINTER(c.c_uint8),
+    ]
+    lib.lexcount_v2_truncate_byte_len.argtypes = [
+        c.c_void_p,
+        c.c_char_p,
+        c.c_size_t,
+        c.c_uint64,
+        c.POINTER(c.c_size_t),
+    ]
+    lib.lexcount_v2_text_tokens_with_special.argtypes = [
+        c.c_void_p,
+        c.c_char_p,
+        c.c_size_t,
+        c.c_uint8,
+        c.POINTER(c.c_uint64),
+    ]
+    lib.lexcount_v2_token_spans.argtypes = [
+        c.c_void_p,
+        c.c_char_p,
+        c.c_size_t,
+        c.POINTER(c.c_void_p),
+        c.POINTER(c.c_size_t),
+    ]
+    lib.lexcount_v2_chunks_ends.argtypes = [
+        c.c_void_p,
+        c.c_char_p,
+        c.c_size_t,
+        c.c_uint64,
+        c.POINTER(c.c_void_p),
+        c.POINTER(c.c_size_t),
+    ]
+    lib.lexcount_v2_chunk_with_meta.argtypes = [
+        c.c_void_p,
+        c.c_char_p,
+        c.c_size_t,
+        c.c_uint64,
+        c.c_uint64,
+        c.c_uint8,
+        c.POINTER(c.c_void_p),
+        c.POINTER(c.c_size_t),
+    ]
+    lib.lexcount_v2_free_u64_array.argtypes = [c.c_void_p]
+    lib.lexcount_v2_free_u64_array.restype = None
     lib.lexcount_v2_media.argtypes = [c.c_void_p, c.c_char_p, c.c_size_t, c.c_char_p]
     lib.lexcount_v2_media.restype = c.c_void_p
     lib.lexcount_v2_pool_new.argtypes = [c.c_char_p, c.POINTER(c.c_void_p)]
@@ -115,11 +163,19 @@ def _load(path):
     ]
     lib.lexcount_v2_pool_clear.argtypes = [c.c_void_p]
     lib.lexcount_v2_pool_compare.argtypes = [c.c_void_p, c.c_char_p]
+    lib.lexcount_v2_pool_compare_text.argtypes = [
+        c.c_void_p,
+        c.c_char_p,
+        c.c_size_t,
+        c.c_char_p,
+    ]
     lib.lexcount_v2_compare.argtypes = [c.c_char_p]
+    lib.lexcount_v2_compare_text.argtypes = [c.c_char_p, c.c_size_t, c.c_char_p]
     lib.lexcount_v2_pool_new.restype = lib.lexcount_v2_pool_open.restype = c.c_void_p
     lib.lexcount_v2_pool_len.restype = lib.lexcount_v2_pool_preload.restype = c.c_void_p
     lib.lexcount_v2_pool_evict.restype = lib.lexcount_v2_pool_clear.restype = c.c_void_p
     lib.lexcount_v2_pool_compare.restype = lib.lexcount_v2_compare.restype = c.c_void_p
+    lib.lexcount_v2_pool_compare_text.restype = lib.lexcount_v2_compare_text.restype = c.c_void_p
     lib.lexcount_v2_pool_close.argtypes = [c.c_void_p]
     lib.lexcount_v2_pool_close.restype = None
     lib.lexcount_v2_stream_new.argtypes = [c.c_void_p, c.POINTER(c.c_void_p)]
@@ -139,6 +195,11 @@ def _load(path):
     lib.lexcount_v2_stream_feed_bytes.argtypes = [c.c_void_p, c.c_char_p, c.c_size_t]
     lib.lexcount_v2_stream_reset.argtypes = [c.c_void_p]
     lib.lexcount_v2_stream_tokens.argtypes = [c.c_void_p, c.POINTER(c.c_uint64)]
+    lib.lexcount_v2_stream_counters.argtypes = [
+        c.c_void_p,
+        c.POINTER(c.c_uint64),
+        c.POINTER(c.c_uint64),
+    ]
     lib.lexcount_v2_stream_stats.argtypes = [c.c_void_p]
     lib.lexcount_v2_stream_cost.argtypes = [c.c_void_p, c.c_char_p]
     lib.lexcount_v2_stream_cost_with_input.argtypes = [
@@ -157,6 +218,12 @@ def _load(path):
         lib.lexcount_v2_text_batch,
         lib.lexcount_v2_estimate_sampled,
         lib.lexcount_v2_check_context_sampled,
+        lib.lexcount_v2_fits,
+        lib.lexcount_v2_truncate_byte_len,
+        lib.lexcount_v2_text_tokens_with_special,
+        lib.lexcount_v2_token_spans,
+        lib.lexcount_v2_chunks_ends,
+        lib.lexcount_v2_chunk_with_meta,
         lib.lexcount_v2_stream_new,
         lib.lexcount_v2_stream_push,
         lib.lexcount_v2_stream_push_bytes,
@@ -164,6 +231,7 @@ def _load(path):
         lib.lexcount_v2_stream_feed_bytes,
         lib.lexcount_v2_stream_reset,
         lib.lexcount_v2_stream_tokens,
+        lib.lexcount_v2_stream_counters,
         lib.lexcount_v2_stream_stats,
         lib.lexcount_v2_stream_cost,
         lib.lexcount_v2_stream_cost_with_input,
@@ -215,6 +283,27 @@ def model_info(model, *, library=None):
 def artifacts(*, library=None):
     lib = _library(library)
     return _read(lib, lib.lexcount_v2_artifacts())
+
+
+def _u64_arg(value, name):
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, int)
+        or value < 0
+        or value >= (1 << 64)
+    ):
+        raise ValueError(f"{name} must be an integer in 0..=2^64-1")
+    return value
+
+
+def _utf8_bytes(text):
+    if not isinstance(text, str):
+        raise TypeError("text must be str")
+    return text.encode("utf-8")
+
+
+_SPECIAL_MODES = {"default": 0, "ordinary_only": 1, "allow_all": 2}
+_CHUNK_BOUNDARIES = {"token": 0, "line": 1, "paragraph": 2, "sentence": 3}
 
 
 def _json_bytes(value):
@@ -280,9 +369,9 @@ def compare_text(
     library=None,
 ):
     lib = _library(library)
+    data = _utf8_bytes(text)
     payload = _build_compare_payload(
         models,
-        text=text,
         cache=cache,
         exact_text=exact_text,
         output_tokens=output_tokens,
@@ -292,7 +381,7 @@ def compare_text(
         only_fitting=only_fitting,
         sort_by_cost=sort_by_cost,
     )
-    return _read(lib, lib.lexcount_v2_compare(payload))
+    return _read(lib, lib.lexcount_v2_compare_text(data, len(data), payload))
 
 
 def compare_request(
@@ -411,9 +500,9 @@ class CounterPool(_Handle):
         only_fitting=False,
         sort_by_cost=False,
     ):
+        data = _utf8_bytes(text)
         payload = _build_compare_payload(
             models,
-            text=text,
             exact_text=exact_text,
             output_tokens=output_tokens,
             cache_read_tokens=cache_read_tokens,
@@ -423,7 +512,12 @@ class CounterPool(_Handle):
             sort_by_cost=sort_by_cost,
         )
         with self._use() as handle:
-            return _read(self._lib, self._lib.lexcount_v2_pool_compare(handle, payload))
+            return _read(
+                self._lib,
+                self._lib.lexcount_v2_pool_compare_text(
+                    handle, data, len(data), payload
+                ),
+            )
 
     def compare_request(
         self,
@@ -554,6 +648,18 @@ class StreamCounter(_Handle):
             if error:
                 _read(self._lib, error)
         return tokens.value
+
+    def counters(self):
+        """O(1) non-flushing read of `(total_bytes, chunk_count)`."""
+        total_bytes = c.c_uint64()
+        chunk_count = c.c_uint64()
+        with self._use() as handle:
+            error = self._lib.lexcount_v2_stream_counters(
+                handle, c.byref(total_bytes), c.byref(chunk_count)
+            )
+            if error:
+                _read(self._lib, error)
+        return {"total_bytes": total_bytes.value, "chunk_count": chunk_count.value}
 
     def stats(self):
         with self._use() as handle:
@@ -747,7 +853,28 @@ class Counter(_Handle):
         return list(counts)
 
     def text_with_special(self, text, special="default"):
-        return self.count({"op": "text_with_special", "text": text, "special": special})
+        if not isinstance(special, str) or special not in _SPECIAL_MODES:
+            raise ValueError(f"invalid special mode: {special!r}")
+        mode = _SPECIAL_MODES[special]
+        data = _utf8_bytes(text)
+        tokens = c.c_uint64()
+        with self._use() as handle:
+            error = self._lib.lexcount_v2_text_tokens_with_special(
+                handle, data, len(data), mode, c.byref(tokens)
+            )
+            if error:
+                _read(self._lib, error)
+        method = (
+            self._method
+            if mode == 0
+            else (f"ordinary:{self._method}" if mode == 1 else f"allow_special:{self._method}")
+        )
+        return {
+            "tokens": tokens.value,
+            "quality": self._quality,
+            "unit": self._unit,
+            "method": method,
+        }
 
     def estimate_sampled(
         self,
@@ -836,26 +963,106 @@ class Counter(_Handle):
             )
 
     def fits(self, text, budget):
-        return self.count({"op": "fits", "text": text, "budget": budget})
+        budget = _u64_arg(budget, "budget")
+        data = _utf8_bytes(text)
+        out = c.c_uint8()
+        with self._use() as handle:
+            error = self._lib.lexcount_v2_fits(
+                handle, data, len(data), budget, c.byref(out)
+            )
+            if error:
+                _read(self._lib, error)
+        return bool(out.value)
 
     def truncate(self, text, budget):
-        return self.count({"op": "truncate", "text": text, "budget": budget})
+        budget = _u64_arg(budget, "budget")
+        data = _utf8_bytes(text)
+        out_len = c.c_size_t()
+        with self._use() as handle:
+            error = self._lib.lexcount_v2_truncate_byte_len(
+                handle, data, len(data), budget, c.byref(out_len)
+            )
+            if error:
+                _read(self._lib, error)
+        n = out_len.value
+        if n == len(data):
+            return text
+        if n == 0:
+            return ""
+        return data[:n].decode("utf-8")
 
     def chunks(self, text, budget):
-        return self.count({"op": "chunks", "text": text, "budget": budget})
+        budget = _u64_arg(budget, "budget")
+        data = _utf8_bytes(text)
+        ends_ptr = c.c_void_p()
+        count = c.c_size_t()
+        with self._use() as handle:
+            error = self._lib.lexcount_v2_chunks_ends(
+                handle, data, len(data), budget, c.byref(ends_ptr), c.byref(count)
+            )
+            try:
+                if error:
+                    _read(self._lib, error)
+                n = count.value
+                if n == 0:
+                    return []
+                ends = list((c.c_uint64 * n).from_address(ends_ptr.value))
+            finally:
+                if ends_ptr.value:
+                    self._lib.lexcount_v2_free_u64_array(ends_ptr)
+        if len(ends) == 1 and ends[0] == len(data):
+            return [text]
+        out = []
+        prev = 0
+        for end in ends:
+            out.append(data[prev:end].decode("utf-8"))
+            prev = end
+        return out
 
     def chunk_with(self, text, *, max_tokens, overlap_tokens=0, boundary="token"):
-        return self.count(
-            {
-                "op": "chunk_with",
-                "text": text,
-                "options": {
-                    "max_tokens": max_tokens,
-                    "overlap_tokens": overlap_tokens,
-                    "boundary": boundary,
-                },
-            }
-        )
+        max_tokens = _u64_arg(max_tokens, "max_tokens")
+        overlap_tokens = _u64_arg(overlap_tokens, "overlap_tokens")
+        if not isinstance(boundary, str) or boundary not in _CHUNK_BOUNDARIES:
+            raise ValueError(f"invalid boundary: {boundary!r}")
+        b_code = _CHUNK_BOUNDARIES[boundary]
+        data = _utf8_bytes(text)
+        triples_ptr = c.c_void_p()
+        count = c.c_size_t()
+        with self._use() as handle:
+            error = self._lib.lexcount_v2_chunk_with_meta(
+                handle,
+                data,
+                len(data),
+                max_tokens,
+                overlap_tokens,
+                b_code,
+                c.byref(triples_ptr),
+                c.byref(count),
+            )
+            try:
+                if error:
+                    _read(self._lib, error)
+                n = count.value
+                if n == 0:
+                    return []
+                vals = list((c.c_uint64 * (n * 3)).from_address(triples_ptr.value))
+            finally:
+                if triples_ptr.value:
+                    self._lib.lexcount_v2_free_u64_array(triples_ptr)
+        out = []
+        for i in range(0, len(vals), 3):
+            s = vals[i]
+            e = vals[i + 1]
+            t = vals[i + 2]
+            out.append(
+                {
+                    "text": text if (s == 0 and e == len(data)) else data[s:e].decode("utf-8"),
+                    "start_byte": s,
+                    "end_byte": e,
+                    "tokens": t,
+                }
+            )
+        return out
 
     def anthropic_messages(self, request):
         return self.count({"op": "anthropic_messages", "request": request})
@@ -901,7 +1108,24 @@ class Counter(_Handle):
         )
 
     def token_spans(self, text):
-        return [tuple(pair) for pair in self.count({"op": "token_spans", "text": text})]
+        data = _utf8_bytes(text)
+        pairs_ptr = c.c_void_p()
+        count = c.c_size_t()
+        with self._use() as handle:
+            error = self._lib.lexcount_v2_token_spans(
+                handle, data, len(data), c.byref(pairs_ptr), c.byref(count)
+            )
+            try:
+                if error:
+                    _read(self._lib, error)
+                n = count.value
+                if n == 0:
+                    return []
+                vals = list((c.c_uint64 * (n * 2)).from_address(pairs_ptr.value))
+            finally:
+                if pairs_ptr.value:
+                    self._lib.lexcount_v2_free_u64_array(pairs_ptr)
+        return [(vals[i], vals[i + 1]) for i in range(0, len(vals), 2)]
 
     def trim_request(
         self,

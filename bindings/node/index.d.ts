@@ -199,6 +199,10 @@ export interface RequestProfile {
   top_contributors: SectionProfile[];
   warnings?: string[];
 }
+export interface StreamCounters {
+  total_bytes: number;
+  chunk_count: number;
+}
 export class StreamCounter {
   private constructor();
   push(delta: string): number;
@@ -207,6 +211,7 @@ export class StreamCounter {
   feedBytes(chunk: Uint8Array): void;
   reset(): void;
   tokens(): number;
+  counters(): StreamCounters;
   stats(): StreamStats;
   cost(prices?: PriceSheet | null): CostEstimate;
   costWithInput(inputTokens: number, prices?: PriceSheet | null): CostEstimate;

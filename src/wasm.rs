@@ -325,6 +325,47 @@ impl WasmCounter {
         serde_json::to_string(&counts).map_err(error)
     }
 
+    /// Binary batch counting over one packed UTF-8 string + cumulative UTF-8 end byte offsets,
+    /// returning a native `BigUint64Array` without JSON serialization.
+    #[wasm_bindgen(js_name = textBatchPacked)]
+    pub fn text_batch_packed(&self, packed: &str, ends: &[u32]) -> Result<Vec<u64>, JsError> {
+        if ends.is_empty() {
+            if !packed.is_empty() {
+                return Err(JsError::new("incomplete batch offsets"));
+            }
+            return Ok(Vec::new());
+        }
+        if ends.last().copied().map(|e| e as usize) != Some(packed.len()) {
+            return Err(JsError::new("incomplete batch offsets"));
+        }
+        let mut slices = Vec::with_capacity(ends.len());
+        let mut start = 0usize;
+        for &end in ends {
+            let end = end as usize;
+            let s = packed
+                .get(start..end)
+                .ok_or_else(|| JsError::new("invalid UTF-8 batch offsets"))?;
+            slices.push(s);
+            start = end;
+        }
+        self.0.text_batch(&slices).map_err(error)
+    }
+
+    #[wasm_bindgen(js_name = textTokensWithSpecial)]
+    pub fn text_tokens_with_special(
+        &self,
+        text: &str,
+        special: Option<String>,
+    ) -> Result<u64, JsError> {
+        let mode = match special.as_deref().unwrap_or("default") {
+            "default" => crate::SpecialTokens::Default,
+            "ordinary_only" => crate::SpecialTokens::OrdinaryOnly,
+            "allow_all" => crate::SpecialTokens::AllowAll,
+            other => return Err(JsError::new(&format!("invalid special mode: {other}"))),
+        };
+        self.0.text_tokens_with_special(text, mode).map_err(error)
+    }
+
     pub fn quality(&self) -> String {
         match self.0.text_quality() {
             crate::Quality::Exact => "exact",
@@ -429,6 +470,18 @@ impl WasmCounter {
             .map_err(error)
     }
 
+    /// Return the exact UTF-8 prefix byte length fitting `budget` without copying the output string.
+    #[wasm_bindgen(js_name = truncateByteLen)]
+    pub fn truncate_byte_len(
+        &self,
+        text: &str,
+        #[wasm_bindgen(unchecked_param_type = "number | bigint")] budget: JsValue,
+    ) -> Result<u32, JsError> {
+        let budget = parse_u64(budget, "budget")?;
+        let n = self.0.truncate(text, budget).map_err(error)?.len();
+        u32::try_from(n).map_err(|_| JsError::new("truncated length exceeds u32"))
+    }
+
     #[wasm_bindgen(js_name = chunksJson)]
     pub fn chunks_json(
         &self,
@@ -438,6 +491,24 @@ impl WasmCounter {
         let budget = parse_u64(budget, "budget")?;
         let chunks = self.0.chunks(text, budget).map_err(error)?;
         serde_json::to_string(&chunks).map_err(error)
+    }
+
+    /// Return cumulative UTF-8 end byte offsets for `chunks(text, budget)` as a native `Uint32Array`.
+    #[wasm_bindgen(js_name = chunksEndsU32)]
+    pub fn chunks_ends_u32(
+        &self,
+        text: &str,
+        #[wasm_bindgen(unchecked_param_type = "number | bigint")] budget: JsValue,
+    ) -> Result<Vec<u32>, JsError> {
+        let budget = parse_u64(budget, "budget")?;
+        let chunks = self.0.chunks(text, budget).map_err(error)?;
+        let mut out = Vec::with_capacity(chunks.len());
+        let mut cur = 0usize;
+        for ch in chunks {
+            cur += ch.len();
+            out.push(u32::try_from(cur).map_err(|_| JsError::new("chunk offset exceeds u32"))?);
+        }
+        Ok(out)
     }
 
     #[wasm_bindgen(js_name = chunkWithJson)]
@@ -749,6 +820,18 @@ impl WasmCounter {
             .map(|r| [r.start, r.end])
             .collect();
         serde_json::to_string(&spans).map_err(error)
+    }
+
+    /// Return flat `[start0, end0, start1, end1, ...]` UTF-8 byte offsets as a native `Uint32Array`.
+    #[wasm_bindgen(js_name = tokenSpansU32)]
+    pub fn token_spans_u32(&self, text: &str) -> Result<Vec<u32>, JsError> {
+        let spans = self.0.token_spans(text).map_err(error)?;
+        let mut out = Vec::with_capacity(spans.len().saturating_mul(2));
+        for r in spans {
+            out.push(u32::try_from(r.start).map_err(|_| JsError::new("span offset exceeds u32"))?);
+            out.push(u32::try_from(r.end).map_err(|_| JsError::new("span offset exceeds u32"))?);
+        }
+        Ok(out)
     }
 
     #[wasm_bindgen(js_name = userMessageJson)]
