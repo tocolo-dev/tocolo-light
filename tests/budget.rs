@@ -1293,6 +1293,88 @@ fn truncation_and_chunking_preserve_fitting_inputs_on_non_monotonic_tokenizers()
 }
 
 #[test]
+fn sampled_windows_credit_partial_tokens_and_match_file_reads() {
+    use lexcount::SampleOptions;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("periodic.txt");
+    let gpt = Counter::new("gpt-4o", Options::default()).unwrap();
+    // Fractional word overlaps can differ by a rounding error. A uniform
+    // first pass should still trigger a second draw to look for unseen variation.
+    let repeated = " classification".repeat(80_000);
+    let options = SampleOptions::default();
+    let uniform = gpt
+        .estimate_sampled(&repeated[..1_000_000], options)
+        .unwrap();
+    assert!(uniform.strata >= 2 * options.min_strata, "{uniform:?}");
+    // A 64-byte window can lie entirely within a 128-space token. Repeated
+    // digits expose a different phase error because their tokens span 3 bytes.
+    for (text, expected) in [(" ".repeat(262_144), 2_048), ("0".repeat(262_144), 87_382)] {
+        assert_eq!(gpt.text_tokens(&text).unwrap(), expected);
+        std::fs::write(&path, &text).unwrap();
+        for window_bytes in [64, 128, 1024] {
+            let options = SampleOptions {
+                window_bytes,
+                ..Default::default()
+            };
+            let memory = gpt.estimate_sampled(&text, options).unwrap();
+            let file = gpt.estimate_file_sampled(&path, options).unwrap();
+            assert_eq!(file, memory);
+            assert!(!memory.exact_fallback);
+            assert!(memory.tokens.abs_diff(expected) <= 1, "{memory:?}");
+            assert!(memory.relative_error_95 > 0.0);
+            assert!((memory.lower_bound_95..=memory.upper_bound_95).contains(&expected));
+        }
+    }
+}
+
+#[test]
+fn sampled_claude_excludes_only_absorbed_frame_padding() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("padded.txt");
+    let sample = |counter: &Counter, text: &str| {
+        std::fs::write(&path, text).unwrap();
+        let memory = counter.estimate_sampled(text, Default::default()).unwrap();
+        let file = counter
+            .estimate_file_sampled(&path, Default::default())
+            .unwrap();
+        assert_eq!(file, memory);
+        assert_eq!(memory.total_bytes, text.len() as u64);
+        memory
+    };
+
+    let opus = Counter::new("claude-opus-5-5", Options::default()).unwrap();
+    let padding = " \r\n\t\x0B\x0C".repeat(45_000);
+    // The suffix may dwarf the content. Preserve namespace and non-ASCII
+    // whitespace handling when the body falls back to a full count.
+    for body in ["", "hello", "<antml:", "text\u{A0}"] {
+        let text = format!("{body}{padding}");
+        let estimate = sample(&opus, &text);
+        assert!(estimate.exact_fallback);
+        assert_eq!(estimate.tokens, opus.text_tokens(&text).unwrap());
+    }
+    let body = "hello world 📚 ".repeat(12_000) + "end\n";
+    let padded = sample(&opus, &format!("{body}{padding}"));
+    let plain = sample(&opus, &body);
+    assert!(!padded.exact_fallback);
+    assert_eq!(padded.tokens, plain.tokens);
+    assert_eq!(padded.sampled_bytes, plain.sampled_bytes);
+
+    // Interior spaces and models with different frame policies still count.
+    let spaces = " ".repeat(262_144);
+    let keep = Counter::new("claude-opus-4-7", Options::default()).unwrap();
+    for (counter, text) in [(&opus, format!("{spaces}x")), (&keep, spaces)] {
+        let estimate = sample(counter, &text);
+        assert!(!estimate.exact_fallback);
+        assert!(
+            estimate
+                .tokens
+                .abs_diff(counter.text_tokens(&text).unwrap())
+                <= 2
+        );
+    }
+}
+
+#[test]
 fn sampled_context_gate_rejects_localized_dense_attachment_and_marks_provisional() {
     // 1 MB low-density prose with one localized 8 KiB high-density Base64-like blob at offset 10,000.
     let base = " classification".repeat(80_000);

@@ -559,8 +559,14 @@ with Counter("gpt-4o", exact_text=True) as _c_audit:
     assert _hard["estimate"]["exact_fallback"] is True
     assert _hard["provisional"] is False
     assert _hard["context"]["fits"] is False
-    _prov = _c_audit.check_context_sampled(_doc, limits={"context_window": 70_000}, provisional=True)
+    # Opting in still allows the guard band to trigger a full count near the cutoff.
+    _near = _c_audit.check_context_sampled(_doc, limits={"context_window": 70_000}, provisional=True)
+    assert _near["provisional"] is False
+    assert _near["estimate"]["exact_fallback"] is True
+    assert _near["estimate"]["tokens"] == _exact and _near["context"]["fits"] is False
+    _prov = _c_audit.check_context_sampled(_doc, limits={"context_window": 110_000}, provisional=True)
     assert _prov["provisional"] is True
+    assert _prov["estimate"]["exact_fallback"] is False and _prov["context"]["fits"] is True
     try:
         _c_audit.openai_responses({"input": "Continue.", "previous_response_id": "resp_123"})
         raise AssertionError("expected unsupported error for previous_response_id")

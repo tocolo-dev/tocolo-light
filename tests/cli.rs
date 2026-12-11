@@ -1263,15 +1263,27 @@ fn count_dir_sampled_budget_escalates_localized_attachment_and_supports_provisio
     assert!(!hv["sampled"].as_bool().unwrap_or(false));
     assert!(hv["total_tokens"].as_u64().unwrap() > 70_000);
 
-    // Explicit `--provisional-budget` opts into statistical decision and marks `budget_provisional: true`.
-    let prov = cmd()
-        .args(["count-dir", "gpt-4o"])
-        .arg(dir.path())
-        .args(["--sampled", "--budget", "70000", "--provisional-budget"])
-        .output()
-        .unwrap();
-    let pv: Value = serde_json::from_slice(&prov.stdout).unwrap();
-    assert_eq!(pv["budget_provisional"], true);
+    // Opting in still escalates when the budget falls inside the guard band.
+    let preview = |budget: &str| {
+        cmd()
+            .args(["count-dir", "gpt-4o"])
+            .arg(dir.path())
+            .args(["--sampled", "--budget", budget, "--provisional-budget"])
+            .output()
+            .unwrap()
+    };
+    let near = preview("70000");
+    let nv: Value = serde_json::from_slice(&near.stdout).unwrap();
+    assert!(!near.status.success());
+    assert_eq!(nv["budget_fits"], false);
+    assert!(!nv["budget_provisional"].as_bool().unwrap_or(false));
+    assert_eq!(nv["total_tokens"], hv["total_tokens"]);
+
+    let far = preview("110000");
+    let fv: Value = serde_json::from_slice(&far.stdout).unwrap();
+    assert!(far.status.success());
+    assert_eq!(fv["budget_fits"], true);
+    assert_eq!(fv["budget_provisional"], true);
 }
 
 #[test]

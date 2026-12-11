@@ -11,16 +11,18 @@ use super::stream::raw_head_space;
 use super::stream::stream_normalized;
 use super::stream::{Output, emit_normalized, mark_word};
 
+fn trim_frame_tail(text: &str, tail: FrameTail) -> &str {
+    match tail {
+        FrameTail::Keep => text,
+        FrameTail::StripTwoNewlines => text.strip_suffix("\n\n").unwrap_or(text),
+        FrameTail::StripWhitespace => &text[..super::trailing_whitespace_start(text.as_bytes())],
+    }
+}
+
 pub(crate) fn count(text: &str, config: FamilyConfig, vocabulary: &Vocabulary) -> u64 {
     #[cfg(feature = "parallel")]
     if text.len() >= 131_072 {
-        let stripped = match config.frame_tail {
-            FrameTail::Keep => text,
-            FrameTail::StripTwoNewlines => text.strip_suffix("\n\n").unwrap_or(text),
-            FrameTail::StripWhitespace => {
-                text.trim_end_matches([' ', '\t', '\n', '\r', '\u{000c}', '\u{000b}'])
-            }
-        };
+        let stripped = trim_frame_tail(text, config.frame_tail);
         let splits = find_safe_claude_splits(stripped, 32_768);
         if splits.len() >= 3 {
             use rayon::prelude::*;
@@ -135,13 +137,7 @@ pub(crate) fn count_stream_chunk(
         return count_interior(text, config, vocabulary);
     }
     let stripped = if is_last {
-        match config.frame_tail {
-            FrameTail::Keep => text,
-            FrameTail::StripTwoNewlines => text.strip_suffix("\n\n").unwrap_or(text),
-            FrameTail::StripWhitespace => {
-                text.trim_end_matches([' ', '\t', '\n', '\r', '\u{000c}', '\u{000b}'])
-            }
-        }
+        trim_frame_tail(text, config.frame_tail)
     } else {
         text
     };
@@ -434,13 +430,7 @@ fn prepare(text: &str, config: FamilyConfig) -> PreparedText<'_> {
     // Apply frame absorption to raw text first. A control/private-use character can hide a
     // newline from this step; after normalization that newline still pays the ordinary ladder.
     // Folded spaces (e.g. NBSP) are likewise never absorbed as raw ASCII whitespace.
-    let text = match config.frame_tail {
-        FrameTail::Keep => text,
-        FrameTail::StripTwoNewlines => text.strip_suffix("\n\n").unwrap_or(text),
-        FrameTail::StripWhitespace => {
-            text.trim_end_matches([' ', '\t', '\n', '\r', '\u{000c}', '\u{000b}'])
-        }
-    };
+    let text = trim_frame_tail(text, config.frame_tail);
     let normalized = normalize(text);
     let trailing_newlines = normalized
         .bytes()

@@ -26,6 +26,15 @@ use std::fmt;
 pub(super) use constants::is_ideographic_punctuation;
 use model::{FamilyConfig, vocabulary};
 
+/// Byte boundary of raw whitespace absorbed by a StripWhitespace frame.
+/// Only ASCII can match, including the vertical tab omitted by is_ascii_whitespace.
+pub(crate) fn trailing_whitespace_start(bytes: &[u8]) -> usize {
+    bytes
+        .iter()
+        .rposition(|b| !matches!(b, b' ' | b'\t'..=b'\r'))
+        .map_or(0, |i| i + 1)
+}
+
 /// Claude removes this reserved XML namespace before Unicode normalization.
 /// Pure-byte equivalent of `(?i-u:<(/?)/?antml:(?:/?antml:)*)([^<>]) -> "<${1}${2}"`.
 pub(super) fn strip_namespace(text: &str) -> Cow<'_, str> {
@@ -180,6 +189,10 @@ impl ClaudeTokenizer {
             return 0;
         }
         self.token_count(text) - FamilyConfig::for_version(self.version).message_overhead as u64
+    }
+
+    pub(crate) fn absorbs_trailing_whitespace(self) -> bool {
+        FamilyConfig::for_version(self.version).frame_tail == model::FrameTail::StripWhitespace
     }
 
     pub(crate) fn interior_count(self, text: &str) -> u64 {

@@ -1,28 +1,23 @@
-//! High-bandwidth, low-energy adaptive stratified token estimation alongside Lexcount's exact engines.
+//! Adaptive stratified estimates and context admission.
 //!
-//! [`Counter::estimate_sampled`] draws deterministic, jittered binary-tree strata across large
-//! documents (eliminating periodic aliasing and length bias), tokenizes only the sampled windows
-//! with the model's real tokenizer engine, and doubles the stratum count until the empirical 95%
-//! confidence half-width (Taylor-linearized successive-differences ratio estimator) is
-//! `<= max_relative_error` (default `0.01` = 1%).
+//! [`Counter::estimate_sampled`] samples deterministic windows across the input and
+//! refines the sample until the empirical relative error reaches the target or
+//! the sampling budget runs out. Each window includes context to reduce boundary
+//! effects. A sample can miss a dense region or align with a repeating pattern.
+//! The reported interval describes variation between sampled windows. It does
+//! not guarantee a particular error on an individual document.
 //!
-//! Edge-cutting bias is eliminated without per-model magic constants: span-capable engines
-//! (`o200k`/`cl100k`, HF ByteLevel/Metaspace BPE, pure-Rust SentencePiece) use a 32-byte context
-//! halo via `token_spans()` (exact partition of unity), while all other engines (Claude DFA,
-//! HF Unigram, WordPiece, Kimi, Grok, Inkling) use a 32-byte telescoping left-halo
-//! `count_interior(h..end) - count_interior(h..start)` that cancels left-edge cuts identically,
-//! cancels right-edge cut bias in expectation, and suppresses prompt framing / synthetic prefixes.
-//!
-//! For huge files on disk, [`Counter::estimate_file_sampled`] reads only the sampled ~1.3 KiB
-//! windows via safe random-access `pread` / `seek_read` (avoiding full-file I/O and RAM copies),
-//! and [`Counter::check_context_sampled`] gates on conservative ~3.9σ confidence bounds with
-//! automatic exact escalation near context-window limits.
+//! [`Counter::check_context_sampled`] requires a proven bound or a full count for
+//! admission. [`Counter::check_context_sampled_provisional`] allows decisions based
+//! on statistical guard bands. Neither operation makes an estimated model exact.
 use crate::{ContextCheck, Count, Counter, Error, ModelLimits, Quality};
 use serde::{Deserialize, Serialize};
 #[cfg(feature = "fs")]
 use std::{fs::File, path::Path};
 
 const HALO_BYTES: usize = 32;
+// Long runs of a repeated byte can form a single 128-byte token in o200k/cl100k.
+const RUN_LOOKAHEAD: usize = 128;
 const MAX_ALLOWED_STRATA: usize = 1 << 20;
 
 /// Configuration for [`Counter::estimate_sampled`], [`Counter::estimate_file_sampled`], and
@@ -60,25 +55,26 @@ impl Default for SampleOptions {
 #[non_exhaustive]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SampledCount {
-    /// Estimated (or exact, when `exact_fallback` is true) token count.
+    /// Estimated token count, or the local full count on fallback.
     pub tokens: u64,
-    /// Conservative 95% lower bound (`tokens` when `exact_fallback` is true).
+    /// Empirical 95% lower bound (`tokens` when `exact_fallback` is true).
     pub lower_bound_95: u64,
-    /// Conservative 95% upper bound (`tokens` when `exact_fallback` is true).
+    /// Empirical 95% upper bound (`tokens` when `exact_fallback` is true).
     pub upper_bound_95: u64,
     /// Fidelity tier (`Quality::Estimate` when sampled, or the counter's exact quality on fallback).
     pub quality: Quality,
     /// Method label (`"sampled:<method>"` or `<method>` on exact fallback).
     pub method: String,
-    /// Empirical 95% confidence relative error half-width (e.g., `0.008` = `±0.8%`; `0.0` on exact fallback).
+    /// Empirical relative half-width (e.g., `0.008` = `±0.8%`), with a one-token
+    /// floor on positive estimates. Zero on full-count fallback.
     pub relative_error_95: f64,
-    /// Total UTF-8 bytes tokenized across all sampled strata (equals `total_bytes` on exact fallback).
+    /// Unique UTF-8 bytes in sampled windows, excluding their surrounding context.
     pub sampled_bytes: u64,
     /// Total UTF-8 byte length of the input document.
     pub total_bytes: u64,
     /// Number of strata evaluated (`0` on exact fallback).
     pub strata: usize,
-    /// True when the input was small enough (or near a context limit) that exact counting ran directly.
+    /// True when the entire input was counted. Check `quality` for model fidelity.
     pub exact_fallback: bool,
 }
 
@@ -103,7 +99,8 @@ impl SampledCount {
 pub struct SampledContextCheck {
     /// Sampled count (or full count when escalated to establish a hard budget verdict).
     pub estimate: SampledCount,
-    /// Context-window check evaluated against the model's limits (or caller override).
+    /// Context-window check evaluated against model or caller limits. The `fits`
+    /// verdict can be proven even when remaining space and overflow are estimates.
     pub context: ContextCheck,
     /// True when the verdict depends on an unproven statistical sample or a non-exact
     /// (`Quality::Estimate`) tokenizer backend; false only when proven by exact counting
@@ -124,8 +121,13 @@ fn splitmix64(mut x: u64) -> u64 {
 struct StratumSample {
     start: u64,
     end: u64,
-    tokens: u64,
-    bytes: u64,
+    tokens: f64,
+}
+
+impl StratumSample {
+    fn density(&self) -> f64 {
+        self.tokens / (self.end - self.start) as f64
+    }
 }
 
 fn validate_sample_options(options: SampleOptions) -> Result<(usize, usize, usize), Error> {
@@ -198,7 +200,9 @@ fn make_sampled_count(
     let margin = if tokens == 0 && ci95 > 0.0 {
         total_bytes.saturating_sub(sampled_bytes)
     } else {
-        ((tokens as f64) * ci95).ceil() as u64
+        // Even a uniform fractional density can round down where the document
+        // ends in one short token. Keep that integer uncertainty in the output.
+        (((tokens as f64) * ci95).ceil() as u64).max(1)
     };
     SampledCount {
         tokens,
@@ -206,7 +210,7 @@ fn make_sampled_count(
         upper_bound_95: tokens.saturating_add(margin),
         quality: Quality::Estimate,
         method: format!("sampled:{}", counter.text_method()),
-        relative_error_95: ci95,
+        relative_error_95: ci95.max(1.0 / tokens.max(1) as f64),
         sampled_bytes,
         total_bytes,
         strata,
@@ -214,14 +218,18 @@ fn make_sampled_count(
     }
 }
 
-/// Evaluate one fixed-width target window `[start, end)` inside `slice` with zero edge-cutting bias:
-/// 1. On span-capable engines (`gpt-4o`, HF ByteLevel/Metaspace BPE, pure-Rust SentencePiece):
-///    partition-of-unity 32-byte context halo via `token_spans()`, counting only tokens whose
-///    `span.start` falls inside `[start, end)` (exact zero edge bias and zero length variance).
-/// 2. On all other engines (Claude DFA, HF Unigram, WordPiece, Kimi, Grok, Inkling):
-///    32-byte telescoping left-halo `count_interior(h..end) - count_interior(h..start)` where
-///    `h = start - 32`: left-edge cuts at `h` cancel identically, right-edge cut bias at `end`
-///    and `start` cancel in expectation, and interior mode suppresses prompt framing / dummy prefixes.
+/// Count whole tokens before `offset` plus the covered fraction of any crossing
+/// token. Using only token starts can assign zero to every window on periodic
+/// inputs when the token is wider than the window.
+fn tokens_before(spans: &[std::ops::Range<usize>], offset: usize) -> f64 {
+    let whole = spans.partition_point(|span| span.end <= offset);
+    let partial = match spans.get(whole) {
+        Some(span) if span.start < offset => (offset - span.start) as f64 / span.len() as f64,
+        _ => 0.0,
+    };
+    whole as f64 + partial
+}
+
 fn eval_window_in_slice(
     counter: &Counter,
     slice: &str,
@@ -229,33 +237,39 @@ fn eval_window_in_slice(
     end: usize,
     use_halo: bool,
     spans_buf: &mut Vec<std::ops::Range<usize>>,
-) -> Result<(u64, u64), Error> {
+) -> Result<f64, Error> {
     if end <= start || start >= slice.len() {
-        return Ok((0, 0));
+        return Ok(0.0);
     }
     let end = end.min(slice.len());
 
-    // 1. Partition-of-unity 32-byte context halo on span-capable engines (reusing `spans_buf`).
     if use_halo {
         let h_start = slice.floor_char_boundary(start.saturating_sub(HALO_BYTES));
-        let h_end = slice.ceil_char_boundary(end.saturating_add(HALO_BYTES).min(slice.len()));
+        // If an entire right halo continues the same run, its last token can
+        // be clipped. Read farther only on this path to stabilize its length.
+        let right = &slice.as_bytes()[end..];
+        let lookahead = if right.len() > HALO_BYTES
+            && right[..HALO_BYTES]
+                .iter()
+                .all(|&b| b == slice.as_bytes()[end - 1])
+        {
+            RUN_LOOKAHEAD
+        } else {
+            HALO_BYTES
+        };
+        let h_end = slice.ceil_char_boundary(end.saturating_add(lookahead).min(slice.len()));
         let rel_start = start - h_start;
         let rel_end = end - h_start;
         match counter.token_spans_into(&slice[h_start..h_end], spans_buf) {
             Ok(()) => {
-                let tok = spans_buf
-                    .iter()
-                    .filter(|r| r.start >= rel_start && r.start < rel_end)
-                    .count() as u64;
-                return Ok((tok, (end - start) as u64));
+                return Ok(tokens_before(spans_buf, rel_end) - tokens_before(spans_buf, rel_start));
             }
             Err(Error::Unsupported(_)) => {}
             Err(e) => return Err(e),
         }
     }
 
-    // 2. Universal 32-byte telescoping left-halo via frame-free interior counting:
-    //    C(h, end) - C(h, start) cancels left-edge cuts identically and right-edge cut bias in expectation.
+    // For engines without source spans, subtract the left context's interior count.
     let h_start = slice.floor_char_boundary(start.saturating_sub(HALO_BYTES));
     let full = counter.count_interior_slice(&slice[h_start..end])?;
     let prefix = if start > h_start {
@@ -263,7 +277,7 @@ fn eval_window_in_slice(
     } else {
         0
     };
-    Ok((full.saturating_sub(prefix), (end - start) as u64))
+    Ok(full.saturating_sub(prefix) as f64)
 }
 
 /// Compute Wolter's overlapping successive-differences 95% relative CI over equal-stratum
@@ -282,9 +296,9 @@ fn ratio_ci95_successive(
     }
     let f = ((unique_covered_bytes as f64) / (n as f64)).min(1.0);
     let mut diff_ss = 0.0f64;
-    let mut prev_r = (samples[0].tokens as f64) / (samples[0].bytes as f64);
+    let mut prev_r = samples[0].density();
     for s in &samples[1..] {
-        let r = (s.tokens as f64) / (s.bytes as f64);
+        let r = s.density();
         let d = r - prev_r;
         diff_ss += d * d;
         prev_r = r;
@@ -298,10 +312,7 @@ fn stratum_mean_density(samples: &[StratumSample]) -> f64 {
     if samples.is_empty() {
         return 0.0;
     }
-    let sum: f64 = samples
-        .iter()
-        .map(|s| (s.tokens as f64) / (s.bytes as f64))
-        .sum();
+    let sum: f64 = samples.iter().map(StratumSample::density).sum();
     sum / (samples.len() as f64)
 }
 
@@ -325,20 +336,18 @@ fn run_sampled_estimator(
     options: SampleOptions,
     min_strata: usize,
     max_strata: usize,
-    eval_batch: impl Fn(&[(u64, u64)]) -> Result<Vec<(u64, u64, u64)>, Error>,
+    eval_batch: impl Fn(&[(u64, u64)]) -> Result<Vec<StratumSample>, Error>,
 ) -> Result<SampledCount, Error> {
     let win = options.window_bytes as u64;
     let max_budget_bytes = ((n as f64) * options.max_sample_fraction).floor() as u64;
     let seed = n.wrapping_mul(0x9E37_79B9_7F4A_7C15);
-    let budget_strata = usize::try_from(max_budget_bytes / win)
+    let effective_max_strata = usize::try_from(max_budget_bytes / win)
         .unwrap_or(max_strata)
         .max(min_strata)
         .min(max_strata);
-    let effective_max_strata = budget_strata.max(min_strata);
     let cap = effective_max_strata.min(4096);
     let mut samples: Vec<StratumSample> = Vec::with_capacity(cap);
     let mut num_sub = min_strata;
-    let mut last_ci95 = 1.0f64;
 
     loop {
         let mut occupied = vec![false; num_sub];
@@ -363,9 +372,8 @@ fn run_sampled_estimator(
             if len == 0 {
                 continue;
             }
-            // Partition [lo, hi) into disjoint equal-width blocks (<= win bytes each) and draw one
-            // uniformly so every byte — including document and stratum boundaries — has exact 1/k
-            // inclusion probability with zero cross-stratum overlap.
+            // Split this stratum into nearly equal blocks of at most win bytes.
+            // Reuse previous samples by midpoint when refining the partition.
             let blocks = len.div_ceil(win).max(1);
             let h = splitmix64(
                 seed ^ ((num_sub as u64)
@@ -380,35 +388,26 @@ fn run_sampled_estimator(
             }
         }
 
-        let results = eval_batch(&targets)?;
-        for (tokens, aligned_start, aligned_end) in results {
-            let bytes = aligned_end.saturating_sub(aligned_start);
-            if bytes > 0 {
-                samples.push(StratumSample {
-                    start: aligned_start,
-                    end: aligned_end,
-                    tokens,
-                    bytes,
-                });
-            }
-        }
-
+        samples.extend(
+            eval_batch(&targets)?
+                .into_iter()
+                .filter(|s| s.end > s.start),
+        );
         samples.sort_unstable_by_key(|s| (s.start, s.end));
         if samples.is_empty() {
-            break;
+            return Ok(make_sampled_count(counter, 0, 1.0, 0, n, 0));
         }
-        let sampled_tokens: u64 = samples.iter().map(|s| s.tokens).sum();
         let unique_bytes = unique_union_bytes(&samples);
         let r_hat = stratum_mean_density(&samples);
         let ci95 = ratio_ci95_successive(&samples, n, r_hat, unique_bytes);
-        last_ci95 = ci95;
 
         let can_double = num_sub.saturating_mul(2) <= effective_max_strata;
-        // If empirical variance collapsed to exact zero on the initial pass (e.g., all initial
-        // windows hit a uniform prefix/padding region of a bimodal document), double once more.
-        let bimodal_double = ci95 == 0.0 && num_sub == min_strata && can_double;
+        // Uniform regions can hide localized attachments. Treat variation smaller
+        // than one token as uniform, including roundoff from fractional overlaps.
+        let uniform = ci95 * r_hat * n as f64 <= 1.0;
+        let bimodal_double = uniform && num_sub == min_strata && can_double;
         // Stop early on all-zero documents after one doubling rather than burning max_strata.
-        let zero_doc_done = sampled_tokens == 0 && num_sub >= min_strata.saturating_mul(2);
+        let zero_doc_done = r_hat == 0.0 && num_sub >= min_strata.saturating_mul(2);
         if (!bimodal_double && ci95 <= options.max_relative_error) || !can_double || zero_doc_done {
             let est = (r_hat * (n as f64)).round() as u64;
             return Ok(make_sampled_count(
@@ -422,21 +421,6 @@ fn run_sampled_estimator(
         }
         num_sub = num_sub.saturating_mul(2);
     }
-
-    let unique_bytes = unique_union_bytes(&samples);
-    let est = if !samples.is_empty() {
-        (stratum_mean_density(&samples) * (n as f64)).round() as u64
-    } else {
-        0
-    };
-    Ok(make_sampled_count(
-        counter,
-        est,
-        last_ci95,
-        unique_bytes,
-        n,
-        samples.len(),
-    ))
 }
 
 #[cfg(all(feature = "fs", any(unix, windows)))]
@@ -508,31 +492,40 @@ struct FileWindowScratch {
 }
 
 #[cfg(feature = "fs")]
-fn eval_file_window_with_reader(
+fn eval_file_window(
     counter: &Counter,
-    file: &File,
+    #[cfg(any(unix, windows))] file: &File,
+    #[cfg(not(any(unix, windows)))] file: &mut File,
     file_len: u64,
     range: (u64, u64),
     use_halo: bool,
     scratch: &mut FileWindowScratch,
-    read_at: impl FnOnce(&mut [u8], u64) -> std::io::Result<()>,
-) -> Result<(u64, u64, u64), Error> {
+) -> Result<StratumSample, Error> {
     let (start, end) = range;
     // 4-byte UTF-8 scalars at both `start` and `floor(start) - HALO_BYTES` can back up
     // by up to 3 bytes each (3 + 32 + 3 = 38 bytes); +8 guarantees full halo alignment.
     let margin = (HALO_BYTES + 8) as u64;
     let read_start = start.saturating_sub(margin);
-    let read_end = end.saturating_add(margin).min(file_len);
+    // Fetch lookahead in this read so repeated bytes never require a second seek.
+    let lookahead = if use_halo { RUN_LOOKAHEAD } else { HALO_BYTES };
+    let read_end = end.saturating_add((lookahead + 8) as u64).min(file_len);
     let read_len = usize::try_from(read_end.saturating_sub(read_start))
         .map_err(|_| Error::Invalid("sampled window exceeds addressable size".into()))?;
     if read_len == 0 {
-        return Ok((0, start, start));
+        return Ok(StratumSample {
+            tokens: 0.0,
+            start,
+            end: start,
+        });
     }
     if scratch.read.len() < read_len {
         scratch.read.resize(read_len, 0);
     }
     let raw = &mut scratch.read[..read_len];
-    read_at(raw, read_start)?;
+    #[cfg(any(unix, windows))]
+    read_exact_at_offset(file, raw, read_start)?;
+    #[cfg(not(any(unix, windows)))]
+    read_exact_at_offset_serial(file, raw, read_start)?;
     let at_eof = read_end == file_len;
     let (valid, trim_left) = match trim_utf8_window(raw, read_start == 0, at_eof) {
         Ok(res) => res,
@@ -544,14 +537,18 @@ fn eval_file_window_with_reader(
         Err(e) => return Err(e),
     };
     if valid.is_empty() {
-        return Ok((0, start, start));
+        return Ok(StratumSample {
+            tokens: 0.0,
+            start,
+            end: start,
+        });
     }
     let origin = read_start + trim_left as u64;
     let rel_start_raw = usize::try_from(start.saturating_sub(origin)).unwrap_or(valid.len());
     let rel_end_raw = usize::try_from(end.saturating_sub(origin)).unwrap_or(valid.len());
     let rel_start = valid.floor_char_boundary(rel_start_raw.min(valid.len()));
     let rel_end = valid.floor_char_boundary(rel_end_raw.min(valid.len()));
-    let (tok, bytes) = eval_window_in_slice(
+    let tokens = eval_window_in_slice(
         counter,
         valid,
         rel_start,
@@ -559,138 +556,117 @@ fn eval_file_window_with_reader(
         use_halo,
         &mut scratch.spans,
     )?;
-    let aligned_start = origin + rel_start as u64;
-    Ok((tok, aligned_start, aligned_start + bytes))
+    Ok(StratumSample {
+        tokens,
+        start: origin + rel_start as u64,
+        end: origin + rel_end as u64,
+    })
 }
 
-#[cfg(all(feature = "fs", any(unix, windows)))]
-fn eval_file_window(
-    counter: &Counter,
-    file: &File,
-    file_len: u64,
-    range: (u64, u64),
-    use_halo: bool,
-    scratch: &mut FileWindowScratch,
-) -> Result<(u64, u64, u64), Error> {
-    eval_file_window_with_reader(
-        counter,
-        file,
-        file_len,
-        range,
-        use_halo,
-        scratch,
-        |buf, off| read_exact_at_offset(file, buf, off),
-    )
+// Namespace normalization runs before frame stripping and can inspect the
+// first whitespace byte (e.g. following "<antml:"). Keep that byte so that
+// a full-count fallback on the shortened prefix has identical semantics.
+fn retain_frame_lookahead(body: u64, total_bytes: u64) -> u64 {
+    body + u64::from(body < total_bytes)
 }
 
-#[cfg(all(feature = "fs", not(any(unix, windows))))]
-fn eval_file_window_serial(
-    counter: &Counter,
-    file: &mut File,
-    file_len: u64,
-    range: (u64, u64),
-    use_halo: bool,
-    scratch: &mut FileWindowScratch,
-) -> Result<(u64, u64, u64), Error> {
-    // Non-Unix/non-Windows targets (e.g. WASI) lack stateless pread; read serially with `&mut File`
-    // without `try_clone()` to avoid shared-offset data races and WASI `Unsupported` errors.
-    let (start, end) = range;
-    let margin = (HALO_BYTES + 8) as u64;
-    let read_start = start.saturating_sub(margin);
-    let read_end = end.saturating_add(margin).min(file_len);
-    let read_len = usize::try_from(read_end.saturating_sub(read_start))
-        .map_err(|_| Error::Invalid("sampled window exceeds addressable size".into()))?;
-    if read_len == 0 {
-        return Ok((0, start, start));
-    }
-    if scratch.read.len() < read_len {
-        scratch.read.resize(read_len, 0);
-    }
-    let raw = &mut scratch.read[..read_len];
-    read_exact_at_offset_serial(file, raw, read_start)?;
-    let at_eof = read_end == file_len;
-    let (valid, trim_left) = match trim_utf8_window(raw, read_start == 0, at_eof) {
-        Ok(res) => res,
-        Err(e) if at_eof && file.metadata().ok().is_some_and(|m| m.len() > file_len) => {
-            trim_utf8_window(raw, read_start == 0, false).map_err(|_| e)?
+/// Skip only the trailing padding absorbed by the model frame. No UTF-8
+/// decoding is needed because every absorbed byte is ASCII.
+#[cfg(feature = "fs")]
+fn unpadded_file_len(file: &mut File, mut end: u64) -> std::io::Result<u64> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut block = [0u8; 8192];
+    while end > 0 {
+        let size = end.min(block.len() as u64) as usize;
+        end -= size as u64;
+        file.seek(SeekFrom::Start(end))?;
+        file.read_exact(&mut block[..size])?;
+        let keep = crate::claude::trailing_whitespace_start(&block[..size]);
+        if keep != 0 {
+            return Ok(end + keep as u64);
         }
-        Err(e) => return Err(e),
-    };
-    if valid.is_empty() {
-        return Ok((0, start, start));
     }
-    let origin = read_start + trim_left as u64;
-    let rel_start_raw = usize::try_from(start.saturating_sub(origin)).unwrap_or(valid.len());
-    let rel_end_raw = usize::try_from(end.saturating_sub(origin)).unwrap_or(valid.len());
-    let rel_start = valid.floor_char_boundary(rel_start_raw.min(valid.len()));
-    let rel_end = valid.floor_char_boundary(rel_end_raw.min(valid.len()));
-    let (tok, bytes) = eval_window_in_slice(
-        counter,
-        valid,
-        rel_start,
-        rel_end,
-        use_halo,
-        &mut scratch.spans,
-    )?;
-    let aligned_start = origin + rel_start as u64;
-    Ok((tok, aligned_start, aligned_start + bytes))
+    Ok(0)
+}
+
+fn requires_full_count(n: u64, options: SampleOptions, min_strata: usize) -> bool {
+    let budget = ((n as f64) * options.max_sample_fraction).floor() as u64;
+    (min_strata as u64).saturating_mul(options.window_bytes as u64) >= budget
 }
 
 impl Counter {
-    /// Adaptive, confidence-bounded stratified exact sampling for large documents.
-    ///
-    /// Draws deterministic jittered windows across `text` with zero length bias, evaluates them
-    /// with this counter's real tokenizer engine (using a 32-byte context halo via `token_spans()`
-    /// on span-capable engines and a 32-byte telescoping interior left-halo on all other engines
-    /// such as Claude DFA and HF Unigram), and doubles the stratum count until the empirical 95%
-    /// confidence half-width is `<= options.max_relative_error` (default `0.01` = 1%). Falls back
-    /// seamlessly to exact counting when `text` is small enough that sampling would cover
-    /// `>= options.max_sample_fraction`.
+    fn absorbs_trailing_whitespace(&self) -> bool {
+        matches!(self.engine.as_ref(), crate::Engine::ClaudeModern(t) if t.absorbs_trailing_whitespace())
+    }
+
+    /// Sample deterministic windows with a 32-byte context. Span-capable engines
+    /// credit partial tokens by byte overlap and extend lookahead to 128 bytes
+    /// on long repeated-byte runs. Other engines subtract the left context's
+    /// interior count. Profiles that absorb trailing ASCII whitespace retain
+    /// only one byte of that suffix for normalization. Small inputs use full
+    /// local counting.
     pub fn estimate_sampled(
         &self,
         text: &str,
         options: SampleOptions,
     ) -> Result<SampledCount, Error> {
         let (min_strata, max_strata, win) = validate_sample_options(options)?;
-        let n = text.len() as u64;
-        let max_budget_bytes = ((n as f64) * options.max_sample_fraction).floor() as u64;
-
-        if n == 0 || (min_strata as u64).saturating_mul(win as u64) >= max_budget_bytes {
-            let exact = if n == 0 { 0 } else { self.text_tokens(text)? };
-            return Ok(exact_sampled_count(self, exact, n));
+        let total_bytes = text.len() as u64;
+        let n = if self.absorbs_trailing_whitespace() {
+            retain_frame_lookahead(
+                crate::claude::trailing_whitespace_start(text.as_bytes()) as u64,
+                total_bytes,
+            )
+        } else {
+            total_bytes
+        };
+        let text = &text[..n as usize];
+        if requires_full_count(n, options, min_strata) {
+            return Ok(exact_sampled_count(
+                self,
+                self.text_tokens(text)?,
+                total_bytes,
+            ));
         }
 
         let use_halo = self.supports_token_spans();
-        run_sampled_estimator(self, n, options, min_strata, max_strata, |targets| {
-            let eval_one = |buf: &mut Vec<std::ops::Range<usize>>, &(raw_s, raw_e): &(u64, u64)| {
-                let s = text.floor_char_boundary(raw_s as usize);
-                let e = text.floor_char_boundary(raw_e as usize);
-                let (tok, bytes) = eval_window_in_slice(self, text, s, e, use_halo, buf)?;
-                let aligned_s = s as u64;
-                Ok((tok, aligned_s, aligned_s + bytes))
-            };
-            #[cfg(feature = "parallel")]
-            if targets.len() >= 16 {
-                use rayon::prelude::*;
-                return targets
-                    .par_iter()
-                    .map_init(|| Vec::with_capacity(win / 2 + 32), eval_one)
-                    .collect();
-            }
-            let mut buf = Vec::with_capacity(win / 2 + 32);
-            targets.iter().map(|t| eval_one(&mut buf, t)).collect()
-        })
+        let mut estimate =
+            run_sampled_estimator(self, n, options, min_strata, max_strata, |targets| {
+                let eval_one = |buf: &mut Vec<std::ops::Range<usize>>,
+                                &(raw_s, raw_e): &(u64, u64)| {
+                    let s = text.floor_char_boundary(raw_s as usize);
+                    let e = text.floor_char_boundary(raw_e as usize);
+                    let tokens = eval_window_in_slice(self, text, s, e, use_halo, buf)?;
+                    Ok(StratumSample {
+                        tokens,
+                        start: s as u64,
+                        end: e as u64,
+                    })
+                };
+                #[cfg(feature = "parallel")]
+                if targets.len() >= 16 {
+                    use rayon::prelude::*;
+                    return targets
+                        .par_iter()
+                        .map_init(|| Vec::with_capacity(win / 2 + 32), eval_one)
+                        .collect();
+                }
+                let mut buf = Vec::with_capacity(win / 2 + 32);
+                targets.iter().map(|t| eval_one(&mut buf, t)).collect()
+            })?;
+        estimate.total_bytes = total_bytes;
+        Ok(estimate)
     }
 
     /// Random-access stratified sampling directly on a UTF-8 text file on disk without reading
     /// the entire file into memory.
     ///
     /// Small files (where sampling would cover `>= options.max_sample_fraction`) fall back to
-    /// exact counting; non-regular files (such as pipes) are read into memory and passed to
-    /// [`Counter::estimate_sampled`]. For large regular files (megabytes to tens of gigabytes,
-    /// including `>= 4 GiB` files on 32-bit hosts), only the sampled ~1.3 KiB windows are read
-    /// via safe `pread` / `seek_read` calls, keeping memory usage under ~1 MiB and avoiding
-    /// whole-file I/O and UTF-8 validation bottlenecks.
+    /// full counting. Non-regular files such as pipes are read into memory and passed to
+    /// [`Counter::estimate_sampled`]. Large regular files use positioned reads for each
+    /// sample and its context. Profiles that absorb trailing ASCII whitespace
+    /// scan backward over that suffix in fixed-size blocks. Bytes outside the
+    /// reads are not validated as UTF-8.
     #[cfg(feature = "fs")]
     pub fn estimate_file_sampled(
         &self,
@@ -717,24 +693,37 @@ impl Counter {
             std::io::Read::read_to_string(&mut file, &mut text)?;
             return self.estimate_sampled(&text, options);
         }
-        let n = meta.len();
-        let max_budget_bytes = ((n as f64) * options.max_sample_fraction).floor() as u64;
+        let total_bytes = meta.len();
+        let n = if self.absorbs_trailing_whitespace()
+            && !requires_full_count(total_bytes, options, min_strata)
+        {
+            retain_frame_lookahead(unpadded_file_len(&mut file, total_bytes)?, total_bytes)
+        } else {
+            total_bytes
+        };
 
-        if n == 0 || (min_strata as u64).saturating_mul(win as u64) >= max_budget_bytes {
+        if requires_full_count(n, options, min_strata) {
             use std::io::{Read, Seek, SeekFrom};
             file.seek(SeekFrom::Start(0))?;
             let mut text = String::with_capacity(usize::try_from(n).unwrap_or(0));
+            if n < total_bytes {
+                file.take(n).read_to_string(&mut text)?;
+                return Ok(exact_sampled_count(
+                    self,
+                    self.text_tokens(&text)?,
+                    total_bytes,
+                ));
+            }
             file.read_to_string(&mut text)?;
-            let exact = if text.is_empty() {
-                0
-            } else {
-                self.text_tokens(&text)?
-            };
-            return Ok(exact_sampled_count(self, exact, text.len() as u64));
+            return Ok(exact_sampled_count(
+                self,
+                self.text_tokens(&text)?,
+                text.len() as u64,
+            ));
         }
 
         let use_halo = self.supports_token_spans();
-        let read_cap = win.saturating_add((HALO_BYTES + 8) * 2);
+        let read_cap = win.saturating_add(HALO_BYTES + RUN_LOOKAHEAD + 16);
         #[cfg(not(any(unix, windows)))]
         let file_cell = std::cell::RefCell::new(&mut file);
         let result = run_sampled_estimator(self, n, options, min_strata, max_strata, |targets| {
@@ -772,16 +761,17 @@ impl Counter {
                 };
                 targets
                     .iter()
-                    .map(|&range| {
-                        eval_file_window_serial(self, &mut f, n, range, use_halo, &mut scratch)
-                    })
+                    .map(|&range| eval_file_window(self, &mut f, n, range, use_halo, &mut scratch))
                     .collect()
             }
         });
         #[cfg(not(any(unix, windows)))]
         drop(file_cell);
         match result {
-            Ok(est) => Ok(est),
+            Ok(mut estimate) => {
+                estimate.total_bytes = total_bytes;
+                Ok(estimate)
+            }
             // If the file shrank concurrently between metadata() and pread(), re-stat and
             // bound any in-memory fallback so a concurrent shrink on a multi-GB file never OOMs.
             Err(Error::Io(ref io_err)) if io_err.kind() == std::io::ErrorKind::UnexpectedEof => {
@@ -937,7 +927,7 @@ impl Counter {
     /// Opt-in provisional context check backed by stratified sampling.
     ///
     /// Evaluates [`Counter::estimate_sampled`] first and accepts the sampled verdict whenever
-    /// conservative ~3.9σ statistical bounds (`>= 1%` guard band) stay clear of `limits`,
+    /// both ends of a statistical guard band (at least 1%) agree on `limits`,
     /// marking `provisional = true` whenever the result has not escalated to a full count on
     /// an exact tokenizer. Because unread regions of a document can contain localized
     /// high-density payloads (e.g., Base64 attachments), use [`Counter::check_context_sampled`]
@@ -962,7 +952,9 @@ impl Counter {
                 context,
             });
         }
-        let guard_rel = if est.relative_error_95 == 0.0 {
+        // A flat sample has only the one-token rounding floor. Keep the
+        // wider guard in that case because there is no measured variation.
+        let guard_rel = if est.relative_error_95 <= 1.0 / est.tokens.max(1) as f64 {
             0.05
         } else {
             (est.relative_error_95 * 2.0).max(0.01)
