@@ -9,6 +9,7 @@ pub(crate) mod grok;
 pub(crate) mod hf_bpe;
 pub(crate) mod hf_metaspace_bpe;
 pub(crate) mod inkling;
+mod metaspace;
 pub(crate) mod nova;
 pub(crate) mod ranked;
 #[cfg(feature = "portable-spm")]

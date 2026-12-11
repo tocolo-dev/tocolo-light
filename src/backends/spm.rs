@@ -5,6 +5,7 @@ use crate::Error;
 use crate::backends::SP_BYTES;
 use crate::backends::hf_bpe::{PieceSet, PieceSetBuilder};
 use crate::backends::hf_metaspace_bpe::visit_special_runs;
+use crate::backends::metaspace::{escape_spaces, replace_sp_bytes_into};
 use aho_corasick::{AhoCorasick, MatchKind};
 use sentencepiece_rs::{ModelType, PieceType, SentencePieceProcessor};
 use std::{borrow::Cow, cmp::Reverse, collections::BinaryHeap};
@@ -341,25 +342,6 @@ fn pack_len_tag(len: usize, hash: u64) -> u32 {
     (len as u32 & LEN_MASK) | ((((hash >> 32) as u32) & 0xFFFF) << TAG_SHIFT)
 }
 
-/// Replace all UTF-8 `▁` (`SP_BYTES`) occurrences in `slice` with ASCII `' '` into `out`.
-/// Returns `true` if at least one `▁` was replaced.
-fn replace_sp_bytes_into(slice: &[u8], out: &mut Vec<u8>) -> bool {
-    out.clear();
-    let mut i = 0usize;
-    let mut changed = false;
-    while i < slice.len() {
-        if i + 3 <= slice.len() && &slice[i..i + 3] == SP_BYTES {
-            out.push(b' ');
-            i += 3;
-            changed = true;
-        } else {
-            out.push(slice[i]);
-            i += 1;
-        }
-    }
-    changed
-}
-
 #[inline(always)]
 fn hash_bytes(bytes: &[u8], seed: u64) -> u64 {
     const K: u64 = 0x517cc1b727220a95;
@@ -382,27 +364,6 @@ fn hash_bytes(bytes: &[u8], seed: u64) -> u64 {
     hash ^= hash >> 33;
     hash = hash.wrapping_mul(0xff51afd7ed558ccd);
     hash ^ (hash >> 29)
-}
-
-fn escape_spaces(text: &str) -> Cow<'_, str> {
-    let bytes = text.as_bytes();
-    let Some(first) = memchr::memchr(b' ', bytes) else {
-        return Cow::Borrowed(text);
-    };
-    let spaces = 1 + memchr::memchr_iter(b' ', &bytes[first + 1..]).count();
-    let mut out = String::with_capacity(text.len() + spaces * 2);
-    out.push_str(&text[..first]);
-    out.push('▁');
-    let base = first + 1;
-    let mut start = base;
-    for rel in memchr::memchr_iter(b' ', &bytes[base..]) {
-        let i = base + rel;
-        out.push_str(&text[start..i]);
-        out.push('▁');
-        start = i + 1;
-    }
-    out.push_str(&text[start..]);
-    Cow::Owned(out)
 }
 
 struct Symbol {
@@ -807,7 +768,7 @@ impl Processor {
             return self.count_streaming_top_serial(table, text);
         }
         let norm = if self.identity_spaces {
-            escape_spaces(text)
+            escape_spaces(text, '▁')
         } else {
             Cow::Owned(
                 self.sp
@@ -1057,11 +1018,11 @@ impl Processor {
                 stack_buf[3..total_len].copy_from_slice(rest);
                 &stack_buf[..total_len]
             } else {
-                heap_escaped = escape_spaces(raw);
+                heap_escaped = escape_spaces(raw, '▁');
                 heap_escaped.as_bytes()
             }
         } else if bytes.contains(&b' ') {
-            heap_escaped = escape_spaces(raw);
+            heap_escaped = escape_spaces(raw, '▁');
             heap_escaped.as_bytes()
         } else {
             bytes
@@ -1391,11 +1352,11 @@ impl Processor {
                     return self.count_plain_chunk_uncached(table, s, was_unknown);
                 }
             }
-            let esc = escape_spaces(raw);
+            let esc = escape_spaces(raw, '▁');
             return self.count_plain_chunk_uncached(table, &esc, was_unknown);
         }
         if bytes.contains(&b' ') {
-            let esc = escape_spaces(raw);
+            let esc = escape_spaces(raw, '▁');
             return self.count_plain_chunk_uncached(table, &esc, was_unknown);
         }
         self.count_plain_chunk_uncached(table, raw, was_unknown)
@@ -1893,13 +1854,6 @@ mod tests {
     }
 
     #[test]
-    fn space_escape_uses_fixed_offsets_for_repeated_matches() {
-        for text in ["", "a▁b", " ", "   ", " a b c ", "é 東京 x y 🧪"] {
-            assert_eq!(escape_spaces(text), text.replace(' ', "▁"));
-        }
-    }
-
-    #[test]
     #[ignore = "requires cached SentencePiece models"]
     fn safe_boundary_chunking_matches_global_heap_bpe() {
         let cache = std::env::var("LEXCOUNT_TEST_CACHE").unwrap();
@@ -1934,7 +1888,7 @@ mod tests {
             let table = proc.bpe_table.as_ref().unwrap();
             for text in cases {
                 let norm = if proc.identity_spaces {
-                    escape_spaces(text)
+                    escape_spaces(text, '▁')
                 } else {
                     Cow::Owned(proc.sp.as_ref().unwrap().normalize(text).unwrap())
                 };

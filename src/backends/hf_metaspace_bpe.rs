@@ -9,6 +9,7 @@ use crate::backends::SP_BYTES;
 use crate::backends::hf_bpe::{
     AddedFlags, AddedMatcher, MergeTable, PieceSet, PieceSetBuilder, RawAddedToken, RawMerge,
 };
+use crate::backends::metaspace::{PrependScheme, escape_spaces, replace_sp_bytes_into};
 use base64::Engine as _;
 use regex::Regex;
 use rustc_hash::FxHashMap;
@@ -338,8 +339,8 @@ pub(crate) fn apply_norm_steps_tracked<'a>(
         match step {
             NormStep::ReplaceString { from, to } => {
                 if from == " " && to == "▁" {
-                    if cur.contains(' ') {
-                        cur = Cow::Owned(escape_spaces(&cur));
+                    if let Cow::Owned(escaped) = escape_spaces(&cur, '▁') {
+                        cur = Cow::Owned(escaped);
                     }
                 } else if cur.contains(from.as_str()) {
                     cur = Cow::Owned(cur.replace(from.as_str(), to.as_str()));
@@ -431,44 +432,6 @@ fn collapse_multi_spaces(text: &str) -> Option<String> {
         }
     }
     Some(out)
-}
-
-pub(crate) fn escape_spaces(text: &str) -> String {
-    let bytes = text.as_bytes();
-    let spaces = memchr::memchr_iter(b' ', bytes).count();
-    let mut out = String::with_capacity(text.len() + spaces * 2);
-    let mut start = 0usize;
-    for i in memchr::memchr_iter(b' ', bytes) {
-        out.push_str(&text[start..i]);
-        out.push('▁');
-        start = i + 1;
-    }
-    out.push_str(&text[start..]);
-    out
-}
-
-fn replace_sp_into(slice: &[u8], out: &mut Vec<u8>) -> bool {
-    out.clear();
-    let mut i = 0usize;
-    let mut changed = false;
-    while i < slice.len() {
-        if i + 3 <= slice.len() && &slice[i..i + 3] == SP_BYTES {
-            out.push(b' ');
-            i += 3;
-            changed = true;
-        } else {
-            out.push(slice[i]);
-            i += 1;
-        }
-    }
-    changed
-}
-
-#[derive(Clone, Copy)]
-pub(crate) enum PrependScheme {
-    Always,
-    First,
-    Never,
 }
 
 enum MetaspacePreTok {
@@ -572,18 +535,10 @@ impl MetaspaceBpe {
                         .as_deref()
                         .and_then(|s| s.chars().next())
                         .unwrap_or('▁');
-                    let prepend = match pt.prepend_scheme.as_deref() {
-                        Some("always") => PrependScheme::Always,
-                        Some("first") => PrependScheme::First,
-                        Some("never") => PrependScheme::Never,
-                        None => {
-                            if pt.add_prefix_space.unwrap_or(true) {
-                                PrependScheme::Always
-                            } else {
-                                PrependScheme::Never
-                            }
-                        }
-                        _ => return Ok(None),
+                    let Some(prepend) =
+                        PrependScheme::parse(pt.prepend_scheme.as_deref(), pt.add_prefix_space)
+                    else {
+                        return Ok(None);
                     };
                     MetaspacePreTok::Metaspace {
                         replacement,
@@ -910,7 +865,7 @@ impl MetaspaceBpe {
                 // pieces always win L1 `hot_short` slots.
                 if !index_raw_spaces || !key.contains(' ') {
                     builder.insert(key.as_bytes())?;
-                    if index_raw_spaces && replace_sp_into(key.as_bytes(), &mut scratch) {
+                    if index_raw_spaces && replace_sp_bytes_into(key.as_bytes(), &mut scratch) {
                         builder.insert(&scratch)?;
                     }
                 }
@@ -1563,88 +1518,15 @@ impl MetaspaceBpe {
                 prepend,
                 split,
             } => {
-                // Zero-allocation streaming word path for standard `▁` Metaspace with `split = true`.
                 if split && replacement == '▁' && self.char_ids.contains_key(&'▁') {
-                    let bytes = text.as_bytes();
-                    let n = bytes.len();
-                    let starts_sp = bytes[0] == b' ' || (n >= 3 && &bytes[..3] == SP_BYTES);
-                    let should_prepend = match prepend {
-                        PrependScheme::Always => !starts_sp,
-                        PrependScheme::First => orig_start == 0 && !starts_sp,
-                        PrependScheme::Never => false,
-                    };
-                    let mut total = 0u64;
-                    let mut start = 0usize;
-                    let mut i = if bytes[0] == b' ' {
-                        1
-                    } else if n >= 3 && &bytes[..3] == SP_BYTES {
-                        3
-                    } else {
-                        1
-                    };
-                    while i < n {
-                        let b = bytes[i];
-                        if b == b' ' {
-                            total += self
-                                .count_raw_chunk_ex(&text[start..i], start == 0 && should_prepend);
-                            start = i;
-                            i += 1;
-                        } else if b == SP_BYTES[0]
-                            && i + 3 <= n
-                            && bytes[i + 1] == SP_BYTES[1]
-                            && bytes[i + 2] == SP_BYTES[2]
-                        {
-                            total += self
-                                .count_raw_chunk_ex(&text[start..i], start == 0 && should_prepend);
-                            start = i;
-                            i += 3;
-                        } else {
-                            i += 1;
-                        }
-                    }
-                    if start < n {
-                        total +=
-                            self.count_raw_chunk_ex(&text[start..n], start == 0 && should_prepend);
-                    }
-                    return total;
-                }
-                let mut rep_buf = [0u8; 4];
-                let rep_str = replacement.encode_utf8(&mut rep_buf);
-                let mut s: Cow<'_, str> = if text.contains(' ') {
-                    if replacement == '▁' {
-                        Cow::Owned(escape_spaces(text))
-                    } else {
-                        Cow::Owned(text.replace(' ', rep_str))
-                    }
+                    prepend.count_raw(text, orig_start, |word, prefix| {
+                        self.count_raw_chunk_ex(word, prefix)
+                    })
                 } else {
-                    Cow::Borrowed(text)
-                };
-                let should_prepend = match prepend {
-                    PrependScheme::Always => !s.starts_with(replacement),
-                    PrependScheme::First => orig_start == 0 && !s.starts_with(replacement),
-                    PrependScheme::Never => false,
-                };
-                if should_prepend {
-                    let mut owned = String::with_capacity(rep_str.len() + s.len());
-                    owned.push_str(rep_str);
-                    owned.push_str(&s);
-                    s = Cow::Owned(owned);
+                    prepend.count_normalized(text, orig_start, replacement, split, |word| {
+                        self.count_safe_split_span(word)
+                    })
                 }
-                if !split {
-                    return self.count_safe_split_span(&s);
-                }
-                let mut total = 0u64;
-                let mut start = 0usize;
-                for (i, ch) in s.char_indices() {
-                    if i > start && ch == replacement {
-                        total += self.count_safe_split_span(&s[start..i]);
-                        start = i;
-                    }
-                }
-                if start < s.len() {
-                    total += self.count_safe_split_span(&s[start..]);
-                }
-                total
             }
         }
     }

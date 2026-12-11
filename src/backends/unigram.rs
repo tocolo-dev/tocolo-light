@@ -4,9 +4,9 @@ use crate::Error;
 use crate::backends::SP_BYTES;
 use crate::backends::hf_bpe::{AddedFlags, AddedMatcher, PieceSet, PieceSetBuilder, RawAddedToken};
 use crate::backends::hf_metaspace_bpe::{
-    NormStep, PrependScheme, RawNorm, apply_norm_steps, apply_norm_steps_tracked, escape_spaces,
-    parse_norm_steps,
+    NormStep, RawNorm, apply_norm_steps, apply_norm_steps_tracked, parse_norm_steps,
 };
+use crate::backends::metaspace::PrependScheme;
 use serde::Deserialize;
 use std::borrow::Cow;
 
@@ -559,88 +559,15 @@ impl HfUnigram {
         if text.is_empty() {
             return 0;
         }
-        // Zero-allocation streaming word path for standard `▁` Metaspace with `split = true`.
         if split && replacement == '▁' {
-            let bytes = text.as_bytes();
-            let n = bytes.len();
-            let starts_sp = bytes[0] == b' ' || (n >= 3 && &bytes[..3] == SP_BYTES);
-            let should_prepend = match prepend {
-                PrependScheme::Always => !starts_sp,
-                PrependScheme::First => orig_start == 0 && !starts_sp,
-                PrependScheme::Never => false,
-            };
-            let mut total = 0u64;
-            let mut start = 0usize;
-            let mut i = if bytes[0] == b' ' {
-                1
-            } else if n >= 3 && &bytes[..3] == SP_BYTES {
-                3
-            } else {
-                1
-            };
-            while i < n {
-                let b = bytes[i];
-                if b == b' ' {
-                    total +=
-                        self.count_unigram_raw_word(&bytes[start..i], start == 0 && should_prepend);
-                    start = i;
-                    i += 1;
-                } else if b == SP_BYTES[0]
-                    && i + 3 <= n
-                    && bytes[i + 1] == SP_BYTES[1]
-                    && bytes[i + 2] == SP_BYTES[2]
-                {
-                    total +=
-                        self.count_unigram_raw_word(&bytes[start..i], start == 0 && should_prepend);
-                    start = i;
-                    i += 3;
-                } else {
-                    i += 1;
-                }
-            }
-            if start < n {
-                total +=
-                    self.count_unigram_raw_word(&bytes[start..n], start == 0 && should_prepend);
-            }
-            return total;
-        }
-        let mut rep_buf = [0u8; 4];
-        let rep_str = replacement.encode_utf8(&mut rep_buf);
-        let mut s: Cow<'_, str> = if text.contains(' ') {
-            if replacement == '▁' {
-                Cow::Owned(escape_spaces(text))
-            } else {
-                Cow::Owned(text.replace(' ', rep_str))
-            }
+            prepend.count_raw(text, orig_start, |word, prefix| {
+                self.count_unigram_raw_word(word.as_bytes(), prefix)
+            })
         } else {
-            Cow::Borrowed(text)
-        };
-        let should_prepend = match prepend {
-            PrependScheme::Always => !s.starts_with(replacement),
-            PrependScheme::First => orig_start == 0 && !s.starts_with(replacement),
-            PrependScheme::Never => false,
-        };
-        if should_prepend {
-            let mut owned = String::with_capacity(rep_str.len() + s.len());
-            owned.push_str(rep_str);
-            owned.push_str(&s);
-            s = Cow::Owned(owned);
+            prepend.count_normalized(text, orig_start, replacement, split, |word| {
+                self.viterbi_count(word)
+            })
         }
-        if !split {
-            return self.viterbi_count(&s);
-        }
-        let mut total = 0u64;
-        let mut start = 0usize;
-        for (i, ch) in s.char_indices() {
-            if i > start && ch == replacement {
-                total += self.viterbi_count(&s[start..i]);
-                start = i;
-            }
-        }
-        if start < s.len() {
-            total += self.viterbi_count(&s[start..]);
-        }
-        total
     }
 
     #[inline(always)]
@@ -907,19 +834,7 @@ fn parse_metaspace_fields(pt: &RawPreTok) -> Option<(char, PrependScheme, bool)>
         .as_deref()
         .and_then(|s| s.chars().next())
         .unwrap_or('▁');
-    let prepend = match pt.prepend_scheme.as_deref() {
-        Some("always") => PrependScheme::Always,
-        Some("first") => PrependScheme::First,
-        Some("never") => PrependScheme::Never,
-        None => {
-            if pt.add_prefix_space.unwrap_or(true) {
-                PrependScheme::Always
-            } else {
-                PrependScheme::Never
-            }
-        }
-        _ => return None,
-    };
+    let prepend = PrependScheme::parse(pt.prepend_scheme.as_deref(), pt.add_prefix_space)?;
     Some((replacement, prepend, pt.split.unwrap_or(true)))
 }
 
