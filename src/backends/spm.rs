@@ -698,6 +698,14 @@ impl Processor {
     }
 
     pub(crate) fn count(&self, text: &str) -> Result<u64, Error> {
+        self.count_with_parallel(text, true)
+    }
+
+    pub(crate) fn count_serial(&self, text: &str) -> Result<u64, Error> {
+        self.count_with_parallel(text, false)
+    }
+
+    fn count_with_parallel(&self, text: &str, allow_parallel: bool) -> Result<u64, Error> {
         let Some(table) = &self.bpe_table else {
             return self
                 .sp
@@ -717,7 +725,8 @@ impl Processor {
                 ));
             }
             #[cfg(feature = "parallel")]
-            if table.nl_isolated
+            if allow_parallel
+                && table.nl_isolated
                 && self.byte_fallback
                 && self.user_non_space_no_nl
                 && text.len() >= 65_536
@@ -745,6 +754,7 @@ impl Processor {
                         .try_reduce(|| 0u64, |a, b| Ok(a + b));
                 }
             }
+            let _ = allow_parallel;
             return self.count_streaming_top_serial(table, text);
         }
         let norm = if self.identity_spaces {
@@ -841,28 +851,45 @@ impl Processor {
             && self.bpe_table.as_ref().is_some_and(|t| t.nl_isolated)
     }
 
+    pub(crate) fn stream_space_cross_prev(&self) -> Option<&[bool; 256]> {
+        if self.is_nl_isolated() && self.user_sp_runs == 0 {
+            self.bpe_table.as_ref().map(|t| &t.sp_cross_prev)
+        } else {
+            None
+        }
+    }
+
     /// Return exact contiguous UTF-8 source byte spans for each token on identity-space
     /// SentencePiece BPE models (Gemma 2/3, Gemini 2.0–4).
     pub(crate) fn token_spans(
         &self,
         text: &str,
     ) -> Result<Option<Vec<std::ops::Range<usize>>>, Error> {
+        let mut out = Vec::with_capacity(text.len() / 3 + 4);
+        Ok(self.token_spans_into(text, &mut out)?.then_some(out))
+    }
+
+    pub(crate) fn token_spans_into(
+        &self,
+        text: &str,
+        out: &mut Vec<std::ops::Range<usize>>,
+    ) -> Result<bool, Error> {
+        out.clear();
         let Some(table) = &self.bpe_table else {
-            return Ok(None);
+            return Ok(false);
         };
         if !self.identity_spaces || !self.user_pieces_streamable || !table.contains_normal(SP_BYTES)
         {
-            return Ok(None);
+            return Ok(false);
         }
         if text.is_empty() {
-            return Ok(Some(Vec::new()));
+            return Ok(true);
         }
         if text.len() >= NONE as usize {
             return Err(Error::Invalid(
                 "input exceeds SentencePiece 4 GiB limit".into(),
             ));
         }
-        let mut out = Vec::with_capacity(text.len() / 3 + 4);
         let raw_bytes = text.as_bytes();
         let mut was_unknown = false;
         let mut cursor = 0usize;
@@ -874,7 +901,7 @@ impl Processor {
                         &text[cursor..m.start()],
                         cursor,
                         &mut was_unknown,
-                        &mut out,
+                        out,
                     )?;
                 }
                 let piece = &raw_bytes[m.start()..m.end()];
@@ -886,21 +913,15 @@ impl Processor {
                     m.start(),
                     m.end(),
                     &mut was_unknown,
-                    &mut out,
+                    out,
                 );
                 cursor = m.end();
             }
         }
         if cursor < text.len() {
-            self.push_streaming_raw_spans(
-                table,
-                &text[cursor..],
-                cursor,
-                &mut was_unknown,
-                &mut out,
-            )?;
+            self.push_streaming_raw_spans(table, &text[cursor..], cursor, &mut was_unknown, out)?;
         }
-        Ok(Some(out))
+        Ok(true)
     }
 
     fn push_streaming_raw_spans(
@@ -975,9 +996,27 @@ impl Processor {
             return Ok(());
         }
 
-        // Build normalized bytes + parallel raw byte boundaries for each character.
-        let escaped = escape_spaces(raw);
-        let norm_bytes = escaped.as_bytes();
+        // Build normalized bytes + parallel raw byte boundaries for each character,
+        // avoiding heap allocation when no spaces exist or only a single leading space fits on stack.
+        let mut stack_buf = [0u8; 128];
+        let heap_escaped: Cow<'_, str>;
+        let norm_bytes: &[u8] = if bytes[0] == b' ' {
+            let rest = &bytes[1..];
+            if !rest.contains(&b' ') && 3 + rest.len() <= stack_buf.len() {
+                let total_len = 3 + rest.len();
+                stack_buf[0..3].copy_from_slice(SP_BYTES);
+                stack_buf[3..total_len].copy_from_slice(rest);
+                &stack_buf[..total_len]
+            } else {
+                heap_escaped = escape_spaces(raw);
+                heap_escaped.as_bytes()
+            }
+        } else if bytes.contains(&b' ') {
+            heap_escaped = escape_spaces(raw);
+            heap_escaped.as_bytes()
+        } else {
+            bytes
+        };
         let mut norm_starts = [0u32; SMALL_CHUNK_MAX_CHARS + 1];
         let mut raw_starts = [0usize; SMALL_CHUNK_MAX_CHARS + 1];
         let mut len = 0usize;

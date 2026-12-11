@@ -583,29 +583,31 @@ impl ByteLevelBpe {
         let merges = MergeTable::build(merge_entries)?;
         let ignore_merges = parsed.model.ignore_merges.unwrap_or(false);
         let whole_vocab = {
-            let decoded_pieces: Vec<Vec<u8>> = if ignore_merges {
+            let mut decoded_with_id: Vec<(u32, Vec<u8>)> = if ignore_merges {
                 parsed
                     .model
                     .vocab
-                    .keys()
-                    .filter_map(|key| {
+                    .iter()
+                    .filter_map(|(key, &id)| {
                         let raw = decode_gpt2_bytes(key, &u2b)?;
-                        (raw.len() >= 2).then_some(raw)
+                        (raw.len() >= 2).then_some((id, raw))
                     })
                     .collect()
             } else {
                 #[cfg(feature = "parallel")]
                 {
                     use rayon::prelude::*;
-                    let keys: Vec<&String> = parsed.model.vocab.keys().collect();
-                    keys.par_iter()
-                        .filter_map(|key| {
+                    let entries: Vec<(&String, u32)> =
+                        parsed.model.vocab.iter().map(|(k, &id)| (k, id)).collect();
+                    entries
+                        .par_iter()
+                        .filter_map(|&(key, id)| {
                             let raw = decode_gpt2_bytes(key, &u2b)?;
                             if (3..=VERIFIED_SINGLE_MAX_BYTES).contains(&raw.len())
                                 && raw.iter().all(|&b| byte_ids[b as usize] != u32::MAX)
                                 && merge_small_count(&byte_ids, &merges, &raw) == 1
                             {
-                                Some(raw)
+                                Some((id, raw))
                             } else {
                                 None
                             }
@@ -617,14 +619,14 @@ impl ByteLevelBpe {
                     parsed
                         .model
                         .vocab
-                        .keys()
-                        .filter_map(|key| {
+                        .iter()
+                        .filter_map(|(key, &id)| {
                             let raw = decode_gpt2_bytes(key, &u2b)?;
                             if (3..=VERIFIED_SINGLE_MAX_BYTES).contains(&raw.len())
                                 && raw.iter().all(|&b| byte_ids[b as usize] != u32::MAX)
                                 && merge_small_count(&byte_ids, &merges, &raw) == 1
                             {
-                                Some(raw)
+                                Some((id, raw))
                             } else {
                                 None
                             }
@@ -632,6 +634,11 @@ impl ByteLevelBpe {
                         .collect()
                 }
             };
+            // Sort descending by vocab ID so lowest-ID (highest-frequency) pieces are inserted
+            // last into `PieceSet` and win L1 `hot_short` direct-mapped slots.
+            decoded_with_id.sort_unstable_by_key(|(id, _)| Reverse(*id));
+            let decoded_pieces: Vec<Vec<u8>> =
+                decoded_with_id.into_iter().map(|(_, raw)| raw).collect();
             if decoded_pieces.is_empty() {
                 None
             } else {
@@ -683,26 +690,35 @@ impl ByteLevelBpe {
 
     /// Return contiguous UTF-8 byte ranges for every token when no non-ASCII NFC rewrite occurs.
     pub(crate) fn token_spans(&self, text: &str) -> Option<Vec<std::ops::Range<usize>>> {
+        let mut out = Vec::with_capacity(text.len() / 3 + 4);
+        self.token_spans_into(text, &mut out).then_some(out)
+    }
+
+    pub(crate) fn token_spans_into(
+        &self,
+        text: &str,
+        out: &mut Vec<std::ops::Range<usize>>,
+    ) -> bool {
+        out.clear();
         if self.nfc && !text.is_ascii() && !is_already_nfc(text) {
-            return None;
+            return false;
         }
         if text.is_empty() {
-            return Some(Vec::new());
+            return true;
         }
-        let mut out = Vec::with_capacity(text.len() / 3 + 4);
         self.visit_raw_and_norm(text, |is_added, start, end| {
             if is_added {
                 out.push(start..end);
             } else {
                 let seg = &text[start..end];
                 visit_stages(&self.stages, seg, start, &mut |s, e| {
-                    self.piece_spans(s, &text.as_bytes()[s..e], &mut out);
+                    self.piece_spans(s, &text.as_bytes()[s..e], out);
                     true
                 });
             }
             true
         });
-        Some(out)
+        true
     }
 
     /// Single-pass prefix hint for `budget` tokens when no non-ASCII NFC rewrite occurs.
@@ -803,8 +819,93 @@ impl ByteLevelBpe {
         if n == 0 {
             return;
         }
-        if n == 1 || self.whole_vocab.as_ref().is_some_and(|w| w.contains(bytes)) {
+        if n == 1 {
+            out.push(base..base + 1);
+            return;
+        }
+        if n == 2 {
+            if self
+                .merges
+                .get(
+                    self.byte_ids[bytes[0] as usize],
+                    self.byte_ids[bytes[1] as usize],
+                )
+                .is_some()
+                || self.whole_vocab.as_ref().is_some_and(|w| w.contains(bytes))
+            {
+                out.push(base..base + 2);
+            } else {
+                out.push(base..base + 1);
+                out.push(base + 1..base + 2);
+            }
+            return;
+        }
+        if self.whole_vocab.as_ref().is_some_and(|w| w.contains(bytes)) {
             out.push(base..base + n);
+            return;
+        }
+        if n <= SMALL_PIECE_MAX_BYTES {
+            let mut ids = [0u32; SMALL_PIECE_MAX_BYTES];
+            let mut starts = [0u8; SMALL_PIECE_MAX_BYTES];
+            let mut ends = [0u8; SMALL_PIECE_MAX_BYTES];
+            let mut ranks = [u32::MAX; SMALL_PIECE_MAX_BYTES];
+            let mut mids = [0u32; SMALL_PIECE_MAX_BYTES];
+            for i in 0..n {
+                ids[i] = self.byte_ids[bytes[i] as usize];
+                starts[i] = i as u8;
+                ends[i] = (i + 1) as u8;
+            }
+            for i in 0..n - 1 {
+                if let Some((rank, mid)) = self.merges.get(ids[i], ids[i + 1]) {
+                    ranks[i] = rank;
+                    mids[i] = mid;
+                }
+            }
+            let mut len = n;
+            while len > 1 {
+                let mut best_rank = u32::MAX;
+                let mut best_idx = 0usize;
+                for (i, &r) in ranks[..len - 1].iter().enumerate() {
+                    if r < best_rank {
+                        best_rank = r;
+                        best_idx = i;
+                    }
+                }
+                if best_rank == u32::MAX {
+                    break;
+                }
+                ids[best_idx] = mids[best_idx];
+                ends[best_idx] = ends[best_idx + 1];
+                if best_idx + 2 < len {
+                    ids.copy_within(best_idx + 2..len, best_idx + 1);
+                    starts.copy_within(best_idx + 2..len, best_idx + 1);
+                    ends.copy_within(best_idx + 2..len, best_idx + 1);
+                }
+                if best_idx + 2 < len - 1 {
+                    ranks.copy_within(best_idx + 2..len - 1, best_idx + 1);
+                    mids.copy_within(best_idx + 2..len - 1, best_idx + 1);
+                }
+                len -= 1;
+                if best_idx > 0 {
+                    if let Some((rank, mid)) = self.merges.get(ids[best_idx - 1], ids[best_idx]) {
+                        ranks[best_idx - 1] = rank;
+                        mids[best_idx - 1] = mid;
+                    } else {
+                        ranks[best_idx - 1] = u32::MAX;
+                    }
+                }
+                if best_idx + 1 < len {
+                    if let Some((rank, mid)) = self.merges.get(ids[best_idx], ids[best_idx + 1]) {
+                        ranks[best_idx] = rank;
+                        mids[best_idx] = mid;
+                    } else {
+                        ranks[best_idx] = u32::MAX;
+                    }
+                }
+            }
+            for i in 0..len {
+                out.push(base + starts[i] as usize..base + ends[i] as usize);
+            }
             return;
         }
         const NONE_IDX: usize = usize::MAX;
@@ -900,16 +1001,16 @@ impl ByteLevelBpe {
             if splits.len() >= 3 {
                 return (0..splits.len() - 1)
                     .into_par_iter()
-                    .map(|i| self.count_serial(&text[splits[i]..splits[i + 1]]))
+                    .map(|i| self.count_serial(&text[splits[i]..splits[i + 1]], false))
                     .sum();
             }
         }
-        self.count_serial(text)
+        self.count_serial(text, true)
     }
 
-    fn count_serial(&self, text: &str) -> u64 {
+    fn count_serial(&self, text: &str, allow_parallel: bool) -> u64 {
         AddedMatcher::count_with(self.added_raw.as_ref(), text, |seg, _| {
-            self.count_after_raw(seg)
+            self.count_after_raw(seg, allow_parallel)
         })
     }
 
@@ -923,10 +1024,10 @@ impl ByteLevelBpe {
         } else {
             Cow::Borrowed(text)
         };
-        self.count_pretokenized(&normalized)
+        self.count_pretokenized(&normalized, true)
     }
 
-    fn count_after_raw(&self, segment: &str) -> u64 {
+    fn count_after_raw(&self, segment: &str, allow_parallel: bool) -> u64 {
         if segment.is_empty() {
             return 0;
         }
@@ -940,16 +1041,16 @@ impl ByteLevelBpe {
             return 0;
         }
         AddedMatcher::count_with(self.added_normalized.as_ref(), &normalized, |seg, _| {
-            self.count_pretokenized(seg)
+            self.count_pretokenized(seg, allow_parallel)
         })
     }
 
-    fn count_pretokenized(&self, text: &str) -> u64 {
+    fn count_pretokenized(&self, text: &str, allow_parallel: bool) -> u64 {
         if text.is_empty() {
             return 0;
         }
         #[cfg(feature = "parallel")]
-        if self.stages_nl_safe && text.len() >= 131_072 {
+        if allow_parallel && self.stages_nl_safe && text.len() >= 131_072 {
             use rayon::prelude::*;
             // Fires for single-line/minified-JSON inputs or when added_nl_safe was false.
             let splits = crate::backends::bpe::find_safe_bpe_splits(text, 32_768, true);
@@ -960,6 +1061,7 @@ impl ByteLevelBpe {
                     .sum();
             }
         }
+        let _ = allow_parallel;
         self.count_pretokenized_serial(text)
     }
 

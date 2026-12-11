@@ -608,12 +608,20 @@ const MAX_CUSTOM_TOKENIZER_BYTES: usize = 64 * 1024 * 1024;
 
 /// Enforce adversarial DoS policy limits on Hugging Face `tokenizer.json` normalizers and
 /// pre-tokenizers BEFORE any native loader or `hf-tokenizers` fallback runs, so enabling
-/// `--features hf-tokenizers` can never silently bypass native safety bounds.
-fn validate_hf_json_safety(bytes: &[u8]) -> Result<(), Error> {
+/// `--features hf-tokenizers` can never silently bypass native safety bounds. Returns
+/// `(model_type, has_byte_level_pretokenizer)` so [`load_hf_json_engine`] can dispatch directly
+/// to the right native loader without re-parsing multi-megabyte JSON files up to 5x.
+fn validate_hf_json_safety(bytes: &[u8]) -> Result<(Option<String>, bool), Error> {
+    #[derive(serde::Deserialize)]
+    struct PartialModelHeader {
+        #[serde(rename = "type")]
+        kind: Option<String>,
+    }
     #[derive(serde::Deserialize)]
     struct PartialHeader {
         normalizer: Option<serde_json::Value>,
         pre_tokenizer: Option<serde_json::Value>,
+        model: Option<PartialModelHeader>,
     }
 
     fn walk_norm(
@@ -722,7 +730,12 @@ fn validate_hf_json_safety(bytes: &[u8]) -> Result<(), Error> {
         Ok(())
     }
 
-    fn walk_pretok(val: &serde_json::Value, depth: usize, splits: &mut usize) -> Result<(), Error> {
+    fn walk_pretok(
+        val: &serde_json::Value,
+        depth: usize,
+        splits: &mut usize,
+        has_byte_level: &mut bool,
+    ) -> Result<(), Error> {
         if depth > 16 {
             return Err(Error::Artifact(
                 "pre-tokenizer nesting exceeds safety limit".into(),
@@ -740,9 +753,12 @@ fn validate_hf_json_safety(bytes: &[u8]) -> Result<(), Error> {
                         ));
                     }
                     for sub in arr {
-                        walk_pretok(sub, depth + 1, splits)?;
+                        walk_pretok(sub, depth + 1, splits, has_byte_level)?;
                     }
                 }
+            }
+            Some("ByteLevel") => {
+                *has_byte_level = true;
             }
             Some("Split") => {
                 *splits += 1;
@@ -774,28 +790,65 @@ fn validate_hf_json_safety(bytes: &[u8]) -> Result<(), Error> {
         let mut expansion = 1usize;
         walk_norm(norm, 0, &mut steps, &mut expansion)?;
     }
+    let mut has_byte_level = false;
     if let Some(ref pt) = parsed.pre_tokenizer {
         let mut splits = 0usize;
-        walk_pretok(pt, 0, &mut splits)?;
+        walk_pretok(pt, 0, &mut splits, &mut has_byte_level)?;
     }
-    Ok(())
+    Ok((parsed.model.and_then(|m| m.kind), has_byte_level))
 }
 
 fn load_hf_json_engine(bytes: &[u8], extra_special: Option<&str>) -> Result<Engine, Error> {
-    validate_hf_json_safety(bytes)?;
-    if let Some(native) = hf_bpe::ByteLevelBpe::try_load(bytes, extra_special)? {
-        return Ok(Engine::HfBpe(Box::new(native)));
-    }
-    if extra_special.is_none() {
-        if let Some(native) = hf_metaspace_bpe::MetaspaceBpe::try_load(bytes)? {
-            return Ok(Engine::HfMetaspaceBpe(Box::new(native)));
+    let (model_type, has_byte_level) = validate_hf_json_safety(bytes)?;
+    match model_type.as_deref() {
+        Some("WordPiece") if extra_special.is_none() => {
+            if let Some(native) = wordpiece::WordPiece::try_load(bytes)? {
+                return Ok(Engine::WordPiece(Box::new(native)));
+            }
         }
-        if let Some(native) = wordpiece::WordPiece::try_load(bytes)? {
-            return Ok(Engine::WordPiece(Box::new(native)));
+        Some("Unigram") if extra_special.is_none() => {
+            if let Some(native) = unigram::HfUnigram::try_load(bytes)? {
+                return Ok(Engine::HfUnigram(Box::new(native)));
+            }
         }
-        if let Some(native) = unigram::HfUnigram::try_load(bytes)? {
-            return Ok(Engine::HfUnigram(Box::new(native)));
+        Some("BPE") => {
+            if has_byte_level {
+                if let Some(native) = hf_bpe::ByteLevelBpe::try_load(bytes, extra_special)? {
+                    return Ok(Engine::HfBpe(Box::new(native)));
+                }
+                if extra_special.is_none()
+                    && let Some(native) = hf_metaspace_bpe::MetaspaceBpe::try_load(bytes)?
+                {
+                    return Ok(Engine::HfMetaspaceBpe(Box::new(native)));
+                }
+            } else {
+                if extra_special.is_none()
+                    && let Some(native) = hf_metaspace_bpe::MetaspaceBpe::try_load(bytes)?
+                {
+                    return Ok(Engine::HfMetaspaceBpe(Box::new(native)));
+                }
+                if let Some(native) = hf_bpe::ByteLevelBpe::try_load(bytes, extra_special)? {
+                    return Ok(Engine::HfBpe(Box::new(native)));
+                }
+            }
         }
+        None => {
+            if let Some(native) = hf_bpe::ByteLevelBpe::try_load(bytes, extra_special)? {
+                return Ok(Engine::HfBpe(Box::new(native)));
+            }
+            if extra_special.is_none() {
+                if let Some(native) = hf_metaspace_bpe::MetaspaceBpe::try_load(bytes)? {
+                    return Ok(Engine::HfMetaspaceBpe(Box::new(native)));
+                }
+                if let Some(native) = wordpiece::WordPiece::try_load(bytes)? {
+                    return Ok(Engine::WordPiece(Box::new(native)));
+                }
+                if let Some(native) = unigram::HfUnigram::try_load(bytes)? {
+                    return Ok(Engine::HfUnigram(Box::new(native)));
+                }
+            }
+        }
+        _ => {}
     }
     #[cfg(feature = "hf-tokenizers")]
     {
@@ -1307,10 +1360,75 @@ impl Counter {
         }
     }
 
+    /// Return exact UTF-8 byte spans for every token, reusing `out`'s allocation.
+    pub(crate) fn token_spans_into(
+        &self,
+        text: &str,
+        out: &mut Vec<std::ops::Range<usize>>,
+    ) -> Result<(), Error> {
+        match self.engine.as_ref() {
+            Engine::Bpe(bpe) => {
+                bpe.token_spans_into(text, out);
+                Ok(())
+            }
+            Engine::Ranked(bpe) => {
+                bpe.token_spans_into(text, out);
+                Ok(())
+            }
+            Engine::HfBpe(bpe) => {
+                if bpe.token_spans_into(text, out) {
+                    Ok(())
+                } else {
+                    Err(Error::Unsupported(format!(
+                        "token byte spans are unavailable when NFC normalization alters input for {}",
+                        self.model.id
+                    )))
+                }
+            }
+            Engine::HfMetaspaceBpe(bpe) => {
+                if bpe.token_spans_into(text, out) {
+                    Ok(())
+                } else {
+                    Err(Error::Unsupported(format!(
+                        "token byte spans require identity space-replacement for {}",
+                        self.model.id
+                    )))
+                }
+            }
+            #[cfg(any(feature = "native-spm", feature = "portable-spm"))]
+            Engine::SentencePiece(sp) => {
+                if sp.token_spans_into(text, out)? {
+                    Ok(())
+                } else {
+                    Err(Error::Unsupported(format!(
+                        "token byte spans require identity-space SentencePiece BPE for {}",
+                        self.model.id
+                    )))
+                }
+            }
+            #[cfg(any(feature = "native-spm", feature = "portable-spm"))]
+            Engine::Gemini4(sp) => {
+                if backends::gemini4::token_spans_into(sp, text, out)? {
+                    Ok(())
+                } else {
+                    Err(Error::Unsupported(format!(
+                        "token byte spans are unavailable for {}",
+                        self.model.id
+                    )))
+                }
+            }
+            _ => Err(Error::Unsupported(format!(
+                "token byte spans are not supported for {} ({})",
+                self.model.id, self.method
+            ))),
+        }
+    }
+
     pub(crate) fn is_span_newline_isolated(&self) -> bool {
         match self.engine.as_ref() {
             Engine::Bpe(bpe) => bpe.is_nl_safe(),
             Engine::Ranked(bpe) => bpe.is_nl_safe(),
+            Engine::HfBpe(bpe) => bpe.can_nl_split(),
             Engine::HfMetaspaceBpe(bpe) => bpe.is_nl_safe_split(),
             #[cfg(any(feature = "native-spm", feature = "portable-spm"))]
             Engine::SentencePiece(sp) | Engine::Gemini4(sp) => sp.is_nl_isolated(),
@@ -1389,7 +1507,7 @@ impl Counter {
         };
         match self.engine.as_ref() {
             Engine::Bpe(bpe) if bpe.is_nl_safe() => find_o200k_seam(true),
-            Engine::Ranked(bpe) if bpe.is_nl_safe() => find_o200k_seam(false),
+            Engine::Ranked(bpe) if bpe.is_nl_safe() => find_o200k_seam(bpe.is_inline_safe()),
             Engine::GrokUnicode => find_o200k_seam(false),
             Engine::GrokWords(_) => find_o200k_seam(true),
             Engine::Inkling(enc) if enc.is_o200k_fast() => find_o200k_seam(true),
@@ -1435,6 +1553,18 @@ impl Counter {
                         return Some(pos);
                     }
                 }
+                if let Some(sp_cross_prev) = bpe.stream_space_cross_prev() {
+                    for pos in (lo..=hi).rev() {
+                        let prev = bytes[pos - 1];
+                        if bytes[pos] == b' '
+                            && prev != b' '
+                            && !sp_cross_prev[prev as usize]
+                            && (pos < 3 || &bytes[pos - 3..pos] != backends::SP_BYTES)
+                        {
+                            return Some(pos);
+                        }
+                    }
+                }
                 None
             }
             #[cfg(any(feature = "native-spm", feature = "portable-spm"))]
@@ -1447,6 +1577,18 @@ impl Counter {
                         && (pos + 3 > bytes.len() || &bytes[pos..pos + 3] != backends::SP_BYTES)
                     {
                         return Some(pos);
+                    }
+                }
+                if let Some(sp_cross_prev) = sp.stream_space_cross_prev() {
+                    for pos in (lo..=hi).rev() {
+                        let prev = bytes[pos - 1];
+                        if bytes[pos] == b' '
+                            && prev != b' '
+                            && !sp_cross_prev[prev as usize]
+                            && (pos < 3 || &bytes[pos - 3..pos] != backends::SP_BYTES)
+                        {
+                            return Some(pos);
+                        }
                     }
                 }
                 None

@@ -1,6 +1,6 @@
 //! C ABI used by the native Python and Node packages.
 use crate::{AudioDirection, Counter, CustomFormat, Detail, Error, Options, OwnedStreamCounter};
-use serde::{Deserialize, Deserializer};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Value, json};
 use std::{
     ffi::{CStr, CString, c_char},
@@ -208,69 +208,79 @@ enum Request {
         path: PathBuf,
     },
 }
-fn dispatch(counter: &Counter, input: &str) -> Result<Value, Error> {
+fn serialize_json<T: Serialize + ?Sized>(val: &T) -> Result<String, Error> {
+    serde_json::to_string(val).map_err(|e| Error::Invalid(e.to_string()))
+}
+
+fn dispatch_json(counter: &Counter, input: &str) -> Result<String, Error> {
     let req: Request = serde_json::from_str(input).map_err(|e| Error::Invalid(e.to_string()))?;
-    Ok(match req {
+    match req {
         Request::CheckContext {
             input_tokens,
             reserved_output,
             limits,
-        } => json!(
-            limits
+        } => serialize_json(
+            &limits
                 .or(counter.model().limits)
                 .unwrap_or_default()
-                .check(input_tokens, reserved_output)?
+                .check(input_tokens, reserved_output)?,
         ),
-        Request::Cost { usage, prices } => json!(
-            prices
+        Request::Cost { usage, prices } => serialize_json(
+            &prices
                 .as_ref()
                 .unwrap_or_else(|| crate::PriceSheet::bundled())
-                .estimate(&counter.model().id, &usage)?
+                .estimate(&counter.model().id, &usage)?,
         ),
         Request::PlanBatch {
             tokens,
             planner,
             order,
-        } => json!(planner.plan(&tokens, order)?),
+        } => serialize_json(&planner.plan(&tokens, order)?),
         Request::PlanBatchWithCosts {
             tokens,
             costs_trillionths,
             max_cost_trillionths,
             planner,
             order,
-        } => json!(planner.plan_with_costs(
+        } => serialize_json(&planner.plan_with_costs(
             &tokens,
             &costs_trillionths,
             max_cost_trillionths,
-            order
+            order,
         )?),
-        Request::Fits { text, budget } => json!(counter.fits(&text, budget)?),
-        Request::Truncate { text, budget } => json!(counter.truncate(&text, budget)?),
-        Request::Chunks { text, budget } => json!(counter.chunks(&text, budget)?),
-        Request::ChunkWith { text, options } => json!(counter.chunk_with(&text, options)?),
-        Request::Gemini { request } => json!(counter.gemini_request(&request)?),
+        Request::Fits { text, budget } => serialize_json(&counter.fits(&text, budget)?),
+        Request::Truncate { text, budget } => serialize_json(counter.truncate(&text, budget)?),
+        Request::Chunks { text, budget } => serialize_json(&counter.chunks(&text, budget)?),
+        Request::ChunkWith { text, options } => {
+            serialize_json(&counter.chunk_with(&text, options)?)
+        }
+        Request::Gemini { request } => serialize_json(&counter.gemini_request(&request)?),
         Request::GeminiRequestDetailed { request } => {
-            json!(counter.gemini_request_detailed(&request)?)
+            serialize_json(&counter.gemini_request_detailed(&request)?)
         }
-        Request::AnthropicMessages { request } => json!(counter.anthropic_messages(&request)?),
+        Request::AnthropicMessages { request } => {
+            serialize_json(&counter.anthropic_messages(&request)?)
+        }
         Request::AnthropicMessagesDetailed { request } => {
-            json!(counter.anthropic_messages_detailed(&request)?)
+            serialize_json(&counter.anthropic_messages_detailed(&request)?)
         }
-        Request::Chat { request } => json!(counter.chat(&request)?),
-        Request::ChatDetailed { request } => json!(counter.chat_detailed(&request)?),
-        Request::OpenaiResponses { request } => json!(counter.openai_responses(&request)?),
-        Request::Structured { request } => json!(counter.count_request(&request)?),
+        Request::Chat { request } => serialize_json(&counter.chat(&request)?),
+        Request::ChatDetailed { request } => serialize_json(&counter.chat_detailed(&request)?),
+        Request::OpenaiResponses { request } => {
+            serialize_json(&counter.openai_responses(&request)?)
+        }
+        Request::Structured { request } => serialize_json(&counter.count_request(&request)?),
         Request::Profile { request, prices } => {
-            json!(counter.profile_request(&request, prices.as_ref())?)
+            serialize_json(&counter.profile_request(&request, prices.as_ref())?)
         }
         Request::Trim { request, options } => {
-            json!(counter.trim_request(&request, options)?)
+            serialize_json(&counter.trim_request(&request, options)?)
         }
         Request::CountRequestsBatch { requests } => {
-            json!(counter.count_requests_batch(&requests)?)
+            serialize_json(&counter.count_requests_batch(&requests)?)
         }
         Request::TrimRequestsBatch { requests, options } => {
-            json!(counter.trim_requests_batch(&requests, options)?)
+            serialize_json(&counter.trim_requests_batch(&requests, options)?)
         }
         Request::TokenSpans { text } => {
             let spans: Vec<[usize; 2]> = counter
@@ -278,29 +288,34 @@ fn dispatch(counter: &Counter, input: &str) -> Result<Value, Error> {
                 .into_iter()
                 .map(|r| [r.start, r.end])
                 .collect();
-            json!(spans)
+            serialize_json(&spans)
         }
         Request::TextWithSpecial { text, special } => {
-            json!(counter.text_with_special(&text, special)?)
+            serialize_json(&counter.text_with_special(&text, special)?)
         }
         Request::EstimateSampled { text, options } => {
-            json!(counter.estimate_sampled(&text, options)?)
+            serialize_json(&counter.estimate_sampled(&text, options)?)
         }
         Request::EstimateFileSampled { path, options } => {
-            json!(counter.estimate_file_sampled(&path, options)?)
+            serialize_json(&counter.estimate_file_sampled(&path, options)?)
         }
         Request::CheckContextSampled {
             text,
             reserved_output,
             limits,
             options,
-        } => json!(counter.check_context_sampled(&text, reserved_output, limits, options)?),
-        Request::Text { text, calibration } => json!(match calibration {
+        } => serialize_json(&counter.check_context_sampled(
+            &text,
+            reserved_output,
+            limits,
+            options,
+        )?),
+        Request::Text { text, calibration } => serialize_json(&match calibration {
             Some(profile) => counter.calibrated_text(&text, &profile)?,
             None => counter.text(&text)?,
         }),
-        Request::Speech { text, voice } => json!(counter.speech_request(&text, &voice)?),
-        Request::UserMessage { text, calibration } => json!(match calibration {
+        Request::Speech { text, voice } => serialize_json(&counter.speech_request(&text, &voice)?),
+        Request::UserMessage { text, calibration } => serialize_json(&match calibration {
             Some(profile) => counter.calibrated_user_message(&text, &profile)?,
             None => counter.user_message(&text)?,
         }),
@@ -308,29 +323,34 @@ fn dispatch(counter: &Counter, input: &str) -> Result<Value, Error> {
             width,
             height,
             detail,
-        } => json!(counter.image(width, height, detail)?),
-        Request::ImageFile { path, detail } => json!(counter.image_file(path, detail)?),
+        } => serialize_json(&counter.image(width, height, detail)?),
+        Request::ImageFile { path, detail } => serialize_json(&counter.image_file(path, detail)?),
         Request::Audio {
             frames,
             sample_rate,
             direction,
             allow_resample,
-        } => json!(counter.audio_resampled(frames, sample_rate, direction, allow_resample)?),
+        } => serialize_json(&counter.audio_resampled(
+            frames,
+            sample_rate,
+            direction,
+            allow_resample,
+        )?),
         Request::AudioFile {
             path,
             direction,
             allow_resample,
-        } => json!(counter.audio_file(path, direction, allow_resample)?),
+        } => serialize_json(&counter.audio_file(path, direction, allow_resample)?),
         Request::Video {
             duration_ms,
             fps,
             width,
             height,
             detail,
-        } => json!(counter.video(duration_ms, fps, width, height, detail)?),
-        Request::WavFile { path, direction } => json!(counter.wav_file(path, direction)?),
-        Request::PdfFile { path } => json!(counter.pdf_file(path)?),
-    })
+        } => serialize_json(&counter.video(duration_ms, fps, width, height, detail)?),
+        Request::WavFile { path, direction } => serialize_json(&counter.wav_file(path, direction)?),
+        Request::PdfFile { path } => serialize_json(&counter.pdf_file(path)?),
+    }
 }
 
 unsafe fn string<'a>(p: *const c_char) -> Result<&'a str, Error> {
@@ -341,9 +361,9 @@ unsafe fn string<'a>(p: *const c_char) -> Result<&'a str, Error> {
         .to_str()
         .map_err(|e| Error::Invalid(e.to_string()))
 }
-fn output(v: Value) -> *mut c_char {
+fn output_str(s: String) -> *mut c_char {
     catch_unwind(AssertUnwindSafe(|| {
-        CString::new(v.to_string())
+        CString::new(s)
             .unwrap_or_else(|_| CString::new(r#"{"error":"serialization error"}"#).unwrap())
             .into_raw()
     }))
@@ -352,6 +372,9 @@ fn output(v: Value) -> *mut c_char {
             .unwrap()
             .into_raw()
     })
+}
+fn output(v: Value) -> *mut c_char {
+    output_str(v.to_string())
 }
 fn output_error(e: &Error) -> *mut c_char {
     catch_unwind(AssertUnwindSafe(|| {
@@ -383,6 +406,13 @@ unsafe fn aligned_mut<'a, T>(p: *mut T, msg: &str) -> Result<&'a mut T, Error> {
         return Err(Error::Invalid(msg.into()));
     }
     Ok(unsafe { &mut *p })
+}
+
+fn json_str_result(f: impl FnOnce() -> Result<String, Error>) -> *mut c_char {
+    match trap(f) {
+        Ok(s) => output_str(s),
+        Err(e) => output_error(&e),
+    }
 }
 
 fn json_result(f: impl FnOnce() -> Result<Value, Error>) -> *mut c_char {
@@ -608,9 +638,9 @@ pub unsafe extern "C" fn lexcount_v2_count(
     handle: *const Counter,
     request: *const c_char,
 ) -> *mut c_char {
-    json_result(|| {
+    json_str_result(|| {
         let counter = unsafe { aligned_ref(handle, "closed counter")? };
-        dispatch(counter, unsafe { string(request)? })
+        dispatch_json(counter, unsafe { string(request)? })
     })
 }
 #[unsafe(no_mangle)]

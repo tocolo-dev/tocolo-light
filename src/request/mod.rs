@@ -19,38 +19,58 @@ use rustc_hash::FxHashMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use std::sync::{LazyLock, Mutex};
+use std::sync::{LazyLock, RwLock};
 
-/// Bounded SHA-256-keyed memoization for expensive repeated tool definitions & schemas
-/// across multi-turn `count_request` and `trim_request` calls.
-pub(crate) fn memoized_count(
+struct DigestWriter<'a>(&'a mut Sha256);
+
+impl std::io::Write for DigestWriter<'_> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.update(buf);
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Bounded, 16-shard SHA-256-keyed memoization for repeated tool definitions & schemas
+/// across concurrent multi-turn `count_request` and `trim_request` calls.
+/// Serializes directly into the SHA-256 stream without allocating an intermediate JSON buffer.
+pub(crate) fn memoized_count_serde<T: Serialize + ?Sized>(
     counter: &Counter,
     kind: &str,
-    payload: &[u8],
+    payload: &T,
     compute: impl FnOnce() -> Result<u64, Error>,
 ) -> Result<u64, Error> {
-    const MAX_ENTRIES: usize = 512;
-    static CACHE: LazyLock<Mutex<FxHashMap<u128, u64>>> =
-        LazyLock::new(|| Mutex::new(FxHashMap::default()));
+    const SHARDS: usize = 16;
+    const MAX_PER_SHARD: usize = 64;
+    static CACHE: LazyLock<[RwLock<FxHashMap<u128, u64>>; SHARDS]> =
+        LazyLock::new(|| std::array::from_fn(|_| RwLock::new(FxHashMap::default())));
 
     let mut hasher = Sha256::new();
     hasher.update(counter.text_method().as_bytes());
     hasher.update(b"\0");
     hasher.update(kind.as_bytes());
     hasher.update(b"\0");
-    hasher.update(payload);
+    let _ = serde_json::to_writer(DigestWriter(&mut hasher), payload);
     let digest = hasher.finalize();
     let key = u128::from_le_bytes(digest[..16].try_into().unwrap());
+    let shard = &CACHE[(key as usize) & (SHARDS - 1)];
 
-    if let Ok(guard) = CACHE.lock()
+    if let Ok(guard) = shard.read()
         && let Some(&cached) = guard.get(&key)
     {
         return Ok(cached);
     }
     let value = compute()?;
-    if let Ok(mut guard) = CACHE.lock() {
-        if guard.len() >= MAX_ENTRIES {
-            guard.clear();
+    if let Ok(mut guard) = shard.write() {
+        if guard.len() >= MAX_PER_SHARD {
+            // Bounded half-eviction preserves hot entries instead of wiping the whole cache.
+            let mut drop_next = false;
+            guard.retain(|_, _| {
+                drop_next = !drop_next;
+                drop_next
+            });
         }
         guard.insert(key, value);
     }

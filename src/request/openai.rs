@@ -623,8 +623,7 @@ pub(crate) fn count_tool_definitions(
     if tools.is_empty() {
         return Ok(0);
     }
-    let key_bytes = serde_json::to_vec(tools).unwrap_or_default();
-    crate::request::memoized_count(counter, "openai_tools", &key_bytes, || {
+    crate::request::memoized_count_serde(counter, "openai_tools", tools, || {
         let mut n = 12u64;
         for tool in tools {
             add_tokens(&mut n, count_single_tool_body(counter, tool)?)?;

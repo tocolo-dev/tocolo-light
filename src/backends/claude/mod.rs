@@ -22,21 +22,70 @@ mod test_cases;
 use std::borrow::Cow;
 use std::error::Error;
 use std::fmt;
-use std::sync::LazyLock;
 
 pub(super) use constants::is_ideographic_punctuation;
 use model::{FamilyConfig, vocabulary};
 
 /// Claude removes this reserved XML namespace before Unicode normalization.
+/// Pure-byte equivalent of `(?i-u:<(/?)/?antml:(?:/?antml:)*)([^<>]) -> "<${1}${2}"`.
 pub(super) fn strip_namespace(text: &str) -> Cow<'_, str> {
-    if !text.contains('<') || !text.contains(':') {
+    let bytes = text.as_bytes();
+    if memchr::memchr(b'<', bytes).is_none() || memchr::memchr(b':', bytes).is_none() {
         return Cow::Borrowed(text);
     }
-    static NAMESPACE: LazyLock<regex::Regex> = LazyLock::new(|| {
-        // Preserve one leading slash and the required following character.
-        regex::Regex::new(r"(?i-u:<(/?)/?antml:(?:/?antml:)*)([^<>])").unwrap()
-    });
-    NAMESPACE.replace_all(text, "<${1}${2}")
+    let mut out: Option<String> = None;
+    let mut copied = 0usize;
+    let mut pos = 0usize;
+    while let Some(rel) = memchr::memchr(b'<', &bytes[pos..]) {
+        let i = pos + rel;
+        let mut p = i + 1;
+        let leading_slash = bytes.get(p) == Some(&b'/');
+        if leading_slash {
+            p += 1;
+        }
+        if bytes.get(p) == Some(&b'/') {
+            p += 1;
+        }
+        if p + 6 <= bytes.len() && bytes[p..p + 6].eq_ignore_ascii_case(b"antml:") {
+            p += 6;
+            loop {
+                let q = if bytes.get(p) == Some(&b'/') {
+                    p + 1
+                } else {
+                    p
+                };
+                if q + 6 <= bytes.len() && bytes[q..q + 6].eq_ignore_ascii_case(b"antml:") {
+                    p = q + 6;
+                } else {
+                    break;
+                }
+            }
+            if let Some(&next) = bytes.get(p)
+                && next != b'<'
+                && next != b'>'
+            {
+                let buf = out.get_or_insert_with(|| String::with_capacity(text.len()));
+                buf.push_str(&text[copied..i]);
+                buf.push('<');
+                if leading_slash {
+                    buf.push('/');
+                }
+                let ch_len = text[p..].chars().next().map_or(1, char::len_utf8);
+                buf.push_str(&text[p..p + ch_len]);
+                copied = p + ch_len;
+                pos = copied;
+                continue;
+            }
+        }
+        pos = i + 1;
+    }
+    match out {
+        Some(mut buf) => {
+            buf.push_str(&text[copied..]);
+            Cow::Owned(buf)
+        }
+        None => Cow::Borrowed(text),
+    }
 }
 
 /// Claude message-framing and whitespace rules for a shared vocabulary.

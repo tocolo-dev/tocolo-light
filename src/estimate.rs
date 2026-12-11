@@ -221,22 +221,23 @@ fn eval_window_in_slice(
     start: usize,
     end: usize,
     use_halo: bool,
+    spans_buf: &mut Vec<std::ops::Range<usize>>,
 ) -> Result<(u64, u64), Error> {
     if end <= start || start >= slice.len() {
         return Ok((0, 0));
     }
     let end = end.min(slice.len());
 
-    // 1. Partition-of-unity 32-byte context halo on span-capable engines.
+    // 1. Partition-of-unity 32-byte context halo on span-capable engines (reusing `spans_buf`).
     if use_halo {
         let h_start = slice.floor_char_boundary(start.saturating_sub(HALO_BYTES));
         let h_end = slice.ceil_char_boundary(end.saturating_add(HALO_BYTES).min(slice.len()));
         let rel_start = start - h_start;
         let rel_end = end - h_start;
-        match counter.token_spans(&slice[h_start..h_end]) {
-            Ok(spans) => {
-                let tok = spans
-                    .into_iter()
+        match counter.token_spans_into(&slice[h_start..h_end], spans_buf) {
+            Ok(()) => {
+                let tok = spans_buf
+                    .iter()
                     .filter(|r| r.start >= rel_start && r.start < rel_end)
                     .count() as u64;
                 return Ok((tok, (end - start) as u64));
@@ -498,11 +499,12 @@ fn eval_file_window_with_reader(
     counter: &Counter,
     file: &File,
     file_len: u64,
-    start: u64,
-    end: u64,
+    range: (u64, u64),
     use_halo: bool,
+    spans_buf: &mut Vec<std::ops::Range<usize>>,
     read_at: impl FnOnce(&mut [u8], u64) -> std::io::Result<()>,
 ) -> Result<(u64, u64, u64), Error> {
+    let (start, end) = range;
     // 4-byte UTF-8 scalars at both `start` and `floor(start) - HALO_BYTES` can back up
     // by up to 3 bytes each (3 + 32 + 3 = 38 bytes); +8 guarantees full halo alignment.
     let margin = (HALO_BYTES + 8) as u64;
@@ -540,7 +542,8 @@ fn eval_file_window_with_reader(
     let rel_end_raw = usize::try_from(end.saturating_sub(origin)).unwrap_or(valid.len());
     let rel_start = valid.floor_char_boundary(rel_start_raw.min(valid.len()));
     let rel_end = valid.floor_char_boundary(rel_end_raw.min(valid.len()));
-    let (tok, bytes) = eval_window_in_slice(counter, valid, rel_start, rel_end, use_halo)?;
+    let (tok, bytes) =
+        eval_window_in_slice(counter, valid, rel_start, rel_end, use_halo, spans_buf)?;
     let aligned_start = origin + rel_start as u64;
     Ok((tok, aligned_start, aligned_start + bytes))
 }
@@ -553,10 +556,17 @@ fn eval_file_window(
     start: u64,
     end: u64,
     use_halo: bool,
+    spans_buf: &mut Vec<std::ops::Range<usize>>,
 ) -> Result<(u64, u64, u64), Error> {
-    eval_file_window_with_reader(counter, file, file_len, start, end, use_halo, |buf, off| {
-        read_exact_at_offset(file, buf, off)
-    })
+    eval_file_window_with_reader(
+        counter,
+        file,
+        file_len,
+        (start, end),
+        use_halo,
+        spans_buf,
+        |buf, off| read_exact_at_offset(file, buf, off),
+    )
 }
 
 #[cfg(all(feature = "fs", not(any(unix, windows))))]
@@ -567,6 +577,7 @@ fn eval_file_window_serial(
     start: u64,
     end: u64,
     use_halo: bool,
+    spans_buf: &mut Vec<std::ops::Range<usize>>,
 ) -> Result<(u64, u64, u64), Error> {
     // Non-Unix/non-Windows targets (e.g. WASI) lack stateless pread; read serially with `&mut File`
     // without `try_clone()` to avoid shared-offset data races and WASI `Unsupported` errors.
@@ -603,7 +614,8 @@ fn eval_file_window_serial(
     let rel_end_raw = usize::try_from(end.saturating_sub(origin)).unwrap_or(valid.len());
     let rel_start = valid.floor_char_boundary(rel_start_raw.min(valid.len()));
     let rel_end = valid.floor_char_boundary(rel_end_raw.min(valid.len()));
-    let (tok, bytes) = eval_window_in_slice(counter, valid, rel_start, rel_end, use_halo)?;
+    let (tok, bytes) =
+        eval_window_in_slice(counter, valid, rel_start, rel_end, use_halo, spans_buf)?;
     let aligned_start = origin + rel_start as u64;
     Ok((tok, aligned_start, aligned_start + bytes))
 }
@@ -634,19 +646,23 @@ impl Counter {
 
         let use_halo = self.token_spans("a").is_ok();
         run_sampled_estimator(self, n, options, min_strata, max_strata, |targets| {
-            let eval_one = |&(raw_s, raw_e): &(u64, u64)| {
+            let eval_one = |buf: &mut Vec<std::ops::Range<usize>>, &(raw_s, raw_e): &(u64, u64)| {
                 let s = text.floor_char_boundary(raw_s as usize);
                 let e = text.floor_char_boundary(raw_e as usize);
-                let (tok, bytes) = eval_window_in_slice(self, text, s, e, use_halo)?;
+                let (tok, bytes) = eval_window_in_slice(self, text, s, e, use_halo, buf)?;
                 let aligned_s = s as u64;
                 Ok((tok, aligned_s, aligned_s + bytes))
             };
             #[cfg(feature = "parallel")]
             if targets.len() >= 16 {
                 use rayon::prelude::*;
-                return targets.par_iter().map(eval_one).collect();
+                return targets
+                    .par_iter()
+                    .map_init(|| Vec::with_capacity(win / 2 + 32), eval_one)
+                    .collect();
             }
-            targets.iter().map(eval_one).collect()
+            let mut buf = Vec::with_capacity(win / 2 + 32);
+            targets.iter().map(|t| eval_one(&mut buf, t)).collect()
         })
     }
 
@@ -694,21 +710,29 @@ impl Counter {
         let result = run_sampled_estimator(self, n, options, min_strata, max_strata, |targets| {
             #[cfg(any(unix, windows))]
             {
-                let eval_one =
-                    |&(s, e): &(u64, u64)| eval_file_window(self, &file, n, s, e, use_halo);
+                let eval_one = |buf: &mut Vec<std::ops::Range<usize>>, &(s, e): &(u64, u64)| {
+                    eval_file_window(self, &file, n, s, e, use_halo, buf)
+                };
                 #[cfg(feature = "parallel")]
                 if targets.len() >= 16 {
                     use rayon::prelude::*;
-                    return targets.par_iter().map(eval_one).collect();
+                    return targets
+                        .par_iter()
+                        .map_init(|| Vec::with_capacity(win / 2 + 32), eval_one)
+                        .collect();
                 }
-                targets.iter().map(eval_one).collect()
+                let mut buf = Vec::with_capacity(win / 2 + 32);
+                targets.iter().map(|t| eval_one(&mut buf, t)).collect()
             }
             #[cfg(not(any(unix, windows)))]
             {
                 let mut f = file_cell.borrow_mut();
+                let mut buf = Vec::with_capacity(win / 2 + 32);
                 targets
                     .iter()
-                    .map(|&(s, e)| eval_file_window_serial(self, &mut f, n, s, e, use_halo))
+                    .map(|&(s, e)| {
+                        eval_file_window_serial(self, &mut f, n, s, e, use_halo, &mut buf)
+                    })
                     .collect()
             }
         });

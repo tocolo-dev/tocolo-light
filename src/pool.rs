@@ -4,7 +4,7 @@ use std::{
     collections::HashMap,
     path::{Path, PathBuf},
     sync::{
-        Arc, Mutex, RwLock,
+        Arc, Mutex, OnceLock, RwLock,
         atomic::{AtomicBool, AtomicUsize, Ordering},
     },
 };
@@ -32,6 +32,7 @@ impl Key {
 
 struct Slot {
     loaded: AtomicBool,
+    ready: OnceLock<Arc<Engine>>,
     engine: Mutex<Option<Arc<Engine>>>,
 }
 
@@ -39,6 +40,7 @@ impl Default for Slot {
     fn default() -> Self {
         Self {
             loaded: AtomicBool::new(false),
+            ready: OnceLock::new(),
             engine: Mutex::new(None),
         }
     }
@@ -115,6 +117,14 @@ impl CounterPool {
             {
                 return Err(Error::ExactUnavailable(s.into()));
             }
+        }
+        #[cfg(feature = "parallel")]
+        if model_ids.len() >= 2 {
+            use rayon::prelude::*;
+            let refs: Vec<&str> = model_ids.iter().map(AsRef::as_ref).collect();
+            return refs
+                .par_iter()
+                .try_for_each(|&id| self.open(id, exact_text).map(|_| ()));
         }
         for id in model_ids {
             let _ = self.open(id.as_ref(), exact_text)?;
@@ -221,6 +231,10 @@ impl CounterPool {
                 .or_default()
                 .clone(),
         };
+        // Lock-free warm-hit fast path: avoid taking the per-slot Mutex once initialized.
+        if let Some(cached) = slot.ready.get() {
+            return Ok(Some(Arc::clone(cached)));
+        }
         let mut engine = slot.engine.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(cached) = engine.as_ref() {
             return Ok(Some(Arc::clone(cached)));
@@ -229,6 +243,7 @@ impl CounterPool {
             Ok(Some(tok)) => {
                 let arc = Arc::new(tok);
                 *engine = Some(Arc::clone(&arc));
+                let _ = slot.ready.set(Arc::clone(&arc));
                 // Only count this slot as resident if it is still registered in `self.engines`
                 // (guards against concurrent `evict()` / `clear()` while disk I/O was in flight).
                 let map = self.engines.read().unwrap_or_else(|e| e.into_inner());

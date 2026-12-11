@@ -333,18 +333,18 @@ impl HfUnigram {
             added_lstrip_ascii,
         };
         #[cfg(feature = "parallel")]
-        let single_pieces: Vec<Vec<u8>> = {
+        let mut single_with_score: Vec<(f64, Vec<u8>)> = {
             use rayon::prelude::*;
             parsed
                 .model
                 .vocab
                 .par_iter()
-                .filter_map(|(piece, _)| {
+                .filter_map(|(piece, score)| {
                     let b = piece.as_bytes();
                     if (2..=VERIFIED_SINGLE_MAX_BYTES).contains(&b.len())
                         && model.viterbi_count_bytes_uncached(b) == 1
                     {
-                        Some(b.to_vec())
+                        Some((*score, b.to_vec()))
                     } else {
                         None
                     }
@@ -352,21 +352,25 @@ impl HfUnigram {
                 .collect()
         };
         #[cfg(not(feature = "parallel"))]
-        let single_pieces: Vec<Vec<u8>> = parsed
+        let mut single_with_score: Vec<(f64, Vec<u8>)> = parsed
             .model
             .vocab
             .iter()
-            .filter_map(|(piece, _)| {
+            .filter_map(|(piece, score)| {
                 let b = piece.as_bytes();
                 if (2..=VERIFIED_SINGLE_MAX_BYTES).contains(&b.len())
                     && model.viterbi_count_bytes_uncached(b) == 1
                 {
-                    Some(b.to_vec())
+                    Some((*score, b.to_vec()))
                 } else {
                     None
                 }
             })
             .collect();
+        // Sort ascending by log-prob score so highest-probability (most frequent) pieces are
+        // inserted last into `PieceSet` and win L1 `hot_short` direct-mapped slots.
+        single_with_score.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+        let single_pieces: Vec<Vec<u8>> = single_with_score.into_iter().map(|(_, p)| p).collect();
         if !single_pieces.is_empty() {
             model.verified_single = Some(PieceSet::build(single_pieces)?);
         }

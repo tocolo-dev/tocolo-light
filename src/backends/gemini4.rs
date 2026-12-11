@@ -28,24 +28,37 @@ fn count_inner(sp: &Spm, text: &str, ordinary_only: bool) -> Result<u64, Error> 
                 .try_fold(
                     || 0u64,
                     |acc, i| {
-                        Ok(acc + count_serial(sp, &text[splits[i]..splits[i + 1]], ordinary_only)?)
+                        Ok(acc
+                            + count_serial(
+                                sp,
+                                &text[splits[i]..splits[i + 1]],
+                                ordinary_only,
+                                false,
+                            )?)
                     },
                 )
                 .try_reduce(|| 0u64, |a, b| Ok(a + b));
         }
     }
-    count_serial(sp, text, ordinary_only)
+    count_serial(sp, text, ordinary_only, true)
 }
 
-fn count_serial(sp: &Spm, text: &str, ordinary_only: bool) -> Result<u64, Error> {
+fn count_serial(
+    sp: &Spm,
+    text: &str,
+    ordinary_only: bool,
+    allow_parallel: bool,
+) -> Result<u64, Error> {
     let encode = |s: &str| -> Result<u64, Error> {
         if s.is_empty() {
             return Ok(0);
         }
         if ordinary_only {
             sp.count_ordinary(s)
-        } else {
+        } else if allow_parallel {
             sp.count(s)
+        } else {
+            sp.count_serial(s)
         }
     };
     let mut count = 0;
@@ -84,19 +97,29 @@ pub(crate) fn token_spans(
     sp: &Spm,
     text: &str,
 ) -> Result<Option<Vec<std::ops::Range<usize>>>, Error> {
-    if text.is_empty() {
-        return Ok(Some(Vec::new()));
-    }
     let mut out = Vec::with_capacity(text.len() / 3 + 4);
-    let push_sp =
+    Ok(token_spans_into(sp, text, &mut out)?.then_some(out))
+}
+
+pub(crate) fn token_spans_into(
+    sp: &Spm,
+    text: &str,
+    out: &mut Vec<std::ops::Range<usize>>,
+) -> Result<bool, Error> {
+    out.clear();
+    if text.is_empty() {
+        return Ok(true);
+    }
+    let mut scratch = Vec::new();
+    let mut push_sp =
         |base: usize, s: &str, out: &mut Vec<std::ops::Range<usize>>| -> Result<bool, Error> {
             if s.is_empty() {
                 return Ok(true);
             }
-            let Some(spans) = sp.token_spans(s)? else {
+            if !sp.token_spans_into(s, &mut scratch)? {
                 return Ok(false);
-            };
-            out.extend(spans.into_iter().map(|r| base + r.start..base + r.end));
+            }
+            out.extend(scratch.drain(..).map(|r| base + r.start..base + r.end));
             Ok(true)
         };
     let mut start = 0usize;
@@ -110,8 +133,8 @@ pub(crate) fn token_spans(
                 chars.next();
                 chars.next();
             }
-            if !push_sp(start, &text[start..offset], &mut out)? {
-                return Ok(None);
+            if !push_sp(start, &text[start..offset], out)? {
+                return Ok(false);
             }
             let mut cur = offset;
             while cur < end {
@@ -122,8 +145,8 @@ pub(crate) fn token_spans(
             start = end;
             previous_lower = false;
         } else if ch == '▁' {
-            if !push_sp(start, &text[start..offset], &mut out)? {
-                return Ok(None);
+            if !push_sp(start, &text[start..offset], out)? {
+                return Ok(false);
             }
             for b in offset..offset + 3 {
                 out.push(b..b + 1);
@@ -133,18 +156,15 @@ pub(crate) fn token_spans(
         } else {
             let category = get_general_category(ch);
             if previous_lower && category == GeneralCategory::UppercaseLetter {
-                if !push_sp(start, &text[start..offset], &mut out)? {
-                    return Ok(None);
+                if !push_sp(start, &text[start..offset], out)? {
+                    return Ok(false);
                 }
                 start = offset;
             }
             previous_lower = category == GeneralCategory::LowercaseLetter;
         }
     }
-    if !push_sp(start, &text[start..], &mut out)? {
-        return Ok(None);
-    }
-    Ok(Some(out))
+    push_sp(start, &text[start..], out)
 }
 
 /// Observed normalization of a single user message on the Google Vertex route.

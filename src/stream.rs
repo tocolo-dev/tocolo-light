@@ -27,7 +27,11 @@ struct StreamState {
 impl StreamState {
     fn reset(&mut self) {
         self.confirmed_tokens = 0;
-        self.tail.clear();
+        if self.tail.capacity() > 4096 {
+            self.tail = String::new();
+        } else {
+            self.tail.clear();
+        }
         self.cached_total = Some(0);
         self.total_bytes = 0;
         self.chunk_count = 0;
@@ -46,7 +50,7 @@ impl StreamState {
                 "incomplete UTF-8 sequence pending from push_bytes".into(),
             ));
         }
-        self.push_str_inner(counter, delta, true)
+        self.push_parts_inner(counter, delta, "", true)
     }
 
     fn push_bytes(&mut self, counter: &Counter, bytes: &[u8]) -> Result<u64, Error> {
@@ -105,26 +109,17 @@ impl StreamState {
             Err(e) => return Err(Error::Invalid(format!("invalid UTF-8 in stream: {e}"))),
         };
 
-        let mut staged = String::new();
-        let combined: &str = if completed_len > 0 {
-            let lead = std::str::from_utf8(&completed_char_buf[..completed_len])
-                .expect("validated UTF-8 scalar");
-            if valid_str.is_empty() {
-                lead
-            } else {
-                staged.reserve(lead.len() + valid_str.len());
-                staged.push_str(lead);
-                staged.push_str(valid_str);
-                &staged
-            }
+        let lead = if completed_len > 0 {
+            std::str::from_utf8(&completed_char_buf[..completed_len])
+                .expect("validated UTF-8 scalar")
         } else {
-            valid_str
+            ""
         };
 
-        let total = if combined.is_empty() {
+        let total = if lead.is_empty() && valid_str.is_empty() {
             self.tokens(counter)?
         } else {
-            match self.push_str_inner(counter, combined, false) {
+            match self.push_parts_inner(counter, lead, valid_str, false) {
                 Ok(t) => t,
                 Err(e) => {
                     self.pending_utf8 = saved_pending;
@@ -141,19 +136,22 @@ impl StreamState {
         Ok(total)
     }
 
-    fn push_str_inner(
+    fn push_parts_inner(
         &mut self,
         counter: &Counter,
-        delta: &str,
+        first: &str,
+        second: &str,
         account_stats: bool,
     ) -> Result<u64, Error> {
-        if delta.is_empty() {
+        if first.is_empty() && second.is_empty() {
             return self.tokens(counter);
         }
         let old_tail_len = self.tail.len();
         let old_cached = self.cached_total;
 
-        self.tail.push_str(delta);
+        self.tail.reserve(first.len() + second.len());
+        self.tail.push_str(first);
+        self.tail.push_str(second);
         self.cached_total = None;
 
         let mut flush_plan: Option<(usize, u64)> = None;
@@ -217,7 +215,9 @@ impl StreamState {
         };
 
         if account_stats {
-            self.total_bytes = self.total_bytes.saturating_add(delta.len() as u64);
+            self.total_bytes = self
+                .total_bytes
+                .saturating_add((first.len() + second.len()) as u64);
             self.chunk_count = self.chunk_count.saturating_add(1);
         }
         self.cached_total = Some(total);

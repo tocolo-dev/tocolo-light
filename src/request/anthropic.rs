@@ -420,23 +420,27 @@ pub(crate) fn count_canonical(counter: &Counter, request: &Request) -> Result<Re
 
     if !request.tools.is_empty() {
         // Anthropic injects a system tool-use preamble plus JSON schema serialization per tool.
-        let key_bytes = serde_json::to_vec(&request.tools).unwrap_or_default();
         add_tokens(
             &mut breakdown.tools,
-            crate::request::memoized_count(counter, "anthropic_tools", &key_bytes, || {
-                let mut total = 313u64;
-                for tool in &request.tools {
-                    add_tokens(&mut total, 16)?;
-                    add_tokens(&mut total, counter.text_tokens(&tool.name)?)?;
-                    if let Some(desc) = &tool.description {
-                        add_tokens(&mut total, counter.text_tokens(desc)?)?;
+            crate::request::memoized_count_serde(
+                counter,
+                "anthropic_tools",
+                &request.tools,
+                || {
+                    let mut total = 313u64;
+                    for tool in &request.tools {
+                        add_tokens(&mut total, 16)?;
+                        add_tokens(&mut total, counter.text_tokens(&tool.name)?)?;
+                        if let Some(desc) = &tool.description {
+                            add_tokens(&mut total, counter.text_tokens(desc)?)?;
+                        }
+                        if let Some(schema) = &tool.parameters {
+                            add_tokens(&mut total, counter.text_tokens(&schema.to_string())?)?;
+                        }
                     }
-                    if let Some(schema) = &tool.parameters {
-                        add_tokens(&mut total, counter.text_tokens(&schema.to_string())?)?;
-                    }
-                }
-                Ok(total)
-            })?,
+                    Ok(total)
+                },
+            )?,
         )?;
     }
     if let Some(schema) = &request.response_format {
@@ -759,9 +763,8 @@ fn count_anthropic_single_pass(
                     parameters: t.input_schema.clone(),
                 })
                 .collect();
-            let key_bytes = serde_json::to_vec(&defs).unwrap_or_default();
             let tool_tokens =
-                crate::request::memoized_count(counter, "anthropic_tools", &key_bytes, || {
+                crate::request::memoized_count_serde(counter, "anthropic_tools", &defs, || {
                     let mut total = 313u64;
                     for tool in &defs {
                         add_tokens(&mut total, 16)?;

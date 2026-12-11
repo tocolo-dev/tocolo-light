@@ -313,10 +313,16 @@ impl Counter {
         if text.is_empty() {
             return Ok(Vec::new());
         }
-        // Single-pass O(N) fast path when the backend provides exact token byte spans.
-        if text.len() >= 1024
-            && let Ok(spans) = self.token_spans(text)
-        {
+        // Single-pass O(N) fast path when the backend provides exact token byte spans and
+        // subsequent chunks can actually reuse clean newline boundaries (or text is moderate).
+        let span_fast_worthwhile = text.len() >= 1024
+            && (text.len() <= 65_536
+                || (self.is_span_newline_isolated()
+                    && matches!(
+                        options.boundary,
+                        ChunkBoundary::Line | ChunkBoundary::Paragraph
+                    )));
+        if span_fast_worthwhile && let Ok(spans) = self.token_spans(text) {
             return self.chunk_with_spans(text, options, &spans);
         }
         let mut chunks = Vec::new();
@@ -718,13 +724,15 @@ impl BatchPlanner {
             return Err(Error::Invalid("invalid batch capacity".into()));
         }
         let mut indices: Vec<_> = (0..tokens.len()).collect();
-        if matches!(order, BatchOrder::FirstFitDecreasing) {
+        let is_ffd = matches!(order, BatchOrder::FirstFitDecreasing);
+        if is_ffd {
             indices.sort_by_key(|&i| std::cmp::Reverse(tokens[i]));
         }
         let mut batches: Vec<(Batch, u128)> = Vec::new();
-        let min_remaining_tokens = indices.last().map_or(0, |&i| tokens[i]);
-        let min_remaining_cost = costs.map_or(0, |arr| arr.iter().copied().min().unwrap_or(0));
-        let mut open_ffd: Vec<usize> = Vec::new();
+        // O(N log N) max-segment-tree over open FFD bins: leaf `i` stores `Some(rem_tokens)` when
+        // bin `i` is open (`items.len() < max_items`) or `None` when full/unopened, plus remaining
+        // cost capacity for 2D cost-capped pruning.
+        let mut ffd_tree = is_ffd.then(|| FfdSegTree::new(tokens.len()));
         for index in indices {
             let n = tokens[index];
             let c = costs.map_or(0, |arr| arr[index]);
@@ -751,22 +759,25 @@ impl BatchPlanner {
                     .len()
                     .checked_sub(1)
                     .filter(|&bi| fits_in(&batches[bi])),
-                BatchOrder::FirstFitDecreasing => {
-                    open_ffd.iter().copied().find(|&bi| fits_in(&batches[bi]))
-                }
+                BatchOrder::FirstFitDecreasing => ffd_tree
+                    .as_ref()
+                    .and_then(|t| t.find_first(n, max_cost.map(|_| c))),
             };
             if let Some(bi) = target_idx {
                 let (batch, b_cost) = &mut batches[bi];
                 batch.items.push(index);
                 batch.tokens += n;
                 *b_cost += c;
-                if matches!(order, BatchOrder::FirstFitDecreasing)
-                    && (batch.items.len() >= self.max_items
-                        || self.max_tokens - batch.tokens < min_remaining_tokens
-                        || max_cost.is_some_and(|cap| cap - *b_cost < min_remaining_cost))
-                    && let Some(pos) = open_ffd.iter().position(|&x| x == bi)
-                {
-                    open_ffd.remove(pos);
+                if let Some(tree) = ffd_tree.as_mut() {
+                    if batch.items.len() >= self.max_items {
+                        tree.update(bi, None, 0);
+                    } else {
+                        tree.update(
+                            bi,
+                            Some(self.max_tokens - batch.tokens),
+                            max_cost.map_or(0, |cap| cap - *b_cost),
+                        );
+                    }
                 }
             } else {
                 let bi = batches.len();
@@ -779,12 +790,14 @@ impl BatchPlanner {
                     },
                     c,
                 ));
-                if matches!(order, BatchOrder::FirstFitDecreasing)
+                if let Some(tree) = ffd_tree.as_mut()
                     && self.max_items > 1
-                    && self.max_tokens - init_tokens >= min_remaining_tokens
-                    && max_cost.is_none_or(|cap| cap - c >= min_remaining_cost)
                 {
-                    open_ffd.push(bi);
+                    tree.update(
+                        bi,
+                        Some(self.max_tokens - init_tokens),
+                        max_cost.map_or(0, |cap| cap - c),
+                    );
                 }
             }
         }
@@ -797,6 +810,72 @@ impl BatchPlanner {
                 b
             })
             .collect())
+    }
+}
+
+/// Iterative max-segment tree for O(N log N) First-Fit-Decreasing bin packing.
+struct FfdSegTree {
+    size: usize,
+    tok: Vec<Option<u64>>,
+    cost: Vec<u128>,
+}
+
+impl FfdSegTree {
+    fn new(max_bins: usize) -> Self {
+        let size = max_bins.max(1).next_power_of_two();
+        Self {
+            size,
+            tok: vec![None; size * 2],
+            cost: vec![0; size * 2],
+        }
+    }
+
+    fn update(&mut self, idx: usize, rem_tokens: Option<u64>, rem_cost: u128) {
+        let mut p = self.size + idx;
+        self.tok[p] = rem_tokens;
+        self.cost[p] = if rem_tokens.is_some() { rem_cost } else { 0 };
+        p >>= 1;
+        while p >= 1 {
+            let l = p << 1;
+            let r = l | 1;
+            self.tok[p] = self.tok[l].max(self.tok[r]);
+            self.cost[p] = self.cost[l].max(self.cost[r]);
+            p >>= 1;
+        }
+    }
+
+    fn find_first(&self, need_tokens: u64, need_cost: Option<u128>) -> Option<usize> {
+        if self.tok[1] < Some(need_tokens) {
+            return None;
+        }
+        if let Some(c) = need_cost {
+            if self.cost[1] < c {
+                return None;
+            }
+            return self.find_first_2d(1, need_tokens, c);
+        }
+        let mut p = 1usize;
+        while p < self.size {
+            let l = p << 1;
+            p = if self.tok[l] >= Some(need_tokens) {
+                l
+            } else {
+                l | 1
+            };
+        }
+        Some(p - self.size)
+    }
+
+    fn find_first_2d(&self, node: usize, need_tokens: u64, need_cost: u128) -> Option<usize> {
+        if self.tok[node] < Some(need_tokens) || self.cost[node] < need_cost {
+            return None;
+        }
+        if node >= self.size {
+            return Some(node - self.size);
+        }
+        let l = node << 1;
+        self.find_first_2d(l, need_tokens, need_cost)
+            .or_else(|| self.find_first_2d(l | 1, need_tokens, need_cost))
     }
 }
 

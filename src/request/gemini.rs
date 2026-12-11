@@ -597,10 +597,9 @@ pub(crate) fn count_canonical(counter: &Counter, request: &Request) -> Result<Re
         }
     }
     if !request.tools.is_empty() {
-        let key_bytes = serde_json::to_vec(&request.tools).unwrap_or_default();
         add_tokens(
             &mut breakdown.tools,
-            crate::request::memoized_count(counter, "gemini_tools", &key_bytes, || {
+            crate::request::memoized_count_serde(counter, "gemini_tools", &request.tools, || {
                 let mut total = 0u64;
                 for tool in &request.tools {
                     let mut strs = vec![tool.name.as_str()];

@@ -727,7 +727,7 @@ fn count_one_file(
             Ok(f) => f,
             Err(err) => return Ok(FileOutcome::Unreadable(format!("{rel}: {err}"))),
         };
-        let mut buf = Vec::new();
+        let mut buf = Vec::with_capacity(usize::try_from(size.min(read_limit)).unwrap_or(0));
         if let Err(err) = file
             .take(read_limit.saturating_add(1))
             .read_to_end(&mut buf)
@@ -898,6 +898,10 @@ pub fn run_count_dir(
         &mut discovered,
         &mut walk_stats,
     );
+
+    // Sort descending by file size so large files start early across Rayon workers,
+    // minimizing tail latency without changing final deterministic report ordering.
+    discovered.sort_unstable_by_key(|(_, sz)| std::cmp::Reverse(*sz));
 
     let outcomes: Vec<FileOutcome> = {
         #[cfg(feature = "parallel")]

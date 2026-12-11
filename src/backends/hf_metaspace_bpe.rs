@@ -378,8 +378,7 @@ pub(crate) struct MetaspaceBpe {
     added_norm_nl_runs: u64,
     /// True when no remaining raw or normalized Aho-Corasick added token contains `\n`.
     added_no_nl: bool,
-    /// True when no raw or normalized added token contains `' '` or `'▁'` (safe for space-split parallelism).
-    #[cfg(feature = "parallel")]
+    /// True when no raw or normalized added token contains `' '` or `'▁'` (safe for space-split parallelism and streaming).
     added_no_space: bool,
     norm_steps: Vec<NormStep>,
     pre_tok: MetaspacePreTok,
@@ -496,7 +495,6 @@ impl MetaspaceBpe {
         let raw_has_nl = raw_entries
             .iter()
             .any(|(lit, fl)| lit.contains('\n') || fl.lstrip || fl.rstrip);
-        #[cfg(feature = "parallel")]
         let raw_has_sp = raw_entries
             .iter()
             .any(|(lit, fl)| lit.contains(' ') || lit.contains('▁') || fl.lstrip || fl.rstrip);
@@ -546,7 +544,6 @@ impl MetaspaceBpe {
             None
         };
         let added_no_nl = !raw_has_nl && !norm_other_has_nl;
-        #[cfg(feature = "parallel")]
         let added_no_space = !raw_has_sp && added_norm_sp_runs == 0;
 
         // 4. Single-char vocab lookup + optional <0xXX> byte fallback table.
@@ -692,7 +689,6 @@ impl MetaspaceBpe {
                 0
             },
             added_no_nl,
-            #[cfg(feature = "parallel")]
             added_no_space,
             norm_steps,
             pre_tok,
@@ -884,17 +880,30 @@ impl MetaspaceBpe {
         self.simple_replace_space && self.nl_safe_split && self.added_no_nl
     }
 
+    pub(crate) fn stream_space_cross_prev(&self) -> Option<&[bool; 256]> {
+        (self.is_nl_safe_split() && self.added_no_space).then_some(&self.sp_cross_prev)
+    }
+
     /// Return exact contiguous UTF-8 source byte spans for each token when the tokenizer
     /// uses identity space-replacement (`simple_replace_space`: Gemma 4, Amazon Ergo,
     /// Nemotron-3.5, Breeze-TTS, SOV-Transcribe).
     pub(crate) fn token_spans(&self, text: &str) -> Option<Vec<std::ops::Range<usize>>> {
+        let mut out = Vec::with_capacity(text.len() / 3 + 4);
+        self.token_spans_into(text, &mut out).then_some(out)
+    }
+
+    pub(crate) fn token_spans_into(
+        &self,
+        text: &str,
+        out: &mut Vec<std::ops::Range<usize>>,
+    ) -> bool {
+        out.clear();
         if !self.simple_replace_space || !self.char_ids.contains_key(&'▁') {
-            return None;
+            return false;
         }
         if text.is_empty() {
-            return Some(Vec::new());
+            return true;
         }
-        let mut out = Vec::with_capacity(text.len() / 3 + 4);
         let emit_plain = |base: usize, segment: &str, out: &mut Vec<std::ops::Range<usize>>| {
             visit_special_runs(
                 segment,
@@ -937,14 +946,14 @@ impl MetaspaceBpe {
                 if is_added {
                     out.push(start..end);
                 } else {
-                    emit_segment(start, &text[start..end], &mut out);
+                    emit_segment(start, &text[start..end], out);
                 }
                 true
             });
         } else {
-            emit_segment(0, text, &mut out);
+            emit_segment(0, text, out);
         }
-        Some(out)
+        true
     }
 
     fn push_raw_chunk_spans(&self, raw: &str, base: usize, out: &mut Vec<std::ops::Range<usize>>) {

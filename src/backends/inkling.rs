@@ -4,6 +4,7 @@ use crate::{Artifact, Error, backends::bpe};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use fancy_regex::Regex;
 use rustc_hash::FxHashMap;
+use std::sync::OnceLock;
 
 type Rank = u32;
 type Pair = (Rank, Rank);
@@ -15,15 +16,28 @@ pub(crate) struct Encoder {
     prefix: Vec<Option<Rank>>,
     splits: Vec<Pair>,
     merges: FxHashMap<Pair, Rank>,
-    pieces: Regex,
+    pattern: String,
+    pieces: OnceLock<Regex>,
     o200k_fast: bool,
 }
 
 impl Encoder {
+    #[inline]
+    fn pieces_regex(&self) -> &Regex {
+        self.pieces
+            .get_or_init(|| Regex::new(&self.pattern).expect("validated pattern"))
+    }
+
     pub(crate) fn load(bytes: &[u8], pin: &Artifact) -> Result<Self, Error> {
         let bad = || Error::Artifact("invalid H200K vocabulary".into());
         let size = pin.ordinary_vocab_size.ok_or_else(bad)? as usize;
         let pattern = pin.pattern.as_deref().ok_or_else(bad)?;
+        let o200k_fast = pattern == bpe::O200K_BASE_PAT_STR;
+        let pieces = OnceLock::new();
+        if !o200k_fast {
+            let compiled = Regex::new(pattern).map_err(|e| Error::Artifact(e.to_string()))?;
+            let _ = pieces.set(compiled);
+        }
         let mut encoder = Self {
             ranks: FxHashMap::default(),
             lengths: Vec::with_capacity(size),
@@ -31,8 +45,9 @@ impl Encoder {
             prefix: Vec::with_capacity(size),
             splits: Vec::with_capacity(size),
             merges: FxHashMap::default(),
-            pieces: Regex::new(pattern).map_err(|e| Error::Artifact(e.to_string()))?,
-            o200k_fast: pattern == bpe::O200K_BASE_PAT_STR,
+            pattern: pattern.to_owned(),
+            pieces,
+            o200k_fast,
         };
         let data = std::str::from_utf8(bytes).map_err(|_| bad())?;
         // The file appends control tokens after its ordinary vocabulary.
@@ -227,7 +242,7 @@ impl Encoder {
                 {
                     Some(end) => end,
                     None => self
-                        .pieces
+                        .pieces_regex()
                         .find_from_pos(text, pos)
                         .map_err(|e| Error::Tokenization(e.to_string()))?
                         .filter(|m| m.start() == pos)
@@ -238,7 +253,7 @@ impl Encoder {
             }
             return Ok(total);
         }
-        for part in self.pieces.find_iter(text) {
+        for part in self.pieces_regex().find_iter(text) {
             let part = part.map_err(|e| Error::Tokenization(e.to_string()))?;
             total += self.piece_count(part.as_str().as_bytes())? as u64;
         }

@@ -780,18 +780,14 @@ fn count_mistral(
         }
     }
     if !request.tools.is_empty() {
-        let serialized =
-            serde_json::to_string(&request.tools).map_err(|e| Error::Invalid(e.to_string()))?;
-        let tool_tokens = crate::request::memoized_count(
-            counter,
-            "mistral_tools",
-            serialized.as_bytes(),
-            || {
+        let tool_tokens =
+            crate::request::memoized_count_serde(counter, "mistral_tools", &request.tools, || {
+                let serialized = serde_json::to_string(&request.tools)
+                    .map_err(|e| Error::Invalid(e.to_string()))?;
                 let mut total = 2u64;
                 add_tokens(&mut total, counter.text_tokens(&serialized)?)?;
                 Ok(total)
-            },
-        )?;
+            })?;
         add_tokens(&mut breakdown.tools, tool_tokens)?;
     }
     if let Some(schema) = &request.response_format {

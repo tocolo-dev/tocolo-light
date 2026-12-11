@@ -8,6 +8,7 @@ use fancy_regex::Regex;
 use rustc_hash::FxHashMap;
 #[cfg(feature = "bundled-openai")]
 use std::sync::LazyLock;
+use std::sync::OnceLock;
 use std::{cmp::Reverse, collections::BinaryHeap};
 use unicode_general_category::{GeneralCategory, get_general_category};
 
@@ -334,12 +335,19 @@ impl AsciiFastPath {
 /// Core BPE tokenizer with exact OpenAI `tiktoken` merge semantics.
 pub(crate) struct CoreBPE {
     table: RankTable,
-    regex: Regex,
+    pattern: String,
+    regex: OnceLock<Regex>,
     special_regex: Option<regex::Regex>,
     fast_ascii: AsciiFastPath,
 }
 
 impl CoreBPE {
+    #[inline]
+    fn regex(&self) -> &Regex {
+        self.regex
+            .get_or_init(|| compile_bounded_fancy_regex(&self.pattern).expect("validated pattern"))
+    }
+
     pub(crate) fn detect_fast_path(pattern: &str) -> AsciiFastPath {
         match pattern {
             O200K_BASE_PAT_STR => AsciiFastPath::SplitCase {
@@ -399,15 +407,23 @@ impl CoreBPE {
         specials: std::collections::HashMap<String, Rank>,
         pattern: &str,
     ) -> Result<Self, Error> {
-        let regex = compile_bounded_fancy_regex(pattern)?;
+        let fast_ascii = Self::detect_fast_path(pattern);
+        let regex = OnceLock::new();
+        // Custom/unknown patterns must still be validated eagerly at load time; verified built-in
+        // fast-path patterns compile `fancy_regex` lazily only if a rare fallback is hit.
+        if matches!(fast_ascii, AsciiFastPath::None) {
+            let compiled = compile_bounded_fancy_regex(pattern)?;
+            let _ = regex.set(compiled);
+        }
         let special_regex = build_special_regex(&specials)?;
         let table =
             RankTable::from_entries(ranks.len(), ranks.iter().map(|(k, &v)| (k.as_slice(), v)))?;
         Ok(Self {
             table,
+            pattern: pattern.to_owned(),
             regex,
             special_regex,
-            fast_ascii: Self::detect_fast_path(pattern),
+            fast_ascii,
         })
     }
 
@@ -440,22 +456,36 @@ impl CoreBPE {
             entries.push((&raw[pos..pos + len], rank as Rank));
             pos += len;
         }
-        let regex = compile_bounded_fancy_regex(pattern)?;
+        let fast_ascii = Self::detect_fast_path(pattern);
+        let regex = OnceLock::new();
+        if matches!(fast_ascii, AsciiFastPath::None) {
+            let compiled = compile_bounded_fancy_regex(pattern)?;
+            let _ = regex.set(compiled);
+        }
         let specials_map: std::collections::HashMap<String, Rank> =
             specials.iter().map(|&(k, v)| (k.to_owned(), v)).collect();
         let special_regex = build_special_regex(&specials_map)?;
         let table = RankTable::from_entries(count, entries.into_iter())?;
         Ok(Self {
             table,
+            pattern: pattern.to_owned(),
             regex,
             special_regex,
-            fast_ascii: Self::detect_fast_path(pattern),
+            fast_ascii,
         })
     }
 
     #[inline]
     pub(crate) fn is_nl_safe(&self) -> bool {
         self.fast_ascii.is_nl_safe()
+    }
+
+    #[inline]
+    pub(crate) fn is_inline_safe(&self) -> bool {
+        matches!(
+            self.fast_ascii,
+            AsciiFastPath::SplitCase { .. } | AsciiFastPath::LeadingContraction { .. }
+        )
     }
 
     /// Count ordinary text tokens (ignoring special tokens) with zero heap allocations on hot paths.
@@ -477,7 +507,7 @@ impl CoreBPE {
         self.count_ordinary_serial(text)
     }
 
-    fn count_ordinary_serial(&self, text: &str) -> usize {
+    pub(crate) fn count_ordinary_serial(&self, text: &str) -> usize {
         if text.is_empty() {
             return 0;
         }
@@ -542,7 +572,7 @@ impl CoreBPE {
                 pos = next;
                 continue;
             }
-            match self.regex.find_from_pos(text, pos) {
+            match self.regex().find_from_pos(text, pos) {
                 Ok(Some(m)) => {
                     let start = m.start();
                     let end = m.end();
@@ -605,7 +635,7 @@ impl CoreBPE {
                     None if backtrack_errors >= MAX_REGEX_BACKTRACK_ERRORS => {
                         text.ceil_char_boundary(pos + 1)
                     }
-                    None => match self.regex.find_from_pos(text, pos) {
+                    None => match self.regex().find_from_pos(text, pos) {
                         Ok(Some(m)) => {
                             if m.start() > pos {
                                 pos = m.start();
@@ -748,7 +778,7 @@ impl CoreBPE {
                 pos = next;
                 continue;
             }
-            match self.regex.find_from_pos(text, pos) {
+            match self.regex().find_from_pos(text, pos) {
                 Ok(Some(m)) => {
                     let start = m.start();
                     let end = m.end();
@@ -810,7 +840,7 @@ impl CoreBPE {
                     None if backtrack_errors >= MAX_REGEX_BACKTRACK_ERRORS => {
                         text.ceil_char_boundary(pos + 1)
                     }
-                    None => match self.regex.find_from_pos(text, pos) {
+                    None => match self.regex().find_from_pos(text, pos) {
                         Ok(Some(m)) => {
                             if m.start() > pos {
                                 pos = m.start();
@@ -853,16 +883,24 @@ impl CoreBPE {
             return Vec::new();
         }
         let mut out = Vec::with_capacity(text.len() / 3 + 4);
+        self.token_spans_into(text, &mut out);
+        out
+    }
+
+    pub(crate) fn token_spans_into(&self, text: &str, out: &mut Vec<std::ops::Range<usize>>) {
+        out.clear();
+        if text.is_empty() {
+            return;
+        }
         self.for_each_piece(text, |start, end| {
             let piece = &text.as_bytes()[start..end];
             if self.table.is_single_token_fast(piece) {
                 out.push(start..end);
             } else {
-                self.merge_spans(start, piece, &mut out);
+                self.merge_spans(start, piece, out);
             }
             true
         });
-        out
     }
 
     /// Single-pass prefix hint for `budget` tokens: stops scanning as soon as cumulative
@@ -1000,7 +1038,7 @@ impl CoreBPE {
                         pos = next;
                         continue;
                     }
-                    match self.regex.find_from_pos(text, pos) {
+                    match self.regex().find_from_pos(text, pos) {
                         Ok(Some(m)) => {
                             let start = m.start();
                             let end = m.end();
@@ -1057,7 +1095,7 @@ impl CoreBPE {
                     None if backtrack_errors >= MAX_REGEX_BACKTRACK_ERRORS => {
                         text.ceil_char_boundary(pos + 1)
                     }
-                    None => match self.regex.find_from_pos(text, pos) {
+                    None => match self.regex().find_from_pos(text, pos) {
                         Ok(Some(m)) => {
                             if m.start() > pos {
                                 pos = m.start();
@@ -1085,6 +1123,53 @@ impl CoreBPE {
         }
         if piece.len() == 1 {
             out.push(base..base + 1);
+            return;
+        }
+        if piece.len() < 63 {
+            let mut parts = [(0usize, Rank::MAX); 64];
+            let mut len = piece.len() + 1;
+            let mut min_rank = (Rank::MAX, usize::MAX);
+            for i in 0..piece.len() - 1 {
+                let rank = self.table.get(&piece[i..i + 2]).unwrap_or(Rank::MAX);
+                if rank < min_rank.0 {
+                    min_rank = (rank, i);
+                }
+                parts[i] = (i, rank);
+            }
+            parts[piece.len() - 1] = (piece.len() - 1, Rank::MAX);
+            parts[piece.len()] = (piece.len(), Rank::MAX);
+
+            while min_rank.0 != Rank::MAX {
+                let i = min_rank.1;
+                if i > 0 {
+                    parts[i - 1].1 = if i + 2 < len {
+                        self.table
+                            .get(&piece[parts[i - 1].0..parts[i + 2].0])
+                            .unwrap_or(Rank::MAX)
+                    } else {
+                        Rank::MAX
+                    };
+                }
+                parts[i].1 = if i + 3 < len {
+                    self.table
+                        .get(&piece[parts[i].0..parts[i + 3].0])
+                        .unwrap_or(Rank::MAX)
+                } else {
+                    Rank::MAX
+                };
+                parts.copy_within(i + 2..len, i + 1);
+                len -= 1;
+
+                min_rank = (Rank::MAX, usize::MAX);
+                for (j, &(_, rank)) in parts[..len - 1].iter().enumerate() {
+                    if rank < min_rank.0 {
+                        min_rank = (rank, j);
+                    }
+                }
+            }
+            for w in parts[..len].windows(2) {
+                out.push(base + w[0].0..base + w[1].0);
+            }
             return;
         }
         let parts = self.merge_parts_vec(piece);

@@ -39,7 +39,6 @@ pub(crate) fn count(text: &str, config: FamilyConfig, vocabulary: &Vocabulary) -
                     }
                     let norm = normalize(chunk);
                     let trailing_nl = norm.bytes().rev().take_while(|&b| b == b'\n').count();
-                    let mut counter = Counter::new(vocabulary);
                     let (cfg, hs) = if i == 0 {
                         (first_config, head_space)
                     } else {
@@ -52,7 +51,7 @@ pub(crate) fn count(text: &str, config: FamilyConfig, vocabulary: &Vocabulary) -
                             false,
                         )
                     };
-                    emit_normalized(&norm, cfg, hs, &mut counter);
+                    let dfa_tokens = emit_and_count(&norm, cfg, hs, vocabulary);
                     let tail_cost = if i == last_idx {
                         frame_tail_cost(trailing_nl)
                     } else if trailing_nl > 0 {
@@ -60,21 +59,20 @@ pub(crate) fn count(text: &str, config: FamilyConfig, vocabulary: &Vocabulary) -
                     } else {
                         0
                     };
-                    counter.dfa.token_count() + tail_cost as u64
+                    dfa_tokens + tail_cost as u64
                 })
                 .sum();
         }
     }
     let prepared = prepare(text, config);
     let trailing_newlines = prepared.trailing_newlines;
-    let mut counter = Counter::new(vocabulary);
-    emit_normalized(
+    let dfa_tokens = emit_and_count(
         &prepared.normalized,
         config,
         raw_head_space(text),
-        &mut counter,
+        vocabulary,
     );
-    counter.dfa.token_count() + frame_tail_cost(trailing_newlines) as u64
+    dfa_tokens + frame_tail_cost(trailing_newlines) as u64
 }
 
 /// Return true when `pos` sits immediately after a `<printable-ascii>\n` boundary followed by
@@ -110,14 +108,13 @@ pub(crate) fn count_interior(text: &str, config: FamilyConfig, vocabulary: &Voca
     };
     let norm = normalize(text);
     let trailing_nl = norm.bytes().rev().take_while(|&b| b == b'\n').count();
-    let mut counter = Counter::new(vocabulary);
-    emit_normalized(&norm, inner_config, false, &mut counter);
+    let dfa_tokens = emit_and_count(&norm, inner_config, false, vocabulary);
     let tail_cost = if trailing_nl > 0 {
         whitespace_cost(b'\n', trailing_nl)
     } else {
         0
     };
-    counter.dfa.token_count() + tail_cost as u64
+    dfa_tokens + tail_cost as u64
 }
 
 /// Count one segment of a seam-split stream or parallel partition with exact head/tail framing.
@@ -150,7 +147,6 @@ pub(crate) fn count_stream_chunk(
     };
     let norm = normalize(stripped);
     let trailing_nl = norm.bytes().rev().take_while(|&b| b == b'\n').count();
-    let mut counter = Counter::new(vocabulary);
     let (cfg, hs) = if is_first {
         (
             FamilyConfig {
@@ -169,7 +165,7 @@ pub(crate) fn count_stream_chunk(
             false,
         )
     };
-    emit_normalized(&norm, cfg, hs, &mut counter);
+    let dfa_tokens = emit_and_count(&norm, cfg, hs, vocabulary);
     let tail_cost = if is_last {
         frame_tail_cost(trailing_nl)
     } else if trailing_nl > 0 {
@@ -177,7 +173,7 @@ pub(crate) fn count_stream_chunk(
     } else {
         0
     };
-    counter.dfa.token_count() + tail_cost as u64
+    dfa_tokens + tail_cost as u64
 }
 
 /// Find zero-crossing `<printable-ascii>\n[ ]*<printable-ascii>` seams where Claude's DFA,
@@ -196,24 +192,44 @@ fn find_safe_claude_splits(text: &str, min_chunk_bytes: usize) -> Vec<usize> {
     })
 }
 
-// Direct-mapped word cache, scoped to one normalized document.
+// Direct-mapped word cache, scoped to one normalized document >= 2 KiB.
+// Short inputs and 1 KiB sampling windows skip the 24 KiB stack array zeroing completely.
 const CACHE_SLOTS: usize = 1024;
+const CACHE_THRESHOLD_BYTES: usize = 2048;
 
-struct Counter<'a, 'v> {
+#[inline]
+fn emit_and_count(
+    norm: &str,
+    config: FamilyConfig,
+    raw_head_space: bool,
+    vocabulary: &Vocabulary,
+) -> u64 {
+    if norm.len() >= CACHE_THRESHOLD_BYTES {
+        let mut counter = Counter::<CACHE_SLOTS>::new(vocabulary);
+        emit_normalized(norm, config, raw_head_space, &mut counter);
+        counter.dfa.token_count()
+    } else {
+        let mut counter = Counter::<0>::new(vocabulary);
+        emit_normalized(norm, config, raw_head_space, &mut counter);
+        counter.dfa.token_count()
+    }
+}
+
+struct Counter<'a, 'v, const SLOTS: usize> {
     dfa: DfaCounter<'v>,
     // Checkpoint after EOW, before space + SHIFT*. A following BOW absorbs that
     // space; restoring the state also restores the exact segmentation cost.
     space: Option<(State, i64, usize)>,
-    cache: [Option<(&'a str, u64)>; CACHE_SLOTS],
+    cache: [Option<(&'a str, u64)>; SLOTS],
     after_eow: bool,
 }
 
-impl<'v> Counter<'_, 'v> {
+impl<'v, const SLOTS: usize> Counter<'_, 'v, SLOTS> {
     fn new(vocabulary: &'v Vocabulary) -> Self {
         Self {
             dfa: DfaCounter::new(vocabulary),
             space: None,
-            cache: [None; CACHE_SLOTS],
+            cache: [None; SLOTS],
             after_eow: false,
         }
     }
@@ -250,7 +266,7 @@ impl<'v> Counter<'_, 'v> {
     }
 }
 
-impl<'a> Output<'a> for Counter<'a, '_> {
+impl<'a, const SLOTS: usize> Output<'a> for Counter<'a, '_, SLOTS> {
     fn push(&mut self, ch: char) {
         if ch == SHIFT {
             if let Some((_, _, shifts)) = &mut self.space {
@@ -327,17 +343,21 @@ impl<'a> Output<'a> for Counter<'a, '_> {
             self.after_eow = true;
             return;
         }
-        let mut hash = FxHasher::default();
-        hash.write(body.as_bytes());
-        let slot = hash.finish() as usize % CACHE_SLOTS;
-        let cost = if let Some((key, cost)) = self.cache[slot]
-            && key == body
-        {
-            cost
+        let cost = if SLOTS == 0 {
+            word_cost(body, self.dfa.vocabulary)
         } else {
-            let cost = word_cost(body, self.dfa.vocabulary);
-            self.cache[slot] = Some((body, cost));
-            cost
+            let mut hash = FxHasher::default();
+            hash.write(body.as_bytes());
+            let slot = (hash.finish() as usize) & (SLOTS - 1);
+            if let Some((key, cost)) = self.cache[slot]
+                && key == body
+            {
+                cost
+            } else {
+                let cost = word_cost(body, self.dfa.vocabulary);
+                self.cache[slot] = Some((body, cost));
+                cost
+            }
         };
         // No vocabulary piece crosses a BOW except its own leading SHIFT, and
         // EOW only occurs at piece ends. Thus this whole marked word is an
@@ -565,7 +585,7 @@ mod tests {
                 } else {
                     let norm = normalize(chunk);
                     let trailing_nl = norm.bytes().rev().take_while(|&b| b == b'\n').count();
-                    let mut counter = Counter::new(vocabulary);
+                    let mut counter = Counter::<CACHE_SLOTS>::new(vocabulary);
                     let (cfg, hs) = if i == 0 {
                         (first_config, head_space)
                     } else {

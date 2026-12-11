@@ -116,7 +116,7 @@ pub(crate) fn kimi_count(bpe: &CoreBPE, text: &str) -> usize {
         use rayon::prelude::*;
         return ranges
             .into_par_iter()
-            .map(|(s, e)| bpe.count_ordinary(&text[s..e]))
+            .map(|(s, e)| bpe.count_ordinary_serial(&text[s..e]))
             .sum();
     }
     ranges

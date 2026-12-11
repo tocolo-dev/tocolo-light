@@ -1051,7 +1051,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 .into_iter()
                 .map(|r| [r.start, r.end])
                 .collect();
-            serde_json::to_value(spans)?
+            println!("{}", serde_json::to_string(&spans)?);
+            return Ok(());
         }
         Command::SpeechRequest {
             model,
@@ -1321,34 +1322,33 @@ impl JsonlRowCount {
 
 fn count_jsonl_payload(
     counter: &Counter,
-    value: &Value,
+    mut value: Value,
     override_model: bool,
 ) -> Result<JsonlRowCount, lexcount::Error> {
-    // Support OpenAI (`body`), Anthropic (`params`), and Gemini (`request`) Batch API envelopes.
-    let raw_payload = value
-        .get("body")
-        .filter(|v| v.is_object())
-        .or_else(|| value.get("params").filter(|v| v.is_object()))
-        .or_else(|| value.get("request").filter(|v| v.is_object()))
-        .unwrap_or(value);
-    let owned_payload;
-    let payload = if override_model && raw_payload.get("model").is_some() {
-        let mut cloned = raw_payload.clone();
-        if let Some(obj) = cloned.as_object_mut() {
-            obj.remove("model");
-        }
-        owned_payload = cloned;
-        &owned_payload
-    } else {
-        raw_payload
-    };
-
-    // Handle `/v1/embeddings` batch envelopes or embedding models without adding Responses framing.
+    // Detect `/v1/embeddings` envelope before moving the nested body out.
     let is_embeddings_row = value
         .get("url")
         .and_then(|v| v.as_str())
         .is_some_and(|u| u.ends_with("/embeddings"))
         || counter.model().task == "embedding";
+
+    // Support OpenAI (`body`), Anthropic (`params`), and Gemini (`request`) Batch API envelopes
+    // by moving the nested object out without deep-cloning large payloads.
+    let mut payload = if let Some(obj) = value.as_object_mut() {
+        let key = ["body", "params", "request"]
+            .into_iter()
+            .find(|&k| obj.get(k).is_some_and(Value::is_object));
+        match key.and_then(|k| obj.remove(k)) {
+            Some(inner) => inner,
+            None => value,
+        }
+    } else {
+        value
+    };
+    if override_model && let Some(obj) = payload.as_object_mut() {
+        obj.remove("model");
+    }
+
     if is_embeddings_row
         && payload.get("messages").is_none()
         && payload.get("contents").is_none()
@@ -1366,8 +1366,8 @@ fn count_jsonl_payload(
         return Ok(JsonlRowCount::plain(counter.text_tokens(text)?));
     }
     if payload.get("contents").is_some() {
-        let req: lexcount::GeminiRequest = serde_json::from_value(payload.clone())
-            .map_err(|e| lexcount::Error::Invalid(e.to_string()))?;
+        let req: lexcount::GeminiRequest =
+            serde_json::from_value(payload).map_err(|e| lexcount::Error::Invalid(e.to_string()))?;
         let rc = if counter.model().provider == "google" {
             counter.gemini_request_detailed(&req)?
         } else {
@@ -1376,16 +1376,16 @@ fn count_jsonl_payload(
         return Ok(JsonlRowCount::from_request_count(&rc));
     }
     if payload.get("input").is_some() && payload.get("messages").is_none() {
-        let req: lexcount::ResponsesRequest = serde_json::from_value(payload.clone())
-            .map_err(|e| lexcount::Error::Invalid(e.to_string()))?;
+        let req: lexcount::ResponsesRequest =
+            serde_json::from_value(payload).map_err(|e| lexcount::Error::Invalid(e.to_string()))?;
         return Ok(JsonlRowCount::from_request_count(
             &counter.openai_responses(&req)?,
         ));
     }
     // Check Anthropic Messages before canonical `Request` so Anthropic `tools[*].input_schema` is preserved,
     // including cross-provider `--override-model` migration runs.
-    if (counter.model().provider == "anthropic" || has_anthropic_specific_markers(payload))
-        && !is_canonical_request_shape(payload)
+    if (counter.model().provider == "anthropic" || has_anthropic_specific_markers(&payload))
+        && !is_canonical_request_shape(&payload)
         && let Ok(req) = serde_json::from_value::<lexcount::AnthropicMessages>(payload.clone())
     {
         let rc = if counter.model().backend == lexcount::Backend::Claude {
@@ -1395,7 +1395,7 @@ fn count_jsonl_payload(
         };
         return Ok(JsonlRowCount::from_request_count(&rc));
     }
-    if !has_anthropic_specific_markers(payload)
+    if !has_anthropic_specific_markers(&payload)
         && let Ok(req) = serde_json::from_value::<lexcount::Request>(payload.clone())
         && (!req.messages.is_empty() || req.system.is_some())
     {
@@ -1405,7 +1405,7 @@ fn count_jsonl_payload(
     }
     // If OpenAI Chat roles/tools are present (e.g., `role: "system"` on a Claude model), route to
     // ChatRequest before AnthropicMessages so standard OpenAI JSONL files work across providers.
-    if has_openai_chat_markers(payload)
+    if has_openai_chat_markers(&payload)
         && let Ok(req) = serde_json::from_value::<lexcount::ChatRequest>(payload.clone())
     {
         return Ok(JsonlRowCount::from_request_count(
@@ -1422,7 +1422,7 @@ fn count_jsonl_payload(
         };
         return Ok(JsonlRowCount::from_request_count(&rc));
     }
-    if let Ok(req) = serde_json::from_value::<lexcount::ChatRequest>(payload.clone()) {
+    if let Ok(req) = serde_json::from_value::<lexcount::ChatRequest>(payload) {
         return Ok(JsonlRowCount::from_request_count(
             &counter.chat_detailed(&req)?,
         ));
@@ -1440,7 +1440,7 @@ fn process_jsonl_line(
 ) -> Result<JsonlRowCount, String> {
     let value: Value =
         serde_json::from_str(trimmed).map_err(|e| format!("line {line_no}: invalid JSON: {e}"))?;
-    count_jsonl_payload(counter, &value, override_model).map_err(|e| format!("line {line_no}: {e}"))
+    count_jsonl_payload(counter, value, override_model).map_err(|e| format!("line {line_no}: {e}"))
 }
 
 fn read_bounded_line(
@@ -1458,7 +1458,7 @@ fn read_bounded_line(
             }
             break;
         }
-        if let Some(nl) = avail.iter().position(|&b| b == b'\n') {
+        if let Some(nl) = memchr::memchr(b'\n', avail) {
             let take = nl + 1;
             total = total.saturating_add(take);
             if total > max_bytes {
@@ -1482,9 +1482,11 @@ fn read_bounded_line(
         buf.extend_from_slice(avail);
         reader.consume(n);
     }
-    String::from_utf8(std::mem::take(buf))
-        .map(Some)
-        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
+    // Validate UTF-8 in place and copy the trimmed string so `buf` retains its allocation across lines.
+    let line = std::str::from_utf8(buf)
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?
+        .to_owned();
+    Ok(Some(line))
 }
 
 fn run_batch_jsonl(
