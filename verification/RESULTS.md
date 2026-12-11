@@ -1,6 +1,6 @@
 # Lexcount release verification, December 11, 2026
 
-**Hold the release.** The candidate's Ruby gem installs on its declared Ruby 4 target, then fails on import because Fiddle is missing. Supplying Fiddle 1.1.8 separately lets the identical gem pass every shared contract. The fix belongs in the gem's runtime dependency declaration and a clean-install retest. [Issue and reproduction](ISSUES.md)
+**Historical decision for this candidate only.** The release was held. The candidate's Ruby gem installs on its declared Ruby 4 target, then fails on import because Fiddle is missing. Supplying Fiddle 1.1.8 separately lets the identical gem pass every shared contract. The subsequent integration corrected the gem metadata and clean install. The evidence below describes the original failure. [Issue and reproduction](ISSUES.md)
 
 The candidate includes the committed application changes through `73e01b3`. All tests below ran locally using public references. The full per-identifier results, observations, package hashes and findings are available in the [compressed release receipt](results/2026-12-11-release.json.gz). The [supplemental results](results/2026-12-11-platforms.json) cover actual Linux packages, Chromium, SwiftPM, the Windows cross-check, the minimal CI profile and upstream drift.
 

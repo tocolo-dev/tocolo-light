@@ -8,7 +8,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from common import FIXTURES, ROOT, expect, outcome, read, require, sha
+from common import FIXTURES, ROOT, expect, operation_cases, outcome, read, require, sha
 
 BRIDGES = ROOT / "verification/bindings"
 
@@ -127,7 +127,7 @@ def case_result(bridge, case, cache, directory, env, *, wasm=None):
 
 
 def run(cache):
-    cases = read(FIXTURES / "contracts/operations.json")
+    cases = operation_cases()
     ids = {m["id"]: m for m in read(ROOT / "data/models.json")}
     pins = read(ROOT / "data/artifacts.json")
     env = {
@@ -228,20 +228,25 @@ def run(cache):
         shutil.copytree(ROOT / "bindings/include", includes)
         shutil.copy(ROOT / "bindings/cpp/lexcount.hpp", includes)
 
-        def compiled(name, compiler, flags, src):
-            binary = directory / name
-            execute(
-                [compiler, *flags, "-I", includes, src, *link, "-o", binary],
-                directory,
-                env,
-            )
+        def compiled(name, compiler, flags, src, smoke=None, linker=link):
+            def build(source, binary):
+                execute(
+                    [compiler, *flags, "-I", includes, source, *linker, "-o", binary],
+                    directory,
+                    env,
+                )
+
+            if smoke:
+                test = directory / ("test-" + name)
+                build(ROOT / "tests" / smoke, test)
+                execute([test], directory, env, offline=True)
+            binary = directory / (name + "-consumer")
+            build(BRIDGES / src, binary)
             return {"library_sha256": sha(native), "cases": suite(name, [binary])}
 
-        results["c"] = outcome(
-            lambda: compiled("c", "cc", ["-std=c11"], BRIDGES / "c.c")
-        )
+        results["c"] = outcome(lambda: compiled("c", "cc", ["-std=c11"], "c.c"))
         results["cpp"] = outcome(
-            lambda: compiled("cpp", "c++", ["-std=c++17"], BRIDGES / "cpp.cpp")
+            lambda: compiled("cpp", "c++", ["-std=c++17"], "cpp.cpp", "native_cpp.cpp")
         )
 
         def go():
@@ -276,6 +281,16 @@ def run(cache):
                 GEM_PATH=str(directory / "gems"),
                 LEXCOUNT_LIBRARY=str(native),
             )
+            # Make the pinned dependency available to the offline resolver.
+            # Install only the candidate gem so missing dependency metadata fails.
+            pin = next(
+                p
+                for p in read(ROOT / "verification/references.json")
+                if p["file"].startswith("fiddle-")
+            )
+            fiddle = cache.parent / "references" / pin["file"]
+            expect(sha(fiddle), pin["sha256"])
+            shutil.copy2(fiddle, directory)
             execute(
                 [
                     "gem",
@@ -290,55 +305,22 @@ def run(cache):
                 custom,
                 offline=True,
             )
-            load = outcome(
-                lambda: (
-                    execute(
-                        ["ruby", "-e", 'require "lexcount"'],
-                        directory,
-                        custom,
-                        offline=True,
-                    )
-                    and None
-                )
+            execute(
+                [
+                    "ruby",
+                    "-e",
+                    'require "lexcount"; deps = Gem.loaded_specs.fetch("lexcount").runtime_dependencies; '
+                    'abort "undeclared fiddle" unless deps.any? { |d| d.name == "fiddle" }',
+                ],
+                directory,
+                custom,
+                offline=True,
             )
-            result = {"digest": sha(package), "clean_import": load}
-            if load["status"] == "passed":
-                result["cases"] = suite("ruby", ["ruby", BRIDGES / "ruby.rb"], custom)
-            else:
-                # Diagnose a missing Ruby 4 dependency while retaining the failing release verdict.
-                result["status"] = "failed"
-                result["error"] = load["error"]
-                control = cache.parent / "references/fiddle-1.1.8.gem"
-
-                def control_cases():
-                    expect(
-                        sha(control),
-                        "7fa8ee3627271497f3add5503acdbc3f40b32f610fc1cf49634f083ef3f32eee",
-                    )
-                    execute(
-                        [
-                            "gem",
-                            "install",
-                            "--local",
-                            "--no-document",
-                            "--install-dir",
-                            custom["GEM_HOME"],
-                            control,
-                        ],
-                        directory,
-                        custom,
-                        offline=True,
-                    )
-                    return {
-                        "cases": suite(
-                            "ruby with explicit Fiddle",
-                            ["ruby", BRIDGES / "ruby.rb"],
-                            custom,
-                        )
-                    }
-
-                result["explicit_fiddle_control"] = outcome(control_cases)
-            return result
+            return {
+                "digest": sha(package),
+                "clean_import": {"status": "passed"},
+                "cases": suite("ruby", ["ruby", BRIDGES / "ruby.rb"], custom),
+            }
 
         results["ruby"] = outcome(ruby)
 
@@ -365,16 +347,13 @@ def run(cache):
                 directory,
                 env,
             )
-            app = directory / "swift-consumer"
-            execute(
+            return compiled(
+                "swift",
+                "swiftc",
+                ["-O", "-I", directory, "-I", shim],
+                "swift.swift",
+                "native_swift.swift",
                 [
-                    "swiftc",
-                    "-O",
-                    "-I",
-                    directory,
-                    "-I",
-                    shim,
-                    BRIDGES / "swift.swift",
                     "-L",
                     directory,
                     "-lLexcountSwift",
@@ -387,13 +366,8 @@ def run(cache):
                     "-rpath",
                     "-Xlinker",
                     lib,
-                    "-o",
-                    app,
                 ],
-                directory,
-                env,
             )
-            return {"cases": suite("swift", [app])}
 
         results["swift"] = outcome(swift)
     return results

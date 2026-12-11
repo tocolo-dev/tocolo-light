@@ -64,3 +64,29 @@ def rejects(operation, fragment):
         )
     else:
         raise AssertionError(f"expected error containing {fragment!r}")
+
+
+def operation_cases():
+    """Use the native binding fixtures as the canonical text, image and audio cases."""
+    bindings = read(FIXTURES / "binding_contract.json")
+    cases = read(FIXTURES / "contracts/operations.json")
+    for group, op, fields in [
+        ("text_cases", "text", ("text",)),
+        ("vision_cases", "image", ("width", "height", "detail")),
+        ("audio_cases", "audio", ("frames", "sample_rate", "direction")),
+    ]:
+        for row in bindings[group]:
+            cases.append(
+                {
+                    "id": row["id"],
+                    "model": row["model"],
+                    "payload": {"op": op, **{k: row[k] for k in fields}},
+                    "expected": {
+                        k: row[k]
+                        for k in ("tokens", "unit", "quality", "method")
+                        if k in row
+                    },
+                }
+            )
+    require(len({c["id"] for c in cases}) == len(cases), "duplicate contract ID")
+    return cases

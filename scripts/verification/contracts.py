@@ -12,8 +12,18 @@ from unittest.mock import patch
 import tiktoken
 from lexcount import Counter, CounterPool, model_info, models
 from tokenizers import Tokenizer
-from common import FIXTURES, ROOT, expect, outcome, read, rejects, require, sha
-from oracles import corpus, shrink
+from common import (
+    FIXTURES,
+    ROOT,
+    expect,
+    operation_cases,
+    outcome,
+    read,
+    rejects,
+    require,
+    sha,
+)
+from oracles import budget_relations, corpus
 
 BGE = "BAAI/bge-large-en-v1.5"
 PINS = read(ROOT / "data/artifacts.json")
@@ -89,23 +99,7 @@ def admission():
 def relations(cache, model):
     texts = corpus()
     with Counter(model, cache=str(cache)) as counter:
-        expect(counter.text_batch(texts), [counter.text(s)["tokens"] for s in texts])
-
-        def fails_fit(s):
-            if not s:
-                return False
-            budget = max(1, counter.text(s)["tokens"])
-            return not (
-                counter.fits(s, budget)
-                and counter.truncate(s, budget) == s
-                and counter.chunks(s, budget) == [s]
-            )
-
-        for text in texts:
-            if fails_fit(text):
-                raise AssertionError(
-                    f"fitting input was lost: {shrink(text, fails_fit)!r}"
-                )
+        budgets = budget_relations(counter)
         for text in texts[:72]:
             with counter.stream() as stream:
                 for byte in text.encode("utf-8"):
@@ -120,8 +114,7 @@ def relations(cache, model):
                 "over-budget chunk",
             )
     return {
-        "fit_cases": len(texts) - 1,
-        "batch_cases": len(texts),
+        **budgets,
         "stream_partitions": 72,
         "chunk_reassembly": 3,
     }
@@ -263,8 +256,7 @@ def catalog_routes():
 
 def run(cache, refs):
     results = {
-        case["id"]: outcome(lambda: replay(case, cache))
-        for case in read(FIXTURES / "contracts/operations.json")
+        case["id"]: outcome(lambda: replay(case, cache)) for case in operation_cases()
     }
     for name, fn in [
         ("catalog.routes", catalog_routes),
@@ -276,4 +268,12 @@ def run(cache, refs):
         results[name] = outcome(fn)
     for model in [BGE, "gpt-4o", "gemini-2.5-pro", "Qwen/Qwen3-8B", "claude-opus-5-5"]:
         results["relations." + model] = outcome(lambda: relations(cache, model))
+
+    def dashscope():
+        # A missing asset would silently test the fallback instead.
+        with Counter("qwen-max", cache=str(cache)) as c:
+            expect(c.text("<|endoftext|>")["tokens"], 1)
+            return budget_relations(c)
+
+    results["relations.qwen-max"] = outcome(dashscope)
     return results

@@ -1,6 +1,6 @@
 # Release verification
 
-The December 11 candidate gate is blocked on a clean Ruby 4 import. The report identifies the exact Git revision, model coverage and platforms exercised. [Candidate results](../verification/RESULTS.md) · [Running the suite](../verification/README.md) · [Open issues and improvements](../verification/ISSUES.md)
+The original December 11 run identified a missing Ruby dependency. The gem now declares Fiddle, and the package suite tests dependency resolution in a clean installation. Each run records its source revision, coverage and consumer results. [Original results](../verification/RESULTS.md) · [Running the suite](../verification/README.md) · [Open issues and improvements](../verification/ISSUES.md)
 
 ## 2.0.0
 

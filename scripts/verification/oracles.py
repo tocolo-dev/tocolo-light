@@ -1,6 +1,7 @@
 """Independent raw-token references, with explicit evidence types for reconstructed engines."""
 
 import random
+import unicodedata
 from functools import lru_cache
 
 import sentencepiece as spm
@@ -62,6 +63,76 @@ def shrink(text, differs):
                 start += width
         width //= 2
     return text
+
+
+@lru_cache
+def budget_corpus():
+    # Exercise normalization across piece boundaries separately from the frozen
+    # oracle corpus so changes here do not alter historical accuracy scores.
+    accents = [unicodedata.normalize("NFD", chr(i)) for i in range(192, 384)]
+    edges = [
+        "\u1100\u1161",
+        "\u1100\u1161\u11a8",
+        "\u03b9\u0308\u0301",
+        "\u304b\u3099",
+        "\u093c",
+        "\u212b",
+        "\u0344",
+        "\u0301\u0323",
+        "\u0958",
+        "\ufeff",
+        "a\u0300\u0323",
+        "\u200b",
+        "\ue000",
+        "\u00a0",
+        "\r\n",
+        "e\u0301\u0301",
+        "\u200d",
+        "\u200c",
+        "\x00",
+        "  ",
+        "\u00ad",
+        "\u0301",
+        "1\u0301",
+        " A\u0300",
+        " a\u0301",
+        "a\u0301b",
+        "<|endoftext|>",
+        "<|endoftext|> hi",
+        "<|im_start|>",
+        "<|im_end|>",
+        "<|endoftext|>" * 2,
+        "hi <|im_start|>",
+        "a<|endoftext|>b",
+    ]
+    return list(dict.fromkeys(corpus() + [s for s in accents if len(s) > 1] + edges))
+
+
+def budget_relations(counter):
+    """Use the model's own full count, including on routes that return estimates."""
+    texts = budget_corpus()
+    comparisons = 0
+
+    def mismatch(s, n):
+        for budget in sorted({max(0, n - 1), n, n + 1}):
+            if counter.fits(s, budget) != (n <= budget):
+                return f"fits disagrees with count={n}, budget={budget}"
+        if counter.truncate(s, n) != s:
+            return f"truncate dropped fitting input at {n}"
+        if s and n and counter.chunks(s, n) != [s]:
+            return f"chunks split fitting input at {n}"
+        return None
+
+    for s, n in zip(texts, counter.text_batch(texts), strict=True):
+        expect(counter.text(s)["tokens"], n)
+        issue = mismatch(s, n)
+        if issue:
+            small = shrink(
+                s, lambda t: mismatch(t, counter.text(t)["tokens"]) is not None
+            )
+            raise AssertionError(f"{issue} on {s!r}, reduced={small!r}")
+        comparisons += 3 if n else 2
+    return {"batch_cases": len(texts), "fit_cases": comparisons}
 
 
 def compare(c, texts, encode):

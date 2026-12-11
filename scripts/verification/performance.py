@@ -42,12 +42,27 @@ def run(cache):
                 "long_utf8_bytes": len(long.encode()),
                 "long_tokens": fits,
             }
+    # Time early exits separately so a whole-input normalization fallback is visible.
+    prefix = {}
+    for label, model, text in [
+        ("late_unicode", "Qwen/Qwen3-8B", "hello world " * 50000 + "é"),
+        ("nfc", "Qwen/Qwen3-8B", "café " * 100000),
+        ("dashscope", "qwen-max", "hello world " * 50000),
+    ]:
+        with Counter(model, cache=str(cache)) as c:
+            require(not c.fits(text, 3), "expected a budget overflow")
+            prefix[label] = {
+                "model": model,
+                "utf8_bytes": len(text.encode()),
+                "fits_budget_3_ns": median_ns(lambda: c.fits(text, 3), 20),
+            }
     peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
     return {
         "host": platform.platform(),
         "processor": platform.machine(),
         "median_trials": 7,
         "rows": rows,
+        "prefix_checks": prefix,
         "process_peak_rss_bytes": peak
         if platform.system() == "Darwin"
         else peak * 1024,

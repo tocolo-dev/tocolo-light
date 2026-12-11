@@ -1,29 +1,30 @@
 {
   "text_cases": [
-    { "model": "gpt-4o", "text": "hello world", "tokens": 2, "quality": "exact", "unit": "tokens" },
-    { "model": "gpt-4o", "text": "a\u0000b", "tokens": 3, "quality": "exact", "unit": "tokens" },
-    { "model": "text-embedding-3-small", "text": "hello world", "tokens": 2, "quality": "exact", "unit": "tokens" }
+    {"model": "gpt-4o", "text": "hello world", "tokens": 2, "quality": "exact", "unit": "tokens", "id": "gpt.raw", "method": "o200k_base", "source": "openai/tiktoken@0.14.0: o200k_base ordinary"},
+    {"model": "gpt-4o", "text": "a\u0000b", "tokens": 3, "quality": "exact", "unit": "tokens", "id": "gpt.nul"},
+    {"model": "text-embedding-3-small", "text": "hello world", "tokens": 2, "quality": "exact", "unit": "tokens", "id": "embedding.raw"}
   ],
   "vision_cases": [
-    { "model": "qwen3-vl-30b-a3b", "width": 448, "height": 448, "detail": "auto", "tokens": 198, "unit": "tokens" },
-    { "model": "Qwen/Qwen3.5-27B", "width": 336, "height": 336, "detail": "auto", "tokens": 102, "unit": "tokens" },
-    { "model": "gpt-4o", "width": 1024, "height": 1024, "detail": "high", "tokens": 765, "unit": "tokens" }
+    {"model": "qwen3-vl-30b-a3b", "width": 448, "height": 448, "detail": "auto", "tokens": 198, "unit": "tokens", "id": "qwen3vl.grid", "quality": "formula", "source": "Qwen/Qwen3-VL-30B-A3B-Instruct@9c4b90e processor including two markers"},
+    {"model": "Qwen/Qwen3.5-27B", "width": 336, "height": 336, "detail": "auto", "tokens": 102, "unit": "tokens", "id": "qwen35.tie-even", "quality": "formula", "source": "Qwen/Qwen3.5-27B@81a287c processor including two markers"},
+    {"model": "gpt-4o", "width": 1024, "height": 1024, "detail": "high", "tokens": 765, "unit": "tokens", "id": "gpt.image"}
   ],
   "audio_cases": [
-    { "model": "gpt-realtime", "frames": 24000, "sample_rate": 24000, "direction": "input", "tokens": 10, "unit": "audio_tokens" },
-    { "model": "openai/whisper-large-v2", "frames": 16000, "sample_rate": 16000, "direction": "input", "tokens": 1500, "unit": "encoder_positions" },
-    { "model": "BreezeBlue/Breeze-TTS-2", "frames": 24000, "sample_rate": 24000, "direction": "input", "tokens": 13, "unit": "codec_frames" },
-    { "model": "nvidia/NVIDIA-Nemotron-3.5-Transcribe-30B-A4B", "frames": 16000, "sample_rate": 16000, "direction": "input", "tokens": 13, "unit": "placeholders" }
+    {"model": "gpt-realtime", "frames": 24000, "sample_rate": 24000, "direction": "input", "tokens": 10, "unit": "audio_tokens", "id": "audio.input", "source": "OpenAI realtime input rule, one second at 10 tokens/s"},
+    {"model": "openai/whisper-large-v2", "frames": 16000, "sample_rate": 16000, "direction": "input", "tokens": 1500, "unit": "encoder_positions", "id": "audio.whisper"},
+    {"model": "BreezeBlue/Breeze-TTS-2", "frames": 24000, "sample_rate": 24000, "direction": "input", "tokens": 13, "unit": "codec_frames", "id": "audio.breeze"},
+    {"model": "nvidia/NVIDIA-Nemotron-3.5-Transcribe-30B-A4B", "frames": 16000, "sample_rate": 16000, "direction": "input", "tokens": 13, "unit": "placeholders", "id": "audio.nemotron"},
+    {"model": "gpt-realtime", "frames": 24000, "sample_rate": 24000, "direction": "output", "tokens": 20, "unit": "audio_tokens", "id": "audio.output", "source": "OpenAI realtime output rule, one second at 20 tokens/s"}
   ],
   "capabilities_cases": [
-    { "model": "gpt-4o", "quality_with_cache": "exact", "quality_without_cache": "exact", "bundled_pricing": true, "has_limits": true },
-    { "model": "qwen3-vl-30b-a3b", "quality_with_cache": "estimate", "vision_revision": "9c4b90e1e4ba969fd3b5378b57d966d725f1b86c" },
-    { "model": "openai/whisper-large-v2", "audio_input_unit": "encoder_positions" }
+    {"model": "gpt-4o", "quality_with_cache": "exact", "quality_without_cache": "exact", "bundled_pricing": true, "has_limits": true},
+    {"model": "qwen3-vl-30b-a3b", "quality_with_cache": "estimate", "vision_revision": "9c4b90e1e4ba969fd3b5378b57d966d725f1b86c"},
+    {"model": "openai/whisper-large-v2", "audio_input_unit": "encoder_positions"}
   ],
   "stream_feed_cases": [
-    { "model": "gpt-4o", "chunks": ["hello", " ", "world", "!"], "expected_tokens": 3 }
+    {"model": "gpt-4o", "chunks": ["hello", " ", "world", "!"], "expected_tokens": 3}
   ],
   "remote_context_cases": [
-    { "model": "gpt-4o", "request": { "input": "Continue.", "previous_response_id": "resp_123" }, "prior_tokens": 500, "min_total": 501 }
+    {"model": "gpt-4o", "request": {"input": "Continue.", "previous_response_id": "resp_123"}, "prior_tokens": 500, "min_total": 501}
   ]
 }

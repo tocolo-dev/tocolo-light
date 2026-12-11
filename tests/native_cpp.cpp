@@ -1,4 +1,4 @@
-#include "../bindings/cpp/lexcount.hpp"
+#include "lexcount.hpp"
 #include <cassert>
 #include <iostream>
 #include <string>

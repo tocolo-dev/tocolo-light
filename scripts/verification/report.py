@@ -52,6 +52,13 @@ def release(path):
             f"({tested:,} raw counts) and {deep['regression_only']} had local replay evidence. "
             f"The two bundled encodings supplied {sum(v.get('span_lists', 0) for v in inv['bundled'].values())} additional whole-span comparisons.",
         ]
+        if budgets := inv.get("budgets"):
+            passed = [row for row in budgets.values() if row["status"] == "passed"]
+            checks = sum(row["fit_cases"] for row in passed)
+            lines.append(
+                f"Budget consistency passed on {len(passed)}/{len(budgets)} representative "
+                f"routes ({checks:,} comparisons against the local full count)."
+            )
     if "packages" in evidence:
         lines += [
             "",
@@ -123,11 +130,12 @@ def release(path):
                 lines.append(
                     f"- {name}: {r['status']} · original {r['original_passed']}, specific failure {r['specific_failure_detected']}, restored {r['restored_passed']}."
                 )
+    if "anneal" in evidence or "proof" in evidence:
+        lines += ["", "## Formal checks"]
     if "anneal" in evidence:
         a = evidence["anneal"]
         lines += [
             "",
-            "## Formal checks",
             "",
             f"Anneal status: **{a['status']}**. "
             f"{a.get('scope', a.get('error', ''))}. Production receipt: {a.get('receipt') or 'none'}. "
@@ -157,6 +165,11 @@ def release(path):
             "",
             f"Median of {p['median_trials']} trials with a warm filesystem cache. Process peak RSS {p['process_peak_rss_bytes'] / 2**20:.1f} MiB.",
         ]
+        for label, row in p.get("prefix_checks", {}).items():
+            lines.append(
+                f"\n{row['model']} ({label}, {row['utf8_bytes']:,} bytes) rejected "
+                f"a three-token budget in {row['fits_budget_3_ns'] / 1e3:.1f} µs."
+            )
     lines += [
         "",
         "## Scope and follow-up",

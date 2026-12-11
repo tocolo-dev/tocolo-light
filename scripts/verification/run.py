@@ -25,14 +25,13 @@ LANES = (
     "packages",
     "proof",
     "mutations",
-    "anneal",
     "performance",
 )
 PROFILES = {
     "release": LANES,
     "pr": ("contracts", "proof"),
     "nightly": ("contracts", "inventory", "inventory-hf", "closed"),
-    "weekly": ("closed", "mutations", "anneal", "performance", "drift"),
+    "weekly": ("closed", "mutations", "performance", "drift"),
 }
 PROOF = "context_decision_agrees_with_widened_arithmetic"
 
@@ -213,6 +212,7 @@ def run(args):
                     "BAAI/bge-large-en-v1.5",
                     "gemini-2.5-pro",
                     "Qwen/Qwen3-8B",
+                    "qwen-max",
                 ):
                     command(
                         "pin-" + model.replace("/", "-"),
@@ -513,7 +513,7 @@ if __name__ == "__main__":
     parser.add_argument(
         "lanes",
         nargs="+",
-        choices=[*PROFILES, *LANES, "prepare-pr", "drift", "browser"],
+        choices=[*PROFILES, *LANES, "prepare-pr", "drift", "browser", "anneal"],
     )
     parser.add_argument("--out", type=Path, default=ROOT / "target/verification")
     parser.add_argument("--anneal-guest", help="local x86-64 Linux VM SSH host alias")

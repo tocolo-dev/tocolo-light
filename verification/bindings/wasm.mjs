@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {resolve, join} from 'node:path';
 import {pathToFileURL} from 'node:url';
@@ -11,10 +12,27 @@ try {
   c = digest ? Counter.fromArtifact(model, readFileSync(join(cache, digest)), false) : new Counter(model, false);
   let value;
   switch (p.op) {
-    case 'text': value = JSON.parse(c.textJson(p.text)); break;
+    case 'text':
+      value = JSON.parse(c.textJson(p.text));
+      assert.deepEqual(Array.from(c.textBatchPacked(p.text, Uint32Array.of(0, Buffer.byteLength(p.text)))),
+                       [0n, BigInt(value.tokens)]);
+      break;
+    case 'token_spans':
+      value = JSON.parse(c.tokenSpansJson(p.text));
+      assert.deepEqual(Array.from(c.tokenSpansU32(p.text)), value.flat());
+      break;
     case 'fits': value = c.fits(p.text, p.budget); break;
-    case 'truncate': value = c.truncate(p.text, p.budget); break;
-    case 'chunks': value = JSON.parse(c.chunksJson(p.text, p.budget)); break;
+    case 'truncate':
+      value = c.truncate(p.text, p.budget);
+      assert.equal(c.truncateByteLen(p.text, p.budget), Buffer.byteLength(value));
+      break;
+    case 'chunks': {
+      value = JSON.parse(c.chunksJson(p.text, p.budget));
+      let end = 0;
+      const ends = value.map(chunk => end += Buffer.byteLength(chunk));
+      assert.deepEqual(Array.from(c.chunksEndsU32(p.text, p.budget)), ends);
+      break;
+    }
     case 'check_context': value = JSON.parse(c.checkContextJson(p.input_tokens, p.reserved_output, JSON.stringify(p.limits))); break;
     case 'image': value = JSON.parse(c.imageJson(p.width, p.height, p.detail)); break;
     case 'audio': value = JSON.parse(c.audioJson(p.frames, p.sample_rate, p.direction, false)); break;

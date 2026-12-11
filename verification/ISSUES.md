@@ -1,8 +1,8 @@
 # Verification issues and improvements
 
-## Open product and release issues
+## Resolved during integration
 
-### V-001 · The candidate Ruby gem cannot load on a clean Ruby 4 installation
+### V-001 · The original gem failed to load on a clean Ruby 4 installation
 
 **Impact.** The gem declares Ruby 3.1 or newer. On macOS ARM64 with Ruby 4.0.1 the gem built and installed successfully. Requiring it raised `LoadError: cannot load such file -- fiddle` at line 3 of the installed binding. The exception reaches consumers before they can open a counter. Ruby 4 moved Fiddle out of the default gem set. The current gemspec has no runtime dependency on it. [Ruby binding](../bindings/ruby/lib/lexcount.rb) · [Gemspec](../bindings/ruby/lexcount.gemspec)
 
@@ -10,7 +10,19 @@
 
 **Control.** Supplying the separately installed, digest-verified Fiddle 1.1.8 gem let the same Ruby 4 consumer pass all 14 shared cases.
 
-**Suggested fix.** Declare and test the appropriate Fiddle runtime dependency across the supported Ruby versions, or narrow the documented version range to the versions the package supports.
+**Resolution.** The gem now declares Fiddle as a runtime dependency. The offline install test makes the pinned gem available to RubyGems and requires the resolver to install it automatically. The clean Ruby 4.0.1 import passed.
+
+### V-003 · Budget checks rejected fitting Unicode and special tokens
+
+The optimized Hugging Face byte-level BPE path checked normalization on individual pieces. For Qwen3 the decomposed string `e\u0301` counts as one token yet failed a one-token budget. The hint now checks the complete visited prefix and falls back at uncertain normalization boundaries. DashScope now recognizes registered markers within each encoder window, so `<|endoftext|>` survives a one-token truncation on `qwen-max`.
+
+The first expanded probe on `ea4ae23` found 7,745 false rejections in 137,502 comparisons across 106 representative routes. This stress corpus overrepresents decomposed text. The same comparisons passed with the fixes. [Rust regressions](../tests/budget.rs) and [consistency checks](../scripts/verification/oracles.py) preserve the witnesses.
+
+### V-004 · SentencePiece could panic when escaping three or more spaces
+
+The accelerated space replacement loop added relative offsets to a moving cursor. It now uses a fixed base. A cache-free [regression test](../src/backends/spm.rs) checks repeated spaces and multibyte text. The cached comparison against SentencePiece also covers this path.
+
+## Open product issues
 
 ### V-002 · A Claude assistant-prefill recording is overestimated by three input tokens
 
@@ -27,4 +39,4 @@
 - **Make evidence expiration explicit for hosted estimates.** The latest public SDK and processor can be checked cheaply. A dated provider recording answers a different question. Record a new evidence date and cohort when a current model alias moves, keeping the previous release's measurements available for comparison.
 - **Keep measurement units in binding contracts.** The catalog now distinguishes audio tokens, encoder positions, codec frames and placeholders. Exercise units wherever applications use a count for admission or cost. The inventory compares advertised audio units with actual results for every supported direction.
 - **Publish platform-specific install results.** Store the tested interpreter, architecture, package digest and test outcome for each distribution. Give the repaired manylinux wheel and the Windows binary their own clean-install rows. A source build or a Rust cross-check covers a different part of delivery.
-- **Track the cost of verification itself.** The release driver and package consumer runner together account for 925 lines. The first two full local runs spent roughly six minutes apiece in the Rust matrix. Use the monthly history to identify duplication before adding another mandatory lane. Record human maintenance time separately from machine time.
+- **Track the cost of verification itself.** The first two full local runs spent roughly six minutes apiece in the Rust matrix. Use the monthly history to identify duplication before adding another mandatory lane. Record human maintenance time separately from machine time.

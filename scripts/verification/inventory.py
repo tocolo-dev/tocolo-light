@@ -7,7 +7,7 @@ from pathlib import Path
 
 from lexcount import Counter, CounterPool, artifacts, model_info, models
 from common import ROOT, FIXTURES, expect, outcome, read, rejects, require, sha
-from oracles import compare_config, compare_bundled
+from oracles import budget_relations, compare_config, compare_bundled
 
 FIELDS = ("sha256", "format", "chunking", "pattern", "ordinary_vocab_size")
 CLAUDE = read(FIXTURES / "contracts/claude-methods.json")
@@ -150,6 +150,8 @@ def run(cache):
             )
 
         result["pins"][origin] = outcome(pin_contract)
+    result["budgets"] = {}
+
     with (
         tempfile.TemporaryDirectory() as temp,
         CounterPool(temp) as empty,
@@ -191,6 +193,19 @@ def run(cache):
                     return declared_operations(counter, model)
 
             item["operations"] = outcome(operations)
+
+        def check_budgets(name):
+            with full.open(name) as c:
+                return budget_relations(c)
+
+        for name in (
+            "gpt-4o",
+            "text-embedding-3-small",
+            "claude-opus-5-5",
+            "amazon.nova-micro-v1:0",
+            "grok-4.7",
+        ):
+            result["budgets"][name] = outcome(lambda: check_budgets(name))
 
         for model in aliases[None]:
             exercise(model, None)
@@ -243,6 +258,8 @@ def run(cache):
                     return compare_config(c, path, pin, model["id"])
 
             group["oracle"] = outcome(check)
+            name = model["id"]
+            result["budgets"][name] = outcome(lambda: check_budgets(name))
             if (
                 group["requires_independent_reference"]
                 and group["oracle"]["status"] == "regression_only"
