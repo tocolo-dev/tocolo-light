@@ -13,6 +13,7 @@ pub(crate) mod nova;
 pub(crate) mod ranked;
 #[cfg(feature = "portable-spm")]
 pub(crate) mod spm;
+pub(crate) mod trie;
 pub(crate) mod unigram;
 pub(crate) mod wordpiece;
 
