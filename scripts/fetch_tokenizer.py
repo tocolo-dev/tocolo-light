@@ -157,7 +157,7 @@ def install(model, cache, local=None):
             cmd.extend(["--", url])
             subprocess.run(cmd, input=curl_input, check=True)
         else:
-            flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0)
+            flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NONBLOCK", 0)
             src_fd = os.open(local, flags)
             try:
                 st = os.fstat(src_fd)
@@ -203,7 +203,7 @@ if __name__ == "__main__":
     parser.add_argument(
         "--file",
         type=Path,
-        help="Install a local tokenizer.json, including from an authorized gated download",
+        help="Install a local tokenizer file (tokenizer.json, .tiktoken, tekken.json, .model, etc.), including from an authorized gated download",
     )
     args = parser.parse_args()
     if args.cache is None:

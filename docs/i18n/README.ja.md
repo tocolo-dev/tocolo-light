@@ -6,7 +6,7 @@
 ![Pure Rust · Zero CMake](https://img.shields.io/badge/build-pure%20Rust%20%C2%B7%200%20CMake-orange.svg)
 ![MSRV: 1.91+](https://img.shields.io/badge/MSRV-1.91%2B-informational.svg)
 ![Catalog: 455 Models · 185 Artifacts](https://img.shields.io/badge/catalog-455%20models%20%C2%B7%20185%20artifacts-2ea44f.svg)
-![Targets: 10 Languages + WASM](https://img.shields.io/badge/targets-10%20languages%20%2B%20WASM-8250df.svg)
+![Targets: 10 Targets · Native + WASM + CLI](https://img.shields.io/badge/targets-10%20targets%20%C2%B7%20native%20%2B%20WASM%20%2B%20CLI-8250df.svg)
 ![Network: Zero on Counting Path](https://img.shields.io/badge/runtime%20network-0%20calls-0e8a6d.svg)
 
 **Lexcount** は MIT ライセンスの純粋な Rust 製ライブラリであり、**455 種類のオープンウェイト／クローズドモデル**を対象に、**オフラインかつモデル対応のトークン数計測、正確な UTF-8 バイトスパン抽出、構造化 API リクエスト予算管理、プロンプトのプロファイリング、マルチモーダル容量算出、コスト見積もり**を提供します。Rust、Python、Node.js、TypeScript、C、C++17、Swift、Ruby、Go、WebAssembly のすべてが同一のコンパイル済みコアエンジンを共有し、計測パスでは**ネットワーク通信を一切行わず**、API キー、CMake、C++ ツールチェーン、モデル重みも不要です。

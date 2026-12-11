@@ -40,5 +40,5 @@ python3 -m pip install tokenizers==0.22.2 sentencepiece
 for model in gemini-3.1-flash-live-preview sonar-deep-research meta-llama/Llama-3.3-70B-Instruct; do
   python3 scripts/fetch_tokenizer.py "$model" --cache tokenizers
 done
-python3 scripts/score_live_and_sonar.py --cache tokenizers --sources sources/sonar --diagnostics sources/diagnostics --fetch --output live-and-sonar.json
+python3 scripts/eval/score_live_and_sonar.py --cache tokenizers --sources sources/sonar --diagnostics sources/diagnostics --fetch --output live-and-sonar.json
 ```

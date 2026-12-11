@@ -1,4 +1,4 @@
-//! C ABI used by the native Python and Node packages.
+//! Unified versioned C ABI (`lexcount_v2_*`) used by Python, Node/TS, C, C++17, Swift, Ruby, and Go bindings.
 use crate::{AudioDirection, Counter, CustomFormat, Detail, Error, Options, OwnedStreamCounter};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Value, json};

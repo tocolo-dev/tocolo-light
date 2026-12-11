@@ -158,14 +158,15 @@ lexcount cost gpt-4o --input 10000 --output 2000 --batch`,
     id: "wasm",
     label: "WebAssembly",
     caption: "python3 scripts/package_wasm.py (or --slim without bundled OpenAI tables)",
-    code: `import init, { Counter, compareTextJson } from "./pkg/lexcount.js";
+    code: `import init, { Counter, compareTextJson } from "lexcount-wasm"; // or ./pkg/lexcount.js
 
 await init();
 const counter = new Counter("gpt-4o", true);
+const doc = "Long document text...".repeat(500);
 try {
   console.log(counter.textTokens("hello world"));         // 2n
   console.log(JSON.parse(counter.tokenSpansJson("hello world"))); // [[0,5],[5,11]]
-  console.log(JSON.parse(counter.estimateSampledJson(bigDoc)));
+  console.log(JSON.parse(counter.estimateSampledJson(doc)));
 } finally {
   counter.free();
 }
@@ -602,6 +603,7 @@ function formatSpanBytes(slice) {
 }
 
 let wasmMod = null;
+let wasmEpoch = 0;
 const counterCache = new Map();
 const modelInfoCache = new Map();
 const MAX_SPAN_CHARS = 16_384;
@@ -636,9 +638,10 @@ function resetWasmOnTrap(err) {
     counterCache.clear();
     modelInfoCache.clear();
     wasmMod = null;
+    run1MbBtn.disabled = true;
     wasmStatus.textContent = "WASM trapped — reinitializing\u2026";
     wasmStatus.className = "status-pill status-warn";
-    setTimeout(() => { initWasm(); }, 50);
+    setTimeout(() => { initWasm(++wasmEpoch); }, 50);
   }
 }
 
@@ -830,12 +833,29 @@ function updatePlayground() {
       spansMeta.textContent = spanTruncated
         ? `Showing first ${limit.toLocaleString()} of ${countObj.tokens.toLocaleString()} exact spans`
         : `${spans.length.toLocaleString()} exact UTF-8 spans`;
-    } catch {
-      spansMeta.textContent = "DFA count-only backend (no byte spans)";
-      const note = document.createElement("div");
-      note.className = "muted";
-      note.textContent = `${modelId} uses Lexcount's reconstructed Claude DFA (${countObj.method}), which counts exact/estimated totals directly without exposing source byte spans. Switch to gpt-4o, gpt-5, or text-embedding-3-small to inspect live colored byte spans.`;
-      pgSpans.append(note);
+    } catch (err) {
+      resetWasmOnTrap(err);
+      const msg = String(err?.message || err);
+      const isUnsupported = /not supported|count-only|unsupported/i.test(msg);
+      if (isUnsupported && modelId.startsWith("claude-")) {
+        spansMeta.textContent = "DFA count-only backend (no byte spans)";
+        const note = document.createElement("div");
+        note.className = "muted";
+        note.textContent = `${modelId} uses Lexcount's reconstructed Claude DFA (${countObj.method}), which counts exact/estimated totals directly without exposing source byte spans. Switch to gpt-4o, gpt-5, or text-embedding-3-small to inspect live colored byte spans.`;
+        pgSpans.append(note);
+      } else if (isUnsupported) {
+        spansMeta.textContent = "Span extraction unavailable";
+        const note = document.createElement("div");
+        note.className = "muted";
+        note.textContent = `${modelId} (${countObj.method}) does not expose exact source byte spans. Switch to gpt-4o, gpt-5, or text-embedding-3-small to inspect live colored byte spans.`;
+        pgSpans.append(note);
+      } else {
+        spansMeta.textContent = "Span extraction error";
+        const note = document.createElement("div");
+        note.className = "muted";
+        note.textContent = `Could not extract token spans for ${modelId}: ${msg}`;
+        pgSpans.append(note);
+      }
     }
   }
 
@@ -939,7 +959,7 @@ run1MbBtn.addEventListener("click", () => {
       const modelId = pgModel.value;
       const counter = getCounter(modelId);
       const chunk =
-        "fn tokenize_stream(buf: &str) -> u64 {\n    // Zero-copy UTF-8 scanner with 32-byte halo stratified sampling.\n    let msg = \"日本語のテキストと Français & Español — offline multi-GiB/s\";\n    (buf.len() + msg.len()) as u64\n}\n" +
+        "fn tokenize_stream(buf: &str) -> u64 {\n    // Zero-copy UTF-8 scanner with 32-byte halo stratified sampling.\n    let msg = \"日本語のテキストと Français & Español — offline multi-GB/s\";\n    (buf.len() + msg.len()) as u64\n}\n" +
         "The quick brown fox jumps over the lazy dog while verifying exact token boundaries and confidence intervals.\n\n";
       const repeats = Math.ceil((1024 * 1024) / chunk.length);
       const doc = chunk.repeat(repeats);
@@ -1014,7 +1034,7 @@ run1MbBtn.addEventListener("click", () => {
       bench1MbOut.append(errBox);
       bench1MbOut.classList.remove("hidden");
     } finally {
-      run1MbBtn.disabled = false;
+      run1MbBtn.disabled = !wasmMod;
       run1MbBtn.textContent = "Run 1 MB WASM Benchmark";
     }
   }, 16);
@@ -1083,15 +1103,16 @@ pgInput.addEventListener("input", () => {
 pgModel.addEventListener("change", updatePlayground);
 pgSpecial.addEventListener("change", updatePlayground);
 cmpOutput.addEventListener("change", () => {
-  if (pgInput.value.length <= MAX_PLAYGROUND_CHARS) renderComparison(pgInput.value);
+  if (pgInput.value.length <= AUTO_COMPARE_MAX_CHARS) renderComparison(pgInput.value);
 });
 cmpSort.addEventListener("change", () => {
-  if (pgInput.value.length <= MAX_PLAYGROUND_CHARS) renderComparison(pgInput.value);
+  if (pgInput.value.length <= AUTO_COMPARE_MAX_CHARS) renderComparison(pgInput.value);
 });
 
-async function initWasm() {
+async function initWasm(epoch = 0) {
   try {
-    const mod = await import("./pkg/lexcount.js");
+    const url = epoch > 0 ? `./pkg/lexcount.js?r=${epoch}` : "./pkg/lexcount.js";
+    const mod = await import(url);
     await mod.default();
     wasmMod = mod;
     wasmStatus.textContent = "WASM ready \u00B7 100% offline in browser";

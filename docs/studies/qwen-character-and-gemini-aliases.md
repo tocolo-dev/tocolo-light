@@ -36,7 +36,7 @@ Two official translation streams supplied nine nonempty spans and nine output to
 Set LEXCOUNT_LIBRARY to the release shared library. Provision the Qwen3-8B, Qwen2.5-7B-Instruct, Qwen3.5-9B, Gemma 2, Gemma 3 and Gemma 4 tokenizers. The Qwen scorer uses Python tokenizers and tiktoken in addition to the native library. Its fetch option downloads public documents and study comments for the first run. Omit it to use the existing source cache.
 
 ```sh
-python3 scripts/score_qwen_character.py --sources sources/qwen-character --cache tokenizers --fetch --output qwen-character.json
+python3 scripts/eval/score_qwen_character.py --sources sources/qwen-character --cache tokenizers --fetch --output qwen-character.json
 git clone https://github.com/samirrc2/ai-foundation-model-aml-false-positives sources/gemini-aliases
-python3 scripts/score_gemini_aliases.py --repo sources/gemini-aliases --cache tokenizers --output gemini-aliases.json
+python3 scripts/eval/score_gemini_aliases.py --repo sources/gemini-aliases --cache tokenizers --output gemini-aliases.json
 ```

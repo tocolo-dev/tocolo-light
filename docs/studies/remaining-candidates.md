@@ -26,7 +26,7 @@ For the gateway, the replay uses complete recorded JSON responses with one visib
 Build the release library, set `LEXCOUNT_LIBRARY`, and provision the candidates in the report’s `candidate_models` object with the existing tokenizer installer. The replay uses the Python evaluation environment from the Grok word comparison. The fetch flag downloads public archives, and a populated source directory supports offline replay.
 
 ```sh
-python scripts/score_remaining_candidates.py --cache ./tokenizers --sources ./sources --fetch --output ./remaining-candidate-results.json
+python scripts/eval/score_remaining_candidates.py --cache ./tokenizers --sources ./sources --fetch --output ./remaining-candidate-results.json
 ```
 
 ## Grok 4.5 through 4.7 on the same inputs
@@ -36,7 +36,7 @@ The three routes returned identical counts on all 50 YFarmX diagnostic strings. 
 We independently varied the vocabulary merge ranks and the rule that splits text before BPE. Using both published Grok 2 components yielded 11/50 exact diagnostic counts, compared with 18/50 for ordinary o200k_base. With a per-route offset fitted only on training prompts, the complete Grok 2 candidate’s weighted absolute percentage error ranged from 22.59% to 30.06% across the three long-request holdouts. Ordinary o200k_base ranged from 1.89% to 2.46%. The four combinations also missed every one of the four complete Grok 4.20 Multi-Agent replies. The experiment supplies evidence against inheriting the entire Grok 2 tokenizer for these routes. [Reference V1 splitting rule](https://github.com/vllm-project/vllm/blob/v0.14.0/vllm/tokenizers/grok2.py) · [Per-model results](../evidence/grok-rank-splits.json)
 
 ```sh
-python scripts/score_grok_rank_splits.py --cache ./tokenizers --sources ./sources/gateway \
+python scripts/eval/score_grok_rank_splits.py --cache ./tokenizers --sources ./sources/gateway \
   --diagnostics ./sources/diagnostics --traces ./sources/traces --fetch --output ./grok-rank-splits.json
 ```
 
@@ -71,7 +71,7 @@ For an offline replay, install the tokenizer artifacts for the candidate IDs lis
 
 ```sh
 git clone https://github.com/agentjido/req_llm ./req_llm
-python scripts/score_catalog_candidates.py --cache ./tokenizers --sources ./sources --repo ./req_llm --fetch --output ./catalog-candidate-results.json
+python scripts/eval/score_catalog_candidates.py --cache ./tokenizers --sources ./sources --repo ./req_llm --fetch --output ./catalog-candidate-results.json
 ```
 
 ## Additional archive checks
@@ -93,7 +93,7 @@ Separately, the single-agent OpenRouter route `x-ai/grok-4.20` had usable YFarmX
 
 ```sh
 git clone https://github.com/Julientalbot/hermes-grok-bench hermes
-python scripts/score_grok_chat_archive.py --repo hermes --sources ./sources --cache ./tokenizers --fetch --output grok.json
+python scripts/eval/score_grok_chat_archive.py --repo hermes --sources ./sources --cache ./tokenizers --fetch --output grok.json
 ```
 
 The xAI TypeScript SDK contains a three-token tokenizer test for Grok 4.6. Its test transport constructs the expected response locally. It supplies no observed count for Grok 4.20 Multi-Agent. The system card supplies separate evidence about deployment modes. [SDK test and mock response](https://github.com/xai-org/xai-sdk-ts/blob/ad456759e51a8003b8d2ac14a417bddf7ca5a2ba/test/tokenizer.test.ts)

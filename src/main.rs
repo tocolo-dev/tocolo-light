@@ -139,7 +139,7 @@ enum Command {
         #[arg(long)]
         file: Option<PathBuf>,
     },
-    /// Count a canonical LexCount structured request supplied as JSON on stdin or --file.
+    /// Count a canonical Lexcount structured request supplied as JSON on stdin or --file.
     Request {
         model: String,
         #[arg(long)]
@@ -195,7 +195,7 @@ enum Command {
         #[arg(long, default_value_t = 0.01)]
         max_error: f64,
     },
-    /// Trim a canonical LexCount structured request on stdin or --file to fit within a token budget.
+    /// Trim a canonical Lexcount structured request on stdin or --file to fit within a token budget.
     TrimRequest {
         model: String,
         #[arg(long)]

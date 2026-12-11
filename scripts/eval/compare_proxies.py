@@ -1,4 +1,4 @@
-"""Compare every v1.1 generic model on a shared set of UTF-8 inputs. See docs/proxy-coverage.md."""
+"""Compare every v1.1 generic model on a shared set of UTF-8 inputs. See docs/studies/proxy-coverage.md."""
 
 import argparse
 import ast

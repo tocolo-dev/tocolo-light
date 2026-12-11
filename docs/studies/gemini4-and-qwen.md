@@ -31,7 +31,7 @@ lexcount --cache ./tokenizers user-message gemini-4-argon 'Hello world'
 To reproduce the comparison, also provision `gemini-2.5-pro` and `gemini-4-neon`. Install Python SentencePiece and the zstd CLI for the independent raw-text check. Build the release library and set `LEXCOUNT_LIBRARY` to its absolute path. Use the game checkout and Node replay directory from the game evaluation. The first run fetches the archived fixtures. Omit `--fetch` to replay them offline. [Game evaluation setup](frontier-validation.md#reproduce-from-public-archives)
 
 ```sh
-python scripts/score_gemini4_vocabulary.py --cache ./tokenizers --sources ./sources/gemini4 --diagnostics ./sources/diagnostics --poker ./poker --replay-work ./replay-work --fetch --output ./gemini4-vocabulary-results.json
+python scripts/eval/score_gemini4_vocabulary.py --cache ./tokenizers --sources ./sources/gemini4 --diagnostics ./sources/diagnostics --poker ./poker --replay-work ./replay-work --fetch --output ./gemini4-vocabulary-results.json
 ```
 
 ## Gemini 4 Carbon and Hydrogen
@@ -64,7 +64,7 @@ python3 scripts/fetch_tokenizer.py gemini-4-neon --cache tokenizers
 python3 scripts/fetch_tokenizer.py gemini-4-carbon --cache tokenizers
 python3 scripts/fetch_tokenizer.py gemini-2.5-pro --cache tokenizers
 git clone https://github.com/gnana70/gemini-4-hydrogen-tests sources/experiment
-python3 scripts/score_gemini4.py --cache tokenizers --experiment sources/experiment --sources sources/cloudflare --fetch --output results.json
+python3 scripts/eval/score_gemini4.py --cache tokenizers --experiment sources/experiment --sources sources/cloudflare --fetch --output results.json
 ```
 
 ## Qwen Max
@@ -89,7 +89,7 @@ The same scorer also re-encoded complete, single-text-part candidates from non-s
 For 2.5 Flash Lite the latest audio fixture also contains one second of actual 16 kHz PCM and reports 32 audio tokens, matching the local estimate. Two older fixtures contain only a zero-frame WAV header alongside reported audio usage of 33. They are excluded from audio accuracy claims. [Audio payload hashes and lengths](../evidence/gemini-sdk-archive.json)
 
 ```sh
-python scripts/score_gemini_sdk_archive.py --repo ./braintrust-sdk-python --cache ./tokenizers --output ./gemini-sdk-archive.json
+python scripts/eval/score_gemini_sdk_archive.py --repo ./braintrust-sdk-python --cache ./tokenizers --output ./gemini-sdk-archive.json
 ```
 
 ## The same prompts on twelve Gemini routes
@@ -110,5 +110,5 @@ The Gemini 4 reconstruction produced the smallest total error here. Gemma 2 perf
 To replay, provision the tokenizers for `gemini-4-argon`, `gemini-4-neon` and `gemini-2.5-pro`, set `LEXCOUNT_LIBRARY` to the compiled library, and install the zstd CLI. The fetch flag downloads the public archive. Later runs work offline.
 
 ```sh
-python scripts/score_gemini_route_resample.py --archives ./recordings --cache ./tokenizers --fetch --output ./gemini-route-resample.json
+python scripts/eval/score_gemini_route_resample.py --archives ./recordings --cache ./tokenizers --fetch --output ./gemini-route-resample.json
 ```

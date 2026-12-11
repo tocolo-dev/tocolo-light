@@ -30,7 +30,7 @@ We also replayed four previously shipped counters with no changes to their vocab
 To replay, install the artifacts for the seven IDs and the Gemini 4 comparison profiles, install the zstd CLI and set `LEXCOUNT_LIBRARY` to the compiled library. The fetch option downloads public recordings and diagnostic sources. Subsequent runs use the downloaded files offline.
 
 ```sh
-python scripts/score_dubias_routes.py --archives ./recordings --sources ./sources --cache ./tokenizers --fetch --output ./dubias.json
+python scripts/eval/score_dubias_routes.py --archives ./recordings --sources ./sources --cache ./tokenizers --fetch --output ./dubias.json
 ```
 
 ## Responses endpoints

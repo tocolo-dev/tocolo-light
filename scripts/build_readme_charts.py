@@ -2,10 +2,10 @@
 """Generate crisp light/dark SVG architecture and benchmark charts for README.md.
 
 All benchmark numbers come directly from running on Apple M5 Max (18 cores):
-  LEXCOUNT_TEST_CACHE=/tmp/lexcount-assets LEXCOUNT_BENCH_EXTENDED=1 \
+  LEXCOUNT_TEST_CACHE=/path/to/cache LEXCOUNT_BENCH_EXTENDED=1 \
     cargo run --release --locked --features parallel,hf-tokenizers --example bench_suite
 and single-thread:
-  TOKENIZERS_PARALLELISM=false LEXCOUNT_TEST_CACHE=/tmp/lexcount-assets LEXCOUNT_BENCH_EXTENDED=1 \
+  TOKENIZERS_PARALLELISM=false LEXCOUNT_TEST_CACHE=/path/to/cache LEXCOUNT_BENCH_EXTENDED=1 \
     cargo run --release --locked --features hf-tokenizers --example bench_suite
 """
 

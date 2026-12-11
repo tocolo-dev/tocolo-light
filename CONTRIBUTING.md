@@ -10,6 +10,12 @@ Thank you for contributing to **Lexcount**! Please read [AGENTS.md](AGENTS.md) a
 4. **Pure-Rust & WASM compatibility**: Default builds must not require CMake or a C++ compiler, and `wasm32-unknown-unknown` builds must compile cleanly with zero warnings.
 5. **Keep complexity lean**: Favor simple, well-tested algorithms over complex micro-optimizations that bloat maintenance burden.
 
+## Prerequisites
+
+- **Rust**: `1.91+` (`rust-version = "1.91"`) with `clippy`, `rustfmt`, and `wasm32-unknown-unknown`
+- **Python**: `3.11+` (for packaging scripts and Python native binding tests)
+- **Node.js**: `20+` (for Node/TS and WASM tests), plus optional `clang++` (C++17), `swift` (SwiftPM), `ruby` (stdlib `Fiddle`), and `go` (cgo) for native binding checks
+
 ## Development Setup
 
 ```sh
@@ -22,7 +28,14 @@ cargo fmt --check
 cargo clippy --locked --all-targets --features cli,ffi,parallel -- -D warnings
 RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps --features cli,ffi,parallel
 cargo test --locked --features cli,ffi,parallel
+
+# Run native & WebAssembly binding smoke checks
+cargo build --release --locked --features ffi,parallel --lib
+PYTHONPATH=bindings/python LEXCOUNT_LIBRARY=$PWD/target/release/liblexcount.dylib python3 tests/native_python.py
+LEXCOUNT_LIBRARY=$PWD/target/release/liblexcount.dylib ruby tests/native_ruby.rb
 ```
+
+For catalog updates, regenerate `data/models.json`, `data/pricing.json`, `docs/models.md`, and `site/data.json` using the commands in [AGENTS.md](AGENTS.md#5-adding-a-new-model-or-capability).
 
 ## Pull Request Checklist
 
@@ -32,3 +45,7 @@ cargo test --locked --features cli,ffi,parallel
 - [ ] Unit and integration tests cover new behavior and bug fixes (`cargo test --locked --features cli,ffi,parallel`).
 - [ ] If adding or changing an FFI operation, update `src/ffi.rs`, `bindings/include/lexcount.h` (and its Go/Swift copies), language bindings, `src/wasm.rs`, and cross-language smoke tests.
 - [ ] If changing user-facing documentation or catalog stats in `README.md`, keep `docs/i18n/README.*.md` and `llms.txt` consistent and ensure all relative markdown links resolve.
+
+## License
+
+By contributing to Lexcount, you agree that your contributions will be licensed under the [MIT License](LICENSE). Please keep discussions constructive, concise, and evidence-driven.

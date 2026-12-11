@@ -24,5 +24,5 @@ Build the release library, set `LEXCOUNT_LIBRARY` to its absolute path, and inst
 git clone --filter=blob:none --no-checkout https://github.com/crmne/ruby_llm ruby_llm
 python scripts/fetch_tokenizer.py sonar-reasoning-pro --cache tokenizers
 python scripts/fetch_tokenizer.py deepseek-ai/DeepSeek-R1 --cache tokenizers
-python scripts/score_sonar_history.py --repo ruby_llm --cache tokenizers --sources sonar-history --fetch --output sonar.json
+python scripts/eval/score_sonar_history.py --repo ruby_llm --cache tokenizers --sources sonar-history --fetch --output sonar.json
 ```

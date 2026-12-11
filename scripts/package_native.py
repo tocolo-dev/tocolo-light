@@ -63,8 +63,9 @@ def licenses(metadata):
         if p["id"] not in active or p["source"] is None:
             continue
         directory = Path(p["manifest_path"]).parent
+        repo = p.get("repository") or p.get("homepage") or "N/A"
         parts.append(
-            f"{p['name']} {p['version']}  |  {p['license']}  |  {p['repository']}"
+            f"{p['name']} {p['version']}  |  {p['license']}  |  {repo}"
         )
         seen_files = set()
         for file in sorted(directory.iterdir()):

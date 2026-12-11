@@ -52,7 +52,7 @@ Install the native wheel or point the source binding at the built library. Obtai
 ```sh
 python3 scripts/fetch_tokenizer.py gemini-2.5-pro --cache ./tokenizers
 python3 scripts/fetch_tokenizer.py command-a-03-2025 --cache ./tokenizers
-PYTHONPATH=/path/to/llm-tokens-atlas python3 scripts/score_reconstruction.py \
+PYTHONPATH=/path/to/llm-tokens-atlas python3 scripts/eval/score_reconstruction.py \
   /path/to/ctok /path/to/tokwc-0.1.0 \
   --independent /path/to/token-count-compare \
   --atlas /path/to/atlas.parquet --cache ./tokenizers
@@ -67,6 +67,6 @@ Mixed numerals, ideographic tone marks, exceptional capital letters and literal 
 To replay the comparison, point `LEXCOUNT_LIBRARY` at the current build and supply the compiled v1.28.0 library as the baseline. To regenerate the bundled data, run the packing script with the pinned ctok checkout on `PYTHONPATH` and the zstd CLI installed.
 
 ```sh
-python scripts/score_claude_vocabulary.py --sources ./sources --fetch --baseline-library /path/to/v1.28.0-library --output ./claude-comparison.json
-PYTHONPATH=./ctok python scripts/pack_claude_legacy.py ./ctok/ctok/data/pieces_v3.json ./ctok_v3.bin.zst
+python scripts/eval/score_claude_vocabulary.py --sources ./sources --fetch --baseline-library /path/to/v1.28.0-library --output ./claude-comparison.json
+PYTHONPATH=./ctok python scripts/eval/pack_claude_legacy.py ./ctok/ctok/data/pieces_v3.json ./ctok_v3.bin.zst
 ```

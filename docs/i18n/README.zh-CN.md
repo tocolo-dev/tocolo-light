@@ -6,7 +6,7 @@
 ![Pure Rust · Zero CMake](https://img.shields.io/badge/build-pure%20Rust%20%C2%B7%200%20CMake-orange.svg)
 ![MSRV: 1.91+](https://img.shields.io/badge/MSRV-1.91%2B-informational.svg)
 ![Catalog: 455 Models · 185 Artifacts](https://img.shields.io/badge/catalog-455%20models%20%C2%B7%20185%20artifacts-2ea44f.svg)
-![Targets: 10 Languages + WASM](https://img.shields.io/badge/targets-10%20languages%20%2B%20WASM-8250df.svg)
+![Targets: 10 Targets · Native + WASM + CLI](https://img.shields.io/badge/targets-10%20targets%20%C2%B7%20native%20%2B%20WASM%20%2B%20CLI-8250df.svg)
 ![Network: Zero on Counting Path](https://img.shields.io/badge/runtime%20network-0%20calls-0e8a6d.svg)
 
 **Lexcount** 是一个采用 MIT 许可证的纯 Rust 库，用于跨 **455 个开源与闭源模型**进行**离线、感知模型的 Token 计数、精确 UTF-8 字节区间提取、结构化 API 请求预算规划、提示词 Token 与成本画像、多模态计量以及费用估算**。Rust、Python、Node.js、TypeScript、C、C++17、Swift、Ruby、Go 和 WebAssembly 共享完全相同的已编译计数核心——计数路径**零网络调用**，无需 API 密钥、CMake、C++ 工具链或模型权重。

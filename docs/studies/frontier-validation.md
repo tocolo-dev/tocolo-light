@@ -50,6 +50,6 @@ git clone https://github.com/jeonghoon-ad/learning-to-read-events events
 git clone https://github.com/teamchong/pxpipe pxpipe
 git clone https://github.com/JohnnyTheTank/triple-action-poker-bench poker
 npm install --prefix replay-work --ignore-scripts zod@3.25.76
-python3 scripts/score_responses.py --events events --pxpipe pxpipe --cache tokenizers --output responses.json
-python3 scripts/score_card_requests.py --poker poker --replay-work replay-work --cache tokenizers --output cards.json
+python3 scripts/eval/score_responses.py --events events --pxpipe pxpipe --cache tokenizers --output responses.json
+python3 scripts/eval/score_card_requests.py --poker poker --replay-work replay-work --cache tokenizers --output cards.json
 ```

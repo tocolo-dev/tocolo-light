@@ -65,12 +65,12 @@ Mistral identifies codestral-latest as Codestral 2508. Lexcount inherits that sn
 Build the release library, set LEXCOUNT_LIBRARY to its absolute path and provision the tokenizer cache as described in the cohort evaluation. Install the Python reference dependencies from the cohort instructions, plus PyYAML 6.0.4, sentencepiece 0.2.3, mistral-common 1.13.1 and protobuf 7.36.2 for the embedding scorer. The optional reference-sources argument uses the source directory prepared by compare_proxies.py and includes the additional SDK and checkpoint comparisons. The diagnostic fetch reads existing public measurements. Reuse the saved source directory and omit the fetch option for an offline replay. The embedding scorer reads the pinned Git objects directly from the five source checkouts. [Provisioning instructions](proxy-coverage.md) · [Diagnostic scorer](../../scripts/eval/score_hosted_probes.py) · [Embedding scorer](../../scripts/eval/score_embeddings.py)
 
 ```sh
-python3 scripts/score_hosted_probes.py --cache tokenizers --sources sources/diagnostics --reference-sources sources --fetch --output diagnostics.json
-python3 scripts/score_nova.py --diagnostics sources/diagnostics --study sources/nova-study --fetch --output nova.json
+python3 scripts/eval/score_hosted_probes.py --cache tokenizers --sources sources/diagnostics --reference-sources sources --fetch --output diagnostics.json
+python3 scripts/eval/score_nova.py --diagnostics sources/diagnostics --study sources/nova-study --fetch --output nova.json
 git clone https://github.com/pydantic/pydantic-ai sources/pydantic-ai
 git clone https://github.com/crmne/ruby_llm sources/ruby_llm
 git clone https://github.com/simonw/llm-gemini sources/llm-gemini
 git clone https://github.com/traceloop/openllmetry sources/traceloop
 git clone https://github.com/mistralai/cookbook sources/mistral-cookbook
-python3 scripts/score_embeddings.py --cache tokenizers --pydantic sources/pydantic-ai --ruby sources/ruby_llm --llm sources/llm-gemini --traceloop sources/traceloop --cookbook sources/mistral-cookbook --output embeddings.json
+python3 scripts/eval/score_embeddings.py --cache tokenizers --pydantic sources/pydantic-ai --ruby sources/ruby_llm --llm sources/llm-gemini --traceloop sources/traceloop --cookbook sources/mistral-cookbook --output embeddings.json
 ```

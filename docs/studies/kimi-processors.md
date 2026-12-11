@@ -41,7 +41,7 @@ The external files keep Moonshot's model-specific license. The registry pins the
 Build the Rust release library and set `LEXCOUNT_LIBRARY` to its absolute path. Provision the shared tokenizer with the command above. The comparison used Transformers 4.57.3 and tiktoken 0.14.0 with PyTorch, Pillow, NumPy, Pydantic, Jinja2 and blobfile installed. The verifier checks Moonshot's source digests before loading its tokenizer and vision code. The first run fetches public release files and published recordings. The same command works offline with populated directories and the fetch flag omitted.
 
 ```sh
-python scripts/verify_kimi_processors.py --cache ./tokenizers \
+python scripts/eval/verify_kimi_processors.py --cache ./tokenizers \
   --sources ./kimi-upstream --diagnostics ./public-diagnostics \
   --traces ./archived-traces --fetch --output ./kimi-results.json
 ```

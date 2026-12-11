@@ -4,7 +4,14 @@ All notable changes to **Lexcount** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Earlier `1.x` coverage milestones are recorded in [docs/coverage.md](docs/coverage.md).
 
-## [2.0.0] - 2026-12-09
+## [2.0.0] - 2026-12-10
+
+### Breaking Changes & Migration from 1.x
+
+- **Versioned C ABI (`lexcount_v2_*`) & Go Module Path (`v2`)**: Native C symbols were renamed from `lexcount_*` to `lexcount_v2_*` (with `lexcount_v2_abi_version() == 2` verification), and the Go module path bumped to `github.com/lexcount/lexcount/bindings/go/v2`.
+- **Wider `u64` Count/Byte Fields & `#[non_exhaustive]` API Freeze**: Core count/limit/byte struct fields were widened from `usize` to `u64` for 32-bit/WASM parity, extensible public enums/structs are now `#[non_exhaustive]`, and library enums no longer derive `clap::ValueEnum`.
+- **MSRV & Packaging Tooling**: Minimum supported Rust version is `1.91` (`rust-version = "1.91"`), and build/packaging scripts (`scripts/package_wasm.py`) require Python 3.11+ (`tomllib`).
+- **Honest `SpecialTokens::AllowAll` Enforcement**: Backends without an explicit special-token table (`CustomFormat::Tiktoken`, Claude DFAs, `GrokWords`, `Inkling`, `Qwen4` without controls, `Kimi-K3`) now return `Error::Unsupported` under `SpecialTokens::AllowAll` instead of silently returning ordinary counts.
 
 ### Added
 
@@ -27,9 +34,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
-- Fixed UTF-8 char-boundary slicing in non-ASCII model-ID resolution and `decode_data_uri`, regex replacement expansion bombs, `u32::MAX` vocab-ID sentinels, overlapping `single_word` added-token matching, pricing tier inheritance, sparse-burst sampled context checks, streaming second-flush rollback seams, `.gitignore` globbing, CLI `cost --batch` / `profile` / `batch-jsonl` edge cases, and cross-binding handle lifecycle/thread safety (`Mutex`/`RWLock` heap allocation/GC finalizers/alignment & NULL checks/`allow_nan=False`/safe `u64` JS bounds).
+- Fixed UTF-8 char-boundary slicing in non-ASCII model-ID resolution and `decode_data_uri`, regex replacement expansion bombs, `u32::MAX` vocab-ID sentinels, SentencePiece `Unknown`/`Control`/`UserDefined` piece-table classification, `chunk_with` 1024-byte snap/overlap/CRLF invariants, stratified sampling weighting & bimodal/expanding-normalizer bounds, `PriceSheet::merge` alias shadowing & dated-snapshot isolation, Gemini/Anthropic/OpenAI/open-weight request-adapter & `profile_request`/`trim_request` parity, cross-gateway catalog prefix routing, `.gitignore` globbing, CLI `cost --batch` / `profile` / `batch-jsonl` edge cases, and cross-binding handle lifecycle/parity/safety (Ruby 39/39 `Counter` parity & RW concurrency, Node 20/22 `Symbol.dispose` fallback, WASM optional TypeScript params + `wavBytesJson`, Python/Node bare-string guards, C++17 overflow/surrogate guards, Swift `shim.h` `uint8_t`, and `allow_nan=False`).
+- Optimized short-string latency and concurrency across engines: gated Claude DFA 24 KiB stack cache behind `len >= 2048` (3× faster short strings), stack-allocated short-piece BPE/SPM span paths, eliminated self-nested Rayon across `HfBpe`/`Kimi`/`Gemini4`, added lock-free `OnceLock` warm hits in `CounterPool`, sharded streaming `memoized_count`, single-pass `tokenizer.json` dispatch, $O(N \log N)$ max-segment-tree `BatchPlanner` FFD, and direct typed `token_spans` serialization in FFI/CLI.
 - Hardened MP3 (`Xing`/`VBRI` CRC-16, ID3v2.4 footers, JPEG APP2 rejection), FLAC, OGG/Opus, PDF, and video parsers with randomized invariant and binary-parser fuzz tests.
-- Fixed packaging & CI workflows (Python 3.9+ `package_wasm.py`, `MACOSX_DEPLOYMENT_TARGET` & dev-dep-free `THIRD_PARTY.txt`, portable manylinux Node `.so`, dynamic `wasm-bindgen-cli` version matching, scoped CI permissions) and documentation/catalog drift across quickstarts, `llms.txt`, `NOTICE`, `site/`, and live catalog capability counts.
+- Fixed packaging & CI workflows (Python 3.11+ `package_wasm.py`, `MACOSX_DEPLOYMENT_TARGET` & dev-dep-free `THIRD_PARTY.txt`, portable manylinux Node `.so`, dynamic `wasm-bindgen-cli` version matching, scoped CI permissions, Windows `os.O_BINARY` artifact imports) and documentation/catalog/site UX drift across quickstarts, `llms.txt`, `NOTICE`, `site/`, and live catalog capability counts.
 
 ### Security
 

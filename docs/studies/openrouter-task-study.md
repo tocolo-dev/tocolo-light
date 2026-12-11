@@ -30,7 +30,7 @@ The four held-out 200-row invoices each cost **203 more tokens** than the calibr
 Download the publisher’s companion ZIP from the study and keep it intact. Build the release library, set `LEXCOUNT_LIBRARY` to its absolute path and provision the tokenizers for `gemini-3.8-flash`, `deepseek-flash`, `mimo-v2.6-flash`, `mistral-large-4` and `glm-5.3` with the fetch script. Run the comparison using Python 3.11 or later. The scorer reads the JSON stored in the ZIP and requires no hosted credentials or inference calls.
 
 ```sh
-python scripts/score_openrouter_tasks.py --archive benchmark-reader-companion.zip --cache ./tokenizers --output results.json
+python scripts/eval/score_openrouter_tasks.py --archive benchmark-reader-companion.zip --cache ./tokenizers --output results.json
 ```
 
 ## Grok 4.7 stream boundaries
@@ -50,6 +50,6 @@ The candidate reproduced a feature of streamed output. It gave mixed results on 
 To replay, use the public OpenRouter companion ZIP described above and set `LEXCOUNT_LIBRARY` to the built library. The first run downloads the public trajectory index, recordings and diagnostic references. Repeat without `--fetch` to use the cache.
 
 ```sh
-python scripts/score_grok_stream_boundaries.py --sources ./programbench --traces ./traces \
+python scripts/eval/score_grok_stream_boundaries.py --sources ./programbench --traces ./traces \
   --diagnostics ./diagnostics --archive benchmark-reader-companion.zip --fetch --output ./grok-streams.json
 ```

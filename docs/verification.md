@@ -2,7 +2,7 @@
 
 ## 2.0.0
 
-All **122 Rust checks** (including the exhaustive 39,850-input Claude sweep, 185-artifact parity suite, multi-tool request profiling, large-document parallel-vs-serial parity, and the documentation example) plus **160/160 native Hugging Face `tokenizer.json` differential parity suites** (`HfBpe`, `HfMetaspaceBpe`, `WordPiece`, `HfUnigram` vs `hf-tokenizers`) passed locally on macOS arm64. All five locally installed native language bindings (Python, Node/TypeScript, C++17, Swift, and Ruby) passed their suites with ABI v2 validation, and `wasm32-unknown-unknown --no-default-features --features wasm` and `wasm-slim` both compiled with zero warnings.
+All Rust unit, integration, fuzz/property, CLI, and doc test suites (including the exhaustive 39,850-input Claude sweep, 185-artifact parity suite, multi-tool request profiling, large-document parallel-vs-serial parity, and the documentation example) plus **160/160 native Hugging Face `tokenizer.json` differential parity suites** (`HfBpe`, `HfMetaspaceBpe`, `WordPiece`, `HfUnigram` vs `hf-tokenizers`) passed locally on macOS arm64. All native and WebAssembly binding suites (Python, Node/TypeScript, C++17, Swift, Ruby, and WASM full + slim) passed with ABI v2 validation, and `wasm32-unknown-unknown --no-default-features --features wasm` and `wasm-slim` both compiled with zero warnings.
 
 ### Tokenizer fidelity and performance
 

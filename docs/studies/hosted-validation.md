@@ -41,10 +41,10 @@ On all three Qwen routes, 23 raw deltas were one token below the recorded value.
 The first command downloads published comparison records. Repeating it without the fetch flag checks the saved records offline. The second evaluation reads immutable Git objects and calls the local library. It requires the provisioned tokenizer cache and the shared library path described in the [evaluation instructions](proxy-coverage.md#reproduce-locally).
 
 ```sh
-python3 scripts/verify_hosted_comparisons.py --sources sources/hosted --fetch
-python3 scripts/verify_hosted_comparisons.py --sources sources/hosted
+python3 scripts/eval/verify_hosted_comparisons.py --sources sources/hosted --fetch
+python3 scripts/eval/verify_hosted_comparisons.py --sources sources/hosted
 git clone https://github.com/majiayu000/stealthprint sources/stealthprint
-python3 scripts/score_differential.py --archive sources/stealthprint --cache tokenizers --output differential.json
+python3 scripts/eval/score_differential.py --archive sources/stealthprint --cache tokenizers --output differential.json
 ```
 
 ## Grok 4.20 and 4.3 request accounting
@@ -60,4 +60,4 @@ A July OpenRouter study published the exact request runner and usage receipts. F
 | Amazon Nova Pro v1 | 21/105 | 15/105 | 166 / 180 |
 | Grok 4.5 | 66/105 | 66/105 | 54 / 54 |
 
-The choice of reference prompt matters. Relative to the first prompt alone, Nova matched 0/14 changes and the generic counter matched 2/14. Nova Premier’s recorded totals exceeded Pro’s by 34 on 13 prompts, 35 on one and 36 on another. Treat these as route-specific receipt comparisons. Replay with `python scripts/score_session6.py --sources ./sources/session6 --cache ./tokenizers --fetch --output ./session6-results.json` after setting `LEXCOUNT_LIBRARY`. [Counts and scoring](../evidence/session6-results.json)
+The choice of reference prompt matters. Relative to the first prompt alone, Nova matched 0/14 changes and the generic counter matched 2/14. Nova Premier’s recorded totals exceeded Pro’s by 34 on 13 prompts, 35 on one and 36 on another. Treat these as route-specific receipt comparisons. Replay with `python scripts/eval/score_session6.py --sources ./sources/session6 --cache ./tokenizers --fetch --output ./session6-results.json` after setting `LEXCOUNT_LIBRARY`. [Counts and scoring](../evidence/session6-results.json)

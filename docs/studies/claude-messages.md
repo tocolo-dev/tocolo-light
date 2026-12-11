@@ -35,6 +35,6 @@ Development fixtures test implementation agreement. The other corpora test perfo
 Build the release library and set `LEXCOUNT_LIBRARY` to its absolute path. Provide both Git checkouts and the `claude_api.jsonl` file from tokwc 0.1.0. The replay checks the pinned Git objects and the SHA-256 of each downloaded source. It can run offline once the catalog files are present.
 
 ```sh
-python3 scripts/score_claude_messages.py --compare ./token-count-compare --ctok ./ctok \
+python3 scripts/eval/score_claude_messages.py --compare ./token-count-compare --ctok ./ctok \
   --tokwc ./tokwc-0.1.0/tests/fixtures/claude_api.jsonl --sources ./sources --fetch --output claude.json
 ```

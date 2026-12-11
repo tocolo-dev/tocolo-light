@@ -14,13 +14,13 @@ This file provides a compact, authoritative map of **Lexcount** so AI agents and
 
 | Path | Responsibility |
 | :--- | :--- |
-| `src/lib.rs` | `Counter`, `Options`, `Quality`, `Count`, `Error`, `CustomFormat`, engine dispatch, `text_batch`, `token_spans`, re-exports |
+| `src/lib.rs` | `Counter`, `Options`, `Quality`, `Count`, `Error`, `CustomFormat`, `SpecialTokens`, engine dispatch, `text_batch`, `token_spans`, re-exports |
 | `src/catalog.rs` | Embedded `data/models.json` & `data/artifacts.json`, smart alias & dated-snapshot resolution |
-| `src/pool.rs` | `CounterPool` (`#[cfg(feature = "fs")]`), per-artifact slot locking, `Send + Sync` static assertions |
-| `src/request/` | Unified structured request engine: `mod.rs` (`Request`, `RequestCount`, `CountBreakdown`), `profile.rs` (`profile_request` section/cost attribution), `openai.rs` (Chat + Responses), `anthropic.rs` (Messages), `gemini.rs` (`generateContent`), `templates.rs` (single-user + open-weight multi-turn), `trim.rs` (`trim_request` with tool-pair atomicity) |
-| `src/budget.rs` | `ModelLimits`, `ContextCheck`, `fits()`, incremental `truncate()`, `chunks()`, `chunk_with()`, `BatchPlanner`, `compare_text`, `compare_request` |
+| `src/pool.rs` | `CounterPool` (`#[cfg(feature = "fs")]`), lock-free warm-hit `OnceLock` + per-artifact slot locking, `Send + Sync` static assertions |
+| `src/request/` | Unified structured request engine: `mod.rs` (`Request`, `RequestCount`, `CountBreakdown`), `pub openai.rs` (Chat + Responses), plus `pub(crate)` `profile.rs`, `anthropic.rs`, `gemini.rs`, `templates.rs`, `trim.rs` |
+| `src/budget.rs` | `ModelLimits`, `ContextCheck`, `fits()`, incremental `truncate()`, `chunks()`, `chunk_with()`, `BatchPlanner` (O(N log N) FFD), `compare_text`, `compare_request` |
 | `src/estimate.rs` | High-bandwidth low-energy 32B-halo / telescoping-left-halo stratified sampling (`estimate_sampled`, `pread`-based `estimate_file_sampled`, `lower_bound_95`/`upper_bound_95`) & confidence-gated `check_context_sampled` |
-| `src/pricing.rs` | Exact-precision `PriceSheet`, `Rates`, `Usage`, `CostEstimate` (batch discounts + long-context tiers) |
+| `src/pricing.rs` | Exact-precision `PriceSheet`, `Rates`, `ContextTier`, `Usage`, `CostEstimate` (`Cow<'static, str>`, `total_trillionths()`, batch discounts + long-context tiers) |
 | `src/stream.rs` | `StreamCounter` & `OwnedStreamCounter` — O(N) incremental SSE output token & cost counters |
 | `src/media.rs` | Image formulas (`Vision`), native PDFs (`PdfRule` + `scanned_warning`), `Counter::video()` |
 | `src/audio.rs` | Audio formulas (`AudioMethod`), opt-in `audio_resampled()`, pure-Rust WAV/FLAC/OGG-Opus/MP3 header probing |
@@ -82,6 +82,6 @@ Note on expected benign findings:
 
 ## 5. Adding a New Model or Capability
 
-- **New catalog model**: Update `data/artifacts.json` (pinned commit, exact `bytes`, `sha256`, `license`) and `data/featured_models.json`, `data/pricing_overrides.json`, or `data/text_mappings.json`, then regenerate `data/models.json` and `data/pricing.json` via `python3 scripts/build_catalog.py <models-dev-api.json>`, `docs/models.md` via `python3 scripts/model_inventory.py`, and `site/data.json` via `python3 scripts/build_site_data.py`.
+- **New catalog model**: Update `data/artifacts.json` (pinned commit, exact `bytes`, `sha256`, `license`) and `data/featured_models.json`, `data/pricing_overrides.json`, or `data/text_mappings.json`, then regenerate `data/models.json` and `data/pricing.json` via `python3 scripts/build_catalog.py <models-dev-api.json>`, `docs/models.md` + `docs/studies/cohort-accuracy.md` via `python3 scripts/model_inventory.py`, `docs/assets/*.svg` via `python3 scripts/build_readme_charts.py`, and `site/data.json` via `python3 scripts/build_site_data.py`.
 - **New FFI operation**: Add the request/method in `src/ffi.rs` (and `bindings/include/lexcount.h` if adding a C symbol), mirror it in `bindings/python/lexcount/__init__.py` + `__init__.pyi`, `bindings/node/index.js` + `index.d.ts`, `bindings/cpp/lexcount.hpp`, `bindings/swift/`, `bindings/ruby/`, `bindings/go/`, and `src/wasm.rs`, and add assertions in `tests/planning.rs`, `tests/native_python.py`, and `tests/native_node.mjs`.
 - **Documentation updates**: When updating top-level capabilities, CLI commands, or numbers in `README.md`, keep `docs/i18n/README.{zh-CN,ja,es,fr,ko}.md` and `llms.txt` in sync and run the CI local markdown link & doc-parity checks.

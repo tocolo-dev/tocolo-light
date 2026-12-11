@@ -56,10 +56,10 @@ fn main() -> Result<(), lexcount::Error> {
         let d_long = bench(5, 30, || {
             std::hint::black_box(c.text_tokens(&doc_64k).unwrap());
         });
-        let ascii_mb_s = (ascii_64k.len() as f64 / (1024.0 * 1024.0)) / d_ascii.as_secs_f64();
-        let mb_s = (doc_64k.len() as f64 / (1024.0 * 1024.0)) / d_long.as_secs_f64();
+        let ascii_mb_s = (ascii_64k.len() as f64 / 1e6) / d_ascii.as_secs_f64();
+        let mb_s = (doc_64k.len() as f64 / 1e6) / d_long.as_secs_f64();
         println!(
-            "| `{label}` — ASCII ({} B) | {:.2} µs | {:.1} MiB/s ASCII / {:.1} MiB/s mixed Unicode (66 KB) |",
+            "| `{label}` — ASCII ({} B) | {:.2} µs | {:.1} MB/s ASCII / {:.1} MB/s mixed Unicode (66 KB) |",
             ascii_short.len(),
             d_short.as_secs_f64() * 1e6,
             ascii_mb_s,
@@ -72,10 +72,11 @@ fn main() -> Result<(), lexcount::Error> {
         std::hint::black_box(gpt4o.text_tokens(&doc_1m).unwrap());
     });
     println!(
-        "| `gpt-4o` single 1 MB doc (parallel={}) | {:.2} ms | {:.1} MiB/s intra-doc |",
+        "| `gpt-4o` single 1 MB doc (parallel={}) | {:.2} ms | {:.1} MB/s ({:.2} GB/s) intra-doc |",
         cfg!(feature = "parallel"),
         d_1m.as_secs_f64() * 1e3,
-        (doc_1m.len() as f64 / (1024.0 * 1024.0)) / d_1m.as_secs_f64()
+        (doc_1m.len() as f64 / 1e6) / d_1m.as_secs_f64(),
+        (doc_1m.len() as f64 / 1e9) / d_1m.as_secs_f64()
     );
 
     let d_batch = bench(3, 15, || {
@@ -185,6 +186,21 @@ fn main() -> Result<(), lexcount::Error> {
         d_trim.as_secs_f64() * 1e3
     );
 
+    let open_verified = |id: &str, opts: Options| -> Option<Counter> {
+        let meta = lexcount::model(id)?;
+        if meta.artifact.is_some() && opts.cache.is_none() {
+            return None;
+        }
+        let Ok(c) = Counter::new(id, opts) else {
+            return None;
+        };
+        if meta.artifact.is_some() && c.text_method().contains("missing_asset") {
+            eprintln!("note: skipping `{id}` (pinned artifact missing from cache)");
+            return None;
+        }
+        Some(c)
+    };
+
     // Optional: cached open-weight and Gemini tokenizers (`LEXCOUNT_TEST_CACHE=<dir>`).
     if let Ok(cache) = std::env::var("LEXCOUNT_TEST_CACHE") {
         let options = Options {
@@ -209,7 +225,7 @@ fn main() -> Result<(), lexcount::Error> {
             "gemini-2.0-flash",
             "gemini-4-neon",
         ] {
-            let Ok(c) = Counter::new(id, options) else {
+            let Some(c) = open_verified(id, options) else {
                 continue;
             };
             let d_ascii = bench(3, 20, || {
@@ -218,19 +234,19 @@ fn main() -> Result<(), lexcount::Error> {
             let d_mixed = bench(3, 20, || {
                 std::hint::black_box(c.text_tokens(&doc_64k).unwrap());
             });
-            let mib = |d: Duration| (ascii_64k.len() as f64 / (1024.0 * 1024.0)) / d.as_secs_f64();
+            let mb = |d: Duration| (ascii_64k.len() as f64 / 1e6) / d.as_secs_f64();
             println!(
-                "| `{id}` ({}) | {:.2} ms | {:.1} MiB/s ASCII / {:.1} MiB/s mixed Unicode (66 KB) |",
+                "| `{id}` ({}) | {:.2} ms | {:.1} MB/s ASCII / {:.1} MB/s mixed Unicode (66 KB) |",
                 c.text_method().split(':').next().unwrap_or(""),
                 d_mixed.as_secs_f64() * 1e3,
-                mib(d_ascii),
-                (doc_64k.len() as f64 / (1024.0 * 1024.0)) / d_mixed.as_secs_f64()
+                mb(d_ascii),
+                (doc_64k.len() as f64 / 1e6) / d_mixed.as_secs_f64()
             );
         }
 
-        // Large-input (1 MB) throughput survey across every backend family.
+        // Large-input (1 MB) throughput survey across every backend family (decimal MB/s & GB/s).
         println!(
-            "\n### 1 MB Single-Document Throughput (parallel={})\n",
+            "\n### 1 MB Single-Document Throughput (parallel={}, decimal MB/s & GB/s)\n",
             cfg!(feature = "parallel")
         );
         println!("| Model | Engine | 1 MB ASCII | 1 MB Mixed Unicode |");
@@ -256,7 +272,7 @@ fn main() -> Result<(), lexcount::Error> {
             "BAAI/bge-m3",
             "tinker/thinkingmachines/Inkling-2-Mini",
         ] {
-            let Ok(c) = Counter::new(id, options) else {
+            let Some(c) = open_verified(id, options) else {
                 continue;
             };
             let da = bench(2, 10, || {
@@ -265,25 +281,25 @@ fn main() -> Result<(), lexcount::Error> {
             let dm = bench(2, 10, || {
                 std::hint::black_box(c.text_tokens(&mixed_1m).unwrap());
             });
-            let ra = (doc_1m.len() as f64 / (1024.0 * 1024.0)) / da.as_secs_f64();
-            let rm = (mixed_1m.len() as f64 / (1024.0 * 1024.0)) / dm.as_secs_f64();
+            let ra = (doc_1m.len() as f64 / 1e6) / da.as_secs_f64();
+            let rm = (mixed_1m.len() as f64 / 1e6) / dm.as_secs_f64();
             println!(
-                "| `{id}` | `{}` | {:.1} MiB/s ({:.2} GiB/s) | {:.1} MiB/s ({:.2} GiB/s) |",
+                "| `{id}` | `{}` | {:.1} MB/s ({:.2} GB/s) | {:.1} MB/s ({:.2} GB/s) |",
                 c.text_method().split(':').next().unwrap_or(""),
                 ra,
-                ra / 1024.0,
+                ra / 1000.0,
                 rm,
-                rm / 1024.0,
+                rm / 1000.0,
             );
         }
         let d_nonl = bench(2, 10, || {
             std::hint::black_box(gpt4o.text_tokens(&ascii_1m_no_nl).unwrap());
         });
-        let r_nonl = (ascii_1m_no_nl.len() as f64 / (1024.0 * 1024.0)) / d_nonl.as_secs_f64();
+        let r_nonl = (ascii_1m_no_nl.len() as f64 / 1e6) / d_nonl.as_secs_f64();
         println!(
-            "\nNote: `gpt-4o` on 1 MB single-line ASCII (no newlines): {:.1} MiB/s ({:.2} GiB/s)",
+            "\nNote: `gpt-4o` on 1 MB single-line ASCII (no newlines): {:.1} MB/s ({:.2} GB/s)",
             r_nonl,
-            r_nonl / 1024.0
+            r_nonl / 1000.0
         );
 
         // High-bandwidth, low-energy adaptive stratified sampling on a 16 MB mixed document.
@@ -304,7 +320,7 @@ fn main() -> Result<(), lexcount::Error> {
             "gemini-2.5-pro",
             "BAAI/bge-m3",
         ] {
-            let Ok(c) = Counter::new(id, options) else {
+            let Some(c) = open_verified(id, options) else {
                 continue;
             };
             let exact_tok = c.text_tokens(&doc_16m).unwrap();
@@ -360,7 +376,8 @@ fn main() -> Result<(), lexcount::Error> {
                 "BAAI/bge-large-en-v1.5",
                 "BAAI/bge-m3",
             ] {
-                let (Ok(c), Some(meta)) = (Counter::new(id, options), lexcount::model(id)) else {
+                let (Some(c), Some(meta)) = (open_verified(id, options), lexcount::model(id))
+                else {
                     continue;
                 };
                 let Some(art_name) = meta.artifact.as_deref() else {
@@ -428,10 +445,13 @@ fn main() -> Result<(), lexcount::Error> {
         }
     }
 
-    // Optional extended suite (`LEXCOUNT_BENCH_EXTENDED=1`):
+    // Optional extended suite (`LEXCOUNT_BENCH_EXTENDED=1|true|yes`):
     // Runs bundled models unconditionally, and includes pinned open-weight checkpoints when
     // `LEXCOUNT_TEST_CACHE` is also set.
-    if std::env::var_os("LEXCOUNT_BENCH_EXTENDED").is_some() {
+    let run_extended = std::env::var("LEXCOUNT_BENCH_EXTENDED")
+        .ok()
+        .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"));
+    if run_extended {
         let ext_cache = std::env::var("LEXCOUNT_TEST_CACHE").ok();
         let ext_options = Options {
             cache: ext_cache.as_deref().map(std::path::Path::new),
@@ -445,13 +465,7 @@ fn main() -> Result<(), lexcount::Error> {
         let mixed_1m = format!("{short}\n").repeat(11_000);
         let doc_16m = mixed_1m.repeat(16);
         let gb_16m = doc_16m.len() as f64 / 1e9;
-        let open_ext = |id: &str| -> Option<Counter> {
-            let meta = lexcount::model(id)?;
-            if meta.artifact.is_some() && ext_cache.is_none() {
-                return None;
-            }
-            Counter::new(id, ext_options).ok()
-        };
+        let open_ext = |id: &str| -> Option<Counter> { open_verified(id, ext_options) };
 
         println!(
             "\n### 16 MB Exact Throughput Survey (parallel={}, decimal GB/s)\n",

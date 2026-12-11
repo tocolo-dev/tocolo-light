@@ -52,5 +52,5 @@ Install FFmpeg and the Python evaluation dependencies PyYAML, tiktoken, tokenize
 
 ```sh
 git clone https://github.com/crmne/ruby_llm ruby_llm
-python scripts/score_multimodal_recordings.py --repo ruby_llm --cache ./tokenizers --output ./multimodal-recordings.json
+python scripts/eval/score_multimodal_recordings.py --repo ruby_llm --cache ./tokenizers --output ./multimodal-recordings.json
 ```

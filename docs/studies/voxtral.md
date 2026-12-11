@@ -28,5 +28,5 @@ To replay the 2507 check, install mistral-common 1.13.1 with its soundfile audio
 
 ```sh
 python scripts/fetch_tokenizer.py mistralai/Voxtral-Small-24B-2507 --cache ./tokenizers
-python scripts/verify_voxtral_audio.py --cache ./tokenizers --output ./voxtral-audio-results.json
+python scripts/eval/verify_voxtral_audio.py --cache ./tokenizers --output ./voxtral-audio-results.json
 ```

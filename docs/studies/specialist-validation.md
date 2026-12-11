@@ -34,9 +34,9 @@ Build the Rust release, set `LEXCOUNT_LIBRARY` and provision the referenced toke
 ```sh
 git clone https://github.com/agentjido/req_llm req_llm
 python3 -m pip install Jinja2==3.1.6 sentencepiece mistral-common==1.13.1
-python3 scripts/score_sdk_recordings.py --repo req_llm --cache tokenizers --output sdk.json
-python3 scripts/verify_qwen_specialists.py --repo req_llm --sources sources/omni --cache tokenizers --fetch --output qwen.json
-python3 scripts/score_reasoning_routes.py --sources sources/reasoning --diagnostics sources/diagnostics --cache tokenizers --fetch --output reasoning.json
+python3 scripts/eval/score_sdk_recordings.py --repo req_llm --cache tokenizers --output sdk.json
+python3 scripts/eval/verify_qwen_specialists.py --repo req_llm --sources sources/omni --cache tokenizers --fetch --output qwen.json
+python3 scripts/eval/score_reasoning_routes.py --sources sources/reasoning --diagnostics sources/diagnostics --cache tokenizers --fetch --output reasoning.json
 ```
 
 After filling the source cache, omit `--fetch` to reproduce the results offline. The reports retain counts, source references and model names. The archives supply the original messages.

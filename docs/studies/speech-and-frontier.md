@@ -1,6 +1,6 @@
 # Speech and recent model coverage
 
-The current catalog has 92 audio-capable IDs. [See each supported direction and unit](../models.md#audio)
+The current catalog has 98 audio-capable IDs. [See each supported direction and unit](../models.md#audio)
 
 Version 1.12.0 adds local audio counting for 24 identifiers. Seventeen accept audio input and twenty support audio output. Count each contiguous clip once, using its PCM frames per channel and sample rate. For a stream, accumulate frames before rounding. WAV files supply those numbers from their header. Audio calculations work with an empty tokenizer cache. Version 1.13.0 extended this to 52 identifiers. Version 1.15.0 covers 61, including two October releases on the Artificial Analysis transcription leaderboard. [Voxtral audio accounting](voxtral.md) [Current identifiers and directions](../models.md#audio) · [Additional Qwen and Gemini measurements](multimodal-recordings.md)
 
@@ -36,7 +36,7 @@ The offline processor retains one spectrogram frame per complete 160 PCM samples
 To replay the audio test, use Transformers 5.26.0 with PyTorch and NumPy and point `LEXCOUNT_LIBRARY` at the release build. The fetch flag downloads only the public processor and tokenizer files. Subsequent runs can use the same directory offline.
 
 ```sh
-python scripts/verify_nemotron_transcribe.py --sources ./sources/speech --fetch --output ./nemotron-transcribe-results.json
+python scripts/eval/verify_nemotron_transcribe.py --sources ./sources/speech --fetch --output ./nemotron-transcribe-results.json
 ```
 
 ## Salesforce transcription and Gradium synthesis
@@ -55,7 +55,7 @@ Gradium’s model generates one continuous latent vector per 80 ms of untrimmed 
 To reproduce the audio comparison, build the release library, set `LEXCOUNT_LIBRARY` and use Transformers 5.26.0 with PyTorch and NumPy. The first run downloads pinned public processor files and the decoder weights. Omit `--fetch` to replay from disk.
 
 ```sh
-python scripts/verify_sov_phonon.py --sources ./sources/speech --fetch --output ./sov-phonon-results.json
+python scripts/eval/verify_sov_phonon.py --sources ./sources/speech --fetch --output ./sov-phonon-results.json
 ```
 
 ## Qwen Audio 3.1 TTS Next
@@ -88,9 +88,9 @@ The 17 artifact-backed IDs examined for this release each ran on the same 31 app
 Build the release library and set `LEXCOUNT_LIBRARY` to its absolute path. For the text check, install Python tokenizers 0.22.2, sentencepiece 0.2.3 and mistral-common 1.13.1. Provision the entries with an artifact in `data/featured_models.json` using `scripts/fetch_tokenizer.py`. Download the pinned Ergo SentencePiece file and the shared Qwen processor configuration from the linked checkpoints. For the audio check, install Transformers 5.26.0, PyTorch, librosa and NumPy. The diagnostic download reads public test strings. Subsequent runs can use the same directory offline. [Ergo SentencePiece file](https://huggingface.co/Amazon-FMR/Ergo/resolve/6c3135eb42c8ef2ae46eb693e1a503f57432ff26/tokenizer.model) · [Qwen processor configuration](https://huggingface.co/Qwen/Qwen3-ASR-1.7B-hf/resolve/bcd2b5b7f32b480ab5790554cfa8347f246a14f3/processor_config.json)
 
 ```sh
-python scripts/verify_featured_text.py --cache ./tokenizers --diagnostics ./diagnostics --fetch \
+python scripts/eval/verify_featured_text.py --cache ./tokenizers --diagnostics ./diagnostics --fetch \
     --ergo-sentencepiece ./tokenizer.model --output ./featured-text-results.json
-python scripts/verify_speech.py --processor-config ./processor_config.json --output ./speech-processor-results.json
+python scripts/eval/verify_speech.py --processor-config ./processor_config.json --output ./speech-processor-results.json
 ```
 
 ## Whisper Large v3 and Large v3 Turbo
@@ -100,7 +100,7 @@ Use `openai/whisper-large-v3` or `openai/whisper-large-v3-turbo` to count the ra
 For each model the count matched the output shape of the Transformers feature extractor and its two encoder convolutions on 12 lengths, including empty input, feature-hop boundaries, and the final sample before 30 seconds. The check uses the real frontend configuration with shape-only convolution weights. Both transcript counters also matched Hugging Face Tokenizers on all 137 shared text prompts. [Audio verification and pinned configurations](../evidence/whisper-results.json) · [Transcript verification](../evidence/featured-text-results.json)
 
 ```sh
-python3 scripts/verify_whisper.py --sources ./sources --fetch --output whisper.json
+python3 scripts/eval/verify_whisper.py --sources ./sources --fetch --output whisper.json
 ```
 
 ### Recent leaderboard models with limited counting evidence
@@ -126,7 +126,7 @@ We tested the same 68 clip lengths per model. For v2, Rust agreed with PyTorch s
 With the release library built and `LEXCOUNT_LIBRARY` set, run the audio replay using PyTorch 2.15.0, Transformers 5.26.0 and PyYAML. The first run downloads only small configuration files and the first 2 MiB of the v2 archive. A populated source directory supports offline replay.
 
 ```sh
-python scripts/verify_parakeet.py --sources ./parakeet --fetch --output ./parakeet-results.json
+python scripts/eval/verify_parakeet.py --sources ./parakeet --fetch --output ./parakeet-results.json
 ```
 
 ## Muse Spark Open and Distil-Whisper
@@ -141,8 +141,8 @@ With the release library built, set `LEXCOUNT_LIBRARY` to its absolute path and 
 
 ```sh
 python scripts/fetch_tokenizer.py meta-models/Muse-Spark-Open-816B-A42B --cache ./tokenizers
-python scripts/verify_muse_spark.py --cache ./tokenizers --sources ./sources --fetch --output muse.json
-python scripts/verify_whisper.py --sources ./sources --fetch --output whisper.json
+python scripts/eval/verify_muse_spark.py --cache ./tokenizers --sources ./sources --fetch --output muse.json
+python scripts/eval/verify_whisper.py --sources ./sources --fetch --output whisper.json
 ```
 
 ## Xiaomi MiMo V2.6
@@ -157,7 +157,7 @@ To replay with Python 3.11+, PyTorch and TorchAudio 2.10.0, first build the rele
 
 ```sh
 python scripts/fetch_tokenizer.py mimo-v2.6-flash --cache ./tokenizers
-python scripts/verify_mimo.py --cache ./tokenizers --sources ./sources --fetch --output mimo.json
+python scripts/eval/verify_mimo.py --cache ./tokenizers --sources ./sources --fetch --output mimo.json
 ```
 
 ## Cohere Transcribe and Gemma 4
@@ -177,7 +177,7 @@ For transcript or prompt text, the four raw counters matched their published tok
 Use Transformers 5.26.0, PyTorch, torchvision, Pillow and NumPy for the reference processors. The replay downloads the pinned configuration and tokenizer files on its first run. Set `LEXCOUNT_LIBRARY` to the release library and omit `--fetch` to repeat from disk.
 
 ```sh
-python scripts/verify_gemma_cohere_audio.py --sources ./speech --fetch --output ./gemma-cohere-audio-results.json
+python scripts/eval/verify_gemma_cohere_audio.py --sources ./speech --fetch --output ./gemma-cohere-audio-results.json
 ```
 
 ## Gemini Embedding 2
@@ -194,7 +194,7 @@ For `gemini-embedding-2`, count each image or rendered PDF page as 258 tokens. T
 RubyLLM recorded the audio and PDF on Google through OpenRouter. Its Gemini Developer API recording of the same PNG supplies the image and text breakdown. Braintrust supplies the separate text batch on the Developer API and Vertex. One clip establishes agreement at this duration. The precise rounding on other fractional durations remains unmeasured. [Measurements, hashes and fixture paths](../evidence/embedding-media-results.json) · [RubyLLM archive](https://github.com/crmne/ruby_llm/tree/968f2a73b74e8f13c5e3ec08fb6e0bf07fe47661/spec/fixtures/vcr_cassettes) · [Braintrust archive](https://github.com/braintrustdata/braintrust-sdk-python/tree/f626c6fd4e630ed544606f6db16c79650008cc8d/py/src/braintrust/integrations/google_genai/cassettes/latest)
 
 ```sh
-python scripts/score_embedding_media.py --ruby ./ruby_llm --braintrust ./braintrust-sdk-python --cache ./tokenizers --output ./embedding-media-results.json
+python scripts/eval/score_embedding_media.py --ruby ./ruby_llm --braintrust ./braintrust-sdk-python --cache ./tokenizers --output ./embedding-media-results.json
 ```
 
 ## Meta Muse Voice Transcribe
@@ -212,7 +212,7 @@ For audio output, pass the duration of the original rendered clip. Ten seconds c
 With the native library built and `LEXCOUNT_LIBRARY` set, run the verification with Transformers 5.26.0, PyTorch 2.10.0 and matching torchaudio. The first run downloads two JSON configuration files. Omit `--fetch` to replay offline.
 
 ```sh
-python scripts/verify_higgs_audio.py --sources ./sources/higgs --fetch --output ./higgs.json
+python scripts/eval/verify_higgs_audio.py --sources ./sources/higgs --fetch --output ./higgs.json
 ```
 
 ## Qwen Audio 3.1 ASR Flash
@@ -227,7 +227,7 @@ The September 21 release of `qwen-audio-3.1-asr-flash` accepts recordings up to 
 The same two WAVs appear in the diarization examples with the same audio-only totals. The provider examples document two distinct clips and do not establish the service’s rounding on every length. The replay verifies the WAV bytes, computes the duration from each header and checks the model and usage in the accompanying requests and responses. [English examples](https://www.alibabacloud.com/help/en/model-studio/qwen-audio-asr-http-api.md) · [Chinese examples](https://help.aliyun.com/zh/model-studio/qwen-audio-asr-http-api.md) · [Replay measurements](../evidence/qwen-asr-flash-results.json)
 
 ```sh
-python scripts/verify_qwen_asr_flash.py --sources ./sources/qwen-asr --fetch --output ./qwen-asr.json
+python scripts/eval/verify_qwen_asr_flash.py --sources ./sources/qwen-asr --fetch --output ./qwen-asr.json
 ```
 
 ## Breeze TTS 2 and Fish Audio S2 Pro
@@ -244,7 +244,7 @@ Breeze groups a reference clip into units of 1,920 samples, rounding up. We ran 
 To replay the Breeze comparison, install the Qwen TTS 0.1.1 reference package and Transformers 4.57.3, build the native library and set `LEXCOUNT_LIBRARY`. The fetch step downloads one JSON configuration file.
 
 ```sh
-python scripts/verify_breeze_audio.py --sources ./sources --fetch --output ./breeze.json
+python scripts/eval/verify_breeze_audio.py --sources ./sources --fetch --output ./breeze.json
 ```
 
 ## Ming 3.0 TTS
@@ -263,7 +263,7 @@ We ran the published PyTorch codec code on CPU with random weights and reduced a
 ```sh
 git clone https://github.com/inclusionAI/Ming-3.0-tts
 git -C Ming-3.0-tts checkout c88c023ea6ccc08fd1e7a1d289cb6246c21deff1
-python scripts/verify_ming_audio.py --checkout ./Ming-3.0-tts --sources ./sources --fetch --output ./ming-results.json
+python scripts/eval/verify_ming_audio.py --checkout ./Ming-3.0-tts --sources ./sources --fetch --output ./ming-results.json
 ```
 
 ## Canary-Qwen, Whisper Large v2 and StepAudio 3 Gen
@@ -283,6 +283,6 @@ Whisper Large v2 accepts mono 16 kHz clips up to 30 seconds per window. For Step
 Build the release library, set `LEXCOUNT_LIBRARY`, and provision the two published text tokenizers with `scripts/fetch_tokenizer.py`. The audio methods work without tokenizer assets. The following verification commands use PyTorch and Transformers 5.26.0. After the first download, omit `--fetch` for offline replay.
 
 ```sh
-python scripts/verify_canary.py --cache ./tokenizers --sources ./sources/canary --fetch --output ./canary-results.json
-python scripts/verify_whisper.py --sources ./sources/whisper --fetch --output ./whisper-results.json
+python scripts/eval/verify_canary.py --cache ./tokenizers --sources ./sources/canary --fetch --output ./canary-results.json
+python scripts/eval/verify_whisper.py --sources ./sources/whisper --fetch --output ./whisper-results.json
 ```

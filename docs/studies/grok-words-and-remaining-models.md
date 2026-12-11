@@ -37,6 +37,6 @@ Build the release library and set `LEXCOUNT_LIBRARY` as in the common evaluation
 git clone https://github.com/agentjido/req_llm req_llm
 git clone https://github.com/spoecker/aws-th-community-day-2026-bedrock-fundamentals bedrock
 python3 -m pip install tiktoken==0.14.0 regex
-python3 scripts/score_grok_words.py --repo req_llm --cache tokenizers --sources sources/grok --diagnostics sources/diagnostics --fetch --output grok.json
-python3 scripts/score_nova_sonar.py --repo bedrock --cache tokenizers --sources sources/remaining --fetch --output nova-sonar.json
+python3 scripts/eval/score_grok_words.py --repo req_llm --cache tokenizers --sources sources/grok --diagnostics sources/diagnostics --fetch --output grok.json
+python3 scripts/eval/score_nova_sonar.py --repo bedrock --cache tokenizers --sources sources/remaining --fetch --output nova-sonar.json
 ```

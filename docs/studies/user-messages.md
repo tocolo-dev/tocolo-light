@@ -43,7 +43,7 @@ Build the native release library and set `LEXCOUNT_LIBRARY` to its absolute path
 for model in Amazon-FMR/Ergo Qwen/Qwen3.5-35B-A3B qwen3.6-35b-a3b qwen3.8-max qwen3.8-flash nvidia/nemotron-3.5-content-safety; do
   python3 scripts/fetch_tokenizer.py "$model" --cache ./tokenizers
 done
-python3 scripts/verify_user_messages.py --cache ./tokenizers --sources ./sources --fetch --output ./user-message-results.json
+python3 scripts/eval/verify_user_messages.py --cache ./tokenizers --sources ./sources --fetch --output ./user-message-results.json
 ```
 
 ## DeepSeek V4.1 Flash and GLM‑5.3 Flash

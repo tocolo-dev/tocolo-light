@@ -57,7 +57,7 @@
         </div>
         <h1>Offline, model-aware token counting at multi&#8209;GB/s.</h1>
         <p class="hero-lead">
-          One compiled Rust core shared across <strong>Rust, Python, Node.js, TypeScript, C, C++17, Swift, Ruby, Go, WebAssembly, and CLI</strong>.
+          One compiled Rust core shared across <strong>Rust, Python, Node.js / TypeScript, C, C++17, Swift, Ruby, Go, WebAssembly, and CLI</strong>.
           Exact UTF-8 byte spans, structured request profiling, multimodal sizing, exact integer pricing, and confidence-bounded &lt;1% sampling &mdash; with zero network calls or API keys.
         </p>
         <div class="hero-cta">
@@ -97,7 +97,7 @@
           <div>
             <h2>Live Offline WebAssembly Playground</h2>
             <p class="section-sub">
-              Runs the real compiled <code>lexcount.wasm</code> tokenizer directly in your browser tab &mdash; nothing you type ever leaves your device.
+              Runs the real compiled <code>lexcount_bg.wasm</code> tokenizer directly in your browser tab &mdash; nothing you type ever leaves your device.
             </p>
           </div>
           <div id="wasm-status" class="status-pill status-loading" aria-live="polite">Loading WebAssembly core&hellip;</div>
@@ -264,7 +264,7 @@ Hello world! Token boundaries match exact UTF-8 byte spans.</textarea>
           <div class="panel honesty-card">
             <span class="badge badge-exact">exact</span>
             <h3>Verified Exact Tokenizers</h3>
-            <p class="muted">Bundled OpenAI <code>o200k_base</code> / <code>cl100k_base</code> and all 185 SHA-256-pinned open-weight checkpoints. Setting <code>exact_text: true</code> enforces this guarantee and rejects any fallback.</p>
+            <p class="muted">Bundled OpenAI <code>o200k_base</code> / <code>cl100k_base</code> (39 IDs) and 190 pinned open-weight checkpoint models backed by SHA-256-verified artifacts. Setting <code>exact_text: true</code> enforces this guarantee and rejects proxies, hosted-route estimates, or snapshot fallbacks.</p>
           </div>
           <div class="panel honesty-card">
             <span class="badge badge-formula">formula</span>

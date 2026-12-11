@@ -28,6 +28,6 @@ python3 -m pip install PyYAML botocore tiktoken tokenizers==0.22.2
 git clone --filter=blob:none --no-checkout https://github.com/crmne/ruby_llm ruby_llm
 python3 scripts/fetch_tokenizer.py amazon.nova-2-lite-v1:0 --cache tokenizers
 python3 scripts/fetch_tokenizer.py Amazon-FMR/Ergo --cache tokenizers
-python3 scripts/score_nova2_recordings.py --repo ruby_llm --cache tokenizers \
+python3 scripts/eval/score_nova2_recordings.py --repo ruby_llm --cache tokenizers \
     --sources sources/nova2 --diagnostics sources/diagnostics --fetch --output nova2-recording-results.json
 ```

@@ -39,8 +39,8 @@ Build the release library, set `LEXCOUNT_LIBRARY` to its absolute path and insta
 ```sh
 git clone https://github.com/7shi/bou-thakuranir_haat.git reading
 git clone https://github.com/MiniMax-AI/MiniMax-Provider-Verifier.git minimax
-python3 scripts/score_reading_prompts.py --repo reading --cache ./tokenizers --output reading.json
-python3 scripts/score_minimax_verifier.py --repo minimax --cache ./tokenizers --output minimax.json
+python3 scripts/eval/score_reading_prompts.py --repo reading --cache ./tokenizers --output reading.json
+python3 scripts/eval/score_minimax_verifier.py --repo minimax --cache ./tokenizers --output minimax.json
 ```
 
 ## Workload calibration for Gemini
@@ -64,7 +64,7 @@ import json
 from pathlib import Path
 from lexcount import Counter
 
-report = json.loads(Path("docs/gemini-reading-results.json").read_text())
+report = json.loads(Path("docs/evidence/gemini-reading-results.json").read_text())
 profile = report["languages"]["ja"]["user_message"]["carbon"]["profile"]
 with Counter("gemini-4-carbon", cache="./tokenizers") as model:
     count = model.user_message(Path("reading-prompt.txt").read_text(), profile)
@@ -74,5 +74,5 @@ For a new workload, fit a profile with recorded complete input totals in two JSO
 
 ```sh
 python3 scripts/calibrate.py gemini-4-carbon train.jsonl holdout.jsonl --cache ./tokenizers --user-message
-python3 scripts/score_gemini_reading.py --repo reading --cache ./tokenizers --sources ./sources --fetch --output gemini-reading.json
+python3 scripts/eval/score_gemini_reading.py --repo reading --cache ./tokenizers --sources ./sources --fetch --output gemini-reading.json
 ```

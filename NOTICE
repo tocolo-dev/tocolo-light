@@ -7,7 +7,7 @@ texts in the platform packages. The Node adapter also depends on Koffi (MIT).
 External tokenizer files are acquired separately by the operator. Their source,
 revision, size, SHA-256 and model-card license identifiers are recorded in
 data/artifacts.json. Consult the corresponding pinned model card for its terms.
-Claude estimates use cortexkit-tokens 0.2.0, Oh My Pi's Rust port, the
+Claude estimates use cortexkit-tokens 0.2.0 (docs/licenses/cortexkit.txt), Oh My Pi's Rust port (docs/licenses/oh-my-pi.txt), the
 Claude module adapted from tokwc 0.1.0 (docs/licenses/tokwc.txt), and
 Sander Land's reconstructed ctok vocabularies. The bundled v3 vocabulary and
 Claude stream regression fixtures use ctok v1.4.0, revision 07b303129759284e2cc13369453b69aeb569a278. See docs/licenses/ctok.txt.

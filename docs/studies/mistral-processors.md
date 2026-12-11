@@ -35,6 +35,6 @@ The eight image-capable checkpoints and their 13 aliases use 28-pixel merged pat
 Build the Rust release library and point `LEXCOUNT_LIBRARY` at its absolute path. Install mistral-common 1.13.1 with its image and audio dependencies, NumPy, Pillow, OpenCV and SoundFile in the verification environment. Provision the ten checkpoints listed in the JSON report with `scripts/fetch_tokenizer.py`. The first replay with `--fetch` also downloads the checksum-pinned historical request logs and public diagnostic fixtures. Subsequent replays can run offline from both caches.
 
 ```sh
-python scripts/verify_mistral_processors.py --cache ./tokenizers \
+python scripts/eval/verify_mistral_processors.py --cache ./tokenizers \
   --diagnostics ./public-diagnostics --traces ./archived-traces --fetch --output ./mistral-processor-results.json
 ```

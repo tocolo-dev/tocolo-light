@@ -105,7 +105,7 @@ The replay excludes failed calls, conflicting model labels, unmapped IDs and two
 
 ```sh
 git clone https://github.com/victorsalmon/LLM-bench-data.git
-python scripts/score_shared_requests.py --repo ./LLM-bench-data --cache ./tokenizers --output ./shared-request-results.json
+python scripts/eval/score_shared_requests.py --repo ./LLM-bench-data --cache ./tokenizers --output ./shared-request-results.json
 ```
 
 ## Local performance
@@ -124,11 +124,11 @@ On an Apple M5 Max, one optimized single-threaded run with files already on disk
 Build from the repository root. Install the Python reference libraries in an evaluation environment. Set the shared library path for the host (.dylib on macOS, .so on Linux, .dll on Windows), or install the matching native wheel. Provisioning obtains pinned public data. A gated upstream file may require a separately authorized local copy installed with the fetch script's file option. With a populated cache and source directory, omit the fetch flag to repeat every comparison offline.
 
 ```sh
-cargo build --locked --release
+cargo build --locked --release --features ffi,parallel --lib
 export LEXCOUNT_LIBRARY="$PWD/target/release/liblexcount.dylib"
 python3 -m pip install tokenizers==0.22.2 tiktoken==0.14.0 mistral-common==1.13.1 dashscope==2.1.5 blobfile
-python3 scripts/compare_proxies.py --cache tokenizers --sources sources --fetch --output common.json
-python3 scripts/compare_proxies.py --cache tokenizers --sources sources --fetch --corpus tokenizer_edges --output edges.json
-python3 scripts/score_public_usage.py --cache tokenizers --sources sources --fetch --output usage.json
-python3 scripts/score_traces.py --cache tokenizers --sources sources/traces --fetch --output traces.json
+python3 scripts/eval/compare_proxies.py --cache tokenizers --sources sources --fetch --output common.json
+python3 scripts/eval/compare_proxies.py --cache tokenizers --sources sources --fetch --corpus tokenizer_edges --output edges.json
+python3 scripts/eval/score_public_usage.py --cache tokenizers --sources sources --fetch --output usage.json
+python3 scripts/eval/score_traces.py --cache tokenizers --sources sources/traces --fetch --output traces.json
 ```

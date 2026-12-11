@@ -25,7 +25,7 @@ For counting, install the assets for the profile you intend to use. The installe
 for model in thinkingmachines/Inkling thinkingmachines/Inkling-2-Small tinker/thinkingmachines/Inkling-2-Small; do
   python scripts/fetch_tokenizer.py "$model" --cache ./tokenizers
 done
-python scripts/verify_inkling.py --cache ./tokenizers --diagnostics ./diagnostics --fetch \
+python scripts/eval/verify_inkling.py --cache ./tokenizers --diagnostics ./diagnostics --fetch \
   --o200k-ranks ./tokenizer.model --output ./inkling-parity.json
 cargo run --release --example throughput -- tinker/thinkingmachines/Inkling-2-Small ./tokenizers
 ```

@@ -25,6 +25,6 @@ For each of eight models, we compared the provisioned Rust counter with the name
 Build the release library, set `LEXCOUNT_LIBRARY` and provision the listed tokenizers. The template comparison used Transformers 5.26.0. The first run can fetch public archived measurements and pinned templates. Subsequent runs can omit `--fetch`.
 
 ```sh
-python scripts/score_prompt_templates.py --cache ./tokenizers --sources ./sources --fetch --output ./prompt-template-results.json
-python scripts/verify_renderer_text.py --cache ./tokenizers --sources ./sources --fetch --output ./renderer-text-results.json
+python scripts/eval/score_prompt_templates.py --cache ./tokenizers --sources ./sources --fetch --output ./prompt-template-results.json
+python scripts/eval/verify_renderer_text.py --cache ./tokenizers --sources ./sources --fetch --output ./renderer-text-results.json
 ```
