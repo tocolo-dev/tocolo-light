@@ -124,6 +124,10 @@ jobs:
           cd consumer
           npm install --no-audit --no-fund ../dist/*.tgz
           node ../tests/native_node.mjs
+      - uses: ruby/setup-ruby@v1
+        if: runner.os != 'Windows'
+        with:
+          ruby-version: '4.0'
       - name: Verify C++17, Ruby, Swift, and Go native bindings
         if: runner.os != 'Windows'
         run: |
@@ -133,6 +137,9 @@ jobs:
           c++ -std=c++17 -Wall -Wextra -Werror -Ibindings/include -Ibindings/cpp tests/native_cpp.cpp -Ltarget/release -llexcount -Wl,-rpath,"$PWD/target/release" -o "$BUILD_TMP/test_lexcount_cpp"
           "$BUILD_TMP/test_lexcount_cpp"
           LIB_EXT=$([ "$(uname -s)" = "Darwin" ] && echo dylib || echo so)
+          (cd bindings/ruby && gem build lexcount.gemspec -o "$BUILD_TMP/lexcount.gem")
+          gem install --no-document "$BUILD_TMP/lexcount.gem"
+          ruby -e 'require "lexcount"'
           LEXCOUNT_LIBRARY="$PWD/target/release/liblexcount.$LIB_EXT" ruby tests/native_ruby.rb
           if [ "$(uname -s)" = "Darwin" ]; then
             (cd bindings/swift && swift build --scratch-path "$BUILD_TMP/swift-pm" -Xlinker -L"$PWD/../../target/release" -Xlinker -rpath -Xlinker "$PWD/../../target/release")

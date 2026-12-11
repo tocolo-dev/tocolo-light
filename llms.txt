@@ -40,7 +40,7 @@
 - **Node.js / TypeScript**: [bindings/node/index.js](bindings/node/index.js) & [bindings/node/index.d.ts](bindings/node/index.d.ts) (`koffi` + `lexcount-native/cache`).
 - **C++17**: [bindings/cpp/lexcount.hpp](bindings/cpp/lexcount.hpp) (header-only RAII wrapper).
 - **Swift**: [bindings/swift/Sources/Lexcount/Lexcount.swift](bindings/swift/Sources/Lexcount/Lexcount.swift) (SwiftPM package, `RWLock` + `Sendable`).
-- **Ruby**: [bindings/ruby/lib/lexcount.rb](bindings/ruby/lib/lexcount.rb) (zero-dependency stdlib `Fiddle` wrapper).
+- **Ruby**: [bindings/ruby/lib/lexcount.rb](bindings/ruby/lib/lexcount.rb) (`Fiddle` gem wrapper).
 - **Go**: [bindings/go/lexcount.go](bindings/go/lexcount.go) (self-contained cgo module `bindings/go/v2` with GC finalizers).
 - **WebAssembly**: [src/wasm.rs](src/wasm.rs) (`wasm` and `wasm-slim` Cargo features).
 

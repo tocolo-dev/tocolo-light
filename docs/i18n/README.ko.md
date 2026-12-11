@@ -238,7 +238,7 @@ Python 및 Node 패키지는 표준 라이브러리 기반 오프라인 캐시 �
 | **C** | [bindings/include/lexcount.h](../../bindings/include/lexcount.h) | 명시적 `lexcount_v2_free`를 사용하는 직접 `lexcount_v2_*` C ABI |
 | **C++17** | [bindings/cpp/lexcount.hpp](../../bindings/cpp/lexcount.hpp) | 헤더 전용 RAII 래퍼 (`lexcount::Counter`, `StreamCounter`, `CounterPool`) |
 | **Swift** | [bindings/swift/Package.swift](../../bindings/swift/Package.swift) | SwiftPM 패키지 (`Counter`, `StreamCounter`, `CounterPool`) |
-| **Ruby** | [bindings/ruby/lib/lexcount.rb](../../bindings/ruby/lib/lexcount.rb) | 외부 의존성 없는 표준 라이브러리 `Fiddle` 래퍼 (`Lexcount::Counter.open`) |
+| **Ruby** | [bindings/ruby/lib/lexcount.rb](../../bindings/ruby/lib/lexcount.rb) | `Fiddle` gem 래퍼 (`Lexcount::Counter.open`) |
 | **Go** | [bindings/go/lexcount.go](../../bindings/go/lexcount.go) | Go 관용 스타일의 cgo 모듈 (`lexcount.Open`, `Counter`, `StreamCounter`, `CounterPool`) |
 
 ```cpp
@@ -256,7 +256,7 @@ let tokens = try counter.textTokens("hello world") // 2
 ```
 
 ```ruby
-# Ruby (외부 의존성 없는 표준 Fiddle: bindings/ruby)
+# Ruby (bindings/ruby, fiddle gem 필요)
 require "lexcount"
 Lexcount::Counter.open("gpt-4o", exact_text: true) { |c| puts c.text("hello world")["tokens"] }
 ```

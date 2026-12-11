@@ -4,7 +4,7 @@ require "fiddle"
 require "json"
 require "rbconfig"
 
-# Zero-dependency Ruby bindings for Lexcount over the `lexcount_v2_*` C ABI.
+# Ruby Fiddle bindings for Lexcount over the `lexcount_v2_*` C ABI.
 module Lexcount
   class Error < StandardError; end
 

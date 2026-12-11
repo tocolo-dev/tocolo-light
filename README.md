@@ -243,7 +243,7 @@ Python and Node also bundle stdlib offline cache provisioning (`from lexcount im
 | **C** | [bindings/include/lexcount.h](bindings/include/lexcount.h) | Direct `lexcount_v2_*` C ABI with explicit `lexcount_v2_free` |
 | **C++17** | [bindings/cpp/lexcount.hpp](bindings/cpp/lexcount.hpp) | Header-only RAII (`lexcount::Counter`, `StreamCounter`, `CounterPool`) |
 | **Swift** | [bindings/swift/Package.swift](bindings/swift/Package.swift) | SwiftPM package (`Counter`, `StreamCounter`, `CounterPool`) |
-| **Ruby** | [bindings/ruby/lib/lexcount.rb](bindings/ruby/lib/lexcount.rb) | Zero-dependency stdlib `Fiddle` wrapper (`Lexcount::Counter.open`) |
+| **Ruby** | [bindings/ruby/lib/lexcount.rb](bindings/ruby/lib/lexcount.rb) | `Fiddle` gem wrapper (`Lexcount::Counter.open`) |
 | **Go** | [bindings/go/lexcount.go](bindings/go/lexcount.go) | Idiomatic cgo wrapper (`lexcount.Open`, `Counter`, `StreamCounter`, `CounterPool`) |
 
 ```cpp
@@ -261,7 +261,7 @@ let tokens = try counter.textTokens("hello world") // 2
 ```
 
 ```ruby
-# Ruby (zero-dependency stdlib Fiddle at bindings/ruby)
+# Ruby (bindings/ruby, requires the fiddle gem)
 require "lexcount"
 Lexcount::Counter.open("gpt-4o", exact_text: true) { |c| puts c.text("hello world")["tokens"] }
 ```

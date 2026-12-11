@@ -1,8 +1,10 @@
 # Lexcount Ruby Bindings
 
-Zero-dependency Ruby `Fiddle` bindings for the offline Lexcount C ABI (`lexcount_v2_*`).
+Ruby `Fiddle` bindings for the offline Lexcount C ABI (`lexcount_v2_*`).
 
 ## Setup
+
+The gem declares Fiddle as a runtime dependency. When loading directly from a checkout, run `gem install fiddle` if `ruby -rfiddle -e 'puts Fiddle::VERSION'` fails. Ruby 4 requires a separate Fiddle installation.
 
 Build the native shared library from the repository root:
 

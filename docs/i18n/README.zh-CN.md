@@ -238,7 +238,7 @@ Python 与 Node 同时内置标准库离线缓存工具（`from lexcount import 
 | **C** | [bindings/include/lexcount.h](../../bindings/include/lexcount.h) | 直接调用 `lexcount_v2_*` C ABI 并显式调用 `lexcount_v2_free` |
 | **C++17** | [bindings/cpp/lexcount.hpp](../../bindings/cpp/lexcount.hpp) | 纯头文件（header-only）RAII 封装（`lexcount::Counter`、`StreamCounter`、`CounterPool`） |
 | **Swift** | [bindings/swift/Package.swift](../../bindings/swift/Package.swift) | SwiftPM 包（`Counter`、`StreamCounter`、`CounterPool`） |
-| **Ruby** | [bindings/ruby/lib/lexcount.rb](../../bindings/ruby/lib/lexcount.rb) | 零依赖标准库 `Fiddle` 封装（`Lexcount::Counter.open`） |
+| **Ruby** | [bindings/ruby/lib/lexcount.rb](../../bindings/ruby/lib/lexcount.rb) | 基于 `Fiddle` gem 的封装（`Lexcount::Counter.open`） |
 | **Go** | [bindings/go/lexcount.go](../../bindings/go/lexcount.go) | 符合 Go 习惯的 cgo 封装（`lexcount.Open`、`Counter`、`StreamCounter`、`CounterPool`） |
 
 ```cpp
@@ -256,7 +256,7 @@ let tokens = try counter.textTokens("hello world") // 2
 ```
 
 ```ruby
-# Ruby（零依赖标准库 Fiddle，位于 bindings/ruby）
+# Ruby（位于 bindings/ruby，需要 fiddle gem）
 require "lexcount"
 Lexcount::Counter.open("gpt-4o", exact_text: true) { |c| puts c.text("hello world")["tokens"] }
 ```

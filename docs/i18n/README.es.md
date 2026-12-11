@@ -238,7 +238,7 @@ Python y Node también incluyen provisión de caché sin conexión usando solo l
 | **C** | [bindings/include/lexcount.h](../../bindings/include/lexcount.h) | ABI C `lexcount_v2_*` directa con `lexcount_v2_free` explícito |
 | **C++17** | [bindings/cpp/lexcount.hpp](../../bindings/cpp/lexcount.hpp) | Wrapper RAII solo cabecera (header-only) (`lexcount::Counter`, `StreamCounter`, `CounterPool`) |
 | **Swift** | [bindings/swift/Package.swift](../../bindings/swift/Package.swift) | Paquete SwiftPM (`Counter`, `StreamCounter`, `CounterPool`) |
-| **Ruby** | [bindings/ruby/lib/lexcount.rb](../../bindings/ruby/lib/lexcount.rb) | Wrapper `Fiddle` de la biblioteca estándar sin dependencias externas (`Lexcount::Counter.open`) |
+| **Ruby** | [bindings/ruby/lib/lexcount.rb](../../bindings/ruby/lib/lexcount.rb) | Wrapper con la gema `Fiddle` (`Lexcount::Counter.open`) |
 | **Go** | [bindings/go/lexcount.go](../../bindings/go/lexcount.go) | Wrapper cgo idiomático (`lexcount.Open`, `Counter`, `StreamCounter`, `CounterPool`) |
 
 ```cpp
@@ -256,7 +256,7 @@ let tokens = try counter.textTokens("hello world") // 2
 ```
 
 ```ruby
-# Ruby (Fiddle de biblioteca estándar sin dependencias en bindings/ruby)
+# Ruby (bindings/ruby, requiere la gema fiddle)
 require "lexcount"
 Lexcount::Counter.open("gpt-4o", exact_text: true) { |c| puts c.text("hello world")["tokens"] }
 ```
