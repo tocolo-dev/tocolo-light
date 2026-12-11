@@ -41,6 +41,11 @@ char *lexcount_v2_text(const LexcountCounter *counter, const uint8_t *utf8, size
 char *lexcount_v2_text_tokens(const LexcountCounter *counter, const uint8_t *utf8, size_t len, uint64_t *out);
 char *lexcount_v2_text_batch(const LexcountCounter *counter, const uint8_t *utf8, size_t len, const size_t *ends, size_t n, uint64_t *out);
 
+/* Direct UTF-8 buffer stratified sampling & sampled context check without JSON-encoding
+   the input text. options_json may be NULL for defaults. Returns owned JSON. */
+char *lexcount_v2_estimate_sampled(const LexcountCounter *counter, const uint8_t *utf8, size_t len, const char *options_json);
+char *lexcount_v2_check_context_sampled(const LexcountCounter *counter, const uint8_t *utf8, size_t len, uint64_t reserved_output, uint8_t provisional, const char *options_json);
+
 /* options selects image (detail), wav (direction), audio (direction, allow_resample), or pdf; returns owned JSON. */
 char *lexcount_v2_media(const LexcountCounter *counter, const uint8_t *data, size_t len, const char *options);
 
@@ -63,12 +68,15 @@ char *lexcount_v2_models(void);
 char *lexcount_v2_model_info(const char *id);
 char *lexcount_v2_artifacts(void);
 
-/* Incremental O(N) streaming token counter. Owns a clone of the counter engine;
-   close with lexcount_v2_stream_close independently of the parent counter.
-   prices_json in lexcount_v2_stream_cost* may be NULL to use the bundled price sheet. */
+/* Incremental streaming token counter (amortized O(N) on prose with flush seams;
+   use feed/feed_bytes for O(1) lazy buffering on unbroken seam-free runs).
+   Owns a clone of the counter engine; close with lexcount_v2_stream_close independently
+   of the parent counter. prices_json in lexcount_v2_stream_cost* may be NULL for bundled prices. */
 char *lexcount_v2_stream_new(const LexcountCounter *counter, LexcountStream **out);
 char *lexcount_v2_stream_push(LexcountStream *stream, const uint8_t *utf8, size_t len, uint64_t *out);
 char *lexcount_v2_stream_push_bytes(LexcountStream *stream, const uint8_t *bytes, size_t len, uint64_t *out);
+char *lexcount_v2_stream_feed(LexcountStream *stream, const uint8_t *utf8, size_t len);
+char *lexcount_v2_stream_feed_bytes(LexcountStream *stream, const uint8_t *bytes, size_t len);
 char *lexcount_v2_stream_reset(LexcountStream *stream);
 char *lexcount_v2_stream_tokens(const LexcountStream *stream, uint64_t *out);
 char *lexcount_v2_stream_stats(const LexcountStream *stream);

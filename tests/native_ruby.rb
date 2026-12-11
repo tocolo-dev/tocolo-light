@@ -193,4 +193,63 @@ Lexcount::Counter.open("claude-haiku-4-5-20251001") do |anth|
   assert(anth.user_message("hello")["tokens"] > 0)
 end
 
+# Shared cross-binding contract fixture (`tests/fixtures/binding_contract.json`).
+contract = JSON.parse(File.read(fixtures_dir.join("binding_contract.json")))
+contract["text_cases"].each do |tc|
+  Lexcount::Counter.open(tc["model"], exact_text: true) do |cc|
+    r = cc.text(tc["text"])
+    assert(r["tokens"] == tc["tokens"] && r["quality"] == tc["quality"] && r["unit"] == tc["unit"])
+    assert(r == cc.count({ op: "text", text: tc["text"] }))
+    assert(cc.estimate_sampled(tc["text"])["tokens"] == tc["tokens"])
+  end
+end
+contract["vision_cases"].each do |vc|
+  Lexcount::Counter.open(vc["model"]) do |cc|
+    r = cc.image(vc["width"], vc["height"], detail: vc["detail"])
+    assert(r["tokens"] == vc["tokens"] && r["unit"] == vc["unit"])
+  end
+end
+contract["audio_cases"].each do |ac|
+  Lexcount::Counter.open(ac["model"]) do |cc|
+    r = cc.audio(ac["frames"], ac["sample_rate"], ac["direction"])
+    assert(r["tokens"] == ac["tokens"] && r["unit"] == ac["unit"])
+  end
+end
+contract["capabilities_cases"].each do |cap|
+  cobj = Lexcount.model_info(cap["model"])["capabilities"]
+  assert(cobj["raw_text"]["quality_with_cache"] == cap["quality_with_cache"]) if cap.key?("quality_with_cache")
+  assert(cobj["raw_text"]["quality_without_cache"] == cap["quality_without_cache"]) if cap.key?("quality_without_cache")
+  assert(cobj["bundled_pricing"] == cap["bundled_pricing"]) if cap.key?("bundled_pricing")
+  assert(cobj["has_limits"] == cap["has_limits"]) if cap.key?("has_limits")
+  assert(cobj["vision"]["processor_revision"] == cap["vision_revision"]) if cap.key?("vision_revision")
+  assert(cobj["audio"]["input"]["unit"] == cap["audio_input_unit"]) if cap.key?("audio_input_unit")
+end
+contract["stream_feed_cases"].each do |sc|
+  Lexcount::Counter.open(sc["model"], exact_text: true) do |cc|
+    cc.stream do |st|
+      sc["chunks"].each { |ch| st.feed(ch) }
+      assert(st.tokens == sc["expected_tokens"])
+      assert(st.stats["unit"] == "tokens")
+      assert(st.finish["tokens"] == sc["expected_tokens"])
+    end
+    cc.stream do |stb|
+      sc["chunks"].each { |ch| stb.feed_bytes(ch.b) }
+      assert(stb.finish["tokens"] == sc["expected_tokens"])
+    end
+  end
+end
+contract["remote_context_cases"].each do |rc|
+  Lexcount::Counter.open(rc["model"], exact_text: true) do |cc|
+    err = false
+    begin
+      cc.openai_responses(rc["request"])
+    rescue Lexcount::Error
+      err = true
+    end
+    assert(err, "expected remote context rejection without prior_tokens")
+    res = cc.openai_responses(rc["request"], prior_tokens: rc["prior_tokens"])
+    assert(res["total"] >= rc["min_total"])
+  end
+end
+
 puts "Ruby native binding passed"

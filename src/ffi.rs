@@ -92,9 +92,13 @@ enum Request {
     #[serde(rename = "gemini_request")]
     Gemini {
         request: Box<crate::GeminiRequest>,
+        #[serde(default)]
+        cached_tokens: Option<u64>,
     },
     GeminiRequestDetailed {
         request: Box<crate::GeminiRequest>,
+        #[serde(default)]
+        cached_tokens: Option<u64>,
     },
     AnthropicMessages {
         request: crate::AnthropicMessages,
@@ -110,6 +114,8 @@ enum Request {
     },
     OpenaiResponses {
         request: crate::ResponsesRequest,
+        #[serde(default)]
+        prior_tokens: Option<u64>,
     },
     #[serde(rename = "count_request")]
     Structured {
@@ -259,10 +265,22 @@ fn dispatch_json(counter: &Counter, input: &str) -> Result<String, Error> {
         Request::ChunkWith { text, options } => {
             serialize_json(&counter.chunk_with(&text, options)?)
         }
-        Request::Gemini { request } => serialize_json(&counter.gemini_request(&request)?),
-        Request::GeminiRequestDetailed { request } => {
-            serialize_json(&counter.gemini_request_detailed(&request)?)
-        }
+        Request::Gemini {
+            request,
+            cached_tokens,
+        } => serialize_json(&match cached_tokens {
+            Some(cached) => counter
+                .gemini_request_detailed_with_cached(&request, cached)?
+                .to_count(),
+            None => counter.gemini_request(&request)?,
+        }),
+        Request::GeminiRequestDetailed {
+            request,
+            cached_tokens,
+        } => serialize_json(&match cached_tokens {
+            Some(cached) => counter.gemini_request_detailed_with_cached(&request, cached)?,
+            None => counter.gemini_request_detailed(&request)?,
+        }),
         Request::AnthropicMessages { request } => {
             serialize_json(&counter.anthropic_messages(&request)?)
         }
@@ -271,9 +289,13 @@ fn dispatch_json(counter: &Counter, input: &str) -> Result<String, Error> {
         }
         Request::Chat { request } => serialize_json(&counter.chat(&request)?),
         Request::ChatDetailed { request } => serialize_json(&counter.chat_detailed(&request)?),
-        Request::OpenaiResponses { request } => {
-            serialize_json(&counter.openai_responses(&request)?)
-        }
+        Request::OpenaiResponses {
+            request,
+            prior_tokens,
+        } => serialize_json(&match prior_tokens {
+            Some(prior) => counter.openai_responses_with_prior(&request, prior)?,
+            None => counter.openai_responses(&request)?,
+        }),
         Request::Structured { request } => serialize_json(&counter.count_request(&request)?),
         Request::Profile { request, prices } => {
             serialize_json(&counter.profile_request(&request, prices.as_ref())?)
@@ -547,6 +569,7 @@ pub unsafe extern "C" fn lexcount_v2_counter_info(handle: *const Counter) -> *mu
         Ok(json!({
             "model": counter.model().id,
             "quality": counter.text_quality(),
+            "unit": crate::CountUnit::Tokens,
             "method": counter.text_method(),
         }))
     })
@@ -767,6 +790,70 @@ pub unsafe extern "C" fn lexcount_v2_text_batch(
     }))
 }
 
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct DirectSampleCheckParams {
+    limits: Option<crate::ModelLimits>,
+    #[serde(default)]
+    options: crate::SampleOptions,
+}
+
+/// Direct UTF-8 buffer stratified sampling without JSON-serializing the input document.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn lexcount_v2_estimate_sampled(
+    handle: *const Counter,
+    data: *const u8,
+    len: usize,
+    options_json: *const c_char,
+) -> *mut c_char {
+    json_str_result(|| {
+        let counter = unsafe { aligned_ref(handle, "closed counter")? };
+        let text = std::str::from_utf8(unsafe { buffer(data, len)? })
+            .map_err(|e| Error::Invalid(e.to_string()))?;
+        let options: crate::SampleOptions = match unsafe { opt_string(options_json)? } {
+            Some(raw) if !raw.trim().is_empty() => {
+                serde_json::from_str(raw).map_err(|e| Error::Invalid(e.to_string()))?
+            }
+            _ => crate::SampleOptions::default(),
+        };
+        serialize_json(&counter.estimate_sampled(text, options)?)
+    })
+}
+
+/// Direct UTF-8 buffer sampled context-window check without JSON-serializing the input document.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn lexcount_v2_check_context_sampled(
+    handle: *const Counter,
+    data: *const u8,
+    len: usize,
+    reserved_output: u64,
+    provisional: u8,
+    options_json: *const c_char,
+) -> *mut c_char {
+    json_str_result(|| {
+        let counter = unsafe { aligned_ref(handle, "closed counter")? };
+        let text = std::str::from_utf8(unsafe { buffer(data, len)? })
+            .map_err(|e| Error::Invalid(e.to_string()))?;
+        let params: DirectSampleCheckParams = match unsafe { opt_string(options_json)? } {
+            Some(raw) if !raw.trim().is_empty() => {
+                serde_json::from_str(raw).map_err(|e| Error::Invalid(e.to_string()))?
+            }
+            _ => DirectSampleCheckParams::default(),
+        };
+        let res = if provisional != 0 {
+            counter.check_context_sampled_provisional(
+                text,
+                reserved_output,
+                params.limits,
+                params.options,
+            )?
+        } else {
+            counter.check_context_sampled(text, reserved_output, params.limits, params.options)?
+        };
+        serialize_json(&res)
+    })
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn lexcount_v2_models() -> *mut c_char {
     json_result(|| Ok(json!(crate::models())))
@@ -781,9 +868,16 @@ pub extern "C" fn lexcount_v2_artifacts() -> *mut c_char {
 pub unsafe extern "C" fn lexcount_v2_model_info(id: *const c_char) -> *mut c_char {
     json_result(|| {
         let id = unsafe { string(id)? };
-        Ok(json!(
-            crate::model(id).ok_or_else(|| Error::UnknownModel(id.into()))?
-        ))
+        let m = crate::model(id).ok_or_else(|| Error::UnknownModel(id.into()))?;
+        let mut val = serde_json::to_value(m).map_err(|e| Error::Invalid(e.to_string()))?;
+        if let Some(obj) = val.as_object_mut() {
+            obj.insert(
+                "capabilities".into(),
+                serde_json::to_value(m.capabilities())
+                    .map_err(|e| Error::Invalid(e.to_string()))?,
+            );
+        }
+        Ok(val)
     })
 }
 
@@ -896,6 +990,35 @@ pub unsafe extern "C" fn lexcount_v2_stream_push_bytes(
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn lexcount_v2_stream_feed(
+    stream: *mut FfiStream,
+    utf8: *const u8,
+    len: usize,
+) -> *mut c_char {
+    status(trap(|| {
+        let stream = unsafe { aligned_ref(stream, "closed stream")? };
+        let delta = std::str::from_utf8(unsafe { buffer(utf8, len)? })
+            .map_err(|e| Error::Invalid(e.to_string()))?;
+        let mut guard = stream.0.lock().unwrap_or_else(|e| e.into_inner());
+        guard.feed(delta)
+    }))
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn lexcount_v2_stream_feed_bytes(
+    stream: *mut FfiStream,
+    bytes: *const u8,
+    len: usize,
+) -> *mut c_char {
+    status(trap(|| {
+        let stream = unsafe { aligned_ref(stream, "closed stream")? };
+        let raw = unsafe { buffer(bytes, len)? };
+        let mut guard = stream.0.lock().unwrap_or_else(|e| e.into_inner());
+        guard.feed_bytes(raw)
+    }))
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn lexcount_v2_stream_reset(stream: *mut FfiStream) -> *mut c_char {
     status(trap(|| {
         let stream = unsafe { aligned_ref(stream, "closed stream")? };
@@ -928,6 +1051,7 @@ pub unsafe extern "C" fn lexcount_v2_stream_stats(stream: *const FfiStream) -> *
         Ok(json!({
             "tokens": count.tokens,
             "quality": count.quality,
+            "unit": count.unit,
             "method": count.method,
             "total_bytes": guard.total_bytes(),
             "chunk_count": guard.chunk_count(),

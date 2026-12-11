@@ -1,0 +1,447 @@
+use lexcount::{Counter, Options, Usage};
+
+#[test]
+fn compressed_audio_probing_resampling_and_video() {
+    use lexcount::{AudioDirection, Detail};
+
+    // Synthetic 1-second 16kHz mono FLAC STREAMINFO header.
+    let mut flac = Vec::new();
+    flac.extend_from_slice(b"fLaC");
+    flac.extend_from_slice(&[0x80, 0x00, 0x00, 34]); // last-metadata + STREAMINFO, length 34
+    let mut info = [0u8; 34];
+    // sample_rate = 16000 (0x03E80), channels = 1 (0), bps = 16 (15), total_samples = 16000 (0x3E80)
+    let sr: u32 = 16_000;
+    info[10] = (sr >> 12) as u8;
+    info[11] = (sr >> 4) as u8;
+    info[12] = ((sr & 0x0f) << 4) as u8; // channels-1 = 0, bps high = 0
+    info[13] = 0xf0; // bps-1 = 15, total_samples high 4 bits = 0
+    info[14..18].copy_from_slice(&16_000u32.to_be_bytes());
+    flac.extend_from_slice(&info);
+
+    let qwen_asr = Counter::new("Qwen/Qwen3-ASR-1.7B-hf", Options::default()).unwrap();
+    assert_eq!(
+        qwen_asr
+            .audio_bytes(&flac, AudioDirection::Input, false)
+            .unwrap()
+            .tokens,
+        13
+    );
+
+    // Resampling 48kHz -> 16kHz opt-in works and labels Quality::Estimate + "+resampled".
+    assert!(
+        qwen_asr
+            .audio(48_000, 48_000, AudioDirection::Input)
+            .is_err()
+    );
+    let resampled = qwen_asr
+        .audio_resampled(48_000, 48_000, AudioDirection::Input, true)
+        .unwrap();
+    assert_eq!(resampled.tokens, 13);
+    assert_eq!(resampled.quality, lexcount::Quality::Estimate);
+    assert!(resampled.method.ends_with("+resampled"));
+
+    // Synthetic OGG/Opus with 48,000 granule samples (1.0s at 48kHz) and pre_skip = 0.
+    let mut ogg = vec![0u8; 47];
+    ogg[0..4].copy_from_slice(b"OggS");
+    ogg[4] = 0; // version
+    ogg[6..14].copy_from_slice(&48_000u64.to_le_bytes());
+    ogg[26] = 1; // 1 segment
+    ogg[27] = 19; // segment length
+    ogg[28..36].copy_from_slice(b"OpusHead");
+    ogg[37] = 1; // mono
+    let realtime = Counter::new("gpt-realtime-2.1", Options::default()).unwrap();
+    assert_eq!(
+        realtime
+            .audio_bytes(&ogg, AudioDirection::Input, false)
+            .unwrap()
+            .tokens,
+        10
+    );
+
+    // Video token estimation (Gemini default 1fps * 258 = 2580 for 10s; GPT-4o 1024x1024 High = 765/frame).
+    let gemini = Counter::new("gemini-2.5-pro", Options::default()).unwrap();
+    assert_eq!(
+        gemini
+            .video(10_000, Some(1.0), None, None, Detail::Auto)
+            .unwrap()
+            .tokens,
+        2580
+    );
+    assert_eq!(
+        gemini
+            .video(10_000, Some(1.0), None, None, Detail::Low)
+            .unwrap()
+            .tokens,
+        660
+    );
+    let gpt = Counter::new("gpt-4o", Options::default()).unwrap();
+    assert_eq!(
+        gpt.video(2_000, Some(1.0), Some(1024), Some(1024), Detail::High)
+            .unwrap()
+            .tokens,
+        1530
+    );
+}
+
+#[test]
+fn catalog_multimodal_rules_and_tiered_bundled_pricing() {
+    use lexcount::Detail;
+
+    // Newly wired catalog vision rules.
+    let gem = Counter::new("gemini-2.5-pro", Options::default()).unwrap();
+    assert_eq!(gem.image(384, 384, Detail::Auto).unwrap().tokens, 258);
+    assert_eq!(gem.image(1536, 1536, Detail::High).unwrap().tokens, 4 * 258);
+
+    let gemma = Counter::new("gemma-4-31b-it", Options::default()).unwrap();
+    // 480x480 -> 10x10 48px merged patches + 2 (<|image>, <image|>) = 102 tokens
+    assert_eq!(gemma.image(480, 480, Detail::Auto).unwrap().tokens, 102);
+    // 2048x2048 at Low (max 70 soft), Auto (max 280), High (max 560), Original (max 1120)
+    assert!(gemma.image(2048, 2048, Detail::Low).unwrap().tokens <= 72);
+    assert!(gemma.image(2048, 2048, Detail::Auto).unwrap().tokens <= 282);
+    assert!(gemma.image(2048, 2048, Detail::High).unwrap().tokens <= 562);
+    assert!(gemma.image(2048, 2048, Detail::Original).unwrap().tokens <= 1122);
+
+    // Qwen3-VL uses 32px merged grid (patch_size=16, merge_size=2); Qwen3-Omni uses 28px.
+    let qwen_vl = Counter::new("qwen3-vl-plus", Options::default()).unwrap();
+    assert_eq!(qwen_vl.image(280, 280, Detail::Auto).unwrap().tokens, 83);
+    let qwen_omni = Counter::new("qwen3-omni-flash", Options::default()).unwrap();
+    assert_eq!(qwen_omni.image(280, 280, Detail::Auto).unwrap().tokens, 102);
+
+    // Qwen3.5/3.8/4 verified Qwen2VLImageProcessorFast (patch_size=16, merge_size=2 -> 32px stride)
+    let qwen35 = Counter::new("Qwen/Qwen3.5-27B", Options::default()).unwrap();
+    assert_eq!(qwen35.image(320, 320, Detail::Auto).unwrap().tokens, 102);
+    assert_eq!(qwen35.image(64, 64, Detail::Auto).unwrap().tokens, 66); // upscaled to min_pixels=65536
+    let qwen4 = Counter::new("Qwen/Qwen4-35B-A3B", Options::default()).unwrap();
+    assert_eq!(qwen4.image(640, 640, Detail::Auto).unwrap().tokens, 402);
+
+    // Devstral-Small-2-24B verified PixtralImageProcessorFast (1540px, 14px*2=28px)
+    let devstral = Counter::new(
+        "mistralai/Devstral-Small-2-24B-Instruct-2512",
+        Options::default(),
+    )
+    .unwrap();
+    assert_eq!(
+        devstral.image(280, 280, Detail::Auto).unwrap().tokens,
+        11 * 10
+    );
+
+    let llama4 = Counter::new(
+        "meta-llama/Llama-4-Maverick-17B-128E-Instruct",
+        Options::default(),
+    )
+    .unwrap();
+    assert_eq!(
+        llama4.image(672, 672, Detail::Auto).unwrap().tokens,
+        5 * 144
+    );
+
+    // Newly wired OpenAI native PDF rule.
+    let gpt = Counter::new("gpt-4o", Options::default()).unwrap();
+    let pdf = include_bytes!("fixtures/two-pages.pdf");
+    let pdf_count = gpt.pdf_bytes(pdf).unwrap();
+    assert_eq!(pdf_count.pages, 2);
+    assert!(pdf_count.tokens > pdf_count.visual_allowance);
+    assert!(!pdf_count.scanned_warning);
+
+    // Bundled long-context tiered pricing refreshed from models.dev.
+    let astra = Counter::new("gpt-6-astra", Options::default()).unwrap();
+    let std_cost = astra
+        .estimate_cost(
+            &Usage {
+                input: 100_000,
+                output: 10_000,
+                ..Default::default()
+            },
+            None,
+        )
+        .unwrap();
+    assert_eq!(std_cost.tier, "standard");
+    let long_cost = astra
+        .estimate_cost(
+            &Usage {
+                input: 300_000,
+                output: 10_000,
+                ..Default::default()
+            },
+            None,
+        )
+        .unwrap();
+    assert_eq!(long_cost.tier, "long_context");
+    assert_eq!(long_cost.total_usd, "6.750000000000");
+
+    let haiku55 = Counter::new("claude-haiku-5-5", Options::default()).unwrap();
+    let haiku_long = haiku55
+        .estimate_cost(
+            &Usage {
+                input: 150_000,
+                ..Default::default()
+            },
+            None,
+        )
+        .unwrap();
+    assert_eq!(haiku_long.tier, "long_context");
+
+    // Multi-step context tiers (qwen3-coder-flash: <=32k, >32k, >128k, >256k).
+    let qwen_coder = Counter::new("qwen3-coder-flash", Options::default()).unwrap();
+    let t0 = qwen_coder
+        .estimate_cost(
+            &Usage {
+                input: 10_000,
+                ..Default::default()
+            },
+            None,
+        )
+        .unwrap();
+    let t1 = qwen_coder
+        .estimate_cost(
+            &Usage {
+                input: 50_000,
+                ..Default::default()
+            },
+            None,
+        )
+        .unwrap();
+    let t2 = qwen_coder
+        .estimate_cost(
+            &Usage {
+                input: 150_000,
+                ..Default::default()
+            },
+            None,
+        )
+        .unwrap();
+    let t3 = qwen_coder
+        .estimate_cost(
+            &Usage {
+                input: 300_000,
+                ..Default::default()
+            },
+            None,
+        )
+        .unwrap();
+    assert_eq!(t0.tier, "standard");
+    assert_eq!(t0.total_usd, "0.003000000000"); // $0.30/M
+    assert_eq!(t1.tier, "long_context");
+    assert_eq!(t1.total_usd, "0.025000000000"); // $0.50/M
+    assert_eq!(t2.tier, "long_context");
+    assert_eq!(t2.total_usd, "0.120000000000"); // $0.80/M
+    assert_eq!(t3.tier, "long_context");
+    assert_eq!(t3.total_usd, "0.480000000000"); // $1.60/M
+
+    // OwnedStreamCounter ('static handle) matches exact count.
+    let mut owned = gpt.stream_owned();
+    owned.push("Hello ").unwrap();
+    owned.push("world").unwrap();
+    assert_eq!(owned.tokens().unwrap(), 2);
+    assert_eq!(owned.total_bytes(), 11);
+    assert_eq!(owned.chunk_count(), 2);
+    assert_eq!(owned.finish().unwrap().tokens, 2);
+
+    // Recent H2-2026 small/mid/frontier catalog coverage, aliases, verified limits, and pricing.
+    for (id, expected_ctx) in [
+        ("LiquidAI/LFM3-1.7B", 262_144),
+        ("LiquidAI/LFM2.5-24B-A2B", 128_000),
+        ("ibm-granite/granite-4.2-3b", 131_072),
+        ("ibm-granite/granite-4.2-8b", 131_072),
+        ("Qwen/Qwen3.5-0.8B", 262_144),
+        ("Qwen/Qwen3.8-27B", 1_000_000),
+        ("Qwen/Qwen4-35B-A3B", 1_048_576),
+        ("allenai/Molmo3-8B", 16_384),
+        ("meta-models/Muse-Glimmer-30B", 131_072),
+        ("reflection/Beam-1.0-501B-A23B", 1_048_576),
+        ("gemma-4-e2b-it", 131_072),
+        ("gemma-4-e4b-it", 131_072),
+        ("gemma-4-12b-it", 262_144),
+        ("google/gemma-4-26B-A4B-it", 262_144),
+        ("Amazon-FMR/Ergo", 1_048_576),
+        ("baidu/ERNIE-5.5-Flash-Preview", 1_048_576),
+        ("inclusionAI/Ling-3.1-flash", 262_144),
+        ("tencent/Hy4", 1_048_576),
+        ("tinker/thinkingmachines/Inkling-2-Mini", 1_048_576),
+    ] {
+        let m = lexcount::model(id).unwrap_or_else(|| panic!("missing model {id}"));
+        assert_eq!(
+            m.limits.and_then(|l| l.context_window),
+            Some(expected_ctx),
+            "context_window mismatch for {id}"
+        );
+    }
+    assert_eq!(
+        lexcount::model("liquid/lfm3-1.7b").unwrap().id,
+        "LiquidAI/LFM3-1.7B"
+    );
+    assert_eq!(
+        lexcount::model("ibm/granite-4.2-8b").unwrap().id,
+        "ibm-granite/granite-4.2-8b"
+    );
+    let ember = Counter::new("meta/muse-ember", Options::default()).unwrap();
+    assert_eq!(
+        ember
+            .estimate_cost(
+                &Usage {
+                    input: 250_000,
+                    ..Default::default()
+                },
+                None
+            )
+            .unwrap()
+            .tier,
+        "long_context"
+    );
+    let step5 = Counter::new("stepfun/step-5", Options::default()).unwrap();
+    assert!(
+        step5
+            .estimate_cost(
+                &Usage {
+                    input: 1_000_000,
+                    ..Default::default()
+                },
+                None
+            )
+            .is_ok()
+    );
+}
+
+#[test]
+fn qwen_vision_smart_resize_grid_ties_to_even_and_aspect_ratio() {
+    use lexcount::Detail;
+
+    let qwen3_vl = Counter::new("qwen3-vl-30b-a3b", Options::default()).unwrap();
+    assert_eq!(qwen3_vl.image(448, 448, Detail::Auto).unwrap().tokens, 198);
+    assert_eq!(
+        qwen3_vl.image(1200, 1200, Detail::Auto).unwrap().tokens,
+        1_446
+    );
+    let qwen35 = Counter::new("Qwen/Qwen3.5-27B", Options::default()).unwrap();
+    // 336 / 32 = 10.5 -> ties-to-even -> 10 -> 10*10 + 2 = 102 (matches Python `round`).
+    assert_eq!(qwen35.image(336, 336, Detail::Auto).unwrap().tokens, 102);
+    // Exact 200:1 aspect ratio accepted; 201:1 rejected.
+    assert!(qwen3_vl.image(2000, 10, Detail::Auto).is_ok());
+    assert!(matches!(
+        qwen3_vl.image(2001, 10, Detail::Auto),
+        Err(lexcount::Error::Invalid(_))
+    ));
+}
+
+#[test]
+fn vision_processors_manifest_covers_all_rules_and_golden_cases() {
+    let specs = lexcount::vision_specs();
+    assert_eq!(
+        specs.len(),
+        21,
+        "expected all 21 Vision variants in data/vision_processors.json"
+    );
+    // Every model declaring a vision rule in data/models.json must resolve to a pinned VisionSpec.
+    for m in lexcount::models() {
+        if let Some(rule) = m.vision {
+            let spec = lexcount::vision_spec(rule);
+            assert!(
+                !spec.reference_source.is_empty(),
+                "empty reference_source for {rule:?}"
+            );
+            assert!(
+                !spec.processor_revision.is_empty(),
+                "empty processor_revision for {rule:?}"
+            );
+            assert!(
+                !spec.golden_cases.is_empty(),
+                "expected at least one golden case for {rule:?}"
+            );
+        }
+    }
+    // Replay every golden dimension case from data/vision_processors.json against Counter::image.
+    for (rule, spec) in specs {
+        for case in &spec.golden_cases {
+            let c = Counter::new(&case.model, Options::default()).unwrap();
+            assert_eq!(
+                c.model().vision,
+                Some(*rule),
+                "golden case model {} has vision {:?}, expected {rule:?}",
+                case.model,
+                c.model().vision
+            );
+            let res = c.image(case.width, case.height, case.detail).unwrap();
+            assert_eq!(
+                res.tokens, case.tokens,
+                "vision golden mismatch for {rule:?} ({} {}x{} {:?})",
+                case.model, case.width, case.height, case.detail
+            );
+            assert_eq!(res.unit, lexcount::CountUnit::Tokens);
+        }
+    }
+}
+
+#[test]
+fn audio_and_text_counts_report_accurate_machine_readable_units() {
+    use lexcount::{AudioDirection, CountUnit};
+
+    let gpt = Counter::new("gpt-4o", Options::default()).unwrap();
+    assert_eq!(gpt.text("hello world").unwrap().unit, CountUnit::Tokens);
+
+    let rt = Counter::new("gpt-realtime", Options::default()).unwrap();
+    assert_eq!(
+        rt.audio(24_000, 24_000, AudioDirection::Input)
+            .unwrap()
+            .unit,
+        CountUnit::AudioTokens
+    );
+    assert_eq!(
+        rt.audio(24_000, 24_000, AudioDirection::Output)
+            .unwrap()
+            .unit,
+        CountUnit::AudioTokens
+    );
+
+    let whisper = Counter::new("openai/whisper-large-v2", Options::default()).unwrap();
+    let w_cnt = whisper
+        .audio(16_000, 16_000, AudioDirection::Input)
+        .unwrap();
+    assert_eq!(w_cnt.tokens, 1_500);
+    assert_eq!(w_cnt.unit, CountUnit::EncoderPositions);
+
+    let higgs = Counter::new(
+        "bosonai/higgs-audio-v2-generation-3B-base",
+        Options::default(),
+    )
+    .or_else(|_| Counter::new("BreezeBlue/Breeze-TTS-2", Options::default()))
+    .unwrap();
+    assert_eq!(
+        higgs
+            .audio(24_000, 24_000, AudioDirection::Input)
+            .unwrap()
+            .unit,
+        CountUnit::CodecFrames
+    );
+
+    let nemotron = Counter::new(
+        "nvidia/NVIDIA-Nemotron-3.5-Transcribe-30B-A4B",
+        Options::default(),
+    )
+    .unwrap();
+    assert_eq!(
+        nemotron
+            .audio(16_000, 16_000, AudioDirection::Input)
+            .unwrap()
+            .unit,
+        CountUnit::Placeholders
+    );
+
+    // Every model with audio rules reports matching units in Model::capabilities().
+    for m in lexcount::models() {
+        let caps = m.capabilities();
+        match (&m.audio, &caps.audio) {
+            (Some(rules), Some(ac)) => {
+                assert_eq!(
+                    rules.input.map(|r| (r, r.unit())),
+                    ac.input.as_ref().map(|d| (d.rule, d.unit))
+                );
+                assert_eq!(
+                    rules.output.map(|r| (r, r.unit())),
+                    ac.output.as_ref().map(|d| (d.rule, d.unit))
+                );
+            }
+            (None, None) => {}
+            _ => panic!("audio capability mismatch for {}", m.id),
+        }
+    }
+}

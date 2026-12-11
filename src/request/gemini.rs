@@ -661,14 +661,38 @@ pub(crate) fn count_canonical(counter: &Counter, request: &Request) -> Result<Re
 
 impl Counter {
     /// Count a Google Gen AI `generateContent` request with itemized breakdown.
+    ///
+    /// Rejects payloads referencing server-side `cachedContent` offline; use
+    /// [`Counter::gemini_request_detailed_with_cached`] when you already know
+    /// the cached context token count.
     pub fn gemini_request_detailed(&self, request: &GeminiRequest) -> Result<RequestCount, Error> {
+        self.gemini_request_detailed_inner(request, None)
+    }
+
+    /// Count a Google Gen AI `generateContent` request while adding a caller-supplied
+    /// `cached_tokens` count for a server-side `cachedContent` handle.
+    pub fn gemini_request_detailed_with_cached(
+        &self,
+        request: &GeminiRequest,
+        cached_tokens: u64,
+    ) -> Result<RequestCount, Error> {
+        self.gemini_request_detailed_inner(request, Some(cached_tokens))
+    }
+
+    fn gemini_request_detailed_inner(
+        &self,
+        request: &GeminiRequest,
+        cached_tokens: Option<u64>,
+    ) -> Result<RequestCount, Error> {
         if self.model.provider != "google" {
             return Err(Error::Unsupported(format!(
                 "Google SDK request profile for {}",
                 self.model.id
             )));
         }
-        request.reject_remote_context()?;
+        if cached_tokens.is_none() {
+            request.reject_remote_context()?;
+        }
         if self.model.backend == Backend::Reference
             && self.model.artifact.is_some()
             && matches!(self.engine.as_ref(), crate::Engine::Bpe(_))
@@ -772,12 +796,15 @@ impl Counter {
         for t in schema_items {
             add_tokens(&mut breakdown.response_format, self.text_tokens(t)?)?;
         }
+        if let Some(cached) = cached_tokens {
+            add_tokens(&mut breakdown.text, cached)?;
+        }
         Ok(RequestCount {
             total: breakdown.checked_total()?,
             quality: Quality::Estimate,
             method: format!("google_genai/local_count_d4c3c9ef/{}", self.text_method()),
             breakdown,
-            cached_input_tokens: None,
+            cached_input_tokens: cached_tokens.filter(|&n| n > 0),
             warnings,
         })
     }

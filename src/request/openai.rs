@@ -924,11 +924,16 @@ impl ResponsesRequest {
 
     /// Convert this OpenAI Responses API payload into a canonical [`Request`].
     pub fn to_canonical(&self) -> Result<Request, Error> {
-        Ok(self.to_canonical_with_warnings()?.0)
+        Ok(self.to_canonical_with_warnings_inner(true)?.0)
     }
 
-    pub(crate) fn to_canonical_with_warnings(&self) -> Result<(Request, Vec<String>), Error> {
-        self.reject_remote_context()?;
+    pub(crate) fn to_canonical_with_warnings_inner(
+        &self,
+        reject_remote: bool,
+    ) -> Result<(Request, Vec<String>), Error> {
+        if reject_remote {
+            self.reject_remote_context()?;
+        }
         let mut canonical = Request::default();
         if let Some(instructions) = &self.instructions {
             canonical.system = Some(vec![ContentPart::Text {
@@ -1088,13 +1093,38 @@ impl Counter {
     }
 
     /// Count an OpenAI Responses API payload (`instructions`, `input`, `tools`, `text.format`).
+    ///
+    /// Rejects payloads referencing server-side conversation state (`previous_response_id`,
+    /// `conversation`, or `prompt`) offline; use [`Counter::openai_responses_with_prior`]
+    /// when you already know the prior server-side token count.
     pub fn openai_responses(&self, request: &ResponsesRequest) -> Result<RequestCount, Error> {
+        self.openai_responses_inner(request, None)
+    }
+
+    /// Count an OpenAI Responses API payload while adding a caller-supplied `prior_tokens`
+    /// count for server-side history (`previous_response_id`, `conversation`, or `prompt`).
+    pub fn openai_responses_with_prior(
+        &self,
+        request: &ResponsesRequest,
+        prior_tokens: u64,
+    ) -> Result<RequestCount, Error> {
+        self.openai_responses_inner(request, Some(prior_tokens))
+    }
+
+    fn openai_responses_inner(
+        &self,
+        request: &ResponsesRequest,
+        prior_tokens: Option<u64>,
+    ) -> Result<RequestCount, Error> {
         if request.model.as_ref().is_some_and(|id| {
             id != &self.model.id && crate::model(id).is_none_or(|m| m.id != self.model.id)
         }) {
             return Err(Error::Invalid("request model differs from counter".into()));
         }
-        request.reject_remote_context()?;
+        let reject_remote = prior_tokens.is_none();
+        if reject_remote {
+            request.reject_remote_context()?;
+        }
         let is_openai_family = self.model.provider == "openai"
             || matches!(
                 self.model.backend,
@@ -1115,7 +1145,8 @@ impl Counter {
                 _ => None,
             },
         };
-        if is_openai_family
+        let mut res = if prior_tokens.is_none()
+            && is_openai_family
             && request.instructions.is_none()
             && request.tools.is_empty()
             && request
@@ -1128,17 +1159,23 @@ impl Counter {
             && let Ok(single) = crate::request::single_user_request_count(self, text)
         {
             return Ok(single);
-        }
-
-        let (canonical, extra_warnings) = request.to_canonical_with_warnings()?;
-        let mut res = if is_openai_family {
-            let mut r = count_canonical(self, &canonical)?;
-            r.method = format!("openai_responses/{}", self.text_method());
-            r
         } else {
-            self.count_request(&canonical)?
+            let (canonical, extra_warnings) =
+                request.to_canonical_with_warnings_inner(reject_remote)?;
+            let mut r = if is_openai_family {
+                let mut r = count_canonical(self, &canonical)?;
+                r.method = format!("openai_responses/{}", self.text_method());
+                r
+            } else {
+                self.count_request(&canonical)?
+            };
+            r.warnings.extend(extra_warnings);
+            r
         };
-        res.warnings.extend(extra_warnings);
+        if let Some(prior) = prior_tokens {
+            add_tokens(&mut res.breakdown.text, prior)?;
+            res.total = res.breakdown.checked_total()?;
+        }
         Ok(res)
     }
 }

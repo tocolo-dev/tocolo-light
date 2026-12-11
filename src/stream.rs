@@ -2,19 +2,23 @@
 //!
 //! Runs in amortized `O(N)` total work on engines with proven zero-crossing flush seams
 //! (`o200k`/`cl100k`, HF ByteLevel/Metaspace BPE, WordPiece, SentencePiece BPE, Claude,
-//! HF Unigram). Engines without flush seams (or long seam-free runs) retain the tail
-//! buffer and recount it on each push (`O(N²)` worst case).
-use crate::{CostEstimate, Count, Counter, Error, PriceSheet, Usage};
+//! HF Unigram). On long seam-free runs (e.g. Base64 or minified JSON), eager [`StreamCounter::push`]
+//! recounts the active tail on each push (`O(N²)` worst case); use [`StreamCounter::feed`] /
+//! [`StreamCounter::feed_bytes`] to buffer chunks in `O(1)` per chunk and compute exact live
+//! counts on demand when [`StreamCounter::tokens`], [`StreamCounter::snapshot`], or
+//! [`StreamCounter::finish`] is queried.
+use crate::{CostEstimate, Count, CountUnit, Counter, Error, PriceSheet, Usage};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Flush threshold for the boundary-preserving tail buffer.
 const FLUSH_THRESHOLD_BYTES: usize = 512;
 const KEEP_TAIL_BYTES: usize = 64;
+const UNCACHED: u64 = u64::MAX;
 
-#[derive(Default)]
 struct StreamState {
     confirmed_tokens: u64,
     tail: String,
-    cached_total: Option<u64>,
+    cached_total: AtomicU64,
     total_bytes: u64,
     chunk_count: u64,
     has_flushed: bool,
@@ -22,6 +26,23 @@ struct StreamState {
     pending_utf8: [u8; 4],
     pending_utf8_len: u8,
     finished: bool,
+}
+
+impl Default for StreamState {
+    fn default() -> Self {
+        Self {
+            confirmed_tokens: 0,
+            tail: String::new(),
+            cached_total: AtomicU64::new(0),
+            total_bytes: 0,
+            chunk_count: 0,
+            has_flushed: false,
+            last_seam_scan_pos: 0,
+            pending_utf8: [0u8; 4],
+            pending_utf8_len: 0,
+            finished: false,
+        }
+    }
 }
 
 impl StreamState {
@@ -32,7 +53,7 @@ impl StreamState {
         } else {
             self.tail.clear();
         }
-        self.cached_total = Some(0);
+        self.cached_total.store(0, Ordering::Relaxed);
         self.total_bytes = 0;
         self.chunk_count = 0;
         self.has_flushed = false;
@@ -50,15 +71,47 @@ impl StreamState {
                 "incomplete UTF-8 sequence pending from push_bytes".into(),
             ));
         }
-        self.push_parts_inner(counter, delta, "", true)
+        self.push_parts_inner(counter, delta, "", true, true)
+            .map(|t| t.expect("eager push returns token count"))
+    }
+
+    fn feed(&mut self, counter: &Counter, delta: &str) -> Result<(), Error> {
+        if self.finished {
+            return Err(Error::Invalid("stream already finished".into()));
+        }
+        if self.pending_utf8_len > 0 {
+            return Err(Error::Invalid(
+                "incomplete UTF-8 sequence pending from push_bytes".into(),
+            ));
+        }
+        self.push_parts_inner(counter, delta, "", true, false)
+            .map(|_| ())
     }
 
     fn push_bytes(&mut self, counter: &Counter, bytes: &[u8]) -> Result<u64, Error> {
+        self.push_bytes_inner(counter, bytes, true)
+            .map(|t| t.expect("eager push_bytes returns token count"))
+    }
+
+    fn feed_bytes(&mut self, counter: &Counter, bytes: &[u8]) -> Result<(), Error> {
+        self.push_bytes_inner(counter, bytes, false).map(|_| ())
+    }
+
+    fn push_bytes_inner(
+        &mut self,
+        counter: &Counter,
+        bytes: &[u8],
+        eager_count: bool,
+    ) -> Result<Option<u64>, Error> {
         if self.finished {
             return Err(Error::Invalid("stream already finished".into()));
         }
         if bytes.is_empty() {
-            return self.tokens(counter);
+            return if eager_count {
+                self.tokens(counter).map(Some)
+            } else {
+                Ok(None)
+            };
         }
         // Snapshot pending UTF-8 state so an invalid byte sequence leaves state untouched.
         let saved_pending = self.pending_utf8;
@@ -90,7 +143,11 @@ impl StreamState {
             if completed_len == 0 {
                 // Still an incomplete valid prefix (e.g. byte-by-byte multi-byte scalar).
                 // Validate/compute current token count before mutating state so errors stay atomic.
-                let total = self.tokens(counter)?;
+                let total = if eager_count {
+                    Some(self.tokens(counter)?)
+                } else {
+                    None
+                };
                 self.pending_utf8 = scratch;
                 self.pending_utf8_len = plen as u8;
                 self.total_bytes = self.total_bytes.saturating_add(bytes.len() as u64);
@@ -117,9 +174,13 @@ impl StreamState {
         };
 
         let total = if lead.is_empty() && valid_str.is_empty() {
-            self.tokens(counter)?
+            if eager_count {
+                Some(self.tokens(counter)?)
+            } else {
+                None
+            }
         } else {
-            match self.push_parts_inner(counter, lead, valid_str, false) {
+            match self.push_parts_inner(counter, lead, valid_str, false, eager_count) {
                 Ok(t) => t,
                 Err(e) => {
                     self.pending_utf8 = saved_pending;
@@ -142,17 +203,22 @@ impl StreamState {
         first: &str,
         second: &str,
         account_stats: bool,
-    ) -> Result<u64, Error> {
+        eager_count: bool,
+    ) -> Result<Option<u64>, Error> {
         if first.is_empty() && second.is_empty() {
-            return self.tokens(counter);
+            return if eager_count {
+                self.tokens(counter).map(Some)
+            } else {
+                Ok(None)
+            };
         }
         let old_tail_len = self.tail.len();
-        let old_cached = self.cached_total;
+        let old_cached = self.cached_total.load(Ordering::Relaxed);
 
         self.tail.reserve(first.len() + second.len());
         self.tail.push_str(first);
         self.tail.push_str(second);
-        self.cached_total = None;
+        self.cached_total.store(UNCACHED, Ordering::Relaxed);
 
         let mut flush_plan: Option<(usize, u64)> = None;
         let mut new_scan_pos = self.last_seam_scan_pos;
@@ -169,7 +235,7 @@ impl StreamState {
                     }
                     Err(e) => {
                         self.tail.truncate(old_tail_len);
-                        self.cached_total = old_cached;
+                        self.cached_total.store(old_cached, Ordering::Relaxed);
                         return Err(e);
                     }
                 }
@@ -180,14 +246,14 @@ impl StreamState {
 
         // Compute the post-push total BEFORE mutating confirmed_tokens / tail / has_flushed so
         // any error leaves StreamState 100% unchanged.
-        let total = match flush_plan {
-            Some((cut, seg_tokens)) => {
+        let total = match (flush_plan, eager_count) {
+            (Some((cut, seg_tokens)), true) => {
                 let pending = if cut < self.tail.len() {
                     match counter.count_stream_segment(&self.tail[cut..], false, true) {
                         Ok(n) => n,
                         Err(e) => {
                             self.tail.truncate(old_tail_len);
-                            self.cached_total = old_cached;
+                            self.cached_total.store(old_cached, Ordering::Relaxed);
                             return Err(e);
                         }
                     }
@@ -199,19 +265,34 @@ impl StreamState {
                 self.tail.drain(..cut);
                 self.has_flushed = true;
                 self.last_seam_scan_pos = 0;
-                next_confirmed.saturating_add(pending)
+                Some(next_confirmed.saturating_add(pending))
             }
-            None => match self.compute_tokens(counter) {
+            (Some((cut, seg_tokens)), false) => {
+                let next_confirmed = self.confirmed_tokens.saturating_add(seg_tokens);
+                self.confirmed_tokens = next_confirmed;
+                self.tail.drain(..cut);
+                self.has_flushed = true;
+                self.last_seam_scan_pos = 0;
+                if self.tail.is_empty() && next_confirmed != UNCACHED {
+                    self.cached_total.store(next_confirmed, Ordering::Relaxed);
+                }
+                None
+            }
+            (None, true) => match self.compute_tokens(counter) {
                 Ok(t) => {
                     self.last_seam_scan_pos = new_scan_pos;
-                    t
+                    Some(t)
                 }
                 Err(e) => {
                     self.tail.truncate(old_tail_len);
-                    self.cached_total = old_cached;
+                    self.cached_total.store(old_cached, Ordering::Relaxed);
                     return Err(e);
                 }
             },
+            (None, false) => {
+                self.last_seam_scan_pos = new_scan_pos;
+                None
+            }
         };
 
         if account_stats {
@@ -220,7 +301,11 @@ impl StreamState {
                 .saturating_add((first.len() + second.len()) as u64);
             self.chunk_count = self.chunk_count.saturating_add(1);
         }
-        self.cached_total = Some(total);
+        if let Some(t) = total
+            && t != UNCACHED
+        {
+            self.cached_total.store(t, Ordering::Relaxed);
+        }
         Ok(total)
     }
 
@@ -234,10 +319,15 @@ impl StreamState {
     }
 
     fn tokens(&self, counter: &Counter) -> Result<u64, Error> {
-        if let Some(total) = self.cached_total {
-            return Ok(total);
+        let cached = self.cached_total.load(Ordering::Relaxed);
+        if cached != UNCACHED {
+            return Ok(cached);
         }
-        self.compute_tokens(counter)
+        let total = self.compute_tokens(counter)?;
+        if total != UNCACHED {
+            self.cached_total.store(total, Ordering::Relaxed);
+        }
+        Ok(total)
     }
 
     fn count(&self, counter: &Counter) -> Result<Count, Error> {
@@ -245,6 +335,7 @@ impl StreamState {
         Ok(Count {
             tokens,
             quality: counter.text_quality(),
+            unit: CountUnit::Tokens,
             method: format!("stream:{}", counter.text_method()),
         })
     }
@@ -327,10 +418,25 @@ impl<'a> StreamCounter<'a> {
         self.state.push(self.counter, delta)
     }
 
+    /// Append a streamed UTF-8 delta lazily without recounting an un-flushed tail.
+    ///
+    /// Safe seams are still flushed eagerly to keep memory bounded; call [`Self::tokens`],
+    /// [`Self::snapshot`], or [`Self::finish`] whenever you need the exact live count.
+    /// Avoids quadratic recounting on long unbroken runs (e.g. Base64 or minified JSON).
+    pub fn feed(&mut self, delta: &str) -> Result<(), Error> {
+        self.state.feed(self.counter, delta)
+    }
+
     /// Append raw UTF-8 bytes from a chunked SSE / HTTP stream, safely buffering multi-byte
     /// UTF-8 scalars split across packet boundaries.
     pub fn push_bytes(&mut self, bytes: &[u8]) -> Result<u64, Error> {
         self.state.push_bytes(self.counter, bytes)
+    }
+
+    /// Append raw UTF-8 bytes lazily without recounting an un-flushed tail, safely buffering
+    /// multi-byte UTF-8 scalars split across packet boundaries.
+    pub fn feed_bytes(&mut self, bytes: &[u8]) -> Result<(), Error> {
+        self.state.feed_bytes(self.counter, bytes)
     }
 
     /// Current cumulative token count (confirmed flushed segments + active tail).
@@ -413,10 +519,24 @@ impl OwnedStreamCounter {
         self.state.push(&self.counter, delta)
     }
 
+    /// Append a streamed UTF-8 delta lazily without recounting an un-flushed tail.
+    ///
+    /// Safe seams are still flushed eagerly to keep memory bounded; call [`Self::tokens`],
+    /// [`Self::snapshot`], or [`Self::finish`] whenever you need the exact live count.
+    pub fn feed(&mut self, delta: &str) -> Result<(), Error> {
+        self.state.feed(&self.counter, delta)
+    }
+
     /// Append raw UTF-8 bytes from a chunked SSE / HTTP stream, safely buffering multi-byte
     /// UTF-8 scalars split across packet boundaries.
     pub fn push_bytes(&mut self, bytes: &[u8]) -> Result<u64, Error> {
         self.state.push_bytes(&self.counter, bytes)
+    }
+
+    /// Append raw UTF-8 bytes lazily without recounting an un-flushed tail, safely buffering
+    /// multi-byte UTF-8 scalars split across packet boundaries.
+    pub fn feed_bytes(&mut self, bytes: &[u8]) -> Result<(), Error> {
+        self.state.feed_bytes(&self.counter, bytes)
     }
 
     /// Current cumulative token count (confirmed flushed segments + active tail).

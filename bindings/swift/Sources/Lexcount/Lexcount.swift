@@ -166,6 +166,24 @@ public final class StreamCounter: @unchecked Sendable {
         }
     }
 
+    public func feed(_ delta: String) throws {
+        var copy = delta
+        try withHandle { h in
+            try copy.withUTF8 { buf in
+                try checkStatus(lexcount_v2_stream_feed(h, buf.baseAddress, buf.count))
+            }
+        }
+    }
+
+    public func feedBytes(_ data: Data) throws {
+        try withHandle { h in
+            try data.withUnsafeBytes { buf in
+                let ptr = buf.count == 0 ? nil : buf.baseAddress
+                try checkStatus(lexcount_swift_stream_feed_bytes(h, ptr, buf.count))
+            }
+        }
+    }
+
     public func reset() throws {
         try withHandle { h in
             try checkStatus(lexcount_v2_stream_reset(h))
@@ -355,6 +373,45 @@ public final class Counter: @unchecked Sendable {
         return try withHandle { h in
             try copy.withUTF8 { buf in
                 try takeJsonOrThrow(lexcount_v2_text(h, buf.baseAddress, buf.count))
+            }
+        }
+    }
+
+    public func estimateSampledJson(_ text: String, optionsJson: String? = nil) throws -> String {
+        if let optionsJson { try checkNul(optionsJson, "optionsJson") }
+        var copy = text
+        return try withHandle { h in
+            try copy.withUTF8 { buf in
+                if let optionsJson {
+                    return try optionsJson.withCString { opt in
+                        try takeJsonOrThrow(lexcount_v2_estimate_sampled(h, buf.baseAddress, buf.count, opt))
+                    }
+                }
+                return try takeJsonOrThrow(lexcount_v2_estimate_sampled(h, buf.baseAddress, buf.count, nil))
+            }
+        }
+    }
+
+    public func checkContextSampledJson(
+        _ text: String,
+        reservedOutput: UInt64 = 0,
+        provisional: Bool = false,
+        optionsJson: String? = nil
+    ) throws -> String {
+        if let optionsJson { try checkNul(optionsJson, "optionsJson") }
+        var copy = text
+        return try withHandle { h in
+            try copy.withUTF8 { buf in
+                if let optionsJson {
+                    return try optionsJson.withCString { opt in
+                        try takeJsonOrThrow(lexcount_v2_check_context_sampled(
+                            h, buf.baseAddress, buf.count, reservedOutput, provisional ? 1 : 0, opt
+                        ))
+                    }
+                }
+                return try takeJsonOrThrow(lexcount_v2_check_context_sampled(
+                    h, buf.baseAddress, buf.count, reservedOutput, provisional ? 1 : 0, nil
+                ))
             }
         }
     }

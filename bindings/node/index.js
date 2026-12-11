@@ -32,6 +32,8 @@ function native(library = process.env.LEXCOUNT_LIBRARY) {
     streamNew: lib.func('void *lexcount_v2_stream_new(const void *handle, _Out_ void **out)'),
     streamPush: lib.func('void *lexcount_v2_stream_push(void *stream, const uint8_t *utf8, size_t len, _Out_ uint64_t *out)'),
     streamPushBytes: lib.func('void *lexcount_v2_stream_push_bytes(void *stream, const uint8_t *bytes, size_t len, _Out_ uint64_t *out)'),
+    streamFeed: lib.func('void *lexcount_v2_stream_feed(void *stream, const uint8_t *utf8, size_t len)'),
+    streamFeedBytes: lib.func('void *lexcount_v2_stream_feed_bytes(void *stream, const uint8_t *bytes, size_t len)'),
     streamReset: lib.func('void *lexcount_v2_stream_reset(void *stream)'),
     streamTokens: lib.func('void *lexcount_v2_stream_tokens(const void *stream, _Out_ uint64_t *out)'),
     streamStats: lib.func('void *lexcount_v2_stream_stats(const void *stream)'),
@@ -42,6 +44,8 @@ function native(library = process.env.LEXCOUNT_LIBRARY) {
     count: lib.func('void *lexcount_v2_count(const void *handle, const char *request)'),
     tokens: lib.func('void *lexcount_v2_text_tokens(const void *handle, const uint8_t *text, size_t size, _Out_ uint64_t *tokens)'),
     batch: lib.func('void *lexcount_v2_text_batch(const void *handle, const uint8_t *text, size_t size, const size_t *ends, size_t n, uint64_t *out)'),
+    estimateSampled: lib.func('void *lexcount_v2_estimate_sampled(const void *handle, const uint8_t *text, size_t size, const char *options_json)'),
+    checkContextSampled: lib.func('void *lexcount_v2_check_context_sampled(const void *handle, const uint8_t *text, size_t size, uint64_t reserved_output, uint8_t provisional, const char *options_json)'),
     media: lib.func('void *lexcount_v2_media(const void *handle, const uint8_t *data, size_t size, const char *options)'),
     models: lib.func('void *lexcount_v2_models(void)'),
     info: lib.func('void *lexcount_v2_model_info(const char *id)'),
@@ -319,6 +323,16 @@ export class StreamCounter {
     if (err) read(this.#api, err);
     return safeNumber(out[0]);
   }
+  feed(delta) {
+    const raw = encode(delta);
+    const err = this.#api.streamFeed(this.#live(), raw, raw.length);
+    if (err) read(this.#api, err);
+  }
+  feedBytes(chunk) {
+    if (!(chunk instanceof Uint8Array)) throw new TypeError('expected a Uint8Array');
+    const err = this.#api.streamFeedBytes(this.#live(), chunk, chunk.byteLength);
+    if (err) read(this.#api, err);
+  }
   reset() {
     const err = this.#api.streamReset(this.#live());
     if (err) read(this.#api, err);
@@ -371,7 +385,7 @@ export class Counter {
     this.#handle = out[0];
     finalizer.register(this, { close: this.#api.close, handle: this.#handle }, this);
     const meta = read(this.#api, this.#api.counterInfo(this.#handle));
-    this.#profile = { quality: meta.quality, method: meta.method };
+    this.#profile = { quality: meta.quality, unit: meta.unit ?? 'tokens', method: meta.method };
   }
   static fromArtifactBytes(model, data, { exactText = false, library } = {}) {
     assertCString(model, 'model');
@@ -495,17 +509,15 @@ export class Counter {
     assertNonNegSafeInt(windowBytes, 'windowBytes');
     assertNonNegSafeInt(minStrata, 'minStrata');
     assertNonNegSafeInt(maxStrata, 'maxStrata');
-    return this.count({
-      op: 'estimate_sampled',
-      text,
-      options: {
-        max_relative_error: maxRelativeError,
-        window_bytes: windowBytes,
-        min_strata: minStrata,
-        max_strata: maxStrata,
-        max_sample_fraction: maxSampleFraction,
-      },
+    const raw = encode(text);
+    const opts = stringifyFinite({
+      max_relative_error: maxRelativeError,
+      window_bytes: windowBytes,
+      min_strata: minStrata,
+      max_strata: maxStrata,
+      max_sample_fraction: maxSampleFraction,
     });
+    return read(this.#api, this.#api.estimateSampled(this.#live(), raw, raw.length, opts));
   }
   estimateFileSampled(path, {
     maxRelativeError = 0.01,
@@ -542,12 +554,9 @@ export class Counter {
     assertNonNegSafeInt(windowBytes, 'windowBytes');
     assertNonNegSafeInt(minStrata, 'minStrata');
     assertNonNegSafeInt(maxStrata, 'maxStrata');
-    return this.count({
-      op: 'check_context_sampled',
-      text,
-      reserved_output: reservedOutput,
+    const raw = encode(text);
+    const opts = stringifyFinite({
       limits,
-      provisional: Boolean(provisional),
       options: {
         max_relative_error: maxRelativeError,
         window_bytes: windowBytes,
@@ -556,6 +565,10 @@ export class Counter {
         max_sample_fraction: maxSampleFraction,
       },
     });
+    return read(
+      this.#api,
+      this.#api.checkContextSampled(this.#live(), raw, raw.length, reservedOutput, Number(Boolean(provisional)), opts)
+    );
   }
   fits(text, budget) { return this.count({op: 'fits', text, budget}); }
   truncate(text, budget) { return this.count({op: 'truncate', text, budget}); }
@@ -569,11 +582,32 @@ export class Counter {
   }
   anthropicMessages(request) { return this.count({op: 'anthropic_messages', request}); }
   anthropicMessagesDetailed(request) { return this.count({op: 'anthropic_messages_detailed', request}); }
-  geminiRequest(request) { return this.count({op: 'gemini_request', request}); }
-  geminiRequestDetailed(request) { return this.count({op: 'gemini_request_detailed', request}); }
+  geminiRequest(request, { cachedTokens } = {}) {
+    const payload = { op: 'gemini_request', request };
+    if (cachedTokens !== undefined && cachedTokens !== null) {
+      assertNonNegSafeInt(cachedTokens, 'cachedTokens');
+      payload.cached_tokens = cachedTokens;
+    }
+    return this.count(payload);
+  }
+  geminiRequestDetailed(request, { cachedTokens } = {}) {
+    const payload = { op: 'gemini_request_detailed', request };
+    if (cachedTokens !== undefined && cachedTokens !== null) {
+      assertNonNegSafeInt(cachedTokens, 'cachedTokens');
+      payload.cached_tokens = cachedTokens;
+    }
+    return this.count(payload);
+  }
   chat(request) { return this.count({op: 'chat', request}); }
   chatDetailed(request) { return this.count({op: 'chat_detailed', request}); }
-  openaiResponses(request) { return this.count({op: 'openai_responses', request}); }
+  openaiResponses(request, { priorTokens } = {}) {
+    const payload = { op: 'openai_responses', request };
+    if (priorTokens !== undefined && priorTokens !== null) {
+      assertNonNegSafeInt(priorTokens, 'priorTokens');
+      payload.prior_tokens = priorTokens;
+    }
+    return this.count(payload);
+  }
   countRequest(request) { return this.count({op: 'count_request', request}); }
   profileRequest(request, prices = null) { return this.count({op: 'profile_request', request, prices}); }
   countRequestsBatch(requests) {

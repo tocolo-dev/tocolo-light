@@ -138,6 +138,9 @@ enum Command {
         model: String,
         #[arg(long)]
         file: Option<PathBuf>,
+        /// Caller-supplied prior server-side token count when payload uses previous_response_id, conversation, or prompt.
+        #[arg(long)]
+        prior_tokens: Option<u64>,
     },
     /// Count a canonical Lexcount structured request supplied as JSON on stdin or --file.
     Request {
@@ -271,6 +274,9 @@ enum Command {
         model: String,
         #[arg(long)]
         file: Option<PathBuf>,
+        /// Caller-supplied cached context token count when payload references cachedContent.
+        #[arg(long)]
+        cached_tokens: Option<u64>,
     },
     /// Count a JSON array of strings on stdin or --file.
     TextBatch {
@@ -641,6 +647,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             let m = lexcount::model(&model).ok_or(lexcount::Error::UnknownModel(model))?;
             let mut val = serde_json::to_value(m)?;
             if let Some(obj) = val.as_object_mut() {
+                obj.insert(
+                    "capabilities".into(),
+                    serde_json::to_value(m.capabilities())?,
+                );
                 if let Some(repo) = m.artifact.as_deref()
                     && let Some(pin) = lexcount::artifact(repo)
                 {
@@ -652,17 +662,37 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
             val
         }
-        Command::GeminiRequest { model, file } => serde_json::to_value(
-            prepare(&model)?.gemini_request_detailed(&read_json_input(file)?)?,
-        )?,
+        Command::GeminiRequest {
+            model,
+            file,
+            cached_tokens,
+        } => {
+            let counter = prepare(&model)?;
+            let req = read_json_input(file)?;
+            let count = match cached_tokens {
+                Some(cached) => counter.gemini_request_detailed_with_cached(&req, cached)?,
+                None => counter.gemini_request_detailed(&req)?,
+            };
+            serde_json::to_value(count)?
+        }
         Command::AnthropicMessages { model, file } => serde_json::to_value(
             prepare(&model)?.anthropic_messages_detailed(&read_json_input(file)?)?,
         )?,
         Command::Chat { model, file } => {
             serde_json::to_value(prepare(&model)?.chat_detailed(&read_json_input(file)?)?)?
         }
-        Command::Responses { model, file } => {
-            serde_json::to_value(prepare(&model)?.openai_responses(&read_json_input(file)?)?)?
+        Command::Responses {
+            model,
+            file,
+            prior_tokens,
+        } => {
+            let counter = prepare(&model)?;
+            let req = read_json_input(file)?;
+            let count = match prior_tokens {
+                Some(prior) => counter.openai_responses_with_prior(&req, prior)?,
+                None => counter.openai_responses(&req)?,
+            };
+            serde_json::to_value(count)?
         }
         Command::Request { model, file } => {
             serde_json::to_value(prepare(&model)?.count_request(&read_json_input(file)?)?)?

@@ -114,6 +114,22 @@ int main() {
     );
     assert(cmp_empty_cache.find("\"tokens\":2") != std::string::npos);
 
+    // Direct UTF-8 sampling, lazy stream feed, and model_info capabilities checks.
+    auto direct_samp = c.estimate_sampled_json("hello world");
+    assert(direct_samp.find("\"tokens\":2") != std::string::npos);
+    auto direct_ctx = c.check_context_sampled_json("hello world", 0, false);
+    assert(direct_ctx.find("\"provisional\":false") != std::string::npos);
+    auto info_caps = lexcount::model_info_json("gpt-4o");
+    assert(info_caps.find("\"capabilities\"") != std::string::npos);
+    auto lazy_s = c.stream();
+    lazy_s.feed("hello");
+    const uint8_t sp_world[] = {' ', 'w', 'o', 'r', 'l', 'd'};
+    lazy_s.feed_bytes(sp_world, sizeof(sp_world));
+    assert(lazy_s.tokens() == 2);
+    assert(lazy_s.stats_json().find("\"unit\":\"tokens\"") != std::string::npos);
+    assert(lazy_s.finish_json().find("\"tokens\":2") != std::string::npos);
+    lazy_s.close();
+
     // Deep Audit Wave 4 regressions: is_open(), CounterPool::is_empty(), zero-length null normalization.
     assert(c.is_open());
     assert(s.is_open());

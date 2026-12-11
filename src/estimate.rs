@@ -89,6 +89,7 @@ impl SampledCount {
         Count {
             tokens: self.tokens,
             quality: self.quality,
+            unit: crate::CountUnit::Tokens,
             method: self.method.clone(),
         }
     }

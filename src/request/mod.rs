@@ -348,6 +348,7 @@ impl RequestCount {
         crate::Count {
             tokens: self.total,
             quality: self.quality,
+            unit: crate::CountUnit::Tokens,
             method: self.method.clone(),
         }
     }
