@@ -98,12 +98,18 @@ impl WordPiece {
             norm_owned.iter().map(|(s, fl)| (s.as_str(), *fl)).collect();
         let added_raw = AddedMatcher::build(&raw_entries)?;
         let added_normalized = AddedMatcher::build(&norm_entries)?;
+        let mut vocab_items: Vec<(u32, String)> = parsed
+            .model
+            .vocab
+            .into_iter()
+            .map(|(k, id)| (id, k))
+            .collect();
+        // Insert descending by vocab ID so lowest-ID (most frequent) tokens win L1 `hot_short`.
+        vocab_items.sort_unstable_by_key(|&(id, _)| std::cmp::Reverse(id));
         let vocab = PieceSet::build(
-            parsed
-                .model
-                .vocab
-                .into_keys()
-                .map(String::into_bytes)
+            vocab_items
+                .into_iter()
+                .map(|(_, k)| k.into_bytes())
                 .collect(),
         )?;
         let prefix = parsed
@@ -416,7 +422,8 @@ impl WordPiece {
                         total += self.count_word(&ws_part[start..i], &mut buf);
                     }
                     let end = i + ch.len_utf8();
-                    total += self.count_word(&ws_part[i..end], &mut buf);
+                    // Every isolated 1-char punctuation word produces exactly 1 WordPiece token.
+                    total += 1;
                     start = end;
                 }
             }
@@ -430,6 +437,10 @@ impl WordPiece {
     fn count_word(&self, word: &str, buf: &mut String) -> u64 {
         if word.is_empty() {
             return 0;
+        }
+        // Any 1-character word in WordPiece always produces exactly 1 token (vocab hit or [UNK]).
+        if word.len() == 1 || word.chars().nth(1).is_none() {
+            return 1;
         }
         if word.chars().count() > self.max_input_chars_per_word {
             return 1;

@@ -202,38 +202,61 @@ impl PriceSheet {
         if !overlay.source.is_empty() {
             self.source = overlay.source;
         }
+        if overlay.models.is_empty() {
+            return;
+        }
+        let mut winning_canon: rustc_hash::FxHashMap<&'static str, String> =
+            rustc_hash::FxHashMap::default();
+        let mut entries: Vec<(String, Rates, Option<&'static str>)> =
+            Vec::with_capacity(overlay.models.len());
         for (k, v) in overlay.models {
-            if let Some((canon, false)) = crate::catalog::resolve_model(&k) {
-                self.models.retain(|existing, _| {
-                    existing == &k
-                        || !matches!(
-                            crate::catalog::resolve_model(existing),
-                            Some((em, false)) if em.id == canon.id
-                        )
-                });
+            let canon_id = match crate::catalog::resolve_model(&k) {
+                Some((canon, false)) => {
+                    winning_canon.insert(canon.id.as_str(), k.clone());
+                    Some(canon.id.as_str())
+                }
+                _ => None,
+            };
+            entries.push((k, v, canon_id));
+        }
+        if !winning_canon.is_empty() {
+            self.models.retain(|existing, _| {
+                !matches!(
+                    crate::catalog::resolve_model(existing),
+                    Some((em, false)) if winning_canon.contains_key(em.id.as_str())
+                )
+            });
+        }
+        for (k, v, canon_id) in entries {
+            if canon_id.is_none_or(|cid| winning_canon.get(cid).is_some_and(|w| w == &k)) {
+                self.models.insert(k, v);
             }
-            self.models.insert(k, v);
         }
     }
 
     /// Compute an exact [`CostEstimate`] for `id` and `usage`.
     pub fn estimate(&self, id: &str, usage: &Usage) -> Result<CostEstimate, Error> {
-        let canonical = crate::model(id);
-        let r = self
-            .models
-            .get(id)
-            .or_else(|| canonical.and_then(|m| self.models.get(&m.id)))
-            .or_else(|| {
-                let canon_id = canonical?.id.as_str();
-                self.models.iter().find_map(|(k, rates)| {
-                    matches!(
-                        crate::catalog::resolve_model(k),
-                        Some((km, false)) if km.id == canon_id
-                    )
-                    .then_some(rates)
+        let r = if let Some(rates) = self.models.get(id) {
+            rates
+        } else {
+            let canonical = crate::model(id);
+            canonical
+                .and_then(|m| self.models.get(&m.id))
+                .or_else(|| {
+                    if std::ptr::eq(self, Self::bundled()) {
+                        return None;
+                    }
+                    let canon_id = canonical?.id.as_str();
+                    self.models.iter().find_map(|(k, rates)| {
+                        matches!(
+                            crate::catalog::resolve_model(k),
+                            Some((km, false)) if km.id == canon_id
+                        )
+                        .then_some(rates)
+                    })
                 })
-            })
-            .ok_or_else(|| Error::Unsupported(format!("no pricing for {id}")))?;
+                .ok_or_else(|| Error::Unsupported(format!("no pricing for {id}")))?
+        };
 
         if let Some(bps) = r.batch_discount_bps
             && bps > 10_000
@@ -244,61 +267,57 @@ impl PriceSheet {
         }
 
         let total_input = usage.total_input_tokens_u128();
-        let mut exceeded: Vec<ContextTier> = r
-            .tiers
-            .iter()
-            .filter(|t| total_input > u128::from(t.threshold))
-            .cloned()
-            .collect();
+        let mut best_input: Option<(u64, usize, u64)> = None;
+        let mut best_output: Option<(u64, usize, u64)> = None;
+        let mut best_cache_read: Option<(u64, usize, u64)> = None;
+        let mut best_cache_write: Option<(u64, usize, u64)> = None;
+        let mut best_reasoning: Option<(u64, usize, u64)> = None;
+        let mut max_threshold: Option<u64> = None;
+        let consider_field =
+            |slot: &mut Option<(u64, usize, u64)>, th: u64, ord: usize, val: Option<u64>| {
+                if let Some(v) = val
+                    && slot.is_none_or(|(prev_th, prev_ord, _)| (th, ord) >= (prev_th, prev_ord))
+                {
+                    *slot = Some((th, ord, v));
+                }
+            };
+        for (ord, t) in r.tiers.iter().enumerate() {
+            if total_input > u128::from(t.threshold) {
+                max_threshold = Some(max_threshold.map_or(t.threshold, |m| m.max(t.threshold)));
+                consider_field(&mut best_input, t.threshold, ord, t.input);
+                consider_field(&mut best_output, t.threshold, ord, t.output);
+                consider_field(&mut best_cache_read, t.threshold, ord, t.cache_read);
+                consider_field(&mut best_cache_write, t.threshold, ord, t.cache_write);
+                consider_field(&mut best_reasoning, t.threshold, ord, t.reasoning);
+            }
+        }
         if let Some(threshold) = r.long_context_threshold
             && total_input > u128::from(threshold)
         {
-            exceeded.push(ContextTier {
-                threshold,
-                input: r.long_input,
-                output: r.long_output,
-                cache_read: r.long_cache_read,
-                cache_write: r.long_cache_write,
-                reasoning: r.long_reasoning,
-            });
+            let ord = r.tiers.len();
+            max_threshold = Some(max_threshold.map_or(threshold, |m| m.max(threshold)));
+            consider_field(&mut best_input, threshold, ord, r.long_input);
+            consider_field(&mut best_output, threshold, ord, r.long_output);
+            consider_field(&mut best_cache_read, threshold, ord, r.long_cache_read);
+            consider_field(&mut best_cache_write, threshold, ord, r.long_cache_write);
+            consider_field(&mut best_reasoning, threshold, ord, r.long_reasoning);
         }
-        let active_tier: Option<ContextTier> = if exceeded.is_empty() {
-            None
-        } else {
-            exceeded.sort_by_key(|t| t.threshold);
-            // Merge ascending so higher tiers inherit overridden fields from lower exceeded tiers.
-            let mut merged = ContextTier {
-                threshold: exceeded.last().unwrap().threshold,
-                input: None,
-                output: None,
-                cache_read: None,
-                cache_write: None,
-                reasoning: None,
+        let active_tier: Option<ContextTier> = max_threshold.and_then(|threshold| {
+            let merged = ContextTier {
+                threshold,
+                input: best_input.map(|x| x.2),
+                output: best_output.map(|x| x.2),
+                cache_read: best_cache_read.map(|x| x.2),
+                cache_write: best_cache_write.map(|x| x.2),
+                reasoning: best_reasoning.map(|x| x.2),
             };
-            for t in exceeded {
-                if t.input.is_some() {
-                    merged.input = t.input;
-                }
-                if t.output.is_some() {
-                    merged.output = t.output;
-                }
-                if t.cache_read.is_some() {
-                    merged.cache_read = t.cache_read;
-                }
-                if t.cache_write.is_some() {
-                    merged.cache_write = t.cache_write;
-                }
-                if t.reasoning.is_some() {
-                    merged.reasoning = t.reasoning;
-                }
-            }
             let has_any_override = merged.input.is_some()
                 || merged.output.is_some()
                 || merged.cache_read.is_some()
                 || merged.cache_write.is_some()
                 || merged.reasoning.is_some();
             has_any_override.then_some(merged)
-        };
+        });
         let long_tier = active_tier.is_some();
 
         // Returns `(rate_per_token_trillionths, apply_bps_discount, used_batch_pricing, used_long_override)`.

@@ -143,12 +143,16 @@ function stringifyFinite(value) {
   });
 }
 
+const MAYBE_UNSAFE_NUMBER_RE = /\d{16}|[eE][+\d]/;
+
 function read(api, pointer, { checkSafeInts = true } = {}) {
   if (!pointer) throw new Error('lexcount returned NULL');
   let result;
   try {
     const raw = koffi.decode(pointer, 'char', -1);
-    result = checkSafeInts
+    // Avoid V8's per-property JS reviver callback on the 99.9% of responses that cannot
+    // contain an integer exceeding Number.MAX_SAFE_INTEGER (9007199254740991, 16 digits).
+    result = checkSafeInts && MAYBE_UNSAFE_NUMBER_RE.test(raw)
       ? JSON.parse(raw, (_key, value) => {
           if (typeof value === 'number' && (Number.isInteger(value) ? !Number.isSafeInteger(value) : !Number.isFinite(value))) {
             throw new RangeError('native result exceeds safe integer range');

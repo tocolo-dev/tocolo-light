@@ -24,7 +24,7 @@ char *lexcount_v2_open_artifact(const char *model, const uint8_t *data, size_t l
 char *lexcount_v2_open_tokenizer_bytes(const char *name, const char *format, const char *pattern, const uint8_t *data, size_t len, LexcountCounter **out);
 char *lexcount_v2_open_tokenizer_file(const char *name, const char *format, const char *pattern, const char *path, LexcountCounter **out);
 
-/* Returns owned JSON {"model":..., "quality":..., "method":...} without running the tokenizer. */
+/* Returns owned JSON {"model":..., "quality":..., "unit":..., "method":...} without running the tokenizer. */
 char *lexcount_v2_counter_info(const LexcountCounter *counter);
 
 /* Request and response schemas are documented in docs/architecture.md.

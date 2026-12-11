@@ -80,6 +80,13 @@ fn count_serial(
             count += encode(&text[start..offset])? + 3;
             start = offset + ch.len_utf8();
             previous_lower = false;
+        } else if ch.is_ascii() {
+            let is_upper = ch.is_ascii_uppercase();
+            if previous_lower && is_upper {
+                count += encode(&text[start..offset])?;
+                start = offset;
+            }
+            previous_lower = ch.is_ascii_lowercase();
         } else {
             let category = get_general_category(ch);
             if previous_lower && category == GeneralCategory::UppercaseLetter {
@@ -153,6 +160,15 @@ pub(crate) fn token_spans_into(
             }
             start = offset + ch.len_utf8();
             previous_lower = false;
+        } else if ch.is_ascii() {
+            let is_upper = ch.is_ascii_uppercase();
+            if previous_lower && is_upper {
+                if !push_sp(start, &text[start..offset], out)? {
+                    return Ok(false);
+                }
+                start = offset;
+            }
+            previous_lower = ch.is_ascii_lowercase();
         } else {
             let category = get_general_category(ch);
             if previous_lower && category == GeneralCategory::UppercaseLetter {

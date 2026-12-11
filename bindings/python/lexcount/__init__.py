@@ -77,7 +77,7 @@ def _load(path):
     ]
     lib.lexcount_v2_text_batch.argtypes = [
         c.c_void_p,
-        c.c_char_p,
+        c.c_void_p,
         c.c_size_t,
         c.POINTER(c.c_size_t),
         c.c_size_t,
@@ -725,15 +725,22 @@ class Counter(_Handle):
         if isinstance(texts, (str, bytes, bytearray)):
             raise TypeError("expected an iterable of strings")
         buf = bytearray()
-        ends = []
+        ends_list = []
         for text in texts:
             buf.extend(text.encode())
-            ends.append(len(buf))
-        n = len(ends)
+            ends_list.append(len(buf))
+        n = len(ends_list)
+        if n == 0:
+            with self._use():
+                return []
+        ends = (c.c_size_t * n)()
+        for i, end in enumerate(ends_list):
+            ends[i] = end
         counts = (c.c_uint64 * n)()
+        buf_ptr = (c.c_char * len(buf)).from_buffer(buf) if buf else None
         with self._use() as handle:
             error = self._lib.lexcount_v2_text_batch(
-                handle, bytes(buf), len(buf), (c.c_size_t * n)(*ends), n, counts
+                handle, buf_ptr, len(buf), ends, n, counts
             )
             if error:
                 _read(self._lib, error)

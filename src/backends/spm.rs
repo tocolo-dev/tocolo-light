@@ -148,6 +148,9 @@ impl PieceTable {
             };
             if duplicate {
                 slots[idx].score_key = score_key;
+                if score_key == NON_NORMAL_KEY && bytes.len() == 1 && bytes[0] < 128 {
+                    ascii_known[bytes[0] as usize] = false;
+                }
             } else {
                 let offset = u32::try_from(arena.len()).map_err(|_| {
                     Error::Artifact("SentencePiece vocabulary exceeds 4 GiB".into())
@@ -223,20 +226,16 @@ impl PieceTable {
             let len = (slot.len & LEN_MASK) as usize;
             table.slots[slot_idx].len |= VERIFIED_SINGLE_BIT;
             let slice = &table.arena[start..start + len];
-            // Exclude pieces containing literal ASCII `' '` from raw pre-escape lookup.
+            // Exclude pieces containing literal ASCII `' '` from raw pre-escape lookup,
+            // and interleave `'▁'` and `' '` spellings in one ascending-score pass so
+            // high-frequency pieces always win L1 `hot_short` slots.
             if !slice.contains(&b' ') {
                 raw_pieces.push(slice.to_vec());
-            }
-        }
-        for &(_, slot_idx) in &verified {
-            let slot = table.slots[slot_idx];
-            let start = slot.offset as usize;
-            let len = (slot.len & LEN_MASK) as usize;
-            if let Ok(s) = std::str::from_utf8(&table.arena[start..start + len])
-                && s.contains('▁')
-                && !s.contains(' ')
-            {
-                raw_pieces.push(s.replace('▁', " ").into_bytes());
+                if let Ok(s) = std::str::from_utf8(slice)
+                    && s.contains('▁')
+                {
+                    raw_pieces.push(s.replace('▁', " ").into_bytes());
+                }
             }
         }
         if !raw_pieces.is_empty() {
@@ -350,18 +349,20 @@ fn hash_bytes(bytes: &[u8], seed: u64) -> usize {
 }
 
 fn escape_spaces(text: &str) -> Cow<'_, str> {
-    let spaces = text.bytes().filter(|&b| b == b' ').count();
-    if spaces == 0 {
+    let bytes = text.as_bytes();
+    let Some(first) = memchr::memchr(b' ', bytes) else {
         return Cow::Borrowed(text);
-    }
+    };
+    let spaces = 1 + memchr::memchr_iter(b' ', &bytes[first + 1..]).count();
     let mut out = String::with_capacity(text.len() + spaces * 2);
-    let mut start = 0;
-    for (i, b) in text.bytes().enumerate() {
-        if b == b' ' {
-            out.push_str(&text[start..i]);
-            out.push('▁');
-            start = i + 1;
-        }
+    out.push_str(&text[..first]);
+    out.push('▁');
+    let mut start = first + 1;
+    for rel in memchr::memchr_iter(b' ', &bytes[start..]) {
+        let i = start + rel;
+        out.push_str(&text[start..i]);
+        out.push('▁');
+        start = i + 1;
     }
     out.push_str(&text[start..]);
     Cow::Owned(out)
@@ -495,6 +496,15 @@ impl Processor {
             identity_spaces,
             byte_fallback,
         })
+    }
+
+    #[inline]
+    pub(crate) fn is_byte_bounded(&self) -> bool {
+        self.identity_spaces
+            && self
+                .bpe_table
+                .as_ref()
+                .is_some_and(|t| t.contains_normal(SP_BYTES))
     }
 
     /// Single-pass prefix hint for `budget` tokens on identity-space BPE SentencePiece models

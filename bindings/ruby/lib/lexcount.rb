@@ -77,15 +77,32 @@ module Lexcount
       end
     end
 
-    def self.utf8_str(str, label = "string")
+    def self.u64_arg(val, label)
+      unless val.is_a?(Integer) && val >= 0 && val <= 0xFFFFFFFFFFFFFFFF
+        raise Error, "#{label} must be an integer in 0..=2**64-1"
+      end
+
+      val
+    end
+
+    def self.u64_scratch
+      Thread.current[:_lexcount_u64_scratch] ||= Fiddle::Pointer.malloc(8, Fiddle::RUBY_FREE)
+    end
+
+    def self.utf8_str_unfrozen(str, label = "string")
       raise Error, "#{label} must be a String" unless str.is_a?(String)
 
       utf8 = str.encoding == Encoding::UTF_8 ? str : str.encode(Encoding::UTF_8)
       raise Error, "#{label} must be valid UTF-8" unless utf8.valid_encoding?
 
-      utf8.frozen? ? utf8 : utf8.dup.freeze
+      utf8
     rescue EncodingError => e
       raise Error, "#{label} must be valid UTF-8: #{e.message}"
+    end
+
+    def self.utf8_str(str, label = "string")
+      utf8 = utf8_str_unfrozen(str, label)
+      utf8.frozen? ? utf8 : utf8.dup.freeze
     end
 
     def self.bin_str(data, label = "data")
@@ -264,28 +281,20 @@ module Lexcount
     def push(delta)
       utf8 = Native.utf8_str(delta, "delta")
       with_handle do |h|
-        out = Fiddle::Pointer.malloc(8)
-        begin
-          err = @api[:stream_push].call(h, utf8.empty? ? Fiddle::NULL : utf8, utf8.bytesize, out)
-          Native.check_err(@api, err)
-          out[0, 8].unpack1(Native::U64_PACK)
-        ensure
-          Fiddle.free(out)
-        end
+        out = Native.u64_scratch
+        err = @api[:stream_push].call(h, utf8.empty? ? Fiddle::NULL : utf8, utf8.bytesize, out)
+        Native.check_err(@api, err)
+        out[0, 8].unpack1(Native::U64_PACK)
       end
     end
 
     def push_bytes(chunk)
       bytes = Native.bin_str(chunk, "chunk")
       with_handle do |h|
-        out = Fiddle::Pointer.malloc(8)
-        begin
-          err = @api[:stream_push_bytes].call(h, bytes.empty? ? Fiddle::NULL : bytes, bytes.bytesize, out)
-          Native.check_err(@api, err)
-          out[0, 8].unpack1(Native::U64_PACK)
-        ensure
-          Fiddle.free(out)
-        end
+        out = Native.u64_scratch
+        err = @api[:stream_push_bytes].call(h, bytes.empty? ? Fiddle::NULL : bytes, bytes.bytesize, out)
+        Native.check_err(@api, err)
+        out[0, 8].unpack1(Native::U64_PACK)
       end
     end
 
@@ -314,13 +323,9 @@ module Lexcount
 
     def tokens
       with_handle do |h|
-        out = Fiddle::Pointer.malloc(8)
-        begin
-          Native.check_err(@api, @api[:stream_tokens].call(h, out))
-          out[0, 8].unpack1(Native::U64_PACK)
-        ensure
-          Fiddle.free(out)
-        end
+        out = Native.u64_scratch
+        Native.check_err(@api, @api[:stream_tokens].call(h, out))
+        out[0, 8].unpack1(Native::U64_PACK)
       end
     end
 
@@ -465,19 +470,15 @@ module Lexcount
 
       utf8 = Native.utf8_str(str, "text")
       with_handle do |h|
-        out = Fiddle::Pointer.malloc(8)
-        begin
-          err = @api[:text_tokens].call(h, utf8.empty? ? Fiddle::NULL : utf8, utf8.bytesize, out)
-          Native.check_err(@api, err)
-          { "tokens" => out[0, 8].unpack1(Native::U64_PACK), "quality" => @quality, "unit" => @unit, "method" => @method }
-        ensure
-          Fiddle.free(out)
-        end
+        out = Native.u64_scratch
+        err = @api[:text_tokens].call(h, utf8.empty? ? Fiddle::NULL : utf8, utf8.bytesize, out)
+        Native.check_err(@api, err)
+        { "tokens" => out[0, 8].unpack1(Native::U64_PACK), "quality" => @quality, "unit" => @unit, "method" => @method }
       end
     end
 
     def text_batch(texts)
-      items = Native.array_arg(texts, "texts").map { |s| Native.utf8_str(s, "text") }
+      items = Native.array_arg(texts, "texts").map { |s| Native.utf8_str_unfrozen(s, "text") }
       with_handle do |h|
         return [] if items.empty?
 
@@ -525,12 +526,13 @@ module Lexcount
 
     def check_context_sampled(str, reserved_output = 0, limits: nil, provisional: false, max_relative_error: 0.01, window_bytes: 1024, min_strata: 32, max_strata: 1024, max_sample_fraction: 0.25)
       utf8 = Native.utf8_str(str, "text")
+      reserved = Native.u64_arg(reserved_output, "reserved_output")
       opts = Native.cstr(JSON.generate({
         limits: limits,
         options: sample_options(max_relative_error, window_bytes, min_strata, max_strata, max_sample_fraction)
       }), "options")
       with_handle do |h|
-        Native.read_json(@api, @api[:check_context_sampled].call(h, utf8.empty? ? Fiddle::NULL : utf8, utf8.bytesize, reserved_output, provisional ? 1 : 0, opts))
+        Native.read_json(@api, @api[:check_context_sampled].call(h, utf8.empty? ? Fiddle::NULL : utf8, utf8.bytesize, reserved, provisional ? 1 : 0, opts))
       end
     end
 

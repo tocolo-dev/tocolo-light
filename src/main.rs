@@ -1440,6 +1440,7 @@ fn count_jsonl_payload(
         return Ok(JsonlRowCount::from_request_count(&rc));
     }
     if !has_anthropic_specific_markers(&payload)
+        && payload.get("model").is_none()
         && let Ok(req) = serde_json::from_value::<lexcount::Request>(payload.clone())
         && (!req.messages.is_empty() || req.system.is_some())
     {
@@ -1573,7 +1574,7 @@ fn run_batch_jsonl(
         }
         let results: Vec<Result<JsonlRowCount, String>> = {
             #[cfg(feature = "parallel")]
-            if chunk.len() >= 16 {
+            if chunk.len() >= 16 || (chunk.len() >= 2 && *chunk_bytes >= 131_072) {
                 use rayon::prelude::*;
                 chunk
                     .par_iter()

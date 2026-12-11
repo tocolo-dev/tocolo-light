@@ -74,6 +74,13 @@ func bytePtr(data []byte) *C.uint8_t {
 	return (*C.uint8_t)(unsafe.Pointer(&data[0]))
 }
 
+func strPtr(s string) *C.uint8_t {
+	if len(s) == 0 {
+		return nil
+	}
+	return (*C.uint8_t)(unsafe.Pointer(unsafe.StringData(s)))
+}
+
 func ensureABI() error {
 	ver := uint32(C.lexcount_v2_abi_version())
 	if ver != 2 {
@@ -284,7 +291,7 @@ func (c *Counter) Close() {
 	}
 }
 
-// InfoJSON returns `{"model": ..., "quality": ..., "method": ...}`.
+// InfoJSON returns `{"model": ..., "quality": ..., "unit": ..., "method": ...}`.
 func (c *Counter) InfoJSON() (string, error) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
@@ -303,13 +310,9 @@ func (c *Counter) TextTokens(text string) (uint64, error) {
 	if c.handle == nil {
 		return 0, errors.New("closed counter")
 	}
-	var buf []byte
-	if len(text) > 0 {
-		buf = []byte(text)
-	}
 	var out C.uint64_t
-	err := checkErr(C.lexcount_v2_text_tokens(c.handle, bytePtr(buf), C.size_t(len(buf)), &out))
-	runtime.KeepAlive(buf)
+	err := checkErr(C.lexcount_v2_text_tokens(c.handle, strPtr(text), C.size_t(len(text)), &out))
+	runtime.KeepAlive(text)
 	runtime.KeepAlive(c)
 	if err != nil {
 		return 0, err
@@ -324,12 +327,8 @@ func (c *Counter) TextJSON(text string) (string, error) {
 	if c.handle == nil {
 		return "", errors.New("closed counter")
 	}
-	var buf []byte
-	if len(text) > 0 {
-		buf = []byte(text)
-	}
-	out, err := takeJSON(C.lexcount_v2_text(c.handle, bytePtr(buf), C.size_t(len(buf))))
-	runtime.KeepAlive(buf)
+	out, err := takeJSON(C.lexcount_v2_text(c.handle, strPtr(text), C.size_t(len(text))))
+	runtime.KeepAlive(text)
 	runtime.KeepAlive(c)
 	return out, err
 }
@@ -340,22 +339,18 @@ func (c *Counter) EstimateSampledJSON(text, optionsJSON string) (string, error) 
 	if err := checkNul(optionsJSON, "optionsJSON"); err != nil {
 		return "", err
 	}
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	if c.handle == nil {
-		return "", errors.New("closed counter")
-	}
-	var buf []byte
-	if len(text) > 0 {
-		buf = []byte(text)
-	}
 	var copt *C.char
 	if optionsJSON != "" {
 		copt = C.CString(optionsJSON)
 		defer C.free(unsafe.Pointer(copt))
 	}
-	out, err := takeJSON(C.lexcount_v2_estimate_sampled(c.handle, bytePtr(buf), C.size_t(len(buf)), copt))
-	runtime.KeepAlive(buf)
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	if c.handle == nil {
+		return "", errors.New("closed counter")
+	}
+	out, err := takeJSON(C.lexcount_v2_estimate_sampled(c.handle, strPtr(text), C.size_t(len(text)), copt))
+	runtime.KeepAlive(text)
 	runtime.KeepAlive(c)
 	return out, err
 }
@@ -366,15 +361,6 @@ func (c *Counter) CheckContextSampledJSON(text string, reservedOutput uint64, pr
 	if err := checkNul(optionsJSON, "optionsJSON"); err != nil {
 		return "", err
 	}
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	if c.handle == nil {
-		return "", errors.New("closed counter")
-	}
-	var buf []byte
-	if len(text) > 0 {
-		buf = []byte(text)
-	}
 	var copt *C.char
 	if optionsJSON != "" {
 		copt = C.CString(optionsJSON)
@@ -384,22 +370,28 @@ func (c *Counter) CheckContextSampledJSON(text string, reservedOutput uint64, pr
 	if provisional {
 		prov = 1
 	}
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	if c.handle == nil {
+		return "", errors.New("closed counter")
+	}
 	out, err := takeJSON(C.lexcount_v2_check_context_sampled(
-		c.handle, bytePtr(buf), C.size_t(len(buf)), C.uint64_t(reservedOutput), prov, copt,
+		c.handle, strPtr(text), C.size_t(len(text)), C.uint64_t(reservedOutput), prov, copt,
 	))
-	runtime.KeepAlive(buf)
+	runtime.KeepAlive(text)
 	runtime.KeepAlive(c)
 	return out, err
 }
 
 // TextBatch counts a slice of UTF-8 strings in a single native FFI call.
 func (c *Counter) TextBatch(texts []string) ([]uint64, error) {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	if c.handle == nil {
-		return nil, errors.New("closed counter")
-	}
 	if len(texts) == 0 {
+		c.mu.RLock()
+		closed := c.handle == nil
+		c.mu.RUnlock()
+		if closed {
+			return nil, errors.New("closed counter")
+		}
 		return []uint64{}, nil
 	}
 	const maxInt = int(^uint(0) >> 1)
@@ -416,20 +408,21 @@ func (c *Counter) TextBatch(texts []string) ([]uint64, error) {
 		buf = append(buf, s...)
 		ends[i] = C.size_t(len(buf))
 	}
-	out := make([]C.uint64_t, len(texts))
+	res := make([]uint64, len(texts))
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	if c.handle == nil {
+		return nil, errors.New("closed counter")
+	}
 	err := checkErr(C.lexcount_v2_text_batch(
-		c.handle, bytePtr(buf), C.size_t(len(buf)), &ends[0], C.size_t(len(ends)), &out[0],
+		c.handle, bytePtr(buf), C.size_t(len(buf)), &ends[0], C.size_t(len(ends)), (*C.uint64_t)(unsafe.Pointer(&res[0])),
 	))
 	runtime.KeepAlive(buf)
 	runtime.KeepAlive(ends)
-	runtime.KeepAlive(out)
+	runtime.KeepAlive(res)
 	runtime.KeepAlive(c)
 	if err != nil {
 		return nil, err
-	}
-	res := make([]uint64, len(out))
-	for i, v := range out {
-		res[i] = uint64(v)
 	}
 	return res, nil
 }
@@ -528,13 +521,9 @@ func (s *StreamCounter) Push(delta string) (uint64, error) {
 	if s.handle == nil {
 		return 0, errors.New("closed stream")
 	}
-	var buf []byte
-	if len(delta) > 0 {
-		buf = []byte(delta)
-	}
 	var out C.uint64_t
-	err := checkErr(C.lexcount_v2_stream_push(s.handle, bytePtr(buf), C.size_t(len(buf)), &out))
-	runtime.KeepAlive(buf)
+	err := checkErr(C.lexcount_v2_stream_push(s.handle, strPtr(delta), C.size_t(len(delta)), &out))
+	runtime.KeepAlive(delta)
 	runtime.KeepAlive(s)
 	if err != nil {
 		return 0, err
@@ -566,12 +555,8 @@ func (s *StreamCounter) Feed(delta string) error {
 	if s.handle == nil {
 		return errors.New("closed stream")
 	}
-	var buf []byte
-	if len(delta) > 0 {
-		buf = []byte(delta)
-	}
-	err := checkErr(C.lexcount_v2_stream_feed(s.handle, bytePtr(buf), C.size_t(len(buf))))
-	runtime.KeepAlive(buf)
+	err := checkErr(C.lexcount_v2_stream_feed(s.handle, strPtr(delta), C.size_t(len(delta))))
+	runtime.KeepAlive(delta)
 	runtime.KeepAlive(s)
 	return err
 }
@@ -617,7 +602,7 @@ func (s *StreamCounter) Tokens() (uint64, error) {
 	return uint64(out), nil
 }
 
-// StatsJSON returns JSON streaming stats (`tokens`, `quality`, `method`, `total_bytes`, `chunk_count`).
+// StatsJSON returns JSON streaming stats (`tokens`, `quality`, `unit`, `method`, `total_bytes`, `chunk_count`).
 func (s *StreamCounter) StatsJSON() (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

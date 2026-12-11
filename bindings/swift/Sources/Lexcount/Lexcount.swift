@@ -417,7 +417,12 @@ public final class Counter: @unchecked Sendable {
     }
 
     public func textBatch(_ texts: [String]) throws -> [UInt64] {
+        var total = 0
+        for s in texts {
+            total += s.utf8.count
+        }
         var joined: [UInt8] = []
+        joined.reserveCapacity(total)
         var ends: [Int] = []
         ends.reserveCapacity(texts.count)
         for s in texts {

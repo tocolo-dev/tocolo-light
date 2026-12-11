@@ -747,14 +747,24 @@ impl Counter {
         drop(file_cell);
         match result {
             Ok(est) => Ok(est),
-            // If the file shrank concurrently between metadata() and pread(), rewind and fall
-            // back cleanly to reading the open handle instead of failing with UnexpectedEof.
+            // If the file shrank concurrently between metadata() and pread(), re-stat and
+            // bound any in-memory fallback so a concurrent shrink on a multi-GB file never OOMs.
             Err(Error::Io(ref io_err)) if io_err.kind() == std::io::ErrorKind::UnexpectedEof => {
                 use std::io::{Read, Seek, SeekFrom};
-                file.seek(SeekFrom::Start(0))?;
-                let mut text = String::new();
-                file.read_to_string(&mut text)?;
-                self.estimate_sampled(&text, options)
+                const MAX_SHRINK_INMEM_BYTES: u64 = 16 * 1024 * 1024;
+                let shrunk_len = file.metadata()?.len();
+                if shrunk_len <= MAX_SHRINK_INMEM_BYTES {
+                    file.seek(SeekFrom::Start(0))?;
+                    let mut text = String::new();
+                    file.take(MAX_SHRINK_INMEM_BYTES.saturating_add(1))
+                        .read_to_string(&mut text)?;
+                    self.estimate_sampled(&text, options)
+                } else {
+                    Err(Error::Io(std::io::Error::new(
+                        std::io::ErrorKind::UnexpectedEof,
+                        "file shrank concurrently during sampled read",
+                    )))
+                }
             }
             Err(e) => Err(e),
         }

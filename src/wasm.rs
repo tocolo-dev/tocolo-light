@@ -307,6 +307,7 @@ impl WasmCounter {
         serde_json::to_string(&serde_json::json!({
             "model": self.0.model().id,
             "quality": self.0.text_quality(),
+            "unit": crate::CountUnit::Tokens,
             "method": self.0.text_method(),
         }))
         .map_err(error)

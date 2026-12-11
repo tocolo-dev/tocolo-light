@@ -446,7 +446,8 @@ fn decode_inline_file(
             let is_audio_magic = (b.len() >= 12 && &b[..4] == b"RIFF" && &b[8..12] == b"WAVE")
                 || b.starts_with(b"fLaC")
                 || b.starts_with(b"OggS")
-                || b.starts_with(b"ID3");
+                || b.starts_with(b"ID3")
+                || crate::audio::is_raw_mp3_bytes(&b);
             if is_audio_magic
                 || matches!(
                     ext.as_deref(),

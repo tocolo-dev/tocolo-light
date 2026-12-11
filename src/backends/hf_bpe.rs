@@ -304,7 +304,7 @@ impl AddedMatcher {
         for m in self.ac.find_iter(bytes) {
             let mut start = m.start();
             let mut stop = m.end();
-            if stop <= cursor {
+            if start < cursor {
                 continue;
             }
             let fl = self.flags[m.pattern().as_usize()];
@@ -721,6 +721,11 @@ impl ByteLevelBpe {
             true
         });
         true
+    }
+
+    #[inline]
+    pub(crate) fn is_nfc(&self) -> bool {
+        self.nfc
     }
 
     /// Single-pass prefix hint for `budget` tokens when no non-ASCII NFC rewrite occurs.

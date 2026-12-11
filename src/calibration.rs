@@ -19,6 +19,7 @@ pub struct Calibration {
 impl Counter {
     /// Count raw text and apply a model- and method-bound workload [`Calibration`] profile.
     pub fn calibrated_text(&self, text: &str, profile: &Calibration) -> Result<Count, Error> {
+        self.validate_calibration_profile(profile, true)?;
         self.calibrate(self.text(text)?, profile)
     }
 
@@ -28,7 +29,27 @@ impl Counter {
         text: &str,
         profile: &Calibration,
     ) -> Result<Count, Error> {
+        self.validate_calibration_profile(profile, false)?;
         self.calibrate(self.user_message(text)?, profile)
+    }
+
+    fn validate_calibration_profile(
+        &self,
+        profile: &Calibration,
+        check_raw_method: bool,
+    ) -> Result<(), Error> {
+        if self.model.id != profile.model
+            || (check_raw_method
+                && (self.quality != Quality::Estimate || self.method != profile.method))
+        {
+            return Err(Error::Invalid(
+                "calibration requires a matching model and proxy method".into(),
+            ));
+        }
+        if profile.observed_tokens == 0 || profile.proxy_tokens == 0 {
+            return Err(Error::Invalid("calibration totals must be positive".into()));
+        }
+        Ok(())
     }
 
     fn calibrate(&self, mut count: Count, profile: &Calibration) -> Result<Count, Error> {

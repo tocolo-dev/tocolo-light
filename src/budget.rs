@@ -414,6 +414,14 @@ impl Counter {
                     "could not fit a nonempty prefix within the chunk budget".into(),
                 ));
             }
+            let min_snap_tokens = if options.overlap_tokens > 0 {
+                let min_progress = max_tokens
+                    .saturating_sub(options.overlap_tokens)
+                    .div_ceil(2);
+                options.overlap_tokens.saturating_add(min_progress)
+            } else {
+                0
+            };
             let snapped = if start + max_prefix.len() == text.len() {
                 max_prefix
             } else {
@@ -421,18 +429,17 @@ impl Counter {
                     max_prefix,
                     options.boundary,
                     remaining[max_prefix.len()..].chars().next(),
+                    min_snap_bytes(max_prefix.len(), max_tokens, min_snap_tokens),
                 )
             };
             // The search already counted `max_prefix`; recount only when a boundary snapped it.
             // If shortening un-merges a boundary token and pushes the snapped slice over budget,
-            // or drops below `overlap_tokens + 1` (which would stall progress to 1 char/chunk),
-            // fall back to the verified `max_prefix`.
+            // or collapses forward progress when overlapping, fall back to `max_prefix`.
             let (slice, tokens) = if snapped.len() == max_prefix.len() {
                 (max_prefix, max_tokens)
             } else {
                 let t = self.text_tokens(snapped)?;
-                if t <= options.max_tokens
-                    && (options.overlap_tokens == 0 || t > options.overlap_tokens)
+                if t <= options.max_tokens && (options.overlap_tokens == 0 || t >= min_snap_tokens)
                 {
                     (snapped, t)
                 } else {
@@ -552,6 +559,14 @@ impl Counter {
             }
 
             // Step 2: Apply boundary snapping on the verified maximal prefix, matching `chunk_with`.
+            let min_snap_tokens = if options.overlap_tokens > 0 {
+                let min_progress = max_tokens
+                    .saturating_sub(options.overlap_tokens)
+                    .div_ceil(2);
+                options.overlap_tokens.saturating_add(min_progress)
+            } else {
+                0
+            };
             let snapped = if start + max_prefix.len() == text.len() {
                 max_prefix
             } else {
@@ -559,6 +574,7 @@ impl Counter {
                     max_prefix,
                     options.boundary,
                     text[start + max_prefix.len()..].chars().next(),
+                    min_snap_bytes(max_prefix.len(), max_tokens, min_snap_tokens),
                 )
             };
             let (slice, tokens, exact_end_tok) = if snapped.len() == max_prefix.len() {
@@ -582,7 +598,7 @@ impl Counter {
                     let et = end_tok.unwrap();
                     let tok = (et - span_cursor) as u64;
                     if tok <= options.max_tokens
-                        && (options.overlap_tokens == 0 || tok > options.overlap_tokens)
+                        && (options.overlap_tokens == 0 || tok >= min_snap_tokens)
                     {
                         (snapped, tok, Some(et))
                     } else {
@@ -591,7 +607,7 @@ impl Counter {
                 } else {
                     let tok = self.text_tokens(snapped)?;
                     if tok <= options.max_tokens
-                        && (options.overlap_tokens == 0 || tok > options.overlap_tokens)
+                        && (options.overlap_tokens == 0 || tok >= min_snap_tokens)
                     {
                         (
                             snapped,
@@ -665,11 +681,25 @@ impl Counter {
     }
 }
 
-fn snap_boundary(prefix: &str, boundary: ChunkBoundary, next_char: Option<char>) -> &str {
+fn min_snap_bytes(prefix_len: usize, max_tokens: u64, min_snap_tokens: u64) -> usize {
+    let half = prefix_len / 2;
+    if min_snap_tokens == 0 || max_tokens == 0 {
+        return half;
+    }
+    let scaled = ((prefix_len as u128).saturating_mul(u128::from(min_snap_tokens))
+        / u128::from(max_tokens)) as usize;
+    scaled.clamp(half, prefix_len)
+}
+
+fn snap_boundary(
+    prefix: &str,
+    boundary: ChunkBoundary,
+    next_char: Option<char>,
+    min_keep: usize,
+) -> &str {
     if matches!(boundary, ChunkBoundary::Token) {
         return prefix;
     }
-    let min_keep = prefix.len() / 2;
     let find_paragraph = || {
         let lf = prefix.rfind("\n\n").map(|i| i + 2);
         let crlf = prefix.rfind("\r\n\r\n").map(|i| i + 4);

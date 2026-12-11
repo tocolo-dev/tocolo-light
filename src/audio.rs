@@ -1163,7 +1163,7 @@ fn probe_ogg_opus(bytes: &[u8]) -> Result<Option<(u64, u32, u16)>, Error> {
                 ));
             }
             if g_signed >= 0 {
-                cur_granule = g_signed as u64;
+                cur_granule = cur_granule.max(g_signed as u64);
             }
         }
         pos = next_pos;
@@ -1276,7 +1276,7 @@ fn probe_ogg_opus_reader(
                 ));
             }
             if g_signed >= 0 {
-                cur_granule = g_signed as u64;
+                cur_granule = cur_granule.max(g_signed as u64);
             }
         }
         let skip = body_len - consumed;
@@ -1301,6 +1301,23 @@ struct Mp3FrameHeader {
     samples_per_frame: u64,
     has_crc: bool,
     frame_len: usize,
+}
+
+/// Returns `true` when `bytes` begins with a valid raw MP3 frame sync header
+/// (verified against a second frame sync when at least two frames fit in `bytes`).
+pub(crate) fn is_raw_mp3_bytes(bytes: &[u8]) -> bool {
+    let Some(hdr) = parse_mp3_frame_header(bytes, 0) else {
+        return false;
+    };
+    if bytes.len() < hdr.frame_len {
+        return false;
+    }
+    if bytes.len() >= hdr.frame_len + 4 {
+        parse_mp3_frame_header(bytes, hdr.frame_len)
+            .is_some_and(|next| next.version == hdr.version && next.sr_idx == hdr.sr_idx)
+    } else {
+        true
+    }
 }
 
 fn parse_mp3_frame_header(bytes: &[u8], pos: usize) -> Option<Mp3FrameHeader> {

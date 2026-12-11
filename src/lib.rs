@@ -1225,7 +1225,12 @@ impl Counter {
     /// measurement units, and processor/artifact provenance for this model.
     #[must_use]
     pub fn capabilities(&self) -> ModelCapabilities {
-        self.model.capabilities()
+        let mut caps = self.model.capabilities();
+        if self.model.provider == "custom" {
+            caps.raw_text.quality_with_cache = self.quality;
+            caps.raw_text.quality_without_cache = self.quality;
+        }
+        caps
     }
     /// Raw input content. The tokenizer's added-token matching is retained for HF
     /// artifacts; automatic special tokens, padding and truncation are disabled.
@@ -1655,7 +1660,6 @@ impl Counter {
                 for pos in (lo..=hi).rev() {
                     let b = bytes[pos];
                     if bytes[pos - 1] == b'\n'
-                        && (pos < 2 || bytes[pos - 2] != b'\r')
                         && !matches!(b, b'\n' | b'\r' | b' ')
                         && buf.is_char_boundary(pos)
                         && (pos + 3 > bytes.len() || &bytes[pos..pos + 3] != backends::SP_BYTES)
@@ -1765,7 +1769,10 @@ impl Counter {
             let total_bytes: usize = texts
                 .iter()
                 .fold(0usize, |acc, s| acc.saturating_add(s.as_ref().len()));
-            if texts.len() >= 64 || (texts.len() >= 8 && total_bytes >= 32_768) {
+            if texts.len() >= 64
+                || (texts.len() >= 8 && total_bytes >= 32_768)
+                || (texts.len() >= 2 && total_bytes >= 131_072)
+            {
                 return texts
                     .par_iter()
                     .map(|s| self.text_tokens(s.as_ref()))
@@ -1780,16 +1787,20 @@ impl Counter {
     /// normalization or synthetic prefixes).
     #[must_use]
     pub fn bytes_upper_bound_tokens(&self) -> bool {
-        matches!(
-            self.engine.as_ref(),
+        match self.engine.as_ref() {
             Engine::Bpe(_)
-                | Engine::Ranked(_)
-                | Engine::Kimi(_)
-                | Engine::Inkling(_)
-                | Engine::GrokUnicode
-                | Engine::GrokWords(_)
-                | Engine::NovaDigits
-        )
+            | Engine::Ranked(_)
+            | Engine::Kimi(_)
+            | Engine::Inkling(_)
+            | Engine::GrokUnicode
+            | Engine::GrokWords(_)
+            | Engine::NovaDigits => true,
+            Engine::HfBpe(bpe) => !bpe.is_nfc(),
+            Engine::HfMetaspaceBpe(bpe) => bpe.is_byte_bounded(),
+            #[cfg(any(feature = "native-spm", feature = "portable-spm"))]
+            Engine::SentencePiece(sp) => sp.is_byte_bounded(),
+            _ => false,
+        }
     }
 
     /// Descriptive identifier of the active text counting backend or artifact hash.

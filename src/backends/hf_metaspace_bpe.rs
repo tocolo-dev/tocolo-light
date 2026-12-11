@@ -324,15 +324,14 @@ pub(crate) fn apply_norm_steps_tracked<'a>(
 }
 
 pub(crate) fn escape_spaces(text: &str) -> String {
-    let spaces = text.bytes().filter(|&b| b == b' ').count();
+    let bytes = text.as_bytes();
+    let spaces = memchr::memchr_iter(b' ', bytes).count();
     let mut out = String::with_capacity(text.len() + spaces * 2);
     let mut start = 0usize;
-    for (i, b) in text.bytes().enumerate() {
-        if b == b' ' {
-            out.push_str(&text[start..i]);
-            out.push('▁');
-            start = i + 1;
-        }
+    for i in memchr::memchr_iter(b' ', bytes) {
+        out.push_str(&text[start..i]);
+        out.push('▁');
+        start = i + 1;
     }
     out.push_str(&text[start..]);
     out
@@ -753,15 +752,11 @@ impl MetaspaceBpe {
         for &(_, key) in &verified_with_id {
             // When raw text is probed directly (`simple_replace_space`), exclude pieces
             // containing literal ASCII `' '` because raw `' '` normalizes to `'▁'`.
+            // Interleave `'▁'` and `' '` spellings in one descending-ID pass so high-frequency
+            // pieces always win L1 `hot_short` slots.
             if !simple_replace_space || !key.contains(' ') {
                 single_pieces.push(key.as_bytes().to_vec());
-            }
-        }
-        if simple_replace_space {
-            // Also index raw `' '` spellings (2 bytes shorter than `'▁'`) so raw-text chunks hit
-            // `verified_single` and L1 `hot_short` directly in-place without stack copying.
-            for &(_, key) in &verified_with_id {
-                if key.contains('▁') && !key.contains(' ') {
+                if simple_replace_space && key.contains('▁') {
                     single_pieces.push(key.replace('▁', " ").into_bytes());
                 }
             }
@@ -901,6 +896,10 @@ impl MetaspaceBpe {
 
     pub(crate) fn is_nl_safe_split(&self) -> bool {
         self.simple_replace_space && self.nl_safe_split && self.added_no_nl
+    }
+
+    pub(crate) fn is_byte_bounded(&self) -> bool {
+        self.simple_replace_space && self.char_ids.contains_key(&'▁')
     }
 
     pub(crate) fn stream_space_cross_prev(&self) -> Option<&[bool; 256]> {
@@ -1887,11 +1886,14 @@ pub(crate) fn find_safe_metaspace_splits(
     crate::backends::find_parallel_splits(text, min_chunk_bytes, |bytes, start, limit| {
         let n = bytes.len();
         let lim = limit.min(n);
-        let mut pos = start.max(1);
-        while pos < lim {
+        let mut scan = start.max(1) - 1;
+        while scan + 1 < lim {
+            let Some(rel) = memchr::memchr(b'\n', &bytes[scan..lim - 1]) else {
+                break;
+            };
+            let pos = scan + rel + 1;
             let b = bytes[pos];
-            if bytes[pos - 1] == b'\n'
-                && b != b'\n'
+            if b != b'\n'
                 && b != b'\r'
                 && b != b' '
                 && (b & 0xC0) != 0x80
@@ -1899,20 +1901,23 @@ pub(crate) fn find_safe_metaspace_splits(
             {
                 return Some(pos);
             }
-            pos += 1;
+            scan = pos;
         }
         if allow_space_fallback {
-            let mut pos = start.max(1);
-            while pos < lim {
+            let mut scan = start.max(1);
+            while scan < lim {
+                let Some(rel) = memchr::memchr(b' ', &bytes[scan..lim]) else {
+                    break;
+                };
+                let pos = scan + rel;
                 let prev = bytes[pos - 1];
-                if bytes[pos] == b' '
-                    && prev != b' '
+                if prev != b' '
                     && !sp_cross_prev[prev as usize]
                     && (pos < 3 || &bytes[pos - 3..pos] != SP_BYTES)
                 {
                     return Some(pos);
                 }
-                pos += 1;
+                scan = pos + 1;
             }
         }
         None

@@ -5,7 +5,6 @@
 //! (`o200k_base` and `cl100k_base`, MIT-licensed from OpenAI's tiktoken).
 use crate::Error;
 use fancy_regex::Regex;
-use rustc_hash::FxHashMap;
 #[cfg(feature = "bundled-openai")]
 use std::sync::LazyLock;
 use std::sync::OnceLock;
@@ -144,10 +143,6 @@ struct RankTable {
     hot_short: Box<[u64; HOT_SHORT_SIZE]>,
     /// True when all 256 single bytes are present as valid 1-token entries.
     all_single_bytes: bool,
-    /// Optional O(1) rank -> token byte length table for contiguous dense vocabularies.
-    dense_lengths: Vec<u16>,
-    /// Fallback rank -> byte length for sparse custom vocabularies.
-    sparse_lengths: FxHashMap<Rank, u16>,
 }
 
 impl RankTable {
@@ -163,9 +158,6 @@ impl RankTable {
         let seed = random_hash_seed();
         let mut slots = vec![Slot::EMPTY; cap];
         let mut arena = Vec::with_capacity(count.saturating_mul(7).min(64 * 1024 * 1024));
-        let mut dense_lengths = vec![0u16; count];
-        let mut sparse_lengths = FxHashMap::default();
-        let mut dense_ok = count > 0;
         let mut seen_single = [false; 256];
         let mut hot_candidates: Vec<(Rank, u64)> = Vec::with_capacity(HOT_SHORT_SIZE);
 
@@ -189,22 +181,6 @@ impl RankTable {
                 .map_err(|_| Error::Artifact("BPE vocabulary arena exceeds 4 GiB".into()))?;
             let len = bytes.len() as u16;
             arena.extend_from_slice(bytes);
-            if dense_ok && (rank as usize) < count {
-                dense_lengths[rank as usize] = len;
-            } else {
-                if dense_ok {
-                    dense_ok = false;
-                    sparse_lengths.reserve(count);
-                    for (r, &l) in dense_lengths.iter().enumerate() {
-                        if l != 0 {
-                            sparse_lengths.insert(r as Rank, l);
-                        }
-                    }
-                    dense_lengths.clear();
-                    dense_lengths.shrink_to_fit();
-                }
-                sparse_lengths.insert(rank, len);
-            }
 
             let h = hash_bytes(bytes, seed);
             let tag = (h >> 48) as u16;
@@ -238,8 +214,6 @@ impl RankTable {
             seed,
             hot_short,
             all_single_bytes,
-            dense_lengths,
-            sparse_lengths,
         })
     }
 
@@ -280,15 +254,6 @@ impl RankTable {
                 }
             }
             idx = (idx + 1) & self.mask;
-        }
-    }
-
-    #[inline]
-    fn token_len(&self, rank: Rank) -> usize {
-        if !self.dense_lengths.is_empty() {
-            self.dense_lengths.get(rank as usize).copied().unwrap_or(0) as usize
-        } else {
-            self.sparse_lengths.get(&rank).copied().unwrap_or(0) as usize
         }
     }
 }
@@ -709,169 +674,22 @@ impl CoreBPE {
         total
     }
 
-    /// Encode ordinary text into BPE token ranks (used by Grok glyph boundary adjustment).
-    pub(crate) fn encode_ordinary(&self, text: &str) -> Vec<Rank> {
-        if text.is_empty() {
-            return Vec::new();
-        }
-        match self.fast_ascii {
-            AsciiFastPath::SplitCase {
-                contractions: true,
-                digits: DigitMode::UpTo3,
-                slash_after_punct: true,
-                split_han: false,
-            } => return self.encode_scanned(text, o200k_ascii_next_safe),
-            AsciiFastPath::SplitCase {
-                contractions,
-                digits,
-                slash_after_punct,
-                ..
-            } => {
-                return self.encode_scanned(text, |s, p| {
-                    split_case_ascii_next_safe(s, p, contractions, digits, slash_after_punct)
-                });
-            }
-            AsciiFastPath::LeadingContraction {
-                digits: DigitMode::UpTo3,
-                eof_ws_first: true,
-                ..
-            } => {
-                return self.encode_scanned(text, |s, p| {
-                    leading_contraction_ascii_next_safe(s, p, DigitMode::UpTo3, true)
-                });
-            }
-            AsciiFastPath::LeadingContraction {
-                digits,
-                eof_ws_first,
-                ..
-            } => {
-                return self.encode_scanned(text, |s, p| {
-                    leading_contraction_ascii_next_safe(s, p, digits, eof_ws_first)
-                });
-            }
-            AsciiFastPath::DeepSeekStage2 => {
-                return self.encode_scanned(text, deepseek_stage2_ascii_next_safe);
-            }
-            AsciiFastPath::Gpt2ByteLevel => {
-                return self.encode_scanned(text, gpt2_bytelevel_ascii_next_safe);
-            }
-            AsciiFastPath::None => {}
-        }
-        let bytes = text.as_bytes();
-        let mut pos = 0usize;
-        let mut out = Vec::with_capacity(bytes.len() / 3 + 4);
-        let mut backtrack_errors = 0usize;
-        while pos < bytes.len() {
-            if backtrack_errors >= MAX_REGEX_BACKTRACK_ERRORS {
-                let end = text.floor_char_boundary((pos + 256).min(bytes.len()));
-                let next = if end > pos {
-                    end
-                } else {
-                    text.ceil_char_boundary(pos + 1)
-                };
-                let piece = &bytes[pos..next];
-                if let Some(rank) = self.table.get(piece) {
-                    out.push(rank);
-                } else {
-                    self.merge_encode(piece, &mut out);
-                }
-                pos = next;
-                continue;
-            }
-            match self.regex().find_from_pos(text, pos) {
-                Ok(Some(m)) => {
-                    let start = m.start();
-                    let end = m.end();
-                    if end > start {
-                        let piece = &bytes[start..end];
-                        if let Some(rank) = self.table.get(piece) {
-                            out.push(rank);
-                        } else {
-                            self.merge_encode(piece, &mut out);
-                        }
-                        pos = end;
-                    } else {
-                        pos = text.ceil_char_boundary(start.max(pos) + 1);
-                    }
-                }
-                Ok(None) => break,
-                Err(_) => {
-                    backtrack_errors += 1;
-                    let next = text.ceil_char_boundary(pos + 1);
-                    let piece = &bytes[pos..next];
-                    if let Some(rank) = self.table.get(piece) {
-                        out.push(rank);
-                    } else {
-                        self.merge_encode(piece, &mut out);
-                    }
-                    pos = next;
-                }
-            }
-        }
-        out
-    }
-
-    #[inline(always)]
-    fn encode_scanned(
-        &self,
-        text: &str,
-        scan: impl Fn(&[u8], usize) -> Option<usize>,
-    ) -> Vec<Rank> {
-        let bytes = text.as_bytes();
-        let right_group3 = matches!(
-            self.fast_ascii,
-            AsciiFastPath::SplitCase {
-                digits: DigitMode::RightGroup3,
-                ..
-            }
-        );
-        let mut digit_run_end = 0usize;
-        let mut out = Vec::with_capacity(bytes.len() / 3 + 4);
-        let mut pos = 0usize;
-        let mut backtrack_errors = 0usize;
-        while pos < bytes.len() {
-            let end = if right_group3
-                && let Some(e) = scan_right_group3_cached(text, pos, &mut digit_run_end)
-            {
-                e
-            } else {
-                match scan(bytes, pos).or_else(|| scan_utf8_fast_path(self.fast_ascii, text, pos)) {
-                    Some(end) => end,
-                    None if backtrack_errors >= MAX_REGEX_BACKTRACK_ERRORS => {
-                        text.ceil_char_boundary(pos + 1)
-                    }
-                    None => match self.regex().find_from_pos(text, pos) {
-                        Ok(Some(m)) => {
-                            if m.start() > pos {
-                                pos = m.start();
-                            }
-                            m.end()
-                        }
-                        Ok(None) => break,
-                        Err(_) => {
-                            backtrack_errors += 1;
-                            text.ceil_char_boundary(pos + 1)
-                        }
-                    },
-                }
-            };
-            let piece = &bytes[pos..end];
-            if !piece.is_empty() {
-                if let Some(rank) = self.table.get(piece) {
-                    out.push(rank);
-                } else {
-                    self.merge_encode(piece, &mut out);
-                }
-            }
-            pos = end.max(text.ceil_char_boundary(pos + 1));
-        }
-        out
-    }
-
-    /// Byte length of a token by rank (O(1) lookup, zero allocations).
+    /// Push exact token byte spans for a single pre-tokenized piece (`base..base+piece.len()`).
     #[inline]
-    pub(crate) fn token_len(&self, rank: Rank) -> usize {
-        self.table.token_len(rank)
+    pub(crate) fn push_piece_spans(
+        &self,
+        base: usize,
+        piece: &[u8],
+        out: &mut Vec<std::ops::Range<usize>>,
+    ) {
+        if piece.is_empty() {
+            return;
+        }
+        if self.table.is_single_token_fast(piece) {
+            out.push(base..base + piece.len());
+        } else {
+            self.merge_spans(base, piece, out);
+        }
     }
 
     /// Return contiguous UTF-8 byte ranges for every ordinary token in `text`.
@@ -1232,24 +1050,6 @@ impl CoreBPE {
         self.merge_parts_vec(piece).len() - 1
     }
 
-    fn merge_encode(&self, piece: &[u8], out: &mut Vec<Rank>) {
-        if piece.is_empty() {
-            return;
-        }
-        if piece.len() == 1 {
-            if let Some(r) = self.table.get(piece) {
-                out.push(r);
-            }
-            return;
-        }
-        let parts = self.merge_parts_vec(piece);
-        for w in parts.windows(2) {
-            if let Some(r) = self.table.get(&piece[w[0].0..w[1].0]) {
-                out.push(r);
-            }
-        }
-    }
-
     fn merge_parts_vec(&self, piece: &[u8]) -> Vec<(usize, Rank)> {
         if piece.len() > 128 {
             return self.merge_parts_large(piece);
@@ -1445,13 +1245,17 @@ pub(crate) fn find_safe_bpe_splits(
 ) -> Vec<usize> {
     crate::backends::find_parallel_splits(text, min_chunk_bytes, |bytes, start, limit| {
         let lim = limit.min(bytes.len());
-        let mut pos = start.max(1);
-        while pos < lim {
+        let mut scan = start.max(1) - 1;
+        while scan + 1 < lim {
+            let Some(rel) = memchr::memchr(b'\n', &bytes[scan..lim - 1]) else {
+                break;
+            };
+            let pos = scan + rel + 1;
             let b = bytes[pos];
-            if bytes[pos - 1] == b'\n' && b < 0x80 && !is_ascii_ws(b) && b != b'/' {
+            if b < 0x80 && !is_ascii_ws(b) && b != b'/' {
                 return Some(pos);
             }
-            pos += 1;
+            scan = pos;
         }
         if allow_inline_fallback {
             let mut pos = start.max(1);

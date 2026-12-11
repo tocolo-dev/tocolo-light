@@ -268,12 +268,12 @@ fn dashscope_count_inner(bpe: &CoreBPE, text: &str, allow_special: bool) -> usiz
     if text.len() <= LIMIT {
         return count(text);
     }
+    let mut windows: Vec<std::ops::Range<usize>> = Vec::new();
     let mut window_start = 0;
     let mut window_len = 0;
-    let mut tokens = 0;
     let mut add_piece = |start, len| {
         if window_len + len > LIMIT {
-            tokens += count(&text[window_start..start]);
+            windows.push(window_start..start);
             window_start = start;
             window_len = 0;
         }
@@ -290,5 +290,11 @@ fn dashscope_count_inner(bpe: &CoreBPE, text: &str, allow_special: bool) -> usiz
         piece_len += 1;
     }
     add_piece(piece_start, piece_len);
-    tokens + count(&text[window_start..])
+    windows.push(window_start..text.len());
+    #[cfg(feature = "parallel")]
+    if windows.len() >= 2 {
+        use rayon::prelude::*;
+        return windows.par_iter().map(|r| count(&text[r.clone()])).sum();
+    }
+    windows.iter().map(|r| count(&text[r.clone()])).sum()
 }

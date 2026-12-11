@@ -698,11 +698,11 @@ pub unsafe extern "C" fn lexcount_v2_text(
     utf8: *const u8,
     len: usize,
 ) -> *mut c_char {
-    json_result(|| {
+    json_str_result(|| {
         let counter = unsafe { aligned_ref(handle, "closed counter")? };
         let text = std::str::from_utf8(unsafe { buffer(utf8, len)? })
             .map_err(|e| Error::Invalid(e.to_string()))?;
-        Ok(json!(counter.text(text)?))
+        serialize_json(&counter.text(text)?)
     })
 }
 
@@ -856,12 +856,12 @@ pub unsafe extern "C" fn lexcount_v2_check_context_sampled(
 
 #[unsafe(no_mangle)]
 pub extern "C" fn lexcount_v2_models() -> *mut c_char {
-    json_result(|| Ok(json!(crate::models())))
+    json_str_result(|| serialize_json(crate::models()))
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn lexcount_v2_artifacts() -> *mut c_char {
-    json_result(|| Ok(json!(crate::artifacts())))
+    json_str_result(|| serialize_json(crate::artifacts()))
 }
 
 #[unsafe(no_mangle)]
@@ -1064,13 +1064,13 @@ pub unsafe extern "C" fn lexcount_v2_stream_cost(
     stream: *const FfiStream,
     prices_json: *const c_char,
 ) -> *mut c_char {
-    json_result(|| {
+    json_str_result(|| {
         let stream = unsafe { aligned_ref(stream, "closed stream")? };
         let sheet = unsafe { opt_string(prices_json)? }
             .map(crate::PriceSheet::from_json)
             .transpose()?;
         let guard = stream.0.lock().unwrap_or_else(|e| e.into_inner());
-        Ok(json!(guard.estimate_output_cost(sheet.as_ref())?))
+        serialize_json(&guard.estimate_output_cost(sheet.as_ref())?)
     })
 }
 
@@ -1080,24 +1080,22 @@ pub unsafe extern "C" fn lexcount_v2_stream_cost_with_input(
     input_tokens: u64,
     prices_json: *const c_char,
 ) -> *mut c_char {
-    json_result(|| {
+    json_str_result(|| {
         let stream = unsafe { aligned_ref(stream, "closed stream")? };
         let sheet = unsafe { opt_string(prices_json)? }
             .map(crate::PriceSheet::from_json)
             .transpose()?;
         let guard = stream.0.lock().unwrap_or_else(|e| e.into_inner());
-        Ok(json!(
-            guard.estimate_cost_with_input(input_tokens, sheet.as_ref())?
-        ))
+        serialize_json(&guard.estimate_cost_with_input(input_tokens, sheet.as_ref())?)
     })
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn lexcount_v2_stream_finish(stream: *mut FfiStream) -> *mut c_char {
-    json_result(|| {
+    json_str_result(|| {
         let stream = unsafe { aligned_ref(stream, "closed stream")? };
         let mut guard = stream.0.lock().unwrap_or_else(|e| e.into_inner());
-        Ok(json!(guard.finish_in_place()?))
+        serialize_json(&guard.finish_in_place()?)
     })
 }
 
@@ -1167,10 +1165,10 @@ fn run_compare(
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn lexcount_v2_compare(options_json: *const c_char) -> *mut c_char {
-    json_result(|| {
+    json_str_result(|| {
         let req: CompareFfiRequest = serde_json::from_str(unsafe { string(options_json)? })
             .map_err(|e| Error::Invalid(e.to_string()))?;
-        Ok(json!(run_compare(None, req)?))
+        serialize_json(&run_compare(None, req)?)
     })
 }
 
@@ -1179,7 +1177,7 @@ pub unsafe extern "C" fn lexcount_v2_pool_compare(
     pool: *const crate::CounterPool,
     options_json: *const c_char,
 ) -> *mut c_char {
-    json_result(|| {
+    json_str_result(|| {
         let pool = unsafe { aligned_ref(pool, "closed pool")? };
         let req: CompareFfiRequest = serde_json::from_str(unsafe { string(options_json)? })
             .map_err(|e| Error::Invalid(e.to_string()))?;
@@ -1188,7 +1186,7 @@ pub unsafe extern "C" fn lexcount_v2_pool_compare(
                 "pool compare uses the pool cache; omit `cache`".into(),
             ));
         }
-        Ok(json!(run_compare(Some(pool), req)?))
+        serialize_json(&run_compare(Some(pool), req)?)
     })
 }
 
