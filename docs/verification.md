@@ -1,6 +1,6 @@
 # Release verification
 
-The local contract suite produces revision-bound reports and a clean-package release verdict. [Running the suite](../verification/README.md) · [Open issues and improvements](../verification/ISSUES.md)
+The December 11 candidate gate is blocked on a clean Ruby 4 import. The report identifies the exact Git revision, model coverage and platforms exercised. [Candidate results](../verification/RESULTS.md) · [Running the suite](../verification/README.md) · [Open issues and improvements](../verification/ISSUES.md)
 
 ## 2.0.0
 

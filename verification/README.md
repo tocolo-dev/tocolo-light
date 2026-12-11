@@ -2,6 +2,8 @@
 
 Run these commands from the repository root. Counting is exercised through the released Rust core, native bindings, and browser packages. Network access is used to provision reference files or install packages. The process that runs the tokenization comparisons is given an OS network sandbox.
 
+The December 11 candidate report includes the release decision, platform exceptions, sample sizes and downloadable evidence. [Candidate results](RESULTS.md)
+
 ## Local commands
 
 ```sh

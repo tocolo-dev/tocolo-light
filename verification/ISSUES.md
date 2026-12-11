@@ -2,7 +2,7 @@
 
 ## Open product and release issues
 
-### V-001 · The published Ruby gem cannot load on a clean Ruby 4 installation
+### V-001 · The candidate Ruby gem cannot load on a clean Ruby 4 installation
 
 **Impact.** The gem declares Ruby 3.1 or newer. On macOS ARM64 with Ruby 4.0.1 the gem built and installed successfully. Requiring it raised `LoadError: cannot load such file -- fiddle` at line 3 of the installed binding. The exception reaches consumers before they can open a counter. Ruby 4 moved Fiddle out of the default gem set. The current gemspec has no runtime dependency on it. [Ruby binding](../bindings/ruby/lib/lexcount.rb) · [Gemspec](../bindings/ruby/lexcount.gemspec)
 
@@ -27,3 +27,4 @@
 - **Make evidence expiration explicit for hosted estimates.** The latest public SDK and processor can be checked cheaply. A dated provider recording answers a different question. Record a new evidence date and cohort when a current model alias moves, keeping the previous release's measurements available for comparison.
 - **Keep measurement units in binding contracts.** The catalog now distinguishes audio tokens, encoder positions, codec frames and placeholders. Exercise units wherever applications use a count for admission or cost. The inventory compares advertised audio units with actual results for every supported direction.
 - **Publish platform-specific install results.** Store the tested interpreter, architecture, package digest and test outcome for each distribution. Give the repaired manylinux wheel and the Windows binary their own clean-install rows. A source build or a Rust cross-check covers a different part of delivery.
+- **Track the cost of verification itself.** The release driver and package consumer runner together account for 925 lines. The first two full local runs spent roughly six minutes apiece in the Rust matrix. Use the monthly history to identify duplication before adding another mandatory lane. Record human maintenance time separately from machine time.
