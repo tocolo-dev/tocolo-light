@@ -317,7 +317,13 @@ with tempfile.TemporaryDirectory() as tmp_cache:
     assert not st0["verified"] and st0["artifact"] == "Qwen/Qwen3-8B"
     Path(tmp_cache, "junk.tmp").write_bytes(b"stray")
     assert lex_cache.verify(tmp_cache)["orphaned_count"] == 1
-    assert lex_cache.prune(tmp_cache)["removed_count"] == 1
+    old_artifact = Path(tmp_cache, "a" * 64)
+    old_artifact.write_bytes(b"old")
+    preview = lex_cache.prune(tmp_cache, dry_run=True)
+    assert preview["would_remove"] == [str(old_artifact)] and preview["removed_count"] == 0
+    assert old_artifact.is_file()
+    assert lex_cache.prune(tmp_cache)["removed"] == preview["would_remove"]
+    assert Path(tmp_cache, "junk.tmp").read_bytes() == b"stray"
     if os.environ.get("LEXCOUNT_TEST_CACHE"):
         src_art = Path(os.environ["LEXCOUNT_TEST_CACHE"]) / all_pins["Qwen/Qwen3-8B"]["sha256"]
         lex_cache.install("Qwen/Qwen3-8B", tmp_cache, file=src_art)
@@ -497,8 +503,7 @@ with Counter("gpt-4o") as c_fin:
 with CounterPool(tempfile.gettempdir()) as p_fin:
     assert p_fin._cleanup.atexit is False
 
-# 2. cache.verify flags known-SHA directories as corrupt; cache.prune removes them and stale (>1h)
-#    .lexcount-tmp-* files while keeping fresh in-flight staging files untouched.
+# Prune stale temporary files and empty digest directories, never nested content.
 import time
 
 _known_sha = next(iter(all_pins.values()))["sha256"]
@@ -515,7 +520,10 @@ with tempfile.TemporaryDirectory() as cache_dir2:
     v2 = lc_cache.verify(cp)
     assert v2["corrupt_count"] == 1, v2
     pr2 = lc_cache.prune(cp)
-    assert pr2["removed_count"] == 2, pr2
+    assert pr2["removed_count"] == 1, pr2
+    assert (cp / _known_sha / "nested").read_bytes() == b"payload"
+    (cp / _known_sha / "nested").unlink()
+    assert lc_cache.prune(cp)["removed_count"] == 1
     assert not (cp / _known_sha).exists()
     assert not stale_tmp.exists()
     assert fresh_tmp.exists()
@@ -650,3 +658,50 @@ with CounterPool(tempfile.gettempdir()) as _wp:
     _pcmp = _wp.compare_text(["gpt-4o", "claude-opus-5-5"], "hello 世界", sort_by_cost=True)
     assert len(_pcmp) == 2 and all(r["tokens"] > 0 for r in _pcmp)
 
+
+# Normalize text and flags before borrowing an active handle. User conversion
+# hooks can reenter close(), which must never be left waiting for this call.
+class _ClosingFlag:
+    def __init__(self, owner):
+        self.owner = owner
+
+    def __bool__(self):
+        assert self.owner._active == 0, "conversion inside native handle lease"
+        self.owner.close()
+        return True
+
+
+class _AlternateEncoding(str):
+    def encode(self, *args, **kwargs):
+        return b"other"
+
+
+for _action in ("open", "preload"):
+    with CounterPool(tempfile.gettempdir()) as _pool:
+        try:
+            getattr(_pool, _action)("gpt-4o" if _action == "open" else ["gpt-4o"], exact_text=_ClosingFlag(_pool))
+            raise AssertionError("expected closed pool")
+        except ValueError as _exc:
+            assert "closed pool" in str(_exc)
+
+with Counter(_AlternateEncoding("gpt-4o")) as _counter:
+    _text = _AlternateEncoding("hello world")
+    assert _counter.text(_text)["tokens"] == 2
+    assert _counter.text_batch([_text]) == [2]
+    with _counter.stream() as _stream:
+        _stream.feed(_text)
+        assert _stream.finish()["tokens"] == 2
+        for _method in (
+            _stream.push, _stream.feed, _counter.text, _counter.text_batch,
+            _counter.estimate_sampled, _counter.check_context_sampled,
+        ):
+            try:
+                _method([None] if _method == _counter.text_batch else None)
+                raise AssertionError("expected a text argument type error")
+            except TypeError:
+                pass
+    try:
+        _counter.check_context_sampled("hello", provisional=_ClosingFlag(_counter))
+        raise AssertionError("expected closed counter")
+    except ValueError as _exc:
+        assert "closed counter" in str(_exc)

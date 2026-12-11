@@ -9,7 +9,7 @@ import {
   readdirSync,
   readSync,
   renameSync,
-  rmSync,
+  rmdirSync,
   statSync,
   unlinkSync,
   writeSync,
@@ -296,54 +296,44 @@ export function verifyCache(cacheDir, { library } = {}) {
   };
 }
 
-export function pruneCache(cacheDir, { library } = {}) {
-  const bySha = new Map(Object.entries(artifacts({ library })).map(([repo, pin]) => [pin.sha256, { repo, pin }]));
+export function pruneCache(cacheDir, { library, dryRun = false } = {}) {
+  const bySha = new Map(Object.values(artifacts({ library })).map(pin => [pin.sha256, pin]));
   const removed = [];
+  const wouldRemove = [];
   const nowMs = Date.now();
   if (statSync(cacheDir, { throwIfNoEntry: false })?.isDirectory()) {
     for (const name of readdirSync(cacheDir).sort()) {
+      const staging = name.startsWith(TEMP_PREFIX);
+      if (!staging && !/^[0-9a-f]{64}$/.test(name)) continue;
       const full = join(cacheDir, name);
-      let st;
+      const pin = bySha.get(name);
       try {
-        st = lstatSync(full, { throwIfNoEntry: false });
-      } catch {
-        continue;
-      }
-      if (!st) continue;
-      if (name.startsWith(TEMP_PREFIX)) {
-        if ((st.isFile() || st.isSymbolicLink()) && (nowMs - st.mtimeMs) >= STALE_TEMP_MS) {
-          try {
-            unlinkSync(full);
-            removed.push(full);
-          } catch (err) {
-            if (err?.code !== 'ENOENT' && err?.code !== 'EISDIR') throw err;
-          }
-        }
-        continue;
-      }
-      const match = bySha.get(name);
-      if (!st.isFile() && !st.isSymbolicLink()) {
-        if (match && st.isDirectory()) {
-          rmSync(full, { recursive: true, force: true });
-          removed.push(full);
-        }
-        continue;
-      }
-      const shouldRemove = !match || st.isSymbolicLink() || !verifyFile(full, match.pin.bytes, match.pin.sha256);
-      if (!shouldRemove) continue;
-      try {
-        unlinkSync(full);
-        removed.push(full);
-      } catch (err) {
-        if (err?.code === 'ENOENT' || err?.code === 'EISDIR') continue;
-        if ((err?.code === 'EPERM' || err?.code === 'EACCES') && match && verifyFile(full, match.pin.bytes, match.pin.sha256)) {
+        const st = lstatSync(full, { throwIfNoEntry: false });
+        if (!st) continue;
+        if (st.isDirectory()) {
+          if (!pin || readdirSync(full).length) continue;
+        } else if (!st.isFile() && !st.isSymbolicLink()) {
+          continue;
+        } else if (staging) {
+          if (nowMs - st.mtimeMs < STALE_TEMP_MS) continue;
+        } else if (pin && st.isFile() && verifyFile(full, pin.bytes, pin.sha256)) {
           continue;
         }
+        if (dryRun) {
+          wouldRemove.push(full);
+          continue;
+        }
+        if (st.isDirectory()) rmdirSync(full);
+        else unlinkSync(full);
+        removed.push(full);
+      } catch (err) {
+        if (['ENOENT', 'EISDIR', 'ENOTEMPTY'].includes(err?.code)) continue;
+        if ((err?.code === 'EPERM' || err?.code === 'EACCES') && pin && verifyFile(full, pin.bytes, pin.sha256)) continue;
         throw err;
       }
     }
   }
-  return { removed_count: removed.length, removed };
+  return { dry_run: dryRun, would_remove: wouldRemove, removed_count: removed.length, removed };
 }
 
 function readExactFd(fd, len, errMsg) {

@@ -29,8 +29,12 @@ pub enum CacheCommand {
     InstallProvider { provider: String },
     /// Verify every file currently in the cache directory against pinned digests.
     Verify,
-    /// Remove unrecognized or corrupt files from the cache directory.
-    Prune,
+    /// Remove corrupt or obsolete digest entries and stale staging files. Preserve other files.
+    Prune {
+        /// List candidates in would_remove without changing the cache.
+        #[arg(long)]
+        dry_run: bool,
+    },
     /// Pack verified artifacts for one or more models into a portable air-gapped bundle file.
     Bundle {
         #[arg(long, short)]
@@ -766,10 +770,10 @@ pub fn run(command: CacheCommand, directory: &Path) -> Result<Value, Error> {
                 "orphaned": orphaned,
             }))
         }
-        CacheCommand::Prune => {
-            const STALE_TEMP_AGE: std::time::Duration = std::time::Duration::from_secs(3600);
+        CacheCommand::Prune { dry_run } => {
             let known = pin_by_sha256();
             let mut removed = Vec::new();
+            let mut would_remove = Vec::new();
             let mut reclaimed_bytes = 0u64;
             if directory.exists() {
                 let mut entries: Vec<_> =
@@ -777,66 +781,77 @@ pub fn run(command: CacheCommand, directory: &Path) -> Result<Value, Error> {
                 entries.sort_by_key(|e| e.file_name());
                 for entry in entries {
                     let path = entry.path();
+                    let name = entry.file_name().to_string_lossy().into_owned();
+                    let staging = name.starts_with(TEMP_PREFIX);
+                    // Verification lists all unknown files. Only Lexcount's own
+                    // staging and lowercase digest names are cleanup candidates.
+                    if !staging
+                        && !(name.len() == 64
+                            && name
+                                .bytes()
+                                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
+                    {
+                        continue;
+                    }
                     let meta = match fs::symlink_metadata(&path) {
                         Ok(m) => m,
                         Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
                         Err(e) => return Err(e.into()),
                     };
-                    let name = entry.file_name().to_string_lossy().into_owned();
-                    if name.starts_with(TEMP_PREFIX) {
-                        let is_stale = meta
+                    let pin = known.get(name.as_str());
+                    if meta.is_dir() {
+                        // A nonempty directory is never a tokenizer artifact.
+                        if pin.is_none() || fs::read_dir(&path)?.next().is_some() {
+                            continue;
+                        }
+                    } else if !(meta.is_file() || meta.is_symlink()) {
+                        continue;
+                    } else if staging {
+                        if !meta
                             .modified()
                             .ok()
                             .and_then(|t| t.elapsed().ok())
-                            .is_some_and(|age| age >= STALE_TEMP_AGE);
-                        if is_stale && (meta.file_type().is_file() || meta.file_type().is_symlink())
+                            .is_some_and(|age| age.as_secs() >= 3600)
                         {
-                            match fs::remove_file(&path) {
-                                Ok(()) => {
-                                    reclaimed_bytes = reclaimed_bytes.saturating_add(meta.len());
-                                    removed.push(name);
-                                }
-                                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-                                Err(e) => return Err(e.into()),
-                            }
+                            continue;
                         }
+                    } else if let Some((_, pin)) = pin
+                        && meta.is_file()
+                        && verified(&path, pin)?
+                    {
                         continue;
                     }
-                    if meta.file_type().is_dir() {
-                        if known.contains_key(name.as_str()) {
-                            match fs::remove_dir_all(&path) {
-                                Ok(()) => removed.push(name),
-                                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-                                Err(e) => return Err(e.into()),
-                            }
-                        }
+                    if dry_run {
+                        would_remove.push(name);
                         continue;
                     }
-                    if !meta.file_type().is_file() && !meta.file_type().is_symlink() {
-                        continue;
-                    }
-                    let keep = if meta.file_type().is_symlink() {
-                        false
+                    // Use a nonrecursive removal even if another writer added
+                    // contents between inspection and deletion.
+                    let result = if meta.is_dir() {
+                        fs::remove_dir(&path)
                     } else {
-                        match known.get(name.as_str()) {
-                            Some((_, pin)) => verified(&path, pin)?,
-                            None => false,
-                        }
+                        fs::remove_file(&path)
                     };
-                    if !keep {
-                        match fs::remove_file(&path) {
-                            Ok(()) => {
+                    match result {
+                        Ok(()) => {
+                            if meta.is_file() {
                                 reclaimed_bytes = reclaimed_bytes.saturating_add(meta.len());
-                                removed.push(name);
                             }
-                            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-                            Err(e) => return Err(e.into()),
+                            removed.push(name);
                         }
+                        Err(e)
+                            if matches!(
+                                e.kind(),
+                                io::ErrorKind::NotFound | io::ErrorKind::DirectoryNotEmpty
+                            ) => {}
+                        Err(e) => return Err(e.into()),
                     }
                 }
             }
             Ok(json!({
                 "directory": directory.to_string_lossy(),
+                "dry_run": dry_run,
+                "would_remove": would_remove,
                 "removed_count": removed.len(),
                 "reclaimed_bytes": reclaimed_bytes,
                 "removed": removed,

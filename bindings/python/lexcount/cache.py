@@ -8,10 +8,11 @@ or import air-gapped tokenizer bundles with strict SHA-256 verification.
 from __future__ import annotations
 
 import argparse
+import errno
 import hashlib
 import json
 import os
-import shutil
+import re
 import stat
 import struct
 import tempfile
@@ -61,6 +62,8 @@ class VerifyReport(TypedDict):
 
 
 class PruneReport(TypedDict):
+    dry_run: bool
+    would_remove: list[str]
     removed_count: int
     removed: list[str]
 
@@ -397,53 +400,61 @@ def verify(cache_dir: PathArg, *, library: PathArg | None = None) -> VerifyRepor
     }
 
 
-def prune(cache_dir: PathArg, *, library: PathArg | None = None) -> PruneReport:
-    """Remove corrupt, orphaned, and stale temporary files from `cache_dir`."""
+def prune(
+    cache_dir: PathArg, *, library: PathArg | None = None, dry_run: bool = False
+) -> PruneReport:
+    """Prune obsolete or corrupt SHA-256 entries and stale staging files.
+
+    Unrelated names and nonempty directories are preserved. In dry-run mode
+    would_remove lists the candidates and removed is empty.
+    """
     cache_path = Path(cache_dir)
-    by_sha = {pin["sha256"]: (repo, pin) for repo, pin in artifacts(library=library).items()}
+    by_sha = {pin["sha256"]: pin for pin in artifacts(library=library).values()}
     removed: list[str] = []
+    would_remove: list[str] = []
     now = time.time()
     if cache_path.is_dir():
         for entry in sorted(cache_path.iterdir()):
+            staging = entry.name.startswith(_TEMP_PREFIX)
+            if not staging and not re.fullmatch(r"[0-9a-f]{64}", entry.name):
+                continue
+            pin = by_sha.get(entry.name)
             try:
-                st = os.lstat(entry)
-            except OSError:
-                continue
-            if entry.name.startswith(_TEMP_PREFIX):
-                if (
-                    (stat.S_ISREG(st.st_mode) or stat.S_ISLNK(st.st_mode))
-                    and (now - st.st_mtime) >= _STALE_TEMP_SECS
-                ):
-                    try:
-                        entry.unlink()
-                        removed.append(str(entry))
-                    except (FileNotFoundError, IsADirectoryError):
-                        pass
-                continue
-            match = by_sha.get(entry.name)
-            if not stat.S_ISREG(st.st_mode) and not stat.S_ISLNK(st.st_mode):
-                if match is not None and stat.S_ISDIR(st.st_mode):
-                    try:
-                        shutil.rmtree(entry)
-                        removed.append(str(entry))
-                    except FileNotFoundError:
-                        pass
-                continue
-            should_remove = match is None or stat.S_ISLNK(st.st_mode) or not _verify_file(
-                entry, match[1]["bytes"], match[1]["sha256"]
-            )
-            if not should_remove:
-                continue
-            try:
-                entry.unlink()
+                st = entry.lstat()
+                is_dir = stat.S_ISDIR(st.st_mode)
+                if is_dir:
+                    if pin is None or any(entry.iterdir()):
+                        continue
+                elif not (stat.S_ISREG(st.st_mode) or stat.S_ISLNK(st.st_mode)):
+                    continue
+                elif staging:
+                    if now - st.st_mtime < _STALE_TEMP_SECS:
+                        continue
+                elif pin and stat.S_ISREG(st.st_mode) and _verify_file(entry, pin["bytes"], pin["sha256"]):
+                    continue
+                if dry_run:
+                    would_remove.append(str(entry))
+                    continue
+                if is_dir:
+                    entry.rmdir()
+                else:
+                    entry.unlink()
                 removed.append(str(entry))
             except (FileNotFoundError, IsADirectoryError):
-                pass
+                continue
             except PermissionError:
-                if match is not None and _verify_file(entry, match[1]["bytes"], match[1]["sha256"]):
+                if pin and _verify_file(entry, pin["bytes"], pin["sha256"]):
                     continue
                 raise
-    return {"removed_count": len(removed), "removed": removed}
+            except OSError as exc:
+                if exc.errno != errno.ENOTEMPTY:
+                    raise
+    return {
+        "dry_run": dry_run,
+        "would_remove": would_remove,
+        "removed_count": len(removed),
+        "removed": removed,
+    }
 
 
 def _read_exact(handle: _BinaryReader, n: int, msg: str) -> bytes:
@@ -567,7 +578,8 @@ def _main(argv: list[str] | None = None) -> int:
     p_in.add_argument("model")
     p_in.add_argument("--file", default=None)
     sub.add_parser("verify", parents=[common])
-    sub.add_parser("prune", parents=[common])
+    p_prune = sub.add_parser("prune", parents=[common])
+    p_prune.add_argument("--dry-run", action="store_true", help="List candidates without removing them")
     p_imp = sub.add_parser("import-bundle", parents=[common])
     p_imp.add_argument("bundle")
 
@@ -582,7 +594,7 @@ def _main(argv: list[str] | None = None) -> int:
     elif args.cmd == "verify":
         out = verify(args.cache)
     elif args.cmd == "prune":
-        out = prune(args.cache)
+        out = prune(args.cache, dry_run=args.dry_run)
     else:
         out = import_bundle(args.bundle, args.cache)
     print(json.dumps(out))

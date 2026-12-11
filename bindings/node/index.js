@@ -1,4 +1,5 @@
 import { fileURLToPath } from 'node:url';
+import { types } from 'node:util';
 import koffi from 'koffi';
 
 const finalizer = new FinalizationRegistry(({ close, handle }) => close(handle));
@@ -141,10 +142,21 @@ function validateTrimResultInts(res) {
   validateSafeCountInts(res.count);
 }
 
-function stringifyFinite(value) {
-  return JSON.stringify(value, (_key, v) => {
-    if (typeof v === 'number' && !Number.isFinite(v)) {
-      throw new RangeError('numeric fields must be finite');
+function stringifyChecked(value, integersOnly = false) {
+  // Tool schemas and sampling options may contain arbitrary finite numbers.
+  // Prices (including nested rate tiers) and limits require exact integers.
+  let integerObjects;
+  return JSON.stringify(value, function (key, v) {
+    const integerField = integersOnly || (this === value && (key === 'prices' || key === 'limits'))
+      || integerObjects?.has(this);
+    if (integerField && !integersOnly && v !== null && typeof v === 'object') {
+      (integerObjects ??= new WeakSet()).add(v);
+    }
+    if (typeof v === 'number') {
+      if (!Number.isFinite(v)) throw new RangeError('numeric fields must be finite');
+      if (integerField && !Number.isSafeInteger(v)) {
+        throw new RangeError('numeric request fields must be safe integers');
+      }
     }
     if (typeof v === 'string' && !v.isWellFormed()) {
       throw new TypeError('string fields must be well-formed Unicode');
@@ -216,7 +228,7 @@ function buildComparePayload(models, extra, {
   };
   if (cache !== undefined && cache !== null) payload.cache = cache;
   if (prices !== undefined && prices !== null) payload.prices = prices;
-  return stringifyFinite(payload);
+  return stringifyChecked(payload);
 }
 export function compareText(models, text, options = {}) {
   const opts = options ?? {};
@@ -231,6 +243,18 @@ export function compareRequest(models, request, options = {}) {
   const payload = buildComparePayload(models, { request }, opts);
   return read(api, api.compare(payload));
 }
+// Derive the length from the actual typed-array view. A subclass can shadow
+// byteLength and its getter can execute arbitrary JS while a handle is live.
+// Rust borrows immutable slices, so copy shared input before crossing the ABI.
+const typedArray = Object.getPrototypeOf(Uint8Array.prototype);
+const viewBuffer = Object.getOwnPropertyDescriptor(typedArray, 'buffer').get;
+const viewByteLength = Object.getOwnPropertyDescriptor(typedArray, 'byteLength').get;
+function nativeBytes(input) {
+  if (!types.isUint8Array(input)) throw new TypeError('expected a Uint8Array');
+  const bytes = types.isSharedArrayBuffer(viewBuffer.call(input)) ? new Uint8Array(input) : input;
+  return [bytes, viewByteLength.call(bytes)];
+}
+
 function encode(text) {
   if (typeof text !== 'string' || !text.isWellFormed()) throw new TypeError('expected well-formed Unicode text');
   return Buffer.from(text);
@@ -277,7 +301,7 @@ export class CounterPool {
     return safeNumber(out[0]);
   }
   preload(models, { exactText = false } = {}) {
-    const payload = stringifyFinite(modelList(models));
+    const payload = stringifyChecked(modelList(models));
     const err = this.#api.poolPreload(this.#live(), payload, Number(Boolean(exactText)));
     if (err) read(this.#api, err);
   }
@@ -327,9 +351,9 @@ export class StreamCounter {
     return safeNumber(out[0]);
   }
   pushBytes(chunk) {
-    if (!(chunk instanceof Uint8Array)) throw new TypeError('expected a Uint8Array');
+    const [bytes, size] = nativeBytes(chunk);
     const out = [0];
-    const err = this.#api.streamPushBytes(this.#live(), chunk, chunk.byteLength, out);
+    const err = this.#api.streamPushBytes(this.#live(), bytes, size, out);
     if (err) read(this.#api, err);
     return safeNumber(out[0]);
   }
@@ -339,8 +363,8 @@ export class StreamCounter {
     if (err) read(this.#api, err);
   }
   feedBytes(chunk) {
-    if (!(chunk instanceof Uint8Array)) throw new TypeError('expected a Uint8Array');
-    const err = this.#api.streamFeedBytes(this.#live(), chunk, chunk.byteLength);
+    const [bytes, size] = nativeBytes(chunk);
+    const err = this.#api.streamFeedBytes(this.#live(), bytes, size);
     if (err) read(this.#api, err);
   }
   reset() {
@@ -364,13 +388,13 @@ export class StreamCounter {
     return read(this.#api, this.#api.streamStats(this.#live()));
   }
   cost(prices) {
-    const json = prices == null ? null : stringifyFinite(prices);
+    const json = prices == null ? null : stringifyChecked(prices, true);
     if (json !== null && typeof json !== 'string') throw new TypeError('prices must be JSON-serializable');
     return read(this.#api, this.#api.streamCost(this.#live(), json));
   }
   costWithInput(inputTokens, prices) {
     assertNonNegSafeInt(inputTokens, 'inputTokens');
-    const json = prices == null ? null : stringifyFinite(prices);
+    const json = prices == null ? null : stringifyChecked(prices, true);
     if (json !== null && typeof json !== 'string') throw new TypeError('prices must be JSON-serializable');
     return read(this.#api, this.#api.streamCostWithInput(this.#live(), inputTokens, json));
   }
@@ -406,10 +430,10 @@ export class Counter {
   }
   static fromArtifactBytes(model, data, { exactText = false, library } = {}) {
     assertCString(model, 'model');
-    if (!(data instanceof Uint8Array)) throw new TypeError('expected a Uint8Array');
     const api = native(library);
+    const [bytes, size] = nativeBytes(data);
     const out = [null];
-    const err = api.openArtifact(model, data, data.byteLength, Number(Boolean(exactText)), out);
+    const err = api.openArtifact(model, bytes, size, Number(Boolean(exactText)), out);
     if (err) read(api, err);
     if (!out[0]) throw new Error('lexcount returned NULL counter handle');
     return new Counter(model, { [pooled]: { api, handle: out[0] } });
@@ -418,10 +442,10 @@ export class Counter {
     assertCString(name, 'name');
     assertCString(format, 'format');
     if (pattern !== null) assertCString(pattern, 'pattern');
-    if (!(data instanceof Uint8Array)) throw new TypeError('expected a Uint8Array');
     const api = native(library);
+    const [bytes, size] = nativeBytes(data);
     const out = [null];
-    const err = api.openTokenizerBytes(name, format, pattern, data, data.byteLength, out);
+    const err = api.openTokenizerBytes(name, format, pattern, bytes, size, out);
     if (err) read(api, err);
     if (!out[0]) throw new Error('lexcount returned NULL counter handle');
     return new Counter(name, { [pooled]: { api, handle: out[0] } });
@@ -473,15 +497,7 @@ export class Counter {
       request.op === 'estimate_file_sampled' ||
       request.op === 'check_context_sampled' ||
       request.op === 'video';
-    const json = JSON.stringify(request, (_key, value) => {
-      if (typeof value === 'number' && !(structured ? Number.isFinite(value) : Number.isSafeInteger(value))) {
-        throw new RangeError('numeric request fields must be safe integers');
-      }
-      if (typeof value === 'string' && !value.isWellFormed()) {
-        throw new TypeError('string request fields must be well-formed Unicode');
-      }
-      return value;
-    });
+    const json = stringifyChecked(request, !structured);
     if (typeof json !== 'string') throw new TypeError('request must be JSON-serializable');
     const isTrim = request.op === 'trim_request' || request.op === 'trim_requests_batch';
     const result = read(this.#api, this.#api.count(this.#live(), json), { checkSafeInts: !isTrim });
@@ -494,8 +510,8 @@ export class Counter {
   }
   text(text, calibration) {
     if (calibration !== undefined && calibration !== null) return this.count({ op: 'text', text, calibration });
-    const handle = this.#live();
     const raw = encode(text);
+    const handle = this.#live();
     const out = [0];
     const error = this.#api.tokens(handle, raw, raw.length, out);
     if (error) read(this.#api, error);
@@ -536,7 +552,7 @@ export class Counter {
     assertNonNegSafeInt(minStrata, 'minStrata');
     assertNonNegSafeInt(maxStrata, 'maxStrata');
     const raw = encode(text);
-    const opts = stringifyFinite({
+    const opts = stringifyChecked({
       max_relative_error: maxRelativeError,
       window_bytes: windowBytes,
       min_strata: minStrata,
@@ -581,7 +597,7 @@ export class Counter {
     assertNonNegSafeInt(minStrata, 'minStrata');
     assertNonNegSafeInt(maxStrata, 'maxStrata');
     const raw = encode(text);
-    const opts = stringifyFinite({
+    const opts = stringifyChecked({
       limits,
       options: {
         max_relative_error: maxRelativeError,
@@ -780,10 +796,9 @@ export class Counter {
     });
   }
   #media(data, options) {
-    if (!(data instanceof Uint8Array)) throw new TypeError('expected a Uint8Array');
     const request = JSON.stringify(options);
-    const size = data.byteLength;
-    return read(this.#api, this.#api.media(this.#live(), data, size, request));
+    const [bytes, size] = nativeBytes(data);
+    return read(this.#api, this.#api.media(this.#live(), bytes, size, request));
   }
   imageBytes(data, detail = 'auto') { return this.#media(data, {op: 'image', detail}); }
   audioBytes(data, direction, { allowResample = false } = {}) {

@@ -50,6 +50,54 @@ fn audio_command_counts_samples_with_direction() {
 }
 
 #[test]
+fn cache_prune_preview_matches_execution_and_protects_unrelated_data() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = dir.path();
+    let blocked = cache.join(&lexcount::artifact("Qwen/Qwen3-8B").unwrap().sha256);
+    std::fs::create_dir(&blocked).unwrap();
+    std::fs::write(blocked.join("keep"), "retained").unwrap();
+    let obsolete = "a".repeat(64);
+    std::fs::write(cache.join(&obsolete), "obsolete").unwrap();
+    let protected = [
+        "notes.txt",
+        "backup.lxcb",
+        &"x".repeat(64),
+        ".lexcount-tmp-fresh",
+    ];
+    for file in protected {
+        std::fs::write(cache.join(file), "important").unwrap();
+    }
+    let prune = |args: &[&str]| {
+        let result = cmd()
+            .arg("--cache")
+            .arg(cache)
+            .args(["cache", "prune"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        serde_json::from_slice::<Value>(&result.stdout).unwrap()
+    };
+    let preview = prune(&["--dry-run"]);
+    assert_eq!(preview["would_remove"], serde_json::json!([obsolete]));
+    assert_eq!(preview["removed_count"], 0);
+    assert_eq!(preview["reclaimed_bytes"], 0);
+    assert!(cache.join(&obsolete).exists());
+    let result = prune(&[]);
+    assert_eq!(preview["would_remove"], result["removed"]);
+    assert_eq!(result["reclaimed_bytes"], 8);
+    assert!(!cache.join(&obsolete).exists());
+    assert_eq!(std::fs::read(blocked.join("keep")).unwrap(), b"retained");
+    for file in protected {
+        assert_eq!(std::fs::read(cache.join(file)).unwrap(), b"important");
+    }
+}
+
+#[test]
 fn cache_rejects_bad_import_without_replacing_previous_bytes() {
     let dir = tempfile::tempdir().unwrap();
     let pin = lexcount::artifact("Qwen/Qwen3-8B").unwrap();
@@ -79,7 +127,7 @@ fn cache_rejects_bad_import_without_replacing_previous_bytes() {
     );
 
     // Verify exits non-zero when corrupt artifacts are present while still emitting JSON,
-    // and prune cleans up corrupt/orphaned cache files so subsequent verify succeeds.
+    // and prune preserves unrelated files even when verify lists them as orphans.
     std::fs::write(dir.path().join("stray.tmp"), b"junk").unwrap();
     let verify = cmd()
         .arg("--cache")
@@ -100,8 +148,16 @@ fn cache_rejects_bad_import_without_replacing_previous_bytes() {
         .unwrap();
     assert!(prune.status.success());
     let p: Value = serde_json::from_slice(&prune.stdout).unwrap();
-    assert_eq!(p["removed_count"], 3);
+    assert_eq!(p["removed_count"], 1);
     assert!(!dest.exists());
+    assert_eq!(
+        std::fs::read(dir.path().join("wrong.json")).unwrap(),
+        b"new bad bytes"
+    );
+    assert_eq!(
+        std::fs::read(dir.path().join("stray.tmp")).unwrap(),
+        b"junk"
+    );
 
     let verify_clean = cmd()
         .arg("--cache")
@@ -164,8 +220,7 @@ fn cache_bundle_and_import_airgapped_roundtrip() {
 }
 
 #[test]
-fn compare_batch_jsonl_and_trim_request_commands() {
-    // 1. compare (JSON + --table)
+fn compare_json_and_table() {
     let cmp = cmd()
         .args([
             "compare",
@@ -195,8 +250,10 @@ fn compare_batch_jsonl_and_trim_request_commands() {
     let tbl_str = String::from_utf8(tbl.stdout).unwrap();
     assert!(tbl_str.contains("| Model | Tokens |"));
     assert!(tbl_str.contains("| gpt-4o | 1 |"));
+}
 
-    // 2. batch-jsonl (supports OpenAI Batch API envelopes + raw chat + text)
+#[test]
+fn batch_jsonl_accepts_openai_raw_and_text_inputs() {
     let dir = tempfile::tempdir().unwrap();
     let jsonl = dir.path().join("batch.jsonl");
     std::fs::write(
@@ -224,8 +281,10 @@ fn compare_batch_jsonl_and_trim_request_commands() {
     assert!(bv["total_input_tokens"].as_u64().unwrap() > 10);
     assert_eq!(bv["total_output_tokens"], 150);
     assert!(bv["estimated_cost"]["total_usd"].is_string());
+}
 
-    // 3. trim-request on stdin
+#[test]
+fn trim_request_reads_stdin() {
     let mut child = cmd()
         .args([
             "trim-request",
@@ -265,8 +324,7 @@ fn compare_batch_jsonl_and_trim_request_commands() {
 }
 
 #[test]
-fn profile_and_count_dir_commands() {
-    // 1. lexcount profile (JSON + --table)
+fn profile_json_and_table() {
     let req = serde_json::json!({
         "system": [{"type": "text", "text": "You are a careful code reviewer."}],
         "messages": [
@@ -322,8 +380,10 @@ fn profile_and_count_dir_commands() {
     let tbl_str = String::from_utf8(tbl_out.stdout).unwrap();
     assert!(tbl_str.contains("| Section | Kind | Tokens |"));
     assert!(tbl_str.contains("tool:run_tests"));
+}
 
-    // 2. lexcount count-dir (.gitignore, !negation, binary skipping, --ext, --budget)
+#[test]
+fn count_dir_respects_filters_budgets_and_sampling() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(
         dir.path().join(".gitignore"),
@@ -399,7 +459,19 @@ fn profile_and_count_dir_commands() {
     let ov: Value = serde_json::from_slice(&over.stdout).unwrap();
     assert_eq!(ov["budget_fits"], false);
 
-    // 3. lexcount token-spans
+    let dir_samp = cmd()
+        .args(["count-dir", "gpt-4o"])
+        .arg(dir.path())
+        .args(["--sampled", "--max-error", "0.01"])
+        .output()
+        .unwrap();
+    assert!(dir_samp.status.success());
+    let dsv: Value = serde_json::from_slice(&dir_samp.stdout).unwrap();
+    assert_eq!(dsv["total_tokens"], dv["total_tokens"]);
+}
+
+#[test]
+fn token_spans_exposes_offsets() {
     let spans = cmd()
         .args(["token-spans", "gpt-4o", "hello world"])
         .output()
@@ -407,8 +479,10 @@ fn profile_and_count_dir_commands() {
     assert!(spans.status.success());
     let sv: Value = serde_json::from_slice(&spans.stdout).unwrap();
     assert_eq!(sv, serde_json::json!([[0, 5], [5, 11]]));
+}
 
-    // 4. lexcount text --special allow-all, lexcount estimate, & lexcount count-dir --sampled
+#[test]
+fn text_allows_registered_special_tokens() {
     let sp_out = cmd()
         .args([
             "text",
@@ -422,7 +496,10 @@ fn profile_and_count_dir_commands() {
     assert!(sp_out.status.success());
     let spv: Value = serde_json::from_slice(&sp_out.stdout).unwrap();
     assert_eq!(spv["tokens"], 4);
+}
 
+#[test]
+fn estimate_falls_back_for_short_text() {
     let est_samp = cmd()
         .args(["estimate", "gpt-4o", "hello world"])
         .output()
@@ -433,18 +510,11 @@ fn profile_and_count_dir_commands() {
     assert_eq!(esv["lower_bound_95"], 2);
     assert_eq!(esv["upper_bound_95"], 2);
     assert_eq!(esv["exact_fallback"], true);
+}
 
-    let dir_samp = cmd()
-        .args(["count-dir", "gpt-4o"])
-        .arg(dir.path())
-        .args(["--sampled", "--max-error", "0.01"])
-        .output()
-        .unwrap();
-    assert!(dir_samp.status.success());
-    let dsv: Value = serde_json::from_slice(&dir_samp.stdout).unwrap();
-    assert_eq!(dsv["total_tokens"], dv["total_tokens"]);
-
-    // Large UTF-8 file exercises pread random-access sampling via both `estimate --file` and `count-dir --sampled`.
+#[test]
+fn file_and_directory_sampling_read_large_utf8_text() {
+    let dir = tempfile::tempdir().unwrap();
     let big_file = dir.path().join("large_corpus.txt");
     let big_text = "fn tokenize_line(s: &str) -> usize { s.split_whitespace().count() }\nThe quick brown fox jumps over the lazy dog. 日本語テスト\n".repeat(4_000);
     std::fs::write(&big_file, &big_text).unwrap();
@@ -472,8 +542,11 @@ fn profile_and_count_dir_commands() {
     assert!(dir_big_samp.status.success());
     let dbsv: Value = serde_json::from_slice(&dir_big_samp.stdout).unwrap();
     assert!(dbsv["total_tokens"].as_u64().unwrap() > 10_000);
+}
 
-    // Non-ASCII backslash escape in .gitignore must never panic; invalid --max-error must fail.
+#[test]
+fn count_dir_handles_unicode_escapes_and_rejects_invalid_error_limits() {
+    let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join(".lexcountignore"), "\\é\n").unwrap();
     let ign_ok = cmd()
         .args(["count-dir", "gpt-4o"])
@@ -489,8 +562,11 @@ fn profile_and_count_dir_commands() {
         .output()
         .unwrap();
     assert!(!bad_err.status.success());
+}
 
-    // Wave 2: batch-jsonl Anthropic input_schema preservation, /v1/embeddings rows, and per-item tier pricing.
+#[test]
+fn batch_jsonl_counts_tools_and_embeddings() {
+    let dir = tempfile::tempdir().unwrap();
     let anth_jsonl = dir.path().join("anthropic_batch.jsonl");
     std::fs::write(
         &anth_jsonl,
@@ -523,9 +599,10 @@ fn profile_and_count_dir_commands() {
     assert!(emb_out.status.success());
     let ev: Value = serde_json::from_slice(&emb_out.stdout).unwrap();
     assert_eq!(ev["total_input_tokens"], 2);
+}
 
-    // Wave 3: .gitignore escaping (`\#`, `\ `, `[!a]`, `[[...slug]]`), enclosing parent .gitignore,
-    // `--ext ""` rejection, and `compare` `text` + `--file` conflict rejection.
+#[test]
+fn count_dir_respects_parent_ignore_escapes_and_validates_flags() {
     let repo_dir = tempfile::tempdir().unwrap();
     std::fs::create_dir(repo_dir.path().join(".git")).unwrap();
     std::fs::write(
@@ -565,9 +642,11 @@ fn profile_and_count_dir_commands() {
         .output()
         .unwrap();
     assert!(!conflict_cmp.status.success());
+}
 
-    // Pre-v2 Wave 2 CLI fixes:
-    // 1. `cost --batch --file` and `cost --batch` via stdin apply batch pricing to JSON usage.
+#[test]
+fn cost_applies_batch_prices_to_file_and_stdin() {
+    let dir = tempfile::tempdir().unwrap();
     let batch_sheet = dir.path().join("batch_prices.json");
     std::fs::write(
         &batch_sheet,
@@ -591,8 +670,10 @@ fn profile_and_count_dir_commands() {
     let cbv: Value = serde_json::from_slice(&cost_batch.stdout).unwrap();
     assert_eq!(cbv["tier"], "batch");
     assert_eq!(cbv["total_trillionths_usd"], "1250000000");
+}
 
-    // 2. `estimate --max-strata 16` adjusts min_strata cleanly and works with `--min-strata`.
+#[test]
+fn estimate_validates_stratum_limits() {
     let est_small_strata = cmd()
         .args(["estimate", "gpt-4o", "hello world", "--max-strata", "16"])
         .output()
@@ -602,8 +683,11 @@ fn profile_and_count_dir_commands() {
         "{}",
         String::from_utf8_lossy(&est_small_strata.stderr)
     );
+}
 
-    // 3. `profile` preserves Anthropic `input_schema` and OpenAI `response_format`.
+#[test]
+fn profile_preserves_tools_and_output_schema() {
+    let dir = tempfile::tempdir().unwrap();
     let anth_prof = dir.path().join("anth_prof.json");
     std::fs::write(
         &anth_prof,
@@ -622,8 +706,11 @@ fn profile_and_count_dir_commands() {
     );
     let pv: Value = serde_json::from_slice(&prof_out.stdout).unwrap();
     assert!(pv["breakdown"]["tools"].as_u64().unwrap() > 0);
+}
 
-    // 4. `batch-jsonl` exits non-zero when all rows fail.
+#[test]
+fn batch_jsonl_fails_when_all_inputs_fail() {
+    let dir = tempfile::tempdir().unwrap();
     let bad_jsonl = dir.path().join("all_bad.jsonl");
     std::fs::write(&bad_jsonl, "{not json}\n{still bad}\n").unwrap();
     let bad_jsonl_out = cmd()
@@ -632,8 +719,10 @@ fn profile_and_count_dir_commands() {
         .output()
         .unwrap();
     assert!(!bad_jsonl_out.status.success());
+}
 
-    // 5. `--table` and `--raw` conflict cleanly.
+#[test]
+fn table_and_raw_are_exclusive() {
     let tbl_raw = cmd()
         .args(["compare", "gpt-4o", "hi", "--table", "--raw"])
         .output()
@@ -642,10 +731,9 @@ fn profile_and_count_dir_commands() {
 }
 
 #[test]
-fn marathon_wave_c_cli_regressions() {
+fn batch_jsonl_overrides_cross_provider_models() {
     let dir = tempfile::tempdir().unwrap();
 
-    // 1. C1: cross-provider `batch-jsonl --override-model` for Anthropic and Gemini envelopes.
     let cross_jsonl = dir.path().join("cross.jsonl");
     std::fs::write(
         &cross_jsonl,
@@ -669,8 +757,11 @@ fn marathon_wave_c_cli_regressions() {
     let cv: Value = serde_json::from_slice(&cross_out.stdout).unwrap();
     assert_eq!(cv["items"], 2);
     assert!(cv["total_input_tokens"].as_u64().unwrap() > 15);
+}
 
-    // 2. C2: `lexcount profile` preserves multimodal image_url, Responses API, and Gemini responseSchema.
+#[test]
+fn profile_preserves_images_and_provider_schemas() {
+    let dir = tempfile::tempdir().unwrap();
     // 1x1 PNG base64
     let png_1x1 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
     let chat_img = dir.path().join("chat_img.json");
@@ -715,9 +806,11 @@ fn marathon_wave_c_cli_regressions() {
     );
     let prv: Value = serde_json::from_slice(&prof_resp.stdout).unwrap();
     assert!(prv["total"].as_u64().unwrap() > 10);
+}
 
-    // 3. M10: `anthropic-messages` & `gemini-request` return detailed RequestCount (with --raw printing total),
-    // `text-batch --raw` prints newline-separated integers, and embedding token-ID arrays succeed.
+#[test]
+fn provider_commands_support_detailed_and_raw_output() {
+    let dir = tempfile::tempdir().unwrap();
     let anth_file = dir.path().join("anth.json");
     std::fs::write(
         &anth_file,
@@ -745,7 +838,11 @@ fn marathon_wave_c_cli_regressions() {
         String::from_utf8(anth_raw.stdout).unwrap().trim(),
         adv["total"].as_u64().unwrap().to_string()
     );
+}
 
+#[test]
+fn text_batch_and_embedding_ids_support_raw_input() {
+    let dir = tempfile::tempdir().unwrap();
     let batch_txt = dir.path().join("texts.json");
     std::fs::write(&batch_txt, r#"["hello","hello world"]"#).unwrap();
     let tb_raw = cmd()
@@ -770,9 +867,10 @@ fn marathon_wave_c_cli_regressions() {
     assert!(emb_out.status.success());
     let eiv: Value = serde_json::from_slice(&emb_out.stdout).unwrap();
     assert_eq!(eiv["total_input_tokens"], 3);
+}
 
-    // 4. H11/H12/L6: `.gitignore` `[--0]` and `[/]`, `--max-error` validation without `--sampled`,
-    // `estimate --max-strata 0` rejection, and sparse-file `--sampled --budget` escalation.
+#[test]
+fn count_dir_evaluates_character_classes_and_validates_sampling_options() {
     let ign_dir = tempfile::tempdir().unwrap();
     std::fs::write(ign_dir.path().join(".gitignore"), "[--0]*.log\n[/]*.txt\n").unwrap();
     std::fs::write(ign_dir.path().join("-skip.log"), "ignored").unwrap();
@@ -801,8 +899,10 @@ fn marathon_wave_c_cli_regressions() {
         .output()
         .unwrap();
     assert!(!bad_strata.status.success());
+}
 
-    // Sparse file: 220 KB spaces + 40 KB dense words + 220 KB spaces; sampled budget 5000 must escalate and fail budget.
+#[test]
+fn count_dir_checks_budget_on_sparse_files() {
     let sparse_dir = tempfile::tempdir().unwrap();
     let mut sparse = " ".repeat(220_000);
     sparse.push_str(&"alpha beta gamma delta epsilon zeta ".repeat(1_200));
@@ -820,8 +920,10 @@ fn marathon_wave_c_cli_regressions() {
     );
     let spv: Value = serde_json::from_slice(&sparse_out.stdout).unwrap();
     assert_eq!(spv["budget_fits"], false);
+}
 
-    // 5. M9: directory named `<sha256>` in cache is reported corrupt by `cache verify` and removed by `cache prune`.
+#[test]
+fn cache_prune_removes_empty_corrupt_digest_directory() {
     let cache_dir = tempfile::tempdir().unwrap();
     let pin = lexcount::artifact("Qwen/Qwen3-8B").unwrap();
     let bogus_dir = cache_dir.path().join(&pin.sha256);
@@ -846,10 +948,7 @@ fn marathon_wave_c_cli_regressions() {
 }
 
 #[test]
-fn marathon_wave_d_cli_subcommand_and_bundle_coverage() {
-    let dir = tempfile::tempdir().unwrap();
-
-    // 1. `models` and `info`
+fn models_and_info() {
     let models_out = cmd().arg("models").output().unwrap();
     assert!(models_out.status.success());
     let models_val: Value = serde_json::from_slice(&models_out.stdout).unwrap();
@@ -860,8 +959,11 @@ fn marathon_wave_d_cli_subcommand_and_bundle_coverage() {
     let info_val: Value = serde_json::from_slice(&info_out.stdout).unwrap();
     assert_eq!(info_val["id"], "gpt-4o");
     assert!(info_val["pricing"].is_object());
+}
 
-    // 2. `chat`, `responses`, `request`, `gemini-request`
+#[test]
+fn request_commands_accept_provider_files() {
+    let dir = tempfile::tempdir().unwrap();
     let chat_file = dir.path().join("chat.json");
     std::fs::write(
         &chat_file,
@@ -933,8 +1035,10 @@ fn marathon_wave_d_cli_subcommand_and_bundle_coverage() {
     assert!(gem_out.status.success());
     let gv: Value = serde_json::from_slice(&gem_out.stdout).unwrap();
     assert!(gv["total"].as_u64().unwrap() > 0 && gv["breakdown"].is_object());
+}
 
-    // 3. `fits`, `truncate`, `chunk`, `context`, `user-message`
+#[test]
+fn budget_and_context_subcommands() {
     let fits_raw = cmd()
         .args(["--raw", "fits", "gpt-4o", "hello world", "--budget", "5"])
         .output()
@@ -997,8 +1101,10 @@ fn marathon_wave_d_cli_subcommand_and_bundle_coverage() {
             .unwrap()
             > 2
     );
+}
 
-    // 4. Multimodal CLI subcommands: `dimensions`, `image`, `video`, `wav`, `audio-file`, `pdf`
+#[test]
+fn media_subcommands_count_local_files_and_dimensions() {
     let dim_out = cmd()
         .args(["dimensions", "gpt-4o", "512", "512", "--detail", "low"])
         .output()
@@ -1081,8 +1187,10 @@ fn marathon_wave_d_cli_subcommand_and_bundle_coverage() {
         serde_json::from_slice::<Value>(&pdf_out.stdout).unwrap()["pages"],
         2
     );
+}
 
-    // 5. `count-dir` flags (`--table`, `--no-ignore`, `--hidden`), `batch-jsonl --continue-on-error --standard-pricing`, and `cache import` error handling.
+#[test]
+fn count_dir_handles_hidden_files_and_explicit_ignore_flags() {
     let sub = tempfile::tempdir().unwrap();
     std::fs::write(sub.path().join(".gitignore"), "ignored.txt\n").unwrap();
     std::fs::write(sub.path().join("ignored.txt"), "hello world").unwrap();
@@ -1104,7 +1212,11 @@ fn marathon_wave_d_cli_subcommand_and_bundle_coverage() {
         .unwrap();
     assert!(cd_tbl.status.success());
     assert!(String::from_utf8(cd_tbl.stdout).unwrap().contains("Total"));
+}
 
+#[test]
+fn batch_jsonl_can_continue_on_error_with_standard_pricing() {
+    let dir = tempfile::tempdir().unwrap();
     let mixed_jsonl = dir.path().join("mixed.jsonl");
     std::fs::write(
         &mixed_jsonl,
@@ -1122,7 +1234,11 @@ fn marathon_wave_d_cli_subcommand_and_bundle_coverage() {
     assert_eq!(bjv["items"], 2);
     assert_eq!(bjv["failed_items"], 1);
     assert_eq!(bjv["estimated_cost"]["tier"], "standard");
+}
 
+#[test]
+fn cache_import_rejects_bad_magic_and_truncation() {
+    let dir = tempfile::tempdir().unwrap();
     let bad_bundle = dir.path().join("bad.lxc");
     std::fs::write(&bad_bundle, b"NOT_A_BUNDLE").unwrap();
     let imp_bad = cmd()
@@ -1146,13 +1262,12 @@ fn marathon_wave_d_cli_subcommand_and_bundle_coverage() {
 }
 
 #[test]
-fn security_audit_wave2_cli_hardening_regressions() {
+fn cache_verify_and_prune_report_paths_in_order() {
     let dir = tempfile::tempdir().unwrap();
 
-    // 1. `cache verify` and `cache prune` return deterministically sorted paths.
     let cache_dir = dir.path().join("cache");
     std::fs::create_dir(&cache_dir).unwrap();
-    for name in ["z_orphan", "a_orphan", "m_orphan"] {
+    for name in ["f".repeat(64), "a".repeat(64), "c".repeat(64)] {
         std::fs::write(cache_dir.join(name), b"junk").unwrap();
     }
     let verify_out = cmd()
@@ -1192,9 +1307,11 @@ fn security_audit_wave2_cli_hardening_regressions() {
     sorted_rm.sort();
     assert_eq!(removed, sorted_rm);
     assert_eq!(removed.len(), 3);
+}
 
-    // 2. `count-dir` handles >2,000 .gitignore rules cleanly (capped) and sanitizes ANSI
-    //    escape sequences in `--table` output.
+#[test]
+fn count_dir_bounds_ignore_rules_and_escapes_ansi() {
+    let dir = tempfile::tempdir().unwrap();
     let repo = dir.path().join("repo");
     std::fs::create_dir(&repo).unwrap();
     let mut big_ignore = String::new();
@@ -1328,10 +1445,9 @@ fn cli_info_exposes_capabilities_and_responses_accepts_prior_tokens() {
 }
 
 #[test]
-fn wave1_and_wave2_cli_batch_jsonl_model_mismatch_and_gitignore_negations() {
+fn count_dir_ignore_negations_use_last_matching_rule() {
     let dir = tempfile::tempdir().unwrap();
 
-    // 1. Wave 2 A5: .gitignore RegexSet preserves exact Git last-match-wins across `!` negations.
     std::fs::write(
         dir.path().join(".gitignore"),
         "*.log\n!keep.log\n!reignored.log\nreignored.log\n",
@@ -1375,8 +1491,11 @@ fn wave1_and_wave2_cli_batch_jsonl_model_mismatch_and_gitignore_negations() {
         !paths.iter().any(|p| p.ends_with("reignored.log")),
         "reignored.log should be ignored by later rule: {paths:?}"
     );
+}
 
-    // 2. Wave 1 B4: batch-jsonl rejects explicit model mismatch instead of silently falling through.
+#[test]
+fn batch_jsonl_rejects_model_mismatch() {
+    let dir = tempfile::tempdir().unwrap();
     let bad_jsonl = dir.path().join("mismatch.jsonl");
     std::fs::write(
         &bad_jsonl,

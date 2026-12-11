@@ -275,10 +275,9 @@ def models(*, library=None):
 
 
 def model_info(model, *, library=None):
-    if "\0" in model:
-        raise ValueError("model must be NUL-free")
+    name = _c_string(model, "model")
     lib = _library(library)
-    return _read(lib, lib.lexcount_v2_model_info(model.encode()))
+    return _read(lib, lib.lexcount_v2_model_info(name))
 
 
 def artifacts(*, library=None):
@@ -300,7 +299,14 @@ def _u64_arg(value, name):
 def _utf8_bytes(text):
     if not isinstance(text, str):
         raise TypeError("text must be str")
-    return text.encode("utf-8")
+    return str.encode(text, "utf-8")
+
+
+def _c_string(value, name):
+    data = _utf8_bytes(value)
+    if b"\0" in data:
+        raise ValueError(f"{name} must be NUL-free")
+    return data
 
 
 _SPECIAL_MODES = {"default": 0, "ordinary_only": 1, "allow_all": 2}
@@ -427,6 +433,8 @@ class _Handle:
 
     @contextmanager
     def _use(self):
+        # Convert user arguments before entering. A conversion hook can call
+        # close(), which would otherwise wait for its own active call.
         with self._condition:
             if self._closing:
                 raise ValueError(self._closed_error)
@@ -476,14 +484,13 @@ class CounterPool(_Handle):
         self._cleanup.atexit = False
 
     def open(self, model, *, exact_text=False):
-        if "\0" in model:
-            raise ValueError("model must be NUL-free")
-        name = model.encode()
+        name = _c_string(model, "model")
+        strict = bool(exact_text)
         result = Counter.__new__(Counter)
         result._initialize(self._lib)
         with self._use() as handle:
             error = self._lib.lexcount_v2_pool_open(
-                handle, name, bool(exact_text), c.byref(result._handle)
+                handle, name, strict, c.byref(result._handle)
             )
         result._finish_open(error)
         return result
@@ -560,21 +567,17 @@ class CounterPool(_Handle):
 
     def preload(self, models, *, exact_text=False):
         payload = _json_bytes(_model_list(models))
+        strict = bool(exact_text)
         with self._use() as handle:
-            error = self._lib.lexcount_v2_pool_preload(
-                handle, payload, bool(exact_text)
-            )
+            error = self._lib.lexcount_v2_pool_preload(handle, payload, strict)
             if error:
                 _read(self._lib, error)
 
     def evict(self, model):
-        if "\0" in model:
-            raise ValueError("model must be NUL-free")
+        name = _c_string(model, "model")
         evicted = c.c_uint8()
         with self._use() as handle:
-            error = self._lib.lexcount_v2_pool_evict(
-                handle, model.encode(), c.byref(evicted)
-            )
+            error = self._lib.lexcount_v2_pool_evict(handle, name, c.byref(evicted))
             if error:
                 _read(self._lib, error)
         return bool(evicted.value)
@@ -599,7 +602,7 @@ class StreamCounter(_Handle):
         raise TypeError("use Counter.stream() to create a StreamCounter")
 
     def push(self, delta):
-        data = delta.encode()
+        data = _utf8_bytes(delta)
         tokens = c.c_uint64()
         with self._use() as handle:
             error = self._lib.lexcount_v2_stream_push(
@@ -622,7 +625,7 @@ class StreamCounter(_Handle):
         return tokens.value
 
     def feed(self, delta):
-        data = delta.encode()
+        data = _utf8_bytes(delta)
         with self._use() as handle:
             error = self._lib.lexcount_v2_stream_feed(handle, data, len(data))
             if error:
@@ -701,10 +704,10 @@ class Counter(_Handle):
     def __init__(self, model, *, cache=None, exact_text=False, library=None):
         self._initialize(_library(library))
         cache_bytes = os.fsencode(cache) if cache is not None else None
-        if "\0" in model or (cache_bytes is not None and b"\0" in cache_bytes):
-            raise ValueError("model and cache must be NUL-free")
+        if cache_bytes is not None and b"\0" in cache_bytes:
+            raise ValueError("cache must be NUL-free")
         error = self._lib.lexcount_v2_open(
-            model.encode(),
+            _c_string(model, "model"),
             cache_bytes,
             bool(exact_text),
             c.byref(self._handle),
@@ -714,14 +717,12 @@ class Counter(_Handle):
     @classmethod
     def from_artifact_bytes(cls, model, data, *, exact_text=False, library=None):
         """Open a catalog model using in-memory artifact bytes verified against its pinned SHA-256."""
-        if "\0" in model:
-            raise ValueError("model must be NUL-free")
         if type(data) is not bytes:
             data = memoryview(data).tobytes()
         result = cls.__new__(cls)
         result._initialize(_library(library))
         error = result._lib.lexcount_v2_open_artifact(
-            model.encode(),
+            _c_string(model, "model"),
             data,
             len(data),
             bool(exact_text),
@@ -733,16 +734,14 @@ class Counter(_Handle):
     @classmethod
     def from_tokenizer_bytes(cls, name, format, data, *, pattern=None, library=None):
         """Load a custom local tokenizer from raw bytes."""
-        if "\0" in name or "\0" in format or (pattern is not None and "\0" in pattern):
-            raise ValueError("name, format, and pattern must be NUL-free")
         if type(data) is not bytes:
             data = memoryview(data).tobytes()
         result = cls.__new__(cls)
         result._initialize(_library(library))
         error = result._lib.lexcount_v2_open_tokenizer_bytes(
-            name.encode(),
-            format.encode(),
-            pattern.encode() if pattern is not None else None,
+            _c_string(name, "name"),
+            _c_string(format, "format"),
+            _c_string(pattern, "pattern") if pattern is not None else None,
             data,
             len(data),
             c.byref(result._handle),
@@ -754,19 +753,14 @@ class Counter(_Handle):
     def from_tokenizer_file(cls, name, format, path, *, pattern=None, library=None):
         """Load a custom local tokenizer from a filesystem path."""
         raw_path = os.fsencode(path)
-        if (
-            "\0" in name
-            or "\0" in format
-            or b"\0" in raw_path
-            or (pattern is not None and "\0" in pattern)
-        ):
-            raise ValueError("name, format, path, and pattern must be NUL-free")
+        if b"\0" in raw_path:
+            raise ValueError("path must be NUL-free")
         result = cls.__new__(cls)
         result._initialize(_library(library))
         error = result._lib.lexcount_v2_open_tokenizer_file(
-            name.encode(),
-            format.encode(),
-            pattern.encode() if pattern is not None else None,
+            _c_string(name, "name"),
+            _c_string(format, "format"),
+            _c_string(pattern, "pattern") if pattern is not None else None,
             raw_path,
             c.byref(result._handle),
         )
@@ -812,7 +806,7 @@ class Counter(_Handle):
     def text(self, text, calibration=None):
         if calibration is not None:
             return self.count({"op": "text", "text": text, "calibration": calibration})
-        data = text.encode()
+        data = _utf8_bytes(text)
         tokens = c.c_uint64()
         with self._use() as handle:
             error = self._lib.lexcount_v2_text_tokens(
@@ -834,7 +828,7 @@ class Counter(_Handle):
         buf = bytearray()
         ends_list = []
         for text in texts:
-            buf.extend(text.encode())
+            buf.extend(_utf8_bytes(text))
             ends_list.append(len(buf))
         n = len(ends_list)
         if n == 0:
@@ -887,7 +881,7 @@ class Counter(_Handle):
         max_strata=1024,
         max_sample_fraction=0.25,
     ):
-        data = text.encode()
+        data = _utf8_bytes(text)
         opts = _json_bytes(
             {
                 "max_relative_error": max_relative_error,
@@ -940,9 +934,9 @@ class Counter(_Handle):
         max_strata=1024,
         max_sample_fraction=0.25,
     ):
-        if isinstance(reserved_output, bool) or not isinstance(reserved_output, int) or reserved_output < 0 or reserved_output >= (1 << 64):
-            raise ValueError("reserved_output must be a u64 integer")
-        data = text.encode()
+        reserved_output = _u64_arg(reserved_output, "reserved_output")
+        provisional = bool(provisional)
+        data = _utf8_bytes(text)
         opts = _json_bytes(
             {
                 "limits": limits,
@@ -959,7 +953,7 @@ class Counter(_Handle):
             return _read(
                 self._lib,
                 self._lib.lexcount_v2_check_context_sampled(
-                    handle, data, len(data), reserved_output, bool(provisional), opts
+                    handle, data, len(data), reserved_output, provisional, opts
                 ),
             )
 

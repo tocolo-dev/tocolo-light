@@ -18,6 +18,8 @@ export interface CacheVerifyReport {
 }
 
 export interface CachePruneReport {
+  dry_run: boolean;
+  would_remove: string[];
   removed_count: number;
   removed: string[];
 }
@@ -34,7 +36,8 @@ export function installTokenizer(
   options?: { file?: string; token?: string; library?: string },
 ): Promise<string>;
 export function verifyCache(cacheDir: string, options?: { library?: string }): CacheVerifyReport;
-export function pruneCache(cacheDir: string, options?: { library?: string }): CachePruneReport;
+/** Preserve unrelated names and nonempty directories. Set dryRun to preview candidates. */
+export function pruneCache(cacheDir: string, options?: { library?: string; dryRun?: boolean }): CachePruneReport;
 export function importBundle(
   bundlePath: string,
   cacheDir: string,

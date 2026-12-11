@@ -9,6 +9,24 @@ const require = createRequire(resolve('package.json'));
 const { Counter, CounterPool, StreamCounter, models, modelInfo, artifacts, compareText, compareRequest } = await import(pathToFileURL(require.resolve('lexcount-native')));
 const { cacheStatus, installTokenizer, verifyCache, pruneCache, importBundle } = await import(pathToFileURL(require.resolve('lexcount-native/cache')));
 const c = new Counter('gpt-4o', { exactText: true });
+{
+  class FramedBytes extends Uint8Array {
+    get byteLength() { return 0; }
+  }
+  const shared = new Uint8Array(new SharedArrayBuffer(5));
+  shared.set(Buffer.from('world'));
+  const bytes = new FramedBytes(Buffer.from('!hello !')).subarray(1, 7);
+  const stream = c.stream();
+  try {
+    assert.equal(stream.pushBytes(bytes), c.text('hello ').tokens);
+    stream.feedBytes(shared);
+    assert.equal(stream.counters().total_bytes, 11);
+    assert.equal(stream.finish().tokens, c.text('hello world').tokens);
+    assert.throws(() => stream.feedBytes(new Uint16Array(1)), /Uint8Array/);
+  } finally {
+    stream.close();
+  }
+}
 for (const text of ['', 'hello world', 'a\0b', '🧪 فارسی']) {
   assert.deepEqual(c.text(text), c.count({op:'text', text}));
 }
@@ -198,6 +216,22 @@ assert.equal(stream.tokens(), 0);
 stream.pushBytes(new Uint8Array([0xf0, 0x9f]));
 assert.ok(stream.pushBytes(new Uint8Array([0x9a, 0x80])) >= 1);
 assert.throws(() => stream.cost({ source: 'bad', models: { 'gpt-4o': { input: Number.NaN } } }), RangeError);
+// Custom rates must retain integer precision in every billing entry point.
+const imprecisePrices = { source: 'test', models: { 'gpt-4o': { input: Number.MAX_SAFE_INTEGER + 1 } } };
+const simpleRequest = { messages: [{ role: 'user', content: [{ type: 'text', text: 'hello' }] }] };
+const tier = { threshold: 1, input: Number.MAX_SAFE_INTEGER };
+const options = { prices: { source: 'test', models: { 'gpt-4o': { input: 5, tiers: [tier] } } } };
+assert.equal(compareText(['gpt-4o'], 'hello world', options)[0].cost_trillionths_usd, '18014398509481982');
+tier.input++;
+assert.throws(() => compareText(['gpt-4o'], 'hello world', options), /safe integer/);
+assert.throws(() => stream.cost(imprecisePrices), /safe integer/);
+assert.throws(() => stream.costWithInput(1, imprecisePrices), /safe integer/);
+assert.throws(() => chat.profileRequest(simpleRequest, imprecisePrices), /safe integer/);
+assert.throws(() => compareText(['gpt-4o'], 'hello', {prices: imprecisePrices}), /safe integer/);
+assert.throws(() => compareRequest(['gpt-4o'], simpleRequest, {prices: imprecisePrices}), /safe integer/);
+assert.throws(() => chat.checkContextSampled('hello', 0, {
+  limits: {context_window: Number.MAX_SAFE_INTEGER + 1},
+}), /safe integer/);
 assert.throws(() => chat.video(1.5), RangeError);
 stream.close();
 assert.throws(() => stream.tokens(), /closed/);
@@ -249,7 +283,14 @@ try {
   assert.equal(cacheStatus('Qwen/Qwen3-8B', tmpCacheDir).verified, false);
   writeFileSync(join(tmpCacheDir, 'junk.tmp'), 'stray');
   assert.equal(verifyCache(tmpCacheDir).orphaned_count, 1);
-  assert.equal(pruneCache(tmpCacheDir).removed_count, 1);
+  const oldArtifact = join(tmpCacheDir, 'a'.repeat(64));
+  writeFileSync(oldArtifact, 'old');
+  const preview = pruneCache(tmpCacheDir, {dryRun: true});
+  assert.deepEqual(preview.would_remove, [oldArtifact]);
+  assert.equal(preview.removed_count, 0);
+  assert.equal(readFileSync(oldArtifact, 'utf8'), 'old');
+  assert.deepEqual(pruneCache(tmpCacheDir).removed, preview.would_remove);
+  assert.equal(readFileSync(join(tmpCacheDir, 'junk.tmp'), 'utf8'), 'stray');
   const badBundle = join(tmpCacheDir, 'bad.lxcb');
   const badHdr = Buffer.alloc(12 + 72);
   badHdr.write('LXCB0001', 0, 'ascii');
@@ -368,7 +409,10 @@ try {
   const fresh = join(cacheDir2, '.lexcount-tmp-fresh');
   writeFileSync(fresh, 'new');
   assert.equal(verifyCache(cacheDir2).corrupt_count, 1);
-  assert.equal(pruneCache(cacheDir2).removed_count, 2);
+  assert.equal(pruneCache(cacheDir2).removed_count, 1);
+  assert.equal(readFileSync(join(cacheDir2, firstSha, 'nested'), 'utf8'), 'x');
+  unlinkSync(join(cacheDir2, firstSha, 'nested'));
+  assert.equal(pruneCache(cacheDir2).removed_count, 1);
   assert.equal(existsSync(join(cacheDir2, firstSha)), false);
   assert.equal(existsSync(stale), false);
   assert.equal(existsSync(fresh), true);
