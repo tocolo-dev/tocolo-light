@@ -629,6 +629,36 @@ impl CoreBPE {
         total
     }
 
+    #[inline]
+    pub(crate) fn has_special_tokens(&self) -> bool {
+        self.special_regex.is_some()
+    }
+
+    /// Count text tokens while recognizing registered special tokens as single tokens,
+    /// delegating non-special segments to `count_ordinary_seg`.
+    pub(crate) fn count_with_special_tokens_using(
+        &self,
+        text: &str,
+        mut count_ordinary_seg: impl FnMut(&str) -> Result<u64, Error>,
+    ) -> Result<u64, Error> {
+        let Some(re) = &self.special_regex else {
+            return count_ordinary_seg(text);
+        };
+        let mut total = 0u64;
+        let mut last = 0usize;
+        for m in re.find_iter(text) {
+            if m.start() > last {
+                total += count_ordinary_seg(&text[last..m.start()])?;
+            }
+            total += 1;
+            last = m.end();
+        }
+        if last < text.len() {
+            total += count_ordinary_seg(&text[last..])?;
+        }
+        Ok(total)
+    }
+
     /// Count text tokens while recognizing registered special tokens as single tokens.
     pub(crate) fn count_with_special_tokens(&self, text: &str) -> usize {
         let Some(re) = &self.special_regex else {

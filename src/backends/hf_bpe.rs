@@ -361,6 +361,15 @@ impl AddedMatcher {
 }
 
 #[inline]
+fn is_already_nfc(text: &str) -> bool {
+    match is_nfc_quick(text.chars()) {
+        IsNormalized::Yes => true,
+        IsNormalized::No => false,
+        IsNormalized::Maybe => text.nfc().eq(text.chars()),
+    }
+}
+
+#[inline]
 fn is_word_char(c: char) -> bool {
     if c.is_ascii() {
         return c.is_ascii_alphanumeric() || c == '_';
@@ -500,14 +509,12 @@ impl ByteLevelBpe {
                 rstrip: at.rstrip,
             };
             if at.is_normalized() {
-                let normed: Cow<'_, str> = if nfc
-                    && !at.content.is_ascii()
-                    && is_nfc_quick(at.content.chars()) != IsNormalized::Yes
-                {
-                    Cow::Owned(at.content.nfc().collect())
-                } else {
-                    Cow::Borrowed(at.content.as_str())
-                };
+                let normed: Cow<'_, str> =
+                    if nfc && !at.content.is_ascii() && !is_already_nfc(&at.content) {
+                        Cow::Owned(at.content.nfc().collect())
+                    } else {
+                        Cow::Borrowed(at.content.as_str())
+                    };
                 if normed.is_empty() {
                     return Ok(None);
                 }
@@ -676,7 +683,7 @@ impl ByteLevelBpe {
 
     /// Return contiguous UTF-8 byte ranges for every token when no non-ASCII NFC rewrite occurs.
     pub(crate) fn token_spans(&self, text: &str) -> Option<Vec<std::ops::Range<usize>>> {
-        if self.nfc && !text.is_ascii() && is_nfc_quick(text.chars()) != IsNormalized::Yes {
+        if self.nfc && !text.is_ascii() && !is_already_nfc(text) {
             return None;
         }
         if text.is_empty() {
@@ -704,7 +711,7 @@ impl ByteLevelBpe {
         text: &str,
         budget: u64,
     ) -> Option<(usize, Option<u64>)> {
-        if self.nfc && !text.is_ascii() && is_nfc_quick(text.chars()) != IsNormalized::Yes {
+        if self.nfc && !text.is_ascii() && !is_already_nfc(text) {
             return None;
         }
         if text.is_empty() || budget == 0 {
@@ -911,12 +918,11 @@ impl ByteLevelBpe {
         if text.is_empty() {
             return 0;
         }
-        let normalized: Cow<'_, str> =
-            if self.nfc && !text.is_ascii() && is_nfc_quick(text.chars()) != IsNormalized::Yes {
-                Cow::Owned(text.nfc().collect())
-            } else {
-                Cow::Borrowed(text)
-            };
+        let normalized: Cow<'_, str> = if self.nfc && !text.is_ascii() && !is_already_nfc(text) {
+            Cow::Owned(text.nfc().collect())
+        } else {
+            Cow::Borrowed(text)
+        };
         self.count_pretokenized(&normalized)
     }
 
@@ -924,14 +930,12 @@ impl ByteLevelBpe {
         if segment.is_empty() {
             return 0;
         }
-        let normalized: Cow<'_, str> = if self.nfc
-            && !segment.is_ascii()
-            && is_nfc_quick(segment.chars()) != IsNormalized::Yes
-        {
-            Cow::Owned(segment.nfc().collect())
-        } else {
-            Cow::Borrowed(segment)
-        };
+        let normalized: Cow<'_, str> =
+            if self.nfc && !segment.is_ascii() && !is_already_nfc(segment) {
+                Cow::Owned(segment.nfc().collect())
+            } else {
+                Cow::Borrowed(segment)
+            };
         if normalized.is_empty() {
             return 0;
         }

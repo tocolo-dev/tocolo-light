@@ -20,6 +20,11 @@ pub(crate) fn count(text: &str) -> Result<u64, crate::Error> {
     Ok(total as u64)
 }
 
+/// Count with `o200k_base` special tokens recognized as single tokens around Nova segments.
+pub(crate) fn count_with_special_tokens(text: &str) -> Result<u64, crate::Error> {
+    bpe::o200k_base_singleton()?.count_with_special_tokens_using(text, count)
+}
+
 #[cfg(all(test, feature = "bundled-openai"))]
 mod tests {
     use super::count;

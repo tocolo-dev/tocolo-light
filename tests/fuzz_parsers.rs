@@ -978,7 +978,7 @@ fn property_estimate_sampled_and_check_context_invariants() {
                     && opts.max_sample_fraction.is_finite()
                     && opts.max_sample_fraction > 0.0
                     && opts.max_sample_fraction <= 1.0
-                    && opts.max_strata > 0
+                    && opts.max_strata >= 4
                     && opts.max_strata >= opts.min_strata
                     && opts.min_strata <= (1 << 20)
                     && opts.max_strata <= (1 << 20);

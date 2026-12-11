@@ -96,7 +96,7 @@ impl PieceTable {
         let mut nl_isolated = true;
 
         for (id, p) in pieces.iter().enumerate() {
-            if p.kind == PieceType::Unused {
+            if !matches!(p.kind, PieceType::Normal | PieceType::UserDefined) {
                 continue;
             }
             let bytes = p.piece.as_bytes();
@@ -139,13 +139,13 @@ impl PieceTable {
                         "non-finite SentencePiece piece score".into(),
                     ));
                 }
+                if bytes.len() == 1 && bytes[0] < 128 {
+                    ascii_known[bytes[0] as usize] = true;
+                }
                 score_to_key(p.score)
             } else {
                 NON_NORMAL_KEY
             };
-            if bytes.len() == 1 && bytes[0] < 128 {
-                ascii_known[bytes[0] as usize] = true;
-            }
             if duplicate {
                 slots[idx].score_key = score_key;
             } else {
@@ -299,10 +299,15 @@ impl PieceTable {
 
     #[inline(always)]
     fn contains(&self, bytes: &[u8]) -> bool {
+        self.lookup_raw(bytes).is_some()
+    }
+
+    #[inline(always)]
+    fn contains_normal(&self, bytes: &[u8]) -> bool {
         if bytes.len() == 1 && bytes[0] < 128 {
             return self.ascii_known[bytes[0] as usize];
         }
-        self.lookup_raw(bytes).is_some()
+        self.normal_score_key(bytes).is_some()
     }
 }
 
@@ -845,7 +850,8 @@ impl Processor {
         let Some(table) = &self.bpe_table else {
             return Ok(None);
         };
-        if !self.identity_spaces || !self.user_pieces_streamable || !table.contains(SP_BYTES) {
+        if !self.identity_spaces || !self.user_pieces_streamable || !table.contains_normal(SP_BYTES)
+        {
             return Ok(None);
         }
         if text.is_empty() {
@@ -992,7 +998,7 @@ impl Processor {
         raw_starts[len] = base + raw.len();
 
         if len == 1 {
-            let unknown = !table.contains(norm_bytes);
+            let unknown = !table.contains_normal(norm_bytes);
             push_spm_piece_spans(
                 unknown,
                 self.byte_fallback,
@@ -1054,7 +1060,7 @@ impl Processor {
             let unknown = if merged[i] {
                 false
             } else {
-                !table.contains(piece)
+                !table.contains_normal(piece)
             };
             push_spm_piece_spans(
                 unknown,
@@ -1167,7 +1173,7 @@ impl Processor {
             let unknown = if s.flags & FLAG_KNOWN != 0 {
                 false
             } else {
-                !table.contains(piece)
+                !table.contains_normal(piece)
             };
             push_spm_piece_spans(
                 unknown,
@@ -1349,7 +1355,7 @@ impl Processor {
         }
         starts[len] = bytes.len() as u32;
         if len == 1 {
-            let unknown = !table.contains(bytes);
+            let unknown = !table.contains_normal(bytes);
             let count = if !unknown {
                 1
             } else if self.byte_fallback {
@@ -1406,7 +1412,7 @@ impl Processor {
             let unknown = if merged[i] {
                 false
             } else {
-                !table.contains(piece)
+                !table.contains_normal(piece)
             };
             count += if !unknown {
                 1
@@ -1502,7 +1508,7 @@ impl Processor {
             let unknown = if s.flags & FLAG_KNOWN != 0 {
                 false
             } else {
-                !table.contains(piece)
+                !table.contains_normal(piece)
             };
             count += if !unknown {
                 1
@@ -1567,7 +1573,7 @@ fn merges_to_single_known_token(table: &PieceTable, bytes: &[u8]) -> bool {
         return false;
     }
     if len == 1 {
-        return table.contains(bytes);
+        return table.contains_normal(bytes);
     }
     starts[len] = bytes.len() as u32;
     let mut merged = [false; SMALL_CHUNK_MAX_CHARS];

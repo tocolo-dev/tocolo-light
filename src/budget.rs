@@ -139,12 +139,11 @@ impl Counter {
     /// Probes incrementally from the expected prefix length instead of tokenizing
     /// the entire input first.
     pub fn truncate<'a>(&self, text: &'a str, budget: u64) -> Result<&'a str, Error> {
-        if text.is_empty() || budget == 0 {
-            return Ok(if !text.is_empty() && self.fits(text, 0)? {
-                text
-            } else {
-                ""
-            });
+        if text.is_empty() {
+            return Ok("");
+        }
+        if budget == 0 {
+            return self.fitting_prefix(text, 0);
         }
         if self.bytes_upper_bound_tokens() && (text.len() as u64) <= budget {
             return Ok(text);
@@ -177,7 +176,9 @@ impl Counter {
 
         // On byte-level BPE engines, scan once until the budget is crossed to jump straight
         // to the exact cut (turning truncate & chunk_with from ~6 probes into 1-2 counts).
-        if let Some((hint, exact_whole)) = self.budget_prefix_hint(text, budget) {
+        if budget > 0
+            && let Some((hint, exact_whole)) = self.budget_prefix_hint(text, budget)
+        {
             if let Some(whole_tokens) = exact_whole {
                 return Ok((&text[..hint], whole_tokens));
             }
@@ -335,17 +336,20 @@ impl Counter {
                 snap_boundary(
                     max_prefix,
                     options.boundary,
-                    remaining.as_bytes().get(max_prefix.len()).copied(),
+                    remaining[max_prefix.len()..].chars().next(),
                 )
             };
             // The search already counted `max_prefix`; recount only when a boundary snapped it.
             // If shortening un-merges a boundary token and pushes the snapped slice over budget,
+            // or drops below `overlap_tokens + 1` (which would stall progress to 1 char/chunk),
             // fall back to the verified `max_prefix`.
             let (slice, tokens) = if snapped.len() == max_prefix.len() {
                 (max_prefix, max_tokens)
             } else {
                 let t = self.text_tokens(snapped)?;
-                if t <= options.max_tokens {
+                if t <= options.max_tokens
+                    && (options.overlap_tokens == 0 || t > options.overlap_tokens)
+                {
                     (snapped, t)
                 } else {
                     (max_prefix, max_tokens)
@@ -413,155 +417,107 @@ impl Counter {
                 start
             };
 
-            let (slice, tokens, exact_end_tok) = if cand_end == text.len() && start_clean {
+            // Step 1: Obtain the verified maximal prefix `(max_prefix, max_tokens)` identical to
+            // `fitting_prefix_counted(&text[start..], options.max_tokens)`.
+            let (max_prefix, max_tokens, max_exact_tok) = if cand_end == text.len() && start_clean {
                 let t = (spans.len() - span_cursor) as u64;
                 if t <= options.max_tokens {
                     (&text[start..], t, Some(spans.len()))
                 } else {
                     let (mp, mt) =
                         self.fitting_prefix_counted(&text[start..], options.max_tokens)?;
-                    if mp.is_empty() {
-                        return Err(Error::Invalid(
-                            "could not fit a nonempty prefix within the chunk budget".into(),
-                        ));
-                    }
-                    let s = if start + mp.len() == text.len() {
-                        mp
-                    } else {
-                        snap_boundary(mp, options.boundary, bytes.get(start + mp.len()).copied())
-                    };
-                    let (s, tok) = if s.len() == mp.len() {
-                        (mp, mt)
-                    } else {
-                        let t = self.text_tokens(s)?;
-                        if t <= options.max_tokens {
-                            (s, t)
-                        } else {
-                            (mp, mt)
-                        }
-                    };
-                    (s, tok, None)
+                    (mp, mt, None)
                 }
             } else if cand_end > start && start_clean && cand_end < text.len() {
-                let snapped = snap_boundary(
-                    &text[start..cand_end],
-                    options.boundary,
-                    bytes.get(cand_end).copied(),
-                );
-                let end = start + snapped.len();
-                let rel = spans[span_cursor..cand_tok].partition_point(|r| r.end <= end);
-                let end_tok = (rel > 0 && spans[span_cursor + rel - 1].end == end)
-                    .then_some(span_cursor + rel);
-                let end_clean = nl_isolated
-                    && end_tok.is_some()
-                    && end > start
-                    && bytes[end - 1] == b'\n'
-                    && !matches!(bytes[end], b'\r' | b'\n' | b'/');
-                if snapped.len() < cand_end - start && end_clean {
-                    let et = end_tok.unwrap();
-                    (snapped, (et - span_cursor) as u64, Some(et))
-                } else if snapped.len() < cand_end - start {
-                    let tok = self.text_tokens(snapped)?;
-                    if tok <= options.max_tokens {
-                        (
-                            snapped,
-                            tok,
-                            end_tok.filter(|&et| (et - span_cursor) as u64 == tok),
-                        )
-                    } else {
-                        let (mp, mt) =
-                            self.fitting_prefix_counted(&text[start..], options.max_tokens)?;
-                        if mp.is_empty() {
-                            return Err(Error::Invalid(
-                                "could not fit a nonempty prefix within the chunk budget".into(),
-                            ));
-                        }
-                        let s = if start + mp.len() == text.len() {
-                            mp
-                        } else {
-                            snap_boundary(
-                                mp,
-                                options.boundary,
-                                bytes.get(start + mp.len()).copied(),
-                            )
-                        };
-                        let (s, t) = if s.len() == mp.len() {
-                            (mp, mt)
-                        } else {
-                            let st = self.text_tokens(s)?;
-                            if st <= options.max_tokens {
-                                (s, st)
-                            } else {
-                                (mp, mt)
-                            }
-                        };
-                        (s, t, None)
-                    }
+                let cand_clean = nl_isolated
+                    && cand_end == spans[cand_tok - 1].end
+                    && bytes[cand_end - 1] == b'\n'
+                    && !matches!(bytes[cand_end], b'\r' | b'\n' | b'/');
+                if cand_clean {
+                    (
+                        &text[start..cand_end],
+                        (cand_tok - span_cursor) as u64,
+                        Some(cand_tok),
+                    )
                 } else {
-                    // Unsnapped (`Token` or no boundary): verify exact maximality against next char.
-                    let tok = self.text_tokens(snapped)?;
-                    let next_end = text.ceil_char_boundary(end + 1);
+                    let tok = self.text_tokens(&text[start..cand_end])?;
+                    let next_end = text.ceil_char_boundary(cand_end + 1);
                     if tok <= options.max_tokens
                         && self.text_tokens(&text[start..next_end])? > options.max_tokens
                     {
                         (
-                            snapped,
+                            &text[start..cand_end],
                             tok,
                             ((cand_tok - span_cursor) as u64 == tok).then_some(cand_tok),
                         )
                     } else {
                         let (mp, mt) =
                             self.fitting_prefix_counted(&text[start..], options.max_tokens)?;
-                        if mp.is_empty() {
-                            return Err(Error::Invalid(
-                                "could not fit a nonempty prefix within the chunk budget".into(),
-                            ));
-                        }
-                        let s = if start + mp.len() == text.len() {
-                            mp
-                        } else {
-                            snap_boundary(
-                                mp,
-                                options.boundary,
-                                bytes.get(start + mp.len()).copied(),
-                            )
-                        };
-                        let (s, t) = if s.len() == mp.len() {
-                            (mp, mt)
-                        } else {
-                            let st = self.text_tokens(s)?;
-                            if st <= options.max_tokens {
-                                (s, st)
-                            } else {
-                                (mp, mt)
-                            }
-                        };
-                        (s, t, None)
+                        (mp, mt, None)
                     }
                 }
             } else {
                 let (mp, mt) = self.fitting_prefix_counted(&text[start..], options.max_tokens)?;
-                if mp.is_empty() {
-                    return Err(Error::Invalid(
-                        "could not fit a nonempty prefix within the chunk budget".into(),
-                    ));
-                }
-                let s = if start + mp.len() == text.len() {
-                    mp
+                (mp, mt, None)
+            };
+
+            if max_prefix.is_empty() {
+                return Err(Error::Invalid(
+                    "could not fit a nonempty prefix within the chunk budget".into(),
+                ));
+            }
+
+            // Step 2: Apply boundary snapping on the verified maximal prefix, matching `chunk_with`.
+            let snapped = if start + max_prefix.len() == text.len() {
+                max_prefix
+            } else {
+                snap_boundary(
+                    max_prefix,
+                    options.boundary,
+                    text[start + max_prefix.len()..].chars().next(),
+                )
+            };
+            let (slice, tokens, exact_end_tok) = if snapped.len() == max_prefix.len() {
+                (max_prefix, max_tokens, max_exact_tok)
+            } else {
+                let end = start + snapped.len();
+                let search_hi = max_exact_tok.unwrap_or(spans.len());
+                let end_tok = if start_clean && search_hi >= span_cursor {
+                    let rel = spans[span_cursor..search_hi].partition_point(|r| r.end <= end);
+                    (rel > 0 && spans[span_cursor + rel - 1].end == end)
+                        .then_some(span_cursor + rel)
                 } else {
-                    snap_boundary(mp, options.boundary, bytes.get(start + mp.len()).copied())
+                    None
                 };
-                let (s, t) = if s.len() == mp.len() {
-                    (mp, mt)
-                } else {
-                    let t = self.text_tokens(s)?;
-                    if t <= options.max_tokens {
-                        (s, t)
+                let end_clean = nl_isolated
+                    && end_tok.is_some()
+                    && end > start
+                    && bytes[end - 1] == b'\n'
+                    && !matches!(bytes[end], b'\r' | b'\n' | b'/');
+                if end_clean {
+                    let et = end_tok.unwrap();
+                    let tok = (et - span_cursor) as u64;
+                    if tok <= options.max_tokens
+                        && (options.overlap_tokens == 0 || tok > options.overlap_tokens)
+                    {
+                        (snapped, tok, Some(et))
                     } else {
-                        (mp, mt)
+                        (max_prefix, max_tokens, max_exact_tok)
                     }
-                };
-                (s, t, None)
+                } else {
+                    let tok = self.text_tokens(snapped)?;
+                    if tok <= options.max_tokens
+                        && (options.overlap_tokens == 0 || tok > options.overlap_tokens)
+                    {
+                        (
+                            snapped,
+                            tok,
+                            end_tok.filter(|&et| (et - span_cursor) as u64 == tok),
+                        )
+                    } else {
+                        (max_prefix, max_tokens, max_exact_tok)
+                    }
+                }
             };
 
             let end = start + slice.len();
@@ -586,8 +542,28 @@ impl Counter {
                     && span_cursor + step_tok < et
                 {
                     let cand_start = text.floor_char_boundary(spans[span_cursor + step_tok].start);
-                    if cand_start > start && cand_start <= end {
-                        cand_start - start
+                    let cand_len = cand_start.saturating_sub(start);
+                    let step_clean = nl_isolated
+                        && cand_len > 0
+                        && cand_start <= end
+                        && spans[span_cursor + step_tok - 1].end == cand_start
+                        && bytes[cand_start - 1] == b'\n'
+                        && !matches!(bytes[cand_start], b'\r' | b'\n' | b'/');
+                    if step_clean {
+                        cand_len
+                    } else if cand_len > 0 && cand_len <= slice.len() {
+                        let tok = self.text_tokens(&slice[..cand_len])?;
+                        let next_ok = cand_len == slice.len()
+                            || self
+                                .text_tokens(&slice[..slice.ceil_char_boundary(cand_len + 1)])?
+                                > target_step;
+                        if tok <= target_step && next_ok {
+                            cand_len
+                        } else {
+                            self.fitting_prefix(slice, target_step)?
+                                .len()
+                                .max(slice.ceil_char_boundary(1))
+                        }
                     } else {
                         self.fitting_prefix(slice, target_step)?
                             .len()
@@ -605,7 +581,7 @@ impl Counter {
     }
 }
 
-fn snap_boundary(prefix: &str, boundary: ChunkBoundary, next_byte: Option<u8>) -> &str {
+fn snap_boundary(prefix: &str, boundary: ChunkBoundary, next_char: Option<char>) -> &str {
     if matches!(boundary, ChunkBoundary::Token) {
         return prefix;
     }
@@ -617,31 +593,44 @@ fn snap_boundary(prefix: &str, boundary: ChunkBoundary, next_byte: Option<u8>) -
     };
     let find_line = || prefix.rfind('\n').map(|i| i + 1).filter(|&i| i >= min_keep);
     let find_sentence = || {
-        let bytes = prefix.as_bytes();
-        let mut best = None;
-        for (i, ch) in prefix.char_indices() {
-            if matches!(ch, '.' | '!' | '?') {
-                let after = i + ch.len_utf8();
-                if after < min_keep {
-                    continue;
-                }
-                if after < bytes.len() && bytes[after].is_ascii_whitespace() {
-                    let end = if bytes[after] == b'\r'
-                        && after + 1 < bytes.len()
-                        && bytes[after + 1] == b'\n'
-                    {
-                        after + 2
+        for (i, ch) in prefix.char_indices().rev() {
+            let is_cjk = matches!(ch, '。' | '！' | '？');
+            if !is_cjk && !matches!(ch, '.' | '!' | '?') {
+                continue;
+            }
+            let after = i + ch.len_utf8();
+            let cand =
+                if let Some(ws) = prefix[after..].chars().next().filter(|c| c.is_whitespace()) {
+                    if ws == '\r' {
+                        if prefix[after + 1..].starts_with('\n') {
+                            Some(after + 2)
+                        } else if after + 1 == prefix.len() && next_char == Some('\n') {
+                            // Never split a `\r\n` sequence across chunks; cut before `\r`.
+                            Some(after)
+                        } else {
+                            Some(after + 1)
+                        }
                     } else {
-                        after + 1
-                    };
-                    best = Some(end);
-                } else if after == bytes.len() && next_byte.is_some_and(|b| b.is_ascii_whitespace())
+                        Some(after + ws.len_utf8())
+                    }
+                } else if is_cjk
+                    || (after == prefix.len() && next_char.is_some_and(char::is_whitespace))
                 {
-                    best = Some(after);
+                    Some(after)
+                } else {
+                    None
+                };
+            if let Some(end) = cand {
+                if end >= min_keep {
+                    return Some(end);
                 }
+                break;
+            }
+            if after + 4 < min_keep {
+                break;
             }
         }
-        best
+        None
     };
     let cut = match boundary {
         ChunkBoundary::Token => None,

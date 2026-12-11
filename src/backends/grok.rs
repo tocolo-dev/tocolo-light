@@ -49,6 +49,11 @@ pub(crate) fn count(text: &str) -> Result<u64, crate::Error> {
     Ok((tokens + ordinary_count(&text[end_of_last_emoji..])?) as u64)
 }
 
+/// Count with `o200k_base` special tokens recognized as single tokens around Grok segments.
+pub(crate) fn count_with_special_tokens(text: &str) -> Result<u64, crate::Error> {
+    bpe::o200k_base_singleton()?.count_with_special_tokens_using(text, count)
+}
+
 #[derive(serde::Deserialize)]
 struct GrokFile {
     regular_tokens: Vec<GrokEntry>,

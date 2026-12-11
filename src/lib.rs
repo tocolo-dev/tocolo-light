@@ -1158,10 +1158,45 @@ impl Counter {
                 bpe.count_with_special_tokens(text) as u64
             }
             (Engine::Ranked(bpe), SpecialTokens::AllowAll) => {
+                if !bpe.has_special_tokens() {
+                    return Err(Error::Unsupported(format!(
+                        "SpecialTokens::AllowAll is unavailable for {} (no special-token table)",
+                        self.model.id
+                    )));
+                }
                 bpe.count_with_special_tokens(text) as u64
             }
             (Engine::Kimi(bpe), SpecialTokens::AllowAll) => {
+                let is_k3 = self
+                    .model
+                    .artifact
+                    .as_deref()
+                    .and_then(artifact)
+                    .and_then(|pin| pin.user_template.as_ref())
+                    .is_some_and(|t| t.style == TemplateStyle::KimiK3);
+                if is_k3 {
+                    return Err(Error::Unsupported(format!(
+                        "SpecialTokens::AllowAll is unavailable for {} (Kimi K3 control table not bundled)",
+                        self.model.id
+                    )));
+                }
                 ranked::kimi_k2_message_content(bpe, text) as u64
+            }
+            (Engine::GrokUnicode, SpecialTokens::AllowAll) => {
+                grok::count_with_special_tokens(text)?
+            }
+            (Engine::NovaDigits, SpecialTokens::AllowAll) => nova::count_with_special_tokens(text)?,
+            (
+                Engine::GrokWords(_)
+                | Engine::Inkling(_)
+                | Engine::ClaudeLegacy
+                | Engine::ClaudeModern(_),
+                SpecialTokens::AllowAll,
+            ) => {
+                return Err(Error::Unsupported(format!(
+                    "SpecialTokens::AllowAll is unavailable for {} (no special-token table)",
+                    self.model.id
+                )));
             }
             (Engine::Bpe(bpe), SpecialTokens::OrdinaryOnly) => bpe.count_ordinary(text) as u64,
             (Engine::Ranked(bpe), SpecialTokens::OrdinaryOnly) => bpe.count_ordinary(text) as u64,
@@ -1184,6 +1219,9 @@ impl Counter {
                 .encode_fast(text, false)
                 .map_err(|e| Error::Tokenization(e.to_string()))?
                 .len() as u64,
+            // DashScope, HF JSON, and SentencePiece already recognize their registered special/
+            // added/user-defined tokens under `Default`, and Grok/Nova/Inkling/Kimi/Claude count
+            // ordinary text under `Default`.
             _ => self.text_tokens(text)?,
         };
         Ok(tokens)
@@ -1220,10 +1258,15 @@ impl Counter {
         Ok(tokens)
     }
 
-    /// Return contiguous UTF-8 byte ranges for each token in `text` on supported BPE and
+    /// Return exact UTF-8 byte ranges (`start..end`) for each token in `text` on supported BPE and
     /// SentencePiece BPE backends (OpenAI `o200k`/`cl100k`, Mistral Tekken, Qwen tiktoken,
     /// native `tokenizer.json` ByteLevel-BPE without non-ASCII NFC rewrites, identity
     /// Metaspace BPE like Gemma 4 & Amazon Ergo, and SentencePiece BPE like Gemini 2.0–4).
+    ///
+    /// Note that byte-level BPE and byte-fallback models may split a multi-byte UTF-8 scalar across
+    /// multiple tokens, so individual range endpoints are raw UTF-8 byte offsets into `text.as_bytes()`
+    /// rather than guaranteed `&str` char boundaries. Custom tokenizers with unmatched regex gaps,
+    /// `Removed` splitters, or `unk_token: None` without byte fallback may omit dropped bytes.
     ///
     /// Returns [`Error::Unsupported`] for backends that do not expose exact source byte spans
     /// (such as Claude's reconstructed DFA or non-identity normalized tokenizers).

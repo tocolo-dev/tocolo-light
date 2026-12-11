@@ -144,8 +144,8 @@ fn validate_sample_options(options: SampleOptions) -> Result<(usize, usize, usiz
             "max_sample_fraction must be in (0.0, 1.0]".into(),
         ));
     }
-    if options.max_strata == 0 {
-        return Err(Error::Invalid("max_strata must be > 0".into()));
+    if options.max_strata < 4 {
+        return Err(Error::Invalid("max_strata must be >= 4".into()));
     }
     if options.max_strata < options.min_strata {
         return Err(Error::Invalid("max_strata must be >= min_strata".into()));
@@ -155,16 +155,13 @@ fn validate_sample_options(options: SampleOptions) -> Result<(usize, usize, usiz
             "min_strata and max_strata must be <= {MAX_ALLOWED_STRATA}"
         )));
     }
+    let max_strata = options.max_strata & !1;
     let min_strata = options
         .min_strata
         .max(4)
         .checked_next_multiple_of(2)
-        .ok_or_else(|| Error::Invalid("min_strata overflow".into()))?;
-    let max_strata = options
-        .max_strata
-        .max(min_strata)
-        .checked_next_multiple_of(2)
-        .ok_or_else(|| Error::Invalid("max_strata overflow".into()))?;
+        .ok_or_else(|| Error::Invalid("min_strata overflow".into()))?
+        .min(max_strata);
     Ok((min_strata, max_strata, options.window_bytes))
 }
 
@@ -191,7 +188,11 @@ fn make_sampled_count(
     total_bytes: u64,
     strata: usize,
 ) -> SampledCount {
-    let margin = ((tokens as f64) * ci95).ceil() as u64;
+    let margin = if tokens == 0 && ci95 > 0.0 {
+        total_bytes.saturating_sub(sampled_bytes)
+    } else {
+        ((tokens as f64) * ci95).ceil() as u64
+    };
     SampledCount {
         tokens,
         lower_bound_95: tokens.saturating_sub(margin),
@@ -257,33 +258,43 @@ fn eval_window_in_slice(
     Ok((full.saturating_sub(prefix), (end - start) as u64))
 }
 
-/// Compute Wolter's overlapping successive-differences Taylor-linearized ratio 95% relative CI
-/// across position-sorted strata (`z_i = (t_i - r_hat * b_i) / b_bar`), using deduplicated
-/// unique byte coverage for the finite-population correction `1 - f`.
+/// Compute Wolter's overlapping successive-differences 95% relative CI over equal-stratum
+/// per-window token densities (`r_i = t_i / b_i`), using deduplicated unique byte coverage
+/// for the finite-population correction `1 - f`. Equal-stratum density weighting avoids up to
+/// 2x skew when dyadic refinement rounds draw narrower block widths than earlier rounds.
 fn ratio_ci95_successive(
     samples: &[StratumSample],
     n: u64,
     r_hat: f64,
-    sampled_bytes: u64,
     unique_covered_bytes: u64,
 ) -> f64 {
     let m = samples.len();
-    if m < 3 || r_hat <= 0.0 || sampled_bytes == 0 {
+    if m < 3 || r_hat <= 0.0 {
         return 1.0;
     }
-    let b_bar = (sampled_bytes as f64) / (m as f64);
     let f = ((unique_covered_bytes as f64) / (n as f64)).min(1.0);
     let mut diff_ss = 0.0f64;
-    let mut prev_z = ((samples[0].tokens as f64) - r_hat * (samples[0].bytes as f64)) / b_bar;
+    let mut prev_r = (samples[0].tokens as f64) / (samples[0].bytes as f64);
     for s in &samples[1..] {
-        let z = ((s.tokens as f64) - r_hat * (s.bytes as f64)) / b_bar;
-        let d = z - prev_z;
+        let r = (s.tokens as f64) / (s.bytes as f64);
+        let d = r - prev_r;
         diff_ss += d * d;
-        prev_z = z;
+        prev_r = r;
     }
     let var_r = (1.0 - f) * diff_ss / (2.0 * (m as f64) * ((m - 1) as f64));
     let ci = 1.96 * var_r.max(0.0).sqrt() / r_hat;
     if ci.is_finite() { ci } else { 1.0 }
+}
+
+fn stratum_mean_density(samples: &[StratumSample]) -> f64 {
+    if samples.is_empty() {
+        return 0.0;
+    }
+    let sum: f64 = samples
+        .iter()
+        .map(|s| (s.tokens as f64) / (s.bytes as f64))
+        .sum();
+    sum / (samples.len() as f64)
 }
 
 fn unique_union_bytes(sorted_samples: &[StratumSample]) -> u64 {
@@ -306,7 +317,7 @@ fn run_sampled_estimator(
     options: SampleOptions,
     min_strata: usize,
     max_strata: usize,
-    eval_batch: impl Fn(&[(u64, u64)]) -> Result<Vec<(u64, u64)>, Error>,
+    eval_batch: impl Fn(&[(u64, u64)]) -> Result<Vec<(u64, u64, u64)>, Error>,
 ) -> Result<SampledCount, Error> {
     let win = options.window_bytes as u64;
     let max_budget_bytes = ((n as f64) * options.max_sample_fraction).floor() as u64;
@@ -314,8 +325,6 @@ fn run_sampled_estimator(
     let budget_strata = usize::try_from(max_budget_bytes / win)
         .unwrap_or(max_strata)
         .max(min_strata)
-        .checked_next_multiple_of(2)
-        .unwrap_or(max_strata)
         .min(max_strata);
     let effective_max_strata = budget_strata.max(min_strata);
     let cap = effective_max_strata.min(4096);
@@ -328,16 +337,11 @@ fn run_sampled_estimator(
         let num_sub_u128 = u128::from(num_sub as u64);
         let n_u128 = u128::from(n);
         for s in &samples {
-            let first = usize::try_from((u128::from(s.start) * num_sub_u128) / n_u128)
+            let mid = s.start + (s.end - s.start) / 2;
+            let slot = usize::try_from((u128::from(mid) * num_sub_u128) / n_u128)
                 .unwrap_or(num_sub - 1)
                 .min(num_sub - 1);
-            let last =
-                usize::try_from((u128::from(s.end.saturating_sub(1)) * num_sub_u128) / n_u128)
-                    .unwrap_or(num_sub - 1)
-                    .min(num_sub - 1);
-            for slot in &mut occupied[first..=last] {
-                *slot = true;
-            }
+            occupied[slot] = true;
         }
 
         let mut targets: Vec<(u64, u64)> = Vec::new();
@@ -369,11 +373,12 @@ fn run_sampled_estimator(
         }
 
         let results = eval_batch(&targets)?;
-        for ((start, end), (tokens, bytes)) in targets.into_iter().zip(results) {
+        for (tokens, aligned_start, aligned_end) in results {
+            let bytes = aligned_end.saturating_sub(aligned_start);
             if bytes > 0 {
                 samples.push(StratumSample {
-                    start,
-                    end,
+                    start: aligned_start,
+                    end: aligned_end,
                     tokens,
                     bytes,
                 });
@@ -381,19 +386,22 @@ fn run_sampled_estimator(
         }
 
         samples.sort_unstable_by_key(|s| (s.start, s.end));
-        let sampled_bytes: u64 = samples.iter().map(|s| s.bytes).sum();
-        let sampled_tokens: u64 = samples.iter().map(|s| s.tokens).sum();
-        if sampled_bytes == 0 {
+        if samples.is_empty() {
             break;
         }
+        let sampled_tokens: u64 = samples.iter().map(|s| s.tokens).sum();
         let unique_bytes = unique_union_bytes(&samples);
-        let r_hat = (sampled_tokens as f64) / (sampled_bytes as f64);
-        let ci95 = ratio_ci95_successive(&samples, n, r_hat, sampled_bytes, unique_bytes);
+        let r_hat = stratum_mean_density(&samples);
+        let ci95 = ratio_ci95_successive(&samples, n, r_hat, unique_bytes);
         last_ci95 = ci95;
 
+        let can_double = num_sub.saturating_mul(2) <= effective_max_strata;
+        // If empirical variance collapsed to exact zero on the initial pass (e.g., all initial
+        // windows hit a uniform prefix/padding region of a bimodal document), double once more.
+        let bimodal_double = ci95 == 0.0 && num_sub == min_strata && can_double;
         // Stop early on all-zero documents after one doubling rather than burning max_strata.
         let zero_doc_done = sampled_tokens == 0 && num_sub >= min_strata.saturating_mul(2);
-        if ci95 <= options.max_relative_error || num_sub >= effective_max_strata || zero_doc_done {
+        if (!bimodal_double && ci95 <= options.max_relative_error) || !can_double || zero_doc_done {
             let est = (r_hat * (n as f64)).round() as u64;
             return Ok(make_sampled_count(
                 counter,
@@ -404,14 +412,12 @@ fn run_sampled_estimator(
                 samples.len(),
             ));
         }
-        num_sub = num_sub.saturating_mul(2).min(effective_max_strata);
+        num_sub = num_sub.saturating_mul(2);
     }
 
     let unique_bytes = unique_union_bytes(&samples);
-    let sampled_bytes: u64 = samples.iter().map(|s| s.bytes).sum();
-    let sampled_tokens: u64 = samples.iter().map(|s| s.tokens).sum();
-    let est = if sampled_bytes > 0 {
-        (((sampled_tokens as f64) / (sampled_bytes as f64)) * (n as f64)).round() as u64
+    let est = if !samples.is_empty() {
+        (stratum_mean_density(&samples) * (n as f64)).round() as u64
     } else {
         0
     };
@@ -496,7 +502,7 @@ fn eval_file_window_with_reader(
     end: u64,
     use_halo: bool,
     read_at: impl FnOnce(&mut [u8], u64) -> std::io::Result<()>,
-) -> Result<(u64, u64), Error> {
+) -> Result<(u64, u64, u64), Error> {
     // 4-byte UTF-8 scalars at both `start` and `floor(start) - HALO_BYTES` can back up
     // by up to 3 bytes each (3 + 32 + 3 = 38 bytes); +8 guarantees full halo alignment.
     let margin = (HALO_BYTES + 8) as u64;
@@ -505,7 +511,7 @@ fn eval_file_window_with_reader(
     let read_len = usize::try_from(read_end.saturating_sub(read_start))
         .map_err(|_| Error::Invalid("sampled window exceeds addressable size".into()))?;
     if read_len == 0 {
-        return Ok((0, 0));
+        return Ok((0, start, start));
     }
     let mut stack_buf = [0u8; 1280];
     let mut heap_buf;
@@ -527,14 +533,16 @@ fn eval_file_window_with_reader(
         Err(e) => return Err(e),
     };
     if valid.is_empty() {
-        return Ok((0, 0));
+        return Ok((0, start, start));
     }
     let origin = read_start + trim_left as u64;
     let rel_start_raw = usize::try_from(start.saturating_sub(origin)).unwrap_or(valid.len());
     let rel_end_raw = usize::try_from(end.saturating_sub(origin)).unwrap_or(valid.len());
     let rel_start = valid.floor_char_boundary(rel_start_raw.min(valid.len()));
     let rel_end = valid.floor_char_boundary(rel_end_raw.min(valid.len()));
-    eval_window_in_slice(counter, valid, rel_start, rel_end, use_halo)
+    let (tok, bytes) = eval_window_in_slice(counter, valid, rel_start, rel_end, use_halo)?;
+    let aligned_start = origin + rel_start as u64;
+    Ok((tok, aligned_start, aligned_start + bytes))
 }
 
 #[cfg(all(feature = "fs", any(unix, windows)))]
@@ -545,7 +553,7 @@ fn eval_file_window(
     start: u64,
     end: u64,
     use_halo: bool,
-) -> Result<(u64, u64), Error> {
+) -> Result<(u64, u64, u64), Error> {
     eval_file_window_with_reader(counter, file, file_len, start, end, use_halo, |buf, off| {
         read_exact_at_offset(file, buf, off)
     })
@@ -559,7 +567,7 @@ fn eval_file_window_serial(
     start: u64,
     end: u64,
     use_halo: bool,
-) -> Result<(u64, u64), Error> {
+) -> Result<(u64, u64, u64), Error> {
     // Non-Unix/non-Windows targets (e.g. WASI) lack stateless pread; read serially with `&mut File`
     // without `try_clone()` to avoid shared-offset data races and WASI `Unsupported` errors.
     let mut stack_buf = [0u8; 1280];
@@ -570,7 +578,7 @@ fn eval_file_window_serial(
     let read_len = usize::try_from(read_end.saturating_sub(read_start))
         .map_err(|_| Error::Invalid("sampled window exceeds addressable size".into()))?;
     if read_len == 0 {
-        return Ok((0, 0));
+        return Ok((0, start, start));
     }
     let raw: &mut [u8] = if read_len <= stack_buf.len() {
         &mut stack_buf[..read_len]
@@ -588,14 +596,16 @@ fn eval_file_window_serial(
         Err(e) => return Err(e),
     };
     if valid.is_empty() {
-        return Ok((0, 0));
+        return Ok((0, start, start));
     }
     let origin = read_start + trim_left as u64;
     let rel_start_raw = usize::try_from(start.saturating_sub(origin)).unwrap_or(valid.len());
     let rel_end_raw = usize::try_from(end.saturating_sub(origin)).unwrap_or(valid.len());
     let rel_start = valid.floor_char_boundary(rel_start_raw.min(valid.len()));
     let rel_end = valid.floor_char_boundary(rel_end_raw.min(valid.len()));
-    eval_window_in_slice(counter, valid, rel_start, rel_end, use_halo)
+    let (tok, bytes) = eval_window_in_slice(counter, valid, rel_start, rel_end, use_halo)?;
+    let aligned_start = origin + rel_start as u64;
+    Ok((tok, aligned_start, aligned_start + bytes))
 }
 
 impl Counter {
@@ -627,7 +637,9 @@ impl Counter {
             let eval_one = |&(raw_s, raw_e): &(u64, u64)| {
                 let s = text.floor_char_boundary(raw_s as usize);
                 let e = text.floor_char_boundary(raw_e as usize);
-                eval_window_in_slice(self, text, s, e, use_halo)
+                let (tok, bytes) = eval_window_in_slice(self, text, s, e, use_halo)?;
+                let aligned_s = s as u64;
+                Ok((tok, aligned_s, aligned_s + bytes))
             };
             #[cfg(feature = "parallel")]
             if targets.len() >= 16 {
@@ -743,43 +755,62 @@ impl Counter {
                 context,
             });
         }
+        let guard_rel = if est.relative_error_95 == 0.0 {
+            0.05
+        } else {
+            (est.relative_error_95 * 2.0).max(0.01)
+        };
+        let guard = ((est.tokens as f64) * guard_rel).ceil() as u64;
+        let lo = est.tokens.saturating_sub(guard);
+        let hi = est.tokens.saturating_add(guard);
+        if lo > 0 && lo.checked_add(reserved_output).is_none() {
+            return Err(Error::Invalid(
+                "input plus output reservation exceeds u64".into(),
+            ));
+        }
         // Conservative ~3.9σ + minimum 1% guard band before trusting a sampled fit/overflow verdict.
         // Never trust an all-zero or anomalously sparse (< 0.05 tok/byte, e.g., whitespace/padding)
         // sample when the raw byte length could still exceed the context limit if unsampled regions
         // contain dense text (catches sparse WordPiece whitespace and BPE space-padded bursts).
         let sparse_sample = !text.is_empty()
             && (est.tokens == 0 || est.tokens.saturating_mul(20) < text.len() as u64);
-        if sparse_sample
-            && active_limits
-                .check(text.len() as u64, reserved_output)
-                .map_or(true, |c| c.fits != Some(true))
-        {
-            let exact = self.text_tokens(text)?;
-            let context = active_limits.check(exact, reserved_output)?;
-            return Ok(SampledContextCheck {
-                estimate: exact_sampled_count(self, exact, text.len() as u64),
-                context,
-            });
-        }
-        let guard_rel = (est.relative_error_95 * 2.0).max(0.01);
-        let guard = ((est.tokens as f64) * guard_rel).ceil() as u64;
-        if guard > 0 {
-            let lo = est.tokens.saturating_sub(guard);
-            let hi = est.tokens.saturating_add(guard);
-            if hi.checked_add(reserved_output).is_some() {
-                let check_lo = active_limits.check(lo, reserved_output)?;
-                let check_hi = active_limits.check(hi, reserved_output)?;
-                if check_lo.fits == check_hi.fits
-                    && (check_lo.input_overflow == 0) == (check_hi.input_overflow == 0)
-                    && (check_lo.context_overflow == Some(0))
-                        == (check_hi.context_overflow == Some(0))
-                {
-                    let context = active_limits.check(est.tokens, reserved_output)?;
-                    return Ok(SampledContextCheck {
-                        estimate: est,
-                        context,
+        if sparse_sample {
+            let safe_by_byte_bound = self.bytes_upper_bound_tokens()
+                && active_limits
+                    .check(text.len() as u64, reserved_output)
+                    .is_ok_and(|c| {
+                        c.input_overflow == 0
+                            && c.output_overflow == 0
+                            && c.context_overflow.unwrap_or(0) == 0
                     });
-                }
+            if !safe_by_byte_bound {
+                let exact = self.text_tokens(text)?;
+                let context = active_limits.check(exact, reserved_output)?;
+                return Ok(SampledContextCheck {
+                    estimate: exact_sampled_count(self, exact, text.len() as u64),
+                    context,
+                });
+            }
+            if est.tokens == 0 {
+                let context = active_limits.check(0, reserved_output)?;
+                return Ok(SampledContextCheck {
+                    estimate: est,
+                    context,
+                });
+            }
+        }
+        if guard > 0 && hi.checked_add(reserved_output).is_some() {
+            let check_lo = active_limits.check(lo, reserved_output)?;
+            let check_hi = active_limits.check(hi, reserved_output)?;
+            if check_lo.fits == check_hi.fits
+                && (check_lo.input_overflow == 0) == (check_hi.input_overflow == 0)
+                && (check_lo.context_overflow == Some(0)) == (check_hi.context_overflow == Some(0))
+            {
+                let context = active_limits.check(est.tokens, reserved_output)?;
+                return Ok(SampledContextCheck {
+                    estimate: est,
+                    context,
+                });
             }
         }
         // Near the context-window boundary: escalate to exact counting for 0.00% error.
