@@ -140,6 +140,50 @@ impl WordPiece {
         self.added_no_ws
     }
 
+    /// Word-boundary prefix hint for `budget` tokens when no added token crosses ASCII whitespace.
+    /// Counts complete whitespace-delimited words so non-monotonic subword splits (e.g. `"hel"` ->
+    /// `["he", "##l"]` vs `"hello"` -> `["hello"]`, or >100-char `[UNK]` words) never trigger
+    /// premature truncation.
+    pub(crate) fn budget_prefix_hint(
+        &self,
+        text: &str,
+        budget: u64,
+    ) -> Option<(usize, Option<u64>)> {
+        if !self.added_no_ws {
+            return None;
+        }
+        if text.is_empty() {
+            return Some((0, Some(0)));
+        }
+        let bytes = text.as_bytes();
+        let n = bytes.len();
+        let mut i = 0usize;
+        let mut tokens = 0u64;
+        let mut last_good = 0usize;
+        while i < n {
+            while i < n && matches!(bytes[i], b' ' | b'\t' | b'\n' | b'\r') {
+                i += 1;
+            }
+            if i == n {
+                last_good = n;
+                break;
+            }
+            let w_start = i;
+            while i < n && !matches!(bytes[i], b' ' | b'\t' | b'\n' | b'\r') {
+                i += 1;
+            }
+            let w_end = i;
+            let wt = self.count_serial(&text[w_start..w_end]);
+            if tokens.saturating_add(wt) <= budget {
+                tokens += wt;
+                last_good = w_end;
+            } else {
+                return Some((last_good, None));
+            }
+        }
+        Some((last_good, Some(tokens)))
+    }
+
     pub(crate) fn count(&self, text: &str) -> u64 {
         if text.is_empty() {
             return 0;

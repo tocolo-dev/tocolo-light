@@ -854,6 +854,11 @@ fn load_hf_json_engine(bytes: &[u8], extra_special: Option<&str>) -> Result<Engi
     {
         let mut tokenizer =
             Tokenizer::from_bytes(bytes).map_err(|e| Error::Artifact(e.to_string()))?;
+        if tokenizer.get_vocab(true).values().any(|&id| id == u32::MAX) {
+            return Err(Error::Artifact(
+                "tokenizer vocabulary ID u32::MAX is reserved".into(),
+            ));
+        }
         if let Some(tok) = extra_special {
             // NeMo SALM registers this locator on the inherited Qwen tokenizer.
             tokenizer.add_special_tokens(&[tokenizers::AddedToken::from(tok, true)]);
@@ -1662,6 +1667,7 @@ impl Counter {
             Engine::Ranked(bpe) => Some(bpe.budget_prefix_hint(text, budget)),
             Engine::HfBpe(bpe) => bpe.budget_prefix_hint(text, budget),
             Engine::HfMetaspaceBpe(bpe) => bpe.budget_prefix_hint(text, budget),
+            Engine::WordPiece(wp) => wp.budget_prefix_hint(text, budget),
             #[cfg(any(feature = "native-spm", feature = "portable-spm"))]
             Engine::SentencePiece(sp) => sp.budget_prefix_hint(text, budget),
             _ => None,
@@ -1717,9 +1723,11 @@ impl Counter {
         texts.iter().map(|s| self.text_tokens(s.as_ref())).collect()
     }
 
-    /// True when the engine is strictly byte-bounded (`tokens <= utf8_bytes`)
-    /// with no expanding normalization or synthetic prefixes.
-    pub(crate) fn bytes_upper_bound_tokens(&self) -> bool {
+    /// Return `true` when this counter's active text engine is strictly byte-bounded
+    /// (`text_tokens(s) <= s.len()` for all UTF-8 strings `s`, with no expanding
+    /// normalization or synthetic prefixes).
+    #[must_use]
+    pub fn bytes_upper_bound_tokens(&self) -> bool {
         matches!(
             self.engine.as_ref(),
             Engine::Bpe(_)

@@ -1228,3 +1228,48 @@ fn security_audit_wave2_cli_hardening_regressions() {
         "expected escaped ESC marker in --table output: {table:?}"
     );
 }
+
+#[test]
+fn count_dir_sampled_budget_escalates_localized_attachment_and_supports_provisional_flag() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = " classification".repeat(80_000);
+    let mut text = base[..1_000_000].to_string();
+    let alphabet = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut state = 41u64;
+    let mut blob = String::with_capacity(10_924);
+    for _ in 0..10_924 {
+        state = state
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        blob.push(alphabet[((state >> 58) & 63) as usize] as char);
+    }
+    text.replace_range(10_000..10_000 + blob.len(), &blob);
+    std::fs::write(dir.path().join("doc.txt"), &text).unwrap();
+
+    // Hard budget gate under `--sampled --budget 70000` must escalate and reject (>70,000 exact tokens).
+    let hard = cmd()
+        .args(["count-dir", "gpt-4o"])
+        .arg(dir.path())
+        .args(["--sampled", "--budget", "70000"])
+        .output()
+        .unwrap();
+    assert!(
+        !hard.status.success(),
+        "hard --sampled --budget must fail on >70,000 exact tokens"
+    );
+    let hv: Value = serde_json::from_slice(&hard.stdout).unwrap();
+    assert_eq!(hv["budget_fits"], false);
+    assert!(!hv["budget_provisional"].as_bool().unwrap_or(false));
+    assert!(!hv["sampled"].as_bool().unwrap_or(false));
+    assert!(hv["total_tokens"].as_u64().unwrap() > 70_000);
+
+    // Explicit `--provisional-budget` opts into statistical decision and marks `budget_provisional: true`.
+    let prov = cmd()
+        .args(["count-dir", "gpt-4o"])
+        .arg(dir.path())
+        .args(["--sampled", "--budget", "70000", "--provisional-budget"])
+        .output()
+        .unwrap();
+    let pv: Value = serde_json::from_slice(&prov.stdout).unwrap();
+    assert_eq!(pv["budget_provisional"], true);
+}

@@ -540,7 +540,9 @@ impl ByteLevelBpe {
 
         // 5. Resolve GPT-2 ByteLevel single-byte IDs and merge rules.
         if parsed.model.vocab.values().any(|&id| id == u32::MAX) {
-            return Ok(None);
+            return Err(Error::Artifact(
+                "tokenizer vocabulary ID u32::MAX is reserved".into(),
+            ));
         }
         let (b2u, u2b) = gpt2_byte_maps();
         let mut byte_ids = [0u32; 256];

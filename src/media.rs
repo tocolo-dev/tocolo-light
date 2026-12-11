@@ -94,6 +94,53 @@ fn openai_patches(w: u64, h: u64, kind: Vision, detail: Detail) -> Result<u64, E
     Ok((count * hundredths).div_ceil(100))
 }
 
+/// Qwen2-VL / Qwen3-VL / Qwen3.5 `smart_resize` visual token calculation (+ 2 vision markers).
+/// Matches Hugging Face `transformers` `Qwen2VLImageProcessor.smart_resize`:
+/// rejects aspect ratios > 200:1, rounds to `factor` with ties-to-even (matching Python `round`),
+/// and rescales when outside `[min_pixels, max_pixels]`.
+fn qwen_smart_resize(
+    w: u64,
+    h: u64,
+    factor: u64,
+    min_pixels: u64,
+    max_pixels: u64,
+) -> Result<u64, Error> {
+    let hi = w.max(h);
+    let lo = w.min(h);
+    if hi > lo.saturating_mul(200) {
+        return Err(Error::Invalid(format!(
+            "Qwen vision requires image aspect ratio <= 200:1, got {w}x{h}"
+        )));
+    }
+    let f = factor as f64;
+    let min_px = min_pixels as f64;
+    let max_px = max_pixels as f64;
+    let mut h_bar = ((h as f64 / f).round_ties_even() as u64).saturating_mul(factor);
+    let mut w_bar = ((w as f64 / f).round_ties_even() as u64).saturating_mul(factor);
+    let area = (h_bar as f64) * (w_bar as f64);
+    let raw_area = (h as f64) * (w as f64);
+    if area > max_px {
+        let beta = (raw_area / max_px).sqrt();
+        h_bar = ((h as f64 / beta / f).floor() as u64).max(1) * factor;
+        w_bar = ((w as f64 / beta / f).floor() as u64).max(1) * factor;
+        if (h_bar as f64) * (w_bar as f64) > max_px {
+            let max_patches = max_pixels / (factor * factor);
+            if h_bar <= w_bar {
+                w_bar = (max_patches / (h_bar / factor)).max(1) * factor;
+            } else {
+                h_bar = (max_patches / (w_bar / factor)).max(1) * factor;
+            }
+        }
+    } else if area < min_px {
+        let beta = (min_px / raw_area).sqrt();
+        h_bar = ((h as f64 * beta / f).ceil() as u64).max(1) * factor;
+        w_bar = ((w as f64 * beta / f).ceil() as u64).max(1) * factor;
+    }
+    Ok((h_bar / factor)
+        .saturating_mul(w_bar / factor)
+        .saturating_add(2))
+}
+
 /// Native PDF token breakdown returned by [`Counter::pdf_bytes`] and [`Counter::pdf_file`].
 #[non_exhaustive]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -191,46 +238,8 @@ impl Counter {
                     patches(w, h, 768) * 258
                 }
             }
-            QwenVl28 => {
-                // Qwen2.5/3-VL resizes to a 28px grid clamped to [4, 16384] visual tokens + 2 markers.
-                let raw = patches(w, h, 28);
-                raw.clamp(4, 16_384) + 2
-            }
-            QwenVl32 => {
-                // Qwen3.5/3.8/4 Qwen2VLImageProcessorFast: patch_size=16, merge_size=2 (32px grid),
-                // shortest_edge=65536 (64 tokens), longest_edge=16777216 (16384 tokens) + 2 markers.
-                const FACTOR: f64 = 32.0;
-                const MIN_PIXELS: f64 = 65_536.0;
-                const MAX_PIXELS: f64 = 16_777_216.0;
-                let mut h_bar = ((h as f64 / FACTOR).round() as u64).max(1) * 32;
-                let mut w_bar = ((w as f64 / FACTOR).round() as u64).max(1) * 32;
-                let area = (h_bar as f64) * (w_bar as f64);
-                let raw_area = (h as f64) * (w as f64);
-                if area > MAX_PIXELS {
-                    let beta = (if raw_area > MAX_PIXELS {
-                        raw_area
-                    } else {
-                        area
-                    } / MAX_PIXELS)
-                        .sqrt();
-                    h_bar = ((h as f64 / beta / FACTOR).floor() as u64).max(1) * 32;
-                    w_bar = ((w as f64 / beta / FACTOR).floor() as u64).max(1) * 32;
-                    // Re-bound the wider edge if clamping the thin edge to 32px exceeded MAX_PIXELS.
-                    if (h_bar as f64) * (w_bar as f64) > MAX_PIXELS {
-                        let max_patches = (MAX_PIXELS / (FACTOR * FACTOR)) as u64;
-                        if h_bar <= w_bar {
-                            w_bar = (max_patches / (h_bar / 32)).max(1) * 32;
-                        } else {
-                            h_bar = (max_patches / (w_bar / 32)).max(1) * 32;
-                        }
-                    }
-                } else if area < MIN_PIXELS {
-                    let beta = (MIN_PIXELS / raw_area).sqrt();
-                    h_bar = ((h as f64 * beta / FACTOR).ceil() as u64).max(1) * 32;
-                    w_bar = ((w as f64 * beta / FACTOR).ceil() as u64).max(1) * 32;
-                }
-                (h_bar / 32).saturating_mul(w_bar / 32).saturating_add(2)
-            }
+            QwenVl28 => qwen_smart_resize(w, h, 28, 56 * 56, 16_384 * 28 * 28)?,
+            QwenVl32 => qwen_smart_resize(w, h, 32, 65_536, 16_777_216)?,
             Llama4Vision => {
                 // Llama 4 splits into 336px tiles (up to 16) plus 1 global overview tile (144 tokens each).
                 let tiles = patches(w, h, 336).clamp(1, 16);

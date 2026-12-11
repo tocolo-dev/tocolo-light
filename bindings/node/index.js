@@ -531,6 +531,7 @@ export class Counter {
   }
   checkContextSampled(text, reservedOutput = 0, {
     limits,
+    provisional = false,
     maxRelativeError = 0.01,
     windowBytes = 1024,
     minStrata = 32,
@@ -546,6 +547,7 @@ export class Counter {
       text,
       reserved_output: reservedOutput,
       limits,
+      provisional: Boolean(provisional),
       options: {
         max_relative_error: maxRelativeError,
         window_bytes: windowBytes,

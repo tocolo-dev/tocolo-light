@@ -374,6 +374,7 @@ impl WasmCounter {
         #[wasm_bindgen(unchecked_optional_param_type = "string | null")] options_json: Option<
             String,
         >,
+        #[wasm_bindgen(unchecked_optional_param_type = "boolean | null")] provisional: Option<bool>,
     ) -> Result<String, JsError> {
         let reserved_output = parse_opt_u64(reserved_output, "reserved_output", 0)?;
         let limits: Option<ModelLimits> = limits_json
@@ -387,10 +388,15 @@ impl WasmCounter {
             .transpose()
             .map_err(error)?
             .unwrap_or_default();
-        let res = self
-            .0
-            .check_context_sampled(text, reserved_output, limits, opts)
-            .map_err(error)?;
+        let res = if provisional.unwrap_or(false) {
+            self.0
+                .check_context_sampled_provisional(text, reserved_output, limits, opts)
+                .map_err(error)?
+        } else {
+            self.0
+                .check_context_sampled(text, reserved_output, limits, opts)
+                .map_err(error)?
+        };
         serde_json::to_string(&res).map_err(error)
     }
 

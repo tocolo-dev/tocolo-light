@@ -500,12 +500,13 @@ module Lexcount
       })
     end
 
-    def check_context_sampled(str, reserved_output = 0, limits: nil, max_relative_error: 0.01, window_bytes: 1024, min_strata: 32, max_strata: 1024, max_sample_fraction: 0.25)
+    def check_context_sampled(str, reserved_output = 0, limits: nil, provisional: false, max_relative_error: 0.01, window_bytes: 1024, min_strata: 32, max_strata: 1024, max_sample_fraction: 0.25)
       count({
         op: "check_context_sampled",
         text: Native.utf8_str(str, "text"),
         reserved_output: reserved_output,
         limits: limits,
+        provisional: !!provisional,
         options: sample_options(max_relative_error, window_bytes, min_strata, max_strata, max_sample_fraction)
       })
     end

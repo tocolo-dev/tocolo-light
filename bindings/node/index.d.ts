@@ -141,6 +141,7 @@ export interface SampleEstimate {
 export interface SampledContextCheck {
   estimate: SampleEstimate;
   context: ContextCheck;
+  provisional: boolean;
 }
 export interface SectionProfile {
   label: string;
@@ -185,7 +186,7 @@ export class Counter {
   textWithSpecial(text: string, special?: 'default' | 'ordinary_only' | 'allow_all'): Count;
   estimateSampled(text: string, options?: SampleOptions): SampleEstimate;
   estimateFileSampled(path: string, options?: SampleOptions): SampleEstimate;
-  checkContextSampled(text: string, reservedOutput?: number, options?: SampleOptions & { limits?: Limits | null }): SampledContextCheck;
+  checkContextSampled(text: string, reservedOutput?: number, options?: SampleOptions & { limits?: Limits | null; provisional?: boolean }): SampledContextCheck;
   fits(text:string, budget:number): boolean;
   truncate(text:string, budget:number): string;
   chunks(text:string, budget:number): string[];
@@ -198,7 +199,7 @@ export class Counter {
   count(request:{op:'text_with_special'; text:string; special?:'default' | 'ordinary_only' | 'allow_all'}): Count;
   count(request:{op:'estimate_sampled'; text:string; options?:Record<string, unknown>}): SampleEstimate;
   count(request:{op:'estimate_file_sampled'; path:string; options?:Record<string, unknown>}): SampleEstimate;
-  count(request:{op:'check_context_sampled'; text:string; reserved_output?:number; limits?:Limits | null; options?:Record<string, unknown>}): SampledContextCheck;
+  count(request:{op:'check_context_sampled'; text:string; reserved_output?:number; limits?:Limits | null; provisional?:boolean; options?:Record<string, unknown>}): SampledContextCheck;
   textBatch(texts: Iterable<string>): number[];
   anthropicMessages(request: Record<string,unknown>): Count;
   anthropicMessagesDetailed(request: Record<string,unknown>): RequestCount;

@@ -28,7 +28,7 @@
 Lexcount 专为**请求发送前的计数、预算控制与成本分析层**打造，在同一零网络核心中提供**两条互补的计数路径**：
 
 - **路径 1 — 精确且感知模型的核心（`0.8–6.9 GB/s`）**：适用于提示词、API 请求、多轮对话、RAG 分块、精确 UTF-8 `token_spans`、实时 SSE 流式增量以及账单核对。跳过 `Vec<u32>` ID 分配，运行 16 类纯 Rust 分词器引擎，并显式返回 `quality`（`exact`、`formula` 或 `estimate`）。
-- **路径 2 — `<1%` 分层采样核心（内存 `83–337 GB/s` · 磁盘 `142–311 GB/s`）**：适用于数兆字节文档、大型代码库以及磁盘上的数 GB 大文件（通过 `pread` / `seek_read` 仅占约 1 MB 内存）。采用抖动二叉树采样与 32 字节上下文翼区（halo），返回校准后的 95% 置信区间；`check_context_sampled` 仅在逼近上下文上限的狭窄不确定带内自动升级到路径 1。
+- **路径 2 — `<1%` 分层采样核心（内存 `83–337 GB/s` · 磁盘 `142–311 GB/s`）**：适用于数兆字节文档、大型代码库以及磁盘上的数 GB 大文件（通过 `pread` / `seek_read` 仅占约 1 MB 内存）。采用抖动二叉树采样与 32 字节上下文翼区（halo），返回校准后的 95% 置信区间；在硬性准入检查中，`check_context_sampled` 仅在数学可证明的边界上短路，其余情况均升级到路径 1（估计模型同时标记 `provisional: true`）；接受统计风险的调用方可通过 `check_context_sampled_provisional` / `--provisional-budget` 显式启用。
 
 | 能力 | **Lexcount** | `tiktoken` | HF `tokenizers` | `gigatoken` |
 | :--- | :---: | :---: | :---: | :---: |
@@ -47,7 +47,7 @@ Lexcount 专为**请求发送前的计数、预算控制与成本分析层**打�
 - **100% 纯 Rust 原生引擎与特殊 Token 控制**：默认零 CMake 构建，内置 `o200k_base`/`cl100k_base`、纯 Rust Hugging Face `tokenizer.json`（覆盖全部 160 个锁定 `tokenizer.json` 文件的 ByteLevel BPE、Metaspace BPE、WordPiece 与 Unigram，100% 验证一致）、纯 Rust SentencePiece、Tekken/tiktoken 排序 BPE、重建 Claude DFA、Gemini 4、Grok、Kimi、DashScope 与 Inkling H200K——另支持通过 `Counter::from_tokenizer_bytes` 加载私有分词器，并通过 `SpecialTokens::{Default, OrdinaryOnly, AllowAll}` 显式控制特殊 Token（`text_with_special`）。
 - **双路径吞吐（精确多 GB/s + 通用 32 字节上下文翼区（halo）采样与 `pread` 磁盘采样）**：精确计数在对称与异构多核上良好扩展（16 MB 输入达 **0.8–6.9 GB/s**；对比单线程 Hugging Face `tokenizers` `encode_fast` 单核快 **2.5×–42×**、18 核快 **30×–286×**；在 1,024 文档批处理中对比多线程 `encode_batch_fast` 快 **4×–26×**）。面向海量文本与磁盘大文件，`estimate_sampled` 与 `estimate_file_sampled` 在 16 MB 内存输入上达 **83–337 GB/s**（**实测误差 0.01%–0.03%**，仅扫描 32 KB），在 512 MB 异构磁盘文件上直采达 **142–311 GB/s**（约 1 MB 内存）。
 - **结构化请求、提示词缓存、画像分析与多模型对比**：标准 `Request` / `RequestCount` 提供分项明细 `breakdown`（`text`、`framing`、`tools`、`response_format`、`images`、`audio`、`pdf`、`video`）以及顶层字段 `cached_input_tokens` 与 `warnings`，支持按段落归因 Token 与费用的 `profile_request`、多模型横向对比 `compare`，以及 **OpenAI Chat Completions & Responses**、**Anthropic Messages**（支持 `cache_control` 前缀断点追踪）、**Google Gemini `generateContent`** 与开源多轮对话模板适配器。*（注：若消息包含非空的 `reasoning_content` 字段，也会计入消息计数。）*
-- **预算控制、分块、裁剪、区间提取与流式计数**：高速并行 `text_batch`、O(1) 短路 `fits()`、单遍 `truncate()`、精确 UTF-8 字节 `token_spans()`、支持重叠与语义边界的 `chunk_with()`、保持工具调用配对完整的 `trim_request()`、支持费用上限的 `BatchPlanner`、`ModelLimits::check()` 以及适用于实时 SSE 增量的 O(N) 增量 `StreamCounter`。
+- **预算控制、分块、裁剪、区间提取与流式计数**：高速并行 `text_batch`、O(1) 短路 `fits()`、单遍 `truncate()`、精确 UTF-8 字节 `token_spans()`、支持重叠与语义边界的 `chunk_with()`、保持工具调用配对完整的 `trim_request()`、支持费用上限的 `BatchPlanner`、`ModelLimits::check()` 以及适用于实时 SSE 增量的增量 `StreamCounter`（在含刷新边界的常规文本上为均摊 O(N)）。
 - **可覆盖的离线费用分析**：使用万亿分之一美元（10⁻¹² 美元）整数精度的 `PriceSheet`，支持内置价格快照、自定义/合并价目表、批处理折扣以及长上下文阈值阶梯。
 - **多模态输入与代码库统计**：图像尺寸/文件头解析（字节与文件）、原生 PDF 计数（含扫描版 PDF 告警）、PCM/WAV/FLAC/OGG-Opus/MP3 音频头解析（支持可选采样率重采样）、视频帧估算，以及遵循 `.gitignore` 的并行目录统计（`lexcount count-dir`，大文件可启用 `--sampled`）。
 - **智能别名解析**：支持精确 ID、忽略大小写匹配、网关/供应商前缀（`openai/gpt-4o`、`openrouter/openai/gpt-4o`、`alibaba/Qwen3-8B`）以及日期快照（快照回退自动降级为 `estimate`）。

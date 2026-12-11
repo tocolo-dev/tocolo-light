@@ -116,6 +116,7 @@ impl Counter {
     ) -> Result<RequestProfile, Error> {
         let count = self.count_request(request)?;
         let context = self.check_context(count.total, 0)?;
+        let mut warnings = count.warnings;
         let cost_res = if count.breakdown.audio > 0 {
             self.estimate_cost(
                 &Usage {
@@ -125,19 +126,6 @@ impl Counter {
                 },
                 prices,
             )
-            .or_else(|e| {
-                if matches!(e, Error::Unsupported(_)) {
-                    self.estimate_cost(
-                        &Usage {
-                            input: count.total,
-                            ..Default::default()
-                        },
-                        prices,
-                    )
-                } else {
-                    Err(e)
-                }
-            })
         } else {
             self.estimate_cost(
                 &Usage {
@@ -149,7 +137,14 @@ impl Counter {
         };
         let estimated_cost = match cost_res {
             Ok(est) => Some(est),
-            Err(Error::Unsupported(_)) => None,
+            Err(Error::Unsupported(reason)) => {
+                if count.breakdown.audio > 0 {
+                    warnings.push(format!(
+                        "omitted estimated_cost because audio input pricing is unavailable ({reason})"
+                    ));
+                }
+                None
+            }
             Err(e) => return Err(e),
         };
         let total_trillionths = estimated_cost
@@ -547,7 +542,7 @@ impl Counter {
             estimated_cost,
             sections,
             top_contributors,
-            warnings: count.warnings,
+            warnings,
         })
     }
 }

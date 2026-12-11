@@ -4443,7 +4443,7 @@
     "released": "2025-04-01",
     "backend": "reference",
     "artifact": "Qwen/Qwen3-VL-30B-A3B-Instruct",
-    "vision": "qwen_vl28",
+    "vision": "qwen_vl32",
     "limits": {
       "context_window": 131072,
       "max_output_tokens": 32768
@@ -4456,7 +4456,7 @@
     "released": "2025-09-23",
     "backend": "inferred",
     "artifact": "Qwen/Qwen3-VL-30B-A3B-Instruct",
-    "vision": "qwen_vl28",
+    "vision": "qwen_vl32",
     "limits": {
       "context_window": 262144,
       "max_output_tokens": 32768

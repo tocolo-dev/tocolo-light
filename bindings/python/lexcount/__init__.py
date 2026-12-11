@@ -472,7 +472,11 @@ class CounterPool(_Handle):
 
 
 class StreamCounter(_Handle):
-    """Incremental O(N) streaming output token & cost counter."""
+    """Incremental streaming output token & cost counter.
+
+    Amortized O(N) on normal prose with whitespace/newline flush seams;
+    unbroken seam-free runs re-count the active tail (quadratic worst case).
+    """
 
     _closed_error = "closed stream"
 
@@ -755,6 +759,7 @@ class Counter(_Handle):
         reserved_output=0,
         *,
         limits=None,
+        provisional=False,
         max_relative_error=0.01,
         window_bytes=1024,
         min_strata=32,
@@ -767,6 +772,7 @@ class Counter(_Handle):
                 "text": text,
                 "reserved_output": reserved_output,
                 "limits": limits,
+                "provisional": bool(provisional),
                 "options": {
                     "max_relative_error": max_relative_error,
                     "window_bytes": window_bytes,

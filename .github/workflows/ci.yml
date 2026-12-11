@@ -101,7 +101,10 @@ jobs:
               assert (root / copy_lic).read_bytes() == canonical_lic, f"{copy_lic} drifted from LICENSE"
           PY
           python3 scripts/build_site_data.py && git diff --exit-code site/data.json
-          node --check bindings/node/index.js bindings/node/cache.js tests/native_node.mjs tests/wasm.cjs site/app.js site/theme.js
+          for f in bindings/node/index.js bindings/node/cache.js tests/native_node.mjs tests/wasm.cjs site/app.js site/theme.js; do
+            node --check "$f"
+          done
+          ! grep -qE "\.\./bindings/" tests/native_node.mjs
           cargo package --locked
           cargo test --manifest-path target/package/lexcount-*/Cargo.toml --locked --features cli,ffi,parallel
       - run: python scripts/package_native.py

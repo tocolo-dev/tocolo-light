@@ -157,6 +157,8 @@ enum Request {
         limits: Option<crate::ModelLimits>,
         #[serde(default)]
         options: crate::SampleOptions,
+        #[serde(default)]
+        provisional: bool,
     },
     Text {
         text: String,
@@ -307,12 +309,20 @@ fn dispatch_json(counter: &Counter, input: &str) -> Result<String, Error> {
             reserved_output,
             limits,
             options,
-        } => serialize_json(&counter.check_context_sampled(
-            &text,
-            reserved_output,
-            limits,
-            options,
-        )?),
+            provisional,
+        } => {
+            let res = if provisional {
+                counter.check_context_sampled_provisional(
+                    &text,
+                    reserved_output,
+                    limits,
+                    options,
+                )?
+            } else {
+                counter.check_context_sampled(&text, reserved_output, limits, options)?
+            };
+            serialize_json(&res)
+        }
         Request::Text { text, calibration } => serialize_json(&match calibration {
             Some(profile) => counter.calibrated_text(&text, &profile)?,
             None => counter.text(&text)?,

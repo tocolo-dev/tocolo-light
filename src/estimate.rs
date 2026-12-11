@@ -94,15 +94,21 @@ impl SampledCount {
     }
 }
 
-/// Result returned by [`Counter::check_context_sampled`], combining the sampled/exact count
-/// with the verified [`ContextCheck`].
+/// Result returned by [`Counter::check_context_sampled`] and
+/// [`Counter::check_context_sampled_provisional`], combining the sampled/exact count
+/// with the [`ContextCheck`] and whether the verdict is provisional.
 #[non_exhaustive]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SampledContextCheck {
-    /// Sampled count (or exact count when escalated near the context window boundary).
+    /// Sampled count (or full count when escalated to establish a hard budget verdict).
     pub estimate: SampledCount,
     /// Context-window check evaluated against the model's limits (or caller override).
     pub context: ContextCheck,
+    /// True when the verdict depends on an unproven statistical sample or a non-exact
+    /// (`Quality::Estimate`) tokenizer backend; false only when proven by exact counting
+    /// or an exact mathematical upper/lower bound.
+    #[serde(default)]
+    pub provisional: bool,
 }
 
 #[inline(always)]
@@ -753,14 +759,20 @@ impl Counter {
         }
     }
 
-    /// Two-stage confidence-bounded context check for large texts.
+    /// Hard context-window gate with O(1) proven short-circuits and automatic full-count escalation.
     ///
-    /// Evaluates [`Counter::estimate_sampled`] first and checks conservative ~3.9σ safety bounds
-    /// (`>= 1%` guard band) against `limits` (or the model's catalog limits). When the text is
-    /// clearly inside or clearly beyond the context window, returns immediately at sampling speed;
-    /// when the text sits inside the narrow uncertainty band near the limit, automatically
-    /// escalates to exact counting (`estimate.exact_fallback == true`) so callers pushing context
-    /// limits never suffer silent overflows.
+    /// Returns a definitive `fits` verdict without full-document counting **only** when the
+    /// result is mathematically proven (no input/context limit configured, `reserved_output`
+    /// alone already exceeds a limit, or `bytes_upper_bound_tokens()` proves `text.len() <= limit`).
+    /// Whenever unread bytes could still contain a localized high-density region (such as an
+    /// embedded Base64 blob) that flips the budget decision, escalates automatically to full
+    /// counting (`estimate.exact_fallback == true`) so callers never suffer silent overflows.
+    ///
+    /// `provisional` is `false` when the admission verdict (`context.fits`) is proven on an
+    /// exact tokenizer (either via proven byte/output bounds or full counting) and `true` when
+    /// the underlying tokenizer itself is `Quality::Estimate`. Callers who explicitly accept
+    /// statistical risk in exchange for avoiding full-document scans can call
+    /// [`Counter::check_context_sampled_provisional`].
     pub fn check_context_sampled(
         &self,
         text: &str,
@@ -768,13 +780,87 @@ impl Counter {
         limits: Option<ModelLimits>,
         options: SampleOptions,
     ) -> Result<SampledContextCheck, Error> {
+        validate_sample_options(options)?;
         let active_limits = limits.or(self.model().limits).unwrap_or_default();
+        let model_is_estimate = self.text_quality() != Quality::Exact;
+
+        // 1. No input/context cap to prove: only output reservation matters.
+        if active_limits.context_window.is_none() && active_limits.max_input_tokens.is_none() {
+            let est = self.estimate_sampled(text, options)?;
+            let context = active_limits.check(est.tokens, reserved_output)?;
+            return Ok(SampledContextCheck {
+                provisional: model_is_estimate,
+                estimate: est,
+                context,
+            });
+        }
+
+        // 2. Proven output-only overflow: even 0 input tokens already fails a limit.
+        let zero_check = active_limits.check(0, reserved_output)?;
+        if zero_check.fits == Some(false) {
+            let est = self.estimate_sampled(text, options)?;
+            let context = active_limits.check(est.tokens, reserved_output)?;
+            return Ok(SampledContextCheck {
+                provisional: model_is_estimate,
+                estimate: est,
+                context,
+            });
+        }
+
+        // 3. Proven O(1) upper bound: on byte-bounded backends (`tokens <= text.len()`),
+        //    if the raw byte length already fits with zero overflow, `fits == Some(true)`
+        //    is mathematically guaranteed regardless of unread content.
+        let byte_bound = text.len() as u64;
+        if self.bytes_upper_bound_tokens()
+            && active_limits
+                .check(byte_bound, reserved_output)
+                .is_ok_and(|c| c.fits == Some(true))
+        {
+            let est = self.estimate_sampled(text, options)?;
+            let bounded_tokens = est.tokens.min(byte_bound);
+            let context = active_limits.check(bounded_tokens, reserved_output)?;
+            return Ok(SampledContextCheck {
+                provisional: model_is_estimate,
+                estimate: est,
+                context,
+            });
+        }
+
+        // 4. Unproven without reading the full document: escalate to full counting so a hard
+        //    admission gate never approves an over-limit document with a localized dense blob.
+        let exact = self.text_tokens(text)?;
+        let context = active_limits.check(exact, reserved_output)?;
+        Ok(SampledContextCheck {
+            estimate: exact_sampled_count(self, exact, byte_bound),
+            context,
+            provisional: model_is_estimate,
+        })
+    }
+
+    /// Opt-in provisional context check backed by stratified sampling.
+    ///
+    /// Evaluates [`Counter::estimate_sampled`] first and accepts the sampled verdict whenever
+    /// conservative ~3.9σ statistical bounds (`>= 1%` guard band) stay clear of `limits`,
+    /// marking `provisional = true` whenever the result has not escalated to a full count on
+    /// an exact tokenizer. Because unread regions of a document can contain localized
+    /// high-density payloads (e.g., Base64 attachments), use [`Counter::check_context_sampled`]
+    /// for hard admission limits.
+    pub fn check_context_sampled_provisional(
+        &self,
+        text: &str,
+        reserved_output: u64,
+        limits: Option<ModelLimits>,
+        options: SampleOptions,
+    ) -> Result<SampledContextCheck, Error> {
+        let active_limits = limits.or(self.model().limits).unwrap_or_default();
+        let model_is_estimate = self.text_quality() != Quality::Exact;
         let est = self.estimate_sampled(text, options)?;
         if est.exact_fallback
             || (active_limits.context_window.is_none() && active_limits.max_input_tokens.is_none())
         {
             let context = active_limits.check(est.tokens, reserved_output)?;
             return Ok(SampledContextCheck {
+                provisional: !est.exact_fallback || model_is_estimate,
                 estimate: est,
                 context,
             });
@@ -792,10 +878,6 @@ impl Counter {
                 "input plus output reservation exceeds u64".into(),
             ));
         }
-        // Conservative ~3.9σ + minimum 1% guard band before trusting a sampled fit/overflow verdict.
-        // Never trust an all-zero or anomalously sparse (< 0.05 tok/byte, e.g., whitespace/padding)
-        // sample when the raw byte length could still exceed the context limit if unsampled regions
-        // contain dense text (catches sparse WordPiece whitespace and BPE space-padded bursts).
         let sparse_sample = !text.is_empty()
             && (est.tokens == 0 || est.tokens.saturating_mul(20) < text.len() as u64);
         if sparse_sample {
@@ -813,11 +895,13 @@ impl Counter {
                 return Ok(SampledContextCheck {
                     estimate: exact_sampled_count(self, exact, text.len() as u64),
                     context,
+                    provisional: model_is_estimate,
                 });
             }
             if est.tokens == 0 {
                 let context = active_limits.check(0, reserved_output)?;
                 return Ok(SampledContextCheck {
+                    provisional: true,
                     estimate: est,
                     context,
                 });
@@ -832,17 +916,18 @@ impl Counter {
             {
                 let context = active_limits.check(est.tokens, reserved_output)?;
                 return Ok(SampledContextCheck {
+                    provisional: true,
                     estimate: est,
                     context,
                 });
             }
         }
-        // Near the context-window boundary: escalate to exact counting for 0.00% error.
         let exact = self.text_tokens(text)?;
         let context = active_limits.check(exact, reserved_output)?;
         Ok(SampledContextCheck {
             estimate: exact_sampled_count(self, exact, text.len() as u64),
             context,
+            provisional: model_is_estimate,
         })
     }
 }

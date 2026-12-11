@@ -32,7 +32,7 @@
   <text x="242" y="115.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.8" fill="#1f2328">• 100% pure-Rust engines (16 families, 0 CMake): BPE, Metaspace, WordPiece,</text>
   <text x="249" y="129.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.8" fill="#1f2328">Unigram Viterbi, SentencePiece, Tekken, Claude DFA, Gemini 4, Grok, Inkling</text>
   <text x="242" y="144.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.8" fill="#1f2328">• Explicit Quality (exact / formula / estimate) &amp; SHA-256 pinned artifacts</text>
-  <text x="242" y="158.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.8" fill="#1f2328">• Core-adaptive intra-doc parallelism + O(N) streaming &amp; exact token_spans</text>
+  <text x="242" y="158.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.8" fill="#1f2328">• Core-adaptive intra-doc parallelism + incremental streaming &amp; exact spans</text>
   <rect x="230" y="190" width="386" height="104" rx="10" fill="#dafbe1" stroke="#4ac26b" stroke-width="1.5"/>
   <rect x="242" y="202" width="54" height="18" rx="4" fill="#0a6c55"/>
   <text x="269" y="214.5" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9" font-weight="700" fill="#ffffff">PATH 2</text>
@@ -41,7 +41,7 @@
   <text x="242" y="235.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.8" fill="#1f2328">• Jittered binary-tree stratified windows + 32-byte context halo (all engines)</text>
   <text x="242" y="249.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.8" fill="#1f2328">• estimate_file_sampled reads multi-GB disk files via pread (~1 MB RAM)</text>
   <text x="242" y="264.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.8" fill="#1f2328">• Calibrated 95% confidence bounds (lower_bound_95 / upper_bound_95)</text>
-  <text x="242" y="278.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.8" fill="#1f2328">• check_context_sampled auto-escalates to Path 1 only near the limit</text>
+  <text x="242" y="278.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.8" fill="#1f2328">• Hard budget gates prove bounds or escalate; opt-in provisional risk mode</text>
   <path d="M 616 126 C 632 126, 630 140, 644 140" fill="none" stroke="#0969da" stroke-width="2" marker-end="url(#arrow-blue)"/>
   <path d="M 616 242 C 632 242, 630 232, 644 232" fill="none" stroke="#0a6c55" stroke-width="2" marker-end="url(#arrow-teal)"/>
   <rect x="648" y="70" width="192" height="224" rx="10" fill="#f6f8fa" stroke="#d0d7de"/>

@@ -131,6 +131,7 @@ class SampleEstimate(TypedDict):
 class ContextSampleCheck(TypedDict):
     estimate: SampleEstimate
     context: ContextCheck
+    provisional: bool
 
 SampledContextCheck: TypeAlias = ContextSampleCheck
 
@@ -316,6 +317,7 @@ class Counter:
         reserved_output: int = ...,
         *,
         limits: Mapping[str, Any] | None = ...,
+        provisional: bool = ...,
         max_relative_error: float = ...,
         window_bytes: int = ...,
         min_strata: int = ...,

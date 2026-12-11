@@ -19,6 +19,8 @@ pub struct GeminiRequest {
     tools: Vec<Tool>,
     #[serde(default, alias = "generation_config")]
     generation_config: Option<Generation>,
+    #[serde(default, alias = "cached_content")]
+    cached_content: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -176,15 +178,16 @@ fn value_strings<'a>(v: &'a Value, out: &mut Vec<&'a str>) {
 }
 
 impl Schema {
+    // Matches `google/genai/local_tokenizer.py@d4c3c9ef`: `title` and
+    // `property_ordering` are accepted on the schema object for serde
+    // compatibility but are NOT added to the SDK's counted string list.
     fn strings<'a>(&'a self, out: &mut Vec<&'a str>) {
-        out.extend(self.title.as_deref());
         out.extend(self.format.as_deref());
         out.extend(self.description.as_deref());
         for v in &self.values {
             value_strings(v, out);
         }
         out.extend(self.required.iter().map(String::as_str));
-        out.extend(self.property_ordering.iter().map(String::as_str));
         if let Some(s) = &self.items {
             s.strings(out);
         }
@@ -205,7 +208,7 @@ pub(crate) fn json_schema_strings<'a>(schema: &'a Value, out: &mut Vec<&'a str>)
     let Some(obj) = schema.as_object() else {
         return;
     };
-    for key in ["title", "format", "description"] {
+    for key in ["format", "description"] {
         if let Some(s) = obj.get(key).and_then(Value::as_str) {
             out.push(s);
         }
@@ -215,11 +218,9 @@ pub(crate) fn json_schema_strings<'a>(schema: &'a Value, out: &mut Vec<&'a str>)
             value_strings(v, out);
         }
     }
-    for key in ["required", "propertyOrdering", "property_ordering"] {
-        if let Some(arr) = obj.get(key).and_then(Value::as_array) {
-            for s in arr.iter().filter_map(Value::as_str) {
-                out.push(s);
-            }
+    if let Some(arr) = obj.get("required").and_then(Value::as_array) {
+        for s in arr.iter().filter_map(Value::as_str) {
+            out.push(s);
         }
     }
     if let Some(items) = obj.get("items") {
@@ -347,8 +348,23 @@ fn decode_inline_blob(
 }
 
 impl GeminiRequest {
+    fn reject_remote_context(&self) -> Result<(), Error> {
+        if self
+            .cached_content
+            .as_deref()
+            .is_some_and(|s| !s.trim().is_empty())
+        {
+            return Err(Error::Unsupported(
+                "Gemini cachedContent references server-side cached context that cannot be counted offline"
+                    .into(),
+            ));
+        }
+        Ok(())
+    }
+
     /// Convert this Google Gemini `generateContent` payload into a canonical [`Request`].
     pub fn to_canonical(&self) -> Result<Request, Error> {
+        self.reject_remote_context()?;
         if self.contents.is_empty() {
             return Err(Error::Invalid("empty contents".into()));
         }
@@ -413,7 +429,7 @@ impl GeminiRequest {
                     )?);
                     recognized = true;
                 }
-                if part.file_data.is_some() {
+                if part.file_data.as_ref().is_some_and(|v| !v.is_null()) {
                     return Err(Error::Unsupported(
                         "Gemini fileData URIs cannot be fetched offline; pass inlineData bytes"
                             .into(),
@@ -652,6 +668,7 @@ impl Counter {
                 self.model.id
             )));
         }
+        request.reject_remote_context()?;
         if self.model.backend == Backend::Reference
             && self.model.artifact.is_some()
             && matches!(self.engine.as_ref(), crate::Engine::Bpe(_))
@@ -707,7 +724,7 @@ impl Counter {
                             .into(),
                     );
                 }
-                if part.file_data.is_some() {
+                if part.file_data.as_ref().is_some_and(|v| !v.is_null()) {
                     return Err(Error::Unsupported(
                         "Gemini fileData URIs cannot be fetched offline; pass inlineData bytes"
                             .into(),

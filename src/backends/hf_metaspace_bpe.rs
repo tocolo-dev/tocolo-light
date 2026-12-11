@@ -548,7 +548,9 @@ impl MetaspaceBpe {
 
         // 4. Single-char vocab lookup + optional <0xXX> byte fallback table.
         if parsed.model.vocab.values().any(|&id| id == NONE) {
-            return Ok(None);
+            return Err(Error::Artifact(
+                "tokenizer vocabulary ID u32::MAX is reserved".into(),
+            ));
         }
         let mut ascii_ids = [NONE; 128];
         let mut char_ids = FxHashMap::default();
@@ -565,29 +567,39 @@ impl MetaspaceBpe {
             }
         }
 
-        let byte_fallback_ids = if parsed.model.byte_fallback.unwrap_or(false) {
-            let mut ids = [NONE; 256];
-            for (b, slot) in ids.iter_mut().enumerate() {
-                let key = format!("<0x{b:02X}>");
-                if let Some(&id) = parsed.model.vocab.get(&key) {
-                    *slot = id;
-                } else if b == 0xC0 || b == 0xC1 || b >= 0xF5 {
-                    // Bytes 0xC0, 0xC1, and 0xF5..=0xFF can never appear in valid UTF-8 (`&str`).
-                    *slot = NONE;
-                } else {
-                    return Ok(None);
-                }
-            }
-            Some(ids)
-        } else {
-            None
-        };
         let unk_token_str = parsed.model.unk_token.as_deref().filter(|s| !s.is_empty());
         let unk_id = unk_token_str.and_then(|u| parsed.model.vocab.get(u).copied());
         if unk_token_str.is_some() && unk_id.is_none() {
             return Ok(None);
         }
         let fuse_unk = parsed.model.fuse_unk.unwrap_or(false);
+
+        let byte_fallback_ids = if parsed.model.byte_fallback.unwrap_or(false) {
+            let mut ids = [NONE; 256];
+            let mut any_present = false;
+            let mut all_valid_utf8_present = true;
+            for (b, slot) in ids.iter_mut().enumerate() {
+                let key = format!("<0x{b:02X}>");
+                if let Some(&id) = parsed.model.vocab.get(&key) {
+                    *slot = id;
+                    any_present = true;
+                } else if b != 0xC0 && b != 0xC1 && b < 0xF5 {
+                    // Bytes 0xC0, 0xC1, and 0xF5..=0xFF can never appear in valid UTF-8 (`&str`).
+                    all_valid_utf8_present = false;
+                }
+            }
+            // Match Hugging Face `tokenizers` BPE semantics: if `<0xXX>` pieces are
+            // absent (e.g. `nvidia/parakeet-tdt-0.6b-v3` declares `byte_fallback: true`
+            // with zero `<0xXX>` pieces and `unk_token: "<unk>"`), missing byte pieces
+            // fall through to `unk_token`. Decline only if byte fallback is incomplete
+            // AND there is no `unk_token` to fall through to.
+            if !all_valid_utf8_present && unk_id.is_none() {
+                return Ok(None);
+            }
+            any_present.then_some(ids)
+        } else {
+            None
+        };
 
         // 5. Build MergeTable and compute exact zero-crossing ▁ and \n boundary flags.
         let mut merge_entries = Vec::with_capacity(parsed.model.merges.len());
@@ -617,9 +629,10 @@ impl MetaspaceBpe {
                     if &cbytes[pos..pos + 3] == SP_BYTES {
                         if pos < 3 || &cbytes[pos - 3..pos] != SP_BYTES {
                             sp_cross_prev[cbytes[pos - 1] as usize] = true;
-                            if byte_fallback_ids.is_some()
+                            if let Some(ref bf) = byte_fallback_ids
                                 && pos >= 6
                                 && let Some(fb) = decode_byte_fallback(&cbytes[pos - 6..pos])
+                                && bf[fb as usize] != NONE
                             {
                                 sp_cross_prev[fb as usize] = true;
                             }
@@ -637,7 +650,9 @@ impl MetaspaceBpe {
             }
             if nl_isolated
                 && ((cbytes.contains(&b'\n') && cbytes.iter().any(|&b| b != b'\n'))
-                    || (byte_fallback_ids.is_some()
+                    || (byte_fallback_ids
+                        .as_ref()
+                        .is_some_and(|bf| bf[b'\n' as usize] != NONE)
                         && concat.contains("<0x0A>")
                         && !concat.replace("<0x0A>", "").is_empty()))
             {
@@ -652,8 +667,11 @@ impl MetaspaceBpe {
         if !char_ids.contains_key(&'▁') {
             sp_cross_prev = [true; 256];
         }
-        let nl_safe_split =
-            nl_isolated && (ascii_ids[b'\n' as usize] != NONE || byte_fallback_ids.is_some());
+        let nl_safe_split = nl_isolated
+            && (ascii_ids[b'\n' as usize] != NONE
+                || byte_fallback_ids
+                    .as_ref()
+                    .is_some_and(|bf| bf[b'\n' as usize] != NONE));
         let simple_replace_space = can_stream_norm
             && matches!(
                 pre_tok,
@@ -770,11 +788,13 @@ impl MetaspaceBpe {
         let mut tokens = 0u64;
         let mut cut = text.len();
         let mut hit = false;
+        let mut aborted = false;
         let step_plain = |seg_start: usize,
                           seg_end: usize,
                           tokens: &mut u64,
                           cut: &mut usize,
-                          hit: &mut bool|
+                          hit: &mut bool,
+                          aborted: &mut bool|
          -> bool {
             let mut cont = true;
             visit_special_runs(
@@ -800,9 +820,8 @@ impl MetaspaceBpe {
                                 .unwrap_or(usize::MAX)
                                 .max(4096);
                             if e - s > max_eager {
-                                *hit = true;
+                                *aborted = true;
                                 cont = false;
-                                *cut = base + s;
                                 return false;
                             }
                             let ct = self.count_raw_chunk(&text[base + s..base + e]);
@@ -826,7 +845,8 @@ impl MetaspaceBpe {
                             seg_end: usize,
                             tokens: &mut u64,
                             cut: &mut usize,
-                            hit: &mut bool|
+                            hit: &mut bool,
+                            aborted: &mut bool|
          -> bool {
             if let Some(norm_non_sp) = &self.added_norm_non_space {
                 let mut cont = true;
@@ -842,13 +862,13 @@ impl MetaspaceBpe {
                             false
                         }
                     } else {
-                        cont = step_plain(seg_start + s, seg_start + e, tokens, cut, hit);
+                        cont = step_plain(seg_start + s, seg_start + e, tokens, cut, hit, aborted);
                         cont
                     }
                 });
                 cont
             } else {
-                step_plain(seg_start, seg_end, tokens, cut, hit)
+                step_plain(seg_start, seg_end, tokens, cut, hit, aborted)
             }
         };
         if let Some(raw) = &self.added_raw {
@@ -863,11 +883,14 @@ impl MetaspaceBpe {
                         false
                     }
                 } else {
-                    step_segment(start, end, &mut tokens, &mut cut, &mut hit)
+                    step_segment(start, end, &mut tokens, &mut cut, &mut hit, &mut aborted)
                 }
             });
         } else {
-            step_segment(0, text.len(), &mut tokens, &mut cut, &mut hit);
+            step_segment(0, text.len(), &mut tokens, &mut cut, &mut hit, &mut aborted);
+        }
+        if aborted {
+            return None;
         }
         Some(if hit {
             (cut, None)
@@ -1024,6 +1047,7 @@ impl MetaspaceBpe {
             } else {
                 self.char_ids.get(&norm_ch).copied()
             };
+            let mut buf = [0u8; 4];
             if let Some(id) = direct {
                 prev_unk = false;
                 push(
@@ -1036,10 +1060,13 @@ impl MetaspaceBpe {
                     s,
                     e,
                 );
-            } else if let Some(ref bf) = self.byte_fallback_ids {
-                prev_unk = false;
-                let mut buf = [0u8; 4];
+            } else if let Some((bf, enc)) = self.byte_fallback_ids.as_ref().and_then(|bf| {
                 let enc = norm_ch.encode_utf8(&mut buf).as_bytes();
+                enc.iter()
+                    .all(|&b| bf[b as usize] != NONE)
+                    .then_some((bf, enc))
+            }) {
+                prev_unk = false;
                 if enc.len() == e - s {
                     for (bi, &b) in enc.iter().enumerate() {
                         push(
@@ -1572,13 +1599,18 @@ impl MetaspaceBpe {
             } else {
                 self.char_ids.get(&ch).copied()
             };
+            let mut buf = [0u8; 4];
             if let Some(id) = direct {
                 prev_unk = false;
                 push_sym(&mut small, &mut len, &mut overflow, id);
-            } else if let Some(ref bf) = self.byte_fallback_ids {
+            } else if let Some((bf, enc)) = self.byte_fallback_ids.as_ref().and_then(|bf| {
+                let enc = ch.encode_utf8(&mut buf).as_bytes();
+                enc.iter()
+                    .all(|&b| bf[b as usize] != NONE)
+                    .then_some((bf, enc))
+            }) {
                 prev_unk = false;
-                let mut buf = [0u8; 4];
-                for &b in ch.encode_utf8(&mut buf).as_bytes() {
+                for &b in enc {
                     push_sym(&mut small, &mut len, &mut overflow, bf[b as usize]);
                 }
             } else if let Some(unk) = self.unk_id {

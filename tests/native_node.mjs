@@ -6,7 +6,7 @@ import { createRequire } from 'node:module';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 // Resolve the installed package from the caller's clean consumer directory.
 const require = createRequire(resolve('package.json'));
-const { Counter, CounterPool, models, modelInfo, artifacts, compareText, compareRequest } = await import(pathToFileURL(require.resolve('lexcount-native')));
+const { Counter, CounterPool, StreamCounter, models, modelInfo, artifacts, compareText, compareRequest } = await import(pathToFileURL(require.resolve('lexcount-native')));
 const { cacheStatus, installTokenizer, verifyCache, pruneCache, importBundle } = await import(pathToFileURL(require.resolve('lexcount-native/cache')));
 const c = new Counter('gpt-4o', { exactText: true });
 for (const text of ['', 'hello world', 'a\0b', '🧪 فارسی']) {
@@ -109,7 +109,6 @@ if (process.env.LEXCOUNT_TEST_CACHE) {
     argon.close();
   }
 }
-console.log('Node native binding passed');
 
 const responses = new Counter('gpt-6.1-sol');
 assert.equal(responses.userMessage('hello world').tokens, 8);
@@ -378,7 +377,6 @@ try {
 }
 
 // Deep Audit Wave 4 regressions: Symbol.dispose fallback, StreamCounter guard, bare str rejection, null options.
-const { StreamCounter } = await import('../bindings/node/index.js');
 const disposeSym = typeof Symbol.dispose === 'symbol' ? Symbol.dispose : Symbol.for('Symbol.dispose');
 assert.equal(typeof Counter.prototype[disposeSym], 'function');
 assert.equal(typeof StreamCounter.prototype[disposeSym], 'function');
@@ -392,7 +390,11 @@ try {
   assert.throws(() => w4c.planBatchWithCosts('1234', [1, 2, 3, 4], 1000, { max_tokens: 100, max_items: 10 }), TypeError);
   assert.throws(() => w4c.countRequestsBatch('nope'), TypeError);
   assert.throws(() => w4c.trimRequestsBatch('nope', { maxTokens: 100 }), TypeError);
+  const hardGate = w4c.checkContextSampled('hello world', 0, { limits: { context_window: 10 } });
+  assert.equal(hardGate.provisional, false);
+  assert.equal(hardGate.context.fits, true);
 } finally {
   w4c[disposeSym]();
 }
 assert.throws(() => w4c.text('after dispose'), /closed/);
+console.log('Node native binding passed');

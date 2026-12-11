@@ -158,10 +158,9 @@ impl Counter {
     /// Find a UTF-8 prefix that fits `budget` and whose next character boundary does
     /// not, returning the prefix with its exact independently counted token cost.
     ///
-    /// The search extrapolates the observed bytes-per-token ratio until it brackets the
-    /// boundary, then interpolates on token counts. Bisection is interleaved whenever an
-    /// interpolated probe fails to halve the bracket, so worst-case probes stay
-    /// logarithmic while typical text needs a handful of counts instead of ~15.
+    /// Preserves the invariant `fits(text, budget) ==> truncate(text, budget) == text`
+    /// even on tokenizers whose prefix counts can drop as a word grows (WordPiece,
+    /// Unigram, normalization, or multi-byte UTF-8 sequences).
     fn fitting_prefix_counted<'a>(
         &self,
         text: &'a str,
@@ -174,11 +173,31 @@ impl Counter {
         let (mut low, mut low_tokens) = (0usize, 0u64);
         let mut high_bound: Option<(usize, u64)> = None;
 
-        // On byte-level BPE engines, scan once until the budget is crossed to jump straight
-        // to the exact cut (turning truncate & chunk_with from ~6 probes into 1-2 counts).
-        if budget > 0
-            && let Some((hint, exact_whole)) = self.budget_prefix_hint(text, budget)
-        {
+        // Extend a mid-word byte offset to the next ASCII whitespace boundary (within 128 B)
+        // so non-monotonic mid-word splits (e.g. `"hel"` -> 2 tokens vs `"hello"` -> 1 token)
+        // do not prematurely cut inside a fitting word.
+        let word_end_after = |pos: usize, limit: usize| -> Option<usize> {
+            let bytes = text.as_bytes();
+            if pos == 0 || pos >= limit || bytes[pos - 1].is_ascii_whitespace() {
+                return None;
+            }
+            let cap = pos.saturating_add(128).min(limit);
+            let mut end = pos;
+            while end < cap && !bytes[end].is_ascii_whitespace() {
+                end += 1;
+            }
+            let end = text.ceil_char_boundary(end.min(limit));
+            (end > pos && end < limit).then_some(end)
+        };
+
+        // On hint-capable engines (BPE, HfBpe, MetaspaceBpe, WordPiece, SentencePiece), scan
+        // complete independent pieces once until the budget is crossed (avoiding tail scans).
+        let hint_res = if budget > 0 {
+            self.budget_prefix_hint(text, budget)
+        } else {
+            None
+        };
+        if let Some((hint, exact_whole)) = hint_res {
             if let Some(whole_tokens) = exact_whole {
                 return Ok((&text[..hint], whole_tokens));
             }
@@ -192,26 +211,66 @@ impl Counter {
                     let next_char = text.ceil_char_boundary(h + 1);
                     let nt = self.text_tokens(&text[..next_char])?;
                     if nt > budget {
-                        return Ok((&text[..h], ht));
-                    }
-                    if next_char == len {
+                        // Before accepting `h`, check whether completing the word after `h` drops
+                        // back within budget (non-monotonic subword merge).
+                        if let Some(we) = word_end_after(next_char, len) {
+                            let wt = self.text_tokens(&text[..we])?;
+                            if wt <= budget {
+                                (low, low_tokens) = (we, wt);
+                            } else {
+                                return Ok((&text[..h], ht));
+                            }
+                        } else {
+                            return Ok((&text[..h], ht));
+                        }
+                    } else if next_char == len {
                         return Ok((text, nt));
+                    } else {
+                        (low, low_tokens) = (next_char, nt);
                     }
-                    (low, low_tokens) = (next_char, nt);
                 } else {
                     high_bound = Some((h, ht));
                 }
             } else {
+                // First piece crossed `budget` (or hint could not advance); verify whole-input
+                // invariant before narrowing inside the first piece.
+                if len
+                    <= usize::try_from(budget.saturating_mul(32))
+                        .unwrap_or(usize::MAX)
+                        .max(4096)
+                {
+                    let whole = self.text_tokens(text)?;
+                    if whole <= budget {
+                        return Ok((text, whole));
+                    }
+                }
                 let first = text.ceil_char_boundary(1);
                 let ft = self.text_tokens(&text[..first])?;
-                if ft > budget {
+                if ft <= budget {
+                    if first == len {
+                        return Ok((text, ft));
+                    }
+                    (low, low_tokens) = (first, ft);
+                } else if let Some(we) = word_end_after(first, len) {
+                    let wt = self.text_tokens(&text[..we])?;
+                    if wt <= budget {
+                        (low, low_tokens) = (we, wt);
+                    } else {
+                        return Ok(("", 0));
+                    }
+                } else {
                     return Ok(("", 0));
                 }
-                if first == len {
-                    return Ok((text, ft));
-                }
-                (low, low_tokens) = (first, ft);
             }
+        } else {
+            // General fallback (WordPiece with ws-added tokens, Unigram, Claude, HF fallback, or
+            // budget == 0): always verify the whole-input invariant first so `fits(s, b)` implies
+            // `truncate(s, b) == s` regardless of non-monotonic word/UNK merges.
+            let whole = self.text_tokens(text)?;
+            if whole <= budget {
+                return Ok((text, whole));
+            }
+            high_bound = None;
         }
 
         let (mut high, mut high_tokens) = if let Some(hb) = high_bound {
@@ -228,6 +287,15 @@ impl Counter {
             loop {
                 let tokens = self.text_tokens(&text[..probe])?;
                 if tokens > budget {
+                    if let Some(we) = word_end_after(probe, len) {
+                        let wt = self.text_tokens(&text[..we])?;
+                        if wt <= budget {
+                            (low, low_tokens) = (we, wt);
+                            probe =
+                                text.ceil_char_boundary(we.saturating_add(32).clamp(low + 1, len));
+                            continue;
+                        }
+                    }
                     break (probe, tokens);
                 }
                 (low, low_tokens) = (probe, tokens);
@@ -269,7 +337,17 @@ impl Counter {
             if tokens <= budget {
                 (low, low_tokens) = (mid, tokens);
             } else {
-                (high, high_tokens) = (mid, tokens);
+                let mut extended = false;
+                if let Some(we) = word_end_after(mid, high) {
+                    let wt = self.text_tokens(&text[..we])?;
+                    if wt <= budget {
+                        (low, low_tokens) = (we, wt);
+                        extended = true;
+                    }
+                }
+                if !extended {
+                    (high, high_tokens) = (mid, tokens);
+                }
             }
             bisect_next = !bisect_next && (high - low) * 2 > width;
         }

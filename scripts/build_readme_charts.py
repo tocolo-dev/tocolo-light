@@ -182,7 +182,7 @@ def build_architecture(theme_name: str) -> str:
         (242, "• 100% pure-Rust engines (16 families, 0 CMake): BPE, Metaspace, WordPiece,"),
         (249, "Unigram Viterbi, SentencePiece, Tekken, Claude DFA, Gemini 4, Grok, Inkling"),
         (242, "• Explicit Quality (exact / formula / estimate) &amp; SHA-256 pinned artifacts"),
-        (242, "• Core-adaptive intra-doc parallelism + O(N) streaming &amp; exact token_spans"),
+        (242, "• Core-adaptive intra-doc parallelism + incremental streaming &amp; exact spans"),
     ]
     for idx, (lx_pos, line) in enumerate(p1_lines):
         out.append(
@@ -207,7 +207,7 @@ def build_architecture(theme_name: str) -> str:
         "• Jittered binary-tree stratified windows + 32-byte context halo (all engines)",
         "• estimate_file_sampled reads multi-GB disk files via pread (~1 MB RAM)",
         "• Calibrated 95% confidence bounds (lower_bound_95 / upper_bound_95)",
-        "• check_context_sampled auto-escalates to Path 1 only near the limit",
+        "• Hard budget gates prove bounds or escalate; opt-in provisional risk mode",
     ]
     for idx, line in enumerate(p2_lines):
         out.append(

@@ -59,6 +59,8 @@ pub struct DirCountReport {
     pub budget: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub budget_fits: Option<bool>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub budget_provisional: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub warnings: Vec<String>,
     pub files: Vec<FileTokenRow>,
@@ -77,6 +79,7 @@ pub struct CountDirOptions<'a> {
     pub max_file_bytes: u64,
     pub top: usize,
     pub budget: Option<u64>,
+    pub provisional_budget: bool,
     pub price_sheet: Option<&'a PriceSheet>,
     pub sampled: Option<lexcount::SampleOptions>,
 }
@@ -974,21 +977,35 @@ pub fn run_count_dir(
     }
 
     let mut agg_hw = sum_hw_sq.sqrt().ceil() as u64;
-    // Mirror `Counter::check_context_sampled`: escalate sampled files to exact counts whenever
-    // `budget` sits inside a conservative ~3.9-sigma + 1% floor guard band, or when any sampled
-    // file looks suspiciously sparse (e.g. mostly whitespace with a hidden dense payload).
+    let exact_only_tokens: u64 = rows
+        .iter()
+        .filter(|r| !r.4)
+        .fold(0u64, |acc, r| acc.saturating_add(r.3));
     let guard_band = agg_hw
         .saturating_mul(2)
         .max(((total_tokens as f64) * 0.01).ceil() as u64);
     let has_sparse_sampled = rows
         .iter()
         .any(|row| row.4 && (row.3 == 0 || row.3.saturating_mul(20) < row.2));
-    if any_sampled
-        && let Some(b) = opts.budget
-        && ((total_tokens.saturating_sub(guard_band) <= b
-            && total_tokens.saturating_add(guard_band) >= b)
-            || (has_sparse_sampled && total_bytes > b))
+    // Hard `--budget` gate: only trust a sampled verdict without escalating when mathematically
+    // proven (`bytes_upper_bound_tokens() && total_bytes <= b` or exact files alone exceed `b`),
+    // unless the caller explicitly opted into `--provisional-budget`.
+    let needs_escalation = if let Some(b) = opts.budget
+        && any_sampled
     {
+        if opts.provisional_budget {
+            (total_tokens.saturating_sub(guard_band) <= b
+                && total_tokens.saturating_add(guard_band) >= b)
+                || (has_sparse_sampled && total_bytes > b)
+        } else {
+            let proven_fit = counter.bytes_upper_bound_tokens() && total_bytes <= b;
+            let proven_over = exact_only_tokens > b;
+            !proven_fit && !proven_over
+        }
+    } else {
+        false
+    };
+    if needs_escalation {
         let mut exact_total = 0u64;
         let mut exact_bytes = 0u64;
         let mut residual_hw_sq = 0.0f64;
@@ -1031,6 +1048,10 @@ pub fn run_count_dir(
     rows.sort_by(|a, b| b.3.cmp(&a.3).then_with(|| a.1.cmp(&b.1)));
 
     let files_counted = rows.len();
+    let post_exact_only_tokens: u64 = rows
+        .iter()
+        .filter(|r| !r.4)
+        .fold(0u64, |acc, r| acc.saturating_add(r.3));
     let limit = if opts.top == 0 {
         rows.len()
     } else {
@@ -1073,7 +1094,30 @@ pub fn run_count_dir(
             opts.price_sheet,
         )
         .ok();
-    let budget_fits = opts.budget.map(|b| total_tokens <= b);
+    let (budget_fits, budget_provisional) = match opts.budget {
+        None => (None, false),
+        Some(b) if !any_sampled => (
+            Some(total_tokens <= b),
+            counter.text_quality() != lexcount::Quality::Exact,
+        ),
+        Some(b) if opts.provisional_budget => (Some(total_tokens <= b), true),
+        Some(b) => {
+            if counter.bytes_upper_bound_tokens() && total_bytes <= b {
+                (
+                    Some(true),
+                    counter.text_quality() != lexcount::Quality::Exact,
+                )
+            } else if post_exact_only_tokens > b {
+                (
+                    Some(false),
+                    counter.text_quality() != lexcount::Quality::Exact,
+                )
+            } else {
+                // Sampled files exceeded MAX_ESCALATION_FILE_BYTES and could not prove the budget.
+                (None, true)
+            }
+        }
+    };
 
     Ok(DirCountReport {
         model: counter.model().id.clone(),
@@ -1092,6 +1136,7 @@ pub fn run_count_dir(
         estimated_cost,
         budget: opts.budget,
         budget_fits,
+        budget_provisional,
         warnings: walk_stats.warnings,
         files,
     })

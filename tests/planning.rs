@@ -710,8 +710,11 @@ fn catalog_multimodal_rules_and_tiered_bundled_pricing() {
     assert!(gemma.image(2048, 2048, Detail::High).unwrap().tokens <= 562);
     assert!(gemma.image(2048, 2048, Detail::Original).unwrap().tokens <= 1122);
 
+    // Qwen3-VL uses 32px merged grid (patch_size=16, merge_size=2); Qwen3-Omni uses 28px.
     let qwen_vl = Counter::new("qwen3-vl-plus", Options::default()).unwrap();
-    assert_eq!(qwen_vl.image(280, 280, Detail::Auto).unwrap().tokens, 102);
+    assert_eq!(qwen_vl.image(280, 280, Detail::Auto).unwrap().tokens, 83);
+    let qwen_omni = Counter::new("qwen3-omni-flash", Options::default()).unwrap();
+    assert_eq!(qwen_omni.image(280, 280, Detail::Auto).unwrap().tokens, 102);
 
     // Qwen3.5/3.8/4 verified Qwen2VLImageProcessorFast (patch_size=16, merge_size=2 -> 32px stride)
     let qwen35 = Counter::new("Qwen/Qwen3.5-27B", Options::default()).unwrap();
@@ -1184,9 +1187,25 @@ The quick brown fox jumps over the lazy dog while benchmarking tokenization thro
         exact
     );
 
-    // check_context_sampled: fast-path when safely under/over limit; automatic exact escalation
-    // when pushing right against the context limit.
-    let safe_fit = gpt
+    // check_context_sampled: hard budget gate short-circuits only on proven bounds (byte-length
+    // upper bound or output-only overflow) and escalates to full counting otherwise.
+    let proven_fit = gpt
+        .check_context_sampled(
+            &large,
+            0,
+            Some(lexcount::ModelLimits {
+                context_window: Some(large.len() as u64 + 10_000),
+                ..Default::default()
+            }),
+            SampleOptions::default(),
+        )
+        .unwrap();
+    assert!(!proven_fit.estimate.exact_fallback);
+    assert!(!proven_fit.provisional);
+    assert_eq!(proven_fit.context.fits, Some(true));
+
+    // When limit < byte_len, hard gate escalates to full counting rather than trusting samples.
+    let escalated_fit = gpt
         .check_context_sampled(
             &large,
             0,
@@ -1197,11 +1216,29 @@ The quick brown fox jumps over the lazy dog while benchmarking tokenization thro
             SampleOptions::default(),
         )
         .unwrap();
-    assert!(!safe_fit.estimate.exact_fallback);
-    assert_eq!(safe_fit.context.fits, Some(true));
+    assert!(escalated_fit.estimate.exact_fallback);
+    assert!(!escalated_fit.provisional);
+    assert_eq!(escalated_fit.estimate.tokens, exact);
+    assert_eq!(escalated_fit.context.fits, Some(true));
 
-    let safe_over = gpt
-        .check_context_sampled(
+    // Explicit opt-in provisional statistical gate fast-paths when safely under/over limit.
+    let prov_fit = gpt
+        .check_context_sampled_provisional(
+            &large,
+            0,
+            Some(lexcount::ModelLimits {
+                context_window: Some(exact + 100_000),
+                ..Default::default()
+            }),
+            SampleOptions::default(),
+        )
+        .unwrap();
+    assert!(!prov_fit.estimate.exact_fallback);
+    assert!(prov_fit.provisional);
+    assert_eq!(prov_fit.context.fits, Some(true));
+
+    let prov_over = gpt
+        .check_context_sampled_provisional(
             &large,
             0,
             Some(lexcount::ModelLimits {
@@ -1211,8 +1248,9 @@ The quick brown fox jumps over the lazy dog while benchmarking tokenization thro
             SampleOptions::default(),
         )
         .unwrap();
-    assert!(!safe_over.estimate.exact_fallback);
-    assert_eq!(safe_over.context.fits, Some(false));
+    assert!(!prov_over.estimate.exact_fallback);
+    assert!(prov_over.provisional);
+    assert_eq!(prov_over.context.fits, Some(false));
 
     let razor_edge = gpt
         .check_context_sampled(
@@ -1229,6 +1267,7 @@ The quick brown fox jumps over the lazy dog while benchmarking tokenization thro
         razor_edge.estimate.exact_fallback,
         "limit inside uncertainty guard must escalate to exact counting"
     );
+    assert!(!razor_edge.provisional);
     assert_eq!(razor_edge.estimate.tokens, exact);
     assert_eq!(razor_edge.context.fits, Some(true));
 
@@ -1372,7 +1411,7 @@ fn wave1_regressions_stream_chunk_estimate_qwenvl32() {
         Err(lexcount::Error::Invalid(_))
     ));
 
-    // 4. QwenVl32 huge dimensions never overflow u64 or upscale thin strips over ceiling.
+    // 4. QwenVl32 huge dimensions never overflow u64, bound valid 200:1 strips, and reject >200:1.
     let qwen35 = Counter::new("Qwen/Qwen3.5-27B", Options::default()).unwrap();
     assert_eq!(
         qwen35
@@ -1381,8 +1420,15 @@ fn wave1_regressions_stream_chunk_estimate_qwenvl32() {
             .tokens,
         16_386
     );
-    assert!(qwen35.image(1_000_000, 1, Detail::Auto).unwrap().tokens <= 16_386);
-    assert!(qwen35.image(u32::MAX, 1, Detail::Auto).unwrap().tokens <= 16_386);
+    assert!(qwen35.image(200_000, 1_000, Detail::Auto).unwrap().tokens <= 16_386);
+    assert!(matches!(
+        qwen35.image(1_000_000, 1, Detail::Auto),
+        Err(lexcount::Error::Invalid(_))
+    ));
+    assert!(matches!(
+        qwen35.image(u32::MAX, 1, Detail::Auto),
+        Err(lexcount::Error::Invalid(_))
+    ));
 
     // 5. Optional cached checks: Command-A GPT-2 parallel parity and WordPiece sparse gate.
     if let Ok(cache) = std::env::var("LEXCOUNT_TEST_CACHE") {
@@ -4113,5 +4159,377 @@ fn deep_audit_waves_1_to_5_regressions() {
         batches
             .iter()
             .all(|b| b.tokens <= 1_000 && b.items.len() <= 32)
+    );
+}
+
+#[test]
+fn truncation_and_chunking_preserve_fitting_inputs_on_non_monotonic_tokenizers() {
+    use lexcount::CustomFormat;
+
+    // Synthetic WordPiece matching BERT/BGE non-monotonic behavior:
+    // "hello" -> 1 token, "hel" -> ["he", "##l"] = 2 tokens; 101 'a's -> [UNK] = 1 token.
+    let wp_json = serde_json::json!({
+        "version": "1.0",
+        "normalizer": {
+            "type": "BertNormalizer",
+            "clean_text": true,
+            "handle_chinese_chars": true,
+            "strip_accents": null,
+            "lowercase": true
+        },
+        "pre_tokenizer": { "type": "BertPreTokenizer" },
+        "model": {
+            "type": "WordPiece",
+            "unk_token": "[UNK]",
+            "continuing_subword_prefix": "##",
+            "max_input_chars_per_word": 100,
+            "vocab": {
+                "[UNK]": 0,
+                "he": 1,
+                "##l": 2,
+                "##lo": 3,
+                "##o": 4,
+                "hello": 5,
+                "world": 6,
+                "wo": 7,
+                "##r": 8,
+                "##ld": 9,
+                "verification": 10,
+                "ver": 11,
+                "##i": 12,
+                "##f": 13,
+                "##ication": 14,
+                "a": 15,
+                "##a": 16
+            }
+        }
+    })
+    .to_string();
+    let wp = Counter::from_tokenizer_bytes(
+        "synthetic-bert",
+        CustomFormat::HuggingFaceJson,
+        wp_json.as_bytes(),
+    )
+    .unwrap();
+
+    let long_unk = "a".repeat(101);
+    for s in ["hello", "world", "verification", long_unk.as_str()] {
+        assert_eq!(wp.text_tokens(s).unwrap(), 1, "expected 1 token for {s:?}");
+        assert!(wp.fits(s, 1).unwrap());
+        assert_eq!(wp.truncate(s, 1).unwrap(), s);
+        assert_eq!(wp.chunks(s, 1).unwrap(), vec![s.to_owned()]);
+    }
+    // Trailing whitespace is 0 WordPiece tokens, so "hello " is the longest 1-token prefix.
+    assert_eq!(wp.truncate("hello world", 1).unwrap(), "hello ");
+    assert_eq!(
+        wp.chunks("hello world", 1).unwrap(),
+        vec!["hello ", "world"]
+    );
+    assert_eq!(wp.truncate("hello world", 2).unwrap(), "hello world");
+    assert_eq!(wp.chunks("hello world", 2).unwrap(), vec!["hello world"]);
+
+    // Verify `fits(s, b) => truncate(s, b) == s` & single chunk across BPE, Unigram, Metaspace BPE.
+    let gpt = Counter::new("gpt-4o", Options::default()).unwrap();
+    for s in ["hello", "world", "verification", "café 🚀", "   leading"] {
+        let tok = gpt.text_tokens(s).unwrap();
+        assert!(gpt.fits(s, tok).unwrap());
+        assert_eq!(gpt.truncate(s, tok).unwrap(), s);
+        assert_eq!(gpt.chunks(s, tok).unwrap(), vec![s.to_owned()]);
+    }
+
+    let uni_json = serde_json::json!({
+        "version": "1.0",
+        "pre_tokenizer": { "type": "Metaspace", "replacement": "▁", "prepend_scheme": "always" },
+        "model": {
+            "type": "Unigram",
+            "unk_id": 0,
+            "vocab": [
+                ["<unk>", 0.0],
+                ["▁", -5.0],
+                ["h", -6.0],
+                ["e", -6.0],
+                ["l", -6.0],
+                ["o", -6.0],
+                ["▁hello", -1.0],
+                ["▁world", -1.0]
+            ]
+        }
+    })
+    .to_string();
+    let uni = Counter::from_tokenizer_bytes(
+        "synthetic-unigram",
+        CustomFormat::HuggingFaceJson,
+        uni_json.as_bytes(),
+    )
+    .unwrap();
+    assert_eq!(uni.text_tokens("hello").unwrap(), 1);
+    assert_eq!(uni.truncate("hello", 1).unwrap(), "hello");
+    assert_eq!(uni.chunks("hello", 1).unwrap(), vec!["hello"]);
+}
+
+#[test]
+fn sampled_context_gate_rejects_localized_dense_attachment_and_marks_provisional() {
+    // 1 MB low-density prose with one localized 8 KiB high-density Base64-like blob at offset 10,000.
+    let base = " classification".repeat(80_000);
+    let mut text = base[..1_000_000].to_string();
+    let alphabet = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut state = 41u64;
+    let mut blob = String::with_capacity(10_924);
+    for _ in 0..10_924 {
+        state = state
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        blob.push(alphabet[((state >> 58) & 63) as usize] as char);
+    }
+    text.replace_range(10_000..10_000 + blob.len(), &blob);
+
+    let gpt = Counter::new(
+        "gpt-4o",
+        Options {
+            cache: None,
+            exact_text: true,
+        },
+    )
+    .unwrap();
+    let exact = gpt.text_tokens(&text).unwrap();
+    assert!(exact > 70_000, "expected >70,000 exact tokens, got {exact}");
+
+    let hard = gpt
+        .check_context_sampled(
+            &text,
+            0,
+            Some(lexcount::ModelLimits {
+                context_window: Some(70_000),
+                ..Default::default()
+            }),
+            lexcount::SampleOptions::default(),
+        )
+        .unwrap();
+    assert!(hard.estimate.exact_fallback);
+    assert!(!hard.provisional);
+    assert_eq!(hard.estimate.tokens, exact);
+    assert_eq!(hard.context.fits, Some(false));
+
+    // Estimated models always mark `provisional: true` even when escalated to full count.
+    let claude = Counter::new("claude-opus-5-5", Options::default()).unwrap();
+    let claude_check = claude
+        .check_context_sampled(
+            "hello world",
+            0,
+            Some(lexcount::ModelLimits {
+                context_window: Some(100),
+                ..Default::default()
+            }),
+            lexcount::SampleOptions::default(),
+        )
+        .unwrap();
+    assert!(claude_check.provisional);
+    assert_eq!(claude_check.context.fits, Some(true));
+}
+
+#[test]
+fn remote_context_references_rejected_offline_and_gemini_schema_matches_sdk() {
+    let gpt = Counter::new("gpt-4o", Options::default()).unwrap();
+    for payload in [
+        r#"{"input":"Continue.","previous_response_id":"resp_123"}"#,
+        r#"{"input":"Continue.","conversation":"conv_123"}"#,
+        r#"{"input":"Continue.","conversation":{"id":"conv_123"}}"#,
+        r#"{"input":"Continue.","prompt":{"id":"pmpt_123","version":"1"}}"#,
+        r#"{"input":[{"role":"user","content":"Continue."}],"previous_response_id":"resp_456"}"#,
+    ] {
+        let req: lexcount::ResponsesRequest = serde_json::from_str(payload).unwrap();
+        assert!(
+            matches!(
+                gpt.openai_responses(&req),
+                Err(lexcount::Error::Unsupported(_))
+            ),
+            "expected Unsupported for {payload}"
+        );
+        assert!(
+            matches!(req.to_canonical(), Err(lexcount::Error::Unsupported(_))),
+            "expected Unsupported in to_canonical for {payload}"
+        );
+    }
+    // Explicit null remote-context fields remain valid local requests.
+    let ok_resp: lexcount::ResponsesRequest = serde_json::from_str(
+        r#"{"input":"Continue.","previous_response_id":null,"conversation":null,"prompt":null}"#,
+    )
+    .unwrap();
+    assert_eq!(gpt.openai_responses(&ok_resp).unwrap().total, 9);
+
+    // Gemini cachedContent / cached_content rejected offline in both detailed and canonical paths.
+    let gem = Counter::new("gemini-2.5-pro", Options::default()).unwrap();
+    for payload in [
+        r#"{"cachedContent":"cachedContents/abc","contents":[{"role":"user","parts":[{"text":"hi"}]}]}"#,
+        r#"{"cached_content":"cachedContents/abc","contents":[{"role":"user","parts":[{"text":"hi"}]}]}"#,
+    ] {
+        let req: lexcount::GeminiRequest = serde_json::from_str(payload).unwrap();
+        assert!(matches!(
+            req.to_canonical(),
+            Err(lexcount::Error::Unsupported(_))
+        ));
+        assert!(matches!(
+            gem.gemini_request_detailed(&req),
+            Err(lexcount::Error::Unsupported(_))
+        ));
+    }
+    // Explicit null fileData and null cachedContent do not trigger false rejection.
+    let ok_gem: lexcount::GeminiRequest = serde_json::from_str(
+        r#"{"cachedContent":null,"contents":[{"role":"user","parts":[{"text":"hi","fileData":null}]}]}"#,
+    )
+    .unwrap();
+    assert!(ok_gem.to_canonical().is_ok());
+
+    // Gemini schema parity: `title` and `propertyOrdering` must NOT inflate token count
+    // (matches pinned `google/genai/local_tokenizer.py@d4c3c9ef`).
+    let without_meta: lexcount::GeminiRequest = serde_json::from_str(
+        r#"{
+            "contents":[{"role":"user","parts":[{"text":"hello world"}]}],
+            "generationConfig":{"responseSchema":{"type":"OBJECT","properties":{"ville":{"type":"STRING"},"days":{"type":"ARRAY"}},"required":["ville"]}}
+        }"#,
+    )
+    .unwrap();
+    let with_meta: lexcount::GeminiRequest = serde_json::from_str(
+        r#"{
+            "contents":[{"role":"user","parts":[{"text":"hello world"}]}],
+            "generationConfig":{"responseSchema":{"type":"OBJECT","title":"Weather","propertyOrdering":["days","ville"],"properties":{"ville":{"type":"STRING"},"days":{"type":"ARRAY"}},"required":["ville"]}}
+        }"#,
+    )
+    .unwrap();
+    let c1 = gem
+        .count_request(&without_meta.to_canonical().unwrap())
+        .unwrap();
+    let c2 = gem
+        .count_request(&with_meta.to_canonical().unwrap())
+        .unwrap();
+    assert_eq!(c1.total, c2.total);
+}
+
+#[test]
+fn parakeet_style_byte_fallback_without_byte_pieces_loads_natively() {
+    use lexcount::CustomFormat;
+
+    // Models like `nvidia/parakeet-tdt-0.6b-v3` set `byte_fallback: true` with `unk_token: "<unk>"`,
+    // `fuse_unk: true`, and zero `<0xXX>` pieces in `vocab`. Native MetaspaceBpe must load cleanly
+    // and match Hugging Face `tokenizers` fallback to `<unk>`.
+    let parakeet_like = serde_json::json!({
+        "version": "1.0",
+        "pre_tokenizer": { "type": "Metaspace", "replacement": "▁", "prepend_scheme": "always" },
+        "model": {
+            "type": "BPE",
+            "unk_token": "<unk>",
+            "fuse_unk": true,
+            "byte_fallback": true,
+            "vocab": {
+                "<unk>": 0,
+                "▁": 1,
+                "h": 2,
+                "i": 3,
+                "▁hi": 4,
+                "▁h": 5
+            },
+            "merges": [["▁", "h"], ["▁h", "i"]]
+        }
+    })
+    .to_string();
+    let c = Counter::from_tokenizer_bytes(
+        "parakeet-like",
+        CustomFormat::HuggingFaceJson,
+        parakeet_like.as_bytes(),
+    )
+    .unwrap();
+    // "hi" -> "▁hi" (1 token); "hi 🚀🚀" -> "▁hi", "▁", "<unk>" (fused) = 3 tokens.
+    assert_eq!(c.text_tokens("hi").unwrap(), 1);
+    assert_eq!(c.text_tokens("hi 🚀🚀").unwrap(), 3);
+
+    // Also exercise the `token_spans` path (`Replace(" " -> "▁")`) with missing `<0xXX>` fallback.
+    let parakeet_spans = serde_json::json!({
+        "version": "1.0",
+        "normalizer": { "type": "Replace", "pattern": { "String": " " }, "content": "▁" },
+        "pre_tokenizer": null,
+        "model": {
+            "type": "BPE",
+            "unk_token": "<unk>",
+            "fuse_unk": true,
+            "byte_fallback": true,
+            "vocab": { "<unk>": 0, "▁": 1, "h": 2, "i": 3, "▁h": 4, "▁hi": 5 },
+            "merges": [["▁", "h"], ["▁h", "i"]]
+        }
+    })
+    .to_string();
+    let cs = Counter::from_tokenizer_bytes(
+        "parakeet-spans",
+        CustomFormat::HuggingFaceJson,
+        parakeet_spans.as_bytes(),
+    )
+    .unwrap();
+    assert_eq!(cs.text_tokens(" hi 🚀🚀").unwrap(), 3);
+    assert_eq!(cs.token_spans(" hi 🚀🚀").unwrap().len(), 3);
+}
+
+#[test]
+fn qwen_vision_smart_resize_grid_ties_to_even_and_aspect_ratio() {
+    use lexcount::Detail;
+
+    let qwen3_vl = Counter::new("qwen3-vl-30b-a3b", Options::default()).unwrap();
+    assert_eq!(qwen3_vl.image(448, 448, Detail::Auto).unwrap().tokens, 198);
+    assert_eq!(
+        qwen3_vl.image(1200, 1200, Detail::Auto).unwrap().tokens,
+        1_446
+    );
+    let qwen35 = Counter::new("Qwen/Qwen3.5-27B", Options::default()).unwrap();
+    // 336 / 32 = 10.5 -> ties-to-even -> 10 -> 10*10 + 2 = 102 (matches Python `round`).
+    assert_eq!(qwen35.image(336, 336, Detail::Auto).unwrap().tokens, 102);
+    // Exact 200:1 aspect ratio accepted; 201:1 rejected.
+    assert!(qwen3_vl.image(2000, 10, Detail::Auto).is_ok());
+    assert!(matches!(
+        qwen3_vl.image(2001, 10, Detail::Auto),
+        Err(lexcount::Error::Invalid(_))
+    ));
+}
+
+#[test]
+fn profile_request_omits_audio_cost_instead_of_text_rate_fallback() {
+    use lexcount::{ContentPart, Message, PriceSheet, Request, Role};
+
+    let rt = Counter::new("gpt-realtime", Options::default()).unwrap();
+    let text_only_sheet =
+        PriceSheet::from_json(r#"{"source":"test","models":{"gpt-realtime":{"input":1000000}}}"#)
+            .unwrap();
+    let req = Request {
+        messages: vec![Message {
+            role: Role::User,
+            content: vec![ContentPart::AudioFrames {
+                frames: 24_000,
+                sample_rate: 24_000,
+            }],
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let prof = rt.profile_request(&req, Some(&text_only_sheet)).unwrap();
+    assert_eq!(prof.breakdown.audio, 10);
+    assert!(
+        prof.estimated_cost.is_none(),
+        "must not silently price audio tokens at the text rate"
+    );
+    assert!(
+        prof.warnings
+            .iter()
+            .any(|w| w.contains("audio input pricing is unavailable")),
+        "expected missing audio pricing warning, got {:?}",
+        prof.warnings
+    );
+
+    // When `input_audio` IS provided, audio profiling succeeds with the audio rate.
+    let audio_sheet = PriceSheet::from_json(
+        r#"{"source":"test","models":{"gpt-realtime":{"input":1000000,"input_audio":10000000}}}"#,
+    )
+    .unwrap();
+    let prof_ok = rt.profile_request(&req, Some(&audio_sheet)).unwrap();
+    let cost = prof_ok.estimated_cost.expect("expected audio quote");
+    assert_eq!(
+        cost.trillionths_usd.get("input_audio").map(String::as_str),
+        Some("100000000")
     );
 }

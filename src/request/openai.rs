@@ -182,6 +182,15 @@ pub struct ResponsesRequest {
     pub tools: Vec<Value>,
     /// Optional structured text output configuration.
     pub text: Option<ResponsesTextConfig>,
+    /// Optional server-side previous response ID (unsupported offline).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous_response_id: Option<String>,
+    /// Optional server-side conversation ID or reference object (unsupported offline).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conversation: Option<Value>,
+    /// Optional server-side stored prompt template reference (unsupported offline).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt: Option<Value>,
 }
 
 /// Input field of an OpenAI [`ResponsesRequest`].
@@ -878,13 +887,48 @@ fn convert_responses_parts(ps: &[ResponsesPart]) -> Result<Vec<ContentPart>, Err
     Ok(parts)
 }
 
+fn has_remote_value(v: Option<&Value>) -> bool {
+    match v {
+        None | Some(Value::Null) => false,
+        Some(Value::String(s)) => !s.trim().is_empty(),
+        Some(_) => true,
+    }
+}
+
 impl ResponsesRequest {
+    fn reject_remote_context(&self) -> Result<(), Error> {
+        if self
+            .previous_response_id
+            .as_deref()
+            .is_some_and(|s| !s.trim().is_empty())
+        {
+            return Err(Error::Unsupported(
+                "OpenAI Responses `previous_response_id` references server-side conversation history that cannot be counted offline"
+                    .into(),
+            ));
+        }
+        if has_remote_value(self.conversation.as_ref()) {
+            return Err(Error::Unsupported(
+                "OpenAI Responses `conversation` references server-side conversation state that cannot be counted offline"
+                    .into(),
+            ));
+        }
+        if has_remote_value(self.prompt.as_ref()) {
+            return Err(Error::Unsupported(
+                "OpenAI Responses `prompt` references a server-side prompt template that cannot be counted offline"
+                    .into(),
+            ));
+        }
+        Ok(())
+    }
+
     /// Convert this OpenAI Responses API payload into a canonical [`Request`].
     pub fn to_canonical(&self) -> Result<Request, Error> {
         Ok(self.to_canonical_with_warnings()?.0)
     }
 
     pub(crate) fn to_canonical_with_warnings(&self) -> Result<(Request, Vec<String>), Error> {
+        self.reject_remote_context()?;
         let mut canonical = Request::default();
         if let Some(instructions) = &self.instructions {
             canonical.system = Some(vec![ContentPart::Text {
@@ -1050,6 +1094,7 @@ impl Counter {
         }) {
             return Err(Error::Invalid("request model differs from counter".into()));
         }
+        request.reject_remote_context()?;
         let is_openai_family = self.model.provider == "openai"
             || matches!(
                 self.model.backend,

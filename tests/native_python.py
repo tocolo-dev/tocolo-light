@@ -542,3 +542,26 @@ with Counter("gpt-4o", exact_text=True) as _c_w4:
             raise AssertionError("expected TypeError for bare string iterable")
         except TypeError:
             pass
+
+# Audit regressions: hard sampled budget gate rejects localized Base64 attachment,
+# provisional opt-in surfaces `provisional: True`, remote context fields fail offline.
+import base64 as _b64
+import random as _rand
+
+_doc = (" classification" * 80_000)[:1_000_000]
+_blob = _b64.b64encode(_rand.Random(41).randbytes(8192)).decode("ascii")
+_doc = _doc[:10_000] + _blob + _doc[10_000 + len(_blob):]
+with Counter("gpt-4o", exact_text=True) as _c_audit:
+    _exact = _c_audit.text(_doc)["tokens"]
+    assert _exact > 70_000
+    _hard = _c_audit.check_context_sampled(_doc, limits={"context_window": 70_000})
+    assert _hard["estimate"]["exact_fallback"] is True
+    assert _hard["provisional"] is False
+    assert _hard["context"]["fits"] is False
+    _prov = _c_audit.check_context_sampled(_doc, limits={"context_window": 70_000}, provisional=True)
+    assert _prov["provisional"] is True
+    try:
+        _c_audit.openai_responses({"input": "Continue.", "previous_response_id": "resp_123"})
+        raise AssertionError("expected unsupported error for previous_response_id")
+    except ValueError as _exc:
+        assert "previous_response_id" in str(_exc)

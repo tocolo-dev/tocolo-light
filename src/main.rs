@@ -194,6 +194,9 @@ enum Command {
         /// Target 95% confidence relative error when `--sampled` is enabled (default `0.01` = 1%).
         #[arg(long, default_value_t = 0.01)]
         max_error: f64,
+        /// Allow statistical `--budget` evaluation when `--sampled` is active instead of escalating to full counts.
+        #[arg(long)]
+        provisional_budget: bool,
     },
     /// Trim a canonical Lexcount structured request on stdin or --file to fit within a token budget.
     TrimRequest {
@@ -695,6 +698,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             table,
             sampled,
             max_error,
+            provisional_budget,
         } => {
             let counter = prepare(&model)?;
             if !max_error.is_finite() || max_error <= 0.0 || max_error >= 1.0 {
@@ -732,6 +736,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     max_file_bytes: effective_max_file_bytes,
                     top,
                     budget,
+                    provisional_budget,
                     price_sheet: custom_sheet.as_ref(),
                     sampled: sampled.then_some(lexcount::SampleOptions {
                         max_relative_error: max_error,
@@ -740,6 +745,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 },
             )?;
             let exceeded = report.budget_fits == Some(false);
+            let unproven = budget.is_some() && report.budget_fits.is_none();
             if table {
                 dir_cli::print_count_dir_table(&report);
             } else if cli.raw {
@@ -752,6 +758,14 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     "directory token count {} exceeds budget {}",
                     report.total_tokens,
                     budget.unwrap_or(0)
+                )
+                .into());
+            }
+            if unproven {
+                return Err(format!(
+                    "directory token budget {} could not be proven from sampled files (estimated {}); pass --provisional-budget to allow a statistical verdict",
+                    budget.unwrap_or(0),
+                    report.total_tokens
                 )
                 .into());
             }

@@ -314,8 +314,6 @@ def _rebuild(snapshot_path: Path, *, cutoff: str | None = None) -> None:
             model.setdefault("vision", "gemma4")
         elif name in (
             "qwen-vl-ocr",
-            "qwen3-vl-30b-a3b",
-            "qwen3-vl-plus",
             "qwen3-omni-flash",
             "qwen3-omni-flash-realtime-2025-09-15",
             "qwen3.5-omni-flash",
@@ -326,16 +324,23 @@ def _rebuild(snapshot_path: Path, *, cutoff: str | None = None) -> None:
             "qwen3.8-omni-flash-realtime",
         ):
             model.setdefault("vision", "qwen_vl28")
-        elif name.startswith(
-            (
-                "Qwen/Qwen3.5-",
-                "Qwen/Qwen3.8-",
-                "Qwen/Qwen4-",
-                "qwen3.5-",
-                "qwen3.8-",
-                "qwen4-",
+        elif name in (
+            "qwen3-vl-30b-a3b",
+            "qwen3-vl-plus",
+        ) or (
+            name.startswith(
+                (
+                    "Qwen/Qwen3-VL-",
+                    "Qwen/Qwen3.5-",
+                    "Qwen/Qwen3.8-",
+                    "Qwen/Qwen4-",
+                    "qwen3.5-",
+                    "qwen3.8-",
+                    "qwen4-",
+                )
             )
-        ) and "omni" not in name.lower():
+            and "omni" not in name.lower()
+        ):
             model.setdefault("vision", "qwen_vl32")
         elif name == "mistralai/Devstral-Small-2-24B-Instruct-2512":
             model.setdefault("vision", "mistral_1540")
