@@ -176,33 +176,46 @@ impl CounterPool {
         }
     }
 
+    fn open_many<S: AsRef<str> + Sync>(
+        &self,
+        model_ids: &[S],
+        exact_text: bool,
+    ) -> Result<Vec<Counter>, Error> {
+        #[cfg(feature = "parallel")]
+        if model_ids.len() >= 2 {
+            use rayon::prelude::*;
+            return model_ids
+                .par_iter()
+                .map(|id| self.open(id.as_ref(), exact_text))
+                .collect();
+        }
+        model_ids
+            .iter()
+            .map(|id| self.open(id.as_ref(), exact_text))
+            .collect()
+    }
+
     /// Compare raw text across pooled candidate models for token count, context fit, and cost.
-    pub fn compare_text<S: AsRef<str>>(
+    pub fn compare_text<S: AsRef<str> + Sync>(
         &self,
         model_ids: &[S],
         text: &str,
         exact_text: bool,
         options: crate::CompareOptions<'_>,
     ) -> Result<Vec<crate::ModelComparison>, Error> {
-        let counters: Vec<Counter> = model_ids
-            .iter()
-            .map(|id| self.open(id.as_ref(), exact_text))
-            .collect::<Result<_, _>>()?;
+        let counters = self.open_many(model_ids, exact_text)?;
         crate::compare_text(&counters, text, options)
     }
 
     /// Compare a structured [`crate::Request`] across pooled candidate models for offline cost routing.
-    pub fn compare_request<S: AsRef<str>>(
+    pub fn compare_request<S: AsRef<str> + Sync>(
         &self,
         model_ids: &[S],
         request: &crate::Request,
         exact_text: bool,
         options: crate::CompareOptions<'_>,
     ) -> Result<Vec<crate::ModelComparison>, Error> {
-        let counters: Vec<Counter> = model_ids
-            .iter()
-            .map(|id| self.open(id.as_ref(), exact_text))
-            .collect::<Result<_, _>>()?;
+        let counters = self.open_many(model_ids, exact_text)?;
         crate::compare_request(&counters, request, options)
     }
 

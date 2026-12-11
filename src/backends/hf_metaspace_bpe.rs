@@ -769,27 +769,28 @@ impl MetaspaceBpe {
     }
 
     /// Single-pass prefix hint for `budget` tokens on simple replace-space models (Gemma 4, Ergo).
-    pub(crate) fn budget_prefix_hint(
-        &self,
-        text: &str,
-        budget: u64,
-    ) -> Option<(usize, Option<u64>)> {
+    pub(crate) fn budget_prefix_hint(&self, text: &str, budget: u64) -> Option<crate::PrefixHint> {
         if !self.simple_replace_space {
             return None;
         }
-        if text.is_empty() || budget == 0 {
-            return Some((0, Some(0)));
+        if text.is_empty() {
+            return Some(crate::PrefixHint::Fits(0));
+        }
+        if budget == 0 {
+            return Some(crate::PrefixHint::Exceeded {
+                cut: 0,
+                tokens_at_cut: Some(0),
+            });
         }
         let mut tokens = 0u64;
         let mut cut = text.len();
-        let mut hit = false;
-        let mut aborted = false;
+        let mut outcome = 0u8; // 0 = fits, 1 = exceeded, 2 = aborted
+        let fuse_unk = self.fuse_unk;
         let step_plain = |seg_start: usize,
                           seg_end: usize,
                           tokens: &mut u64,
                           cut: &mut usize,
-                          hit: &mut bool,
-                          aborted: &mut bool|
+                          outcome: &mut u8|
          -> bool {
             let mut cont = true;
             visit_special_runs(
@@ -802,7 +803,7 @@ impl MetaspaceBpe {
                             *tokens += 1;
                             true
                         } else {
-                            *hit = true;
+                            *outcome = 1;
                             cont = false;
                             *cut = seg_start + rs;
                             false
@@ -815,8 +816,9 @@ impl MetaspaceBpe {
                                 .unwrap_or(usize::MAX)
                                 .max(4096);
                             if e - s > max_eager {
-                                *aborted = true;
+                                *outcome = 2;
                                 cont = false;
+                                *cut = base + s;
                                 return false;
                             }
                             let ct = self.count_raw_chunk(&text[base + s..base + e]);
@@ -824,7 +826,12 @@ impl MetaspaceBpe {
                                 *tokens += ct;
                                 true
                             } else {
-                                *hit = true;
+                                // Guard against rare `fuse_unk` merging by 1 token at boundary.
+                                *outcome = if !fuse_unk || *tokens + ct > budget + 1 {
+                                    1
+                                } else {
+                                    2
+                                };
                                 cont = false;
                                 *cut = base + s;
                                 false
@@ -840,8 +847,7 @@ impl MetaspaceBpe {
                             seg_end: usize,
                             tokens: &mut u64,
                             cut: &mut usize,
-                            hit: &mut bool,
-                            aborted: &mut bool|
+                            outcome: &mut u8|
          -> bool {
             if let Some(norm_non_sp) = &self.added_norm_non_space {
                 let mut cont = true;
@@ -851,19 +857,19 @@ impl MetaspaceBpe {
                             *tokens += 1;
                             true
                         } else {
-                            *hit = true;
+                            *outcome = 1;
                             cont = false;
                             *cut = seg_start + s;
                             false
                         }
                     } else {
-                        cont = step_plain(seg_start + s, seg_start + e, tokens, cut, hit, aborted);
+                        cont = step_plain(seg_start + s, seg_start + e, tokens, cut, outcome);
                         cont
                     }
                 });
                 cont
             } else {
-                step_plain(seg_start, seg_end, tokens, cut, hit, aborted)
+                step_plain(seg_start, seg_end, tokens, cut, outcome)
             }
         };
         if let Some(raw) = &self.added_raw {
@@ -873,24 +879,27 @@ impl MetaspaceBpe {
                         tokens += 1;
                         true
                     } else {
-                        hit = true;
+                        outcome = 1;
                         cut = start;
                         false
                     }
                 } else {
-                    step_segment(start, end, &mut tokens, &mut cut, &mut hit, &mut aborted)
+                    step_segment(start, end, &mut tokens, &mut cut, &mut outcome)
                 }
             });
         } else {
-            step_segment(0, text.len(), &mut tokens, &mut cut, &mut hit, &mut aborted);
+            step_segment(0, text.len(), &mut tokens, &mut cut, &mut outcome);
         }
-        if aborted {
-            return None;
-        }
-        Some(if hit {
-            (cut, None)
-        } else {
-            (text.len(), Some(tokens))
+        Some(match outcome {
+            0 => crate::PrefixHint::Fits(tokens),
+            1 => crate::PrefixHint::Exceeded {
+                cut,
+                tokens_at_cut: None,
+            },
+            _ => crate::PrefixHint::Aborted {
+                cut,
+                tokens_at_cut: None,
+            },
         })
     }
 

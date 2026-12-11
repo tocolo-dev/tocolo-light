@@ -150,16 +150,12 @@ impl WordPiece {
     /// Counts complete whitespace-delimited words so non-monotonic subword splits (e.g. `"hel"` ->
     /// `["he", "##l"]` vs `"hello"` -> `["hello"]`, or >100-char `[UNK]` words) never trigger
     /// premature truncation.
-    pub(crate) fn budget_prefix_hint(
-        &self,
-        text: &str,
-        budget: u64,
-    ) -> Option<(usize, Option<u64>)> {
+    pub(crate) fn budget_prefix_hint(&self, text: &str, budget: u64) -> Option<crate::PrefixHint> {
         if !self.added_no_ws {
             return None;
         }
         if text.is_empty() {
-            return Some((0, Some(0)));
+            return Some(crate::PrefixHint::Fits(0));
         }
         let bytes = text.as_bytes();
         let n = bytes.len();
@@ -171,23 +167,37 @@ impl WordPiece {
                 i += 1;
             }
             if i == n {
-                last_good = n;
-                break;
+                return Some(crate::PrefixHint::Fits(tokens));
             }
             let w_start = i;
-            while i < n && !matches!(bytes[i], b' ' | b'\t' | b'\n' | b'\r') {
+            let rem = budget.saturating_sub(tokens);
+            let max_eager = usize::try_from(rem.saturating_mul(16))
+                .unwrap_or(usize::MAX)
+                .max(4096);
+            let scan_lim = n.min(w_start.saturating_add(max_eager).saturating_add(1));
+            while i < scan_lim && !matches!(bytes[i], b' ' | b'\t' | b'\n' | b'\r') {
                 i += 1;
             }
             let w_end = i;
+            if w_end - w_start > max_eager {
+                // Space-free run (e.g. CJK or minified JSON): avoid full-tail tokenization.
+                return Some(crate::PrefixHint::Aborted {
+                    cut: last_good,
+                    tokens_at_cut: Some(tokens),
+                });
+            }
             let wt = self.count_serial(&text[w_start..w_end]);
             if tokens.saturating_add(wt) <= budget {
                 tokens += wt;
                 last_good = w_end;
             } else {
-                return Some((last_good, None));
+                return Some(crate::PrefixHint::Exceeded {
+                    cut: last_good,
+                    tokens_at_cut: Some(tokens),
+                });
             }
         }
-        Some((last_good, Some(tokens)))
+        Some(crate::PrefixHint::Fits(tokens))
     }
 
     pub(crate) fn count(&self, text: &str) -> u64 {

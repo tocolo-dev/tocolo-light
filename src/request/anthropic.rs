@@ -349,7 +349,12 @@ fn claude_base_overhead(counter: &Counter) -> u64 {
     }
 }
 
-pub(crate) fn count_canonical(counter: &Counter, request: &Request) -> Result<RequestCount, Error> {
+pub(crate) fn count_canonical(
+    counter: &Counter,
+    request: &Request,
+    need_text_split: bool,
+    mut capture: Option<&mut crate::request::SectionCapture>,
+) -> Result<RequestCount, Error> {
     if request.messages.is_empty() {
         return Err(Error::Invalid(
             "Anthropic Messages requires at least one message".into(),
@@ -367,11 +372,25 @@ pub(crate) fn count_canonical(counter: &Counter, request: &Request) -> Result<Re
         && let [ContentPart::Text { text }] = msg.content.as_slice()
         && counter.model().single_user
     {
-        return crate::request::single_user_request_count(counter, text);
+        let rc = crate::request::single_user_request_count(counter, text, need_text_split)?;
+        if let Some(cap) = capture.as_deref_mut() {
+            cap.messages.push(CountBreakdown {
+                text: rc.breakdown.text,
+                ..Default::default()
+            });
+            cap.message_extra_framing.push(rc.breakdown.framing);
+            cap.additive_messages = true;
+        }
+        return Ok(rc);
     }
 
     let mut breakdown = CountBreakdown::default();
     let mut warnings = Vec::new();
+    if let Some(cap) = capture.as_deref_mut() {
+        cap.messages.reserve(request.messages.len());
+        cap.message_extra_framing.reserve(request.messages.len());
+        cap.additive_messages = true;
+    }
 
     // Base frame + 3 tokens per additional non-system turn matches Haiku 4.5 measured receipts
     // (1 turn + system => 7; 3 turns without system => 7 + 2*3 = 13).
@@ -381,6 +400,10 @@ pub(crate) fn count_canonical(counter: &Counter, request: &Request) -> Result<Re
         .iter()
         .filter(|m| !matches!(m.role, Role::System | Role::Developer))
         .count();
+    let last_non_system_idx = request
+        .messages
+        .iter()
+        .rposition(|m| !matches!(m.role, Role::System | Role::Developer));
     let extra_turns = non_system_turns.saturating_sub(1) as u64;
     add_tokens(
         &mut breakdown.framing,
@@ -388,11 +411,16 @@ pub(crate) fn count_canonical(counter: &Counter, request: &Request) -> Result<Re
     )?;
 
     if let Some(system) = &request.system {
+        let mut sys_bd = CountBreakdown::default();
         for part in system {
-            count_part(counter, part, &mut breakdown, &mut warnings)?;
+            count_part(counter, part, &mut sys_bd, &mut warnings)?;
+        }
+        crate::request::add_breakdown(&mut breakdown, &sys_bd)?;
+        if let Some(cap) = capture.as_deref_mut() {
+            cap.system = Some(sys_bd);
         }
     }
-    for msg in &request.messages {
+    for (idx, msg) in request.messages.iter().enumerate() {
         let has_reasoning = msg
             .reasoning_content
             .as_deref()
@@ -405,48 +433,65 @@ pub(crate) fn count_canonical(counter: &Counter, request: &Request) -> Result<Re
         if !has_nonempty_part && msg.tool_calls.is_empty() && !has_reasoning && !is_tool_result {
             return Err(Error::Invalid("empty Claude message".into()));
         }
+        let mut msg_bd = CountBreakdown::default();
         for part in &msg.content {
-            count_part(counter, part, &mut breakdown, &mut warnings)?;
+            count_part(counter, part, &mut msg_bd, &mut warnings)?;
         }
         for call in &msg.tool_calls {
-            add_tokens(&mut breakdown.tools, 12)?;
-            add_tokens(&mut breakdown.tools, counter.text_tokens(&call.name)?)?;
-            add_tokens(&mut breakdown.tools, counter.text_tokens(&call.arguments)?)?;
+            add_tokens(&mut msg_bd.tools, 12)?;
+            add_tokens(&mut msg_bd.tools, counter.text_tokens(&call.name)?)?;
+            add_tokens(&mut msg_bd.tools, counter.text_tokens(&call.arguments)?)?;
         }
         if let Some(reasoning) = &msg.reasoning_content {
-            add_tokens(&mut breakdown.text, counter.text_tokens(reasoning)?)?;
+            add_tokens(&mut msg_bd.text, counter.text_tokens(reasoning)?)?;
+        }
+        crate::request::add_breakdown(&mut breakdown, &msg_bd)?;
+        if let Some(cap) = capture.as_deref_mut() {
+            let extra_frame = if !matches!(msg.role, Role::System | Role::Developer)
+                && Some(idx) != last_non_system_idx
+            {
+                3
+            } else {
+                0
+            };
+            cap.messages.push(msg_bd);
+            cap.message_extra_framing.push(extra_frame);
         }
     }
 
     if !request.tools.is_empty() {
         // Anthropic injects a system tool-use preamble plus JSON schema serialization per tool.
-        add_tokens(
-            &mut breakdown.tools,
-            crate::request::memoized_count_serde(
-                counter,
-                "anthropic_tools",
-                &request.tools,
-                || {
-                    let mut total = 313u64;
-                    for tool in &request.tools {
-                        add_tokens(&mut total, 16)?;
-                        add_tokens(&mut total, counter.text_tokens(&tool.name)?)?;
-                        if let Some(desc) = &tool.description {
-                            add_tokens(&mut total, counter.text_tokens(desc)?)?;
-                        }
-                        if let Some(schema) = &tool.parameters {
-                            add_tokens(&mut total, counter.text_tokens(&schema.to_string())?)?;
-                        }
+        let (tool_tok, weights) = crate::request::memoized_count_with_weights(
+            counter,
+            "anthropic_tools_w",
+            &request.tools,
+            || {
+                let mut total = 313u64;
+                let mut weights = Vec::with_capacity(request.tools.len());
+                for tool in &request.tools {
+                    let mut w = 16u64;
+                    add_tokens(&mut w, counter.text_tokens(&tool.name)?)?;
+                    if let Some(desc) = &tool.description {
+                        add_tokens(&mut w, counter.text_tokens(desc)?)?;
                     }
-                    Ok(total)
-                },
-            )?,
+                    if let Some(schema) = &tool.parameters {
+                        add_tokens(&mut w, counter.text_tokens(&schema.to_string())?)?;
+                    }
+                    add_tokens(&mut total, w)?;
+                    weights.push(w);
+                }
+                Ok((total, weights))
+            },
         )?;
+        add_tokens(&mut breakdown.tools, tool_tok)?;
+        if let Some(cap) = capture {
+            cap.tool_weights = Some(weights);
+        }
     }
     if let Some(schema) = &request.response_format {
         add_tokens(
             &mut breakdown.response_format,
-            counter.text_tokens(&schema.to_string())?,
+            crate::request::memoized_schema_tokens(counter, schema)?,
         )?;
     }
 
@@ -735,49 +780,57 @@ fn count_anthropic_single_pass(
             .any(|m| matches!(&m.content, Content::Blocks(bs) if bs.iter().any(Block::has_cache_control)));
 
     if !request.tools.is_empty() {
-        if any_tool_cc {
-            add_tokens(&mut breakdown.tools, 313)?;
-            add_tokens(&mut running, 313)?;
-            for tool in &request.tools {
-                let mut t = 16u64;
-                add_tokens(&mut t, counter.text_tokens(&tool.name)?)?;
-                if let Some(desc) = &tool.description {
-                    add_tokens(&mut t, counter.text_tokens(desc)?)?;
-                }
-                if let Some(schema) = &tool.input_schema {
-                    add_tokens(&mut t, counter.text_tokens(&schema.to_string())?)?;
-                }
-                add_tokens(&mut breakdown.tools, t)?;
-                add_tokens(&mut running, t)?;
-                if is_cache_control(&tool.cache_control) {
-                    last_breakpoint = running;
-                }
-            }
-        } else {
-            let defs: Vec<ToolDefinition> = request
-                .tools
-                .iter()
-                .map(|t| ToolDefinition {
-                    name: t.name.clone(),
-                    description: t.description.clone(),
-                    parameters: t.input_schema.clone(),
-                })
-                .collect();
-            let tool_tokens =
-                crate::request::memoized_count_serde(counter, "anthropic_tools", &defs, || {
-                    let mut total = 313u64;
-                    for tool in &defs {
+        #[derive(serde::Serialize)]
+        struct ToolDefRef<'a> {
+            name: &'a str,
+            description: Option<&'a str>,
+            parameters: Option<&'a Value>,
+        }
+        let memoize_slice =
+            |slice: &[AnthropicTool], base: u64, kind: &str| -> Result<u64, Error> {
+                let refs: Vec<ToolDefRef<'_>> = slice
+                    .iter()
+                    .map(|t| ToolDefRef {
+                        name: t.name.as_str(),
+                        description: t.description.as_deref(),
+                        parameters: t.input_schema.as_ref(),
+                    })
+                    .collect();
+                crate::request::memoized_count_serde(counter, kind, &refs, || {
+                    let mut total = base;
+                    for tool in slice {
                         add_tokens(&mut total, 16)?;
                         add_tokens(&mut total, counter.text_tokens(&tool.name)?)?;
                         if let Some(desc) = &tool.description {
                             add_tokens(&mut total, counter.text_tokens(desc)?)?;
                         }
-                        if let Some(schema) = &tool.parameters {
+                        if let Some(schema) = &tool.input_schema {
                             add_tokens(&mut total, counter.text_tokens(&schema.to_string())?)?;
                         }
                     }
                     Ok(total)
-                })?;
+                })
+            };
+        if let Some(last_cc_idx) = request
+            .tools
+            .iter()
+            .rposition(|t| is_cache_control(&t.cache_control))
+        {
+            // Memoize prefix up to the last tool `cache_control` breakpoint (and any suffix)
+            // so the common pattern of caching the full tool block hits ~100% cache rate.
+            let prefix_tokens =
+                memoize_slice(&request.tools[..=last_cc_idx], 313, "anthropic_tools")?;
+            add_tokens(&mut breakdown.tools, prefix_tokens)?;
+            add_tokens(&mut running, prefix_tokens)?;
+            last_breakpoint = running;
+            if last_cc_idx + 1 < request.tools.len() {
+                let suffix_tokens =
+                    memoize_slice(&request.tools[last_cc_idx + 1..], 0, "anthropic_tools_suf")?;
+                add_tokens(&mut breakdown.tools, suffix_tokens)?;
+                add_tokens(&mut running, suffix_tokens)?;
+            }
+        } else {
+            let tool_tokens = memoize_slice(&request.tools, 313, "anthropic_tools")?;
             add_tokens(&mut breakdown.tools, tool_tokens)?;
             add_tokens(&mut running, tool_tokens)?;
         }
@@ -883,12 +936,15 @@ fn count_anthropic_single_pass(
 }
 
 impl AnthropicMessages {
-    fn response_format_schema(&self) -> Option<Value> {
+    fn response_format_schema_ref(&self) -> Option<&Value> {
         self.output_config
             .as_ref()
             .and_then(|cfg| cfg.get("format"))
             .filter(|v| !v.is_null())
-            .cloned()
+    }
+
+    fn response_format_schema(&self) -> Option<Value> {
+        self.response_format_schema_ref().cloned()
     }
 
     /// Convert this Anthropic Messages API payload into a canonical [`Request`].
@@ -977,12 +1033,12 @@ impl Counter {
             && message.role == "user"
             && request.system.is_none()
             && request.tools.is_empty()
-            && request.response_format_schema().is_none()
+            && request.response_format_schema_ref().is_none()
             && !is_cache_control(&request.cache_control)
             && self.model.single_user
             && let Some(text) = message.content.plain()
         {
-            return crate::request::single_user_request_count(self, text);
+            return crate::request::single_user_request_count(self, text, true);
         }
 
         count_anthropic_single_pass(self, request)

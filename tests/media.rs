@@ -445,3 +445,103 @@ fn audio_and_text_counts_report_accurate_machine_readable_units() {
         }
     }
 }
+
+#[test]
+fn wave1_and_wave2_ogg_eos_granule_and_multipage_pdf_regressions() {
+    use lexcount::AudioDirection;
+    use lopdf::dictionary;
+
+    // 1. Wave 1 B2: Ogg Opus whose trailing EOS page carries granule_position = 0
+    //    must preserve the prior max granule duration (5.0s) instead of collapsing to 0s.
+    fn ogg_page(header_type: u8, granule: u64, seq: u32, payload: &[u8]) -> Vec<u8> {
+        let mut p = Vec::new();
+        p.extend_from_slice(b"OggS");
+        p.push(0); // version
+        p.push(header_type);
+        p.extend_from_slice(&granule.to_le_bytes());
+        p.extend_from_slice(&1u32.to_le_bytes()); // serial
+        p.extend_from_slice(&seq.to_le_bytes());
+        p.extend_from_slice(&0u32.to_le_bytes()); // crc (not checked by parser)
+        p.push(1); // 1 segment
+        p.push(payload.len() as u8);
+        p.extend_from_slice(payload);
+        p
+    }
+    let mut opus_head = Vec::from(&b"OpusHead"[..]);
+    opus_head.push(1); // version
+    opus_head.push(2); // channels
+    opus_head.extend_from_slice(&312u16.to_le_bytes()); // pre-skip
+    opus_head.extend_from_slice(&48_000u32.to_le_bytes()); // input sample rate
+    opus_head.extend_from_slice(&0i16.to_le_bytes()); // gain
+    opus_head.push(0); // mapping
+
+    let mut ogg = Vec::new();
+    ogg.extend_from_slice(&ogg_page(0x02, 0, 0, &opus_head));
+    ogg.extend_from_slice(&ogg_page(0x00, 48_000 * 5 + 312, 1, b"audio-data"));
+    ogg.extend_from_slice(&ogg_page(0x04, 0, 2, b"")); // trailing EOS with granule == 0
+
+    let gem = Counter::new("gemini-2.5-pro", Options::default()).unwrap();
+    let cnt = gem.audio_bytes(&ogg, AudioDirection::Input, true).unwrap();
+    assert_eq!(cnt.tokens, 32 * 5);
+
+    // 2. Wave 2 A2: Multi-page PDF with shared indirect font and shared/unique content streams
+    //    produces exact extracted text token counts matching lopdf::Document::extract_text.
+    let mut doc = lopdf::Document::with_version("1.4");
+    let pages_id = doc.new_object_id();
+    let font_id = doc.add_object(dictionary! {
+        "Type" => "Font",
+        "Subtype" => "Type1",
+        "BaseFont" => "Helvetica",
+    });
+    let resources_id = doc.add_object(dictionary! {
+        "Font" => dictionary! { "F1" => font_id },
+    });
+    let shared_stream_id = doc.add_object(lopdf::Stream::new(
+        dictionary! {},
+        b"BT /F1 12 Tf (Shared header paragraph.) Tj ET\n".to_vec(),
+    ));
+    let mut kids = Vec::new();
+    for p in 1..=3 {
+        let body = lopdf::Stream::new(
+            dictionary! {},
+            format!("BT /F1 12 Tf (Page {p} unique body text.) Tj ET\n").into_bytes(),
+        );
+        let body_id = doc.add_object(body);
+        let page_id = doc.add_object(dictionary! {
+            "Type" => "Page",
+            "Parent" => pages_id,
+            "Resources" => resources_id,
+            "Contents" => vec![shared_stream_id.into(), body_id.into()],
+        });
+        kids.push(page_id.into());
+    }
+    doc.objects.insert(
+        pages_id,
+        lopdf::Object::Dictionary(dictionary! {
+            "Type" => "Pages",
+            "Kids" => kids,
+            "Count" => 3,
+        }),
+    );
+    let catalog_id = doc.add_object(dictionary! {
+        "Type" => "Catalog",
+        "Pages" => pages_id,
+    });
+    doc.trailer.set("Root", catalog_id);
+    let mut pdf_buf = Vec::new();
+    doc.save_to(&mut pdf_buf).unwrap();
+
+    let gpt = Counter::new("gpt-4o", Options::default()).unwrap();
+    let pdf_res = gpt.pdf_bytes(&pdf_buf).unwrap();
+    let expected_text = doc.extract_text(&[1, 2, 3]).unwrap();
+    let expected_tok = gpt.text_tokens(&expected_text).unwrap();
+    assert_eq!(pdf_res.pages, 3);
+    assert_eq!(
+        pdf_res.extracted_text.as_ref().map(|c| c.tokens),
+        Some(expected_tok)
+    );
+    assert!(
+        expected_tok >= 20,
+        "expected >= 20 extracted tokens, got {expected_tok}"
+    );
+}

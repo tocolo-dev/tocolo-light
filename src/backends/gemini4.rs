@@ -183,6 +183,109 @@ pub(crate) fn token_spans_into(
     push_sp(start, &text[start..], out)
 }
 
+/// Single-pass prefix hint for `budget` tokens on Gemini 4 (delegates independent segments to `Spm`).
+pub(crate) fn budget_prefix_hint(sp: &Spm, text: &str, budget: u64) -> Option<crate::PrefixHint> {
+    if text.is_empty() {
+        return Some(crate::PrefixHint::Fits(0));
+    }
+    if budget == 0 {
+        return Some(crate::PrefixHint::Exceeded {
+            cut: 0,
+            tokens_at_cut: Some(0),
+        });
+    }
+    let mut tokens = 0u64;
+    let mut start = 0usize;
+    let mut chars = text.char_indices().peekable();
+    let mut previous_lower = false;
+    let step_seg = |seg_start: usize,
+                    seg_end: usize,
+                    tokens: &mut u64|
+     -> Option<Result<(), crate::PrefixHint>> {
+        if seg_start >= seg_end {
+            return Some(Ok(()));
+        }
+        let rem = budget - *tokens;
+        match sp.budget_prefix_hint(&text[seg_start..seg_end], rem)? {
+            crate::PrefixHint::Fits(st) => {
+                *tokens += st;
+                Some(Ok(()))
+            }
+            crate::PrefixHint::Exceeded { cut, .. } => Some(Err(crate::PrefixHint::Exceeded {
+                cut: seg_start + cut,
+                tokens_at_cut: None,
+            })),
+            crate::PrefixHint::Aborted { cut, .. } => Some(Err(crate::PrefixHint::Aborted {
+                cut: seg_start + cut,
+                tokens_at_cut: None,
+            })),
+        }
+    };
+    while let Some((offset, ch)) = chars.next() {
+        if ch == '\r' && chars.next_if(|&(_, c)| c == '\n').is_some() {
+            let mut end = offset + 2;
+            while text.as_bytes()[end..].starts_with(b"\r\n") {
+                end += 2;
+                chars.next();
+                chars.next();
+            }
+            if let Err(hint) = step_seg(start, offset, &mut tokens)? {
+                return Some(hint);
+            }
+            let crlf_tokens = ((end - offset) / 2).div_ceil(31) as u64;
+            if tokens + crlf_tokens <= budget {
+                tokens += crlf_tokens;
+                start = end;
+                previous_lower = false;
+            } else {
+                let rem = budget - tokens;
+                let fit_pairs = usize::try_from(rem.saturating_mul(31)).unwrap_or(usize::MAX);
+                let cut = offset.saturating_add(fit_pairs.saturating_mul(2)).min(end);
+                return Some(crate::PrefixHint::Exceeded {
+                    cut,
+                    tokens_at_cut: None,
+                });
+            }
+        } else if ch == '▁' {
+            if let Err(hint) = step_seg(start, offset, &mut tokens)? {
+                return Some(hint);
+            }
+            if tokens + 3 <= budget {
+                tokens += 3;
+                start = offset + ch.len_utf8();
+                previous_lower = false;
+            } else {
+                return Some(crate::PrefixHint::Exceeded {
+                    cut: offset,
+                    tokens_at_cut: None,
+                });
+            }
+        } else if ch.is_ascii() {
+            let is_upper = ch.is_ascii_uppercase();
+            if previous_lower && is_upper {
+                if let Err(hint) = step_seg(start, offset, &mut tokens)? {
+                    return Some(hint);
+                }
+                start = offset;
+            }
+            previous_lower = ch.is_ascii_lowercase();
+        } else {
+            let category = get_general_category(ch);
+            if previous_lower && category == GeneralCategory::UppercaseLetter {
+                if let Err(hint) = step_seg(start, offset, &mut tokens)? {
+                    return Some(hint);
+                }
+                start = offset;
+            }
+            previous_lower = category == GeneralCategory::LowercaseLetter;
+        }
+    }
+    if let Err(hint) = step_seg(start, text.len(), &mut tokens)? {
+        return Some(hint);
+    }
+    Some(crate::PrefixHint::Fits(tokens))
+}
+
 /// Observed normalization of a single user message on the Google Vertex route.
 pub(crate) fn message_content(text: &str) -> &str {
     let text =

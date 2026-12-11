@@ -1314,3 +1314,70 @@ fn cli_info_exposes_capabilities_and_responses_accepts_prior_tokens() {
     let ov: Value = serde_json::from_slice(&ok.stdout).unwrap();
     assert!(ov["total"].as_u64().unwrap() > 750);
 }
+
+#[test]
+fn wave1_and_wave2_cli_batch_jsonl_model_mismatch_and_gitignore_negations() {
+    let dir = tempfile::tempdir().unwrap();
+
+    // 1. Wave 2 A5: .gitignore RegexSet preserves exact Git last-match-wins across `!` negations.
+    std::fs::write(
+        dir.path().join(".gitignore"),
+        "*.log\n!keep.log\n!reignored.log\nreignored.log\n",
+    )
+    .unwrap();
+    std::fs::write(dir.path().join("drop.log"), "dropped log content").unwrap();
+    std::fs::write(dir.path().join("keep.log"), "kept log content").unwrap();
+    std::fs::write(dir.path().join("reignored.log"), "reignored log content").unwrap();
+    std::fs::write(dir.path().join("code.rs"), "fn main() {}\n").unwrap();
+
+    let out = cmd()
+        .args(["count-dir", "gpt-4o"])
+        .arg(dir.path())
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let paths: Vec<&str> = v["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["path"].as_str().unwrap())
+        .collect();
+    assert!(
+        paths.iter().any(|p| p.ends_with("keep.log")),
+        "keep.log missing: {paths:?}"
+    );
+    assert!(
+        paths.iter().any(|p| p.ends_with("code.rs")),
+        "code.rs missing: {paths:?}"
+    );
+    assert!(
+        !paths.iter().any(|p| p.ends_with("drop.log")),
+        "drop.log should be ignored: {paths:?}"
+    );
+    assert!(
+        !paths.iter().any(|p| p.ends_with("reignored.log")),
+        "reignored.log should be ignored by later rule: {paths:?}"
+    );
+
+    // 2. Wave 1 B4: batch-jsonl rejects explicit model mismatch instead of silently falling through.
+    let bad_jsonl = dir.path().join("mismatch.jsonl");
+    std::fs::write(
+        &bad_jsonl,
+        "{\"custom_id\":\"r1\",\"body\":{\"model\":\"claude-sonnet-4-6\",\"messages\":[{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"hello\"}]}]}}\n",
+    )
+    .unwrap();
+    let bad_out = cmd()
+        .args(["batch-jsonl", "gpt-4o"])
+        .arg(&bad_jsonl)
+        .output()
+        .unwrap();
+    assert!(
+        !bad_out.status.success(),
+        "expected batch-jsonl model mismatch failure"
+    );
+}

@@ -509,30 +509,30 @@ impl Processor {
 
     /// Single-pass prefix hint for `budget` tokens on identity-space BPE SentencePiece models
     /// (Gemma 2/3, Gemini 2.0–3).
-    pub(crate) fn budget_prefix_hint(
-        &self,
-        text: &str,
-        budget: u64,
-    ) -> Option<(usize, Option<u64>)> {
+    pub(crate) fn budget_prefix_hint(&self, text: &str, budget: u64) -> Option<crate::PrefixHint> {
         let table = self.bpe_table.as_ref()?;
         if !self.identity_spaces || !self.user_pieces_streamable {
             return None;
         }
-        if text.is_empty() || budget == 0 {
-            return Some((0, Some(0)));
+        if text.is_empty() {
+            return Some(crate::PrefixHint::Fits(0));
+        }
+        if budget == 0 {
+            return Some(crate::PrefixHint::Exceeded {
+                cut: 0,
+                tokens_at_cut: Some(0),
+            });
         }
         let mut tokens = 0u64;
         let mut was_unknown = false;
         let mut cut = text.len();
-        let mut hit = false;
-        let mut had_err = false;
+        let mut outcome = 0u8; // 0 = fits, 1 = exceeded, 2 = aborted, 3 = err
         let step_raw_span = |span_start: usize,
                              span_end: usize,
                              tokens: &mut u64,
                              was_unknown: &mut bool,
                              cut: &mut usize,
-                             hit: &mut bool,
-                             had_err: &mut bool|
+                             outcome: &mut u8|
          -> bool {
             let mut cont = true;
             visit_special_runs(
@@ -546,7 +546,7 @@ impl Processor {
                             *tokens += 1;
                             true
                         } else {
-                            *hit = true;
+                            *outcome = 1;
                             cont = false;
                             *cut = span_start + rs;
                             false
@@ -562,7 +562,7 @@ impl Processor {
                                     .unwrap_or(usize::MAX)
                                     .max(4096);
                                 if e - s > max_eager {
-                                    *hit = true;
+                                    *outcome = 2;
                                     cont = false;
                                     *cut = base + s;
                                     return false;
@@ -572,7 +572,7 @@ impl Processor {
                                     &text[base + s..base + e],
                                     was_unknown,
                                 ) else {
-                                    *had_err = true;
+                                    *outcome = 3;
                                     cont = false;
                                     return false;
                                 };
@@ -580,7 +580,7 @@ impl Processor {
                                     *tokens += ct;
                                     true
                                 } else {
-                                    *hit = true;
+                                    *outcome = 1;
                                     cont = false;
                                     *cut = base + s;
                                     false
@@ -603,8 +603,7 @@ impl Processor {
                         &mut tokens,
                         &mut was_unknown,
                         &mut cut,
-                        &mut hit,
-                        &mut had_err,
+                        &mut outcome,
                     )
                 {
                     break;
@@ -622,32 +621,35 @@ impl Processor {
                 if tokens + ct <= budget {
                     tokens += ct;
                 } else {
-                    hit = true;
+                    outcome = 1;
                     cut = m.start();
                     break;
                 }
                 cursor = m.end();
             }
         }
-        if !hit && !had_err && cursor < text.len() {
+        if outcome == 0 && cursor < text.len() {
             step_raw_span(
                 cursor,
                 text.len(),
                 &mut tokens,
                 &mut was_unknown,
                 &mut cut,
-                &mut hit,
-                &mut had_err,
+                &mut outcome,
             );
         }
-        if had_err {
-            return None;
+        match outcome {
+            0 => Some(crate::PrefixHint::Fits(tokens)),
+            1 => Some(crate::PrefixHint::Exceeded {
+                cut,
+                tokens_at_cut: None,
+            }),
+            2 => Some(crate::PrefixHint::Aborted {
+                cut,
+                tokens_at_cut: None,
+            }),
+            _ => None,
         }
-        Some(if hit {
-            (cut, None)
-        } else {
-            (text.len(), Some(tokens))
-        })
     }
 
     /// Count tokens treating user-defined / control pieces as ordinary literal text.

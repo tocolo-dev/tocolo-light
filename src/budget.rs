@@ -123,16 +123,24 @@ impl Counter {
             .check(input_tokens, reserved_output)
     }
 
-    /// Fast budget check. Byte-level BPE backends short-circuit in O(1) when
-    /// the UTF-8 byte length already guarantees `tokens <= budget`.
+    /// Fast budget check. Byte-level/byte-bounded backends short-circuit in O(1) when
+    /// `text.len() <= budget`, and hint-capable backends short-circuit in O(budget) once
+    /// independent prefix pieces prove `tokens > budget` without scanning the remaining tail.
     pub fn fits(&self, text: &str, budget: u64) -> Result<bool, Error> {
         if text.is_empty() {
             return Ok(true);
         }
+        if budget == 0 && self.nonempty_produces_at_least_one_token() {
+            return Ok(false);
+        }
         if self.bytes_upper_bound_tokens() && (text.len() as u64) <= budget {
             return Ok(true);
         }
-        Ok(self.text_tokens(text)? <= budget)
+        match self.budget_prefix_hint(text, budget) {
+            Some(crate::PrefixHint::Fits(_)) => Ok(true),
+            Some(crate::PrefixHint::Exceeded { .. }) => Ok(false),
+            Some(crate::PrefixHint::Aborted { .. }) | None => Ok(self.text_tokens(text)? <= budget),
+        }
     }
 
     /// Return a UTF-8 prefix whose independently counted cost fits the budget.
@@ -143,6 +151,9 @@ impl Counter {
             return Ok("");
         }
         if budget == 0 {
+            if self.nonempty_produces_at_least_one_token() {
+                return Ok("");
+            }
             return self.fitting_prefix(text, 0);
         }
         if self.bytes_upper_bound_tokens() && (text.len() as u64) <= budget {
@@ -190,20 +201,31 @@ impl Counter {
             (end > pos && end < limit).then_some(end)
         };
 
-        // On hint-capable engines (BPE, HfBpe, MetaspaceBpe, WordPiece, SentencePiece), scan
-        // complete independent pieces once until the budget is crossed (avoiding tail scans).
-        let hint_res = if budget > 0 {
-            self.budget_prefix_hint(text, budget)
-        } else {
-            None
-        };
-        if let Some((hint, exact_whole)) = hint_res {
-            if let Some(whole_tokens) = exact_whole {
-                return Ok((&text[..hint], whole_tokens));
-            }
+        if budget == 0 && self.nonempty_produces_at_least_one_token() {
+            return Ok(("", 0));
+        }
+
+        // On hint-capable engines, scan independent prefix pieces/seams once until the budget is
+        // crossed, avoiding O(N) tail scans (and O(N² / B) chunking blowups).
+        let hint_res = self.budget_prefix_hint(text, budget);
+        let mut proven_over_budget = false;
+        if let Some(hint_val) = hint_res {
+            let (hint, known_tokens) = match hint_val {
+                crate::PrefixHint::Fits(whole_tokens) => return Ok((text, whole_tokens)),
+                crate::PrefixHint::Exceeded { cut, tokens_at_cut } => {
+                    proven_over_budget = true;
+                    (cut, tokens_at_cut)
+                }
+                crate::PrefixHint::Aborted { cut, tokens_at_cut } => (cut, tokens_at_cut),
+            };
             let h = text.floor_char_boundary(hint.min(len));
             if h > 0 {
-                let ht = self.text_tokens(&text[..h])?;
+                let ht = if let Some(t) = known_tokens.filter(|_| h == hint) {
+                    debug_assert_eq!(self.text_tokens(&text[..h]).ok(), Some(t));
+                    t
+                } else {
+                    self.text_tokens(&text[..h])?
+                };
                 if ht <= budget {
                     if h == len {
                         return Ok((text, ht));
@@ -233,11 +255,12 @@ impl Counter {
                 }
             } else {
                 // First piece crossed `budget` (or hint could not advance); verify whole-input
-                // invariant before narrowing inside the first piece.
-                if len
-                    <= usize::try_from(budget.saturating_mul(32))
-                        .unwrap_or(usize::MAX)
-                        .max(4096)
+                // invariant only if not already mathematically proven over budget.
+                if !proven_over_budget
+                    && len
+                        <= usize::try_from(budget.saturating_mul(32))
+                            .unwrap_or(usize::MAX)
+                            .max(4096)
                 {
                     let whole = self.text_tokens(text)?;
                     if whole <= budget {
@@ -263,15 +286,39 @@ impl Counter {
                 }
             }
         } else {
-            // General fallback (WordPiece with ws-added tokens, Unigram, Claude, HF fallback, or
-            // budget == 0): always verify the whole-input invariant first so `fits(s, b)` implies
-            // `truncate(s, b) == s` regardless of non-monotonic word/UNK merges.
+            // General fallback (non-streamable custom models, HF fallback, or non-NFC pieces):
+            // verify the whole-input invariant first so `fits(s, b) => truncate(s, b) == s`.
             let whole = self.text_tokens(text)?;
             if whole <= budget {
                 return Ok((text, whole));
             }
             high_bound = None;
         }
+
+        // Anchor subsequent prefix probes at the rightmost proven zero-crossing seam inside
+        // `&text[..low]` so binary-search probes only tokenize `O(mid - anchor)` bytes instead
+        // of re-tokenizing all `0..mid` bytes from scratch.
+        let mut anchor: Option<(usize, u64)> = if low >= 512 {
+            self.find_stream_flush_cut(&text[..low], 1, low - 1)
+                .and_then(|seam| {
+                    self.count_stream_segment(&text[..seam], true, false)
+                        .ok()
+                        .map(|t| (seam, t))
+                })
+        } else {
+            None
+        };
+        let count_prefix = |pos: usize, anchor: Option<(usize, u64)>| -> Result<u64, Error> {
+            if let Some((a, a_tok)) = anchor
+                && pos >= a
+            {
+                let tail_tok = self.count_stream_segment(&text[a..pos], false, true)?;
+                let total = a_tok.saturating_add(tail_tok);
+                debug_assert_eq!(self.text_tokens(&text[..pos]).ok(), Some(total));
+                return Ok(total);
+            }
+            self.text_tokens(&text[..pos])
+        };
 
         let (mut high, mut high_tokens) = if let Some(hb) = high_bound {
             hb
@@ -285,10 +332,10 @@ impl Counter {
             let mut probe = text.ceil_char_boundary(guess.clamp(low + 1, len));
             let mut extrapolations = 0u32;
             loop {
-                let tokens = self.text_tokens(&text[..probe])?;
+                let tokens = count_prefix(probe, anchor)?;
                 if tokens > budget {
                     if let Some(we) = word_end_after(probe, len) {
-                        let wt = self.text_tokens(&text[..we])?;
+                        let wt = count_prefix(we, anchor)?;
                         if wt <= budget {
                             (low, low_tokens) = (we, wt);
                             probe =
@@ -301,6 +348,24 @@ impl Counter {
                 (low, low_tokens) = (probe, tokens);
                 if low == len {
                     return Ok((text, tokens));
+                }
+                if low >= anchor.map_or(512, |(a, _)| a.saturating_add(512))
+                    && let Some(seam) = self.find_stream_flush_cut(
+                        &text[..low],
+                        anchor.map_or(1, |(a, _)| a + 1),
+                        low - 1,
+                    )
+                {
+                    let seg_tok = if let Some((a, a_tok)) = anchor {
+                        self.count_stream_segment(&text[a..seam], false, false)
+                            .ok()
+                            .map(|dt| a_tok.saturating_add(dt))
+                    } else {
+                        self.count_stream_segment(&text[..seam], true, false).ok()
+                    };
+                    if let Some(st) = seg_tok {
+                        anchor = Some((seam, st));
+                    }
                 }
                 extrapolations += 1;
                 let next = if tokens == 0 || extrapolations > 3 {
@@ -333,13 +398,13 @@ impl Counter {
             if mid <= low {
                 mid = next_char;
             }
-            let tokens = self.text_tokens(&text[..mid])?;
+            let tokens = count_prefix(mid, anchor)?;
             if tokens <= budget {
                 (low, low_tokens) = (mid, tokens);
             } else {
                 let mut extended = false;
                 if let Some(we) = word_end_after(mid, high) {
-                    let wt = self.text_tokens(&text[..we])?;
+                    let wt = count_prefix(we, anchor)?;
                     if wt <= budget {
                         (low, low_tokens) = (we, wt);
                         extended = true;
@@ -395,7 +460,8 @@ impl Counter {
         // subsequent chunks can actually reuse clean newline boundaries (or text is moderate).
         let span_fast_worthwhile = text.len() >= 1024
             && (text.len() <= 65_536
-                || (self.is_span_newline_isolated()
+                || (options.overlap_tokens == 0
+                    && self.is_span_newline_isolated()
                     && matches!(
                         options.boundary,
                         ChunkBoundary::Line | ChunkBoundary::Paragraph
@@ -533,7 +599,12 @@ impl Counter {
                 } else {
                     let tok = self.text_tokens(&text[start..cand_end])?;
                     let next_end = text.ceil_char_boundary(cand_end + 1);
+                    let mid_word = cand_end > start
+                        && !bytes[cand_end - 1].is_ascii_whitespace()
+                        && next_end < text.len()
+                        && !bytes[next_end].is_ascii_whitespace();
                     if tok <= options.max_tokens
+                        && !mid_word
                         && self.text_tokens(&text[start..next_end])? > options.max_tokens
                     {
                         (
@@ -837,10 +908,11 @@ impl BatchPlanner {
             indices.sort_by_key(|&i| std::cmp::Reverse(tokens[i]));
         }
         let mut batches: Vec<(Batch, u128)> = Vec::new();
-        // O(N log N) max-segment-tree over open FFD bins: leaf `i` stores `Some(rem_tokens)` when
-        // bin `i` is open (`items.len() < max_items`) or `None` when full/unopened, plus remaining
-        // cost capacity for 2D cost-capped pruning.
-        let mut ffd_tree = is_ffd.then(|| FfdSegTree::new(tokens.len()));
+        // O(N log N) max-segment-tree over open FFD bins (omitted when `max_items == 1`, and
+        // omitting 2D cost arrays when `max_cost.is_none()`): leaf `i` stores `Some(rem_tokens)`
+        // when bin `i` is open or `None` when full/unopened.
+        let mut ffd_tree = (is_ffd && self.max_items > 1)
+            .then(|| FfdSegTree::new(tokens.len(), max_cost.is_some()));
         for index in indices {
             let n = tokens[index];
             let c = costs.map_or(0, |arr| arr[index]);
@@ -868,7 +940,7 @@ impl BatchPlanner {
                     .checked_sub(1)
                     .filter(|&bi| fits_in(&batches[bi])),
                 BatchOrder::FirstFitDecreasing => ffd_tree
-                    .as_ref()
+                    .as_mut()
                     .and_then(|t| t.find_first(n, max_cost.map(|_| c))),
             };
             if let Some(bi) = target_idx {
@@ -921,38 +993,194 @@ impl BatchPlanner {
     }
 }
 
-/// Iterative max-segment tree for O(N log N) First-Fit-Decreasing bin packing.
+/// Deterministic split-merge treap augmented with subtree `max(cost)` keyed by `(rem_tok, bin_idx)`.
+/// Lazily activated per segment-tree internal node only if 2D FFD search encounters pathological
+/// anti-correlated `(rem_tok, rem_cost)` bins, guaranteeing `O(N log² N)` worst-case runtime.
+struct CostTreapNode {
+    key: (u64, usize),
+    cost: u128,
+    max_cost: u128,
+    prio: u64,
+    left: Option<Box<CostTreapNode>>,
+    right: Option<Box<CostTreapNode>>,
+}
+
+impl CostTreapNode {
+    #[inline]
+    fn prio_for(tok: u64, idx: usize) -> u64 {
+        let mut x = tok ^ (idx as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        x ^= x >> 30;
+        x = x.wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        x ^= x >> 27;
+        x = x.wrapping_mul(0x94d0_49bb_1331_11eb);
+        x ^ (x >> 31)
+    }
+
+    #[inline]
+    fn refresh(&mut self) {
+        let mut m = self.cost;
+        if let Some(l) = &self.left {
+            m = m.max(l.max_cost);
+        }
+        if let Some(r) = &self.right {
+            m = m.max(r.max_cost);
+        }
+        self.max_cost = m;
+    }
+}
+
+fn treap_split(
+    node: Option<Box<CostTreapNode>>,
+    pivot: (u64, usize),
+) -> (Option<Box<CostTreapNode>>, Option<Box<CostTreapNode>>) {
+    let Some(mut n) = node else {
+        return (None, None);
+    };
+    if n.key < pivot {
+        let (rl, rr) = treap_split(n.right.take(), pivot);
+        n.right = rl;
+        n.refresh();
+        (Some(n), rr)
+    } else {
+        let (ll, lr) = treap_split(n.left.take(), pivot);
+        n.left = lr;
+        n.refresh();
+        (ll, Some(n))
+    }
+}
+
+fn treap_merge(
+    left: Option<Box<CostTreapNode>>,
+    right: Option<Box<CostTreapNode>>,
+) -> Option<Box<CostTreapNode>> {
+    match (left, right) {
+        (None, r) => r,
+        (l, None) => l,
+        (Some(mut l), Some(mut r)) => {
+            if l.prio > r.prio {
+                l.right = treap_merge(l.right.take(), Some(r));
+                l.refresh();
+                Some(l)
+            } else {
+                r.left = treap_merge(Some(l), r.left.take());
+                r.refresh();
+                Some(r)
+            }
+        }
+    }
+}
+
+fn treap_insert(root: &mut Option<Box<CostTreapNode>>, key: (u64, usize), cost: u128) {
+    let (l, r) = treap_split(root.take(), key);
+    let fresh = Box::new(CostTreapNode {
+        key,
+        cost,
+        max_cost: cost,
+        prio: CostTreapNode::prio_for(key.0, key.1),
+        left: None,
+        right: None,
+    });
+    *root = treap_merge(treap_merge(l, Some(fresh)), r);
+}
+
+fn treap_remove(root: &mut Option<Box<CostTreapNode>>, key: (u64, usize)) {
+    let (l, mid_r) = treap_split(root.take(), key);
+    let next_key = (key.0, key.1.saturating_add(1));
+    let (_removed, r) = treap_split(mid_r, next_key);
+    *root = treap_merge(l, r);
+}
+
+fn treap_max_cost_ge(mut cur: Option<&CostTreapNode>, need_tokens: u64) -> u128 {
+    let mut best = 0u128;
+    while let Some(n) = cur {
+        if n.key.0 >= need_tokens {
+            best = best.max(n.cost);
+            if let Some(r) = &n.right {
+                best = best.max(r.max_cost);
+            }
+            cur = n.left.as_deref();
+        } else {
+            cur = n.right.as_deref();
+        }
+    }
+    best
+}
+
+/// Iterative max-segment tree for O(N log N) First-Fit-Decreasing bin packing (with lazy
+/// O(N log² N) 2D treap escalation when anti-correlated `(rem_tok, rem_cost)` bins defeat 1D bounds).
 struct FfdSegTree {
     size: usize,
     tok: Vec<Option<u64>>,
     cost: Vec<u128>,
+    /// Lazily populated augmented treaps on internal nodes (`1..size`) if 2D recursion
+    /// ever exceeds its fast-path visit budget.
+    treaps: Option<Vec<Option<Box<CostTreapNode>>>>,
+    visit_budget_exceeded: usize,
 }
 
 impl FfdSegTree {
-    fn new(max_bins: usize) -> Self {
+    fn new(max_bins: usize, track_cost: bool) -> Self {
         let size = max_bins.max(1).next_power_of_two();
         Self {
             size,
             tok: vec![None; size * 2],
-            cost: vec![0; size * 2],
+            cost: if track_cost {
+                vec![0; size * 2]
+            } else {
+                Vec::new()
+            },
+            treaps: None,
+            visit_budget_exceeded: 0,
         }
     }
 
+    fn ensure_treaps(&mut self) {
+        if self.treaps.is_some() {
+            return;
+        }
+        let mut treaps: Vec<Option<Box<CostTreapNode>>> = (0..self.size).map(|_| None).collect();
+        for idx in 0..self.size {
+            if let Some(t) = self.tok[self.size + idx] {
+                let c = self.cost[self.size + idx];
+                let mut p = (self.size + idx) >> 1;
+                while p >= 1 {
+                    treap_insert(&mut treaps[p], (t, idx), c);
+                    p >>= 1;
+                }
+            }
+        }
+        self.treaps = Some(treaps);
+    }
+
     fn update(&mut self, idx: usize, rem_tokens: Option<u64>, rem_cost: u128) {
-        let mut p = self.size + idx;
-        self.tok[p] = rem_tokens;
-        self.cost[p] = if rem_tokens.is_some() { rem_cost } else { 0 };
-        p >>= 1;
+        let leaf = self.size + idx;
+        let old_tok = self.tok[leaf];
+        self.tok[leaf] = rem_tokens;
+        let track_cost = !self.cost.is_empty();
+        if track_cost {
+            self.cost[leaf] = if rem_tokens.is_some() { rem_cost } else { 0 };
+        }
+        let mut p = leaf >> 1;
         while p >= 1 {
             let l = p << 1;
             let r = l | 1;
             self.tok[p] = self.tok[l].max(self.tok[r]);
-            self.cost[p] = self.cost[l].max(self.cost[r]);
+            if track_cost {
+                self.cost[p] = self.cost[l].max(self.cost[r]);
+            }
+            if let Some(treaps) = self.treaps.as_mut() {
+                if let Some(ot) = old_tok {
+                    treap_remove(&mut treaps[p], (ot, idx));
+                }
+                if let Some(nt) = rem_tokens {
+                    treap_insert(&mut treaps[p], (nt, idx), rem_cost);
+                }
+            }
             p >>= 1;
         }
     }
 
-    fn find_first(&self, need_tokens: u64, need_cost: Option<u128>) -> Option<usize> {
+    fn find_first(&mut self, need_tokens: u64, need_cost: Option<u128>) -> Option<usize> {
         if self.tok[1] < Some(need_tokens) {
             return None;
         }
@@ -960,7 +1188,20 @@ impl FfdSegTree {
             if self.cost[1] < c {
                 return None;
             }
-            return self.find_first_2d(1, need_tokens, c);
+            if self.treaps.is_some() {
+                return self.find_first_2d_treap(need_tokens, c);
+            }
+            let max_fast_visits = (self.size.trailing_zeros() as usize + 1) * 16;
+            let mut visits = 0usize;
+            if let Some(found) =
+                self.find_first_2d_fast(1, need_tokens, c, &mut visits, max_fast_visits)
+            {
+                return found;
+            }
+            // Fast 1D-pruned DFS hit an adversarial unpruned subtree: switch to O(log² N) treaps.
+            self.visit_budget_exceeded += 1;
+            self.ensure_treaps();
+            return self.find_first_2d_treap(need_tokens, c);
         }
         let mut p = 1usize;
         while p < self.size {
@@ -974,16 +1215,52 @@ impl FfdSegTree {
         Some(p - self.size)
     }
 
-    fn find_first_2d(&self, node: usize, need_tokens: u64, need_cost: u128) -> Option<usize> {
+    /// Returns `Some(result)` when completed within `max_visits`, or `None` if budget exceeded.
+    fn find_first_2d_fast(
+        &self,
+        node: usize,
+        need_tokens: u64,
+        need_cost: u128,
+        visits: &mut usize,
+        max_visits: usize,
+    ) -> Option<Option<usize>> {
         if self.tok[node] < Some(need_tokens) || self.cost[node] < need_cost {
-            return None;
+            return Some(None);
         }
         if node >= self.size {
-            return Some(node - self.size);
+            return Some(Some(node - self.size));
+        }
+        *visits += 1;
+        if *visits > max_visits {
+            return None;
         }
         let l = node << 1;
-        self.find_first_2d(l, need_tokens, need_cost)
-            .or_else(|| self.find_first_2d(l | 1, need_tokens, need_cost))
+        match self.find_first_2d_fast(l, need_tokens, need_cost, visits, max_visits)? {
+            Some(found) => Some(Some(found)),
+            None => self.find_first_2d_fast(l | 1, need_tokens, need_cost, visits, max_visits),
+        }
+    }
+
+    fn find_first_2d_treap(&self, need_tokens: u64, need_cost: u128) -> Option<usize> {
+        let treaps = self.treaps.as_ref()?;
+        let node_has_fit = |node: usize| -> bool {
+            if self.tok[node] < Some(need_tokens) || self.cost[node] < need_cost {
+                return false;
+            }
+            if node >= self.size {
+                return true;
+            }
+            treap_max_cost_ge(treaps[node].as_deref(), need_tokens) >= need_cost
+        };
+        if !node_has_fit(1) {
+            return None;
+        }
+        let mut p = 1usize;
+        while p < self.size {
+            let l = p << 1;
+            p = if node_has_fit(l) { l } else { l | 1 };
+        }
+        Some(p - self.size)
     }
 }
 
@@ -1047,46 +1324,74 @@ fn build_comparison(
     // Try exact modality + cache_read split first; gracefully fall back ONLY on `Unsupported`
     // when a candidate model lacks dedicated `input_audio` or `cache_read` rates, while
     // propagating `Error::Invalid` (e.g. malformed caller PriceSheet or cost overflow).
-    let try_cost = |usage: &crate::Usage| -> Result<Option<crate::CostEstimate>, Error> {
+    enum CostOutcome {
+        Ok(crate::CostEstimate),
+        MissingModel,
+        MissingField,
+    }
+    let try_cost = |usage: &crate::Usage| -> Result<CostOutcome, Error> {
         match counter.estimate_cost(usage, options.price_sheet) {
-            Ok(est) => Ok(Some(est)),
-            Err(Error::Unsupported(_)) => Ok(None),
+            Ok(est) => Ok(CostOutcome::Ok(est)),
+            Err(Error::Unsupported(msg)) if msg.starts_with("no pricing for ") => {
+                Ok(CostOutcome::MissingModel)
+            }
+            Err(Error::Unsupported(_)) => Ok(CostOutcome::MissingField),
             Err(e) => Err(e),
         }
     };
-    let mut est = try_cost(&crate::Usage {
+    let mut missing_model = false;
+    let mut est = match try_cost(&crate::Usage {
         input: billed_input,
         input_audio: audio_tokens,
         output: options.output_tokens,
         cache_read: billed_cache,
         batch: options.batch_pricing,
         ..Default::default()
-    })?;
-    if est.is_none() && audio_tokens > 0 {
-        est = try_cost(&crate::Usage {
+    })? {
+        CostOutcome::Ok(e) => Some(e),
+        CostOutcome::MissingModel => {
+            missing_model = true;
+            None
+        }
+        CostOutcome::MissingField => None,
+    };
+    if !missing_model
+        && est.is_none()
+        && audio_tokens > 0
+        && let CostOutcome::Ok(e) = try_cost(&crate::Usage {
             input: billed_input.saturating_add(audio_tokens),
             output: options.output_tokens,
             cache_read: billed_cache,
             batch: options.batch_pricing,
             ..Default::default()
-        })?;
+        })?
+    {
+        est = Some(e);
     }
-    if est.is_none() && billed_cache > 0 {
-        est = try_cost(&crate::Usage {
+    if !missing_model
+        && est.is_none()
+        && billed_cache > 0
+        && let CostOutcome::Ok(e) = try_cost(&crate::Usage {
             input: non_audio,
             input_audio: audio_tokens,
             output: options.output_tokens,
             batch: options.batch_pricing,
             ..Default::default()
-        })?;
+        })?
+    {
+        est = Some(e);
     }
-    if est.is_none() && (audio_tokens > 0 || billed_cache > 0) {
-        est = try_cost(&crate::Usage {
+    if !missing_model
+        && est.is_none()
+        && (audio_tokens > 0 || billed_cache > 0)
+        && let CostOutcome::Ok(e) = try_cost(&crate::Usage {
             input: tokens,
             output: options.output_tokens,
             batch: options.batch_pricing,
             ..Default::default()
-        })?;
+        })?
+    {
+        est = Some(e);
     }
     let numeric_cost = est
         .as_ref()
@@ -1136,13 +1441,14 @@ fn finalize_comparisons(
 fn compare_with(
     counters: &[Counter],
     options: CompareOptions<'_>,
+    allow_small_parallel: bool,
     eval: impl Fn(&Counter) -> Result<(ModelComparison, Option<u128>), Error> + Send + Sync,
 ) -> Result<Vec<ModelComparison>, Error> {
     if counters.is_empty() {
         return Ok(Vec::new());
     }
     #[cfg(feature = "parallel")]
-    let rows: Vec<_> = if counters.len() >= 4 {
+    let rows: Vec<_> = if counters.len() >= 4 || (allow_small_parallel && counters.len() >= 2) {
         use rayon::prelude::*;
         counters
             .par_iter()
@@ -1152,21 +1458,76 @@ fn compare_with(
         counters.iter().map(eval).collect::<Result<Vec<_>, _>>()?
     };
     #[cfg(not(feature = "parallel"))]
-    let rows: Vec<_> = counters.iter().map(eval).collect::<Result<Vec<_>, _>>()?;
+    let rows: Vec<_> = {
+        let _ = allow_small_parallel;
+        counters.iter().map(eval).collect::<Result<Vec<_>, _>>()?
+    };
     Ok(finalize_comparisons(rows, options))
 }
 
 /// Compare raw text across multiple candidate models for token count, context fit, and cost.
-/// Runs across rayon workers when compiled with `--features parallel` and given `>= 4` models.
+/// Deduplicates tokenization across models sharing an identical tokenizer engine and runs
+/// across rayon workers when compiled with `--features parallel`.
 pub fn compare_text(
     counters: &[Counter],
     text: &str,
     options: CompareOptions<'_>,
 ) -> Result<Vec<ModelComparison>, Error> {
-    compare_with(counters, options, |c| {
+    if counters.is_empty() {
+        return Ok(Vec::new());
+    }
+    if counters.len() == 1 {
+        let c = &counters[0];
         let count = c.text(text)?;
-        build_comparison(c, count.tokens, 0, count.quality, count.method, options)
-    })
+        let row = build_comparison(c, count.tokens, 0, count.quality, count.method, options)?;
+        return Ok(finalize_comparisons(vec![row], options));
+    }
+    // Deduplicate identical engines (e.g., 15 OpenAI o200k models or pooled shared-artifact
+    // models) so `text` is tokenized once per unique engine rather than once per model.
+    let mut key_to_slot: rustc_hash::FxHashMap<(u8, usize), usize> =
+        rustc_hash::FxHashMap::default();
+    let mut unique_rep: Vec<usize> = Vec::with_capacity(counters.len());
+    let mut counter_slot: Vec<usize> = Vec::with_capacity(counters.len());
+    for (idx, c) in counters.iter().enumerate() {
+        let key = c.engine_dedup_key();
+        let slot = *key_to_slot.entry(key).or_insert_with(|| {
+            let s = unique_rep.len();
+            unique_rep.push(idx);
+            s
+        });
+        counter_slot.push(slot);
+    }
+    #[cfg(feature = "parallel")]
+    let unique_tokens: Vec<u64> =
+        if unique_rep.len() >= 4 || (unique_rep.len() >= 2 && text.len() >= 16_384) {
+            use rayon::prelude::*;
+            unique_rep
+                .par_iter()
+                .map(|&idx| counters[idx].text_tokens(text))
+                .collect::<Result<Vec<_>, _>>()?
+        } else {
+            unique_rep
+                .iter()
+                .map(|&idx| counters[idx].text_tokens(text))
+                .collect::<Result<Vec<_>, _>>()?
+        };
+    #[cfg(not(feature = "parallel"))]
+    let unique_tokens: Vec<u64> = unique_rep
+        .iter()
+        .map(|&idx| counters[idx].text_tokens(text))
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut rows = Vec::with_capacity(counters.len());
+    for (c, &slot) in counters.iter().zip(&counter_slot) {
+        rows.push(build_comparison(
+            c,
+            unique_tokens[slot],
+            0,
+            c.text_quality(),
+            c.text_method().to_owned(),
+            options,
+        )?);
+    }
+    Ok(finalize_comparisons(rows, options))
 }
 
 /// Compare a structured multi-turn [`crate::Request`] (system, messages, tools, schemas, media)
@@ -1176,8 +1537,9 @@ pub fn compare_request(
     request: &crate::Request,
     options: CompareOptions<'_>,
 ) -> Result<Vec<ModelComparison>, Error> {
-    compare_with(counters, options, |c| {
-        let count = c.count_request(request)?;
+    let est_bytes = crate::request::estimate_request_bytes(request);
+    compare_with(counters, options, est_bytes >= 16_384, |c| {
+        let count = c.count_request_inner(request, false)?;
         build_comparison(
             c,
             count.total,

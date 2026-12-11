@@ -251,15 +251,14 @@ impl<'de> Deserialize<'de> for ResponsesToolOutput {
                                 )
                             })
                     });
-                if looks_like_parts {
+                if arr.is_empty() {
+                    Ok(Self::Parts(Vec::new()))
+                } else if looks_like_parts {
                     serde_json::from_value::<Vec<ResponsesPart>>(Value::Array(arr))
                         .map(Self::Parts)
                         .map_err(serde::de::Error::custom)
                 } else {
-                    match serde_json::from_value::<Vec<ResponsesPart>>(Value::Array(arr.clone())) {
-                        Ok(parts) => Ok(Self::Parts(parts)),
-                        Err(_) => Ok(Self::Json(Value::Array(arr))),
-                    }
+                    Ok(Self::Json(Value::Array(arr)))
                 }
             }
             other => Ok(Self::Json(other)),
@@ -626,20 +625,30 @@ pub(crate) fn count_single_tool_body(
     Ok(n)
 }
 
+pub(crate) fn count_tool_definitions_with_weights(
+    counter: &Counter,
+    tools: &[ToolDefinition],
+) -> Result<(u64, Vec<u64>), Error> {
+    if tools.is_empty() {
+        return Ok((0, Vec::new()));
+    }
+    crate::request::memoized_count_with_weights(counter, "openai_tools_w", tools, || {
+        let mut n = 12u64;
+        let mut weights = Vec::with_capacity(tools.len());
+        for tool in tools {
+            let w = count_single_tool_body(counter, tool)?;
+            add_tokens(&mut n, w)?;
+            weights.push(w);
+        }
+        Ok((n, weights))
+    })
+}
+
 pub(crate) fn count_tool_definitions(
     counter: &Counter,
     tools: &[ToolDefinition],
 ) -> Result<u64, Error> {
-    if tools.is_empty() {
-        return Ok(0);
-    }
-    crate::request::memoized_count_serde(counter, "openai_tools", tools, || {
-        let mut n = 12u64;
-        for tool in tools {
-            add_tokens(&mut n, count_single_tool_body(counter, tool)?)?;
-        }
-        Ok(n)
-    })
+    Ok(count_tool_definitions_with_weights(counter, tools)?.0)
 }
 
 fn schema_primary_type(obj: &serde_json::Map<String, Value>) -> &str {
@@ -772,56 +781,92 @@ fn count_schema_property(counter: &Counter, name: &str, prop: &Value) -> Result<
     Ok(n)
 }
 
-pub(crate) fn count_canonical(counter: &Counter, request: &Request) -> Result<RequestCount, Error> {
+pub(crate) fn count_canonical(
+    counter: &Counter,
+    request: &Request,
+    mut capture: Option<&mut crate::request::SectionCapture>,
+) -> Result<RequestCount, Error> {
     let mut breakdown = CountBreakdown::default();
     let mut warnings = Vec::new();
     // Assistant reply primer (OpenAI Cookbook Chat Completions framing).
     add_tokens(&mut breakdown.framing, 3)?;
+    let mut role_cache = [None::<u64>; 5];
+    let mut role_tokens = |role: Role| -> Result<u64, Error> {
+        let idx = match role {
+            Role::System => 0,
+            Role::Developer => 1,
+            Role::User => 2,
+            Role::Assistant => 3,
+            Role::Tool => 4,
+        };
+        if let Some(t) = role_cache[idx] {
+            return Ok(t);
+        }
+        let t = counter.text_tokens(role.as_str())?;
+        role_cache[idx] = Some(t);
+        Ok(t)
+    };
+    if let Some(cap) = capture.as_deref_mut() {
+        cap.messages.reserve(request.messages.len());
+        cap.message_extra_framing.reserve(request.messages.len());
+        cap.additive_messages = true;
+    }
 
     if let Some(system) = &request.system {
         add_tokens(&mut breakdown.framing, 3)?;
-        add_tokens(&mut breakdown.framing, counter.text_tokens("system")?)?;
+        add_tokens(&mut breakdown.framing, role_tokens(Role::System)?)?;
+        let mut sys_bd = CountBreakdown::default();
         for part in system {
-            count_part(counter, part, &mut breakdown, &mut warnings)?;
+            count_part(counter, part, &mut sys_bd, &mut warnings)?;
+        }
+        crate::request::add_breakdown(&mut breakdown, &sys_bd)?;
+        if let Some(cap) = capture.as_deref_mut() {
+            cap.system = Some(sys_bd);
         }
     }
     for msg in &request.messages {
-        add_tokens(&mut breakdown.framing, 3)?;
-        add_tokens(
-            &mut breakdown.framing,
-            counter.text_tokens(msg.role.as_str())?,
-        )?;
+        let msg_frame = 3u64.saturating_add(role_tokens(msg.role)?);
+        add_tokens(&mut breakdown.framing, msg_frame)?;
+        let mut msg_bd = CountBreakdown::default();
         if let Some(name) = &msg.name {
-            add_tokens(&mut breakdown.framing, 1)?;
-            add_tokens(&mut breakdown.framing, counter.text_tokens(name)?)?;
+            add_tokens(&mut msg_bd.framing, 1)?;
+            add_tokens(&mut msg_bd.framing, counter.text_tokens(name)?)?;
         }
         if let Some(id) = &msg.tool_call_id {
-            add_tokens(&mut breakdown.framing, 1)?;
-            add_tokens(&mut breakdown.framing, counter.text_tokens(id)?)?;
+            add_tokens(&mut msg_bd.framing, 1)?;
+            add_tokens(&mut msg_bd.framing, counter.text_tokens(id)?)?;
         }
         for part in &msg.content {
-            count_part(counter, part, &mut breakdown, &mut warnings)?;
+            count_part(counter, part, &mut msg_bd, &mut warnings)?;
         }
         for call in &msg.tool_calls {
-            add_tokens(&mut breakdown.tools, 4)?;
-            add_tokens(&mut breakdown.tools, counter.text_tokens(&call.name)?)?;
-            add_tokens(&mut breakdown.tools, counter.text_tokens(&call.arguments)?)?;
+            add_tokens(&mut msg_bd.tools, 4)?;
+            add_tokens(&mut msg_bd.tools, counter.text_tokens(&call.name)?)?;
+            add_tokens(&mut msg_bd.tools, counter.text_tokens(&call.arguments)?)?;
             if let Some(id) = &call.id {
-                add_tokens(&mut breakdown.tools, counter.text_tokens(id)?)?;
+                add_tokens(&mut msg_bd.tools, counter.text_tokens(id)?)?;
             }
         }
         if let Some(reasoning) = &msg.reasoning_content {
-            add_tokens(&mut breakdown.text, counter.text_tokens(reasoning)?)?;
+            add_tokens(&mut msg_bd.text, counter.text_tokens(reasoning)?)?;
+        }
+        crate::request::add_breakdown(&mut breakdown, &msg_bd)?;
+        if let Some(cap) = capture.as_deref_mut() {
+            cap.messages.push(msg_bd);
+            cap.message_extra_framing.push(msg_frame);
         }
     }
-    add_tokens(
-        &mut breakdown.tools,
-        count_tool_definitions(counter, &request.tools)?,
-    )?;
+    if !request.tools.is_empty() {
+        let (tool_tok, weights) = count_tool_definitions_with_weights(counter, &request.tools)?;
+        add_tokens(&mut breakdown.tools, tool_tok)?;
+        if let Some(cap) = capture {
+            cap.tool_weights = Some(weights);
+        }
+    }
     if let Some(schema) = &request.response_format {
         add_tokens(
             &mut breakdown.response_format,
-            counter.text_tokens(&schema.to_string())?,
+            crate::request::memoized_schema_tokens(counter, schema)?,
         )?;
     }
     let method = match counter.model().id.as_str() {
@@ -1083,7 +1128,7 @@ impl Counter {
                 Backend::O200kBase | Backend::Cl100kBase | Backend::MeasuredO200k
             )
         {
-            return count_canonical(self, &canonical);
+            return count_canonical(self, &canonical, None);
         }
         self.count_request(&canonical)
     }
@@ -1157,14 +1202,14 @@ impl Counter {
                 .is_none()
             && let Some(text) = single_user_text
             && self.model.single_user
-            && let Ok(single) = crate::request::single_user_request_count(self, text)
+            && let Ok(single) = crate::request::single_user_request_count(self, text, true)
         {
             return Ok(single);
         } else {
             let (canonical, extra_warnings) =
                 request.to_canonical_with_warnings_inner(reject_remote)?;
             let mut r = if is_openai_family {
-                let mut r = count_canonical(self, &canonical)?;
+                let mut r = count_canonical(self, &canonical, None)?;
                 r.method = format!("openai_responses/{}", self.text_method());
                 r
             } else {

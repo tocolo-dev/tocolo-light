@@ -407,42 +407,225 @@ impl Counter {
         }
         let mut extracted = String::new();
         let mut remaining_decompressed = MAX_PDF_DECOMPRESSED_BYTES;
-        let mut content_stream_sizes: std::collections::HashMap<lopdf::ObjectId, usize> =
-            std::collections::HashMap::new();
-        for (idx, &(page_num, page_id)) in pages.iter().enumerate() {
-            // Account for each page's decompressed content streams against a cumulative budget
-            // before invoking `extract_text_with_limit` so thousands of pages sharing one huge
-            // non-text `/Contents` stream cannot amplify CPU/RAM 10,000×.
+        let mut stream_ref_counts: rustc_hash::FxHashMap<lopdf::ObjectId, u32> =
+            rustc_hash::FxHashMap::default();
+        let mut page_content_ids: Vec<Vec<lopdf::ObjectId>> = Vec::with_capacity(pages.len());
+        for &(_, page_id) in &pages {
+            let cids = pdf.get_page_contents(page_id);
+            for &cid in &cids {
+                *stream_ref_counts.entry(cid).or_insert(0) += 1;
+            }
+            page_content_ids.push(cids);
+        }
+        let mut shared_streams: rustc_hash::FxHashMap<lopdf::ObjectId, Vec<u8>> =
+            rustc_hash::FxHashMap::default();
+        let mut font_cache: rustc_hash::FxHashMap<usize, lopdf::Encoding<'_>> =
+            rustc_hash::FxHashMap::default();
+        let mut page_text = String::new();
+
+        fn collect_pdf_text(
+            out: &mut String,
+            encoding: &lopdf::Encoding<'_>,
+            operands: &[lopdf::Object],
+        ) -> Result<(), Error> {
+            for operand in operands {
+                match operand {
+                    lopdf::Object::String(bytes, _) => {
+                        encoding
+                            .write_to_string(bytes, out)
+                            .map_err(|e| Error::Invalid(e.to_string()))?;
+                    }
+                    lopdf::Object::Array(arr) => {
+                        collect_pdf_text(out, encoding, arr)?;
+                        out.push(' ');
+                    }
+                    lopdf::Object::Integer(i) if *i < -100 => {
+                        out.push(' ');
+                    }
+                    _ => {}
+                }
+            }
+            Ok(())
+        }
+
+        for (idx, (&(_, page_id), cids)) in pages.iter().zip(page_content_ids.iter()).enumerate() {
+            // Decompress each page's content stream once and charge every page reference against
+            // `remaining_decompressed` so thousands of pages sharing one huge non-text stream
+            // cannot amplify CPU/RAM 10,000× while avoiding `lopdf`'s O(P² log P) per-page
+            // `get_pages()` rebuild and 2× zlib decompression.
+            let mut single_owned: Option<Vec<u8>> = None;
+            let mut joined_buf: Vec<u8> = Vec::new();
             let mut page_content_bytes = 0usize;
-            for content_id in pdf.get_page_contents(page_id) {
-                let stream_len = if let Some(&cached) = content_stream_sizes.get(&content_id) {
-                    cached
+            for (ci, &content_id) in cids.iter().enumerate() {
+                let rem_refs = stream_ref_counts.get_mut(&content_id).copied().unwrap_or(1);
+                let decoded_slice: Option<&[u8]> = if let Some(cached) =
+                    shared_streams.get(&content_id)
+                {
+                    let len = cached.len();
+                    page_content_bytes = page_content_bytes.saturating_add(len);
+                    if page_content_bytes > remaining_decompressed {
+                        return Err(Error::Invalid(format!(
+                            "PDF decompressed content exceeds maximum supported size of {} MiB",
+                            MAX_PDF_DECOMPRESSED_BYTES / (1024 * 1024)
+                        )));
+                    }
+                    Some(cached.as_slice())
                 } else {
-                    let len = match pdf.get_object(content_id) {
+                    match pdf.get_object(content_id) {
                         Ok(lopdf::Object::Stream(stream)) => {
                             let budget = remaining_decompressed.saturating_sub(page_content_bytes);
                             let decoded = stream
                                 .decompressed_content_with_limit(budget)
                                 .map_err(|e| Error::Invalid(e.to_string()))?;
-                            decoded.len()
+                            page_content_bytes = page_content_bytes.saturating_add(decoded.len());
+                            if page_content_bytes > remaining_decompressed {
+                                return Err(Error::Invalid(format!(
+                                    "PDF decompressed content exceeds maximum supported size of {} MiB",
+                                    MAX_PDF_DECOMPRESSED_BYTES / (1024 * 1024)
+                                )));
+                            }
+                            if rem_refs > 1 {
+                                shared_streams.insert(content_id, decoded);
+                                shared_streams.get(&content_id).map(Vec::as_slice)
+                            } else if cids.len() == 1 {
+                                single_owned = Some(decoded);
+                                None
+                            } else {
+                                if ci > 0 {
+                                    joined_buf.push(b'\n');
+                                }
+                                joined_buf.extend_from_slice(&decoded);
+                                None
+                            }
                         }
-                        _ => 0,
-                    };
-                    content_stream_sizes.insert(content_id, len);
-                    len
+                        _ => None,
+                    }
                 };
-                page_content_bytes = page_content_bytes.saturating_add(stream_len);
-                if page_content_bytes > remaining_decompressed {
-                    return Err(Error::Invalid(format!(
-                        "PDF decompressed content exceeds maximum supported size of {} MiB",
-                        MAX_PDF_DECOMPRESSED_BYTES / (1024 * 1024)
-                    )));
+                if let Some(slice) = decoded_slice
+                    && cids.len() > 1
+                {
+                    if ci > 0 {
+                        joined_buf.push(b'\n');
+                    }
+                    joined_buf.extend_from_slice(slice);
                 }
             }
-            let page_text = pdf
-                .extract_text_with_limit(&[page_num], remaining_decompressed.max(1))
-                .map_err(|e| Error::Invalid(e.to_string()))?;
             remaining_decompressed = remaining_decompressed.saturating_sub(page_content_bytes);
+
+            let content_slice: &[u8] = if cids.len() == 1 {
+                if let Some(ref owned) = single_owned {
+                    owned.as_slice()
+                } else {
+                    shared_streams.get(&cids[0]).map_or(&[][..], Vec::as_slice)
+                }
+            } else {
+                joined_buf.as_slice()
+            };
+
+            let fonts = pdf
+                .get_page_fonts(page_id)
+                .map_err(|e| Error::Invalid(e.to_string()))?;
+            let mut page_encodings: rustc_hash::FxHashMap<&[u8], usize> =
+                rustc_hash::FxHashMap::default();
+            page_encodings.reserve(fonts.len());
+            for (name, font_dict) in &fonts {
+                let ptr = (*font_dict) as *const lopdf::Dictionary as usize;
+                if let std::collections::hash_map::Entry::Vacant(slot) = font_cache.entry(ptr) {
+                    // Charge unique `/ToUnicode` CMap stream bytes against `remaining_decompressed`.
+                    if let Ok(to_uni_ref) = font_dict.get(b"ToUnicode")
+                        && let Ok(lopdf::Object::Stream(cmap_stream)) = match to_uni_ref {
+                            lopdf::Object::Reference(id) => pdf.get_object(*id),
+                            other => Ok(other),
+                        }
+                    {
+                        let cmap_bytes = cmap_stream
+                            .decompressed_content_with_limit(remaining_decompressed.max(1))
+                            .map_err(|e| Error::Invalid(e.to_string()))?
+                            .len();
+                        if cmap_bytes > remaining_decompressed {
+                            return Err(Error::Invalid(format!(
+                                "PDF decompressed content exceeds maximum supported size of {} MiB",
+                                MAX_PDF_DECOMPRESSED_BYTES / (1024 * 1024)
+                            )));
+                        }
+                        remaining_decompressed = remaining_decompressed.saturating_sub(cmap_bytes);
+                    }
+                    let enc = font_dict
+                        .get_font_encoding_with_limit(&pdf, remaining_decompressed.max(1))
+                        .map_err(|e| Error::Invalid(e.to_string()))?;
+                    slot.insert(enc);
+                }
+                page_encodings.insert(name.as_slice(), ptr);
+            }
+
+            page_text.clear();
+            let mut current_encoding: Option<&lopdf::Encoding<'_>> = None;
+            if !content_slice.is_empty() {
+                for op_res in lopdf::content::Content::decode_iter(content_slice) {
+                    let operation = op_res.map_err(|e| Error::Invalid(e.to_string()))?;
+                    match operation.operator.as_ref() {
+                        "Tf" => {
+                            let current_font = operation
+                                .operands
+                                .first()
+                                .ok_or_else(|| Error::Invalid("missing font operand".into()))?
+                                .as_name()
+                                .map_err(|e| Error::Invalid(e.to_string()))?;
+                            current_encoding = page_encodings
+                                .get(current_font)
+                                .and_then(|ptr| font_cache.get(ptr));
+                        }
+                        "Tj" | "TJ" => {
+                            if let Some(encoding) = current_encoding {
+                                collect_pdf_text(&mut page_text, encoding, &operation.operands)?;
+                            }
+                        }
+                        "'" => {
+                            if let Some(encoding) = current_encoding {
+                                if !page_text.ends_with('\n') {
+                                    page_text.push('\n');
+                                }
+                                collect_pdf_text(&mut page_text, encoding, &operation.operands)?;
+                            }
+                        }
+                        "\"" => {
+                            if let Some(encoding) = current_encoding {
+                                if !page_text.ends_with('\n') {
+                                    page_text.push('\n');
+                                }
+                                if let Some(string_operand) = operation.operands.get(2) {
+                                    collect_pdf_text(
+                                        &mut page_text,
+                                        encoding,
+                                        std::slice::from_ref(string_operand),
+                                    )?;
+                                }
+                            }
+                        }
+                        "T*" | "ET" if !page_text.ends_with('\n') => {
+                            page_text.push('\n');
+                        }
+                        _ => {}
+                    }
+                    if extracted.len().saturating_add(page_text.len()) > MAX_PDF_EXTRACTED_BYTES {
+                        return Err(Error::Invalid(format!(
+                            "extracted PDF text exceeds maximum supported size of {} MiB",
+                            MAX_PDF_EXTRACTED_BYTES / (1024 * 1024)
+                        )));
+                    }
+                }
+            }
+
+            // Release shared content streams once their final page reference has been consumed.
+            for &content_id in cids {
+                if let Some(cnt) = stream_ref_counts.get_mut(&content_id) {
+                    *cnt = cnt.saturating_sub(1);
+                    if *cnt == 0 {
+                        shared_streams.remove(&content_id);
+                    }
+                }
+            }
+
             if idx > 0 && !extracted.is_empty() && !page_text.is_empty() {
                 extracted.push('\n');
             }

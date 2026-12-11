@@ -723,13 +723,19 @@ impl CoreBPE {
 
     /// Single-pass prefix hint for `budget` tokens: stops scanning as soon as cumulative
     /// tokens exceed `budget`, returning a valid UTF-8 byte boundary near the exact cut.
-    pub(crate) fn budget_prefix_hint(&self, text: &str, budget: u64) -> (usize, Option<u64>) {
-        if text.is_empty() || budget == 0 {
-            return (0, Some(0));
+    pub(crate) fn budget_prefix_hint(&self, text: &str, budget: u64) -> crate::PrefixHint {
+        if text.is_empty() {
+            return crate::PrefixHint::Fits(0);
+        }
+        if budget == 0 {
+            return crate::PrefixHint::Exceeded {
+                cut: 0,
+                tokens_at_cut: Some(0),
+            };
         }
         let mut tokens = 0u64;
         let mut cut = text.len();
-        let mut hit_budget = false;
+        let mut outcome = 0u8; // 0 = fits, 1 = exceeded, 2 = aborted
         self.for_each_piece(text, |start, end| {
             let piece = &text.as_bytes()[start..end];
             let rem = budget - tokens;
@@ -739,7 +745,7 @@ impl CoreBPE {
                 .unwrap_or(usize::MAX)
                 .max(4096);
             if piece.len() > max_eager {
-                hit_budget = true;
+                outcome = 2;
                 cut = start;
                 return false;
             }
@@ -748,7 +754,7 @@ impl CoreBPE {
                     tokens += 1;
                     return true;
                 }
-                hit_budget = true;
+                outcome = 1;
                 cut = start;
                 return false;
             }
@@ -760,7 +766,7 @@ impl CoreBPE {
                     tokens += piece_tokens;
                     true
                 } else {
-                    hit_budget = true;
+                    outcome = 1;
                     let need = rem as usize;
                     cut = if need == 0 {
                         start
@@ -776,7 +782,7 @@ impl CoreBPE {
                     tokens += piece_tokens;
                     true
                 } else {
-                    hit_budget = true;
+                    outcome = 1;
                     let need = rem as usize;
                     if need == 0 {
                         cut = start;
@@ -789,10 +795,16 @@ impl CoreBPE {
                 }
             }
         });
-        if hit_budget {
-            (cut, None)
-        } else {
-            (text.len(), Some(tokens))
+        match outcome {
+            0 => crate::PrefixHint::Fits(tokens),
+            1 => crate::PrefixHint::Exceeded {
+                cut,
+                tokens_at_cut: None,
+            },
+            _ => crate::PrefixHint::Aborted {
+                cut,
+                tokens_at_cut: None,
+            },
         }
     }
 

@@ -114,7 +114,8 @@ impl Counter {
         request: &Request,
         prices: Option<&PriceSheet>,
     ) -> Result<RequestProfile, Error> {
-        let count = self.count_request(request)?;
+        let mut cap = crate::request::SectionCapture::default();
+        let count = self.count_request_with_capture(request, true, Some(&mut cap))?;
         let context = self.check_context(count.total, 0)?;
         let mut warnings = count.warnings;
         let cost_res = if count.breakdown.audio > 0 {
@@ -237,34 +238,39 @@ impl Counter {
         let mut attributed_total = 0u64;
 
         if let Some(system) = &request.system {
-            let mut bd = CountBreakdown::default();
-            if is_gemma4_template {
-                let mut combined = String::new();
-                let mut prev_non_text = false;
-                for part in system {
-                    match part {
-                        crate::request::ContentPart::Text { text } => {
-                            if prev_non_text && !combined.is_empty() && !text.is_empty() {
-                                combined.push(' ');
+            let mut bd = if let Some(captured_sys) = cap.system.take() {
+                captured_sys
+            } else {
+                let mut bd = CountBreakdown::default();
+                if is_gemma4_template {
+                    let mut combined = String::new();
+                    let mut prev_non_text = false;
+                    for part in system {
+                        match part {
+                            crate::request::ContentPart::Text { text } => {
+                                if prev_non_text && !combined.is_empty() && !text.is_empty() {
+                                    combined.push(' ');
+                                }
+                                combined.push_str(text);
+                                prev_non_text = false;
                             }
-                            combined.push_str(text);
-                            prev_non_text = false;
-                        }
-                        other => {
-                            count_part(self, other, &mut bd, &mut scratch_warnings)?;
-                            prev_non_text = true;
+                            other => {
+                                count_part(self, other, &mut bd, &mut scratch_warnings)?;
+                                prev_non_text = true;
+                            }
                         }
                     }
+                    let trimmed = combined.trim_matches(gemma_trim);
+                    if !trimmed.is_empty() {
+                        bd.text = bd.text.saturating_add(self.text_tokens(trimmed)?);
+                    }
+                } else {
+                    for part in system {
+                        count_part(self, part, &mut bd, &mut scratch_warnings)?;
+                    }
                 }
-                let trimmed = combined.trim_matches(gemma_trim);
-                if !trimmed.is_empty() {
-                    bd.text = bd.text.saturating_add(self.text_tokens(trimmed)?);
-                }
-            } else {
-                for part in system {
-                    count_part(self, part, &mut bd, &mut scratch_warnings)?;
-                }
-            }
+                bd
+            };
             let raw_tokens = bd.total();
             let tokens = raw_tokens.min(count.total.saturating_sub(attributed_total));
             clamp_breakdown(&mut bd, tokens);
@@ -281,86 +287,97 @@ impl Counter {
             });
         }
 
+        let captured_msgs = if cap.additive_messages && cap.messages.len() == request.messages.len()
+        {
+            Some(std::mem::take(&mut cap.messages))
+        } else {
+            None
+        };
         let mut msg_tool_tokens = 0u64;
         for (idx, msg) in request.messages.iter().enumerate() {
-            let mut bd = CountBreakdown::default();
-            if counts_msg_name {
-                if let Some(name) = &msg.name {
-                    bd.framing = bd
-                        .framing
-                        .saturating_add(1)
-                        .saturating_add(self.text_tokens(name)?);
-                }
-                if let Some(id) = &msg.tool_call_id {
-                    bd.framing = bd
-                        .framing
-                        .saturating_add(1)
-                        .saturating_add(self.text_tokens(id)?);
-                }
-            }
-            let gemini_tool_response =
-                is_gemini && (msg.role == Role::Tool || msg.tool_call_id.is_some());
-            if is_gemma4_template && !matches!(msg.role, Role::Assistant | Role::Tool) {
-                let mut combined = String::new();
-                let mut prev_non_text = false;
-                for part in &msg.content {
-                    match part {
-                        crate::request::ContentPart::Text { text } => {
-                            if prev_non_text && !combined.is_empty() && !text.is_empty() {
-                                combined.push(' ');
-                            }
-                            combined.push_str(text);
-                            prev_non_text = false;
-                        }
-                        other => {
-                            count_part(self, other, &mut bd, &mut scratch_warnings)?;
-                            prev_non_text = true;
-                        }
-                    }
-                }
-                let trimmed = combined.trim_matches(gemma_trim);
-                if !trimmed.is_empty() {
-                    bd.text = bd.text.saturating_add(self.text_tokens(trimmed)?);
-                }
+            let mut bd = if let Some(ref cm) = captured_msgs {
+                cm[idx].clone()
             } else {
-                for part in &msg.content {
-                    match part {
-                        crate::request::ContentPart::Text { text } if gemini_tool_response => {
-                            bd.tools = bd.tools.saturating_add(self.text_tokens(text)?);
-                        }
-                        _ => count_part(self, part, &mut bd, &mut scratch_warnings)?,
+                let mut bd = CountBreakdown::default();
+                if counts_msg_name {
+                    if let Some(name) = &msg.name {
+                        bd.framing = bd
+                            .framing
+                            .saturating_add(1)
+                            .saturating_add(self.text_tokens(name)?);
+                    }
+                    if let Some(id) = &msg.tool_call_id {
+                        bd.framing = bd
+                            .framing
+                            .saturating_add(1)
+                            .saturating_add(self.text_tokens(id)?);
                     }
                 }
-            }
-            if let Some(reasoning) = &msg.reasoning_content
-                && !reasoning.is_empty()
-                && (!assistant_only_reasoning || msg.role == Role::Assistant)
-            {
-                bd.text = bd.text.saturating_add(self.text_tokens(reasoning)?);
-            }
-            for call in &msg.tool_calls {
-                let ct = if is_gemini {
-                    crate::request::gemini::count_tool_call_tokens(self, call)?
-                } else if is_claude {
-                    12u64
-                        .saturating_add(self.text_tokens(&call.name)?)
-                        .saturating_add(self.text_tokens(&call.arguments)?)
-                } else if uses_ow_template && let Some(style) = template_style {
-                    crate::request::templates::count_open_weight_tool_call(self, style, call)?
-                } else if is_openai {
-                    let mut n = 4u64
-                        .saturating_add(self.text_tokens(&call.name)?)
-                        .saturating_add(self.text_tokens(&call.arguments)?);
-                    if let Some(id) = &call.id {
-                        n = n.saturating_add(self.text_tokens(id)?);
+                let gemini_tool_response =
+                    is_gemini && (msg.role == Role::Tool || msg.tool_call_id.is_some());
+                if is_gemma4_template && !matches!(msg.role, Role::Assistant | Role::Tool) {
+                    let mut combined = String::new();
+                    let mut prev_non_text = false;
+                    for part in &msg.content {
+                        match part {
+                            crate::request::ContentPart::Text { text } => {
+                                if prev_non_text && !combined.is_empty() && !text.is_empty() {
+                                    combined.push(' ');
+                                }
+                                combined.push_str(text);
+                                prev_non_text = false;
+                            }
+                            other => {
+                                count_part(self, other, &mut bd, &mut scratch_warnings)?;
+                                prev_non_text = true;
+                            }
+                        }
                     }
-                    n
+                    let trimmed = combined.trim_matches(gemma_trim);
+                    if !trimmed.is_empty() {
+                        bd.text = bd.text.saturating_add(self.text_tokens(trimmed)?);
+                    }
                 } else {
-                    4u64.saturating_add(self.text_tokens(&call.name)?)
-                        .saturating_add(self.text_tokens(&call.arguments)?)
-                };
-                bd.tools = bd.tools.saturating_add(ct);
-            }
+                    for part in &msg.content {
+                        match part {
+                            crate::request::ContentPart::Text { text } if gemini_tool_response => {
+                                bd.tools = bd.tools.saturating_add(self.text_tokens(text)?);
+                            }
+                            _ => count_part(self, part, &mut bd, &mut scratch_warnings)?,
+                        }
+                    }
+                }
+                if let Some(reasoning) = &msg.reasoning_content
+                    && !reasoning.is_empty()
+                    && (!assistant_only_reasoning || msg.role == Role::Assistant)
+                {
+                    bd.text = bd.text.saturating_add(self.text_tokens(reasoning)?);
+                }
+                for call in &msg.tool_calls {
+                    let ct = if is_gemini {
+                        crate::request::gemini::count_tool_call_tokens(self, call)?
+                    } else if is_claude {
+                        12u64
+                            .saturating_add(self.text_tokens(&call.name)?)
+                            .saturating_add(self.text_tokens(&call.arguments)?)
+                    } else if uses_ow_template && let Some(style) = template_style {
+                        crate::request::templates::count_open_weight_tool_call(self, style, call)?
+                    } else if is_openai {
+                        let mut n = 4u64
+                            .saturating_add(self.text_tokens(&call.name)?)
+                            .saturating_add(self.text_tokens(&call.arguments)?);
+                        if let Some(id) = &call.id {
+                            n = n.saturating_add(self.text_tokens(id)?);
+                        }
+                        n
+                    } else {
+                        4u64.saturating_add(self.text_tokens(&call.name)?)
+                            .saturating_add(self.text_tokens(&call.arguments)?)
+                    };
+                    bd.tools = bd.tools.saturating_add(ct);
+                }
+                bd
+            };
             let remaining = count.total.saturating_sub(attributed_total);
             let raw_tokens = bd.total();
             let tokens = raw_tokens.min(remaining);
@@ -387,49 +404,65 @@ impl Counter {
 
         if !request.tools.is_empty() {
             let uses_openai_tools = !is_claude && !is_gemini && !is_mistral;
-            let mut raw_weights = Vec::with_capacity(request.tools.len());
-            let mut raw_sum = 0u64;
-            for tool in &request.tools {
-                let w = if is_gemini {
-                    let mut strs = vec![tool.name.as_str()];
-                    if let Some(desc) = tool.description.as_deref() {
-                        strs.push(desc);
-                    }
-                    if let Some(schema) = &tool.parameters {
-                        crate::request::gemini::json_schema_strings(schema, &mut strs);
-                    }
-                    let mut n = 0u64;
-                    for s in strs {
-                        n = n.saturating_add(self.text_tokens(s)?);
-                    }
-                    n
-                } else if uses_openai_tools
-                    && let Ok(n) = openai::count_single_tool_body(self, tool)
-                {
-                    n
-                } else {
-                    let mut n: u64 = if is_claude { 16 } else { 0 };
-                    n = n.saturating_add(self.text_tokens(&tool.name)?);
-                    if let Some(desc) = &tool.description {
-                        n = n.saturating_add(self.text_tokens(desc)?);
-                    }
-                    if let Some(schema) = &tool.parameters {
-                        n = n.saturating_add(self.text_tokens(&schema.to_string())?);
-                    }
-                    n
-                };
-                raw_sum = raw_sum.saturating_add(w);
-                raw_weights.push(w);
-            }
+            let raw_weights = if let Some(weights) = cap
+                .tool_weights
+                .take()
+                .filter(|w| w.len() == request.tools.len())
+            {
+                weights
+            } else if uses_openai_tools
+                && let Ok((_, weights)) =
+                    openai::count_tool_definitions_with_weights(self, &request.tools)
+                && weights.len() == request.tools.len()
+            {
+                weights
+            } else {
+                let mut raw_weights = Vec::with_capacity(request.tools.len());
+                for tool in &request.tools {
+                    let w = if is_gemini {
+                        let mut strs = vec![tool.name.as_str()];
+                        if let Some(desc) = tool.description.as_deref() {
+                            strs.push(desc);
+                        }
+                        if let Some(schema) = &tool.parameters {
+                            crate::request::gemini::json_schema_strings(schema, &mut strs);
+                        }
+                        let mut n = 0u64;
+                        for s in strs {
+                            n = n.saturating_add(self.text_tokens(s)?);
+                        }
+                        n
+                    } else if uses_openai_tools
+                        && let Ok(n) = openai::count_single_tool_body(self, tool)
+                    {
+                        n
+                    } else {
+                        let mut n: u64 = if is_claude { 16 } else { 0 };
+                        n = n.saturating_add(self.text_tokens(&tool.name)?);
+                        if let Some(desc) = &tool.description {
+                            n = n.saturating_add(self.text_tokens(desc)?);
+                        }
+                        if let Some(schema) = &tool.parameters {
+                            n = n.saturating_add(self.text_tokens(&schema.to_string())?);
+                        }
+                        n
+                    };
+                    raw_weights.push(w);
+                }
+                raw_weights
+            };
+            let raw_sum: u64 = raw_weights
+                .iter()
+                .fold(0u64, |acc, &w| acc.saturating_add(w));
             let tool_cap = count
                 .breakdown
                 .tools
                 .saturating_sub(msg_tool_tokens)
                 .min(count.total.saturating_sub(attributed_total));
-            // Keep individual tool weights honest; scale down proportionally if `raw_sum > tool_cap`,
+            // Keep individual tool weights honest; scale down proportionally with largest-remainder
+            // rounding if `raw_sum > tool_cap` (so zero-weight tools never receive residual +1),
             // and attribute any shared provider tool preamble (`tool_cap - raw_sum`, e.g., +313 on
-            // Anthropic or +12 on OpenAI) to an explicit `"tools_overhead"` tool section rather than
-            // leaking it into residual `"framing"`.
+            // Anthropic or +12 on OpenAI) to `"tools_overhead"`.
             let mut allocs: Vec<u64> = if raw_sum <= tool_cap {
                 raw_weights.clone()
             } else if raw_sum == 0 {
@@ -444,13 +477,23 @@ impl Counter {
             };
             if raw_sum > tool_cap && raw_sum > 0 {
                 let allocated: u64 = allocs.iter().sum();
-                let mut rem = tool_cap.saturating_sub(allocated);
-                for slot in &mut allocs {
-                    if rem == 0 {
-                        break;
+                let rem = tool_cap.saturating_sub(allocated) as usize;
+                if rem > 0 {
+                    let mut remainders: Vec<(u128, usize)> = raw_weights
+                        .iter()
+                        .enumerate()
+                        .filter(|&(_, &w)| w > 0)
+                        .map(|(i, &w)| {
+                            (
+                                (u128::from(w) * u128::from(tool_cap)) % u128::from(raw_sum),
+                                i,
+                            )
+                        })
+                        .collect();
+                    remainders.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+                    for &(_, idx) in remainders.iter().take(rem) {
+                        allocs[idx] += 1;
                     }
-                    *slot += 1;
-                    rem -= 1;
                 }
             }
             let allocated_tools: u64 = allocs.iter().sum();
