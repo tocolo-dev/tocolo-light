@@ -272,6 +272,32 @@ impl Iterator for Matches<'_> {
 /// only when no piece spells that character alone: any piece ending here covers
 /// at least the final character (a piece cannot start mid-character), and the
 /// character's own piece costs 1, never more than its floor.
+const STACK_RING_CAP: usize = 128;
+
+#[allow(clippy::large_enum_variant)]
+enum RingBuf {
+    Inline([u64; STACK_RING_CAP]),
+    Heap(Vec<u64>),
+}
+
+impl RingBuf {
+    #[inline]
+    fn as_slice(&self) -> &[u64] {
+        match self {
+            Self::Inline(a) => a,
+            Self::Heap(v) => v,
+        }
+    }
+
+    #[inline]
+    fn as_mut_slice(&mut self) -> &mut [u64] {
+        match self {
+            Self::Inline(a) => a,
+            Self::Heap(v) => v,
+        }
+    }
+}
+
 pub struct Tiler<'a> {
     core: &'a VocabCore,
     /// `best[end & mask]`: min cost of the stream prefix ending at byte `end`.
@@ -279,7 +305,7 @@ pub struct Tiler<'a> {
     /// start of the final character (≤ 4 bytes back), so a ring over that
     /// reach replaces a stream-length array. Offsets inside a character are
     /// never written or read, so their stale slots are harmless.
-    best: Vec<u64>,
+    best: RingBuf,
     mask: usize,
     state: u32,
     /// Stream bytes consumed so far.
@@ -299,7 +325,7 @@ impl Tiler<'_> {
         let core = self.core;
         let vocab = &core.vocab;
         let mask = self.mask;
-        let best = &mut self.best[..=mask];
+        let best = &mut self.best.as_mut_slice()[..=mask];
         let (mut state, mut end) = (self.state, self.end);
         let (mut ch, mut ch_len, mut ch_need) = (self.ch, self.ch_len, self.ch_need);
         for &b in bytes {
@@ -341,7 +367,7 @@ impl Tiler<'_> {
 
     /// Token count of everything pushed (0 for an empty stream).
     pub fn finish(&self) -> u64 {
-        self.best[(self.end as usize) & self.mask]
+        self.best.as_slice()[(self.end as usize) & self.mask]
     }
 }
 
@@ -464,6 +490,11 @@ pub struct VocabCore {
     /// Sorted lengths of the pure-newline pieces; coins for the
     /// trailing-newline ladder, where nothing else can match.
     newline_ladder: Vec<u32>,
+    /// Precomputed O(1) coin-DP prefix for `ladder_tail_cost`, plus proven periodic
+    /// onset `ladder_period_start` where `f(m) == f(m - max_coin) + 1` for all `m >= onset`.
+    ladder_dp: Vec<u32>,
+    ladder_period_start: usize,
+    ladder_max_coin: usize,
     /// True if any piece in the vocabulary contains `'\n'` immediately followed by
     /// a word-opening marker (`BOW`, `SHIFT`, `CAPS`). When false, `<alnum>\n<ascii-letter>`
     /// is a mathematically proven zero-crossing boundary for streaming and chunking.
@@ -546,9 +577,12 @@ impl VocabCore {
         }
         assert_eq!(cur.pos, blob.len(), "trailing ctok vocabulary bytes");
         newline_ladder.sort_unstable();
+        newline_ladder.dedup();
         unit_pieces.sort_unstable();
         let mut tokens: Vec<u64> = tokens.into_iter().collect();
         tokens.sort_unstable();
+        let (ladder_dp, ladder_period_start, ladder_max_coin) =
+            precompute_ladder_dp(&newline_ladder);
 
         Self {
             message_overhead,
@@ -557,6 +591,9 @@ impl VocabCore {
             vocab: builder.freeze(),
             unit_pieces,
             newline_ladder,
+            ladder_dp,
+            ladder_period_start,
+            ladder_max_coin,
             nl_crosses_word,
             floor: ByteFloor { tokens, max_len },
         }
@@ -586,9 +623,14 @@ impl VocabCore {
     /// floor.
     pub fn tiler(&self) -> Tiler<'_> {
         let mask = (self.vocab.max_len.max(4) + 1).next_power_of_two() - 1;
+        let best = if mask < STACK_RING_CAP {
+            RingBuf::Inline([0; STACK_RING_CAP])
+        } else {
+            RingBuf::Heap(vec![0; mask + 1])
+        };
         Tiler {
             core: self,
-            best: vec![0; mask + 1],
+            best,
             mask,
             state: 0,
             end: 0,
@@ -609,11 +651,17 @@ impl VocabCore {
             return 0;
         }
         let m = n_tail + appended;
-        // Min-token cover of a homogeneous run: only the pure-newline
-        // pieces can match (each costing one), and a newline left over
-        // costs one. The lengths are not contiguous (v4.7 jumps 16 → 24),
-        // so this is a coin DP, not a division by the longest piece.
-        // Ring over the longest ladder piece: no read reaches further back.
+        if m < self.ladder_dp.len() {
+            return u64::from(self.ladder_dp[m]) - 1;
+        }
+        if self.ladder_period_start > 0 {
+            let max_c = self.ladder_max_coin;
+            let k = self.ladder_period_start;
+            let steps = (m - k) / max_c;
+            let rem = k + (m - k) % max_c;
+            return (u64::from(self.ladder_dp[rem]) + steps as u64) - 1;
+        }
+        // Fallback DP if a synthetic blob had a huge max coin without a small periodic prefix.
         let mask =
             (self.newline_ladder.last().map_or(1, |&l| l as usize) + 1).next_power_of_two() - 1;
         let mut best = vec![0u64; mask + 1];
@@ -640,6 +688,84 @@ impl VocabCore {
             allcaps_min: self.allcaps_min,
             frame_bow: true,
             ladder: true,
+        }
+    }
+}
+
+/// Precompute exact coin-change DP values for the trailing-newline ladder until
+/// `f(k) == f(k - max_coin) + 1` holds across `max_coin` consecutive lengths (which by strong
+/// induction guarantees strict periodicity for all larger lengths in O(1) time).
+fn precompute_ladder_dp(coins: &[u32]) -> (Vec<u32>, usize, usize) {
+    let max_coin = coins.last().copied().unwrap_or(1).max(1) as usize;
+    if max_coin == 1 {
+        return (vec![0, 1], 1, 1);
+    }
+    let cap = max_coin
+        .saturating_mul(max_coin)
+        .saturating_add(max_coin)
+        .min(65_536);
+    let mut dp = Vec::with_capacity(cap.min(1024) + 1);
+    dp.push(0u32);
+    let mut streak = 0usize;
+    for end in 1..=cap {
+        let mut cost = dp[end - 1] + 1;
+        for &len in coins {
+            let len = len as usize;
+            if len > end {
+                break;
+            }
+            cost = cost.min(dp[end - len] + 1);
+        }
+        dp.push(cost);
+        if end >= max_coin && dp[end] == dp[end - max_coin] + 1 {
+            streak += 1;
+            if streak >= max_coin {
+                let period_start = end + 1 - max_coin;
+                return (dp, period_start, max_coin);
+            }
+        } else {
+            streak = 0;
+        }
+    }
+    (dp, 0, max_coin)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ladder_dp_precomputation_matches_coin_dp_exactly() {
+        // Non-contiguous coin sets like Claude v4.7 (jumps 16 -> 24) and tricky Frobenius sets.
+        for coins in [
+            vec![1u32, 2, 3, 4, 8, 16, 24],
+            vec![1u32, 3, 4, 7, 11],
+            vec![1u32, 2, 5, 13, 19],
+            vec![1u32],
+        ] {
+            let (dp, period_start, max_coin) = precompute_ladder_dp(&coins);
+            assert!(period_start > 0, "expected periodic onset for {coins:?}");
+            let mut ref_dp = vec![0u64; 2001];
+            for end in 1..=2000 {
+                let mut best = ref_dp[end - 1] + 1;
+                for &c in &coins {
+                    let c = c as usize;
+                    if c <= end {
+                        best = best.min(ref_dp[end - c] + 1);
+                    }
+                }
+                ref_dp[end] = best;
+            }
+            for m in 1..=2000 {
+                let fast = if m < dp.len() {
+                    u64::from(dp[m])
+                } else {
+                    let steps = (m - period_start) / max_coin;
+                    let rem = period_start + (m - period_start) % max_coin;
+                    u64::from(dp[rem]) + steps as u64
+                };
+                assert_eq!(fast, ref_dp[m], "mismatch at m={m} for coins={coins:?}");
+            }
         }
     }
 }

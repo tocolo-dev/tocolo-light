@@ -3,7 +3,7 @@
 //! user-defined pieces. Normalization runs once before the first merge.
 use crate::Error;
 use crate::backends::SP_BYTES;
-use crate::backends::hf_bpe::PieceSet;
+use crate::backends::hf_bpe::{PieceSet, PieceSetBuilder};
 use crate::backends::hf_metaspace_bpe::visit_special_runs;
 use aho_corasick::{AhoCorasick, MatchKind};
 use sentencepiece_rs::{ModelType, PieceType, SentencePieceProcessor};
@@ -14,7 +14,9 @@ const NON_NORMAL_KEY: u32 = u32::MAX;
 const NO_MERGE_KEY: u32 = 0;
 const FLAG_KNOWN: u8 = 1;
 const VERIFIED_SINGLE_BIT: u32 = 1 << 31;
-const LEN_MASK: u32 = !VERIFIED_SINGLE_BIT;
+const TAG_SHIFT: u32 = 15;
+const LEN_MASK: u32 = (1 << TAG_SHIFT) - 1;
+const LEN_TAG_MASK: u32 = !VERIFIED_SINGLE_BIT;
 const VERIFIED_SINGLE_MAX_BYTES: usize = 32;
 const SMALL_CHUNK_MAX_CHARS: usize = 64;
 
@@ -100,11 +102,13 @@ impl PieceTable {
                 continue;
             }
             let bytes = p.piece.as_bytes();
-            let mut idx = hash_bytes(bytes, seed) & mask;
+            let h = hash_bytes(bytes, seed);
+            let len_tag = pack_len_tag(bytes.len(), h);
+            let mut idx = (h as usize) & mask;
             let mut duplicate = false;
             while slots[idx].offset != NONE {
                 let slot = slots[idx];
-                if (slot.len & LEN_MASK) as usize == bytes.len() {
+                if (slot.len & LEN_TAG_MASK) == len_tag {
                     let start = slot.offset as usize;
                     if &arena[start..start + bytes.len()] == bytes {
                         duplicate = true;
@@ -148,18 +152,22 @@ impl PieceTable {
             };
             if duplicate {
                 slots[idx].score_key = score_key;
+                if score_key == NON_NORMAL_KEY && bytes.len() == 1 && bytes[0] < 128 {
+                    ascii_known[bytes[0] as usize] = false;
+                }
             } else {
                 let offset = u32::try_from(arena.len()).map_err(|_| {
                     Error::Artifact("SentencePiece vocabulary exceeds 4 GiB".into())
                 })?;
-                let len = u32::try_from(bytes.len())
-                    .ok()
-                    .filter(|&l| l <= LEN_MASK)
-                    .ok_or_else(|| Error::Artifact("SentencePiece piece exceeds 2 GiB".into()))?;
+                if bytes.len() > LEN_MASK as usize {
+                    return Err(Error::Artifact(
+                        "SentencePiece piece exceeds 32767-byte table limit".into(),
+                    ));
+                }
                 arena.extend_from_slice(bytes);
                 slots[idx] = PieceSlot {
                     offset,
-                    len,
+                    len: len_tag,
                     score_key,
                 };
             }
@@ -215,46 +223,49 @@ impl PieceTable {
         // Sort ascending by score_key so highest-score (most frequent) pieces are inserted last
         // into `PieceSet` and win L1 `hot_short` slots.
         verified.sort_unstable_by_key(|&(score_key, _)| score_key);
-        let mut raw_pieces: Vec<Vec<u8>> =
-            Vec::with_capacity(verified.len().saturating_mul(2).min(1_048_576));
-        for &(_, slot_idx) in &verified {
-            let slot = table.slots[slot_idx];
-            let start = slot.offset as usize;
-            let len = (slot.len & LEN_MASK) as usize;
-            table.slots[slot_idx].len |= VERIFIED_SINGLE_BIT;
-            let slice = &table.arena[start..start + len];
-            // Exclude pieces containing literal ASCII `' '` from raw pre-escape lookup.
-            if !slice.contains(&b' ') {
-                raw_pieces.push(slice.to_vec());
+        if !verified.is_empty() {
+            let mut builder = PieceSetBuilder::with_capacity(
+                verified.len().saturating_mul(2),
+                verified.len().saturating_mul(16),
+            )?;
+            let mut scratch = Vec::with_capacity(VERIFIED_SINGLE_MAX_BYTES);
+            for &(_, slot_idx) in &verified {
+                let slot = table.slots[slot_idx];
+                let start = slot.offset as usize;
+                let len = (slot.len & LEN_MASK) as usize;
+                table.slots[slot_idx].len |= VERIFIED_SINGLE_BIT;
+                let slice = &table.arena[start..start + len];
+                // Exclude pieces containing literal ASCII `' '` from raw pre-escape lookup,
+                // and interleave `'▁'` and `' '` spellings in one ascending-score pass so
+                // high-frequency pieces always win L1 `hot_short` slots.
+                if !slice.contains(&b' ') {
+                    builder.insert(slice)?;
+                    if replace_sp_bytes_into(slice, &mut scratch) {
+                        builder.insert(&scratch)?;
+                    }
+                }
             }
-        }
-        for &(_, slot_idx) in &verified {
-            let slot = table.slots[slot_idx];
-            let start = slot.offset as usize;
-            let len = (slot.len & LEN_MASK) as usize;
-            if let Ok(s) = std::str::from_utf8(&table.arena[start..start + len])
-                && s.contains('▁')
-                && !s.contains(' ')
-            {
-                raw_pieces.push(s.replace('▁', " ").into_bytes());
+            if !builder.is_empty() {
+                table.verified_raw_single = Some(builder.finish());
             }
-        }
-        if !raw_pieces.is_empty() {
-            table.verified_raw_single = Some(PieceSet::build(raw_pieces)?);
         }
         Ok(table)
     }
 
     #[inline(always)]
     fn lookup_raw(&self, bytes: &[u8]) -> Option<u32> {
-        let mut idx = hash_bytes(bytes, self.seed) & self.mask;
-        let target_len = bytes.len() as u32;
+        if bytes.len() > LEN_MASK as usize {
+            return None;
+        }
+        let h = hash_bytes(bytes, self.seed);
+        let target = pack_len_tag(bytes.len(), h);
+        let mut idx = (h as usize) & self.mask;
         loop {
             let slot = self.slots[idx];
             if slot.offset == NONE {
                 return None;
             }
-            if (slot.len & LEN_MASK) == target_len {
+            if (slot.len & LEN_TAG_MASK) == target {
                 let start = slot.offset as usize;
                 if &self.arena[start..start + bytes.len()] == bytes {
                     return Some(slot.score_key);
@@ -269,14 +280,15 @@ impl PieceTable {
         if bytes.len() > VERIFIED_SINGLE_MAX_BYTES {
             return false;
         }
-        let mut idx = hash_bytes(bytes, self.seed) & self.mask;
-        let target_len = (bytes.len() as u32) | VERIFIED_SINGLE_BIT;
+        let h = hash_bytes(bytes, self.seed);
+        let target = pack_len_tag(bytes.len(), h) | VERIFIED_SINGLE_BIT;
+        let mut idx = (h as usize) & self.mask;
         loop {
             let slot = self.slots[idx];
             if slot.offset == NONE {
                 return false;
             }
-            if slot.len == target_len {
+            if slot.len == target {
                 let start = slot.offset as usize;
                 if &self.arena[start..start + bytes.len()] == bytes {
                     return true;
@@ -325,7 +337,31 @@ fn score_to_key(score: f32) -> u32 {
 }
 
 #[inline(always)]
-fn hash_bytes(bytes: &[u8], seed: u64) -> usize {
+fn pack_len_tag(len: usize, hash: u64) -> u32 {
+    (len as u32 & LEN_MASK) | ((((hash >> 32) as u32) & 0xFFFF) << TAG_SHIFT)
+}
+
+/// Replace all UTF-8 `▁` (`SP_BYTES`) occurrences in `slice` with ASCII `' '` into `out`.
+/// Returns `true` if at least one `▁` was replaced.
+fn replace_sp_bytes_into(slice: &[u8], out: &mut Vec<u8>) -> bool {
+    out.clear();
+    let mut i = 0usize;
+    let mut changed = false;
+    while i < slice.len() {
+        if i + 3 <= slice.len() && &slice[i..i + 3] == SP_BYTES {
+            out.push(b' ');
+            i += 3;
+            changed = true;
+        } else {
+            out.push(slice[i]);
+            i += 1;
+        }
+    }
+    changed
+}
+
+#[inline(always)]
+fn hash_bytes(bytes: &[u8], seed: u64) -> u64 {
     const K: u64 = 0x517cc1b727220a95;
     let mut hash = (bytes.len() as u64 ^ seed).wrapping_mul(K);
     let (chunks, rem) = bytes.as_chunks::<8>();
@@ -345,23 +381,24 @@ fn hash_bytes(bytes: &[u8], seed: u64) -> usize {
     // the open-addressing mask selects.
     hash ^= hash >> 33;
     hash = hash.wrapping_mul(0xff51afd7ed558ccd);
-    hash ^= hash >> 29;
-    hash as usize
+    hash ^ (hash >> 29)
 }
 
 fn escape_spaces(text: &str) -> Cow<'_, str> {
-    let spaces = text.bytes().filter(|&b| b == b' ').count();
-    if spaces == 0 {
+    let bytes = text.as_bytes();
+    let Some(first) = memchr::memchr(b' ', bytes) else {
         return Cow::Borrowed(text);
-    }
+    };
+    let spaces = 1 + memchr::memchr_iter(b' ', &bytes[first + 1..]).count();
     let mut out = String::with_capacity(text.len() + spaces * 2);
-    let mut start = 0;
-    for (i, b) in text.bytes().enumerate() {
-        if b == b' ' {
-            out.push_str(&text[start..i]);
-            out.push('▁');
-            start = i + 1;
-        }
+    out.push_str(&text[..first]);
+    out.push('▁');
+    let mut start = first + 1;
+    for rel in memchr::memchr_iter(b' ', &bytes[start..]) {
+        let i = start + rel;
+        out.push_str(&text[start..i]);
+        out.push('▁');
+        start = i + 1;
     }
     out.push_str(&text[start..]);
     Cow::Owned(out)
@@ -497,32 +534,41 @@ impl Processor {
         })
     }
 
+    #[inline]
+    pub(crate) fn is_byte_bounded(&self) -> bool {
+        self.identity_spaces
+            && self
+                .bpe_table
+                .as_ref()
+                .is_some_and(|t| t.contains_normal(SP_BYTES))
+    }
+
     /// Single-pass prefix hint for `budget` tokens on identity-space BPE SentencePiece models
     /// (Gemma 2/3, Gemini 2.0–3).
-    pub(crate) fn budget_prefix_hint(
-        &self,
-        text: &str,
-        budget: u64,
-    ) -> Option<(usize, Option<u64>)> {
+    pub(crate) fn budget_prefix_hint(&self, text: &str, budget: u64) -> Option<crate::PrefixHint> {
         let table = self.bpe_table.as_ref()?;
         if !self.identity_spaces || !self.user_pieces_streamable {
             return None;
         }
-        if text.is_empty() || budget == 0 {
-            return Some((0, Some(0)));
+        if text.is_empty() {
+            return Some(crate::PrefixHint::Fits(0));
+        }
+        if budget == 0 {
+            return Some(crate::PrefixHint::Exceeded {
+                cut: 0,
+                tokens_at_cut: Some(0),
+            });
         }
         let mut tokens = 0u64;
         let mut was_unknown = false;
         let mut cut = text.len();
-        let mut hit = false;
-        let mut had_err = false;
+        let mut outcome = 0u8; // 0 = fits, 1 = exceeded, 2 = aborted, 3 = err
         let step_raw_span = |span_start: usize,
                              span_end: usize,
                              tokens: &mut u64,
                              was_unknown: &mut bool,
                              cut: &mut usize,
-                             hit: &mut bool,
-                             had_err: &mut bool|
+                             outcome: &mut u8|
          -> bool {
             let mut cont = true;
             visit_special_runs(
@@ -536,7 +582,7 @@ impl Processor {
                             *tokens += 1;
                             true
                         } else {
-                            *hit = true;
+                            *outcome = 1;
                             cont = false;
                             *cut = span_start + rs;
                             false
@@ -552,7 +598,7 @@ impl Processor {
                                     .unwrap_or(usize::MAX)
                                     .max(4096);
                                 if e - s > max_eager {
-                                    *hit = true;
+                                    *outcome = 2;
                                     cont = false;
                                     *cut = base + s;
                                     return false;
@@ -562,7 +608,7 @@ impl Processor {
                                     &text[base + s..base + e],
                                     was_unknown,
                                 ) else {
-                                    *had_err = true;
+                                    *outcome = 3;
                                     cont = false;
                                     return false;
                                 };
@@ -570,7 +616,7 @@ impl Processor {
                                     *tokens += ct;
                                     true
                                 } else {
-                                    *hit = true;
+                                    *outcome = 1;
                                     cont = false;
                                     *cut = base + s;
                                     false
@@ -593,8 +639,7 @@ impl Processor {
                         &mut tokens,
                         &mut was_unknown,
                         &mut cut,
-                        &mut hit,
-                        &mut had_err,
+                        &mut outcome,
                     )
                 {
                     break;
@@ -612,32 +657,35 @@ impl Processor {
                 if tokens + ct <= budget {
                     tokens += ct;
                 } else {
-                    hit = true;
+                    outcome = 1;
                     cut = m.start();
                     break;
                 }
                 cursor = m.end();
             }
         }
-        if !hit && !had_err && cursor < text.len() {
+        if outcome == 0 && cursor < text.len() {
             step_raw_span(
                 cursor,
                 text.len(),
                 &mut tokens,
                 &mut was_unknown,
                 &mut cut,
-                &mut hit,
-                &mut had_err,
+                &mut outcome,
             );
         }
-        if had_err {
-            return None;
+        match outcome {
+            0 => Some(crate::PrefixHint::Fits(tokens)),
+            1 => Some(crate::PrefixHint::Exceeded {
+                cut,
+                tokens_at_cut: None,
+            }),
+            2 => Some(crate::PrefixHint::Aborted {
+                cut,
+                tokens_at_cut: None,
+            }),
+            _ => None,
         }
-        Some(if hit {
-            (cut, None)
-        } else {
-            (text.len(), Some(tokens))
-        })
     }
 
     /// Count tokens treating user-defined / control pieces as ordinary literal text.

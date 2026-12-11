@@ -21,21 +21,72 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::sync::{LazyLock, RwLock};
 
-struct DigestWriter<'a>(&'a mut Sha256);
+struct DigestWriter<'a> {
+    hasher: &'a mut Sha256,
+    buf: [u8; 4096],
+    len: usize,
+}
+
+impl<'a> DigestWriter<'a> {
+    fn new(hasher: &'a mut Sha256) -> Self {
+        Self {
+            hasher,
+            buf: [0u8; 4096],
+            len: 0,
+        }
+    }
+
+    #[inline]
+    fn flush_buf(&mut self) {
+        if self.len > 0 {
+            self.hasher.update(&self.buf[..self.len]);
+            self.len = 0;
+        }
+    }
+}
+
+impl Drop for DigestWriter<'_> {
+    fn drop(&mut self) {
+        self.flush_buf();
+    }
+}
 
 impl std::io::Write for DigestWriter<'_> {
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        self.0.update(buf);
-        Ok(buf.len())
+    fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+        if data.len() >= self.buf.len() - self.len {
+            self.flush_buf();
+            if data.len() >= self.buf.len() {
+                self.hasher.update(data);
+                return Ok(data.len());
+            }
+        }
+        self.buf[self.len..self.len + data.len()].copy_from_slice(data);
+        self.len += data.len();
+        Ok(data.len())
     }
     fn flush(&mut self) -> std::io::Result<()> {
+        self.flush_buf();
         Ok(())
     }
 }
 
+fn memo_cache_key<T: Serialize + ?Sized>(counter: &Counter, kind: &str, payload: &T) -> u128 {
+    let mut hasher = Sha256::new();
+    hasher.update(counter.text_method().as_bytes());
+    hasher.update(b"\0");
+    hasher.update(kind.as_bytes());
+    hasher.update(b"\0");
+    {
+        let mut writer = DigestWriter::new(&mut hasher);
+        let _ = serde_json::to_writer(&mut writer, payload);
+    }
+    let digest = hasher.finalize();
+    u128::from_le_bytes(digest[..16].try_into().unwrap())
+}
+
 /// Bounded, 16-shard SHA-256-keyed memoization for repeated tool definitions & schemas
-/// across concurrent multi-turn `count_request` and `trim_request` calls.
-/// Serializes directly into the SHA-256 stream without allocating an intermediate JSON buffer.
+/// across concurrent multi-turn `count_request`, `profile_request`, and `trim_request` calls.
+/// Serializes directly into a 4 KiB stack-buffered SHA-256 stream without heap JSON buffers.
 pub(crate) fn memoized_count_serde<T: Serialize + ?Sized>(
     counter: &Counter,
     kind: &str,
@@ -47,14 +98,7 @@ pub(crate) fn memoized_count_serde<T: Serialize + ?Sized>(
     static CACHE: LazyLock<[RwLock<FxHashMap<u128, u64>>; SHARDS]> =
         LazyLock::new(|| std::array::from_fn(|_| RwLock::new(FxHashMap::default())));
 
-    let mut hasher = Sha256::new();
-    hasher.update(counter.text_method().as_bytes());
-    hasher.update(b"\0");
-    hasher.update(kind.as_bytes());
-    hasher.update(b"\0");
-    let _ = serde_json::to_writer(DigestWriter(&mut hasher), payload);
-    let digest = hasher.finalize();
-    let key = u128::from_le_bytes(digest[..16].try_into().unwrap());
+    let key = memo_cache_key(counter, kind, payload);
     let shard = &CACHE[(key as usize) & (SHARDS - 1)];
 
     if let Ok(guard) = shard.read()
@@ -75,6 +119,96 @@ pub(crate) fn memoized_count_serde<T: Serialize + ?Sized>(
         guard.insert(key, value);
     }
     Ok(value)
+}
+
+/// Memoize a tool-list total alongside per-tool raw weights (`Vec<u64>`) so both
+/// `count_request` and `profile_request` share a single warm cache with zero re-tokenization.
+pub(crate) fn memoized_count_with_weights<T: Serialize + ?Sized>(
+    counter: &Counter,
+    kind: &str,
+    payload: &T,
+    compute: impl FnOnce() -> Result<(u64, Vec<u64>), Error>,
+) -> Result<(u64, Vec<u64>), Error> {
+    const SHARDS: usize = 16;
+    const MAX_PER_SHARD: usize = 64;
+    type WeightedCacheShard = RwLock<FxHashMap<u128, (u64, Vec<u64>)>>;
+    static CACHE: LazyLock<[WeightedCacheShard; SHARDS]> =
+        LazyLock::new(|| std::array::from_fn(|_| RwLock::new(FxHashMap::default())));
+
+    let key = memo_cache_key(counter, kind, payload);
+    let shard = &CACHE[(key as usize) & (SHARDS - 1)];
+
+    if let Ok(guard) = shard.read()
+        && let Some(cached) = guard.get(&key)
+    {
+        return Ok(cached.clone());
+    }
+    let value = compute()?;
+    if let Ok(mut guard) = shard.write() {
+        if guard.len() >= MAX_PER_SHARD {
+            let mut drop_next = false;
+            guard.retain(|_, _| {
+                drop_next = !drop_next;
+                drop_next
+            });
+        }
+        guard.insert(key, value.clone());
+    }
+    Ok(value)
+}
+
+pub(crate) fn memoized_schema_tokens(counter: &Counter, schema: &Value) -> Result<u64, Error> {
+    memoized_count_serde(counter, "response_format_json", schema, || {
+        counter.text_tokens(&schema.to_string())
+    })
+}
+
+/// Optional single-pass capture recorded during `count_request_with_capture` to serve both
+/// `profile_request` (zero 2nd pass) and `trim_request` (O(T) additive prefix-sum trimming).
+#[derive(Default)]
+pub(crate) struct SectionCapture {
+    pub system: Option<CountBreakdown>,
+    /// Per-message content/tool-call/name breakdown (matching `SectionProfile` attribution).
+    pub messages: Vec<CountBreakdown>,
+    /// Per-message framing overhead removed when that message is dropped by `trim_request`.
+    pub message_extra_framing: Vec<u64>,
+    /// Per-tool raw weights captured from memoized tool counting.
+    pub tool_weights: Option<Vec<u64>>,
+    /// True when each message's exact marginal cost in `total` is
+    /// `messages[i].total() + message_extra_framing[i]`.
+    pub additive_messages: bool,
+}
+
+pub(crate) fn estimate_request_bytes(req: &Request) -> usize {
+    let mut bytes = 0usize;
+    let sum_parts = |parts: &[ContentPart], acc: &mut usize| {
+        for p in parts {
+            match p {
+                ContentPart::Text { text } => *acc = acc.saturating_add(text.len()),
+                ContentPart::PdfBytes { data }
+                | ContentPart::AudioBytes { data }
+                | ContentPart::WavBytes { data }
+                | ContentPart::ImageBytes { data, .. } => *acc = acc.saturating_add(data.len()),
+                _ => *acc = acc.saturating_add(64),
+            }
+        }
+    };
+    if let Some(sys) = &req.system {
+        sum_parts(sys, &mut bytes);
+    }
+    for m in &req.messages {
+        sum_parts(&m.content, &mut bytes);
+        if let Some(r) = &m.reasoning_content {
+            bytes = bytes.saturating_add(r.len());
+        }
+        for c in &m.tool_calls {
+            bytes = bytes
+                .saturating_add(c.name.len())
+                .saturating_add(c.arguments.len());
+        }
+    }
+    bytes = bytes.saturating_add(req.tools.len().saturating_mul(256));
+    bytes
 }
 
 /// Conversation role in a canonical [`Message`].
@@ -526,13 +660,21 @@ pub(crate) fn count_part(
 pub(crate) fn single_user_request_count(
     counter: &Counter,
     text: &str,
+    need_text_split: bool,
 ) -> Result<RequestCount, Error> {
     let single = counter.user_message(text)?;
-    let raw = counter.text_tokens(text)?;
-    let breakdown = CountBreakdown {
-        text: raw.min(single.tokens),
-        framing: single.tokens.saturating_sub(raw),
-        ..Default::default()
+    let breakdown = if need_text_split {
+        let raw = counter.text_tokens(text)?;
+        CountBreakdown {
+            text: raw.min(single.tokens),
+            framing: single.tokens.saturating_sub(raw),
+            ..Default::default()
+        }
+    } else {
+        CountBreakdown {
+            text: single.tokens,
+            ..Default::default()
+        }
     };
     Ok(RequestCount {
         total: single.tokens,
@@ -557,7 +699,10 @@ impl Counter {
         #[cfg(feature = "parallel")]
         {
             use rayon::prelude::*;
-            if requests.len() >= 16 {
+            let total_bytes: usize = requests.iter().fold(0usize, |acc, r| {
+                acc.saturating_add(estimate_request_bytes(r))
+            });
+            if requests.len() >= 16 || (requests.len() >= 2 && total_bytes >= 65_536) {
                 return requests
                     .par_iter()
                     .map(|req| self.count_request(req))
@@ -577,7 +722,10 @@ impl Counter {
         #[cfg(feature = "parallel")]
         {
             use rayon::prelude::*;
-            if requests.len() >= 8 {
+            let total_bytes: usize = requests.iter().fold(0usize, |acc, r| {
+                acc.saturating_add(estimate_request_bytes(r))
+            });
+            if requests.len() >= 8 || (requests.len() >= 2 && total_bytes >= 32_768) {
                 return requests
                     .par_iter()
                     .map(|req| self.trim_request(req, options))
@@ -595,20 +743,29 @@ impl Counter {
         request: &Request,
         need_text_split: bool,
     ) -> Result<RequestCount, Error> {
+        self.count_request_with_capture(request, need_text_split, None)
+    }
+
+    pub(crate) fn count_request_with_capture(
+        &self,
+        request: &Request,
+        need_text_split: bool,
+        mut capture: Option<&mut SectionCapture>,
+    ) -> Result<RequestCount, Error> {
         if request.messages.is_empty() && request.system.is_none() {
             return Err(Error::Invalid(
                 "request requires at least one message or system prompt".into(),
             ));
         }
         if self.model().backend == Backend::Claude {
-            return anthropic::count_canonical(self, request);
+            return anthropic::count_canonical(self, request, need_text_split, capture);
         }
         if let Some(result) = templates::count_open_weight_canonical(self, request, need_text_split)
         {
             return result;
         }
         if self.model().provider == "google" {
-            return gemini::count_canonical(self, request);
+            return gemini::count_canonical(self, request, capture);
         }
         if self.model().provider == "openai"
             || matches!(
@@ -616,50 +773,68 @@ impl Counter {
                 Backend::O200kBase | Backend::Cl100kBase | Backend::MeasuredO200k
             )
         {
-            return openai::count_canonical(self, request);
+            return openai::count_canonical(self, request, capture);
         }
         // Generic ChatML-style fallback for models without a custom multi-turn template.
         let mut breakdown = CountBreakdown::default();
         let mut warnings = vec!["generic_chat_framing".into()];
+        if let Some(cap) = capture.as_deref_mut() {
+            cap.messages.reserve(request.messages.len());
+            cap.message_extra_framing.reserve(request.messages.len());
+            cap.additive_messages = true;
+        }
         if let Some(system) = &request.system {
             add_tokens(&mut breakdown.framing, 4)?;
+            let mut sys_bd = CountBreakdown::default();
             for part in system {
-                count_part(self, part, &mut breakdown, &mut warnings)?;
+                count_part(self, part, &mut sys_bd, &mut warnings)?;
+            }
+            add_breakdown(&mut breakdown, &sys_bd)?;
+            if let Some(cap) = capture.as_deref_mut() {
+                cap.system = Some(sys_bd);
             }
         }
         for msg in &request.messages {
             add_tokens(&mut breakdown.framing, 4)?;
+            let mut msg_bd = CountBreakdown::default();
             if let Some(name) = &msg.name {
-                add_tokens(&mut breakdown.framing, 1)?;
-                add_tokens(&mut breakdown.framing, self.text_tokens(name)?)?;
+                add_tokens(&mut msg_bd.framing, 1)?;
+                add_tokens(&mut msg_bd.framing, self.text_tokens(name)?)?;
             }
             if let Some(id) = &msg.tool_call_id {
-                add_tokens(&mut breakdown.framing, 1)?;
-                add_tokens(&mut breakdown.framing, self.text_tokens(id)?)?;
+                add_tokens(&mut msg_bd.framing, 1)?;
+                add_tokens(&mut msg_bd.framing, self.text_tokens(id)?)?;
             }
             for part in &msg.content {
-                count_part(self, part, &mut breakdown, &mut warnings)?;
+                count_part(self, part, &mut msg_bd, &mut warnings)?;
             }
             for call in &msg.tool_calls {
-                add_tokens(&mut breakdown.tools, 4)?;
-                add_tokens(&mut breakdown.tools, self.text_tokens(&call.name)?)?;
-                add_tokens(&mut breakdown.tools, self.text_tokens(&call.arguments)?)?;
+                add_tokens(&mut msg_bd.tools, 4)?;
+                add_tokens(&mut msg_bd.tools, self.text_tokens(&call.name)?)?;
+                add_tokens(&mut msg_bd.tools, self.text_tokens(&call.arguments)?)?;
             }
             if let Some(reasoning) = &msg.reasoning_content {
-                add_tokens(&mut breakdown.text, self.text_tokens(reasoning)?)?;
+                add_tokens(&mut msg_bd.text, self.text_tokens(reasoning)?)?;
+            }
+            add_breakdown(&mut breakdown, &msg_bd)?;
+            if let Some(cap) = capture.as_deref_mut() {
+                cap.messages.push(msg_bd);
+                cap.message_extra_framing.push(4);
             }
         }
         add_tokens(&mut breakdown.framing, 3)?; // assistant reply primer
         if !request.tools.is_empty() {
-            add_tokens(
-                &mut breakdown.tools,
-                openai::count_tool_definitions(self, &request.tools)?,
-            )?;
+            let (tool_tok, weights) =
+                openai::count_tool_definitions_with_weights(self, &request.tools)?;
+            add_tokens(&mut breakdown.tools, tool_tok)?;
+            if let Some(cap) = capture {
+                cap.tool_weights = Some(weights);
+            }
         }
         if let Some(schema) = &request.response_format {
             add_tokens(
                 &mut breakdown.response_format,
-                self.text_tokens(&schema.to_string())?,
+                memoized_schema_tokens(self, schema)?,
             )?;
         }
         Ok(RequestCount {
@@ -671,4 +846,16 @@ impl Counter {
             warnings,
         })
     }
+}
+
+pub(crate) fn add_breakdown(dst: &mut CountBreakdown, src: &CountBreakdown) -> Result<(), Error> {
+    add_tokens(&mut dst.text, src.text)?;
+    add_tokens(&mut dst.framing, src.framing)?;
+    add_tokens(&mut dst.tools, src.tools)?;
+    add_tokens(&mut dst.images, src.images)?;
+    add_tokens(&mut dst.audio, src.audio)?;
+    add_tokens(&mut dst.pdf, src.pdf)?;
+    add_tokens(&mut dst.video, src.video)?;
+    add_tokens(&mut dst.response_format, src.response_format)?;
+    Ok(())
 }

@@ -502,13 +502,19 @@ fn trim_utf8_window(raw: &[u8], at_bof: bool, at_eof: bool) -> Result<(&str, usi
 }
 
 #[cfg(feature = "fs")]
+struct FileWindowScratch {
+    spans: Vec<std::ops::Range<usize>>,
+    read: Vec<u8>,
+}
+
+#[cfg(feature = "fs")]
 fn eval_file_window_with_reader(
     counter: &Counter,
     file: &File,
     file_len: u64,
     range: (u64, u64),
     use_halo: bool,
-    spans_buf: &mut Vec<std::ops::Range<usize>>,
+    scratch: &mut FileWindowScratch,
     read_at: impl FnOnce(&mut [u8], u64) -> std::io::Result<()>,
 ) -> Result<(u64, u64, u64), Error> {
     let (start, end) = range;
@@ -522,14 +528,10 @@ fn eval_file_window_with_reader(
     if read_len == 0 {
         return Ok((0, start, start));
     }
-    let mut stack_buf = [0u8; 1280];
-    let mut heap_buf;
-    let raw: &mut [u8] = if read_len <= stack_buf.len() {
-        &mut stack_buf[..read_len]
-    } else {
-        heap_buf = vec![0u8; read_len];
-        &mut heap_buf
-    };
+    if scratch.read.len() < read_len {
+        scratch.read.resize(read_len, 0);
+    }
+    let raw = &mut scratch.read[..read_len];
     read_at(raw, read_start)?;
     let at_eof = read_end == file_len;
     let (valid, trim_left) = match trim_utf8_window(raw, read_start == 0, at_eof) {
@@ -549,8 +551,14 @@ fn eval_file_window_with_reader(
     let rel_end_raw = usize::try_from(end.saturating_sub(origin)).unwrap_or(valid.len());
     let rel_start = valid.floor_char_boundary(rel_start_raw.min(valid.len()));
     let rel_end = valid.floor_char_boundary(rel_end_raw.min(valid.len()));
-    let (tok, bytes) =
-        eval_window_in_slice(counter, valid, rel_start, rel_end, use_halo, spans_buf)?;
+    let (tok, bytes) = eval_window_in_slice(
+        counter,
+        valid,
+        rel_start,
+        rel_end,
+        use_halo,
+        &mut scratch.spans,
+    )?;
     let aligned_start = origin + rel_start as u64;
     Ok((tok, aligned_start, aligned_start + bytes))
 }
@@ -560,18 +568,17 @@ fn eval_file_window(
     counter: &Counter,
     file: &File,
     file_len: u64,
-    start: u64,
-    end: u64,
+    range: (u64, u64),
     use_halo: bool,
-    spans_buf: &mut Vec<std::ops::Range<usize>>,
+    scratch: &mut FileWindowScratch,
 ) -> Result<(u64, u64, u64), Error> {
     eval_file_window_with_reader(
         counter,
         file,
         file_len,
-        (start, end),
+        range,
         use_halo,
-        spans_buf,
+        scratch,
         |buf, off| read_exact_at_offset(file, buf, off),
     )
 }
@@ -581,15 +588,13 @@ fn eval_file_window_serial(
     counter: &Counter,
     file: &mut File,
     file_len: u64,
-    start: u64,
-    end: u64,
+    range: (u64, u64),
     use_halo: bool,
-    spans_buf: &mut Vec<std::ops::Range<usize>>,
+    scratch: &mut FileWindowScratch,
 ) -> Result<(u64, u64, u64), Error> {
     // Non-Unix/non-Windows targets (e.g. WASI) lack stateless pread; read serially with `&mut File`
     // without `try_clone()` to avoid shared-offset data races and WASI `Unsupported` errors.
-    let mut stack_buf = [0u8; 1280];
-    let mut heap_buf;
+    let (start, end) = range;
     let margin = (HALO_BYTES + 8) as u64;
     let read_start = start.saturating_sub(margin);
     let read_end = end.saturating_add(margin).min(file_len);
@@ -598,12 +603,10 @@ fn eval_file_window_serial(
     if read_len == 0 {
         return Ok((0, start, start));
     }
-    let raw: &mut [u8] = if read_len <= stack_buf.len() {
-        &mut stack_buf[..read_len]
-    } else {
-        heap_buf = vec![0u8; read_len];
-        &mut heap_buf
-    };
+    if scratch.read.len() < read_len {
+        scratch.read.resize(read_len, 0);
+    }
+    let raw = &mut scratch.read[..read_len];
     read_exact_at_offset_serial(file, raw, read_start)?;
     let at_eof = read_end == file_len;
     let (valid, trim_left) = match trim_utf8_window(raw, read_start == 0, at_eof) {
@@ -621,8 +624,14 @@ fn eval_file_window_serial(
     let rel_end_raw = usize::try_from(end.saturating_sub(origin)).unwrap_or(valid.len());
     let rel_start = valid.floor_char_boundary(rel_start_raw.min(valid.len()));
     let rel_end = valid.floor_char_boundary(rel_end_raw.min(valid.len()));
-    let (tok, bytes) =
-        eval_window_in_slice(counter, valid, rel_start, rel_end, use_halo, spans_buf)?;
+    let (tok, bytes) = eval_window_in_slice(
+        counter,
+        valid,
+        rel_start,
+        rel_end,
+        use_halo,
+        &mut scratch.spans,
+    )?;
     let aligned_start = origin + rel_start as u64;
     Ok((tok, aligned_start, aligned_start + bytes))
 }
@@ -651,7 +660,7 @@ impl Counter {
             return Ok(exact_sampled_count(self, exact, n));
         }
 
-        let use_halo = self.token_spans("a").is_ok();
+        let use_halo = self.supports_token_spans();
         run_sampled_estimator(self, n, options, min_strata, max_strata, |targets| {
             let eval_one = |buf: &mut Vec<std::ops::Range<usize>>, &(raw_s, raw_e): &(u64, u64)| {
                 let s = text.floor_char_boundary(raw_s as usize);
@@ -688,9 +697,20 @@ impl Counter {
         path: impl AsRef<Path>,
         options: SampleOptions,
     ) -> Result<SampledCount, Error> {
+        let file = File::open(path.as_ref())?;
+        self.estimate_open_file_sampled(file, options)
+    }
+
+    /// Random-access stratified sampling on an already-open [`File`] handle (avoids double open/stat
+    /// in callers like `count-dir` that already probed the file header).
+    #[cfg(feature = "fs")]
+    #[doc(hidden)]
+    pub fn estimate_open_file_sampled(
+        &self,
+        mut file: File,
+        options: SampleOptions,
+    ) -> Result<SampledCount, Error> {
         let (min_strata, max_strata, win) = validate_sample_options(options)?;
-        // Open the file descriptor first and stat the open handle to avoid path TOCTOU races.
-        let mut file = File::open(path.as_ref())?;
         let meta = file.metadata()?;
         if !meta.is_file() {
             let mut text = String::new();
@@ -701,8 +721,10 @@ impl Counter {
         let max_budget_bytes = ((n as f64) * options.max_sample_fraction).floor() as u64;
 
         if n == 0 || (min_strata as u64).saturating_mul(win as u64) >= max_budget_bytes {
+            use std::io::{Read, Seek, SeekFrom};
+            file.seek(SeekFrom::Start(0))?;
             let mut text = String::with_capacity(usize::try_from(n).unwrap_or(0));
-            std::io::Read::read_to_string(&mut file, &mut text)?;
+            file.read_to_string(&mut text)?;
             let exact = if text.is_empty() {
                 0
             } else {
@@ -711,34 +733,47 @@ impl Counter {
             return Ok(exact_sampled_count(self, exact, text.len() as u64));
         }
 
-        let use_halo = self.token_spans("a").is_ok();
+        let use_halo = self.supports_token_spans();
+        let read_cap = win.saturating_add((HALO_BYTES + 8) * 2);
         #[cfg(not(any(unix, windows)))]
         let file_cell = std::cell::RefCell::new(&mut file);
         let result = run_sampled_estimator(self, n, options, min_strata, max_strata, |targets| {
             #[cfg(any(unix, windows))]
             {
-                let eval_one = |buf: &mut Vec<std::ops::Range<usize>>, &(s, e): &(u64, u64)| {
-                    eval_file_window(self, &file, n, s, e, use_halo, buf)
+                let eval_one = |scratch: &mut FileWindowScratch, &range: &(u64, u64)| {
+                    eval_file_window(self, &file, n, range, use_halo, scratch)
                 };
                 #[cfg(feature = "parallel")]
                 if targets.len() >= 16 {
                     use rayon::prelude::*;
                     return targets
                         .par_iter()
-                        .map_init(|| Vec::with_capacity(win / 2 + 32), eval_one)
+                        .map_init(
+                            || FileWindowScratch {
+                                spans: Vec::with_capacity(win / 2 + 32),
+                                read: Vec::with_capacity(read_cap),
+                            },
+                            eval_one,
+                        )
                         .collect();
                 }
-                let mut buf = Vec::with_capacity(win / 2 + 32);
-                targets.iter().map(|t| eval_one(&mut buf, t)).collect()
+                let mut scratch = FileWindowScratch {
+                    spans: Vec::with_capacity(win / 2 + 32),
+                    read: Vec::with_capacity(read_cap),
+                };
+                targets.iter().map(|t| eval_one(&mut scratch, t)).collect()
             }
             #[cfg(not(any(unix, windows)))]
             {
                 let mut f = file_cell.borrow_mut();
-                let mut buf = Vec::with_capacity(win / 2 + 32);
+                let mut scratch = FileWindowScratch {
+                    spans: Vec::with_capacity(win / 2 + 32),
+                    read: Vec::with_capacity(read_cap),
+                };
                 targets
                     .iter()
-                    .map(|&(s, e)| {
-                        eval_file_window_serial(self, &mut f, n, s, e, use_halo, &mut buf)
+                    .map(|&range| {
+                        eval_file_window_serial(self, &mut f, n, range, use_halo, &mut scratch)
                     })
                     .collect()
             }
@@ -747,27 +782,40 @@ impl Counter {
         drop(file_cell);
         match result {
             Ok(est) => Ok(est),
-            // If the file shrank concurrently between metadata() and pread(), rewind and fall
-            // back cleanly to reading the open handle instead of failing with UnexpectedEof.
+            // If the file shrank concurrently between metadata() and pread(), re-stat and
+            // bound any in-memory fallback so a concurrent shrink on a multi-GB file never OOMs.
             Err(Error::Io(ref io_err)) if io_err.kind() == std::io::ErrorKind::UnexpectedEof => {
                 use std::io::{Read, Seek, SeekFrom};
-                file.seek(SeekFrom::Start(0))?;
-                let mut text = String::new();
-                file.read_to_string(&mut text)?;
-                self.estimate_sampled(&text, options)
+                const MAX_SHRINK_INMEM_BYTES: u64 = 16 * 1024 * 1024;
+                let shrunk_len = file.metadata()?.len();
+                if shrunk_len <= MAX_SHRINK_INMEM_BYTES {
+                    file.seek(SeekFrom::Start(0))?;
+                    let mut text = String::new();
+                    file.take(MAX_SHRINK_INMEM_BYTES.saturating_add(1))
+                        .read_to_string(&mut text)?;
+                    self.estimate_sampled(&text, options)
+                } else {
+                    Err(Error::Io(std::io::Error::new(
+                        std::io::ErrorKind::UnexpectedEof,
+                        "file shrank concurrently during sampled read",
+                    )))
+                }
             }
             Err(e) => Err(e),
         }
     }
 
-    /// Hard context-window gate with O(1) proven short-circuits and automatic full-count escalation.
+    /// Hard context-window gate with O(1) and O(limit) proven short-circuits and automatic
+    /// full-count escalation.
     ///
     /// Returns a definitive `fits` verdict without full-document counting **only** when the
-    /// result is mathematically proven (no input/context limit configured, `reserved_output`
-    /// alone already exceeds a limit, or `bytes_upper_bound_tokens()` proves `text.len() <= limit`).
-    /// Whenever unread bytes could still contain a localized high-density region (such as an
-    /// embedded Base64 blob) that flips the budget decision, escalates automatically to full
-    /// counting (`estimate.exact_fallback == true`) so callers never suffer silent overflows.
+    /// result is mathematically proven: no input/context limit configured, `reserved_output`
+    /// alone already exceeds a limit, `bytes_upper_bound_tokens()` proves `text.len() <= limit`,
+    /// or a bounded `O(limit)` prefix scan proves overflow on a large clearly-over-limit input
+    /// whose 95% sampled lower bound already exceeds the cap. Whenever unread bytes could still
+    /// flip the budget decision (such as an embedded Base64 blob inside a near-limit document),
+    /// escalates automatically to full counting (`estimate.exact_fallback == true`) so callers
+    /// never suffer silent overflows.
     ///
     /// `provisional` is `false` when the admission verdict (`context.fits`) is proven on an
     /// exact tokenizer (either via proven byte/output bounds or full counting) and `true` when
@@ -781,7 +829,7 @@ impl Counter {
         limits: Option<ModelLimits>,
         options: SampleOptions,
     ) -> Result<SampledContextCheck, Error> {
-        validate_sample_options(options)?;
+        let (min_strata, _, win) = validate_sample_options(options)?;
         let active_limits = limits.or(self.model().limits).unwrap_or_default();
         let model_is_estimate = self.text_quality() != Quality::Exact;
 
@@ -825,6 +873,54 @@ impl Counter {
                 estimate: est,
                 context,
             });
+        }
+
+        // 3b. Proven O(limit) early-exit overflow check: on large documents whose sampled
+        //     95% lower bound already strictly exceeds the effective input cap, run a bounded
+        //     O(limit) prefix scan to mathematically prove `fits == Some(false)` without
+        //     tokenizing the entire multi-megabyte tail. Near-limit or localized-blob documents
+        //     (where `lower_bound_95 <= eff_limit`) still escalate cleanly to exact full counting.
+        let effective_input_limit = match (
+            active_limits
+                .context_window
+                .map(|cw| cw.saturating_sub(reserved_output)),
+            active_limits.max_input_tokens,
+        ) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (Some(a), None) | (None, Some(a)) => Some(a),
+            (None, None) => None,
+        };
+        let max_budget_bytes = ((byte_bound as f64) * options.max_sample_fraction).floor() as u64;
+        if let Some(eff_limit) = effective_input_limit
+            && byte_bound > 0
+            && (min_strata as u64).saturating_mul(win as u64) < max_budget_bytes
+            && byte_bound > eff_limit.saturating_mul(4)
+        {
+            let est = self.estimate_sampled(text, options)?;
+            if !est.exact_fallback
+                && est.lower_bound_95 > eff_limit
+                && let Some(hint) = self.budget_prefix_hint(text, eff_limit)
+            {
+                match hint {
+                    crate::PrefixHint::Fits(exact) => {
+                        let context = active_limits.check(exact, reserved_output)?;
+                        return Ok(SampledContextCheck {
+                            estimate: exact_sampled_count(self, exact, byte_bound),
+                            context,
+                            provisional: model_is_estimate,
+                        });
+                    }
+                    crate::PrefixHint::Exceeded { .. } => {
+                        let context = active_limits.check(est.tokens, reserved_output)?;
+                        return Ok(SampledContextCheck {
+                            provisional: model_is_estimate,
+                            estimate: est,
+                            context,
+                        });
+                    }
+                    crate::PrefixHint::Aborted { .. } => {}
+                }
+            }
         }
 
         // 4. Unproven without reading the full document: escalate to full counting so a hard

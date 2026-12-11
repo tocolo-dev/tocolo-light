@@ -24,8 +24,9 @@ pub(crate) struct Encoder {
 impl Encoder {
     #[inline]
     fn pieces_regex(&self) -> &Regex {
-        self.pieces
-            .get_or_init(|| Regex::new(&self.pattern).expect("validated pattern"))
+        self.pieces.get_or_init(|| {
+            bpe::compile_bounded_fancy_regex(&self.pattern).expect("validated pattern")
+        })
     }
 
     pub(crate) fn load(bytes: &[u8], pin: &Artifact) -> Result<Self, Error> {
@@ -35,7 +36,7 @@ impl Encoder {
         let o200k_fast = pattern == bpe::O200K_BASE_PAT_STR;
         let pieces = OnceLock::new();
         if !o200k_fast {
-            let compiled = Regex::new(pattern).map_err(|e| Error::Artifact(e.to_string()))?;
+            let compiled = bpe::compile_bounded_fancy_regex(pattern)?;
             let _ = pieces.set(compiled);
         }
         let mut encoder = Self {
@@ -249,7 +250,7 @@ impl Encoder {
                         .map_or_else(|| text.ceil_char_boundary(pos + 1), |m| m.end()),
                 };
                 total += self.piece_count(&bytes[pos..end])? as u64;
-                pos = end;
+                pos = end.max(text.ceil_char_boundary(pos + 1));
             }
             return Ok(total);
         }

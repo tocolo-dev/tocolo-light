@@ -174,12 +174,18 @@ pub(crate) fn count_open_weight_canonical(
             template.fixed_tokens,
             need_text_split,
         )),
-        TemplateStyle::MistralTekken => {
-            Some(count_mistral(counter, request, template.fixed_tokens))
-        }
-        TemplateStyle::KimiK2 | TemplateStyle::KimiK3 => {
-            Some(count_kimi(counter, request, template.fixed_tokens))
-        }
+        TemplateStyle::MistralTekken => Some(count_mistral(
+            counter,
+            request,
+            template.fixed_tokens,
+            need_text_split,
+        )),
+        TemplateStyle::KimiK2 | TemplateStyle::KimiK3 => Some(count_kimi(
+            counter,
+            request,
+            template.fixed_tokens,
+            need_text_split,
+        )),
         TemplateStyle::Gemma4 => Some(count_gemma4(
             counter,
             request,
@@ -247,6 +253,7 @@ fn is_plain_text_template(request: &Request, breakdown: &CountBreakdown) -> bool
 fn try_single_user_plain(
     counter: &Counter,
     request: &Request,
+    need_text_split: bool,
 ) -> Option<Result<RequestCount, Error>> {
     if request.system.is_none()
         && request.tools.is_empty()
@@ -260,7 +267,11 @@ fn try_single_user_plain(
         && counter.model().single_user
         && let Some(text) = plain_text_only(&msg.content)
     {
-        return Some(crate::request::single_user_request_count(counter, &text));
+        return Some(crate::request::single_user_request_count(
+            counter,
+            &text,
+            need_text_split,
+        ));
     }
     None
 }
@@ -288,7 +299,7 @@ fn finalize_rendered(
         )?;
     }
     if let Some(schema) = &request.response_format {
-        breakdown.response_format = counter.text_tokens(&schema.to_string())?;
+        breakdown.response_format = crate::request::memoized_schema_tokens(counter, schema)?;
     }
     Ok(RequestCount {
         total: breakdown.checked_total()?,
@@ -331,7 +342,7 @@ fn count_ergo(
             .first()
             .is_some_and(|m| matches!(m.role, Role::System | Role::Developer));
     if crate::catalog::observed_user_frame(&counter.model).is_some()
-        && let Some(res) = try_single_user_plain(counter, request)
+        && let Some(res) = try_single_user_plain(counter, request, need_text_split)
     {
         return res;
     }
@@ -434,7 +445,7 @@ fn count_chatml_family(
     if require_hf {
         require_hf_engine(counter)?;
     }
-    if let Some(res) = try_single_user_plain(counter, request) {
+    if let Some(res) = try_single_user_plain(counter, request, need_text_split) {
         return res;
     }
     let has_system = request.system.is_some()
@@ -524,6 +535,7 @@ fn count_kimi(
     counter: &Counter,
     request: &Request,
     fixed_tokens: u64,
+    need_text_split: bool,
 ) -> Result<RequestCount, Error> {
     if !matches!(counter.engine.as_ref(), Engine::Kimi(_)) {
         return Err(Error::Artifact(format!(
@@ -532,7 +544,7 @@ fn count_kimi(
         )));
     }
     // Delegate plain single-user requests to the verified Kimi single-user profile.
-    if let Some(res) = try_single_user_plain(counter, request) {
+    if let Some(res) = try_single_user_plain(counter, request, need_text_split) {
         return res;
     }
     let mut breakdown = CountBreakdown::default();
@@ -576,7 +588,7 @@ fn count_kimi(
         )?;
     }
     if let Some(schema) = &request.response_format {
-        breakdown.response_format = counter.text_tokens(&schema.to_string())?;
+        breakdown.response_format = crate::request::memoized_schema_tokens(counter, schema)?;
     }
     Ok(RequestCount {
         total: breakdown.checked_total()?,
@@ -662,7 +674,7 @@ fn count_deepseek(
     need_text_split: bool,
 ) -> Result<RequestCount, Error> {
     require_hf_engine(counter)?;
-    if let Some(res) = try_single_user_plain(counter, request) {
+    if let Some(res) = try_single_user_plain(counter, request, need_text_split) {
         return res;
     }
     let has_system = request.system.is_some()
@@ -692,7 +704,7 @@ fn count_glm(
     need_text_split: bool,
 ) -> Result<RequestCount, Error> {
     require_hf_engine(counter)?;
-    if let Some(res) = try_single_user_plain(counter, request) {
+    if let Some(res) = try_single_user_plain(counter, request, need_text_split) {
         return res;
     }
     let has_system = request.system.is_some()
@@ -720,6 +732,7 @@ fn count_mistral(
     counter: &Counter,
     request: &Request,
     fixed_tokens: u64,
+    need_text_split: bool,
 ) -> Result<RequestCount, Error> {
     if !matches!(counter.engine.as_ref(), Engine::Ranked(_)) {
         return Err(Error::Artifact(format!(
@@ -738,7 +751,7 @@ fn count_mistral(
         && counter.model().single_user
         && let Some(text) = plain_text_only(&msg.content)
     {
-        return crate::request::single_user_request_count(counter, &text);
+        return crate::request::single_user_request_count(counter, &text, need_text_split);
     }
     let mut breakdown = CountBreakdown::default();
     let mut warnings = Vec::new();
@@ -791,7 +804,7 @@ fn count_mistral(
         add_tokens(&mut breakdown.tools, tool_tokens)?;
     }
     if let Some(schema) = &request.response_format {
-        breakdown.response_format = counter.text_tokens(&schema.to_string())?;
+        breakdown.response_format = crate::request::memoized_schema_tokens(counter, schema)?;
     }
     Ok(RequestCount {
         total: breakdown.checked_total()?,

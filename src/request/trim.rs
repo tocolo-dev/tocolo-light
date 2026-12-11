@@ -86,7 +86,8 @@ impl Counter {
             .filter(|&b| b > 0)
             .ok_or_else(|| Error::Invalid("max_tokens must exceed reserved_output".into()))?;
 
-        let initial = self.count_request(request)?;
+        let mut cap = crate::request::SectionCapture::default();
+        let initial = self.count_request_with_capture(request, true, Some(&mut cap))?;
         if initial.total <= input_budget {
             return Ok(TrimResult {
                 request: request.clone(),
@@ -180,16 +181,95 @@ impl Counter {
             )
         };
 
-        // Find the minimum prefix of `drop_order` whose removal fits `input_budget`.
-        //
-        // Every probe below is an exact `count_request`, so the answer matches a plain
-        // binary search for every template. The probes just start at an estimate: each
-        // group's standalone cost is counted once (O(N) tokenization total), prefix sums
-        // pick the likely drop count, and an exponential search from there brackets the
-        // exact boundary, usually in 1-3 recounts instead of ceil(log2 N) + 1.
+        // Fast O(T) additive path (OpenAI, Anthropic, Gemini, generic): we already captured exact
+        // per-message breakdowns + framing during the initial count, so selecting the minimum
+        // prefix of `drop_order` takes O(M) integer prefix sums with zero intermediate clones or
+        // recounts, building the final trimmed `Request` once.
         let n = drop_order.len();
         let mut min_candidate = None;
-        if n > 0 {
+        if n > 0 && cap.additive_messages {
+            let subtract_dropped = |drop_count: usize,
+                                    cand: &Request|
+             -> Result<RequestCount, Error> {
+                let claude_single_edge = self.model().backend == crate::Backend::Claude
+                    && cand.messages.len() == 1
+                    && cand.system.is_none()
+                    && cand.tools.is_empty()
+                    && cand.response_format.is_none();
+                if claude_single_edge || !initial.warnings.is_empty() {
+                    return self.count_request(cand);
+                }
+                let mut bd = initial.breakdown.clone();
+                for &g in &drop_order[..drop_count] {
+                    for &idx in &groups[g] {
+                        let mb = &cap.messages[idx];
+                        bd.text = bd.text.saturating_sub(mb.text);
+                        bd.framing = bd
+                            .framing
+                            .saturating_sub(mb.framing)
+                            .saturating_sub(cap.message_extra_framing[idx]);
+                        bd.tools = bd.tools.saturating_sub(mb.tools);
+                        bd.images = bd.images.saturating_sub(mb.images);
+                        bd.audio = bd.audio.saturating_sub(mb.audio);
+                        bd.pdf = bd.pdf.saturating_sub(mb.pdf);
+                        bd.video = bd.video.saturating_sub(mb.video);
+                        bd.response_format = bd.response_format.saturating_sub(mb.response_format);
+                    }
+                }
+                let total = bd.checked_total()?;
+                let rc = RequestCount {
+                    total,
+                    quality: initial.quality,
+                    method: initial.method.clone(),
+                    breakdown: bd,
+                    cached_input_tokens: initial.cached_input_tokens,
+                    warnings: Vec::new(),
+                };
+                debug_assert_eq!(
+                    self.count_request(cand).ok().map(|c| c.total),
+                    Some(rc.total)
+                );
+                Ok(rc)
+            };
+            let mut removed = 0u64;
+            let mut found_drop = None;
+            for (k, &g) in drop_order.iter().enumerate() {
+                for &idx in &groups[g] {
+                    removed = removed
+                        .saturating_add(cap.messages[idx].total())
+                        .saturating_add(cap.message_extra_framing[idx]);
+                }
+                if initial.total.saturating_sub(removed) <= input_budget {
+                    found_drop = Some(k + 1);
+                    break;
+                }
+            }
+            if let Some(drop_count) = found_drop {
+                let (cand, dropped_messages) = build_candidate(drop_count);
+                let final_count = subtract_dropped(drop_count, &cand)?;
+                if final_count.total <= input_budget {
+                    return Ok(TrimResult {
+                        request: cand,
+                        count: final_count,
+                        dropped_messages,
+                        truncated_last: false,
+                    });
+                }
+            } else {
+                let (cand, dropped_messages) = build_candidate(n);
+                let min_count = subtract_dropped(n, &cand)?;
+                if min_count.total <= input_budget {
+                    return Ok(TrimResult {
+                        request: cand,
+                        count: min_count,
+                        dropped_messages,
+                        truncated_last: false,
+                    });
+                }
+                min_candidate = Some((cand, min_count, dropped_messages));
+            }
+        }
+        if n > 0 && min_candidate.is_none() {
             let start = if n <= 4 {
                 n.div_ceil(2)
             } else {
@@ -301,6 +381,9 @@ impl Counter {
                 .collect();
             let cleanup_emptied_parts =
                 |cand: &mut Request, mut count: RequestCount| -> RequestCount {
+                    // Remove all emptied text parts from messages with other content in a single
+                    // verification pass instead of recounting the whole request once per message.
+                    let mut saved: Vec<(usize, Vec<ContentPart>)> = Vec::new();
                     for &mi in &target_msgs {
                         let msg = &cand.messages[mi];
                         let has_empty = msg
@@ -318,22 +401,160 @@ impl Counter {
                                 || msg.role == Role::Tool
                                 || msg.tool_call_id.is_some();
                         if has_empty && has_other {
-                            let before_retain = cand.messages[mi].content.clone();
+                            saved.push((mi, cand.messages[mi].content.clone()));
                             cand.messages[mi].content.retain(
                                 |p| !matches!(p, ContentPart::Text { text } if text.is_empty()),
                             );
-                            match self.count_request(cand) {
-                                Ok(recounted) if recounted.total <= input_budget => {
-                                    count = recounted;
-                                }
-                                _ => {
-                                    cand.messages[mi].content = before_retain;
-                                }
+                        }
+                    }
+                    if saved.is_empty() {
+                        return count;
+                    }
+                    if let Ok(recounted) = self.count_request(cand)
+                        && recounted.total <= input_budget
+                    {
+                        return recounted;
+                    }
+                    // Rare template-merge rollback: restore and try per-message fallback.
+                    for (mi, prev) in &saved {
+                        cand.messages[*mi].content = prev.clone();
+                    }
+                    for (mi, prev) in saved {
+                        cand.messages[mi].content.retain(
+                            |p| !matches!(p, ContentPart::Text { text } if text.is_empty()),
+                        );
+                        match self.count_request(cand) {
+                            Ok(recounted) if recounted.total <= input_budget => {
+                                count = recounted;
+                            }
+                            _ => {
+                                cand.messages[mi].content = prev;
                             }
                         }
                     }
                     count
                 };
+            // O(T) additive fast path for `truncate_last`: avoid O(P · T) full `count_request`
+            // calls when emptying multiple trailing text parts in a tool-result or multi-part group.
+            if cap.additive_messages && count.total > input_budget {
+                let is_claude = self.model().backend == crate::Backend::Claude;
+                let mut fast_cand = cand.clone();
+                let mut excess = count.total - input_budget;
+                let mut touched = false;
+                'fast_outer: for &msg_idx in &target_msgs {
+                    let mut part_idx = fast_cand.messages[msg_idx].content.len();
+                    while part_idx > 0 {
+                        part_idx -= 1;
+                        let orig_len = match &fast_cand.messages[msg_idx].content[part_idx] {
+                            ContentPart::Text { text } if !text.is_empty() => text.len(),
+                            _ => continue,
+                        };
+                        let _ = orig_len;
+                        let orig_tokens = match &fast_cand.messages[msg_idx].content[part_idx] {
+                            ContentPart::Text { text } => self.text_tokens(text)?,
+                            _ => 0,
+                        };
+                        if orig_tokens == 0 {
+                            continue;
+                        }
+                        let msg = &fast_cand.messages[msg_idx];
+                        let other_keeps_nonempty = msg.content.iter().enumerate().any(|(pi, p)| {
+                            pi != part_idx
+                                && !matches!(p, ContentPart::Text { text } if text.is_empty())
+                        }) || !msg.tool_calls.is_empty()
+                            || msg
+                                .reasoning_content
+                                .as_deref()
+                                .is_some_and(|r| !r.is_empty())
+                            || msg.role == Role::Tool
+                            || msg.tool_call_id.is_some();
+                        if excess < orig_tokens {
+                            let target = orig_tokens - excess;
+                            if let ContentPart::Text { text } =
+                                &mut fast_cand.messages[msg_idx].content[part_idx]
+                            {
+                                *text = self.truncate(text, target)?.to_owned();
+                            }
+                            touched = true;
+                            excess = 0;
+                            break 'fast_outer;
+                        } else if !is_claude || other_keeps_nonempty {
+                            if let ContentPart::Text { text } =
+                                &mut fast_cand.messages[msg_idx].content[part_idx]
+                            {
+                                text.clear();
+                            }
+                            touched = true;
+                            excess = excess.saturating_sub(orig_tokens);
+                            if excess == 0 {
+                                break 'fast_outer;
+                            }
+                        } else if orig_tokens > 1 {
+                            if let ContentPart::Text { text } =
+                                &mut fast_cand.messages[msg_idx].content[part_idx]
+                            {
+                                *text = self.truncate(text, 1)?.to_owned();
+                            }
+                            touched = true;
+                            excess = excess.saturating_sub(orig_tokens - 1);
+                            if excess == 0 {
+                                break 'fast_outer;
+                            }
+                        }
+                    }
+                    if let Some(ref reasoning) = fast_cand.messages[msg_idx].reasoning_content
+                        && !reasoning.is_empty()
+                    {
+                        let orig_tokens = self.text_tokens(reasoning)?;
+                        if orig_tokens > 0 {
+                            let msg = &fast_cand.messages[msg_idx];
+                            let other_keeps_nonempty = msg.content.iter().any(
+                                |p| !matches!(p, ContentPart::Text { text } if text.is_empty()),
+                            ) || !msg.tool_calls.is_empty()
+                                || msg.role == Role::Tool
+                                || msg.tool_call_id.is_some();
+                            if excess < orig_tokens {
+                                let target = orig_tokens - excess;
+                                let truncated = self.truncate(reasoning, target)?.to_owned();
+                                fast_cand.messages[msg_idx].reasoning_content =
+                                    (!truncated.is_empty()).then_some(truncated);
+                                touched = true;
+                                excess = 0;
+                                break 'fast_outer;
+                            } else if !is_claude || other_keeps_nonempty {
+                                fast_cand.messages[msg_idx].reasoning_content = None;
+                                touched = true;
+                                excess = excess.saturating_sub(orig_tokens);
+                                if excess == 0 {
+                                    break 'fast_outer;
+                                }
+                            } else if orig_tokens > 1 {
+                                let truncated = self.truncate(reasoning, 1)?.to_owned();
+                                fast_cand.messages[msg_idx].reasoning_content =
+                                    (!truncated.is_empty()).then_some(truncated);
+                                touched = true;
+                                excess = excess.saturating_sub(orig_tokens - 1);
+                                if excess == 0 {
+                                    break 'fast_outer;
+                                }
+                            }
+                        }
+                    }
+                }
+                if touched
+                    && excess == 0
+                    && let Ok(next_count) = self.count_request(&fast_cand)
+                    && next_count.total <= input_budget
+                {
+                    let final_count = cleanup_emptied_parts(&mut fast_cand, next_count);
+                    return Ok(TrimResult {
+                        request: fast_cand,
+                        count: final_count,
+                        dropped_messages,
+                        truncated_last: true,
+                    });
+                }
+            }
             for &msg_idx in &target_msgs {
                 let mut part_idx = cand.messages[msg_idx].content.len();
                 while part_idx > 0 {

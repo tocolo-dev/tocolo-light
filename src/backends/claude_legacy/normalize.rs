@@ -156,12 +156,32 @@ pub fn nfc(text: &str, fold_quotes: bool) -> Cow<'_, str> {
         return Cow::Owned(out);
     }
     if is_nfc(text) {
-        // Quick-check: composing is a no-op, fold straight off the input.
+        // Quick-check: composing is a no-op; avoid allocating when no fold rule fires either.
+        if !needs_post_nfc_fold(text, fold_quotes) {
+            return Cow::Borrowed(text);
+        }
         return Cow::Owned(fold_chars(text.chars(), fold_quotes, text.len()));
     }
     let composed = text.to_nfc();
     let folded = fold_chars(composed.chars(), fold_quotes, composed.len());
     Cow::Owned(folded)
+}
+
+fn needs_post_nfc_fold(text: &str, fold_quotes: bool) -> bool {
+    let mut prev_was_nikhahit = false;
+    for c in text.chars() {
+        if c == '\0'
+            || is_stripped_control(c)
+            || is_stripped_private(c)
+            || is_funny_space(c)
+            || (fold_quotes && fold_quote(c) != c)
+            || (c == '\u{0e32}' && prev_was_nikhahit)
+        {
+            return true;
+        }
+        prev_was_nikhahit = c == '\u{0e4d}';
+    }
+    false
 }
 
 /// The post-NFC folding loop over an already-composed codepoint stream:

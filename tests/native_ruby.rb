@@ -252,4 +252,38 @@ contract["remote_context_cases"].each do |rc|
   end
 end
 
+# Wave 4 binary FFI fast-path parity & edge-case tests.
+Lexcount::Counter.open("gpt-4o", exact_text: true) do |w4|
+  ["", "hello world", "hello 世界 🚀\nsecond line.\n\nthird paragraph.", "a\0b"].each do |sample|
+    assert(w4.fits(sample, 100) == w4.count({ op: "fits", text: sample, budget: 100 }))
+    assert(w4.fits(sample, 1) == w4.count({ op: "fits", text: sample, budget: 1 }))
+    assert(w4.truncate(sample, 3) == w4.count({ op: "truncate", text: sample, budget: 3 }))
+    assert(w4.token_spans(sample) == w4.count({ op: "token_spans", text: sample }))
+    assert(w4.chunks(sample, 3) == w4.count({ op: "chunks", text: sample, budget: 3 }))
+    assert(w4.chunks(sample, 1000) == w4.count({ op: "chunks", text: sample, budget: 1000 }))
+    %w[token line paragraph sentence].each do |bnd|
+      assert(
+        w4.chunk_with(sample, max_tokens: 4, overlap_tokens: 1, boundary: bnd) ==
+          w4.count({ op: "chunk_with", text: sample, options: { max_tokens: 4, overlap_tokens: 1, boundary: bnd } })
+      )
+    end
+  end
+  sp_text = "hello <|endoftext|> world"
+  %w[default ordinary_only allow_all].each do |mode|
+    assert(w4.text_with_special(sp_text, mode) == w4.count({ op: "text_with_special", text: sp_text, special: mode }))
+  end
+  w4.stream do |ws|
+    assert(ws.counters == { "total_bytes" => 0, "chunk_count" => 0 })
+    ws.feed("hello")
+    ws.feed(" 世界")
+    assert(ws.counters == { "total_bytes" => "hello 世界".bytesize, "chunk_count" => 2 })
+    assert(ws.finish["tokens"] == w4.text("hello 世界")["tokens"])
+  end
+end
+assert(Lexcount.compare_text(%w[gpt-4o claude-opus-5-5], "hello 世界", sort_by_cost: true).length == 2)
+Lexcount::CounterPool.open(".") do |wp|
+  pcmp = wp.compare_text(%w[gpt-4o claude-opus-5-5], "hello 世界", sort_by_cost: true)
+  assert(pcmp.length == 2 && pcmp.all? { |r| r["tokens"] > 0 })
+end
+
 puts "Ruby native binding passed"

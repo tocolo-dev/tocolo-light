@@ -44,7 +44,15 @@ module Lexcount
             text_batch: Fiddle::Function.new(lib["lexcount_v2_text_batch"], [Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP, Fiddle::TYPE_SIZE_T, Fiddle::TYPE_VOIDP, Fiddle::TYPE_SIZE_T, Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
             estimate_sampled: Fiddle::Function.new(lib["lexcount_v2_estimate_sampled"], [Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP, Fiddle::TYPE_SIZE_T, Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
             check_context_sampled: Fiddle::Function.new(lib["lexcount_v2_check_context_sampled"], [Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP, Fiddle::TYPE_SIZE_T, -Fiddle::TYPE_LONG_LONG, -Fiddle::TYPE_CHAR, Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
+            fits: Fiddle::Function.new(lib["lexcount_v2_fits"], [Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP, Fiddle::TYPE_SIZE_T, -Fiddle::TYPE_LONG_LONG, Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
+            truncate_byte_len: Fiddle::Function.new(lib["lexcount_v2_truncate_byte_len"], [Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP, Fiddle::TYPE_SIZE_T, -Fiddle::TYPE_LONG_LONG, Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
+            text_tokens_with_special: Fiddle::Function.new(lib["lexcount_v2_text_tokens_with_special"], [Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP, Fiddle::TYPE_SIZE_T, -Fiddle::TYPE_CHAR, Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
+            token_spans: Fiddle::Function.new(lib["lexcount_v2_token_spans"], [Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP, Fiddle::TYPE_SIZE_T, Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
+            chunks_ends: Fiddle::Function.new(lib["lexcount_v2_chunks_ends"], [Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP, Fiddle::TYPE_SIZE_T, -Fiddle::TYPE_LONG_LONG, Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
+            chunk_with_meta: Fiddle::Function.new(lib["lexcount_v2_chunk_with_meta"], [Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP, Fiddle::TYPE_SIZE_T, -Fiddle::TYPE_LONG_LONG, -Fiddle::TYPE_LONG_LONG, -Fiddle::TYPE_CHAR, Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
+            free_u64_array: Fiddle::Function.new(lib["lexcount_v2_free_u64_array"], [Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOID),
             compare: Fiddle::Function.new(lib["lexcount_v2_compare"], [Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
+            compare_text: Fiddle::Function.new(lib["lexcount_v2_compare_text"], [Fiddle::TYPE_VOIDP, Fiddle::TYPE_SIZE_T, Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
             pool_new: Fiddle::Function.new(lib["lexcount_v2_pool_new"], [Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
             pool_open: Fiddle::Function.new(lib["lexcount_v2_pool_open"], [Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP, -Fiddle::TYPE_CHAR, Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
             pool_len: Fiddle::Function.new(lib["lexcount_v2_pool_len"], [Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
@@ -52,6 +60,7 @@ module Lexcount
             pool_evict: Fiddle::Function.new(lib["lexcount_v2_pool_evict"], [Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
             pool_clear: Fiddle::Function.new(lib["lexcount_v2_pool_clear"], [Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
             pool_compare: Fiddle::Function.new(lib["lexcount_v2_pool_compare"], [Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
+            pool_compare_text: Fiddle::Function.new(lib["lexcount_v2_pool_compare_text"], [Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP, Fiddle::TYPE_SIZE_T, Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
             pool_close: Fiddle::Function.new(lib["lexcount_v2_pool_close"], [Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOID),
             stream_new: Fiddle::Function.new(lib["lexcount_v2_stream_new"], [Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
             stream_push: Fiddle::Function.new(lib["lexcount_v2_stream_push"], [Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP, Fiddle::TYPE_SIZE_T, Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
@@ -60,6 +69,7 @@ module Lexcount
             stream_feed_bytes: Fiddle::Function.new(lib["lexcount_v2_stream_feed_bytes"], [Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP, Fiddle::TYPE_SIZE_T], Fiddle::TYPE_VOIDP),
             stream_reset: Fiddle::Function.new(lib["lexcount_v2_stream_reset"], [Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
             stream_tokens: Fiddle::Function.new(lib["lexcount_v2_stream_tokens"], [Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
+            stream_counters: Fiddle::Function.new(lib["lexcount_v2_stream_counters"], [Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
             stream_stats: Fiddle::Function.new(lib["lexcount_v2_stream_stats"], [Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
             stream_cost: Fiddle::Function.new(lib["lexcount_v2_stream_cost"], [Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
             stream_cost_with_input: Fiddle::Function.new(lib["lexcount_v2_stream_cost_with_input"], [Fiddle::TYPE_VOIDP, -Fiddle::TYPE_LONG_LONG, Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
@@ -77,15 +87,48 @@ module Lexcount
       end
     end
 
-    def self.utf8_str(str, label = "string")
+    def self.u64_arg(val, label)
+      unless val.is_a?(Integer) && val >= 0 && val <= 0xFFFFFFFFFFFFFFFF
+        raise Error, "#{label} must be an integer in 0..=2**64-1"
+      end
+
+      val
+    end
+
+    SIZE_T_SINGLE_PACK = Fiddle::SIZEOF_SIZE_T == 8 ? "Q" : "L"
+    SPECIAL_MODES = { "default" => 0, "ordinary_only" => 1, "allow_all" => 2 }.freeze
+    CHUNK_BOUNDARIES = { "token" => 0, "line" => 1, "paragraph" => 2, "sentence" => 3 }.freeze
+
+    def self.u64_scratch
+      Thread.current[:_lexcount_u64_scratch] ||= Fiddle::Pointer.malloc(8, Fiddle::RUBY_FREE)
+    end
+
+    def self.u64_scratch2
+      Thread.current[:_lexcount_u64_scratch2] ||= Fiddle::Pointer.malloc(8, Fiddle::RUBY_FREE)
+    end
+
+    def self.ptr_scratch
+      Thread.current[:_lexcount_ptr_scratch] ||= Fiddle::Pointer.malloc(Fiddle::SIZEOF_VOIDP, Fiddle::RUBY_FREE)
+    end
+
+    def self.size_scratch
+      Thread.current[:_lexcount_size_scratch] ||= Fiddle::Pointer.malloc(Fiddle::SIZEOF_SIZE_T, Fiddle::RUBY_FREE)
+    end
+
+    def self.utf8_str_unfrozen(str, label = "string")
       raise Error, "#{label} must be a String" unless str.is_a?(String)
 
       utf8 = str.encoding == Encoding::UTF_8 ? str : str.encode(Encoding::UTF_8)
       raise Error, "#{label} must be valid UTF-8" unless utf8.valid_encoding?
 
-      utf8.frozen? ? utf8 : utf8.dup.freeze
+      utf8
     rescue EncodingError => e
       raise Error, "#{label} must be valid UTF-8: #{e.message}"
+    end
+
+    def self.utf8_str(str, label = "string")
+      utf8 = utf8_str_unfrozen(str, label)
+      utf8.frozen? ? utf8 : utf8.dup.freeze
     end
 
     def self.bin_str(data, label = "data")
@@ -159,7 +202,6 @@ module Lexcount
     def self.compare_payload(models, input_key, value, cache:, exact_text:, output_tokens:, cache_read_tokens:, batch_pricing:, sort_by_cost:, only_fitting:, prices:)
       body = {
         models: array_arg(models, "models").map { |m| cstr(m, "model") },
-        input_key => value,
         exact_text: exact_text,
         output_tokens: output_tokens,
         cache_read_tokens: cache_read_tokens,
@@ -168,6 +210,7 @@ module Lexcount
         only_fitting: only_fitting,
         prices: prices
       }
+      body[input_key] = value unless input_key.nil?
       body[:cache] = path_str(cache, "cache") unless cache.nil?
       cstr(JSON.generate(body), "payload")
     end
@@ -244,8 +287,9 @@ module Lexcount
 
   def self.compare_text(models, text, cache: nil, exact_text: false, output_tokens: 0, cache_read_tokens: 0, batch_pricing: false, sort_by_cost: false, only_fitting: false, prices: nil, library: nil)
     api = Native.load(library)
-    payload = Native.compare_payload(models, :text, Native.utf8_str(text, "text"), cache: cache, exact_text: exact_text, output_tokens: output_tokens, cache_read_tokens: cache_read_tokens, batch_pricing: batch_pricing, sort_by_cost: sort_by_cost, only_fitting: only_fitting, prices: prices)
-    Native.read_json(api, api[:compare].call(payload))
+    utf8 = Native.utf8_str(text, "text")
+    payload = Native.compare_payload(models, nil, nil, cache: cache, exact_text: exact_text, output_tokens: output_tokens, cache_read_tokens: cache_read_tokens, batch_pricing: batch_pricing, sort_by_cost: sort_by_cost, only_fitting: only_fitting, prices: prices)
+    Native.read_json(api, api[:compare_text].call(utf8.empty? ? Fiddle::NULL : utf8, utf8.bytesize, payload))
   end
 
   def self.compare_request(models, request, cache: nil, exact_text: false, output_tokens: 0, cache_read_tokens: 0, batch_pricing: false, sort_by_cost: false, only_fitting: false, prices: nil, library: nil)
@@ -264,28 +308,20 @@ module Lexcount
     def push(delta)
       utf8 = Native.utf8_str(delta, "delta")
       with_handle do |h|
-        out = Fiddle::Pointer.malloc(8)
-        begin
-          err = @api[:stream_push].call(h, utf8.empty? ? Fiddle::NULL : utf8, utf8.bytesize, out)
-          Native.check_err(@api, err)
-          out[0, 8].unpack1(Native::U64_PACK)
-        ensure
-          Fiddle.free(out)
-        end
+        out = Native.u64_scratch
+        err = @api[:stream_push].call(h, utf8.empty? ? Fiddle::NULL : utf8, utf8.bytesize, out)
+        Native.check_err(@api, err)
+        out[0, 8].unpack1(Native::U64_PACK)
       end
     end
 
     def push_bytes(chunk)
       bytes = Native.bin_str(chunk, "chunk")
       with_handle do |h|
-        out = Fiddle::Pointer.malloc(8)
-        begin
-          err = @api[:stream_push_bytes].call(h, bytes.empty? ? Fiddle::NULL : bytes, bytes.bytesize, out)
-          Native.check_err(@api, err)
-          out[0, 8].unpack1(Native::U64_PACK)
-        ensure
-          Fiddle.free(out)
-        end
+        out = Native.u64_scratch
+        err = @api[:stream_push_bytes].call(h, bytes.empty? ? Fiddle::NULL : bytes, bytes.bytesize, out)
+        Native.check_err(@api, err)
+        out[0, 8].unpack1(Native::U64_PACK)
       end
     end
 
@@ -314,13 +350,18 @@ module Lexcount
 
     def tokens
       with_handle do |h|
-        out = Fiddle::Pointer.malloc(8)
-        begin
-          Native.check_err(@api, @api[:stream_tokens].call(h, out))
-          out[0, 8].unpack1(Native::U64_PACK)
-        ensure
-          Fiddle.free(out)
-        end
+        out = Native.u64_scratch
+        Native.check_err(@api, @api[:stream_tokens].call(h, out))
+        out[0, 8].unpack1(Native::U64_PACK)
+      end
+    end
+
+    def counters
+      with_handle do |h|
+        tb = Native.u64_scratch
+        cc = Native.u64_scratch2
+        Native.check_err(@api, @api[:stream_counters].call(h, tb, cc))
+        { "total_bytes" => tb[0, 8].unpack1(Native::U64_PACK), "chunk_count" => cc[0, 8].unpack1(Native::U64_PACK) }
       end
     end
 
@@ -465,19 +506,15 @@ module Lexcount
 
       utf8 = Native.utf8_str(str, "text")
       with_handle do |h|
-        out = Fiddle::Pointer.malloc(8)
-        begin
-          err = @api[:text_tokens].call(h, utf8.empty? ? Fiddle::NULL : utf8, utf8.bytesize, out)
-          Native.check_err(@api, err)
-          { "tokens" => out[0, 8].unpack1(Native::U64_PACK), "quality" => @quality, "unit" => @unit, "method" => @method }
-        ensure
-          Fiddle.free(out)
-        end
+        out = Native.u64_scratch
+        err = @api[:text_tokens].call(h, utf8.empty? ? Fiddle::NULL : utf8, utf8.bytesize, out)
+        Native.check_err(@api, err)
+        { "tokens" => out[0, 8].unpack1(Native::U64_PACK), "quality" => @quality, "unit" => @unit, "method" => @method }
       end
     end
 
     def text_batch(texts)
-      items = Native.array_arg(texts, "texts").map { |s| Native.utf8_str(s, "text") }
+      items = Native.array_arg(texts, "texts").map { |s| Native.utf8_str_unfrozen(s, "text") }
       with_handle do |h|
         return [] if items.empty?
 
@@ -504,7 +541,21 @@ module Lexcount
     end
 
     def text_with_special(str, special = "default")
-      count({ op: "text_with_special", text: Native.utf8_str(str, "text"), special: special })
+      mode = Native::SPECIAL_MODES[special.to_s]
+      raise Error, "invalid special mode: #{special.inspect}" if mode.nil?
+
+      utf8 = Native.utf8_str(str, "text")
+      tokens = with_handle do |h|
+        out = Native.u64_scratch
+        Native.check_err(@api, @api[:text_tokens_with_special].call(h, utf8.empty? ? Fiddle::NULL : utf8, utf8.bytesize, mode, out))
+        out[0, 8].unpack1(Native::U64_PACK)
+      end
+      method = case mode
+               when 0 then @method
+               when 1 then "ordinary:#{@method}"
+               else "allow_special:#{@method}"
+               end
+      { "tokens" => tokens, "quality" => @quality, "unit" => @unit, "method" => method }
     end
 
     def estimate_sampled(str, max_relative_error: 0.01, window_bytes: 1024, min_strata: 32, max_strata: 1024, max_sample_fraction: 0.25)
@@ -525,33 +576,132 @@ module Lexcount
 
     def check_context_sampled(str, reserved_output = 0, limits: nil, provisional: false, max_relative_error: 0.01, window_bytes: 1024, min_strata: 32, max_strata: 1024, max_sample_fraction: 0.25)
       utf8 = Native.utf8_str(str, "text")
+      reserved = Native.u64_arg(reserved_output, "reserved_output")
       opts = Native.cstr(JSON.generate({
         limits: limits,
         options: sample_options(max_relative_error, window_bytes, min_strata, max_strata, max_sample_fraction)
       }), "options")
       with_handle do |h|
-        Native.read_json(@api, @api[:check_context_sampled].call(h, utf8.empty? ? Fiddle::NULL : utf8, utf8.bytesize, reserved_output, provisional ? 1 : 0, opts))
+        Native.read_json(@api, @api[:check_context_sampled].call(h, utf8.empty? ? Fiddle::NULL : utf8, utf8.bytesize, reserved, provisional ? 1 : 0, opts))
       end
     end
 
     def fits(str, budget)
-      count({ op: "fits", text: Native.utf8_str(str, "text"), budget: budget })
+      utf8 = Native.utf8_str(str, "text")
+      b = Native.u64_arg(budget, "budget")
+      with_handle do |h|
+        out = Native.u64_scratch
+        Native.check_err(@api, @api[:fits].call(h, utf8.empty? ? Fiddle::NULL : utf8, utf8.bytesize, b, out))
+        out[0, 1].unpack1("C") != 0
+      end
     end
 
     def truncate(str, budget)
-      count({ op: "truncate", text: Native.utf8_str(str, "text"), budget: budget })
+      utf8 = Native.utf8_str(str, "text")
+      b = Native.u64_arg(budget, "budget")
+      n = with_handle do |h|
+        out = Native.size_scratch
+        Native.check_err(@api, @api[:truncate_byte_len].call(h, utf8.empty? ? Fiddle::NULL : utf8, utf8.bytesize, b, out))
+        out[0, Fiddle::SIZEOF_SIZE_T].unpack1(Native::SIZE_T_SINGLE_PACK)
+      end
+      return +utf8 if n == utf8.bytesize
+      return +"" if n.zero?
+
+      utf8.byteslice(0, n)
     end
 
     def chunks(str, budget)
-      count({ op: "chunks", text: Native.utf8_str(str, "text"), budget: budget })
+      utf8 = Native.utf8_str(str, "text")
+      b = Native.u64_arg(budget, "budget")
+      ends = with_handle do |h|
+        ptr_box = Native.ptr_scratch
+        cnt_box = Native.size_scratch
+        err = @api[:chunks_ends].call(h, utf8.empty? ? Fiddle::NULL : utf8, utf8.bytesize, b, ptr_box, cnt_box)
+        arr_addr = ptr_box[0, Fiddle::SIZEOF_VOIDP].unpack1(Native::VOIDP_PACK)
+        arr_ptr = arr_addr.zero? ? nil : Fiddle::Pointer.new(arr_addr)
+        begin
+          Native.check_err(@api, err)
+          n = cnt_box[0, Fiddle::SIZEOF_SIZE_T].unpack1(Native::SIZE_T_SINGLE_PACK)
+          n.zero? ? [] : arr_ptr[0, n * 8].unpack(Native::U64_ARRAY_PACK)
+        ensure
+          @api[:free_u64_array].call(arr_ptr) if arr_ptr
+        end
+      end
+      return [] if ends.empty?
+      return [+utf8] if ends.length == 1 && ends[0] == utf8.bytesize
+
+      out = Array.new(ends.length)
+      prev = 0
+      ends.each_with_index do |e, i|
+        out[i] = utf8.byteslice(prev, e - prev)
+        prev = e
+      end
+      out
     end
 
     def chunk_with(str, max_tokens:, overlap_tokens: 0, boundary: "token")
-      count({ op: "chunk_with", text: Native.utf8_str(str, "text"), options: { max_tokens: max_tokens, overlap_tokens: overlap_tokens, boundary: boundary } })
+      utf8 = Native.utf8_str(str, "text")
+      mt = Native.u64_arg(max_tokens, "max_tokens")
+      ov = Native.u64_arg(overlap_tokens, "overlap_tokens")
+      b_code = Native::CHUNK_BOUNDARIES[boundary.to_s]
+      raise Error, "invalid boundary: #{boundary.inspect}" if b_code.nil?
+
+      vals = with_handle do |h|
+        ptr_box = Native.ptr_scratch
+        cnt_box = Native.size_scratch
+        err = @api[:chunk_with_meta].call(h, utf8.empty? ? Fiddle::NULL : utf8, utf8.bytesize, mt, ov, b_code, ptr_box, cnt_box)
+        arr_addr = ptr_box[0, Fiddle::SIZEOF_VOIDP].unpack1(Native::VOIDP_PACK)
+        arr_ptr = arr_addr.zero? ? nil : Fiddle::Pointer.new(arr_addr)
+        begin
+          Native.check_err(@api, err)
+          n = cnt_box[0, Fiddle::SIZEOF_SIZE_T].unpack1(Native::SIZE_T_SINGLE_PACK)
+          n.zero? ? [] : arr_ptr[0, n * 24].unpack(Native::U64_ARRAY_PACK)
+        ensure
+          @api[:free_u64_array].call(arr_ptr) if arr_ptr
+        end
+      end
+      n = vals.length / 3
+      out = Array.new(n)
+      i = 0
+      while i < n
+        s = vals[i * 3]
+        e = vals[i * 3 + 1]
+        t = vals[i * 3 + 2]
+        out[i] = {
+          "text" => (s.zero? && e == utf8.bytesize) ? +utf8 : utf8.byteslice(s, e - s),
+          "start_byte" => s,
+          "end_byte" => e,
+          "tokens" => t
+        }
+        i += 1
+      end
+      out
     end
 
     def token_spans(str)
-      count({ op: "token_spans", text: Native.utf8_str(str, "text") })
+      utf8 = Native.utf8_str(str, "text")
+      vals = with_handle do |h|
+        ptr_box = Native.ptr_scratch
+        cnt_box = Native.size_scratch
+        err = @api[:token_spans].call(h, utf8.empty? ? Fiddle::NULL : utf8, utf8.bytesize, ptr_box, cnt_box)
+        arr_addr = ptr_box[0, Fiddle::SIZEOF_VOIDP].unpack1(Native::VOIDP_PACK)
+        arr_ptr = arr_addr.zero? ? nil : Fiddle::Pointer.new(arr_addr)
+        begin
+          Native.check_err(@api, err)
+          n = cnt_box[0, Fiddle::SIZEOF_SIZE_T].unpack1(Native::SIZE_T_SINGLE_PACK)
+          n.zero? ? [] : arr_ptr[0, n * 16].unpack(Native::U64_ARRAY_PACK)
+        ensure
+          @api[:free_u64_array].call(arr_ptr) if arr_ptr
+        end
+      end
+      n = vals.length / 2
+      out = Array.new(n)
+      i = 0
+      while i < n
+        out[i] = [vals[i * 2], vals[i * 2 + 1]]
+        i += 1
+      end
+      out
     end
 
     def user_message(str, calibration: nil)
@@ -843,8 +993,9 @@ module Lexcount
     end
 
     def compare_text(models, text, exact_text: false, output_tokens: 0, cache_read_tokens: 0, batch_pricing: false, sort_by_cost: false, only_fitting: false, prices: nil)
-      payload = Native.compare_payload(models, :text, Native.utf8_str(text, "text"), cache: nil, exact_text: exact_text, output_tokens: output_tokens, cache_read_tokens: cache_read_tokens, batch_pricing: batch_pricing, sort_by_cost: sort_by_cost, only_fitting: only_fitting, prices: prices)
-      with_handle { |h| Native.read_json(@api, @api[:pool_compare].call(h, payload)) }
+      utf8 = Native.utf8_str(text, "text")
+      payload = Native.compare_payload(models, nil, nil, cache: nil, exact_text: exact_text, output_tokens: output_tokens, cache_read_tokens: cache_read_tokens, batch_pricing: batch_pricing, sort_by_cost: sort_by_cost, only_fitting: only_fitting, prices: prices)
+      with_handle { |h| Native.read_json(@api, @api[:pool_compare_text].call(h, utf8.empty? ? Fiddle::NULL : utf8, utf8.bytesize, payload)) }
     end
 
     def compare_request(models, request, exact_text: false, output_tokens: 0, cache_read_tokens: 0, batch_pricing: false, sort_by_cost: false, only_fitting: false, prices: nil)

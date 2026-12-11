@@ -63,7 +63,40 @@ export interface Chunk { text: string; start_byte: number; end_byte: number; tok
 export type TokenizerFormat = 'hf_json' | 'tokenizer.json' | 'tiktoken' | 'tekken' | 'sentencepiece';
 export interface Batch { items: number[]; tokens: number; cost_trillionths_usd?: string }
 export interface StreamStats { tokens: number; quality: Quality; unit: CountUnit; method: string; total_bytes: number; chunk_count: number }
-export interface Model { id: string; provider: string; task: string; backend: string; artifact: string | null; released: string | null; limits?: Limits; vision: string | null; pdf: string | null; audio?: { input?: string | null; output?: string | null }; single_user?: boolean }
+export interface RawTextCapability {
+  backend: string;
+  quality_with_cache: Quality;
+  quality_without_cache: Quality;
+  unit: CountUnit;
+  artifact?: string | null;
+  artifact_sha256?: string | null;
+  artifact_revision?: string | null;
+}
+export interface VisionCapability {
+  rule: string;
+  unit: CountUnit;
+  reference_source: string;
+  processor_revision: string;
+}
+export interface AudioDirectionCapability {
+  rule: string;
+  unit: CountUnit;
+}
+export interface AudioCapability {
+  input?: AudioDirectionCapability | null;
+  output?: AudioDirectionCapability | null;
+}
+export interface ModelCapabilities {
+  raw_text: RawTextCapability;
+  single_user_template: boolean;
+  vision?: VisionCapability | null;
+  audio?: AudioCapability | null;
+  pdf?: string | null;
+  bundled_pricing: boolean;
+  has_limits: boolean;
+}
+export interface Model { id: string; provider: string; task: string; backend: string; artifact: string | null; released: string | null; limits?: Limits; vision: string | null; pdf: string | null; audio?: { input?: string | null; output?: string | null }; single_user?: boolean; capabilities?: ModelCapabilities }
+export interface ModelInfo extends Model { capabilities: ModelCapabilities }
 export interface ChatMessage { role: string; content: string | Record<string, unknown>[] | null; name?: string; reasoning_content?: string; tool_calls?: Record<string, unknown>[]; function_call?: Record<string, unknown>; tool_call_id?: string }
 export interface ChatRequest { model?: string; messages: ChatMessage[]; tools?: Record<string, unknown>[]; functions?: Record<string, unknown>[]; response_format?: Record<string, unknown>; [key: string]: unknown }
 export interface ArtifactInfo {
@@ -104,7 +137,7 @@ export interface ModelComparison {
   cost_trillionths_usd: string | null;
 }
 export function models(options?: {library?:string}): Model[];
-export function modelInfo(id:string, options?: {library?:string}): Model;
+export function modelInfo(id:string, options?: {library?:string}): ModelInfo;
 export function artifacts(options?: {library?:string}): Record<string, ArtifactInfo>;
 export function compareText(models: Iterable<string>, text: string, options?: CompareOptions): ModelComparison[];
 export function compareRequest(models: Iterable<string>, request: Record<string, unknown>, options?: CompareOptions): ModelComparison[];
@@ -166,6 +199,10 @@ export interface RequestProfile {
   top_contributors: SectionProfile[];
   warnings?: string[];
 }
+export interface StreamCounters {
+  total_bytes: number;
+  chunk_count: number;
+}
 export class StreamCounter {
   private constructor();
   push(delta: string): number;
@@ -174,6 +211,7 @@ export class StreamCounter {
   feedBytes(chunk: Uint8Array): void;
   reset(): void;
   tokens(): number;
+  counters(): StreamCounters;
   stats(): StreamStats;
   cost(prices?: PriceSheet | null): CostEstimate;
   costWithInput(inputTokens: number, prices?: PriceSheet | null): CostEstimate;

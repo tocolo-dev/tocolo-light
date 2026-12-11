@@ -461,4 +461,53 @@ for (const rc of contract.remote_context_cases) {
     assert.ok(res.total >= rc.min_total);
   } finally { cc.close(); }
 }
+// Wave 4 binary FFI fast-path parity & edge-case tests.
+{
+  const w4 = new Counter('gpt-4o', { exactText: true });
+  try {
+    for (const sample of ['', 'hello world', 'hello 世界 🚀\nsecond line.\n\nthird paragraph.', 'a\0b']) {
+      assert.equal(w4.fits(sample, 100), w4.count({ op: 'fits', text: sample, budget: 100 }));
+      assert.equal(w4.fits(sample, 1), w4.count({ op: 'fits', text: sample, budget: 1 }));
+      assert.equal(w4.truncate(sample, 3), w4.count({ op: 'truncate', text: sample, budget: 3 }));
+      assert.deepEqual(w4.tokenSpans(sample), w4.count({ op: 'token_spans', text: sample }));
+      assert.deepEqual(w4.chunks(sample, 3), w4.count({ op: 'chunks', text: sample, budget: 3 }));
+      assert.deepEqual(w4.chunks(sample, 1000), w4.count({ op: 'chunks', text: sample, budget: 1000 }));
+      for (const boundary of ['token', 'line', 'paragraph', 'sentence']) {
+        assert.deepEqual(
+          w4.chunkWith(sample, { maxTokens: 4, overlapTokens: 1, boundary }),
+          w4.count({ op: 'chunk_with', text: sample, options: { max_tokens: 4, overlap_tokens: 1, boundary } }),
+        );
+      }
+    }
+    const spText = 'hello <|endoftext|> world';
+    for (const special of ['default', 'ordinary_only', 'allow_all']) {
+      assert.deepEqual(
+        w4.textWithSpecial(spText, special),
+        w4.count({ op: 'text_with_special', text: spText, special }),
+      );
+    }
+    const ws = w4.stream();
+    try {
+      assert.deepEqual(ws.counters(), { total_bytes: 0, chunk_count: 0 });
+      ws.feed('hello');
+      ws.feed(' 世界');
+      assert.deepEqual(ws.counters(), { total_bytes: Buffer.byteLength('hello 世界', 'utf8'), chunk_count: 2 });
+      assert.equal(ws.finish().tokens, w4.text('hello 世界').tokens);
+    } finally {
+      ws.close();
+    }
+  } finally {
+    w4.close();
+  }
+  const cmpRaw = compareText(['gpt-4o', 'claude-opus-5-5'], 'hello 世界', { sortByCost: true });
+  assert.equal(cmpRaw.length, 2);
+  const wp = new CounterPool(tmpdir());
+  try {
+    const pcmp = wp.compareText(['gpt-4o', 'claude-opus-5-5'], 'hello 世界', { sortByCost: true });
+    assert.equal(pcmp.length, 2);
+    assert.ok(pcmp.every((r) => r.tokens > 0));
+  } finally {
+    wp.close();
+  }
+}
 console.log('Node native binding passed');

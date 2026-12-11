@@ -144,21 +144,16 @@ impl CounterPool {
             return Ok(false);
         };
         let key = Key::from_pin(pin);
-        let fb_key = (pin.format.as_deref() == Some("gemini4_spm_v1"))
-            .then(|| crate::artifact("google/gemma_pytorch").map(Key::from_pin))
-            .flatten();
-        let (removed, fb_removed) = {
+        let removed = {
             let mut map = self.engines.write().unwrap_or_else(|e| e.into_inner());
-            let r1 = map.remove(&key);
-            let r2 = fb_key.and_then(|k| map.remove(&k));
-            (r1, r2)
+            map.remove(&key)
         };
         let mut evicted = false;
-        for slot in removed.into_iter().chain(fb_removed) {
-            if slot.loaded.swap(false, Ordering::AcqRel) {
-                self.loaded_count.fetch_sub(1, Ordering::AcqRel);
-                evicted = true;
-            }
+        if let Some(slot) = removed
+            && slot.loaded.swap(false, Ordering::AcqRel)
+        {
+            self.loaded_count.fetch_sub(1, Ordering::AcqRel);
+            evicted = true;
         }
         Ok(evicted)
     }
@@ -181,33 +176,46 @@ impl CounterPool {
         }
     }
 
+    fn open_many<S: AsRef<str> + Sync>(
+        &self,
+        model_ids: &[S],
+        exact_text: bool,
+    ) -> Result<Vec<Counter>, Error> {
+        #[cfg(feature = "parallel")]
+        if model_ids.len() >= 2 {
+            use rayon::prelude::*;
+            return model_ids
+                .par_iter()
+                .map(|id| self.open(id.as_ref(), exact_text))
+                .collect();
+        }
+        model_ids
+            .iter()
+            .map(|id| self.open(id.as_ref(), exact_text))
+            .collect()
+    }
+
     /// Compare raw text across pooled candidate models for token count, context fit, and cost.
-    pub fn compare_text<S: AsRef<str>>(
+    pub fn compare_text<S: AsRef<str> + Sync>(
         &self,
         model_ids: &[S],
         text: &str,
         exact_text: bool,
         options: crate::CompareOptions<'_>,
     ) -> Result<Vec<crate::ModelComparison>, Error> {
-        let counters: Vec<Counter> = model_ids
-            .iter()
-            .map(|id| self.open(id.as_ref(), exact_text))
-            .collect::<Result<_, _>>()?;
+        let counters = self.open_many(model_ids, exact_text)?;
         crate::compare_text(&counters, text, options)
     }
 
     /// Compare a structured [`crate::Request`] across pooled candidate models for offline cost routing.
-    pub fn compare_request<S: AsRef<str>>(
+    pub fn compare_request<S: AsRef<str> + Sync>(
         &self,
         model_ids: &[S],
         request: &crate::Request,
         exact_text: bool,
         options: crate::CompareOptions<'_>,
     ) -> Result<Vec<crate::ModelComparison>, Error> {
-        let counters: Vec<Counter> = model_ids
-            .iter()
-            .map(|id| self.open(id.as_ref(), exact_text))
-            .collect::<Result<_, _>>()?;
+        let counters = self.open_many(model_ids, exact_text)?;
         crate::compare_request(&counters, request, options)
     }
 
@@ -223,13 +231,24 @@ impl CounterPool {
         };
         let slot = match slot {
             Some(s) => s,
-            None => self
-                .engines
-                .write()
-                .unwrap_or_else(|e| e.into_inner())
-                .entry(key)
-                .or_default()
-                .clone(),
+            None => {
+                // Fast lock-free miss check: when the artifact file does not exist in cache
+                // (normal in proxy mode or Gemini 4 fallback), avoid taking two exclusive
+                // `engines.write()` locks and allocating a transient `Slot`.
+                let artifact_path = self.directory.join(&pin.sha256);
+                if matches!(
+                    std::fs::symlink_metadata(&artifact_path),
+                    Err(ref e) if e.kind() == std::io::ErrorKind::NotFound
+                ) {
+                    return Ok(None);
+                }
+                self.engines
+                    .write()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .entry(key)
+                    .or_default()
+                    .clone()
+            }
         };
         // Lock-free warm-hit fast path: avoid taking the per-slot Mutex once initialized.
         if let Some(cached) = slot.ready.get() {

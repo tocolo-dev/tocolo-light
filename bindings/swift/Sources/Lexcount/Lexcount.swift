@@ -96,6 +96,35 @@ private func ensureAbi() throws {
     }
 }
 
+public struct TokenSpan: Equatable, Sendable {
+    public let start: UInt64
+    public let end: UInt64
+}
+
+public struct ChunkMeta: Equatable, Sendable {
+    public let startByte: UInt64
+    public let endByte: UInt64
+    public let tokens: UInt64
+}
+
+public struct StreamCounters: Equatable, Sendable {
+    public let totalBytes: UInt64
+    public let chunkCount: UInt64
+}
+
+public enum SpecialTokensMode: UInt8, Sendable {
+    case `default` = 0
+    case ordinaryOnly = 1
+    case allowAll = 2
+}
+
+public enum ChunkBoundary: UInt8, Sendable {
+    case token = 0
+    case line = 1
+    case paragraph = 2
+    case sentence = 3
+}
+
 public enum Lexcount {
     public static var abiVersion: UInt32 { lexcount_v2_abi_version() }
     public static func modelsJson() throws -> String {
@@ -115,6 +144,16 @@ public enum Lexcount {
         try ensureAbi()
         try checkNul(optionsJson, "optionsJson")
         return try optionsJson.withCString { try takeJsonOrThrow(lexcount_v2_compare($0)) }
+    }
+    public static func compareTextJson(_ text: String, optionsJson: String) throws -> String {
+        try ensureAbi()
+        try checkNul(optionsJson, "optionsJson")
+        var copy = text
+        return try copy.withUTF8 { buf in
+            try optionsJson.withCString { opt in
+                try takeJsonOrThrow(lexcount_v2_compare_text(buf.baseAddress, buf.count, opt))
+            }
+        }
     }
 }
 
@@ -195,6 +234,15 @@ public final class StreamCounter: @unchecked Sendable {
             var out: UInt64 = 0
             try checkStatus(lexcount_v2_stream_tokens(h, &out))
             return out
+        }
+    }
+
+    public func counters() throws -> StreamCounters {
+        try withHandle { h in
+            var totalBytes: UInt64 = 0
+            var chunkCount: UInt64 = 0
+            try checkStatus(lexcount_v2_stream_counters(h, &totalBytes, &chunkCount))
+            return StreamCounters(totalBytes: totalBytes, chunkCount: chunkCount)
         }
     }
 
@@ -368,6 +416,122 @@ public final class Counter: @unchecked Sendable {
         }
     }
 
+    public func textTokensWithSpecial(_ text: String, mode: SpecialTokensMode = .default) throws -> UInt64 {
+        var copy = text
+        return try withHandle { h in
+            var out: UInt64 = 0
+            try copy.withUTF8 { buf in
+                try checkStatus(lexcount_v2_text_tokens_with_special(h, buf.baseAddress, buf.count, mode.rawValue, &out))
+            }
+            return out
+        }
+    }
+
+    public func fits(_ text: String, budget: UInt64) throws -> Bool {
+        var copy = text
+        return try withHandle { h in
+            var out: UInt8 = 0
+            try copy.withUTF8 { buf in
+                try checkStatus(lexcount_v2_fits(h, buf.baseAddress, buf.count, budget, &out))
+            }
+            return out != 0
+        }
+    }
+
+    public func truncate(_ text: String, budget: UInt64) throws -> String {
+        var copy = text
+        return try withHandle { h in
+            var byteLen: Int = 0
+            return try copy.withUTF8 { buf in
+                try checkStatus(lexcount_v2_truncate_byte_len(h, buf.baseAddress, buf.count, budget, &byteLen))
+                if byteLen == buf.count { return text }
+                if byteLen == 0 { return "" }
+                return String(decoding: buf[0..<byteLen], as: UTF8.self)
+            }
+        }
+    }
+
+    public func tokenSpans(_ text: String) throws -> [TokenSpan] {
+        var copy = text
+        return try withHandle { h in
+            var raw: UnsafeMutablePointer<UInt64>? = nil
+            var count: Int = 0
+            defer {
+                if let raw { lexcount_v2_free_u64_array(raw) }
+            }
+            try copy.withUTF8 { buf in
+                try checkStatus(lexcount_v2_token_spans(h, buf.baseAddress, buf.count, &raw, &count))
+            }
+            guard count > 0, let raw else { return [] }
+            let flat = UnsafeBufferPointer(start: raw, count: count * 2)
+            var out: [TokenSpan] = []
+            out.reserveCapacity(count)
+            for i in 0..<count {
+                out.append(TokenSpan(start: flat[i * 2], end: flat[i * 2 + 1]))
+            }
+            return out
+        }
+    }
+
+    public func chunks(_ text: String, budget: UInt64) throws -> [String] {
+        var copy = text
+        return try withHandle { h in
+            var raw: UnsafeMutablePointer<UInt64>? = nil
+            var count: Int = 0
+            defer {
+                if let raw { lexcount_v2_free_u64_array(raw) }
+            }
+            return try copy.withUTF8 { buf in
+                try checkStatus(lexcount_v2_chunks_ends(h, buf.baseAddress, buf.count, budget, &raw, &count))
+                guard count > 0, let raw else { return [] }
+                let ends = UnsafeBufferPointer(start: raw, count: count)
+                if count == 1 && Int(ends[0]) == buf.count { return [text] }
+                var out: [String] = []
+                out.reserveCapacity(count)
+                var prev = 0
+                for i in 0..<count {
+                    let end = Int(ends[i])
+                    out.append(String(decoding: buf[prev..<end], as: UTF8.self))
+                    prev = end
+                }
+                return out
+            }
+        }
+    }
+
+    public func chunkWith(
+        _ text: String,
+        maxTokens: UInt64,
+        overlapTokens: UInt64 = 0,
+        boundary: ChunkBoundary = .token
+    ) throws -> [ChunkMeta] {
+        var copy = text
+        return try withHandle { h in
+            var raw: UnsafeMutablePointer<UInt64>? = nil
+            var count: Int = 0
+            defer {
+                if let raw { lexcount_v2_free_u64_array(raw) }
+            }
+            try copy.withUTF8 { buf in
+                try checkStatus(lexcount_v2_chunk_with_meta(
+                    h, buf.baseAddress, buf.count, maxTokens, overlapTokens, boundary.rawValue, &raw, &count
+                ))
+            }
+            guard count > 0, let raw else { return [] }
+            let flat = UnsafeBufferPointer(start: raw, count: count * 3)
+            var out: [ChunkMeta] = []
+            out.reserveCapacity(count)
+            for i in 0..<count {
+                out.append(ChunkMeta(
+                    startByte: flat[i * 3],
+                    endByte: flat[i * 3 + 1],
+                    tokens: flat[i * 3 + 2]
+                ))
+            }
+            return out
+        }
+    }
+
     public func textJson(_ text: String) throws -> String {
         var copy = text
         return try withHandle { h in
@@ -417,7 +581,12 @@ public final class Counter: @unchecked Sendable {
     }
 
     public func textBatch(_ texts: [String]) throws -> [UInt64] {
+        var total = 0
+        for s in texts {
+            total += s.utf8.count
+        }
         var joined: [UInt8] = []
+        joined.reserveCapacity(total)
         var ends: [Int] = []
         ends.reserveCapacity(texts.count)
         for s in texts {
@@ -556,6 +725,18 @@ public final class CounterPool: @unchecked Sendable {
         try checkNul(optionsJson, "optionsJson")
         return try withHandle { h in
             try optionsJson.withCString { try takeJsonOrThrow(lexcount_v2_pool_compare(h, $0)) }
+        }
+    }
+
+    public func compareTextJson(_ text: String, optionsJson: String) throws -> String {
+        try checkNul(optionsJson, "optionsJson")
+        var copy = text
+        return try withHandle { h in
+            try copy.withUTF8 { buf in
+                try optionsJson.withCString { opt in
+                    try takeJsonOrThrow(lexcount_v2_pool_compare_text(h, buf.baseAddress, buf.count, opt))
+                }
+            }
         }
     }
 }

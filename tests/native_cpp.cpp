@@ -130,6 +130,36 @@ int main() {
     assert(lazy_s.finish_json().find("\"tokens\":2") != std::string::npos);
     lazy_s.close();
 
+    // Wave 4 binary FFI fast-path tests.
+    assert(c.fits("hello world", 2));
+    assert(!c.fits("hello world", 1));
+    assert(c.fits("", 0));
+    assert(c.truncate("hello world", 1) == "hello");
+    assert(c.truncate("hello world", 100) == "hello world");
+    assert(c.truncate("", 5).empty());
+    assert(c.text_tokens_with_special("hello <|endoftext|> world", lexcount::SpecialTokens::AllowAll) == 4);
+    assert(c.text_tokens_with_special("hello <|endoftext|> world", lexcount::SpecialTokens::OrdinaryOnly) > 4);
+    auto cpp_spans = c.token_spans("hello world");
+    assert(cpp_spans.size() == 2 && cpp_spans[0].start == 0 && cpp_spans[0].end == 5 && cpp_spans[1].start == 5 && cpp_spans[1].end == 11);
+    assert(c.token_spans("").empty());
+    auto cpp_chunks = c.chunks("hello world", 1);
+    assert(cpp_chunks.size() == 2 && cpp_chunks[0] == "hello" && cpp_chunks[1] == " world");
+    assert(c.chunks("", 5).empty());
+    auto cpp_chunk_meta = c.chunk_with("one two three four five six", 3, 1, lexcount::ChunkBoundary::Sentence);
+    assert(cpp_chunk_meta.size() >= 2 && cpp_chunk_meta[0].tokens <= 3 && cpp_chunk_meta[0].start_byte == 0);
+    auto cnt_s = c.stream();
+    auto sc0 = cnt_s.counters();
+    assert(sc0.total_bytes == 0 && sc0.chunk_count == 0);
+    cnt_s.feed("hello");
+    cnt_s.feed(" world");
+    auto sc1 = cnt_s.counters();
+    assert(sc1.total_bytes == 11 && sc1.chunk_count == 2);
+    cnt_s.close();
+    auto cmp_txt = lexcount::compare_text_json("hello world", R"({"models":["gpt-4o","claude-opus-5-5"],"sort_by_cost":true})");
+    assert(cmp_txt.find("gpt-4o") != std::string::npos);
+    auto pcmp_txt = pool.compare_text_json("hello world", R"({"models":["gpt-4o","claude-opus-5-5"],"sort_by_cost":true})");
+    assert(pcmp_txt.find("gpt-4o") != std::string::npos);
+
     // Deep Audit Wave 4 regressions: is_open(), CounterPool::is_empty(), zero-length null normalization.
     assert(c.is_open());
     assert(s.is_open());

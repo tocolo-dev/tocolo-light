@@ -24,7 +24,7 @@ char *lexcount_v2_open_artifact(const char *model, const uint8_t *data, size_t l
 char *lexcount_v2_open_tokenizer_bytes(const char *name, const char *format, const char *pattern, const uint8_t *data, size_t len, LexcountCounter **out);
 char *lexcount_v2_open_tokenizer_file(const char *name, const char *format, const char *pattern, const char *path, LexcountCounter **out);
 
-/* Returns owned JSON {"model":..., "quality":..., "method":...} without running the tokenizer. */
+/* Returns owned JSON {"model":..., "quality":..., "unit":..., "method":...} without running the tokenizer. */
 char *lexcount_v2_counter_info(const LexcountCounter *counter);
 
 /* Request and response schemas are documented in docs/architecture.md.
@@ -46,6 +46,21 @@ char *lexcount_v2_text_batch(const LexcountCounter *counter, const uint8_t *utf8
 char *lexcount_v2_estimate_sampled(const LexcountCounter *counter, const uint8_t *utf8, size_t len, const char *options_json);
 char *lexcount_v2_check_context_sampled(const LexcountCounter *counter, const uint8_t *utf8, size_t len, uint64_t reserved_output, uint8_t provisional, const char *options_json);
 
+/* Direct UTF-8 text budget, special-token, and boundary-offset fast paths without JSON
+   serialization of input/output text.
+   special_mode: 0 = default, 1 = ordinary_only, 2 = allow_all.
+   boundary: 0 = token, 1 = line, 2 = paragraph, 3 = sentence.
+   Array outputs (*out_pairs: 2 * count [start, end] byte offsets; *out_ends: count cumulative end
+   byte offsets; *out_triples: 3 * count [start, end, tokens]) are NULL when *out_count == 0 and
+   must be freed with lexcount_v2_free_u64_array(). */
+char *lexcount_v2_fits(const LexcountCounter *counter, const uint8_t *utf8, size_t len, uint64_t budget, uint8_t *out_fits);
+char *lexcount_v2_truncate_byte_len(const LexcountCounter *counter, const uint8_t *utf8, size_t len, uint64_t budget, size_t *out_byte_len);
+char *lexcount_v2_text_tokens_with_special(const LexcountCounter *counter, const uint8_t *utf8, size_t len, uint8_t special_mode, uint64_t *out_tokens);
+char *lexcount_v2_token_spans(const LexcountCounter *counter, const uint8_t *utf8, size_t len, uint64_t **out_pairs, size_t *out_count);
+char *lexcount_v2_chunks_ends(const LexcountCounter *counter, const uint8_t *utf8, size_t len, uint64_t budget, uint64_t **out_ends, size_t *out_count);
+char *lexcount_v2_chunk_with_meta(const LexcountCounter *counter, const uint8_t *utf8, size_t len, uint64_t max_tokens, uint64_t overlap_tokens, uint8_t boundary, uint64_t **out_triples, size_t *out_count);
+void lexcount_v2_free_u64_array(uint64_t *ptr);
+
 /* options selects image (detail), wav (direction), audio (direction, allow_resample), or pdf; returns owned JSON. */
 char *lexcount_v2_media(const LexcountCounter *counter, const uint8_t *data, size_t len, const char *options);
 
@@ -58,10 +73,13 @@ char *lexcount_v2_pool_preload(const LexcountPool *pool, const char *models_json
 char *lexcount_v2_pool_evict(const LexcountPool *pool, const char *model, uint8_t *out_evicted);
 char *lexcount_v2_pool_clear(const LexcountPool *pool);
 char *lexcount_v2_pool_compare(const LexcountPool *pool, const char *options_json);
+char *lexcount_v2_pool_compare_text(const LexcountPool *pool, const uint8_t *utf8, size_t len, const char *options_json);
 void lexcount_v2_pool_close(LexcountPool *pool);
 
-/* Multi-model text/request comparison & offline cost routing; returns owned JSON array. */
+/* Multi-model text/request comparison & offline cost routing; returns owned JSON array.
+   lexcount_v2_compare_text passes the raw UTF-8 buffer directly (options_json omits text/request). */
 char *lexcount_v2_compare(const char *options_json);
+char *lexcount_v2_compare_text(const uint8_t *utf8, size_t len, const char *options_json);
 
 /* Owned JSON responses; model_info accepts exact catalog IDs or provider-prefixed IDs. */
 char *lexcount_v2_models(void);
@@ -79,6 +97,7 @@ char *lexcount_v2_stream_feed(LexcountStream *stream, const uint8_t *utf8, size_
 char *lexcount_v2_stream_feed_bytes(LexcountStream *stream, const uint8_t *bytes, size_t len);
 char *lexcount_v2_stream_reset(LexcountStream *stream);
 char *lexcount_v2_stream_tokens(const LexcountStream *stream, uint64_t *out);
+char *lexcount_v2_stream_counters(const LexcountStream *stream, uint64_t *out_total_bytes, uint64_t *out_chunk_count);
 char *lexcount_v2_stream_stats(const LexcountStream *stream);
 char *lexcount_v2_stream_cost(const LexcountStream *stream, const char *prices_json);
 char *lexcount_v2_stream_cost_with_input(const LexcountStream *stream, uint64_t input_tokens, const char *prices_json);

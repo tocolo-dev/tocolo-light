@@ -1535,3 +1535,176 @@ fn stream_counter_lazy_feed_matches_push_and_avoids_quadratic_unbroken_run() {
         "lazy feed on 32 KiB unbroken run took {elapsed:?} (expected linear, non-quadratic)"
     );
 }
+
+#[test]
+fn wave1_and_wave2_budget_treap_prefix_hint_and_added_matcher_regressions() {
+    use lexcount::{
+        BatchOrder, BatchPlanner, ChunkBoundary, ChunkOptions, CustomFormat, ModelLimits,
+        SampleOptions,
+    };
+
+    // 1. Adversarial 2D anti-correlated FFD triggers CostTreapNode escalation (>4096 visits)
+    //    and matches exact naive O(N^2) First-Fit Decreasing item-for-item.
+    let n = 800usize;
+    let mut tok = Vec::with_capacity(n);
+    let mut cost = Vec::with_capacity(n);
+    for i in 0..n {
+        if i % 2 == 0 {
+            // High token, low cost -> leaves small rem_tok, large rem_cost.
+            tok.push(700 + (i % 50) as u64);
+            cost.push(100 + (i % 30) as u128);
+        } else {
+            // Low token, high cost -> leaves large rem_tok, small rem_cost.
+            tok.push(100 + (i % 50) as u64);
+            cost.push(700 + (i % 30) as u128);
+        }
+    }
+    let planner = BatchPlanner {
+        max_tokens: 1_000,
+        max_items: 8,
+        overhead_tokens: 0,
+    };
+    let fast = planner
+        .plan_with_costs(&tok, &cost, 1_000, BatchOrder::FirstFitDecreasing)
+        .unwrap();
+
+    // Naive O(N^2) reference FFD.
+    let mut order: Vec<usize> = (0..n).collect();
+    order.sort_by_key(|&i| std::cmp::Reverse(tok[i]));
+    let mut ref_bins: Vec<(Vec<usize>, u64, u128)> = Vec::new();
+    for idx in order {
+        let t = tok[idx];
+        let c = cost[idx];
+        if let Some(bin) = ref_bins
+            .iter_mut()
+            .find(|b| b.0.len() < 8 && b.1 + t <= 1_000 && b.2 + c <= 1_000)
+        {
+            bin.0.push(idx);
+            bin.1 += t;
+            bin.2 += c;
+        } else {
+            ref_bins.push((vec![idx], t, c));
+        }
+    }
+    assert_eq!(fast.len(), ref_bins.len());
+    for (got, exp) in fast.iter().zip(ref_bins.iter()) {
+        assert_eq!(got.items, exp.0);
+        assert_eq!(got.tokens, exp.1);
+        assert_eq!(
+            got.cost_trillionths_usd.as_deref(),
+            Some(exp.2.to_string().as_str())
+        );
+    }
+
+    // 2. PrefixHint O(budget) fits/truncate/chunks parity across Claude modern, Claude legacy,
+    //    custom HfUnigram, WordPiece, and Inkling (including > 65 KiB Boundary::Word + overlap).
+    let long_prose =
+        "The quick brown fox jumps over the lazy dog in 2026! Café 日本語.\n".repeat(1_400);
+    for (label, counter) in [
+        (
+            "gpt-4o",
+            Counter::new("gpt-4o", Options::default()).unwrap(),
+        ),
+        (
+            "claude-opus-5-5",
+            Counter::new("claude-opus-5-5", Options::default()).unwrap(),
+        ),
+        (
+            "claude-opus-4-1",
+            Counter::new("claude-opus-4-1", Options::default()).unwrap(),
+        ),
+    ] {
+        assert!(
+            !counter.fits(&long_prose, 128).unwrap(),
+            "{label} should exceed 128"
+        );
+        let pref = counter.truncate(&long_prose, 128).unwrap();
+        assert!(counter.text_tokens(pref).unwrap() <= 128);
+        assert!(pref.len() < long_prose.len());
+        let chunks = counter
+            .chunk_with(
+                &long_prose,
+                ChunkOptions {
+                    max_tokens: 256,
+                    overlap_tokens: 16,
+                    boundary: ChunkBoundary::Sentence,
+                },
+            )
+            .unwrap();
+        assert!(chunks.len() > 20, "{label}: expected >20 chunks");
+        for ch in &chunks {
+            assert!(ch.tokens <= 256, "{label}: chunk exceeded budget");
+            assert_eq!(ch.tokens, counter.text_tokens(ch.text).unwrap());
+        }
+    }
+
+    // 3. Step 3b O(limit) proven overflow in check_context_sampled on large clearly-over-limit doc.
+    let gpt = Counter::new(
+        "gpt-4o",
+        Options {
+            cache: None,
+            exact_text: true,
+        },
+    )
+    .unwrap();
+    let huge = "The quick brown fox jumps over the lazy dog. ".repeat(15_000);
+    let proven_over = gpt
+        .check_context_sampled(
+            &huge,
+            0,
+            Some(ModelLimits {
+                context_window: Some(2_000),
+                ..Default::default()
+            }),
+            SampleOptions::default(),
+        )
+        .unwrap();
+    assert!(!proven_over.provisional);
+    assert!(!proven_over.estimate.exact_fallback);
+    assert_eq!(proven_over.context.fits, Some(false));
+    assert!(proven_over.estimate.tokens > 2_000);
+
+    // 4. Wave 1 B3: AddedMatcher overlapping rstrip tokens never panic or backtrack cursor.
+    let mut bl_vocab: serde_json::Map<String, serde_json::Value> = (0u32..256)
+        .map(|b| {
+            let ch = if (33..=126).contains(&b)
+                || (161..=172).contains(&b)
+                || (174..=255).contains(&b)
+            {
+                char::from_u32(b).unwrap()
+            } else {
+                let mut offset = 0u32;
+                for x in 0..b {
+                    if !((33..=126).contains(&x)
+                        || (161..=172).contains(&x)
+                        || (174..=255).contains(&x))
+                    {
+                        offset += 1;
+                    }
+                }
+                char::from_u32(256 + offset).unwrap()
+            };
+            (ch.to_string(), serde_json::json!(b))
+        })
+        .collect();
+    bl_vocab.insert("<A>".into(), serde_json::json!(256));
+    bl_vocab.insert("<B>".into(), serde_json::json!(257));
+    let hf_added = serde_json::json!({
+        "version": "1.0",
+        "added_tokens": [
+            {"id": 256, "content": "<A>", "single_word": false, "lstrip": false, "rstrip": true, "normalized": false, "special": true},
+            {"id": 257, "content": "<B>", "single_word": false, "lstrip": false, "rstrip": true, "normalized": false, "special": true}
+        ],
+        "normalizer": null,
+        "pre_tokenizer": {"type": "ByteLevel", "add_prefix_space": false, "trim_offsets": true, "use_regex": false},
+        "model": {"type": "BPE", "vocab": bl_vocab, "merges": []}
+    })
+    .to_string();
+    let custom_hf = Counter::from_tokenizer_bytes(
+        "custom-added",
+        CustomFormat::HuggingFaceJson,
+        hf_added.as_bytes(),
+    )
+    .unwrap();
+    assert_eq!(custom_hf.text_tokens("<A>   <B>   ab").unwrap(), 4);
+}

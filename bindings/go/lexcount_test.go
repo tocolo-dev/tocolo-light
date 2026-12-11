@@ -121,3 +121,79 @@ func TestCounterAndStream(t *testing.T) {
 		t.Fatalf("pool.CompareJSON failed: %s (err=%v)", cmp, err)
 	}
 }
+
+func TestWave4BinaryFFI(t *testing.T) {
+	c, err := Open("gpt-4o", "", true)
+	if err != nil {
+		t.Fatalf("Open failed: %v", err)
+	}
+	defer c.Close()
+
+	if ok, err := c.Fits("hello world", 2); err != nil || !ok {
+		t.Fatalf("Fits(2) = %v, %v", ok, err)
+	}
+	if ok, err := c.Fits("hello world", 1); err != nil || ok {
+		t.Fatalf("Fits(1) = %v, %v", ok, err)
+	}
+	if tr, err := c.Truncate("hello world", 1); err != nil || tr != "hello" {
+		t.Fatalf("Truncate(1) = %q, %v", tr, err)
+	}
+	if tr, err := c.Truncate("hello world", 100); err != nil || tr != "hello world" {
+		t.Fatalf("Truncate(100) = %q, %v", tr, err)
+	}
+	if tr, err := c.Truncate("", 5); err != nil || tr != "" {
+		t.Fatalf("Truncate('') = %q, %v", tr, err)
+	}
+	if _, err := c.Truncate(string([]byte{0xff, 0xfe}), 5); err == nil {
+		t.Fatalf("expected Truncate to reject invalid UTF-8")
+	}
+	if n, err := c.TextTokensWithSpecial("hello <|endoftext|> world", SpecialAllowAll); err != nil || n != 4 {
+		t.Fatalf("TextTokensWithSpecial(AllowAll) = %d, %v", n, err)
+	}
+	if n, err := c.TextTokensWithSpecial("hello <|endoftext|> world", SpecialOrdinaryOnly); err != nil || n <= 4 {
+		t.Fatalf("TextTokensWithSpecial(OrdinaryOnly) = %d, %v", n, err)
+	}
+	spans, err := c.TokenSpans("hello world")
+	if err != nil || len(spans) != 2 || spans[0] != (TokenSpan{Start: 0, End: 5}) || spans[1] != (TokenSpan{Start: 5, End: 11}) {
+		t.Fatalf("TokenSpans = %+v, %v", spans, err)
+	}
+	if emptySpans, err := c.TokenSpans(""); err != nil || len(emptySpans) != 0 {
+		t.Fatalf("TokenSpans('') = %+v, %v", emptySpans, err)
+	}
+	chunks, err := c.Chunks("hello world", 1)
+	if err != nil || len(chunks) != 2 || chunks[0] != "hello" || chunks[1] != " world" {
+		t.Fatalf("Chunks = %#v, %v", chunks, err)
+	}
+	meta, err := c.ChunkWith("one two three four five six", 3, 1, BoundarySentence)
+	if err != nil || len(meta) < 2 || meta[0].Tokens > 3 || meta[0].StartByte != 0 {
+		t.Fatalf("ChunkWith = %+v, %v", meta, err)
+	}
+	s, err := c.Stream()
+	if err != nil {
+		t.Fatalf("Stream failed: %v", err)
+	}
+	defer s.Close()
+	if ctr, err := s.Counters(); err != nil || ctr.TotalBytes != 0 || ctr.ChunkCount != 0 {
+		t.Fatalf("initial Counters = %+v, %v", ctr, err)
+	}
+	if err := s.Feed("hello"); err != nil {
+		t.Fatalf("Feed 1 failed: %v", err)
+	}
+	if err := s.Feed(" 世界"); err != nil {
+		t.Fatalf("Feed 2 failed: %v", err)
+	}
+	if ctr, err := s.Counters(); err != nil || ctr.TotalBytes != uint64(len("hello 世界")) || ctr.ChunkCount != 2 {
+		t.Fatalf("Counters = %+v, %v", ctr, err)
+	}
+	if cmp, err := CompareTextJSON("hello 世界", `{"models":["gpt-4o","claude-opus-5-5"],"sort_by_cost":true}`); err != nil || !strings.Contains(cmp, "gpt-4o") {
+		t.Fatalf("CompareTextJSON failed: %s, %v", cmp, err)
+	}
+	pool, err := NewPool(".")
+	if err != nil {
+		t.Fatalf("NewPool failed: %v", err)
+	}
+	defer pool.Close()
+	if pcmp, err := pool.CompareTextJSON("hello 世界", `{"models":["gpt-4o","claude-opus-5-5"],"sort_by_cost":true}`); err != nil || !strings.Contains(pcmp, "gpt-4o") {
+		t.Fatalf("pool.CompareTextJSON failed: %s, %v", pcmp, err)
+	}
+}

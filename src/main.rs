@@ -1428,9 +1428,10 @@ fn count_jsonl_payload(
     }
     // Check Anthropic Messages before canonical `Request` so Anthropic `tools[*].input_schema` is preserved,
     // including cross-provider `--override-model` migration runs.
+    use serde::Deserialize as _;
     if (counter.model().provider == "anthropic" || has_anthropic_specific_markers(&payload))
         && !is_canonical_request_shape(&payload)
-        && let Ok(req) = serde_json::from_value::<lexcount::AnthropicMessages>(payload.clone())
+        && let Ok(req) = lexcount::AnthropicMessages::deserialize(&payload)
     {
         let rc = if counter.model().backend == lexcount::Backend::Claude {
             counter.anthropic_messages_detailed(&req)?
@@ -1440,7 +1441,8 @@ fn count_jsonl_payload(
         return Ok(JsonlRowCount::from_request_count(&rc));
     }
     if !has_anthropic_specific_markers(&payload)
-        && let Ok(req) = serde_json::from_value::<lexcount::Request>(payload.clone())
+        && payload.get("model").is_none()
+        && let Ok(req) = lexcount::Request::deserialize(&payload)
         && (!req.messages.is_empty() || req.system.is_some())
     {
         return Ok(JsonlRowCount::from_request_count(
@@ -1450,14 +1452,14 @@ fn count_jsonl_payload(
     // If OpenAI Chat roles/tools are present (e.g., `role: "system"` on a Claude model), route to
     // ChatRequest before AnthropicMessages so standard OpenAI JSONL files work across providers.
     if has_openai_chat_markers(&payload)
-        && let Ok(req) = serde_json::from_value::<lexcount::ChatRequest>(payload.clone())
+        && let Ok(req) = lexcount::ChatRequest::deserialize(&payload)
     {
         return Ok(JsonlRowCount::from_request_count(
             &counter.chat_detailed(&req)?,
         ));
     }
     if counter.model().provider == "anthropic"
-        && let Ok(req) = serde_json::from_value::<lexcount::AnthropicMessages>(payload.clone())
+        && let Ok(req) = lexcount::AnthropicMessages::deserialize(&payload)
     {
         let rc = if counter.model().backend == lexcount::Backend::Claude {
             counter.anthropic_messages_detailed(&req)?
@@ -1526,9 +1528,10 @@ fn read_bounded_line(
         buf.extend_from_slice(avail);
         reader.consume(n);
     }
-    // Validate UTF-8 in place and copy the trimmed string so `buf` retains its allocation across lines.
+    // Validate UTF-8 in place and copy the trimmed string once so `buf` retains its allocation.
     let line = std::str::from_utf8(buf)
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?
+        .trim()
         .to_owned();
     Ok(Some(line))
 }
@@ -1573,7 +1576,7 @@ fn run_batch_jsonl(
         }
         let results: Vec<Result<JsonlRowCount, String>> = {
             #[cfg(feature = "parallel")]
-            if chunk.len() >= 16 {
+            if chunk.len() >= 16 || (chunk.len() >= 2 && *chunk_bytes >= 131_072) {
                 use rayon::prelude::*;
                 chunk
                     .par_iter()
@@ -1689,12 +1692,11 @@ fn run_batch_jsonl(
     let mut line_no = 0u64;
     while let Some(line) = read_bounded_line(&mut reader, &mut line_buf, MAX_JSONL_LINE_BYTES)? {
         line_no = line_no.saturating_add(1);
-        let trimmed = line.trim();
-        if trimmed.is_empty() {
+        if line.is_empty() {
             continue;
         }
-        chunk_bytes = chunk_bytes.saturating_add(trimmed.len());
-        chunk.push((line_no, trimmed.to_owned()));
+        chunk_bytes = chunk_bytes.saturating_add(line.len());
+        chunk.push((line_no, line));
         if chunk.len() >= CHUNK_LINES || chunk_bytes >= CHUNK_MAX_BYTES {
             process_chunk(&mut chunk, &mut chunk_bytes).map_err(io::Error::other)?;
         }

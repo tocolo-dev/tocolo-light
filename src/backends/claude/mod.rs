@@ -205,6 +205,11 @@ impl ClaudeTokenizer {
     }
 
     #[inline]
+    pub(crate) fn version_tag(self) -> usize {
+        self.version as usize
+    }
+
+    #[inline]
     pub(crate) fn is_safe_seam(bytes: &[u8], pos: usize) -> bool {
         engine::is_safe_claude_seam(bytes, pos)
     }

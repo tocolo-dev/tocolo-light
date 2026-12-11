@@ -24,6 +24,36 @@ pub(crate) fn count(text: &str) -> u64 {
     if text.is_empty() {
         return 0;
     }
+    #[cfg(feature = "parallel")]
+    if text.len() >= 131_072 && !VOCAB.nl_crosses_word() {
+        use rayon::prelude::*;
+        let splits = crate::backends::find_parallel_splits(text, 32_768, |bytes, start, limit| {
+            let lim = limit.min(bytes.len());
+            let mut scan = start.max(2) - 1;
+            while scan + 1 < lim {
+                let Some(rel) = memchr::memchr(b'\n', &bytes[scan..lim - 1]) else {
+                    break;
+                };
+                let pos = scan + rel + 1;
+                if is_safe_seam(bytes, pos) {
+                    return Some(pos);
+                }
+                scan = pos;
+            }
+            None
+        });
+        if splits.len() >= 3 {
+            let last_idx = splits.len() - 2;
+            return (0..=last_idx)
+                .into_par_iter()
+                .map(|i| count_stream_chunk(&text[splits[i]..splits[i + 1]], i == 0, i == last_idx))
+                .sum();
+        }
+    }
+    count_serial(text)
+}
+
+fn count_serial(text: &str) -> u64 {
     let params = VOCAB.frame_params();
     debug_assert_eq!(params.message_overhead, 7);
     let text = crate::backends::claude::strip_namespace(text);
@@ -71,7 +101,7 @@ pub(crate) fn count_stream_chunk(text: &str, is_first: bool, is_last: bool) -> u
         return 0;
     }
     if is_first && is_last {
-        return count(text);
+        return count_serial(text);
     }
     if !is_first && !is_last {
         return count_interior(text);

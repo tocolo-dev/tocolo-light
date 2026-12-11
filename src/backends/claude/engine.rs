@@ -181,12 +181,17 @@ pub(crate) fn count_stream_chunk(
 #[cfg(feature = "parallel")]
 fn find_safe_claude_splits(text: &str, min_chunk_bytes: usize) -> Vec<usize> {
     crate::backends::find_parallel_splits(text, min_chunk_bytes, |bytes, start, limit| {
-        let mut pos = start.max(2);
-        while pos < limit {
+        let lim = limit.min(bytes.len());
+        let mut scan = start.max(2) - 1;
+        while scan + 1 < lim {
+            let Some(rel) = memchr::memchr(b'\n', &bytes[scan..lim - 1]) else {
+                break;
+            };
+            let pos = scan + rel + 1;
             if is_safe_claude_seam(bytes, pos) {
                 return Some(pos);
             }
-            pos += 1;
+            scan = pos;
         }
         None
     })

@@ -99,17 +99,34 @@ struct IgnoreRule {
     regex: Regex,
 }
 
+struct RuleBucket {
+    set: RegexSet,
+    /// `(original_rule_idx, negated)` for each pattern in `set`.
+    meta: Vec<(usize, bool)>,
+}
+
+impl RuleBucket {
+    fn best_match(&self, haystack: &str, best: &mut Option<(usize, bool)>) {
+        for pat_idx in self.set.matches(haystack) {
+            let cand = self.meta[pat_idx];
+            if best.is_none_or(|(prev_idx, _)| cand.0 > prev_idx) {
+                *best = Some(cand);
+            }
+        }
+    }
+}
+
 /// A compiled directory scope of `.gitignore` / `.lexcountignore` rules.
-/// When a scope contains no negated (`!`) rules, basename and relative-path rules are compiled
-/// into [`RegexSet`] matchers without eagerly compiling individual [`Regex`] objects.
+/// Uses [`RegexSet`] buckets even when negated (`!`) rules are present, tracking each pattern's
+/// original rule index to preserve exact Git last-match-wins semantics in O(F · S) time.
 struct IgnoreScope {
     base: PathBuf,
     rule_count: usize,
     has_negated: bool,
-    basename_any: Option<RegexSet>,
-    basename_dir: Option<RegexSet>,
-    rel_any: Option<RegexSet>,
-    rel_dir: Option<RegexSet>,
+    basename_any: Option<RuleBucket>,
+    basename_dir: Option<RuleBucket>,
+    rel_any: Option<RuleBucket>,
+    rel_dir: Option<RuleBucket>,
     rules: Vec<IgnoreRule>,
 }
 
@@ -140,52 +157,51 @@ impl IgnoreScope {
             return None;
         }
         let rule_count = parsed.len();
-        if !has_negated {
-            let mut b_any = Vec::new();
-            let mut b_dir = Vec::new();
-            let mut r_any = Vec::new();
-            let mut r_dir = Vec::new();
-            for rule in &parsed {
-                match (rule.basename_only, rule.dir_only) {
-                    (true, false) => b_any.push(rule.pattern.as_str()),
-                    (true, true) => b_dir.push(rule.pattern.as_str()),
-                    (false, false) => r_any.push(rule.pattern.as_str()),
-                    (false, true) => r_dir.push(rule.pattern.as_str()),
-                }
+        let mut b_any: Vec<(&str, usize, bool)> = Vec::new();
+        let mut b_dir: Vec<(&str, usize, bool)> = Vec::new();
+        let mut r_any: Vec<(&str, usize, bool)> = Vec::new();
+        let mut r_dir: Vec<(&str, usize, bool)> = Vec::new();
+        for (rule_idx, rule) in parsed.iter().enumerate() {
+            let entry = (rule.pattern.as_str(), rule_idx, rule.negated);
+            match (rule.basename_only, rule.dir_only) {
+                (true, false) => b_any.push(entry),
+                (true, true) => b_dir.push(entry),
+                (false, false) => r_any.push(entry),
+                (false, true) => r_dir.push(entry),
             }
-            let mut compiled_ok = true;
-            let mut compile = |pats: Vec<&str>| {
-                if pats.is_empty() {
+        }
+        let mut compiled_ok = true;
+        let mut compile = |items: Vec<(&str, usize, bool)>| -> Option<RuleBucket> {
+            if items.is_empty() {
+                return None;
+            }
+            let meta: Vec<(usize, bool)> = items.iter().map(|&(_, idx, neg)| (idx, neg)).collect();
+            match RegexSetBuilder::new(items.iter().map(|&(p, _, _)| p))
+                .size_limit(MAX_REGEX_SIZE_BYTES)
+                .build()
+            {
+                Ok(set) => Some(RuleBucket { set, meta }),
+                Err(_) => {
+                    compiled_ok = false;
                     None
-                } else {
-                    match RegexSetBuilder::new(pats)
-                        .size_limit(MAX_REGEX_SIZE_BYTES)
-                        .build()
-                    {
-                        Ok(set) => Some(set),
-                        Err(_) => {
-                            compiled_ok = false;
-                            None
-                        }
-                    }
                 }
-            };
-            let basename_any = compile(b_any);
-            let basename_dir = compile(b_dir);
-            let rel_any = compile(r_any);
-            let rel_dir = compile(r_dir);
-            if compiled_ok {
-                return Some(Self {
-                    base: base.to_path_buf(),
-                    rule_count,
-                    has_negated: false,
-                    basename_any,
-                    basename_dir,
-                    rel_any,
-                    rel_dir,
-                    rules: Vec::new(),
-                });
             }
+        };
+        let basename_any = compile(b_any);
+        let basename_dir = compile(b_dir);
+        let rel_any = compile(r_any);
+        let rel_dir = compile(r_dir);
+        if compiled_ok {
+            return Some(Self {
+                base: base.to_path_buf(),
+                rule_count,
+                has_negated,
+                basename_any,
+                basename_dir,
+                rel_any,
+                rel_dir,
+                rules: Vec::new(),
+            });
         }
         let rules: Vec<IgnoreRule> = parsed
             .into_iter()
@@ -208,7 +224,7 @@ impl IgnoreScope {
         Some(Self {
             base: base.to_path_buf(),
             rule_count: rules.len(),
-            has_negated: true,
+            has_negated,
             basename_any: None,
             basename_dir: None,
             rel_any: None,
@@ -221,35 +237,66 @@ impl IgnoreScope {
         let Ok(rel) = path.strip_prefix(&self.base) else {
             return;
         };
-        if !self.has_negated {
-            if *ignored {
+        if self.rules.is_empty() {
+            if !self.has_negated {
+                if *ignored {
+                    return;
+                }
+                if self
+                    .basename_any
+                    .as_ref()
+                    .is_some_and(|b| b.set.is_match(name_str))
+                    || (is_dir
+                        && self
+                            .basename_dir
+                            .as_ref()
+                            .is_some_and(|b| b.set.is_match(name_str)))
+                {
+                    *ignored = true;
+                    return;
+                }
+                if self.rel_any.is_some() || (is_dir && self.rel_dir.is_some()) {
+                    let rel_str = normalize_rel_separators(rel.to_string_lossy());
+                    if self
+                        .rel_any
+                        .as_ref()
+                        .is_some_and(|b| b.set.is_match(&rel_str))
+                        || (is_dir
+                            && self
+                                .rel_dir
+                                .as_ref()
+                                .is_some_and(|b| b.set.is_match(&rel_str)))
+                    {
+                        *ignored = true;
+                    }
+                }
                 return;
             }
-            if self
-                .basename_any
-                .as_ref()
-                .is_some_and(|s| s.is_match(name_str))
-                || (is_dir
-                    && self
-                        .basename_dir
-                        .as_ref()
-                        .is_some_and(|s| s.is_match(name_str)))
-            {
-                *ignored = true;
-                return;
+            let mut best: Option<(usize, bool)> = None;
+            if let Some(b) = &self.basename_any {
+                b.best_match(name_str, &mut best);
+            }
+            if is_dir && let Some(b) = &self.basename_dir {
+                b.best_match(name_str, &mut best);
             }
             if self.rel_any.is_some() || (is_dir && self.rel_dir.is_some()) {
                 let rel_str = normalize_rel_separators(rel.to_string_lossy());
-                if self.rel_any.as_ref().is_some_and(|s| s.is_match(&rel_str))
-                    || (is_dir && self.rel_dir.as_ref().is_some_and(|s| s.is_match(&rel_str)))
-                {
-                    *ignored = true;
+                if let Some(b) = &self.rel_any {
+                    b.best_match(&rel_str, &mut best);
                 }
+                if is_dir && let Some(b) = &self.rel_dir {
+                    b.best_match(&rel_str, &mut best);
+                }
+            }
+            if let Some((_, negated)) = best {
+                *ignored = !negated;
             }
             return;
         }
+        // Fallback when `RegexSet` exceeded `MAX_REGEX_SIZE_BYTES`: walk in reverse so the
+        // first matching rule is guaranteed to be the last-match-wins rule.
         let mut rel_str: Option<String> = None;
-        for rule in &self.rules {
+        for rule in self.rules.iter().rev() {
             if rule.dir_only && !is_dir {
                 continue;
             }
@@ -262,6 +309,7 @@ impl IgnoreScope {
             };
             if matched {
                 *ignored = !rule.negated;
+                break;
             }
         }
     }
@@ -537,15 +585,6 @@ fn collect_files(
         );
         return;
     }
-    let prev_len = scopes.len();
-    if opts.respect_ignore {
-        load_ignore_scope(
-            dir,
-            &[dir.join(".gitignore"), dir.join(".lexcountignore")],
-            scopes,
-        );
-    }
-
     let read_dir = match fs::read_dir(dir) {
         Ok(rd) => rd,
         Err(err) => {
@@ -554,15 +593,26 @@ fn collect_files(
                 &mut stats.warnings,
                 format!("skipped unreadable directory {}: {err}", dir.display()),
             );
-            scopes.truncate(prev_len);
             return;
         }
     };
 
     let mut entries = Vec::new();
+    let mut has_gitignore = false;
+    let mut has_lexcountignore = false;
     for entry in read_dir {
         match entry {
-            Ok(e) => entries.push(e),
+            Ok(e) => {
+                if opts.respect_ignore {
+                    let name = e.file_name();
+                    if name == ".gitignore" {
+                        has_gitignore = true;
+                    } else if name == ".lexcountignore" {
+                        has_lexcountignore = true;
+                    }
+                }
+                entries.push(e);
+            }
             Err(err) => {
                 stats.skipped_unreadable += 1;
                 push_warning(
@@ -571,6 +621,17 @@ fn collect_files(
                 );
             }
         }
+    }
+    let prev_len = scopes.len();
+    if opts.respect_ignore && (has_gitignore || has_lexcountignore) {
+        let mut ignore_files = Vec::with_capacity(2);
+        if has_gitignore {
+            ignore_files.push(dir.join(".gitignore"));
+        }
+        if has_lexcountignore {
+            ignore_files.push(dir.join(".lexcountignore"));
+        }
+        load_ignore_scope(dir, &ignore_files, scopes);
     }
     entries.sort_by_key(|e| e.file_name());
 
@@ -690,7 +751,7 @@ fn count_one_file(
         if probe[..n].contains(&0) {
             return Ok(FileOutcome::Binary);
         }
-        match counter.estimate_file_sampled(path, so) {
+        match counter.estimate_open_file_sampled(f, so) {
             Ok(est) => {
                 let half_width_95 = if est.exact_fallback {
                     0.0
@@ -726,29 +787,53 @@ fn count_one_file(
     };
     let raw = {
         use std::io::Read;
-        let file = match crate::cache_cli::open_cache_regular_nofollow(path) {
+        let mut file = match crate::cache_cli::open_cache_regular_nofollow(path) {
             Ok(f) => f,
             Err(err) => return Ok(FileOutcome::Unreadable(format!("{rel}: {err}"))),
         };
-        let mut buf = Vec::with_capacity(usize::try_from(size.min(read_limit)).unwrap_or(0));
-        if let Err(err) = file
-            .take(read_limit.saturating_add(1))
-            .read_to_end(&mut buf)
-        {
-            return Ok(FileOutcome::Unreadable(format!("{rel}: {err}")));
+        // Probe up to 8 KiB on the stack first so large binary files are rejected immediately
+        // without allocating or reading up to `max_file_bytes` (16 MiB default) into RAM.
+        let mut probe = [0u8; 8192];
+        let mut probe_len = 0usize;
+        let probe_cap = usize::try_from(read_limit.saturating_add(1))
+            .unwrap_or(usize::MAX)
+            .min(probe.len());
+        while probe_len < probe_cap {
+            match file.read(&mut probe[probe_len..probe_cap]) {
+                Ok(0) => break,
+                Ok(n) => probe_len += n,
+                Err(ref e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(err) => return Ok(FileOutcome::Unreadable(format!("{rel}: {err}"))),
+            }
         }
-        if buf.len() as u64 > read_limit {
+        if probe[..probe_len].contains(&0) {
+            return Ok(FileOutcome::Binary);
+        }
+        if probe_len as u64 > read_limit {
             return Ok(FileOutcome::Unreadable(format!(
                 "{rel}: file grew past max_file_bytes ({read_limit})"
             )));
         }
+        let mut buf = Vec::with_capacity(
+            usize::try_from(size.min(read_limit))
+                .unwrap_or(probe_len)
+                .max(probe_len),
+        );
+        buf.extend_from_slice(&probe[..probe_len]);
+        if probe_len == probe_cap {
+            let rem_limit = read_limit.saturating_sub(probe_len as u64);
+            if let Err(err) = file.take(rem_limit.saturating_add(1)).read_to_end(&mut buf) {
+                return Ok(FileOutcome::Unreadable(format!("{rel}: {err}")));
+            }
+            if buf.len() as u64 > read_limit {
+                return Ok(FileOutcome::Unreadable(format!(
+                    "{rel}: file grew past max_file_bytes ({read_limit})"
+                )));
+            }
+        }
         buf
     };
     let actual_bytes = raw.len() as u64;
-    let probe_len = raw.len().min(8192);
-    if raw[..probe_len].contains(&0) {
-        return Ok(FileOutcome::Binary);
-    }
     let Ok(text) = String::from_utf8(raw) else {
         return Ok(FileOutcome::Binary);
     };
@@ -912,6 +997,7 @@ pub fn run_count_dir(
             use rayon::prelude::*;
             discovered
                 .par_iter()
+                .with_max_len(1)
                 .map(|(path, size)| {
                     count_one_file(
                         counter,
@@ -1006,31 +1092,50 @@ pub fn run_count_dir(
         false
     };
     if needs_escalation {
+        let escalate_one = |row: &mut (PathBuf, String, u64, u64, bool, f64)| -> Result<Option<String>, lexcount::Error> {
+            if !row.4 {
+                return Ok(None);
+            }
+            if row.2 <= MAX_ESCALATION_FILE_BYTES
+                && let Some(text) = read_small_text(&row.0, MAX_ESCALATION_FILE_BYTES)
+            {
+                let tok = counter.text_tokens(&text)?;
+                row.2 = text.len() as u64;
+                row.3 = tok;
+                row.4 = false;
+                row.5 = 0.0;
+                Ok(None)
+            } else {
+                Ok(Some(format!(
+                    "retained sampled estimate for {} during budget escalation",
+                    row.1
+                )))
+            }
+        };
+        #[cfg(feature = "parallel")]
+        let esc_warnings: Vec<Option<String>> = {
+            use rayon::prelude::*;
+            rows.par_iter_mut()
+                .with_max_len(1)
+                .map(escalate_one)
+                .collect::<Result<Vec<_>, _>>()?
+        };
+        #[cfg(not(feature = "parallel"))]
+        let esc_warnings: Vec<Option<String>> = rows
+            .iter_mut()
+            .map(escalate_one)
+            .collect::<Result<Vec<_>, _>>()?;
         let mut exact_total = 0u64;
         let mut exact_bytes = 0u64;
         let mut residual_hw_sq = 0.0f64;
         let mut remaining_sampled = false;
-        for row in &mut rows {
+        for (row, warn) in rows.iter().zip(esc_warnings) {
+            if let Some(msg) = warn {
+                push_warning(&mut walk_stats.warnings, msg);
+            }
             if row.4 {
-                if row.2 <= MAX_ESCALATION_FILE_BYTES
-                    && let Some(text) = read_small_text(&row.0, MAX_ESCALATION_FILE_BYTES)
-                {
-                    let tok = counter.text_tokens(&text)?;
-                    row.2 = text.len() as u64;
-                    row.3 = tok;
-                    row.4 = false;
-                    row.5 = 0.0;
-                } else {
-                    remaining_sampled = true;
-                    residual_hw_sq += row.5 * row.5;
-                    push_warning(
-                        &mut walk_stats.warnings,
-                        format!(
-                            "retained sampled estimate for {} during budget escalation",
-                            row.1
-                        ),
-                    );
-                }
+                remaining_sampled = true;
+                residual_hw_sq += row.5 * row.5;
             }
             exact_bytes = exact_bytes.saturating_add(row.2);
             exact_total = exact_total.saturating_add(row.3);

@@ -922,6 +922,25 @@ fn load_hf_json_engine(bytes: &[u8], extra_special: Option<&str>) -> Result<Engi
     }
 }
 
+/// Three-way single-pass prefix hint returned by `Counter::budget_prefix_hint`.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum PrefixHint {
+    /// Entire input fits within `budget` with this exact token count.
+    Fits(u64),
+    /// Mathematically proven that full `text` exceeds `budget`; `cut` is a safe byte boundary
+    /// near the crossing point, with optional exact standalone token count for `&text[..cut]`.
+    Exceeded {
+        cut: usize,
+        tokens_at_cut: Option<u64>,
+    },
+    /// Encountered a single piece/seam-free run larger than `max_eager` at `cut` before proving
+    /// `> budget`; caller must probe beyond `cut`.
+    Aborted {
+        cut: usize,
+        tokens_at_cut: Option<u64>,
+    },
+}
+
 impl Counter {
     /// Prepare a reusable counter. Missing assets can use an explicitly labeled
     /// proxy. An unreadable or invalid installed asset always produces an error.
@@ -1225,7 +1244,12 @@ impl Counter {
     /// measurement units, and processor/artifact provenance for this model.
     #[must_use]
     pub fn capabilities(&self) -> ModelCapabilities {
-        self.model.capabilities()
+        let mut caps = self.model.capabilities();
+        if self.model.provider == "custom" {
+            caps.raw_text.quality_with_cache = self.quality;
+            caps.raw_text.quality_without_cache = self.quality;
+        }
+        caps
     }
     /// Raw input content. The tokenizer's added-token matching is retained for HF
     /// artifacts; automatic special tokens, padding and truncation are disabled.
@@ -1655,7 +1679,6 @@ impl Counter {
                 for pos in (lo..=hi).rev() {
                     let b = bytes[pos];
                     if bytes[pos - 1] == b'\n'
-                        && (pos < 2 || bytes[pos - 2] != b'\r')
                         && !matches!(b, b'\n' | b'\r' | b' ')
                         && buf.is_char_boundary(pos)
                         && (pos + 3 > bytes.len() || &bytes[pos..pos + 3] != backends::SP_BYTES)
@@ -1709,11 +1732,106 @@ impl Counter {
         }
     }
 
-    pub(crate) fn budget_prefix_hint(
-        &self,
-        text: &str,
-        budget: u64,
-    ) -> Option<(usize, Option<u64>)> {
+    /// True when every non-empty UTF-8 string produces at least 1 token on this engine
+    /// (enables O(1) `fits(_, 0) == false` and `truncate(_, 0) == ""`).
+    #[inline]
+    pub(crate) fn nonempty_produces_at_least_one_token(&self) -> bool {
+        match self.engine.as_ref() {
+            Engine::Bpe(_)
+            | Engine::Ranked(_)
+            | Engine::HfBpe(_)
+            | Engine::Kimi(_)
+            | Engine::DashScope(_)
+            | Engine::Inkling(_)
+            | Engine::GrokUnicode
+            | Engine::GrokWords(_)
+            | Engine::NovaDigits => true,
+            Engine::HfMetaspaceBpe(bpe) => bpe.is_byte_bounded(),
+            #[cfg(any(feature = "native-spm", feature = "portable-spm"))]
+            Engine::SentencePiece(sp) => sp.is_byte_bounded(),
+            #[cfg(any(feature = "native-spm", feature = "portable-spm"))]
+            Engine::Gemini4(sp) => sp.is_byte_bounded(),
+            _ => false,
+        }
+    }
+
+    /// Seam-stepping prefix hint shared by stream-seam-capable engines (`ClaudeModern`,
+    /// `ClaudeLegacy`, `HfUnigram`, `GrokUnicode`, `GrokWords`, `Inkling`, `NovaDigits`).
+    /// Steps forward across proven zero-crossing seams in bounded chunks so `fits`, `truncate`,
+    /// and `chunks` run in O(budget) / O(N) instead of O(N) / O(N² / B).
+    pub(crate) fn seam_budget_prefix_hint(&self, text: &str, budget: u64) -> Option<PrefixHint> {
+        if text.is_empty() {
+            return Some(PrefixHint::Fits(0));
+        }
+        let len = text.len();
+        let mut prev = 0usize;
+        let mut tokens = 0u64;
+        while prev < len {
+            let rem = budget.saturating_sub(tokens);
+            let target_step = usize::try_from(rem.saturating_mul(3))
+                .unwrap_or(usize::MAX)
+                .clamp(256, 4096);
+            let max_eager = usize::try_from(rem.saturating_mul(16))
+                .unwrap_or(usize::MAX)
+                .max(4096);
+            let remaining = len - prev;
+            if remaining <= target_step {
+                let ct = self
+                    .count_stream_segment(&text[prev..], prev == 0, true)
+                    .ok()?;
+                if tokens.saturating_add(ct) <= budget {
+                    return Some(PrefixHint::Fits(tokens + ct));
+                }
+                return Some(PrefixHint::Exceeded {
+                    cut: prev,
+                    tokens_at_cut: None,
+                });
+            }
+            let lo = prev + 1;
+            let hi1 = (prev + target_step).min(len - 1);
+            let seam = self.find_stream_flush_cut(text, lo, hi1).or_else(|| {
+                let hi2 = (prev + max_eager).min(len - 1);
+                if hi2 > hi1 {
+                    self.find_stream_flush_cut(text, hi1 + 1, hi2)
+                } else {
+                    None
+                }
+            });
+            let Some(cut) = seam else {
+                if remaining <= max_eager {
+                    let ct = self
+                        .count_stream_segment(&text[prev..], prev == 0, true)
+                        .ok()?;
+                    if tokens.saturating_add(ct) <= budget {
+                        return Some(PrefixHint::Fits(tokens + ct));
+                    }
+                    return Some(PrefixHint::Exceeded {
+                        cut: prev,
+                        tokens_at_cut: None,
+                    });
+                }
+                return Some(PrefixHint::Aborted {
+                    cut: prev,
+                    tokens_at_cut: None,
+                });
+            };
+            let ct = self
+                .count_stream_segment(&text[prev..cut], prev == 0, false)
+                .ok()?;
+            if tokens.saturating_add(ct) <= budget {
+                tokens += ct;
+                prev = cut;
+            } else {
+                return Some(PrefixHint::Exceeded {
+                    cut: prev,
+                    tokens_at_cut: None,
+                });
+            }
+        }
+        Some(PrefixHint::Fits(tokens))
+    }
+
+    pub(crate) fn budget_prefix_hint(&self, text: &str, budget: u64) -> Option<PrefixHint> {
         match self.engine.as_ref() {
             Engine::Bpe(bpe) => Some(bpe.budget_prefix_hint(text, budget)),
             Engine::Ranked(bpe) => Some(bpe.budget_prefix_hint(text, budget)),
@@ -1722,6 +1840,29 @@ impl Counter {
             Engine::WordPiece(wp) => wp.budget_prefix_hint(text, budget),
             #[cfg(any(feature = "native-spm", feature = "portable-spm"))]
             Engine::SentencePiece(sp) => sp.budget_prefix_hint(text, budget),
+            #[cfg(any(feature = "native-spm", feature = "portable-spm"))]
+            Engine::Gemini4(sp) => backends::gemini4::budget_prefix_hint(sp, text, budget)
+                .or_else(|| self.seam_budget_prefix_hint(text, budget)),
+            Engine::Kimi(bpe) => Some(backends::ranked::kimi_budget_prefix_hint(bpe, text, budget)),
+            Engine::DashScope(bpe) => {
+                backends::ranked::dashscope_budget_prefix_hint(bpe, text, budget)
+            }
+            Engine::GrokUnicode => {
+                if text.is_ascii()
+                    && let Ok(bpe) = backends::bpe::o200k_base_singleton()
+                {
+                    return Some(bpe.budget_prefix_hint(text, budget));
+                }
+                self.seam_budget_prefix_hint(text, budget)
+            }
+            Engine::ClaudeModern(_)
+            | Engine::ClaudeLegacy
+            | Engine::GrokWords(_)
+            | Engine::NovaDigits
+            | Engine::HfUnigram(_) => self.seam_budget_prefix_hint(text, budget),
+            Engine::Inkling(enc) if enc.is_o200k_fast() => {
+                self.seam_budget_prefix_hint(text, budget)
+            }
             _ => None,
         }
     }
@@ -1765,7 +1906,10 @@ impl Counter {
             let total_bytes: usize = texts
                 .iter()
                 .fold(0usize, |acc, s| acc.saturating_add(s.as_ref().len()));
-            if texts.len() >= 64 || (texts.len() >= 8 && total_bytes >= 32_768) {
+            if texts.len() >= 64
+                || (texts.len() >= 8 && total_bytes >= 32_768)
+                || (texts.len() >= 2 && total_bytes >= 131_072)
+            {
                 return texts
                     .par_iter()
                     .map(|s| self.text_tokens(s.as_ref()))
@@ -1780,16 +1924,46 @@ impl Counter {
     /// normalization or synthetic prefixes).
     #[must_use]
     pub fn bytes_upper_bound_tokens(&self) -> bool {
-        matches!(
-            self.engine.as_ref(),
+        match self.engine.as_ref() {
             Engine::Bpe(_)
-                | Engine::Ranked(_)
-                | Engine::Kimi(_)
-                | Engine::Inkling(_)
-                | Engine::GrokUnicode
-                | Engine::GrokWords(_)
-                | Engine::NovaDigits
-        )
+            | Engine::Ranked(_)
+            | Engine::Kimi(_)
+            | Engine::Inkling(_)
+            | Engine::GrokUnicode
+            | Engine::GrokWords(_)
+            | Engine::NovaDigits => true,
+            Engine::HfBpe(bpe) => !bpe.is_nfc(),
+            Engine::HfMetaspaceBpe(bpe) => bpe.is_byte_bounded(),
+            #[cfg(any(feature = "native-spm", feature = "portable-spm"))]
+            Engine::SentencePiece(sp) => sp.is_byte_bounded(),
+            _ => false,
+        }
+    }
+
+    #[inline]
+    pub(crate) fn supports_token_spans(&self) -> bool {
+        match self.engine.as_ref() {
+            Engine::Bpe(_) | Engine::Ranked(_) | Engine::HfBpe(_) => true,
+            Engine::HfMetaspaceBpe(bpe) => bpe.is_byte_bounded(),
+            #[cfg(any(feature = "native-spm", feature = "portable-spm"))]
+            Engine::SentencePiece(sp) | Engine::Gemini4(sp) => sp.is_byte_bounded(),
+            #[cfg(feature = "hf-tokenizers")]
+            Engine::HuggingFace(_) => true,
+            _ => false,
+        }
+    }
+
+    /// Deduplication key identifying functionally identical text tokenizers for multi-model
+    /// `compare_text` routing (e.g. 15 `o200k_base` models share one key and tokenize once).
+    pub(crate) fn engine_dedup_key(&self) -> (u8, usize) {
+        match self.engine.as_ref() {
+            Engine::Bpe(bpe) => (1, (*bpe) as *const backends::bpe::CoreBPE as usize),
+            Engine::ClaudeModern(tok) => (2, tok.version_tag()),
+            Engine::ClaudeLegacy => (3, 0),
+            Engine::GrokUnicode => (4, 0),
+            Engine::NovaDigits => (5, 0),
+            _ => (6, Arc::as_ptr(&self.engine) as usize),
+        }
     }
 
     /// Descriptive identifier of the active text counting backend or artifact hash.

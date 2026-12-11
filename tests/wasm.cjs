@@ -398,4 +398,66 @@ for (const rc of contract.remote_context_cases) {
   } finally { cc.free(); }
 }
 
+// Wave 4 zero-JSON WASM binary fast-path tests.
+{
+  const w4 = new Counter('gpt-4o', true);
+  try {
+    // textBatchPacked
+    const items = ['', 'hello world', 'hello 世界 🚀', 'a\0b'];
+    const packed = items.join('');
+    const ends = [];
+    let cur = 0;
+    for (const s of items) {
+      cur += Buffer.byteLength(s, 'utf8');
+      ends.push(cur);
+    }
+    assert.deepEqual(
+      Array.from(w4.textBatchPacked(packed, new Uint32Array(ends))),
+      JSON.parse(w4.textBatchJson(JSON.stringify(items))).map(BigInt),
+    );
+    assert.deepEqual(Array.from(w4.textBatchPacked('', new Uint32Array([]))), []);
+    assert.throws(() => w4.textBatchPacked('hello', new Uint32Array([3])), /incomplete/);
+    assert.throws(() => w4.textBatchPacked('hello', new Uint32Array([])), /incomplete/);
+    assert.throws(() => w4.textBatchPacked('世界', new Uint32Array([1, 6])), /invalid UTF-8/);
+
+    // textTokensWithSpecial
+    const sp = 'hello <|endoftext|> world';
+    assert.equal(w4.textTokensWithSpecial(sp, 'allow_all'), 4n);
+    assert.equal(
+      w4.textTokensWithSpecial(sp, 'ordinary_only'),
+      BigInt(JSON.parse(w4.textWithSpecialJson(sp, 'ordinary_only')).tokens),
+    );
+    assert.equal(
+      w4.textTokensWithSpecial(sp),
+      BigInt(JSON.parse(w4.textWithSpecialJson(sp)).tokens),
+    );
+    assert.throws(() => w4.textTokensWithSpecial(sp, 'bogus'), /invalid special mode/);
+
+    // truncateByteLen, chunksEndsU32, tokenSpansU32
+    for (const sample of ['', 'hello world', 'hello 世界 🚀\nsecond line.']) {
+      const raw = Buffer.from(sample, 'utf8');
+      const truncLen = w4.truncateByteLen(sample, 3n);
+      assert.equal(raw.subarray(0, truncLen).toString('utf8'), w4.truncate(sample, 3n));
+
+      const chunkEnds = Array.from(w4.chunksEndsU32(sample, 3n));
+      const rebuilt = [];
+      let prev = 0;
+      for (const e of chunkEnds) {
+        rebuilt.push(raw.subarray(prev, e).toString('utf8'));
+        prev = e;
+      }
+      assert.deepEqual(rebuilt, JSON.parse(w4.chunksJson(sample, 3n)));
+
+      const flatSpans = Array.from(w4.tokenSpansU32(sample));
+      const pairs = [];
+      for (let i = 0; i < flatSpans.length; i += 2) {
+        pairs.push([flatSpans[i], flatSpans[i + 1]]);
+      }
+      assert.deepEqual(pairs, JSON.parse(w4.tokenSpansJson(sample)));
+    }
+  } finally {
+    w4.free();
+  }
+}
+
 console.log('WebAssembly package passed');

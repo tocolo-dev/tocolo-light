@@ -660,8 +660,9 @@ impl Counter {
             );
         }
         if read_len >= 4 && &magic[..4] == b"OggS" {
-            let (frames, sample_rate, channels) =
-                probe_ogg_opus_reader(std::io::BufReader::new(file), size)?;
+            // Pass unbuffered `file` directly so seeking past page payloads does not discard
+            // 8 KiB BufReader prefetch buffers on every page.
+            let (frames, sample_rate, channels) = probe_ogg_opus_reader(file, size)?;
             return self.finish_audio_probe(
                 frames,
                 sample_rate,
@@ -1163,7 +1164,7 @@ fn probe_ogg_opus(bytes: &[u8]) -> Result<Option<(u64, u32, u16)>, Error> {
                 ));
             }
             if g_signed >= 0 {
-                cur_granule = g_signed as u64;
+                cur_granule = cur_granule.max(g_signed as u64);
             }
         }
         pos = next_pos;
@@ -1276,7 +1277,7 @@ fn probe_ogg_opus_reader(
                 ));
             }
             if g_signed >= 0 {
-                cur_granule = g_signed as u64;
+                cur_granule = cur_granule.max(g_signed as u64);
             }
         }
         let skip = body_len - consumed;
@@ -1301,6 +1302,23 @@ struct Mp3FrameHeader {
     samples_per_frame: u64,
     has_crc: bool,
     frame_len: usize,
+}
+
+/// Returns `true` when `bytes` begins with a valid raw MP3 frame sync header
+/// (verified against a second frame sync when at least two frames fit in `bytes`).
+pub(crate) fn is_raw_mp3_bytes(bytes: &[u8]) -> bool {
+    let Some(hdr) = parse_mp3_frame_header(bytes, 0) else {
+        return false;
+    };
+    if bytes.len() < hdr.frame_len {
+        return false;
+    }
+    if bytes.len() >= hdr.frame_len + 4 {
+        parse_mp3_frame_header(bytes, hdr.frame_len)
+            .is_some_and(|next| next.version == hdr.version && next.sr_idx == hdr.sr_idx)
+    } else {
+        true
+    }
 }
 
 fn parse_mp3_frame_header(bytes: &[u8], pos: usize) -> Option<Mp3FrameHeader> {
@@ -1462,25 +1480,61 @@ fn probe_mp3_window(
     };
     let audio_bytes = total_audio_bytes.saturating_sub(audio_start as u64);
 
-    // Sample up to 64 consecutive audio frames to measure exact bytes/frame ratio.
-    let mut cur = audio_start;
+    // Sample consecutive audio frames; for large headerless in-memory VBR files (>128 KiB),
+    // sample 3 regions (start, 50%, 85%) to avoid intro-silence bitrate bias.
     let mut sampled_frames = 0u64;
     let mut sampled_bytes = 0u64;
-    while sampled_frames < 64 && cur + 4 <= window_end {
-        let Some(fh) = parse_mp3_frame_header(window, cur) else {
-            break;
-        };
-        if fh.version != hdr.version || fh.sr_idx != hdr.sr_idx {
-            break;
+    let mut sample_run = |start_pos: usize, limit_frames: u64| -> usize {
+        let mut cur = start_pos;
+        let mut count = 0u64;
+        while count < limit_frames && cur + 4 <= window_end {
+            let Some(fh) = parse_mp3_frame_header(window, cur) else {
+                break;
+            };
+            if fh.version != hdr.version || fh.sr_idx != hdr.sr_idx {
+                break;
+            }
+            let next = cur.saturating_add(fh.frame_len);
+            if next > window_end {
+                break;
+            }
+            sampled_frames += 1;
+            sampled_bytes += fh.frame_len as u64;
+            count += 1;
+            cur = next;
         }
-        let next = cur.saturating_add(fh.frame_len);
-        if next > window_end {
-            break;
+        cur
+    };
+    let cur = if window_is_full_audio && window_end.saturating_sub(audio_start) > 131_072 {
+        let end0 = sample_run(audio_start, 22);
+        let span = window_end - audio_start;
+        for frac in [50usize, 85usize] {
+            let probe_base = audio_start + (span * frac) / 100;
+            let search_lim = (probe_base + 4096).min(window_end.saturating_sub(8));
+            let mut sync = None;
+            let mut p = probe_base;
+            while p < search_lim {
+                if let Some(fh) = parse_mp3_frame_header(window, p)
+                    && fh.version == hdr.version
+                    && fh.sr_idx == hdr.sr_idx
+                    && let Some(next_p) = p.checked_add(fh.frame_len)
+                    && next_p + 4 <= window_end
+                    && parse_mp3_frame_header(window, next_p)
+                        .is_some_and(|n| n.version == hdr.version && n.sr_idx == hdr.sr_idx)
+                {
+                    sync = Some(p);
+                    break;
+                }
+                p += 1;
+            }
+            if let Some(s) = sync {
+                let _ = sample_run(s, 21);
+            }
         }
-        sampled_frames += 1;
-        sampled_bytes += fh.frame_len as u64;
-        cur = next;
-    }
+        end0
+    } else {
+        sample_run(audio_start, 64)
+    };
     if sampled_frames > 0 && window_is_full_audio && cur >= window_end.saturating_sub(4) {
         return Ok(Some((
             sampled_frames * hdr.samples_per_frame,

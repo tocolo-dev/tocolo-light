@@ -104,6 +104,163 @@ pub(crate) fn load(bytes: &[u8], pin: &Artifact) -> Result<CoreBPE, Error> {
     CoreBPE::new(ranks, specials, &pattern)
 }
 
+/// Single-pass prefix hint for Kimi K2/K2.5/K3 without scanning past the budget boundary.
+pub(crate) fn kimi_budget_prefix_hint(bpe: &CoreBPE, text: &str, budget: u64) -> crate::PrefixHint {
+    if text.is_empty() {
+        return crate::PrefixHint::Fits(0);
+    }
+    if budget == 0 {
+        return crate::PrefixHint::Exceeded {
+            cut: 0,
+            tokens_at_cut: Some(0),
+        };
+    }
+    if text.len() < 25_000 {
+        return bpe.budget_prefix_hint(text, budget);
+    }
+    let mut tokens = 0u64;
+    let mut start = 0usize;
+    let mut window = 0usize;
+    let mut run = 0usize;
+    let mut last_space = false;
+    let step_chunk = |s: usize, e: usize, tokens: &mut u64| -> Option<crate::PrefixHint> {
+        let rem = budget - *tokens;
+        match bpe.budget_prefix_hint(&text[s..e], rem) {
+            crate::PrefixHint::Fits(ct) => {
+                *tokens += ct;
+                None
+            }
+            crate::PrefixHint::Exceeded { cut, .. } => Some(crate::PrefixHint::Exceeded {
+                cut: s + cut,
+                tokens_at_cut: None,
+            }),
+            crate::PrefixHint::Aborted { cut, .. } => Some(crate::PrefixHint::Aborted {
+                cut: s + cut,
+                tokens_at_cut: None,
+            }),
+        }
+    };
+    if text.is_ascii() {
+        for (pos, &b) in text.as_bytes().iter().enumerate() {
+            let space = matches!(b, b' ' | 0x09..=0x0d | 0x1c..=0x1f);
+            if window == 400_000 || (run == 25_000 && space == last_space) {
+                if let Some(hint) = step_chunk(start, pos, &mut tokens) {
+                    return hint;
+                }
+                start = pos;
+                run = 0;
+                if window == 400_000 {
+                    window = 0;
+                }
+            }
+            if space != last_space {
+                run = 0;
+            }
+            last_space = space;
+            run += 1;
+            window += 1;
+        }
+    } else {
+        for (pos, ch) in text.char_indices() {
+            let space = ch.is_whitespace() || ('\u{001c}'..='\u{001f}').contains(&ch);
+            if window == 400_000 || (run == 25_000 && space == last_space) {
+                if let Some(hint) = step_chunk(start, pos, &mut tokens) {
+                    return hint;
+                }
+                start = pos;
+                run = 0;
+                if window == 400_000 {
+                    window = 0;
+                }
+            }
+            if space != last_space {
+                run = 0;
+            }
+            last_space = space;
+            run += 1;
+            window += 1;
+        }
+    }
+    if start < text.len()
+        && let Some(hint) = step_chunk(start, text.len(), &mut tokens)
+    {
+        return hint;
+    }
+    crate::PrefixHint::Fits(tokens)
+}
+
+/// Single-pass prefix hint for DashScope on ASCII inputs (avoids full-tail tokenization).
+pub(crate) fn dashscope_budget_prefix_hint(
+    bpe: &CoreBPE,
+    text: &str,
+    budget: u64,
+) -> Option<crate::PrefixHint> {
+    if !text.is_ascii() {
+        return None;
+    }
+    if text.is_empty() {
+        return Some(crate::PrefixHint::Fits(0));
+    }
+    if budget == 0 {
+        return Some(crate::PrefixHint::Exceeded {
+            cut: 0,
+            tokens_at_cut: Some(0),
+        });
+    }
+    const LIMIT: usize = 100_000;
+    if text.len() <= LIMIT {
+        return Some(bpe.budget_prefix_hint(text, budget));
+    }
+    let bytes = text.as_bytes();
+    let mut tokens = 0u64;
+    let mut window_start = 0usize;
+    let mut window_len = 0usize;
+    let mut piece_start = 0usize;
+    let mut piece_len = 0usize;
+    let step = |s: usize, e: usize, tokens: &mut u64| -> Option<crate::PrefixHint> {
+        let rem = budget - *tokens;
+        match bpe.budget_prefix_hint(&text[s..e], rem) {
+            crate::PrefixHint::Fits(ct) => {
+                *tokens += ct;
+                None
+            }
+            crate::PrefixHint::Exceeded { cut, .. } => Some(crate::PrefixHint::Exceeded {
+                cut: s + cut,
+                tokens_at_cut: None,
+            }),
+            crate::PrefixHint::Aborted { cut, .. } => Some(crate::PrefixHint::Aborted {
+                cut: s + cut,
+                tokens_at_cut: None,
+            }),
+        }
+    };
+    for (i, &b) in bytes.iter().enumerate() {
+        if b == b'\n' || piece_len == LIMIT {
+            if window_len + piece_len > LIMIT {
+                if let Some(hint) = step(window_start, piece_start, &mut tokens) {
+                    return Some(hint);
+                }
+                window_start = piece_start;
+                window_len = 0;
+            }
+            window_len += piece_len;
+            piece_start = i;
+            piece_len = 0;
+        }
+        piece_len += 1;
+    }
+    if window_len + piece_len > LIMIT {
+        if let Some(hint) = step(window_start, piece_start, &mut tokens) {
+            return Some(hint);
+        }
+        window_start = piece_start;
+    }
+    if let Some(hint) = step(window_start, text.len(), &mut tokens) {
+        return Some(hint);
+    }
+    Some(crate::PrefixHint::Fits(tokens))
+}
+
 /// Moonshot's text encoder resets every 400k Unicode scalars and after each
 /// 25k consecutive whitespace or non-whitespace scalars within that window.
 pub(crate) fn kimi_count(bpe: &CoreBPE, text: &str) -> usize {
@@ -230,7 +387,11 @@ pub(crate) fn kimi_k2_message_content(bpe: &CoreBPE, text: &str) -> usize {
     }
     with_controls(text, &NAMED, |segment| {
         kimi_chunks(segment, |chunk| {
-            with_controls(chunk, &RESERVED, |ordinary| bpe.count_ordinary(ordinary))
+            if chunk.contains("<|reserved_token_") {
+                with_controls(chunk, &RESERVED, |ordinary| bpe.count_ordinary(ordinary))
+            } else {
+                bpe.count_ordinary(chunk)
+            }
         })
     })
 }
@@ -268,12 +429,12 @@ fn dashscope_count_inner(bpe: &CoreBPE, text: &str, allow_special: bool) -> usiz
     if text.len() <= LIMIT {
         return count(text);
     }
+    let mut windows: Vec<std::ops::Range<usize>> = Vec::new();
     let mut window_start = 0;
     let mut window_len = 0;
-    let mut tokens = 0;
     let mut add_piece = |start, len| {
         if window_len + len > LIMIT {
-            tokens += count(&text[window_start..start]);
+            windows.push(window_start..start);
             window_start = start;
             window_len = 0;
         }
@@ -290,5 +451,11 @@ fn dashscope_count_inner(bpe: &CoreBPE, text: &str, allow_special: bool) -> usiz
         piece_len += 1;
     }
     add_piece(piece_start, piece_len);
-    tokens + count(&text[window_start..])
+    windows.push(window_start..text.len());
+    #[cfg(feature = "parallel")]
+    if windows.len() >= 2 {
+        use rayon::prelude::*;
+        return windows.par_iter().map(|r| count(&text[r.clone()])).sum();
+    }
+    windows.iter().map(|r| count(&text[r.clone()])).sum()
 }

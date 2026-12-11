@@ -6,27 +6,53 @@ fn atomic_symbol(ch: char) -> bool {
         || (matches!(ch, '\u{1d400}'..='\u{1d7ff}') && ch.is_alphanumeric())
 }
 
-fn ordinary_count(text: &str) -> Result<usize, crate::Error> {
-    let bpe = bpe::o200k_base_singleton()?;
-    if !text.chars().any(atomic_symbol) {
-        return Ok(bpe.count_ordinary(text));
-    }
-
-    // Drop only token boundaries inside the selected UTF-8 scalars. This
-    // preserves existing merges across glyphs, e.g. repeated horizontal rules.
-    let tokens = bpe.encode_ordinary(text);
-    let mut count = tokens.len();
-    let mut end = 0;
-    for token in tokens {
-        end += bpe.token_len(token);
-        if !text.is_char_boundary(end) {
-            let start = text.floor_char_boundary(end);
-            if text[start..].chars().next().is_some_and(atomic_symbol) {
-                count -= 1;
+fn ordinary_count_serial(bpe: &CoreBPE, text: &str) -> usize {
+    // Stream pieces with O(1) working memory: only pieces containing a UTF-8 lead byte
+    // for box-drawing (0xE2) or math-alphanumerics (0xF0) inspect token byte spans.
+    let mut count = 0usize;
+    let mut spans = Vec::new();
+    bpe.for_each_piece(text, |p_start, p_end| {
+        let slice = &text[p_start..p_end];
+        let bytes = slice.as_bytes();
+        let may_have_atomic = bytes.iter().any(|&b| b == 0xE2 || b == 0xF0);
+        if !may_have_atomic || !slice.chars().any(atomic_symbol) {
+            count += bpe.count_piece(bytes);
+            return true;
+        }
+        spans.clear();
+        bpe.push_piece_spans(p_start, bytes, &mut spans);
+        count += spans.len();
+        for r in &spans {
+            if !text.is_char_boundary(r.end) {
+                let start = text.floor_char_boundary(r.end);
+                if text[start..].chars().next().is_some_and(atomic_symbol) {
+                    count -= 1;
+                }
             }
         }
+        true
+    });
+    count
+}
+
+fn ordinary_count(text: &str) -> Result<usize, crate::Error> {
+    let bpe = bpe::o200k_base_singleton()?;
+    if !text.as_bytes().iter().any(|&b| b == 0xE2 || b == 0xF0) || !text.chars().any(atomic_symbol)
+    {
+        return Ok(bpe.count_ordinary(text));
     }
-    Ok(count)
+    #[cfg(feature = "parallel")]
+    if text.len() >= 131_072 {
+        use rayon::prelude::*;
+        let splits = bpe::find_safe_bpe_splits(text, 32_768, true);
+        if splits.len() >= 3 {
+            return Ok((0..splits.len() - 1)
+                .into_par_iter()
+                .map(|i| ordinary_count_serial(bpe, &text[splits[i]..splits[i + 1]]))
+                .sum());
+        }
+    }
+    Ok(ordinary_count_serial(bpe, text))
 }
 
 /// Count supported emoji clusters and preserve the surrounding text's BPE
@@ -82,11 +108,7 @@ pub(crate) fn word_ranks(bytes: &[u8]) -> Result<CoreBPE, crate::Error> {
     CoreBPE::new(ranks, Default::default(), "(?s).+")
 }
 
-/// Public Grok 4.20 and 4.3 streams support Grok 2 ranks within ASCII words.
-/// Uses `o200k_base`'s verified linear scanner (zero `fancy_regex` backtracking) to partition
-/// pieces and scores ASCII words with Grok 2 ranks directly via `count_piece`.
-pub(crate) fn count_with_word_ranks(words: &CoreBPE, text: &str) -> Result<u64, crate::Error> {
-    let generic = bpe::o200k_base_singleton()?;
+fn count_with_word_ranks_serial(words: &CoreBPE, generic: &CoreBPE, text: &str) -> u64 {
     let mut tokens = 0u64;
     generic.for_each_piece(text, |start, end| {
         let piece = &text[start..end];
@@ -99,5 +121,26 @@ pub(crate) fn count_with_word_ranks(words: &CoreBPE, text: &str) -> Result<u64, 
         tokens += encoder.count_piece(piece.as_bytes()) as u64;
         true
     });
-    Ok(tokens)
+    tokens
+}
+
+/// Public Grok 4.20 and 4.3 streams support Grok 2 ranks within ASCII words.
+/// Uses `o200k_base`'s verified linear scanner (zero `fancy_regex` backtracking) to partition
+/// pieces and scores ASCII words with Grok 2 ranks directly via `count_piece`.
+pub(crate) fn count_with_word_ranks(words: &CoreBPE, text: &str) -> Result<u64, crate::Error> {
+    let generic = bpe::o200k_base_singleton()?;
+    #[cfg(feature = "parallel")]
+    if text.len() >= 131_072 {
+        use rayon::prelude::*;
+        let splits = bpe::find_safe_bpe_splits(text, 32_768, true);
+        if splits.len() >= 3 {
+            return Ok((0..splits.len() - 1)
+                .into_par_iter()
+                .map(|i| {
+                    count_with_word_ranks_serial(words, generic, &text[splits[i]..splits[i + 1]])
+                })
+                .sum());
+        }
+    }
+    Ok(count_with_word_ranks_serial(words, generic, text))
 }

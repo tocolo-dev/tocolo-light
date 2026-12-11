@@ -10,9 +10,11 @@
 use crate::{CostEstimate, Count, CountUnit, Counter, Error, PriceSheet, Usage};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-/// Flush threshold for the boundary-preserving tail buffer.
-const FLUSH_THRESHOLD_BYTES: usize = 512;
+/// Flush thresholds for the boundary-preserving tail buffer.
+const EAGER_FLUSH_THRESHOLD_BYTES: usize = 128;
+const LAZY_FLUSH_THRESHOLD_BYTES: usize = 512;
 const KEEP_TAIL_BYTES: usize = 64;
+const SHRINK_TAIL_CAPACITY_BYTES: usize = 65_536;
 const UNCACHED: u64 = u64::MAX;
 
 struct StreamState {
@@ -220,18 +222,30 @@ impl StreamState {
         self.tail.push_str(second);
         self.cached_total.store(UNCACHED, Ordering::Relaxed);
 
-        let mut flush_plan: Option<(usize, u64)> = None;
+        let mut flush_plan: Option<(usize, usize, u64)> = None;
         let mut new_scan_pos = self.last_seam_scan_pos;
+        let flush_threshold = if eager_count {
+            EAGER_FLUSH_THRESHOLD_BYTES
+        } else {
+            LAZY_FLUSH_THRESHOLD_BYTES
+        };
+        let keep_tail = if matches!(counter.model().backend, crate::Backend::Claude) {
+            KEEP_TAIL_BYTES
+        } else {
+            16
+        };
 
-        if self.tail.len() >= FLUSH_THRESHOLD_BYTES && self.tail.len() > KEEP_TAIL_BYTES {
-            let max_cut = self
-                .tail
-                .floor_char_boundary(self.tail.len() - KEEP_TAIL_BYTES);
-            let min_cut = self.last_seam_scan_pos.saturating_sub(64).max(1);
-            if let Some(cut) = counter.find_stream_flush_cut(&self.tail, min_cut, max_cut) {
+        if self.tail.len() >= flush_threshold && self.tail.len() > keep_tail {
+            let max_cut = self.tail.floor_char_boundary(self.tail.len() - keep_tail);
+            // Because `keep_tail` preserves lookahead bytes beyond `max_cut`, only `last_seam_scan_pos`
+            // itself (plus 1 byte for boundary lookahead) can become newly flushable.
+            let min_cut = self.last_seam_scan_pos.saturating_sub(1).max(1);
+            if min_cut <= max_cut
+                && let Some(cut) = counter.find_stream_flush_cut(&self.tail, min_cut, max_cut)
+            {
                 match counter.count_stream_segment(&self.tail[..cut], !self.has_flushed, false) {
                     Ok(seg_tokens) => {
-                        flush_plan = Some((cut, seg_tokens));
+                        flush_plan = Some((cut, max_cut, seg_tokens));
                     }
                     Err(e) => {
                         self.tail.truncate(old_tail_len);
@@ -247,7 +261,7 @@ impl StreamState {
         // Compute the post-push total BEFORE mutating confirmed_tokens / tail / has_flushed so
         // any error leaves StreamState 100% unchanged.
         let total = match (flush_plan, eager_count) {
-            (Some((cut, seg_tokens)), true) => {
+            (Some((cut, max_cut, seg_tokens)), true) => {
                 let pending = if cut < self.tail.len() {
                     match counter.count_stream_segment(&self.tail[cut..], false, true) {
                         Ok(n) => n,
@@ -263,16 +277,22 @@ impl StreamState {
                 let next_confirmed = self.confirmed_tokens.saturating_add(seg_tokens);
                 self.confirmed_tokens = next_confirmed;
                 self.tail.drain(..cut);
+                if self.tail.capacity() > SHRINK_TAIL_CAPACITY_BYTES && self.tail.len() <= 1024 {
+                    self.tail.shrink_to(1024);
+                }
                 self.has_flushed = true;
-                self.last_seam_scan_pos = 0;
+                self.last_seam_scan_pos = max_cut.saturating_sub(cut);
                 Some(next_confirmed.saturating_add(pending))
             }
-            (Some((cut, seg_tokens)), false) => {
+            (Some((cut, max_cut, seg_tokens)), false) => {
                 let next_confirmed = self.confirmed_tokens.saturating_add(seg_tokens);
                 self.confirmed_tokens = next_confirmed;
                 self.tail.drain(..cut);
+                if self.tail.capacity() > SHRINK_TAIL_CAPACITY_BYTES && self.tail.len() <= 1024 {
+                    self.tail.shrink_to(1024);
+                }
                 self.has_flushed = true;
-                self.last_seam_scan_pos = 0;
+                self.last_seam_scan_pos = max_cut.saturating_sub(cut);
                 if self.tail.is_empty() && next_confirmed != UNCACHED {
                     self.cached_total.store(next_confirmed, Ordering::Relaxed);
                 }

@@ -400,60 +400,119 @@ pub(crate) fn resolve_model(id: &str) -> Option<(&'static Model, bool)> {
     if let Some(m) = resolve_without_snapshot_fallback(id) {
         return Some((m, false));
     }
-    if let Some(base) = strip_dated_suffix(id)
-        && let Some(m) = resolve_without_snapshot_fallback(base)
-    {
-        return Some((m, true));
+    if let Some(base) = strip_dated_suffix(id) {
+        if let Some(m) = exact_model(base) {
+            return Some((m, true));
+        }
+        if let Some(m) = resolve_without_snapshot_fallback(base) {
+            return Some((m, true));
+        }
     }
     None
 }
 
-fn resolve_without_snapshot_fallback(id: &str) -> Option<&'static Model> {
-    if let Some(m) = exact_model(id) {
-        return Some(m);
+struct CatalogIndex {
+    lower_id: rustc_hash::FxHashMap<String, Vec<usize>>,
+    lower_tail: rustc_hash::FxHashMap<String, Vec<usize>>,
+}
+
+static CATALOG_INDEX: LazyLock<CatalogIndex> = LazyLock::new(|| {
+    let mut lower_id: rustc_hash::FxHashMap<String, Vec<usize>> = rustc_hash::FxHashMap::default();
+    let mut lower_tail: rustc_hash::FxHashMap<String, Vec<usize>> =
+        rustc_hash::FxHashMap::default();
+    lower_id.reserve(MODELS.len());
+    for (idx, m) in MODELS.iter().enumerate() {
+        lower_id
+            .entry(m.id.to_ascii_lowercase())
+            .or_default()
+            .push(idx);
+        if let Some((_, tail)) = m.id.split_once('/') {
+            lower_tail
+                .entry(tail.to_ascii_lowercase())
+                .or_default()
+                .push(idx);
+        }
     }
+    CatalogIndex {
+        lower_id,
+        lower_tail,
+    }
+});
+
+#[inline]
+fn with_ascii_lower<R>(s: &str, f: impl FnOnce(&str) -> R) -> R {
+    if s.len() <= 128 {
+        let mut buf = [0u8; 128];
+        buf[..s.len()].copy_from_slice(s.as_bytes());
+        buf[..s.len()].make_ascii_lowercase();
+        // SAFETY: `make_ascii_lowercase` only modifies ASCII bytes `A..=Z` -> `a..=z`,
+        // preserving UTF-8 validity of `s`.
+        let lower = unsafe { std::str::from_utf8_unchecked(&buf[..s.len()]) };
+        f(lower)
+    } else {
+        let owned = s.to_ascii_lowercase();
+        f(&owned)
+    }
+}
+
+#[inline]
+fn candidates_by_lower_id(id: &str) -> &'static [usize] {
+    with_ascii_lower(id, |lower| {
+        CATALOG_INDEX
+            .lower_id
+            .get(lower)
+            .map_or(&[][..], Vec::as_slice)
+    })
+}
+
+#[inline]
+fn candidates_by_lower_tail(tail: &str) -> &'static [usize] {
+    with_ascii_lower(tail, |lower| {
+        CATALOG_INDEX
+            .lower_tail
+            .get(lower)
+            .map_or(&[][..], Vec::as_slice)
+    })
+}
+
+fn resolve_without_snapshot_fallback(id: &str) -> Option<&'static Model> {
     if let Some(m) = find_case_insensitive(id) {
         return Some(m);
     }
     // Strip well-known gateway/region routing prefixes (e.g. `openrouter/`, `vertex/`, `bedrock/`, `us.`).
     let (gateway, stripped) = strip_routing_prefix(id);
     if stripped != id {
+        let cands = candidates_by_lower_id(stripped);
         // When a gateway prefix was explicitly given, prefer an entry owned by that gateway
         // before falling back to a gateway-compatible canonical entry (preventing cross-gateway
         // misrouting like `openrouter/` -> `cloudflare` or `vertex/gpt-4o`).
         if let Some(gw) = gateway
-            && let Some(m) = MODELS
-                .iter()
-                .find(|m| m.provider == gw && m.id.eq_ignore_ascii_case(stripped))
+            && let Some(&idx) = cands.iter().find(|&&i| MODELS[i].provider == gw)
         {
-            return Some(m);
+            return Some(&MODELS[idx]);
         }
         if let Some(m) = exact_model(stripped).filter(|m| gateway_allows(gateway, m)) {
             return Some(m);
         }
-        if let Some(m) = MODELS
-            .iter()
-            .find(|m| m.id.eq_ignore_ascii_case(stripped) && gateway_allows(gateway, m))
-        {
-            return Some(m);
+        if let Some(&idx) = cands.iter().find(|&&i| gateway_allows(gateway, &MODELS[i])) {
+            return Some(&MODELS[idx]);
         }
     }
     // Check `<provider>/<suffix>` while verifying provider compatibility (so `anthropic/gpt-4o` fails).
     if let Some((prefix, suffix)) = stripped.split_once('/') {
-        if let Some(m) = MODELS.iter().find(|m| {
-            m.id.eq_ignore_ascii_case(suffix)
-                && provider_matches(prefix, &m.provider)
+        if let Some(&idx) = candidates_by_lower_id(suffix).iter().find(|&&i| {
+            let m = &MODELS[i];
+            provider_matches(prefix, &m.provider) && gateway_allows(gateway, m)
+        }) {
+            return Some(&MODELS[idx]);
+        }
+        if let Some(&idx) = candidates_by_lower_tail(suffix).iter().find(|&&i| {
+            let m = &MODELS[i];
+            let head = m.id.split_once('/').map_or("", |(h, _)| h);
+            (provider_matches(prefix, &m.provider) || provider_matches(prefix, head))
                 && gateway_allows(gateway, m)
         }) {
-            return Some(m);
-        }
-        if let Some(m) = MODELS.iter().find(|m| {
-            m.id.split_once('/').is_some_and(|(head, tail)| {
-                tail.eq_ignore_ascii_case(suffix)
-                    && (provider_matches(prefix, &m.provider) || provider_matches(prefix, head))
-            }) && gateway_allows(gateway, m)
-        }) {
-            return Some(m);
+            return Some(&MODELS[idx]);
         }
     }
     None
@@ -522,32 +581,41 @@ fn provider_matches(prefix: &str, catalog_provider: &str) -> bool {
     if prefix.eq_ignore_ascii_case(catalog_provider) {
         return true;
     }
-    let norm = |s: &str| match s.to_ascii_lowercase().as_str() {
-        "qwen" | "alibaba" | "dashscope" => "alibaba",
-        "mistral" | "mistralai" => "mistral",
-        "zai" | "zai-org" | "z-ai" | "zhipu" => "zai",
-        "deepseek" | "deepseek-ai" => "deepseek",
-        "minimax" | "minimaxai" => "minimax",
-        "meta" | "meta-llama" | "meta-models" => "meta",
-        "amazon" | "amazon-bedrock" | "amazon-fmr" => "amazon",
-        "google" | "gemini" | "vertex" => "google",
-        "moonshot" | "moonshotai" => "moonshotai",
-        "liquid" | "liquidai" => "liquidai",
-        "ibm" | "ibm-granite" => "ibm-granite",
-        "stepfun" | "stepfun-ai" => "stepfun",
-        "xiaomi" | "xiaomimimo" => "xiaomi",
-        "xai" | "x-ai" => "xai",
-        "cohere" | "coherelabs" => "cohere",
-        "openai" => "openai",
-        "anthropic" => "anthropic",
-        "nvidia" => "nvidia",
-        "allenai" => "allenai",
-        "baidu" => "baidu",
-        "tencent" => "tencent",
-        "inclusionai" => "inclusionai",
-        "reflection" => "reflection",
-        "radixark" => "radixark",
-        _ => "",
+    let norm = |s: &str| -> &'static str {
+        if s.len() > 32 {
+            return "";
+        }
+        let mut buf = [0u8; 32];
+        buf[..s.len()].copy_from_slice(s.as_bytes());
+        buf[..s.len()].make_ascii_lowercase();
+        let lower = unsafe { std::str::from_utf8_unchecked(&buf[..s.len()]) };
+        match lower {
+            "qwen" | "alibaba" | "dashscope" => "alibaba",
+            "mistral" | "mistralai" => "mistral",
+            "zai" | "zai-org" | "z-ai" | "zhipu" => "zai",
+            "deepseek" | "deepseek-ai" => "deepseek",
+            "minimax" | "minimaxai" => "minimax",
+            "meta" | "meta-llama" | "meta-models" => "meta",
+            "amazon" | "amazon-bedrock" | "amazon-fmr" => "amazon",
+            "google" | "gemini" | "vertex" => "google",
+            "moonshot" | "moonshotai" => "moonshotai",
+            "liquid" | "liquidai" => "liquidai",
+            "ibm" | "ibm-granite" => "ibm-granite",
+            "stepfun" | "stepfun-ai" => "stepfun",
+            "xiaomi" | "xiaomimimo" => "xiaomi",
+            "xai" | "x-ai" => "xai",
+            "cohere" | "coherelabs" => "cohere",
+            "openai" => "openai",
+            "anthropic" => "anthropic",
+            "nvidia" => "nvidia",
+            "allenai" => "allenai",
+            "baidu" => "baidu",
+            "tencent" => "tencent",
+            "inclusionai" => "inclusionai",
+            "reflection" => "reflection",
+            "radixark" => "radixark",
+            _ => "",
+        }
     };
     let a = norm(prefix);
     !a.is_empty() && a == norm(catalog_provider)
@@ -597,10 +665,7 @@ fn strip_dated_suffix(id: &str) -> Option<&str> {
 }
 
 fn find_case_insensitive(id: &str) -> Option<&'static Model> {
-    if let Some(m) = exact_model(id) {
-        return Some(m);
-    }
-    MODELS.iter().find(|m| m.id.eq_ignore_ascii_case(id))
+    candidates_by_lower_id(id).first().map(|&i| &MODELS[i])
 }
 
 fn exact_model(id: &str) -> Option<&'static Model> {

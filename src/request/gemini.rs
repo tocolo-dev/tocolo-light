@@ -72,7 +72,7 @@ struct Response {
     response: BTreeMap<String, Value>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Tool {
     #[serde(
@@ -83,7 +83,7 @@ struct Tool {
     function_declarations: Vec<Declaration>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Declaration {
     name: String,
@@ -578,45 +578,68 @@ pub(crate) fn count_tool_call_tokens(
     Ok(n)
 }
 
-pub(crate) fn count_canonical(counter: &Counter, request: &Request) -> Result<RequestCount, Error> {
+pub(crate) fn count_canonical(
+    counter: &Counter,
+    request: &Request,
+    mut capture: Option<&mut crate::request::SectionCapture>,
+) -> Result<RequestCount, Error> {
     if request.messages.is_empty() && request.system.is_none() {
         return Err(Error::Invalid("empty contents".into()));
     }
     let mut breakdown = CountBreakdown::default();
     let mut warnings = Vec::new();
+    if let Some(cap) = capture.as_deref_mut() {
+        cap.messages.reserve(request.messages.len());
+        cap.message_extra_framing.reserve(request.messages.len());
+        cap.additive_messages = true;
+    }
     if let Some(system) = &request.system {
+        let mut sys_bd = CountBreakdown::default();
         for part in system {
-            count_part(counter, part, &mut breakdown, &mut warnings)?;
+            count_part(counter, part, &mut sys_bd, &mut warnings)?;
+        }
+        crate::request::add_breakdown(&mut breakdown, &sys_bd)?;
+        if let Some(cap) = capture.as_deref_mut() {
+            cap.system = Some(sys_bd);
         }
     }
     for msg in &request.messages {
         let is_tool_response = msg.role == Role::Tool || msg.tool_call_id.is_some();
+        let mut msg_bd = CountBreakdown::default();
         for part in &msg.content {
             match part {
                 ContentPart::Text { text } if is_tool_response => {
-                    add_tokens(&mut breakdown.tools, counter.text_tokens(text)?)?;
+                    add_tokens(&mut msg_bd.tools, counter.text_tokens(text)?)?;
                 }
-                _ => count_part(counter, part, &mut breakdown, &mut warnings)?,
+                _ => count_part(counter, part, &mut msg_bd, &mut warnings)?,
             }
         }
         for call in &msg.tool_calls {
-            breakdown.tools = breakdown
+            msg_bd.tools = msg_bd
                 .tools
                 .checked_add(count_tool_call_tokens(counter, call)?)
                 .ok_or_else(|| Error::Invalid("request token count exceeds u64".into()))?;
         }
         if let Some(reasoning) = &msg.reasoning_content {
-            breakdown.text = breakdown
+            msg_bd.text = msg_bd
                 .text
                 .checked_add(counter.text_tokens(reasoning)?)
                 .ok_or_else(|| Error::Invalid("request token count exceeds u64".into()))?;
         }
+        crate::request::add_breakdown(&mut breakdown, &msg_bd)?;
+        if let Some(cap) = capture.as_deref_mut() {
+            cap.messages.push(msg_bd);
+            cap.message_extra_framing.push(0);
+        }
     }
     if !request.tools.is_empty() {
-        add_tokens(
-            &mut breakdown.tools,
-            crate::request::memoized_count_serde(counter, "gemini_tools", &request.tools, || {
+        let (tool_tok, weights) = crate::request::memoized_count_with_weights(
+            counter,
+            "gemini_tools_w",
+            &request.tools,
+            || {
                 let mut total = 0u64;
+                let mut weights = Vec::with_capacity(request.tools.len());
                 for tool in &request.tools {
                     let mut strs = vec![tool.name.as_str()];
                     if let Some(desc) = tool.description.as_deref() {
@@ -625,13 +648,20 @@ pub(crate) fn count_canonical(counter: &Counter, request: &Request) -> Result<Re
                     if let Some(params) = &tool.parameters {
                         json_schema_strings(params, &mut strs);
                     }
+                    let mut w = 0u64;
                     for s in strs {
-                        add_tokens(&mut total, counter.text_tokens(s)?)?;
+                        add_tokens(&mut w, counter.text_tokens(s)?)?;
                     }
+                    add_tokens(&mut total, w)?;
+                    weights.push(w);
                 }
-                Ok(total)
-            })?,
+                Ok((total, weights))
+            },
         )?;
+        add_tokens(&mut breakdown.tools, tool_tok)?;
+        if let Some(cap) = capture {
+            cap.tool_weights = Some(weights);
+        }
     }
     if let Some(schema) = &request.response_format {
         let effective = schema
@@ -640,11 +670,18 @@ pub(crate) fn count_canonical(counter: &Counter, request: &Request) -> Result<Re
             .and_then(|o| o.get("json_schema"))
             .and_then(|js| js.get("schema").or(Some(js)))
             .unwrap_or(schema);
-        let mut strs = Vec::new();
-        json_schema_strings(effective, &mut strs);
-        for s in strs {
-            add_tokens(&mut breakdown.response_format, counter.text_tokens(s)?)?;
-        }
+        add_tokens(
+            &mut breakdown.response_format,
+            crate::request::memoized_count_serde(counter, "gemini_resp_fmt", effective, || {
+                let mut strs = Vec::new();
+                json_schema_strings(effective, &mut strs);
+                let mut n = 0u64;
+                for s in strs {
+                    add_tokens(&mut n, counter.text_tokens(s)?)?;
+                }
+                Ok(n)
+            })?,
+        )?;
     }
     Ok(RequestCount {
         total: breakdown.checked_total()?,
@@ -765,19 +802,37 @@ impl Counter {
                 }
             }
         }
-        for f in request.tools.iter().flat_map(|t| &t.function_declarations) {
-            tool_items.push(&f.name);
-            tool_items.extend(f.description.as_deref());
-            for schema in f.parameters.iter().chain(&f.response) {
-                schema.strings(&mut tool_items);
-            }
-            for json_schema in f
-                .parameters_json_schema
-                .iter()
-                .chain(&f.response_json_schema)
-            {
-                json_schema_strings(json_schema, &mut tool_items);
-            }
+        if !request.tools.is_empty() {
+            add_tokens(
+                &mut breakdown.tools,
+                crate::request::memoized_count_serde(
+                    self,
+                    "gemini_req_tools",
+                    &request.tools,
+                    || {
+                        let mut decl_items = Vec::new();
+                        for f in request.tools.iter().flat_map(|t| &t.function_declarations) {
+                            decl_items.push(f.name.as_str());
+                            decl_items.extend(f.description.as_deref());
+                            for schema in f.parameters.iter().chain(&f.response) {
+                                schema.strings(&mut decl_items);
+                            }
+                            for json_schema in f
+                                .parameters_json_schema
+                                .iter()
+                                .chain(&f.response_json_schema)
+                            {
+                                json_schema_strings(json_schema, &mut decl_items);
+                            }
+                        }
+                        let mut n = 0u64;
+                        for t in decl_items {
+                            add_tokens(&mut n, self.text_tokens(t)?)?;
+                        }
+                        Ok(n)
+                    },
+                )?,
+            )?;
         }
         if let Some(gen_cfg) = request.generation_config.as_ref() {
             if let Some(schema) = gen_cfg.response_schema.as_ref() {

@@ -27,8 +27,10 @@ function native(library = process.env.LEXCOUNT_LIBRARY) {
     poolEvict: lib.func('void *lexcount_v2_pool_evict(const void *pool, const char *model, _Out_ uint8_t *out_evicted)'),
     poolClear: lib.func('void *lexcount_v2_pool_clear(const void *pool)'),
     poolCompare: lib.func('void *lexcount_v2_pool_compare(const void *pool, const char *options_json)'),
+    poolCompareText: lib.func('void *lexcount_v2_pool_compare_text(const void *pool, const uint8_t *utf8, size_t len, const char *options_json)'),
     poolClose: lib.func('void lexcount_v2_pool_close(void *pool)'),
     compare: lib.func('void *lexcount_v2_compare(const char *options_json)'),
+    compareText: lib.func('void *lexcount_v2_compare_text(const uint8_t *utf8, size_t len, const char *options_json)'),
     streamNew: lib.func('void *lexcount_v2_stream_new(const void *handle, _Out_ void **out)'),
     streamPush: lib.func('void *lexcount_v2_stream_push(void *stream, const uint8_t *utf8, size_t len, _Out_ uint64_t *out)'),
     streamPushBytes: lib.func('void *lexcount_v2_stream_push_bytes(void *stream, const uint8_t *bytes, size_t len, _Out_ uint64_t *out)'),
@@ -36,6 +38,7 @@ function native(library = process.env.LEXCOUNT_LIBRARY) {
     streamFeedBytes: lib.func('void *lexcount_v2_stream_feed_bytes(void *stream, const uint8_t *bytes, size_t len)'),
     streamReset: lib.func('void *lexcount_v2_stream_reset(void *stream)'),
     streamTokens: lib.func('void *lexcount_v2_stream_tokens(const void *stream, _Out_ uint64_t *out)'),
+    streamCounters: lib.func('void *lexcount_v2_stream_counters(const void *stream, _Out_ uint64_t *out_total_bytes, _Out_ uint64_t *out_chunk_count)'),
     streamStats: lib.func('void *lexcount_v2_stream_stats(const void *stream)'),
     streamCost: lib.func('void *lexcount_v2_stream_cost(const void *stream, const char *prices_json)'),
     streamCostWithInput: lib.func('void *lexcount_v2_stream_cost_with_input(const void *stream, uint64_t input_tokens, const char *prices_json)'),
@@ -46,6 +49,13 @@ function native(library = process.env.LEXCOUNT_LIBRARY) {
     batch: lib.func('void *lexcount_v2_text_batch(const void *handle, const uint8_t *text, size_t size, const size_t *ends, size_t n, uint64_t *out)'),
     estimateSampled: lib.func('void *lexcount_v2_estimate_sampled(const void *handle, const uint8_t *text, size_t size, const char *options_json)'),
     checkContextSampled: lib.func('void *lexcount_v2_check_context_sampled(const void *handle, const uint8_t *text, size_t size, uint64_t reserved_output, uint8_t provisional, const char *options_json)'),
+    fits: lib.func('void *lexcount_v2_fits(const void *handle, const uint8_t *utf8, size_t len, uint64_t budget, _Out_ uint8_t *out_fits)'),
+    truncateByteLen: lib.func('void *lexcount_v2_truncate_byte_len(const void *handle, const uint8_t *utf8, size_t len, uint64_t budget, _Out_ size_t *out_byte_len)'),
+    textTokensWithSpecial: lib.func('void *lexcount_v2_text_tokens_with_special(const void *handle, const uint8_t *utf8, size_t len, uint8_t special_mode, _Out_ uint64_t *out_tokens)'),
+    tokenSpans: lib.func('void *lexcount_v2_token_spans(const void *handle, const uint8_t *utf8, size_t len, _Out_ void **out_pairs, _Out_ size_t *out_count)'),
+    chunksEnds: lib.func('void *lexcount_v2_chunks_ends(const void *handle, const uint8_t *utf8, size_t len, uint64_t budget, _Out_ void **out_ends, _Out_ size_t *out_count)'),
+    chunkWithMeta: lib.func('void *lexcount_v2_chunk_with_meta(const void *handle, const uint8_t *utf8, size_t len, uint64_t max_tokens, uint64_t overlap_tokens, uint8_t boundary, _Out_ void **out_triples, _Out_ size_t *out_count)'),
+    freeU64Array: lib.func('void lexcount_v2_free_u64_array(void *ptr)'),
     media: lib.func('void *lexcount_v2_media(const void *handle, const uint8_t *data, size_t size, const char *options)'),
     models: lib.func('void *lexcount_v2_models(void)'),
     info: lib.func('void *lexcount_v2_model_info(const char *id)'),
@@ -143,12 +153,16 @@ function stringifyFinite(value) {
   });
 }
 
+const MAYBE_UNSAFE_NUMBER_RE = /\d{16}|[eE][+\d]/;
+
 function read(api, pointer, { checkSafeInts = true } = {}) {
   if (!pointer) throw new Error('lexcount returned NULL');
   let result;
   try {
     const raw = koffi.decode(pointer, 'char', -1);
-    result = checkSafeInts
+    // Avoid V8's per-property JS reviver callback on the 99.9% of responses that cannot
+    // contain an integer exceeding Number.MAX_SAFE_INTEGER (9007199254740991, 16 digits).
+    result = checkSafeInts && MAYBE_UNSAFE_NUMBER_RE.test(raw)
       ? JSON.parse(raw, (_key, value) => {
           if (typeof value === 'number' && (Number.isInteger(value) ? !Number.isSafeInteger(value) : !Number.isFinite(value))) {
             throw new RangeError('native result exceeds safe integer range');
@@ -206,12 +220,10 @@ function buildComparePayload(models, extra, {
 }
 export function compareText(models, text, options = {}) {
   const opts = options ?? {};
-  if (typeof text !== 'string' || !text.isWellFormed()) {
-    throw new TypeError('expected well-formed Unicode text');
-  }
+  const raw = encode(text);
   const api = native(opts.library);
-  const payload = buildComparePayload(models, { text }, opts);
-  return read(api, api.compare(payload));
+  const payload = buildComparePayload(models, {}, opts);
+  return read(api, api.compareText(raw, raw.length, payload));
 }
 export function compareRequest(models, request, options = {}) {
   const opts = options ?? {};
@@ -250,11 +262,9 @@ export class CounterPool {
     return new Counter(model, {[pooled]: {api: this.#api, handle: out[0]}});
   }
   compareText(models, text, options = {}) {
-    if (typeof text !== 'string' || !text.isWellFormed()) {
-      throw new TypeError('expected well-formed Unicode text');
-    }
-    const payload = buildComparePayload(models, { text }, options ?? {});
-    return read(this.#api, this.#api.poolCompare(this.#live(), payload));
+    const raw = encode(text);
+    const payload = buildComparePayload(models, {}, options ?? {});
+    return read(this.#api, this.#api.poolCompareText(this.#live(), raw, raw.length, payload));
   }
   compareRequest(models, request, options = {}) {
     const payload = buildComparePayload(models, { request }, options ?? {});
@@ -342,6 +352,13 @@ export class StreamCounter {
     const err = this.#api.streamTokens(this.#live(), out);
     if (err) read(this.#api, err);
     return safeNumber(out[0]);
+  }
+  counters() {
+    const totalBytes = [0];
+    const chunkCount = [0];
+    const err = this.#api.streamCounters(this.#live(), totalBytes, chunkCount);
+    if (err) read(this.#api, err);
+    return { total_bytes: safeNumber(totalBytes[0]), chunk_count: safeNumber(chunkCount[0]) };
   }
   stats() {
     return read(this.#api, this.#api.streamStats(this.#live()));
@@ -497,7 +514,16 @@ export class Counter {
     return Array.from(counts, safeNumber);
   }
   textWithSpecial(text, special = 'default') {
-    return this.count({ op: 'text_with_special', text, special });
+    const mode = special === 'default' ? 0 : special === 'ordinary_only' ? 1 : special === 'allow_all' ? 2 : -1;
+    if (mode < 0) throw new Error(`invalid special mode: ${String(special)}`);
+    const raw = encode(text);
+    const out = [0];
+    const err = this.#api.textTokensWithSpecial(this.#live(), raw, raw.length, mode, out);
+    if (err) read(this.#api, err);
+    const method = mode === 0
+      ? this.#profile.method
+      : (mode === 1 ? `ordinary:${this.#profile.method}` : `allow_special:${this.#profile.method}`);
+    return { ...this.#profile, method, tokens: safeNumber(out[0]) };
   }
   estimateSampled(text, {
     maxRelativeError = 0.01,
@@ -570,15 +596,82 @@ export class Counter {
       this.#api.checkContextSampled(this.#live(), raw, raw.length, reservedOutput, Number(Boolean(provisional)), opts)
     );
   }
-  fits(text, budget) { return this.count({op: 'fits', text, budget}); }
-  truncate(text, budget) { return this.count({op: 'truncate', text, budget}); }
-  chunks(text, budget) { return this.count({op: 'chunks', text, budget}); }
+  fits(text, budget) {
+    assertNonNegSafeInt(budget, 'budget');
+    const raw = encode(text);
+    const out = [0];
+    const err = this.#api.fits(this.#live(), raw, raw.length, budget, out);
+    if (err) read(this.#api, err);
+    return Boolean(out[0]);
+  }
+  truncate(text, budget) {
+    assertNonNegSafeInt(budget, 'budget');
+    const raw = encode(text);
+    const out = [0];
+    const err = this.#api.truncateByteLen(this.#live(), raw, raw.length, budget, out);
+    if (err) read(this.#api, err);
+    const n = safeNumber(out[0]);
+    if (n === raw.length) return text;
+    if (n === 0) return '';
+    return raw.subarray(0, n).toString('utf8');
+  }
+  chunks(text, budget) {
+    assertNonNegSafeInt(budget, 'budget');
+    const raw = encode(text);
+    const endsPtr = [null];
+    const countOut = [0];
+    const err = this.#api.chunksEnds(this.#live(), raw, raw.length, budget, endsPtr, countOut);
+    let ends;
+    try {
+      if (err) read(this.#api, err);
+      const n = safeNumber(countOut[0]);
+      if (n === 0) return [];
+      ends = koffi.decode(endsPtr[0], 'uint64_t', n);
+    } finally {
+      if (endsPtr[0]) this.#api.freeU64Array(endsPtr[0]);
+    }
+    if (ends.length === 1 && safeNumber(ends[0]) === raw.length) return [text];
+    const out = new Array(ends.length);
+    let prev = 0;
+    for (let i = 0; i < ends.length; i++) {
+      const end = safeNumber(ends[i]);
+      out[i] = raw.subarray(prev, end).toString('utf8');
+      prev = end;
+    }
+    return out;
+  }
   chunkWith(text, { maxTokens, overlapTokens = 0, boundary = 'token' }) {
-    return this.count({
-      op: 'chunk_with',
-      text,
-      options: { max_tokens: maxTokens, overlap_tokens: overlapTokens, boundary },
-    });
+    assertNonNegSafeInt(maxTokens, 'maxTokens');
+    assertNonNegSafeInt(overlapTokens, 'overlapTokens');
+    const bCode = boundary === 'token' ? 0 : boundary === 'line' ? 1 : boundary === 'paragraph' ? 2 : boundary === 'sentence' ? 3 : -1;
+    if (bCode < 0) throw new Error(`invalid boundary: ${String(boundary)}`);
+    const raw = encode(text);
+    const triPtr = [null];
+    const countOut = [0];
+    const err = this.#api.chunkWithMeta(this.#live(), raw, raw.length, maxTokens, overlapTokens, bCode, triPtr, countOut);
+    let vals;
+    let n;
+    try {
+      if (err) read(this.#api, err);
+      n = safeNumber(countOut[0]);
+      if (n === 0) return [];
+      vals = koffi.decode(triPtr[0], 'uint64_t', n * 3);
+    } finally {
+      if (triPtr[0]) this.#api.freeU64Array(triPtr[0]);
+    }
+    const out = new Array(n);
+    for (let i = 0; i < n; i++) {
+      const s = safeNumber(vals[i * 3]);
+      const e = safeNumber(vals[i * 3 + 1]);
+      const t = safeNumber(vals[i * 3 + 2]);
+      out[i] = {
+        text: s === 0 && e === raw.length ? text : raw.subarray(s, e).toString('utf8'),
+        start_byte: s,
+        end_byte: e,
+        tokens: t,
+      };
+    }
+    return out;
   }
   anthropicMessages(request) { return this.count({op: 'anthropic_messages', request}); }
   anthropicMessagesDetailed(request) { return this.count({op: 'anthropic_messages_detailed', request}); }
@@ -614,7 +707,27 @@ export class Counter {
     assertIterableNotString(requests, 'requests');
     return this.count({op: 'count_requests_batch', requests: Array.from(requests)});
   }
-  tokenSpans(text) { return this.count({op: 'token_spans', text}); }
+  tokenSpans(text) {
+    const raw = encode(text);
+    const pairsPtr = [null];
+    const countOut = [0];
+    const err = this.#api.tokenSpans(this.#live(), raw, raw.length, pairsPtr, countOut);
+    let vals;
+    let n;
+    try {
+      if (err) read(this.#api, err);
+      n = safeNumber(countOut[0]);
+      if (n === 0) return [];
+      vals = koffi.decode(pairsPtr[0], 'uint64_t', n * 2);
+    } finally {
+      if (pairsPtr[0]) this.#api.freeU64Array(pairsPtr[0]);
+    }
+    const out = new Array(n);
+    for (let i = 0; i < n; i++) {
+      out[i] = [safeNumber(vals[i * 2]), safeNumber(vals[i * 2 + 1])];
+    }
+    return out;
+  }
   trimRequest(request, { maxTokens, reservedOutput = 0, strategy = 'drop_oldest', preserveToolPairs = true, truncateLast = false }) {
     assertNonNegSafeInt(maxTokens, 'maxTokens');
     assertNonNegSafeInt(reservedOutput, 'reservedOutput');
