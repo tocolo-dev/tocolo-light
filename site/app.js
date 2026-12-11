@@ -1,5 +1,5 @@
 const PRESETS = {
-  code: `fn count_tokens(input: &str) -> u64 {\n    // Offline UTF-8 tokenization across Rust, Python, Node, and WASM.\n    let label = "Lexcount: 日本語 & Français 🚀";\n    input.len() as u64 + label.len() as u64\n}\n\nHello world! Token boundaries match exact UTF-8 byte spans.`,
+  code: document.getElementById("pg-input").defaultValue,
   json: JSON.stringify(
     {
       name: "lookup_docs",
@@ -17,8 +17,8 @@ const PRESETS = {
     null,
     2,
   ),
-  special: `Literal special-token handling:\n<|endoftext|> and <|endofprompt|> appear in user text.\nSwitch "Special Tokens" between default, ordinary_only, and allow_all to compare counts.`,
-  prompt: `You are a concise, accurate systems architect.\n\nConstraints:\n1. Zero network calls on the counting path.\n2. Always report quality (exact | formula | estimate) and method.\n3. Verify cached tokenizer artifacts with SHA-256 before loading.\n\nSummarize the tradeoffs between exact BPE counting and 32-byte halo stratified sampling.`,
+  special: `Literal special-token handling:\n<|endoftext|> and <|endofprompt|> appear in user text.\nSelect gpt-4o and switch between default and allow_all to compare counts.`,
+  prompt: `You are a concise, accurate systems architect.\n\nConstraints:\n1. Zero network calls on the counting path.\n2. Always report quality (exact | formula | estimate) and method.\n3. Verify cached tokenizer artifacts with SHA-256 before loading.\n\nSummarize the tradeoffs between exact BPE counting and stratified sampling.`,
 };
 
 const COMPARE_MODELS = [
@@ -30,7 +30,7 @@ const COMPARE_MODELS = [
   "claude-opus-5-5",
 ];
 
-const BENCH_EXACT = [
+const BENCH_FULL = [
   { label: "Qwen/Qwen3.8-27B (HF ByteLevel BPE)", val: 6.91, unit: "GB/s" },
   { label: "Llama-3.3-70B (HF ByteLevel BPE)", val: 6.68, unit: "GB/s" },
   { label: "text-embedding-3-small (cl100k_base)", val: 6.55, unit: "GB/s" },
@@ -44,12 +44,12 @@ const BENCH_EXACT = [
 ];
 
 const BENCH_SAMPLED = [
-  { label: "claude-opus-5-5 (CI95 <= 1%)", val: 311.1, unit: "GB/s" },
-  { label: "gpt-4o (CI95 <= 1%)", val: 289.2, unit: "GB/s" },
-  { label: "Qwen/Qwen3.8-27B (CI95 <= 1%)", val: 240.1, unit: "GB/s" },
-  { label: "BAAI/bge-m3 (CI95 <= 1%)", val: 160.2, unit: "GB/s" },
-  { label: "google/gemma-4-12B-it (CI95 <= 1%)", val: 150.8, unit: "GB/s" },
-  { label: "gemini-2.5-pro (CI95 <= 1%)", val: 141.9, unit: "GB/s" },
+  { label: "claude-opus-5-5", val: 311.1, unit: "GB/s" },
+  { label: "gpt-4o", val: 289.2, unit: "GB/s" },
+  { label: "Qwen/Qwen3.8-27B", val: 240.1, unit: "GB/s" },
+  { label: "BAAI/bge-m3", val: 160.2, unit: "GB/s" },
+  { label: "google/gemma-4-12B-it", val: 150.8, unit: "GB/s" },
+  { label: "gemini-2.5-pro", val: 141.9, unit: "GB/s" },
 ];
 
 const QUICKSTARTS = [
@@ -115,7 +115,7 @@ print(compare_text(["gpt-4o", "claude-opus-5-5"], "Hello world"))`,
   {
     id: "ts",
     label: "TypeScript / Node",
-    caption: "npm install ./dist/lexcount-native-*.tgz (koffi native C ABI + full .d.ts types)",
+    caption: "python3 scripts/package_native.py && npm install ./dist/lexcount-native-*.tgz",
     code: `import { Counter, compareText } from "lexcount-native";
 
 const counter = new Counter("gpt-4o");
@@ -157,7 +157,7 @@ lexcount cost gpt-4o --input 10000 --output 2000 --batch`,
   {
     id: "wasm",
     label: "WebAssembly",
-    caption: "python3 scripts/package_wasm.py (or --slim without bundled OpenAI tables)",
+    caption: "python3 scripts/package_wasm.py (this example needs bundled OpenAI tables)",
     code: `import init, { Counter, compareTextJson } from "lexcount-wasm"; // or ./pkg/lexcount.js
 
 await init();
@@ -175,7 +175,7 @@ console.log(JSON.parse(compareTextJson(JSON.stringify(["gpt-4o", "claude-opus-5-
   {
     id: "cpp",
     label: "C++17",
-    caption: "Header-only RAII: c++ -std=c++17 -Ibindings/include -Ibindings/cpp -llexcount",
+    caption: "c++ -std=c++17 -Ibindings/include -Ibindings/cpp example.cpp -Ltarget/release -llexcount",
     code: `#include "lexcount.hpp"
 #include <iostream>
 
@@ -214,14 +214,15 @@ func main() {
     c, err := lexcount.Open("gpt-4o", "", true)
     if err != nil { panic(err) }
     defer c.Close()
-    n, _ := c.TextTokens("hello world")
+    n, err := c.TextTokens("hello world")
+    if err != nil { panic(err) }
     fmt.Println(n) // 2
 }`,
   },
   {
     id: "ruby",
     label: "Ruby",
-    caption: "Zero-dependency stdlib Fiddle wrapper at bindings/ruby",
+    caption: "Ruby wrapper at bindings/ruby (requires the fiddle gem)",
     code: `require "lexcount"
 
 Lexcount::Counter.open("gpt-4o", exact_text: true) do |c|
@@ -260,7 +261,7 @@ const rootEl = document.documentElement;
 const themeBtn = document.getElementById("theme-toggle");
 const themeIcon = document.getElementById("theme-icon");
 
-function setTheme(theme) {
+function setTheme(theme, persist = false) {
   const valid = theme === "light" ? "light" : "dark";
   rootEl.setAttribute("data-theme", valid);
   themeIcon.textContent = valid === "dark" ? "\u2600" : "\u263E";
@@ -269,19 +270,14 @@ function setTheme(theme) {
     "aria-label",
     valid === "dark" ? "Switch to light theme" : "Switch to dark theme",
   );
-  try { localStorage.setItem("lexcount-theme", valid); } catch {}
-}
-const savedTheme = (() => {
-  try {
-    const val = localStorage.getItem("lexcount-theme");
-    return val === "light" || val === "dark" ? val : null;
-  } catch {
-    return null;
+  if (persist) {
+    try { localStorage.setItem("lexcount-theme", valid); } catch {}
   }
-})();
-setTheme(savedTheme || (window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark"));
+}
+// theme.js resolves the system preference or saved choice before first paint.
+setTheme(rootEl.getAttribute("data-theme"));
 themeBtn.addEventListener("click", () => {
-  setTheme(rootEl.getAttribute("data-theme") === "dark" ? "light" : "dark");
+  setTheme(rootEl.getAttribute("data-theme") === "dark" ? "light" : "dark", true);
 });
 
 // Benchmark bar charts (semantic <progress>, zero inline styles for strict style-src 'self' CSP)
@@ -307,7 +303,7 @@ function renderBars(containerId, items, maxVal, fillClass) {
     el.append(row);
   }
 }
-renderBars("chart-exact", BENCH_EXACT, 7.2, "");
+renderBars("chart-exact", BENCH_FULL, 7.2, "");
 renderBars("chart-sampled", BENCH_SAMPLED, 340, "bar-progress-sampled");
 
 // Quickstart tabs
@@ -532,7 +528,7 @@ async function loadCatalog() {
       document.getElementById("stat-multimodal").textContent = `${s.vision} vision \u00B7 ${s.audio} audio \u00B7 ${s.pdf} PDF`;
       document.getElementById("stat-tiered").textContent = `${s.tiered} long-context tiered \u00B7 trillionths USD`;
       const heroCta = document.getElementById("hero-models-cta");
-      if (heroCta) heroCta.textContent = `Explore ${s.models} Models`;
+      if (heroCta) heroCta.textContent = `Explore ${s.models} Model IDs`;
       catSearch.placeholder = `Search ${s.models} models by ID, provider, backend, or artifact (e.g. qwen3.8, claude, gemma-4, tekken)...`;
     }
     const providers = [...new Set(catalogModels.map((m) => m.provider))].sort();
@@ -591,7 +587,7 @@ const run1MbBtn = document.getElementById("run-1mb-btn");
 const bench1MbOut = document.getElementById("bench-1mb-out");
 
 const textEncoder = new TextEncoder();
-const textDecoderStrict = new TextDecoder("utf-8", { fatal: true });
+const textDecoderStrict = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
 function formatSpanBytes(slice) {
   try {
@@ -693,7 +689,7 @@ function formatUsdShort(usdStr) {
 function updatePlayground() {
   const text = pgInput.value;
   const byteLen = text.length <= MAX_SPAN_CHARS ? textEncoder.encode(text).length : utf8ByteLength(text);
-  inputMeta.textContent = `${text.length.toLocaleString()} chars \u00B7 ${byteLen.toLocaleString()} UTF-8 bytes`;
+  inputMeta.textContent = `${text.length.toLocaleString()} UTF-16 units \u00B7 ${byteLen.toLocaleString()} UTF-8 bytes`;
   if (!wasmMod) return;
 
   if (text.length > MAX_PLAYGROUND_CHARS) {
@@ -707,12 +703,15 @@ function updatePlayground() {
     mContext.classList.remove("context-overflow");
     mTime.textContent = "—";
     spansMeta.textContent = "Interactive limit exceeded";
-    pgSpans.textContent = `Interactive browser counting is capped at ${(MAX_PLAYGROUND_CHARS / 1_000_000).toFixed(0)}M characters to protect tab memory. Use the native CLI or estimate_file_sampled for multi-GB files.`;
+    pgSpans.textContent = `Interactive browser counting is capped at ${(MAX_PLAYGROUND_CHARS / 1_000_000).toFixed(0)}M UTF-16 units to protect tab memory. Use the native CLI or estimate_file_sampled for multi-GB files.`;
     cmpTbody.textContent = "";
     return;
   }
 
   const modelId = pgModel.value;
+  const allowAll = pgSpecial.querySelector('[value="allow_all"]');
+  allowAll.disabled = modelId.startsWith("claude-");
+  if (allowAll.disabled && pgSpecial.value === "allow_all") pgSpecial.value = "default";
   const special = pgSpecial.value;
   let counter;
   let countObj;
@@ -761,7 +760,7 @@ function updatePlayground() {
   try {
     const cost = JSON.parse(counter.costJson(JSON.stringify({ input: countObj.tokens })));
     mCost.textContent = formatUsdShort(cost.total_usd);
-    mCost.title = `Exact: $${cost.total_usd} (${cost.tier})`;
+    mCost.title = `At the bundled rate: $${cost.total_usd} (${cost.tier})`;
   } catch {
     mCost.textContent = "unpriced";
     mCost.title = "";
@@ -814,8 +813,8 @@ function updatePlayground() {
         span.tabIndex = i === 0 ? 0 : -1;
         const preview = formatted.text.replace(/\n/g, "\\n").replace(/\t/g, "\\t");
         const metaText = formatted.partial
-          ? `Token #${i + 1} \u00B7 partial UTF-8 bytes [${start}..${end}] (${end - start} B)`
-          : `Token #${i + 1} \u00B7 bytes [${start}..${end}] (${end - start} B)`;
+          ? `Token #${i + 1} \u00B7 partial UTF-8 bytes [${start}, ${end}) (${end - start} B)`
+          : `Token #${i + 1} \u00B7 bytes [${start}, ${end}) (${end - start} B)`;
         span.title = metaText;
         span.dataset.meta = metaText;
         span.setAttribute("aria-label", `${metaText}: ${preview}`);
@@ -825,7 +824,7 @@ function updatePlayground() {
         const more = document.createElement("div");
         more.className = "muted small spans-more";
         more.textContent = spanTruncated
-          ? `... showing first ${limit.toLocaleString()} exact spans from the initial ${spanInput.length.toLocaleString()} chars (${countObj.tokens.toLocaleString()} total tokens counted).`
+          ? `... showing first ${limit.toLocaleString()} exact spans from the initial ${spanInput.length.toLocaleString()} UTF-16 units (${countObj.tokens.toLocaleString()} total tokens counted).`
           : `... showing first ${maxRender.toLocaleString()} of ${spans.length.toLocaleString()} exact token spans.`;
         frag.append(more);
       }
@@ -841,7 +840,7 @@ function updatePlayground() {
         spansMeta.textContent = "DFA count-only backend (no byte spans)";
         const note = document.createElement("div");
         note.className = "muted";
-        note.textContent = `${modelId} uses Lexcount's reconstructed Claude DFA (${countObj.method}), which counts exact/estimated totals directly without exposing source byte spans. Switch to gpt-4o, gpt-5, or text-embedding-3-small to inspect live colored byte spans.`;
+        note.textContent = `${modelId} uses Lexcount's reconstructed Claude DFA (${countObj.method}), which estimates totals without exposing source byte spans. Switch to gpt-4o, gpt-5, or text-embedding-3-small to inspect live colored byte spans.`;
         pgSpans.append(note);
       } else if (isUnsupported) {
         spansMeta.textContent = "Span extraction unavailable";
@@ -859,8 +858,16 @@ function updatePlayground() {
     }
   }
 
-  // Multi-model comparison table (gated on large pastes to keep the UI thread responsive)
+  document.getElementById("cmp-note").hidden = special === "default";
+  updateComparison(byteLen);
+}
+
+// Changing the output budget or sort order must also invalidate a manual comparison.
+function updateComparison(byteLen) {
+  const text = pgInput.value;
+  if (!wasmMod || text.length > MAX_PLAYGROUND_CHARS) return;
   if (text.length > AUTO_COMPARE_MAX_CHARS) {
+    byteLen ??= utf8ByteLength(text);
     cmpTbody.textContent = "";
     const tr = document.createElement("tr");
     const td = document.createElement("td");
@@ -869,13 +876,13 @@ function updatePlayground() {
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "btn btn-secondary btn-sm";
-    btn.textContent = `Compare ${COMPARE_MODELS.length} models on this ${(byteLen / 1024).toFixed(0)} KB input`;
+    btn.textContent = `Compare ${COMPARE_MODELS.length} models on this ${(byteLen / 1024).toFixed(0)} KiB input`;
     btn.addEventListener("click", () => {
       btn.disabled = true;
       btn.textContent = "Comparing\u2026";
-      setTimeout(() => renderComparison(text), 16);
+      setTimeout(() => { if (btn.isConnected) renderComparison(text); }, 16);
     });
-    td.append("Auto-comparison paused for large input (>200K chars) to keep typing responsive. ", btn);
+    td.append("Auto-comparison paused for large input (>200K UTF-16 units) to keep typing responsive. ", btn);
     tr.append(td);
     cmpTbody.append(tr);
   } else {
@@ -926,7 +933,9 @@ function renderComparison(text) {
 
       const tdCtx = document.createElement("td");
       tdCtx.className = "num";
-      tdCtx.textContent = fmtCtxShort(r.context_window);
+      const fit = r.fits_context == null ? "unknown" : r.fits_context ? "fits" : "over limit";
+      tdCtx.textContent = `${fmtCtxShort(r.context_window)} / ${fit}`;
+      tdCtx.classList.toggle("context-overflow", r.fits_context === false);
 
       const tdUsd = document.createElement("td");
       tdUsd.className = "num";
@@ -959,15 +968,15 @@ run1MbBtn.addEventListener("click", () => {
       const modelId = pgModel.value;
       const counter = getCounter(modelId);
       const chunk =
-        "fn tokenize_stream(buf: &str) -> u64 {\n    // Zero-copy UTF-8 scanner with 32-byte halo stratified sampling.\n    let msg = \"日本語のテキストと Français & Español — offline multi-GB/s\";\n    (buf.len() + msg.len()) as u64\n}\n" +
+        "fn tokenize_stream(buf: &str) -> u64 {\n    // Zero-copy UTF-8 scanner with stratified sampling.\n    let msg = \"日本語のテキストと Français & Español — offline multi-GB/s\";\n    (buf.len() + msg.len()) as u64\n}\n" +
         "The quick brown fox jumps over the lazy dog while verifying exact token boundaries and confidence intervals.\n\n";
-      const repeats = Math.ceil((1024 * 1024) / chunk.length);
-      const doc = chunk.repeat(repeats);
-      const docBytes = textEncoder.encode(doc).length;
+      const docBytes = 1_000_000;
+      const chunkBytes = textEncoder.encode(chunk).length;
+      const doc = chunk.repeat(Math.floor(docBytes / chunkBytes)) + " ".repeat(docBytes % chunkBytes);
 
-      const tExact0 = performance.now();
-      const exactTokens = Number(counter.textTokens(doc));
-      const exactMs = Math.max(performance.now() - tExact0, 0.01);
+      const tFull0 = performance.now();
+      const fullTokens = Number(counter.textTokens(doc));
+      const fullMs = Math.max(performance.now() - tFull0, 0.01);
 
       let sampled = null;
       let sampIters = 0;
@@ -980,31 +989,31 @@ run1MbBtn.addEventListener("click", () => {
       }
       const sampMs = Math.max(sampTotalMs / Math.max(sampIters, 1), 0.01);
 
-      const errPct = exactTokens > 0 ? (Math.abs(sampled.tokens - exactTokens) / exactTokens) * 100 : 0;
-      const exactMbS = (docBytes / 1_000_000) / (exactMs / 1000);
+      const errPct = fullTokens > 0 ? (Math.abs(sampled.tokens - fullTokens) / fullTokens) * 100 : 0;
+      const fullMbS = (docBytes / 1_000_000) / (fullMs / 1000);
       const sampGbS = (docBytes / 1_000_000_000) / (sampMs / 1000);
-      const speedup = exactMs / sampMs;
+      const speedup = fullMs / sampMs;
 
       const kpis = [
         {
-          label: `Exact (${modelId})`,
-          val: `${exactMs.toFixed(2)} ms`,
-          sub: `${exactTokens.toLocaleString()} tok \u00B7 ${exactMbS.toFixed(0)} MB/s`,
+          label: `Full input (${modelId}, ${counter.quality()})`,
+          val: `${fullMs.toFixed(2)} ms`,
+          sub: `${fullTokens.toLocaleString()} tok \u00B7 ${fullMbS.toFixed(0)} MB/s`,
         },
         {
-          label: "32B-Halo Sampled",
+          label: sampled.exact_fallback ? "Full input fallback" : "Sampled estimate",
           val: `${sampMs.toFixed(2)} ms`,
           sub: `${sampled.tokens.toLocaleString()} tok \u00B7 ${sampGbS.toFixed(2)} GB/s`,
         },
         {
-          label: "Actual Error (95% CI)",
+          label: "Difference from full count",
           val: `${errPct.toFixed(2)}%`,
-          sub: `[${sampled.lower_bound_95.toLocaleString()}..${sampled.upper_bound_95.toLocaleString()}]`,
+          sub: sampled.exact_fallback ? "No sampling" : `Nominal 95% interval [${sampled.lower_bound_95.toLocaleString()}, ${sampled.upper_bound_95.toLocaleString()}]`,
         },
         {
-          label: "Browser Speedup",
-          val: `${speedup.toFixed(1)}\u00D7 faster`,
-          sub: `Scanned ${(sampled.sampled_bytes / 1024).toFixed(1)} KB (${((sampled.sampled_bytes / docBytes) * 100).toFixed(1)}%)`,
+          label: "Full / estimator time",
+          val: `${speedup.toFixed(2)}\u00D7`,
+          sub: sampled.exact_fallback ? "Entire input counted" : `Windows ${(sampled.sampled_bytes / 1024).toFixed(1)} KiB (${((sampled.sampled_bytes / docBytes) * 100).toFixed(1)}%)`,
         },
       ];
       bench1MbOut.textContent = "";
@@ -1095,19 +1104,15 @@ pgInput.addEventListener("input", () => {
   const text = pgInput.value;
   inputMeta.textContent =
     text.length <= 50_000
-      ? `${text.length.toLocaleString()} chars \u00B7 ${utf8ByteLength(text).toLocaleString()} UTF-8 bytes`
-      : `${text.length.toLocaleString()} chars \u00B7 counting...`;
+      ? `${text.length.toLocaleString()} UTF-16 units \u00B7 ${utf8ByteLength(text).toLocaleString()} UTF-8 bytes`
+      : `${text.length.toLocaleString()} UTF-16 units \u00B7 counting...`;
   clearTimeout(pgDebounce);
   pgDebounce = setTimeout(updatePlayground, 80);
 });
 pgModel.addEventListener("change", updatePlayground);
 pgSpecial.addEventListener("change", updatePlayground);
-cmpOutput.addEventListener("change", () => {
-  if (pgInput.value.length <= AUTO_COMPARE_MAX_CHARS) renderComparison(pgInput.value);
-});
-cmpSort.addEventListener("change", () => {
-  if (pgInput.value.length <= AUTO_COMPARE_MAX_CHARS) renderComparison(pgInput.value);
-});
+cmpOutput.addEventListener("change", () => updateComparison());
+cmpSort.addEventListener("change", () => updateComparison());
 
 async function initWasm(epoch = 0) {
   try {
@@ -1115,7 +1120,7 @@ async function initWasm(epoch = 0) {
     const mod = await import(url);
     await mod.default();
     wasmMod = mod;
-    wasmStatus.textContent = "WASM ready \u00B7 100% offline in browser";
+    wasmStatus.textContent = "WASM ready \u00B7 counting locally";
     wasmStatus.className = "status-pill status-ready";
     run1MbBtn.disabled = false;
   } catch (err) {
@@ -1125,7 +1130,9 @@ async function initWasm(epoch = 0) {
     pgSpans.textContent = `Build the WebAssembly bundle locally with:\n  cargo build --profile wasm-release --target wasm32-unknown-unknown --no-default-features --features wasm\n  wasm-bindgen target/wasm32-unknown-unknown/wasm-release/lexcount.wasm --target web --out-dir site/pkg\n\n(${err.message})`;
     return;
   }
-  updatePlayground();
+  // After a trap, wait for the next edit. Replaying the same input can
+  // repeatedly trap and import a fresh module every 50 ms.
+  if (epoch === 0) updatePlayground();
 }
 
 loadCatalog();

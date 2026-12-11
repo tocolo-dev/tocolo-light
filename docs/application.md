@@ -4,6 +4,8 @@
 
 Reuse a counter across calls. A pool deduplicates tokenizer engines for models that share the same digest, format, vocabulary and segmentation options (`CounterPool` uses an `RwLock` fast path and exposes `len()`, `is_empty()`, `preload()`, `evict()`, and `clear()` in Rust, mirrored via `lexcount_v2_pool_{len,preload,evict,clear}` across C, C++17, Python, Node/TS, Swift, Ruby, and Go). Pools belong to the application. Opening two pools with different cache directories isolates those caches. Failed opens can be retried after provisioning. Closing a pool releases its ownership of engines and existing counters keep working. A new pool observes changes to previously loaded files.
 
+The example below requires the pinned Ergo tokenizer. With the CLI installed, run `lexcount --cache ./tokenizers cache install Amazon-FMR/Ergo` once on a connected machine or import a previously prepared cache bundle. The counter itself never downloads missing files.
+
 ```python
 from lexcount import CounterPool
 
@@ -22,7 +24,7 @@ Use `Counter::count_request(&Request)` for a canonical, provider-agnostic reques
 | --- | --- | --- |
 | `chat` / `chat_detailed` | All OpenAI chat models (`gpt-4o*`, `gpt-4.1*`, `gpt-5*`, `gpt-6*`, `o1`/`o3`/`o4-mini`), Amazon Ergo, and open-weight chat families (Qwen/ChatML, DeepSeek, GLM, Mistral Tekken, Kimi, Gemma 4, LiquidAI LFM). Supports `system`/`developer`/`user`/`assistant`/`tool` roles, `tool_calls`, nested JSON Schema tools, `response_format`, and inline base64 images and audio (`wav`/`mp3`/`flac`/`ogg`/`opus`) | Exact on pinned Ergo checkpoints without tools/media; estimate elsewhere. Preserves exact OpenAI Cookbook totals (124, 101) and 24/24 Ergo fixtures |
 | `openai_responses` | OpenAI Responses API (`instructions`, string or item-list `input`, `function_call`/`function_call_output`, `tools`, `text.format`, inline images/files) | Uses measured single-user framing for plain-text inputs where available; estimate for multi-item/tool payloads |
-| `anthropic_messages` / `anthropic_messages_detailed` | All 20 Claude models (18 with measured single-user profiles): single-user, arbitrary multi-turn conversations, `system` (string or blocks), `tools`, `tool_use`/`tool_result`, `thinking`, base64 `image` and `document` (PDF) blocks | Estimate; matches 14/14 archived Haiku 4.5 receipts |
+| `anthropic_messages` / `anthropic_messages_detailed` | All 20 Claude models (18 with measured single-user profiles): single-user, arbitrary multi-turn conversations, `system` (string or blocks), `tools`, `tool_use`/`tool_result`, `thinking`, base64 `image` and `document` (PDF) blocks | Estimates matched 14 archived requests and five of six independent [holdout requests](../verification/ISSUES.md). The Haiku 4.5 assistant-prefill case ran three tokens high. |
 | `gemini_request` / `gemini_request_detailed` | All Google Gemini and Gemma models: `contents`, `systemInstruction`, `functionCall`/`functionResponse`, `tools`, `generationConfig.responseSchema`, and `inlineData` (images, PDFs, WAVs) | Estimate; matches 15/15 Google SDK fixtures across 16 Gemma-3-backed routes |
 
 The CLI accepts JSON on stdin or `--file` with `chat MODEL`, `responses MODEL`, `request MODEL`, `profile MODEL` (auto-detecting canonical, OpenAI Chat, Anthropic Messages, or Gemini JSON), `trim-request MODEL`, `anthropic-messages MODEL`, and `gemini-request MODEL`, plus `info MODEL`, `fits MODEL`, `truncate MODEL`, `chunk MODEL`, `estimate MODEL` (`--min-strata`, `--max-strata`, `--max-sample-fraction`), `token-spans MODEL`, `compare MODELS`, `batch-jsonl MODEL FILE` (`--override-model`, `--continue-on-error`), `cost MODEL --input N --output M` (or `--file usage.json --batch`), and `.gitignore`-aware parallel directory counting via `count-dir MODEL DIR` (`--exclude`, `--sampled`). Pass `-q`/`--raw` for bare scalar output in shell scripts, and configure the artifact cache via `--cache`, `LEXCOUNT_CACHE`, or the default OS cache directory.
@@ -35,14 +37,37 @@ All native language bindings link against the unified `lexcount_v2_*` C ABI ([bi
 
 - **C++17**: Header-only RAII wrapper at [bindings/cpp/lexcount.hpp](../bindings/cpp/lexcount.hpp) (`lexcount::Counter`, `StreamCounter`, `CounterPool`).
 - **Swift**: SwiftPM package at [bindings/swift/Package.swift](../bindings/swift/Package.swift) (`Counter`, `StreamCounter`, `CounterPool`).
-- **Ruby**: Zero-dependency stdlib `Fiddle` wrapper at [bindings/ruby/lib/lexcount.rb](../bindings/ruby/lib/lexcount.rb) (`Lexcount::Counter.open`, `StreamCounter`, `CounterPool`, `compare_text`).
+- **Ruby**: Ruby wrapper using the `fiddle` gem at [bindings/ruby/lib/lexcount.rb](../bindings/ruby/lib/lexcount.rb) (`Lexcount::Counter.open`, `StreamCounter`, `CounterPool`, `compare_text`).
 - **Go**: Idiomatic cgo module at [bindings/go/lexcount.go](../bindings/go/lexcount.go) (`github.com/lexcount/lexcount/bindings/go/v2`: `lexcount.Open`, `Counter`, `StreamCounter`, `CounterPool`).
 
 ## Budgeting and pricing
 
 `check_context(input_tokens, reserved_output)` checks known input, output and combined limits. The result reports each overflow and remaining combined capacity. An unknown combined window gives `fits: null` unless a known limit already fails. A caller-supplied limits object replaces the model snapshot. Supply the complete serialized request count when enforcing a request budget.
 
-`fits`, `truncate`, `chunks`, and `chunk_with` use the counter's raw-text method. `fits` short-circuits in O(1) for strictly byte-bounded BPE engines, and `truncate` probes incrementally while preserving the invariant `fits(s, b) => truncate(s, b) == s`. `chunk_with` adds `overlap_tokens` and `ChunkBoundary::{Token, Line, Paragraph, Sentence}` snapping, returning `{ text, start_byte, end_byte, tokens }`. For explicit control over special tokens inside literal user text (`<|endoftext|>`, `<|im_start|>`, `<bos>`), use `text_with_special(text, SpecialTokens::{Default, OrdinaryOnly, AllowAll})`. For ultra-high-bandwidth, low-energy estimation on large documents and multi-GB files on disk, use `estimate_sampled(text, SampleOptions)` or `estimate_file_sampled(path, SampleOptions)` (safe random-access `pread`/`seek_read` without loading the file into RAM; adaptive jittered stratified sampling with a 32-byte context halo / telescoping interior left-halo and Taylor-linearized successive-differences 95% confidence bounds `lower_bound_95`/`upper_bound_95`, reaching 83–337 GB/s on 16 MB at 0.01%–0.03% error and 142–311 GB/s on 512 MB disk files while falling back to exact on small inputs). For hard context admission, `check_context_sampled(text, reserved_output, limits, SampleOptions)` returns a definitive decision only from proven byte/output bounds or a full count of the selected method (marking `provisional: true` when the model itself is an estimate); callers accepting statistical sampling risk can opt into `check_context_sampled_provisional(...)` (or `provisional=True` / `--provisional-budget`). For live SSE streams, `counter.stream()` (and `Counter::stream_owned()` in Rust) returns an incremental `StreamCounter` (amortized O(N) on prose with flush seams; use `feed` / `feed_bytes` for O(1) lazy buffering with on-demand exact `tokens()` / `snapshot()` / `finish()` on unbroken seam-free runs) across Rust, Python, Node, C, C++17, Swift, Ruby, Go, and WASM that tracks incremental output deltas (including `push_bytes` / `feed_bytes` for split UTF-8 SSE frames, `reset()`, `estimate_cost_with_input()`, and `snapshot()` in Rust) and accrued output cost. Every `Count` reports a machine-readable `unit` (`tokens`, `audio_tokens`, `encoder_positions`, `codec_frames`, or `placeholders`), and `model_info` / `Model::capabilities()` exposes per-operation fidelity, measurement units, and pinned artifact/vision processor provenance (`data/vision_processors.json`). For OpenAI Responses payloads carrying `previous_response_id`/`conversation`/`prompt` or Gemini payloads carrying `cachedContent`, supply known server-side context via `openai_responses_with_prior` (`--prior-tokens`) or `gemini_request_detailed_with_cached` (`--cached-tokens`).
+### Raw text and chunking
+
+`fits`, `truncate`, `chunks` and `chunk_with` use the same raw-text method as the counter. On byte-bounded encodings a byte length within the budget proves that the text fits immediately. Otherwise the counter can examine a prefix or count the full input. A fitting string survives truncation unchanged. `chunk_with` supports overlap and `ChunkBoundary::{Token, Line, Paragraph, Sentence}` and returns `text`, `start_byte`, `end_byte` and `tokens` per chunk.
+
+`token_spans` returns half-open ranges in the original UTF-8 **bytes**. A token may cover part of a character. In Rust use `&text.as_bytes()[range]` for those bytes. Use `chunks` for valid text boundaries. A backend that cannot map tokens to the original input, for example after an NFC rewrite, can return `Error::Unsupported` even when it can count the string.
+
+To control how the tokenizer treats literals such as `<|endoftext|>`, call `text_with_special` with `SpecialTokens::Default`, `OrdinaryOnly` or `AllowAll`. A backend without registered special tokens can reject `AllowAll`.
+
+### Sampling and context limits
+
+`estimate_sampled(text, options)` and `estimate_file_sampled(path, options)` sample windows with surrounding context. The file method supports random access. Check `exact_fallback` to see whether the counter processed the entire input. Even a full pass on an estimated model retains estimate quality.
+
+`lower_bound_95` and `upper_bound_95` describe a nominal sampling interval. Repetition or a dense attachment can make the observed error larger than the target. Sampling cannot measure the gap between a local estimate and a hosted provider.
+
+- For a strict budget, use `check_context_sampled`. It needs a proven bound or the full local count. Inspect `context.fits` and `provisional` before admitting a request.
+- For a statistical decision, opt into `check_context_sampled_provisional` or the CLI's `count-dir --sampled --budget N --provisional-budget`.
+
+### Streaming and remote context
+
+Pass text deltas to `counter.stream()` after parsing the transport protocol. Use `push` for a running count, or `feed` to defer work until `tokens()`, `snapshot()` or `finish()`. Use `push_bytes` or `feed_bytes` when UTF-8 characters can span frames. Rust also exposes `stream_owned()`, `reset()` and `estimate_cost_with_input()`.
+
+For OpenAI Responses with `previous_response_id`, `conversation` or `prompt`, supply the known remote token count with `openai_responses_with_prior` (`--prior-tokens`). For Gemini `cachedContent` use `gemini_request_detailed_with_cached` (`--cached-tokens`). Lexcount cannot fetch remote history.
+
+### Batching and prices
 
 `BatchPlanner` accepts per-item token counts, a token cap, an item cap, and fixed per-batch overhead—plus `plan_with_costs` (`plan_batch_with_costs` in Python, `planBatchWithCosts` in Node, `planBatchWithCostsJson` in WASM) for an optional per-batch cost cap in trillionths of a dollar.
 
@@ -62,6 +87,8 @@ with Counter("gpt-4o") as model:
 Limits and pricing come from direct provider/ID matches in the same models.dev snapshot used to build this catalog. The price sheet records the source file's SHA-256. A missing rate or limit means the catalog has no reviewed value. [Prices](../data/pricing.json) · [Limits](../data/models.json)
 
 ## Media
+
+Read the `unit` alongside the numeric count. `tokens`, `audio_tokens`, `encoder_positions`, `codec_frames` and `placeholders` describe different quantities. Check `model_info` or `Model::capabilities()` for the model's operations, units and pinned processor metadata before budgeting or pricing them.
 
 Image headers (`image_bytes` / `image_file`), PDFs (`pdf_bytes` / `pdf_file`, with `scanned_warning` when selectable text is empty), WAV files (`wav_bytes` / `wav_file`), compressed audio containers (`audio_bytes` / `audio_file` probing WAV, FLAC, OGG/Opus, and MP3 headers with opt-in `allow_resample`), and video duration/FPS estimation (`video`) all run locally without decoding pixels or PCM samples. Vision formulas also include `GeminiTiled`, `QwenVl28`, `QwenVl32`, `Llama4Vision`, and `Gemma4`; PDF rules include `Claude`, `Gemini25`, `GeminiEmbedding`, and `OpenAi`.
 

@@ -209,7 +209,7 @@ fn readme_quickstarts_and_i18n_parity() {
         Usage,
     };
 
-    // Execute the exact README.md Rust quickstart verbatim so doc drift breaks compilation/tests.
+    // Exercise the Rust quickstart's API calls and expected outputs.
     let counter = Counter::new("gpt-4o", Options::default()).unwrap();
     assert_eq!(counter.text("hello world").unwrap().tokens, 2);
     assert_eq!(
@@ -268,7 +268,7 @@ fn readme_quickstarts_and_i18n_parity() {
         .unwrap();
     assert_eq!(cost.tier, "batch");
 
-    // Verify all 6 README translations stay synced on the 6-language switcher and fixed quickstarts.
+    // Keep the five translations in sync while allowing localized comments and examples.
     let readmes = [
         ("README.md", include_str!("../README.md")),
         (
@@ -280,7 +280,29 @@ fn readme_quickstarts_and_i18n_parity() {
         ("README.fr.md", include_str!("../docs/i18n/README.fr.md")),
         ("README.ko.md", include_str!("../docs/i18n/README.ko.md")),
     ];
+    fn shell_examples(body: &str) -> Vec<&str> {
+        let mut examples = Vec::new();
+        let mut in_shell = false;
+        for line in body.lines() {
+            if line.starts_with("```") {
+                in_shell = line == "```sh";
+            } else if in_shell {
+                let code = line.split_once(" #").map_or(line, |(code, _)| code).trim();
+                if !code.is_empty() && !code.starts_with('#') {
+                    examples.push(code);
+                }
+            }
+        }
+        examples
+    }
+    let expected_commands = shell_examples(readmes[0].1);
+    assert!(expected_commands.contains(&"lexcount cache prune --dry-run"));
     for (name, body) in readmes {
+        assert_eq!(
+            shell_examples(body),
+            expected_commands,
+            "{name} shell examples"
+        );
         assert!(
             body.contains("vec![0..5, 5..11]"),
             "{name} missing fixed Range<usize> token_spans quickstart"

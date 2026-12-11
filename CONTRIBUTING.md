@@ -14,7 +14,7 @@ Thank you for contributing to **Lexcount**! Please read [AGENTS.md](AGENTS.md) a
 
 - **Rust**: `1.91+` (`rust-version = "1.91"`) with `clippy`, `rustfmt`, and `wasm32-unknown-unknown`
 - **Python**: `3.11+` (for packaging scripts and Python native binding tests)
-- **Node.js**: `20+` (for Node/TS and WASM tests), plus optional `clang++` (C++17), `swift` (SwiftPM), `ruby` (stdlib `Fiddle`), and `go` (cgo) for native binding checks
+- **Node.js**: `20+` (for Node/TS and WASM tests), plus optional `clang++` (C++17), `swift` (SwiftPM), `ruby` (with the `fiddle` gem), and `go` (cgo) for native binding checks
 
 ## Development Setup
 
@@ -29,11 +29,20 @@ cargo clippy --locked --all-targets --features cli,ffi,parallel -- -D warnings
 RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps --features cli,ffi,parallel
 cargo test --locked --features cli,ffi,parallel
 
-# Run native & WebAssembly binding smoke checks
+# Build both WebAssembly variants and run native smoke checks on macOS or Linux
+cargo check --locked --target wasm32-unknown-unknown --no-default-features --features wasm
+cargo check --locked --target wasm32-unknown-unknown --no-default-features --features wasm-slim
 cargo build --release --locked --features ffi,parallel --lib
-PYTHONPATH=bindings/python LEXCOUNT_LIBRARY=$PWD/target/release/liblexcount.dylib python3 tests/native_python.py
-LEXCOUNT_LIBRARY=$PWD/target/release/liblexcount.dylib ruby tests/native_ruby.rb
+case "$(uname -s)" in
+    Darwin) ext=dylib ;;
+    Linux) ext=so ;;
+esac
+export LEXCOUNT_LIBRARY="$PWD/target/release/liblexcount.$ext"
+PYTHONPATH=bindings/python python3 tests/native_python.py
+ruby tests/native_ruby.rb
 ```
+
+For the local contract, parity and package tests, see the [verification guide](verification/README.md). The verification driver uses Python 3.13+ and uv.
 
 For catalog updates, regenerate `data/models.json`, `data/pricing.json`, `docs/models.md`, and `site/data.json` using the commands in [AGENTS.md](AGENTS.md#5-adding-a-new-model-or-capability).
 

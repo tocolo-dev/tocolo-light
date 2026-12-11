@@ -1,13 +1,13 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 386" width="860" height="386" role="img" aria-label="Lexcount Dual-Path Architecture" aria-describedby="desc-arch-light">
   <title>Lexcount Dual-Path Architecture</title>
-  <desc id="desc-arch-light">Diagram showing Lexcount&#x27;s pure-Rust core routing raw text, structured API requests, multimodal assets, and multi-GB files through Path 1 (0.8-6.9 GB/s exact engines across 455 models) or Path 2 (83-337 GB/s &lt;1% stratified sampling) into counts, spans, chunking, profiling, and cost outputs across 10 language targets.</desc>
+  <desc id="desc-arch-light">Diagram showing Lexcount&#x27;s pure-Rust core routing raw text, structured API requests, multimodal assets, and multi-GB files through Path 1 (full counts for 455 model identifiers, including estimates) or Path 2 (stratified sampling for large inputs) into counts, spans, chunking, profiling, and cost outputs across 10 language targets.</desc>
   <defs>
     <marker id="arrow-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#0969da"/></marker>
     <marker id="arrow-teal" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#0a6c55"/></marker>
   </defs>
   <rect x="0.5" y="0.5" width="859" height="385" rx="12" fill="#ffffff" stroke="#d0d7de"/>
   <text x="20" y="32" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="15.5" font-weight="700" fill="#1f2328">Lexcount Architecture — Two Specialized Paths, One Pure-Rust Core</text>
-  <text x="20" y="51" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" fill="#59636e">Offline token counting, UTF-8 byte spans, request budgeting, and cost estimation across 455 open &amp; closed models (zero network calls)</text>
+  <text x="20" y="51" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" fill="#59636e">Offline token counting, UTF-8 byte spans, request budgeting, and cost estimation across 455 catalog identifiers</text>
   <rect x="20" y="70" width="178" height="224" rx="10" fill="#f6f8fa" stroke="#d0d7de"/>
   <text x="32" y="92" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.5" font-weight="700" letter-spacing="0.6" fill="#59636e">INPUTS</text>
   <rect x="30" y="104" width="158" height="37" rx="6" fill="#ffffff" stroke="#d0d7de"/>
@@ -27,27 +27,27 @@
   <rect x="230" y="70" width="386" height="108" rx="10" fill="#ddf4ff" stroke="#54aeff" stroke-width="1.5"/>
   <rect x="242" y="82" width="54" height="18" rx="4" fill="#0969da"/>
   <text x="269" y="94.5" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9" font-weight="700" fill="#ffffff">PATH 1</text>
-  <text x="304" y="95" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12.5" font-weight="700" fill="#1f2328">Exact &amp; Model-Aware Core</text>
-  <text x="604" y="95" text-anchor="end" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="10.5" font-weight="700" fill="#0969da">0.8–6.9 GB/s</text>
-  <text x="242" y="115.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.8" fill="#1f2328">• 100% pure-Rust engines (16 families, 0 CMake): BPE, Metaspace, WordPiece,</text>
+  <text x="304" y="95" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12.5" font-weight="700" fill="#1f2328">Local tokenizer</text>
+  <text x="604" y="95" text-anchor="end" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="10.5" font-weight="700" fill="#0969da">Full input</text>
+  <text x="242" y="115.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.8" fill="#1f2328">• Rust engines include BPE, Metaspace, WordPiece,</text>
   <text x="249" y="129.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.8" fill="#1f2328">Unigram Viterbi, SentencePiece, Tekken, Claude DFA, Gemini 4, Grok, Inkling</text>
   <text x="242" y="144.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.8" fill="#1f2328">• Explicit Quality (exact / formula / estimate) &amp; SHA-256 pinned artifacts</text>
-  <text x="242" y="158.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.8" fill="#1f2328">• Core-adaptive intra-doc parallelism + incremental streaming &amp; exact spans</text>
+  <text x="242" y="158.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.8" fill="#1f2328">• Parallelism, incremental streaming and byte spans on supported engines</text>
   <rect x="230" y="190" width="386" height="104" rx="10" fill="#dafbe1" stroke="#4ac26b" stroke-width="1.5"/>
   <rect x="242" y="202" width="54" height="18" rx="4" fill="#0a6c55"/>
   <text x="269" y="214.5" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9" font-weight="700" fill="#ffffff">PATH 2</text>
-  <text x="304" y="215" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12.5" font-weight="700" fill="#1f2328">&lt;1% Stratified Sampling Core</text>
-  <text x="604" y="215" text-anchor="end" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="10.5" font-weight="700" fill="#0a6c55">83–337 GB/s</text>
-  <text x="242" y="235.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.8" fill="#1f2328">• Jittered binary-tree stratified windows + 32-byte context halo (all engines)</text>
-  <text x="242" y="249.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.8" fill="#1f2328">• estimate_file_sampled reads multi-GB disk files via pread (~1 MB RAM)</text>
-  <text x="242" y="264.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.8" fill="#1f2328">• Calibrated 95% confidence bounds (lower_bound_95 / upper_bound_95)</text>
-  <text x="242" y="278.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.8" fill="#1f2328">• Hard budget gates prove bounds or escalate; opt-in provisional risk mode</text>
+  <text x="304" y="215" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12.5" font-weight="700" fill="#1f2328">Stratified sampling</text>
+  <text x="604" y="215" text-anchor="end" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="10.5" font-weight="700" fill="#0a6c55">Sampled input</text>
+  <text x="242" y="235.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.8" fill="#1f2328">• Sample text windows with surrounding context</text>
+  <text x="242" y="249.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.8" fill="#1f2328">• Read selected file regions with estimate_file_sampled</text>
+  <text x="242" y="264.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.8" fill="#1f2328">• Nominal 95% sampling intervals can miss local variation</text>
+  <text x="242" y="278.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.8" fill="#1f2328">• Default budget checks use proven bounds or count the full input</text>
   <path d="M 616 126 C 632 126, 630 140, 644 140" fill="none" stroke="#0969da" stroke-width="2" marker-end="url(#arrow-blue)"/>
   <path d="M 616 242 C 632 242, 630 232, 644 232" fill="none" stroke="#0a6c55" stroke-width="2" marker-end="url(#arrow-teal)"/>
   <rect x="648" y="70" width="192" height="224" rx="10" fill="#f6f8fa" stroke="#d0d7de"/>
   <text x="660" y="92" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.5" font-weight="700" letter-spacing="0.6" fill="#59636e">OUTPUTS &amp; PLANNING</text>
   <rect x="658" y="104" width="172" height="37" rx="6" fill="#ffffff" stroke="#d0d7de"/>
-  <text x="666" y="119" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.5" font-weight="600" fill="#1f2328">Counts, Spans &amp; CI95</text>
+  <text x="666" y="119" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.5" font-weight="600" fill="#1f2328">Counts, spans &amp; intervals</text>
   <text x="666" y="133" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="8.6" fill="#59636e">text · token_spans · estimate</text>
   <rect x="658" y="149" width="172" height="37" rx="6" fill="#ffffff" stroke="#d0d7de"/>
   <text x="666" y="164" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.5" font-weight="600" fill="#1f2328">Chunking &amp; Trimming</text>
@@ -59,7 +59,7 @@
   <text x="666" y="254" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.5" font-weight="600" fill="#1f2328">Offline Cost Analysis</text>
   <text x="666" y="268" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="8.6" fill="#59636e">PriceSheet · tiered &amp; batch</text>
   <rect x="20" y="310" width="820" height="56" rx="10" fill="#fbefff" stroke="#c297ff"/>
-  <text x="34" y="330" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10" font-weight="700" letter-spacing="0.5" fill="#8250df">ONE COMPILED CORE · 10 TARGETS (VERSIONED C ABI lexcount_v2_* + WEBASSEMBLY)</text>
+  <text x="34" y="330" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10" font-weight="700" letter-spacing="0.5" fill="#8250df">ONE RUST CORE · 10 TARGETS (VERSIONED C ABI lexcount_v2_* + WEBASSEMBLY)</text>
   <rect x="34" y="338" width="56" height="20" rx="10" fill="#ffffff" stroke="#c297ff"/>
   <text x="62.0" y="351.5" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10" font-weight="600" fill="#1f2328">Rust</text>
   <rect x="98" y="338" width="65" height="20" rx="10" fill="#ffffff" stroke="#c297ff"/>

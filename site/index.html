@@ -6,10 +6,10 @@
   <meta name="referrer" content="no-referrer" />
   <meta name="color-scheme" content="dark light" />
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'" />
-  <title>Lexcount — Offline, Model-Aware Token Counting at Multi-GB/s</title>
-  <meta name="description" content="MIT-licensed pure-Rust library for offline token counting, exact UTF-8 byte spans, request profiling, budgeting, and cost estimation across 10 targets and 455 models." />
-  <meta property="og:title" content="Lexcount — Offline, Model-Aware Token Counting at Multi-GB/s" />
-  <meta property="og:description" content="MIT-licensed pure-Rust library for offline token counting, exact UTF-8 byte spans, request profiling, budgeting, and cost estimation across 10 targets and 455 models." />
+  <title>Lexcount — Local Token Counting and Estimation</title>
+  <meta name="description" content="MIT-licensed pure-Rust library for offline token counting, exact UTF-8 byte spans, request profiling, budgeting, and cost estimation across 10 targets." />
+  <meta property="og:title" content="Lexcount — Local Token Counting and Estimation" />
+  <meta property="og:description" content="MIT-licensed pure-Rust library for offline token counting, exact UTF-8 byte spans, request profiling, budgeting, and cost estimation across 10 targets." />
   <meta property="og:type" content="website" />
   <meta name="twitter:card" content="summary" />
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28'%3E%3Crect width='28' height='28' rx='7' fill='%230b0e14'/%3E%3Cpath d='M8 8h4v12h8' fill='none' stroke='%2338bdf8' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='19' cy='10' r='2.4' fill='%2334d399'/%3E%3C/svg%3E" />
@@ -37,7 +37,7 @@
       </nav>
       <div class="header-actions">
         <span class="offline-pill" title="Counting runs 100% locally in WebAssembly with zero network calls">
-          <span class="dot"></span> 0 network calls
+          <span class="dot"></span> Local counting
         </span>
         <button id="theme-toggle" class="icon-btn" type="button" aria-label="Toggle light and dark theme" aria-pressed="false" title="Toggle theme">
           <span id="theme-icon" aria-hidden="true">&#9728;</span>
@@ -55,15 +55,15 @@
           <span class="badge badge-estimate">estimate</span>
           <span class="eyebrow-text">Pure Rust &middot; Zero CMake &middot; MIT Licensed</span>
         </div>
-        <h1>Offline, model-aware token counting at multi&#8209;GB/s.</h1>
+        <h1>Count tokens locally before you send a request.</h1>
         <p class="hero-lead">
-          One compiled Rust core shared across <strong>Rust, Python, Node.js / TypeScript, C, C++17, Swift, Ruby, Go, WebAssembly, and CLI</strong>.
-          Exact UTF-8 byte spans, structured request profiling, multimodal sizing, exact integer pricing, and confidence-bounded &lt;1% sampling &mdash; with zero network calls or API keys.
+          Use the same Rust core from <strong>Rust, Python, Node.js / TypeScript, C, C++17, Swift, Ruby, Go, WebAssembly, and CLI</strong>.
+          Check context limits, compare prices and estimate large inputs without an API key. Some models require a separate tokenizer download during setup.
         </p>
         <div class="hero-cta">
           <a href="#playground" class="btn btn-primary">Try Live WASM Playground</a>
           <a href="#quickstart" class="btn btn-secondary">10-Target Quickstart</a>
-          <a href="#models" class="btn btn-ghost" id="hero-models-cta">Explore 455 Models</a>
+          <a href="#models" class="btn btn-ghost" id="hero-models-cta">Explore 455 Model IDs</a>
         </div>
 
         <div class="stat-grid" aria-label="Catalog summary">
@@ -79,8 +79,8 @@
           </div>
           <div class="stat-card">
             <div class="stat-val">0.8&ndash;6.9 GB/s</div>
-            <div class="stat-label">Exact Throughput</div>
-            <div class="stat-sub">Up to 337 GB/s RAM &middot; 311 GB/s disk <code>pread</code> sampling</div>
+            <div class="stat-label">Full-input throughput</div>
+            <div class="stat-sub">16 MB repeated ASCII &middot; 18-core Apple Silicon</div>
           </div>
           <div class="stat-card">
             <div class="stat-val" id="stat-priced">247</div>
@@ -97,7 +97,7 @@
           <div>
             <h2>Live Offline WebAssembly Playground</h2>
             <p class="section-sub">
-              Runs the real compiled <code>lexcount_bg.wasm</code> tokenizer directly in your browser tab &mdash; nothing you type ever leaves your device.
+              After the page loads, Lexcount processes your text in this tab. This demo counts raw text without chat formatting.
             </p>
           </div>
           <div id="wasm-status" class="status-pill status-loading" aria-live="polite">Loading WebAssembly core&hellip;</div>
@@ -134,7 +134,7 @@
           </div>
 
           <div class="metrics-strip">
-            <div class="metric">
+            <div class="metric" role="status" aria-atomic="true">
               <span class="metric-label">Tokens</span>
               <span class="metric-value" id="m-tokens">&mdash;</span>
             </div>
@@ -163,15 +163,16 @@
             <div class="pane">
               <div class="pane-head">
                 <label for="pg-input">Input Text</label>
-                <span class="pane-meta" id="input-meta">0 chars &middot; 0 UTF-8 bytes</span>
+                <span class="pane-meta" id="input-meta">0 UTF-16 units &middot; 0 UTF-8 bytes</span>
               </div>
-              <textarea id="pg-input" spellcheck="false" rows="10">fn count_tokens(input: &amp;str) -&gt; u64 {
-    // Offline UTF-8 tokenization across Rust, Python, Node, and WASM.
-    let label = "Lexcount: 日本語 &amp; Français 🚀";
-    input.len() as u64 + label.len() as u64
-}
+              <textarea id="pg-input" spellcheck="false" rows="10">use lexcount::{Counter, Options};
 
-Hello world! Token boundaries match exact UTF-8 byte spans.</textarea>
+fn main() -&gt; Result&lt;(), lexcount::Error&gt; {
+    let counter = Counter::new("gpt-4o", Options::default())?;
+    let input = "Hello world! 日本語 &amp; Français 🚀";
+    println!("{} tokens", counter.text_tokens(input)?);
+    Ok(())
+}</textarea>
             </div>
             <div class="pane">
               <div class="pane-head">
@@ -184,7 +185,7 @@ Hello world! Token boundaries match exact UTF-8 byte spans.</textarea>
 
           <div class="subpanel">
             <div class="subpanel-head">
-              <h3 id="cmp-heading">Multi-Model Cost &amp; Fit Comparison (Live WASM)</h3>
+              <h3 id="cmp-heading">Cost and context fit</h3>
               <div class="compare-controls">
                 <label class="inline-field">
                   Assumed output tokens
@@ -200,6 +201,7 @@ Hello world! Token boundaries match exact UTF-8 byte spans.</textarea>
                 </label>
               </div>
             </div>
+            <p class="muted small" id="cmp-note" hidden>The comparison uses each model’s default special-token handling. Your selected mode applies only to the counter above.</p>
             <div class="table-wrap" tabindex="0" role="region" aria-labelledby="cmp-heading">
               <table class="data-table" id="cmp-table" aria-labelledby="cmp-heading">
                 <thead>
@@ -209,7 +211,7 @@ Hello world! Token boundaries match exact UTF-8 byte spans.</textarea>
                     <th scope="col" class="num">Input Tokens</th>
                     <th scope="col">Quality</th>
                     <th scope="col">Method</th>
-                    <th scope="col" class="num">Context</th>
+                    <th scope="col" class="num">Window / fit</th>
                     <th scope="col" class="num">Est. Total USD</th>
                   </tr>
                 </thead>
@@ -223,9 +225,9 @@ Hello world! Token boundaries match exact UTF-8 byte spans.</textarea>
           <div class="subpanel bench-live">
             <div class="subpanel-head">
               <div>
-                <h3>Live 1 MB Browser Benchmark: Exact vs. 32B-Halo Stratified Sampling</h3>
+                <h3>1 MB benchmark in this browser</h3>
                 <p class="muted small">
-                  Generates a 1 MB mixed Rust + English + CJK + French document in memory and runs both <code>textTokens()</code> and <code>estimateSampledJson()</code> in single-threaded WebAssembly.
+                  Compare <code>textTokens()</code> and <code>estimateSampledJson()</code> on repeated multilingual text using the selected model and default special tokens. Error is relative to the full local count. The nominal 95% interval reflects sampling uncertainty only.
                 </p>
               </div>
               <button id="run-1mb-btn" type="button" class="btn btn-primary" disabled>Run 1 MB WASM Benchmark</button>
@@ -240,7 +242,7 @@ Hello world! Token boundaries match exact UTF-8 byte spans.</textarea>
       <div class="container">
         <div class="section-head">
           <div>
-            <h2>Dual-Path Throughput &amp; Epistemic Honesty</h2>
+            <h2>Native benchmarks and accuracy</h2>
             <p class="section-sub">
               Measured on 18-core Apple Silicon (<code>--release --features parallel</code>, decimal GB/s). Reproduce bundled models via <code>LEXCOUNT_BENCH_EXTENDED=1 cargo run --release --features parallel --example bench_suite</code> (add <code>LEXCOUNT_TEST_CACHE=/path/to/cache</code> for pinned open-weight checkpoints).
             </p>
@@ -249,13 +251,13 @@ Hello world! Token boundaries match exact UTF-8 byte spans.</textarea>
 
         <div class="two-col">
           <div class="panel">
-            <h3>Exact Counting (16 MB ASCII Document)</h3>
-            <p class="muted small">Core-adaptive intra-document parallelism across symmetric and asymmetric cores.</p>
+            <h3>Full input (16 MB ASCII)</h3>
+            <p class="muted small">Each run processes the entire document of repeated prose and code. Some models, including Claude and Gemini, use estimators.</p>
             <div class="bar-list" id="chart-exact"></div>
           </div>
           <div class="panel">
             <h3>512 MB Disk Sampling (<code>estimate_file_sampled</code>)</h3>
-            <p class="muted small">Safe random-access <code>pread</code> / <code>seek_read</code> with 32-byte halo &amp; ~1 MB RAM (CI95 &le; 1%; 0.01%&ndash;0.03% err on 16 MB RAM, 0.21%&ndash;0.47% on 5.09 MB repo corpus).</p>
+            <p class="muted small">Effective throughput divides total file size by elapsed time. The sampler reads only parts of the file. On a separate 5.09 MB source corpus, errors ranged from 0.21% to 0.47% against full local counts.</p>
             <div class="bar-list" id="chart-sampled"></div>
           </div>
         </div>
@@ -263,18 +265,18 @@ Hello world! Token boundaries match exact UTF-8 byte spans.</textarea>
         <div class="honesty-grid">
           <div class="panel honesty-card">
             <span class="badge badge-exact">exact</span>
-            <h3>Verified Exact Tokenizers</h3>
-            <p class="muted">Bundled OpenAI <code>o200k_base</code> / <code>cl100k_base</code> (39 IDs) and 190 pinned open-weight checkpoint models backed by SHA-256-verified artifacts. Setting <code>exact_text: true</code> enforces this guarantee and rejects proxies, hosted-route estimates, or snapshot fallbacks.</p>
+            <h3>Exact raw text</h3>
+            <p class="muted">Set <code>exact_text: true</code> to require an exact local encoding, such as the bundled <code>o200k_base</code> or a verified checkpoint tokenizer. Provider formatting can still change the billed count.</p>
           </div>
           <div class="panel honesty-card">
             <span class="badge badge-formula">formula</span>
-            <h3>Deterministic Multimodal Rules</h3>
-            <p class="muted">Published provider image-tiling, audio-frame, and PDF visual-allowance formulas probed straight from headers without decoding pixels or PCM waveforms.</p>
+            <h3>Media rules</h3>
+            <p class="muted">Documented formulas use media properties such as image dimensions and audio duration. Check the result unit before combining counts.</p>
           </div>
           <div class="panel honesty-card">
             <span class="badge badge-estimate">estimate</span>
-            <h3>Honest Closed-Model &amp; Sampled Estimates</h3>
-            <p class="muted">Reconstructed DFAs (Claude), dated-snapshot fallbacks, and confidence-bounded stratified sampling (<code>lower_bound_95</code>..<code>upper_bound_95</code>) are always labeled explicitly.</p>
+            <h3>Model and sampling estimates</h3>
+            <p class="muted">Claude counts use a reconstructed tokenizer. Sampling adds uncertainty even for exact tokenizers. The 1% target is a stopping criterion and actual errors can be larger.</p>
           </div>
         </div>
       </div>
@@ -286,7 +288,7 @@ Hello world! Token boundaries match exact UTF-8 byte spans.</textarea>
           <div>
             <h2 id="models-heading">Searchable Model &amp; Pricing Explorer</h2>
             <p class="section-sub">
-              Generated directly from <code>data/models.json</code>, <code>data/pricing.json</code>, and <code>data/artifacts.json</code>.
+              Base rates per million tokens come from the bundled pricing snapshot. A dash in a price column means the rate is unknown. Models marked “tiered” can cost more for long requests.
             </p>
           </div>
           <div id="catalog-count" class="muted small" aria-live="polite">Loading catalog&hellip;</div>
@@ -338,7 +340,7 @@ Hello world! Token boundaries match exact UTF-8 byte spans.</textarea>
         <div class="section-head">
           <div>
             <h2>10-Target Quickstart</h2>
-            <p class="section-sub">Every native binding links against the same versioned C ABI (<code>lexcount_v2_*</code>); WebAssembly runs pure Rust with zero JS dependencies.</p>
+            <p class="section-sub">For native bindings, build the shared library with <code>cargo build --release --locked --features ffi,parallel --lib</code>. Python and Node packages can include the library.</p>
           </div>
         </div>
 

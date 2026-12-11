@@ -5,11 +5,11 @@
 ![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)
 ![Pure Rust · Zero CMake](https://img.shields.io/badge/build-pure%20Rust%20%C2%B7%200%20CMake-orange.svg)
 ![MSRV: 1.91+](https://img.shields.io/badge/MSRV-1.91%2B-informational.svg)
-![Catalog: 455 Models · 185 Artifacts](https://img.shields.io/badge/catalog-455%20models%20%C2%B7%20185%20artifacts-2ea44f.svg)
+![Catalog: 455 IDs · 185 Pins](https://img.shields.io/badge/catalog-455%20IDs%20%C2%B7%20185%20pins-2ea44f.svg)
 ![Targets: 10 Targets · Native + WASM + CLI](https://img.shields.io/badge/targets-10%20targets%20%C2%B7%20native%20%2B%20WASM%20%2B%20CLI-8250df.svg)
 ![Network: Zero on Counting Path](https://img.shields.io/badge/runtime%20network-0%20calls-0e8a6d.svg)
 
-**Lexcount** es una biblioteca en Rust puro bajo licencia MIT para **conteo de tokens sin conexión y consciente del modelo, extracción exacta de rangos de bytes UTF-8, presupuestación de solicitudes API estructuradas, perfilado de prompts, cálculo multimodal y estimación de costos** en **455 modelos abiertos y cerrados**. Rust, Python, Node.js, TypeScript, C, C++17, Swift, Ruby, Go y WebAssembly comparten exactamente el mismo núcleo de conteo compilado—realizando **cero llamadas de red** en la ruta de conteo y sin requerir claves API, CMake, toolchains de C++ ni pesos de modelos.
+**Lexcount** cuenta tokens, comprueba los límites de contexto y estima costos en tu equipo. La biblioteca y la CLI usan el mismo núcleo en Rust. El conteo funciona sin conexión, claves de API ni pesos del modelo. Algunos modelos requieren instalar por separado un archivo del tokenizador.
 
 <p align="center">
   <picture>
@@ -21,33 +21,22 @@
 
 > **Navegación rápida**: [Catálogo de modelos](../models.md) · [Precisión y cobertura](../coverage.md) · [Guía de funciones](../application.md) · [Arquitectura](../architecture.md) · [Para agentes de IA (`llms.txt`)](../../llms.txt) · [Guía de colaboradores y agentes (`AGENTS.md`)](../../AGENTS.md)
 
-## ¿Por qué Lexcount? (Y en qué se diferencia de los tokenizadores)
+## Cómo elegir el método de conteo
 
-La mayoría de las bibliotecas de tokenización (`tiktoken`, Hugging Face `tokenizers`, `gigatoken`) están diseñadas para **codificar texto en IDs de tokens `Vec<u32>` para inferencia o entrenamiento de modelos**, lo que obliga a los desarrolladores de aplicaciones a combinar bibliotecas separadas para modelos cerrados (Claude, Gemini, Grok), plantillas de chat/herramientas, imágenes/audio/PDF, verificación de ventanas de contexto y cálculo de facturación.
+Para texto sin formato, consulta los campos `quality` y `method` de `text()`. El catálogo incluye alias y modelos alojados que comparten tokenizadores. Con `exact_text: true` se rechazan las estimaciones del texto sin formato. La estructura de la solicitud y el contenido multimedia aún pueden requerir estimaciones.
 
-Lexcount está diseñado específicamente para la **capa previa de conteo, presupuestación y análisis de costos**, y expone **dos vías de conteo complementarias** en un solo núcleo sin red:
+`exact` mide el texto con la codificación local seleccionada. `formula` aplica una regla documentada, como el cálculo de parches de imagen. `estimate` indica una aproximación, por ejemplo con un tokenizador reconstruido o sustituto. El proveedor puede facturar una cantidad distinta incluso si el conteo del texto es exacto.
 
-- **Vía 1 — Núcleo exacto y consciente del modelo (`0.8–6.9 GB/s`)**: Para prompts, solicitudes API, turnos de chat, fragmentación RAG, rangos UTF-8 exactos `token_spans`, deltas SSE en streaming y conciliación de costos. Evita asignar `Vec<u32>` y ejecuta 16 familias de tokenizadores en Rust puro con `quality` explícita (`exact`, `formula` o `estimate`).
-- **Vía 2 — Núcleo de muestreo estratificado `<1%` (`83–337 GB/s` RAM · `142–311 GB/s` Disco)**: Para documentos de varios megabytes, repositorios de código y archivos de varios GB en disco (`pread` / `seek_read` en ~1 MB de RAM). Usa muestreo de árbol binario con jitter + un halo contextual de 32 bytes para devolver intervalos de confianza calibrados del 95%. Para controles estrictos de admisión, `check_context_sampled` solo cortocircuita sobre cotas matemáticamente probadas y escala a la Vía 1 en el resto de casos (con `provisional: true` en modelos estimados); quienes acepten riesgo estadístico pueden optar por `check_context_sampled_provisional` / `--provisional-budget`.
-
-| Capacidad | **Lexcount** | `tiktoken` | HF `tokenizers` | `gigatoken` |
-| :--- | :---: | :---: | :---: | :---: |
-| **Enfoque principal** | Conteo, rangos, presupuesto y tarifas | Codificación de IDs OpenAI | Codificación general de IDs | Codificación BPE de alta velocidad |
-| **Modelos cerrados + abiertos** (OpenAI, Claude, Gemini, Grok, Qwen, Llama, Mistral, Gemma, DeepSeek…) | **455 modelos / 16 motores** | Solo OpenAI BPE | Solo `tokenizer.json` abiertos | Solo vocabularios BPE |
-| **Solicitudes estructuradas, herramientas, caché de prompts y multimodal** (imagen/audio/PDF/video) | **Integrado** | No | No | No |
-| **Tarifas sin conexión, perfilado de prompts, fragmentación, recorte y streaming** | **Integrado** | No | No | No |
-| **Muestreo `<1%` submilisegundo + conteo en disco `pread` (~1 MB RAM)** | **Integrado (todos los motores)** | No | No | No |
-| **Rust puro · 0 CMake · 10 destinos + WASM en navegador** | **Sí** | Rust/Python | Rust/Python/Node | Rust/Python |
-| **`encode()` / `decode()` de IDs de vocabulario** | No *(por diseño)* | Sí | Sí | Sí |
+- **Entrada completa.** Usa `text()` para una cadena o `count_request()` para una solicitud estructurada. Con la codificación incluida para `gpt-4o`, `hello world` ocupa dos tokens antes de añadir el formato del chat. Lexcount devuelve conteos y, si el método lo permite, rangos de bytes. Para obtener los identificadores del vocabulario, usa un codificador como `tiktoken` o `tokenizers` de Hugging Face.
+- **Archivos grandes.** `estimate_sampled()` y `estimate_file_sampled()` examinan fragmentos de la entrada. El objetivo predeterminado del 1 % orienta el muestreo. El error real puede ser mayor, sobre todo si un fragmento corto concentra muchos tokens. Para comprobar un límite, usa `check_context_sampled()` y consulta `provisional`. Usa `check_context_sampled_provisional()` o `count-dir --provisional-budget` solo si puedes aceptar decisiones estadísticas.
 
 El catálogo integrado (**instantánea de diciembre de 2026**: `models.dev` + revisiones de origen fijadas con SHA-256) cubre **455 identificadores de modelos** y **185 artefactos de tokenizador fijados** de OpenAI, Anthropic, Google, Qwen/Alibaba, Mistral, DeepSeek, Kimi/Moonshot, GLM/Z.ai, MiniMax, Cohere, Amazon Bedrock/Ergo, xAI, Meta, NVIDIA, LiquidAI, IBM Granite, AllenAI, Baidu, Tencent, StepFun, Reflection, InclusionAI y checkpoints de voz/embeddings—incluyendo **155 perfiles de imagen, 98 de audio, 73 de PDF, 120 plantillas de chat verificadas y 247 modelos con tarifas (42 con tramos de contexto largo)**.
 
 ## Capacidades principales
 
-- **Motores nativos 100% en Rust puro y control de tokens especiales**: Compilación por defecto sin CMake que cubre `o200k_base`/`cl100k_base` integrados, Hugging Face `tokenizer.json` en Rust puro (ByteLevel BPE, Metaspace BPE, WordPiece y Unigram en los 160 artefactos `tokenizer.json` fijados con 100% de paridad verificada), SentencePiece en Rust puro, Tekken/tiktoken BPE, DFA reconstruido de Claude, Gemini 4, Grok, Kimi, DashScope e Inkling H200K—además de `Counter::from_tokenizer_bytes` para tokenizadores privados y control explícito `SpecialTokens::{Default, OrdinaryOnly, AllowAll}` (`text_with_special`).
-- **Doble vía de rendimiento (exacto multi-GB/s + muestreo universal con halo de 32 B y muestreo en disco `pread`)**: El conteo exacto escala en núcleos simétricos y asimétricos (**0.8–6.9 GB/s** en entradas de 16 MB; **2.5×–42× más rápido** en 1 núcleo y **30×–286× más rápido** en 18 núcleos frente a `encode_fast` monohilo de Hugging Face `tokenizers`, y **4×–26× más rápido** en multinúcleo frente a `encode_batch_fast` multihilo en lotes de 1,024 documentos). Para textos enormes y archivos de varios GB en disco, `estimate_sampled` y `estimate_file_sampled` alcanzan **83–337 GB/s** en 16 MB de RAM (**0.01%–0.03% de error real**, leyendo 32 KB) y **142–311 GB/s** directamente en archivos heterogéneos de 512 MB en disco (~1 MB RAM).
+- La compilación predeterminada de Rust incluye `o200k_base` y `cl100k_base` y admite las 160 entradas de `tokenizer.json` fijadas sin necesidad de CMake. Carga tokenizadores privados con `Counter::from_tokenizer_bytes` y elige cómo tratar los marcadores registrados con `text_with_special`.
 - **Solicitudes estructuradas, caché de prompts, perfilado y comparación**: `Request` / `RequestCount` canónico con desglose por partida `breakdown` (`text`, `framing`, `tools`, `response_format`, `images`, `audio`, `pdf`, `video`) más los campos de nivel superior `cached_input_tokens` y `warnings`, atribución de tokens y costo por sección con `profile_request`, comparación multi-modelo con `compare`, y adaptadores para **OpenAI Chat Completions y Responses**, **Anthropic Messages** (con seguimiento de puntos de corte `cache_control`), **Google Gemini `generateContent`** y plantillas de chat multi-turno abiertas. *(Nota: los campos `reasoning_content` con contenido se incluyen en el conteo de mensajes.)*
-- **Presupuestación, fragmentación, recorte, rangos y streaming**: `text_batch` paralelo rápido, `fits()` con cortocircuito O(1), `truncate()` en una sola pasada, rangos exactos de bytes UTF-8 `token_spans()`, `chunk_with()` con solapamiento y límites semánticos, `trim_request()` que preserva pares de herramientas, `BatchPlanner` con límite de costo, `ModelLimits::check()` y `StreamCounter` incremental (O(N) amortizado en prosa con límites de vaciado) para deltas SSE en vivo.
+- Usa `fits()` y `truncate()` para limitar el texto, `chunk_with()` para crear fragmentos superpuestos, `trim_request()` para recortar conversaciones y `BatchPlanner` para planificar lotes. Un token puede dividir un carácter UTF-8. Interpreta los rangos de `token_spans()` como posiciones en bytes.
 - **Análisis de costos sin conexión personalizable**: `PriceSheet` con aritmética entera exacta en billonésimas de dólar (10⁻¹² USD), compatible con instantáneas integradas, hojas personalizadas/combinadas, descuentos por lotes y tramos de contexto largo.
 - **Entradas multimodales y conteo de repositorios**: Dimensiones/cabeceras de imagen (bytes y archivos), PDF nativos (con alertas de PDF escaneado), lectura de cabeceras de audio PCM/WAV/FLAC/OGG-Opus/MP3 (con remuestreo opcional), estimación de fotogramas de video y conteo paralelo de directorios respetando `.gitignore` (`lexcount count-dir`, con `--sampled` para archivos grandes).
 - **Resolución inteligente de alias**: Resuelve IDs exactos, coincidencias sin distinguir mayúsculas, prefijos de pasarela/proveedor (`openai/gpt-4o`, `openrouter/openai/gpt-4o`, `alibaba/Qwen3-8B`) e instantáneas fechadas (degradando automáticamente los respaldos de instantánea a `estimate`).
@@ -72,16 +61,16 @@ Medido en Apple M5 Max (18 núcleos), Rust `1.100`, perfil release (`--features 
   </picture>
 </p>
 
-> **Transparencia de benchmarks**: Lexcount calcula conteos exactos de tokens (`u64`) sin asignar un arreglo de IDs `Vec<u32>`. Hugging Face `tokenizers` v0.22 no tiene una API dedicada solo a conteo, por lo que la línea base invoca `encode_fast(text, false).len()` / `encode_batch_fast(..., false)` (su modo más rápido, omitiendo el seguimiento de desplazamientos), con 100% de igualdad exacta verificada (`lexcount == hf_tokenizers`) en cada modelo. Reproduce cada cifra localmente:
+> Las entradas de 16 MB repiten texto y código. La prueba con 1 MiB de código Rust usa texto sin repetir. Los tiempos de entrada completa incluyen estimadores locales como el de Claude. El rendimiento del muestreo se calcula dividiendo el tamaño total de la entrada por el tiempo transcurrido. El error se mide respecto al conteo local completo. El intervalo nominal del 95 % solo refleja la incertidumbre del muestreo. La comparación con Hugging Face usa `encode_fast(text, false).len()` o `encode_batch_fast(..., false)` en tokenizadores equivalentes.
 > ```sh
 > LEXCOUNT_TEST_CACHE=/path/to/cache LEXCOUNT_BENCH_EXTENDED=1 \
 >   cargo run --release --locked --features parallel,hf-tokenizers --example bench_suite
 > ```
 
 <details>
-<summary><strong>Tablas completas de benchmarks (Exacto 1c / 18c, Operaciones de planificación, Muestreo 16 MB y 512 MB, y Corpus real de repositorio de 5.09 MB)</strong></summary>
+<summary><strong>Resultados de rendimiento y errores de muestreo</strong></summary>
 
-### Rendimiento exacto multimotor (GB/s decimales)
+### Rendimiento con la entrada completa (GB/s decimales)
 
 | Modelo / Motor | Latencia 82 B | 16 MB ASCII (1 núcleo) | 16 MB ASCII (18 núcleos) | 16 MB Unicode mixto (18 núcleos) |
 | :--- | ---: | ---: | ---: | ---: |
@@ -103,16 +92,18 @@ Medido en Apple M5 Max (18 núcleos), Rust `1.100`, perfil release (`--features 
 
 | Operación | Mediana | Notas |
 | :--- | ---: | :--- |
-| `text_batch` (1,024 docs, `rayon`) | 0.18–0.24 ms | ~4.2–5.5M docs/s |
+| `text_batch` (1,024 docs, `rayon`) | 0.18–0.25 ms | ~4.0–5.5M docs/s |
 | `fits()` cortocircuito O(1) (265 KB) | <0.001 µs | Omite la tokenización mediante cotas de longitud |
-| `truncate()` con sugerencia de prefijo en una pasada (265 KB → 128 tok) | 4.88–5.25 µs | Sin decodificar todo el documento |
-| `chunk_with()` (271 KB → párrafos de 512 tok) | 1.01–1.06 ms | Fragmentador `token_spans` O(N) en una pasada |
-| `trim_request()` (120 turnos, 12.9k → 4.3k tok) | 0.34–0.36 ms | Búsqueda exacta guiada por estimación, segura con pares de herramientas |
+| `truncate()` con sugerencia de prefijo en una pasada (265 KB → 128 tok) | 4.88–5.38 µs | Sin decodificar todo el documento |
+| `chunk_with()` (271 KB → párrafos de 512 tok) | 1.01–3.27 ms | Fragmentador `token_spans` O(N) en una pasada |
+| `trim_request()` (120 turnos, 12.9k → 4.3k tok) | 0.34–0.40 ms | Búsqueda exacta guiada por estimación, segura con pares de herramientas |
 | `StreamCounter` (200 deltas SSE) | 0.08–0.09 ms | Reanálisis incremental de fronteras |
 
-### Vía 2 — Muestreo estratificado (Halo 32B + acceso a disco `pread`)
+Las [tablas en inglés](../../README.md#benchmarks) incluyen todas las mediciones de planificación y procesamiento de flujos.
 
-| Modelo | Exacto (16 MB RAM) | `estimate_sampled` (16 MB RAM, 32 KB leídos) | Error real (IC 95%) | Error en corpus real de repo 5.09 MB | Disco heterogéneo 512 MB (`pread`, ~1 MB RAM) |
+### Muestreo estratificado y lectura en disco
+
+| Modelo | Entrada completa (16 MB) | `estimate_sampled` (16 MB RAM, 32 KB leídos) | Error real (IC 95%) | Error en corpus real de repo 5.09 MB | Disco heterogéneo 512 MB (`pread`, ~1 MB RAM) |
 | :--- | ---: | ---: | ---: | ---: | ---: |
 | `claude-opus-5-5` | 4.95 ms (3.30 GB/s) | **0.05 ms (305.5 GB/s)** | **0.01%** (±0.04%) | **0.21%** (±0.63%) | **1.73 ms (311.1 GB/s)** |
 | `gpt-4o` | 4.17 ms (3.92 GB/s) | **0.11 ms (144.8 GB/s)** | **0.01%** (±0.05%) | **0.31%** (±0.70%) | **1.87 ms (289.2 GB/s)** |
@@ -229,7 +220,19 @@ try {
 // Compatible con Explicit Resource Management (`using counter = ...`) en TypeScript 5.2+ / Node 24+.
 ```
 
-Python y Node también incluyen provisión de caché sin conexión usando solo la biblioteca estándar (`from lexcount import cache; cache.install("Qwen/Qwen3-8B", "./tokenizers")` o `import { installTokenizer } from "lexcount-native/cache"`), definiciones de tipos ([Python `.pyi`](../../bindings/python/lexcount/__init__.pyi), [TypeScript `.d.ts`](../../bindings/node/index.d.ts)) y `from_tokenizer_bytes` / `from_tokenizer_file`.
+Python y Node pueden descargar los archivos del tokenizador durante la preparación. Consulta las definiciones de tipos. [Python `.pyi`](../../bindings/python/lexcount/__init__.pyi) · [TypeScript `.d.ts`](../../bindings/node/index.d.ts)
+
+```python
+from lexcount import cache
+cache.install("Qwen/Qwen3-8B", "./tokenizers")
+```
+
+```js
+import { installTokenizer } from "lexcount-native/cache";
+await installTokenizer("Qwen/Qwen3-8B", "./tokenizers");
+```
+
+Para tokenizadores locales, usa `Counter.from_tokenizer_file` en Python y `Counter.fromTokenizerFile` en Node.
 
 ### C, C++17, Swift, Ruby y Go
 
@@ -263,9 +266,29 @@ Lexcount::Counter.open("gpt-4o", exact_text: true) { |c| puts c.text("hello worl
 
 ```go
 // Go (módulo cgo en bindings/go)
-c, err := lexcount.Open("gpt-4o", "", true)
-defer c.Close()
-tokens, err := c.TextTokens("hello world") // 2
+package main
+
+import (
+    "fmt"
+    "log"
+
+    lexcount "github.com/lexcount/lexcount/bindings/go/v2"
+)
+
+func main() {
+    c, err := lexcount.Open("gpt-4o", "", true)
+    if err != nil {
+        log.Print(err)
+        return
+    }
+    defer c.Close()
+    tokens, err := c.TextTokens("hello world")
+    if err != nil {
+        log.Print(err)
+        return
+    }
+    fmt.Println(tokens) // 2
+}
 ```
 
 ### WebAssembly
@@ -287,7 +310,7 @@ cargo install --path . --locked --features cli,parallel
 lexcount cache install Qwen/Qwen3-8B                               # usa HF_TOKEN si está definido para repos restringidos
 lexcount cache status Qwen/Qwen3-8B
 lexcount cache verify
-lexcount cache prune
+lexcount cache prune --dry-run
 lexcount cache bundle -o airgap.lxc Qwen/Qwen3-8B
 lexcount --cache ./offline_cache cache import airgap.lxc
 
@@ -312,6 +335,8 @@ lexcount context gpt-4o 120000 4096
 lexcount audio-file gpt-realtime-2.1 clip.flac input --allow-resample
 lexcount video gemini-2.5-pro 10000 --fps 1.0
 ```
+
+`lexcount cache prune --dry-run` muestra los archivos SHA-256 dañados o huérfanos y los archivos temporales obsoletos que se eliminarían. Omite `--dry-run` para eliminarlos. Se conservan los demás archivos y los directorios que contienen datos.
 
 ## Para agentes de IA y automatización
 

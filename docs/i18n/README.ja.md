@@ -5,11 +5,11 @@
 ![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)
 ![Pure Rust · Zero CMake](https://img.shields.io/badge/build-pure%20Rust%20%C2%B7%200%20CMake-orange.svg)
 ![MSRV: 1.91+](https://img.shields.io/badge/MSRV-1.91%2B-informational.svg)
-![Catalog: 455 Models · 185 Artifacts](https://img.shields.io/badge/catalog-455%20models%20%C2%B7%20185%20artifacts-2ea44f.svg)
+![Catalog: 455 IDs · 185 Pins](https://img.shields.io/badge/catalog-455%20IDs%20%C2%B7%20185%20pins-2ea44f.svg)
 ![Targets: 10 Targets · Native + WASM + CLI](https://img.shields.io/badge/targets-10%20targets%20%C2%B7%20native%20%2B%20WASM%20%2B%20CLI-8250df.svg)
 ![Network: Zero on Counting Path](https://img.shields.io/badge/runtime%20network-0%20calls-0e8a6d.svg)
 
-**Lexcount** は MIT ライセンスの純粋な Rust 製ライブラリであり、**455 種類のオープンウェイト／クローズドモデル**を対象に、**オフラインかつモデル対応のトークン数計測、正確な UTF-8 バイトスパン抽出、構造化 API リクエスト予算管理、プロンプトのプロファイリング、マルチモーダル容量算出、コスト見積もり**を提供します。Rust、Python、Node.js、TypeScript、C、C++17、Swift、Ruby、Go、WebAssembly のすべてが同一のコンパイル済みコアエンジンを共有し、計測パスでは**ネットワーク通信を一切行わず**、API キー、CMake、C++ ツールチェーン、モデル重みも不要です。
+**Lexcount** は、トークン数の計測、コンテキスト上限の確認、料金の見積もりをローカルで行います。ライブラリと CLI は同じ Rust コアを使います。計測時にネットワーク接続、API キー、モデルの重みは不要です。一部のモデルではトークナイザーのファイルを事前に用意してください。
 
 <p align="center">
   <picture>
@@ -21,33 +21,22 @@
 
 > **クイックナビゲーション**: [モデル一覧](../models.md) · [精度とカバレッジ](../coverage.md) · [機能ガイド](../application.md) · [アーキテクチャ](../architecture.md) · [AI エージェント向け (`llms.txt`)](../../llms.txt) · [開発者・エージェントガイド (`AGENTS.md`)](../../AGENTS.md)
 
-## Lexcount を選ぶ理由（既存トークナイザーとの違い）
+## 計測方法の選び方
 
-多くのトークナイザーライブラリ（`tiktoken`、Hugging Face `tokenizers`、`gigatoken`）は**モデルの推論や学習向けにテキストを `Vec<u32>` トークン ID 列へエンコードすること**を目的として設計されています。そのため、アプリケーション開発者はクローズドモデル（Claude、Gemini、Grok）、チャット・ツール定義のフレーミング、画像／音声／PDF の換算、コンテキスト上限判定、課金計算のために別々のライブラリを組み合わせる必要がありました。
+テキスト単体を計測するときは、`text()` が返す `quality` と `method` を確認してください。カタログには同じトークナイザーを使う別名やホスト型モデルも含まれます。`exact_text: true` を指定するとテキスト単体の推定値を拒否できます。リクエストの書式やメディアには引き続き推定値が使われることがあります。
 
-Lexcount は**送信前のトークン計測・予算管理・コスト分析レイヤー**に特化して設計されており、単一のゼロネットワーク・コアに**2 つの相補的な計測パス**を備えています。
+`exact` は選択したローカルのエンコーディングによる正確な計測値です。`formula` は画像パッチ数などを公開された規則に従って計算した値です。`estimate` は再構築したトークナイザーや代替モデルなどによる推定値です。テキスト単体の計測が正確でも、サービスの請求時の値と異なる場合があります。
 
-- **パス 1 — 厳密・モデル対応コア（`0.8–6.9 GB/s`）**: プロンプト、API リクエスト、チャットターン、RAG チャンク分割、正確な UTF-8 `token_spans`、SSE ストリーミング差分、請求突合向け。`Vec<u32>` ID のメモリ確保を省略し、16 系統の純 Rust トークナイザーエンジンを実行して `quality`（`exact`・`formula`・`estimate`）を明示します。
-- **パス 2 — `<1%` 層化サンプリングコア（RAM `83–337 GB/s` ・ ディスク `142–311 GB/s`）**: 数 MB 以上の長文ドキュメント、コードベース、ディスク上の数 GB ファイル（`pread` / `seek_read` により約 1 MB の RAM で処理）向け。ジッター付き二分木サンプリングと 32 バイトのコンテキストヘイロー（halo）によりキャリブレーション済みの 95% 信頼区間を返します。厳密な上限判定では、`check_context_sampled` は数学的に証明可能な境界でのみ短絡し、それ以外はパス 1 に昇格します（推定モデルでは `provisional: true` を付与）。統計的リスクを許容する場合は `check_context_sampled_provisional` / `--provisional-budget` を明示的に選択できます。
-
-| 機能 | **Lexcount** | `tiktoken` | HF `tokenizers` | `gigatoken` |
-| :--- | :---: | :---: | :---: | :---: |
-| **主な用途** | 計測・スパン・予算管理・課金 | OpenAI ID エンコード | 汎用 ID エンコード | 高速 BPE エンコード |
-| **クローズド＋オープンモデル**（OpenAI、Claude、Gemini、Grok、Qwen、Llama、Mistral、Gemma、DeepSeek…） | **455 モデル / 16 エンジン** | OpenAI BPE のみ | オープン `tokenizer.json` のみ | BPE 語彙のみ |
-| **構造化リクエスト・ツールフレーミング・プロンプトキャッシュ・マルチモーダル**（画像/音声/PDF/動画） | **内蔵** | 非対応 | 非対応 | 非対応 |
-| **オフライン料金計算・プロファイリング・チャンク分割・トリミング・ストリーミング** | **内蔵** | 非対応 | 非対応 | 非対応 |
-| **サブミリ秒 `<1%` サンプリング＋`pread` ディスク計測（約 1 MB RAM）** | **内蔵（全エンジン）** | 非対応 | 非対応 | 非対応 |
-| **純 Rust ・ CMake 不要 ・ 10 言語ターゲット＋ブラウザ WASM** | **対応** | Rust/Python | Rust/Python/Node | Rust/Python |
-| **語彙 ID の `encode()` / `decode()`** | 非対応 *（設計方針）* | 対応 | 対応 | 対応 |
+- **入力全体を計測する場合**は、文字列には `text()`、構造化リクエストには `count_request()` を使います。たとえば、組み込みの `gpt-4o` エンコーディングでは、会話の書式を加える前の `hello world` は 2 トークンです。Lexcount はトークン数を返し、対応するバックエンドではバイト範囲も取得できます。語彙 ID が必要な場合は `tiktoken` や Hugging Face の `tokenizers` を使ってください。
+- **大きなファイル**では `estimate_sampled()` や `estimate_file_sampled()` で入力の一部を抽出して推定できます。既定の 1% はサンプリングの目標値です。短い区間にトークンが集中する場合など、実際の誤差はこれより大きくなることがあります。上限の判定には `check_context_sampled()` を使い、`provisional` を確認してください。統計的な誤判定を許容できる場合のみ `check_context_sampled_provisional()` または `count-dir --provisional-budget` を使います。
 
 同梱カタログ（**2026 年 12 月スナップショット**: `models.dev` + SHA-256 固定の上流リビジョン）は **455 種類のモデル識別子**と **185 個の検証済みトークナイザーアーティファクト**をカバーし、OpenAI、Anthropic、Google、Qwen/Alibaba、Mistral、DeepSeek、Kimi/Moonshot、GLM/Z.ai、MiniMax、Cohere、Amazon Bedrock/Ergo、xAI、Meta、NVIDIA、LiquidAI、IBM Granite、AllenAI、Baidu、Tencent、StepFun、Reflection、InclusionAI および音声・埋め込みモデルに対応しています（**画像 155、音声 98、PDF 73、検証済みチャットテンプレート 120、料金設定 247 モデル（うち 42 モデルはロングコンテキスト段階料金対応）**）。
 
 ## 主な機能
 
-- **100% 純 Rust ネイティブエンジンと特殊トークン制御**: CMake 不要のデフォルトビルドで、内蔵 `o200k_base`/`cl100k_base`、純 Rust 版 Hugging Face `tokenizer.json`（全 160 個の固定 `tokenizer.json` アーティファクトにおける ByteLevel BPE、Metaspace BPE、WordPiece、Unigram で 100% 検証一致）、純 Rust SentencePiece、Tekken/tiktoken ランク付き BPE、再構成 Claude DFA、Gemini 4、Grok、Kimi、DashScope、Inkling H200K をカバー。さらに `Counter::from_tokenizer_bytes` による独自トークナイザー読み込みや、`SpecialTokens::{Default, OrdinaryOnly, AllowAll}` による明示的な特殊トークン制御（`text_with_special`）を提供します。
-- **デュアルパス処理（マルチ GB/s 厳密計測 + 汎用 32 バイト・コンテキストヘイロー（halo）サンプリング & `pread` ディスクサンプリング）**: 厳密計測は対称・非対称コア構成にわたりスケールします（16 MB 入力で **0.8–6.9 GB/s**、シングルスレッド Hugging Face `tokenizers` `encode_fast` 比で 1 コア **2.5×–42×**・18 コア **30×–286×** 高速、1,024 件バッチのマルチスレッド `encode_batch_fast` 比で **4×–26×** 高速）。巨大テキストやディスク上の数 GB ファイルに対しては、`estimate_sampled` と `estimate_file_sampled` が 16 MB RAM 入力で **83–337 GB/s**（**実測誤差 0.01%–0.03%**、走査量 32 KB）、512 MB 異種混在ディスクファイル直読で **142–311 GB/s**（約 1 MB RAM）を達成します。
+- Rust の既定のビルドには `o200k_base` と `cl100k_base` が含まれ、カタログでバージョンを固定した 160 件の `tokenizer.json` に CMake なしで対応します。独自のトークナイザーは `Counter::from_tokenizer_bytes` で読み込み、登録済み特殊トークンの扱いは `text_with_special` で指定できます。
 - **構造化リクエスト・プロンプトキャッシュ・プロファイリング・モデル比較**: 統一型 `Request` / `RequestCount` が内訳 `breakdown`（`text`、`framing`、`tools`、`response_format`、`images`、`audio`、`pdf`、`video`）に加えてトップレベルの `cached_input_tokens` と `warnings` を提供。セクション別のトークン・コスト帰属を行う `profile_request`、複数モデルの横並び比較 `compare`、および **OpenAI Chat Completions & Responses**・**Anthropic Messages**（`cache_control` プレフィックスブレークポイント追跡対応）・**Google Gemini `generateContent`**・オープンウェイト多ターンチャットテンプレート向けアダプターを備えます。*（注：値が設定された `reasoning_content` フィールドはメッセージのトークン数に含まれます。）*
-- **予算管理・チャンク分割・トリミング・スパン取得・ストリーミング**: 高速並列 `text_batch`、O(1) 短絡評価 `fits()`、単一パス `truncate()`、正確な UTF-8 バイト範囲を返す `token_spans()`、オーバーラップ・境界指定対応 `chunk_with()`、ツール呼び出しペアを保持する `trim_request()`、コスト上限対応 `BatchPlanner`、`ModelLimits::check()`、ライブ SSE 差分向けインクリメンタル `StreamCounter`（フラッシュ境界を含む通常テキストで償却 O(N)）。
+- テキストの上限管理には `fits()` と `truncate()`、重複区間を含む分割には `chunk_with()`、会話の短縮には `trim_request()`、バッチの計画には `BatchPlanner` を使います。UTF-8 の 1 文字が複数のトークンに分かれる場合があります。`token_spans()` の位置はバイト単位です。
 - **上書き可能なオフライン料金計算**: 1 兆分の 1 ドル（10⁻¹² USD）単位の厳密整数演算による `PriceSheet`。内蔵スナップショット、独自・マージ料金表、バッチ割引、ロングコンテキスト閾値ティアに対応します。
 - **マルチモーダル入力とコードベース計測**: 画像サイズ・ヘッダ解析（バイト列・ファイル）、ネイティブ PDF 計測（スキャン PDF 警告付き）、PCM/WAV/FLAC/OGG-Opus/MP3 音声ヘッダ解析（オプションのリサンプリング対応）、動画フレーム見積もり、`.gitignore` 対応の並列ディレクトリ計測（`lexcount count-dir`、大容量ファイル向け `--sampled` 対応）。
 - **スマートエイリアス解決**: 完全一致、大文字・小文字を区別しない一致、ゲートウェイ／プロバイダー接頭辞（`openai/gpt-4o`、`openrouter/openai/gpt-4o`、`alibaba/Qwen3-8B`）、日付付きスナップショット解決（フォールバック時は自動で `estimate` へ降格）。
@@ -72,16 +61,16 @@ Apple M5 Max（18 コア）、Rust `1.100`、リリースビルド（`--features
   </picture>
 </p>
 
-> **ベンチマークの透明性について**: Lexcount は `Vec<u32>` ID 配列を確保せずに正確なトークン数（`u64`）を算出します。Hugging Face `tokenizers` v0.22 にはカウント専用 API が存在しないため、比較ベースラインは `encode_fast(text, false).len()` / `encode_batch_fast(..., false)`（オフセット追跡を省く最速モード）を呼び出し、全モデルでトークン数の 100% 完全一致（`lexcount == hf_tokenizers`）を検証しています。ローカルで全数値を再現するには：
+> 16 MB の入力は文章とコードを繰り返したものです。1 MiB の Rust ソースコードは繰り返さずに計測しました。入力全体の計測時間には Claude などのローカル推定も含まれます。サンプリングのスループットは入力全体のサイズを経過時間で割った値で、誤差の基準はローカルでの全量計測です。名目上の 95% 区間はサンプリングの不確実性のみを表します。Hugging Face との比較では対応するトークナイザーで `encode_fast(text, false).len()` または `encode_batch_fast(..., false)` を使いました。
 > ```sh
 > LEXCOUNT_TEST_CACHE=/path/to/cache LEXCOUNT_BENCH_EXTENDED=1 \
 >   cargo run --release --locked --features parallel,hf-tokenizers --example bench_suite
 > ```
 
 <details>
-<summary><strong>全ベンチマーク表（厳密 1c / 18c、プランニング処理、16 MB &amp; 512 MB サンプリング、実リポジトリ 5.09 MB コーパス）</strong></summary>
+<summary><strong>ベンチマークの詳細とサンプリング誤差</strong></summary>
 
-### 厳密マルチエンジン・スループット（10 進 GB/s）
+### 入力全体のスループット（10 進 GB/s）
 
 | モデル / エンジン | 82 B レイテンシ | 16 MB ASCII（1 コア） | 16 MB ASCII（18 コア） | 16 MB 混在 Unicode（18 コア） |
 | :--- | ---: | ---: | ---: | ---: |
@@ -103,16 +92,18 @@ Apple M5 Max（18 コア）、Rust `1.100`、リリースビルド（`--features
 
 | 操作 | 中央値 | 備考 |
 | :--- | ---: | :--- |
-| `text_batch`（1,024 件、`rayon`） | 0.18–0.24 ms | 約 4.2–5.5M 件/秒 |
+| `text_batch`（1,024 件、`rayon`） | 0.18–0.25 ms | 約 4.0–5.5M 件/秒 |
 | `fits()` O(1) 短絡評価（265 KB） | <0.001 µs | 長さの上下界でトークン化をスキップ |
-| `truncate()` 単一パス先頭ヒント（265 KB → 128 tok） | 4.88–5.25 µs | 文書全体のデコード不要 |
-| `chunk_with()`（271 KB → 512-tok 段落） | 1.01–1.06 ms | 単一パス O(N) `token_spans` チャンカー |
-| `trim_request()`（120 ターン、12.9k → 4.3k tok） | 0.34–0.36 ms | 推定シード付き厳密探索、ツールペア安全 |
+| `truncate()` 単一パス先頭ヒント（265 KB → 128 tok） | 4.88–5.38 µs | 文書全体のデコード不要 |
+| `chunk_with()`（271 KB → 512-tok 段落） | 1.01–3.27 ms | 単一パス O(N) `token_spans` チャンカー |
+| `trim_request()`（120 ターン、12.9k → 4.3k tok） | 0.34–0.40 ms | 推定シード付き厳密探索、ツールペア安全 |
 | `StreamCounter`（200 SSE 差分） | 0.08–0.09 ms | インクリメンタル境界再解析 |
 
-### パス 2 — 層化サンプリング（32B ヘイロー + `pread` ディスクアクセス）
+プランニングとストリーミングの計測結果は[英語版の表](../../README.md#benchmarks)にすべて掲載しています。
 
-| モデル | 厳密計測（16 MB RAM） | `estimate_sampled`（16 MB RAM、32 KB 走査） | 実測誤差（95% CI） | 実 5.09 MB リポジトリ誤差 | 512 MB 異種混在ディスク（`pread`、約 1 MB RAM） |
+### 層化サンプリングとディスク読み取り
+
+| モデル | 入力全体 (16 MB) | `estimate_sampled`（16 MB RAM、32 KB 走査） | 実測誤差（95% CI） | 実 5.09 MB リポジトリ誤差 | 512 MB 異種混在ディスク（`pread`、約 1 MB RAM） |
 | :--- | ---: | ---: | ---: | ---: | ---: |
 | `claude-opus-5-5` | 4.95 ms (3.30 GB/s) | **0.05 ms (305.5 GB/s)** | **0.01%** (±0.04%) | **0.21%** (±0.63%) | **1.73 ms (311.1 GB/s)** |
 | `gpt-4o` | 4.17 ms (3.92 GB/s) | **0.11 ms (144.8 GB/s)** | **0.01%** (±0.05%) | **0.31%** (±0.70%) | **1.87 ms (289.2 GB/s)** |
@@ -229,7 +220,19 @@ try {
 // TypeScript 5.2+ / Node 24+ では Explicit Resource Management（`using counter = ...`）にも対応。
 ```
 
-Python と Node には標準ライブラリ製のオフラインキャッシュ管理モジュール（`from lexcount import cache; cache.install("Qwen/Qwen3-8B", "./tokenizers")` または `import { installTokenizer } from "lexcount-native/cache"`）、型定義（[Python `.pyi`](../../bindings/python/lexcount/__init__.pyi)、[TypeScript `.d.ts`](../../bindings/node/index.d.ts)）、および `from_tokenizer_bytes` / `from_tokenizer_file` が同梱されています。
+Python と Node は準備時にトークナイザーをダウンロードできます。両パッケージには次の型定義があります。 [Python `.pyi`](../../bindings/python/lexcount/__init__.pyi) · [TypeScript `.d.ts`](../../bindings/node/index.d.ts)
+
+```python
+from lexcount import cache
+cache.install("Qwen/Qwen3-8B", "./tokenizers")
+```
+
+```js
+import { installTokenizer } from "lexcount-native/cache";
+await installTokenizer("Qwen/Qwen3-8B", "./tokenizers");
+```
+
+ローカルのトークナイザーには Python の `Counter.from_tokenizer_file` または Node の `Counter.fromTokenizerFile` を使います。
 
 ### C・C++17・Swift・Ruby・Go
 
@@ -263,9 +266,29 @@ Lexcount::Counter.open("gpt-4o", exact_text: true) { |c| puts c.text("hello worl
 
 ```go
 // Go（cgo モジュール: bindings/go）
-c, err := lexcount.Open("gpt-4o", "", true)
-defer c.Close()
-tokens, err := c.TextTokens("hello world") // 2
+package main
+
+import (
+    "fmt"
+    "log"
+
+    lexcount "github.com/lexcount/lexcount/bindings/go/v2"
+)
+
+func main() {
+    c, err := lexcount.Open("gpt-4o", "", true)
+    if err != nil {
+        log.Print(err)
+        return
+    }
+    defer c.Close()
+    tokens, err := c.TextTokens("hello world")
+    if err != nil {
+        log.Print(err)
+        return
+    }
+    fmt.Println(tokens) // 2
+}
 ```
 
 ### WebAssembly
@@ -287,7 +310,7 @@ cargo install --path . --locked --features cli,parallel
 lexcount cache install Qwen/Qwen3-8B                               # 非公開・認証必須リポジトリでは HF_TOKEN を利用
 lexcount cache status Qwen/Qwen3-8B
 lexcount cache verify
-lexcount cache prune
+lexcount cache prune --dry-run
 lexcount cache bundle -o airgap.lxc Qwen/Qwen3-8B
 lexcount --cache ./offline_cache cache import airgap.lxc
 
@@ -312,6 +335,8 @@ lexcount context gpt-4o 120000 4096
 lexcount audio-file gpt-realtime-2.1 clip.flac input --allow-resample
 lexcount video gemini-2.5-pro 10000 --fps 1.0
 ```
+
+`lexcount cache prune --dry-run` で、破損した SHA-256 ファイル、参照先のない SHA-256 ファイル、古い一時ファイルを削除前に確認できます。`--dry-run` を外すと削除を実行します。その他のファイルと空でないディレクトリは残ります。
 
 ## AI エージェントおよび自動化ツール向け
 

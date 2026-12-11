@@ -1,11 +1,11 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 616" width="860" height="616" role="img" aria-label="Lexcount Multi-Engine Exact and Dual-Path Sampling Throughput" aria-describedby="desc-dual-light">
-  <title>Lexcount Multi-Engine Exact and Dual-Path Sampling Throughput</title>
-  <desc id="desc-dual-light">Two-panel throughput chart on Apple M5 Max (18 cores) showing 11 pure-Rust exact engines from 0.82 to 6.91 GB/s on 16 MB ASCII documents, and log-scale dual-path sampling comparing exact counting against 83.5-336.9 GB/s in-memory estimate_sampled and 141.9-311.1 GB/s 512 MB disk pread estimate_file_sampled.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 616" width="860" height="616" role="img" aria-label="Lexcount full-input and sampling throughput" aria-describedby="desc-dual-light">
+  <title>Lexcount full-input and sampling throughput</title>
+  <desc id="desc-dual-light">Two-panel throughput chart on Apple M5 Max (18 cores) showing 11 local counters including estimates from 0.82 to 6.91 GB/s on 16 MB ASCII documents, and log-scale sampling throughput comparing full counts against 83.5-336.9 GB/s in-memory estimate_sampled and 141.9-311.1 GB/s 512 MB disk pread estimate_file_sampled.</desc>
   <rect x="0.5" y="0.5" width="859" height="615" rx="12" fill="#ffffff" stroke="#d0d7de"/>
-  <text x="20" y="32" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="15.5" font-weight="700" fill="#1f2328">Multi-Engine Exact Throughput &amp; &lt;1% Dual-Path Sampling</text>
+  <text x="20" y="32" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="15.5" font-weight="700" fill="#1f2328">Full-input and sampled throughput</text>
   <text x="20" y="51" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" fill="#59636e">Consistent decimal GB/s (10⁹ B/s) · Apple M5 Max (18 cores) · Reproducible with LEXCOUNT_BENCH_EXTENDED=1 LEXCOUNT_TEST_CACHE=...</text>
   <rect x="20" y="66" width="820" height="272" rx="10" fill="#f6f8fa" stroke="#d0d7de"/>
-  <text x="34" y="88" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12" font-weight="700" fill="#1f2328">Path 1 — Exact Multi-Engine Throughput (16 MB ASCII · 18-Core Parallel vs. 1-Core)</text>
+  <text x="34" y="88" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12" font-weight="700" fill="#1f2328">Full input, including local estimates (16 MB ASCII, 18 cores vs. 1 core)</text>
   <rect x="612" y="78" width="10" height="10" rx="2" fill="#0969da"/>
   <text x="626" y="87" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.8" fill="#59636e">18 cores</text>
   <rect x="692" y="78" width="10" height="10" rx="2" fill="#0550ae"/>
@@ -71,9 +71,9 @@
   <rect x="248" y="291.0" width="3.6" height="12.5" rx="3" fill="#0550ae"/>
   <text x="303.4" y="301.0" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="9.2" font-weight="700" fill="#1f2328">0.82 GB/s <tspan font-weight="400" fill="#59636e">(1c: 0.06)</tspan></text>
   <rect x="20" y="352" width="820" height="218" rx="10" fill="#f6f8fa" stroke="#d0d7de"/>
-  <text x="34" y="374" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12" font-weight="700" fill="#1f2328">Path 1 vs. Path 2 — Exact vs. 32B-Halo Stratified Sampling &amp; 512 MB Disk pread (Log Scale, GB/s)</text>
+  <text x="34" y="374" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12" font-weight="700" fill="#1f2328">Full count vs. sampling from memory and disk (log scale, GB/s)</text>
   <rect x="34" y="384" width="10" height="10" rx="2" fill="#0969da"/>
-  <text x="48" y="393" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.6" fill="#59636e">Exact (16 MB RAM)</text>
+  <text x="48" y="393" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.6" fill="#59636e">Full (16 MB RAM)</text>
   <rect x="164" y="384" width="10" height="10" rx="2" fill="#0a6c55"/>
   <text x="178" y="393" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.6" fill="#59636e">estimate_sampled (16 MB RAM · 32 KB touched)</text>
   <rect x="432" y="384" width="10" height="10" rx="2" fill="#8250df"/>
@@ -122,6 +122,6 @@
   <rect x="146" y="529.5" width="361.6" height="5.5" rx="2" fill="#0a6c55"/>
   <rect x="146" y="536" width="401.9" height="5.5" rx="2" fill="#8250df"/>
   <text x="624" y="536" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="9" fill="#1f2328"><tspan fill="#0a6c55" font-weight="700"> 85.3</tspan><tspan fill="#59636e"> (0.03%) · </tspan><tspan fill="#8250df" font-weight="700">160.2</tspan><tspan fill="#59636e"> GB/s</tspan></text>
-  <text x="20" y="590" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.4" fill="#59636e">Note: 16 MB sampling converges at 32 KB touched (0.01%–0.03% actual error). On a non-repeated 5.09 MB heterogeneous repo corpus (Rust, JSON, Markdown, Python, 6 languages),</text>
-  <text x="20" y="604" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.4" fill="#59636e">estimate_sampled achieves 0.21%–0.47% actual error (within 1% CI95) across all 6 architectures. 512 MB disk benchmarks read heterogeneous repo content via pread (~1 MB RAM).</text>
+  <text x="20" y="590" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.4" fill="#59636e">Sampling throughput uses total input bytes divided by elapsed time. The 16 MB benchmark sampled 32 KB and differed from full local counts by 0.01%–0.03%.</text>
+  <text x="20" y="604" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.4" fill="#59636e">On the 5.09 MB repository corpus, observed errors ranged from 0.21% to 0.47%. Error depends on the input and can exceed the sampling target.</text>
 </svg>

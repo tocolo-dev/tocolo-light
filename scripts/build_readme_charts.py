@@ -115,7 +115,7 @@ def build_architecture(theme_name: str) -> str:
         w,
         h,
         "Lexcount Dual-Path Architecture",
-        f"Diagram showing Lexcount's pure-Rust core routing raw text, structured API requests, multimodal assets, and multi-GB files through Path 1 (0.8-6.9 GB/s exact engines across {MODEL_COUNT} models) or Path 2 (83-337 GB/s <1% stratified sampling) into counts, spans, chunking, profiling, and cost outputs across 10 language targets.",
+        f"Diagram showing Lexcount's pure-Rust core routing raw text, structured API requests, multimodal assets, and multi-GB files through Path 1 (full counts for {MODEL_COUNT} model identifiers, including estimates) or Path 2 (stratified sampling for large inputs) into counts, spans, chunking, profiling, and cost outputs across 10 language targets.",
         f"desc-arch-{theme_name}",
         t,
         include_markers=True,
@@ -128,7 +128,7 @@ def build_architecture(theme_name: str) -> str:
     )
     out.append(
         f'  <text x="20" y="51" font-family="{FONT_SANS}" font-size="11" fill="{t["muted"]}">'
-        f"Offline token counting, UTF-8 byte spans, request budgeting, and cost estimation across {MODEL_COUNT} open &amp; closed models (zero network calls)</text>"
+        f"Offline token counting, UTF-8 byte spans, request budgeting, and cost estimation across {MODEL_COUNT} catalog identifiers</text>"
     )
 
     # Left Column: Inputs (x=20..198, w=178)
@@ -173,16 +173,16 @@ def build_architecture(theme_name: str) -> str:
         f'  <text x="269" y="94.5" text-anchor="middle" font-family="{FONT_SANS}" font-size="9" font-weight="700" fill="{t["badge_fg"]}">PATH 1</text>'
     )
     out.append(
-        f'  <text x="304" y="95" font-family="{FONT_SANS}" font-size="12.5" font-weight="700" fill="{t["text"]}">Exact &amp; Model-Aware Core</text>'
+        f'  <text x="304" y="95" font-family="{FONT_SANS}" font-size="12.5" font-weight="700" fill="{t["text"]}">Local tokenizer</text>'
     )
     out.append(
-        f'  <text x="604" y="95" text-anchor="end" font-family="{FONT_MONO}" font-size="10.5" font-weight="700" fill="{t["blue"]}">0.8–6.9 GB/s</text>'
+        f'  <text x="604" y="95" text-anchor="end" font-family="{FONT_MONO}" font-size="10.5" font-weight="700" fill="{t["blue"]}">Full input</text>'
     )
     p1_lines = [
-        (242, "• 100% pure-Rust engines (16 families, 0 CMake): BPE, Metaspace, WordPiece,"),
+        (242, "• Rust engines include BPE, Metaspace, WordPiece,"),
         (249, "Unigram Viterbi, SentencePiece, Tekken, Claude DFA, Gemini 4, Grok, Inkling"),
         (242, "• Explicit Quality (exact / formula / estimate) &amp; SHA-256 pinned artifacts"),
-        (242, "• Core-adaptive intra-doc parallelism + incremental streaming &amp; exact spans"),
+        (242, "• Parallelism, incremental streaming and byte spans on supported engines"),
     ]
     for idx, (lx_pos, line) in enumerate(p1_lines):
         out.append(
@@ -198,16 +198,16 @@ def build_architecture(theme_name: str) -> str:
         f'  <text x="269" y="214.5" text-anchor="middle" font-family="{FONT_SANS}" font-size="9" font-weight="700" fill="{t["badge_fg"]}">PATH 2</text>'
     )
     out.append(
-        f'  <text x="304" y="215" font-family="{FONT_SANS}" font-size="12.5" font-weight="700" fill="{t["text"]}">&lt;1% Stratified Sampling Core</text>'
+        f'  <text x="304" y="215" font-family="{FONT_SANS}" font-size="12.5" font-weight="700" fill="{t["text"]}">Stratified sampling</text>'
     )
     out.append(
-        f'  <text x="604" y="215" text-anchor="end" font-family="{FONT_MONO}" font-size="10.5" font-weight="700" fill="{t["teal"]}">83–337 GB/s</text>'
+        f'  <text x="604" y="215" text-anchor="end" font-family="{FONT_MONO}" font-size="10.5" font-weight="700" fill="{t["teal"]}">Sampled input</text>'
     )
     p2_lines = [
-        "• Jittered binary-tree stratified windows + 32-byte context halo (all engines)",
-        "• estimate_file_sampled reads multi-GB disk files via pread (~1 MB RAM)",
-        "• Calibrated 95% confidence bounds (lower_bound_95 / upper_bound_95)",
-        "• Hard budget gates prove bounds or escalate; opt-in provisional risk mode",
+        "• Sample text windows with surrounding context",
+        "• Read selected file regions with estimate_file_sampled",
+        "• Nominal 95% sampling intervals can miss local variation",
+        "• Default budget checks use proven bounds or count the full input",
     ]
     for idx, line in enumerate(p2_lines):
         out.append(
@@ -230,7 +230,7 @@ def build_architecture(theme_name: str) -> str:
         f'  <text x="660" y="92" font-family="{FONT_SANS}" font-size="10.5" font-weight="700" letter-spacing="0.6" fill="{t["muted"]}">OUTPUTS &amp; PLANNING</text>'
     )
     outputs = [
-        ("Counts, Spans &amp; CI95", "text · token_spans · estimate"),
+        ("Counts, spans &amp; intervals", "text · token_spans · estimate"),
         ("Chunking &amp; Trimming", "fits · truncate · chunk · trim"),
         ("Profiling &amp; Comparison", "profile · compare · cache"),
         ("Offline Cost Analysis", "PriceSheet · tiered &amp; batch"),
@@ -253,7 +253,7 @@ def build_architecture(theme_name: str) -> str:
     )
     out.append(
         f'  <text x="34" y="330" font-family="{FONT_SANS}" font-size="10" font-weight="700" letter-spacing="0.5" fill="{t["purple"]}">'
-        "ONE COMPILED CORE · 10 TARGETS (VERSIONED C ABI lexcount_v2_* + WEBASSEMBLY)</text>"
+        "ONE RUST CORE · 10 TARGETS (VERSIONED C ABI lexcount_v2_* + WEBASSEMBLY)</text>"
     )
     targets = ["Rust", "Python", "Node / TS", "C", "C++17", "Swift", "Ruby", "Go", "WASM", "CLI"]
     tx = 34.0
@@ -290,7 +290,7 @@ def build_vs_hf(theme_name: str) -> str:
     )
     out.append(
         f'  <text x="20" y="51" font-family="{FONT_SANS}" font-size="11" fill="{t["muted"]}">'
-        "Same pinned tokenizer.json files · 100% verified exact count parity · Apple M5 Max (18 cores) · Higher is faster (left) / Lower is faster (right)</text>"
+        "Matching counts on the inputs tested · Apple M5 Max (18 cores) · Higher is faster (left) / Lower is faster (right)</text>"
     )
 
     rows = [
@@ -395,32 +395,32 @@ def build_vs_hf(theme_name: str) -> str:
 
     out.append(
         f'  <text x="20" y="458" font-family="{FONT_SANS}" font-size="9.6" fill="{t["muted"]}">'
-        "Methodology: Lexcount computes exact token counts (u64) without allocating a Vec&lt;u32&gt; token-ID buffer. Hugging Face tokenizers v0.22 has no count-only API,</text>"
+        "Lexcount returns a u64 count. The tokenizers baseline uses encode_fast or encode_batch_fast to produce IDs and takes the resulting length.</text>"
     )
     out.append(
         f'  <text x="20" y="473" font-family="{FONT_SANS}" font-size="9.2" fill="{t["muted"]}">'
-        "so encode_fast / encode_batch_fast materialize full IDs (skipping offsets). Reproduce: LEXCOUNT_TEST_CACHE=... LEXCOUNT_BENCH_EXTENDED=1 cargo run --release --locked --features parallel,hf-tokenizers --example bench_suite</text>"
+        "Run the bench_suite example with parallel,hf-tokenizers and LEXCOUNT_BENCH_EXTENDED=1. See the README for setup.</text>"
     )
     out.append("</svg>")
     return "\n".join(out) + "\n"
 
 
 def build_dual_path(theme_name: str) -> str:
-    """Two-panel chart: Top = 11-engine Exact (18c vs 1c), Bottom = Dual-Path Sampling (log scale)."""
+    """Two-panel chart: Top = 11 full-input measurements (18c vs 1c), Bottom = Dual-Path Sampling (log scale)."""
     t = THEMES[theme_name]
     w, h = 860, 616
     out = svg_header(
         w,
         h,
-        "Lexcount Multi-Engine Exact and Dual-Path Sampling Throughput",
-        "Two-panel throughput chart on Apple M5 Max (18 cores) showing 11 pure-Rust exact engines from 0.82 to 6.91 GB/s on 16 MB ASCII documents, and log-scale dual-path sampling comparing exact counting against 83.5-336.9 GB/s in-memory estimate_sampled and 141.9-311.1 GB/s 512 MB disk pread estimate_file_sampled.",
+        "Lexcount full-input and sampling throughput",
+        "Two-panel throughput chart on Apple M5 Max (18 cores) showing 11 local counters including estimates from 0.82 to 6.91 GB/s on 16 MB ASCII documents, and log-scale sampling throughput comparing full counts against 83.5-336.9 GB/s in-memory estimate_sampled and 141.9-311.1 GB/s 512 MB disk pread estimate_file_sampled.",
         f"desc-dual-{theme_name}",
         t,
     )
 
     out.append(
         f'  <text x="20" y="32" font-family="{FONT_SANS}" font-size="15.5" font-weight="700" fill="{t["text"]}">'
-        "Multi-Engine Exact Throughput &amp; &lt;1% Dual-Path Sampling</text>"
+        "Full-input and sampled throughput</text>"
     )
     out.append(
         f'  <text x="20" y="51" font-family="{FONT_SANS}" font-size="11" fill="{t["muted"]}">'
@@ -434,7 +434,7 @@ def build_dual_path(theme_name: str) -> str:
     )
     out.append(
         f'  <text x="{tx + 14}" y="{ty + 22}" font-family="{FONT_SANS}" font-size="12" font-weight="700" fill="{t["text"]}">'
-        "Path 1 — Exact Multi-Engine Throughput (16 MB ASCII · 18-Core Parallel vs. 1-Core)</text>"
+        "Full input, including local estimates (16 MB ASCII, 18 cores vs. 1 core)</text>"
     )
     out.append(f'  <rect x="{tx + 592}" y="{ty + 12}" width="10" height="10" rx="2" fill="{t["blue"]}"/>')
     out.append(f'  <text x="{tx + 606}" y="{ty + 21}" font-family="{FONT_SANS}" font-size="9.8" fill="{t["muted"]}">18 cores</text>')
@@ -486,11 +486,11 @@ def build_dual_path(theme_name: str) -> str:
     )
     out.append(
         f'  <text x="{px + 14}" y="{py + 22}" font-family="{FONT_SANS}" font-size="12" font-weight="700" fill="{t["text"]}">'
-        "Path 1 vs. Path 2 — Exact vs. 32B-Halo Stratified Sampling &amp; 512 MB Disk pread (Log Scale, GB/s)</text>"
+        "Full count vs. sampling from memory and disk (log scale, GB/s)</text>"
     )
     ly2 = py + 40
     out.append(f'  <rect x="{px + 14}" y="{ly2 - 8}" width="10" height="10" rx="2" fill="{t["blue"]}"/>')
-    out.append(f'  <text x="{px + 28}" y="{ly2 + 1}" font-family="{FONT_SANS}" font-size="9.6" fill="{t["muted"]}">Exact (16 MB RAM)</text>')
+    out.append(f'  <text x="{px + 28}" y="{ly2 + 1}" font-family="{FONT_SANS}" font-size="9.6" fill="{t["muted"]}">Full (16 MB RAM)</text>')
     out.append(f'  <rect x="{px + 144}" y="{ly2 - 8}" width="10" height="10" rx="2" fill="{t["teal"]}"/>')
     out.append(f'  <text x="{px + 158}" y="{ly2 + 1}" font-family="{FONT_SANS}" font-size="9.6" fill="{t["muted"]}">estimate_sampled (16 MB RAM · 32 KB touched)</text>')
     out.append(f'  <rect x="{px + 412}" y="{ly2 - 8}" width="10" height="10" rx="2" fill="{t["purple"]}"/>')
@@ -542,11 +542,11 @@ def build_dual_path(theme_name: str) -> str:
 
     out.append(
         f'  <text x="20" y="590" font-family="{FONT_SANS}" font-size="9.4" fill="{t["muted"]}">'
-        "Note: 16 MB sampling converges at 32 KB touched (0.01%–0.03% actual error). On a non-repeated 5.09 MB heterogeneous repo corpus (Rust, JSON, Markdown, Python, 6 languages),</text>"
+        "Sampling throughput uses total input bytes divided by elapsed time. The 16 MB benchmark sampled 32 KB and differed from full local counts by 0.01%–0.03%.</text>"
     )
     out.append(
         f'  <text x="20" y="604" font-family="{FONT_SANS}" font-size="9.4" fill="{t["muted"]}">'
-        "estimate_sampled achieves 0.21%–0.47% actual error (within 1% CI95) across all 6 architectures. 512 MB disk benchmarks read heterogeneous repo content via pread (~1 MB RAM).</text>"
+        "On the 5.09 MB repository corpus, observed errors ranged from 0.21% to 0.47%. Error depends on the input and can exceed the sampling target.</text>"
     )
     out.append("</svg>")
     return "\n".join(out) + "\n"

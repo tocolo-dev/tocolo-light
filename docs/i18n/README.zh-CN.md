@@ -5,11 +5,11 @@
 ![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)
 ![Pure Rust · Zero CMake](https://img.shields.io/badge/build-pure%20Rust%20%C2%B7%200%20CMake-orange.svg)
 ![MSRV: 1.91+](https://img.shields.io/badge/MSRV-1.91%2B-informational.svg)
-![Catalog: 455 Models · 185 Artifacts](https://img.shields.io/badge/catalog-455%20models%20%C2%B7%20185%20artifacts-2ea44f.svg)
+![Catalog: 455 IDs · 185 Pins](https://img.shields.io/badge/catalog-455%20IDs%20%C2%B7%20185%20pins-2ea44f.svg)
 ![Targets: 10 Targets · Native + WASM + CLI](https://img.shields.io/badge/targets-10%20targets%20%C2%B7%20native%20%2B%20WASM%20%2B%20CLI-8250df.svg)
 ![Network: Zero on Counting Path](https://img.shields.io/badge/runtime%20network-0%20calls-0e8a6d.svg)
 
-**Lexcount** 是一个采用 MIT 许可证的纯 Rust 库，用于跨 **455 个开源与闭源模型**进行**离线、感知模型的 Token 计数、精确 UTF-8 字节区间提取、结构化 API 请求预算规划、提示词 Token 与成本画像、多模态计量以及费用估算**。Rust、Python、Node.js、TypeScript、C、C++17、Swift、Ruby、Go 和 WebAssembly 共享完全相同的已编译计数核心——计数路径**零网络调用**，无需 API 密钥、CMake、C++ 工具链或模型权重。
+**Lexcount** 可在本地统计 token 数、检查上下文限制并估算费用。库和命令行工具共用 Rust 核心。计数无需联网、API 密钥或模型权重。部分模型需要事先单独安装分词器文件。
 
 <p align="center">
   <picture>
@@ -21,33 +21,22 @@
 
 > **快速导航**：[模型目录](../models.md) · [准确率与覆盖率](../coverage.md) · [功能指南](../application.md) · [架构设计](../architecture.md) · [AI 代理索引 (`llms.txt`)](../../llms.txt) · [贡献与代理指南 (`AGENTS.md`)](../../AGENTS.md)
 
-## 为什么选择 Lexcount？（与传统分词器的区别）
+## 如何选择计数方式
 
-大多数分词器库（`tiktoken`、Hugging Face `tokenizers`、`gigatoken`）专注于**将文本编码为 `Vec<u32>` Token ID 序列以供模型推理或训练**——这迫使应用开发者自行拼凑各种工具来处理闭源模型（Claude、Gemini、Grok）、对话与工具调用封装、图像/音频/PDF 计量、上下文窗口检查以及计费核算。
+处理原始文本时，请查看 `text()` 返回的 `quality` 和 `method`。目录中的别名和托管模型可能共用同一个分词器。设置 `exact_text: true` 可以拒绝原始文本估算，但请求格式和多媒体内容仍可能需要估算。
 
-Lexcount 专为**请求发送前的计数、预算控制与成本分析层**打造，在同一零网络核心中提供**两条互补的计数路径**：
+`exact` 表示按所选本地编码精确计数。`formula` 表示按公开规则计算，例如计算图像块数。`estimate` 表示近似结果，例如来自重建或替代分词器的估算。即使原始文本计数精确，服务商的计费结果也可能不同。
 
-- **路径 1 — 精确且感知模型的核心（`0.8–6.9 GB/s`）**：适用于提示词、API 请求、多轮对话、RAG 分块、精确 UTF-8 `token_spans`、实时 SSE 流式增量以及账单核对。跳过 `Vec<u32>` ID 分配，运行 16 类纯 Rust 分词器引擎，并显式返回 `quality`（`exact`、`formula` 或 `estimate`）。
-- **路径 2 — `<1%` 分层采样核心（内存 `83–337 GB/s` · 磁盘 `142–311 GB/s`）**：适用于数兆字节文档、大型代码库以及磁盘上的数 GB 大文件（通过 `pread` / `seek_read` 仅占约 1 MB 内存）。采用抖动二叉树采样与 32 字节上下文翼区（halo），返回校准后的 95% 置信区间；在硬性准入检查中，`check_context_sampled` 仅在数学可证明的边界上短路，其余情况均升级到路径 1（估计模型同时标记 `provisional: true`）；接受统计风险的调用方可通过 `check_context_sampled_provisional` / `--provisional-budget` 显式启用。
-
-| 能力 | **Lexcount** | `tiktoken` | HF `tokenizers` | `gigatoken` |
-| :--- | :---: | :---: | :---: | :---: |
-| **核心定位** | 计数、区间提取、预算与计费 | OpenAI ID 编码 | 通用 ID 编码 | 高速 BPE 编码 |
-| **闭源 + 开源模型**（OpenAI、Claude、Gemini、Grok、Qwen、Llama、Mistral、Gemma、DeepSeek…） | **455 模型 / 16 引擎** | 仅 OpenAI BPE | 仅开源 `tokenizer.json` | 仅 BPE 词表 |
-| **结构化请求、工具封装、提示词缓存与多模态**（图像/音频/PDF/视频） | **内置** | 不支持 | 不支持 | 不支持 |
-| **离线计费、提示词画像、分块、裁剪与流式计数** | **内置** | 不支持 | 不支持 | 不支持 |
-| **亚毫秒 `<1%` 采样 + `pread` 磁盘直采（~1 MB 内存）** | **内置（全引擎）** | 不支持 | 不支持 | 不支持 |
-| **纯 Rust · 零 CMake · 10 语言目标 + 浏览器 WASM** | **支持** | Rust/Python | Rust/Python/Node | Rust/Python |
-| **`encode()` / `decode()` 词表 ID 编解码** | 不支持 *（按设计）* | 支持 | 支持 | 支持 |
+- **完整输入。** 用 `text()` 统计字符串，用 `count_request()` 统计结构化请求。例如，按内置的 `gpt-4o` 编码，`hello world` 在添加对话格式前占用两个 token。Lexcount 返回计数，部分后端还支持返回字节范围。如需词表中的 token ID，可使用 `tiktoken` 或 Hugging Face 的 `tokenizers`。
+- **大文件。** `estimate_sampled()` 和 `estimate_file_sampled()` 会抽取部分输入进行估算。默认的 1% 是采样目标。实际误差可能更大，尤其是当少量文本中集中了大量 token 时。判断输入是否超出预算时，请使用 `check_context_sampled()` 并检查 `provisional`。只有能接受统计误差时才使用 `check_context_sampled_provisional()` 或 `count-dir --provisional-budget`。
 
 内置目录（**2026 年 12 月快照**：`models.dev` + SHA-256 校验锁定的上游修订版）涵盖 **455 个模型标识符**和 **185 个锁定分词器文件**，覆盖 OpenAI、Anthropic、Google、Qwen/阿里云、Mistral、DeepSeek、Kimi/月之暗面、GLM/智谱、MiniMax、Cohere、Amazon Bedrock/Ergo、xAI、Meta、NVIDIA、LiquidAI、IBM Granite、AllenAI、百度、腾讯、阶跃星辰、Reflection、InclusionAI 以及语音/向量检查点——包含 **155 个图像、98 个音频、73 个 PDF、120 个已验证对话模板以及 247 个定价配置（其中 42 个支持长上下文阶梯定价）**。
 
 ## 核心能力
 
-- **100% 纯 Rust 原生引擎与特殊 Token 控制**：默认零 CMake 构建，内置 `o200k_base`/`cl100k_base`、纯 Rust Hugging Face `tokenizer.json`（覆盖全部 160 个锁定 `tokenizer.json` 文件的 ByteLevel BPE、Metaspace BPE、WordPiece 与 Unigram，100% 验证一致）、纯 Rust SentencePiece、Tekken/tiktoken 排序 BPE、重建 Claude DFA、Gemini 4、Grok、Kimi、DashScope 与 Inkling H200K——另支持通过 `Counter::from_tokenizer_bytes` 加载私有分词器，并通过 `SpecialTokens::{Default, OrdinaryOnly, AllowAll}` 显式控制特殊 Token（`text_with_special`）。
-- **双路径吞吐（精确多 GB/s + 通用 32 字节上下文翼区（halo）采样与 `pread` 磁盘采样）**：精确计数在对称与异构多核上良好扩展（16 MB 输入达 **0.8–6.9 GB/s**；对比单线程 Hugging Face `tokenizers` `encode_fast` 单核快 **2.5×–42×**、18 核快 **30×–286×**；在 1,024 文档批处理中对比多线程 `encode_batch_fast` 快 **4×–26×**）。面向海量文本与磁盘大文件，`estimate_sampled` 与 `estimate_file_sampled` 在 16 MB 内存输入上达 **83–337 GB/s**（**实测误差 0.01%–0.03%**，仅扫描 32 KB），在 512 MB 异构磁盘文件上直采达 **142–311 GB/s**（约 1 MB 内存）。
+- 默认 Rust 构建内置 `o200k_base` 和 `cl100k_base`，支持目录中固定版本的 160 个 `tokenizer.json` 条目，无需 CMake。使用 `Counter::from_tokenizer_bytes` 加载私有分词器，通过 `text_with_special` 选择已注册标记的处理方式。
 - **结构化请求、提示词缓存、画像分析与多模型对比**：标准 `Request` / `RequestCount` 提供分项明细 `breakdown`（`text`、`framing`、`tools`、`response_format`、`images`、`audio`、`pdf`、`video`）以及顶层字段 `cached_input_tokens` 与 `warnings`，支持按段落归因 Token 与费用的 `profile_request`、多模型横向对比 `compare`，以及 **OpenAI Chat Completions & Responses**、**Anthropic Messages**（支持 `cache_control` 前缀断点追踪）、**Google Gemini `generateContent`** 与开源多轮对话模板适配器。*（注：若消息包含非空的 `reasoning_content` 字段，也会计入消息计数。）*
-- **预算控制、分块、裁剪、区间提取与流式计数**：高速并行 `text_batch`、O(1) 短路 `fits()`、单遍 `truncate()`、精确 UTF-8 字节 `token_spans()`、支持重叠与语义边界的 `chunk_with()`、保持工具调用配对完整的 `trim_request()`、支持费用上限的 `BatchPlanner`、`ModelLimits::check()` 以及适用于实时 SSE 增量的增量 `StreamCounter`（在含刷新边界的常规文本上为均摊 O(N)）。
+- 使用 `fits()` 和 `truncate()` 控制原始文本长度，使用 `chunk_with()` 生成有重叠的文本块，使用 `trim_request()` 裁剪对话，使用 `BatchPlanner` 规划批次。一个 UTF-8 字符可能跨越多个 token。`token_spans()` 返回的偏移量以字节为单位。
 - **可覆盖的离线费用分析**：使用万亿分之一美元（10⁻¹² 美元）整数精度的 `PriceSheet`，支持内置价格快照、自定义/合并价目表、批处理折扣以及长上下文阈值阶梯。
 - **多模态输入与代码库统计**：图像尺寸/文件头解析（字节与文件）、原生 PDF 计数（含扫描版 PDF 告警）、PCM/WAV/FLAC/OGG-Opus/MP3 音频头解析（支持可选采样率重采样）、视频帧估算，以及遵循 `.gitignore` 的并行目录统计（`lexcount count-dir`，大文件可启用 `--sampled`）。
 - **智能别名解析**：支持精确 ID、忽略大小写匹配、网关/供应商前缀（`openai/gpt-4o`、`openrouter/openai/gpt-4o`、`alibaba/Qwen3-8B`）以及日期快照（快照回退自动降级为 `estimate`）。
@@ -72,16 +61,16 @@ Lexcount 专为**请求发送前的计数、预算控制与成本分析层**打�
   </picture>
 </p>
 
-> **基准测试透明度说明**：Lexcount 直接计算精确 Token 数（`u64`）而不分配 `Vec<u32>` ID 数组。Hugging Face `tokenizers` v0.22 没有专门的纯计数 API，因此基线调用 `encode_fast(text, false).len()` / `encode_batch_fast(..., false)`（其跳过偏移追踪的最快模式），并在每个模型上验证 100% 精确计数相等（`lexcount == hf_tokenizers`）。在本地复现全部数据：
+> 16 MB 测试输入由重复的正文和代码组成，1 MiB Rust 源码测试使用未重复拼接的文本。完整输入的耗时包含 Claude 等模型的本地估算。采样吞吐量为输入总大小除以耗时，误差以本地完整计数为基准。标称 95% 区间仅反映采样不确定性。与 Hugging Face 比较时，在对应的分词器上调用 `encode_fast(text, false).len()` 或 `encode_batch_fast(..., false)`。
 > ```sh
 > LEXCOUNT_TEST_CACHE=/path/to/cache LEXCOUNT_BENCH_EXTENDED=1 \
 >   cargo run --release --locked --features parallel,hf-tokenizers --example bench_suite
 > ```
 
 <details>
-<summary><strong>完整基准数据表（精确 1 核 / 18 核、规划与流式操作、16 MB 与 512 MB 采样以及真实 5.09 MB 仓库语料）</strong></summary>
+<summary><strong>基准测试详情与采样误差</strong></summary>
 
-### 多引擎精确吞吐量（十进制 GB/s）
+### 完整输入的吞吐量（十进制 GB/s）
 
 | 模型 / 引擎 | 82 B 延迟 | 16 MB ASCII（1 核） | 16 MB ASCII（18 核） | 16 MB 混合 Unicode（18 核） |
 | :--- | ---: | ---: | ---: | ---: |
@@ -103,16 +92,18 @@ Lexcount 专为**请求发送前的计数、预算控制与成本分析层**打�
 
 | 操作 | 中位数 | 说明 |
 | :--- | ---: | :--- |
-| `text_batch`（1,024 文档，`rayon`） | 0.18–0.24 ms | 约 4.2–5.5M 文档/秒 |
+| `text_batch`（1,024 文档，`rayon`） | 0.18–0.25 ms | 约 4.0–5.5M 文档/秒 |
 | `fits()` O(1) 短路（265 KB） | <0.001 µs | 通过长度上下界跳过分词 |
-| `truncate()` 单遍前缀提示（265 KB → 128 tok） | 4.88–5.25 µs | 无需解码整篇文档 |
-| `chunk_with()`（271 KB → 512-tok 段落） | 1.01–1.06 ms | 单遍 O(N) `token_spans` 分块器 |
-| `trim_request()`（120 轮，12.9k → 4.3k tok） | 0.34–0.36 ms | 估算引导精确搜索，保持工具配对完整 |
+| `truncate()` 单遍前缀提示（265 KB → 128 tok） | 4.88–5.38 µs | 无需解码整篇文档 |
+| `chunk_with()`（271 KB → 512-tok 段落） | 1.01–3.27 ms | 单遍 O(N) `token_spans` 分块器 |
+| `trim_request()`（120 轮，12.9k → 4.3k tok） | 0.34–0.40 ms | 估算引导精确搜索，保持工具配对完整 |
 | `StreamCounter`（200 条 SSE 增量） | 0.08–0.09 ms | 增量边界重解析 |
 
-### 路径 2 — 分层采样（32 字节翼区 + `pread` 磁盘读取）
+规划和流式处理的完整测试数据见[英文基准测试表](../../README.md#benchmarks)。
 
-| 模型 | 精确计数（16 MB 内存） | `estimate_sampled`（16 MB 内存，扫描 32 KB） | 实测误差（95% CI） | 真实 5.09 MB 仓库语料误差 | 512 MB 异构磁盘文件（`pread`，约 1 MB 内存） |
+### 分层采样与磁盘读取
+
+| 模型 | 完整输入 (16 MB) | `estimate_sampled`（16 MB 内存，扫描 32 KB） | 实测误差（95% CI） | 真实 5.09 MB 仓库语料误差 | 512 MB 异构磁盘文件（`pread`，约 1 MB 内存） |
 | :--- | ---: | ---: | ---: | ---: | ---: |
 | `claude-opus-5-5` | 4.95 ms (3.30 GB/s) | **0.05 ms (305.5 GB/s)** | **0.01%** (±0.04%) | **0.21%** (±0.63%) | **1.73 ms (311.1 GB/s)** |
 | `gpt-4o` | 4.17 ms (3.92 GB/s) | **0.11 ms (144.8 GB/s)** | **0.01%** (±0.05%) | **0.31%** (±0.70%) | **1.87 ms (289.2 GB/s)** |
@@ -229,7 +220,19 @@ try {
 // 在 TypeScript 5.2+ / Node 24+ 上支持显式资源管理（`using counter = ...`）。
 ```
 
-Python 与 Node 同时内置标准库离线缓存工具（`from lexcount import cache; cache.install("Qwen/Qwen3-8B", "./tokenizers")` 或 `import { installTokenizer } from "lexcount-native/cache"`）、完整类型定义（[Python `.pyi`](../../bindings/python/lexcount/__init__.pyi)、[TypeScript `.d.ts`](../../bindings/node/index.d.ts)）以及 `from_tokenizer_bytes` / `from_tokenizer_file`。
+Python 和 Node 可在准备阶段下载分词器文件。两者均提供 [Python `.pyi`](../../bindings/python/lexcount/__init__.pyi) · [TypeScript `.d.ts`](../../bindings/node/index.d.ts)
+
+```python
+from lexcount import cache
+cache.install("Qwen/Qwen3-8B", "./tokenizers")
+```
+
+```js
+import { installTokenizer } from "lexcount-native/cache";
+await installTokenizer("Qwen/Qwen3-8B", "./tokenizers");
+```
+
+加载本地分词器文件时，Python 使用 `Counter.from_tokenizer_file`，Node 使用 `Counter.fromTokenizerFile`。
 
 ### C、C++17、Swift、Ruby 与 Go
 
@@ -263,9 +266,29 @@ Lexcount::Counter.open("gpt-4o", exact_text: true) { |c| puts c.text("hello worl
 
 ```go
 // Go（cgo 模块位于 bindings/go）
-c, err := lexcount.Open("gpt-4o", "", true)
-defer c.Close()
-tokens, err := c.TextTokens("hello world") // 2
+package main
+
+import (
+    "fmt"
+    "log"
+
+    lexcount "github.com/lexcount/lexcount/bindings/go/v2"
+)
+
+func main() {
+    c, err := lexcount.Open("gpt-4o", "", true)
+    if err != nil {
+        log.Print(err)
+        return
+    }
+    defer c.Close()
+    tokens, err := c.TextTokens("hello world")
+    if err != nil {
+        log.Print(err)
+        return
+    }
+    fmt.Println(tokens) // 2
+}
 ```
 
 ### WebAssembly
@@ -287,7 +310,7 @@ cargo install --path . --locked --features cli,parallel
 lexcount cache install Qwen/Qwen3-8B                               # 受限仓库自动读取 HF_TOKEN
 lexcount cache status Qwen/Qwen3-8B
 lexcount cache verify
-lexcount cache prune
+lexcount cache prune --dry-run
 lexcount cache bundle -o airgap.lxc Qwen/Qwen3-8B
 lexcount --cache ./offline_cache cache import airgap.lxc
 
@@ -312,6 +335,8 @@ lexcount context gpt-4o 120000 4096
 lexcount audio-file gpt-realtime-2.1 clip.flac input --allow-resample
 lexcount video gemini-2.5-pro 10000 --fps 1.0
 ```
+
+用 `lexcount cache prune --dry-run` 预览即将清理的损坏或孤立的 SHA-256 文件及过期临时文件。去掉 `--dry-run` 即可执行清理。其他文件和非空目录会保留。
 
 ## 面向 AI 代理与自动化工具
 

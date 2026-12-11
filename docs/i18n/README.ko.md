@@ -5,11 +5,11 @@
 ![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)
 ![Pure Rust · Zero CMake](https://img.shields.io/badge/build-pure%20Rust%20%C2%B7%200%20CMake-orange.svg)
 ![MSRV: 1.91+](https://img.shields.io/badge/MSRV-1.91%2B-informational.svg)
-![Catalog: 455 Models · 185 Artifacts](https://img.shields.io/badge/catalog-455%20models%20%C2%B7%20185%20artifacts-2ea44f.svg)
+![Catalog: 455 IDs · 185 Pins](https://img.shields.io/badge/catalog-455%20IDs%20%C2%B7%20185%20pins-2ea44f.svg)
 ![Targets: 10 Targets · Native + WASM + CLI](https://img.shields.io/badge/targets-10%20targets%20%C2%B7%20native%20%2B%20WASM%20%2B%20CLI-8250df.svg)
 ![Network: Zero on Counting Path](https://img.shields.io/badge/runtime%20network-0%20calls-0e8a6d.svg)
 
-**Lexcount**는 **455개의 오픈웨이트 및 폐쇄형 모델**을 대상으로 **오프라인 모델 인식 토큰 카운팅, 정확한 UTF-8 바이트 스팬 추출, 구조화 API 요청 예산 관리, 프롬프트 프로파일링, 멀티모달 용량 산정 및 비용 추정**을 제공하는 MIT 라이선스 순수 Rust 라이브러리입니다. Rust, Python, Node.js, TypeScript, C, C++17, Swift, Ruby, Go, WebAssembly가 모두 동일한 컴파일 코어를 공유하며, 카운팅 경로에서 **네트워크 호출이 전혀 발생하지 않고** API 키, CMake, C++ 툴체인 또는 모델 가중치가 필요하지 않습니다.
+**Lexcount**는 로컬에서 토큰 수를 세고 컨텍스트 한도를 확인하며 비용을 추정합니다. 라이브러리와 CLI는 같은 Rust 코어를 사용합니다. 토큰을 계산할 때 네트워크 연결, API 키, 모델 가중치가 필요하지 않습니다. 일부 모델은 토크나이저 파일을 별도로 설치해야 합니다.
 
 <p align="center">
   <picture>
@@ -21,33 +21,22 @@
 
 > **빠른 탐색**: [모델 카탈로그](../models.md) · [정확도 및 커버리지](../coverage.md) · [기능 가이드](../application.md) · [아키텍처](../architecture.md) · [AI 에이전트용 (`llms.txt`)](../../llms.txt) · [기여자 및 에이전트 가이드 (`AGENTS.md`)](../../AGENTS.md)
 
-## 왜 Lexcount인가요? (기존 토크나이저와의 차이점)
+## 계산 방법 선택
 
-대부분의 토크나이저 라이브러리(`tiktoken`, Hugging Face `tokenizers`, `gigatoken`)는 **모델 추론이나 학습을 위해 텍스트를 `Vec<u32>` 토큰 ID 시퀀스로 인코딩**하도록 설계되어 있습니다. 이 때문에 애플리케이션 개발자는 폐쇄형 모델(Claude, Gemini, Grok), 채팅/도구 프레이밍, 이미지/오디오/PDF 환산, 컨텍스트 한도 검사, 과금 계산을 위해 여러 도구를 따로 조합해야 했습니다.
+일반 텍스트는 `text()`가 반환하는 `quality`와 `method`를 확인하세요. 카탈로그에는 같은 토크나이저를 쓰는 별칭과 호스팅 모델이 포함됩니다. `exact_text: true`를 지정하면 일반 텍스트의 추정값을 거부합니다. 요청 형식이나 미디어에는 여전히 추정값을 사용할 수 있습니다.
 
-Lexcount는 **사전(pre-flight) 카운팅, 예산 관리, 비용 분석 계층**에 특화되어 있으며, 단일 제로-네트워크 코어에서 **상호 보완적인 두 가지 카운팅 경로**를 제공합니다.
+`exact`는 선택한 로컬 인코딩으로 정확하게 센 값입니다. `formula`는 이미지 패치 수처럼 공개된 규칙으로 계산한 값입니다. `estimate`는 재구성한 토크나이저나 대체 모델 등을 사용한 추정값입니다. 일반 텍스트의 토큰 수가 정확해도 실제 청구량과 다를 수 있습니다.
 
-- **경로 1 — 정확·모델 인식 코어 (`0.8–6.9 GB/s`)**: 프롬프트, API 요청, 채팅 턴, RAG 청킹, 정확한 UTF-8 `token_spans`, 실시간 SSE 델타, 과금 대사(reconciliation)용입니다. `Vec<u32>` ID 할당을 생략하고 16개 순수 Rust 토크나이저 계열을 실행하며 명시적인 `quality`(`exact`, `formula` 또는 `estimate`)를 반환합니다.
-- **경로 2 — `<1%` 층화 샘플링 코어 (RAM `83–337 GB/s` · 디스크 `142–311 GB/s`)**: 수 MB 문서, 코드베이스 및 디스크의 수 GB 대용량 파일(`pread` / `seek_read`, 약 1 MB RAM)용입니다. 지터(jitter) 이진 트리 샘플링과 32바이트 컨텍스트 헤일로(halo)를 사용해 보정된 95% 신뢰 구간을 반환합니다. 엄격한 한도 검사에서는 `check_context_sampled`가 수학적으로 증명된 경계에서만 단락하고 그 외에는 경로 1로 전환하며(추정 모델에는 `provisional: true` 표시), 통계적 위험을 허용하는 호출자는 `check_context_sampled_provisional` / `--provisional-budget`를 명시적으로 선택할 수 있습니다.
-
-| 기능 | **Lexcount** | `tiktoken` | HF `tokenizers` | `gigatoken` |
-| :--- | :---: | :---: | :---: | :---: |
-| **주요 목적** | 카운팅, 스팬, 예산 관리 및 요금 계산 | OpenAI ID 인코딩 | 범용 ID 인코딩 | 고속 BPE 인코딩 |
-| **폐쇄형 + 오픈 모델** (OpenAI, Claude, Gemini, Grok, Qwen, Llama, Mistral, Gemma, DeepSeek…) | **455개 모델 / 16개 엔진** | OpenAI BPE 전용 | 오픈 `tokenizer.json` 전용 | BPE 어휘 전용 |
-| **구조화 요청, 도구 프레이밍, 프롬프트 캐싱 및 멀티모달** (이미지/오디오/PDF/비디오) | **내장** | 미지원 | 미지원 | 미지원 |
-| **오프라인 요금제, 프롬프트 프로파일링, 청킹, 트리밍 및 스트리밍** | **내장** | 미지원 | 미지원 | 미지원 |
-| **서브밀리초 `<1%` 샘플링 + `pread` 디스크 카운팅 (약 1 MB RAM)** | **내장 (전 엔진)** | 미지원 | 미지원 | 미지원 |
-| **순수 Rust · 0 CMake · 10개 타깃 + 브라우저 WASM** | **지원** | Rust/Python | Rust/Python/Node | Rust/Python |
-| **어휘 ID `encode()` / `decode()`** | 미지원 *(의도된 설계)* | 지원 | 지원 | 지원 |
+- **입력 전체를 계산할 때** 문자열은 `text()`, 구조화된 요청은 `count_request()`를 사용하세요. 예를 들어 내장 `gpt-4o` 인코딩에서 `hello world`는 대화 형식을 추가하기 전 두 토큰입니다. Lexcount는 토큰 수를 반환하며 지원되는 백엔드에서는 바이트 범위도 제공합니다. 어휘 ID가 필요하면 `tiktoken`이나 Hugging Face의 `tokenizers`를 사용하세요.
+- **대용량 파일**은 `estimate_sampled()`나 `estimate_file_sampled()`로 입력 일부를 추출해 추정할 수 있습니다. 기본값 1%는 표본 추출의 목표치입니다. 짧은 구간에 토큰이 몰린 경우 등에는 실제 오차가 더 클 수 있습니다. 한도를 확인하려면 `check_context_sampled()`를 사용하고 `provisional`을 확인하세요. 통계적 오판을 감수할 수 있을 때만 `check_context_sampled_provisional()` 또는 `count-dir --provisional-budget`을 사용하세요.
 
 번들 카탈로그(**2026년 12월 스냅샷**: `models.dev` + SHA-256 고정 업스트림 리비전)는 OpenAI, Anthropic, Google, Qwen/Alibaba, Mistral, DeepSeek, Kimi/Moonshot, GLM/Z.ai, MiniMax, Cohere, Amazon Bedrock/Ergo, xAI, Meta, NVIDIA, LiquidAI, IBM Granite, AllenAI, Baidu, Tencent, StepFun, Reflection, InclusionAI 및 음성·임베딩 체크포인트를 포함해 **455개 모델 식별자**와 **185개 고정 토크나이저 아티팩트**를 포괄하며 **이미지 155개, 오디오 98개, PDF 73개, 검증된 채팅 템플릿 120개, 요금 프로필 247개(장문 컨텍스트 구간 요금 42개 포함)**를 제공합니다.
 
 ## 핵심 기능
 
-- **100% 순수 Rust 네이티브 엔진 및 특수 토큰 제어**: CMake 없이 기본 빌드되며, 내장 `o200k_base`/`cl100k_base`, 순수 Rust Hugging Face `tokenizer.json`(고정된 160개 `tokenizer.json` 아티팩트 전체의 ByteLevel BPE, Metaspace BPE, WordPiece, Unigram 100% 검증 일치), 순수 Rust SentencePiece, Tekken/tiktoken 랭크 BPE, 재구성된 Claude DFA, Gemini 4, Grok, Kimi, DashScope, Inkling H200K를 지원합니다. 또한 `Counter::from_tokenizer_bytes`로 비공개 토크나이저를 로드하고 `SpecialTokens::{Default, OrdinaryOnly, AllowAll}`(`text_with_special`)로 특수 토큰 동작을 명시적으로 제어할 수 있습니다.
-- **이중 경로 처리량 (정확 멀티 GB/s + 범용 32바이트 컨텍스트 헤일로(halo) 샘플링 및 `pread` 디스크 샘플링)**: 정확 카운팅은 대칭 및 비대칭 코어에서 모두 원활하게 확장됩니다(16 MB 입력 **0.8–6.9 GB/s**; 단일 스레드 Hugging Face `tokenizers` `encode_fast` 대비 단일 코어 **2.5×–42×**, 18코어 **30×–286×** 빠름; 1,024건 배치에서 멀티스레드 `encode_batch_fast` 대비 멀티코어 **4×–26×** 빠름). 초대용량 텍스트와 디스크의 수 GB 파일에서는 `estimate_sampled`와 `estimate_file_sampled`가 16 MB RAM에서 **83–337 GB/s**(**실측 오차 0.01%–0.03%**, 32 KB 스캔), 512 MB 이기종 디스크 파일에서 **142–311 GB/s**(약 1 MB RAM)를 기록합니다.
+- 기본 Rust 빌드에는 `o200k_base`와 `cl100k_base`가 포함되며 버전이 고정된 `tokenizer.json` 항목 160개를 CMake 없이 지원합니다. 자체 토크나이저는 `Counter::from_tokenizer_bytes`로 불러오고 등록된 특수 토큰은 `text_with_special`로 처리 방식을 선택하세요.
 - **구조화 요청, 프롬프트 캐싱, 프로파일링 및 다중 모델 비교**: 표준 `Request` / `RequestCount`가 항목별 분석 `breakdown`(`text`, `framing`, `tools`, `response_format`, `images`, `audio`, `pdf`, `video`)과 최상위 필드 `cached_input_tokens` 및 `warnings`를 제공하며, `profile_request`를 통한 섹션별 토큰·비용 분석(기여도 산출), 다중 모델 나란히 비교 `compare`, 그리고 **OpenAI Chat Completions & Responses**, **Anthropic Messages**(`cache_control` 프리픽스 중단점 추적 지원), **Google Gemini `generateContent`** 및 오픈웨이트 멀티턴 채팅 템플릿 어댑터를 제공합니다. *(참고: 값이 채워진 `reasoning_content` 필드는 메시지 카운트에 포함됩니다.)*
-- **예산 관리, 청킹, 트리밍, 스팬 및 스트리밍**: 고속 병렬 `text_batch`, O(1) 단락 평가 `fits()`, 단일 패스 `truncate()`, 정확한 UTF-8 바이트 `token_spans()`, 겹침 및 의미 경계 지원 `chunk_with()`, 도구 호출 쌍을 보존하는 `trim_request()`, 비용 상한 지원 `BatchPlanner`, `ModelLimits::check()`, 실시간 SSE 델타용 증분 `StreamCounter`(플러시 경계가 있는 일반 텍스트 기준 분할상환 O(N)).
+- 텍스트 한도에는 `fits()`와 `truncate()`, 구간이 겹치는 분할에는 `chunk_with()`, 대화 길이 조정에는 `trim_request()`, 배치 계획에는 `BatchPlanner`를 사용하세요. UTF-8 문자 하나가 여러 토큰에 걸칠 수 있습니다. `token_spans()`의 위치는 바이트 단위입니다.
 - **사용자 지정·재정의 가능한 오프라인 비용 분석**: 1조 분의 1달러(10⁻¹² USD) 정수 정밀도의 `PriceSheet`로 내장 스냅샷, 사용자 정의/병합 요금표, 배치 할인 및 장문 컨텍스트 임계 구간을 지원합니다.
 - **멀티모달 입력 및 코드베이스 카운팅**: 이미지 크기/헤더 분석(바이트 및 파일), 네이티브 PDF 카운팅(스캔 PDF 경고 포함), PCM/WAV/FLAC/OGG-Opus/MP3 오디오 헤더 분석(선택적 샘플레이트 리샘플링 포함), 비디오 프레임 추정 및 `.gitignore` 인식 병렬 디렉터리 카운팅(`lexcount count-dir`, 대용량 파일용 `--sampled` 지원).
 - **스마트 별칭 해석**: 정확한 ID, 대소문자 무시 일치, 게이트웨이/제공자 접두사(`openai/gpt-4o`, `openrouter/openai/gpt-4o`, `alibaba/Qwen3-8B`), 날짜 스냅샷 폴백(스냅샷 폴백 시 자동으로 `estimate` 등급으로 하향)을 지원합니다.
@@ -72,16 +61,16 @@ Apple M5 Max(18코어), Rust `1.100`, 릴리스 프로필(`--features parallel,h
   </picture>
 </p>
 
-> **벤치마크 투명성**: Lexcount는 `Vec<u32>` ID 배열을 할당하지 않고 정확한 토큰 수(`u64`)를 계산합니다. Hugging Face `tokenizers` v0.22에는 카운트 전용 API가 없으므로 기준선으로 `encode_fast(text, false).len()` / `encode_batch_fast(..., false)`(오프셋 추적을 생략하는 최고 속도 모드)를 호출하며, 모든 모델에서 100% 정확한 토큰 수 일치(`lexcount == hf_tokenizers`)를 검증했습니다. 로컬에서 모든 수치를 재현하려면:
+> 16 MB 입력은 산문과 코드를 반복한 것이며, 1 MiB Rust 소스는 반복 없이 측정했습니다. 입력 전체의 처리 시간에는 Claude 등의 로컬 추정도 포함됩니다. 표본 추출 처리량은 전체 입력 크기를 경과 시간으로 나눈 값입니다. 오차는 로컬에서 전체 입력을 계산한 결과를 기준으로 합니다. 명목 95% 구간은 표본 추출의 불확실성만 나타냅니다. Hugging Face와 비교할 때는 대응하는 토크나이저에서 `encode_fast(text, false).len()` 또는 `encode_batch_fast(..., false)`를 사용했습니다.
 > ```sh
 > LEXCOUNT_TEST_CACHE=/path/to/cache LEXCOUNT_BENCH_EXTENDED=1 \
 >   cargo run --release --locked --features parallel,hf-tokenizers --example bench_suite
 > ```
 
 <details>
-<summary><strong>전체 벤치마크 표 (정확 1c / 18c, 플래닝 연산, 16 MB 및 512 MB 샘플링, 실제 5.09 MB 저장소 코퍼스)</strong></summary>
+<summary><strong>벤치마크 세부 결과와 표본 추출 오차</strong></summary>
 
-### 멀티 엔진 정확 처리량 (10진 GB/s)
+### 전체 입력 처리량(십진 GB/s)
 
 | 모델 / 엔진 | 82 B 지연 시간 | 16 MB ASCII (1코어) | 16 MB ASCII (18코어) | 16 MB 혼합 Unicode (18코어) |
 | :--- | ---: | ---: | ---: | ---: |
@@ -103,16 +92,18 @@ Apple M5 Max(18코어), Rust `1.100`, 릴리스 프로필(`--features parallel,h
 
 | 연산 | 중앙값 | 비고 |
 | :--- | ---: | :--- |
-| `text_batch` (1,024건, `rayon`) | 0.18–0.24 ms | 약 4.2–5.5M docs/sec |
+| `text_batch` (1,024건, `rayon`) | 0.18–0.25 ms | 약 4.0–5.5M docs/sec |
 | `fits()` O(1) 단락 평가 (265 KB) | <0.001 µs | 길이 상·하한으로 토크나이징 생략 |
-| `truncate()` 단일 패스 프리픽스 힌트 (265 KB → 128 tok) | 4.88–5.25 µs | 전체 문서 디코딩 없음 |
-| `chunk_with()` (271 KB → 512-tok 단락) | 1.01–1.06 ms | 단일 패스 O(N) `token_spans` 청커 |
-| `trim_request()` (120턴, 12.9k → 4.3k tok) | 0.34–0.36 ms | 추정 시드 기반 정확 탐색, 도구 쌍 보존 |
+| `truncate()` 단일 패스 프리픽스 힌트 (265 KB → 128 tok) | 4.88–5.38 µs | 전체 문서 디코딩 없음 |
+| `chunk_with()` (271 KB → 512-tok 단락) | 1.01–3.27 ms | 단일 패스 O(N) `token_spans` 청커 |
+| `trim_request()` (120턴, 12.9k → 4.3k tok) | 0.34–0.40 ms | 추정 시드 기반 정확 탐색, 도구 쌍 보존 |
 | `StreamCounter` (200 SSE 델타) | 0.08–0.09 ms | 증분 경계 재파싱 |
 
-### 경로 2 — 층화 샘플링 (32B 헤일로 + `pread` 디스크 액세스)
+계획 및 스트리밍 측정 결과 전체는 [영문 벤치마크 표](../../README.md#benchmarks)에서 확인하세요.
 
-| 모델 | 정확 카운팅 (16 MB RAM) | `estimate_sampled` (16 MB RAM, 32 KB 스캔) | 실측 오차 (95% CI) | 실제 5.09 MB 저장소 코퍼스 오차 | 512 MB 이기종 디스크 (`pread`, 약 1 MB RAM) |
+### 층화 표본 추출 및 디스크 읽기
+
+| 모델 | 전체 입력 (16 MB) | `estimate_sampled` (16 MB RAM, 32 KB 스캔) | 실측 오차 (95% CI) | 실제 5.09 MB 저장소 코퍼스 오차 | 512 MB 이기종 디스크 (`pread`, 약 1 MB RAM) |
 | :--- | ---: | ---: | ---: | ---: | ---: |
 | `claude-opus-5-5` | 4.95 ms (3.30 GB/s) | **0.05 ms (305.5 GB/s)** | **0.01%** (±0.04%) | **0.21%** (±0.63%) | **1.73 ms (311.1 GB/s)** |
 | `gpt-4o` | 4.17 ms (3.92 GB/s) | **0.11 ms (144.8 GB/s)** | **0.01%** (±0.05%) | **0.31%** (±0.70%) | **1.87 ms (289.2 GB/s)** |
@@ -229,7 +220,19 @@ try {
 // TypeScript 5.2+ / Node 24+에서 Explicit Resource Management(`using counter = ...`)를 지원합니다.
 ```
 
-Python 및 Node 패키지는 표준 라이브러리 기반 오프라인 캐시 도구(`from lexcount import cache; cache.install("Qwen/Qwen3-8B", "./tokenizers")` 또는 `import { installTokenizer } from "lexcount-native/cache"`), 완전한 타입 정의([Python `.pyi`](../../bindings/python/lexcount/__init__.pyi), [TypeScript `.d.ts`](../../bindings/node/index.d.ts)), 그리고 `from_tokenizer_bytes` / `from_tokenizer_file`도 함께 제공합니다.
+Python과 Node는 준비 단계에서 토크나이저 파일을 다운로드할 수 있습니다. 두 패키지는 다음 타입 정의를 제공합니다. [Python `.pyi`](../../bindings/python/lexcount/__init__.pyi) · [TypeScript `.d.ts`](../../bindings/node/index.d.ts)
+
+```python
+from lexcount import cache
+cache.install("Qwen/Qwen3-8B", "./tokenizers")
+```
+
+```js
+import { installTokenizer } from "lexcount-native/cache";
+await installTokenizer("Qwen/Qwen3-8B", "./tokenizers");
+```
+
+로컬 토크나이저 파일은 Python의 `Counter.from_tokenizer_file` 또는 Node의 `Counter.fromTokenizerFile`로 불러오세요.
 
 ### C, C++17, Swift, Ruby 및 Go
 
@@ -263,9 +266,29 @@ Lexcount::Counter.open("gpt-4o", exact_text: true) { |c| puts c.text("hello worl
 
 ```go
 // Go (cgo 모듈: bindings/go)
-c, err := lexcount.Open("gpt-4o", "", true)
-defer c.Close()
-tokens, err := c.TextTokens("hello world") // 2
+package main
+
+import (
+    "fmt"
+    "log"
+
+    lexcount "github.com/lexcount/lexcount/bindings/go/v2"
+)
+
+func main() {
+    c, err := lexcount.Open("gpt-4o", "", true)
+    if err != nil {
+        log.Print(err)
+        return
+    }
+    defer c.Close()
+    tokens, err := c.TextTokens("hello world")
+    if err != nil {
+        log.Print(err)
+        return
+    }
+    fmt.Println(tokens) // 2
+}
 ```
 
 ### WebAssembly
@@ -287,7 +310,7 @@ cargo install --path . --locked --features cli,parallel
 lexcount cache install Qwen/Qwen3-8B                               # 제한된 저장소는 설정된 HF_TOKEN을 사용
 lexcount cache status Qwen/Qwen3-8B
 lexcount cache verify
-lexcount cache prune
+lexcount cache prune --dry-run
 lexcount cache bundle -o airgap.lxc Qwen/Qwen3-8B
 lexcount --cache ./offline_cache cache import airgap.lxc
 
@@ -312,6 +335,8 @@ lexcount context gpt-4o 120000 4096
 lexcount audio-file gpt-realtime-2.1 clip.flac input --allow-resample
 lexcount video gemini-2.5-pro 10000 --fps 1.0
 ```
+
+`lexcount cache prune --dry-run`으로 손상되었거나 더 이상 참조되지 않는 SHA-256 파일과 오래된 임시 파일을 미리 확인하세요. `--dry-run`을 빼면 정리를 실행합니다. 다른 파일과 비어 있지 않은 디렉터리는 유지됩니다.
 
 ## AI 에이전트 및 자동화 도구
 
