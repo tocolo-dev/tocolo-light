@@ -2,8 +2,9 @@
 export type AudioDirection = 'input' | 'output';
 export type Detail = 'auto' | 'high' | 'low' | 'original';
 export type Quality = 'exact' | 'formula' | 'estimate';
+export type CountUnit = 'tokens' | 'audio_tokens' | 'encoder_positions' | 'codec_frames' | 'placeholders';
 export interface Calibration {model:string;method:string;observed_tokens:number;proxy_tokens:number}
-export interface Count { tokens: number; quality: Quality; method: string }
+export interface Count { tokens: number; quality: Quality; unit: CountUnit; method: string }
 export interface PdfCount { tokens: number; quality: 'estimate' | 'formula'; pages: number; extracted_text: Count | null; visual_allowance: number; scanned_warning?: boolean }
 export interface ModelLimits { context_window?: number | null; max_input_tokens?: number | null; max_output_tokens?: number | null }
 export type Limits = ModelLimits;
@@ -61,7 +62,7 @@ export type ChunkBoundary = 'token' | 'line' | 'paragraph' | 'sentence';
 export interface Chunk { text: string; start_byte: number; end_byte: number; tokens: number }
 export type TokenizerFormat = 'hf_json' | 'tokenizer.json' | 'tiktoken' | 'tekken' | 'sentencepiece';
 export interface Batch { items: number[]; tokens: number; cost_trillionths_usd?: string }
-export interface StreamStats { tokens: number; quality: Quality; method: string; total_bytes: number; chunk_count: number }
+export interface StreamStats { tokens: number; quality: Quality; unit: CountUnit; method: string; total_bytes: number; chunk_count: number }
 export interface Model { id: string; provider: string; task: string; backend: string; artifact: string | null; released: string | null; limits?: Limits; vision: string | null; pdf: string | null; audio?: { input?: string | null; output?: string | null }; single_user?: boolean }
 export interface ChatMessage { role: string; content: string | Record<string, unknown>[] | null; name?: string; reasoning_content?: string; tool_calls?: Record<string, unknown>[]; function_call?: Record<string, unknown>; tool_call_id?: string }
 export interface ChatRequest { model?: string; messages: ChatMessage[]; tools?: Record<string, unknown>[]; functions?: Record<string, unknown>[]; response_format?: Record<string, unknown>; [key: string]: unknown }
@@ -169,6 +170,8 @@ export class StreamCounter {
   private constructor();
   push(delta: string): number;
   pushBytes(chunk: Uint8Array): number;
+  feed(delta: string): void;
+  feedBytes(chunk: Uint8Array): void;
   reset(): void;
   tokens(): number;
   stats(): StreamStats;
@@ -205,15 +208,15 @@ export class Counter {
   anthropicMessagesDetailed(request: Record<string,unknown>): RequestCount;
   count(request: {op:'anthropic_messages';request:Record<string,unknown>}): Count;
   count(request: {op:'anthropic_messages_detailed';request:Record<string,unknown>}): RequestCount;
-  geminiRequest(request: Record<string,unknown>): Count;
-  geminiRequestDetailed(request: Record<string,unknown>): RequestCount;
-  count(request: {op:'gemini_request';request:Record<string,unknown>}): Count;
-  count(request: {op:'gemini_request_detailed';request:Record<string,unknown>}): RequestCount;
+  geminiRequest(request: Record<string,unknown>, options?: { cachedTokens?: number | null }): Count;
+  geminiRequestDetailed(request: Record<string,unknown>, options?: { cachedTokens?: number | null }): RequestCount;
+  count(request: {op:'gemini_request';request:Record<string,unknown>;cached_tokens?:number | null}): Count;
+  count(request: {op:'gemini_request_detailed';request:Record<string,unknown>;cached_tokens?:number | null}): RequestCount;
   chat(request: Record<string,unknown>): Count;
   chatDetailed(request: Record<string,unknown>): RequestCount;
   count(request: {op:'chat_detailed';request:Record<string,unknown>}): RequestCount;
-  openaiResponses(request: Record<string,unknown>): RequestCount;
-  count(request: {op:'openai_responses';request:Record<string,unknown>}): RequestCount;
+  openaiResponses(request: Record<string,unknown>, options?: { priorTokens?: number | null }): RequestCount;
+  count(request: {op:'openai_responses';request:Record<string,unknown>;prior_tokens?:number | null}): RequestCount;
   countRequest(request: Record<string,unknown>): RequestCount;
   count(request: {op:'count_request';request:Record<string,unknown>}): RequestCount;
   profileRequest(request: Record<string,unknown>, prices?: PriceSheet | null): RequestProfile;

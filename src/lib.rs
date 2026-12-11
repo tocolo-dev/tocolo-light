@@ -80,7 +80,11 @@ impl Spm {
 mod media;
 #[cfg(feature = "fs")]
 mod pool;
-pub use catalog::{Artifact, Backend, Model, PdfRule, Vision, artifact, artifacts, model, models};
+pub use catalog::{
+    Artifact, AudioCapability, AudioDirectionCapability, Backend, Model, ModelCapabilities,
+    PdfRule, RawTextCapability, Vision, VisionCapability, VisionGoldenCase, VisionSpec, artifact,
+    artifacts, model, models, vision_spec, vision_specs,
+};
 pub use media::{Detail, PdfCount};
 #[cfg(feature = "fs")]
 pub use pool::CounterPool;
@@ -169,14 +173,53 @@ pub enum SpecialTokens {
     AllowAll,
 }
 
-/// Token count result annotated with fidelity [`Quality`] and counting `method`.
+/// Machine-readable measurement unit for [`Count::tokens`].
+///
+/// Audio models in particular may report billable audio tokens, padded encoder
+/// positions (e.g. Whisper's 1,500-frame window), neural codec frames, or
+/// in-context audio placeholders. Checking `unit` prevents invalid cross-model
+/// comparisons or automated cost routing across incompatible units.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CountUnit {
+    /// Standard text, multimodal vision/video, or complete request tokens.
+    #[default]
+    Tokens,
+    /// Billable provider audio tokens (e.g. OpenAI Realtime, Gemini, Qwen Omni).
+    AudioTokens,
+    /// Acoustic frontend / encoder positions or temporal latent frames (e.g. Whisper, Parakeet, Voxtral).
+    EncoderPositions,
+    /// Neural audio codec frames (e.g. Fish DAC, Breeze TTS, Higgs TTS, Voxtral semantic output).
+    CodecFrames,
+    /// In-context audio placeholder tokens inserted into a multimodal prompt (e.g. Gemma 4, Nemotron).
+    Placeholders,
+}
+
+impl std::fmt::Display for CountUnit {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Tokens => "tokens",
+            Self::AudioTokens => "audio_tokens",
+            Self::EncoderPositions => "encoder_positions",
+            Self::CodecFrames => "codec_frames",
+            Self::Placeholders => "placeholders",
+        })
+    }
+}
+
+/// Token count result annotated with fidelity [`Quality`], measurement [`CountUnit`],
+/// and counting `method`.
 #[non_exhaustive]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Count {
-    /// Number of tokens counted.
+    /// Number of units counted (tokens, audio tokens, encoder positions, codec frames, or placeholders).
     pub tokens: u64,
     /// Fidelity tier of the count (`exact`, `formula`, or `estimate`).
     pub quality: Quality,
+    /// Machine-readable measurement unit of `tokens`.
+    #[serde(default)]
+    pub unit: CountUnit,
     /// Encoding, pinned file hash, or calculation used to obtain the count.
     pub method: String,
 }
@@ -1177,12 +1220,20 @@ impl Counter {
     pub fn model(&self) -> &Model {
         self.model.as_ref()
     }
+
+    /// Inspectable single-source-of-truth per-operation capabilities, fidelity,
+    /// measurement units, and processor/artifact provenance for this model.
+    #[must_use]
+    pub fn capabilities(&self) -> ModelCapabilities {
+        self.model.capabilities()
+    }
     /// Raw input content. The tokenizer's added-token matching is retained for HF
     /// artifacts; automatic special tokens, padding and truncation are disabled.
     pub fn text(&self, text: &str) -> Result<Count, Error> {
         Ok(Count {
             tokens: self.text_tokens(text)?,
             quality: self.quality,
+            unit: CountUnit::Tokens,
             method: self.method.clone(),
         })
     }
@@ -1198,6 +1249,7 @@ impl Counter {
         Ok(Count {
             tokens,
             quality: self.quality,
+            unit: CountUnit::Tokens,
             method,
         })
     }

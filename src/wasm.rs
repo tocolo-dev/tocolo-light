@@ -126,7 +126,14 @@ pub fn models_json() -> Result<String, JsError> {
 #[wasm_bindgen(js_name = modelInfoJson)]
 pub fn model_info_json(id: &str) -> Result<String, JsError> {
     let info = crate::model(id).ok_or_else(|| JsError::new(&format!("unknown model: {id}")))?;
-    serde_json::to_string(info).map_err(error)
+    let mut val = serde_json::to_value(info).map_err(error)?;
+    if let Some(obj) = val.as_object_mut() {
+        obj.insert(
+            "capabilities".into(),
+            serde_json::to_value(info.capabilities()).map_err(error)?,
+        );
+    }
+    serde_json::to_string(&val).map_err(error)
 }
 
 #[wasm_bindgen(js_name = artifactsJson)]
@@ -635,16 +642,42 @@ impl WasmCounter {
     }
 
     #[wasm_bindgen(js_name = geminiRequestJson)]
-    pub fn gemini_request_json(&self, json: &str) -> Result<String, JsError> {
+    pub fn gemini_request_json(
+        &self,
+        json: &str,
+        #[wasm_bindgen(unchecked_optional_param_type = "number | bigint | null")]
+        cached_tokens: JsValue,
+    ) -> Result<String, JsError> {
         let request = serde_json::from_str(json).map_err(error)?;
-        serde_json::to_string(&self.0.gemini_request(&request).map_err(error)?).map_err(error)
+        let count = if cached_tokens.is_undefined() || cached_tokens.is_null() {
+            self.0.gemini_request(&request).map_err(error)?
+        } else {
+            let cached = parse_u64(cached_tokens, "cached_tokens")?;
+            self.0
+                .gemini_request_detailed_with_cached(&request, cached)
+                .map_err(error)?
+                .to_count()
+        };
+        serde_json::to_string(&count).map_err(error)
     }
 
     #[wasm_bindgen(js_name = geminiRequestDetailedJson)]
-    pub fn gemini_request_detailed_json(&self, json: &str) -> Result<String, JsError> {
+    pub fn gemini_request_detailed_json(
+        &self,
+        json: &str,
+        #[wasm_bindgen(unchecked_optional_param_type = "number | bigint | null")]
+        cached_tokens: JsValue,
+    ) -> Result<String, JsError> {
         let request = serde_json::from_str(json).map_err(error)?;
-        serde_json::to_string(&self.0.gemini_request_detailed(&request).map_err(error)?)
-            .map_err(error)
+        let count = if cached_tokens.is_undefined() || cached_tokens.is_null() {
+            self.0.gemini_request_detailed(&request).map_err(error)?
+        } else {
+            let cached = parse_u64(cached_tokens, "cached_tokens")?;
+            self.0
+                .gemini_request_detailed_with_cached(&request, cached)
+                .map_err(error)?
+        };
+        serde_json::to_string(&count).map_err(error)
     }
 
     #[wasm_bindgen(js_name = chatJson)]
@@ -660,9 +693,22 @@ impl WasmCounter {
     }
 
     #[wasm_bindgen(js_name = openaiResponsesJson)]
-    pub fn openai_responses_json(&self, json: &str) -> Result<String, JsError> {
+    pub fn openai_responses_json(
+        &self,
+        json: &str,
+        #[wasm_bindgen(unchecked_optional_param_type = "number | bigint | null")]
+        prior_tokens: JsValue,
+    ) -> Result<String, JsError> {
         let request: ResponsesRequest = serde_json::from_str(json).map_err(error)?;
-        serde_json::to_string(&self.0.openai_responses(&request).map_err(error)?).map_err(error)
+        let count = if prior_tokens.is_undefined() || prior_tokens.is_null() {
+            self.0.openai_responses(&request).map_err(error)?
+        } else {
+            let prior = parse_u64(prior_tokens, "prior_tokens")?;
+            self.0
+                .openai_responses_with_prior(&request, prior)
+                .map_err(error)?
+        };
+        serde_json::to_string(&count).map_err(error)
     }
 
     #[wasm_bindgen(js_name = requestJson)]
@@ -779,9 +825,18 @@ impl WasmStreamCounter {
         self.0.push(delta).map_err(error)
     }
 
+    pub fn feed(&mut self, delta: &str) -> Result<(), JsError> {
+        self.0.feed(delta).map_err(error)
+    }
+
     #[wasm_bindgen(js_name = pushBytes)]
     pub fn push_bytes(&mut self, bytes: &[u8]) -> Result<u64, JsError> {
         self.0.push_bytes(bytes).map_err(error)
+    }
+
+    #[wasm_bindgen(js_name = feedBytes)]
+    pub fn feed_bytes(&mut self, bytes: &[u8]) -> Result<(), JsError> {
+        self.0.feed_bytes(bytes).map_err(error)
     }
 
     pub fn reset(&mut self) {
@@ -808,6 +863,7 @@ impl WasmStreamCounter {
         serde_json::to_string(&serde_json::json!({
             "tokens": count.tokens,
             "quality": count.quality,
+            "unit": count.unit,
             "method": count.method,
             "total_bytes": self.0.total_bytes(),
             "chunk_count": self.0.chunk_count(),

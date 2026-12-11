@@ -15,6 +15,14 @@ static inline char *lexcount_swift_stream_push_bytes(
     return lexcount_v2_stream_push_bytes(stream, (const uint8_t *)bytes, len, out);
 }
 
+static inline char *lexcount_swift_stream_feed_bytes(
+    LexcountStream *stream,
+    const void *bytes,
+    size_t len
+) {
+    return lexcount_v2_stream_feed_bytes(stream, (const uint8_t *)bytes, len);
+}
+
 static inline char *lexcount_swift_open_artifact(
     const char *model,
     const void *data,

@@ -72,7 +72,7 @@ Measured on Apple M5 Max (18 cores), Rust `1.100`, release profile (`--features 
   </picture>
 </p>
 
-> **Benchmark Transparency**: Lexcount computes exact token counts (`u64`) without allocating a `Vec<u32>` ID array. Hugging Face `tokenizers` v0.22 has no dedicated count-only API, so the baseline calls `encode_fast(text, false).len()` / `encode_batch_fast(..., false)` (its fastest mode, skipping offset tracking), with 100% verified exact token-count equality (`lexcount == hf_tokenizers`) on every model. Reproduce every number locally:
+> **Benchmark Transparency**: All throughput numbers report **decimal GB/s (`10⁹ B/s`)** medians on Apple M5 Max (18 cores, Rust `1.100`, `--features parallel,hf-tokenizers`, warm pre-opened counters in the Rust direct layer unless noted). Headline 16 MB tables use repeated prose/code corpora; real non-repeated Rust source (`1 MiB src/**/*.rs`, cold singleton init, p95, Python binding overhead, and adversarial unbroken-run streaming) are reported in the expandable tables below. For Path 2 sampling, throughput is **logical input size ÷ time**, with actual **bytes read** reported alongside. Lexcount computes exact token counts (`u64`) without allocating a `Vec<u32>` ID array; Hugging Face `tokenizers` v0.22 has no dedicated count-only API, so the baseline calls `encode_fast(text, false).len()` / `encode_batch_fast(..., false)` with 100% verified exact token-count equality (`lexcount == hf_tokenizers`) on every model. Reproduce locally:
 > ```sh
 > LEXCOUNT_TEST_CACHE=/path/to/cache LEXCOUNT_BENCH_EXTENDED=1 \
 >   cargo run --release --locked --features parallel,hf-tokenizers --example bench_suite
@@ -99,16 +99,21 @@ Measured on Apple M5 Max (18 cores), Rust `1.100`, release profile (`--features 
 | `gemini-2.5-pro` (pure-Rust SentencePiece BPE) | 0.60 µs | 0.12 GB/s | **1.55 GB/s** | 1.72 GB/s |
 | `bge-m3` (native Unigram Viterbi) | 0.43 µs | 0.06 GB/s | **0.82 GB/s** | 0.46 GB/s |
 
-### Planning & Streaming Operations
+### Planning, Cold-Start, Non-Repeated Corpus & Streaming Operations
 
-| Operation | Median | Notes |
+| Operation (Corpus · Layer · Concurrency) | Median (p95) | Notes |
 | :--- | ---: | :--- |
-| `text_batch` (1,024 docs, `rayon`) | 0.18–0.24 ms | ~4.2–5.5M docs/sec |
-| `fits()` O(1) short-circuit (265 KB) | <0.001 µs | Skips tokenization via length bounds |
-| `truncate()` single-pass prefix hint (265 KB → 128 tok) | 4.88–5.25 µs | Zero full-document decode |
-| `chunk_with()` (271 KB → 512-tok paragraphs) | 1.01–1.06 ms | Single-pass O(N) `token_spans` chunker |
-| `trim_request()` (120 turns, 12.9k → 4.3k tok) | 0.34–0.36 ms | Estimate-seeded exact search, tool-pair safe |
-| `StreamCounter` (200 SSE deltas) | 0.08–0.09 ms | Incremental boundary-reparse |
+| Cold `Counter::new` (bundled singletons, Rust) | 13.81 ms (`o200k`) · 5.17 ms (`cl100k`) · 0.03 ms (`claude`) | One-time process singleton init; subsequent opens reuse cached tables |
+| `gpt-4o` non-repeated 1 MiB `src/**/*.rs` exact (Rust, 18c) | 0.78 ms (p95 1.03 ms) | 1.34 GB/s logical (249,764 tokens) |
+| `gpt-4o` non-repeated 1 MiB `src/**/*.rs` `estimate_sampled` (Rust) | 0.61 ms (p95 0.91 ms) | 1.7 GB/s logical · 256 KB read · 0.51% error |
+| `gpt-4o` non-repeated 1 MiB `src/**/*.rs` exact vs `estimate_sampled` (Python direct UTF-8 FFI) | 1.24 ms vs 1.16 ms (p95 1.34 / 1.39 ms) | Direct UTF-8 FFI avoids JSON copy (was 4.99 ms via JSON FFI); use `estimate_file_sampled` for multi-GB disk files |
+| `text_batch` (1,024 docs, Rust, `rayon`) | 0.18–0.25 ms | ~4.0–5.5M docs/sec |
+| `fits()` O(1) short-circuit (265 KB, Rust) | <0.001 µs | Skips tokenization via length bounds |
+| `truncate()` incremental prefix hint (265 KB → 128 tok, Rust) | 4.88–5.38 µs | Zero full-document decode |
+| `chunk_with()` (271 KB → 512-tok paragraphs, Rust) | 1.01–3.27 ms | Single-pass `token_spans` chunker |
+| `trim_request()` (120 turns, 12.9k → 4.3k tok, Rust) | 0.34–0.40 ms | Estimate-seeded exact search, tool-pair safe |
+| `StreamCounter::push()` (200 prose SSE deltas, Rust) | 0.08–0.09 ms | Amortized O(N) via seam flushes |
+| `StreamCounter::feed()` 32 KB unbroken run (32 B deltas, Rust) | 3.59 ms (p95 4.07 ms) | **467× faster** than eager `push()` (1,675 ms) on seam-free runs |
 
 ### Path 2 — Stratified Sampling (32B Halo + `pread` Disk Access)
 

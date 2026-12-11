@@ -26,7 +26,7 @@ pub enum Backend {
 
 /// Model-specific image token sizing rule.
 #[non_exhaustive]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Vision {
     /// Kimi K2 14px patch grid (2x2 merged).
@@ -174,6 +174,201 @@ pub(crate) fn inference_basis(model: &Model) -> Option<&'static str> {
     (model.backend == Backend::Inferred)
         .then(|| TEXT_MAPPINGS.get(model.id.as_str()).map(|m| m.basis))
         .flatten()
+}
+
+/// Golden dimension-to-token verification case for a [`VisionSpec`].
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VisionGoldenCase {
+    /// Catalog model ID exercising this vision rule.
+    pub model: String,
+    /// Input image width in pixels.
+    pub width: u32,
+    /// Input image height in pixels.
+    pub height: u32,
+    /// Detail tier passed to [`crate::Counter::image`].
+    pub detail: crate::Detail,
+    /// Expected visual token count.
+    pub tokens: u64,
+}
+
+/// Pinned multimodal image processor metadata and golden cases (`data/vision_processors.json`).
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VisionSpec {
+    /// Upstream checkpoint or documentation source for this sizing rule.
+    pub reference_source: String,
+    /// Pinned upstream commit hash, tag, or documentation snapshot identifier.
+    pub processor_revision: String,
+    /// Merged patch or tile pixel stride, if grid-based.
+    pub grid_px: Option<u32>,
+    /// Dimension rounding policy (`ties_to_even`, `ceil`, `floor`, or `fixed`).
+    pub rounding: String,
+    /// Maximum allowed aspect ratio (e.g. `200` for Qwen `smart_resize`), if bounded.
+    pub max_aspect_ratio: Option<u32>,
+    /// Fixed visual boundary marker tokens added per image (e.g. `2` for Qwen/Gemma 4).
+    pub marker_tokens: u64,
+    /// Golden dimension-to-token test cases verified in the test suite.
+    pub golden_cases: Vec<VisionGoldenCase>,
+}
+
+/// Raw-text counting fidelity and artifact provenance for a [`Model`].
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RawTextCapability {
+    /// Text backend category.
+    pub backend: Backend,
+    /// Fidelity when the model's pinned artifact (if any) is present in the local cache.
+    pub quality_with_cache: crate::Quality,
+    /// Fidelity with an empty local cache (bundled engines or proxy estimates only).
+    pub quality_without_cache: crate::Quality,
+    /// Measurement unit for raw text counts (always [`crate::CountUnit::Tokens`]).
+    pub unit: crate::CountUnit,
+    /// Pinned artifact repository key, if an external tokenizer file is used.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub artifact: Option<String>,
+    /// Expected SHA-256 digest of the pinned artifact, if any.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub artifact_sha256: Option<String>,
+    /// Upstream revision of the pinned artifact, if any.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub artifact_revision: Option<String>,
+}
+
+/// Vision sizing rule and pinned processor provenance for a [`Model`].
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VisionCapability {
+    /// Image sizing rule.
+    pub rule: Vision,
+    /// Measurement unit (always [`crate::CountUnit::Tokens`]).
+    pub unit: crate::CountUnit,
+    /// Upstream checkpoint or documentation source.
+    pub reference_source: String,
+    /// Pinned upstream processor revision or documentation snapshot.
+    pub processor_revision: String,
+}
+
+/// Audio sizing rule paired with its machine-readable measurement [`crate::CountUnit`].
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AudioDirectionCapability {
+    /// Audio sizing method.
+    pub rule: crate::AudioMethod,
+    /// Machine-readable unit returned by [`crate::Counter::audio`] for this direction.
+    pub unit: crate::CountUnit,
+}
+
+/// Audio input and output capabilities for a [`Model`].
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AudioCapability {
+    /// Input audio rule and unit, if supported.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub input: Option<AudioDirectionCapability>,
+    /// Output audio rule and unit, if supported.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub output: Option<AudioDirectionCapability>,
+}
+
+/// Inspectable per-operation fidelity, measurement units, and provenance derived from
+/// the catalog, pinned artifact manifest, vision processor registry, and bundled price sheet.
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModelCapabilities {
+    /// Raw-text counting fidelity and artifact metadata.
+    pub raw_text: RawTextCapability,
+    /// True when verified single-user chat template framing (`user_message`) is available.
+    pub single_user_template: bool,
+    /// Vision sizing metadata, if supported.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub vision: Option<VisionCapability>,
+    /// Audio input/output rules and measurement units, if supported.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub audio: Option<AudioCapability>,
+    /// Native PDF page accounting rule, if supported.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pdf: Option<PdfRule>,
+    /// True when bundled pricing rates exist in [`crate::PriceSheet::bundled`].
+    pub bundled_pricing: bool,
+    /// True when context-window or output limits are recorded for this model.
+    pub has_limits: bool,
+}
+
+impl Model {
+    /// Derive inspectable per-operation capabilities, measurement units, and pinned
+    /// artifact/processor provenance directly from the catalog single source of truth.
+    #[must_use]
+    pub fn capabilities(&self) -> ModelCapabilities {
+        let (quality_with_cache, quality_without_cache) = match self.backend {
+            Backend::Cl100kBase | Backend::O200kBase => {
+                (crate::Quality::Exact, crate::Quality::Exact)
+            }
+            Backend::Artifact => (crate::Quality::Exact, crate::Quality::Estimate),
+            Backend::Reference
+            | Backend::Inferred
+            | Backend::MeasuredO200k
+            | Backend::Claude
+            | Backend::Proxy => (crate::Quality::Estimate, crate::Quality::Estimate),
+        };
+        let pin = self.artifact.as_deref().and_then(artifact);
+        let raw_text = RawTextCapability {
+            backend: self.backend,
+            quality_with_cache,
+            quality_without_cache,
+            unit: crate::CountUnit::Tokens,
+            artifact: self.artifact.clone(),
+            artifact_sha256: pin.map(|p| p.sha256.clone()),
+            artifact_revision: pin.map(|p| p.revision.clone()),
+        };
+        let vision = self.vision.map(|rule| {
+            let spec = vision_spec(rule);
+            VisionCapability {
+                rule,
+                unit: crate::CountUnit::Tokens,
+                reference_source: spec.reference_source.clone(),
+                processor_revision: spec.processor_revision.clone(),
+            }
+        });
+        let audio = self.audio.map(|rules| AudioCapability {
+            input: rules.input.map(|rule| AudioDirectionCapability {
+                rule,
+                unit: rule.unit(),
+            }),
+            output: rules.output.map(|rule| AudioDirectionCapability {
+                rule,
+                unit: rule.unit(),
+            }),
+        });
+        ModelCapabilities {
+            raw_text,
+            single_user_template: self.single_user,
+            vision,
+            audio,
+            pdf: self.pdf,
+            bundled_pricing: crate::PriceSheet::bundled().models.contains_key(&self.id),
+            has_limits: self.limits.is_some(),
+        }
+    }
+}
+
+static VISION_SPECS: LazyLock<BTreeMap<Vision, VisionSpec>> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("../data/vision_processors.json"))
+        .expect("validated vision processor registry")
+});
+
+/// Look up pinned processor metadata and golden test cases for a [`Vision`] rule.
+#[must_use]
+pub fn vision_spec(rule: Vision) -> &'static VisionSpec {
+    VISION_SPECS
+        .get(&rule)
+        .expect("every Vision variant is documented in data/vision_processors.json")
+}
+
+/// Return all pinned multimodal vision processor specs keyed by [`Vision`] rule.
+#[must_use]
+pub fn vision_specs() -> &'static BTreeMap<Vision, VisionSpec> {
+    &VISION_SPECS
 }
 
 static MODELS: LazyLock<Vec<Model>> = LazyLock::new(|| {

@@ -336,4 +336,66 @@ if (process.env.LEXCOUNT_TEST_CACHE) {
   assert.equal(cmpWithArtifact.length, 2);
   assert.ok(cmpWithArtifact.every((r) => r.tokens === 2));
 }
+// Shared cross-binding contract fixture (`tests/fixtures/binding_contract.json`).
+const contract = require('./fixtures/binding_contract.json');
+for (const tc of contract.text_cases) {
+  const cc = new Counter(tc.model, true);
+  try {
+    const r = JSON.parse(cc.textJson(tc.text));
+    assert.equal(r.tokens, tc.tokens);
+    assert.equal(r.quality, tc.quality);
+    assert.equal(r.unit, tc.unit);
+  } finally { cc.free(); }
+}
+for (const vc of contract.vision_cases) {
+  const cc = new Counter(vc.model, false);
+  try {
+    const r = JSON.parse(cc.imageJson(vc.width, vc.height, vc.detail));
+    assert.equal(r.tokens, vc.tokens);
+    assert.equal(r.unit, vc.unit);
+  } finally { cc.free(); }
+}
+for (const ac of contract.audio_cases) {
+  const cc = new Counter(ac.model, false);
+  try {
+    const r = JSON.parse(cc.audioJson(ac.frames, ac.sample_rate, ac.direction));
+    assert.equal(r.tokens, ac.tokens);
+    assert.equal(r.unit, ac.unit);
+  } finally { cc.free(); }
+}
+for (const cap of contract.capabilities_cases) {
+  const cobj = JSON.parse(modelInfoJson(cap.model)).capabilities;
+  if ('quality_with_cache' in cap) assert.equal(cobj.raw_text.quality_with_cache, cap.quality_with_cache);
+  if ('quality_without_cache' in cap) assert.equal(cobj.raw_text.quality_without_cache, cap.quality_without_cache);
+  if ('bundled_pricing' in cap) assert.equal(cobj.bundled_pricing, cap.bundled_pricing);
+  if ('has_limits' in cap) assert.equal(cobj.has_limits, cap.has_limits);
+  if ('vision_revision' in cap) assert.equal(cobj.vision.processor_revision, cap.vision_revision);
+  if ('audio_input_unit' in cap) assert.equal(cobj.audio.input.unit, cap.audio_input_unit);
+}
+for (const sc of contract.stream_feed_cases) {
+  const cc = new Counter(sc.model, true);
+  try {
+    const st = cc.stream();
+    try {
+      for (const ch of sc.chunks) st.feed(ch);
+      assert.equal(Number(st.tokens()), sc.expected_tokens);
+      assert.equal(JSON.parse(st.statsJson()).unit, 'tokens');
+      assert.equal(JSON.parse(st.finishJson()).tokens, sc.expected_tokens);
+    } finally { st.free(); }
+    const stb = cc.stream();
+    try {
+      for (const ch of sc.chunks) stb.feedBytes(Buffer.from(ch));
+      assert.equal(JSON.parse(stb.finishJson()).tokens, sc.expected_tokens);
+    } finally { stb.free(); }
+  } finally { cc.free(); }
+}
+for (const rc of contract.remote_context_cases) {
+  const cc = new Counter(rc.model, true);
+  try {
+    assert.throws(() => cc.openaiResponsesJson(JSON.stringify(rc.request)));
+    const res = JSON.parse(cc.openaiResponsesJson(JSON.stringify(rc.request), rc.prior_tokens));
+    assert.ok(res.total >= rc.min_total);
+  } finally { cc.free(); }
+}
+
 console.log('WebAssembly package passed');

@@ -83,6 +83,20 @@ def _load(path):
         c.c_size_t,
         c.POINTER(c.c_uint64),
     ]
+    lib.lexcount_v2_estimate_sampled.argtypes = [
+        c.c_void_p,
+        c.c_char_p,
+        c.c_size_t,
+        c.c_char_p,
+    ]
+    lib.lexcount_v2_check_context_sampled.argtypes = [
+        c.c_void_p,
+        c.c_char_p,
+        c.c_size_t,
+        c.c_uint64,
+        c.c_uint8,
+        c.c_char_p,
+    ]
     lib.lexcount_v2_media.argtypes = [c.c_void_p, c.c_char_p, c.c_size_t, c.c_char_p]
     lib.lexcount_v2_media.restype = c.c_void_p
     lib.lexcount_v2_pool_new.argtypes = [c.c_char_p, c.POINTER(c.c_void_p)]
@@ -121,6 +135,8 @@ def _load(path):
         c.c_size_t,
         c.POINTER(c.c_uint64),
     ]
+    lib.lexcount_v2_stream_feed.argtypes = [c.c_void_p, c.c_char_p, c.c_size_t]
+    lib.lexcount_v2_stream_feed_bytes.argtypes = [c.c_void_p, c.c_char_p, c.c_size_t]
     lib.lexcount_v2_stream_reset.argtypes = [c.c_void_p]
     lib.lexcount_v2_stream_tokens.argtypes = [c.c_void_p, c.POINTER(c.c_uint64)]
     lib.lexcount_v2_stream_stats.argtypes = [c.c_void_p]
@@ -139,9 +155,13 @@ def _load(path):
     for f in (
         lib.lexcount_v2_text_tokens,
         lib.lexcount_v2_text_batch,
+        lib.lexcount_v2_estimate_sampled,
+        lib.lexcount_v2_check_context_sampled,
         lib.lexcount_v2_stream_new,
         lib.lexcount_v2_stream_push,
         lib.lexcount_v2_stream_push_bytes,
+        lib.lexcount_v2_stream_feed,
+        lib.lexcount_v2_stream_feed_bytes,
         lib.lexcount_v2_stream_reset,
         lib.lexcount_v2_stream_tokens,
         lib.lexcount_v2_stream_stats,
@@ -506,6 +526,21 @@ class StreamCounter(_Handle):
                 _read(self._lib, error)
         return tokens.value
 
+    def feed(self, delta):
+        data = delta.encode()
+        with self._use() as handle:
+            error = self._lib.lexcount_v2_stream_feed(handle, data, len(data))
+            if error:
+                _read(self._lib, error)
+
+    def feed_bytes(self, chunk):
+        if type(chunk) is not bytes:
+            chunk = memoryview(chunk).tobytes()
+        with self._use() as handle:
+            error = self._lib.lexcount_v2_stream_feed_bytes(handle, chunk, len(chunk))
+            if error:
+                _read(self._lib, error)
+
     def reset(self):
         with self._use() as handle:
             error = self._lib.lexcount_v2_stream_reset(handle)
@@ -660,6 +695,7 @@ class Counter(_Handle):
 
         profile = _read(lib, lib.lexcount_v2_counter_info(self._handle))
         self._method, self._quality = profile["method"], profile["quality"]
+        self._unit = profile.get("unit", "tokens")
 
     def count(self, request):
         data = _json_bytes(request)
@@ -680,6 +716,7 @@ class Counter(_Handle):
         return {
             "tokens": tokens.value,
             "quality": self._quality,
+            "unit": self._unit,
             "method": self._method,
         }
 
@@ -715,19 +752,21 @@ class Counter(_Handle):
         max_strata=1024,
         max_sample_fraction=0.25,
     ):
-        return self.count(
+        data = text.encode()
+        opts = _json_bytes(
             {
-                "op": "estimate_sampled",
-                "text": text,
-                "options": {
-                    "max_relative_error": max_relative_error,
-                    "window_bytes": window_bytes,
-                    "min_strata": min_strata,
-                    "max_strata": max_strata,
-                    "max_sample_fraction": max_sample_fraction,
-                },
+                "max_relative_error": max_relative_error,
+                "window_bytes": window_bytes,
+                "min_strata": min_strata,
+                "max_strata": max_strata,
+                "max_sample_fraction": max_sample_fraction,
             }
         )
+        with self._use() as handle:
+            return _read(
+                self._lib,
+                self._lib.lexcount_v2_estimate_sampled(handle, data, len(data), opts),
+            )
 
     def estimate_file_sampled(
         self,
@@ -766,13 +805,12 @@ class Counter(_Handle):
         max_strata=1024,
         max_sample_fraction=0.25,
     ):
-        return self.count(
+        if isinstance(reserved_output, bool) or not isinstance(reserved_output, int) or reserved_output < 0 or reserved_output >= (1 << 64):
+            raise ValueError("reserved_output must be a u64 integer")
+        data = text.encode()
+        opts = _json_bytes(
             {
-                "op": "check_context_sampled",
-                "text": text,
-                "reserved_output": reserved_output,
                 "limits": limits,
-                "provisional": bool(provisional),
                 "options": {
                     "max_relative_error": max_relative_error,
                     "window_bytes": window_bytes,
@@ -782,6 +820,13 @@ class Counter(_Handle):
                 },
             }
         )
+        with self._use() as handle:
+            return _read(
+                self._lib,
+                self._lib.lexcount_v2_check_context_sampled(
+                    handle, data, len(data), reserved_output, bool(provisional), opts
+                ),
+            )
 
     def fits(self, text, budget):
         return self.count({"op": "fits", "text": text, "budget": budget})
@@ -811,11 +856,17 @@ class Counter(_Handle):
     def anthropic_messages_detailed(self, request):
         return self.count({"op": "anthropic_messages_detailed", "request": request})
 
-    def gemini_request(self, request):
-        return self.count({"op": "gemini_request", "request": request})
+    def gemini_request(self, request, *, cached_tokens=None):
+        payload = {"op": "gemini_request", "request": request}
+        if cached_tokens is not None:
+            payload["cached_tokens"] = cached_tokens
+        return self.count(payload)
 
-    def gemini_request_detailed(self, request):
-        return self.count({"op": "gemini_request_detailed", "request": request})
+    def gemini_request_detailed(self, request, *, cached_tokens=None):
+        payload = {"op": "gemini_request_detailed", "request": request}
+        if cached_tokens is not None:
+            payload["cached_tokens"] = cached_tokens
+        return self.count(payload)
 
     def chat(self, request):
         return self.count({"op": "chat", "request": request})
@@ -823,8 +874,11 @@ class Counter(_Handle):
     def chat_detailed(self, request):
         return self.count({"op": "chat_detailed", "request": request})
 
-    def openai_responses(self, request):
-        return self.count({"op": "openai_responses", "request": request})
+    def openai_responses(self, request, *, prior_tokens=None):
+        payload = {"op": "openai_responses", "request": request}
+        if prior_tokens is not None:
+            payload["prior_tokens"] = prior_tokens
+        return self.count(payload)
 
     def count_request(self, request):
         return self.count({"op": "count_request", "request": request})

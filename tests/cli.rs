@@ -1273,3 +1273,44 @@ fn count_dir_sampled_budget_escalates_localized_attachment_and_supports_provisio
     let pv: Value = serde_json::from_slice(&prov.stdout).unwrap();
     assert_eq!(pv["budget_provisional"], true);
 }
+
+#[test]
+fn cli_info_exposes_capabilities_and_responses_accepts_prior_tokens() {
+    let info_out = cmd()
+        .args(["info", "openai/whisper-large-v2"])
+        .output()
+        .unwrap();
+    assert!(info_out.status.success());
+    let iv: Value = serde_json::from_slice(&info_out.stdout).unwrap();
+    assert_eq!(
+        iv["capabilities"]["audio"]["input"]["unit"],
+        "encoder_positions"
+    );
+
+    let dir = tempfile::tempdir().unwrap();
+    let req_file = dir.path().join("chained.json");
+    std::fs::write(
+        &req_file,
+        r#"{"input":"Continue.","previous_response_id":"resp_cli_1"}"#,
+    )
+    .unwrap();
+    let fail = cmd()
+        .args(["responses", "gpt-4o", "--file"])
+        .arg(&req_file)
+        .output()
+        .unwrap();
+    assert!(!fail.status.success());
+
+    let ok = cmd()
+        .args(["responses", "gpt-4o", "--prior-tokens", "750", "--file"])
+        .arg(&req_file)
+        .output()
+        .unwrap();
+    assert!(
+        ok.status.success(),
+        "{}",
+        String::from_utf8_lossy(&ok.stderr)
+    );
+    let ov: Value = serde_json::from_slice(&ok.stdout).unwrap();
+    assert!(ov["total"].as_u64().unwrap() > 750);
+}

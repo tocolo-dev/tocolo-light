@@ -1,4 +1,4 @@
-use crate::{Count, Counter, Error, Quality};
+use crate::{Count, CountUnit, Counter, Error, Quality};
 use serde::{Deserialize, Serialize};
 #[cfg(any(feature = "wav", feature = "fs"))]
 use std::io::{Read, Seek, SeekFrom};
@@ -93,6 +93,46 @@ pub enum AudioMethod {
     HiggsCodecFrames,
     /// Qwen TTS Next audio duration pairs.
     QwenTtsNext,
+}
+
+impl AudioMethod {
+    /// Return the machine-readable measurement [`CountUnit`] reported by this audio method.
+    #[must_use]
+    pub const fn unit(self) -> CountUnit {
+        match self {
+            Self::Rate10
+            | Self::Rate20
+            | Self::Rate25
+            | Self::Rate32
+            | Self::GeminiEmbedding
+            | Self::Qwen7
+            | Self::Qwen12_5
+            | Self::MuseVoiceTranscribe => CountUnit::AudioTokens,
+            Self::FishDac | Self::BreezeCodec | Self::HiggsCodecFrames | Self::VoxtralTtsOutput => {
+                CountUnit::CodecFrames
+            }
+            Self::NemotronTranscribe | Self::Gemma4Conformer | Self::Gemma4Unified => {
+                CountUnit::Placeholders
+            }
+            Self::Qwen3Asr
+            | Self::QwenAsrFlash
+            | Self::MingLatents
+            | Self::VoxtralTranscribe
+            | Self::VoxtralChunked
+            | Self::VoxtralTtsReference
+            | Self::CanarySalm
+            | Self::StepGenFrames
+            | Self::SovTranscribe
+            | Self::WhisperWindow
+            | Self::CohereTranscribe
+            | Self::MuseSparkOpen
+            | Self::MimoAudioPatches
+            | Self::ParakeetNemoV2
+            | Self::ParakeetTransformersV3
+            | Self::PhononLatents
+            | Self::QwenTtsNext => CountUnit::EncoderPositions,
+        }
+    }
 }
 
 /// Supported input and output [`AudioMethod`] rules for a model.
@@ -442,6 +482,7 @@ impl Counter {
         Ok(Count {
             tokens,
             quality,
+            unit: method.unit(),
             method: name.into(),
         })
     }

@@ -317,7 +317,7 @@ func (c *Counter) TextTokens(text string) (uint64, error) {
 	return uint64(out), nil
 }
 
-// TextJSON returns JSON `{"tokens":..., "quality":..., "method":...}` for raw UTF-8 text.
+// TextJSON returns JSON `{"tokens":..., "quality":..., "unit":..., "method":...}` for raw UTF-8 text.
 func (c *Counter) TextJSON(text string) (string, error) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
@@ -329,6 +329,64 @@ func (c *Counter) TextJSON(text string) (string, error) {
 		buf = []byte(text)
 	}
 	out, err := takeJSON(C.lexcount_v2_text(c.handle, bytePtr(buf), C.size_t(len(buf))))
+	runtime.KeepAlive(buf)
+	runtime.KeepAlive(c)
+	return out, err
+}
+
+// EstimateSampledJSON runs stratified sampling directly on a UTF-8 string without JSON-encoding the text.
+// Pass optionsJSON == "" for default SampleOptions.
+func (c *Counter) EstimateSampledJSON(text, optionsJSON string) (string, error) {
+	if err := checkNul(optionsJSON, "optionsJSON"); err != nil {
+		return "", err
+	}
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	if c.handle == nil {
+		return "", errors.New("closed counter")
+	}
+	var buf []byte
+	if len(text) > 0 {
+		buf = []byte(text)
+	}
+	var copt *C.char
+	if optionsJSON != "" {
+		copt = C.CString(optionsJSON)
+		defer C.free(unsafe.Pointer(copt))
+	}
+	out, err := takeJSON(C.lexcount_v2_estimate_sampled(c.handle, bytePtr(buf), C.size_t(len(buf)), copt))
+	runtime.KeepAlive(buf)
+	runtime.KeepAlive(c)
+	return out, err
+}
+
+// CheckContextSampledJSON runs sampled context-window checking directly on a UTF-8 string without JSON-encoding the text.
+// Pass optionsJSON == "" for default limits and SampleOptions.
+func (c *Counter) CheckContextSampledJSON(text string, reservedOutput uint64, provisional bool, optionsJSON string) (string, error) {
+	if err := checkNul(optionsJSON, "optionsJSON"); err != nil {
+		return "", err
+	}
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	if c.handle == nil {
+		return "", errors.New("closed counter")
+	}
+	var buf []byte
+	if len(text) > 0 {
+		buf = []byte(text)
+	}
+	var copt *C.char
+	if optionsJSON != "" {
+		copt = C.CString(optionsJSON)
+		defer C.free(unsafe.Pointer(copt))
+	}
+	var prov C.uint8_t
+	if provisional {
+		prov = 1
+	}
+	out, err := takeJSON(C.lexcount_v2_check_context_sampled(
+		c.handle, bytePtr(buf), C.size_t(len(buf)), C.uint64_t(reservedOutput), prov, copt,
+	))
 	runtime.KeepAlive(buf)
 	runtime.KeepAlive(c)
 	return out, err
@@ -499,6 +557,36 @@ func (s *StreamCounter) PushBytes(chunk []byte) (uint64, error) {
 		return 0, err
 	}
 	return uint64(out), nil
+}
+
+// Feed lazily buffers the next UTF-8 output delta without recounting an un-flushed tail.
+func (s *StreamCounter) Feed(delta string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.handle == nil {
+		return errors.New("closed stream")
+	}
+	var buf []byte
+	if len(delta) > 0 {
+		buf = []byte(delta)
+	}
+	err := checkErr(C.lexcount_v2_stream_feed(s.handle, bytePtr(buf), C.size_t(len(buf))))
+	runtime.KeepAlive(buf)
+	runtime.KeepAlive(s)
+	return err
+}
+
+// FeedBytes lazily buffers raw bytes (including split multi-byte UTF-8 sequences) without recounting an un-flushed tail.
+func (s *StreamCounter) FeedBytes(chunk []byte) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.handle == nil {
+		return errors.New("closed stream")
+	}
+	err := checkErr(C.lexcount_v2_stream_feed_bytes(s.handle, bytePtr(chunk), C.size_t(len(chunk))))
+	runtime.KeepAlive(chunk)
+	runtime.KeepAlive(s)
+	return err
 }
 
 // Reset clears accumulated streaming state so the handle can be reused.

@@ -397,4 +397,68 @@ try {
   w4c[disposeSym]();
 }
 assert.throws(() => w4c.text('after dispose'), /closed/);
+
+// Shared cross-binding contract fixture (`tests/fixtures/binding_contract.json`).
+const contract = JSON.parse(readFileSync(fixture('binding_contract.json'), 'utf8'));
+for (const tc of contract.text_cases) {
+  const cc = new Counter(tc.model, { exactText: true });
+  try {
+    const r = cc.text(tc.text);
+    assert.equal(r.tokens, tc.tokens);
+    assert.equal(r.quality, tc.quality);
+    assert.equal(r.unit, tc.unit);
+    assert.deepEqual(r, cc.count({ op: 'text', text: tc.text }));
+    assert.equal(cc.estimateSampled(tc.text).tokens, tc.tokens);
+  } finally { cc.close(); }
+}
+for (const vc of contract.vision_cases) {
+  const cc = new Counter(vc.model);
+  try {
+    const r = cc.image(vc.width, vc.height, vc.detail);
+    assert.equal(r.tokens, vc.tokens);
+    assert.equal(r.unit, vc.unit);
+  } finally { cc.close(); }
+}
+for (const ac of contract.audio_cases) {
+  const cc = new Counter(ac.model);
+  try {
+    const r = cc.audio(ac.frames, ac.sample_rate, ac.direction);
+    assert.equal(r.tokens, ac.tokens);
+    assert.equal(r.unit, ac.unit);
+  } finally { cc.close(); }
+}
+for (const cap of contract.capabilities_cases) {
+  const cobj = modelInfo(cap.model).capabilities;
+  if ('quality_with_cache' in cap) assert.equal(cobj.raw_text.quality_with_cache, cap.quality_with_cache);
+  if ('quality_without_cache' in cap) assert.equal(cobj.raw_text.quality_without_cache, cap.quality_without_cache);
+  if ('bundled_pricing' in cap) assert.equal(cobj.bundled_pricing, cap.bundled_pricing);
+  if ('has_limits' in cap) assert.equal(cobj.has_limits, cap.has_limits);
+  if ('vision_revision' in cap) assert.equal(cobj.vision.processor_revision, cap.vision_revision);
+  if ('audio_input_unit' in cap) assert.equal(cobj.audio.input.unit, cap.audio_input_unit);
+}
+for (const sc of contract.stream_feed_cases) {
+  const cc = new Counter(sc.model, { exactText: true });
+  try {
+    const st = cc.stream();
+    try {
+      for (const ch of sc.chunks) st.feed(ch);
+      assert.equal(st.tokens(), sc.expected_tokens);
+      assert.equal(st.stats().unit, 'tokens');
+      assert.equal(st.finish().tokens, sc.expected_tokens);
+    } finally { st.close(); }
+    const stb = cc.stream();
+    try {
+      for (const ch of sc.chunks) stb.feedBytes(Buffer.from(ch));
+      assert.equal(stb.finish().tokens, sc.expected_tokens);
+    } finally { stb.close(); }
+  } finally { cc.close(); }
+}
+for (const rc of contract.remote_context_cases) {
+  const cc = new Counter(rc.model, { exactText: true });
+  try {
+    assert.throws(() => cc.openaiResponses(rc.request), /previous_response_id/);
+    const res = cc.openaiResponses(rc.request, { priorTokens: rc.prior_tokens });
+    assert.ok(res.total >= rc.min_total);
+  } finally { cc.close(); }
+}
 console.log('Node native binding passed');

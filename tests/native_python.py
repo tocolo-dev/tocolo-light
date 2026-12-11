@@ -13,6 +13,7 @@ with Counter("gpt-4o", exact_text=True) as c:
     assert c.text("hello world") == {
         "tokens": 2,
         "quality": "exact",
+        "unit": "tokens",
         "method": "o200k_base",
     }
     for text in ["", "a\x00b", "🧪 فارسی"]:
@@ -565,3 +566,51 @@ with Counter("gpt-4o", exact_text=True) as _c_audit:
         raise AssertionError("expected unsupported error for previous_response_id")
     except ValueError as _exc:
         assert "previous_response_id" in str(_exc)
+
+# Shared cross-binding contract fixture (`tests/fixtures/binding_contract.json`).
+_contract = json.loads((fixtures / "binding_contract.json").read_bytes())
+for _tc in _contract["text_cases"]:
+    with Counter(_tc["model"], exact_text=True) as _cc:
+        _r = _cc.text(_tc["text"])
+        assert _r["tokens"] == _tc["tokens"] and _r["quality"] == _tc["quality"] and _r["unit"] == _tc["unit"]
+        assert _r == _cc.count({"op": "text", "text": _tc["text"]})
+        assert _cc.estimate_sampled(_tc["text"])["tokens"] == _tc["tokens"]
+for _vc in _contract["vision_cases"]:
+    with Counter(_vc["model"]) as _cc:
+        _r = _cc.image(_vc["width"], _vc["height"], _vc["detail"])
+        assert _r["tokens"] == _vc["tokens"] and _r["unit"] == _vc["unit"]
+for _ac in _contract["audio_cases"]:
+    with Counter(_ac["model"]) as _cc:
+        _r = _cc.audio(_ac["frames"], _ac["sample_rate"], _ac["direction"])
+        assert _r["tokens"] == _ac["tokens"] and _r["unit"] == _ac["unit"]
+for _cap in _contract["capabilities_cases"]:
+    _mi = model_info(_cap["model"])
+    _cobj = _mi["capabilities"]
+    if "quality_with_cache" in _cap:
+        assert _cobj["raw_text"]["quality_with_cache"] == _cap["quality_with_cache"]
+    if "quality_without_cache" in _cap:
+        assert _cobj["raw_text"]["quality_without_cache"] == _cap["quality_without_cache"]
+    if "bundled_pricing" in _cap:
+        assert _cobj["bundled_pricing"] is _cap["bundled_pricing"]
+    if "has_limits" in _cap:
+        assert _cobj["has_limits"] is _cap["has_limits"]
+    if "vision_revision" in _cap:
+        assert _cobj["vision"]["processor_revision"] == _cap["vision_revision"]
+    if "audio_input_unit" in _cap:
+        assert _cobj["audio"]["input"]["unit"] == _cap["audio_input_unit"]
+for _sc in _contract["stream_feed_cases"]:
+    with Counter(_sc["model"], exact_text=True) as _cc:
+        with _cc.stream() as _st:
+            for _chunk in _sc["chunks"]:
+                _st.feed(_chunk)
+            assert _st.tokens() == _sc["expected_tokens"]
+            assert _st.stats()["unit"] == "tokens"
+            assert _st.finish()["tokens"] == _sc["expected_tokens"]
+        with _cc.stream() as _stb:
+            for _chunk in _sc["chunks"]:
+                _stb.feed_bytes(_chunk.encode())
+            assert _stb.finish()["tokens"] == _sc["expected_tokens"]
+for _rc in _contract["remote_context_cases"]:
+    with Counter(_rc["model"], exact_text=True) as _cc:
+        _res = _cc.openai_responses(_rc["request"], prior_tokens=_rc["prior_tokens"])
+        assert _res["total"] >= _rc["min_total"]

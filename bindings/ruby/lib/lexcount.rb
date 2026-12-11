@@ -42,6 +42,8 @@ module Lexcount
             media: Fiddle::Function.new(lib["lexcount_v2_media"], [Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP, Fiddle::TYPE_SIZE_T, Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
             text_tokens: Fiddle::Function.new(lib["lexcount_v2_text_tokens"], [Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP, Fiddle::TYPE_SIZE_T, Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
             text_batch: Fiddle::Function.new(lib["lexcount_v2_text_batch"], [Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP, Fiddle::TYPE_SIZE_T, Fiddle::TYPE_VOIDP, Fiddle::TYPE_SIZE_T, Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
+            estimate_sampled: Fiddle::Function.new(lib["lexcount_v2_estimate_sampled"], [Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP, Fiddle::TYPE_SIZE_T, Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
+            check_context_sampled: Fiddle::Function.new(lib["lexcount_v2_check_context_sampled"], [Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP, Fiddle::TYPE_SIZE_T, -Fiddle::TYPE_LONG_LONG, -Fiddle::TYPE_CHAR, Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
             compare: Fiddle::Function.new(lib["lexcount_v2_compare"], [Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
             pool_new: Fiddle::Function.new(lib["lexcount_v2_pool_new"], [Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
             pool_open: Fiddle::Function.new(lib["lexcount_v2_pool_open"], [Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP, -Fiddle::TYPE_CHAR, Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
@@ -54,6 +56,8 @@ module Lexcount
             stream_new: Fiddle::Function.new(lib["lexcount_v2_stream_new"], [Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
             stream_push: Fiddle::Function.new(lib["lexcount_v2_stream_push"], [Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP, Fiddle::TYPE_SIZE_T, Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
             stream_push_bytes: Fiddle::Function.new(lib["lexcount_v2_stream_push_bytes"], [Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP, Fiddle::TYPE_SIZE_T, Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
+            stream_feed: Fiddle::Function.new(lib["lexcount_v2_stream_feed"], [Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP, Fiddle::TYPE_SIZE_T], Fiddle::TYPE_VOIDP),
+            stream_feed_bytes: Fiddle::Function.new(lib["lexcount_v2_stream_feed_bytes"], [Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP, Fiddle::TYPE_SIZE_T], Fiddle::TYPE_VOIDP),
             stream_reset: Fiddle::Function.new(lib["lexcount_v2_stream_reset"], [Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
             stream_tokens: Fiddle::Function.new(lib["lexcount_v2_stream_tokens"], [Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
             stream_stats: Fiddle::Function.new(lib["lexcount_v2_stream_stats"], [Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
@@ -285,6 +289,24 @@ module Lexcount
       end
     end
 
+    def feed(delta)
+      utf8 = Native.utf8_str(delta, "delta")
+      with_handle do |h|
+        err = @api[:stream_feed].call(h, utf8.empty? ? Fiddle::NULL : utf8, utf8.bytesize)
+        Native.check_err(@api, err)
+      end
+      self
+    end
+
+    def feed_bytes(chunk)
+      bytes = Native.bin_str(chunk, "chunk")
+      with_handle do |h|
+        err = @api[:stream_feed_bytes].call(h, bytes.empty? ? Fiddle::NULL : bytes, bytes.bytesize)
+        Native.check_err(@api, err)
+      end
+      self
+    end
+
     def reset
       with_handle { |h| Native.check_err(@api, @api[:stream_reset].call(h)) }
       self
@@ -429,6 +451,7 @@ module Lexcount
       init_handle(api, handle, :close, "counter")
       info = with_handle { |h| Native.read_json(@api, @api[:counter_info].call(h)) }
       @quality = info["quality"]
+      @unit = info["unit"] || "tokens"
       @method = info["method"]
     end
 
@@ -446,7 +469,7 @@ module Lexcount
         begin
           err = @api[:text_tokens].call(h, utf8.empty? ? Fiddle::NULL : utf8, utf8.bytesize, out)
           Native.check_err(@api, err)
-          { "tokens" => out[0, 8].unpack1(Native::U64_PACK), "quality" => @quality, "method" => @method }
+          { "tokens" => out[0, 8].unpack1(Native::U64_PACK), "quality" => @quality, "unit" => @unit, "method" => @method }
         ensure
           Fiddle.free(out)
         end
@@ -485,11 +508,11 @@ module Lexcount
     end
 
     def estimate_sampled(str, max_relative_error: 0.01, window_bytes: 1024, min_strata: 32, max_strata: 1024, max_sample_fraction: 0.25)
-      count({
-        op: "estimate_sampled",
-        text: Native.utf8_str(str, "text"),
-        options: sample_options(max_relative_error, window_bytes, min_strata, max_strata, max_sample_fraction)
-      })
+      utf8 = Native.utf8_str(str, "text")
+      opts = Native.cstr(JSON.generate(sample_options(max_relative_error, window_bytes, min_strata, max_strata, max_sample_fraction)), "options")
+      with_handle do |h|
+        Native.read_json(@api, @api[:estimate_sampled].call(h, utf8.empty? ? Fiddle::NULL : utf8, utf8.bytesize, opts))
+      end
     end
 
     def estimate_file_sampled(path, max_relative_error: 0.01, window_bytes: 1024, min_strata: 32, max_strata: 1024, max_sample_fraction: 0.25)
@@ -501,14 +524,14 @@ module Lexcount
     end
 
     def check_context_sampled(str, reserved_output = 0, limits: nil, provisional: false, max_relative_error: 0.01, window_bytes: 1024, min_strata: 32, max_strata: 1024, max_sample_fraction: 0.25)
-      count({
-        op: "check_context_sampled",
-        text: Native.utf8_str(str, "text"),
-        reserved_output: reserved_output,
+      utf8 = Native.utf8_str(str, "text")
+      opts = Native.cstr(JSON.generate({
         limits: limits,
-        provisional: !!provisional,
         options: sample_options(max_relative_error, window_bytes, min_strata, max_strata, max_sample_fraction)
-      })
+      }), "options")
+      with_handle do |h|
+        Native.read_json(@api, @api[:check_context_sampled].call(h, utf8.empty? ? Fiddle::NULL : utf8, utf8.bytesize, reserved_output, provisional ? 1 : 0, opts))
+      end
     end
 
     def fits(str, budget)
@@ -549,8 +572,10 @@ module Lexcount
       count({ op: "chat_detailed", request: request })
     end
 
-    def openai_responses(request)
-      count({ op: "openai_responses", request: request })
+    def openai_responses(request, prior_tokens: nil)
+      req = { op: "openai_responses", request: request }
+      req[:prior_tokens] = prior_tokens unless prior_tokens.nil?
+      count(req)
     end
 
     def anthropic_messages(request)
@@ -561,12 +586,16 @@ module Lexcount
       count({ op: "anthropic_messages_detailed", request: request })
     end
 
-    def gemini_request(request)
-      count({ op: "gemini_request", request: request })
+    def gemini_request(request, cached_tokens: nil)
+      req = { op: "gemini_request", request: request }
+      req[:cached_tokens] = cached_tokens unless cached_tokens.nil?
+      count(req)
     end
 
-    def gemini_request_detailed(request)
-      count({ op: "gemini_request_detailed", request: request })
+    def gemini_request_detailed(request, cached_tokens: nil)
+      req = { op: "gemini_request_detailed", request: request }
+      req[:cached_tokens] = cached_tokens unless cached_tokens.nil?
+      count(req)
     end
 
     def count_request(request)

@@ -1029,6 +1029,7 @@ impl Counter {
         Ok(Count {
             tokens: content.tokens + positions + 5,
             quality: content.quality,
+            unit: crate::CountUnit::Tokens,
             method: format!("speech_request:mistral_common:{voice}:{}", content.method),
         })
     }
@@ -1050,6 +1051,7 @@ impl Counter {
                     tokens,
                     method: format!("single_user:anthropic_messages:{}", self.method),
                     quality: Quality::Estimate,
+                    unit: crate::CountUnit::Tokens,
                 });
             }
         }
@@ -1064,6 +1066,7 @@ impl Counter {
                 tokens: self.text_tokens(text)? + frame.overhead,
                 method: format!("single_user:{}:{}", frame.protocol, self.method),
                 quality: Quality::Estimate,
+                unit: crate::CountUnit::Tokens,
             });
         }
         let (repo, profile) = self
@@ -1156,6 +1159,7 @@ impl Counter {
             } else {
                 Quality::Estimate
             },
+            unit: crate::CountUnit::Tokens,
             method: format!("{prefix}:{}:{}", profile.sha256, self.method),
         })
     }

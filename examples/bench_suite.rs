@@ -6,7 +6,7 @@ use lexcount::{
 };
 use std::time::{Duration, Instant};
 
-fn bench<F: FnMut()>(warmup: usize, iters: usize, mut f: F) -> Duration {
+fn bench_stats<F: FnMut()>(warmup: usize, iters: usize, mut f: F) -> (Duration, Duration) {
     for _ in 0..warmup {
         f();
     }
@@ -17,13 +17,64 @@ fn bench<F: FnMut()>(warmup: usize, iters: usize, mut f: F) -> Duration {
         samples.push(start.elapsed());
     }
     samples.sort();
-    samples[samples.len() / 2]
+    let median = samples[samples.len() / 2];
+    let p95_idx = ((samples.len() * 95) / 100).min(samples.len().saturating_sub(1));
+    (median, samples[p95_idx])
+}
+
+fn bench<F: FnMut()>(warmup: usize, iters: usize, f: F) -> Duration {
+    bench_stats(warmup, iters, f).0
+}
+
+fn load_rust_source_1mib() -> Option<String> {
+    fn collect_rs(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        let Ok(rd) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in rd.flatten() {
+            let p = entry.path();
+            if p.is_dir() {
+                collect_rs(&p, out);
+            } else if p.extension().is_some_and(|e| e == "rs") {
+                out.push(p);
+            }
+        }
+    }
+    let mut paths = Vec::new();
+    collect_rs(std::path::Path::new("src"), &mut paths);
+    paths.sort();
+    let mut buf = String::with_capacity(1_048_576);
+    for p in paths {
+        if let Ok(s) = std::fs::read_to_string(&p) {
+            if !buf.is_empty() {
+                buf.push('\n');
+            }
+            buf.push_str(&s);
+            if buf.len() >= 1_048_576 {
+                break;
+            }
+        }
+    }
+    if buf.is_empty() {
+        return None;
+    }
+    let cut = buf.floor_char_boundary(buf.len().min(1_048_576));
+    buf.truncate(cut);
+    Some(buf)
 }
 
 fn main() -> Result<(), lexcount::Error> {
+    let t_cold_o200k = Instant::now();
     let gpt4o = Counter::new("gpt-4o", Options::default())?;
+    let cold_o200k = t_cold_o200k.elapsed();
+
+    let t_cold_cl100k = Instant::now();
     let cl100k = Counter::new("text-embedding-3-small", Options::default())?;
+    let cold_cl100k = t_cold_cl100k.elapsed();
+
+    let t_cold_claude = Instant::now();
     let claude = Counter::new("claude-opus-5-5", Options::default())?;
+    let cold_claude = t_cold_claude.elapsed();
 
     let short =
         "The quick brown fox jumps over the lazy dog. Café 南山 🧪 fn main() { println!(\"ok\"); }";
@@ -41,6 +92,13 @@ fn main() -> Result<(), lexcount::Error> {
 
     println!("| Benchmark | Median | Notes |");
     println!("| --- | ---: | --- |");
+    println!(
+        "| Cold `Counter::new` (bundled singletons) | {:.2} ms | `gpt-4o` {:.2} ms · `cl100k` {:.2} ms · `claude` {:.2} ms |",
+        cold_o200k.as_secs_f64() * 1e3,
+        cold_o200k.as_secs_f64() * 1e3,
+        cold_cl100k.as_secs_f64() * 1e3,
+        cold_claude.as_secs_f64() * 1e3,
+    );
 
     for (label, c) in [
         ("gpt-4o (o200k_base)", &gpt4o),
@@ -124,6 +182,65 @@ fn main() -> Result<(), lexcount::Error> {
         d_stream.as_secs_f64() * 1e3,
         d_recount.as_secs_f64() / d_stream.as_secs_f64(),
         d_recount.as_secs_f64() * 1e3
+    );
+
+    // Non-repeated 1 MiB Rust source corpus (`src/**/*.rs`) — median & p95, exact vs sampled.
+    if let Some(src_1m) = load_rust_source_1mib() {
+        let exact_tok = gpt4o.text_tokens(&src_1m)?;
+        let (ex_med, ex_p95) = bench_stats(3, 20, || {
+            std::hint::black_box(gpt4o.text_tokens(&src_1m).unwrap());
+        });
+        let samp = gpt4o.estimate_sampled(&src_1m, lexcount::SampleOptions::default())?;
+        let (sa_med, sa_p95) = bench_stats(3, 20, || {
+            std::hint::black_box(
+                gpt4o
+                    .estimate_sampled(&src_1m, lexcount::SampleOptions::default())
+                    .unwrap(),
+            );
+        });
+        let err_pct = (samp.tokens as f64 - exact_tok as f64).abs() / exact_tok as f64 * 100.0;
+        println!(
+            "| `gpt-4o` non-repeated 1 MiB `src/**/*.rs` exact (parallel={}) | {:.2} ms (p95 {:.2} ms) | {:.2} GB/s logical ({} tok, Rust direct) |",
+            cfg!(feature = "parallel"),
+            ex_med.as_secs_f64() * 1e3,
+            ex_p95.as_secs_f64() * 1e3,
+            (src_1m.len() as f64 / 1e9) / ex_med.as_secs_f64(),
+            exact_tok,
+        );
+        println!(
+            "| `gpt-4o` non-repeated 1 MiB `src/**/*.rs` `estimate_sampled` | {:.2} ms (p95 {:.2} ms) | {:.1} GB/s logical · {:.1} KB read · {:.2}% err (±{:.2}%) |",
+            sa_med.as_secs_f64() * 1e3,
+            sa_p95.as_secs_f64() * 1e3,
+            (src_1m.len() as f64 / 1e9) / sa_med.as_secs_f64(),
+            samp.sampled_bytes as f64 / 1024.0,
+            err_pct,
+            samp.relative_error_95 * 100.0,
+        );
+    }
+
+    // Adversarial 32 KiB unbroken alphabetic run (32 B SSE deltas): eager `push` vs lazy `feed`.
+    let unbroken_32k = "a".repeat(32_768);
+    let (lazy_med, lazy_p95) = bench_stats(2, 15, || {
+        let mut s = gpt4o.stream();
+        for chunk in unbroken_32k.as_bytes().chunks(32) {
+            s.feed(std::str::from_utf8(chunk).unwrap()).unwrap();
+        }
+        std::hint::black_box(s.finish().unwrap());
+    });
+    let (eager_med, eager_p95) = bench_stats(1, 3, || {
+        let mut s = gpt4o.stream();
+        for chunk in unbroken_32k.as_bytes().chunks(32) {
+            std::hint::black_box(s.push(std::str::from_utf8(chunk).unwrap()).unwrap());
+        }
+        std::hint::black_box(s.finish().unwrap());
+    });
+    println!(
+        "| `StreamCounter::feed()` 32 KB unbroken run (32 B deltas) | {:.2} ms (p95 {:.2} ms) | {:.0}× faster than eager `push()` ({:.1} ms, p95 {:.1} ms) |",
+        lazy_med.as_secs_f64() * 1e3,
+        lazy_p95.as_secs_f64() * 1e3,
+        eager_med.as_secs_f64() / lazy_med.as_secs_f64(),
+        eager_med.as_secs_f64() * 1e3,
+        eager_p95.as_secs_f64() * 1e3,
     );
 
     let paragraphs = format!("{short}\n\n").repeat(3000);

@@ -219,6 +219,16 @@ public:
         return out;
     }
 
+    void feed(std::string_view delta) {
+        const auto* ptr = delta.empty() ? nullptr : reinterpret_cast<const uint8_t*>(delta.data());
+        detail::check_status(lexcount_v2_stream_feed(live(), ptr, delta.size()));
+    }
+
+    void feed_bytes(const uint8_t* data, size_t len) {
+        const auto* ptr = len == 0 ? nullptr : data;
+        detail::check_status(lexcount_v2_stream_feed_bytes(live(), ptr, len));
+    }
+
     void reset() {
         detail::check_status(lexcount_v2_stream_reset(live()));
     }
@@ -347,6 +357,25 @@ public:
     std::string text_json(std::string_view text) const {
         const auto* ptr = text.empty() ? nullptr : reinterpret_cast<const uint8_t*>(text.data());
         return detail::take_json_or_throw(lexcount_v2_text(live(), ptr, text.size()));
+    }
+
+    std::string estimate_sampled_json(std::string_view text, const char* options_json = nullptr) const {
+        const auto* ptr = text.empty() ? nullptr : reinterpret_cast<const uint8_t*>(text.data());
+        return detail::take_json_or_throw(
+            lexcount_v2_estimate_sampled(live(), ptr, text.size(), options_json)
+        );
+    }
+
+    std::string check_context_sampled_json(
+        std::string_view text,
+        uint64_t reserved_output = 0,
+        bool provisional = false,
+        const char* options_json = nullptr
+    ) const {
+        const auto* ptr = text.empty() ? nullptr : reinterpret_cast<const uint8_t*>(text.data());
+        return detail::take_json_or_throw(lexcount_v2_check_context_sampled(
+            live(), ptr, text.size(), reserved_output, provisional ? 1 : 0, options_json
+        ));
     }
 
     std::vector<uint64_t> text_batch(const std::vector<std::string>& texts) const {

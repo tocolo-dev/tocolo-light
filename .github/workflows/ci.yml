@@ -264,8 +264,8 @@ jobs:
           cargo test --locked --release --test counts ergo_checkpoint_and_bedrock_alias_counts -- --ignored
       - name: Replay structured request profiles
         run: |
-          cargo test --locked --release --test planning checkpoint_and_gateway_chat -- --ignored
-          cargo test --locked --release --test planning gemini_sdk_complete_requests -- --ignored
+          cargo test --locked --release --test requests checkpoint_and_gateway_chat -- --ignored
+          cargo test --locked --release --test requests gemini_sdk_complete_requests -- --ignored
         env:
           LEXCOUNT_TEST_CACHE: .assets
       - name: Verify Inkling 2 checkpoint and Tinker SDK counts

@@ -1,4 +1,4 @@
-use crate::{Count, Counter, Error, Quality, Vision};
+use crate::{Count, CountUnit, Counter, Error, Quality, Vision};
 use serde::{Deserialize, Serialize};
 #[cfg(all(feature = "fs", any(feature = "image", feature = "pdf")))]
 use std::path::Path;
@@ -287,6 +287,7 @@ impl Counter {
         Ok(Count {
             tokens,
             quality: Quality::Formula,
+            unit: CountUnit::Tokens,
             method: format!("{rule:?}/{detail:?}"),
         })
     }
@@ -549,6 +550,7 @@ impl Counter {
         Ok(Count {
             tokens,
             quality: Quality::Estimate,
+            unit: CountUnit::Tokens,
             method,
         })
     }

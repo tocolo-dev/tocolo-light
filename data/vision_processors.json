@@ -1,0 +1,249 @@
+{
+  "claude_high": {
+    "reference_source": "Anthropic Vision docs (high-res 2576px / 4784-patch tier)",
+    "processor_revision": "anthropic_docs_2026",
+    "grid_px": 28,
+    "rounding": "ties_to_even",
+    "max_aspect_ratio": null,
+    "marker_tokens": 0,
+    "golden_cases": [
+      { "model": "claude-opus-5-5", "width": 28, "height": 28, "detail": "auto", "tokens": 1 },
+      { "model": "claude-opus-5-5", "width": 1024, "height": 1024, "detail": "auto", "tokens": 1369 }
+    ]
+  },
+  "claude_standard": {
+    "reference_source": "Anthropic Vision docs (standard 1568px / 1568-patch tier)",
+    "processor_revision": "anthropic_docs_2026",
+    "grid_px": 28,
+    "rounding": "ties_to_even",
+    "max_aspect_ratio": null,
+    "marker_tokens": 0,
+    "golden_cases": [
+      { "model": "claude-haiku-4-5", "width": 28, "height": 28, "detail": "auto", "tokens": 1 },
+      { "model": "claude-haiku-4-5", "width": 29, "height": 28, "detail": "auto", "tokens": 2 },
+      { "model": "claude-haiku-4-5", "width": 1024, "height": 1024, "detail": "auto", "tokens": 1369 }
+    ]
+  },
+  "gemini_embedding": {
+    "reference_source": "Google Gemini Embedding 2 docs (fixed 258 tokens, <=16384px/side)",
+    "processor_revision": "gemini_docs_2026",
+    "grid_px": null,
+    "rounding": "fixed",
+    "max_aspect_ratio": null,
+    "marker_tokens": 0,
+    "golden_cases": [
+      { "model": "gemini-embedding-2", "width": 1024, "height": 1024, "detail": "auto", "tokens": 258 }
+    ]
+  },
+  "gemini_tiled": {
+    "reference_source": "Google Gemini API docs (<=384px or low: 258; else 768px tiles x 258)",
+    "processor_revision": "gemini_docs_2026",
+    "grid_px": 768,
+    "rounding": "ceil",
+    "max_aspect_ratio": null,
+    "marker_tokens": 0,
+    "golden_cases": [
+      { "model": "gemini-2.5-pro", "width": 384, "height": 384, "detail": "auto", "tokens": 258 },
+      { "model": "gemini-2.5-pro", "width": 1536, "height": 1536, "detail": "high", "tokens": 1032 },
+      { "model": "gemini-2.5-pro", "width": 1536, "height": 1536, "detail": "low", "tokens": 258 }
+    ]
+  },
+  "gemma4": {
+    "reference_source": "google/gemma-4-31b-it UnifiedImageProcessor (16px patch x 3 pooling = 48px stride + 2 markers)",
+    "processor_revision": "gemma4_unified_2026",
+    "grid_px": 48,
+    "rounding": "floor",
+    "max_aspect_ratio": null,
+    "marker_tokens": 2,
+    "golden_cases": [
+      { "model": "gemma-4-31b-it", "width": 480, "height": 480, "detail": "auto", "tokens": 102 }
+    ]
+  },
+  "kimi_k2": {
+    "reference_source": "Moonshot MoonViT K2 (14px patches, 2x2 merge = 28px grid, 16384 unmerged patch budget)",
+    "processor_revision": "moonvit_k2",
+    "grid_px": 28,
+    "rounding": "ceil",
+    "max_aspect_ratio": null,
+    "marker_tokens": 0,
+    "golden_cases": [
+      { "model": "kimi-k2.6", "width": 280, "height": 280, "detail": "auto", "tokens": 100 }
+    ]
+  },
+  "kimi_k3": {
+    "reference_source": "Moonshot MoonViT K3 (14px patches, 2x2 merge = 28px grid, 65536 unmerged patch budget)",
+    "processor_revision": "moonvit_k3",
+    "grid_px": 28,
+    "rounding": "ceil",
+    "max_aspect_ratio": null,
+    "marker_tokens": 0,
+    "golden_cases": [
+      { "model": "kimi-k3", "width": 280, "height": 280, "detail": "auto", "tokens": 100 }
+    ]
+  },
+  "llama4_vision": {
+    "reference_source": "Meta Llama 4 Maverick/Scout (336px tiles up to 16 + 1 overview tile, 144 tokens/tile)",
+    "processor_revision": "meta-llama/Llama-4-Maverick-17B-128E-Instruct",
+    "grid_px": 336,
+    "rounding": "ceil",
+    "max_aspect_ratio": null,
+    "marker_tokens": 0,
+    "golden_cases": [
+      { "model": "meta-llama/Llama-4-Maverick-17B-128E-Instruct", "width": 336, "height": 336, "detail": "auto", "tokens": 288 }
+    ]
+  },
+  "mistral_1540": {
+    "reference_source": "mistral-common PixtralImageProcessor (1540px max edge, 28px merged patch + row IMG_BREAK/IMG_END)",
+    "processor_revision": "mistralai/Devstral-Small-2-24B-Instruct-2512",
+    "grid_px": 28,
+    "rounding": "ties_to_even",
+    "max_aspect_ratio": null,
+    "marker_tokens": 0,
+    "golden_cases": [
+      { "model": "mistralai/Devstral-Small-2-24B-Instruct-2512", "width": 280, "height": 280, "detail": "auto", "tokens": 110 }
+    ]
+  },
+  "patch41mini": {
+    "reference_source": "OpenAI GPT-4.1-mini vision patch rule (32px patches, 1.62x multiplier)",
+    "processor_revision": "openai_docs_2026",
+    "grid_px": 32,
+    "rounding": "ceil",
+    "max_aspect_ratio": null,
+    "marker_tokens": 0,
+    "golden_cases": [
+      { "model": "gpt-4.1-mini", "width": 320, "height": 320, "detail": "auto", "tokens": 162 }
+    ]
+  },
+  "patch52": {
+    "reference_source": "OpenAI GPT-5.2 vision patch rule (32px patches, 1.20x multiplier)",
+    "processor_revision": "openai_docs_2026",
+    "grid_px": 32,
+    "rounding": "ceil",
+    "max_aspect_ratio": null,
+    "marker_tokens": 0,
+    "golden_cases": [
+      { "model": "gpt-5.2", "width": 320, "height": 320, "detail": "auto", "tokens": 120 }
+    ]
+  },
+  "patch54": {
+    "reference_source": "OpenAI GPT-5.4 vision patch rule (32px patches, original 6000px / 10000 budget)",
+    "processor_revision": "openai_docs_2026",
+    "grid_px": 32,
+    "rounding": "ceil",
+    "max_aspect_ratio": null,
+    "marker_tokens": 0,
+    "golden_cases": [
+      { "model": "gpt-5.4", "width": 320, "height": 320, "detail": "auto", "tokens": 120 }
+    ]
+  },
+  "patch55": {
+    "reference_source": "OpenAI GPT-5.5 vision patch rule (32px patches, auto/original 6000px / 10000 budget)",
+    "processor_revision": "openai_docs_2026",
+    "grid_px": 32,
+    "rounding": "ceil",
+    "max_aspect_ratio": null,
+    "marker_tokens": 0,
+    "golden_cases": [
+      { "model": "gpt-5.5", "width": 320, "height": 320, "detail": "auto", "tokens": 120 }
+    ]
+  },
+  "patch56": {
+    "reference_source": "OpenAI GPT-5.6 vision patch rule (32px patches, 1.20x multiplier)",
+    "processor_revision": "openai_docs_2026",
+    "grid_px": 32,
+    "rounding": "ceil",
+    "max_aspect_ratio": null,
+    "marker_tokens": 0,
+    "golden_cases": [
+      { "model": "gpt-5.6", "width": 320, "height": 320, "detail": "auto", "tokens": 120 }
+    ]
+  },
+  "patch6": {
+    "reference_source": "OpenAI GPT-6 vision patch rule (32px patches, 1.20x multiplier)",
+    "processor_revision": "openai_docs_2026",
+    "grid_px": 32,
+    "rounding": "ceil",
+    "max_aspect_ratio": null,
+    "marker_tokens": 0,
+    "golden_cases": [
+      { "model": "gpt-6-astra", "width": 320, "height": 320, "detail": "auto", "tokens": 120 }
+    ]
+  },
+  "qwen_vl28": {
+    "reference_source": "Qwen2-VL / Qwen3-Omni smart_resize (patch_size=14, merge_size=2 -> 28px grid, [56^2, 16384*28^2], +2 markers)",
+    "processor_revision": "transformers@v4.57.1",
+    "grid_px": 28,
+    "rounding": "ties_to_even",
+    "max_aspect_ratio": 200,
+    "marker_tokens": 2,
+    "golden_cases": [
+      { "model": "qwen3-omni-flash", "width": 280, "height": 280, "detail": "auto", "tokens": 102 },
+      { "model": "qwen3-omni-flash", "width": 56, "height": 56, "detail": "auto", "tokens": 6 },
+      { "model": "qwen3-omni-flash", "width": 448, "height": 448, "detail": "auto", "tokens": 258 }
+    ]
+  },
+  "qwen_vl32": {
+    "reference_source": "Qwen/Qwen3-VL-30B-A3B-Instruct & Qwen3.5 smart_resize (patch_size=16, merge_size=2 -> 32px grid, [65536, 16777216], +2 markers)",
+    "processor_revision": "9c4b90e1e4ba969fd3b5378b57d966d725f1b86c",
+    "grid_px": 32,
+    "rounding": "ties_to_even",
+    "max_aspect_ratio": 200,
+    "marker_tokens": 2,
+    "golden_cases": [
+      { "model": "qwen3-vl-30b-a3b", "width": 448, "height": 448, "detail": "auto", "tokens": 198 },
+      { "model": "qwen3-vl-30b-a3b", "width": 1200, "height": 1200, "detail": "auto", "tokens": 1446 },
+      { "model": "Qwen/Qwen3.5-27B", "width": 336, "height": 336, "detail": "auto", "tokens": 102 },
+      { "model": "Qwen/Qwen3.5-27B", "width": 320, "height": 320, "detail": "auto", "tokens": 102 },
+      { "model": "Qwen/Qwen3.5-27B", "width": 64, "height": 64, "detail": "auto", "tokens": 66 },
+      { "model": "qwen3-vl-plus", "width": 280, "height": 280, "detail": "auto", "tokens": 83 }
+    ]
+  },
+  "tile2833": {
+    "reference_source": "OpenAI GPT-4o-mini 512px tile rule (2833 base + 5667/tile)",
+    "processor_revision": "openai_docs_2026",
+    "grid_px": 512,
+    "rounding": "floor",
+    "max_aspect_ratio": null,
+    "marker_tokens": 0,
+    "golden_cases": [
+      { "model": "gpt-4o-mini", "width": 1024, "height": 1024, "detail": "low", "tokens": 2833 },
+      { "model": "gpt-4o-mini", "width": 1024, "height": 1024, "detail": "high", "tokens": 25501 }
+    ]
+  },
+  "tile70": {
+    "reference_source": "OpenAI GPT-5 512px tile rule (70 base + 140/tile)",
+    "processor_revision": "openai_docs_2026",
+    "grid_px": 512,
+    "rounding": "floor",
+    "max_aspect_ratio": null,
+    "marker_tokens": 0,
+    "golden_cases": [
+      { "model": "gpt-5", "width": 1024, "height": 1024, "detail": "low", "tokens": 70 },
+      { "model": "gpt-5", "width": 1024, "height": 1024, "detail": "high", "tokens": 630 }
+    ]
+  },
+  "tile75": {
+    "reference_source": "OpenAI o1 512px tile rule (75 base + 150/tile)",
+    "processor_revision": "openai_docs_2026",
+    "grid_px": 512,
+    "rounding": "floor",
+    "max_aspect_ratio": null,
+    "marker_tokens": 0,
+    "golden_cases": [
+      { "model": "o1", "width": 1024, "height": 1024, "detail": "low", "tokens": 75 },
+      { "model": "o1", "width": 1024, "height": 1024, "detail": "high", "tokens": 675 }
+    ]
+  },
+  "tile85": {
+    "reference_source": "OpenAI GPT-4o / GPT-4.1 512px tile rule (85 base + 170/tile)",
+    "processor_revision": "openai_docs_2026",
+    "grid_px": 512,
+    "rounding": "floor",
+    "max_aspect_ratio": null,
+    "marker_tokens": 0,
+    "golden_cases": [
+      { "model": "gpt-4o", "width": 1024, "height": 1024, "detail": "low", "tokens": 85 },
+      { "model": "gpt-4o", "width": 1024, "height": 1024, "detail": "high", "tokens": 765 }
+    ]
+  }
+}
