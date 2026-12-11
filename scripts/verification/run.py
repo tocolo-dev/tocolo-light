@@ -1,0 +1,511 @@
+"""Run local verification profiles and retain a revision-bound release report."""
+
+import argparse
+import datetime as dt
+import gzip
+import hashlib
+import json
+import os
+import platform
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+from common import ROOT, read, require, sha, write
+from packages import offline_prefix
+
+LANES = (
+    "prepare",
+    "contracts",
+    "inventory",
+    "inventory-hf",
+    "closed",
+    "rust",
+    "packages",
+    "proof",
+    "mutations",
+    "anneal",
+    "performance",
+)
+PROFILES = {
+    "release": LANES,
+    "pr": ("contracts", "proof"),
+    "nightly": ("contracts", "inventory", "inventory-hf", "closed"),
+    "weekly": ("closed", "mutations", "anneal", "performance"),
+}
+PROOF = "context_decision_agrees_with_widened_arithmetic"
+
+
+def kani_environment(out):
+    return dict(
+        os.environ,
+        PATH=str(out / "tools/bin") + os.pathsep + os.environ["PATH"],
+        KANI_HOME=str(out / "kani-home"),
+        RUSTUP_HOME=str(out / "kani-rustup"),
+        CARGO_TARGET_DIR=str(out / "kani-build"),
+    )
+
+
+def source_identity():
+    head = subprocess.check_output(
+        ["git", "rev-parse", "HEAD"], cwd=ROOT, text=True
+    ).strip()
+    paths = (
+        subprocess.check_output(
+            ["git", "ls-files", "--cached", "--others", "--exclude-standard", "-z"],
+            cwd=ROOT,
+        )
+        .decode()
+        .split("\0")
+    )
+    digest = hashlib.sha256()
+    for name in sorted(n for n in paths if n):
+        path = ROOT / name
+        if path.is_file():
+            digest.update(name.encode() + b"\0" + bytes.fromhex(sha(path)))
+    return {
+        "commit": head,
+        "content_sha256": digest.hexdigest(),
+        "dirty": bool(
+            subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT)
+        ),
+    }
+
+
+def findings(tree, path=""):
+    if not isinstance(tree, dict):
+        return
+    status = tree.get("status")
+    if status in ("failed", "unavailable", "review"):
+        yield {
+            "case": path,
+            "status": status,
+            "detail": tree.get("error", tree.get("scope", status)),
+        }
+    for name, value in tree.items():
+        if isinstance(value, dict):
+            yield from findings(value, path + "/" + name)
+        elif isinstance(value, list):
+            for i, row in enumerate(value):
+                if isinstance(row, dict):
+                    key = row.get("origins", [i])[0]
+                    yield from findings(row, path + "/" + name + "/" + str(key))
+
+
+def run(args):
+    out = args.out.resolve()
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "logs").mkdir(exist_ok=True)
+    now = dt.datetime.now(dt.timezone.utc)
+    run_id = now.strftime("%Y%m%dT%H%M%S.%fZ")
+    history = out / "runs" / run_id
+    history.mkdir(parents=True)
+    env = dict(os.environ)
+    native_target = ROOT / "target"
+    suffix = "dylib" if sys.platform == "darwin" else "so"
+    native = "liblexcount." + suffix
+    py = out / "oracle/bin/python"
+    env.update(
+        PYTHONPATH=str(ROOT / "bindings/python"),
+        LEXCOUNT_TEST_CACHE=str(out / "assets"),
+        TIKTOKEN_CACHE_DIR=str(out / "tiktoken-cache"),
+        LEXCOUNT_LIBRARY=str(native_target / "release" / native),
+    )
+    lanes = list(dict.fromkeys(v for x in args.lanes for v in PROFILES.get(x, (x,))))
+    snapshot = {
+        "schema": 1,
+        "run_id": run_id,
+        "utc": now.isoformat(),
+        "source": source_identity(),
+        "platform": platform.platform(),
+        "requested": lanes,
+        "host_target": platform.machine(),
+        "human_maintenance_minutes": args.maintenance_minutes,
+        "lanes": {},
+    }
+    outputs = {}
+
+    def command(name, cmd, *, cwd=ROOT, custom=None, offline=False):
+        log = history / (name + ".log")
+        with log.open("w") as f:
+            result = subprocess.run(
+                (offline_prefix() if offline else []) + list(map(str, cmd)),
+                cwd=cwd,
+                env=custom or env,
+                stdout=f,
+                stderr=subprocess.STDOUT,
+            )
+        if result.returncode:
+            tail = "\n".join(log.read_text(errors="replace").splitlines()[-8:])[-1200:]
+            raise RuntimeError(f"{name} exited {result.returncode}: {tail}")
+        return log
+
+    def build_native(hf=False):
+        features = "cli,ffi,parallel" + (",hf-tokenizers" if hf else "")
+        target = out / "optional-hf" if hf else native_target
+        command(
+            "build-hf" if hf else "build-default",
+            ["cargo", "build", "--locked", "--release", "--features", features],
+            custom=dict(env, CARGO_TARGET_DIR=str(target)),
+        )
+        return target / "release" / native
+
+    def worker(lane, *, offline=True, lib=None):
+        # Consume this invocation's result only after the subprocess succeeds.
+        command(
+            lane,
+            [py, ROOT / "scripts/verification/worker.py", lane, out],
+            offline=offline,
+            custom=dict(env, LEXCOUNT_LIBRARY=str(lib or env["LEXCOUNT_LIBRARY"])),
+        )
+        return read(out / (lane + ".json"))
+
+    def kani():
+        config = kani_environment(out)
+        launcher = out / "tools/bin/kani"
+        if not launcher.exists():
+            command(
+                "install-kani",
+                [
+                    "cargo",
+                    "install",
+                    "--locked",
+                    "--root",
+                    out / "tools",
+                    "--version",
+                    "=0.68.0",
+                    "kani-verifier",
+                ],
+            )
+        if not (out / "kani-home/kani-0.68.0/toolchain/bin/cargo").is_file():
+            command(
+                "kani-profile", ["rustup", "set", "profile", "minimal"], custom=config
+            )
+            command("setup-kani", [launcher, "setup"], custom=config)
+        version = command(
+            "kani-version", ["cargo", "kani", "--version"], custom=config
+        ).read_text()
+        require("0.68.0" in version, version)
+        return config
+
+    def lane_result(lane):
+        if lane in ("prepare", "prepare-pr"):
+            command(
+                "uv-venv",
+                ["uv", "venv", "--allow-existing", "--python", "3.13", out / "oracle"],
+            )
+            command(
+                "oracle-lock",
+                [
+                    "uv",
+                    "pip",
+                    "install",
+                    "--python",
+                    py,
+                    "-r",
+                    ROOT / "verification/requirements.txt",
+                ],
+            )
+            if lane == "prepare-pr":
+                for model in (
+                    "BAAI/bge-large-en-v1.5",
+                    "gemini-2.5-pro",
+                    "Qwen/Qwen3-8B",
+                ):
+                    command(
+                        "pin-" + model.replace("/", "-"),
+                        [
+                            sys.executable,
+                            ROOT / "scripts/fetch_tokenizer.py",
+                            model,
+                            "--cache",
+                            out / "assets",
+                        ],
+                        custom={
+                            k: v
+                            for k, v in env.items()
+                            if k not in ("HF_TOKEN", "HUGGING_FACE_HUB_TOKEN")
+                        },
+                    )
+                return worker("fetch-pr", offline=False)
+            # A missing artifact must not stop the independent reference downloads.
+            manifest = history / "provision.json"
+            try:
+                command(
+                    "fetch-pins",
+                    [
+                        sys.executable,
+                        ROOT / "scripts/verification/provision.py",
+                        out / "assets",
+                        manifest,
+                    ],
+                )
+            except RuntimeError as exc:
+                if not manifest.exists():
+                    raise
+                provisioning = {"status": "failed", "error": str(exc)}
+            else:
+                provisioning = {"status": "passed"}
+            references = worker("fetch-references", offline=False)
+            return {
+                "provisioning": provisioning,
+                "pins": read(manifest),
+                "references": references,
+            }
+        if lane in ("inventory", "inventory-hf", "contracts", "closed", "performance"):
+            lib = build_native(lane == "inventory-hf")
+            result = worker(lane, lib=lib)
+            return {
+                "library_sha256": sha(lib),
+                "features": "cli,ffi,parallel"
+                + (",hf-tokenizers" if lane == "inventory-hf" else ""),
+                "results": result,
+            }
+        if lane == "packages":
+            command(
+                "package-native", [sys.executable, ROOT / "scripts/package_native.py"]
+            )
+            command("package-wasm", [sys.executable, ROOT / "scripts/package_wasm.py"])
+            command(
+                "package-wasm-slim",
+                [sys.executable, ROOT / "scripts/package_wasm.py", "--slim"],
+            )
+            return worker(
+                lane, offline=False
+            )  # Dependency installation precedes sandboxed consumer execution.
+        if lane == "rust":
+            commands = {
+                "format": ["cargo", "fmt", "--check"],
+                "clippy": [
+                    "cargo",
+                    "clippy",
+                    "--locked",
+                    "--all-targets",
+                    "--features",
+                    "cli,ffi,parallel",
+                    "--",
+                    "-D",
+                    "warnings",
+                ],
+                "hf-clippy": [
+                    "cargo",
+                    "clippy",
+                    "--locked",
+                    "--all-targets",
+                    "--features",
+                    "cli,ffi,parallel,hf-tokenizers",
+                    "--",
+                    "-D",
+                    "warnings",
+                ],
+                "minimal": [
+                    "cargo",
+                    "check",
+                    "--locked",
+                    "--no-default-features",
+                    "--lib",
+                ],
+                "wasm": [
+                    "cargo",
+                    "check",
+                    "--locked",
+                    "--target",
+                    "wasm32-unknown-unknown",
+                    "--no-default-features",
+                    "--features",
+                    "wasm",
+                ],
+                "wasm-slim": [
+                    "cargo",
+                    "check",
+                    "--locked",
+                    "--target",
+                    "wasm32-unknown-unknown",
+                    "--no-default-features",
+                    "--features",
+                    "wasm-slim",
+                ],
+                "debug": [
+                    "cargo",
+                    "test",
+                    "--locked",
+                    "--features",
+                    "cli,ffi,parallel",
+                ],
+                "release": [
+                    "cargo",
+                    "test",
+                    "--locked",
+                    "--release",
+                    "--no-fail-fast",
+                    "--features",
+                    "cli,ffi,parallel",
+                    "--",
+                    "--include-ignored",
+                ],
+                "hf-release": [
+                    "cargo",
+                    "test",
+                    "--locked",
+                    "--release",
+                    "--no-fail-fast",
+                    "--features",
+                    "cli,ffi,parallel,hf-tokenizers",
+                    "--",
+                    "--include-ignored",
+                ],
+                "crate": ["cargo", "package", "--locked", "--allow-dirty"],
+            }
+            results = {}
+            for name, cmd in commands.items():
+                try:
+                    log = command("rust-" + name, cmd)
+                    results[name] = {
+                        "status": "passed",
+                        "test_summaries": [
+                            l
+                            for l in log.read_text().splitlines()
+                            if l.startswith("test result:")
+                        ],
+                    }
+                except RuntimeError as exc:
+                    results[name] = {"status": "failed", "error": str(exc)}
+            if results["crate"]["status"] == "passed":
+                version = __import__("tomllib").loads(
+                    (ROOT / "Cargo.toml").read_text()
+                )["package"]["version"]
+                crate = ROOT / "target/package" / f"lexcount-{version}.crate"
+                log = command(
+                    "crate-consumer",
+                    [
+                        "cargo",
+                        "test",
+                        "--locked",
+                        "--manifest-path",
+                        crate.with_suffix("") / "Cargo.toml",
+                        "--features",
+                        "cli,ffi,parallel",
+                    ],
+                )
+                results["crate_consumer"] = {
+                    "status": "passed",
+                    "sha256": sha(crate),
+                    "test_summaries": [
+                        l
+                        for l in log.read_text().splitlines()
+                        if l.startswith("test result:")
+                    ],
+                }
+            return results
+        if lane == "proof":
+            config = kani()
+            log = command(
+                "kani",
+                ["cargo", "kani", "--harness", PROOF, "--output-format", "terse"],
+                cwd=ROOT / "verification/kani",
+                custom=config,
+            )
+            text = log.read_text()
+            require(
+                "1 successfully verified harnesses" in text,
+                "Kani did not verify the named harness",
+            )
+            return {
+                "harness": PROOF,
+                "version": "0.68.0",
+                "features": "default-features=false",
+                "summary": text.split("VERIFICATION RESULT:")[-1].strip(),
+            }
+        if lane == "mutations":
+            kani()
+            return worker(lane, offline=False)
+        if lane == "anneal":
+            from anneal import run as pilot
+
+            result = pilot(out, args.anneal_guest, args.ssh_config)
+            toolchain = "leanprover/lean4:v4.35.0"
+            lean_env = dict(env, ELAN_HOME=str(out / "elan"))
+            command(
+                "lean-install",
+                ["elan", "toolchain", "install", toolchain],
+                custom=lean_env,
+            )
+            command(
+                "lean-spec",
+                [
+                    "elan",
+                    "run",
+                    toolchain,
+                    "lean",
+                    ROOT / "verification/anneal/Spec.lean",
+                ],
+                custom=lean_env,
+                offline=True,
+            )
+            log = command(
+                "cjk-enumeration",
+                [
+                    "cargo",
+                    "test",
+                    "--locked",
+                    "--release",
+                    "--lib",
+                    "bert_cjk_policy_covers_every_unicode_scalar",
+                ],
+            )
+            require("1 passed" in log.read_text(), "CJK test was filtered out")
+            result.update(
+                lean_spec_checked=toolchain, enumerated_unicode_scalars=1112064
+            )
+            return result
+        raise ValueError(f"unknown lane {lane}")
+
+    for lane in lanes:
+        begin = time.monotonic()
+        print(f"Running {lane}", flush=True)
+        try:
+            data = lane_result(lane)
+            problems = list(findings(data, lane))
+            state = "failed" if problems else "passed"
+            if lane == "anneal" and data.get("status") == "unsupported":
+                state = "unsupported"
+        except Exception as exc:
+            data = {"status": "failed", "error": f"{type(exc).__name__}: {exc}"}
+            problems = list(findings(data, lane))
+            state = "failed"
+        outputs[lane] = data
+        snapshot["lanes"][lane] = {
+            "status": state,
+            "seconds": round(time.monotonic() - begin, 3),
+            "findings": problems,
+        }
+        print(f"{lane}: {state}", flush=True)
+        write(history / "summary.json", snapshot)
+    snapshot["source_at_end"] = source_identity()
+    snapshot["stable_source"] = snapshot["source"] == snapshot["source_at_end"]
+    snapshot["verdict"] = (
+        "failed"
+        if any(v["status"] == "failed" for v in snapshot["lanes"].values())
+        or not snapshot["stable_source"]
+        else "passed"
+    )
+    write(history / "summary.json", snapshot)
+    with gzip.open(history / "evidence.json.gz", "wt", encoding="utf-8") as file:
+        json.dump({"run": snapshot, "evidence": outputs}, file, ensure_ascii=False)
+    print(f"{snapshot['verdict']}: {history / 'summary.json'}", flush=True)
+    return int(snapshot["verdict"] != "passed")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("lanes", nargs="+", choices=[*PROFILES, *LANES, "prepare-pr"])
+    parser.add_argument("--out", type=Path, default=ROOT / "target/verification")
+    parser.add_argument("--anneal-guest", help="local x86-64 Linux VM SSH host alias")
+    parser.add_argument("--ssh-config", type=Path)
+    parser.add_argument(
+        "--maintenance-minutes",
+        type=float,
+        help="actual human maintenance time for this run",
+    )
+    raise SystemExit(run(parser.parse_args()))

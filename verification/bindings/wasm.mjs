@@ -1,0 +1,33 @@
+import {readFileSync} from 'node:fs';
+import {resolve, join} from 'node:path';
+import {pathToFileURL} from 'node:url';
+const [packageName, model, cache, request, digest] = process.argv.slice(2);
+const dir = resolve('node_modules', packageName);
+const {initSync, Counter} = await import(pathToFileURL(join(dir, 'lexcount.js')));
+initSync({module: readFileSync(join(dir, 'lexcount_bg.wasm'))});
+const p = JSON.parse(request);
+let c;
+try {
+  c = digest ? Counter.fromArtifact(model, readFileSync(join(cache, digest)), false) : new Counter(model, false);
+  let value;
+  switch (p.op) {
+    case 'text': value = JSON.parse(c.textJson(p.text)); break;
+    case 'fits': value = c.fits(p.text, p.budget); break;
+    case 'truncate': value = c.truncate(p.text, p.budget); break;
+    case 'chunks': value = JSON.parse(c.chunksJson(p.text, p.budget)); break;
+    case 'check_context': value = JSON.parse(c.checkContextJson(p.input_tokens, p.reserved_output, JSON.stringify(p.limits))); break;
+    case 'image': value = JSON.parse(c.imageJson(p.width, p.height, p.detail)); break;
+    case 'audio': value = JSON.parse(c.audioJson(p.frames, p.sample_rate, p.direction, false)); break;
+    case 'pdf_file': value = JSON.parse(c.pdfBytesJson(readFileSync(p.path))); break;
+    case 'profile_request': value = JSON.parse(c.profileRequestJson(JSON.stringify(p.request), JSON.stringify(p.prices))); break;
+    case 'openai_responses': value = JSON.parse(c.openaiResponsesJson(JSON.stringify(p.request))); break;
+    case 'gemini_request': value = JSON.parse(c.geminiRequestJson(JSON.stringify(p.request))); break;
+    default: throw new Error('unimplemented verification operation ' + p.op);
+  }
+  console.log(JSON.stringify(value));
+} catch (error) {
+  console.error(error.message);
+  process.exitCode = 42;
+} finally {
+  c?.free();
+}

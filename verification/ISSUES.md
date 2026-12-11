@@ -1,0 +1,26 @@
+# Verification issues and improvements
+
+## Open product and release issues
+
+### V-001 · The published Ruby gem cannot load on a clean Ruby 4 installation
+
+**Impact.** The gem declares Ruby 3.1 or newer. On macOS ARM64 with Ruby 4.0.1 the gem built and installed successfully. Requiring it raised `LoadError: cannot load such file -- fiddle` at line 3 of the installed binding. The exception reaches consumers before they can open a counter. Ruby 4 moved Fiddle out of the default gem set. The current gemspec has no runtime dependency on it. [Ruby binding](../bindings/ruby/lib/lexcount.rb) · [Gemspec](../bindings/ruby/lexcount.gemspec)
+
+**Reproduce.** Build the gem, install it into a new gem directory under Ruby 4, set both `GEM_HOME` and `GEM_PATH` to that directory, and run `ruby -e 'require "lexcount"'`. The local package lane uses this isolation and the native library from the candidate wheel. A passing run with an explicitly supplied Fiddle package is a diagnostic control. The release gate uses the clean install.
+
+**Control.** Supplying the separately installed, digest-verified Fiddle 1.1.8 gem let the same Ruby 4 consumer pass all 14 shared cases.
+
+**Suggested fix.** Declare and test the appropriate Fiddle runtime dependency across the supported Ruby versions, or narrow the documented version range to the versions the package supports.
+
+### V-002 · A Claude assistant-prefill recording is overestimated by three input tokens
+
+**Scope.** On the newly introduced six-request public holdout, five complete requests matched their recorded Messages input usage. The Haiku 4.5 assistant-prefill request with a stop sequence overcounted by three. Lexcount correctly marks this operation as an estimate. Preserve the observed discrepancy and investigate the prefill framing before tuning. This source is reserved for evaluation. [Pinned public cassette](https://github.com/simonw/llm-anthropic/blob/30d4d939c4b48b45115c2c1a95332d1d0688277c/tests/cassettes/test_anthropic/test_prompt_with_prefill_and_stop_sequences.yaml)
+
+**Reproduce.** Run the `closed` lane with the prepared public references and inspect `source_holdout.records`. The row includes the complete request fingerprint, response ID and signed difference.
+
+## Improvements to consider
+
+- **Generate coverage claims from the executed inventory.** Already-present corpus regression tests can stop at the first unprovisioned tokenizer. Publish missing, failed, independently verified, and local-replay-only outcomes separately. Distinguish CI job success from actual coverage of a named capability.
+- **Preserve source differences for reconstructed estimators.** DashScope ranked text, the Gemini 4 reconstruction and Grok's ASCII word method have distinct processing on top of their pinned bytes. Strengthen agreement evidence at the exposed operation and model revision. Continue to label the local fingerprint as such.
+- **Keep host assumptions visible.** Existing native binding smoke tests are valuable, but importing the Ruby wrapper from the checkout or inheriting globally installed gems misses dependency metadata errors. Exercise distributions in a clean, supported runtime.
+- **Use dated, grouped evidence for provider accuracy.** The 50 diagnostic prompts are shared across many routes. Record their deduplicated text count and provider-observed errors alongside route/fixture executions. The observed maximum undercount can matter more to budgeting callers than a mean.

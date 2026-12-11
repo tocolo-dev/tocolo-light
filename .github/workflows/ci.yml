@@ -229,6 +229,12 @@ jobs:
           path: .assets
           key: lexcount-assets-${{ hashFiles('data/artifacts.json') }}
           restore-keys: lexcount-assets-
+      - uses: astral-sh/setup-uv@v6
+      - name: Verify pinned text, Gemini request and Qwen processor contracts
+        run: |
+          mkdir -p .assets target/contracts
+          ln -s "$PWD/.assets" target/contracts/assets
+          python3 scripts/verification/run.py prepare-pr contracts --out target/contracts
       - run: python3 scripts/fetch_tokenizer.py Qwen/Qwen3-8B --cache .assets
       - run: cargo run --locked --release --features cli -- --cache .assets --exact-text text Qwen/Qwen3-8B "hello world"
       - run: cargo test --locked --release --test counts one_provisioned_tokenizer -- --ignored

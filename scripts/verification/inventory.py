@@ -1,0 +1,232 @@
+"""Resolve the full expected inventory before checking caches, routing and raw-text parity."""
+
+import shutil
+import tempfile
+from collections import defaultdict
+from pathlib import Path
+
+from lexcount import Counter, CounterPool, artifacts, model_info, models
+from common import ROOT, FIXTURES, expect, outcome, read, rejects, require, sha
+from oracles import compare_config, compare_bundled
+
+FIELDS = ("sha256", "format", "chunking", "pattern", "ordinary_vocab_size")
+CLAUDE = read(FIXTURES / "contracts/claude-methods.json")
+BASIS = read(ROOT / "data/text_mappings.json")
+
+
+def method(model, pin):
+    name, backend = model["id"], model["backend"]
+    if backend in ("cl100k_base", "o200k_base"):
+        return backend, "exact"
+    if backend == "measured_o200k":
+        return "inferred:o200k_base", "estimate"
+    if backend == "claude":
+        return CLAUDE[name], "estimate"
+    basis = BASIS.get(name, {}).get("basis") if backend == "inferred" else None
+    if pin:
+        prefix = {"partial_fit": "partial:", "configured_model": "configured:"}.get(
+            basis, "inferred:" if basis else ""
+        )
+        fmt = pin.get("format", "tokenizer.json")
+        if fmt == "xai_tok":
+            fmt = "grok_ascii_words_v1"
+        return prefix + fmt + ":" + pin[
+            "sha256"
+        ], "exact" if backend == "artifact" else "estimate"
+    if model.get("artifact"):
+        return "o200k_base_proxy_missing_asset", "estimate"
+    if backend == "inferred":
+        return {
+            "digit_fit": "nova_digit_o200k_v1",
+            "grok_unicode_fit": "grok_unicode_o200k_v2",
+            "configured_model": "configured:o200k_base",
+        }[basis], "estimate"
+    require(backend == "proxy", f"unreviewed backend {backend}")
+    return "o200k_base_proxy", "estimate"
+
+
+def routing(pool, model, pin):
+    name = model["id"]
+    label, quality = method(model, pin)
+    with pool.open(name) as counter:
+        result = counter.text("hello")
+        expect(result, {"quality": quality, "method": label})
+    if quality == "exact":
+        with pool.open(name, exact_text=True) as strict:
+            expect(strict.text("hello"), result)
+    else:
+        rejects(
+            lambda: pool.open(name, exact_text=True), "exact text tokenizer unavailable"
+        )
+    return {"method": label, "quality": quality}
+
+
+def declared_operations(counter, model):
+    # Exercise an actual call for every advertised direction. Exact known values are
+    # independently checked by the versioned contracts and native binding suite.
+    checks = []
+    if model.get("vision"):
+        checks.append(("image", counter.image(448, 448)["tokens"]))
+    if model.get("pdf"):
+        checks.append(("pdf", counter.pdf_file(FIXTURES / "two-pages.pdf")["tokens"]))
+    if model.get("single_user"):
+        checks.append(("user_message", counter.user_message("hello")["tokens"]))
+    for direction, rule in model.get("audio", {}).items():
+        hz = {
+            "fish_dac": 44100,
+            "ming_latents": 44100,
+            "voxtral_tts_reference": 24000,
+            "breeze_codec": 24000,
+            "muse_spark_open": 24000,
+            "muse_voice_transcribe": 24000,
+            "mimo_audio_patches": 24000,
+        }.get(rule, 16000)
+        checks.append(
+            ("audio." + direction, counter.audio(hz, hz, direction)["tokens"])
+        )
+    for op, value in checks:
+        require(isinstance(value, int) and value >= 0, f"{op}: {value!r}")
+    return {"operations": [op for op, _ in checks]}
+
+
+def corrupt_check(model, pin, directory, original):
+    path = directory / pin["sha256"]
+    path.write_bytes(b"invalid")
+    try:
+        rejects(lambda: Counter(model["id"], cache=str(directory)), "mismatch")
+        if original.is_file():
+            shutil.copyfile(original, path)
+            with path.open("r+b") as file:
+                first = file.read(1)
+                file.seek(0)
+                file.write(bytes([first[0] ^ 1]))
+            rejects(lambda: Counter(model["id"], cache=str(directory)), "mismatch")
+            return {"trials": ["wrong length", "wrong hash at correct length"]}
+        return {"trials": ["wrong length"]}
+    finally:
+        path.unlink()
+
+
+def run(cache):
+    catalog = read(ROOT / "data/models.json")
+    pins = read(ROOT / "data/artifacts.json")
+    groups = defaultdict(list)
+    for origin, pin in pins.items():
+        groups[tuple(pin.get(k) for k in FIELDS)].append(origin)
+    aliases = defaultdict(list)
+    for model in catalog:
+        aliases[model.get("artifact")].append(model)
+    result = {"identifiers": {}, "configs": [], "pins": {}, "bundled": {}}
+    indexed = {m["id"]: m for m in models()}
+    registry = artifacts()
+    result["catalog"] = outcome(
+        lambda: expect(sorted(indexed), sorted(m["id"] for m in catalog))
+    )
+    result["manifest"] = outcome(lambda: expect(sorted(registry), sorted(pins)))
+    for origin, pin in pins.items():
+
+        def pin_contract():
+            # Only the runtime fields belong to artifacts(). The manifest also stores
+            # generator inputs such as template model lists and reference provenance.
+            runtime = {
+                k: v
+                for k, v in pin.items()
+                if k
+                in {*FIELDS, "bytes", "license", "revision", "url", "speech_voices"}
+            }
+            if "user_template" in pin:
+                template = pin["user_template"]
+                runtime["user_template"] = {
+                    k: template[k] for k in ("style", "fixed_tokens", "sha256")
+                }
+            expect(registry[origin], runtime)
+            require(
+                len(pin["sha256"]) == 64
+                and pin["bytes"] > 0
+                and pin["revision"]
+                and pin["license"],
+                "incomplete artifact pin",
+            )
+
+        result["pins"][origin] = outcome(pin_contract)
+    with (
+        tempfile.TemporaryDirectory() as temp,
+        CounterPool(temp) as empty,
+        CounterPool(str(cache)) as full,
+    ):
+        for model in catalog:
+            name = model["id"]
+
+            def metadata():
+                expect(indexed[name], model)
+                expect(model_info(name), model)
+
+            result["identifiers"][name] = {
+                "metadata": outcome(metadata),
+                "empty": outcome(lambda: routing(empty, model, None)),
+            }
+
+        def exercise(model, pin):
+            item = result["identifiers"][model["id"]]
+            item["provisioned"] = outcome(lambda: routing(full, model, pin))
+
+            def operations():
+                with full.open(model["id"]) as counter:
+                    return declared_operations(counter, model)
+
+            item["operations"] = outcome(operations)
+
+        for model in aliases[None]:
+            exercise(model, None)
+        digests = {}
+        for key, origins in groups.items():
+            origin = origins[0]
+            pin = pins[origin]
+            path = cache / pin["sha256"]
+            if key[0] not in digests:
+                digests[key[0]] = sha(path) if path.is_file() else None
+            group = {"key": dict(zip(FIELDS, key)), "origins": origins}
+            result["configs"].append(group)
+            assigned = [m for name in origins for m in aliases[name]]
+            if not assigned:
+                group["oracle"] = {
+                    "status": "failed",
+                    "error": "no route exercises the configuration",
+                }
+                continue
+            model = next(
+                (m for m in assigned if m["backend"] == "artifact"), assigned[0]
+            )
+            group["corrupt"] = outcome(
+                lambda: corrupt_check(model, pin, Path(temp), path)
+            )
+            valid = (
+                path.is_file()
+                and digests[key[0]] == key[0]
+                and path.stat().st_size == pin["bytes"]
+            )
+            if not valid:
+                status = {
+                    "status": "failed" if path.exists() else "unavailable",
+                    "error": "artifact bytes differ"
+                    if path.exists()
+                    else "missing artifact",
+                }
+                group["oracle"] = status
+                for m in assigned:
+                    result["identifiers"][m["id"]].update(
+                        provisioned=status, operations=status
+                    )
+                continue
+            for m in assigned:
+                exercise(m, pin)
+
+            def check():
+                with full.open(model["id"]) as c:
+                    return compare_config(c, path, pin, model["id"])
+
+            group["oracle"] = outcome(check)
+            full.clear()
+        for m in ["gpt-4o", "text-embedding-3-small"]:
+            result["bundled"][m] = outcome(lambda: compare_bundled(m))
+    return result

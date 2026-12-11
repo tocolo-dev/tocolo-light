@@ -628,6 +628,23 @@ fn find_safe_ws_splits(text: &str, min_chunk_bytes: usize) -> Vec<usize> {
     })
 }
 
+#[test]
+fn bert_cjk_policy_covers_every_unicode_scalar() {
+    // Independent sorted, half-open representation of the BERT normalizer policy
+    // in Hugging Face tokenizers v0.22.2, tokenizers/src/normalizers/bert.rs.
+    let boundaries = [
+        0x3400, 0x4dc0, 0x4e00, 0xa000, 0xf900, 0xfb00, 0x20000, 0x2a6e0, 0x2a700, 0x2b740,
+        0x2b740, 0x2b820, 0x2b920, 0x2ceb0, 0x2f800, 0x2fa20,
+    ];
+    let mut tested = 0;
+    for c in (0..=0x10ffff).filter_map(char::from_u32) {
+        let expected = boundaries.partition_point(|&b| b <= c as u32) % 2 == 1;
+        assert_eq!(is_chinese_char(c), expected, "U+{:04X}", c as u32);
+        tested += 1;
+    }
+    assert_eq!(tested, 1_112_064);
+}
+
 #[cfg(all(test, feature = "hf-tokenizers"))]
 mod tests {
     use super::*;

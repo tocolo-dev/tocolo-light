@@ -1,0 +1,52 @@
+[
+  {
+    "file": "qwen_resize.py",
+    "url": "https://raw.githubusercontent.com/huggingface/transformers/v4.57.1/src/transformers/models/qwen2_vl/image_processing_qwen2_vl.py",
+    "sha256": "7820a0fcca107e75605e08d9b774285ca2b0316f857bc0225c779794705ecf4f"
+  },
+  {
+    "file": "qwen3vl.json",
+    "url": "https://huggingface.co/Qwen/Qwen3-VL-30B-A3B-Instruct/raw/9c4b90e1e4ba969fd3b5378b57d966d725f1b86c/preprocessor_config.json",
+    "sha256": "27225450ac9c6529872ee1924fcb0962ff5634834f817040f444118116f4e516"
+  },
+  {
+    "file": "qwen35.json",
+    "url": "https://huggingface.co/Qwen/Qwen3.5-27B/raw/81a287ca484a5e71148f5beb7f367bb5286d70f9/preprocessor_config.json",
+    "sha256": "27225450ac9c6529872ee1924fcb0962ff5634834f817040f444118116f4e516"
+  },
+  {
+    "file": "fiddle-1.1.8.gem",
+    "url": "https://rubygems.org/downloads/fiddle-1.1.8.gem",
+    "sha256": "7fa8ee3627271497f3add5503acdbc3f40b32f610fc1cf49634f083ef3f32eee"
+  },
+  {
+    "file": "anthropic-test_async_prompt.yaml",
+    "url": "https://raw.githubusercontent.com/simonw/llm-anthropic/30d4d939c4b48b45115c2c1a95332d1d0688277c/tests/cassettes/test_anthropic/test_async_prompt.yaml",
+    "sha256": "425d30e204a26d5db96798059820172814c013e6cdcd824a5481f40f52f70550"
+  },
+  {
+    "file": "anthropic-test_opus_46_prompt.yaml",
+    "url": "https://raw.githubusercontent.com/simonw/llm-anthropic/30d4d939c4b48b45115c2c1a95332d1d0688277c/tests/cassettes/test_anthropic/test_opus_46_prompt.yaml",
+    "sha256": "abeb251326935c5e6b52d8a2fd37fe78efb48a61e6a825c31f5472e2e6f4225c"
+  },
+  {
+    "file": "anthropic-test_prompt.yaml",
+    "url": "https://raw.githubusercontent.com/simonw/llm-anthropic/30d4d939c4b48b45115c2c1a95332d1d0688277c/tests/cassettes/test_anthropic/test_prompt.yaml",
+    "sha256": "74d0ab999d8468da951d70b32020068ba82ccd81b99581c8044c3fc3c54aa663"
+  },
+  {
+    "file": "anthropic-test_prompt_with_prefill_and_stop_sequences.yaml",
+    "url": "https://raw.githubusercontent.com/simonw/llm-anthropic/30d4d939c4b48b45115c2c1a95332d1d0688277c/tests/cassettes/test_anthropic/test_prompt_with_prefill_and_stop_sequences.yaml",
+    "sha256": "ba46245539ede2e7d84698d04d189d013a0ebf28ebf18e5a4ff5aba849fe4b17"
+  },
+  {
+    "file": "anthropic-test_sonnet_46_prompt.yaml",
+    "url": "https://raw.githubusercontent.com/simonw/llm-anthropic/30d4d939c4b48b45115c2c1a95332d1d0688277c/tests/cassettes/test_anthropic/test_sonnet_46_prompt.yaml",
+    "sha256": "f66f1ff31e28600964ed8840da8f198198a47e875d3d146b76ef2f45ac731b59"
+  },
+  {
+    "file": "anthropic-test_stream_events_text.yaml",
+    "url": "https://raw.githubusercontent.com/simonw/llm-anthropic/30d4d939c4b48b45115c2c1a95332d1d0688277c/tests/cassettes/test_anthropic/test_stream_events_text.yaml",
+    "sha256": "05715fa0fdb8ce992412269841dc9b53f20a461995f54eb0d9ea63de55611c44"
+  }
+]

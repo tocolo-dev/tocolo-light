@@ -1,0 +1,253 @@
+[
+  {
+    "id": "gpt.raw",
+    "model": "gpt-4o",
+    "source": "openai/tiktoken@0.14.0: o200k_base ordinary",
+    "payload": {
+      "op": "text",
+      "text": "hello world"
+    },
+    "expected": {
+      "tokens": 2,
+      "method": "o200k_base",
+      "quality": "exact"
+    }
+  },
+  {
+    "id": "bge.fit",
+    "model": "BAAI/bge-large-en-v1.5",
+    "source": "tokenizers@0.22.2 plus fitting-input contract",
+    "payload": {
+      "op": "fits",
+      "text": "hello",
+      "budget": 1
+    },
+    "expected": true
+  },
+  {
+    "id": "bge.preserve",
+    "model": "BAAI/bge-large-en-v1.5",
+    "source": "tokenizers@0.22.2 plus fitting-input contract",
+    "payload": {
+      "op": "truncate",
+      "text": "hello",
+      "budget": 1
+    },
+    "expected": "hello"
+  },
+  {
+    "id": "bge.single-chunk",
+    "model": "BAAI/bge-large-en-v1.5",
+    "source": "tokenizers@0.22.2 plus fitting-input contract",
+    "payload": {
+      "op": "chunks",
+      "text": "hello",
+      "budget": 1
+    },
+    "expected": [
+      "hello"
+    ]
+  },
+  {
+    "id": "budget.equality",
+    "model": "gpt-4o",
+    "source": "widened integer specification",
+    "payload": {
+      "op": "check_context",
+      "input_tokens": 73,
+      "reserved_output": 27,
+      "limits": {
+        "context_window": 100
+      }
+    },
+    "expected": {
+      "fits": true,
+      "remaining_context": 0,
+      "context_overflow": 0
+    }
+  },
+  {
+    "id": "qwen3vl.grid",
+    "model": "qwen3-vl-30b-a3b",
+    "source": "Qwen/Qwen3-VL-30B-A3B-Instruct@9c4b90e processor including two markers",
+    "payload": {
+      "op": "image",
+      "width": 448,
+      "height": 448,
+      "detail": "auto"
+    },
+    "expected": {
+      "tokens": 198,
+      "quality": "formula"
+    }
+  },
+  {
+    "id": "qwen35.tie-even",
+    "model": "Qwen/Qwen3.5-27B",
+    "source": "Qwen/Qwen3.5-27B@81a287c processor including two markers",
+    "payload": {
+      "op": "image",
+      "width": 336,
+      "height": 336,
+      "detail": "auto"
+    },
+    "expected": {
+      "tokens": 102,
+      "quality": "formula"
+    }
+  },
+  {
+    "id": "audio.input",
+    "model": "gpt-realtime",
+    "source": "OpenAI realtime input rule, one second at 10 tokens/s",
+    "payload": {
+      "op": "audio",
+      "frames": 24000,
+      "sample_rate": 24000,
+      "direction": "input"
+    },
+    "expected": {
+      "tokens": 10
+    }
+  },
+  {
+    "id": "audio.output",
+    "model": "gpt-realtime",
+    "source": "OpenAI realtime output rule, one second at 20 tokens/s",
+    "payload": {
+      "op": "audio",
+      "frames": 24000,
+      "sample_rate": 24000,
+      "direction": "output"
+    },
+    "expected": {
+      "tokens": 20
+    }
+  },
+  {
+    "id": "pdf.pages",
+    "model": "gemini-2.5-pro",
+    "source": "Gemini 258 visual tokens per page",
+    "payload": {
+      "op": "pdf_file",
+      "path": "two-pages.pdf"
+    },
+    "expected": {
+      "tokens": 516,
+      "pages": 2,
+      "quality": "formula"
+    }
+  },
+  {
+    "id": "price.audio-missing",
+    "model": "gpt-realtime",
+    "source": "Explicitly absent audio rate on fixture sheet",
+    "payload": {
+      "op": "profile_request",
+      "request": {
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "audio_frames",
+                "frames": 24000,
+                "sample_rate": 24000
+              }
+            ]
+          }
+        ]
+      },
+      "prices": {
+        "source": "verification",
+        "models": {
+          "gpt-realtime": {
+            "input": 1000000
+          }
+        }
+      }
+    },
+    "expected": {
+      "breakdown": {
+        "audio": 10
+      }
+    },
+    "absent": [
+      "estimated_cost"
+    ],
+    "warning": "audio input pricing is unavailable"
+  },
+  {
+    "id": "price.audio-known",
+    "model": "gpt-realtime",
+    "source": "10 audio tokens times ten million trillionths USD per token",
+    "payload": {
+      "op": "profile_request",
+      "request": {
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "audio_frames",
+                "frames": 24000,
+                "sample_rate": 24000
+              }
+            ]
+          }
+        ]
+      },
+      "prices": {
+        "source": "verification",
+        "models": {
+          "gpt-realtime": {
+            "input": 1000000,
+            "input_audio": 10000000
+          }
+        }
+      }
+    },
+    "expected": {
+      "estimated_cost": {
+        "trillionths_usd": {
+          "input_audio": "100000000"
+        }
+      }
+    }
+  },
+  {
+    "id": "history.openai",
+    "model": "gpt-4o",
+    "source": "OpenAI Responses remote history",
+    "payload": {
+      "op": "openai_responses",
+      "request": {
+        "input": "Continue.",
+        "previous_response_id": "resp_fixture"
+      }
+    },
+    "error": "previous_response_id"
+  },
+  {
+    "id": "history.gemini",
+    "model": "gemini-2.5-pro",
+    "source": "Gemini server cached content",
+    "payload": {
+      "op": "gemini_request",
+      "request": {
+        "contents": [
+          {
+            "role": "user",
+            "parts": [
+              {
+                "text": "hi"
+              }
+            ]
+          }
+        ],
+        "cachedContent": "cachedContents/fixture"
+      }
+    },
+    "error": "cached"
+  }
+]

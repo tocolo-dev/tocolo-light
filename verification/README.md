@@ -1,0 +1,43 @@
+# Running the verification suite
+
+Run these commands from the repository root. Counting is exercised through the released Rust core, native bindings, and browser packages. Network access is used to provision reference files or install packages. The process that runs the tokenization comparisons is given an OS network sandbox.
+
+## Local commands
+
+```sh
+python3 scripts/verification/run.py prepare-pr pr
+python3 scripts/verification/run.py prepare nightly
+python3 scripts/verification/run.py release
+```
+
+The first command exercises the fitting-word, sampled-admission, Gemini SDK, Qwen processor and context-limit contracts. The nightly profile checks every catalog row and effective artifact configuration on default and optional-HF builds, plus dated public provider measurements. The release profile also runs the Rust feature/test matrix, builds distributions, installs them in a separate consumer directory, reruns package contracts, tests deliberate code changes, evaluates Anneal eligibility, and captures a performance baseline. Individual lane names can be passed in any order. Running `prepare` once allows subsequent offline counting runs. The full public asset cache is about 1.3 GB.
+
+The local driver requires Python 3.13 or later, uv, Cargo/rustup, curl and a native toolchain. Provision `wasm32-unknown-unknown` and the wasm-bindgen CLI matching Cargo.lock for packaging. Install Binaryen for optimized WASM release artifacts. The package lane uses Node/npm, Go, Ruby/gem, Swift, C and C++. Put the intended Ruby version on PATH. On macOS with Homebrew, Ruby may be keg-only. The proof lane installs Kani 0.68.0 under the output directory. Anneal additionally requires elan and x86-64 Linux. The driver records individual lane failures and continues. Any failed required contract or changing source tree yields exit status 1.
+
+On macOS the counting sandbox uses `sandbox-exec`. Linux uses a network namespace and requires permission to create it. A failed sandbox setup is a failed check. The existing cross-platform CI workflows retain the native Windows, Linux and macOS build jobs. A local Mac clean-package run establishes behavior of its own binaries.
+
+Each invocation writes `summary.json`, `evidence.json.gz` and logs under `target/verification/runs/<timestamp>/`. The run captures the Git revision, working-tree content hash, native library and package hashes where applicable, configured features, observed statuses and elapsed time per lane. Give `--out` a dedicated directory for separate jobs. Avoid concurrent invocations against the same cache/output directory. Local raw inputs and tool installations stay under ignored build directories.
+
+```sh
+python3 scripts/verification/report.py release target/verification/runs/<timestamp>/evidence.json.gz
+python3 scripts/verification/report.py month target/verification/runs 2026-12
+```
+
+Use `--maintenance-minutes N` only to record actual human maintenance time. Monthly summaries distinguish unrecorded time from zero. They group source incidents, failing or review-required cases, and slow lanes. On a new model or pin, the inventory expands from the manifests. A missing oracle or an unreviewed reconstruction remains visible until independent evidence is supplied. Preserve minimized failures and their source when retiring duplicated fixtures.
+
+## What each kind of evidence means
+
+- **Catalog and cache.** Every identifier goes through metadata resolution, empty and provisioned construction, strict mode and its advertised operations. Every manifest entry has a runtime metadata check. Rows sharing the pool’s digest/format/chunking/pattern/vocabulary-size key share deep tests. A wrong length and a same-length one-byte corruption exercise integrity independently.
+- **Raw text.** The native defaults are compared to pinned HF Tokenizers, SentencePiece, tiktoken, mistral-common or external archived SDK vectors. The corpus includes seeded Unicode text and checked-in edge cases. The two bundled encodings also compare all token byte spans. A shrinker retains a smaller failing string. A local reconstruction replay gets its own status. The optional-HF build can still select native engines.
+- **Request, media and budget contracts.** The versioned case pack covers fitting BGE words, exact budget equality, Qwen grids, PDF page units, audio rates, pricing and unresolved remote state. The complete Google SDK traverses its own requests using a locally supplied SentencePiece artifact. Qwen tests run the reviewed `smart_resize` function from a digest-checked Transformers source with the published, revision-pinned checkpoint settings. The cluster of dense bytes in the sampling witness has an independently counted full-input answer.
+- **Provider accuracy.** Scores use dated public measurements and persist signed errors, paired baseline changes and workload-specific undercount statistics. Historical diagnostic inputs appeared across multiple routes. A separate public Messages cassette source was first introduced for this verification run. Preserve source-group separation and keep its exact request fingerprints out of estimator fitting. Results measure the archived inputs and stated usage field. Provider billing and opaque history require separate evidence.
+- **Package parity.** The wheel, native npm package, full and slim WASM tarballs, Ruby gem and C/C++/Go/Swift consumers share expected operations. The native compiled consumers link the library from the installed wheel. Clean Node and Python suites additionally exercise their normal entry points. Missing features in the slim/browser builds must return the documented error for that operation. Diagnostic controls are recorded independently of clean-install results.
+- **Proof and mutation.** Kani checks production context arithmetic over all `u64` counts and combinations of optional limits. Four targeted mutations run in an isolated source copy. A mutation passes the sensitivity test only if the original passes, the named check detects the change, and restoring the code passes again. The performance lane measures cold-handle and warm operations in a separate process.
+
+## Anneal pilot
+
+The pilot targets `backends::wordpiece::is_chinese_char`. It compiles the original manifest admission code from Google Anneal’s pinned alpha tag and runs it against the actual Lexcount manifest with a positive and a negative control. An unsupported Cargo manifest is an advisory result. Capture, compilation assumptions and a proof receipt are required for a production Lean claim. The independent BERT policy type-checks with Lean 4.35.0, and a default-feature Rust test calls the production predicate for all 1,112,064 Unicode scalar values. [Anneal profile and toolchain requirements](https://github.com/google/anneal/blob/anneal-v0.2.0-alpha.17/docs/alpha.md)
+
+Run `python3 scripts/verification/run.py anneal` on x86-64 Linux. On a Mac, pass an SSH alias for a local x86-64 Linux VM. For example, append `--anneal-guest lexcount-local --ssh-config /path/to/config` to the release command. The helper cross-compiles a static admission probe and transports only the executable, two control manifests generated in the guest, and the production manifest. The capture and Lean verifier are separate upstream tools. This gate does not issue a receipt for a rejected input.
+
+See the [issue register](ISSUES.md) for application failures and engineering improvements.

@@ -1,0 +1,111 @@
+"""Run one in-process verification lane. Launch via run.py for isolation and provenance."""
+
+import argparse
+from pathlib import Path
+
+from common import ROOT, sha, read, write, require
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument(
+        "lane",
+        choices=(
+            "inventory",
+            "inventory-hf",
+            "contracts",
+            "closed",
+            "performance",
+            "packages",
+            "fetch-references",
+            "fetch-pr",
+            "mutations",
+        ),
+    )
+    ap.add_argument("directory", type=Path)
+    args = ap.parse_args()
+    out = args.directory.resolve()
+    cache, refs = out / "assets", out / "references"
+    if args.lane in ("inventory", "inventory-hf"):
+        from inventory import run
+
+        result = run(cache)
+    elif args.lane == "contracts":
+        from contracts import run
+
+        result = run(cache, refs)
+    elif args.lane == "closed":
+        from closed import run
+
+        result = run(cache, refs)
+    elif args.lane == "performance":
+        from performance import run
+
+        result = run(cache)
+    elif args.lane == "packages":
+        from packages import run
+
+        result = run(cache)
+    elif args.lane == "mutations":
+        from mutations import run
+        from run import kani_environment
+
+        result = run(out, kani_environment(out))
+    else:
+        import subprocess
+        import tiktoken
+        from closed import data
+
+        refs.mkdir(exist_ok=True)
+        for pin in read(ROOT / "verification/references.json"):
+            if args.lane == "fetch-pr" and not pin["file"].startswith("qwen"):
+                continue
+            path = refs / pin["file"]
+            if not path.is_file() or sha(path) != pin["sha256"]:
+                subprocess.run(
+                    [
+                        "curl",
+                        "--disable",
+                        "-fsSL",
+                        "--proto",
+                        "=https",
+                        "--proto-redir",
+                        "=https",
+                        "--max-time",
+                        "120",
+                        "--retry",
+                        "2",
+                        "-o",
+                        str(path),
+                        pin["url"],
+                    ],
+                    check=True,
+                )
+            require(
+                sha(path) == pin["sha256"], f"reference digest differs: {pin['file']}"
+            )
+        for name in ("cl100k_base", "o200k_base"):
+            tiktoken.get_encoding(name)
+        if args.lane == "fetch-pr":
+            write(
+                out / "fetch-pr.json",
+                {"status": "passed", "scope": "pinned text/processor references"},
+            )
+            return
+        _, samples, routes = data(cache, refs, fetch=True)
+        result = {
+            "distinct_inputs": len(set(samples.values())),
+            "routes": {
+                k: (
+                    {"status": "unavailable", "error": v["error"]}
+                    if "error" in v
+                    else {"status": "passed", "observations": len(v)}
+                )
+                for k, v in routes.items()
+            },
+        }
+    write(out / (args.lane + ".json"), result)
+
+
+if __name__ == "__main__":
+    main()
