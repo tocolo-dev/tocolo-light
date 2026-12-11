@@ -185,7 +185,17 @@ def run(cache):
         def js(name, pattern):
             (archive,) = dist.glob(pattern)
             execute(
-                ["npm", "install", "--no-audit", "--no-fund", archive], directory, env
+                [
+                    "npm",
+                    "install",
+                    "--prefix",
+                    directory,
+                    "--no-audit",
+                    "--no-fund",
+                    archive,
+                ],
+                directory,
+                env,
             )
             if name == "lexcount-native":
                 execute(

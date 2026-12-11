@@ -100,6 +100,7 @@ jobs:
           for copy_lic in ("bindings/ruby/LICENSE", "bindings/go/LICENSE", "bindings/swift/LICENSE"):
               assert (root / copy_lic).read_bytes() == canonical_lic, f"{copy_lic} drifted from LICENSE"
           PY
+          python3 -m unittest discover -s scripts/verification
           python3 scripts/build_site_data.py && git diff --exit-code site/data.json
           for f in bindings/node/index.js bindings/node/cache.js tests/native_node.mjs tests/wasm.cjs site/app.js site/theme.js; do
             node --check "$f"
@@ -122,7 +123,7 @@ jobs:
       - run: |
           mkdir consumer
           cd consumer
-          npm install --no-audit --no-fund ../dist/*.tgz
+          npm install --prefix . --no-audit --no-fund ../dist/*.tgz
           node ../tests/native_node.mjs
       - uses: ruby/setup-ruby@v1
         if: runner.os != 'Windows'

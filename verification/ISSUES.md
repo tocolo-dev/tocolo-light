@@ -20,7 +20,31 @@ The first expanded probe on `ea4ae23` found 7,745 false rejections in 137,502 co
 
 ### V-004 · SentencePiece could panic when escaping three or more spaces
 
-The accelerated space replacement loop added relative offsets to a moving cursor. It now uses a fixed base. A cache-free [regression test](../src/backends/spm.rs) checks repeated spaces and multibyte text. The cached comparison against SentencePiece also covers this path.
+The accelerated space replacement loop added relative offsets to a moving cursor. It now uses a fixed base. A cache-free [regression test](../src/backends/metaspace.rs) checks repeated spaces and multibyte text. The cached comparison against SentencePiece also covers this path.
+
+### V-005 · Cache cleanup could delete unrelated data
+
+The CLI, Python and Node helpers treated arbitrary filenames as obsolete cache entries and recursively removed directories at pinned digest paths. Cleanup now recognizes lowercase SHA-256 names and stale staging files. Only empty pinned directories are eligible. [CLI tests](../tests/cli.rs), [Python tests](../tests/native_python.py) and [Node tests](../tests/native_node.mjs) exercise preview and execution. Use a dedicated cache directory because unrelated files can still look like digests.
+
+### V-006 · Sampling could return zero for long tokens
+
+A 64-byte window inside a long run of spaces could contain no token starts. On 262,144 spaces the GPT-4o estimate moved from zero to the full count of 2,048. The sampler credits fractional overlap and includes extra context for repeated bytes. Claude sampling now handles trailing padding according to the frame rules. [Budget regressions](../tests/budget.rs) cover memory and files. A heterogeneous document can still have dense regions outside sampled windows.
+
+### V-007 · MP3 duration and PDF spacing depended on representation
+
+A synthetic 704-frame MP3 with a low-bitrate introduction produced 225 tokens from a buffer and 1,552 from disk. Both now match the frame-based expectation of 169. The [MP3 test](../tests/audio.rs) covers a small complete clip and a longer clip with bounded reads. Long variable-bitrate files without duration metadata remain estimates. The [PDF test](../tests/media.rs) checks equivalent integer and decimal text spacing.
+
+### V-008 · Request structure and binding conversions could change counts
+
+[Request tests](../tests/requests.rs) now preserve Gemini tool-result media and parallel function calls during trimming. [Pricing tests](../tests/pricing.rs) exercise overrides via aliases and dated snapshots. Native binding tests cover shared or subclassed byte views, reentrant argument conversions and large integer billing fields.
+
+### V-009 · Setup alone appeared to pass the release gate
+
+A setup-only run could display a release success heading. The [report tests](../scripts/verification/test_report.py) exercise partial runs, stale source, missing coverage and nested failures. The [playground check](../tests/playground.mjs) runs in Chromium against the same full WASM archive used by the package consumers.
+
+### V-010 · Rust dependency advisories
+
+The December 11 dependency audit flagged `serde_json` 1.0.154 in both lockfiles. The minimum and locks now use 1.0.157, covering [RUSTSEC-2026-0649](https://rustsec.org/advisories/RUSTSEC-2026-0649.html), [RUSTSEC-2026-0650](https://rustsec.org/advisories/RUSTSEC-2026-0650.html) and [RUSTSEC-2026-0659](https://rustsec.org/advisories/RUSTSEC-2026-0659.html). Recheck with `cargo audit` and `cargo audit -f verification/kani/Cargo.lock`. The optional HF dependency graph still includes the unmaintained `paste` macro crate. Track its removal upstream when updating `tokenizers`.
 
 ## Open product issues
 

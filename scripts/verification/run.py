@@ -152,14 +152,16 @@ def run(args):
         return target / "release" / native
 
     def worker(lane, *, offline=True, lib=None):
-        # Consume this invocation's result only after the subprocess succeeds.
+        # A successful exit is insufficient if a worker did not emit its output.
+        result_file = out / (lane + ".json")
+        result_file.unlink(missing_ok=True)
         command(
             lane,
             [py, ROOT / "scripts/verification/worker.py", lane, out],
             offline=offline,
             custom=dict(env, LEXCOUNT_LIBRARY=str(lib or env["LEXCOUNT_LIBRARY"])),
         )
-        return read(out / (lane + ".json"))
+        return read(result_file)
 
     def kani():
         config = kani_environment(out)
@@ -285,6 +287,14 @@ def run(args):
             )  # Dependency installation precedes sandboxed consumer execution.
         if lane == "rust":
             commands = {
+                "verification": [
+                    sys.executable,
+                    "-m",
+                    "unittest",
+                    "discover",
+                    "-s",
+                    "scripts/verification",
+                ],
                 "format": ["cargo", "fmt", "--check"],
                 "clippy": [
                     "cargo",

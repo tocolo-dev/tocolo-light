@@ -7,19 +7,188 @@ import re
 from collections import Counter, defaultdict
 from pathlib import Path
 
-from common import read
+from common import ROOT, BUDGET_MODELS, BUNDLED_MODELS, operation_cases, read, require
+from mutations import MUTATIONS
+from run import LANES, PROOF, findings, source_identity
+
+
+def read_run(path):
+    with gzip.open(path, "rt") as f:
+        report = json.load(f)
+    return report["run"], report["evidence"]
+
+
+def check_release(run, evidence):
+    """Reject stale, partial and inconsistent local results before a release."""
+    missing = set(LANES) - set(run["lanes"])
+    require(not missing, f"missing release checks {sorted(missing)}")
+    require(run["verdict"] == "passed", "the recorded run failed")
+    require(
+        run["stable_source"] and run["source"] == run["source_at_end"],
+        "source changed during verification",
+    )
+    require(not run["source"]["dirty"], "run the release profile on a clean commit")
+    require(run["source"] == source_identity(), "receipt does not match this checkout")
+    require(
+        set(run["requested"]) == set(run["lanes"]) == set(evidence),
+        "requested checks, recorded checks and evidence disagree",
+    )
+    for lane, row in run["lanes"].items():
+        if lane in LANES:
+            require(row["status"] == "passed", f"{lane} did not pass")
+        require(
+            not row["findings"]
+            and evidence[lane]
+            and not any(findings(evidence[lane])),
+            f"{lane} has unresolved findings or empty evidence",
+        )
+
+    models = {row["id"] for row in read(ROOT / "data/models.json")}
+    pins = read(ROOT / "data/artifacts.json")
+    require(
+        set(evidence["prepare"]["pins"]) == {p["sha256"] for p in pins.values()},
+        "missing artifact digest coverage",
+    )
+    for name in ("inventory", "inventory-hf"):
+        inv = evidence[name]["results"]
+        require(set(inv["identifiers"]) == models, f"{name} model coverage mismatch")
+        for model, results in inv["identifiers"].items():
+            for field in ("metadata", "empty", "provisioned", "operations"):
+                require(
+                    results.get(field, {}).get("status") == "passed",
+                    f"{name} missing {field} for {model}",
+                )
+        for model in BUNDLED_MODELS:
+            row = inv["bundled"].get(model, {})
+            require(
+                row.get("status") == "passed"
+                and row["counts"] == row["span_lists"] > 0,
+                f"{name} missing bundled spans for {model}",
+            )
+        origins = [key for group in inv["configs"] for key in group["origins"]]
+        require(
+            sorted(origins) == sorted(pins) and set(inv["pins"]) == set(pins),
+            f"{name} pin coverage mismatch",
+        )
+        for group in inv["configs"]:
+            require(
+                group["corrupt"]["status"] == "passed"
+                and len(group["corrupt"]["trials"]) >= 2,
+                f"{name} missing corrupt artifact checks",
+            )
+            if group["requires_independent_reference"]:
+                require(
+                    group["oracle"]["status"] == "passed"
+                    and group["oracle"]["counts"] > 0,
+                    f"{name} missing independent counts for {group['origins'][0]}",
+                )
+        require(
+            set(BUDGET_MODELS) <= set(inv["budgets"])
+            and len(inv["budgets"]) >= len(inv["configs"]) + len(BUDGET_MODELS)
+            and all(
+                row["status"] == "passed" and row["fit_cases"] > 0
+                for row in inv["budgets"].values()
+            ),
+            f"{name} missing budget comparisons",
+        )
+
+    for name in ("default", "debug", "release", "hf-release", "crate_consumer"):
+        summaries = evidence["rust"][name]["test_summaries"]
+        require(
+            any(re.search(r"ok\. [1-9]\d* passed", line) for line in summaries),
+            f"no Rust tests ran for {name}",
+        )
+    closed = evidence["closed"]["results"]
+    require(
+        len(closed["public_diagnostics"]) == closed["declared_routes"] > 0
+        and closed["source_holdout"]["records"],
+        "incomplete provider replay",
+    )
+    cases = {c["id"] for c in operation_cases()}
+    contracts = evidence["contracts"]["results"]
+    required = cases | {
+        "catalog.routes",
+        "wordpiece.whole-words",
+        "sampling.hard-admission",
+        "gemini.sdk",
+        "qwen.processor",
+        "relations.qwen-max",
+    }
+    require(
+        required <= set(contracts)
+        and all(row["status"] == "passed" for row in contracts.values())
+        and contracts["catalog.routes"]["identifiers"] == len(models),
+        "missing or incomplete operation contracts",
+    )
+    consumers = {
+        "wheel",
+        "lexcount-native",
+        "lexcount-wasm",
+        "lexcount-wasm-slim",
+        "ruby",
+        "c",
+        "cpp",
+        "go",
+        "swift",
+    }
+    require(consumers <= set(evidence["packages"]), "missing package consumers")
+    for name in consumers:
+        package = evidence["packages"][name]
+        require(
+            package["status"] == "passed"
+            and set(package["cases"]) == cases
+            and all(row["status"] == "passed" for row in package["cases"].values()),
+            f"incomplete package contracts for {name}",
+        )
+    if "browser" in evidence:
+        for variant, name in [
+            ("full", "lexcount-wasm"),
+            ("slim", "lexcount-wasm-slim"),
+        ]:
+            row = evidence["browser"][variant]
+            require(
+                row["status"] == "passed"
+                and row["archive_sha256"] == evidence["packages"][name]["digest"],
+                f"wrong browser archive for {variant}",
+            )
+        require(
+            evidence["browser"]["full"]["playground"] == "passed",
+            "missing playground checks",
+        )
+    perf = evidence["performance"]["results"]
+    require(
+        perf["median_trials"] > 0 and perf["rows"] and perf["prefix_checks"],
+        "missing performance results",
+    )
+    proof = evidence["proof"]
+    require(
+        proof["harness"] == PROOF
+        and "1 successfully verified harnesses" in proof["summary"],
+        "wrong or incomplete Kani proof",
+    )
+    for name, *_ in MUTATIONS:
+        row = evidence["mutations"][name]
+        require(
+            row["original_passed"]
+            and row["specific_failure_detected"]
+            and row["restored_passed"],
+            f"inconclusive mutation {name}",
+        )
 
 
 def release(path):
-    with gzip.open(path, "rt") as f:
-        report = json.load(f)
-    run, evidence = report["run"], report["evidence"]
+    run, evidence = read_run(path)
+    full = set(LANES) <= set(run["lanes"])
+    scope = "Release profile" if full else "Selected checks"
+    if run["source"]["dirty"]:
+        scope += " on a modified checkout"
     lines = [
         "# Local verification results",
         "",
         f"Run `{run['run_id']}` tested `{run['source']['commit']}` on {run['platform']}.",
         "",
-        f"**Release gate: {run['verdict'].upper()}**",
+        f"**{scope} {run['verdict'].lower()}.**"
+        + ("" if full else " This run did not cover the full release profile."),
         "",
         "| Lane | Result | Seconds |",
         "| --- | --- | ---: |",
@@ -252,6 +421,10 @@ if __name__ == "__main__":
     sub = parser.add_subparsers(dest="mode", required=True)
     rel = sub.add_parser("release")
     rel.add_argument("evidence", type=Path)
+    check = sub.add_parser(
+        "check", help="Check a complete release receipt against this checkout"
+    )
+    check.add_argument("evidence", type=Path)
     exp = sub.add_parser("export")
     exp.add_argument("evidence", type=Path)
     exp.add_argument("destination", type=Path)
@@ -259,6 +432,22 @@ if __name__ == "__main__":
     mon.add_argument("directory", type=Path)
     mon.add_argument("month")
     a = parser.parse_args()
+    if a.mode == "check":
+        try:
+            run, evidence = read_run(a.evidence)
+            check_release(run, evidence)
+        except (
+            AssertionError,
+            KeyError,
+            TypeError,
+            IndexError,
+            ValueError,
+            OSError,
+            EOFError,
+        ) as exc:
+            raise SystemExit(f"Release check failed: {exc}") from exc
+        print(f"Release evidence matches clean commit {run['source']['commit']}")
+        raise SystemExit(0)
     if a.mode == "export":
         export_run(a.evidence, a.destination)
         raise SystemExit(0)

@@ -7,7 +7,7 @@ This file provides a compact, authoritative map of **Lexcount** so AI agents and
 1. **Zero network calls on the counting path**: `Counter` and `CounterPool` never open sockets, require API keys, or download tokenizers at count time. Network downloads live strictly in the CLI (`src/cache_cli.rs`, gated by `--features cli`) and opt-in cache helper modules (`lexcount.cache`, `lexcount-native/cache`).
 2. **Epistemic honesty (`Quality`)**: Every count reports `Quality::Exact`, `Quality::Formula`, or `Quality::Estimate` plus a descriptive `method` string. `Options { exact_text: true, .. }` MUST fail rather than silently falling back to a proxy or dated-snapshot alias.
 3. **Strict artifact integrity**: Corrupt or length/SHA-256-mismatched cached artifacts MUST return `Error::Artifact` and never silently degrade to a proxy.
-4. **Pure-Rust & WASM portability**: Default features (`fs`, `media`, `portable-spm`, `bundled-openai`) must compile without CMake or a C++ compiler and handle all 160 pinned `tokenizer.json` artifacts natively (`hf-tokenizers` is strictly opt-in). `wasm32-unknown-unknown --no-default-features --features wasm` and `wasm-slim` must always compile with zero warnings (gate filesystem code with `#[cfg(feature = "fs")]`).
+4. **Pure-Rust & WASM portability**: Default features (`fs`, `media`, `portable-spm`, `bundled-openai`) must compile without CMake or a C++ compiler and handle all pinned `tokenizer.json` artifacts natively (`hf-tokenizers` is strictly opt-in). `wasm32-unknown-unknown --no-default-features --features wasm` and `wasm-slim` must always compile with zero warnings (gate filesystem code with `#[cfg(feature = "fs")]`).
 5. **Cross-language API symmetry**: Prefer explicit `*_bytes` / `*_file` pairs (`image_bytes`/`image_file`, `wav_bytes`/`wav_file`, `audio_bytes`/`audio_file`, `pdf_bytes`/`pdf_file`) across Rust, Python, Node/TS, and WASM. Keep `bindings/include/lexcount.h` (and its self-contained copies at `bindings/go/lexcount.h` and `bindings/swift/Sources/CLexcount/lexcount.h`), `src/ffi.rs`, `bindings/python/lexcount/__init__.py` + `__init__.pyi`, `bindings/node/index.js` + `index.d.ts`, `bindings/cpp/lexcount.hpp`, `bindings/swift/`, `bindings/ruby/`, `bindings/go/`, and `src/wasm.rs` in sync.
 
 ## 2. Repository Map
@@ -19,7 +19,7 @@ This file provides a compact, authoritative map of **Lexcount** so AI agents and
 | `src/pool.rs` | `CounterPool` (`#[cfg(feature = "fs")]`), lock-free warm-hit `OnceLock` + per-artifact slot locking, `Send + Sync` static assertions |
 | `src/request/` | Unified structured request engine: `mod.rs` (`Request`, `RequestCount`, `CountBreakdown`), `pub openai.rs` (Chat + Responses), plus `pub(crate)` `profile.rs`, `anthropic.rs`, `gemini.rs`, `templates.rs`, `trim.rs` |
 | `src/budget.rs` | `ModelLimits`, `ContextCheck`, `fits()`, incremental `truncate()`, `chunks()`, `chunk_with()`, `BatchPlanner` (O(N log N) FFD), `compare_text`, `compare_request` |
-| `src/estimate.rs` | High-bandwidth low-energy 32B-halo / telescoping-left-halo stratified sampling (`estimate_sampled`, `pread`-based `estimate_file_sampled`, `lower_bound_95`/`upper_bound_95`) & confidence-gated `check_context_sampled` |
+| `src/estimate.rs` | Shared stratified text and file sampling, empirical error intervals, conservative `check_context_sampled` and opt-in `check_context_sampled_provisional` |
 | `src/pricing.rs` | Exact-precision `PriceSheet`, `Rates`, `ContextTier`, `Usage`, `CostEstimate` (`Cow<'static, str>`, `total_trillionths()`, batch discounts + long-context tiers) |
 | `src/stream.rs` | `StreamCounter` & `OwnedStreamCounter` — O(N) incremental SSE output token & cost counters |
 | `src/media.rs` | Image formulas (`Vision`), native PDFs (`PdfRule` + `scanned_warning`), `Counter::video()` |
@@ -33,7 +33,24 @@ This file provides a compact, authoritative map of **Lexcount** so AI agents and
 | `scripts/` | Production tooling (`build_catalog.py`, `build_site_data.py`, `build_readme_charts.py`, `package_native.py`, `package_wasm.py`, `calibrate.py`, `fetch_tokenizer.py`, `model_inventory.py`, `validate_live.py`) + historical eval scripts in `scripts/eval/` |
 | `docs/` | Core guides (`application.md`, `architecture.md`, `coverage.md`, `models.md`, `verification.md`), translations in `docs/i18n/`, model studies in `docs/studies/`, raw JSON measurements in `docs/evidence/` |
 
-## 3. Standard Verification Commands
+## 3. Local maintenance loop
+
+1. Start from a known commit. Check `git status --short --branch` and use an isolated worktree for independent changes. Give concurrent agents disjoint files, build directories and verification output paths. Use an explicit project root for scratch installs, e.g. `npm install --prefix "$scratch" ...` inside a dedicated temporary directory.
+2. Capture the smallest failing input, the expected result and its source. Prefer a pinned independent implementation, a manually counted fixture or a property that must hold. Distinguish local consistency from agreement with a provider. Keep public holdouts out of estimator fitting.
+3. Add the regression beside its owning operation. Run the relevant column below, then the standard commands. Record any untested platform, optional feature or model route. Use [verification/ISSUES.md](verification/ISSUES.md) for unresolved findings with reproduction steps.
+
+| Change | Focused check |
+| --- | --- |
+| Tokenization, Unicode, budgets | `cargo test --locked --features parallel --test budget` and the independent inventory for both builds |
+| Request schemas, rates, media | `cargo test --locked --test requests --test pricing --test media --test audio` |
+| Cache or CLI | `cargo test --locked --features cli --test cli`, plus Python and Node native tests for shared behavior |
+| Bindings or packaging | Run `packages` on clean installations and `browser` for the WASM archives and playground |
+| README examples and translations | `cargo test --locked --test catalog readme_quickstarts_and_i18n_parity` and regenerate any affected charts |
+| Verification tooling | `python3 -m unittest discover -s scripts/verification` and exercise the changed lane |
+
+The [verification guide](verification/README.md) lists prerequisites. For a release candidate, run `python3 scripts/verification/run.py release browser` on a clean commit. Run `python3 scripts/verification/report.py check` with that run's exact `evidence.json.gz` path before handing it off. A passing subset does not certify a release. When comparing performance, use the same machine, features, cache and corpus. Keep generated reports under `target/`.
+
+### Standard verification commands
 
 Run these before committing any change:
 

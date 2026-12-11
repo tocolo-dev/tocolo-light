@@ -4,6 +4,15 @@ All notable changes to **Lexcount** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Earlier `1.x` coverage milestones are recorded in [docs/coverage.md](docs/coverage.md).
 
+## [Unreleased]
+
+- Cache cleanup preserves unrelated filenames and nonempty directories. Preview candidates with `cache prune --dry-run`, Python `dry_run=True` or Node `dryRun: true`.
+- Sampling now accounts for tokens crossing a window and Claude's trailing whitespace rules. Disk and memory probes share the same MP3 duration estimator. Decimal and integer PDF spacing adjustments now agree.
+- Gemini tool-result media contributes to counts. Trimming keeps parallel tool calls and their results together. Price overrides apply across catalog aliases.
+- Node measures the underlying byte view and validates custom billing integers. Python validates and converts inputs before borrowing native handles.
+- Verification distinguishes partial checks from release runs and can check a receipt against the current commit. Added a browser regression test for the packaged playground.
+- Raised the minimum `serde_json` dependency to 1.0.157, including the lockfile for the Kani harness.
+
 ## [2.0.0] - 2026-12-10
 
 ### Breaking Changes & Migration from 1.x
@@ -15,12 +24,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
-- **Pure-Rust `tokenizer.json` Engines (Zero CMake / Zero C++)**: Implemented four native pure-Rust backends (`HfBpe`, `HfMetaspaceBpe`, `WordPiece`, `HfUnigram`) covering all 160 pinned `tokenizer.json` artifacts with 100% verified count parity against Hugging Face `tokenizers` (retained as an opt-in `hf-tokenizers` verification feature), alongside portable protobuf-driven SentencePiece.
-- **Dual-Path `<1%` Stratified Sampling & `pread` Disk Counting**: Added `estimate_sampled`, `estimate_file_sampled` (safe random-access `pread`/`seek_read` in ~1 MB RAM), `check_context_sampled` (confidence-gated with automatic exact escalation near context limits), and `lexcount count-dir --sampled` across all 16 tokenizer families using a 32-byte context halo and Taylor-linearized 95% confidence bounds.
-- **Exact UTF-8 Byte Spans & Single-Pass Planning**: Added `token_spans` (exact byte ranges across BPE, Metaspace BPE, SentencePiece, and Gemini 4), O(N) span-backed `chunk_with`, single-pass `truncate`, O(1)-short-circuited `fits`, tool-pair-safe `trim_request`, and `StreamCounter` (`push`, `push_bytes`, `reset`, `snapshot`, `estimate_cost_with_input`) with expanded O(N) flush seams.
+- **Pure-Rust `tokenizer.json` Engines (Zero CMake / Zero C++)**: Implemented four native pure-Rust backends (`HfBpe`, `HfMetaspaceBpe`, `WordPiece`, `HfUnigram`) covering all 160 pinned `tokenizer.json` artifacts with count parity on the tested fixtures against Hugging Face `tokenizers` (retained as an opt-in `hf-tokenizers` verification feature), alongside portable protobuf-driven SentencePiece.
+- **Sampling and context checks**. Added `estimate_sampled`, `estimate_file_sampled` and `lexcount count-dir --sampled` for large inputs. The nominal sampling interval describes local variation. `check_context_sampled` uses a proven bound or a full count. Statistical decisions require an explicit opt-in.
+- **Exact UTF-8 Byte Spans & Single-Pass Planning**: Added `token_spans` (exact byte ranges across BPE, Metaspace BPE, SentencePiece, and Gemini 4), O(N) span-backed `chunk_with`, incremental `truncate`, O(1)-short-circuited `fits`, tool-pair-safe `trim_request`, and `StreamCounter` (`push`, `push_bytes`, `reset`, `snapshot`, `estimate_cost_with_input`) with expanded O(N) flush seams.
 - **Unified Structured Request Engine, Prompt Caching & Profiling**: Added canonical `Request` / `RequestCount` itemized breakdowns, OpenAI Chat/Responses, Anthropic Messages (with `cache_control` prefix tracking), Google Gemini `generateContent`, and 120 verified single-user & open-weight chat templates, plus `profile_request`, `compare_text`, `compare_request`, and batch request planning.
 - **Special-Token Control**: Added `SpecialTokens::{Default, OrdinaryOnly, AllowAll}` (`text_with_special` / CLI `--special`) across Rust, CLI, FFI, Python, Node/TS, Ruby, and WASM.
-- **Unified Versioned C ABI (`lexcount_v2_*`) & 10 Targets**: Added first-class bindings over [bindings/include/lexcount.h](bindings/include/lexcount.h) for Rust, Python (`py.typed` + `.pyi` + stdlib `lexcount.cache`), Node.js / TypeScript (`koffi` + `.d.ts` + `lexcount-native/cache`), C, C++17 (header-only RAII), Swift (SwiftPM), Ruby (stdlib `Fiddle`), Go (cgo `v2` module), WebAssembly (`wasm` + `wasm-slim`), and CLI—including full streaming (`push_bytes`, `reset`, `cost_with_input`) and pool (`len`, `preload`, `evict`, `clear`) parity.
+- **Unified Versioned C ABI (`lexcount_v2_*`) & 10 Targets**: Added first-class bindings over [bindings/include/lexcount.h](bindings/include/lexcount.h) for Rust, Python (`py.typed` + `.pyi` + stdlib `lexcount.cache`), Node.js / TypeScript (`koffi` + `.d.ts` + `lexcount-native/cache`), C, C++17 (header-only RAII), Swift (SwiftPM), Ruby (`fiddle` gem), Go (cgo `v2` module), WebAssembly (`wasm` + `wasm-slim`), and CLI—including full streaming (`push_bytes`, `reset`, `cost_with_input`) and pool (`len`, `preload`, `evict`, `clear`) parity.
 - **Catalog & Multimodal Expansion**: Expanded the catalog to **455 model IDs** and **185 SHA-256-pinned artifacts**, including **155 image**, **98 audio** (pure-Rust WAV/FLAC/OGG-Opus/MP3 probing with opt-in resampling), **73 PDF** (with scanned-PDF warnings), and **247 priced** (42 long-context tiered) profiles.
 - **CLI Ergonomics & Offline Air-Gapped Cache**: Added `lexcount cache` (`status`, `install`, `install-provider`, `verify`, `prune`, `bundle`, `import`), OS default cache discovery (`--cache` / `LEXCOUNT_CACHE`), `-q`/`--raw`, `info`, `fits`, `truncate`, `chunk`, `--file`, `count-dir`, `batch-jsonl`, and auto-detected `profile` formats.
 - **Documentation, i18n & Interactive Playground**: Added 6-language README translations (English, Chinese, Japanese, Spanish, French, Korean), dark/light SVG architecture and benchmark charts, `llms.txt`, `AGENTS.md`, `CONTRIBUTING.md`, `SECURITY.md`, `.github/` issue/PR templates and Dependabot, and a zero-framework GitHub Pages showcase & live WASM playground in `site/`.

@@ -6,6 +6,13 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURES = ROOT / "tests/fixtures"
+BUNDLED_MODELS = ("gpt-4o", "text-embedding-3-small")
+BUDGET_MODELS = (
+    *BUNDLED_MODELS,
+    "claude-opus-5-5",
+    "amazon.nova-micro-v1:0",
+    "grok-4.7",
+)
 
 
 def read(path):

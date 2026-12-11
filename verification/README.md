@@ -16,7 +16,7 @@ The first command resolves every catalog identifier on an empty cache and exerci
 
 The weekly profile runs provider comparisons, mutation tests and benchmarks. It also checks two live Qwen processor configurations and the Google SDK tokenizer source against the frozen references. A change or an unavailable source requests review. Run this separately with `python3 scripts/verification/run.py drift` after preparing references. The release decision uses immutable references.
 
-After building the WASM archives, the optional `browser` lane runs the installed full and slim distributions in a fresh Chromium profile. Set `LEXCOUNT_CHROME` for a custom browser path. The test page disallows network connections.
+After building the WASM archives, the optional `browser` lane runs the installed full and slim distributions in a fresh Chromium profile. Set `LEXCOUNT_CHROME` for a custom browser path. The distribution test page disallows network connections. The full archive also drives a private copy of the playground with local assets. That check covers model quality labels, special-token mode, mobile layout, overflow and stale comparisons after changing an output budget.
 
 The local driver requires Python 3.13 or later, uv, Cargo/rustup, curl and a native toolchain. Provision `wasm32-unknown-unknown` and the wasm-bindgen CLI matching Cargo.lock for packaging. Install Binaryen for optimized WASM release artifacts. The package lane uses Node/npm, Go, Ruby/gem, Swift, C and C++. Put the intended Ruby version on PATH. The consumer installs only the candidate gem, with the pinned Fiddle gem available for offline dependency resolution. On macOS with Homebrew, Ruby may be keg-only. The proof lane installs Kani 0.68.0 under the output directory. Anneal additionally requires elan and x86-64 Linux. The driver records individual lane failures and continues. Any failed required contract or changing source tree yields exit status 1.
 
@@ -25,9 +25,14 @@ On macOS the counting sandbox uses `sandbox-exec`. Linux uses a network namespac
 Each invocation writes `summary.json`, `evidence.json.gz` and logs under `target/verification/runs/<timestamp>/`. The run captures the Git revision, working-tree content hash, native library and package hashes where applicable, configured features, observed statuses and elapsed time per lane. Give `--out` a dedicated directory for separate jobs. Avoid concurrent invocations against the same cache/output directory. Local raw inputs and tool installations stay under ignored build directories.
 
 ```sh
+python3 scripts/verification/report.py check target/verification/runs/<timestamp>/evidence.json.gz
 python3 scripts/verification/report.py release target/verification/runs/<timestamp>/evidence.json.gz
 python3 scripts/verification/report.py month target/verification/runs 2026-12
 ```
+
+Use the timestamp printed by the runner. `check` requires all release lanes and a clean checkout matching the commit and content digest at both ends of the run. It checks evidence for catalog and artifact coverage, independent references, Rust tests, provider replay, the named proof, mutation detection, consumer cases and performance measurements. If the browser lane ran, its package hashes must match the clean-install results. The check validates local evidence and does not authenticate a third-party report.
+
+`release` renders a human-readable summary even for failed or partial runs. A green setup or PR run covers only the selected checks. Run `python3 -m unittest discover -s scripts/verification` to test these distinctions without downloads.
 
 Use `--maintenance-minutes N` only to record actual human maintenance time. Monthly summaries distinguish unrecorded time from zero. They group source incidents, failing or review-required cases, and slow lanes. On a new model or pin, the inventory expands from the manifests. A missing oracle or an unreviewed reconstruction remains visible until independent evidence is supplied. Preserve minimized failures and their source when retiring duplicated fixtures.
 

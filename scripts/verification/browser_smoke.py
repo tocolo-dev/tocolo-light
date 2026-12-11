@@ -31,7 +31,30 @@ def run():
         "browser": subprocess.check_output([chrome, "--version"], text=True).strip()
     }
 
-    def smoke(archive, slim):
+    def render(directory, page, *flags):
+        proc = subprocess.run(
+            [
+                chrome,
+                "--headless",
+                "--disable-gpu",
+                "--no-first-run",
+                "--disable-background-networking",
+                "--allow-file-access-from-files",
+                "--user-data-dir=" + str(directory / "profile"),
+                "--dump-dom",
+                *flags,
+                page.as_uri(),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=75,
+            check=True,
+        )
+        match = re.search(r'<output id="result">([^<]+)</output>', proc.stdout)
+        return html.unescape(match[1]) if match else None
+
+    def smoke(pattern, slim):
+        (archive,) = (ROOT / "dist").glob(pattern)
         with tempfile.TemporaryDirectory(prefix="lexcount-web-") as tmp:
             directory = Path(tmp)
             with tarfile.open(archive) as package:
@@ -75,39 +98,42 @@ try {
 } catch (e) { result.textContent = String(e); }
 </script>"""
             )
-            proc = subprocess.run(
-                [
-                    chrome,
-                    "--headless",
-                    "--disable-gpu",
-                    "--no-first-run",
-                    "--disable-background-networking",
-                    "--allow-file-access-from-files",
-                    "--user-data-dir=" + str(directory / "profile"),
-                    "--dump-dom",
-                    page.as_uri(),
-                ],
-                capture_output=True,
-                text=True,
-                timeout=75,
-                check=True,
-            )
-            match = re.search(r'<output id="result">([^<]+)</output>', proc.stdout)
-            expect(
-                html.unescape(match[1]) if match else None,
-                "unavailable" if slim else "available",
-            )
+            expect(render(directory, page), "unavailable" if slim else "available")
+            if not slim:
+                # Use the same package the isolated counter test just exercised.
+                pkg = directory / "pkg"
+                pkg.mkdir()
+                for name in ("lexcount.js", "lexcount_bg.wasm"):
+                    (directory / name).rename(pkg / name)
+                for name in ("app.js", "theme.js", "styles.css", "data.json"):
+                    shutil.copy(ROOT / "site" / name, directory)
+                shutil.copy(ROOT / "tests/playground.mjs", directory)
+                template = (ROOT / "site/index.html").read_text()
+                page.write_text(
+                    template.replace(
+                        "</body>",
+                        '<script type="module" src="./playground.mjs"></script></body>',
+                    )
+                )
+                expect(
+                    render(
+                        directory,
+                        page,
+                        "--virtual-time-budget=10000",
+                        "--window-size=375,812",
+                    ),
+                    "passed",
+                )
         return {
             "archive_sha256": sha(archive),
             "claude_estimate": True,
             "bundled_exact_text": not slim,
+            "playground": "skipped" if slim else "passed",
         }
 
     for name, pattern in [
         ("full", "lexcount-wasm-[0-9]*.tgz"),
         ("slim", "lexcount-wasm-slim-*.tgz"),
     ]:
-        results[name] = outcome(
-            lambda: smoke(next((ROOT / "dist").glob(pattern)), name == "slim")
-        )
+        results[name] = outcome(lambda: smoke(pattern, name == "slim"))
     return results

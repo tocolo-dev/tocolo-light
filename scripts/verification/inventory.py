@@ -6,7 +6,18 @@ from collections import defaultdict
 from pathlib import Path
 
 from lexcount import Counter, CounterPool, artifacts, model_info, models
-from common import ROOT, FIXTURES, expect, outcome, read, rejects, require, sha
+from common import (
+    ROOT,
+    BUDGET_MODELS,
+    BUNDLED_MODELS,
+    FIXTURES,
+    expect,
+    outcome,
+    read,
+    rejects,
+    require,
+    sha,
+)
 from oracles import budget_relations, compare_config, compare_bundled
 
 FIELDS = ("sha256", "format", "chunking", "pattern", "ordinary_vocab_size")
@@ -198,13 +209,7 @@ def run(cache):
             with full.open(name) as c:
                 return budget_relations(c)
 
-        for name in (
-            "gpt-4o",
-            "text-embedding-3-small",
-            "claude-opus-5-5",
-            "amazon.nova-micro-v1:0",
-            "grok-4.7",
-        ):
+        for name in BUDGET_MODELS:
             result["budgets"][name] = outcome(lambda: check_budgets(name))
 
         for model in aliases[None]:
@@ -269,6 +274,6 @@ def run(cache):
                     "error": "an advertised exact tokenizer has only local replay evidence",
                 }
             full.clear()
-        for m in ["gpt-4o", "text-embedding-3-small"]:
+        for m in BUNDLED_MODELS:
             result["bundled"][m] = outcome(lambda: compare_bundled(m))
     return result

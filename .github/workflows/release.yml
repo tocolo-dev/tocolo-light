@@ -43,7 +43,7 @@ jobs:
       - run: python -m pip install --no-index dist/*.whl && python tests/native_python.py
       - run: |
           mkdir consumer && cd consumer
-          npm install --no-audit --no-fund ../dist/*.tgz
+          npm install --prefix . --no-audit --no-fund ../dist/*.tgz
           node ../tests/native_node.mjs
       - uses: actions/upload-artifact@v4
         with:
@@ -103,7 +103,7 @@ jobs:
         run: |
           python3 scripts/package_native.py --only node --prebuilt-lib linux-so/liblexcount.so
           mkdir consumer && cd consumer
-          npm install --no-audit --no-fund ../dist/lexcount-native-*.tgz
+          npm install --prefix . --no-audit --no-fund ../dist/lexcount-native-*.tgz
           node ../tests/native_node.mjs
       - name: Install matching wasm-bindgen-cli from Cargo.lock
         run: |
