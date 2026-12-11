@@ -13,10 +13,47 @@ from common import FIXTURES, ROOT, expect, outcome, read, require, sha
 BRIDGES = ROOT / "verification/bindings"
 
 
-def offline_prefix():
+def offline_prefix(env=None):
     if sys.platform == "darwin":
         return ["sandbox-exec", "-p", "(version 1)(allow default)(deny network*)"]
     if sys.platform.startswith("linux"):
+        env = os.environ if env is None else env
+        if env.get("LEXCOUNT_VERIFY_SUDO_NETNS") == "1":
+            # Ubuntu can restrict unprivileged user namespaces. Drop privileges
+            # inside a new network namespace before starting the consumer.
+            preserve = (
+                "PATH",
+                "HOME",
+                "PYTHONPATH",
+                "LEXCOUNT_LIBRARY",
+                "LEXCOUNT_CACHE",
+                "LEXCOUNT_TEST_CACHE",
+                "TIKTOKEN_CACHE_DIR",
+                "GEM_HOME",
+                "GEM_PATH",
+                "CGO_LDFLAGS",
+                "LD_LIBRARY_PATH",
+                "ELAN_HOME",
+                "TMPDIR",
+            )
+            return [
+                "sudo",
+                "-n",
+                "/usr/bin/unshare",
+                "--net",
+                "--",
+                "/usr/bin/setpriv",
+                "--reuid",
+                str(os.getuid()),
+                "--regid",
+                str(os.getgid()),
+                "--clear-groups",
+                "--no-new-privs",
+                "--",
+                "/usr/bin/env",
+                "-i",
+                *[f"{k}={env[k]}" for k in preserve if k in env],
+            ]
         return ["unshare", "--user", "--map-root-user", "--net", "--"]
     raise RuntimeError("an offline process sandbox is required for this lane")
 
@@ -24,7 +61,7 @@ def offline_prefix():
 def execute(cmd, directory, env, *, offline=False):
     args = [os.fspath(x) for x in cmd]
     proc = subprocess.run(
-        (offline_prefix() if offline else []) + args,
+        (offline_prefix(env) if offline else []) + args,
         cwd=directory,
         env=env,
         text=True,
@@ -59,7 +96,7 @@ def case_result(bridge, case, cache, directory, env, *, wasm=None):
         elif p["op"] == "pdf_file":
             error = "pdf"  # Browser builds omit the filesystem/PDF parser.
     process = subprocess.run(
-        offline_prefix() + list(map(str, args)),
+        offline_prefix(env) + list(map(str, args)),
         cwd=directory,
         env=env,
         capture_output=True,

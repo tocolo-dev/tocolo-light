@@ -32,7 +32,7 @@ PROFILES = {
     "release": LANES,
     "pr": ("contracts", "proof"),
     "nightly": ("contracts", "inventory", "inventory-hf", "closed"),
-    "weekly": ("closed", "mutations", "anneal", "performance"),
+    "weekly": ("closed", "mutations", "anneal", "performance", "drift"),
 }
 PROOF = "context_decision_agrees_with_widened_arithmetic"
 
@@ -76,21 +76,21 @@ def source_identity():
 def findings(tree, path=""):
     if not isinstance(tree, dict):
         return
-    status = tree.get("status")
-    if status in ("failed", "unavailable", "review"):
-        yield {
-            "case": path,
-            "status": status,
-            "detail": tree.get("error", tree.get("scope", status)),
-        }
+    children = []
     for name, value in tree.items():
         if isinstance(value, dict):
-            yield from findings(value, path + "/" + name)
+            children.extend(findings(value, path + "/" + name))
         elif isinstance(value, list):
             for i, row in enumerate(value):
                 if isinstance(row, dict):
                     key = row.get("origins", [i])[0]
-                    yield from findings(row, path + "/" + name + "/" + str(key))
+                    children.extend(findings(row, path + "/" + name + "/" + str(key)))
+    status = tree.get("status")
+    if status in ("failed", "unavailable", "review"):
+        detail = tree.get("error", tree.get("scope", status))
+        if not any(child["detail"] == detail for child in children):
+            yield {"case": path, "status": status, "detail": detail}
+    yield from children
 
 
 def run(args):
@@ -130,7 +130,8 @@ def run(args):
         log = history / (name + ".log")
         with log.open("w") as f:
             result = subprocess.run(
-                (offline_prefix() if offline else []) + list(map(str, cmd)),
+                (offline_prefix(custom or env) if offline else [])
+                + list(map(str, cmd)),
                 cwd=cwd,
                 env=custom or env,
                 stdout=f,
@@ -262,6 +263,14 @@ def run(args):
                 + (",hf-tokenizers" if lane == "inventory-hf" else ""),
                 "results": result,
             }
+        if lane == "browser":
+            from browser_smoke import run as browser_smoke
+
+            return browser_smoke()
+        if lane == "drift":
+            from drift import run as check_upstream
+
+            return check_upstream(out / "references")
         if lane == "packages":
             command(
                 "package-native", [sys.executable, ROOT / "scripts/package_native.py"]
@@ -326,6 +335,7 @@ def run(args):
                     "--features",
                     "wasm-slim",
                 ],
+                "default": ["cargo", "test", "--locked", "--release", "--lib"],
                 "debug": [
                     "cargo",
                     "test",
@@ -364,9 +374,9 @@ def run(args):
                     results[name] = {
                         "status": "passed",
                         "test_summaries": [
-                            l
-                            for l in log.read_text().splitlines()
-                            if l.startswith("test result:")
+                            line
+                            for line in log.read_text().splitlines()
+                            if line.startswith("test result:")
                         ],
                     }
                 except RuntimeError as exc:
@@ -392,9 +402,9 @@ def run(args):
                     "status": "passed",
                     "sha256": sha(crate),
                     "test_summaries": [
-                        l
-                        for l in log.read_text().splitlines()
-                        if l.startswith("test result:")
+                        line
+                        for line in log.read_text().splitlines()
+                        if line.startswith("test result:")
                     ],
                 }
             return results
@@ -490,16 +500,21 @@ def run(args):
         or not snapshot["stable_source"]
         else "passed"
     )
-    write(history / "summary.json", snapshot)
-    with gzip.open(history / "evidence.json.gz", "wt", encoding="utf-8") as file:
+    with gzip.open(history / "evidence.json.gz.tmp", "wt", encoding="utf-8") as file:
         json.dump({"run": snapshot, "evidence": outputs}, file, ensure_ascii=False)
+    (history / "evidence.json.gz.tmp").replace(history / "evidence.json.gz")
+    write(history / "summary.json", snapshot)
     print(f"{snapshot['verdict']}: {history / 'summary.json'}", flush=True)
     return int(snapshot["verdict"] != "passed")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("lanes", nargs="+", choices=[*PROFILES, *LANES, "prepare-pr"])
+    parser.add_argument(
+        "lanes",
+        nargs="+",
+        choices=[*PROFILES, *LANES, "prepare-pr", "drift", "browser"],
+    )
     parser.add_argument("--out", type=Path, default=ROOT / "target/verification")
     parser.add_argument("--anneal-guest", help="local x86-64 Linux VM SSH host alias")
     parser.add_argument("--ssh-config", type=Path)

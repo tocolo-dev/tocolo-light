@@ -10,7 +10,8 @@
     "expected": {
       "tokens": 2,
       "method": "o200k_base",
-      "quality": "exact"
+      "quality": "exact",
+      "unit": "tokens"
     }
   },
   {
@@ -78,7 +79,8 @@
     },
     "expected": {
       "tokens": 198,
-      "quality": "formula"
+      "quality": "formula",
+      "unit": "tokens"
     }
   },
   {
@@ -93,7 +95,8 @@
     },
     "expected": {
       "tokens": 102,
-      "quality": "formula"
+      "quality": "formula",
+      "unit": "tokens"
     }
   },
   {
@@ -107,7 +110,8 @@
       "direction": "input"
     },
     "expected": {
-      "tokens": 10
+      "tokens": 10,
+      "unit": "audio_tokens"
     }
   },
   {
@@ -121,7 +125,8 @@
       "direction": "output"
     },
     "expected": {
-      "tokens": 20
+      "tokens": 20,
+      "unit": "audio_tokens"
     }
   },
   {

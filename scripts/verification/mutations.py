@@ -22,7 +22,7 @@ MUTATIONS = [
         "src/media.rs",
         "((h as f64 / f).round_ties_even()",
         "((h as f64 / f).round()",
-        ["--test", "planning"],
+        ["--test", "media"],
         "qwen_vision_smart_resize_grid_ties_to_even_and_aspect_ratio",
     ),
     (
@@ -30,7 +30,7 @@ MUTATIONS = [
         "src/request/openai.rs",
         ".previous_response_id\n            .as_deref()",
         ".previous_response_id\n            .as_deref().filter(|_| false)",
-        ["--test", "planning"],
+        ["--test", "requests"],
         "remote_context_references_rejected_offline_and_gemini_schema_matches_sdk",
     ),
     (

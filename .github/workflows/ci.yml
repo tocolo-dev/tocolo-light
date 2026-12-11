@@ -231,6 +231,8 @@ jobs:
           restore-keys: lexcount-assets-
       - uses: astral-sh/setup-uv@v6
       - name: Verify pinned text, Gemini request and Qwen processor contracts
+        env:
+          LEXCOUNT_VERIFY_SUDO_NETNS: '1'
         run: |
           mkdir -p .assets target/contracts
           ln -s "$PWD/.assets" target/contracts/assets

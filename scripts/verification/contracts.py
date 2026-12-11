@@ -6,10 +6,11 @@ import hashlib
 import math
 import random
 import re
+import tempfile
 from unittest.mock import patch
 
 import tiktoken
-from lexcount import Counter, CounterPool
+from lexcount import Counter, CounterPool, model_info, models
 from tokenizers import Tokenizer
 from common import FIXTURES, ROOT, expect, outcome, read, rejects, require, sha
 from oracles import corpus, shrink
@@ -245,12 +246,28 @@ def qwen(refs):
     }
 
 
+def catalog_routes():
+    from inventory import routing
+
+    catalog = read(ROOT / "data/models.json")
+    expect(sorted(m["id"] for m in models()), sorted(m["id"] for m in catalog))
+    with tempfile.TemporaryDirectory() as directory, CounterPool(directory) as pool:
+        for model in catalog:
+            expect(model_info(model["id"]), model)
+            try:
+                routing(pool, model, None)
+            except Exception as exc:
+                raise AssertionError(f"{model['id']}: {exc}") from exc
+    return {"identifiers": len(catalog), "cache": "empty"}
+
+
 def run(cache, refs):
     results = {
         case["id"]: outcome(lambda: replay(case, cache))
         for case in read(FIXTURES / "contracts/operations.json")
     }
     for name, fn in [
+        ("catalog.routes", catalog_routes),
         ("wordpiece.whole-words", lambda: bge(cache)),
         ("sampling.hard-admission", admission),
         ("gemini.sdk", lambda: gemini(cache)),

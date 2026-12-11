@@ -12,7 +12,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
-from fetch_tokenizer import install
+from fetch_tokenizer import _verify_file, install
+from common import read, write
 
 
 # Public distributions tested only as byte-identical sources for these exact pins.
@@ -35,13 +36,26 @@ def main():
     for name, pin in pins.items():
         origins[pin["sha256"]].append(name)
 
+    receipt = args.cache.parent / "artifact-origins.json"
+    previous = read(receipt) if receipt.exists() else {}
+
     def fetch(item):
         digest, names = item
+        if _verify_file(args.cache / digest, pins[names[0]]["bytes"], digest):
+            row = {"status": "passed", "access": "verified_cache"}
+            if digest in previous:
+                row["last_observed_download"] = previous[digest]
+            return digest, row
         errors = []
         for name in names:
             try:
                 install(name, args.cache)
-                return digest, {"status": "passed", "origin": name}
+                return digest, {
+                    "status": "passed",
+                    "access": "download",
+                    "origin": name,
+                    "primary_errors": errors,
+                }
             except Exception as exc:
                 errors.append({"origin": name, "error": str(exc)})
         if digest in MIRRORS:
@@ -70,6 +84,7 @@ def main():
                 return digest, {
                     "status": "passed",
                     "origin": url,
+                    "access": "download",
                     "primary_errors": errors,
                 }
             except Exception as exc:
@@ -78,8 +93,11 @@ def main():
 
     with ThreadPoolExecutor(max_workers=6) as pool:
         results = dict(pool.map(fetch, origins.items()))
-    args.output.parent.mkdir(parents=True, exist_ok=True)
-    args.output.write_text(json.dumps(results, indent=2) + "\n")
+    for digest, row in results.items():
+        if row.get("access") == "download":
+            previous[digest] = row["origin"]
+    write(receipt, previous)
+    write(args.output, results)
     return int(any(row["status"] != "passed" for row in results.values()))
 
 

@@ -50,7 +50,7 @@ def routing(pool, model, pin):
     label, quality = method(model, pin)
     with pool.open(name) as counter:
         result = counter.text("hello")
-        expect(result, {"quality": quality, "method": label})
+        expect(result, {"quality": quality, "method": label, "unit": "tokens"})
     if quality == "exact":
         with pool.open(name, exact_text=True) as strict:
             expect(strict.text("hello"), result)
@@ -71,6 +71,7 @@ def declared_operations(counter, model):
         checks.append(("pdf", counter.pdf_file(FIXTURES / "two-pages.pdf")["tokens"]))
     if model.get("single_user"):
         checks.append(("user_message", counter.user_message("hello")["tokens"]))
+    audio_caps = model_info(model["id"])["capabilities"].get("audio", {})
     for direction, rule in model.get("audio", {}).items():
         hz = {
             "fish_dac": 44100,
@@ -81,9 +82,9 @@ def declared_operations(counter, model):
             "muse_voice_transcribe": 24000,
             "mimo_audio_patches": 24000,
         }.get(rule, 16000)
-        checks.append(
-            ("audio." + direction, counter.audio(hz, hz, direction)["tokens"])
-        )
+        actual = counter.audio(hz, hz, direction)
+        expect(audio_caps[direction], {"rule": rule, "unit": actual["unit"]})
+        checks.append(("audio." + direction, actual["tokens"]))
     for op, value in checks:
         require(isinstance(value, int) and value >= 0, f"{op}: {value!r}")
     return {"operations": [op for op, _ in checks]}
@@ -159,7 +160,22 @@ def run(cache):
 
             def metadata():
                 expect(indexed[name], model)
-                expect(model_info(name), model)
+                info = model_info(name)
+                expect(info, model)
+                pin = pins.get(model.get("artifact"))
+                expected = {
+                    "backend": model["backend"],
+                    "unit": "tokens",
+                    "quality_without_cache": method(model, None)[1],
+                    "quality_with_cache": method(model, pin)[1],
+                }
+                if pin:
+                    expected.update(
+                        artifact=model["artifact"],
+                        artifact_sha256=pin["sha256"],
+                        artifact_revision=pin["revision"],
+                    )
+                expect(info["capabilities"]["raw_text"], expected)
 
             result["identifiers"][name] = {
                 "metadata": outcome(metadata),
@@ -197,6 +213,7 @@ def run(cache):
             model = next(
                 (m for m in assigned if m["backend"] == "artifact"), assigned[0]
             )
+            group["requires_independent_reference"] = model["backend"] == "artifact"
             group["corrupt"] = outcome(
                 lambda: corrupt_check(model, pin, Path(temp), path)
             )
@@ -226,6 +243,14 @@ def run(cache):
                     return compare_config(c, path, pin, model["id"])
 
             group["oracle"] = outcome(check)
+            if (
+                group["requires_independent_reference"]
+                and group["oracle"]["status"] == "regression_only"
+            ):
+                group["exact_capability"] = {
+                    "status": "failed",
+                    "error": "an advertised exact tokenizer has only local replay evidence",
+                }
             full.clear()
         for m in ["gpt-4o", "text-embedding-3-small"]:
             result["bundled"][m] = outcome(lambda: compare_bundled(m))

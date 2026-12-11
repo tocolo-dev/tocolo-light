@@ -3,6 +3,7 @@
 import argparse
 import gzip
 import json
+import re
 from collections import Counter, defaultdict
 from pathlib import Path
 
@@ -63,9 +64,17 @@ def release(path):
             if not isinstance(row, dict):
                 continue
             cases = row.get("cases", {})
-            lines.append(
-                f"| {name} | {row['status']} | {sum(x['status'] == 'passed' for x in cases.values())}/{len(cases)} |"
+            clean = (
+                row["status"]
+                if all(x["status"] == "passed" for x in cases.values())
+                else "failed"
             )
+            count = (
+                f"{sum(x['status'] == 'passed' for x in cases.values())}/{len(cases)}"
+                if cases
+                else "could not run"
+            )
+            lines.append(f"| {name} | {clean} | {count} |")
         control = (
             evidence["packages"]
             .get("ruby", {})
@@ -77,7 +86,7 @@ def release(path):
                 "",
                 f"The Ruby diagnostic with Fiddle installed separately passed {sum(x['status'] == 'passed' for x in control.values())}/{len(control)} cases.",
             ]
-    if "closed" in evidence and "public_diagnostics" in evidence["closed"]["results"]:
+    if "public_diagnostics" in evidence.get("closed", {}).get("results", {}):
         closed = evidence["closed"]["results"]
         ok = [(m, r) for m, r in closed["public_diagnostics"].items() if "summary" in r]
         lines += [
@@ -94,10 +103,23 @@ def release(path):
         for m, r in sorted(ok, key=lambda row: -row[1]["summary"]["under_max"])[:5]:
             s = r["summary"]
             lines.append(f"| {m} | {s['matches']}/{s['n']} | {s['under_max']} |")
+        holdout = closed.get("source_holdout", {}).get("records", [])
+        if holdout:
+            lines.extend(
+                [
+                    "",
+                    f"The independent Messages holdout matched {sum(r['error'] == 0 for r in holdout)}/{len(holdout)} complete requests.",
+                ]
+            )
+            for r in holdout:
+                if r["error"]:
+                    lines.append(
+                        f"- {r['observed_model']} ({r['class']}) returned {r['local_tokens']} locally against {r['input_tokens']} observed input tokens."
+                    )
     if "mutations" in evidence:
         lines += ["", "## Mutation controls", ""]
         for name, r in evidence["mutations"].items():
-            if isinstance(r, dict):
+            if isinstance(r, dict) and "specific_failure_detected" in r:
                 lines.append(
                     f"- {name}: {r['status']} · original {r['original_passed']}, specific failure {r['specific_failure_detected']}, restored {r['restored_passed']}."
                 )
@@ -110,6 +132,12 @@ def release(path):
             f"Anneal status: **{a['status']}**. "
             f"{a.get('scope', a.get('error', ''))}. Production receipt: {a.get('receipt') or 'none'}. "
             f"Unicode scalar comparisons: {a.get('enumerated_unicode_scalars', 0):,}.",
+        ]
+    if "harness" in evidence.get("proof", {}):
+        proof = evidence["proof"]
+        lines += [
+            "",
+            f"Kani {proof['version']} verified the public context decision over symbolic 64-bit inputs and optional limits. Harness `{proof['harness']}`.",
         ]
     if "performance" in evidence and "results" in evidence["performance"]:
         p = evidence["performance"]["results"]
@@ -139,6 +167,32 @@ def release(path):
         f"Evidence fingerprint: `{run['source']['content_sha256']}`. Source stayed stable during this run: {run['stable_source']}.",
     ]
     return "\n".join(lines) + "\n"
+
+
+def export_run(path, destination):
+    def clean(value):
+        if isinstance(value, dict):
+            return {k: clean(v) for k, v in value.items()}
+        if isinstance(value, list):
+            return [clean(v) for v in value]
+        if isinstance(value, str):
+            value = value.replace(str(Path.home()), "<home>")
+            return re.sub(
+                r"(?:/private)?/var/folders/[^/]+/[^/]+/T/lexcount-consumer-[^/]+",
+                "<consumer>",
+                value,
+            )
+        return value
+
+    with gzip.open(path, "rt", encoding="utf-8") as f:
+        data = json.load(f)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    destination.write_bytes(
+        gzip.compress(
+            json.dumps(clean(data), ensure_ascii=False, separators=(",", ":")).encode(),
+            mtime=0,
+        )
+    )
 
 
 def monthly(directory, month):
@@ -174,6 +228,7 @@ def monthly(directory, month):
                 ((k, sum(v) / len(v)) for k, v in groups.items()), key=lambda p: -p[1]
             )
         ),
+        "distinct_failing_or_review_cases": len(problems),
         "observed_failing_or_review_cases": dict(problems),
         "source_incidents": dict(source_failures),
     }
@@ -184,10 +239,16 @@ if __name__ == "__main__":
     sub = parser.add_subparsers(dest="mode", required=True)
     rel = sub.add_parser("release")
     rel.add_argument("evidence", type=Path)
+    exp = sub.add_parser("export")
+    exp.add_argument("evidence", type=Path)
+    exp.add_argument("destination", type=Path)
     mon = sub.add_parser("month")
     mon.add_argument("directory", type=Path)
     mon.add_argument("month")
     a = parser.parse_args()
+    if a.mode == "export":
+        export_run(a.evidence, a.destination)
+        raise SystemExit(0)
     print(
         release(a.evidence)
         if a.mode == "release"
