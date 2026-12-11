@@ -143,6 +143,7 @@ struct RankTable {
     hot_short: Box<[u64; HOT_SHORT_SIZE]>,
     /// True when all 256 single bytes are present as valid 1-token entries.
     all_single_bytes: bool,
+    max_token_bytes: u16,
 }
 
 impl RankTable {
@@ -159,6 +160,7 @@ impl RankTable {
         let mut slots = vec![Slot::EMPTY; cap];
         let mut arena = Vec::with_capacity(count.saturating_mul(7).min(64 * 1024 * 1024));
         let mut seen_single = [false; 256];
+        let mut max_token_bytes = 1;
         let mut hot_candidates: Vec<(Rank, u64)> = Vec::with_capacity(HOT_SHORT_SIZE);
 
         for (bytes, rank) in entries {
@@ -180,6 +182,7 @@ impl RankTable {
             let offset = u32::try_from(arena.len())
                 .map_err(|_| Error::Artifact("BPE vocabulary arena exceeds 4 GiB".into()))?;
             let len = bytes.len() as u16;
+            max_token_bytes = max_token_bytes.max(len);
             arena.extend_from_slice(bytes);
 
             let h = hash_bytes(bytes, seed);
@@ -214,6 +217,7 @@ impl RankTable {
             seed,
             hot_short,
             all_single_bytes,
+            max_token_bytes,
         })
     }
 
@@ -627,6 +631,11 @@ impl CoreBPE {
             pos = end.max(text.ceil_char_boundary(pos + 1));
         }
         total
+    }
+
+    /// Includes single-byte fallback. Registered markers are handled separately.
+    pub(super) fn max_ordinary_token_bytes(&self) -> u64 {
+        self.table.max_token_bytes.into()
     }
 
     #[inline]

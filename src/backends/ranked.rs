@@ -236,7 +236,14 @@ pub(crate) fn dashscope_budget_prefix_hint(
     let step = |start: usize, end: usize, tokens: &mut u64| {
         let window = &text[start..end];
         let mut pos = start;
-        if memchr::memmem::find(window.as_bytes(), b"<|").is_some()
+        // Before the first marker, every byte belongs to an ordinary token.
+        // If its start is past this bound, the ordinary prefix alone is over
+        // budget. Include both introducer bytes for a marker at the bound.
+        let reach = (budget - *tokens)
+            .saturating_mul(bpe.max_ordinary_token_bytes())
+            .saturating_add(2)
+            .min(window.len() as u64) as usize;
+        if memchr::memmem::find(&window.as_bytes()[..reach], b"<|").is_some()
             && let Some(matcher) = bpe.special_matcher()
         {
             for m in matcher.find_iter(window) {

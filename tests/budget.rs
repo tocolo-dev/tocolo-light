@@ -224,6 +224,13 @@ fn prefix_hints_respect_normalization_and_registered_markers() {
     ] {
         check(&dash, s);
     }
+    // Markers just inside and beyond a short budget's ordinary-byte reach.
+    for n in [127, 128, 129, 4096] {
+        let text = format!("{}<|extra_204|>", " ".repeat(n));
+        check(&dash, &text);
+        assert!(!dash.fits(&text, 1).unwrap());
+        assert_eq!(dash.truncate(&text, u64::MAX).unwrap(), text);
+    }
     // Special matching resets at DashScope's 100,000-scalar window boundary.
     for offset in [99_997, 100_000] {
         let text = format!(
