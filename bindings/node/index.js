@@ -97,10 +97,14 @@ function formatU128(value, name) {
   throw new RangeError(`${name} must be a non-negative safe integer, BigInt, or decimal string`);
 }
 
-function modelList(models) {
-  if (typeof models === 'string' || typeof models?.[Symbol.iterator] !== 'function') {
-    throw new TypeError('expected an iterable of model names');
+function assertIterableNotString(value, name) {
+  if (typeof value === 'string' || typeof value?.[Symbol.iterator] !== 'function') {
+    throw new TypeError(`${name} must be an iterable (not a string)`);
   }
+}
+
+function modelList(models) {
+  assertIterableNotString(models, 'models');
   const list = Array.from(models);
   for (const m of list) assertCString(m, 'model');
   return list;
@@ -197,13 +201,18 @@ function buildComparePayload(models, extra, {
   return stringifyFinite(payload);
 }
 export function compareText(models, text, options = {}) {
-  const api = native(options.library);
-  const payload = buildComparePayload(models, { text }, options);
+  const opts = options ?? {};
+  if (typeof text !== 'string' || !text.isWellFormed()) {
+    throw new TypeError('expected well-formed Unicode text');
+  }
+  const api = native(opts.library);
+  const payload = buildComparePayload(models, { text }, opts);
   return read(api, api.compare(payload));
 }
 export function compareRequest(models, request, options = {}) {
-  const api = native(options.library);
-  const payload = buildComparePayload(models, { request }, options);
+  const opts = options ?? {};
+  const api = native(opts.library);
+  const payload = buildComparePayload(models, { request }, opts);
   return read(api, api.compare(payload));
 }
 function encode(text) {
@@ -220,6 +229,7 @@ export class CounterPool {
     const out = [null];
     const err = this.#api.poolNew(cache, out);
     if (err) read(this.#api, err);
+    if (!out[0]) throw new Error('lexcount returned NULL pool handle');
     this.#handle = out[0];
     finalizer.register(this, {close: this.#api.poolClose, handle: this.#handle}, this);
   }
@@ -232,14 +242,18 @@ export class CounterPool {
     const out = [null];
     const err = this.#api.poolOpen(this.#live(), model, Number(Boolean(exactText)), out);
     if (err) read(this.#api, err);
+    if (!out[0]) throw new Error('lexcount returned NULL counter handle');
     return new Counter(model, {[pooled]: {api: this.#api, handle: out[0]}});
   }
   compareText(models, text, options = {}) {
-    const payload = buildComparePayload(models, { text }, options);
+    if (typeof text !== 'string' || !text.isWellFormed()) {
+      throw new TypeError('expected well-formed Unicode text');
+    }
+    const payload = buildComparePayload(models, { text }, options ?? {});
     return read(this.#api, this.#api.poolCompare(this.#live(), payload));
   }
   compareRequest(models, request, options = {}) {
-    const payload = buildComparePayload(models, { request }, options);
+    const payload = buildComparePayload(models, { request }, options ?? {});
     return read(this.#api, this.#api.poolCompare(this.#live(), payload));
   }
   len() {
@@ -277,7 +291,12 @@ export class CounterPool {
 export class StreamCounter {
   #api;
   #handle;
-  constructor({ [pooled]: shared }) {
+  constructor(init) {
+    if (!init || typeof init !== 'object' || !init[pooled]) {
+      throw new TypeError('use counter.stream() to create a StreamCounter');
+    }
+    const shared = init[pooled];
+    if (!shared.handle) throw new Error('lexcount returned NULL stream handle');
     this.#api = shared.api;
     this.#handle = shared.handle;
     finalizer.register(this, { close: this.#api.streamClose, handle: this.#handle }, this);
@@ -348,6 +367,7 @@ export class Counter {
     const out = [shared?.handle ?? null];
     const error = shared ? null : this.#api.open(model, cache, Number(Boolean(exactText)), out);
     if (error) read(this.#api, error);
+    if (!out[0]) throw new Error('lexcount returned NULL counter handle');
     this.#handle = out[0];
     finalizer.register(this, { close: this.#api.close, handle: this.#handle }, this);
     const meta = read(this.#api, this.#api.counterInfo(this.#handle));
@@ -360,6 +380,7 @@ export class Counter {
     const out = [null];
     const err = api.openArtifact(model, data, data.byteLength, Number(Boolean(exactText)), out);
     if (err) read(api, err);
+    if (!out[0]) throw new Error('lexcount returned NULL counter handle');
     return new Counter(model, { [pooled]: { api, handle: out[0] } });
   }
   static fromTokenizerBytes(name, format, data, { pattern = null, library } = {}) {
@@ -371,6 +392,7 @@ export class Counter {
     const out = [null];
     const err = api.openTokenizerBytes(name, format, pattern, data, data.byteLength, out);
     if (err) read(api, err);
+    if (!out[0]) throw new Error('lexcount returned NULL counter handle');
     return new Counter(name, { [pooled]: { api, handle: out[0] } });
   }
   static fromTokenizerFile(name, format, path, { pattern = null, library } = {}) {
@@ -382,12 +404,14 @@ export class Counter {
     const out = [null];
     const err = api.openTokenizerFile(name, format, pattern, path, out);
     if (err) read(api, err);
+    if (!out[0]) throw new Error('lexcount returned NULL counter handle');
     return new Counter(name, { [pooled]: { api, handle: out[0] } });
   }
   stream() {
     const out = [null];
     const err = this.#api.streamNew(this.#live(), out);
     if (err) read(this.#api, err);
+    if (!out[0]) throw new Error('lexcount returned NULL stream handle');
     return new StreamCounter({ [pooled]: { api: this.#api, handle: out[0] } });
   }
   #live() {
@@ -448,7 +472,7 @@ export class Counter {
   }
   textBatch(texts) {
     this.#live();
-    if (typeof texts === 'string' || typeof texts?.[Symbol.iterator] !== 'function') throw new TypeError('expected an iterable of strings');
+    assertIterableNotString(texts, 'texts');
     const buffers = Array.from(texts, encode);
     const data = Buffer.concat(buffers);
     let size = 0;
@@ -550,7 +574,10 @@ export class Counter {
   openaiResponses(request) { return this.count({op: 'openai_responses', request}); }
   countRequest(request) { return this.count({op: 'count_request', request}); }
   profileRequest(request, prices = null) { return this.count({op: 'profile_request', request, prices}); }
-  countRequestsBatch(requests) { return this.count({op: 'count_requests_batch', requests: Array.from(requests)}); }
+  countRequestsBatch(requests) {
+    assertIterableNotString(requests, 'requests');
+    return this.count({op: 'count_requests_batch', requests: Array.from(requests)});
+  }
   tokenSpans(text) { return this.count({op: 'token_spans', text}); }
   trimRequest(request, { maxTokens, reservedOutput = 0, strategy = 'drop_oldest', preserveToolPairs = true, truncateLast = false }) {
     assertNonNegSafeInt(maxTokens, 'maxTokens');
@@ -568,6 +595,7 @@ export class Counter {
     });
   }
   trimRequestsBatch(requests, { maxTokens, reservedOutput = 0, strategy = 'drop_oldest', preserveToolPairs = true, truncateLast = false }) {
+    assertIterableNotString(requests, 'requests');
     assertNonNegSafeInt(maxTokens, 'maxTokens');
     assertNonNegSafeInt(reservedOutput, 'reservedOutput');
     return this.count({
@@ -586,8 +614,13 @@ export class Counter {
     return this.count({op: 'check_context', input_tokens: inputTokens, reserved_output: reservedOutput, limits});
   }
   cost(usage, prices) { return this.count({op: 'cost', usage, prices}); }
-  planBatch(tokens, planner, order = 'input') { return this.count({op: 'plan_batch', tokens: Array.from(tokens), planner, order}); }
+  planBatch(tokens, planner, order = 'input') {
+    assertIterableNotString(tokens, 'tokens');
+    return this.count({op: 'plan_batch', tokens: Array.from(tokens), planner, order});
+  }
   planBatchWithCosts(tokens, costsTrillionths, maxCostTrillionths, planner, order = 'input') {
+    assertIterableNotString(tokens, 'tokens');
+    assertIterableNotString(costsTrillionths, 'costsTrillionths');
     return this.count({
       op: 'plan_batch_with_costs',
       tokens: Array.from(tokens),
@@ -637,8 +670,7 @@ export class Counter {
   }
 }
 
-if (typeof Symbol.dispose === 'symbol') {
-  CounterPool.prototype[Symbol.dispose] = CounterPool.prototype.close;
-  StreamCounter.prototype[Symbol.dispose] = StreamCounter.prototype.close;
-  Counter.prototype[Symbol.dispose] = Counter.prototype.close;
-}
+const disposeSymbol = typeof Symbol.dispose === 'symbol' ? Symbol.dispose : Symbol.for('Symbol.dispose');
+CounterPool.prototype[disposeSymbol] = CounterPool.prototype.close;
+StreamCounter.prototype[disposeSymbol] = StreamCounter.prototype.close;
+Counter.prototype[disposeSymbol] = Counter.prototype.close;

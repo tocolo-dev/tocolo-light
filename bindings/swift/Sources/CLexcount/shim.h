@@ -19,7 +19,7 @@ static inline char *lexcount_swift_open_artifact(
     const char *model,
     const void *data,
     size_t len,
-    int exact_text,
+    uint8_t exact_text,
     LexcountCounter **out
 ) {
     return lexcount_v2_open_artifact(model, (const uint8_t *)data, len, exact_text, out);

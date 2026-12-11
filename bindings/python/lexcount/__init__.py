@@ -10,6 +10,17 @@ from functools import cache as _cache
 from pathlib import Path
 from threading import Condition
 
+__all__ = [
+    "Counter",
+    "CounterPool",
+    "StreamCounter",
+    "artifacts",
+    "compare_request",
+    "compare_text",
+    "model_info",
+    "models",
+]
+
 
 @_cache
 def _load(path):
@@ -54,8 +65,6 @@ def _load(path):
     lib.lexcount_v2_counter_info.argtypes = [c.c_void_p]
     lib.lexcount_v2_counter_info.restype = c.c_void_p
     lib.lexcount_v2_count.argtypes = [c.c_void_p, c.c_char_p]
-    lib.lexcount_v2_text.argtypes = [c.c_void_p, c.c_char_p, c.c_size_t]
-    lib.lexcount_v2_text.restype = c.c_void_p
     lib.lexcount_v2_count.restype = c.c_void_p
     lib.lexcount_v2_close.argtypes = [c.c_void_p]
     lib.lexcount_v2_free.argtypes = [c.c_void_p]
@@ -192,10 +201,14 @@ def _json_bytes(value):
     return json.dumps(value, allow_nan=False, ensure_ascii=False).encode("utf-8")
 
 
+def _list_arg(values, name):
+    if isinstance(values, (str, bytes, bytearray)):
+        raise TypeError(f"{name} must be an iterable (not str or bytes)")
+    return list(values)
+
+
 def _model_list(models):
-    if isinstance(models, (str, bytes, bytearray)):
-        raise TypeError("expected an iterable of model names")
-    return list(models)
+    return _list_arg(models, "models")
 
 
 def _build_compare_payload(
@@ -345,6 +358,8 @@ class CounterPool(_Handle):
         error = self._lib.lexcount_v2_pool_new(path, c.byref(self._handle))
         if error:
             _read(self._lib, error)
+        if not self._handle.value:
+            raise RuntimeError("lexcount returned NULL pool handle")
         self._cleanup = weakref.finalize(
             self, self._lib.lexcount_v2_pool_close, c.c_void_p(self._handle.value)
         )
@@ -460,6 +475,9 @@ class StreamCounter(_Handle):
     """Incremental O(N) streaming output token & cost counter."""
 
     _closed_error = "closed stream"
+
+    def __init__(self):
+        raise TypeError("use Counter.stream() to create a StreamCounter")
 
     def push(self, delta):
         data = delta.encode()
@@ -617,6 +635,8 @@ class Counter(_Handle):
             error = self._lib.lexcount_v2_stream_new(handle, c.byref(result._handle))
         if error:
             _read(self._lib, error)
+        if not result._handle.value:
+            raise RuntimeError("lexcount returned NULL stream handle")
         result._cleanup = weakref.finalize(
             result, self._lib.lexcount_v2_stream_close, c.c_void_p(result._handle.value)
         )
@@ -627,6 +647,8 @@ class Counter(_Handle):
         lib = self._lib
         if error:
             _read(lib, error)
+        if not self._handle.value:
+            raise RuntimeError("lexcount returned NULL counter handle")
         self._cleanup = weakref.finalize(
             self, lib.lexcount_v2_close, c.c_void_p(self._handle.value)
         )
@@ -807,7 +829,9 @@ class Counter(_Handle):
         )
 
     def count_requests_batch(self, requests):
-        return self.count({"op": "count_requests_batch", "requests": list(requests)})
+        return self.count(
+            {"op": "count_requests_batch", "requests": _list_arg(requests, "requests")}
+        )
 
     def token_spans(self, text):
         return [tuple(pair) for pair in self.count({"op": "token_spans", "text": text})]
@@ -849,7 +873,7 @@ class Counter(_Handle):
         return self.count(
             {
                 "op": "trim_requests_batch",
-                "requests": list(requests),
+                "requests": _list_arg(requests, "requests"),
                 "options": {
                     "max_tokens": max_tokens,
                     "reserved_output": reserved_output,
@@ -879,7 +903,7 @@ class Counter(_Handle):
         return self.count(
             {
                 "op": "plan_batch",
-                "tokens": list(tokens),
+                "tokens": _list_arg(tokens, "tokens"),
                 "planner": {
                     "max_tokens": max_tokens,
                     "max_items": max_items,
@@ -903,8 +927,10 @@ class Counter(_Handle):
         return self.count(
             {
                 "op": "plan_batch_with_costs",
-                "tokens": list(tokens),
-                "costs_trillionths": [str(c) for c in costs_trillionths],
+                "tokens": _list_arg(tokens, "tokens"),
+                "costs_trillionths": [
+                    str(c) for c in _list_arg(costs_trillionths, "costs_trillionths")
+                ],
                 "max_cost_trillionths": str(max_cost_trillionths),
                 "planner": {
                     "max_tokens": max_tokens,

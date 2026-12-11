@@ -49,6 +49,7 @@ fn de_u128_vec<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<u128>, D::Error> {
 enum Request {
     CheckContext {
         input_tokens: u64,
+        #[serde(default)]
         reserved_output: u64,
         limits: Option<crate::ModelLimits>,
     },
@@ -59,6 +60,7 @@ enum Request {
     PlanBatch {
         tokens: Vec<u64>,
         planner: crate::BatchPlanner,
+        #[serde(default)]
         order: crate::BatchOrder,
     },
     PlanBatchWithCosts {
@@ -68,6 +70,7 @@ enum Request {
         #[serde(deserialize_with = "de_u128")]
         max_cost_trillionths: u128,
         planner: crate::BatchPlanner,
+        #[serde(default)]
         order: crate::BatchOrder,
     },
     Fits {

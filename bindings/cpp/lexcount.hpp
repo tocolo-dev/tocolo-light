@@ -14,6 +14,7 @@
 #endif
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -117,12 +118,17 @@ inline std::string extract_error_message(const std::string& raw) {
                     uint32_t cp = 0;
                     if (!parse_hex4(raw, i + 1, cp)) return raw;
                     i += 4;
-                    if (cp >= 0xD800 && cp <= 0xDBFF && i + 2 < raw.size() && raw[i + 1] == '\\' && raw[i + 2] == 'u') {
+                    if (cp >= 0xD800 && cp <= 0xDBFF) {
                         uint32_t low = 0;
-                        if (parse_hex4(raw, i + 3, low) && low >= 0xDC00 && low <= 0xDFFF) {
+                        if (i + 2 < raw.size() && raw[i + 1] == '\\' && raw[i + 2] == 'u'
+                            && parse_hex4(raw, i + 3, low) && low >= 0xDC00 && low <= 0xDFFF) {
                             cp = 0x10000 + (((cp - 0xD800) << 10) | (low - 0xDC00));
                             i += 6;
+                        } else {
+                            cp = 0xFFFD;
                         }
+                    } else if (cp >= 0xDC00 && cp <= 0xDFFF) {
+                        cp = 0xFFFD;
                     }
                     append_utf8(decoded, cp);
                     break;
@@ -241,6 +247,8 @@ public:
         return detail::take_json_or_throw(lexcount_v2_stream_finish(live()));
     }
 
+    bool is_open() const noexcept { return static_cast<bool>(handle_); }
+
     void close() noexcept { handle_.reset(); }
 
 private:
@@ -274,8 +282,9 @@ public:
         detail::ensure_abi();
         detail::check_nul(model, "model");
         LexcountCounter* raw = nullptr;
+        const uint8_t* ptr = len == 0 ? nullptr : data;
         detail::check_status(
-            lexcount_v2_open_artifact(model.c_str(), data, len, exact_text ? 1 : 0, &raw)
+            lexcount_v2_open_artifact(model.c_str(), ptr, len, exact_text ? 1 : 0, &raw)
         );
         if (!raw) throw Error("lexcount returned null counter");
         return Counter(raw);
@@ -292,8 +301,9 @@ public:
         detail::check_nul(name, "name");
         detail::check_nul(format, "format");
         LexcountCounter* raw = nullptr;
+        const uint8_t* ptr = len == 0 ? nullptr : data;
         detail::check_status(lexcount_v2_open_tokenizer_bytes(
-            name.c_str(), format.c_str(), pattern, data, len, &raw
+            name.c_str(), format.c_str(), pattern, ptr, len, &raw
         ));
         if (!raw) throw Error("lexcount returned null counter");
         return Counter(raw);
@@ -346,6 +356,9 @@ public:
         }
         size_t total_len = 0;
         for (const auto& s : texts) {
+            if (s.size() > std::numeric_limits<size_t>::max() - total_len) {
+                throw Error("text_batch total size overflow");
+            }
             total_len += s.size();
         }
         std::vector<uint8_t> buf;
@@ -371,8 +384,9 @@ public:
 
     std::string media_json(const uint8_t* data, size_t len, const std::string& options_json) const {
         detail::check_nul(options_json, "options_json");
+        const uint8_t* ptr = len == 0 ? nullptr : data;
         return detail::take_json_or_throw(
-            lexcount_v2_media(live(), data, len, options_json.c_str())
+            lexcount_v2_media(live(), ptr, len, options_json.c_str())
         );
     }
 
@@ -382,6 +396,8 @@ public:
         if (!raw) throw Error("lexcount returned null stream");
         return StreamCounter(raw);
     }
+
+    bool is_open() const noexcept { return static_cast<bool>(handle_); }
 
     void close() noexcept { handle_.reset(); }
 
@@ -426,6 +442,10 @@ public:
         detail::check_status(lexcount_v2_pool_len(live(), &out));
         return out;
     }
+
+    bool is_empty() const { return len() == 0; }
+
+    bool is_open() const noexcept { return static_cast<bool>(handle_); }
 
     void preload_json(const std::string& models_json, bool exact_text = false) const {
         detail::check_nul(models_json, "models_json");

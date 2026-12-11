@@ -20,9 +20,69 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
-from typing import Any
+from typing import IO, Any, Protocol, TypeAlias, TypedDict
 
 from lexcount import artifacts, model_info
+
+PathArg: TypeAlias = str | os.PathLike[str]
+
+
+class _BinaryReader(Protocol):
+    def read(self, size: int = ..., /) -> bytes: ...
+
+
+class ArtifactStatus(TypedDict):
+    model: str
+    artifact: str
+    path: str
+    verified: bool
+    bytes: int
+    sha256: str
+    license: str
+
+
+class VerifiedArtifactEntry(TypedDict):
+    artifact: str
+    sha256: str
+
+
+class CorruptArtifactEntry(TypedDict):
+    artifact: str
+    path: str
+
+
+class VerifyReport(TypedDict):
+    verified_count: int
+    corrupt_count: int
+    orphaned_count: int
+    verified: list[VerifiedArtifactEntry]
+    corrupt: list[CorruptArtifactEntry]
+    orphaned: list[str]
+
+
+class PruneReport(TypedDict):
+    removed_count: int
+    removed: list[str]
+
+
+class ImportBundleReport(TypedDict):
+    imported_count: int
+    imported: list[VerifiedArtifactEntry]
+
+
+__all__ = [
+    "ArtifactStatus",
+    "CorruptArtifactEntry",
+    "ImportBundleReport",
+    "PruneReport",
+    "VerifiedArtifactEntry",
+    "VerifyReport",
+    "import_bundle",
+    "install",
+    "prune",
+    "status",
+    "verify",
+]
 
 _BUNDLE_MAGIC = b"LXCB0001"
 _HF_PREFIX = "https://huggingface.co/"
@@ -41,7 +101,15 @@ class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
     if not hasattr(urllib.request.HTTPRedirectHandler, "http_error_308"):
         http_error_308 = urllib.request.HTTPRedirectHandler.http_error_307
 
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
+    def redirect_request(
+        self,
+        req: urllib.request.Request,
+        fp: IO[bytes],
+        code: int,
+        msg: str,
+        headers: Any,
+        newurl: str,
+    ) -> urllib.request.Request | None:
         new_req = super().redirect_request(req, fp, code, msg, headers, newurl)
         if new_req is not None:
             old_parsed = urllib.parse.urlparse(req.full_url)
@@ -59,15 +127,17 @@ class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
 
 def _artifact_download_url(repo: str, pin: dict[str, Any]) -> str | None:
     url = pin.get("url")
-    if url:
+    if isinstance(url, str) and url:
         return url
     revision = pin.get("revision")
-    if revision:
+    if isinstance(revision, str) and revision:
         return f"{_HF_PREFIX}{repo}/resolve/{revision}/tokenizer.json"
     return None
 
 
-def _resolve_pin(model: str, *, library=None) -> tuple[str, str, dict[str, Any]]:
+def _resolve_pin(
+    model: str, *, library: PathArg | None = None
+) -> tuple[str, str, dict[str, Any]]:
     info = model_info(model, library=library)
     repo = info.get("artifact")
     if not repo:
@@ -137,7 +207,9 @@ def _atomic_replace(tmp_name: str, dest: Path, expected_bytes: int, expected_sha
         raise
 
 
-def status(model: str, cache_dir: str | os.PathLike[str], *, library=None) -> dict[str, Any]:
+def status(
+    model: str, cache_dir: PathArg, *, library: PathArg | None = None
+) -> ArtifactStatus:
     """Inspect whether the pinned tokenizer artifact for `model` is verified in `cache_dir`."""
     model_id, repo, pin = _resolve_pin(model, library=library)
     dest = Path(cache_dir) / pin["sha256"]
@@ -153,7 +225,7 @@ def status(model: str, cache_dir: str | os.PathLike[str], *, library=None) -> di
 
 
 def _stream_into_temp(
-    reader,
+    reader: _BinaryReader,
     cache_path: Path,
     expected_bytes: int,
     expected_sha256: str,
@@ -205,11 +277,11 @@ def _stream_into_temp(
 
 def install(
     model: str,
-    cache_dir: str | os.PathLike[str],
+    cache_dir: PathArg,
     *,
-    file: str | os.PathLike[str] | None = None,
+    file: PathArg | None = None,
     token: str | None = None,
-    library=None,
+    library: PathArg | None = None,
 ) -> Path:
     """Install and SHA-256-verify the pinned tokenizer for `model` into `cache_dir`.
 
@@ -287,11 +359,13 @@ def install(
     return dest
 
 
-def verify(cache_dir: str | os.PathLike[str], *, library=None) -> dict[str, Any]:
+def verify(cache_dir: PathArg, *, library: PathArg | None = None) -> VerifyReport:
     """Verify every file in `cache_dir` against the pinned artifact registry."""
     cache_path = Path(cache_dir)
     by_sha = {pin["sha256"]: (repo, pin) for repo, pin in artifacts(library=library).items()}
-    verified, corrupt, orphaned = [], [], []
+    verified: list[VerifiedArtifactEntry] = []
+    corrupt: list[CorruptArtifactEntry] = []
+    orphaned: list[str] = []
     if cache_path.is_dir():
         for entry in sorted(cache_path.iterdir()):
             if entry.name.startswith(_TEMP_PREFIX):
@@ -323,11 +397,11 @@ def verify(cache_dir: str | os.PathLike[str], *, library=None) -> dict[str, Any]
     }
 
 
-def prune(cache_dir: str | os.PathLike[str], *, library=None) -> dict[str, Any]:
+def prune(cache_dir: PathArg, *, library: PathArg | None = None) -> PruneReport:
     """Remove corrupt, orphaned, and stale temporary files from `cache_dir`."""
     cache_path = Path(cache_dir)
     by_sha = {pin["sha256"]: (repo, pin) for repo, pin in artifacts(library=library).items()}
-    removed = []
+    removed: list[str] = []
     now = time.time()
     if cache_path.is_dir():
         for entry in sorted(cache_path.iterdir()):
@@ -372,7 +446,7 @@ def prune(cache_dir: str | os.PathLike[str], *, library=None) -> dict[str, Any]:
     return {"removed_count": len(removed), "removed": removed}
 
 
-def _read_exact(handle, n: int, msg: str) -> bytes:
+def _read_exact(handle: _BinaryReader, n: int, msg: str) -> bytes:
     buf = handle.read(n)
     if len(buf) != n:
         raise ValueError(msg)
@@ -380,11 +454,11 @@ def _read_exact(handle, n: int, msg: str) -> bytes:
 
 
 def import_bundle(
-    bundle_path: str | os.PathLike[str],
-    cache_dir: str | os.PathLike[str],
+    bundle_path: PathArg,
+    cache_dir: PathArg,
     *,
-    library=None,
-) -> dict[str, Any]:
+    library: PathArg | None = None,
+) -> ImportBundleReport:
     """Import an air-gapped `LXCB0001` bundle created by `lexcount cache bundle`."""
     by_sha = {pin["sha256"]: (repo, pin) for repo, pin in artifacts(library=library).items()}
     cache_path = Path(cache_dir)
@@ -458,7 +532,7 @@ def import_bundle(
             if reader.read(1):
                 raise ValueError("unexpected trailing bytes in Lexcount bundle")
 
-        imported = []
+        imported: list[VerifiedArtifactEntry] = []
         for repo, sha, length, tmp_name in staged:
             dest = cache_path / sha
             _atomic_replace(tmp_name, dest, length, sha)

@@ -4,9 +4,9 @@ from os import PathLike
 from typing import Any, Literal, TypeAlias, TypedDict
 
 if sys.version_info >= (3, 11):
-    from typing import NotRequired, Self
+    from typing import Never, NotRequired, Self
 else:
-    from typing_extensions import NotRequired, Self
+    from typing_extensions import Never, NotRequired, Self
 
 Path: TypeAlias = str | PathLike[str]
 Detail: TypeAlias = Literal["auto", "high", "low", "original"]
@@ -79,7 +79,7 @@ class RequestCount(TypedDict):
     quality: Quality
     method: str
     breakdown: CountBreakdown
-    cached_input_tokens: NotRequired[int | None]
+    cached_input_tokens: NotRequired[int]
     warnings: NotRequired[list[str]]
 
 class Usage(TypedDict, total=False):
@@ -92,9 +92,13 @@ class Usage(TypedDict, total=False):
     reasoning: int
     batch: bool
 
+PricingTier: TypeAlias = Literal[
+    "standard", "batch", "long_context", "batch_long_context"
+]
+
 class CostEstimate(TypedDict):
     source: str
-    tier: str
+    tier: PricingTier
     total_usd: str
     total_trillionths_usd: str
     trillionths_usd: dict[str, str]
@@ -128,11 +132,13 @@ class ContextSampleCheck(TypedDict):
     estimate: SampleEstimate
     context: ContextCheck
 
+SampledContextCheck: TypeAlias = ContextSampleCheck
+
 class SectionProfile(TypedDict):
     label: str
     kind: Literal["system", "message", "tool", "response_format", "framing"]
     index: NotRequired[int]
-    role: NotRequired[str]
+    role: NotRequired[Literal["system", "developer", "user", "assistant", "tool"]]
     tokens: int
     share_pct: float
     breakdown: CountBreakdown
@@ -221,6 +227,7 @@ class CounterPool:
     def __exit__(self, *args: object) -> None: ...
 
 class StreamCounter:
+    def __init__(self, *args: Never, **kwargs: Never) -> None: ...
     def push(self, delta: str) -> int: ...
     def push_bytes(self, chunk: Buffer) -> int: ...
     def reset(self) -> None: ...

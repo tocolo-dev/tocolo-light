@@ -79,9 +79,16 @@ module Lexcount
       utf8 = str.encoding == Encoding::UTF_8 ? str : str.encode(Encoding::UTF_8)
       raise Error, "#{label} must be valid UTF-8" unless utf8.valid_encoding?
 
-      utf8
+      utf8.frozen? ? utf8 : utf8.dup.freeze
     rescue EncodingError => e
       raise Error, "#{label} must be valid UTF-8: #{e.message}"
+    end
+
+    def self.bin_str(data, label = "data")
+      raise Error, "#{label} must be a String" unless data.is_a?(String)
+
+      bytes = data.b
+      bytes.frozen? ? bytes : bytes.dup.freeze
     end
 
     def self.cstr(str, label = "string")
@@ -89,6 +96,25 @@ module Lexcount
       raise Error, "#{label} must not contain NUL bytes" if utf8.include?("\0")
 
       utf8
+    end
+
+    def self.path_str(path, label = "path")
+      raw = path.respond_to?(:to_path) ? path.to_path : path
+      cstr(raw, label)
+    end
+
+    def self.array_arg(values, label)
+      if values.is_a?(String) || !values.respond_to?(:to_a)
+        raise Error, "#{label} must be an Enumerable (not a String)"
+      end
+
+      values.to_a
+    end
+
+    def self.check_handle(ptr, kind = "handle")
+      raise Error, "lexcount returned NULL #{kind}" if ptr.nil? || !ptr.is_a?(Fiddle::Pointer) || ptr.null?
+
+      ptr
     end
 
     def self.default_library_path
@@ -128,7 +154,7 @@ module Lexcount
 
     def self.compare_payload(models, input_key, value, cache:, exact_text:, output_tokens:, cache_read_tokens:, batch_pricing:, sort_by_cost:, only_fitting:, prices:)
       body = {
-        models: models.to_a,
+        models: array_arg(models, "models").map { |m| cstr(m, "model") },
         input_key => value,
         exact_text: exact_text,
         output_tokens: output_tokens,
@@ -138,7 +164,7 @@ module Lexcount
         only_fitting: only_fitting,
         prices: prices
       }
-      body[:cache] = cache unless cache.nil?
+      body[:cache] = path_str(cache, "cache") unless cache.nil?
       cstr(JSON.generate(body), "payload")
     end
   end
@@ -153,16 +179,22 @@ module Lexcount
     end
 
     def init_handle(api, handle, close_sym, handle_kind)
+      Native.check_handle(handle, handle_kind)
       @api = api
       @close_sym = close_sym
       @handle_kind = handle_kind
       @mutex = Mutex.new
+      @cond = ConditionVariable.new
+      @readers = 0
+      @closing = false
       @handle_box = [handle]
       ObjectSpace.define_finalizer(self, HandleLifecycle.make_finalizer(api, close_sym, @handle_box))
     end
 
     def close
       handle = @mutex.synchronize do
+        @closing = true
+        @cond.wait(@mutex) while @readers > 0
         h = @handle_box[0]
         @handle_box[0] = nil
         h
@@ -174,11 +206,19 @@ module Lexcount
     private
 
     def with_handle
-      @mutex.synchronize do
-        h = @handle_box[0]
-        raise Error, "closed #{@handle_kind}" unless h
+      h = @mutex.synchronize do
+        raise Error, "closed #{@handle_kind}" if @closing || !@handle_box[0]
 
+        @readers += 1
+        @handle_box[0]
+      end
+      begin
         yield h
+      ensure
+        @mutex.synchronize do
+          @readers -= 1
+          @cond.broadcast if @readers.zero? && @closing
+        end
       end
     end
   end
@@ -232,9 +272,7 @@ module Lexcount
     end
 
     def push_bytes(chunk)
-      raise Error, "chunk must be a String" unless chunk.is_a?(String)
-
-      bytes = chunk.b
+      bytes = Native.bin_str(chunk, "chunk")
       with_handle do |h|
         out = Fiddle::Pointer.malloc(8)
         begin
@@ -304,12 +342,12 @@ module Lexcount
     def self.from_artifact_bytes(model, data, exact_text: false, library: nil)
       api = Native.load(library)
       m = Native.cstr(model, "model")
-      bytes = data.b
+      bytes = Native.bin_str(data, "data")
       out = Fiddle::Pointer.malloc(Fiddle::SIZEOF_VOIDP)
       handle = begin
         err = api[:open_artifact].call(m, bytes.empty? ? Fiddle::NULL : bytes, bytes.bytesize, exact_text ? 1 : 0, out)
         Native.check_err(api, err)
-        Fiddle::Pointer.new(out[0, Fiddle::SIZEOF_VOIDP].unpack1(Native::VOIDP_PACK))
+        Native.check_handle(Fiddle::Pointer.new(out[0, Fiddle::SIZEOF_VOIDP].unpack1(Native::VOIDP_PACK)), "counter")
       ensure
         Fiddle.free(out)
       end
@@ -328,12 +366,12 @@ module Lexcount
       n = Native.cstr(name, "name")
       f = Native.cstr(format, "format")
       p = pattern.nil? ? Fiddle::NULL : Native.cstr(pattern, "pattern")
-      bytes = data.b
+      bytes = Native.bin_str(data, "data")
       out = Fiddle::Pointer.malloc(Fiddle::SIZEOF_VOIDP)
       handle = begin
         err = api[:open_tokenizer_bytes].call(n, f, p, bytes.empty? ? Fiddle::NULL : bytes, bytes.bytesize, out)
         Native.check_err(api, err)
-        Fiddle::Pointer.new(out[0, Fiddle::SIZEOF_VOIDP].unpack1(Native::VOIDP_PACK))
+        Native.check_handle(Fiddle::Pointer.new(out[0, Fiddle::SIZEOF_VOIDP].unpack1(Native::VOIDP_PACK)), "counter")
       ensure
         Fiddle.free(out)
       end
@@ -352,12 +390,12 @@ module Lexcount
       n = Native.cstr(name, "name")
       f = Native.cstr(format, "format")
       p = pattern.nil? ? Fiddle::NULL : Native.cstr(pattern, "pattern")
-      fp = Native.cstr(path, "path")
+      fp = Native.path_str(path, "path")
       out = Fiddle::Pointer.malloc(Fiddle::SIZEOF_VOIDP)
       handle = begin
         err = api[:open_tokenizer_file].call(n, f, p, fp, out)
         Native.check_err(api, err)
-        Fiddle::Pointer.new(out[0, Fiddle::SIZEOF_VOIDP].unpack1(Native::VOIDP_PACK))
+        Native.check_handle(Fiddle::Pointer.new(out[0, Fiddle::SIZEOF_VOIDP].unpack1(Native::VOIDP_PACK)), "counter")
       ensure
         Fiddle.free(out)
       end
@@ -374,16 +412,16 @@ module Lexcount
     def initialize(model, cache: nil, exact_text: false, library: nil, _api: nil, _handle: nil)
       if _api && _handle
         api = _api
-        handle = _handle
+        handle = Native.check_handle(_handle, "counter")
       else
         api = Native.load(library)
         m = Native.cstr(model, "model")
-        c = cache.nil? ? Fiddle::NULL : Native.cstr(cache, "cache")
+        c = cache.nil? ? Fiddle::NULL : Native.path_str(cache, "cache")
         out = Fiddle::Pointer.malloc(Fiddle::SIZEOF_VOIDP)
         begin
           err = api[:open].call(m, c, exact_text ? 1 : 0, out)
           Native.check_err(api, err)
-          handle = Fiddle::Pointer.new(out[0, Fiddle::SIZEOF_VOIDP].unpack1(Native::VOIDP_PACK))
+          handle = Native.check_handle(Fiddle::Pointer.new(out[0, Fiddle::SIZEOF_VOIDP].unpack1(Native::VOIDP_PACK)), "counter")
         ensure
           Fiddle.free(out)
         end
@@ -416,11 +454,11 @@ module Lexcount
     end
 
     def text_batch(texts)
-      items = texts.map { |s| Native.utf8_str(s, "text") }
+      items = Native.array_arg(texts, "texts").map { |s| Native.utf8_str(s, "text") }
       with_handle do |h|
         return [] if items.empty?
 
-        joined = items.join
+        joined = items.join.freeze
         ends = []
         acc = 0
         items.each { |s| acc += s.bytesize; ends << acc }
@@ -443,13 +481,13 @@ module Lexcount
     end
 
     def text_with_special(str, special = "default")
-      count({ op: "text_with_special", text: str, special: special })
+      count({ op: "text_with_special", text: Native.utf8_str(str, "text"), special: special })
     end
 
     def estimate_sampled(str, max_relative_error: 0.01, window_bytes: 1024, min_strata: 32, max_strata: 1024, max_sample_fraction: 0.25)
       count({
         op: "estimate_sampled",
-        text: str,
+        text: Native.utf8_str(str, "text"),
         options: sample_options(max_relative_error, window_bytes, min_strata, max_strata, max_sample_fraction)
       })
     end
@@ -457,7 +495,7 @@ module Lexcount
     def estimate_file_sampled(path, max_relative_error: 0.01, window_bytes: 1024, min_strata: 32, max_strata: 1024, max_sample_fraction: 0.25)
       count({
         op: "estimate_file_sampled",
-        path: path.to_s,
+        path: Native.path_str(path, "path"),
         options: sample_options(max_relative_error, window_bytes, min_strata, max_strata, max_sample_fraction)
       })
     end
@@ -465,7 +503,7 @@ module Lexcount
     def check_context_sampled(str, reserved_output = 0, limits: nil, max_relative_error: 0.01, window_bytes: 1024, min_strata: 32, max_strata: 1024, max_sample_fraction: 0.25)
       count({
         op: "check_context_sampled",
-        text: str,
+        text: Native.utf8_str(str, "text"),
         reserved_output: reserved_output,
         limits: limits,
         options: sample_options(max_relative_error, window_bytes, min_strata, max_strata, max_sample_fraction)
@@ -473,23 +511,61 @@ module Lexcount
     end
 
     def fits(str, budget)
-      count({ op: "fits", text: str, budget: budget })
+      count({ op: "fits", text: Native.utf8_str(str, "text"), budget: budget })
     end
 
     def truncate(str, budget)
-      count({ op: "truncate", text: str, budget: budget })
+      count({ op: "truncate", text: Native.utf8_str(str, "text"), budget: budget })
     end
 
     def chunks(str, budget)
-      count({ op: "chunks", text: str, budget: budget })
+      count({ op: "chunks", text: Native.utf8_str(str, "text"), budget: budget })
     end
 
     def chunk_with(str, max_tokens:, overlap_tokens: 0, boundary: "token")
-      count({ op: "chunk_with", text: str, options: { max_tokens: max_tokens, overlap_tokens: overlap_tokens, boundary: boundary } })
+      count({ op: "chunk_with", text: Native.utf8_str(str, "text"), options: { max_tokens: max_tokens, overlap_tokens: overlap_tokens, boundary: boundary } })
     end
 
     def token_spans(str)
-      count({ op: "token_spans", text: str })
+      count({ op: "token_spans", text: Native.utf8_str(str, "text") })
+    end
+
+    def user_message(str, calibration: nil)
+      req = { op: "user_message", text: Native.utf8_str(str, "text") }
+      req[:calibration] = calibration unless calibration.nil?
+      count(req)
+    end
+
+    def speech_request(str, voice)
+      count({ op: "speech_request", text: Native.utf8_str(str, "text"), voice: Native.cstr(voice, "voice") })
+    end
+
+    def chat(request)
+      count({ op: "chat", request: request })
+    end
+
+    def chat_detailed(request)
+      count({ op: "chat_detailed", request: request })
+    end
+
+    def openai_responses(request)
+      count({ op: "openai_responses", request: request })
+    end
+
+    def anthropic_messages(request)
+      count({ op: "anthropic_messages", request: request })
+    end
+
+    def anthropic_messages_detailed(request)
+      count({ op: "anthropic_messages_detailed", request: request })
+    end
+
+    def gemini_request(request)
+      count({ op: "gemini_request", request: request })
+    end
+
+    def gemini_request_detailed(request)
+      count({ op: "gemini_request_detailed", request: request })
     end
 
     def count_request(request)
@@ -500,10 +576,28 @@ module Lexcount
       count({ op: "profile_request", request: request, prices: prices })
     end
 
+    def count_requests_batch(requests)
+      count({ op: "count_requests_batch", requests: Native.array_arg(requests, "requests") })
+    end
+
     def trim_request(request, max_tokens:, reserved_output: 0, strategy: "drop_oldest", preserve_tool_pairs: true, truncate_last: false)
       count({
         op: "trim_request",
         request: request,
+        options: {
+          max_tokens: max_tokens,
+          reserved_output: reserved_output,
+          strategy: strategy,
+          preserve_tool_pairs: preserve_tool_pairs,
+          truncate_last: truncate_last
+        }
+      })
+    end
+
+    def trim_requests_batch(requests, max_tokens:, reserved_output: 0, strategy: "drop_oldest", preserve_tool_pairs: true, truncate_last: false)
+      count({
+        op: "trim_requests_batch",
+        requests: Native.array_arg(requests, "requests"),
         options: {
           max_tokens: max_tokens,
           reserved_output: reserved_output,
@@ -522,20 +616,72 @@ module Lexcount
       count({ op: "cost", usage: usage, prices: prices })
     end
 
+    def plan_batch(tokens, max_tokens:, max_items:, overhead_tokens: 0, order: "input")
+      count({
+        op: "plan_batch",
+        tokens: Native.array_arg(tokens, "tokens"),
+        planner: { max_tokens: max_tokens, max_items: max_items, overhead_tokens: overhead_tokens },
+        order: order
+      })
+    end
+
+    def plan_batch_with_costs(tokens, costs_trillionths, max_cost_trillionths, max_tokens:, max_items:, overhead_tokens: 0, order: "input")
+      count({
+        op: "plan_batch_with_costs",
+        tokens: Native.array_arg(tokens, "tokens"),
+        costs_trillionths: Native.array_arg(costs_trillionths, "costs_trillionths").map(&:to_s),
+        max_cost_trillionths: max_cost_trillionths.to_s,
+        planner: { max_tokens: max_tokens, max_items: max_items, overhead_tokens: overhead_tokens },
+        order: order
+      })
+    end
+
+    def image(width, height, detail: "auto")
+      count({ op: "image", width: width, height: height, detail: detail })
+    end
+
+    def image_file(path, detail: "auto")
+      count({ op: "image_file", path: Native.path_str(path, "path"), detail: detail })
+    end
+
     def image_bytes(data, detail: "auto")
       media_bytes(data, { op: "image", detail: detail })
     end
 
-    def wav_bytes(data, direction)
-      media_bytes(data, { op: "wav", direction: direction })
+    def audio(frames, sample_rate, direction, allow_resample: false)
+      count({ op: "audio", frames: frames, sample_rate: sample_rate, direction: direction, allow_resample: allow_resample })
+    end
+
+    def audio_file(path, direction, allow_resample: false)
+      count({ op: "audio_file", path: Native.path_str(path, "path"), direction: direction, allow_resample: allow_resample })
     end
 
     def audio_bytes(data, direction, allow_resample: false)
       media_bytes(data, { op: "audio", direction: direction, allow_resample: allow_resample })
     end
 
+    def wav_file(path, direction)
+      count({ op: "wav_file", path: Native.path_str(path, "path"), direction: direction })
+    end
+
+    def wav_bytes(data, direction)
+      media_bytes(data, { op: "wav", direction: direction })
+    end
+
+    def pdf_file(path)
+      count({ op: "pdf_file", path: Native.path_str(path, "path") })
+    end
+
     def pdf_bytes(data)
       media_bytes(data, { op: "pdf" })
+    end
+
+    def video(duration_ms, fps: nil, width: nil, height: nil, detail: "auto")
+      req = { op: "video", duration_ms: duration_ms, detail: detail }
+      req[:fps] = fps unless fps.nil?
+      req[:width] = width unless width.nil?
+      req[:height] = height unless height.nil?
+      count(req)
     end
 
     def stream
@@ -543,7 +689,7 @@ module Lexcount
         out = Fiddle::Pointer.malloc(Fiddle::SIZEOF_VOIDP)
         begin
           Native.check_err(@api, @api[:stream_new].call(h, out))
-          Fiddle::Pointer.new(out[0, Fiddle::SIZEOF_VOIDP].unpack1(Native::VOIDP_PACK))
+          Native.check_handle(Fiddle::Pointer.new(out[0, Fiddle::SIZEOF_VOIDP].unpack1(Native::VOIDP_PACK)), "stream")
         ensure
           Fiddle.free(out)
         end
@@ -561,7 +707,7 @@ module Lexcount
     private
 
     def media_bytes(data, options)
-      bytes = data.b
+      bytes = Native.bin_str(data, "data")
       opts = Native.cstr(JSON.generate(options), "options")
       with_handle do |h|
         ptr = bytes.empty? ? Fiddle::NULL : bytes
@@ -596,11 +742,11 @@ module Lexcount
 
     def initialize(cache, library: nil)
       api = Native.load(library)
-      c = Native.cstr(cache, "cache")
+      c = Native.path_str(cache, "cache")
       out = Fiddle::Pointer.malloc(Fiddle::SIZEOF_VOIDP)
       begin
         Native.check_err(api, api[:pool_new].call(c, out))
-        handle = Fiddle::Pointer.new(out[0, Fiddle::SIZEOF_VOIDP].unpack1(Native::VOIDP_PACK))
+        handle = Native.check_handle(Fiddle::Pointer.new(out[0, Fiddle::SIZEOF_VOIDP].unpack1(Native::VOIDP_PACK)), "pool")
       ensure
         Fiddle.free(out)
       end
@@ -613,7 +759,7 @@ module Lexcount
         out = Fiddle::Pointer.malloc(Fiddle::SIZEOF_VOIDP)
         begin
           Native.check_err(@api, @api[:pool_open].call(h, m, exact_text ? 1 : 0, out))
-          Fiddle::Pointer.new(out[0, Fiddle::SIZEOF_VOIDP].unpack1(Native::VOIDP_PACK))
+          Native.check_handle(Fiddle::Pointer.new(out[0, Fiddle::SIZEOF_VOIDP].unpack1(Native::VOIDP_PACK)), "counter")
         ensure
           Fiddle.free(out)
         end
@@ -643,7 +789,7 @@ module Lexcount
     alias length len
 
     def preload(models, exact_text: false)
-      payload = Native.cstr(JSON.generate(models.to_a), "models")
+      payload = Native.cstr(JSON.generate(Native.array_arg(models, "models").map { |m| Native.cstr(m, "model") }), "models")
       with_handle { |h| Native.check_err(@api, @api[:pool_preload].call(h, payload, exact_text ? 1 : 0)) }
       self
     end

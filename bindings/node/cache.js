@@ -212,7 +212,10 @@ export async function installTokenizer(model, cacheDir, { file, token, library }
         headers.Authorization = `Bearer ${auth}`;
       }
       const resp = await fetchHttpsSafe(url, headers);
-      if (!resp.ok) throw new Error(`download failed for ${repo}: HTTP ${resp.status}`);
+      if (!resp.ok) {
+        await resp.body?.cancel?.().catch(() => {});
+        throw new Error(`download failed for ${repo}: HTTP ${resp.status}`);
+      }
       if (!resp.body) throw new Error(`empty response body for ${repo}`);
       outFd = openSync(tmp, 'wx', 0o600);
       createdTmp = true;

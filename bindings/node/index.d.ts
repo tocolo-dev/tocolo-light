@@ -10,30 +10,30 @@ export type Limits = ModelLimits;
 export interface ContextCheck { fits: boolean | null; remaining_context: number | null; context_overflow: number | null; input_overflow: number; output_overflow: number }
 export interface ContextTier {
   threshold: number;
-  input?: number;
-  output?: number;
-  cache_read?: number;
-  cache_write?: number;
-  reasoning?: number;
+  input?: number | null;
+  output?: number | null;
+  cache_read?: number | null;
+  cache_write?: number | null;
+  reasoning?: number | null;
 }
 export interface Rates {
-  input?: number;
-  output?: number;
-  cache_read?: number;
-  cache_write?: number;
-  input_audio?: number;
-  output_audio?: number;
-  reasoning?: number;
-  batch_input?: number;
-  batch_output?: number;
-  batch_discount_bps?: number;
-  long_context_threshold?: number;
-  long_input?: number;
-  long_output?: number;
-  long_cache_read?: number;
-  long_cache_write?: number;
-  long_reasoning?: number;
-  tiers?: ContextTier[];
+  input?: number | null;
+  output?: number | null;
+  cache_read?: number | null;
+  cache_write?: number | null;
+  input_audio?: number | null;
+  output_audio?: number | null;
+  reasoning?: number | null;
+  batch_input?: number | null;
+  batch_output?: number | null;
+  batch_discount_bps?: number | null;
+  long_context_threshold?: number | null;
+  long_input?: number | null;
+  long_output?: number | null;
+  long_cache_read?: number | null;
+  long_cache_write?: number | null;
+  long_reasoning?: number | null;
+  tiers?: ContextTier[] | null;
 }
 export interface Usage {
   input?: number;
@@ -46,12 +46,13 @@ export interface Usage {
   batch?: boolean;
 }
 export interface PriceSheet { source: string; models: Record<string, Rates> }
-export interface CostEstimate { source: string; tier: string; total_usd: string; total_trillionths_usd: string; trillionths_usd: Record<string,string> }
+export type PricingTier = 'standard' | 'batch' | 'long_context' | 'batch_long_context';
+export interface CostEstimate { source: string; tier: PricingTier; total_usd: string; total_trillionths_usd: string; trillionths_usd: Record<string,string> }
 export interface CountBreakdown { text: number; framing: number; tools: number; response_format: number; images: number; audio: number; pdf: number; video: number }
 export type TrimStrategy = 'drop_oldest' | 'keep_first_and_last';
 export interface TrimOptions { maxTokens: number; reservedOutput?: number; strategy?: TrimStrategy; preserveToolPairs?: boolean; truncateLast?: boolean }
 export interface TrimResult { request: Record<string, unknown>; count: RequestCount; dropped_messages: number; truncated_last: boolean }
-export interface RequestCount { total: number; quality: Quality; method: string; breakdown: CountBreakdown; cached_input_tokens?: number | null; warnings?: string[] }
+export interface RequestCount { total: number; quality: Quality; method: string; breakdown: CountBreakdown; cached_input_tokens?: number; warnings?: string[] }
 export interface BatchPlanner { max_tokens: number; max_items: number; overhead_tokens?: number }
 export type Planner = BatchPlanner;
 export type BatchOrder = 'input' | 'first_fit_decreasing';
@@ -62,11 +63,11 @@ export type TokenizerFormat = 'hf_json' | 'tokenizer.json' | 'tiktoken' | 'tekke
 export interface Batch { items: number[]; tokens: number; cost_trillionths_usd?: string }
 export interface StreamStats { tokens: number; quality: Quality; method: string; total_bytes: number; chunk_count: number }
 export interface Model { id: string; provider: string; task: string; backend: string; artifact: string | null; released: string | null; limits?: Limits; vision: string | null; pdf: string | null; audio?: { input?: string | null; output?: string | null }; single_user?: boolean }
-export interface ChatMessage { role: string; content: string | Record<string, unknown>[] | null; name?: string; reasoning_content?: string; tool_calls?: Record<string, unknown>[]; tool_call_id?: string }
-export interface ChatRequest { model?: string; messages: ChatMessage[]; tools?: Record<string, unknown>[]; response_format?: Record<string, unknown>; [key: string]: unknown }
+export interface ChatMessage { role: string; content: string | Record<string, unknown>[] | null; name?: string; reasoning_content?: string; tool_calls?: Record<string, unknown>[]; function_call?: Record<string, unknown>; tool_call_id?: string }
+export interface ChatRequest { model?: string; messages: ChatMessage[]; tools?: Record<string, unknown>[]; functions?: Record<string, unknown>[]; response_format?: Record<string, unknown>; [key: string]: unknown }
 export interface ArtifactInfo {
   url?: string | null;
-  revision?: string | null;
+  revision: string;
   sha256: string;
   bytes: number;
   license: string;
@@ -137,11 +138,15 @@ export interface SampleEstimate {
   strata: number;
   exact_fallback: boolean;
 }
+export interface SampledContextCheck {
+  estimate: SampleEstimate;
+  context: ContextCheck;
+}
 export interface SectionProfile {
   label: string;
   kind: 'system' | 'message' | 'tool' | 'response_format' | 'framing';
   index?: number;
-  role?: string;
+  role?: 'system' | 'developer' | 'user' | 'assistant' | 'tool';
   tokens: number;
   share_pct: number;
   breakdown: CountBreakdown;
@@ -180,7 +185,7 @@ export class Counter {
   textWithSpecial(text: string, special?: 'default' | 'ordinary_only' | 'allow_all'): Count;
   estimateSampled(text: string, options?: SampleOptions): SampleEstimate;
   estimateFileSampled(path: string, options?: SampleOptions): SampleEstimate;
-  checkContextSampled(text: string, reservedOutput?: number, options?: SampleOptions & { limits?: Limits | null }): { estimate: SampleEstimate; context: ContextCheck };
+  checkContextSampled(text: string, reservedOutput?: number, options?: SampleOptions & { limits?: Limits | null }): SampledContextCheck;
   fits(text:string, budget:number): boolean;
   truncate(text:string, budget:number): string;
   chunks(text:string, budget:number): string[];
@@ -193,7 +198,7 @@ export class Counter {
   count(request:{op:'text_with_special'; text:string; special?:'default' | 'ordinary_only' | 'allow_all'}): Count;
   count(request:{op:'estimate_sampled'; text:string; options?:Record<string, unknown>}): SampleEstimate;
   count(request:{op:'estimate_file_sampled'; path:string; options?:Record<string, unknown>}): SampleEstimate;
-  count(request:{op:'check_context_sampled'; text:string; reserved_output?:number; limits?:Limits | null; options?:Record<string, unknown>}): { estimate: SampleEstimate; context: ContextCheck };
+  count(request:{op:'check_context_sampled'; text:string; reserved_output?:number; limits?:Limits | null; options?:Record<string, unknown>}): SampledContextCheck;
   textBatch(texts: Iterable<string>): number[];
   anthropicMessages(request: Record<string,unknown>): Count;
   anthropicMessagesDetailed(request: Record<string,unknown>): RequestCount;
@@ -223,15 +228,15 @@ export class Counter {
   cost(usage: Usage, prices?: PriceSheet | null): CostEstimate;
   planBatch(tokens: Iterable<number>, planner: Planner, order?: Order): Batch[];
   planBatchWithCosts(tokens: Iterable<number>, costsTrillionths: Iterable<number | string | bigint>, maxCostTrillionths: number | string | bigint, planner: Planner, order?: Order): Batch[];
-  count(request: {op:'plan_batch_with_costs';tokens:number[];costs_trillionths:(number | string)[];max_cost_trillionths:number | string;planner:Planner;order:Order}): Batch[];
+  count(request: {op:'plan_batch_with_costs';tokens:number[];costs_trillionths:(number | string)[];max_cost_trillionths:number | string;planner:Planner;order?:Order}): Batch[];
   imageFile(path:string, detail?: Detail): Count;
   imageBytes(data:Uint8Array, detail?: Detail): Count;
   wavBytes(data:Uint8Array, direction: AudioDirection): Count;
   pdfBytes(data:Uint8Array): PdfCount;
   count(request: {op:'chat';request:ChatRequest | Record<string, unknown>}): Count;
   count(request: {op:'cost';usage:Usage;prices?:PriceSheet | null}): CostEstimate;
-  count(request: {op:'check_context';input_tokens:number;reserved_output:number;limits?:Limits | null}): ContextCheck;
-  count(request: {op:'plan_batch';tokens:number[];planner:Planner;order:Order}): Batch[];
+  count(request: {op:'check_context';input_tokens:number;reserved_output?:number;limits?:Limits | null}): ContextCheck;
+  count(request: {op:'plan_batch';tokens:number[];planner:Planner;order?:Order}): Batch[];
   constructor(model: string, options?: {library?: string; cache?: string | null; exactText?: boolean});
   text(text: string, calibration?: Calibration | null): Count;
   userMessage(text: string, calibration?: Calibration | null): Count;
