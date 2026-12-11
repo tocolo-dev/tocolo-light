@@ -266,7 +266,7 @@ fn parse_protobuf_duration_ms(v: &Value) -> Result<u64, Error> {
         return Err(Error::Invalid(format!("invalid Gemini duration {raw:?}")));
     }
     let ms = (secs * 1000.0).round();
-    if !ms.is_finite() || ms > u64::MAX as f64 {
+    if !ms.is_finite() || ms >= u64::MAX as f64 {
         return Err(Error::Invalid(
             "Gemini videoMetadata duration exceeds u64".into(),
         ));
@@ -274,9 +274,18 @@ fn parse_protobuf_duration_ms(v: &Value) -> Result<u64, Error> {
     Ok(ms as u64)
 }
 
-fn decode_inline_blob(blob: &Blob, video_metadata: Option<&Value>) -> Result<ContentPart, Error> {
+fn decode_inline_blob(
+    blob: &Blob,
+    video_metadata: Option<&Value>,
+    warnings: &mut Vec<String>,
+) -> Result<ContentPart, Error> {
     let bytes = decode_base64_relaxed(&blob.data)?;
     let mime = strip_mime_params(&blob.mime_type);
+    if !mime.starts_with("video/") && video_metadata.is_some_and(|v| !v.is_null()) {
+        warnings.push(
+            "Gemini videoMetadata was provided without video inlineData and was ignored".into(),
+        );
+    }
     if mime.starts_with("image/") {
         Ok(ContentPart::ImageBytes {
             data: bytes,
@@ -311,7 +320,12 @@ fn decode_inline_blob(blob: &Blob, video_metadata: Option<&Value>) -> Result<Con
             let duration_ms = end_ms.checked_sub(start_ms).ok_or_else(|| {
                 Error::Invalid("Gemini videoMetadata endOffset must be >= startOffset".into())
             })?;
-            let fps = meta.get("fps").and_then(Value::as_f64);
+            let fps = match meta.get("fps") {
+                None | Some(Value::Null) => None,
+                Some(v) => Some(v.as_f64().ok_or_else(|| {
+                    Error::Invalid("Gemini videoMetadata fps must be a number".into())
+                })?),
+            };
             return Ok(ContentPart::Video {
                 duration_ms,
                 fps,
@@ -342,8 +356,12 @@ impl GeminiRequest {
             parts: Vec<ContentPart>,
             calls: Vec<ToolCall>,
             reasoning: Option<String>,
+            tool_call_id: Option<String>,
         }
-        let convert_content = |content: &Content| -> Result<ConvertedContent, Error> {
+        let mut ignored_warnings = Vec::new();
+        let convert_content = |content: &Content,
+                               warnings: &mut Vec<String>|
+         -> Result<ConvertedContent, Error> {
             if content
                 .role
                 .as_deref()
@@ -354,19 +372,16 @@ impl GeminiRequest {
             let mut parts = Vec::new();
             let mut calls = Vec::new();
             let mut reasoning: Option<String> = None;
+            let mut tool_call_id: Option<String> = None;
             for part in &content.parts {
                 let mut recognized = false;
                 let is_thought = part.thought == Some(true);
                 if let Some(s) = part.text.as_deref() {
-                    if is_thought {
-                        match &mut reasoning {
-                            Some(buf) => {
-                                buf.push('\n');
-                                buf.push_str(s);
-                            }
-                            None => reasoning = Some(s.to_owned()),
-                        }
+                    if is_thought && reasoning.is_none() {
+                        reasoning = Some(s.to_owned());
                     } else {
+                        // Keep additional thought parts separate so token counts match
+                        // `gemini_request_detailed` without synthetic newline joins.
                         parts.push(ContentPart::Text { text: s.to_owned() });
                     }
                     recognized = true;
@@ -380,6 +395,9 @@ impl GeminiRequest {
                     recognized = true;
                 }
                 if let Some(r) = &part.function_response {
+                    if tool_call_id.is_none() {
+                        tool_call_id = Some(r.name.clone());
+                    }
                     let mut strs = vec![r.name.as_str()];
                     object_strings(r.response.iter(), &mut strs);
                     for s in strs {
@@ -388,7 +406,11 @@ impl GeminiRequest {
                     recognized = true;
                 }
                 if let Some(blob) = &part.inline_data {
-                    parts.push(decode_inline_blob(blob, part.video_metadata.as_ref())?);
+                    parts.push(decode_inline_blob(
+                        blob,
+                        part.video_metadata.as_ref(),
+                        warnings,
+                    )?);
                     recognized = true;
                 }
                 if part.file_data.is_some() {
@@ -402,15 +424,16 @@ impl GeminiRequest {
                 }
                 if !recognized {
                     return Err(Error::Invalid(
-                        "Gemini part must contain text, functionCall, functionResponse, or inlineData"
-                            .into(),
-                    ));
+                            "Gemini part must contain text, functionCall, functionResponse, or inlineData"
+                                .into(),
+                        ));
                 }
             }
             Ok(ConvertedContent {
                 parts,
                 calls,
                 reasoning,
+                tool_call_id,
             })
         };
 
@@ -420,15 +443,24 @@ impl GeminiRequest {
                     mut parts,
                     calls,
                     reasoning,
-                } = convert_content(sys)?;
+                    ..
+                } = convert_content(sys, &mut ignored_warnings)?;
                 if let Some(r) = reasoning {
                     parts.push(ContentPart::Text { text: r });
                 }
                 for call in calls {
                     parts.push(ContentPart::Text { text: call.name });
-                    parts.push(ContentPart::Text {
-                        text: call.arguments,
-                    });
+                    if let Ok(val) = serde_json::from_str::<Value>(&call.arguments) {
+                        let mut strs = Vec::new();
+                        value_strings(&val, &mut strs);
+                        for s in strs {
+                            parts.push(ContentPart::Text { text: s.to_owned() });
+                        }
+                    } else {
+                        parts.push(ContentPart::Text {
+                            text: call.arguments,
+                        });
+                    }
                 }
                 Some(parts)
             }
@@ -447,13 +479,14 @@ impl GeminiRequest {
                 parts,
                 calls,
                 reasoning,
-            } = convert_content(content)?;
+                tool_call_id,
+            } = convert_content(content, &mut ignored_warnings)?;
             messages.push(Message {
                 role,
                 name: None,
                 content: parts,
                 tool_calls: calls,
-                tool_call_id: None,
+                tool_call_id,
                 reasoning_content: reasoning,
             });
         }
@@ -488,11 +521,20 @@ impl GeminiRequest {
             });
         }
         let response_format = self.generation_config.as_ref().and_then(|g| {
-            g.response_json_schema.clone().or_else(|| {
-                g.response_schema
-                    .as_ref()
-                    .and_then(|s| serde_json::to_value(s).ok())
-            })
+            let mut schemas = Vec::new();
+            if let Some(s) = &g.response_schema
+                && let Ok(v) = serde_json::to_value(s)
+            {
+                schemas.push(v);
+            }
+            if let Some(v) = &g.response_json_schema {
+                schemas.push(v.clone());
+            }
+            match schemas.len() {
+                0 => None,
+                1 => schemas.into_iter().next(),
+                _ => Some(serde_json::json!({ "allOf": schemas })),
+            }
         });
         Ok(Request {
             system,
@@ -532,8 +574,14 @@ pub(crate) fn count_canonical(counter: &Counter, request: &Request) -> Result<Re
         }
     }
     for msg in &request.messages {
+        let is_tool_response = msg.role == Role::Tool || msg.tool_call_id.is_some();
         for part in &msg.content {
-            count_part(counter, part, &mut breakdown, &mut warnings)?;
+            match part {
+                ContentPart::Text { text } if is_tool_response => {
+                    add_tokens(&mut breakdown.tools, counter.text_tokens(text)?)?;
+                }
+                _ => count_part(counter, part, &mut breakdown, &mut warnings)?,
+            }
         }
         for call in &msg.tool_calls {
             breakdown.tools = breakdown
@@ -651,7 +699,7 @@ impl Counter {
                     recognized = true;
                 }
                 if let Some(blob) = &part.inline_data {
-                    let cp = decode_inline_blob(blob, part.video_metadata.as_ref())?;
+                    let cp = decode_inline_blob(blob, part.video_metadata.as_ref(), &mut warnings)?;
                     count_part(self, &cp, &mut breakdown, &mut warnings)?;
                     recognized = true;
                 } else if part.video_metadata.as_ref().is_some_and(|v| !v.is_null()) {

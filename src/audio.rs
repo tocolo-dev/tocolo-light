@@ -485,6 +485,17 @@ impl Counter {
         self.audio(frames, sample_rate, direction)
     }
 
+    fn audio_method(&self, direction: AudioDirection) -> Result<AudioMethod, Error> {
+        self.model
+            .audio
+            .as_ref()
+            .and_then(|rules| match direction {
+                AudioDirection::Input => rules.input,
+                AudioDirection::Output => rules.output,
+            })
+            .ok_or_else(|| Error::Unsupported(format!("{direction} audio for {}", self.model.id)))
+    }
+
     /// Inspect encoded audio bytes (WAV, FLAC, OGG/Opus, or MP3) from headers without
     /// decoding PCM samples.
     pub fn audio_bytes(
@@ -493,6 +504,7 @@ impl Counter {
         direction: AudioDirection,
         allow_resample: bool,
     ) -> Result<Count, Error> {
+        self.audio_method(direction)?;
         if bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WAVE" {
             #[cfg(feature = "wav")]
             {
@@ -560,6 +572,7 @@ impl Counter {
         direction: AudioDirection,
         allow_resample: bool,
     ) -> Result<Count, Error> {
+        self.audio_method(direction)?;
         let mut file = std::fs::File::open(path)?;
         let size = file.metadata()?.len();
         let mut magic = [0u8; 12];
@@ -690,6 +703,7 @@ impl Counter {
         path: impl AsRef<Path>,
         direction: AudioDirection,
     ) -> Result<Count, Error> {
+        self.audio_method(direction)?;
         let file = std::fs::File::open(path)?;
         let size = file.metadata()?.len();
         self.wav_reader(std::io::BufReader::new(file), size, direction)
@@ -698,6 +712,7 @@ impl Counter {
     /// Count a PCM or IEEE-float WAVE clip directly from encoded bytes in memory.
     #[cfg(feature = "wav")]
     pub fn wav_bytes(&self, bytes: &[u8], direction: AudioDirection) -> Result<Count, Error> {
+        self.audio_method(direction)?;
         self.wav_reader(std::io::Cursor::new(bytes), bytes.len() as u64, direction)
     }
 
@@ -1023,10 +1038,10 @@ fn probe_ogg_opus(bytes: &[u8]) -> Result<Option<(u64, u32, u16)>, Error> {
         return Err(Error::Invalid("truncated OGG segment table".into()));
     }
     let page0_body_len: usize = bytes[27..payload_start].iter().map(|&b| b as usize).sum();
-    if page0_body_len < 19
-        || bytes.len() < payload_start + page0_body_len
-        || &bytes[payload_start..payload_start + 8] != b"OpusHead"
-    {
+    if bytes.len() < payload_start + page0_body_len {
+        return Err(Error::Invalid("truncated OGG page payload".into()));
+    }
+    if page0_body_len < 19 || &bytes[payload_start..payload_start + 8] != b"OpusHead" {
         return Err(Error::Unsupported(
             "only Opus streams inside OGG containers are supported".into(),
         ));
@@ -1493,18 +1508,17 @@ fn probe_mp3_reader(
     if size < 4 {
         return Ok(None);
     }
+    reader.seek(SeekFrom::Start(0))?;
+    let mut magic3 = [0u8; 3];
+    reader.read_exact(&mut magic3)?;
+    if magic3 == [0xff, 0xd8, 0xff] {
+        return Ok(None);
+    }
     let mut offset = 0u64;
-    let mut checked_jpeg = false;
     while size.saturating_sub(offset) >= 10 {
         reader.seek(SeekFrom::Start(offset))?;
         let mut hdr = [0u8; 10];
         reader.read_exact(&mut hdr)?;
-        if !checked_jpeg {
-            checked_jpeg = true;
-            if hdr[..3] == [0xff, 0xd8, 0xff] {
-                return Ok(None);
-            }
-        }
         if &hdr[..3] != b"ID3" {
             break;
         }

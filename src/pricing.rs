@@ -203,6 +203,15 @@ impl PriceSheet {
             self.source = overlay.source;
         }
         for (k, v) in overlay.models {
+            if let Some((canon, false)) = crate::catalog::resolve_model(&k) {
+                self.models.retain(|existing, _| {
+                    existing == &k
+                        || !matches!(
+                            crate::catalog::resolve_model(existing),
+                            Some((em, false)) if em.id == canon.id
+                        )
+                });
+            }
             self.models.insert(k, v);
         }
     }
@@ -217,9 +226,11 @@ impl PriceSheet {
             .or_else(|| {
                 let canon_id = canonical?.id.as_str();
                 self.models.iter().find_map(|(k, rates)| {
-                    crate::model(k)
-                        .is_some_and(|km| km.id == canon_id)
-                        .then_some(rates)
+                    matches!(
+                        crate::catalog::resolve_model(k),
+                        Some((km, false)) if km.id == canon_id
+                    )
+                    .then_some(rates)
                 })
             })
             .ok_or_else(|| Error::Unsupported(format!("no pricing for {id}")))?;
@@ -281,7 +292,12 @@ impl PriceSheet {
                     merged.reasoning = t.reasoning;
                 }
             }
-            Some(merged)
+            let has_any_override = merged.input.is_some()
+                || merged.output.is_some()
+                || merged.cache_read.is_some()
+                || merged.cache_write.is_some()
+                || merged.reasoning.is_some();
+            has_any_override.then_some(merged)
         };
         let long_tier = active_tier.is_some();
 
@@ -300,8 +316,8 @@ impl PriceSheet {
                 return selected.map(|rate| (rate, false, false, used_long));
             }
             // Standard-context explicit `batch_input`/`batch_output` rates apply only below the
-            // long-context threshold; above the threshold, combine with long-context rates only
-            // when `batch_discount_bps` is configured.
+            // active long-context threshold; above an active long-context tier, combine with
+            // long-context rates only when `batch_discount_bps` is configured.
             if !long_tier && let Some(b) = explicit_batch {
                 return Some((b, false, true, false));
             }

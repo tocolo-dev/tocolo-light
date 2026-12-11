@@ -62,6 +62,9 @@ fn plain_text_only(parts: &[crate::request::ContentPart]) -> Option<String> {
 }
 
 pub(crate) fn uses_open_weight_template(counter: &Counter) -> bool {
+    if !counter.model().single_user {
+        return false;
+    }
     let Some(repo) = counter.model().artifact.as_deref() else {
         return false;
     };
@@ -77,8 +80,65 @@ pub(crate) fn uses_open_weight_template(counter: &Counter) -> bool {
             | TemplateStyle::MistralTekken
             | TemplateStyle::KimiK2
             | TemplateStyle::KimiK3
+            | TemplateStyle::Gemma4
             | TemplateStyle::LfmChat
-    ) || (matches!(template.style, TemplateStyle::Gemma4) && counter.model().single_user)
+    )
+}
+
+pub(crate) fn count_open_weight_tool_call(
+    counter: &Counter,
+    style: TemplateStyle,
+    call: &crate::request::ToolCall,
+) -> Result<u64, Error> {
+    match style {
+        TemplateStyle::Ergo => {
+            let chunk = format!("{}:{}", call.name, call.arguments);
+            counter.text_tokens(&chunk)
+        }
+        TemplateStyle::Qwen => {
+            let chunk = format!(
+                "<tool_call>\n{{\"name\":\"{}\",\"arguments\":{}}}\n</tool_call>",
+                call.name, call.arguments
+            );
+            counter.text_tokens(&chunk)
+        }
+        TemplateStyle::MistralTekken => {
+            let mut n = 3u64;
+            add_tokens(&mut n, counter.text_tokens(&call.name)?)?;
+            add_tokens(&mut n, counter.text_tokens(&call.arguments)?)?;
+            Ok(n)
+        }
+        TemplateStyle::DeepseekV4_1
+        | TemplateStyle::Glm5Flash
+        | TemplateStyle::KimiK2
+        | TemplateStyle::KimiK3 => {
+            let mut n = 4u64;
+            add_tokens(&mut n, counter.text_tokens(&call.name)?)?;
+            add_tokens(&mut n, counter.text_tokens(&call.arguments)?)?;
+            Ok(n)
+        }
+        TemplateStyle::Gemma4 => {
+            let trimmed_args = call.arguments.trim();
+            let args_inner = trimmed_args
+                .strip_prefix('{')
+                .and_then(|s| s.strip_suffix('}'))
+                .unwrap_or(trimmed_args);
+            let chunk = format!("<|call>call:{}{{{}}}<call|>", call.name, args_inner);
+            counter.text_tokens(&chunk)
+        }
+        TemplateStyle::LfmChat => {
+            let chunk = format!(
+                "<|tool_call_start|>[{}({})]<|tool_call_end|>",
+                call.name, call.arguments
+            );
+            counter.text_tokens(&chunk)
+        }
+        _ => {
+            let mut n = counter.text_tokens(&call.name)?;
+            add_tokens(&mut n, counter.text_tokens(&call.arguments)?)?;
+            Ok(n)
+        }
+    }
 }
 
 pub(crate) fn count_open_weight_canonical(
@@ -86,6 +146,9 @@ pub(crate) fn count_open_weight_canonical(
     request: &Request,
     need_text_split: bool,
 ) -> Option<Result<RequestCount, Error>> {
+    if !counter.model().single_user {
+        return None;
+    }
     let repo = counter.model().artifact.as_deref()?;
     let pin = artifact(repo)?;
     let template = pin.user_template.as_ref()?;
@@ -117,7 +180,7 @@ pub(crate) fn count_open_weight_canonical(
         TemplateStyle::KimiK2 | TemplateStyle::KimiK3 => {
             Some(count_kimi(counter, request, template.fixed_tokens))
         }
-        TemplateStyle::Gemma4 if counter.model().single_user => Some(count_gemma4(
+        TemplateStyle::Gemma4 => Some(count_gemma4(
             counter,
             request,
             template.fixed_tokens,
@@ -323,8 +386,10 @@ fn count_ergo(
             &mut warnings,
         )?;
         for call in &msg.tool_calls {
-            let chunk = format!("{}:{}", call.name, call.arguments);
-            add_tokens(&mut breakdown.tools, counter.text_tokens(&chunk)?)?;
+            add_tokens(
+                &mut breakdown.tools,
+                count_open_weight_tool_call(counter, TemplateStyle::Ergo, call)?,
+            )?;
         }
         rendered.push_str("<ctrl100>");
     }
@@ -423,11 +488,10 @@ fn count_chatml_family(
             &mut warnings,
         )?;
         for call in &msg.tool_calls {
-            let chunk = format!(
-                "<tool_call>\n{{\"name\":\"{}\",\"arguments\":{}}}\n</tool_call>",
-                call.name, call.arguments
-            );
-            add_tokens(&mut breakdown.tools, counter.text_tokens(&chunk)?)?;
+            add_tokens(
+                &mut breakdown.tools,
+                count_open_weight_tool_call(counter, TemplateStyle::Qwen, call)?,
+            )?;
         }
         rendered.push_str("<|im_end|>\n");
     }
@@ -772,12 +836,16 @@ fn count_gemma4(
             sys,
             &mut sys_text,
             &mut raw_text,
-            need_text_split,
+            false,
             &mut breakdown,
             &mut warnings,
         )?;
+        let trimmed = sys_text.trim_matches(trim);
+        if need_text_split && !trimmed.is_empty() {
+            add_tokens(&mut raw_text, counter.text_tokens(trimmed)?)?;
+        }
         rendered.push_str("<|turn>system\n");
-        rendered.push_str(sys_text.trim_matches(trim));
+        rendered.push_str(trimmed);
         rendered.push_str("<turn|>\n");
     }
 
@@ -807,27 +875,31 @@ fn count_gemma4(
             &msg.content,
             &mut msg_text,
             &mut raw_text,
-            need_text_split,
+            false,
             &mut breakdown,
             &mut warnings,
         )?;
-        if msg.role == Role::Tool {
+        let emitted = if msg.role == Role::Tool {
             rendered.push_str("<|tool_response>");
             rendered.push_str(&msg_text);
             rendered.push_str("<tool_response|>");
+            msg_text.as_str()
         } else if msg.role == Role::Assistant {
             rendered.push_str(&msg_text);
+            msg_text.as_str()
         } else {
-            rendered.push_str(msg_text.trim_matches(trim));
+            let trimmed = msg_text.trim_matches(trim);
+            rendered.push_str(trimmed);
+            trimmed
+        };
+        if need_text_split && !emitted.is_empty() {
+            add_tokens(&mut raw_text, counter.text_tokens(emitted)?)?;
         }
         for call in &msg.tool_calls {
-            let trimmed_args = call.arguments.trim();
-            let args_inner = trimmed_args
-                .strip_prefix('{')
-                .and_then(|s| s.strip_suffix('}'))
-                .unwrap_or(trimmed_args);
-            let chunk = format!("<|call>call:{}{{{}}}<call|>", call.name, args_inner);
-            add_tokens(&mut breakdown.tools, counter.text_tokens(&chunk)?)?;
+            add_tokens(
+                &mut breakdown.tools,
+                count_open_weight_tool_call(counter, TemplateStyle::Gemma4, call)?,
+            )?;
         }
         rendered.push_str("<turn|>\n");
     }
@@ -911,11 +983,10 @@ fn count_lfm_chat(
             &mut warnings,
         )?;
         for call in &msg.tool_calls {
-            let chunk = format!(
-                "<|tool_call_start|>[{}({})]<|tool_call_end|>",
-                call.name, call.arguments
-            );
-            add_tokens(&mut breakdown.tools, counter.text_tokens(&chunk)?)?;
+            add_tokens(
+                &mut breakdown.tools,
+                count_open_weight_tool_call(counter, TemplateStyle::LfmChat, call)?,
+            )?;
         }
         rendered.push_str("<|im_end|>\n");
     }

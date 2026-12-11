@@ -203,7 +203,7 @@ impl Default for ResponsesInput {
 
 /// Output payload of a [`ResponsesItem::FunctionCallOutput`].
 #[non_exhaustive]
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(untagged)]
 pub enum ResponsesToolOutput {
     /// Serialized tool output text.
@@ -212,6 +212,50 @@ pub enum ResponsesToolOutput {
     Parts(Vec<ResponsesPart>),
     /// Arbitrary structured JSON output value.
     Json(Value),
+}
+
+impl<'de> Deserialize<'de> for ResponsesToolOutput {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let value = Value::deserialize(deserializer)?;
+        match value {
+            Value::String(s) => Ok(Self::Text(s)),
+            Value::Array(arr) => {
+                // If any element carries a known `ResponsesPart` tag, deserialize strictly as
+                // typed parts so malformed multimodal payloads error instead of falling through
+                // to raw JSON/base64 text tokenization.
+                let looks_like_parts = !arr.is_empty()
+                    && arr.iter().any(|el| {
+                        el.as_object()
+                            .and_then(|o| o.get("type"))
+                            .and_then(Value::as_str)
+                            .is_some_and(|t| {
+                                matches!(
+                                    t,
+                                    "input_text"
+                                        | "output_text"
+                                        | "refusal"
+                                        | "input_image"
+                                        | "input_file"
+                                )
+                            })
+                    });
+                if looks_like_parts {
+                    serde_json::from_value::<Vec<ResponsesPart>>(Value::Array(arr))
+                        .map(Self::Parts)
+                        .map_err(serde::de::Error::custom)
+                } else {
+                    match serde_json::from_value::<Vec<ResponsesPart>>(Value::Array(arr.clone())) {
+                        Ok(parts) => Ok(Self::Parts(parts)),
+                        Err(_) => Ok(Self::Json(Value::Array(arr))),
+                    }
+                }
+            }
+            other => Ok(Self::Json(other)),
+        }
+    }
 }
 
 /// One item in [`ResponsesInput::Items`].
@@ -291,11 +335,14 @@ pub enum ResponsesPart {
     },
     /// Inline base64 file part (PDF, text, image, or audio).
     InputFile {
-        /// Base64 `data:` URI or raw base64 PDF payload.
+        /// Base64 `data:` URI or raw base64 document payload.
         file_data: Option<String>,
         /// Optional remote file URL (unsupported offline).
         #[serde(default)]
         file_url: Option<String>,
+        /// Optional original filename used as a format hint for raw base64 payloads.
+        #[serde(default)]
+        filename: Option<String>,
     },
 }
 
@@ -317,7 +364,11 @@ fn parse_role(role: &str) -> Result<Role, Error> {
     }
 }
 
-fn decode_inline_file(file_data: Option<&str>, label: &str) -> Result<ContentPart, Error> {
+fn decode_inline_file(
+    file_data: Option<&str>,
+    filename: Option<&str>,
+    label: &str,
+) -> Result<ContentPart, Error> {
     let raw = file_data
         .ok_or_else(|| Error::Unsupported(format!("{label} requires inline file_data offline")))?;
     let trimmed = raw.trim();
@@ -361,6 +412,68 @@ fn decode_inline_file(file_data: Option<&str>, label: &str) -> Result<ContentPar
         ))),
         None => {
             let b = decode_base64_relaxed(trimmed)?;
+            let ext = filename
+                .and_then(|name| name.rsplit_once('.'))
+                .map(|(_, e)| e.to_ascii_lowercase());
+            if b.starts_with(b"%PDF-") || ext.as_deref() == Some("pdf") {
+                return Ok(ContentPart::PdfBytes { data: b });
+            }
+            let is_image_magic = b.starts_with(b"\x89PNG\r\n\x1a\n")
+                || b.starts_with(&[0xff, 0xd8, 0xff])
+                || b.starts_with(b"GIF87a")
+                || b.starts_with(b"GIF89a")
+                || (b.len() >= 12 && &b[..4] == b"RIFF" && &b[8..12] == b"WEBP");
+            if is_image_magic
+                || matches!(
+                    ext.as_deref(),
+                    Some("png" | "jpg" | "jpeg" | "gif" | "webp")
+                )
+            {
+                return Ok(ContentPart::ImageBytes {
+                    data: b,
+                    detail: Detail::Auto,
+                });
+            }
+            let is_audio_magic = (b.len() >= 12 && &b[..4] == b"RIFF" && &b[8..12] == b"WAVE")
+                || b.starts_with(b"fLaC")
+                || b.starts_with(b"OggS")
+                || b.starts_with(b"ID3");
+            if is_audio_magic
+                || matches!(
+                    ext.as_deref(),
+                    Some("wav" | "mp3" | "flac" | "ogg" | "opus")
+                )
+            {
+                return Ok(ContentPart::AudioBytes { data: b });
+            }
+            if matches!(
+                ext.as_deref(),
+                Some(
+                    "txt"
+                        | "md"
+                        | "csv"
+                        | "json"
+                        | "xml"
+                        | "html"
+                        | "htm"
+                        | "yaml"
+                        | "yml"
+                        | "toml"
+                        | "py"
+                        | "rs"
+                        | "js"
+                        | "ts"
+                )
+            ) {
+                let text = String::from_utf8(b)
+                    .map_err(|e| Error::Invalid(format!("non-UTF-8 text file_data: {e}")))?;
+                return Ok(ContentPart::Text { text });
+            }
+            if let Some(other_ext) = ext {
+                return Err(Error::Unsupported(format!(
+                    "unsupported inline file extension .{other_ext}"
+                )));
+            }
             Ok(ContentPart::PdfBytes { data: b })
         }
     }
@@ -420,6 +533,7 @@ fn chat_to_canonical(request: &ChatRequest) -> Result<Request, Error> {
                         ChatPart::File { file } => {
                             content.push(decode_inline_file(
                                 file.file_data.as_deref(),
+                                file.filename.as_deref(),
                                 "chat file part",
                             )?);
                         }
@@ -746,6 +860,7 @@ fn convert_responses_parts(ps: &[ResponsesPart]) -> Result<Vec<ContentPart>, Err
             ResponsesPart::InputFile {
                 file_data,
                 file_url,
+                filename,
             } => {
                 if file_data.is_none() && file_url.is_some() {
                     return Err(Error::Unsupported(
@@ -753,7 +868,11 @@ fn convert_responses_parts(ps: &[ResponsesPart]) -> Result<Vec<ContentPart>, Err
                             .into(),
                     ));
                 }
-                parts.push(decode_inline_file(file_data.as_deref(), "input_file")?);
+                parts.push(decode_inline_file(
+                    file_data.as_deref(),
+                    filename.as_deref(),
+                    "input_file",
+                )?);
             }
         }
     }
@@ -937,7 +1056,21 @@ impl Counter {
                 self.model.backend,
                 Backend::O200kBase | Backend::Cl100kBase | Backend::MeasuredO200k
             );
-        // Single plain-string input with no instructions/tools/schema delegates to measured user_message when available.
+        // Single plain-user input (either `Text` or a single-user `Items` turn) with no
+        // instructions/tools/schema delegates to measured user_message when available.
+        let single_user_text = match &request.input {
+            ResponsesInput::Text(text) => Some(text.as_str()),
+            ResponsesInput::Items(items) => match items.as_slice() {
+                [ResponsesItem::Message { role, content }] if role == "user" => match content {
+                    ResponsesContent::Text(text) => Some(text.as_str()),
+                    ResponsesContent::Parts(parts) => match parts.as_slice() {
+                        [ResponsesPart::InputText { text }] => Some(text.as_str()),
+                        _ => None,
+                    },
+                },
+                _ => None,
+            },
+        };
         if is_openai_family
             && request.instructions.is_none()
             && request.tools.is_empty()
@@ -946,7 +1079,7 @@ impl Counter {
                 .as_ref()
                 .and_then(|t| t.format.as_ref())
                 .is_none()
-            && let ResponsesInput::Text(text) = &request.input
+            && let Some(text) = single_user_text
             && self.model.single_user
             && let Ok(single) = crate::request::single_user_request_count(self, text)
         {

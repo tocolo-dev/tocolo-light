@@ -80,15 +80,16 @@ fn clamp_breakdown(bd: &mut CountBreakdown, limit: u64) {
         return;
     }
     let mut rem = limit;
+    // Preserve audio tokens first so mixed text+audio pro-rata cost attribution stays accurate.
     for field in [
+        &mut bd.audio,
+        &mut bd.images,
+        &mut bd.pdf,
+        &mut bd.video,
         &mut bd.text,
         &mut bd.framing,
         &mut bd.tools,
         &mut bd.response_format,
-        &mut bd.images,
-        &mut bd.audio,
-        &mut bd.pdf,
-        &mut bd.video,
     ] {
         let keep = (*field).min(rem);
         *field = keep;
@@ -115,7 +116,7 @@ impl Counter {
     ) -> Result<RequestProfile, Error> {
         let count = self.count_request(request)?;
         let context = self.check_context(count.total, 0)?;
-        let estimated_cost = if count.breakdown.audio > 0 {
+        let cost_res = if count.breakdown.audio > 0 {
             self.estimate_cost(
                 &Usage {
                     input: count.total.saturating_sub(count.breakdown.audio),
@@ -137,7 +138,6 @@ impl Counter {
                     Err(e)
                 }
             })
-            .ok()
         } else {
             self.estimate_cost(
                 &Usage {
@@ -146,7 +146,11 @@ impl Counter {
                 },
                 prices,
             )
-            .ok()
+        };
+        let estimated_cost = match cost_res {
+            Ok(est) => Some(est),
+            Err(Error::Unsupported(_)) => None,
+            Err(e) => return Err(e),
         };
         let total_trillionths = estimated_cost
             .as_ref()
@@ -201,22 +205,37 @@ impl Counter {
             .and_then(crate::artifact)
             .and_then(|pin| pin.user_template.as_ref())
             .map(|t| t.style);
-        let is_claude = self.model.backend == crate::Backend::Claude;
-        let is_gemini = self.model.provider == "google";
-        let is_mistral = matches!(
-            template_style,
-            Some(crate::request::TemplateStyle::MistralTekken)
-        );
         let uses_ow_template = crate::request::templates::uses_open_weight_template(self);
+        let is_claude = self.model.backend == crate::Backend::Claude;
+        let is_gemini = self.model.provider == "google" && !uses_ow_template;
+        let is_mistral = uses_ow_template
+            && matches!(
+                template_style,
+                Some(crate::request::TemplateStyle::MistralTekken)
+            );
+        let is_gemma4_template = uses_ow_template
+            && matches!(template_style, Some(crate::request::TemplateStyle::Gemma4));
+        let is_openai = !is_claude
+            && !uses_ow_template
+            && !is_gemini
+            && (self.model.provider == "openai"
+                || matches!(
+                    self.model.backend,
+                    crate::Backend::O200kBase
+                        | crate::Backend::Cl100kBase
+                        | crate::Backend::MeasuredO200k
+                ));
         let counts_msg_name = !is_claude && !is_gemini && !uses_ow_template;
-        let assistant_only_reasoning = matches!(
-            template_style,
-            Some(
-                crate::request::TemplateStyle::Ergo
-                    | crate::request::TemplateStyle::Gemma4
-                    | crate::request::TemplateStyle::LfmChat
-            )
-        );
+        let assistant_only_reasoning = uses_ow_template
+            && matches!(
+                template_style,
+                Some(
+                    crate::request::TemplateStyle::Ergo
+                        | crate::request::TemplateStyle::Gemma4
+                        | crate::request::TemplateStyle::LfmChat
+                )
+            );
+        let gemma_trim = |c: char| c.is_whitespace() || matches!(c, '\u{1c}'..='\u{1f}');
 
         let mut sections = Vec::with_capacity(request.messages.len() + request.tools.len() + 4);
         let mut scratch_warnings = Vec::new();
@@ -224,8 +243,32 @@ impl Counter {
 
         if let Some(system) = &request.system {
             let mut bd = CountBreakdown::default();
-            for part in system {
-                count_part(self, part, &mut bd, &mut scratch_warnings)?;
+            if is_gemma4_template {
+                let mut combined = String::new();
+                let mut prev_non_text = false;
+                for part in system {
+                    match part {
+                        crate::request::ContentPart::Text { text } => {
+                            if prev_non_text && !combined.is_empty() && !text.is_empty() {
+                                combined.push(' ');
+                            }
+                            combined.push_str(text);
+                            prev_non_text = false;
+                        }
+                        other => {
+                            count_part(self, other, &mut bd, &mut scratch_warnings)?;
+                            prev_non_text = true;
+                        }
+                    }
+                }
+                let trimmed = combined.trim_matches(gemma_trim);
+                if !trimmed.is_empty() {
+                    bd.text = bd.text.saturating_add(self.text_tokens(trimmed)?);
+                }
+            } else {
+                for part in system {
+                    count_part(self, part, &mut bd, &mut scratch_warnings)?;
+                }
             }
             let raw_tokens = bd.total();
             let tokens = raw_tokens.min(count.total.saturating_sub(attributed_total));
@@ -260,8 +303,39 @@ impl Counter {
                         .saturating_add(self.text_tokens(id)?);
                 }
             }
-            for part in &msg.content {
-                count_part(self, part, &mut bd, &mut scratch_warnings)?;
+            let gemini_tool_response =
+                is_gemini && (msg.role == Role::Tool || msg.tool_call_id.is_some());
+            if is_gemma4_template && !matches!(msg.role, Role::Assistant | Role::Tool) {
+                let mut combined = String::new();
+                let mut prev_non_text = false;
+                for part in &msg.content {
+                    match part {
+                        crate::request::ContentPart::Text { text } => {
+                            if prev_non_text && !combined.is_empty() && !text.is_empty() {
+                                combined.push(' ');
+                            }
+                            combined.push_str(text);
+                            prev_non_text = false;
+                        }
+                        other => {
+                            count_part(self, other, &mut bd, &mut scratch_warnings)?;
+                            prev_non_text = true;
+                        }
+                    }
+                }
+                let trimmed = combined.trim_matches(gemma_trim);
+                if !trimmed.is_empty() {
+                    bd.text = bd.text.saturating_add(self.text_tokens(trimmed)?);
+                }
+            } else {
+                for part in &msg.content {
+                    match part {
+                        crate::request::ContentPart::Text { text } if gemini_tool_response => {
+                            bd.tools = bd.tools.saturating_add(self.text_tokens(text)?);
+                        }
+                        _ => count_part(self, part, &mut bd, &mut scratch_warnings)?,
+                    }
+                }
             }
             if let Some(reasoning) = &msg.reasoning_content
                 && !reasoning.is_empty()
@@ -276,10 +350,9 @@ impl Counter {
                     12u64
                         .saturating_add(self.text_tokens(&call.name)?)
                         .saturating_add(self.text_tokens(&call.arguments)?)
-                } else if is_mistral {
-                    3u64.saturating_add(self.text_tokens(&call.name)?)
-                        .saturating_add(self.text_tokens(&call.arguments)?)
-                } else if counts_msg_name {
+                } else if uses_ow_template && let Some(style) = template_style {
+                    crate::request::templates::count_open_weight_tool_call(self, style, call)?
+                } else if is_openai {
                     let mut n = 4u64
                         .saturating_add(self.text_tokens(&call.name)?)
                         .saturating_add(self.text_tokens(&call.arguments)?);
@@ -288,7 +361,7 @@ impl Counter {
                     }
                     n
                 } else {
-                    self.text_tokens(&call.name)?
+                    4u64.saturating_add(self.text_tokens(&call.name)?)
                         .saturating_add(self.text_tokens(&call.arguments)?)
                 };
                 bd.tools = bd.tools.saturating_add(ct);

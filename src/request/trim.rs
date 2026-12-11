@@ -299,7 +299,42 @@ impl Counter {
                     (!matches!(m.role, Role::System | Role::Developer)).then_some(mi)
                 })
                 .collect();
-            for msg_idx in target_msgs {
+            let cleanup_emptied_parts =
+                |cand: &mut Request, mut count: RequestCount| -> RequestCount {
+                    for &mi in &target_msgs {
+                        let msg = &cand.messages[mi];
+                        let has_empty = msg
+                            .content
+                            .iter()
+                            .any(|p| matches!(p, ContentPart::Text { text } if text.is_empty()));
+                        let has_other =
+                            msg.content.iter().any(
+                                |p| !matches!(p, ContentPart::Text { text } if text.is_empty()),
+                            ) || !msg.tool_calls.is_empty()
+                                || msg
+                                    .reasoning_content
+                                    .as_deref()
+                                    .is_some_and(|r| !r.is_empty())
+                                || msg.role == Role::Tool
+                                || msg.tool_call_id.is_some();
+                        if has_empty && has_other {
+                            let before_retain = cand.messages[mi].content.clone();
+                            cand.messages[mi].content.retain(
+                                |p| !matches!(p, ContentPart::Text { text } if text.is_empty()),
+                            );
+                            match self.count_request(cand) {
+                                Ok(recounted) if recounted.total <= input_budget => {
+                                    count = recounted;
+                                }
+                                _ => {
+                                    cand.messages[mi].content = before_retain;
+                                }
+                            }
+                        }
+                    }
+                    count
+                };
+            for &msg_idx in &target_msgs {
                 let mut part_idx = cand.messages[msg_idx].content.len();
                 while part_idx > 0 {
                     part_idx -= 1;
@@ -307,6 +342,7 @@ impl Counter {
                         ContentPart::Text { text } if !text.is_empty() => text.clone(),
                         _ => continue,
                     };
+                    let prev_count = count.clone();
                     let orig_tokens = self.text_tokens(&original)?;
                     let excess = count.total.saturating_sub(input_budget);
                     let mut target = orig_tokens.saturating_sub(excess);
@@ -321,40 +357,10 @@ impl Counter {
                             Ok(next_count) => {
                                 count = next_count;
                                 if count.total <= input_budget {
-                                    // Drop emptied trailing text parts so multi-part messages never
-                                    // carry API-invalid empty text blocks, and recount so `count`
-                                    // always matches `self.count_request(&cand)`.
-                                    let had_nonempty = cand.messages[msg_idx].content.iter().any(
-                                        |p| !matches!(p, ContentPart::Text { text } if text.is_empty()),
-                                    );
-                                    if had_nonempty {
-                                        let before_retain = cand.messages[msg_idx].content.clone();
-                                        cand.messages[msg_idx].content.retain(|p| {
-                                            !matches!(p, ContentPart::Text { text } if text.is_empty())
-                                        });
-                                        match self.count_request(&cand) {
-                                            Ok(recounted) if recounted.total <= input_budget => {
-                                                return Ok(TrimResult {
-                                                    request: cand,
-                                                    count: recounted,
-                                                    dropped_messages,
-                                                    truncated_last: true,
-                                                });
-                                            }
-                                            Ok(recounted) => {
-                                                part_idx = part_idx
-                                                    .min(cand.messages[msg_idx].content.len());
-                                                count = recounted;
-                                                break;
-                                            }
-                                            Err(_) => {
-                                                cand.messages[msg_idx].content = before_retain;
-                                            }
-                                        }
-                                    }
+                                    let final_count = cleanup_emptied_parts(&mut cand, count);
                                     return Ok(TrimResult {
                                         request: cand,
-                                        count,
+                                        count: final_count,
                                         dropped_messages,
                                         truncated_last: true,
                                     });
@@ -378,6 +384,7 @@ impl Counter {
                                 {
                                     *text = original;
                                 }
+                                count = prev_count;
                                 break;
                             }
                         }
@@ -386,9 +393,11 @@ impl Counter {
                 if let Some(original_reasoning) = cand.messages[msg_idx].reasoning_content.clone()
                     && !original_reasoning.is_empty()
                 {
+                    let prev_count = count.clone();
                     let orig_tokens = self.text_tokens(&original_reasoning)?;
                     let excess = count.total.saturating_sub(input_budget);
                     let mut target = orig_tokens.saturating_sub(excess);
+                    let mut tried_one_after_zero_err = false;
                     loop {
                         let truncated = self.truncate(&original_reasoning, target)?;
                         cand.messages[msg_idx].reasoning_content = if truncated.is_empty() {
@@ -400,21 +409,28 @@ impl Counter {
                             Ok(next_count) => {
                                 count = next_count;
                                 if count.total <= input_budget {
+                                    let final_count = cleanup_emptied_parts(&mut cand, count);
                                     return Ok(TrimResult {
                                         request: cand,
-                                        count,
+                                        count: final_count,
                                         dropped_messages,
                                         truncated_last: true,
                                     });
                                 }
-                                if target == 0 {
+                                if target == 0 || tried_one_after_zero_err {
                                     break;
                                 }
                                 let overshoot = count.total - input_budget;
                                 target = target.saturating_sub(overshoot.max(1));
                             }
                             Err(_) => {
+                                if target == 0 && !tried_one_after_zero_err && orig_tokens > 0 {
+                                    tried_one_after_zero_err = true;
+                                    target = 1;
+                                    continue;
+                                }
                                 cand.messages[msg_idx].reasoning_content = Some(original_reasoning);
+                                count = prev_count;
                                 break;
                             }
                         }

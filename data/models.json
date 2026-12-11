@@ -1052,12 +1052,12 @@
     "id": "codestral-latest",
     "provider": "mistral",
     "task": "generation",
-    "released": "2024-05-29",
+    "released": "2025-07-30",
     "backend": "inferred",
     "artifact": "mistralai/Mistral-Large-3-675B-Instruct-2512",
     "limits": {
       "context_window": 256000,
-      "max_output_tokens": 4096
+      "max_output_tokens": 8192
     }
   },
   {
@@ -4339,7 +4339,7 @@
     "id": "qwen-mt-plus",
     "provider": "alibaba",
     "task": "generation",
-    "released": "2025-01",
+    "released": "2025-01-01",
     "backend": "inferred",
     "artifact": "Qwen/Qwen3-8B",
     "limits": {
@@ -4375,7 +4375,7 @@
     "id": "qwen-plus-character-ja",
     "provider": "alibaba",
     "task": "generation",
-    "released": "2024-01",
+    "released": "2024-01-01",
     "backend": "inferred",
     "artifact": "Qwen/Qwen3-8B",
     "limits": {
@@ -4440,7 +4440,7 @@
     "id": "qwen3-vl-30b-a3b",
     "provider": "alibaba",
     "task": "reasoning",
-    "released": "2025-04",
+    "released": "2025-04-01",
     "backend": "reference",
     "artifact": "Qwen/Qwen3-VL-30B-A3B-Instruct",
     "vision": "qwen_vl28",

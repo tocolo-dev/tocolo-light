@@ -310,6 +310,9 @@ impl Counter {
     pub fn pdf_file(&self, path: impl AsRef<Path>) -> Result<PdfCount, Error> {
         use std::io::Read;
         const MAX_PDF_FILE_BYTES: u64 = 100 * 1024 * 1024;
+        self.model
+            .pdf
+            .ok_or_else(|| Error::Unsupported(format!("native PDF for {}", self.model.id)))?;
         let file = std::fs::File::open(path)?;
         let len = file.metadata()?.len();
         if len > MAX_PDF_FILE_BYTES {

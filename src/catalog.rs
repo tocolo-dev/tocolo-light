@@ -171,7 +171,9 @@ pub(crate) fn observed_user_frame(
 }
 
 pub(crate) fn inference_basis(model: &Model) -> Option<&'static str> {
-    (model.backend == Backend::Inferred).then(|| TEXT_MAPPINGS[model.id.as_str()].basis)
+    (model.backend == Backend::Inferred)
+        .then(|| TEXT_MAPPINGS.get(model.id.as_str()).map(|m| m.basis))
+        .flatten()
 }
 
 static MODELS: LazyLock<Vec<Model>> = LazyLock::new(|| {
@@ -219,23 +221,42 @@ fn resolve_without_snapshot_fallback(id: &str) -> Option<&'static Model> {
         return Some(m);
     }
     // Strip well-known gateway/region routing prefixes (e.g. `openrouter/`, `vertex/`, `bedrock/`, `us.`).
-    let stripped = strip_routing_prefix(id);
-    if stripped != id
-        && let Some(m) = exact_model(stripped).or_else(|| find_case_insensitive(stripped))
-    {
-        return Some(m);
-    }
-    // Check `<provider>/<suffix>` while verifying provider compatibility (so `anthropic/gpt-4o` fails).
-    if let Some((prefix, suffix)) = stripped.split_once('/') {
-        if let Some(m) = find_case_insensitive(suffix)
-            && provider_matches(prefix, &m.provider)
+    let (gateway, stripped) = strip_routing_prefix(id);
+    if stripped != id {
+        // When a gateway prefix was explicitly given, prefer an entry owned by that gateway
+        // before falling back to a gateway-compatible canonical entry (preventing cross-gateway
+        // misrouting like `openrouter/` -> `cloudflare` or `vertex/gpt-4o`).
+        if let Some(gw) = gateway
+            && let Some(m) = MODELS
+                .iter()
+                .find(|m| m.provider == gw && m.id.eq_ignore_ascii_case(stripped))
         {
             return Some(m);
         }
+        if let Some(m) = exact_model(stripped).filter(|m| gateway_allows(gateway, m)) {
+            return Some(m);
+        }
+        if let Some(m) = MODELS
+            .iter()
+            .find(|m| m.id.eq_ignore_ascii_case(stripped) && gateway_allows(gateway, m))
+        {
+            return Some(m);
+        }
+    }
+    // Check `<provider>/<suffix>` while verifying provider compatibility (so `anthropic/gpt-4o` fails).
+    if let Some((prefix, suffix)) = stripped.split_once('/') {
         if let Some(m) = MODELS.iter().find(|m| {
-            m.id.split_once('/')
-                .is_some_and(|(_, tail)| tail.eq_ignore_ascii_case(suffix))
+            m.id.eq_ignore_ascii_case(suffix)
                 && provider_matches(prefix, &m.provider)
+                && gateway_allows(gateway, m)
+        }) {
+            return Some(m);
+        }
+        if let Some(m) = MODELS.iter().find(|m| {
+            m.id.split_once('/').is_some_and(|(head, tail)| {
+                tail.eq_ignore_ascii_case(suffix)
+                    && (provider_matches(prefix, &m.provider) || provider_matches(prefix, head))
+            }) && gateway_allows(gateway, m)
         }) {
             return Some(m);
         }
@@ -243,18 +264,47 @@ fn resolve_without_snapshot_fallback(id: &str) -> Option<&'static Model> {
     None
 }
 
-fn strip_routing_prefix(mut id: &str) -> &str {
-    for prefix in [
-        "openrouter/",
-        "vertex/",
-        "bedrock/",
-        "azure/",
-        "cloudflare/",
+fn gateway_allows(gateway: Option<&'static str>, model: &Model) -> bool {
+    match gateway {
+        None => true,
+        Some("openrouter") => !matches!(model.provider.as_str(), "cloudflare" | "amazon-bedrock"),
+        Some("cloudflare") => !matches!(model.provider.as_str(), "openrouter" | "amazon-bedrock"),
+        Some("vertex") => matches!(
+            model.provider.as_str(),
+            "google"
+                | "anthropic"
+                | "mistral"
+                | "mistralai"
+                | "meta"
+                | "deepseek"
+                | "alibaba"
+                | "moonshotai"
+                | "zai"
+                | "ai21"
+        ),
+        Some("bedrock") => !matches!(model.provider.as_str(), "openrouter" | "cloudflare"),
+        Some("azure") => !matches!(
+            model.provider.as_str(),
+            "openrouter" | "cloudflare" | "amazon-bedrock"
+        ),
+        Some(_) => true,
+    }
+}
+
+fn strip_routing_prefix(mut id: &str) -> (Option<&'static str>, &str) {
+    let mut gateway = None;
+    for (prefix, gw) in [
+        ("openrouter/", "openrouter"),
+        ("vertex/", "vertex"),
+        ("bedrock/", "bedrock"),
+        ("azure/", "azure"),
+        ("cloudflare/", "cloudflare"),
     ] {
         if id.len() > prefix.len()
             && id.as_bytes()[..prefix.len()].eq_ignore_ascii_case(prefix.as_bytes())
         {
             id = &id[prefix.len()..];
+            gateway = Some(gw);
             break;
         }
     }
@@ -270,7 +320,7 @@ fn strip_routing_prefix(mut id: &str) -> &str {
             break;
         }
     }
-    id
+    (gateway, id)
 }
 
 fn provider_matches(prefix: &str, catalog_provider: &str) -> bool {
