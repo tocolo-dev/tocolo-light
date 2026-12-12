@@ -136,12 +136,13 @@ pub fn models_json() -> Result<String, JsError> {
 
 #[wasm_bindgen(js_name = modelInfoJson)]
 pub fn model_info_json(id: &str) -> Result<String, JsError> {
-    let info = crate::model(id).ok_or_else(|| JsError::new(&format!("unknown model: {id}")))?;
+    let (info, capabilities) =
+        crate::model_info(id).ok_or_else(|| JsError::new(&format!("unknown model: {id}")))?;
     let mut val = serde_json::to_value(info).map_err(error)?;
     if let Some(obj) = val.as_object_mut() {
         obj.insert(
             "capabilities".into(),
-            serde_json::to_value(info.capabilities()).map_err(error)?,
+            serde_json::to_value(capabilities).map_err(error)?,
         );
     }
     serde_json::to_string(&val).map_err(error)

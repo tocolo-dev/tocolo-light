@@ -22,6 +22,7 @@ include = [
     "/tests/media.rs",
     "/tests/pricing.rs",
     "/tests/catalog.rs",
+    "/tests/alias_capabilities.rs",
     "/tests/cli.rs",
     "/tests/fuzz_parsers.rs",
     "/tests/fixtures/*_chat.json",

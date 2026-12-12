@@ -644,13 +644,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     };
     let result = match cli.command {
         Command::Info { model } => {
-            let m = lexcount::model(&model).ok_or(lexcount::Error::UnknownModel(model))?;
+            let (m, capabilities) =
+                lexcount::model_info(&model).ok_or(lexcount::Error::UnknownModel(model))?;
             let mut val = serde_json::to_value(m)?;
             if let Some(obj) = val.as_object_mut() {
-                obj.insert(
-                    "capabilities".into(),
-                    serde_json::to_value(m.capabilities())?,
-                );
+                obj.insert("capabilities".into(), serde_json::to_value(capabilities)?);
                 if let Some(repo) = m.artifact.as_deref()
                     && let Some(pin) = lexcount::artifact(repo)
                 {

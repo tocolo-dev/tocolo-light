@@ -19,6 +19,7 @@
   ],
   "capabilities_cases": [
     {"model": "gpt-4o", "quality_with_cache": "exact", "quality_without_cache": "exact", "bundled_pricing": true, "has_limits": true},
+    {"model": "openai/gpt-4o-20990101", "quality_with_cache": "estimate", "quality_without_cache": "estimate", "bundled_pricing": true, "has_limits": true},
     {"model": "qwen3-vl-30b-a3b", "quality_with_cache": "estimate", "vision_revision": "9c4b90e1e4ba969fd3b5378b57d966d725f1b86c"},
     {"model": "openai/whisper-large-v2", "audio_input_unit": "encoder_positions"}
   ],

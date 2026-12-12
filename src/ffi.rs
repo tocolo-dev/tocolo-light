@@ -1095,13 +1095,13 @@ pub extern "C" fn lexcount_v2_artifacts() -> *mut c_char {
 pub unsafe extern "C" fn lexcount_v2_model_info(id: *const c_char) -> *mut c_char {
     json_result(|| {
         let id = unsafe { string(id)? };
-        let m = crate::model(id).ok_or_else(|| Error::UnknownModel(id.into()))?;
+        let (m, capabilities) =
+            crate::model_info(id).ok_or_else(|| Error::UnknownModel(id.into()))?;
         let mut val = serde_json::to_value(m).map_err(|e| Error::Invalid(e.to_string()))?;
         if let Some(obj) = val.as_object_mut() {
             obj.insert(
                 "capabilities".into(),
-                serde_json::to_value(m.capabilities())
-                    .map_err(|e| Error::Invalid(e.to_string()))?,
+                serde_json::to_value(capabilities).map_err(|e| Error::Invalid(e.to_string()))?,
             );
         }
         Ok(val)

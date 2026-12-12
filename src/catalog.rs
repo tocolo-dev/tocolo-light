@@ -364,11 +364,16 @@ pub struct ModelCapabilities {
 }
 
 impl Model {
-    /// Derive inspectable per-operation capabilities, measurement units, and pinned
-    /// artifact/processor provenance directly from the catalog single source of truth.
+    /// Capabilities of this canonical catalog entry. Use [`model_info`] to account
+    /// for an unrecognized dated snapshot falling back to this model.
     #[must_use]
     pub fn capabilities(&self) -> ModelCapabilities {
+        self.capabilities_for_resolution(false)
+    }
+
+    pub(crate) fn capabilities_for_resolution(&self, snapshot_fallback: bool) -> ModelCapabilities {
         let (quality_with_cache, quality_without_cache) = match self.backend {
+            _ if snapshot_fallback => (crate::Quality::Estimate, crate::Quality::Estimate),
             Backend::Cl100kBase | Backend::O200kBase => {
                 (crate::Quality::Exact, crate::Quality::Exact)
             }
@@ -456,9 +461,25 @@ pub fn models() -> &'static [Model] {
 /// Resolve an exact catalog ID, a provider-prefixed ID (including common routing prefixes
 /// like `openrouter/`, `vertex/`, `bedrock/`, `us.`/`eu.`/`apac.`/`global.`), case-insensitive
 /// match, or an unrecognized dated snapshot (`-YYYY-MM-DD` / `-YYYYMMDD`) falling back to its base model.
+/// This returns the canonical entry. Use [`model_info`] for the requested ID's capabilities.
 #[must_use]
 pub fn model(id: &str) -> Option<&'static Model> {
     resolve_model(id).map(|(m, _)| m)
+}
+
+/// Look up the canonical model and the requested ID's capabilities without loading
+/// a tokenizer. If an unrecognized dated snapshot falls back to its base model,
+/// raw-text counts are estimates even when the base tokenizer is cached.
+///
+/// ```
+/// let (model, caps) = lexcount::model_info("gpt-4o-2099-01-01").unwrap();
+/// assert_eq!(model.id, "gpt-4o");
+/// assert_eq!(caps.raw_text.quality_with_cache, lexcount::Quality::Estimate);
+/// ```
+#[must_use]
+pub fn model_info(id: &str) -> Option<(&'static Model, ModelCapabilities)> {
+    let (model, snapshot_fallback) = resolve_model(id)?;
+    Some((model, model.capabilities_for_resolution(snapshot_fallback)))
 }
 
 /// Resolve a model ID and report whether resolution required a dated-snapshot fallback.

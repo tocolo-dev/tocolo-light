@@ -83,7 +83,7 @@ mod pool;
 pub use catalog::{
     Artifact, AudioCapability, AudioDirectionCapability, Backend, Model, ModelCapabilities,
     PdfRule, RawTextCapability, VideoRule, Vision, VisionCapability, VisionGoldenCase, VisionSpec,
-    artifact, artifacts, model, models, vision_spec, vision_specs,
+    artifact, artifacts, model, model_info, models, vision_spec, vision_specs,
 };
 pub use media::{Detail, PdfCount};
 #[cfg(feature = "fs")]
@@ -175,7 +175,7 @@ pub enum SpecialTokens {
 
 /// Machine-readable measurement unit for [`Count::tokens`].
 ///
-/// Audio models in particular may report billable audio tokens, padded encoder
+/// Audio models in particular may report audio tokens, padded encoder
 /// positions (e.g. Whisper's 1,500-frame window), neural codec frames, or
 /// in-context audio placeholders. Checking `unit` prevents invalid cross-model
 /// comparisons or automated cost routing across incompatible units.
@@ -186,7 +186,7 @@ pub enum CountUnit {
     /// Standard text, multimodal vision/video, or complete request tokens.
     #[default]
     Tokens,
-    /// Billable provider audio tokens (e.g. OpenAI Realtime, Gemini, Qwen Omni).
+    /// Model-specific audio tokens. Context usage and billable units can differ.
     AudioTokens,
     /// Acoustic frontend / encoder positions or temporal latent frames (e.g. Whisper, Parakeet, Voxtral).
     EncoderPositions,
@@ -342,6 +342,7 @@ pub struct Counter {
     model: Cow<'static, Model>,
     engine: Arc<Engine>,
     quality: Quality,
+    snapshot_fallback: bool,
     method: String,
 }
 
@@ -984,13 +985,6 @@ impl Counter {
         if snapshot_fallback && options.exact_text {
             return Err(Error::ExactUnavailable(id.into()));
         }
-        let apply_snapshot_fallback = |mut counter: Self| -> Self {
-            if snapshot_fallback {
-                counter.quality = Quality::Estimate;
-                counter.method = format!("snapshot_alias:{}", counter.method);
-            }
-            counter
-        };
         let (engine, quality, method) = match model.backend {
             Backend::Cl100kBase => (
                 Engine::Bpe(bpe::cl100k_base_singleton()?),
@@ -1038,31 +1032,31 @@ impl Counter {
                             )));
                         }
                     };
-                    return Ok(apply_snapshot_fallback(Self {
-                        model: Cow::Borrowed(model),
-                        engine: Arc::new(engine),
-                        quality: Quality::Estimate,
-                        method: method.into(),
-                    }));
+                    return Ok(Self::from_catalog(
+                        model,
+                        Arc::new(engine),
+                        Quality::Estimate,
+                        method.into(),
+                        snapshot_fallback,
+                    ));
                 }
                 if let (Some(repo), Some(dir)) = (&model.artifact, options.cache) {
                     let pin = artifact(repo).expect("validated artifact registry");
                     if let Some(tokenizer) = load(repo, pin, dir)? {
-                        return Ok(apply_snapshot_fallback(Self::from_engine(
-                            model, pin, tokenizer,
-                        )));
+                        return Ok(Self::from_engine(model, pin, tokenizer, snapshot_fallback));
                     }
                     // Prior installations of these routes provisioned Gemma 3.
                     if pin.format.as_deref() == Some("gemini4_spm_v1") {
                         let previous = "google/gemma_pytorch";
                         let pin = artifact(previous).expect("pinned Gemma 3");
                         if let Some(engine) = load(previous, pin, dir)? {
-                            return Ok(apply_snapshot_fallback(Self {
-                                model: Cow::Borrowed(model),
+                            return Ok(Self::from_catalog(
+                                model,
                                 engine,
-                                quality: Quality::Estimate,
-                                method: format!("partial:sentencepiece:{}", pin.sha256),
-                            }));
+                                Quality::Estimate,
+                                format!("partial:sentencepiece:{}", pin.sha256),
+                                snapshot_fallback,
+                            ));
                         }
                     }
                 }
@@ -1081,12 +1075,13 @@ impl Counter {
                 )
             }
         };
-        Ok(apply_snapshot_fallback(Self {
-            model: Cow::Borrowed(model),
-            engine: Arc::new(engine),
+        Ok(Self::from_catalog(
+            model,
+            Arc::new(engine),
             quality,
-            method: method.into(),
-        }))
+            method.into(),
+            snapshot_fallback,
+        ))
     }
     /// Load the registry artifact supplied by the caller, verifying its exact length and digest.
     pub fn from_artifact_bytes(id: &str, bytes: &[u8], exact_text: bool) -> Result<Self, Error> {
@@ -1100,13 +1095,8 @@ impl Counter {
             return Err(Error::ExactUnavailable(id.into()));
         }
         let pin = artifact(repo).expect("validated artifact registry");
-        let mut counter =
-            Self::from_engine(model, pin, Arc::new(decode_tokenizer(repo, pin, bytes)?));
-        if snapshot_fallback {
-            counter.quality = Quality::Estimate;
-            counter.method = format!("snapshot_alias:{}", counter.method);
-        }
-        Ok(counter)
+        let engine = Arc::new(decode_tokenizer(repo, pin, bytes)?);
+        Ok(Self::from_engine(model, pin, engine, snapshot_fallback))
     }
 
     /// Construct a counter directly from an arbitrary local tokenizer file or bytes
@@ -1179,6 +1169,7 @@ impl Counter {
             model: Cow::Owned(custom_model),
             engine: Arc::new(engine),
             quality: Quality::Exact,
+            snapshot_fallback: false,
             method: format!("custom:{fmt_label}:{digest}"),
         })
     }
@@ -1210,16 +1201,42 @@ impl Counter {
         Self::from_tokenizer_bytes(name, format, &bytes)
     }
 
-    fn from_engine(model: &'static Model, pin: &Artifact, engine: Arc<Engine>) -> Self {
+    fn from_catalog(
+        model: &'static Model,
+        engine: Arc<Engine>,
+        quality: Quality,
+        method: String,
+        snapshot_fallback: bool,
+    ) -> Self {
+        let (quality, method) = if snapshot_fallback {
+            (Quality::Estimate, format!("snapshot_alias:{method}"))
+        } else {
+            (quality, method)
+        };
         Self {
             model: Cow::Borrowed(model),
             engine,
-            quality: if model.backend == Backend::Artifact {
+            quality,
+            snapshot_fallback,
+            method,
+        }
+    }
+
+    fn from_engine(
+        model: &'static Model,
+        pin: &Artifact,
+        engine: Arc<Engine>,
+        snapshot_fallback: bool,
+    ) -> Self {
+        Self::from_catalog(
+            model,
+            engine,
+            if model.backend == Backend::Artifact {
                 Quality::Exact
             } else {
                 Quality::Estimate
             },
-            method: format!(
+            format!(
                 "{}{}:{}",
                 match catalog::inference_basis(model) {
                     Some("partial_fit") => "partial:",
@@ -1234,7 +1251,8 @@ impl Counter {
                 },
                 pin.sha256
             ),
-        }
+            snapshot_fallback,
+        )
     }
 
     /// Catalog metadata for the resolved model backing this counter.
@@ -1243,11 +1261,13 @@ impl Counter {
         self.model.as_ref()
     }
 
-    /// Inspectable single-source-of-truth per-operation capabilities, fidelity,
-    /// measurement units, and processor/artifact provenance for this model.
+    /// Capabilities for this counter's requested ID, including any dated-snapshot
+    /// fallback. Use [`Self::text_quality`] for the current cache state.
     #[must_use]
     pub fn capabilities(&self) -> ModelCapabilities {
-        let mut caps = self.model.capabilities();
+        let mut caps = self
+            .model
+            .capabilities_for_resolution(self.snapshot_fallback);
         if self.model.provider == "custom" {
             caps.raw_text.quality_with_cache = self.quality;
             caps.raw_text.quality_without_cache = self.quality;
