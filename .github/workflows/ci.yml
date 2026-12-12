@@ -251,7 +251,7 @@ jobs:
           name: manylinux-x86_64
           path: wheelhouse/*.whl
   wasm:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -289,6 +289,8 @@ jobs:
           tar -xzf dist/lexcount-wasm-slim-*.tgz -C "$WASM_TMP/slim"
           WASM_TMP="$WASM_TMP" node --input-type=module -e "import { readFileSync } from 'node:fs'; import { pathToFileURL } from 'node:url'; const base = process.env.WASM_TMP + '/full/package'; const { initSync, Counter, compareTextJson } = await import(pathToFileURL(base + '/lexcount.js').href); initSync({ module: readFileSync(base + '/lexcount_bg.wasm') }); const c = new Counter('gpt-4o', true); if (c.textTokens('hello world') !== 2n) process.exit(1); c.free(); const cmp = JSON.parse(compareTextJson(JSON.stringify(['gpt-4o','claude-opus-5-5']), 'hello world')); if (cmp.length !== 2) process.exit(1);"
           WASM_TMP="$WASM_TMP" node --input-type=module -e "import { readFileSync } from 'node:fs'; import { pathToFileURL } from 'node:url'; const base = process.env.WASM_TMP + '/slim/package'; const { initSync, Counter } = await import(pathToFileURL(base + '/lexcount.js').href); initSync({ module: readFileSync(base + '/lexcount_bg.wasm') }); const c = new Counter('claude-opus-5-5', false); if (c.textTokens('hello world') <= 0n) process.exit(1); c.free();"
+      - name: Exercise the packaged browser clients and offline playground
+        run: python3 scripts/verification/run.py browser --out target/web-check
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: wasm-web

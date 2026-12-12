@@ -1,9 +1,7 @@
 """Exercise the browser distributions in a clean Chromium profile with page networking disabled."""
 
 import base64
-import html
 import os
-import re
 import shutil
 import subprocess
 import tarfile
@@ -33,27 +31,35 @@ def run():
         "browser": subprocess.check_output([chrome, "--version"], text=True).strip()
     }
 
-    def render(directory, page, *flags):
-        proc = subprocess.run(
+    with tempfile.TemporaryDirectory(prefix="lexcount-driver-") as tmp:
+        driver = Path(tmp)
+        for name in ("package.json", "package-lock.json", "render.mjs"):
+            shutil.copy(ROOT / "verification/browser" / name, driver)
+        subprocess.run(
             [
-                chrome,
-                "--headless",
-                "--disable-gpu",
-                "--no-first-run",
-                "--disable-background-networking",
-                "--allow-file-access-from-files",
-                "--user-data-dir=" + str(directory / "profile"),
-                "--dump-dom",
-                *flags,
-                page.as_uri(),
+                shutil.which("npm") or "npm",
+                "ci",
+                "--include=dev",
+                "--ignore-scripts",
+                "--prefer-offline",
+                "--no-audit",
+                "--no-fund",
             ],
-            capture_output=True,
+            cwd=driver,
+            check=True,
+            timeout=90,
+        )
+        return check_packages(chrome, driver, results)
+
+
+def check_packages(chrome, driver, results):
+    def render(page):
+        return subprocess.check_output(
+            ["node", "render.mjs", chrome, page.as_uri()],
+            cwd=driver,
             text=True,
             timeout=75,
-            check=True,
-        )
-        match = re.search(r'<output id="result">([^<]+)</output>', proc.stdout)
-        return html.unescape(match[1]) if match else None
+        ).strip()
 
     release = version()
 
@@ -102,7 +108,7 @@ try {
 } catch (e) { result.textContent = String(e); }
 </script>"""
             )
-            expect(render(directory, page), "unavailable" if slim else "available")
+            expect(render(page), "unavailable" if slim else "available")
             if slim:
                 # Exercise the same split assets and browser loader as GitHub Pages.
                 deploy = directory / "published"
@@ -130,15 +136,7 @@ try {
                     '<script type="module" src="./playground.mjs"></script></body>',
                 )
             )
-            expect(
-                render(
-                    directory,
-                    page,
-                    "--virtual-time-budget=10000",
-                    "--window-size=375,812",
-                ),
-                "passed",
-            )
+            expect(render(page), "passed")
         return {
             "archive_sha256": sha(archive),
             "claude_estimate": True,

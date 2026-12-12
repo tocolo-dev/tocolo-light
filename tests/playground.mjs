@@ -101,18 +101,17 @@ try {
   select("pg-model", "gpt-4o");
   check(byId("m-context").classList.contains("context-overflow"), "overflow indicator");
   const rows = byId("cmp-tbody");
-  // Chrome's dump-dom virtual clock can expire while a binary asset decodes.
-  // Capture the scheduled work for this click and flush it deterministically.
-  const tasks = [];
-  const timer = window.setTimeout;
-  try {
-    window.setTimeout = callback => tasks.push(callback);
-    rows.querySelector("button").click();
-  } finally {
-    window.setTimeout = timer;
-  }
-  check(tasks.length === 1, "manual comparison scheduled once");
-  tasks[0]();
+  const updated = new Promise(resolve => {
+    const observer = new MutationObserver(() => {
+      if (rows.children.length > 1) {
+        observer.disconnect();
+        resolve();
+      }
+    });
+    observer.observe(rows, { childList: true });
+  });
+  rows.querySelector("button").click();
+  await updated;
   check(rows.children.length > 1, "manual comparison");
   select("cmp-output", "2000");
   check(rows.querySelector("button"), "stale comparison after budget change");
