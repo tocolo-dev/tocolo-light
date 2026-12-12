@@ -716,8 +716,7 @@ mod tests {
 
     #[test]
     #[ignore = "requires cached HuggingFace WordPiece tokenizer.json files"]
-    fn native_wordpiece_matches_tokenizers_crate_on_all_5_repos() {
-        let cache = std::env::var("LEXCOUNT_TEST_CACHE").unwrap();
+    fn native_wordpiece_matches_tokenizers_crate_on_all_pins() {
         let corpus = [
             "",
             " ",
@@ -732,17 +731,10 @@ mod tests {
         ];
 
         let mut checked = 0usize;
-        for (repo, pin) in crate::artifacts() {
-            if pin.format.is_some() {
-                continue;
-            }
-            let path = std::path::Path::new(&cache).join(&pin.sha256);
-            let Ok(bytes) = std::fs::read(&path) else {
-                continue;
-            };
-            let Some(native) = WordPiece::try_load(&bytes).unwrap() else {
-                continue;
-            };
+        for (repo, bytes) in crate::backends::hf_pins_of_kind("WordPiece") {
+            let native = WordPiece::try_load(&bytes)
+                .unwrap_or_else(|e| panic!("{repo}: {e}"))
+                .unwrap_or_else(|| panic!("native loader rejected {repo}"));
             let mut hf = tokenizers::Tokenizer::from_bytes(&bytes).unwrap();
             hf.with_padding(None);
             hf.with_truncation(None).unwrap();
@@ -754,10 +746,7 @@ mod tests {
             }
             checked += 1;
         }
-        assert_eq!(
-            checked, 5,
-            "expected all 5 WordPiece repos, checked {checked}"
-        );
+        assert!(checked > 0, "no WordPiece pins tested");
     }
 }
 

@@ -17,6 +17,32 @@ pub(crate) mod spm;
 pub(crate) mod unigram;
 pub(crate) mod wordpiece;
 
+// Select differential fixtures by the file's declaration, independently of
+// native loader acceptance. A missing pin or a newly rejected model must fail.
+#[cfg(all(test, feature = "hf-tokenizers"))]
+fn hf_pins_of_kind(kind: &str) -> impl Iterator<Item = (&'static str, Vec<u8>)> {
+    #[derive(serde::Deserialize)]
+    struct File {
+        model: Model,
+    }
+    #[derive(serde::Deserialize)]
+    struct Model {
+        r#type: String,
+    }
+
+    let cache = std::path::PathBuf::from(std::env::var_os("LEXCOUNT_TEST_CACHE").unwrap());
+    crate::artifacts().iter().filter_map(move |(repo, pin)| {
+        if pin.format.is_some() {
+            return None;
+        }
+        let bytes = std::fs::read(cache.join(&pin.sha256))
+            .unwrap_or_else(|e| panic!("missing {repo}: {e}"));
+        let file: File =
+            serde_json::from_slice(&bytes).unwrap_or_else(|e| panic!("invalid {repo}: {e}"));
+        (file.model.r#type == kind).then_some((repo.as_str(), bytes))
+    })
+}
+
 /// UTF-8 bytes of SentencePiece's U+2581 LOWER ONE EIGHTH BLOCK (`▁`) space marker.
 pub(crate) const SP_BYTES: &[u8; 3] = b"\xe2\x96\x81";
 
