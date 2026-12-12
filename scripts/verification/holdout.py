@@ -97,6 +97,6 @@ def replay(cache, refs):
         "status": "review" if review else "passed",
         "regressions": review,
         "records": rows,
-        "scope": "initial source-held-out measurements, estimates may differ",
+        "scope": "originally source-held-out, now regression evidence after prefill review",
         "source_revision": "30d4d939c4b48b45115c2c1a95332d1d0688277c",
     }

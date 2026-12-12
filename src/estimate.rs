@@ -589,6 +589,12 @@ fn unpadded_file_len(file: &mut File, mut end: u64) -> std::io::Result<u64> {
     Ok(0)
 }
 
+// A sample of zero tokens can miss a small island of real text or a single
+// document-level token. Keep the rescue bounded even for multi-GB files.
+fn verify_sparse(estimate: &SampledCount) -> bool {
+    estimate.tokens == 0 && estimate.total_bytes <= 1024 * 1024
+}
+
 fn requires_full_count(n: u64, options: SampleOptions, min_strata: usize) -> bool {
     let budget = ((n as f64) * options.max_sample_fraction).floor() as u64;
     (min_strata as u64).saturating_mul(options.window_bytes as u64) >= budget
@@ -603,8 +609,8 @@ impl Counter {
     /// credit partial tokens by byte overlap and extend lookahead to 128 bytes
     /// on long repeated-byte runs. Other engines subtract the left context's
     /// interior count. Profiles that absorb trailing ASCII whitespace retain
-    /// only one byte of that suffix for normalization. Small inputs use full
-    /// local counting.
+    /// only one byte of that suffix for normalization. Small inputs and zero
+    /// estimates on up to 1 MiB of effective input use full local counting.
     pub fn estimate_sampled(
         &self,
         text: &str,
@@ -654,6 +660,13 @@ impl Counter {
                 let mut buf = Vec::with_capacity(win / 2 + 32);
                 targets.iter().map(|t| eval_one(&mut buf, t)).collect()
             })?;
+        if verify_sparse(&estimate) {
+            return Ok(exact_sampled_count(
+                self,
+                self.text_tokens(text)?,
+                total_bytes,
+            ));
+        }
         estimate.total_bytes = total_bytes;
         Ok(estimate)
     }
@@ -702,24 +715,22 @@ impl Counter {
             total_bytes
         };
 
-        if requires_full_count(n, options, min_strata) {
+        let full_count = |mut file: File| -> Result<SampledCount, Error> {
             use std::io::{Read, Seek, SeekFrom};
             file.seek(SeekFrom::Start(0))?;
             let mut text = String::with_capacity(usize::try_from(n).unwrap_or(0));
-            if n < total_bytes {
-                file.take(n).read_to_string(&mut text)?;
-                return Ok(exact_sampled_count(
-                    self,
-                    self.text_tokens(&text)?,
-                    total_bytes,
-                ));
+            file.take(n).read_to_string(&mut text)?;
+            if (text.len() as u64) < n {
+                return self.estimate_sampled(&text, options);
             }
-            file.read_to_string(&mut text)?;
-            return Ok(exact_sampled_count(
+            Ok(exact_sampled_count(
                 self,
                 self.text_tokens(&text)?,
-                text.len() as u64,
-            ));
+                total_bytes,
+            ))
+        };
+        if requires_full_count(n, options, min_strata) {
+            return full_count(file);
         }
 
         let use_halo = self.supports_token_spans();
@@ -768,6 +779,7 @@ impl Counter {
         #[cfg(not(any(unix, windows)))]
         drop(file_cell);
         match result {
+            Ok(estimate) if verify_sparse(&estimate) => full_count(file),
             Ok(mut estimate) => {
                 estimate.total_bytes = total_bytes;
                 Ok(estimate)

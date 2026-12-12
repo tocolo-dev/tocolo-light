@@ -186,6 +186,61 @@ fn anthropic_messages_replays_archived_haiku_usage() {
 }
 
 #[test]
+fn haiku_prefill_continues_the_open_assistant_turn() {
+    use lexcount::{AnthropicMessages, Quality};
+    use serde_json::json;
+
+    let c = Counter::new("claude-haiku-4-5", Options::default()).unwrap();
+    let user = json!({"role":"user","content":"Complete the story"});
+    let assistant = |content| json!({"role":"assistant", "content":content});
+    for content in [
+        json!("Once upon"),
+        json!([{"type":"text","text":"Once upon"}]),
+    ] {
+        let req: AnthropicMessages = serde_json::from_value(json!({
+            "messages":[user, assistant(content)]
+        }))
+        .unwrap();
+        let direct = c.anthropic_messages_detailed(&req).unwrap();
+        let canonical = c.count_request(&req.to_canonical().unwrap()).unwrap();
+        assert_eq!(direct.total, canonical.total);
+        assert_eq!(direct.quality, Quality::Estimate);
+        assert_eq!(direct.breakdown.framing, 7);
+        assert_eq!(
+            direct.total,
+            c.user_message("Complete the story").unwrap().tokens
+                + c.text_tokens("Once upon").unwrap()
+        );
+    }
+    for (messages, framing) in [
+        (json!([user, assistant(json!("Once upon")), user]), 13),
+        (
+            json!([
+                user,
+                assistant(json!([{"type":"tool_use","name":"lookup","id":"a","input":{}}]))
+            ]),
+            10,
+        ),
+    ] {
+        let req: AnthropicMessages = serde_json::from_value(json!({"messages":messages})).unwrap();
+        assert_eq!(
+            c.anthropic_messages_detailed(&req)
+                .unwrap()
+                .breakdown
+                .framing,
+            framing
+        );
+        assert_eq!(
+            c.count_request(&req.to_canonical().unwrap())
+                .unwrap()
+                .breakdown
+                .framing,
+            framing
+        );
+    }
+}
+
+#[test]
 fn profile_request_multi_tool_attribution_and_emoji_chunk_edge_case() {
     use lexcount::{ContentPart, Message, Request, Role, ToolDefinition};
 

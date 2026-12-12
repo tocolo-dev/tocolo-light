@@ -846,4 +846,19 @@ fn headerless_vbr_uses_the_same_bounded_frame_samples_from_disk_and_bytes() {
         assert_eq!(bytes.unit, expected.unit);
         assert_eq!(bytes.quality, Quality::Estimate);
     }
+    // Both orders matter. A low-bitrate intro or outro can occupy only a
+    // small fraction of the bytes while carrying half the audio duration.
+    for (first, second) in [(&intro[..96], &body[..]), (&body[..], &intro[..96])] {
+        let mut clip = first.repeat(1024);
+        clip.extend_from_slice(&second.repeat(1024));
+        std::fs::write(&path, &clip).unwrap();
+        let expected = c.audio(2048 * 1152, 48_000, Input).unwrap();
+        let bytes = c.audio_bytes(&clip, Input, false).unwrap();
+        assert_eq!(bytes, c.audio_file(&path, Input, false).unwrap());
+        assert_eq!(bytes.quality, Quality::Estimate);
+        assert!(
+            bytes.tokens.abs_diff(expected.tokens) * 100 <= expected.tokens * 3,
+            "{bytes:?} versus {expected:?}"
+        );
+    }
 }

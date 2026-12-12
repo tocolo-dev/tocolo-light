@@ -337,16 +337,26 @@ fn content_to_parts(content: &Content) -> Result<ParsedContent, Error> {
 
 /// Measured base frame overhead for a Claude model family.
 fn claude_base_overhead(counter: &Counter) -> u64 {
-    let base_method = counter
-        .text_method()
-        .strip_prefix("snapshot_alias:")
-        .unwrap_or(counter.text_method());
+    let method = counter.text_method();
+    let base_method = method.strip_prefix("snapshot_alias:").unwrap_or(method);
     match base_method {
         "claude_v4_7_r2" => 11,
         "claude_v4_8_r2" | "claude_v5_r2" => 6,
         "claude_fable_v5_1_r2" | "claude_v5_5_r2" => 8,
         _ => 7, // ctok_v3_r2 (Claude 4.5 Haiku/Sonnet/Opus)
     }
+}
+
+// A final assistant text continues the response already opened by the
+// base frame. Restrict this inference to the Haiku 4.5 profile with public
+// turn measurements. It does not imply that newer models accept prefill.
+fn continues_reply(counter: &Counter, previous_user: bool, assistant_text: bool) -> bool {
+    previous_user
+        && assistant_text
+        && matches!(
+            counter.model().id.as_str(),
+            "claude-haiku-4-5" | "claude-haiku-4-5-20251001"
+        )
 }
 
 pub(crate) fn count_canonical(
@@ -386,10 +396,23 @@ pub(crate) fn count_canonical(
 
     let mut breakdown = CountBreakdown::default();
     let mut warnings = Vec::new();
+    let prefill = match request.messages.as_slice() {
+        [.., previous, last] => continues_reply(
+            counter,
+            previous.role == Role::User,
+            last.role == Role::Assistant
+                && last.tool_calls.is_empty()
+                && last.tool_call_id.is_none()
+                && last.reasoning_content.is_none()
+                && matches!(last.content.as_slice(), [ContentPart::Text { .. }]),
+        ),
+        _ => false,
+    };
     if let Some(cap) = capture.as_deref_mut() {
         cap.messages.reserve(request.messages.len());
         cap.message_extra_framing.reserve(request.messages.len());
-        cap.additive_messages = true;
+        // Trimming can turn a continuation into a standalone turn.
+        cap.additive_messages = !prefill;
     }
 
     // Base frame + 3 tokens per additional non-system turn matches Haiku 4.5 measured receipts
@@ -404,7 +427,7 @@ pub(crate) fn count_canonical(
         .messages
         .iter()
         .rposition(|m| !matches!(m.role, Role::System | Role::Developer));
-    let extra_turns = non_system_turns.saturating_sub(1) as u64;
+    let extra_turns = non_system_turns.saturating_sub(1 + usize::from(prefill)) as u64;
     add_tokens(
         &mut breakdown.framing,
         base.saturating_add(extra_turns.saturating_mul(3)),
@@ -868,7 +891,25 @@ fn count_anthropic_single_pass(
                 msg.role
             )));
         }
-        let frame = if idx == 0 { base } else { 3 };
+        let frame = if idx == 0 {
+            base
+        } else if idx + 1 == request.messages.len()
+            && continues_reply(
+                counter,
+                request.messages[idx - 1].role == "user",
+                msg.role == "assistant"
+                    && match &msg.content {
+                        Content::String(_) => true,
+                        Content::Blocks(blocks) => {
+                            matches!(blocks.as_slice(), [Block::Text { .. }])
+                        }
+                    },
+            )
+        {
+            0
+        } else {
+            3
+        };
         add_tokens(&mut breakdown.framing, frame)?;
         add_tokens(&mut running, frame)?;
         let mut has_content = false;

@@ -1303,6 +1303,42 @@ fn truncation_and_chunking_preserve_fitting_inputs_on_non_monotonic_tokenizers()
 }
 
 #[test]
+#[ignore = "requires the BGE-M3 tokenizer"]
+fn sparse_samples_verify_zero_counts_within_a_bounded_size() {
+    let cache = std::env::var("LEXCOUNT_TEST_CACHE").unwrap();
+    let counter = Counter::new(
+        "BAAI/bge-m3",
+        Options {
+            cache: Some(std::path::Path::new(&cache)),
+            exact_text: true,
+        },
+    )
+    .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("sparse.txt");
+    for text in [
+        " ".repeat(262_144),
+        "a".to_owned() + &" \n\t\x0c".repeat(66_000),
+        "🧪".repeat(65_536),
+    ] {
+        std::fs::write(&path, &text).unwrap();
+        let sample = counter.estimate_sampled(&text, Default::default()).unwrap();
+        assert_eq!(
+            sample,
+            counter
+                .estimate_file_sampled(&path, Default::default())
+                .unwrap()
+        );
+        assert!(sample.exact_fallback && sample.tokens > 0);
+        assert_eq!(sample.tokens, counter.text_tokens(&text).unwrap());
+    }
+    let big = " ".repeat(1024 * 1024 + 1);
+    let sample = counter.estimate_sampled(&big, Default::default()).unwrap();
+    assert!(!sample.exact_fallback);
+    assert_eq!(sample.quality, lexcount::Quality::Estimate);
+}
+
+#[test]
 fn sampled_windows_credit_partial_tokens_and_match_file_reads() {
     use lexcount::SampleOptions;
     let dir = tempfile::tempdir().unwrap();

@@ -1397,8 +1397,8 @@ fn mp3_vbr_header(bytes: &[u8], pos: usize, hdr: Mp3FrameHeader) -> Mp3VbrHeader
 }
 
 /// Probe at most 128 KiB of MPEG frame data after removing ID3 tags. Read
-/// the prefix in full for short clips. For longer clips reserve half of the
-/// budget for two regions outside the introduction.
+/// short clips in full. For longer clips count a 32 KiB prefix and sample
+/// equal byte strata across the rest, using the same offsets on disk and in memory.
 fn probe_mp3_window<'a>(
     total_audio_bytes: u64,
     mut read: impl FnMut(u64, usize) -> Result<Cow<'a, [u8]>, Error>,
@@ -1406,12 +1406,15 @@ fn probe_mp3_window<'a>(
     if total_audio_bytes < 4 {
         return Ok(None);
     }
-    const REGION: u64 = 32 * 1024;
-    let window_is_full_audio = total_audio_bytes <= 4 * REGION;
+    const BUDGET: u64 = 128 * 1024;
+    const STRATA: u64 = 32;
+    // Enough for the next two headers even at the largest frame size.
+    const REGION: u64 = 3 * 1024;
+    let window_is_full_audio = total_audio_bytes <= BUDGET;
     let prefix_len = if window_is_full_audio {
         total_audio_bytes
     } else {
-        2 * REGION
+        BUDGET - STRATA * REGION
     };
     let prefix = read(0, prefix_len as usize)?;
     let window = prefix.as_ref();
@@ -1482,15 +1485,20 @@ fn probe_mp3_window<'a>(
     };
     let (intro_frames, intro_bytes) = run(window, audio_start);
     let remaining = total_audio_bytes.saturating_sub(audio_start as u64 + intro_bytes);
-    let mut sampled_frames = 0u64;
-    let mut sampled_bytes = 0u64;
+    // Each stratum represents equal bytes. Weight their sample densities
+    // equally, even when a probe contains only a few large complete frames.
+    const SCALE: u128 = 1 << 32;
+    let mut density = 0u128;
+    let mut valid = 0u128;
     if !window_is_full_audio {
-        let tail = total_audio_bytes - REGION;
-        for offset in [prefix_len + (tail - prefix_len - REGION) / 2, tail] {
+        let span = total_audio_bytes - prefix_len;
+        for index in 0..STRATA {
+            let center = u128::from(span) * u128::from(2 * index + 1) / u128::from(2 * STRATA);
+            let offset = prefix_len + center as u64 - REGION / 2;
             let region = read(offset, REGION as usize)?;
             // Require a second header at the expected frame boundary, so
             // apparent sync bytes in the payload cannot start a sample.
-            let sync = (0..4096).find(|&p| {
+            let sync = memchr::memchr_iter(0xff, &region).find(|&p| {
                 parse_mp3_frame_header(&region, p).is_some_and(|frame| {
                     same_stream(frame)
                         && parse_mp3_frame_header(&region, p + frame.frame_len)
@@ -1499,20 +1507,19 @@ fn probe_mp3_window<'a>(
             });
             if let Some(start) = sync {
                 let (frames, bytes) = run(&region, start);
-                sampled_frames += frames;
-                sampled_bytes += bytes;
+                // The second validated header guarantees one complete frame.
+                density += u128::from(frames * hdr.samples_per_frame) * SCALE / u128::from(bytes);
+                valid += 1;
             }
         }
     }
-    if sampled_frames == 0 {
-        sampled_frames = intro_frames;
-        sampled_bytes = intro_bytes;
-    }
     let extra_samples = if remaining <= 4 && intro_frames != 0 {
         0
-    } else if sampled_bytes > 0 {
-        (u128::from(remaining) * u128::from(sampled_frames) * u128::from(hdr.samples_per_frame))
-            .div_ceil(u128::from(sampled_bytes))
+    } else if valid != 0 {
+        (u128::from(remaining) * density).div_ceil(valid * SCALE)
+    } else if intro_bytes != 0 {
+        (u128::from(remaining) * u128::from(intro_frames * hdr.samples_per_frame))
+            .div_ceil(u128::from(intro_bytes))
     } else {
         (u128::from(remaining) * 8 * u128::from(hdr.sample_rate))
             .div_ceil(u128::from(hdr.kbps) * 1000)
