@@ -18,7 +18,7 @@ The [default wheel](examples.md#python--nodejs--typescript) for standard CPython
 
 ### Recounting edits
 
-The [editor path](application.md#edited-documents) compares whole cached regions from the beginning and end. A byte match alone is insufficient. Each join must still be an independent tokenization boundary in the new text. A former first or last piece cannot be reused in the middle because some engines change their framing. The middle is recounted with the same boundary checks and head and tail handling as streaming. Repeated edits coalesce short pieces to keep index growth proportional to input size.
+The [editor path](application.md#edited-documents) compares whole cached regions from the beginning and end. A byte match alone is insufficient. Each join must still be an independent tokenization boundary in the new text. A former first or last piece cannot be reused in the middle because some engines change their framing. The middle is recounted with the same boundary checks and head and tail handling as streaming. Repeated edits coalesce short pieces to keep index growth proportional to input size. The [DashScope SDK route](studies/qwen-recount.md) normalizes to NFC and recomputes its newline-aware windows before looking for reusable regions. A region crossing a new window boundary must be counted again.
 
 Each counter owns a bounded cache behind a lock. Ordinary counting never takes this lock and clones start without a document. Exactness here means agreement with the same local full-text call. Absolute provider accuracy still depends on the model and tokenizer.
 

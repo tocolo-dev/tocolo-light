@@ -1,4 +1,5 @@
 //! Incremental raw text counts. Only the explicit recount path keeps source bytes.
+use crate::backends::{bpe, ranked};
 use crate::{Count, CountUnit, Counter, Engine, Error};
 use std::sync::Mutex;
 
@@ -44,7 +45,7 @@ impl Counter {
         let mut guard = self.revisions.0.lock().unwrap_or_else(|e| e.into_inner());
         let eligible = match self.engine.as_ref() {
             Engine::Bpe(bpe) => bpe.is_nl_safe(),
-            Engine::Ranked(bpe) => bpe.is_nl_safe(),
+            Engine::Ranked(bpe) | Engine::DashScope(bpe) => bpe.is_nl_safe(),
             Engine::HfBpe(bpe) => bpe.can_nl_split(),
             Engine::WordPiece(wp) => wp.can_ws_split(),
             Engine::HfMetaspaceBpe(bpe) => bpe.is_nl_safe_split(),
@@ -60,7 +61,16 @@ impl Counter {
         }
         // Taking the entry first also discards incomplete work on error or panic.
         let mut snapshot = guard.take().unwrap_or_default();
-        let tokens = snapshot.update(self, text)?;
+        let tokens = if matches!(self.engine.as_ref(), Engine::DashScope(_)) {
+            let (normalized, windows) = ranked::dashscope_layout(text);
+            if !(BLOCK * 2..=MAX_BYTES).contains(&normalized.len()) {
+                drop(guard);
+                return self.text(&normalized);
+            }
+            snapshot.update(self, &normalized, Some(&windows))?
+        } else {
+            snapshot.update(self, text, None)?
+        };
         if snapshot.parts.len() > 1 {
             *guard = Some(snapshot);
         }
@@ -74,15 +84,38 @@ impl Counter {
 }
 
 impl Snapshot {
-    fn update(&mut self, counter: &Counter, text: &str) -> Result<u64, Error> {
+    fn update(
+        &mut self,
+        counter: &Counter,
+        text: &str,
+        dashscope: Option<&[std::ops::Range<usize>]>,
+    ) -> Result<u64, Error> {
         if self.source == text {
             return Ok(self.tokens);
         }
         // Reuse only whole parts whose outer seam survives the edit. In particular,
         // a suffix that starts with a space may lose its seam if punctuation is
         // inserted before it. Never assume an arbitrary UTF-8 or token cut is safe.
-        let valid = |at| counter.find_stream_flush_cut(text, at, at) == Some(at);
         let bytes = text.as_bytes();
+        let find_cut = |lo, hi| match dashscope {
+            Some(_) => bpe::find_bpe_cut(bytes, lo, hi + 1, true),
+            None => counter.find_stream_flush_cut(text, lo, hi),
+        };
+        // Revalidate whole parts, not just their endpoints. A moved DashScope
+        // window could split a formerly indivisible span inside an unchanged part.
+        let windows = dashscope.unwrap_or_default();
+        let window_end = |start| {
+            windows
+                .get(windows.partition_point(|w| w.end <= start))
+                .map_or(text.len(), |w| w.end)
+        };
+        let valid = |start, end, at| {
+            at > 0
+                && at < text.len()
+                && end <= window_end(start)
+                && (windows.binary_search_by_key(&at, |w| w.end).is_ok()
+                    || find_cut(at, at) == Some(at))
+        };
         let old = self.source.as_bytes();
         let mut left = 0;
         let mut first = 0;
@@ -90,7 +123,10 @@ impl Snapshot {
             let end = left + part.len;
             // A former tail cannot become an interior piece. Claude changes
             // framing at both ends and Unigram may synthesize a leading space.
-            if end == old.len() || bytes.get(left..end) != Some(&old[left..end]) || !valid(end) {
+            if end == old.len()
+                || bytes.get(left..end) != Some(&old[left..end])
+                || !valid(left, end, end)
+            {
                 break;
             }
             first += 1;
@@ -105,7 +141,10 @@ impl Snapshot {
             }
             let start = right - part.len;
             let old_start = old_right - part.len;
-            if old_start == 0 || bytes[start..right] != old[old_start..old_right] || !valid(start) {
+            if old_start == 0
+                || bytes[start..right] != old[old_start..old_right]
+                || !valid(start, right, start)
+            {
                 break;
             }
             right = start;
@@ -126,11 +165,11 @@ impl Snapshot {
         let mut pos = left;
         while pos < right {
             // Search disjoint windows. Long runs with no safe seams stay intact.
-            let mut end = right;
+            let mut end = right.min(window_end(pos));
             let mut lo = pos + BLOCK;
-            while lo + BLOCK <= right {
-                let hi = (lo + BLOCK - 1).min(right - BLOCK);
-                if let Some(cut) = counter.find_stream_flush_cut(text, lo, hi) {
+            while lo + BLOCK <= end {
+                let hi = (lo + BLOCK - 1).min(end - BLOCK);
+                if let Some(cut) = find_cut(lo, hi) {
                     end = cut;
                     break;
                 }
@@ -192,6 +231,52 @@ mod tests {
         counter.recount(&doc).unwrap();
         counter.recount(&"abc ".repeat(MAX_BYTES / 4 + 1)).unwrap();
         assert!(empty(&counter));
+    }
+
+    #[test]
+    #[ignore = "requires provisioned Qwen-7B-Chat ranks"]
+    fn dashscope_rechecks_window_edges_after_normalization_and_edits() {
+        let cache = std::env::var("LEXCOUNT_TEST_CACHE").unwrap();
+        let counter = Counter::new(
+            "qwen-max",
+            Options {
+                cache: Some(std::path::Path::new(&cache)),
+                ..Options::default()
+            },
+        )
+        .unwrap();
+        // Counts and byte boundaries from the pinned DashScope SDK (see
+        // scripts/verification/check_dashscope.py). Initially the 100k-scalar
+        // boundary cuts through the marker. A prefix can move it to either side.
+        let base = "a ".repeat(49_998) + "<|im_start|>" + &" word".repeat(1_000);
+        let mut newline = base.clone();
+        newline.insert(90_042, '\n');
+        for (doc, expected, cuts) in [
+            (base.clone(), 51_003, &[100_000][..]),
+            (format!("aaaa{base}"), 51_001, &[100_000]),
+            ("e\u{301}".repeat(4) + &base, 51_004, &[100_004]),
+            ("\u{344}".repeat(2) + &base, 51_006, &[100_004]),
+            (format!("A\r\n{base}"), 51_007, &[2, 100_002]),
+            (newline, 51_002, &[90_042]),
+            ("x y\n".repeat(50_003), 150_009, &[99_999, 199_999]),
+            (base, 51_003, &[100_000]),
+        ] {
+            let actual = counter.recount(&doc).unwrap();
+            assert_eq!(actual.tokens, expected);
+            assert_eq!(actual, counter.text(&doc).unwrap());
+            let guard = counter.revisions.0.lock().unwrap();
+            let snapshot = guard.as_ref().expect("expected an indexed revision");
+            let mut end = 0;
+            let edges = snapshot
+                .parts
+                .iter()
+                .map(|part| {
+                    end += part.len;
+                    end
+                })
+                .collect::<Vec<_>>();
+            assert!(cuts.iter().all(|cut| edges.contains(cut)));
+        }
     }
 
     #[test]

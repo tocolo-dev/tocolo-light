@@ -473,17 +473,33 @@ pub(crate) fn dashscope_count_ordinary(bpe: &CoreBPE, text: &str) -> usize {
     dashscope_count_inner(bpe, text, false)
 }
 
-fn dashscope_count_inner(bpe: &CoreBPE, text: &str, allow_special: bool) -> usize {
+/// The encoder normalizes *before* packing windows. An edit can move any later
+/// boundary, including one inside a special token. Recount needs the same layout.
+/// An empty window list means the whole document is one window.
+pub(crate) fn dashscope_layout(
+    text: &str,
+) -> (std::borrow::Cow<'_, str>, Vec<std::ops::Range<usize>>) {
+    use std::borrow::Cow;
     use unicode_normalization::{IsNormalized, UnicodeNormalization};
 
     let ascii = text.is_ascii();
-    let normalized: String;
     let text = if !ascii && super::quick_nfc(text) != IsNormalized::Yes {
-        normalized = text.nfc().collect();
-        normalized.as_str()
+        Cow::Owned(text.nfc().collect())
     } else {
-        text
+        Cow::Borrowed(text)
     };
+    let windows = if text.len() <= DASHSCOPE_WINDOW {
+        Vec::new()
+    } else if ascii {
+        ascii_windows(text.as_bytes(), DASHSCOPE_WINDOW).collect()
+    } else {
+        scalar_windows(&text, DASHSCOPE_WINDOW)
+    };
+    (text, windows)
+}
+
+fn dashscope_count_inner(bpe: &CoreBPE, text: &str, allow_special: bool) -> usize {
+    let (text, windows) = dashscope_layout(text);
     let count = |s: &str| {
         if allow_special && s.contains("<|") {
             bpe.count_with_special_tokens(s)
@@ -491,19 +507,15 @@ fn dashscope_count_inner(bpe: &CoreBPE, text: &str, allow_special: bool) -> usiz
             bpe.count_ordinary(s)
         }
     };
-    if text.len() <= DASHSCOPE_WINDOW {
-        return count(text);
+    if windows.len() < 2 {
+        return count(&text);
     }
-    let windows = if ascii {
-        ascii_windows(text.as_bytes(), DASHSCOPE_WINDOW).collect::<Vec<_>>()
-    } else {
-        scalar_windows(text, DASHSCOPE_WINDOW)
-    };
     #[cfg(feature = "parallel")]
-    if windows.len() >= 2 {
+    {
         use rayon::prelude::*;
-        return windows.par_iter().map(|r| count(&text[r.clone()])).sum();
+        windows.par_iter().map(|r| count(&text[r.clone()])).sum()
     }
+    #[cfg(not(feature = "parallel"))]
     windows.iter().map(|r| count(&text[r.clone()])).sum()
 }
 

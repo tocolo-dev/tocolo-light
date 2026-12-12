@@ -1401,37 +1401,48 @@ pub(crate) fn find_safe_bpe_splits(
     allow_inline_fallback: bool,
 ) -> Vec<usize> {
     crate::backends::find_parallel_splits(text, min_chunk_bytes, |bytes, start, limit| {
-        let lim = limit.min(bytes.len());
-        let mut scan = start.max(1) - 1;
-        while scan + 1 < lim {
-            let Some(rel) = memchr::memchr(b'\n', &bytes[scan..lim - 1]) else {
-                break;
-            };
-            let pos = scan + rel + 1;
-            let b = bytes[pos];
-            if b < 0x80 && !is_ascii_ws(b) && b != b'/' {
-                return Some(pos);
-            }
-            scan = pos;
-        }
-        if allow_inline_fallback {
-            let mut pos = start.max(1);
-            let inline_limit = lim.min(bytes.len().saturating_sub(1));
-            while pos < inline_limit {
-                if bytes[pos - 1].is_ascii_alphabetic() {
-                    let b = bytes[pos];
-                    let next = bytes[pos + 1];
-                    if (b == b' ' && next.is_ascii_alphabetic())
-                        || (b == b'"' && matches!(next, b',' | b':' | b'}' | b']'))
-                    {
-                        return Some(pos);
-                    }
-                }
-                pos += 1;
-            }
-        }
-        None
+        find_bpe_cut(bytes, start, limit, allow_inline_fallback)
     })
+}
+
+/// Find a safe seam in `start..limit` within a known BPE window.
+#[inline]
+pub(crate) fn find_bpe_cut(
+    bytes: &[u8],
+    start: usize,
+    limit: usize,
+    allow_inline_fallback: bool,
+) -> Option<usize> {
+    let lim = limit.min(bytes.len());
+    let mut scan = start.max(1) - 1;
+    while scan + 1 < lim {
+        let Some(rel) = memchr::memchr(b'\n', &bytes[scan..lim - 1]) else {
+            break;
+        };
+        let pos = scan + rel + 1;
+        let b = bytes[pos];
+        if b < 0x80 && !is_ascii_ws(b) && b != b'/' {
+            return Some(pos);
+        }
+        scan = pos;
+    }
+    if allow_inline_fallback {
+        let mut pos = start.max(1);
+        let inline_limit = lim.min(bytes.len().saturating_sub(1));
+        while pos < inline_limit {
+            if bytes[pos - 1].is_ascii_alphabetic() {
+                let b = bytes[pos];
+                let next = bytes[pos + 1];
+                if (b == b' ' && next.is_ascii_alphabetic())
+                    || (b == b'"' && matches!(next, b',' | b':' | b'}' | b']'))
+                {
+                    return Some(pos);
+                }
+            }
+            pos += 1;
+        }
+    }
+    None
 }
 
 #[inline]
