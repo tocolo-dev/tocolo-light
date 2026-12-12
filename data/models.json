@@ -39,6 +39,17 @@
     }
   },
   {
+    "id": "BAAI/bge-base-en-v1.5",
+    "provider": "BAAI",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "BAAI/bge-base-en-v1.5",
+    "limits": {
+      "context_window": 512,
+      "max_input_tokens": 510
+    }
+  },
+  {
     "id": "BAAI/bge-large-en-v1.5",
     "provider": "BAAI",
     "task": "embedding",
@@ -107,6 +118,36 @@
     "task": "generation",
     "backend": "artifact",
     "artifact": "HuggingFaceTB/SmolLM3-3B"
+  },
+  {
+    "id": "K-intelligence/Midm-2.0-Base-Instruct",
+    "provider": "K-intelligence",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "K-intelligence/Midm-2.0-Base-Instruct",
+    "limits": {
+      "context_window": 32768
+    }
+  },
+  {
+    "id": "LGAI-EXAONE/EXAONE-4.0-32B",
+    "provider": "LGAI-EXAONE",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "LGAI-EXAONE/EXAONE-4.0-32B",
+    "limits": {
+      "context_window": 131072
+    }
+  },
+  {
+    "id": "LGAI-EXAONE/EXAONE-4.5-33B",
+    "provider": "LGAI-EXAONE",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "LGAI-EXAONE/EXAONE-4.5-33B",
+    "limits": {
+      "context_window": 262144
+    }
   },
   {
     "id": "LGAI-EXAONE/K-EXAONE-2.0-750B-A37B",
@@ -317,6 +358,16 @@
     },
     "vision": "minimax_m3",
     "video": "minimax_m3"
+  },
+  {
+    "id": "Nanbeige/Nanbeige4.3-3B",
+    "provider": "Nanbeige",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "Nanbeige/Nanbeige4.3-3B",
+    "limits": {
+      "context_window": 524288
+    }
   },
   {
     "id": "Qwen/QwQ-32B",
@@ -695,6 +746,50 @@
     "limits": {
       "context_window": 262144,
       "max_output_tokens": 262144
+    }
+  },
+  {
+    "id": "UCSC-VLAA/OpenEmbed-0.8B",
+    "provider": "UCSC-VLAA",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "UCSC-VLAA/OpenEmbed-0.8B",
+    "limits": {
+      "context_window": 262144,
+      "max_input_tokens": 262143
+    }
+  },
+  {
+    "id": "UCSC-VLAA/OpenEmbed-2B",
+    "provider": "UCSC-VLAA",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "UCSC-VLAA/OpenEmbed-2B",
+    "limits": {
+      "context_window": 262144,
+      "max_input_tokens": 262143
+    }
+  },
+  {
+    "id": "UCSC-VLAA/OpenEmbed-4B",
+    "provider": "UCSC-VLAA",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "UCSC-VLAA/OpenEmbed-4B",
+    "limits": {
+      "context_window": 262144,
+      "max_input_tokens": 262143
+    }
+  },
+  {
+    "id": "UCSC-VLAA/OpenEmbed-9B",
+    "provider": "UCSC-VLAA",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "UCSC-VLAA/OpenEmbed-9B",
+    "limits": {
+      "context_window": 262144,
+      "max_input_tokens": 262143
     }
   },
   {
@@ -3329,6 +3424,26 @@
     }
   },
   {
+    "id": "inclusionAI/Ling-3.2-flash",
+    "provider": "inclusionAI",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "inclusionAI/Ling-3.2-flash",
+    "limits": {
+      "context_window": 262144
+    }
+  },
+  {
+    "id": "inclusionAI/LingSante-3.1-flash",
+    "provider": "inclusionAI",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "inclusionAI/LingSante-3.1-flash",
+    "limits": {
+      "context_window": 262144
+    }
+  },
+  {
     "id": "inclusionAI/Ming-3.0-tts-0.5B",
     "provider": "inclusionAI",
     "task": "speech_synthesis",
@@ -3352,11 +3467,44 @@
     "released": "2026-10-19"
   },
   {
+    "id": "intfloat/e5-base-v2",
+    "provider": "intfloat",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "intfloat/e5-base-v2",
+    "limits": {
+      "context_window": 512,
+      "max_input_tokens": 510
+    }
+  },
+  {
     "id": "intfloat/e5-large-v2",
     "provider": "intfloat",
     "task": "embedding",
     "backend": "artifact",
     "artifact": "intfloat/e5-large-v2",
+    "limits": {
+      "context_window": 512,
+      "max_input_tokens": 510
+    }
+  },
+  {
+    "id": "intfloat/e5-small-v2",
+    "provider": "intfloat",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "intfloat/e5-small-v2",
+    "limits": {
+      "context_window": 512,
+      "max_input_tokens": 510
+    }
+  },
+  {
+    "id": "intfloat/multilingual-e5-base",
+    "provider": "intfloat",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "intfloat/multilingual-e5-base",
     "limits": {
       "context_window": 512,
       "max_input_tokens": 510
@@ -3371,6 +3519,50 @@
     "limits": {
       "context_window": 512,
       "max_input_tokens": 510
+    }
+  },
+  {
+    "id": "intfloat/multilingual-e5-large-instruct",
+    "provider": "intfloat",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "intfloat/multilingual-e5-large-instruct",
+    "limits": {
+      "context_window": 512,
+      "max_input_tokens": 510
+    }
+  },
+  {
+    "id": "intfloat/multilingual-e5-small",
+    "provider": "intfloat",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "intfloat/multilingual-e5-small",
+    "limits": {
+      "context_window": 512,
+      "max_input_tokens": 510
+    }
+  },
+  {
+    "id": "jinaai/jina-embeddings-v3",
+    "provider": "jinaai",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "jinaai/jina-embeddings-v3",
+    "limits": {
+      "context_window": 8192,
+      "max_input_tokens": 8190
+    }
+  },
+  {
+    "id": "jinaai/jina-embeddings-v4",
+    "provider": "jinaai",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "jinaai/jina-embeddings-v4",
+    "limits": {
+      "context_window": 32768,
+      "max_input_tokens": 32768
     }
   },
   {
@@ -4065,6 +4257,17 @@
     "vision": "mistral_1540"
   },
   {
+    "id": "mixedbread-ai/mxbai-embed-large-v1",
+    "provider": "mixedbread-ai",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "mixedbread-ai/mxbai-embed-large-v1",
+    "limits": {
+      "context_window": 512,
+      "max_input_tokens": 510
+    }
+  },
+  {
     "id": "moonshotai/Kimi-K2.6",
     "provider": "moonshotai",
     "task": "generation",
@@ -4154,6 +4357,26 @@
     }
   },
   {
+    "id": "naver-hyperclovax/HyperCLOVAX-SEED-Omni-8B",
+    "provider": "naver-hyperclovax",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "naver-hyperclovax/HyperCLOVAX-SEED-Omni-8B",
+    "limits": {
+      "context_window": 8192
+    }
+  },
+  {
+    "id": "naver-hyperclovax/HyperCLOVAX-SEED-Think-32B",
+    "provider": "naver-hyperclovax",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "naver-hyperclovax/HyperCLOVAX-SEED-Think-32B",
+    "limits": {
+      "context_window": 131072
+    }
+  },
+  {
     "id": "nlpai-lab/KURE-v1",
     "provider": "nlpai-lab",
     "task": "embedding",
@@ -4180,6 +4403,28 @@
     "limits": {
       "context_window": 8192,
       "max_input_tokens": 8192
+    }
+  },
+  {
+    "id": "nomic-ai/nomic-embed-text-v1.5",
+    "provider": "nomic-ai",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "nomic-ai/nomic-embed-text-v1.5",
+    "limits": {
+      "context_window": 8192,
+      "max_input_tokens": 8190
+    }
+  },
+  {
+    "id": "nomic-ai/nomic-embed-text-v2-moe",
+    "provider": "nomic-ai",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "nomic-ai/nomic-embed-text-v2-moe",
+    "limits": {
+      "context_window": 512,
+      "max_input_tokens": 510
     }
   },
   {
@@ -4296,6 +4541,17 @@
     "artifact": "nvidia/canary-qwen-2.5b",
     "audio": {
       "input": "canary_salm"
+    }
+  },
+  {
+    "id": "nvidia/llama-nemotron-embed-1b-v2",
+    "provider": "nvidia",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "nvidia/llama-nemotron-embed-1b-v2",
+    "limits": {
+      "context_window": 8192,
+      "max_input_tokens": 8191
     }
   },
   {
@@ -4472,6 +4728,16 @@
     "artifact": "openai/whisper-large-v3-turbo",
     "audio": {
       "input": "whisper_window"
+    }
+  },
+  {
+    "id": "openbmb/MiniCPM5-15B-A2.5B",
+    "provider": "openbmb",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "openbmb/MiniCPM5-15B-A2.5B",
+    "limits": {
+      "context_window": 524288
     }
   },
   {
@@ -5108,6 +5374,16 @@
     }
   },
   {
+    "id": "skt/A.X-4.0",
+    "provider": "skt",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "skt/A.X-4.0",
+    "limits": {
+      "context_window": 131072
+    }
+  },
+  {
     "id": "skt/A.X-K1",
     "provider": "skt",
     "task": "generation",
@@ -5125,6 +5401,30 @@
     "artifact": "skt/A.X-K2",
     "limits": {
       "context_window": 262144
+    }
+  },
+  {
+    "id": "solar-mini-4-5",
+    "provider": "upstage",
+    "task": "reasoning",
+    "backend": "artifact",
+    "artifact": "upstage/solar-mini-4-5-tokenizer",
+    "released": "2026-12-03",
+    "limits": {
+      "context_window": 524288,
+      "max_output_tokens": 131072
+    }
+  },
+  {
+    "id": "solar-pro-4",
+    "provider": "upstage",
+    "task": "reasoning",
+    "backend": "artifact",
+    "artifact": "upstage/solar-pro4-tokenizer",
+    "released": "2026-08-06",
+    "limits": {
+      "context_window": 524288,
+      "max_output_tokens": 131072
     }
   },
   {
@@ -5407,6 +5707,16 @@
     "limits": {
       "context_window": 8000,
       "max_output_tokens": 8000
+    }
+  },
+  {
+    "id": "trillionlabs/TxGravity-30B-A5B-Open",
+    "provider": "trillionlabs",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "trillionlabs/TxGravity-30B-A5B-Open",
+    "limits": {
+      "context_window": 8192
     }
   },
   {

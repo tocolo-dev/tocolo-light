@@ -4,7 +4,7 @@
 
 Lexcount cuenta tokens en tu equipo. Antes de enviar una solicitud puedes comprobar si cabe en la ventana de contexto, dividir documentos para generar embeddings o estimar el coste. La biblioteca de Rust, la CLI y las interfaces para otros lenguajes comparten el mismo motor. El recuento no requiere claves de API ni pesos del modelo.
 
-El [catálogo](../../docs/models.md) incluye **475 identificadores de modelo**, con sus alias. Para texto sin formato, 39 permiten un recuento exacto con las codificaciones incluidas y otros 209 al instalar el tokenizador correspondiente. Los 227 restantes ofrecen estimaciones. [Cómo medimos la cobertura](../../docs/coverage.md)
+El [catálogo](../../docs/models.md) incluye **504 identificadores de modelo**, con sus alias. Para texto sin formato, 39 permiten un recuento exacto con las codificaciones incluidas y otros 238 al instalar el tokenizador correspondiente. Los 227 restantes ofrecen estimaciones. [Cómo medimos la cobertura](../../docs/coverage.md)
 
 ## Prueba desde la raíz del repositorio · resultado esperado `2`
 

@@ -10,6 +10,8 @@ Run `python3 scripts/verification/release_identity.py --candidate` with a comple
 
 The release suite tests 65 shared cases across eleven consumers, including the two WASM variants, JVM and .NET. The JVM suite also compiles and runs a Kotlin application. The native CI matrix installs the actual wheel and Node archives and builds both managed packages against each platform’s wheel library. Its Python job runs mypy against annotations and executable imports. The [narrow exception list](bindings/python-stubtest.txt) covers the checker’s handling of literal and dictionary type aliases. The [runtime example](bindings/python-types.py) also checks alias identity. A local run does not establish Windows or manylinux compatibility. Match the six OS-specific receipts in the release workflow before publication.
 
+Package tests select archives for the manifest version. Older versions may stay in `dist/`. If several native builds of the current version are present, keep one host build in the directory while running the local consumer tests. For C header changes, check generated Python declarations with `python3 scripts/generate_python_abi.py --check` in a checkout with Clang installed.
+
 ## Local commands
 
 ```sh

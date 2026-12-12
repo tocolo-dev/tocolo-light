@@ -46,6 +46,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - name: Verify Python ABI from the C header
+        if: runner.os == 'Linux'
+        run: python3 scripts/generate_python_abi.py --check
       - run: |
           cargo fmt --check
           cargo clippy --locked --features cli,ffi,parallel --all-targets -- -D warnings
@@ -102,6 +105,7 @@ jobs:
               "bindings/python/lexcount/__init__.pyi",
               "bindings/python/lexcount/cache.py",
               "bindings/python/lexcount/types.py",
+              "bindings/python/lexcount/_abi.py",
           ] + [str(p.relative_to(root)) for p in sorted((root / "scripts").glob("*.py"))]
           for py_file in py_files:
               ast.parse((root / py_file).read_text(encoding="utf-8"), filename=py_file)
@@ -166,6 +170,13 @@ jobs:
           cargo build --release --locked --features ffi,parallel --lib
           BUILD_TMP="${{ runner.temp }}/lexcount-native-tests"
           mkdir -p "$BUILD_TMP"
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            python3 scripts/package_native.py --only library --prebuilt-lib target/release/liblexcount.dylib
+            otool -D dist/native/liblexcount.dylib | grep -Fx '@rpath/liblexcount.dylib'
+            cc -std=c11 -Wall -Wextra -Werror -Idist/native tests/native_c.c -Ldist/native -llexcount -Wl,-rpath,@loader_path -o "$BUILD_TMP/relocated_c"
+            cp dist/native/liblexcount.dylib "$BUILD_TMP/"
+            env -u DYLD_LIBRARY_PATH "$BUILD_TMP/relocated_c"
+          fi
           cc -std=c11 -Wall -Wextra -Werror -Ibindings/include tests/native_c.c -Ltarget/release -llexcount -Wl,-rpath,"$PWD/target/release" -o "$BUILD_TMP/test_lexcount_c"
           "$BUILD_TMP/test_lexcount_c"
           c++ -std=c++17 -Wall -Wextra -Werror -Ibindings/include -Ibindings/cpp tests/native_cpp.cpp -Ltarget/release -llexcount -Wl,-rpath,"$PWD/target/release" -o "$BUILD_TMP/test_lexcount_cpp"

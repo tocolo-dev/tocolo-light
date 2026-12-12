@@ -41,6 +41,27 @@ def version():
     return cargo
 
 
+def archive_for(package, release, directory=ROOT / "dist"):
+    """Select one current artifact. Never guess between multiple native builds."""
+    tag = re.escape(release)
+    patterns = {
+        "wheel": rf"lexcount_native-{tag}-py3-none-[^/]+\.whl",
+        "lexcount-native": rf"lexcount-native-{tag}-[a-z0-9_]+-[a-z0-9_]+\.tgz",
+        "lexcount-wasm": rf"lexcount-wasm-{tag}\.tgz",
+        "lexcount-wasm-slim": rf"lexcount-wasm-slim-{tag}\.tgz",
+    }
+    matches = sorted(
+        p
+        for p in directory.iterdir()
+        if p.is_file() and re.fullmatch(patterns[package], p.name)
+    )
+    require(
+        len(matches) == 1,
+        f"expected one {package} {release} archive in {directory}, found {[p.name for p in matches]}",
+    )
+    return matches[0]
+
+
 def check_tags(release, head, tags, requested=None):
     primary = "v" + release
     if requested:

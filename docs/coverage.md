@@ -1,15 +1,15 @@
 # Catalog coverage and measurement history
 
-The December 2026 catalog contains **475 identifiers** and **204 pinned artifacts**. These include provider aliases, snapshots, and open-weight repositories. The catalog covers generation, reasoning, embeddings, reranking, transcription, translation and speech synthesis. Each entry reports its text backend and supported media calculations. [Browse all 475 IDs by provider and counting method](models.md) · [Machine-readable catalog](../data/models.json)
+The December 2026 catalog contains **504 identifiers** and **233 pinned artifacts**. These include provider aliases, snapshots, and open-weight repositories. The catalog covers generation, reasoning, embeddings, reranking, transcription, translation and speech synthesis. Each entry reports its text backend and supported media calculations. [Browse all 504 IDs by provider and counting method](models.md) · [Machine-readable catalog](../data/models.json)
 
-The catalog has 205 image, 103 audio and 89 PDF profiles. The bundled price sheet covers 248 priced IDs, including 43 long-context tiered entries. These categories overlap. The [Korean tokenizer study](studies/korean-tokenizers.md) covers 20 public checkpoints, 12 of which have dedicated catalog IDs.
+The catalog has 205 image, 103 audio and 89 PDF profiles. The bundled price sheet covers 248 priced IDs, including 43 long-context tiered entries. These categories overlap. The [Korean tokenizer study](studies/korean-tokenizers.md) covers 20 public checkpoints, 19 of which have dedicated catalog IDs.
 
 The Rust source crate includes the [studies](studies/) and [measurement summaries](evidence/README.md). The source checkout also contains the replay scripts and input fixtures.
 
 | Raw text backend | IDs | Behavior |
 | --- | ---: | --- |
 | Bundled OpenAI encoding | 39 | Exact ordinary-text counts for the published encoding (`o200k_base` / `cl100k_base`), including GPT-5.x, GPT-4o, o-series, OpenAI embeddings and the original Inkling Tinker profiles |
-| Pinned model tokenizer | 209 | Exact raw counts for the installed artifact, including Gemma 4, Qwen 3.5/3.8, LiquidAI LFM3/LFM2.5, DeepSeek, GLM, Mistral, Kimi, Cohere, and embedding/reranking/transcription tokenizers |
+| Pinned model tokenizer | 238 | Exact raw counts for the installed artifact, including Gemma 4, Qwen 3.5/3.8, LiquidAI LFM3/LFM2.5, DeepSeek, GLM, Mistral, Kimi, Cohere, and embedding/reranking/transcription tokenizers |
 | Reconstructed Claude tokenizer | 20 | Bundled model-specific estimates derived from measured vocabularies and boundary rules |
 | Published reference or corresponding checkpoint | 90 | Estimates using the pinned local reference, including 19 Gemini SDK mappings, the DashScope Qwen Max reference, Kimi, Qwen, MiniMax, GLM, Mistral and Nemotron |
 | Inferred tokenizer or documented base configuration | 86 | Family artifacts and measured proxies (`79` inferred + `7` measured `o200k_base`), including the Gemini 3 Pro reference for Gemini 3.1 Flash Live and TTS, GPT-6 estimates, and partial reconstructions |

@@ -1,8 +1,57 @@
 import unittest
-from scripts.build_catalog import modality_review, reviewed_metadata
+from scripts.build_catalog import add_pinned, modality_review, reviewed_metadata
 
 
 class CatalogReview(unittest.TestCase):
+    def test_pinned_additions_preserve_existing_models_and_require_provenance(self):
+        current = [
+            {
+                "id": "A/old",
+                "backend": "inferred",
+                "vision": "old",
+                "limits": {"context_window": 256},
+            }
+        ]
+        name = "A/new"
+        pin = {"revision": "1" * 40, "license": "mit", "sha256": "2" * 64, "bytes": 1}
+        row = {
+            "provider": "A",
+            "task": "embedding",
+            "backend": "artifact",
+            "artifact": name,
+            "source": f"https://huggingface.co/{name}/tree/{pin['revision']}",
+        }
+        featured = {"A/old": {"backend": "proxy"}, name: row}
+        result = add_pinned(current, featured, {name: pin})
+        self.assertEqual(result["A/old"], current[0])
+        self.assertEqual(result[name]["artifact"], name)
+        self.assertNotIn("source", result[name])
+        self.assertEqual(
+            add_pinned(list(result.values()), featured, {name: pin}), result
+        )
+        # A provider may publish a tokenizer-only repo for a named API route.
+        route = {"hosted": row}
+        hosted = add_pinned(current, route, {name: {**pin, "asset_only": True}})
+        self.assertEqual(hosted["hosted"]["artifact"], name)
+        with self.assertRaises(ValueError):
+            add_pinned(current, route, {name: pin})
+        for invalid in (
+            {"source": "main"},
+            {"vision": "unreviewed"},
+            {"artifact": "A/other"},
+        ):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                add_pinned(current, {name: {**row, **invalid}}, {name: pin})
+        for invalid in (
+            {},
+            {**pin, "revision": "3" * 40},
+            {**pin, "sha256": "missing"},
+        ):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                add_pinned(current, featured, {name: invalid})
+        with self.assertRaises(ValueError):
+            add_pinned([{"id": name.upper()}], featured, {name: pin})
+
     def test_preserve_routes_and_report_new_candidates(self):
         current = {"a": {"backend": "proxy", "limits": {"context_window": 8}}, "b": {}}
         proposed = {

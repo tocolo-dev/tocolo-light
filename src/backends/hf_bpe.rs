@@ -1,10 +1,11 @@
 //! Native high-throughput ByteLevel-BPE counter for Hugging Face `tokenizer.json`.
 //!
 //! Compiles qualifying ByteLevel-BPE tokenizers (single- or multi-stage `Split`/`Digits`/
-//! `ByteLevel` pre-tokenizers, `None`/`NFC`/empty-`Sequence` normalizers, and full
+//! `ByteLevel` pre-tokenizers, identity, NFC or OpenEmbed normalization, and full
 //! `added_tokens` matching including `lstrip`/`rstrip`/`single_word`/`normalized`) directly
-//! into a flat pair-ID merge table with verified zero-backtracking ASCII scanning, matching
-//! `tokenizers::Tokenizer::encode_fast(text, false)` bit-for-bit.
+//! into a flat pair-ID merge table with verified zero-backtracking ASCII scanning.
+//! Raw counts target the default Hugging Face tokenizer, including Oniguruma
+//! line anchors for OpenEmbed. The optional Rust reference uses fancy-regex.
 use crate::Error;
 use crate::backends::bpe::{
     AsciiFastPath, CoreBPE, DigitMode, GPT2_BYTELEVEL_PAT_STR, MAX_REGEX_BACKTRACK_ERRORS,
@@ -490,6 +491,64 @@ enum PreTokStage {
     NonAsciiRun,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Normalization {
+    Identity,
+    Nfc,
+    // OpenEmbed removes LF before another LF or the end of a segment, then runs NFC.
+    LineEndsThenNfc,
+}
+
+impl Normalization {
+    fn parse(spec: Option<&RawNormalizer>) -> Result<Option<Self>, Error> {
+        let Some(n) = spec else {
+            return Ok(Some(Self::Identity));
+        };
+        if n.kind == "Sequence"
+            && let [replace, nfc] = n.normalizers.as_slice()
+            && replace.kind == "Replace"
+            && replace.pattern.as_ref().and_then(|p| p.regex.as_deref()) == Some(r"\n$")
+            && replace.content.as_deref() == Some("")
+            && nfc.kind == "NFC"
+        {
+            return Ok(Some(Self::LineEndsThenNfc));
+        }
+        Ok(extract_normalizer_nfc(n, 0)?.map(|nfc| if nfc { Self::Nfc } else { Self::Identity }))
+    }
+
+    fn apply(self, text: &str) -> Cow<'_, str> {
+        if self == Self::Identity {
+            return Cow::Borrowed(text);
+        }
+        let mut input = Cow::Borrowed(text);
+        if self == Self::LineEndsThenNfc {
+            // Oniguruma's `$` is a line anchor. Keep one internal LF per run and
+            // no final LF. Never trim CR or other Unicode whitespace.
+            let trimmed = text.trim_end_matches('\n');
+            input = if trimmed.contains("\n\n") {
+                let mut previous_lf = false;
+                Cow::Owned(
+                    trimmed
+                        .chars()
+                        .filter(|&ch| {
+                            let keep = !previous_lf || ch != '\n';
+                            previous_lf = ch == '\n';
+                            keep
+                        })
+                        .collect(),
+                )
+            } else {
+                Cow::Borrowed(trimmed)
+            };
+        }
+        if !input.is_ascii() && !is_already_nfc(&input) {
+            Cow::Owned(input.nfc().collect())
+        } else {
+            input
+        }
+    }
+}
+
 /// Native ByteLevel-BPE tokenizer compiled from a qualifying Hugging Face `tokenizer.json`.
 pub(crate) struct ByteLevelBpe {
     byte_ids: [u32; 256],
@@ -498,7 +557,7 @@ pub(crate) struct ByteLevelBpe {
     added_raw: Option<AddedMatcher>,
     added_normalized: Option<AddedMatcher>,
     stages: Vec<PreTokStage>,
-    nfc: bool,
+    normalization: Normalization,
     /// True when every Split stage has a proven zero-crossing `\n` boundary.
     stages_nl_safe: bool,
     /// True when no raw/normalized added token contains `\n` or whitespace-stripping/word flags.
@@ -546,13 +605,9 @@ impl ByteLevelBpe {
             return Ok(None);
         }
 
-        // 2. Normalizer must be absent, empty Sequence, or pure NFC.
-        let nfc = match parsed.normalizer {
-            None => false,
-            Some(ref n) => match extract_normalizer_nfc(n, 0)? {
-                Some(v) => v,
-                None => return Ok(None),
-            },
+        // 2. Recognize only normalizations with known semantics.
+        let Some(normalization) = Normalization::parse(parsed.normalizer.as_ref())? else {
+            return Ok(None);
         };
 
         // 3. Pre-tokenizer must end in ByteLevel (add_prefix_space=false) with Split/Digits stages.
@@ -576,12 +631,7 @@ impl ByteLevelBpe {
                 rstrip: at.rstrip,
             };
             if at.is_normalized() {
-                let normed: Cow<'_, str> =
-                    if nfc && !at.content.is_ascii() && !is_already_nfc(&at.content) {
-                        Cow::Owned(at.content.nfc().collect())
-                    } else {
-                        Cow::Borrowed(at.content.as_str())
-                    };
+                let normed = normalization.apply(&at.content);
                 if normed.is_empty() {
                     return Ok(None);
                 }
@@ -750,10 +800,12 @@ impl ByteLevelBpe {
                 PreTokStage::NonAsciiRun => true,
             })
             && has_nl_safe_split;
-        let added_nl_safe = raw_entries
-            .iter()
-            .chain(norm_entries.iter())
-            .all(|(s, fl)| !s.contains('\n') && !fl.lstrip && !fl.rstrip && !fl.single_word);
+        // Splitting a raw buffer would manufacture new end-of-line matches.
+        let added_nl_safe = normalization != Normalization::LineEndsThenNfc
+            && raw_entries
+                .iter()
+                .chain(norm_entries.iter())
+                .all(|(s, fl)| !s.contains('\n') && !fl.lstrip && !fl.rstrip && !fl.single_word);
         let added_inline_safe = added_nl_safe
             && raw_entries
                 .iter()
@@ -766,14 +818,14 @@ impl ByteLevelBpe {
             added_raw,
             added_normalized,
             stages,
-            nfc,
+            normalization,
             stages_nl_safe,
             added_nl_safe,
             added_inline_safe,
         }))
     }
 
-    /// Return contiguous UTF-8 byte ranges for every token when no non-ASCII NFC rewrite occurs.
+    /// Return contiguous UTF-8 byte ranges for every token when normalization preserves input bytes.
     pub(crate) fn token_spans(&self, text: &str) -> Option<Vec<std::ops::Range<usize>>> {
         let mut out = Vec::with_capacity(text.len() / 3 + 4);
         self.token_spans_into(text, &mut out).then_some(out)
@@ -785,7 +837,9 @@ impl ByteLevelBpe {
         out: &mut Vec<std::ops::Range<usize>>,
     ) -> bool {
         out.clear();
-        if self.nfc && !text.is_ascii() && !is_already_nfc(text) {
+        if self.line_ends_may_change(text)
+            || (!self.is_byte_bounded() && !text.is_ascii() && !is_already_nfc(text))
+        {
             return false;
         }
         if text.is_empty() {
@@ -807,13 +861,24 @@ impl ByteLevelBpe {
     }
 
     #[inline]
-    pub(crate) fn is_nfc(&self) -> bool {
-        self.nfc
+    pub(crate) fn is_byte_bounded(&self) -> bool {
+        self.normalization == Normalization::Identity
+    }
+
+    pub(crate) fn can_erase_input(&self) -> bool {
+        self.normalization == Normalization::LineEndsThenNfc
+    }
+
+    fn line_ends_may_change(&self, text: &str) -> bool {
+        self.can_erase_input() && text.contains('\n')
     }
 
     /// Single-pass prefix hint for `budget` tokens. Checks NFC incrementally only on visited
     /// prefix pieces so non-ASCII NFC models (e.g. Qwen 2.5/3) stay O(budget) instead of O(N).
     pub(crate) fn budget_prefix_hint(&self, text: &str, budget: u64) -> Option<crate::PrefixHint> {
+        if self.line_ends_may_change(text) {
+            return None;
+        }
         if text.is_empty() {
             return Some(crate::PrefixHint::Fits(0));
         }
@@ -887,7 +952,7 @@ impl ByteLevelBpe {
         // A following non-starter or possible composition partner (including
         // Hangul Jamo) makes the boundary uncertain. Use the normalizing path
         // then, without imposing a fixed look-behind limit on combining marks.
-        if self.nfc {
+        if !self.is_byte_bounded() {
             let prefix = &text[..visited];
             if !prefix.is_ascii() && !is_already_nfc(prefix) {
                 return None;
@@ -1136,11 +1201,7 @@ impl ByteLevelBpe {
         if text.is_empty() {
             return 0;
         }
-        let normalized: Cow<'_, str> = if self.nfc && !text.is_ascii() && !is_already_nfc(text) {
-            Cow::Owned(text.nfc().collect())
-        } else {
-            Cow::Borrowed(text)
-        };
+        let normalized = self.normalization.apply(text);
         self.count_pretokenized(&normalized, true)
     }
 
@@ -1148,12 +1209,7 @@ impl ByteLevelBpe {
         if segment.is_empty() {
             return 0;
         }
-        let normalized: Cow<'_, str> =
-            if self.nfc && !segment.is_ascii() && !is_already_nfc(segment) {
-                Cow::Owned(segment.nfc().collect())
-            } else {
-                Cow::Borrowed(segment)
-            };
+        let normalized = self.normalization.apply(segment);
         if normalized.is_empty() {
             return 0;
         }
@@ -2219,6 +2275,8 @@ struct RawNormalizer {
     kind: String,
     #[serde(default)]
     normalizers: Vec<RawNormalizer>,
+    pattern: Option<RawPattern>,
+    content: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -2275,14 +2333,16 @@ mod tests {
 
     #[test]
     #[ignore = "requires cached HuggingFace tokenizer.json files"]
-    fn native_hf_bpe_matches_tokenizers_crate_on_all_qualifying_repos() {
+    fn native_hf_bpe_compares_tokenizers_crate_on_all_qualifying_repos() {
+        const MULTILINE: &str =
+            "I'll don't we've they're 1234567890 !@#$%^&*()\r\n\n\n   trailing   ";
         let cache = std::env::var("LEXCOUNT_TEST_CACHE").unwrap();
         let corpus = [
             "",
             " ",
             "hello world",
             "The quick brown fox jumps over the lazy dog. Café 南山 🧪 fn main() { println!(\"ok\"); }",
-            "I'll don't we've they're 1234567890 !@#$%^&*()\r\n\n\n   trailing   ",
+            MULTILINE,
             "e\u{301} vs é — NFC normalization check! 👨‍👩‍👧‍👦 🇺🇸 日本語 한국어 العربية",
             "<|im_start|>user\nHello!<|im_end|>\n<|im_start|>assistant\n",
             "<|begin_of_text|><|start_header_id|>user<|end_header_id|>\n\nHi<|eot_id|>",
@@ -2317,7 +2377,14 @@ mod tests {
             for text in &corpus {
                 let expected = hf.encode_fast(*text, false).unwrap().len() as u64;
                 let actual = native.count(text);
-                assert_eq!(actual, expected, "{repo} mismatch on {text:?}");
+                if *text == MULTILINE && native.normalization == Normalization::LineEndsThenNfc {
+                    // The same pinned file yields 30 on Python Tokenizers 0.22.2
+                    // (Oniguruma's $ matches each line end) and 31 with fancy-regex
+                    // (end of input). Keep both observations visible and unmodified.
+                    assert_eq!((actual, expected), (30, 31), "{repo} line anchors");
+                } else {
+                    assert_eq!(actual, expected, "{repo} mismatch on {text:?}");
+                }
             }
             checked += 1;
         }
@@ -2331,6 +2398,31 @@ mod tests {
 #[cfg(test)]
 mod unit_tests {
     use super::*;
+
+    #[test]
+    fn recognizes_only_the_supported_line_end_sequence() {
+        let parse = |spec: &str| {
+            let spec = serde_json::from_str(spec).unwrap();
+            Normalization::parse(Some(&spec)).unwrap()
+        };
+        let spec = r#"{"type":"Sequence","normalizers":[
+            {"type":"Replace","pattern":{"Regex":"\\n$"},"content":""},{"type":"NFC"}]}"#;
+        let normalizer = parse(spec).unwrap();
+        assert!(normalizer == Normalization::LineEndsThenNfc);
+        for (text, expected) in [
+            ("a\n\n\nb\n\n", "a\nb"),
+            ("\n\n\r\n\n", "\n\r"),
+            (" \n ", " \n "),
+            ("\n\n", ""),
+            ("e\u{301}\n", "é"),
+        ] {
+            assert_eq!(normalizer.apply(text), expected);
+        }
+        assert!(parse(&spec.replace("Regex", "String")).is_none());
+        assert!(parse(&spec.replace("NFC", "NFKC")).is_none());
+        assert!(parse(&spec.replace("n$", "r$")).is_none());
+        assert!(parse(&spec.replace(r#""content":"""#, r#""content":" ""#)).is_none());
+    }
 
     #[test]
     fn pure_rust_digits_up_to_3_and_cjk_kana_run_match_fancy_regex() {

@@ -2,7 +2,7 @@
 
 On December 11, 2026, Lexcount matched Hugging Face Tokenizers 0.22.2 on **2,560 of 2,560 checkpoint/input pairs**. Scalar and batch counts both passed. The [study data](../evidence/korean-tokenizers.json) preserves 128 distinct strings and 20 public checkpoint revisions. There are 19 distinct tokenizer files and 13 distinct count vectors on this sample. Matching counts alone cannot establish that two tokenizers are interchangeable.
 
-The original study used the custom `hf_json` loader on 15 generation or multimodal checkpoints and five embedding checkpoints. Twelve now have [catalog entries](../models.md) with dedicated artifact pins. All 1,536 corresponding raw counts also matched through strict catalog lookup in the default and optional Hugging Face builds. The other eight checkpoints remain study subjects. These results cover raw text only. They do not establish token ID, template, media or hosted billing parity.
+The original study used the custom `hf_json` loader on 15 generation or multimodal checkpoints and five embedding checkpoints. Nineteen now have [catalog entries](../models.md) with dedicated artifact pins. All 2,432 corresponding raw counts also matched through strict catalog lookup in the default and optional Hugging Face builds. The study also covers `jhgan/ko-sroberta-multitask`. We left it outside the catalog because the [repository](https://huggingface.co/jhgan/ko-sroberta-multitask) did not declare a tokenizer license at review time. These results cover raw text only. They do not establish token ID, template, media or hosted billing parity.
 
 ## Why normalization matters
 
@@ -47,7 +47,7 @@ with Counter("skt/A.X-K2", cache="./tokenizers", exact_text=True) as counter:
 
 ### Generation windows
 
-The links identify the exact configuration supplying `max_position_embeddings`. These windows include reserved output. Count any prompt framing and other text actually passed to the model. No hosted rates, separate output caps or automatic chat templates are assigned here.
+The links identify the text configuration supplying `max_position_embeddings`, except where a lower model-card limit applies. These windows include reserved output. Count any prompt framing and other text actually passed to the model. No hosted rates, separate output caps or automatic chat templates are assigned here.
 
 | Checkpoint | Context positions |
 | --- | ---: |
@@ -59,6 +59,15 @@ The links identify the exact configuration supplying `max_position_embeddings`. 
 | [`upstage/Solar-Open2-250B`](https://huggingface.co/upstage/Solar-Open2-250B/blob/9190fbe63a2ad8e17fc766ccceb36de7c66f004b/config.json) | 1,048,576 |
 | [`kakaocorp/kanana-2-30b-a3b-instruct-2601`](https://huggingface.co/kakaocorp/kanana-2-30b-a3b-instruct-2601/blob/4a781fe5027da4af8d8208cb21bc5108b913bb62/config.json) | 32,768 |
 | [`kakaocorp/kanana-2-3b-instruct`](https://huggingface.co/kakaocorp/kanana-2-3b-instruct/blob/6a5d7889964c4c590299d16e309eabab1f73f8a9/config.json) | 32,768 |
+| [`LGAI-EXAONE/EXAONE-4.5-33B`](https://huggingface.co/LGAI-EXAONE/EXAONE-4.5-33B/blob/570aa4b15a4f45ba1133072b45f50198f6e3b4fd/config.json) | 262,144 |
+| [`LGAI-EXAONE/EXAONE-4.0-32B`](https://huggingface.co/LGAI-EXAONE/EXAONE-4.0-32B/blob/a1d54d1c148c30881ed27e035b650da489b51b92/config.json) | 131,072 |
+| [`skt/A.X-4.0`](https://huggingface.co/skt/A.X-4.0/blob/a3393fd67bf09a34a85e66dfd2c2da61c4497b67/config.json) | 131,072 |
+| [`naver-hyperclovax/HyperCLOVAX-SEED-Think-32B`](https://huggingface.co/naver-hyperclovax/HyperCLOVAX-SEED-Think-32B/blob/3c2b6338613c4e5ede30788d868363125a262934/config.json) | 131,072 |
+| [`naver-hyperclovax/HyperCLOVAX-SEED-Omni-8B`](https://huggingface.co/naver-hyperclovax/HyperCLOVAX-SEED-Omni-8B/blob/f1240321d60576b3917ad5a64e363f3555d1a4b8/config.json) | 8,192 |
+| [`trillionlabs/TxGravity-30B-A5B-Open`](https://huggingface.co/trillionlabs/TxGravity-30B-A5B-Open/blob/e2c7df723a8ff6a9a55bade3f073b03f67d46e2a/README.md) | 8,192 |
+| [`K-intelligence/Midm-2.0-Base-Instruct`](https://huggingface.co/K-intelligence/Midm-2.0-Base-Instruct/blob/35479c5fc9a18a5db7cc6dbadcf1db68db7beab0/config.json) | 32,768 |
+
+For HyperCLOVA X Omni, the [card](https://huggingface.co/naver-hyperclovax/HyperCLOVAX-SEED-Omni-8B/blob/f1240321d60576b3917ad5a64e363f3555d1a4b8/README.md) describes 32K, while the text configuration above declares 8,192 positions. For TxGravity, the [configuration](https://huggingface.co/trillionlabs/TxGravity-30B-A5B-Open/blob/e2c7df723a8ff6a9a55bade3f073b03f67d46e2a/config.json) has 131,072 positions but the card specifies 8,192 tokens. The catalog uses the lower figure for each. Vision and speech processing are outside these raw counts.
 
 A.X-K1 and K2 use identical tokenizer bytes but different contexts. The [A.X-K2 card](https://huggingface.co/skt/A.X-K2/tree/52db6630c21d47cee9abdf126d121d4d3abefb33) specifies 256K with YaRN scaling. Check deployments that disable scaling. The catalog records only dates explicitly identified as weight releases in the reviewed cards, January 15, 2026 for [Kanana 30B 2601](https://huggingface.co/kakaocorp/kanana-2-30b-a3b-instruct-2601/blob/4a781fe5027da4af8d8208cb21bc5108b913bb62/README.md) and July 27, 2026 for [Kanana 3B](https://huggingface.co/kakaocorp/kanana-2-3b-instruct/blob/6a5d7889964c4c590299d16e309eabab1f73f8a9/README.md). Repository creation, training cutoffs and snapshot dates serve different purposes.
 
@@ -77,7 +86,7 @@ With truncation disabled, each repetition of ` 서울` encodes to one raw token 
 
 ### Catalog regression tests
 
-With all twelve pins in a digest-named cache, run the [catalog suite](../../tests/korean.rs) against both builds. These tests reuse the archived reference count hashes, so the other eight snapshots and the Python reference engine are optional for this step.
+With all nineteen pins in a digest-named cache, run the [catalog suite](../../tests/korean.rs) against both builds. These tests reuse the archived reference count hashes, so the remaining study snapshot and the Python reference engine are optional for this step.
 
 ```sh
 LEXCOUNT_TEST_CACHE=./tokenizers cargo test --locked --release --features parallel --test korean -- --include-ignored

@@ -44,6 +44,12 @@
       ]
     }
   },
+  "BAAI/bge-base-en-v1.5": {
+    "bytes": 711396,
+    "license": "mit",
+    "revision": "a5beb1e3e68b9ab74eb54cfd186867f64f240e1a",
+    "sha256": "d241a60d5e8f04cc1b2b3e9ef7a4921b27bf526d9f6050ab90f9267a1f9e5c66"
+  },
   "BAAI/bge-large-en-v1.5": {
     "bytes": 711396,
     "license": "mit",
@@ -93,6 +99,24 @@
     "license": "apache-2.0",
     "revision": "c3ef7bbf0b9d866866136c1d08b6314d27f7e151",
     "sha256": "a7d41145c408f3062e824f965be1c29854cd809e111cdf8170aa8b0bcd5d1fab"
+  },
+  "K-intelligence/Midm-2.0-Base-Instruct": {
+    "bytes": 10398090,
+    "license": "mit",
+    "revision": "35479c5fc9a18a5db7cc6dbadcf1db68db7beab0",
+    "sha256": "56af6093020d6923882ebc787e4c22b74ac26bce41cbdc0e7952dd70a91baad7"
+  },
+  "LGAI-EXAONE/EXAONE-4.0-32B": {
+    "bytes": 7909232,
+    "license": "exaone",
+    "revision": "a1d54d1c148c30881ed27e035b650da489b51b92",
+    "sha256": "523b110391fc95d5c90ee3eaa05d65d21da1ef25b5766254307aceda9eb24a5b"
+  },
+  "LGAI-EXAONE/EXAONE-4.5-33B": {
+    "bytes": 12160205,
+    "license": "exaone",
+    "revision": "570aa4b15a4f45ba1133072b45f50198f6e3b4fd",
+    "sha256": "0bd798efa30739e209d51f36cfc2f0a636711e37ad9d69b77e4e5c8ca5f09fab"
   },
   "LGAI-EXAONE/K-EXAONE-2.0-750B-A37B": {
     "bytes": 12160261,
@@ -169,6 +193,12 @@
     "license": "other",
     "revision": "ce7f4df87d2e05262f5775f373dac4772f134041",
     "sha256": "bb1f1626cf01448f1e3b6036d0a061ffc66c91d9046aada14ea23a5441b5ad6e"
+  },
+  "Nanbeige/Nanbeige4.3-3B": {
+    "bytes": 18450979,
+    "license": "apache-2.0",
+    "revision": "2840e39d4ab71e0b7fc34c9ee2b3acfcae134a12",
+    "sha256": "1d858a0fc007f22af6ae18bfa1ae52d30e398aa9cd1ea06e7777176869346a3f"
   },
   "Qwen/QwQ-32B": {
     "bytes": 7032399,
@@ -548,6 +578,30 @@
     "sha256": "0997f410c57a1f4e53b09e4be8f4a172d90edd9564368fb0847030937229b9f3",
     "bytes": 12809320,
     "license": "Apache-2.0"
+  },
+  "UCSC-VLAA/OpenEmbed-0.8B": {
+    "bytes": 19990378,
+    "license": "apache-2.0",
+    "revision": "e55035dd7ef8364386ed7a1a256cd1db06e720ed",
+    "sha256": "40e444c744512f423da4c8443c47c21e22ff76056ba4e9796a81c04c13a9daf0"
+  },
+  "UCSC-VLAA/OpenEmbed-2B": {
+    "bytes": 19990378,
+    "license": "apache-2.0",
+    "revision": "1bf57506842c25c825e055b9cfea628cdf4db490",
+    "sha256": "40e444c744512f423da4c8443c47c21e22ff76056ba4e9796a81c04c13a9daf0"
+  },
+  "UCSC-VLAA/OpenEmbed-4B": {
+    "bytes": 19990378,
+    "license": "apache-2.0",
+    "revision": "6a63c585670cfe198e4aa69ff0288c1468863189",
+    "sha256": "40e444c744512f423da4c8443c47c21e22ff76056ba4e9796a81c04c13a9daf0"
+  },
+  "UCSC-VLAA/OpenEmbed-9B": {
+    "bytes": 19990378,
+    "license": "apache-2.0",
+    "revision": "ff30290a535c846b939f8c1a63c643b1c5d2e7e2",
+    "sha256": "40e444c744512f423da4c8443c47c21e22ff76056ba4e9796a81c04c13a9daf0"
   },
   "XiaomiMiMo/MiMo-V2.6-Flash-RL": {
     "revision": "9ab15d2b55a7c40b0886b26ca22ef3b52f1d9f92",
@@ -998,6 +1052,18 @@
     "bytes": 7668416,
     "license": "MIT"
   },
+  "inclusionAI/Ling-3.2-flash": {
+    "bytes": 7668416,
+    "license": "mit",
+    "revision": "e3042e5f03c61d012b1574a0956bb03b16f464fc",
+    "sha256": "e4089d45b9ad65634649f4d15733bd7c50cff78b8e2b42dbc150f2d60bebe050"
+  },
+  "inclusionAI/LingSante-3.1-flash": {
+    "bytes": 12205732,
+    "license": "mit",
+    "revision": "7a6274439e29a425e62f0189dee2b4068ced0301",
+    "sha256": "40fb9d7d7795b8bd305aeff39ce9963f3f450915b9553f2938e009be9a1fed60"
+  },
   "inclusionAI/Ming-3.0-tts-0.5B": {
     "revision": "ffd36ab5764c39c7e5565dfed66a3aeeced58ab9",
     "sha256": "87d54ca3b44ea2f822ba39a0a45cb1b61644bd6606d9d3536dea75367bffb06d",
@@ -1010,17 +1076,59 @@
     "bytes": 12210216,
     "license": "mit"
   },
+  "intfloat/e5-base-v2": {
+    "bytes": 711396,
+    "license": "mit",
+    "revision": "f52bf8ec8c7124536f0efb74aca902b2995e5bcd",
+    "sha256": "d241a60d5e8f04cc1b2b3e9ef7a4921b27bf526d9f6050ab90f9267a1f9e5c66"
+  },
   "intfloat/e5-large-v2": {
     "bytes": 711396,
     "license": "mit",
     "revision": "f169b11e22de13617baa190a028a32f3493550b6",
     "sha256": "d241a60d5e8f04cc1b2b3e9ef7a4921b27bf526d9f6050ab90f9267a1f9e5c66"
   },
+  "intfloat/e5-small-v2": {
+    "bytes": 711396,
+    "license": "mit",
+    "revision": "ffb93f3bd4047442299a41ebb6fa998a38507c52",
+    "sha256": "d241a60d5e8f04cc1b2b3e9ef7a4921b27bf526d9f6050ab90f9267a1f9e5c66"
+  },
+  "intfloat/multilingual-e5-base": {
+    "bytes": 17082660,
+    "license": "mit",
+    "revision": "d128750597153bb5987e10b1c3493a34e5a4502a",
+    "sha256": "62c24cdc13d4c9952d63718d6c9fa4c287974249e16b7ade6d5a85e7bbb75626"
+  },
   "intfloat/multilingual-e5-large": {
     "bytes": 17082660,
     "license": "mit",
     "revision": "3d7cfbdacd47fdda877c5cd8a79fbcc4f2a574f3",
     "sha256": "62c24cdc13d4c9952d63718d6c9fa4c287974249e16b7ade6d5a85e7bbb75626"
+  },
+  "intfloat/multilingual-e5-large-instruct": {
+    "bytes": 17082756,
+    "license": "mit",
+    "revision": "274baa43b0e13e37fafa6428dbc7938e62e5c439",
+    "sha256": "f59925fcb90c92b894cb93e51bb9b4a6105c5c249fe54ce1c704420ac39b81af"
+  },
+  "intfloat/multilingual-e5-small": {
+    "bytes": 17082730,
+    "license": "mit",
+    "revision": "614241f622f53c4eeff9890bdc4f31cfecc418b3",
+    "sha256": "0b44a9d7b51c3c62626640cda0e2c2f70fdacdc25bbbd68038369d14ebdf4c39"
+  },
+  "jinaai/jina-embeddings-v3": {
+    "bytes": 17082756,
+    "license": "cc-by-nc-4.0",
+    "revision": "ab036b023d30b4d1138c4c3bfa9f0c445ab455d6",
+    "sha256": "f59925fcb90c92b894cb93e51bb9b4a6105c5c249fe54ce1c704420ac39b81af"
+  },
+  "jinaai/jina-embeddings-v4": {
+    "bytes": 11421896,
+    "license": "Qwen Research License",
+    "revision": "853c867b65b749f3c3c72a06868140d842e04f06",
+    "sha256": "9c5ae00e602b8860cbd784ba82a8aa14e8feecec692e7076590d014d7b7fdafa"
   },
   "kakaocorp/kanana-2-30b-a3b-instruct-2601": {
     "bytes": 10057650,
@@ -1369,6 +1477,12 @@
     "sha256": "dadfd56d766715c61d2ef780a525ab43b8e6da4de6865bda3d95fdef5e134055",
     "url": "https://raw.githubusercontent.com/mistralai/mistral-common/6b5ca46f7324be39d0c1e9c011d641e39bc187fc/src/mistral_common/data/tokenizer.model.v1"
   },
+  "mixedbread-ai/mxbai-embed-large-v1": {
+    "bytes": 711396,
+    "license": "apache-2.0",
+    "revision": "b33106f585b9ce46904ad7443a3b52b7a63e231c",
+    "sha256": "d241a60d5e8f04cc1b2b3e9ef7a4921b27bf526d9f6050ab90f9267a1f9e5c66"
+  },
   "moonshotai/Kimi-K2.6": {
     "bytes": 2795286,
     "chunking": "kimi",
@@ -1475,6 +1589,18 @@
       "moonshotai/kimi-k3.1-pro"
     ]
   },
+  "naver-hyperclovax/HyperCLOVAX-SEED-Omni-8B": {
+    "bytes": 23621510,
+    "license": "hyperclovax",
+    "revision": "f1240321d60576b3917ad5a64e363f3555d1a4b8",
+    "sha256": "666f303c324b9b2e2e8f13950cd44a18896a6fc1a70aae70583a77663d0ebe31"
+  },
+  "naver-hyperclovax/HyperCLOVAX-SEED-Think-32B": {
+    "bytes": 9724898,
+    "license": "hyperclovax",
+    "revision": "3c2b6338613c4e5ede30788d868363125a262934",
+    "sha256": "c87941d0bef159e96ae5818b2d94e061284caa366da03a63f2c7bc7b0ba90baa"
+  },
   "nlpai-lab/KURE-v1": {
     "bytes": 17083053,
     "license": "mit",
@@ -1492,6 +1618,18 @@
     "license": "apache-2.0",
     "revision": "5b0494e801cd5cc21234012df1b83cfdb42b2065",
     "sha256": "bed0c218bf2a85500014ecadb69d0f83c94b30526235f4bf2cac6d5c40bb5ced"
+  },
+  "nomic-ai/nomic-embed-text-v1.5": {
+    "bytes": 711396,
+    "license": "apache-2.0",
+    "revision": "e9b6763023c676ca8431644204f50c2b100d9aab",
+    "sha256": "d241a60d5e8f04cc1b2b3e9ef7a4921b27bf526d9f6050ab90f9267a1f9e5c66"
+  },
+  "nomic-ai/nomic-embed-text-v2-moe": {
+    "bytes": 17082734,
+    "license": "apache-2.0",
+    "revision": "1066b6599d099fbb93dfcb64f9c37a7c9e503e85",
+    "sha256": "3a56def25aa40facc030ea8b0b87f3688e4b3c39eb8b45d5702b3a1300fe2a20"
   },
   "nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B-BF16": {
     "bytes": 17077484,
@@ -1553,6 +1691,12 @@
     "format": "canary_salm",
     "url": "https://huggingface.co/Qwen/Qwen3-1.7B/resolve/70d244cc86ccca08cf5af4e1e306ecf908b1ad5e/tokenizer.json"
   },
+  "nvidia/llama-nemotron-embed-1b-v2": {
+    "bytes": 9085657,
+    "license": "nvidia-open-model-license",
+    "revision": "113abe4acafa848e77ead9c0623205e511932348",
+    "sha256": "79e3e522635f3171300913bb421464a87de6222182a0570b9b2ccba2a964b2b4"
+  },
   "nvidia/parakeet-tdt-0.6b-v2": {
     "revision": "c00e38779b028d48624b08ab3d9909952db43901",
     "sha256": "5a3a82c48998709f9bc9f5db2924d99a899d20bf82550ca52272da7c7557b0a0",
@@ -1585,6 +1729,12 @@
     "bytes": 2710337,
     "license": "mit"
   },
+  "openbmb/MiniCPM5-15B-A2.5B": {
+    "bytes": 9894271,
+    "license": "apache-2.0",
+    "revision": "7fb38b9e63b56bf2bf9558a961bccca65fc2d2b6",
+    "sha256": "3e065a558a034185fe299917b398685c1facd0169a9eea1e629eb30c171fed81"
+  },
   "reflection/Beam-1.0-501B-A23B": {
     "revision": "c44fcf32af1019a6d7761d9bf3488dfec85d0b82",
     "sha256": "0327721d51d744a802ba638105e92adf603f1f9cd7ce7b3a3defc7c518c708c1",
@@ -1608,6 +1758,12 @@
     "license": "apache-2.0",
     "revision": "e8c3b32edf5434bc2275fc9bab85f82640a19130",
     "sha256": "b8be2c30ba5dd723a6d5ee26d013da103d5408d92ddcb23747622f9e48f1d842"
+  },
+  "skt/A.X-4.0": {
+    "bytes": 8495153,
+    "license": "qwen",
+    "revision": "a3393fd67bf09a34a85e66dfd2c2da61c4497b67",
+    "sha256": "122c8f51d1c0987c5e986b38cdb94739490f9b5e1652b27078f70e9691b213ea"
   },
   "skt/A.X-K1": {
     "bytes": 13209640,
@@ -1674,6 +1830,12 @@
     "license": "apache-2.0",
     "ordinary_vocab_size": 199998
   },
+  "trillionlabs/TxGravity-30B-A5B-Open": {
+    "bytes": 19970699,
+    "license": "apache-2.0",
+    "revision": "e2c7df723a8ff6a9a55bade3f073b03f67d46e2a",
+    "sha256": "da97ac27d0299b89f90cc7222f147f514cd385d14cf7038982a9906e330fd5f8"
+  },
   "upstage/Solar-Open-100B": {
     "bytes": 16473485,
     "license": "upstage-solar-license",
@@ -1684,6 +1846,20 @@
     "bytes": 16473585,
     "license": "upstage-solar-license",
     "revision": "9190fbe63a2ad8e17fc766ccceb36de7c66f004b",
+    "sha256": "c7b7cb72447bbe1f8d856adaf34933acfdedfa89c7fe1d95d0fdabedf9d19a94"
+  },
+  "upstage/solar-mini-4-5-tokenizer": {
+    "asset_only": true,
+    "bytes": 9021145,
+    "license": "upstage-solar-license",
+    "revision": "cf22fe839160eb37f2108a38483331bffc85fcab",
+    "sha256": "646c44f7185c1e3716d028b7792406852a99606eacdd678e3c247e516000e2fa"
+  },
+  "upstage/solar-pro4-tokenizer": {
+    "asset_only": true,
+    "bytes": 16473585,
+    "license": "upstage-solar-license",
+    "revision": "78b2fd7a08215aa7f0b3b1d536c5cdc1ca3346ac",
     "sha256": "c7b7cb72447bbe1f8d856adaf34933acfdedfa89c7fe1d95d0fdabedf9d19a94"
   },
   "voyageai/voyage-multimodal-3": {

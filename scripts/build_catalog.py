@@ -3,6 +3,7 @@
 import argparse
 import json
 import math
+import re
 import sys
 from decimal import Decimal
 from hashlib import sha256
@@ -80,9 +81,66 @@ def modality_review(models, snapshot):
     return results
 
 
+def add_pinned(current, featured, pins):
+    """Add missing raw HF checkpoints without rebuilding any existing route."""
+    models = {row["id"]: row for row in current}
+    # Some existing Kimi routes differ by case. Preserve them but reject new collisions.
+    occupied = {name.lower() for name in models}
+    if len(models) != len(current):
+        raise ValueError("Duplicate catalog identifiers")
+    fields = {"provider", "task", "backend", "artifact", "limits", "released", "source"}
+    tasks = {"generation", "reasoning", "embedding", "reranking"}
+    for name in sorted(featured.keys() - models.keys()):
+        entry = featured[name]
+        if name.lower() in occupied:
+            raise ValueError(f"Catalog identifier already in use: {name}")
+        if (
+            entry.keys() - fields
+            or entry.get("task") not in tasks
+            or entry.get("backend") != "artifact"
+        ):
+            raise ValueError(
+                f"Expected a raw checkpoint without additional operations: {name}"
+            )
+
+        repo = entry.get("artifact") or ""
+        pin = pins.get(repo, {})
+        revision = pin.get("revision", "")
+        if (
+            not re.fullmatch(r"\w[\w.-]*/\w[\w.-]*", repo)
+            or entry.get("provider") != repo.split("/")[0]
+            or entry.get("source") != f"https://huggingface.co/{repo}/tree/{revision}"
+            or pin.get("format")
+            or pin.get("asset_only", False) is not (repo != name)
+            or not pin.get("license")
+            or not re.fullmatch("[0-9a-f]{40}", revision)
+            or not re.fullmatch("[0-9a-f]{64}", pin.get("sha256", ""))
+            or type(pin.get("bytes")) is not int
+            or pin["bytes"] <= 0
+        ):
+            raise ValueError(f"Missing or inconsistent origin pin for {name}")
+        occupied.add(name.lower())
+        models[name] = {"id": name, **{k: v for k, v in entry.items() if k != "source"}}
+    return models
+
+
+def _write_models(models):
+    (ROOT / "data/models.json").write_text(
+        json.dumps(sorted(models.values(), key=lambda m: m["id"]), indent=2) + "\n",
+        encoding="utf-8",
+    )
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("snapshot", type=Path, help="Path to a models.dev api.json snapshot")
+    parser.add_argument(
+        "snapshot", nargs="?", type=Path, help="Path to a models.dev api.json snapshot"
+    )
+    parser.add_argument(
+        "--add-pinned",
+        action="store_true",
+        help="Add new raw featured checkpoints only. Leave existing routes and prices unchanged.",
+    )
     parser.add_argument(
         "--cutoff",
         default=None,
@@ -94,6 +152,21 @@ def main() -> None:
         help="Update existing limits and prices. Report proposed changes and media gaps in review JSON.",
     )
     args = parser.parse_args()
+    if args.add_pinned:
+        if args.snapshot or args.cutoff or args.metadata_review:
+            parser.error(
+                "--add-pinned does not accept snapshot, cutoff or metadata review"
+            )
+        current = json.loads((ROOT / "data/models.json").read_bytes())
+        featured = json.loads((ROOT / "data/featured_models.json").read_bytes())
+        pins = json.loads((ROOT / "data/artifacts.json").read_bytes())
+        models = add_pinned(current, featured, pins)
+        if len(models) != len(current):
+            _write_models(models)
+        print(f"Added {len(models) - len(current)} raw checkpoints")
+        return
+    if not args.snapshot:
+        parser.error("supply a snapshot or --add-pinned")
     _rebuild(args.snapshot, cutoff=args.cutoff, review_path=args.metadata_review)
 
 
@@ -722,10 +795,7 @@ def _rebuild(
         encoding="utf-8",
     )
 
-    (ROOT / "data/models.json").write_text(
-        json.dumps(sorted(models.values(), key=lambda m: m["id"]), indent=2) + "\n",
-        encoding="utf-8",
-    )
+    _write_models(models)
 
 
 if __name__ == "__main__":

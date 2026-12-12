@@ -22,6 +22,8 @@ with Counter("voyage-multimodal-3.5") as model:
 
 Install the [pinned tokenizer](../data/artifacts.json) separately for reproducible raw text counts. With `exact_text` enabled, missing or inferred tokenizers fail. An exact raw tokenizer does not establish how a hosted endpoint wraps a query, formats instructions or resizes media. Include any application-specific prefixes, and leave room for those decisions near a boundary. Check both `fits` and `input_overflow`. A positive `remaining_context` can coexist with a smaller input cap. An unknown window returns a null fit decision unless a known individual limit already fails.
 
+The [catalog](models.md) includes 44 embedding identifiers. Check each route before counting an image or a video. For example, the four OpenEmbed entries count raw text with the pinned tokenizer. Add the checkpoint's prompt and pooling marker yourself when those are part of the input. Image markers in a tokenizer are insufficient to infer the visual token budget.
+
 ## Embedding processors
 
 | Model | Local convention | Important limit |

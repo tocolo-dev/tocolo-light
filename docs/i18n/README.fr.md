@@ -4,7 +4,7 @@
 
 Lexcount compte les tokens en local. Avant l’envoi, vous pouvez vérifier qu’une requête tient dans la fenêtre de contexte, découper des documents pour créer des plongements vectoriels ou estimer le coût. La bibliothèque Rust, la CLI et les interfaces des autres langages partagent le même moteur. Le calcul ne nécessite ni clé d’API ni poids du modèle.
 
-Le [catalogue](../../docs/models.md) recense **475 identifiants de modèles**, alias compris. Pour le texte brut, 39 permettent un calcul exact avec les encodages intégrés et 209 autres après installation du tokenizer correspondant. Les 227 restants fournissent des estimations. [Méthode de mesure de la couverture](../../docs/coverage.md)
+Le [catalogue](../../docs/models.md) recense **504 identifiants de modèles**, alias compris. Pour le texte brut, 39 permettent un calcul exact avec les encodages intégrés et 238 autres après installation du tokenizer correspondant. Les 227 restants fournissent des estimations. [Méthode de mesure de la couverture](../../docs/coverage.md)
 
 ## Essai à la racine du dépôt · résultat attendu `2`
 

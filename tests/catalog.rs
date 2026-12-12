@@ -344,6 +344,7 @@ fn readme_quickstarts_and_i18n_parity() {
     let coverage = include_str!("../docs/coverage.md");
     let all_models = lexcount::models();
     let all_artifacts = lexcount::artifacts();
+    let backend_count = |backend| all_models.iter().filter(|m| m.backend == backend).count();
     let vision_count = all_models.iter().filter(|m| m.vision.is_some()).count();
     let audio_count = all_models.iter().filter(|m| m.audio.is_some()).count();
     let pdf_count = all_models.iter().filter(|m| m.pdf.is_some()).count();
@@ -360,6 +361,25 @@ fn readme_quickstarts_and_i18n_parity() {
     for expected in [
         format!("**{} identifiers**", all_models.len()),
         format!("**{} pinned artifacts**", all_artifacts.len()),
+        format!("| Bundled OpenAI encoding | {bundled} |"),
+        format!("| Pinned model tokenizer | {provisioned} |"),
+        format!(
+            "| Reconstructed Claude tokenizer | {} |",
+            backend_count(lexcount::Backend::Claude)
+        ),
+        format!(
+            "| Published reference or corresponding checkpoint | {} |",
+            backend_count(lexcount::Backend::Reference)
+        ),
+        format!(
+            "| Inferred tokenizer or documented base configuration | {} |",
+            backend_count(lexcount::Backend::Inferred)
+                + backend_count(lexcount::Backend::MeasuredO200k)
+        ),
+        format!(
+            "| General proxy | {} |",
+            backend_count(lexcount::Backend::Proxy)
+        ),
         format!("{vision_count} image"),
         format!("{audio_count} audio"),
         format!("{pdf_count} PDF"),

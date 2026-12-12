@@ -10,6 +10,7 @@ import tarfile
 import tempfile
 from pathlib import Path
 
+from release_identity import archive_for, version
 from common import ROOT, expect, outcome, require, sha
 
 
@@ -53,8 +54,10 @@ def run():
         match = re.search(r'<output id="result">([^<]+)</output>', proc.stdout)
         return html.unescape(match[1]) if match else None
 
-    def smoke(pattern, slim):
-        (archive,) = (ROOT / "dist").glob(pattern)
+    release = version()
+
+    def smoke(package_name, slim):
+        archive = archive_for(package_name, release)
         with tempfile.TemporaryDirectory(prefix="lexcount-web-") as tmp:
             directory = Path(tmp)
             with tarfile.open(archive) as package:
@@ -131,9 +134,6 @@ try {
             "playground": "skipped" if slim else "passed",
         }
 
-    for name, pattern in [
-        ("full", "lexcount-wasm-[0-9]*.tgz"),
-        ("slim", "lexcount-wasm-slim-*.tgz"),
-    ]:
-        results[name] = outcome(lambda: smoke(pattern, name == "slim"))
+    for name, package in (("full", "lexcount-wasm"), ("slim", "lexcount-wasm-slim")):
+        results[name] = outcome(lambda: smoke(package, name == "slim"))
     return results

@@ -1,6 +1,8 @@
 """Run against an installed wheel or the source adapter with LEXCOUNT_LIBRARY."""
 
 import base64
+import copy
+import pickle
 import json
 import os
 from concurrent.futures import ThreadPoolExecutor
@@ -22,8 +24,10 @@ with Counter("gpt-4o", exact_text=True) as c:
     }
     for text in ["", "a\x00b", "🧪 فارسی"]:
         assert c.text(text) == c.count({"op": "text", "text": text})
+        assert c.text_tokens(text) == c.text(text)["tokens"]
     with ThreadPoolExecutor(4) as pool:
         assert all(r["tokens"] == 1 for r in pool.map(c.text, ["ok"] * 64))
+        assert list(pool.map(c.text_tokens, ["ok"] * 64)) == [1] * 64
     assert c.image(1024, 1024, "high")["tokens"] == 765
 try:
     c.text("closed")
@@ -375,7 +379,7 @@ started, proceed, closing = Event(), Event(), Event()
 
 
 def hold():
-    with leased._use():
+    with leased._lease:
         started.set()
         assert proceed.wait(10)
 
@@ -519,11 +523,11 @@ with tempfile.TemporaryDirectory() as cli_cache:
 # Security & Quality Audit Wave 1 & 2 regressions:
 # 1. weakref.finalize disables atexit so interpreter shutdown never races live worker threads.
 with Counter("gpt-4o") as c_fin:
-    assert c_fin._cleanup.atexit is False
+    assert c_fin._lease.cleanup.atexit is False
     with c_fin.stream() as s_fin:
-        assert s_fin._cleanup.atexit is False
+        assert s_fin._lease.cleanup.atexit is False
 with CounterPool(tempfile.gettempdir()) as p_fin:
-    assert p_fin._cleanup.atexit is False
+    assert p_fin._lease.cleanup.atexit is False
 
 # Prune stale temporary files and empty digest directories, never nested content.
 import time
@@ -688,7 +692,7 @@ class _ClosingFlag:
         self.owner = owner
 
     def __bool__(self):
-        assert self.owner._active == 0, "conversion inside native handle lease"
+        assert self.owner._lease._active == 0, "conversion inside native handle lease"
         self.owner.close()
         return True
 
@@ -709,12 +713,13 @@ for _action in ("open", "preload"):
 with Counter(_AlternateEncoding("gpt-4o")) as _counter:
     _text = _AlternateEncoding("hello world")
     assert _counter.text(_text)["tokens"] == 2
+    assert _counter.text_tokens(_text) == 2
     assert _counter.text_batch([_text]) == [2]
     with _counter.stream() as _stream:
         _stream.feed(_text)
         assert _stream.finish()["tokens"] == 2
         for _method in (
-            _stream.push, _stream.feed, _counter.text, _counter.text_batch,
+            _stream.push, _stream.feed, _counter.text, _counter.text_tokens, _counter.text_batch,
             _counter.estimate_sampled, _counter.check_context_sampled,
         ):
             try:
@@ -727,3 +732,38 @@ with Counter(_AlternateEncoding("gpt-4o")) as _counter:
         raise AssertionError("expected closed counter")
     except ValueError as _exc:
         assert "closed counter" in str(_exc)
+
+
+# A shallow copy used to share the address while maintaining a separate
+# closed flag. Reject ownership transfers before any second object is usable.
+with Counter("gpt-4o") as original, original.stream() as stream, CounterPool(tempfile.gettempdir()) as shared:
+    for owner in (original, stream, shared):
+        for duplicate in (copy.copy, copy.deepcopy, pickle.dumps):
+            try:
+                duplicate(owner)
+            except TypeError as exc:
+                assert "native handles" in str(exc)
+            else:
+                raise AssertionError("native handle copied")
+    try:
+        original.__init__("gpt-4o")
+    except TypeError:
+        pass
+    else:
+        raise AssertionError("reinitialized a live counter")
+    try:
+        original.text_tokens("\ud800")
+    except UnicodeEncodeError:
+        pass
+    else:
+        raise AssertionError("lone surrogate accepted")
+    assert original.text_tokens("hello world") == 2
+    assert stream.push("hello") == 1
+    assert shared.len() == 0
+for operation in (lambda: original.text_tokens(""), lambda: original.text_batch([])):
+    try:
+        operation()
+    except ValueError as exc:
+        assert "closed counter" in str(exc)
+    else:
+        raise AssertionError("closed counter accepted a call")

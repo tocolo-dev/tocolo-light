@@ -4,7 +4,7 @@
 
 Lexcount counts tokens locally so you can check whether a request fits, split documents for embeddings, or estimate cost before sending anything. The Rust library, CLI and language bindings share one counting engine. Counting needs no API key or model weights.
 
-The [catalog](docs/models.md) covers **475 model identifiers**, including aliases. For raw text, 39 use a bundled exact encoding, 209 more have an exact tokenizer you can install, and 227 use estimates. [How coverage is measured](docs/coverage.md)
+The [catalog](docs/models.md) covers **504 model identifiers**, including aliases. For raw text, 39 use a bundled exact encoding, 238 more have an exact tokenizer you can install, and 227 use estimates. [How coverage is measured](docs/coverage.md)
 
 ## Try it from the repository root · prints `2`
 

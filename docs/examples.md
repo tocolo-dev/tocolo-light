@@ -58,6 +58,8 @@ Use `CounterPool` to share loaded verified tokenizers across models and threads,
 
 All native language bindings link against the same versioned C ABI (`lexcount_v2_*`, defined in [bindings/include/lexcount.h](../bindings/include/lexcount.h)). Build the shared library once with `cargo build --release --locked --features ffi,parallel --lib`.
 
+For use outside the build tree, run `python3 scripts/package_native.py --only library`. The `dist/native` directory includes the runtime, C header and license notices. On macOS, link against that copy with `-Ldist/native -llexcount -Wl,-rpath,@loader_path` and place the dylib beside the executable. A direct Cargo build can refer to an absolute path inside `target/` that disappears after cleanup.
+
 ### Python & Node.js / TypeScript
 
 Build host-native packages from the checkout (requires Rust, Python 3.11+, Node 20+, npm; no CMake/C++ needed):
@@ -72,6 +74,7 @@ npm install ./dist/lexcount-native-2.1.0-*.tgz
 from lexcount import Counter, compare_text
 
 with Counter("gpt-4o") as model:
+    assert model.text_tokens("hello world") == 2
     counts = model.text_batch(["hello world", "こんにちは"])
     spans = model.token_spans("hello world")  # [(0, 5), (5, 11)]
     profile = model.profile_request({
@@ -107,6 +110,8 @@ try {
 }
 // Supports Explicit Resource Management (`using counter = ...`) on TypeScript 5.2+ / Node 24+.
 ```
+
+For Python, reuse a counter for the lifetime of a worker. Use `text()` when you need quality, method or unit, `text_tokens()` for a single raw integer, and `text_batch()` for many strings. A numeric result can still be an estimate. Use `exact_text=True` to require exact raw tokenization. Counters can be shared by threads. Close waits for calls in flight. Create a new counter for each process because native handles cannot be copied or pickled.
 
 Python and Node can download tokenizer files during setup. The packages include type definitions. [Python `.pyi`](../bindings/python/lexcount/__init__.pyi) · [TypeScript `.d.ts`](../bindings/node/index.d.ts)
 

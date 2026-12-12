@@ -1,5 +1,12 @@
 const PRESETS = {
-  code: document.getElementById("pg-input").defaultValue,
+  prompt: document.getElementById("pg-input").defaultValue,
+  code: `use lexcount::{Counter, Options};
+
+fn main() -> Result<(), lexcount::Error> {
+    let counter = Counter::new("gpt-4o", Options::default())?;
+    println!("{}", counter.text("hello world")?.tokens);
+    Ok(())
+}`,
   json: JSON.stringify(
     {
       name: "lookup_docs",
@@ -17,8 +24,7 @@ const PRESETS = {
     null,
     2,
   ),
-  special: `Literal special-token handling:\n<|endoftext|> and <|endofprompt|> appear in user text.\nSelect gpt-4o and switch between default and allow_all to compare counts.`,
-  prompt: `You are a concise, accurate systems architect.\n\nConstraints:\n1. Zero network calls on the counting path.\n2. Always report quality (exact | formula | estimate) and method.\n3. Verify cached tokenizer artifacts with SHA-256 before loading.\n\nSummarize the tradeoffs between exact BPE counting and stratified sampling.`,
+  special: `Literal special-token handling:\n<|endoftext|> and <|endofprompt|> appear in user text.\nSelect gpt-4o and switch between default and allow all to compare counts.`,
 };
 
 const COMPARE_MODELS = [
@@ -52,157 +58,149 @@ const BENCH_SAMPLED = [
   { label: "gemini-2.5-pro", val: 141.9, unit: "GB/s" },
 ];
 
+const NATIVE_BUILD = "cargo build --locked --release --lib --features ffi,parallel";
+const JVM_SETUP = `JDK 22+ · Build the JAR, add it to your classpath and run with --enable-native-access=ALL-UNNAMED.
+Pass the shared library path as the first argument.
+${NATIVE_BUILD}
+python3 bindings/jvm/build.py`;
+const PACKAGE_SETUP = "Build from the repository root with Rust, Python 3.11+, Node 20+ and npm.";
 const QUICKSTARTS = [
+  {
+    id: "cli",
+    label: "CLI",
+    caption: "Run in the repository root. The tokenizer is included.",
+    code: 'cargo run --release --locked --features cli -- -q text gpt-4o "hello world"',
+  },
   {
     id: "rust",
     label: "Rust",
-    caption: "Cargo.toml: lexcount = \"2.0\" (pure Rust, zero CMake)",
-    code: `use lexcount::{
-    BatchOrder, BatchPlanner, ChunkBoundary, ChunkOptions, Counter, Options, PriceSheet, Rates,
-    Usage,
-};
+    caption: 'Check out Lexcount next to your project. Under [dependencies] in Cargo.toml, add\nlexcount = { path = "../lexcount" }',
+    code: `use lexcount::{Counter, Options};
 
 fn main() -> Result<(), lexcount::Error> {
-    let counter = Counter::new("gpt-4o", Options::default())?;
-    assert_eq!(counter.text("hello world")?.tokens, 2);
-    assert_eq!(counter.token_spans("hello world")?, vec![0..5, 5..11]);
-
-    let tokens = counter.text_batch(&["hello world", "summarize this"])?;
-    assert_eq!(counter.check_context(tokens[0], 256)?.fits, Some(true));
-    let batches = BatchPlanner { max_tokens: 256, max_items: 8, overhead_tokens: 0 }
-        .plan(&tokens, BatchOrder::FirstFitDecreasing)?;
-
-    let chunks = counter.chunk_with(
-        "Para one.\\n\\nPara two.",
-        ChunkOptions { max_tokens: 16, overlap_tokens: 2, boundary: ChunkBoundary::Paragraph },
-    )?;
-
-    let mut stream = counter.stream();
-    stream.push("Hello ")?;
-    stream.push("world")?;
-    assert_eq!(stream.tokens()?, 2);
-
-    let sheet = PriceSheet::empty("contract").with_model(
-        "gpt-4o",
-        Rates { input: Some(2_500_000), output: Some(10_000_000), batch_discount_bps: Some(5_000), ..Default::default() },
-    );
-    let cost = counter.estimate_cost(&Usage { input: 1_000, output: 200, batch: true, ..Default::default() }, Some(&sheet))?;
-    assert_eq!(cost.tier, "batch");
-    println!("batches={} chunks={} cost=\${}", batches.len(), chunks.len(), cost.total_usd);
+    let options = Options { exact_text: true, ..Default::default() };
+    let counter = Counter::new("gpt-4o", options)?;
+    println!("{}", counter.text("hello world")?.tokens);
     Ok(())
 }`,
   },
   {
     id: "python",
     label: "Python",
-    caption: "python3 scripts/package_native.py && pip install dist/lexcount_native-*.whl",
-    code: `from lexcount import Counter, compare_text
+    caption: `${PACKAGE_SETUP}
+python3 scripts/package_native.py
+python3 -m pip install dist/lexcount_native-*.whl`,
+    code: `from lexcount import Counter
 
-with Counter("gpt-4o") as model:
-    counts = model.text_batch(["hello world", "こんにちは"])
-    spans = model.token_spans("hello world")  # [(0, 5), (5, 11)]
-    profile = model.profile_request({
-        "system": [{"type": "text", "text": "Be brief."}],
-        "messages": [{"role": "user", "content": [{"type": "text", "text": "Hi"}]}],
-    })
-    print(counts, spans, profile["total"], profile["sections"])
-    with model.stream() as stream:
-        stream.push("Hello ")
-        print(stream.push("world"), stream.cost()["total_usd"])
-
-print(compare_text(["gpt-4o", "claude-opus-5-5"], "Hello world"))`,
+with Counter("gpt-4o", exact_text=True) as counter:
+    print(counter.text("hello world")["tokens"])
+    assert counter.text_batch(["hello world", ""]) == [2, 0]`,
   },
   {
     id: "ts",
-    label: "TypeScript / Node",
-    caption: "python3 scripts/package_native.py && npm install ./dist/lexcount-native-*.tgz",
-    code: `import { Counter, compareText } from "lexcount-native";
+    label: "Node / TS",
+    caption: `${PACKAGE_SETUP} Install into a fresh directory.
+python3 scripts/package_native.py
+mkdir example && cd example
+npm install ../dist/lexcount-native-*.tgz`,
+    code: `import { Counter } from "lexcount-native";
 
-const counter = new Counter("gpt-4o");
+const counter = new Counter("gpt-4o", { exactText: true });
 try {
-  const counts = counter.textBatch(["hello world", "こんにちは"]);
-  console.log(counts, counter.tokenSpans("hello world"));
-  console.log(counter.chunkWith("one two three four", { maxTokens: 3, overlapTokens: 1 }));
-  console.log(compareText(["gpt-4o", "claude-opus-5-5"], "Hello world"));
-  const stream = counter.stream();
-  try {
-    stream.push("Hello ");
-    console.log(stream.push("world"), stream.finish());
-  } finally {
-    stream.close();
-  }
+  console.log(counter.text("hello world").tokens);
 } finally {
   counter.close();
 }`,
   },
   {
-    id: "cli",
-    label: "CLI",
-    caption: "cargo install --path . --locked --features cli,parallel",
-    code: `# Provision verified artifacts (uses --cache, LEXCOUNT_CACHE, or OS default cache dir)
-lexcount cache install Qwen/Qwen3-8B
-lexcount cache verify
-
-# Inspect models, count text/repos, budget/chunk, estimate, profile, and price
-lexcount info gpt-4o
-lexcount -q text gpt-4o "hello world"
-lexcount fits gpt-4o --file prompt.txt --budget 4096
-lexcount chunk gpt-4o --file doc.md --max-tokens 512 --overlap 32 --boundary paragraph
-lexcount estimate gpt-4o --file big_corpus.txt --max-error 0.01
-lexcount count-dir gpt-4o ./src --top 10 --exclude '*.lock' --table
-lexcount profile gpt-4o --table < request.json
-lexcount compare gpt-4o,claude-opus-5-5,gemini-2.5-pro "Compare token counts" --table
-lexcount cost gpt-4o --input 10000 --output 2000 --batch`,
-  },
-  {
     id: "wasm",
-    label: "WebAssembly",
-    caption: "python3 scripts/package_wasm.py (this example needs bundled OpenAI tables)",
-    code: `import init, { Counter, compareTextJson } from "lexcount-wasm"; // or ./pkg/lexcount.js
+    label: "WASM",
+    caption: `Build from the repository root with wasm-bindgen matching Cargo.lock. Serve the output over HTTP.
+rustup target add wasm32-unknown-unknown
+cargo build --locked --profile wasm-release --target wasm32-unknown-unknown --no-default-features --features wasm
+wasm-bindgen target/wasm32-unknown-unknown/wasm-release/lexcount.wasm --target web --out-dir pkg`,
+    code: `import init, { Counter } from "./pkg/lexcount.js";
 
 await init();
 const counter = new Counter("gpt-4o", true);
-const doc = "Long document text...".repeat(500);
 try {
-  console.log(counter.textTokens("hello world"));         // 2n
-  console.log(JSON.parse(counter.tokenSpansJson("hello world"))); // [[0,5],[5,11]]
-  console.log(JSON.parse(counter.estimateSampledJson(doc)));
+  console.log(counter.textTokens("hello world")); // 2n
 } finally {
   counter.free();
-}
-console.log(JSON.parse(compareTextJson(JSON.stringify(["gpt-4o", "claude-opus-5-5"]), "hello")));`,
+}`,
+  },
+  {
+    id: "java",
+    label: "Java",
+    caption: JVM_SETUP,
+    code: `import io.lexcount.Lexcount;
+import java.nio.file.Path;
+
+class Example {
+    public static void main(String[] args) {
+        var lib = Lexcount.load(Path.of(args[0]));
+        try (var counter = lib.open("gpt-4o", true)) {
+            System.out.println(counter.tokens("hello world"));
+        }
+    }
+}`,
+  },
+  {
+    id: "kotlin",
+    label: "Kotlin",
+    caption: JVM_SETUP,
+    code: `import io.lexcount.Lexcount
+import java.nio.file.Path
+
+fun main(args: Array<String>) {
+    val lib = Lexcount.load(Path.of(args.single()))
+    lib.open("gpt-4o", true).use { counter ->
+        println(counter.tokens("hello world"))
+    }
+}`,
+  },
+  {
+    id: "dotnet",
+    label: "C# / .NET",
+    caption: `Use the .NET 10 SDK. Set LEXCOUNT_LIBRARY to the absolute shared library path before running your app.
+${NATIVE_BUILD}
+dotnet pack bindings/dotnet/Lexcount/Lexcount.csproj -c Release --artifacts-path target/dotnet -o target/dotnet/feed
+dotnet add MyApp/MyApp.csproj package Lexcount --source "$PWD/target/dotnet/feed"`,
+    code: `using System;
+using Lexcount;
+
+using var counter = new Counter("gpt-4o", exactText: true);
+Console.WriteLine(counter.TextTokens("hello world"));`,
   },
   {
     id: "cpp",
     label: "C++17",
-    caption: "c++ -std=c++17 -Ibindings/include -Ibindings/cpp example.cpp -Ltarget/release -llexcount",
+    caption: `${NATIVE_BUILD}
+c++ -std=c++17 -Ibindings/include -Ibindings/cpp example.cpp -Ltarget/release -llexcount -Wl,-rpath,"$PWD/target/release"`,
     code: `#include "lexcount.hpp"
 #include <iostream>
 
 int main() {
     auto counter = lexcount::Counter::open("gpt-4o", nullptr, true);
-    std::cout << counter.text_tokens("hello world") << "\\n"; // 2
-    auto stream = counter.stream();
-    stream.push("hello");
-    std::cout << stream.push(" world") << "\\n";              // 2
+    std::cout << counter.text_tokens("hello world") << "\\n";
 }`,
   },
   {
     id: "swift",
     label: "Swift",
-    caption: "SwiftPM package at bindings/swift (Sendable + RWLock concurrent reads)",
+    caption: `Add the SwiftPM package at bindings/swift and link against liblexcount in target/release.
+${NATIVE_BUILD}`,
     code: `import Lexcount
 
 let counter = try Counter(model: "gpt-4o", exactText: true)
-let tokens = try counter.textTokens("hello world") // 2
-let stream = try counter.stream()
-_ = try stream.push("hello")
-let total = try stream.push(" world")              // 2`,
+print(try counter.textTokens("hello world"))`,
   },
   {
     id: "go",
     label: "Go",
-    caption: "Self-contained cgo module at bindings/go (module github.com/lexcount/lexcount/bindings/go/v2)",
+    caption: `Use the local cgo module at bindings/go with a replace directive in your go.mod.
+${NATIVE_BUILD}
+export CGO_LDFLAGS="-L$PWD/target/release -Wl,-rpath,$PWD/target/release"`,
     code: `package main
 
 import (
@@ -216,28 +214,26 @@ func main() {
     defer c.Close()
     n, err := c.TextTokens("hello world")
     if err != nil { panic(err) }
-    fmt.Println(n) // 2
+    fmt.Println(n)
 }`,
   },
   {
     id: "ruby",
     label: "Ruby",
-    caption: "Ruby wrapper at bindings/ruby (requires the fiddle gem)",
+    caption: `Install the fiddle gem. Set LEXCOUNT_LIBRARY to the absolute shared library path.
+${NATIVE_BUILD}
+ruby -Ibindings/ruby/lib example.rb`,
     code: `require "lexcount"
 
-Lexcount::Counter.open("gpt-4o", exact_text: true) do |c|
-  puts c.text("hello world")["tokens"]          # 2
-  p c.token_spans("hello world")                # [[0, 5], [5, 11]]
-  c.stream do |s|
-    s.push("hello")
-    puts s.push(" world")                       # 2
-  end
+Lexcount::Counter.open("gpt-4o", exact_text: true) do |counter|
+  puts counter.text("hello world")["tokens"]
 end`,
   },
   {
     id: "c",
     label: "C",
-    caption: "Versioned C ABI v2 at bindings/include/lexcount.h",
+    caption: `${NATIVE_BUILD}
+cc -std=c11 -Ibindings/include example.c -Ltarget/release -llexcount -Wl,-rpath,"$PWD/target/release"`,
     code: `#include "lexcount.h"
 #include <stdio.h>
 
@@ -248,9 +244,9 @@ int main(void) {
     uint64_t n = 0;
     const char *msg = "hello world";
     err = lexcount_v2_text_tokens(c, (const uint8_t *)msg, 11, &n);
-    if (err) { lexcount_v2_free(err); lexcount_v2_close(c); return 1; }
-    printf("%llu\\n", (unsigned long long)n); // 2
     lexcount_v2_close(c);
+    if (err) { fprintf(stderr, "%s\\n", err); lexcount_v2_free(err); return 1; }
+    printf("%llu\\n", (unsigned long long)n);
     return 0;
 }`,
   },
@@ -359,7 +355,7 @@ for (let i = 0; i < QUICKSTARTS.length; i++) {
   });
   langTabs.append(btn);
 }
-selectQuickstart("rust");
+selectQuickstart(QUICKSTARTS[0].id);
 
 copyBtn.addEventListener("click", async () => {
   clearTimeout(copyTimer);
@@ -368,10 +364,15 @@ copyBtn.addEventListener("click", async () => {
     copyBtn.textContent = "Copied!";
     if (copyStatus) copyStatus.textContent = `${activeQuickstart.label} quickstart copied to clipboard.`;
   } catch {
-    copyBtn.textContent = "Select & Copy";
-    if (copyStatus) copyStatus.textContent = "Clipboard unavailable; please select and copy the code block.";
+    const range = document.createRange();
+    range.selectNodeContents(codeContent);
+    const selection = window.getSelection();
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+    copyBtn.textContent = "Press Ctrl/Cmd + C";
+    if (copyStatus) copyStatus.textContent = "Clipboard unavailable. Use your keyboard to copy the selected code.";
   }
-  copyTimer = setTimeout(() => { copyBtn.textContent = "Copy"; }, 1400);
+  copyTimer = setTimeout(() => { copyBtn.textContent = "Copy code"; }, 1700);
 });
 
 // Model & Pricing Explorer (loaded from site/data.json)
@@ -380,6 +381,7 @@ let activeFilter = "all";
 let visibleLimit = 30;
 const catSearch = document.getElementById("cat-search");
 const catProvider = document.getElementById("cat-provider");
+const catMethod = document.getElementById("cat-method");
 const catTbody = document.getElementById("cat-tbody");
 const catCount = document.getElementById("catalog-count");
 const catMore = document.getElementById("cat-more");
@@ -408,12 +410,28 @@ function fmtUsdPerM(n) {
   return `$${n.toFixed(2)}`;
 }
 
+// Mirrors the raw-text quality categories in Model::capabilities.
+function textRoute(model) {
+  if (model.backend === "o200k_base" || model.backend === "cl100k_base") return "bundled";
+  return model.backend === "artifact" ? "artifact" : "estimate";
+}
+
+function canTry(model) {
+  return textRoute(model) === "bundled" || model.backend === "claude";
+}
+
+// Use the same headings in narrow layouts, where each model gets a block.
+function labelCells(row, body) {
+  const columns = body.closest("table").tHead.rows[0].cells;
+  for (const cell of row.cells) cell.dataset.label = columns[cell.cellIndex].textContent;
+}
+
 function renderCatalog() {
   const q = catSearch.value.trim().toLowerCase();
   const prov = catProvider.value;
   const filtered = catalogModels.filter((m) => {
     if (prov && m.provider !== prov) return false;
-    if (activeFilter === "bundled" && !(m.artifact == null && m.backend !== "proxy")) return false;
+    if (catMethod.value && textRoute(m) !== catMethod.value) return false;
     if (activeFilter === "embedding" && m.task !== "embedding") return false;
     if (activeFilter === "video" && !m.video) return false;
     if (activeFilter === "vision" && !m.vision) return false;
@@ -428,15 +446,16 @@ function renderCatalog() {
     return true;
   });
 
-  catCount.textContent = `Showing ${Math.min(visibleLimit, filtered.length)} of ${filtered.length} matching models (${catalogModels.length} total)`;
+  const scope = filtered.length === catalogModels.length ? "model IDs" : "matches";
+  catCount.textContent = `Showing ${Math.min(visibleLimit, filtered.length)} of ${filtered.length} ${scope}`;
   catTbody.textContent = "";
   const slice = filtered.slice(0, visibleLimit);
   if (slice.length === 0) {
     const tr = document.createElement("tr");
     const td = document.createElement("td");
-    td.colSpan = 8;
+    td.colSpan = 9;
     td.className = "muted";
-    td.textContent = "No matching models found.";
+    td.textContent = "No matches. Try another ID or reset the filters.";
     tr.append(td);
     catTbody.append(tr);
   } else {
@@ -445,14 +464,34 @@ function renderCatalog() {
       const tr = document.createElement("tr");
       const idTd = document.createElement("td");
       idTd.className = "model-id-cell";
-      idTd.textContent = m.id;
+      if (canTry(m)) {
+        const tryModel = document.createElement("a");
+        tryModel.href = "#playground";
+        tryModel.textContent = m.id;
+        tryModel.addEventListener("click", (event) => {
+          event.preventDefault();
+          pgModel.value = m.id;
+          pgModel.dispatchEvent(new Event("change"));
+          pgModel.focus({ preventScroll: true });
+          document.getElementById("playground").scrollIntoView();
+        });
+        idTd.append(tryModel);
+      } else {
+        idTd.textContent = m.id;
+      }
+      const methodTd = document.createElement("td");
+      const method = document.createElement("span");
+      const route = textRoute(m);
+      method.className = qualityBadgeClass(route === "estimate" ? "estimate" : "exact");
+      method.textContent = { bundled: "exact · bundled", artifact: "exact · install", estimate: "estimate" }[route];
+      methodTd.append(method);
 
       const provTd = document.createElement("td");
       provTd.textContent = m.provider;
 
       const taskTd = document.createElement("td");
       taskTd.className = "muted";
-      taskTd.textContent = m.task;
+      taskTd.textContent = m.task.replaceAll("_", " ");
 
       const ctxTd = document.createElement("td");
       ctxTd.className = "num";
@@ -514,13 +553,21 @@ function renderCatalog() {
       const code = document.createElement("code");
       code.textContent = m.backend;
       backTd.append(code);
+      if (m.artifact && m.artifact !== m.id) {
+        const file = document.createElement("div");
+        file.className = "muted small";
+        file.textContent = m.artifact;
+        backTd.append(file);
+      }
 
-      tr.append(idTd, provTd, taskTd, ctxTd, modTd, inTd, outTd, backTd);
+      tr.append(idTd, provTd, methodTd, taskTd, ctxTd, modTd, inTd, outTd, backTd);
+      labelCells(tr, catTbody);
       frag.append(tr);
     }
     catTbody.append(frag);
   }
   catMore.classList.toggle("hidden", filtered.length <= visibleLimit);
+  if (visibleLimit === 30) catTbody.closest(".table-wrap").scrollTop = 0;
 }
 
 async function loadCatalog() {
@@ -529,21 +576,25 @@ async function loadCatalog() {
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
     const data = await resp.json();
     catalogModels = data.models || [];
-    if (data.version) {
-      const verEl = document.getElementById("version-pill");
-      if (verEl) verEl.textContent = `v${data.version.split(".").slice(0, 2).join(".")}`;
-    }
+    const version = document.getElementById("version-pill");
+    version.textContent = `v${data.version}`;
+    version.hidden = false;
     const s = data.stats;
-    if (s) {
-      document.getElementById("stat-models").textContent = String(s.models);
-      document.getElementById("stat-artifacts").textContent = String(s.artifacts);
-      document.getElementById("stat-priced").textContent = String(s.priced);
-      document.getElementById("stat-multimodal").textContent = `${s.vision} vision \u00B7 ${s.audio} audio \u00B7 ${s.pdf} PDF \u00B7 ${s.video} video`;
-      document.getElementById("stat-tiered").textContent = `${s.tiered} long-context tiered \u00B7 trillionths USD`;
-      const heroCta = document.getElementById("hero-models-cta");
-      if (heroCta) heroCta.textContent = `Explore ${s.models} Model IDs`;
-      catSearch.placeholder = `Search ${s.models} models by ID, provider, backend, or artifact (e.g. qwen3.8, claude, gemma-4, tekken)...`;
+    document.getElementById("hero-models-cta").textContent = `Browse ${s.models} model IDs`;
+    document.getElementById("catalog-summary").textContent =
+      `${s.embeddings} embeddings · ${s.vision} image · ${s.audio} audio · ${s.pdf} PDF · ${s.video} video · ${s.priced} priced`;
+
+    // Keep the fallback options usable when the catalog cannot load.
+    const selected = pgModel.value;
+    const groups = [document.createElement("optgroup"), document.createElement("optgroup")];
+    groups[0].label = "Exact · bundled";
+    groups[1].label = "Estimate · reconstructed";
+    for (const model of catalogModels.filter(canTry)) {
+      const group = groups[Number(textRoute(model) === "estimate")];
+      group.append(new Option(model.id, model.id));
     }
+    pgModel.replaceChildren(...groups);
+    pgModel.value = selected;
     const providers = [...new Set(catalogModels.map((m) => m.provider))].sort();
     for (const p of providers) {
       const opt = document.createElement("option");
@@ -563,7 +614,14 @@ catSearch.addEventListener("input", () => {
   clearTimeout(catSearchDebounce);
   catSearchDebounce = setTimeout(renderCatalog, 120);
 });
-catProvider.addEventListener("change", () => { visibleLimit = 30; renderCatalog(); });
+for (const filter of [catProvider, catMethod]) {
+  filter.addEventListener("change", () => { visibleLimit = 30; renderCatalog(); });
+}
+document.getElementById("cat-reset").addEventListener("click", () => {
+  catSearch.value = catProvider.value = catMethod.value = "";
+  document.querySelector('[data-filter="all"]').click();
+  catSearch.focus();
+});
 catMore.addEventListener("click", () => { visibleLimit += 60; renderCatalog(); });
 for (const chip of document.querySelectorAll(".filter-chips .chip-btn")) {
   chip.addEventListener("click", () => {
@@ -585,6 +643,7 @@ const pgModel = document.getElementById("pg-model");
 const pgSpecial = document.getElementById("pg-special");
 const pgInput = document.getElementById("pg-input");
 const pgSpans = document.getElementById("pg-spans");
+const byteNote = document.getElementById("byte-note");
 const inputMeta = document.getElementById("input-meta");
 const spansMeta = document.getElementById("spans-meta");
 const mTokens = document.getElementById("m-tokens");
@@ -656,6 +715,10 @@ function resetWasmOnTrap(err) {
 
 function getCounter(modelId) {
   if (!counterCache.has(modelId)) {
+    // Only the active counter is needed. Browsing the catalog should not
+    // keep one native handle per visited model alive until navigation.
+    for (const counter of counterCache.values()) counter.free();
+    counterCache.clear();
     counterCache.set(modelId, new wasmMod.Counter(modelId, false));
   }
   return counterCache.get(modelId);
@@ -701,9 +764,12 @@ function formatUsdShort(usdStr) {
 
 function updatePlayground() {
   const text = pgInput.value;
-  const byteLen = text.length <= MAX_SPAN_CHARS ? textEncoder.encode(text).length : utf8ByteLength(text);
-  inputMeta.textContent = `${text.length.toLocaleString()} UTF-16 units \u00B7 ${byteLen.toLocaleString()} UTF-8 bytes`;
+  clearTimeout(pgDebounce);
+  const byteLen = text.length > MAX_PLAYGROUND_CHARS ? null : utf8ByteLength(text);
+  inputMeta.textContent = byteLen === null ? "Over interactive limit" : `${byteLen.toLocaleString()} UTF-8 bytes`;
   if (!wasmMod) return;
+  pgSpans.setAttribute("role", "group");
+  byteNote.hidden = true;
 
   if (text.length > MAX_PLAYGROUND_CHARS) {
     mTokens.textContent = "input too large";
@@ -722,6 +788,7 @@ function updatePlayground() {
   }
 
   const modelId = pgModel.value;
+  document.getElementById("bench-model").textContent = modelId;
   const allowAll = pgSpecial.querySelector('[value="allow_all"]');
   allowAll.disabled = modelId.startsWith("claude-");
   if (allowAll.disabled && pgSpecial.value === "allow_all") pgSpecial.value = "default";
@@ -767,7 +834,7 @@ function updatePlayground() {
   mQuality.textContent = countObj.quality;
   mQuality.className = qualityBadgeClass(countObj.quality);
   mMethod.textContent = countObj.method;
-  mTime.textContent = elapsedMs < 1 ? `${(elapsedMs * 1000).toFixed(0)} \u00B5s` : `${elapsedMs.toFixed(2)} ms`;
+  mTime.textContent = elapsedMs === 0 ? "<1 ms" : elapsedMs < 1 ? `${(elapsedMs * 1000).toFixed(0)} \u00B5s` : `${elapsedMs.toFixed(2)} ms`;
 
   // Cost & Context
   try {
@@ -816,11 +883,14 @@ function updatePlayground() {
       const maxRender = 600;
       const limit = Math.min(spans.length, maxRender);
       const frag = document.createDocumentFragment();
+      if (limit) pgSpans.setAttribute("role", "list");
       for (let i = 0; i < limit; i++) {
         const [start, end] = spans[i];
         const span = document.createElement("span");
         const formatted = formatSpanBytes(spanBytes.subarray(start, end));
         span.className = formatted.partial ? `tok tok-${i % 6} tok-bytes` : `tok tok-${i % 6}`;
+        if (formatted.partial) byteNote.hidden = false;
+        if (formatted.text.includes("\n") && formatted.text.trim() === "") span.classList.add("tok-break");
         span.textContent = formatted.text;
         span.setAttribute("role", "listitem");
         span.tabIndex = i === 0 ? 0 : -1;
@@ -836,24 +906,25 @@ function updatePlayground() {
       if (spanTruncated || spans.length > maxRender) {
         const more = document.createElement("div");
         more.className = "muted small spans-more";
+        more.setAttribute("role", "listitem");
         more.textContent = spanTruncated
-          ? `... showing first ${limit.toLocaleString()} exact spans from the initial ${spanInput.length.toLocaleString()} UTF-16 units (${countObj.tokens.toLocaleString()} total tokens counted).`
+          ? `Preview tokenized separately. The last boundary may differ from the full input.`
           : `... showing first ${maxRender.toLocaleString()} of ${spans.length.toLocaleString()} exact token spans.`;
         frag.append(more);
       }
       pgSpans.append(frag);
       spansMeta.textContent = spanTruncated
-        ? `Showing first ${limit.toLocaleString()} of ${countObj.tokens.toLocaleString()} exact spans`
-        : `${spans.length.toLocaleString()} exact UTF-8 spans`;
+        ? `Prefix preview · ${limit.toLocaleString()} spans`
+        : limit ? "Select a token for byte offsets" : "Enter text to see tokens";
     } catch (err) {
       resetWasmOnTrap(err);
       const msg = String(err?.message || err);
       const isUnsupported = /not supported|count-only|unsupported/i.test(msg);
       if (isUnsupported && modelId.startsWith("claude-")) {
-        spansMeta.textContent = "DFA count-only backend (no byte spans)";
+        spansMeta.textContent = "Count only";
         const note = document.createElement("div");
         note.className = "muted";
-        note.textContent = `${modelId} uses Lexcount's reconstructed Claude DFA (${countObj.method}), which estimates totals without exposing source byte spans. Switch to gpt-4o, gpt-5, or text-embedding-3-small to inspect live colored byte spans.`;
+        note.textContent = `${modelId} uses a reconstructed tokenizer that estimates totals without exposing byte spans. Choose a bundled exact model to inspect the boundaries.`;
         pgSpans.append(note);
       } else if (isUnsupported) {
         spansMeta.textContent = "Span extraction unavailable";
@@ -956,6 +1027,7 @@ function renderComparison(text) {
       if (r.estimated_cost_usd) tdUsd.title = `$${r.estimated_cost_usd}`;
 
       tr.append(tdModel, tdProv, tdTok, tdQual, tdMethod, tdCtx, tdUsd);
+      labelCells(tr, cmpTbody);
       frag.append(tr);
     }
     cmpTbody.append(frag);
@@ -987,20 +1059,23 @@ run1MbBtn.addEventListener("click", () => {
       const chunkBytes = textEncoder.encode(chunk).length;
       const doc = chunk.repeat(Math.floor(docBytes / chunkBytes)) + " ".repeat(docBytes % chunkBytes);
 
-      const tFull0 = performance.now();
-      const fullTokens = Number(counter.textTokens(doc));
-      const fullMs = Math.max(performance.now() - tFull0, 0.01);
-
-      let sampled = null;
-      let sampIters = 0;
-      const tSamp0 = performance.now();
-      let sampTotalMs = 0;
-      while (sampTotalMs < 5 && sampIters < 10) {
-        sampled = JSON.parse(counter.estimateSampledJson(doc));
-        sampIters += 1;
-        sampTotalMs = performance.now() - tSamp0;
+      // Warm both paths, alternate order and report equal-sized samples.
+      const full = () => Number(counter.textTokens(doc));
+      const sample = () => JSON.parse(counter.estimateSampledJson(doc));
+      const fullTokens = full();
+      const sampled = sample();
+      const timings = new Map([[full, []], [sample, []]]);
+      for (let round = 0; round < 5; round++) {
+        for (const operation of round % 2 ? [full, sample] : [sample, full]) {
+          const start = performance.now();
+          operation();
+          timings.get(operation).push(performance.now() - start);
+        }
       }
-      const sampMs = Math.max(sampTotalMs / Math.max(sampIters, 1), 0.01);
+      const median = operation => timings.get(operation).sort((a, b) => a - b)[2];
+      const fullMs = median(full);
+      const sampMs = median(sample);
+      if (!fullMs || !sampMs) throw new Error("Browser timer resolution is too coarse.");
 
       const errPct = fullTokens > 0 ? (Math.abs(sampled.tokens - fullTokens) / fullTokens) * 100 : 0;
       const fullMbS = (docBytes / 1_000_000) / (fullMs / 1000);
@@ -1057,7 +1132,7 @@ run1MbBtn.addEventListener("click", () => {
       bench1MbOut.classList.remove("hidden");
     } finally {
       run1MbBtn.disabled = !wasmMod;
-      run1MbBtn.textContent = "Run 1 MB WASM Benchmark";
+      run1MbBtn.textContent = "Run 1 MB test";
     }
   }, 16);
 });
@@ -1117,12 +1192,20 @@ pgInput.addEventListener("input", () => {
   const text = pgInput.value;
   inputMeta.textContent =
     text.length <= 50_000
-      ? `${text.length.toLocaleString()} UTF-16 units \u00B7 ${utf8ByteLength(text).toLocaleString()} UTF-8 bytes`
-      : `${text.length.toLocaleString()} UTF-16 units \u00B7 counting...`;
+      ? `${utf8ByteLength(text).toLocaleString()} UTF-8 bytes`
+      : "Counting…";
   clearTimeout(pgDebounce);
   pgDebounce = setTimeout(updatePlayground, 80);
 });
-pgModel.addEventListener("change", updatePlayground);
+document.getElementById("pg-clear").addEventListener("click", () => {
+  pgInput.value = "";
+  updatePlayground();
+  pgInput.focus();
+});
+pgModel.addEventListener("change", () => {
+  bench1MbOut.classList.add("hidden");
+  updatePlayground();
+});
 pgSpecial.addEventListener("change", updatePlayground);
 cmpOutput.addEventListener("change", () => updateComparison());
 cmpSort.addEventListener("change", () => updateComparison());
@@ -1133,14 +1216,15 @@ async function initWasm(epoch = 0) {
     const mod = await import(url);
     await mod.default();
     wasmMod = mod;
-    wasmStatus.textContent = "WASM ready \u00B7 counting locally";
+    wasmStatus.textContent = "Running locally";
     wasmStatus.className = "status-pill status-ready";
     run1MbBtn.disabled = false;
   } catch (err) {
-    wasmStatus.textContent = "WASM bundle not built (run wasm-bindgen into site/pkg)";
+    wasmStatus.textContent = "Counter unavailable";
     wasmStatus.className = "status-pill status-warn";
-    spansMeta.textContent = "Offline preview mode";
-    pgSpans.textContent = `Build the WebAssembly bundle locally with:\n  cargo build --profile wasm-release --target wasm32-unknown-unknown --no-default-features --features wasm\n  wasm-bindgen target/wasm32-unknown-unknown/wasm-release/lexcount.wasm --target web --out-dir site/pkg\n\n(${err.message})`;
+    spansMeta.textContent = "WebAssembly failed to load";
+    pgSpans.textContent = "Reload the page to retry, or use the CLI in the quickstart below. Counting requires WebAssembly.";
+    cmpTbody.textContent = "";
     return;
   }
   // After a trap, wait for the next edit. Replaying the same input can

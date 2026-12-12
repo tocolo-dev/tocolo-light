@@ -1,4 +1,4 @@
-"""Build host-native Python and Node archives into dist/. Requires Rust, Python 3.11+ and npm."""
+"""Stage a native library or build Python and Node packages in dist/."""
 
 import argparse
 import base64
@@ -152,6 +152,7 @@ def wheel(native, notices):
         "lexcount/cache.py": (
             ROOT / "bindings/python/lexcount/cache.py"
         ).read_bytes(),
+        "lexcount/_abi.py": (ROOT / "bindings/python/lexcount/_abi.py").read_bytes(),
         "lexcount/types.py": (ROOT / "bindings/python/lexcount/types.py").read_bytes(),
         "lexcount/py.typed": b"",
         "lexcount/__init__.pyi": (
@@ -228,7 +229,7 @@ def node(native, notices):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--only", choices=["wheel", "node", "both"], default="both")
+    parser.add_argument("--only", choices=["wheel", "node", "both", "library"], default="both")
     parser.add_argument(
         "--prebuilt-lib",
         type=Path,
@@ -294,6 +295,16 @@ if __name__ == "__main__":
                 ["install_name_tool", "-id", "@rpath/" + LIB, packaged], check=True
             )
             subprocess.run(["codesign", "--force", "--sign", "-", packaged], check=True)
+        if options.only == "library":
+            directory = DIST / "native"
+            directory.mkdir(exist_ok=True)
+            shutil.copy2(packaged, directory / LIB)
+            shutil.copyfile(ROOT / "bindings/include/lexcount.h", directory / "lexcount.h")
+            shutil.copyfile(ROOT / "LICENSE", directory / "LICENSE")
+            (directory / "THIRD_PARTY.txt").write_bytes(notices)
+            if sys.platform == "win32" and native.with_suffix(".dll.lib").is_file():
+                shutil.copy2(native.with_suffix(".dll.lib"), directory / "lexcount.dll.lib")
+            print(directory / LIB)
         if options.only in ("wheel", "both"):
             wheel(packaged, notices)
         if options.only in ("node", "both"):

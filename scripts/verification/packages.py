@@ -6,9 +6,9 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import tomllib
 from pathlib import Path
 
+from release_identity import archive_for, version as release_version
 from common import (
     FIXTURES,
     ROOT,
@@ -219,7 +219,7 @@ def run(cache):
         )
     }
     env["LEXCOUNT_TEST_CACHE"] = str(cache)
-    dist = ROOT / "dist"
+    version = release_version()
     with tempfile.TemporaryDirectory(prefix="lexcount-consumer-") as temp:
         directory = Path(temp).resolve()
         require(
@@ -238,7 +238,7 @@ def run(cache):
             }
 
         def python():
-            (wheel,) = dist.glob("*.whl")
+            wheel = archive_for("wheel", version)
             venv = directory / "python"
             execute([sys.executable, "-m", "venv", venv], directory, env)
             py = venv / "bin/python"
@@ -262,8 +262,8 @@ def run(cache):
 
         results["wheel"] = outcome(python)
 
-        def js(name, pattern):
-            (archive,) = dist.glob(pattern)
+        def js(name):
+            archive = archive_for(name, version)
             execute(
                 [
                     "npm",
@@ -293,12 +293,8 @@ def run(cache):
                 )
             return {"digest": sha(archive), "cases": suite(name, bridge, wasm=wasm)}
 
-        for name, pattern in [
-            ("lexcount-native", "lexcount-native-*.tgz"),
-            ("lexcount-wasm", "lexcount-wasm-[0-9]*.tgz"),
-            ("lexcount-wasm-slim", "lexcount-wasm-slim-*.tgz"),
-        ]:
-            results[name] = outcome(lambda: js(name, pattern))
+        for name in ("lexcount-native", "lexcount-wasm", "lexcount-wasm-slim"):
+            results[name] = outcome(lambda: js(name))
         # Native consumers link the shipped wheel's library, with their public headers and source packages copied out.
         libs = list(
             (directory / "python").rglob(
@@ -318,7 +314,6 @@ def run(cache):
             LEXCOUNT_LIBRARY=str(native),
             DOTNET_CLI_HOME=str(directory / "cli-home"),
         )
-        version = tomllib.loads((ROOT / "Cargo.toml").read_text())["package"]["version"]
 
         def jvm():
             build = directory / "jvm"

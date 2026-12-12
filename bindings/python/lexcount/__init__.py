@@ -7,11 +7,11 @@ import struct
 import sys
 import weakref
 from array import array as _array
-from contextlib import contextmanager
 from functools import cache as _cache
 from pathlib import Path as _Path
 from threading import Condition
 
+from ._abi import _configure
 from .types import (
     Batch,
     Buffer,
@@ -90,222 +90,7 @@ __all__ = [
 @_cache
 def _load(path):
     lib = c.CDLL(os.fspath(path))
-    lib.lexcount_v2_abi_version.argtypes = []
-    lib.lexcount_v2_abi_version.restype = c.c_uint32
-    abi = lib.lexcount_v2_abi_version()
-    if abi != 2:
-        raise ValueError(f"incompatible Lexcount native library ABI version {abi} (expected 2)")
-    lib.lexcount_v2_open.argtypes = [
-        c.c_char_p,
-        c.c_char_p,
-        c.c_uint8,
-        c.POINTER(c.c_void_p),
-    ]
-    lib.lexcount_v2_open.restype = c.c_void_p
-    lib.lexcount_v2_open_artifact.argtypes = [
-        c.c_char_p,
-        c.c_char_p,
-        c.c_size_t,
-        c.c_uint8,
-        c.POINTER(c.c_void_p),
-    ]
-    lib.lexcount_v2_open_artifact.restype = c.c_void_p
-    lib.lexcount_v2_open_tokenizer_bytes.argtypes = [
-        c.c_char_p,
-        c.c_char_p,
-        c.c_char_p,
-        c.c_char_p,
-        c.c_size_t,
-        c.POINTER(c.c_void_p),
-    ]
-    lib.lexcount_v2_open_tokenizer_bytes.restype = c.c_void_p
-    lib.lexcount_v2_open_tokenizer_file.argtypes = [
-        c.c_char_p,
-        c.c_char_p,
-        c.c_char_p,
-        c.c_char_p,
-        c.POINTER(c.c_void_p),
-    ]
-    lib.lexcount_v2_open_tokenizer_file.restype = c.c_void_p
-    lib.lexcount_v2_counter_info.argtypes = [c.c_void_p]
-    lib.lexcount_v2_counter_info.restype = c.c_void_p
-    lib.lexcount_v2_count.argtypes = [c.c_void_p, c.c_char_p]
-    lib.lexcount_v2_count.restype = c.c_void_p
-    lib.lexcount_v2_close.argtypes = [c.c_void_p]
-    lib.lexcount_v2_free.argtypes = [c.c_void_p]
-    lib.lexcount_v2_close.restype = lib.lexcount_v2_free.restype = None
-    lib.lexcount_v2_text_tokens.argtypes = [
-        c.c_void_p,
-        c.c_char_p,
-        c.c_size_t,
-        c.POINTER(c.c_uint64),
-    ]
-    lib.lexcount_v2_text_batch.argtypes = [
-        c.c_void_p,
-        c.c_void_p,
-        c.c_size_t,
-        c.POINTER(c.c_size_t),
-        c.c_size_t,
-        c.POINTER(c.c_uint64),
-    ]
-    lib.lexcount_v2_estimate_sampled.argtypes = [
-        c.c_void_p,
-        c.c_char_p,
-        c.c_size_t,
-        c.c_char_p,
-    ]
-    lib.lexcount_v2_check_context_sampled.argtypes = [
-        c.c_void_p,
-        c.c_char_p,
-        c.c_size_t,
-        c.c_uint64,
-        c.c_uint8,
-        c.c_char_p,
-    ]
-    lib.lexcount_v2_fits.argtypes = [
-        c.c_void_p,
-        c.c_char_p,
-        c.c_size_t,
-        c.c_uint64,
-        c.POINTER(c.c_uint8),
-    ]
-    lib.lexcount_v2_truncate_byte_len.argtypes = [
-        c.c_void_p,
-        c.c_char_p,
-        c.c_size_t,
-        c.c_uint64,
-        c.POINTER(c.c_size_t),
-    ]
-    lib.lexcount_v2_text_tokens_with_special.argtypes = [
-        c.c_void_p,
-        c.c_char_p,
-        c.c_size_t,
-        c.c_uint8,
-        c.POINTER(c.c_uint64),
-    ]
-    lib.lexcount_v2_token_spans.argtypes = [
-        c.c_void_p,
-        c.c_char_p,
-        c.c_size_t,
-        c.POINTER(c.c_void_p),
-        c.POINTER(c.c_size_t),
-    ]
-    lib.lexcount_v2_chunks_ends.argtypes = [
-        c.c_void_p,
-        c.c_char_p,
-        c.c_size_t,
-        c.c_uint64,
-        c.POINTER(c.c_void_p),
-        c.POINTER(c.c_size_t),
-    ]
-    lib.lexcount_v2_chunk_with_meta.argtypes = [
-        c.c_void_p,
-        c.c_char_p,
-        c.c_size_t,
-        c.c_uint64,
-        c.c_uint64,
-        c.c_uint8,
-        c.POINTER(c.c_void_p),
-        c.POINTER(c.c_size_t),
-    ]
-    lib.lexcount_v2_free_u64_array.argtypes = [c.c_void_p]
-    lib.lexcount_v2_free_u64_array.restype = None
-    lib.lexcount_v2_media.argtypes = [c.c_void_p, c.c_char_p, c.c_size_t, c.c_char_p]
-    lib.lexcount_v2_media.restype = c.c_void_p
-    lib.lexcount_v2_pool_new.argtypes = [c.c_char_p, c.POINTER(c.c_void_p)]
-    lib.lexcount_v2_pool_open.argtypes = [
-        c.c_void_p,
-        c.c_char_p,
-        c.c_uint8,
-        c.POINTER(c.c_void_p),
-    ]
-    lib.lexcount_v2_pool_len.argtypes = [c.c_void_p, c.POINTER(c.c_size_t)]
-    lib.lexcount_v2_pool_preload.argtypes = [c.c_void_p, c.c_char_p, c.c_uint8]
-    lib.lexcount_v2_pool_evict.argtypes = [
-        c.c_void_p,
-        c.c_char_p,
-        c.POINTER(c.c_uint8),
-    ]
-    lib.lexcount_v2_pool_clear.argtypes = [c.c_void_p]
-    lib.lexcount_v2_pool_compare.argtypes = [c.c_void_p, c.c_char_p]
-    lib.lexcount_v2_pool_compare_text.argtypes = [
-        c.c_void_p,
-        c.c_char_p,
-        c.c_size_t,
-        c.c_char_p,
-    ]
-    lib.lexcount_v2_compare.argtypes = [c.c_char_p]
-    lib.lexcount_v2_compare_text.argtypes = [c.c_char_p, c.c_size_t, c.c_char_p]
-    lib.lexcount_v2_pool_new.restype = lib.lexcount_v2_pool_open.restype = c.c_void_p
-    lib.lexcount_v2_pool_len.restype = lib.lexcount_v2_pool_preload.restype = c.c_void_p
-    lib.lexcount_v2_pool_evict.restype = lib.lexcount_v2_pool_clear.restype = c.c_void_p
-    lib.lexcount_v2_pool_compare.restype = lib.lexcount_v2_compare.restype = c.c_void_p
-    lib.lexcount_v2_pool_compare_text.restype = lib.lexcount_v2_compare_text.restype = c.c_void_p
-    lib.lexcount_v2_pool_close.argtypes = [c.c_void_p]
-    lib.lexcount_v2_pool_close.restype = None
-    lib.lexcount_v2_stream_new.argtypes = [c.c_void_p, c.POINTER(c.c_void_p)]
-    lib.lexcount_v2_stream_push.argtypes = [
-        c.c_void_p,
-        c.c_char_p,
-        c.c_size_t,
-        c.POINTER(c.c_uint64),
-    ]
-    lib.lexcount_v2_stream_push_bytes.argtypes = [
-        c.c_void_p,
-        c.c_char_p,
-        c.c_size_t,
-        c.POINTER(c.c_uint64),
-    ]
-    lib.lexcount_v2_stream_feed.argtypes = [c.c_void_p, c.c_char_p, c.c_size_t]
-    lib.lexcount_v2_stream_feed_bytes.argtypes = [c.c_void_p, c.c_char_p, c.c_size_t]
-    lib.lexcount_v2_stream_reset.argtypes = [c.c_void_p]
-    lib.lexcount_v2_stream_tokens.argtypes = [c.c_void_p, c.POINTER(c.c_uint64)]
-    lib.lexcount_v2_stream_counters.argtypes = [
-        c.c_void_p,
-        c.POINTER(c.c_uint64),
-        c.POINTER(c.c_uint64),
-    ]
-    lib.lexcount_v2_stream_stats.argtypes = [c.c_void_p]
-    lib.lexcount_v2_stream_cost.argtypes = [c.c_void_p, c.c_char_p]
-    lib.lexcount_v2_stream_cost_with_input.argtypes = [
-        c.c_void_p,
-        c.c_uint64,
-        c.c_char_p,
-    ]
-    lib.lexcount_v2_stream_finish.argtypes = [c.c_void_p]
-    lib.lexcount_v2_stream_close.argtypes = [c.c_void_p]
-    lib.lexcount_v2_stream_close.restype = None
-    lib.lexcount_v2_models.argtypes = []
-    lib.lexcount_v2_model_info.argtypes = [c.c_char_p]
-    lib.lexcount_v2_artifacts.argtypes = []
-    for f in (
-        lib.lexcount_v2_text_tokens,
-        lib.lexcount_v2_text_batch,
-        lib.lexcount_v2_estimate_sampled,
-        lib.lexcount_v2_check_context_sampled,
-        lib.lexcount_v2_fits,
-        lib.lexcount_v2_truncate_byte_len,
-        lib.lexcount_v2_text_tokens_with_special,
-        lib.lexcount_v2_token_spans,
-        lib.lexcount_v2_chunks_ends,
-        lib.lexcount_v2_chunk_with_meta,
-        lib.lexcount_v2_stream_new,
-        lib.lexcount_v2_stream_push,
-        lib.lexcount_v2_stream_push_bytes,
-        lib.lexcount_v2_stream_feed,
-        lib.lexcount_v2_stream_feed_bytes,
-        lib.lexcount_v2_stream_reset,
-        lib.lexcount_v2_stream_tokens,
-        lib.lexcount_v2_stream_counters,
-        lib.lexcount_v2_stream_stats,
-        lib.lexcount_v2_stream_cost,
-        lib.lexcount_v2_stream_cost_with_input,
-        lib.lexcount_v2_stream_finish,
-        lib.lexcount_v2_models,
-        lib.lexcount_v2_model_info,
-        lib.lexcount_v2_artifacts,
-    ):
-        f.restype = c.c_void_p
+    _configure(lib)
     return lib
 
 
@@ -485,40 +270,67 @@ def compare_request(
     return _read(lib, lib.lexcount_v2_compare(payload))
 
 
-class _Handle:
-    _closed_error = "closed counter"
+class _Lease:
+    """One reusable context manager per native handle, shared by its readers."""
 
-    def _initialize(self, lib):
-        self._lib = lib
+    def __init__(self, closed_error):
+        self.pointer = c.c_void_p()
         self._condition = Condition()
         self._active = 0
         self._closing = False
-        self._handle = c.c_void_p()
+        self._closed_error = closed_error
+        self.cleanup = None
 
-    @contextmanager
-    def _use(self):
+    def __enter__(self):
         # Convert user arguments before entering. A conversion hook can call
         # close(), which would otherwise wait for its own active call.
         with self._condition:
             if self._closing:
                 raise ValueError(self._closed_error)
             self._active += 1
-        try:
-            yield self._handle
-        finally:
-            with self._condition:
-                self._active -= 1
-                if self._active == 0 and self._closing:
-                    self._condition.notify_all()
+            return self.pointer
+
+    def __exit__(self, exc_type, exc, tb):
+        with self._condition:
+            self._active -= 1
+            if self._active == 0 and self._closing:
+                self._condition.notify_all()
 
     def close(self):
         with self._condition:
             self._closing = True
-            self._condition.wait_for(lambda: self._active == 0)
-            cleanup = getattr(self, "_cleanup", None)
-            self._handle = c.c_void_p()
-            if cleanup is not None:
-                cleanup()
+            while self._active:
+                self._condition.wait()
+            if self.cleanup is not None:
+                self.cleanup()
+                self.pointer.value = None
+
+
+class _Handle:
+    _closed_error = "closed counter"
+
+    def _initialize(self, lib):
+        if hasattr(self, "_lease"):
+            raise TypeError("cannot reinitialize a native handle")
+        self._lib = lib
+        self._lease = _Lease(self._closed_error)
+
+    def _adopt(self, error, release, kind):
+        if error:
+            _read(self._lib, error)
+        lease = self._lease
+        if not lease.pointer.value:
+            raise RuntimeError(f"lexcount returned NULL {kind} handle")
+        # The native pointer must live until the last reader leaves the lease.
+        lease.cleanup = weakref.finalize(lease, release, c.c_void_p(lease.pointer.value))
+        lease.cleanup.atexit = False
+
+    def __reduce_ex__(self, protocol):
+        # A copied owner must never outlive the original native allocation.
+        raise TypeError("native handles cannot be copied or pickled")
+
+    def close(self):
+        self._lease.close()
 
     def __enter__(self):
         return self
@@ -537,24 +349,17 @@ class CounterPool(_Handle):
         path = os.fsencode(cache)
         if b"\0" in path:
             raise ValueError("cache must be NUL-free")
-        error = self._lib.lexcount_v2_pool_new(path, c.byref(self._handle))
-        if error:
-            _read(self._lib, error)
-        if not self._handle.value:
-            raise RuntimeError("lexcount returned NULL pool handle")
-        self._cleanup = weakref.finalize(
-            self, self._lib.lexcount_v2_pool_close, c.c_void_p(self._handle.value)
-        )
-        self._cleanup.atexit = False
+        error = self._lib.lexcount_v2_pool_new(path, c.byref(self._lease.pointer))
+        self._adopt(error, self._lib.lexcount_v2_pool_close, "pool")
 
     def open(self, model, *, exact_text=False):
         name = _c_string(model, "model")
         strict = bool(exact_text)
         result = Counter.__new__(Counter)
         result._initialize(self._lib)
-        with self._use() as handle:
+        with self._lease as handle:
             error = self._lib.lexcount_v2_pool_open(
-                handle, name, strict, c.byref(result._handle)
+                handle, name, strict, c.byref(result._lease.pointer)
             )
         result._finish_open(error)
         return result
@@ -583,7 +388,7 @@ class CounterPool(_Handle):
             only_fitting=only_fitting,
             sort_by_cost=sort_by_cost,
         )
-        with self._use() as handle:
+        with self._lease as handle:
             return _read(
                 self._lib,
                 self._lib.lexcount_v2_pool_compare_text(
@@ -615,12 +420,12 @@ class CounterPool(_Handle):
             only_fitting=only_fitting,
             sort_by_cost=sort_by_cost,
         )
-        with self._use() as handle:
+        with self._lease as handle:
             return _read(self._lib, self._lib.lexcount_v2_pool_compare(handle, payload))
 
     def len(self):
         out = c.c_size_t()
-        with self._use() as handle:
+        with self._lease as handle:
             error = self._lib.lexcount_v2_pool_len(handle, c.byref(out))
             if error:
                 _read(self._lib, error)
@@ -632,7 +437,7 @@ class CounterPool(_Handle):
     def preload(self, models, *, exact_text=False):
         payload = _json_bytes(_model_list(models))
         strict = bool(exact_text)
-        with self._use() as handle:
+        with self._lease as handle:
             error = self._lib.lexcount_v2_pool_preload(handle, payload, strict)
             if error:
                 _read(self._lib, error)
@@ -640,14 +445,14 @@ class CounterPool(_Handle):
     def evict(self, model):
         name = _c_string(model, "model")
         evicted = c.c_uint8()
-        with self._use() as handle:
+        with self._lease as handle:
             error = self._lib.lexcount_v2_pool_evict(handle, name, c.byref(evicted))
             if error:
                 _read(self._lib, error)
         return bool(evicted.value)
 
     def clear(self):
-        with self._use() as handle:
+        with self._lease as handle:
             error = self._lib.lexcount_v2_pool_clear(handle)
             if error:
                 _read(self._lib, error)
@@ -668,7 +473,7 @@ class StreamCounter(_Handle):
     def push(self, delta):
         data = _utf8_bytes(delta)
         tokens = c.c_uint64()
-        with self._use() as handle:
+        with self._lease as handle:
             error = self._lib.lexcount_v2_stream_push(
                 handle, data, len(data), c.byref(tokens)
             )
@@ -680,7 +485,7 @@ class StreamCounter(_Handle):
         if type(chunk) is not bytes:
             chunk = memoryview(chunk).tobytes()
         tokens = c.c_uint64()
-        with self._use() as handle:
+        with self._lease as handle:
             error = self._lib.lexcount_v2_stream_push_bytes(
                 handle, chunk, len(chunk), c.byref(tokens)
             )
@@ -690,7 +495,7 @@ class StreamCounter(_Handle):
 
     def feed(self, delta):
         data = _utf8_bytes(delta)
-        with self._use() as handle:
+        with self._lease as handle:
             error = self._lib.lexcount_v2_stream_feed(handle, data, len(data))
             if error:
                 _read(self._lib, error)
@@ -698,20 +503,20 @@ class StreamCounter(_Handle):
     def feed_bytes(self, chunk):
         if type(chunk) is not bytes:
             chunk = memoryview(chunk).tobytes()
-        with self._use() as handle:
+        with self._lease as handle:
             error = self._lib.lexcount_v2_stream_feed_bytes(handle, chunk, len(chunk))
             if error:
                 _read(self._lib, error)
 
     def reset(self):
-        with self._use() as handle:
+        with self._lease as handle:
             error = self._lib.lexcount_v2_stream_reset(handle)
             if error:
                 _read(self._lib, error)
 
     def tokens(self):
         tokens = c.c_uint64()
-        with self._use() as handle:
+        with self._lease as handle:
             error = self._lib.lexcount_v2_stream_tokens(handle, c.byref(tokens))
             if error:
                 _read(self._lib, error)
@@ -721,7 +526,7 @@ class StreamCounter(_Handle):
         """O(1) non-flushing read of `(total_bytes, chunk_count)`."""
         total_bytes = c.c_uint64()
         chunk_count = c.c_uint64()
-        with self._use() as handle:
+        with self._lease as handle:
             error = self._lib.lexcount_v2_stream_counters(
                 handle, c.byref(total_bytes), c.byref(chunk_count)
             )
@@ -730,12 +535,12 @@ class StreamCounter(_Handle):
         return {"total_bytes": total_bytes.value, "chunk_count": chunk_count.value}
 
     def stats(self):
-        with self._use() as handle:
+        with self._lease as handle:
             return _read(self._lib, self._lib.lexcount_v2_stream_stats(handle))
 
     def cost(self, *, prices=None):
         prices_bytes = _json_bytes(prices) if prices is not None else None
-        with self._use() as handle:
+        with self._lease as handle:
             return _read(
                 self._lib, self._lib.lexcount_v2_stream_cost(handle, prices_bytes)
             )
@@ -749,7 +554,7 @@ class StreamCounter(_Handle):
         ):
             raise ValueError("input_tokens must be an integer in 0..=2^64-1")
         prices_bytes = _json_bytes(prices) if prices is not None else None
-        with self._use() as handle:
+        with self._lease as handle:
             return _read(
                 self._lib,
                 self._lib.lexcount_v2_stream_cost_with_input(
@@ -758,7 +563,7 @@ class StreamCounter(_Handle):
             )
 
     def finish(self):
-        with self._use() as handle:
+        with self._lease as handle:
             return _read(self._lib, self._lib.lexcount_v2_stream_finish(handle))
 
 
@@ -774,7 +579,7 @@ class Counter(_Handle):
             _c_string(model, "model"),
             cache_bytes,
             bool(exact_text),
-            c.byref(self._handle),
+            c.byref(self._lease.pointer),
         )
         self._finish_open(error)
 
@@ -790,7 +595,7 @@ class Counter(_Handle):
             data,
             len(data),
             bool(exact_text),
-            c.byref(result._handle),
+            c.byref(result._lease.pointer),
         )
         result._finish_open(error)
         return result
@@ -808,7 +613,7 @@ class Counter(_Handle):
             _c_string(pattern, "pattern") if pattern is not None else None,
             data,
             len(data),
-            c.byref(result._handle),
+            c.byref(result._lease.pointer),
         )
         result._finish_open(error)
         return result
@@ -826,7 +631,7 @@ class Counter(_Handle):
             _c_string(format, "format"),
             _c_string(pattern, "pattern") if pattern is not None else None,
             raw_path,
-            c.byref(result._handle),
+            c.byref(result._lease.pointer),
         )
         result._finish_open(error)
         return result
@@ -835,51 +640,40 @@ class Counter(_Handle):
         """Create an incremental O(N) streaming output token counter."""
         result = StreamCounter.__new__(StreamCounter)
         result._initialize(self._lib)
-        with self._use() as handle:
-            error = self._lib.lexcount_v2_stream_new(handle, c.byref(result._handle))
-        if error:
-            _read(self._lib, error)
-        if not result._handle.value:
-            raise RuntimeError("lexcount returned NULL stream handle")
-        result._cleanup = weakref.finalize(
-            result, self._lib.lexcount_v2_stream_close, c.c_void_p(result._handle.value)
-        )
-        result._cleanup.atexit = False
+        with self._lease as handle:
+            error = self._lib.lexcount_v2_stream_new(handle, c.byref(result._lease.pointer))
+        result._adopt(error, self._lib.lexcount_v2_stream_close, "stream")
         return result
 
     def _finish_open(self, error):
         lib = self._lib
-        if error:
-            _read(lib, error)
-        if not self._handle.value:
-            raise RuntimeError("lexcount returned NULL counter handle")
-        self._cleanup = weakref.finalize(
-            self, lib.lexcount_v2_close, c.c_void_p(self._handle.value)
-        )
-        self._cleanup.atexit = False
-
-        profile = _read(lib, lib.lexcount_v2_counter_info(self._handle))
+        self._adopt(error, lib.lexcount_v2_close, "counter")
+        profile = _read(lib, lib.lexcount_v2_counter_info(self._lease.pointer))
         self._method, self._quality = profile["method"], profile["quality"]
         self._unit = profile.get("unit", "tokens")
 
     def count(self, request):
         data = _json_bytes(request)
-        with self._use() as handle:
+        with self._lease as handle:
             return _read(self._lib, self._lib.lexcount_v2_count(handle, data))
 
-    def text(self, text, calibration=None):
-        if calibration is not None:
-            return self.count({"op": "text", "text": text, "calibration": calibration})
+    def text_tokens(self, text):
+        """Return only the raw count. Use text() for quality, method and unit."""
         data = _utf8_bytes(text)
         tokens = c.c_uint64()
-        with self._use() as handle:
+        with self._lease as handle:
             error = self._lib.lexcount_v2_text_tokens(
                 handle, data, len(data), c.byref(tokens)
             )
             if error:
                 _read(self._lib, error)
+        return tokens.value
+
+    def text(self, text, calibration=None):
+        if calibration is not None:
+            return self.count({"op": "text", "text": text, "calibration": calibration})
         return {
-            "tokens": tokens.value,
+            "tokens": self.text_tokens(text),
             "quality": self._quality,
             "unit": self._unit,
             "method": self._method,
@@ -898,13 +692,13 @@ class Counter(_Handle):
             buf.extend(_utf8_bytes(text))
             offsets.append(len(buf))
         if offsets is None:
-            with self._use():
+            with self._lease:
                 return []
         n = len(offsets)
         ends = (c.c_size_t * n).from_buffer(offsets)
         counts = (c.c_uint64 * n)()
         buf_ptr = (c.c_char * len(buf)).from_buffer(buf) if buf else None
-        with self._use() as handle:
+        with self._lease as handle:
             error = self._lib.lexcount_v2_text_batch(
                 handle, buf_ptr, len(buf), ends, n, counts
             )
@@ -918,7 +712,7 @@ class Counter(_Handle):
         mode = _SPECIAL_MODES[special]
         data = _utf8_bytes(text)
         tokens = c.c_uint64()
-        with self._use() as handle:
+        with self._lease as handle:
             error = self._lib.lexcount_v2_text_tokens_with_special(
                 handle, data, len(data), mode, c.byref(tokens)
             )
@@ -956,7 +750,7 @@ class Counter(_Handle):
                 "max_sample_fraction": max_sample_fraction,
             }
         )
-        with self._use() as handle:
+        with self._lease as handle:
             return _read(
                 self._lib,
                 self._lib.lexcount_v2_estimate_sampled(handle, data, len(data), opts),
@@ -1014,7 +808,7 @@ class Counter(_Handle):
                 },
             }
         )
-        with self._use() as handle:
+        with self._lease as handle:
             return _read(
                 self._lib,
                 self._lib.lexcount_v2_check_context_sampled(
@@ -1026,7 +820,7 @@ class Counter(_Handle):
         budget = _u64_arg(budget, "budget")
         data = _utf8_bytes(text)
         out = c.c_uint8()
-        with self._use() as handle:
+        with self._lease as handle:
             error = self._lib.lexcount_v2_fits(
                 handle, data, len(data), budget, c.byref(out)
             )
@@ -1038,7 +832,7 @@ class Counter(_Handle):
         budget = _u64_arg(budget, "budget")
         data = _utf8_bytes(text)
         out_len = c.c_size_t()
-        with self._use() as handle:
+        with self._lease as handle:
             error = self._lib.lexcount_v2_truncate_byte_len(
                 handle, data, len(data), budget, c.byref(out_len)
             )
@@ -1056,7 +850,7 @@ class Counter(_Handle):
         data = _utf8_bytes(text)
         ends_ptr = c.c_void_p()
         count = c.c_size_t()
-        with self._use() as handle:
+        with self._lease as handle:
             error = self._lib.lexcount_v2_chunks_ends(
                 handle, data, len(data), budget, c.byref(ends_ptr), c.byref(count)
             )
@@ -1090,7 +884,7 @@ class Counter(_Handle):
         data = _utf8_bytes(text)
         triples_ptr = c.c_void_p()
         count = c.c_size_t()
-        with self._use() as handle:
+        with self._lease as handle:
             error = self._lib.lexcount_v2_chunk_with_meta(
                 handle,
                 data,
@@ -1173,7 +967,7 @@ class Counter(_Handle):
         data = _utf8_bytes(text)
         pairs_ptr = c.c_void_p()
         count = c.c_size_t()
-        with self._use() as handle:
+        with self._lease as handle:
             error = self._lib.lexcount_v2_token_spans(
                 handle, data, len(data), c.byref(pairs_ptr), c.byref(count)
             )
@@ -1305,7 +1099,7 @@ class Counter(_Handle):
         if type(data) is not bytes:
             data = memoryview(data).tobytes()
         request = _json_bytes(options)
-        with self._use() as handle:
+        with self._lease as handle:
             return _read(
                 self._lib, self._lib.lexcount_v2_media(handle, data, len(data), request)
             )

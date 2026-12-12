@@ -1436,7 +1436,7 @@ impl Counter {
             Engine::Ranked(bpe) => Ok(bpe.token_spans(text)),
             Engine::HfBpe(bpe) => bpe.token_spans(text).ok_or_else(|| {
                 Error::Unsupported(format!(
-                    "token byte spans are unavailable when NFC normalization rewrites non-ASCII text for {}",
+                    "token byte spans are unavailable when normalization may rewrite the source for {}",
                     self.model.id
                 ))
             }),
@@ -1487,7 +1487,7 @@ impl Counter {
                     Ok(())
                 } else {
                     Err(Error::Unsupported(format!(
-                        "token byte spans are unavailable when NFC normalization alters input for {}",
+                        "token byte spans are unavailable when normalization may rewrite the source for {}",
                         self.model.id
                     )))
                 }
@@ -1765,13 +1765,13 @@ impl Counter {
         match self.engine.as_ref() {
             Engine::Bpe(_)
             | Engine::Ranked(_)
-            | Engine::HfBpe(_)
             | Engine::Kimi(_)
             | Engine::DashScope(_)
             | Engine::Inkling(_)
             | Engine::GrokUnicode
             | Engine::GrokWords(_)
             | Engine::NovaDigits => true,
+            Engine::HfBpe(bpe) => !bpe.can_erase_input(),
             Engine::HfMetaspaceBpe(bpe) => bpe.is_byte_bounded(),
             #[cfg(any(feature = "native-spm", feature = "portable-spm"))]
             Engine::SentencePiece(sp) => sp.is_byte_bounded(),
@@ -1958,7 +1958,7 @@ impl Counter {
             | Engine::GrokUnicode
             | Engine::GrokWords(_)
             | Engine::NovaDigits => true,
-            Engine::HfBpe(bpe) => !bpe.is_nfc(),
+            Engine::HfBpe(bpe) => bpe.is_byte_bounded(),
             Engine::HfMetaspaceBpe(bpe) => bpe.is_byte_bounded(),
             #[cfg(any(feature = "native-spm", feature = "portable-spm"))]
             Engine::SentencePiece(sp) => sp.is_byte_bounded(),
@@ -1969,7 +1969,8 @@ impl Counter {
     #[inline]
     pub(crate) fn supports_token_spans(&self) -> bool {
         match self.engine.as_ref() {
-            Engine::Bpe(_) | Engine::Ranked(_) | Engine::HfBpe(_) => true,
+            Engine::Bpe(_) | Engine::Ranked(_) => true,
+            Engine::HfBpe(bpe) => !bpe.can_erase_input(),
             Engine::HfMetaspaceBpe(bpe) => bpe.is_byte_bounded(),
             #[cfg(any(feature = "native-spm", feature = "portable-spm"))]
             Engine::SentencePiece(sp) | Engine::Gemini4(sp) => sp.is_byte_bounded(),

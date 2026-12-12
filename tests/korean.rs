@@ -3,6 +3,13 @@ use serde_json::Value;
 
 // Windows are checkpoint-specific, even when two repositories publish identical bytes.
 const GENERATION: &[(&str, u64)] = &[
+    ("LGAI-EXAONE/EXAONE-4.5-33B", 262_144),
+    ("LGAI-EXAONE/EXAONE-4.0-32B", 131_072),
+    ("skt/A.X-4.0", 131_072),
+    ("naver-hyperclovax/HyperCLOVAX-SEED-Think-32B", 131_072),
+    ("naver-hyperclovax/HyperCLOVAX-SEED-Omni-8B", 8_192),
+    ("trillionlabs/TxGravity-30B-A5B-Open", 8_192),
+    ("K-intelligence/Midm-2.0-Base-Instruct", 32_768),
     ("skt/A.X-K1", 131_072),
     ("skt/A.X-K2", 262_144),
     ("LGAI-EXAONE/K-EXAONE-236B-A23B", 262_144),

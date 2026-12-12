@@ -1951,3 +1951,43 @@ fn long_bpe_pieces_preserve_inputs_that_fit_the_exact_budget() {
         }
     }
 }
+
+#[test]
+#[ignore = "requires the pinned OpenEmbed tokenizer"]
+fn line_end_normalization_respects_raw_segments_and_budget_boundaries() {
+    let cache = std::env::var("LEXCOUNT_TEST_CACHE").unwrap();
+    let c = Counter::new(
+        "UCSC-VLAA/OpenEmbed-0.8B",
+        Options {
+            cache: Some(std::path::Path::new(&cache)),
+            exact_text: true,
+        },
+    )
+    .unwrap();
+    // Independent Tokenizers 0.22.2 results, with special-token insertion off.
+    for (text, expected) in [
+        ("\n\n", 0),
+        ("\r\n", 1),
+        ("a\n\nb\n", 3),
+        ("ab\n<|endoftext|>\n", 2),
+        ("e\u{301}\n", 1),
+    ] {
+        assert_eq!(c.text_tokens(text).unwrap(), expected);
+        assert!(c.fits(text, expected).unwrap());
+        assert_eq!(c.truncate(text, expected).unwrap(), text);
+        if expected > 0 {
+            assert!(!c.fits(text, expected - 1).unwrap());
+        }
+    }
+    assert!(c.token_spans("a\n\nb").is_err());
+    assert_eq!(c.token_spans("ab").unwrap(), vec![0..2]);
+    let line = "a\n\nb\n";
+    let long = line.repeat(30_000);
+    let count = c.text_tokens(&long).unwrap();
+    assert_eq!(count, 119_999);
+    let mut stream = c.stream();
+    for chunk in long.as_bytes().chunks(16383) {
+        stream.feed(std::str::from_utf8(chunk).unwrap()).unwrap();
+    }
+    assert_eq!(stream.finish().unwrap().tokens, count);
+}

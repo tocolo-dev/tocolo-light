@@ -7,9 +7,9 @@
   <meta name="color-scheme" content="dark light" />
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'" />
   <title>Lexcount — Local Token Counting and Estimation</title>
-  <meta name="description" content="MIT-licensed pure-Rust library for offline token counting, exact UTF-8 byte spans, request profiling, budgeting, and cost estimation across 12 targets." />
+  <meta name="description" content="Try the local token counter, explore model coverage and compare context limits and input costs. Integrate the same Rust engine into your application." />
   <meta property="og:title" content="Lexcount — Local Token Counting and Estimation" />
-  <meta property="og:description" content="MIT-licensed pure-Rust library for offline token counting, exact UTF-8 byte spans, request profiling, budgeting, and cost estimation across 12 targets." />
+  <meta property="og:description" content="Try the local token counter, explore model coverage and compare context limits and input costs. Integrate the same Rust engine into your application." />
   <meta property="og:type" content="website" />
   <meta name="twitter:card" content="summary" />
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28'%3E%3Crect width='28' height='28' rx='7' fill='%230b0e14'/%3E%3Cpath d='M8 8h4v12h8' fill='none' stroke='%2338bdf8' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='19' cy='10' r='2.4' fill='%2334d399'/%3E%3C/svg%3E" />
@@ -20,25 +20,23 @@
   <a class="skip-link" href="#top">Skip to main content</a>
   <header class="site-header">
     <div class="container header-inner">
-      <a href="#top" class="brand" aria-label="Lexcount home">
+      <a href="#top" class="brand">
         <svg class="brand-mark" width="26" height="26" viewBox="0 0 28 28" fill="none" aria-hidden="true">
           <rect x="2" y="2" width="24" height="24" rx="6" stroke="currentColor" stroke-width="2" />
           <path d="M8 9h4v10h8" stroke="var(--accent)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" />
           <circle cx="19" cy="10" r="2.2" fill="var(--exact)" />
         </svg>
         <span class="brand-name">Lexcount</span>
-        <span class="version-pill" id="version-pill">v2.0</span>
+        <span class="version-pill" id="version-pill" hidden></span>
       </a>
       <nav class="nav-links" aria-label="Primary navigation">
         <a href="#playground">Playground</a>
-        <a href="#benchmarks">Benchmarks</a>
-        <a href="#models">Models</a>
         <a href="#quickstart">Quickstart</a>
+        <a href="#models">Models</a>
+        <a href="#benchmarks">Benchmarks</a>
       </nav>
       <div class="header-actions">
-        <span class="offline-pill" title="Counting runs 100% locally in WebAssembly with zero network calls">
-          <span class="dot"></span> Local counting
-        </span>
+        <a class="source-link" data-repo="">GitHub <span aria-hidden="true">↗</span></a>
         <button id="theme-toggle" class="icon-btn" type="button" aria-label="Toggle light and dark theme" aria-pressed="false" title="Toggle theme">
           <span id="theme-icon" aria-hidden="true">&#9728;</span>
         </button>
@@ -49,44 +47,17 @@
   <main id="top">
     <section class="hero">
       <div class="container hero-inner">
-        <div class="eyebrow">
-          <span class="badge badge-exact">exact</span>
-          <span class="badge badge-formula">formula</span>
-          <span class="badge badge-estimate">estimate</span>
-          <span class="eyebrow-text">Pure Rust &middot; Zero CMake &middot; MIT Licensed</span>
+        <div>
+          <p class="eyebrow">Open source &nbsp; / &nbsp; Rust &nbsp; / &nbsp; MIT</p>
+          <h1>Count tokens <span>locally.</span></h1>
+          <p class="hero-lead">
+            Check context limits and estimate cost before sending a prompt.
+            Run the same Rust engine in your app or right here in your browser.
+          </p>
         </div>
-        <h1>Count tokens locally before you send a request.</h1>
-        <p class="hero-lead">
-          Use the same Rust core from <strong>Rust, Python, Node.js / TypeScript, C, C++17, Swift, Ruby, Go, Java/Kotlin, C#/.NET, WebAssembly, and CLI</strong>.
-          Check context limits, compare prices and estimate large inputs without an API key. Some models require a separate tokenizer download during setup.
-        </p>
         <div class="hero-cta">
-          <a href="#playground" class="btn btn-primary">Try Live WASM Playground</a>
-          <a href="#quickstart" class="btn btn-secondary">10-Target Quickstart</a>
-          <a href="#models" class="btn btn-ghost" id="hero-models-cta">Explore 475 Model IDs</a>
-        </div>
-
-        <div class="stat-grid" aria-label="Catalog summary">
-          <div class="stat-card">
-            <div class="stat-val" id="stat-models">475</div>
-            <div class="stat-label">Catalog Model IDs</div>
-            <div class="stat-sub" id="stat-multimodal">205 vision &middot; 103 audio &middot; 89 PDF &middot; 28 video</div>
-          </div>
-          <div class="stat-card">
-            <div class="stat-val" id="stat-artifacts">204</div>
-            <div class="stat-label">SHA-256 Pinned Artifacts</div>
-            <div class="stat-sub">Pure-Rust BPE, Metaspace, SPM, Unigram, WordPiece</div>
-          </div>
-          <div class="stat-card">
-            <div class="stat-val">0.8&ndash;6.9 GB/s</div>
-            <div class="stat-label">Full-input throughput</div>
-            <div class="stat-sub">16 MB repeated ASCII &middot; 18-core Apple Silicon</div>
-          </div>
-          <div class="stat-card">
-            <div class="stat-val" id="stat-priced">248</div>
-            <div class="stat-label">Offline Priced Models</div>
-            <div class="stat-sub" id="stat-tiered">43 long-context tiered &middot; trillionths USD</div>
-          </div>
+          <a href="#quickstart" class="btn btn-primary">Get started <span aria-hidden="true">↓</span></a>
+          <a href="#models" class="btn btn-secondary" id="hero-models-cta">Browse models</a>
         </div>
       </div>
     </section>
@@ -95,41 +66,35 @@
       <div class="container">
         <div class="section-head">
           <div>
-            <h2>Live Offline WebAssembly Playground</h2>
-            <p class="section-sub">
-              After the page loads, Lexcount processes your text in this tab. This demo counts raw text without chat formatting.
-            </p>
+            <h2>Token playground</h2>
+            <p class="section-sub">Your text stays in this tab. Counts exclude chat formatting, tools and media.</p>
           </div>
-          <div id="wasm-status" class="status-pill status-loading" aria-live="polite">Loading WebAssembly core&hellip;</div>
+          <div id="wasm-status" class="status-pill status-loading" role="status">Loading WebAssembly…</div>
         </div>
-
         <div class="panel playground-panel">
           <div class="toolbar">
             <div class="control-group">
               <label for="pg-model">Model</label>
               <select id="pg-model">
-                <option value="gpt-4o" selected>gpt-4o (o200k_base &middot; exact)</option>
-                <option value="gpt-5">gpt-5 (o200k_base &middot; exact)</option>
-                <option value="gpt-4o-mini">gpt-4o-mini (o200k_base &middot; exact)</option>
-                <option value="text-embedding-3-small">text-embedding-3-small (cl100k_base &middot; exact)</option>
-                <option value="claude-opus-5-5">claude-opus-5-5 (Claude DFA &middot; estimate)</option>
-                <option value="claude-sonnet-4-6">claude-sonnet-4-6 (Claude v3 DFA &middot; estimate)</option>
-                <option value="claude-haiku-4-5-20251001">claude-haiku-4-5-20251001 (Claude v3 DFA &middot; estimate)</option>
+                <option value="gpt-4o" selected>gpt-4o</option>
+                <option value="text-embedding-3-small">text-embedding-3-small</option>
+                <option value="claude-opus-5-5">claude-opus-5-5</option>
               </select>
             </div>
             <div class="control-group">
-              <label for="pg-special">Special Tokens</label>
+              <label for="pg-special">Special tokens</label>
               <select id="pg-special">
                 <option value="default" selected>default</option>
-                <option value="ordinary_only">ordinary_only</option>
-                <option value="allow_all">allow_all</option>
+                <option value="ordinary_only">ordinary only</option>
+                <option value="allow_all">allow all</option>
               </select>
             </div>
             <div class="preset-bar" role="group" aria-label="Sample text presets">
-              <button type="button" class="chip-btn" data-preset="code">Rust + Multilingual</button>
-              <button type="button" class="chip-btn" data-preset="json">Tool Schema JSON</button>
-              <button type="button" class="chip-btn" data-preset="special">Special Tokens</button>
-              <button type="button" class="chip-btn" data-preset="prompt">System Prompt</button>
+              <span class="muted small">Samples</span>
+              <button type="button" class="chip-btn" data-preset="prompt">Multilingual</button>
+              <button type="button" class="chip-btn" data-preset="code">Rust</button>
+              <button type="button" class="chip-btn" data-preset="json">JSON</button>
+              <button type="button" class="chip-btn" data-preset="special">Special tokens</button>
             </div>
           </div>
 
@@ -139,22 +104,22 @@
               <span class="metric-value" id="m-tokens">&mdash;</span>
             </div>
             <div class="metric">
-              <span class="metric-label">Quality &amp; Method</span>
+              <span class="metric-label">Text method</span>
               <span class="metric-value metric-badges">
                 <span id="m-quality" class="badge badge-exact">&mdash;</span>
                 <code id="m-method">&mdash;</code>
               </span>
             </div>
             <div class="metric">
-              <span class="metric-label">Est. Input Cost</span>
+              <span class="metric-label">Input cost (USD)</span>
               <span class="metric-value" id="m-cost">&mdash;</span>
             </div>
             <div class="metric">
-              <span class="metric-label">Context Usage</span>
+              <span class="metric-label">Context used</span>
               <span class="metric-value" id="m-context">&mdash;</span>
             </div>
             <div class="metric">
-              <span class="metric-label">WASM Time</span>
+              <span class="metric-label">Count time</span>
               <span class="metric-value" id="m-time">&mdash;</span>
             </div>
           </div>
@@ -162,33 +127,31 @@
           <div class="split-editor">
             <div class="pane">
               <div class="pane-head">
-                <label for="pg-input">Input Text</label>
-                <span class="pane-meta" id="input-meta">0 UTF-16 units &middot; 0 UTF-8 bytes</span>
+                <label for="pg-input">Your text</label>
+                <button id="pg-clear" type="button" class="clear-btn">Clear</button>
+                <span class="pane-meta" id="input-meta">0 UTF-8 bytes</span>
               </div>
-              <textarea id="pg-input" spellcheck="false" rows="10">use lexcount::{Counter, Options};
+              <textarea id="pg-input" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off" placeholder="Paste text here…" rows="7">Translate this message into Korean:
 
-fn main() -&gt; Result&lt;(), lexcount::Error&gt; {
-    let counter = Counter::new("gpt-4o", Options::default())?;
-    let input = "Hello world! 日本語 &amp; Français 🚀";
-    println!("{} tokens", counter.text_tokens(input)?);
-    Ok(())
-}</textarea>
+Hello, 서울! Meet me at 10:30 by the river.
+Bring tea, a notebook and a camera. 📷</textarea>
             </div>
             <div class="pane">
               <div class="pane-head">
-                <span>Token Spans Visualizer</span>
-                <span class="pane-meta" id="spans-meta" aria-live="polite">Hover or arrow through tokens for byte offsets</span>
+                <span>Token spans</span>
+                <span class="pane-meta" id="spans-meta">Select a token to inspect its byte range</span>
               </div>
-              <div id="pg-spans" class="spans-box" role="list" aria-label="Token spans"></div>
+              <div id="pg-spans" class="spans-box" role="group" aria-label="Token spans"></div>
+              <p class="byte-note muted" id="byte-note" hidden>One character can span multiple tokens. Hexadecimal values in ‹ › show the underlying bytes.</p>
             </div>
           </div>
 
           <div class="subpanel">
             <div class="subpanel-head">
-              <h3 id="cmp-heading">Cost and context fit</h3>
+              <h3 id="cmp-heading">Compare chat models</h3>
               <div class="compare-controls">
                 <label class="inline-field">
-                  Assumed output tokens
+                  Output tokens
                   <select id="cmp-output">
                     <option value="0">0</option>
                     <option value="500" selected>500</option>
@@ -201,6 +164,7 @@ fn main() -&gt; Result&lt;(), lexcount::Error&gt; {
                 </label>
               </div>
             </div>
+            <p class="muted small">Estimated total includes the output allowance at bundled USD rates. Provider formatting can change the final bill.</p>
             <p class="muted small" id="cmp-note" hidden>The comparison uses each model’s default special-token handling. Your selected mode applies only to the counter above.</p>
             <div class="table-wrap" tabindex="0" role="region" aria-labelledby="cmp-heading">
               <table class="data-table" id="cmp-table" aria-labelledby="cmp-heading">
@@ -208,11 +172,11 @@ fn main() -&gt; Result&lt;(), lexcount::Error&gt; {
                   <tr>
                     <th scope="col">Model</th>
                     <th scope="col">Provider</th>
-                    <th scope="col" class="num">Input Tokens</th>
+                    <th scope="col" class="num">Input tokens</th>
                     <th scope="col">Quality</th>
                     <th scope="col">Method</th>
                     <th scope="col" class="num">Window / fit</th>
-                    <th scope="col" class="num">Est. Total USD</th>
+                    <th scope="col" class="num">Est. total USD</th>
                   </tr>
                 </thead>
                 <tbody id="cmp-tbody">
@@ -222,62 +186,37 @@ fn main() -&gt; Result&lt;(), lexcount::Error&gt; {
             </div>
           </div>
 
-          <div class="subpanel bench-live">
-            <div class="subpanel-head">
-              <div>
-                <h3>1 MB benchmark in this browser</h3>
-                <p class="muted small">
-                  Compare <code>textTokens()</code> and <code>estimateSampledJson()</code> on repeated multilingual text using the selected model and default special tokens. Error is relative to the full local count. The nominal 95% interval reflects sampling uncertainty only.
-                </p>
-              </div>
-              <button id="run-1mb-btn" type="button" class="btn btn-primary" disabled>Run 1 MB WASM Benchmark</button>
-            </div>
-            <div id="bench-1mb-out" class="bench-result-grid hidden" aria-live="polite"></div>
-          </div>
         </div>
       </div>
     </section>
 
-    <section id="benchmarks" class="section section-alt">
+    <section id="quickstart" class="section section-alt">
       <div class="container">
         <div class="section-head">
           <div>
-            <h2>Native benchmarks and accuracy</h2>
-            <p class="section-sub">
-              Measured on 18-core Apple Silicon (<code>--release --features parallel</code>, decimal GB/s). Reproduce bundled models via <code>LEXCOUNT_BENCH_EXTENDED=1 cargo run --release --features parallel --example bench_suite</code> (add <code>LEXCOUNT_TEST_CACHE=/path/to/cache</code> for pinned open-weight checkpoints).
-            </p>
+            <h2>Quickstart</h2>
+            <p class="section-sub">Start with a <a data-repo="">Lexcount checkout</a> and Rust 1.91 or newer. Each example counts <code>hello world</code> as two tokens. The GPT-4o encoding is bundled.</p>
           </div>
         </div>
 
-        <div class="two-col">
-          <div class="panel">
-            <h3>Full input (16 MB ASCII)</h3>
-            <p class="muted small">Each run processes the entire document of repeated prose and code. Some models, including Claude and Gemini, use estimators.</p>
-            <div class="bar-list" id="chart-exact"></div>
-          </div>
-          <div class="panel">
-            <h3>512 MB Disk Sampling (<code>estimate_file_sampled</code>)</h3>
-            <p class="muted small">Effective throughput divides total file size by elapsed time. The sampler reads only parts of the file. On a separate 5.09 MB source corpus, errors ranged from 0.21% to 0.47% against full local counts.</p>
-            <div class="bar-list" id="chart-sampled"></div>
+        <noscript>Run <code>cargo run --release --locked --features cli -- -q text gpt-4o "hello world"</code> in the repository root. Enable JavaScript to use the playground and switch languages.</noscript>
+        <div class="panel code-panel">
+          <div class="tab-bar" id="lang-tabs" role="tablist" aria-label="Target languages"></div>
+          <div id="lang-tabpanel" role="tabpanel" aria-labelledby="tab-rust">
+            <div class="code-toolbar">
+              <span id="code-caption" class="small"></span>
+              <button id="copy-code" type="button" class="btn btn-secondary btn-sm">Copy code</button>
+              <span id="copy-status" class="sr-only" aria-live="polite"></span>
+            </div>
+            <pre class="code-block" tabindex="0" role="region" aria-label="Quickstart code snippet"><code id="code-content"></code></pre>
           </div>
         </div>
-
-        <div class="honesty-grid">
-          <div class="panel honesty-card">
-            <span class="badge badge-exact">exact</span>
-            <h3>Exact raw text</h3>
-            <p class="muted">Set <code>exact_text: true</code> to require an exact local encoding, such as the bundled <code>o200k_base</code> or a verified checkpoint tokenizer. Provider formatting can still change the billed count.</p>
-          </div>
-          <div class="panel honesty-card">
-            <span class="badge badge-formula">formula</span>
-            <h3>Media rules</h3>
-            <p class="muted">Documented formulas use media properties such as image dimensions and audio duration. Check the result unit before combining counts.</p>
-          </div>
-          <div class="panel honesty-card">
-            <span class="badge badge-estimate">estimate</span>
-            <h3>Model and sampling estimates</h3>
-            <p class="muted">Claude counts use a reconstructed tokenizer. Sampling adds uncertainty even for exact tokenizers. The 1% target is a stopping criterion and actual errors can be larger.</p>
-          </div>
+        <div class="resource-links">
+          <a data-repo="docs/examples.md">More examples</a>
+          <a data-repo="docs/application.md">Requests and pricing</a>
+          <a data-repo="docs/multimodal.md">Multimodal inputs</a>
+          <a data-repo="bindings/jvm/README.md">Java and Kotlin</a>
+          <a data-repo="bindings/dotnet/README.md">.NET guide</a>
         </div>
       </div>
     </section>
@@ -286,44 +225,53 @@ fn main() -&gt; Result&lt;(), lexcount::Error&gt; {
       <div class="container">
         <div class="section-head">
           <div>
-            <h2 id="models-heading">Searchable Model &amp; Pricing Explorer</h2>
+            <h2 id="models-heading">Model catalog</h2>
             <p class="section-sub">
-              Base rates per million tokens come from the bundled pricing snapshot. A dash in a price column means the rate is unknown. Models marked “tiered” can cost more for long requests.
+              Search model IDs, including aliases and snapshots. Choose a linked ID to try it in the playground.
             </p>
           </div>
           <div id="catalog-count" class="muted small" aria-live="polite">Loading catalog&hellip;</div>
         </div>
 
+        <div class="catalog-summary" id="catalog-summary"></div>
         <div class="panel">
           <div class="explorer-controls">
-            <input id="cat-search" type="search" placeholder="Search 475 models by ID, provider, backend, or artifact (e.g. qwen3.8, claude, gemma-4, tekken)..." aria-label="Search models" />
+            <input id="cat-search" type="search" placeholder="Find models or tokenizers" aria-label="Search models" />
             <select id="cat-provider" aria-label="Filter by provider">
               <option value="">All providers</option>
             </select>
+            <select id="cat-method" aria-label="Filter by raw text method">
+              <option value="">All text methods</option>
+              <option value="bundled">Exact · bundled</option>
+              <option value="artifact">Exact · install tokenizer</option>
+              <option value="estimate">Estimate</option>
+            </select>
+            <button class="btn btn-secondary btn-sm" id="cat-reset" type="button">Reset</button>
           </div>
           <div class="filter-chips" role="group" aria-label="Capability filters">
             <button type="button" class="chip-btn active" data-filter="all" aria-pressed="true">All</button>
-            <button type="button" class="chip-btn" data-filter="bundled" aria-pressed="false">Bundled Offline</button>
             <button type="button" class="chip-btn" data-filter="embedding" aria-pressed="false">Embeddings</button>
             <button type="button" class="chip-btn" data-filter="video" aria-pressed="false" title="Dedicated video rules only">Video</button>
             <button type="button" class="chip-btn" data-filter="vision" aria-pressed="false">Vision</button>
             <button type="button" class="chip-btn" data-filter="audio" aria-pressed="false">Audio</button>
             <button type="button" class="chip-btn" data-filter="pdf" aria-pressed="false">PDF</button>
             <button type="button" class="chip-btn" data-filter="priced" aria-pressed="false">Priced</button>
-            <button type="button" class="chip-btn" data-filter="tiered" aria-pressed="false">Long-Context Tiered</button>
+            <button type="button" class="chip-btn" data-filter="tiered" aria-pressed="false">Tiered</button>
           </div>
 
-          <div class="table-wrap" tabindex="0" role="region" aria-labelledby="models-heading">
-            <table class="data-table" aria-labelledby="models-heading">
+          <p class="small muted">“Exact · install” requires the pinned tokenizer. Set <code>exact_text</code> to reject raw text estimates. Prices are USD per million tokens from a bundled snapshot. A dash means unknown.</p>
+          <div class="table-wrap catalog-wrap" tabindex="0" role="region" aria-labelledby="models-heading">
+            <table class="data-table" id="catalog-table" aria-labelledby="models-heading">
               <thead>
                 <tr>
                   <th scope="col">Model ID</th>
                   <th scope="col">Provider</th>
+                  <th scope="col">Text method</th>
                   <th scope="col">Task</th>
                   <th scope="col" class="num">Context</th>
                   <th scope="col">Modalities</th>
-                  <th scope="col" class="num">Input $/1M</th>
-                  <th scope="col" class="num">Output $/1M</th>
+                  <th scope="col" class="num">Input $</th>
+                  <th scope="col" class="num">Output $</th>
                   <th scope="col">Backend</th>
                 </tr>
               </thead>
@@ -337,25 +285,46 @@ fn main() -&gt; Result&lt;(), lexcount::Error&gt; {
       </div>
     </section>
 
-    <section id="quickstart" class="section section-alt">
+    <section id="benchmarks" class="section section-alt">
       <div class="container">
         <div class="section-head">
           <div>
-            <h2>10-Target Quickstart</h2>
-            <p class="section-sub">For native bindings, build the shared library with <code>cargo build --release --locked --features ffi,parallel --lib</code>. Python and Node packages can include the library.</p>
+            <h2>Benchmarks</h2>
+            <p class="section-sub">Pick a model in the <a href="#playground">playground</a> to compare a full count with a sampled estimate.</p>
           </div>
         </div>
-
-        <div class="panel code-panel">
-          <div class="tab-bar" id="lang-tabs" role="tablist" aria-label="Target languages"></div>
-          <div id="lang-tabpanel" role="tabpanel" aria-labelledby="tab-rust">
-            <div class="code-toolbar">
-              <span id="code-caption" class="muted small"></span>
-              <button id="copy-code" type="button" class="btn btn-ghost btn-sm">Copy</button>
-              <span id="copy-status" class="sr-only" aria-live="polite"></span>
+        <div class="panel bench-live">
+          <div class="subpanel-head">
+            <div>
+              <h3>Measure <code id="bench-model">gpt-4o</code> in this browser</h3>
+              <p class="muted small">
+                Compare <code>textTokens()</code> with <code>estimateSampledJson()</code> on repeated multilingual text with default special tokens. Error is relative to the full local count. The reported median uses five warm runs. The nominal 95% interval reflects sampling uncertainty only.
+              </p>
             </div>
-            <pre class="code-block" tabindex="0" role="region" aria-label="Quickstart code snippet"><code id="code-content"></code></pre>
+            <button id="run-1mb-btn" type="button" class="btn btn-primary" disabled>Run 1 MB test</button>
           </div>
+          <div id="bench-1mb-out" class="bench-result-grid hidden" aria-live="polite"></div>
+        </div>
+        <details class="archive">
+          <summary>Archived native results on 18-core Apple M5 Max</summary>
+          <p class="section-sub">These timings come from an earlier Rust build. Its source revision and raw samples are unavailable. Reproduce the workloads on your hardware with <code>LEXCOUNT_BENCH_EXTENDED=1 cargo run --release --locked --features parallel --example bench_suite</code>. Open-weight models require a populated tokenizer cache.</p>
+          <div class="two-col">
+            <div class="panel">
+              <h3>Full count · 16 MB of repeated ASCII</h3>
+              <p class="muted small">Whole input divided by runtime. Claude and Gemini use estimates even on the full input.</p>
+              <div class="bar-list" id="chart-exact"></div>
+            </div>
+            <div class="panel">
+              <h3>Sampled estimate · 512 MB file</h3>
+              <p class="muted small">Effective throughput divides the entire file size by runtime. Only sample windows are read.</p>
+              <div class="bar-list" id="chart-sampled"></div>
+            </div>
+          </div>
+        </details>
+        <div class="resource-links">
+          <a data-repo="docs/benchmarks.md">Benchmark methodology</a>
+          <a data-repo="docs/coverage.md">Counting accuracy</a>
+          <a data-repo="docs/verification.md">Verification</a>
         </div>
       </div>
     </section>
@@ -363,11 +332,14 @@ fn main() -&gt; Result&lt;(), lexcount::Error&gt; {
 
   <footer class="site-footer">
     <div class="container footer-inner">
-      <div>
-        <strong>Lexcount</strong> &middot; MIT License &middot; Pure Rust Offline Token Counting
-      </div>
-      <div class="footer-links">
-        <span>Docs in repo: <code>README.md</code> (EN &middot; 中文 &middot; 日本語 &middot; ES &middot; FR &middot; 한국어) &middot; <code>llms.txt</code> &middot; <code>AGENTS.md</code></span>
+      <strong>Lexcount · <a data-repo="LICENSE">MIT license</a></strong>
+      <div class="resource-links">
+        <a data-repo="README.md">English</a>
+        <a data-repo="docs/i18n/README.zh-CN.md" lang="zh-CN">中文</a>
+        <a data-repo="docs/i18n/README.ja.md" lang="ja">日本語</a>
+        <a data-repo="docs/i18n/README.es.md" lang="es">Español</a>
+        <a data-repo="docs/i18n/README.fr.md" lang="fr">Français</a>
+        <a data-repo="docs/i18n/README.ko.md" lang="ko">한국어</a>
       </div>
     </div>
   </footer>

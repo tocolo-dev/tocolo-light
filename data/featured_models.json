@@ -35,6 +35,17 @@
       "max_output_tokens": 131072
     }
   },
+  "BAAI/bge-base-en-v1.5": {
+    "provider": "BAAI",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "BAAI/bge-base-en-v1.5",
+    "limits": {
+      "context_window": 512,
+      "max_input_tokens": 510
+    },
+    "source": "https://huggingface.co/BAAI/bge-base-en-v1.5/tree/a5beb1e3e68b9ab74eb54cfd186867f64f240e1a"
+  },
   "BreezeBlue/Breeze-TTS-2": {
     "provider": "BreezeBlue",
     "task": "speech_synthesis",
@@ -57,6 +68,36 @@
       "input": "cohere_transcribe"
     },
     "released": "2026-03-26"
+  },
+  "K-intelligence/Midm-2.0-Base-Instruct": {
+    "provider": "K-intelligence",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "K-intelligence/Midm-2.0-Base-Instruct",
+    "limits": {
+      "context_window": 32768
+    },
+    "source": "https://huggingface.co/K-intelligence/Midm-2.0-Base-Instruct/tree/35479c5fc9a18a5db7cc6dbadcf1db68db7beab0"
+  },
+  "LGAI-EXAONE/EXAONE-4.0-32B": {
+    "provider": "LGAI-EXAONE",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "LGAI-EXAONE/EXAONE-4.0-32B",
+    "limits": {
+      "context_window": 131072
+    },
+    "source": "https://huggingface.co/LGAI-EXAONE/EXAONE-4.0-32B/tree/a1d54d1c148c30881ed27e035b650da489b51b92"
+  },
+  "LGAI-EXAONE/EXAONE-4.5-33B": {
+    "provider": "LGAI-EXAONE",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "LGAI-EXAONE/EXAONE-4.5-33B",
+    "limits": {
+      "context_window": 262144
+    },
+    "source": "https://huggingface.co/LGAI-EXAONE/EXAONE-4.5-33B/tree/570aa4b15a4f45ba1133072b45f50198f6e3b4fd"
   },
   "LGAI-EXAONE/K-EXAONE-2.0-750B-A37B": {
     "provider": "LGAI-EXAONE",
@@ -113,6 +154,16 @@
       "max_output_tokens": 524288
     },
     "source": "https://huggingface.co/MiniMaxAI/MiniMax-M3.1-Flash/tree/ce7f4df87d2e05262f5775f373dac4772f134041"
+  },
+  "Nanbeige/Nanbeige4.3-3B": {
+    "provider": "Nanbeige",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "Nanbeige/Nanbeige4.3-3B",
+    "limits": {
+      "context_window": 524288
+    },
+    "source": "https://huggingface.co/Nanbeige/Nanbeige4.3-3B/tree/2840e39d4ab71e0b7fc34c9ee2b3acfcae134a12"
   },
   "Qwen/Qwen3-ASR-0.6B-hf": {
     "provider": "Qwen",
@@ -232,6 +283,50 @@
       "max_output_tokens": 262144
     },
     "source": "https://huggingface.co/RadixArk/DaisyRose-27B/tree/64a4ec665091bb0c1931babce4e97e686eef3c5c"
+  },
+  "UCSC-VLAA/OpenEmbed-0.8B": {
+    "provider": "UCSC-VLAA",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "UCSC-VLAA/OpenEmbed-0.8B",
+    "limits": {
+      "context_window": 262144,
+      "max_input_tokens": 262143
+    },
+    "source": "https://huggingface.co/UCSC-VLAA/OpenEmbed-0.8B/tree/e55035dd7ef8364386ed7a1a256cd1db06e720ed"
+  },
+  "UCSC-VLAA/OpenEmbed-2B": {
+    "provider": "UCSC-VLAA",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "UCSC-VLAA/OpenEmbed-2B",
+    "limits": {
+      "context_window": 262144,
+      "max_input_tokens": 262143
+    },
+    "source": "https://huggingface.co/UCSC-VLAA/OpenEmbed-2B/tree/1bf57506842c25c825e055b9cfea628cdf4db490"
+  },
+  "UCSC-VLAA/OpenEmbed-4B": {
+    "provider": "UCSC-VLAA",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "UCSC-VLAA/OpenEmbed-4B",
+    "limits": {
+      "context_window": 262144,
+      "max_input_tokens": 262143
+    },
+    "source": "https://huggingface.co/UCSC-VLAA/OpenEmbed-4B/tree/6a63c585670cfe198e4aa69ff0288c1468863189"
+  },
+  "UCSC-VLAA/OpenEmbed-9B": {
+    "provider": "UCSC-VLAA",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "UCSC-VLAA/OpenEmbed-9B",
+    "limits": {
+      "context_window": 262144,
+      "max_input_tokens": 262143
+    },
+    "source": "https://huggingface.co/UCSC-VLAA/OpenEmbed-9B/tree/ff30290a535c846b939f8c1a63c643b1c5d2e7e2"
   },
   "XiaomiMiMo/MiMo-V2.6-Flash-RL": {
     "provider": "xiaomi",
@@ -827,6 +922,26 @@
     },
     "source": "https://huggingface.co/inclusionAI/Ling-3.2-air/tree/ff099487f6f57165e6fa9386ad61fddfafc78b76"
   },
+  "inclusionAI/Ling-3.2-flash": {
+    "provider": "inclusionAI",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "inclusionAI/Ling-3.2-flash",
+    "limits": {
+      "context_window": 262144
+    },
+    "source": "https://huggingface.co/inclusionAI/Ling-3.2-flash/tree/e3042e5f03c61d012b1574a0956bb03b16f464fc"
+  },
+  "inclusionAI/LingSante-3.1-flash": {
+    "provider": "inclusionAI",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "inclusionAI/LingSante-3.1-flash",
+    "limits": {
+      "context_window": 262144
+    },
+    "source": "https://huggingface.co/inclusionAI/LingSante-3.1-flash/tree/7a6274439e29a425e62f0189dee2b4068ced0301"
+  },
   "inclusionAI/Ming-3.0-tts-0.5B": {
     "provider": "inclusionAI",
     "task": "speech_synthesis",
@@ -849,6 +964,83 @@
     },
     "source": "https://huggingface.co/inclusionAI/Ming-3.0-tts-tiny/tree/4eda056fd56d6e368514b6f0aac6271f6e486f6c",
     "released": "2026-10-19"
+  },
+  "intfloat/e5-base-v2": {
+    "provider": "intfloat",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "intfloat/e5-base-v2",
+    "limits": {
+      "context_window": 512,
+      "max_input_tokens": 510
+    },
+    "source": "https://huggingface.co/intfloat/e5-base-v2/tree/f52bf8ec8c7124536f0efb74aca902b2995e5bcd"
+  },
+  "intfloat/e5-small-v2": {
+    "provider": "intfloat",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "intfloat/e5-small-v2",
+    "limits": {
+      "context_window": 512,
+      "max_input_tokens": 510
+    },
+    "source": "https://huggingface.co/intfloat/e5-small-v2/tree/ffb93f3bd4047442299a41ebb6fa998a38507c52"
+  },
+  "intfloat/multilingual-e5-base": {
+    "provider": "intfloat",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "intfloat/multilingual-e5-base",
+    "limits": {
+      "context_window": 512,
+      "max_input_tokens": 510
+    },
+    "source": "https://huggingface.co/intfloat/multilingual-e5-base/tree/d128750597153bb5987e10b1c3493a34e5a4502a"
+  },
+  "intfloat/multilingual-e5-large-instruct": {
+    "provider": "intfloat",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "intfloat/multilingual-e5-large-instruct",
+    "limits": {
+      "context_window": 512,
+      "max_input_tokens": 510
+    },
+    "source": "https://huggingface.co/intfloat/multilingual-e5-large-instruct/tree/274baa43b0e13e37fafa6428dbc7938e62e5c439"
+  },
+  "intfloat/multilingual-e5-small": {
+    "provider": "intfloat",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "intfloat/multilingual-e5-small",
+    "limits": {
+      "context_window": 512,
+      "max_input_tokens": 510
+    },
+    "source": "https://huggingface.co/intfloat/multilingual-e5-small/tree/614241f622f53c4eeff9890bdc4f31cfecc418b3"
+  },
+  "jinaai/jina-embeddings-v3": {
+    "provider": "jinaai",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "jinaai/jina-embeddings-v3",
+    "limits": {
+      "context_window": 8192,
+      "max_input_tokens": 8190
+    },
+    "source": "https://huggingface.co/jinaai/jina-embeddings-v3/tree/ab036b023d30b4d1138c4c3bfa9f0c445ab455d6"
+  },
+  "jinaai/jina-embeddings-v4": {
+    "provider": "jinaai",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "jinaai/jina-embeddings-v4",
+    "limits": {
+      "context_window": 32768,
+      "max_input_tokens": 32768
+    },
+    "source": "https://huggingface.co/jinaai/jina-embeddings-v4/tree/853c867b65b749f3c3c72a06868140d842e04f06"
   },
   "kakaocorp/kanana-2-30b-a3b-instruct-2601": {
     "provider": "kakaocorp",
@@ -1036,6 +1228,17 @@
       "max_output_tokens": 262144
     }
   },
+  "mixedbread-ai/mxbai-embed-large-v1": {
+    "provider": "mixedbread-ai",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "mixedbread-ai/mxbai-embed-large-v1",
+    "limits": {
+      "context_window": 512,
+      "max_input_tokens": 510
+    },
+    "source": "https://huggingface.co/mixedbread-ai/mxbai-embed-large-v1/tree/b33106f585b9ce46904ad7443a3b52b7a63e231c"
+  },
   "moonshotai/kimi-k2.7-code": {
     "provider": "openrouter",
     "task": "generation",
@@ -1072,6 +1275,26 @@
     },
     "source": "https://research.meta.ai/blog/introducing-muse-voice-transcribe"
   },
+  "naver-hyperclovax/HyperCLOVAX-SEED-Omni-8B": {
+    "provider": "naver-hyperclovax",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "naver-hyperclovax/HyperCLOVAX-SEED-Omni-8B",
+    "limits": {
+      "context_window": 8192
+    },
+    "source": "https://huggingface.co/naver-hyperclovax/HyperCLOVAX-SEED-Omni-8B/tree/f1240321d60576b3917ad5a64e363f3555d1a4b8"
+  },
+  "naver-hyperclovax/HyperCLOVAX-SEED-Think-32B": {
+    "provider": "naver-hyperclovax",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "naver-hyperclovax/HyperCLOVAX-SEED-Think-32B",
+    "limits": {
+      "context_window": 131072
+    },
+    "source": "https://huggingface.co/naver-hyperclovax/HyperCLOVAX-SEED-Think-32B/tree/3c2b6338613c4e5ede30788d868363125a262934"
+  },
   "nlpai-lab/KURE-v1": {
     "provider": "nlpai-lab",
     "task": "embedding",
@@ -1100,6 +1323,28 @@
       "max_input_tokens": 8192
     },
     "source": "https://huggingface.co/nlpai-lab/KURE-v3/tree/5b0494e801cd5cc21234012df1b83cfdb42b2065"
+  },
+  "nomic-ai/nomic-embed-text-v1.5": {
+    "provider": "nomic-ai",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "nomic-ai/nomic-embed-text-v1.5",
+    "limits": {
+      "context_window": 8192,
+      "max_input_tokens": 8190
+    },
+    "source": "https://huggingface.co/nomic-ai/nomic-embed-text-v1.5/tree/e9b6763023c676ca8431644204f50c2b100d9aab"
+  },
+  "nomic-ai/nomic-embed-text-v2-moe": {
+    "provider": "nomic-ai",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "nomic-ai/nomic-embed-text-v2-moe",
+    "limits": {
+      "context_window": 512,
+      "max_input_tokens": 510
+    },
+    "source": "https://huggingface.co/nomic-ai/nomic-embed-text-v2-moe/tree/1066b6599d099fbb93dfcb64f9c37a7c9e503e85"
   },
   "nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B-BF16": {
     "provider": "nvidia",
@@ -1169,6 +1414,17 @@
       "input": "canary_salm"
     }
   },
+  "nvidia/llama-nemotron-embed-1b-v2": {
+    "provider": "nvidia",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "nvidia/llama-nemotron-embed-1b-v2",
+    "limits": {
+      "context_window": 8192,
+      "max_input_tokens": 8191
+    },
+    "source": "https://huggingface.co/nvidia/llama-nemotron-embed-1b-v2/tree/113abe4acafa848e77ead9c0623205e511932348"
+  },
   "nvidia/parakeet-tdt-0.6b-v2": {
     "provider": "nvidia",
     "task": "speech_recognition",
@@ -1220,6 +1476,16 @@
     "audio": {
       "input": "whisper_window"
     }
+  },
+  "openbmb/MiniCPM5-15B-A2.5B": {
+    "provider": "openbmb",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "openbmb/MiniCPM5-15B-A2.5B",
+    "limits": {
+      "context_window": 524288
+    },
+    "source": "https://huggingface.co/openbmb/MiniCPM5-15B-A2.5B/tree/7fb38b9e63b56bf2bf9558a961bccca65fc2d2b6"
   },
   "qwen-audio-3.0-realtime-flash": {
     "provider": "alibaba",
@@ -1353,6 +1619,16 @@
     },
     "released": "2026-11-12"
   },
+  "skt/A.X-4.0": {
+    "provider": "skt",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "skt/A.X-4.0",
+    "limits": {
+      "context_window": 131072
+    },
+    "source": "https://huggingface.co/skt/A.X-4.0/tree/a3393fd67bf09a34a85e66dfd2c2da61c4497b67"
+  },
   "skt/A.X-K1": {
     "provider": "skt",
     "task": "generation",
@@ -1372,6 +1648,30 @@
       "context_window": 262144
     },
     "source": "https://huggingface.co/skt/A.X-K2/tree/52db6630c21d47cee9abdf126d121d4d3abefb33"
+  },
+  "solar-mini-4-5": {
+    "provider": "upstage",
+    "task": "reasoning",
+    "backend": "artifact",
+    "artifact": "upstage/solar-mini-4-5-tokenizer",
+    "released": "2026-12-03",
+    "source": "https://huggingface.co/upstage/solar-mini-4-5-tokenizer/tree/cf22fe839160eb37f2108a38483331bffc85fcab",
+    "limits": {
+      "context_window": 524288,
+      "max_output_tokens": 131072
+    }
+  },
+  "solar-pro-4": {
+    "provider": "upstage",
+    "task": "reasoning",
+    "backend": "artifact",
+    "artifact": "upstage/solar-pro4-tokenizer",
+    "released": "2026-08-06",
+    "source": "https://huggingface.co/upstage/solar-pro4-tokenizer/tree/78b2fd7a08215aa7f0b3b1d536c5cdc1ca3346ac",
+    "limits": {
+      "context_window": 524288,
+      "max_output_tokens": 131072
+    }
   },
   "stepaudio-3-gen-preview": {
     "provider": "stepfun",
@@ -1481,6 +1781,16 @@
       "context_window": 65536,
       "max_output_tokens": 65536
     }
+  },
+  "trillionlabs/TxGravity-30B-A5B-Open": {
+    "provider": "trillionlabs",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "trillionlabs/TxGravity-30B-A5B-Open",
+    "limits": {
+      "context_window": 8192
+    },
+    "source": "https://huggingface.co/trillionlabs/TxGravity-30B-A5B-Open/tree/e2c7df723a8ff6a9a55bade3f073b03f67d46e2a"
   },
   "upstage/Solar-Open-100B": {
     "provider": "upstage",

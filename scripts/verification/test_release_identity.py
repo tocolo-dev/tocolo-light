@@ -1,6 +1,8 @@
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
-from release_identity import check_tags, version
+from release_identity import archive_for, check_tags, version
 
 
 class ReleaseIdentity(unittest.TestCase):
@@ -16,3 +18,23 @@ class ReleaseIdentity(unittest.TestCase):
     def test_mismatched_requested_tag(self):
         with self.assertRaisesRegex(AssertionError, "expected"):
             check_tags("2.1.0", "new", {}, "v2.0.0")
+
+    def test_only_current_archives_are_eligible(self):
+        with TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            for name, template in {
+                "wheel": "lexcount_native-{}-py3-none-macosx_11_0_arm64.whl",
+                "lexcount-native": "lexcount-native-{}-darwin-arm64.tgz",
+                "lexcount-wasm": "lexcount-wasm-{}.tgz",
+                "lexcount-wasm-slim": "lexcount-wasm-slim-{}.tgz",
+            }.items():
+                for tag in ("2.0.0", "2.1.0-rc1", "2.1.01"):
+                    (directory / template.format(tag)).touch()
+                with self.assertRaisesRegex(AssertionError, "expected one"):
+                    archive_for(name, "2.1.0", directory)
+                expected = directory / template.format("2.1.0")
+                expected.touch()
+                self.assertEqual(archive_for(name, "2.1.0", directory), expected)
+            (directory / "lexcount-native-2.1.0-linux-x64.tgz").touch()
+            with self.assertRaisesRegex(AssertionError, "expected one"):
+                archive_for("lexcount-native", "2.1.0", directory)

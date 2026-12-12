@@ -644,3 +644,78 @@ fn gemini_embedding_visual_inputs_follow_the_fixed_budget() {
         }
     }
 }
+
+#[test]
+fn embedding_windows_reserve_checkpoint_boundaries_before_checking_raw_input() {
+    // One sequence, with the prompt prefix included by the caller. Counts of
+    // automatic specials come from Tokenizer.num_special_tokens_to_add(false).
+    for (id, window, reserved) in [
+        ("BAAI/bge-base-en-v1.5", 512, 2),
+        ("intfloat/e5-base-v2", 512, 2),
+        ("intfloat/e5-small-v2", 512, 2),
+        ("intfloat/multilingual-e5-base", 512, 2),
+        ("intfloat/multilingual-e5-large-instruct", 512, 2),
+        ("intfloat/multilingual-e5-small", 512, 2),
+        ("mixedbread-ai/mxbai-embed-large-v1", 512, 2),
+        ("nomic-ai/nomic-embed-text-v2-moe", 512, 2),
+        ("nomic-ai/nomic-embed-text-v1.5", 8_192, 2),
+        ("jinaai/jina-embeddings-v3", 8_192, 2),
+        ("jinaai/jina-embeddings-v4", 32_768, 0),
+        ("nvidia/llama-nemotron-embed-1b-v2", 8_192, 1),
+        ("UCSC-VLAA/OpenEmbed-0.8B", 262_144, 1),
+        ("UCSC-VLAA/OpenEmbed-2B", 262_144, 1),
+        ("UCSC-VLAA/OpenEmbed-4B", 262_144, 1),
+        ("UCSC-VLAA/OpenEmbed-9B", 262_144, 1),
+    ] {
+        let m = lexcount::model(id).unwrap();
+        assert_eq!(m.task, "embedding", "{id}");
+        assert_eq!(m.artifact.as_deref(), Some(id));
+        let limits = m.limits.unwrap();
+        assert_eq!(limits.context_window, Some(window), "{id}");
+        let raw = window - reserved;
+        assert_eq!(limits.max_input_tokens, Some(raw), "{id}");
+        assert_eq!(limits.check(raw, 0).unwrap().fits, Some(true), "{id}");
+        assert_eq!(limits.check(raw + 1, 0).unwrap().input_overflow, 1, "{id}");
+    }
+}
+
+#[cfg(feature = "fs")]
+#[test]
+#[ignore = "set LEXCOUNT_TEST_CACHE to the full artifact cache"]
+fn checkpoint_markers_count_without_automatic_templates() {
+    // Pinned tokenizer.json, HF Tokenizers 0.22.2, add_special_tokens=false.
+    let pool = lexcount::CounterPool::new(std::env::var_os("LEXCOUNT_TEST_CACHE").unwrap());
+    let ling = "<role>HUMAN</role>hi<|role_end|><role>ASSISTANT</role><think>";
+    for (id, text, expected) in [
+        ("solar-mini-4-5", "Hi, how are you?", 6),
+        ("solar-pro-4", "안녕하세요, 만나서 반갑습니다!", 6),
+        ("inclusionAI/Ling-3.2-flash", ling, 12),
+        ("inclusionAI/LingSante-3.1-flash", ling, 12),
+        (
+            "openbmb/MiniCPM5-15B-A2.5B",
+            "<|im_start|>user\nHi<|im_end|>\n<|im_start|>assistant\n",
+            9,
+        ),
+        // Bare SentencePiece gives six and ten respectively for these inputs.
+        ("Nanbeige/Nanbeige4.3-3B", "<|im_start|>", 1),
+        ("Nanbeige/Nanbeige4.3-3B", "お誕生日おめでとう", 11),
+        ("UCSC-VLAA/OpenEmbed-0.8B", "\n\n\n", 0),
+        (
+            "UCSC-VLAA/OpenEmbed-0.8B",
+            "I'll don't we've they're 1234567890 !@#$%^&*()\r\n\n\n   trailing   ",
+            30,
+        ),
+        ("UCSC-VLAA/OpenEmbed-2B", "hi\n\nthere", 3),
+        ("UCSC-VLAA/OpenEmbed-4B", "\n\n<embedding>\n\n", 1),
+        ("UCSC-VLAA/OpenEmbed-9B", "Cafe\u{301}\n<embedding>", 4),
+    ] {
+        let c = pool.open(id, true).unwrap();
+        assert_eq!(c.text_tokens(text).unwrap(), expected, "{id}");
+        assert_eq!(c.text_batch(&[text, ""]).unwrap(), [expected, 0], "{id}");
+        assert!(c.fits(text, expected).unwrap(), "{id}");
+        if expected > 0 {
+            assert!(!c.fits(text, expected - 1).unwrap(), "{id}");
+        }
+        pool.clear();
+    }
+}

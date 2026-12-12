@@ -9,8 +9,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### 2.1.0 candidate
 
 - Added Java/Kotlin and .NET 10 bindings over the versioned native ABI, plus a shared installed-package matrix covering every JSON operation.
-- Added twelve Korean generation and embedding checkpoints. Exact raw text requires the pinned file. Query prefixes and provider framing remain separate.
+- Added 41 raw-text routes across the two development rounds, including 19 Korean checkpoints, 16 more embeddings and both official Solar tokenizers. Exact raw text requires the pinned file. Query prefixes and provider framing remain separate.
 - Added explicit local tariffs and caller-provided currency conversion. Existing USD price sheets and result fields are unchanged.
+- Added Python `Counter.text_tokens()`, generated the native declarations from the C header, and blocked copies of live Python handles. Use `scripts/package_native.py --only library` for a standalone runtime with a relocatable macOS install name.
+- Expanded the browser playground and catalog with keyboard navigation and 13 runnable examples.
 - Exported Python result types at runtime and reduced batch conversion overhead. Corrected snapshot metadata, Voyage video pairing and GLM small-image accounting.
 - Accelerated UTF-8 validation of native text buffers, including large sampled prompts, while preserving error locations.
 - Included public studies and measurement summaries in the Rust archive and added an unpacked documentation check.

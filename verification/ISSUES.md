@@ -94,6 +94,18 @@ The local `v2.0.0` tag points to `2bc8391` with `lexcount_v1_open`. The manifest
 
 For the former wheel, mypy accepted `from lexcount import Count` but the import failed in Python. Public types now share runtime definitions with the stub. The cache CLI no longer infers a single result shape for all commands. CI executes and type-checks an [installed consumer](bindings/python-types.py) and compares the stub with runtime definitions.
 
+### V-028 · Copying a Python handle separated its close state from its native pointer
+
+A shallow copy retained a non-null pointer after the owner closed. The Python wrapper rejects copies, serialization and reinitialization of live handles. A reusable context manager holds the handle until all readers exit. The [installed wheel tests](../tests/native_python.py) check counter, stream and pool ownership without dereferencing any freed pointer.
+
+### V-029 · Multiple release versions blocked local verification
+
+With 2.0.0 and 2.1.0 in the same distribution directory, unpacking a single glob result failed before consumer tests ran. Browser and package checks now [select the manifest version](../scripts/verification/release_identity.py) and fail with the filenames if a native build is ambiguous. A regression test includes earlier, prerelease and similarly named versions.
+
+### V-030 · Locally linked macOS clients depended on Cargo intermediates
+
+The default install name pointed inside Cargo's build directory. A C executable stopped loading the retained library after cleaning build files. Use `python3 scripts/package_native.py --only library` to stage a separate copy in `dist/native`. On macOS it uses `@rpath/liblexcount.dylib`. CI checks the install name and runs a relocated client. Keeping this step outside Cargo avoids changing downstream extension names. A client linked with `-Wl,-rpath,@loader_path` ran beside a relocated copy without a library path override.
+
 ## Open product issues
 
 ### V-014 · Nova v1 estimates still undercount some multilingual inputs

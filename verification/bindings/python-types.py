@@ -37,7 +37,8 @@ assert "tokens" in get_args(CountUnit)
 assert SampledContextCheck is ContextSampleCheck
 with Counter("gpt-4o") as counter:
     answer: Count = counter.text("hello world")
-    assert answer["tokens"] == 2
+    raw: int = counter.text_tokens("hello world")
+    assert raw == answer["tokens"] == 2
     fee: CurrencyCost = counter.currency_cost(
         {"input": 1000},
         {

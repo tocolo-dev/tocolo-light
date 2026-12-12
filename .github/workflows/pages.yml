@@ -50,7 +50,41 @@ jobs:
       - name: Generate and verify site/data.json and site/pkg WASM bundle
         run: |
           python3 scripts/build_site_data.py
-          node --input-type=module -e "import { readFileSync } from 'node:fs'; import { initSync, Counter, modelsJson } from './site/pkg/lexcount.js'; initSync({ module: readFileSync('./site/pkg/lexcount_bg.wasm') }); const data = JSON.parse(readFileSync('./site/data.json', 'utf8')); const wasmModels = JSON.parse(modelsJson()); if (data.models.length !== wasmModels.length) { console.error('Model count mismatch'); process.exit(1); } const c = new Counter('gpt-4o', true); if (c.textTokens('hello world') !== 2n) process.exit(1); c.free();"
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import { readFileSync } from 'node:fs';
+          import { initSync, Counter, modelsJson } from './site/pkg/lexcount.js';
+
+          initSync({ module: readFileSync('./site/pkg/lexcount_bg.wasm') });
+          const catalog = JSON.parse(readFileSync('./site/data.json', 'utf8'));
+          const ids = rows => rows.map(row => row.id).sort();
+          assert.deepEqual(ids(catalog.models), ids(JSON.parse(modelsJson())), 'Model ID mismatch');
+          const counter = new Counter('gpt-4o', true);
+          assert.equal(counter.textTokens('hello world'), 2n);
+          counter.free();
+          JS
+      - name: Link documentation to the deployed revision
+        run: |
+          python3 - <<'PY'
+          from html import escape
+          from pathlib import Path
+          import os
+          import re
+
+          repo = f"{os.environ['GITHUB_SERVER_URL']}/{os.environ['GITHUB_REPOSITORY']}"
+
+          def source_link(match):
+              path = match[1]
+              target = repo
+              if path:
+                  if not Path(path).is_file():
+                      raise SystemExit(f"Missing Pages source link target: {path}")
+                  target += f"/blob/{os.environ['GITHUB_SHA']}/{path}"
+              return f'href="{escape(target)}"'
+
+          page = Path("site/index.html")
+          page.write_text(re.sub(r'data-repo="([^"]*)"', source_link, page.read_text()))
+          PY
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
