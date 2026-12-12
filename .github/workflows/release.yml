@@ -40,11 +40,8 @@ jobs:
         with:
           node-version: '22'
       - run: python scripts/package_native.py
-      - run: python -m pip install --no-index dist/*.whl && python tests/native_python.py
-      - run: |
-          mkdir consumer && cd consumer
-          npm install --prefix . --no-audit --no-fund ../dist/*.tgz
-          node ../tests/native_node.mjs
+      - name: Verify native installs and record checksums
+        run: python scripts/verification/native_install.py --out dist dist/*.whl dist/*.tgz
       - uses: actions/upload-artifact@v4
         with:
           name: release-${{ matrix.label }}
@@ -63,16 +60,13 @@ jobs:
         run: |
           /opt/python/cp313-cp313/bin/python scripts/package_native.py --only wheel
           auditwheel repair --plat manylinux_2_28_x86_64 --wheel-dir wheelhouse dist/*.whl
-          VENV_DIR="$(mktemp -d)"
-          /opt/python/cp313-cp313/bin/python -m venv "$VENV_DIR"
-          "$VENV_DIR/bin/pip" install --no-index wheelhouse/*.whl
-          "$VENV_DIR/bin/python" tests/native_python.py
+          /opt/python/cp313-cp313/bin/python scripts/verification/native_install.py --out wheelhouse wheelhouse/*.whl
           mkdir -p linux-so
           cp target/release/liblexcount.so linux-so/liblexcount.so
       - uses: actions/upload-artifact@v4
         with:
           name: release-linux-wheel
-          path: wheelhouse/*.whl
+          path: wheelhouse/*
       - uses: actions/upload-artifact@v4
         with:
           name: release-linux-so
@@ -102,9 +96,7 @@ jobs:
       - name: Pack and smoke-test portable Linux Node archive (glibc 2.28)
         run: |
           python3 scripts/package_native.py --only node --prebuilt-lib linux-so/liblexcount.so
-          mkdir consumer && cd consumer
-          npm install --prefix . --no-audit --no-fund ../dist/lexcount-native-*.tgz
-          node ../tests/native_node.mjs
+          python3 scripts/verification/native_install.py --out target/installs dist/lexcount-native-*.tgz
       - name: Install matching wasm-bindgen-cli from Cargo.lock
         run: |
           python3 scripts/install_wasm_bindgen.py
@@ -130,7 +122,7 @@ jobs:
       - name: Stage flat release artifacts for upload
         run: |
           mkdir -p release-stage
-          cp dist/*.tgz target/package/*.crate release-stage/
+          cp dist/*.tgz target/installs/*.install.json target/package/*.crate release-stage/
       - uses: actions/upload-artifact@v4
         with:
           name: release-linux-npm-wasm
@@ -175,6 +167,8 @@ jobs:
         with:
           path: ${{ runner.temp }}/release-assets
           merge-multiple: true
+      - name: Match all six native archives to clean-install receipts
+        run: python3 scripts/verification/native_install.py --verify "${{ runner.temp }}/release-assets"
       - name: Remove internal intermediate artifacts and generate SHA256SUMS
         run: |
           rm -f "${{ runner.temp }}/release-assets/liblexcount.so"

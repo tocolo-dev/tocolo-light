@@ -141,11 +141,13 @@ jobs:
           assert m, "Python quickstart fence not found in README.md"
           exec(compile(m.group(1), "README.md:python", "exec"), {})
           PY
-      - run: |
-          mkdir consumer
-          cd consumer
-          npm install --prefix . --no-audit --no-fund ../dist/*.tgz
-          node ../tests/native_node.mjs
+      - name: Test native archives outside the checkout
+        run: python scripts/verification/native_install.py dist/*.whl dist/lexcount-native-*.tgz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installs-${{ matrix.os }}
+          path: target/installs/*.install.json
+          if-no-files-found: error
       - uses: ruby/setup-ruby@v1
         if: runner.os != 'Windows'
         with:
@@ -192,10 +194,12 @@ jobs:
       - name: Exercise the repaired package
         shell: bash
         run: |
-          VENV_DIR="$(mktemp -d)"
-          /opt/python/cp313-cp313/bin/python -m venv "$VENV_DIR"
-          "$VENV_DIR/bin/pip" install --no-index wheelhouse/*.whl
-          "$VENV_DIR/bin/python" tests/native_python.py
+          /opt/python/cp313-cp313/bin/python scripts/verification/native_install.py wheelhouse/*.whl
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installs-manylinux-x86_64
+          path: target/installs/*.install.json
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
           name: manylinux-x86_64
