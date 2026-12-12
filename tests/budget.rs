@@ -1925,3 +1925,29 @@ fn sampled_prefix_subtraction_does_not_claim_a_one_token_margin_on_periodic_digi
         );
     }
 }
+
+#[test]
+fn long_bpe_pieces_preserve_inputs_that_fit_the_exact_budget() {
+    // Lengths near the end of a token can cost more than the complete
+    // token. A short probe alone must never justify dropping that suffix.
+    for model in ["gpt-4o", "text-embedding-3-small"] {
+        let c = Counter::new(model, Options::default()).unwrap();
+        for repeated in [" ".repeat(7007), "_".repeat(4194)] {
+            for text in [repeated.clone(), format!("header\n{repeated}")] {
+                let budget = c.text_tokens(&text).unwrap();
+                assert!(c.fits(&text, budget).unwrap());
+                assert_eq!(
+                    c.truncate(&text, budget).unwrap().len(),
+                    text.len(),
+                    "{model}"
+                );
+                assert_eq!(c.chunks(&text, budget).unwrap().len(), 1);
+                assert!(
+                    c.text_tokens(c.truncate(&text, budget - 1).unwrap())
+                        .unwrap()
+                        < budget
+                );
+            }
+        }
+    }
+}

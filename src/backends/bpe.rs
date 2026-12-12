@@ -771,12 +771,13 @@ impl CoreBPE {
         self.for_each_piece(text, |start, end| {
             let piece = &text.as_bytes()[start..end];
             let rem = budget - tokens;
-            // Avoid merging giant single pieces (e.g., 200 KiB whitespace/repeated runs) when the
-            // remaining budget is small: let bounded prefix search locate the exact cut instead.
-            let max_eager = usize::try_from(rem.saturating_mul(16))
-                .unwrap_or(usize::MAX)
+            // A short prefix can cost more than the completed piece. Abort
+            // only if even the longest token could not cover these bytes
+            // within the remaining budget (e.g. 128 spaces per GPT token).
+            let max_eager = rem
+                .saturating_mul(self.max_ordinary_token_bytes())
                 .max(4096);
-            if piece.len() > max_eager {
+            if piece.len() as u64 > max_eager {
                 outcome = 2;
                 cut = start;
                 return false;
