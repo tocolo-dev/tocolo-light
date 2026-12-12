@@ -56,7 +56,7 @@ A 27-input stress corpus over seven routes and three window widths contained 18 
 
 ### V-013 · Variable bitrate intros and outros skewed MP3 duration
 
-For 1,024 frames at 32 kbps and 1,024 at 320 kbps, both at 48 kHz, the previous heuristic gave 418 tokens or 1,433 with the order reversed. Both now agree with the 492-token duration calculation. Across 70 synthetic two-rate clips in both orders, mean absolute relative error dropped from 83.7% to 3.0%. Five cases became worse and the worst remaining error was 10.9%. This is a stress test. Real music and speech need an independent duration corpus. The read limit remains 128 KiB, with up to 32 additional seeks on long unindexed clips. [Audio tests](../tests/audio.rs)
+For 1,024 frames at 32 kbps and 1,024 at 320 kbps, both at 48 kHz, the previous heuristic gave 418 tokens or 1,433 with the order reversed. Both now agree with the 492-token duration calculation. Across 70 synthetic two-rate clips in both orders, mean absolute relative error dropped from 83.7% to 3.0%. Five cases became worse and the worst remaining error was 10.9%. This is a stress test. For long unindexed clips the read limit remains 128 KiB, with up to 32 additional seeks. See V-016 for the follow-up on shorter clips. [Audio tests](../tests/audio.rs)
 
 ### V-002 · Haiku 4.5 assistant-prefill framing
 
@@ -69,6 +69,14 @@ For 1,024 frames at 32 kbps and 1,024 at 320 kbps, both at 48 kHz, the previous 
 ### V-015 · Medium documents queued behind a small thread pool
 
 Lowering the parallel threshold from 128 KiB to 64 KiB improved isolated counts but queued independent callers on a deliberately restricted two-worker pool. Eight concurrent callers took more than twice as long per request in a stress run. The affected backends now try to reserve capacity for two workers per medium document. Excess callers immediately count serially. This is a process-wide scheduling hint and separate Rayon pools can compete for it. It cannot change token boundaries. The paired benchmark includes four concurrent clients. Continue to measure deployment-specific thread limits.
+
+### V-016 · Short unindexed MP3s missed audible duration changes
+
+On two speech and two music recordings converted to five encodings, the old probe returned 170 instead of 168 tokens, 600 instead of 615, and 250 instead of 251 for three unindexed MP3s. Walking consecutive frames up to 1 MiB corrected all three. All 20 variants matched the decoded PCM duration at 10 tokens/s on macOS ARM64. Disk and memory agreed. The indexed fast path still uses the advertised number of frames. Longer recordings, gapless padding and variable sample rates need a broader corpus. [Replay instructions](README.md#optional-calibration)
+
+### V-017 · Periodic windows concealed shared rounding errors
+
+On 262,144 repeated ASCII zeros a 64-byte window can miss the same fractional token at every draw. For Claude Opus 5.5 the old interval missed the full count by more than a thousand tokens. The sampler accounts for one token per average window on engines that subtract prefix counts. Across 567 synthetic comparisons on seven models, 27 fell back to full counting. Among the other 540, empirical coverage improved from 451 to 476 while mean relative half-width grew from 1.35% to 1.86%. The point estimates stayed unchanged. A separate trial drawing offsets anywhere in the stratum worsened the 95th percentile relative error, so the existing block selection remains. [Reproduce](README.md#optional-calibration)
 
 ## Open product issues
 
@@ -83,6 +91,14 @@ LEXCOUNT_LIBRARY="$LIB" python3 scripts/eval/score_nova.py --fetch \
   --output target/nova-comparison.json
 ```
 
+### V-018 · Sampled intervals still miss some periodic and localized changes
+
+The V-017 stress corpus is deliberately adversarial and the intervals covered 88.1% of non-fallback cases. Do not use them for guaranteed admission. Keep the existing full-count escalation for strict context checks. Evaluate stratified window phase, coverage and width together on independent, naturally occurring text before changing stopping rules or advertising a coverage rate.
+
+### V-019 · Nova replies include unexplained tokens
+
+The [usage replay](../scripts/verification/holdout.py) matched all four short Bedrock single-user inputs. The four completed Nova replies undercounted by 2, 2, 3 and 5 tokens. Two Grok 4.3 gateway replies matched after separating reasoning. These narrow observations cannot distinguish end markers from tokenizer differences. Seek independently recorded multilingual requests and replies with explicit token boundaries before changing the estimator. Never infer a fixed correction from these records.
+
 ## Improvements to consider
 
 - **Stage further dependency upgrades.** The compatible Cargo update on December 11 left `base64`, `imagesize` and `fancy-regex` outside the current ranges. Test these separately against malformed encodings, media dimensions and scanner parity. Keep the independently pinned Python Tokenizers oracle until a separate reference refresh is reviewed.
@@ -95,5 +111,5 @@ LEXCOUNT_LIBRARY="$LIB" python3 scripts/eval/score_nova.py --fetch \
 - **Use dated, grouped evidence for provider accuracy.** The 50 diagnostic prompts are shared across many routes. Record their deduplicated text count and provider-observed errors alongside route/fixture executions. The observed maximum undercount can matter more to budgeting callers than a mean.
 - **Make evidence expiration explicit for hosted estimates.** The latest public SDK and processor can be checked cheaply. A dated provider recording answers a different question. Record a new evidence date and cohort when a current model alias moves, keeping the previous release's measurements available for comparison.
 - **Keep measurement units in binding contracts.** The catalog now distinguishes audio tokens, encoder positions, codec frames and placeholders. Exercise units wherever applications use a count for admission or cost. The inventory compares advertised audio units with actual results for every supported direction.
-- **Publish platform-specific install results.** Store the tested interpreter, architecture, package digest and test outcome for each distribution. Give the repaired manylinux wheel and the Windows binary their own clean-install rows. A source build or a Rust cross-check covers a different part of delivery.
+- **Verify platform-specific install results.** The release workflow now checks six matching receipts. Before publishing, inspect the first dry run on native Windows, macOS and Linux runners, including the repaired manylinux wheel.
 - **Track the cost of verification itself.** The first two full local runs spent roughly six minutes apiece in the Rust matrix. Use the monthly history to identify duplication before adding another mandatory lane. Record human maintenance time separately from machine time.

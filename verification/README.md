@@ -40,6 +40,21 @@ Use `--maintenance-minutes N` only to record actual human maintenance time. Mont
 
 The release Rust lane checks both the packaged crate with its lockfile and a new, separate consumer of the unpacked source. The latter resolves current dependencies and records its lockfile digest and Unicode versions. The Qwen input `e\u{05c8}\u{0301}` must count as four tokens and fit only at budgets of four or more. Reproduce against the checkout with `LEXCOUNT_TEST_CACHE=target/verification/assets python3 scripts/verification/fresh_consumer.py`. Network access may be needed to resolve crates. Run Rust 1.91 checks separately from stable builds, check both Cargo lockfiles for advisories, and revalidate Unicode changes against the pinned implementations before adjusting exact dependency versions.
 
+The native CI jobs run `python3 scripts/verification/native_install.py dist/*.whl dist/lexcount-native-*.tgz` outside the checkout in new consumer directories. The release workflow retests the repaired manylinux wheel and the portable Linux Node archive separately. It collects the six `.install.json` files alongside the archives and runs `python3 scripts/verification/native_install.py --verify DIRECTORY` before checksumming. The check requires matching commits, archive hashes, runtimes, operating systems and architectures. Receipts describe tests run by the build jobs and do not provide independent signatures.
+
+## Optional calibration
+
+Build the release library with `ffi,parallel`, point `LEXCOUNT_LIBRARY` at it and set `PYTHONPATH=bindings/python`. The sampling check uses the release tokenizer cache. Both checks work offline once their inputs are cached.
+
+```sh
+python3 scripts/verification/sample_intervals.py --output target/intervals.json
+python3 scripts/verification/audio_corpus.py --fetch --output target/audio.json
+```
+
+The first command exercises periodic, multilingual and sparse inputs with three window sizes. It checks file and memory parity, separates fallbacks, and compares each interval against a full local count. It measures sampling error only. The second command uses curl to cache four [librosa recordings](https://github.com/librosa/librosa/blob/main/librosa/util/example_data/registry.txt) by SHA-256. Omit `--fetch` to disallow downloads. It requires FFmpeg with libopus and libmp3lame. It tests five encodings per recording against independently decoded mono PCM at 48 kHz. WAV, FLAC and Opus must agree, and MP3 allows one token for encoder padding. FFmpeg and the recordings are test inputs only.
+
+The `closed` lane also verifies public [Bedrock](https://github.com/Arize-ai/openinference), [OpenTelemetry](https://github.com/open-telemetry/opentelemetry-python-contrib), [Traceloop](https://github.com/traceloop/openllmetry) and [ReqLLM](https://github.com/agentjido/req_llm) usage recordings. [Pinned URLs and digests](references.json) identify the individual files. It compares plain user input separately from completed replies and checks provider usage totals before removing reasoning. The gate checks replay completeness. The report includes misses and keeps the observations out of fitting.
+
 ## Comparing performance
 
 Pull requests compare the base and candidate on one runner with two Rayon threads. The [paired benchmark](../scripts/verification/compare_performance.py) also accepts two local `ffi,parallel` release libraries. Use the same compiler, feature flags, host, binding and prepared cache for both builds. Pass absolute paths to the shared libraries in baseline and candidate order.
