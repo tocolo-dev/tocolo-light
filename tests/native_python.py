@@ -7,7 +7,7 @@ import json
 import os
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from threading import Event
+from threading import Barrier, Event
 
 from lexcount import Count, Counter, CounterPool, model_info, models
 from lexcount.types import Count as ResultCount
@@ -746,6 +746,64 @@ class _AlternateEncoding(str):
         return b"other"
 
 
+class _ClosingCounter(Counter):
+    def __setattr__(self, name, value):
+        if name == "_method":
+            assert self._lease._active == 0, "attribute hook inside native handle lease"
+            self.close()
+        super().__setattr__(name, value)
+
+
+class _Budget(int):
+    def __lt__(self, other):
+        raise AssertionError("range check used an overridden comparison")
+
+    __ge__ = __lt__
+
+
+def _single_owner():
+    # Synchronize constructors just before the lease is allocated. Exercise
+    # only the ownership claim here, without attempting two native opens.
+    arrive = Barrier(2, timeout=5)
+
+    class Owner(Counter):
+        @property
+        def _closed_error(self):
+            arrive.wait()
+            return "closed counter"
+
+    instance = Owner.__new__(Owner)
+
+    def claim(marker):
+        try:
+            instance._initialize(marker)
+        except TypeError as exc:
+            assert "reinitialize" in str(exc)
+            return None
+        return marker
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        winners = [item for item in executor.map(claim, [object(), object()]) if item is not None]
+    assert winners == [instance._lib]
+    instance.close()
+
+
+_single_owner()
+
+
+# Close may win before the native pointer arrives, or once metadata is ready.
+_early = Counter.__new__(Counter)
+try:
+    _early.__init__("gpt-4o", exact_text=_ClosingFlag(_early))
+    raise AssertionError("adopted a counter after close")
+except ValueError as _exc:
+    assert "closed counter" in str(_exc)
+_late = _ClosingCounter("gpt-4o")
+for _closed in (_early, _late):
+    assert _closed._lease.pointer.value is None
+    _closed.close()
+
+
 for _action in ("open", "preload"):
     with CounterPool(tempfile.gettempdir()) as _pool:
         try:
@@ -756,6 +814,13 @@ for _action in ("open", "preload"):
 
 with Counter(_AlternateEncoding("gpt-4o")) as _counter:
     _text = _AlternateEncoding("hello world")
+    assert _counter.fits(_text, _Budget(2))
+    for _budget in (_Budget(-1), _Budget(1 << 64), True):
+        try:
+            _counter.fits(_text, _budget)
+            raise AssertionError("accepted invalid budget")
+        except ValueError as _exc:
+            assert "budget" in str(_exc)
     assert _counter.text(_text)["tokens"] == 2
     assert _counter.text_tokens(_text) == 2
     assert _counter.text_batch([_text]) == [2]

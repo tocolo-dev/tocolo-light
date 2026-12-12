@@ -10,7 +10,9 @@ static void expect_error(char *json, const char *fragment) {
 
 int main(void) {
     assert(lexcount_v2_abi_version() == 2);
-    LexcountCounter *counter = NULL;
+    /* Output-only slots can be fresh C storage. Only inspect after success
+       or where the API explicitly initializes an error result. */
+    LexcountCounter *counter;
     assert(!lexcount_v2_open("gpt-4o", NULL, 1, &counter) && counter);
 
     /* UTF-8 for é, NUL, 東京. Include an empty row between nonempty rows. */
@@ -35,8 +37,10 @@ int main(void) {
     expect_error(lexcount_v2_text_batch(counter, input, sizeof input, split, 4, counts), "offsets");
     for (size_t i = 0; i < 4; ++i) assert(counts[i] == UINT64_MAX);
 
-    size_t n = 0;
-    uint64_t *pairs = NULL;
+    uint8_t fits;
+    assert(!lexcount_v2_fits(counter, input, sizeof input, 3, &fits) && fits);
+    size_t n;
+    uint64_t *pairs;
     assert(!lexcount_v2_token_spans(counter, input, sizeof input, &pairs, &n));
     const uint64_t expected[] = {0, 2, 2, 3, 3, 9};
     assert(n == 3 && pairs && !memcmp(pairs, expected, sizeof expected));
@@ -46,13 +50,13 @@ int main(void) {
     assert(!pairs && n == 0);
     lexcount_v2_free_u64_array(pairs);
 
-    LexcountStream *stream = NULL;
+    LexcountStream *stream;
     assert(!lexcount_v2_stream_new(counter, &stream) && stream);
     lexcount_v2_close(counter);
     /* Stream owns its engine and may finish a split code point after its parent closes. */
     assert(!lexcount_v2_stream_feed_bytes(stream, input, 1));
     assert(!lexcount_v2_stream_feed_bytes(stream, input + 1, sizeof input - 1));
-    uint64_t tokens = 0;
+    uint64_t tokens;
     assert(!lexcount_v2_stream_tokens(stream, &tokens) && tokens == 3);
     char *finish = lexcount_v2_stream_finish(stream);
     assert(finish && !strstr(finish, "\"error\":"));

@@ -23,6 +23,13 @@
 - **In scope**: Memory safety or UB across the `lexcount_v2_*` C ABI (`src/ffi.rs`, `bindings/`), SHA-256 or byte-length verification bypasses in artifact/cache loading, path-traversal or symlink-escape bugs in `lexcount cache` / `lexcount.cache` / `lexcount-native/cache`, and algorithmic complexity / OOM denial-of-service on untrusted text, JSON, or media inputs.
 - **Out of scope**: Caller-supplied invalid/freed raw C pointers violating the preconditions documented in [bindings/include/lexcount.h](bindings/include/lexcount.h), upstream third-party tokenizer weights/licenses, and empirical token-count drift on closed hosted model aliases (which are explicitly labeled `Quality::Estimate` and tracked as normal accuracy issues).
 
+## Integrating Lexcount
+
+- Treat operation names, file paths, cache roots, tokenizer definitions and native library locations as application configuration. Allow only the operations your service needs. Passing an entire client-supplied JSON operation to a native counter can grant access to files your process can read.
+- Prefer byte inputs for uploads. Explicit file paths follow symlinks to regular files. Cache entries and directory scans reject final symlinks. These checks do not confine paths to a directory or prevent replacement of a parent directory. Keep the cache in a trusted location.
+- Bound input sizes, concurrent requests and open counters. Use worker isolation and time limits for untrusted document parsing. Keep an edited document on its own handle and clear or close that handle when the session ends.
+- Use a trusted native library and verify package digests. The optional Java 17/21 binding adds a JNA native dispatcher. Keep its JAR and extraction directory private to the application.
+
 ## Reporting a Vulnerability
 
 If you discover a security vulnerability:

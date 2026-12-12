@@ -163,12 +163,13 @@ def artifacts(*, library=None):
 
 
 def _u64_arg(value, name):
-    if (
-        isinstance(value, bool)
-        or not isinstance(value, int)
-        or value < 0
-        or value >= (1 << 64)
-    ):
+    # Validate the same integer ctypes and PyO3 will receive. Subclasses can
+    # override comparison operators, and ctypes silently wraps out of range.
+    if type(value) is not int:
+        if isinstance(value, bool) or not isinstance(value, int):
+            raise ValueError(f"{name} must be an integer in 0..=2^64-1")
+        value = int.__index__(value)
+    if value < 0 or value >= (1 << 64):
         raise ValueError(f"{name} must be an integer in 0..=2^64-1")
     return value
 
@@ -314,7 +315,7 @@ class _Lease:
         # Convert user arguments before entering. A conversion hook can call
         # close(), which would otherwise wait for its own active call.
         with self._condition:
-            if self._closing:
+            if self._closing or self.cleanup is None:
                 raise ValueError(self._closed_error)
             self._active += 1
             return self.pointer
@@ -342,10 +343,12 @@ class _Handle:
     _closed_error = "closed counter"
 
     def _initialize(self, lib):
-        if hasattr(self, "_lease"):
+        # Claim ownership in one dict operation, including on free-threaded
+        # CPython. A second constructor must never replace an in-flight lease.
+        lease = _Lease(self._closed_error)
+        if vars(self).setdefault("_lease", lease) is not lease:
             raise TypeError("cannot reinitialize a native handle")
         self._lib = lib
-        self._lease = _Lease(self._closed_error)
 
     def _adopt(self, error, release, kind):
         if error:
@@ -353,9 +356,15 @@ class _Handle:
         lease = self._lease
         if not lease.pointer.value:
             raise RuntimeError(f"lexcount returned NULL {kind} handle")
-        # The native pointer must live until the last reader leaves the lease.
-        lease.cleanup = weakref.finalize(lease, release, c.c_void_p(lease.pointer.value))
-        lease.cleanup.atexit = False
+        # A subclass may have exposed this object while ctypes was opening
+        # it. Publish the handle to readers only once cleanup is registered.
+        with lease._condition:
+            if lease._closing:
+                release(lease.pointer)
+                lease.pointer.value = None
+                raise ValueError(lease._closed_error)
+            lease.cleanup = weakref.finalize(lease, release, c.c_void_p(lease.pointer.value))
+            lease.cleanup.atexit = False
 
     def __reduce_ex__(self, protocol):
         # A copied owner must never outlive the original native allocation.
@@ -578,13 +587,7 @@ class StreamCounter(_Handle):
             )
 
     def cost_with_input(self, input_tokens, *, prices=None):
-        if (
-            isinstance(input_tokens, bool)
-            or not isinstance(input_tokens, int)
-            or input_tokens < 0
-            or input_tokens > 0xFFFFFFFFFFFFFFFF
-        ):
-            raise ValueError("input_tokens must be an integer in 0..=2^64-1")
+        input_tokens = _u64_arg(input_tokens, "input_tokens")
         prices_bytes = _json_bytes(prices) if prices is not None else None
         with self._lease as handle:
             return _read(
@@ -682,12 +685,14 @@ class Counter(_Handle):
         self._adopt(error, lib.lexcount_v2_close, "counter")
         # Subclasses can expose self during construction. Keep the pointer
         # alive through both the metadata read and accelerator adoption.
-        with self._lease as handle:
+        lease = self._lease
+        with lease as handle:
             profile = _read(lib, lib.lexcount_v2_counter_info(handle))
-            self._method, self._quality = profile["method"], profile["quality"]
-            self._unit = profile.get("unit", "tokens")
             if lib._clone_text is not None:
-                self._lease.fast = lib._clone_text(handle)
+                lease.fast = lib._clone_text(handle)
+        # A subclass's __setattr__ can call close(), which waits for readers.
+        self._method, self._quality = profile["method"], profile["quality"]
+        self._unit = profile.get("unit", "tokens")
 
     @property
     def accelerated(self):

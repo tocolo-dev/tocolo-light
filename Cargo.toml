@@ -69,7 +69,7 @@ required-features = ["fs"]
 default = ["fs", "media", "portable-spm", "bundled-openai"]
 bundled-openai = []
 hf-tokenizers = ["dep:tokenizers"]
-fs = []
+fs = ["dep:libc"]
 cli = ["fs", "dep:clap", "dep:tempfile", "media", "parallel"]
 ffi = ["fs", "media", "dep:simdutf8"]
 media = ["image", "pdf", "wav"]
@@ -129,6 +129,9 @@ sentencepiece = { optional = true, version = "0.14.0", features = ["static"] }
 emojis = "0.9.1"
 # Reviewed separately for grapheme and word boundaries (Unicode 17).
 unicode-segmentation = "=1.13.3"
+
+[target.'cfg(unix)'.dependencies]
+libc = { version = "0.2", optional = true }
 
 [dev-dependencies]
 hound = "3.5.1"

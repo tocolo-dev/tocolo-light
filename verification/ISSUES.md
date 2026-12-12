@@ -4,7 +4,7 @@
 
 ### V-001 · The original gem failed to load on a clean Ruby 4 installation
 
-**Impact.** The gem declares Ruby 3.1 or newer. On macOS ARM64 with Ruby 4.0.1 the gem built and installed successfully. Requiring it raised `LoadError: cannot load such file -- fiddle` at line 3 of the installed binding. The exception reaches consumers before they can open a counter. Ruby 4 moved Fiddle out of the default gem set. The current gemspec has no runtime dependency on it. [Ruby binding](../bindings/ruby/lib/lexcount.rb) · [Gemspec](../bindings/ruby/lexcount.gemspec)
+**Impact.** The original gem declared Ruby 3.1 or newer. On macOS ARM64 with Ruby 4.0.1 the gem built and installed successfully. Requiring it raised `LoadError: cannot load such file -- fiddle` at line 3 of the installed binding. The exception reaches consumers before they can open a counter. Ruby 4 moved Fiddle out of the default gem set. The current gemspec has no runtime dependency on it. [Ruby binding](../bindings/ruby/lib/lexcount.rb) · [Gemspec](../bindings/ruby/lexcount.gemspec)
 
 **Reproduce.** Build the gem, install it into a new gem directory under Ruby 4, set both `GEM_HOME` and `GEM_PATH` to that directory, and run `ruby -e 'require "lexcount"'`. The local package lane uses this isolation and the native library from the candidate wheel. A passing run with an explicitly supplied Fiddle package is a diagnostic control. The release gate uses the clean install.
 
@@ -125,6 +125,18 @@ The previous lockfile omitted platform packages. The new lockfile includes optio
 ### V-034 · A former document edge can change a recount by one token
 
 A test build that let Claude reuse an old terminal region inside the document returned 5,598 tokens for a fresh count of 5,599. Recount preserves both document edges, verifies both joins on each edit and falls back to ordinary counting when needed. See the [regression cases](../tests/budget.rs) and [snapshot tests](../src/recount.rs).
+
+### V-035 · C output slots could be uninitialized
+
+A caller can pass writable storage without an existing Rust value. Taking a mutable reference to a typed result before writing the first value assumed initialization. The ABI now uses uninitialized storage for these outputs. Regression coverage includes scalar, array and pointer outputs. The caller still owns buffer lengths, non-aliasing and handle lifetimes.
+
+### V-036 · Python counter construction could overlap cleanup
+
+Repeated initialization and reentrant callbacks could disrupt ownership. The wrapper now coordinates initialization with the same lifetime machinery as operations and close. Native Python tests exercise repeated initialization, reentrancy and integer conversion on both transport paths.
+
+### V-037 · File operations could open a special file before checking its type
+
+Tokenizer, media and sampled file inputs now check for regular files before open and recheck the handle. Unix opens also request nonblocking mode. Explicit symlinks to regular files remain usable. The cache and directory walker retain stricter final-component checks. See [integration boundaries](../SECURITY.md#integrating-lexcount).
 
 ## Open product issues
 

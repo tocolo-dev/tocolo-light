@@ -805,3 +805,53 @@ fn glm_stills_enlarge_the_short_side_before_grid_rounding() {
         assert!(c.image(1, u32::MAX, Detail::Auto).is_err());
     }
 }
+
+#[cfg(all(
+    unix,
+    feature = "fs",
+    feature = "image",
+    feature = "pdf",
+    feature = "wav"
+))]
+#[test]
+fn explicit_inputs_must_resolve_to_regular_files() {
+    use lexcount::{AudioDirection, CustomFormat, Detail, Error};
+    use std::{fs::File, io::ErrorKind, os::unix::fs::symlink, path::Path};
+
+    fn rejected<T>(result: Result<T, Error>) {
+        assert!(matches!(result, Err(Error::Io(err)) if err.kind() == ErrorKind::InvalidInput));
+    }
+
+    let device = "/dev/null";
+    let image = Counter::new("gpt-4o", Options::default()).unwrap();
+    let pdf = Counter::new("claude-sonnet-4-6", Options::default()).unwrap();
+    let audio = Counter::new("Qwen/Qwen3-ASR-1.7B-hf", Options::default()).unwrap();
+    rejected(image.image_file(device, Detail::Low));
+    rejected(pdf.pdf_file(device));
+    rejected(audio.audio_file(device, AudioDirection::Input, false));
+    rejected(audio.wav_file(device, AudioDirection::Input));
+    rejected(image.estimate_file_sampled(device, Default::default()));
+    assert!(matches!(
+        image.estimate_open_file_sampled(File::open(device).unwrap(), Default::default()),
+        Err(Error::Invalid(_))
+    ));
+    assert!(matches!(
+        Counter::from_tokenizer_file("local", CustomFormat::HuggingFaceJson, device),
+        Err(Error::Invalid(_))
+    ));
+
+    let tmp = tempfile::tempdir().unwrap();
+    let alias = tmp.path().join("alias.png");
+    symlink(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/square.png"),
+        &alias,
+    )
+    .unwrap();
+    assert_eq!(
+        image.image_file(alias, Detail::Low).unwrap().tokens,
+        image
+            .image_bytes(include_bytes!("fixtures/square.png"), Detail::Low)
+            .unwrap()
+            .tokens
+    );
+}

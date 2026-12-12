@@ -618,7 +618,7 @@ impl Counter {
         allow_resample: bool,
     ) -> Result<Count, Error> {
         self.audio_method(direction)?;
-        let mut file = std::fs::File::open(path)?;
+        let mut file = crate::file_input::input(path.as_ref())?;
         let size = file.metadata()?.len();
         let mut magic = [0u8; 12];
         let mut read_len = 0usize;
@@ -751,7 +751,7 @@ impl Counter {
         direction: AudioDirection,
     ) -> Result<Count, Error> {
         self.audio_method(direction)?;
-        let file = std::fs::File::open(path)?;
+        let file = crate::file_input::input(path.as_ref())?;
         let size = file.metadata()?.len();
         self.wav_reader(std::io::BufReader::new(file), size, direction)
     }

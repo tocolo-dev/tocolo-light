@@ -95,7 +95,7 @@ pub use pool::CounterPool;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 #[cfg(feature = "fs")]
-use std::fs;
+mod file_input;
 use std::{borrow::Cow, path::Path, sync::Arc};
 #[cfg(feature = "hf-tokenizers")]
 use tokenizers::Tokenizer;
@@ -361,191 +361,10 @@ impl std::fmt::Debug for Counter {
     }
 }
 #[cfg(feature = "fs")]
-pub(crate) fn open_regular_nofollow(path: &Path) -> std::io::Result<fs::File> {
-    let lmeta = fs::symlink_metadata(path)?;
-    if !lmeta.file_type().is_file() {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            "path is not a regular file",
-        ));
-    }
-    let mut opts = fs::OpenOptions::new();
-    opts.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        opts.custom_flags(libc_o_nofollow() | libc_o_nonblock());
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
-        const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
-        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
-        opts.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
-        let file = opts.open(path)?;
-        let meta = file.metadata()?;
-        if !meta.is_file() || (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                "path is not a regular file",
-            ));
-        }
-        return Ok(file);
-    }
-    #[cfg(not(windows))]
-    {
-        let file = opts.open(path)?;
-        if !file.metadata()?.is_file() {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                "path is not a regular file",
-            ));
-        }
-        Ok(file)
-    }
-}
-
-#[cfg(all(feature = "fs", unix))]
-const fn libc_o_nofollow() -> i32 {
-    #[cfg(any(
-        target_os = "macos",
-        target_os = "ios",
-        target_os = "freebsd",
-        target_os = "netbsd",
-        target_os = "openbsd",
-        target_os = "dragonfly"
-    ))]
-    {
-        0x0100
-    }
-    #[cfg(all(
-        any(target_os = "linux", target_os = "android"),
-        any(
-            target_arch = "aarch64",
-            target_arch = "arm",
-            target_arch = "powerpc",
-            target_arch = "powerpc64",
-            target_arch = "m68k"
-        )
-    ))]
-    {
-        0o100000
-    }
-    #[cfg(all(
-        any(target_os = "linux", target_os = "android"),
-        any(
-            target_arch = "mips",
-            target_arch = "mips64",
-            target_arch = "sparc",
-            target_arch = "sparc64"
-        )
-    ))]
-    {
-        0x20000
-    }
-    #[cfg(all(
-        any(target_os = "linux", target_os = "android"),
-        not(any(
-            target_arch = "aarch64",
-            target_arch = "arm",
-            target_arch = "powerpc",
-            target_arch = "powerpc64",
-            target_arch = "m68k",
-            target_arch = "mips",
-            target_arch = "mips64",
-            target_arch = "sparc",
-            target_arch = "sparc64"
-        ))
-    ))]
-    {
-        0o400000
-    }
-    #[cfg(any(target_os = "solaris", target_os = "illumos"))]
-    {
-        0x20000
-    }
-    #[cfg(not(any(
-        target_os = "macos",
-        target_os = "ios",
-        target_os = "freebsd",
-        target_os = "netbsd",
-        target_os = "openbsd",
-        target_os = "dragonfly",
-        target_os = "linux",
-        target_os = "android",
-        target_os = "solaris",
-        target_os = "illumos"
-    )))]
-    {
-        0
-    }
-}
-
-#[cfg(all(feature = "fs", unix))]
-const fn libc_o_nonblock() -> i32 {
-    #[cfg(any(
-        target_os = "macos",
-        target_os = "ios",
-        target_os = "freebsd",
-        target_os = "netbsd",
-        target_os = "openbsd",
-        target_os = "dragonfly"
-    ))]
-    {
-        0x0004
-    }
-    #[cfg(all(
-        any(target_os = "linux", target_os = "android"),
-        any(target_arch = "mips", target_arch = "mips64")
-    ))]
-    {
-        0x0080
-    }
-    #[cfg(all(
-        any(target_os = "linux", target_os = "android"),
-        any(target_arch = "sparc", target_arch = "sparc64")
-    ))]
-    {
-        0x4000
-    }
-    #[cfg(all(
-        any(target_os = "linux", target_os = "android"),
-        not(any(
-            target_arch = "mips",
-            target_arch = "mips64",
-            target_arch = "sparc",
-            target_arch = "sparc64"
-        ))
-    ))]
-    {
-        0o4000
-    }
-    #[cfg(any(target_os = "solaris", target_os = "illumos"))]
-    {
-        0x80
-    }
-    #[cfg(not(any(
-        target_os = "macos",
-        target_os = "ios",
-        target_os = "freebsd",
-        target_os = "netbsd",
-        target_os = "openbsd",
-        target_os = "dragonfly",
-        target_os = "linux",
-        target_os = "android",
-        target_os = "solaris",
-        target_os = "illumos"
-    )))]
-    {
-        0
-    }
-}
-
-#[cfg(feature = "fs")]
 fn load_tokenizer(repo: &str, pin: &Artifact, directory: &Path) -> Result<Option<Engine>, Error> {
     use std::io::Read;
     let path = directory.join(&pin.sha256);
-    let file = match open_regular_nofollow(&path) {
+    let file = match file_input::nofollow(&path) {
         Ok(file) => file,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => {
@@ -1188,13 +1007,14 @@ impl Counter {
         path: impl AsRef<Path>,
     ) -> Result<Self, Error> {
         use std::io::Read;
-        let file = fs::File::open(path.as_ref())?;
+        let file = file_input::input(path.as_ref()).map_err(|err| {
+            if err.kind() == std::io::ErrorKind::InvalidInput {
+                Error::Invalid("custom tokenizer path is not a regular file".into())
+            } else {
+                Error::Io(err)
+            }
+        })?;
         let meta = file.metadata()?;
-        if !meta.is_file() {
-            return Err(Error::Invalid(
-                "custom tokenizer path is not a regular file".into(),
-            ));
-        }
         if meta.len() > MAX_CUSTOM_TOKENIZER_BYTES as u64 {
             return Err(Error::Artifact(format!(
                 "custom tokenizer file exceeds maximum supported size of {} MiB",

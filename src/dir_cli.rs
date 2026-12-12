@@ -516,7 +516,7 @@ const MAX_ESCALATION_FILE_BYTES: u64 = 256 * 1024 * 1024;
 
 fn read_small_text(path: &Path, limit: u64) -> Option<String> {
     use std::io::Read;
-    let file = crate::cache_cli::open_cache_regular_nofollow(path).ok()?;
+    let file = crate::file_input::nofollow(path).ok()?;
     let mut buf = Vec::new();
     file.take(limit.saturating_add(1))
         .read_to_end(&mut buf)
@@ -732,7 +732,7 @@ fn count_one_file(
         && size >= 131_072
     {
         use std::io::Read;
-        let mut f = match crate::cache_cli::open_cache_regular_nofollow(path) {
+        let mut f = match crate::file_input::nofollow(path) {
             Ok(f) => f,
             Err(err) => return Ok(FileOutcome::Unreadable(format!("{rel}: {err}"))),
         };
@@ -787,7 +787,7 @@ fn count_one_file(
     };
     let raw = {
         use std::io::Read;
-        let mut file = match crate::cache_cli::open_cache_regular_nofollow(path) {
+        let mut file = match crate::file_input::nofollow(path) {
             Ok(f) => f,
             Err(err) => return Ok(FileOutcome::Unreadable(format!("{rel}: {err}"))),
         };

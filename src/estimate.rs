@@ -683,7 +683,7 @@ impl Counter {
         path: impl AsRef<Path>,
         options: SampleOptions,
     ) -> Result<SampledCount, Error> {
-        let file = File::open(path.as_ref())?;
+        let file = crate::file_input::input(path.as_ref())?;
         self.estimate_open_file_sampled(file, options)
     }
 
@@ -699,9 +699,7 @@ impl Counter {
         let (min_strata, max_strata, win) = validate_sample_options(options)?;
         let meta = file.metadata()?;
         if !meta.is_file() {
-            let mut text = String::new();
-            std::io::Read::read_to_string(&mut file, &mut text)?;
-            return self.estimate_sampled(&text, options);
+            return Err(Error::Invalid("sampling requires a regular file".into()));
         }
         let total_bytes = meta.len();
         let n = if self.absorbs_trailing_whitespace()

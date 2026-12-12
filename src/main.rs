@@ -1,5 +1,6 @@
 mod cache_cli;
 mod dir_cli;
+mod file_input;
 use clap::{Parser, Subcommand, ValueEnum};
 use lexcount::{
     AudioDirection, ChunkBoundary, ChunkOptions, Counter, Detail, Options, PriceSheet, Request,

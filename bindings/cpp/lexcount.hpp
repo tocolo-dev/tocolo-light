@@ -22,6 +22,18 @@
 #include <utility>
 #include <vector>
 
+// Let compilers diagnose views borrowed from temporary strings.
+#if defined(__has_cpp_attribute)
+#if __has_cpp_attribute(clang::lifetimebound)
+#define LEXCOUNT_LIFETIME_BOUND [[clang::lifetimebound]]
+#elif __has_cpp_attribute(msvc::lifetimebound)
+#define LEXCOUNT_LIFETIME_BOUND [[msvc::lifetimebound]]
+#endif
+#endif
+#ifndef LEXCOUNT_LIFETIME_BOUND
+#define LEXCOUNT_LIFETIME_BOUND
+#endif
+
 namespace lexcount {
 
 class Error : public std::runtime_error {
@@ -428,7 +440,8 @@ public:
         return out != 0;
     }
 
-    std::string_view truncate(std::string_view text, uint64_t budget) const {
+    // Keep the input string alive and unmodified while using the returned view.
+    std::string_view truncate(std::string_view text LEXCOUNT_LIFETIME_BOUND, uint64_t budget) const {
         size_t byte_len = 0;
         const auto* ptr = text.empty() ? nullptr : reinterpret_cast<const uint8_t*>(text.data());
         detail::check_status(
@@ -452,7 +465,11 @@ public:
         return out;
     }
 
-    std::vector<std::string_view> chunks(std::string_view text, uint64_t budget) const {
+    // Each view borrows the original input string, even after the counter closes.
+    std::vector<std::string_view> chunks(
+        std::string_view text LEXCOUNT_LIFETIME_BOUND,
+        uint64_t budget
+    ) const {
         uint64_t* raw = nullptr;
         size_t count = 0;
         const auto* ptr = text.empty() ? nullptr : reinterpret_cast<const uint8_t*>(text.data());
@@ -673,4 +690,5 @@ private:
 
 } // namespace lexcount
 
+#undef LEXCOUNT_LIFETIME_BOUND
 #endif

@@ -4,6 +4,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Value, json};
 use std::{
     ffi::{CStr, CString, c_char},
+    mem::MaybeUninit,
     panic::{AssertUnwindSafe, catch_unwind},
     path::{Path, PathBuf},
     ptr,
@@ -447,11 +448,14 @@ unsafe fn aligned_ref<'a, T>(p: *const T, msg: &str) -> Result<&'a T, Error> {
     Ok(unsafe { &*p })
 }
 
-unsafe fn aligned_mut<'a, T>(p: *mut T, msg: &str) -> Result<&'a mut T, Error> {
+/// C callers can provide writable storage without initializing it first.
+/// Require exclusive access to the slot for the resulting borrow, but never
+/// form a reference to the destination value until we have written it.
+unsafe fn aligned_out<'a, T: Copy>(p: *mut T, msg: &str) -> Result<&'a mut MaybeUninit<T>, Error> {
     if p.is_null() || !p.is_aligned() {
         return Err(Error::Invalid(msg.into()));
     }
-    Ok(unsafe { &mut *p })
+    Ok(unsafe { &mut *p.cast::<MaybeUninit<T>>() })
 }
 
 fn json_str_result(f: impl FnOnce() -> Result<String, Error>) -> *mut c_char {
@@ -496,8 +500,8 @@ pub unsafe extern "C" fn lexcount_v2_open(
     handle: *mut *mut Counter,
 ) -> *mut c_char {
     status(trap(|| {
-        let dest = unsafe { aligned_mut(handle, "missing handle destination")? };
-        *dest = ptr::null_mut();
+        let dest = unsafe { aligned_out(handle, "missing handle destination")? };
+        dest.write(ptr::null_mut());
         let cache = unsafe { opt_string(cache)? }
             .filter(|s| !s.is_empty())
             .map(Path::new);
@@ -508,7 +512,7 @@ pub unsafe extern "C" fn lexcount_v2_open(
                 exact_text: strict != 0,
             },
         )?;
-        *dest = Box::into_raw(Box::new(counter));
+        dest.write(Box::into_raw(Box::new(counter)));
         Ok(())
     }))
 }
@@ -522,11 +526,11 @@ pub unsafe extern "C" fn lexcount_v2_open_artifact(
     handle: *mut *mut Counter,
 ) -> *mut c_char {
     status(trap(|| {
-        let dest = unsafe { aligned_mut(handle, "missing handle destination")? };
-        *dest = ptr::null_mut();
+        let dest = unsafe { aligned_out(handle, "missing handle destination")? };
+        dest.write(ptr::null_mut());
         let bytes = unsafe { buffer(data, len)? };
         let counter = Counter::from_artifact_bytes(unsafe { string(id)? }, bytes, strict != 0)?;
-        *dest = Box::into_raw(Box::new(counter));
+        dest.write(Box::into_raw(Box::new(counter)));
         Ok(())
     }))
 }
@@ -541,12 +545,12 @@ pub unsafe extern "C" fn lexcount_v2_open_tokenizer_bytes(
     handle: *mut *mut Counter,
 ) -> *mut c_char {
     status(trap(|| {
-        let dest = unsafe { aligned_mut(handle, "missing handle destination")? };
-        *dest = ptr::null_mut();
+        let dest = unsafe { aligned_out(handle, "missing handle destination")? };
+        dest.write(ptr::null_mut());
         let fmt = unsafe { parse_custom_format(format, pattern)? };
         let bytes = unsafe { buffer(data, len)? };
         let counter = Counter::from_tokenizer_bytes(unsafe { string(name)? }, fmt, bytes)?;
-        *dest = Box::into_raw(Box::new(counter));
+        dest.write(Box::into_raw(Box::new(counter)));
         Ok(())
     }))
 }
@@ -560,15 +564,15 @@ pub unsafe extern "C" fn lexcount_v2_open_tokenizer_file(
     handle: *mut *mut Counter,
 ) -> *mut c_char {
     status(trap(|| {
-        let dest = unsafe { aligned_mut(handle, "missing handle destination")? };
-        *dest = ptr::null_mut();
+        let dest = unsafe { aligned_out(handle, "missing handle destination")? };
+        dest.write(ptr::null_mut());
         let fmt = unsafe { parse_custom_format(format, pattern)? };
         let counter = Counter::from_tokenizer_file(
             unsafe { string(name)? },
             fmt,
             Path::new(unsafe { string(path)? }),
         )?;
-        *dest = Box::into_raw(Box::new(counter));
+        dest.write(Box::into_raw(Box::new(counter)));
         Ok(())
     }))
 }
@@ -591,15 +595,15 @@ pub unsafe extern "C" fn lexcount_v2_pool_new(
     out: *mut *mut crate::CounterPool,
 ) -> *mut c_char {
     status(trap(|| {
-        let dest = unsafe { aligned_mut(out, "null pool destination")? };
-        *dest = ptr::null_mut();
+        let dest = unsafe { aligned_out(out, "null pool destination")? };
+        dest.write(ptr::null_mut());
         let cache_dir = unsafe { string(cache)? };
         if cache_dir.is_empty() {
             return Err(Error::Invalid(
                 "pool cache directory must not be empty".into(),
             ));
         }
-        *dest = Box::into_raw(Box::new(crate::CounterPool::new(cache_dir)));
+        dest.write(Box::into_raw(Box::new(crate::CounterPool::new(cache_dir))));
         Ok(())
     }))
 }
@@ -612,10 +616,12 @@ pub unsafe extern "C" fn lexcount_v2_pool_open(
     out: *mut *mut Counter,
 ) -> *mut c_char {
     status(trap(|| {
-        let dest = unsafe { aligned_mut(out, "null counter destination")? };
-        *dest = ptr::null_mut();
+        let dest = unsafe { aligned_out(out, "null counter destination")? };
+        dest.write(ptr::null_mut());
         let pool = unsafe { aligned_ref(pool, "closed pool")? };
-        *dest = Box::into_raw(Box::new(pool.open(unsafe { string(id)? }, strict != 0)?));
+        dest.write(Box::into_raw(Box::new(
+            pool.open(unsafe { string(id)? }, strict != 0)?,
+        )));
         Ok(())
     }))
 }
@@ -627,8 +633,8 @@ pub unsafe extern "C" fn lexcount_v2_pool_len(
 ) -> *mut c_char {
     status(trap(|| {
         let pool = unsafe { aligned_ref(pool, "closed pool")? };
-        let dest = unsafe { aligned_mut(out, "null output")? };
-        *dest = pool.len();
+        let dest = unsafe { aligned_out(out, "null output")? };
+        dest.write(pool.len());
         Ok(())
     }))
 }
@@ -953,9 +959,9 @@ pub unsafe extern "C" fn lexcount_v2_fits(
 ) -> *mut c_char {
     status(trap(|| {
         let counter = unsafe { aligned_ref(handle, "closed counter")? };
-        let dest = unsafe { aligned_mut(out_fits, "null output")? };
+        let dest = unsafe { aligned_out(out_fits, "null output")? };
         let text = utf8_text(unsafe { buffer(data, len)? })?;
-        *dest = u8::from(counter.fits(text, budget)?);
+        dest.write(u8::from(counter.fits(text, budget)?));
         Ok(())
     }))
 }
@@ -971,9 +977,9 @@ pub unsafe extern "C" fn lexcount_v2_truncate_byte_len(
 ) -> *mut c_char {
     status(trap(|| {
         let counter = unsafe { aligned_ref(handle, "closed counter")? };
-        let dest = unsafe { aligned_mut(out_byte_len, "null output")? };
+        let dest = unsafe { aligned_out(out_byte_len, "null output")? };
         let text = utf8_text(unsafe { buffer(data, len)? })?;
-        *dest = counter.truncate(text, budget)?.len();
+        dest.write(counter.truncate(text, budget)?.len());
         Ok(())
     }))
 }
@@ -989,10 +995,10 @@ pub unsafe extern "C" fn lexcount_v2_text_tokens_with_special(
 ) -> *mut c_char {
     status(trap(|| {
         let counter = unsafe { aligned_ref(handle, "closed counter")? };
-        let dest = unsafe { aligned_mut(out_tokens, "null output")? };
+        let dest = unsafe { aligned_out(out_tokens, "null output")? };
         let mode = parse_special_mode(special_mode)?;
         let text = utf8_text(unsafe { buffer(data, len)? })?;
-        *dest = counter.text_tokens_with_special(text, mode)?;
+        dest.write(counter.text_tokens_with_special(text, mode)?);
         Ok(())
     }))
 }
@@ -1008,10 +1014,10 @@ pub unsafe extern "C" fn lexcount_v2_token_spans(
     out_count: *mut usize,
 ) -> *mut c_char {
     status(trap(|| {
-        let pairs_dest = unsafe { aligned_mut(out_pairs, "null pairs output")? };
-        let count_dest = unsafe { aligned_mut(out_count, "null count output")? };
-        *pairs_dest = ptr::null_mut();
-        *count_dest = 0;
+        let pairs_dest = unsafe { aligned_out(out_pairs, "null pairs output")? };
+        let count_dest = unsafe { aligned_out(out_count, "null count output")? };
+        pairs_dest.write(ptr::null_mut());
+        count_dest.write(0);
         let counter = unsafe { aligned_ref(handle, "closed counter")? };
         let text = utf8_text(unsafe { buffer(data, len)? })?;
         let spans = counter.token_spans(text)?;
@@ -1021,8 +1027,8 @@ pub unsafe extern "C" fn lexcount_v2_token_spans(
             flat.push(r.start as u64);
             flat.push(r.end as u64);
         }
-        *pairs_dest = alloc_u64_array(&flat)?;
-        *count_dest = count;
+        pairs_dest.write(alloc_u64_array(&flat)?);
+        count_dest.write(count);
         Ok(())
     }))
 }
@@ -1039,10 +1045,10 @@ pub unsafe extern "C" fn lexcount_v2_chunks_ends(
     out_count: *mut usize,
 ) -> *mut c_char {
     status(trap(|| {
-        let ends_dest = unsafe { aligned_mut(out_ends, "null ends output")? };
-        let count_dest = unsafe { aligned_mut(out_count, "null count output")? };
-        *ends_dest = ptr::null_mut();
-        *count_dest = 0;
+        let ends_dest = unsafe { aligned_out(out_ends, "null ends output")? };
+        let count_dest = unsafe { aligned_out(out_count, "null count output")? };
+        ends_dest.write(ptr::null_mut());
+        count_dest.write(0);
         let counter = unsafe { aligned_ref(handle, "closed counter")? };
         let text = utf8_text(unsafe { buffer(data, len)? })?;
         let chunks = counter.chunks(text, budget)?;
@@ -1053,8 +1059,8 @@ pub unsafe extern "C" fn lexcount_v2_chunks_ends(
             cur += ch.len();
             ends.push(cur as u64);
         }
-        *ends_dest = alloc_u64_array(&ends)?;
-        *count_dest = count;
+        ends_dest.write(alloc_u64_array(&ends)?);
+        count_dest.write(count);
         Ok(())
     }))
 }
@@ -1073,10 +1079,10 @@ pub unsafe extern "C" fn lexcount_v2_chunk_with_meta(
     out_count: *mut usize,
 ) -> *mut c_char {
     status(trap(|| {
-        let triples_dest = unsafe { aligned_mut(out_triples, "null triples output")? };
-        let count_dest = unsafe { aligned_mut(out_count, "null count output")? };
-        *triples_dest = ptr::null_mut();
-        *count_dest = 0;
+        let triples_dest = unsafe { aligned_out(out_triples, "null triples output")? };
+        let count_dest = unsafe { aligned_out(out_count, "null count output")? };
+        triples_dest.write(ptr::null_mut());
+        count_dest.write(0);
         let counter = unsafe { aligned_ref(handle, "closed counter")? };
         let boundary = parse_chunk_boundary(boundary)?;
         let text = utf8_text(unsafe { buffer(data, len)? })?;
@@ -1095,8 +1101,8 @@ pub unsafe extern "C" fn lexcount_v2_chunk_with_meta(
             triples.push(ch.end_byte as u64);
             triples.push(ch.tokens);
         }
-        *triples_dest = alloc_u64_array(&triples)?;
-        *count_dest = count;
+        triples_dest.write(alloc_u64_array(&triples)?);
+        count_dest.write(count);
         Ok(())
     }))
 }
@@ -1181,12 +1187,12 @@ pub unsafe extern "C" fn lexcount_v2_stream_new(
     out: *mut *mut FfiStream,
 ) -> *mut c_char {
     status(trap(|| {
-        let dest = unsafe { aligned_mut(out, "null stream destination")? };
-        *dest = ptr::null_mut();
+        let dest = unsafe { aligned_out(out, "null stream destination")? };
+        dest.write(ptr::null_mut());
         let counter = unsafe { aligned_ref(handle, "closed counter")? };
-        *dest = Box::into_raw(Box::new(FfiStream(std::sync::Mutex::new(
+        dest.write(Box::into_raw(Box::new(FfiStream(std::sync::Mutex::new(
             counter.stream_owned(),
-        ))));
+        )))));
         Ok(())
     }))
 }
@@ -1280,9 +1286,9 @@ pub unsafe extern "C" fn lexcount_v2_stream_tokens(
 ) -> *mut c_char {
     status(trap(|| {
         let stream = unsafe { aligned_ref(stream, "closed stream")? };
-        let dest = unsafe { aligned_mut(out, "null output")? };
+        let dest = unsafe { aligned_out(out, "null output")? };
         let guard = stream.0.lock().unwrap_or_else(|e| e.into_inner());
-        *dest = guard.tokens()?;
+        dest.write(guard.tokens()?);
         Ok(())
     }))
 }

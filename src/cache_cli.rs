@@ -46,270 +46,17 @@ pub enum CacheCommand {
     Import { file: PathBuf },
 }
 
-pub(crate) fn open_cache_regular_nofollow(path: &Path) -> io::Result<fs::File> {
-    let lmeta = fs::symlink_metadata(path)?;
-    if !lmeta.file_type().is_file() {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "path is not a regular file",
-        ));
-    }
-    let mut opts = fs::OpenOptions::new();
-    opts.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        opts.custom_flags(unix_o_nofollow() | unix_o_nonblock());
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
-        const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
-        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
-        opts.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
-        let file = opts.open(path)?;
-        let meta = file.metadata()?;
-        if !meta.is_file() || (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "path is not a regular file",
-            ));
-        }
-        return Ok(file);
-    }
-    #[cfg(not(windows))]
-    {
-        let file = opts.open(path)?;
-        if !file.metadata()?.is_file() {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "path is not a regular file",
-            ));
-        }
-        Ok(file)
-    }
-}
-
-/// Open a user-specified input file without blocking on FIFOs and verify it is a regular file.
-fn open_regular_nonblock(path: &Path) -> io::Result<fs::File> {
-    let mut opts = fs::OpenOptions::new();
-    opts.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        opts.custom_flags(unix_o_nonblock());
-    }
-    let file = opts.open(path)?;
-    if !file.metadata()?.is_file() {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "path is not a regular file",
-        ));
-    }
-    Ok(file)
-}
-
-#[cfg(unix)]
-const fn unix_o_nofollow() -> i32 {
-    #[cfg(any(
-        target_os = "macos",
-        target_os = "ios",
-        target_os = "freebsd",
-        target_os = "netbsd",
-        target_os = "openbsd",
-        target_os = "dragonfly"
-    ))]
-    {
-        0x0100
-    }
-    #[cfg(all(
-        any(target_os = "linux", target_os = "android"),
-        any(
-            target_arch = "aarch64",
-            target_arch = "arm",
-            target_arch = "powerpc",
-            target_arch = "powerpc64",
-            target_arch = "m68k"
-        )
-    ))]
-    {
-        0o100000
-    }
-    #[cfg(all(
-        any(target_os = "linux", target_os = "android"),
-        any(
-            target_arch = "mips",
-            target_arch = "mips64",
-            target_arch = "sparc",
-            target_arch = "sparc64"
-        )
-    ))]
-    {
-        0x20000
-    }
-    #[cfg(all(
-        any(target_os = "linux", target_os = "android"),
-        not(any(
-            target_arch = "aarch64",
-            target_arch = "arm",
-            target_arch = "powerpc",
-            target_arch = "powerpc64",
-            target_arch = "m68k",
-            target_arch = "mips",
-            target_arch = "mips64",
-            target_arch = "sparc",
-            target_arch = "sparc64"
-        ))
-    ))]
-    {
-        0o400000
-    }
-    #[cfg(any(target_os = "solaris", target_os = "illumos"))]
-    {
-        0x20000
-    }
-    #[cfg(not(any(
-        target_os = "macos",
-        target_os = "ios",
-        target_os = "freebsd",
-        target_os = "netbsd",
-        target_os = "openbsd",
-        target_os = "dragonfly",
-        target_os = "linux",
-        target_os = "android",
-        target_os = "solaris",
-        target_os = "illumos"
-    )))]
-    {
-        0
-    }
-}
-
-#[cfg(unix)]
-const fn unix_o_nonblock() -> i32 {
-    #[cfg(any(
-        target_os = "macos",
-        target_os = "ios",
-        target_os = "freebsd",
-        target_os = "netbsd",
-        target_os = "openbsd",
-        target_os = "dragonfly"
-    ))]
-    {
-        0x0004
-    }
-    #[cfg(all(
-        any(target_os = "linux", target_os = "android"),
-        any(target_arch = "mips", target_arch = "mips64")
-    ))]
-    {
-        0x0080
-    }
-    #[cfg(all(
-        any(target_os = "linux", target_os = "android"),
-        any(target_arch = "sparc", target_arch = "sparc64")
-    ))]
-    {
-        0x4000
-    }
-    #[cfg(all(
-        any(target_os = "linux", target_os = "android"),
-        not(any(
-            target_arch = "mips",
-            target_arch = "mips64",
-            target_arch = "sparc",
-            target_arch = "sparc64"
-        ))
-    ))]
-    {
-        0o4000
-    }
-    #[cfg(any(target_os = "solaris", target_os = "illumos"))]
-    {
-        0x80
-    }
-    #[cfg(not(any(
-        target_os = "macos",
-        target_os = "ios",
-        target_os = "freebsd",
-        target_os = "netbsd",
-        target_os = "openbsd",
-        target_os = "dragonfly",
-        target_os = "linux",
-        target_os = "android",
-        target_os = "solaris",
-        target_os = "illumos"
-    )))]
-    {
-        0
-    }
-}
-
 #[cfg(unix)]
 fn is_symlink_open_errno(errno: Option<i32>) -> bool {
-    #[cfg(any(
-        target_os = "macos",
-        target_os = "ios",
-        target_os = "openbsd",
-        target_os = "dragonfly"
-    ))]
-    {
-        matches!(errno, Some(62)) // ELOOP
-    }
     #[cfg(target_os = "freebsd")]
-    {
-        matches!(errno, Some(31 | 62)) // EMLINK / ELOOP
+    if errno == Some(libc::EMLINK) {
+        return true;
     }
     #[cfg(target_os = "netbsd")]
-    {
-        matches!(errno, Some(62 | 79)) // ELOOP / EFTYPE
+    if errno == Some(libc::EFTYPE) {
+        return true;
     }
-    #[cfg(all(
-        any(target_os = "linux", target_os = "android"),
-        any(target_arch = "mips", target_arch = "mips64")
-    ))]
-    {
-        matches!(errno, Some(90)) // ELOOP
-    }
-    #[cfg(all(
-        any(target_os = "linux", target_os = "android"),
-        any(target_arch = "sparc", target_arch = "sparc64")
-    ))]
-    {
-        matches!(errno, Some(62)) // ELOOP
-    }
-    #[cfg(all(
-        any(target_os = "linux", target_os = "android"),
-        not(any(
-            target_arch = "mips",
-            target_arch = "mips64",
-            target_arch = "sparc",
-            target_arch = "sparc64"
-        ))
-    ))]
-    {
-        matches!(errno, Some(40)) // ELOOP
-    }
-    #[cfg(any(target_os = "solaris", target_os = "illumos"))]
-    {
-        matches!(errno, Some(90)) // ELOOP
-    }
-    #[cfg(not(any(
-        target_os = "macos",
-        target_os = "ios",
-        target_os = "freebsd",
-        target_os = "netbsd",
-        target_os = "openbsd",
-        target_os = "dragonfly",
-        target_os = "linux",
-        target_os = "android",
-        target_os = "solaris",
-        target_os = "illumos"
-    )))]
-    {
-        let _ = errno;
-        false
-    }
+    errno == Some(libc::ELOOP)
 }
 
 fn digest_hex(digest: &[u8]) -> String {
@@ -323,7 +70,7 @@ fn digest_hex(digest: &[u8]) -> String {
 }
 
 fn verified(file: &Path, pin: &Artifact) -> Result<bool, Error> {
-    let input = match open_cache_regular_nofollow(file) {
+    let input = match crate::file_input::nofollow(file) {
         Ok(f) => f,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
         Err(e) if e.kind() == io::ErrorKind::InvalidInput => return Ok(false),
@@ -551,7 +298,7 @@ fn install_one(
                 let mut temp = TempBuilder::new()
                     .prefix(TEMP_PREFIX)
                     .tempfile_in(directory)?;
-                let mut src = open_regular_nonblock(file)?;
+                let mut src = crate::file_input::input(file)?;
                 let meta = src.metadata()?;
                 if meta.len() != pin.bytes {
                     return Err(Error::Artifact(format!(
@@ -897,7 +644,7 @@ pub fn run(command: CacheCommand, directory: &Path) -> Result<Value, Error> {
                 for (repo, pin, path) in &entries {
                     out.write_all(pin.sha256.as_bytes())?;
                     out.write_all(&pin.bytes.to_le_bytes())?;
-                    let mut src = open_cache_regular_nofollow(path)?;
+                    let mut src = crate::file_input::nofollow(path)?;
                     let mut hasher = Sha256::new();
                     let mut copied = 0u64;
                     loop {
@@ -934,7 +681,7 @@ pub fn run(command: CacheCommand, directory: &Path) -> Result<Value, Error> {
         }
         CacheCommand::Import { file } => {
             let known = pin_by_sha256();
-            let mut reader = io::BufReader::new(open_regular_nonblock(&file)?);
+            let mut reader = io::BufReader::new(crate::file_input::input(&file)?);
             let mut magic = [0u8; 8];
             reader
                 .read_exact(&mut magic)

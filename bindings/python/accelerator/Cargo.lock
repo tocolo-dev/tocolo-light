@@ -343,6 +343,7 @@ dependencies = [
  "emojis",
  "fancy-regex",
  "imagesize",
+ "libc",
  "lopdf",
  "memchr",
  "rayon",

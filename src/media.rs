@@ -521,7 +521,8 @@ impl Counter {
     /// Inspect the file header without decoding pixels.
     #[cfg(all(feature = "image", feature = "fs"))]
     pub fn image_file(&self, path: impl AsRef<Path>, detail: Detail) -> Result<Count, Error> {
-        let size = imagesize::size(path).map_err(|e| match e {
+        let file = crate::file_input::input(path.as_ref())?;
+        let size = imagesize::reader_size(std::io::BufReader::new(file)).map_err(|e| match e {
             imagesize::ImageError::IoError(io_err) => Error::Io(io_err),
             other => Error::Invalid(other.to_string()),
         })?;
@@ -550,7 +551,7 @@ impl Counter {
         self.model
             .pdf
             .ok_or_else(|| Error::Unsupported(format!("native PDF for {}", self.model.id)))?;
-        let file = std::fs::File::open(path)?;
+        let file = crate::file_input::input(path.as_ref())?;
         let len = file.metadata()?.len();
         if len > MAX_PDF_FILE_BYTES {
             return Err(Error::Invalid(format!(

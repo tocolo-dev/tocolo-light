@@ -9,6 +9,14 @@ typedef struct LexcountCounter LexcountCounter;
 typedef struct LexcountPool LexcountPool;
 typedef struct LexcountStream LexcountStream;
 
+/* Keep each handle live until all calls using it return. Close it exactly once.
+   Keep input buffers readable and unchanged during the call. Output slots
+   may be uninitialized, but must be aligned, writable, and separate from all
+   inputs and other outputs. Read outputs only on success unless specified.
+   Use the same library to free returned JSON (including errors) with
+   lexcount_v2_free and library-allocated arrays with lexcount_v2_free_u64_array.
+   Caller-provided buffers, including the batch output, remain caller-owned. */
+
 /* Returns the C ABI major version (2). */
 uint32_t lexcount_v2_abi_version(void);
 

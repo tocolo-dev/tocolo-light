@@ -714,6 +714,7 @@ dependencies = [
  "fancy-regex 0.19.2",
  "hound",
  "imagesize",
+ "libc",
  "lopdf",
  "memchr",
  "rayon",

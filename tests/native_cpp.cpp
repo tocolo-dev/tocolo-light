@@ -145,8 +145,11 @@ int main() {
     auto cpp_spans = c.token_spans("hello world");
     assert(cpp_spans.size() == 2 && cpp_spans[0].start == 0 && cpp_spans[0].end == 5 && cpp_spans[1].start == 5 && cpp_spans[1].end == 11);
     assert(c.token_spans("").empty());
-    auto cpp_chunks = c.chunks("hello world", 1);
+    const std::string source = "hello world";
+    assert(c.truncate(source, 1).data() == source.data());
+    auto cpp_chunks = c.chunks(source, 1);
     assert(cpp_chunks.size() == 2 && cpp_chunks[0] == "hello" && cpp_chunks[1] == " world");
+    assert(cpp_chunks[0].data() == source.data() && cpp_chunks[1].data() == source.data() + 5);
     assert(c.chunks("", 5).empty());
     auto cpp_chunk_meta = c.chunk_with("one two three four five six", 3, 1, lexcount::ChunkBoundary::Sentence);
     assert(cpp_chunk_meta.size() >= 2 && cpp_chunk_meta[0].tokens <= 3 && cpp_chunk_meta[0].start_byte == 0);
