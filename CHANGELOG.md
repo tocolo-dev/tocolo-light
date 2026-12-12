@@ -12,6 +12,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Added twelve Korean generation and embedding checkpoints. Exact raw text requires the pinned file. Query prefixes and provider framing remain separate.
 - Added explicit local tariffs and caller-provided currency conversion. Existing USD price sheets and result fields are unchanged.
 - Exported Python result types at runtime and reduced batch conversion overhead. Corrected snapshot metadata, Voyage video pairing and GLM small-image accounting.
+- Accelerated UTF-8 validation of native text buffers, including large sampled prompts, while preserving error locations.
 - Included public studies and measurement summaries in the Rust archive and added an unpacked documentation check.
 
 - Pinned Unicode data for consistent downstream counts. A fresh Rust consumer now tests Qwen normalization and budget boundaries independently of the repository lockfile.

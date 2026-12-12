@@ -707,10 +707,15 @@ pub unsafe extern "C" fn lexcount_v2_text(
 ) -> *mut c_char {
     json_str_result(|| {
         let counter = unsafe { aligned_ref(handle, "closed counter")? };
-        let text = std::str::from_utf8(unsafe { buffer(utf8, len)? })
-            .map_err(|e| Error::Invalid(e.to_string()))?;
+        let text = utf8_text(unsafe { buffer(utf8, len)? })?;
         serialize_json(&counter.text(text)?)
     })
+}
+
+// Long inputs cross the ABI even when budget checks or sampling only
+// tokenize a small prefix. Keep the standard error offsets for invalid bytes.
+fn utf8_text(bytes: &[u8]) -> Result<&str, Error> {
+    simdutf8::compat::from_utf8(bytes).map_err(|e| Error::Invalid(e.to_string()))
 }
 
 unsafe fn buffer<'a>(p: *const u8, len: usize) -> Result<&'a [u8], Error> {
@@ -742,8 +747,7 @@ pub unsafe extern "C" fn lexcount_v2_text_tokens(
             return Err(Error::Invalid("null output".into()));
         }
         let tokens = {
-            let text = std::str::from_utf8(unsafe { buffer(data, len)? })
-                .map_err(|e| Error::Invalid(e.to_string()))?;
+            let text = utf8_text(unsafe { buffer(data, len)? })?;
             counter.text_tokens(text)?
         };
         unsafe { out.write(tokens) };
@@ -765,7 +769,7 @@ pub unsafe extern "C" fn lexcount_v2_text_batch(
     status(trap(|| {
         let counter = unsafe { aligned_ref(handle, "closed counter")? };
         let bytes = unsafe { buffer(data, len)? };
-        let text = std::str::from_utf8(bytes).map_err(|e| Error::Invalid(e.to_string()))?;
+        let text = utf8_text(bytes)?;
         if n == 0 && len == 0 {
             return Ok(());
         }
@@ -815,8 +819,7 @@ pub unsafe extern "C" fn lexcount_v2_estimate_sampled(
 ) -> *mut c_char {
     json_str_result(|| {
         let counter = unsafe { aligned_ref(handle, "closed counter")? };
-        let text = std::str::from_utf8(unsafe { buffer(data, len)? })
-            .map_err(|e| Error::Invalid(e.to_string()))?;
+        let text = utf8_text(unsafe { buffer(data, len)? })?;
         let options: crate::SampleOptions = match unsafe { opt_string(options_json)? } {
             Some(raw) if !raw.trim().is_empty() => {
                 serde_json::from_str(raw).map_err(|e| Error::Invalid(e.to_string()))?
@@ -839,8 +842,7 @@ pub unsafe extern "C" fn lexcount_v2_check_context_sampled(
 ) -> *mut c_char {
     json_str_result(|| {
         let counter = unsafe { aligned_ref(handle, "closed counter")? };
-        let text = std::str::from_utf8(unsafe { buffer(data, len)? })
-            .map_err(|e| Error::Invalid(e.to_string()))?;
+        let text = utf8_text(unsafe { buffer(data, len)? })?;
         let params: DirectSampleCheckParams = match unsafe { opt_string(options_json)? } {
             Some(raw) if !raw.trim().is_empty() => {
                 serde_json::from_str(raw).map_err(|e| Error::Invalid(e.to_string()))?
@@ -935,8 +937,7 @@ pub unsafe extern "C" fn lexcount_v2_fits(
     status(trap(|| {
         let counter = unsafe { aligned_ref(handle, "closed counter")? };
         let dest = unsafe { aligned_mut(out_fits, "null output")? };
-        let text = std::str::from_utf8(unsafe { buffer(data, len)? })
-            .map_err(|e| Error::Invalid(e.to_string()))?;
+        let text = utf8_text(unsafe { buffer(data, len)? })?;
         *dest = u8::from(counter.fits(text, budget)?);
         Ok(())
     }))
@@ -954,8 +955,7 @@ pub unsafe extern "C" fn lexcount_v2_truncate_byte_len(
     status(trap(|| {
         let counter = unsafe { aligned_ref(handle, "closed counter")? };
         let dest = unsafe { aligned_mut(out_byte_len, "null output")? };
-        let text = std::str::from_utf8(unsafe { buffer(data, len)? })
-            .map_err(|e| Error::Invalid(e.to_string()))?;
+        let text = utf8_text(unsafe { buffer(data, len)? })?;
         *dest = counter.truncate(text, budget)?.len();
         Ok(())
     }))
@@ -974,8 +974,7 @@ pub unsafe extern "C" fn lexcount_v2_text_tokens_with_special(
         let counter = unsafe { aligned_ref(handle, "closed counter")? };
         let dest = unsafe { aligned_mut(out_tokens, "null output")? };
         let mode = parse_special_mode(special_mode)?;
-        let text = std::str::from_utf8(unsafe { buffer(data, len)? })
-            .map_err(|e| Error::Invalid(e.to_string()))?;
+        let text = utf8_text(unsafe { buffer(data, len)? })?;
         *dest = counter.text_tokens_with_special(text, mode)?;
         Ok(())
     }))
@@ -997,8 +996,7 @@ pub unsafe extern "C" fn lexcount_v2_token_spans(
         *pairs_dest = ptr::null_mut();
         *count_dest = 0;
         let counter = unsafe { aligned_ref(handle, "closed counter")? };
-        let text = std::str::from_utf8(unsafe { buffer(data, len)? })
-            .map_err(|e| Error::Invalid(e.to_string()))?;
+        let text = utf8_text(unsafe { buffer(data, len)? })?;
         let spans = counter.token_spans(text)?;
         let count = spans.len();
         let mut flat = Vec::with_capacity(count.saturating_mul(2));
@@ -1029,8 +1027,7 @@ pub unsafe extern "C" fn lexcount_v2_chunks_ends(
         *ends_dest = ptr::null_mut();
         *count_dest = 0;
         let counter = unsafe { aligned_ref(handle, "closed counter")? };
-        let text = std::str::from_utf8(unsafe { buffer(data, len)? })
-            .map_err(|e| Error::Invalid(e.to_string()))?;
+        let text = utf8_text(unsafe { buffer(data, len)? })?;
         let chunks = counter.chunks(text, budget)?;
         let count = chunks.len();
         let mut ends = Vec::with_capacity(count);
@@ -1065,8 +1062,7 @@ pub unsafe extern "C" fn lexcount_v2_chunk_with_meta(
         *count_dest = 0;
         let counter = unsafe { aligned_ref(handle, "closed counter")? };
         let boundary = parse_chunk_boundary(boundary)?;
-        let text = std::str::from_utf8(unsafe { buffer(data, len)? })
-            .map_err(|e| Error::Invalid(e.to_string()))?;
+        let text = utf8_text(unsafe { buffer(data, len)? })?;
         let chunks = counter.chunk_with(
             text,
             crate::ChunkOptions {
@@ -1191,8 +1187,7 @@ pub unsafe extern "C" fn lexcount_v2_stream_push(
             return Err(Error::Invalid("null output".into()));
         }
         let tokens = {
-            let delta = std::str::from_utf8(unsafe { buffer(utf8, len)? })
-                .map_err(|e| Error::Invalid(e.to_string()))?;
+            let delta = utf8_text(unsafe { buffer(utf8, len)? })?;
             let mut guard = stream.0.lock().unwrap_or_else(|e| e.into_inner());
             guard.push(delta)?
         };
@@ -1231,8 +1226,7 @@ pub unsafe extern "C" fn lexcount_v2_stream_feed(
 ) -> *mut c_char {
     status(trap(|| {
         let stream = unsafe { aligned_ref(stream, "closed stream")? };
-        let delta = std::str::from_utf8(unsafe { buffer(utf8, len)? })
-            .map_err(|e| Error::Invalid(e.to_string()))?;
+        let delta = utf8_text(unsafe { buffer(utf8, len)? })?;
         let mut guard = stream.0.lock().unwrap_or_else(|e| e.into_inner());
         guard.feed(delta)
     }))
@@ -1508,8 +1502,7 @@ pub unsafe extern "C" fn lexcount_v2_compare_text(
     options_json: *const c_char,
 ) -> *mut c_char {
     json_str_result(|| {
-        let text = std::str::from_utf8(unsafe { buffer(data, len)? })
-            .map_err(|e| Error::Invalid(e.to_string()))?;
+        let text = utf8_text(unsafe { buffer(data, len)? })?;
         let req: CompareFfiRequest = serde_json::from_str(unsafe { string(options_json)? })
             .map_err(|e| Error::Invalid(e.to_string()))?;
         serialize_json(&run_compare(None, req, Some(text))?)
@@ -1544,8 +1537,7 @@ pub unsafe extern "C" fn lexcount_v2_pool_compare_text(
 ) -> *mut c_char {
     json_str_result(|| {
         let pool = unsafe { aligned_ref(pool, "closed pool")? };
-        let text = std::str::from_utf8(unsafe { buffer(data, len)? })
-            .map_err(|e| Error::Invalid(e.to_string()))?;
+        let text = utf8_text(unsafe { buffer(data, len)? })?;
         let req: CompareFfiRequest = serde_json::from_str(unsafe { string(options_json)? })
             .map_err(|e| Error::Invalid(e.to_string()))?;
         if req.cache.is_some() {
@@ -1567,6 +1559,39 @@ pub unsafe extern "C" fn lexcount_v2_stream_close(stream: *mut FfiStream) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn utf8_buffers_match_standard_validation_across_block_boundaries() {
+        let tails: &[&[u8]] = &[
+            "한글\0🦀".as_bytes(),
+            b"\x80",
+            b"\xc0\xaf",
+            b"\xed\xa0\x80",
+            b"\xf4\x90\x80\x80",
+            b"\xf0\x9f\x92",
+            b"\xe2\x82!",
+            b"\xf0\x90\x80!",
+        ];
+        for prefix in 0..=131 {
+            for tail in tails {
+                let mut bytes = vec![b'x'; prefix + 1];
+                bytes.extend_from_slice(tail);
+                for extra in [0, 129] {
+                    bytes.resize(bytes.len() + extra, b'y');
+                    // Exercise non-aligned buffers, truncated tails, and interior errors.
+                    let input = &bytes[1..];
+                    match (std::str::from_utf8(input), utf8_text(input)) {
+                        (Ok(expected), Ok(text)) => assert_eq!(text, expected),
+                        (Err(expected), Err(Error::Invalid(reason))) => {
+                            assert_eq!(reason, expected.to_string());
+                        }
+                        result => panic!("validation mismatch for {input:?}: {result:?}"),
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn failed_batch_never_partially_writes_native_outputs() {
         let c = Counter::new("gpt-4o", Options::default()).unwrap();

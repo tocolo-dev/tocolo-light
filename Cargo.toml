@@ -70,7 +70,7 @@ bundled-openai = []
 hf-tokenizers = ["dep:tokenizers"]
 fs = []
 cli = ["fs", "dep:clap", "dep:tempfile", "media", "parallel"]
-ffi = ["fs", "media"]
+ffi = ["fs", "media", "dep:simdutf8"]
 media = ["image", "pdf", "wav"]
 image = ["dep:imagesize"]
 pdf = ["dep:lopdf"]
@@ -100,6 +100,7 @@ panic = "abort"
 strip = "none"
 
 [dependencies]
+simdutf8 = { version = "0.1.5", optional = true }
 rayon = { version = "1.12", optional = true }
 tempfile = { version = "3", optional = true }
 aho-corasick = "1"
