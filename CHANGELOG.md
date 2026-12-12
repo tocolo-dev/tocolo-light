@@ -8,6 +8,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### 2.1.0 candidate
 
+- Added a separate JNA package for Java and Kotlin on JDK 17 and 21. JDK 22+ keeps the dependency-free FFM binding.
+- Raised the package minimums to Python 3.11, Node 22 and Ruby 3.3. Consumers on older runtimes should upgrade before installing.
+- Made C result slots safe for uninitialized storage, synchronized Python handle initialization and rejected non-regular file inputs before reading.
+- Accelerated repeated edits on the DashScope SDK route for `qwen-max` with normalization and window-boundary checks.
 - Added incremental raw text recounts in Rust, the CLI, WebAssembly and native bindings. The playground reuses unchanged regions when safe.
 - Made PyO3 the default wheel on standard CPython for Linux and macOS. Kept a ctypes fallback. Python, Node and Ruby native declarations now share one generator.
 - Fixed Go handle ownership across copies, prevented unsafe Ruby handle duplication and repaired the Node dependency lock.

@@ -166,6 +166,7 @@ def check_release(run, evidence):
         "go",
         "swift",
         "jvm",
+        "jvm-jna",
         "dotnet",
     }
     require(consumers <= set(evidence["packages"]), "missing package consumers")

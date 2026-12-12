@@ -67,7 +67,8 @@ public final class JavaConsumer {
     private static void lifecycle(Lexcount api) throws Exception {
         Counter c = api.open("gpt-4o", true);
         var started = new CountDownLatch(4);
-        try (var pool = Executors.newFixedThreadPool(4)) {
+        var pool = Executors.newFixedThreadPool(4);
+        try {
             var workers = new Future<?>[4];
             for (int i = 0; i < workers.length; i++) {
                 workers[i] = pool.submit(() -> {
@@ -90,6 +91,7 @@ public final class JavaConsumer {
             c.close();
             for (Future<?> worker : workers) worker.get();
         } finally {
+            pool.shutdownNow();
             c.close();
         }
         rejects(IllegalStateException.class, () -> c.tokens(""));

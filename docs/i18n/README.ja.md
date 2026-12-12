@@ -49,6 +49,8 @@ with Counter("gpt-4o") as counter:
     print(profile["total"], profile["sections"])
 ```
 
+**アプリではモデルごとにカウンターを一度だけ開きます。** リクエスト間で再利用し、アプリの終了時に閉じます。[カウンタープール](../application.md#counter-lifetime)を使うと、複数のモデルでトークナイザーのデータを共有できます。
+
 長いプロンプトを編集するときは、変更後の全文を毎回 [`counter.recount(text)`](../application.md#edited-documents) に渡します。トークナイザーが安全に分割できる場合は、変更のない部分の計算結果を再利用します。[言語別の対応バージョンとメソッド](../bindings.md)
 
 ## 結果の読み方

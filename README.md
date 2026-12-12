@@ -49,6 +49,8 @@ with Counter("gpt-4o") as counter:
     print(profile["total"], profile["sections"])
 ```
 
+**In an application, open each model once.** Keep the counter across requests and close it at shutdown. A [counter pool](docs/application.md#counter-lifetime) shares tokenizer data across models.
+
 Editing a long prompt? Pass each complete revision to [`counter.recount(text)`](docs/application.md#edited-documents). It reuses unchanged regions when the tokenizer can split them safely. [Binding versions and methods](docs/bindings.md)
 
 ## How to read a count

@@ -62,7 +62,7 @@ For use outside the build tree, run `python3 scripts/package_native.py --only li
 
 ### Python & Node.js / TypeScript
 
-Build host-native packages from the checkout (requires Rust, Python 3.11+, Node 20+, npm; no CMake/C++ needed):
+Build the native packages from the checkout using Rust, Python 3.11+, Node 22+ and npm.
 
 ```sh
 python3 scripts/package_native.py
@@ -113,7 +113,7 @@ try {
 
 For Python, reuse a counter for the lifetime of a worker. Use `text()` when you need quality, method or unit, `text_tokens()` for a single raw integer, and `text_batch()` for many strings. A numeric result can still be an estimate. Use `exact_text=True` to require exact raw tokenization. Counters can be shared by threads. Close waits for calls in flight. Create a new counter for each process because native handles cannot be copied or pickled.
 
-The default Python build on macOS and Linux uses PyO3 on standard CPython. The same package name also has a ctypes wheel for Windows, free-threaded Python and other supported runtimes. Use `python3 scripts/package_native.py --only wheel` to skip the Node build. The build script needs Python 3.11 or newer, while the CPython stable ABI starts at 3.10. Use a fresh virtual environment when comparing variants.
+The default Python build on macOS and Linux uses PyO3 on standard CPython. The same package name also has a ctypes wheel for Windows, free-threaded Python and other supported runtimes. Use `python3 scripts/package_native.py --only wheel` to skip the Node build. The package and build script both require Python 3.11 or newer. The `cp310-abi3` wheel tag describes the extension’s binary interface. Pip checks the package’s separate `Requires-Python` field. Use a fresh virtual environment when comparing variants.
 
 ```python
 from lexcount import Counter
@@ -204,7 +204,7 @@ func main() {
 
 Build the same native library once with `cargo build --release --locked --features ffi,parallel --lib`. Keep it next to the application or point to its absolute path. The managed packages require the matching native ABI v2 for the destination OS and CPU.
 
-For Java and Kotlin, use a 64-bit JDK 22 or later. Run `python3 bindings/jvm/build.py` from the checkout, add the resulting JAR from `target/jvm` to the classpath, and run the JVM with `--enable-native-access=ALL-UNNAMED` for a classpath application. Named modules can grant access to `io.lexcount` alone. [JVM build and examples](../bindings/jvm/README.md)
+For Java and Kotlin on 64-bit JDK 17 or 21, use the [JNA build](../bindings/jvm/README.md#build-and-run). On 64-bit JDK 22+ run `python3 bindings/jvm/build.py` from the checkout, add the resulting JAR from `target/jvm` to the classpath, and run the JVM with `--enable-native-access=ALL-UNNAMED` for a classpath application. Named modules can grant access to `io.lexcount` alone. [JVM build and examples](../bindings/jvm/README.md)
 
 ```java
 var library = io.lexcount.Lexcount.load(java.nio.file.Path.of(System.getenv("LEXCOUNT_LIBRARY")));
@@ -220,7 +220,7 @@ library.open("gpt-4o", true).use { counter ->
 }
 ```
 
-For .NET 10, pack the [C# binding](../bindings/dotnet/README.md) using `dotnet pack bindings/dotnet/Lexcount/Lexcount.csproj -c Release -o dist`. Add the package to your project from the local feed and set `LEXCOUNT_LIBRARY` to the native library.
+For .NET 10 or 11 applications, use the .NET 10 SDK to pack the [C# binding](../bindings/dotnet/README.md) using `dotnet pack bindings/dotnet/Lexcount/Lexcount.csproj -c Release -o dist`. Add the package to your project from the local feed and set `LEXCOUNT_LIBRARY` to the native library.
 
 ```csharp
 using Lexcount;

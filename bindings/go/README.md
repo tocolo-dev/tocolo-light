@@ -8,6 +8,8 @@ Idiomatic cgo bindings to the compiled Lexcount Rust core (`liblexcount`) using 
 
 ## Build & Link
 
+Use a [maintained Go compiler](https://go.dev/doc/devel/release) with cgo enabled and a C compiler. The module sets the Go language level to 1.22.
+
 Build the Rust shared library from the repository root:
 
 ```bash

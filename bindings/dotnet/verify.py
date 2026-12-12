@@ -13,6 +13,10 @@ ROOT = Path(__file__).resolve().parent
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--package", type=Path, help="Use a prebuilt NuGet archive"
+    )
+    parser.add_argument("--framework", choices=("net10.0", "net11.0"), default="net10.0")
     parser.add_argument("--library", required=True, type=Path)
     parser.add_argument("--work-dir", required=True, type=Path)
     parser.add_argument(
@@ -56,8 +60,11 @@ def main():
     ]
     project = ROOT / "Lexcount" / "Lexcount.csproj"
     version = ET.parse(project).findtext("PropertyGroup/Version")
-    dotnet("pack", project, *flags, "-o", feed, "--artifacts-path", work / "build")
     package = feed / f"Lexcount.{version}.nupkg"
+    if args.package:
+        shutil.copyfile(args.package.resolve(strict=True), package)
+    else:
+        dotnet("pack", project, *flags, "-o", feed, "--artifacts-path", work / "build")
     with zipfile.ZipFile(package) as archive:
         for entry in ("README.md", "LICENSE", "lib/net10.0/Lexcount.Managed.xml"):
             archive.getinfo(entry)
@@ -74,6 +81,9 @@ def main():
         "build",
         consumer / "Lexcount.Consumer.csproj",
         *flags,
+        # Override both properties so restore and compilation use the same target.
+        f"-p:TargetFrameworks={args.framework}",
+        f"-p:TargetFramework={args.framework}",
         f"-p:LexcountVersion={version}",
         "-o",
         app,

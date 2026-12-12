@@ -1,13 +1,7 @@
 """Public value types shared by the Python interface and its type declarations."""
 
-import sys
 from os import PathLike
-from typing import Any, Literal, TypeAlias, TypedDict
-
-if sys.version_info >= (3, 11):
-    from typing import NotRequired
-else:
-    from typing_extensions import NotRequired
+from typing import Any, Literal, NotRequired, TypeAlias, TypedDict
 
 Path: TypeAlias = str | PathLike[str]
 Detail: TypeAlias = Literal["auto", "high", "low", "original"]

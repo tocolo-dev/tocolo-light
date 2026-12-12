@@ -117,6 +117,7 @@ class ReleaseCheck(unittest.TestCase):
                 "go",
                 "swift",
                 "jvm",
+                "jvm-jna",
                 "dotnet",
             )
         }
@@ -188,7 +189,7 @@ class ReleaseCheck(unittest.TestCase):
             self.check()
 
     def test_managed_packages_cannot_be_skipped(self):
-        for name in ("jvm", "dotnet"):
+        for name in ("jvm", "jvm-jna", "dotnet"):
             with self.subTest(name=name):
                 record = self.data["packages"].pop(name)
                 with self.assertRaisesRegex(

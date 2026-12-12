@@ -18,7 +18,7 @@ class ReleaseIdentity(unittest.TestCase):
     def test_versions(self):
         self.assertTrue(version())
 
-    def test_node_dependency_drift(self):
+    def test_node_lock_drift(self):
         import release_identity as identity
 
         original = identity.read
@@ -26,14 +26,16 @@ class ReleaseIdentity(unittest.TestCase):
         def stale(path):
             item = original(path)
             if path.name == "package-lock.json":
-                item["packages"][""]["dependencies"]["koffi"] = "0.0.0"
+                item["packages"][""][key] = {}
             return item
 
-        with (
-            patch.object(identity, "read", stale),
-            self.assertRaisesRegex(AssertionError, "dependencies do not match"),
-        ):
-            version()
+        for key in ("dependencies", "engines"):
+            with (
+                self.subTest(key=key),
+                patch.object(identity, "read", stale),
+                self.assertRaisesRegex(AssertionError, f"{key} do not match"),
+            ):
+                version()
 
     def test_extension_uses_the_same_pinned_engine_dependencies(self):
         dep = dict(name="unicode-normalization", version="0.1.24", checksum="a")

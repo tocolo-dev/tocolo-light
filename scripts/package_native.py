@@ -117,6 +117,8 @@ def wheel(native, notices, *, accelerated, directory):
         archs = subprocess.check_output(["lipo", "-archs", str(native)], text=True).split()
         arch = "universal2" if len(archs) > 1 else (archs[0] if archs else platform.machine())
         tag = f"macosx_{minimum[1]}_{minimum[2]}_{arch}"
+    # The extension uses PyO3 abi3-py310. Requires-Python independently
+    # enforces the version needed by the Python code bundled with it.
     suffix = f"cp310-abi3-{tag}" if accelerated else f"py3-none-{tag}"
     library = "_accelerated.abi3.so" if accelerated else LIB
     stem = f"lexcount_native-{VERSION}"
@@ -136,7 +138,7 @@ def wheel(native, notices, *, accelerated, directory):
         f"Metadata-Version: 2.4\n"
         f"Name: {project.get('name', 'lexcount-native')}\n"
         f"Version: {VERSION}\n"
-        f"Requires-Python: {project.get('requires-python', '>=3.10')}\n"
+        f"Requires-Python: {project['requires-python']}\n"
         + requires_dist
         + f"License-Expression: {license_expr}\n"
         f"License-File: LICENSE\n"

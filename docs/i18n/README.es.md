@@ -49,6 +49,8 @@ with Counter("gpt-4o") as counter:
     print(profile["total"], profile["sections"])
 ```
 
+**En tu aplicación, abre un contador por modelo.** Reutilízalo entre solicitudes y ciérralo al apagar la aplicación. Un [grupo de contadores](../application.md#counter-lifetime) permite compartir los datos del tokenizador entre modelos.
+
 Al editar un texto largo, pasa cada versión completa a [`counter.recount(text)`](../application.md#edited-documents). Si el tokenizador puede separar las partes de forma segura, reutiliza los recuentos de los fragmentos sin cambios. [Versiones y métodos por lenguaje](../bindings.md)
 
 ## Cómo interpretar el resultado

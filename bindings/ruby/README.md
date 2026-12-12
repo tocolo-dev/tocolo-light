@@ -1,6 +1,6 @@
 # Lexcount Ruby Bindings
 
-Ruby `Fiddle` bindings for the offline Lexcount C ABI (`lexcount_v2_*`).
+Ruby 3.3+ `Fiddle` bindings for the offline Lexcount C ABI (`lexcount_v2_*`).
 
 ## Setup
 

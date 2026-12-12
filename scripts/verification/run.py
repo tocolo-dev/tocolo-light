@@ -289,6 +289,14 @@ def run(args):
                 ],
             )
             command(
+                "jna-jar",
+                [
+                    sys.executable,
+                    ROOT / "bindings/jvm/fetch_jna.py",
+                    out / "references",
+                ],
+            )
+            command(
                 "release-identity",
                 [sys.executable, ROOT / "scripts/verification/release_identity.py"],
             )

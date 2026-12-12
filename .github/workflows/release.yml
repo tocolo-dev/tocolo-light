@@ -137,6 +137,8 @@ jobs:
         run: |
           python3 bindings/jvm/fetch_kotlin.py target/kotlin
           python3 bindings/jvm/build.py --out target/jvm --test --library linux-so/liblexcount.so --kotlin target/kotlin
+          python3 bindings/jvm/fetch_jna.py target/kotlin
+          python3 bindings/jvm/build.py --out target/jvm-jna --jna target/kotlin --test --library linux-so/liblexcount.so --kotlin target/kotlin
           python3 bindings/dotnet/verify.py --work-dir target/dotnet --library linux-so/liblexcount.so
       - name: Install matching wasm-bindgen-cli from Cargo.lock
         run: |
@@ -159,7 +161,7 @@ jobs:
         id: portable
         run: |
           mkdir release-stage
-          cp dist/*.tgz target/installs/*.install.json target/package/*.crate target/jvm/*.jar target/dotnet/feed/*.nupkg release-stage/
+          cp dist/*.tgz target/installs/*.install.json target/package/*.crate target/jvm/*.jar target/jvm-jna/*.jar target/dotnet/feed/*.nupkg release-stage/
           receipt=$(python3 scripts/verification/release_archives.py --record release-stage)
           WASM_TMP="${{ runner.temp }}/wasm-verify"
           mkdir -p "$WASM_TMP/full" "$WASM_TMP/slim"

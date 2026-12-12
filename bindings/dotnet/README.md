@@ -1,8 +1,8 @@
-# Lexcount for .NET 10
+# Lexcount for .NET
 
 Count text locally from C#. Reuse a `Counter` across calls and threads. Counting and catalog queries run in the current process with no network calls.
 
-The **Lexcount** NuGet package contains the managed binding. Deploy the Rust shared library for the same release, OS and architecture separately. The binding checks for ABI v2 on first use.
+The **Lexcount** NuGet package contains one `net10.0` assembly for both .NET 10 and .NET 11 applications. Deploy the Rust shared library for the same release, OS and architecture separately. The binding checks for ABI v2 on first use.
 
 ## Build from a checkout
 
@@ -73,4 +73,4 @@ python3 bindings/dotnet/verify.py --library "$LEXCOUNT_LIBRARY" --work-dir targe
 dotnet target/dotnet-check/app/Lexcount.Consumer.dll gpt-4o "" '{"op":"text","text":"hello"}'
 ```
 
-The verifier builds a NuGet archive, restores a clean consumer from only that local feed, checks the installed assembly and runs native integration tests. Append `--cache /path/to/cache` to the Python command to verify the pinned Qwen3-8B tokenizer. The consumer accepts model, cache and operation JSON arguments. It writes a result to standard output on success or a native error to standard error with exit status 42.
+The verifier builds a NuGet archive, restores a clean consumer from only that local feed, checks the installed assembly and runs native integration tests. To check the same archive with the .NET 11 SDK, rerun the command in a fresh work directory with `--framework net11.0 --package path/to/Lexcount.2.1.0.nupkg`. Append `--cache /path/to/cache` to the Python command to verify the pinned Qwen3-8B tokenizer. The consumer accepts model, cache and operation JSON arguments. It writes a result to standard output on success or a native error to standard error with exit status 42.

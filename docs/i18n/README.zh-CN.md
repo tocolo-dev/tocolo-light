@@ -49,6 +49,8 @@ with Counter("gpt-4o") as counter:
     print(profile["total"], profile["sections"])
 ```
 
+**在应用中，每个模型只需打开一次。** 多次请求可复用同一个计数器，应用退出时再关闭。多个模型可以通过[计数器池](../application.md#counter-lifetime)共享分词器数据。
+
 编辑长提示词时，每次都将修改后的完整文本传给 [`counter.recount(text)`](../application.md#edited-documents)。如果分词器能安全地划分文本，就会复用未修改部分的计数。[各语言支持的版本和方法](../bindings.md)
 
 ## 如何解读结果

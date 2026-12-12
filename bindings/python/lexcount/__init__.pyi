@@ -1,11 +1,5 @@
-import sys
 from collections.abc import Iterable, Mapping
-from typing import Any, Literal
-
-if sys.version_info >= (3, 11):
-    from typing import Never, Self
-else:
-    from typing_extensions import Never, Self
+from typing import Any, Literal, Never, Self
 
 from .types import (
     Batch,

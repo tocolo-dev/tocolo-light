@@ -341,7 +341,7 @@ def run(cache):
             )
         )
         if len(libs) != 1:
-            for name in ("c", "cpp", "go", "swift", "ruby", "jvm", "dotnet"):
+            for name in ("c", "cpp", "go", "swift", "ruby", "jvm", "jvm-jna", "dotnet"):
                 results[name] = {
                     "status": "unavailable",
                     "error": "wheel library unavailable",
@@ -374,8 +374,10 @@ def run(cache):
             offline=True,
         )
 
-        def jvm():
-            build = directory / "jvm"
+        def jvm(compat=False):
+            name = "jvm-jna" if compat else "jvm"
+            build = directory / name
+            refs = cache.parent / "references"
             execute(
                 [
                     sys.executable,
@@ -388,17 +390,19 @@ def run(cache):
                     "--cache",
                     cache,
                     "--kotlin",
-                    cache.parent / "references",
+                    refs,
+                    *(["--jna", refs] if compat else []),
                 ],
                 directory,
                 managed_env,
                 offline=True,
             )
-            jar = build / f"lexcount-{version}.jar"
-            classpath = os.pathsep.join(map(str, [jar, build / "test-classes"]))
+            jar = build / f"{'lexcount-jna' if compat else 'lexcount'}-{version}.jar"
+            classpath = (build / "test-classpath.txt").read_text(encoding="utf-8")
             bridge = [
                 "java",
                 "--enable-native-access=ALL-UNNAMED",
+                "-Djna.nosys=true",
                 "-cp",
                 classpath,
                 "JvmBridge",
@@ -406,7 +410,7 @@ def run(cache):
             return {
                 "digest": sha(jar),
                 "library_sha256": sha(native),
-                "cases": suite("jvm", bridge, managed_env),
+                "cases": suite(name, bridge, managed_env),
             }
 
         def dotnet():
@@ -434,6 +438,7 @@ def run(cache):
             }
 
         results["jvm"] = outcome(jvm)
+        results["jvm-jna"] = outcome(lambda: jvm(True))
         results["dotnet"] = outcome(dotnet)
         lib = native.parent
         link = [f"-L{lib}", "-llexcount", f"-Wl,-rpath,{lib}"]

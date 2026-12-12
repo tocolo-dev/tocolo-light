@@ -49,6 +49,8 @@ with Counter("gpt-4o") as counter:
     print(profile["total"], profile["sections"])
 ```
 
+**애플리케이션에서 모델별로 카운터를 한 번만 여세요.** 요청마다 같은 카운터를 재사용하고 애플리케이션을 종료할 때 닫으세요. [카운터 풀](../application.md#counter-lifetime)을 사용하면 여러 모델이 토크나이저 데이터를 공유할 수 있습니다.
+
 긴 프롬프트를 수정할 때는 편집한 전체 텍스트를 [`counter.recount(text)`](../application.md#edited-documents)에 전달하세요. 토크나이저가 안전하게 나눌 수 있는 구간 중 바뀌지 않은 부분은 이전 계산 결과를 재사용합니다. [언어별 지원 버전과 사용법](../bindings.md)
 
 ## 결과 해석

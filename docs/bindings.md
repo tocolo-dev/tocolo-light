@@ -5,19 +5,27 @@ Use a counter for each model and reuse it across calls. Open it in strict mode w
 | Interface | Build or runtime target | Raw integer | Edited document |
 |---|---|---|---|
 | Rust | Rust 1.91+, edition 2024 | `text_tokens` | `recount` |
-| Python | Python 3.10+. The accelerator uses the CPython 3.10 stable ABI on supported GIL-enabled builds | `text_tokens` | `recount` |
-| Node / TypeScript | Node 20+, ES modules, Koffi 3.5.x or compatible 3.x | `textTokens` | `recount` |
+| Python | Python 3.11+. PyO3 on supported GIL-enabled CPython builds, ctypes elsewhere | `text_tokens` | `recount` |
+| Node / TypeScript | Node 22+, ES modules, Koffi 3.5.x or compatible 3.x | `textTokens` | `recount` |
 | Browser / WebAssembly | ES modules, WebAssembly, BigInt, BigUint64Array, UTF-8 text encoder and decoder | `textTokens` | `recountJson` |
 | C | C11 consumer, ABI v2 | `lexcount_v2_text_tokens` | `lexcount_v2_recount` |
 | C++ | C++17 | `text_tokens` | `recount_json` |
-| Go | Go 1.22+, cgo enabled, C toolchain | `TextTokens` | `RecountJSON` |
-| Ruby | Ruby 3.1+, Fiddle 1.x | `text_tokens` | `recount` |
+| Go | Go 1.22 language level, cgo enabled, C toolchain | `TextTokens` | `RecountJSON` |
+| Ruby | Ruby 3.3+, Fiddle 1.x | `text_tokens` | `recount` |
 | Swift | SwiftPM tools 5.9+, Foundation | `textTokens` | `recountJson` |
-| Java | 64-bit JDK 22+ with native access enabled | `tokens` | `recountJson` |
-| Kotlin/JVM | Same JAR and Java runtime, compiler targeting JVM 22. Tests pin Kotlin 2.2.21 | `tokens` | `recountJson` |
-| C# | .NET 10, `net10.0` | `TextTokens` | `Recount` |
+| Java | 64-bit [JDK 17/21 with JNA or JDK 22+ with FFM](../bindings/jvm/README.md) | `tokens` | `recountJson` |
+| Kotlin/JVM | Same JAR as Java, targeting JVM 17 or 22. Tests pin Kotlin 2.2.21 | `tokens` | `recountJson` |
+| C# | `net10.0` package for .NET 10 and 11 | `TextTokens` | `Recount` |
 
 These are package targets and source requirements. Platform availability also depends on the native library and the publishing matrix. The WebAssembly builds have no dependency on a native shared library. Use the full package for bundled OpenAI tables. See the [build and usage examples](examples.md).
+
+## Choosing a runtime
+
+Use the latest security patch of a maintained release. As of December 2026, those include [CPython 3.11–3.15](https://devguide.python.org/versions/), [Node 22, 24 and 26](https://nodejs.org/en/about/previous-releases), [Ruby 3.3, 3.4 and 4.0](https://www.ruby-lang.org/en/downloads/branches/), [Go 1.26 and 1.27](https://go.dev/doc/devel/release) and [.NET 10 and 11](https://dotnet.microsoft.com/en-us/platform/support/policy/dotnet-core).
+
+Package minimums can admit retired releases such as Node 23. The `go` directive and [Swift tools version](https://docs.swift.org/package-manager/PackageDescription/PackageDescription.html) set language and build requirements. Use a maintained compiler for both. The Python wheel tag `cp310-abi3` identifies the native extension ABI. The Python code requires 3.11 or newer.
+
+[CI](../.github/workflows/ci.yml) tests the listed Node, Ruby, Go and .NET releases. Java and Kotlin run on [JDK 17, 21, 25 and 27](https://adoptium.net/support/). The matrix samples CPython 3.11, 3.13 and 3.15. It also verifies that pip selects the ctypes package on free-threaded CPython 3.14 and 3.15. Additional runtime checks reuse Linux artifacts. Swift runs on the macOS runner.
 
 ## Edited documents
 

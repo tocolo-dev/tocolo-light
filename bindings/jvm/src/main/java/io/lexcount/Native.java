@@ -8,6 +8,9 @@ import java.lang.foreign.MemorySegment;
 import java.lang.foreign.SymbolLookup;
 import java.lang.invoke.MethodHandle;
 import java.nio.file.Path;
+import java.util.List;
+
+import static java.lang.foreign.MemorySegment.NULL;
 
 import static java.lang.foreign.ValueLayout.*;
 import static java.nio.charset.StandardCharsets.UTF_8;
@@ -18,8 +21,8 @@ final class Native {
     private final Linker linker = Linker.nativeLinker();
     private final SymbolLookup library;
     private final MethodHandle free, close;
-    final MethodHandle open, openArtifact, openTokenizer, count, text, recount, tokens, batch, media;
-    final MethodHandle models, artifacts, modelInfo, counterInfo;
+    private final MethodHandle open, openArtifact, openTokenizer, count, text, recount, tokens, batch, media;
+    private final MethodHandle models, artifacts, modelInfo, counterInfo;
 
     Native(Path path) {
         if (ADDRESS.byteSize() != Long.BYTES) {
@@ -71,7 +74,7 @@ final class Native {
     }
 
     @FunctionalInterface
-    interface Call {
+    private interface Call {
         MemorySegment invoke() throws Throwable;
     }
 
@@ -91,8 +94,10 @@ final class Native {
         }
     }
 
-    void close(MemorySegment handle) {
-        release(close, handle);
+    record Handle(MemorySegment pointer) {}
+
+    void close(Handle handle) {
+        release(close, handle.pointer());
     }
 
     private String take(MemorySegment pointer) {
@@ -104,12 +109,12 @@ final class Native {
         }
     }
 
-    void check(Call call) {
+    private void check(Call call) {
         MemorySegment error = invoke(call);
         if (error.address() != 0) throw new LexcountException(take(error));
     }
 
-    String json(Call call) {
+    private String json(Call call) {
         MemorySegment result = invoke(call);
         if (result.address() == 0) throw new IllegalStateException("Missing Lexcount response");
         String json = take(result);
@@ -118,16 +123,7 @@ final class Native {
     }
 
     static MemorySegment encode(String value) {
-        // String.getBytes silently replaces unpaired surrogates.
-        for (int i = 0; i < value.length(); i++) {
-            char ch = value.charAt(i);
-            if (!Character.isSurrogate(ch)) continue;
-            if (i + 1 == value.length() || !Character.isSurrogatePair(ch, value.charAt(i + 1))) {
-                throw new IllegalArgumentException("Unpaired UTF-16 surrogate");
-            }
-            ++i;
-        }
-        return MemorySegment.ofArray(value.getBytes(UTF_8));
+        return MemorySegment.ofArray(Utf8.encode(value));
     }
 
     static MemorySegment utf8(Arena arena, String value) {
@@ -140,5 +136,142 @@ final class Native {
         MemorySegment bytes = encode(value);
         // Arena allocations are zero-filled.
         return arena.allocate(bytes.byteSize() + 1).copyFrom(bytes);
+    }
+
+    Handle open(String model, Path cache, boolean exactText) {
+        try (var arena = Arena.ofConfined()) {
+            var id = cString(arena, model);
+            var dir = cache == null ? NULL : cString(arena, cache.toString());
+            var out = arena.allocate(ADDRESS);
+            check(() -> (MemorySegment) open.invokeExact(id, dir, flag(exactText), out));
+            return handle(out);
+        }
+    }
+
+    Handle openArtifact(String model, byte[] data, boolean exactText) {
+        try (var arena = Arena.ofConfined()) {
+            var id = cString(arena, model);
+            var bytes = arena.allocateFrom(JAVA_BYTE, data);
+            var out = arena.allocate(ADDRESS);
+            check(() -> (MemorySegment) openArtifact.invokeExact(
+                id, bytes, bytes.byteSize(), flag(exactText), out));
+            return handle(out);
+        }
+    }
+
+    Handle openTokenizer(String name, String format, String pattern, byte[] data) {
+        try (var arena = Arena.ofConfined()) {
+            var id = cString(arena, name);
+            var kind = cString(arena, format);
+            var regex = pattern == null ? NULL : cString(arena, pattern);
+            var bytes = arena.allocateFrom(JAVA_BYTE, data);
+            var out = arena.allocate(ADDRESS);
+            check(() -> (MemorySegment) openTokenizer.invokeExact(
+                id, kind, regex, bytes, bytes.byteSize(), out));
+            return handle(out);
+        }
+    }
+
+    private static byte flag(boolean value) {
+        return (byte) (value ? 1 : 0);
+    }
+
+    private static Handle handle(MemorySegment out) {
+        var pointer = out.get(ADDRESS, 0);
+        if (pointer.address() == 0) throw new IllegalStateException("Missing counter handle");
+        return new Handle(pointer);
+    }
+
+    String modelsJson() {
+        return json(() -> (MemorySegment) models.invokeExact());
+    }
+
+    String artifactsJson() {
+        return json(() -> (MemorySegment) artifacts.invokeExact());
+    }
+
+    String modelInfoJson(String model) {
+        try (var arena = Arena.ofConfined()) {
+            var id = cString(arena, model);
+            return json(() -> (MemorySegment) modelInfo.invokeExact(id));
+        }
+    }
+
+    String infoJson(Handle c) {
+        return json(() -> (MemorySegment) counterInfo.invokeExact(c.pointer()));
+    }
+
+    String countJson(Handle c, String request) {
+        try (var arena = Arena.ofConfined()) {
+            var data = cString(arena, request);
+            return json(() -> (MemorySegment) count.invokeExact(c.pointer(), data));
+        }
+    }
+
+    String textJson(Handle c, String input, boolean edited) {
+        try (var arena = Arena.ofConfined()) {
+            var bytes = utf8(arena, input);
+            var function = edited ? recount : text;
+            return json(() -> (MemorySegment) function.invokeExact(c.pointer(), bytes, bytes.byteSize()));
+        }
+    }
+
+    long tokens(Handle c, String input) {
+        try (var arena = Arena.ofConfined()) {
+            return tokens(c.pointer(), arena, utf8(arena, input));
+        }
+    }
+
+    long tokensUtf8(Handle c, byte[] bytes) {
+        try (var arena = Arena.ofConfined()) {
+            return tokens(c.pointer(), arena, arena.allocateFrom(JAVA_BYTE, bytes));
+        }
+    }
+
+    private long tokens(MemorySegment c, Arena arena, MemorySegment bytes) {
+        var out = arena.allocate(JAVA_LONG);
+        check(() -> (MemorySegment) tokens.invokeExact(c, bytes, bytes.byteSize(), out));
+        return out.get(JAVA_LONG, 0);
+    }
+
+    long[] textBatch(Handle c, List<String> rows) {
+        try (var arena = Arena.ofConfined()) {
+            var encoded = new MemorySegment[rows.size()];
+            var ends = arena.allocate(JAVA_LONG, rows.size());
+            long total = 0;
+            for (int i = 0; i < rows.size(); ++i) {
+                encoded[i] = encode(rows.get(i));
+                total += encoded[i].byteSize();
+                ends.setAtIndex(JAVA_LONG, i, total);
+            }
+            var bytes = arena.allocate(total);
+            long offset = 0;
+            for (var row : encoded) {
+                bytes.asSlice(offset, row.byteSize()).copyFrom(row);
+                offset += row.byteSize();
+            }
+            return batch(c.pointer(), arena, bytes, ends, rows.size());
+        }
+    }
+
+    long[] textBatchUtf8(Handle c, byte[] utf8, long[] ends) {
+        try (var arena = Arena.ofConfined()) {
+            return batch(c.pointer(), arena, arena.allocateFrom(JAVA_BYTE, utf8),
+                arena.allocateFrom(JAVA_LONG, ends), ends.length);
+        }
+    }
+
+    private long[] batch(MemorySegment c, Arena arena, MemorySegment bytes, MemorySegment ends, long n) {
+        var out = arena.allocate(JAVA_LONG, n);
+        check(() -> (MemorySegment) batch.invokeExact(c, bytes, bytes.byteSize(), ends, n, out));
+        return out.toArray(JAVA_LONG);
+    }
+
+    String mediaJson(Handle c, byte[] data, String options) {
+        try (var arena = Arena.ofConfined()) {
+            var bytes = arena.allocateFrom(JAVA_BYTE, data);
+            var request = cString(arena, options);
+            return json(() -> (MemorySegment) media.invokeExact(c.pointer(), bytes, bytes.byteSize(), request));
+        }
     }
 }

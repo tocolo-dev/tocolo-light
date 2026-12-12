@@ -37,11 +37,11 @@ const COMPARE_MODELS = [
 ];
 
 const NATIVE_BUILD = "cargo build --locked --release --lib --features ffi,parallel";
-const JVM_SETUP = `JDK 22+ · Build the JAR, add it to your classpath and run with --enable-native-access=ALL-UNNAMED.
+const JVM_SETUP = `JDK 22+ · Add the JAR to your classpath and run with --enable-native-access=ALL-UNNAMED. For JDK 17/21 see the JNA build in bindings/jvm.
 Pass the shared library path as the first argument.
 ${NATIVE_BUILD}
 python3 bindings/jvm/build.py`;
-const PACKAGE_SETUP = "Build from the repository root with Rust, Python 3.11+, Node 20+ and npm.";
+const PACKAGE_SETUP = "Build from the repository root with Rust, Python 3.11+, Node 22+ and npm.";
 const QUICKSTARTS = [
   {
     id: "cli",
@@ -140,7 +140,7 @@ fun main(args: Array<String>) {
   {
     id: "dotnet",
     label: "C# / .NET",
-    caption: `Use the .NET 10 SDK. Set LEXCOUNT_LIBRARY to the absolute shared library path before running your app.
+    caption: `Pack with the .NET 10 SDK for .NET 10 or 11 apps. Set LEXCOUNT_LIBRARY to the absolute shared library path before running your app.
 ${NATIVE_BUILD}
 dotnet pack bindings/dotnet/Lexcount/Lexcount.csproj -c Release --artifacts-path target/dotnet -o target/dotnet/feed
 dotnet add MyApp/MyApp.csproj package Lexcount --source "$PWD/target/dotnet/feed"`,

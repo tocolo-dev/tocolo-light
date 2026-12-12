@@ -36,22 +36,25 @@ def main():
                 cwd=build,
             )
 
-        kotlin = ROOT / "target/verification/references"
-        run("jvm/fetch_kotlin.py", kotlin)
-        run(
-            "jvm/build.py",
-            "--out",
-            build / "jvm",
-            "--test",
-            "--library",
-            library,
-            "--kotlin",
-            kotlin,
-        )
+        refs = ROOT / "target/verification/references"
+        run("jvm/fetch_kotlin.py", refs)
+        run("jvm/fetch_jna.py", refs)
+        for name, extra in (("jvm", []), ("jvm-jna", ["--jna", refs])):
+            run(
+                "jvm/build.py",
+                "--out",
+                build / name,
+                "--test",
+                "--library",
+                library,
+                "--kotlin",
+                refs,
+                *extra,
+            )
         run("dotnet/verify.py", "--library", library, "--work-dir", build / "dotnet")
-        jars = list((build / "jvm").glob("*.jar"))
+        jars = list(build.glob("jvm*/*.jar"))
         packages = list((build / "dotnet/feed").glob("*.nupkg"))
-        require(len(jars) == 2 and len(packages) == 1, "missing managed archives")
+        require(len(jars) == 4 and len(packages) == 1, "missing managed archives")
         for package in [*jars, *packages]:
             package.replace(out / package.name)
 

@@ -2,7 +2,21 @@
 
 ## Counter lifetime
 
-Reuse a counter across calls. A pool deduplicates tokenizer engines for models that share the same digest, format, vocabulary and segmentation options (`CounterPool` uses an `RwLock` fast path and exposes `len()`, `is_empty()`, `preload()`, `evict()`, and `clear()` in Rust, mirrored via `lexcount_v2_pool_{len,preload,evict,clear}` across C, C++17, Python, Node/TS, Swift, Ruby, and Go). Pools belong to the application. Opening two pools with different cache directories isolates those caches. Failed opens can be retried after provisioning. Closing a pool releases its ownership of engines and existing counters keep working. A new pool observes changes to previously loaded files.
+**Open a counter at startup, reuse it across requests and close it at shutdown.** Constructing a fresh counter can reread a vocabulary, verify its digest and rebuild lookup tables for every call. Keep separate counters when the model, tokenizer, cache or strictness differs.
+
+| Workload | What to keep alive |
+|---|---|
+| One model in a service | One counter per configuration. Use the integer fast path after checking the method and quality. |
+| Many independent inputs | A counter for the whole job. Send groups of inputs to `text_batch` in order. |
+| Many models sharing a tokenizer | A `CounterPool` for the cache directory and a counter for each frequently used model. |
+| Repeated edits | A [recount counter per document](#edited-documents). Its index retains text, so isolate sessions and tenants. |
+| Pieces of one incoming response | A separate stream for each response. Adding independent chunk counts can miss tokens spanning a join. |
+
+Pools share engines when the digest, format, vocabulary and segmentation options match. A pool avoids reparsing, while reusing the counter also avoids handle setup. Rust, C, C++17, Python, Node/TS, Swift, Ruby and Go expose pool operations. In other bindings keep the counters directly.
+
+Create separate pools for isolated caches. Retry failed opens after provisioning. To pick up a changed file, evict the engine or create a new pool, then reopen the affected counters. Existing counters keep their engines even when the pool is cleared or closed.
+
+To [measure setup costs](../scripts/verification/pool_speed.py) in your application environment, install the Python binding and run `python3 scripts/verification/pool_speed.py --cache ./tokenizers gpt-4o intfloat/multilingual-e5-base` with the listed artifacts available. The script checks identical results and reports separate warm medians for a fresh counter, a pooled open and a reused counter.
 
 The example below requires the pinned Ergo tokenizer. With the CLI installed, run `lexcount --cache ./tokenizers cache install Amazon-FMR/Ergo` once on a connected machine or import a previously prepared cache bundle. The counter itself never downloads missing files.
 
@@ -32,7 +46,7 @@ assert_eq!(after, counter.text(&revised)?);
 counter.recount("")?;
 ```
 
-The first call builds a local index. Recount scans unchanged bytes and tokenizes only the changed region between safe boundaries. The current implementation retains one eligible UTF-8 document from 4 KiB through 4 MiB. Shorter or larger inputs and inputs without usable boundaries go through ordinary counting. Raw input storage belongs to the handle, never to the pool. Use ordinary `text` for sensitive inputs that should not persist. A recalculation cannot upgrade an estimated model to exact.
+The first call builds a local index. Recount scans unchanged bytes and tokenizes only the changed region between safe boundaries. The current implementation retains one eligible UTF-8 document from 4 KiB through 4 MiB. Shorter or larger inputs and inputs without usable boundaries go through ordinary counting. Raw input storage belongs to the handle, never to the pool. Use ordinary `text` for sensitive inputs that should not persist. A recalculation cannot upgrade an estimated model to exact. The [Qwen Max study](studies/qwen-recount.md) shows how edits can move tokenizer boundaries even in unchanged text.
 
 For the CLI pass a JSON array of successive revisions to `lexcount text-batch gpt-4o --recount`. For JSON clients use `{"op":"recount","text":"full revision"}` on the same counter. A single CLI invocation shares the index across the array. Use streaming for append-only byte chunks, and the structured request methods for provider templates, tools and media.
 

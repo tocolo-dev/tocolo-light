@@ -46,7 +46,7 @@ Free owned JSON with `lexcount_v2_free` and library-allocated `uint64_t` arrays 
 - **Python**: [bindings/python/lexcount/__init__.py](bindings/python/lexcount/__init__.py) & [bindings/python/lexcount/__init__.pyi](bindings/python/lexcount/__init__.pyi) (default PyO3 on standard macOS and Linux CPython, `ctypes` fallback, `lexcount.cache`).
 - **Node.js / TypeScript**: [bindings/node/index.js](bindings/node/index.js) & [bindings/node/index.d.ts](bindings/node/index.d.ts) (`koffi` + `lexcount-native/cache`).
 - **C++17**: [bindings/cpp/lexcount.hpp](bindings/cpp/lexcount.hpp) (header-only RAII wrapper).
-- [Java and Kotlin](bindings/jvm/README.md) use a JDK 22+ FFM binding. [C#](bindings/dotnet/README.md) uses .NET 10 with SafeHandle. Both need the ABI v2 shared library for the host.
+- [Java and Kotlin](bindings/jvm/README.md) share one API across JDK 17/21 (JNA) and 22+ (FFM). [C#](bindings/dotnet/README.md) uses .NET 10 with SafeHandle. Both need the ABI v2 shared library for the host.
 - [Currency pricing](docs/application.md#local-tariffs-and-currency-conversion) supports explicit local tariffs and caller-supplied exchange ratios via `currency_cost`. Bundled prices remain USD.
 - **Swift**: [bindings/swift/Sources/Lexcount/Lexcount.swift](bindings/swift/Sources/Lexcount/Lexcount.swift) (SwiftPM package, `RWLock` + `Sendable`).
 - **Ruby**: [bindings/ruby/lib/lexcount.rb](bindings/ruby/lib/lexcount.rb) (`Fiddle` gem wrapper).

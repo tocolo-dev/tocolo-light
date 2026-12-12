@@ -28,10 +28,11 @@ def version():
     cargo = manifest("Cargo.toml")["package"]["version"]
     node = read(ROOT / "bindings/node/package.json")
     lock = read(ROOT / "bindings/node/package-lock.json")
-    require(
-        node["dependencies"] == lock["packages"][""]["dependencies"],
-        "bindings/node/package-lock.json dependencies do not match package.json",
-    )
+    for key in ("dependencies", "engines"):
+        require(
+            node[key] == lock["packages"][""].get(key),
+            f"bindings/node/package-lock.json {key} do not match package.json",
+        )
     gem = (ROOT / "bindings/ruby/lexcount.gemspec").read_text()
     nuget = ET.parse(ROOT / "bindings/dotnet/Lexcount/Lexcount.csproj")
     versions = {

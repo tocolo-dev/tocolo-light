@@ -8,19 +8,18 @@ build-backend = "setuptools.build_meta"
 name = "lexcount-native"
 version = "2.1.0"
 description = "In-process Rust token counting, budgeting, profiling, and cost estimation"
-requires-python = ">=3.10"
-dependencies = ['typing-extensions>=4.0; python_version < "3.11"']
+requires-python = ">=3.11"
 license = "MIT"
 keywords = ["tokenizer", "llm", "tokens", "bpe", "ai", "cost-estimation"]
 classifiers = [
   "Development Status :: 5 - Production/Stable",
   "Intended Audience :: Developers",
   "Programming Language :: Python :: 3",
-  "Programming Language :: Python :: 3.10",
   "Programming Language :: Python :: 3.11",
   "Programming Language :: Python :: 3.12",
   "Programming Language :: Python :: 3.13",
   "Programming Language :: Python :: 3.14",
+  "Programming Language :: Python :: 3.15",
   "Programming Language :: Rust",
   "Topic :: Scientific/Engineering :: Artificial Intelligence",
   "Topic :: Text Processing",
@@ -31,4 +30,4 @@ classifiers = [
 lexcount = ["py.typed", "*.pyi"]
 
 [tool.ruff]
-target-version = "py310"
+target-version = "py311"
