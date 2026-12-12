@@ -215,7 +215,7 @@ jobs:
           merge-multiple: true
       - name: Match all eight native archives to clean-install receipts
         run: python3 scripts/verification/native_install.py --verify "${{ runner.temp }}/release-assets"
-      - name: Check the tested crate and WASM bytes, including a clean Cargo rebuild
+      - name: Check crate, WASM and managed archives against the tested bytes
         id: checked
         run: |
           assets="$RUNNER_TEMP/release-assets"

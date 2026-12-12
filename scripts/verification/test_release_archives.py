@@ -5,6 +5,7 @@ import subprocess
 import sys
 import tarfile
 import unittest
+import zipfile
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -43,7 +44,55 @@ class PortableArchives(unittest.TestCase):
                 ).encode(),
             },
         )
+        with zipfile.ZipFile(self.assets / f"Lexcount.{VERSION}.nupkg", "w") as archive:
+            archive.writestr(
+                "Lexcount.nuspec",
+                f'<package xmlns="urn:test"><metadata><id>Lexcount</id><version>{VERSION}</version></metadata></package>',
+            )
+            archive.writestr("lib/net10.0/Lexcount.Managed.dll", b"assembly")
+        for name, major, marker in (
+            ("lexcount", 66, b"java.lang.foreign"),
+            ("lexcount-jna", 61, b"com.sun.jna"),
+        ):
+            for suffix in ("", "-sources"):
+                with zipfile.ZipFile(
+                    self.assets / f"{name}-{VERSION}{suffix}.jar", "w"
+                ) as archive:
+                    archive.writestr(
+                        "META-INF/MANIFEST.MF", f"Implementation-Version: {VERSION}\r\n"
+                    )
+                    if suffix:
+                        archive.writestr("io/lexcount/Native.java", marker)
+                    else:
+                        archive.writestr(
+                            "io/lexcount/Native.class",
+                            bytes.fromhex("cafebabe000000")
+                            + bytes([major])
+                            + marker.replace(b".", b"/"),
+                        )
         self.tested = receipt(self.assets, VERSION, REV)
+
+    def test_missing_and_swapped_managed_outputs(self):
+        self.assertEqual(len(self.tested["sha256"]), 8)
+        for path in list(self.assets.iterdir()):
+            if path.suffix in {".jar", ".nupkg"}:
+                data = path.read_bytes()
+                path.unlink()
+                with self.assertRaisesRegex(AssertionError, "unexpected archive set"):
+                    self.check()
+                path.write_bytes(data)
+        for suffix, message in (
+            ("-sources", "wrong JVM adapter"),
+            ("", "JAR class version"),
+        ):
+            path = self.assets / f"lexcount-jna-{VERSION}{suffix}.jar"
+            data = path.read_bytes()
+            path.write_bytes(
+                (self.assets / f"lexcount-{VERSION}{suffix}.jar").read_bytes()
+            )
+            with self.assertRaisesRegex(AssertionError, message):
+                receipt(self.assets, VERSION, REV)
+            path.write_bytes(data)
 
     def pack_wasm(self, name, version):
         manifest = {"name": name.removesuffix(f"-{VERSION}.tgz"), "version": version}
@@ -56,7 +105,7 @@ class PortableArchives(unittest.TestCase):
 
     def test_replaced_after_smoke_test(self):
         self.check()
-        for name in (FULL, SLIM, CRATE):
+        for name in self.tested["sha256"]:
             with self.subTest(name=name):
                 archive = self.assets / name
                 original = archive.read_bytes()

@@ -50,6 +50,8 @@ The Rust and Python quickstarts run verbatim against a fresh consumer and the in
 
 On macOS and Linux, build both wheels with `python3 scripts/package_native.py`. Verify a clean installation of each and the native Node package with `python3 scripts/verification/native_install.py dist/*.whl dist/ctypes/*.whl dist/lexcount-native-*.tgz`. On Windows omit `dist/ctypes/*.whl`. The primary wheel on standard CPython for macOS and Linux has a `cp310-abi3` tag. The separate `py3-none` wheel includes the standalone library used by free-threaded Python and by the non-Python tests. See [PyO3’s stable ABI guidance](https://pyo3.rs/latest/building-and-distribution/).
 
+The portable receipt binds the Rust crate, both WASM archives, four JVM JARs and the NuGet package to the build revision. The build job checks metadata and hashes. Later jobs require exactly those filenames and bytes before publication. CI also replays the same JDK 25-built Java and Kotlin packages on the other supported JDKs.
+
 The release workflow retests both repaired manylinux wheels and the portable Linux Node archive. It collects eight `.install.json` files covering the three native Node packages, three ctypes wheels and two ABI3 wheels, then runs `python3 scripts/verification/native_install.py --verify DIRECTORY` before checksumming. The check requires matching commits, package names and versions, archive hashes, runtimes, operating systems and architectures. Receipts describe tests run by the build jobs and do not provide independent signatures.
 
 ## Multimodal processor comparisons

@@ -161,6 +161,11 @@ jobs:
           dotnet-version: '10.0.x'
       - name: Test Java, Kotlin and C# against the wheel library
         run: python scripts/verification/managed_install.py dist/*.whl
+      - name: Keep JDK 25-built JARs for the JVM matrix
+        if: runner.os == 'Linux'
+        run: |
+          mkdir -p dist/jvm
+          cp target/managed/*.jar dist/jvm/
       - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5.4.0
         if: runner.os == 'Linux'
         with:
@@ -498,4 +503,4 @@ jobs:
             python3 bindings/jvm/fetch_jna.py target/refs
             flags+=(--jna target/refs)
           fi
-          python3 bindings/jvm/build.py --test --library "$RUNNER_TEMP/lib/liblexcount.so" --kotlin target/refs "${flags[@]}"
+          python3 bindings/jvm/build.py --test --prebuilt dist/jvm --library "$RUNNER_TEMP/lib/liblexcount.so" --kotlin target/refs "${flags[@]}"

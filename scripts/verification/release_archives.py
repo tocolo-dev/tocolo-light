@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Bind the publish job to the crate and WASM archives tested by its build job."""
+"""Bind the publish job to the crate, WASM and managed archives tested by its build job."""
 
 import argparse
 import json
@@ -7,6 +7,8 @@ import os
 import sys
 import tarfile
 import tomllib
+import xml.etree.ElementTree as ET
+import zipfile
 from pathlib import Path
 
 from common import require, sha
@@ -14,15 +16,58 @@ from native_install import revision
 from release_identity import version
 
 
+def check_managed(path, release):
+    """Check only local producer outputs. Downloaded files are compared by hash."""
+    with zipfile.ZipFile(path) as archive:
+        if path.suffix == ".nupkg":
+            package = ET.fromstring(archive.read("Lexcount.nuspec"))
+            require(
+                package.findtext("{*}metadata/{*}id") == "Lexcount"
+                and package.findtext("{*}metadata/{*}version") == release
+                and "lib/net10.0/Lexcount.Managed.dll" in archive.namelist(),
+                "NuGet package identity mismatch",
+            )
+            return
+
+        manifest = archive.read("META-INF/MANIFEST.MF").decode().splitlines()
+        require(
+            f"Implementation-Version: {release}" in manifest, "JAR version mismatch"
+        )
+        jna = path.name.startswith("lexcount-jna-")
+        sources = path.name.endswith("-sources.jar")
+        suffix = ".java" if sources else ".class"
+        native = archive.read("io/lexcount/Native" + suffix)
+        if sources:
+            marker = b"com.sun.jna" if jna else b"java.lang.foreign"
+        else:
+            marker = b"com/sun/jna" if jna else b"java/lang/foreign"
+            expected = 61 if jna else 66  # Java 17 and 22, respectively.
+            require(
+                all(
+                    archive.read(name)[:8]
+                    == bytes.fromhex("cafebabe0000") + expected.to_bytes(2, "big")
+                    for name in archive.namelist()
+                    if name.endswith(".class")
+                ),
+                "JAR class version mismatch",
+            )
+        require(marker in native, "wrong JVM adapter")
+
+
 def receipt(directory, release, commit, *, inspect=True):
     """Check embedded package identities as well as filenames. Extract nothing to disk."""
     crate = f"lexcount-{release}"
     wasm = ("lexcount-wasm", "lexcount-wasm-slim")
     expected = {crate + ".crate", *(f"{pkg}-{release}.tgz" for pkg in wasm)}
+    expected.add(f"Lexcount.{release}.nupkg")
+    for artifact in ("lexcount", "lexcount-jna"):
+        expected.update(
+            (f"{artifact}-{release}.jar", f"{artifact}-{release}-sources.jar")
+        )
     archives = {
         p.name: p
         for p in directory.iterdir()
-        if p.suffix == ".crate"
+        if p.suffix in {".crate", ".jar", ".nupkg"}
         or (p.suffix == ".tgz" and not p.name.startswith("lexcount-native-"))
     }
     require(
@@ -34,6 +79,9 @@ def receipt(directory, release, commit, *, inspect=True):
         require(path.is_file() and not path.is_symlink(), f"invalid archive: {name}")
         hashes[name] = sha(path)
         if not inspect:
+            continue
+        if path.suffix in {".jar", ".nupkg"}:
+            check_managed(path, release)
             continue
         with tarfile.open(path, "r:gz") as archive:
             if path.suffix == ".crate":
@@ -129,7 +177,7 @@ def main():
     else:
         tested = json.loads(os.environ["LEXCOUNT_PORTABLE_RECEIPT"])
         verify(args.verify, release, revision(), tested, args.rebuilt)
-        print(f"Verified crate and both WASM archives for {release}")
+        print(f"Verified crate, WASM, JVM and NuGet archives for {release}")
 
 
 if __name__ == "__main__":

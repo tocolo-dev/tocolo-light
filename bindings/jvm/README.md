@@ -84,7 +84,7 @@ python3 bindings/jvm/fetch_kotlin.py target/jvm/tools
 python3 bindings/jvm/build.py --test --library "$LEXCOUNT_LIBRARY" --kotlin target/jvm/tools
 ```
 
-For the compatibility build, add `--jna target/jvm/tools --out target/jvm-jna` to the test command after provisioning JNA. Tests compile consumers against the packaged JAR in a fresh directory and run Java on both the classpath and module path. The test-only bridge accepts model, cache path and request, emits JSON on success and exits 42 on native rejection. For example on Unix, with the version matching the built JAR:
+For the compatibility build, add `--jna target/jvm/tools --out target/jvm-jna` to the test command after provisioning JNA. Tests compile consumers against the packaged JAR in a fresh directory and run Java on both the classpath and module path. Use `--test --prebuilt target/managed` with the same test options to exercise an existing JAR compiled on another JDK. The test-only bridge accepts model, cache path and request, emits JSON on success and exits 42 on native rejection. For example on Unix, with the version matching the built JAR:
 
 ```sh
 version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])')

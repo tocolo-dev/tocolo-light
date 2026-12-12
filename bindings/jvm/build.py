@@ -133,7 +133,7 @@ def test(work, jars, args, release):
     if args.kotlin:
         test_kotlin(work, jars, library, args.kotlin, release)
     # Keep the bridge separate from the distributable.
-    output = jars[0].parent
+    output = args.out.resolve()
     shutil.copytree(classes, output / "test-classes", dirs_exist_ok=True)
     # Point the offline replay at exactly the verified dependencies.
     (output / "test-classpath.txt").write_text(
@@ -159,7 +159,14 @@ def main():
         type=Path,
         help="Build the Java 17 compatibility JAR using the pinned JNA directory",
     )
+    parser.add_argument(
+        "--prebuilt",
+        type=Path,
+        help="Test the existing JAR from this directory without rebuilding it",
+    )
     args = parser.parse_args()
+    if args.prebuilt and not args.test:
+        parser.error("--prebuilt requires --test")
     if args.test and not args.library:
         parser.error("--test requires --library")
     if not args.test and (args.library or args.cache or args.kotlin):
@@ -172,6 +179,11 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=out) as temp:
         work = Path(temp)
+        if args.prebuilt:
+            jar = (args.prebuilt / f"{name}-{VERSION}.jar").resolve(strict=True)
+            test(work, [jar, jna] if jna else [jar], args, release)
+            print(f"Tested {jar}")
+            return
         source = work / "source"
         shutil.copytree(HERE / "src/main/java", source)
         if jna:
