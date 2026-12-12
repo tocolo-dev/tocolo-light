@@ -82,8 +82,8 @@ mod media;
 mod pool;
 pub use catalog::{
     Artifact, AudioCapability, AudioDirectionCapability, Backend, Model, ModelCapabilities,
-    PdfRule, RawTextCapability, Vision, VisionCapability, VisionGoldenCase, VisionSpec, artifact,
-    artifacts, model, models, vision_spec, vision_specs,
+    PdfRule, RawTextCapability, VideoRule, Vision, VisionCapability, VisionGoldenCase, VisionSpec,
+    artifact, artifacts, model, models, vision_spec, vision_specs,
 };
 pub use media::{Detail, PdfCount};
 #[cfg(feature = "fs")]
@@ -1171,6 +1171,7 @@ impl Counter {
             artifact: None,
             pdf: None,
             vision: None,
+            video: None,
             audio: None,
             single_user: false,
         };

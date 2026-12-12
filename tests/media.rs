@@ -328,8 +328,8 @@ fn vision_processors_manifest_covers_all_rules_and_golden_cases() {
     let specs = lexcount::vision_specs();
     assert_eq!(
         specs.len(),
-        21,
-        "expected all 21 Vision variants in data/vision_processors.json"
+        22,
+        "expected all 22 Vision variants in data/vision_processors.json"
     );
     // Every model declaring a vision rule in data/models.json must resolve to a pinned VisionSpec.
     for m in lexcount::models() {
@@ -569,4 +569,64 @@ fn pdf_text_spacing_does_not_depend_on_numeric_spelling() {
     assert_ne!(spaced, tokens("0"));
     assert_eq!(spaced, tokens("-220.0"));
     assert_eq!(spaced, tokens("-220.5"));
+}
+
+#[test]
+fn nova_video_follows_duration_instead_of_standalone_image_billing() {
+    use lexcount::{Detail, Error, Quality, VideoRule};
+    let make = |id| Counter::new(id, Options::default()).unwrap();
+    let video = |c: &Counter, ms| c.video(ms, None, None, None, Detail::Auto);
+    for id in [
+        "amazon.nova-lite-v1:0",
+        "amazon.nova-pro-v1:0",
+        "amazon.nova-2-lite-v1:0",
+    ] {
+        let c = make(id);
+        let v2 = id == "amazon.nova-2-lite-v1:0";
+        assert_eq!(
+            c.capabilities().video,
+            Some(if v2 {
+                VideoRule::Nova2Lite
+            } else {
+                VideoRule::NovaLitePro
+            })
+        );
+        for (ms, expected) in [
+            (0, 0),
+            (1, 288),
+            (1001, 576),
+            (10000, 2880),
+            (30000, 8640),
+            (960000, 276480),
+        ] {
+            let clip = video(&c, ms).unwrap();
+            assert_eq!(clip.tokens, expected);
+            assert_eq!(clip.quality, Quality::Estimate);
+            assert_eq!(
+                clip,
+                c.video(ms, Some(1.0), Some(3840), Some(2160), Detail::Auto)
+                    .unwrap()
+            );
+        }
+        assert!(c.video(1000, Some(2.0), None, None, Detail::Auto).is_err());
+        assert!(c.video(1000, None, Some(1), None, Detail::Auto).is_err());
+        assert!(c.video(1000, None, Some(0), Some(1), Detail::Auto).is_err());
+        assert!(c.video(1000, None, None, None, Detail::High).is_err());
+        for ms in [960001, 1200000, 3600000, u64::MAX] {
+            if v2 {
+                assert!(matches!(video(&c, ms), Err(Error::Unsupported(_))));
+            } else {
+                assert_eq!(video(&c, ms).unwrap().tokens, 276480);
+            }
+        }
+        if v2 {
+            let image = c.image(640, 480, Detail::Auto).unwrap();
+            assert_eq!(image.quality, Quality::Formula);
+            assert_eq!(image.tokens, 230);
+            assert!(c.image(640, 480, Detail::High).is_err());
+        }
+    }
+    let micro = make("amazon.nova-micro-v1:0");
+    assert!(micro.capabilities().video.is_none());
+    assert!(video(&micro, 10000).is_err());
 }

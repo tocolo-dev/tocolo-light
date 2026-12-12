@@ -108,6 +108,14 @@ MP3 files without a usable frame count use a bounded duration estimate. After sk
 
 Image headers (`image_bytes` / `image_file`), PDFs (`pdf_bytes` / `pdf_file`, with `scanned_warning` when selectable text is empty), WAV files (`wav_bytes` / `wav_file`), compressed audio containers (`audio_bytes` / `audio_file` probing WAV, FLAC, OGG/Opus, and MP3 headers with opt-in `allow_resample`), and video duration/FPS estimation (`video`) all run locally without decoding pixels or PCM samples. Vision formulas also include `GeminiTiled`, `QwenVl28`, `QwenVl32`, `Llama4Vision`, and `Gemma4`; PDF rules include `Claude`, `Gemini25`, `GeminiEmbedding`, and `OpenAi`.
 
+### Choosing a video rule
+
+Check `model_info(id)["capabilities"].get("video")` in Python or `counter.capabilities().video` in Rust for a dedicated provider rule. If that field is absent, a model with a vision rule can still estimate a sequence of independent images from dimensions and FPS. This fallback does not establish whether the provider accepts a native video or how it compresses frames.
+
+[Amazon Nova Lite and Pro v1](https://docs.aws.amazon.com/nova/latest/userguide/modalities-video.html) resize frames independently of the source resolution. Use `c.video(30_000)` for 30 seconds. Lexcount rounds a partial second up, budgets 288 tokens per sampled second and caps the estimate at 960 frames (276,480 tokens). Omit FPS and use automatic detail because the provider controls sampling.
+
+[Nova 2 Lite](https://docs.aws.amazon.com/nova/latest/nova2-userguide/using-multimodal-models.html) uses the same examples through 16 minutes. For longer clips AWS describes a cap but lists increasing frame counts in the same guide. Lexcount returns an unsupported error beyond 16 minutes. For a standalone image, the API reports a flat 230 input tokens. This is a billing count, and the internal visual representation can vary with image size.
+
 ### GPT-6.3 Astra video reads
 
 The [Responses video tool](https://developers.openai.com/api/docs/guides/tools-video-understanding) lets the model select segments and return to them. Budget each read using the requested frame rate, the duration up to the exclusive end time and the frame dimensions **after** cropping and resizing. For a silent read, omit audio.

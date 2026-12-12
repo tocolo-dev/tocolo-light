@@ -35,6 +35,7 @@ try {
     }
     case 'check_context': value = JSON.parse(c.checkContextJson(p.input_tokens, p.reserved_output, JSON.stringify(p.limits))); break;
     case 'image': value = JSON.parse(c.imageJson(p.width, p.height, p.detail)); break;
+    case 'video': value = JSON.parse(c.videoJson(p.duration_ms, p.fps, p.width, p.height, p.detail)); break;
     case 'audio': value = JSON.parse(c.audioJson(p.frames, p.sample_rate, p.direction, false)); break;
     case 'pdf_file': value = JSON.parse(c.pdfBytesJson(readFileSync(p.path))); break;
     case 'profile_request': value = JSON.parse(c.profileRequestJson(JSON.stringify(p.request), JSON.stringify(p.prices))); break;

@@ -1,4 +1,4 @@
-use crate::{Count, CountUnit, Counter, Error, Quality, Vision};
+use crate::{Count, CountUnit, Counter, Error, Quality, VideoRule, Vision};
 use serde::{Deserialize, Serialize};
 #[cfg(all(feature = "fs", any(feature = "image", feature = "pdf")))]
 use std::path::Path;
@@ -173,6 +173,16 @@ impl Counter {
             .ok_or_else(|| Error::Unsupported(format!("image sizing for {}", self.model.id)))?;
         use Vision::*;
         let tokens = match rule {
+            Nova2Flat => {
+                if detail != Detail::Auto {
+                    return Err(Error::Unsupported(
+                        "Nova 2 Lite uses automatic resolution".into(),
+                    ));
+                }
+                // AWS reports a fixed billed input count even though internal
+                // processing varies with the image size and aspect ratio.
+                230
+            }
             ClaudeHigh | ClaudeStandard => {
                 if detail != Detail::Auto {
                     return Err(Error::Unsupported(
@@ -665,6 +675,9 @@ impl Counter {
     /// Estimate video input tokens from clip duration, sampling FPS (default 1.0), and optional frame dimensions.
     /// For GPT-6.3 Astra, supply a single read's duration, requested FPS and
     /// resized dimensions. Count audio separately. Repeat for each additional read.
+    /// For Amazon Nova, omit FPS and detail. The provider controls sampling.
+    /// Nova Lite and Pro v1 cap at 960 frames. Nova 2 Lite returns an error
+    /// beyond 16 minutes because AWS publishes conflicting long-video rules.
     pub fn video(
         &self,
         duration_ms: u64,
@@ -681,6 +694,30 @@ impl Counter {
             return Err(Error::Invalid(
                 "video width and height must both be provided or both omitted".into(),
             ));
+        }
+        // AWS resizes video to 672x672 and sets its own sampling rate.
+        // The video frame budget is independent of standalone image pricing.
+        if let Some(rule @ (VideoRule::NovaLitePro | VideoRule::Nova2Lite)) = self.model.video {
+            if width == Some(0) || height == Some(0) {
+                return Err(Error::Invalid("video dimensions must be positive".into()));
+            }
+            if fps != 1.0 || detail != Detail::Auto {
+                return Err(Error::Unsupported(
+                    "Nova controls video sampling. Omit FPS and use auto detail".into(),
+                ));
+            }
+            let seconds = duration_ms.div_ceil(1000);
+            if rule == VideoRule::Nova2Lite && seconds > 960 {
+                return Err(Error::Unsupported(
+                    "AWS publishes conflicting Nova 2 Lite sampling rules beyond 16 minutes".into(),
+                ));
+            }
+            return Ok(Count {
+                tokens: seconds.min(960) * 288,
+                quality: Quality::Estimate,
+                unit: CountUnit::Tokens,
+                method: format!("video:{rule:?}/288_per_frame"),
+            });
         }
         let scaled_milli = fps * 1000.0;
         let is_exact_milli = scaled_milli.is_finite()
@@ -724,7 +761,7 @@ impl Counter {
         let (per_frame, method) = match (width, height) {
             (Some(w), Some(h)) if self.model.vision.is_some() => {
                 let img = self.image(w, h, detail)?;
-                let prefix = if self.model.id == "gpt-6.3-astra" {
+                let prefix = if self.model.video == Some(VideoRule::AstraRead) {
                     "video:astra_precompression"
                 } else {
                     "video"

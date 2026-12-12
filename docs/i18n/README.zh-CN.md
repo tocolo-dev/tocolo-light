@@ -30,7 +30,7 @@
 - **完整输入。** 用 `text()` 统计字符串，用 `count_request()` 统计结构化请求。例如，按内置的 `gpt-4o` 编码，`hello world` 在添加对话格式前占用两个 token。Lexcount 返回计数，部分后端还支持返回字节范围。如需词表中的 token ID，可使用 `tiktoken` 或 Hugging Face 的 `tokenizers`。
 - **大文件。** `estimate_sampled()` 和 `estimate_file_sampled()` 会抽取部分输入进行估算。默认的 1% 是采样目标。实际误差可能更大，尤其是当少量文本中集中了大量 token 时。判断输入是否超出预算时，请使用 `check_context_sampled()` 并检查 `provisional`。只有能接受统计误差时才使用 `check_context_sampled_provisional()` 或 `count-dir --provisional-budget`。
 
-内置目录（**2026 年 12 月快照**：`models.dev` + SHA-256 校验锁定的上游修订版）涵盖 **456 个模型标识符**和 **185 个锁定分词器文件**，覆盖 OpenAI、Anthropic、Google、Qwen/阿里云、Mistral、DeepSeek、Kimi/月之暗面、GLM/智谱、MiniMax、Cohere、Amazon Bedrock/Ergo、xAI、Meta、NVIDIA、LiquidAI、IBM Granite、AllenAI、百度、腾讯、阶跃星辰、Reflection、InclusionAI 以及语音/向量检查点——包含 **156 个图像、99 个音频、74 个 PDF、120 个已验证对话模板以及 248 个定价配置（其中 43 个支持长上下文阶梯定价）**。
+内置目录（**2026 年 12 月快照**：`models.dev` + SHA-256 校验锁定的上游修订版）涵盖 **456 个模型标识符**和 **185 个锁定分词器文件**，覆盖 OpenAI、Anthropic、Google、Qwen/阿里云、Mistral、DeepSeek、Kimi/月之暗面、GLM/智谱、MiniMax、Cohere、Amazon Bedrock/Ergo、xAI、Meta、NVIDIA、LiquidAI、IBM Granite、AllenAI、百度、腾讯、阶跃星辰、Reflection、InclusionAI 以及语音/向量检查点——包含 **157 个图像、99 个音频、74 个 PDF、120 个已验证对话模板以及 248 个定价配置（其中 43 个支持长上下文阶梯定价）**。
 
 ## 核心能力
 

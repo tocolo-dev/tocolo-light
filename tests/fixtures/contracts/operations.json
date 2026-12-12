@@ -1,5 +1,19 @@
 [
   {
+    "id": "nova.video-cap",
+    "model": "amazon.nova-pro-v1:0",
+    "source": "https://docs.aws.amazon.com/nova/latest/userguide/modalities-video.html",
+    "payload": {
+      "op": "video",
+      "duration_ms": 1200000
+    },
+    "expected": {
+      "tokens": 276480,
+      "quality": "estimate",
+      "unit": "tokens"
+    }
+  },
+  {
     "id": "astra.video-read",
     "model": "gpt-6.3-astra",
     "source": "https://developers.openai.com/api/docs/guides/tools-video-understanding",

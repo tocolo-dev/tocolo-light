@@ -24,6 +24,18 @@
       { "model": "claude-haiku-4-5", "width": 1024, "height": 1024, "detail": "auto", "tokens": 1369 }
     ]
   },
+  "nova2_flat": {
+    "reference_source": "https://docs.aws.amazon.com/nova/latest/nova2-userguide/using-multimodal-models.html",
+    "processor_revision": "nova2_lite_reported_input_2026_12_11",
+    "grid_px": null,
+    "rounding": "fixed",
+    "max_aspect_ratio": null,
+    "marker_tokens": 0,
+    "golden_cases": [
+      { "model": "amazon.nova-2-lite-v1:0", "width": 1024, "height": 1024, "detail": "auto", "tokens": 230 },
+      { "model": "amazon.nova-2-lite-v1:0", "width": 800, "height": 400, "detail": "auto", "tokens": 230 }
+    ]
+  },
   "gemini_embedding": {
     "reference_source": "Google Gemini Embedding 2 docs (fixed 258 tokens, <=16384px/side)",
     "processor_revision": "gemini_docs_2026",

@@ -24,11 +24,27 @@ pub enum Backend {
     Claude,
 }
 
+/// Provider-specific video input accounting. Image-only models may still
+/// estimate a caller-selected sequence of independent image frames.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VideoRule {
+    /// One requested read before interframe compression, audio separate.
+    AstraRead,
+    /// Nova Lite and Pro v1, one frame per second up to 960 frames.
+    NovaLitePro,
+    /// Nova 2 Lite, confirmed examples through 16 minutes.
+    Nova2Lite,
+}
+
 /// Model-specific image token sizing rule.
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Vision {
+    /// AWS Nova 2 Lite reported input tokens per image.
+    Nova2Flat,
     /// Kimi K2 14px patch grid (2x2 merged).
     KimiK2,
     /// Kimi K3 expanded 14px patch grid (2x2 merged).
@@ -113,6 +129,9 @@ pub struct Model {
     pub pdf: Option<PdfRule>,
     /// Image sizing rule, if supported.
     pub vision: Option<Vision>,
+    /// Dedicated provider video rule, when known. See [`crate::Counter::video`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub video: Option<VideoRule>,
     /// Audio input/output accounting rules, if supported.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub audio: Option<crate::AudioRules>,
@@ -283,6 +302,9 @@ pub struct ModelCapabilities {
     /// Vision sizing metadata, if supported.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub vision: Option<VisionCapability>,
+    /// Dedicated provider video rule, when known. See [`crate::Counter::video`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub video: Option<VideoRule>,
     /// Audio input/output rules and measurement units, if supported.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub audio: Option<AudioCapability>,
@@ -344,6 +366,7 @@ impl Model {
             raw_text,
             single_user_template: self.single_user,
             vision,
+            video: self.video,
             audio,
             pdf: self.pdf,
             bundled_pricing: crate::PriceSheet::bundled().models.contains_key(&self.id),

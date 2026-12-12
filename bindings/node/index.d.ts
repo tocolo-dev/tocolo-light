@@ -86,16 +86,18 @@ export interface AudioCapability {
   input?: AudioDirectionCapability | null;
   output?: AudioDirectionCapability | null;
 }
+export type VideoRule = 'astra_read' | 'nova_lite_pro' | 'nova2_lite';
 export interface ModelCapabilities {
   raw_text: RawTextCapability;
   single_user_template: boolean;
   vision?: VisionCapability | null;
+  video?: VideoRule | null;
   audio?: AudioCapability | null;
   pdf?: string | null;
   bundled_pricing: boolean;
   has_limits: boolean;
 }
-export interface Model { id: string; provider: string; task: string; backend: string; artifact: string | null; released: string | null; limits?: Limits; vision: string | null; pdf: string | null; audio?: { input?: string | null; output?: string | null }; single_user?: boolean; capabilities?: ModelCapabilities }
+export interface Model { id: string; provider: string; task: string; backend: string; artifact: string | null; released: string | null; limits?: Limits; vision: string | null; video?: VideoRule | null; pdf: string | null; audio?: { input?: string | null; output?: string | null }; single_user?: boolean; capabilities?: ModelCapabilities }
 export interface ModelInfo extends Model { capabilities: ModelCapabilities }
 export interface ChatMessage { role: string; content: string | Record<string, unknown>[] | null; name?: string; reasoning_content?: string; tool_calls?: Record<string, unknown>[]; function_call?: Record<string, unknown>; tool_call_id?: string }
 export interface ChatRequest { model?: string; messages: ChatMessage[]; tools?: Record<string, unknown>[]; functions?: Record<string, unknown>[]; response_format?: Record<string, unknown>; [key: string]: unknown }

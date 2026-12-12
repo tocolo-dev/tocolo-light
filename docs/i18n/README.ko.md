@@ -30,7 +30,7 @@
 - **입력 전체를 계산할 때** 문자열은 `text()`, 구조화된 요청은 `count_request()`를 사용하세요. 예를 들어 내장 `gpt-4o` 인코딩에서 `hello world`는 대화 형식을 추가하기 전 두 토큰입니다. Lexcount는 토큰 수를 반환하며 지원되는 백엔드에서는 바이트 범위도 제공합니다. 어휘 ID가 필요하면 `tiktoken`이나 Hugging Face의 `tokenizers`를 사용하세요.
 - **대용량 파일**은 `estimate_sampled()`나 `estimate_file_sampled()`로 입력 일부를 추출해 추정할 수 있습니다. 기본값 1%는 표본 추출의 목표치입니다. 짧은 구간에 토큰이 몰린 경우 등에는 실제 오차가 더 클 수 있습니다. 한도를 확인하려면 `check_context_sampled()`를 사용하고 `provisional`을 확인하세요. 통계적 오판을 감수할 수 있을 때만 `check_context_sampled_provisional()` 또는 `count-dir --provisional-budget`을 사용하세요.
 
-번들 카탈로그(**2026년 12월 스냅샷**: `models.dev` + SHA-256 고정 업스트림 리비전)는 OpenAI, Anthropic, Google, Qwen/Alibaba, Mistral, DeepSeek, Kimi/Moonshot, GLM/Z.ai, MiniMax, Cohere, Amazon Bedrock/Ergo, xAI, Meta, NVIDIA, LiquidAI, IBM Granite, AllenAI, Baidu, Tencent, StepFun, Reflection, InclusionAI 및 음성·임베딩 체크포인트를 포함해 **456개 모델 식별자**와 **185개 고정 토크나이저 아티팩트**를 포괄하며 **이미지 156개, 오디오 99개, PDF 74개, 검증된 채팅 템플릿 120개, 요금 프로필 248개(장문 컨텍스트 구간 요금 43개 포함)**를 제공합니다.
+번들 카탈로그(**2026년 12월 스냅샷**: `models.dev` + SHA-256 고정 업스트림 리비전)는 OpenAI, Anthropic, Google, Qwen/Alibaba, Mistral, DeepSeek, Kimi/Moonshot, GLM/Z.ai, MiniMax, Cohere, Amazon Bedrock/Ergo, xAI, Meta, NVIDIA, LiquidAI, IBM Granite, AllenAI, Baidu, Tencent, StepFun, Reflection, InclusionAI 및 음성·임베딩 체크포인트를 포함해 **456개 모델 식별자**와 **185개 고정 토크나이저 아티팩트**를 포괄하며 **이미지 157개, 오디오 99개, PDF 74개, 검증된 채팅 템플릿 120개, 요금 프로필 248개(장문 컨텍스트 구간 요금 43개 포함)**를 제공합니다.
 
 ## 핵심 기능
 

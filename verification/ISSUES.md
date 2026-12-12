@@ -99,6 +99,10 @@ The V-017 stress corpus is deliberately adversarial and the intervals covered 88
 
 The [usage replay](../scripts/verification/holdout.py) matched all four short Bedrock single-user inputs. The four completed Nova replies undercounted by 2, 2, 3 and 5 tokens. Two Grok 4.3 gateway replies matched after separating reasoning. These narrow observations cannot distinguish end markers from tokenizer differences. Seek independently recorded multilingual requests and replies with explicit token boundaries before changing the estimator. Never infer a fixed correction from these records.
 
+### V-020 · AWS publishes inconsistent Nova 2 Lite counts above 16 minutes
+
+The [AWS guide](https://docs.aws.amazon.com/nova/latest/nova2-userguide/using-multimodal-models.html) describes 960 sampled frames for long videos but gives 1,200 frames for 20 minutes. Lexcount rejects longer Nova 2 Lite clips until the policy is verified. A direct 20-minute public example that separates video from other input would distinguish 276,480 from 345,600 tokens.
+
 ## Improvements to consider
 
 - **Stage further dependency upgrades.** The compatible Cargo update on December 11 left `base64`, `imagesize` and `fancy-regex` outside the current ranges. Test these separately against malformed encodings, media dimensions and scanner parity. Keep the independently pinned Python Tokenizers oracle until a separate reference refresh is reviewed.

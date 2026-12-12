@@ -325,7 +325,15 @@ def _rebuild(
     # https://developers.openai.com/api/docs/guides/audio-understanding
     # Duration counts represent context. The input billing multiplier is separate.
     if "gpt-6.3-astra" in models:
-        models["gpt-6.3-astra"]["audio"] = {"input": "rate10"}
+        models["gpt-6.3-astra"].update(audio={"input": "rate10"}, video="astra_read")
+
+    # https://docs.aws.amazon.com/nova/latest/userguide/modalities-video.html
+    # https://docs.aws.amazon.com/nova/latest/nova2-userguide/using-multimodal-models.html
+    for name in ("amazon.nova-lite-v1:0", "amazon.nova-pro-v1:0"):
+        if name in models:
+            models[name]["video"] = "nova_lite_pro"
+    if "amazon.nova-2-lite-v1:0" in models:
+        models["amazon.nova-2-lite-v1:0"].update(vision="nova2_flat", video="nova2_lite")
 
     # Reviewed standard audio-understanding routes. Live, TTS, embedding and
     # Decisions use separate modalities and metering.

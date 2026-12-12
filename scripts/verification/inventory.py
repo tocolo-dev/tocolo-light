@@ -76,6 +76,11 @@ def declared_operations(counter, model):
     # Exercise an actual call for every advertised direction. Exact known values are
     # independently checked by the versioned contracts and native binding suite.
     checks = []
+    if rule := model.get("video"):
+        expect(model_info(model["id"])["capabilities"], {"video": rule})
+        clip = counter.video(10_000, width=768, height=432)
+        expect(clip, {"quality": "estimate", "unit": "tokens"})
+        checks.append(("video", clip["tokens"]))
     if model.get("vision"):
         checks.append(("image", counter.image(448, 448)["tokens"]))
     if model.get("pdf"):

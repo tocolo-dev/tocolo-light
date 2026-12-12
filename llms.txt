@@ -6,7 +6,7 @@
 
 - **Zero network on the counting path**: `Counter` and `CounterPool` never open sockets, require API keys, or download assets. Network downloads exist exclusively in `cache` CLI / cache helper modules.
 - **Zero CMake / C++ default build**: Pure-Rust native engines cover all 160 pinned `tokenizer.json` artifacts (ByteLevel BPE, Metaspace BPE, WordPiece, Unigram), pure-Rust SentencePiece, bundled `o200k_base`/`cl100k_base`, Tekken/tiktoken ranked BPE, reconstructed Claude DFA, Gemini 4, Grok, Kimi, DashScope, and Inkling H200K.
-- **Catalog**: 456 model IDs, 185 SHA-256-pinned artifacts, 156 image models, 120 verified single-user chat template models, 99 audio models, 74 PDF models, 248 priced models (43 with long-context tiers).
+- **Catalog**: 456 model IDs, 185 SHA-256-pinned artifacts, 157 image models, 120 verified single-user chat template models, 99 audio models, 74 PDF models, 248 priced models (43 with long-context tiers).
 - **Count quality**. Detailed text counts return `quality` (`exact` | `formula` | `estimate`) and `method`. Setting `exact_text: true` rejects proxy or dated-snapshot fallbacks with `Error::ExactUnavailable`.
 - **Integrity**: Corrupt or SHA-256/byte-length-mismatched cached artifacts return `Error::Artifact` and never silently fall back.
 
