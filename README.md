@@ -1,8 +1,8 @@
-# Lexcount
+# Tocolo
 
 **English** · [中文](docs/i18n/README.zh-CN.md) · [日本語](docs/i18n/README.ja.md) · [Español](docs/i18n/README.es.md) · [Français](docs/i18n/README.fr.md) · [한국어](docs/i18n/README.ko.md)
 
-Lexcount counts tokens locally so you can check whether a request fits, split documents for embeddings, or estimate cost before sending anything. The Rust library, CLI and language bindings share one counting engine. Counting needs no API key or model weights.
+Tocolo (pronounced *toko-lo*, short for *Token Counting Locally*) counts and estimates tokens so you can check whether a request fits, split documents for embeddings, or estimate cost before sending anything. The Rust library, CLI and language bindings share one counting engine. Counting needs no API key or model weights.
 
 The [catalog](docs/models.md) covers **504 model identifiers**, including aliases. For raw text, 39 use a bundled exact encoding, 238 more have an exact tokenizer you can install, and 227 use estimates. [How coverage is measured](docs/coverage.md)
 
@@ -14,17 +14,17 @@ cargo run --release --locked --features cli -- -q text gpt-4o "hello world"
 
 ## Rust
 
-With Lexcount checked out next to your project, add this dependency. Reuse the counter across calls. Spans are byte ranges and can split a UTF-8 character.
+With Tocolo checked out as `../tocolo` next to your project, add this dependency. Reuse the counter across calls. Spans are byte ranges and can split a UTF-8 character.
 
 ```toml
 [dependencies]
-lexcount = { path = "../lexcount" }
+tocolo = { path = "../tocolo" }
 ```
 
 ```rust
-use lexcount::{Counter, Options};
+use tocolo::{Counter, Options};
 
-fn main() -> Result<(), lexcount::Error> {
+fn main() -> Result<(), tocolo::Error> {
     let options = Options { exact_text: true, ..Default::default() };
     let counter = Counter::new("gpt-4o", options)?;
     assert_eq!(counter.text("hello world")?.tokens, 2);
@@ -38,7 +38,7 @@ fn main() -> Result<(), lexcount::Error> {
 [Build and install the wheel](docs/examples.md#python--nodejs--typescript), then compare raw text with a structured prompt.
 
 ```python
-from lexcount import Counter
+from tocolo import Counter
 
 with Counter("gpt-4o") as counter:
     assert counter.text_batch(["hello world", ""]) == [2, 0]
@@ -52,6 +52,8 @@ with Counter("gpt-4o") as counter:
 **In an application, open each model once.** Keep the counter across requests and close it at shutdown. A [counter pool](docs/application.md#counter-lifetime) shares tokenizer data across models.
 
 Editing a long prompt? Pass each complete revision to [`counter.recount(text)`](docs/application.md#edited-documents). It reuses unchanged regions when the tokenizer can split them safely. [Binding versions and methods](docs/bindings.md)
+
+Coming from Lexcount? See the [migration guide](docs/migration.md).
 
 ## How to read a count
 

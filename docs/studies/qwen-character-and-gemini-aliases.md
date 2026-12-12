@@ -2,11 +2,11 @@
 
 ## Qwen Character
 
-Alibaba links a token-ID table from the logit-bias instructions in its Qwen Character family guide. The original Chinese table contains 151,643 ordinary IDs. Every ID decodes to the same displayed string with both Qwen2.5-7B-Instruct and Qwen3-8B. Qwen3.5-9B matches 282 IDs. The English copy converts nonbreaking spaces to ordinary spaces in ten entries. The original includes 1,457 strings containing the Unicode replacement character, so the table alone cannot distinguish every underlying byte sequence. It also omits the pre-tokenizer and merge instructions. Lexcount uses the pinned, Apache-licensed Qwen3-8B tokenizer to supply these rules locally. [Family guide and table](https://help.aliyun.com/zh/model-studio/role-play) · [Vocabulary comparison and file hashes](../evidence/qwen-character-results.json)
+Alibaba links a token-ID table from the logit-bias instructions in its Qwen Character family guide. The original Chinese table contains 151,643 ordinary IDs. Every ID decodes to the same displayed string with both Qwen2.5-7B-Instruct and Qwen3-8B. Qwen3.5-9B matches 282 IDs. The English copy converts nonbreaking spaces to ordinary spaces in ten entries. The original includes 1,457 strings containing the Unicode replacement character, so the table alone cannot distinguish every underlying byte sequence. It also omits the pre-tokenizer and merge instructions. Tocolo uses the pinned, Apache-licensed Qwen3-8B tokenizer to supply these rules locally. [Family guide and table](https://help.aliyun.com/zh/model-studio/role-play) · [Vocabulary comparison and file hashes](../evidence/qwen-character-results.json)
 
 On 15 published Plus Character response records, the local tokenizer exactly matched 14 completion counts and missed the other by one token. The generic baseline matched zero and accumulated 152 tokens of absolute error. The scorer sums all choices when the example requests two completions. It uses the original Chinese samples because the English documentation translates the examples while retaining the recorded usage values. [Provider examples](https://help.aliyun.com/zh/model-studio/role-play) · [Individual results](../evidence/qwen-character-results.json)
 
-Twelve records also have an adjacent, complete request body that can be paired with reported input usage. For example, Lexcount counts 112 raw tokens across three messages where the API reports 134 for the request. Other examples with the same raw count report between 129 and 134. The library returns ordinary content counts. These examples establish no universal chat overhead. The Flash Character and Japanese Plus Character routes use a partial family estimate based on the shared guide. Only Plus Character has direct reply comparisons in this study.
+Twelve records also have an adjacent, complete request body that can be paired with reported input usage. For example, Tocolo counts 112 raw tokens across three messages where the API reports 134 for the request. Other examples with the same raw count report between 129 and 134. The library returns ordinary content counts. These examples establish no universal chat overhead. The Flash Character and Japanese Plus Character routes use a partial family estimate based on the shared guide. Only Plus Character has direct reply comparisons in this study.
 
 ## Qwen Flash
 
@@ -25,7 +25,7 @@ We kept both runs and system-prompt variants for each case on the same side of a
 | Gemma 3 SentencePiece | 408/408 | 0 |
 | Gemma 4 tokenizer | 408/408 | 0 |
 
-Gemma 3 and Gemma 4 each needed a two-token request offset. GPT-4o matched its own o200k_base control on all 408 held-out requests after its fitted 11-token offset. The two Gemma tokenizers also tied on all distinct visible replies. Both matched 1,237/1,490 Flash output totals and 1,061/1,118 Flash Lite totals. Lexcount selects the smaller Gemma 3 artifact (4.7 MB versus 32.2 MB) as a partial raw-text estimate for both aliases. The results cover a historical workload of structured English prompts. The public counts leave the precise vocabulary revision and present-day routing unresolved. [All scores, offsets and controls](../evidence/gemini-alias-results.json)
+Gemma 3 and Gemma 4 each needed a two-token request offset. GPT-4o matched its own o200k_base control on all 408 held-out requests after its fitted 11-token offset. The two Gemma tokenizers also tied on all distinct visible replies. Both matched 1,237/1,490 Flash output totals and 1,061/1,118 Flash Lite totals. Tocolo selects the smaller Gemma 3 artifact (4.7 MB versus 32.2 MB) as a partial raw-text estimate for both aliases. The results cover a historical workload of structured English prompts. The public counts leave the precise vocabulary revision and present-day routing unresolved. [All scores, offsets and controls](../evidence/gemini-alias-results.json)
 
 ## Remaining translation routes
 
@@ -33,7 +33,7 @@ Two official translation streams supplied nine nonempty spans and nine output to
 
 ## Offline verification
 
-Set LEXCOUNT_LIBRARY to the release shared library. Provision the Qwen3-8B, Qwen2.5-7B-Instruct, Qwen3.5-9B, Gemma 2, Gemma 3 and Gemma 4 tokenizers. The Qwen scorer uses Python tokenizers and tiktoken in addition to the native library. Its fetch option downloads public documents and study comments for the first run. Omit it to use the existing source cache.
+Set TOCOLO_LIBRARY to the release shared library. Provision the Qwen3-8B, Qwen2.5-7B-Instruct, Qwen3.5-9B, Gemma 2, Gemma 3 and Gemma 4 tokenizers. The Qwen scorer uses Python tokenizers and tiktoken in addition to the native library. Its fetch option downloads public documents and study comments for the first run. Omit it to use the existing source cache.
 
 ```sh
 python3 scripts/eval/score_qwen_character.py --sources sources/qwen-character --cache tokenizers --fetch --output qwen-character.json

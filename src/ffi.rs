@@ -1,4 +1,4 @@
-//! Unified versioned C ABI (`lexcount_v2_*`) used by Python, Node/TS, C, C++17, Swift, Ruby, Go, JVM and .NET bindings.
+//! Unified versioned C ABI (`tocolo_v2_*`) used by Python, Node/TS, C, C++17, Swift, Ruby, Go, JVM and .NET bindings.
 use crate::{AudioDirection, Counter, CustomFormat, Detail, Error, Options, OwnedStreamCounter};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Value, json};
@@ -488,12 +488,12 @@ unsafe fn parse_custom_format(
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn lexcount_v2_abi_version() -> u32 {
+pub extern "C" fn tocolo_v2_abi_version() -> u32 {
     2
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn lexcount_v2_open(
+pub unsafe extern "C" fn tocolo_v2_open(
     id: *const c_char,
     cache: *const c_char,
     strict: u8,
@@ -518,7 +518,7 @@ pub unsafe extern "C" fn lexcount_v2_open(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn lexcount_v2_open_artifact(
+pub unsafe extern "C" fn tocolo_v2_open_artifact(
     id: *const c_char,
     data: *const u8,
     len: usize,
@@ -536,7 +536,7 @@ pub unsafe extern "C" fn lexcount_v2_open_artifact(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn lexcount_v2_open_tokenizer_bytes(
+pub unsafe extern "C" fn tocolo_v2_open_tokenizer_bytes(
     name: *const c_char,
     format: *const c_char,
     pattern: *const c_char,
@@ -556,7 +556,7 @@ pub unsafe extern "C" fn lexcount_v2_open_tokenizer_bytes(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn lexcount_v2_open_tokenizer_file(
+pub unsafe extern "C" fn tocolo_v2_open_tokenizer_file(
     name: *const c_char,
     format: *const c_char,
     pattern: *const c_char,
@@ -578,7 +578,7 @@ pub unsafe extern "C" fn lexcount_v2_open_tokenizer_file(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn lexcount_v2_counter_info(handle: *const Counter) -> *mut c_char {
+pub unsafe extern "C" fn tocolo_v2_counter_info(handle: *const Counter) -> *mut c_char {
     json_result(|| {
         let counter = unsafe { aligned_ref(handle, "closed counter")? };
         Ok(json!({
@@ -590,7 +590,7 @@ pub unsafe extern "C" fn lexcount_v2_counter_info(handle: *const Counter) -> *mu
     })
 }
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn lexcount_v2_pool_new(
+pub unsafe extern "C" fn tocolo_v2_pool_new(
     cache: *const c_char,
     out: *mut *mut crate::CounterPool,
 ) -> *mut c_char {
@@ -609,7 +609,7 @@ pub unsafe extern "C" fn lexcount_v2_pool_new(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn lexcount_v2_pool_open(
+pub unsafe extern "C" fn tocolo_v2_pool_open(
     pool: *const crate::CounterPool,
     id: *const c_char,
     strict: u8,
@@ -627,7 +627,7 @@ pub unsafe extern "C" fn lexcount_v2_pool_open(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn lexcount_v2_pool_len(
+pub unsafe extern "C" fn tocolo_v2_pool_len(
     pool: *const crate::CounterPool,
     out: *mut usize,
 ) -> *mut c_char {
@@ -640,7 +640,7 @@ pub unsafe extern "C" fn lexcount_v2_pool_len(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn lexcount_v2_pool_preload(
+pub unsafe extern "C" fn tocolo_v2_pool_preload(
     pool: *const crate::CounterPool,
     models_json: *const c_char,
     strict: u8,
@@ -655,7 +655,7 @@ pub unsafe extern "C" fn lexcount_v2_pool_preload(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn lexcount_v2_pool_evict(
+pub unsafe extern "C" fn tocolo_v2_pool_evict(
     pool: *const crate::CounterPool,
     id: *const c_char,
     out_evicted: *mut u8,
@@ -671,7 +671,7 @@ pub unsafe extern "C" fn lexcount_v2_pool_evict(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn lexcount_v2_pool_clear(pool: *const crate::CounterPool) -> *mut c_char {
+pub unsafe extern "C" fn tocolo_v2_pool_clear(pool: *const crate::CounterPool) -> *mut c_char {
     status(trap(|| {
         let pool = unsafe { aligned_ref(pool, "closed pool")? };
         pool.clear();
@@ -680,14 +680,14 @@ pub unsafe extern "C" fn lexcount_v2_pool_clear(pool: *const crate::CounterPool)
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn lexcount_v2_pool_close(pool: *mut crate::CounterPool) {
+pub unsafe extern "C" fn tocolo_v2_pool_close(pool: *mut crate::CounterPool) {
     if !pool.is_null() && pool.is_aligned() {
         let _ = catch_unwind(AssertUnwindSafe(|| drop(unsafe { Box::from_raw(pool) })));
     }
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn lexcount_v2_count(
+pub unsafe extern "C" fn tocolo_v2_count(
     handle: *const Counter,
     request: *const c_char,
 ) -> *mut c_char {
@@ -697,20 +697,20 @@ pub unsafe extern "C" fn lexcount_v2_count(
     })
 }
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn lexcount_v2_close(handle: *mut Counter) {
+pub unsafe extern "C" fn tocolo_v2_close(handle: *mut Counter) {
     if !handle.is_null() && handle.is_aligned() {
         let _ = catch_unwind(AssertUnwindSafe(|| drop(unsafe { Box::from_raw(handle) })));
     }
 }
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn lexcount_v2_free(s: *mut c_char) {
+pub unsafe extern "C" fn tocolo_v2_free(s: *mut c_char) {
     if !s.is_null() {
         let _ = catch_unwind(AssertUnwindSafe(|| drop(unsafe { CString::from_raw(s) })));
     }
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn lexcount_v2_text(
+pub unsafe extern "C" fn tocolo_v2_text(
     handle: *const Counter,
     utf8: *const u8,
     len: usize,
@@ -723,7 +723,7 @@ pub unsafe extern "C" fn lexcount_v2_text(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn lexcount_v2_recount(
+pub unsafe extern "C" fn tocolo_v2_recount(
     handle: *const Counter,
     utf8: *const u8,
     len: usize,
@@ -758,7 +758,7 @@ fn status(result: Result<(), Error>) -> *mut c_char {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn lexcount_v2_text_tokens(
+pub unsafe extern "C" fn tocolo_v2_text_tokens(
     handle: *const Counter,
     data: *const u8,
     len: usize,
@@ -781,7 +781,7 @@ pub unsafe extern "C" fn lexcount_v2_text_tokens(
 /// Each end offset is relative to the beginning of the packed UTF-8 buffer.
 /// Output is committed only after the entire input succeeds.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn lexcount_v2_text_batch(
+pub unsafe extern "C" fn tocolo_v2_text_batch(
     handle: *const Counter,
     data: *const u8,
     len: usize,
@@ -834,7 +834,7 @@ struct DirectSampleCheckParams {
 
 /// Direct UTF-8 buffer stratified sampling without JSON-serializing the input document.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn lexcount_v2_estimate_sampled(
+pub unsafe extern "C" fn tocolo_v2_estimate_sampled(
     handle: *const Counter,
     data: *const u8,
     len: usize,
@@ -855,7 +855,7 @@ pub unsafe extern "C" fn lexcount_v2_estimate_sampled(
 
 /// Direct UTF-8 buffer sampled context-window check without JSON-serializing the input document.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn lexcount_v2_check_context_sampled(
+pub unsafe extern "C" fn tocolo_v2_check_context_sampled(
     handle: *const Counter,
     data: *const u8,
     len: usize,
@@ -887,7 +887,7 @@ pub unsafe extern "C" fn lexcount_v2_check_context_sampled(
 }
 
 /// Allocate a heap-backed `u64` array with an internal 1-element length header at `base[0]`
-/// so `lexcount_v2_free_u64_array(ptr)` frees safely without caller-supplied length mismatches.
+/// so `tocolo_v2_free_u64_array(ptr)` frees safely without caller-supplied length mismatches.
 fn alloc_u64_array(vals: &[u64]) -> Result<*mut u64, Error> {
     if vals.is_empty() {
         return Ok(ptr::null_mut());
@@ -910,7 +910,7 @@ fn alloc_u64_array(vals: &[u64]) -> Result<*mut u64, Error> {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn lexcount_v2_free_u64_array(ptr: *mut u64) {
+pub unsafe extern "C" fn tocolo_v2_free_u64_array(ptr: *mut u64) {
     if ptr.is_null() || !ptr.is_aligned() {
         return;
     }
@@ -950,7 +950,7 @@ fn parse_chunk_boundary(boundary: u8) -> Result<crate::ChunkBoundary, Error> {
 
 /// Direct UTF-8 buffer budget fit check without JSON serialization.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn lexcount_v2_fits(
+pub unsafe extern "C" fn tocolo_v2_fits(
     handle: *const Counter,
     data: *const u8,
     len: usize,
@@ -968,7 +968,7 @@ pub unsafe extern "C" fn lexcount_v2_fits(
 
 /// Direct UTF-8 buffer prefix truncation returning the exact UTF-8 byte length of the prefix.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn lexcount_v2_truncate_byte_len(
+pub unsafe extern "C" fn tocolo_v2_truncate_byte_len(
     handle: *const Counter,
     data: *const u8,
     len: usize,
@@ -986,7 +986,7 @@ pub unsafe extern "C" fn lexcount_v2_truncate_byte_len(
 
 /// Direct UTF-8 buffer token count with explicit special-token mode (`0=default, 1=ordinary_only, 2=allow_all`).
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn lexcount_v2_text_tokens_with_special(
+pub unsafe extern "C" fn tocolo_v2_text_tokens_with_special(
     handle: *const Counter,
     data: *const u8,
     len: usize,
@@ -1004,9 +1004,9 @@ pub unsafe extern "C" fn lexcount_v2_text_tokens_with_special(
 }
 
 /// Direct UTF-8 buffer token spans returning flat `[start0, end0, ...]` (`2 * out_count` `u64`s).
-/// Caller owns `*out_pairs` (NULL when `*out_count == 0`) and frees it via `lexcount_v2_free_u64_array`.
+/// Caller owns `*out_pairs` (NULL when `*out_count == 0`) and frees it via `tocolo_v2_free_u64_array`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn lexcount_v2_token_spans(
+pub unsafe extern "C" fn tocolo_v2_token_spans(
     handle: *const Counter,
     data: *const u8,
     len: usize,
@@ -1034,9 +1034,9 @@ pub unsafe extern "C" fn lexcount_v2_token_spans(
 }
 
 /// Direct UTF-8 buffer fixed-budget chunking returning cumulative UTF-8 end byte offsets.
-/// Caller owns `*out_ends` (NULL when `*out_count == 0`) and frees it via `lexcount_v2_free_u64_array`.
+/// Caller owns `*out_ends` (NULL when `*out_count == 0`) and frees it via `tocolo_v2_free_u64_array`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn lexcount_v2_chunks_ends(
+pub unsafe extern "C" fn tocolo_v2_chunks_ends(
     handle: *const Counter,
     data: *const u8,
     len: usize,
@@ -1066,9 +1066,9 @@ pub unsafe extern "C" fn lexcount_v2_chunks_ends(
 }
 
 /// Direct UTF-8 buffer semantic/overlapping chunking returning flat `[start0, end0, tokens0, ...]`
-/// (`3 * out_count` `u64`s). Caller frees `*out_triples` via `lexcount_v2_free_u64_array`.
+/// (`3 * out_count` `u64`s). Caller frees `*out_triples` via `tocolo_v2_free_u64_array`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn lexcount_v2_chunk_with_meta(
+pub unsafe extern "C" fn tocolo_v2_chunk_with_meta(
     handle: *const Counter,
     data: *const u8,
     len: usize,
@@ -1108,17 +1108,17 @@ pub unsafe extern "C" fn lexcount_v2_chunk_with_meta(
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn lexcount_v2_models() -> *mut c_char {
+pub extern "C" fn tocolo_v2_models() -> *mut c_char {
     json_str_result(|| serialize_json(crate::models()))
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn lexcount_v2_artifacts() -> *mut c_char {
+pub extern "C" fn tocolo_v2_artifacts() -> *mut c_char {
     json_str_result(|| serialize_json(crate::artifacts()))
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn lexcount_v2_model_info(id: *const c_char) -> *mut c_char {
+pub unsafe extern "C" fn tocolo_v2_model_info(id: *const c_char) -> *mut c_char {
     json_result(|| {
         let id = unsafe { string(id)? };
         let (m, capabilities) =
@@ -1154,7 +1154,7 @@ enum Media {
 
 /// Borrow the encoded bytes for the duration of this call.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn lexcount_v2_media(
+pub unsafe extern "C" fn tocolo_v2_media(
     handle: *const Counter,
     data: *const u8,
     len: usize,
@@ -1182,7 +1182,7 @@ pub unsafe extern "C" fn lexcount_v2_media(
 pub struct FfiStream(std::sync::Mutex<OwnedStreamCounter>);
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn lexcount_v2_stream_new(
+pub unsafe extern "C" fn tocolo_v2_stream_new(
     handle: *const Counter,
     out: *mut *mut FfiStream,
 ) -> *mut c_char {
@@ -1198,7 +1198,7 @@ pub unsafe extern "C" fn lexcount_v2_stream_new(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn lexcount_v2_stream_push(
+pub unsafe extern "C" fn tocolo_v2_stream_push(
     stream: *mut FfiStream,
     utf8: *const u8,
     len: usize,
@@ -1220,7 +1220,7 @@ pub unsafe extern "C" fn lexcount_v2_stream_push(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn lexcount_v2_stream_push_bytes(
+pub unsafe extern "C" fn tocolo_v2_stream_push_bytes(
     stream: *mut FfiStream,
     bytes: *const u8,
     len: usize,
@@ -1242,7 +1242,7 @@ pub unsafe extern "C" fn lexcount_v2_stream_push_bytes(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn lexcount_v2_stream_feed(
+pub unsafe extern "C" fn tocolo_v2_stream_feed(
     stream: *mut FfiStream,
     utf8: *const u8,
     len: usize,
@@ -1256,7 +1256,7 @@ pub unsafe extern "C" fn lexcount_v2_stream_feed(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn lexcount_v2_stream_feed_bytes(
+pub unsafe extern "C" fn tocolo_v2_stream_feed_bytes(
     stream: *mut FfiStream,
     bytes: *const u8,
     len: usize,
@@ -1270,7 +1270,7 @@ pub unsafe extern "C" fn lexcount_v2_stream_feed_bytes(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn lexcount_v2_stream_reset(stream: *mut FfiStream) -> *mut c_char {
+pub unsafe extern "C" fn tocolo_v2_stream_reset(stream: *mut FfiStream) -> *mut c_char {
     status(trap(|| {
         let stream = unsafe { aligned_ref(stream, "closed stream")? };
         let mut guard = stream.0.lock().unwrap_or_else(|e| e.into_inner());
@@ -1280,7 +1280,7 @@ pub unsafe extern "C" fn lexcount_v2_stream_reset(stream: *mut FfiStream) -> *mu
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn lexcount_v2_stream_tokens(
+pub unsafe extern "C" fn tocolo_v2_stream_tokens(
     stream: *const FfiStream,
     out: *mut u64,
 ) -> *mut c_char {
@@ -1296,7 +1296,7 @@ pub unsafe extern "C" fn lexcount_v2_stream_tokens(
 /// O(1) non-flushing read of streamed `total_bytes` and/or `chunk_count`.
 /// Either out pointer may be NULL, but not both.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn lexcount_v2_stream_counters(
+pub unsafe extern "C" fn tocolo_v2_stream_counters(
     stream: *const FfiStream,
     out_total_bytes: *mut u64,
     out_chunk_count: *mut u64,
@@ -1326,7 +1326,7 @@ pub unsafe extern "C" fn lexcount_v2_stream_counters(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn lexcount_v2_stream_stats(stream: *const FfiStream) -> *mut c_char {
+pub unsafe extern "C" fn tocolo_v2_stream_stats(stream: *const FfiStream) -> *mut c_char {
     json_result(|| {
         let stream = unsafe { aligned_ref(stream, "closed stream")? };
         let guard = stream.0.lock().unwrap_or_else(|e| e.into_inner());
@@ -1343,7 +1343,7 @@ pub unsafe extern "C" fn lexcount_v2_stream_stats(stream: *const FfiStream) -> *
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn lexcount_v2_stream_cost(
+pub unsafe extern "C" fn tocolo_v2_stream_cost(
     stream: *const FfiStream,
     prices_json: *const c_char,
 ) -> *mut c_char {
@@ -1358,7 +1358,7 @@ pub unsafe extern "C" fn lexcount_v2_stream_cost(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn lexcount_v2_stream_cost_with_input(
+pub unsafe extern "C" fn tocolo_v2_stream_cost_with_input(
     stream: *const FfiStream,
     input_tokens: u64,
     prices_json: *const c_char,
@@ -1374,7 +1374,7 @@ pub unsafe extern "C" fn lexcount_v2_stream_cost_with_input(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn lexcount_v2_stream_finish(stream: *mut FfiStream) -> *mut c_char {
+pub unsafe extern "C" fn tocolo_v2_stream_finish(stream: *mut FfiStream) -> *mut c_char {
     json_str_result(|| {
         let stream = unsafe { aligned_ref(stream, "closed stream")? };
         let mut guard = stream.0.lock().unwrap_or_else(|e| e.into_inner());
@@ -1509,7 +1509,7 @@ fn run_compare(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn lexcount_v2_compare(options_json: *const c_char) -> *mut c_char {
+pub unsafe extern "C" fn tocolo_v2_compare(options_json: *const c_char) -> *mut c_char {
     json_str_result(|| {
         let req: CompareFfiRequest = serde_json::from_str(unsafe { string(options_json)? })
             .map_err(|e| Error::Invalid(e.to_string()))?;
@@ -1519,7 +1519,7 @@ pub unsafe extern "C" fn lexcount_v2_compare(options_json: *const c_char) -> *mu
 
 /// Direct UTF-8 buffer multi-model text comparison without JSON-escaping the document.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn lexcount_v2_compare_text(
+pub unsafe extern "C" fn tocolo_v2_compare_text(
     data: *const u8,
     len: usize,
     options_json: *const c_char,
@@ -1533,7 +1533,7 @@ pub unsafe extern "C" fn lexcount_v2_compare_text(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn lexcount_v2_pool_compare(
+pub unsafe extern "C" fn tocolo_v2_pool_compare(
     pool: *const crate::CounterPool,
     options_json: *const c_char,
 ) -> *mut c_char {
@@ -1552,7 +1552,7 @@ pub unsafe extern "C" fn lexcount_v2_pool_compare(
 
 /// Direct UTF-8 buffer pooled multi-model text comparison without JSON-escaping the document.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn lexcount_v2_pool_compare_text(
+pub unsafe extern "C" fn tocolo_v2_pool_compare_text(
     pool: *const crate::CounterPool,
     data: *const u8,
     len: usize,
@@ -1573,7 +1573,7 @@ pub unsafe extern "C" fn lexcount_v2_pool_compare_text(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn lexcount_v2_stream_close(stream: *mut FfiStream) {
+pub unsafe extern "C" fn tocolo_v2_stream_close(stream: *mut FfiStream) {
     if !stream.is_null() && stream.is_aligned() {
         let _ = catch_unwind(AssertUnwindSafe(|| drop(unsafe { Box::from_raw(stream) })));
     }
@@ -1622,7 +1622,7 @@ mod tests {
         let bytes = "aé".as_bytes();
         for ends in [[1, 2], [2, 3], [3, 2], [4, 3]] {
             let error = unsafe {
-                lexcount_v2_text_batch(
+                tocolo_v2_text_batch(
                     &c,
                     bytes.as_ptr(),
                     bytes.len(),
@@ -1632,19 +1632,19 @@ mod tests {
                 )
             };
             assert!(!error.is_null());
-            unsafe { lexcount_v2_free(error) };
+            unsafe { tocolo_v2_free(error) };
             assert_eq!(counts, [91, 92]);
         }
         let mut out = 42;
-        let error = unsafe { lexcount_v2_text_tokens(&c, [0xff].as_ptr(), 1, &mut out) };
+        let error = unsafe { tocolo_v2_text_tokens(&c, [0xff].as_ptr(), 1, &mut out) };
         assert!(!error.is_null());
-        unsafe { lexcount_v2_free(error) };
+        unsafe { tocolo_v2_free(error) };
         assert_eq!(out, 42);
-        assert_eq!(lexcount_v2_abi_version(), 2);
-        let info_ptr = unsafe { lexcount_v2_counter_info(&c) };
+        assert_eq!(tocolo_v2_abi_version(), 2);
+        let info_ptr = unsafe { tocolo_v2_counter_info(&c) };
         let info: Value =
             serde_json::from_str(unsafe { CStr::from_ptr(info_ptr) }.to_str().unwrap()).unwrap();
-        unsafe { lexcount_v2_free(info_ptr) };
+        unsafe { tocolo_v2_free(info_ptr) };
         assert_eq!(info["model"], "gpt-4o");
         assert_eq!(info["quality"], "exact");
         assert_eq!(info["method"], "o200k_base");
@@ -1657,7 +1657,7 @@ mod tests {
         let take_err = |ptr: *mut c_char| -> String {
             assert!(!ptr.is_null());
             let s = unsafe { CStr::from_ptr(ptr) }.to_str().unwrap().to_owned();
-            unsafe { lexcount_v2_free(ptr) };
+            unsafe { tocolo_v2_free(ptr) };
             s
         };
         let take_json = |ptr: *mut c_char| -> Value {
@@ -1668,82 +1668,81 @@ mod tests {
         // 1. NULL pointer guards across entry points.
         let mut handle: *mut Counter = ptr::null_mut();
         let gpt = CString::new("gpt-4o").unwrap();
-        let err = take_err(unsafe { lexcount_v2_open(ptr::null(), ptr::null(), 0, &mut handle) });
+        let err = take_err(unsafe { tocolo_v2_open(ptr::null(), ptr::null(), 0, &mut handle) });
         assert!(err.contains("null"));
         assert!(handle.is_null());
         let err =
-            take_err(unsafe { lexcount_v2_open(gpt.as_ptr(), ptr::null(), 0, ptr::null_mut()) });
+            take_err(unsafe { tocolo_v2_open(gpt.as_ptr(), ptr::null(), 0, ptr::null_mut()) });
         assert!(!err.is_empty());
 
         let mut out_tok = 0u64;
         let err = take_err(unsafe {
-            lexcount_v2_text_tokens(ptr::null(), b"hi".as_ptr(), 2, &mut out_tok)
+            tocolo_v2_text_tokens(ptr::null(), b"hi".as_ptr(), 2, &mut out_tok)
         });
         assert!(err.contains("closed"));
-        let res =
-            take_json(unsafe { lexcount_v2_media(ptr::null(), b"x".as_ptr(), 1, ptr::null()) });
+        let res = take_json(unsafe { tocolo_v2_media(ptr::null(), b"x".as_ptr(), 1, ptr::null()) });
         assert!(res["error"].is_string());
 
-        // 2. Corrupt SHA-256 bytes rejected by lexcount_v2_open_artifact.
+        // 2. Corrupt SHA-256 bytes rejected by tocolo_v2_open_artifact.
         let qwen = CString::new("Qwen/Qwen3-8B").unwrap();
         let err = take_err(unsafe {
-            lexcount_v2_open_artifact(qwen.as_ptr(), b"corrupt".as_ptr(), 7, 1, &mut handle)
+            tocolo_v2_open_artifact(qwen.as_ptr(), b"corrupt".as_ptr(), 7, 1, &mut handle)
         });
         assert!(!err.is_empty());
         assert!(handle.is_null());
 
         // 3. Open valid counter, test compare mutual-exclusion, pool_compare cache rejection, and stream lifecycle.
-        let ok = unsafe { lexcount_v2_open(gpt.as_ptr(), ptr::null(), 1, &mut handle) };
+        let ok = unsafe { tocolo_v2_open(gpt.as_ptr(), ptr::null(), 1, &mut handle) };
         assert!(ok.is_null());
         assert!(!handle.is_null());
 
         let bad_cmp =
             CString::new(r#"{"models":["gpt-4o"],"text":"a","request":{"messages":[]}}"#).unwrap();
-        let res = take_json(unsafe { lexcount_v2_compare(bad_cmp.as_ptr()) });
+        let res = take_json(unsafe { tocolo_v2_compare(bad_cmp.as_ptr()) });
         assert!(res["error"].as_str().unwrap().contains("exactly one"));
 
         let tmp = tempfile::tempdir().unwrap();
         let cache_c = CString::new(tmp.path().to_str().unwrap()).unwrap();
         let mut pool: *mut crate::CounterPool = ptr::null_mut();
-        assert!(unsafe { lexcount_v2_pool_new(cache_c.as_ptr(), &mut pool) }.is_null());
+        assert!(unsafe { tocolo_v2_pool_new(cache_c.as_ptr(), &mut pool) }.is_null());
         let bad_pool_cmp =
             CString::new(r#"{"models":["gpt-4o"],"text":"hi","cache":"/tmp"}"#).unwrap();
-        let res = take_json(unsafe { lexcount_v2_pool_compare(pool, bad_pool_cmp.as_ptr()) });
+        let res = take_json(unsafe { tocolo_v2_pool_compare(pool, bad_pool_cmp.as_ptr()) });
         assert!(res["error"].as_str().unwrap().contains("omit `cache`"));
-        unsafe { lexcount_v2_pool_close(pool) };
+        unsafe { tocolo_v2_pool_close(pool) };
 
         let mut stream: *mut FfiStream = ptr::null_mut();
-        assert!(unsafe { lexcount_v2_stream_new(handle, &mut stream) }.is_null());
+        assert!(unsafe { tocolo_v2_stream_new(handle, &mut stream) }.is_null());
         let rocket = "🚀".as_bytes();
         assert!(
-            unsafe { lexcount_v2_stream_push_bytes(stream, rocket.as_ptr(), 2, &mut out_tok) }
+            unsafe { tocolo_v2_stream_push_bytes(stream, rocket.as_ptr(), 2, &mut out_tok) }
                 .is_null()
         );
         // Pushing str while partial UTF-8 is buffered must fail cleanly.
         let err =
-            take_err(unsafe { lexcount_v2_stream_push(stream, b"x".as_ptr(), 1, &mut out_tok) });
+            take_err(unsafe { tocolo_v2_stream_push(stream, b"x".as_ptr(), 1, &mut out_tok) });
         assert!(!err.is_empty());
         // Completing the rocket succeeds, finish succeeds, double finish & post-finish push fail, reset recovers.
         assert!(
-            unsafe { lexcount_v2_stream_push_bytes(stream, rocket[2..].as_ptr(), 2, &mut out_tok) }
+            unsafe { tocolo_v2_stream_push_bytes(stream, rocket[2..].as_ptr(), 2, &mut out_tok) }
                 .is_null()
         );
-        let fin = take_json(unsafe { lexcount_v2_stream_finish(stream) });
+        let fin = take_json(unsafe { tocolo_v2_stream_finish(stream) });
         assert!(fin["tokens"].as_u64().unwrap() > 0);
-        let fin2 = take_json(unsafe { lexcount_v2_stream_finish(stream) });
+        let fin2 = take_json(unsafe { tocolo_v2_stream_finish(stream) });
         assert!(fin2["error"].as_str().unwrap().contains("finished"));
         let err =
-            take_err(unsafe { lexcount_v2_stream_push(stream, b"a".as_ptr(), 1, &mut out_tok) });
+            take_err(unsafe { tocolo_v2_stream_push(stream, b"a".as_ptr(), 1, &mut out_tok) });
         assert!(err.contains("finished"));
-        assert!(unsafe { lexcount_v2_stream_reset(stream) }.is_null());
+        assert!(unsafe { tocolo_v2_stream_reset(stream) }.is_null());
         assert!(
-            unsafe { lexcount_v2_stream_push(stream, b"hello world".as_ptr(), 11, &mut out_tok) }
+            unsafe { tocolo_v2_stream_push(stream, b"hello world".as_ptr(), 11, &mut out_tok) }
                 .is_null()
         );
         assert_eq!(out_tok, 2);
         unsafe {
-            lexcount_v2_stream_close(stream);
-            lexcount_v2_close(handle);
+            tocolo_v2_stream_close(stream);
+            tocolo_v2_close(handle);
         }
     }
 
@@ -1755,61 +1754,52 @@ mod tests {
         let text = "Hello world! Café 日本語 🚀\nSecond line here.";
         let raw = text.as_bytes();
 
-        // 1. lexcount_v2_fits & lexcount_v2_truncate_byte_len
+        // 1. tocolo_v2_fits & tocolo_v2_truncate_byte_len
         let mut fits_val = 99u8;
         assert!(
-            unsafe { lexcount_v2_fits(&c, raw.as_ptr(), raw.len(), 100, &mut fits_val) }.is_null()
+            unsafe { tocolo_v2_fits(&c, raw.as_ptr(), raw.len(), 100, &mut fits_val) }.is_null()
         );
         assert_eq!(fits_val, 1);
-        assert!(
-            unsafe { lexcount_v2_fits(&c, raw.as_ptr(), raw.len(), 2, &mut fits_val) }.is_null()
-        );
+        assert!(unsafe { tocolo_v2_fits(&c, raw.as_ptr(), raw.len(), 2, &mut fits_val) }.is_null());
         assert_eq!(fits_val, 0);
 
         let mut byte_len = 0usize;
         assert!(
-            unsafe { lexcount_v2_truncate_byte_len(&c, raw.as_ptr(), raw.len(), 3, &mut byte_len) }
+            unsafe { tocolo_v2_truncate_byte_len(&c, raw.as_ptr(), raw.len(), 3, &mut byte_len) }
                 .is_null()
         );
         assert_eq!(&text[..byte_len], c.truncate(text, 3).unwrap());
 
-        // 2. lexcount_v2_text_tokens_with_special
+        // 2. tocolo_v2_text_tokens_with_special
         let sp = "hi <|endoftext|> bye";
         let mut t_def = 0u64;
         let mut t_ord = 0u64;
         let mut t_all = 0u64;
         assert!(
-            unsafe {
-                lexcount_v2_text_tokens_with_special(&c, sp.as_ptr(), sp.len(), 0, &mut t_def)
-            }
-            .is_null()
+            unsafe { tocolo_v2_text_tokens_with_special(&c, sp.as_ptr(), sp.len(), 0, &mut t_def) }
+                .is_null()
         );
         assert!(
-            unsafe {
-                lexcount_v2_text_tokens_with_special(&c, sp.as_ptr(), sp.len(), 1, &mut t_ord)
-            }
-            .is_null()
+            unsafe { tocolo_v2_text_tokens_with_special(&c, sp.as_ptr(), sp.len(), 1, &mut t_ord) }
+                .is_null()
         );
         assert!(
-            unsafe {
-                lexcount_v2_text_tokens_with_special(&c, sp.as_ptr(), sp.len(), 2, &mut t_all)
-            }
-            .is_null()
+            unsafe { tocolo_v2_text_tokens_with_special(&c, sp.as_ptr(), sp.len(), 2, &mut t_all) }
+                .is_null()
         );
         assert_eq!(t_def, t_ord);
         assert!(t_all < t_ord);
-        let bad_mode = unsafe {
-            lexcount_v2_text_tokens_with_special(&c, sp.as_ptr(), sp.len(), 9, &mut t_all)
-        };
+        let bad_mode =
+            unsafe { tocolo_v2_text_tokens_with_special(&c, sp.as_ptr(), sp.len(), 9, &mut t_all) };
         assert!(!bad_mode.is_null());
-        unsafe { lexcount_v2_free(bad_mode) };
+        unsafe { tocolo_v2_free(bad_mode) };
 
-        // 3. lexcount_v2_token_spans + lexcount_v2_free_u64_array
+        // 3. tocolo_v2_token_spans + tocolo_v2_free_u64_array
         let mut pairs: *mut u64 = ptr::null_mut();
         let mut span_cnt = 0usize;
         assert!(
             unsafe {
-                lexcount_v2_token_spans(&c, raw.as_ptr(), raw.len(), &mut pairs, &mut span_cnt)
+                tocolo_v2_token_spans(&c, raw.as_ptr(), raw.len(), &mut pairs, &mut span_cnt)
             }
             .is_null()
         );
@@ -1820,22 +1810,22 @@ mod tests {
             assert_eq!(slice[i * 2] as usize, r.start);
             assert_eq!(slice[i * 2 + 1] as usize, r.end);
         }
-        unsafe { lexcount_v2_free_u64_array(pairs) };
+        unsafe { tocolo_v2_free_u64_array(pairs) };
 
         // Empty input returns NULL array pointer and 0 count; free(NULL) is a safe no-op.
         assert!(
-            unsafe { lexcount_v2_token_spans(&c, ptr::null(), 0, &mut pairs, &mut span_cnt) }
+            unsafe { tocolo_v2_token_spans(&c, ptr::null(), 0, &mut pairs, &mut span_cnt) }
                 .is_null()
         );
         assert!(pairs.is_null() && span_cnt == 0);
-        unsafe { lexcount_v2_free_u64_array(ptr::null_mut()) };
+        unsafe { tocolo_v2_free_u64_array(ptr::null_mut()) };
 
-        // 4. lexcount_v2_chunks_ends & lexcount_v2_chunk_with_meta
+        // 4. tocolo_v2_chunks_ends & tocolo_v2_chunk_with_meta
         let mut ends: *mut u64 = ptr::null_mut();
         let mut end_cnt = 0usize;
         assert!(
             unsafe {
-                lexcount_v2_chunks_ends(&c, raw.as_ptr(), raw.len(), 4, &mut ends, &mut end_cnt)
+                tocolo_v2_chunks_ends(&c, raw.as_ptr(), raw.len(), 4, &mut ends, &mut end_cnt)
             }
             .is_null()
         );
@@ -1847,13 +1837,13 @@ mod tests {
             assert_eq!(&text[prev..e as usize], expected_chunks[i]);
             prev = e as usize;
         }
-        unsafe { lexcount_v2_free_u64_array(ends) };
+        unsafe { tocolo_v2_free_u64_array(ends) };
 
         let mut triples: *mut u64 = ptr::null_mut();
         let mut meta_cnt = 0usize;
         assert!(
             unsafe {
-                lexcount_v2_chunk_with_meta(
+                tocolo_v2_chunk_with_meta(
                     &c,
                     raw.as_ptr(),
                     raw.len(),
@@ -1883,45 +1873,45 @@ mod tests {
             assert_eq!(tri_slice[i * 3 + 1] as usize, ch.end_byte);
             assert_eq!(tri_slice[i * 3 + 2], ch.tokens);
         }
-        unsafe { lexcount_v2_free_u64_array(triples) };
+        unsafe { tocolo_v2_free_u64_array(triples) };
 
-        // 5. lexcount_v2_stream_counters (O(1) non-flushing)
+        // 5. tocolo_v2_stream_counters (O(1) non-flushing)
         let mut stream: *mut FfiStream = ptr::null_mut();
-        assert!(unsafe { lexcount_v2_stream_new(&c, &mut stream) }.is_null());
-        assert!(unsafe { lexcount_v2_stream_feed(stream, b"hello".as_ptr(), 5) }.is_null());
-        assert!(unsafe { lexcount_v2_stream_feed(stream, b" world".as_ptr(), 6) }.is_null());
+        assert!(unsafe { tocolo_v2_stream_new(&c, &mut stream) }.is_null());
+        assert!(unsafe { tocolo_v2_stream_feed(stream, b"hello".as_ptr(), 5) }.is_null());
+        assert!(unsafe { tocolo_v2_stream_feed(stream, b" world".as_ptr(), 6) }.is_null());
         let mut tb = 0u64;
         let mut cc = 0u64;
-        assert!(unsafe { lexcount_v2_stream_counters(stream, &mut tb, &mut cc) }.is_null());
+        assert!(unsafe { tocolo_v2_stream_counters(stream, &mut tb, &mut cc) }.is_null());
         assert_eq!((tb, cc), (11, 2));
         // Both null rejected cleanly.
         let both_null =
-            unsafe { lexcount_v2_stream_counters(stream, ptr::null_mut(), ptr::null_mut()) };
+            unsafe { tocolo_v2_stream_counters(stream, ptr::null_mut(), ptr::null_mut()) };
         assert!(!both_null.is_null());
-        unsafe { lexcount_v2_free(both_null) };
-        unsafe { lexcount_v2_stream_close(stream) };
+        unsafe { tocolo_v2_free(both_null) };
+        unsafe { tocolo_v2_stream_close(stream) };
 
-        // 6. lexcount_v2_compare_text & lexcount_v2_pool_compare_text
+        // 6. tocolo_v2_compare_text & tocolo_v2_pool_compare_text
         let opts =
             CString::new(r#"{"models":["gpt-4o","claude-opus-5-5"],"sort_by_cost":true}"#).unwrap();
-        let res_ptr = unsafe { lexcount_v2_compare_text(raw.as_ptr(), raw.len(), opts.as_ptr()) };
+        let res_ptr = unsafe { tocolo_v2_compare_text(raw.as_ptr(), raw.len(), opts.as_ptr()) };
         assert!(!res_ptr.is_null());
         let res_val: Value =
             serde_json::from_str(unsafe { CStr::from_ptr(res_ptr) }.to_str().unwrap()).unwrap();
-        unsafe { lexcount_v2_free(res_ptr) };
+        unsafe { tocolo_v2_free(res_ptr) };
         assert_eq!(res_val.as_array().unwrap().len(), 2);
 
         let tmp = tempfile::tempdir().unwrap();
         let cache_c = CString::new(tmp.path().to_str().unwrap()).unwrap();
         let mut pool: *mut crate::CounterPool = ptr::null_mut();
-        assert!(unsafe { lexcount_v2_pool_new(cache_c.as_ptr(), &mut pool) }.is_null());
+        assert!(unsafe { tocolo_v2_pool_new(cache_c.as_ptr(), &mut pool) }.is_null());
         let pool_ptr =
-            unsafe { lexcount_v2_pool_compare_text(pool, raw.as_ptr(), raw.len(), opts.as_ptr()) };
+            unsafe { tocolo_v2_pool_compare_text(pool, raw.as_ptr(), raw.len(), opts.as_ptr()) };
         assert!(!pool_ptr.is_null());
         let pool_val: Value =
             serde_json::from_str(unsafe { CStr::from_ptr(pool_ptr) }.to_str().unwrap()).unwrap();
-        unsafe { lexcount_v2_free(pool_ptr) };
+        unsafe { tocolo_v2_free(pool_ptr) };
         assert_eq!(pool_val, res_val);
-        unsafe { lexcount_v2_pool_close(pool) };
+        unsafe { tocolo_v2_pool_close(pool) };
     }
 }

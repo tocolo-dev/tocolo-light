@@ -5,7 +5,7 @@ import hashlib
 import json
 
 import yaml
-from lexcount import Counter
+from tocolo import Counter
 from common import FIXTURES, ROOT, read, require, sha
 
 
@@ -164,7 +164,7 @@ def gateway_text(path):
 
 
 def replay_usage(cache, refs):
-    from lexcount import CounterPool
+    from tocolo import CounterPool
 
     records = []
     seen = set()

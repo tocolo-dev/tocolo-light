@@ -1,7 +1,7 @@
 //! Deterministic adversarial mutation & property-based tests for binary parsers,
 //! UTF-8 token slicers, streaming counters, and conversation trimming.
 #![cfg(feature = "media")]
-use lexcount::{
+use tocolo::{
     AudioDirection, ChunkBoundary, ChunkOptions, ContentPart, Counter, CustomFormat, Detail,
     Message, ModelLimits, Options, Request, Role, SampleOptions, ToolCall, TrimOptions,
     TrimStrategy,
@@ -342,10 +342,10 @@ fn batch_request_counting_and_trimming_match_serial() {
     .into_iter()
     .map(|id| Counter::new(id, Options::default()).unwrap())
     .collect();
-    let ranked = lexcount::compare_request(
+    let ranked = tocolo::compare_request(
         &counters,
         &requests[0],
-        lexcount::CompareOptions {
+        tocolo::CompareOptions {
             output_tokens: 200,
             sort_by_cost: true,
             only_fitting: true,
@@ -1037,10 +1037,10 @@ fn property_estimate_sampled_and_check_context_invariants() {
 }
 
 #[test]
-#[ignore = "requires pinned tokenizers in LEXCOUNT_TEST_CACHE"]
+#[ignore = "requires pinned tokenizers in TOCOLO_TEST_CACHE"]
 fn property_stream_and_parallel_invariants_across_cached_engines() {
-    let cache = std::env::var_os("LEXCOUNT_TEST_CACHE")
-        .expect("set LEXCOUNT_TEST_CACHE to run cached engine property tests");
+    let cache = std::env::var_os("TOCOLO_TEST_CACHE")
+        .expect("set TOCOLO_TEST_CACHE to run cached engine property tests");
     let cache_path = std::path::PathBuf::from(&cache);
     let mut rng = Rng::new(0xcac4_e000_1234_9999);
     let lines = [

@@ -6,7 +6,7 @@ import tempfile
 from collections import defaultdict
 from pathlib import Path
 
-from lexcount import Counter, CounterPool, artifacts, model_info, models
+from tocolo import Counter, CounterPool, artifacts, model_info, models
 from common import (
     ROOT,
     BUDGET_MODELS,

@@ -1,4 +1,4 @@
-use lexcount::{BatchOrder, BatchPlanner, Counter, ModelLimits, Options};
+use tocolo::{BatchOrder, BatchPlanner, Counter, ModelLimits, Options};
 
 #[test]
 fn bounds_are_independent_and_unknown_is_preserved() {
@@ -59,7 +59,7 @@ fn plan_stably_preserves_indices_and_capacity() {
 fn text_shaping_preserves_bytes_and_budgets() {
     let counter = Counter::new("openai/gpt-4o", Options::default()).unwrap();
     assert_eq!(counter.model().id, "gpt-4o");
-    assert!(lexcount::model("anthropic/gpt-4o").is_none());
+    assert!(tocolo::model("anthropic/gpt-4o").is_none());
     let text = "中文🧪\n\0 cafe\u{301}longlong e e".repeat(20);
     let chunks = counter.chunks(&text, 7).unwrap();
     assert!(
@@ -78,10 +78,10 @@ fn text_shaping_preserves_bytes_and_budgets() {
     let chunks = counter
         .chunk_with(
             doc,
-            lexcount::ChunkOptions {
+            tocolo::ChunkOptions {
                 max_tokens: 14,
                 overlap_tokens: 3,
-                boundary: lexcount::ChunkBoundary::Paragraph,
+                boundary: tocolo::ChunkBoundary::Paragraph,
             },
         )
         .unwrap();
@@ -146,17 +146,17 @@ fn concurrent_counters_and_shaping_invariants() {
     let gpt = &counters[0];
     let corpus = "Alpha beta gamma. Delta epsilon zeta!\n\nEta theta iota?\nKappa lambda mu nu xi omicron pi rho sigma tau.";
     for boundary in [
-        lexcount::ChunkBoundary::Token,
-        lexcount::ChunkBoundary::Line,
-        lexcount::ChunkBoundary::Paragraph,
-        lexcount::ChunkBoundary::Sentence,
+        tocolo::ChunkBoundary::Token,
+        tocolo::ChunkBoundary::Line,
+        tocolo::ChunkBoundary::Paragraph,
+        tocolo::ChunkBoundary::Sentence,
     ] {
         for max_tokens in [4u64, 8, 16] {
             for overlap_tokens in [0u64, 2] {
                 let chunks = gpt
                     .chunk_with(
                         corpus,
-                        lexcount::ChunkOptions {
+                        tocolo::ChunkOptions {
                             max_tokens,
                             overlap_tokens,
                             boundary,
@@ -182,7 +182,7 @@ fn concurrent_counters_and_shaping_invariants() {
 #[test]
 #[ignore = "requires provisioned Qwen3 and DashScope tokenizers"]
 fn prefix_hints_respect_normalization_and_registered_markers() {
-    let cache = std::env::var("LEXCOUNT_TEST_CACHE").unwrap();
+    let cache = std::env::var("TOCOLO_TEST_CACHE").unwrap();
     let opts = Options {
         cache: Some(std::path::Path::new(&cache)),
         exact_text: false,
@@ -262,7 +262,7 @@ fn prefix_hints_respect_normalization_and_registered_markers() {
 #[test]
 #[ignore = "requires pinned Gemma 4, Ergo, and Gemini SentencePiece tokenizers"]
 fn metaspace_and_spm_token_spans_match_counts_and_chunk_with() {
-    let cache = std::env::var("LEXCOUNT_TEST_CACHE").unwrap();
+    let cache = std::env::var("TOCOLO_TEST_CACHE").unwrap();
     let opts = Options {
         cache: Some(std::path::Path::new(&cache)),
         exact_text: false,
@@ -305,10 +305,10 @@ fn metaspace_and_spm_token_spans_match_counts_and_chunk_with() {
         let chunks = c
             .chunk_with(
                 &long_doc,
-                lexcount::ChunkOptions {
+                tocolo::ChunkOptions {
                     max_tokens: 64,
                     overlap_tokens: 8,
-                    boundary: lexcount::ChunkBoundary::Line,
+                    boundary: tocolo::ChunkBoundary::Line,
                 },
             )
             .unwrap();
@@ -326,9 +326,9 @@ fn metaspace_and_spm_token_spans_match_counts_and_chunk_with() {
 
 #[cfg(feature = "parallel")]
 #[test]
-#[ignore = "requires pinned tokenizers in LEXCOUNT_TEST_CACHE"]
+#[ignore = "requires pinned tokenizers in TOCOLO_TEST_CACHE"]
 fn large_doc_parallel_matches_serial_across_all_engines() {
-    let cache = std::env::var("LEXCOUNT_TEST_CACHE").unwrap();
+    let cache = std::env::var("TOCOLO_TEST_CACHE").unwrap();
     let opts = Options {
         cache: Some(std::path::Path::new(&cache)),
         exact_text: false,
@@ -400,7 +400,7 @@ fn large_doc_parallel_matches_serial_across_all_engines() {
 
 #[test]
 fn special_tokens_anthropic_cache_control_and_fast_estimators() {
-    use lexcount::{AnthropicMessages, Quality, SampleOptions, SpecialTokens};
+    use tocolo::{AnthropicMessages, Quality, SampleOptions, SpecialTokens};
 
     // 1. SpecialTokens on OpenAI o200k_base: Default/OrdinaryOnly splits `<|endoftext|>`, AllowAll counts 1.
     let gpt = Counter::new("gpt-4o", Options::default()).unwrap();
@@ -486,7 +486,7 @@ The quick brown fox jumps over the lazy dog while benchmarking tokenization thro
         .check_context_sampled(
             &large,
             0,
-            Some(lexcount::ModelLimits {
+            Some(tocolo::ModelLimits {
                 context_window: Some(large.len() as u64 + 10_000),
                 ..Default::default()
             }),
@@ -502,7 +502,7 @@ The quick brown fox jumps over the lazy dog while benchmarking tokenization thro
         .check_context_sampled(
             &large,
             0,
-            Some(lexcount::ModelLimits {
+            Some(tocolo::ModelLimits {
                 context_window: Some(exact + 100_000),
                 ..Default::default()
             }),
@@ -519,7 +519,7 @@ The quick brown fox jumps over the lazy dog while benchmarking tokenization thro
         .check_context_sampled_provisional(
             &large,
             0,
-            Some(lexcount::ModelLimits {
+            Some(tocolo::ModelLimits {
                 context_window: Some(exact + 100_000),
                 ..Default::default()
             }),
@@ -534,7 +534,7 @@ The quick brown fox jumps over the lazy dog while benchmarking tokenization thro
         .check_context_sampled_provisional(
             &large,
             0,
-            Some(lexcount::ModelLimits {
+            Some(tocolo::ModelLimits {
                 context_window: Some(exact.saturating_sub(100_000)),
                 ..Default::default()
             }),
@@ -549,7 +549,7 @@ The quick brown fox jumps over the lazy dog while benchmarking tokenization thro
         .check_context_sampled(
             &large,
             0,
-            Some(lexcount::ModelLimits {
+            Some(tocolo::ModelLimits {
                 context_window: Some(exact),
                 ..Default::default()
             }),
@@ -617,13 +617,13 @@ The quick brown fox jumps over the lazy dog while benchmarking tokenization thro
     std::fs::write(&bad_file, vec![0xFFu8; 256 * 1024]).unwrap();
     assert!(matches!(
         gpt.estimate_file_sampled(&bad_file, SampleOptions::default()),
-        Err(lexcount::Error::Invalid(_))
+        Err(tocolo::Error::Invalid(_))
     ));
 }
 
 #[test]
 fn stream_chunk_sampling_and_qwenvl32_bounds() {
-    use lexcount::{ChunkBoundary, ChunkOptions, Detail, ModelLimits, SampleOptions};
+    use tocolo::{ChunkBoundary, ChunkOptions, Detail, ModelLimits, SampleOptions};
 
     // 1. StreamCounter exactness across flush boundaries on gpt-4o (\n\n) and Claude (multi-line).
     let gpt = Counter::new("gpt-4o", Options::default()).unwrap();
@@ -691,7 +691,7 @@ fn stream_chunk_sampling_and_qwenvl32_bounds() {
                 ..Default::default()
             }
         ),
-        Err(lexcount::Error::Invalid(_))
+        Err(tocolo::Error::Invalid(_))
     ));
     assert!(matches!(
         gpt.estimate_sampled(
@@ -701,7 +701,7 @@ fn stream_chunk_sampling_and_qwenvl32_bounds() {
                 ..Default::default()
             }
         ),
-        Err(lexcount::Error::Invalid(_))
+        Err(tocolo::Error::Invalid(_))
     ));
 
     // 4. QwenVl32 huge dimensions never overflow u64, bound valid 200:1 strips, and reject >200:1.
@@ -716,15 +716,15 @@ fn stream_chunk_sampling_and_qwenvl32_bounds() {
     assert!(qwen35.image(200_000, 1_000, Detail::Auto).unwrap().tokens <= 16_386);
     assert!(matches!(
         qwen35.image(1_000_000, 1, Detail::Auto),
-        Err(lexcount::Error::Invalid(_))
+        Err(tocolo::Error::Invalid(_))
     ));
     assert!(matches!(
         qwen35.image(u32::MAX, 1, Detail::Auto),
-        Err(lexcount::Error::Invalid(_))
+        Err(tocolo::Error::Invalid(_))
     ));
 
     // 5. Optional cached checks: Command-A GPT-2 parallel parity and WordPiece sparse gate.
-    if let Ok(cache) = std::env::var("LEXCOUNT_TEST_CACHE") {
+    if let Ok(cache) = std::env::var("TOCOLO_TEST_CACHE") {
         let copts = Options {
             cache: Some(std::path::Path::new(&cache)),
             exact_text: true,
@@ -755,7 +755,7 @@ fn stream_chunk_sampling_and_qwenvl32_bounds() {
 
 #[test]
 fn streaming_pool_sampling_and_catalog_invariants() {
-    use lexcount::{Counter, CounterPool, ModelLimits, Options, SampleOptions};
+    use tocolo::{Counter, CounterPool, ModelLimits, Options, SampleOptions};
 
     // 1. StreamCounter: push_bytes across split UTF-8 bytes, reset, snapshot, estimate_cost_with_input.
     let gpt = Counter::new("gpt-4o", Options::default()).unwrap();
@@ -843,28 +843,23 @@ fn streaming_pool_sampling_and_catalog_invariants() {
     pool.clear();
 
     // 6. Catalog Wave B2 metadata fixes.
+    assert!(tocolo::model("gpt-4o-2024-08-06").unwrap().vision.is_some());
+    assert!(tocolo::model("gpt-4o-2024-08-06").unwrap().pdf.is_some());
+    assert!(tocolo::model("gpt-5.6").unwrap().vision.is_some());
+    assert!(tocolo::model("o4-mini").unwrap().limits.is_some());
     assert!(
-        lexcount::model("gpt-4o-2024-08-06")
-            .unwrap()
-            .vision
-            .is_some()
-    );
-    assert!(lexcount::model("gpt-4o-2024-08-06").unwrap().pdf.is_some());
-    assert!(lexcount::model("gpt-5.6").unwrap().vision.is_some());
-    assert!(lexcount::model("o4-mini").unwrap().limits.is_some());
-    assert!(
-        lexcount::model("mistralai/mistral-large-4-0")
+        tocolo::model("mistralai/mistral-large-4-0")
             .unwrap()
             .vision
             .is_some()
     );
     assert!(
-        lexcount::model("gemini-flash-latest")
+        tocolo::model("gemini-flash-latest")
             .unwrap()
             .audio
             .is_some()
     );
-    let tts_limits = lexcount::model("gemini-2.5-flash-preview-tts")
+    let tts_limits = tocolo::model("gemini-2.5-flash-preview-tts")
         .unwrap()
         .limits
         .unwrap();
@@ -894,7 +889,7 @@ fn core_engine_normalizer_and_chunking_invariants() {
     }"###;
     let wp = Counter::from_tokenizer_bytes(
         "wp-sigma",
-        lexcount::CustomFormat::HuggingFaceJson,
+        tocolo::CustomFormat::HuggingFaceJson,
         wp_json.as_bytes(),
     )
     .unwrap();
@@ -910,7 +905,7 @@ fn core_engine_normalizer_and_chunking_invariants() {
     let tiktoken_blank = b"\naGVsbG8= 0\n\nIHdvcmxk 1\n\n";
     let custom_tik = Counter::from_tokenizer_bytes(
         "blank-lines",
-        lexcount::CustomFormat::Tiktoken {
+        tocolo::CustomFormat::Tiktoken {
             pattern: r"\s*\S+".into(),
         },
         tiktoken_blank,
@@ -934,13 +929,13 @@ fn core_engine_normalizer_and_chunking_invariants() {
     }"#;
     let tekken = Counter::from_tokenizer_bytes(
         "tekken-special",
-        lexcount::CustomFormat::Tekken,
+        tocolo::CustomFormat::Tekken,
         tekken_json.as_bytes(),
     )
     .unwrap();
     assert_eq!(
         tekken
-            .text_tokens_with_special("hello[INST] world", lexcount::SpecialTokens::AllowAll)
+            .text_tokens_with_special("hello[INST] world", tocolo::SpecialTokens::AllowAll)
             .unwrap(),
         3
     );
@@ -965,7 +960,7 @@ fn core_engine_normalizer_and_chunking_invariants() {
     }"#;
     let uni = Counter::from_tokenizer_bytes(
         "uni-del",
-        lexcount::CustomFormat::HuggingFaceJson,
+        tocolo::CustomFormat::HuggingFaceJson,
         uni_json.as_bytes(),
     )
     .unwrap();
@@ -992,7 +987,7 @@ fn core_engine_normalizer_and_chunking_invariants() {
     }"#;
     let ms = Counter::from_tokenizer_bytes(
         "ms-strip",
-        lexcount::CustomFormat::HuggingFaceJson,
+        tocolo::CustomFormat::HuggingFaceJson,
         ms_strip.as_bytes(),
     )
     .unwrap();
@@ -1006,7 +1001,7 @@ fn core_engine_normalizer_and_chunking_invariants() {
     assert!(
         gpt.estimate_sampled(
             "hello world",
-            lexcount::SampleOptions {
+            tocolo::SampleOptions {
                 max_strata: 0,
                 ..Default::default()
             }
@@ -1016,7 +1011,7 @@ fn core_engine_normalizer_and_chunking_invariants() {
     assert!(
         gpt.estimate_sampled(
             "hello world",
-            lexcount::SampleOptions {
+            tocolo::SampleOptions {
                 min_strata: 32,
                 max_strata: 16,
                 ..Default::default()
@@ -1035,7 +1030,7 @@ fn core_engine_normalizer_and_chunking_invariants() {
     let est = gpt
         .estimate_sampled(
             &hetero,
-            lexcount::SampleOptions {
+            tocolo::SampleOptions {
                 max_sample_fraction: 1.0,
                 max_relative_error: 0.0001,
                 min_strata: 4,
@@ -1055,10 +1050,10 @@ fn core_engine_normalizer_and_chunking_invariants() {
     let crlf_chunks = gpt
         .chunk_with(
             crlf_text,
-            lexcount::ChunkOptions {
+            tocolo::ChunkOptions {
                 max_tokens: 10,
                 overlap_tokens: 0,
-                boundary: lexcount::ChunkBoundary::Paragraph,
+                boundary: tocolo::ChunkBoundary::Paragraph,
             },
         )
         .unwrap();
@@ -1069,28 +1064,28 @@ fn core_engine_normalizer_and_chunking_invariants() {
     );
 
     // 7. compare_text propagates Error::Invalid on invalid caller PriceSheet (batch_discount_bps > 10000).
-    let bad_sheet = lexcount::PriceSheet::from_json(
+    let bad_sheet = tocolo::PriceSheet::from_json(
         r#"{"source":"bad","models":{"gpt-4o":{"input":2500000,"output":10000000,"batch_discount_bps":20000}}}"#,
     )
     .unwrap();
-    let err = lexcount::compare_text(
+    let err = tocolo::compare_text(
         std::slice::from_ref(&gpt),
         "hello world",
-        lexcount::CompareOptions {
+        tocolo::CompareOptions {
             batch_pricing: true,
             price_sheet: Some(&bad_sheet),
             ..Default::default()
         },
     );
     assert!(
-        matches!(err, Err(lexcount::Error::Invalid(_))),
+        matches!(err, Err(tocolo::Error::Invalid(_))),
         "expected Invalid error propagation, got {err:?}"
     );
 }
 
 #[test]
 fn stream_media_custom_and_calibration_coverage() {
-    use lexcount::{Calibration, CustomFormat, Detail, Quality};
+    use tocolo::{Calibration, CustomFormat, Detail, Quality};
 
     let gpt = Counter::new("gpt-4o", Options::default()).unwrap();
     let claude = Counter::new("claude-sonnet-4-6", Options::default()).unwrap();
@@ -1217,7 +1212,7 @@ fn stream_media_custom_and_calibration_coverage() {
 
 #[test]
 fn truncation_and_chunking_preserve_fitting_inputs_on_non_monotonic_tokenizers() {
-    use lexcount::CustomFormat;
+    use tocolo::CustomFormat;
 
     // Synthetic WordPiece matching BERT/BGE non-monotonic behavior:
     // "hello" -> 1 token, "hel" -> ["he", "##l"] = 2 tokens; 101 'a's -> [UNK] = 1 token.
@@ -1323,7 +1318,7 @@ fn truncation_and_chunking_preserve_fitting_inputs_on_non_monotonic_tokenizers()
 #[test]
 #[ignore = "requires the BGE-M3 tokenizer"]
 fn sparse_samples_verify_zero_counts_within_a_bounded_size() {
-    let cache = std::env::var("LEXCOUNT_TEST_CACHE").unwrap();
+    let cache = std::env::var("TOCOLO_TEST_CACHE").unwrap();
     let counter = Counter::new(
         "BAAI/bge-m3",
         Options {
@@ -1353,12 +1348,12 @@ fn sparse_samples_verify_zero_counts_within_a_bounded_size() {
     let big = " ".repeat(1024 * 1024 + 1);
     let sample = counter.estimate_sampled(&big, Default::default()).unwrap();
     assert!(!sample.exact_fallback);
-    assert_eq!(sample.quality, lexcount::Quality::Estimate);
+    assert_eq!(sample.quality, tocolo::Quality::Estimate);
 }
 
 #[test]
 fn sampled_windows_credit_partial_tokens_and_match_file_reads() {
-    use lexcount::SampleOptions;
+    use tocolo::SampleOptions;
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("periodic.txt");
     let gpt = Counter::new("gpt-4o", Options::default()).unwrap();
@@ -1469,11 +1464,11 @@ fn sampled_context_gate_rejects_localized_dense_attachment_and_marks_provisional
         .check_context_sampled(
             &text,
             0,
-            Some(lexcount::ModelLimits {
+            Some(tocolo::ModelLimits {
                 context_window: Some(70_000),
                 ..Default::default()
             }),
-            lexcount::SampleOptions::default(),
+            tocolo::SampleOptions::default(),
         )
         .unwrap();
     assert!(hard.estimate.exact_fallback);
@@ -1487,11 +1482,11 @@ fn sampled_context_gate_rejects_localized_dense_attachment_and_marks_provisional
         .check_context_sampled(
             "hello world",
             0,
-            Some(lexcount::ModelLimits {
+            Some(tocolo::ModelLimits {
                 context_window: Some(100),
                 ..Default::default()
             }),
-            lexcount::SampleOptions::default(),
+            tocolo::SampleOptions::default(),
         )
         .unwrap();
     assert!(claude_check.provisional);
@@ -1500,7 +1495,7 @@ fn sampled_context_gate_rejects_localized_dense_attachment_and_marks_provisional
 
 #[test]
 fn engine_wide_prefix_monotonicity_fits_implies_full_truncate_and_single_chunk() {
-    use lexcount::CustomFormat;
+    use tocolo::CustomFormat;
 
     let mut counters: Vec<(&str, Counter)> = vec![
         (
@@ -1707,7 +1702,7 @@ fn stream_counter_lazy_feed_matches_push_and_avoids_quadratic_unbroken_run() {
     s.feed_bytes(&rocket[2..]).unwrap();
     let live_snap = s.snapshot().unwrap();
     assert_eq!(live_snap.tokens, gpt.text_tokens("hello 🚀").unwrap());
-    assert_eq!(live_snap.unit, lexcount::CountUnit::Tokens);
+    assert_eq!(live_snap.unit, tocolo::CountUnit::Tokens);
     let cost = s.estimate_output_cost(None).unwrap();
     assert!(cost.total_trillionths_usd.parse::<u128>().unwrap() > 0);
     assert_eq!(s.finish().unwrap().tokens, live_snap.tokens);
@@ -1746,7 +1741,7 @@ fn stream_counter_lazy_feed_matches_push_and_avoids_quadratic_unbroken_run() {
 
 #[test]
 fn wave1_and_wave2_budget_treap_prefix_hint_and_added_matcher_regressions() {
-    use lexcount::{
+    use tocolo::{
         BatchOrder, BatchPlanner, ChunkBoundary, ChunkOptions, CustomFormat, ModelLimits,
         SampleOptions,
     };
@@ -1925,7 +1920,7 @@ fn sampled_prefix_subtraction_does_not_claim_a_one_token_margin_on_periodic_digi
     let tmp = tempfile::NamedTempFile::new().unwrap();
     std::fs::write(tmp.path(), &digits).unwrap();
     for window_bytes in [64, 257, 1024] {
-        let options = lexcount::SampleOptions {
+        let options = tocolo::SampleOptions {
             window_bytes,
             min_strata: 16,
             max_strata: 64,
@@ -1973,7 +1968,7 @@ fn long_bpe_pieces_preserve_inputs_that_fit_the_exact_budget() {
 #[test]
 #[ignore = "requires the pinned OpenEmbed tokenizer"]
 fn line_end_normalization_respects_raw_segments_and_budget_boundaries() {
-    let cache = std::env::var("LEXCOUNT_TEST_CACHE").unwrap();
+    let cache = std::env::var("TOCOLO_TEST_CACHE").unwrap();
     let c = Counter::new(
         "UCSC-VLAA/OpenEmbed-0.8B",
         Options {

@@ -51,7 +51,7 @@ export type PricingTier = 'standard' | 'batch' | 'long_context' | 'batch_long_co
 export interface ExchangeRate { numerator: number; denominator: number; source: string }
 export type CurrencyPricing =
   | { kind: "local"; currency: string; prices: PriceSheet }
-  | { kind: "convert_usd"; currency: string; rate: ExchangeRate; prices?: PriceSheet };
+  | { kind: "convert_usd"; currency: string; rate: ExchangeRate; prices?: PriceSheet | null };
 export interface CurrencyCost {
   currency: string;
   source: string;
@@ -75,6 +75,7 @@ export type ChunkBoundary = 'token' | 'line' | 'paragraph' | 'sentence';
 export interface Chunk { text: string; start_byte: number; end_byte: number; tokens: number }
 export type TokenizerFormat = 'hf_json' | 'tokenizer.json' | 'tiktoken' | 'tekken' | 'sentencepiece';
 export interface Batch { items: number[]; tokens: number; cost_trillionths_usd?: string }
+export interface BilledBatch extends Batch { cost_trillionths_usd: string }
 export interface StreamStats { tokens: number; quality: Quality; unit: CountUnit; method: string; total_bytes: number; chunk_count: number }
 export interface RawTextCapability {
   backend: string;
@@ -285,10 +286,11 @@ export class Counter {
   count(request: {op:'trim_requests_batch';requests:Record<string,unknown>[];options:Record<string,unknown>}): TrimResult[];
   checkContext(inputTokens: number, reservedOutput?: number, limits?: Limits | null): ContextCheck;
   currencyCost(usage: Usage, pricing: CurrencyPricing): CurrencyCost;
+  count(request: {op:'currency_cost';usage:Usage;pricing:CurrencyPricing}): CurrencyCost;
   cost(usage: Usage, prices?: PriceSheet | null): CostEstimate;
   planBatch(tokens: Iterable<number>, planner: Planner, order?: Order): Batch[];
-  planBatchWithCosts(tokens: Iterable<number>, costsTrillionths: Iterable<number | string | bigint>, maxCostTrillionths: number | string | bigint, planner: Planner, order?: Order): Batch[];
-  count(request: {op:'plan_batch_with_costs';tokens:number[];costs_trillionths:(number | string)[];max_cost_trillionths:number | string;planner:Planner;order?:Order}): Batch[];
+  planBatchWithCosts(tokens: Iterable<number>, costsTrillionths: Iterable<number | string | bigint>, maxCostTrillionths: number | string | bigint, planner: Planner, order?: Order): BilledBatch[];
+  count(request: {op:'plan_batch_with_costs';tokens:number[];costs_trillionths:(number | string)[];max_cost_trillionths:number | string;planner:Planner;order?:Order}): BilledBatch[];
   imageFile(path:string, detail?: Detail): Count;
   imageBytes(data:Uint8Array, detail?: Detail): Count;
   wavBytes(data:Uint8Array, direction: AudioDirection): Count;

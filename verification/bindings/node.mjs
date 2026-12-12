@@ -3,7 +3,7 @@ import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 const require = createRequire(resolve('package.json'));
-const { Counter } = await import(pathToFileURL(require.resolve('lexcount-native')));
+const { Counter } = await import(pathToFileURL(require.resolve('tocolo-native')));
 const [model, cache, request] = process.argv.slice(2);
 
 function observe(call) {

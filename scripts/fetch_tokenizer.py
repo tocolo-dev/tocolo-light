@@ -111,7 +111,7 @@ def install(model, cache, local=None):
     dest = cache / pin["sha256"]
     if _verify_file(dest, pin["bytes"], pin["sha256"]):
         return dest
-    with tempfile.TemporaryDirectory(dir=cache, prefix=".lexcount-tmp-") as stage_dir:
+    with tempfile.TemporaryDirectory(dir=cache, prefix=".tocolo-tmp-") as stage_dir:
         temp = Path(stage_dir) / "download"
         if local is None:
             if not url:
@@ -197,8 +197,8 @@ if __name__ == "__main__":
     parser.add_argument(
         "--cache",
         type=Path,
-        default=Path(os.environ["LEXCOUNT_CACHE"]) if os.environ.get("LEXCOUNT_CACHE") else None,
-        help="Tokenizer cache directory (defaults to LEXCOUNT_CACHE if set)",
+        default=Path(os.environ["TOCOLO_CACHE"]) if os.environ.get("TOCOLO_CACHE") else None,
+        help="Tokenizer cache directory (defaults to TOCOLO_CACHE if set)",
     )
     parser.add_argument(
         "--file",
@@ -207,7 +207,7 @@ if __name__ == "__main__":
     )
     args = parser.parse_args()
     if args.cache is None:
-        parser.error("--cache DIRECTORY or LEXCOUNT_CACHE is required")
+        parser.error("--cache DIRECTORY or TOCOLO_CACHE is required")
     try:
         print(install(args.model, args.cache, args.file))
     except (ValueError, OSError, subprocess.CalledProcessError) as e:

@@ -1,12 +1,12 @@
 [package]
-name = "lexcount"
+name = "tocolo"
 version = "2.1.0"
 edition = "2024"
 rust-version = "1.91"
 license = "MIT"
 readme = "README.md"
 description = "Offline model-aware text token counting, request budgeting, prompt profiling, and cost estimation"
-documentation = "https://docs.rs/lexcount"
+documentation = "https://docs.rs/tocolo"
 keywords = ["tokenizer", "llm", "tokens", "bpe", "ai"]
 categories = ["text-processing", "algorithms", "development-tools"]
 include = [
@@ -57,7 +57,7 @@ rustdoc-args = ["--cfg", "docsrs"]
 crate-type = ["rlib","cdylib"]
 
 [[bin]]
-name = "lexcount"
+name = "tocolo"
 path = "src/main.rs"
 required-features = ["cli"]
 

@@ -1,4 +1,4 @@
-use lexcount::{BatchOrder, BatchPlanner, Counter, Options, PriceSheet};
+use tocolo::{BatchOrder, BatchPlanner, Counter, Options, PriceSheet};
 
 #[test]
 fn scalar_batch_and_memory_artifact_checks() {
@@ -11,15 +11,15 @@ fn scalar_batch_and_memory_artifact_checks() {
     assert!(!c.fits("a", 0).unwrap());
     assert!(matches!(
         Counter::from_artifact_bytes("Qwen/Qwen3-8B", b"wrong", true),
-        Err(lexcount::Error::Artifact(_))
+        Err(tocolo::Error::Artifact(_))
     ));
 }
 
 #[test]
 #[ignore = "requires the pinned Ergo tokenizer"]
 fn pool_retains_verified_snapshot_and_retries_missing_files() {
-    use lexcount::{CounterPool, Error, artifact};
-    let source = std::path::PathBuf::from(std::env::var_os("LEXCOUNT_TEST_CACHE").unwrap());
+    use tocolo::{CounterPool, Error, artifact};
+    let source = std::path::PathBuf::from(std::env::var_os("TOCOLO_TEST_CACHE").unwrap());
     let dir = tempfile::tempdir().unwrap();
     let pool = CounterPool::new(dir.path());
     assert!(pool.open("Amazon-FMR/Ergo", true).is_err());
@@ -51,20 +51,20 @@ fn pool_retains_verified_snapshot_and_retries_missing_files() {
 #[test]
 fn streaming_aliases_cost_batches_and_custom_tokenizers() {
     // Smart alias resolution & snapshot fallback downgrading.
-    assert_eq!(lexcount::model("GPT-4O").unwrap().id, "gpt-4o");
+    assert_eq!(tocolo::model("GPT-4O").unwrap().id, "gpt-4o");
     assert_eq!(
-        lexcount::model("openrouter/openai/gpt-4o").unwrap().id,
+        tocolo::model("openrouter/openai/gpt-4o").unwrap().id,
         "gpt-4o"
     );
     assert_eq!(
-        lexcount::model("alibaba/Qwen3-8B").unwrap().id,
+        tocolo::model("alibaba/Qwen3-8B").unwrap().id,
         "Qwen/Qwen3-8B"
     );
-    assert!(lexcount::model("anthropic/gpt-4o").is_none());
+    assert!(tocolo::model("anthropic/gpt-4o").is_none());
 
     let snap = Counter::new("gpt-4o-2099-01-01", Options::default()).unwrap();
     assert_eq!(snap.model().id, "gpt-4o");
-    assert_eq!(snap.text_quality(), lexcount::Quality::Estimate);
+    assert_eq!(snap.text_quality(), tocolo::Quality::Estimate);
     assert!(snap.text_method().starts_with("snapshot_alias:"));
     assert!(
         Counter::new(
@@ -126,7 +126,7 @@ fn streaming_aliases_cost_batches_and_custom_tokenizers() {
     ));
     let custom = Counter::from_tokenizer_bytes(
         "my-private-finetune",
-        lexcount::CustomFormat::Tiktoken {
+        tocolo::CustomFormat::Tiktoken {
             pattern: r"\S+|\s+".into(),
         },
         ranks.as_bytes(),
@@ -134,12 +134,12 @@ fn streaming_aliases_cost_batches_and_custom_tokenizers() {
     .unwrap();
     assert_eq!(custom.model().id, "my-private-finetune");
     assert_eq!(custom.text_tokens("hello").unwrap(), 1);
-    assert_eq!(custom.text_quality(), lexcount::Quality::Exact);
+    assert_eq!(custom.text_quality(), tocolo::Quality::Exact);
 }
 
 #[test]
 fn custom_tiktoken_and_replace_regex_noexpand() {
-    use lexcount::CustomFormat;
+    use tocolo::CustomFormat;
 
     // 1. BUG-42: Rank u32::MAX sentinel is rejected cleanly instead of hanging/corrupting RankTable.
     let bad_rank = format!("YQ== {}\n", u32::MAX);
@@ -174,7 +174,7 @@ fn custom_tiktoken_and_replace_regex_noexpand() {
     )
     .unwrap();
     assert_ne!(c1.text_method(), c2.text_method());
-    let chat_req: lexcount::ChatRequest = serde_json::from_str(
+    let chat_req: tocolo::ChatRequest = serde_json::from_str(
         r#"{"model":"my-custom-tok","messages":[{"role":"user","content":"ab"}]}"#,
     )
     .unwrap();
@@ -204,7 +204,7 @@ fn custom_tiktoken_and_replace_regex_noexpand() {
 
 #[test]
 fn readme_quickstarts_and_i18n_parity() {
-    use lexcount::{
+    use tocolo::{
         BatchOrder, BatchPlanner, ChunkBoundary, ChunkOptions, Counter, Options, PriceSheet, Rates,
         Usage,
     };
@@ -295,15 +295,15 @@ fn readme_quickstarts_and_i18n_parity() {
     assert!(expected.iter().any(|f| {
         f.starts_with("sh\ncargo run --release --locked --features cli -- -q text gpt-4o")
     }));
-    assert!(include_str!("../docs/examples.md").contains("lexcount cache prune --dry-run"));
+    assert!(include_str!("../docs/examples.md").contains("tocolo cache prune --dry-run"));
     let mut bundled = 0;
     let mut provisioned = 0;
     let mut estimated = 0;
-    for model in lexcount::models() {
+    for model in tocolo::models() {
         let raw = model.capabilities().raw_text;
-        if raw.quality_without_cache == lexcount::Quality::Exact {
+        if raw.quality_without_cache == tocolo::Quality::Exact {
             bundled += 1;
-        } else if raw.quality_with_cache == lexcount::Quality::Exact {
+        } else if raw.quality_with_cache == tocolo::Quality::Exact {
             provisioned += 1;
         } else {
             estimated += 1;
@@ -311,8 +311,45 @@ fn readme_quickstarts_and_i18n_parity() {
     }
     for (name, body) in readmes {
         assert_eq!(examples(body), expected, "{name} code examples");
+        assert!(body.starts_with("# Tocolo\n"), "{name} project heading");
+        for cue in ["toko-lo", "Token Counting Locally"] {
+            assert!(body.contains(cue), "{name} missing {cue}");
+        }
+        // Compare targets after accounting for the extra docs/i18n directory.
+        // A translated label alone does not prove that a link still works.
+        fn destinations(body: &str, name: &str) -> Vec<String> {
+            let translated = name != "README.md";
+            let mut links: Vec<_> = body
+                .split("](")
+                .skip(1)
+                .map(|tail| {
+                    let link = tail.split_once(')').unwrap().0;
+                    if !translated || link.contains("://") {
+                        link.to_owned()
+                    } else if let Some(root) = link.strip_prefix("../../") {
+                        root.to_owned()
+                    } else if let Some(docs) = link.strip_prefix("../") {
+                        format!("docs/{docs}")
+                    } else {
+                        format!("docs/i18n/{link}")
+                    }
+                })
+                .collect();
+            links.push(if translated {
+                format!("docs/i18n/{name}")
+            } else {
+                name.to_string()
+            });
+            links.sort_unstable();
+            links
+        }
+        assert_eq!(
+            destinations(body, name),
+            destinations(readmes[0].1, "README.md"),
+            "{name} link destinations"
+        );
         let intro = body.split("## ").next().unwrap();
-        for count in [lexcount::models().len(), bundled, provisioned, estimated] {
+        for count in [tocolo::models().len(), bundled, provisioned, estimated] {
             assert!(
                 intro
                     .split(|c: char| !c.is_ascii_digit())
@@ -342,13 +379,13 @@ fn readme_quickstarts_and_i18n_parity() {
 
     // Verify the detailed catalog stats stay synced with live catalog metadata.
     let coverage = include_str!("../docs/coverage.md");
-    let all_models = lexcount::models();
-    let all_artifacts = lexcount::artifacts();
+    let all_models = tocolo::models();
+    let all_artifacts = tocolo::artifacts();
     let backend_count = |backend| all_models.iter().filter(|m| m.backend == backend).count();
     let vision_count = all_models.iter().filter(|m| m.vision.is_some()).count();
     let audio_count = all_models.iter().filter(|m| m.audio.is_some()).count();
     let pdf_count = all_models.iter().filter(|m| m.pdf.is_some()).count();
-    let sheet = lexcount::PriceSheet::bundled();
+    let sheet = tocolo::PriceSheet::bundled();
     let priced_count = all_models
         .iter()
         .filter(|m| sheet.models.contains_key(&m.id))
@@ -365,20 +402,20 @@ fn readme_quickstarts_and_i18n_parity() {
         format!("| Pinned model tokenizer | {provisioned} |"),
         format!(
             "| Reconstructed Claude tokenizer | {} |",
-            backend_count(lexcount::Backend::Claude)
+            backend_count(tocolo::Backend::Claude)
         ),
         format!(
             "| Published reference or corresponding checkpoint | {} |",
-            backend_count(lexcount::Backend::Reference)
+            backend_count(tocolo::Backend::Reference)
         ),
         format!(
             "| Inferred tokenizer or documented base configuration | {} |",
-            backend_count(lexcount::Backend::Inferred)
-                + backend_count(lexcount::Backend::MeasuredO200k)
+            backend_count(tocolo::Backend::Inferred)
+                + backend_count(tocolo::Backend::MeasuredO200k)
         ),
         format!(
             "| General proxy | {} |",
-            backend_count(lexcount::Backend::Proxy)
+            backend_count(tocolo::Backend::Proxy)
         ),
         format!("{vision_count} image"),
         format!("{audio_count} audio"),
@@ -395,7 +432,7 @@ fn readme_quickstarts_and_i18n_parity() {
 
 #[test]
 fn parser_safety_and_added_token_invariants() {
-    use lexcount::{
+    use tocolo::{
         AudioDirection, Counter, CounterPool, CustomFormat, Message, Options, Request, Role,
         SampleOptions,
     };
@@ -410,7 +447,7 @@ fn parser_safety_and_added_token_invariants() {
             }]
         })
         .to_string();
-        let req: lexcount::request::openai::ChatRequest = serde_json::from_str(&payload).unwrap();
+        let req: tocolo::request::openai::ChatRequest = serde_json::from_str(&payload).unwrap();
         let _ = gpt4o.chat_detailed(&req);
     }
 
@@ -550,7 +587,7 @@ fn parser_safety_and_added_token_invariants() {
     // 9. Symlink inside cache directory must be rejected by load_tokenizer (Error::Artifact).
     #[cfg(unix)]
     {
-        let art = lexcount::artifact("Qwen/Qwen3-8B").unwrap();
+        let art = tocolo::artifact("Qwen/Qwen3-8B").unwrap();
         let target = tmp.path().join("outside.bin");
         std::fs::write(&target, b"not a tokenizer").unwrap();
         std::os::unix::fs::symlink(&target, tmp.path().join(&art.sha256)).unwrap();
@@ -561,7 +598,7 @@ fn parser_safety_and_added_token_invariants() {
                 exact_text: false,
             },
         );
-        assert!(matches!(err, Err(lexcount::Error::Artifact(_))));
+        assert!(matches!(err, Err(tocolo::Error::Artifact(_))));
     }
 }
 
@@ -574,7 +611,7 @@ fn public_api_traits_and_generics() {
     let os = c.stream_owned();
     assert!(format!("{os:?}").contains("gpt-4o"));
     let tmp = tempfile::tempdir().unwrap();
-    let pool = lexcount::CounterPool::new(tmp.path());
+    let pool = tocolo::CounterPool::new(tmp.path());
     assert!(format!("{pool:?}").contains("CounterPool"));
     let models = vec!["gpt-4o".to_string()];
     pool.preload(&models, true).unwrap();
@@ -583,24 +620,24 @@ fn public_api_traits_and_generics() {
             &models,
             "hello world",
             true,
-            lexcount::CompareOptions::default(),
+            tocolo::CompareOptions::default(),
         )
         .unwrap();
     assert_eq!(cmp.len(), 1);
     assert_eq!(cmp[0].tokens, 2);
 
-    assert!(lexcount::TrimOptions::default().preserve_tool_pairs);
-    assert_eq!(lexcount::BatchOrder::default(), lexcount::BatchOrder::Input);
+    assert!(tocolo::TrimOptions::default().preserve_tool_pairs);
+    assert_eq!(tocolo::BatchOrder::default(), tocolo::BatchOrder::Input);
     assert_eq!(
-        lexcount::ChunkOptions::default().boundary,
-        lexcount::ChunkBoundary::Token
+        tocolo::ChunkOptions::default().boundary,
+        tocolo::ChunkBoundary::Token
     );
     assert_eq!(Options::default(), Options::default());
 
     let f = tmp.path().join("sample.txt");
     std::fs::write(&f, "hello world").unwrap();
     let est = c
-        .estimate_file_sampled(&f, lexcount::SampleOptions::default())
+        .estimate_file_sampled(&f, tocolo::SampleOptions::default())
         .unwrap();
     assert_eq!(est.total_bytes, 11u64);
     assert_eq!(est.tokens, 2);
@@ -608,15 +645,15 @@ fn public_api_traits_and_generics() {
     // Wave 4 catalog hygiene invariants:
     // - Exact match takes precedence for Kimi checkpoint vs hosted route pairs.
     assert_eq!(
-        lexcount::model("moonshotai/Kimi-K3.1-Pro").unwrap().id,
+        tocolo::model("moonshotai/Kimi-K3.1-Pro").unwrap().id,
         "moonshotai/Kimi-K3.1-Pro"
     );
     assert_eq!(
-        lexcount::model("moonshotai/kimi-k3.1-pro").unwrap().id,
+        tocolo::model("moonshotai/kimi-k3.1-pro").unwrap().id,
         "moonshotai/kimi-k3.1-pro"
     );
     // - No embedding model exposes a bogus max_output_tokens vector dimension.
-    for m in lexcount::models() {
+    for m in tocolo::models() {
         if m.task == "embedding" {
             assert!(
                 m.limits.and_then(|l| l.max_output_tokens).is_none(),
@@ -626,8 +663,8 @@ fn public_api_traits_and_generics() {
         }
     }
     // - No non-embedding priced model has inverted input > output pricing.
-    let sheet = lexcount::PriceSheet::bundled();
-    for m in lexcount::models() {
+    let sheet = tocolo::PriceSheet::bundled();
+    for m in tocolo::models() {
         if m.task != "embedding"
             && let Some(r) = sheet.models.get(&m.id)
             && let (Some(inp), Some(out)) = (r.input, r.output)
@@ -641,7 +678,7 @@ fn public_api_traits_and_generics() {
     }
     // - gemini-flash-lite-latest audio rule matches its bundled input_audio pricing.
     assert!(
-        lexcount::model("gemini-flash-lite-latest")
+        tocolo::model("gemini-flash-lite-latest")
             .unwrap()
             .audio
             .is_some()
@@ -650,7 +687,7 @@ fn public_api_traits_and_generics() {
 
 #[test]
 fn parakeet_style_byte_fallback_without_byte_pieces_loads_natively() {
-    use lexcount::CustomFormat;
+    use tocolo::CustomFormat;
 
     // Models like `nvidia/parakeet-tdt-0.6b-v3` set `byte_fallback: true` with `unk_token: "<unk>"`,
     // `fuse_unk: true`, and zero `<0xXX>` pieces in `vocab`. Native MetaspaceBpe must load cleanly
@@ -713,7 +750,7 @@ fn parakeet_style_byte_fallback_without_byte_pieces_loads_natively() {
 #[test]
 fn model_capabilities_single_source_of_truth_matches_all_catalog_models() {
     let bundled_prices = PriceSheet::bundled();
-    for m in lexcount::models() {
+    for m in tocolo::models() {
         let caps = m.capabilities();
         let c = Counter::new(&m.id, Options::default()).unwrap();
         assert_eq!(c.capabilities(), caps);
@@ -726,7 +763,7 @@ fn model_capabilities_single_source_of_truth_matches_all_catalog_models() {
         assert_eq!(caps.raw_text.backend, m.backend);
         assert_eq!(caps.raw_text.artifact, m.artifact);
         if let Some(repo) = m.artifact.as_deref() {
-            let pin = lexcount::artifact(repo).unwrap();
+            let pin = tocolo::artifact(repo).unwrap();
             assert_eq!(
                 caps.raw_text.artifact_sha256.as_deref(),
                 Some(pin.sha256.as_str())
@@ -750,7 +787,7 @@ fn model_capabilities_single_source_of_truth_matches_all_catalog_models() {
             assert_eq!(vc.rule, v);
             assert_eq!(
                 vc.processor_revision,
-                lexcount::vision_spec(v).processor_revision
+                tocolo::vision_spec(v).processor_revision
             );
         } else {
             assert!(caps.vision.is_none());
@@ -759,17 +796,17 @@ fn model_capabilities_single_source_of_truth_matches_all_catalog_models() {
 }
 
 #[test]
-#[ignore = "requires pinned tokenizers in LEXCOUNT_TEST_CACHE"]
+#[ignore = "requires pinned tokenizers in TOCOLO_TEST_CACHE"]
 fn manifest_per_digest_native_loader_gate() {
     use std::collections::BTreeMap;
 
-    let cache = std::env::var("LEXCOUNT_TEST_CACHE")
-        .expect("set LEXCOUNT_TEST_CACHE to run manifest_per_digest_native_loader_gate");
+    let cache = std::env::var("TOCOLO_TEST_CACHE")
+        .expect("set TOCOLO_TEST_CACHE to run manifest_per_digest_native_loader_gate");
     let cache_dir = std::path::Path::new(&cache);
 
     // Deduplicate all pinned artifacts by SHA-256 while mapping back to a representative model ID.
-    let mut by_sha: BTreeMap<String, (&str, &lexcount::Artifact)> = BTreeMap::new();
-    for (repo, pin) in lexcount::artifacts() {
+    let mut by_sha: BTreeMap<String, (&str, &tocolo::Artifact)> = BTreeMap::new();
+    for (repo, pin) in tocolo::artifacts() {
         by_sha
             .entry(pin.sha256.clone())
             .or_insert((repo.as_str(), pin));
@@ -795,7 +832,7 @@ fn manifest_per_digest_native_loader_gate() {
         }
         available += 1;
         // Find a catalog model backed by this repo to test the actual catalog construction path.
-        let model_id = lexcount::models()
+        let model_id = tocolo::models()
             .iter()
             .find(|m| m.artifact.as_deref() == Some(*repo))
             .map(|m| m.id.as_str());
@@ -831,11 +868,8 @@ fn manifest_per_digest_native_loader_gate() {
         // Also test direct raw HF tokenizer.json loading (and diff against hf-tokenizers if enabled).
         if pin.format.is_none() {
             let bytes = std::fs::read(&path).unwrap();
-            match Counter::from_tokenizer_bytes(
-                repo,
-                lexcount::CustomFormat::HuggingFaceJson,
-                &bytes,
-            ) {
+            match Counter::from_tokenizer_bytes(repo, tocolo::CustomFormat::HuggingFaceJson, &bytes)
+            {
                 Ok(c) => {
                     #[cfg(feature = "hf-tokenizers")]
                     {

@@ -8,7 +8,7 @@ Use `Counter::user_message` in Rust, `Counter.user_message` in Python or `Counte
 
 ```sh
 python3 scripts/fetch_tokenizer.py qwen3.8-max --cache ./tokenizers
-lexcount --cache ./tokenizers user-message qwen3.8-max 'What are the three laws of thermodynamics?'
+tocolo --cache ./tokenizers user-message qwen3.8-max 'What are the three laws of thermodynamics?'
 ```
 
 Eighteen Claude identifiers support this operation with the bundled reconstruction. The method handles the framing and whitespace rules for each model. [Message counts and measured coverage](claude-messages.md)
@@ -37,7 +37,7 @@ Qwen’s default template strips surrounding whitespace, places the user’s tex
 
 The original 13 Qwen and NVIDIA IDs were compared with the complete Jinja-rendered prompt encoded by the Hugging Face tokenizer on 137 shared inputs plus 44 template edge cases apiece. The checks include empty input, embedded NUL, every Python whitespace character, combining marks and rejection behavior. Across five pinned checkpoints we also checked all 6,533 added-token literals individually. [Per-suite counts, reference vectors and sources](../evidence/user-message-results.json)
 
-Build the native release library and set `LEXCOUNT_LIBRARY` to its absolute path. For the independent replay install Transformers 5.26.0, tokenizers, Jinja2 and their dependencies, and provision the six distinct tokenizer files. The three Ergo checkpoints share one tokenizer digest. The first run can fetch the pinned upstream templates, public diagnostic prompts and gateway examples. Omit `--fetch` for a subsequent offline replay.
+Build the native release library and set `TOCOLO_LIBRARY` to its absolute path. For the independent replay install Transformers 5.26.0, tokenizers, Jinja2 and their dependencies, and provision the six distinct tokenizer files. The three Ergo checkpoints share one tokenizer digest. The first run can fetch the pinned upstream templates, public diagnostic prompts and gateway examples. Omit `--fetch` for a subsequent offline replay.
 
 ```sh
 for model in Amazon-FMR/Ergo Qwen/Qwen3.5-35B-A3B qwen3.6-35b-a3b qwen3.8-max qwen3.8-flash nvidia/nemotron-3.5-content-safety; do

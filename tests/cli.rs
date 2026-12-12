@@ -5,7 +5,7 @@ use std::{
     process::{Command, Stdio},
 };
 fn cmd() -> Command {
-    Command::new(env!("CARGO_BIN_EXE_lexcount"))
+    Command::new(env!("CARGO_BIN_EXE_tocolo"))
 }
 #[test]
 fn reads_stdin_without_trimming() {
@@ -53,7 +53,7 @@ fn audio_command_counts_samples_with_direction() {
 fn cache_prune_preview_matches_execution_and_protects_unrelated_data() {
     let dir = tempfile::tempdir().unwrap();
     let cache = dir.path();
-    let blocked = cache.join(&lexcount::artifact("Qwen/Qwen3-8B").unwrap().sha256);
+    let blocked = cache.join(&tocolo::artifact("Qwen/Qwen3-8B").unwrap().sha256);
     std::fs::create_dir(&blocked).unwrap();
     std::fs::write(blocked.join("keep"), "retained").unwrap();
     let obsolete = "a".repeat(64);
@@ -62,7 +62,7 @@ fn cache_prune_preview_matches_execution_and_protects_unrelated_data() {
         "notes.txt",
         "backup.lxcb",
         &"x".repeat(64),
-        ".lexcount-tmp-fresh",
+        ".tocolo-tmp-fresh",
     ];
     for file in protected {
         std::fs::write(cache.join(file), "important").unwrap();
@@ -100,7 +100,7 @@ fn cache_prune_preview_matches_execution_and_protects_unrelated_data() {
 #[test]
 fn cache_rejects_bad_import_without_replacing_previous_bytes() {
     let dir = tempfile::tempdir().unwrap();
-    let pin = lexcount::artifact("Qwen/Qwen3-8B").unwrap();
+    let pin = tocolo::artifact("Qwen/Qwen3-8B").unwrap();
     let dest = dir.path().join(&pin.sha256);
     std::fs::write(&dest, b"existing").unwrap();
     let bad = dir.path().join("wrong.json");
@@ -171,9 +171,9 @@ fn cache_rejects_bad_import_without_replacing_previous_bytes() {
 }
 
 #[test]
-#[ignore = "requires LEXCOUNT_TEST_CACHE with Qwen/Qwen3-8B"]
+#[ignore = "requires TOCOLO_TEST_CACHE with Qwen/Qwen3-8B"]
 fn cache_bundle_and_import_airgapped_roundtrip() {
-    let cache = std::env::var("LEXCOUNT_TEST_CACHE").unwrap();
+    let cache = std::env::var("TOCOLO_TEST_CACHE").unwrap();
     let stage = tempfile::tempdir().unwrap();
     let bundle = stage.path().join("airgap.lxc");
     let target_cache = stage.path().join("offline_cache");
@@ -547,7 +547,7 @@ fn file_and_directory_sampling_read_large_utf8_text() {
 #[test]
 fn count_dir_handles_unicode_escapes_and_rejects_invalid_error_limits() {
     let dir = tempfile::tempdir().unwrap();
-    std::fs::write(dir.path().join(".lexcountignore"), "\\é\n").unwrap();
+    std::fs::write(dir.path().join(".tocoloignore"), "\\é\n").unwrap();
     let ign_ok = cmd()
         .args(["count-dir", "gpt-4o"])
         .arg(dir.path())
@@ -947,7 +947,7 @@ fn count_dir_checks_budget_on_sparse_files() {
 #[test]
 fn cache_prune_removes_empty_corrupt_digest_directory() {
     let cache_dir = tempfile::tempdir().unwrap();
-    let pin = lexcount::artifact("Qwen/Qwen3-8B").unwrap();
+    let pin = tocolo::artifact("Qwen/Qwen3-8B").unwrap();
     let bogus_dir = cache_dir.path().join(&pin.sha256);
     std::fs::create_dir(&bogus_dir).unwrap();
     let ver = cmd()
@@ -1649,4 +1649,110 @@ fn cost_accepts_explicit_local_currency_without_a_catalog_price() {
     assert_eq!(amount["total"], "1.250000000000");
     assert_eq!(amount["currency"], "KRW");
     assert!(!run(&["--price-sheet", "unused.json"]).status.success());
+}
+
+#[test]
+fn renamed_ignore_files_preserve_existing_rules_for_nested_scans() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let sub = root.join("inputs");
+    std::fs::create_dir(root.join(".git")).unwrap();
+    std::fs::create_dir(&sub).unwrap();
+    std::fs::write(root.join(".lexcountignore"), "private.txt\nkeep.txt\n").unwrap();
+    std::fs::write(root.join(".tocoloignore"), "!keep.txt\nnew.txt\n").unwrap();
+    std::fs::write(sub.join(".lexcountignore"), "local.txt\n").unwrap();
+    for name in ["private.txt", "local.txt", "new.txt", "keep.txt"] {
+        std::fs::write(sub.join(name), "hello").unwrap();
+    }
+    for (path, expected) in [(root, "inputs/keep.txt"), (sub.as_path(), "keep.txt")] {
+        let run = cmd()
+            .args(["count-dir", "gpt-4o"])
+            .arg(path)
+            .output()
+            .unwrap();
+        assert!(
+            run.status.success(),
+            "{}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+        let data: Value = serde_json::from_slice(&run.stdout).unwrap();
+        assert_eq!(data["files_counted"], 1, "{data}");
+        assert_eq!(data["files"][0]["path"], expected);
+    }
+}
+
+#[test]
+fn cache_migration_respects_precedence_and_leaves_old_default_untouched() {
+    let temp = tempfile::tempdir().unwrap();
+    let base = temp.path();
+    let old = base.join("lexcount");
+    let new = base.join("tocolo");
+    std::fs::create_dir(&old).unwrap();
+    let orphan = old.join("a".repeat(64));
+    std::fs::write(&orphan, "old").unwrap();
+    // A corrupt pin makes the selected directory observable without a download.
+    std::fs::write(
+        old.join(&tocolo::artifact("Qwen/Qwen3-8B").unwrap().sha256),
+        "bad",
+    )
+    .unwrap();
+    let command = || {
+        let mut c = cmd();
+        c.env_remove("TOCOLO_CACHE")
+            .env_remove("LEXCOUNT_CACHE")
+            .env("XDG_CACHE_HOME", base);
+        c
+    };
+    let count = |c: &mut Command| c.args(["text", "Qwen/Qwen3-8B", "hello"]).output().unwrap();
+    assert!(!count(&mut command()).status.success());
+    assert!(
+        command()
+            .args(["cache", "prune"])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    assert!(orphan.is_file());
+    std::fs::create_dir_all(&new).unwrap();
+    assert!(count(&mut command()).status.success());
+    assert!(
+        !count(command().env("LEXCOUNT_CACHE", &old))
+            .status
+            .success()
+    );
+    assert!(
+        count(
+            command()
+                .env("LEXCOUNT_CACHE", &old)
+                .env("TOCOLO_CACHE", &new)
+        )
+        .status
+        .success()
+    );
+    assert!(
+        count(command().env("TOCOLO_CACHE", &old).arg("--cache").arg(&new))
+            .status
+            .success()
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn explicit_cli_files_reject_nonregular_sources_but_stdin_is_supported() {
+    for args in [
+        &["text", "gpt-4o", "--file", "/dev/null"][..],
+        &["request", "gpt-4o", "--file", "/dev/null"][..],
+    ] {
+        let out = cmd().args(args).output().unwrap();
+        assert!(!out.status.success());
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(err.contains("regular file"), "{err}");
+    }
+    let out = cmd()
+        .args(["text", "gpt-4o"])
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(out.status.success());
 }

@@ -4,9 +4,9 @@
 
 ### V-001 · The original gem failed to load on a clean Ruby 4 installation
 
-**Impact.** The original gem declared Ruby 3.1 or newer. On macOS ARM64 with Ruby 4.0.1 the gem built and installed successfully. Requiring it raised `LoadError: cannot load such file -- fiddle` at line 3 of the installed binding. The exception reaches consumers before they can open a counter. Ruby 4 moved Fiddle out of the default gem set. The current gemspec has no runtime dependency on it. [Ruby binding](../bindings/ruby/lib/lexcount.rb) · [Gemspec](../bindings/ruby/lexcount.gemspec)
+**Impact.** The original gem declared Ruby 3.1 or newer. On macOS ARM64 with Ruby 4.0.1 the gem built and installed successfully. Requiring it raised `LoadError: cannot load such file -- fiddle` at line 3 of the installed binding. The exception reaches consumers before they can open a counter. Ruby 4 moved Fiddle out of the default gem set. The current gemspec has no runtime dependency on it. [Ruby binding](../bindings/ruby/lib/tocolo.rb) · [Gemspec](../bindings/ruby/tocolo.gemspec)
 
-**Reproduce.** Build the gem, install it into a new gem directory under Ruby 4, set both `GEM_HOME` and `GEM_PATH` to that directory, and run `ruby -e 'require "lexcount"'`. The local package lane uses this isolation and the native library from the candidate wheel. A passing run with an explicitly supplied Fiddle package is a diagnostic control. The release gate uses the clean install.
+**Reproduce.** Build the gem, install it into a new gem directory under Ruby 4, set both `GEM_HOME` and `GEM_PATH` to that directory, and run `ruby -e 'require "tocolo"'`. The local package lane uses this isolation and the native library from the candidate wheel. A passing run with an explicitly supplied Fiddle package is a diagnostic control. The release gate uses the clean install.
 
 **Control.** Supplying the separately installed, digest-verified Fiddle 1.1.8 gem let the same Ruby 4 consumer pass all 14 shared cases.
 
@@ -60,11 +60,11 @@ For 1,024 frames at 32 kbps and 1,024 at 320 kbps, both at 48 kHz, the previous 
 
 ### V-002 · Haiku 4.5 assistant-prefill framing
 
-**Scope.** On the newly introduced six-request public holdout, five complete requests matched their recorded Messages input usage. The Haiku 4.5 assistant-prefill request with a stop sequence overcounted by three. Lexcount correctly marks this operation as an estimate. The unchanged baseline preserves this original discrepancy. [Pinned public cassette](https://github.com/simonw/llm-anthropic/blob/30d4d939c4b48b45115c2c1a95332d1d0688277c/tests/cassettes/test_anthropic/test_prompt_with_prefill_and_stop_sequences.yaml)
+**Scope.** On the newly introduced six-request public holdout, five complete requests matched their recorded Messages input usage. The Haiku 4.5 assistant-prefill request with a stop sequence overcounted by three. Tocolo correctly marks this operation as an estimate. The unchanged baseline preserves this original discrepancy. [Pinned public cassette](https://github.com/simonw/llm-anthropic/blob/30d4d939c4b48b45115c2c1a95332d1d0688277c/tests/cassettes/test_anthropic/test_prompt_with_prefill_and_stop_sequences.yaml)
 
 **Reproduce.** Run the `closed` lane with the prepared public references and inspect `source_holdout.records`. The row includes the complete request fingerprint, response ID and signed difference.
 
-**Resolution.** [Anthropic's migration guide](https://platform.claude.com/docs/en/models/haiku-5-5/migration-guide) describes the final assistant text as a continuation on Haiku 4.5 with thinking off. The existing base frame already opens the reply. Lexcount now charges the text without an additional turn header when a user turn is followed by a final plain assistant prefill. Both request paths agree. The six original requests now match, and remain labeled estimates. Treat these cassettes as regressions and obtain an untouched source for new generalization claims.
+**Resolution.** [Anthropic's migration guide](https://platform.claude.com/docs/en/models/haiku-5-5/migration-guide) describes the final assistant text as a continuation on Haiku 4.5 with thinking off. The existing base frame already opens the reply. Tocolo now charges the text without an additional turn header when a user turn is followed by a final plain assistant prefill. Both request paths agree. The six original requests now match, and remain labeled estimates. Treat these cassettes as regressions and obtain an untouched source for new generalization claims.
 
 ### V-015 · Medium documents queued behind a small thread pool
 
@@ -80,7 +80,7 @@ On 262,144 repeated ASCII zeros a 64-byte window can miss the same fractional to
 
 ### V-023 · A guessed snapshot advertised exact capabilities
 
-On `32c6ad1`, `lexcount info gpt-4o-2099-01-01` reported an exact tokenizer even though the raw count was an estimate and strict mode rejected it. ID-aware metadata now keeps the fallback flag. The canonical model retains its own capabilities. [Regression tests](../tests/alias_capabilities.rs) cover bundled and installed engines.
+On `32c6ad1`, `tocolo info gpt-4o-2099-01-01` reported an exact tokenizer even though the raw count was an estimate and strict mode rejected it. ID-aware metadata now keeps the fallback flag. The canonical model retains its own capabilities. [Regression tests](../tests/alias_capabilities.rs) cover bundled and installed engines.
 
 ### V-024 · GLM tiny images and odd Voyage video frame counts
 
@@ -88,11 +88,11 @@ GLM first upscales the shorter edge to 28 pixels. Voyage 3.5 uses whole frame pa
 
 ### V-025 · Local release tag and ABI disagreed
 
-The local `v2.0.0` tag points to `2bc8391` with `lexcount_v1_open`. The manifests at `c4973d3` still used that version with a new ABI. The candidate now uses 2.1.0 across packages. A [release check](../scripts/verification/release_identity.py) rejects inconsistencies and collisions with a known root or Go tag. No existing tag moved. Public registry ownership, remote tag history, and the Go module host still need confirmation at publication time.
+The local `v2.0.0` tag points to `2bc8391` with `tocolo_v1_open`. The manifests at `c4973d3` still used that version with a new ABI. The candidate now uses 2.1.0 across packages. A [release check](../scripts/verification/release_identity.py) rejects inconsistencies and collisions with a known root or Go tag. No existing tag moved. Public registry ownership, remote tag history, and the Go module host still need confirmation at publication time.
 
 ### V-026 · Python type imports worked only in the checker
 
-For the former wheel, mypy accepted `from lexcount import Count` but the import failed in Python. Public types now share runtime definitions with the stub. The cache CLI no longer infers a single result shape for all commands. CI executes and type-checks an [installed consumer](bindings/python-types.py) and compares the stub with runtime definitions.
+For the former wheel, mypy accepted `from tocolo import Count` but the import failed in Python. Public types now share runtime definitions with the stub. The cache CLI no longer infers a single result shape for all commands. CI executes and type-checks an [installed consumer](bindings/python-types.py) and compares the stub with runtime definitions.
 
 ### V-028 · Copying a Python handle separated its close state from its native pointer
 
@@ -104,7 +104,7 @@ With 2.0.0 and 2.1.0 in the same distribution directory, unpacking a single glob
 
 ### V-030 · Locally linked macOS clients depended on Cargo intermediates
 
-The default install name pointed inside Cargo's build directory. A C executable stopped loading the retained library after cleaning build files. Use `python3 scripts/package_native.py --only library` to stage a separate copy in `dist/native`. On macOS it uses `@rpath/liblexcount.dylib`. CI checks the install name and runs a relocated client. Keeping this step outside Cargo avoids changing downstream extension names. A client linked with `-Wl,-rpath,@loader_path` ran beside a relocated copy without a library path override.
+The default install name pointed inside Cargo's build directory. A C executable stopped loading the retained library after cleaning build files. Use `python3 scripts/package_native.py --only library` to stage a separate copy in `dist/native`. On macOS it uses `@rpath/libtocolo.dylib`. CI checks the install name and runs a relocated client. Keeping this step outside Cargo avoids changing downstream extension names. A client linked with `-Wl,-rpath,@loader_path` ran beside a relocated copy without a library path override.
 
 ### V-031 · Counter closed while Python was installing a text reader
 
@@ -116,7 +116,7 @@ The [release workflow](../.github/workflows/release.yml) passes the tested crate
 
 ### V-032 · Copying native handles could separate ownership from use
 
-Copying a Go value used to duplicate its close state. Go handles now share ownership across copies. A Ruby `dup` or `clone` of a native handle raises `TypeError`. See the [Go tests](../bindings/go/lexcount_test.go) and [Ruby tests](../tests/native_ruby.rb).
+Copying a Go value used to duplicate its close state. Go handles now share ownership across copies. A Ruby `dup` or `clone` of a native handle raises `TypeError`. See the [Go tests](../bindings/go/tocolo_test.go) and [Ruby tests](../tests/native_ruby.rb).
 
 ### V-033 · A clean Node install could disagree with the development tree
 
@@ -136,7 +136,23 @@ Repeated initialization and reentrant callbacks could disrupt ownership. The wra
 
 ### V-037 · File operations could open a special file before checking its type
 
-Tokenizer, media and sampled file inputs now check for regular files before open and recheck the handle. Unix opens also request nonblocking mode. Explicit symlinks to regular files remain usable. The cache and directory walker retain stricter final-component checks. See [integration boundaries](../SECURITY.md#integrating-lexcount).
+Tokenizer, media and sampled file inputs now check for regular files before open and recheck the handle. Unix opens also request nonblocking mode. Explicit symlinks to regular files remain usable. The cache and directory walker retain stricter final-component checks. See [integration boundaries](../SECURITY.md#integrating-tocolo).
+
+### V-038 · The native-only SentencePiece configuration stopped compiling
+
+Enabling all features selected the portable implementation and hid a stale reference adapter. The optional native implementation now declines unsupported optimization hints. CI compiles it with default features disabled. The [cross-backend procedure](../docs/verification.md) compares complete counts.
+
+### V-039 · Pool eviction missed a loaded fallback vocabulary
+
+When the primary Gemini artifact was absent, a prior compatible vocabulary could populate a different slot. Evicting the requested model left that engine loaded. The pool now records a fallback only after a successful load and verifies the slot under the registry lock. Tests check eviction, independent direct loads, replacement and survival of existing counters.
+
+### V-040 · Runtime operations could be missing from TypeScript
+
+The JSON `currency_cost` operation worked at runtime but lacked a TypeScript overload. The packaged consumer now compiles successful operation fixtures against the public declaration file. Typed checks also cover nullable price sheets and decimal-string results.
+
+### V-041 · Node cache downloads could leave a response open
+
+Rejected redirects and file creation errors now release their response bodies. Offline tests cover both paths and verify that a redirect to another host drops authorization.
 
 ## Open product issues
 
@@ -145,7 +161,7 @@ Tokenizer, media and sampled file inputs now check for regular files before open
 On 50 public diagnostic strings for Nova Pro, keeping ASCII digit splitting and using the installed Mistral Large 3 tokenizer reduced mean absolute error from 4.06 to 3.44 and maximum undercount from 25 to 8. Exact matches fell from 9 to 6. The three longer request comparisons are encouraging, but request overhead is unknown. The deployed route keeps its bundled tokenizer. Add independent Bedrock text pairs and streamed output boundaries before introducing a new artifact requirement. Reproduce with the [Nova evaluator](../scripts/eval/score_nova.py) and the diagnostic cache from `prepare`.
 
 ```sh
-LEXCOUNT_LIBRARY="$LIB" python3 scripts/eval/score_nova.py --fetch \
+TOCOLO_LIBRARY="$LIB" python3 scripts/eval/score_nova.py --fetch \
   --diagnostics target/verification/references/hosted --study target/nova-study \
   --compare mistralai/Mistral-Large-3-675B-Instruct-2512 --compare Amazon-FMR/Ergo \
   --output target/nova-comparison.json
@@ -161,11 +177,11 @@ The [usage replay](../scripts/verification/holdout.py) matched all four short Be
 
 ### V-020 · AWS publishes inconsistent Nova 2 Lite counts above 16 minutes
 
-The [AWS guide](https://docs.aws.amazon.com/nova/latest/nova2-userguide/using-multimodal-models.html) describes 960 sampled frames for long videos but gives 1,200 frames for 20 minutes. Lexcount rejects longer Nova 2 Lite clips until the policy is verified. A direct 20-minute public example that separates video from other input would distinguish 276,480 from 345,600 tokens.
+The [AWS guide](https://docs.aws.amazon.com/nova/latest/nova2-userguide/using-multimodal-models.html) describes 960 sampled frames for long videos but gives 1,200 frames for 20 minutes. Tocolo rejects longer Nova 2 Lite clips until the policy is verified. A direct 20-minute public example that separates video from other input would distinguish 276,480 from 345,600 tokens.
 
 ### V-021 · Hosted preprocessing can differ from a public processor
 
-**Reproduce** with a 2,048 × 2,048 image on `Qwen/Qwen3-VL-Embedding-2B`. The default [processor](https://huggingface.co/Qwen/Qwen3-VL-Embedding-2B/blob/9f2f7e710d6d81056aa5c0a4f04764fec6bb7bda/preprocessor_config.json) caps area at 1,310,720 pixels. The [optional helper](https://huggingface.co/Qwen/Qwen3-VL-Embedding-2B/blob/9f2f7e710d6d81056aa5c0a4f04764fec6bb7bda/scripts/qwen3_vl_embedding.py) overrides it to 1,843,200. These yield different spatial grids. Lexcount implements the former. Video timestamp labels, optional soundtrack extraction and custom query templates can introduce further differences.
+**Reproduce** with a 2,048 × 2,048 image on `Qwen/Qwen3-VL-Embedding-2B`. The default [processor](https://huggingface.co/Qwen/Qwen3-VL-Embedding-2B/blob/9f2f7e710d6d81056aa5c0a4f04764fec6bb7bda/preprocessor_config.json) caps area at 1,310,720 pixels. The [optional helper](https://huggingface.co/Qwen/Qwen3-VL-Embedding-2B/blob/9f2f7e710d6d81056aa5c0a4f04764fec6bb7bda/scripts/qwen3_vl_embedding.py) overrides it to 1,843,200. These yield different spatial grids. Tocolo implements the former. Video timestamp labels, optional soundtrack extraction and custom query templates can introduce further differences.
 
 **Next check** is an independent set of public, versioned processor fixtures covering both presets, including image downscaling and sampled clip boundaries. Keep the request quality at estimate until the wrapper is known. [Coverage conventions](../docs/multimodal.md)
 

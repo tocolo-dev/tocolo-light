@@ -1,5 +1,5 @@
-use lexcount::{ChatRequest, Counter, Options};
 use serde::Deserialize;
+use tocolo::{ChatRequest, Counter, Options};
 
 #[derive(Deserialize)]
 struct Example {
@@ -16,7 +16,7 @@ fn archived_gpt4o_conversations() {
         for case in &cases {
             let count = c.chat(&case.request).unwrap();
             assert_eq!(count.tokens, case.tokens);
-            assert_eq!(count.quality, lexcount::Quality::Estimate);
+            assert_eq!(count.quality, tocolo::Quality::Estimate);
         }
     }
 }
@@ -24,8 +24,8 @@ fn archived_gpt4o_conversations() {
 #[test]
 #[ignore = "requires the pinned Ergo tokenizer"]
 fn checkpoint_and_gateway_chat() {
-    let cache = std::path::PathBuf::from(std::env::var_os("LEXCOUNT_TEST_CACHE").unwrap());
-    let pool = lexcount::CounterPool::new(&cache);
+    let cache = std::path::PathBuf::from(std::env::var_os("TOCOLO_TEST_CACHE").unwrap());
+    let pool = tocolo::CounterPool::new(&cache);
     let cases: Vec<Example> =
         serde_json::from_str(include_str!("fixtures/ergo_chat.json")).unwrap();
     for id in [
@@ -43,9 +43,9 @@ fn checkpoint_and_gateway_chat() {
             assert_eq!(
                 count.quality,
                 if id.starts_with("Amazon-") {
-                    lexcount::Quality::Exact
+                    tocolo::Quality::Exact
                 } else {
-                    lexcount::Quality::Estimate
+                    tocolo::Quality::Estimate
                 }
             );
         }
@@ -98,7 +98,7 @@ fn handles_real_world_request_payloads_and_rejects_invalid_shapes() {
 
     // OpenAI Responses API works across GPT-5/GPT-6 models too.
     let gpt6 = Counter::new("gpt-6-astra", Options::default()).unwrap();
-    let resp: lexcount::ResponsesRequest = serde_json::from_str(
+    let resp: tocolo::ResponsesRequest = serde_json::from_str(
         r#"{
             "instructions": "You are terse.",
             "input": "hello world",
@@ -129,23 +129,23 @@ fn handles_real_world_request_payloads_and_rejects_invalid_shapes() {
 fn gemini_sdk_complete_requests() {
     #[derive(Deserialize)]
     struct Row {
-        request: lexcount::GeminiRequest,
+        request: tocolo::GeminiRequest,
         tokens: u64,
     }
     let examples: Vec<Row> =
         serde_json::from_str(include_str!("fixtures/gemini_chat.json")).unwrap();
-    let dir = std::env::var_os("LEXCOUNT_TEST_CACHE").unwrap();
-    let pool = lexcount::CounterPool::new(dir);
+    let dir = std::env::var_os("TOCOLO_TEST_CACHE").unwrap();
+    let pool = tocolo::CounterPool::new(dir);
     let mut routes = 0;
-    for model in lexcount::models().iter().filter(|m| {
+    for model in tocolo::models().iter().filter(|m| {
         m.artifact.as_deref() == Some("google/gemma_pytorch")
-            && m.backend == lexcount::Backend::Reference
+            && m.backend == tocolo::Backend::Reference
     }) {
         let c = pool.open(&model.id, false).unwrap();
         for row in &examples {
             let v = c.gemini_request(&row.request).unwrap();
             assert_eq!(v.tokens, row.tokens);
-            assert_eq!(v.quality, lexcount::Quality::Estimate);
+            assert_eq!(v.quality, tocolo::Quality::Estimate);
         }
         routes += 1;
     }
@@ -156,7 +156,7 @@ fn gemini_sdk_complete_requests() {
 fn anthropic_messages_replays_archived_haiku_usage() {
     #[derive(Deserialize)]
     struct Row {
-        request: lexcount::AnthropicMessages,
+        request: tocolo::AnthropicMessages,
         tokens: u64,
     }
     let rows: Vec<Row> =
@@ -180,15 +180,14 @@ fn anthropic_messages_replays_archived_haiku_usage() {
     assert!(long_count.breakdown.tools > 313);
     assert!(long_count.breakdown.framing >= 8);
     assert_eq!(long_count.total, long_count.breakdown.total());
-    let empty_msgs: lexcount::AnthropicMessages =
-        serde_json::from_str(r#"{"messages":[]}"#).unwrap();
+    let empty_msgs: tocolo::AnthropicMessages = serde_json::from_str(r#"{"messages":[]}"#).unwrap();
     assert!(fable.anthropic_messages(&empty_msgs).is_err());
 }
 
 #[test]
 fn haiku_prefill_continues_the_open_assistant_turn() {
-    use lexcount::{AnthropicMessages, Quality};
     use serde_json::json;
+    use tocolo::{AnthropicMessages, Quality};
 
     let c = Counter::new("claude-haiku-4-5", Options::default()).unwrap();
     let user = json!({"role":"user","content":"Complete the story"});
@@ -242,7 +241,7 @@ fn haiku_prefill_continues_the_open_assistant_turn() {
 
 #[test]
 fn profile_request_multi_tool_attribution_and_emoji_chunk_edge_case() {
-    use lexcount::{ContentPart, Message, Request, Role, ToolDefinition};
+    use tocolo::{ContentPart, Message, Request, Role, ToolDefinition};
 
     let c = Counter::new("gpt-4o", Options::default()).unwrap();
     let tools: Vec<ToolDefinition> = (0..5)
@@ -283,21 +282,21 @@ fn profile_request_multi_tool_attribution_and_emoji_chunk_edge_case() {
     assert!(matches!(
         c.chunk_with(
             &emojis,
-            lexcount::ChunkOptions {
+            tocolo::ChunkOptions {
                 max_tokens: 1,
                 overlap_tokens: 0,
-                boundary: lexcount::ChunkBoundary::Token,
+                boundary: tocolo::ChunkBoundary::Token,
             },
         ),
-        Err(lexcount::Error::Invalid(_))
+        Err(tocolo::Error::Invalid(_))
     ));
     let chunks = c
         .chunk_with(
             &emojis,
-            lexcount::ChunkOptions {
+            tocolo::ChunkOptions {
                 max_tokens: 6,
                 overlap_tokens: 0,
-                boundary: lexcount::ChunkBoundary::Token,
+                boundary: tocolo::ChunkBoundary::Token,
             },
         )
         .unwrap();
@@ -311,7 +310,7 @@ fn request_adapters_trim_profile_and_pricing_invariants() {
     let claude = Counter::new("claude-sonnet-4-6", Options::default()).unwrap();
 
     // 1. C5: Gemini multi-key Part payloads (thought, thoughtSignature, function role, null args).
-    let gem_req: lexcount::GeminiRequest = serde_json::from_str(
+    let gem_req: tocolo::GeminiRequest = serde_json::from_str(
         r#"{
             "contents": [
                 {"role": "user", "parts": [{"text": "Weather in Tokyo?"}]},
@@ -330,7 +329,7 @@ fn request_adapters_trim_profile_and_pricing_invariants() {
     assert!(gem.gemini_request_detailed(&gem_req).unwrap().total > 0);
 
     // 2. H9: Anthropic plain-text document, redacted_thinking, and nested tool_result cache_control.
-    let anth_req: lexcount::AnthropicMessages = serde_json::from_str(
+    let anth_req: tocolo::AnthropicMessages = serde_json::from_str(
         r#"{
             "messages": [
                 {"role": "user", "content": [
@@ -354,17 +353,17 @@ fn request_adapters_trim_profile_and_pricing_invariants() {
     assert!(anth_cnt.cached_input_tokens.is_some_and(|c| c > 0));
 
     // 3. C6: trim_request groups Anthropic Role::User tool_result (tool_call_id: Some) with Assistant tool_calls.
-    let anth_trim_req = lexcount::Request {
-        system: Some(vec![lexcount::ContentPart::Text {
+    let anth_trim_req = tocolo::Request {
+        system: Some(vec![tocolo::ContentPart::Text {
             text: "Be concise.".into(),
         }]),
         messages: vec![
-            lexcount::Message::text(lexcount::Role::User, "First question"),
-            lexcount::Message {
-                role: lexcount::Role::Assistant,
+            tocolo::Message::text(tocolo::Role::User, "First question"),
+            tocolo::Message {
+                role: tocolo::Role::Assistant,
                 name: None,
                 content: Vec::new(),
-                tool_calls: vec![lexcount::ToolCall {
+                tool_calls: vec![tocolo::ToolCall {
                     id: Some("tu_1".into()),
                     name: "search".into(),
                     arguments: r#"{"query":"a very long query repeated many times for trimming"}"#
@@ -373,17 +372,17 @@ fn request_adapters_trim_profile_and_pricing_invariants() {
                 tool_call_id: None,
                 reasoning_content: None,
             },
-            lexcount::Message {
-                role: lexcount::Role::User,
+            tocolo::Message {
+                role: tocolo::Role::User,
                 name: None,
-                content: vec![lexcount::ContentPart::Text {
+                content: vec![tocolo::ContentPart::Text {
                     text: "Tool output payload ".repeat(12),
                 }],
                 tool_calls: Vec::new(),
                 tool_call_id: Some("tu_1".into()),
                 reasoning_content: None,
             },
-            lexcount::Message::text(lexcount::Role::User, "Final short question?"),
+            tocolo::Message::text(tocolo::Role::User, "Final short question?"),
         ],
         tools: Vec::new(),
         response_format: None,
@@ -392,10 +391,10 @@ fn request_adapters_trim_profile_and_pricing_invariants() {
     let trimmed = claude
         .trim_request(
             &anth_trim_req,
-            lexcount::TrimOptions {
+            tocolo::TrimOptions {
                 max_tokens: full - 10,
                 reserved_output: 0,
-                strategy: lexcount::TrimStrategy::DropOldest,
+                strategy: tocolo::TrimStrategy::DropOldest,
                 preserve_tool_pairs: true,
                 truncate_last: false,
             },
@@ -409,12 +408,12 @@ fn request_adapters_trim_profile_and_pricing_invariants() {
     }
 
     // 4. C7: profile_request never exceeds 100% share or total on Claude msg.name or Gemini tool_calls.
-    let named_claude_req = lexcount::Request {
+    let named_claude_req = tocolo::Request {
         system: None,
-        messages: vec![lexcount::Message {
-            role: lexcount::Role::User,
+        messages: vec![tocolo::Message {
+            role: tocolo::Role::User,
             name: Some("very_long_username_that_claude_ignores_completely".into()),
-            content: vec![lexcount::ContentPart::Text { text: "hi".into() }],
+            content: vec![tocolo::ContentPart::Text { text: "hi".into() }],
             tool_calls: Vec::new(),
             tool_call_id: None,
             reasoning_content: None,
@@ -428,7 +427,7 @@ fn request_adapters_trim_profile_and_pricing_invariants() {
     assert!(claude_prof.sections.iter().all(|s| s.share_pct <= 100.0));
 
     // 5. H10: OpenAI strict schema nullable type array `["object", "null"]` preserves nested properties.
-    let nullable_chat: lexcount::ChatRequest = serde_json::from_str(
+    let nullable_chat: tocolo::ChatRequest = serde_json::from_str(
         r#"{
             "messages": [{"role": "user", "content": "hi"}],
             "tools": [{
@@ -452,7 +451,7 @@ fn request_adapters_trim_profile_and_pricing_invariants() {
         }"#,
     )
     .unwrap();
-    let plain_chat: lexcount::ChatRequest = serde_json::from_str(
+    let plain_chat: tocolo::ChatRequest = serde_json::from_str(
         r#"{
             "messages": [{"role": "user", "content": "hi"}],
             "tools": [{
@@ -476,9 +475,9 @@ fn request_adapters_trim_profile_and_pricing_invariants() {
     );
 
     // 6. H10: openai_responses rejects empty Items and warns on built-in non-function tools.
-    let empty_resp: lexcount::ResponsesRequest = serde_json::from_str(r#"{"input":[]}"#).unwrap();
+    let empty_resp: tocolo::ResponsesRequest = serde_json::from_str(r#"{"input":[]}"#).unwrap();
     assert!(gpt.openai_responses(&empty_resp).is_err());
-    let builtin_resp: lexcount::ResponsesRequest =
+    let builtin_resp: tocolo::ResponsesRequest =
         serde_json::from_str(r#"{"input":"hello","tools":[{"type":"web_search"}]}"#).unwrap();
     assert!(
         !gpt.openai_responses(&builtin_resp)
@@ -488,9 +487,9 @@ fn request_adapters_trim_profile_and_pricing_invariants() {
     );
 
     // 7. H12: PriceSheet batch_discount_bps = 0 does not claim "batch", and audio-only usage does not claim "long_context".
-    let sheet = lexcount::PriceSheet::empty("test").with_model(
+    let sheet = tocolo::PriceSheet::empty("test").with_model(
         "gpt-4o",
-        lexcount::Rates {
+        tocolo::Rates {
             input: Some(1_000_000),
             output: Some(2_000_000),
             input_audio: Some(5_000_000),
@@ -502,7 +501,7 @@ fn request_adapters_trim_profile_and_pricing_invariants() {
     );
     let est_zero_bps = gpt
         .estimate_cost(
-            &lexcount::Usage {
+            &tocolo::Usage {
                 input: 10,
                 batch: true,
                 ..Default::default()
@@ -513,7 +512,7 @@ fn request_adapters_trim_profile_and_pricing_invariants() {
     assert_eq!(est_zero_bps.tier, "standard");
     let est_audio_only = gpt
         .estimate_cost(
-            &lexcount::Usage {
+            &tocolo::Usage {
                 input_audio: 500,
                 ..Default::default()
             },
@@ -526,7 +525,7 @@ fn request_adapters_trim_profile_and_pricing_invariants() {
 #[test]
 fn requests_media_pricing_and_pool_invariants() {
     use base64::Engine as _;
-    use lexcount::Detail;
+    use tocolo::Detail;
 
     let gpt = Counter::new("gpt-4o", Options::default()).unwrap();
     let claude = Counter::new("claude-sonnet-4-6", Options::default()).unwrap();
@@ -568,7 +567,7 @@ fn requests_media_pricing_and_pool_invariants() {
     wav64.extend_from_slice(&data_bytes.to_le_bytes());
     wav64.resize(wav64.len() + data_bytes as usize, 0);
     assert!(
-        gem.wav_bytes(&wav64, lexcount::AudioDirection::Input)
+        gem.wav_bytes(&wav64, tocolo::AudioDirection::Input)
             .unwrap()
             .tokens
             > 0
@@ -593,7 +592,7 @@ fn requests_media_pricing_and_pool_invariants() {
     bad_ogg.extend_from_slice(&0i16.to_le_bytes());
     bad_ogg.push(0);
     assert!(
-        gem.audio_bytes(&bad_ogg, lexcount::AudioDirection::Input, true)
+        gem.audio_bytes(&bad_ogg, tocolo::AudioDirection::Input, true)
             .is_err()
     );
 
@@ -610,27 +609,27 @@ fn requests_media_pricing_and_pool_invariants() {
     stacked_mp3.extend_from_slice(&[0xff, 0xfb, 0x90, 0x00]);
     stacked_mp3.resize(second_start + 417, 0);
     let mp3_cnt = gem
-        .audio_bytes(&stacked_mp3, lexcount::AudioDirection::Input, true)
+        .audio_bytes(&stacked_mp3, tocolo::AudioDirection::Input, true)
         .unwrap();
     assert!(mp3_cnt.tokens > 0);
     let tmp = tempfile::tempdir().unwrap();
     let mp3_file = tmp.path().join("stacked.mp3");
     std::fs::write(&mp3_file, &stacked_mp3).unwrap();
     assert_eq!(
-        gem.audio_file(&mp3_file, lexcount::AudioDirection::Input, true)
+        gem.audio_file(&mp3_file, tocolo::AudioDirection::Input, true)
             .unwrap()
             .tokens,
         mp3_cnt.tokens
     );
 
     // 3. H10/L1: Pricing alias lookup, batch+long_context consistency, and merged tiers + long_context_threshold.
-    let alias_sheet = lexcount::PriceSheet::from_json(
+    let alias_sheet = tocolo::PriceSheet::from_json(
         r#"{"source":"custom","models":{"openai/gpt-4o":{"input":1000000,"output":2000000,"batch_input":500000,"batch_output":1000000,"long_context_threshold":1000,"long_input":2000000}}}"#,
     )
     .unwrap();
     let est_alias = gpt
         .estimate_cost(
-            &lexcount::Usage {
+            &tocolo::Usage {
                 input: 500,
                 output: 500,
                 ..Default::default()
@@ -641,7 +640,7 @@ fn requests_media_pricing_and_pool_invariants() {
     assert_eq!(est_alias.total_trillionths_usd, "1500000000");
     let est_batch_long = gpt
         .estimate_cost(
-            &lexcount::Usage {
+            &tocolo::Usage {
                 input: 2000,
                 output: 100,
                 batch: true,
@@ -656,12 +655,12 @@ fn requests_media_pricing_and_pool_invariants() {
     );
 
     // 4. M7: Catalog cloudflare/ prefix and invalid dated-suffix rejection.
-    assert!(lexcount::model("cloudflare/moonshotai/kimi-k3.1-pro").is_some());
-    assert!(lexcount::model("gpt-4o-0000-99-99").is_none());
-    assert!(lexcount::model("gpt-4o-99999999").is_none());
+    assert!(tocolo::model("cloudflare/moonshotai/kimi-k3.1-pro").is_some());
+    assert!(tocolo::model("gpt-4o-0000-99-99").is_none());
+    assert!(tocolo::model("gpt-4o-99999999").is_none());
 
     // 5. M8: CounterPool preload validates upfront without partial loads.
-    let pool = lexcount::CounterPool::new(tmp.path());
+    let pool = tocolo::CounterPool::new(tmp.path());
     assert!(
         pool.preload(&["gpt-4o", "nonexistent-model-xyz"], false)
             .is_err()
@@ -669,10 +668,10 @@ fn requests_media_pricing_and_pool_invariants() {
     assert_eq!(pool.len(), 0);
 
     // 6. H1/H2/M4: profile_request tool preamble stays out of framing, overflow-free huge Video cost, clamped breakdown invariant.
-    let claude_tool_req = lexcount::Request {
+    let claude_tool_req = tocolo::Request {
         system: None,
-        messages: vec![lexcount::Message::text(lexcount::Role::User, "hi")],
-        tools: vec![lexcount::ToolDefinition {
+        messages: vec![tocolo::Message::text(tocolo::Role::User, "hi")],
+        tools: vec![tocolo::ToolDefinition {
             name: "search".into(),
             description: Some("Find docs.".into()),
             parameters: Some(serde_json::json!({
@@ -702,12 +701,12 @@ fn requests_media_pricing_and_pool_invariants() {
         assert_eq!(sec.breakdown.total(), sec.tokens);
     }
 
-    let huge_video_req = lexcount::Request {
+    let huge_video_req = tocolo::Request {
         system: None,
-        messages: vec![lexcount::Message {
-            role: lexcount::Role::User,
+        messages: vec![tocolo::Message {
+            role: tocolo::Role::User,
             name: None,
-            content: vec![lexcount::ContentPart::Video {
+            content: vec![tocolo::ContentPart::Video {
                 duration_ms: 100_000_000_000_000_000,
                 fps: Some(10.0),
                 width: None,
@@ -733,16 +732,16 @@ fn requests_media_pricing_and_pool_invariants() {
     );
 
     // 7. H4/L3: trim_request recounts after retaining non-empty parts and truncates multi-tool final group.
-    let multi_part_claude = lexcount::Request {
+    let multi_part_claude = tocolo::Request {
         system: None,
-        messages: vec![lexcount::Message {
-            role: lexcount::Role::User,
+        messages: vec![tocolo::Message {
+            role: tocolo::Role::User,
             name: None,
             content: vec![
-                lexcount::ContentPart::Text {
+                tocolo::ContentPart::Text {
                     text: "hello ".into(),
                 },
-                lexcount::ContentPart::Text {
+                tocolo::ContentPart::Text {
                     text: "world ".repeat(50),
                 },
             ],
@@ -756,10 +755,10 @@ fn requests_media_pricing_and_pool_invariants() {
     let trimmed_claude = claude
         .trim_request(
             &multi_part_claude,
-            lexcount::TrimOptions {
+            tocolo::TrimOptions {
                 max_tokens: 15,
                 reserved_output: 0,
-                strategy: lexcount::TrimStrategy::DropOldest,
+                strategy: tocolo::TrimStrategy::DropOldest,
                 preserve_tool_pairs: true,
                 truncate_last: true,
             },
@@ -771,20 +770,20 @@ fn requests_media_pricing_and_pool_invariants() {
         "TrimResult.count must stay synchronized after dropping empty trailing parts"
     );
 
-    let multi_tool_final = lexcount::Request {
+    let multi_tool_final = tocolo::Request {
         system: None,
         messages: vec![
-            lexcount::Message {
-                role: lexcount::Role::Assistant,
+            tocolo::Message {
+                role: tocolo::Role::Assistant,
                 name: None,
                 content: Vec::new(),
                 tool_calls: vec![
-                    lexcount::ToolCall {
+                    tocolo::ToolCall {
                         id: Some("c1".into()),
                         name: "fetch".into(),
                         arguments: "{}".into(),
                     },
-                    lexcount::ToolCall {
+                    tocolo::ToolCall {
                         id: Some("c2".into()),
                         name: "ping".into(),
                         arguments: "{}".into(),
@@ -793,20 +792,20 @@ fn requests_media_pricing_and_pool_invariants() {
                 tool_call_id: None,
                 reasoning_content: None,
             },
-            lexcount::Message {
-                role: lexcount::Role::Tool,
+            tocolo::Message {
+                role: tocolo::Role::Tool,
                 name: None,
-                content: vec![lexcount::ContentPart::Text {
+                content: vec![tocolo::ContentPart::Text {
                     text: "payload ".repeat(200),
                 }],
                 tool_calls: Vec::new(),
                 tool_call_id: Some("c1".into()),
                 reasoning_content: None,
             },
-            lexcount::Message {
-                role: lexcount::Role::Tool,
+            tocolo::Message {
+                role: tocolo::Role::Tool,
                 name: None,
-                content: vec![lexcount::ContentPart::Text { text: "ok".into() }],
+                content: vec![tocolo::ContentPart::Text { text: "ok".into() }],
                 tool_calls: Vec::new(),
                 tool_call_id: Some("c2".into()),
                 reasoning_content: None,
@@ -818,10 +817,10 @@ fn requests_media_pricing_and_pool_invariants() {
     let trimmed_multi = gpt
         .trim_request(
             &multi_tool_final,
-            lexcount::TrimOptions {
+            tocolo::TrimOptions {
                 max_tokens: 80,
                 reserved_output: 0,
-                strategy: lexcount::TrimStrategy::DropOldest,
+                strategy: tocolo::TrimStrategy::DropOldest,
                 preserve_tool_pairs: true,
                 truncate_last: true,
             },
@@ -831,7 +830,7 @@ fn requests_media_pricing_and_pool_invariants() {
     assert!(trimmed_multi.count.total <= 80);
 
     // 8. H5/L5: Anthropic nested cache_control stops at sub-block, rejects false cache_control, accepts null tools & MIME params.
-    let nested_cc: lexcount::AnthropicMessages = serde_json::from_str(&format!(
+    let nested_cc: tocolo::AnthropicMessages = serde_json::from_str(&format!(
         r#"{{"tools": null, "messages":[{{"role":"user","content":[{{"type":"tool_result","tool_use_id":"t1","content":[{{"type":"text","text":"short","cache_control":{{"type":"ephemeral"}}}},{{"type":"text","text":"{}"}}]}}]}}]}}"#,
         "uncached ".repeat(500)
     ))
@@ -841,7 +840,7 @@ fn requests_media_pricing_and_pool_invariants() {
         ncc.cached_input_tokens.unwrap() < 50 && ncc.total > 400,
         "trailing uncached sibling must not be counted as cached: {ncc:?}"
     );
-    let false_cc: lexcount::AnthropicMessages = serde_json::from_str(
+    let false_cc: tocolo::AnthropicMessages = serde_json::from_str(
         r#"{"messages":[{"role":"user","content":[{"type":"text","text":"hi","cache_control":false}]}]}"#,
     )
     .unwrap();
@@ -854,7 +853,7 @@ fn requests_media_pricing_and_pool_invariants() {
     );
 
     // 9. H6/H7/L4: OpenAI null arrays, legacy functions/function_call, stereo WAV auto-downmix, schema validation & $defs, Responses validation.
-    let legacy_chat: lexcount::ChatRequest = serde_json::from_str(
+    let legacy_chat: tocolo::ChatRequest = serde_json::from_str(
         r#"{
             "tools": null,
             "functions": [{"name": "lookup", "description": "Look up item.", "parameters": {
@@ -892,7 +891,7 @@ fn requests_media_pricing_and_pool_invariants() {
     stereo_wav.resize(stereo_wav.len() + stereo_bytes as usize, 0);
     let wav_b64 = base64::engine::general_purpose::STANDARD.encode(&stereo_wav);
     let mono_asr = Counter::new("Qwen/Qwen3-ASR-1.7B-hf", Options::default()).unwrap();
-    let stereo_chat: lexcount::ChatRequest = serde_json::from_str(&format!(
+    let stereo_chat: tocolo::ChatRequest = serde_json::from_str(&format!(
         r#"{{"messages":[{{"role":"user","content":[{{"type":"input_audio","input_audio":{{"data":"{wav_b64}","format":"wav"}}}}]}}]}}"#
     ))
     .unwrap();
@@ -904,7 +903,7 @@ fn requests_media_pricing_and_pool_invariants() {
             .audio
             > 0
     );
-    let stereo_gem: lexcount::GeminiRequest = serde_json::from_str(&format!(
+    let stereo_gem: tocolo::GeminiRequest = serde_json::from_str(&format!(
         r#"{{"tools":null,"contents":[{{"role":"user","parts":[{{"inlineData":{{"mimeType":"audio/wav; charset=binary","data":"{wav_b64}"}}}},{{"thoughtSignature":"sig_abc"}}]}}]}}"#
     ))
     .unwrap();
@@ -917,25 +916,25 @@ fn requests_media_pricing_and_pool_invariants() {
     );
 
     // Schema edge-case validations & ResponsesItem kind validation.
-    let bad_schema_type: lexcount::ChatRequest = serde_json::from_str(
+    let bad_schema_type: tocolo::ChatRequest = serde_json::from_str(
         r#"{"messages":[{"role":"user","content":"hi"}],"tools":[{"type":"function","function":{"name":"f","parameters":{"type":["string","null"]}}}]}"#,
     )
     .unwrap();
     assert!(gpt.chat(&bad_schema_type).is_err());
-    let bad_schema_req: lexcount::ChatRequest = serde_json::from_str(
+    let bad_schema_req: tocolo::ChatRequest = serde_json::from_str(
         r#"{"messages":[{"role":"user","content":"hi"}],"tools":[{"type":"function","function":{"name":"f","parameters":{"type":"object","required":["missing"]}}}]}"#,
     )
     .unwrap();
     assert!(gpt.chat(&bad_schema_req).is_err());
-    let bad_resp_kind: lexcount::ResponsesRequest =
+    let bad_resp_kind: tocolo::ResponsesRequest =
         serde_json::from_str(r#"{"input":[{"type":"bogus","output":"x"}]}"#).unwrap();
     assert!(gpt.openai_responses(&bad_resp_kind).is_err());
-    let missing_fn_name: lexcount::ResponsesRequest =
+    let missing_fn_name: tocolo::ResponsesRequest =
         serde_json::from_str(r#"{"input":"hi","tools":[{"type":"function"}]}"#).unwrap();
     assert!(gpt.openai_responses(&missing_fn_name).is_err());
 
     // Gemini numeric enum & *JsonSchema & OpenAI-shaped response_format unwrap.
-    let gem_json_schema: lexcount::GeminiRequest = serde_json::from_str(
+    let gem_json_schema: tocolo::GeminiRequest = serde_json::from_str(
         r#"{
             "contents":[{"role":"user","parts":[{"text":"hi"}]}],
             "tools":[{"functionDeclarations":[{"name":"pick","parametersJsonSchema":{"type":"object","properties":{"level":{"enum":[1,2,"high"]}},"anyOf":[{"description":"variant one"}]}}]}],
@@ -949,8 +948,9 @@ fn requests_media_pricing_and_pool_invariants() {
 
 #[test]
 fn api_trim_request_and_halo_invariants() {
-    use lexcount::request::openai::{ChatMessage, ChatRequest, ResponsesRequest};
-    use lexcount::{
+    use std::collections::HashSet;
+    use tocolo::request::openai::{ChatMessage, ChatRequest, ResponsesRequest};
+    use tocolo::{
         AnthropicMessages, AudioDirection, Backend, Batch, BatchOrder, BatchPlanner, Calibration,
         ChunkBoundary, ChunkOptions, CompareOptions, ContentPart, ContextCheck, ContextTier,
         CostEstimate, CustomFormat, Detail, Error, GeminiRequest, Message, ModelComparison,
@@ -958,7 +958,6 @@ fn api_trim_request_and_halo_invariants() {
         SampleOptions, SampledContextCheck, SectionProfile, SpecialTokens, ToolCall,
         ToolDefinition, TrimOptions, TrimStrategy, Usage, compare_text,
     };
-    use std::collections::HashSet;
 
     let gpt = Counter::new("gpt-4o", Options::default()).unwrap();
 
@@ -1207,7 +1206,7 @@ fn api_trim_request_and_halo_invariants() {
 
     // image_file missing path surfaces Error::Io (not Error::Invalid).
     let io_err = gpt
-        .image_file("/nonexistent-lexcount-path-12345.png", Detail::Auto)
+        .image_file("/nonexistent-tocolo-path-12345.png", Detail::Auto)
         .unwrap_err();
     assert!(
         matches!(io_err, Error::Io(_)),
@@ -1234,21 +1233,21 @@ fn remote_context_references_rejected_offline_and_gemini_schema_matches_sdk() {
         r#"{"input":"Continue.","prompt":{"id":"pmpt_123","version":"1"}}"#,
         r#"{"input":[{"role":"user","content":"Continue."}],"previous_response_id":"resp_456"}"#,
     ] {
-        let req: lexcount::ResponsesRequest = serde_json::from_str(payload).unwrap();
+        let req: tocolo::ResponsesRequest = serde_json::from_str(payload).unwrap();
         assert!(
             matches!(
                 gpt.openai_responses(&req),
-                Err(lexcount::Error::Unsupported(_))
+                Err(tocolo::Error::Unsupported(_))
             ),
             "expected Unsupported for {payload}"
         );
         assert!(
-            matches!(req.to_canonical(), Err(lexcount::Error::Unsupported(_))),
+            matches!(req.to_canonical(), Err(tocolo::Error::Unsupported(_))),
             "expected Unsupported in to_canonical for {payload}"
         );
     }
     // Explicit null remote-context fields remain valid local requests.
-    let ok_resp: lexcount::ResponsesRequest = serde_json::from_str(
+    let ok_resp: tocolo::ResponsesRequest = serde_json::from_str(
         r#"{"input":"Continue.","previous_response_id":null,"conversation":null,"prompt":null}"#,
     )
     .unwrap();
@@ -1260,18 +1259,18 @@ fn remote_context_references_rejected_offline_and_gemini_schema_matches_sdk() {
         r#"{"cachedContent":"cachedContents/abc","contents":[{"role":"user","parts":[{"text":"hi"}]}]}"#,
         r#"{"cached_content":"cachedContents/abc","contents":[{"role":"user","parts":[{"text":"hi"}]}]}"#,
     ] {
-        let req: lexcount::GeminiRequest = serde_json::from_str(payload).unwrap();
+        let req: tocolo::GeminiRequest = serde_json::from_str(payload).unwrap();
         assert!(matches!(
             req.to_canonical(),
-            Err(lexcount::Error::Unsupported(_))
+            Err(tocolo::Error::Unsupported(_))
         ));
         assert!(matches!(
             gem.gemini_request_detailed(&req),
-            Err(lexcount::Error::Unsupported(_))
+            Err(tocolo::Error::Unsupported(_))
         ));
     }
     // Explicit null fileData and null cachedContent do not trigger false rejection.
-    let ok_gem: lexcount::GeminiRequest = serde_json::from_str(
+    let ok_gem: tocolo::GeminiRequest = serde_json::from_str(
         r#"{"cachedContent":null,"contents":[{"role":"user","parts":[{"text":"hi","fileData":null}]}]}"#,
     )
     .unwrap();
@@ -1279,14 +1278,14 @@ fn remote_context_references_rejected_offline_and_gemini_schema_matches_sdk() {
 
     // Gemini schema parity: `title` and `propertyOrdering` must NOT inflate token count
     // (matches pinned `google/genai/local_tokenizer.py@d4c3c9ef`).
-    let without_meta: lexcount::GeminiRequest = serde_json::from_str(
+    let without_meta: tocolo::GeminiRequest = serde_json::from_str(
         r#"{
             "contents":[{"role":"user","parts":[{"text":"hello world"}]}],
             "generationConfig":{"responseSchema":{"type":"OBJECT","properties":{"ville":{"type":"STRING"},"days":{"type":"ARRAY"}},"required":["ville"]}}
         }"#,
     )
     .unwrap();
-    let with_meta: lexcount::GeminiRequest = serde_json::from_str(
+    let with_meta: tocolo::GeminiRequest = serde_json::from_str(
         r#"{
             "contents":[{"role":"user","parts":[{"text":"hello world"}]}],
             "generationConfig":{"responseSchema":{"type":"OBJECT","title":"Weather","propertyOrdering":["days","ville"],"properties":{"ville":{"type":"STRING"},"days":{"type":"ARRAY"}},"required":["ville"]}}
@@ -1304,7 +1303,7 @@ fn remote_context_references_rejected_offline_and_gemini_schema_matches_sdk() {
 
 #[test]
 fn profile_request_omits_audio_cost_instead_of_text_rate_fallback() {
-    use lexcount::{ContentPart, Message, PriceSheet, Request, Role};
+    use tocolo::{ContentPart, Message, PriceSheet, Request, Role};
 
     let rt = Counter::new("gpt-realtime", Options::default()).unwrap();
     let text_only_sheet =
@@ -1351,12 +1350,12 @@ fn profile_request_omits_audio_cost_instead_of_text_rate_fallback() {
 #[test]
 fn remote_context_with_caller_supplied_prior_and_cached_tokens() {
     let gpt = Counter::new("gpt-4o", Options::default()).unwrap();
-    let chained: lexcount::ResponsesRequest =
+    let chained: tocolo::ResponsesRequest =
         serde_json::from_str(r#"{"input":"Continue.","previous_response_id":"resp_abc123"}"#)
             .unwrap();
     assert!(matches!(
         gpt.openai_responses(&chained),
-        Err(lexcount::Error::Unsupported(_))
+        Err(tocolo::Error::Unsupported(_))
     ));
     let with_prior = gpt.openai_responses_with_prior(&chained, 1_500).unwrap();
     assert_eq!(
@@ -1371,7 +1370,7 @@ fn remote_context_with_caller_supplied_prior_and_cached_tokens() {
         r#"{"input":"Next step.","conversation":"conv_999"}"#,
         r#"{"input":"Next step.","prompt":{"id":"pmpt_999","version":"2"}}"#,
     ] {
-        let req: lexcount::ResponsesRequest = serde_json::from_str(payload).unwrap();
+        let req: tocolo::ResponsesRequest = serde_json::from_str(payload).unwrap();
         let res = gpt.openai_responses_with_prior(&req, 250).unwrap();
         assert_eq!(res.total, res.breakdown.checked_total().unwrap());
         assert!(res.total > 250);
@@ -1379,24 +1378,24 @@ fn remote_context_with_caller_supplied_prior_and_cached_tokens() {
 
     // Gemini cachedContent rejected without cached_tokens, accepted with cached_tokens.
     let gem = Counter::new("gemini-2.5-pro", Options::default()).unwrap();
-    let cached_req: lexcount::GeminiRequest = serde_json::from_str(
+    let cached_req: tocolo::GeminiRequest = serde_json::from_str(
         r#"{"cachedContent":"cachedContents/doc1","contents":[{"role":"user","parts":[{"text":"Summarize."}]}]}"#,
     )
     .unwrap();
     assert!(matches!(
         gem.gemini_request_detailed(&cached_req),
-        Err(lexcount::Error::Unsupported(_))
+        Err(tocolo::Error::Unsupported(_))
     ));
     // With cached_tokens supplied, the cached count is added to breakdown.text + cached_input_tokens
     // (tested using a Gemini model that doesn't require the optional Gemma file when uncached, or
-    // via a local cached Gemma SDK file when LEXCOUNT_TEST_CACHE is set).
+    // via a local cached Gemma SDK file when TOCOLO_TEST_CACHE is set).
     let gem_inferred = Counter::new("gemini-2.5-flash-lite", Options::default()).unwrap();
     if let Ok(res) = gem_inferred.gemini_request_detailed_with_cached(&cached_req, 4_096) {
         assert_eq!(res.cached_input_tokens, Some(4_096));
         assert_eq!(res.total, res.breakdown.checked_total().unwrap());
         assert!(res.total > 4_096);
     }
-    if let Ok(cache) = std::env::var("LEXCOUNT_TEST_CACHE") {
+    if let Ok(cache) = std::env::var("TOCOLO_TEST_CACHE") {
         let gem_cached = Counter::new(
             "gemini-2.5-pro",
             Options {
@@ -1416,8 +1415,8 @@ fn remote_context_with_caller_supplied_prior_and_cached_tokens() {
 
 #[test]
 fn gemini_multimodal_function_results_survive_canonicalization() {
-    use lexcount::{Error, GeminiRequest};
     use serde_json::json;
+    use tocolo::{Error, GeminiRequest};
     let gem = Counter::new("gemini-4-argon", Options::default()).unwrap();
     let with_part = |part| {
         serde_json::from_value::<GeminiRequest>(json!({
@@ -1461,7 +1460,7 @@ fn gemini_multimodal_function_results_survive_canonicalization() {
 
 #[test]
 fn trim_never_separates_parallel_responses_calls_from_their_results() {
-    use lexcount::{ResponsesRequest, TrimOptions};
+    use tocolo::{ResponsesRequest, TrimOptions};
     let c = Counter::new("gpt-4o", Options::default()).unwrap();
     let payload: ResponsesRequest = serde_json::from_value(serde_json::json!({"input":[
         {"type":"function_call","call_id":"a","name":"weather","arguments":"{}"},
@@ -1497,8 +1496,8 @@ fn trim_never_separates_parallel_responses_calls_from_their_results() {
 #[test]
 fn astra_distinguishes_returned_media_from_unknown_reads() {
     use base64::{Engine as _, engine::general_purpose::STANDARD};
-    use lexcount::{Detail, Error, Quality, ResponsesRequest};
     use serde_json::json;
+    use tocolo::{Detail, Error, Quality, ResponsesRequest};
     let c = Counter::new("gpt-6.3-astra", Options::default()).unwrap();
     let video = c
         .video(2000, Some(2.0), Some(768), Some(432), Detail::Original)
@@ -1576,7 +1575,7 @@ fn astra_distinguishes_returned_media_from_unknown_reads() {
 
 #[test]
 fn astra_audio_context_and_pricing_are_distinct() {
-    use lexcount::{ContentPart, Message, Request, Role, Usage};
+    use tocolo::{ContentPart, Message, Request, Role, Usage};
     let c = Counter::new("gpt-6.3-astra", Options::default()).unwrap();
     let req = Request {
         messages: vec![Message {
@@ -1620,7 +1619,7 @@ fn astra_audio_context_and_pricing_are_distinct() {
 
 #[test]
 fn canonical_embeddings_account_for_one_input_without_chat_framing() {
-    use lexcount::{Error, Message, Quality, Request, Role, TrimOptions};
+    use tocolo::{Error, Message, Quality, Request, Role, TrimOptions};
     let c = Counter::new("text-embedding-3-small", Options::default()).unwrap();
     let input = Request {
         messages: vec![Message::text(Role::User, "hello world")],
@@ -1656,13 +1655,11 @@ fn canonical_embeddings_account_for_one_input_without_chat_framing() {
     assert!(c.openai_responses(&response).is_err());
 
     let mut invalid = input.clone();
-    invalid.messages[0]
-        .content
-        .push(lexcount::ContentPart::Text {
-            text: "more".into(),
-        });
+    invalid.messages[0].content.push(tocolo::ContentPart::Text {
+        text: "more".into(),
+    });
     assert!(c.count_request(&invalid).is_err());
-    invalid.messages[0].content = vec![lexcount::ContentPart::ImageDimensions {
+    invalid.messages[0].content = vec![tocolo::ContentPart::ImageDimensions {
         width: 1,
         height: 1,
         detail: Default::default(),
@@ -1688,8 +1685,8 @@ fn canonical_embeddings_account_for_one_input_without_chat_framing() {
 #[test]
 fn gemini_embedding_rest_adapter_distinguishes_generation_and_task_options() {
     use base64::{Engine as _, engine::general_purpose::STANDARD};
-    use lexcount::{GeminiRequest, Quality};
     use serde_json::json;
+    use tocolo::{GeminiRequest, Quality};
     let c = Counter::new("gemini-embedding-2", Options::default()).unwrap();
     let payload = json!({
         "model": "models/gemini-embedding-2", "outputDimensionality": 768,
@@ -1733,7 +1730,7 @@ fn gemini_embedding_rest_adapter_distinguishes_generation_and_task_options() {
 
 #[test]
 fn gemini_embedding_limits_apply_across_parts_before_token_rounding() {
-    use lexcount::{ContentPart, Detail, Error, Message, Request, TrimOptions};
+    use tocolo::{ContentPart, Detail, Error, Message, Request, TrimOptions};
     let c = Counter::new("gemini-embedding-2", Options::default()).unwrap();
     let request = |parts| Request {
         messages: vec![Message {
@@ -1829,7 +1826,7 @@ fn gemini_embedding_limits_apply_across_parts_before_token_rounding() {
 
 #[test]
 fn embedding_images_respect_processor_units_and_voyage_text_boundaries() {
-    use lexcount::{ContentPart, CountUnit, Detail, Error, Message, Request};
+    use tocolo::{ContentPart, CountUnit, Detail, Error, Message, Request};
     let image = ContentPart::ImageDimensions {
         width: 560,
         height: 100,
@@ -1869,7 +1866,7 @@ fn embedding_images_respect_processor_units_and_voyage_text_boundaries() {
 
 #[test]
 fn open_embed_rejects_ambiguous_ordering_and_reserved_media_placeholders() {
-    use lexcount::{ContentPart, Detail, Error, Message, Request};
+    use tocolo::{ContentPart, Detail, Error, Message, Request};
     let counter = Counter::new("UCSC-VLAA/OpenEmbed-0.8B", Options::default()).unwrap();
     let image = ContentPart::ImageDimensions {
         width: 224,
@@ -1900,10 +1897,10 @@ fn open_embed_rejects_ambiguous_ordering_and_reserved_media_placeholders() {
 
 #[cfg(feature = "fs")]
 #[test]
-#[ignore = "set LEXCOUNT_TEST_CACHE to the full artifact cache"]
+#[ignore = "set TOCOLO_TEST_CACHE to the full artifact cache"]
 fn open_embed_raw_tokenizer_and_processor_have_distinct_normalizers() {
-    use lexcount::{ContentPart, CounterPool, Detail, Message, Quality, Request};
-    let pool = CounterPool::new(std::env::var_os("LEXCOUNT_TEST_CACHE").unwrap());
+    use tocolo::{ContentPart, CounterPool, Detail, Message, Quality, Request};
+    let pool = CounterPool::new(std::env::var_os("TOCOLO_TEST_CACHE").unwrap());
     let c = pool.open("UCSC-VLAA/OpenEmbed-0.8B", true).unwrap();
     let cases: Vec<(u32, u32, String, u64, u64)> =
         serde_json::from_str(include_str!("fixtures/open_embed.json")).unwrap();
@@ -1948,10 +1945,10 @@ fn open_embed_raw_tokenizer_and_processor_have_distinct_normalizers() {
 
 #[cfg(feature = "fs")]
 #[test]
-#[ignore = "set LEXCOUNT_TEST_CACHE to the full artifact cache"]
+#[ignore = "set TOCOLO_TEST_CACHE to the full artifact cache"]
 fn open_embed_processor_reserves_the_pooling_position_once() {
-    use lexcount::{CounterPool, Message, Request, Role, compare_request};
-    let pool = CounterPool::new(std::env::var_os("LEXCOUNT_TEST_CACHE").unwrap());
+    use tocolo::{CounterPool, Message, Request, Role, compare_request};
+    let pool = CounterPool::new(std::env::var_os("TOCOLO_TEST_CACHE").unwrap());
     let c = pool.open("UCSC-VLAA/OpenEmbed-0.8B", true).unwrap();
     assert_eq!(c.check_context(262_143, 0).unwrap().fits, Some(true));
     assert_eq!(c.check_context(262_144, 0).unwrap().fits, Some(false));

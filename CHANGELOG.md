@@ -1,12 +1,17 @@
 # Changelog
 
-All notable changes to **Lexcount** are documented in this file.
+All notable changes to **Tocolo** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Earlier `1.x` coverage milestones are recorded in [docs/coverage.md](docs/coverage.md).
 
 ## [Unreleased]
 
 ### 2.1.0 candidate
+
+- Renamed the project from Lexcount to Tocolo before publication. See the [migration checklist](docs/migration.md) for package names, native symbols, cache settings and ignore files.
+- Restored the native-only SentencePiece build and corrected counter-pool eviction when Gemini uses a fallback vocabulary.
+- Added the missing TypeScript currency operation, verified every supported operation against the compiler and fixed cleanup of interrupted Node cache downloads.
+- Extended regular-file checks to price sheets and explicit CLI inputs. Piped standard input remains supported.
 
 - Added a separate JNA package for Java and Kotlin on JDK 17 and 21. JDK 22+ keeps the dependency-free FFM binding.
 - Raised the package minimums to Python 3.11, Node 22 and Ruby 3.3. Consumers on older runtimes should upgrade before installing.
@@ -58,7 +63,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **Exact UTF-8 Byte Spans & Single-Pass Planning**: Added `token_spans` (exact byte ranges across BPE, Metaspace BPE, SentencePiece, and Gemini 4), O(N) span-backed `chunk_with`, incremental `truncate`, O(1)-short-circuited `fits`, tool-pair-safe `trim_request`, and `StreamCounter` (`push`, `push_bytes`, `reset`, `snapshot`, `estimate_cost_with_input`) with expanded O(N) flush seams.
 - **Unified Structured Request Engine, Prompt Caching & Profiling**: Added canonical `Request` / `RequestCount` itemized breakdowns, OpenAI Chat/Responses, Anthropic Messages (with `cache_control` prefix tracking), Google Gemini `generateContent`, and 120 verified single-user & open-weight chat templates, plus `profile_request`, `compare_text`, `compare_request`, and batch request planning.
 - **Special-Token Control**: Added `SpecialTokens::{Default, OrdinaryOnly, AllowAll}` (`text_with_special` / CLI `--special`) across Rust, CLI, FFI, Python, Node/TS, Ruby, and WASM.
-- **Unified Versioned C ABI (`lexcount_v2_*`) & 10 Targets**: Added first-class bindings over [bindings/include/lexcount.h](bindings/include/lexcount.h) for Rust, Python (`py.typed` + `.pyi` + stdlib `lexcount.cache`), Node.js / TypeScript (`koffi` + `.d.ts` + `lexcount-native/cache`), C, C++17 (header-only RAII), Swift (SwiftPM), Ruby (`fiddle` gem), Go (cgo `v2` module), WebAssembly (`wasm` + `wasm-slim`), and CLI—including full streaming (`push_bytes`, `reset`, `cost_with_input`) and pool (`len`, `preload`, `evict`, `clear`) parity.
+- **Unified Versioned C ABI (`lexcount_v2_*`) & 10 Targets**: Added first-class bindings over [bindings/include/lexcount.h](bindings/include/tocolo.h) for Rust, Python (`py.typed` + `.pyi` + stdlib `lexcount.cache`), Node.js / TypeScript (`koffi` + `.d.ts` + `lexcount-native/cache`), C, C++17 (header-only RAII), Swift (SwiftPM), Ruby (`fiddle` gem), Go (cgo `v2` module), WebAssembly (`wasm` + `wasm-slim`), and CLI—including full streaming (`push_bytes`, `reset`, `cost_with_input`) and pool (`len`, `preload`, `evict`, `clear`) parity.
 - **Catalog & Multimodal Expansion**: Expanded the catalog to **455 model IDs** and **185 SHA-256-pinned artifacts**, including **155 image**, **98 audio** (pure-Rust WAV/FLAC/OGG-Opus/MP3 probing with opt-in resampling), **73 PDF** (with scanned-PDF warnings), and **247 priced** (42 long-context tiered) profiles.
 - **CLI Ergonomics & Offline Air-Gapped Cache**: Added `lexcount cache` (`status`, `install`, `install-provider`, `verify`, `prune`, `bundle`, `import`), OS default cache discovery (`--cache` / `LEXCOUNT_CACHE`), `-q`/`--raw`, `info`, `fits`, `truncate`, `chunk`, `--file`, `count-dir`, `batch-jsonl`, and auto-detected `profile` formats.
 - **Documentation, i18n & Interactive Playground**: Added 6-language README translations (English, Chinese, Japanese, Spanish, French, Korean), dark/light SVG architecture and benchmark charts, `llms.txt`, `AGENTS.md`, `CONTRIBUTING.md`, `SECURITY.md`, `.github/` issue/PR templates and Dependabot, and a zero-framework GitHub Pages showcase & live WASM playground in `site/`.

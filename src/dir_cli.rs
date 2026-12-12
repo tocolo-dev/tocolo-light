@@ -1,12 +1,15 @@
-//! `.gitignore`-aware parallel directory token counting for `lexcount count-dir`.
-use lexcount::{Counter, PriceSheet, Usage};
+//! `.gitignore`-aware parallel directory token counting for `tocolo count-dir`.
 use regex::{Regex, RegexBuilder, RegexSet, RegexSetBuilder};
 use serde::Serialize;
 use std::{
     fs,
     path::{Component, Path, PathBuf},
 };
+use tocolo::{Counter, PriceSheet, Usage};
 
+// Later rules override earlier ones in a directory. Keep legacy exclusions
+// active during migration, even when walking from a nested directory.
+const IGNORE_NAMES: [&str; 3] = [".gitignore", ".lexcountignore", ".tocoloignore"];
 const MAX_WARNINGS: usize = 50;
 const MAX_DIR_DEPTH: usize = 128;
 const MAX_IGNORE_RULES_PER_FILE: usize = 2_000;
@@ -52,9 +55,9 @@ pub struct DirCountReport {
     pub lower_bound_95: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub upper_bound_95: Option<u64>,
-    pub context: lexcount::ContextCheck,
+    pub context: tocolo::ContextCheck,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub estimated_cost: Option<lexcount::CostEstimate>,
+    pub estimated_cost: Option<tocolo::CostEstimate>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub budget: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -81,7 +84,7 @@ pub struct CountDirOptions<'a> {
     pub budget: Option<u64>,
     pub provisional_budget: bool,
     pub price_sheet: Option<&'a PriceSheet>,
-    pub sampled: Option<lexcount::SampleOptions>,
+    pub sampled: Option<tocolo::SampleOptions>,
 }
 
 struct ParsedIgnoreRule {
@@ -116,7 +119,7 @@ impl RuleBucket {
     }
 }
 
-/// A compiled directory scope of `.gitignore` / `.lexcountignore` rules.
+/// A compiled directory scope of `.gitignore` / `.tocoloignore` rules.
 /// Uses [`RegexSet`] buckets even when negated (`!`) rules are present, tracking each pattern's
 /// original rule index to preserve exact Git last-match-wins semantics in O(F · S) time.
 struct IgnoreScope {
@@ -598,17 +601,14 @@ fn collect_files(
     };
 
     let mut entries = Vec::new();
-    let mut has_gitignore = false;
-    let mut has_lexcountignore = false;
+    let mut present = [false; IGNORE_NAMES.len()];
     for entry in read_dir {
         match entry {
             Ok(e) => {
                 if opts.respect_ignore {
                     let name = e.file_name();
-                    if name == ".gitignore" {
-                        has_gitignore = true;
-                    } else if name == ".lexcountignore" {
-                        has_lexcountignore = true;
+                    if let Some(index) = IGNORE_NAMES.iter().position(|item| name == *item) {
+                        present[index] = true;
                     }
                 }
                 entries.push(e);
@@ -623,14 +623,13 @@ fn collect_files(
         }
     }
     let prev_len = scopes.len();
-    if opts.respect_ignore && (has_gitignore || has_lexcountignore) {
-        let mut ignore_files = Vec::with_capacity(2);
-        if has_gitignore {
-            ignore_files.push(dir.join(".gitignore"));
-        }
-        if has_lexcountignore {
-            ignore_files.push(dir.join(".lexcountignore"));
-        }
+    if present.contains(&true) {
+        let ignore_files: Vec<_> = IGNORE_NAMES
+            .iter()
+            .zip(present)
+            .filter(|(_, found)| *found)
+            .map(|(name, _)| dir.join(name))
+            .collect();
         load_ignore_scope(dir, &ignore_files, scopes);
     }
     entries.sort_by_key(|e| e.file_name());
@@ -724,7 +723,7 @@ fn count_one_file(
     path: &Path,
     size: u64,
     max_file_bytes: u64,
-    sampled: Option<lexcount::SampleOptions>,
+    sampled: Option<tocolo::SampleOptions>,
 ) -> Result<FileOutcome, Box<dyn std::error::Error + Send + Sync>> {
     let rel = normalize_rel_separators(path.strip_prefix(root).unwrap_or(path).to_string_lossy());
 
@@ -767,13 +766,13 @@ fn count_one_file(
                     was_sampled: !est.exact_fallback,
                 });
             }
-            Err(lexcount::Error::Invalid(ref msg)) if msg.contains("UTF-8") => {
+            Err(tocolo::Error::Invalid(ref msg)) if msg.contains("UTF-8") => {
                 return Ok(FileOutcome::Binary);
             }
-            Err(lexcount::Error::Io(ref e)) if e.kind() == std::io::ErrorKind::InvalidData => {
+            Err(tocolo::Error::Io(ref e)) if e.kind() == std::io::ErrorKind::InvalidData => {
                 return Ok(FileOutcome::Binary);
             }
-            Err(lexcount::Error::Io(e)) => {
+            Err(tocolo::Error::Io(e)) => {
                 return Ok(FileOutcome::Unreadable(format!("{rel}: {e}")));
             }
             Err(e) => return Err(e.into()),
@@ -945,14 +944,14 @@ pub fn run_count_dir(
             if groot != root {
                 load_ignore_scope(
                     &groot,
-                    &[groot.join(".gitignore"), groot.join(".lexcountignore")],
+                    &IGNORE_NAMES.map(|name| groot.join(name)),
                     &mut scopes,
                 );
                 for anc in ancestors.iter().rev() {
                     if anc != &root {
                         load_ignore_scope(
                             anc,
-                            &[anc.join(".gitignore"), anc.join(".lexcountignore")],
+                            &IGNORE_NAMES.map(|name| anc.join(name)),
                             &mut scopes,
                         );
                     }
@@ -1092,7 +1091,7 @@ pub fn run_count_dir(
         false
     };
     if needs_escalation {
-        let escalate_one = |row: &mut (PathBuf, String, u64, u64, bool, f64)| -> Result<Option<String>, lexcount::Error> {
+        let escalate_one = |row: &mut (PathBuf, String, u64, u64, bool, f64)| -> Result<Option<String>, tocolo::Error> {
             if !row.4 {
                 return Ok(None);
             }
@@ -1203,19 +1202,16 @@ pub fn run_count_dir(
         None => (None, false),
         Some(b) if !any_sampled => (
             Some(total_tokens <= b),
-            counter.text_quality() != lexcount::Quality::Exact,
+            counter.text_quality() != tocolo::Quality::Exact,
         ),
         Some(b) if opts.provisional_budget => (Some(total_tokens <= b), true),
         Some(b) => {
             if counter.bytes_upper_bound_tokens() && total_bytes <= b {
-                (
-                    Some(true),
-                    counter.text_quality() != lexcount::Quality::Exact,
-                )
+                (Some(true), counter.text_quality() != tocolo::Quality::Exact)
             } else if post_exact_only_tokens > b {
                 (
                     Some(false),
-                    counter.text_quality() != lexcount::Quality::Exact,
+                    counter.text_quality() != tocolo::Quality::Exact,
                 )
             } else {
                 // Sampled files exceeded MAX_ESCALATION_FILE_BYTES and could not prove the budget.

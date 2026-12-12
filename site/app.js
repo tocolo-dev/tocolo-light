@@ -1,8 +1,8 @@
 const PRESETS = {
   prompt: document.getElementById("pg-input").defaultValue,
-  code: `use lexcount::{Counter, Options};
+  code: `use tocolo::{Counter, Options};
 
-fn main() -> Result<(), lexcount::Error> {
+fn main() -> Result<(), tocolo::Error> {
     let counter = Counter::new("gpt-4o", Options::default())?;
     println!("{}", counter.text("hello world")?.tokens);
     Ok(())
@@ -52,10 +52,10 @@ const QUICKSTARTS = [
   {
     id: "rust",
     label: "Rust",
-    caption: 'Check out Lexcount next to your project. Under [dependencies] in Cargo.toml, add\nlexcount = { path = "../lexcount" }',
-    code: `use lexcount::{Counter, Options};
+    caption: 'Check out Tocolo next to your project. Under [dependencies] in Cargo.toml, add\ntocolo = { path = "../tocolo" }',
+    code: `use tocolo::{Counter, Options};
 
-fn main() -> Result<(), lexcount::Error> {
+fn main() -> Result<(), tocolo::Error> {
     let options = Options { exact_text: true, ..Default::default() };
     let counter = Counter::new("gpt-4o", options)?;
     println!("{}", counter.text("hello world")?.tokens);
@@ -67,8 +67,8 @@ fn main() -> Result<(), lexcount::Error> {
     label: "Python",
     caption: `${PACKAGE_SETUP}
 python3 scripts/package_native.py --only wheel
-python3 -m pip install --no-index --find-links dist lexcount-native`,
-    code: `from lexcount import Counter
+python3 -m pip install --no-index --find-links dist tocolo-native`,
+    code: `from tocolo import Counter
 
 with Counter("gpt-4o", exact_text=True) as counter:
     print(counter.text_tokens("hello world"))
@@ -80,8 +80,8 @@ with Counter("gpt-4o", exact_text=True) as counter:
     caption: `${PACKAGE_SETUP} Install into a fresh directory.
 python3 scripts/package_native.py
 mkdir example && cd example
-npm install ../dist/lexcount-native-*.tgz`,
-    code: `import { Counter } from "lexcount-native";
+npm install ../dist/tocolo-native-*.tgz`,
+    code: `import { Counter } from "tocolo-native";
 
 const counter = new Counter("gpt-4o", { exactText: true });
 try {
@@ -96,8 +96,8 @@ try {
     caption: `Build from the repository root with wasm-bindgen matching Cargo.lock. Serve the output over HTTP.
 rustup target add wasm32-unknown-unknown
 cargo build --locked --profile wasm-release --target wasm32-unknown-unknown --no-default-features --features wasm
-wasm-bindgen target/wasm32-unknown-unknown/wasm-release/lexcount.wasm --target web --out-dir pkg`,
-    code: `import init, { Counter } from "./pkg/lexcount.js";
+wasm-bindgen target/wasm32-unknown-unknown/wasm-release/tocolo.wasm --target web --out-dir pkg`,
+    code: `import init, { Counter } from "./pkg/tocolo.js";
 
 await init();
 const counter = new Counter("gpt-4o", true);
@@ -111,12 +111,12 @@ try {
     id: "java",
     label: "Java",
     caption: JVM_SETUP,
-    code: `import io.lexcount.Lexcount;
+    code: `import io.tocolo.Tocolo;
 import java.nio.file.Path;
 
 class Example {
     public static void main(String[] args) {
-        var lib = Lexcount.load(Path.of(args[0]));
+        var lib = Tocolo.load(Path.of(args[0]));
         try (var counter = lib.open("gpt-4o", true)) {
             System.out.println(counter.tokens("hello world"));
         }
@@ -127,11 +127,11 @@ class Example {
     id: "kotlin",
     label: "Kotlin",
     caption: JVM_SETUP,
-    code: `import io.lexcount.Lexcount
+    code: `import io.tocolo.Tocolo
 import java.nio.file.Path
 
 fun main(args: Array<String>) {
-    val lib = Lexcount.load(Path.of(args.single()))
+    val lib = Tocolo.load(Path.of(args.single()))
     lib.open("gpt-4o", true).use { counter ->
         println(counter.tokens("hello world"))
     }
@@ -140,12 +140,12 @@ fun main(args: Array<String>) {
   {
     id: "dotnet",
     label: "C# / .NET",
-    caption: `Pack with the .NET 10 SDK for .NET 10 or 11 apps. Set LEXCOUNT_LIBRARY to the absolute shared library path before running your app.
+    caption: `Pack with the .NET 10 SDK for .NET 10 or 11 apps. Set TOCOLO_LIBRARY to the absolute shared library path before running your app.
 ${NATIVE_BUILD}
-dotnet pack bindings/dotnet/Lexcount/Lexcount.csproj -c Release --artifacts-path target/dotnet -o target/dotnet/feed
-dotnet add MyApp/MyApp.csproj package Lexcount --source "$PWD/target/dotnet/feed"`,
+dotnet pack bindings/dotnet/Tocolo/Tocolo.csproj -c Release --artifacts-path target/dotnet -o target/dotnet/feed
+dotnet add MyApp/MyApp.csproj package Tocolo --source "$PWD/target/dotnet/feed"`,
     code: `using System;
-using Lexcount;
+using Tocolo;
 
 using var counter = new Counter("gpt-4o", exactText: true);
 Console.WriteLine(counter.TextTokens("hello world"));`,
@@ -154,21 +154,21 @@ Console.WriteLine(counter.TextTokens("hello world"));`,
     id: "cpp",
     label: "C++17",
     caption: `${NATIVE_BUILD}
-c++ -std=c++17 -Ibindings/include -Ibindings/cpp example.cpp -Ltarget/release -llexcount -Wl,-rpath,"$PWD/target/release"`,
-    code: `#include "lexcount.hpp"
+c++ -std=c++17 -Ibindings/include -Ibindings/cpp example.cpp -Ltarget/release -ltocolo -Wl,-rpath,"$PWD/target/release"`,
+    code: `#include "tocolo.hpp"
 #include <iostream>
 
 int main() {
-    auto counter = lexcount::Counter::open("gpt-4o", nullptr, true);
+    auto counter = tocolo::Counter::open("gpt-4o", nullptr, true);
     std::cout << counter.text_tokens("hello world") << "\\n";
 }`,
   },
   {
     id: "swift",
     label: "Swift",
-    caption: `Add the SwiftPM package at bindings/swift and link against liblexcount in target/release.
+    caption: `Add the SwiftPM package at bindings/swift and link against libtocolo in target/release.
 ${NATIVE_BUILD}`,
-    code: `import Lexcount
+    code: `import Tocolo
 
 let counter = try Counter(model: "gpt-4o", exactText: true)
 print(try counter.textTokens("hello world"))`,
@@ -183,11 +183,11 @@ export CGO_LDFLAGS="-L$PWD/target/release -Wl,-rpath,$PWD/target/release"`,
 
 import (
     "fmt"
-    lexcount "github.com/lexcount/lexcount/bindings/go/v2"
+    tocolo "example.com/tocolo/bindings/go/v2"
 )
 
 func main() {
-    c, err := lexcount.Open("gpt-4o", "", true)
+    c, err := tocolo.Open("gpt-4o", "", true)
     if err != nil { panic(err) }
     defer c.Close()
     n, err := c.TextTokens("hello world")
@@ -198,12 +198,12 @@ func main() {
   {
     id: "ruby",
     label: "Ruby",
-    caption: `Install the fiddle gem. Set LEXCOUNT_LIBRARY to the absolute shared library path.
+    caption: `Install the fiddle gem. Set TOCOLO_LIBRARY to the absolute shared library path.
 ${NATIVE_BUILD}
 ruby -Ibindings/ruby/lib example.rb`,
-    code: `require "lexcount"
+    code: `require "tocolo"
 
-Lexcount::Counter.open("gpt-4o", exact_text: true) do |counter|
+Tocolo::Counter.open("gpt-4o", exact_text: true) do |counter|
   puts counter.text("hello world")["tokens"]
 end`,
   },
@@ -211,19 +211,19 @@ end`,
     id: "c",
     label: "C",
     caption: `${NATIVE_BUILD}
-cc -std=c11 -Ibindings/include example.c -Ltarget/release -llexcount -Wl,-rpath,"$PWD/target/release"`,
-    code: `#include "lexcount.h"
+cc -std=c11 -Ibindings/include example.c -Ltarget/release -ltocolo -Wl,-rpath,"$PWD/target/release"`,
+    code: `#include "tocolo.h"
 #include <stdio.h>
 
 int main(void) {
-    LexcountCounter *c = NULL;
-    char *err = lexcount_v2_open("gpt-4o", NULL, 1, &c);
-    if (err) { fprintf(stderr, "%s\\n", err); lexcount_v2_free(err); return 1; }
+    TocoloCounter *c = NULL;
+    char *err = tocolo_v2_open("gpt-4o", NULL, 1, &c);
+    if (err) { fprintf(stderr, "%s\\n", err); tocolo_v2_free(err); return 1; }
     uint64_t n = 0;
     const char *msg = "hello world";
-    err = lexcount_v2_text_tokens(c, (const uint8_t *)msg, 11, &n);
-    lexcount_v2_close(c);
-    if (err) { fprintf(stderr, "%s\\n", err); lexcount_v2_free(err); return 1; }
+    err = tocolo_v2_text_tokens(c, (const uint8_t *)msg, 11, &n);
+    tocolo_v2_close(c);
+    if (err) { fprintf(stderr, "%s\\n", err); tocolo_v2_free(err); return 1; }
     printf("%llu\\n", (unsigned long long)n);
     return 0;
 }`,
@@ -245,7 +245,7 @@ function setTheme(theme, persist = false) {
     valid === "dark" ? "Switch to light theme" : "Switch to dark theme",
   );
   if (persist) {
-    try { localStorage.setItem("lexcount-theme", valid); } catch {}
+    try { localStorage.setItem("tocolo-theme", valid); } catch {}
   }
 }
 // theme.js resolves the system preference or saved choice before first paint.
@@ -1179,7 +1179,7 @@ async function staticBytes(path, compressed = false) {
 
 async function initWasm(epoch = 0) {
   try {
-    const glue = SITE_ASSETS?.glue ?? "./pkg/lexcount.js";
+    const glue = SITE_ASSETS?.glue ?? "./pkg/tocolo.js";
     const url = epoch > 0 ? `${glue}?r=${epoch}` : glue;
     const mod = await import(url);
     if (SITE_ASSETS) {

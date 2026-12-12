@@ -1,6 +1,6 @@
 # Estimating Nova 2 Lite text
 
-Lexcount 1.12.1 uses the published Cohere Command A+ tokenizer as an estimate for raw text on `amazon.nova-2-lite-v1:0`. It improved predictions for differences between recorded Bedrock requests and for unseen replies. Amazon's published Ergo tokenizer performed worse on both sets. The evidence identifies a useful approximation. Nova 2 Lite's vocabulary and special-token rules remain unverified. [Bedrock model card](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-nova-2-lite.html) · [Cohere tokenizer documentation](https://docs.cohere.com/v2/docs/tokens-and-tokenizers) · [Counts and sources](../evidence/nova2-recording-results.json)
+Tocolo 1.12.1 uses the published Cohere Command A+ tokenizer as an estimate for raw text on `amazon.nova-2-lite-v1:0`. It improved predictions for differences between recorded Bedrock requests and for unseen replies. Amazon's published Ergo tokenizer performed worse on both sets. The evidence identifies a useful approximation. Nova 2 Lite's vocabulary and special-token rules remain unverified. [Bedrock model card](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-nova-2-lite.html) · [Cohere tokenizer documentation](https://docs.cohere.com/v2/docs/tokens-and-tokenizers) · [Counts and sources](../evidence/nova2-recording-results.json)
 
 | Public comparison | Previous o200k_base | Command A+ estimate |
 | --- | ---: | ---: |
@@ -21,7 +21,7 @@ Lexcount 1.12.1 uses the published Cohere Command A+ tokenizer as an estimate fo
 
 ## Reproduce
 
-Build the release library and set `LEXCOUNT_LIBRARY` to its absolute path. Provision the tokenizers for Nova 2 Lite and Amazon Ergo. The source checkout supplies the Git trees for seven fixed revisions. The scorer fetches only matching public recording files and verifies each Git blob ID. It also uses the shared diagnostic prompt asset. A repeat run can omit `--fetch` and use the cached files offline.
+Build the release library and set `TOCOLO_LIBRARY` to its absolute path. Provision the tokenizers for Nova 2 Lite and Amazon Ergo. The source checkout supplies the Git trees for seven fixed revisions. The scorer fetches only matching public recording files and verifies each Git blob ID. It also uses the shared diagnostic prompt asset. A repeat run can omit `--fetch` and use the cached files offline.
 
 ```sh
 python3 -m pip install PyYAML botocore tiktoken tokenizers==0.22.2

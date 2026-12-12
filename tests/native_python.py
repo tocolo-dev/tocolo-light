@@ -1,4 +1,4 @@
-"""Run against an installed wheel or the source adapter with LEXCOUNT_LIBRARY."""
+"""Run against an installed wheel or the source adapter with TOCOLO_LIBRARY."""
 
 import base64
 import copy
@@ -9,8 +9,8 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from threading import Barrier, Event
 
-from lexcount import Count, Counter, CounterPool, model_info, models
-from lexcount.types import Count as ResultCount
+from tocolo import Count, Counter, CounterPool, model_info, models
+from tocolo.types import Count as ResultCount
 
 assert Count is ResultCount
 
@@ -109,13 +109,13 @@ for model in json.loads((fixtures.parents[1] / "data" / "models.json").read_byte
             assert (
                 counter.audio(sample_rate, sample_rate, direction)["tokens"] == expected
             )
-if os.environ.get("LEXCOUNT_TEST_CACHE"):
+if os.environ.get("TOCOLO_TEST_CACHE"):
     with Counter(
-        "mistralai/Voxtral-4B-TTS-2603", cache=os.environ["LEXCOUNT_TEST_CACHE"]
+        "mistralai/Voxtral-4B-TTS-2603", cache=os.environ["TOCOLO_TEST_CACHE"]
     ) as model:
         assert model.speech_request("Hello", "neutral_female")["tokens"] == 224
-with Counter("qwen3.8-max", cache=os.environ.get("LEXCOUNT_TEST_CACHE")) as model:
-    if os.environ.get("LEXCOUNT_TEST_CACHE"):
+with Counter("qwen3.8-max", cache=os.environ.get("TOCOLO_TEST_CACHE")) as model:
+    if os.environ.get("TOCOLO_TEST_CACHE"):
         assert model.user_message("\x1c x\n")["tokens"] == 53
     else:
         try:
@@ -127,7 +127,7 @@ with Counter("qwen3.8-max", cache=os.environ.get("LEXCOUNT_TEST_CACHE")) as mode
 with Counter("nvidia/NVIDIA-Nemotron-3.5-Transcribe-30B-A4B") as model:
     assert model.audio(1439, 16000, "input")["tokens"] == 1
     assert model.audio(1440, 16000, "input")["tokens"] == 2
-if cache := os.environ.get("LEXCOUNT_TEST_CACHE"):
+if cache := os.environ.get("TOCOLO_TEST_CACHE"):
     for name, tokens, quality in (
         ("deepseek-ai/DeepSeek-V4.1-Flash-1017", 31, "exact"),
         ("glm-5.3-flash", 13, "estimate"),
@@ -143,10 +143,10 @@ print("Python native binding passed")
 
 with Counter("gpt-6.1-sol") as model:
     assert model.user_message("hello world")["tokens"] == 8
-if os.environ.get("LEXCOUNT_TEST_CACHE"):
-    with Counter("MiniMax-M4", cache=os.environ["LEXCOUNT_TEST_CACHE"]) as model:
+if os.environ.get("TOCOLO_TEST_CACHE"):
+    with Counter("MiniMax-M4", cache=os.environ["TOCOLO_TEST_CACHE"]) as model:
         assert model.user_message("富士山の山頂にある神社の名前は?")["tokens"] == 207
-    with Counter("Amazon-FMR/Ergo", cache=os.environ["LEXCOUNT_TEST_CACHE"]) as model:
+    with Counter("Amazon-FMR/Ergo", cache=os.environ["TOCOLO_TEST_CACHE"]) as model:
         assert model.user_message("hello")["tokens"] == 49
 
 with Counter("claude-fable-5-2") as model:
@@ -187,15 +187,15 @@ for checkpoint, expected in (
 
 with Counter("moonshotai/Kimi-K2.6") as k2:
     assert k2.image(4096, 4096)["tokens"] == 4225
-if os.environ.get("LEXCOUNT_TEST_CACHE"):
-    with Counter("moonshotai/Kimi-K3", cache=os.environ["LEXCOUNT_TEST_CACHE"]) as k3:
+if os.environ.get("TOCOLO_TEST_CACHE"):
+    with Counter("moonshotai/Kimi-K3", cache=os.environ["TOCOLO_TEST_CACHE"]) as k3:
         assert k3.user_message("<think>")["tokens"] == 91
     with Counter(
-        "moonshotai/kimi-k3.1-pro", cache=os.environ["LEXCOUNT_TEST_CACHE"]
+        "moonshotai/kimi-k3.1-pro", cache=os.environ["TOCOLO_TEST_CACHE"]
     ) as gateway:
         assert gateway.user_message("Hello")["tokens"] == 86
 
-if cache := os.environ.get("LEXCOUNT_TEST_CACHE"):
+if cache := os.environ.get("TOCOLO_TEST_CACHE"):
     with Counter("nvidia/canary-qwen-2.5b", cache=cache, exact_text=True) as canary:
         assert canary.text("<|audioplaceholder|>")["tokens"] == 1
     with Counter("grok-4.20-multi-agent-0309", cache=cache) as multi:
@@ -320,7 +320,7 @@ with Counter("gemini-2.5-pro") as gem:
 with Counter("gpt-6-astra") as astra:
     assert astra.cost({"input": 300_000, "output": 10_000})["tier"] == "long_context"
 
-from lexcount import artifacts, cache as lex_cache, compare_request, compare_text
+from tocolo import artifacts, cache as lex_cache, compare_request, compare_text
 all_pins = artifacts()
 assert "Qwen/Qwen3-8B" in all_pins
 
@@ -353,8 +353,8 @@ with tempfile.TemporaryDirectory() as tmp_cache:
     assert old_artifact.is_file()
     assert lex_cache.prune(tmp_cache)["removed"] == preview["would_remove"]
     assert Path(tmp_cache, "junk.tmp").read_bytes() == b"stray"
-    if os.environ.get("LEXCOUNT_TEST_CACHE"):
-        src_art = Path(os.environ["LEXCOUNT_TEST_CACHE"]) / all_pins["Qwen/Qwen3-8B"]["sha256"]
+    if os.environ.get("TOCOLO_TEST_CACHE"):
+        src_art = Path(os.environ["TOCOLO_TEST_CACHE"]) / all_pins["Qwen/Qwen3-8B"]["sha256"]
         lex_cache.install("Qwen/Qwen3-8B", tmp_cache, file=src_art)
         assert lex_cache.status("Qwen/Qwen3-8B", tmp_cache)["verified"]
         assert lex_cache.verify(tmp_cache)["verified_count"] == 1
@@ -364,9 +364,9 @@ with Counter("gemini-embedding-2") as c:
     wav = fixtures / "silence.wav"
     assert c.wav_bytes(wav.read_bytes(), "input") == c.wav_file(wav, "input")
 
-with CounterPool(os.environ.get("LEXCOUNT_TEST_CACHE", ".")) as pool:
+with CounterPool(os.environ.get("TOCOLO_TEST_CACHE", ".")) as pool:
     scalar = pool.open("gpt-4o", exact_text=True)
-    if os.environ.get("LEXCOUNT_TEST_CACHE"):
+    if os.environ.get("TOCOLO_TEST_CACHE"):
         with pool.open("gemini-2.5-pro") as c:
             for case in json.loads((fixtures / "gemini_chat.json").read_bytes()):
                 assert c.gemini_request(case["request"])["tokens"] == case["tokens"]
@@ -384,7 +384,7 @@ def _close_during_open():
 
     with Counter("gpt-4o") as seed:
         lib = seed._lib
-        info = lib.lexcount_v2_counter_info
+        info = lib.tocolo_v2_counter_info
         clone = lib._clone_text
         target = Counter.__new__(Counter)
         closer = Thread(target=target.close)
@@ -402,7 +402,7 @@ def _close_during_open():
                 sleep(0.001)
             return reader
 
-        with patch.object(lib, "lexcount_v2_counter_info", checked_info), patch.object(lib, "_clone_text", delayed_clone):
+        with patch.object(lib, "tocolo_v2_counter_info", checked_info), patch.object(lib, "_clone_text", delayed_clone):
             target.__init__("gpt-4o")
         closer.join(5)
         assert not closer.is_alive()
@@ -493,7 +493,7 @@ with Counter("gpt-4o", exact_text=True) as prof_c:
     ctx_s = prof_c.check_context_sampled("hello world", 100)
     assert ctx_s["estimate"]["tokens"] == 2 and ctx_s["context"]["fits"] is True
 
-import lexcount.cache as lc_cache
+import tocolo.cache as lc_cache
 assert (
     lc_cache._artifact_download_url("Qwen/Qwen3-8B", {"revision": "abc123"})
     == "https://huggingface.co/Qwen/Qwen3-8B/resolve/abc123/tokenizer.json"
@@ -531,14 +531,14 @@ _cross = _redir.redirect_request(_orig_req, None, 302, "Found", {}, "https://cdn
 assert _cross is not None and not _cross.has_header("Authorization")
 
 with tempfile.TemporaryDirectory() as staging_dir:
-    (Path(staging_dir) / ".lexcount-tmp-active").write_bytes(b"in-flight")
+    (Path(staging_dir) / ".tocolo-tmp-active").write_bytes(b"in-flight")
     assert lc_cache.verify(staging_dir)["orphaned_count"] == 0
     assert lc_cache.prune(staging_dir)["removed_count"] == 0
-    assert (Path(staging_dir) / ".lexcount-tmp-active").exists()
+    assert (Path(staging_dir) / ".tocolo-tmp-active").exists()
 
-if os.environ.get("LEXCOUNT_TEST_CACHE"):
+if os.environ.get("TOCOLO_TEST_CACHE"):
     _qwen_sha = all_pins["Qwen/Qwen3-8B"]["sha256"]
-    _qwen_bytes = (Path(os.environ["LEXCOUNT_TEST_CACHE"]) / _qwen_sha).read_bytes()
+    _qwen_bytes = (Path(os.environ["TOCOLO_TEST_CACHE"]) / _qwen_sha).read_bytes()
     with Counter.from_artifact_bytes("Qwen/Qwen3-8B", _qwen_bytes) as art_c:
         assert art_c.text("hello world")["tokens"] == 2
         assert art_c.text("hello world")["quality"] == "exact"
@@ -581,11 +581,11 @@ with tempfile.TemporaryDirectory() as cache_dir2:
     cp = Path(cache_dir2)
     (cp / _known_sha).mkdir()
     (cp / _known_sha / "nested").write_bytes(b"payload")
-    stale_tmp = cp / ".lexcount-tmp-stale"
+    stale_tmp = cp / ".tocolo-tmp-stale"
     stale_tmp.write_bytes(b"old")
     old_ts = time.time() - 7200
     os.utime(stale_tmp, (old_ts, old_ts))
-    fresh_tmp = cp / ".lexcount-tmp-fresh"
+    fresh_tmp = cp / ".tocolo-tmp-fresh"
     fresh_tmp.write_bytes(b"new")
     v2 = lc_cache.verify(cp)
     assert v2["corrupt_count"] == 1, v2
@@ -599,7 +599,7 @@ with tempfile.TemporaryDirectory() as cache_dir2:
     assert fresh_tmp.exists()
 
 # Deep Audit Wave 4 regressions: StreamCounter direct-init guard, bare str rejection, __all__.
-import lexcount as _lc_mod
+import tocolo as _lc_mod
 
 assert set(_lc_mod.__all__) >= {"Counter", "CounterPool", "StreamCounter", "models", "model_info", "artifacts", "compare_text", "compare_request"}
 assert set(lc_cache.__all__) >= {"status", "install", "verify", "prune", "import_bundle"}
@@ -876,3 +876,27 @@ for operation in (lambda: original.text_tokens(""), lambda: original.text_batch(
         assert "closed counter" in str(exc)
     else:
         raise AssertionError("closed counter accepted a call")
+
+
+# Avoid silently loading a different library when upgrading an application
+# which still selects the old C symbol prefix.
+def _migration_controls():
+    from unittest.mock import patch
+    import tocolo
+
+    with patch.dict(os.environ, {"LEXCOUNT_LIBRARY": "obsolete"}, clear=True):
+        try:
+            Counter("gpt-4o")
+        except ValueError as exc:
+            assert "TOCOLO_LIBRARY" in str(exc)
+        else:
+            raise AssertionError("stale native override was ignored")
+    with patch.dict(os.environ, {"LEXCOUNT_ACCELERATOR": "0"}, clear=True), patch.object(tocolo, "_bundled") as load:
+        tocolo._library()
+        load.assert_called_once_with(False)
+        os.environ["TOCOLO_ACCELERATOR"] = "1"
+        tocolo._library()
+        load.assert_called_with(True)
+
+
+_migration_controls()

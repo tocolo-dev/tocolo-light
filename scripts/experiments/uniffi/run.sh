@@ -9,7 +9,7 @@ export RAYON_NUM_THREADS=1
 mkdir -p "$out/probe"
 cd "$out/probe"
 
-# Seed the nested project from Lexcount's lock. Preserve the resolved lock on reruns.
+# Seed the nested project from Tocolo's lock. Preserve the resolved lock on reruns.
 if [[ ! -f Cargo.lock ]]; then cp "$root/Cargo.lock" .; fi
 cp "$src/probe.rs" .
 cat > Cargo.toml <<'TOML'
@@ -22,7 +22,7 @@ publish = false
 [workspace]
 
 [dependencies]
-lexcount = { path = "../../..", features = ["ffi", "parallel"] }
+tocolo = { path = "../../..", features = ["ffi", "parallel"] }
 uniffi = "=0.33.0"
 thiserror = "2"
 simdutf8 = "0.1.5"
@@ -62,14 +62,14 @@ lib="liblexprobe.$ext"
 cd "$out"
 # Both modules call the same Rust image with the same features, models and optimizations.
 ln -sfn "cargo/release/$lib" "$lib"
-ln -sfn "$lib" "liblexcount.$ext"
+ln -sfn "$lib" "libtocolo.$ext"
 ln -sfn lexprobeFFI.modulemap module.modulemap
-shim="$root/bindings/swift/Sources/CLexcount"
+shim="$root/bindings/swift/Sources/CTocolo"
 swiftc -O -emit-module -emit-library -module-name Generated -I . lexprobe.swift \
     -L . -llexprobe -o "libGenerated.$ext"
-swiftc -O -emit-module -emit-library -module-name Lexcount -I "$shim" \
-    "$root/bindings/swift/Sources/Lexcount/Lexcount.swift" -L . -llexcount -o "libLexcountSwift.$ext"
-swiftc -O -I . -I "$shim" "$src/bench.swift" -L . -lLexcountSwift -lGenerated -llexprobe -o bench
+swiftc -O -emit-module -emit-library -module-name Tocolo -I "$shim" \
+    "$root/bindings/swift/Sources/Tocolo/Tocolo.swift" -L . -ltocolo -o "libTocoloSwift.$ext"
+swiftc -O -I . -I "$shim" "$src/bench.swift" -L . -lTocoloSwift -lGenerated -llexprobe -o bench
 
 {
     rustc --version
@@ -78,7 +78,7 @@ swiftc -O -I . -I "$shim" "$src/bench.swift" -L . -lLexcountSwift -lGenerated -l
     uname -ms
 } > environment.txt
 for round in 1 2 3; do
-    PYTHONPATH="$out:$root/bindings/python" LEXCOUNT_LIBRARY="$out/$lib" \
+    PYTHONPATH="$out:$root/bindings/python" TOCOLO_LIBRARY="$out/$lib" \
         python3 "$src/bench.py" > "trial-$round.txt"
     DYLD_LIBRARY_PATH="$out" LD_LIBRARY_PATH="$out" ./bench >> "trial-$round.txt"
     grep '^# retained' "trial-$round.txt"

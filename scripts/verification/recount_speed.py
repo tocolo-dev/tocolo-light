@@ -1,4 +1,4 @@
-"""Measure complete-document revisions with an installed Lexcount wheel."""
+"""Measure complete-document revisions with an installed Tocolo wheel."""
 
 import argparse
 import hashlib
@@ -47,13 +47,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--model", action="append")
     parser.add_argument("--rounds", type=int, default=7)
-    parser.add_argument("--cache", default=os.environ.get("LEXCOUNT_TEST_CACHE"))
+    parser.add_argument("--cache", default=os.environ.get("TOCOLO_TEST_CACHE"))
     parser.add_argument("--document", type=Path, default=ROOT / "src/lib.rs")
     args = parser.parse_args()
     if args.rounds < 3:
         parser.error("use at least three rounds")
     os.environ.setdefault("RAYON_NUM_THREADS", "2")
-    from lexcount import Counter
+    from tocolo import Counter
 
     text = args.document.read_bytes().decode()
     if not text:

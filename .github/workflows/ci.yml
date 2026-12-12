@@ -70,6 +70,9 @@ jobs:
           cargo check --locked --no-default-features --features ffi --lib
           cargo check --locked --no-default-features --features bundled-openai --lib
           cargo check --locked --features parallel --lib
+      - name: Check the native SentencePiece reference without the portable backend
+        if: runner.os == 'Linux'
+        run: cargo check --locked --no-default-features --features ffi,native-spm --lib
       - name: Verify local documentation links, manifests, and type stubs
         if: runner.os == 'Linux'
         run: |
@@ -105,17 +108,17 @@ jobs:
           assert not broken, f"Broken local markdown/asset links: {broken}"
           # 2. Verify Python bindings, scripts, C header copies, and Ruby LICENSE.
           py_files = [
-              "bindings/python/lexcount/__init__.py",
-              "bindings/python/lexcount/__init__.pyi",
-              "bindings/python/lexcount/cache.py",
-              "bindings/python/lexcount/types.py",
-              "bindings/python/lexcount/_abi.py",
+              "bindings/python/tocolo/__init__.py",
+              "bindings/python/tocolo/__init__.pyi",
+              "bindings/python/tocolo/cache.py",
+              "bindings/python/tocolo/types.py",
+              "bindings/python/tocolo/_abi.py",
           ] + [str(p.relative_to(root)) for p in sorted((root / "scripts").glob("*.py"))]
           for py_file in py_files:
               ast.parse((root / py_file).read_text(encoding="utf-8"), filename=py_file)
-          canonical_h = (root / "bindings/include/lexcount.h").read_bytes()
-          for copy_h in ("bindings/go/lexcount.h", "bindings/swift/Sources/CLexcount/lexcount.h"):
-              assert (root / copy_h).read_bytes() == canonical_h, f"{copy_h} drifted from bindings/include/lexcount.h"
+          canonical_h = (root / "bindings/include/tocolo.h").read_bytes()
+          for copy_h in ("bindings/go/tocolo.h", "bindings/swift/Sources/CTocolo/tocolo.h"):
+              assert (root / copy_h).read_bytes() == canonical_h, f"{copy_h} drifted from bindings/include/tocolo.h"
           canonical_lic = (root / "LICENSE").read_bytes()
           for copy_lic in ("bindings/ruby/LICENSE", "bindings/go/LICENSE", "bindings/swift/LICENSE"):
               assert (root / copy_lic).read_bytes() == canonical_lic, f"{copy_lic} drifted from LICENSE"
@@ -128,20 +131,20 @@ jobs:
           done
           ! grep -qE "\.\./bindings/" tests/native_node.mjs
           cargo package --locked
-          python3 scripts/verification/check_crate_docs.py target/package/lexcount-*.crate
-          cargo test --manifest-path target/package/lexcount-*/Cargo.toml --locked --features cli,ffi,parallel
+          python3 scripts/verification/check_crate_docs.py target/package/tocolo-*.crate
+          cargo test --manifest-path target/package/tocolo-*/Cargo.toml --locked --features cli,ffi,parallel
       - run: python scripts/package_native.py
       - name: Install the preferred local wheel and verify the runtime
         run: |
           wheels=(--find-links dist)
           if [[ -d dist/ctypes ]]; then wheels+=(--find-links dist/ctypes); fi
-          python -m pip install --no-index --only-binary=:all: "${wheels[@]}" lexcount-native
+          python -m pip install --no-index --only-binary=:all: "${wheels[@]}" tocolo-native
           python -I tests/native_python.py
       - name: Verify installed Python types and runtime imports
         run: |
           python -m pip install --only-binary=:all: mypy==2.4.1
           python -I -m mypy --strict verification/bindings/python-types.py
-          python -I -m mypy.stubtest --allowlist verification/bindings/python-stubtest.txt lexcount
+          python -I -m mypy.stubtest --allowlist verification/bindings/python-stubtest.txt tocolo
           python -I verification/bindings/python-types.py
       - name: Test the default CPython accelerator and same-image fallback
         if: runner.os != 'Windows'
@@ -150,8 +153,8 @@ jobs:
           cargo clippy --manifest-path bindings/python/accelerator/Cargo.toml --locked --all-targets -- -D warnings
           python -m pip install --only-binary=:all: abi3audit==0.0.26
           abi3audit --strict dist/*-cp310-abi3-*.whl
-          LEXCOUNT_ACCELERATOR=0 python -I tests/native_python.py
-          python -I -c "from lexcount import Counter; assert Counter('gpt-4o').accelerated"
+          TOCOLO_ACCELERATOR=0 python -I tests/native_python.py
+          python -I -c "from tocolo import Counter; assert Counter('gpt-4o').accelerated"
       - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
         with:
           distribution: temurin
@@ -173,9 +176,9 @@ jobs:
       - name: Consume the same NuGet archive from .NET 11
         if: runner.os == 'Linux'
         run: |
-          unzip -j dist/ctypes/*.whl lexcount/liblexcount.so -d "$RUNNER_TEMP/lib"
-          python bindings/dotnet/verify.py --package target/managed/Lexcount.*.nupkg \
-            --framework net11.0 --library "$RUNNER_TEMP/lib/liblexcount.so" \
+          unzip -j dist/ctypes/*.whl tocolo/libtocolo.so -d "$RUNNER_TEMP/lib"
+          python bindings/dotnet/verify.py --package target/managed/Tocolo.*.nupkg \
+            --framework net11.0 --library "$RUNNER_TEMP/lib/libtocolo.so" \
             --work-dir "$RUNNER_TEMP/dotnet11"
       - name: Execute verbatim Python quickstart from README.md
         run: |
@@ -192,7 +195,7 @@ jobs:
           npm_config_engine_strict: 'true'
         run: |
           shopt -s nullglob
-          python scripts/verification/native_install.py dist/*.whl dist/ctypes/*.whl dist/lexcount-native-*.tgz
+          python scripts/verification/native_install.py dist/*.whl dist/ctypes/*.whl dist/tocolo-native-*.tgz
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: installs-${{ matrix.os }}
@@ -206,29 +209,29 @@ jobs:
         if: runner.os != 'Windows'
         run: |
           cargo build --release --locked --features ffi,parallel --lib
-          BUILD_TMP="${{ runner.temp }}/lexcount-native-tests"
+          BUILD_TMP="${{ runner.temp }}/tocolo-native-tests"
           mkdir -p "$BUILD_TMP"
           if [[ "$RUNNER_OS" == macOS ]]; then
-            python3 scripts/package_native.py --only library --prebuilt-lib target/release/liblexcount.dylib
-            otool -D dist/native/liblexcount.dylib | grep -Fx '@rpath/liblexcount.dylib'
-            cc -std=c11 -Wall -Wextra -Werror -Idist/native tests/native_c.c -Ldist/native -llexcount -Wl,-rpath,@loader_path -o "$BUILD_TMP/relocated_c"
-            cp dist/native/liblexcount.dylib "$BUILD_TMP/"
+            python3 scripts/package_native.py --only library --prebuilt-lib target/release/libtocolo.dylib
+            otool -D dist/native/libtocolo.dylib | grep -Fx '@rpath/libtocolo.dylib'
+            cc -std=c11 -Wall -Wextra -Werror -Idist/native tests/native_c.c -Ldist/native -ltocolo -Wl,-rpath,@loader_path -o "$BUILD_TMP/relocated_c"
+            cp dist/native/libtocolo.dylib "$BUILD_TMP/"
             env -u DYLD_LIBRARY_PATH "$BUILD_TMP/relocated_c"
           fi
-          cc -std=c11 -Wall -Wextra -Werror -Ibindings/include tests/native_c.c -Ltarget/release -llexcount -Wl,-rpath,"$PWD/target/release" -o "$BUILD_TMP/test_lexcount_c"
-          "$BUILD_TMP/test_lexcount_c"
-          c++ -std=c++17 -Wall -Wextra -Werror -Ibindings/include -Ibindings/cpp tests/native_cpp.cpp -Ltarget/release -llexcount -Wl,-rpath,"$PWD/target/release" -o "$BUILD_TMP/test_lexcount_cpp"
-          "$BUILD_TMP/test_lexcount_cpp"
+          cc -std=c11 -Wall -Wextra -Werror -Ibindings/include tests/native_c.c -Ltarget/release -ltocolo -Wl,-rpath,"$PWD/target/release" -o "$BUILD_TMP/test_tocolo_c"
+          "$BUILD_TMP/test_tocolo_c"
+          c++ -std=c++17 -Wall -Wextra -Werror -Ibindings/include -Ibindings/cpp tests/native_cpp.cpp -Ltarget/release -ltocolo -Wl,-rpath,"$PWD/target/release" -o "$BUILD_TMP/test_tocolo_cpp"
+          "$BUILD_TMP/test_tocolo_cpp"
           LIB_EXT=$([ "$(uname -s)" = "Darwin" ] && echo dylib || echo so)
-          (cd bindings/ruby && gem build lexcount.gemspec -o "$BUILD_TMP/lexcount.gem")
-          gem install --no-document "$BUILD_TMP/lexcount.gem"
-          ruby -e 'require "lexcount"'
-          LEXCOUNT_LIBRARY="$PWD/target/release/liblexcount.$LIB_EXT" ruby tests/native_ruby.rb --installed
+          (cd bindings/ruby && gem build tocolo.gemspec -o "$BUILD_TMP/tocolo.gem")
+          gem install --no-document "$BUILD_TMP/tocolo.gem"
+          ruby -e 'require "tocolo"'
+          TOCOLO_LIBRARY="$PWD/target/release/libtocolo.$LIB_EXT" ruby tests/native_ruby.rb --installed
           if [ "$(uname -s)" = "Darwin" ]; then
             (cd bindings/swift && swift build --scratch-path "$BUILD_TMP/swift-pm" -Xlinker -L"$PWD/../../target/release" -Xlinker -rpath -Xlinker "$PWD/../../target/release")
-            swiftc -O -emit-module -emit-library -module-name Lexcount -I bindings/swift/Sources/CLexcount bindings/swift/Sources/Lexcount/Lexcount.swift -L target/release -llexcount -o "$BUILD_TMP/libLexcountSwift.dylib"
-            swiftc -O -I "$BUILD_TMP" -I bindings/swift/Sources/CLexcount tests/native_swift.swift -L "$BUILD_TMP" -lLexcountSwift -L target/release -llexcount -Xlinker -rpath -Xlinker "$BUILD_TMP" -Xlinker -rpath -Xlinker "$PWD/target/release" -o "$BUILD_TMP/test_lexcount_swift"
-            "$BUILD_TMP/test_lexcount_swift"
+            swiftc -O -emit-module -emit-library -module-name Tocolo -I bindings/swift/Sources/CTocolo bindings/swift/Sources/Tocolo/Tocolo.swift -L target/release -ltocolo -o "$BUILD_TMP/libTocoloSwift.dylib"
+            swiftc -O -I "$BUILD_TMP" -I bindings/swift/Sources/CTocolo tests/native_swift.swift -L "$BUILD_TMP" -lTocoloSwift -L target/release -ltocolo -Xlinker -rpath -Xlinker "$BUILD_TMP" -Xlinker -rpath -Xlinker "$PWD/target/release" -o "$BUILD_TMP/test_tocolo_swift"
+            "$BUILD_TMP/test_tocolo_swift"
           fi
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -262,7 +265,7 @@ jobs:
       - name: Install Python and Node packages outside the checkout
         env:
           npm_config_engine_strict: 'true'
-        run: python scripts/verification/native_install.py dist/*.whl dist/ctypes/*.whl dist/lexcount-native-*.tgz
+        run: python scripts/verification/native_install.py dist/*.whl dist/ctypes/*.whl dist/tocolo-native-*.tgz
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: ${{ matrix.freethreaded }}
@@ -270,8 +273,8 @@ jobs:
         run: |
           python -I -m venv "$RUNNER_TEMP/free"
           py="$RUNNER_TEMP/free/bin/python"
-          "$py" -I -m pip install --no-index --find-links dist --find-links dist/ctypes lexcount-native
-          "$py" -I -c 'import sysconfig, lexcount; assert sysconfig.get_config_var("Py_GIL_DISABLED") and not lexcount.Counter("gpt-4o").accelerated'
+          "$py" -I -m pip install --no-index --find-links dist --find-links dist/ctypes tocolo-native
+          "$py" -I -c 'import sysconfig, tocolo; assert sysconfig.get_config_var("Py_GIL_DISABLED") and not tocolo.Counter("gpt-4o").accelerated'
           "$py" -I tests/native_python.py
       - uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
         with:
@@ -283,10 +286,10 @@ jobs:
       - name: Test the gem and Go module against the wheel library
         run: |
           lib="$RUNNER_TEMP/lib"
-          unzip -j dist/ctypes/*.whl lexcount/liblexcount.so -d "$lib"
-          (cd bindings/ruby && gem build lexcount.gemspec -o "$RUNNER_TEMP/lexcount.gem")
-          gem install --no-document "$RUNNER_TEMP/lexcount.gem"
-          LEXCOUNT_LIBRARY="$lib/liblexcount.so" ruby tests/native_ruby.rb --installed
+          unzip -j dist/ctypes/*.whl tocolo/libtocolo.so -d "$lib"
+          (cd bindings/ruby && gem build tocolo.gemspec -o "$RUNNER_TEMP/tocolo.gem")
+          gem install --no-document "$RUNNER_TEMP/tocolo.gem"
+          TOCOLO_LIBRARY="$lib/libtocolo.so" ruby tests/native_ruby.rb --installed
           cd bindings/go
           export CGO_LDFLAGS="-L$lib -Wl,-rpath,$lib"
           go test -race ./...
@@ -346,27 +349,27 @@ jobs:
           python3 scripts/install_wasm_bindgen.py
       - name: Verify full WASM (post-wasm-opt) and slim WASM
         run: |
-          wasm-bindgen target/wasm32-unknown-unknown/wasm-release/lexcount.wasm --target nodejs --out-dir target/wasm-js-slim
-          node -e "const { Counter } = require('./target/wasm-js-slim/lexcount.js'); const c = new Counter('claude-opus-5-5', false); if (c.textTokens('hello world') <= 0n) process.exit(1); c.free();"
+          wasm-bindgen target/wasm32-unknown-unknown/wasm-release/tocolo.wasm --target nodejs --out-dir target/wasm-js-slim
+          node -e "const { Counter } = require('./target/wasm-js-slim/tocolo.js'); const c = new Counter('claude-opus-5-5', false); if (c.textTokens('hello world') <= 0n) process.exit(1); c.free();"
           cargo build --profile wasm-release --locked --target wasm32-unknown-unknown --no-default-features --features wasm
-          wasm-bindgen target/wasm32-unknown-unknown/wasm-release/lexcount.wasm --target nodejs --out-dir target/wasm-js
-          wasm-opt -Oz --enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext --enable-mutable-globals --enable-reference-types --enable-multivalue target/wasm-js/lexcount_bg.wasm -o target/wasm-js/lexcount_bg.opt.wasm
-          mv target/wasm-js/lexcount_bg.opt.wasm target/wasm-js/lexcount_bg.wasm
-          node tests/wasm.cjs target/wasm-js/lexcount.js
+          wasm-bindgen target/wasm32-unknown-unknown/wasm-release/tocolo.wasm --target nodejs --out-dir target/wasm-js
+          wasm-opt -Oz --enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext --enable-mutable-globals --enable-reference-types --enable-multivalue target/wasm-js/tocolo_bg.wasm -o target/wasm-js/tocolo_bg.opt.wasm
+          mv target/wasm-js/tocolo_bg.opt.wasm target/wasm-js/tocolo_bg.wasm
+          node tests/wasm.cjs target/wasm-js/tocolo.js
       - run: |
           python3 scripts/package_wasm.py && python3 scripts/package_wasm.py --slim
           WASM_TMP="${{ runner.temp }}/wasm-verify"
           mkdir -p "$WASM_TMP/full" "$WASM_TMP/slim"
-          tar -xzf dist/lexcount-wasm-[0-9]*.tgz -C "$WASM_TMP/full"
-          tar -xzf dist/lexcount-wasm-slim-*.tgz -C "$WASM_TMP/slim"
-          WASM_TMP="$WASM_TMP" node --input-type=module -e "import { readFileSync } from 'node:fs'; import { pathToFileURL } from 'node:url'; const base = process.env.WASM_TMP + '/full/package'; const { initSync, Counter, compareTextJson } = await import(pathToFileURL(base + '/lexcount.js').href); initSync({ module: readFileSync(base + '/lexcount_bg.wasm') }); const c = new Counter('gpt-4o', true); if (c.textTokens('hello world') !== 2n) process.exit(1); c.free(); const cmp = JSON.parse(compareTextJson(JSON.stringify(['gpt-4o','claude-opus-5-5']), 'hello world')); if (cmp.length !== 2) process.exit(1);"
-          WASM_TMP="$WASM_TMP" node --input-type=module -e "import { readFileSync } from 'node:fs'; import { pathToFileURL } from 'node:url'; const base = process.env.WASM_TMP + '/slim/package'; const { initSync, Counter } = await import(pathToFileURL(base + '/lexcount.js').href); initSync({ module: readFileSync(base + '/lexcount_bg.wasm') }); const c = new Counter('claude-opus-5-5', false); if (c.textTokens('hello world') <= 0n) process.exit(1); c.free();"
+          tar -xzf dist/tocolo-wasm-[0-9]*.tgz -C "$WASM_TMP/full"
+          tar -xzf dist/tocolo-wasm-slim-*.tgz -C "$WASM_TMP/slim"
+          WASM_TMP="$WASM_TMP" node --input-type=module -e "import { readFileSync } from 'node:fs'; import { pathToFileURL } from 'node:url'; const base = process.env.WASM_TMP + '/full/package'; const { initSync, Counter, compareTextJson } = await import(pathToFileURL(base + '/tocolo.js').href); initSync({ module: readFileSync(base + '/tocolo_bg.wasm') }); const c = new Counter('gpt-4o', true); if (c.textTokens('hello world') !== 2n) process.exit(1); c.free(); const cmp = JSON.parse(compareTextJson(JSON.stringify(['gpt-4o','claude-opus-5-5']), 'hello world')); if (cmp.length !== 2) process.exit(1);"
+          WASM_TMP="$WASM_TMP" node --input-type=module -e "import { readFileSync } from 'node:fs'; import { pathToFileURL } from 'node:url'; const base = process.env.WASM_TMP + '/slim/package'; const { initSync, Counter } = await import(pathToFileURL(base + '/tocolo.js').href); initSync({ module: readFileSync(base + '/tocolo_bg.wasm') }); const c = new Counter('claude-opus-5-5', false); if (c.textTokens('hello world') <= 0n) process.exit(1); c.free();"
       - name: Exercise the packaged browser clients and offline playground
         run: python3 scripts/verification/run.py browser --out target/web-check
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: wasm-web
-          path: dist/lexcount-wasm*.tgz
+          path: dist/tocolo-wasm*.tgz
   asset-parity:
     runs-on: ubuntu-latest
     defaults:
@@ -382,14 +385,14 @@ jobs:
       - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: .assets
-          key: lexcount-assets-${{ hashFiles('data/artifacts.json') }}
+          key: tocolo-assets-${{ hashFiles('data/artifacts.json') }}
       - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
         with:
           version: '0.13.5'
           enable-cache: false
       - name: Verify pinned text, Gemini request and Qwen processor contracts
         env:
-          LEXCOUNT_VERIFY_SUDO_NETNS: '1'
+          TOCOLO_VERIFY_SUDO_NETNS: '1'
         run: |
           mkdir -p .assets target/contracts
           ln -s "$PWD/.assets" target/contracts/assets
@@ -398,21 +401,21 @@ jobs:
       - run: cargo run --locked --release --features cli -- --cache .assets --exact-text text Qwen/Qwen3-8B "hello world"
       - run: cargo test --locked --release --test counts one_provisioned_tokenizer -- --ignored
         env:
-          LEXCOUNT_TEST_CACHE: .assets
+          TOCOLO_TEST_CACHE: .assets
       - name: Verify a fresh downstream resolution
         run: python3 scripts/verification/fresh_consumer.py
         env:
-          LEXCOUNT_TEST_CACHE: .assets
+          TOCOLO_TEST_CACHE: .assets
       - run: python3 scripts/fetch_tokenizer.py gemini-2.5-pro --cache .assets
       - run: cargo test --locked --release --test counts gemini_reference_counts -- --ignored
         env:
-          LEXCOUNT_TEST_CACHE: .assets
+          TOCOLO_TEST_CACHE: .assets
       - name: Verify ranked, inferred and Cohere text counts
         env:
-          LEXCOUNT_TEST_CACHE: .assets
-          LEXCOUNT_TEST_MODELS: kimi-k3.1-pro,qwen4-max,mistral-large-4,command-a-03-2025,MiniMax-M4,gemini-embedding-2,gemini-4-argon,codestral-latest,qwen-max,gemini-4-neon,mistral-embed,qwen-flash,qwen-plus-character,qwen-flash-character,qwen-plus-character-ja,gemini-flash-latest,gemini-flash-lite-latest,magistral-medium-latest,gemini-pro-latest,glm-4.5-flash,qwen-mt-plus,qwen-mt-lite,qwen-mt-flash,qwen-vl-ocr,qwen3-omni-flash,qwen3-vl-plus,qwen3.5-omni-plus,qwen3.5-omni-flash,glm-5.3-flashx-legal,glm-4.7-flashx,gemini-3-pro-image,grok-4.3,grok-4.20-0309-reasoning,grok-4.20-0309-non-reasoning,gemini-3.1-flash-live-preview,sonar-deep-research,amazon.nova-2-lite-v1:0
+          TOCOLO_TEST_CACHE: .assets
+          TOCOLO_TEST_MODELS: kimi-k3.1-pro,qwen4-max,mistral-large-4,command-a-03-2025,MiniMax-M4,gemini-embedding-2,gemini-4-argon,codestral-latest,qwen-max,gemini-4-neon,mistral-embed,qwen-flash,qwen-plus-character,qwen-flash-character,qwen-plus-character-ja,gemini-flash-latest,gemini-flash-lite-latest,magistral-medium-latest,gemini-pro-latest,glm-4.5-flash,qwen-mt-plus,qwen-mt-lite,qwen-mt-flash,qwen-vl-ocr,qwen3-omni-flash,qwen3-vl-plus,qwen3.5-omni-plus,qwen3.5-omni-flash,glm-5.3-flashx-legal,glm-4.7-flashx,gemini-3-pro-image,grok-4.3,grok-4.20-0309-reasoning,grok-4.20-0309-non-reasoning,gemini-3.1-flash-live-preview,sonar-deep-research,amazon.nova-2-lite-v1:0
         run: |
-          for model in ${LEXCOUNT_TEST_MODELS//,/ }; do
+          for model in ${TOCOLO_TEST_MODELS//,/ }; do
             python3 scripts/fetch_tokenizer.py "$model" --cache .assets
           done
           cargo test --locked --release --test counts shared_corpus_regression -- --ignored
@@ -434,7 +437,7 @@ jobs:
         run: |
           cargo build --locked --release --lib --features ffi,parallel --manifest-path target/paired-base/Cargo.toml --target-dir target/paired-base/target
           cargo build --locked --release --lib --features ffi,parallel
-          python3 scripts/verification/compare_performance.py target/paired-base/target/release/liblexcount.so target/release/liblexcount.so --cache .assets
+          python3 scripts/verification/compare_performance.py target/paired-base/target/release/libtocolo.so target/release/libtocolo.so --cache .assets
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: github.event_name == 'pull_request'
         with:
@@ -443,7 +446,7 @@ jobs:
           if-no-files-found: error
       - name: Verify the Amazon Ergo checkpoint and Bedrock aliases
         env:
-          LEXCOUNT_TEST_CACHE: .assets
+          TOCOLO_TEST_CACHE: .assets
         run: |
           python3 scripts/fetch_tokenizer.py Amazon-FMR/Ergo --cache .assets
           cargo test --locked --release --test counts ergo_checkpoint_and_bedrock_alias_counts -- --ignored
@@ -452,10 +455,10 @@ jobs:
           cargo test --locked --release --test requests checkpoint_and_gateway_chat -- --ignored
           cargo test --locked --release --test requests gemini_sdk_complete_requests -- --ignored
         env:
-          LEXCOUNT_TEST_CACHE: .assets
+          TOCOLO_TEST_CACHE: .assets
       - name: Verify Inkling 2 checkpoint and Tinker SDK counts
         env:
-          LEXCOUNT_TEST_CACHE: .assets
+          TOCOLO_TEST_CACHE: .assets
         run: |
           python3 scripts/fetch_tokenizer.py thinkingmachines/Inkling-2-Small --cache .assets
           python3 scripts/fetch_tokenizer.py tinker/thinkingmachines/Inkling-2-Small --cache .assets
@@ -463,7 +466,7 @@ jobs:
 
       - name: Verify single-user templates against checkpoint counts
         env:
-          LEXCOUNT_TEST_CACHE: .assets
+          TOCOLO_TEST_CACHE: .assets
         run: |
           set -euo pipefail
           for model in Qwen/Qwen3.5-35B-A3B qwen3.6-35b-a3b qwen3.8-max qwen3.8-flash nvidia/nemotron-3.5-content-safety glm-5.4 deepseek-flash stepfun/step-5 meta/muse-wonder google/gemma-4-E2B-it google/gemma-4-E4B-it google/gemma-4-12B-it google/gemma-4-26B-A4B-it google/gemma-4-31B-it gemini-3.1-pro-preview LiquidAI/LFM3-1.7B LiquidAI/LFM2.5-24B-A2B Qwen/Qwen3.5-0.8B Qwen/Qwen3.5-2B Qwen/Qwen3.5-4B Qwen/Qwen3.5-9B Qwen/Qwen3.5-27B Qwen/Qwen3.5-397B-A17B Qwen/Qwen3.8-27B Qwen/Qwen3.8-Flash-Next; do
@@ -496,11 +499,11 @@ jobs:
           java-version: ${{ matrix.java }}
       - name: Exercise Java and Kotlin against the native wheel library
         run: |
-          unzip -j dist/ctypes/*.whl lexcount/liblexcount.so -d "$RUNNER_TEMP/lib"
+          unzip -j dist/ctypes/*.whl tocolo/libtocolo.so -d "$RUNNER_TEMP/lib"
           python3 bindings/jvm/fetch_kotlin.py target/refs
           flags=()
           if (( ${{ matrix.java }} < 22 )); then
             python3 bindings/jvm/fetch_jna.py target/refs
             flags+=(--jna target/refs)
           fi
-          python3 bindings/jvm/build.py --test --prebuilt dist/jvm --library "$RUNNER_TEMP/lib/liblexcount.so" --kotlin target/refs "${flags[@]}"
+          python3 bindings/jvm/build.py --test --prebuilt dist/jvm --library "$RUNNER_TEMP/lib/libtocolo.so" --kotlin target/refs "${flags[@]}"

@@ -7,8 +7,11 @@ const finalizer = new FinalizationRegistry(({ close, handle }) => close(handle))
 
 const libraries = new Map();
 const pooled = Symbol();
-function native(library = process.env.LEXCOUNT_LIBRARY) {
-  const file = { win32: 'lexcount.dll', darwin: 'liblexcount.dylib' }[process.platform] ?? 'liblexcount.so';
+function native(library = process.env.TOCOLO_LIBRARY) {
+  if (!library && process.env.LEXCOUNT_LIBRARY) {
+    throw new Error('Replace LEXCOUNT_LIBRARY with TOCOLO_LIBRARY pointing to a Tocolo build');
+  }
+  const file = { win32: 'tocolo.dll', darwin: 'libtocolo.dylib' }[process.platform] ?? 'libtocolo.so';
   library = library || fileURLToPath(new URL('./native/' + file, import.meta.url));
   if (libraries.has(library)) return libraries.get(library);
   const api = bindNative(koffi.load(library));
@@ -136,7 +139,7 @@ function stringifyChecked(value, integersOnly = false) {
 const MAYBE_UNSAFE_NUMBER_RE = /\d{16}|[eE][+\d]/;
 
 function read(api, pointer, { checkSafeInts = true } = {}) {
-  if (!pointer) throw new Error('lexcount returned NULL');
+  if (!pointer) throw new Error('tocolo returned NULL');
   let result;
   try {
     const raw = koffi.decode(pointer, 'char', -1);
@@ -241,7 +244,7 @@ export class CounterPool {
     const out = [null];
     const err = this.#api.poolNew(cache, out);
     if (err) read(this.#api, err);
-    if (!out[0]) throw new Error('lexcount returned NULL pool handle');
+    if (!out[0]) throw new Error('tocolo returned NULL pool handle');
     this.#handle = out[0];
     finalizer.register(this, {close: this.#api.poolClose, handle: this.#handle}, this);
   }
@@ -254,7 +257,7 @@ export class CounterPool {
     const out = [null];
     const err = this.#api.poolOpen(this.#live(), model, Number(Boolean(exactText)), out);
     if (err) read(this.#api, err);
-    if (!out[0]) throw new Error('lexcount returned NULL counter handle');
+    if (!out[0]) throw new Error('tocolo returned NULL counter handle');
     return new Counter(model, {[pooled]: {api: this.#api, handle: out[0]}});
   }
   compareText(models, text, options = {}) {
@@ -306,7 +309,7 @@ export class StreamCounter {
       throw new TypeError('use counter.stream() to create a StreamCounter');
     }
     const shared = init[pooled];
-    if (!shared.handle) throw new Error('lexcount returned NULL stream handle');
+    if (!shared.handle) throw new Error('tocolo returned NULL stream handle');
     this.#api = shared.api;
     this.#handle = shared.handle;
     finalizer.register(this, { close: this.#api.streamClose, handle: this.#handle }, this);
@@ -394,7 +397,7 @@ export class Counter {
     const out = [shared?.handle ?? null];
     const error = shared ? null : this.#api.open(model, cache, Number(Boolean(exactText)), out);
     if (error) read(this.#api, error);
-    if (!out[0]) throw new Error('lexcount returned NULL counter handle');
+    if (!out[0]) throw new Error('tocolo returned NULL counter handle');
     this.#handle = out[0];
     finalizer.register(this, { close: this.#api.close, handle: this.#handle }, this);
     const meta = read(this.#api, this.#api.counterInfo(this.#handle));
@@ -407,7 +410,7 @@ export class Counter {
     const out = [null];
     const err = api.openArtifact(model, bytes, size, Number(Boolean(exactText)), out);
     if (err) read(api, err);
-    if (!out[0]) throw new Error('lexcount returned NULL counter handle');
+    if (!out[0]) throw new Error('tocolo returned NULL counter handle');
     return new Counter(model, { [pooled]: { api, handle: out[0] } });
   }
   static fromTokenizerBytes(name, format, data, { pattern = null, library } = {}) {
@@ -419,7 +422,7 @@ export class Counter {
     const out = [null];
     const err = api.openTokenizerBytes(name, format, pattern, bytes, size, out);
     if (err) read(api, err);
-    if (!out[0]) throw new Error('lexcount returned NULL counter handle');
+    if (!out[0]) throw new Error('tocolo returned NULL counter handle');
     return new Counter(name, { [pooled]: { api, handle: out[0] } });
   }
   static fromTokenizerFile(name, format, path, { pattern = null, library } = {}) {
@@ -431,14 +434,14 @@ export class Counter {
     const out = [null];
     const err = api.openTokenizerFile(name, format, pattern, path, out);
     if (err) read(api, err);
-    if (!out[0]) throw new Error('lexcount returned NULL counter handle');
+    if (!out[0]) throw new Error('tocolo returned NULL counter handle');
     return new Counter(name, { [pooled]: { api, handle: out[0] } });
   }
   stream() {
     const out = [null];
     const err = this.#api.streamNew(this.#live(), out);
     if (err) read(this.#api, err);
-    if (!out[0]) throw new Error('lexcount returned NULL stream handle');
+    if (!out[0]) throw new Error('tocolo returned NULL stream handle');
     return new StreamCounter({ [pooled]: { api: this.#api, handle: out[0] } });
   }
   #live() {

@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"os"
 
-	lex "github.com/lexcount/lexcount/bindings/go/v2"
+	lex "example.com/tocolo/bindings/go/v2"
 )
 
 func main() {

@@ -704,39 +704,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "lexcount"
-version = "2.1.0"
-dependencies = [
- "aho-corasick",
- "base64 0.22.1",
- "clap",
- "emojis",
- "fancy-regex 0.19.2",
- "hound",
- "imagesize",
- "libc",
- "lopdf",
- "memchr",
- "rayon",
- "regex",
- "rustc-hash",
- "ruzstd",
- "sentencepiece",
- "sentencepiece-rs",
- "serde",
- "serde_json",
- "sha2",
- "simdutf8",
- "tempfile",
- "thiserror",
- "tokenizers",
- "unicode-general-category",
- "unicode-normalization",
- "unicode-segmentation",
- "wasm-bindgen",
-]
-
-[[package]]
 name = "libc"
 version = "0.2.191"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1357,6 +1324,39 @@ name = "tinyvec"
 version = "1.13.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee"
+
+[[package]]
+name = "tocolo"
+version = "2.1.0"
+dependencies = [
+ "aho-corasick",
+ "base64 0.22.1",
+ "clap",
+ "emojis",
+ "fancy-regex 0.19.2",
+ "hound",
+ "imagesize",
+ "libc",
+ "lopdf",
+ "memchr",
+ "rayon",
+ "regex",
+ "rustc-hash",
+ "ruzstd",
+ "sentencepiece",
+ "sentencepiece-rs",
+ "serde",
+ "serde_json",
+ "sha2",
+ "simdutf8",
+ "tempfile",
+ "thiserror",
+ "tokenizers",
+ "unicode-general-category",
+ "unicode-normalization",
+ "unicode-segmentation",
+ "wasm-bindgen",
+]
 
 [[package]]
 name = "tokenizers"

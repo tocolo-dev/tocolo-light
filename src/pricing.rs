@@ -315,7 +315,7 @@ impl PriceSheet {
     /// Load a [`PriceSheet`] from a local JSON file.
     #[cfg(feature = "fs")]
     pub fn from_file(path: impl AsRef<Path>) -> Result<Self, Error> {
-        let raw = std::fs::read_to_string(path)?;
+        let raw = std::io::read_to_string(crate::file_input::input(path.as_ref())?)?;
         Self::from_json(&raw)
     }
 

@@ -19,7 +19,7 @@ import { artifacts, modelInfo } from './index.js';
 
 const BUNDLE_MAGIC = Buffer.from('LXCB0001', 'ascii');
 const HF_PREFIX = 'https://huggingface.co/';
-const TEMP_PREFIX = '.lexcount-tmp-';
+const TEMP_PREFIX = '.tocolo-tmp-';
 const CHUNK_SIZE = 65_536;
 const MAX_REDIRECTS = 5;
 const MAX_HF_TOKEN_BYTES = 8192;
@@ -123,6 +123,8 @@ async function fetchHttpsSafe(url, headers) {
       signal: AbortSignal.timeout(remainingMs),
     });
     if (resp.status >= 300 && resp.status < 400) {
+      // Release the connection even if the location or hop count is rejected.
+      await resp.body?.cancel().catch(() => {});
       const loc = resp.headers.get('location');
       if (!loc) throw new Error(`redirect HTTP ${resp.status} missing Location header`);
       if (hops === MAX_REDIRECTS) throw new Error('too many redirects');
@@ -135,7 +137,6 @@ async function fetchHttpsSafe(url, headers) {
           if (k.toLowerCase() === 'authorization') delete currentHeaders[k];
         }
       }
-      await resp.body?.cancel().catch(() => {});
       currentUrl = next.toString();
       continue;
     }
@@ -202,7 +203,7 @@ export async function installTokenizer(model, cacheDir, { file, token, library }
       if (!url) {
         throw new Error(`${repo} has no public download URL; supply { file } to install from a local artifact`);
       }
-      const headers = { 'User-Agent': 'lexcount-node-cache' };
+      const headers = { 'User-Agent': 'tocolo-node-cache' };
       const auth = token !== undefined ? token : process.env.HF_TOKEN;
       if (auth && url.startsWith(HF_PREFIX)) {
         if (/[\x00-\x1f\x7f]/.test(auth)) throw new Error('HF_TOKEN must not contain control characters');
@@ -217,21 +218,23 @@ export async function installTokenizer(model, cacheDir, { file, token, library }
         throw new Error(`download failed for ${repo}: HTTP ${resp.status}`);
       }
       if (!resp.body) throw new Error(`empty response body for ${repo}`);
-      outFd = openSync(tmp, 'wx', 0o600);
-      createdTmp = true;
       const reader = resp.body.getReader();
       try {
+        outFd = openSync(tmp, 'wx', 0o600);
+        createdTmp = true;
         while (true) {
           const { done, value } = await reader.read();
           if (done) break;
           total += value.byteLength;
           if (total > pin.bytes) {
-            await reader.cancel().catch(() => {});
             throw new Error(`download size exceeded pinned ${pin.bytes} bytes for ${repo}`);
           }
           hash.update(value);
           writeAllSync(outFd, value);
         }
+      } catch (err) {
+        await reader.cancel().catch(() => {});
+        throw err;
       } finally {
         reader.releaseLock();
       }
@@ -358,9 +361,9 @@ export function importBundle(bundlePath, cacheDir, { library } = {}) {
     if (!fstatSync(inFd).isFile()) {
       throw new Error(`bundle path is not a regular file: ${bundlePath}`);
     }
-    const header = readExactFd(inFd, 12, 'invalid Lexcount bundle header');
+    const header = readExactFd(inFd, 12, 'invalid Tocolo bundle header');
     if (!header.subarray(0, 8).equals(BUNDLE_MAGIC)) {
-      throw new Error('invalid Lexcount bundle header');
+      throw new Error('invalid Tocolo bundle header');
     }
     const count = header.readUInt32LE(8);
     if (count > bySha.size) {
@@ -368,11 +371,11 @@ export function importBundle(bundlePath, cacheDir, { library } = {}) {
     }
     const chunkBuf = Buffer.allocUnsafe(CHUNK_SIZE);
     for (let i = 0; i < count; i++) {
-      const meta = readExactFd(inFd, 72, 'truncated Lexcount bundle');
+      const meta = readExactFd(inFd, 72, 'truncated Tocolo bundle');
       const shaBytes = meta.subarray(0, 64);
       for (let j = 0; j < 64; j++) {
         if (shaBytes[j] >= 0x80) {
-          throw new Error('non-ASCII digest in Lexcount bundle');
+          throw new Error('non-ASCII digest in Tocolo bundle');
         }
       }
       const sha = shaBytes.toString('utf8');
@@ -397,7 +400,7 @@ export function importBundle(bundlePath, cacheDir, { library } = {}) {
         while (remaining > 0) {
           const want = Math.min(CHUNK_SIZE, remaining);
           const n = readSync(inFd, chunkBuf, 0, want, null);
-          if (n === 0) throw new Error(`truncated Lexcount bundle payload for ${repo}`);
+          if (n === 0) throw new Error(`truncated Tocolo bundle payload for ${repo}`);
           const slice = chunkBuf.subarray(0, n);
           hash.update(slice);
           writeAllSync(outFd, slice);
@@ -412,7 +415,7 @@ export function importBundle(bundlePath, cacheDir, { library } = {}) {
     }
     const trailing = Buffer.allocUnsafe(1);
     if (readSync(inFd, trailing, 0, 1, null) !== 0) {
-      throw new Error('unexpected trailing bytes in Lexcount bundle');
+      throw new Error('unexpected trailing bytes in Tocolo bundle');
     }
     closeSync(inFd);
     inFd = null;

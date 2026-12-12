@@ -7,7 +7,7 @@ import subprocess
 import tempfile
 
 from common import ROOT, require, write
-from lexcount import Counter
+from tocolo import Counter
 
 # https://github.com/librosa/librosa/blob/main/librosa/util/example_data/registry.txt
 ORIGIN = "https://librosa.org/data/audio/"

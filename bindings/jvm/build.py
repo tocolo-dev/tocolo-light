@@ -111,7 +111,7 @@ def test(work, jars, args, release):
         pin = artifacts["sentence-transformers/all-MiniLM-L6-v2"]
         cmd.extend([args.cache.resolve(strict=True), pin["sha256"]])
     subprocess.run(cmd, cwd=work, check=True)
-    module = "com.sun.jna" if args.jna else "io.lexcount"
+    module = "com.sun.jna" if args.jna else "io.tocolo"
     subprocess.run(
         [
             "java",
@@ -120,7 +120,7 @@ def test(work, jars, args, release):
             "--module-path",
             classpath(jars),
             "--add-modules",
-            "io.lexcount",
+            "io.tocolo",
             "-cp",
             classes,
             "JavaConsumer",
@@ -174,7 +174,7 @@ def main():
 
     jna = JNA.verify(args.jna) if args.jna else None
     release = "17" if jna else "22"
-    name = "lexcount-jna" if jna else "lexcount"
+    name = "tocolo-jna" if jna else "tocolo"
     out = args.out.resolve()
     out.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=out) as temp:

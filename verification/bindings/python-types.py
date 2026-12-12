@@ -2,7 +2,7 @@
 
 from typing import Literal, get_args, get_origin
 
-from lexcount import (
+from tocolo import (
     Counter,
     Count,
     CountUnit,
@@ -10,7 +10,7 @@ from lexcount import (
     Quality,
     SampledContextCheck,
 )
-from lexcount.types import (
+from tocolo.types import (
     ChunkBoundary,
     ContextSampleCheck,
     Detail,

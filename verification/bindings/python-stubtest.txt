@@ -1,11 +1,11 @@
 # mypy 2.4.1 checks these Literal aliases as typing.Union at runtime.
 # python-types.py checks the public literal arguments and alias identity.
-lexcount.types.ChunkBoundary
-lexcount.types.CountUnit
-lexcount.types.Detail
-lexcount.types.Direction
-lexcount.types.PricingTier
-lexcount.types.Quality
-lexcount.types.SampledContextCheck
-lexcount.types.TokenizerFormat
-lexcount.types.TrimStrategy
+tocolo.types.ChunkBoundary
+tocolo.types.CountUnit
+tocolo.types.Detail
+tocolo.types.Direction
+tocolo.types.PricingTier
+tocolo.types.Quality
+tocolo.types.SampledContextCheck
+tocolo.types.TokenizerFormat
+tocolo.types.TrimStrategy

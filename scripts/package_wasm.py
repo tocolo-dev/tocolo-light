@@ -1,4 +1,4 @@
-"""Build the browser ES module and pack it as dist/lexcount-wasm-VERSION.tgz."""
+"""Build the browser ES module and pack it as dist/tocolo-wasm-VERSION.tgz."""
 
 import argparse
 import json
@@ -55,7 +55,7 @@ def main():
             cwd=ROOT,
         )
     )
-    wasm = Path(metadata["target_directory"]) / TARGET / "wasm-release/lexcount.wasm"
+    wasm = Path(metadata["target_directory"]) / TARGET / "wasm-release/tocolo.wasm"
     DIST.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory() as tmp:
         stage = Path(tmp)
@@ -63,9 +63,9 @@ def main():
             ["wasm-bindgen", wasm, "--target", "web", "--out-dir", stage], check=True
         )
         if wasm_opt := shutil.which("wasm-opt"):
-            bg = stage / "lexcount_bg.wasm"
+            bg = stage / "tocolo_bg.wasm"
             if bg.is_file():
-                bg_opt = stage / "lexcount_bg.opt.wasm"
+                bg_opt = stage / "tocolo_bg.opt.wasm"
                 subprocess.run(
                     [
                         wasm_opt,
@@ -91,7 +91,7 @@ def main():
         (stage / "package.json").write_text(
             json.dumps(
                 {
-                    "name": "lexcount-wasm-slim" if args.slim else "lexcount-wasm",
+                    "name": "tocolo-wasm-slim" if args.slim else "tocolo-wasm",
                     "version": VERSION,
                     "description": (
                         "Offline WebAssembly token counting, budgeting, and cost estimation (slim bundle; bring your own tokenizer artifacts)"
@@ -101,15 +101,15 @@ def main():
                     "keywords": ["tokenizer", "llm", "tokens", "bpe", "wasm", "ai"],
                     "type": "module",
                     "sideEffects": False,
-                    "main": "./lexcount.js",
-                    "types": "./lexcount.d.ts",
+                    "main": "./tocolo.js",
+                    "types": "./tocolo.d.ts",
                     "exports": {
                         ".": {
-                            "types": "./lexcount.d.ts",
-                            "import": "./lexcount.js",
-                            "default": "./lexcount.js",
+                            "types": "./tocolo.d.ts",
+                            "import": "./tocolo.js",
+                            "default": "./tocolo.js",
                         },
-                        "./lexcount_bg.wasm": "./lexcount_bg.wasm",
+                        "./tocolo_bg.wasm": "./tocolo_bg.wasm",
                     },
                     "license": "MIT",
                     "files": ["*.js", "*.wasm", "*.d.ts", "README.md", "THIRD_PARTY.txt", "LICENSE"],
@@ -123,7 +123,7 @@ def main():
         (stage / "THIRD_PARTY.txt").write_bytes(licenses(metadata))
         npm = shutil.which("npm")
         if not npm:
-            raise RuntimeError("npm is required to pack lexcount-wasm but was not found in PATH")
+            raise RuntimeError("npm is required to pack tocolo-wasm but was not found in PATH")
         tar = json.loads(
             subprocess.check_output(
                 [npm, "pack", "--json", "--pack-destination", str(DIST)],

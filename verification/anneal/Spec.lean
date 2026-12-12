@@ -1,6 +1,6 @@
 /- Independent semantic target for BERT v0.22.2's CJK word boundaries.
    The argument is a Unicode scalar value. All intervals are half open. -/
-namespace Lexcount
+namespace Tocolo
 
 def bertCjk (code : Nat) : Bool :=
   [(0x3400, 0x4dc0), (0x4e00, 0xa000), (0xf900, 0xfb00),
@@ -13,4 +13,4 @@ example : bertCjk 0xa000 = false := by decide
 example : bertCjk 0x2b740 = true := by decide
 example : bertCjk 0x2fa20 = false := by decide
 
-end Lexcount
+end Tocolo

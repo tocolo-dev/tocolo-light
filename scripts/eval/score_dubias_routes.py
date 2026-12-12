@@ -14,7 +14,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "bindings/python"))
-from lexcount import Counter
+from tocolo import Counter
 from score_hosted_probes import diagnostic_texts, load_source, measured_counts
 
 RELEASE = "https://github.com/Ikaleio/lm-detector-collections/releases/download/archive-2026-12-05"

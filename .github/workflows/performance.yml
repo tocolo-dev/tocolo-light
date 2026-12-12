@@ -53,7 +53,7 @@ jobs:
           PYTHONPATH: bindings/python
         run: |
           set -euo pipefail
-          args=("$RUNNER_TEMP/base/target/release/liblexcount.so" target/release/liblexcount.so --extended --startup)
+          args=("$RUNNER_TEMP/base/target/release/libtocolo.so" target/release/libtocolo.so --extended --startup)
           python3 scripts/verification/compare_performance.py "${args[@]}" --output target/performance/normal.json
           python3 scripts/verification/compare_performance.py "${args[@]}" --candidate-first --output target/performance/reversed.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

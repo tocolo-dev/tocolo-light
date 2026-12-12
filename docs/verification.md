@@ -47,7 +47,7 @@ cargo check --locked --no-default-features --lib
 cargo check --locked --target wasm32-unknown-unknown --no-default-features --features wasm
 ```
 
-Set `LEXCOUNT_TEST_CACHE` to the complete cache for ignored tests. For the cross-backend comparison, save the FFI shared library produced by each Cargo command to a different path before the next build. Run the Python adapter from this checkout.
+Set `TOCOLO_TEST_CACHE` to the complete cache for ignored tests. For the cross-backend comparison, save the FFI shared library produced by each Cargo command to a different path before the next build. Run the Python adapter from this checkout.
 
 ```sh
 cargo build --locked --release --lib --no-default-features --features ffi,native-spm
@@ -179,7 +179,7 @@ Other tests exercise CLI stdin and error exits, strict mode, corrupt assets, lon
 cargo fmt --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked --offline
-LEXCOUNT_TEST_CACHE=/path/to/cache cargo test --release --locked -- --include-ignored
+TOCOLO_TEST_CACHE=/path/to/cache cargo test --release --locked -- --include-ignored
 ```
 
 Use `scripts/fetch_tokenizer.py MODEL --cache DIR` for public artifacts and its local-file option for authorized gated files. To regenerate the fixture, install the pinned Python reference versions and run `python scripts/eval/reference_vectors.py /path/to/cache`. Python tiktoken can acquire its reference vocabularies on first use.

@@ -22,12 +22,12 @@ def main():
         build = Path(temp)
         with zipfile.ZipFile(standalone_wheel(args.wheel)) as archive:
             filename = {
-                "darwin": "liblexcount.dylib",
-                "win32": "lexcount.dll",
-                "linux": "liblexcount.so",
+                "darwin": "libtocolo.dylib",
+                "win32": "tocolo.dll",
+                "linux": "libtocolo.so",
             }[sys.platform]
             library = build / filename
-            library.write_bytes(archive.read(f"lexcount/{filename}"))
+            library.write_bytes(archive.read(f"tocolo/{filename}"))
 
         def run(script, *arguments):
             subprocess.run(

@@ -1,7 +1,7 @@
 import json
 import sys
 
-from lexcount import Counter
+from tocolo import Counter
 
 
 def observe(call):

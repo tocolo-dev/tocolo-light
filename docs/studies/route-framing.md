@@ -4,7 +4,7 @@ The December 5 Dubias archive records the request body, selected provider and st
 
 Of the 21 challenges with identical message bodies and usable input totals on **all seven routes**, 12 contain a single user message. The other nine include a system message. Every local single-user estimate matched all 12 shared totals. For comparison, we gave the generic o200k counter a separate framing allowance for each route, chosen to match the first common prompt. That baseline matched 45 of the 84 model/prompt pairs. These are on-corpus results. The five new chat offsets and the Ergo gateway offset were identified using these recordings.
 
-| Lexcount ID | Pinned OpenRouter provider and effort | Tokens added to raw text | All distinct single-user matches | Generic baseline matches on the common 12 |
+| Tocolo ID | Pinned OpenRouter provider and effort | Tokens added to raw text | All distinct single-user matches | Generic baseline matches on the common 12 |
 | --- | --- | ---: | ---: | ---: |
 | `qwen4-max` | Alibaba, minimal | 22 | 24/24 | 8/12 |
 | `kimi-k3.1-pro` | Moonshot AI MXFP4, none | 18 | 21/21 | 8/12 |
@@ -24,10 +24,10 @@ We also replayed four previously shipped counters with no changes to their vocab
 
 - **Muse Wonder.** Its raw counter independently matched 50/50 YFarmX diagnostic strings, including multilingual text and code. Separately, oh-my-pi reports matching the changes in input usage from a one-character anchor on 17 texts for both Muse models. These studies support the choice of vocabulary. [YFarmX comparison](https://yfarmx.com/api/model-compare?a=meta%2Fmuse-wonder&b=openai%2Fgpt-4o) · [oh-my-pi verification](https://github.com/can1357/oh-my-pi/blob/b086cbe7e3c902ecc0a1f810cc3fe58346e98292/crates/natives/data/README.md)
 - **Kimi K3.1 Pro.** Cloudflare’s three text-only examples reported 94, 96 and 92 input tokens. Each used 85 tokens beyond the local raw text count. The Moonshot MXFP4 profile would undercount each by 67. Two Cloudflare requests omitted reasoning effort and one selected maximum. This comparison cannot isolate the effect of provider from the effect of settings. [Cloudflare examples](https://developers.cloudflare.com/ai/models/moonshotai/kimi-k3.1-pro/)
-- **Amazon Ergo.** A separate Bedrock Global Chat Completions request had 20 raw tokens and reported 87, matching the new profile. On an earlier OpenRouter reading corpus, the 100 English and Japanese inputs used allowances of 48 or 66. For a deployment using Amazon’s published default chat template, select the checkpoint or the existing `amazon.ergo-1.0` Lexcount ID. Select `amazon/ergo-1.0` for the observed Bedrock Global configuration. [Direct Bedrock request and response](https://computingforgeeks.com/amazon-ergo-bedrock-claude-code-codex-opencode/) · [Reading corpus](reading-validation.md)
+- **Amazon Ergo.** A separate Bedrock Global Chat Completions request had 20 raw tokens and reported 87, matching the new profile. On an earlier OpenRouter reading corpus, the 100 English and Japanese inputs used allowances of 48 or 66. For a deployment using Amazon’s published default chat template, select the checkpoint or the existing `amazon.ergo-1.0` Tocolo ID. Select `amazon/ergo-1.0` for the observed Bedrock Global configuration. [Direct Bedrock request and response](https://computingforgeeks.com/amazon-ergo-bedrock-claude-code-codex-opencode/) · [Reading corpus](reading-validation.md)
 - **MiniMax M4.** The 198-token profile predates this study. It matched all 24 distinct user requests here and two previously recorded plain-chat requests. [Original measurements](frontier-validation.md)
 
-To replay, install the artifacts for the seven IDs and the Gemini 4 comparison profiles, install the zstd CLI and set `LEXCOUNT_LIBRARY` to the compiled library. The fetch option downloads public recordings and diagnostic sources. Subsequent runs use the downloaded files offline.
+To replay, install the artifacts for the seven IDs and the Gemini 4 comparison profiles, install the zstd CLI and set `TOCOLO_LIBRARY` to the compiled library. The fetch option downloads public recordings and diagnostic sources. Subsequent runs use the downloaded files offline.
 
 ```sh
 python scripts/eval/score_dubias_routes.py --archives ./recordings --sources ./sources --cache ./tokenizers --fetch --output ./dubias.json
@@ -37,7 +37,7 @@ python scripts/eval/score_dubias_routes.py --archives ./recordings --sources ./s
 
 Three more routes have complete Responses request bodies and matching terminal input usage. The Z.ai Coding Plan archive specifies the direct subscription endpoint. The two GPT‑6.2 archives specify OpenRouter with OpenAI as provider and low reasoning effort. Each contains 24 distinct user-only requests plus 12 that also set the separate `instructions` field. All three routes matched every user-only total, including all 12 shared with the earlier eleven routes. [Per-request counts, request hashes and archive pins](../evidence/dubias-route-results.json)
 
-| Lexcount ID | User-only offset and matches | Two text fields, relative to the sum of their raw counts |
+| Tocolo ID | User-only offset and matches | Two text fields, relative to the sum of their raw counts |
 | --- | --- | --- |
 | `glm-5.4` | +12, 24/24 | +13, 12/12 |
 | `gpt-6.2-astra` | +6, 24/24 | +10, 12/12 |
@@ -47,7 +47,7 @@ The GLM counter requires the pinned GLM‑5.3 tokenizer and reports an estimate.
 
 ## DeepSeek, GLM and GPT
 
-Four more Chat Completions recording sets test the newly implemented DeepSeek and GLM checkpoint templates. The two DeepSeek sets both requested `deepseek/deepseek-v4.1-flash` with DeepSeek as the provider. The first was recorded in September with effort omitted. The second was recorded in October with low reasoning effort. We used one Lexcount alias for each replay. They select the same checkpoint template. Both GLM sets selected Z.ai FP8 with effort omitted. [Recording files, route settings and input counts](../evidence/dubias-route-results.json)
+Four more Chat Completions recording sets test the newly implemented DeepSeek and GLM checkpoint templates. The two DeepSeek sets both requested `deepseek/deepseek-v4.1-flash` with DeepSeek as the provider. The first was recorded in September with effort omitted. The second was recorded in October with low reasoning effort. We used one Tocolo alias for each replay. They select the same checkpoint template. Both GLM sets selected Z.ai FP8 with effort omitted. [Recording files, route settings and input counts](../evidence/dubias-route-results.json)
 
 | Wire model or recording | Distinct user-only matches | Extra tokens above raw content, one user | Extra tokens above raw contents, system plus user |
 | --- | ---: | ---: | ---: |

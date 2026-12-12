@@ -29,7 +29,7 @@ Version 1.10.0 adds word-level evidence for three Grok routes. [Current estimate
 
 ## Offline reproduction
 
-Build the Rust release, set `LEXCOUNT_LIBRARY` and provision the referenced tokenizer assets as described in the [common evaluation instructions](proxy-coverage.md#reproduce-locally). The scripts read archived data and never send prompts to a model. The ReqLLM checkout must contain commit `d1acc6d278ac2fe20ab01dc9226efdc5513f0d3f` and its fixture blobs.
+Build the Rust release, set `TOCOLO_LIBRARY` and provision the referenced tokenizer assets as described in the [common evaluation instructions](proxy-coverage.md#reproduce-locally). The scripts read archived data and never send prompts to a model. The ReqLLM checkout must contain commit `d1acc6d278ac2fe20ab01dc9226efdc5513f0d3f` and its fixture blobs.
 
 ```sh
 git clone https://github.com/agentjido/req_llm req_llm

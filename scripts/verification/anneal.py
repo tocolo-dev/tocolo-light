@@ -43,13 +43,13 @@ def run(out, guest=None, ssh_config=None):
             platform.system() == "Linux" and platform.machine() == "x86_64",
             "supply a local x86-64 Linux guest or run natively on x86-64 Linux",
         )
-    with tempfile.TemporaryDirectory(prefix="lexcount-anneal-") as temp:
+    with tempfile.TemporaryDirectory(prefix="tocolo-anneal-") as temp:
         temp = Path(temp)
         # Compile the unmodified admission implementation from the tagged source in isolation.
         archive = subprocess.check_output(["git", "-C", upstream, "archive", REVISION])
         with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
             tar.extractall(temp, filter="data")
-        probe = temp / "trusted/cargo-anneal/src/bin/lexcount-admission.rs"
+        probe = temp / "trusted/cargo-anneal/src/bin/tocolo-admission.rs"
         probe.parent.mkdir(exist_ok=True)
         shutil.copy(ROOT / "verification/anneal/admission.rs", probe)
         target = "x86_64-unknown-linux-musl" if guest else "x86_64-unknown-linux-gnu"
@@ -67,7 +67,7 @@ def run(out, guest=None, ssh_config=None):
                 "-p",
                 "cargo-anneal",
                 "--bin",
-                "lexcount-admission",
+                "tocolo-admission",
                 "--target",
                 target,
             ],
@@ -78,7 +78,7 @@ def run(out, guest=None, ssh_config=None):
         files = {
             "admission": Path(env["CARGO_TARGET_DIR"])
             / target
-            / "release/lexcount-admission",
+            / "release/tocolo-admission",
             "probe.py": ROOT / "verification/anneal/probe.py",
             "Cargo.toml": ROOT / "Cargo.toml",
         }

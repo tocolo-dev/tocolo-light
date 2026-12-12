@@ -1,4 +1,4 @@
-Lexcount source is licensed under the MIT License.
+Tocolo source is licensed under the MIT License. The project was previously named Lexcount.
 The registry incorporates factual model metadata from models.dev (MIT).
 Bundled OpenAI o200k_base and cl100k_base encoding ranks are derived from OpenAI's tiktoken / tiktoken-rs (MIT), stored in Zstd-compressed binary form under src/backends/bpe_data/.
 See docs/licenses for their notices. Other Rust dependencies retain their

@@ -14,7 +14,7 @@ from common import ROOT, expect, outcome, require, sha
 
 
 def run():
-    chrome = os.environ.get("LEXCOUNT_CHROME") or next(
+    chrome = os.environ.get("TOCOLO_CHROME") or next(
         (
             p
             for p in (
@@ -26,12 +26,12 @@ def run():
         ),
         None,
     )
-    require(chrome, "set LEXCOUNT_CHROME to a Chromium browser executable")
+    require(chrome, "set TOCOLO_CHROME to a Chromium browser executable")
     results = {
         "browser": subprocess.check_output([chrome, "--version"], text=True).strip()
     }
 
-    with tempfile.TemporaryDirectory(prefix="lexcount-driver-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="tocolo-driver-") as tmp:
         driver = Path(tmp)
         for name in ("package.json", "package-lock.json", "render.mjs"):
             shutil.copy(ROOT / "verification/browser" / name, driver)
@@ -65,14 +65,14 @@ def check_packages(chrome, driver, results):
 
     def smoke(package_name, slim):
         archive = archive_for(package_name, release)
-        with tempfile.TemporaryDirectory(prefix="lexcount-web-") as tmp:
+        with tempfile.TemporaryDirectory(prefix="tocolo-web-") as tmp:
             directory = Path(tmp)
             with tarfile.open(archive) as package:
-                for name in ("lexcount.js", "lexcount_bg.wasm"):
+                for name in ("tocolo.js", "tocolo_bg.wasm"):
                     data = package.extractfile("package/" + name).read()
                     (directory / name).write_bytes(data)
             wasm = base64.b64encode(
-                (directory / "lexcount_bg.wasm").read_bytes()
+                (directory / "tocolo_bg.wasm").read_bytes()
             ).decode()
             page = directory / "index.html"
             page.write_text(
@@ -83,7 +83,7 @@ def check_packages(chrome, driver, results):
                 + wasm
                 + """</script>
 <script type="module">
-import { initSync, Counter } from './lexcount.js';
+import { initSync, Counter } from './tocolo.js';
 const result = document.querySelector('#result');
 try {
   const encoded = document.querySelector('#wasm');
@@ -118,7 +118,7 @@ try {
                 deploy = directory
                 pkg = directory / "pkg"
                 pkg.mkdir()
-                for name in ("lexcount.js", "lexcount_bg.wasm"):
+                for name in ("tocolo.js", "tocolo_bg.wasm"):
                     (directory / name).rename(pkg / name)
                 for name in (
                     "app.js",
@@ -144,6 +144,6 @@ try {
             "playground": "passed",
         }
 
-    for name, package in (("full", "lexcount-wasm"), ("slim", "lexcount-wasm-slim")):
+    for name, package in (("full", "tocolo-wasm"), ("slim", "tocolo-wasm-slim")):
         results[name] = outcome(lambda: smoke(package, name == "slim"))
     return results

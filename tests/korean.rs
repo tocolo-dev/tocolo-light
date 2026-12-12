@@ -1,5 +1,5 @@
-use lexcount::{Backend, Quality, artifact, model, model_info};
 use serde_json::Value;
+use tocolo::{Backend, Quality, artifact, model, model_info};
 
 // Windows are checkpoint-specific, even when two repositories publish identical bytes.
 const GENERATION: &[(&str, u64)] = &[
@@ -107,13 +107,13 @@ fn embedding_budgets_reserve_only_verified_special_positions() {
 
 #[cfg(feature = "fs")]
 #[test]
-#[ignore = "set LEXCOUNT_TEST_CACHE to the full artifact cache"]
+#[ignore = "set TOCOLO_TEST_CACHE to the full artifact cache"]
 fn strict_catalog_counts_match_all_korean_vectors_and_normalization_boundaries() {
-    use lexcount::CounterPool;
     use sha2::{Digest, Sha256};
     use std::fmt::Write;
+    use tocolo::CounterPool;
 
-    let cache = std::env::var_os("LEXCOUNT_TEST_CACHE").unwrap();
+    let cache = std::env::var_os("TOCOLO_TEST_CACHE").unwrap();
     let pool = CounterPool::new(cache);
     let study = study();
     let texts: Vec<_> = study["cases"]
@@ -148,10 +148,10 @@ fn strict_catalog_counts_match_all_korean_vectors_and_normalization_boundaries()
 
 #[cfg(feature = "fs")]
 #[test]
-#[ignore = "set LEXCOUNT_TEST_CACHE to the full artifact cache"]
+#[ignore = "set TOCOLO_TEST_CACHE to the full artifact cache"]
 fn korean_embedding_profiles_preserve_raw_limits_and_unknowns() {
-    use lexcount::{CounterPool, Message, Request, Role};
-    let pool = CounterPool::new(std::env::var_os("LEXCOUNT_TEST_CACHE").unwrap());
+    use tocolo::{CounterPool, Message, Request, Role};
+    let pool = CounterPool::new(std::env::var_os("TOCOLO_TEST_CACHE").unwrap());
     for &(id, limit) in EMBEDDINGS {
         let c = pool.open(id, true).unwrap();
         let n = limit.unwrap_or(8_192);
@@ -173,16 +173,16 @@ fn korean_embedding_profiles_preserve_raw_limits_and_unknowns() {
 
 #[cfg(feature = "fs")]
 #[test]
-#[ignore = "set LEXCOUNT_TEST_CACHE to the full artifact cache"]
+#[ignore = "set TOCOLO_TEST_CACHE to the full artifact cache"]
 fn korean_checkpoint_prompts_match_transformers() {
-    use lexcount::{CounterPool, Message, Request, Role};
+    use tocolo::{CounterPool, Message, Request, Role};
 
     let corpus = study();
     let texts = corpus["cases"].as_array().unwrap();
     let prompts: Value =
         serde_json::from_str(include_str!("../docs/evidence/korean-prompts.json")).unwrap();
     assert_eq!(prompts["cases_sha256"], corpus["cases_sha256"]);
-    let pool = CounterPool::new(std::env::var_os("LEXCOUNT_TEST_CACHE").unwrap());
+    let pool = CounterPool::new(std::env::var_os("TOCOLO_TEST_CACHE").unwrap());
     let chat = prompts["single_user"].as_object().unwrap();
     assert_eq!(chat.len(), 3);
     for (id, rows) in chat {

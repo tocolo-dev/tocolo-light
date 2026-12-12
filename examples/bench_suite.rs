@@ -1,10 +1,10 @@
 //! Repeatable local performance benchmark suite (zero external dependencies).
 //! Run with: `cargo run --release --features parallel --example bench_suite`
-use lexcount::{
+use std::time::{Duration, Instant};
+use tocolo::{
     ChunkBoundary, ChunkOptions, ContentPart, Counter, Message, Options, Request, Role,
     TrimOptions, TrimStrategy,
 };
-use std::time::{Duration, Instant};
 
 fn bench_stats<F: FnMut()>(warmup: usize, iters: usize, mut f: F) -> (Duration, Duration) {
     for _ in 0..warmup {
@@ -63,7 +63,7 @@ fn load_rust_source_1mib() -> Option<String> {
     Some(buf)
 }
 
-fn main() -> Result<(), lexcount::Error> {
+fn main() -> Result<(), tocolo::Error> {
     let t_cold_o200k = Instant::now();
     let gpt4o = Counter::new("gpt-4o", Options::default())?;
     let cold_o200k = t_cold_o200k.elapsed();
@@ -190,11 +190,11 @@ fn main() -> Result<(), lexcount::Error> {
         let (ex_med, ex_p95) = bench_stats(3, 20, || {
             std::hint::black_box(gpt4o.text_tokens(&src_1m).unwrap());
         });
-        let samp = gpt4o.estimate_sampled(&src_1m, lexcount::SampleOptions::default())?;
+        let samp = gpt4o.estimate_sampled(&src_1m, tocolo::SampleOptions::default())?;
         let (sa_med, sa_p95) = bench_stats(3, 20, || {
             std::hint::black_box(
                 gpt4o
-                    .estimate_sampled(&src_1m, lexcount::SampleOptions::default())
+                    .estimate_sampled(&src_1m, tocolo::SampleOptions::default())
                     .unwrap(),
             );
         });
@@ -304,7 +304,7 @@ fn main() -> Result<(), lexcount::Error> {
     );
 
     let open_verified = |id: &str, opts: Options| -> Option<Counter> {
-        let meta = lexcount::model(id)?;
+        let meta = tocolo::model(id)?;
         if meta.artifact.is_some() && opts.cache.is_none() {
             return None;
         }
@@ -318,8 +318,8 @@ fn main() -> Result<(), lexcount::Error> {
         Some(c)
     };
 
-    // Optional: cached open-weight and Gemini tokenizers (`LEXCOUNT_TEST_CACHE=<dir>`).
-    if let Ok(cache) = std::env::var("LEXCOUNT_TEST_CACHE") {
+    // Optional: cached open-weight and Gemini tokenizers (`TOCOLO_TEST_CACHE=<dir>`).
+    if let Ok(cache) = std::env::var("TOCOLO_TEST_CACHE") {
         let options = Options {
             cache: Some(std::path::Path::new(&cache)),
             exact_text: false,
@@ -445,11 +445,11 @@ fn main() -> Result<(), lexcount::Error> {
                 std::hint::black_box(c.text_tokens(&doc_16m).unwrap());
             });
             let samp = c
-                .estimate_sampled(&doc_16m, lexcount::SampleOptions::default())
+                .estimate_sampled(&doc_16m, tocolo::SampleOptions::default())
                 .unwrap();
             let d_samp = bench(2, 10, || {
                 std::hint::black_box(
-                    c.estimate_sampled(&doc_16m, lexcount::SampleOptions::default())
+                    c.estimate_sampled(&doc_16m, tocolo::SampleOptions::default())
                         .unwrap(),
                 );
             });
@@ -469,15 +469,15 @@ fn main() -> Result<(), lexcount::Error> {
         }
 
         // Optional apples-to-apples comparison against Hugging Face `tokenizers` (`encode_fast` / `encode_batch_fast`).
-        // Run with: `LEXCOUNT_TEST_CACHE=/path/to/cache cargo run --release --features parallel,hf-tokenizers --example bench_suite`
+        // Run with: `TOCOLO_TEST_CACHE=/path/to/cache cargo run --release --features parallel,hf-tokenizers --example bench_suite`
         #[cfg(feature = "hf-tokenizers")]
         {
             println!(
-                "\n### Lexcount Pure-Rust Exact vs. Hugging Face `tokenizers` 0.23 (`encode_fast`, parallel={})\n",
+                "\n### Tocolo Pure-Rust Exact vs. Hugging Face `tokenizers` 0.23 (`encode_fast`, parallel={})\n",
                 cfg!(feature = "parallel")
             );
             println!(
-                "| Model | 1 MB Single-Doc: Lexcount | 1 MB Single-Doc: HF `encode_fast` | Speedup | 1,024-Doc Batch: Lexcount | 1,024-Doc Batch: HF `encode_batch_fast` | Batch Speedup |"
+                "| Model | 1 MB Single-Doc: Tocolo | 1 MB Single-Doc: HF `encode_fast` | Speedup | 1,024-Doc Batch: Tocolo | 1,024-Doc Batch: HF `encode_batch_fast` | Batch Speedup |"
             );
             println!("| --- | ---: | ---: | ---: | ---: | ---: | ---: |");
             let gb_mixed_1m = mixed_1m.len() as f64 / 1e9;
@@ -493,14 +493,13 @@ fn main() -> Result<(), lexcount::Error> {
                 "BAAI/bge-large-en-v1.5",
                 "BAAI/bge-m3",
             ] {
-                let (Some(c), Some(meta)) = (open_verified(id, options), lexcount::model(id))
-                else {
+                let (Some(c), Some(meta)) = (open_verified(id, options), tocolo::model(id)) else {
                     continue;
                 };
                 let Some(art_name) = meta.artifact.as_deref() else {
                     continue;
                 };
-                let Some(art) = lexcount::artifact(art_name) else {
+                let Some(art) = tocolo::artifact(art_name) else {
                     continue;
                 };
                 let art_path = std::path::Path::new(&cache).join(&art.sha256);
@@ -562,21 +561,21 @@ fn main() -> Result<(), lexcount::Error> {
         }
     }
 
-    // Optional extended suite (`LEXCOUNT_BENCH_EXTENDED=1|true|yes`):
+    // Optional extended suite (`TOCOLO_BENCH_EXTENDED=1|true|yes`):
     // Runs bundled models unconditionally, and includes pinned open-weight checkpoints when
-    // `LEXCOUNT_TEST_CACHE` is also set.
-    let run_extended = std::env::var("LEXCOUNT_BENCH_EXTENDED")
+    // `TOCOLO_TEST_CACHE` is also set.
+    let run_extended = std::env::var("TOCOLO_BENCH_EXTENDED")
         .ok()
         .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"));
     if run_extended {
-        let ext_cache = std::env::var("LEXCOUNT_TEST_CACHE").ok();
+        let ext_cache = std::env::var("TOCOLO_TEST_CACHE").ok();
         let ext_options = Options {
             cache: ext_cache.as_deref().map(std::path::Path::new),
             exact_text: false,
         };
         if ext_cache.is_none() {
             println!(
-                "\nNote: `LEXCOUNT_TEST_CACHE` not set; running extended suite on bundled models only (set `LEXCOUNT_TEST_CACHE=/path/to/cache` to include pinned open-weight checkpoints)."
+                "\nNote: `TOCOLO_TEST_CACHE` not set; running extended suite on bundled models only (set `TOCOLO_TEST_CACHE=/path/to/cache` to include pinned open-weight checkpoints)."
             );
         }
         let mixed_1m = format!("{short}\n").repeat(11_000);
@@ -693,11 +692,11 @@ fn main() -> Result<(), lexcount::Error> {
                     std::hint::black_box(c.text_tokens(&repo_corpus).unwrap());
                 });
                 let samp = c
-                    .estimate_sampled(&repo_corpus, lexcount::SampleOptions::default())
+                    .estimate_sampled(&repo_corpus, tocolo::SampleOptions::default())
                     .unwrap();
                 let d_sa = bench(2, 10, || {
                     std::hint::black_box(
-                        c.estimate_sampled(&repo_corpus, lexcount::SampleOptions::default())
+                        c.estimate_sampled(&repo_corpus, tocolo::SampleOptions::default())
                             .unwrap(),
                     );
                 });
@@ -752,11 +751,11 @@ fn main() -> Result<(), lexcount::Error> {
                 continue;
             };
             let samp = c
-                .estimate_file_sampled(tmp_path, lexcount::SampleOptions::default())
+                .estimate_file_sampled(tmp_path, tocolo::SampleOptions::default())
                 .unwrap();
             let d_file = bench(2, 10, || {
                 std::hint::black_box(
-                    c.estimate_file_sampled(tmp_path, lexcount::SampleOptions::default())
+                    c.estimate_file_sampled(tmp_path, tocolo::SampleOptions::default())
                         .unwrap(),
                 );
             });

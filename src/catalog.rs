@@ -474,9 +474,9 @@ pub fn model(id: &str) -> Option<&'static Model> {
 /// raw-text counts are estimates even when the base tokenizer is cached.
 ///
 /// ```
-/// let (model, caps) = lexcount::model_info("gpt-4o-2099-01-01").unwrap();
+/// let (model, caps) = tocolo::model_info("gpt-4o-2099-01-01").unwrap();
 /// assert_eq!(model.id, "gpt-4o");
-/// assert_eq!(caps.raw_text.quality_with_cache, lexcount::Quality::Estimate);
+/// assert_eq!(caps.raw_text.quality_with_cache, tocolo::Quality::Estimate);
 /// ```
 #[must_use]
 pub fn model_info(id: &str) -> Option<(&'static Model, ModelCapabilities)> {

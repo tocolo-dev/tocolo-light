@@ -1,5 +1,5 @@
 #![cfg(feature = "wav")]
-use lexcount::{
+use tocolo::{
     AudioDirection::{Input, Output},
     Counter, Error, Options, Quality,
 };
@@ -111,7 +111,7 @@ fn fish_counts_semantic_frames_from_native_pcm() {
 
 #[test]
 fn wav_counts_channel_frames_and_rejects_truncation() {
-    let path = std::env::temp_dir().join(format!("lexcount-audio-{}.wav", std::process::id()));
+    let path = std::env::temp_dir().join(format!("tocolo-audio-{}.wav", std::process::id()));
     let spec = hound::WavSpec {
         channels: 2,
         sample_rate: 16000,
@@ -191,7 +191,7 @@ fn gemini_developer_and_qwen_follow_model_specific_directions() {
 
 #[test]
 fn wav_with_streamed_sizes_uses_complete_pcm_frames_to_eof() {
-    let path = std::env::temp_dir().join(format!("lexcount-streamed-{}.wav", std::process::id()));
+    let path = std::env::temp_dir().join(format!("tocolo-streamed-{}.wav", std::process::id()));
     let mut bytes = b"RIFF\xff\xff\xff\xffWAVEfmt \x10\0\0\0\x01\0\x01\0\xc0\x5d\0\0\x80\xbb\0\0\x02\0\x10\0data\xff\xff\xff\xff".to_vec();
     bytes.resize(bytes.len() + 88_800 * 2, 0);
     std::fs::write(&path, &bytes).unwrap();

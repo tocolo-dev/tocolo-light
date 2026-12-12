@@ -12,8 +12,8 @@ class StageSite(unittest.TestCase):
             root = Path(directory)
             package = root / "pkg"
             package.mkdir()
-            (package / "lexcount.js").write_bytes(b"glue")
-            engine = package / "lexcount_bg.wasm"
+            (package / "tocolo.js").write_bytes(b"glue")
+            engine = package / "tocolo_bg.wasm"
             engine.write_bytes(b"engine v1")
             dest = root / "site"
             assets = stage(ROOT / "site", dest, package)

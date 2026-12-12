@@ -1,14 +1,20 @@
 // Compile against the installed package. Check both entry points and overload resolution.
 import {
-  Counter, type Count, type Rates, type RequestCount, type Batch,
-} from 'lexcount-native';
-import { pruneCache, type CachePruneReport } from 'lexcount-native/cache';
+  Counter, type Count, type Rates, type RequestCount, type BilledBatch, type CurrencyCost,
+} from 'tocolo-native';
+import { pruneCache, type CachePruneReport } from 'tocolo-native/cache';
 
 const report: CachePruneReport = pruneCache('cache', { dryRun: true });
 using counter = new Counter('gpt-4o', { exactText: true });
 const quote: string = counter.currencyCost({input: 10}, {
   kind: 'convert_usd', currency: 'EUR', rate: { numerator: 92, denominator: 100, source: 'fixture' },
 }).total;
+const converted: CurrencyCost = counter.count({
+  op: 'currency_cost', usage: {input: 10},
+  pricing: {kind: 'convert_usd', currency: 'EUR', prices: null,
+    rate: { numerator: 92, denominator: 100, source: 'fixture' }},
+});
+const exactAmount: string = converted.total_trillionths;
 const numeric: number = counter.textTokens('hello world');
 const changed: Count = counter.recount('hello world');
 const single: Count = counter.count({ op: 'text', text: '東京' });
@@ -21,11 +27,12 @@ const completed: Count = stream.finish();
 
 const planner = { max_tokens: 8, max_items: 2 };
 const limit = 2n ** 64n;
-const batches: Batch[] = counter.planBatchWithCosts([1], [limit], limit, planner);
-const wire: Batch[] = counter.count({
+const batches: BilledBatch[] = counter.planBatchWithCosts([1], [limit], limit, planner);
+const wire: BilledBatch[] = counter.count({
   op: 'plan_batch_with_costs', tokens: [1], planner,
   costs_trillionths: [limit.toString()], max_cost_trillionths: limit.toString(),
 });
+const exactCost: string = wire[0].cost_trillionths_usd;
 
 // @ts-expect-error Only the convenience method converts bigint to decimal text.
 counter.count({ op: 'plan_batch_with_costs', tokens: [1], costs_trillionths: [limit], max_cost_trillionths: limit, planner });

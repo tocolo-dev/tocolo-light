@@ -10,7 +10,7 @@ from urllib.request import urlopen
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "bindings/python"))
-from lexcount import Counter
+from tocolo import Counter
 
 # The SHA pins both the records and the dataset card describing the request.
 SOURCES = {

@@ -1,4 +1,4 @@
-"""Build an independent consumer, resolving dependencies without Lexcount's lockfile."""
+"""Build an independent consumer, resolving dependencies without Tocolo's lockfile."""
 
 import argparse
 import json
@@ -16,7 +16,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("crate", nargs="?", type=Path, default=ROOT)
     args = parser.parse_args()
-    with tempfile.TemporaryDirectory(prefix="lexcount-downstream-") as temp:
+    with tempfile.TemporaryDirectory(prefix="tocolo-downstream-") as temp:
         app = Path(temp)
         (app / "src").mkdir()
         shutil.copy(ROOT / "verification/bindings/consumer.rs", app / "src/lib.rs")
@@ -24,14 +24,14 @@ def main():
             quickstart("rust", args.crate), encoding="utf-8"
         )
         (app / "Cargo.toml").write_text(
-            '[workspace]\n[package]\nname = "lexcount-consumer"\nversion = "0.0.0"\n'
+            '[workspace]\n[package]\nname = "tocolo-consumer"\nversion = "0.0.0"\n'
             'edition = "2024"\nrust-version = "1.91"\n[dependencies]\n'
-            f"lexcount = {{ path = {json.dumps(args.crate.resolve().as_posix(), ensure_ascii=False)} }}\n",
+            f"tocolo = {{ path = {json.dumps(args.crate.resolve().as_posix(), ensure_ascii=False)} }}\n",
             encoding="utf-8",
         )
         env = dict(
             os.environ,
-            LEXCOUNT_TEST_CACHE=str(Path(os.environ["LEXCOUNT_TEST_CACHE"]).resolve()),
+            TOCOLO_TEST_CACHE=str(Path(os.environ["TOCOLO_TEST_CACHE"]).resolve()),
         )
         env.setdefault("CARGO_TARGET_DIR", str(ROOT / "target"))
         subprocess.run(["cargo", "generate-lockfile"], cwd=app, env=env, check=True)

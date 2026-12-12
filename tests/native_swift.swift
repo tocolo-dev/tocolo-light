@@ -1,8 +1,8 @@
 import Foundation
-import Lexcount
+import Tocolo
 
-precondition(Lexcount.abiVersion == 2, "ABI version mismatch")
-let models = try Lexcount.modelsJson()
+precondition(Tocolo.abiVersion == 2, "ABI version mismatch")
+let models = try Tocolo.modelsJson()
 precondition(models.contains("gpt-4o"), "missing gpt-4o in catalog")
 
 let counter = try Counter(model: "gpt-4o", exactText: true)
@@ -26,7 +26,7 @@ precondition(fits == "true")
 let spans = try counter.countJson(#"{"op":"token_spans","text":"hello world"}"#)
 precondition(spans == "[[0,5],[5,11]]")
 
-let cmp = try Lexcount.compareJson(#"{"models":["gpt-4o","claude-opus-5-5"],"text":"hello"}"#)
+let cmp = try Tocolo.compareJson(#"{"models":["gpt-4o","claude-opus-5-5"],"text":"hello"}"#)
 precondition(cmp.contains("gpt-4o"))
 
 let stream = try counter.stream()
@@ -86,7 +86,7 @@ let directSamp = try pooled.estimateSampledJson("hello world")
 precondition(directSamp.contains("\"tokens\":2"))
 let directCtx = try pooled.checkContextSampledJson("hello world", reservedOutput: 0, provisional: false)
 precondition(directCtx.contains("\"provisional\":false"))
-let infoCaps = try Lexcount.modelInfoJson("gpt-4o")
+let infoCaps = try Tocolo.modelInfoJson("gpt-4o")
 precondition(infoCaps.contains("\"capabilities\""))
 let lazyStream = try pooled.stream()
 try lazyStream.feed("hello")
@@ -153,7 +153,7 @@ try cntStream.feed("hello")
 try cntStream.feed(" 世界")
 let c1 = try cntStream.counters()
 precondition(c1.totalBytes == UInt64("hello 世界".utf8.count) && c1.chunkCount == 2)
-let cmpTxt = try Lexcount.compareTextJson("hello world", optionsJson: #"{"models":["gpt-4o","claude-opus-5-5"],"sort_by_cost":true}"#)
+let cmpTxt = try Tocolo.compareTextJson("hello world", optionsJson: #"{"models":["gpt-4o","claude-opus-5-5"],"sort_by_cost":true}"#)
 precondition(cmpTxt.contains("gpt-4o"))
 let poolCmpTxt = try pool.compareTextJson("hello world", optionsJson: #"{"models":["gpt-4o","claude-opus-5-5"],"sort_by_cost":true}"#)
 precondition(poolCmpTxt.contains("gpt-4o"))

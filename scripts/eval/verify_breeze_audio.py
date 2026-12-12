@@ -17,7 +17,7 @@ from qwen_tts.core.tokenizer_12hz.modeling_qwen3_tts_tokenizer_v2 import (
 from score_hosted_probes import load_source
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "bindings/python"))
-from lexcount import Counter
+from tocolo import Counter
 
 MODEL = "BreezeBlue/Breeze-TTS-2"
 REVISION = "3e28c5151381a722f1d8661b4118c298caa77aa4"

@@ -247,7 +247,7 @@ def main():
         return
     if not args.baseline or not args.candidate:
         parser.error("supply both release libraries")
-    from lexcount import Counter
+    from tocolo import Counter
 
     require(args.rounds >= 3, "use at least three rounds")
     libs = [args.baseline.resolve(), args.candidate.resolve()]

@@ -3,7 +3,7 @@
 Use `Counter::user_message`, Python’s `user_message`, or Node’s `userMessage` to estimate the input for **one nonempty user string**. The package includes the Claude vocabularies. No asset download is required. The counter applies each model’s whitespace and message framing rules. Custom system instructions, tools, previous turns, cache accounting and output tokens require different accounting. [Supported identifiers](../models.md#single-user-prompts)
 
 ```python
-from lexcount import Counter
+from tocolo import Counter
 
 with Counter("claude-fable-5-2") as model:
     text = "Explain the concept of recursion with a simple example."
@@ -32,7 +32,7 @@ Fable 5.2 reported 24 on the recursion question, compared with 19 on Opus 4.5, 2
 
 Development fixtures test implementation agreement. The other corpora test performance on independently recorded inputs or material held out by the vocabulary researchers. The resulting sample sizes describe the available evidence for each model. [Token Count Compare](https://github.com/williamliu-ai/token-count-compare/tree/c66f57da4ba4f9980d3002a30a448fa6fac8e143) · [ctok holdout counts](https://github.com/sanderland/ctok/tree/07b303129759284e2cc13369453b69aeb569a278/tests/fixtures) · [tokwc fixtures](https://docs.rs/crate/tokwc/0.1.0/source/tests/fixtures/claude_api.jsonl)
 
-Build the release library and set `LEXCOUNT_LIBRARY` to its absolute path. Provide both Git checkouts and the `claude_api.jsonl` file from tokwc 0.1.0. The replay checks the pinned Git objects and the SHA-256 of each downloaded source. It can run offline once the catalog files are present.
+Build the release library and set `TOCOLO_LIBRARY` to its absolute path. Provide both Git checkouts and the `claude_api.jsonl` file from tokwc 0.1.0. The replay checks the pinned Git objects and the SHA-256 of each downloaded source. It can run offline once the catalog files are present.
 
 ```sh
 python3 scripts/eval/score_claude_messages.py --compare ./token-count-compare --ctok ./ctok \

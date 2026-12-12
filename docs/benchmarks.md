@@ -2,7 +2,7 @@
 
 These figures describe an earlier checkout. The comparison charts used Hugging Face `tokenizers` 0.22. The current optional Rust reference uses 0.23.2. The original commit and raw timing samples are unavailable here, so use the charts to understand the workloads. For a release decision, run both revisions on the same machine with the same assets and features.
 
-The command below measures the current checkout. Set `LEXCOUNT_TEST_CACHE` to a [populated cache](examples.md#cli--offline-tokenizer-cache). For single-thread comparisons, omit `parallel` and set `TOKENIZERS_PARALLELISM=false`.
+The command below measures the current checkout. Set `TOCOLO_TEST_CACHE` to a [populated cache](examples.md#cli--offline-tokenizer-cache). For single-thread comparisons, omit `parallel` and set `TOKENIZERS_PARALLELISM=false`.
 
 Measured on Apple M5 Max (18 cores), Rust `1.100`, release profile (`--features parallel,hf-tokenizers`), with medians in **decimal GB/s (10⁹ B/s)**.
 
@@ -10,7 +10,7 @@ Measured on Apple M5 Max (18 cores), Rust `1.100`, release profile (`--features 
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/benchmarks-vs-hf-dark.svg">
     <source media="(prefers-color-scheme: light)" srcset="assets/benchmarks-vs-hf-light.svg">
-    <img alt="Lexcount Pure-Rust Exact vs Hugging Face tokenizers 0.22" src="assets/benchmarks-vs-hf-light.svg" width="860">
+    <img alt="Tocolo Pure-Rust Exact vs Hugging Face tokenizers 0.22" src="assets/benchmarks-vs-hf-light.svg" width="860">
   </picture>
 </p>
 
@@ -18,13 +18,13 @@ Measured on Apple M5 Max (18 cores), Rust `1.100`, release profile (`--features 
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/benchmarks-dual-path-dark.svg">
     <source media="(prefers-color-scheme: light)" srcset="assets/benchmarks-dual-path-light.svg">
-    <img alt="Lexcount full-input and sampling throughput" src="assets/benchmarks-dual-path-light.svg" width="860">
+    <img alt="Tocolo full-input and sampling throughput" src="assets/benchmarks-dual-path-light.svg" width="860">
   </picture>
 </p>
 
 > The 16 MB inputs repeat prose and code. The 1 MiB Rust source benchmark below uses non-repeated text. Full-input timings include local estimators such as Claude. For sampling, throughput divides the entire input size by elapsed time, and error is relative to the full local count. The nominal 95% interval describes sampling uncertainty only. The Hugging Face comparison uses `encode_fast(text, false).len()` or `encode_batch_fast(..., false)` on matching tokenizers.
 > ```sh
-> LEXCOUNT_TEST_CACHE=/path/to/cache LEXCOUNT_BENCH_EXTENDED=1 \
+> TOCOLO_TEST_CACHE=/path/to/cache TOCOLO_BENCH_EXTENDED=1 \
 >   cargo run --release --locked --features parallel,hf-tokenizers --example bench_suite
 > ```
 

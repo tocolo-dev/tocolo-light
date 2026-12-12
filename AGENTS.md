@@ -1,14 +1,14 @@
 # AGENTS.md — Guide for AI Coding Agents & Contributors
 
-This file provides a compact, authoritative map of **Lexcount** so AI agents and human contributors can navigate, extend, verify, and keep the repository clean without breaking core invariants. For a machine-readable API & file index, see [llms.txt](llms.txt).
+This file provides a compact, authoritative map of **Tocolo** so AI agents and human contributors can navigate, extend, verify, and keep the repository clean without breaking core invariants. For a machine-readable API & file index, see [llms.txt](llms.txt).
 
 ## 1. Core Invariants (Never Violate)
 
-1. **Zero network calls on the counting path**: `Counter` and `CounterPool` never open sockets, require API keys, or download tokenizers at count time. Network downloads live strictly in the CLI (`src/cache_cli.rs`, gated by `--features cli`) and opt-in cache helper modules (`lexcount.cache`, `lexcount-native/cache`).
+1. **Zero network calls on the counting path**: `Counter` and `CounterPool` never open sockets, require API keys, or download tokenizers at count time. Network downloads live strictly in the CLI (`src/cache_cli.rs`, gated by `--features cli`) and opt-in cache helper modules (`tocolo.cache`, `tocolo-native/cache`).
 2. **Epistemic honesty (`Quality`)**: Every count reports `Quality::Exact`, `Quality::Formula`, or `Quality::Estimate` plus a descriptive `method` string. `Options { exact_text: true, .. }` MUST fail rather than silently falling back to a proxy or dated-snapshot alias.
 3. **Strict artifact integrity**: Corrupt or length/SHA-256-mismatched cached artifacts MUST return `Error::Artifact` and never silently degrade to a proxy.
 4. **Pure-Rust & WASM portability**: Default features (`fs`, `media`, `portable-spm`, `bundled-openai`) must compile without CMake or a C++ compiler and handle all pinned `tokenizer.json` artifacts natively (`hf-tokenizers` is strictly opt-in). `wasm32-unknown-unknown --no-default-features --features wasm` and `wasm-slim` must always compile with zero warnings (gate filesystem code with `#[cfg(feature = "fs")]`).
-5. **Cross-language API symmetry**: Prefer explicit `*_bytes` / `*_file` pairs (`image_bytes`/`image_file`, `wav_bytes`/`wav_file`, `audio_bytes`/`audio_file`, `pdf_bytes`/`pdf_file`) across Rust, Python, Node/TS, and WASM. Keep `bindings/include/lexcount.h` (and its self-contained copies at `bindings/go/lexcount.h` and `bindings/swift/Sources/CLexcount/lexcount.h`), `src/ffi.rs`, `bindings/python/lexcount/__init__.py` + `__init__.pyi`, `bindings/node/index.js` + `index.d.ts`, `bindings/cpp/lexcount.hpp`, `bindings/swift/`, `bindings/ruby/`, `bindings/go/`, `bindings/jvm/`, `bindings/dotnet/`, and `src/wasm.rs` in sync. New operation tags need a fixture and a bridge in each supported runtime.
+5. **Cross-language API symmetry**: Prefer explicit `*_bytes` / `*_file` pairs (`image_bytes`/`image_file`, `wav_bytes`/`wav_file`, `audio_bytes`/`audio_file`, `pdf_bytes`/`pdf_file`) across Rust, Python, Node/TS, and WASM. Keep `bindings/include/tocolo.h` (and its self-contained copies at `bindings/go/tocolo.h` and `bindings/swift/Sources/CTocolo/tocolo.h`), `src/ffi.rs`, `bindings/python/tocolo/__init__.py` + `__init__.pyi`, `bindings/node/index.js` + `index.d.ts`, `bindings/cpp/tocolo.hpp`, `bindings/swift/`, `bindings/ruby/`, `bindings/go/`, `bindings/jvm/`, `bindings/dotnet/`, and `src/wasm.rs` in sync. New operation tags need a fixture and a bridge in each supported runtime.
 
 ## 2. Repository Map
 
@@ -26,11 +26,11 @@ This file provides a compact, authoritative map of **Lexcount** so AI agents and
 | `src/media.rs` | Image formulas (`Vision`), native PDFs (`PdfRule` + `scanned_warning`), `Counter::video()` |
 | `src/audio.rs` | Audio formulas (`AudioMethod`), opt-in `audio_resampled()`, pure-Rust WAV/FLAC/OGG-Opus/MP3 header probing |
 | `src/backends/` | Pure-Rust tokenizer backends + shared `find_parallel_splits`: `bpe.rs` (OpenAI + verified ASCII scanners), `hf_bpe.rs` (native ByteLevel `tokenizer.json`), `hf_metaspace_bpe.rs` (native Metaspace BPE with raw-space indexing), `wordpiece.rs`, `unigram.rs`, `claude/`, `claude_legacy/`, `spm.rs` (pure-Rust SentencePiece + protobuf normalizer reader), `ranked.rs` (Tekken/tiktoken/Kimi/DashScope), `inkling.rs`, `grok.rs`, `gemini4.rs`, `nova.rs` |
-| `src/ffi.rs` & `bindings/include/lexcount.h` | Uniform `lexcount_v2_*` C ABI (`#[cfg(feature = "ffi")]`) |
+| `src/ffi.rs` & `bindings/include/tocolo.h` | Uniform `tocolo_v2_*` C ABI (`#[cfg(feature = "ffi")]`) |
 | `src/wasm.rs` | `wasm-bindgen` exports (`#[cfg(all(any(feature = "wasm", feature = "wasm-slim"), target_arch = "wasm32"))]`) |
 | `src/main.rs`, `src/cache_cli.rs`, `src/dir_cli.rs` | CLI entrypoint, offline cache (`status`, `install`, `install-provider`, `verify`, `prune`, `bundle`, `import`), and `.gitignore`-aware parallel `count-dir` (`#[cfg(feature = "cli")]`) |
 | `data/` | `models.json`, `artifacts.json`, `pricing.json`, `pricing_overrides.json`, `text_mappings.json`, `featured_models.json`, `kimi_k2_controls.json` |
-| `bindings/` | `include/lexcount.h` (C), `cpp/lexcount.hpp` (C++17), `python/` (PyO3 + `ctypes` + `.pyi` + `lexcount.cache`), `node/` (`koffi` + `.d.ts` + `lexcount-native/cache`), `swift/` (SwiftPM), `ruby/` (`Fiddle` gem), `go/` (cgo module `v2`), `jvm/` (Java and Kotlin), `dotnet/` (C#) |
+| `bindings/` | `include/tocolo.h` (C), `cpp/tocolo.hpp` (C++17), `python/` (PyO3 + `ctypes` + `.pyi` + `tocolo.cache`), `node/` (`koffi` + `.d.ts` + `tocolo-native/cache`), `swift/` (SwiftPM), `ruby/` (`Fiddle` gem), `go/` (cgo module `v2`), `jvm/` (Java and Kotlin), `dotnet/` (C#) |
 | `scripts/` | Production tooling (`build_catalog.py`, `build_site_data.py`, `build_readme_charts.py`, `package_native.py`, `package_wasm.py`, `calibrate.py`, `fetch_tokenizer.py`, `model_inventory.py`, `validate_live.py`) + historical eval scripts in `scripts/eval/` |
 | `docs/` | Core guides (`application.md`, `architecture.md`, `coverage.md`, `models.md`, `verification.md`), translations in `docs/i18n/`, model studies in `docs/studies/`, raw JSON measurements in `docs/evidence/` |
 
@@ -38,7 +38,7 @@ This file provides a compact, authoritative map of **Lexcount** so AI agents and
 
 1. Start from a known commit. Check `git status --short --branch` and use an isolated worktree for independent changes. Give concurrent agents disjoint files, build directories and verification output paths. Use an explicit project root for scratch installs, e.g. `npm install --prefix "$scratch" ...` inside a dedicated temporary directory.
 2. Capture the smallest failing input, the expected result and its source. Prefer a pinned independent implementation, a manually counted fixture or a property that must hold. Distinguish local consistency from agreement with a provider. Keep public holdouts out of estimator fitting.
-3. When changing the C header, run `python3 scripts/generate_abi.py` with Clang installed. Commit the generated Python, Node and Ruby declarations alongside the header. When changing Python types, update the runtime definitions in `bindings/python/lexcount/types.py`, their exports and stub. Exercise the installed wheel.
+3. When changing the C header, run `python3 scripts/generate_abi.py` with Clang installed. Commit the generated Python, Node and Ruby declarations alongside the header. When changing Python types, update the runtime definitions in `bindings/python/tocolo/types.py`, their exports and stub. Exercise the installed wheel.
 4. Add the regression beside its owning operation. Run the relevant column below, then the standard commands. Record any untested platform, optional feature or model route. Use [verification/ISSUES.md](verification/ISSUES.md) for unresolved findings with reproduction steps. For model refreshes, review [media gaps and embedding budgets](docs/multimodal.md#maintaining-coverage).
 
 | Change | Focused check |
@@ -47,7 +47,7 @@ This file provides a compact, authoritative map of **Lexcount** so AI agents and
 | Request schemas, rates, media | `cargo test --locked --test requests --test pricing --test media --test audio` |
 | Cache or CLI | `cargo test --locked --features cli --test cli`, plus Python and Node native tests for shared behavior |
 | Bindings or packaging | Run `packages` on clean installations and `browser` for the WASM archives and playground |
-| CPython accelerator | Build `python3 scripts/package_native.py --only wheel` on standard macOS or Linux CPython, install the wheel from `dist` in an isolated environment, run `python -I tests/accelerated_python.py` and run `python -I tests/native_python.py` with and without `LEXCOUNT_ACCELERATOR=0` |
+| CPython accelerator | Build `python3 scripts/package_native.py --only wheel` on standard macOS or Linux CPython, install the wheel from `dist` in an isolated environment, run `python -I tests/accelerated_python.py` and run `python -I tests/native_python.py` with and without `TOCOLO_ACCELERATOR=0` |
 | README examples and translations | `cargo test --locked --test catalog readme_quickstarts_and_i18n_parity` and regenerate any affected charts |
 | Verification tooling | `python3 -m unittest discover -s scripts/verification` and exercise the changed lane |
 
@@ -74,14 +74,14 @@ cargo check --locked --target wasm32-unknown-unknown --no-default-features --fea
 cargo test --locked --features cli,ffi,parallel
 cargo test --release --locked --features cli,ffi,parallel --lib
 
-# 4. Full asset-cache parity suite (when LEXCOUNT_TEST_CACHE is available)
-LEXCOUNT_TEST_CACHE=/path/to/cache cargo test --release --locked --features cli,ffi,parallel -- --include-ignored
-LEXCOUNT_TEST_CACHE=/path/to/cache cargo test --release --locked --features parallel,hf-tokenizers --lib native_ -- --include-ignored
+# 4. Full asset-cache parity suite (when TOCOLO_TEST_CACHE is available)
+TOCOLO_TEST_CACHE=/path/to/cache cargo test --release --locked --features cli,ffi,parallel -- --include-ignored
+TOCOLO_TEST_CACHE=/path/to/cache cargo test --release --locked --features parallel,hf-tokenizers --lib native_ -- --include-ignored
 
 # 5. Native language binding smoke checks
 cargo build --release --locked --features ffi,parallel --lib
-PYTHONPATH=bindings/python LEXCOUNT_LIBRARY=$PWD/target/release/liblexcount.dylib python3 tests/native_python.py
-LEXCOUNT_LIBRARY=$PWD/target/release/liblexcount.dylib ruby tests/native_ruby.rb
+PYTHONPATH=bindings/python TOCOLO_LIBRARY=$PWD/target/release/libtocolo.dylib python3 tests/native_python.py
+TOCOLO_LIBRARY=$PWD/target/release/libtocolo.dylib ruby tests/native_ruby.rb
 ```
 
 ## 4. Periodic Codebase Hygiene (`fossil-mcp`)
@@ -106,5 +106,5 @@ Note on expected benign findings:
 
 - **New raw checkpoint**. Follow the [scoped addition workflow](docs/studies/model-gaps.md#protect-existing-routes-during-refresh) and use `python3 scripts/build_catalog.py --add-pinned` to preserve existing routes and prices.
 - **Broader catalog refresh**. Update `data/artifacts.json` (pinned commit, exact `bytes`, `sha256`, `license`) and `data/featured_models.json`, `data/pricing_overrides.json`, or `data/text_mappings.json`, then regenerate `data/models.json` and `data/pricing.json` via `python3 scripts/build_catalog.py <models-dev-api.json>`, `docs/models.md` + `docs/studies/cohort-accuracy.md` via `python3 scripts/model_inventory.py`, `docs/assets/*.svg` via `python3 scripts/build_readme_charts.py`, and `site/data.json` via `python3 scripts/build_site_data.py`.
-- **New FFI operation**: Add the request/method in `src/ffi.rs` (and `bindings/include/lexcount.h` if adding a C symbol), mirror it in `bindings/python/lexcount/__init__.py` + `__init__.pyi`, `bindings/node/index.js` + `index.d.ts`, `bindings/cpp/lexcount.hpp`, `bindings/swift/`, `bindings/ruby/`, `bindings/go/`, `bindings/jvm/`, `bindings/dotnet/`, and `src/wasm.rs`, and add assertions in `tests/{budget,requests,media,pricing,catalog}.rs`, `tests/fixtures/binding_contract.json`, `tests/native_python.py`, and `tests/native_node.mjs`.
+- **New FFI operation**: Add the request/method in `src/ffi.rs` (and `bindings/include/tocolo.h` if adding a C symbol), mirror it in `bindings/python/tocolo/__init__.py` + `__init__.pyi`, `bindings/node/index.js` + `index.d.ts`, `bindings/cpp/tocolo.hpp`, `bindings/swift/`, `bindings/ruby/`, `bindings/go/`, `bindings/jvm/`, `bindings/dotnet/`, and `src/wasm.rs`, and add assertions in `tests/{budget,requests,media,pricing,catalog}.rs`, `tests/fixtures/binding_contract.json`, `tests/native_python.py`, and `tests/native_node.mjs`.
 - **Documentation updates**: When updating top-level capabilities, CLI commands, or numbers in `README.md`, keep `docs/i18n/README.{zh-CN,ja,es,fr,ko}.md` and `llms.txt` in sync and run the CI local markdown link & doc-parity checks.

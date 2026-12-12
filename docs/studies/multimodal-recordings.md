@@ -14,7 +14,7 @@ Version 1.13.0 adds local audio estimates to 28 identifiers. Twelve are Qwen rou
 | Gemini Developer API audio understanding | 320 | Unsupported |
 | Gemini Live | 250 | 250 |
 
-Qwen publishes the rates for input and output separately. Lexcount treats zero frames as an absent clip, applies a one-second minimum to a nonempty Qwen clip, and rounds the final fractional token up. The final integer rounding is a local convention. Accumulate frames over a clip before counting. Passing successive microphone packets individually can apply the minimum repeatedly. The Omni estimates cover ordinary mono processing. Qwen documents double input usage for opt-in spatial processing on the 3.8 realtime route. Speech history, corresponding text, tools and other session inputs can contribute additional usage. [Qwen Audio Realtime pricing](https://docs.qwencloud.com/developer-guides/getting-started/model-prices#realtime-voice-chat) · [Omni audio conversion](https://docs.qwencloud.com/developer-guides/speech/multimodal-speech) · [Omni Realtime conversion and history](https://docs.qwencloud.com/developer-guides/speech/realtime-multimodal-speech)
+Qwen publishes the rates for input and output separately. Tocolo treats zero frames as an absent clip, applies a one-second minimum to a nonempty Qwen clip, and rounds the final fractional token up. The final integer rounding is a local convention. Accumulate frames over a clip before counting. Passing successive microphone packets individually can apply the minimum repeatedly. The Omni estimates cover ordinary mono processing. Qwen documents double input usage for opt-in spatial processing on the 3.8 realtime route. Speech history, corresponding text, tools and other session inputs can contribute additional usage. [Qwen Audio Realtime pricing](https://docs.qwencloud.com/developer-guides/getting-started/model-prices#realtime-voice-chat) · [Omni audio conversion](https://docs.qwencloud.com/developer-guides/speech/multimodal-speech) · [Omni Realtime conversion and history](https://docs.qwencloud.com/developer-guides/speech/realtime-multimodal-speech)
 
 The shared regression suite passes the same 15 durations, from zero to 60 seconds, through the sample-frame and WAV-file entry points for all 92 identifiers. Across 122 supported model directions, both entry points returned the same number in 1,814 cases. Both rejected the 16 inputs outside their supported length ranges. These appear as null in the report. The comparisons exercise minimum durations, padding and subsecond rounding. Hosted measurements follow below. [Shared audio count vectors](../evidence/multimodal-recordings.json)
 
@@ -48,7 +48,7 @@ A separate set of generation recordings supplies three shared prompts on five ro
 
 ## Reproduce locally
 
-Install FFmpeg and the Python evaluation dependencies PyYAML, tiktoken, tokenizers and botocore. Build the release library and point `LEXCOUNT_LIBRARY` at it. Provision the external tokenizers for the models in the table with the repository installer. The script reads a pinned public Git revision. A complete local clone can replay it offline.
+Install FFmpeg and the Python evaluation dependencies PyYAML, tiktoken, tokenizers and botocore. Build the release library and point `TOCOLO_LIBRARY` at it. Provision the external tokenizers for the models in the table with the repository installer. The script reads a pinned public Git revision. A complete local clone can replay it offline.
 
 ```sh
 git clone https://github.com/crmne/ruby_llm ruby_llm

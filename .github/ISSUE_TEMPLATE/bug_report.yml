@@ -41,4 +41,4 @@ body:
     id: env
     attributes:
       label: Environment
-      placeholder: e.g., Lexcount 2.0.0, macOS 15 arm64, Rust 1.91
+      placeholder: e.g., Tocolo 2.0.0, macOS 15 arm64, Rust 1.91

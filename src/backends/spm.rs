@@ -1856,7 +1856,7 @@ mod tests {
     #[test]
     #[ignore = "requires cached SentencePiece models"]
     fn safe_boundary_chunking_matches_global_heap_bpe() {
-        let cache = std::env::var("LEXCOUNT_TEST_CACHE").unwrap();
+        let cache = std::env::var("TOCOLO_TEST_CACHE").unwrap();
         let a63 = "a".repeat(63);
         let a64 = "a".repeat(64);
         let a65 = "a".repeat(65);

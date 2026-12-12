@@ -9,7 +9,7 @@ Version 1.11.0 gives 149 of the original 152 identifiers a published tokenizer, 
 
 ## Gemini Live
 
-Google DeepMind's model card identifies Gemini 3 Pro as the base of Gemini 3.1 Flash Audio and explicitly includes Flash Live. Google's SDK maps the base model to its cleaned Gemma 3 SentencePiece vocabulary. Lexcount uses this asset for caller-supplied text. It gives a different count from the old generic estimate on 106 of 137 shared prompts. Audio, transcriptions, session history and Live framing are outside this mapping. [DeepMind model card, p. 2](https://storage.googleapis.com/deepmind-media/Model-Cards/Gemini-3-1-Flash-Audio-Model-Card.pdf) · [Pinned SDK mapping](https://github.com/googleapis/python-genai/blob/d4c3c9efa278a0022392baf8386b0a0e4dec5125/google/genai/_local_tokenizer_loader.py)
+Google DeepMind's model card identifies Gemini 3 Pro as the base of Gemini 3.1 Flash Audio and explicitly includes Flash Live. Google's SDK maps the base model to its cleaned Gemma 3 SentencePiece vocabulary. Tocolo uses this asset for caller-supplied text. It gives a different count from the old generic estimate on 106 of 137 shared prompts. Audio, transcriptions, session history and Live framing are outside this mapping. [DeepMind model card, p. 2](https://storage.googleapis.com/deepmind-media/Model-Cards/Gemini-3-1-Flash-Audio-Model-Card.pdf) · [Pinned SDK mapping](https://github.com/googleapis/python-genai/blob/d4c3c9efa278a0022392baf8386b0a0e4dec5125/google/genai/_local_tokenizer_loader.py)
 
 The Google cookbook contains saved Live usage records, but the commit that selected this particular Live model changed the code while retaining earlier outputs. Those outputs predate the model selection, so this evaluation excludes them. [Cookbook change](https://github.com/google-gemini/cookbook/commit/7f03d09dc4fd6b3dfd7076e20cd1b54feed22315)
 
@@ -33,7 +33,7 @@ In forum 468 the system and user field counts were 16 and 565 with R1. Their sum
 
 ## Reproduction
 
-After building the release library, set `LEXCOUNT_LIBRARY` to its path. Provision the pinned assets for both changed IDs and the Llama control. The scorer verifies the public source bytes or recorded reply digest. It retains only numeric results and source references in the report. Omit `--fetch` to replay cached public sources offline. [Shared corpus setup](proxy-coverage.md#reproduce-locally)
+After building the release library, set `TOCOLO_LIBRARY` to its path. Provision the pinned assets for both changed IDs and the Llama control. The scorer verifies the public source bytes or recorded reply digest. It retains only numeric results and source references in the report. Omit `--fetch` to replay cached public sources offline. [Shared corpus setup](proxy-coverage.md#reproduce-locally)
 
 ```sh
 python3 -m pip install tokenizers==0.22.2 sentencepiece

@@ -37,12 +37,19 @@ struct Slot {
     loading: Mutex<()>,
 }
 
+#[derive(Default)]
+struct Registry {
+    slots: HashMap<Key, Arc<Slot>>,
+    // Only used for eviction. Every open must still try the primary file first.
+    fallbacks: HashMap<Key, Key>,
+}
+
 /// Reuses a verified in-memory snapshot for the lifetime of this pool.
 /// Create a new pool (or call [`CounterPool::evict`] / [`CounterPool::clear`]) to pick up repairs
 /// or changes in the cache directory. Missing files and failed loads are never cached.
 pub struct CounterPool {
     directory: PathBuf,
-    engines: RwLock<HashMap<Key, Arc<Slot>>>,
+    engines: RwLock<Registry>,
     loaded_count: AtomicUsize,
 }
 
@@ -68,14 +75,44 @@ impl CounterPool {
 
     /// Open a [`Counter`] for `id`, reusing any previously loaded verified engine in this pool.
     pub fn open(&self, id: &str, exact_text: bool) -> Result<Counter, Error> {
-        Counter::prepare(
+        let mut missed = None;
+        Counter::prepare_with(
             id,
             Options {
                 cache: Some(&self.directory),
                 exact_text,
             },
-            Some(self),
+            |repo, pin, _| {
+                let Some(engine) = self.load(repo, pin)? else {
+                    missed = Some(pin);
+                    return Ok(None);
+                };
+                if let Some(primary) = missed {
+                    self.record_fallback(primary, pin, &engine);
+                }
+                Ok(Some(engine))
+            },
         )
+    }
+
+    // A secondary vocabulary (e.g. prior Gemini installations) may already be
+    // warm. Never record an alias for a slot replaced during this open.
+    fn record_fallback(
+        &self,
+        primary: &'static Artifact,
+        fallback: &'static Artifact,
+        engine: &Arc<Engine>,
+    ) {
+        let key = Key::from_pin(fallback);
+        let mut map = self.engines.write().unwrap_or_else(|e| e.into_inner());
+        if map
+            .slots
+            .get(&key)
+            .and_then(|s| s.ready.get())
+            .is_some_and(|current| Arc::ptr_eq(current, engine))
+        {
+            map.fallbacks.insert(Key::from_pin(primary), key);
+        }
     }
 
     /// Number of verified tokenizer engines currently resident in this pool.
@@ -124,7 +161,8 @@ impl CounterPool {
     }
 
     /// Evict the cached engine backing `model_id`, if present. Returns `true` if an entry was
-    /// removed; counters already opened remain valid because they hold their own `Arc`.
+    /// removed. If a prior vocabulary provided the model's fallback, its shared slot is
+    /// eligible for eviction. Counters already opened retain their own `Arc`.
     pub fn evict(&self, model_id: &str) -> Result<bool, Error> {
         let (model, _) = crate::catalog::resolve_model(model_id)
             .ok_or_else(|| Error::UnknownModel(model_id.into()))?;
@@ -137,7 +175,14 @@ impl CounterPool {
         let key = Key::from_pin(pin);
         let removed = {
             let mut map = self.engines.write().unwrap_or_else(|e| e.into_inner());
-            map.remove(&key)
+            let mut actual = key;
+            if let Some(fallback) = map.fallbacks.remove(&key)
+                && !map.slots.contains_key(&key)
+            {
+                actual = fallback;
+            }
+            map.fallbacks.retain(|_, target| *target != actual);
+            map.slots.remove(&actual)
         };
         let mut evicted = false;
         if let Some(slot) = removed
@@ -154,7 +199,8 @@ impl CounterPool {
     pub fn clear(&self) {
         let drained: Vec<Arc<Slot>> = {
             let mut map = self.engines.write().unwrap_or_else(|e| e.into_inner());
-            map.drain().map(|(_, slot)| slot).collect()
+            map.fallbacks.clear();
+            map.slots.drain().map(|(_, slot)| slot).collect()
         };
         let mut count = 0usize;
         for slot in drained {
@@ -210,15 +256,11 @@ impl CounterPool {
         crate::compare_request(&counters, request, options)
     }
 
-    pub(super) fn load(
-        &self,
-        repo: &str,
-        pin: &'static Artifact,
-    ) -> Result<Option<Arc<Engine>>, Error> {
+    fn load(&self, repo: &str, pin: &'static Artifact) -> Result<Option<Arc<Engine>>, Error> {
         let key = Key::from_pin(pin);
         let slot = {
             let map = self.engines.read().unwrap_or_else(|e| e.into_inner());
-            map.get(&key).cloned()
+            map.slots.get(&key).cloned()
         };
         let slot = match slot {
             Some(s) => s,
@@ -236,6 +278,7 @@ impl CounterPool {
                 self.engines
                     .write()
                     .unwrap_or_else(|e| e.into_inner())
+                    .slots
                     .entry(key)
                     .or_default()
                     .clone()
@@ -255,7 +298,10 @@ impl CounterPool {
             // Only count this slot as resident if it is still registered in `self.engines`
             // (guards against concurrent `evict()` / `clear()` while disk I/O was in flight).
             let map = self.engines.read().unwrap_or_else(|e| e.into_inner());
-            if map.get(&key).is_some_and(|cur| Arc::ptr_eq(cur, &slot))
+            if map
+                .slots
+                .get(&key)
+                .is_some_and(|cur| Arc::ptr_eq(cur, &slot))
                 && !slot.loaded.swap(true, Ordering::AcqRel)
             {
                 self.loaded_count.fetch_add(1, Ordering::AcqRel);
@@ -264,8 +310,12 @@ impl CounterPool {
             // A failed load and a cache miss can both be retried. Leave any
             // replacement slot installed by a concurrent caller untouched.
             let mut map = self.engines.write().unwrap_or_else(|e| e.into_inner());
-            if map.get(&key).is_some_and(|cur| Arc::ptr_eq(cur, &slot)) {
-                map.remove(&key);
+            if map
+                .slots
+                .get(&key)
+                .is_some_and(|cur| Arc::ptr_eq(cur, &slot))
+            {
+                map.slots.remove(&key);
             }
         }
         result

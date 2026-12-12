@@ -47,9 +47,9 @@ def main():
     if opts.rounds < 3:
         parser.error("at least three measured rounds required")
     os.environ.setdefault("RAYON_NUM_THREADS", "1")
-    from lexcount import Counter, _accelerated
+    from tocolo import Counter, _accelerated
 
-    kwargs = {"cache": os.environ.get("LEXCOUNT_TEST_CACHE"), "exact_text": True}
+    kwargs = {"cache": os.environ.get("TOCOLO_TEST_CACHE"), "exact_text": True}
     with (
         Counter(opts.model, library=_accelerated.__file__, **kwargs) as baseline,
         Counter(opts.model, **kwargs) as fast,

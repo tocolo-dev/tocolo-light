@@ -21,12 +21,12 @@ class NativeReceipts(unittest.TestCase):
             ("linux", "x64", "manylinux_2_28_x86_64"),
         ]:
             distributions = [
-                ("python", f"lexcount_native-{tag}-py3-none-{wheel}.whl"),
-                ("node", f"lexcount-native-{tag}-{os}-{arch}.tgz"),
+                ("python", f"tocolo_native-{tag}-py3-none-{wheel}.whl"),
+                ("node", f"tocolo-native-{tag}-{os}-{arch}.tgz"),
             ]
             if os != "win32":
                 distributions.append(
-                    ("python-abi3", f"lexcount_native-{tag}-cp310-abi3-{wheel}.whl")
+                    ("python-abi3", f"tocolo_native-{tag}-cp310-abi3-{wheel}.whl")
                 )
             for runtime, name in distributions:
                 archive = self.root / name

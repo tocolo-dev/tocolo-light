@@ -10,7 +10,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "bindings/python"))
-from lexcount import Counter
+from tocolo import Counter
 from score_hosted_probes import load_source
 
 CTOK = "07b303129759284e2cc13369453b69aeb569a278"
@@ -71,7 +71,7 @@ def main():
         "--baseline-library",
         type=Path,
         required=True,
-        help="Lexcount v1.28.0 native library",
+        help="Tocolo v1.28.0 native library",
     )
     p.add_argument("--output", type=Path, required=True)
     args = p.parse_args()

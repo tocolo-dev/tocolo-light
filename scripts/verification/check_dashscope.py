@@ -93,13 +93,13 @@ def main():
         "--cache", type=Path, default=ROOT / "target/verification/assets"
     )
     parser.add_argument(
-        "--library", type=Path, required=True, help="trusted local Lexcount C library"
+        "--library", type=Path, required=True, help="trusted local Tocolo C library"
     )
     parser.add_argument("--seed", type=int, default=141323741)
     args = parser.parse_args()
     vocab = verified(args.cache / VOCAB, VOCAB)
     library = args.library.resolve(strict=True)
-    with TemporaryDirectory(prefix="lexcount-dashscope-") as tmp:
+    with TemporaryDirectory(prefix="tocolo-dashscope-") as tmp:
         # Never import the supplied directory, an adjacent __init__.py, or
         # cached bytecode. Only the two digest-verified SDK modules are copied.
         package = Path(tmp) / "verified_dashscope"
@@ -111,7 +111,7 @@ def main():
         ranks.write_bytes(vocab)
         sys.path[:0] = [tmp, str(ROOT / "bindings/python")]
         import tiktoken
-        from lexcount import Counter
+        from tocolo import Counter
         from verified_dashscope.qwen_tokenizer import QwenTokenizer
 
         sdk = QwenTokenizer(ranks)

@@ -5,7 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 from time import perf_counter_ns
 
 import lexprobe
-from lexcount import Counter
+from tocolo import Counter
 
 if not __debug__:
     raise RuntimeError("This experiment requires Python assertions")

@@ -1,4 +1,4 @@
-use lexcount::{Counter, Quality, model_info};
+use tocolo::{Counter, Quality, model_info};
 
 #[test]
 fn only_unknown_snapshots_downgrade_catalog_capabilities() {
@@ -27,7 +27,7 @@ fn only_unknown_snapshots_downgrade_catalog_capabilities() {
 
         #[cfg(feature = "bundled-openai")]
         {
-            let counter = Counter::new(id, lexcount::Options::default()).unwrap();
+            let counter = Counter::new(id, tocolo::Options::default()).unwrap();
             assert_eq!(counter.capabilities(), caps, "{id}");
             assert_eq!(counter.text_quality(), Quality::Estimate, "{id}");
         }
@@ -37,7 +37,7 @@ fn only_unknown_snapshots_downgrade_catalog_capabilities() {
 #[test]
 #[ignore = "requires the pinned Qwen3-8B tokenizer"]
 fn cached_artifact_cannot_upgrade_an_unknown_snapshot() {
-    let cache = std::path::PathBuf::from(std::env::var_os("LEXCOUNT_TEST_CACHE").unwrap());
+    let cache = std::path::PathBuf::from(std::env::var_os("TOCOLO_TEST_CACHE").unwrap());
     let id = "Qwen/Qwen3-8B-2099-01-01";
     let (_, caps) = model_info(id).unwrap();
     let digest = caps.raw_text.artifact_sha256.as_deref().unwrap();
@@ -51,7 +51,7 @@ fn cached_artifact_cannot_upgrade_an_unknown_snapshot() {
     check(Counter::from_artifact_bytes(id, &bytes, false).unwrap());
     #[cfg(feature = "fs")]
     {
-        let options = lexcount::Options {
+        let options = tocolo::Options {
             cache: Some(&cache),
             exact_text: false,
         };
@@ -62,7 +62,7 @@ fn cached_artifact_cannot_upgrade_an_unknown_snapshot() {
 #[cfg(feature = "cli")]
 #[test]
 fn cli_info_preserves_base_id_and_reports_requested_quality() {
-    let output = std::process::Command::new(env!("CARGO_BIN_EXE_lexcount"))
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_tocolo"))
         .args(["info", "openai/gpt-4o-20990101"])
         .output()
         .unwrap();

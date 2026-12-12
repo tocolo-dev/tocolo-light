@@ -1,6 +1,5 @@
 //! Explicit artifact provisioning, verification, pruning, and air-gapped bundling (CLI only).
 use clap::Subcommand;
-use lexcount::{Artifact, Error};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
@@ -11,9 +10,10 @@ use std::{
     process::Command,
 };
 use tempfile::{Builder as TempBuilder, TempPath};
+use tocolo::{Artifact, Error};
 
 const BUNDLE_MAGIC: &[u8; 8] = b"LXCB0001";
-const TEMP_PREFIX: &str = ".lexcount-tmp-";
+const TEMP_PREFIX: &str = ".tocolo-tmp-";
 
 #[derive(Subcommand)]
 pub enum CacheCommand {
@@ -103,7 +103,7 @@ fn verified(file: &Path, pin: &Artifact) -> Result<bool, Error> {
 
 fn pin_by_sha256() -> BTreeMap<&'static str, (&'static str, &'static Artifact)> {
     let mut map = BTreeMap::new();
-    for (repo, pin) in lexcount::artifacts() {
+    for (repo, pin) in tocolo::artifacts() {
         map.entry(pin.sha256.as_str())
             .or_insert((repo.as_str(), pin));
     }
@@ -277,12 +277,12 @@ fn install_one(
     ),
     Error,
 > {
-    let m = lexcount::model(id).ok_or_else(|| Error::UnknownModel(id.to_owned()))?;
+    let m = tocolo::model(id).ok_or_else(|| Error::UnknownModel(id.to_owned()))?;
     let repo = m
         .artifact
         .as_deref()
         .ok_or_else(|| Error::Unsupported(format!("{id} has no external tokenizer")))?;
-    let pin = lexcount::artifact(repo).expect("reviewed registry");
+    let pin = tocolo::artifact(repo).expect("reviewed registry");
     let url = pin.url.clone().unwrap_or_else(|| {
         format!(
             "https://huggingface.co/{repo}/resolve/{}/tokenizer.json",
@@ -321,12 +321,12 @@ fn install_one(
 pub fn run(command: CacheCommand, directory: &Path) -> Result<Value, Error> {
     match command {
         CacheCommand::Status { model } => {
-            let m = lexcount::model(&model).ok_or(Error::UnknownModel(model))?;
+            let m = tocolo::model(&model).ok_or(Error::UnknownModel(model))?;
             let repo = m
                 .artifact
                 .as_deref()
                 .ok_or_else(|| Error::Unsupported(format!("{} has no external tokenizer", m.id)))?;
-            let pin = lexcount::artifact(repo).expect("reviewed registry");
+            let pin = tocolo::artifact(repo).expect("reviewed registry");
             let url = pin.url.clone().unwrap_or_else(|| {
                 format!(
                     "https://huggingface.co/{repo}/resolve/{}/tokenizer.json",
@@ -399,14 +399,14 @@ pub fn run(command: CacheCommand, directory: &Path) -> Result<Value, Error> {
             let mut seen = BTreeSet::new();
             let mut installed = Vec::new();
             let mut failed = Vec::new();
-            for m in lexcount::models() {
+            for m in tocolo::models() {
                 if !provider_matches(&m.provider, &m.id) {
                     continue;
                 }
                 let Some(repo) = m.artifact.as_deref() else {
                     continue;
                 };
-                let Some(pin) = lexcount::artifact(repo) else {
+                let Some(pin) = tocolo::artifact(repo) else {
                     continue;
                 };
                 if !seen.insert(pin.sha256.as_str()) {
@@ -532,7 +532,7 @@ pub fn run(command: CacheCommand, directory: &Path) -> Result<Value, Error> {
                     let path = entry.path();
                     let name = entry.file_name().to_string_lossy().into_owned();
                     let staging = name.starts_with(TEMP_PREFIX);
-                    // Verification lists all unknown files. Only Lexcount's own
+                    // Verification lists all unknown files. Only Tocolo's own
                     // staging and lowercase digest names are cleanup candidates.
                     if !staging
                         && !(name.len() == 64
@@ -610,11 +610,11 @@ pub fn run(command: CacheCommand, directory: &Path) -> Result<Value, Error> {
             let mut entries: Vec<(&'static str, &'static Artifact, PathBuf)> = Vec::new();
             let mut seen = BTreeSet::new();
             for id in &models {
-                let m = lexcount::model(id).ok_or_else(|| Error::UnknownModel(id.clone()))?;
+                let m = tocolo::model(id).ok_or_else(|| Error::UnknownModel(id.clone()))?;
                 let repo = m.artifact.as_deref().ok_or_else(|| {
                     Error::Unsupported(format!("{} has no external tokenizer", m.id))
                 })?;
-                let pin = lexcount::artifact(repo).expect("reviewed registry");
+                let pin = tocolo::artifact(repo).expect("reviewed registry");
                 if !seen.insert(pin.sha256.as_str()) {
                     continue;
                 }

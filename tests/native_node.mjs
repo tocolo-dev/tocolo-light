@@ -6,8 +6,8 @@ import { createRequire } from 'node:module';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 // Resolve the installed package from the caller's clean consumer directory.
 const require = createRequire(resolve('package.json'));
-const { Counter, CounterPool, StreamCounter, models, modelInfo, artifacts, compareText, compareRequest } = await import(pathToFileURL(require.resolve('lexcount-native')));
-const { cacheStatus, installTokenizer, verifyCache, pruneCache, importBundle } = await import(pathToFileURL(require.resolve('lexcount-native/cache')));
+const { Counter, CounterPool, StreamCounter, models, modelInfo, artifacts, compareText, compareRequest } = await import(pathToFileURL(require.resolve('tocolo-native')));
+const { cacheStatus, installTokenizer, verifyCache, pruneCache, importBundle } = await import(pathToFileURL(require.resolve('tocolo-native/cache')));
 const c = new Counter('gpt-4o', { exactText: true });
 {
   const edits = ['hi', 'hi\0😀', 'hi\0👋', '東京', '', ''];
@@ -97,23 +97,23 @@ for (const {id, audio} of catalog.filter(m => m.audio)) {
   }
   model.close();
 }
-if (process.env.LEXCOUNT_TEST_CACHE) {
-  const voxtral = new Counter('mistralai/Voxtral-4B-TTS-2603', {cache: process.env.LEXCOUNT_TEST_CACHE});
+if (process.env.TOCOLO_TEST_CACHE) {
+  const voxtral = new Counter('mistralai/Voxtral-4B-TTS-2603', {cache: process.env.TOCOLO_TEST_CACHE});
   assert.equal(voxtral.speechRequest('Hello', 'neutral_female').tokens, 224);
   voxtral.close();
   for (const [name, tokens, quality] of [
     ['zai-org/GLM-5.3-Flash', 13, 'exact'],
     ['deepseek-flash', 31, 'estimate'],
   ]) {
-    const model = new Counter(name, { cache: process.env.LEXCOUNT_TEST_CACHE });
+    const model = new Counter(name, { cache: process.env.TOCOLO_TEST_CACHE });
     const result = model.userMessage('a');
     assert.deepEqual([result.tokens, result.quality], [tokens, quality]);
     model.close();
   }
 }
-const qwen = new Counter('qwen3.8-max', { cache: process.env.LEXCOUNT_TEST_CACHE });
+const qwen = new Counter('qwen3.8-max', { cache: process.env.TOCOLO_TEST_CACHE });
 try {
-  if (process.env.LEXCOUNT_TEST_CACHE) {
+  if (process.env.TOCOLO_TEST_CACHE) {
     assert.equal(qwen.userMessage('\x1c x\n').tokens, 53);
   } else {
     assert.throws(() => qwen.userMessage('x'), /install/);
@@ -128,8 +128,8 @@ try {
 } finally {
   nemotron.close();
 }
-if (process.env.LEXCOUNT_TEST_CACHE) {
-  const argon = new Counter('gemini-4-argon', { cache: process.env.LEXCOUNT_TEST_CACHE });
+if (process.env.TOCOLO_TEST_CACHE) {
+  const argon = new Counter('gemini-4-argon', { cache: process.env.TOCOLO_TEST_CACHE });
   try {
     assert.equal(argon.text('Hello world').tokens, 2);
     assert.equal(argon.userMessage('Hello world \n').tokens, 33);
@@ -141,13 +141,13 @@ if (process.env.LEXCOUNT_TEST_CACHE) {
 const responses = new Counter('gpt-6.1-sol');
 assert.equal(responses.userMessage('hello world').tokens, 8);
 responses.close();
-if (process.env.LEXCOUNT_TEST_CACHE) {
-    const m4 = new Counter('MiniMax-M4', {cache: process.env.LEXCOUNT_TEST_CACHE});
+if (process.env.TOCOLO_TEST_CACHE) {
+    const m4 = new Counter('MiniMax-M4', {cache: process.env.TOCOLO_TEST_CACHE});
     assert.equal(m4.userMessage('富士山の山頂にある神社の名前は?').tokens, 207);
     m4.close();
 }
-if (process.env.LEXCOUNT_TEST_CACHE) {
-    const ergo = new Counter('Amazon-FMR/Ergo', {cache: process.env.LEXCOUNT_TEST_CACHE});
+if (process.env.TOCOLO_TEST_CACHE) {
+    const ergo = new Counter('Amazon-FMR/Ergo', {cache: process.env.TOCOLO_TEST_CACHE});
     assert.equal(ergo.userMessage('hello').tokens, 49);
     ergo.close();
 }
@@ -174,15 +174,15 @@ for (const [id, expected] of [
   counter.close();
 }
 
-const kimi = new Counter('moonshotai/Kimi-K3', {cache: process.env.LEXCOUNT_TEST_CACHE});
+const kimi = new Counter('moonshotai/Kimi-K3', {cache: process.env.TOCOLO_TEST_CACHE});
 assert.equal(kimi.image(4096, 4096).tokens, 16641);
-if (process.env.LEXCOUNT_TEST_CACHE) {
+if (process.env.TOCOLO_TEST_CACHE) {
   assert.equal(kimi.userMessage('<think>').tokens, 91);
 }
 kimi.close();
 
-if (process.env.LEXCOUNT_TEST_CACHE) {
-  const cache = process.env.LEXCOUNT_TEST_CACHE;
+if (process.env.TOCOLO_TEST_CACHE) {
+  const cache = process.env.TOCOLO_TEST_CACHE;
   const canary = new Counter('nvidia/canary-qwen-2.5b', {cache, exactText: true});
   assert.equal(canary.text('<|audioplaceholder|>').tokens, 1);
   canary.close();
@@ -303,7 +303,7 @@ const tiktokenBytes = Buffer.from('aGVsbG8= 0\nIHdvcmxk 1\n');
 const customMem = Counter.fromTokenizerBytes('custom-node', 'tiktoken', tiktokenBytes, { pattern: '\\s*\\S+' });
 assert.equal(customMem.text('hello world').tokens, 2);
 customMem.close();
-const tmpTok = join(tmpdir(), `lexcount-node-${process.pid}.tiktoken`);
+const tmpTok = join(tmpdir(), `tocolo-node-${process.pid}.tiktoken`);
 writeFileSync(tmpTok, tiktokenBytes);
 try {
   const customFile = Counter.fromTokenizerFile('custom-node-file', 'tiktoken', tmpTok, { pattern: '\\s*\\S+' });
@@ -318,11 +318,41 @@ astra.close();
 
 const allPins = artifacts();
 assert.ok(allPins['Qwen/Qwen3-8B']);
-const tmpCacheDir = join(tmpdir(), `lexcount-node-cache-${process.pid}`);
+const tmpCacheDir = join(tmpdir(), `tocolo-node-cache-${process.pid}`);
 const { mkdirSync, rmSync } = await import('node:fs');
 mkdirSync(tmpCacheDir, { recursive: true });
 try {
   assert.equal(cacheStatus('Qwen/Qwen3-8B', tmpCacheDir).verified, false);
+  // Keep the installer offline. Even a rejected redirect must release its body.
+  const originalFetch = globalThis.fetch;
+  try {
+    const calls = [];
+    let cancelled = 0;
+    globalThis.fetch = async (url, { headers, redirect }) => {
+      calls.push([new URL(url).host, new Headers(headers).get('authorization'), redirect]);
+      const location = calls.length === 1 ? 'https://example.invalid/cache' : 'http://example.invalid/reject';
+      return new Response(new ReadableStream({ cancel() { cancelled++; } }), {
+        status: 302, headers: { location },
+      });
+    };
+    await assert.rejects(installTokenizer('Qwen/Qwen3-8B', tmpCacheDir, { token: 'fixture' }), /refusing non-HTTPS redirect/);
+    assert.deepEqual(calls, [
+      ['huggingface.co', 'Bearer fixture', 'manual'],
+      ['example.invalid', null, 'manual'],
+    ]);
+    assert.equal(cancelled, 2);
+
+    // Simulate the cache directory disappearing while the request is in flight.
+    const transientDir = join(tmpCacheDir, 'transient');
+    globalThis.fetch = async () => {
+      rmSync(transientDir, { recursive: true });
+      return new Response(new ReadableStream({ cancel() { cancelled++; } }));
+    };
+    await assert.rejects(installTokenizer('Qwen/Qwen3-8B', transientDir, { token: '' }), { code: 'ENOENT' });
+    assert.equal(cancelled, 3);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
   writeFileSync(join(tmpCacheDir, 'junk.tmp'), 'stray');
   assert.equal(verifyCache(tmpCacheDir).orphaned_count, 1);
   const oldArtifact = join(tmpCacheDir, 'a'.repeat(64));
@@ -342,8 +372,8 @@ try {
   writeFileSync(badBundle, badHdr);
   assert.throws(() => importBundle(badBundle, tmpCacheDir), /non-ASCII/);
   unlinkSync(badBundle);
-  if (process.env.LEXCOUNT_TEST_CACHE) {
-    const srcArt = join(process.env.LEXCOUNT_TEST_CACHE, allPins['Qwen/Qwen3-8B'].sha256);
+  if (process.env.TOCOLO_TEST_CACHE) {
+    const srcArt = join(process.env.TOCOLO_TEST_CACHE, allPins['Qwen/Qwen3-8B'].sha256);
     await installTokenizer('Qwen/Qwen3-8B', tmpCacheDir, { file: srcArt });
     assert.equal(cacheStatus('Qwen/Qwen3-8B', tmpCacheDir).verified, true);
     assert.equal(verifyCache(tmpCacheDir).verified_count, 1);
@@ -375,7 +405,7 @@ assert.equal('pdf' in media, false);
 assert.deepEqual(media.wavBytes(readFileSync(fixture('silence.wav')),'input'),media.wavFile(fixture('silence.wav'),'input'));
 media.close();
 
-const pool = new CounterPool(process.env.LEXCOUNT_TEST_CACHE ?? '.');
+const pool = new CounterPool(process.env.TOCOLO_TEST_CACHE ?? '.');
 pool.preload(['gpt-4o'], { exactText: true });
 assert.equal(pool.len(), 0);
 assert.equal(pool.evict('gpt-4o'), false);
@@ -411,7 +441,7 @@ const cmpReq = compareRequest(['gpt-4o', 'claude-opus-5-5'], { messages: [{ role
 assert.equal(cmpReq.length, 2);
 const poolCmp = pool.compareText(['gpt-4o', 'claude-opus-5-5'], 'Pooled compare');
 assert.equal(poolCmp.length, 2);
-if (process.env.LEXCOUNT_TEST_CACHE) {
+if (process.env.TOCOLO_TEST_CACHE) {
   const gem = pool.open('gemini-2.5-pro');
   for (const item of JSON.parse(readFileSync(fixture('gemini_chat.json')))) assert.equal(gem.geminiRequest(item.request).tokens,item.tokens);
   gem.close();
@@ -447,18 +477,18 @@ const closingIter = {
 };
 assert.throws(() => reentrant.textBatch(closingIter), /closed/);
 
-// 2. verifyCache / pruneCache handle known-SHA directories and stale (>1h) .lexcount-tmp-* files.
+// 2. verifyCache / pruneCache handle known-SHA directories and stale (>1h) .tocolo-tmp-* files.
 const { utimesSync, existsSync } = await import('node:fs');
-const cacheDir2 = join(tmpdir(), `lexcount-node-cache2-${process.pid}`);
+const cacheDir2 = join(tmpdir(), `tocolo-node-cache2-${process.pid}`);
 const firstSha = Object.values(allPins)[0].sha256;
 mkdirSync(join(cacheDir2, firstSha), { recursive: true });
 try {
   writeFileSync(join(cacheDir2, firstSha, 'nested'), 'x');
-  const stale = join(cacheDir2, '.lexcount-tmp-stale');
+  const stale = join(cacheDir2, '.tocolo-tmp-stale');
   writeFileSync(stale, 'old');
   const twoHoursAgo = new Date(Date.now() - 7200 * 1000);
   utimesSync(stale, twoHoursAgo, twoHoursAgo);
-  const fresh = join(cacheDir2, '.lexcount-tmp-fresh');
+  const fresh = join(cacheDir2, '.tocolo-tmp-fresh');
   writeFileSync(fresh, 'new');
   assert.equal(verifyCache(cacheDir2).corrupt_count, 1);
   assert.equal(pruneCache(cacheDir2).removed_count, 1);
@@ -607,3 +637,18 @@ for (const rc of contract.remote_context_cases) {
   }
 }
 console.log('Node native binding passed');
+
+// A legacy override must not silently select a different native library.
+{
+  const saved = { current: process.env.TOCOLO_LIBRARY, legacy: process.env.LEXCOUNT_LIBRARY };
+  try {
+    delete process.env.TOCOLO_LIBRARY;
+    process.env.LEXCOUNT_LIBRARY = 'obsolete';
+    assert.throws(() => new Counter('gpt-4o'), /TOCOLO_LIBRARY/);
+  } finally {
+    for (const [key, value] of [['TOCOLO_LIBRARY', saved.current], ['LEXCOUNT_LIBRARY', saved.legacy]]) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+}

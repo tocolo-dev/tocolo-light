@@ -31,9 +31,9 @@ def stage(site, dest, pkg=None):
     for name in ("theme.js", "styles.css"):
         html = replace(html, "./" + name, asset(name, (site / name).read_bytes()))
 
-    wasm = (pkg / "lexcount_bg.wasm").read_bytes()
+    wasm = (pkg / "tocolo_bg.wasm").read_bytes()
     assets = {
-        "glue": asset("lexcount.js", (pkg / "lexcount.js").read_bytes()),
+        "glue": asset("tocolo.js", (pkg / "tocolo.js").read_bytes()),
         "wasm": asset("engine.wasm", wasm),
         # Static hosting may omit transport compression on WebAssembly.
         "gzip": asset("engine.bin", gzip.compress(wasm, compresslevel=9, mtime=0)),

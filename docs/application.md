@@ -18,10 +18,10 @@ Create separate pools for isolated caches. Retry failed opens after provisioning
 
 To [measure setup costs](../scripts/verification/pool_speed.py) in your application environment, install the Python binding and run `python3 scripts/verification/pool_speed.py --cache ./tokenizers gpt-4o intfloat/multilingual-e5-base` with the listed artifacts available. The script checks identical results and reports separate warm medians for a fresh counter, a pooled open and a reused counter.
 
-The example below requires the pinned Ergo tokenizer. With the CLI installed, run `lexcount --cache ./tokenizers cache install Amazon-FMR/Ergo` once on a connected machine or import a previously prepared cache bundle. The counter itself never downloads missing files.
+The example below requires the pinned Ergo tokenizer. With the CLI installed, run `tocolo --cache ./tokenizers cache install Amazon-FMR/Ergo` once on a connected machine or import a previously prepared cache bundle. The counter itself never downloads missing files.
 
 ```python
-from lexcount import CounterPool
+from tocolo import CounterPool
 
 with CounterPool("./tokenizers") as pool:
     with pool.open("Amazon-FMR/Ergo", exact_text=True) as ergo:
@@ -37,7 +37,7 @@ With the optional `parallel` feature, eligible BPE and Claude inputs from 64 to 
 Use `counter.recount(current_text)` for successive versions of a document. It returns the same count, quality, method and unit as `counter.text(current_text)`. Supply the full current text, including line endings. Use a separate counter for each editor or tenant. An empty revision releases the previous document. [Methods by language](bindings.md)
 
 ```rust
-let counter = lexcount::Counter::new("gpt-4o", Default::default())?;
+let counter = tocolo::Counter::new("gpt-4o", Default::default())?;
 let draft = "A paragraph of text.\n".repeat(1_000);
 let before = counter.recount(&draft)?;
 let revised = draft.replacen("paragraph", "section", 1);
@@ -48,7 +48,7 @@ counter.recount("")?;
 
 The first call builds a local index. Recount scans unchanged bytes and tokenizes only the changed region between safe boundaries. The current implementation retains one eligible UTF-8 document from 4 KiB through 4 MiB. Shorter or larger inputs and inputs without usable boundaries go through ordinary counting. Raw input storage belongs to the handle, never to the pool. Use ordinary `text` for sensitive inputs that should not persist. A recalculation cannot upgrade an estimated model to exact. The [Qwen Max study](studies/qwen-recount.md) shows how edits can move tokenizer boundaries even in unchanged text.
 
-For the CLI pass a JSON array of successive revisions to `lexcount text-batch gpt-4o --recount`. For JSON clients use `{"op":"recount","text":"full revision"}` on the same counter. A single CLI invocation shares the index across the array. Use streaming for append-only byte chunks, and the structured request methods for provider templates, tools and media.
+For the CLI pass a JSON array of successive revisions to `tocolo text-batch gpt-4o --recount`. For JSON clients use `{"op":"recount","text":"full revision"}` on the same counter. A single CLI invocation shares the index across the array. Use streaming for append-only byte chunks, and the structured request methods for provider templates, tools and media.
 
 ## Choosing a counting path
 
@@ -73,18 +73,18 @@ Use `Counter::count_request(&Request)` for a canonical, provider-agnostic reques
 | `anthropic_messages` / `anthropic_messages_detailed` | All 20 Claude models (18 with measured single-user profiles): single-user, arbitrary multi-turn conversations, `system` (string or blocks), `tools`, `tool_use`/`tool_result`, `thinking`, base64 `image` and `document` (PDF) blocks | Estimates matched 14 archived requests and five of six independent [holdout requests](../verification/ISSUES.md). The Haiku 4.5 assistant-prefill case ran three tokens high. |
 | `gemini_request` / `gemini_request_detailed` | All Google Gemini and Gemma models: `contents`, `systemInstruction`, `functionCall`/`functionResponse`, `tools`, `generationConfig.responseSchema`, and `inlineData` (images, PDFs, WAVs) | Estimate; matches 15/15 Google SDK fixtures across 16 Gemma-3-backed routes |
 
-The CLI accepts JSON on stdin or `--file` with `chat MODEL`, `responses MODEL`, `request MODEL`, `profile MODEL` (auto-detecting canonical, OpenAI Chat, Anthropic Messages, or Gemini JSON), `trim-request MODEL`, `anthropic-messages MODEL`, and `gemini-request MODEL`, plus `info MODEL`, `fits MODEL`, `truncate MODEL`, `chunk MODEL`, `estimate MODEL` (`--min-strata`, `--max-strata`, `--max-sample-fraction`), `token-spans MODEL`, `compare MODELS`, `batch-jsonl MODEL FILE` (`--override-model`, `--continue-on-error`), `cost MODEL --input N --output M` (or `--file usage.json --batch`), and `.gitignore`-aware parallel directory counting via `count-dir MODEL DIR` (`--exclude`, `--sampled`). Pass `-q`/`--raw` for bare scalar output in shell scripts, and configure the artifact cache via `--cache`, `LEXCOUNT_CACHE`, or the default OS cache directory.
+The CLI accepts JSON on stdin or `--file` with `chat MODEL`, `responses MODEL`, `request MODEL`, `profile MODEL` (auto-detecting canonical, OpenAI Chat, Anthropic Messages, or Gemini JSON), `trim-request MODEL`, `anthropic-messages MODEL`, and `gemini-request MODEL`, plus `info MODEL`, `fits MODEL`, `truncate MODEL`, `chunk MODEL`, `estimate MODEL` (`--min-strata`, `--max-strata`, `--max-sample-fraction`), `token-spans MODEL`, `compare MODELS`, `batch-jsonl MODEL FILE` (`--override-model`, `--continue-on-error`), `cost MODEL --input N --output M` (or `--file usage.json --batch`), and `.gitignore`-aware parallel directory counting via `count-dir MODEL DIR` (`--exclude`, `--sampled`). Pass `-q`/`--raw` for bare scalar output in shell scripts, and configure the artifact cache via `--cache`, `TOCOLO_CACHE`, or the default OS cache directory.
 
 Use `Counter::profile_request(&Request, Option<&PriceSheet>)` for per-section token and optional input-cost attribution (`system`, each message, each tool definition, `response_format`, and residual `framing`, plus `top_contributors`), `Counter::token_spans(text)` for exact UTF-8 byte ranges per token on BPE/Metaspace/SentencePiece backends, `compare_text` / `compare_request` (and `CounterPool::compare_*`) for side-by-side multi-model cost and context routing, and `count_requests_batch` / `trim_requests_batch` for parallel batch processing.
 
 ## Native C, C++17, Swift, Ruby & Go bindings
 
-All native language bindings link against the unified `lexcount_v2_*` C ABI ([bindings/include/lexcount.h](../bindings/include/lexcount.h)) built with `cargo build --release --locked --features ffi,parallel --lib`:
+All native language bindings link against the unified `tocolo_v2_*` C ABI ([bindings/include/tocolo.h](../bindings/include/tocolo.h)) built with `cargo build --release --locked --features ffi,parallel --lib`:
 
-- **C++17**: Header-only RAII wrapper at [bindings/cpp/lexcount.hpp](../bindings/cpp/lexcount.hpp) (`lexcount::Counter`, `StreamCounter`, `CounterPool`).
+- **C++17**: Header-only RAII wrapper at [bindings/cpp/tocolo.hpp](../bindings/cpp/tocolo.hpp) (`tocolo::Counter`, `StreamCounter`, `CounterPool`).
 - **Swift**: SwiftPM package at [bindings/swift/Package.swift](../bindings/swift/Package.swift) (`Counter`, `StreamCounter`, `CounterPool`).
-- **Ruby**: Ruby wrapper using the `fiddle` gem at [bindings/ruby/lib/lexcount.rb](../bindings/ruby/lib/lexcount.rb) (`Lexcount::Counter.open`, `StreamCounter`, `CounterPool`, `compare_text`).
-- **Go**: Idiomatic cgo module at [bindings/go/lexcount.go](../bindings/go/lexcount.go) (`github.com/lexcount/lexcount/bindings/go/v2`: `lexcount.Open`, `Counter`, `StreamCounter`, `CounterPool`).
+- **Ruby**: Ruby wrapper using the `fiddle` gem at [bindings/ruby/lib/tocolo.rb](../bindings/ruby/lib/tocolo.rb) (`Tocolo::Counter.open`, `StreamCounter`, `CounterPool`, `compare_text`).
+- **Go**: Idiomatic cgo module at [bindings/go/tocolo.go](../bindings/go/tocolo.go) (`example.com/tocolo/bindings/go/v2`: `tocolo.Open`, `Counter`, `StreamCounter`, `CounterPool`).
 
 ## Budgeting and pricing
 
@@ -111,7 +111,7 @@ To control how the tokenizer treats literals such as `<|endoftext|>`, call `text
 
 Pass text deltas to `counter.stream()` after parsing the transport protocol. Use `push` for a running count, or `feed` to defer work until `tokens()`, `snapshot()` or `finish()`. Use `push_bytes` or `feed_bytes` when UTF-8 characters can span frames. Rust also exposes `stream_owned()`, `reset()` and `estimate_cost_with_input()`.
 
-For OpenAI Responses with `previous_response_id`, `conversation` or `prompt`, supply the known remote token count with `openai_responses_with_prior` (`--prior-tokens`). For Gemini `cachedContent` use `gemini_request_detailed_with_cached` (`--cached-tokens`). Lexcount cannot fetch remote history.
+For OpenAI Responses with `previous_response_id`, `conversation` or `prompt`, supply the known remote token count with `openai_responses_with_prior` (`--prior-tokens`). For Gemini `cachedContent` use `gemini_request_detailed_with_cached` (`--cached-tokens`). Tocolo cannot fetch remote history.
 
 ### Batching and prices
 
@@ -120,7 +120,7 @@ For OpenAI Responses with `previous_response_id`, `conversation` or `prompt`, su
 Price-sheet rates are **integer microdollars per million tokens** (`Rates`). Usage fields are disjoint and support `batch: true` (selecting `batch_input`/`batch_output` or applying `batch_discount_bps`) as well as automatic `long_context_threshold` (`long_input`, `long_output`, `long_cache_read`, `long_cache_write`, `long_reasoning`) and multi-step `tiers: Vec<ContextTier>` (e.g., 32k / 128k / 256k curves). Use `PriceSheet::bundled()`, `PriceSheet::empty(source)`, `PriceSheet::from_json()`, `with_model()`, and `merge()` to customize or override rates at runtime. Each `CostEstimate` reports `source` (`Cow<'static, str>`), `tier` (`Cow<'static, str>`), per-category `trillionths_usd`, `total_trillionths_usd` (`total_trillionths() -> u128` in Rust), and an exact decimal `total_usd`; core output structs also derive `Deserialize` for round-trip JSON workflows.
 
 ```python
-from lexcount import Counter
+from tocolo import Counter
 
 sheet = {"source": "my contract", "models": {
     "gpt-4o": {"input": 2_500_000, "cache_read": 1_250_000}
@@ -139,7 +139,7 @@ The existing `cost` operation and bundled prices use USD. Choose `currency_cost`
 A direct tariff uses **millionths of a currency unit per million tokens**. For example, an illustrative rate of 1,250 KRW per million input tokens becomes the integer 1,250,000,000. This is a synthetic example. It makes no claim about the price of A.X-K2. For a per-thousand tariff, multiply by 1,000 to get the price per million before scaling. Missing local rates fail.
 
 ```python
-from lexcount import Counter, CurrencyCost
+from tocolo import Counter, CurrencyCost
 
 pricing = {
     "kind": "local",
@@ -165,7 +165,7 @@ For conversion, provide a positive rational number of target units per USD. Omit
 }
 ```
 
-A `currency_cost` request takes a `usage` object and either of these objects as `pricing`. For the CLI, save the pricing object as `pricing.json` and run `lexcount cost gpt-4o --input 1000 --currency-pricing pricing.json` with the matching model ID. The Rust equivalents are `CurrencyPricing::estimate(id, &usage)` and `counter.currency_cost(&usage, &pricing)`. Node uses `currencyCost(usage, pricing)`, Ruby uses `currency_cost(usage, pricing)`, and WASM uses `currencyCostJson(usageJson, pricingJson)`. Other bindings accept the operation through their JSON interface.
+A `currency_cost` request takes a `usage` object and either of these objects as `pricing`. For the CLI, save the pricing object as `pricing.json` and run `tocolo cost gpt-4o --input 1000 --currency-pricing pricing.json` with the matching model ID. The Rust equivalents are `CurrencyPricing::estimate(id, &usage)` and `counter.currency_cost(&usage, &pricing)`. Node uses `currencyCost(usage, pricing)`, Ruby uses `currency_cost(usage, pricing)`, and WASM uses `currencyCostJson(usageJson, pricingJson)`. Other bindings accept the operation through their JSON interface.
 
 The result retains the table source, tier and any exchange ratio. Each converted line rounds to the nearest trillionth, ties to even. The total sums the rounded lines. Keep the decimal strings or use a decimal library until presentation. Choose locale, minor units and invoice rounding in the application. Existing streaming, profiling and comparison fields named `*_usd` remain USD. No conversion, default provider, tax or settlement policy is inferred from a model name or system locale.
 
@@ -179,22 +179,22 @@ Image headers (`image_bytes` / `image_file`), PDFs (`pdf_bytes` / `pdf_file`, wi
 
 ### Embedding items
 
-Give each embedding item one user message. Lexcount omits chat framing, counts the supplied content, and reports the full length so you can check the input budget before sending the item. The Gemini adapter accepts singular `content` for embedding requests. [Examples, input limits and processor assumptions](multimodal.md)
+Give each embedding item one user message. Tocolo omits chat framing, counts the supplied content, and reports the full length so you can check the input budget before sending the item. The Gemini adapter accepts singular `content` for embedding requests. [Examples, input limits and processor assumptions](multimodal.md)
 
 ### Choosing a video rule
 
 Check `model_info(id)["capabilities"].get("video")` in Python or `counter.capabilities().video` in Rust for a dedicated provider rule. If that field is absent, a generation model with a vision rule can still estimate a sequence of independent images from dimensions and FPS. This fallback does not establish whether the provider accepts a native video or how it compresses frames.
 
-[Amazon Nova Lite and Pro v1](https://docs.aws.amazon.com/nova/latest/userguide/modalities-video.html) resize frames independently of the source resolution. Use `c.video(30_000)` for 30 seconds. Lexcount rounds a partial second up, budgets 288 tokens per sampled second and caps the estimate at 960 frames (276,480 tokens). Omit FPS and use automatic detail because the provider controls sampling.
+[Amazon Nova Lite and Pro v1](https://docs.aws.amazon.com/nova/latest/userguide/modalities-video.html) resize frames independently of the source resolution. Use `c.video(30_000)` for 30 seconds. Tocolo rounds a partial second up, budgets 288 tokens per sampled second and caps the estimate at 960 frames (276,480 tokens). Omit FPS and use automatic detail because the provider controls sampling.
 
-[Nova 2 Lite](https://docs.aws.amazon.com/nova/latest/nova2-userguide/using-multimodal-models.html) uses the same examples through 16 minutes. For longer clips AWS describes a cap but lists increasing frame counts in the same guide. Lexcount returns an unsupported error beyond 16 minutes. For a standalone image, the API reports a flat 230 input tokens. This is a billing count, and the internal visual representation can vary with image size.
+[Nova 2 Lite](https://docs.aws.amazon.com/nova/latest/nova2-userguide/using-multimodal-models.html) uses the same examples through 16 minutes. For longer clips AWS describes a cap but lists increasing frame counts in the same guide. Tocolo returns an unsupported error beyond 16 minutes. For a standalone image, the API reports a flat 230 input tokens. This is a billing count, and the internal visual representation can vary with image size.
 
 ### GPT-6.3 Astra video reads
 
 The [Responses video tool](https://developers.openai.com/api/docs/guides/tools-video-understanding) lets the model select segments and return to them. Budget each read using the requested frame rate, the duration up to the exclusive end time and the frame dimensions **after** cropping and resizing. For a silent read, omit audio.
 
 ```python
-from lexcount import Counter
+from tocolo import Counter
 
 with Counter("gpt-6.3-astra") as c:
     images = c.video(2000, fps=2, width=768, height=432, detail="original")
@@ -207,7 +207,7 @@ with Counter("gpt-6.3-astra") as c:
 
 This reproduces the published example at uncached Standard rates before interframe compression. Four frames use about 1,616 image tokens and the clip uses about 20 audio context tokens. The [audio rule](https://developers.openai.com/api/docs/guides/audio-understanding) bills about twice the audio context count. Raw `Usage.input_audio` accepts billable units. Use `Counter::billable_audio_input` in Rust. Request profiling and comparisons apply the multiplier automatically. Include the rest of the prompt when determining the pricing tier.
 
-For a completed client read, pass a Responses `video_read_call_output` with increasing `timestamp_seconds`, inline frame data URLs and optional inline WAV audio. A failed read can supply a text explanation. For a continuation with `previous_response_id`, supply the known prior count. Returned frames appear in `breakdown.images`, and `breakdown.audio` measures context. A bare `input_video_reference` or remote file cannot tell an offline counter which segments will be read. Lexcount neither opens video containers nor reproduces interframe compression. M4A decoding and full stateless video transcript replay are outside this adapter.
+For a completed client read, pass a Responses `video_read_call_output` with increasing `timestamp_seconds`, inline frame data URLs and optional inline WAV audio. A failed read can supply a text explanation. For a continuation with `previous_response_id`, supply the known prior count. Returned frames appear in `breakdown.images`, and `breakdown.audio` measures context. A bare `input_video_reference` or remote file cannot tell an offline counter which segments will be read. Tocolo neither opens video containers nor reproduces interframe compression. M4A decoding and full stateless video transcript replay are outside this adapter.
 
 Astra text uses a labeled `o200k_base` proxy. Image and PDF estimates transfer the 6-series patch grid. The video example checks one image size, and strict text mode rejects this model.
 
@@ -219,11 +219,11 @@ Build from the checkout with the wasm32 standard library and the wasm-bindgen CL
 rustup target add wasm32-unknown-unknown
 cargo install --locked wasm-bindgen-cli --version 0.2.130
 cargo build --locked --profile wasm-release --target wasm32-unknown-unknown --no-default-features --features wasm
-wasm-bindgen target/wasm32-unknown-unknown/wasm-release/lexcount.wasm --target web --out-dir dist/wasm
+wasm-bindgen target/wasm32-unknown-unknown/wasm-release/tocolo.wasm --target web --out-dir dist/wasm
 ```
 
 ```js
-import init, { Counter } from "./wasm/lexcount.js";
+import init, { Counter } from "./wasm/tocolo.js";
 await init();
 const counter = new Counter("gpt-4o", true);
 try {
@@ -237,4 +237,4 @@ try {
 
 ## Cargo features
 
-Default features are `fs`, `media` (`image`, `pdf`, `wav`), `portable-spm`, and `bundled-openai`. The default Rust engines handle the catalog’s pinned `tokenizer.json` files without CMake or C++. For a minimal text-only or no-filesystem deployment, use `default-features = false` and enable only the features you need. `parallel` enables `rayon` multi-threading for `text_batch`, request batches, `compare_*`, and core-adaptive intra-document parallelism. `cli` and `ffi` enable the command-line tool and unified `lexcount_v2_*` C ABI respectively. `wasm` and `wasm-slim` enable pure-Rust WebAssembly bindings without filesystem dependencies (`wasm-slim` omits bundled OpenAI tables for a smaller `.wasm` binary). Optional `hf-tokenizers` and `native-spm` remain available for differential reference verification.
+Default features are `fs`, `media` (`image`, `pdf`, `wav`), `portable-spm`, and `bundled-openai`. The default Rust engines handle the catalog’s pinned `tokenizer.json` files without CMake or C++. For a minimal text-only or no-filesystem deployment, use `default-features = false` and enable only the features you need. `parallel` enables `rayon` multi-threading for `text_batch`, request batches, `compare_*`, and core-adaptive intra-document parallelism. `cli` and `ffi` enable the command-line tool and unified `tocolo_v2_*` C ABI respectively. `wasm` and `wasm-slim` enable pure-Rust WebAssembly bindings without filesystem dependencies (`wasm-slim` omits bundled OpenAI tables for a smaller `.wasm` binary). Optional `hf-tokenizers` and `native-spm` remain available for differential reference verification.

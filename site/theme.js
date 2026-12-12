@@ -1,7 +1,7 @@
 (() => {
   let saved = null;
   try {
-    saved = localStorage.getItem("lexcount-theme");
+    saved = localStorage.getItem("tocolo-theme");
   } catch {}
   const theme =
     saved === "light" || saved === "dark"

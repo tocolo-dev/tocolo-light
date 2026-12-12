@@ -6,7 +6,7 @@ import statistics
 import time
 from pathlib import Path
 
-from lexcount import Counter, CounterPool
+from tocolo import Counter, CounterPool
 
 
 def measure(model, cache, rounds):

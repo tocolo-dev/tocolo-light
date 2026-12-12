@@ -330,13 +330,13 @@ try {
       claude.free();
     }
   }
-if (process.env.LEXCOUNT_TEST_CACHE) {
+if (process.env.TOCOLO_TEST_CACHE) {
   const pins = require('../data/artifacts.json');
   for (const [repo, id, quality] of [
     ['Qwen/Qwen3-8B', 'Qwen/Qwen3-8B', 'exact'],
     ['google/gemma_pytorch', 'gemini-2.5-pro', 'estimate'],
   ]) {
-    const data = fs.readFileSync(path.join(process.env.LEXCOUNT_TEST_CACHE, pins[repo].sha256));
+    const data = fs.readFileSync(path.join(process.env.TOCOLO_TEST_CACHE, pins[repo].sha256));
     const c = Counter.fromArtifact(id, data, quality === 'exact');
     try {
       assert.equal(c.quality(), quality);
@@ -359,7 +359,7 @@ if (process.env.LEXCOUNT_TEST_CACHE) {
       c.free();
     }
   }
-  const qwenBytes = fs.readFileSync(path.join(process.env.LEXCOUNT_TEST_CACHE, pins['Qwen/Qwen3-8B'].sha256));
+  const qwenBytes = fs.readFileSync(path.join(process.env.TOCOLO_TEST_CACHE, pins['Qwen/Qwen3-8B'].sha256));
   const cmpWithArtifact = JSON.parse(
     compareTextJson(
       JSON.stringify(['gpt-4o', 'Qwen/Qwen3-8B']),

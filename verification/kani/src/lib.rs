@@ -1,7 +1,7 @@
-//! Kani checks Lexcount's public ModelLimits::check on symbolic inputs.
+//! Kani checks Tocolo's public ModelLimits::check on symbolic inputs.
 #![cfg(kani)]
 
-use lexcount::ModelLimits;
+use tocolo::ModelLimits;
 
 #[kani::proof]
 fn context_decision_agrees_with_widened_arithmetic() {

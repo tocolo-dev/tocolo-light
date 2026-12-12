@@ -1,6 +1,6 @@
-# Lexcount Swift Bindings
+# Tocolo Swift Bindings
 
-Swift Package Manager (`Package.swift`) bindings to the compiled Lexcount Rust core (`liblexcount`) via the versioned C ABI (`lexcount_v2_*`), with `Sendable` concurrency safety and reader-writer locking.
+Swift Package Manager (`Package.swift`) bindings to the compiled Tocolo Rust core (`libtocolo`) via the versioned C ABI (`tocolo_v2_*`), with `Sendable` concurrency safety and reader-writer locking.
 
 ## Build & Link
 
@@ -22,7 +22,7 @@ swift build \
 ## Quickstart
 
 ```swift
-import Lexcount
+import Tocolo
 
 let counter = try Counter(model: "gpt-4o", exactText: true)
 let tokens = try counter.textTokens("hello world") // 2

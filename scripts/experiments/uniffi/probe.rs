@@ -9,8 +9,8 @@ pub enum CountError {
     Failed { message: String },
 }
 
-impl From<lexcount::Error> for CountError {
-    fn from(error: lexcount::Error) -> Self {
+impl From<tocolo::Error> for CountError {
+    fn from(error: tocolo::Error) -> Self {
         Self::Failed {
             message: error.to_string(),
         }
@@ -26,7 +26,7 @@ pub struct Measurement {
 }
 
 #[derive(uniffi::Object)]
-pub struct Probe(lexcount::Counter);
+pub struct Probe(tocolo::Counter);
 
 // Count live objects outside timed calls to check release on errors.
 static LIVE: AtomicU64 = AtomicU64::new(0);
@@ -46,9 +46,9 @@ pub fn live_probes() -> u64 {
 impl Probe {
     #[uniffi::constructor]
     pub fn new(model: String) -> Result<Arc<Self>, CountError> {
-        let counter = lexcount::Counter::new(
+        let counter = tocolo::Counter::new(
             &model,
-            lexcount::Options {
+            tocolo::Options {
                 cache: None,
                 exact_text: true,
             },

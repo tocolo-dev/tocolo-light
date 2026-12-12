@@ -1,6 +1,6 @@
 # One text input across 18 model routes
 
-Lexcount 1.20.0 compares local counts with 1,800 published question-level usage records. All 18 routes received the same 50 English and 50 Japanese reading prompts. Each prompt contains a question and one or more translated chapters of the same novel. The scorer checks the chapter selection, the upstream prompt builders, and the reconstructed UTF-8 bytes at the recording commit for each model and language. Per-prompt hashes, raw counts, reported usage and error metrics are available for independent comparison. The benchmark sums usage across retries following an empty answer. Individual attempt counts are unavailable. [Public benchmark](https://github.com/7shi/bou-thakuranir_haat/tree/cbeeb7664c701fd4b93938d2ba5fc59fbf5c5bc2/qa-eval) 路 [Numerical results](../evidence/reading-prompt-results.json) 路 [Replay script](../../scripts/eval/score_reading_prompts.py)
+Tocolo 1.20.0 compares local counts with 1,800 published question-level usage records. All 18 routes received the same 50 English and 50 Japanese reading prompts. Each prompt contains a question and one or more translated chapters of the same novel. The scorer checks the chapter selection, the upstream prompt builders, and the reconstructed UTF-8 bytes at the recording commit for each model and language. Per-prompt hashes, raw counts, reported usage and error metrics are available for independent comparison. The benchmark sums usage across retries following an empty answer. Individual attempt counts are unavailable. [Public benchmark](https://github.com/7shi/bou-thakuranir_haat/tree/cbeeb7664c701fd4b93938d2ba5fc59fbf5c5bc2/qa-eval) 路 [Numerical results](../evidence/reading-prompt-results.json) 路 [Replay script](../../scripts/eval/score_reading_prompts.py)
 
 ## Complete single-user requests
 
@@ -30,11 +30,11 @@ The table gives reported input usage minus the local raw count for each prompt. 
 
 ## MiniMax first-party measurements
 
-MiniMax published ten repetitions of 102 requests for each of five models. Grouping complete payloads by content, with only the model field omitted, produces 101 distinct M4 requests. Every repeat of an identical M4 request had the same input total. Each M4 result exceeded its M3.1 Flash counterpart by 55 tokens, including requests with tools and previous turns. Two of the 101 requests have a single user text and no extra fields. The local tokenizer counts nine raw tokens for each. MiniMax reported 207 for M4 and 152 for M3.1 Flash on each repetition. Lexcount uses the resulting 198-token frame only for M4 single-user chat. The 100 separate OpenRouter prompts above test that frame independently. The M3.1 Flash overhead differs between these sources. [MiniMax verification archive](https://github.com/MiniMax-AI/MiniMax-Provider-Verifier/tree/a257b11aa77739a3ff046c49299359f13ac9f02b/output-dir) 路 [Comparison by model](../evidence/minimax-verifier-results.json)
+MiniMax published ten repetitions of 102 requests for each of five models. Grouping complete payloads by content, with only the model field omitted, produces 101 distinct M4 requests. Every repeat of an identical M4 request had the same input total. Each M4 result exceeded its M3.1 Flash counterpart by 55 tokens, including requests with tools and previous turns. Two of the 101 requests have a single user text and no extra fields. The local tokenizer counts nine raw tokens for each. MiniMax reported 207 for M4 and 152 for M3.1 Flash on each repetition. Tocolo uses the resulting 198-token frame only for M4 single-user chat. The 100 separate OpenRouter prompts above test that frame independently. The M3.1 Flash overhead differs between these sources. [MiniMax verification archive](https://github.com/MiniMax-AI/MiniMax-Provider-Verifier/tree/a257b11aa77739a3ff046c49299359f13ac9f02b/output-dir) 路 [Comparison by model](../evidence/minimax-verifier-results.json)
 
 ## Reproduce
 
-Build the release library, set `LEXCOUNT_LIBRARY` to its absolute path and install the tokenizers for the routes in the two replay scripts using `scripts/fetch_tokenizer.py`. Keep full Git history for the reading benchmark. Both scripts read recorded usage locally. Only the resulting counts, hashes and summary statistics are stored here.
+Build the release library, set `TOCOLO_LIBRARY` to its absolute path and install the tokenizers for the routes in the two replay scripts using `scripts/fetch_tokenizer.py`. Keep full Git history for the reading benchmark. Both scripts read recorded usage locally. Only the resulting counts, hashes and summary statistics are stored here.
 
 ```sh
 git clone https://github.com/7shi/bou-thakuranir_haat.git reading
@@ -55,14 +55,14 @@ We fit complete-message profiles on the 17 questions that used only chapters 1鈥
 | Japanese, Carbon and Hydrogen | 147.5 tokens | 8.1 tokens |
 | Japanese, Argon | 163.8 tokens | 44.7 tokens |
 
-On 24 separate short Hydrogen content probes, the default profile matched 18 totals exactly. The English reading calibration matched 15, and the Japanese reading calibration matched four. The default mean absolute error was 0.29 tokens versus 2.21 under the Japanese calibration. Lexcount keeps the default; callers can select a profile for a comparable workload. [Upstream Hydrogen probes](https://github.com/can1357/oh-my-pi/blob/b086cbe7e3c902ecc0a1f810cc3fe58346e98292/crates/natives/fixtures/gemini4-hydrogen.json)
+On 24 separate short Hydrogen content probes, the default profile matched 18 totals exactly. The English reading calibration matched 15, and the Japanese reading calibration matched four. The default mean absolute error was 0.29 tokens versus 2.21 under the Japanese calibration. Tocolo keeps the default; callers can select a profile for a comparable workload. [Upstream Hydrogen probes](https://github.com/can1357/oh-my-pi/blob/b086cbe7e3c902ecc0a1f810cc3fe58346e98292/crates/natives/fixtures/gemini4-hydrogen.json)
 
 The committed report contains ready-to-use profiles for the measured chapter-reading workload. Supply the appropriate token cache. The returned method includes `+workload_calibration`. Rust exposes `Counter::calibrated_user_message`, and Node accepts the profile as the second argument to `userMessage`.
 
 ```python
 import json
 from pathlib import Path
-from lexcount import Counter
+from tocolo import Counter
 
 report = json.loads(Path("docs/evidence/gemini-reading-results.json").read_text())
 profile = report["languages"]["ja"]["user_message"]["carbon"]["profile"]

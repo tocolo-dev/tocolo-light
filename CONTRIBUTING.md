@@ -1,6 +1,6 @@
-# Contributing to Lexcount
+# Contributing to Tocolo
 
-Thank you for contributing to **Lexcount**! Please read [AGENTS.md](AGENTS.md) and [llms.txt](llms.txt) before opening a pull request so your changes stay aligned with the project's core invariants.
+Thank you for contributing to **Tocolo**! Please read [AGENTS.md](AGENTS.md) and [llms.txt](llms.txt) before opening a pull request so your changes stay aligned with the project's core invariants.
 
 ## Core Principles
 
@@ -37,7 +37,7 @@ case "$(uname -s)" in
     Darwin) ext=dylib ;;
     Linux) ext=so ;;
 esac
-export LEXCOUNT_LIBRARY="$PWD/target/release/liblexcount.$ext"
+export TOCOLO_LIBRARY="$PWD/target/release/libtocolo.$ext"
 PYTHONPATH=bindings/python python3 tests/native_python.py
 ruby tests/native_ruby.rb
 ```
@@ -54,9 +54,9 @@ For a new media rule, record the model ID, input units, rounding and limits alon
 - [ ] `cargo clippy --locked --all-targets --features cli,ffi,parallel -- -D warnings` passes with zero warnings.
 - [ ] `cargo check --locked --no-default-features --lib`, `cargo check --locked --target wasm32-unknown-unknown --no-default-features --features wasm`, and `cargo check --locked --target wasm32-unknown-unknown --no-default-features --features wasm-slim` all pass.
 - [ ] Unit and integration tests cover new behavior and bug fixes (`cargo test --locked --features cli,ffi,parallel`).
-- [ ] If adding or changing an FFI operation, update `src/ffi.rs`, `bindings/include/lexcount.h` (and its Go/Swift copies), language bindings, `src/wasm.rs`, and cross-language smoke tests.
+- [ ] If adding or changing an FFI operation, update `src/ffi.rs`, `bindings/include/tocolo.h` (and its Go/Swift copies), language bindings, `src/wasm.rs`, and cross-language smoke tests.
 - [ ] If changing user-facing documentation or catalog stats in `README.md`, keep `docs/i18n/README.*.md` and `llms.txt` consistent and ensure all relative markdown links resolve. Run `cargo test --locked --test catalog readme_quickstarts_and_i18n_parity` to compare shell examples and check the Rust quickstart.
 
 ## License
 
-By contributing to Lexcount, you agree that your contributions will be licensed under the [MIT License](LICENSE). Please keep discussions constructive, concise, and evidence-driven.
+By contributing to Tocolo, you agree that your contributions will be licensed under the [MIT License](LICENSE). Please keep discussions constructive, concise, and evidence-driven.

@@ -8,7 +8,7 @@ Use a counter for each model and reuse it across calls. Open it in strict mode w
 | Python | Python 3.11+. PyO3 on supported GIL-enabled CPython builds, ctypes elsewhere | `text_tokens` | `recount` |
 | Node / TypeScript | Node 22+, ES modules, Koffi 3.5.x or compatible 3.x | `textTokens` | `recount` |
 | Browser / WebAssembly | ES modules, WebAssembly, BigInt, BigUint64Array, UTF-8 text encoder and decoder | `textTokens` | `recountJson` |
-| C | C11 consumer, ABI v2 | `lexcount_v2_text_tokens` | `lexcount_v2_recount` |
+| C | C11 consumer, ABI v2 | `tocolo_v2_text_tokens` | `tocolo_v2_recount` |
 | C++ | C++17 | `text_tokens` | `recount_json` |
 | Go | Go 1.22 language level, cgo enabled, C toolchain | `TextTokens` | `RecountJSON` |
 | Ruby | Ruby 3.3+, Fiddle 1.x | `text_tokens` | `recount` |
@@ -36,13 +36,13 @@ Recounting can retain one previous document of up to 4 MiB per open counter. Use
 ## Native integration
 
 - Pair the binding with the native library from the same release, operating system and architecture. Matching the ABI major alone does not establish the availability of newer entry points. Use a trusted installation path. No wrapper should load a library path supplied in a model request.
-- The [C header](../bindings/include/lexcount.h) specifies buffer sizes, ownership and release functions. Use byte lengths, including for strings with embedded NULs. Keep buffers alive and unchanged until the call returns. C and C++ callers must coordinate close with active operations. C++ chunks and truncation views borrow the input string.
+- The [C header](../bindings/include/tocolo.h) specifies buffer sizes, ownership and release functions. Use byte lengths, including for strings with embedded NULs. Keep buffers alive and unchanged until the call returns. C and C++ callers must coordinate close with active operations. C++ chunks and truncation views borrow the input string.
 - Python, Node and Ruby declarations are generated from that header. Run `python3 scripts/generate_abi.py --check` from a checkout with Clang available. Keep metadata and prices in their documented result types. WebAssembly exposes integer results as BigInt. Node rejects unsafe numeric conversions.
 - Go wrapper copies share the same lifetime. Closing any alias closes that handle. Ruby rejects `dup` and `clone` of native handles. Java and Kotlin use `AutoCloseable`, and .NET counters implement `IDisposable`. Release WASM counters via `free()` when done.
 - The generic JSON interface accepts operations that can read local files in native builds. Expose a narrow set of operations and constrain paths when processing untrusted requests.
 
 ## JSON operation contract
 
-[The operation manifest](../verification/operations.json) describes the top-level wire format accepted by `lexcount_v2_count`. Each request has an `op` tag. Fields marked `default` may be omitted, and fields marked `nullable` also accept JSON null. A particular model can still require dimensions, prior usage or another setting. Result names ending in `[]` denote arrays. `ByteRange` is a pair of UTF-8 offsets with an exclusive end. Object fields are the minimum promised keys. Read the unit on each response, including image counts that can represent encoder positions.
+[The operation manifest](../verification/operations.json) describes the top-level wire format accepted by `tocolo_v2_count`. Each request has an `op` tag. Fields marked `default` may be omitted, and fields marked `nullable` also accept JSON null. A particular model can still require dimensions, prior usage or another setting. Result names ending in `[]` denote arrays. `ByteRange` is a pair of UTF-8 offsets with an exclusive end. Object fields are the minimum promised keys. Read the unit on each response, including image counts that can represent encoder positions.
 
-[The contract tests](../scripts/verification/test_operations.py) check the manifest against independently maintained fixtures. With `PYTHONPATH=bindings/python` and `LEXCOUNT_LIBRARY` pointing to the built runtime they also probe the native decoder. Set `LEXCOUNT_TEST_CACHE` to the provisioned release cache for result and error replay. Run `python3 -m unittest discover -s scripts/verification -p test_operations.py` from a checkout.
+[The contract tests](../scripts/verification/test_operations.py) check the manifest against independently maintained fixtures. With `PYTHONPATH=bindings/python` and `TOCOLO_LIBRARY` pointing to the built runtime they also probe the native decoder. Set `TOCOLO_TEST_CACHE` to the provisioned release cache for result and error replay. Run `python3 -m unittest discover -s scripts/verification -p test_operations.py` from a checkout.

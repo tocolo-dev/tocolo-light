@@ -1,4 +1,4 @@
-"""Recompute checkpoint prompt fixtures offline, without Lexcount or model weights."""
+"""Recompute checkpoint prompt fixtures offline, without Tocolo or model weights."""
 
 import argparse
 import hashlib

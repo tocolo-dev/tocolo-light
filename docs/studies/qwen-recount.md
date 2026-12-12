@@ -34,8 +34,8 @@ cargo build --release --locked --lib --features ffi,parallel
 The [optional comparison](../../scripts/verification/check_dashscope.py) runs offline and checks SHA-256 digests of both source files and the vocabulary. It imports only the two pinned SDK modules from an isolated copy. Choose the trusted library built above.
 
 ```sh
-lib=target/release/liblexcount.so
-if [ "$(uname -s)" = Darwin ]; then lib=target/release/liblexcount.dylib; fi
+lib=target/release/libtocolo.so
+if [ "$(uname -s)" = Darwin ]; then lib=target/release/libtocolo.dylib; fi
 for workers in 1 2 4; do
   for seed in 141323741 141323742 141323743; do
     RAYON_NUM_THREADS=$workers python3 -I scripts/verification/check_dashscope.py \

@@ -69,7 +69,7 @@ fn hf_pins_of_kind(kind: &str) -> impl Iterator<Item = (&'static str, Vec<u8>)> 
         r#type: String,
     }
 
-    let cache = std::path::PathBuf::from(std::env::var_os("LEXCOUNT_TEST_CACHE").unwrap());
+    let cache = std::path::PathBuf::from(std::env::var_os("TOCOLO_TEST_CACHE").unwrap());
     crate::artifacts().iter().filter_map(move |(repo, pin)| {
         if pin.format.is_some() {
             return None;

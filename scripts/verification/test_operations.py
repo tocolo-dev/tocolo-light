@@ -11,8 +11,8 @@ from common import FIXTURES, ROOT, expect, operation_cases, read, rejects
 CONTRACT = read(ROOT / "verification/operations.json")
 OPS = CONTRACT["operations"]
 TAG = CONTRACT["tag"]
-LIBRARY = Path(os.environ.get("LEXCOUNT_LIBRARY", ""))
-CACHE = Path(os.environ.get("LEXCOUNT_TEST_CACHE", ""))
+LIBRARY = Path(os.environ.get("TOCOLO_LIBRARY", ""))
+CACHE = Path(os.environ.get("TOCOLO_TEST_CACHE", ""))
 
 
 class OperationContract(unittest.TestCase):
@@ -65,10 +65,10 @@ class OperationContract(unittest.TestCase):
         self.assertEqual(successes, OPS.keys())
 
     @unittest.skipUnless(
-        LIBRARY.is_file(), "set LEXCOUNT_LIBRARY for native decoder checks"
+        LIBRARY.is_file(), "set TOCOLO_LIBRARY for native decoder checks"
     )
     def test_native_arguments(self):
-        from lexcount import Counter
+        from tocolo import Counter
 
         examples = {
             c["payload"][TAG]: c["payload"]
@@ -103,11 +103,11 @@ class OperationContract(unittest.TestCase):
                         rejects(partial(counter.count, payload), message)
 
     @unittest.skipUnless(
-        LIBRARY.is_file() and os.environ.get("LEXCOUNT_TEST_CACHE") and CACHE.is_dir(),
+        LIBRARY.is_file() and os.environ.get("TOCOLO_TEST_CACHE") and CACHE.is_dir(),
         "requires the provisioned release cache",
     )
     def test_native_results(self):
-        from lexcount import CounterPool
+        from tocolo import CounterPool
 
         with CounterPool(CACHE, library=LIBRARY) as pool:
             for case in operation_cases():

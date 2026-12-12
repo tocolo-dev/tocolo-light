@@ -1,6 +1,6 @@
 # Inkling checkpoints and Tinker token counts
 
-Lexcount supports the four released Inkling models. Use the checkpoint ID when counting for Hugging Face. The `tinker/` prefix is a Lexcount selector for the Tinker SDK’s ordinary-text behavior. A request to Tinker itself uses the model name without that prefix. All counts apply to caller-supplied text before rendering a chat. [Thinking Machines SDK mapping](https://github.com/thinking-machines-lab/tinker-cookbook/blob/4fa3ab8949b7f172ce37256bfcd8203f85d88e37/tinker_cookbook/tokenizer_utils.py#L108-L157)
+Tocolo supports the four released Inkling models. Use the checkpoint ID when counting for Hugging Face. The `tinker/` prefix is a Tocolo selector for the Tinker SDK’s ordinary-text behavior. A request to Tinker itself uses the model name without that prefix. All counts apply to caller-supplied text before rendering a chat. [Thinking Machines SDK mapping](https://github.com/thinking-machines-lab/tinker-cookbook/blob/4fa3ab8949b7f172ce37256bfcd8203f85d88e37/tinker_cookbook/tokenizer_utils.py#L108-L157)
 
 | Checkpoint ID | Tinker counting profile |
 | --- | --- |
@@ -19,7 +19,7 @@ One local arm64 macOS release build took 57 ms to prepare the H200K counter and 
 
 ## Reproduce locally
 
-For counting, install the assets for the profile you intend to use. The installer checks the pinned hash. The verifier additionally uses PyTorch, `tml-renderers==0.5.0` and Python tokenizers. Set `LEXCOUNT_LIBRARY` to the compiled release library. The first-generation published rank file is needed only for the independent check of every ordinary rank. [Published first-generation rank file](https://huggingface.co/thinkingmachines/Inkling/resolve/828496eeae4c243ff1a22f7f28ff83694f2f7bc9/tiktoken/tokenizer.model)
+For counting, install the assets for the profile you intend to use. The installer checks the pinned hash. The verifier additionally uses PyTorch, `tml-renderers==0.5.0` and Python tokenizers. Set `TOCOLO_LIBRARY` to the compiled release library. The first-generation published rank file is needed only for the independent check of every ordinary rank. [Published first-generation rank file](https://huggingface.co/thinkingmachines/Inkling/resolve/828496eeae4c243ff1a22f7f28ff83694f2f7bc9/tiktoken/tokenizer.model)
 
 ```sh
 for model in thinkingmachines/Inkling thinkingmachines/Inkling-2-Small tinker/thinkingmachines/Inkling-2-Small; do

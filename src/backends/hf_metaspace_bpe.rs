@@ -2269,7 +2269,7 @@ mod tests {
     #[test]
     #[ignore = "requires cached HuggingFace tokenizer.json files"]
     fn native_metaspace_bpe_matches_tokenizers_crate_on_all_15_repos() {
-        let cache = std::env::var("LEXCOUNT_TEST_CACHE").unwrap();
+        let cache = std::env::var("TOCOLO_TEST_CACHE").unwrap();
         let corpus = [
             "",
             " ",

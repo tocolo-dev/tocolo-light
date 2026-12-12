@@ -1,7 +1,7 @@
 #![cfg(any(feature = "portable-spm", feature = "native-spm"))]
-use lexcount::{Counter, Error, Options, Quality, models};
 use serde_json::Value;
 use std::path::Path;
+use tocolo::{Counter, Error, Options, Quality, models};
 
 #[test]
 fn prompt_requires_supported_model_and_tokenizer() {
@@ -18,7 +18,7 @@ fn prompt_requires_supported_model_and_tokenizer() {
 #[test]
 #[ignore = "requires the pinned Qwen, NVIDIA and Amazon tokenizers"]
 fn single_user_counts_match_complete_checkpoint_templates() {
-    let cache = std::env::var("LEXCOUNT_TEST_CACHE").unwrap();
+    let cache = std::env::var("TOCOLO_TEST_CACHE").unwrap();
     let report: Value =
         serde_json::from_str(include_str!("../docs/evidence/user-message-results.json")).unwrap();
     let routes = report["models"].as_object().unwrap();
@@ -76,7 +76,7 @@ fn single_user_counts_match_complete_checkpoint_templates() {
 #[test]
 #[ignore = "requires the pinned reconstructed Gemini 4 vocabulary"]
 fn gemini_vertex_single_user_and_raw_counts() {
-    let cache = std::env::var("LEXCOUNT_TEST_CACHE").unwrap();
+    let cache = std::env::var("TOCOLO_TEST_CACHE").unwrap();
     let cache = Path::new(&cache);
     for model in ["gemini-4-argon", "gemini-4-carbon", "gemini-4-hydrogen"] {
         let counter = Counter::new(
@@ -122,11 +122,11 @@ fn gemini_vertex_single_user_and_raw_counts() {
 #[test]
 #[ignore = "requires the old pinned Gemma 3 vocabulary"]
 fn gemini4_prior_cache_keeps_previous_raw_estimate() {
-    let old = lexcount::artifact("google/gemma_pytorch").unwrap();
-    let dir = std::env::temp_dir().join(format!("lexcount-previous-gemma-{}", std::process::id()));
+    let old = tocolo::artifact("google/gemma_pytorch").unwrap();
+    let dir = std::env::temp_dir().join(format!("tocolo-previous-gemma-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::copy(
-        Path::new(&std::env::var("LEXCOUNT_TEST_CACHE").unwrap()).join(&old.sha256),
+        Path::new(&std::env::var("TOCOLO_TEST_CACHE").unwrap()).join(&old.sha256),
         dir.join(&old.sha256),
     )
     .unwrap();
@@ -147,6 +147,59 @@ fn gemini4_prior_cache_keeps_previous_raw_estimate() {
         Err(Error::Artifact(_))
     ));
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[cfg(feature = "fs")]
+#[test]
+#[ignore = "requires the pinned Gemma 3 and Gemini 4 vocabularies"]
+fn gemini4_pool_evict_follows_the_loaded_vocabulary() {
+    let cache = std::path::PathBuf::from(std::env::var_os("TOCOLO_TEST_CACHE").unwrap());
+    let dir = tempfile::tempdir().unwrap();
+    let install = |repo| {
+        let digest = &tocolo::artifact(repo).unwrap().sha256;
+        let target = dir.path().join(digest);
+        std::fs::copy(cache.join(digest), &target).unwrap();
+        target
+    };
+    let model = "gemini-4-argon";
+    let previous = install("google/gemma_pytorch");
+    let pool = tocolo::CounterPool::new(dir.path());
+
+    // Another model using the old vocabulary alone does not imply a fallback.
+    let direct = pool.open("gemini-2.5-pro", false).unwrap();
+    assert!(!pool.evict(model).unwrap());
+    assert_eq!(pool.len(), 1);
+
+    // A fallback can hit a warm slot even when its file is gone.
+    std::fs::remove_file(previous).unwrap();
+    let old = pool.open(model, false).unwrap();
+    let before = old.text("hi").unwrap();
+    assert!(before.method.starts_with("partial:sentencepiece:"));
+    assert_eq!(pool.len(), 1);
+    assert!(pool.evict(model).unwrap());
+    assert!(pool.is_empty());
+    assert!(!pool.evict(model).unwrap());
+    assert_eq!(old.text("hi").unwrap().tokens, before.tokens);
+    assert_eq!(direct.text("hi").unwrap().tokens, before.tokens);
+
+    // The replacement slot must not inherit the previous slot's alias.
+    install("google/gemma_pytorch");
+    pool.open("gemini-2.5-pro", false).unwrap();
+    assert!(!pool.evict(model).unwrap());
+    pool.clear();
+
+    // A cold fallback must not keep a newly installed primary from winning.
+    let cold = pool.open(model, false).unwrap();
+    assert_eq!(cold.text("hi").unwrap().method, before.method);
+    install(tocolo::model(model).unwrap().artifact.as_deref().unwrap());
+    let current = pool.open(model, false).unwrap();
+    assert_ne!(current.text("hi").unwrap().method, before.method);
+    assert_eq!(pool.len(), 2);
+    assert!(pool.evict(model).unwrap());
+    assert!(!pool.evict(model).unwrap());
+    assert_eq!(pool.len(), 1);
+    assert!(pool.evict("gemini-2.5-pro").unwrap());
+    assert!(pool.is_empty());
 }
 
 #[test]
@@ -176,7 +229,7 @@ fn measured_openai_responses_user_message_counts_the_frame() {
 #[test]
 #[ignore = "requires the pinned MiniMax tokenizer"]
 fn minimax_m4_replays_official_plain_chat_usage() {
-    let cache = std::env::var("LEXCOUNT_TEST_CACHE").unwrap();
+    let cache = std::env::var("TOCOLO_TEST_CACHE").unwrap();
     let counter = Counter::new(
         "MiniMax-M4",
         Options {
@@ -232,7 +285,7 @@ fn claude_messages_match_gateway_receipts_across_families() {
 fn calibration_is_bound_to_the_message_method_and_model() {
     let counter = Counter::new("claude-fable-5-2", Options::default()).unwrap();
     let text = "Explain the concept of recursion with a simple example.";
-    let mut profile = lexcount::Calibration {
+    let mut profile = tocolo::Calibration {
         model: counter.model().id.clone(),
         method: counter.user_message(text).unwrap().method,
         observed_tokens: 25,
@@ -272,7 +325,7 @@ fn gateway_profiles_require_the_pinned_tokenizer() {
 #[test]
 #[ignore = "requires the pinned route tokenizers"]
 fn gateway_profiles_use_model_specific_frames() {
-    let cache = std::env::var("LEXCOUNT_TEST_CACHE").unwrap();
+    let cache = std::env::var("TOCOLO_TEST_CACHE").unwrap();
     let options = || Options {
         cache: Some(Path::new(&cache)),
         exact_text: false,
@@ -336,7 +389,7 @@ fn claude_stream_regressions_match_published_content_counts() {
 #[test]
 #[ignore = "requires the pinned DeepSeek and GLM tokenizers"]
 fn checkpoint_templates_preserve_content_and_enforce_image_marker_rules() {
-    let cache = std::env::var("LEXCOUNT_TEST_CACHE").unwrap();
+    let cache = std::env::var("TOCOLO_TEST_CACHE").unwrap();
     let options = || Options {
         cache: Some(Path::new(&cache)),
         exact_text: false,
@@ -366,7 +419,7 @@ fn checkpoint_templates_preserve_content_and_enforce_image_marker_rules() {
 #[test]
 #[ignore = "requires the pinned Mistral Tekken files"]
 fn mistral_default_requests_match_upstream() {
-    let cache = std::env::var("LEXCOUNT_TEST_CACHE").unwrap();
+    let cache = std::env::var("TOCOLO_TEST_CACHE").unwrap();
     let report: Value = serde_json::from_str(include_str!(
         "../docs/evidence/mistral-processor-results.json"
     ))
@@ -425,7 +478,7 @@ fn mistral_default_requests_match_upstream() {
 
 #[test]
 fn mistral_audio_and_images_work_without_a_tokenizer() {
-    use lexcount::{AudioDirection, Detail};
+    use tocolo::{AudioDirection, Detail};
     let report: Value = serde_json::from_str(include_str!(
         "../docs/evidence/mistral-processor-results.json"
     ))
@@ -436,7 +489,7 @@ fn mistral_audio_and_images_work_without_a_tokenizer() {
             let c = Counter::new(id, Options::default()).unwrap();
             if let Some(cases) = row["image_positions"].as_object() {
                 let large = c.image(10_001, 1, Detail::Auto);
-                if c.model().backend == lexcount::Backend::Artifact {
+                if c.model().backend == tocolo::Backend::Artifact {
                     assert_eq!(large.unwrap().tokens, 56);
                 } else {
                     assert!(matches!(large, Err(Error::Invalid(_))));
@@ -480,7 +533,7 @@ fn mistral_audio_and_images_work_without_a_tokenizer() {
 #[test]
 #[ignore = "requires Moonshot's pinned Kimi ranks"]
 fn kimi_checkpoint_and_serving_profiles() {
-    let cache = std::env::var("LEXCOUNT_TEST_CACHE").unwrap();
+    let cache = std::env::var("TOCOLO_TEST_CACHE").unwrap();
     let opts = || Options {
         cache: Some(Path::new(&cache)),
         exact_text: false,
@@ -550,7 +603,7 @@ fn kimi_checkpoint_and_serving_profiles() {
 
 #[test]
 fn kimi_image_counts_use_checkpoint_patch_limits() {
-    use lexcount::Detail;
+    use tocolo::Detail;
     let report: Value =
         serde_json::from_str(include_str!("../docs/evidence/kimi-processor-results.json")).unwrap();
     for row in report["checkpoints"].as_object().unwrap().values() {
@@ -578,8 +631,8 @@ fn kimi_image_counts_use_checkpoint_patch_limits() {
 #[test]
 #[ignore = "requires the pinned Gemma 4, LiquidAI LFM, and Qwen3.5/3.8 tokenizers"]
 fn gemma4_lfm_and_qwen35_38_templates_match_pinned_jinja() {
-    use lexcount::{ContentPart, Message, Request, Role};
-    let cache = std::env::var("LEXCOUNT_TEST_CACHE").unwrap();
+    use tocolo::{ContentPart, Message, Request, Role};
+    let cache = std::env::var("TOCOLO_TEST_CACHE").unwrap();
     let opts = || Options {
         cache: Some(Path::new(&cache)),
         exact_text: false,

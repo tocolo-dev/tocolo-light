@@ -23,8 +23,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 DIST = ROOT / "dist"
 VERSION = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))["package"]["version"]
-LIB = {"win32": "lexcount.dll", "darwin": "liblexcount.dylib"}.get(
-    sys.platform, "liblexcount.so"
+LIB = {"win32": "tocolo.dll", "darwin": "libtocolo.dylib"}.get(
+    sys.platform, "libtocolo.so"
 )
 
 
@@ -121,7 +121,7 @@ def wheel(native, notices, *, accelerated, directory):
     # enforces the version needed by the Python code bundled with it.
     suffix = f"cp310-abi3-{tag}" if accelerated else f"py3-none-{tag}"
     library = "_accelerated.abi3.so" if accelerated else LIB
-    stem = f"lexcount_native-{VERSION}"
+    stem = f"tocolo_native-{VERSION}"
     dist_info = f"{stem}.dist-info"
     project = pyproject["project"]
     keywords = ",".join(project.get("keywords", []))
@@ -136,7 +136,7 @@ def wheel(native, notices, *, accelerated, directory):
         license_expr = license_expr.get("text", "MIT")
     metadata_headers = (
         f"Metadata-Version: 2.4\n"
-        f"Name: {project.get('name', 'lexcount-native')}\n"
+        f"Name: {project.get('name', 'tocolo-native')}\n"
         f"Version: {VERSION}\n"
         f"Requires-Python: {project['requires-python']}\n"
         + requires_dist
@@ -149,23 +149,23 @@ def wheel(native, notices, *, accelerated, directory):
         + "Description-Content-Type: text/markdown\n\n"
     )
     files = {
-        "lexcount/__init__.py": (
-            ROOT / "bindings/python/lexcount/__init__.py"
+        "tocolo/__init__.py": (
+            ROOT / "bindings/python/tocolo/__init__.py"
         ).read_bytes(),
-        "lexcount/cache.py": (
-            ROOT / "bindings/python/lexcount/cache.py"
+        "tocolo/cache.py": (
+            ROOT / "bindings/python/tocolo/cache.py"
         ).read_bytes(),
-        "lexcount/_abi.py": (ROOT / "bindings/python/lexcount/_abi.py").read_bytes(),
-        "lexcount/types.py": (ROOT / "bindings/python/lexcount/types.py").read_bytes(),
-        "lexcount/py.typed": b"",
-        "lexcount/__init__.pyi": (
-            ROOT / "bindings/python/lexcount/__init__.pyi"
+        "tocolo/_abi.py": (ROOT / "bindings/python/tocolo/_abi.py").read_bytes(),
+        "tocolo/types.py": (ROOT / "bindings/python/tocolo/types.py").read_bytes(),
+        "tocolo/py.typed": b"",
+        "tocolo/__init__.pyi": (
+            ROOT / "bindings/python/tocolo/__init__.pyi"
         ).read_bytes(),
-        f"lexcount/{library}": native.read_bytes(),
+        f"tocolo/{library}": native.read_bytes(),
         f"{dist_info}/licenses/LICENSE": (ROOT / "LICENSE").read_bytes(),
         f"{dist_info}/licenses/THIRD_PARTY.txt": notices,
         f"{dist_info}/METADATA": (metadata_headers + readme).encode("utf-8"),
-        f"{dist_info}/WHEEL": f"Wheel-Version: 1.0\nGenerator: lexcount\nRoot-Is-Purelib: false\nTag: {suffix}\n".encode(),
+        f"{dist_info}/WHEEL": f"Wheel-Version: 1.0\nGenerator: tocolo\nRoot-Is-Purelib: false\nTag: {suffix}\n".encode(),
     }
     record = io.StringIO(newline="")
     writer = csv.writer(record)
@@ -183,7 +183,7 @@ def wheel(native, notices, *, accelerated, directory):
             info = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
             info.compress_type = zipfile.ZIP_DEFLATED
             info.create_system = 3
-            mode = 0o755 if name == f"lexcount/{library}" else 0o644
+            mode = 0o755 if name == f"tocolo/{library}" else 0o644
             info.external_attr = (stat.S_IFREG | mode) << 16
             archive.writestr(info, data)
     # Upgrading a checkout or switching interpreters can change the default
@@ -209,7 +209,7 @@ def node(native, notices):
             raise ValueError("Package version mismatch")
         node_bin = shutil.which("node")
         if not node_bin:
-            raise RuntimeError("node is required to pack lexcount-native but was not found in PATH")
+            raise RuntimeError("node is required to pack tocolo-native but was not found in PATH")
         host, arch = json.loads(
             subprocess.check_output(
                 [node_bin, "-p", "JSON.stringify([process.platform,process.arch])"]
@@ -229,13 +229,13 @@ def node(native, notices):
                     os.chmod(staged_file, 0o755 if staged_file == dest_lib else 0o644)
         npm = shutil.which("npm")
         if not npm:
-            raise RuntimeError("npm is required to pack lexcount-native but was not found in PATH")
+            raise RuntimeError("npm is required to pack tocolo-native but was not found in PATH")
         name = json.loads(
             subprocess.check_output(
                 [npm, "pack", "--ignore-scripts", "--json", "--pack-destination", str(DIST)], cwd=stage
             ).decode("utf-8")
         )[0]["filename"]
-        path = DIST / f"lexcount-native-{VERSION}-{host}-{arch}.tgz"
+        path = DIST / f"tocolo-native-{VERSION}-{host}-{arch}.tgz"
         shutil.move(DIST / name, path)
         print(path)
 
@@ -326,11 +326,11 @@ def build(only, prebuilt=None, *, accelerated=False, directory=DIST):
             directory = DIST / "native"
             directory.mkdir(exist_ok=True)
             shutil.copy2(packaged, directory / LIB)
-            shutil.copyfile(ROOT / "bindings/include/lexcount.h", directory / "lexcount.h")
+            shutil.copyfile(ROOT / "bindings/include/tocolo.h", directory / "tocolo.h")
             shutil.copyfile(ROOT / "LICENSE", directory / "LICENSE")
             (directory / "THIRD_PARTY.txt").write_bytes(notices)
             if sys.platform == "win32" and native.with_suffix(".dll.lib").is_file():
-                shutil.copy2(native.with_suffix(".dll.lib"), directory / "lexcount.dll.lib")
+                shutil.copy2(native.with_suffix(".dll.lib"), directory / "tocolo.dll.lib")
             print(directory / LIB)
         if only in ("wheel", "both"):
             wheel(packaged, notices, accelerated=accelerated, directory=directory)

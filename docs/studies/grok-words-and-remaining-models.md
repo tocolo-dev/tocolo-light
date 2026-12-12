@@ -1,6 +1,6 @@
 # Grok word boundaries and the five remaining generic estimates
 
-Lexcount 1.10.0 uses a partially reconstructed tokenizer for Grok 4.3 and the two direct Grok 4.20 0309 chat routes. With the pinned asset installed, 147 of the original 152 identifiers now select model-specific estimates, published references or exact tokenizers. All 152 received the same 137 text prompts. Only some of those prompts have independent hosted measurements. The inventory gives both the method and the available comparison counts for each identifier. [Inventory](../models.md) · [Common evaluations](proxy-coverage.md)
+Tocolo 1.10.0 uses a partially reconstructed tokenizer for Grok 4.3 and the two direct Grok 4.20 0309 chat routes. With the pinned asset installed, 147 of the original 152 identifiers now select model-specific estimates, published references or exact tokenizers. All 152 received the same 137 text prompts. Only some of those prompts have independent hosted measurements. The inventory gives both the method and the available comparison counts for each identifier. [Inventory](../models.md) · [Common evaluations](proxy-coverage.md)
 
 ## Evidence for the Grok word rule
 
@@ -31,7 +31,7 @@ Version 1.11.0 updates Gemini Live and Sonar Deep Research. [Current model-speci
 
 ## Reproduce from public archives
 
-Build the release library and set `LEXCOUNT_LIBRARY` as in the common evaluation. Install the Grok 2 ranks for `grok-4.3` and the candidate assets for `deepseek-ai/DeepSeek-R1`, `meta-llama/Llama-3.3-70B-Instruct` and `command-a-plus-05-2026` with the repository installer. The scripts read archived web pages, issues and pinned git blobs. Passing `--fetch` retrieves missing public files. Subsequent runs can replay the cache offline. The Grok script also compares the Rust predictions with an independent Python implementation on all 137 shared inputs. [Common evaluation setup](proxy-coverage.md#reproduce-locally)
+Build the release library and set `TOCOLO_LIBRARY` as in the common evaluation. Install the Grok 2 ranks for `grok-4.3` and the candidate assets for `deepseek-ai/DeepSeek-R1`, `meta-llama/Llama-3.3-70B-Instruct` and `command-a-plus-05-2026` with the repository installer. The scripts read archived web pages, issues and pinned git blobs. Passing `--fetch` retrieves missing public files. Subsequent runs can replay the cache offline. The Grok script also compares the Rust predictions with an independent Python implementation on all 137 shared inputs. [Common evaluation setup](proxy-coverage.md#reproduce-locally)
 
 ```sh
 git clone https://github.com/agentjido/req_llm req_llm

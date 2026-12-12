@@ -7,7 +7,7 @@ import math
 from collections import defaultdict
 from pathlib import Path
 
-from lexcount import Counter
+from tocolo import Counter
 
 
 def independent_cases(repo):

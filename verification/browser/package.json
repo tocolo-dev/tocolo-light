@@ -1,5 +1,5 @@
 {
-  "name": "lexcount-browser-verification",
+  "name": "tocolo-browser-verification",
   "private": true,
   "devDependencies": {
     "playwright-core": "1.66.0"

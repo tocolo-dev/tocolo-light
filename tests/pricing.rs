@@ -1,4 +1,4 @@
-use lexcount::{Counter, Options, PriceSheet, Usage};
+use tocolo::{Counter, Options, PriceSheet, Usage};
 
 #[test]
 fn prices_keep_precision_and_refuse_unspecified_rates() {
@@ -19,7 +19,7 @@ fn prices_keep_precision_and_refuse_unspecified_rates() {
     // Builder, overlay merge, batch discount, and long-context tiering.
     let mut custom = PriceSheet::empty("enterprise").with_model(
         "gpt-4o",
-        lexcount::Rates {
+        tocolo::Rates {
             input: Some(2_000_000),
             output: Some(8_000_000),
             batch_discount_bps: Some(5_000),
@@ -58,7 +58,7 @@ fn prices_keep_precision_and_refuse_unspecified_rates() {
 
     custom.merge(PriceSheet::empty("override").with_model(
         "gpt-4o",
-        lexcount::Rates {
+        tocolo::Rates {
             input: Some(1_000_000),
             ..Default::default()
         },
@@ -108,18 +108,18 @@ fn prices_keep_precision_and_refuse_unspecified_rates() {
 
 #[test]
 fn pricing_tiers_requests_video_and_contraction_invariants() {
-    use lexcount::{
+    use tocolo::{
         ContentPart, ContextTier, Detail, Message, PriceSheet, Quality, Rates, Request, Role,
         SpecialTokens, ToolCall, ToolDefinition, TrimOptions, TrimStrategy, Usage,
     };
 
     // 1. BUG-14: Case-differing `<provider>/<model>` & regional IDs resolve to the exact catalog model.
     assert_eq!(
-        lexcount::model("google/gemma-4-26b-a4b-it").unwrap().id,
+        tocolo::model("google/gemma-4-26b-a4b-it").unwrap().id,
         "google/gemma-4-26B-A4B-it"
     );
     assert_eq!(
-        lexcount::model("US.amazon.ergo-1.0").unwrap().id,
+        tocolo::model("US.amazon.ergo-1.0").unwrap().id,
         "us.amazon.ergo-1.0"
     );
 
@@ -214,7 +214,7 @@ fn pricing_tiers_requests_video_and_contraction_invariants() {
 
     // 4. BUG-17: Claude accepts thinking-only & empty tool_result messages, and counts reasoning on single user.
     let claude = Counter::new("claude-sonnet-4-6", Options::default()).unwrap();
-    let thinking_only: lexcount::AnthropicMessages = serde_json::from_str(
+    let thinking_only: tocolo::AnthropicMessages = serde_json::from_str(
         r#"{"messages":[
             {"role":"user","content":"solve"},
             {"role":"assistant","content":[{"type":"thinking","thinking":"let me think step by step"}]},
@@ -438,7 +438,7 @@ fn pricing_tiers_requests_video_and_contraction_invariants() {
     }"#;
     let ms_custom = Counter::from_tokenizer_bytes(
         "synthetic-ms",
-        lexcount::CustomFormat::HuggingFaceJson,
+        tocolo::CustomFormat::HuggingFaceJson,
         synthetic_ms.as_bytes(),
     )
     .unwrap();
@@ -451,13 +451,13 @@ fn pricing_tiers_requests_video_and_contraction_invariants() {
     );
 
     // 9. Cached checks: Mistral-Large-4 monotonicity, snapshot_alias Gemini & Gemma4 quality, OrdinaryOnly on SPM/Metaspace.
-    if let Ok(cache) = std::env::var("LEXCOUNT_TEST_CACHE") {
+    if let Ok(cache) = std::env::var("TOCOLO_TEST_CACHE") {
         let copts = Options {
             cache: Some(std::path::Path::new(&cache)),
             exact_text: false,
         };
         let gem_snap = Counter::new("gemini-2.5-pro-2026-01-01", copts).unwrap();
-        let greq: lexcount::GeminiRequest =
+        let greq: tocolo::GeminiRequest =
             serde_json::from_str(r#"{"contents":[{"role":"user","parts":[{"text":"hello"}]}]}"#)
                 .unwrap();
         assert!(gem_snap.gemini_request(&greq).unwrap().tokens > 0);
@@ -521,7 +521,7 @@ fn pricing_tiers_requests_video_and_contraction_invariants() {
 
 #[test]
 fn cross_domain_parity_and_invariants() {
-    use lexcount::{
+    use tocolo::{
         AnthropicMessages, AudioDirection, BatchOrder, BatchPlanner, ChunkBoundary, ChunkOptions,
         ContentPart, ContextTier, Counter, CustomFormat, Error, GeminiRequest, Message,
         ModelLimits, Options, PriceSheet, Rates, Request, Role, SampleOptions, SpecialTokens,
@@ -827,14 +827,14 @@ fn cross_domain_parity_and_invariants() {
     assert_eq!(tier_batch.total_trillionths(), 1_000_000_000);
 
     // 7. Catalog cross-gateway isolation & mistral/ prefix.
-    let or_kimi = lexcount::model("openrouter/moonshotai/kimi-k3.1-pro").unwrap();
+    let or_kimi = tocolo::model("openrouter/moonshotai/kimi-k3.1-pro").unwrap();
     assert!(or_kimi.id.eq_ignore_ascii_case("moonshotai/kimi-k3.1-pro"));
     assert_ne!(or_kimi.provider, "cloudflare");
-    let cf_kimi = lexcount::model("cloudflare/moonshotai/kimi-k2.7-code").unwrap();
+    let cf_kimi = tocolo::model("cloudflare/moonshotai/kimi-k2.7-code").unwrap();
     assert_eq!(cf_kimi.id, "moonshotai/Kimi-K2.7-Code");
     assert_ne!(cf_kimi.provider, "openrouter");
-    assert!(lexcount::model("vertex/gpt-4o").is_none());
-    assert!(lexcount::model("mistral/mistral-large-4-0").is_some());
+    assert!(tocolo::model("vertex/gpt-4o").is_none());
+    assert!(tocolo::model("mistral/mistral-large-4-0").is_some());
 
     // 8. Gemini validation (duration >= u64::MAX, non-number fps, multi-part thought, functionResponse tool_call_id).
     let gem_bad_fps: GeminiRequest = serde_json::from_str(
@@ -939,12 +939,12 @@ fn cross_domain_parity_and_invariants() {
     // 11. Upfront modality check on pdf_file / audio_file before filesystem I/O.
     let text_only = Counter::new("text-embedding-3-small", Options::default()).unwrap();
     assert!(matches!(
-        text_only.pdf_file("/nonexistent-lexcount-file-99999.pdf"),
+        text_only.pdf_file("/nonexistent-tocolo-file-99999.pdf"),
         Err(Error::Unsupported(_))
     ));
     assert!(matches!(
         text_only.audio_file(
-            "/nonexistent-lexcount-file-99999.wav",
+            "/nonexistent-tocolo-file-99999.wav",
             AudioDirection::Input,
             false
         ),
@@ -981,7 +981,7 @@ fn with_model_overrides_aliases_without_overwriting_dated_snapshots() {
         input: 1,
         ..Default::default()
     };
-    let rates = |input| lexcount::Rates {
+    let rates = |input| tocolo::Rates {
         input: Some(input),
         ..Default::default()
     };
@@ -1013,7 +1013,7 @@ fn with_model_overrides_aliases_without_overwriting_dated_snapshots() {
 
 #[test]
 fn local_currency_tariff_keeps_tiers_and_does_not_fall_back_to_usd() {
-    use lexcount::CurrencyPricing;
+    use tocolo::CurrencyPricing;
     let local: CurrencyPricing = serde_json::from_str(
         r#"{
         "kind":"local", "currency":"KRW",
@@ -1025,7 +1025,7 @@ fn local_currency_tariff_keeps_tiers_and_does_not_fall_back_to_usd() {
     }"#,
     )
     .unwrap();
-    let counter = lexcount::Counter::new("gpt-4o", Default::default()).unwrap();
+    let counter = tocolo::Counter::new("gpt-4o", Default::default()).unwrap();
     let fee = counter
         .currency_cost(
             &Usage {
@@ -1063,12 +1063,12 @@ fn local_currency_tariff_keeps_tiers_and_does_not_fall_back_to_usd() {
 
 #[test]
 fn currency_conversion_rounds_per_line_to_even_without_intermediate_overflow() {
-    use lexcount::{CurrencyPricing, ExchangeRate};
+    use tocolo::{CurrencyPricing, ExchangeRate};
     let quote = |n, d, price| CurrencyPricing::ConvertUsd {
         currency: "EUR".into(),
         prices: Some(PriceSheet::empty("contract").with_model(
             "private",
-            lexcount::Rates {
+            tocolo::Rates {
                 input: Some(price),
                 output: Some(price),
                 ..Default::default()
@@ -1124,7 +1124,7 @@ fn currency_conversion_rounds_per_line_to_even_without_intermediate_overflow() {
 
 #[test]
 fn currency_requests_require_a_source_and_explicit_units() {
-    use lexcount::{CurrencyPricing, ExchangeRate};
+    use tocolo::{CurrencyPricing, ExchangeRate};
     for currency in ["", "usd", "KR", "EURO", "￥", "US1"] {
         let bad = CurrencyPricing::Local {
             currency: currency.into(),
@@ -1132,7 +1132,7 @@ fn currency_requests_require_a_source_and_explicit_units() {
         };
         assert!(matches!(
             bad.estimate("gpt-4o", &Usage::default()),
-            Err(lexcount::Error::Invalid(_))
+            Err(tocolo::Error::Invalid(_))
         ));
     }
     let bad = CurrencyPricing::ConvertUsd {

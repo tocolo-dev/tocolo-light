@@ -27,9 +27,9 @@ def install(archive, out):
     archive = archive.resolve(strict=True)
     env = os.environ.copy()
     for key in (
-        "LEXCOUNT_LIBRARY",
-        "LEXCOUNT_ACCELERATOR",
-        "LEXCOUNT_TEST_CACHE",
+        "TOCOLO_LIBRARY",
+        "TOCOLO_ACCELERATOR",
+        "TOCOLO_TEST_CACHE",
         "PYTHONPATH",
         "PYTHONHOME",
         "NODE_PATH",
@@ -55,7 +55,7 @@ def install(archive, out):
                 exe,
                 "-I",
                 "-c",
-                "import lexcount, pathlib; assert pathlib.Path(lexcount.__file__).resolve().is_relative_to(pathlib.Path.cwd())",
+                "import tocolo, pathlib; assert pathlib.Path(tocolo.__file__).resolve().is_relative_to(pathlib.Path.cwd())",
             )
             run(exe, "-I", ROOT / "tests/native_python.py")
             if "-cp310-abi3-" in archive.name:
@@ -66,7 +66,7 @@ def install(archive, out):
                     "faulthandler",
                     ROOT / "tests/accelerated_python.py",
                 )
-                env["LEXCOUNT_ACCELERATOR"] = "0"
+                env["TOCOLO_ACCELERATOR"] = "0"
                 run(exe, "-I", ROOT / "tests/native_python.py")
                 runtime = "python-abi3"
             else:
@@ -74,14 +74,13 @@ def install(archive, out):
                     exe,
                     "-I",
                     "-c",
-                    "import lexcount; assert not lexcount.Counter('gpt-4o').accelerated",
+                    "import tocolo; assert not tocolo.Counter('gpt-4o').accelerated",
                 )
                 runtime = "python"
             version = platform.python_version()
         else:
             require(
-                archive.name.startswith("lexcount-native-")
-                and archive.suffix == ".tgz",
+                archive.name.startswith("tocolo-native-") and archive.suffix == ".tgz",
                 "expected native npm archive",
             )
             npm = shutil.which("npm")
@@ -101,7 +100,7 @@ def install(archive, out):
                 "node",
                 "-e",
                 """const path = require('node:path');
-const relative = path.relative(process.cwd(), require.resolve('lexcount-native'));
+const relative = path.relative(process.cwd(), require.resolve('tocolo-native'));
 require('node:assert/strict')(relative.startsWith('node_modules' + path.sep));""",
             )
             run("node", ROOT / "tests/native_node.mjs")
@@ -135,15 +134,15 @@ def verify(directory, commit):
         ("win32", "x64", "win_amd64"),
         ("linux", "x64", r"manylinux_2_28_x86_64"),
     ):
-        targets[host, arch, "node"] = rf"lexcount-native-{release}-{host}-{arch}\.tgz"
+        targets[host, arch, "node"] = rf"tocolo-native-{release}-{host}-{arch}\.tgz"
         targets[host, arch, "python"] = (
-            rf"lexcount_native-{release}-py3-none-{platform_tag}\.whl"
+            rf"tocolo_native-{release}-py3-none-{platform_tag}\.whl"
         )
         if host != "win32":
             targets[host, arch, "python-abi3"] = (
-                rf"lexcount_native-{release}-cp310-abi3-{platform_tag}\.whl"
+                rf"tocolo_native-{release}-cp310-abi3-{platform_tag}\.whl"
             )
-    files = sorted([*directory.glob("*.whl"), *directory.glob("lexcount-native-*.tgz")])
+    files = sorted([*directory.glob("*.whl"), *directory.glob("tocolo-native-*.tgz")])
     for archive in files:
         require(
             archive.is_file() and not archive.is_symlink(), "expected a native file"

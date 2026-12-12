@@ -1,10 +1,10 @@
 using System.Text.Json;
-using Lexcount;
+using Tocolo;
 
 if (args is ["--self-test", var fixtures, var scratch, var cache])
 {
     Smoke.Run(fixtures, scratch, cache);
-    Console.WriteLine("Lexcount .NET packed consumer passed");
+    Console.WriteLine("Tocolo .NET packed consumer passed");
     return 0;
 }
 
@@ -17,7 +17,7 @@ try
     Console.WriteLine(counter.Count(args[2]).GetRawText());
     return 0;
 }
-catch (LexcountException ex)
+catch (TocoloException ex)
 {
     Console.Error.WriteLine(JsonSerializer.Serialize(new { error = ex.Message }));
     return 42;

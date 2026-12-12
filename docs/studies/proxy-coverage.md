@@ -1,6 +1,6 @@
 # Evaluating the 152 generic text estimates
 
-Lexcount tracks the exact set of 152 identifiers that used the generic estimator in 1.1.0. One hundred and thirty-three select an external tokenizer when provisioned. Seven GPT IDs use a measured bundled encoding and four healthcare configurations inherit their base model’s estimate. Two deprecated Daybreak IDs inherit a documented GPT-5 encoding. Three Grok IDs use a partial reconstruction for emoji and selected symbols. Three first-generation Nova IDs use a partial digit rule. Grok 4.20 Multi-Agent inherits the partial single-agent estimator for visible text. The catalog includes both snapshots and aliases. [All model identifiers](../models.md) · [Frozen cohort](../../tests/fixtures/proxy_cohort.json) · [Mapping decisions and sources](../../data/text_mappings.json) [Candidate comparisons for Grok and Sonar](remaining-candidates.md)
+Tocolo tracks the exact set of 152 identifiers that used the generic estimator in 1.1.0. One hundred and thirty-three select an external tokenizer when provisioned. Seven GPT IDs use a measured bundled encoding and four healthcare configurations inherit their base model’s estimate. Two deprecated Daybreak IDs inherit a documented GPT-5 encoding. Three Grok IDs use a partial reconstruction for emoji and selected symbols. Three first-generation Nova IDs use a partial digit rule. Grok 4.20 Multi-Agent inherits the partial single-agent estimator for visible text. The catalog includes both snapshots and aliases. [All model identifiers](../models.md) · [Frozen cohort](../../tests/fixtures/proxy_cohort.json) · [Mapping decisions and sources](../../data/text_mappings.json) [Candidate comparisons for Grok and Sonar](remaining-candidates.md)
 
 | Evidence used to select a backend | IDs | Meaning |
 | --- | ---: | --- |
@@ -69,7 +69,7 @@ A second archive reports text-only first requests for coding, reasoning and long
 
 Grok 4.5–4.7 now have a partial reconstruction for emoji and selected symbols. Its counts on these long-context holdouts are unchanged. A candidate using the published Grok 2 vocabulary performed worse on these traces. The Codex CLI records contain variable context beyond the displayed message. Direct Responses records and reconstructed OpenRouter requests now provide separate evidence for four recent GPT IDs and MiniMax-M4. Gemini 4 Argon now uses a measured partial match. [Recent model measurements](frontier-validation.md) [Grok 2 conversion tested](https://huggingface.co/alvarobartt/grok-2-tokenizer/tree/3616abf9e105e26f992891af8853ba36238bd450) · [Catalog and outstanding models](../models.md)
 
-A separate OpenRouter study also published three identical one-message inputs. It provides limited evidence for additional hosted IDs. The measured request counts below are in the order prose, TypeScript, and mixed text. The last column subtracts Lexcount's raw content count from each recorded request total. A consistent difference is compatible with fixed framing. With only three examples, it cannot establish tokenizer identity. [Measurements](https://github.com/victorsalmon/LLM-bench-data/blob/4333e4c9574df338aee99f4452596fdfd1f4cd4b/data/experiment-session5-raw.csv) · [Qwen measurements](https://github.com/victorsalmon/LLM-bench-data/blob/4333e4c9574df338aee99f4452596fdfd1f4cd4b/data/experiment-s5-expansion-raw.csv) · [Exact sample files](https://github.com/victorsalmon/LLM-bench-data/tree/4333e4c9574df338aee99f4452596fdfd1f4cd4b/data/samples)
+A separate OpenRouter study also published three identical one-message inputs. It provides limited evidence for additional hosted IDs. The measured request counts below are in the order prose, TypeScript, and mixed text. The last column subtracts Tocolo's raw content count from each recorded request total. A consistent difference is compatible with fixed framing. With only three examples, it cannot establish tokenizer identity. [Measurements](https://github.com/victorsalmon/LLM-bench-data/blob/4333e4c9574df338aee99f4452596fdfd1f4cd4b/data/experiment-session5-raw.csv) · [Qwen measurements](https://github.com/victorsalmon/LLM-bench-data/blob/4333e4c9574df338aee99f4452596fdfd1f4cd4b/data/experiment-s5-expansion-raw.csv) · [Exact sample files](https://github.com/victorsalmon/LLM-bench-data/tree/4333e4c9574df338aee99f4452596fdfd1f4cd4b/data/samples)
 
 | Hosted route | Recorded request totals | Request total minus local raw count |
 | --- | --- | --- |
@@ -125,7 +125,7 @@ Build from the repository root. Install the Python reference libraries in an eva
 
 ```sh
 cargo build --locked --release --features ffi,parallel --lib
-export LEXCOUNT_LIBRARY="$PWD/target/release/liblexcount.dylib"
+export TOCOLO_LIBRARY="$PWD/target/release/libtocolo.dylib"
 python3 -m pip install tokenizers==0.22.2 tiktoken==0.14.0 mistral-common==1.13.1 dashscope==2.1.5 blobfile
 python3 scripts/eval/compare_proxies.py --cache tokenizers --sources sources --fetch --output common.json
 python3 scripts/eval/compare_proxies.py --cache tokenizers --sources sources --fetch --corpus tokenizer_edges --output edges.json

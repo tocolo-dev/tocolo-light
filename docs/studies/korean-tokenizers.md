@@ -1,6 +1,6 @@
 # Korean raw-text token counts
 
-On December 11, 2026, Lexcount matched Hugging Face Tokenizers 0.22.2 on **2,560 of 2,560 checkpoint/input pairs**. Scalar and batch counts both passed. The [study data](../evidence/korean-tokenizers.json) preserves 128 distinct strings and 20 public checkpoint revisions. There are 19 distinct tokenizer files and 13 distinct count vectors on this sample. Matching counts alone cannot establish that two tokenizers are interchangeable.
+On December 11, 2026, Tocolo matched Hugging Face Tokenizers 0.22.2 on **2,560 of 2,560 checkpoint/input pairs**. Scalar and batch counts both passed. The [study data](../evidence/korean-tokenizers.json) preserves 128 distinct strings and 20 public checkpoint revisions. There are 19 distinct tokenizer files and 13 distinct count vectors on this sample. Matching counts alone cannot establish that two tokenizers are interchangeable.
 
 The original study used the custom `hf_json` loader on 15 generation or multimodal checkpoints and five embedding checkpoints. Nineteen now have [catalog entries](../models.md) with dedicated artifact pins. All 2,432 corresponding raw counts also matched through strict catalog lookup in the default and optional Hugging Face builds. The study also covers `jhgan/ko-sroberta-multitask`. We left it outside the catalog because the [repository](https://huggingface.co/jhgan/ko-sroberta-multitask) did not declare a tokenizer license at review time. These results cover raw text only. They do not establish token ID, template, media or hosted billing parity.
 
@@ -25,10 +25,10 @@ Use Python with the verification environment's `tokenizers==0.22.2` and a local 
 ```sh
 cargo build --locked --release --lib --features ffi,parallel
 PYTHONPATH=bindings/python python3 scripts/eval/verify_korean_tokenizers.py \
-  --assets target/quality/kr --library target/release/liblexcount.dylib
+  --assets target/quality/kr --library target/release/libtocolo.dylib
 ```
 
-On Linux use `target/release/liblexcount.so`. The [verifier](../../scripts/eval/verify_korean_tokenizers.py) checks each file's length and SHA-256 before giving the same bytes to both engines. Reference counts exclude automatic special tokens, padding and truncation. The 16 hand-written cases include modern and historical jamo, mixed scripts, spacing, emoji and invisible characters. Six NFD variants and 106 seeded combinations complete the frozen corpus. The input and reference count digests cover the ordered arrays in compact UTF-8 JSON with non-ASCII characters unescaped.
+On Linux use `target/release/libtocolo.so`. The [verifier](../../scripts/eval/verify_korean_tokenizers.py) checks each file's length and SHA-256 before giving the same bytes to both engines. Reference counts exclude automatic special tokens, padding and truncation. The 16 hand-written cases include modern and historical jamo, mixed scripts, spacing, emoji and invisible characters. Six NFD variants and 106 seeded combinations complete the frozen corpus. The input and reference count digests cover the ordered arrays in compact UTF-8 JSON with non-ASCII characters unescaped.
 
 ## Catalog usage
 
@@ -39,7 +39,7 @@ python3 scripts/fetch_tokenizer.py skt/A.X-K2 --cache ./tokenizers
 ```
 
 ```python
-from lexcount import Counter
+from tocolo import Counter
 
 with Counter("skt/A.X-K2", cache="./tokenizers", exact_text=True) as counter:
     assert counter.text("안녕하세요, 만나서 반갑습니다!")["tokens"] == 5
@@ -88,7 +88,7 @@ With truncation disabled, each repetition of ` 서울` encodes to one raw token 
 
 The [prompt fixtures](../evidence/korean-prompts.json) use the same 128 inputs with Transformers 5.23.0 and Tokenizers 0.23.2. For [A.X-4.0](https://huggingface.co/skt/A.X-4.0/blob/a3393fd67bf09a34a85e66dfd2c2da61c4497b67/tokenizer_config.json), [A.X-K1](https://huggingface.co/skt/A.X-K1/blob/de35cff14d27295fd58f81d6876547e540177ad3/chat_template.jinja) and [A.X-K2](https://huggingface.co/skt/A.X-K2/blob/52db6630c21d47cee9abdf126d121d4d3abefb33/chat_template.jinja), render one user string with `add_generation_prompt=True` and encode without adding special tokens. `user_message` and the equivalent canonical request replay all 384 lengths. K1 and K2 preserve whitespace and end with `</think>` by default. Tool prompts, thinking mode and conversation histories are outside this comparison.
 
-For KURE-v3 the caller chooses the retrieval task. Pass the literal prefix and text together, e.g. `counter.text("query: 한글 형태소 분석")` or `counter.text("passage: 한글 형태소 분석")`. Counting the two prefix choices on every study input gives 256 further checks. Lexcount leaves the prefix out unless supplied by the caller.
+For KURE-v3 the caller chooses the retrieval task. Pass the literal prefix and text together, e.g. `counter.text("query: 한글 형태소 분석")` or `counter.text("passage: 한글 형태소 분석")`. Counting the two prefix choices on every study input gives 256 further checks. Tocolo leaves the prefix out unless supplied by the caller.
 
 To verify these counts independently, use the [checkpoint replay environment](model-gaps.md#openembed-processor) and the full tokenizer cache. For each relative path in `source_sha256` in the prompt fixtures, place the file at `<sources>/<org>/<model>/<filename>` using the revision in the [pins](../../data/artifacts.json). Run `python3 scripts/eval/verify_checkpoint_inputs.py --korean-sources <sources>`. The script verifies the files before loading templates locally.
 
@@ -97,8 +97,8 @@ To verify these counts independently, use the [checkpoint replay environment](mo
 With all nineteen pins in a digest-named cache, run the [catalog suite](../../tests/korean.rs) against both builds. These tests reuse the archived reference count hashes, so the remaining study snapshot and the Python reference engine are optional for this step.
 
 ```sh
-LEXCOUNT_TEST_CACHE=./tokenizers cargo test --locked --release --features parallel --test korean -- --include-ignored
-LEXCOUNT_TEST_CACHE=./tokenizers cargo test --locked --release --features parallel,hf-tokenizers --test korean -- --include-ignored
+TOCOLO_TEST_CACHE=./tokenizers cargo test --locked --release --features parallel --test korean -- --include-ignored
+TOCOLO_TEST_CACHE=./tokenizers cargo test --locked --release --features parallel,hf-tokenizers --test korean -- --include-ignored
 ```
 
 [Artifact licenses and hashes](../../data/artifacts.json) reflect the upstream snapshots. Review checkpoint terms before redistributing assets. See [coverage gaps](model-gaps.md) for follow-up work.

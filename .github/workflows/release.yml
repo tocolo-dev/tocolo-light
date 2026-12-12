@@ -88,7 +88,7 @@ jobs:
           done
           /opt/python/cp313-cp313/bin/python scripts/verification/native_install.py --out wheelhouse wheelhouse/*.whl
           mkdir -p linux-so
-          cp target/release/liblexcount.so linux-so/liblexcount.so
+          cp target/release/libtocolo.so linux-so/libtocolo.so
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: release-linux-wheel
@@ -96,7 +96,7 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: release-linux-so
-          path: linux-so/liblexcount.so
+          path: linux-so/libtocolo.so
 
   build-linux-node-and-wasm:
     needs: [build-linux]
@@ -124,8 +124,8 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y binaryen
       - name: Pack and smoke-test portable Linux Node archive (glibc 2.28)
         run: |
-          python3 scripts/package_native.py --only node --prebuilt-lib linux-so/liblexcount.so
-          python3 scripts/verification/native_install.py --out target/installs dist/lexcount-native-*.tgz
+          python3 scripts/package_native.py --only node --prebuilt-lib linux-so/libtocolo.so
+          python3 scripts/verification/native_install.py --out target/installs dist/tocolo-native-*.tgz
       - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
         with:
           distribution: temurin
@@ -136,27 +136,27 @@ jobs:
       - name: Build verified JVM and .NET archives against the portable Linux library
         run: |
           python3 bindings/jvm/fetch_kotlin.py target/kotlin
-          python3 bindings/jvm/build.py --out target/jvm --test --library linux-so/liblexcount.so --kotlin target/kotlin
+          python3 bindings/jvm/build.py --out target/jvm --test --library linux-so/libtocolo.so --kotlin target/kotlin
           python3 bindings/jvm/fetch_jna.py target/kotlin
-          python3 bindings/jvm/build.py --out target/jvm-jna --jna target/kotlin --test --library linux-so/liblexcount.so --kotlin target/kotlin
-          python3 bindings/dotnet/verify.py --work-dir target/dotnet --library linux-so/liblexcount.so
+          python3 bindings/jvm/build.py --out target/jvm-jna --jna target/kotlin --test --library linux-so/libtocolo.so --kotlin target/kotlin
+          python3 bindings/dotnet/verify.py --work-dir target/dotnet --library linux-so/libtocolo.so
       - name: Install matching wasm-bindgen-cli from Cargo.lock
         run: |
           python3 scripts/install_wasm_bindgen.py
       - name: Build and optimize WASM and WASM-slim packages
         run: |
           cargo build --profile wasm-release --locked --target wasm32-unknown-unknown --no-default-features --features wasm
-          wasm-bindgen target/wasm32-unknown-unknown/wasm-release/lexcount.wasm --target nodejs --out-dir target/wasm-js
-          wasm-opt -Oz --enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext --enable-mutable-globals --enable-reference-types --enable-multivalue target/wasm-js/lexcount_bg.wasm -o target/wasm-js/lexcount_bg.opt.wasm
-          mv target/wasm-js/lexcount_bg.opt.wasm target/wasm-js/lexcount_bg.wasm
-          node tests/wasm.cjs target/wasm-js/lexcount.js
+          wasm-bindgen target/wasm32-unknown-unknown/wasm-release/tocolo.wasm --target nodejs --out-dir target/wasm-js
+          wasm-opt -Oz --enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext --enable-mutable-globals --enable-reference-types --enable-multivalue target/wasm-js/tocolo_bg.wasm -o target/wasm-js/tocolo_bg.opt.wasm
+          mv target/wasm-js/tocolo_bg.opt.wasm target/wasm-js/tocolo_bg.wasm
+          node tests/wasm.cjs target/wasm-js/tocolo.js
           python3 scripts/package_wasm.py
           python3 scripts/package_wasm.py --slim
       - name: Package crate archive (clean working tree)
         run: |
           rm -rf linux-so consumer target/wasm-js
           cargo package --locked
-          python3 scripts/verification/check_crate_docs.py target/package/lexcount-*.crate
+          python3 scripts/verification/check_crate_docs.py target/package/tocolo-*.crate
       - name: Stage the verified crate and exercise both staged WebAssembly bundles
         id: portable
         run: |
@@ -165,10 +165,10 @@ jobs:
           receipt=$(python3 scripts/verification/release_archives.py --record release-stage)
           WASM_TMP="${{ runner.temp }}/wasm-verify"
           mkdir -p "$WASM_TMP/full" "$WASM_TMP/slim"
-          tar -xzf release-stage/lexcount-wasm-[0-9]*.tgz -C "$WASM_TMP/full"
-          tar -xzf release-stage/lexcount-wasm-slim-*.tgz -C "$WASM_TMP/slim"
-          WASM_TMP="$WASM_TMP" node --input-type=module -e "import { readFileSync } from 'node:fs'; import { pathToFileURL } from 'node:url'; const base = process.env.WASM_TMP + '/full/package'; const { initSync, Counter } = await import(pathToFileURL(base + '/lexcount.js').href); initSync({ module: readFileSync(base + '/lexcount_bg.wasm') }); const c = new Counter('gpt-4o', true); if (c.textTokens('hello world') !== 2n) process.exit(1); c.free();"
-          WASM_TMP="$WASM_TMP" node --input-type=module -e "import { readFileSync } from 'node:fs'; import { pathToFileURL } from 'node:url'; const base = process.env.WASM_TMP + '/slim/package'; const { initSync, Counter } = await import(pathToFileURL(base + '/lexcount.js').href); initSync({ module: readFileSync(base + '/lexcount_bg.wasm') }); const c = new Counter('claude-opus-5-5', false); if (c.textTokens('hello world') <= 0n) process.exit(1); c.free();"
+          tar -xzf release-stage/tocolo-wasm-[0-9]*.tgz -C "$WASM_TMP/full"
+          tar -xzf release-stage/tocolo-wasm-slim-*.tgz -C "$WASM_TMP/slim"
+          WASM_TMP="$WASM_TMP" node --input-type=module -e "import { readFileSync } from 'node:fs'; import { pathToFileURL } from 'node:url'; const base = process.env.WASM_TMP + '/full/package'; const { initSync, Counter } = await import(pathToFileURL(base + '/tocolo.js').href); initSync({ module: readFileSync(base + '/tocolo_bg.wasm') }); const c = new Counter('gpt-4o', true); if (c.textTokens('hello world') !== 2n) process.exit(1); c.free();"
+          WASM_TMP="$WASM_TMP" node --input-type=module -e "import { readFileSync } from 'node:fs'; import { pathToFileURL } from 'node:url'; const base = process.env.WASM_TMP + '/slim/package'; const { initSync, Counter } = await import(pathToFileURL(base + '/tocolo.js').href); initSync({ module: readFileSync(base + '/tocolo_bg.wasm') }); const c = new Counter('claude-opus-5-5', false); if (c.textTokens('hello world') <= 0n) process.exit(1); c.free();"
           echo "receipt=$receipt" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -176,7 +176,7 @@ jobs:
           path: release-stage/*
 
   verify:
-    # Note: For Go v2 module consumers (`github.com/lexcount/lexcount/bindings/go/v2`),
+    # Note: For Go v2 module consumers (`example.com/tocolo/bindings/go/v2`),
     # also push the nested submodule tag `bindings/go/vX.Y.Z` alongside `vX.Y.Z`.
     needs: [build-native, build-linux, build-linux-node-and-wasm]
     runs-on: ubuntu-latest
@@ -184,7 +184,7 @@ jobs:
       manifest: ${{ steps.checked.outputs.manifest }}
     env:
       # Job output is independent of the downloaded files and their sidecars.
-      LEXCOUNT_PORTABLE_RECEIPT: ${{ needs.build-linux-node-and-wasm.outputs.portable }}
+      TOCOLO_PORTABLE_RECEIPT: ${{ needs.build-linux-node-and-wasm.outputs.portable }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -222,8 +222,8 @@ jobs:
           python3 scripts/verification/release_archives.py --verify "$assets"
           cargo package --locked
           python3 scripts/verification/release_archives.py --verify "$assets" --rebuilt target/package
-          printf '%s\n' "$LEXCOUNT_PORTABLE_RECEIPT" > "$assets/portable.json"
-          rm -f "$assets/liblexcount.so"
+          printf '%s\n' "$TOCOLO_PORTABLE_RECEIPT" > "$assets/portable.json"
+          rm -f "$assets/libtocolo.so"
           (cd "$assets" && sha256sum -- * > SHA256SUMS)
           echo "manifest=$(sha256sum "$assets/SHA256SUMS" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -270,7 +270,7 @@ jobs:
       id-token: write
     environment: release
     env:
-      LEXCOUNT_PORTABLE_RECEIPT: ${{ needs.build-linux-node-and-wasm.outputs.portable }}
+      TOCOLO_PORTABLE_RECEIPT: ${{ needs.build-linux-node-and-wasm.outputs.portable }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -321,19 +321,19 @@ jobs:
         env:
           # Cargo repackages at publish time. Only release a token for the tested checksum.
           CARGO_REGISTRY_CREDENTIAL_PROVIDER: ${{ github.workspace }}/scripts/verification/release_archives.py
-          LEXCOUNT_PUBLISH_TOKEN: ${{ secrets.CRATES_IO_TOKEN }}
+          TOCOLO_PUBLISH_TOKEN: ${{ secrets.CRATES_IO_TOKEN }}
         run: cargo publish --locked --registry crates-io --no-verify
       - name: Publish WASM packages to npm (explicit opt-in only)
-        # Per-platform lexcount-native-*-{os}-{arch}.tgz tarballs share one package name and are attached to the GitHub Release.
-        # Only uniquely named lexcount-wasm and lexcount-wasm-slim tarballs are published to npm.
+        # Per-platform tocolo-native-*-{os}-{arch}.tgz tarballs share one package name and are attached to the GitHub Release.
+        # Only uniquely named tocolo-wasm and tocolo-wasm-slim tarballs are published to npm.
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
           python3 scripts/verification/release_archives.py --verify "$RUNNER_TEMP/release-assets"
           shopt -s nullglob
-          pkgs=("${{ runner.temp }}/release-assets"/lexcount-wasm-*.tgz)
+          pkgs=("${{ runner.temp }}/release-assets"/tocolo-wasm-*.tgz)
           if [ ${#pkgs[@]} -eq 0 ]; then
-            echo "No lexcount-wasm-*.tgz tarballs found to publish" >&2
+            echo "No tocolo-wasm-*.tgz tarballs found to publish" >&2
             exit 1
           fi
           for pkg in "${pkgs[@]}"; do

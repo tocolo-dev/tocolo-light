@@ -19,7 +19,7 @@ Grok 4.20 Multi-Agent inherits the single-agent estimate for visible text. All 1
 
 MiMo V2.6 Flash and Pro support exact raw text counts for the two RL checkpoints and measured estimates for three hosted routes. The checkpoints also support local audio patch counts. [MiMo text and audio measurements](studies/speech-and-frontier.md#xiaomi-mimo-v26) · [Ten-model comparison on the same 20 held-out tasks](studies/openrouter-task-study.md)
 
-For Thinking Machines, use `thinkingmachines/Inkling-2-Small` with Hugging Face checkpoints. Use the Lexcount ID `tinker/thinkingmachines/Inkling-2-Small` for the Tinker SDK's ordinary-text counting rules. The same choice exists for Inkling, Inkling-Small and Inkling-2-Mini. [Tokenizer comparisons and provisioning](studies/inkling.md)
+For Thinking Machines, use `thinkingmachines/Inkling-2-Small` with Hugging Face checkpoints. Use the Tocolo ID `tinker/thinkingmachines/Inkling-2-Small` for the Tinker SDK's ordinary-text counting rules. The same choice exists for Inkling, Inkling-Small and Inkling-2-Mini. [Tokenizer comparisons and provisioning](studies/inkling.md)
 
 Gemini 4 Argon, Carbon and Hydrogen also support estimates for a single text-only Vertex user message. [Accuracy by route, including Neon](studies/gemini4-and-qwen.md#reconstructed-gemini-4-vocabulary)
 
@@ -44,7 +44,7 @@ OpenAI PDF estimates add 1,105 visual tokens per page to locally extracted text.
 123 identifiers support a complete single-user request, including [three A.X checkpoints](studies/korean-tokenizers.md#checkpoint-prompts), eighteen Claude identifiers, ten Gemma 4 profiles, twenty-four Qwen 3/3.5/3.8 identifiers (including ten Qwen 3.5/3.8 checkpoint profiles), and two LiquidAI LFM3/LFM2.5 profiles. Twenty-five Mistral identifiers support the default request from mistral-common or the measured Mistral provider frame (`mistralai/mistral-large-4-0`). [Mistral checkpoint and hosted measurements](studies/mistral-processors.md) The Claude counter matched 38/38 public gateway receipts and 217/217 common-prompt measurements. [Claude results by model](studies/claude-messages.md) DeepSeek V4.1 Flash and GLM‑5.3 Flash count the exact default checkpoint prompt and estimate four hosted aliases. [Checkpoint and hosted comparisons](studies/route-framing.md#deepseek-glm-and-gpt) Seven GPT routes use the measured Responses frame. MiniMax M4 uses its measured chat frame. Seven Amazon Ergo identifiers cover Amazon’s checkpoint template and Bedrock route. Sixteen cover Qwen, NVIDIA and Gemini. GLM-5.4 supports the measured Z.ai Coding Plan Responses frame. Six further profiles cover specific OpenRouter configurations, including Bedrock Global for Amazon Ergo. [Seven-route comparison and independent checks](studies/route-framing.md) Kimi supports the four published checkpoint templates plus specific hosted profiles. The Cloudflare K3.1 Pro and OpenRouter Moonshot non-thinking routes have different prompt counts. [Kimi profile selection and examples](studies/kimi-processors.md) Install any required tokenizer once and call the method in-process. [Shared English and Japanese comparisons](studies/reading-validation.md)
 
 ```python
-from lexcount import Counter
+from tocolo import Counter
 
 with Counter("qwen3.7-plus", cache="./tokenizers") as model:
     text = "What are the three laws of thermodynamics?"
@@ -61,7 +61,7 @@ Rust exposes `Counter::user_message`, Node and TypeScript expose `userMessage`, 
 Use the model ID, the number of PCM frames in one clip, its sample rate in Hz and the direction relative to the model (with optional resampling via `audio_resampled`). You can also pass raw bytes or a local WAV, FLAC, OGG/Opus, or MP3 file (`audio_bytes`/`audio_file`, `wav_bytes`/`wav_file`). Audio counting requires no tokenizer download.
 
 ```python
-from lexcount import Counter
+from tocolo import Counter
 
 with Counter("gpt-realtime-2.1") as model:
     print(model.audio(240_000, 24_000, "input"))   # 100 estimated audio tokens

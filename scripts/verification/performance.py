@@ -4,7 +4,7 @@ import platform
 import resource
 import statistics
 import time
-from lexcount import Counter
+from tocolo import Counter
 from common import require
 
 

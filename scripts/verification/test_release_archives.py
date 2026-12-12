@@ -14,9 +14,9 @@ from release_archives import receipt, verify
 
 VERSION = "2.1.0"
 REV = "a" * 40
-CRATE = f"lexcount-{VERSION}.crate"
-FULL = f"lexcount-wasm-{VERSION}.tgz"
-SLIM = f"lexcount-wasm-slim-{VERSION}.tgz"
+CRATE = f"tocolo-{VERSION}.crate"
+FULL = f"tocolo-wasm-{VERSION}.tgz"
+SLIM = f"tocolo-wasm-slim-{VERSION}.tgz"
 
 
 def pack(path, files):
@@ -34,25 +34,25 @@ class PortableArchives(unittest.TestCase):
         self.assets = Path(scratch.name)
         for name in (FULL, SLIM):
             self.pack_wasm(name, VERSION)
-        root = f"lexcount-{VERSION}"
+        root = f"tocolo-{VERSION}"
         pack(
             self.assets / CRATE,
             {
-                f"{root}/Cargo.toml": f'[package]\nname="lexcount"\nversion="{VERSION}"\n'.encode(),
+                f"{root}/Cargo.toml": f'[package]\nname="tocolo"\nversion="{VERSION}"\n'.encode(),
                 f"{root}/.cargo_vcs_info.json": json.dumps(
                     {"git": {"sha1": REV}}
                 ).encode(),
             },
         )
-        with zipfile.ZipFile(self.assets / f"Lexcount.{VERSION}.nupkg", "w") as archive:
+        with zipfile.ZipFile(self.assets / f"Tocolo.{VERSION}.nupkg", "w") as archive:
             archive.writestr(
-                "Lexcount.nuspec",
-                f'<package xmlns="urn:test"><metadata><id>Lexcount</id><version>{VERSION}</version></metadata></package>',
+                "Tocolo.nuspec",
+                f'<package xmlns="urn:test"><metadata><id>Tocolo</id><version>{VERSION}</version></metadata></package>',
             )
-            archive.writestr("lib/net10.0/Lexcount.Managed.dll", b"assembly")
+            archive.writestr("lib/net10.0/Tocolo.Managed.dll", b"assembly")
         for name, major, marker in (
-            ("lexcount", 66, b"java.lang.foreign"),
-            ("lexcount-jna", 61, b"com.sun.jna"),
+            ("tocolo", 66, b"java.lang.foreign"),
+            ("tocolo-jna", 61, b"com.sun.jna"),
         ):
             for suffix in ("", "-sources"):
                 with zipfile.ZipFile(
@@ -62,10 +62,10 @@ class PortableArchives(unittest.TestCase):
                         "META-INF/MANIFEST.MF", f"Implementation-Version: {VERSION}\r\n"
                     )
                     if suffix:
-                        archive.writestr("io/lexcount/Native.java", marker)
+                        archive.writestr("io/tocolo/Native.java", marker)
                     else:
                         archive.writestr(
-                            "io/lexcount/Native.class",
+                            "io/tocolo/Native.class",
                             bytes.fromhex("cafebabe000000")
                             + bytes([major])
                             + marker.replace(b".", b"/"),
@@ -85,10 +85,10 @@ class PortableArchives(unittest.TestCase):
             ("-sources", "wrong JVM adapter"),
             ("", "JAR class version"),
         ):
-            path = self.assets / f"lexcount-jna-{VERSION}{suffix}.jar"
+            path = self.assets / f"tocolo-jna-{VERSION}{suffix}.jar"
             data = path.read_bytes()
             path.write_bytes(
-                (self.assets / f"lexcount-{VERSION}{suffix}.jar").read_bytes()
+                (self.assets / f"tocolo-{VERSION}{suffix}.jar").read_bytes()
             )
             with self.assertRaisesRegex(AssertionError, message):
                 receipt(self.assets, VERSION, REV)
@@ -123,7 +123,7 @@ class PortableArchives(unittest.TestCase):
             receipt(self.assets, VERSION, REV)
 
     def test_unexpected_and_missing_archives(self):
-        stale = self.assets / "lexcount-wasm-2.0.0.tgz"
+        stale = self.assets / "tocolo-wasm-2.0.0.tgz"
         stale.touch()
         with self.assertRaisesRegex(AssertionError, "unexpected archive set"):
             self.check()
@@ -158,7 +158,7 @@ class PortableArchives(unittest.TestCase):
             "kind": "get",
             "registry": {"index-url": "sparse+https://index.crates.io/"},
             "operation": "publish",
-            "name": "lexcount",
+            "name": "tocolo",
             "vers": VERSION,
             "cksum": self.tested["sha256"][CRATE],
         }
@@ -172,8 +172,8 @@ class PortableArchives(unittest.TestCase):
                 text=True,
                 check=True,
                 env={
-                    "LEXCOUNT_PORTABLE_RECEIPT": json.dumps(self.tested),
-                    "LEXCOUNT_PUBLISH_TOKEN": "fixture-value",
+                    "TOCOLO_PORTABLE_RECEIPT": json.dumps(self.tested),
+                    "TOCOLO_PUBLISH_TOKEN": "fixture-value",
                 },
             )
             hello, result = map(json.loads, run.stdout.splitlines())

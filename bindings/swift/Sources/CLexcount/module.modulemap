@@ -1,6 +1,0 @@
-module CLexcount [system] {
-    header "lexcount.h"
-    header "shim.h"
-    link "lexcount"
-    export *
-}

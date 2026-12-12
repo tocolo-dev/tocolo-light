@@ -2,12 +2,12 @@
 import PackageDescription
 
 let package = Package(
-    name: "Lexcount",
+    name: "Tocolo",
     products: [
-        .library(name: "Lexcount", targets: ["Lexcount"]),
+        .library(name: "Tocolo", targets: ["Tocolo"]),
     ],
     targets: [
-        .systemLibrary(name: "CLexcount"),
-        .target(name: "Lexcount", dependencies: ["CLexcount"]),
+        .systemLibrary(name: "CTocolo"),
+        .target(name: "Tocolo", dependencies: ["CTocolo"]),
     ]
 )

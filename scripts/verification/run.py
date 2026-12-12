@@ -105,14 +105,14 @@ def run(args):
     # package consumer and evidence hashes use the same output as the build.
     native_target = (ROOT / (env.get("CARGO_TARGET_DIR") or "target")).resolve()
     suffix = "dylib" if sys.platform == "darwin" else "so"
-    native = "liblexcount." + suffix
+    native = "libtocolo." + suffix
     py = out / "oracle/bin/python"
     env.update(
         CARGO_TARGET_DIR=str(native_target),
         PYTHONPATH=str(ROOT / "bindings/python"),
-        LEXCOUNT_TEST_CACHE=str(out / "assets"),
+        TOCOLO_TEST_CACHE=str(out / "assets"),
         TIKTOKEN_CACHE_DIR=str(out / "tiktoken-cache"),
-        LEXCOUNT_LIBRARY=str(native_target / "release" / native),
+        TOCOLO_LIBRARY=str(native_target / "release" / native),
     )
     lanes = list(dict.fromkeys(v for x in args.lanes for v in PROFILES.get(x, (x,))))
     snapshot = {
@@ -162,7 +162,7 @@ def run(args):
             lane,
             [py, ROOT / "scripts/verification/worker.py", lane, out],
             offline=offline,
-            custom=dict(env, LEXCOUNT_LIBRARY=str(lib or env["LEXCOUNT_LIBRARY"])),
+            custom=dict(env, TOCOLO_LIBRARY=str(lib or env["TOCOLO_LIBRARY"])),
         )
         return read(result_file)
 
@@ -425,7 +425,7 @@ def run(args):
                 version = __import__("tomllib").loads(
                     (ROOT / "Cargo.toml").read_text()
                 )["package"]["version"]
-                crate = native_target / "package" / f"lexcount-{version}.crate"
+                crate = native_target / "package" / f"tocolo-{version}.crate"
                 command(
                     "crate-docs",
                     [

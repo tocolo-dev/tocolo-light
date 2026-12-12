@@ -4,7 +4,7 @@ import argparse
 import json
 from pathlib import Path
 
-from lexcount import Counter, model_info
+from tocolo import Counter, model_info
 
 
 def records(path):

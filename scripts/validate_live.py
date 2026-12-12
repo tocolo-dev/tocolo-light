@@ -2,7 +2,7 @@
 """Opt-in live token-count drift validation against free provider count endpoints or OpenRouter.
 
 Safe by default: runs in --dry-run mode unless --execute is explicitly passed, estimates exact
-input cost locally via Lexcount beforehand, and enforces a hard --budget-usd cap.
+input cost locally via Tocolo beforehand, and enforces a hard --budget-usd cap.
 
 Examples:
   # 1. Free Anthropic official /v1/messages/count_tokens check ($0.00 cost)
@@ -28,7 +28,7 @@ import urllib.request
 from decimal import Decimal
 from pathlib import Path
 
-from lexcount import Counter, model_info
+from tocolo import Counter, model_info
 
 
 _MAX_RESPONSE_BYTES = 4 * 1024 * 1024
@@ -232,7 +232,7 @@ def call_live(provider: str, model: str, probe: dict) -> int:
     resp = http_json(
         "https://openrouter.ai/api/v1/chat/completions",
         payload,
-        {"Authorization": f"Bearer {key}", "X-Title": "lexcount-live-validation"},
+        {"Authorization": f"Bearer {key}", "X-Title": "tocolo-live-validation"},
     )
     usage = resp.get("usage") or {}
     if "prompt_tokens" not in usage:
@@ -241,7 +241,7 @@ def call_live(provider: str, model: str, probe: dict) -> int:
 
 
 def open_counter(model_id: str, cache: str | None) -> tuple[str, str, Counter]:
-    """Open a local Lexcount Counter, supporting `api_model=local_model` overrides and
+    """Open a local Tocolo Counter, supporting `api_model=local_model` overrides and
     gateway-prefixed OpenRouter slugs (e.g., `openai/gpt-4o` -> `gpt-4o`)."""
     if "=" in model_id:
         api_id, local_id = model_id.split("=", 1)
@@ -259,8 +259,8 @@ def open_counter(model_id: str, cache: str | None) -> tuple[str, str, Counter]:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--provider", choices=["anthropic", "gemini", "openrouter"], required=True)
-    ap.add_argument("--models", required=True, help="Comma-separated model IDs (optional api_id=lexcount_id)")
-    ap.add_argument("--cache", default=None, help="Optional Lexcount tokenizer cache directory")
+    ap.add_argument("--models", required=True, help="Comma-separated model IDs (optional api_id=tocolo_id)")
+    ap.add_argument("--cache", default=None, help="Optional Tocolo tokenizer cache directory")
     ap.add_argument("--budget-usd", type=Decimal, default=Decimal("0.25"), help="Hard projected USD cap")
     ap.add_argument("--execute", action="store_true", help="Actually send network requests (default: dry-run)")
     ap.add_argument("--out", type=Path, default=None, help="Optional JSON report output path")

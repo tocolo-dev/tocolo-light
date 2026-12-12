@@ -6,7 +6,7 @@ from functools import lru_cache
 
 import sentencepiece as spm
 import tiktoken
-from lexcount import Counter
+from tocolo import Counter
 from tokenizers import Tokenizer
 from common import ROOT, FIXTURES, expect, read, require
 

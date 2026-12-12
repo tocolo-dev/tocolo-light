@@ -1,6 +1,6 @@
 # Recent hosted text models
 
-Lexcount 1.3.0 adds public evidence for six IDs from the original generic cohort. Four GPT IDs keep the same numeric o200k_base count with a measured method label. MiniMax-M4 and Gemini 3.5 Flash-Lite select a different tokenizer when the corresponding artifact is installed. All six return estimate quality. [Full model inventory](../models.md) · [Mapping sources](../../data/text_mappings.json)
+Tocolo 1.3.0 adds public evidence for six IDs from the original generic cohort. Four GPT IDs keep the same numeric o200k_base count with a measured method label. MiniMax-M4 and Gemini 3.5 Flash-Lite select a different tokenizer when the corresponding artifact is installed. All six return estimate quality. [Full model inventory](../models.md) · [Mapping sources](../../data/text_mappings.json)
 
 ## Direct OpenAI Responses measurements
 
@@ -37,13 +37,13 @@ For MiniMax-M4 the M3.1 Flash artifact matches 40/40 training requests and 17/17
 
 ## Gemini measurements
 
-A public comparison reports that the Gemma 4 31B tokenizer was exactly one token below Gemini 3.5 Flash-Lite on 16 multilingual, code and other samples. This is third-party evidence. The article provides partial examples and aggregate results, so the full set has not been replayed here. Lexcount uses the pinned Gemma tokenizer as a raw-text estimate. [Published comparison](https://ziptools.dev/blog/gemini-token-counter)
+A public comparison reports that the Gemma 4 31B tokenizer was exactly one token below Gemini 3.5 Flash-Lite on 16 multilingual, code and other samples. This is third-party evidence. The article provides partial examples and aggregate results, so the full set has not been replayed here. Tocolo uses the pinned Gemma tokenizer as a raw-text estimate. [Published comparison](https://ziptools.dev/blog/gemini-token-counter)
 
 Four additional published prompts cover Sudoku, code, data extraction and a short response. Gemini 3.8 Flash returned 143, 418, 1,131 and 47 tokens respectively. Each is one above its local estimate. The Gemini 4 Hydrogen and Argon routes have variable gaps. The per-model JSON uses the current Argon and Hydrogen estimates. [Gemini 4 family comparisons](gemini4-and-qwen.md) The fixture records the original text and repeat counts. Repeats of the same prompt are one case in this comparison. [Google request fixture](../../tests/fixtures/google_requests.json) · [Source experiments](https://github.com/gnana70/gemini-4-hydrogen-tests/tree/060073b44bddcb822d5555d517b7280806a64df6) · [Per-model counts](../evidence/responses-results.json)
 
 ## Reproduce from public archives
 
-Build the release library and provision the tokenizer cache as described in the [common-prompt evaluation](proxy-coverage.md#reproduce-locally). Set LEXCOUNT_LIBRARY to the resulting shared library. Use Node 22.17+ for TypeScript stripping. Both scorers read immutable Git objects and run offline after setup. The checkout must include the pinned commits listed in the results.
+Build the release library and provision the tokenizer cache as described in the [common-prompt evaluation](proxy-coverage.md#reproduce-locally). Set TOCOLO_LIBRARY to the resulting shared library. Use Node 22.17+ for TypeScript stripping. Both scorers read immutable Git objects and run offline after setup. The checkout must include the pinned commits listed in the results.
 
 ```sh
 git clone https://github.com/jeonghoon-ad/learning-to-read-events events

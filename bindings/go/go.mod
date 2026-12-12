@@ -1,3 +1,3 @@
-module github.com/lexcount/lexcount/bindings/go/v2
+module example.com/tocolo/bindings/go/v2
 
 go 1.22

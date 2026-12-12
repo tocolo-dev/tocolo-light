@@ -12,7 +12,7 @@ fn error(e: impl std::fmt::Display) -> JsError {
     JsError::new(&e.to_string())
 }
 
-/// Install the matching Lexcount vocabulary once in this slim WASM instance.
+/// Install the matching Tocolo vocabulary once in this slim WASM instance.
 /// Copies are verified against the compiled byte count and SHA-256 before decoding.
 #[cfg(all(feature = "wasm-slim", not(feature = "bundled-openai")))]
 #[wasm_bindgen(js_name = installOpenAiTable)]

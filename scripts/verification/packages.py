@@ -29,21 +29,21 @@ def offline_prefix(env=None):
         return ["sandbox-exec", "-p", "(version 1)(allow default)(deny network*)"]
     if sys.platform.startswith("linux"):
         env = os.environ if env is None else env
-        if env.get("LEXCOUNT_VERIFY_SUDO_NETNS") == "1":
+        if env.get("TOCOLO_VERIFY_SUDO_NETNS") == "1":
             # Ubuntu can restrict unprivileged user namespaces. Drop privileges
             # inside a new network namespace before starting the consumer.
             preserve = (
                 "PATH",
                 "HOME",
                 "PYTHONPATH",
-                "LEXCOUNT_LIBRARY",
-                "LEXCOUNT_CACHE",
+                "TOCOLO_LIBRARY",
+                "TOCOLO_CACHE",
                 "JAVA_HOME",
                 "DOTNET_ROOT",
                 "DOTNET_CLI_HOME",
                 "LANG",
                 "LC_ALL",
-                "LEXCOUNT_TEST_CACHE",
+                "TOCOLO_TEST_CACHE",
                 "TIKTOKEN_CACHE_DIR",
                 "GEM_HOME",
                 "GEM_PATH",
@@ -179,7 +179,14 @@ def check_types(cache, directory, env):
         env,
         offline=True,
     )
-    source = shutil.copy(BRIDGES / "typescript.mts", directory)
+    # The native bridge runs plain JS. Compile the same successful wire inputs
+    # so new operations cannot ship without a corresponding TypeScript overload.
+    source = directory / "typescript.mts"
+    with source.open("w", encoding="utf-8") as out:
+        out.write((BRIDGES / "typescript.mts").read_text(encoding="utf-8"))
+        for case in operation_cases():
+            if "expected" in case:
+                print(f"counter.count({json.dumps(case['payload'])});", file=out)
     execute(
         [
             "node",
@@ -210,18 +217,18 @@ def run(cache):
         if k
         not in (
             "PYTHONPATH",
-            "LEXCOUNT_LIBRARY",
-            "LEXCOUNT_ACCELERATOR",
-            "LEXCOUNT_CACHE",
+            "TOCOLO_LIBRARY",
+            "TOCOLO_ACCELERATOR",
+            "TOCOLO_CACHE",
             "NODE_PATH",
             "RUBYLIB",
             "GEM_HOME",
             "GEM_PATH",
         )
     }
-    env["LEXCOUNT_TEST_CACHE"] = str(cache)
+    env["TOCOLO_TEST_CACHE"] = str(cache)
     version = release_version()
-    with tempfile.TemporaryDirectory(prefix="lexcount-consumer-") as temp:
+    with tempfile.TemporaryDirectory(prefix="tocolo-consumer-") as temp:
         directory = Path(temp).resolve()
         require(
             not directory.is_relative_to(ROOT), "consumer directory is inside checkout"
@@ -316,7 +323,7 @@ def run(cache):
                 directory,
                 env,
             )
-            if name == "lexcount-native":
+            if name == "tocolo-native":
                 execute(
                     ["node", ROOT / "tests/native_node.mjs"],
                     directory,
@@ -332,12 +339,12 @@ def run(cache):
                 )
             return {"digest": sha(archive), "cases": suite(name, bridge, wasm=wasm)}
 
-        for name in ("lexcount-native", "lexcount-wasm", "lexcount-wasm-slim"):
+        for name in ("tocolo-native", "tocolo-wasm", "tocolo-wasm-slim"):
             results[name] = outcome(lambda: js(name))
         # Native consumers link the shipped wheel's library, with their public headers and source packages copied out.
         libs = list(
             (directory / "python").rglob(
-                "liblexcount.dylib" if sys.platform == "darwin" else "liblexcount.so"
+                "libtocolo.dylib" if sys.platform == "darwin" else "libtocolo.so"
             )
         )
         if len(libs) != 1:
@@ -350,7 +357,7 @@ def run(cache):
         native = libs[0]
         managed_env = dict(
             env,
-            LEXCOUNT_LIBRARY=str(native),
+            TOCOLO_LIBRARY=str(native),
             DOTNET_CLI_HOME=str(directory / "cli-home"),
         )
 
@@ -397,7 +404,7 @@ def run(cache):
                 managed_env,
                 offline=True,
             )
-            jar = build / f"{'lexcount-jna' if compat else 'lexcount'}-{version}.jar"
+            jar = build / f"{'tocolo-jna' if compat else 'tocolo'}-{version}.jar"
             classpath = (build / "test-classpath.txt").read_text(encoding="utf-8")
             bridge = [
                 "java",
@@ -430,9 +437,9 @@ def run(cache):
                 managed_env,
                 offline=True,
             )
-            bridge = ["dotnet", build / "app/Lexcount.Consumer.dll"]
+            bridge = ["dotnet", build / "app/Tocolo.Consumer.dll"]
             return {
-                "digest": sha(build / f"feed/Lexcount.{version}.nupkg"),
+                "digest": sha(build / f"feed/Tocolo.{version}.nupkg"),
                 "library_sha256": sha(native),
                 "cases": suite("dotnet", bridge, managed_env),
             }
@@ -441,10 +448,10 @@ def run(cache):
         results["jvm-jna"] = outcome(lambda: jvm(True))
         results["dotnet"] = outcome(dotnet)
         lib = native.parent
-        link = [f"-L{lib}", "-llexcount", f"-Wl,-rpath,{lib}"]
+        link = [f"-L{lib}", "-ltocolo", f"-Wl,-rpath,{lib}"]
         includes = directory / "include"
         shutil.copytree(ROOT / "bindings/include", includes)
-        shutil.copy(ROOT / "bindings/cpp/lexcount.hpp", includes)
+        shutil.copy(ROOT / "bindings/cpp/tocolo.hpp", includes)
 
         def compiled(name, compiler, flags, src, smoke=None, linker=link):
             def build(source, binary):
@@ -477,7 +484,7 @@ def run(cache):
             app = directory / "goconsumer"
             app.mkdir()
             (app / "go.mod").write_text(
-                f"module example.com/consumer\n\ngo 1.22\nrequire github.com/lexcount/lexcount/bindings/go/v2 v{version}\nreplace github.com/lexcount/lexcount/bindings/go/v2 => ../gomodule\n"
+                f"module example.com/consumer\n\ngo 1.22\nrequire example.com/tocolo/bindings/go/v2 v{version}\nreplace example.com/tocolo/bindings/go/v2 => ../gomodule\n"
             )
             shutil.copy(BRIDGES / "go.go", app / "main.go")
             execute(
@@ -493,13 +500,13 @@ def run(cache):
         def ruby():
             src = directory / "ruby-source"
             shutil.copytree(ROOT / "bindings/ruby", src)
-            package = directory / "lexcount.gem"
-            execute(["gem", "build", "lexcount.gemspec", "-o", package], src, env)
+            package = directory / "tocolo.gem"
+            execute(["gem", "build", "tocolo.gemspec", "-o", package], src, env)
             custom = dict(
                 env,
                 GEM_HOME=str(directory / "gems"),
                 GEM_PATH=str(directory / "gems"),
-                LEXCOUNT_LIBRARY=str(native),
+                TOCOLO_LIBRARY=str(native),
             )
             # Make the pinned dependency available to the offline resolver.
             # Install only the candidate gem so missing dependency metadata fails.
@@ -529,7 +536,7 @@ def run(cache):
                 [
                     "ruby",
                     "-e",
-                    'require "lexcount"; deps = Gem.loaded_specs.fetch("lexcount").runtime_dependencies; '
+                    'require "tocolo"; deps = Gem.loaded_specs.fetch("tocolo").runtime_dependencies; '
                     'abort "undeclared fiddle" unless deps.any? { |d| d.name == "fiddle" }',
                 ],
                 directory,
@@ -553,7 +560,7 @@ def run(cache):
         def swift():
             src = directory / "swift"
             shutil.copytree(ROOT / "bindings/swift/Sources", src)
-            shim = src / "CLexcount"
+            shim = src / "CTocolo"
             dyn = "dylib" if sys.platform == "darwin" else "so"
             execute(
                 [
@@ -562,13 +569,13 @@ def run(cache):
                     "-emit-module",
                     "-emit-library",
                     "-module-name",
-                    "Lexcount",
+                    "Tocolo",
                     "-I",
                     shim,
-                    src / "Lexcount/Lexcount.swift",
+                    src / "Tocolo/Tocolo.swift",
                     *link[:2],
                     "-o",
-                    directory / ("libLexcountSwift." + dyn),
+                    directory / ("libTocoloSwift." + dyn),
                 ],
                 directory,
                 env,
@@ -582,7 +589,7 @@ def run(cache):
                 [
                     "-L",
                     directory,
-                    "-lLexcountSwift",
+                    "-lTocoloSwift",
                     *link[:2],
                     "-Xlinker",
                     "-rpath",

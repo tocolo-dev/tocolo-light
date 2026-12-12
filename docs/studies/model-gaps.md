@@ -6,7 +6,7 @@ Reviewed December 11, 2026 against the [model inventory](../models.md), [Artific
 
 The 13 December entries visible on Artificial Analysis at review time fall into three groups. Each model counts once regardless of effort setting, provider or gateway spelling.
 
-| Evidence available in Lexcount | Models |
+| Evidence available in Tocolo | Models |
 | --- | --- |
 | Exact raw text with the installed checkpoint artifact | Amazon Ergo, Qwen4 35B A3B, Nanbeige4.3-3B, Ling 3.2 Flash, MiniCPM5-15B-A2.5B, Solar Mini 4.5 |
 | Estimate only | GPT-6.3 Astra, MiniMax M4, GLM-5.4 |
@@ -58,7 +58,7 @@ The four OpenEmbed revisions publish identical tokenizer bytes. Each normalizes 
 
 Each of the 29 new catalog entries matched Hugging Face Tokenizers 0.22.2 on 249 [verification strings](../../scripts/verification/oracles.py) with seed 612455. The 7,221 pairs cover 21 distinct tokenizer files. Disable padding, truncation and automatic special tokens for raw comparisons. The [checkpoint tests](../../tests/counts.rs) also check literal markers, blank lines and input limits. File sharing across repositories reduces download size but cannot establish shared processed input limits.
 
-The OpenEmbed normalizer uses the regex `\n$` before NFC. Python Tokenizers 0.22.2 treats `$` as a line end. The optional Rust reference with fancy-regex treats it as the end of the input. On the [mixed CRLF and blank-line fixture](../../tests/counts.rs), the same unmodified tokenizer file produces 30 and 31 tokens respectively. Lexcount follows the Python result. The [Rust comparison](../../src/backends/hf_bpe.rs) checks both counts explicitly.
+The OpenEmbed normalizer uses the regex `\n$` before NFC. Python Tokenizers 0.22.2 treats `$` as a line end. The optional Rust reference with fancy-regex treats it as the end of the input. On the [mixed CRLF and blank-line fixture](../../tests/counts.rs), the same unmodified tokenizer file produces 30 and 31 tokens respectively. Tocolo follows the Python result. The [Rust comparison](../../src/backends/hf_bpe.rs) checks both counts explicitly.
 
 ### OpenEmbed processor
 

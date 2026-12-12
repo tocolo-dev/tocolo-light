@@ -1,8 +1,8 @@
-use lexcount::{Counter, Options, Usage};
+use tocolo::{Counter, Options, Usage};
 
 #[test]
 fn compressed_audio_probing_resampling_and_video() {
-    use lexcount::{AudioDirection, Detail};
+    use tocolo::{AudioDirection, Detail};
 
     // Synthetic 1-second 16kHz mono FLAC STREAMINFO header.
     let mut flac = Vec::new();
@@ -37,7 +37,7 @@ fn compressed_audio_probing_resampling_and_video() {
         .audio_resampled(48_000, 48_000, AudioDirection::Input, true)
         .unwrap();
     assert_eq!(resampled.tokens, 13);
-    assert_eq!(resampled.quality, lexcount::Quality::Estimate);
+    assert_eq!(resampled.quality, tocolo::Quality::Estimate);
     assert!(resampled.method.ends_with("+resampled"));
 
     // Synthetic OGG/Opus with 48,000 granule samples (1.0s at 48kHz) and pre_skip = 0.
@@ -85,7 +85,7 @@ fn compressed_audio_probing_resampling_and_video() {
 
 #[test]
 fn catalog_multimodal_rules_and_tiered_bundled_pricing() {
-    use lexcount::Detail;
+    use tocolo::Detail;
 
     // Newly wired catalog vision rules.
     let gem = Counter::new("gemini-2.5-pro", Options::default()).unwrap();
@@ -259,7 +259,7 @@ fn catalog_multimodal_rules_and_tiered_bundled_pricing() {
         ("tencent/Hy4", 1_048_576),
         ("tinker/thinkingmachines/Inkling-2-Mini", 1_048_576),
     ] {
-        let m = lexcount::model(id).unwrap_or_else(|| panic!("missing model {id}"));
+        let m = tocolo::model(id).unwrap_or_else(|| panic!("missing model {id}"));
         assert_eq!(
             m.limits.and_then(|l| l.context_window),
             Some(expected_ctx),
@@ -267,11 +267,11 @@ fn catalog_multimodal_rules_and_tiered_bundled_pricing() {
         );
     }
     assert_eq!(
-        lexcount::model("liquid/lfm3-1.7b").unwrap().id,
+        tocolo::model("liquid/lfm3-1.7b").unwrap().id,
         "LiquidAI/LFM3-1.7B"
     );
     assert_eq!(
-        lexcount::model("ibm/granite-4.2-8b").unwrap().id,
+        tocolo::model("ibm/granite-4.2-8b").unwrap().id,
         "ibm-granite/granite-4.2-8b"
     );
     let ember = Counter::new("meta/muse-ember", Options::default()).unwrap();
@@ -304,7 +304,7 @@ fn catalog_multimodal_rules_and_tiered_bundled_pricing() {
 
 #[test]
 fn qwen_vision_smart_resize_grid_ties_to_even_and_aspect_ratio() {
-    use lexcount::Detail;
+    use tocolo::Detail;
 
     let qwen3_vl = Counter::new("qwen3-vl-30b-a3b", Options::default()).unwrap();
     assert_eq!(qwen3_vl.image(448, 448, Detail::Auto).unwrap().tokens, 198);
@@ -319,22 +319,22 @@ fn qwen_vision_smart_resize_grid_ties_to_even_and_aspect_ratio() {
     assert!(qwen3_vl.image(2000, 10, Detail::Auto).is_ok());
     assert!(matches!(
         qwen3_vl.image(2001, 10, Detail::Auto),
-        Err(lexcount::Error::Invalid(_))
+        Err(tocolo::Error::Invalid(_))
     ));
 }
 
 #[test]
 fn vision_processors_manifest_covers_all_rules_and_golden_cases() {
-    let specs = lexcount::vision_specs();
+    let specs = tocolo::vision_specs();
     assert_eq!(
         specs.len(),
         34,
         "expected all 34 Vision variants in data/vision_processors.json"
     );
     // Every model declaring a vision rule in data/models.json must resolve to a pinned VisionSpec.
-    for m in lexcount::models() {
+    for m in tocolo::models() {
         if let Some(rule) = m.vision {
-            let spec = lexcount::vision_spec(rule);
+            let spec = tocolo::vision_spec(rule);
             assert!(
                 !spec.reference_source.is_empty(),
                 "empty reference_source for {rule:?}"
@@ -373,7 +373,7 @@ fn vision_processors_manifest_covers_all_rules_and_golden_cases() {
 
 #[test]
 fn audio_and_text_counts_report_accurate_machine_readable_units() {
-    use lexcount::{AudioDirection, CountUnit};
+    use tocolo::{AudioDirection, CountUnit};
 
     let gpt = Counter::new("gpt-4o", Options::default()).unwrap();
     assert_eq!(gpt.text("hello world").unwrap().unit, CountUnit::Tokens);
@@ -427,7 +427,7 @@ fn audio_and_text_counts_report_accurate_machine_readable_units() {
     );
 
     // Every model with audio rules reports matching units in Model::capabilities().
-    for m in lexcount::models() {
+    for m in tocolo::models() {
         let caps = m.capabilities();
         match (&m.audio, &caps.audio) {
             (Some(rules), Some(ac)) => {
@@ -448,8 +448,8 @@ fn audio_and_text_counts_report_accurate_machine_readable_units() {
 
 #[test]
 fn wave1_and_wave2_ogg_eos_granule_and_multipage_pdf_regressions() {
-    use lexcount::AudioDirection;
     use lopdf::dictionary;
+    use tocolo::AudioDirection;
 
     // 1. Wave 1 B2: Ogg Opus whose trailing EOS page carries granule_position = 0
     //    must preserve the prior max granule duration (5.0s) instead of collapsing to 0s.
@@ -573,7 +573,7 @@ fn pdf_text_spacing_does_not_depend_on_numeric_spelling() {
 
 #[test]
 fn nova_video_follows_duration_instead_of_standalone_image_billing() {
-    use lexcount::{Detail, Error, Quality, VideoRule};
+    use tocolo::{Detail, Error, Quality, VideoRule};
     let make = |id| Counter::new(id, Options::default()).unwrap();
     let video = |c: &Counter, ms| c.video(ms, None, None, None, Detail::Auto);
     for id in [
@@ -633,7 +633,7 @@ fn nova_video_follows_duration_instead_of_standalone_image_billing() {
 
 #[test]
 fn embedding_processors_keep_vision_and_text_budgets_distinct() {
-    use lexcount::{CountUnit, Detail, Quality};
+    use tocolo::{CountUnit, Detail, Quality};
     let counter = |id| Counter::new(id, Options::default()).unwrap();
     let gemini = counter("gemini-embedding-2");
     let clip = |ms, fps| gemini.video(ms, fps, None, None, Detail::Auto);
@@ -710,7 +710,7 @@ fn embedding_processors_keep_vision_and_text_budgets_distinct() {
 
 #[test]
 fn visual_processors_merge_frames_and_respect_sampling_defaults() {
-    use lexcount::Detail;
+    use tocolo::Detail;
     let run = |id, ms, fps, side| {
         Counter::new(id, Options::default())
             .unwrap()
@@ -760,7 +760,7 @@ fn short_embedding_limits_reserve_special_positions_and_report_overflow() {
 
 #[test]
 fn nano_omni_centers_audio_and_uses_a_separate_temporal_grid() {
-    use lexcount::{AudioDirection, CountUnit, Detail, Quality};
+    use tocolo::{AudioDirection, CountUnit, Detail, Quality};
     let c = Counter::new(
         "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
         Options::default(),
@@ -791,7 +791,7 @@ fn nano_omni_centers_audio_and_uses_a_separate_temporal_grid() {
 
 #[test]
 fn glm_stills_enlarge_the_short_side_before_grid_rounding() {
-    use lexcount::Detail;
+    use tocolo::Detail;
     for id in ["glm-4.5v", "glm-4.6v", "glm-4.6v-flash"] {
         let c = Counter::new(id, Options::default()).unwrap();
         for (w, h, n) in [(1, 1, 11), (27, 270, 12), (270, 27, 12), (28, 280, 12)] {
@@ -815,8 +815,8 @@ fn glm_stills_enlarge_the_short_side_before_grid_rounding() {
 ))]
 #[test]
 fn explicit_inputs_must_resolve_to_regular_files() {
-    use lexcount::{AudioDirection, CustomFormat, Detail, Error};
     use std::{fs::File, io::ErrorKind, os::unix::fs::symlink, path::Path};
+    use tocolo::{AudioDirection, CustomFormat, Detail, Error};
 
     fn rejected<T>(result: Result<T, Error>) {
         assert!(matches!(result, Err(Error::Io(err)) if err.kind() == ErrorKind::InvalidInput));
@@ -828,6 +828,7 @@ fn explicit_inputs_must_resolve_to_regular_files() {
     let audio = Counter::new("Qwen/Qwen3-ASR-1.7B-hf", Options::default()).unwrap();
     rejected(image.image_file(device, Detail::Low));
     rejected(pdf.pdf_file(device));
+    rejected(tocolo::PriceSheet::from_file(device));
     rejected(audio.audio_file(device, AudioDirection::Input, false));
     rejected(audio.wav_file(device, AudioDirection::Input));
     rejected(image.estimate_file_sampled(device, Default::default()));

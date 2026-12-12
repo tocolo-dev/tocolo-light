@@ -20,11 +20,11 @@ def check_managed(path, release):
     """Check only local producer outputs. Downloaded files are compared by hash."""
     with zipfile.ZipFile(path) as archive:
         if path.suffix == ".nupkg":
-            package = ET.fromstring(archive.read("Lexcount.nuspec"))
+            package = ET.fromstring(archive.read("Tocolo.nuspec"))
             require(
-                package.findtext("{*}metadata/{*}id") == "Lexcount"
+                package.findtext("{*}metadata/{*}id") == "Tocolo"
                 and package.findtext("{*}metadata/{*}version") == release
-                and "lib/net10.0/Lexcount.Managed.dll" in archive.namelist(),
+                and "lib/net10.0/Tocolo.Managed.dll" in archive.namelist(),
                 "NuGet package identity mismatch",
             )
             return
@@ -33,10 +33,10 @@ def check_managed(path, release):
         require(
             f"Implementation-Version: {release}" in manifest, "JAR version mismatch"
         )
-        jna = path.name.startswith("lexcount-jna-")
+        jna = path.name.startswith("tocolo-jna-")
         sources = path.name.endswith("-sources.jar")
         suffix = ".java" if sources else ".class"
-        native = archive.read("io/lexcount/Native" + suffix)
+        native = archive.read("io/tocolo/Native" + suffix)
         if sources:
             marker = b"com.sun.jna" if jna else b"java.lang.foreign"
         else:
@@ -56,11 +56,11 @@ def check_managed(path, release):
 
 def receipt(directory, release, commit, *, inspect=True):
     """Check embedded package identities as well as filenames. Extract nothing to disk."""
-    crate = f"lexcount-{release}"
-    wasm = ("lexcount-wasm", "lexcount-wasm-slim")
+    crate = f"tocolo-{release}"
+    wasm = ("tocolo-wasm", "tocolo-wasm-slim")
     expected = {crate + ".crate", *(f"{pkg}-{release}.tgz" for pkg in wasm)}
-    expected.add(f"Lexcount.{release}.nupkg")
-    for artifact in ("lexcount", "lexcount-jna"):
+    expected.add(f"Tocolo.{release}.nupkg")
+    for artifact in ("tocolo", "tocolo-jna"):
         expected.update(
             (f"{artifact}-{release}.jar", f"{artifact}-{release}-sources.jar")
         )
@@ -68,7 +68,7 @@ def receipt(directory, release, commit, *, inspect=True):
         p.name: p
         for p in directory.iterdir()
         if p.suffix in {".crate", ".jar", ".nupkg"}
-        or (p.suffix == ".tgz" and not p.name.startswith("lexcount-native-"))
+        or (p.suffix == ".tgz" and not p.name.startswith("tocolo-native-"))
     }
     require(
         archives.keys() == expected,
@@ -90,7 +90,7 @@ def receipt(directory, release, commit, *, inspect=True):
                 ]
                 vcs = json.load(archive.extractfile(f"{crate}/.cargo_vcs_info.json"))
                 require(vcs["git"] == {"sha1": commit}, f"stale or dirty crate: {name}")
-                expected_name = "lexcount"
+                expected_name = "tocolo"
             else:
                 package = json.load(archive.extractfile("package/package.json"))
                 expected_name = name.removesuffix(f"-{release}.tgz")
@@ -107,7 +107,7 @@ def verify(directory, release, commit, tested, rebuilt=None):
     current = receipt(directory, release, commit, inspect=False)
     require(current == tested, "portable archives differ from tested build")
     if rebuilt:
-        name = f"lexcount-{release}.crate"
+        name = f"tocolo-{release}.crate"
         require(sha(rebuilt / name) == tested["sha256"][name], "rebuilt crate differs")
 
 
@@ -130,12 +130,12 @@ def authorize(request, tested):
     release = tested["version"]
     require(
         request["operation"] == "publish"
-        and request["name"] == "lexcount"
+        and request["name"] == "tocolo"
         and request["vers"] == release
-        and request["cksum"] == tested["sha256"][f"lexcount-{release}.crate"],
+        and request["cksum"] == tested["sha256"][f"tocolo-{release}.crate"],
         "refusing to publish an untested crate",
     )
-    token = os.environ["LEXCOUNT_PUBLISH_TOKEN"]
+    token = os.environ["TOCOLO_PUBLISH_TOKEN"]
     require(token, "missing crates.io token")
     return token
 
@@ -146,7 +146,7 @@ def cargo_plugin():
     print('{"v":[1]}', flush=True)
     for line in sys.stdin:
         try:
-            tested = json.loads(os.environ["LEXCOUNT_PORTABLE_RECEIPT"])
+            tested = json.loads(os.environ["TOCOLO_PORTABLE_RECEIPT"])
             token = authorize(json.loads(line), tested)
         except (AssertionError, KeyError, ValueError, TypeError):
             print(
@@ -175,7 +175,7 @@ def main():
         require(not args.rebuilt, "use --rebuilt with --verify")
         print(json.dumps(receipt(args.record, release, revision()), sort_keys=True))
     else:
-        tested = json.loads(os.environ["LEXCOUNT_PORTABLE_RECEIPT"])
+        tested = json.loads(os.environ["TOCOLO_PORTABLE_RECEIPT"])
         verify(args.verify, release, revision(), tested, args.rebuilt)
         print(f"Verified crate, WASM, JVM and NuGet archives for {release}")
 

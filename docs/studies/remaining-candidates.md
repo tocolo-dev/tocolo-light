@@ -23,7 +23,7 @@ The public terminal benchmark records a requested model of `grok-4.6` and a retu
 
 For the gateway, the replay uses complete recorded JSON responses with one visible assistant message. On direct xAI Chat Completions it verifies that the total equals input, visible completion and reasoning combined. On the multi-agent Responses route, it subtracts the reported reasoning component from output usage and excludes search and tool-call responses. Model-generated text can use different token boundaries from re-encoding the final string. An output match gives weaker evidence about an input tokenizer than paired input counts. [Gateway examples](https://developers.cloudflare.com/ai/models/xai/grok-4.7/) · [Replay code](../../scripts/eval/score_remaining_candidates.py)
 
-Build the release library, set `LEXCOUNT_LIBRARY`, and provision the candidates in the report’s `candidate_models` object with the existing tokenizer installer. The replay uses the Python evaluation environment from the Grok word comparison. The fetch flag downloads public archives, and a populated source directory supports offline replay.
+Build the release library, set `TOCOLO_LIBRARY`, and provision the candidates in the report’s `candidate_models` object with the existing tokenizer installer. The replay uses the Python evaluation environment from the Grok word comparison. The fetch flag downloads public archives, and a populated source directory supports offline replay.
 
 ```sh
 python scripts/eval/score_remaining_candidates.py --cache ./tokenizers --sources ./sources --fetch --output ./remaining-candidate-results.json
@@ -67,7 +67,7 @@ For Grok 4.20 Multi-Agent, all candidates counted three tokens in the ReqLLM gre
 
 Venice’s separate Grok 4.20 Multi-Agent fixture used the same three-token user greeting with its system prompt enabled. Venice reported 14,191 input tokens including 10,432 cached tokens. After subtracting reasoning, the reported output was 41 tokens. The 46 candidate tokenizers counted 28–33 in the visible reply. The two gateways’ totals therefore provide no defensible fixed overhead for this greeting across deployments. [Venice fixture](https://github.com/agentjido/req_llm/blob/d1acc6d278ac2fe20ab01dc9226efdc5513f0d3f/test/support/fixtures/venice/grok_4_20_multi_agent/basic.json)
 
-For an offline replay, install the tokenizer artifacts for the candidate IDs listed in the report, build the release library and set `LEXCOUNT_LIBRARY`. Clone ReqLLM with the pinned commit available. Use `--fetch` once to provision the other public recordings.
+For an offline replay, install the tokenizer artifacts for the candidate IDs listed in the report, build the release library and set `TOCOLO_LIBRARY`. Clone ReqLLM with the pinned commit available. Use `--fetch` once to provision the other public recordings.
 
 ```sh
 git clone https://github.com/agentjido/req_llm ./req_llm

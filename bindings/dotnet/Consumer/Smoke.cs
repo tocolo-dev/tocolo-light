@@ -1,7 +1,7 @@
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
-using Lexcount;
+using Tocolo;
 
 internal static class Smoke
 {
@@ -70,10 +70,10 @@ internal static class Smoke
         Check(JsonElement.DeepEquals(image, counter.Count(JsonSerializer.Serialize(new { op = "image_file", path }))));
         Parallel.For(0, 100, i => Check(counter.TextTokens("hello world") == 2));
 
-        Throws<LexcountException>(() => counter.Count("malformed"));
-        Throws<LexcountException>(() => counter.TextTokensUtf8([0xff]));
-        Throws<LexcountException>(() => new Counter("unknown-model").Dispose());
-        Throws<LexcountException>(() => new Counter("gpt-4o-2099-01-01", exactText: true).Dispose());
+        Throws<TocoloException>(() => counter.Count("malformed"));
+        Throws<TocoloException>(() => counter.TextTokensUtf8([0xff]));
+        Throws<TocoloException>(() => new Counter("unknown-model").Dispose());
+        Throws<TocoloException>(() => new Counter("gpt-4o-2099-01-01", exactText: true).Dispose());
         using (var fallback = new Counter("gpt-4o-2099-01-01"))
             Check(fallback.Info.Quality == "estimate");
         Throws<ArgumentException>(() => new Counter("gpt-4o\0extra").Dispose());
@@ -109,10 +109,10 @@ internal static class Smoke
 
         const string id = "Qwen/Qwen3-8B";
         string sha = Catalog.Artifacts().GetProperty(id).GetProperty("sha256").GetString()!;
-        Throws<LexcountException>(() => Counter.FromArtifact(id, [1, 2, 3]).Dispose());
-        Throws<LexcountException>(() => new Counter(id, scratch, exactText: true).Dispose());
+        Throws<TocoloException>(() => Counter.FromArtifact(id, [1, 2, 3]).Dispose());
+        Throws<TocoloException>(() => new Counter(id, scratch, exactText: true).Dispose());
         File.WriteAllBytes(Path.Combine(scratch, sha), [1, 2, 3]);
-        Throws<LexcountException>(() => new Counter(id, scratch).Dispose());
+        Throws<TocoloException>(() => new Counter(id, scratch).Dispose());
         if (cache.Length == 0) return;
         byte[] bytes = File.ReadAllBytes(Path.Combine(cache, sha));
         using var pinned = Counter.FromArtifact(id, bytes, exactText: true);
@@ -121,6 +121,6 @@ internal static class Smoke
         Check(pinned.Info.Method.EndsWith(sha, StringComparison.Ordinal));
         Check(pinned.TextTokens("你好") == provisioned.TextTokens("你好"));
         bytes[0] ^= 1;
-        Throws<LexcountException>(() => Counter.FromArtifact(id, bytes).Dispose());
+        Throws<TocoloException>(() => Counter.FromArtifact(id, bytes).Dispose());
     }
 }

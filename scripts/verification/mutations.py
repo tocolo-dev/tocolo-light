@@ -46,7 +46,7 @@ MUTATIONS = [
 
 def run(out, kani_env):
     results = {}
-    with tempfile.TemporaryDirectory(prefix="lexcount-mutations-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="tocolo-mutations-") as tmp:
         clone = Path(tmp)
         # Include the actual working-tree changes, even before their first commit.
         paths = (

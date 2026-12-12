@@ -10,7 +10,7 @@ import random
 from pathlib import Path
 from time import perf_counter
 
-from lexcount import Counter
+from tocolo import Counter
 
 ROOT = Path(__file__).resolve().parents[2]
 MODELS = {

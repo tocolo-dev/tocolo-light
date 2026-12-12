@@ -2355,7 +2355,7 @@ mod tests {
     fn native_hf_bpe_compares_tokenizers_crate_on_all_qualifying_repos() {
         const MULTILINE: &str =
             "I'll don't we've they're 1234567890 !@#$%^&*()\r\n\n\n   trailing   ";
-        let cache = std::env::var("LEXCOUNT_TEST_CACHE").unwrap();
+        let cache = std::env::var("TOCOLO_TEST_CACHE").unwrap();
         let corpus = [
             "",
             " ",

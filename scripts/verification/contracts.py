@@ -11,7 +11,7 @@ import tempfile
 from unittest.mock import patch
 
 import tiktoken
-from lexcount import Counter, CounterPool, model_info, models
+from tocolo import Counter, CounterPool, model_info, models
 from tokenizers import Tokenizer
 from common import (
     FIXTURES,

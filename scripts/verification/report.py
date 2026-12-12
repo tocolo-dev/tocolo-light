@@ -157,9 +157,9 @@ def check_release(run, evidence):
             )
     consumers = {
         "wheel",
-        "lexcount-native",
-        "lexcount-wasm",
-        "lexcount-wasm-slim",
+        "tocolo-native",
+        "tocolo-wasm",
+        "tocolo-wasm-slim",
         "ruby",
         "c",
         "cpp",
@@ -180,8 +180,8 @@ def check_release(run, evidence):
         )
     if "browser" in evidence:
         for variant, name in [
-            ("full", "lexcount-wasm"),
-            ("slim", "lexcount-wasm-slim"),
+            ("full", "tocolo-wasm"),
+            ("slim", "tocolo-wasm-slim"),
         ]:
             row = evidence["browser"][variant]
             require(
@@ -436,7 +436,7 @@ def export_run(path, destination):
         if isinstance(value, str):
             value = value.replace(str(Path.home()), "<home>")
             return re.sub(
-                r"(?:/private)?/var/folders/[^/]+/[^/]+/T/lexcount-consumer-[^/]+",
+                r"(?:/private)?/var/folders/[^/]+/[^/]+/T/tocolo-consumer-[^/]+",
                 "<consumer>",
                 value,
             )

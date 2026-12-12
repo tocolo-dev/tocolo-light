@@ -2,14 +2,14 @@ mod cache_cli;
 mod dir_cli;
 mod file_input;
 use clap::{Parser, Subcommand, ValueEnum};
-use lexcount::{
-    AudioDirection, ChunkBoundary, ChunkOptions, Counter, Detail, Options, PriceSheet, Request,
-    TrimOptions, TrimStrategy, Usage, models,
-};
 use serde_json::Value;
 use std::{
     io::{self, Read},
     path::{Path, PathBuf},
+};
+use tocolo::{
+    AudioDirection, ChunkBoundary, ChunkOptions, Counter, Detail, Options, PriceSheet, Request,
+    TrimOptions, TrimStrategy, Usage, models,
 };
 
 #[derive(Clone, Copy, Debug, Default, ValueEnum)]
@@ -40,7 +40,7 @@ enum CliSpecialTokens {
     AllowAll,
 }
 
-impl From<CliSpecialTokens> for lexcount::SpecialTokens {
+impl From<CliSpecialTokens> for tocolo::SpecialTokens {
     fn from(value: CliSpecialTokens) -> Self {
         match value {
             CliSpecialTokens::Default => Self::Default,
@@ -104,7 +104,7 @@ impl From<CliAudioDirection> for AudioDirection {
 #[derive(Parser)]
 #[command(version, about)]
 struct Cli {
-    /// Directory containing verified SHA-256 tokenizer artifacts (or set LEXCOUNT_CACHE; defaults to OS cache dir).
+    /// Directory containing verified SHA-256 tokenizer artifacts (or set TOCOLO_CACHE; defaults to OS cache dir).
     #[arg(long, global = true)]
     cache: Option<PathBuf>,
     /// Require an exact tokenizer rather than falling back to an estimate.
@@ -123,7 +123,7 @@ enum Command {
     Models,
     /// Show resolved catalog metadata, limits, artifact info, and bundled pricing for one model.
     Info { model: String },
-    /// Inspect or provision an artifact in the cache directory (--cache, LEXCOUNT_CACHE, or OS default).
+    /// Inspect or provision an artifact in the cache directory (--cache, TOCOLO_CACHE, or OS default).
     Cache {
         #[command(subcommand)]
         action: cache_cli::CacheCommand,
@@ -143,7 +143,7 @@ enum Command {
         #[arg(long)]
         prior_tokens: Option<u64>,
     },
-    /// Count a canonical Lexcount structured request supplied as JSON on stdin or --file.
+    /// Count a canonical Tocolo structured request supplied as JSON on stdin or --file.
     Request {
         model: String,
         #[arg(long)]
@@ -160,13 +160,13 @@ enum Command {
         #[arg(long, conflicts_with = "raw")]
         table: bool,
     },
-    /// Count tokens across a directory recursively while respecting `.gitignore` and `.lexcountignore`.
+    /// Count tokens across a directory recursively while respecting `.gitignore`, `.lexcountignore` and `.tocoloignore`.
     CountDir {
         model: String,
         /// Directory to scan (defaults to current working directory).
         #[arg(default_value = ".")]
         dir: PathBuf,
-        /// Do not apply `.gitignore` or `.lexcountignore` rules.
+        /// Skip all directory ignore rules.
         #[arg(long)]
         no_ignore: bool,
         /// Include hidden files and directories (except `.git`).
@@ -202,7 +202,7 @@ enum Command {
         #[arg(long)]
         provisional_budget: bool,
     },
-    /// Trim a canonical Lexcount structured request on stdin or --file to fit within a token budget.
+    /// Trim a canonical Tocolo structured request on stdin or --file to fit within a token budget.
     TrimRequest {
         model: String,
         #[arg(long)]
@@ -474,45 +474,51 @@ enum Command {
 }
 
 fn default_cache_dir() -> Option<PathBuf> {
+    cache_root().map(|path| path.join("tocolo"))
+}
+
+// Reading a previously provisioned cache should still work after an upgrade.
+// Mutating cache commands always use Tocolo's directory unless explicitly set.
+fn existing_cache_dir() -> Option<PathBuf> {
+    let root = cache_root()?;
+    let current = root.join("tocolo");
+    if current.try_exists().ok()? {
+        return current.is_dir().then_some(current);
+    }
+    let legacy = root.join("lexcount");
+    legacy.is_dir().then_some(legacy)
+}
+
+fn cache_root() -> Option<PathBuf> {
     if let Some(xdg) = std::env::var_os("XDG_CACHE_HOME")
         && !xdg.is_empty()
     {
-        return Some(PathBuf::from(xdg).join("lexcount"));
+        return Some(PathBuf::from(xdg));
     }
     #[cfg(target_os = "macos")]
     if let Some(home) = std::env::var_os("HOME")
         && !home.is_empty()
     {
-        return Some(
-            PathBuf::from(home)
-                .join("Library")
-                .join("Caches")
-                .join("lexcount"),
-        );
+        return Some(PathBuf::from(home).join("Library").join("Caches"));
     }
     #[cfg(windows)]
     {
         if let Some(local) = std::env::var_os("LOCALAPPDATA")
             && !local.is_empty()
         {
-            return Some(PathBuf::from(local).join("lexcount"));
+            return Some(PathBuf::from(local));
         }
         if let Some(profile) = std::env::var_os("USERPROFILE")
             && !profile.is_empty()
         {
-            return Some(
-                PathBuf::from(profile)
-                    .join("AppData")
-                    .join("Local")
-                    .join("lexcount"),
-            );
+            return Some(PathBuf::from(profile).join("AppData").join("Local"));
         }
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     if let Some(home) = std::env::var_os("HOME")
         && !home.is_empty()
     {
-        return Some(PathBuf::from(home).join(".cache").join("lexcount"));
+        return Some(PathBuf::from(home).join(".cache"));
     }
     None
 }
@@ -544,7 +550,7 @@ fn read_json_input<T: serde::de::DeserializeOwned>(
 ) -> Result<T, Box<dyn std::error::Error>> {
     match file {
         Some(path) => Ok(serde_json::from_reader(io::BufReader::new(
-            std::fs::File::open(path)?,
+            file_input::input(&path)?,
         ))?),
         None => Ok(serde_json::from_reader(io::stdin().lock())?),
     }
@@ -553,7 +559,7 @@ fn read_json_input<T: serde::de::DeserializeOwned>(
 fn input_text_or_file(text: Option<String>, file: Option<PathBuf>) -> io::Result<String> {
     match (text, file) {
         (Some(t), _) => Ok(t),
-        (None, Some(path)) => std::fs::read_to_string(path),
+        (None, Some(path)) => io::read_to_string(file_input::input(&path)?),
         (None, None) => {
             let mut buf = String::new();
             io::stdin().read_to_string(&mut buf)?;
@@ -633,13 +639,13 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         .clone()
         .filter(|p| !p.as_os_str().is_empty())
         .or_else(|| {
-            std::env::var_os("LEXCOUNT_CACHE")
-                .filter(|v| !v.is_empty())
+            ["TOCOLO_CACHE", "LEXCOUNT_CACHE"]
+                .into_iter()
+                .filter_map(std::env::var_os)
+                .find(|v| !v.is_empty())
                 .map(PathBuf::from)
         });
-    let count_cache = explicit_cache
-        .clone()
-        .or_else(|| default_cache_dir().filter(|p| p.is_dir()));
+    let count_cache = explicit_cache.clone().or_else(existing_cache_dir);
     let prepare = |id: &str| {
         Counter::new(
             id,
@@ -652,16 +658,16 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let result = match cli.command {
         Command::Info { model } => {
             let (m, capabilities) =
-                lexcount::model_info(&model).ok_or(lexcount::Error::UnknownModel(model))?;
+                tocolo::model_info(&model).ok_or(tocolo::Error::UnknownModel(model))?;
             let mut val = serde_json::to_value(m)?;
             if let Some(obj) = val.as_object_mut() {
                 obj.insert("capabilities".into(), serde_json::to_value(capabilities)?);
                 if let Some(repo) = m.artifact.as_deref()
-                    && let Some(pin) = lexcount::artifact(repo)
+                    && let Some(pin) = tocolo::artifact(repo)
                 {
                     obj.insert("artifact_info".into(), serde_json::to_value(pin)?);
                 }
-                if let Some(rates) = lexcount::PriceSheet::bundled().models.get(&m.id) {
+                if let Some(rates) = tocolo::PriceSheet::bundled().models.get(&m.id) {
                     obj.insert("pricing".into(), serde_json::to_value(rates)?);
                 }
             }
@@ -773,7 +779,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     budget,
                     provisional_budget,
                     price_sheet: custom_sheet.as_ref(),
-                    sampled: sampled.then_some(lexcount::SampleOptions {
+                    sampled: sampled.then_some(tocolo::SampleOptions {
                         max_relative_error: max_error,
                         ..Default::default()
                     }),
@@ -819,11 +825,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             let budget = max_tokens
                 .or_else(|| counter.model().limits.and_then(|l| l.context_window))
                 .ok_or_else(|| {
-                    lexcount::Error::Invalid(
+                    tocolo::Error::Invalid(
                         "--max-tokens is required when model context_window is unknown".into(),
                     )
                 })?;
-            let req: lexcount::Request = read_json_input(file)?;
+            let req: tocolo::Request = read_json_input(file)?;
             serde_json::to_value(counter.trim_request(
                 &req,
                 TrimOptions {
@@ -877,10 +883,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 return Err("at least one model ID is required".into());
             }
             let content = input_text_or_file(text, file)?;
-            let rows = lexcount::compare_text(
+            let rows = tocolo::compare_text(
                 &counters,
                 &content,
-                lexcount::CompareOptions {
+                tocolo::CompareOptions {
                     output_tokens,
                     price_sheet: custom_sheet.as_ref(),
                     only_fitting,
@@ -972,7 +978,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             input_tokens,
             reserved_output,
         } => {
-            let info = lexcount::model(&model).ok_or(lexcount::Error::UnknownModel(model))?;
+            let info = tocolo::model(&model).ok_or(tocolo::Error::UnknownModel(model))?;
             serde_json::to_value(
                 info.limits
                     .unwrap_or_default()
@@ -1025,13 +1031,13 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 usage.batch = true;
             }
             if let Some(path) = currency_pricing {
-                let pricing: lexcount::CurrencyPricing = read_json_input(Some(path))?;
+                let pricing: tocolo::CurrencyPricing = read_json_input(Some(path))?;
                 serde_json::to_value(pricing.estimate(&model, &usage)?)?
             } else {
                 serde_json::to_value(
                     sheet
                         .as_ref()
-                        .unwrap_or_else(|| lexcount::PriceSheet::bundled())
+                        .unwrap_or_else(|| tocolo::PriceSheet::bundled())
                         .estimate(&model, &usage)?,
                 )?
             }
@@ -1039,7 +1045,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         Command::Cache { action } => {
             let cache_dir = explicit_cache
                 .or_else(default_cache_dir)
-                .ok_or("--cache DIRECTORY or LEXCOUNT_CACHE is required")?;
+                .ok_or("--cache DIRECTORY or TOCOLO_CACHE is required")?;
             let is_verify = matches!(action, cache_cli::CacheCommand::Verify);
             let val = cache_cli::run(action, &cache_dir)?;
             if is_verify {
@@ -1065,8 +1071,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         } => {
             let counter = prepare(&model)?;
             let input = input_text_or_file(text, file)?;
-            let special: lexcount::SpecialTokens = special.into();
-            let res = if special == lexcount::SpecialTokens::Default {
+            let special: tocolo::SpecialTokens = special.into();
+            let res = if special == tocolo::SpecialTokens::Default {
                 counter.text(&input)?
             } else {
                 counter.text_with_special(&input, special)?
@@ -1087,7 +1093,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             if max_strata == 0 {
                 return Err("--max-strata must be at least 1".into());
             }
-            let default_opts = lexcount::SampleOptions::default();
+            let default_opts = tocolo::SampleOptions::default();
             let effective_min = match min_strata {
                 Some(m) if m > max_strata => {
                     return Err(format!(
@@ -1098,7 +1104,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 Some(m) => m,
                 None => default_opts.min_strata.min(max_strata),
             };
-            let opts = lexcount::SampleOptions {
+            let opts = tocolo::SampleOptions {
                 max_relative_error: max_error,
                 window_bytes,
                 min_strata: effective_min,
@@ -1242,33 +1248,33 @@ fn has_anthropic_specific_markers(value: &Value) -> bool {
 
 // Validate before converting to a canonical Request, which has no model
 // field. This also covers direct text/token-ID embedding rows in batch files.
-fn validate_payload_model(counter: &Counter, value: &Value) -> Result<(), lexcount::Error> {
+fn validate_payload_model(counter: &Counter, value: &Value) -> Result<(), tocolo::Error> {
     let Some(model) = value.get("model").filter(|model| !model.is_null()) else {
         return Ok(());
     };
     let mut id = model
         .as_str()
-        .ok_or_else(|| lexcount::Error::Invalid("request model must be a string".into()))?;
+        .ok_or_else(|| tocolo::Error::Invalid("request model must be a string".into()))?;
     if counter.model().provider == "google" {
         id = id.strip_prefix("models/").unwrap_or(id);
     }
-    if id != counter.model().id && lexcount::model(id).is_none_or(|m| m.id != counter.model().id) {
-        return Err(lexcount::Error::Invalid(
+    if id != counter.model().id && tocolo::model(id).is_none_or(|m| m.id != counter.model().id) {
+        return Err(tocolo::Error::Invalid(
             "request model differs from counter".into(),
         ));
     }
     Ok(())
 }
 
-fn is_gemini_embedding(counter: &Counter, value: &Value) -> Result<bool, lexcount::Error> {
+fn is_gemini_embedding(counter: &Counter, value: &Value) -> Result<bool, tocolo::Error> {
     let singular = value.get("content").is_some();
     if singular && (counter.model().task != "embedding" || counter.model().provider != "google") {
-        return Err(lexcount::Error::Invalid(
+        return Err(tocolo::Error::Invalid(
             "embedContent requires a Google embedding model".into(),
         ));
     }
     if counter.model().task == "embedding" && value.get("contents").is_some() {
-        return Err(lexcount::Error::Invalid(
+        return Err(tocolo::Error::Invalid(
             "use singular content for Gemini embedding inputs".into(),
         ));
     }
@@ -1276,41 +1282,41 @@ fn is_gemini_embedding(counter: &Counter, value: &Value) -> Result<bool, lexcoun
 }
 
 /// Convert canonical, OpenAI Chat, OpenAI Responses, Anthropic Messages, or Gemini JSON into a
-/// canonical [`Request`] using the exact provider adapters so `lexcount profile` preserves all
+/// canonical [`Request`] using the exact provider adapters so `tocolo profile` preserves all
 /// multimodal inputs, tools, thinking blocks, and schemas.
-fn parse_profile_request(counter: &Counter, value: &Value) -> Result<Request, lexcount::Error> {
+fn parse_profile_request(counter: &Counter, value: &Value) -> Result<Request, tocolo::Error> {
     use serde::Deserialize as _;
     validate_payload_model(counter, value)?;
     if is_gemini_embedding(counter, value)? || value.get("contents").is_some() {
-        let req = lexcount::GeminiRequest::deserialize(value)
-            .map_err(|e| lexcount::Error::Invalid(e.to_string()))?;
+        let req = tocolo::GeminiRequest::deserialize(value)
+            .map_err(|e| tocolo::Error::Invalid(e.to_string()))?;
         return req.to_canonical();
     }
     if counter.model().task == "embedding" {
         if let Some(input) = value.get("input") {
             validate_embedding_fields(value)?;
             let text = input.as_str().ok_or_else(|| {
-                lexcount::Error::Invalid(
+                tocolo::Error::Invalid(
                     "profile accepts one embedding string; use batch-jsonl for arrays or token IDs"
                         .into(),
                 )
             })?;
             return Ok(Request {
-                messages: vec![lexcount::Message::text(lexcount::Role::User, text)],
+                messages: vec![tocolo::Message::text(tocolo::Role::User, text)],
                 ..Default::default()
             });
         }
-        return Request::deserialize(value).map_err(|e| lexcount::Error::Invalid(e.to_string()));
+        return Request::deserialize(value).map_err(|e| tocolo::Error::Invalid(e.to_string()));
     }
     if value.get("input").is_some() && value.get("messages").is_none() {
-        let req: lexcount::ResponsesRequest = serde_json::from_value(value.clone())
-            .map_err(|e| lexcount::Error::Invalid(e.to_string()))?;
+        let req: tocolo::ResponsesRequest = serde_json::from_value(value.clone())
+            .map_err(|e| tocolo::Error::Invalid(e.to_string()))?;
         return req.to_canonical();
     }
     let anth_markers = has_anthropic_specific_markers(value);
     if anth_markers && !is_canonical_request_shape(value) {
-        let req: lexcount::AnthropicMessages = serde_json::from_value(value.clone())
-            .map_err(|e| lexcount::Error::Invalid(e.to_string()))?;
+        let req: tocolo::AnthropicMessages = serde_json::from_value(value.clone())
+            .map_err(|e| tocolo::Error::Invalid(e.to_string()))?;
         return req.to_canonical();
     }
     if !anth_markers
@@ -1321,34 +1327,33 @@ fn parse_profile_request(counter: &Counter, value: &Value) -> Result<Request, le
     }
     if value.get("system").is_some()
         && !has_openai_chat_markers(value)
-        && let Ok(req) = serde_json::from_value::<lexcount::AnthropicMessages>(value.clone())
+        && let Ok(req) = serde_json::from_value::<tocolo::AnthropicMessages>(value.clone())
     {
         return req.to_canonical();
     }
     if value.get("messages").is_some() {
         if has_openai_chat_markers(value) {
-            let req: lexcount::ChatRequest = serde_json::from_value(value.clone())
-                .map_err(|e| lexcount::Error::Invalid(e.to_string()))?;
+            let req: tocolo::ChatRequest = serde_json::from_value(value.clone())
+                .map_err(|e| tocolo::Error::Invalid(e.to_string()))?;
             return req.to_canonical();
         }
-        match serde_json::from_value::<lexcount::ChatRequest>(value.clone()) {
+        match serde_json::from_value::<tocolo::ChatRequest>(value.clone()) {
             Ok(req) => return req.to_canonical(),
             Err(chat_err) => {
-                if let Ok(req) =
-                    serde_json::from_value::<lexcount::AnthropicMessages>(value.clone())
+                if let Ok(req) = serde_json::from_value::<tocolo::AnthropicMessages>(value.clone())
                 {
                     return req.to_canonical();
                 }
-                return Err(lexcount::Error::Invalid(chat_err.to_string()));
+                return Err(tocolo::Error::Invalid(chat_err.to_string()));
             }
         }
     }
-    Err(lexcount::Error::Invalid(
+    Err(tocolo::Error::Invalid(
         "unrecognized request payload for profile (expected canonical Request, OpenAI Chat, OpenAI Responses, Anthropic Messages, or Gemini JSON)".into(),
     ))
 }
 
-fn validate_embedding_fields(value: &Value) -> Result<(), lexcount::Error> {
+fn validate_embedding_fields(value: &Value) -> Result<(), tocolo::Error> {
     if let Some(key) = value.as_object().and_then(|object| {
         object.keys().find(|key| {
             !matches!(
@@ -1357,16 +1362,16 @@ fn validate_embedding_fields(value: &Value) -> Result<(), lexcount::Error> {
             )
         })
     }) {
-        return Err(lexcount::Error::Unsupported(format!(
+        return Err(tocolo::Error::Unsupported(format!(
             "unsupported embedding input field {key:?}"
         )));
     }
     Ok(())
 }
 
-fn count_embedding_input(counter: &Counter, input: &Value) -> Result<u64, lexcount::Error> {
+fn count_embedding_input(counter: &Counter, input: &Value) -> Result<u64, tocolo::Error> {
     let invalid = || {
-        lexcount::Error::Invalid(
+        tocolo::Error::Invalid(
             "expected nonempty embedding text, token IDs, or a homogeneous batch of either".into(),
         )
     };
@@ -1398,7 +1403,7 @@ fn count_embedding_input(counter: &Counter, input: &Value) -> Result<u64, lexcou
         };
         total
             .checked_add(tokens)
-            .ok_or_else(|| lexcount::Error::Invalid("embedding count exceeds u64".into()))
+            .ok_or_else(|| tocolo::Error::Invalid("embedding count exceeds u64".into()))
     })
 }
 
@@ -1447,7 +1452,7 @@ struct JsonlRowCount {
 }
 
 impl JsonlRowCount {
-    fn from_request_count(rc: &lexcount::RequestCount) -> Self {
+    fn from_request_count(rc: &tocolo::RequestCount) -> Self {
         Self {
             total: rc.total,
             audio: rc.breakdown.audio,
@@ -1468,7 +1473,7 @@ fn count_jsonl_payload(
     counter: &Counter,
     mut value: Value,
     override_model: bool,
-) -> Result<JsonlRowCount, lexcount::Error> {
+) -> Result<JsonlRowCount, tocolo::Error> {
     // Detect `/v1/embeddings` envelope before moving the nested body out.
     let is_embeddings_row = value
         .get("url")
@@ -1520,8 +1525,8 @@ fn count_jsonl_payload(
         return Ok(JsonlRowCount::plain(counter.text_tokens(text)?));
     }
     if embed_content || payload.get("contents").is_some() {
-        let req: lexcount::GeminiRequest =
-            serde_json::from_value(payload).map_err(|e| lexcount::Error::Invalid(e.to_string()))?;
+        let req: tocolo::GeminiRequest =
+            serde_json::from_value(payload).map_err(|e| tocolo::Error::Invalid(e.to_string()))?;
         let rc = if counter.model().provider == "google" {
             counter.gemini_request_detailed(&req)?
         } else {
@@ -1530,8 +1535,8 @@ fn count_jsonl_payload(
         return Ok(JsonlRowCount::from_request_count(&rc));
     }
     if payload.get("input").is_some() && payload.get("messages").is_none() {
-        let req: lexcount::ResponsesRequest =
-            serde_json::from_value(payload).map_err(|e| lexcount::Error::Invalid(e.to_string()))?;
+        let req: tocolo::ResponsesRequest =
+            serde_json::from_value(payload).map_err(|e| tocolo::Error::Invalid(e.to_string()))?;
         return Ok(JsonlRowCount::from_request_count(
             &counter.openai_responses(&req)?,
         ));
@@ -1541,9 +1546,9 @@ fn count_jsonl_payload(
     use serde::Deserialize as _;
     if (counter.model().provider == "anthropic" || has_anthropic_specific_markers(&payload))
         && !is_canonical_request_shape(&payload)
-        && let Ok(req) = lexcount::AnthropicMessages::deserialize(&payload)
+        && let Ok(req) = tocolo::AnthropicMessages::deserialize(&payload)
     {
-        let rc = if counter.model().backend == lexcount::Backend::Claude {
+        let rc = if counter.model().backend == tocolo::Backend::Claude {
             counter.anthropic_messages_detailed(&req)?
         } else {
             counter.count_request(&req.to_canonical()?)?
@@ -1552,7 +1557,7 @@ fn count_jsonl_payload(
     }
     if !has_anthropic_specific_markers(&payload)
         && (payload.get("model").is_none() || counter.model().task == "embedding")
-        && let Ok(req) = lexcount::Request::deserialize(&payload)
+        && let Ok(req) = tocolo::Request::deserialize(&payload)
         && (!req.messages.is_empty() || req.system.is_some())
     {
         return Ok(JsonlRowCount::from_request_count(
@@ -1562,28 +1567,28 @@ fn count_jsonl_payload(
     // If OpenAI Chat roles/tools are present (e.g., `role: "system"` on a Claude model), route to
     // ChatRequest before AnthropicMessages so standard OpenAI JSONL files work across providers.
     if has_openai_chat_markers(&payload)
-        && let Ok(req) = lexcount::ChatRequest::deserialize(&payload)
+        && let Ok(req) = tocolo::ChatRequest::deserialize(&payload)
     {
         return Ok(JsonlRowCount::from_request_count(
             &counter.chat_detailed(&req)?,
         ));
     }
     if counter.model().provider == "anthropic"
-        && let Ok(req) = lexcount::AnthropicMessages::deserialize(&payload)
+        && let Ok(req) = tocolo::AnthropicMessages::deserialize(&payload)
     {
-        let rc = if counter.model().backend == lexcount::Backend::Claude {
+        let rc = if counter.model().backend == tocolo::Backend::Claude {
             counter.anthropic_messages_detailed(&req)?
         } else {
             counter.count_request(&req.to_canonical()?)?
         };
         return Ok(JsonlRowCount::from_request_count(&rc));
     }
-    if let Ok(req) = serde_json::from_value::<lexcount::ChatRequest>(payload) {
+    if let Ok(req) = serde_json::from_value::<tocolo::ChatRequest>(payload) {
         return Ok(JsonlRowCount::from_request_count(
             &counter.chat_detailed(&req)?,
         ));
     }
-    Err(lexcount::Error::Invalid(
+    Err(tocolo::Error::Invalid(
         "unrecognized JSONL row shape (expected chat, responses, anthropic, gemini, embeddings, canonical request, or {\"text\": ...})".into(),
     ))
 }
@@ -1662,7 +1667,7 @@ fn run_batch_jsonl(
     const CHUNK_MAX_BYTES: usize = 16 * 1024 * 1024;
     const MAX_JSONL_LINE_BYTES: usize = 64 * 1024 * 1024;
 
-    let mut reader = io::BufReader::new(std::fs::File::open(path)?);
+    let mut reader = io::BufReader::new(file_input::input(path)?);
     let mut items = 0u64;
     let mut failed_items = 0u64;
     let mut errors: Vec<String> = Vec::new();
@@ -1748,7 +1753,7 @@ fn run_batch_jsonl(
                             sheet,
                         )
                         .or_else(|e| {
-                            if matches!(e, lexcount::Error::Unsupported(_)) {
+                            if matches!(e, tocolo::Error::Unsupported(_)) {
                                 counter.estimate_cost(
                                     &Usage {
                                         input: tokens,
@@ -1883,7 +1888,7 @@ fn escape_md_cell(s: &str) -> String {
     sanitize_terminal_text(&s.replace('|', "\\|").replace(['\r', '\n'], " "))
 }
 
-fn print_compare_table(rows: &[lexcount::ModelComparison]) {
+fn print_compare_table(rows: &[tocolo::ModelComparison]) {
     println!("| Model | Tokens | Quality | Context | Est. USD | Method |");
     println!("| --- | ---: | --- | ---: | ---: | --- |");
     for r in rows {
@@ -1908,7 +1913,7 @@ fn print_compare_table(rows: &[lexcount::ModelComparison]) {
     }
 }
 
-fn print_profile_table(profile: &lexcount::RequestProfile) {
+fn print_profile_table(profile: &tocolo::RequestProfile) {
     println!(
         "Model: {} | Total tokens: {} ({:?}) | Method: {}",
         sanitize_terminal_text(&profile.model),

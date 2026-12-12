@@ -1,4 +1,4 @@
-# Lexcount
+# Tocolo
 
 > MIT-licensed, pure-Rust offline library for model-aware token counting, prompt profiling, request budgeting, multimodal sizing, and cost estimation across Rust, Python, Node.js/TypeScript, C, C++17, Swift, Ruby, Go, Java/Kotlin, C#/.NET, WebAssembly, and CLI.
 
@@ -40,24 +40,24 @@ Use [`Counter::recount`](src/recount.rs) on successive complete raw documents. O
 
 ## C ABI & Language Bindings
 
-Free owned JSON with `lexcount_v2_free` and library-allocated `uint64_t` arrays with `lexcount_v2_free_u64_array`. Wait for calls to finish, then close each handle once with `lexcount_v2_close`, `lexcount_v2_pool_close` or `lexcount_v2_stream_close` as appropriate.
+Free owned JSON with `tocolo_v2_free` and library-allocated `uint64_t` arrays with `tocolo_v2_free_u64_array`. Wait for calls to finish, then close each handle once with `tocolo_v2_close`, `tocolo_v2_pool_close` or `tocolo_v2_stream_close` as appropriate.
 
-- **C Header**: [bindings/include/lexcount.h](bindings/include/lexcount.h) (`lexcount_v2_*`, ABI version 2; implementation in [src/ffi.rs](src/ffi.rs); synced copies in `bindings/go/lexcount.h` and `bindings/swift/Sources/CLexcount/lexcount.h`).
-- **Python**: [bindings/python/lexcount/__init__.py](bindings/python/lexcount/__init__.py) & [bindings/python/lexcount/__init__.pyi](bindings/python/lexcount/__init__.pyi) (default PyO3 on standard macOS and Linux CPython, `ctypes` fallback, `lexcount.cache`).
-- **Node.js / TypeScript**: [bindings/node/index.js](bindings/node/index.js) & [bindings/node/index.d.ts](bindings/node/index.d.ts) (`koffi` + `lexcount-native/cache`).
-- **C++17**: [bindings/cpp/lexcount.hpp](bindings/cpp/lexcount.hpp) (header-only RAII wrapper).
+- **C Header**: [bindings/include/tocolo.h](bindings/include/tocolo.h) (`tocolo_v2_*`, ABI version 2; implementation in [src/ffi.rs](src/ffi.rs); synced copies in `bindings/go/tocolo.h` and `bindings/swift/Sources/CTocolo/tocolo.h`).
+- **Python**: [bindings/python/tocolo/__init__.py](bindings/python/tocolo/__init__.py) & [bindings/python/tocolo/__init__.pyi](bindings/python/tocolo/__init__.pyi) (default PyO3 on standard macOS and Linux CPython, `ctypes` fallback, `tocolo.cache`).
+- **Node.js / TypeScript**: [bindings/node/index.js](bindings/node/index.js) & [bindings/node/index.d.ts](bindings/node/index.d.ts) (`koffi` + `tocolo-native/cache`).
+- **C++17**: [bindings/cpp/tocolo.hpp](bindings/cpp/tocolo.hpp) (header-only RAII wrapper).
 - [Java and Kotlin](bindings/jvm/README.md) share one API across JDK 17/21 (JNA) and 22+ (FFM). [C#](bindings/dotnet/README.md) uses .NET 10 with SafeHandle. Both need the ABI v2 shared library for the host.
 - [Currency pricing](docs/application.md#local-tariffs-and-currency-conversion) supports explicit local tariffs and caller-supplied exchange ratios via `currency_cost`. Bundled prices remain USD.
-- **Swift**: [bindings/swift/Sources/Lexcount/Lexcount.swift](bindings/swift/Sources/Lexcount/Lexcount.swift) (SwiftPM package, `RWLock` + `Sendable`).
-- **Ruby**: [bindings/ruby/lib/lexcount.rb](bindings/ruby/lib/lexcount.rb) (`Fiddle` gem wrapper).
-- **Go**: [bindings/go/lexcount.go](bindings/go/lexcount.go) (self-contained cgo module `bindings/go/v2` with GC finalizers).
+- **Swift**: [bindings/swift/Sources/Tocolo/Tocolo.swift](bindings/swift/Sources/Tocolo/Tocolo.swift) (SwiftPM package, `RWLock` + `Sendable`).
+- **Ruby**: [bindings/ruby/lib/tocolo.rb](bindings/ruby/lib/tocolo.rb) (`Fiddle` gem wrapper).
+- **Go**: [bindings/go/tocolo.go](bindings/go/tocolo.go) (self-contained cgo module `bindings/go/v2` with GC finalizers).
 - **WebAssembly**: [src/wasm.rs](src/wasm.rs) (`wasm` and `wasm-slim` Cargo features). Both packaged builds expose `imageBytesJson`, `audioBytesJson` and metadata-based `videoJson`. Neither includes the `pdf` feature. The slim package also omits the bundled OpenAI tables.
 
 ## CLI Commands
 
 Install from a checkout with `cargo install --path . --locked --features cli,parallel`.
 
-Global flags: `--cache <DIR>` (or `LEXCOUNT_CACHE` env var / OS default cache dir), `--exact-text`, `-q`/`--raw` (bare scalar output).
+Global flags: `--cache <DIR>` (or `TOCOLO_CACHE` env var / OS default cache dir), `--exact-text`, `-q`/`--raw` (bare scalar output).
 
 - Text, spans & budgeting: `text`, `estimate`, `token-spans`, `text-batch`, `fits`, `truncate`, `chunk`, `count-dir`
 - Requests & profiling: `request`, `profile`, `chat`, `responses`, `anthropic-messages`, `gemini-request`, `user-message`, `trim-request`, `batch-jsonl`, `compare`
@@ -67,7 +67,7 @@ Global flags: `--cache <DIR>` (or `LEXCOUNT_CACHE` env var / OS default cache di
 
 ## Verification Commands
 
-See the [local suite](verification/README.md) for the PR and release profiles. Use `lexcount cache prune --dry-run` to inspect cleanup candidates before removing files.
+See the [local suite](verification/README.md) for the PR and release profiles. Use `tocolo cache prune --dry-run` to inspect cleanup candidates before removing files.
 
 ```sh
 cargo fmt --check
@@ -75,5 +75,5 @@ cargo clippy --locked --all-targets --features cli,ffi,parallel -- -D warnings
 cargo check --locked --no-default-features --lib
 cargo check --locked --target wasm32-unknown-unknown --no-default-features --features wasm
 cargo test --locked --features cli,ffi,parallel
-LEXCOUNT_TEST_CACHE=/path/to/cache cargo test --release --locked --features cli,ffi,parallel -- --include-ignored
+TOCOLO_TEST_CACHE=/path/to/cache cargo test --release --locked --features cli,ffi,parallel -- --include-ignored
 ```

@@ -15,7 +15,7 @@ from common import expect, quickstart
 
 # These tests exercise input handling without requiring the optional oracle SDKs.
 with patch.dict(
-    sys.modules, {k: Mock() for k in ("lexcount", "oracles", "tiktoken", "tokenizers")}
+    sys.modules, {k: Mock() for k in ("tocolo", "oracles", "tiktoken", "tokenizers")}
 ):
     import contracts
     import inventory
@@ -111,11 +111,11 @@ class VerificationInputs(unittest.TestCase):
     def test_custom_cargo_target_for_packaging_and_consumers(self):
         (self.root / "Cargo.toml").write_text('[package]\nversion = "1.0.0"\n')
         target = self.root / "isolated"
-        archive = target / "package/lexcount-1.0.0.crate"
+        archive = target / "package/tocolo-1.0.0.crate"
 
         def command(cmd, *, env, **kwargs):
             self.assertEqual(Path(env["CARGO_TARGET_DIR"]), target)
-            self.assertEqual(Path(env["LEXCOUNT_LIBRARY"]).parent, target / "release")
+            self.assertEqual(Path(env["TOCOLO_LIBRARY"]).parent, target / "release")
             if cmd[:2] == ["cargo", "package"]:
                 archive.parent.mkdir(parents=True)
                 archive.write_bytes(b"new package")

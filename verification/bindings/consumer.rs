@@ -1,8 +1,8 @@
-// This is compiled as a downstream crate, outside the Lexcount workspace.
+// This is compiled as a downstream crate, outside the Tocolo workspace.
 #[test]
 fn downstream_qwen_keeps_checkpoint_normalization() {
-    use lexcount::{Counter, Options, Quality};
-    let path = std::path::PathBuf::from(std::env::var_os("LEXCOUNT_TEST_CACHE").unwrap());
+    use tocolo::{Counter, Options, Quality};
+    let path = std::path::PathBuf::from(std::env::var_os("TOCOLO_TEST_CACHE").unwrap());
     let counter = Counter::new(
         "Qwen/Qwen3-8B",
         Options {

@@ -2,10 +2,10 @@
 """Render the architecture diagram and historical charts for docs/.
 
 The embedded figures are historical. To collect new numbers on the same workloads:
-  LEXCOUNT_TEST_CACHE=/path/to/cache LEXCOUNT_BENCH_EXTENDED=1 \
+  TOCOLO_TEST_CACHE=/path/to/cache TOCOLO_BENCH_EXTENDED=1 \
     cargo run --release --locked --features parallel,hf-tokenizers --example bench_suite
 and single-thread:
-  TOKENIZERS_PARALLELISM=false LEXCOUNT_TEST_CACHE=/path/to/cache LEXCOUNT_BENCH_EXTENDED=1 \
+  TOKENIZERS_PARALLELISM=false TOCOLO_TEST_CACHE=/path/to/cache TOCOLO_BENCH_EXTENDED=1 \
     cargo run --release --locked --features hf-tokenizers --example bench_suite
 """
 
@@ -114,8 +114,8 @@ def build_architecture(theme_name: str) -> str:
     out = svg_header(
         w,
         h,
-        "Lexcount Dual-Path Architecture",
-        f"Diagram showing Lexcount's pure-Rust core routing raw text, structured API requests, multimodal assets, and multi-GB files through Path 1 (full counts for {MODEL_COUNT} model identifiers, including estimates) or Path 2 (stratified sampling for large inputs) into counts, spans, chunking, profiling, and cost outputs across 12 integration targets.",
+        "Tocolo Dual-Path Architecture",
+        f"Diagram showing Tocolo's pure-Rust core routing raw text, structured API requests, multimodal assets, and multi-GB files through Path 1 (full counts for {MODEL_COUNT} model identifiers, including estimates) or Path 2 (stratified sampling for large inputs) into counts, spans, chunking, profiling, and cost outputs across 12 integration targets.",
         f"desc-arch-{theme_name}",
         t,
         include_markers=True,
@@ -124,7 +124,7 @@ def build_architecture(theme_name: str) -> str:
     # Header
     out.append(
         f'  <text x="20" y="32" font-family="{FONT_SANS}" font-size="15.5" font-weight="700" fill="{t["text"]}">'
-        "Lexcount Architecture — Two Specialized Paths, One Pure-Rust Core</text>"
+        "Tocolo Architecture — Two Specialized Paths, One Pure-Rust Core</text>"
     )
     out.append(
         f'  <text x="20" y="51" font-family="{FONT_SANS}" font-size="11" fill="{t["muted"]}">'
@@ -253,7 +253,7 @@ def build_architecture(theme_name: str) -> str:
     )
     out.append(
         f'  <text x="34" y="330" font-family="{FONT_SANS}" font-size="10" font-weight="700" letter-spacing="0.5" fill="{t["purple"]}">'
-        "ONE RUST CORE · 12 TARGETS (VERSIONED C ABI lexcount_v2_* + WEBASSEMBLY)</text>"
+        "ONE RUST CORE · 12 TARGETS (VERSIONED C ABI tocolo_v2_* + WEBASSEMBLY)</text>"
     )
     targets = ["Rust", "Python", "Node / TS", "C", "C++17", "Swift", "Ruby", "Go", "JVM", ".NET", "WASM", "CLI"]
     tx = 34.0
@@ -272,14 +272,14 @@ def build_architecture(theme_name: str) -> str:
 
 
 def build_vs_hf(theme_name: str) -> str:
-    """Two-panel chart comparing Lexcount Pure-Rust Exact vs HF tokenizers 0.22."""
+    """Two-panel chart comparing Tocolo Pure-Rust Exact vs HF tokenizers 0.22."""
     t = THEMES[theme_name]
     w, h = 860, 492
     out = svg_header(
         w,
         h,
-        "Lexcount Pure-Rust Exact vs Hugging Face tokenizers 0.22",
-        "Bar charts on Apple M5 Max comparing Lexcount pure-Rust exact token counting against Hugging Face tokenizers 0.22 across Llama-3.3-70B, Qwen3.8-27B, gemma-4-12B-it, DeepSeek-V4.1, bge-large-en-v1.5, and bge-m3 on 1 MB single documents (0.42-2.50 GB/s vs 0.008-0.014 GB/s) and 1,024-doc multi-threaded batches (0.22-0.45 ms vs 1.00-5.91 ms).",
+        "Tocolo Pure-Rust Exact vs Hugging Face tokenizers 0.22",
+        "Bar charts on Apple M5 Max comparing Tocolo pure-Rust exact token counting against Hugging Face tokenizers 0.22 across Llama-3.3-70B, Qwen3.8-27B, gemma-4-12B-it, DeepSeek-V4.1, bge-large-en-v1.5, and bge-m3 on 1 MB single documents (0.42-2.50 GB/s vs 0.008-0.014 GB/s) and 1,024-doc multi-threaded batches (0.22-0.45 ms vs 1.00-5.91 ms).",
         f"desc-vs-hf-{theme_name}",
         t,
     )
@@ -313,9 +313,9 @@ def build_vs_hf(theme_name: str) -> str:
     )
     leg_y = ly + 41
     out.append(f'  <rect x="{lx + 14}" y="{leg_y - 8}" width="10" height="10" rx="2" fill="{t["blue"]}"/>')
-    out.append(f'  <text x="{lx + 28}" y="{leg_y + 1}" font-family="{FONT_SANS}" font-size="9.8" fill="{t["muted"]}">Lexcount 18c</text>')
+    out.append(f'  <text x="{lx + 28}" y="{leg_y + 1}" font-family="{FONT_SANS}" font-size="9.8" fill="{t["muted"]}">Tocolo 18c</text>')
     out.append(f'  <rect x="{lx + 110}" y="{leg_y - 8}" width="10" height="10" rx="2" fill="{t["teal"]}"/>')
-    out.append(f'  <text x="{lx + 124}" y="{leg_y + 1}" font-family="{FONT_SANS}" font-size="9.8" fill="{t["muted"]}">Lexcount 1c</text>')
+    out.append(f'  <text x="{lx + 124}" y="{leg_y + 1}" font-family="{FONT_SANS}" font-size="9.8" fill="{t["muted"]}">Tocolo 1c</text>')
     out.append(f'  <rect x="{lx + 198}" y="{leg_y - 8}" width="10" height="10" rx="2" fill="{t["gray_bar"]}"/>')
     out.append(f'  <text x="{lx + 212}" y="{leg_y + 1}" font-family="{FONT_SANS}" font-size="9.8" fill="{t["muted"]}">HF encode_fast (1c)</text>')
 
@@ -363,7 +363,7 @@ def build_vs_hf(theme_name: str) -> str:
         "1,024-Doc Batch — Both Multi-Threaded (ms)</text>"
     )
     out.append(f'  <rect x="{rx + 14}" y="{leg_y - 8}" width="10" height="10" rx="2" fill="{t["blue"]}"/>')
-    out.append(f'  <text x="{rx + 28}" y="{leg_y + 1}" font-family="{FONT_SANS}" font-size="9.8" fill="{t["muted"]}">Lexcount text_batch</text>')
+    out.append(f'  <text x="{rx + 28}" y="{leg_y + 1}" font-family="{FONT_SANS}" font-size="9.8" fill="{t["muted"]}">Tocolo text_batch</text>')
     out.append(f'  <rect x="{rx + 150}" y="{leg_y - 8}" width="10" height="10" rx="2" fill="{t["gray_bar"]}"/>')
     out.append(f'  <text x="{rx + 164}" y="{leg_y + 1}" font-family="{FONT_SANS}" font-size="9.8" fill="{t["muted"]}">HF encode_batch_fast</text>')
 
@@ -395,7 +395,7 @@ def build_vs_hf(theme_name: str) -> str:
 
     out.append(
         f'  <text x="20" y="458" font-family="{FONT_SANS}" font-size="9.6" fill="{t["muted"]}">'
-        "Lexcount returns a u64 count. The tokenizers baseline uses encode_fast or encode_batch_fast to produce IDs and takes the resulting length.</text>"
+        "Tocolo returns a u64 count. The tokenizers baseline uses encode_fast or encode_batch_fast to produce IDs and takes the resulting length.</text>"
     )
     out.append(
         f'  <text x="20" y="473" font-family="{FONT_SANS}" font-size="9.2" fill="{t["muted"]}">'
@@ -412,7 +412,7 @@ def build_dual_path(theme_name: str) -> str:
     out = svg_header(
         w,
         h,
-        "Lexcount full-input and sampling throughput",
+        "Tocolo full-input and sampling throughput",
         "Two-panel throughput chart on Apple M5 Max (18 cores) showing 11 local counters including estimates from 0.82 to 6.91 GB/s on 16 MB ASCII documents, and log-scale sampling throughput comparing full counts against 83.5-336.9 GB/s in-memory estimate_sampled and 141.9-311.1 GB/s 512 MB disk pread estimate_file_sampled.",
         f"desc-dual-{theme_name}",
         t,
@@ -424,7 +424,7 @@ def build_dual_path(theme_name: str) -> str:
     )
     out.append(
         f'  <text x="20" y="51" font-family="{FONT_SANS}" font-size="11" fill="{t["muted"]}">'
-        "Consistent decimal GB/s (10⁹ B/s) · Apple M5 Max (18 cores) · Reproducible with LEXCOUNT_BENCH_EXTENDED=1 LEXCOUNT_TEST_CACHE=...</text>"
+        "Consistent decimal GB/s (10⁹ B/s) · Apple M5 Max (18 cores) · Reproducible with TOCOLO_BENCH_EXTENDED=1 TOCOLO_TEST_CACHE=...</text>"
     )
 
     # Top Panel: x=20..840 (w=820)

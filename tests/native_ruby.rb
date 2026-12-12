@@ -3,7 +3,7 @@
 unless ARGV.delete("--installed")
   $LOAD_PATH.unshift(File.expand_path("../bindings/ruby/lib", __dir__))
 end
-require "lexcount"
+require "tocolo"
 
 def assert(cond, msg = "assertion failed")
   raise msg unless cond
@@ -26,11 +26,11 @@ class FramedString < String
   end
 end
 
-models = Lexcount.models
+models = Tocolo.models
 assert(models.any? { |m| m["id"] == "gpt-4o" }, "missing gpt-4o")
-assert(Lexcount.model_info("gpt-4o")["limits"]["context_window"] == 128_000)
+assert(Tocolo.model_info("gpt-4o")["limits"]["context_window"] == 128_000)
 
-Lexcount::Counter.open("gpt-4o", exact_text: true) do |c|
+Tocolo::Counter.open("gpt-4o", exact_text: true) do |c|
   assert_unique_handle(c)
   GC.start
   ["hi", "hi\0👋", "東京\0", ""].each do |doc|
@@ -71,7 +71,7 @@ Lexcount::Counter.open("gpt-4o", exact_text: true) do |c|
     overflow_err = false
     begin
       s.cost_with_input(1 << 64)
-    rescue Lexcount::Error
+    rescue Tocolo::Error
       overflow_err = true
     end
     assert(overflow_err, "cost_with_input accepted >= 2^64")
@@ -79,7 +79,7 @@ Lexcount::Counter.open("gpt-4o", exact_text: true) do |c|
     double_finish_err = false
     begin
       s.finish
-    rescue Lexcount::Error => e
+    rescue Tocolo::Error => e
       double_finish_err = e.message.include?("already finished")
     end
     assert(double_finish_err, "stream accepted double finish")
@@ -91,19 +91,19 @@ Lexcount::Counter.open("gpt-4o", exact_text: true) do |c|
   end
 end
 
-cmp = Lexcount.compare_text(["gpt-4o", "claude-opus-5-5"], "hello world", cache_read_tokens: 1, batch_pricing: true, sort_by_cost: true)
+cmp = Tocolo.compare_text(["gpt-4o", "claude-opus-5-5"], "hello world", cache_read_tokens: 1, batch_pricing: true, sort_by_cost: true)
 assert(cmp.length == 2 && cmp.all? { |r| r["tokens"] > 0 })
 
-Lexcount::Counter.from_tokenizer_bytes("custom-rb", "tiktoken", "aGVsbG8= 0\nIHdvcmxk 1\n", pattern: '\s*\S+') do |custom|
+Tocolo::Counter.from_tokenizer_bytes("custom-rb", "tiktoken", "aGVsbG8= 0\nIHdvcmxk 1\n", pattern: '\s*\S+') do |custom|
   assert(custom.text("hello world")["tokens"] == 2)
 end
 
 png = File.binread(File.expand_path("fixtures/square.png", __dir__))
-Lexcount::Counter.open("gpt-4o", exact_text: true) do |c|
+Tocolo::Counter.open("gpt-4o", exact_text: true) do |c|
   assert(c.image_bytes(png, detail: "low")["tokens"] == 85)
 end
 
-pool = Lexcount::CounterPool.new(".")
+pool = Tocolo::CounterPool.new(".")
 assert_unique_handle(pool)
 pool.preload(["gpt-4o"], exact_text: true)
 assert(pool.len == 0)
@@ -116,13 +116,13 @@ pc.close
 pool.close
 
 # Repeated Native.load calls must reuse the cached Fiddle handle.
-assert(Lexcount::Native.load.equal?(Lexcount::Native.load), "Native.load did not cache handle")
+assert(Tocolo::Native.load.equal?(Tocolo::Native.load), "Native.load did not cache handle")
 
 # Closed counter must reject even empty text_batch calls.
 closed_err = false
 begin
   pc.text_batch([])
-rescue Lexcount::Error
+rescue Tocolo::Error
   closed_err = true
 end
 assert(closed_err, "closed counter accepted empty text_batch")
@@ -130,15 +130,15 @@ assert(closed_err, "closed counter accepted empty text_batch")
 # Embedded NUL bytes in metadata parameters must be rejected.
 nul_err = false
 begin
-  Lexcount.model_info("gpt-4o\0extra")
-rescue Lexcount::Error
+  Tocolo.model_info("gpt-4o\0extra")
+rescue Tocolo::Error
   nul_err = true
 end
 assert(nul_err, "NUL byte in model ID was not rejected")
 
 # Wave A Marathon Audit regressions: GC.compact safety, invalid UTF-8 rejection, calibration, block pool.open.
 GC.compact if GC.respond_to?(:compact)
-Lexcount::Counter.open("gpt-4o", exact_text: true) do |c|
+Tocolo::Counter.open("gpt-4o", exact_text: true) do |c|
   50.times do |i|
     s = "short #{i}"
     GC.compact if (i % 10).zero? && GC.respond_to?(:compact)
@@ -148,18 +148,18 @@ Lexcount::Counter.open("gpt-4o", exact_text: true) do |c|
   utf8_err = false
   begin
     c.text(bad_utf8)
-  rescue Lexcount::Error
+  rescue Tocolo::Error
     utf8_err = true
   end
   assert(utf8_err, "invalid UTF-8 string was not rejected")
 end
 
-Lexcount::Counter.open("claude-opus-5-5") do |claude|
+Tocolo::Counter.open("claude-opus-5-5") do |claude|
   cal = { model: "claude-opus-5-5", method: claude.text("")["method"], observed_tokens: 5, proxy_tokens: 2 }
   assert(claude.text("a", calibration: cal)["tokens"] == 3)
 end
 
-Lexcount::CounterPool.open(".") do |p2|
+Tocolo::CounterPool.open(".") do |p2|
   res = p2.open("gpt-4o", exact_text: true) { |c| c.text("hello world")["tokens"] }
   assert(res == 2)
 end
@@ -167,7 +167,7 @@ end
 # Deep Audit Wave 4 regressions: full 39/39 Counter parity (*_file, chat, responses, batch, plan), Pathname, UTF-8 guards, RW concurrency.
 require "pathname"
 fixtures_dir = Pathname.new(File.expand_path("fixtures", __dir__))
-Lexcount::Counter.open("gpt-4o", exact_text: true) do |c|
+Tocolo::Counter.open("gpt-4o", exact_text: true) do |c|
   assert(c.image(1024, 1024, detail: "high")["tokens"] == 765)
   assert(c.image_file(fixtures_dir.join("square.png"), detail: "low") == c.image_bytes(png, detail: "low"))
   assert(c.pdf_file(fixtures_dir.join("two-pages.pdf"))["pages"] == 2)
@@ -190,7 +190,7 @@ Lexcount::Counter.open("gpt-4o", exact_text: true) do |c|
     raised = false
     begin
       m == :token_spans ? c.token_spans(bad_str) : c.public_send(m, bad_str, 5)
-    rescue Lexcount::Error
+    rescue Tocolo::Error
       raised = true
     end
     assert(raised, "#{m} accepted invalid UTF-8")
@@ -198,7 +198,7 @@ Lexcount::Counter.open("gpt-4o", exact_text: true) do |c|
   bare_str_err = false
   begin
     c.plan_batch("1234", max_tokens: 10, max_items: 4)
-  rescue Lexcount::Error
+  rescue Tocolo::Error
     bare_str_err = true
   end
   assert(bare_str_err, "plan_batch accepted bare String")
@@ -209,14 +209,14 @@ Lexcount::Counter.open("gpt-4o", exact_text: true) do |c|
   threads.each(&:join)
 end
 
-Lexcount::Counter.open("gpt-realtime-2.1") do |rt|
+Tocolo::Counter.open("gpt-realtime-2.1") do |rt|
   wav_path = fixtures_dir.join("silence.wav")
   assert(rt.audio(24_000, 24_000, "output")["tokens"] == 20)
   assert(rt.wav_file(wav_path, "input")["tokens"] == 1)
   assert(rt.audio_file(wav_path, "input") == rt.audio_bytes(File.binread(wav_path), "input"))
 end
 
-Lexcount::Counter.open("gemini-embedding-2") do |embedding|
+Tocolo::Counter.open("gemini-embedding-2") do |embedding|
   payload = { content: { parts: [
     { text: "hello" }, { inlineData: { mimeType: "image/png", data: [png].pack("m0") } }
   ] } }
@@ -225,7 +225,7 @@ Lexcount::Counter.open("gemini-embedding-2") do |embedding|
   assert(embedding.gemini_request(payload)["tokens"] == embedding.text("hello")["tokens"] + 258)
 end
 
-Lexcount::Counter.open("claude-haiku-4-5-20251001") do |anth|
+Tocolo::Counter.open("claude-haiku-4-5-20251001") do |anth|
   req = { messages: [{ role: "user", content: "hello" }], max_tokens: 64 }
   assert(anth.anthropic_messages(req)["tokens"] > 0)
   assert(anth.anthropic_messages_detailed(req)["total"] > 0)
@@ -235,7 +235,7 @@ end
 # Shared cross-binding contract fixture (`tests/fixtures/binding_contract.json`).
 contract = JSON.parse(File.read(fixtures_dir.join("binding_contract.json")))
 contract["text_cases"].each do |tc|
-  Lexcount::Counter.open(tc["model"], exact_text: true) do |cc|
+  Tocolo::Counter.open(tc["model"], exact_text: true) do |cc|
     r = cc.text(tc["text"])
     assert(r["tokens"] == tc["tokens"] && r["quality"] == tc["quality"] && r["unit"] == tc["unit"])
     assert(r == cc.count({ op: "text", text: tc["text"] }))
@@ -243,19 +243,19 @@ contract["text_cases"].each do |tc|
   end
 end
 contract["vision_cases"].each do |vc|
-  Lexcount::Counter.open(vc["model"]) do |cc|
+  Tocolo::Counter.open(vc["model"]) do |cc|
     r = cc.image(vc["width"], vc["height"], detail: vc["detail"])
     assert(r["tokens"] == vc["tokens"] && r["unit"] == vc["unit"])
   end
 end
 contract["audio_cases"].each do |ac|
-  Lexcount::Counter.open(ac["model"]) do |cc|
+  Tocolo::Counter.open(ac["model"]) do |cc|
     r = cc.audio(ac["frames"], ac["sample_rate"], ac["direction"])
     assert(r["tokens"] == ac["tokens"] && r["unit"] == ac["unit"])
   end
 end
 contract["capabilities_cases"].each do |cap|
-  cobj = Lexcount.model_info(cap["model"])["capabilities"]
+  cobj = Tocolo.model_info(cap["model"])["capabilities"]
   assert(cobj["raw_text"]["quality_with_cache"] == cap["quality_with_cache"]) if cap.key?("quality_with_cache")
   assert(cobj["raw_text"]["quality_without_cache"] == cap["quality_without_cache"]) if cap.key?("quality_without_cache")
   assert(cobj["bundled_pricing"] == cap["bundled_pricing"]) if cap.key?("bundled_pricing")
@@ -264,7 +264,7 @@ contract["capabilities_cases"].each do |cap|
   assert(cobj["audio"]["input"]["unit"] == cap["audio_input_unit"]) if cap.key?("audio_input_unit")
 end
 contract["stream_feed_cases"].each do |sc|
-  Lexcount::Counter.open(sc["model"], exact_text: true) do |cc|
+  Tocolo::Counter.open(sc["model"], exact_text: true) do |cc|
     cc.stream do |st|
       sc["chunks"].each { |ch| st.feed(ch) }
       assert(st.tokens == sc["expected_tokens"])
@@ -278,11 +278,11 @@ contract["stream_feed_cases"].each do |sc|
   end
 end
 contract["remote_context_cases"].each do |rc|
-  Lexcount::Counter.open(rc["model"], exact_text: true) do |cc|
+  Tocolo::Counter.open(rc["model"], exact_text: true) do |cc|
     err = false
     begin
       cc.openai_responses(rc["request"])
-    rescue Lexcount::Error
+    rescue Tocolo::Error
       err = true
     end
     assert(err, "expected remote context rejection without prior_tokens")
@@ -292,7 +292,7 @@ contract["remote_context_cases"].each do |rc|
 end
 
 # Wave 4 binary FFI fast-path parity & edge-case tests.
-Lexcount::Counter.open("gpt-4o", exact_text: true) do |w4|
+Tocolo::Counter.open("gpt-4o", exact_text: true) do |w4|
   ["", "hello world", "hello 世界 🚀\nsecond line.\n\nthird paragraph.", "a\0b"].each do |sample|
     assert(w4.fits(sample, 100) == w4.count({ op: "fits", text: sample, budget: 100 }))
     assert(w4.fits(sample, 1) == w4.count({ op: "fits", text: sample, budget: 1 }))
@@ -319,10 +319,24 @@ Lexcount::Counter.open("gpt-4o", exact_text: true) do |w4|
     assert(ws.finish["tokens"] == w4.text("hello 世界")["tokens"])
   end
 end
-assert(Lexcount.compare_text(%w[gpt-4o claude-opus-5-5], "hello 世界", sort_by_cost: true).length == 2)
-Lexcount::CounterPool.open(".") do |wp|
+assert(Tocolo.compare_text(%w[gpt-4o claude-opus-5-5], "hello 世界", sort_by_cost: true).length == 2)
+Tocolo::CounterPool.open(".") do |wp|
   pcmp = wp.compare_text(%w[gpt-4o claude-opus-5-5], "hello 世界", sort_by_cost: true)
   assert(pcmp.length == 2 && pcmp.all? { |r| r["tokens"] > 0 })
 end
 
 puts "Ruby native binding passed"
+
+saved = ENV.to_h.slice("TOCOLO_LIBRARY", "TOCOLO_LIB", "LEXCOUNT_LIBRARY")
+begin
+  ENV.delete("TOCOLO_LIBRARY")
+  ENV.delete("TOCOLO_LIB")
+  ENV["LEXCOUNT_LIBRARY"] = "obsolete"
+  Tocolo::Native.load
+  raise "legacy native override ignored"
+rescue ArgumentError => error
+  assert(error.message.include?("TOCOLO_LIBRARY"))
+ensure
+  ENV.delete("LEXCOUNT_LIBRARY")
+  ENV.update(saved)
+end

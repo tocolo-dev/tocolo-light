@@ -7,7 +7,7 @@ import re
 from pathlib import Path
 
 import tokenizers
-from lexcount import Counter
+from tocolo import Counter
 
 EVIDENCE = Path(__file__).resolve().parents[2] / "docs/evidence/korean-tokenizers.json"
 

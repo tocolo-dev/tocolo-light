@@ -9,7 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from threading import Barrier
 
-from lexcount import Counter, CounterPool, _accelerated
+from tocolo import Counter, CounterPool, _accelerated
 
 
 def rejected(kind, call, *args):
@@ -148,18 +148,18 @@ def main():
         try:
             result = _interpreters.run_string(
                 worker,
-                "from lexcount import Counter\n"
+                "from tocolo import Counter\n"
                 "with Counter('gpt-4o') as c: assert c.text_tokens('hello world') == 2",
             )
             assert result is None, result
         finally:
             _interpreters.destroy(worker)
 
-    os.environ["LEXCOUNT_LIBRARY"] = library
+    os.environ["TOCOLO_LIBRARY"] = library
     with Counter("gpt-4o") as custom_lib:
         assert not custom_lib.accelerated and custom_lib.text_tokens("hello") == 1
-    del os.environ["LEXCOUNT_LIBRARY"]
-    os.environ["LEXCOUNT_ACCELERATOR"] = "0"
+    del os.environ["TOCOLO_LIBRARY"]
+    os.environ["TOCOLO_ACCELERATOR"] = "0"
     with Counter("gpt-4o") as fallback:
         assert not fallback.accelerated and fallback.text_tokens("hello") == 1
     print("Accelerated and direct clients agree on", 3 * len(rows), "input/model pairs")

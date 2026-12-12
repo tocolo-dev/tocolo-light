@@ -7,7 +7,7 @@ import statistics
 import tempfile
 
 from common import ROOT, require, write
-from lexcount import Counter
+from tocolo import Counter
 
 
 def documents():

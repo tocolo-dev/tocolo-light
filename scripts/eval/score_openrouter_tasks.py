@@ -163,7 +163,7 @@ def main():
         method, native = predictions(model, args.cache, tasks, system)
         holdout = {i: observations[i] for i, t in tasks.items() if t["split"] == "hard"}
         report["routes"][route] = {
-            "lexcount_id": model,
+            "tocolo_id": model,
             "archived_snapshot": snapshots[route]["canonical_slug"],
             "method": method,
             "providers": dict(

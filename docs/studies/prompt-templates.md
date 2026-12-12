@@ -1,6 +1,6 @@
 # Raw text and single-user prompt accuracy
 
-Lexcount reproduced **495 of 499** archived marginal token counts after applying a published single-user chat template. Raw text alone matched **455 of 499** and the previous generic tokenizer matched **98 of 499**. The ten routes received the same 50 diagnostic strings. One measurement for Qwen Omni was flagged corrupt by the source. These measurements count the change in request size attributable to user content. [YFarmX AI Fingerprinting methodology](https://yfarmx.com/ai/models/methodology/) · [Per-model comparisons, digests and source templates](../evidence/prompt-template-results.json)
+Tocolo reproduced **495 of 499** archived marginal token counts after applying a published single-user chat template. Raw text alone matched **455 of 499** and the previous generic tokenizer matched **98 of 499**. The ten routes received the same 50 diagnostic strings. One measurement for Qwen Omni was flagged corrupt by the source. These measurements count the change in request size attributable to user content. [YFarmX AI Fingerprinting methodology](https://yfarmx.com/ai/models/methodology/) · [Per-model comparisons, digests and source templates](../evidence/prompt-template-results.json)
 
 | Route | Raw matches | With template |
 | --- | ---: | ---: |
@@ -22,7 +22,7 @@ For each of eight models, we compared the provisioned Rust counter with the name
 - `nvidia/nemotron-3-ultra-550b-a55b` and `nvidia/nemotron-3.5-super-vl-120b-a12b`
 - `qwen3.6-35b-a3b`, `qwen3.8-flash` and `qwen3.8-max`
 
-Build the release library, set `LEXCOUNT_LIBRARY` and provision the listed tokenizers. The template comparison used Transformers 5.26.0. The first run can fetch public archived measurements and pinned templates. Subsequent runs can omit `--fetch`.
+Build the release library, set `TOCOLO_LIBRARY` and provision the listed tokenizers. The template comparison used Transformers 5.26.0. The first run can fetch public archived measurements and pinned templates. Subsequent runs can omit `--fetch`.
 
 ```sh
 python scripts/eval/score_prompt_templates.py --cache ./tokenizers --sources ./sources --fetch --output ./prompt-template-results.json

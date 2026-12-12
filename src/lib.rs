@@ -2,11 +2,11 @@
 //! Reuse a [Counter] for repeated requests. Its methods make no network calls.
 //!
 //! ```
-//! use lexcount::{Counter, Options, Quality};
+//! use tocolo::{Counter, Options, Quality};
 //! let counter = Counter::new("gpt-4o", Options::default())?;
 //! let result = counter.text("hello world")?;
 //! assert_eq!((result.tokens, result.quality), (2, Quality::Exact));
-//! # Ok::<(), lexcount::Error>(())
+//! # Ok::<(), tocolo::Error>(())
 //! ```
 #![warn(missing_docs)]
 pub mod request;
@@ -71,7 +71,26 @@ impl Spm {
     fn token_spans(&self, _text: &str) -> Result<Option<Vec<std::ops::Range<usize>>>, Error> {
         Ok(None)
     }
-    fn budget_prefix_hint(&self, _text: &str, _budget: u64) -> Option<(usize, Option<u64>)> {
+    // The optional C++ reference exposes only full encoding. Decline hints
+    // that rely on the portable processor's internal segmentation tables.
+    fn count_serial(&self, text: &str) -> Result<u64, Error> {
+        self.count(text)
+    }
+    fn token_spans_into(
+        &self,
+        _text: &str,
+        out: &mut Vec<std::ops::Range<usize>>,
+    ) -> Result<bool, Error> {
+        out.clear();
+        Ok(false)
+    }
+    fn is_byte_bounded(&self) -> bool {
+        false
+    }
+    fn stream_space_cross_prev(&self) -> Option<&[bool; 256]> {
+        None
+    }
+    fn budget_prefix_hint(&self, _text: &str, _budget: u64) -> Option<PrefixHint> {
         None
     }
     fn count_ordinary(&self, _text: &str) -> Result<u64, Error> {
@@ -772,37 +791,15 @@ impl Counter {
     /// Prepare a reusable counter. Missing assets can use an explicitly labeled
     /// proxy. An unreadable or invalid installed asset always produces an error.
     pub fn new(id: &str, options: Options<'_>) -> Result<Self, Error> {
-        #[cfg(feature = "fs")]
-        {
-            Self::prepare(id, options, None)
-        }
-        #[cfg(not(feature = "fs"))]
-        {
-            Self::prepare(id, options)
-        }
-    }
-
-    #[cfg(feature = "fs")]
-    fn prepare(id: &str, options: Options<'_>, pool: Option<&CounterPool>) -> Result<Self, Error> {
-        let load = |repo: &str, pin: &'static Artifact, directory: &Path| match pool {
-            Some(pool) => pool.load(repo, pin),
-            None => Ok(load_tokenizer(repo, pin, directory)?.map(Arc::new)),
-        };
-        Self::prepare_with(id, options, load)
-    }
-
-    #[cfg(not(feature = "fs"))]
-    fn prepare(id: &str, options: Options<'_>) -> Result<Self, Error> {
-        let load = |repo: &str, pin: &'static Artifact, directory: &Path| {
+        Self::prepare_with(id, options, |repo, pin, directory| {
             Ok(load_tokenizer(repo, pin, directory)?.map(Arc::new))
-        };
-        Self::prepare_with(id, options, load)
+        })
     }
 
     fn prepare_with(
         id: &str,
         options: Options<'_>,
-        load: impl Fn(&str, &'static Artifact, &Path) -> Result<Option<Arc<Engine>>, Error>,
+        mut load: impl FnMut(&str, &'static Artifact, &Path) -> Result<Option<Arc<Engine>>, Error>,
     ) -> Result<Self, Error> {
         let (model, snapshot_fallback) =
             catalog::resolve_model(id).ok_or_else(|| Error::UnknownModel(id.into()))?;

@@ -1,4 +1,4 @@
-/** Offline Java and Kotlin access to the Lexcount C ABI. */
-module io.lexcount {
-    exports io.lexcount;
+/** Offline Java and Kotlin access to the Tocolo C ABI. */
+module io.tocolo {
+    exports io.tocolo;
 }

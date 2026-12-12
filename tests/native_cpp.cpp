@@ -1,18 +1,18 @@
-#include "lexcount.hpp"
+#include "tocolo.hpp"
 #include <cassert>
 #include <iostream>
 #include <string>
 #include <vector>
 
 int main() {
-    assert(lexcount::abi_version() == 2);
-    auto models = lexcount::models_json();
+    assert(tocolo::abi_version() == 2);
+    auto models = tocolo::models_json();
     assert(models.find("gpt-4o") != std::string::npos);
 
-    auto info = lexcount::model_info_json("gpt-4o");
+    auto info = tocolo::model_info_json("gpt-4o");
     assert(info.find("o200k_base") != std::string::npos);
 
-    auto c = lexcount::Counter::open("gpt-4o", nullptr, true);
+    auto c = tocolo::Counter::open("gpt-4o", nullptr, true);
     assert(c.text_tokens("hello world") == 2);
     assert(c.text_tokens("") == 0);
 
@@ -34,7 +34,7 @@ int main() {
     );
     assert(prof.find("\"sections\"") != std::string::npos);
 
-    auto cmp = lexcount::compare_json(
+    auto cmp = tocolo::compare_json(
         R"({"models":["gpt-4o","claude-opus-5-5"],"text":"hello world","sort_by_cost":true})"
     );
     assert(cmp.find("gpt-4o") != std::string::npos);
@@ -48,7 +48,7 @@ int main() {
     bool caught_double_finish = false;
     try {
         (void)s.finish_json();
-    } catch (const lexcount::Error& e) {
+    } catch (const tocolo::Error& e) {
         caught_double_finish = std::string(e.what()).find("already finished") != std::string::npos;
     }
     assert(caught_double_finish);
@@ -58,7 +58,7 @@ int main() {
     (void)s.push_bytes(emoji, 2);
     assert(s.push_bytes(emoji + 2, 2) >= 1);
 
-    auto pool = lexcount::CounterPool::open(".");
+    auto pool = tocolo::CounterPool::open(".");
     pool.preload_json(R"(["gpt-4o"])", true);
     assert(pool.len() == 0); // built-in models don't occupy external cache slots
     assert(!pool.evict("gpt-4o"));
@@ -73,7 +73,7 @@ int main() {
     bool caught_closed = false;
     try {
         (void)pc.text_batch({});
-    } catch (const lexcount::Error&) {
+    } catch (const tocolo::Error&) {
         caught_closed = true;
     }
     assert(caught_closed);
@@ -82,8 +82,8 @@ int main() {
     bool caught_nul = false;
     try {
         std::string bad_model("gpt-4o\0extra", 12);
-        (void)lexcount::model_info_json(bad_model);
-    } catch (const lexcount::Error&) {
+        (void)tocolo::model_info_json(bad_model);
+    } catch (const tocolo::Error&) {
         caught_nul = true;
     }
     assert(caught_nul);
@@ -91,8 +91,8 @@ int main() {
     // Unknown model errors should extract the clean message (not raw JSON envelope).
     bool caught_unknown = false;
     try {
-        (void)lexcount::model_info_json("nonexistent-cpp-model");
-    } catch (const lexcount::Error& e) {
+        (void)tocolo::model_info_json("nonexistent-cpp-model");
+    } catch (const tocolo::Error& e) {
         std::string msg = e.what();
         assert(msg.find("{\"error\":") == std::string::npos);
         assert(!msg.empty());
@@ -103,8 +103,8 @@ int main() {
     // Control characters escaped as \u0001 in error JSON must decode cleanly, and empty cache in compare must succeed.
     bool caught_ctrl = false;
     try {
-        (void)lexcount::model_info_json(std::string("bad\x01model"));
-    } catch (const lexcount::Error& e) {
+        (void)tocolo::model_info_json(std::string("bad\x01model"));
+    } catch (const tocolo::Error& e) {
         std::string msg = e.what();
         assert(msg.find('\x01') != std::string::npos);
         assert(msg.find("\\u0001") == std::string::npos);
@@ -112,7 +112,7 @@ int main() {
     }
     assert(caught_ctrl);
 
-    auto cmp_empty_cache = lexcount::compare_json(
+    auto cmp_empty_cache = tocolo::compare_json(
         R"({"models":["gpt-4o"],"text":"hello world","cache":""})"
     );
     assert(cmp_empty_cache.find("\"tokens\":2") != std::string::npos);
@@ -122,7 +122,7 @@ int main() {
     assert(direct_samp.find("\"tokens\":2") != std::string::npos);
     auto direct_ctx = c.check_context_sampled_json("hello world", 0, false);
     assert(direct_ctx.find("\"provisional\":false") != std::string::npos);
-    auto info_caps = lexcount::model_info_json("gpt-4o");
+    auto info_caps = tocolo::model_info_json("gpt-4o");
     assert(info_caps.find("\"capabilities\"") != std::string::npos);
     auto lazy_s = c.stream();
     lazy_s.feed("hello");
@@ -140,8 +140,8 @@ int main() {
     assert(c.truncate("hello world", 1) == "hello");
     assert(c.truncate("hello world", 100) == "hello world");
     assert(c.truncate("", 5).empty());
-    assert(c.text_tokens_with_special("hello <|endoftext|> world", lexcount::SpecialTokens::AllowAll) == 4);
-    assert(c.text_tokens_with_special("hello <|endoftext|> world", lexcount::SpecialTokens::OrdinaryOnly) > 4);
+    assert(c.text_tokens_with_special("hello <|endoftext|> world", tocolo::SpecialTokens::AllowAll) == 4);
+    assert(c.text_tokens_with_special("hello <|endoftext|> world", tocolo::SpecialTokens::OrdinaryOnly) > 4);
     auto cpp_spans = c.token_spans("hello world");
     assert(cpp_spans.size() == 2 && cpp_spans[0].start == 0 && cpp_spans[0].end == 5 && cpp_spans[1].start == 5 && cpp_spans[1].end == 11);
     assert(c.token_spans("").empty());
@@ -151,7 +151,7 @@ int main() {
     assert(cpp_chunks.size() == 2 && cpp_chunks[0] == "hello" && cpp_chunks[1] == " world");
     assert(cpp_chunks[0].data() == source.data() && cpp_chunks[1].data() == source.data() + 5);
     assert(c.chunks("", 5).empty());
-    auto cpp_chunk_meta = c.chunk_with("one two three four five six", 3, 1, lexcount::ChunkBoundary::Sentence);
+    auto cpp_chunk_meta = c.chunk_with("one two three four five six", 3, 1, tocolo::ChunkBoundary::Sentence);
     assert(cpp_chunk_meta.size() >= 2 && cpp_chunk_meta[0].tokens <= 3 && cpp_chunk_meta[0].start_byte == 0);
     auto cnt_s = c.stream();
     auto sc0 = cnt_s.counters();
@@ -161,7 +161,7 @@ int main() {
     auto sc1 = cnt_s.counters();
     assert(sc1.total_bytes == 11 && sc1.chunk_count == 2);
     cnt_s.close();
-    auto cmp_txt = lexcount::compare_text_json("hello world", R"({"models":["gpt-4o","claude-opus-5-5"],"sort_by_cost":true})");
+    auto cmp_txt = tocolo::compare_text_json("hello world", R"({"models":["gpt-4o","claude-opus-5-5"],"sort_by_cost":true})");
     assert(cmp_txt.find("gpt-4o") != std::string::npos);
     auto pcmp_txt = pool.compare_text_json("hello world", R"({"models":["gpt-4o","claude-opus-5-5"],"sort_by_cost":true})");
     assert(pcmp_txt.find("gpt-4o") != std::string::npos);

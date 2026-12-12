@@ -2,7 +2,7 @@
 
 ## Fifteen inferred text mappings
 
-YFarmX AI Fingerprinting measured the same 50 short diagnostic strings across hosted routes. We compared each target with a hosted control for which Lexcount has a pinned tokenizer or SDK reference. The table counts matching published token counts on probes with clean measurements for both routes. The report records both measurement dates, the exact comparison URL and a SHA-256 digest of the reviewed pairs. Dates matter for hosted aliases. [Source and methodology](https://yfarmx.com/ai/llms/model-fingerprints/) · [Attributed results for every ID](../evidence/hosted-comparisons.json)
+YFarmX AI Fingerprinting measured the same 50 short diagnostic strings across hosted routes. We compared each target with a hosted control for which Tocolo has a pinned tokenizer or SDK reference. The table counts matching published token counts on probes with clean measurements for both routes. The report records both measurement dates, the exact comparison URL and a SHA-256 digest of the reviewed pairs. Dates matter for hosted aliases. [Source and methodology](https://yfarmx.com/ai/llms/model-fingerprints/) · [Attributed results for every ID](../evidence/hosted-comparisons.json)
 
 | Target IDs | Hosted control | Matches per target |
 | --- | --- | ---: |
@@ -60,4 +60,4 @@ A July OpenRouter study published the exact request runner and usage receipts. F
 | Amazon Nova Pro v1 | 21/105 | 15/105 | 166 / 180 |
 | Grok 4.5 | 66/105 | 66/105 | 54 / 54 |
 
-The choice of reference prompt matters. Relative to the first prompt alone, Nova matched 0/14 changes and the generic counter matched 2/14. Nova Premier’s recorded totals exceeded Pro’s by 34 on 13 prompts, 35 on one and 36 on another. Treat these as route-specific receipt comparisons. Replay with `python scripts/eval/score_session6.py --sources ./sources/session6 --cache ./tokenizers --fetch --output ./session6-results.json` after setting `LEXCOUNT_LIBRARY`. [Counts and scoring](../evidence/session6-results.json)
+The choice of reference prompt matters. Relative to the first prompt alone, Nova matched 0/14 changes and the generic counter matched 2/14. Nova Premier’s recorded totals exceeded Pro’s by 34 on 13 prompts, 35 on one and 36 on another. Treat these as route-specific receipt comparisons. Replay with `python scripts/eval/score_session6.py --sources ./sources/session6 --cache ./tokenizers --fetch --output ./session6-results.json` after setting `TOCOLO_LIBRARY`. [Counts and scoring](../evidence/session6-results.json)

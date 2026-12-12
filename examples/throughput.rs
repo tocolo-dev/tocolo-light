@@ -1,7 +1,7 @@
 //! Reproducible single-thread warm and cold measurements on mixed UTF-8 input.
-use lexcount::{Counter, Options};
 use std::{hint::black_box, path::Path, time::Instant};
-fn main() -> Result<(), lexcount::Error> {
+use tocolo::{Counter, Options};
+fn main() -> Result<(), tocolo::Error> {
     let args: Vec<_> = std::env::args().collect();
     let model = args.get(1).map(String::as_str).unwrap_or("gpt-4o");
     let start = Instant::now();

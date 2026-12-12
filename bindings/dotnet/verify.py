@@ -37,7 +37,7 @@ def main():
         "DOTNET_GENERATE_ASPNET_CERTIFICATE": "false",
         "DOTNET_NOLOGO": "1",
         "NUGET_PACKAGES": str(work / "packages"),
-        "LEXCOUNT_LIBRARY": str(library),
+        "TOCOLO_LIBRARY": str(library),
     }
 
     def dotnet(*command):
@@ -58,17 +58,17 @@ def main():
         f"-p:RestoreConfigFile={config}",
         "-p:NuGetAudit=false",
     ]
-    project = ROOT / "Lexcount" / "Lexcount.csproj"
+    project = ROOT / "Tocolo" / "Tocolo.csproj"
     version = ET.parse(project).findtext("PropertyGroup/Version")
-    package = feed / f"Lexcount.{version}.nupkg"
+    package = feed / f"Tocolo.{version}.nupkg"
     if args.package:
         shutil.copyfile(args.package.resolve(strict=True), package)
     else:
         dotnet("pack", project, *flags, "-o", feed, "--artifacts-path", work / "build")
     with zipfile.ZipFile(package) as archive:
-        for entry in ("README.md", "LICENSE", "lib/net10.0/Lexcount.Managed.xml"):
+        for entry in ("README.md", "LICENSE", "lib/net10.0/Tocolo.Managed.xml"):
             archive.getinfo(entry)
-        assembly = archive.read("lib/net10.0/Lexcount.Managed.dll")
+        assembly = archive.read("lib/net10.0/Tocolo.Managed.dll")
 
     # Restore from the archive, never via a ProjectReference or the user's NuGet cache.
     consumer = work / "consumer"
@@ -79,21 +79,21 @@ def main():
     app = work / "app"
     dotnet(
         "build",
-        consumer / "Lexcount.Consumer.csproj",
+        consumer / "Tocolo.Consumer.csproj",
         *flags,
         # Override both properties so restore and compilation use the same target.
         f"-p:TargetFrameworks={args.framework}",
         f"-p:TargetFramework={args.framework}",
-        f"-p:LexcountVersion={version}",
+        f"-p:TocoloVersion={version}",
         "-o",
         app,
     )
-    if (app / "Lexcount.Managed.dll").read_bytes() != assembly:
+    if (app / "Tocolo.Managed.dll").read_bytes() != assembly:
         raise ValueError("Consumer did not use the packaged assembly")
     scratch = work / "test-cache"
     scratch.mkdir()
     dotnet(
-        app / "Lexcount.Consumer.dll",
+        app / "Tocolo.Consumer.dll",
         "--self-test",
         ROOT.parents[1] / "tests" / "fixtures",
         scratch,

@@ -14,7 +14,7 @@ from score_hosted_probes import load_source
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "bindings/python"))
-from lexcount import Counter
+from tocolo import Counter
 
 SOURCE = "c88c023ea6ccc08fd1e7a1d289cb6246c21deff1"
 CONFIGS = {

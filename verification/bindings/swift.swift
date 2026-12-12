@@ -1,5 +1,5 @@
 import Foundation
-import Lexcount
+import Tocolo
 
 let args = CommandLine.arguments
 do {

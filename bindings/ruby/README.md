@@ -1,6 +1,6 @@
-# Lexcount Ruby Bindings
+# Tocolo Ruby Bindings
 
-Ruby 3.3+ `Fiddle` bindings for the offline Lexcount C ABI (`lexcount_v2_*`).
+Ruby 3.3+ `Fiddle` bindings for the offline Tocolo C ABI (`tocolo_v2_*`).
 
 ## Setup
 
@@ -12,12 +12,12 @@ Build the native shared library from the repository root:
 cargo build --release --locked --lib --features ffi,parallel
 ```
 
-Set `LEXCOUNT_LIBRARY` to the compiled `liblexcount.dylib` / `liblexcount.so` / `lexcount.dll` (or install it onto your system library search path):
+Set `TOCOLO_LIBRARY` to the compiled `libtocolo.dylib` / `libtocolo.so` / `tocolo.dll` (or install it onto your system library search path):
 
 ```ruby
-require "lexcount"
+require "tocolo"
 
-Lexcount::Counter.open("gpt-4o", exact_text: true) do |c|
+Tocolo::Counter.open("gpt-4o", exact_text: true) do |c|
   puts c.text("hello world")
   puts c.token_spans("hello world").inspect
   puts c.estimate_sampled("hello world")

@@ -31,7 +31,7 @@ class CrateDocs(unittest.TestCase):
     def verify(self):
         with tarfile.open(self.archive, "w:gz") as stream:
             for name, text in self.content.items():
-                entry = tarfile.TarInfo("lexcount-0.0.0/" + name)
+                entry = tarfile.TarInfo("tocolo-0.0.0/" + name)
                 data = text.encode()
                 entry.size = len(data)
                 stream.addfile(entry, io.BytesIO(data))

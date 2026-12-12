@@ -2,14 +2,14 @@
 
 ## Voxtral speech synthesis
 
-Artificial Analysis tracks the March 2026 Voxtral TTS model and October's Voxtral TTS 3 separately. Lexcount supports the March checkpoint `mistralai/Voxtral-4B-TTS-2603` and the dated API ID `voxtral-mini-tts-2603`. Use the checkpoint ID for reproducible local results. The hosted ID returns an estimate using the corresponding checkpoint. The October model's codec and prompt format still lack equivalent public verification. [Artificial Analysis speech leaderboard](https://artificialanalysis.ai/text-to-speech/leaderboard/provider-voice) · [Mistral model catalog](https://docs.mistral.ai/models) · [Published checkpoint and terms](https://huggingface.co/mistralai/Voxtral-4B-TTS-2603/tree/b81be46c3777f88621676791b512bb01dc1cb970)
+Artificial Analysis tracks the March 2026 Voxtral TTS model and October's Voxtral TTS 3 separately. Tocolo supports the March checkpoint `mistralai/Voxtral-4B-TTS-2603` and the dated API ID `voxtral-mini-tts-2603`. Use the checkpoint ID for reproducible local results. The hosted ID returns an estimate using the corresponding checkpoint. The October model's codec and prompt format still lack equivalent public verification. [Artificial Analysis speech leaderboard](https://artificialanalysis.ai/text-to-speech/leaderboard/provider-voice) · [Mistral model catalog](https://docs.mistral.ai/models) · [Published checkpoint and terms](https://huggingface.co/mistralai/Voxtral-4B-TTS-2603/tree/b81be46c3777f88621676791b512bb01dc1cb970)
 
 ```sh
 python3 scripts/fetch_tokenizer.py mistralai/Voxtral-4B-TTS-2603 --cache ./tokenizers
 ```
 
 ```python
-from lexcount import Counter
+from tocolo import Counter
 
 with Counter("mistralai/Voxtral-4B-TTS-2603", cache="./tokenizers") as model:
     assert model.speech_request("Hello", "neutral_female")["tokens"] == 224
@@ -32,7 +32,7 @@ The eight image-capable checkpoints and their 13 aliases use 28-pixel merged pat
 
 ## Reproduce
 
-Build the Rust release library and point `LEXCOUNT_LIBRARY` at its absolute path. Install mistral-common 1.13.1 with its image and audio dependencies, NumPy, Pillow, OpenCV and SoundFile in the verification environment. Provision the ten checkpoints listed in the JSON report with `scripts/fetch_tokenizer.py`. The first replay with `--fetch` also downloads the checksum-pinned historical request logs and public diagnostic fixtures. Subsequent replays can run offline from both caches.
+Build the Rust release library and point `TOCOLO_LIBRARY` at its absolute path. Install mistral-common 1.13.1 with its image and audio dependencies, NumPy, Pillow, OpenCV and SoundFile in the verification environment. Provision the ten checkpoints listed in the JSON report with `scripts/fetch_tokenizer.py`. The first replay with `--fetch` also downloads the checksum-pinned historical request logs and public diagnostic fixtures. Subsequent replays can run offline from both caches.
 
 ```sh
 python scripts/eval/verify_mistral_processors.py --cache ./tokenizers \

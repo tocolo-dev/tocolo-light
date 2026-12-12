@@ -1,9 +1,9 @@
-import io.lexcount.Lexcount
-import io.lexcount.LexcountException
+import io.tocolo.Tocolo
+import io.tocolo.TocoloException
 import java.nio.file.Path
 
 fun main(args: Array<String>) {
-    val library = Lexcount.load(Path.of(args.single()))
+    val library = Tocolo.load(Path.of(args.single()))
     val model = library.open("gpt-4o", true)
     model.use { counter ->
         check(counter.tokens("hello world") == 2L)
@@ -14,7 +14,7 @@ fun main(args: Array<String>) {
             check(counter.recountJson(edit) == counter.textJson(edit))
         }
         val error = runCatching { counter.countJson("""{"op":"unknown"}""") }.exceptionOrNull()
-        check(error is LexcountException)
+        check(error is TocoloException)
     }
     check(runCatching { model.tokens("closed") }.exceptionOrNull() is IllegalStateException)
     println("Kotlin consumer passed")

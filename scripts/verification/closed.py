@@ -5,7 +5,7 @@ import sys
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 
-from lexcount import CounterPool
+from tocolo import CounterPool
 from holdout import replay, replay_usage
 from common import FIXTURES, ROOT, expect, outcome, read, require
 

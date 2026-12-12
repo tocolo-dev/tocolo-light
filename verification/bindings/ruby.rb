@@ -1,9 +1,9 @@
 require "json"
-require "lexcount"
+require "tocolo"
 
 def observe
   [:ok, yield]
-rescue Lexcount::Error => error
+rescue Tocolo::Error => error
   [:error, error.message]
 end
 
@@ -52,7 +52,7 @@ def public_method(c, p)
   end
 end
 
-Lexcount::Counter.open(ARGV[0], cache: ARGV[1]) do |counter|
+Tocolo::Counter.open(ARGV[0], cache: ARGV[1]) do |counter|
   payload = JSON.parse(ARGV[2], symbolize_names: true)
   typed = observe { public_method(counter, payload) }
   generic = observe { counter.count(payload) }

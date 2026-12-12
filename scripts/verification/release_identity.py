@@ -33,8 +33,8 @@ def version():
             node[key] == lock["packages"][""].get(key),
             f"bindings/node/package-lock.json {key} do not match package.json",
         )
-    gem = (ROOT / "bindings/ruby/lexcount.gemspec").read_text()
-    nuget = ET.parse(ROOT / "bindings/dotnet/Lexcount/Lexcount.csproj")
+    gem = (ROOT / "bindings/ruby/tocolo.gemspec").read_text()
+    nuget = ET.parse(ROOT / "bindings/dotnet/Tocolo/Tocolo.csproj")
     versions = {
         "python": manifest("bindings/python/pyproject.toml")["project"]["version"],
         "node": node["version"],
@@ -49,14 +49,14 @@ def version():
     )
     for path in ("Cargo.lock", "verification/kani/Cargo.lock", accelerator):
         (versions[path],) = [
-            p["version"] for p in manifest(path)["package"] if p["name"] == "lexcount"
+            p["version"] for p in manifest(path)["package"] if p["name"] == "tocolo"
         ]
     for name, package in versions.items():
         require(package == cargo, f"{name} is {package}, expected {cargo}")
     major = cargo.split(".")[0]
-    header = (ROOT / "bindings/include/lexcount.h").read_text()
+    header = (ROOT / "bindings/include/tocolo.h").read_text()
     require(
-        set(re.findall(r"lexcount_v(\d+)_\w+\(", header)) == {major},
+        set(re.findall(r"tocolo_v(\d+)_\w+\(", header)) == {major},
         "C ABI major mismatch",
     )
     module = (ROOT / "bindings/go/go.mod").read_text().splitlines()[0]
@@ -68,10 +68,10 @@ def archive_for(package, release, directory=ROOT / "dist"):
     """Select one current artifact. Never guess between multiple native builds."""
     tag = re.escape(release)
     patterns = {
-        "wheel": rf"lexcount_native-{tag}-(?:cp310-abi3|py3-none)-[^/]+\.whl",
-        "lexcount-native": rf"lexcount-native-{tag}-[a-z0-9_]+-[a-z0-9_]+\.tgz",
-        "lexcount-wasm": rf"lexcount-wasm-{tag}\.tgz",
-        "lexcount-wasm-slim": rf"lexcount-wasm-slim-{tag}\.tgz",
+        "wheel": rf"tocolo_native-{tag}-(?:cp310-abi3|py3-none)-[^/]+\.whl",
+        "tocolo-native": rf"tocolo-native-{tag}-[a-z0-9_]+-[a-z0-9_]+\.tgz",
+        "tocolo-wasm": rf"tocolo-wasm-{tag}\.tgz",
+        "tocolo-wasm-slim": rf"tocolo-wasm-slim-{tag}\.tgz",
     }
     matches = sorted(
         p

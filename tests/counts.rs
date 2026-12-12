@@ -1,7 +1,7 @@
 #![cfg(feature = "media")]
-use lexcount::{Counter, Detail, Error, Options, Quality, artifact, models};
 use serde_json::Value;
 use std::{collections::HashSet, path::Path};
+use tocolo::{Counter, Detail, Error, Options, Quality, artifact, models};
 fn prepare(id: &str) -> Counter {
     Counter::new(id, Options::default()).unwrap()
 }
@@ -29,7 +29,7 @@ fn catalog_integrity() {
     let mappings: Value = serde_json::from_str(include_str!("../data/text_mappings.json")).unwrap();
     assert!(models().windows(2).all(|w| w[0].id < w[1].id));
     for m in models() {
-        assert_eq!(lexcount::model(&m.id).unwrap().id, m.id);
+        assert_eq!(tocolo::model(&m.id).unwrap().id, m.id);
         if let Some(repo) = &m.artifact {
             let p = artifact(repo).unwrap();
             if repo.starts_with("cohere-public/") {
@@ -45,22 +45,22 @@ fn catalog_integrity() {
             }
             assert_eq!(p.sha256.len(), 64);
         }
-        if m.backend == lexcount::Backend::Inferred {
+        if m.backend == tocolo::Backend::Inferred {
             assert!(
                 mappings[&m.id]["basis"].is_string(),
                 "missing inference evidence for {}",
                 m.id
             );
         }
-        if m.backend == lexcount::Backend::Inferred && m.artifact.is_none() {
+        if m.backend == tocolo::Backend::Inferred && m.artifact.is_none() {
             let evidence = &mappings[&m.id];
             let expected_method = match evidence["basis"].as_str().unwrap() {
                 "configured_model" => {
                     let base_id = evidence["base_model"].as_str().unwrap();
-                    if let Some(base) = lexcount::model(base_id) {
+                    if let Some(base) = tocolo::model(base_id) {
                         assert!(matches!(
                             base.backend,
-                            lexcount::Backend::MeasuredO200k | lexcount::Backend::O200kBase
+                            tocolo::Backend::MeasuredO200k | tocolo::Backend::O200kBase
                         ));
                     } else {
                         assert_eq!(base_id, "gpt-5.6-cyber");
@@ -78,9 +78,9 @@ fn catalog_integrity() {
                 m.artifact.is_some(),
                 matches!(
                     m.backend,
-                    lexcount::Backend::Artifact
-                        | lexcount::Backend::Reference
-                        | lexcount::Backend::Inferred
+                    tocolo::Backend::Artifact
+                        | tocolo::Backend::Reference
+                        | tocolo::Backend::Inferred
                 )
             );
         }
@@ -116,7 +116,7 @@ fn estimates_are_explicit() {
 }
 #[test]
 fn invalid_artifact_never_becomes_estimate() {
-    let dir = std::env::temp_dir().join(format!("lexcount-corrupt-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("tocolo-corrupt-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join(&artifact("Qwen/Qwen3-8B").unwrap().sha256);
     std::fs::write(file, b"damaged").unwrap();
@@ -173,12 +173,12 @@ fn media_limits() {
     assert!(prepare("claude-opus-5-5").pdf_bytes(b"broken").is_err());
 }
 #[test]
-#[ignore = "set LEXCOUNT_TEST_CACHE to the fully provisioned artifact directory"]
+#[ignore = "set TOCOLO_TEST_CACHE to the fully provisioned artifact directory"]
 fn all_pinned_tokenizers_match_reference() {
-    let dir = std::env::var("LEXCOUNT_TEST_CACHE").unwrap();
+    let dir = std::env::var("TOCOLO_TEST_CACHE").unwrap();
     let mut seen = HashSet::new();
     for model in models() {
-        if model.backend != lexcount::Backend::Artifact {
+        if model.backend != tocolo::Backend::Artifact {
             continue;
         }
         let Some(repo) = &model.artifact else {
@@ -227,7 +227,7 @@ fn files_use_native_media_semantics() {
 #[test]
 #[ignore = "requires a provisioned Qwen/Qwen3-8B tokenizer"]
 fn one_provisioned_tokenizer() {
-    let dir = std::env::var("LEXCOUNT_TEST_CACHE").unwrap();
+    let dir = std::env::var("TOCOLO_TEST_CACHE").unwrap();
     let repo = "Qwen/Qwen3-8B";
     let c = Counter::new(
         repo,
@@ -262,7 +262,7 @@ fn claude_profiles_preserve_boundaries_and_exclude_frame() {
 #[test]
 #[ignore = "requires the pinned Google SentencePiece cache"]
 fn gemini_reference_counts() {
-    let dir = std::env::var("LEXCOUNT_TEST_CACHE").unwrap();
+    let dir = std::env::var("TOCOLO_TEST_CACHE").unwrap();
     let c = Counter::new(
         "gemini-2.5-pro",
         Options {
@@ -365,8 +365,8 @@ fn estimates_identify_measured_and_missing_tokenizers() {
 #[test]
 #[ignore = "requires the provisioned common-prompt tokenizers"]
 fn shared_corpus_regression() {
-    let cache = std::env::var("LEXCOUNT_TEST_CACHE").unwrap();
-    let selected = std::env::var("LEXCOUNT_TEST_MODELS").ok();
+    let cache = std::env::var("TOCOLO_TEST_CACHE").unwrap();
+    let selected = std::env::var("TOCOLO_TEST_MODELS").ok();
     let cohort: Vec<String> =
         serde_json::from_str(include_str!("fixtures/proxy_cohort.json")).unwrap();
     let mut exercised = 0;
@@ -398,7 +398,7 @@ fn shared_corpus_regression() {
             let backend = counter.model().backend;
             if matches!(
                 backend,
-                lexcount::Backend::Reference | lexcount::Backend::Inferred
+                tocolo::Backend::Reference | tocolo::Backend::Inferred
             ) {
                 assert!(matches!(
                     Counter::new(
@@ -437,7 +437,7 @@ fn shared_corpus_regression() {
 #[test]
 #[ignore = "requires the Kimi K3.1 Pro tokenizer"]
 fn kimi_long_runs_and_unicode_windows() {
-    let cache = std::env::var("LEXCOUNT_TEST_CACHE").unwrap();
+    let cache = std::env::var("TOCOLO_TEST_CACHE").unwrap();
     let c = Counter::new(
         "kimi-k3.1-pro",
         Options {
@@ -459,7 +459,7 @@ fn kimi_long_runs_and_unicode_windows() {
 #[test]
 #[ignore = "requires the Qwen-7B-Chat ranks"]
 fn dashscope_unicode_markers_and_windows() {
-    let cache = std::env::var("LEXCOUNT_TEST_CACHE").unwrap();
+    let cache = std::env::var("TOCOLO_TEST_CACHE").unwrap();
     let counter = Counter::new(
         "qwen-max",
         Options {
@@ -486,7 +486,7 @@ fn dashscope_unicode_markers_and_windows() {
 #[test]
 #[ignore = "requires the Grok 2 rank file"]
 fn grok_words_keep_unicode_and_nonword_boundaries() {
-    let cache = std::env::var("LEXCOUNT_TEST_CACHE").unwrap();
+    let cache = std::env::var("TOCOLO_TEST_CACHE").unwrap();
     let options = Options {
         cache: Some(Path::new(&cache)),
         exact_text: false,
@@ -532,9 +532,9 @@ fn grok_words_keep_unicode_and_nonword_boundaries() {
 }
 
 #[test]
-#[ignore = "requires the pinned Ergo checkpoint in LEXCOUNT_TEST_CACHE"]
+#[ignore = "requires the pinned Ergo checkpoint in TOCOLO_TEST_CACHE"]
 fn ergo_checkpoint_and_bedrock_alias_counts() {
-    let cache = std::env::var("LEXCOUNT_TEST_CACHE").unwrap();
+    let cache = std::env::var("TOCOLO_TEST_CACHE").unwrap();
     let report: Value =
         serde_json::from_str(include_str!("../docs/evidence/featured-text-results.json")).unwrap();
     let prompts: Vec<Value> =
@@ -573,9 +573,9 @@ fn ergo_checkpoint_and_bedrock_alias_counts() {
 }
 
 #[test]
-#[ignore = "requires the two Inkling 2 tokenizer assets in LEXCOUNT_TEST_CACHE"]
+#[ignore = "requires the two Inkling 2 tokenizer assets in TOCOLO_TEST_CACHE"]
 fn inkling_sdk_and_checkpoint_segmentation() {
-    let cache = std::env::var("LEXCOUNT_TEST_CACHE").unwrap();
+    let cache = std::env::var("TOCOLO_TEST_CACHE").unwrap();
     let options = Options {
         cache: Some(Path::new(&cache)),
         exact_text: true,
@@ -667,7 +667,7 @@ fn embedding_windows_reserve_checkpoint_boundaries_before_checking_raw_input() {
         ("UCSC-VLAA/OpenEmbed-4B", 262_144, 1),
         ("UCSC-VLAA/OpenEmbed-9B", 262_144, 1),
     ] {
-        let m = lexcount::model(id).unwrap();
+        let m = tocolo::model(id).unwrap();
         assert_eq!(m.task, "embedding", "{id}");
         assert_eq!(m.artifact.as_deref(), Some(id));
         let limits = m.limits.unwrap();
@@ -681,10 +681,10 @@ fn embedding_windows_reserve_checkpoint_boundaries_before_checking_raw_input() {
 
 #[cfg(feature = "fs")]
 #[test]
-#[ignore = "set LEXCOUNT_TEST_CACHE to the full artifact cache"]
+#[ignore = "set TOCOLO_TEST_CACHE to the full artifact cache"]
 fn checkpoint_markers_count_without_automatic_templates() {
     // Pinned tokenizer.json, HF Tokenizers 0.22.2, add_special_tokens=false.
-    let pool = lexcount::CounterPool::new(std::env::var_os("LEXCOUNT_TEST_CACHE").unwrap());
+    let pool = tocolo::CounterPool::new(std::env::var_os("TOCOLO_TEST_CACHE").unwrap());
     let ling = "<role>HUMAN</role>hi<|role_end|><role>ASSISTANT</role><think>";
     for (id, text, expected) in [
         ("solar-mini-4-5", "Hi, how are you?", 6),

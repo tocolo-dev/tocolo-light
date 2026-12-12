@@ -2,7 +2,7 @@
 
 Choose the model identifier for the renderer your application uses. The four case-sensitive checkpoint names below select Moonshot's tokenizer and default single-user template. Lowercase route names select estimates for the corresponding deployment. Each method runs inside the application. The four checkpoints share one 2.8 MB vocabulary download, while their request templates differ. [Artifact revisions and checksums](../../data/artifacts.json)
 
-| Identifier passed to Lexcount | Single-user profile | Tokens for `Hello` |
+| Identifier passed to Tocolo | Single-user profile | Tokens for `Hello` |
 | --- | --- | ---: |
 | `moonshotai/Kimi-K2.6`, `moonshotai/Kimi-K2.7-Code` | Released checkpoint with generation prompt | 9 |
 | `kimi-k2.6`, `kimi-k2.7-code-highspeed` | Corresponding K2 checkpoint estimate | 9 |
@@ -19,7 +19,7 @@ python3 scripts/fetch_tokenizer.py moonshotai/Kimi-K3.1-Pro --cache ./tokenizers
 ```
 
 ```python
-from lexcount import Counter
+from tocolo import Counter
 
 with Counter("moonshotai/Kimi-K3.1-Pro", cache="./tokenizers") as checkpoint:
     assert checkpoint.text("<think>")["tokens"] == 3
@@ -38,7 +38,7 @@ The external files keep Moonshot's model-specific license. The registry pins the
 
 ## Reproduce the comparison
 
-Build the Rust release library and set `LEXCOUNT_LIBRARY` to its absolute path. Provision the shared tokenizer with the command above. The comparison used Transformers 4.57.3 and tiktoken 0.14.0 with PyTorch, Pillow, NumPy, Pydantic, Jinja2 and blobfile installed. The verifier checks Moonshot's source digests before loading its tokenizer and vision code. The first run fetches public release files and published recordings. The same command works offline with populated directories and the fetch flag omitted.
+Build the Rust release library and set `TOCOLO_LIBRARY` to its absolute path. Provision the shared tokenizer with the command above. The comparison used Transformers 4.57.3 and tiktoken 0.14.0 with PyTorch, Pillow, NumPy, Pydantic, Jinja2 and blobfile installed. The verifier checks Moonshot's source digests before loading its tokenizer and vision code. The first run fetches public release files and published recordings. The same command works offline with populated directories and the fetch flag omitted.
 
 ```sh
 python scripts/eval/verify_kimi_processors.py --cache ./tokenizers \

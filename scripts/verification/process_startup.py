@@ -5,7 +5,7 @@ import resource
 import sys
 import time
 
-from lexcount import Counter
+from tocolo import Counter
 
 
 def peak():

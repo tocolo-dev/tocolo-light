@@ -2,7 +2,7 @@
 
 ## Reconstructed Gemini 4 vocabulary
 
-Version 1.19.0 uses the oh-my-pi count model for Argon, Carbon and Hydrogen. The authors modified Gemma 3’s SentencePiece vocabulary using observed prompt usage. Lexcount verifies the compressed file by SHA-256 at installation and load time. The file is installed separately under the Gemma terms. A cache containing only the older Gemma 3 file continues to use the previous raw-text estimate. [Upstream model and methodology](https://github.com/can1357/oh-my-pi/blob/b086cbe7e3c902ecc0a1f810cc3fe58346e98292/crates/natives/data/README.md) · [Modification notice and terms](https://github.com/can1357/oh-my-pi/blob/b086cbe7e3c902ecc0a1f810cc3fe58346e98292/crates/natives/data/gemini4-NOTICE.txt)
+Version 1.19.0 uses the oh-my-pi count model for Argon, Carbon and Hydrogen. The authors modified Gemma 3’s SentencePiece vocabulary using observed prompt usage. Tocolo verifies the compressed file by SHA-256 at installation and load time. The file is installed separately under the Gemma terms. A cache containing only the older Gemma 3 file continues to use the previous raw-text estimate. [Upstream model and methodology](https://github.com/can1357/oh-my-pi/blob/b086cbe7e3c902ecc0a1f810cc3fe58346e98292/crates/natives/data/README.md) · [Modification notice and terms](https://github.com/can1357/oh-my-pi/blob/b086cbe7e3c902ecc0a1f810cc3fe58346e98292/crates/natives/data/gemini4-NOTICE.txt)
 
 On a separate English and Japanese reading workload, the Vertex single-user estimate missed all 100 recorded Google totals on each of Argon, Carbon and Hydrogen. Mean absolute error was higher in Japanese. [Route and language breakdown](reading-validation.md)
 
@@ -24,11 +24,11 @@ Neon keeps its Gemma 2 estimate. On 11 held-out game requests, fitting a separat
 
 ```sh
 python scripts/fetch_tokenizer.py gemini-4-argon --cache ./tokenizers
-lexcount --cache ./tokenizers text gemini-4-argon 'Hello world'
-lexcount --cache ./tokenizers user-message gemini-4-argon 'Hello world'
+tocolo --cache ./tokenizers text gemini-4-argon 'Hello world'
+tocolo --cache ./tokenizers user-message gemini-4-argon 'Hello world'
 ```
 
-To reproduce the comparison, also provision `gemini-2.5-pro` and `gemini-4-neon`. Install Python SentencePiece and the zstd CLI for the independent raw-text check. Build the release library and set `LEXCOUNT_LIBRARY` to its absolute path. Use the game checkout and Node replay directory from the game evaluation. The first run fetches the archived fixtures. Omit `--fetch` to replay them offline. [Game evaluation setup](frontier-validation.md#reproduce-from-public-archives)
+To reproduce the comparison, also provision `gemini-2.5-pro` and `gemini-4-neon`. Install Python SentencePiece and the zstd CLI for the independent raw-text check. Build the release library and set `TOCOLO_LIBRARY` to its absolute path. Use the game checkout and Node replay directory from the game evaluation. The first run fetches the archived fixtures. Omit `--fetch` to replay them offline. [Game evaluation setup](frontier-validation.md#reproduce-from-public-archives)
 
 ```sh
 python scripts/eval/score_gemini4_vocabulary.py --cache ./tokenizers --sources ./sources/gemini4 --diagnostics ./sources/diagnostics --poker ./poker --replay-work ./replay-work --fetch --output ./gemini4-vocabulary-results.json
@@ -38,7 +38,7 @@ python scripts/eval/score_gemini4_vocabulary.py --cache ./tokenizers --sources .
 
 Three complete text requests on Cloudflare have the same serialized input and settings across Gemini 4 Argon, Carbon and Hydrogen. The reported input totals are 68 for a coding request with a system instruction, 101 for a multi-turn coding conversation, and 62 for a single user message. Each model has its own response ID. A second public experiment returned 439, 1,151 and 76 input tokens for both Argon and Hydrogen on code, data extraction and a short response task. The different message layouts preclude a single overhead correction. [Paired request hashes and totals](../evidence/gemini4-results.json) · [Independent input recordings](../evidence/responses-results.json) · [Cloudflare Carbon examples](https://developers.cloudflare.com/ai/models/google/gemini-4-carbon/) · [Hydrogen examples](https://developers.cloudflare.com/ai/models/google/gemini-4-hydrogen/)
 
-Earlier Lexcount releases selected the same Gemma 3 estimate for Carbon and Hydrogen as for Argon. Only Argon has a direct comparison on the 50 diagnostic strings. The service measurements above establish agreement on six matching requests for Hydrogen and three for Carbon. They leave broader vocabulary equivalence uncertain. Variable agent and tool context can dominate input totals. [Argon diagnostic and fixed-prefix results](diagnostic-validation.md) · [Argon examples](https://developers.cloudflare.com/ai/models/google/gemini-4-argon/)
+Earlier Tocolo releases selected the same Gemma 3 estimate for Carbon and Hydrogen as for Argon. Only Argon has a direct comparison on the 50 diagnostic strings. The service measurements above establish agreement on six matching requests for Hydrogen and three for Carbon. They leave broader vocabulary equivalence uncertain. Variable agent and tool context can dominate input totals. [Argon diagnostic and fixed-prefix results](diagnostic-validation.md) · [Argon examples](https://developers.cloudflare.com/ai/models/google/gemini-4-argon/)
 
 ## Gemini 4 Neon
 
@@ -57,7 +57,7 @@ We re-encoded exact visible response strings and compared their lengths to the r
 | Argon, independent experiment | 7 | 1,388 | 70 | 57 |
 | Neon, Cloudflare | 2 | 52 | 6 | 6 |
 
-The scorer accepts complete, text-only responses tagged with the requested model version. It verifies a digest of the extracted request, response ID, timestamp, usage and visible text for each model page. Raw request bodies, generated replies and signatures are excluded from the distributed report. To reproduce it, point LEXCOUNT_LIBRARY at the release library and provision the Gemma 2, Gemma 3 and reconstructed Gemini 4 artifacts. The fetch option retrieves public documentation. Omit it to use saved pages offline. [Scorer](../../scripts/eval/score_gemini4.py)
+The scorer accepts complete, text-only responses tagged with the requested model version. It verifies a digest of the extracted request, response ID, timestamp, usage and visible text for each model page. Raw request bodies, generated replies and signatures are excluded from the distributed report. To reproduce it, point TOCOLO_LIBRARY at the release library and provision the Gemma 2, Gemma 3 and reconstructed Gemini 4 artifacts. The fetch option retrieves public documentation. Omit it to use saved pages offline. [Scorer](../../scripts/eval/score_gemini4.py)
 
 ```sh
 python3 scripts/fetch_tokenizer.py gemini-4-neon --cache tokenizers
@@ -69,7 +69,7 @@ python3 scripts/eval/score_gemini4.py --cache tokenizers --experiment sources/ex
 
 ## Qwen Max
 
-The DashScope SDK lists qwen-max in its supported local tokenizers and pins the SHA-256 of the Qwen-7B-Chat vocabulary. Lexcount reproduces the SDK's NFC normalization, ranked BPE pattern, 208 special-token spellings and packing of long input into windows of up to 100,000 Unicode scalars. A missing artifact falls back to the labeled generic estimate. The vocabulary is provisioned separately under the Qwen model license. The other Qwen routes retain their own model mappings. [SDK model list and vocabulary digest](https://github.com/dashscope/dashscope-sdk-python/blob/6ecd574b90d3e02a2de3710032616d956fe14733/dashscope/legacy_1x/tokenizers/tokenizer.py) · [SDK text encoder](https://github.com/dashscope/dashscope-sdk-python/blob/6ecd574b90d3e02a2de3710032616d956fe14733/dashscope/legacy_1x/tokenizers/qwen_tokenizer.py) · [Upstream vocabulary and terms](https://huggingface.co/Qwen/Qwen-7B-Chat/tree/93a65d34827a3cc269b727e67004743b723e2f83)
+The DashScope SDK lists qwen-max in its supported local tokenizers and pins the SHA-256 of the Qwen-7B-Chat vocabulary. Tocolo reproduces the SDK's NFC normalization, ranked BPE pattern, 208 special-token spellings and packing of long input into windows of up to 100,000 Unicode scalars. A missing artifact falls back to the labeled generic estimate. The vocabulary is provisioned separately under the Qwen model license. The other Qwen routes retain their own model mappings. [SDK model list and vocabulary digest](https://github.com/dashscope/dashscope-sdk-python/blob/6ecd574b90d3e02a2de3710032616d956fe14733/dashscope/legacy_1x/tokenizers/tokenizer.py) · [SDK text encoder](https://github.com/dashscope/dashscope-sdk-python/blob/6ecd574b90d3e02a2de3710032616d956fe14733/dashscope/legacy_1x/tokenizers/qwen_tokenizer.py) · [Upstream vocabulary and terms](https://huggingface.co/Qwen/Qwen-7B-Chat/tree/93a65d34827a3cc269b727e67004743b723e2f83)
 
 All 31 application prompts, 56 edge cases and 50 diagnostic strings matched DashScope 2.1.5 locally. On the application set the old generic estimator matched just one prompt and missed by up to 1,202 tokens. On the edge set it matched 24 and missed by up to 50. This verifies compatibility with the named SDK. Direct production counts for these inputs remain unavailable. [Application scores](../evidence/common-prompt-results.json) · [Edge scores](../evidence/tokenizer-edge-results.json) · [SDK comparison code](../../scripts/eval/compare_proxies.py)
 
@@ -107,7 +107,7 @@ This provides a direct test of whether the local errors on these inputs came fro
 
 The Gemini 4 reconstruction produced the smallest total error here. Gemma 2 performed better on the separate Neon poker holdout. Exact tokenizer identity and unseen-input accuracy remain open for Neon. [Neon poker comparison](../evidence/gemini4-vocabulary-results.json) · [Chapter-disjoint reading comparison](reading-validation.md)
 
-To replay, provision the tokenizers for `gemini-4-argon`, `gemini-4-neon` and `gemini-2.5-pro`, set `LEXCOUNT_LIBRARY` to the compiled library, and install the zstd CLI. The fetch flag downloads the public archive. Later runs work offline.
+To replay, provision the tokenizers for `gemini-4-argon`, `gemini-4-neon` and `gemini-2.5-pro`, set `TOCOLO_LIBRARY` to the compiled library, and install the zstd CLI. The fetch flag downloads the public archive. Later runs work offline.
 
 ```sh
 python scripts/eval/score_gemini_route_resample.py --archives ./recordings --cache ./tokenizers --fetch --output ./gemini-route-resample.json

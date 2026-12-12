@@ -1,18 +1,18 @@
 //! CPython fast path for the ABI3 wheel. The extension and all C symbols live in one image.
 //! Opening a custom, pooled or ordinary counter always uses the normal C ABI.
-use lexcount::{Counter, Error};
 use pyo3::exceptions::{PyRuntimeError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyByteArray, PyBytes, PyString};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::RwLock;
+use tocolo::{Counter, Error};
 
 #[pymodule]
 fn _accelerated(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<Text>()
 }
 
-#[pyclass(frozen, weakref, module = "lexcount._accelerated")]
+#[pyclass(frozen, weakref, module = "tocolo._accelerated")]
 struct Text(RwLock<Option<Counter>>);
 
 impl Text {
@@ -94,9 +94,7 @@ impl Text {
 /// The caller must hold the GIL and a live counter lease from this extension.
 /// The pointer must have been returned by this exact image's v2 open functions.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn lexcount_python_clone(
-    counter: *const Counter,
-) -> *mut pyo3::ffi::PyObject {
+pub unsafe extern "C" fn tocolo_python_clone(counter: *const Counter) -> *mut pyo3::ffi::PyObject {
     Python::attach(|py| {
         let object = catch_unwind(AssertUnwindSafe(|| {
             // SAFETY: the caller holds a valid lease throughout this call.

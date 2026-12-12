@@ -236,7 +236,7 @@ mod tests {
     #[test]
     #[ignore = "requires provisioned Qwen-7B-Chat ranks"]
     fn dashscope_rechecks_window_edges_after_normalization_and_edits() {
-        let cache = std::env::var("LEXCOUNT_TEST_CACHE").unwrap();
+        let cache = std::env::var("TOCOLO_TEST_CACHE").unwrap();
         let counter = Counter::new(
             "qwen-max",
             Options {

@@ -1,0 +1,6 @@
+module CTocolo [system] {
+    header "tocolo.h"
+    header "shim.h"
+    link "tocolo"
+    export *
+}

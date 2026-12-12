@@ -1,6 +1,6 @@
-import io.lexcount.Counter;
-import io.lexcount.Lexcount;
-import io.lexcount.LexcountException;
+import io.tocolo.Counter;
+import io.tocolo.Tocolo;
+import io.tocolo.TocoloException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
@@ -23,7 +23,7 @@ public final class JavaConsumer {
             test.run();
         } catch (RuntimeException error) {
             if (!kind.isInstance(error)) throw error;
-            if (error instanceof LexcountException) {
+            if (error instanceof TocoloException) {
                 check(error.getMessage().startsWith("{\"error\":"), error.toString());
             }
             return;
@@ -50,9 +50,9 @@ public final class JavaConsumer {
         byte[] data = "é\0東京".getBytes(UTF_8);
         check(Arrays.equals(c.textBatchUtf8(data, new long[]{2, 2, 3, 9}),
             new long[]{1, 0, 1, 1}), "packed UTF-8");
-        rejects(LexcountException.class, () -> c.textBatchUtf8(data, new long[]{1, 9}));
-        rejects(LexcountException.class, () -> c.textBatchUtf8(data, new long[]{-1, 9}));
-        rejects(LexcountException.class, () -> c.tokensUtf8(new byte[]{(byte) 0x80}));
+        rejects(TocoloException.class, () -> c.textBatchUtf8(data, new long[]{1, 9}));
+        rejects(TocoloException.class, () -> c.textBatchUtf8(data, new long[]{-1, 9}));
+        rejects(TocoloException.class, () -> c.tokensUtf8(new byte[]{(byte) 0x80}));
         for (String bad : List.of("\udc00", "a\ud800x", "\udc00\ud800", "🧪\ud800", "\ud800\ud800")) {
             rejects(IllegalArgumentException.class, () -> c.recountJson(bad));
         }
@@ -60,11 +60,11 @@ public final class JavaConsumer {
         rejects(IllegalArgumentException.class, () -> c.tokens("\ud800"));
         rejects(IllegalArgumentException.class, () -> c.textBatch(List.of("a", "\udfff")));
         rejects(IllegalArgumentException.class, () -> c.countJson("{}\0"));
-        rejects(LexcountException.class, () -> c.countJson("{bad json"));
+        rejects(TocoloException.class, () -> c.countJson("{bad json"));
         check(c.tokens("hello") == 1, "recovery after error");
     }
 
-    private static void lifecycle(Lexcount api) throws Exception {
+    private static void lifecycle(Tocolo api) throws Exception {
         Counter c = api.open("gpt-4o", true);
         var started = new CountDownLatch(4);
         var pool = Executors.newFixedThreadPool(4);
@@ -100,14 +100,14 @@ public final class JavaConsumer {
     }
 
     public static void main(String[] args) throws Exception {
-        Lexcount api = Lexcount.load(Path.of(args[0]));
+        Tocolo api = Tocolo.load(Path.of(args[0]));
         check(api.modelsJson().contains("\"gpt-4o\""), "missing model");
         check(api.artifactsJson().contains(EMBEDDING), "missing artifact");
         check(api.modelInfoJson("openai/gpt-4o").contains("\"capabilities\":"), "metadata");
-        rejects(LexcountException.class, () -> api.modelInfoJson("no-such-model"));
-        rejects(LexcountException.class, () -> api.open("gpt-4o-20990101", true));
+        rejects(TocoloException.class, () -> api.modelInfoJson("no-such-model"));
+        rejects(TocoloException.class, () -> api.open("gpt-4o-20990101", true));
         rejects(IllegalArgumentException.class, () -> api.open("gpt-4o\0ignored"));
-        rejects(LexcountException.class, () -> api.openArtifact(EMBEDDING, new byte[]{1}, false));
+        rejects(TocoloException.class, () -> api.openArtifact(EMBEDDING, new byte[]{1}, false));
         try (var c = api.open("gpt-4o", true)) {
             text(c);
             var png = Files.readAllBytes(Path.of(args[1], "square.png"));
@@ -123,7 +123,7 @@ public final class JavaConsumer {
             try (var disk = api.open(EMBEDDING, Path.of(args[2]), true);
                  var bytes = api.openArtifact(EMBEDDING, data, true)) {
                 data[0] ^= 1;
-                rejects(LexcountException.class, () -> api.openArtifact(EMBEDDING, data, false));
+                rejects(TocoloException.class, () -> api.openArtifact(EMBEDDING, data, false));
                 check(bytes.tokens("hello world") == 2 && disk.infoJson().equals(bytes.infoJson()),
                     "pinned tokenizer");
             }

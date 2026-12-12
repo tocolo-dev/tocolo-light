@@ -108,9 +108,9 @@ class ReleaseCheck(unittest.TestCase):
             name: {"status": "passed", "cases": {"example": {"status": "passed"}}}
             for name in (
                 "wheel",
-                "lexcount-native",
-                "lexcount-wasm",
-                "lexcount-wasm-slim",
+                "tocolo-native",
+                "tocolo-wasm",
+                "tocolo-wasm-slim",
                 "ruby",
                 "c",
                 "cpp",
@@ -249,7 +249,7 @@ class ReleaseCheck(unittest.TestCase):
         self.run_info["requested"].append("browser")
         self.run_info["lanes"]["browser"] = {"status": "passed", "findings": []}
         self.data["browser"] = {"full": {"status": "passed", "archive_sha256": "wrong"}}
-        self.data["packages"]["lexcount-wasm"]["digest"] = "right"
+        self.data["packages"]["tocolo-wasm"]["digest"] = "right"
         with self.assertRaisesRegex(AssertionError, "wrong browser archive"):
             self.check()
 
