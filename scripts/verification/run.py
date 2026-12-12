@@ -460,7 +460,9 @@ def run(args):
                     "resolution": [
                         line
                         for line in log.read_text().splitlines()
-                        if line.startswith(("Consumer lock SHA-256 ", "unicode-"))
+                        if line.startswith(
+                            ("Consumer lock SHA-256 ", "unicode-", "unicode_")
+                        )
                     ],
                 }
             return results

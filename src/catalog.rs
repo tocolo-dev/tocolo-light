@@ -58,6 +58,8 @@ pub enum VideoRule {
 pub enum Vision {
     /// NVIDIA Nano Omni pixel shuffle after dynamic resizing.
     NemotronOmni,
+    /// Kanana-2-O merged 32px image grid including both vision markers.
+    KananaOmni,
     /// GLM-4.5V and 4.6V spatial grid for a duplicated still frame.
     Glm4v,
     /// GLM-5.3-Flash spatial grid.
@@ -126,6 +128,12 @@ pub enum Vision {
     Patch52,
     /// OpenAI GPT-4.1-mini 32px patch sizing (1.62x multiplier).
     Patch41mini,
+    /// Legacy o4-mini patch estimate for images that need no resizing.
+    PatchO4Mini,
+    /// Legacy GPT-5 mini patch estimate for images that need no resizing.
+    Patch5Mini,
+    /// Legacy GPT-5 nano patch estimate for images that need no resizing.
+    Patch5Nano,
 }
 
 impl Vision {
@@ -214,6 +222,10 @@ pub struct Artifact {
     /// Verified single-user chat template profile, if available.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub user_template: Option<crate::UserTemplate>,
+    /// Automatic markers added by the pinned tokenizer to a single text
+    /// embedding input. Raw text operations always exclude this framing.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub embedding_special_tokens: Option<u8>,
     /// Preset voice placeholder lengths from the pinned speech tokenizer.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub speech_voices: Option<BTreeMap<String, u64>>,
@@ -269,7 +281,7 @@ pub struct VisionSpec {
     pub processor_revision: String,
     /// Merged patch or tile pixel stride, if grid-based.
     pub grid_px: Option<u32>,
-    /// Dimension rounding policy (`ties_to_even`, `ceil`, `floor`, or `fixed`).
+    /// Dimension rounding policy (e.g. `ties_to_even`, `ceil`, `floor`, `fixed`, or `best_fit`).
     pub rounding: String,
     /// Maximum allowed aspect ratio (e.g. `200` for Qwen `smart_resize`), if bounded.
     pub max_aspect_ratio: Option<u32>,
@@ -366,6 +378,30 @@ pub struct ModelCapabilities {
 }
 
 impl Model {
+    // Only use the named checkpoint's own postprocessor. Identical tokenizer
+    // bytes can back different wrappers (e.g. Qwen3 text and Qwen3-VL).
+    pub(crate) fn embedding_special_tokens(&self) -> u64 {
+        if self.task != "embedding"
+            || self.vision.is_some()
+            || self.artifact.as_deref() != Some(self.id.as_str())
+        {
+            return 0;
+        }
+        artifact(&self.id)
+            .and_then(|pin| pin.embedding_special_tokens)
+            .map_or(0, u64::from)
+    }
+
+    // GPT-OSS shares o200k_base ordinary ranks and boundaries. Only explicit
+    // special-token matching and the chat framing caveat differ.
+    pub(crate) fn uses_harmony(&self) -> bool {
+        self.backend == Backend::O200kBase
+            && matches!(
+                self.id.as_str(),
+                "openai/gpt-oss-20b" | "openai/gpt-oss-120b"
+            )
+    }
+
     /// Capabilities of this canonical catalog entry. Use [`model_info`] to account
     /// for an unrecognized dated snapshot falling back to this model.
     #[must_use]
@@ -567,6 +603,16 @@ fn candidates_by_lower_tail(tail: &str) -> &'static [usize] {
     })
 }
 
+// Only explicit OpenRouter routes use this table. A bare native name can
+// point to another release (e.g. DeepSeek V4 Flash). Free and batch variants
+// need separate price and routing checks and are deliberately excluded.
+static OPENROUTER_NAMES: LazyLock<BTreeMap<&str, &str>> = LazyLock::new(|| {
+    let groups: BTreeMap<&str, BTreeMap<&str, &str>> =
+        serde_json::from_str(include_str!("../data/openrouter_aliases.json"))
+            .expect("invalid OpenRouter aliases");
+    groups.into_values().flatten().collect()
+});
+
 fn resolve_without_snapshot_fallback(id: &str) -> Option<&'static Model> {
     if let Some(m) = find_case_insensitive(id) {
         return Some(m);
@@ -582,6 +628,12 @@ fn resolve_without_snapshot_fallback(id: &str) -> Option<&'static Model> {
             && let Some(&idx) = cands.iter().find(|&&i| MODELS[i].provider == gw)
         {
             return Some(&MODELS[idx]);
+        }
+        if gateway == Some("openrouter")
+            && let Some(target) =
+                with_ascii_lower(stripped, |key| OPENROUTER_NAMES.get(key).copied())
+        {
+            return exact_model(target);
         }
         if let Some(m) = exact_model(stripped).filter(|m| gateway_allows(gateway, m)) {
             return Some(m);
@@ -802,5 +854,47 @@ mod tests {
         );
         let (resolved, fallback) = resolve_model("gpt-4o-2099-01-01").unwrap();
         assert_eq!((resolved.id.as_str(), fallback), ("gpt-4o", true));
+    }
+
+    #[test]
+    fn reviewed_gateway_names_resolve_only_when_qualified() {
+        for (name, target) in OPENROUTER_NAMES.iter() {
+            assert!(!name.contains(['~', ':']));
+            assert_eq!(*name, name.to_ascii_lowercase());
+            let qualified = format!("openrouter/{name}");
+            let (resolved, fallback) = resolve_model(&qualified).unwrap();
+            assert_eq!(resolved.id, *target, "{qualified}");
+            assert!(!fallback);
+            for variant in ["free", "batch", "unknown"] {
+                assert!(model(&format!("{qualified}:{variant}")).is_none());
+            }
+        }
+        assert!(model("openrouter/anthropic/nova-pro-v1").is_none());
+        assert!(model("openrouter/amazon.nova-pro-v1:0").is_none());
+        assert!(model("openrouter/~anthropic/claude-opus-latest").is_none());
+        assert!(model("vertex/mongodb/voyage-4").is_none());
+    }
+
+    #[test]
+    fn archived_gateway_routes_keep_their_original_deepseek_checkpoint() {
+        for name in [
+            "DeepSeek-V4-Flash",
+            "DeepSeek-V4-Pro",
+            "DeepSeek-V4-Flash-Vision-Exp",
+        ] {
+            let bare = name.to_ascii_lowercase();
+            let checkpoint = format!("deepseek-ai/{name}");
+            for route in [
+                format!("openrouter/deepseek/{bare}"),
+                format!("OpenRouter/DeepSeek/{name}"),
+            ] {
+                let (resolved, fallback) = resolve_model(&route).unwrap();
+                assert_eq!(resolved.id, checkpoint);
+                assert!(!fallback);
+            }
+            assert_eq!(model(&bare).unwrap().id, bare);
+            assert_eq!(model(&format!("deepseek/{bare}")).unwrap().id, bare);
+            assert!(model(&format!("openrouter/anthropic/{bare}")).is_none());
+        }
     }
 }

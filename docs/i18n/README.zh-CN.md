@@ -2,9 +2,9 @@
 
 [English](../../README.md) · **中文** · [日本語](README.ja.md) · [Español](README.es.md) · [Français](README.fr.md) · [한국어](README.ko.md)
 
-Tocolo（读作“toko-lo”）得名于 *Token Counting Locally*，用于在本地统计词元（token）数量。发送请求前，你可以检查请求是否超出上下文窗口、为嵌入模型切分文档或估算费用。Rust 库、命令行工具和各语言绑定共用同一套引擎。计数无需 API 密钥或模型权重。
+Tocolo（读作“toko-lo”，取自 *Token Counting Locally*）在本地统计或估算词元（token）数量。向大语言模型发送请求前，你可以检查请求是否超出上下文窗口、估算费用，也可以按嵌入模型的输入限制切分文档。Rust 库、命令行工具和各语言绑定共用同一套引擎。计数时无需联网，也不需要 API 密钥或模型权重。
 
-[模型目录](../models.md)共收录 **504 个模型标识符**（含别名）。对于纯文本，其中 39 个可用内置编码精确计数，另有 238 个在安装对应的分词器后可精确计数，其余 227 个返回估算值。[覆盖范围与测量方法](../coverage.md)
+[模型目录](../models.md)收录了 **558 个模型标识符**（含别名）。对于纯文本，其中 41 个可用内置编码精确计数，另有 287 个在安装对应的分词器后可精确计数，其余 230 个返回估算值。[覆盖范围与测量方法](../coverage.md)
 
 ## 在仓库根目录运行 · 输出 `2`
 
@@ -14,7 +14,7 @@ cargo run --release --locked --features cli -- -q text gpt-4o "hello world"
 
 ## Rust
 
-如果 `tocolo` 目录与项目目录同级，请添加以下依赖。多次调用时请复用同一个计数器。`token_spans` 返回的字节区间的起点或终点可能落在一个 UTF-8 字符内部。
+如果 `tocolo` 目录与项目目录同级，请在 `Cargo.toml` 中添加以下依赖。多次调用时请复用同一个计数器。`token_spans` 返回的字节区间可能从某个 UTF-8 字符的中间开始或结束。
 
 ```toml
 [dependencies]
@@ -35,7 +35,7 @@ fn main() -> Result<(), tocolo::Error> {
 
 ## Python
 
-[构建并安装 wheel 包](../examples.md#python--nodejs--typescript)，然后比较纯文本和结构化提示词的词元数。
+[构建并安装 wheel 包](../examples.md#python--nodejs--typescript)后，试着批量统计多段文本的词元数，再查看结构化请求中各部分的用量。
 
 ```python
 from tocolo import Counter
@@ -49,19 +49,19 @@ with Counter("gpt-4o") as counter:
     print(profile["total"], profile["sections"])
 ```
 
-**在应用中，为每个模型创建一个计数器。** 在不同请求之间复用同一个计数器，应用退出时再关闭它。多个模型可以通过[计数器池](../application.md#counter-lifetime)共享分词器数据。
+**为每个模型创建一个计数器，在不同请求之间复用，应用退出时再关闭。** 多个模型可以通过[计数器池](../application.md#counter-lifetime)共享分词器数据。
 
-编辑长提示词时，每次都将修改后的完整文本传给 [`counter.recount(text)`](../application.md#edited-documents)。如果分词器可以安全地切分文本，计数器就会复用未修改部分的计数结果。[各语言支持的版本和方法](../bindings.md)
+编辑文档时，每次都将修改后的全文传给 [`counter.recount(text)`](../application.md#edited-documents)。计数器可能会保留上一版文本，以便在能安全切分时复用未修改部分的计数结果。请为不同文档或租户分别创建计数器。[各语言支持的版本和方法](../bindings.md)
 
 [从 Lexcount 迁移](../migration.md)
 
 ## 如何解读结果
 
-- `exact` — 词元数与使用所选本地分词器处理同一文本的结果一致。
-- `formula` — 根据模型规则，将图像尺寸等输入换算为词元数。
-- `estimate` — 使用重建的分词器、替代模型、采样或回退规则进行估算。
+- `exact` — 词元数与所选本地分词器的计数结果一致。
+- `formula` — 按模型特有的规则，将图像尺寸等输入换算为词元数。
+- `estimate` — 使用重建的分词器、替代分词器、采样或回退规则进行估算。
 
-请查看结果中的 `quality` 和 `method`。设置 `exact_text: true` 后，若无法精确计算纯文本的词元数，计数器会返回错误。聊天格式、工具和媒体仍可能影响服务商返回的词元总数。如果模型未列入目录，也可以[加载自己的分词器](../application.md#bring-your-own-tokenizer)。
+请查看 `text()` 结果中的 `quality` 和 `method`。`text_batch()` 只返回整数列表。如需拒绝纯文本估算值，请在 Rust 中设置 `exact_text: true`，在 Python 中设置 `exact_text=True`。聊天格式、工具和多媒体内容仍可能影响服务商返回的词元总数。如果模型未列入目录，也可以[加载自己的分词器](../application.md#bring-your-own-tokenizer)。
 
 ## 更多资源
 
@@ -69,4 +69,4 @@ with Counter("gpt-4o") as counter:
 - [请求、批处理、文本切分与计费](../application.md)
 - [嵌入模型的输入限制、图像、PDF、音频与视频](../multimodal.md)
 - [韩语模型分词器验证结果](../studies/korean-tokenizers.md)
-- [历史基准测试](../benchmarks.md) · [验证方法](../verification.md) · [参与贡献](../../CONTRIBUTING.md) · [MIT 许可证](../../LICENSE)
+- [在 Python 中与 tiktoken 和 Hugging Face 对比性能](../benchmarks.md) · [验证方法](../verification.md) · [参与贡献](../../CONTRIBUTING.md) · [MIT 许可证](../../LICENSE)

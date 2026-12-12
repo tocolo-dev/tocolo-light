@@ -19,7 +19,7 @@ from common import (
     require,
     sha,
 )
-from oracles import budget_relations, compare_config, compare_bundled
+from oracles import budget_relations, bundled_encoding, compare_config, compare_bundled
 
 FIELDS = ("sha256", "format", "chunking", "pattern", "ordinary_vocab_size")
 CLAUDE = read(FIXTURES / "contracts/claude-methods.json")
@@ -28,6 +28,8 @@ BASIS = read(ROOT / "data/text_mappings.json")
 
 def method(model, pin):
     name, backend = model["id"], model["backend"]
+    if name in BUNDLED_MODELS:
+        return bundled_encoding(name).name, "exact"
     if backend in ("cl100k_base", "o200k_base"):
         return backend, "exact"
     if backend == "measured_o200k":
@@ -158,7 +160,15 @@ def run(cache):
                 k: v
                 for k, v in pin.items()
                 if k
-                in {*FIELDS, "bytes", "license", "revision", "url", "speech_voices"}
+                in {
+                    *FIELDS,
+                    "bytes",
+                    "license",
+                    "revision",
+                    "url",
+                    "speech_voices",
+                    "embedding_special_tokens",
+                }
             }
             if "user_template" in pin:
                 template = pin["user_template"]
@@ -212,6 +222,27 @@ def run(cache):
 
             def operations():
                 with full.open(model["id"]) as counter:
+                    if pin and pin.get("embedding_special_tokens"):
+                        require(
+                            model["task"] == "embedding"
+                            and model["id"] == model["artifact"]
+                            and not model.get("vision"),
+                            "special markers belong only to text embedding checkpoints",
+                        )
+                        for text in ("hello", " 검색어: 서울 123", "foo\nbar", "[CLS]"):
+                            request = {
+                                "messages": [
+                                    {
+                                        "role": "user",
+                                        "content": [{"type": "text", "text": text}],
+                                    }
+                                ]
+                            }
+                            result = counter.count_request(request)
+                            extra = pin["embedding_special_tokens"]
+                            raw = counter.text_tokens(text)
+                            expect(result["total"], raw + extra)
+                            expect(result["breakdown"], {"text": raw, "framing": extra})
                     return declared_operations(counter, model)
 
             item["operations"] = outcome(operations)
@@ -265,11 +296,12 @@ def run(cache):
                     )
                 continue
             for m in assigned:
-                exercise(m, pin)
+                # Tied raw tokenizer bytes can have different request processors.
+                exercise(m, pins[m["artifact"]])
 
             def check():
                 with full.open(model["id"]) as c:
-                    return compare_config(c, path, pin, model["id"])
+                    return compare_config(c, path, pin, model["id"], assigned)
 
             group["oracle"] = outcome(check)
             name = model["id"]

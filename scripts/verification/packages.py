@@ -6,9 +6,9 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from functools import partial
 from pathlib import Path
 
-from release_identity import archive_for, standalone_wheel, version as release_version
 from common import (
     FIXTURES,
     ROOT,
@@ -20,6 +20,8 @@ from common import (
     require,
     sha,
 )
+from release_identity import archive_for, standalone_wheel
+from release_identity import version as release_version
 
 BRIDGES = ROOT / "verification/bindings"
 
@@ -82,6 +84,7 @@ def execute(cmd, directory, env, *, offline=False):
         env=env,
         text=True,
         capture_output=True,
+        check=False,
         timeout=300,
     )
     if proc.returncode:
@@ -89,6 +92,64 @@ def execute(cmd, directory, env, *, offline=False):
             f"{Path(args[0]).name} exited {proc.returncode}: {(proc.stdout + proc.stderr)[-1000:]}"
         )
     return proc.stdout
+
+
+def check_example(output, expected):
+    """Check the quickstart output and the catalog embedded in this exact archive."""
+    answer, payload = output.split("\n", 1)
+    expect(answer.strip(), expected)
+    models, artifacts = json.loads(payload)
+    expect(models, read(ROOT / "data/models.json"))
+    pins = read(ROOT / "data/artifacts.json")
+    expect(sorted(artifacts), sorted(pins))
+    for repo, pin in pins.items():
+        expect(artifacts[repo], {k: pin[k] for k in ("sha256", "revision", "bytes")})
+
+
+def python_example(py, directory, env):
+    """Exercise the description actually installed from the wheel."""
+    description = execute(
+        [
+            py,
+            "-I",
+            "-c",
+            "from importlib.metadata import metadata; print(metadata('tocolo-native')['Description'])",
+        ],
+        directory,
+        env,
+        offline=True,
+    )
+    code = quickstart("python", ROOT / "bindings/python")
+    require(code in description, "Python quickstart missing from installed wheel")
+    code += "\nimport json, tocolo\nprint(json.dumps([tocolo.models(), tocolo.artifacts()]))"
+    check_example(
+        execute([py, "-I", "-c", code], directory, env, offline=True), "2 exact"
+    )
+
+
+def js_example(name, directory, env):
+    code = quickstart("js", directory / "node_modules" / name)
+    if name != "tocolo-native":
+        code = (
+            'import { readFileSync } from "node:fs";\n'
+            f'const wasmBytes = readFileSync(new URL(import.meta.resolve("{name}/tocolo_bg.wasm")));\n'
+            + code
+        )
+        exports = "JSON.parse(pkg.modelsJson()), JSON.parse(pkg.artifactsJson())"
+    else:
+        exports = "pkg.models(), pkg.artifacts()"
+    code += (
+        f'\nimport * as pkg from "{name}";\nconsole.log(JSON.stringify([{exports}]));'
+    )
+    output = execute(
+        ["node", "--input-type=module", "-e", code], directory, env, offline=True
+    )
+    expected = {
+        "tocolo-native": "2 0",
+        "tocolo-wasm": "2n",
+        "tocolo-wasm-slim": "3 estimate",
+    }
+    check_example(output, expected[name])
 
 
 def case_result(bridge, case, cache, directory, env, *, wasm=None):
@@ -121,6 +182,7 @@ def case_result(bridge, case, cache, directory, env, *, wasm=None):
         env=env,
         capture_output=True,
         text=True,
+        check=False,
         timeout=30,
     )
     if process.returncode == 42:
@@ -151,7 +213,7 @@ def case_result(bridge, case, cache, directory, env, *, wasm=None):
 
 
 def check_types(cache, directory, env):
-    """Compile a strict consumer using only the tarball's declarations."""
+    """Compile and run a strict consumer against the installed npm package."""
     pin = next(
         item
         for item in read(ROOT / "verification/references.json")
@@ -184,15 +246,18 @@ def check_types(cache, directory, env):
     source = directory / "typescript.mts"
     with source.open("w", encoding="utf-8") as out:
         out.write((BRIDGES / "typescript.mts").read_text(encoding="utf-8"))
+        # These payloads require different models, assets and files at runtime.
+        # The JS bridge executes each in the right environment.
+        print("function wireTypes(counter: Counter) {", file=out)
         for case in operation_cases():
             if "expected" in case:
-                print(f"counter.count({json.dumps(case['payload'])});", file=out)
+                print(f"  counter.count({json.dumps(case['payload'])});", file=out)
+        print("}", file=out)
     execute(
         [
             "node",
             tools / "node_modules/typescript/bin/tsc",
             "--strict",
-            "--noEmit",
             "--target",
             "ES2022",
             "--lib",
@@ -205,6 +270,7 @@ def check_types(cache, directory, env):
         env,
         offline=True,
     )
+    execute(["node", source.with_suffix(".mjs")], directory, env, offline=True)
 
 
 def run(cache):
@@ -238,8 +304,14 @@ def run(cache):
         def suite(name, bridge, custom=None, wasm=None):
             return {
                 c["id"]: outcome(
-                    lambda: case_result(
-                        bridge, c, cache, directory, custom or env, wasm=wasm
+                    partial(
+                        case_result,
+                        bridge,
+                        c,
+                        cache,
+                        directory,
+                        custom or env,
+                        wasm=wasm,
                     )
                 )
                 for c in cases
@@ -260,6 +332,7 @@ def run(cache):
             execute(
                 [py, "-I", "-c", quickstart("python")], directory, env, offline=True
             )
+            python_example(py, directory, env)
             execute(
                 [py, "-I", BRIDGES / "python-types.py"], directory, env, offline=True
             )
@@ -302,6 +375,7 @@ def run(cache):
                     env,
                     offline=True,
                 )
+                python_example(py, directory, env)
                 result["ctypes_digest"] = sha(standalone)
             return result
 
@@ -323,6 +397,7 @@ def run(cache):
                 directory,
                 env,
             )
+            js_example(name, directory, env)
             if name == "tocolo-native":
                 execute(
                     ["node", ROOT / "tests/native_node.mjs"],
@@ -340,7 +415,7 @@ def run(cache):
             return {"digest": sha(archive), "cases": suite(name, bridge, wasm=wasm)}
 
         for name in ("tocolo-native", "tocolo-wasm", "tocolo-wasm-slim"):
-            results[name] = outcome(lambda: js(name))
+            results[name] = outcome(partial(js, name))
         # Native consumers link the shipped wheel's library, with their public headers and source packages copied out.
         libs = list(
             (directory / "python").rglob(
@@ -536,8 +611,10 @@ def run(cache):
                 [
                     "ruby",
                     "-e",
-                    'require "tocolo"; deps = Gem.loaded_specs.fetch("tocolo").runtime_dependencies; '
-                    'abort "undeclared fiddle" unless deps.any? { |d| d.name == "fiddle" }',
+                    (
+                        'require "tocolo"; deps = Gem.loaded_specs.fetch("tocolo").runtime_dependencies; '
+                        'abort "undeclared fiddle" unless deps.any? { |d| d.name == "fiddle" }'
+                    ),
                 ],
                 directory,
                 custom,

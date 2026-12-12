@@ -20,7 +20,9 @@ Then build or test Go code with `CGO_LDFLAGS` pointing to the directory containi
 
 ```bash
 # Linux / macOS
-CGO_LDFLAGS="-L/path/to/tocolo/target/release -Wl,-rpath,/path/to/tocolo/target/release" \
+lib="$PWD/target/release"
+cd bindings/go
+CGO_LDFLAGS="-L$lib -Wl,-rpath,$lib" \
   go test -v ./...
 ```
 

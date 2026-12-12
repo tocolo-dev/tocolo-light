@@ -12,7 +12,7 @@ Build the native shared library from the repository root:
 cargo build --release --locked --lib --features ffi,parallel
 ```
 
-Set `TOCOLO_LIBRARY` to the compiled `libtocolo.dylib` / `libtocolo.so` / `tocolo.dll` (or install it onto your system library search path):
+For an installed gem, set `TOCOLO_LIBRARY` to the absolute path of a trusted `libtocolo.dylib`, `libtocolo.so` or `tocolo.dll`, or pass the path as `library:`. The source checkout also recognizes its own `target/release` build. An installed gem does not search the working directory for a library.
 
 ```ruby
 require "tocolo"

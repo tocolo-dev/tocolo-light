@@ -1,6 +1,6 @@
 # Model inventory
 
-The catalog contains 504 canonical model IDs (resolved case-insensitively and with gateway/provider prefixes). The cohort column identifies the 152 IDs that used the generic estimator in 1.1.0. An external tokenizer must be installed to use its counts. The two diagnostic columns show exact matches divided by comparisons on the same 50 strings. One compares with a provider SDK or checkpoint, the other with archived hosted usage. A dash means the corresponding evidence is unavailable in this suite. [Diagnostic measurements](studies/diagnostic-validation.md) · [Validation by model](studies/proxy-coverage.md) · [Artifact hashes, revisions and terms](../data/artifacts.json)
+The catalog contains 558 canonical model IDs. Exact spelling takes precedence over case-insensitive lookup. See [how to resolve a model ID](application.md#resolve-a-model-id) for checkpoint names and gateway prefixes. The cohort column identifies the 152 IDs that used the generic estimator in 1.1.0. An external tokenizer must be installed to use its counts. The two diagnostic columns show exact matches divided by comparisons on the same 50 strings. One compares with a provider SDK or checkpoint, the other with archived hosted usage. A dash means the corresponding evidence is unavailable in this suite. [Diagnostic measurements](studies/diagnostic-validation.md) · [Validation by model](studies/proxy-coverage.md) · [Artifact hashes, revisions and terms](../data/artifacts.json)
 
 The [Korean checkpoint study](studies/korean-tokenizers.md) uses a separate 128-input corpus. See [coverage gaps](studies/model-gaps.md) for candidate models and evidence still needed.
 
@@ -73,6 +73,7 @@ Rules apply to a single contiguous clip. [Units, sources and limits](studies/spe
 | `gradium/phonon-31m-en` | — | Estimated generated latent frames, 12.5/s |
 | `inclusionAI/Ming-3.0-tts-0.5B` | continuous latent positions per 3,528 samples at 44.1 kHz | continuous latent positions per 3,528 samples at 44.1 kHz |
 | `inclusionAI/Ming-3.0-tts-tiny` | — | continuous latent positions per 3,528 samples at 44.1 kHz |
+| `kakaocorp/kanana-2-o-1.3b` | Estimated 16 kHz audio placeholders including delimiters | — |
 | `meta-models/Muse-Spark-Open-816B-A42B` | One audio position per 1,920 samples at 24 kHz, rounded up | — |
 | `mimo-v2.6-flash` | SGLang audio patch positions at 24 kHz | — |
 | `mimo-v2.6-pro` | SGLang audio patch positions at 24 kHz | — |
@@ -120,15 +121,21 @@ One row per model ID. The maximum input column shows a separate local budget whe
 
 | Identifier | Context | Maximum input | Image | Video | Audio input | PDF |
 | --- | ---: | ---: | --- | --- | --- | --- |
+| `Alibaba-NLP/gte-Qwen2-1.5B-instruct` | 32768 | 32000 | — | — | — | — |
+| `Alibaba-NLP/gte-Qwen2-7B-instruct` | 32768 | 32000 | — | — | — | — |
+| `Alibaba-NLP/gte-multilingual-base` | 8192 | 8190 | — | — | — | — |
 | `BAAI/bge-base-en-v1.5` | 512 | 510 | — | — | — | — |
 | `BAAI/bge-large-en-v1.5` | 512 | 510 | — | — | — | — |
 | `BAAI/bge-m3` | 8192 | 8190 | — | — | — | — |
 | `BAAI/bge-small-en-v1.5` | 512 | 510 | — | — | — | — |
-| `Qwen/Qwen3-Embedding-0.6B` | 32768 | 32768 | — | — | — | — |
-| `Qwen/Qwen3-Embedding-4B` | 32768 | 32768 | — | — | — | — |
-| `Qwen/Qwen3-Embedding-8B` | 32768 | 32768 | — | — | — | — |
-| `Qwen/Qwen3-VL-Embedding-2B` | 32768 | 8192 | `qwen_vl_embedding` | `qwen_vl_embedding` | — | — |
-| `Qwen/Qwen3-VL-Embedding-8B` | 32768 | 8192 | `qwen_vl_embedding` | `qwen_vl_embedding` | — | — |
+| `CohereLabs/Cohere-embed-english-v3.0` | 512 | 510 | — | — | — | — |
+| `CohereLabs/Cohere-embed-multilingual-v3.0` | 512 | 510 | — | — | — | — |
+| `MongoDB/voyage-4-nano` | 32768 | 32768 | — | — | — | — |
+| `Qwen/Qwen3-Embedding-0.6B` | 32768 | 32767 | — | — | — | — |
+| `Qwen/Qwen3-Embedding-4B` | 32768 | 32767 | — | — | — | — |
+| `Qwen/Qwen3-Embedding-8B` | 32768 | 32767 | — | — | — | — |
+| `Qwen/Qwen3-VL-Embedding-2B` | 32768 | 8172 | `qwen_vl_embedding` | `qwen_vl_embedding` | — | — |
+| `Qwen/Qwen3-VL-Embedding-8B` | 32768 | 8172 | `qwen_vl_embedding` | `qwen_vl_embedding` | — | — |
 | `UCSC-VLAA/OpenEmbed-0.8B` | 262144 | 262143 | `open_embed` | — | — | — |
 | `UCSC-VLAA/OpenEmbed-2B` | 262144 | 262143 | `open_embed` | — | — | — |
 | `UCSC-VLAA/OpenEmbed-4B` | 262144 | 262143 | `open_embed` | — | — | — |
@@ -148,20 +155,40 @@ One row per model ID. The maximum input column shows a separate local budget whe
 | `intfloat/multilingual-e5-small` | 512 | 510 | — | — | — | — |
 | `jinaai/jina-embeddings-v3` | 8192 | 8190 | — | — | — | — |
 | `jinaai/jina-embeddings-v4` | 32768 | 32768 | — | — | — | — |
+| `jinaai/jina-embeddings-v5-text-small` | 32768 | 32768 | — | — | — | — |
+| `kakaocorp/kanana-2-1.3b-embedding` | 4096 | 4095 | — | — | — | — |
+| `kakaocorp/kanana-2-3b-embedding` | 4096 | 4095 | — | — | — | — |
 | `mistral-embed` | 8000 | — | — | — | — | — |
 | `mistralai/Mistral-Multimodal-Embed-1B` | — | — | `mistral_embedding` | — | — | — |
 | `mixedbread-ai/mxbai-embed-large-v1` | 512 | 510 | — | — | — | — |
 | `nlpai-lab/KURE-v1` | 8192 | 8190 | — | — | — | — |
 | `nlpai-lab/KURE-v2` | — | — | — | — | — | — |
 | `nlpai-lab/KURE-v3` | 8192 | 8192 | — | — | — | — |
+| `nomic-ai/nomic-embed-text-v1` | 8192 | 8190 | — | — | — | — |
 | `nomic-ai/nomic-embed-text-v1.5` | 8192 | 8190 | — | — | — | — |
 | `nomic-ai/nomic-embed-text-v2-moe` | 512 | 510 | — | — | — | — |
 | `nvidia/llama-nemotron-embed-1b-v2` | 8192 | 8191 | — | — | — | — |
+| `perplexity-ai/pplx-embed-v1-0.6b` | 32768 | 32000 | — | — | — | — |
+| `perplexity-ai/pplx-embed-v1-4b` | 32768 | 32000 | — | — | — | — |
+| `sentence-transformers/all-MiniLM-L12-v2` | 128 | 126 | — | — | — | — |
 | `sentence-transformers/all-MiniLM-L6-v2` | 256 | 254 | — | — | — | — |
 | `sentence-transformers/all-mpnet-base-v2` | 384 | 382 | — | — | — | — |
+| `sentence-transformers/multi-qa-mpnet-base-dot-v1` | 512 | 510 | — | — | — | — |
+| `sentence-transformers/paraphrase-MiniLM-L6-v2` | 128 | 126 | — | — | — | — |
 | `text-embedding-3-large` | 8191 | — | — | — | — | — |
 | `text-embedding-3-small` | 8191 | — | — | — | — | — |
 | `text-embedding-ada-002` | 8192 | — | — | — | — | — |
+| `thenlper/gte-base` | 512 | 510 | — | — | — | — |
+| `thenlper/gte-large` | 512 | 510 | — | — | — | — |
+| `voyage-3` | 32000 | 32000 | — | — | — | — |
+| `voyage-3-large` | 32000 | 32000 | — | — | — | — |
+| `voyage-3.5` | 32000 | 32000 | — | — | — | — |
+| `voyage-3.5-lite` | 32000 | 32000 | — | — | — | — |
+| `voyage-4` | 32000 | 32000 | — | — | — | — |
+| `voyage-4-large` | 32000 | 32000 | — | — | — | — |
+| `voyage-4-lite` | 32000 | 32000 | — | — | — | — |
+| `voyage-code-3` | 32000 | 32000 | — | — | — | — |
+| `voyage-code-4` | 32000 | 32000 | — | — | — | — |
 | `voyage-multimodal-3` | 32000 | 32000 | `voyage_multimodal` | — | — | — |
 | `voyage-multimodal-3.5` | 32000 | 32000 | `voyage_multimodal` | `voyage_multimodal` | — | — |
 
@@ -172,9 +199,11 @@ These IDs support one text-only user message. Kimi identifiers cover both checkp
 - `Amazon-FMR/Ergo`
 - `Amazon-FMR/Ergo-bf16`
 - `Amazon-FMR/Ergo-mxfp8`
+- `LGAI-EXAONE/K-EXAONE-2.0-750B-A37B`
 - `LiquidAI/LFM2.5-24B-A2B`
 - `LiquidAI/LFM3-1.7B`
 - `MiniMax-M4`
+- `Nanbeige/Nanbeige4.3-3B`
 - `Qwen/Qwen3.5-0.8B`
 - `Qwen/Qwen3.5-27B`
 - `Qwen/Qwen3.5-2B`
@@ -185,6 +214,7 @@ These IDs support one text-only user message. Kimi identifiers cover both checkp
 - `Qwen/Qwen3.8-2.4T-A95B`
 - `Qwen/Qwen3.8-27B`
 - `Qwen/Qwen3.8-Flash-Next`
+- `allenai/Molmo3-8B`
 - `amazon.ergo-1.0`
 - `amazon/ergo-1.0`
 - `claude-fable-5`
@@ -232,6 +262,10 @@ These IDs support one text-only user message. Kimi identifiers cover both checkp
 - `gpt-6.1-terra`
 - `gpt-6.2-astra`
 - `gpt-6.2-sol`
+- `gpt-6.3-astra`
+- `ibm-granite/granite-4.2-3b`
+- `kakaocorp/kanana-2-3b-instruct`
+- `kakaocorp/kanana-2-o-1.3b`
 - `kimi-k2.6`
 - `kimi-k2.7-code`
 - `kimi-k2.7-code-highspeed`
@@ -239,6 +273,7 @@ These IDs support one text-only user message. Kimi identifiers cover both checkp
 - `kimi-k3.1-pro`
 - `kimi-k3.1-pro-highspeed`
 - `meta/muse-ember`
+- `meta/muse-ember-1.1`
 - `meta/muse-wonder`
 - `ministral-14b-2512`
 - `ministral-14b-latest`
@@ -261,6 +296,7 @@ These IDs support one text-only user message. Kimi identifiers cover both checkp
 - `mistralai/Mistral-Large-4-1T-A52B`
 - `mistralai/Mistral-Medium-3.5-128B`
 - `mistralai/Mistral-Small-4-119B-2603`
+- `mistralai/Shieldstral-1.0-3B`
 - `mistralai/Voxtral-Small-24B-2507`
 - `mistralai/mistral-large-4-0`
 - `moonshotai/Kimi-K2.6`
@@ -269,7 +305,9 @@ These IDs support one text-only user message. Kimi identifiers cover both checkp
 - `moonshotai/Kimi-K3.1-Pro`
 - `moonshotai/kimi-k2.7-code`
 - `moonshotai/kimi-k3.1-pro`
+- `nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-BF16`
 - `nvidia/nemotron-3.5-content-safety`
+- `openbmb/MiniCPM5-15B-A2.5B`
 - `qwen3.5-27b`
 - `qwen3.5-35b-a3b`
 - `qwen3.5-397b-a17b`
@@ -287,6 +325,7 @@ These IDs support one text-only user message. Kimi identifiers cover both checkp
 - `skt/A.X-4.0`
 - `skt/A.X-K1`
 - `skt/A.X-K2`
+- `stepfun-ai/Step-5-Preview`
 - `stepfun/step-5`
 - `us.amazon.ergo-1.0`
 - `voxtral-small-2507`
@@ -298,6 +337,7 @@ These IDs support one text-only user message. Kimi identifiers cover both checkp
 | Provider or repository namespace | Catalog IDs | Generic estimates |
 | --- | ---: | ---: |
 | [alibaba](#alibaba) | 44 | 10 |
+| [Alibaba-NLP](#alibaba-nlp) | 3 | 0 |
 | [allenai](#allenai) | 1 | 0 |
 | [amazon-bedrock](#amazon-bedrock) | 13 | 0 |
 | [Amazon-FMR](#amazon-fmr) | 3 | 0 |
@@ -308,8 +348,10 @@ These IDs support one text-only user message. Kimi identifiers cover both checkp
 | [BreezeBlue](#breezeblue) | 1 | 0 |
 | [cloudflare](#cloudflare) | 1 | 0 |
 | [cohere](#cohere) | 23 | 0 |
+| [CohereLabs](#coherelabs) | 2 | 0 |
+| [cross-encoder](#cross-encoder) | 4 | 0 |
 | [deepseek](#deepseek) | 4 | 0 |
-| [deepseek-ai](#deepseek-ai) | 9 | 0 |
+| [deepseek-ai](#deepseek-ai) | 14 | 0 |
 | [distil-whisper](#distil-whisper) | 2 | 0 |
 | [dragonkue](#dragonkue) | 1 | 0 |
 | [fishaudio](#fishaudio) | 2 | 0 |
@@ -319,46 +361,52 @@ These IDs support one text-only user message. Kimi identifiers cover both checkp
 | [ibm-granite](#ibm-granite) | 2 | 0 |
 | [inclusionAI](#inclusionai) | 7 | 0 |
 | [intfloat](#intfloat) | 7 | 0 |
-| [jinaai](#jinaai) | 2 | 0 |
+| [jinaai](#jinaai) | 3 | 0 |
 | [K-intelligence](#k-intelligence) | 1 | 0 |
-| [kakaocorp](#kakaocorp) | 2 | 0 |
+| [kakaocorp](#kakaocorp) | 6 | 0 |
 | [LGAI-EXAONE](#lgai-exaone) | 4 | 0 |
 | [LiquidAI](#liquidai) | 2 | 0 |
-| [meta](#meta) | 5 | 1 |
+| [meta](#meta) | 8 | 1 |
 | [meta-llama](#meta-llama) | 4 | 0 |
 | [microsoft](#microsoft) | 2 | 0 |
 | [minimax](#minimax) | 9 | 0 |
 | [MiniMaxAI](#minimaxai) | 6 | 0 |
 | [mistral](#mistral) | 27 | 0 |
-| [mistralai](#mistralai) | 16 | 0 |
+| [mistralai](#mistralai) | 17 | 0 |
 | [mixedbread-ai](#mixedbread-ai) | 1 | 0 |
+| [MongoDB](#mongodb) | 1 | 0 |
 | [moonshotai](#moonshotai) | 10 | 0 |
+| [Motif-Technologies](#motif-technologies) | 1 | 0 |
 | [Nanbeige](#nanbeige) | 1 | 0 |
 | [naver-hyperclovax](#naver-hyperclovax) | 2 | 0 |
 | [nlpai-lab](#nlpai-lab) | 3 | 0 |
-| [nomic-ai](#nomic-ai) | 2 | 0 |
+| [nomic-ai](#nomic-ai) | 3 | 0 |
 | [nvidia](#nvidia) | 15 | 0 |
-| [openai](#openai) | 62 | 9 |
+| [openai](#openai) | 64 | 8 |
 | [openbmb](#openbmb) | 1 | 0 |
 | [openrouter](#openrouter) | 2 | 0 |
 | [perplexity](#perplexity) | 4 | 0 |
-| [Qwen](#qwen) | 38 | 0 |
+| [perplexity-ai](#perplexity-ai) | 2 | 0 |
+| [Qwen](#qwen) | 46 | 0 |
 | [RadixArk](#radixark) | 1 | 0 |
+| [RecursiveSI](#recursivesi) | 1 | 0 |
 | [reflection](#reflection) | 1 | 0 |
 | [salesforce-sovereign-intelligence](#salesforce-sovereign-intelligence) | 1 | 0 |
-| [sentence-transformers](#sentence-transformers) | 2 | 0 |
+| [sentence-transformers](#sentence-transformers) | 5 | 0 |
 | [skt](#skt) | 3 | 0 |
 | [stepfun](#stepfun) | 2 | 1 |
 | [stepfun-ai](#stepfun-ai) | 1 | 0 |
 | [tencent](#tencent) | 2 | 0 |
+| [thenlper](#thenlper) | 2 | 0 |
 | [thinkingmachines](#thinkingmachines) | 4 | 0 |
 | [tinker](#tinker) | 4 | 0 |
 | [trillionlabs](#trillionlabs) | 1 | 0 |
 | [UCSC-VLAA](#ucsc-vlaa) | 4 | 0 |
 | [upstage](#upstage) | 4 | 0 |
-| [voyageai](#voyageai) | 2 | 0 |
+| [voyageai](#voyageai) | 11 | 0 |
 | [xai](#xai) | 7 | 0 |
 | [xiaomi](#xiaomi) | 5 | 0 |
+| [XiaomiMiMo](#xiaomimimo) | 1 | 0 |
 | [zai](#zai) | 21 | 0 |
 | [zai-org](#zai-org) | 9 | 0 |
 
@@ -410,6 +458,14 @@ These IDs support one text-only user message. Kimi identifiers cover both checkp
 | `qwen3.8-omni-flash-realtime` | speech_to_speech | Generic estimate | — | — | — | — |
 | `qwen4-35b-a3b` | reasoning | [Checkpoint or SDK reference](https://huggingface.co/Qwen/Qwen4-35B-A3B/tree/849378c8db0d4537b7c6731738147378729d8920) | `Qwen/Qwen4-35B-A3B` | Yes | 50/50 | — |
 | `qwen4-max` | reasoning | [Inferred family tokenizer](https://huggingface.co/datasets/AJ-Gonzalez/qwen4-max-reasoning-250x/tree/5cd665c093f54824bf202f2240e0f6613c468c94) | `Qwen/Qwen4-35B-A3B` | Yes | — | — |
+
+## Alibaba-NLP
+
+| Identifier | Task | Text method | External tokenizer | In cohort | SDK or checkpoint | Hosted |
+| --- | --- | --- | --- | --- | ---: | ---: |
+| `Alibaba-NLP/gte-Qwen2-1.5B-instruct` | embedding | Published tokenizer | `Alibaba-NLP/gte-Qwen2-1.5B-instruct` | — | — | — |
+| `Alibaba-NLP/gte-Qwen2-7B-instruct` | embedding | Published tokenizer | `Alibaba-NLP/gte-Qwen2-7B-instruct` | — | — | — |
+| `Alibaba-NLP/gte-multilingual-base` | embedding | Published tokenizer | `Alibaba-NLP/gte-multilingual-base` | — | — | — |
 
 ## allenai
 
@@ -531,6 +587,22 @@ These IDs support one text-only user message. Kimi identifiers cover both checkp
 | `tiny-aya-global` | generation | [Published tokenizer](https://docs.cohere.com/docs/tokens-and-tokenizers) | `cohere-public/tiny-aya-global` | Yes | 50/50 | — |
 | `tiny-aya-water` | generation | [Published tokenizer](https://docs.cohere.com/docs/tokens-and-tokenizers) | `cohere-public/tiny-aya-water` | Yes | 50/50 | — |
 
+## CohereLabs
+
+| Identifier | Task | Text method | External tokenizer | In cohort | SDK or checkpoint | Hosted |
+| --- | --- | --- | --- | --- | ---: | ---: |
+| `CohereLabs/Cohere-embed-english-v3.0` | embedding | Published tokenizer | `CohereLabs/Cohere-embed-english-v3.0` | — | — | — |
+| `CohereLabs/Cohere-embed-multilingual-v3.0` | embedding | Published tokenizer | `CohereLabs/Cohere-embed-multilingual-v3.0` | — | — | — |
+
+## cross-encoder
+
+| Identifier | Task | Text method | External tokenizer | In cohort | SDK or checkpoint | Hosted |
+| --- | --- | --- | --- | --- | ---: | ---: |
+| `cross-encoder/ms-marco-MiniLM-L12-v2` | reranking | Published tokenizer | `cross-encoder/ms-marco-MiniLM-L12-v2` | — | — | — |
+| `cross-encoder/ms-marco-MiniLM-L2-v2` | reranking | Published tokenizer | `cross-encoder/ms-marco-MiniLM-L2-v2` | — | — | — |
+| `cross-encoder/ms-marco-MiniLM-L4-v2` | reranking | Published tokenizer | `cross-encoder/ms-marco-MiniLM-L4-v2` | — | — | — |
+| `cross-encoder/ms-marco-MiniLM-L6-v2` | reranking | Published tokenizer | `cross-encoder/ms-marco-MiniLM-L6-v2` | — | — | — |
+
 ## deepseek
 
 | Identifier | Task | Text method | External tokenizer | In cohort | SDK or checkpoint | Hosted |
@@ -545,13 +617,18 @@ These IDs support one text-only user message. Kimi identifiers cover both checkp
 | Identifier | Task | Text method | External tokenizer | In cohort | SDK or checkpoint | Hosted |
 | --- | --- | --- | --- | --- | ---: | ---: |
 | `deepseek-ai/DeepSeek-R1` | generation | Published tokenizer | `deepseek-ai/DeepSeek-R1` | — | — | — |
+| `deepseek-ai/DeepSeek-R1-0528` | reasoning | Published tokenizer | `deepseek-ai/DeepSeek-R1-0528` | — | — | — |
 | `deepseek-ai/DeepSeek-R1-Distill-Llama-8B` | generation | Published tokenizer | `deepseek-ai/DeepSeek-R1-Distill-Llama-8B` | — | — | — |
 | `deepseek-ai/DeepSeek-R1-Distill-Qwen-32B` | generation | Published tokenizer | `deepseek-ai/DeepSeek-R1-Distill-Qwen-32B` | — | — | — |
 | `deepseek-ai/DeepSeek-V3` | generation | Published tokenizer | `deepseek-ai/DeepSeek-V3` | — | — | — |
+| `deepseek-ai/DeepSeek-V3-0324` | generation | Published tokenizer | `deepseek-ai/DeepSeek-V3-0324` | — | — | — |
 | `deepseek-ai/DeepSeek-V3.2` | generation | Published tokenizer | `deepseek-ai/DeepSeek-V3.2` | — | — | — |
 | `deepseek-ai/DeepSeek-V4-Flash` | generation | Published tokenizer | `deepseek-ai/DeepSeek-V4-Flash` | — | — | — |
+| `deepseek-ai/DeepSeek-V4-Flash-0731` | reasoning | Published tokenizer | `deepseek-ai/DeepSeek-V4-Flash-0731` | — | — | — |
+| `deepseek-ai/DeepSeek-V4-Flash-Vision-Exp` | reasoning | Published tokenizer | `deepseek-ai/DeepSeek-V4-Flash-Vision-Exp` | — | — | — |
 | `deepseek-ai/DeepSeek-V4-Pro` | generation | Published tokenizer | `deepseek-ai/DeepSeek-V4-Pro` | — | — | — |
 | `deepseek-ai/DeepSeek-V4-Pro-0813` | reasoning | Published tokenizer | `deepseek-ai/DeepSeek-V4-Pro-0813` | — | — | — |
+| `deepseek-ai/DeepSeek-V4.1-Flash` | reasoning | Published tokenizer | `deepseek-ai/DeepSeek-V4.1-Flash` | — | — | — |
 | `deepseek-ai/DeepSeek-V4.1-Flash-1017` | generation | Published tokenizer | `deepseek-ai/DeepSeek-V4.1-Flash-1017` | — | — | — |
 
 ## distil-whisper
@@ -687,6 +764,7 @@ These IDs support one text-only user message. Kimi identifiers cover both checkp
 | --- | --- | --- | --- | --- | ---: | ---: |
 | `jinaai/jina-embeddings-v3` | embedding | Published tokenizer | `jinaai/jina-embeddings-v3` | — | — | — |
 | `jinaai/jina-embeddings-v4` | embedding | Published tokenizer | `jinaai/jina-embeddings-v4` | — | — | — |
+| `jinaai/jina-embeddings-v5-text-small` | embedding | Published tokenizer | `jinaai/jina-embeddings-v5-text-small` | — | — | — |
 
 ## K-intelligence
 
@@ -698,8 +776,12 @@ These IDs support one text-only user message. Kimi identifiers cover both checkp
 
 | Identifier | Task | Text method | External tokenizer | In cohort | SDK or checkpoint | Hosted |
 | --- | --- | --- | --- | --- | ---: | ---: |
+| `kakaocorp/kanana-2-1.3b-embedding` | embedding | Published tokenizer | `kakaocorp/kanana-2-1.3b-embedding` | — | — | — |
 | `kakaocorp/kanana-2-30b-a3b-instruct-2601` | generation | Published tokenizer | `kakaocorp/kanana-2-30b-a3b-instruct-2601` | — | — | — |
+| `kakaocorp/kanana-2-3b-embedding` | embedding | Published tokenizer | `kakaocorp/kanana-2-3b-embedding` | — | — | — |
 | `kakaocorp/kanana-2-3b-instruct` | generation | Published tokenizer | `kakaocorp/kanana-2-3b-instruct` | — | — | — |
+| `kakaocorp/kanana-2-o-1.3b` | generation | Published tokenizer | `kakaocorp/kanana-2-o-1.3b` | — | — | — |
+| `kakaocorp/kanana-2-v-decide-3b-2611` | decision | Published tokenizer | `kakaocorp/kanana-2-v-decide-3b-2611` | — | — | — |
 
 ## LGAI-EXAONE
 
@@ -724,6 +806,9 @@ These IDs support one text-only user message. Kimi identifiers cover both checkp
 | `meta-models/Muse-Glimmer-30B` | reasoning | Published tokenizer | `meta-models/Muse-Glimmer-30B` | — | — | — |
 | `meta-models/Muse-Spark-Open-816B-A42B` | reasoning | [Partially matched family tokenizer](https://yfarmx.com/api/model-compare?a=meta%2Fmuse-spark-open&b=openai%2Fgpt-4o) | `meta-llama/Llama-4-Maverick-17B-128E-Instruct` | — | [50/50 checkpoint](evidence/featured-text-results.json) | [50/50 hosted](evidence/muse-spark-results.json) |
 | `meta/muse-ember` | reasoning | [Partially matched family tokenizer](https://github.com/Ikaleio/lm-detector-collections/releases/tag/archive-2026-12-05) | `meta-llama/Llama-4-Maverick-17B-128E-Instruct` | — | [50/50 checkpoint](evidence/featured-text-results.json) | — |
+| `meta/muse-ember-1.1` | reasoning | [Partially matched family tokenizer](https://github.com/Ikaleio/lm-detector-collections/releases/tag/muse-ember-1.1-openrouter-meta-low-20261209) | `meta-llama/Llama-4-Maverick-17B-128E-Instruct` | — | — | — |
+| `meta/muse-spark-1.3` | reasoning | [Partially matched family tokenizer](https://yfarmx.com/api/model-compare?a=meta%2Fmuse-spark-1.3&b=openai%2Fgpt-4o) | `meta-llama/Llama-4-Maverick-17B-128E-Instruct` | — | — | — |
+| `meta/muse-spark-1.3-contributor` | reasoning | [Estimate from documented model family](https://dev.meta.ai/docs/muse-spark) | `meta-llama/Llama-4-Maverick-17B-128E-Instruct` | — | — | — |
 | `meta/muse-wonder` | reasoning | [Partially matched family tokenizer](https://github.com/Ikaleio/lm-detector-collections/releases/tag/archive-2026-12-05) | `meta-llama/Llama-4-Maverick-17B-128E-Instruct` | — | [50/50 checkpoint](evidence/featured-text-results.json) | [50/50 hosted](studies/route-framing.md) |
 | `muse-voice-transcribe-1.0` | speech_recognition | Generic estimate | — | — | — | — |
 
@@ -815,6 +900,7 @@ These IDs support one text-only user message. Kimi identifiers cover both checkp
 | `mistralai/Mistral-Large-4-1T-A52B` | generation | Published tokenizer | `mistralai/Mistral-Large-4-1T-A52B` | — | — | — |
 | `mistralai/Mistral-Medium-3.5-128B` | generation | Published tokenizer | `mistralai/Mistral-Medium-3.5-128B` | — | — | — |
 | `mistralai/Mistral-Multimodal-Embed-1B` | embedding | Published tokenizer | `mistralai/Mistral-Multimodal-Embed-1B` | — | — | — |
+| `mistralai/Mistral-Nemo-Instruct-2407` | generation | Published tokenizer | `mistralai/Mistral-Nemo-Instruct-2407` | — | — | — |
 | `mistralai/Mistral-Small-3.1-24B-Instruct-2503` | generation | Published tokenizer | `mistralai/Mistral-Small-3.1-24B-Instruct-2503` | — | — | — |
 | `mistralai/Mistral-Small-4-119B-2603` | generation | Published tokenizer | `mistralai/Mistral-Small-4-119B-2603` | — | — | — |
 | `mistralai/Mixtral-8x7B-Instruct-v0.1` | generation | Published tokenizer | `mistralai/Mixtral-8x7B-Instruct-v0.1` | — | — | — |
@@ -826,6 +912,12 @@ These IDs support one text-only user message. Kimi identifiers cover both checkp
 | Identifier | Task | Text method | External tokenizer | In cohort | SDK or checkpoint | Hosted |
 | --- | --- | --- | --- | --- | ---: | ---: |
 | `mixedbread-ai/mxbai-embed-large-v1` | embedding | Published tokenizer | `mixedbread-ai/mxbai-embed-large-v1` | — | — | — |
+
+## MongoDB
+
+| Identifier | Task | Text method | External tokenizer | In cohort | SDK or checkpoint | Hosted |
+| --- | --- | --- | --- | --- | ---: | ---: |
+| `MongoDB/voyage-4-nano` | embedding | Published tokenizer | `MongoDB/voyage-4-nano` | — | — | — |
 
 ## moonshotai
 
@@ -841,6 +933,12 @@ These IDs support one text-only user message. Kimi identifiers cover both checkp
 | `moonshotai/Kimi-K2.7-Code` | generation | Published tokenizer | `moonshotai/Kimi-K2.7-Code` | — | — | — |
 | `moonshotai/Kimi-K3` | generation | Published tokenizer | `moonshotai/Kimi-K3` | — | — | — |
 | `moonshotai/Kimi-K3.1-Pro` | generation | Published tokenizer | `moonshotai/Kimi-K3.1-Pro` | — | — | — |
+
+## Motif-Technologies
+
+| Identifier | Task | Text method | External tokenizer | In cohort | SDK or checkpoint | Hosted |
+| --- | --- | --- | --- | --- | ---: | ---: |
+| `Motif-Technologies/Motif-3` | generation | Published tokenizer | `Motif-Technologies/Motif-3` | — | — | — |
 
 ## Nanbeige
 
@@ -867,6 +965,7 @@ These IDs support one text-only user message. Kimi identifiers cover both checkp
 
 | Identifier | Task | Text method | External tokenizer | In cohort | SDK or checkpoint | Hosted |
 | --- | --- | --- | --- | --- | ---: | ---: |
+| `nomic-ai/nomic-embed-text-v1` | embedding | Published tokenizer | `nomic-ai/nomic-embed-text-v1` | — | — | — |
 | `nomic-ai/nomic-embed-text-v1.5` | embedding | Published tokenizer | `nomic-ai/nomic-embed-text-v1.5` | — | — | — |
 | `nomic-ai/nomic-embed-text-v2-moe` | embedding | Published tokenizer | `nomic-ai/nomic-embed-text-v2-moe` | — | — | — |
 
@@ -935,7 +1034,7 @@ These IDs support one text-only user message. Kimi identifiers cover both checkp
 | `gpt-6.2-astra-healthcare` | reasoning | [Configured from gpt-6.2-astra](https://help.openai.com/en/articles/20001656-healthcare-model-configurations-in-the-openai-api) | — | Yes | — | — |
 | `gpt-6.2-sol` | reasoning | [Measured o200k_base estimate](https://github.com/jeonghoon-ad/learning-to-read-events/tree/88c799958057a4af1fbc401929c1c07bd6a2b980/s5_room_swap/results/openai_gpt-6.2-sol) | — | Yes | — | — |
 | `gpt-6.2-sol-healthcare` | reasoning | [Configured from gpt-6.2-sol](https://help.openai.com/en/articles/20001656-healthcare-model-configurations-in-the-openai-api) | — | Yes | — | — |
-| `gpt-6.3-astra` | reasoning | Generic estimate | — | — | — | — |
+| `gpt-6.3-astra` | reasoning | [Measured o200k_base estimate](https://github.com/Ikaleio/lm-detector-collections/releases/tag/gpt-6.3-astra-openrouter-openai-low-20261212) | — | — | — | — |
 | `gpt-audio-1.5` | speech_to_speech | Generic estimate | — | — | — | — |
 | `gpt-audio-mini` | speech_to_speech | Generic estimate | — | — | — | — |
 | `gpt-daybreak-blue-latest` | reasoning | [Configured from gpt-5.6-sol](https://developers.openai.com/api/docs/models/gpt-daybreak-blue-latest) | — | Yes | — | — |
@@ -950,6 +1049,8 @@ These IDs support one text-only user message. Kimi identifiers cover both checkp
 | `o3` | reasoning | Bundled o200k_base | — | — | — | — |
 | `o3-pro` | reasoning | Bundled o200k_base | — | — | — | — |
 | `o4-mini` | reasoning | Bundled o200k_base | — | — | — | — |
+| `openai/gpt-oss-120b` | reasoning | Bundled o200k_base | — | — | — | — |
+| `openai/gpt-oss-20b` | reasoning | Bundled o200k_base | — | — | — | — |
 | `openai/whisper-large-v2` | speech_recognition | Published tokenizer | `openai/whisper-large-v2` | — | [50/50 checkpoint](evidence/featured-text-results.json) | — |
 | `openai/whisper-large-v3` | speech_recognition | Published tokenizer | `openai/whisper-large-v3` | — | [50/50 checkpoint](evidence/featured-text-results.json) | — |
 | `openai/whisper-large-v3-turbo` | speech_recognition | Published tokenizer | `openai/whisper-large-v3-turbo` | — | [50/50 checkpoint](evidence/featured-text-results.json) | — |
@@ -979,6 +1080,13 @@ These IDs support one text-only user message. Kimi identifiers cover both checkp
 | `sonar-pro` | generation | [Inferred family tokenizer](https://yfarmx.com/api/model-compare?a=perplexity%2Fsonar-pro&b=meta-llama%2Fllama-3.3-70b-instruct) | `meta-llama/Llama-3.3-70B-Instruct` | Yes | — | 48/50 |
 | `sonar-reasoning-pro` | reasoning | [Partially matched family tokenizer](https://github.com/crmne/ruby_llm/tree/883e366ef5ba606d29bc3fe087ed848b69be602c/spec/fixtures/vcr_cassettes) | `meta-llama/Llama-3.3-70B-Instruct` | Yes | — | — |
 
+## perplexity-ai
+
+| Identifier | Task | Text method | External tokenizer | In cohort | SDK or checkpoint | Hosted |
+| --- | --- | --- | --- | --- | ---: | ---: |
+| `perplexity-ai/pplx-embed-v1-0.6b` | embedding | Published tokenizer | `perplexity-ai/pplx-embed-v1-0.6b` | — | — | — |
+| `perplexity-ai/pplx-embed-v1-4b` | embedding | Published tokenizer | `perplexity-ai/pplx-embed-v1-4b` | — | — | — |
+
 ## Qwen
 
 | Identifier | Task | Text method | External tokenizer | In cohort | SDK or checkpoint | Hosted |
@@ -992,9 +1100,13 @@ These IDs support one text-only user message. Kimi identifiers cover both checkp
 | `Qwen/Qwen3-1.7B` | generation | Published tokenizer | `Qwen/Qwen3-1.7B` | — | — | — |
 | `Qwen/Qwen3-14B` | generation | Published tokenizer | `Qwen/Qwen3-14B` | — | — | — |
 | `Qwen/Qwen3-235B-A22B` | generation | Published tokenizer | `Qwen/Qwen3-235B-A22B` | — | — | — |
+| `Qwen/Qwen3-235B-A22B-Instruct-2507` | generation | Published tokenizer | `Qwen/Qwen3-235B-A22B-Instruct-2507` | — | — | — |
 | `Qwen/Qwen3-30B-A3B` | generation | Published tokenizer | `Qwen/Qwen3-30B-A3B` | — | — | — |
+| `Qwen/Qwen3-30B-A3B-Instruct-2507` | generation | Published tokenizer | `Qwen/Qwen3-30B-A3B-Instruct-2507` | — | — | — |
 | `Qwen/Qwen3-32B` | generation | Published tokenizer | `Qwen/Qwen3-32B` | — | — | — |
 | `Qwen/Qwen3-4B` | generation | Published tokenizer | `Qwen/Qwen3-4B` | — | — | — |
+| `Qwen/Qwen3-4B-Instruct-2507` | generation | Published tokenizer | `Qwen/Qwen3-4B-Instruct-2507` | — | — | — |
+| `Qwen/Qwen3-4B-Thinking-2507` | reasoning | Published tokenizer | `Qwen/Qwen3-4B-Thinking-2507` | — | — | — |
 | `Qwen/Qwen3-8B` | generation | Published tokenizer | `Qwen/Qwen3-8B` | — | — | — |
 | `Qwen/Qwen3-ASR-0.6B-hf` | speech_recognition | Published tokenizer | `Qwen/Qwen3-ASR-0.6B-hf` | — | [50/50 checkpoint](evidence/featured-text-results.json) | — |
 | `Qwen/Qwen3-ASR-1.7B-hf` | speech_recognition | Published tokenizer | `Qwen/Qwen3-ASR-1.7B-hf` | — | [50/50 checkpoint](evidence/featured-text-results.json) | — |
@@ -1004,9 +1116,13 @@ These IDs support one text-only user message. Kimi identifiers cover both checkp
 | `Qwen/Qwen3-Embedding-0.6B` | embedding | Published tokenizer | `Qwen/Qwen3-Embedding-0.6B` | — | — | — |
 | `Qwen/Qwen3-Embedding-4B` | embedding | Published tokenizer | `Qwen/Qwen3-Embedding-4B` | — | — | — |
 | `Qwen/Qwen3-Embedding-8B` | embedding | Published tokenizer | `Qwen/Qwen3-Embedding-8B` | — | — | — |
+| `Qwen/Qwen3-Next-80B-A3B-Instruct` | generation | Published tokenizer | `Qwen/Qwen3-Next-80B-A3B-Instruct` | — | — | — |
 | `Qwen/Qwen3-Reranker-0.6B` | reranking | Published tokenizer | `Qwen/Qwen3-Reranker-0.6B` | — | — | — |
 | `Qwen/Qwen3-Reranker-4B` | reranking | Published tokenizer | `Qwen/Qwen3-Reranker-4B` | — | — | — |
 | `Qwen/Qwen3-Reranker-8B` | reranking | Published tokenizer | `Qwen/Qwen3-Reranker-8B` | — | — | — |
+| `Qwen/Qwen3-VL-235B-A22B-Instruct` | generation | Published tokenizer | `Qwen/Qwen3-VL-235B-A22B-Instruct` | — | — | — |
+| `Qwen/Qwen3-VL-30B-A3B-Instruct` | generation | Published tokenizer | `Qwen/Qwen3-VL-30B-A3B-Instruct` | — | — | — |
+| `Qwen/Qwen3-VL-8B-Instruct` | generation | Published tokenizer | `Qwen/Qwen3-VL-8B-Instruct` | — | — | — |
 | `Qwen/Qwen3-VL-Embedding-2B` | embedding | Published tokenizer | `Qwen/Qwen3-VL-Embedding-2B` | — | — | — |
 | `Qwen/Qwen3-VL-Embedding-8B` | embedding | Published tokenizer | `Qwen/Qwen3-VL-Embedding-8B` | — | — | — |
 | `Qwen/Qwen3.5-0.8B` | generation | Published tokenizer | `Qwen/Qwen3.5-0.8B` | — | — | — |
@@ -1028,6 +1144,12 @@ These IDs support one text-only user message. Kimi identifiers cover both checkp
 | --- | --- | --- | --- | --- | ---: | ---: |
 | `RadixArk/DaisyRose-27B` | reasoning | Published tokenizer | `RadixArk/DaisyRose-27B` | — | — | — |
 
+## RecursiveSI
+
+| Identifier | Task | Text method | External tokenizer | In cohort | SDK or checkpoint | Hosted |
+| --- | --- | --- | --- | --- | ---: | ---: |
+| `RecursiveSI/flint-v1.1` | reasoning | Published tokenizer | `RecursiveSI/flint-v1.1` | — | — | — |
+
 ## reflection
 
 | Identifier | Task | Text method | External tokenizer | In cohort | SDK or checkpoint | Hosted |
@@ -1044,8 +1166,11 @@ These IDs support one text-only user message. Kimi identifiers cover both checkp
 
 | Identifier | Task | Text method | External tokenizer | In cohort | SDK or checkpoint | Hosted |
 | --- | --- | --- | --- | --- | ---: | ---: |
+| `sentence-transformers/all-MiniLM-L12-v2` | embedding | Published tokenizer | `sentence-transformers/all-MiniLM-L12-v2` | — | — | — |
 | `sentence-transformers/all-MiniLM-L6-v2` | embedding | Published tokenizer | `sentence-transformers/all-MiniLM-L6-v2` | — | — | — |
 | `sentence-transformers/all-mpnet-base-v2` | embedding | Published tokenizer | `sentence-transformers/all-mpnet-base-v2` | — | — | — |
+| `sentence-transformers/multi-qa-mpnet-base-dot-v1` | embedding | Published tokenizer | `sentence-transformers/multi-qa-mpnet-base-dot-v1` | — | — | — |
+| `sentence-transformers/paraphrase-MiniLM-L6-v2` | embedding | Published tokenizer | `sentence-transformers/paraphrase-MiniLM-L6-v2` | — | — | — |
 
 ## skt
 
@@ -1074,6 +1199,13 @@ These IDs support one text-only user message. Kimi identifiers cover both checkp
 | --- | --- | --- | --- | --- | ---: | ---: |
 | `tencent/Hy4` | reasoning | Published tokenizer | `tencent/Hy4` | — | [50/50 checkpoint](evidence/featured-text-results.json) | — |
 | `tencent/Hy4-flash` | reasoning | Published tokenizer | `tencent/Hy4-flash` | — | [50/50 checkpoint](evidence/featured-text-results.json) | — |
+
+## thenlper
+
+| Identifier | Task | Text method | External tokenizer | In cohort | SDK or checkpoint | Hosted |
+| --- | --- | --- | --- | --- | ---: | ---: |
+| `thenlper/gte-base` | embedding | Published tokenizer | `thenlper/gte-base` | — | — | — |
+| `thenlper/gte-large` | embedding | Published tokenizer | `thenlper/gte-large` | — | — | — |
 
 ## thinkingmachines
 
@@ -1121,6 +1253,15 @@ These IDs support one text-only user message. Kimi identifiers cover both checkp
 
 | Identifier | Task | Text method | External tokenizer | In cohort | SDK or checkpoint | Hosted |
 | --- | --- | --- | --- | --- | ---: | ---: |
+| `voyage-3` | embedding | Published tokenizer | `voyageai/voyage-3` | — | — | — |
+| `voyage-3-large` | embedding | Published tokenizer | `voyageai/voyage-3-large` | — | — | — |
+| `voyage-3.5` | embedding | Published tokenizer | `voyageai/voyage-3.5` | — | — | — |
+| `voyage-3.5-lite` | embedding | Published tokenizer | `voyageai/voyage-3.5-lite` | — | — | — |
+| `voyage-4` | embedding | Published tokenizer | `voyageai/voyage-4` | — | — | — |
+| `voyage-4-large` | embedding | Published tokenizer | `voyageai/voyage-4-large` | — | — | — |
+| `voyage-4-lite` | embedding | Published tokenizer | `voyageai/voyage-4-lite` | — | — | — |
+| `voyage-code-3` | embedding | Published tokenizer | `voyageai/voyage-code-3` | — | — | — |
+| `voyage-code-4` | embedding | Published tokenizer | `voyageai/voyage-code-4` | — | — | — |
 | `voyage-multimodal-3` | embedding | Published tokenizer | `voyageai/voyage-multimodal-3` | — | — | — |
 | `voyage-multimodal-3.5` | embedding | Published tokenizer | `voyageai/voyage-multimodal-3.5` | — | — | — |
 
@@ -1145,6 +1286,12 @@ These IDs support one text-only user message. Kimi identifiers cover both checkp
 | `mimo-v2.6-flash` | reasoning | Checkpoint or SDK reference | `XiaomiMiMo/MiMo-V2.6-Flash-RL` | — | [50/50 checkpoint](evidence/featured-text-results.json) | [50/50 hosted](evidence/mimo-results.json) |
 | `mimo-v2.6-pro` | reasoning | Checkpoint or SDK reference | `XiaomiMiMo/MiMo-V2.6-Pro-RL` | — | [50/50 checkpoint](evidence/featured-text-results.json) | [50/50 hosted](evidence/mimo-results.json) |
 | `mimo-v2.6-pro-ultraspeed` | reasoning | Checkpoint or SDK reference | `XiaomiMiMo/MiMo-V2.6-Pro-RL` | — | [50/50 checkpoint](evidence/featured-text-results.json) | [50/50 hosted](evidence/mimo-results.json) |
+
+## XiaomiMiMo
+
+| Identifier | Task | Text method | External tokenizer | In cohort | SDK or checkpoint | Hosted |
+| --- | --- | --- | --- | --- | ---: | ---: |
+| `XiaomiMiMo/MiMo-V2.6-Flash-MOPD` | reasoning | Published tokenizer | `XiaomiMiMo/MiMo-V2.6-Flash-MOPD` | — | — | — |
 
 ## zai
 

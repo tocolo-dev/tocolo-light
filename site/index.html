@@ -111,7 +111,7 @@
               <span class="metric-value" id="m-cost">&mdash;</span>
             </div>
             <div class="metric">
-              <span class="metric-label">Context used</span>
+              <span class="metric-label">Input budget</span>
               <span class="metric-value" id="m-context">&mdash;</span>
             </div>
             <div class="metric">
@@ -223,7 +223,7 @@ Bring tea, a notebook and a camera. 📷</textarea>
           <div>
             <h2 id="models-heading">Model catalog</h2>
             <p class="section-sub">
-              Includes aliases and snapshots. Linked models run in the browser.
+              Search by model ID or OpenRouter name. Add <code>openrouter/</code> to select the gateway release. Linked models run in the browser.
             </p>
           </div>
           <div id="catalog-count" class="muted small" aria-live="polite">Loading catalog&hellip;</div>
@@ -255,7 +255,7 @@ Bring tea, a notebook and a camera. 📷</textarea>
             <button type="button" class="chip-btn" data-filter="tiered" aria-pressed="false">Tiered</button>
           </div>
 
-          <p class="small muted">“Exact · install” needs a pinned tokenizer. Use <code>exact_text</code> to reject estimates. Prices are snapshot rates in USD per million tokens. A dash means unknown.</p>
+          <p class="small muted">“Exact · install” needs a pinned tokenizer. Use <code>exact_text</code> to reject estimates. Prices are snapshot rates for the displayed ID in USD per million tokens. Gateway rates may differ. A dash means unknown.</p>
           <div class="table-wrap catalog-wrap" tabindex="0" role="region" aria-labelledby="models-heading">
             <table class="data-table" id="catalog-table" aria-labelledby="models-heading">
               <thead>
@@ -312,7 +312,7 @@ Bring tea, a notebook and a camera. 📷</textarea>
 
   <footer class="site-footer">
     <div class="container footer-inner">
-      <strong>Tocolo · <a data-repo="LICENSE">MIT license</a></strong>
+      <strong>Tocolo · <a data-repo="LICENSE">MIT license</a> · <a href="./pkg/THIRD_PARTY.txt">Third-party notices</a></strong>
       <div class="resource-links">
         <a data-repo="README.md">English</a>
         <a data-repo="docs/i18n/README.zh-CN.md" lang="zh-CN">中文</a>

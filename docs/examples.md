@@ -62,13 +62,16 @@ For use outside the build tree, run `python3 scripts/package_native.py --only li
 
 ### Python & Node.js / TypeScript
 
-Build the native packages from the checkout using Rust, Python 3.11+, Node 22+ and npm.
+Build only the package you need. For **Python 3.11+**, run these commands with Rust installed. The example uses a fresh virtual environment on macOS or Linux.
 
 ```sh
-python3 scripts/package_native.py
-python3 -m pip install --no-index --find-links dist tocolo-native==2.1.0
-npm install ./dist/tocolo-native-2.1.0-*.tgz
+python3 scripts/package_native.py --only wheel
+python3 -m venv target/quickstart
+target/quickstart/bin/python -m pip install --no-index --find-links dist tocolo-native==2.1.0
+target/quickstart/bin/python -c 'from tocolo import Counter; print(Counter("gpt-4o").text_tokens("hello world"))'
 ```
+
+The last command prints `2`. Use that environment's Python to run the examples below. On Windows, use `target\quickstart\Scripts\python.exe`.
 
 ```python
 from tocolo import Counter, compare_text
@@ -87,6 +90,13 @@ with Counter("gpt-4o") as model:
         print(stream.push("world"), stream.cost()["total_usd"])
 
 print(compare_text(["gpt-4o", "claude-opus-5-5"], "Hello world"))
+```
+
+For **Node.js 22+** and TypeScript, build with Rust, Python 3.11+ and npm. Run the install command in your consuming project with the path to the generated archive. The example below uses an isolated project inside the checkout.
+
+```sh
+python3 scripts/package_native.py --only node
+npm install --prefix target/node-example ./dist/tocolo-native-2.1.0-*.tgz
 ```
 
 ```ts
@@ -154,10 +164,20 @@ For local tokenizers, use `Counter.from_tokenizer_file` in Python and `Counter.f
 | **Go** | [bindings/go/tocolo.go](../bindings/go/tocolo.go) | Idiomatic cgo wrapper (`tocolo.Open`, `Counter`, `StreamCounter`, `CounterPool`) |
 
 ```cpp
-// C++17 (header-only: -Ibindings/include -Ibindings/cpp -ltocolo)
 #include "tocolo.hpp"
-auto c = tocolo::Counter::open("gpt-4o", nullptr, true);
-auto tokens = c.text_tokens("hello world"); // 2
+
+int main() {
+    auto counter = tocolo::Counter::open("gpt-4o", nullptr, true);
+    return counter.text_tokens("hello world") == 2 ? 0 : 1;
+}
+```
+
+Save the C++ example as `target/count.cpp`. After building the shared library with `cargo build --release --locked --features ffi,parallel --lib`, compile and run it on Linux or macOS.
+
+```sh
+c++ -std=c++17 -Ibindings/include -Ibindings/cpp target/count.cpp \
+  -Ltarget/release -Wl,-rpath,"$PWD/target/release" -ltocolo -o target/count
+./target/count
 ```
 
 ```swift
@@ -236,7 +256,8 @@ For local provider pricing and cost conversion, see [tariffs and exchange rates]
 ### WebAssembly
 
 ```sh
-cargo build --locked --profile wasm-release --target wasm32-unknown-unknown --no-default-features --features wasm
+rustup target add wasm32-unknown-unknown
+python3 scripts/install_wasm_bindgen.py  # only if the matching CLI is missing
 python3 scripts/package_wasm.py         # emits dist/tocolo-wasm-2.1.0.tgz
 python3 scripts/package_wasm.py --slim  # emits dist/tocolo-wasm-slim-2.1.0.tgz (no bundled OpenAI tables)
 ```
@@ -272,7 +293,8 @@ tocolo token-spans gpt-4o "hello world"                          # exact UTF-8 b
 tocolo compare gpt-4o,claude-opus-5-5,gemini-2.5-pro "Compare token counts" --table
 tocolo cost gpt-4o --input 10000 --output 2000 --batch           # direct flag pricing (or JSON on stdin)
 tocolo batch-jsonl gpt-4o requests.jsonl --output-tokens-per-item 200 --override-model
-tocolo trim-request gpt-4o --max-tokens 4096 --reserved-output 512 < request.json
+echo '{"messages":[{"role":"user","content":[{"type":"text","text":"hello"}]}]}' | \
+  tocolo trim-request gpt-4o --max-tokens 4096 --reserved-output 512
 tocolo context gpt-4o 120000 4096
 tocolo dimensions gpt-4o 1024 768 --detail low
 tocolo pdf claude-sonnet-4-6 tests/fixtures/two-pages.pdf
@@ -282,6 +304,8 @@ tocolo audio gpt-6.3-astra 96000 48000 input
 tocolo video amazon.nova-lite-v1:0 30000
 tocolo video gemini-2.5-pro 10000 --fps 1.0
 ```
+
+`truncate` returns a fitting UTF-8 prefix, which can be shorter than the longest one. For `estimate` and `count-dir --sampled`, `--max-error 0.01` targets a 1% relative half-width for the sampling interval. Actual error can be larger. See [sampling and context limits](application.md#sampling-and-context-limits).
 
 The Astra examples describe one two-second read before video compression. The frames use an estimated 1,616 context tokens and the audio uses 20. The audio corresponds to 40 billable input units. See [Astra video reads](application.md#gpt-63-astra-video-reads) for pricing.
 

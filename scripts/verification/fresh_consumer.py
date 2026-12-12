@@ -38,7 +38,7 @@ def main():
         lock = app / "Cargo.lock"
         print("Consumer lock SHA-256", sha(lock), flush=True)
         for row in tomllib.loads(lock.read_text())["package"]:
-            if row["name"].startswith("unicode-"):
+            if row["name"].startswith(("unicode-", "unicode_")):
                 print(row["name"], row["version"], flush=True)
         subprocess.run(["cargo", "run", "--locked"], cwd=app, env=env, check=True)
         subprocess.run(

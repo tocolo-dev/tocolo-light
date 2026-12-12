@@ -123,19 +123,30 @@ impl Counter {
             .check(input_tokens, reserved_output)
     }
 
-    pub(crate) fn request_limits(&self) -> ModelLimits {
+    /// Limits for processed totals from [`Counter::count_request`].
+    /// Some checkpoints include reserved positions in that total. For a raw
+    /// text count use [`Counter::check_context`] with the catalog limits.
+    pub fn request_limits(&self) -> ModelLimits {
         let mut limits = self.model().limits.unwrap_or_default();
-        if self.model().vision == Some(crate::Vision::OpenEmbed) {
-            // The raw cap reserves one pooling marker. The processor count
-            // already includes it, so compare that total to the full window.
-            limits.max_input_tokens = limits.context_window;
-        }
+        // Processor totals already include the reserved template positions.
+        limits.max_input_tokens = match self.model().vision {
+            Some(crate::Vision::OpenEmbed) => limits.context_window,
+            Some(crate::Vision::QwenVlEmbedding) => Some(8_192),
+            None if self.model().task == "embedding" => {
+                // Raw limits may already reserve BOS, EOS or CLS/SEP. Only
+                // restore the verified markers, never a service's policy gap.
+                let markers = self.model().embedding_special_tokens();
+                limits.max_input_tokens.map(|n| n.saturating_add(markers))
+            }
+            _ => limits.max_input_tokens,
+        };
         limits
     }
 
-    /// Fast budget check. Byte-level/byte-bounded backends short-circuit in O(1) when
-    /// `text.len() <= budget`, and hint-capable backends short-circuit in O(budget) once
-    /// independent prefix pieces prove `tokens > budget` without scanning the remaining tail.
+    /// Fast budget check. Byte-bounded backends accept `text.len() <= budget` in O(1).
+    /// Ordinary BPEs that cover every input byte can also reject a document in O(1)
+    /// when even `budget` copies of their longest token cannot cover it. Otherwise,
+    /// hint-capable backends stop once independent prefix pieces prove overflow.
     pub fn fits(&self, text: &str, budget: u64) -> Result<bool, Error> {
         if text.is_empty() {
             return Ok(true);
@@ -146,6 +157,9 @@ impl Counter {
         if self.bytes_upper_bound_tokens() && (text.len() as u64) <= budget {
             return Ok(true);
         }
+        if self.exceeds_byte_capacity(text.len() as u64, budget) {
+            return Ok(false);
+        }
         match self.budget_prefix_hint(text, budget) {
             Some(crate::PrefixHint::Fits(_)) => Ok(true),
             Some(crate::PrefixHint::Exceeded { .. }) => Ok(false),
@@ -154,8 +168,9 @@ impl Counter {
     }
 
     /// Return a UTF-8 prefix whose independently counted cost fits the budget.
-    /// Probes incrementally from the expected prefix length instead of tokenizing
-    /// the entire input first.
+    /// Preserves the full input if it fits. Adding a character can reduce the
+    /// token count, so the prefix found by probing may be shorter than another
+    /// fitting prefix.
     pub fn truncate<'a>(&self, text: &'a str, budget: u64) -> Result<&'a str, Error> {
         if text.is_empty() {
             return Ok("");
@@ -1004,8 +1019,9 @@ impl BatchPlanner {
 }
 
 /// Deterministic split-merge treap augmented with subtree `max(cost)` keyed by `(rem_tok, bin_idx)`.
-/// Lazily activated per segment-tree internal node only if 2D FFD search encounters pathological
-/// anti-correlated `(rem_tok, rem_cost)` bins, guaranteeing `O(N log² N)` worst-case runtime.
+/// Activated when 2D search encounters anti-correlated `(rem_tok, rem_cost)` bins.
+/// A balanced treap gives `O(N log² N)` packing. Deterministic priorities do not
+/// guarantee balance for every possible input.
 struct CostTreapNode {
     key: (u64, usize),
     cost: u128,
@@ -1117,7 +1133,7 @@ fn treap_max_cost_ge(mut cur: Option<&CostTreapNode>, need_tokens: u64) -> u128 
 }
 
 /// Iterative max-segment tree for O(N log N) First-Fit-Decreasing bin packing (with lazy
-/// O(N log² N) 2D treap escalation when anti-correlated `(rem_tok, rem_cost)` bins defeat 1D bounds).
+/// 2D treap escalation when anti-correlated `(rem_tok, rem_cost)` bins defeat 1D bounds).
 struct FfdSegTree {
     size: usize,
     tok: Vec<Option<u64>>,
@@ -1125,7 +1141,6 @@ struct FfdSegTree {
     /// Lazily populated augmented treaps on internal nodes (`1..size`) if 2D recursion
     /// ever exceeds its fast-path visit budget.
     treaps: Option<Vec<Option<Box<CostTreapNode>>>>,
-    visit_budget_exceeded: usize,
 }
 
 impl FfdSegTree {
@@ -1140,7 +1155,6 @@ impl FfdSegTree {
                 Vec::new()
             },
             treaps: None,
-            visit_budget_exceeded: 0,
         }
     }
 
@@ -1208,8 +1222,7 @@ impl FfdSegTree {
             {
                 return found;
             }
-            // Fast 1D-pruned DFS hit an adversarial unpruned subtree: switch to O(log² N) treaps.
-            self.visit_budget_exceeded += 1;
+            // Fast 1D-pruned DFS hit an adversarial unpruned subtree: switch to the joint cost index.
             self.ensure_treaps();
             return self.find_first_2d_treap(need_tokens, c);
         }
@@ -1329,85 +1342,14 @@ fn build_comparison(
     options: CompareOptions<'_>,
 ) -> Result<(ModelComparison, Option<u128>), Error> {
     let ctx = limits.check(tokens, options.output_tokens)?;
-    let non_audio = tokens.saturating_sub(audio_tokens);
-    let audio_tokens = counter.billable_audio_input(audio_tokens)?;
-    let billed_cache = non_audio.min(options.cache_read_tokens);
-    let billed_input = non_audio.saturating_sub(billed_cache);
-    // Try exact modality + cache_read split first; gracefully fall back ONLY on `Unsupported`
-    // when a candidate model lacks dedicated `input_audio` or `cache_read` rates, while
-    // propagating `Error::Invalid` (e.g. malformed caller PriceSheet or cost overflow).
-    enum CostOutcome {
-        Ok(crate::CostEstimate),
-        MissingModel,
-        MissingField,
-    }
-    let try_cost = |usage: &crate::Usage| -> Result<CostOutcome, Error> {
-        match counter.estimate_cost(usage, options.price_sheet) {
-            Ok(est) => Ok(CostOutcome::Ok(est)),
-            Err(Error::Unsupported(msg)) if msg.starts_with("no pricing for ") => {
-                Ok(CostOutcome::MissingModel)
-            }
-            Err(Error::Unsupported(_)) => Ok(CostOutcome::MissingField),
-            Err(e) => Err(e),
-        }
+    let est = match options.estimate_cost(counter, tokens, audio_tokens) {
+        Ok(cost) => Some(cost),
+        Err(Error::Unsupported(_)) => None,
+        Err(e) => return Err(e),
     };
-    let mut missing_model = false;
-    let mut est = match try_cost(&crate::Usage {
-        input: billed_input,
-        input_audio: audio_tokens,
-        output: options.output_tokens,
-        cache_read: billed_cache,
-        batch: options.batch_pricing,
-        ..Default::default()
-    })? {
-        CostOutcome::Ok(e) => Some(e),
-        CostOutcome::MissingModel => {
-            missing_model = true;
-            None
-        }
-        CostOutcome::MissingField => None,
-    };
-    if !missing_model
-        && est.is_none()
-        && audio_tokens > 0
-        && let CostOutcome::Ok(e) = try_cost(&crate::Usage {
-            input: billed_input.saturating_add(audio_tokens),
-            output: options.output_tokens,
-            cache_read: billed_cache,
-            batch: options.batch_pricing,
-            ..Default::default()
-        })?
-    {
-        est = Some(e);
-    }
-    if !missing_model
-        && est.is_none()
-        && billed_cache > 0
-        && let CostOutcome::Ok(e) = try_cost(&crate::Usage {
-            input: non_audio,
-            input_audio: audio_tokens,
-            output: options.output_tokens,
-            batch: options.batch_pricing,
-            ..Default::default()
-        })?
-    {
-        est = Some(e);
-    }
-    if !missing_model
-        && est.is_none()
-        && (audio_tokens > 0 || billed_cache > 0)
-        && let CostOutcome::Ok(e) = try_cost(&crate::Usage {
-            input: tokens,
-            output: options.output_tokens,
-            batch: options.batch_pricing,
-            ..Default::default()
-        })?
-    {
-        est = Some(e);
-    }
     let numeric_cost = est
         .as_ref()
-        .and_then(|c| c.total_trillionths_usd.parse::<u128>().ok());
+        .and_then(crate::CostEstimate::checked_total_trillionths);
     let (estimated_cost_usd, cost_trillionths_usd) = match est {
         Some(c) => (Some(c.total_usd), Some(c.total_trillionths_usd)),
         None => (None, None),

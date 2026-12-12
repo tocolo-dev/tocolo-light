@@ -10,7 +10,15 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from package_native import DIST, ROOT, VERSION, licenses
+from package_native import (
+    DIST,
+    ROOT,
+    VERSION,
+    check_build_paths,
+    licenses,
+    pack_npm,
+    package_cargo,
+)
 
 TARGET = "wasm32-unknown-unknown"
 
@@ -22,12 +30,18 @@ def main():
         action="store_true",
         help="Build without bundled OpenAI tables (wasm-slim feature for smallest browser bundle)",
     )
+    ap.add_argument(
+        "--site",
+        action="store_true",
+        help="Write the slim module and notices to site/pkg instead of packing an npm archive",
+    )
     args = ap.parse_args()
-    feature = "wasm-slim" if args.slim else "wasm"
+    feature = "wasm-slim" if args.slim or args.site else "wasm"
     features = ["--no-default-features", "--features", feature]
+    env = os.environ.copy()
     subprocess.run(
         [
-            "cargo",
+            *package_cargo(env),
             "build",
             "--profile",
             "wasm-release",
@@ -38,6 +52,7 @@ def main():
             *features,
         ],
         cwd=ROOT,
+        env=env,
         check=True,
     )
     metadata = json.loads(
@@ -56,7 +71,6 @@ def main():
         )
     )
     wasm = Path(metadata["target_directory"]) / TARGET / "wasm-release/tocolo.wasm"
-    DIST.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory() as tmp:
         stage = Path(tmp)
         subprocess.run(
@@ -83,15 +97,28 @@ def main():
                     check=True,
                 )
                 os.replace(bg_opt, bg)
+        elif args.site:
+            raise RuntimeError("wasm-opt is required for the Pages build")
         else:
             print(
                 "WARNING: wasm-opt not found in PATH; packaging unoptimized .wasm binary",
                 file=sys.stderr,
             )
+        check_build_paths(stage / "tocolo_bg.wasm", env)
+        (stage / "THIRD_PARTY.txt").write_bytes(licenses(metadata))
+        if args.site:
+            out = ROOT / "site/pkg"
+            out.mkdir(exist_ok=True)
+            for name in ("tocolo.js", "tocolo_bg.wasm", "THIRD_PARTY.txt"):
+                shutil.copyfile(stage / name, out / name)
+            return
+        DIST.mkdir(exist_ok=True)
+        package = "tocolo-wasm-slim" if args.slim else "tocolo-wasm"
+        files = ["tocolo.js", "tocolo_bg.wasm", "tocolo.d.ts", "tocolo_bg.wasm.d.ts"]
         (stage / "package.json").write_text(
             json.dumps(
                 {
-                    "name": "tocolo-wasm-slim" if args.slim else "tocolo-wasm",
+                    "name": package,
                     "version": VERSION,
                     "description": (
                         "Offline WebAssembly token counting, budgeting, and cost estimation (slim bundle; bring your own tokenizer artifacts)"
@@ -112,25 +139,16 @@ def main():
                         "./tocolo_bg.wasm": "./tocolo_bg.wasm",
                     },
                     "license": "MIT",
-                    "files": ["*.js", "*.wasm", "*.d.ts", "README.md", "THIRD_PARTY.txt", "LICENSE"],
+                    "files": [*files, "README.md", "THIRD_PARTY.txt", "LICENSE"],
                 },
                 indent=2,
             ),
             encoding="utf-8",
         )
-        shutil.copy(ROOT / "README.md", stage / "README.md")
+        readme = "slim/README.md" if args.slim else "README.md"
+        shutil.copy(ROOT / "bindings/wasm" / readme, stage / "README.md")
         shutil.copy(ROOT / "LICENSE", stage / "LICENSE")
-        (stage / "THIRD_PARTY.txt").write_bytes(licenses(metadata))
-        npm = shutil.which("npm")
-        if not npm:
-            raise RuntimeError("npm is required to pack tocolo-wasm but was not found in PATH")
-        tar = json.loads(
-            subprocess.check_output(
-                [npm, "pack", "--json", "--pack-destination", str(DIST)],
-                cwd=stage,
-            ).decode("utf-8")
-        )[0]["filename"]
-        print(DIST / tar)
+        pack_npm(stage, files, f"{package}-{VERSION}.tgz")
 
 
 if __name__ == "__main__":

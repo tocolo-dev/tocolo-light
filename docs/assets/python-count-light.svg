@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 470" width="860" height="470" role="img" aria-labelledby="title desc">
+  <title id="title">Python time to count 31 texts</title>
+  <desc id="desc">Median milliseconds per batch, single worker. Lower is faster. gpt-4o: Tocolo 1.13, tiktoken 4.60. text-embedding-3-small: Tocolo 1.03, tiktoken 6.65. Qwen/Qwen3-8B: Tocolo 1.23, HF Tokenizers 23.14. google/gemma-4-12B-it: Tocolo 4.51, HF Tokenizers 21.74. BAAI/bge-m3: Tocolo 3.13, HF Tokenizers 14.03. BAAI/bge-large-en-v1.5: Tocolo 0.86, HF Tokenizers 22.05.</desc>
+  <rect x="0.5" y="0.5" width="859" height="469" rx="10" fill="#ffffff" stroke="#d7dee7"/>
+  <text x="22.0" y="33" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-weight="600" font-size="18" fill="#1f2328">Python time to count 31 texts</text>
+  <text x="22.0" y="56" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-weight="400" font-size="14" fill="#535f6d">Warm counters · one worker · median milliseconds per batch</text>
+  <text x="834.0" y="33" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-weight="400" font-size="14" fill="#535f6d">Lower is faster</text>
+  <text x="326.0" y="86" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-weight="400" font-size="12" fill="#535f6d">0 ms</text>
+  <rect x="326" y="96" width="1.00" height="357" rx="0" fill="#d7dee7"/>
+  <text x="400.7" y="86" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-weight="400" font-size="12" fill="#535f6d">4 ms</text>
+  <rect x="401" y="96" width="1.00" height="357" rx="0" fill="#d7dee7"/>
+  <text x="475.3" y="86" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-weight="400" font-size="12" fill="#535f6d">8 ms</text>
+  <rect x="475" y="96" width="1.00" height="357" rx="0" fill="#d7dee7"/>
+  <text x="550.0" y="86" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-weight="400" font-size="12" fill="#535f6d">12 ms</text>
+  <rect x="550" y="96" width="1.00" height="357" rx="0" fill="#d7dee7"/>
+  <text x="624.7" y="86" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-weight="400" font-size="12" fill="#535f6d">16 ms</text>
+  <rect x="625" y="96" width="1.00" height="357" rx="0" fill="#d7dee7"/>
+  <text x="699.3" y="86" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-weight="400" font-size="12" fill="#535f6d">20 ms</text>
+  <rect x="699" y="96" width="1.00" height="357" rx="0" fill="#d7dee7"/>
+  <text x="774.0" y="86" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-weight="400" font-size="12" fill="#535f6d">24 ms</text>
+  <rect x="774" y="96" width="1.00" height="357" rx="0" fill="#d7dee7"/>
+  <text x="22.0" y="125" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-weight="600" font-size="14" fill="#1f2328">gpt-4o</text>
+  <text x="312.0" y="115" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-weight="400" font-size="13" fill="#535f6d">Tocolo</text>
+  <rect x="326" y="105" width="21.06" height="12" rx="2" fill="#096955"/>
+  <text x="355.1" y="115" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-weight="400" font-size="13" fill="#1f2328">1.13</text>
+  <text x="312.0" y="135" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-weight="400" font-size="13" fill="#535f6d">tiktoken</text>
+  <rect x="326" y="125" width="85.79" height="12" rx="2" fill="#667a92"/>
+  <text x="419.8" y="135" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-weight="400" font-size="13" fill="#1f2328">4.60</text>
+  <text x="22.0" y="185" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-weight="600" font-size="14" fill="#1f2328">text-embedding-3-small</text>
+  <text x="312.0" y="175" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-weight="400" font-size="13" fill="#535f6d">Tocolo</text>
+  <rect x="326" y="165" width="19.18" height="12" rx="2" fill="#096955"/>
+  <text x="353.2" y="175" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-weight="400" font-size="13" fill="#1f2328">1.03</text>
+  <text x="312.0" y="195" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-weight="400" font-size="13" fill="#535f6d">tiktoken</text>
+  <rect x="326" y="185" width="124.11" height="12" rx="2" fill="#667a92"/>
+  <text x="458.1" y="195" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-weight="400" font-size="13" fill="#1f2328">6.65</text>
+  <text x="22.0" y="245" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-weight="600" font-size="14" fill="#1f2328">Qwen/Qwen3-8B</text>
+  <text x="312.0" y="235" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-weight="400" font-size="13" fill="#535f6d">Tocolo</text>
+  <rect x="326" y="225" width="23.01" height="12" rx="2" fill="#096955"/>
+  <text x="357.0" y="235" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-weight="400" font-size="13" fill="#1f2328">1.23</text>
+  <text x="312.0" y="255" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-weight="400" font-size="13" fill="#535f6d">HF Tokenizers</text>
+  <rect x="326" y="245" width="431.96" height="12" rx="2" fill="#667a92"/>
+  <text x="766.0" y="255" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-weight="400" font-size="13" fill="#1f2328">23.14</text>
+  <text x="22.0" y="305" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-weight="600" font-size="14" fill="#1f2328">google/gemma-4-12B-it</text>
+  <text x="312.0" y="295" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-weight="400" font-size="13" fill="#535f6d">Tocolo</text>
+  <rect x="326" y="285" width="84.24" height="12" rx="2" fill="#096955"/>
+  <text x="418.2" y="295" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-weight="400" font-size="13" fill="#1f2328">4.51</text>
+  <text x="312.0" y="315" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-weight="400" font-size="13" fill="#535f6d">HF Tokenizers</text>
+  <rect x="326" y="305" width="405.90" height="12" rx="2" fill="#667a92"/>
+  <text x="739.9" y="315" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-weight="400" font-size="13" fill="#1f2328">21.74</text>
+  <text x="22.0" y="365" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-weight="600" font-size="14" fill="#1f2328">BAAI/bge-m3</text>
+  <text x="312.0" y="355" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-weight="400" font-size="13" fill="#535f6d">Tocolo</text>
+  <rect x="326" y="345" width="58.39" height="12" rx="2" fill="#096955"/>
+  <text x="392.4" y="355" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-weight="400" font-size="13" fill="#1f2328">3.13</text>
+  <text x="312.0" y="375" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-weight="400" font-size="13" fill="#535f6d">HF Tokenizers</text>
+  <rect x="326" y="365" width="261.81" height="12" rx="2" fill="#667a92"/>
+  <text x="595.8" y="375" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-weight="400" font-size="13" fill="#1f2328">14.03</text>
+  <text x="22.0" y="425" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-weight="600" font-size="14" fill="#1f2328">BAAI/bge-large-en-v1.5</text>
+  <text x="312.0" y="415" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-weight="400" font-size="13" fill="#535f6d">Tocolo</text>
+  <rect x="326" y="405" width="16.11" height="12" rx="2" fill="#096955"/>
+  <text x="350.1" y="415" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-weight="400" font-size="13" fill="#1f2328">0.86</text>
+  <text x="312.0" y="435" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-weight="400" font-size="13" fill="#535f6d">HF Tokenizers</text>
+  <rect x="326" y="425" width="411.56" height="12" rx="2" fill="#667a92"/>
+  <text x="745.6" y="435" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-weight="400" font-size="13" fill="#1f2328">22.05</text>
+</svg>

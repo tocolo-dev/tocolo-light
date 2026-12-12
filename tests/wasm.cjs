@@ -8,6 +8,13 @@ const catalog = JSON.parse(modelsJson());
 assert.ok(catalog.some((m) => m.id === 'gpt-4o'));
 assert.equal(JSON.parse(modelInfoJson('gpt-4o')).limits.context_window, 128000);
 
+// Keep the generated boolean | null signature without truthy JS coercions.
+for (const invalid of ['false', 0, 2, -1, [false], Object(false)]) {
+  assert.throws(() => new Counter('gpt-4o', invalid), /exact must be a boolean/);
+  assert.throws(() => Counter.fromArtifact('Qwen/Qwen3-8B', new Uint8Array(0), invalid), /exact must be a boolean/);
+}
+new Counter('gpt-4o', null).free();
+
 const gpt = new Counter('gpt-4o', true);
 try {
   assert.equal(gpt.textTokens('hello world'), 2n);

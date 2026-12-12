@@ -203,6 +203,11 @@ def modality_review(models, snapshot):
     return results
 
 
+def _checkpoint_media(model):
+    if model["id"] == "kakaocorp/kanana-2-o-1.3b":
+        model.update(vision="kanana_omni", audio={"input": "kanana_omni"})
+
+
 def add_pinned(current, featured, pins):
     """Add missing raw HF checkpoints without rebuilding any existing route."""
     models = {row["id"]: row for row in current}
@@ -211,7 +216,7 @@ def add_pinned(current, featured, pins):
     if len(models) != len(current):
         raise ValueError("Duplicate catalog identifiers")
     fields = {"provider", "task", "backend", "artifact", "limits", "released", "source"}
-    tasks = {"generation", "reasoning", "embedding", "reranking"}
+    tasks = {"generation", "reasoning", "embedding", "reranking", "decision"}
     for name in sorted(featured.keys() - models.keys()):
         entry = featured[name]
         if name.lower() in occupied:
@@ -243,6 +248,9 @@ def add_pinned(current, featured, pins):
             raise ValueError(f"Missing or inconsistent origin pin for {name}")
         occupied.add(name.lower())
         models[name] = {"id": name, **{k: v for k, v in entry.items() if k != "source"}}
+        _checkpoint_media(models[name])
+        if name in pin.get("user_template", {}).get("models", []):
+            models[name]["single_user"] = True
     return models
 
 
@@ -403,6 +411,9 @@ def _rebuild(
                 "gpt-5.1": "tile70",
                 "o1": "tile75",
                 "o3": "tile75",
+                "o4-mini": "patch_o4_mini",
+                "gpt-5-mini": "patch5_mini",
+                "gpt-5-nano": "patch5_nano",
                 # Related image-enabled routes use estimates (see docs/multimodal.md).
                 "gpt-5-pro": "tile70",
                 "gpt-5.2-pro": "patch52",
@@ -447,7 +458,12 @@ def _rebuild(
             "claude"
             if provider == "anthropic"
             else "openai"
-            if provider == "openai" and vision is not None
+            # The legacy mini/nano additions cover unresized images only.
+            if (
+                provider == "openai"
+                and vision is not None
+                and model not in ("gpt-5-mini", "gpt-5-nano")
+            )
             else "gemini25"
             if model in ("gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.5-flash-lite")
             else None
@@ -689,7 +705,6 @@ def _rebuild(
         ) or (
             name.startswith(
                 (
-                    "Qwen/Qwen3-VL-",
                     "Qwen/Qwen3.5-",
                     "Qwen/Qwen3.8-",
                     "Qwen/Qwen4-",
@@ -765,6 +780,7 @@ def _rebuild(
                 models[name]["single_user"] = True
 
     for name, model in models.items():
+        _checkpoint_media(model)
         if model["backend"] == "inferred" and not text_mappings.get(name, {}).get("basis"):
             raise ValueError(f"Missing inference basis for {name}")
 

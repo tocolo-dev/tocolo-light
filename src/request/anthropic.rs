@@ -8,7 +8,10 @@ use serde::Deserialize;
 use serde_json::Value;
 
 fn is_cache_control(v: &Option<Value>) -> bool {
-    v.as_ref().is_some_and(Value::is_object)
+    v.as_ref()
+        .and_then(|v| v.get("type"))
+        .and_then(Value::as_str)
+        == Some("ephemeral")
 }
 
 /// Anthropic Messages API JSON request payload.
@@ -19,10 +22,31 @@ pub struct AnthropicMessages {
     messages: Vec<AnthropicMessage>,
     #[serde(default, deserialize_with = "de_null_default")]
     tools: Vec<AnthropicTool>,
+    tool_choice: Option<ToolChoice>,
+    #[serde(default, deserialize_with = "de_null_default")]
+    mcp_servers: Vec<McpServer>,
     #[serde(default)]
     output_config: Option<Value>,
+    // Deprecated beta requests carried output_config.format at the top level.
+    output_format: Option<Value>,
+    thinking: Option<Value>,
     #[serde(default)]
     cache_control: Option<Value>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum ToolChoice {
+    Auto,
+    None,
+    Any,
+    Tool { name: String },
+}
+
+impl ToolChoice {
+    fn forced(&self) -> bool {
+        matches!(self, Self::Any | Self::Tool { .. })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -140,8 +164,15 @@ struct MediaSource {
     content: Option<ToolResultContent>,
 }
 
+// Only presence matters. Skip connection fields, including any credentials.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+struct McpServer {}
+
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 struct AnthropicTool {
+    #[serde(rename = "type")]
+    kind: Option<String>,
+    #[serde(default)]
     name: String,
     #[serde(default)]
     description: Option<String>,
@@ -359,6 +390,79 @@ fn continues_reply(counter: &Counter, previous_user: bool, assistant_text: bool)
         )
 }
 
+fn tool_body_tokens(
+    counter: &Counter,
+    name: &str,
+    description: Option<&str>,
+    schema: Option<&Value>,
+) -> Result<u64, Error> {
+    let mut tokens = 16u64;
+    add_tokens(&mut tokens, counter.text_tokens(name)?)?;
+    if let Some(description) = description {
+        add_tokens(&mut tokens, counter.text_tokens(description)?)?;
+    }
+    if let Some(schema) = schema {
+        add_tokens(&mut tokens, counter.text_tokens(&schema.to_string())?)?;
+    }
+    Ok(tokens)
+}
+
+// Anthropic's "Tool use system prompt tokens" table, checked 2026-12-12:
+// https://platform.claude.com/docs/en/about-claude/pricing#tool-use
+// Charge this once per nonempty tool list, outside the schema memoizer.
+// Models sharing the same tokenizer can have different tool prompts.
+fn tool_prompt_tokens(
+    model: &str,
+    choice: Option<&ToolChoice>,
+    warnings: &mut Vec<String>,
+) -> Result<u64, Error> {
+    let forced = choice.is_some_and(ToolChoice::forced);
+    if forced
+        && matches!(
+            model,
+            "claude-opus-5-5" | "claude-sonnet-5-5" | "claude-fable-5-1" | "claude-fable-5-2"
+        )
+    {
+        return Err(Error::Unsupported(format!(
+            "{model} does not support forced tool use"
+        )));
+    }
+    let (automatic, required) = match model {
+        "claude-opus-4-1" | "claude-sonnet-4-20250514" => (313, 315),
+        "claude-haiku-4-5"
+        | "claude-haiku-4-5-20251001"
+        | "claude-sonnet-4-5"
+        | "claude-sonnet-4-5-20250929"
+        | "claude-opus-4-5"
+        | "claude-opus-4-5-20251101" => (496, 588),
+        "claude-opus-4-6" | "claude-sonnet-4-6" => (497, 589),
+        "claude-opus-4-7" => (675, 804),
+        "claude-opus-4-8" => (290, 410),
+        "claude-sonnet-5" => (354, 474),
+        "claude-opus-5" | "claude-haiku-5-5" => (286, 406),
+        "claude-opus-5-5" | "claude-sonnet-5-5" => return Ok(286),
+        _ => {
+            // Retain the previous estimate for models absent from the table.
+            warnings.push("anthropic_tool_prompt_unpublished".into());
+            return Ok(313);
+        }
+    };
+    Ok(if forced { required } else { automatic })
+}
+
+fn count_response_format(
+    counter: &Counter,
+    format: Option<&Value>,
+    warnings: &mut Vec<String>,
+) -> Result<u64, Error> {
+    let Some(schema) = format else {
+        return Ok(0);
+    };
+    // Anthropic adds a private system prompt explaining the requested format.
+    warnings.push("anthropic_structured_output_instructions_not_counted".into());
+    crate::request::memoized_schema_tokens(counter, schema)
+}
+
 pub(crate) fn count_canonical(
     counter: &Counter,
     request: &Request,
@@ -489,34 +593,32 @@ pub(crate) fn count_canonical(
             "anthropic_tools_w",
             &request.tools,
             || {
-                let mut total = 313u64;
+                let mut total = 0u64;
                 let mut weights = Vec::with_capacity(request.tools.len());
                 for tool in &request.tools {
-                    let mut w = 16u64;
-                    add_tokens(&mut w, counter.text_tokens(&tool.name)?)?;
-                    if let Some(desc) = &tool.description {
-                        add_tokens(&mut w, counter.text_tokens(desc)?)?;
-                    }
-                    if let Some(schema) = &tool.parameters {
-                        add_tokens(&mut w, counter.text_tokens(&schema.to_string())?)?;
-                    }
+                    let w = tool_body_tokens(
+                        counter,
+                        &tool.name,
+                        tool.description.as_deref(),
+                        tool.parameters.as_ref(),
+                    )?;
                     add_tokens(&mut total, w)?;
                     weights.push(w);
                 }
                 Ok((total, weights))
             },
         )?;
+        add_tokens(
+            &mut breakdown.tools,
+            tool_prompt_tokens(&counter.model().id, None, &mut warnings)?,
+        )?;
         add_tokens(&mut breakdown.tools, tool_tok)?;
         if let Some(cap) = capture {
             cap.tool_weights = Some(weights);
         }
     }
-    if let Some(schema) = &request.response_format {
-        add_tokens(
-            &mut breakdown.response_format,
-            crate::request::memoized_schema_tokens(counter, schema)?,
-        )?;
-    }
+    breakdown.response_format =
+        count_response_format(counter, request.response_format.as_ref(), &mut warnings)?;
 
     let method = if matches!(
         counter.model().id.as_str(),
@@ -785,6 +887,7 @@ fn count_block_single_pass(
 fn count_anthropic_single_pass(
     counter: &Counter,
     request: &AnthropicMessages,
+    response_format: Option<&Value>,
 ) -> Result<RequestCount, Error> {
     let mut breakdown = CountBreakdown::default();
     let mut warnings = Vec::new();
@@ -809,53 +912,53 @@ fn count_anthropic_single_pass(
             description: Option<&'a str>,
             parameters: Option<&'a Value>,
         }
-        let memoize_slice =
-            |slice: &[AnthropicTool], base: u64, kind: &str| -> Result<u64, Error> {
-                let refs: Vec<ToolDefRef<'_>> = slice
-                    .iter()
-                    .map(|t| ToolDefRef {
-                        name: t.name.as_str(),
-                        description: t.description.as_deref(),
-                        parameters: t.input_schema.as_ref(),
-                    })
-                    .collect();
-                crate::request::memoized_count_serde(counter, kind, &refs, || {
-                    let mut total = base;
-                    for tool in slice {
-                        add_tokens(&mut total, 16)?;
-                        add_tokens(&mut total, counter.text_tokens(&tool.name)?)?;
-                        if let Some(desc) = &tool.description {
-                            add_tokens(&mut total, counter.text_tokens(desc)?)?;
-                        }
-                        if let Some(schema) = &tool.input_schema {
-                            add_tokens(&mut total, counter.text_tokens(&schema.to_string())?)?;
-                        }
-                    }
-                    Ok(total)
+        let prompt = tool_prompt_tokens(
+            &counter.model().id,
+            request.tool_choice.as_ref(),
+            &mut warnings,
+        )?;
+        add_tokens(&mut breakdown.tools, prompt)?;
+        add_tokens(&mut running, prompt)?;
+        let memoize_slice = |slice: &[AnthropicTool]| -> Result<u64, Error> {
+            let refs: Vec<ToolDefRef<'_>> = slice
+                .iter()
+                .map(|t| ToolDefRef {
+                    name: t.name.as_str(),
+                    description: t.description.as_deref(),
+                    parameters: t.input_schema.as_ref(),
                 })
-            };
-        if let Some(last_cc_idx) = request
-            .tools
+                .collect();
+            crate::request::memoized_count_serde(counter, "anthropic_tools", &refs, || {
+                let mut total = 0;
+                for tool in slice {
+                    let tokens = tool_body_tokens(
+                        counter,
+                        &tool.name,
+                        tool.description.as_deref(),
+                        tool.input_schema.as_ref(),
+                    )?;
+                    add_tokens(&mut total, tokens)?;
+                }
+                Ok(total)
+            })
+        };
+        // Memoize the prefix and suffix separately. The injected tool prompt
+        // precedes both, and is included in any cacheable tool prefix.
+        let mut rest = request.tools.as_slice();
+        if let Some(last) = rest
             .iter()
             .rposition(|t| is_cache_control(&t.cache_control))
         {
-            // Memoize prefix up to the last tool `cache_control` breakpoint (and any suffix)
-            // so the common pattern of caching the full tool block hits ~100% cache rate.
-            let prefix_tokens =
-                memoize_slice(&request.tools[..=last_cc_idx], 313, "anthropic_tools")?;
-            add_tokens(&mut breakdown.tools, prefix_tokens)?;
-            add_tokens(&mut running, prefix_tokens)?;
+            let prefix = memoize_slice(&rest[..=last])?;
+            add_tokens(&mut breakdown.tools, prefix)?;
+            add_tokens(&mut running, prefix)?;
             last_breakpoint = running;
-            if last_cc_idx + 1 < request.tools.len() {
-                let suffix_tokens =
-                    memoize_slice(&request.tools[last_cc_idx + 1..], 0, "anthropic_tools_suf")?;
-                add_tokens(&mut breakdown.tools, suffix_tokens)?;
-                add_tokens(&mut running, suffix_tokens)?;
-            }
-        } else {
-            let tool_tokens = memoize_slice(&request.tools, 313, "anthropic_tools")?;
-            add_tokens(&mut breakdown.tools, tool_tokens)?;
-            add_tokens(&mut running, tool_tokens)?;
+            rest = &rest[last + 1..];
+        }
+        if !rest.is_empty() {
+            let tokens = memoize_slice(rest)?;
+            add_tokens(&mut breakdown.tools, tokens)?;
+            add_tokens(&mut running, tokens)?;
         }
     }
 
@@ -941,12 +1044,7 @@ fn count_anthropic_single_pass(
         }
     }
 
-    if let Some(schema) = request.response_format_schema() {
-        add_tokens(
-            &mut breakdown.response_format,
-            counter.text_tokens(&schema.to_string())?,
-        )?;
-    }
+    breakdown.response_format = count_response_format(counter, response_format, &mut warnings)?;
 
     let total = breakdown.checked_total()?;
     let cached_input_tokens = if is_cache_control(&request.cache_control) {
@@ -977,19 +1075,75 @@ fn count_anthropic_single_pass(
 }
 
 impl AnthropicMessages {
-    fn response_format_schema_ref(&self) -> Option<&Value> {
-        self.output_config
-            .as_ref()
-            .and_then(|cfg| cfg.get("format"))
-            .filter(|v| !v.is_null())
+    fn validate_tools(&self) -> Result<(), Error> {
+        // The local framing model covers only client-provided schemas.
+        // Converting server tools to ToolDefinition would discard their type
+        // and charge the same fixed overhead as a client-side function.
+        if !self.mcp_servers.is_empty()
+            || self
+                .tools
+                .iter()
+                .any(|t| t.kind.as_deref().is_some_and(|kind| kind != "custom"))
+        {
+            return Err(Error::Unsupported(
+                "Anthropic Messages supports client-defined tools only. Server tools, built-in tools and MCP servers need provider accounting".into()
+            ));
+        }
+        if self.tools.iter().any(|t| t.name.trim().is_empty()) {
+            return Err(Error::Invalid(
+                "Anthropic client tool requires a name".into(),
+            ));
+        }
+        if let Some(choice) = &self.tool_choice {
+            if choice.forced() && (self.tools.is_empty() || self.thinking_type() == Some("enabled"))
+            {
+                return Err(Error::Invalid(
+                    "forced Anthropic tool choice requires tools and is incompatible with manual thinking".into(),
+                ));
+            }
+            if let ToolChoice::Tool { name } = choice
+                && !self.tools.iter().any(|t| t.name == *name)
+            {
+                return Err(Error::Invalid(
+                    "Anthropic tool_choice names an undeclared tool".into(),
+                ));
+            }
+        }
+        Ok(())
     }
 
-    fn response_format_schema(&self) -> Option<Value> {
-        self.response_format_schema_ref().cloned()
+    fn response_format(&self) -> Result<Option<&Value>, Error> {
+        let current = self
+            .output_config
+            .as_ref()
+            .and_then(|cfg| cfg.get("format"))
+            .filter(|v| !v.is_null());
+        if current.is_some() && self.output_format.is_some() {
+            return Err(Error::Invalid(
+                "use either output_config.format or output_format in Anthropic Messages".into(),
+            ));
+        }
+        Ok(current.or(self.output_format.as_ref()))
+    }
+
+    fn thinking_type(&self) -> Option<&str> {
+        self.thinking.as_ref()?.get("type")?.as_str()
+    }
+
+    fn has_thinking_controls(&self) -> bool {
+        matches!(self.thinking_type(), Some("enabled" | "adaptive"))
+            || self
+                .output_config
+                .as_ref()
+                .and_then(|cfg| cfg.get("effort"))
+                .is_some_and(|effort| !effort.is_null())
     }
 
     /// Convert this Anthropic Messages API payload into a canonical [`Request`].
+    /// The canonical form assumes automatic tool choice. To account for
+    /// forced tool use, call [`Counter::anthropic_messages_detailed`] directly.
     pub fn to_canonical(&self) -> Result<Request, Error> {
+        self.validate_tools()?;
         if self.messages.is_empty() {
             return Err(Error::Invalid(
                 "Anthropic Messages requires at least one message".into(),
@@ -1042,12 +1196,73 @@ impl AnthropicMessages {
             system,
             messages,
             tools,
-            response_format: self.response_format_schema(),
+            response_format: self.response_format()?.cloned(),
         })
     }
 }
 
 impl Counter {
+    #[cfg(feature = "cli")]
+    fn anthropic_as_canonical(
+        &self,
+        request: &AnthropicMessages,
+        canonical: &Request,
+        capture: Option<&mut crate::request::SectionCapture>,
+    ) -> Result<RequestCount, Error> {
+        let mut count = self.count_request_with_capture(canonical, true, capture)?;
+        let mut omitted = Vec::new();
+        if request.has_thinking_controls() {
+            omitted.push("anthropic_thinking_configuration_not_counted".into());
+        }
+        if !matches!(request.tool_choice, None | Some(ToolChoice::Auto)) {
+            omitted.push("anthropic_tool_choice_not_counted".into());
+        }
+        count.include_omissions(omitted);
+        Ok(count)
+    }
+
+    #[cfg(feature = "cli")]
+    #[doc(hidden)]
+    pub fn count_anthropic_for_target(
+        &self,
+        request: &AnthropicMessages,
+    ) -> Result<RequestCount, Error> {
+        if self.model.backend == Backend::Claude {
+            return self.anthropic_messages_detailed(request);
+        }
+        self.anthropic_as_canonical(request, &request.to_canonical()?, None)
+    }
+
+    // Keep tool choice, provider-only warnings and prefix accounting while
+    // using the canonical form to attribute the sections.
+    #[cfg(feature = "cli")]
+    #[doc(hidden)]
+    pub fn profile_anthropic(
+        &self,
+        request: &AnthropicMessages,
+        prices: Option<&crate::PriceSheet>,
+    ) -> Result<crate::RequestProfile, Error> {
+        let canonical = request.to_canonical()?;
+        let mut cap = crate::request::SectionCapture::default();
+        let mut count = if self.model.backend == Backend::Claude {
+            self.anthropic_messages_detailed(request)?
+        } else {
+            self.anthropic_as_canonical(request, &canonical, Some(&mut cap))?
+        };
+        if count.cached_input_tokens.is_some() {
+            count.warnings.push(
+                "Cache markers indicate eligible input. Pricing assumes ordinary input rates because actual cache reads or writes are unknown.".into(),
+            );
+        }
+        self.profile_from_count(
+            &canonical,
+            prices,
+            count,
+            cap,
+            crate::request::templates::SystemForm::Canonical,
+        )
+    }
+
     /// Count an Anthropic Messages API payload with itemized modality & tool breakdown.
     pub fn anthropic_messages_detailed(
         &self,
@@ -1059,9 +1274,11 @@ impl Counter {
                 self.model.id
             )));
         }
-        if request.model.as_ref().is_some_and(|id| {
-            id != &self.model.id && crate::model(id).is_none_or(|m| m.id != self.model.id)
-        }) {
+        if request
+            .model
+            .as_deref()
+            .is_some_and(|id| !self.matches_model(id))
+        {
             return Err(Error::Invalid("request model differs from counter".into()));
         }
         if request.messages.is_empty() {
@@ -1069,20 +1286,31 @@ impl Counter {
                 "Anthropic Messages requires at least one message".into(),
             ));
         }
-        // Preserve exact single-user path when applicable.
-        if let [message] = request.messages.as_slice()
+        request.validate_tools()?;
+        let response_format = request.response_format()?;
+        // Preserve the calibrated single-user path when applicable.
+        let mut result = if let [message] = request.messages.as_slice()
             && message.role == "user"
             && request.system.is_none()
             && request.tools.is_empty()
-            && request.response_format_schema_ref().is_none()
+            && response_format.is_none()
             && !is_cache_control(&request.cache_control)
             && self.model.single_user
             && let Some(text) = message.content.plain()
         {
-            return crate::request::single_user_request_count(self, text, true);
+            crate::request::single_user_request_count(self, text, true)?
+        } else {
+            count_anthropic_single_pass(self, request, response_format)?
+        };
+        // Budget and effort can change the rendered prompt. Do not charge
+        // the requested output budget as input tokens.
+        if request.has_thinking_controls() {
+            result.quality = Quality::Estimate;
+            result
+                .warnings
+                .push("anthropic_thinking_configuration_not_counted".into());
         }
-
-        count_anthropic_single_pass(self, request)
+        Ok(result)
     }
 
     /// Count an Anthropic Messages API payload.

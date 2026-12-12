@@ -64,6 +64,9 @@ def main():
             for s, n in zip(rows, expected):
                 assert fast.text_tokens(s) == n
                 assert fast.text(s) == slow.text(s)
+                assert fast.text_with_special(s) == slow.count(
+                    {"op": "text_with_special", "text": s, "special": "default"}
+                )
                 assert fast.fits(s, n) == slow.fits(s, n)
                 assert fast.truncate(s, n // 2) == slow.truncate(s, n // 2)
             for client in (fast, slow):
@@ -77,6 +80,7 @@ def main():
                 rejected(ValueError, client.truncate, "abc", -1)
         for method, args in [
             (fast.text_tokens, ("x",)),
+            (fast.text_with_special, ("x",)),
             (fast.recount, ("x",)),
             (fast.fits, ("", 1)),
             (fast.truncate, ("abc", 0)),

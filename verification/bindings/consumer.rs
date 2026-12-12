@@ -1,22 +1,51 @@
 // This is compiled as a downstream crate, outside the Tocolo workspace.
-#[test]
-fn downstream_qwen_keeps_checkpoint_normalization() {
-    use tocolo::{Counter, Options, Quality};
+#![cfg(test)]
+
+use tocolo::{Counter, Options, Quality};
+
+fn check_count_and_budget(model: &str, cases: &[(&str, u64)]) {
     let path = std::path::PathBuf::from(std::env::var_os("TOCOLO_TEST_CACHE").unwrap());
     let counter = Counter::new(
-        "Qwen/Qwen3-8B",
+        model,
         Options {
             cache: Some(&path),
             exact_text: true,
         },
     )
     .unwrap();
-    // Pinned Tokenizers 0.22.2 yields [68, 147, 230, 53839] without special tokens.
+    for &(text, expected) in cases {
+        let result = counter.text(text).unwrap();
+        assert_eq!(result.quality, Quality::Exact);
+        assert_eq!(result.tokens, expected, "{model} {text:?}");
+        assert!(!counter.fits(text, expected - 1).unwrap());
+        assert!(counter.fits(text, expected).unwrap());
+        assert_eq!(counter.truncate(text, expected).unwrap(), text);
+    }
+}
+
+#[test]
+fn downstream_qwen_keeps_checkpoint_normalization() {
+    // Pinned HF tokenizers 0.22.2 and 0.23.2 without special tokens.
     // U+05C8 acquired a nonzero combining class after Unicode 16.
-    let text = "e\u{05c8}\u{0301}";
-    let result = counter.text(text).unwrap();
-    assert_eq!(result.quality, Quality::Exact);
-    assert_eq!(result.tokens, 4);
-    assert!(!counter.fits(text, 3).unwrap());
-    assert!(counter.fits(text, 4).unwrap());
+    check_count_and_budget(
+        "Qwen/Qwen3-8B",
+        &[
+            ("e\u{05c8}\u{0301}", 4), // IDs [68, 147, 230, 53839]
+            ("e\u{07fd}\u{0301}", 4), // IDs [68, 155, 121, 53839]
+            ("\u{11935}\u{11930}", 6),
+            ("e\u{301}", 1),
+        ],
+    );
+}
+
+#[test]
+fn downstream_wordpiece_keeps_bert_categories() {
+    check_count_and_budget(
+        "BAAI/bge-large-en-v1.5",
+        &[
+            ("a\u{061d}b", 1),  // [UNK]
+            ("a\u{111c9}b", 3), // a [UNK] b
+            ("\u{0378}", 1),
+        ],
+    );
 }

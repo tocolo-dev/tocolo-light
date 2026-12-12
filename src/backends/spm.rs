@@ -2,10 +2,10 @@
 //! BPE uses a heap of adjacent merges, with leftmost tie-breaking and frozen
 //! user-defined pieces. Normalization runs once before the first merge.
 use crate::Error;
-use crate::backends::SP_BYTES;
 use crate::backends::hf_bpe::{PieceSet, PieceSetBuilder};
 use crate::backends::hf_metaspace_bpe::visit_special_runs;
 use crate::backends::metaspace::{escape_spaces, replace_sp_bytes_into};
+use crate::backends::{SP_BYTES, bpe::MergeCache};
 use aho_corasick::{AhoCorasick, MatchKind};
 use sentencepiece_rs::{ModelType, PieceType, SentencePieceProcessor};
 use std::{borrow::Cow, cmp::Reverse, collections::BinaryHeap};
@@ -671,24 +671,9 @@ impl Processor {
         }
         let mut was_unknown = false;
         if self.identity_spaces {
-            let mut total = 0u64;
-            let mut err: Option<Error> = None;
-            for_each_streaming_raw_chunk(table, text, |s, e| {
-                match self.count_raw_chunk(table, &text[s..e], &mut was_unknown) {
-                    Ok(n) => {
-                        total += n;
-                        true
-                    }
-                    Err(e) => {
-                        err = Some(e);
-                        false
-                    }
-                }
-            });
-            if let Some(e) = err {
-                return Err(e);
-            }
-            return Ok(total);
+            // Share the bounded per-span cache with the normal scan.
+            // Ordinary mode passes both user-defined run masks as zero.
+            return self.count_streaming_raw_span_serial(table, text, &mut was_unknown, false);
         }
         let norm = self
             .sp
@@ -739,14 +724,14 @@ impl Processor {
                 && table.nl_isolated
                 && self.byte_fallback
                 && self.user_non_space_no_nl
-                && text.len() >= 65_536
+                && let Some(_permit) = crate::backends::split_permit(text.len())
             {
                 use rayon::prelude::*;
                 let splits = crate::backends::hf_metaspace_bpe::find_safe_metaspace_splits(
                     text,
                     &table.sp_cross_prev,
                     32_768,
-                    self.user_sp_runs == 0,
+                    true, // Keep each user-defined space run entirely on the right.
                 );
                 if splits.len() >= 3 {
                     return (0..splits.len() - 1)
@@ -862,7 +847,9 @@ impl Processor {
     }
 
     pub(crate) fn stream_space_cross_prev(&self) -> Option<&[bool; 256]> {
-        if self.is_nl_isolated() && self.user_sp_runs == 0 {
+        // Streamable user pieces containing spaces are pure ▁ runs. A cut
+        // before a run (never inside it) cannot split one of these pieces.
+        if self.is_nl_isolated() {
             self.bpe_table.as_ref().map(|t| &t.sp_cross_prev)
         } else {
             None
@@ -1250,6 +1237,7 @@ impl Processor {
                         table,
                         &text[cursor..m.start()],
                         &mut was_unknown,
+                        true,
                     )?;
                 }
                 let piece = &raw_bytes[m.start()..m.end()];
@@ -1266,8 +1254,12 @@ impl Processor {
             }
         }
         if cursor < text.len() {
-            total +=
-                self.count_streaming_raw_span_serial(table, &text[cursor..], &mut was_unknown)?;
+            total += self.count_streaming_raw_span_serial(
+                table,
+                &text[cursor..],
+                &mut was_unknown,
+                true,
+            )?;
         }
         Ok(total)
     }
@@ -1277,13 +1269,15 @@ impl Processor {
         table: &PieceTable,
         span: &str,
         was_unknown: &mut bool,
+        user_runs: bool,
     ) -> Result<u64, Error> {
         let mut total = 0u64;
         let mut err: Option<Error> = None;
+        let mut cache = MergeCache::for_len(span.len());
         visit_special_runs(
             span,
-            self.user_sp_runs,
-            self.user_nl_runs,
+            if user_runs { self.user_sp_runs } else { 0 },
+            if user_runs { self.user_nl_runs } else { 0 },
             |is_run, rs, re| {
                 if is_run {
                     *was_unknown = false;
@@ -1293,7 +1287,24 @@ impl Processor {
                     let sub = &span[rs..re];
                     let mut ok = true;
                     for_each_streaming_raw_chunk(table, sub, |s, e| {
-                        match self.count_raw_chunk(table, &sub[s..e], was_unknown) {
+                        let raw = &sub[s..e];
+                        // Unknown runs can fuse across a boundary. Only reuse
+                        // counts starting outside one and restore the end state.
+                        let result = if !*was_unknown && let Some(cache) = &mut cache {
+                            cache
+                                .try_count(raw.as_bytes(), || {
+                                    let mut unknown = false;
+                                    self.count_raw_chunk(table, raw, &mut unknown)
+                                        .map(|n| (n, unknown))
+                                })
+                                .map(|(n, unknown)| {
+                                    *was_unknown = unknown;
+                                    n
+                                })
+                        } else {
+                            self.count_raw_chunk(table, raw, was_unknown)
+                        };
+                        match result {
                             Ok(c) => {
                                 total += c;
                                 true
@@ -1861,6 +1872,7 @@ mod tests {
         let a64 = "a".repeat(64);
         let a65 = "a".repeat(65);
         let boundary = format!("{a64} {} {}", "b".repeat(65), "▁".repeat(20));
+        let repeated = "🪐\u{10ffff} ▁inside abcde abXde abcde  你好 ".repeat(150);
         let cases = [
             "",
             " ",
@@ -1872,6 +1884,8 @@ mod tests {
             a63.as_str(),
             a64.as_str(),
             a65.as_str(),
+            repeated.as_str(),
+            &"abc    xyz\n\n▁x \u{10ffff} hi \u{10ffff} hi ".repeat(100),
             boundary.as_str(),
             "👨‍👩‍👧‍👦 🇺🇸 你好世界 日本語 한국어\nline2\n\nline3   trailing   ",
             "1234567890 !@#$%^&*()_+-=[]{}|;':\",./<>?\r\n\t",
@@ -1886,6 +1900,7 @@ mod tests {
             let bytes = std::fs::read(std::path::Path::new(&cache).join(sha)).unwrap();
             let proc = Processor::load(&bytes).unwrap();
             let table = proc.bpe_table.as_ref().unwrap();
+            let sp_ref = SentencePieceProcessor::from_serialized_model(&bytes).unwrap();
             for text in cases {
                 let norm = if proc.identity_spaces {
                     escape_spaces(text, '▁')
@@ -1898,7 +1913,11 @@ mod tests {
                 let global = proc.count_large_chunk(table, &norm, &mut u2).unwrap();
                 assert_eq!(fast, global, "{repo} mismatch on {text:?}");
                 assert_eq!(u1, u2, "{repo} was_unknown mismatch on {text:?}");
-                let sp_ref = SentencePieceProcessor::from_serialized_model(&bytes).unwrap();
+                let ordinary = proc.count_ordinary(text).unwrap();
+                assert_eq!(
+                    ordinary, global,
+                    "{repo} ordinary vs global BPE on {text:?}"
+                );
                 let streamed = proc.count(text).unwrap();
                 let sp_expected = sp_ref.encode_to_ids(text).unwrap().len() as u64;
                 assert_eq!(

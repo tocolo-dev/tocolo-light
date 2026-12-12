@@ -19,6 +19,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -544,6 +545,15 @@ public:
         return detail::take_json_or_throw(tocolo_v2_check_context_sampled(
             live(), ptr, text.size(), reserved_output, provisional ? 1 : 0, options_json
         ));
+    }
+
+    // A JSON pointer in the third slot must not silently convert to true.
+    // Constrain the overload so an integer 0 still selects the boolean form.
+    template <typename T, std::enable_if_t<std::is_convertible_v<T, const char*>, int> = 0>
+    std::string check_context_sampled_json(
+        std::string_view text, uint64_t reserved_output, T options_json
+    ) const {
+        return check_context_sampled_json(text, reserved_output, false, options_json);
     }
 
     std::vector<uint64_t> text_batch(const std::vector<std::string>& texts) const {

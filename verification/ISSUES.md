@@ -68,7 +68,7 @@ For 1,024 frames at 32 kbps and 1,024 at 320 kbps, both at 48 kHz, the previous 
 
 ### V-015 · Medium documents queued behind a small thread pool
 
-Lowering the parallel threshold from 128 KiB to 64 KiB improved isolated counts but queued independent callers on a deliberately restricted two-worker pool. Eight concurrent callers took more than twice as long per request in a stress run. The affected backends now try to reserve capacity for two workers per medium document. Excess callers immediately count serially. This is a process-wide scheduling hint and separate Rayon pools can compete for it. It cannot change token boundaries. The paired benchmark includes four concurrent clients. Continue to measure deployment-specific thread limits.
+Lowering the parallel threshold from 128 KiB to 64 KiB improved isolated counts but queued independent callers on a deliberately restricted two-worker pool. Eight concurrent callers took more than twice as long per request in a stress run. The same effect appeared on larger inputs, including single-line Metaspace and SentencePiece documents. Each participating backend now tries to reserve capacity for two workers per split document, starting at 64 KiB. Excess callers immediately count serially. This is a process-wide scheduling hint and separate Rayon pools can compete for it. It cannot change token boundaries. The paired benchmark includes four concurrent clients. Continue to measure deployment-specific thread limits.
 
 ### V-016 · Short unindexed MP3s missed audible duration changes
 
@@ -154,6 +154,66 @@ The JSON `currency_cost` operation worked at runtime but lacked a TypeScript ove
 
 Rejected redirects and file creation errors now release their response bodies. Offline tests cover both paths and verify that a redirect to another host drops authorization.
 
+### V-042 · BERT normalization and greedy matching disagreed with the reference
+
+Differences in accent classification, punctuation and format characters changed token counts. In particular, U+061D inside an unknown word and U+1734 after a letter follow the Unicode categories used by the reference normalizer. The [native WordPiece tests](../src/backends/wordpiece.rs) now check the optimized lookups over all Unicode scalar values, incomplete words, long runs and added-token boundaries. An unknown suffix invalidates the whole word.
+
+### V-043 · Cache bundles and ignored directories could produce partial or misleading results
+
+Bundle export checks the digest during the copy, protects active cache entries and replaces a previous bundle only on success. Import verifies the bundle and preflights every destination. Each file is committed independently, so a later I/O failure can still leave a partially installed set. [CLI cache tests](../src/cache_cli.rs) cover preserved outputs, invalid destinations and unreadable caches. [Directory tests](../src/dir_cli.rs) cover later ignore-file precedence and malformed prices.
+
+### V-044 · A hosted tool could be charged as a client-defined function
+
+The [Messages adapter](../src/request/anthropic.rs) rejects server-managed tools and MCP connections whose hidden definitions cannot be counted locally. It discards connection details while checking for the presence of servers. [Request tests](../tests/requests.rs) and [CLI tests](../tests/cli.rs) cover direct and automatic routing.
+
+### V-045 · Two image estimates used incorrect grids
+
+A 480 × 480 image on Gemma 4 needs 258 positions with the tested defaults, up from 102. For Llama 4 a 336 × 336 image needs 147 positions, down from 288. [Independent processor captures](../tests/fixtures/contracts/image-processors.json) cover resizing, tile selection, delimiters and very thin images. See the [processor notes](../docs/multimodal.md) for hosted limitations.
+
+### V-046 · Pricing could drop units or miss the long-context rate
+
+At 272,001 billable input audio tokens some Astra aliases used half the canonical rate. A separate JSONL fallback priced 600 audio context positions as 600 billable units instead of 1,200 when only text rates were available. [Pricing tests](../tests/pricing.rs) and [batch tests](../tests/cli.rs) cover both. Projections share the same calculation and use dedicated rates whenever available. Batch totals reject overflow and the Rust cost types reject malformed integer totals during deserialization.
+
+### V-047 · Rounded UTF-8 windows could exceed the byte allowance
+
+A sample of multi-byte characters read 532 bytes with a 528-byte allowance. The [sampler](../src/estimate.rs) now limits each new draw by the remaining budget after deduplicating overlap. The [budget suite](../tests/budget.rs) includes the witness. The empirical interval limitation in V-018 still applies.
+
+### V-048 · A streaming counter could repeatedly recount a finished paragraph
+
+An old newline could take precedence over a much later safe split. The scanner now takes the rightmost usable boundary and keeps registered runs of spaces intact. [Streaming tests](../src/stream.rs) compare partial updates to full counts and verify rollback on invalid UTF-8. Unbroken inputs and engines without safe splits may still retain the full tail.
+
+### V-049 · Default embedding markers could truncate an admitted input
+
+Qwen3 text embedding processors append one end marker. The three text checkpoints now reserve one of 32,768 positions. The Qwen3-VL embedding helper truncates at 8,192 processed positions. The two raw budgets leave 20 positions for its default prompt. A [processor replay](../tests/fixtures/qwen_vl_embedding.json) checks the framing, including whitespace joins and image markers. Structured budget checks compare the processed total directly with 8,192. The [independent oracle](../scripts/verification/oracles.py) checks raw limits plus automatic markers on pinned embedding checkpoints. The browser also displays the smaller of the input and combined limits. For GPT-5, 272,001 input tokens already exceed its input cap.
+
+### V-050 · Packaging and loader defaults could depend on the build machine
+
+Packagers remap local checkout and home paths in new Rust builds. They preserve externally supplied binaries. The [installed Ruby gem](../bindings/ruby/README.md) requires a trusted library path and the checkout can use its own release build. The Rust archive includes all integration test sources and their small compile-time fixtures. Package consumers check their own installed documentation and notices.
+
+### V-052 · Gemma 4 conversation history could retain stale reasoning
+
+The pinned templates discard separate reasoning before the last user turn and hide inline thought channels in assistant text. They also trim content per part and continue a single turn across consecutive assistant messages. The [history regressions](../tests/user_message.rs) cover these rules and the extra space after an array-valued system message. A canonical request with one system text part uses scalar framing.
+
+### V-053 · Request detection could lose fields or grant an unearned cache discount
+
+The CLI now preserves provider-specific request shapes and warnings in [profile and batch mode](../tests/cli.rs). An invalid native Messages payload fails validation. A cache breakpoint marks reusable content. It does not prove a cache hit. The default quote charges the full input unless the caller supplies measured usage.
+
+### V-054 · Claude tool and schema estimates missed provider instructions
+
+The [Messages adapter](../src/request/anthropic.rs) accounts for the documented tool prompt once, including forced tool choice where specified. It reads legacy and current structured output formats and reports omitted instructions. The [replayed requests](../docs/live-verification.md#examples-from-real-recordings) still show undercounts. See V-051 before using a tool estimate for admission.
+
+### V-055 · A custom tokenizer could discard all of a nonempty input
+
+A Hugging Face splitter configured to remove delimiters can leave zero tokens. A byte-level vocabulary can also omit control bytes. [Tokenizer tests](../src/backends/hf_bpe.rs) and [budget tests](../tests/budget.rs) check these paths against full counts, including zero-token limits and custom tiktoken regexes that skip unmatched bytes. Only byte-covering pretokenizers may use maximum token width to prove overflow.
+
+### V-056 · A default template could be labeled exact after a caller changed it
+
+Chat and Responses now flag explicit template controls and reasoning settings. The [scalar checkpoint cases](../tests/user_message.rs) keep Granite and MiniCPM5 text lists separate from raw strings. Use the original adapter to retain these warnings. [Reference setup and scope](../docs/studies/user-messages.md#checkpoint-specific-verification)
+
+### V-057 · Structured embedding totals omitted automatic markers
+
+The [embedding adapter](../src/request/embedding.rs) now includes the pinned single-sequence markers and restores those positions to the processed budget. Raw limits are unchanged. [Independent replay](../docs/live-verification.md#examples-from-real-recordings) matched 20 of 22 routed observations after this change. The two remaining differences need more evidence.
+
 ## Open product issues
 
 ### V-014 · Nova v1 estimates still undercount some multilingual inputs
@@ -169,7 +229,7 @@ TOCOLO_LIBRARY="$LIB" python3 scripts/eval/score_nova.py --fetch \
 
 ### V-018 · Sampled intervals still miss some periodic and localized changes
 
-The V-017 stress corpus is deliberately adversarial and the intervals covered 88.1% of non-fallback cases. Do not use them for guaranteed admission. Keep the existing full-count escalation for strict context checks. Evaluate stratified window phase, coverage and width together on independent, naturally occurring text before changing stopping rules or advertising a coverage rate.
+The V-017 stress corpus is deliberately adversarial and the intervals covered 88.1% of non-fallback cases. Windows whose normalization loses source offsets now contribute to the same boundary allowance used for engines without spans. A localized high-density block can still fall entirely between windows. Use the hard context check for admission. Evaluate window placement, coverage, width and extra reads together before changing defaults.
 
 ### V-019 · Nova replies include unexplained tokens
 
@@ -189,10 +249,14 @@ The [AWS guide](https://docs.aws.amazon.com/nova/latest/nova2-userguide/using-mu
 
 A control run from the December 11 snapshot changed 25 unrelated existing IDs and three pricing entries. The Korean additions were compared with a control using the same upstream file, then applied without rewriting the older entries. See [model gaps and regeneration evidence](../docs/studies/model-gaps.md). Keep the metadata review gate. Before the next full refresh, move verified provider overrides into stable generator inputs and reconcile each price change with its original source.
 
+### V-051 · Published tokenizer counts and gateway accounting can diverge
+
+The [gateway comparison](../docs/live-verification.md#examples-from-real-recordings) checks archived requests and reports the signed difference. In the added sample, two hosts counted the same visible Gemma prompt differently. One Grok 4.3 input in the earlier replay included a reasoning setting and used 123 more input tokens than the generic chat estimate. Seventeen embedding routes matched their checkpoint processors after automatic markers on a single shared input. Keep these observations separate from raw-tokenizer claims. Collect diverse paired requests on the same upstream before fitting any routing-specific overhead.
+
 ## Improvements to consider
 
 - **Expand typed calls beyond operation parity.** The current matrix exercises every JSON operation. More direct wrapper tests should target optional arguments, large integer costs and concurrent disposal.
-- **Review Korean framing separately.** The [Korean study](../docs/studies/korean-tokenizers.md) covers 20 checkpoints with 19 catalog IDs. A.X default user turns and explicit KURE-v3 query and passage prefixes have replay fixtures. Verify KURE-v2 query expansion, further chat templates and model-specific media separately.
+- **Review Korean framing separately.** The [Korean study](../docs/studies/korean-tokenizers.md) covers an original 20 checkpoints and four further Kanana profiles. A.X default user turns and explicit KURE-v3 query and passage prefixes have replay fixtures. Verify KURE-v2 query expansion, further chat templates and model-specific media separately.
 - **Stage further dependency upgrades.** The compatible Cargo update on December 11 left `base64`, `imagesize` and `fancy-regex` outside the current ranges. Test these separately against malformed encodings, media dimensions and scanner parity. Keep the independently pinned Python Tokenizers oracle until a separate reference refresh is reviewed.
 - **Measure tail latency.** Compare parallel and serial throughput under sustained contention and separate application-owned thread pools. Short prompts and statistical sampling need separate baselines. Keep changes to the shared scanner conditional on exact parity across thread counts.
 

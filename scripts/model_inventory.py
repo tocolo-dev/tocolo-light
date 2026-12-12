@@ -51,7 +51,7 @@ def main() -> None:
         "# Model inventory",
         "",
         (
-            f"The catalog contains {len(models)} canonical model IDs (resolved case-insensitively and with gateway/provider prefixes). The cohort column identifies the {len(cohort)} IDs "
+            f"The catalog contains {len(models)} canonical model IDs. Exact spelling takes precedence over case-insensitive lookup. See [how to resolve a model ID](application.md#resolve-a-model-id) for checkpoint names and gateway prefixes. The cohort column identifies the {len(cohort)} IDs "
             "that used the generic estimator in 1.1.0. An external tokenizer must be installed to use its counts. "
             "The two diagnostic columns show exact matches divided by comparisons on the same 50 strings. "
             "One compares with a provider SDK or checkpoint, the other with archived hosted usage. A dash means the corresponding evidence is unavailable in this suite. "
@@ -91,6 +91,7 @@ def main() -> None:
         "sov_transcribe": "375 positions per 30 s window, one window minimum",
         "higgs_codec_frames": "Estimated output codec frames, 25/s with eight codebooks",
         "phonon_latents": "Estimated generated latent frames, 12.5/s",
+        "kanana_omni": "Estimated 16 kHz audio placeholders including delimiters",
         "nemotron_omni": "Estimated centered Parakeet placeholders at 16 kHz",
         "mimo_audio_patches": "SGLang audio patch positions at 24 kHz",
         "muse_voice_transcribe": "One acoustic token per 80 ms at 24 kHz, partial final chunk estimated",

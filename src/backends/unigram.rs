@@ -1,158 +1,123 @@
 //! Pure-Rust Hugging Face Unigram (Viterbi DP) counter for `tokenizer.json`
 //! (`BAAI/bge-m3`, `BAAI/bge-reranker-v2-m3`, `intfloat/multilingual-e5-large`).
 use crate::Error;
-use crate::backends::SP_BYTES;
 use crate::backends::hf_bpe::{AddedFlags, AddedMatcher, PieceSet, PieceSetBuilder, RawAddedToken};
 use crate::backends::hf_metaspace_bpe::{
     NormStep, RawNorm, apply_norm_steps, apply_norm_steps_tracked, parse_norm_steps,
 };
 use crate::backends::metaspace::PrependScheme;
+use crate::backends::{SP_BYTES, bpe::MergeCache};
 use serde::Deserialize;
 use std::borrow::Cow;
 
 const K_UNK_PENALTY: f64 = 10.0;
+const MAX_UNIGRAM_PIECE_BYTES: usize = 1024;
 const NONE_NODE: u32 = u32::MAX;
 const STACK_VITERBI_MAX: usize = 127;
 const VERIFIED_SINGLE_MAX_BYTES: usize = 32;
 
-/// Compact flat Structure-of-Arrays byte trie for zero-allocation common-prefix search in Viterbi DP.
-/// Splitting `(u8, u32)` edges into parallel `edge_bytes` + `edge_targets` eliminates 3 bytes
-/// of alignment padding per edge (-37.5% edge RAM) and packs 64 edge bytes per L1 cache line.
+/// Breadth-first byte trie. Children of a node are contiguous, so the
+/// matching byte's position is also its node index. Only high-fanout
+/// branches need a direct lookup table.
 struct ByteTrie {
-    /// Direct O(1) first-byte dispatch table from the root node.
-    root_children: [u32; 256],
-    /// Flattened transition bytes sorted ascending per node.
-    edge_bytes: Vec<u8>,
-    /// Parallel child node indices aligned with `edge_bytes`.
-    edge_targets: Vec<u32>,
-    /// Per-node metadata: `(edge_start, edge_len, optional_vocab_id, score)`.
+    labels: Vec<u8>,
     nodes: Vec<TrieNode>,
+    dense: Vec<[u32; 256]>,
 }
 
 #[derive(Clone, Copy)]
 struct TrieNode {
-    edge_start: u32,
-    edge_len: u16,
-    id: u32,
+    start: u32,
+    len: u16,
+    terminal: Option<bool>, // Some(true) for the unknown token.
     score: f64,
 }
 
 impl ByteTrie {
-    fn build(vocab: &[(String, f64)]) -> Result<Self, Error> {
-        // Temporary builder trie using sorted Vec edges (fast & compact for 250k pieces).
-        struct BuildNode {
-            edges: Vec<(u8, u32)>,
-            id: u32,
-            score: f64,
-        }
-        if vocab.len() >= NONE_NODE as usize {
-            return Err(Error::Artifact(
-                "Unigram vocabulary exceeds 4G piece limit".into(),
-            ));
-        }
-        let mut build = vec![BuildNode {
-            edges: Vec::new(),
-            id: NONE_NODE,
-            score: 0.0,
-        }];
-        for (id, (piece, score)) in vocab.iter().enumerate() {
-            if piece.is_empty() {
-                continue;
-            }
-            let mut cur = 0usize;
-            for &b in piece.as_bytes() {
-                let next = match build[cur].edges.binary_search_by_key(&b, |&(eb, _)| eb) {
-                    Ok(pos) => build[cur].edges[pos].1 as usize,
-                    Err(pos) => {
-                        let new_idx = u32::try_from(build.len())
-                            .ok()
-                            .filter(|&n| n < NONE_NODE)
-                            .ok_or_else(|| {
-                                Error::Artifact("Unigram trie exceeds 4G node limit".into())
-                            })?;
-                        build[cur].edges.insert(pos, (b, new_idx));
-                        build.push(BuildNode {
-                            edges: Vec::new(),
-                            id: NONE_NODE,
-                            score: 0.0,
-                        });
-                        new_idx as usize
-                    }
-                };
-                cur = next;
-            }
-            // Match `tokenizers`: last entry in vocab for the same string wins in `token_to_ids`.
-            build[cur].id = id as u32;
-            build[cur].score = *score;
-        }
-        let mut root_children = [NONE_NODE; 256];
-        for &(b, child) in &build[0].edges {
-            root_children[b as usize] = child;
-        }
-        let total_edges: usize = build
+    const DENSE: u16 = 24;
+
+    fn build(vocab: &[(String, f64)], unk_id: u32) -> Result<Self, Error> {
+        // Sorting by original index within equal strings preserves the last
+        // vocabulary entry, including whether it is the unknown token.
+        let mut sorted: Vec<_> = vocab
             .iter()
-            .fold(0usize, |acc, n| acc.saturating_add(n.edges.len()));
-        if total_edges >= NONE_NODE as usize {
-            return Err(Error::Artifact("Unigram trie exceeds 4G edge limit".into()));
-        }
-        let mut edge_bytes = Vec::with_capacity(total_edges);
-        let mut edge_targets = Vec::with_capacity(total_edges);
-        let mut nodes = Vec::with_capacity(build.len());
-        for bn in build {
-            let edge_start = edge_bytes.len() as u32;
-            let edge_len = bn.edges.len() as u16;
-            for (b, child) in bn.edges {
-                edge_bytes.push(b);
-                edge_targets.push(child);
+            .enumerate()
+            .filter(|(_, (s, _))| !s.is_empty())
+            .map(|(id, (s, _))| (s.as_bytes(), id))
+            .collect();
+        sorted.sort_unstable();
+        let mut labels = vec![0]; // root
+        let mut nodes = Vec::with_capacity(sorted.len());
+        let mut dense = Vec::new();
+        let mut queue = std::collections::VecDeque::from([(sorted.as_slice(), 0)]);
+        while let Some((mut group, depth)) = queue.pop_front() {
+            let mut terminal = None;
+            let mut score = 0.0;
+            while let Some(&(bytes, id)) = group.first() {
+                if bytes.len() != depth {
+                    break;
+                }
+                terminal = Some(id == unk_id as usize);
+                score = vocab[id].1;
+                group = &group[1..];
             }
+            let start = labels.len();
+            for children in group.chunk_by(|a, b| a.0[depth] == b.0[depth]) {
+                labels.push(children[0].0[depth]);
+                queue.push_back((children, depth + 1));
+            }
+            if labels.len() >= NONE_NODE as usize {
+                return Err(Error::Artifact("Unigram trie exceeds 4G node limit".into()));
+            }
+            let len = (labels.len() - start) as u16;
+            let start = if len >= Self::DENSE {
+                let mut table = [NONE_NODE; 256];
+                for (i, &byte) in labels[start..].iter().enumerate() {
+                    table[byte as usize] = (start + i) as u32;
+                }
+                dense.push(table);
+                dense.len() - 1
+            } else {
+                start
+            };
             nodes.push(TrieNode {
-                edge_start,
-                edge_len,
-                id: bn.id,
-                score: bn.score,
+                start: start as u32,
+                len,
+                terminal,
+                score,
             });
         }
         Ok(Self {
-            root_children,
-            edge_bytes,
-            edge_targets,
+            labels,
             nodes,
+            dense,
         })
     }
 
     #[inline(always)]
-    fn common_prefix_search(&self, bytes: &[u8], mut f: impl FnMut(usize, u32, f64)) {
-        let Some(&b0) = bytes.first() else {
-            return;
-        };
-        let first = self.root_children[b0 as usize];
-        if first == NONE_NODE {
-            return;
-        }
-        let mut cur = first as usize;
-        let first_node = self.nodes[cur];
-        if first_node.id != NONE_NODE {
-            f(1, first_node.id, first_node.score);
-        }
-        for (i, &b) in bytes.iter().enumerate().skip(1) {
-            let node = self.nodes[cur];
-            let start = node.edge_start as usize;
-            let slice = &self.edge_bytes[start..start + node.edge_len as usize];
-            let pos = if slice.len() <= 16 {
-                slice
-                    .iter()
-                    .position(|&eb| eb >= b)
-                    .filter(|&p| slice[p] == b)
+    fn common_prefix_search(&self, bytes: &[u8], mut f: impl FnMut(usize, bool, f64)) {
+        let mut node = &self.nodes[0];
+        for (i, &byte) in bytes.iter().enumerate() {
+            let start = node.start as usize;
+            let child = if node.len >= Self::DENSE {
+                let idx = self.dense[start][byte as usize];
+                if idx == NONE_NODE {
+                    break;
+                }
+                idx as usize
             } else {
-                slice.binary_search(&b).ok()
+                let labels = &self.labels[start..start + node.len as usize];
+                let Some(pos) = labels.iter().position(|&edge| edge >= byte) else {
+                    break;
+                };
+                if labels[pos] != byte {
+                    break;
+                }
+                start + pos
             };
-            let Some(pos) = pos else {
-                break;
-            };
-            cur = self.edge_targets[start + pos] as usize;
-            let next_node = self.nodes[cur];
-            if next_node.id != NONE_NODE {
-                f(i + 1, next_node.id, next_node.score);
+            node = &self.nodes[child];
+            if let Some(unknown) = node.terminal {
+                f(i + 1, unknown, node.score);
             }
         }
     }
@@ -174,7 +139,6 @@ enum UnigramPreTok {
 pub(crate) struct HfUnigram {
     trie: ByteTrie,
     verified_single: Option<PieceSet>,
-    unk_id: u32,
     unk_score: f64,
     added_raw: Option<AddedMatcher>,
     added_normalized: Option<AddedMatcher>,
@@ -197,7 +161,6 @@ impl HfUnigram {
         if parsed.model.kind.as_deref() != Some("Unigram") {
             return Ok(None);
         }
-        const MAX_UNIGRAM_PIECE_BYTES: usize = 1024;
         if parsed.model.vocab.is_empty() {
             return Err(Error::Artifact("empty Unigram vocabulary".into()));
         }
@@ -271,7 +234,7 @@ impl HfUnigram {
         let added_raw = AddedMatcher::build(&raw_entries)?;
         let added_normalized = AddedMatcher::build(&norm_entries)?;
         let unk_score = min_score - K_UNK_PENALTY;
-        let trie = ByteTrie::build(&parsed.model.vocab)?;
+        let trie = ByteTrie::build(&parsed.model.vocab, unk_id)?;
 
         let mut added_lstrip_ascii = [false; 128];
         let mut has_non_ascii_lstrip = false;
@@ -332,7 +295,6 @@ impl HfUnigram {
         let mut model = Self {
             trie,
             verified_single: None,
-            unk_id,
             unk_score,
             added_raw,
             added_normalized,
@@ -354,38 +316,17 @@ impl HfUnigram {
             }
         );
         #[cfg(feature = "parallel")]
-        let mut single_with_score: Vec<(f64, &str)> = {
-            use rayon::prelude::*;
-            parsed
-                .model
-                .vocab
-                .par_iter()
-                .filter_map(|(piece, score)| {
-                    let b = piece.as_bytes();
-                    if (2..=VERIFIED_SINGLE_MAX_BYTES).contains(&b.len())
-                        && model.viterbi_count_bytes_uncached(b) == 1
-                    {
-                        Some((*score, piece.as_str()))
-                    } else {
-                        None
-                    }
-                })
-                .collect()
-        };
+        use rayon::prelude::*;
+        #[cfg(feature = "parallel")]
+        let pieces = parsed.model.vocab.par_iter();
         #[cfg(not(feature = "parallel"))]
-        let mut single_with_score: Vec<(f64, &str)> = parsed
-            .model
-            .vocab
-            .iter()
+        let pieces = parsed.model.vocab.iter();
+        let mut single_with_score: Vec<_> = pieces
             .filter_map(|(piece, score)| {
                 let b = piece.as_bytes();
-                if (2..=VERIFIED_SINGLE_MAX_BYTES).contains(&b.len())
-                    && model.viterbi_count_bytes_uncached(b) == 1
-                {
-                    Some((*score, piece.as_str()))
-                } else {
-                    None
-                }
+                ((2..=VERIFIED_SINGLE_MAX_BYTES).contains(&b.len())
+                    && model.viterbi_count_bytes_uncached(b) == 1)
+                    .then_some((*score, piece.as_str()))
             })
             .collect();
         // Sort ascending by log-prob score so highest-probability (most frequent) pieces are
@@ -528,20 +469,38 @@ impl HfUnigram {
                 prepend,
                 split,
             } => {
-                let mut total = 0u64;
-                let mut pos = 0usize;
-                let mut first = true;
-                for part in text.split_whitespace() {
-                    let offset = if first {
-                        first = false;
-                        // Check if whitespace preceded the first token.
-                        let lead_ws = text.len() - text.trim_start().len();
-                        orig_start + lead_ws
-                    } else {
-                        pos + 1
+                let mut words = text.split_whitespace();
+                let Some(first) = words.next() else {
+                    return 0;
+                };
+                // Only the first word can receive a synthetic First prefix.
+                // All later offsets are positive and have the same behavior.
+                let lead_ws = text.len() - text.trim_start().len();
+                let mut total = self.count_metaspace_piece(
+                    first,
+                    orig_start + lead_ws,
+                    replacement,
+                    prepend,
+                    split,
+                );
+                // WhitespaceSplit already excluded spaces. Only a literal
+                // metaspace marker can still split one of these words.
+                let plain = split && replacement == '▁' && !text.contains('▁');
+                let prefix = matches!(prepend, PrependScheme::Always);
+                let mut cache = MergeCache::for_len(text.len());
+                for word in words {
+                    let count = || {
+                        if plain {
+                            self.count_unigram_raw_word(word.as_bytes(), prefix)
+                        } else {
+                            self.count_metaspace_piece(word, 1, replacement, prepend, split)
+                        }
                     };
-                    total += self.count_metaspace_piece(part, offset, replacement, prepend, split);
-                    pos = offset + part.len();
+                    total += if let Some(cache) = &mut cache {
+                        cache.count(word.as_bytes(), count)
+                    } else {
+                        count()
+                    };
                 }
                 total
             }
@@ -575,7 +534,7 @@ impl HfUnigram {
         if raw.is_empty() {
             return 0;
         }
-        if raw[0] == b' ' {
+        let rest = if let Some(rest) = raw.strip_prefix(b" ") {
             if raw.len() <= VERIFIED_SINGLE_MAX_BYTES
                 && self
                     .verified_single
@@ -584,20 +543,8 @@ impl HfUnigram {
             {
                 return 1;
             }
-            let rest = &raw[1..];
-            let total_len = 3 + rest.len();
-            if total_len <= STACK_VITERBI_MAX {
-                let mut buf = [0u8; STACK_VITERBI_MAX];
-                buf[0..3].copy_from_slice(SP_BYTES);
-                buf[3..total_len].copy_from_slice(rest);
-                return self.viterbi_count_bytes_uncached(&buf[..total_len]);
-            }
-            let mut owned = Vec::with_capacity(total_len);
-            owned.extend_from_slice(SP_BYTES);
-            owned.extend_from_slice(rest);
-            return self.viterbi_count_bytes_uncached(&owned);
-        }
-        if prepend_sp {
+            rest
+        } else if prepend_sp {
             let raw_len = 1 + raw.len();
             if raw_len <= VERIFIED_SINGLE_MAX_BYTES
                 && let Some(vs) = &self.verified_single
@@ -609,19 +556,23 @@ impl HfUnigram {
                     return 1;
                 }
             }
-            let total_len = 3 + raw.len();
-            if total_len <= STACK_VITERBI_MAX {
-                let mut buf = [0u8; STACK_VITERBI_MAX];
-                buf[0..3].copy_from_slice(SP_BYTES);
-                buf[3..total_len].copy_from_slice(raw);
-                return self.viterbi_count_bytes_uncached(&buf[..total_len]);
-            }
-            let mut owned = Vec::with_capacity(total_len);
-            owned.extend_from_slice(SP_BYTES);
-            owned.extend_from_slice(raw);
-            return self.viterbi_count_bytes_uncached(&owned);
-        }
-        self.viterbi_count_bytes(raw)
+            raw
+        } else {
+            return self.viterbi_count_bytes(raw);
+        };
+        // A real leading space and a synthetic prefix both map to one marker.
+        let total_len = SP_BYTES.len() + rest.len();
+        let mut buf = [0u8; STACK_VITERBI_MAX];
+        let mut owned;
+        let bytes = if total_len <= buf.len() {
+            &mut buf[..total_len]
+        } else {
+            owned = vec![0; total_len];
+            &mut owned[..]
+        };
+        bytes[..SP_BYTES.len()].copy_from_slice(SP_BYTES);
+        bytes[SP_BYTES.len()..].copy_from_slice(rest);
+        self.viterbi_count_bytes_uncached(bytes)
     }
 
     /// Exact Viterbi dynamic programming matching `tokenizers::models::unigram::Unigram::encode_optimized`.
@@ -648,183 +599,81 @@ impl HfUnigram {
     }
 
     fn viterbi_count_bytes_uncached(&self, bytes: &[u8]) -> u64 {
-        let size = bytes.len();
-        if size == 0 {
-            return 0;
-        }
+        // Each start can reach at most MAX_UNIGRAM_PIECE_BYTES ahead.
+        // Retain the winning path's count and final unknown flag in that
+        // window instead of storing a backpointer per byte for the whole word.
         #[derive(Clone, Copy)]
-        struct Node {
+        struct Path {
             score: f64,
-            /// `EMPTY_START` when unvisited; otherwise `(starts_at as u32) | (if is_unk { UNK_BIT } else { 0 })`.
-            starts_at_and_unk: u32,
+            tokens: u64,
         }
-        const EMPTY_START: u32 = u32::MAX;
-        const UNK_BIT: u32 = 1 << 31;
-        const START_MASK: u32 = !UNK_BIT;
-        const TINY_VITERBI_MAX: usize = 31;
-        const EMPTY_NODE: Node = Node {
-            score: 0.0,
-            starts_at_and_unk: EMPTY_START,
+        const EMPTY: Path = Path {
+            score: f64::NEG_INFINITY,
+            tokens: 0,
         };
-        if size >= START_MASK as usize {
-            return self.viterbi_count_bytes_huge(bytes);
+        // A piece consumes at least one byte, so a slice cannot use the
+        // high count bit. Keep the previous-token flag beside the count.
+        const UNKNOWN: u64 = 1 << 63;
+        const TINY: usize = 32;
+        const MASK: usize = MAX_UNIGRAM_PIECE_BYTES - 1;
+        const {
+            assert!(MAX_UNIGRAM_PIECE_BYTES.is_power_of_two() && MASK >= 4);
         }
-        let mut tiny_buf = [EMPTY_NODE; TINY_VITERBI_MAX + 1];
-        let mut stack_buf: [Node; STACK_VITERBI_MAX + 1];
-        let mut heap_buf: Vec<Node>;
-        let best: &mut [Node] = if size <= TINY_VITERBI_MAX {
-            &mut tiny_buf[..=size]
-        } else if size <= STACK_VITERBI_MAX {
-            stack_buf = [EMPTY_NODE; STACK_VITERBI_MAX + 1];
-            &mut stack_buf[..=size]
+
+        let mut small;
+        let mut medium;
+        let mut large;
+        let best: &mut [Path] = if bytes.len() < TINY {
+            small = [EMPTY; TINY];
+            &mut small
+        } else if bytes.len() <= STACK_VITERBI_MAX {
+            medium = [EMPTY; STACK_VITERBI_MAX + 1];
+            &mut medium
         } else {
-            heap_buf = vec![EMPTY_NODE; size + 1];
-            &mut heap_buf
+            large = vec![EMPTY; (bytes.len() + 1).min(MAX_UNIGRAM_PIECE_BYTES)];
+            &mut large
         };
-        let mut starts_at = 0usize;
-        while starts_at < size {
-            let base_score = best[starts_at].score;
-            let b0 = bytes[starts_at];
-            let mblen = if b0 < 0x80 {
-                1
-            } else if b0 < 0xE0 {
-                2
-            } else if b0 < 0xF0 {
-                3
-            } else {
-                4
+        best[0].score = 0.0;
+        let mut start = 0;
+        while start < bytes.len() {
+            // Consume the current slot before a maximum-length piece can
+            // reuse it. All vocabulary entries and inputs are valid UTF-8.
+            let previous = best[start & MASK];
+            if bytes.len() >= MAX_UNIGRAM_PIECE_BYTES {
+                best[start & MASK] = EMPTY;
+            }
+            let count = previous.tokens & !UNKNOWN;
+            let next_unknown = UNKNOWN | (count + u64::from(previous.tokens & UNKNOWN == 0));
+            let width = match bytes[start] {
+                0..=0x7f => 1,
+                0x80..=0xdf => 2,
+                0xe0..=0xef => 3,
+                _ => 4,
             };
-            let mut has_single = false;
-            let unk_id = self.unk_id;
+            let mut visit = |len: usize, unknown: bool, score: f64| {
+                let slot = &mut best[(start + len) & MASK];
+                let score = previous.score + score;
+                // Strict comparison keeps the first candidate on ties. Each
+                // further unknown in a run contributes no additional token.
+                if score > slot.score {
+                    *slot = Path {
+                        score,
+                        tokens: if unknown { next_unknown } else { count + 1 },
+                    };
+                }
+            };
+            let mut single = false;
             self.trie
-                .common_prefix_search(&bytes[starts_at..], |len, id, score| {
-                    let key_pos = starts_at + len;
-                    let cand = base_score + score;
-                    if !cand.is_finite() {
-                        return;
-                    }
-                    let target = &mut best[key_pos];
-                    if target.starts_at_and_unk == EMPTY_START || cand > target.score {
-                        target.score = cand;
-                        target.starts_at_and_unk =
-                            (starts_at as u32) | if id == unk_id { UNK_BIT } else { 0 };
-                    }
-                    if len == mblen {
-                        has_single = true;
-                    }
+                .common_prefix_search(&bytes[start..], |len, unknown, score| {
+                    single |= len == width;
+                    visit(len, unknown, score);
                 });
-            if !has_single {
-                let key_pos = starts_at + mblen;
-                let cand = base_score + self.unk_score;
-                let target = &mut best[key_pos];
-                if target.starts_at_and_unk == EMPTY_START
-                    || (cand.is_finite() && cand > target.score)
-                {
-                    target.score = cand;
-                    target.starts_at_and_unk = (starts_at as u32) | UNK_BIT;
-                }
+            if !single {
+                visit(width, true, self.unk_score);
             }
-            starts_at += mblen;
+            start += width;
         }
-
-        // Backtrack fusing consecutive `unk_id` nodes into a single token.
-        let mut count = 0u64;
-        let mut in_unk = false;
-        let mut ends_at = size;
-        while ends_at > 0 {
-            let node = best[ends_at];
-            if (node.starts_at_and_unk & UNK_BIT) != 0 {
-                if !in_unk {
-                    count += 1;
-                    in_unk = true;
-                }
-            } else {
-                count += 1;
-                in_unk = false;
-            }
-            ends_at = (node.starts_at_and_unk & START_MASK) as usize;
-        }
-        count
-    }
-
-    #[cold]
-    fn viterbi_count_bytes_huge(&self, bytes: &[u8]) -> u64 {
-        #[derive(Clone, Copy)]
-        struct HugeNode {
-            score: f64,
-            starts_at: usize,
-            is_unk: bool,
-        }
-        let size = bytes.len();
-        let mut best = vec![
-            HugeNode {
-                score: 0.0,
-                starts_at: usize::MAX,
-                is_unk: false,
-            };
-            size + 1
-        ];
-        let mut starts_at = 0usize;
-        while starts_at < size {
-            let base_score = best[starts_at].score;
-            let b0 = bytes[starts_at];
-            let mblen = if b0 < 0x80 {
-                1
-            } else if b0 < 0xE0 {
-                2
-            } else if b0 < 0xF0 {
-                3
-            } else {
-                4
-            };
-            let mut has_single = false;
-            let unk_id = self.unk_id;
-            self.trie
-                .common_prefix_search(&bytes[starts_at..], |len, id, score| {
-                    let key_pos = starts_at + len;
-                    let cand = base_score + score;
-                    if !cand.is_finite() {
-                        return;
-                    }
-                    let target = &mut best[key_pos];
-                    if target.starts_at == usize::MAX || cand > target.score {
-                        target.score = cand;
-                        target.starts_at = starts_at;
-                        target.is_unk = id == unk_id;
-                    }
-                    if len == mblen {
-                        has_single = true;
-                    }
-                });
-            if !has_single {
-                let key_pos = starts_at + mblen;
-                let cand = base_score + self.unk_score;
-                let target = &mut best[key_pos];
-                if target.starts_at == usize::MAX || (cand.is_finite() && cand > target.score) {
-                    target.score = cand;
-                    target.starts_at = starts_at;
-                    target.is_unk = true;
-                }
-            }
-            starts_at += mblen;
-        }
-        let mut count = 0u64;
-        let mut in_unk = false;
-        let mut ends_at = size;
-        while ends_at > 0 {
-            let node = best[ends_at];
-            if node.is_unk {
-                if !in_unk {
-                    count += 1;
-                    in_unk = true;
-                }
-            } else {
-                count += 1;
-                in_unk = false;
-            }
-            ends_at = node.starts_at;
-        }
-        count
+        best[bytes.len() & MASK].tokens & !UNKNOWN
     }
 }
 
@@ -897,6 +746,99 @@ struct RawModel {
     vocab: Vec<(String, f64)>,
 }
 
+#[cfg(test)]
+mod window_tests {
+    use super::*;
+
+    fn tokenizer(vocab: Vec<(String, f64)>) -> HfUnigram {
+        let json = serde_json::json!({
+            "model":{"type":"Unigram","unk_id":0,"vocab":vocab},
+            "pre_tokenizer":{"type":"Metaspace","prepend_scheme":"never"}
+        });
+        HfUnigram::try_load(&serde_json::to_vec(&json).unwrap())
+            .unwrap()
+            .unwrap()
+    }
+
+    #[test]
+    fn whitespace_cache_keeps_first_prefix_and_literal_markers_distinct() {
+        let mut u = tokenizer(vec![
+            ("<unk>".into(), 0.),
+            ("▁".into(), -1.),
+            ("_".into(), -1.),
+            ("word".into(), -2.),
+        ]);
+        let plain = "word word\tword\u{a0}word\u{b}🦀 ".repeat(90);
+        let markers = "  word ▁word word▁word _word word_word\n".repeat(80);
+        for prepend in [
+            PrependScheme::Always,
+            PrependScheme::First,
+            PrependScheme::Never,
+        ] {
+            for (replacement, split) in [('▁', true), ('▁', false), ('_', true)] {
+                u.pre_tok = UnigramPreTok::WhitespaceThenMetaspace {
+                    replacement,
+                    prepend,
+                    split,
+                };
+                for (start, text) in [(0, &plain), (1, &plain), (0, &markers)] {
+                    // Original word offsets determine whether First may prepend.
+                    let expected: u64 = text
+                        .split_whitespace()
+                        .map(|word| {
+                            let offset = word.as_ptr() as usize - text.as_ptr() as usize;
+                            u.count_metaspace_piece(
+                                word,
+                                start + offset,
+                                replacement,
+                                prepend,
+                                split,
+                            )
+                        })
+                        .sum();
+                    assert_eq!(u.count_pretokenized(text, start), expected);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn maximum_length_piece_can_reuse_the_current_slot() {
+        let word = "🚀".repeat(MAX_UNIGRAM_PIECE_BYTES / 4);
+        let u = tokenizer(vec![
+            ("<unk>".into(), 0.),
+            (word.clone(), -1.),
+            ("🚀".into(), -2.),
+        ]);
+        for n in [1, 2, 3, 9] {
+            let sentence = format!("é{}界", word.repeat(n));
+            assert_eq!(u.viterbi_count(&sentence), n as u64 + 2);
+        }
+        // The same ring slot will successively hold starts and continuations.
+        assert_eq!(u.viterbi_count(&"🚀☁🚀".repeat(2000)), 6000);
+        assert_eq!(u.viterbi_count(&"🪐🛸🌔".repeat(800)), 1);
+    }
+
+    #[test]
+    fn trie_handles_duplicate_terminals_and_equal_score_paths() {
+        let mut vocab = vec![
+            ("!".into(), 0.),
+            ("A".into(), -1.),
+            ("AA".into(), -2.),
+            ("B".into(), 1.),
+            ("B".into(), -10.),
+            ("BB".into(), -1.),
+        ];
+        // Exercise both dense and sparse branches.
+        vocab.extend(('a'..='z').flat_map(|ch| [(ch.to_string(), -2.), (format!("A{ch}"), -1.)]));
+        let u = tokenizer(vocab);
+        assert_eq!(u.viterbi_count("AA"), 1); // Longer match reached the tie first.
+        assert_eq!(u.viterbi_count("BB"), 1); // Last B score wins.
+        assert_eq!(u.viterbi_count("AqAzb"), 3);
+        assert_eq!(u.viterbi_count("!!?BB?!"), 3); // Unknown runs fuse.
+    }
+}
+
 #[cfg(all(test, feature = "hf-tokenizers"))]
 mod tests {
     use super::*;
@@ -914,6 +856,9 @@ mod tests {
             "<s>hello world</s> <unk> <pad>",
             "👨‍👩‍👧‍👦 🇺🇸 日本語 한국어 العربية ﬁ Ⅻ ½",
             &"a".repeat(200),
+            &"first\tword  word\r\nword\nword \u{b}word ".repeat(80),
+            &"abç이😀".repeat(975),
+            &"😀𐐷α\u{10ffff}와?xyz ▁ repeated pretokenization... ".repeat(900),
             "   leading and   multiple   spaces   trailing   ",
         ];
 

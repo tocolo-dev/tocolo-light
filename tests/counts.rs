@@ -90,6 +90,10 @@ fn catalog_integrity() {
 fn estimates_are_explicit() {
     for id in [
         "gpt-6.2-astra",
+        "gpt-6.3-astra",
+        "meta/muse-ember-1.1",
+        "meta/muse-spark-1.3",
+        "meta/muse-spark-1.3-contributor",
         "claude-opus-5-5",
         "MiniMax-M4",
         "Qwen/Qwen3-8B",
@@ -324,6 +328,7 @@ fn estimates_identify_measured_and_missing_tokenizers() {
         ("gpt-6.1-sol", "inferred:o200k_base"),
         ("gpt-6.2-sol", "inferred:o200k_base"),
         ("gpt-6.2-astra", "inferred:o200k_base"),
+        ("gpt-6.3-astra", "inferred:o200k_base"),
         ("gpt-6.2-astra-healthcare", "configured:o200k_base"),
         ("codestral-latest", "o200k_base_proxy_missing_asset"),
         ("gemini-embedding-2", "o200k_base_proxy_missing_asset"),

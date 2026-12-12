@@ -38,6 +38,12 @@ try:
 except ValueError:
     pass
 with Counter("claude-opus-5-5") as c:
+    chat = {"messages": [{"role": "user", "content": "hello"}]}
+    plain = c.chat_detailed(chat)
+    controlled = c.chat_detailed({**chat, "reasoning_effort": "high"})
+    assert controlled["warnings"] == ["chat_template_options_not_modeled"]
+    assert controlled["total"] == plain["total"]
+    assert not plain.get("warnings") and c.chat_detailed(chat) == plain
     assert c.pdf_file(fixtures / "two-pages.pdf")["pages"] == 2
     assert not hasattr(c, "pdf")
     p = {
@@ -89,6 +95,7 @@ for model in json.loads((fixtures.parents[1] / "data" / "models.json").read_byte
                 "qwen_asr_flash": 13,
                 "qwen3_asr": 13,
                 "nemotron_transcribe": 13,
+                "kanana_omni": 15,
                 "nemotron_omni": 13,
                 "sov_transcribe": 375,
                 "canary_salm": 13,
@@ -161,6 +168,22 @@ with Counter("claude-fable-5-2") as model:
     }
     assert model.user_message(text, profile)["tokens"] == 25
 
+with Counter("BAAI/bge-large-en-v1.5", cache=os.environ.get("TOCOLO_TEST_CACHE")) as embedding:
+    # At the raw limit, the request has room for both [CLS] and [SEP].
+    inputs = ["hello", " ".join(["hello"] * 510), " ".join(["hello"] * 511)]
+    requests = [
+        {"messages": [{"role": "user", "content": [{"type": "text", "text": text}]}]}
+        for text in inputs
+    ]
+    assert embedding.text_batch(inputs) == [1, 510, 511]
+    counts = embedding.count_requests_batch(requests)
+    assert [count["total"] for count in counts] == [3, 512, 513]
+    assert embedding.check_context(510)["fits"] is True
+    assert embedding.check_context(511)["fits"] is False
+    fits = [embedding.profile_request(r)["context"]["fits"] for r in requests]
+    assert fits == [True, True, False]
+    assert embedding.text_batch(inputs) == [1, 510, 511]
+
 with Counter("gemini-embedding-2") as embedding:
     png = base64.b64encode((fixtures / "square.png").read_bytes()).decode("ascii")
     content = {"content": {"parts": [
@@ -210,6 +233,9 @@ with Counter("gpt-4o") as c:
     assert c.text_batch(iter(texts)) == [c.text(t)["tokens"] for t in texts]
     assert c.text_batch([]) == []
     assert c.text_batch("" for _ in range(256)) == [0] * 256
+    for length in range(128):
+        varied = ["", "a\0b", " ö🧪" * length, "東京", ""]
+        assert c.text_batch(varied) == [c.text_tokens(row) for row in varied]
     # Validate as we iterate. The caller can recover the unread suffix on failure.
     rows = iter(["東京", None, "remaining"])
     try:
@@ -236,6 +262,21 @@ with Counter("gpt-4o") as c:
     assert len(cost_batches) == 2
     assert cost_batches[0]["cost_trillionths_usd"] == "600"
     assert cost_batches[1]["cost_trillionths_usd"] == "1000"
+
+    class DisplayAmount(int):
+        def __str__(self):
+            return "1"
+
+    limit = DisplayAmount(2**64 + 1)
+    batches = c.plan_batch_with_costs(
+        [1, 1], [limit, "1"], limit, max_items=2, max_tokens=8
+    )
+    assert [b["cost_trillionths_usd"] for b in batches] == [str(2**64 + 1), "1"]
+    try:
+        c.plan_batch_with_costs([1], [DisplayAmount(100)], 2, max_items=1, max_tokens=8)
+        raise AssertionError("accepted an over-budget item at its display price")
+    except ValueError:
+        pass
     with c.stream() as stream:
         assert stream.push("hello") == 1
         assert stream.push(" world") == 2
@@ -339,6 +380,24 @@ with Counter("gpt-4o", exact_text=True) as gpt_sym:
 
 cmp_text = compare_text(["gpt-4o", "claude-opus-5-5"], "Compare token counts across models", output_tokens=100, sort_by_cost=True)
 assert len(cmp_text) == 2 and all(row["tokens"] > 0 for row in cmp_text)
+rates = {"source": "fixture", "models": {"gpt-4o": {"input": 100, "batch_input": 30}}}
+for batch, expected in ((False, "100"), (True, "30")):
+    quote = compare_text(["gpt-4o"], "hello", prices=rates, batch_pricing=batch)
+    assert quote[0]["cost_trillionths_usd"] == expected
+
+
+class _InvalidFlag:
+    def __bool__(self):
+        raise AssertionError("a boolean option invoked user conversion code")
+
+
+for flag in ("batch_pricing", "only_fitting", "sort_by_cost", "exact_text"):
+    for bad in ("false", None, 0, 1, 2, -1, 256, float("nan"), ["false"], {"batch": False}, _InvalidFlag()):
+        try:
+            compare_text(["gpt-4o"], "hello", prices=rates, **{flag: bad})
+            raise AssertionError(f"accepted a non-boolean for {flag}")
+        except TypeError as exc:
+            assert flag in str(exc)
 cmp_req = compare_request(["gpt-4o", "claude-opus-5-5"], {"messages": [{"role": "user", "content": [{"type": "text", "text": "hi"}]}]}, only_fitting=True)
 assert len(cmp_req) == 2 and all(row["fits_context"] is True for row in cmp_req)
 with tempfile.TemporaryDirectory() as tmp_cache:
@@ -502,9 +561,12 @@ assert (
     lc_cache._artifact_download_url("custom/repo", {"url": "https://example.com/tok.json"})
     == "https://example.com/tok.json"
 )
-# BUG-47: truthy int exact_text=256 coerces to True, and closed CounterPool reports "closed pool".
-with Counter("gpt-4o", exact_text=256) as c256:
-    assert c256.text("hello")["tokens"] == 1
+# Reject before narrowing a flag to the ABI byte (256 would become zero).
+try:
+    Counter("gpt-4o", exact_text=256)
+    raise AssertionError("accepted a numeric flag")
+except TypeError as exc:
+    assert "exact_text" in str(exc)
 pool_closed = CounterPool(tempfile.gettempdir())
 pool_closed.close()
 try:
@@ -644,6 +706,11 @@ with Counter("gpt-4o", exact_text=True) as _c_audit:
     assert _near["estimate"]["tokens"] == _exact and _near["context"]["fits"] is False
     _prov = _c_audit.check_context_sampled(_doc, limits={"context_window": 110_000}, provisional=True)
     assert _prov["provisional"] is True
+    try:
+        _c_audit.check_context_sampled(_doc, limits={"context_window": 110_000}, provisional="false")
+        raise AssertionError("a string enabled provisional admission")
+    except TypeError as exc:
+        assert "provisional" in str(exc)
     assert _prov["estimate"]["exact_fallback"] is False and _prov["context"]["fits"] is True
     try:
         _c_audit.openai_responses({"input": "Continue.", "previous_response_id": "resp_123"})
@@ -729,16 +796,26 @@ with CounterPool(tempfile.gettempdir()) as _wp:
     assert len(_pcmp) == 2 and all(r["tokens"] > 0 for r in _pcmp)
 
 
-# Normalize text and flags before borrowing an active handle. User conversion
-# hooks can reenter close(), which must never be left waiting for this call.
-class _ClosingFlag:
+# User conversions must run outside a lease so a nested close() cannot deadlock.
+class _ClosingPath:
     def __init__(self, owner):
         self.owner = owner
 
-    def __bool__(self):
+    def __fspath__(self):
         assert self.owner._lease._active == 0, "conversion inside native handle lease"
         self.owner.close()
-        return True
+        return tempfile.gettempdir()
+
+
+class _ClosingLimits(dict):
+    def __init__(self, owner):
+        super().__init__(context_window=100)
+        self.owner = owner
+
+    def items(self):
+        assert self.owner._lease._active == 0, "serialized limits inside native handle lease"
+        self.owner.close()
+        return super().items()
 
 
 class _AlternateEncoding(str):
@@ -794,7 +871,7 @@ _single_owner()
 # Close may win before the native pointer arrives, or once metadata is ready.
 _early = Counter.__new__(Counter)
 try:
-    _early.__init__("gpt-4o", exact_text=_ClosingFlag(_early))
+    _early.__init__("gpt-4o", cache=_ClosingPath(_early))
     raise AssertionError("adopted a counter after close")
 except ValueError as _exc:
     assert "closed counter" in str(_exc)
@@ -807,10 +884,24 @@ for _closed in (_early, _late):
 for _action in ("open", "preload"):
     with CounterPool(tempfile.gettempdir()) as _pool:
         try:
-            getattr(_pool, _action)("gpt-4o" if _action == "open" else ["gpt-4o"], exact_text=_ClosingFlag(_pool))
-            raise AssertionError("expected closed pool")
-        except ValueError as _exc:
-            assert "closed pool" in str(_exc)
+            getattr(_pool, _action)("gpt-4o" if _action == "open" else ["gpt-4o"], exact_text=_InvalidFlag())
+            raise AssertionError("accepted a non-boolean flag")
+        except TypeError as _exc:
+            assert "exact_text" in str(_exc)
+
+def _closing_models(owner):
+    assert owner._lease._active == 0, "iterated models inside native handle lease"
+    owner.close()
+    yield "gpt-4o"
+
+
+with CounterPool(tempfile.gettempdir()) as _pool:
+    try:
+        _pool.preload(_closing_models(_pool))
+        raise AssertionError("expected closed pool")
+    except ValueError as _exc:
+        assert "closed pool" in str(_exc)
+
 
 with Counter(_AlternateEncoding("gpt-4o")) as _counter:
     _text = _AlternateEncoding("hello world")
@@ -837,7 +928,12 @@ with Counter(_AlternateEncoding("gpt-4o")) as _counter:
             except TypeError:
                 pass
     try:
-        _counter.check_context_sampled("hello", provisional=_ClosingFlag(_counter))
+        _counter.check_context_sampled("hello", provisional=_InvalidFlag())
+        raise AssertionError("accepted a non-boolean flag")
+    except TypeError as _exc:
+        assert "provisional" in str(_exc)
+    try:
+        _counter.check_context_sampled("hello", limits=_ClosingLimits(_counter))
         raise AssertionError("expected closed counter")
     except ValueError as _exc:
         assert "closed counter" in str(_exc)

@@ -1,12 +1,25 @@
 """Replay public text recordings without contacting providers."""
 
+import base64
 import gzip
 import hashlib
 import json
+from email.utils import parsedate_to_datetime
+from urllib.parse import urlsplit
 
 import yaml
 from tocolo import Counter
-from common import FIXTURES, ROOT, read, require, sha
+from common import (
+    FIXTURES,
+    ROOT,
+    check_usage_replay,
+    embedding_processor_pins,
+    outcome,
+    read,
+    require,
+    sha,
+)
+import live_router
 
 
 def replay(cache, refs):
@@ -133,6 +146,231 @@ def bedrock_text(path):
         yield model, "reply", part["text"], usage["outputTokens"]
 
 
+def request_body(recording):
+    """Check captured bytes against the ReqLLM fixture's separate JSON field."""
+    # ReqLLM's test/support/fixture.ex stores both forms. Our SHA-256 pins
+    # authenticate the fixture bytes, not the publisher's account or invoice.
+    request = recording["request"]
+    wire = base64.b64decode(request["body"]["b64"], validate=True)
+    body = json.loads(wire)
+    require(
+        request["method"].upper() == "POST"
+        and recording["response"]["status"] == 200
+        and not recording.get("streaming")
+        and not body.get("stream")
+        and body == request["canonical_json"],
+        "inconsistent recorded request",
+    )
+    return body, hashlib.sha256(wire).hexdigest()
+
+
+def wire_request(recording, endpoint):
+    body, digest = request_body(recording)
+    provider = recording["provider"]
+    require(
+        provider in ("openrouter", "zenmux")
+        and recording["request"]["url"] == f"https://{provider}.ai/api/v1/{endpoint}"
+        and recording["model_spec"] == f"{provider}:{body['model']}",
+        "inconsistent gateway route",
+    )
+    return body, digest
+
+
+def direct_input(pin, item, pool):
+    """Compare uncached native API requests, preserving provider-specific fields."""
+    request, wire = request_body(item)
+    provider, model = item["model_spec"].split(":", 1)
+    response = item["response"]
+    body = response["body"]
+    headers = response["headers"]
+    when = parsedate_to_datetime(headers["date"][0])
+    url = urlsplit(item["request"]["url"])
+    served = body.get("model") or body.get("modelVersion")
+    require(
+        provider == item["provider"]
+        and request.get("model", model) == model
+        and served == pin["served"]
+        and url.scheme == "https"
+        and "server" in headers
+        and body.get("error") is None,
+        pin["file"],
+    )
+    with pool.open(model) as counter:
+        if provider == "google":
+            endpoint = "generateContent"
+            usage = body["usageMetadata"]
+            n = usage["promptTokenCount"]
+            require(
+                url.netloc == "generativelanguage.googleapis.com"
+                and url.path == f"/v1beta/models/{model}:generateContent"
+                and body["responseId"]
+                and "server-timing" in headers
+                and not usage.get("cachedContentTokenCount")
+                and not usage.get("toolUsePromptTokenCount")
+                and usage["totalTokenCount"]
+                == n
+                + usage.get("candidatesTokenCount", 0)
+                + usage.get("thoughtsTokenCount", 0),
+                pin["file"],
+            )
+            count = counter.gemini_request_detailed(request)
+        elif provider == "anthropic":
+            endpoint = "messages"
+            usage = body["usage"]
+            n = usage["input_tokens"]
+            require(
+                url.netloc == "api.anthropic.com"
+                and url.path == "/v1/messages"
+                and "request-id" in headers
+                and body["type"] == "message"
+                and not usage.get("cache_creation_input_tokens")
+                and not usage.get("cache_read_input_tokens")
+                and not usage.get("server_tool_use"),
+                pin["file"],
+            )
+            count = counter.anthropic_messages_detailed(request)
+        else:
+            require(
+                provider == "openai"
+                and url.netloc == "api.openai.com"
+                and "x-request-id" in headers,
+                pin["file"],
+            )
+            usage = body["usage"]
+            if url.path == "/v1/embeddings":
+                endpoint = "embeddings"
+                n = usage["prompt_tokens"]
+                texts = (
+                    request["input"]
+                    if isinstance(request["input"], list)
+                    else [request["input"]]
+                )
+                require(
+                    texts
+                    and all(isinstance(text, str) for text in texts)
+                    and n == usage["total_tokens"]
+                    and len(texts) == len(body["data"])
+                    and all(
+                        row["index"] == i and row["embedding"]
+                        for i, row in enumerate(body["data"])
+                    ),
+                    pin["file"],
+                )
+                total = sum(counter.text_batch(texts))
+                quality = counter.text(texts[0])["quality"]
+                count = {"total": total, "quality": quality}
+            else:
+                endpoint = "responses"
+                n = usage["input_tokens"]
+                require(
+                    url.path == "/v1/responses"
+                    and usage["total_tokens"] == n + usage["output_tokens"]
+                    and not usage["input_tokens_details"]["cached_tokens"]
+                    and body["status"] in ("completed", "incomplete")
+                    and abs(body["created_at"] - when.timestamp()) <= 40,
+                    pin["file"],
+                )
+                count = counter.openai_responses(request)
+    require(type(n) is int and n > 0, pin["file"])
+    return {
+        "source": pin["url"],
+        "recording_sha256": pin["sha256"],
+        "wire_sha256": wire,
+        "date": when.date().isoformat(),
+        "endpoint": endpoint,
+        "provider": provider,
+        "model": model,
+        "served": served,
+        "local_quality": count["quality"],
+        "observed": n,
+        "local": count["total"],
+        "error": count["total"] - n,
+    }
+
+
+def processed_length(checkpoints, model, text, raw):
+    """Independent checkpoint diagnostic, never a provider billing correction."""
+    from tokenizers import Tokenizer
+
+    if model not in checkpoints:
+        return None
+    artifact, expected = checkpoints[model]
+    data = artifact.read_bytes()
+    require(
+        len(data) == expected["bytes"]
+        and hashlib.sha256(data).hexdigest() == expected["sha256"],
+        f"unverified embedding tokenizer for {model}",
+    )
+    engine = Tokenizer.from_str(data.decode("utf-8"))
+    engine.no_padding()
+    engine.no_truncation()
+    require(len(engine.encode(text, add_special_tokens=False).ids) == raw, model)
+    return len(engine.encode(text, add_special_tokens=True).ids)
+
+
+def router_input(pin, recording, pool, checkpoints):
+    """Score historical requests independently of current routes or prices."""
+    from tocolo import model_info
+
+    endpoint = (
+        live_router.EMBED
+        if pin["file"].endswith(("-embed_basic.json", "/embed_basic.json"))
+        else live_router.CHAT
+    )
+    request, wire_sha = wire_request(recording, endpoint)
+    require(recording["provider"] == "openrouter", pin["file"])
+    route = request["model"]
+    response = recording["response"]
+    usage = live_router.observation(
+        response["body"], route, pin.get("canonical", route), endpoint
+    )
+    require("upstream" in usage and "cost_usd" in usage, pin["file"])
+    model = pin.get("local_model") or model_info("openrouter/" + route)["id"]
+    with pool.open(model) as counter:
+        text = None
+        if endpoint == live_router.EMBED:
+            text = request["input"]
+            require(
+                isinstance(text, str) and request["encoding_format"] == "float",
+                pin["file"],
+            )
+            part = {"type": "text", "text": text}
+            local = counter.count_request(
+                {"messages": [{"role": "user", "content": [part]}]}
+            )
+        else:
+            local = counter.chat_detailed(dict(request, model=model))
+            messages = request["messages"]
+            if (
+                len(messages) == 1
+                and messages[0]["role"] == "user"
+                and not request.get("tools")
+                and not request.get("response_format")
+            ):
+                text = messages[0]["content"]
+        raw = counter.text_tokens(text) if isinstance(text, str) else None
+    date = parsedate_to_datetime(response["headers"]["date"][0])
+    return {
+        "source": pin["url"],
+        "recording_sha256": pin["sha256"],
+        "wire_sha256": wire_sha,
+        "date": date.date().isoformat(),
+        "raw": raw,
+        "processed": processed_length(checkpoints, model, text, raw)
+        if endpoint == live_router.EMBED
+        else None,
+        "route": route,
+        "endpoint": endpoint,
+        "model": model,
+        "upstream": usage["upstream"],
+        "served": usage["served"],
+        "local_quality": local["quality"],
+        "observed": usage["live_tokens"],
+        "local": local["total"],
+        "error": local["total"] - usage["live_tokens"],
+    }
+
+
 def gateway_text(path):
     recording = read(path)
     response = recording["response"]["body"]
@@ -141,7 +379,8 @@ def gateway_text(path):
         choice["finish_reason"] == "stop" and not choice["message"].get("tool_calls"),
         path.name,
     )
-    route = recording["request"]["canonical_json"]["model"]
+    request, _ = wire_request(recording, live_router.CHAT)
+    route = request["model"]
     model = {"x-ai/grok-4.3": "grok-4.3", "amazon/nova-pro-v1": "amazon.nova-pro-v1:0"}[
         route
     ]
@@ -153,6 +392,12 @@ def gateway_text(path):
     visible = usage["completion_tokens"]
     if recording["provider"] == "openrouter":
         visible -= reasoning
+        # Parse the real receipt through the same code as opt-in live
+        # validation. Preserve all request fields apart from the route alias.
+        receipt = live_router.observation(
+            response, route, route + "-20260430", live_router.CHAT
+        )
+        yield model, "routed_input", dict(request, model=model), receipt["live_tokens"]
     else:
         require(recording["provider"] == "zenmux", path.name)
     require(
@@ -163,27 +408,44 @@ def gateway_text(path):
     yield model, "reply", choice["message"]["content"], visible
 
 
+def embedding_checkpoints(cache):
+    return {
+        name: (cache / pin["sha256"], pin)
+        for name, pin in embedding_processor_pins().items()
+    }
+
+
 def replay_usage(cache, refs):
     from tocolo import CounterPool
 
     records = []
+    inputs = []
+    direct = []
+    checkpoints = embedding_checkpoints(cache)
     seen = set()
+    references = read(ROOT / "verification/references.json")
     with CounterPool(str(cache)) as pool:
-        for pin in read(ROOT / "verification/references.json"):
-            if not pin["file"].startswith("usage-"):
+        for pin in references:
+            if not pin["file"].startswith(("usage-", "router-", "direct-")):
                 continue
             path = refs / pin["file"]
             require(sha(path) == pin["sha256"], f"recording changed: {path.name}")
+            if pin["file"].startswith("direct-"):
+                direct.append(direct_input(pin, read(path), pool))
+                continue
+            if pin["file"].startswith("router-"):
+                inputs.append(router_input(pin, read(path), pool, checkpoints))
+                continue
             extract = bedrock_text if path.suffix == ".yaml" else gateway_text
             for model, kind, text, observed in extract(path):
-                key = (model, kind, text)
+                key = (model, kind, json.dumps(text, sort_keys=True))
                 require(
                     key not in seen and text,
                     f"duplicate or empty observation: {path.name}",
                 )
                 seen.add(key)
                 with pool.open(model) as c:
-                    local = c.text(text)
+                    local = c.chat(text) if kind == "routed_input" else c.text(text)
                 require(local["quality"] == "estimate", model)
                 records.append(
                     dict(
@@ -195,4 +457,6 @@ def replay_usage(cache, refs):
                         error=local["tokens"] - observed,
                     )
                 )
-    return {"records": records}
+    rows = {"records": records, "router_inputs": inputs, "direct_inputs": direct}
+    # Preserve all signed differences even if this lane is the only one run.
+    return {**rows, **outcome(lambda: check_usage_replay(rows, references))}

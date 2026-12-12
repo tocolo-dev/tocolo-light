@@ -1,12 +1,12 @@
-//! Incremental streaming token counter for live assistant output chunks (SSE deltas).
+//! Incremental counts across live output deltas.
 //!
-//! Runs in amortized `O(N)` total work on engines with proven zero-crossing flush seams
-//! (`o200k`/`cl100k`, HF ByteLevel/Metaspace BPE, WordPiece, SentencePiece BPE, Claude,
-//! HF Unigram). On long seam-free runs (e.g. Base64 or minified JSON), eager [`StreamCounter::push`]
-//! recounts the active tail on each push (`O(N²)` worst case); use [`StreamCounter::feed`] /
-//! [`StreamCounter::feed_bytes`] to buffer chunks in `O(1)` per chunk and compute exact live
-//! counts on demand when [`StreamCounter::tokens`], [`StreamCounter::snapshot`], or
-//! [`StreamCounter::finish`] is queried.
+//! With frequent safe token boundaries, each byte requires amortized constant
+//! work. On engines without safe boundaries and on unbroken text such as Base64,
+//! [`StreamCounter::push`] can recount the full prefix on each update, leading
+//! to quadratic work and linear memory. Use [`StreamCounter::feed`] or
+//! [`StreamCounter::feed_bytes`] to defer counting the active tail until
+//! [`StreamCounter::tokens`], [`StreamCounter::snapshot`] or [`StreamCounter::finish`].
+//! Results preserve the full counter's quality, including estimates.
 use crate::{CostEstimate, Count, CountUnit, Counter, Error, PriceSheet, Usage};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -407,8 +407,8 @@ impl StreamState {
     }
 }
 
-/// Tracks running token counts across incremental UTF-8 deltas without
-/// re-tokenizing the entire prefix on every chunk.
+/// Tracks running token counts across incremental UTF-8 deltas.
+/// Reuses completed segments where the tokenizer permits safe splits.
 pub struct StreamCounter<'a> {
     counter: &'a Counter,
     state: StreamState,
@@ -440,8 +440,8 @@ impl<'a> StreamCounter<'a> {
 
     /// Append a streamed UTF-8 delta lazily without recounting an un-flushed tail.
     ///
-    /// Safe seams are still flushed eagerly to keep memory bounded; call [`Self::tokens`],
-    /// [`Self::snapshot`], or [`Self::finish`] whenever you need the exact live count.
+    /// Completed segments are flushed when a safe boundary is available.
+    /// Call [`Self::tokens`], [`Self::snapshot`] or [`Self::finish`] for the live count.
     /// Avoids quadratic recounting on long unbroken runs (e.g. Base64 or minified JSON).
     pub fn feed(&mut self, delta: &str) -> Result<(), Error> {
         self.state.feed(self.counter, delta)
@@ -541,8 +541,8 @@ impl OwnedStreamCounter {
 
     /// Append a streamed UTF-8 delta lazily without recounting an un-flushed tail.
     ///
-    /// Safe seams are still flushed eagerly to keep memory bounded; call [`Self::tokens`],
-    /// [`Self::snapshot`], or [`Self::finish`] whenever you need the exact live count.
+    /// Completed segments are flushed when a safe boundary is available.
+    /// Call [`Self::tokens`], [`Self::snapshot`] or [`Self::finish`] for the live count.
     pub fn feed(&mut self, delta: &str) -> Result<(), Error> {
         self.state.feed(&self.counter, delta)
     }
@@ -628,5 +628,69 @@ impl Counter {
     #[must_use]
     pub fn stream_owned(&self) -> OwnedStreamCounter {
         OwnedStreamCounter::new(self.clone())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{Counter, Options};
+
+    fn exercise_stream(c: &Counter) {
+        let mut text = "Heading\n".to_owned() + &"a paragraph of text ".repeat(300);
+        let mut stream = c.stream();
+        stream.feed(&text).unwrap();
+        // An old newline must not hide a more recent, safe inline cut.
+        assert!(stream.state.tail.len() < 64, "{}", c.model().id);
+        assert_eq!(stream.tokens().unwrap(), c.text_tokens(&text).unwrap());
+        for i in 1..=65 {
+            let delta = format!("aB{}▁ 🙃 한글 <|im_start|> ab", " ".repeat(i));
+            text.push_str(&delta);
+            let expected = c.text(&text).unwrap();
+            assert_eq!(stream.push(&delta).unwrap(), expected.tokens);
+            assert_eq!(c.recount(&text).unwrap(), expected);
+        }
+        assert_eq!(
+            stream.finish().unwrap().tokens,
+            c.text_tokens(&text).unwrap()
+        );
+    }
+
+    #[cfg(feature = "bundled-openai")]
+    #[test]
+    fn flush_keeps_only_the_active_paragraph_tail() {
+        let c = Counter::new("gpt-4o", Options::default()).unwrap();
+        exercise_stream(&c);
+        let mut stream = c.stream_owned();
+        stream.feed_bytes(&[0xf0, 0x9f]).unwrap();
+        // A valid completion followed by an invalid byte rejects the entire delta.
+        assert!(stream.push_bytes(&[0x99, 0x82, 0xff]).is_err());
+        assert_eq!((stream.total_bytes(), stream.chunk_count()), (2, 1));
+        assert_eq!(
+            stream.push_bytes(&[0x99, 0x82]).unwrap(),
+            c.text_tokens("🙂").unwrap()
+        );
+    }
+
+    #[test]
+    #[ignore = "requires pinned tokenizer assets"]
+    fn flush_preserves_added_space_runs_and_control_tokens() {
+        let cache = std::env::var("TOCOLO_TEST_CACHE").unwrap();
+        let options = Options {
+            cache: Some(std::path::Path::new(&cache)),
+            ..Options::default()
+        };
+        for model in [
+            "Qwen/Qwen3-0.6B",
+            "Amazon-FMR/Ergo",
+            "google/gemma-4-12B-it",
+            #[cfg(feature = "portable-spm")]
+            "gemini-2.5-pro",
+            #[cfg(feature = "portable-spm")]
+            "gemini-4-neon",
+            #[cfg(feature = "portable-spm")]
+            "gemini-4-argon",
+        ] {
+            exercise_stream(&Counter::new(model, options).unwrap());
+        }
     }
 }

@@ -381,6 +381,13 @@ fn readme_quickstarts_and_i18n_parity() {
     let coverage = include_str!("../docs/coverage.md");
     let all_models = tocolo::models();
     let all_artifacts = tocolo::artifacts();
+    let files = all_artifacts
+        .values()
+        .map(|a| a.sha256.as_str())
+        .collect::<std::collections::BTreeSet<_>>()
+        .len();
+    let embeddings = all_models.iter().filter(|m| m.task == "embedding").count();
+    let single_user = all_models.iter().filter(|m| m.single_user).count();
     let backend_count = |backend| all_models.iter().filter(|m| m.backend == backend).count();
     let vision_count = all_models.iter().filter(|m| m.vision.is_some()).count();
     let audio_count = all_models.iter().filter(|m| m.audio.is_some()).count();
@@ -398,6 +405,9 @@ fn readme_quickstarts_and_i18n_parity() {
     for expected in [
         format!("**{} identifiers**", all_models.len()),
         format!("**{} pinned artifacts**", all_artifacts.len()),
+        format!("{files} distinct files"),
+        format!("**{embeddings}** entries are embedding models"),
+        format!("{single_user} identifiers support a complete single-user request"),
         format!("| Bundled OpenAI encoding | {bundled} |"),
         format!("| Pinned model tokenizer | {provisioned} |"),
         format!(
@@ -426,6 +436,17 @@ fn readme_quickstarts_and_i18n_parity() {
         assert!(
             coverage.contains(&expected),
             "docs/coverage.md drifted from live catalog stat: missing `{expected}`"
+        );
+    }
+    let architecture = include_str!("../docs/architecture.md");
+    for expected in [
+        format!("**{} model IDs**", all_models.len()),
+        format!("**{} pinned artifacts**", all_artifacts.len()),
+        format!("{files} distinct SHA-256 digests"),
+    ] {
+        assert!(
+            architecture.contains(&expected),
+            "docs/architecture.md missing `{expected}`"
         );
     }
 }
@@ -913,4 +934,38 @@ fn manifest_per_digest_native_loader_gate() {
         missing.len(),
         failures.join("\n")
     );
+}
+
+#[cfg(feature = "parallel")]
+#[test]
+fn batches_preserve_order_across_worker_counts_and_skewed_sizes() {
+    let counter = Counter::new("gpt-4o", Options::default()).unwrap();
+    let texts: Vec<String> = (0..1025)
+        .map(|i| match i % 7 {
+            0 => String::new(),
+            1 => format!("문서 {i} 👩🏽‍💻"),
+            2 => "a\0b".to_owned(),
+            _ => "one two ".repeat(i % 41),
+        })
+        .collect();
+    let expected: Vec<_> = texts
+        .iter()
+        .map(|s| counter.text_tokens(s).unwrap())
+        .collect();
+    for threads in [1, 2, 5] {
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .build()
+            .unwrap();
+        for size in [0, 1, 63, 64, 65, 125, 256, 1025] {
+            let counts = pool.install(|| counter.text_batch(&texts[..size])).unwrap();
+            assert_eq!(counts, &expected[..size]);
+        }
+        let long = "bonjour café ".repeat(16_384);
+        let mixed = ["", &long, "word"];
+        assert_eq!(
+            pool.install(|| counter.text_batch(&mixed)).unwrap(),
+            [0, counter.text_tokens(&long).unwrap(), 1]
+        );
+    }
 }

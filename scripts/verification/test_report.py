@@ -3,7 +3,8 @@
 import unittest
 from unittest.mock import patch
 
-from common import BUDGET_MODELS, BUNDLED_MODELS
+from common import BUDGET_MODELS, BUNDLED_MODELS, check_usage_replay, outcome
+from run import findings
 from report import LANES, MUTATIONS, PROCESSOR_CHECKS, PROOF, check_release, release
 
 
@@ -33,7 +34,12 @@ class ReleaseCheck(unittest.TestCase):
                     }
                 },
                 "bundled": {
-                    k: {"status": "passed", "counts": 1, "span_lists": 1}
+                    k: {
+                        "status": "passed",
+                        "counts": 1,
+                        "span_lists": 1,
+                        "special_policy_cases": 1,
+                    }
                     for k in BUNDLED_MODELS
                 },
                 "pins": {"origin": {}},
@@ -55,11 +61,51 @@ class ReleaseCheck(unittest.TestCase):
             "declared_routes": 1,
             "source_holdout": {"records": [{}]},
             "usage_recordings": {
+                "direct_inputs": [
+                    {
+                        "recording_sha256": endpoint,
+                        "wire_sha256": endpoint,
+                        "endpoint": endpoint,
+                        "error": 0,
+                        "observed": 4,
+                        "local": 4,
+                        "local_quality": "exact"
+                        if endpoint == "embeddings"
+                        else "estimate",
+                    }
+                    for endpoint in (
+                        "embeddings",
+                        "generateContent",
+                        "messages",
+                        "responses",
+                    )
+                ],
+                "router_inputs": [
+                    {
+                        "recording_sha256": digest,
+                        "wire_sha256": digest,
+                        "endpoint": endpoint,
+                        "error": -2,
+                        "observed": 4,
+                        "local": 2,
+                        "model": "BAAI/bge-m3"
+                        if endpoint == "embeddings"
+                        else "gpt-4o",
+                        "raw": 0,
+                        "processed": 2 if endpoint == "embeddings" else None,
+                    }
+                    for digest, endpoint in (
+                        ("a", "embeddings"),
+                        ("b", "chat/completions"),
+                    )
+                ],
                 "records": (
                     [{"model": "amazon.nova-lite-v1:0", "kind": "single_input"}] * 4
                     + [{"model": "amazon.nova-lite-v1:0", "kind": "reply"}] * 4
                     + [{"model": "grok-4.3", "kind": "reply"}] * 2
-                )
+                    + [{"model": "grok-4.3", "kind": "routed_input"}]
+                    + [{"model": "amazon.nova-pro-v1:0", "kind": "routed_input"}]
+                ),
             },
         }
         self.data["rust"] = {
@@ -131,6 +177,17 @@ class ReleaseCheck(unittest.TestCase):
                 side_effect=lambda path: (
                     [{"id": "model"}]
                     if path.name == "models.json"
+                    else [{"file": "router-" + k, "sha256": k} for k in ("a", "b")]
+                    + [
+                        {"file": "direct-" + k, "sha256": k}
+                        for k in (
+                            "embeddings",
+                            "generateContent",
+                            "messages",
+                            "responses",
+                        )
+                    ]
+                    if path.name == "references.json"
                     else {"origin": {"sha256": "hash"}}
                 ),
             )
@@ -141,6 +198,68 @@ class ReleaseCheck(unittest.TestCase):
 
     def test_complete(self):
         self.check()
+
+    def test_incomplete_or_inconsistent_router_replay(self):
+        routes = self.data["closed"]["results"]["usage_recordings"]["router_inputs"]
+        for field in ("error", "wire_sha256", "recording_sha256"):
+            with (
+                self.subTest(field=field),
+                patch.dict(routes[0], {field: 0 if field == "error" else "b"}),
+                self.assertRaisesRegex(AssertionError, "OpenRouter request replay"),
+            ):
+                self.check()
+        routes.pop()
+        with self.assertRaisesRegex(AssertionError, "OpenRouter request replay"):
+            self.check()
+
+    def test_local_embedding_processor_must_match_even_if_host_differs(self):
+        row = self.data["closed"]["results"]["usage_recordings"]["router_inputs"][0]
+        self.assertNotEqual(row["processed"], row["observed"])
+        self.check()
+        for changed in (
+            {"local": 1, "error": -3},
+            {"processed": None},
+            {"raw": 1},
+            {"model": "unknown"},
+        ):
+            with (
+                patch.dict(row, changed),
+                self.assertRaisesRegex(AssertionError, "embedding processor replay"),
+            ):
+                self.check()
+
+    def test_direct_api_replay_requires_each_pin_and_exact_embedding_totals(self):
+        rows = self.data["closed"]["results"]["usage_recordings"]["direct_inputs"]
+        for changes in ({"local_quality": "estimate"}, {"local": 3, "error": -1}):
+            with (
+                patch.dict(rows[0], changes),
+                self.assertRaisesRegex(AssertionError, "embedding receipt regression"),
+            ):
+                self.check()
+        rows.pop()
+        with self.assertRaisesRegex(AssertionError, "direct request replay"):
+            self.check()
+
+    def test_embedding_regression_also_fails_the_standalone_closed_lane(self):
+        from report import ROOT, read
+
+        recordings = read(ROOT / "verification/references.json")
+        rows = self.data["closed"]["results"]["usage_recordings"]
+
+        def problems():
+            return list(findings(outcome(lambda: check_usage_replay(rows, recordings))))
+
+        self.assertEqual(problems(), [])
+        for changes in (
+            {"local_quality": "estimate"},
+            {"local": 3, "error": -1},
+            {"local": 4.0},
+        ):
+            with (
+                self.subTest(changes=changes),
+                patch.dict(rows["direct_inputs"][0], changes),
+            ):
+                self.assertEqual(problems()[0]["status"], "failed")
 
     def test_missing_grok_recording(self):
         self.data["closed"]["results"]["usage_recordings"]["records"].pop()
@@ -159,6 +278,11 @@ class ReleaseCheck(unittest.TestCase):
         for section, key, message in [
             (inv["identifiers"]["model"], "operations", "missing operations"),
             (inv["bundled"], BUNDLED_MODELS[0], "missing bundled spans"),
+            (
+                inv["bundled"][BUNDLED_MODELS[0]],
+                "special_policy_cases",
+                "missing special-token checks",
+            ),
             (inv["budgets"], "model", "missing budget comparisons"),
             (inv["budgets"]["model"], "recount_cases", "missing budget comparisons"),
         ]:

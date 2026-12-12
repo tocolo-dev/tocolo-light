@@ -1,7 +1,7 @@
 //! Explicit, offline, user-overridable pricing for disjoint usage categories.
 //! Rates are integer microdollars per million tokens. Amounts are returned
 //! in trillionths of a dollar so sub-microdollar line items retain exact precision.
-use crate::{Counter, Error};
+use crate::{CompareOptions, Counter, Error};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -145,16 +145,41 @@ pub struct CostEstimate {
     /// Per-category cost in exact trillionths of a dollar (decimal strings preserve precision across JS/native).
     pub trillionths_usd: BTreeMap<Cow<'static, str>, String>,
     /// Total cost in exact integer trillionths of a dollar.
+    #[serde(deserialize_with = "read_trillionths")]
     pub total_trillionths_usd: String,
     /// Total cost formatted as a 12-decimal USD string.
     pub total_usd: String,
 }
 
+fn parse_trillionths(value: &str) -> Option<u128> {
+    if value.starts_with('+') {
+        None
+    } else {
+        value.parse().ok()
+    }
+}
+
+fn read_trillionths<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
+    let value = String::deserialize(deserializer)?;
+    parse_trillionths(&value).ok_or_else(|| {
+        serde::de::Error::custom("expected an unsigned integer total in trillionths")
+    })?;
+    Ok(value)
+}
+
 impl CostEstimate {
-    /// Total cost as an exact integer count of trillionths of a US dollar (`10^-12` USD).
+    /// Integer total in trillionths of a US dollar. Library and deserialized
+    /// totals are valid. For compatibility, a manually edited invalid field
+    /// returns zero. Use [`Self::checked_total_trillionths`] to detect that case.
     #[must_use]
     pub fn total_trillionths(&self) -> u128 {
-        self.total_trillionths_usd.parse().unwrap_or(0)
+        self.checked_total_trillionths().unwrap_or(0)
+    }
+
+    /// Read the integer total, returning `None` for malformed or overflowing values.
+    #[must_use]
+    pub fn checked_total_trillionths(&self) -> Option<u128> {
+        parse_trillionths(&self.total_trillionths_usd)
     }
 }
 
@@ -230,6 +255,7 @@ pub struct CurrencyCost {
     /// Per-category amount in trillionths of a currency unit.
     pub trillionths: BTreeMap<Cow<'static, str>, String>,
     /// Sum of the category amounts, in trillionths.
+    #[serde(deserialize_with = "read_trillionths")]
     pub total_trillionths: String,
     /// Decimal total with 12 fractional digits.
     pub total: String,
@@ -263,7 +289,7 @@ impl CurrencyPricing {
                 "currency must be three uppercase ASCII letters".into(),
             ));
         }
-        let Amounts { tier, items, total } = sheet.calculate(id, usage, exchange)?;
+        let Amounts { tier, items, total } = sheet.calculate(id, usage, exchange, false)?;
         Ok(CurrencyCost {
             currency: currency.clone(),
             source: sheet.source.clone(),
@@ -373,7 +399,17 @@ impl PriceSheet {
 
     /// Compute an exact [`CostEstimate`] for `id` and `usage`.
     pub fn estimate(&self, id: &str, usage: &Usage) -> Result<CostEstimate, Error> {
-        let Amounts { tier, items, total } = self.calculate(id, usage, None)?;
+        self.estimate_usd(id, usage, false)
+    }
+
+    fn estimate_usd(
+        &self,
+        id: &str,
+        usage: &Usage,
+        allow_input_fallback: bool,
+    ) -> Result<CostEstimate, Error> {
+        let Amounts { tier, items, total } =
+            self.calculate(id, usage, None, allow_input_fallback)?;
         Ok(CostEstimate {
             source: self.source.clone(),
             tier,
@@ -388,6 +424,7 @@ impl PriceSheet {
         id: &str,
         usage: &Usage,
         exchange: Option<&ExchangeRate>,
+        allow_input_fallback: bool,
     ) -> Result<Amounts, Error> {
         let r = if let Some(rates) = self.models.get(id) {
             rates
@@ -522,18 +559,43 @@ impl PriceSheet {
         );
         // Standard Astra audio usage already includes the billing multiplier.
         // Its billable tokens share the ordinary input tier.
-        let effective_input_audio =
-            if id == "gpt-6.3-astra" && r.input_audio.is_some() && r.input_audio == r.input {
-                effective_input
-            } else {
-                resolve_rate(r.input_audio, None, None)
-            };
+        // A tariff can be keyed by the provider's ID or a routing alias.
+        // Resolve identity only for audio that could share the text rate.
+        let effective_input_audio = if usage.input_audio != 0
+            && r.input_audio.is_some()
+            && r.input_audio == r.input
+            && crate::model(id).is_some_and(|m| m.id == "gpt-6.3-astra")
+        {
+            effective_input
+        } else {
+            resolve_rate(r.input_audio, None, None)
+        };
         let effective_output_audio = resolve_rate(r.output_audio, None, None);
         let effective_reasoning = resolve_rate(
             r.reasoning,
             active_tier.as_ref().and_then(|t| t.reasoning),
             None,
         );
+
+        // A comparison or JSONL projection may lack dedicated rates. Fold
+        // only the unpriced categories after selecting the tier, before rounding.
+        let mut usage = *usage;
+        if allow_input_fallback {
+            for (units, rate) in [
+                (&mut usage.cache_read, effective_cache_read),
+                (&mut usage.input_audio, effective_input_audio),
+            ] {
+                if rate.is_none() {
+                    usage.input =
+                        usage
+                            .input
+                            .checked_add(std::mem::take(units))
+                            .ok_or_else(|| {
+                                Error::Invalid("combined billable input exceeds u64".into())
+                            })?;
+                }
+            }
+        }
 
         let mut items = BTreeMap::new();
         let mut total = 0u128;
@@ -629,5 +691,35 @@ impl Counter {
         sheet
             .unwrap_or_else(|| PriceSheet::bundled())
             .estimate(&self.model.id, usage)
+    }
+}
+
+impl CompareOptions<'_> {
+    /// Project the cost of a counted input with the same rules as [`crate::compare_request`].
+    /// Both arguments are context counts. Audio is included in the total and
+    /// converted to billable units here. Cache reads apply to non-audio input.
+    /// Unpriced audio and cache reads use the ordinary input rate. For strict
+    /// pricing of disjoint billable usage, use [`Counter::estimate_cost`].
+    pub fn estimate_cost(
+        &self,
+        counter: &Counter,
+        total_tokens: u64,
+        audio_tokens: u64,
+    ) -> Result<CostEstimate, Error> {
+        let non_audio = total_tokens
+            .checked_sub(audio_tokens)
+            .ok_or_else(|| Error::Invalid("audio tokens exceed total input".into()))?;
+        let cache_read = non_audio.min(self.cache_read_tokens);
+        let usage = Usage {
+            input: non_audio - cache_read,
+            cache_read,
+            input_audio: counter.billable_audio_input(audio_tokens)?,
+            output: self.output_tokens,
+            batch: self.batch_pricing,
+            ..Default::default()
+        };
+        self.price_sheet
+            .unwrap_or_else(|| PriceSheet::bundled())
+            .estimate_usd(&counter.model.id, &usage, true)
     }
 }

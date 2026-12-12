@@ -19,6 +19,20 @@ GPT-6 Astra, Sol and Luna, GPT-6.1 Sol and Terra, and GPT-6.2 Sol and Astra use 
 
 A prepared counter works offline. Models with external tokenizers use the same file for text and user messages. The result identifies the measured protocol or the pinned template digest and tokenizer method. Published Qwen and Ergo checkpoint IDs return exact quality for their pinned templates. Hosted routes return estimates, including routes reached through a checkpoint family mapping.
 
+## Checkpoint-specific verification
+
+The default single-user templates for K-EXAONE 2.0, Kanana 2 Instruct and O, Nanbeige 4.3, MiniCPM5, Granite 4.2, Molmo3, Shieldstral 1.0, Nemotron 3.5 Bolt and Step 5 Preview cover one user **string**. The [regression cases](../../tests/user_message.rs) use the exact checkpoint IDs. Tools, history and multipart turns remain estimates. [Kanana 2 O](../multimodal.md#kanana-2-o) accounts for its image and audio markers in a single multipart turn. A one-item list is also an estimate on Granite and MiniCPM5 because their templates process lists differently from strings. The adapter reports `chat_template_content_shape_unverified` in those cases.
+
+These totals apply to the published default rendering with the generation prompt. For example, the default Nemotron Bolt prompt for `Hello` takes 10 tokens. Setting `conversational_mode=true` takes 37. If a host applies custom template settings, compare against its rendered prompt or observed usage before relying on these totals.
+
+To compare a particular template, provision its tokenizer and run the verifier with a native library built with `--features ffi`. Repeat `--checkpoint` for more templates. This mode runs 131 common and edge inputs per checkpoint plus the tokenizer’s added-token literals. It skips hosted diagnostics. The December replay used Transformers 5.23.0, Jinja2 3.1.6 and tokenizers 0.23.3.
+
+```sh
+python3 scripts/fetch_tokenizer.py ibm-granite/granite-4.2-3b --cache ./tokenizers
+python3 scripts/eval/verify_user_messages.py --checkpoint ibm-granite/granite-4.2-3b \
+  --cache ./tokenizers --sources ./sources --fetch --output ./granite-check.json
+```
+
 ## Independent absolute request counts
 
 Cloudflare publishes two identical, text-only user inputs across each of three Qwen routes. The table shows reported input usage and the corresponding local result. Each pair is ordered by the thermodynamics question followed by the recursion question. [Qwen 3.7 Max examples](https://developers.cloudflare.com/ai/models/alibaba/qwen3.7-max/) · [Qwen 3.7 Plus examples](https://developers.cloudflare.com/ai/models/alibaba/qwen3.7-plus/) · [Qwen 3.8 Max examples](https://developers.cloudflare.com/ai/models/alibaba/qwen3.8-max/)

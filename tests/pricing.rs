@@ -1012,6 +1012,60 @@ fn with_model_overrides_aliases_without_overwriting_dated_snapshots() {
 }
 
 #[test]
+fn astra_audio_rates_follow_canonical_id_across_tier_and_currency_boundaries() {
+    use tocolo::{CurrencyPricing, Rates};
+    let sheet = PriceSheet::bundled();
+    let aliases = [
+        "openai/gpt-6.3-astra",
+        "openrouter/openai/gpt-6.3-astra",
+        "GPT-6.3-ASTRA",
+    ];
+    for (billable, tier, rate) in [
+        (272_000, "standard", 8_000_000_u128),
+        (272_001, "long_context", 16_000_000),
+    ] {
+        let usage = Usage {
+            input_audio: billable,
+            ..Default::default()
+        };
+        let direct = sheet.estimate("gpt-6.3-astra", &usage).unwrap();
+        assert_eq!(direct.tier, tier);
+        assert_eq!(direct.total_trillionths(), u128::from(billable) * rate);
+        for id in aliases {
+            assert_eq!(sheet.estimate(id, &usage).unwrap(), direct, "{id}");
+        }
+    }
+
+    // Directly keyed local overrides still need the model's billing semantics.
+    // A distinct audio rate, however, must never inherit the standard text rate.
+    for (audio, total) in [(5, "20"), (7, "14")] {
+        let pricing = CurrencyPricing::Local {
+            currency: "KRW".into(),
+            prices: PriceSheet::empty("example").with_model(
+                aliases[0],
+                Rates {
+                    input: Some(5),
+                    input_audio: Some(audio),
+                    long_context_threshold: Some(1),
+                    long_input: Some(10),
+                    ..Default::default()
+                },
+            ),
+        };
+        let usage = Usage {
+            input_audio: 2,
+            ..Default::default()
+        };
+        for id in [aliases[0], "gpt-6.3-astra"] {
+            assert_eq!(
+                pricing.estimate(id, &usage).unwrap().total_trillionths,
+                total
+            );
+        }
+    }
+}
+
+#[test]
 fn local_currency_tariff_keeps_tiers_and_does_not_fall_back_to_usd() {
     use tocolo::CurrencyPricing;
     let local: CurrencyPricing = serde_json::from_str(
@@ -1151,4 +1205,122 @@ fn currency_requests_require_a_source_and_explicit_units() {
     ] {
         assert!(serde_json::from_str::<CurrencyPricing>(json).is_err());
     }
+}
+
+#[test]
+fn serialized_totals_must_be_unsigned_and_fit_in_u128() {
+    use tocolo::{CostEstimate, CurrencyCost, CurrencyPricing};
+    let prices = PriceSheet::empty("sample").with_model(
+        "m",
+        tocolo::Rates {
+            input: Some(u64::MAX),
+            ..Default::default()
+        },
+    );
+    let usage = Usage {
+        input: u64::MAX,
+        ..Default::default()
+    };
+    let mut cost = prices.estimate("m", &usage).unwrap();
+    let local = CurrencyPricing::Local {
+        currency: "KRW".into(),
+        prices,
+    }
+    .estimate("m", &usage)
+    .unwrap();
+    let expected = u128::from(u64::MAX).pow(2);
+    assert_eq!(cost.checked_total_trillionths(), Some(expected));
+    let mut usd_json = serde_json::to_value(&cost).unwrap();
+    let mut local_json = serde_json::to_value(&local).unwrap();
+    assert_eq!(
+        serde_json::from_value::<CostEstimate>(usd_json.clone()).unwrap(),
+        cost
+    );
+    assert_eq!(
+        serde_json::from_value::<CurrencyCost>(local_json.clone()).unwrap(),
+        local
+    );
+    for bad in [
+        "",
+        "1.0",
+        "+1",
+        "-1",
+        "42 ",
+        "1e10",
+        "340282366920938463463374607431768211456",
+    ] {
+        cost.total_trillionths_usd = bad.into();
+        assert_eq!(cost.checked_total_trillionths(), None);
+        usd_json["total_trillionths_usd"] = bad.into();
+        local_json["total_trillionths"] = bad.into();
+        assert!(serde_json::from_value::<CostEstimate>(usd_json.clone()).is_err());
+        assert!(serde_json::from_value::<CurrencyCost>(local_json.clone()).is_err());
+    }
+}
+
+#[test]
+fn projected_cost_folds_only_missing_input_rates_before_rounding() {
+    use tocolo::{CompareOptions, Rates};
+    let c = Counter::new("gpt-6.3-astra", Options::default()).unwrap();
+    let prices = PriceSheet::empty("sample").with_model(
+        "gpt-6.3-astra",
+        Rates {
+            input: Some(1),
+            batch_discount_bps: Some(5000),
+            cache_read: Some(8),
+            ..Default::default()
+        },
+    );
+    let options = CompareOptions {
+        price_sheet: Some(&prices),
+        batch_pricing: true,
+        cache_read_tokens: 1,
+        ..Default::default()
+    };
+    let projected = options.estimate_cost(&c, 3, 1).unwrap();
+    assert_eq!(projected.trillionths_usd["cache_read"], "4");
+    assert_eq!(projected.trillionths_usd["input"], "1");
+    assert_eq!(projected.total_trillionths(), 5);
+    assert!(options.estimate_cost(&c, 3, 4).is_err());
+    assert!(options.estimate_cost(&c, u64::MAX, u64::MAX).is_err());
+    assert!(
+        c.estimate_cost(
+            &Usage {
+                input_audio: 2,
+                ..Default::default()
+            },
+            Some(&prices)
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn muse_rates_stay_separate_from_free_and_earlier_routes() {
+    let sheet = PriceSheet::bundled();
+    for (id, input, output, cached) in [
+        ("meta/muse-ember-1.1", 70_000, 350_000, 2_000),
+        ("meta/muse-spark-1.3", 1_250_000, 4_250_000, 150_000),
+        ("meta/muse-spark-1.3-contributor", 100_000, 200_000, 2_000),
+    ] {
+        let rate = &sheet.models[id];
+        assert_eq!(rate.input, Some(input));
+        assert_eq!(rate.output, Some(output));
+        assert_eq!(rate.cache_read, Some(cached));
+        assert_eq!(rate.long_context_threshold, None);
+        let model = tocolo::model(&format!("openrouter/{id}")).unwrap();
+        assert_eq!(model.id, id);
+        let limits = model.limits.unwrap();
+        assert_eq!(limits.context_window, Some(1_048_576));
+        assert_eq!(model.single_user, id == "meta/muse-ember-1.1");
+    }
+    assert_eq!(
+        sheet.models["meta/muse-ember"].long_context_threshold,
+        Some(200_000)
+    );
+    assert!(
+        sheet
+            .estimate("meta/muse-ember-1.1:free", &Usage::default())
+            .is_err()
+    );
 }

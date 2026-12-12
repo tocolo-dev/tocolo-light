@@ -1,75 +1,69 @@
-# Benchmark archive
+# Choosing a token counter
 
-These figures describe an earlier checkout. The comparison charts used Hugging Face `tokenizers` 0.22. The current optional Rust reference uses 0.23.2. The original commit and raw timing samples are unavailable here, so use the charts to understand the workloads. For a release decision, run both revisions on the same machine with the same assets and features.
+| If you need to… | Start with |
+| --- | --- |
+| Use OpenAI token IDs, inspect an encoding or decode a sequence | [tiktoken](https://github.com/openai/tiktoken) |
+| Train a tokenizer or produce model inputs, attention masks and offsets | [Hugging Face Tokenizers](https://huggingface.co/docs/tokenizers/api/tokenizer) |
+| Check a context budget, split documents, compare model costs or count a request locally | [Tocolo](application.md) |
+| Verify what a specific hosted deployment counted | [Provider count endpoints or recorded usage](live-verification.md) |
 
-The command below measures the current checkout. Set `TOCOLO_TEST_CACHE` to a [populated cache](examples.md#cli--offline-tokenizer-cache). For single-thread comparisons, omit `parallel` and set `TOKENIZERS_PARALLELISM=false`.
+If your application already produces token IDs for inference, use their length. A separate tokenizer adds work and can disagree about special tokens. Tocolo is most useful **before** inference, when you have text, a model name and a budget.
 
-Measured on Apple M5 Max (18 cores), Rust `1.100`, release profile (`--features parallel,hf-tokenizers`), with medians in **decimal GB/s (10⁹ B/s)**.
+## Python batch latency
 
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/benchmarks-vs-hf-dark.svg">
-    <source media="(prefers-color-scheme: light)" srcset="assets/benchmarks-vs-hf-light.svg">
-    <img alt="Tocolo Pure-Rust Exact vs Hugging Face tokenizers 0.22" src="assets/benchmarks-vs-hf-light.svg" width="860">
-  </picture>
-</p>
+How long does it take to get one integer per input from Python? This run counted [31 inputs](../tests/fixtures/common_prompts.json) with each of six local tokenizers. The batch contains 179,773 UTF-8 bytes of prose, code, multilingual text and structured data. All methods agreed on **186 individual counts** before timing.
 
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/benchmarks-dual-path-dark.svg">
-    <source media="(prefers-color-scheme: light)" srcset="assets/benchmarks-dual-path-light.svg">
-    <img alt="Tocolo full-input and sampling throughput" src="assets/benchmarks-dual-path-light.svg" width="860">
-  </picture>
-</p>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/python-count-dark.svg">
+  <img alt="Median time in milliseconds to count a batch on one worker. Each row compares Tocolo with the faster of two calls to the reference library. Values follow below." src="assets/python-count-light.svg" width="860">
+</picture>
 
-> The 16 MB inputs repeat prose and code. The 1 MiB Rust source benchmark below uses non-repeated text. Full-input timings include local estimators such as Claude. For sampling, throughput divides the entire input size by elapsed time, and error is relative to the full local count. The nominal 95% interval describes sampling uncertainty only. The Hugging Face comparison uses `encode_fast(text, false).len()` or `encode_batch_fast(..., false)` on matching tokenizers.
-> ```sh
-> TOCOLO_TEST_CACHE=/path/to/cache TOCOLO_BENCH_EXTENDED=1 \
->   cargo run --release --locked --features parallel,hf-tokenizers --example bench_suite
-> ```
+<!-- python-count:start -->
+Apple M5 Max · CPython 3.13.17 · Tocolo 2.1.0 · tiktoken 0.14.0 · Tokenizers 0.23.3 · 30 rounds
 
+| Model | Tocolo (ms) | Reference call | Reference (ms) |
+| --- | ---: | --- | ---: |
+| `gpt-4o` | 1.13 | `encode_to_numpy` | 4.60 |
+| `text-embedding-3-small` | 1.03 | `encode_to_numpy` | 6.65 |
+| `Qwen/Qwen3-8B` | 1.23 | `encode_batch_fast` | 23.14 |
+| `google/gemma-4-12B-it` | 4.51 | `encode_batch_fast` | 21.74 |
+| `BAAI/bge-m3` | 3.13 | `encode_batch_fast` | 14.03 |
+| `BAAI/bge-large-en-v1.5` | 0.86 | `encode_batch_fast` | 22.05 |
+<!-- python-count:end -->
 
-## Full-input throughput (decimal GB/s)
+[Raw rounds and counts](evidence/python-count-latency.json) · [Benchmark script](../scripts/verification/compare_clients.py)
 
-| Model / Engine | 82 B Latency | 16 MB ASCII (1 core) | 16 MB ASCII (18 cores) | 16 MB Mixed Unicode (18 cores) |
-| :--- | ---: | ---: | ---: | ---: |
-| `Qwen/Qwen3.8-27B` (native `tokenizer.json` BPE) | 0.20 µs | 0.56 GB/s | **6.91 GB/s** | 4.21 GB/s |
-| `Llama-3.3-70B` (native `tokenizer.json` BPE) | 0.19 µs | 0.52 GB/s | **6.68 GB/s** | 5.16 GB/s |
-| `text-embedding-3-small` (`cl100k_base`, bundled BPE) | 0.17 µs | 0.57 GB/s | **6.55 GB/s** | 4.25 GB/s |
-| `gpt-4o` (`o200k_base`, bundled BPE) | 0.21 µs | 0.47 GB/s | **5.99 GB/s** | 3.78 GB/s |
-| `zai-org/GLM-5.3-Flash` (native `tokenizer.json` BPE) | 0.21 µs | 0.43 GB/s | **5.57 GB/s** | 4.35 GB/s |
-| `mistral-large-2512` (native Tekken BPE) | 0.24 µs | 0.49 GB/s | **5.56 GB/s** | 3.43 GB/s |
-| `DeepSeek-V4.1-Flash` (native 3-stage BPE) | 0.25 µs | 0.39 GB/s | **5.21 GB/s** | 1.78 GB/s |
-| `claude-opus-5-5` (reconstructed DFA) | 0.62 µs | 0.47 GB/s | **4.96 GB/s** | 3.29 GB/s |
-| `bge-large-en-v1.5` (native WordPiece) | 0.28 µs | 0.32 GB/s | **3.80 GB/s** | 1.15 GB/s |
-| `gemma-4-12B-it` (native Metaspace BPE) | 0.22 µs | 0.20 GB/s | **2.58 GB/s** | 2.52 GB/s |
-| `Amazon-FMR/Ergo` (native Metaspace BPE) | 0.38 µs | 0.18 GB/s | **2.38 GB/s** | 2.64 GB/s |
-| `gemini-2.5-pro` (pure-Rust SentencePiece BPE) | 0.60 µs | 0.12 GB/s | **1.55 GB/s** | 1.72 GB/s |
-| `bge-m3` (native Unigram Viterbi) | 0.43 µs | 0.06 GB/s | **0.82 GB/s** | 0.46 GB/s |
+### What the timings include
 
-## Planning, Cold-Start, Non-Repeated Corpus & Streaming Operations
+- Each measurement starts with the same in-memory Python strings and ends with a list of lengths. Tocolo calls `Counter.text_batch` with `exact_text=True` on the accelerated wheel. No sampling, request framing, special-token recognition or cached document revisions are involved.
+- For the two OpenAI encodings, the script takes the length of each `encode_ordinary` result and separately measures `encode_to_numpy` with special-token rejection disabled. For the other four profiles it loads the identical SHA-256-verified `tokenizer.json`, disables padding and truncation, and measures both `encode_batch_fast` and individual `encode` calls without added special tokens.
+- Token IDs and encoding objects cost time to construct. The comparison measures what a **count-only Python caller** pays through these APIs. It cannot establish the relative speeds of the underlying algorithms or predict how long model inference takes.
+- The chart uses the lower reference median on each row. Method order rotates through all six permutations. Each round averages one or more calls. The report records the call counts, medians, individual samples, input counts, package versions and binary fingerprints.
+- Everything is warm. Imports, tokenizer construction, cache installation and disk reads are outside the timed loop. Reusing strings and tokenizer caches can affect all three libraries. One worker on a single machine cannot predict performance on another CPU, a tiny prompt, a cold process or a service under load.
 
-| Operation (Corpus · Layer · Concurrency) | Median (p95) | Notes |
-| :--- | ---: | :--- |
-| Cold `Counter::new` (bundled singletons, Rust) | 13.81 ms (`o200k`) · 5.17 ms (`cl100k`) · 0.03 ms (`claude`) | One-time process singleton init; subsequent opens reuse cached tables |
-| `gpt-4o` non-repeated 1 MiB `src/**/*.rs` exact (Rust, 18c) | 0.78 ms (p95 1.03 ms) | 1.34 GB/s logical (249,764 tokens) |
-| `gpt-4o` non-repeated 1 MiB `src/**/*.rs` `estimate_sampled` (Rust) | 0.61 ms (p95 0.91 ms) | 1.7 GB/s logical · 256 KB read · 0.51% error |
-| `gpt-4o` non-repeated 1 MiB `src/**/*.rs` exact vs `estimate_sampled` (Python direct UTF-8 FFI) | 1.24 ms vs 1.16 ms (p95 1.34 / 1.39 ms) | Direct UTF-8 FFI avoids JSON copy (was 4.99 ms via JSON FFI); use `estimate_file_sampled` for multi-GB disk files |
-| `text_batch` (1,024 docs, Rust, `rayon`) | 0.18–0.25 ms | ~4.0–5.5M docs/sec |
-| `fits()` O(1) short-circuit (265 KB, Rust) | <0.001 µs | Skips tokenization via length bounds |
-| `truncate()` incremental prefix hint (265 KB → 128 tok, Rust) | 4.88–5.38 µs | Zero full-document decode |
-| `chunk_with()` (271 KB → 512-tok paragraphs, Rust) | 1.01–3.27 ms | Single-pass `token_spans` chunker |
-| `trim_request()` (120 turns, 12.9k → 4.3k tok, Rust) | 0.34–0.40 ms | Estimate-seeded exact search, tool-pair safe |
-| `StreamCounter::push()` (200 prose SSE deltas, Rust) | 0.08–0.09 ms | Amortized O(N) via seam flushes |
-| `StreamCounter::feed()` 32 KB unbroken run (32 B deltas, Rust) | 3.59 ms (p95 4.07 ms) | **467× faster** than eager `push()` (1,675 ms) on seam-free runs |
+### Reproduce the comparison
 
-## Stratified sampling and disk reads
+On macOS or Linux, follow the [verification prerequisites](../verification/README.md) and run these commands from a checkout. The first steps install reference files and packages. The comparison itself uses local files.
 
-| Model | Full input (16 MB) | `estimate_sampled` (16 MB RAM, 32 KB touched) | Actual Error (95% CI) | Real 5.09 MB Repo Corpus Error | 512 MB Heterogeneous Disk (`pread`, ~1 MB RAM) |
-| :--- | ---: | ---: | ---: | ---: | ---: |
-| `claude-opus-5-5` | 4.95 ms (3.30 GB/s) | **0.05 ms (305.5 GB/s)** | **0.01%** (±0.04%) | **0.21%** (±0.63%) | **1.73 ms (311.1 GB/s)** |
-| `gpt-4o` | 4.17 ms (3.92 GB/s) | **0.11 ms (144.8 GB/s)** | **0.01%** (±0.05%) | **0.31%** (±0.70%) | **1.87 ms (289.2 GB/s)** |
-| `Qwen/Qwen3.8-27B` | 3.87 ms (4.23 GB/s) | **0.20 ms (83.5 GB/s)** | **0.01%** (±0.05%) | **0.38%** (±0.81%) | **2.25 ms (240.1 GB/s)** |
-| `google/gemma-4-12B-it` | 5.97 ms (2.74 GB/s) | **0.05 ms (336.9 GB/s)** | **0.02%** (±0.05%) | **0.38%** (±0.79%) | **3.58 ms (150.8 GB/s)** |
-| `gemini-2.5-pro` | 9.47 ms (1.73 GB/s) | **0.12 ms (131.0 GB/s)** | **0.02%** (±0.05%) | **0.40%** (±0.79%) | **3.80 ms (141.9 GB/s)** |
-| `BAAI/bge-m3` | 32.27 ms (0.51 GB/s) | **0.19 ms (85.3 GB/s)** | **0.03%** (±0.04%) | **0.47%** (±0.77%) | **3.37 ms (160.2 GB/s)** |
+```sh
+python3 scripts/verification/run.py prepare
+python3 scripts/package_native.py --only wheel
+uv venv --python 3.13 target/bench-python
+uv pip install --python target/bench-python/bin/python \
+  dist/tocolo_native-*-abi3-*.whl tiktoken==0.14.0 tokenizers==0.23.3 numpy==2.5.5
+target/bench-python/bin/python scripts/verification/compare_clients.py \
+  --rounds 30 --out target/python-count-latency.json
+```
+
+Use a clean `dist/` or select one wheel explicitly. Keep your output under `target/` to preserve the archived figures. The comparison uses its own environment so the pinned offline verification oracle can stay independent.
+
+## Other workloads
+
+For Rust startup, streaming, large documents, sampling, chunking and trimming, run the [workload suite](../examples/bench_suite.rs) with a populated cache.
+
+```sh
+TOCOLO_TEST_CACHE=target/verification/assets TOCOLO_BENCH_EXTENDED=1 \
+  cargo run --release --locked --features parallel,hf-tokenizers --example bench_suite
+```
+
+For release decisions use the [paired revision benchmark](../verification/README.md) on the same host with identical feature flags and assets. Measure cold open separately from calls on a reused counter. Large repeated inputs can benefit disproportionately from local word caches. Sampled file throughput divides logical file size by elapsed time, while only a fraction of the bytes are read. Compare error and bytes sampled alongside latency.

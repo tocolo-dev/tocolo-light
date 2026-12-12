@@ -58,7 +58,7 @@ def check(path):
             ):
                 raise ValueError(f"unexpected archive entry {entry.name!r}")
             files.add(name)
-            if name.endswith(".md"):
+            if name.endswith(".md") or name == "llms.txt":
                 text = archive.extractfile(entry).read().decode("utf-8")
                 pages[name] = FENCE.sub("", text)
 
@@ -69,10 +69,7 @@ def check(path):
     errors = []
     checked = 0
     for page, text in pages.items():
-        if page not in PAGES and not page.startswith(
-            ("docs/studies/", "docs/evidence/")
-        ):
-            continue
+        strict = page in PAGES or page.startswith("docs/i18n/")
         for target in targets(text):
             url = urlsplit(target)
             if url.scheme or url.netloc:
@@ -82,8 +79,15 @@ def check(path):
                 dest = posixpath.normpath(
                     posixpath.join(posixpath.dirname(page), unquote(url.path))
                 )
-            # Study replay commands and their external inputs require a checkout.
-            if page not in PAGES and not dest.startswith("docs/"):
+            # Guides link to checkout-only tools, tests, and binding sources.
+            # All local links in the READMEs and catalog must work offline.
+            if (
+                not strict
+                and dest not in files
+                and dest.startswith(
+                    (".github/", "bindings/", "scripts/", "tests/", "verification/")
+                )
+            ):
                 continue
             checked += 1
             if dest not in files and not any(

@@ -17,43 +17,170 @@ pub(crate) mod spm;
 pub(crate) mod unigram;
 pub(crate) mod wordpiece;
 
-/// Check sparse Unicode in source files without decoding entire ASCII runs.
-/// An ASCII scalar is always NFC and resets the canonical combining class.
-/// A complete ASCII block starts and ends at UTF-8 boundaries even when
-/// adjacent non-ASCII blocks split a character.
 fn quick_nfc(text: &str) -> unicode_normalization::IsNormalized {
     use unicode_normalization::{IsNormalized, is_nfc_quick};
+    sparse_nfc(text, IsNormalized::Yes, IsNormalized::Maybe, |s| {
+        is_nfc_quick(s.chars())
+    })
+}
 
-    const BLOCK: usize = 256;
+// Common contiguous runs of starters with NFC_Quick_Check=Yes in
+// both pinned Unicode versions. Ranges are conservative. Anything else
+// goes to the backend's full checker, starting at a class-zero boundary.
+#[inline]
+fn nfc_starter(c: char) -> bool {
+    matches!(c as u32,
+        0..=0x2ff | 0x388..=0x482 | 0x488..=0x590 | 0x1e00..=0x1f70
+        | 0x2002..=0x20cf | 0x212c..=0x2328 | 0x232b..=0x2adb
+        | 0x2e00..=0x3029 | 0x3041..=0x3098 | 0x309b..=0xa66e
+        | 0xabee..=0xd7ff | 0xfe30..=0xffef | 0x1f000..=0x2f7ff)
+}
+
+const NFC_BLOCK: usize = 128;
+
+/// A complete ASCII block is bounded by UTF-8 character boundaries and
+/// resets the combining class. Check each intervening run independently,
+/// even when a dense multilingual header has a long ASCII body.
+fn sparse_nfc<T: PartialEq>(text: &str, yes: T, maybe: T, quick: impl Fn(&str) -> T) -> T {
+    let check = |s: &str| quick(s.trim_start_matches(nfc_starter));
     let mut start = 0;
-    for (index, block) in text.as_bytes().as_chunks::<BLOCK>().0.iter().enumerate() {
-        let offset = index * BLOCK;
-        if block.is_ascii() {
-            if offset != start && is_nfc_quick(text[start..offset].chars()) != IsNormalized::Yes {
-                // A later scalar could turn Maybe into No. Check the whole suffix.
-                break;
-            }
-            start = offset + BLOCK;
-        } else if offset != start {
-            // Two adjacent blocks with non-ASCII text. Prefer the normal scalar loop.
-            break;
+    let mut saw_maybe = false;
+    let (blocks, _) = text.as_bytes().as_chunks::<NFC_BLOCK>();
+    for (index, block) in blocks.iter().enumerate() {
+        if !block.is_ascii() {
+            continue;
         }
+        let offset = index * NFC_BLOCK;
+        if start != offset {
+            let result = check(&text[start..offset]);
+            if result == maybe {
+                // A later No takes precedence over an earlier Maybe.
+                saw_maybe = true;
+            } else if result != yes {
+                return result;
+            }
+        }
+        start = offset + NFC_BLOCK;
     }
-    is_nfc_quick(text[start..].chars())
+    let tail = check(&text[start..]);
+    if saw_maybe && tail == yes {
+        maybe
+    } else {
+        tail
+    }
+}
+
+// Rewriting the entire prompt for one decomposed accent is expensive.
+// Complete ASCII blocks end at UTF-8 boundaries. Keep the last leading
+// ASCII byte because it can compose with a mark at the very next byte.
+// A trailing ASCII starter cannot compose with the preceding scalar.
+fn nfc_window(text: &str) -> (&str, &str, &str) {
+    let (blocks, tail) = text.as_bytes().as_chunks::<NFC_BLOCK>();
+    let first = blocks.iter().take_while(|b| b.is_ascii()).count();
+    let lo = (first * NFC_BLOCK).saturating_sub(1);
+    let hi = if tail.is_ascii() {
+        blocks
+            .iter()
+            .rposition(|b| !b.is_ascii())
+            .map_or(text.len(), |i| (i + 1) * NFC_BLOCK)
+    } else {
+        text.len()
+    };
+    (&text[..lo], &text[lo..hi], &text[hi..])
+}
+
+fn collect_nfc<'a, I: Iterator<Item = char>>(
+    text: &'a str,
+    normalize: impl FnOnce(&'a str) -> I,
+) -> String {
+    let (prefix, body, suffix) = nfc_window(text);
+    let mut out = String::with_capacity(text.len());
+    out.push_str(prefix);
+    out.extend(normalize(body));
+    out.push_str(suffix);
+    out
+}
+
+#[test]
+fn skipped_nfc_prefix_is_safe_in_both_unicode_versions() {
+    use unicode_normalization as u;
+    use unicode_normalization_alignments as hf;
+    for ch in (char::MIN..=char::MAX).filter(|&c| nfc_starter(c)) {
+        assert_eq!(u::char::canonical_combining_class(ch), 0, "{ch:?}");
+        assert_eq!(hf::char::canonical_combining_class(ch), 0, "{ch:?}");
+        assert_eq!(
+            u::is_nfc_quick([ch].into_iter()),
+            u::IsNormalized::Yes,
+            "{ch:?}"
+        );
+        assert_eq!(
+            hf::is_nfc_quick([ch].into_iter()),
+            hf::IsNormalized::Yes,
+            "{ch:?}"
+        );
+    }
 }
 
 #[test]
 fn sparse_nfc_matches_whole_text_with_utf8_and_combining_boundaries() {
-    use unicode_normalization::is_nfc_quick;
+    use unicode_normalization as u;
+    use unicode_normalization_alignments as hf;
+
+    let check = |s: &str| {
+        assert_eq!(quick_nfc(s), u::is_nfc_quick(s.chars()));
+        let hf_result = sparse_nfc(s, hf::IsNormalized::Yes, hf::IsNormalized::Maybe, |t| {
+            hf::is_nfc_quick(t.chars())
+        });
+        assert_eq!(hf_result, hf::is_nfc_quick(s.chars()));
+    };
     for n in 0..=520 {
-        for mark in ["🤝", "é", "é\u{301}", "가", "\u{301}\u{327}", "\u{0340}"] {
-            let input = format!("{}{mark}{}{mark}", "a".repeat(n), "z".repeat(512));
-            assert_eq!(quick_nfc(&input), is_nfc_quick(input.chars()));
+        for mark in [
+            "🤝",
+            "é",
+            "é\u{301}",
+            "가",
+            "\u{301}\u{327}",
+            "\u{0340}",
+            // These two tables assign different properties to newer scalars.
+            "\u{11935}\u{11930}",
+            "\u{315}\u{07fd}",
+        ] {
+            check(&format!("{}{mark}{}{mark}", "a".repeat(n), "z".repeat(512)));
         }
     }
+    // A Yes suffix cannot erase a Maybe after a dense header.
+    check(&format!(
+        "{}e\u{301}{}文",
+        "한".repeat(512),
+        "x".repeat(800)
+    ));
     // A Maybe block cannot hide a later No block.
-    let mixed = format!("a\u{301}{}\u{340}", "x".repeat(800));
-    assert_eq!(quick_nfc(&mixed), is_nfc_quick(mixed.chars()));
+    check(&format!("a\u{301}{}\u{340}", "x".repeat(800)));
+}
+
+#[test]
+fn nfc_window_rewrites_match_whole_text() {
+    use unicode_normalization::UnicodeNormalization;
+    fn hf(s: &str) -> impl Iterator<Item = char> {
+        unicode_normalization_alignments::UnicodeNormalization::nfc(s).map(|(ch, _)| ch)
+    }
+    for n in 0..=2 * NFC_BLOCK {
+        for mark in [
+            "\u{301}",
+            "\u{340}",
+            "\u{315}\u{316}",
+            "\u{7fd}\u{301}",
+            "가",
+            "🍵",
+        ] {
+            let text = format!("{}e{mark}{}", "a".repeat(n), "z".repeat(4 * NFC_BLOCK - n));
+            assert_eq!(
+                collect_nfc(&text, |s| s.nfc()),
+                text.nfc().collect::<String>()
+            );
+            assert_eq!(collect_nfc(&text, hf), hf(&text).collect::<String>());
+        }
+    }
 }
 
 // Select differential fixtures by the file's declaration, independently of
@@ -85,23 +212,19 @@ fn hf_pins_of_kind(kind: &str) -> impl Iterator<Item = (&'static str, Vec<u8>)> 
 /// UTF-8 bytes of SentencePiece's U+2581 LOWER ONE EIGHTH BLOCK (`▁`) space marker.
 pub(crate) const SP_BYTES: &[u8; 3] = b"\xe2\x96\x81";
 
-// A medium input uses at least two Rayon workers. Under concurrent load,
-// keep excess callers on their own threads instead of queueing behind a
-// smaller pool. The counter protects no data and never blocks a caller.
+// Every split input needs at least two workers. Under concurrent load, keep
+// excess callers on their own threads instead of queueing for a smaller pool.
+// This counter only controls scheduling and never blocks or protects data.
 #[cfg(feature = "parallel")]
-static MEDIUM_JOBS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static SPLIT_JOBS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 #[cfg(feature = "parallel")]
-struct SplitPermit {
-    medium: bool,
-}
+struct SplitPermit;
 
 #[cfg(feature = "parallel")]
 impl Drop for SplitPermit {
     fn drop(&mut self) {
-        if self.medium {
-            MEDIUM_JOBS.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
-        }
+        SPLIT_JOBS.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
     }
 }
 
@@ -112,19 +235,16 @@ fn split_permit(len: usize) -> Option<SplitPermit> {
     if len < 65_536 {
         return None;
     }
-    let medium = len < 131_072;
-    if medium {
-        let capacity = rayon::current_num_threads() / 2;
-        let active = MEDIUM_JOBS.load(Relaxed);
-        if active >= capacity {
-            return None;
-        }
-        // On contention, start serial work immediately instead of retrying.
-        MEDIUM_JOBS
-            .compare_exchange(active, active + 1, Relaxed, Relaxed)
-            .ok()?;
+    let capacity = rayon::current_num_threads() / 2;
+    let active = SPLIT_JOBS.load(Relaxed);
+    if active >= capacity {
+        return None;
     }
-    Some(SplitPermit { medium })
+    // A racing caller can start serial work immediately instead of retrying.
+    SPLIT_JOBS
+        .compare_exchange(active, active + 1, Relaxed, Relaxed)
+        .ok()?;
+    Some(SplitPermit)
 }
 
 /// Partition `text` into core-adaptive zero-crossing chunks for intra-document parallelism.

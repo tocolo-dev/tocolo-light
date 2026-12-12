@@ -35,8 +35,9 @@ def stage_tokenizer(cache, model, directory):
     return pin
 
 
-def open_embed(cache, refs, directory):
-    model = "UCSC-VLAA/OpenEmbed-0.8B"
+def embedding(cache, refs, directory, model, fixture, *, generation_prompt=False):
+    directory = directory / model
+    directory.mkdir(parents=True)
     stage_tokenizer(cache, model, directory)
     for ref in read("verification/references.json"):
         if f"/{model}/" in ref["url"]:
@@ -46,7 +47,7 @@ def open_embed(cache, refs, directory):
     processor = transformers.AutoProcessor.from_pretrained(
         directory, use_fast=False, local_files_only=True, trust_remote_code=False
     )
-    rows = read("tests/fixtures/open_embed.json")
+    rows = read(f"tests/fixtures/{fixture}")
     for width, height, text, raw, total in rows:
         encoded = tokenizer.encode(text, add_special_tokens=False)
         label = f"{model} {width}x{height} {text!r}"
@@ -55,7 +56,9 @@ def open_embed(cache, refs, directory):
         if text:
             parts.append({"type": "text", "text": text})
         prompt = processor.apply_chat_template(
-            [{"role": "user", "content": parts}], tokenize=False
+            [{"role": "user", "content": parts}],
+            tokenize=False,
+            add_generation_prompt=generation_prompt,
         )
         images = [Image.new("RGB", (width, height))] if width else None
         result = processor(text=[prompt], images=images, return_tensors="np")
@@ -121,7 +124,17 @@ def main():
     verify(tokenizers.__version__, evidence["tokenizers"], "tokenizers")
     verify(transformers.__version__, evidence["transformers"], "transformers")
     with TemporaryDirectory() as temp:
-        open_embed(args.cache, args.refs, Path(temp))
+        embedding(
+            args.cache, args.refs, Path(temp), "UCSC-VLAA/OpenEmbed-0.8B", "open_embed.json"
+        )
+        embedding(
+            args.cache,
+            args.refs,
+            Path(temp),
+            "Qwen/Qwen3-VL-Embedding-2B",
+            "qwen_vl_embedding.json",
+            generation_prompt=True,
+        )
         if args.korean_sources:
             korean(args.cache, args.korean_sources, Path(temp), evidence)
 

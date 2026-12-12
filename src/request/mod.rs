@@ -252,7 +252,7 @@ impl std::fmt::Display for Role {
 /// One typed content part inside a [`Message`] or [`Request::system`] block.
 #[non_exhaustive]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ContentPart {
     /// Plain UTF-8 text segment.
     Text {
@@ -317,6 +317,7 @@ pub enum ContentPart {
 
 /// One assistant-emitted tool/function invocation inside a [`Message`].
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ToolCall {
     /// Optional provider call identifier.
     pub id: Option<String>,
@@ -328,6 +329,7 @@ pub struct ToolCall {
 
 /// Tool/function declaration supplied to the model.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ToolDefinition {
     /// Tool/function name.
     pub name: String,
@@ -339,6 +341,7 @@ pub struct ToolDefinition {
 
 /// One turn in a canonical multi-turn [`Request`].
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Message {
     /// Speaker role.
     pub role: Role,
@@ -385,7 +388,10 @@ impl Message {
 }
 
 /// Canonical, provider-agnostic structured LLM request for [`Counter::count_request`].
+/// Unknown fields in canonical JSON are errors. Use the corresponding provider
+/// adapter for transport options or provider-specific tool and message fields.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Request {
     /// Optional top-level system prompt content parts.
     pub system: Option<Vec<ContentPart>>,
@@ -477,6 +483,15 @@ pub struct RequestCount {
 }
 
 impl RequestCount {
+    // Omitting provider settings invalidates exact template counts even if
+    // every retained token was measured with the right local tokenizer.
+    fn include_omissions(&mut self, warnings: Vec<String>) {
+        if !warnings.is_empty() {
+            self.quality = Quality::Estimate;
+            self.warnings.extend(warnings);
+        }
+    }
+
     /// Collapse this detailed breakdown into a flat [`crate::Count`].
     #[must_use]
     pub fn to_count(&self) -> crate::Count {
@@ -760,7 +775,22 @@ impl Counter {
         &self,
         request: &Request,
         need_text_split: bool,
+        capture: Option<&mut SectionCapture>,
+    ) -> Result<RequestCount, Error> {
+        self.count_structured(
+            request,
+            need_text_split,
+            capture,
+            templates::SystemForm::Canonical,
+        )
+    }
+
+    fn count_structured(
+        &self,
+        request: &Request,
+        need_text_split: bool,
         mut capture: Option<&mut SectionCapture>,
+        system_form: templates::SystemForm,
     ) -> Result<RequestCount, Error> {
         if request.messages.is_empty() && request.system.is_none() {
             return Err(Error::Invalid(
@@ -770,10 +800,16 @@ impl Counter {
         if self.model().task == "embedding" {
             return embedding::count(self, request, capture);
         }
+        if self.model().task == "decision" {
+            return Err(Error::Unsupported(
+                "decision checkpoints require the serialized scoring input as raw text".into(),
+            ));
+        }
         if self.model().backend == Backend::Claude {
             return anthropic::count_canonical(self, request, need_text_split, capture);
         }
-        if let Some(result) = templates::count_open_weight_canonical(self, request, need_text_split)
+        if let Some(result) =
+            templates::count_open_weight_canonical(self, request, need_text_split, system_form)
         {
             return result;
         }

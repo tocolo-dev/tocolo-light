@@ -108,6 +108,29 @@ fn embedding_budgets_reserve_only_verified_special_positions() {
 #[cfg(feature = "fs")]
 #[test]
 #[ignore = "set TOCOLO_TEST_CACHE to the full artifact cache"]
+fn motif3_preserves_control_boundaries_and_korean_normalization() {
+    use tocolo::CounterPool;
+    let pool = CounterPool::new(std::env::var_os("TOCOLO_TEST_CACHE").unwrap());
+    let c = pool.open("Motif-Technologies/Motif-3", true).unwrap();
+    assert_eq!(c.model().limits.unwrap().context_window, Some(262_144));
+    assert_eq!(c.text_quality(), Quality::Exact);
+    // Separate from the original study. Tokenizers 0.22.2 and 0.23.2–3 agree.
+    let study = study();
+    let nfc = study["cases"][1].as_str().unwrap();
+    let nfd = study["cases"][16].as_str().unwrap();
+    assert_eq!(
+        c.text_batch(&[nfc, nfd, "\x01", "!\x01!", "a\x01b", "ab", "\0"])
+            .unwrap(),
+        [6, 45, 0, 1, 2, 1, 1]
+    );
+    assert!(c.fits("\x01", 0).unwrap());
+    assert_eq!(c.truncate("\x01", 0).unwrap(), "\x01");
+    assert!(c.token_spans("!\x01!").is_err());
+}
+
+#[cfg(feature = "fs")]
+#[test]
+#[ignore = "set TOCOLO_TEST_CACHE to the full artifact cache"]
 fn strict_catalog_counts_match_all_korean_vectors_and_normalization_boundaries() {
     use sha2::{Digest, Sha256};
     use std::fmt::Write;
@@ -123,11 +146,23 @@ fn strict_catalog_counts_match_all_korean_vectors_and_normalization_boundaries()
         .map(|s| s.as_str().unwrap())
         .collect();
     assert_eq!(texts.len(), 128);
-    for id in ids() {
+    // The four newer checkpoints independently reproduced the Kanana 3B
+    // reference vector on all 128 inputs. They have different marker policies.
+    let kanana = [
+        "kakaocorp/kanana-2-1.3b-embedding",
+        "kakaocorp/kanana-2-3b-embedding",
+        "kakaocorp/kanana-2-o-1.3b",
+        "kakaocorp/kanana-2-v-decide-3b-2611",
+    ];
+    for (id, reference) in ids().map(|id| (id, id)).chain(
+        kanana
+            .into_iter()
+            .map(|id| (id, "kakaocorp/kanana-2-3b-instruct")),
+    ) {
         let c = pool.open(id, true).unwrap();
         assert_eq!(c.text_quality(), Quality::Exact);
         let counts = c.text_batch(&texts).unwrap();
-        let evidence = checkpoint(&study, id);
+        let evidence = checkpoint(&study, reference);
         let digest = Sha256::digest(serde_json::to_vec(&counts).unwrap());
         let mut hex = String::with_capacity(64);
         for byte in digest {
@@ -149,12 +184,121 @@ fn strict_catalog_counts_match_all_korean_vectors_and_normalization_boundaries()
 #[cfg(feature = "fs")]
 #[test]
 #[ignore = "set TOCOLO_TEST_CACHE to the full artifact cache"]
+fn kanana_omni_expands_placeholders_at_their_text_boundaries() {
+    use tocolo::{ContentPart, CounterPool, Detail, Error, Message, Request, Role};
+    let pool = CounterPool::new(std::env::var_os("TOCOLO_TEST_CACHE").unwrap());
+    let c = pool.open("kakaocorp/kanana-2-o-1.3b", true).unwrap();
+    let image = ContentPart::ImageDimensions {
+        width: 320,
+        height: 320,
+        detail: Detail::Auto,
+    };
+    let audio = ContentPart::AudioFrames {
+        frames: 16_000,
+        sample_rate: 16_000,
+    };
+    let text = |s: &str| ContentPart::Text { text: s.to_owned() };
+    let request = |parts| {
+        let mut user = Message::text(Role::User, "");
+        user.content = parts;
+        Request {
+            messages: vec![user],
+            ..Default::default()
+        }
+    };
+    // Encoded after rendering the pinned template and replacing each pad token
+    // by 100 vision or 13 audio tokens. Inner whitespace must survive trimming.
+    for (s, expected) in [
+        ("", 129),
+        ("Hello", 130),
+        ("  Hello  ", 132),
+        ("좋아요", 130),
+        ("🚀", 131),
+        (" 한글 ", 131),
+    ] {
+        let r = request(vec![image.clone(), text(s), audio.clone()]);
+        let count = c.count_request(&r).unwrap();
+        assert_eq!(
+            (count.total, count.quality),
+            (expected, Quality::Estimate),
+            "{s:?}"
+        );
+        assert_eq!((count.breakdown.images, count.breakdown.audio), (102, 15));
+        let profile = c.profile_request(&r, None).unwrap();
+        assert_eq!(profile.total, expected);
+        assert_eq!(profile.breakdown, count.breakdown);
+        assert_eq!(profile.context.fits, Some(true));
+    }
+    let mut split = vec![image.clone()];
+    split.extend(vec![text("x"); 24]);
+    split.push(audio);
+    let profile = c.profile_request(&request(split), None).unwrap();
+    assert_eq!(profile.sections[0].breakdown.text, profile.breakdown.text);
+    assert_eq!(
+        profile.sections[0].tokens + profile.breakdown.framing,
+        profile.total
+    );
+    assert_eq!(profile.breakdown.framing, 12);
+    for literal in [
+        "<|vision_start|>",
+        "<|vision_end|>",
+        "<|image_pad|>",
+        "<|video_pad|>",
+        "<|audio_start|>",
+        "<|audio_end|>",
+        "<|audio_pad|>",
+    ] {
+        assert!(c.text_tokens(literal).is_ok());
+        assert!(matches!(c.user_message(literal), Err(Error::Invalid(_))));
+        let mut parts = vec![text(&literal[..3]), text(&literal[3..])];
+        assert!(matches!(
+            c.count_request(&request(parts.clone())),
+            Err(Error::Invalid(_))
+        ));
+        parts.push(image.clone());
+        assert!(matches!(
+            c.count_request(&request(parts)),
+            Err(Error::Invalid(_))
+        ));
+    }
+    for override_options in [false, true] {
+        let mut input = serde_json::json!({"messages":[{"role":"user","content":"Hello"}]});
+        if override_options {
+            input["thinking_mode"] = Value::Null;
+        }
+        let count = c
+            .chat_detailed(&serde_json::from_value(input).unwrap())
+            .unwrap();
+        assert_eq!(
+            count.quality,
+            if override_options {
+                Quality::Estimate
+            } else {
+                Quality::Exact
+            }
+        );
+        assert_eq!(
+            count
+                .warnings
+                .iter()
+                .any(|w| w == "chat_template_options_not_modeled"),
+            override_options
+        );
+    }
+}
+
+#[cfg(feature = "fs")]
+#[test]
+#[ignore = "set TOCOLO_TEST_CACHE to the full artifact cache"]
 fn korean_embedding_profiles_preserve_raw_limits_and_unknowns() {
     use tocolo::{CounterPool, Message, Request, Role};
     let pool = CounterPool::new(std::env::var_os("TOCOLO_TEST_CACHE").unwrap());
     for &(id, limit) in EMBEDDINGS {
         let c = pool.open(id, true).unwrap();
         let n = limit.unwrap_or(8_192);
+        // KURE-v3 has no automatic markers. KURE-v1/v2 and BGE-m3-ko
+        // prepend <s> and append </s> for a single sequence.
+        let markers = if id == "nlpai-lab/KURE-v3" { 0 } else { 2 };
         // Each repetition is one raw token in all four pinned tokenizers.
         for tokens in [n, n + 1] {
             let request = Request {
@@ -162,8 +306,9 @@ fn korean_embedding_profiles_preserve_raw_limits_and_unknowns() {
                 ..Default::default()
             };
             let profile = c.profile_request(&request, None).unwrap();
-            assert_eq!(profile.total, tokens, "{id}");
-            assert_eq!(profile.breakdown.framing, 0);
+            assert_eq!(profile.total, tokens + markers, "{id}");
+            assert_eq!(profile.breakdown.text, tokens, "{id}");
+            assert_eq!(profile.breakdown.framing, markers);
             assert_eq!(profile.quality, Quality::Estimate);
             assert_eq!(profile.context.fits, limit.map(|max| tokens <= max), "{id}");
         }

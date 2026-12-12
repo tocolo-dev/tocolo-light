@@ -92,15 +92,6 @@ fn catalog_multimodal_rules_and_tiered_bundled_pricing() {
     assert_eq!(gem.image(384, 384, Detail::Auto).unwrap().tokens, 258);
     assert_eq!(gem.image(1536, 1536, Detail::High).unwrap().tokens, 4 * 258);
 
-    let gemma = Counter::new("gemma-4-31b-it", Options::default()).unwrap();
-    // 480x480 -> 10x10 48px merged patches + 2 (<|image>, <image|>) = 102 tokens
-    assert_eq!(gemma.image(480, 480, Detail::Auto).unwrap().tokens, 102);
-    // 2048x2048 at Low (max 70 soft), Auto (max 280), High (max 560), Original (max 1120)
-    assert!(gemma.image(2048, 2048, Detail::Low).unwrap().tokens <= 72);
-    assert!(gemma.image(2048, 2048, Detail::Auto).unwrap().tokens <= 282);
-    assert!(gemma.image(2048, 2048, Detail::High).unwrap().tokens <= 562);
-    assert!(gemma.image(2048, 2048, Detail::Original).unwrap().tokens <= 1122);
-
     // Qwen3-VL uses 32px merged grid (patch_size=16, merge_size=2); Qwen3-Omni uses 28px.
     let qwen_vl = Counter::new("qwen3-vl-plus", Options::default()).unwrap();
     assert_eq!(qwen_vl.image(280, 280, Detail::Auto).unwrap().tokens, 83);
@@ -123,16 +114,6 @@ fn catalog_multimodal_rules_and_tiered_bundled_pricing() {
     assert_eq!(
         devstral.image(280, 280, Detail::Auto).unwrap().tokens,
         11 * 10
-    );
-
-    let llama4 = Counter::new(
-        "meta-llama/Llama-4-Maverick-17B-128E-Instruct",
-        Options::default(),
-    )
-    .unwrap();
-    assert_eq!(
-        llama4.image(672, 672, Detail::Auto).unwrap().tokens,
-        5 * 144
     );
 
     // Newly wired OpenAI native PDF rule.
@@ -303,6 +284,119 @@ fn catalog_multimodal_rules_and_tiered_bundled_pricing() {
 }
 
 #[test]
+fn transferred_image_rules_stay_estimates() {
+    use tocolo::{Detail, Quality};
+    for (documented, related) in [
+        ("gpt-5.6-sol", "gpt-5.6"),
+        ("o3", "o3-pro"),
+        ("gpt-5.4", "gpt-5.4-pro"),
+        ("gpt-6-astra", "gpt-6.3-astra"),
+    ] {
+        let image = |model| {
+            Counter::new(model, Options::default())
+                .unwrap()
+                .image(512, 512, Detail::Auto)
+                .unwrap()
+        };
+        let source = image(documented);
+        let transfer = image(related);
+        assert_eq!(source.tokens, transfer.tokens);
+        assert_eq!(source.quality, Quality::Formula);
+        assert_eq!(transfer.quality, Quality::Estimate);
+    }
+}
+
+#[test]
+fn deprecated_openai_images_support_only_unresized_patch_counts() {
+    use tocolo::{Detail::*, Error, Quality};
+
+    // The current guide publishes multipliers but omits these models from
+    // the sizing table. Stop at the earlier guide's no-resize boundaries.
+    for (model, seven_patches, full_budget) in [
+        ("o4-mini", 13, 2642),
+        ("gpt-5-mini", 9, 1844),
+        ("gpt-5-nano", 11, 2304),
+    ] {
+        let c = Counter::new(model, Options::default()).unwrap();
+        for detail in [Low, Auto, High] {
+            let result = c.image(193, 32, detail).unwrap();
+            assert_eq!(result.tokens, seven_patches);
+            assert_eq!(result.quality, Quality::Estimate);
+        }
+        assert_eq!(c.image(1536, 1024, Auto).unwrap().tokens, full_budget);
+        assert_eq!(c.image(1024, 1536, High).unwrap().tokens, full_budget);
+        assert!(c.image(512, 512, Low).is_ok());
+        assert!(c.image(2048, 1, High).is_ok());
+        for (w, h, detail) in [
+            (1, 1, Original),
+            (513, 1, Low),
+            (1, 2049, Auto),
+            (1537, 1024, High),
+            (1024, 1537, Auto),
+            (u32::MAX, u32::MAX, High),
+        ] {
+            assert!(matches!(c.image(w, h, detail), Err(Error::Unsupported(_))));
+        }
+    }
+}
+
+#[test]
+fn gemma4_images_resize_up_and_down_before_pooling() {
+    use tocolo::Detail::*;
+
+    for model in ["google/gemma-4-12B-it", "gemma-4-31b-it"] {
+        let c = Counter::new(model, Options::default()).unwrap();
+        // Both Gemma processors resize even tiny inputs to the target area.
+        // A square fills a 16×16 merged grid at the default budget of 280.
+        for (detail, expected) in [(Low, 66), (Auto, 258), (High, 531), (Original, 1091)] {
+            for edge in [1, 480, 2048, u32::MAX] {
+                assert_eq!(c.image(edge, edge, detail).unwrap().tokens, expected);
+            }
+        }
+        // At 960×672 the 20×14 grid fits exactly. One more pixel of width
+        // forces the shorter side below a complete 14th row.
+        for (w, h, expected) in [
+            (959, 672, 268),
+            (960, 672, 282),
+            (961, 672, 262),
+            (1, 281, 282),
+            (u32::MAX, 1, 282),
+        ] {
+            assert_eq!(c.image(w, h, Auto).unwrap().tokens, expected);
+            assert_eq!(c.image(h, w, Auto).unwrap().tokens, expected);
+        }
+    }
+}
+
+#[test]
+fn llama4_images_include_only_the_selected_tiles_and_delimiters() {
+    use tocolo::{Detail, Quality};
+
+    let model = "meta-llama/Llama-4-Maverick-17B-128E-Instruct";
+    let c = Counter::new(model, Options::default()).unwrap();
+    for (w, h, expected) in [
+        (336, 336, 147), // overview only
+        (337, 336, 437), // two local tiles plus the overview
+        (672, 672, 727),
+        (1920, 1080, 2322), // best fit is 5×3, not 16 local tiles
+        (2048, 2048, 2467),
+        (u32::MAX, u32::MAX, 2467),
+    ] {
+        assert_eq!(c.image(w, h, Detail::Auto).unwrap().tokens, expected);
+        assert_eq!(c.image(h, w, Detail::Auto).unwrap().tokens, expected);
+    }
+    assert_eq!(
+        c.image(336, 336, Detail::Auto).unwrap().quality,
+        Quality::Formula
+    );
+    let hosted = Counter::new("meta.llama4-scout-17b-instruct-v1:0", Options::default()).unwrap();
+    assert_eq!(
+        hosted.image(336, 336, Detail::Auto).unwrap().quality,
+        Quality::Estimate
+    );
+}
+
+#[test]
 fn qwen_vision_smart_resize_grid_ties_to_even_and_aspect_ratio() {
     use tocolo::Detail;
 
@@ -315,6 +409,15 @@ fn qwen_vision_smart_resize_grid_ties_to_even_and_aspect_ratio() {
     let qwen35 = Counter::new("Qwen/Qwen3.5-27B", Options::default()).unwrap();
     // 336 / 32 = 10.5 -> ties-to-even -> 10 -> 10*10 + 2 = 102 (matches Python `round`).
     assert_eq!(qwen35.image(336, 336, Detail::Auto).unwrap().tokens, 102);
+    // The Python grid at this large metadata-only size is 144 x 8, plus two markers.
+    let embed = Counter::new("Qwen/Qwen3-VL-Embedding-2B", Options::default()).unwrap();
+    assert_eq!(
+        embed
+            .image(3_435_973_749, 212_097_145, Detail::Auto)
+            .unwrap()
+            .tokens,
+        1154
+    );
     // Exact 200:1 aspect ratio accepted; 201:1 rejected.
     assert!(qwen3_vl.image(2000, 10, Detail::Auto).is_ok());
     assert!(matches!(
@@ -325,32 +428,25 @@ fn qwen_vision_smart_resize_grid_ties_to_even_and_aspect_ratio() {
 
 #[test]
 fn vision_processors_manifest_covers_all_rules_and_golden_cases() {
+    use std::collections::BTreeSet;
+
     let specs = tocolo::vision_specs();
-    assert_eq!(
-        specs.len(),
-        34,
-        "expected all 34 Vision variants in data/vision_processors.json"
-    );
-    // Every model declaring a vision rule in data/models.json must resolve to a pinned VisionSpec.
-    for m in tocolo::models() {
-        if let Some(rule) = m.vision {
-            let spec = tocolo::vision_spec(rule);
-            assert!(
-                !spec.reference_source.is_empty(),
-                "empty reference_source for {rule:?}"
-            );
-            assert!(
-                !spec.processor_revision.is_empty(),
-                "empty processor_revision for {rule:?}"
-            );
-            assert!(
-                !spec.golden_cases.is_empty(),
-                "expected at least one golden case for {rule:?}"
-            );
-        }
-    }
-    // Replay every golden dimension case from data/vision_processors.json against Counter::image.
+    let used: BTreeSet<_> = tocolo::models().iter().filter_map(|m| m.vision).collect();
+    assert!(!used.is_empty());
+    assert_eq!(specs.keys().copied().collect::<BTreeSet<_>>(), used);
     for (rule, spec) in specs {
+        assert!(
+            !spec.reference_source.is_empty(),
+            "empty reference_source for {rule:?}"
+        );
+        assert!(
+            !spec.processor_revision.is_empty(),
+            "empty processor_revision for {rule:?}"
+        );
+        assert!(
+            !spec.golden_cases.is_empty(),
+            "expected at least one golden case for {rule:?}"
+        );
         for case in &spec.golden_cases {
             let c = Counter::new(&case.model, Options::default()).unwrap();
             assert_eq!(
@@ -739,8 +835,12 @@ fn short_embedding_limits_reserve_special_positions_and_report_overflow() {
         ("sentence-transformers/all-mpnet-base-v2", 382),
         ("BAAI/bge-m3", 8190),
         ("intfloat/multilingual-e5-large", 510),
-        ("Qwen/Qwen3-VL-Embedding-8B", 8192),
-        ("Qwen/Qwen3-Embedding-4B", 32768),
+        ("Qwen/Qwen3-VL-Embedding-2B", 8172),
+        ("Qwen/Qwen3-VL-Embedding-8B", 8172),
+        // Each pinned single-sequence processor appends <|endoftext|>.
+        ("Qwen/Qwen3-Embedding-0.6B", 32767),
+        ("Qwen/Qwen3-Embedding-4B", 32767),
+        ("Qwen/Qwen3-Embedding-8B", 32767),
         ("voyage-multimodal-3.5", 32000),
         ("embed-v5.0-fast", 128000),
     ] {
@@ -755,6 +855,122 @@ fn short_embedding_limits_reserve_special_positions_and_report_overflow() {
             Some(false),
             "{model}"
         );
+    }
+}
+
+#[test]
+fn kanana_omni_image_grid_includes_markers_and_rejects_video() {
+    use tocolo::{CountUnit, Detail, Error, Quality};
+    let c = Counter::new("kakaocorp/kanana-2-o-1.3b", Options::default()).unwrap();
+    assert_eq!(c.model().limits.unwrap().context_window, Some(32_768));
+    for (w, h, expected) in [
+        (1, 1, 102),
+        (200, 1, 144),
+        (336, 336, 102), // ties round to even
+        (337, 337, 123),
+        (400, 400, 146),
+        (1280, 1280, 1602),
+        (1920, 1080, 1592),
+        (4032, 3024, 1566),
+        (u32::MAX, u32::MAX, 1602),
+    ] {
+        let count = c.image(w, h, Detail::Auto).unwrap();
+        assert_eq!(
+            (count.tokens, count.quality, count.unit),
+            (expected, Quality::Estimate, CountUnit::Tokens),
+            "{w}x{h}"
+        );
+    }
+    for (w, h) in [(0, 320), (320, 0), (201, 1), (1, 201)] {
+        assert!(matches!(
+            c.image(w, h, Detail::Auto),
+            Err(Error::Invalid(_))
+        ));
+    }
+    assert!(matches!(
+        c.image(320, 320, Detail::High),
+        Err(Error::Unsupported(_))
+    ));
+    for dim in [None, Some(320)] {
+        assert!(matches!(
+            c.video(1000, None, dim, dim, Detail::Auto),
+            Err(Error::Unsupported(_))
+        ));
+    }
+    #[cfg(feature = "image")]
+    assert_eq!(
+        c.image_bytes(include_bytes!("fixtures/square.png"), Detail::Auto)
+            .unwrap()
+            .tokens,
+        102
+    );
+}
+
+#[test]
+fn kanana_omni_rounds_audio_after_flooring_mel_frames() {
+    use tocolo::{
+        AudioDirection::{Input, Output},
+        CountUnit, Error, Quality,
+    };
+    let c = Counter::new("kakaocorp/kanana-2-o-1.3b", Options::default()).unwrap();
+    for (frames, expected) in [
+        (400, 3),
+        (1280, 3),
+        (1439, 3),
+        (1440, 4),
+        (16_000, 15),
+        (960_000, 752), // first complete chunk
+        (960_159, 752),
+        (960_160, 753),
+        (28_800_000, 22_502),
+    ] {
+        let count = c.audio(frames, 16_000, Input).unwrap();
+        assert_eq!(
+            (count.tokens, count.quality, count.unit),
+            (expected, Quality::Estimate, CountUnit::Placeholders),
+            "{frames} samples"
+        );
+    }
+    for frames in [0, 399, 28_800_001, u64::MAX] {
+        assert!(matches!(
+            c.audio(frames, 16_000, Input),
+            Err(Error::Invalid(_))
+        ));
+    }
+    assert!(matches!(c.audio(8000, 8000, Input), Err(Error::Invalid(_))));
+    assert!(matches!(
+        c.audio(16_000, 16_000, Output),
+        Err(Error::Unsupported(_))
+    ));
+}
+
+#[cfg(feature = "wav")]
+#[test]
+fn kanana_omni_checks_channel_and_rate_before_counting_wav_frames() {
+    use tocolo::{AudioDirection::Input, Error, Quality};
+    let c = Counter::new("kakaocorp/kanana-2-o-1.3b", Options::default()).unwrap();
+    for (channels, sample_rate) in [(1, 16_000), (1, 8000), (2, 16_000)] {
+        let spec = hound::WavSpec {
+            channels,
+            sample_rate,
+            bits_per_sample: 16,
+            sample_format: hound::SampleFormat::Int,
+        };
+        let mut wav = Vec::new();
+        let mut writer = hound::WavWriter::new(std::io::Cursor::new(&mut wav), spec).unwrap();
+        for _ in 0..sample_rate * u32::from(channels) {
+            writer.write_sample(0_i16).unwrap();
+        }
+        writer.finalize().unwrap();
+        for result in [c.wav_bytes(&wav, Input), c.audio_bytes(&wav, Input, false)] {
+            if channels == 1 && sample_rate == 16_000 {
+                assert_eq!(result.unwrap().tokens, 15);
+            } else {
+                assert!(matches!(result, Err(Error::Invalid(_))));
+            }
+        }
+        let estimate = c.audio_bytes(&wav, Input, true).unwrap();
+        assert_eq!((estimate.tokens, estimate.quality), (15, Quality::Estimate));
     }
 }
 

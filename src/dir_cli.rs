@@ -134,9 +134,9 @@ struct IgnoreScope {
 }
 
 impl IgnoreScope {
-    fn from_lines(
+    fn from_lines<'a>(
         base: &Path,
-        lines: impl Iterator<Item = String>,
+        lines: impl Iterator<Item = &'a str>,
         remaining_budget: usize,
     ) -> Option<Self> {
         let limit = remaining_budget.min(MAX_IGNORE_RULES_PER_FILE);
@@ -149,7 +149,7 @@ impl IgnoreScope {
             if parsed.len() >= limit {
                 break;
             }
-            if let Some(rule) = parse_ignore_rule(&line) {
+            if let Some(rule) = parse_ignore_rule(line) {
                 if rule.negated {
                     has_negated = true;
                 }
@@ -532,18 +532,19 @@ fn read_small_text(path: &Path, limit: u64) -> Option<String> {
 
 fn load_ignore_scope(base: &Path, files: &[PathBuf], scopes: &mut Vec<IgnoreScope>) {
     let active_rules: usize = scopes.iter().map(|s| s.rule_count).sum();
-    let remaining = MAX_TOTAL_IGNORE_RULES.saturating_sub(active_rules);
-    if remaining == 0 {
-        return;
-    }
-    let mut lines = Vec::new();
+    let mut remaining = MAX_TOTAL_IGNORE_RULES.saturating_sub(active_rules);
+    // Each file has its own cap. A large .gitignore must not consume the
+    // allowance for later overrides from .lexcountignore or .tocoloignore.
     for file in files {
-        if let Some(text) = read_small_text(file, MAX_IGNORE_FILE_BYTES) {
-            lines.extend(text.lines().map(str::to_owned));
+        if remaining == 0 {
+            break;
         }
-    }
-    if let Some(scope) = IgnoreScope::from_lines(base, lines.into_iter(), remaining) {
-        scopes.push(scope);
+        if let Some(text) = read_small_text(file, MAX_IGNORE_FILE_BYTES)
+            && let Some(scope) = IgnoreScope::from_lines(base, text.lines(), remaining)
+        {
+            remaining -= scope.rule_count;
+            scopes.push(scope);
+        }
     }
 }
 
@@ -964,7 +965,7 @@ pub fn run_count_dir(
     } else {
         IgnoreScope::from_lines(
             &root,
-            opts.excludes.iter().cloned(),
+            opts.excludes.iter().map(String::as_str),
             MAX_IGNORE_RULES_PER_FILE,
         )
     };
@@ -1189,15 +1190,17 @@ pub fn run_count_dir(
     };
 
     let context = counter.check_context(total_tokens, 0)?;
-    let estimated_cost = counter
-        .estimate_cost(
-            &Usage {
-                input: total_tokens,
-                ..Default::default()
-            },
-            opts.price_sheet,
-        )
-        .ok();
+    let estimated_cost = match counter.estimate_cost(
+        &Usage {
+            input: total_tokens,
+            ..Default::default()
+        },
+        opts.price_sheet,
+    ) {
+        Ok(cost) => Some(cost),
+        Err(tocolo::Error::Unsupported(_)) => None,
+        Err(err) => return Err(err.into()),
+    };
     let (budget_fits, budget_provisional) = match opts.budget {
         None => (None, false),
         Some(b) if !any_sampled => (
@@ -1249,7 +1252,7 @@ fn escape_md_cell(s: &str) -> String {
 
 pub fn print_count_dir_table(report: &DirCountReport) {
     let ci_note = match (report.lower_bound_95, report.upper_bound_95) {
-        (Some(lo), Some(hi)) => format!(" (95% CI: {lo}..={hi})"),
+        (Some(lo), Some(hi)) => format!(" (nominal 95% sampling interval {lo}..={hi})"),
         _ => String::new(),
     };
     println!(
@@ -1284,7 +1287,7 @@ mod tests {
     fn rule_matches(pat: &str, path: &str, is_dir: bool) -> bool {
         let scope = IgnoreScope::from_lines(
             Path::new("/repo"),
-            [pat.to_owned()].into_iter(),
+            std::iter::once(pat),
             MAX_IGNORE_RULES_PER_FILE,
         )
         .expect("valid pattern");
@@ -1296,6 +1299,66 @@ mod tests {
         let mut ignored = false;
         scope.apply(p, &name, is_dir, &mut ignored);
         ignored
+    }
+
+    #[test]
+    fn full_gitignore_does_not_suppress_later_tocolo_rules() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path();
+        fs::write(
+            base.join(".gitignore"),
+            "keep.txt\n".repeat(MAX_IGNORE_RULES_PER_FILE),
+        )
+        .unwrap();
+        fs::write(base.join(".lexcountignore"), "legacy.txt\n").unwrap();
+        fs::write(base.join(".tocoloignore"), "!keep.txt\nlocal.txt\n").unwrap();
+        let mut scopes = Vec::new();
+        load_ignore_scope(base, &IGNORE_NAMES.map(|name| base.join(name)), &mut scopes);
+        let ignored = |name: &str| is_ignored(&scopes, &base.join(name), name, false);
+        assert!(!ignored("keep.txt"));
+        assert!(ignored("legacy.txt"));
+        assert!(ignored("local.txt"));
+    }
+
+    #[test]
+    fn directory_cost_distinguishes_missing_and_invalid_rates() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("text"), "one file").unwrap();
+        let c = Counter::new("claude-opus-5-5", Default::default()).unwrap();
+        let count = |sheet: &PriceSheet| {
+            run_count_dir(
+                &c,
+                &CountDirOptions {
+                    root: dir.path(),
+                    respect_ignore: false,
+                    include_hidden: false,
+                    extensions: None,
+                    excludes: &[],
+                    max_file_bytes: 1024,
+                    top: 0,
+                    budget: None,
+                    provisional_budget: false,
+                    price_sheet: Some(sheet),
+                    sampled: None,
+                },
+            )
+        };
+        let missing = PriceSheet::empty("contract");
+        assert!(count(&missing).unwrap().estimated_cost.is_none());
+        let invalid = missing.with_model(
+            "claude-opus-5-5",
+            tocolo::Rates {
+                input: Some(1),
+                batch_discount_bps: Some(10_001),
+                ..Default::default()
+            },
+        );
+        assert!(
+            count(&invalid)
+                .unwrap_err()
+                .to_string()
+                .contains("batch_discount_bps")
+        );
     }
 
     #[test]
@@ -1344,7 +1407,8 @@ mod tests {
             for _ in 0..n {
                 pat.push_str(tokens[next() % tokens.len()]);
             }
-            if let Some(scope) = IgnoreScope::from_lines(Path::new("/repo"), [pat].into_iter(), 64)
+            if let Some(scope) =
+                IgnoreScope::from_lines(Path::new("/repo"), std::iter::once(pat.as_str()), 64)
             {
                 for p in probes {
                     let name = p

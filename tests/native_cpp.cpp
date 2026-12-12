@@ -122,6 +122,14 @@ int main() {
     assert(direct_samp.find("\"tokens\":2") != std::string::npos);
     auto direct_ctx = c.check_context_sampled_json("hello world", 0, false);
     assert(direct_ctx.find("\"provisional\":false") != std::string::npos);
+    // Passing the JSON pointer as the third argument must not implicitly opt
+    // into provisional mode and drop the caller's context window.
+    const std::string limits = R"({"limits":{"context_window":1}})";
+    auto strict_ctx = c.check_context_sampled_json("hello world", 0, false, limits.c_str());
+    assert(strict_ctx.find("\"fits\":false") != std::string::npos);
+    assert(c.check_context_sampled_json("hello world", 0, limits.c_str()) == strict_ctx);
+    assert(c.check_context_sampled_json("hello world", 0, R"({"limits":{"context_window":1}})") == strict_ctx);
+    assert(c.check_context_sampled_json("hello world", 0, 0) == direct_ctx);
     auto info_caps = tocolo::model_info_json("gpt-4o");
     assert(info_caps.find("\"capabilities\"") != std::string::npos);
     auto lazy_s = c.stream();

@@ -1,4 +1,5 @@
 //! OpenAI Chat Completions and Responses API payload adapters.
+use crate::request::templates::SystemForm;
 use crate::request::{
     ContentPart, CountBreakdown, Message, Request, RequestCount, Role, ToolCall, ToolDefinition,
     add_tokens, count_part, de_null_default, decode_base64_relaxed, decode_data_uri,
@@ -6,6 +7,46 @@ use crate::request::{
 use crate::{Backend, Count, Counter, Detail, Error, Quality};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::BTreeMap;
+
+// Keep explicit switches that may change the rendered *input* (including false).
+// Ignore unrelated sampling and transport parameters as before.
+fn template_options<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<BTreeMap<String, Value>, D::Error> {
+    let mut options = BTreeMap::<String, Value>::deserialize(d)?;
+    options.retain(|key, value| is_template_option(key, value));
+    Ok(options)
+}
+
+fn is_template_option(key: &str, value: &Value) -> bool {
+    match key {
+        "chat_template_kwargs" => {
+            !value.is_null() && !value.as_object().is_some_and(|map| map.is_empty())
+        }
+        "chat_template" | "thinking" | "reasoning" => !value.is_null(),
+        // Jinja's default filter distinguishes explicit null from undefined.
+        "add_generation_prompt"
+        | "continue_final_message"
+        | "enable_thinking"
+        | "thinking_mode"
+        | "conversational_mode"
+        | "reasoning_effort"
+        | "add_vision_id"
+        | "add_audio_id" => true,
+        _ => false,
+    }
+}
+
+fn account_for_options(mut count: RequestCount, options: &BTreeMap<String, Value>) -> RequestCount {
+    if !options.is_empty() {
+        count.quality = Quality::Estimate;
+        count
+            .warnings
+            .push("chat_template_options_not_modeled".into());
+    }
+    count
+}
 
 /// OpenAI Chat Completions JSON request payload.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
@@ -22,6 +63,10 @@ pub struct ChatRequest {
     pub functions: Vec<FunctionDefinition>,
     /// Optional structured output / `response_format` schema.
     pub response_format: Option<Value>,
+    /// Explicit template and reasoning controls. Counts use the default template and
+    /// report an estimate with a warning when controls are present.
+    #[serde(flatten, deserialize_with = "template_options")]
+    pub template_options: BTreeMap<String, Value>,
 }
 
 /// One message in an OpenAI [`ChatRequest`].
@@ -42,7 +87,9 @@ pub struct ChatMessage {
     pub function_call: Option<OpenAiFunctionCall>,
     /// Matching call ID for a `tool` role reply.
     pub tool_call_id: Option<String>,
-    /// Optional reasoning/thinking trace on an assistant message.
+    /// Optional assistant trace. Accept the `reasoning` spelling used by
+    /// some Chat APIs. Supplying both keys is ambiguous and is rejected.
+    #[serde(alias = "reasoning")]
     pub reasoning_content: Option<String>,
 }
 
@@ -191,6 +238,9 @@ pub struct ResponsesRequest {
     /// Optional server-side stored prompt template reference (unsupported offline).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prompt: Option<Value>,
+    /// Explicit template and reasoning controls, as in [`ChatRequest::template_options`].
+    #[serde(flatten, deserialize_with = "template_options")]
+    pub template_options: BTreeMap<String, Value>,
 }
 
 /// Input field of an OpenAI [`ResponsesRequest`].
@@ -510,7 +560,31 @@ fn decode_inline_file(
 }
 
 impl ChatRequest {
+    #[cfg(feature = "cli")]
+    #[doc(hidden)]
+    pub fn has_chat_only_template_options(payload: &Value) -> bool {
+        // Anthropic Messages also accepts a native top-level "thinking" field.
+        payload.as_object().is_some_and(|fields| {
+            fields
+                .iter()
+                .any(|(key, value)| key != "thinking" && is_template_option(key, value))
+        })
+    }
+
+    fn system_form(&self) -> SystemForm {
+        if matches!(
+            self.messages.first().and_then(|m| m.content.as_ref()),
+            Some(ChatContent::Parts(_))
+        ) {
+            SystemForm::Parts
+        } else {
+            SystemForm::Canonical
+        }
+    }
+
     /// Convert this OpenAI Chat Completions payload into a canonical [`Request`].
+    /// This drops template options and the original text shape. Use [`Counter::chat_detailed`]
+    /// to retain the corresponding fidelity warnings.
     pub fn to_canonical(&self) -> Result<Request, Error> {
         chat_to_canonical(self)
     }
@@ -570,7 +644,15 @@ fn chat_to_canonical(request: &ChatRequest) -> Result<Request, Error> {
                     }
                 }
             }
-            None => {}
+            None if role == Role::Assistant
+                && (!m.tool_calls.is_empty()
+                    || m.function_call.is_some()
+                    || m.reasoning_content.is_some()) => {}
+            None => {
+                return Err(Error::Invalid(format!(
+                    "missing content for {role} message"
+                )));
+            }
         }
         let mut tool_calls: Vec<ToolCall> = m
             .tool_calls
@@ -809,6 +891,9 @@ pub(crate) fn count_canonical(
 ) -> Result<RequestCount, Error> {
     let mut breakdown = CountBreakdown::default();
     let mut warnings = Vec::new();
+    if counter.model.uses_harmony() {
+        warnings.push("harmony_framing_not_modeled".into());
+    }
     // Assistant reply primer (OpenAI Cookbook Chat Completions framing).
     add_tokens(&mut breakdown.framing, 3)?;
     let mut role_cache = [None::<u64>; 5];
@@ -1040,6 +1125,23 @@ fn has_remote_value(v: Option<&Value>) -> bool {
 }
 
 impl ResponsesRequest {
+    fn system_form(&self) -> SystemForm {
+        if self.instructions.is_none()
+            && let ResponsesInput::Items(items) = &self.input
+            && matches!(
+                items.first(),
+                Some(ResponsesItem::Message {
+                    content: ResponsesContent::Parts(_),
+                    ..
+                })
+            )
+        {
+            SystemForm::Parts
+        } else {
+            SystemForm::Canonical
+        }
+    }
+
     fn reject_remote_context(&self) -> Result<(), Error> {
         if self
             .previous_response_id
@@ -1067,6 +1169,8 @@ impl ResponsesRequest {
     }
 
     /// Convert this OpenAI Responses API payload into a canonical [`Request`].
+    /// This drops template options and the original text shape. Use [`Counter::openai_responses`]
+    /// to retain the corresponding fidelity warnings.
     pub fn to_canonical(&self) -> Result<Request, Error> {
         Ok(self
             .to_canonical_with_warnings_inner(true, self.model.as_deref())?
@@ -1188,31 +1292,33 @@ impl ResponsesRequest {
             ));
         }
         for tool in &self.tools {
-            if let Some(obj) = tool.as_object() {
-                if obj.get("type").and_then(Value::as_str) == Some("function") {
-                    let name = obj
-                        .get("name")
-                        .and_then(Value::as_str)
-                        .filter(|s| !s.is_empty())
-                        .ok_or_else(|| {
-                            Error::Invalid(
-                                "Responses function tool requires a non-empty `name`".into(),
-                            )
-                        })?;
-                    canonical.tools.push(ToolDefinition {
-                        name: name.to_owned(),
-                        description: obj
-                            .get("description")
-                            .and_then(Value::as_str)
-                            .map(str::to_owned),
-                        parameters: obj.get("parameters").cloned(),
-                    });
-                } else if let Some(kind) = obj.get("type").and_then(Value::as_str) {
-                    extra_warnings.push(format!(
-                        "built-in Responses tool `{kind}` server prompt overhead is not publicly documented; omitted from offline count"
-                    ));
-                }
+            let kind = tool
+                .get("type")
+                .and_then(Value::as_str)
+                .filter(|s| !s.trim().is_empty())
+                .ok_or_else(|| Error::Invalid("Responses tool requires a nonempty type".into()))?;
+            if kind != "function" {
+                extra_warnings.push(format!(
+                    "Responses tool {kind:?} was omitted from the offline count"
+                ));
+                continue;
             }
+            // Provider tools carry extra fields such as `type` and `strict`.
+            // Keep the canonical tool decoder strict without rejecting these.
+            let function = FunctionDefinition::deserialize(tool)
+                .map_err(|e| Error::Invalid(format!("invalid Responses function tool: {e}")))?;
+            if function.name.trim().is_empty()
+                || function.parameters.as_ref().is_some_and(|p| !p.is_object())
+            {
+                return Err(Error::Invalid(
+                    "Responses function requires a nonempty name and object parameters when supplied".into(),
+                ));
+            }
+            canonical.tools.push(ToolDefinition {
+                name: function.name,
+                description: function.description,
+                parameters: function.parameters,
+            });
         }
         canonical.response_format = self.text.as_ref().and_then(|t| t.format.clone());
         Ok((canonical, extra_warnings))
@@ -1220,37 +1326,61 @@ impl ResponsesRequest {
 }
 
 impl Counter {
-    /// Count an OpenAI-compatible Chat Completions request with full breakdown.
-    /// Supports OpenAI models and open-weight chat templates (Ergo, Qwen, DeepSeek, GLM, Mistral, Kimi).
-    pub fn chat_detailed(&self, request: &ChatRequest) -> Result<RequestCount, Error> {
+    fn validate_openai_target(&self, model: Option<&str>) -> Result<(), Error> {
         if self.model.task == "embedding" {
             return Err(Error::Unsupported(
                 "use a canonical embedding input instead of a generation request".into(),
             ));
         }
-        if request.model.as_ref().is_some_and(|id| {
-            id != &self.model.id && crate::model(id).is_none_or(|m| m.id != self.model.id)
-        }) {
+        if model.is_some_and(|id| !self.matches_model(id)) {
             return Err(Error::Invalid("request model differs from counter".into()));
         }
+        Ok(())
+    }
+
+    #[cfg(feature = "cli")]
+    #[doc(hidden)]
+    pub fn profile_chat(
+        &self,
+        request: &ChatRequest,
+        prices: Option<&crate::PriceSheet>,
+    ) -> Result<crate::RequestProfile, Error> {
+        self.validate_openai_target(request.model.as_deref())?;
+        let canonical = request.to_canonical()?;
+        let form = request.system_form();
+        let mut cap = crate::request::SectionCapture::default();
+        let count = self.count_structured(&canonical, true, Some(&mut cap), form)?;
+        let count = account_for_options(count, &request.template_options);
+        self.profile_from_count(&canonical, prices, count, cap, form)
+    }
+
+    #[cfg(feature = "cli")]
+    #[doc(hidden)]
+    pub fn profile_responses(
+        &self,
+        request: &ResponsesRequest,
+        prices: Option<&crate::PriceSheet>,
+    ) -> Result<crate::RequestProfile, Error> {
+        let mut cap = crate::request::SectionCapture::default();
+        let (count, canonical) = self.openai_responses_inner(request, None, Some(&mut cap))?;
+        // The measured single-user path bypasses canonicalization.
+        let canonical = match canonical {
+            Some(req) => req,
+            None => request.to_canonical()?,
+        };
+        self.profile_from_count(&canonical, prices, count, cap, request.system_form())
+    }
+
+    /// Count an OpenAI-compatible Chat Completions request with full breakdown.
+    /// Supports OpenAI models and open-weight chat templates (Ergo, Qwen, DeepSeek, GLM, Mistral, Kimi).
+    pub fn chat_detailed(&self, request: &ChatRequest) -> Result<RequestCount, Error> {
+        self.validate_openai_target(request.model.as_deref())?;
         if request.messages.is_empty() {
             return Err(Error::Invalid("chat requires at least one message".into()));
         }
-        let canonical = chat_to_canonical(request)?;
-        if let Some(res) =
-            crate::request::templates::count_open_weight_canonical(self, &canonical, true)
-        {
-            return res;
-        }
-        if self.model.provider == "openai"
-            || matches!(
-                self.model.backend,
-                Backend::O200kBase | Backend::Cl100kBase | Backend::MeasuredO200k
-            )
-        {
-            return count_canonical(self, &canonical, None);
-        }
-        self.count_request(&canonical)
+        let count =
+            self.count_structured(&request.to_canonical()?, true, None, request.system_form())?;
+        Ok(account_for_options(count, &request.template_options))
     }
 
     /// Count an OpenAI-compatible Chat Completions request.
@@ -1264,7 +1394,8 @@ impl Counter {
     /// `conversation`, or `prompt`) offline; use [`Counter::openai_responses_with_prior`]
     /// when you already know the prior server-side token count.
     pub fn openai_responses(&self, request: &ResponsesRequest) -> Result<RequestCount, Error> {
-        self.openai_responses_inner(request, None)
+        self.openai_responses_inner(request, None, None)
+            .map(|(count, _)| count)
     }
 
     /// Count an OpenAI Responses API payload while adding a caller-supplied `prior_tokens`
@@ -1274,24 +1405,17 @@ impl Counter {
         request: &ResponsesRequest,
         prior_tokens: u64,
     ) -> Result<RequestCount, Error> {
-        self.openai_responses_inner(request, Some(prior_tokens))
+        self.openai_responses_inner(request, Some(prior_tokens), None)
+            .map(|(count, _)| count)
     }
 
     fn openai_responses_inner(
         &self,
         request: &ResponsesRequest,
         prior_tokens: Option<u64>,
-    ) -> Result<RequestCount, Error> {
-        if self.model.task == "embedding" {
-            return Err(Error::Unsupported(
-                "use a canonical embedding input instead of a generation request".into(),
-            ));
-        }
-        if request.model.as_ref().is_some_and(|id| {
-            id != &self.model.id && crate::model(id).is_none_or(|m| m.id != self.model.id)
-        }) {
-            return Err(Error::Invalid("request model differs from counter".into()));
-        }
+        capture: Option<&mut crate::request::SectionCapture>,
+    ) -> Result<(RequestCount, Option<Request>), Error> {
+        self.validate_openai_target(request.model.as_deref())?;
         let reject_remote = prior_tokens.is_none();
         if reject_remote {
             request.reject_remote_context()?;
@@ -1316,7 +1440,7 @@ impl Counter {
                 _ => None,
             },
         };
-        let mut res = if prior_tokens.is_none()
+        if prior_tokens.is_none()
             && is_openai_family
             && request.instructions.is_none()
             && request.tools.is_empty()
@@ -1329,24 +1453,25 @@ impl Counter {
             && self.model.single_user
             && let Ok(single) = crate::request::single_user_request_count(self, text, true)
         {
-            return Ok(single);
-        } else {
-            let (canonical, extra_warnings) =
-                request.to_canonical_with_warnings_inner(reject_remote, Some(&self.model.id))?;
-            let mut r = if is_openai_family {
-                let mut r = count_canonical(self, &canonical, None)?;
-                r.method = format!("openai_responses/{}", self.text_method());
-                r
-            } else {
-                self.count_request(&canonical)?
-            };
-            r.warnings.extend(extra_warnings);
+            return Ok((account_for_options(single, &request.template_options), None));
+        }
+        let (canonical, extra_warnings) =
+            request.to_canonical_with_warnings_inner(reject_remote, Some(&self.model.id))?;
+        let mut res = if is_openai_family {
+            let mut r = count_canonical(self, &canonical, capture)?;
+            r.method = format!("openai_responses/{}", self.text_method());
             r
+        } else {
+            self.count_structured(&canonical, true, capture, request.system_form())?
         };
+        res.include_omissions(extra_warnings);
         if let Some(prior) = prior_tokens {
             add_tokens(&mut res.breakdown.text, prior)?;
             res.total = res.breakdown.checked_total()?;
         }
-        Ok(res)
+        Ok((
+            account_for_options(res, &request.template_options),
+            Some(canonical),
+        ))
     }
 }

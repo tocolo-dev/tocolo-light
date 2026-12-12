@@ -42,7 +42,7 @@ pub enum CacheCommand {
         #[arg(required = true)]
         models: Vec<String>,
     },
-    /// Verify and atomically import all artifacts from an air-gapped bundle into --cache.
+    /// Verify the entire bundle, then atomically replace each artifact in --cache.
     Import { file: PathBuf },
 }
 
@@ -69,23 +69,30 @@ fn digest_hex(digest: &[u8]) -> String {
     out
 }
 
-fn verified(file: &Path, pin: &Artifact) -> Result<bool, Error> {
+fn open_if_pinned_length(file: &Path, pin: &Artifact) -> Result<Option<fs::File>, Error> {
     let input = match crate::file_input::nofollow(file) {
         Ok(f) => f,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
-        Err(e) if e.kind() == io::ErrorKind::InvalidInput => return Ok(false),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(e) if e.kind() == io::ErrorKind::InvalidInput => return Ok(None),
         Err(e) => {
             #[cfg(unix)]
             if is_symlink_open_errno(e.raw_os_error()) {
-                return Ok(false);
+                return Ok(None);
             }
             return Err(e.into());
         }
     };
     let meta = input.metadata()?;
     if !meta.is_file() || meta.len() != pin.bytes {
-        return Ok(false);
+        return Ok(None);
     }
+    Ok(Some(input))
+}
+
+fn verified(file: &Path, pin: &Artifact) -> Result<bool, Error> {
+    let Some(input) = open_if_pinned_length(file, pin)? else {
+        return Ok(false);
+    };
     let mut digest = Sha256::new();
     let mut buf = [0u8; 65_536];
     let mut copied = 0u64;
@@ -245,6 +252,20 @@ fn download_via_curl_bounded(
     Err(last_err.unwrap_or_else(|| Error::Artifact(format!("curl failed for {repo}"))))
 }
 
+// The final rename replaces a symlink itself, never its target. A directory
+// or special file in the destination slot requires explicit cleanup.
+fn check_destination(dest: &Path) -> Result<(), Error> {
+    match fs::symlink_metadata(dest) {
+        Ok(meta) if meta.is_file() || meta.is_symlink() => Ok(()),
+        Ok(_) => Err(Error::Artifact(format!(
+            "expected a file at cache destination {}",
+            dest.display()
+        ))),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e.into()),
+    }
+}
+
 fn persist_verified(temp: tempfile::TempPath, dest: &Path, pin: &Artifact) -> Result<(), Error> {
     match temp.persist(dest) {
         Ok(()) => Ok(()),
@@ -292,6 +313,7 @@ fn install_one(
     let path = directory.join(&pin.sha256);
     let mut ready = verified(&path, pin)?;
     if !ready {
+        check_destination(&path)?;
         fs::create_dir_all(directory)?;
         let temp_path = match file {
             Some(file) => {
@@ -470,7 +492,7 @@ pub fn run(command: CacheCommand, directory: &Path) -> Result<Value, Error> {
             let mut valid = Vec::new();
             let mut corrupt = Vec::new();
             let mut orphaned = Vec::new();
-            if directory.exists() {
+            if directory.try_exists()? {
                 let mut entries: Vec<_> =
                     fs::read_dir(directory)?.collect::<Result<Vec<_>, _>>()?;
                 entries.sort_by_key(|e| e.file_name());
@@ -524,7 +546,7 @@ pub fn run(command: CacheCommand, directory: &Path) -> Result<Value, Error> {
             let mut removed = Vec::new();
             let mut would_remove = Vec::new();
             let mut reclaimed_bytes = 0u64;
-            if directory.exists() {
+            if directory.try_exists()? {
                 let mut entries: Vec<_> =
                     fs::read_dir(directory)?.collect::<Result<Vec<_>, _>>()?;
                 entries.sort_by_key(|e| e.file_name());
@@ -619,12 +641,6 @@ pub fn run(command: CacheCommand, directory: &Path) -> Result<Value, Error> {
                     continue;
                 }
                 let path = directory.join(&pin.sha256);
-                if !verified(&path, pin)? {
-                    return Err(Error::Artifact(format!(
-                        "cache artifact missing or corrupt for {id} ({})",
-                        pin.sha256
-                    )));
-                }
                 entries.push((repo, pin, path));
             }
             let parent_dir = output
@@ -632,6 +648,18 @@ pub fn run(command: CacheCommand, directory: &Path) -> Result<Value, Error> {
                 .filter(|p| !p.as_os_str().is_empty())
                 .unwrap_or_else(|| Path::new("."));
             fs::create_dir_all(parent_dir)?;
+            // A bundle stored alongside the artifacts must not overwrite a
+            // digest or be mistaken for a pruning candidate. Compare directory
+            // identities after resolving aliases such as symlinks and "..".
+            if let Some(name) = output.file_name().and_then(|s| s.to_str())
+                && (name.starts_with(TEMP_PREFIX)
+                    || (name.len() == 64 && name.bytes().all(|b| b.is_ascii_hexdigit())))
+                && parent_dir.canonicalize()? == directory.canonicalize()?
+            {
+                return Err(Error::Invalid(
+                    "bundle output uses a reserved cache filename".into(),
+                ));
+            }
             let mut temp = TempBuilder::new()
                 .prefix(TEMP_PREFIX)
                 .tempfile_in(parent_dir)?;
@@ -640,35 +668,19 @@ pub fn run(command: CacheCommand, directory: &Path) -> Result<Value, Error> {
                 let mut out = io::BufWriter::new(temp.as_file_mut());
                 out.write_all(BUNDLE_MAGIC)?;
                 out.write_all(&(entries.len() as u32).to_le_bytes())?;
-                let mut buf = [0u8; 65_536];
                 for (repo, pin, path) in &entries {
+                    let Some(mut src) = open_if_pinned_length(path, pin)? else {
+                        return Err(Error::Artifact(format!(
+                            "cache artifact missing or corrupt for {repo} ({})",
+                            pin.sha256
+                        )));
+                    };
                     out.write_all(pin.sha256.as_bytes())?;
                     out.write_all(&pin.bytes.to_le_bytes())?;
-                    let mut src = crate::file_input::nofollow(path)?;
-                    let mut hasher = Sha256::new();
-                    let mut copied = 0u64;
-                    loop {
-                        let n = src.read(&mut buf)?;
-                        if n == 0 {
-                            break;
-                        }
-                        copied = copied.saturating_add(n as u64);
-                        if copied > pin.bytes {
-                            return Err(Error::Artifact(format!(
-                                "artifact grew beyond pinned {} bytes during bundle for {repo}",
-                                pin.bytes
-                            )));
-                        }
-                        hasher.update(&buf[..n]);
-                        out.write_all(&buf[..n])?;
-                    }
-                    if copied != pin.bytes || digest_hex(hasher.finalize().as_slice()) != pin.sha256
-                    {
-                        return Err(Error::Artifact(format!(
-                            "artifact changed or failed verification during bundle for {repo}"
-                        )));
-                    }
-                    total_bytes += copied;
+                    // Hash exactly the bytes written to the temporary bundle.
+                    // Nothing is published unless every digest matches.
+                    copy_and_hash_bounded(&mut src, &mut out, pin, repo)?;
+                    total_bytes += pin.bytes;
                 }
                 out.flush()?;
             }
@@ -768,6 +780,11 @@ pub fn run(command: CacheCommand, directory: &Path) -> Result<Value, Error> {
                     "unexpected trailing bytes in bundle".into(),
                 ));
             }
+            // Catch known blocked destinations before promoting even the
+            // first artifact. Concurrent changes can still affect later renames.
+            for (_, dest, _, _) in &staged {
+                check_destination(dest)?;
+            }
             let mut imported = Vec::with_capacity(staged.len());
             for (temp_path, dest, pin, meta) in staged {
                 persist_verified(temp_path, &dest, pin)?;
@@ -779,5 +796,91 @@ pub fn run(command: CacheCommand, directory: &Path) -> Result<Value, Error> {
                 "imported": imported,
             }))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const FIRST: &str = "sentence-transformers/all-MiniLM-L6-v2";
+    const SECOND: &str = "BAAI/bge-base-en-v1.5";
+
+    #[test]
+    fn bad_digest_preserves_a_previous_bundle() {
+        let dir = tempfile::tempdir().unwrap();
+        let output = dir.path().join("offline.lxc");
+        let pin = tocolo::artifact(FIRST).unwrap();
+        fs::File::create(dir.path().join(&pin.sha256))
+            .unwrap()
+            .set_len(pin.bytes)
+            .unwrap();
+        fs::write(&output, b"previous bundle").unwrap();
+        let result = run(
+            CacheCommand::Bundle {
+                output: output.clone(),
+                models: vec![FIRST.into()],
+            },
+            dir.path(),
+        );
+        assert!(matches!(result, Err(Error::Artifact(_))));
+        assert_eq!(fs::read(output).unwrap(), b"previous bundle");
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn inaccessible_cache_is_not_an_empty_cache() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("file");
+        fs::write(&file, b"ordinary file").unwrap();
+        let cache = file.join("cache");
+        for command in [CacheCommand::Verify, CacheCommand::Prune { dry_run: true }] {
+            assert!(matches!(run(command, &cache), Err(Error::Io(_))));
+        }
+    }
+
+    #[test]
+    #[ignore = "requires pinned MiniLM tokenizer"]
+    fn bundle_cannot_replace_cache_entries() {
+        let source = PathBuf::from(std::env::var_os("TOCOLO_TEST_CACHE").unwrap());
+        let cache = tempfile::tempdir().unwrap();
+        let pin = tocolo::artifact(FIRST).unwrap();
+        let entry = cache.path().join(&pin.sha256);
+        fs::copy(source.join(&pin.sha256), &entry).unwrap();
+        fs::create_dir(cache.path().join("nested")).unwrap();
+        let result = run(
+            CacheCommand::Bundle {
+                output: cache.path().join("nested/..").join(&pin.sha256),
+                models: vec![FIRST.into()],
+            },
+            cache.path(),
+        );
+        assert!(result.is_err(), "replaced an active digest with a bundle");
+        assert!(verified(&entry, pin).unwrap());
+    }
+
+    #[test]
+    #[ignore = "requires pinned MiniLM and BGE tokenizers"]
+    fn import_checks_all_destinations_before_replacing_any() {
+        let source = PathBuf::from(std::env::var_os("TOCOLO_TEST_CACHE").unwrap());
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("models.lxc");
+        run(
+            CacheCommand::Bundle {
+                output: file.clone(),
+                models: vec![FIRST.into(), SECOND.into()],
+            },
+            &source,
+        )
+        .unwrap();
+        let cache = dir.path().join("new-cache");
+        let first = cache.join(&tocolo::artifact(FIRST).unwrap().sha256);
+        let blocked = cache.join(&tocolo::artifact(SECOND).unwrap().sha256);
+        fs::create_dir_all(&blocked).unwrap();
+        fs::write(&first, b"keep").unwrap();
+        assert!(run(CacheCommand::Import { file }, &cache).is_err());
+        assert!(fs::read(&first).unwrap() == b"keep");
+        assert_eq!(fs::read_dir(cache).unwrap().count(), 2);
     }
 }

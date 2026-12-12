@@ -20,6 +20,21 @@
     "sha256": "d75c1f9f474add87cb0188d43c4fbf5c232d2af64f156fcefc5311089049100d"
   },
   {
+    "file": "qwen_embed_chat_template.jinja",
+    "url": "https://huggingface.co/Qwen/Qwen3-VL-Embedding-2B/raw/9f2f7e710d6d81056aa5c0a4f04764fec6bb7bda/chat_template.jinja",
+    "sha256": "a47e6afb389f86f45be7810f17d2686fd42b2bec7ba6e6958abf85845af258c5"
+  },
+  {
+    "file": "qwen_embed_tokenizer_config.json",
+    "url": "https://huggingface.co/Qwen/Qwen3-VL-Embedding-2B/raw/9f2f7e710d6d81056aa5c0a4f04764fec6bb7bda/tokenizer_config.json",
+    "sha256": "355f2b4e5bad7b01f11ef6cb68ebc176f61b95c3276092ea225b1bea0e01e95c"
+  },
+  {
+    "file": "qwen_embed_video_preprocessor_config.json",
+    "url": "https://huggingface.co/Qwen/Qwen3-VL-Embedding-2B/raw/9f2f7e710d6d81056aa5c0a4f04764fec6bb7bda/video_preprocessor_config.json",
+    "sha256": "59c5c9eb52182eb14c06ffb10ca9effd29adce5f238a95de23ca14a38dbd2cb1"
+  },
+  {
     "file": "qwen_embed_8B.json",
     "url": "https://huggingface.co/Qwen/Qwen3-VL-Embedding-8B/resolve/2c4565515e0f265c6511776e7193b22c0968ddc7/preprocessor_config.json",
     "sha256": "d6ccdc0fe0f6b49aaeb3c10d2687289a057233ed685b30155202898a0e5e470f"
@@ -175,8 +190,298 @@
     "sha256": "efa66d698bb95ec2fccfbb3887bb716d54d37d7f7ea977de29a26d56dffcbc32"
   },
   {
+    "file": "router-baai_bge_base_en_v1_5-embed_basic.json",
+    "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/openrouter/baai_bge_base_en_v1_5/embed_basic.json",
+    "sha256": "3dc9dd4d7503ff70605fbc64708f4c217220dbb90277768fd3fe043ddabc1faf"
+  },
+  {
+    "file": "router-baai_bge_large_en_v1_5-embed_basic.json",
+    "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/openrouter/baai_bge_large_en_v1_5/embed_basic.json",
+    "sha256": "e95ce34fee7ce4325174ce033dd8f61120524f0a923b4ccc94e02f7f493dfbcc"
+  },
+  {
+    "file": "router-baai_bge_m3-embed_basic.json",
+    "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/openrouter/baai_bge_m3/embed_basic.json",
+    "sha256": "e1f2b6b9481fc9f201254a74415ba3bc21725cc890e3f9fb6573800d90c32756"
+  },
+  {
+    "file": "router-google_gemini_3_flash_preview-context_append_1.json",
+    "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/openrouter/google_gemini_3_flash_preview/context_append_1.json",
+    "sha256": "044fe4dfbfb715a1cd9ac65dde6d054d9e77a0a053bb9373e2640604d87be454"
+  },
+  {
+    "file": "router-google_gemini_3_flash_preview-context_append_2.json",
+    "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/openrouter/google_gemini_3_flash_preview/context_append_2.json",
+    "sha256": "985a805d04eab4e07439c85320a6072c551f4a13887e73280f7b7724ba88574d"
+  },
+  {
+    "file": "router-google_gemini_3_flash_preview-multi_tool.json",
+    "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/openrouter/google_gemini_3_flash_preview/multi_tool.json",
+    "sha256": "f3e10cb5a11d79de188413981829be50777f1e823fb22bd8bd75079e061f9db0"
+  },
+  {
+    "file": "router-google_gemini_3_flash_preview-object_basic.json",
+    "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/openrouter/google_gemini_3_flash_preview/object_basic.json",
+    "sha256": "c68020b4970edb0d443f36f3321d75733a37abf717c9cffdd8ff6a5fcd694097"
+  },
+  {
+    "file": "router-google_gemini_3_flash_preview-reasoning_basic.json",
+    "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/openrouter/google_gemini_3_flash_preview/reasoning_basic.json",
+    "sha256": "998b1f3515e686ac2d616ed77d7b65ec81404d5cd9e6a79dab4d81f804f23f83"
+  },
+  {
+    "file": "router-google_gemini_3_flash_preview-token_limit.json",
+    "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/openrouter/google_gemini_3_flash_preview/token_limit.json",
+    "sha256": "644547e6d4727a077569c504ba44b7c32a5351161f4897155545c9a5f82c10a7"
+  },
+  {
+    "file": "router-google_gemini_3_flash_preview-tool_round_trip_2.json",
+    "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/openrouter/google_gemini_3_flash_preview/tool_round_trip_2.json",
+    "sha256": "044fa8e23f3a6b4a236f1fd7ba6b2874c4b0128fa1050a65492af608d4847353"
+  },
+  {
+    "file": "router-google_gemini_embedding_001-embed_basic.json",
+    "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/openrouter/google_gemini_embedding_001/embed_basic.json",
+    "sha256": "7735d39021b0055fd06172186a20cea93c787b192039e8bac15e18fb78418845"
+  },
+  {
+    "file": "router-google_gemma_4_26b_a4b_it-basic.json",
+    "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/openrouter/google_gemma_4_26b_a4b_it/basic.json",
+    "sha256": "227855292d7eb9f535c4bdd439e8ba85335198569465058ff9fd875e17f64c7e",
+    "canonical": "google/gemma-4-26b-a4b-it-20260403"
+  },
+  {
+    "file": "router-google_gemma_4_31b_it-basic.json",
+    "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/openrouter/google_gemma_4_31b_it/basic.json",
+    "sha256": "ea23914bc0ea2aaf3bf42edf97d9a82d5b41feaeae2a595b9a216e5715e5e1ce",
+    "canonical": "google/gemma-4-31b-it-20260402"
+  },
+  {
+    "file": "router-intfloat_e5_base_v2-embed_basic.json",
+    "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/openrouter/intfloat_e5_base_v2/embed_basic.json",
+    "sha256": "3263a0c85e9bf9d313e71f880f9e8d65a1a9ab82b244663fcaf063dc81d36f1c"
+  },
+  {
+    "file": "router-intfloat_e5_large_v2-embed_basic.json",
+    "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/openrouter/intfloat_e5_large_v2/embed_basic.json",
+    "sha256": "bcb3d7cd670f67f8743ce16b9387db6aef3bce8e992f1246bbd088c8fd833f53"
+  },
+  {
+    "file": "router-intfloat_multilingual_e5_large-embed_basic.json",
+    "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/openrouter/intfloat_multilingual_e5_large/embed_basic.json",
+    "sha256": "5b6b6eb3ddb8a420ca252ab0c0ca8b126913f6a3e51576c4b0af4ede3e165363"
+  },
+  {
+    "file": "router-mistralai_mistral_embed_2312-embed_basic.json",
+    "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/openrouter/mistralai_mistral_embed_2312/embed_basic.json",
+    "sha256": "4f5b17a5779af829dcc570266391c3fa395b7a45a5aca074a1ac8d74e2b05320",
+    "local_model": "mistral-embed"
+  },
+  {
+    "file": "router-openai_gpt_4_1_mini-billing_basic_usage_buffered_cold.json",
+    "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/openrouter/openai_gpt_4_1_mini/billing_basic_usage_buffered_cold.json",
+    "sha256": "1e33d0a2a81f35c4f9f035600be5b876405232cca76ebd954cebf9e65accfe24"
+  },
+  {
+    "file": "router-openai_gpt_oss_20b-basic.json",
+    "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/openrouter/openai_gpt_oss_20b/basic.json",
+    "sha256": "896cc789807e45912aa35d51fd958b8f39310fd5958317605e5359e74baba71a"
+  },
+  {
+    "file": "router-openai_text_embedding_3_large-embed_basic.json",
+    "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/openrouter/openai_text_embedding_3_large/embed_basic.json",
+    "sha256": "f9fa04808416f9b8e4a3af15a96601f21da3c9d1d6e209887340f9d75f09609c"
+  },
+  {
+    "file": "router-openai_text_embedding_3_small-embed_basic.json",
+    "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/openrouter/openai_text_embedding_3_small/embed_basic.json",
+    "sha256": "e8bda1db0e04cdb2511d4f4dc8b4ea3ac2d1f5e9fa7b5e14b90fa7b4d5bce0b0"
+  },
+  {
+    "file": "router-openai_text_embedding_ada_002-embed_basic.json",
+    "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/openrouter/openai_text_embedding_ada_002/embed_basic.json",
+    "sha256": "06ed9d814bc9df141f8f15cdd156138bd7bd814fa321947b07ddb80e7ec1d555"
+  },
+  {
+    "file": "router-perplexity_pplx_embed_v1_0_6b-embed_basic.json",
+    "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/openrouter/perplexity_pplx_embed_v1_0_6b/embed_basic.json",
+    "sha256": "441b18fb9402e4638dd93e79620f4a318c250863eac8402845c50f46d9571ecd",
+    "local_model": "perplexity-ai/pplx-embed-v1-0.6b"
+  },
+  {
+    "file": "router-perplexity_pplx_embed_v1_4b-embed_basic.json",
+    "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/openrouter/perplexity_pplx_embed_v1_4b/embed_basic.json",
+    "sha256": "2066b7e2c1afd99e00c7242042cda839baa093e1a08a31266e5275337bf821ce",
+    "local_model": "perplexity-ai/pplx-embed-v1-4b"
+  },
+  {
+    "file": "router-qwen_qwen3_5_9b-basic.json",
+    "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/openrouter/qwen_qwen3_5_9b/basic.json",
+    "sha256": "9210e8e7cdeabadbc9201487ccb49d2c481b591f7896662202fa41b9000c5779",
+    "canonical": "qwen/qwen3.5-9b-20260310"
+  },
+  {
+    "file": "router-qwen_qwen3_embedding_4b-embed_basic.json",
+    "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/openrouter/qwen_qwen3_embedding_4b/embed_basic.json",
+    "sha256": "911891b77ee3ef198c84747a5c9c309e0cefaeb597987e6b20ed1a14078893a4"
+  },
+  {
+    "file": "router-qwen_qwen3_embedding_8b-embed_basic.json",
+    "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/openrouter/qwen_qwen3_embedding_8b/embed_basic.json",
+    "sha256": "5bee55b3441ee54e08dc9f21af77f2c4982d5f41f591af44f2139946122b8c1d"
+  },
+  {
+    "file": "router-sentence_transformers_all_minilm_l12_v2-embed_basic.json",
+    "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/openrouter/sentence_transformers_all_minilm_l12_v2/embed_basic.json",
+    "sha256": "7ba3a6519a84348e165eaf9319e4858a7652e542c7f3480bedf6686d14b310ee"
+  },
+  {
+    "file": "router-sentence_transformers_all_minilm_l6_v2-embed_basic.json",
+    "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/openrouter/sentence_transformers_all_minilm_l6_v2/embed_basic.json",
+    "sha256": "5c75904dca9758c163773b5cd27d079ffda79b574dd0e2acf4648a686b8643ca"
+  },
+  {
+    "file": "router-sentence_transformers_all_mpnet_base_v2-embed_basic.json",
+    "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/openrouter/sentence_transformers_all_mpnet_base_v2/embed_basic.json",
+    "sha256": "6890960d9e6c40846b3b8673fe521d8f58331edb89baab9b0092d4c341059b6b"
+  },
+  {
+    "file": "router-sentence_transformers_multi_qa_mpnet_base_dot_v1-embed_basic.json",
+    "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/openrouter/sentence_transformers_multi_qa_mpnet_base_dot_v1/embed_basic.json",
+    "sha256": "9c976baae2608b15e5de61fbc05dbb59a2df9b8bf3d07693d5ef6ca857db32ff"
+  },
+  {
+    "file": "router-sentence_transformers_paraphrase_minilm_l6_v2-embed_basic.json",
+    "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/openrouter/sentence_transformers_paraphrase_minilm_l6_v2/embed_basic.json",
+    "sha256": "582effdd31a7b3f9055eccfa948ebc617baed61bf89037942b4ab1af850e1455"
+  },
+  {
+    "file": "router-thenlper_gte_base-embed_basic.json",
+    "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/openrouter/thenlper_gte_base/embed_basic.json",
+    "sha256": "2acbc7a7b5315bf623b0016e63baf97cbf3f6a507deba65dceaf218c208f458a"
+  },
+  {
+    "file": "router-thenlper_gte_large-embed_basic.json",
+    "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/openrouter/thenlper_gte_large/embed_basic.json",
+    "sha256": "9562840d087004292017ccb8ef3a0520710be33cb226c127d6c4078b22cacb89"
+  },
+  {
     "file": "typescript-5.9.3.tgz",
     "url": "https://registry.npmjs.org/typescript/-/typescript-5.9.3.tgz",
     "sha256": "10e108c9cf7d5f2879053dff18515fb405abf2ccef63eaaf017d9c571687a1d3"
+  },
+  {
+    "file": "direct-anthropic-claude_opus_4_5-object_basic.json",
+    "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/anthropic/claude_opus_4_5/object_basic.json",
+    "sha256": "293fd120ac8e7b2d8e92df59c9a2b927d83c202f73f32167690c4b5d4b4aa969",
+    "served": "claude-opus-4-5-20251101"
+  },
+  {
+    "file": "direct-anthropic-claude_opus_4_7-tool_round_trip_1.json",
+    "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/anthropic/claude_opus_4_7/tool_round_trip_1.json",
+    "sha256": "157ac22151529de20e729c3d24e74c0d293c7921a7c9dd8ae9ad7e2f69ac5148",
+    "served": "claude-opus-4-7"
+  },
+  {
+    "file": "direct-anthropic-claude_opus_4_8-no_tool.json",
+    "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/anthropic/claude_opus_4_8/no_tool.json",
+    "sha256": "dc96542d667f972fdd997456a733a83c150a47f62258b343794f2ca9f862e4d1",
+    "served": "claude-opus-4-8"
+  },
+  {
+    "file": "direct-anthropic-claude_sonnet_4_6-basic.json",
+    "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/anthropic/claude_sonnet_4_6/basic.json",
+    "sha256": "c15c59e4942310b4a01058cc687488acfde09bbcfd9df39b80aa0617f7aa88ae",
+    "served": "claude-sonnet-4-6"
+  },
+  {
+    "file": "direct-anthropic-claude_sonnet_4_6-tool_round_trip_1.json",
+    "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/anthropic/claude_sonnet_4_6/tool_round_trip_1.json",
+    "sha256": "50618a1a4beaac33693ee5e86d8a7a685f1e03ca3d3d3be4c8ba79e4001cc075",
+    "served": "claude-sonnet-4-6"
+  },
+  {
+    "file": "direct-anthropic-claude_sonnet_4_6-usage.json",
+    "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/anthropic/claude_sonnet_4_6/usage.json",
+    "sha256": "f3512867d52057182de26d20eecccc5f64d53f9ac360cb6df78ec5024f6a7c7d",
+    "served": "claude-sonnet-4-6"
+  },
+  {
+    "file": "direct-google-gemini_3_flash_preview-context_append_1.json",
+    "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/google/gemini_3_flash_preview/context_append_1.json",
+    "sha256": "ae6e2ad2f8e5496b282dd34b959b256162dd1238c17aaa808e2f2b1506b3b914",
+    "served": "gemini-3-flash-preview"
+  },
+  {
+    "file": "direct-google-gemini_3_flash_preview-multi_tool.json",
+    "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/google/gemini_3_flash_preview/multi_tool.json",
+    "sha256": "d5d3b213ad8211f0e517000faee7f95282d3680e7a8b503d2bee98e67d28e3ec",
+    "served": "gemini-3-flash-preview"
+  },
+  {
+    "file": "direct-google-gemini_3_flash_preview-object_basic.json",
+    "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/google/gemini_3_flash_preview/object_basic.json",
+    "sha256": "5e5534c3c66a4e0f75d06a0bf9a6969383f5d7793f0cbe5d8004bad60f209c48",
+    "served": "gemini-3-flash-preview"
+  },
+  {
+    "file": "direct-google-gemini_3_flash_preview-reasoning_basic.json",
+    "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/google/gemini_3_flash_preview/reasoning_basic.json",
+    "sha256": "48e0e150e3ce4fd6102329675df47b2c1ee463f99c7ec4aa960f92a8ba0d9f18",
+    "served": "gemini-3-flash-preview"
+  },
+  {
+    "file": "direct-google-gemini_3_flash_preview-token_limit.json",
+    "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/google/gemini_3_flash_preview/token_limit.json",
+    "sha256": "6151740e17fe2e9b2b272715fc59278f87805267e42da6c5d4ff8762a1291e9d",
+    "served": "gemini-3-flash-preview"
+  },
+  {
+    "file": "direct-openai-gpt_4o_mini-basic.json",
+    "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/openai/gpt_4o_mini/basic.json",
+    "sha256": "c7cd71188ab70d9efd0434ca848b0961d37c41db5c34a04fc6e3d27415d57b4a",
+    "served": "gpt-4o-mini-2024-07-18"
+  },
+  {
+    "file": "direct-openai-gpt_5_mini-object_basic.json",
+    "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/openai/gpt_5_mini/object_basic.json",
+    "sha256": "d409a37120a6ec57c207e98a9ddb693dd88236948e462c0a7a303835c46fc4c9",
+    "served": "gpt-5-mini-2025-08-07"
+  },
+  {
+    "file": "direct-openai-gpt_5_mini-tool_round_trip_1.json",
+    "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/openai/gpt_5_mini/tool_round_trip_1.json",
+    "sha256": "1e647b2fcae0c0303aa9ff0e05ad66e12db6cb277075d23a0e7d0493078c928a",
+    "served": "gpt-5-mini-2025-08-07"
+  },
+  {
+    "file": "direct-openai-gpt_6_astra-astra_async_tools_1.json",
+    "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/openai/gpt_6_astra/astra_async_tools_1.json",
+    "sha256": "4ad094d5b732c5a84e06f960b5b409c99e984623d0b6f70ae9e8694cbeb31785",
+    "served": "gpt-6-astra"
+  },
+  {
+    "file": "direct-openai-text_embedding_3_large-embed_basic.json",
+    "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/openai/text_embedding_3_large/embed_basic.json",
+    "sha256": "b45a01deb141438193248cb36f0f1ffa96d9c9e43dae5862becdfa620282f2e3",
+    "served": "text-embedding-3-large"
+  },
+  {
+    "file": "direct-openai-text_embedding_3_small-embed_basic.json",
+    "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/openai/text_embedding_3_small/embed_basic.json",
+    "sha256": "b208978210deda5bdbf50032b8bd1dc9c8c082527333b78bba5054e30aaf77cc",
+    "served": "text-embedding-3-small"
+  },
+  {
+    "file": "direct-openai-text_embedding_3_small-embed_batch.json",
+    "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/openai/text_embedding_3_small/embed_batch.json",
+    "sha256": "3173517aa5538baa4682d118329f0e24b44c64386f92ff1150f72c653d465bd5",
+    "served": "text-embedding-3-small"
+  },
+  {
+    "file": "direct-openai-text_embedding_ada_002-embed_basic.json",
+    "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/openai/text_embedding_ada_002/embed_basic.json",
+    "sha256": "c3ef83b61668a79a741a1de0e54baea2f6a4ee26e6e7788bec42ba63735631ae",
+    "served": "text-embedding-ada-002-v2"
   }
 ]

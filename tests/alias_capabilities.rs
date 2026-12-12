@@ -35,6 +35,33 @@ fn only_unknown_snapshots_downgrade_catalog_capabilities() {
 }
 
 #[test]
+fn raw_checkpoint_profiles_do_not_inherit_hosted_image_rules() {
+    for (route, checkpoint) in [
+        (
+            "openrouter/qwen/qwen3-vl-30b-a3b",
+            "Qwen/Qwen3-VL-30B-A3B-Instruct",
+        ),
+        (
+            "openrouter/xiaomi/mimo-v2.6-flash",
+            "XiaomiMiMo/MiMo-V2.6-Flash-MOPD",
+        ),
+    ] {
+        let (_, hosted) = model_info(route).unwrap();
+        let (model, raw) = model_info(checkpoint).unwrap();
+        assert_eq!(model.id, checkpoint);
+        assert_eq!(
+            raw.raw_text.artifact_sha256,
+            hosted.raw_text.artifact_sha256
+        );
+        assert_eq!(raw.raw_text.quality_with_cache, Quality::Exact);
+        assert_eq!(hosted.raw_text.quality_with_cache, Quality::Estimate);
+        assert!(hosted.vision.is_some());
+        assert!(raw.vision.is_none() && raw.video.is_none() && raw.audio.is_none());
+        assert!(!raw.single_user_template && !raw.bundled_pricing);
+    }
+}
+
+#[test]
 #[ignore = "requires the pinned Qwen3-8B tokenizer"]
 fn cached_artifact_cannot_upgrade_an_unknown_snapshot() {
     let cache = std::path::PathBuf::from(std::env::var_os("TOCOLO_TEST_CACHE").unwrap());

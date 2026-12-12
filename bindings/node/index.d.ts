@@ -115,7 +115,7 @@ export interface ModelCapabilities {
 }
 export interface Model { id: string; provider: string; task: string; backend: string; artifact: string | null; released: string | null; limits?: Limits; vision: string | null; video?: VideoRule | null; pdf: string | null; audio?: { input?: string | null; output?: string | null }; single_user?: boolean; capabilities?: ModelCapabilities }
 export interface ModelInfo extends Model { capabilities: ModelCapabilities }
-export interface ChatMessage { role: string; content: string | Record<string, unknown>[] | null; name?: string; reasoning_content?: string; tool_calls?: Record<string, unknown>[]; function_call?: Record<string, unknown>; tool_call_id?: string }
+export interface ChatMessage { role: string; content: string | Record<string, unknown>[] | null; name?: string; reasoning_content?: string; reasoning?: string; tool_calls?: Record<string, unknown>[]; function_call?: Record<string, unknown>; tool_call_id?: string }
 export interface ChatRequest { model?: string; messages: ChatMessage[]; tools?: Record<string, unknown>[]; functions?: Record<string, unknown>[]; response_format?: Record<string, unknown>; [key: string]: unknown }
 export interface ArtifactInfo {
   url?: string | null;
@@ -127,6 +127,7 @@ export interface ArtifactInfo {
   pattern?: string | null;
   chunking?: string | null;
   ordinary_vocab_size?: number | null;
+  embedding_special_tokens?: number | null;
   user_template?: { style: string; fixed_tokens: number; sha256: string } | null;
   speech_voices?: Record<string, number> | null;
 }

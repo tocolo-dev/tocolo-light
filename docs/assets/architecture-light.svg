@@ -1,87 +1,28 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 386" width="860" height="386" role="img" aria-label="Tocolo Dual-Path Architecture" aria-describedby="desc-arch-light">
-  <title>Tocolo Dual-Path Architecture</title>
-  <desc id="desc-arch-light">Diagram showing Tocolo&#x27;s pure-Rust core routing raw text, structured API requests, multimodal assets, and multi-GB files through Path 1 (full counts for 475 model identifiers, including estimates) or Path 2 (stratified sampling for large inputs) into counts, spans, chunking, profiling, and cost outputs across 12 integration targets.</desc>
-  <defs>
-    <marker id="arrow-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#0969da"/></marker>
-    <marker id="arrow-teal" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#0a6c55"/></marker>
-  </defs>
-  <rect x="0.5" y="0.5" width="859" height="385" rx="12" fill="#ffffff" stroke="#d0d7de"/>
-  <text x="20" y="32" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="15.5" font-weight="700" fill="#1f2328">Tocolo Architecture — Two Specialized Paths, One Pure-Rust Core</text>
-  <text x="20" y="51" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" fill="#59636e">Offline token counting, UTF-8 byte spans, request budgeting, and cost estimation across 475 catalog identifiers</text>
-  <rect x="20" y="70" width="178" height="224" rx="10" fill="#f6f8fa" stroke="#d0d7de"/>
-  <text x="32" y="92" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.5" font-weight="700" letter-spacing="0.6" fill="#59636e">INPUTS</text>
-  <rect x="30" y="104" width="158" height="37" rx="6" fill="#ffffff" stroke="#d0d7de"/>
-  <text x="39" y="119" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.5" font-weight="600" fill="#1f2328">Raw Text &amp; SSE Streams</text>
-  <text x="39" y="133" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.2" fill="#59636e">UTF-8 strings, batches, deltas</text>
-  <rect x="30" y="149" width="158" height="37" rx="6" fill="#ffffff" stroke="#d0d7de"/>
-  <text x="39" y="164" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.5" font-weight="600" fill="#1f2328">Structured API Requests</text>
-  <text x="39" y="178" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.2" fill="#59636e">OpenAI · Anthropic · Gemini</text>
-  <rect x="30" y="194" width="158" height="37" rx="6" fill="#ffffff" stroke="#d0d7de"/>
-  <text x="39" y="209" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.5" font-weight="600" fill="#1f2328">Multimodal Assets</text>
-  <text x="39" y="223" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.2" fill="#59636e">Images · Audio · PDF · Video</text>
-  <rect x="30" y="239" width="158" height="37" rx="6" fill="#ffffff" stroke="#d0d7de"/>
-  <text x="39" y="254" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.5" font-weight="600" fill="#1f2328">Multi-GB Files &amp; Repos</text>
-  <text x="39" y="268" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.2" fill="#59636e">Disk pread · .gitignore dirs</text>
-  <path d="M 198 140 C 214 140, 212 126, 226 126" fill="none" stroke="#0969da" stroke-width="2" marker-end="url(#arrow-blue)"/>
-  <path d="M 198 232 C 214 232, 212 242, 226 242" fill="none" stroke="#0a6c55" stroke-width="2" marker-end="url(#arrow-teal)"/>
-  <rect x="230" y="70" width="386" height="108" rx="10" fill="#ddf4ff" stroke="#54aeff" stroke-width="1.5"/>
-  <rect x="242" y="82" width="54" height="18" rx="4" fill="#0969da"/>
-  <text x="269" y="94.5" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9" font-weight="700" fill="#ffffff">PATH 1</text>
-  <text x="304" y="95" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12.5" font-weight="700" fill="#1f2328">Local tokenizer</text>
-  <text x="604" y="95" text-anchor="end" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="10.5" font-weight="700" fill="#0969da">Full input</text>
-  <text x="242" y="115.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.8" fill="#1f2328">• Rust engines include BPE, Metaspace, WordPiece,</text>
-  <text x="249" y="129.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.8" fill="#1f2328">Unigram Viterbi, SentencePiece, Tekken, Claude DFA, Gemini 4, Grok, Inkling</text>
-  <text x="242" y="144.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.8" fill="#1f2328">• Explicit Quality (exact / formula / estimate) &amp; SHA-256 pinned artifacts</text>
-  <text x="242" y="158.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.8" fill="#1f2328">• Parallelism, incremental streaming and byte spans on supported engines</text>
-  <rect x="230" y="190" width="386" height="104" rx="10" fill="#dafbe1" stroke="#4ac26b" stroke-width="1.5"/>
-  <rect x="242" y="202" width="54" height="18" rx="4" fill="#0a6c55"/>
-  <text x="269" y="214.5" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9" font-weight="700" fill="#ffffff">PATH 2</text>
-  <text x="304" y="215" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12.5" font-weight="700" fill="#1f2328">Stratified sampling</text>
-  <text x="604" y="215" text-anchor="end" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="10.5" font-weight="700" fill="#0a6c55">Sampled input</text>
-  <text x="242" y="235.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.8" fill="#1f2328">• Sample text windows with surrounding context</text>
-  <text x="242" y="249.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.8" fill="#1f2328">• Read selected file regions with estimate_file_sampled</text>
-  <text x="242" y="264.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.8" fill="#1f2328">• Nominal 95% sampling intervals can miss local variation</text>
-  <text x="242" y="278.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.8" fill="#1f2328">• Default budget checks use proven bounds or count the full input</text>
-  <path d="M 616 126 C 632 126, 630 140, 644 140" fill="none" stroke="#0969da" stroke-width="2" marker-end="url(#arrow-blue)"/>
-  <path d="M 616 242 C 632 242, 630 232, 644 232" fill="none" stroke="#0a6c55" stroke-width="2" marker-end="url(#arrow-teal)"/>
-  <rect x="648" y="70" width="192" height="224" rx="10" fill="#f6f8fa" stroke="#d0d7de"/>
-  <text x="660" y="92" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.5" font-weight="700" letter-spacing="0.6" fill="#59636e">OUTPUTS &amp; PLANNING</text>
-  <rect x="658" y="104" width="172" height="37" rx="6" fill="#ffffff" stroke="#d0d7de"/>
-  <text x="666" y="119" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.5" font-weight="600" fill="#1f2328">Counts, spans &amp; intervals</text>
-  <text x="666" y="133" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="8.6" fill="#59636e">text · token_spans · estimate</text>
-  <rect x="658" y="149" width="172" height="37" rx="6" fill="#ffffff" stroke="#d0d7de"/>
-  <text x="666" y="164" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.5" font-weight="600" fill="#1f2328">Chunking &amp; Trimming</text>
-  <text x="666" y="178" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="8.6" fill="#59636e">fits · truncate · chunk · trim</text>
-  <rect x="658" y="194" width="172" height="37" rx="6" fill="#ffffff" stroke="#d0d7de"/>
-  <text x="666" y="209" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.5" font-weight="600" fill="#1f2328">Profiling &amp; Comparison</text>
-  <text x="666" y="223" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="8.6" fill="#59636e">profile · compare · cache</text>
-  <rect x="658" y="239" width="172" height="37" rx="6" fill="#ffffff" stroke="#d0d7de"/>
-  <text x="666" y="254" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.5" font-weight="600" fill="#1f2328">Offline Cost Analysis</text>
-  <text x="666" y="268" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="8.6" fill="#59636e">PriceSheet · tiered &amp; batch</text>
-  <rect x="20" y="310" width="820" height="56" rx="10" fill="#fbefff" stroke="#c297ff"/>
-  <text x="34" y="330" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10" font-weight="700" letter-spacing="0.5" fill="#8250df">ONE RUST CORE · 12 TARGETS (VERSIONED C ABI tocolo_v2_* + WEBASSEMBLY)</text>
-  <rect x="34" y="338" width="46" height="20" rx="10" fill="#ffffff" stroke="#c297ff"/>
-  <text x="57.1" y="351.5" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10" font-weight="600" fill="#1f2328">Rust</text>
-  <rect x="88" y="338" width="60" height="20" rx="10" fill="#ffffff" stroke="#c297ff"/>
-  <text x="118.1" y="351.5" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10" font-weight="600" fill="#1f2328">Python</text>
-  <rect x="156" y="338" width="80" height="20" rx="10" fill="#ffffff" stroke="#c297ff"/>
-  <text x="196.1" y="351.5" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10" font-weight="600" fill="#1f2328">Node / TS</text>
-  <rect x="244" y="338" width="45" height="20" rx="10" fill="#ffffff" stroke="#c297ff"/>
-  <text x="266.7" y="351.5" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10" font-weight="600" fill="#1f2328">C</text>
-  <rect x="297" y="338" width="53" height="20" rx="10" fill="#ffffff" stroke="#c297ff"/>
-  <text x="323.7" y="351.5" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10" font-weight="600" fill="#1f2328">C++17</text>
-  <rect x="358" y="338" width="53" height="20" rx="10" fill="#ffffff" stroke="#c297ff"/>
-  <text x="384.7" y="351.5" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10" font-weight="600" fill="#1f2328">Swift</text>
-  <rect x="419" y="338" width="46" height="20" rx="10" fill="#ffffff" stroke="#c297ff"/>
-  <text x="442.3" y="351.5" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10" font-weight="600" fill="#1f2328">Ruby</text>
-  <rect x="473" y="338" width="45" height="20" rx="10" fill="#ffffff" stroke="#c297ff"/>
-  <text x="495.9" y="351.5" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10" font-weight="600" fill="#1f2328">Go</text>
-  <rect x="526" y="338" width="45" height="20" rx="10" fill="#ffffff" stroke="#c297ff"/>
-  <text x="548.9" y="351.5" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10" font-weight="600" fill="#1f2328">JVM</text>
-  <rect x="579" y="338" width="46" height="20" rx="10" fill="#ffffff" stroke="#c297ff"/>
-  <text x="602.5" y="351.5" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10" font-weight="600" fill="#1f2328">.NET</text>
-  <rect x="634" y="338" width="46" height="20" rx="10" fill="#ffffff" stroke="#c297ff"/>
-  <text x="656.7" y="351.5" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10" font-weight="600" fill="#1f2328">WASM</text>
-  <rect x="688" y="338" width="45" height="20" rx="10" fill="#ffffff" stroke="#c297ff"/>
-  <text x="710.3" y="351.5" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10" font-weight="600" fill="#1f2328">CLI</text>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 300" width="860" height="300" role="img" aria-labelledby="title desc">
+  <title id="title">How Tocolo counts a request</title>
+  <desc id="desc">Open a counter once, then reuse it. Local inputs pass through the Rust engine. Results include a count, its unit, quality and method.</desc>
+  <rect x="0.5" y="0.5" width="859" height="299" rx="10" fill="#ffffff" stroke="#d7dee7"/>
+  <text x="22.0" y="33" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-weight="600" font-size="18" fill="#1f2328">How Tocolo counts a request</text>
+  <text x="22.0" y="57" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-weight="400" font-size="14" fill="#535f6d">Open once with a model ID (558 in the catalog) or your own tokenizer. Reuse the counter across requests.</text>
+  <rect x="22" y="82" width="252.00" height="156" rx="8" fill="#f6f8fa"/>
+  <text x="38.0" y="112" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-weight="600" font-size="16" fill="#096955">Inputs</text>
+  <text x="38.0" y="140" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-weight="400" font-size="14" fill="#1f2328">Text, batches and streams</text>
+  <text x="38.0" y="164" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-weight="400" font-size="14" fill="#1f2328">Chat history and tools</text>
+  <text x="38.0" y="188" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-weight="400" font-size="14" fill="#1f2328">Images, PDFs, audio and video</text>
+  <text x="38.0" y="212" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-weight="400" font-size="14" fill="#1f2328">Local files and directories</text>
+  <text x="289.0" y="166" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-weight="400" font-size="18" fill="#535f6d">→</text>
+  <rect x="304" y="82" width="252.00" height="156" rx="8" fill="#f6f8fa"/>
+  <text x="320.0" y="112" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-weight="600" font-size="16" fill="#096955">Local Rust engine</text>
+  <text x="320.0" y="140" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-weight="400" font-size="14" fill="#1f2328">Tokenize the full input</text>
+  <text x="320.0" y="164" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-weight="400" font-size="14" fill="#1f2328">or sample text windows</text>
+  <text x="320.0" y="188" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-weight="400" font-size="14" fill="#1f2328">Apply chat and media rules</text>
+  <text x="320.0" y="212" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-weight="400" font-size="14" fill="#1f2328">Keep each method’s quality</text>
+  <text x="571.0" y="166" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-weight="400" font-size="18" fill="#535f6d">→</text>
+  <rect x="586" y="82" width="252.00" height="156" rx="8" fill="#f6f8fa"/>
+  <text x="602.0" y="112" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-weight="600" font-size="16" fill="#096955">Results</text>
+  <text x="602.0" y="140" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-weight="400" font-size="14" fill="#1f2328">Count, unit, quality and method</text>
+  <text x="602.0" y="164" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-weight="400" font-size="14" fill="#1f2328">Byte spans and chunks</text>
+  <text x="602.0" y="188" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-weight="400" font-size="14" fill="#1f2328">Context checks and trimming</text>
+  <text x="602.0" y="212" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-weight="400" font-size="14" fill="#1f2328">Cost by usage category</text>
+  <text x="22.0" y="273" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-weight="400" font-size="13" fill="#535f6d">Rust   ·   CLI   ·   Python   ·   Node.js / TS   ·   C   ·   C++   ·   Swift   ·   Go   ·   Ruby   ·   JVM   ·   .NET   ·   WebAssembly</text>
 </svg>

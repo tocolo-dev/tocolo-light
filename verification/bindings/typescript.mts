@@ -1,4 +1,4 @@
-// Compile against the installed package. Check both entry points and overload resolution.
+// Compile and run against both entry points in the installed package.
 import {
   Counter, type Count, type Rates, type RequestCount, type BilledBatch, type CurrencyCost,
 } from 'tocolo-native';
@@ -19,7 +19,9 @@ const numeric: number = counter.textTokens('hello world');
 const changed: Count = counter.recount('hello world');
 const single: Count = counter.count({ op: 'text', text: '東京' });
 const request: RequestCount = counter.openaiResponses({ input: 'a' }, { priorTokens: 1 });
-const trimmed: RequestCount = counter.trimRequest({ input: 'a' }, { maxTokens: 12 }).count;
+const trimmed: RequestCount = counter.trimRequest({
+  messages: [{ role: 'user', content: [{ type: 'text', text: 'a' }] }],
+}, { maxTokens: 12 }).count;
 const video: Count = counter.video(2000, { fps: 2, width: 640, height: 480 });
 using stream = counter.stream();
 stream.feedBytes(new Uint8Array([0]));
@@ -34,9 +36,18 @@ const wire: BilledBatch[] = counter.count({
 });
 const exactCost: string = wire[0].cost_trillionths_usd;
 
-// @ts-expect-error Only the convenience method converts bigint to decimal text.
-counter.count({ op: 'plan_batch_with_costs', tokens: [1], costs_trillionths: [limit], max_cost_trillionths: limit, planner });
-// @ts-expect-error An omitted tiers field is allowed. An explicit null fails decoding.
-const badRates: Rates = { tiers: null };
-// @ts-expect-error Media dimensions must be numeric.
-counter.video(1000, { width: '640' });
+if (!report.dry_run || numeric !== 2 || changed.tokens !== numeric || single.quality !== 'exact' ||
+    request.total <= 1 || trimmed.breakdown.text !== 1 || video.tokens <= 0 || completed.tokens !== 1 ||
+    quote !== converted.total || !exactAmount || exactCost !== limit.toString() ||
+    batches[0].cost_trillionths_usd !== exactCost) {
+  throw new Error('The installed TypeScript consumer returned inconsistent results');
+}
+
+function invalidInputs(counter: Counter) {
+  // @ts-expect-error Only the convenience method converts bigint to decimal text.
+  counter.count({ op: 'plan_batch_with_costs', tokens: [1], costs_trillionths: [limit], max_cost_trillionths: limit, planner });
+  // @ts-expect-error An omitted tiers field is allowed. An explicit null fails decoding.
+  const badRates: Rates = { tiers: null };
+  // @ts-expect-error Media dimensions must be numeric.
+  counter.video(1000, { width: '640' });
+}

@@ -2,12 +2,91 @@
 use crate::Error;
 use crate::backends::hf_bpe::{AddedFlags, AddedMatcher, PieceSet, PieceSetBuilder, RawAddedToken};
 use serde::Deserialize;
+use unicode_categories::UnicodeCategories;
 use unicode_general_category::{GeneralCategory, get_general_category};
-use unicode_normalization::UnicodeNormalization;
+use unicode_normalization_alignments::UnicodeNormalization;
+
+const MAX_WORDPIECE_TOKEN_BYTES: usize = 1024;
+const MAX_WORDPIECE_WORD_CHARS: usize = 1024;
+
+/// A two-byte prefix gives exact one- and two-byte hits and bounds on
+/// longer matches. Verify every longer candidate against the byte arena.
+struct PieceIndex {
+    first: Box<[PrefixRow]>,
+    longer: Option<PieceSet>,
+}
+
+#[derive(Default)]
+struct PrefixRow {
+    single: bool,
+    // Only allocate second-byte tables for occupied first bytes (256 max).
+    // Bit 0 marks a complete pair, remaining bits hold the longest piece.
+    pairs: Option<Box<[u16; 256]>>,
+}
+
+impl PieceIndex {
+    fn new(entries: Vec<&[u8]>) -> Result<Self, Error> {
+        let mut first: Box<[PrefixRow]> = (0..256).map(|_| PrefixRow::default()).collect();
+        let mut longer = 0;
+        let mut capacity = 0;
+        for &bytes in &entries {
+            match *bytes {
+                [] => (),
+                [a] => first[a as usize].single = true,
+                [a, b, ..] => {
+                    let row = first[a as usize]
+                        .pairs
+                        .get_or_insert_with(|| Box::new([0; 256]));
+                    let entry = &mut row[b as usize];
+                    if bytes.len() == 2 {
+                        *entry |= 1;
+                    } else {
+                        *entry = (*entry).max(((bytes.len() as u16) << 1) | (*entry & 1));
+                        longer += 1;
+                        capacity += bytes.len();
+                    }
+                }
+            }
+        }
+        let longer = if longer == 0 {
+            None
+        } else {
+            let mut pieces = PieceSetBuilder::with_capacity(longer, capacity)?;
+            for bytes in entries.into_iter().filter(|bytes| bytes.len() > 2) {
+                pieces.insert(bytes)?;
+            }
+            Some(pieces.finish())
+        };
+        Ok(Self { first, longer })
+    }
+
+    #[inline(always)]
+    fn longest(&self, bytes: &[u8]) -> usize {
+        let row = &self.first[bytes[0] as usize];
+        let pair = match (&row.pairs, bytes.get(1)) {
+            (Some(pairs), Some(&b)) => pairs[b as usize],
+            _ => 0,
+        };
+        if let Some(longer) = &self.longer {
+            let upper = (pair >> 1) as usize;
+            debug_assert!(upper <= longer.max_len());
+            for len in (3..=upper.min(bytes.len())).rev() {
+                if longer.contains(&bytes[..len]) {
+                    return len;
+                }
+            }
+        }
+        if pair & 1 != 0 {
+            2
+        } else {
+            row.single as usize
+        }
+    }
+}
 
 pub(crate) struct WordPiece {
-    vocab: PieceSet,
-    prefix: String,
+    initial: PieceIndex,
+    continuation: Option<PieceIndex>,
     max_input_chars_per_word: usize,
     clean_text: bool,
     handle_chinese_chars: bool,
@@ -16,6 +95,9 @@ pub(crate) struct WordPiece {
     added_raw: Option<AddedMatcher>,
     added_normalized: Option<AddedMatcher>,
     added_no_ws: bool,
+    added_after_start: u128,
+    added_before_end: u128,
+    added_ascii_only: bool,
 }
 
 impl WordPiece {
@@ -31,8 +113,6 @@ impl WordPiece {
         if parsed.model.kind.as_deref() != Some("WordPiece") {
             return Ok(None);
         }
-        const MAX_WORDPIECE_WORD_CHARS: usize = 1024;
-        const MAX_WORDPIECE_TOKEN_BYTES: usize = 1024;
         let max_input_chars_per_word = parsed.model.max_input_chars_per_word.unwrap_or(100);
         if max_input_chars_per_word > MAX_WORDPIECE_WORD_CHARS {
             return Err(Error::Artifact(format!(
@@ -106,17 +186,31 @@ impl WordPiece {
             .collect();
         // Insert descending by vocab ID so lowest-ID (most frequent) tokens win L1 `hot_short`.
         vocab_items.sort_unstable_by_key(|&(id, _)| std::cmp::Reverse(id));
-        let mut vocab_builder =
-            PieceSetBuilder::with_capacity(vocab_items.len(), vocab_items.len().saturating_mul(8))?;
-        for (_, k) in vocab_items {
-            vocab_builder.insert(k.as_bytes())?;
-        }
-        let vocab = vocab_builder.finish();
         let prefix = parsed
             .model
             .continuing_subword_prefix
-            .unwrap_or_else(|| "##".into());
-
+            .as_deref()
+            .unwrap_or("##");
+        let mut initial = Vec::with_capacity(vocab_items.len());
+        let mut continuation = Vec::new();
+        for (_, token) in &vocab_items {
+            // Punctuation is isolated before word segmentation. In particular
+            // a "##" continuation cannot also occur at the start of a word.
+            if !token.starts_with(|c: char| c.is_ascii_punctuation()) {
+                initial.push(token.as_bytes());
+            }
+            if !prefix.is_empty()
+                && let Some(suffix) = token.strip_prefix(prefix)
+            {
+                continuation.push(suffix.as_bytes());
+            }
+        }
+        let initial = PieceIndex::new(initial)?;
+        let continuation = if prefix.is_empty() {
+            None
+        } else {
+            Some(PieceIndex::new(continuation)?)
+        };
         let added_no_ws = raw_entries
             .iter()
             .chain(norm_entries.iter())
@@ -127,9 +221,27 @@ impl WordPiece {
                     && !s.bytes().any(|b| matches!(b, b' ' | b'\t' | b'\n' | b'\r'))
             });
 
+        // A delimiter may be safe on just one side, e.g. before '[' or
+        // after ']' in a model registering [MASK] and [CLS].
+        let mut added_after_start = 0u128;
+        let mut added_before_end = 0u128;
+        let mut added_ascii_only = true;
+        for (s, _) in raw_entries.iter().chain(norm_entries.iter()) {
+            added_ascii_only &= s.is_ascii();
+            for (i, b) in s.bytes().enumerate() {
+                if b.is_ascii_punctuation() {
+                    if i > 0 {
+                        added_after_start |= 1 << b;
+                    }
+                    if i + 1 < s.len() {
+                        added_before_end |= 1 << b;
+                    }
+                }
+            }
+        }
         Ok(Some(Self {
-            vocab,
-            prefix,
+            initial,
+            continuation,
             max_input_chars_per_word,
             clean_text,
             handle_chinese_chars,
@@ -138,12 +250,59 @@ impl WordPiece {
             added_raw,
             added_normalized,
             added_no_ws,
+            added_after_start,
+            added_before_end,
+            added_ascii_only,
         }))
     }
 
     #[inline]
     pub(crate) fn can_ws_split(&self) -> bool {
         self.added_no_ws
+    }
+
+    // A partial word can be expensive even when the complete word is one
+    // [UNK]. Extend a long run to a real BERT boundary. Isolated punctuation
+    // and spaced Chinese characters keep this bounded on JSON and CJK text.
+    fn long_run_end(&self, text: &str, remaining: u64) -> usize {
+        let target = usize::try_from(remaining.saturating_mul(3))
+            .unwrap_or(usize::MAX)
+            .max(1);
+        for (i, c) in text.char_indices() {
+            if matches!(c, ' ' | '\t' | '\n' | '\r') {
+                return i;
+            }
+            if i < target {
+                continue;
+            }
+            if c.is_ascii_punctuation() {
+                let bit = 1u128 << c as u32;
+                if self.added_after_start & bit == 0 {
+                    return i;
+                }
+                if self.added_before_end & bit == 0 {
+                    return i + 1;
+                }
+            } else if !c.is_ascii()
+                && self.added_ascii_only
+                && !(self.clean_text && is_bert_control(c))
+            {
+                // Chinese isolation and whitespace stop normalized matches.
+                // Only use punctuation that stays non-ASCII after NFD.
+                if (self.handle_chinese_chars && is_chinese_char(c))
+                    || c.is_whitespace()
+                    || (is_bert_punc(c)
+                        && (!self.strip_accents
+                            || std::iter::once(c)
+                                .nfd()
+                                .next()
+                                .is_some_and(|(ch, _)| !ch.is_ascii())))
+                {
+                    return i;
+                }
+            }
+        }
+        text.len()
     }
 
     /// Word-boundary prefix hint for `budget` tokens when no added token crosses ASCII whitespace.
@@ -178,18 +337,13 @@ impl WordPiece {
             while i < scan_lim && !matches!(bytes[i], b' ' | b'\t' | b'\n' | b'\r') {
                 i += 1;
             }
-            let w_end = i;
-            if w_end - w_start > max_eager {
-                // Space-free run (e.g. CJK or minified JSON): avoid full-tail tokenization.
-                return Some(crate::PrefixHint::Aborted {
-                    cut: last_good,
-                    tokens_at_cut: Some(tokens),
-                });
+            if i - w_start > max_eager {
+                i = w_start + self.long_run_end(&text[w_start..], rem);
             }
-            let wt = self.count_serial(&text[w_start..w_end]);
+            let wt = self.count_serial(&text[w_start..i]);
             if tokens.saturating_add(wt) <= budget {
                 tokens += wt;
-                last_good = w_end;
+                last_good = i;
             } else {
                 return Some(crate::PrefixHint::Exceeded {
                     cut: last_good,
@@ -288,168 +442,56 @@ impl WordPiece {
         })
     }
 
-    /// Zero-allocation streaming ASCII WordPiece counter: handles `clean_text`, `lowercase`,
-    /// BERT whitespace/punctuation splitting, and stack-buffered subword probing in one pass.
+    /// ASCII words fit in one byte per character. Once the configured
+    /// limit is exceeded the whole word is [UNK], so stop buffering it.
     fn count_ascii_streaming(&self, bytes: &[u8]) -> u64 {
         let mut total = 0u64;
-        let mut word = [0u8; 128];
-        let mut wlen = 0usize;
-        let mut overflow: Option<Vec<u8>> = None;
-        let mut oversized = false;
-        let mut sub_buf = String::new();
-
-        let flush = |wlen: &mut usize,
-                     overflow: &mut Option<Vec<u8>>,
-                     oversized: &mut bool,
-                     word: &[u8; 128],
-                     sub_buf: &mut String,
-                     total: &mut u64| {
-            if *oversized {
-                *oversized = false;
-                *wlen = 0;
-                *overflow = None;
-                *total += 1;
-            } else if let Some(vec) = overflow.take() {
-                *wlen = 0;
-                if vec.len() > self.max_input_chars_per_word {
-                    *total += 1;
-                } else {
-                    *total += self.count_ascii_word(&vec, sub_buf);
-                }
-            } else if *wlen > 0 {
-                let len = *wlen;
-                *wlen = 0;
-                if len == 1 || len > self.max_input_chars_per_word {
-                    *total += 1;
-                } else {
-                    *total += self.count_ascii_word(&word[..len], sub_buf);
-                }
-            }
+        let mut word = [0u8; MAX_WORDPIECE_WORD_CHARS];
+        let mut len = 0usize;
+        let flush = |word: &[u8], len: usize| match len {
+            0 => 0,
+            1 => 1,
+            _ if len > self.max_input_chars_per_word => 1,
+            _ => self.count_pieces(&word[..len]),
         };
 
         for &b in bytes {
-            if self.clean_text
-                && (b == 0 || b == 0x7F || (b < 0x20 && !matches!(b, b'\t' | b'\n' | b'\r')))
-            {
+            if self.clean_text && b.is_ascii_control() && !matches!(b, b'\t' | b'\n' | b'\r') {
                 continue;
             }
-            if matches!(b, b' ' | b'\t' | b'\n' | b'\r' | 0x0B | 0x0C) {
-                flush(
-                    &mut wlen,
-                    &mut overflow,
-                    &mut oversized,
-                    &word,
-                    &mut sub_buf,
-                    &mut total,
-                );
+            if b.is_ascii_punctuation() || b.is_ascii_whitespace() || b == 0x0b {
+                total += flush(&word, len) + u64::from(b.is_ascii_punctuation());
+                len = 0;
                 continue;
             }
-            if b.is_ascii_punctuation() {
-                flush(
-                    &mut wlen,
-                    &mut overflow,
-                    &mut oversized,
-                    &word,
-                    &mut sub_buf,
-                    &mut total,
-                );
-                // Any single-character punctuation token always produces exactly 1 token (vocab or [UNK]).
-                total += 1;
-                continue;
-            }
-            if oversized {
-                continue;
-            }
-            let out_b = if self.lowercase {
-                b.to_ascii_lowercase()
-            } else {
-                b
-            };
-            if let Some(vec) = overflow.as_mut() {
-                if vec.len() >= self.max_input_chars_per_word {
-                    oversized = true;
-                    overflow = None;
+            if len < self.max_input_chars_per_word {
+                word[len] = if self.lowercase {
+                    b.to_ascii_lowercase()
                 } else {
-                    vec.push(out_b);
-                }
-            } else if wlen >= self.max_input_chars_per_word {
-                oversized = true;
-            } else if wlen < word.len() {
-                word[wlen] = out_b;
-                wlen += 1;
-            } else {
-                let mut vec = Vec::with_capacity(self.max_input_chars_per_word.min(256));
-                vec.extend_from_slice(&word);
-                vec.push(out_b);
-                overflow = Some(vec);
+                    b
+                };
             }
+            len += 1;
         }
-        flush(
-            &mut wlen,
-            &mut overflow,
-            &mut oversized,
-            &word,
-            &mut sub_buf,
-            &mut total,
-        );
-        total
+        total + flush(&word, len)
     }
 
     #[inline(always)]
-    fn count_ascii_word(&self, word: &[u8], buf: &mut String) -> u64 {
-        if self.vocab.contains(word) {
-            return 1;
-        }
-        let prefix = self.prefix.as_bytes();
-        let max_len = self.vocab.max_len();
-        let mut stack_sub = [0u8; 128];
-        let mut start = 0usize;
-        let mut sub_tokens = 0u64;
-        while start < word.len() {
-            let max_sub = if start == 0 {
-                max_len
-            } else {
-                max_len.saturating_sub(prefix.len())
-            };
-            let max_end = word.len().min(start.saturating_add(max_sub));
-            let mut end = max_end;
-            let mut found = false;
-            if start == 0 {
-                while end > start {
-                    if self.vocab.contains(&word[start..end]) {
-                        found = true;
-                        break;
-                    }
-                    end -= 1;
-                }
-            } else {
-                let plen = prefix.len();
-                let full_len = plen + (max_end - start);
-                let probe_buf: &[u8] = if full_len <= stack_sub.len() {
-                    stack_sub[..plen].copy_from_slice(prefix);
-                    stack_sub[plen..full_len].copy_from_slice(&word[start..max_end]);
-                    &stack_sub[..full_len]
-                } else {
-                    buf.clear();
-                    buf.push_str(&self.prefix);
-                    buf.push_str(std::str::from_utf8(&word[start..max_end]).expect("ASCII"));
-                    buf.as_bytes()
-                };
-                while end > start {
-                    if self.vocab.contains(&probe_buf[..plen + (end - start)]) {
-                        found = true;
-                        break;
-                    }
-                    end -= 1;
-                }
+    fn count_pieces(&self, mut word: &[u8]) -> u64 {
+        let mut index = &self.initial;
+        let mut count = 0;
+        while !word.is_empty() {
+            // All pieces are complete UTF-8, so every hit ends on a
+            // character boundary, including after a custom prefix.
+            let len = index.longest(word);
+            if len == 0 {
+                return 1; // The entire word becomes a single [UNK].
             }
-            if !found {
-                return 1;
-            }
-            sub_tokens += 1;
-            start = end;
+            count += 1;
+            word = &word[len..];
+            index = self.continuation.as_ref().unwrap_or(&self.initial);
         }
-        sub_tokens
+        count
     }
 
     fn bert_normalize(&self, text: &str) -> String {
@@ -464,87 +506,40 @@ impl WordPiece {
 
     fn count_pretokenized(&self, text: &str) -> u64 {
         let mut total = 0u64;
-        let mut buf = String::new();
-        for ws_part in text.split(char::is_whitespace) {
-            if ws_part.is_empty() {
+        // BERT discards whitespace and isolates punctuation. Both boundaries
+        // end a word, so one pass over normalized scalars is sufficient.
+        let mut start = 0;
+        for (i, ch) in text.char_indices() {
+            let whitespace = ch.is_whitespace();
+            if !whitespace && !is_bert_punc(ch) {
                 continue;
             }
-            // Isolate every BERT punctuation character.
-            let mut start = 0usize;
-            for (i, ch) in ws_part.char_indices() {
-                if is_bert_punc(ch) {
-                    if i > start {
-                        total += self.count_word(&ws_part[start..i], &mut buf);
-                    }
-                    let end = i + ch.len_utf8();
-                    // Every isolated 1-char punctuation word produces exactly 1 WordPiece token.
-                    total += 1;
-                    start = end;
-                }
+            if i > start {
+                total += self.count_word(&text[start..i]);
             }
-            if start < ws_part.len() {
-                total += self.count_word(&ws_part[start..], &mut buf);
-            }
+            total += u64::from(!whitespace);
+            start = i + ch.len_utf8();
+        }
+        if start < text.len() {
+            total += self.count_word(&text[start..]);
         }
         total
     }
 
-    fn count_word(&self, word: &str, buf: &mut String) -> u64 {
+    fn count_word(&self, word: &str) -> u64 {
         if word.is_empty() {
             return 0;
         }
         // Any 1-character word in WordPiece always produces exactly 1 token (vocab hit or [UNK]).
-        if word.len() == 1 || word.chars().nth(1).is_none() {
+        if word.len() == 1 || (word.len() <= 4 && word.chars().nth(1).is_none()) {
             return 1;
         }
-        if word.chars().count() > self.max_input_chars_per_word {
+        if word.len() > self.max_input_chars_per_word
+            && word.chars().count() > self.max_input_chars_per_word
+        {
             return 1;
         }
-        // Fast path: whole word directly in vocab (most common English words).
-        if self.vocab.contains(word.as_bytes()) {
-            return 1;
-        }
-        let max_len = self.vocab.max_len();
-        let mut start = 0usize;
-        let mut sub_tokens = 0u64;
-        let plen = self.prefix.len();
-        while start < word.len() {
-            let max_sub = if start == 0 {
-                max_len
-            } else {
-                max_len.saturating_sub(plen)
-            };
-            let max_end = word.floor_char_boundary(word.len().min(start.saturating_add(max_sub)));
-            let mut end = max_end;
-            let mut found = false;
-            if start == 0 {
-                while end > start {
-                    if self.vocab.contains(&word.as_bytes()[start..end]) {
-                        found = true;
-                        break;
-                    }
-                    end = word.floor_char_boundary(end - 1);
-                }
-            } else {
-                buf.clear();
-                buf.push_str(&self.prefix);
-                buf.push_str(&word[start..max_end]);
-                let probe_bytes = buf.as_bytes();
-                while end > start {
-                    if self.vocab.contains(&probe_bytes[..plen + (end - start)]) {
-                        found = true;
-                        break;
-                    }
-                    end = word.floor_char_boundary(end - 1);
-                }
-            }
-            if !found {
-                return 1; // Whole word collapses to a single [UNK] token.
-            }
-            sub_tokens += 1;
-            start = end;
-        }
-        sub_tokens
+        self.count_pieces(word.as_bytes())
     }
 }
 
@@ -556,6 +551,7 @@ fn bert_normalize_text(
     lowercase: bool,
 ) -> String {
     // Single-allocation fused pipeline: clean_text -> handle_chinese_chars -> strip_accents -> lowercase.
+    #[derive(Clone)]
     struct CleanAndChinese<'a> {
         chars: std::str::Chars<'a>,
         clean_text: bool,
@@ -615,9 +611,29 @@ fn bert_normalize_text(
         }
     };
     if strip_accents && !text.is_ascii() {
-        for c in stream.nfd() {
-            if c.is_ascii() || get_general_category(c) != GeneralCategory::NonspacingMark {
-                push_final(&mut out, c);
+        // NFD decomposes, then reorders non-starters. BERT normally removes
+        // all non-starters, so avoid the reordering buffer unless one survives.
+        // Restart through the full NFD iterator in that rare case.
+        use unicode_normalization_alignments::char::{
+            canonical_combining_class, decompose_canonical,
+        };
+
+        let mut needs_order = false;
+        for c in stream.clone() {
+            decompose_canonical(c, |ch| {
+                if ch.is_ascii() || !is_bert_nonspacing_mark(ch) {
+                    needs_order |= !ch.is_ascii() && canonical_combining_class(ch) != 0;
+                    push_final(&mut out, ch);
+                }
+            });
+            if needs_order {
+                out.clear();
+                for (ch, _) in stream.nfd() {
+                    if ch.is_ascii() || !is_bert_nonspacing_mark(ch) {
+                        push_final(&mut out, ch);
+                    }
+                }
+                break;
             }
         }
     } else {
@@ -638,14 +654,37 @@ fn is_bert_control(c: char) -> bool {
     if c.is_ascii() {
         return c.is_ascii_control() && !matches!(c, '\t' | '\n' | '\r');
     }
+    // Match HF BertNormalizer exactly. In particular, unassigned scalars
+    // survive cleaning and may contribute an unknown token.
+    match get_general_category(c) {
+        GeneralCategory::Control | GeneralCategory::PrivateUse => true,
+        GeneralCategory::Format => is_bert_format(c),
+        _ => false,
+    }
+}
+
+// Keep the older category table searches off the common letter paths.
+#[cold]
+fn is_bert_format(c: char) -> bool {
+    c.is_other()
+}
+
+#[cold]
+fn bert_mark_lookup(c: char) -> bool {
+    c.is_mark_nonspacing()
+}
+
+#[cold]
+fn bert_punc_lookup(c: char) -> bool {
+    c.is_punctuation()
+}
+
+#[inline]
+fn is_bert_nonspacing_mark(c: char) -> bool {
     matches!(
         get_general_category(c),
-        GeneralCategory::Control
-            | GeneralCategory::Format
-            | GeneralCategory::PrivateUse
-            | GeneralCategory::Surrogate
-            | GeneralCategory::Unassigned
-    )
+        GeneralCategory::NonspacingMark | GeneralCategory::SpacingMark
+    ) && (c < '\u{07fd}' || bert_mark_lookup(c))
 }
 
 #[inline]
@@ -653,16 +692,18 @@ fn is_bert_punc(c: char) -> bool {
     if c.is_ascii() {
         return c.is_ascii_punctuation();
     }
-    matches!(
-        get_general_category(c),
-        GeneralCategory::ConnectorPunctuation
-            | GeneralCategory::DashPunctuation
-            | GeneralCategory::OpenPunctuation
-            | GeneralCategory::ClosePunctuation
-            | GeneralCategory::InitialPunctuation
-            | GeneralCategory::FinalPunctuation
-            | GeneralCategory::OtherPunctuation
-    )
+    // Two former punctuation marks are now symbols or nonspacing marks.
+    matches!(c, '\u{166d}' | '\u{111c9}')
+        || (matches!(
+            get_general_category(c),
+            GeneralCategory::ConnectorPunctuation
+                | GeneralCategory::DashPunctuation
+                | GeneralCategory::OpenPunctuation
+                | GeneralCategory::ClosePunctuation
+                | GeneralCategory::InitialPunctuation
+                | GeneralCategory::FinalPunctuation
+                | GeneralCategory::OtherPunctuation
+        ) && bert_punc_lookup(c))
 }
 
 #[inline]
@@ -770,7 +811,14 @@ mod tests {
             ),
             "supercalifragilisticexpialidocious internationalization",
             &"a".repeat(150),
+            &"á".repeat(2400),
+            &("hello ".to_owned() + &"á".repeat(2400)),
+            &("中。".repeat(8) + &"á".repeat(2400)),
+            &("[MASK]".repeat(9) + &"á".repeat(2400)),
             "👨‍👩‍👧‍👦 🇺🇸 日本語 한국어 العربية",
+            "م\u{061d}م বাংলা\u{09fd}দেশ a\u{111c9}b a\u{166d}b",
+            "a\u{1734}b a\u{0890}b a\u{08ca}b \u{0378} \u{ffff}",
+            "a\u{08e0}\u{302e}b \u{11938} a\u{08ca}\u{08cf}b",
         ];
 
         let mut checked = 0usize;
@@ -786,6 +834,24 @@ mod tests {
                 let expected = hf.encode_fast(*text, false).unwrap().len() as u64;
                 let actual = native.count(text);
                 assert_eq!(actual, expected, "{repo} mismatch on {text:?}");
+                if native.can_ws_split() {
+                    assert!(
+                        matches!(
+                            native.budget_prefix_hint(text, expected),
+                            Some(crate::PrefixHint::Fits(n)) if n == expected
+                        ),
+                        "{repo} failed at its exact budget of {expected}"
+                    );
+                    if expected > 0 {
+                        assert!(
+                            matches!(
+                                native.budget_prefix_hint(text, expected - 1),
+                                Some(crate::PrefixHint::Exceeded { .. })
+                            ),
+                            "{repo} accepted a budget below {expected}"
+                        );
+                    }
+                }
             }
             checked += 1;
         }
@@ -796,6 +862,127 @@ mod tests {
 #[cfg(test)]
 mod unit_tests {
     use super::*;
+
+    #[test]
+    fn bert_category_fast_paths_cover_every_unicode_scalar() {
+        for c in char::MIN..=char::MAX {
+            let control = !matches!(c, '\t' | '\r' | '\n') && c.is_other();
+            let punctuation = c.is_ascii_punctuation() || c.is_punctuation();
+            assert_eq!(is_bert_control(c), control, "{c:?}");
+            assert_eq!(is_bert_punc(c), punctuation, "{c:?}");
+            assert_eq!(is_bert_nonspacing_mark(c), c.is_mark_nonspacing(), "{c:?}");
+        }
+    }
+
+    #[test]
+    fn tiny_vocab_does_not_require_a_hash_table() {
+        let pieces = PieceIndex::new(vec![b"x", b"xy"]).unwrap();
+        assert!(pieces.longer.is_none());
+        assert_eq!(
+            pieces
+                .first
+                .iter()
+                .filter(|row| row.pairs.is_some())
+                .count(),
+            1
+        );
+        assert_eq!(pieces.longest(b"xyz"), 2);
+        assert_eq!(pieces.longest(b"xz"), 1);
+        assert_eq!(pieces.longest(b"z"), 0);
+    }
+
+    #[test]
+    fn greedy_prefixes_and_unknown_words_match_wordpiece() {
+        for prefix in ["##", "", "p", "🧩"] {
+            let mut vocab = serde_json::json!({"[UNK]": 0, "ab": 1, "abzzz": 2});
+            for (i, suffix) in ["x", "cx", "cxxy", "é", "한", "🙂"].iter().enumerate() {
+                vocab[format!("{prefix}{suffix}")] = (i + 3).into();
+            }
+            let raw = serde_json::json!({
+                "normalizer": {"type": "BertNormalizer", "lowercase": false},
+                "pre_tokenizer": {"type": "BertPreTokenizer"},
+                "model": {
+                    "type": "WordPiece", "vocab": vocab,
+                    "continuing_subword_prefix": prefix, "max_input_chars_per_word": 1024
+                }
+            });
+            let wp = WordPiece::try_load(&serde_json::to_vec(&raw).unwrap())
+                .unwrap()
+                .unwrap();
+            // Try the longest whole piece, fall back to a shorter pair,
+            // or replace the entire word with [UNK] on any unseen suffix.
+            for (word, tokens) in [
+                ("abcxxy", 2),
+                ("abcxxx", 4),
+                ("abé한🙂", 4),
+                ("abzz", 1),
+                ("abxxxr abxxxr", 2),
+                ("abxx!ab", 5),
+            ] {
+                assert_eq!(wp.count(word), tokens, "{prefix:?}, {word:?}");
+            }
+            assert_eq!(wp.count(&format!("ab{}", "x".repeat(1022))), 1023);
+            assert_eq!(wp.count(&format!("ab{}", "x".repeat(1023))), 1);
+            if prefix == "p" {
+                // A non-punctuation prefix can also begin an ordinary word.
+                assert_eq!(wp.count("pcxx"), 2);
+            }
+        }
+    }
+
+    #[test]
+    fn bert_uses_hugging_face_unicode_categories() {
+        // HF tokenizers 0.22.2 and 0.23.2, BertNormalizer and BertPreTokenizer.
+        // Some characters changed categories after the BERT tables were built.
+        let raw = serde_json::json!({
+            "normalizer": {"type": "BertNormalizer"},
+            "pre_tokenizer": {"type": "BertPreTokenizer"},
+            "model": {"type": "WordPiece", "vocab": {"a": 0, "b": 1, "##b": 2, "[UNK]": 3}}
+        });
+        let wp = WordPiece::try_load(&serde_json::to_vec(&raw).unwrap())
+            .unwrap()
+            .unwrap();
+        for (text, expected) in [
+            ("a\u{061d}b", 1),  // Arabic end of text mark is part of the unknown word.
+            ("a\u{111c9}b", 3), // Sharada sandhi mark is punctuation here.
+            ("a\u{166d}b", 3),
+            ("a\u{1734}b", 2), // Tagalog pamudpod is stripped as an accent.
+            ("a\u{0890}b", 1),
+            ("a\u{08ca}b", 1),
+            ("\u{0378}", 1), // Unassigned code points survive BERT cleaning.
+            ("\u{ffff}", 1),
+            ("\u{e000}", 0), // Private-use characters are still removed.
+        ] {
+            assert_eq!(wp.count(text), expected, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn long_runs_do_not_split_raw_or_normalized_markers() {
+        // The separator lands exactly where a two-token hint starts looking
+        // for cuts. Greek question mark decomposes to an ASCII semicolon.
+        for (marker, source, normalized) in [
+            ("aaaaaa/aaaaaa", "aaaaaa/aaaaaa", false),
+            ("aaaaaa中aaaaaa", "aaaaaa中aaaaaa", false),
+            ("aaaaaa;aaaaaa", "aaaaaa\u{037e}aaaaaa", true),
+        ] {
+            let raw = serde_json::json!({
+                "normalizer": {"type": "BertNormalizer"},
+                "pre_tokenizer": {"type": "BertPreTokenizer"},
+                "added_tokens": [{"content": marker, "normalized": normalized}],
+                "model": {"type": "WordPiece", "vocab": {"a": 0, "##a": 1}}
+            });
+            let wp = WordPiece::try_load(&serde_json::to_vec(&raw).unwrap())
+                .unwrap()
+                .unwrap();
+            let doc = source.to_owned() + &"á".repeat(2400);
+            assert_eq!(wp.count(&doc), 2);
+            assert!(matches!(
+                wp.budget_prefix_hint(&doc, 2),
+                Some(crate::PrefixHint::Fits(2))
+            ));
+        }
+    }
 
     fn reference_bert_normalize(
         text: &str,
@@ -835,7 +1022,8 @@ mod unit_tests {
         if strip_accents && !s.is_ascii() {
             s = s
                 .nfd()
-                .filter(|&c| get_general_category(c) != GeneralCategory::NonspacingMark)
+                .map(|(ch, _)| ch)
+                .filter(|c| !c.is_mark_nonspacing())
                 .collect();
         }
         if lowercase {
@@ -884,6 +1072,7 @@ mod unit_tests {
             "",
             "Hello World 123!",
             "Café naïve résumé Über İstanbul ẞ",
+            "a\u{08e0}\u{302e}b \u{11938} a\u{08ca}\u{08cf}b",
             "e\u{0301}\u{0327} vs é vs \u{F900}中文漢字ABC\t\r\n\u{0000}\u{FFFD}\u{200B}test",
             "👨‍👩‍👧‍👦 日本語 한국어 العربية 123",
         ];

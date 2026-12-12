@@ -1,6 +1,117 @@
 use serde::Deserialize;
 use tocolo::{ChatRequest, Counter, Options};
 
+#[test]
+fn request_model_cannot_upgrade_an_unrecognized_snapshot_to_exact() {
+    use serde_json::json;
+    use tocolo::{Error, Quality};
+    let base = Counter::new("gpt-4o", Options::default()).unwrap();
+    let snapshot = "gpt-4o-2099-01-01";
+    let estimated = Counter::new(snapshot, Options::default()).unwrap();
+    let messages = json!([{"role":"user","content":"Hello"}]);
+    let chat = |id: &str| serde_json::from_value(json!({"model":id,"messages":messages})).unwrap();
+    assert!(base.matches_model("openrouter/openai/gpt-4o"));
+    assert!(base.chat(&chat("OPENAI/GPT-4O")).is_ok());
+    assert!(!base.matches_model(snapshot));
+    assert!(matches!(base.chat(&chat(snapshot)), Err(Error::Invalid(_))));
+    let request = serde_json::from_value(json!({"model":snapshot, "input":"Hi"})).unwrap();
+    assert!(matches!(
+        base.openai_responses(&request),
+        Err(Error::Invalid(_))
+    ));
+    assert_eq!(
+        estimated.chat(&chat(snapshot)).unwrap().quality,
+        Quality::Estimate
+    );
+    let claude = Counter::new("claude-sonnet-4-6", Options::default()).unwrap();
+    let anthropic = serde_json::from_value(json!({
+        "model":"claude-sonnet-4-6-2099-01-01","messages":messages
+    }))
+    .unwrap();
+    assert!(matches!(
+        claude.anthropic_messages(&anthropic),
+        Err(Error::Invalid(_))
+    ));
+    let gemini = Counter::new("gemini-embedding-2", Options::default()).unwrap();
+    let embed = serde_json::from_value(json!({
+        "model":"models/gemini-embedding-2-2099-01-01","content":{"parts":[{"text":"hello"}]}
+    }))
+    .unwrap();
+    assert!(matches!(
+        gemini.gemini_request_detailed(&embed),
+        Err(Error::Invalid(_))
+    ));
+}
+
+#[test]
+fn explicit_template_controls_warn_but_unrelated_settings_do_not() {
+    use serde_json::json;
+    use tocolo::{Quality, ResponsesRequest};
+    let c = Counter::new("gpt-6.3-astra", Options::default()).unwrap();
+    let mut wire = json!({"messages":[{"role":"user","content":"hello"}],
+        "temperature":0,"stream":true,"reasoning":null,"chat_template_kwargs":{}});
+    let plain: ChatRequest = serde_json::from_value(wire.clone()).unwrap();
+    assert!(plain.template_options.is_empty());
+    let base = c.chat_detailed(&plain).unwrap();
+    assert!(
+        !base
+            .warnings
+            .iter()
+            .any(|w| w == "chat_template_options_not_modeled")
+    );
+
+    for (key, value) in [
+        ("chat_template_kwargs", json!({"enable_thinking":false})),
+        ("enable_thinking", json!(false)),
+        ("chat_template", json!("custom")),
+        ("reasoning_effort", json!("low")),
+        ("conversational_mode", json!(true)),
+        ("thinking_mode", json!(null)),
+        ("add_generation_prompt", json!(null)),
+    ] {
+        wire[key] = value.clone();
+        let chat: ChatRequest = serde_json::from_value(wire.clone()).unwrap();
+        assert_eq!(chat.template_options.len(), 1);
+        assert!(chat.template_options.contains_key(key));
+        assert_eq!(serde_json::to_value(&chat).unwrap()[key], value);
+        let result = c.chat_detailed(&chat).unwrap();
+        assert_eq!(result.total, base.total);
+        assert_eq!(result.quality, Quality::Estimate);
+        assert!(
+            result
+                .warnings
+                .iter()
+                .any(|w| w == "chat_template_options_not_modeled")
+        );
+        #[cfg(feature = "cli")]
+        assert_eq!(
+            c.profile_chat(&chat, None).unwrap().warnings,
+            result.warnings
+        );
+        wire.as_object_mut().unwrap().remove(key);
+    }
+    let responses: ResponsesRequest = serde_json::from_value(json!({"input":"hello",
+        "reasoning":{"effort":"low"}}))
+    .unwrap();
+    for result in [
+        c.openai_responses(&responses).unwrap(),
+        c.openai_responses_with_prior(&responses, 9).unwrap(),
+    ] {
+        assert_eq!(result.quality, Quality::Estimate);
+        assert!(
+            result
+                .warnings
+                .iter()
+                .any(|w| w == "chat_template_options_not_modeled")
+        );
+    }
+    #[cfg(feature = "cli")]
+    assert_eq!(
+        c.profile_responses(&responses, None).unwrap().warnings,
+        ["chat_template_options_not_modeled"]
+    );
+}
+
 #[derive(Deserialize)]
 struct Example {
     request: ChatRequest,
@@ -50,6 +161,56 @@ fn checkpoint_and_gateway_chat() {
             );
         }
     }
+}
+
+#[test]
+fn canonical_json_never_drops_unrecognized_content() {
+    use serde_json::{from_value, json};
+    use tocolo::Request;
+
+    let user = json!({"role": "user", "content": [{"type": "text", "text": "hello"}]});
+    for (field, request) in [
+        (
+            "contents",
+            json!({"messages":[{"role":"user","contents":user["content"]}]}),
+        ),
+        (
+            "instructions",
+            json!({"instructions":"Do not omit", "messages":[user]}),
+        ),
+        (
+            "input_schema",
+            json!({"messages":[user], "tools":[{"name":"find","input_schema":{}}]}),
+        ),
+        (
+            "cache_control",
+            json!({"messages":[user],"system":[{"type":"text","text":"s","cache_control":{}}]}),
+        ),
+        (
+            "extra",
+            json!({"messages":[{"role":"assistant","tool_calls":[{"name":"find","arguments":"{}","extra":1}]}]}),
+        ),
+    ] {
+        let err = from_value::<Request>(request).unwrap_err();
+        assert!(err.to_string().contains(field), "{err}");
+    }
+    let valid = json!({
+        "messages":[user,{"role":"assistant","tool_calls":[{"name":"find","arguments":"{}"}]}],
+        "tools":[{"name":"find","parameters":{"properties":{"contents":{"type":"string"}}}}]
+    });
+    let req = from_value::<Request>(valid).unwrap();
+    assert_eq!(
+        from_value::<Request>(serde_json::to_value(&req).unwrap()).unwrap(),
+        req
+    );
+
+    // Responses uses a different function shape. Its transport options remain valid.
+    let provider = from_value::<tocolo::ResponsesRequest>(json!({
+        "input":"hello", "tools":[{"type":"function","name":"find","strict":true,
+        "parameters":{"type":"object","properties":{}}}]
+    }))
+    .unwrap();
+    assert_eq!(provider.to_canonical().unwrap().tools[0].name, "find");
 }
 
 #[test]
@@ -153,6 +314,48 @@ fn gemini_sdk_complete_requests() {
 }
 
 #[test]
+fn gemini_distinguishes_local_schema_estimates_from_tool_framing() {
+    use serde_json::{from_value, json};
+    use tocolo::GeminiRequest;
+
+    let c = Counter::new("gemini-4-argon", Options::default()).unwrap();
+    let plain = json!({"contents":[{"parts":[{"text":"hi"}]}]});
+    let count = |payload| {
+        c.gemini_request_detailed(&from_value(payload).unwrap())
+            .unwrap()
+    };
+    let base = count(plain.clone());
+    assert!(base.warnings.is_empty());
+    for key in ["toolConfig", "tool_config"] {
+        let mut req = plain.clone();
+        req[key] = json!({"functionCallingConfig":{"mode":"ANY","allowedFunctionNames":["private_function"]}});
+        let result = count(req);
+        assert_eq!(result.total, base.total);
+        assert_eq!(result.warnings.len(), 1);
+        assert!(result.warnings[0].contains("functionDeclarations"));
+        assert!(!result.warnings[0].contains("private_function"));
+    }
+    let req: GeminiRequest = from_value(json!({
+        "contents": plain["contents"],
+        "tools":[{"functionDeclarations":[{"name":"look_up", "parametersJsonSchema":{"type":"object"}}]}],
+        "generationConfig":{"responseJsonSchema":{"type":"object"}}
+    })).unwrap();
+    let direct = c.gemini_request_detailed(&req).unwrap();
+    assert_eq!(
+        direct.warnings,
+        [
+            "gemini_tool_framing_not_counted",
+            "gemini_response_schema_estimate"
+        ]
+    );
+    let canonical = c.count_request(&req.to_canonical().unwrap()).unwrap();
+    assert_eq!(direct, canonical);
+    let history =
+        count(json!({"contents":[{"role":"model","parts":[{"functionCall":{"name":"look_up"}}]}]}));
+    assert_eq!(history.warnings, ["gemini_tool_framing_not_counted"]);
+}
+
+#[test]
 fn anthropic_messages_replays_archived_haiku_usage() {
     #[derive(Deserialize)]
     struct Row {
@@ -182,6 +385,246 @@ fn anthropic_messages_replays_archived_haiku_usage() {
     assert_eq!(long_count.total, long_count.breakdown.total());
     let empty_msgs: tocolo::AnthropicMessages = serde_json::from_str(r#"{"messages":[]}"#).unwrap();
     assert!(fable.anthropic_messages(&empty_msgs).is_err());
+}
+
+#[test]
+fn anthropic_legacy_and_current_response_formats_count_the_same_schema_once() {
+    use serde_json::{Value, json};
+    use tocolo::{AnthropicMessages, Error, Quality};
+
+    let c = Counter::new("claude-sonnet-4-6", Options::default()).unwrap();
+    let format = json!({
+        "type": "json_schema",
+        "schema": {"type": "object", "properties": {"answer": {"type": "string"}}, "additionalProperties": false}
+    });
+    let request = |legacy: &Value, current: &Value| -> AnthropicMessages {
+        serde_json::from_value(json!({
+            "messages": [{"role": "user", "content": "Hello"}],
+            "output_format": legacy,
+            "output_config": {"format": current}
+        }))
+        .unwrap()
+    };
+    let plain = c
+        .anthropic_messages_detailed(&request(&Value::Null, &Value::Null))
+        .unwrap();
+    assert_eq!(plain.breakdown.response_format, 0);
+    assert!(plain.warnings.is_empty());
+
+    let legacy = request(&format, &Value::Null);
+    let current = request(&Value::Null, &format);
+    let canonical = legacy.to_canonical().unwrap();
+    assert_eq!(canonical, current.to_canonical().unwrap());
+    assert_eq!(canonical.response_format.as_ref(), Some(&format));
+    let result = c.anthropic_messages_detailed(&legacy).unwrap();
+    assert_eq!(result, c.anthropic_messages_detailed(&current).unwrap());
+    assert_eq!(result, c.count_request(&canonical).unwrap());
+    assert_eq!(result.quality, Quality::Estimate);
+    assert_eq!(
+        result.breakdown.response_format,
+        c.text_tokens(&format.to_string()).unwrap()
+    );
+    assert_eq!(result.total, result.breakdown.total());
+    assert_eq!(
+        result.warnings,
+        ["anthropic_structured_output_instructions_not_counted"]
+    );
+
+    let ambiguous = request(&format, &format);
+    assert!(matches!(ambiguous.to_canonical(), Err(Error::Invalid(_))));
+    assert!(matches!(
+        c.anthropic_messages(&ambiguous),
+        Err(Error::Invalid(_))
+    ));
+}
+
+#[test]
+fn anthropic_thinking_settings_warn_without_charging_the_output_budget() {
+    use serde_json::json;
+    let c = Counter::new("claude-sonnet-4-6", Options::default()).unwrap();
+    for system in [json!(null), json!("Be concise")] {
+        let count = |thinking, effort| {
+            let request = serde_json::from_value(json!({
+                "messages": [{"role": "user", "content": "Hello"}],
+                "system": system,
+                "thinking": thinking,
+                "output_config": {"effort": effort}
+            }))
+            .unwrap();
+            c.anthropic_messages_detailed(&request).unwrap()
+        };
+        let plain = count(json!(null), json!(null));
+        assert_eq!(count(json!({"type": "disabled"}), json!(null)), plain);
+        for (thinking, effort) in [
+            (
+                json!({"type": "enabled", "budget_tokens": 2048}),
+                json!(null),
+            ),
+            (json!({"type": "adaptive"}), json!("medium")),
+            (json!(null), json!("high")),
+        ] {
+            let result = count(thinking, effort);
+            assert_eq!(result.total, plain.total);
+            assert_eq!(result.breakdown, plain.breakdown);
+            assert_eq!(
+                result.warnings,
+                ["anthropic_thinking_configuration_not_counted"]
+            );
+        }
+    }
+}
+
+#[cfg(feature = "fs")]
+#[test]
+fn anthropic_tool_prompts_follow_model_and_choice_even_with_shared_tokenizers() {
+    use serde_json::{Value, json};
+    use tocolo::{AnthropicMessages, CounterPool, Error, Quality};
+
+    let dir = tempfile::tempdir().unwrap();
+    let pool = CounterPool::new(dir.path());
+    let request = |choice: Value| -> AnthropicMessages {
+        serde_json::from_value(json!({
+            "messages": [{"role":"user", "content":"Hello"}],
+            "tools": [{"name":"search", "input_schema":{"type":"object"}}],
+            "tool_choice": choice
+        }))
+        .unwrap()
+    };
+    let default = request(Value::Null);
+    let forced = request(json!({"type":"tool","name":"search"}));
+    let canonical = default.to_canonical().unwrap();
+    // Published "Tool use system prompt tokens" table. Adjacent model rows
+    // intentionally share text engines, tool definitions and memoized work.
+    for (model, normal, required) in [
+        ("claude-opus-4-1", 313, Some(315)),
+        ("claude-sonnet-4-20250514", 313, Some(315)),
+        ("claude-haiku-4-5", 496, Some(588)),
+        ("claude-haiku-4-5-20251001", 496, Some(588)),
+        ("claude-sonnet-4-5", 496, Some(588)),
+        ("claude-sonnet-4-5-20250929", 496, Some(588)),
+        ("claude-opus-4-5", 496, Some(588)),
+        ("claude-opus-4-5-20251101", 496, Some(588)),
+        ("claude-opus-4-6", 497, Some(589)),
+        ("anthropic/claude-sonnet-4-6", 497, Some(589)),
+        ("claude-opus-4-7", 675, Some(804)),
+        ("claude-opus-4-8", 290, Some(410)),
+        ("claude-sonnet-5", 354, Some(474)),
+        ("claude-opus-5", 286, Some(406)),
+        ("claude-haiku-5-5", 286, Some(406)),
+        ("claude-opus-5-5", 286, None),
+        ("claude-sonnet-5-5", 286, None),
+    ] {
+        let c = pool.open(model, false).unwrap();
+        let body =
+            16 + c.text_tokens("search").unwrap() + c.text_tokens(r#"{"type":"object"}"#).unwrap();
+        let direct = c.anthropic_messages_detailed(&default).unwrap();
+        assert_eq!(direct.quality, Quality::Estimate);
+        assert!(direct.warnings.is_empty());
+        assert_eq!(direct.breakdown.tools, body + normal, "{model}");
+        assert_eq!(direct, c.count_request(&canonical).unwrap());
+        for choice in ["none", "auto"] {
+            assert_eq!(
+                direct,
+                c.anthropic_messages_detailed(&request(json!({"type":choice})))
+                    .unwrap()
+            );
+        }
+        for payload in [&forced, &request(json!({"type":"any"}))] {
+            let counted = c.anthropic_messages_detailed(payload);
+            if let Some(n) = required {
+                assert_eq!(counted.unwrap().breakdown.tools, body + n, "{model}");
+            } else {
+                assert!(matches!(counted, Err(Error::Unsupported(_))), "{model}");
+            }
+        }
+        assert_eq!(direct, c.anthropic_messages_detailed(&default).unwrap());
+    }
+    for model in ["claude-fable-5", "claude-fable-5-1", "claude-fable-5-2"] {
+        let c = pool.open(model, false).unwrap();
+        let direct = c.anthropic_messages_detailed(&default).unwrap();
+        assert_eq!(direct.warnings, ["anthropic_tool_prompt_unpublished"]);
+        assert_eq!(direct, c.count_request(&canonical).unwrap());
+        if model != "claude-fable-5" {
+            assert!(matches!(
+                c.anthropic_messages(&forced),
+                Err(Error::Unsupported(_))
+            ));
+        }
+    }
+}
+
+#[test]
+fn anthropic_tool_prompt_is_counted_once_before_the_cache_breakpoint() {
+    use serde_json::{Value, json};
+    use tocolo::{AnthropicMessages, Error, TrimOptions};
+    let c = Counter::new("claude-sonnet-4-6", Options::default()).unwrap();
+    let payload = |tools: Value, choice: Value| -> AnthropicMessages {
+        serde_json::from_value(json!({
+            "messages":[{"role":"user","content":"Hello"}],
+            "tools": tools, "tool_choice": choice,
+        }))
+        .unwrap()
+    };
+    let named = json!({"type":"tool","name":"lookup"});
+    let tool = json!({"name":"lookup","input_schema":{"type":"object"}});
+    let next = json!({"name":"details","input_schema":{"type":"object"}});
+    let mut cached = tool.clone();
+    cached["cache_control"] = json!({"type":"ephemeral"});
+    let count = |tools, choice| {
+        c.anthropic_messages_detailed(&payload(tools, choice))
+            .unwrap()
+    };
+    let prefix = count(json!([tool]), named.clone());
+    let paired = count(json!([cached, next]), named.clone());
+    assert_eq!(paired.cached_input_tokens, Some(prefix.breakdown.tools));
+    let suffix = count(json!([next]), Value::Null);
+    assert_eq!(
+        paired.breakdown.tools,
+        prefix.breakdown.tools + suffix.breakdown.tools - 497
+    );
+    assert_eq!(
+        paired.total,
+        count(json!([tool, next]), named.clone()).total
+    );
+    let automatic = count(json!([cached, next]), Value::Null);
+    assert_eq!(paired.total - automatic.total, 589 - 497);
+    assert_eq!(
+        paired.cached_input_tokens.unwrap() - automatic.cached_input_tokens.unwrap(),
+        589 - 497
+    );
+    let canonical = payload(json!([cached, next]), Value::Null)
+        .to_canonical()
+        .unwrap();
+    let trim = |max_tokens| {
+        c.trim_request(
+            &canonical,
+            TrimOptions {
+                max_tokens,
+                ..Default::default()
+            },
+        )
+    };
+    assert_eq!(trim(automatic.total).unwrap().count.total, automatic.total);
+    assert!(trim(automatic.total - 1).is_err());
+
+    let empty = count(json!([]), json!({"type":"none"}));
+    assert_eq!(empty.breakdown.tools, 0);
+    assert!(empty.warnings.is_empty());
+    for invalid in [
+        payload(json!([]), json!({"type":"any"})),
+        payload(json!([{"name":"other"}]), named),
+        serde_json::from_value(json!({
+            "messages":[{"role":"user","content":"Hi"}], "tools":[tool],
+            "tool_choice":{"type":"any"},"thinking":{"type":"enabled","budget_tokens":1024}
+        }))
+        .unwrap(),
+    ] {
+        assert!(matches!(invalid.to_canonical(), Err(Error::Invalid(_))));
+        assert!(matches!(
+            c.anthropic_messages(&invalid),
+            Err(Error::Invalid(_))
+        ));
+    }
 }
 
 #[test]
@@ -689,13 +1132,13 @@ fn requests_media_pricing_and_pool_invariants() {
         .unwrap();
     assert!(
         framing_sec.tokens < 50,
-        "Anthropic 313-token tool preamble must not leak into framing: {framing_sec:?}"
+        "Anthropic tool preamble must not leak into framing: {framing_sec:?}"
     );
     assert!(
         claude_prof
             .sections
             .iter()
-            .any(|s| s.label == "tools_overhead" && s.kind == "tool" && s.tokens == 313)
+            .any(|s| s.label == "tools_overhead" && s.kind == "tool" && s.tokens == 497)
     );
     for sec in &claude_prof.sections {
         assert_eq!(sec.breakdown.total(), sec.tokens);
@@ -932,6 +1375,22 @@ fn requests_media_pricing_and_pool_invariants() {
     let missing_fn_name: tocolo::ResponsesRequest =
         serde_json::from_str(r#"{"input":"hi","tools":[{"type":"function"}]}"#).unwrap();
     assert!(gpt.openai_responses(&missing_fn_name).is_err());
+
+    for tool in [
+        serde_json::json!(1),
+        serde_json::json!({"name":"x"}),
+        serde_json::json!({"type":"  "}),
+        serde_json::json!({"type":"function","name":" "}),
+        serde_json::json!({"type":"function","name":"x","description":7}),
+        serde_json::json!({"type":"function","name":"x","parameters":[]}),
+    ] {
+        let mut req = missing_fn_name.clone();
+        req.tools = vec![tool];
+        assert!(matches!(
+            gpt.openai_responses(&req),
+            Err(tocolo::Error::Invalid(_))
+        ));
+    }
 
     // Gemini numeric enum & *JsonSchema & OpenAI-shaped response_format unwrap.
     let gem_json_schema: tocolo::GeminiRequest = serde_json::from_str(
@@ -1720,6 +2179,7 @@ fn gemini_embedding_rest_adapter_distinguishes_generation_and_task_options() {
         json!({"content":{"parts":[{"text":"hi"}]}, "contents":[]}),
         json!({"content":{"parts":[{"text":"hi"}]}, "model":"gemini-embedding-001"}),
         json!({"content":{"parts":[{"text":"hi"}]}, "title":"a title"}),
+        json!({"content":{"parts":[{"text":"hi"}]}, "toolConfig":{}}),
         json!({"content":{"parts":[{"text":"hi"}]}, "task_type":"RETRIEVAL_DOCUMENT"}),
         json!({"content":{"parts":[{"fileData":{"fileUri":"gs://bucket/object"}}]}}),
     ] {
@@ -1895,6 +2355,33 @@ fn open_embed_rejects_ambiguous_ordering_and_reserved_media_placeholders() {
     }
 }
 
+#[test]
+fn qwen_vl_embeddings_follow_the_checkpoint_input_order() {
+    use serde_json::json;
+    let c = Counter::new("Qwen/Qwen3-VL-Embedding-2B", Options::default()).unwrap();
+    let count = |content| {
+        let request = json!({"messages":[{"role":"user","content":content}]});
+        c.count_request(&serde_json::from_value(request).unwrap())
+    };
+    let image = json!({"type":"image_dimensions","width":128,"height":128});
+    let video = json!({"type":"video","duration_ms":2000,"width":128,"height":128,"fps":1.0});
+    let text = json!({"type":"text","text":"x"});
+    assert_eq!(count(json!([image])).unwrap().total, 38);
+    assert!(count(json!([video, image, text])).is_ok());
+    for parts in [
+        json!([text, text]),
+        json!([text, image]),
+        json!([image, video]),
+        json!([image, image]),
+        json!([video, video]),
+    ] {
+        assert!(count(parts).is_err());
+    }
+    for marker in ["<|image_pad|>", "<|video_pad|>"] {
+        assert!(count(json!([{"type":"text","text":marker}])).is_err());
+    }
+}
+
 #[cfg(feature = "fs")]
 #[test]
 #[ignore = "set TOCOLO_TEST_CACHE to the full artifact cache"]
@@ -1946,6 +2433,55 @@ fn open_embed_raw_tokenizer_and_processor_have_distinct_normalizers() {
 #[cfg(feature = "fs")]
 #[test]
 #[ignore = "set TOCOLO_TEST_CACHE to the full artifact cache"]
+fn qwen_vl_embedding_counts_default_prompt_before_truncation() {
+    use tocolo::{ContentPart, CounterPool, Detail, Message, Request, Role, compare_request};
+    let pool = CounterPool::new(std::env::var_os("TOCOLO_TEST_CACHE").unwrap());
+    let request = |text: &str| Request {
+        messages: vec![Message::text(Role::User, text)],
+        ..Default::default()
+    };
+    for model in ["Qwen/Qwen3-VL-Embedding-2B", "Qwen/Qwen3-VL-Embedding-8B"] {
+        let c = pool.open(model, true).unwrap();
+        // Qwen3VLProcessor 5.23.0 with the pinned template and default instruction.
+        for (text, total) in [("x", 21), ("\n", 20), ("\n Hello", 21)] {
+            let rc = c.count_request(&request(text)).unwrap();
+            assert_eq!(rc.total, total);
+            assert_eq!(rc.breakdown.text, c.text_tokens(text).unwrap());
+            assert_eq!(rc.quality, tocolo::Quality::Estimate);
+        }
+        assert!(c.count_request(&request("<|image_pad|>")).is_err());
+        let mut mixed = request("x");
+        mixed.messages[0].content.insert(
+            0,
+            ContentPart::ImageDimensions {
+                width: 128,
+                height: 128,
+                detail: Detail::Auto,
+            },
+        );
+        let counted = c.count_request(&mixed).unwrap();
+        assert_eq!(
+            (
+                counted.breakdown.images,
+                counted.breakdown.framing,
+                counted.total
+            ),
+            (18, 20, 39)
+        );
+        for n in [8_172, 8_173] {
+            let req = request(&" x".repeat(n));
+            let profile = c.profile_request(&req, None).unwrap();
+            assert_eq!(profile.total, n as u64 + 20);
+            assert_eq!(profile.context.fits, Some(n == 8_172));
+            let rows = compare_request(std::slice::from_ref(&c), &req, Default::default()).unwrap();
+            assert_eq!(rows[0].fits_context, profile.context.fits);
+        }
+    }
+}
+
+#[cfg(feature = "fs")]
+#[test]
+#[ignore = "set TOCOLO_TEST_CACHE to the full artifact cache"]
 fn open_embed_processor_reserves_the_pooling_position_once() {
     use tocolo::{CounterPool, Message, Request, Role, compare_request};
     let pool = CounterPool::new(std::env::var_os("TOCOLO_TEST_CACHE").unwrap());
@@ -1968,4 +2504,106 @@ fn open_embed_processor_reserves_the_pooling_position_once() {
         let rows = compare_request(std::slice::from_ref(&c), &req, Default::default()).unwrap();
         assert_eq!(rows[0].fits_context, profile.context.fits);
     }
+}
+
+#[test]
+fn anthropic_only_estimates_client_defined_tools() {
+    use serde_json::json;
+    use tocolo::{AnthropicMessages, Error};
+    let counter = Counter::new("claude-sonnet-4-6", Options::default()).unwrap();
+    let read = |mut fields: serde_json::Value| {
+        fields["messages"] = json!([{"role":"user","content":"hi"}]);
+        serde_json::from_value::<AnthropicMessages>(fields).unwrap()
+    };
+    for config in [
+        json!({"tools":[{"type":"web_search_20250305","name":"web_search"}]}),
+        json!({"tools":[{"type":"mcp_toolset","mcp_server_name":"my-mcp"}]}),
+        json!({"mcp_servers":[{"name":"example","authorization_token":"sensitive-value"}]}),
+    ] {
+        let input = read(config);
+        assert!(!format!("{input:?}").contains("sensitive-value"));
+        assert!(matches!(
+            counter.anthropic_messages(&input),
+            Err(Error::Unsupported(_))
+        ));
+        assert!(matches!(input.to_canonical(), Err(Error::Unsupported(_))));
+    }
+    let mut tool = json!({"name":"lookup","input_schema":{"type":"object"}});
+    let first = read(json!({"tools":[tool]}));
+    tool["type"] = json!("custom");
+    let typed = read(json!({"tools":[tool], "mcp_servers":[]}));
+    assert_eq!(
+        counter.anthropic_messages_detailed(&first).unwrap(),
+        counter.anthropic_messages_detailed(&typed).unwrap()
+    );
+    let invalid = read(json!({"tools":[{"input_schema":{}}]}));
+    assert!(matches!(
+        counter.anthropic_messages(&invalid),
+        Err(Error::Invalid(_))
+    ));
+}
+
+#[test]
+fn chat_trace_has_one_unambiguous_string_spelling() {
+    use serde_json::json;
+
+    let message = json!({"role":"assistant","content":"ok","reasoning":"trace"});
+    let parse = |m| serde_json::from_value::<ChatRequest>(json!({"messages":[m]}));
+    assert_eq!(
+        parse(message.clone()).unwrap().messages[0]
+            .reasoning_content
+            .as_deref(),
+        Some("trace")
+    );
+    for (key, value) in [
+        ("reasoning", json!({})),
+        ("reasoning_content", json!("other")),
+    ] {
+        let mut invalid = message.clone();
+        invalid[key] = value;
+        assert!(parse(invalid).is_err());
+    }
+}
+
+#[cfg(feature = "cli")]
+#[test]
+fn gemini_profile_preserves_mixed_tool_and_text_attribution() {
+    use serde_json::json;
+    use tocolo::GeminiRequest;
+
+    let c = Counter::new("gemini-4-argon", Options::default()).unwrap();
+    let req: GeminiRequest = serde_json::from_value(json!({
+        "systemInstruction":{"parts":[{"text":"Be brief."}]},
+        "contents":[
+            {"role":"user","parts":[
+                {"functionResponse":{"name":"fn","response":{"value":"yes"}}},
+                {"text":"Detailed background text here."}
+            ]},
+            {"role":"function","parts":[{"text":"plain text"}]}
+        ],
+        "tools":[{"functionDeclarations":[{"name":"fn"},{"name":"lookup","description":"Search"}]}],
+        "generationConfig":{"responseSchema":{"description":"A string"}}
+    }))
+    .unwrap();
+    let direct = c.gemini_request_detailed(&req).unwrap();
+    let profile = c.profile_gemini(&req, None).unwrap();
+    assert_eq!(profile.total, direct.total);
+    assert_eq!(profile.breakdown, direct.breakdown);
+    assert_eq!(profile.warnings, direct.warnings);
+    let s = &profile.sections;
+    assert_eq!(s.len(), 6);
+    assert_eq!(s[0].label, "system");
+    assert_eq!(
+        s[1].breakdown.text,
+        c.text_tokens("Detailed background text here.").unwrap()
+    );
+    assert!(s[1].breakdown.tools > 0);
+    assert_eq!(s[2].breakdown.tools, 0);
+    assert_eq!(s[3].label, "tool:fn");
+    assert_eq!(s[4].label, "tool:lookup");
+    assert_eq!(s[5].tokens, direct.breakdown.response_format);
+    assert_eq!(
+        s.iter().map(|section| section.tokens).sum::<u64>(),
+        direct.total
+    );
 }

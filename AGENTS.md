@@ -22,7 +22,7 @@ This file provides a compact, authoritative map of **Tocolo** so AI agents and h
 | `src/estimate.rs` | Shared stratified text and file sampling, empirical error intervals, conservative `check_context_sampled` and opt-in `check_context_sampled_provisional` |
 | `src/pricing.rs` | Exact-precision `PriceSheet`, `Rates`, `ContextTier`, `Usage`, `CostEstimate` (`Cow<'static, str>`, `total_trillionths()`, batch discounts + long-context tiers) |
 | `src/recount.rs` | Incremental document revisions on one counter. Preserve full count equality, framing, safe joins, clone isolation and bounded retention. |
-| `src/stream.rs` | `StreamCounter` & `OwnedStreamCounter` — O(N) incremental SSE output token & cost counters |
+| `src/stream.rs` | `StreamCounter` & `OwnedStreamCounter` — incremental output counts and costs. Eager pushes on a long run with no safe split can take quadratic total work. Use buffered feeds and query at intervals. |
 | `src/media.rs` | Image formulas (`Vision`), native PDFs (`PdfRule` + `scanned_warning`), `Counter::video()` |
 | `src/audio.rs` | Audio formulas (`AudioMethod`), opt-in `audio_resampled()`, pure-Rust WAV/FLAC/OGG-Opus/MP3 header probing |
 | `src/backends/` | Pure-Rust tokenizer backends + shared `find_parallel_splits`: `bpe.rs` (OpenAI + verified ASCII scanners), `hf_bpe.rs` (native ByteLevel `tokenizer.json`), `hf_metaspace_bpe.rs` (native Metaspace BPE with raw-space indexing), `wordpiece.rs`, `unigram.rs`, `claude/`, `claude_legacy/`, `spm.rs` (pure-Rust SentencePiece + protobuf normalizer reader), `ranked.rs` (Tekken/tiktoken/Kimi/DashScope), `inkling.rs`, `grok.rs`, `gemini4.rs`, `nova.rs` |
@@ -101,6 +101,8 @@ Note on expected benign findings:
 - `src/ffi.rs` `de_u128`, `de_u128_vec`: invoked by `serde(deserialize_with = ...)`.
 - `src/backends/hf_bpe.rs` / `hf_metaspace_bpe.rs` local `Sym`: function-local linked-list node structs inside `merge_large_*_spans`.
 - `src/backends/claude_legacy/ctok_v3.bin.zst`: embedded Claude v3 vocabulary data, not a temporary file.
+
+The [hosted validation script](docs/live-verification.md) runs separately from counting and CI. Planning and replay need no credentials. Refresh reads public catalogs. Only explicit execution may send synthetic probes to a provider. Never check in credentials or local receipts.
 
 ## 5. Adding a New Model or Capability
 

@@ -21,15 +21,12 @@ include = [
     "/docs/evidence/README.md",
     "/docs/evidence/*.json",
     "/docs/evidence/model-ids-1.1.0.txt",
-    "/tests/budget.rs",
-    "/tests/requests.rs",
-    "/tests/media.rs",
-    "/tests/pricing.rs",
-    "/tests/catalog.rs",
-    "/tests/alias_capabilities.rs",
-    "/tests/korean.rs",
-    "/tests/cli.rs",
-    "/tests/fuzz_parsers.rs",
+    "/tests/*.rs",
+    "/tests/fixtures/vectors.json",
+    "/tests/fixtures/proxy_cohort.json",
+    "/tests/fixtures/common_prompts.json",
+    "/tests/fixtures/tokenizer_edges.json",
+    "/tests/fixtures/claude_stream_regressions.json",
     "/tests/fixtures/*_chat.json",
     "/tests/fixtures/open_embed.json",
     "/tests/fixtures/two-pages.pdf",
@@ -122,6 +119,9 @@ lopdf = { optional = true, version = "0.48", default-features = false }
 # Claude tables use Unicode 16. Validate changes against packed data and NFC witnesses.
 unicode-general-category = "=1.1.0"
 unicode-normalization = "=0.1.24"
+# Match the normalization and BERT category tables in HF tokenizers 0.22 and 0.23.
+unicode-normalization-alignments = "=0.1.12"
+unicode_categories = "=0.1.1"
 rustc-hash = "2"
 memchr = "2"
 ruzstd = "0.9.1"

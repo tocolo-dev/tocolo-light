@@ -1,5 +1,38 @@
 [
   {
+    "id": "Alibaba-NLP/gte-Qwen2-1.5B-instruct",
+    "provider": "Alibaba-NLP",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "Alibaba-NLP/gte-Qwen2-1.5B-instruct",
+    "limits": {
+      "context_window": 32768,
+      "max_input_tokens": 32000
+    }
+  },
+  {
+    "id": "Alibaba-NLP/gte-Qwen2-7B-instruct",
+    "provider": "Alibaba-NLP",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "Alibaba-NLP/gte-Qwen2-7B-instruct",
+    "limits": {
+      "context_window": 32768,
+      "max_input_tokens": 32000
+    }
+  },
+  {
+    "id": "Alibaba-NLP/gte-multilingual-base",
+    "provider": "Alibaba-NLP",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "Alibaba-NLP/gte-multilingual-base",
+    "limits": {
+      "context_window": 8192,
+      "max_input_tokens": 8190
+    }
+  },
+  {
     "id": "Amazon-FMR/Ergo",
     "provider": "Amazon-FMR",
     "task": "reasoning",
@@ -102,6 +135,28 @@
     }
   },
   {
+    "id": "CohereLabs/Cohere-embed-english-v3.0",
+    "provider": "CohereLabs",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "CohereLabs/Cohere-embed-english-v3.0",
+    "limits": {
+      "context_window": 512,
+      "max_input_tokens": 510
+    }
+  },
+  {
+    "id": "CohereLabs/Cohere-embed-multilingual-v3.0",
+    "provider": "CohereLabs",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "CohereLabs/Cohere-embed-multilingual-v3.0",
+    "limits": {
+      "context_window": 512,
+      "max_input_tokens": 510
+    }
+  },
+  {
     "id": "CohereLabs/cohere-transcribe-03-2026",
     "provider": "cohere",
     "task": "speech_recognition",
@@ -155,6 +210,7 @@
     "task": "generation",
     "backend": "artifact",
     "artifact": "LGAI-EXAONE/K-EXAONE-2.0-750B-A37B",
+    "single_user": true,
     "limits": {
       "context_window": 262144
     }
@@ -360,11 +416,33 @@
     "video": "minimax_m3"
   },
   {
+    "id": "MongoDB/voyage-4-nano",
+    "provider": "MongoDB",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "MongoDB/voyage-4-nano",
+    "limits": {
+      "context_window": 32768,
+      "max_input_tokens": 32768
+    }
+  },
+  {
+    "id": "Motif-Technologies/Motif-3",
+    "provider": "Motif-Technologies",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "Motif-Technologies/Motif-3",
+    "limits": {
+      "context_window": 262144
+    }
+  },
+  {
     "id": "Nanbeige/Nanbeige4.3-3B",
     "provider": "Nanbeige",
     "task": "generation",
     "backend": "artifact",
     "artifact": "Nanbeige/Nanbeige4.3-3B",
+    "single_user": true,
     "limits": {
       "context_window": 524288
     }
@@ -433,11 +511,31 @@
     "artifact": "Qwen/Qwen3-235B-A22B"
   },
   {
+    "id": "Qwen/Qwen3-235B-A22B-Instruct-2507",
+    "provider": "Qwen",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "Qwen/Qwen3-235B-A22B-Instruct-2507",
+    "limits": {
+      "context_window": 262144
+    }
+  },
+  {
     "id": "Qwen/Qwen3-30B-A3B",
     "provider": "Qwen",
     "task": "generation",
     "backend": "artifact",
     "artifact": "Qwen/Qwen3-30B-A3B"
+  },
+  {
+    "id": "Qwen/Qwen3-30B-A3B-Instruct-2507",
+    "provider": "Qwen",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "Qwen/Qwen3-30B-A3B-Instruct-2507",
+    "limits": {
+      "context_window": 262144
+    }
   },
   {
     "id": "Qwen/Qwen3-32B",
@@ -452,6 +550,26 @@
     "task": "generation",
     "backend": "artifact",
     "artifact": "Qwen/Qwen3-4B"
+  },
+  {
+    "id": "Qwen/Qwen3-4B-Instruct-2507",
+    "provider": "Qwen",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "Qwen/Qwen3-4B-Instruct-2507",
+    "limits": {
+      "context_window": 262144
+    }
+  },
+  {
+    "id": "Qwen/Qwen3-4B-Thinking-2507",
+    "provider": "Qwen",
+    "task": "reasoning",
+    "backend": "artifact",
+    "artifact": "Qwen/Qwen3-4B-Thinking-2507",
+    "limits": {
+      "context_window": 262144
+    }
   },
   {
     "id": "Qwen/Qwen3-8B",
@@ -509,7 +627,7 @@
     "artifact": "Qwen/Qwen3-Embedding-0.6B",
     "limits": {
       "context_window": 32768,
-      "max_input_tokens": 32768
+      "max_input_tokens": 32767
     }
   },
   {
@@ -520,7 +638,7 @@
     "artifact": "Qwen/Qwen3-Embedding-4B",
     "limits": {
       "context_window": 32768,
-      "max_input_tokens": 32768
+      "max_input_tokens": 32767
     }
   },
   {
@@ -531,7 +649,17 @@
     "artifact": "Qwen/Qwen3-Embedding-8B",
     "limits": {
       "context_window": 32768,
-      "max_input_tokens": 32768
+      "max_input_tokens": 32767
+    }
+  },
+  {
+    "id": "Qwen/Qwen3-Next-80B-A3B-Instruct",
+    "provider": "Qwen",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "Qwen/Qwen3-Next-80B-A3B-Instruct",
+    "limits": {
+      "context_window": 262144
     }
   },
   {
@@ -556,6 +684,36 @@
     "artifact": "Qwen/Qwen3-Reranker-8B"
   },
   {
+    "id": "Qwen/Qwen3-VL-235B-A22B-Instruct",
+    "provider": "Qwen",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "Qwen/Qwen3-VL-235B-A22B-Instruct",
+    "limits": {
+      "context_window": 262144
+    }
+  },
+  {
+    "id": "Qwen/Qwen3-VL-30B-A3B-Instruct",
+    "provider": "Qwen",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "Qwen/Qwen3-VL-30B-A3B-Instruct",
+    "limits": {
+      "context_window": 262144
+    }
+  },
+  {
+    "id": "Qwen/Qwen3-VL-8B-Instruct",
+    "provider": "Qwen",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "Qwen/Qwen3-VL-8B-Instruct",
+    "limits": {
+      "context_window": 262144
+    }
+  },
+  {
     "id": "Qwen/Qwen3-VL-Embedding-2B",
     "provider": "Qwen",
     "task": "embedding",
@@ -565,7 +723,7 @@
     "vision": "qwen_vl_embedding",
     "limits": {
       "context_window": 32768,
-      "max_input_tokens": 8192
+      "max_input_tokens": 8172
     }
   },
   {
@@ -578,7 +736,7 @@
     "vision": "qwen_vl_embedding",
     "limits": {
       "context_window": 32768,
-      "max_input_tokens": 8192
+      "max_input_tokens": 8172
     }
   },
   {
@@ -749,6 +907,16 @@
     }
   },
   {
+    "id": "RecursiveSI/flint-v1.1",
+    "provider": "RecursiveSI",
+    "task": "reasoning",
+    "backend": "artifact",
+    "artifact": "RecursiveSI/flint-v1.1",
+    "limits": {
+      "context_window": 262144
+    }
+  },
+  {
     "id": "UCSC-VLAA/OpenEmbed-0.8B",
     "provider": "UCSC-VLAA",
     "task": "embedding",
@@ -797,6 +965,16 @@
     "vision": "open_embed"
   },
   {
+    "id": "XiaomiMiMo/MiMo-V2.6-Flash-MOPD",
+    "provider": "XiaomiMiMo",
+    "task": "reasoning",
+    "backend": "artifact",
+    "artifact": "XiaomiMiMo/MiMo-V2.6-Flash-MOPD",
+    "limits": {
+      "context_window": 1048576
+    }
+  },
+  {
     "id": "XiaomiMiMo/MiMo-V2.6-Flash-RL",
     "provider": "xiaomi",
     "task": "reasoning",
@@ -825,6 +1003,7 @@
     "released": "2026-12-02",
     "backend": "artifact",
     "artifact": "allenai/Molmo3-8B",
+    "single_user": true,
     "limits": {
       "context_window": 16384
     }
@@ -1352,11 +1531,61 @@
     }
   },
   {
+    "id": "cross-encoder/ms-marco-MiniLM-L12-v2",
+    "provider": "cross-encoder",
+    "task": "reranking",
+    "backend": "artifact",
+    "artifact": "cross-encoder/ms-marco-MiniLM-L12-v2",
+    "limits": {
+      "context_window": 512
+    }
+  },
+  {
+    "id": "cross-encoder/ms-marco-MiniLM-L2-v2",
+    "provider": "cross-encoder",
+    "task": "reranking",
+    "backend": "artifact",
+    "artifact": "cross-encoder/ms-marco-MiniLM-L2-v2",
+    "limits": {
+      "context_window": 512
+    }
+  },
+  {
+    "id": "cross-encoder/ms-marco-MiniLM-L4-v2",
+    "provider": "cross-encoder",
+    "task": "reranking",
+    "backend": "artifact",
+    "artifact": "cross-encoder/ms-marco-MiniLM-L4-v2",
+    "limits": {
+      "context_window": 512
+    }
+  },
+  {
+    "id": "cross-encoder/ms-marco-MiniLM-L6-v2",
+    "provider": "cross-encoder",
+    "task": "reranking",
+    "backend": "artifact",
+    "artifact": "cross-encoder/ms-marco-MiniLM-L6-v2",
+    "limits": {
+      "context_window": 512
+    }
+  },
+  {
     "id": "deepseek-ai/DeepSeek-R1",
     "provider": "deepseek-ai",
     "task": "generation",
     "backend": "artifact",
     "artifact": "deepseek-ai/DeepSeek-R1"
+  },
+  {
+    "id": "deepseek-ai/DeepSeek-R1-0528",
+    "provider": "deepseek-ai",
+    "task": "reasoning",
+    "backend": "artifact",
+    "artifact": "deepseek-ai/DeepSeek-R1-0528",
+    "limits": {
+      "context_window": 131072
+    }
   },
   {
     "id": "deepseek-ai/DeepSeek-R1-Distill-Llama-8B",
@@ -1380,6 +1609,16 @@
     "artifact": "deepseek-ai/DeepSeek-V3"
   },
   {
+    "id": "deepseek-ai/DeepSeek-V3-0324",
+    "provider": "deepseek-ai",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "deepseek-ai/DeepSeek-V3-0324",
+    "limits": {
+      "context_window": 131072
+    }
+  },
+  {
     "id": "deepseek-ai/DeepSeek-V3.2",
     "provider": "deepseek-ai",
     "task": "generation",
@@ -1392,6 +1631,26 @@
     "task": "generation",
     "backend": "artifact",
     "artifact": "deepseek-ai/DeepSeek-V4-Flash"
+  },
+  {
+    "id": "deepseek-ai/DeepSeek-V4-Flash-0731",
+    "provider": "deepseek-ai",
+    "task": "reasoning",
+    "backend": "artifact",
+    "artifact": "deepseek-ai/DeepSeek-V4-Flash-0731",
+    "limits": {
+      "context_window": 1048576
+    }
+  },
+  {
+    "id": "deepseek-ai/DeepSeek-V4-Flash-Vision-Exp",
+    "provider": "deepseek-ai",
+    "task": "reasoning",
+    "backend": "artifact",
+    "artifact": "deepseek-ai/DeepSeek-V4-Flash-Vision-Exp",
+    "limits": {
+      "context_window": 1048576
+    }
   },
   {
     "id": "deepseek-ai/DeepSeek-V4-Pro",
@@ -1410,6 +1669,16 @@
     "limits": {
       "context_window": 1048576,
       "max_output_tokens": 384000
+    }
+  },
+  {
+    "id": "deepseek-ai/DeepSeek-V4.1-Flash",
+    "provider": "deepseek-ai",
+    "task": "reasoning",
+    "backend": "artifact",
+    "artifact": "deepseek-ai/DeepSeek-V4.1-Flash",
+    "limits": {
+      "context_window": 1048576
     }
   },
   {
@@ -2751,6 +3020,7 @@
     "task": "reasoning",
     "released": "2025-08-07",
     "backend": "o200k_base",
+    "vision": "patch5_mini",
     "limits": {
       "context_window": 400000,
       "max_input_tokens": 272000,
@@ -2763,6 +3033,7 @@
     "task": "reasoning",
     "released": "2025-08-07",
     "backend": "o200k_base",
+    "vision": "patch5_nano",
     "limits": {
       "context_window": 400000,
       "max_input_tokens": 272000,
@@ -3164,7 +3435,8 @@
     "provider": "openai",
     "task": "reasoning",
     "released": "2026-12-11",
-    "backend": "proxy",
+    "backend": "measured_o200k",
+    "single_user": true,
     "vision": "patch6",
     "pdf": "openai",
     "audio": {
@@ -3377,6 +3649,7 @@
     "released": "2026-08-07",
     "backend": "artifact",
     "artifact": "ibm-granite/granite-4.2-3b",
+    "single_user": true,
     "limits": {
       "context_window": 131072
     }
@@ -3570,6 +3843,29 @@
     }
   },
   {
+    "id": "jinaai/jina-embeddings-v5-text-small",
+    "provider": "jinaai",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "jinaai/jina-embeddings-v5-text-small",
+    "limits": {
+      "context_window": 32768,
+      "max_input_tokens": 32768
+    }
+  },
+  {
+    "id": "kakaocorp/kanana-2-1.3b-embedding",
+    "provider": "kakaocorp",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "kakaocorp/kanana-2-1.3b-embedding",
+    "released": "2026-10-29",
+    "limits": {
+      "context_window": 4096,
+      "max_input_tokens": 4095
+    }
+  },
+  {
     "id": "kakaocorp/kanana-2-30b-a3b-instruct-2601",
     "provider": "kakaocorp",
     "task": "generation",
@@ -3581,14 +3877,54 @@
     }
   },
   {
+    "id": "kakaocorp/kanana-2-3b-embedding",
+    "provider": "kakaocorp",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "kakaocorp/kanana-2-3b-embedding",
+    "released": "2026-10-29",
+    "limits": {
+      "context_window": 4096,
+      "max_input_tokens": 4095
+    }
+  },
+  {
     "id": "kakaocorp/kanana-2-3b-instruct",
     "provider": "kakaocorp",
     "task": "generation",
     "backend": "artifact",
     "artifact": "kakaocorp/kanana-2-3b-instruct",
+    "single_user": true,
     "released": "2026-07-27",
     "limits": {
       "context_window": 32768
+    }
+  },
+  {
+    "id": "kakaocorp/kanana-2-o-1.3b",
+    "provider": "kakaocorp",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "kakaocorp/kanana-2-o-1.3b",
+    "released": "2026-12-11",
+    "limits": {
+      "context_window": 32768
+    },
+    "single_user": true,
+    "vision": "kanana_omni",
+    "audio": {
+      "input": "kanana_omni"
+    }
+  },
+  {
+    "id": "kakaocorp/kanana-2-v-decide-3b-2611",
+    "provider": "kakaocorp",
+    "task": "decision",
+    "backend": "artifact",
+    "artifact": "kakaocorp/kanana-2-v-decide-3b-2611",
+    "released": "2026-11-06",
+    "limits": {
+      "context_window": 20480
     }
   },
   {
@@ -3817,6 +4153,39 @@
     "limits": {
       "context_window": 1048576,
       "max_output_tokens": 524288
+    }
+  },
+  {
+    "id": "meta/muse-ember-1.1",
+    "provider": "meta",
+    "task": "reasoning",
+    "backend": "inferred",
+    "artifact": "meta-llama/Llama-4-Maverick-17B-128E-Instruct",
+    "released": "2026-12-08",
+    "single_user": true,
+    "limits": {
+      "context_window": 1048576,
+      "max_output_tokens": 524288
+    }
+  },
+  {
+    "id": "meta/muse-spark-1.3",
+    "provider": "meta",
+    "task": "reasoning",
+    "backend": "inferred",
+    "artifact": "meta-llama/Llama-4-Maverick-17B-128E-Instruct",
+    "limits": {
+      "context_window": 1048576
+    }
+  },
+  {
+    "id": "meta/muse-spark-1.3-contributor",
+    "provider": "meta",
+    "task": "reasoning",
+    "backend": "inferred",
+    "artifact": "meta-llama/Llama-4-Maverick-17B-128E-Instruct",
+    "limits": {
+      "context_window": 1048576
     }
   },
   {
@@ -4190,6 +4559,16 @@
     "vision": "mistral_embedding"
   },
   {
+    "id": "mistralai/Mistral-Nemo-Instruct-2407",
+    "provider": "mistralai",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "mistralai/Mistral-Nemo-Instruct-2407",
+    "limits": {
+      "context_window": 131072
+    }
+  },
+  {
     "id": "mistralai/Mistral-Small-3.1-24B-Instruct-2503",
     "provider": "mistralai",
     "task": "generation",
@@ -4219,6 +4598,7 @@
     "released": "2026-07-16",
     "backend": "artifact",
     "artifact": "mistralai/Shieldstral-1.0-3B",
+    "single_user": true,
     "limits": {
       "context_window": 262144
     }
@@ -4410,6 +4790,17 @@
     }
   },
   {
+    "id": "nomic-ai/nomic-embed-text-v1",
+    "provider": "nomic-ai",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "nomic-ai/nomic-embed-text-v1",
+    "limits": {
+      "context_window": 8192,
+      "max_input_tokens": 8190
+    }
+  },
+  {
     "id": "nomic-ai/nomic-embed-text-v1.5",
     "provider": "nomic-ai",
     "task": "embedding",
@@ -4498,6 +4889,7 @@
     "released": "2026-10-15",
     "backend": "artifact",
     "artifact": "nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-BF16",
+    "single_user": true,
     "limits": {
       "context_window": 262144
     }
@@ -4697,11 +5089,31 @@
     "provider": "openai",
     "task": "reasoning",
     "backend": "o200k_base",
-    "vision": "tile75",
     "pdf": "openai",
+    "vision": "patch_o4_mini",
     "limits": {
       "context_window": 200000,
       "max_output_tokens": 100000
+    }
+  },
+  {
+    "id": "openai/gpt-oss-120b",
+    "provider": "openai",
+    "task": "reasoning",
+    "backend": "o200k_base",
+    "limits": {
+      "context_window": 131072,
+      "max_output_tokens": 131072
+    }
+  },
+  {
+    "id": "openai/gpt-oss-20b",
+    "provider": "openai",
+    "task": "reasoning",
+    "backend": "o200k_base",
+    "limits": {
+      "context_window": 131072,
+      "max_output_tokens": 131072
     }
   },
   {
@@ -4740,8 +5152,31 @@
     "task": "generation",
     "backend": "artifact",
     "artifact": "openbmb/MiniCPM5-15B-A2.5B",
+    "single_user": true,
     "limits": {
       "context_window": 524288
+    }
+  },
+  {
+    "id": "perplexity-ai/pplx-embed-v1-0.6b",
+    "provider": "perplexity-ai",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "perplexity-ai/pplx-embed-v1-0.6b",
+    "limits": {
+      "context_window": 32768,
+      "max_input_tokens": 32000
+    }
+  },
+  {
+    "id": "perplexity-ai/pplx-embed-v1-4b",
+    "provider": "perplexity-ai",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "perplexity-ai/pplx-embed-v1-4b",
+    "limits": {
+      "context_window": 32768,
+      "max_input_tokens": 32000
     }
   },
   {
@@ -5356,6 +5791,17 @@
     "released": "2026-11-12"
   },
   {
+    "id": "sentence-transformers/all-MiniLM-L12-v2",
+    "provider": "sentence-transformers",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "sentence-transformers/all-MiniLM-L12-v2",
+    "limits": {
+      "context_window": 128,
+      "max_input_tokens": 126
+    }
+  },
+  {
     "id": "sentence-transformers/all-MiniLM-L6-v2",
     "provider": "sentence-transformers",
     "task": "embedding",
@@ -5375,6 +5821,28 @@
     "limits": {
       "context_window": 384,
       "max_input_tokens": 382
+    }
+  },
+  {
+    "id": "sentence-transformers/multi-qa-mpnet-base-dot-v1",
+    "provider": "sentence-transformers",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "sentence-transformers/multi-qa-mpnet-base-dot-v1",
+    "limits": {
+      "context_window": 512,
+      "max_input_tokens": 510
+    }
+  },
+  {
+    "id": "sentence-transformers/paraphrase-MiniLM-L6-v2",
+    "provider": "sentence-transformers",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "sentence-transformers/paraphrase-MiniLM-L6-v2",
+    "limits": {
+      "context_window": 128,
+      "max_input_tokens": 126
     }
   },
   {
@@ -5499,6 +5967,7 @@
     "task": "reasoning",
     "backend": "artifact",
     "artifact": "stepfun-ai/Step-5-Preview",
+    "single_user": true,
     "released": "2026-09-18",
     "limits": {
       "context_window": 1048576
@@ -5572,6 +6041,28 @@
     "backend": "cl100k_base",
     "limits": {
       "context_window": 8192
+    }
+  },
+  {
+    "id": "thenlper/gte-base",
+    "provider": "thenlper",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "thenlper/gte-base",
+    "limits": {
+      "context_window": 512,
+      "max_input_tokens": 510
+    }
+  },
+  {
+    "id": "thenlper/gte-large",
+    "provider": "thenlper",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "thenlper/gte-large",
+    "limits": {
+      "context_window": 512,
+      "max_input_tokens": 510
     }
   },
   {
@@ -5867,6 +6358,105 @@
     "released": "2026-10-20",
     "audio": {
       "input": "voxtral_transcribe"
+    }
+  },
+  {
+    "id": "voyage-3",
+    "provider": "voyageai",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "voyageai/voyage-3",
+    "limits": {
+      "context_window": 32000,
+      "max_input_tokens": 32000
+    }
+  },
+  {
+    "id": "voyage-3-large",
+    "provider": "voyageai",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "voyageai/voyage-3-large",
+    "limits": {
+      "context_window": 32000,
+      "max_input_tokens": 32000
+    }
+  },
+  {
+    "id": "voyage-3.5",
+    "provider": "voyageai",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "voyageai/voyage-3.5",
+    "limits": {
+      "context_window": 32000,
+      "max_input_tokens": 32000
+    }
+  },
+  {
+    "id": "voyage-3.5-lite",
+    "provider": "voyageai",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "voyageai/voyage-3.5-lite",
+    "limits": {
+      "context_window": 32000,
+      "max_input_tokens": 32000
+    }
+  },
+  {
+    "id": "voyage-4",
+    "provider": "voyageai",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "voyageai/voyage-4",
+    "limits": {
+      "context_window": 32000,
+      "max_input_tokens": 32000
+    }
+  },
+  {
+    "id": "voyage-4-large",
+    "provider": "voyageai",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "voyageai/voyage-4-large",
+    "limits": {
+      "context_window": 32000,
+      "max_input_tokens": 32000
+    }
+  },
+  {
+    "id": "voyage-4-lite",
+    "provider": "voyageai",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "voyageai/voyage-4-lite",
+    "limits": {
+      "context_window": 32000,
+      "max_input_tokens": 32000
+    }
+  },
+  {
+    "id": "voyage-code-3",
+    "provider": "voyageai",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "voyageai/voyage-code-3",
+    "limits": {
+      "context_window": 32000,
+      "max_input_tokens": 32000
+    }
+  },
+  {
+    "id": "voyage-code-4",
+    "provider": "voyageai",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "voyageai/voyage-code-4",
+    "limits": {
+      "context_window": 32000,
+      "max_input_tokens": 32000
     }
   },
   {

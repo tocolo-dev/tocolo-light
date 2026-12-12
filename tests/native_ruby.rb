@@ -1,12 +1,20 @@
 # frozen_string_literal: true
 
-unless ARGV.delete("--installed")
+installed = ARGV.delete("--installed")
+unless installed
   $LOAD_PATH.unshift(File.expand_path("../bindings/ruby/lib", __dir__))
 end
 require "tocolo"
 
 def assert(cond, msg = "assertion failed")
   raise msg unless cond
+end
+
+def assert_bad_argument(name)
+  yield
+  raise "accepted invalid #{name}"
+rescue Tocolo::Error => error
+  assert(error.message.include?(name), error.message)
 end
 
 def assert_unique_handle(owner)
@@ -55,6 +63,11 @@ Tocolo::Counter.open("gpt-4o", exact_text: true) do |c|
   assert(f_samp["tokens"] > 100 && f_samp["lower_bound_95"] <= f_samp["tokens"] && f_samp["tokens"] <= f_samp["upper_bound_95"])
   ctx_s = c.check_context_sampled("hello world", 100)
   assert(ctx_s["estimate"]["tokens"] == 2 && ctx_s["context"]["fits"] == true)
+  assert_bad_argument("provisional") { c.check_context_sampled("hello", provisional: "false") }
+  assert_bad_argument("provisional") { c.check_context_sampled("hello", provisional: 0) }
+  assert_bad_argument("texts") { c.text_batch(nil) }
+  assert_bad_argument("requests") { c.count_requests_batch(nil) }
+  assert(c.text_batch([].each) == [])
 
   prof = c.profile_request({
     system: [{ type: "text", text: "Be brief." }],
@@ -105,6 +118,9 @@ end
 
 pool = Tocolo::CounterPool.new(".")
 assert_unique_handle(pool)
+assert_bad_argument("exact_text") { Tocolo::Counter.open("gpt-4o", exact_text: "false") { } }
+assert_bad_argument("exact_text") { pool.open("gpt-4o", exact_text: "false") { } }
+assert_bad_argument("exact_text") { pool.preload(["gpt-4o"], exact_text: "false") }
 pool.preload(["gpt-4o"], exact_text: true)
 assert(pool.len == 0)
 assert(pool.evict("gpt-4o") == false)
@@ -325,8 +341,6 @@ Tocolo::CounterPool.open(".") do |wp|
   assert(pcmp.length == 2 && pcmp.all? { |r| r["tokens"] > 0 })
 end
 
-puts "Ruby native binding passed"
-
 saved = ENV.to_h.slice("TOCOLO_LIBRARY", "TOCOLO_LIB", "LEXCOUNT_LIBRARY")
 begin
   ENV.delete("TOCOLO_LIBRARY")
@@ -340,3 +354,16 @@ ensure
   ENV.delete("LEXCOUNT_LIBRARY")
   ENV.update(saved)
 end
+
+if installed
+  # The installed gem has no native library of its own. Never search the
+  # process working directory or the system loader's implicit default path.
+  begin
+    Tocolo::Native.default_library_path
+    raise "expected an explicit library path for an installed gem"
+  rescue Tocolo::Error => error
+    assert(error.message.include?("TOCOLO_LIBRARY"))
+  end
+end
+
+puts "Ruby native binding passed"

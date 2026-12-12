@@ -52,6 +52,29 @@ try {
   byId("cat-reset").click();
   check(!byId("cat-provider").value && !byId("cat-method").value, "catalog reset");
 
+  const search = term => {
+    byId("cat-search").value = term;
+    filter("all"); // Render immediately, without a debounce timer.
+    return [...catalog.querySelectorAll(".model-id-cell")].map(cell => cell.textContent);
+  };
+  for (const [term, expected] of [
+    ["openrouter/anthropic/claude-sonnet-4.6", "claude-sonnet-4-6"],
+    ["openrouter/openai/gpt-4o", "gpt-4o"],
+    ["mongodb/voyage-4", "voyage-4"],
+    ["OPENROUTER/MONGODB/VOYAGE-4", "voyage-4"],
+    ["deepseek/deepseek-v4-flash", "deepseek-v4-flash"],
+    ["openrouter/deepseek/deepseek-v4-flash", "deepseek-ai/DeepSeek-V4-Flash"],
+    ["openrouter/qwen/qwen3.8-max-0902", "qwen3.8-max"],
+  ]) {
+    const ids = search(term);
+    check(ids.length === 1 && ids[0] === expected, "wrong catalog target for " + term);
+  }
+  for (const variant of [":free", ":batch", "-2099-01-01"]) {
+    check(!search("openrouter/openai/gpt-4o" + variant).length, "substituted route " + variant);
+  }
+  check(search("3.8").length > 1, "numeric model search");
+  byId("cat-reset").click();
+
   for (const id of ["java", "kotlin", "dotnet", "python", "cli"]) {
     const tab = byId("tab-" + id);
     tab.click();
@@ -96,6 +119,15 @@ try {
   check(!byId("cmp-note").hidden, "missing comparison mode disclosure");
   select("pg-special", "default");
   check(byId("cmp-note").hidden && Number(byId("m-tokens").textContent) > 1, "default token handling");
+
+  // GPT-5 permits 272,000 input tokens in a 400,000-token combined window.
+  // Show the binding cap and the larger overage even when both are exceeded.
+  for (const [length, excess] of [[272001, "1"], [400001, "128,001"]]) {
+    input.value = " a".repeat(length);
+    select("pg-model", "gpt-5");
+    const budget = byId("m-context").textContent;
+    check(budget.includes(`of 272,000 (+${excess} over)`), "wrong input limit: " + budget);
+  }
 
   input.value = " a".repeat(135000);
   select("pg-model", "gpt-4o");

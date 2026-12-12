@@ -28,6 +28,43 @@ LIB = {"win32": "tocolo.dll", "darwin": "libtocolo.dylib"}.get(
 )
 
 
+def _source_paths(env):
+    cargo_home = ROOT / (env.get("CARGO_HOME") or Path.home() / ".cargo")
+    return {cargo_home: "/cargo", cargo_home.resolve(): "/cargo", ROOT: "/tocolo"}
+
+
+def package_cargo(env):
+    """Keep checkout and Cargo registry paths out of packaged Rust panic strings."""
+    flags = [
+        f"--remap-path-prefix={path}={label}"
+        for path, label in _source_paths(env).items()
+    ]
+    # Cargo prefers encoded flags to RUSTFLAGS, which itself overrides config.
+    # Append through the same channel, keeping paths with spaces a single flag.
+    if "CARGO_ENCODED_RUSTFLAGS" in env or "RUSTFLAGS" in env:
+        existing = env.get("CARGO_ENCODED_RUSTFLAGS")
+        if existing is None:
+            existing = "\x1f".join(env["RUSTFLAGS"].split())
+        if existing:
+            flags.insert(0, existing)
+        env["CARGO_ENCODED_RUSTFLAGS"] = "\x1f".join(flags)
+        return ["cargo"]
+    config = "build.rustflags=" + json.dumps(flags, ensure_ascii=False)
+    return ["cargo", "--config", config]
+
+
+def check_build_paths(binary, env):
+    # Target-specific Cargo config can override build.rustflags. Verify the
+    # final bytes to avoid silently shipping local paths on those machines.
+    data = binary.read_bytes()
+    for path, label in _source_paths(env).items():
+        if path != Path(label) and os.fsencode(str(path) + os.sep) in data:
+            raise RuntimeError(
+                f"{binary.name} contains a local build path. Check target-specific "
+                "Cargo flags or supply them in RUSTFLAGS when packaging."
+            )
+
+
 def _runtime_dep_ids(metadata):
     """Collect active runtime + build dependency package IDs, excluding dev-only dependencies."""
     nodes = {n["id"]: n for n in metadata["resolve"]["nodes"]}
@@ -70,7 +107,7 @@ def licenses(metadata):
         seen_files = set()
         for file in sorted(directory.iterdir()):
             if file.is_file() and file.name.upper().startswith(
-                ("LICENSE", "COPYING", "NOTICE", "UNLICENSE", "LICENCE")
+                ("LICENSE", "COPYING", "COPYRIGHT", "NOTICE", "UNLICENSE", "LICENCE")
             ):
                 resolved = file.resolve()
                 if resolved not in seen_files:
@@ -104,7 +141,7 @@ def wheel(native, notices, *, accelerated, directory):
     )
     if pyproject["project"]["version"] != VERSION:
         raise ValueError("pyproject.toml version mismatch")
-    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    readme = (ROOT / "bindings/python/README.md").read_text(encoding="utf-8")
     tag = sysconfig.get_platform().replace("-", "_").replace(".", "_")
     if sys.platform == "darwin":
         # A universal Python interpreter can load a single-architecture dylib locally.
@@ -198,11 +235,29 @@ def wheel(native, notices, *, accelerated, directory):
     print(path)
 
 
+def pack_npm(stage, files, archive_name):
+    """Check the final npm pack list before moving a tarball to dist/."""
+    npm = shutil.which("npm")
+    if not npm:
+        raise RuntimeError("npm is required to pack JavaScript distributions")
+    (result,) = json.loads(
+        subprocess.check_output([npm, "pack", "--ignore-scripts", "--json"], cwd=stage)
+    )
+    expected = {"package.json", "LICENSE", "README.md", "THIRD_PARTY.txt", *files}
+    actual = {entry["path"] for entry in result["files"]}
+    if actual != expected:
+        raise ValueError(f"unexpected npm file list: {sorted(actual ^ expected)}")
+    path = DIST / archive_name
+    shutil.move(stage / result["filename"], path)
+    print(path)
+
+
 def node(native, notices):
     with tempfile.TemporaryDirectory() as tmp:
         stage = Path(tmp)
         src = ROOT / "bindings/node"
-        for f in ("index.js", "index.d.ts", "abi.js", "cache.js", "cache.d.ts"):
+        files = ("index.js", "index.d.ts", "abi.js", "cache.js", "cache.d.ts")
+        for f in files:
             shutil.copy(src / f, stage / f)
         package = json.loads((src / "package.json").read_text(encoding="utf-8"))
         if package["version"] != VERSION:
@@ -217,7 +272,7 @@ def node(native, notices):
         )
         package.update(os=[host], cpu=[arch])
         (stage / "package.json").write_text(json.dumps(package, indent=2), encoding="utf-8")
-        shutil.copy(ROOT / "README.md", stage / "README.md")
+        shutil.copy(src / "README.md", stage / "README.md")
         shutil.copy(ROOT / "LICENSE", stage / "LICENSE")
         (stage / "THIRD_PARTY.txt").write_bytes(notices)
         (stage / "native").mkdir()
@@ -227,17 +282,7 @@ def node(native, notices):
             for staged_file in stage.rglob("*"):
                 if staged_file.is_file():
                     os.chmod(staged_file, 0o755 if staged_file == dest_lib else 0o644)
-        npm = shutil.which("npm")
-        if not npm:
-            raise RuntimeError("npm is required to pack tocolo-native but was not found in PATH")
-        name = json.loads(
-            subprocess.check_output(
-                [npm, "pack", "--ignore-scripts", "--json", "--pack-destination", str(DIST)], cwd=stage
-            ).decode("utf-8")
-        )[0]["filename"]
-        path = DIST / f"tocolo-native-{VERSION}-{host}-{arch}.tgz"
-        shutil.move(DIST / name, path)
-        print(path)
+        pack_npm(stage, (*files, f"native/{LIB}"), f"tocolo-native-{VERSION}-{host}-{arch}.tgz")
 
 
 def supports_accelerator():
@@ -272,7 +317,7 @@ def build(only, prebuilt=None, *, accelerated=False, directory=DIST):
     if prebuilt is None:
         subprocess.run(
             [
-                "cargo",
+                *package_cargo(build_env),
                 "rustc" if accelerated else "build",
                 "--locked",
                 "--release",
@@ -322,6 +367,8 @@ def build(only, prebuilt=None, *, accelerated=False, directory=DIST):
                 ["install_name_tool", "-id", "@rpath/" + packaged.name, packaged], check=True
             )
             subprocess.run(["codesign", "--force", "--sign", "-", packaged], check=True)
+        if prebuilt is None:
+            check_build_paths(packaged, build_env)
         if only == "library":
             directory = DIST / "native"
             directory.mkdir(exist_ok=True)

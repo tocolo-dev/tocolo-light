@@ -54,11 +54,17 @@ fn ordinary_count(text: &str) -> Result<usize, crate::Error> {
     Ok(ordinary_count_serial(bpe, text))
 }
 
-// Canonical emoji either start in a symbol/astral range (E2 or F0),
-// or contain a variation selector (EF) or keycap mark (E2). Avoid
-// segmenting an entire multilingual document when none are possible.
+// Every canonical emoji either contains a variation selector (EF B8 8F)
+// or starts in U+2300..U+2FFF or an astral range (F0). The same ranges
+// cover atomic symbols. A curly apostrophe or full-width comma alone
+// should not trigger grapheme segmentation of the whole document.
 fn may_have_emoji(text: &str) -> bool {
-    memchr::memchr3(0xe2, 0xef, 0xf0, text.as_bytes()).is_some()
+    let bytes = text.as_bytes();
+    memchr::memchr3_iter(0xe2, 0xef, 0xf0, bytes).any(|i| match bytes[i] {
+        0xe2 => bytes[i + 1] >= 0x8c,
+        0xef => bytes[i + 1] == 0xb8,
+        _ => true,
+    })
 }
 
 /// Count supported emoji clusters and preserve the surrounding text's BPE
@@ -162,4 +168,9 @@ fn emoji_gate_covers_the_entire_canonical_table_and_atomic_symbols() {
         }
     }
     assert!(!may_have_emoji("Latin 123 日本語 العربية русский"));
+    assert!(!may_have_emoji("“It’s €20”—中文，한국어！"));
+    // Selectors make these canonical even though their first bytes
+    // are intentionally ignored by the gate.
+    assert!(may_have_emoji("‼️"));
+    assert!(may_have_emoji("1️⃣"));
 }

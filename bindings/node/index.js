@@ -39,6 +39,11 @@ function assertNonNegSafeInt(value, name) {
   }
 }
 
+function booleanOption(value, name) {
+  if (typeof value !== 'boolean') throw new TypeError(`${name} must be a boolean`);
+  return value;
+}
+
 const MAX_U128 = (1n << 128n) - 1n;
 
 function formatU128(value, name) {
@@ -113,6 +118,9 @@ function stringifyChecked(value, integersOnly = false) {
   let integerObjects;
   let options;
   return JSON.stringify(value, function (key, v) {
+    // JSON.stringify normally unboxes Number objects *after* this callback,
+    // allowing an unsafe integer or NaN to skip the checks below.
+    if (v !== null && typeof v === 'object' && types.isNumberObject(v)) v = Number(v);
     if (this === value && key === 'options') options = v;
     const integerField = integersOnly || (this === value && (key === 'prices' || key === 'limits' || key === 'pricing' || key === 'usage'))
       || integerObjects?.has(this);
@@ -190,12 +198,12 @@ function buildComparePayload(models, extra, {
   const payload = {
     models: modelList(models),
     ...extra,
-    exact_text: Boolean(exactText),
+    exact_text: booleanOption(exactText, 'exactText'),
     output_tokens: outputTokens,
     cache_read_tokens: cacheReadTokens,
-    batch_pricing: Boolean(batchPricing),
-    only_fitting: Boolean(onlyFitting),
-    sort_by_cost: Boolean(sortByCost),
+    batch_pricing: booleanOption(batchPricing, 'batchPricing'),
+    only_fitting: booleanOption(onlyFitting, 'onlyFitting'),
+    sort_by_cost: booleanOption(sortByCost, 'sortByCost'),
   };
   if (cache !== undefined && cache !== null) payload.cache = cache;
   if (prices !== undefined && prices !== null) payload.prices = prices;
@@ -255,7 +263,7 @@ export class CounterPool {
   open(model, {exactText = false} = {}) {
     assertCString(model, 'model');
     const out = [null];
-    const err = this.#api.poolOpen(this.#live(), model, Number(Boolean(exactText)), out);
+    const err = this.#api.poolOpen(this.#live(), model, Number(booleanOption(exactText, 'exactText')), out);
     if (err) read(this.#api, err);
     if (!out[0]) throw new Error('tocolo returned NULL counter handle');
     return new Counter(model, {[pooled]: {api: this.#api, handle: out[0]}});
@@ -277,7 +285,7 @@ export class CounterPool {
   }
   preload(models, { exactText = false } = {}) {
     const payload = stringifyChecked(modelList(models));
-    const err = this.#api.poolPreload(this.#live(), payload, Number(Boolean(exactText)));
+    const err = this.#api.poolPreload(this.#live(), payload, Number(booleanOption(exactText, 'exactText')));
     if (err) read(this.#api, err);
   }
   evict(model) {
@@ -395,7 +403,7 @@ export class Counter {
     if (cache !== null) assertCString(cache, 'cache');
     this.#api = shared?.api ?? native(library);
     const out = [shared?.handle ?? null];
-    const error = shared ? null : this.#api.open(model, cache, Number(Boolean(exactText)), out);
+    const error = shared ? null : this.#api.open(model, cache, Number(booleanOption(exactText, 'exactText')), out);
     if (error) read(this.#api, error);
     if (!out[0]) throw new Error('tocolo returned NULL counter handle');
     this.#handle = out[0];
@@ -408,7 +416,7 @@ export class Counter {
     const api = native(library);
     const [bytes, size] = nativeBytes(data);
     const out = [null];
-    const err = api.openArtifact(model, bytes, size, Number(Boolean(exactText)), out);
+    const err = api.openArtifact(model, bytes, size, Number(booleanOption(exactText, 'exactText')), out);
     if (err) read(api, err);
     if (!out[0]) throw new Error('tocolo returned NULL counter handle');
     return new Counter(model, { [pooled]: { api, handle: out[0] } });
@@ -513,7 +521,10 @@ export class Counter {
     const counts = new BigUint64Array(ends.length);
     const error = this.#api.textBatch(this.#live(), data, size, ends, ends.length, counts);
     if (error) read(this.#api, error);
-    return Array.from(counts, safeNumber);
+    // The native call has consumed the offsets. Reuse that private array for
+    // the checked numeric results instead of allocating a second JS array.
+    for (let i = 0; i < counts.length; i++) ends[i] = safeNumber(counts[i]);
+    return ends;
   }
   textWithSpecial(text, special = 'default') {
     const mode = special === 'default' ? 0 : special === 'ordinary_only' ? 1 : special === 'allow_all' ? 2 : -1;
@@ -579,9 +590,7 @@ export class Counter {
     maxSampleFraction = 0.25,
   } = {}) {
     assertNonNegSafeInt(reservedOutput, 'reservedOutput');
-    if (provisional != null && typeof provisional !== 'boolean') {
-      throw new TypeError('provisional must be a boolean');
-    }
+    const allowProvisional = booleanOption(provisional, 'provisional');
     assertNonNegSafeInt(windowBytes, 'windowBytes');
     assertNonNegSafeInt(minStrata, 'minStrata');
     assertNonNegSafeInt(maxStrata, 'maxStrata');
@@ -598,7 +607,7 @@ export class Counter {
     });
     return read(
       this.#api,
-      this.#api.checkContextSampled(this.#live(), raw, raw.length, reservedOutput, Number(Boolean(provisional)), opts)
+      this.#api.checkContextSampled(this.#live(), raw, raw.length, reservedOutput, Number(allowProvisional), opts)
     );
   }
   fits(text, budget) {

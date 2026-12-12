@@ -149,31 +149,66 @@ def gemini(cache):
         return_value=artifact_bytes(cache, "google/gemma_pytorch"),
     ):
         sdk = google.LocalTokenizer("gemini-2.5-pro")
+    # Run the same SDK traversal for Gemma 4. Use the pinned raw tokenizer
+    # for each string so the test needs neither Transformers nor a download.
+    gemma4 = "google/gemma-4-E4B-it"
+    hf = Tokenizer.from_str(artifact_bytes(cache, gemma4).decode())
+    hf.no_padding()
+    hf.no_truncation()
+
+    class BatchEncoder:
+        def encode(self, items):
+            return [r.ids for r in hf.encode_batch(items, add_special_tokens=False)]
+
+    with patch.object(
+        google.loader, "get_huggingface_tokenizer", return_value=BatchEncoder()
+    ):
+        sdk4 = google.LocalTokenizer("gemini-3.5-flash")
+
     rows = read(FIXTURES / "gemini_chat.json")
-    for row in rows:
-        req = row["request"]
-        cfg = {k: v for k, v in req.items() if k != "contents"}
-        expect(
-            sdk.count_tokens(req["contents"], config=cfg).total_tokens, row["tokens"]
-        )
-    routes = [
-        m["id"]
-        for m in read(ROOT / "data/models.json")
-        if m.get("artifact") == "google/gemma_pytorch" and m["backend"] == "reference"
-    ]
-    require(routes and rows, "empty Gemini comparison")
+    require(rows, "empty Gemini comparison")
+    # The ordinary fixtures give the same counts under both vocabularies.
+    # This marker in a schema string distinguishes the two tokenizer paths.
+    marker = {
+        "contents": [{"parts": [{"text": "hi"}]}],
+        "tools": [
+            {"functionDeclarations": [{"name": "find", "description": "<|tool>"}]}
+        ],
+    }
+    catalog = read(ROOT / "data/models.json")
+    routes = {}
     with CounterPool(str(cache)) as pool:
-        for route in routes:
-            with pool.open(route) as counter:
-                for row in rows:
-                    expect(
-                        counter.gemini_request(row["request"]),
-                        {"tokens": row["tokens"], "quality": "estimate"},
-                    )
+        for origin, oracle, n in [("google/gemma_pytorch", sdk, 6), (gemma4, sdk4, 3)]:
+            ids = [
+                m["id"]
+                for m in catalog
+                if m.get("artifact") == origin
+                and m["provider"] == "google"
+                and m["backend"] == "reference"
+            ]
+            require(ids, f"no Gemini routes for {origin}")
+            routes[origin] = ids
+            checks = []
+            for row in [*rows, {"request": marker, "tokens": n}]:
+                req = row["request"]
+                cfg = {k: v for k, v in req.items() if k != "contents"}
+                tokens = oracle.count_tokens(req["contents"], config=cfg).total_tokens
+                if oracle is sdk or req is marker:
+                    expect(tokens, row["tokens"])
+                checks.append((req, tokens))
+            for route in ids:
+                with pool.open(route) as counter:
+                    for req, tokens in checks:
+                        expect(
+                            counter.gemini_request(req),
+                            {"tokens": tokens, "quality": "estimate"},
+                        )
+    affected = [route for ids in routes.values() for route in ids]
     return {
-        "independent_requests": len(rows),
-        "affected_routes": routes,
-        "comparisons": len(rows) * len(routes),
+        "independent_requests": len(rows) + 1,
+        "affected_routes": affected,
+        "comparisons": (len(rows) + 1) * len(affected),
+        "gemma4_batch_encoder": routes[gemma4],
     }
 
 
@@ -210,14 +245,20 @@ def processor_config(refs, name):
     return json.loads(verified_bytes(refs / name, digest))
 
 
-def qwen(refs):
+def qwen(cache, refs):
+    embeddings = {
+        f"Qwen/Qwen3-VL-Embedding-{size}": f"qwen_embed_{size}.json"
+        for size in ("2B", "8B")
+    }
     configs = {
         "qwen3-vl-30b-a3b": "qwen3vl.json",
         "Qwen/Qwen3.5-27B": "qwen35.json",
-        "Qwen/Qwen3-VL-Embedding-2B": "qwen_embed_2B.json",
-        "Qwen/Qwen3-VL-Embedding-8B": "qwen_embed_8B.json",
+        **embeddings,
     }
-    return qwen_grids(refs, configs)
+    return {
+        **qwen_grids(refs, configs),
+        **embedding_requests(cache, embeddings, "qwen_vl_embedding.json"),
+    }
 
 
 def qwen_grids(refs, configs, *, nested=False):
@@ -293,24 +334,9 @@ def open_embed(cache, refs):
         for size in ("0.8B", "2B", "4B", "9B")
     }
     result = qwen_grids(refs, configs, nested=True)
-    rows = read(FIXTURES / "open_embed.json")
     # The standalone tokenizer drops some newlines. Transformers 5.23 instead
     # applies NFC before tokenization, then appends the pooling marker.
-    for model in configs:
-        with Counter(model, cache=str(cache), exact_text=True) as c:
-            for width, height, text, raw, total in rows:
-                expect(c.text_tokens(text), raw)
-                parts = []
-                if width:
-                    parts.append(
-                        {"type": "image_dimensions", "width": width, "height": height}
-                    )
-                if text:
-                    parts.append({"type": "text", "text": text})
-                request = {"messages": [{"role": "user", "content": parts}]}
-                expect(
-                    c.count_request(request), {"total": total, "quality": "estimate"}
-                )
+    requests = embedding_requests(cache, configs, "open_embed.json")
     # Exercise the C ABI's separate raw, profile and pooled comparison paths.
     # Only the raw cap reserves the pooling marker in advance.
     model = "UCSC-VLAA/OpenEmbed-0.8B"
@@ -326,8 +352,27 @@ def open_embed(cache, refs):
             )
             (row,) = pool.compare_request([model], request, exact_text=True)
             expect(row, {"tokens": total, "fits_context": fits})
+    return {**result, **requests}
+
+
+def embedding_requests(cache, configs, fixture):
+    rows = read(FIXTURES / fixture)
+    for model in configs:
+        with Counter(model, cache=str(cache), exact_text=True) as c:
+            for width, height, text, raw, total in rows:
+                expect(c.text_tokens(text), raw)
+                parts = []
+                if width:
+                    parts.append(
+                        {"type": "image_dimensions", "width": width, "height": height}
+                    )
+                if text:
+                    parts.append({"type": "text", "text": text})
+                request = {"messages": [{"role": "user", "content": parts}]}
+                expect(
+                    c.count_request(request), {"total": total, "quality": "estimate"}
+                )
     return {
-        **result,
         "requests": len(rows) * len(configs),
         "request_reference": "Transformers 5.23.0 AutoProcessor + Tokenizers 0.23.2",
     }
@@ -415,6 +460,43 @@ def mistral(refs):
             )
             media_count(c.image(w, h), positions, "formula", "encoder_positions")
     return {"reference": "Mistral contrastive keep_ratio", "images": len(sizes)}
+
+
+def image_replacements(family):
+    # The optional capture uses real tensors and the checkpoint tokenizer.
+    # Replay requires neither PyTorch nor Transformers.
+    fixture = read(FIXTURES / "contracts/image-processors.json")
+    cases = fixture[family]
+    if family == "gemma4":
+        prefix, details = "google/gemma-4-", ["auto", "low", "high", "original"]
+    else:
+        prefix, details = "meta-llama/Llama-4-", ["auto"]
+    # A revision change can alter image preprocessing even when the
+    # tokenizer bytes are identical.
+    pins = {
+        m: {k: pin[k] for k in ("revision", "sha256")}
+        for m, pin in PINS.items()
+        if m.startswith(prefix)
+    }
+    require(cases["models"] == pins, f"{family} processor fixtures need refreshing")
+    expect(cases["details"], details)
+    images = 0
+    for model in pins:
+        with Counter(model) as c:
+            for w, h, *counts in cases["rows"]:
+                for detail, tokens in zip(details, counts, strict=True):
+                    try:
+                        media_count(c.image(w, h, detail), tokens, "formula")
+                    except AssertionError as exc:
+                        raise AssertionError(
+                            f"{model} {w}x{h} {detail}: {exc}"
+                        ) from exc
+                    images += 1
+    return {
+        "reference": f"Transformers {fixture['transformers']} + Tokenizers {fixture['tokenizers']}",
+        "images": images,
+        "routes": len(pins),
+    }
 
 
 def glm(refs):
@@ -526,10 +608,12 @@ def run(cache, refs):
         ("wordpiece.whole-words", lambda: bge(cache)),
         ("sampling.hard-admission", admission),
         ("gemini.sdk", lambda: gemini(cache)),
-        ("qwen.processor", lambda: qwen(refs)),
+        ("qwen.processor", lambda: qwen(cache, refs)),
         ("openembed.processor", lambda: open_embed(cache, refs)),
         ("voyage.processor", lambda: voyage(refs)),
         ("mistral.processor", lambda: mistral(refs)),
+        ("gemma4.processor", lambda: image_replacements("gemma4")),
+        ("llama4.processor", lambda: image_replacements("llama4")),
         ("glm.processor", lambda: glm(refs)),
         ("nano-omni.processor", lambda: nano_omni(refs)),
     ]:

@@ -57,6 +57,26 @@ fn tiled(w: u64, h: u64, detail: Detail, base: u64, tile: u64) -> Result<u64, Er
     }
 }
 
+// The current guide still lists these multipliers, but no longer specifies
+// resizing. Accept only dimensions within the published historical limits.
+// See docs/multimodal.md for the guide and archived sizing table.
+fn legacy_openai_patches(w: u64, h: u64, detail: Detail, hundredths: u64) -> Result<u64, Error> {
+    let edge = match detail {
+        Detail::Low => 512,
+        Detail::High | Detail::Auto => 2048,
+        Detail::Original => {
+            return Err(Error::Unsupported("original detail on this model".into()));
+        }
+    };
+    let count = patches(w, h, 32);
+    if w.max(h) > edge || count > 1536 {
+        return Err(Error::Unsupported(
+            "resizing on this legacy model is undocumented".into(),
+        ));
+    }
+    Ok((count * hundredths).div_ceil(100))
+}
+
 fn openai_patches(w: u64, h: u64, kind: Vision, detail: Detail) -> Result<u64, Error> {
     use Detail::*;
     use Vision::*;
@@ -118,9 +138,16 @@ fn qwen_smart_resize(
     let mut h_bar = ((h as f64 / f).round_ties_even() as u64).saturating_mul(factor);
     let mut w_bar = ((w as f64 / f).round_ties_even() as u64).saturating_mul(factor);
     let area = (h_bar as f64) * (w_bar as f64);
-    let raw_area = (h as f64) * (w as f64);
+    let raw_area = h.saturating_mul(w);
     if area > max_px {
-        let beta = (raw_area / max_px).sqrt();
+        // Match Python true division of integers. For metadata above 2^53
+        // pixels, rounding the product to f64 first can drop an entire row.
+        let ratio = if raw_area <= 1 << f64::MANTISSA_DIGITS {
+            raw_area as f64 / max_px
+        } else {
+            (raw_area / max_pixels) as f64 + (raw_area % max_pixels) as f64 / max_px
+        };
+        let beta = ratio.sqrt();
         h_bar = ((h as f64 / beta / f).floor() as u64).max(1) * factor;
         w_bar = ((w as f64 / beta / f).floor() as u64).max(1) * factor;
         if (h_bar as f64) * (w_bar as f64) > max_px {
@@ -132,13 +159,60 @@ fn qwen_smart_resize(
             }
         }
     } else if area < min_px {
-        let beta = (min_px / raw_area).sqrt();
+        let beta = (min_px / raw_area as f64).sqrt();
         h_bar = ((h as f64 * beta / f).ceil() as u64).max(1) * factor;
         w_bar = ((w as f64 * beta / f).ceil() as u64).max(1) * factor;
     }
     Ok((h_bar / factor)
         .saturating_mul(w_bar / factor)
         .saturating_add(2))
+}
+
+// Both Gemma 4 processors resize to the selected target area, including
+// upscaling small images. Pool 3×3 groups of 16px patches, then wrap the grid.
+fn gemma4_image(w: u64, h: u64, detail: Detail) -> u64 {
+    let budget = match detail {
+        Detail::Low => 70,
+        Detail::Auto => 280,
+        Detail::High => 560,
+        Detail::Original => 1120,
+    };
+    let scale = ((budget * 48 * 48) as f64 / (w * h) as f64).sqrt();
+    let cells = |side: u64| (side as f64 * scale / 48.) as u64;
+    let (cols, rows) = (cells(w), cells(h));
+    // A sub-cell short side forces one row/column and caps the longer
+    // side at the budget. This only occurs for aspect ratios >= budget.
+    let grid = if cols == 0 || rows == 0 {
+        budget
+    } else {
+        cols * rows
+    };
+    grid + 2
+}
+
+// Llama4ImageProcessor defaults to the smallest canvas that fits. Oversized
+// images instead use the least downscaling, then the smallest area on ties.
+fn llama4_image(w: u64, h: u64) -> u64 {
+    let mut tiles = patches(w, h, 336);
+    if tiles > 16 {
+        // Match the processor's float32 canvas scores. Only 50 candidates
+        // exist, independent of the source dimensions.
+        let mut best = 0.0;
+        for rows in 1..=16 {
+            let sy = (rows * 336) as f32 / h as f32;
+            for cols in 1..=16 / rows {
+                let scale = sy.min((cols * 336) as f32 / w as f32);
+                if scale > best || (scale == best && cols * rows < tiles) {
+                    best = scale;
+                    tiles = cols * rows;
+                }
+            }
+        }
+    }
+    // One overview, image start/global/end markers and, only on multi-tile
+    // inputs, one separator per local tile (horizontal or end-of-row).
+    let local = if tiles > 1 { tiles } else { 0 };
+    144 + 3 + local * (144 + 1)
 }
 
 // Nano Omni's image processor snaps height first, then width. Moving the
@@ -406,7 +480,7 @@ impl Counter {
                 qwen_smart_resize(w, h, 32, minimum, if high { 16_777_216 } else { 2_621_440 })?
             }
             OpenEmbed | QwenVlEmbedding | MiniMaxM3 | VoyageMultimodal | MistralEmbedding
-            | MimoV26 | CohereEmbed => {
+            | MimoV26 | CohereEmbed | KananaOmni => {
                 if detail != Detail::Auto {
                     return Err(Error::Unsupported(
                         "image processor requires automatic resolution".into(),
@@ -424,6 +498,7 @@ impl Counter {
                         };
                         grid(w) * grid(h)
                     }
+                    KananaOmni => qwen_smart_resize(w, h, 32, 102_400, 1_638_400)?,
                     MimoV26 => qwen_smart_resize(w, h, 32, 8192, 8_388_608)?,
                     OpenEmbed => qwen_smart_resize(w, h, 32, 65_536, 8_388_608)?,
                     QwenVlEmbedding => qwen_smart_resize(w, h, 32, 4096, 1_310_720)?,
@@ -440,80 +515,40 @@ impl Counter {
             }
             QwenVl28 => qwen_smart_resize(w, h, 28, 56 * 56, 16_384 * 28 * 28)?,
             QwenVl32 => qwen_smart_resize(w, h, 32, 65_536, 16_777_216)?,
-            Llama4Vision => {
-                // Llama 4 splits into 336px tiles (up to 16) plus 1 global overview tile (144 tokens each).
-                let tiles = patches(w, h, 336).clamp(1, 16);
-                (tiles + 1) * 144
-            }
-            Gemma4 => {
-                // Gemma 4 UnifiedImageProcessor: patch_size=16, pooling_kernel_size=3 (48px merged stride),
-                // aspect-ratio preserving resize bounded by max_soft_tokens (70/280/560/1120) + 2 (<|image>, <image|>).
-                let max_soft: u64 = match detail {
-                    Detail::Low => 70,
-                    Detail::Auto => 280,
-                    Detail::High => 560,
-                    Detail::Original => 1120,
-                };
-                let target_px = (max_soft * 48 * 48) as f64;
-                let src_px = (w as f64) * (h as f64);
-                let scale = if src_px > target_px {
-                    (target_px / src_px).sqrt()
-                } else {
-                    1.0
-                };
-                let mut gw = ((w as f64 * scale / 48.0).floor() as u64).max(1);
-                let mut gh = ((h as f64 * scale / 48.0).floor() as u64).max(1);
-                if gw.saturating_mul(gh) > max_soft {
-                    if gw >= gh {
-                        gw = (max_soft / gh).max(1);
-                        if gw.saturating_mul(gh) > max_soft {
-                            gh = (max_soft / gw).max(1);
-                        }
-                    } else {
-                        gh = (max_soft / gw).max(1);
-                        if gw.saturating_mul(gh) > max_soft {
-                            gw = (max_soft / gh).max(1);
-                        }
-                    }
-                }
-                gw * gh + 2
-            }
+            Llama4Vision => llama4_image(w, h),
+            Gemma4 => gemma4_image(w, h, detail),
+            PatchO4Mini => legacy_openai_patches(w, h, detail, 172)?,
+            Patch5Mini => legacy_openai_patches(w, h, detail, 120)?,
+            Patch5Nano => legacy_openai_patches(w, h, detail, 150)?,
             Tile85 => tiled(w, h, detail, 85, 170)?,
             Tile70 => tiled(w, h, detail, 70, 140)?,
             Tile75 => tiled(w, h, detail, 75, 150)?,
             Tile2833 => tiled(w, h, detail, 2833, 5667)?,
-            _ => openai_patches(w, h, rule, detail)?,
+            Patch41mini | Patch52 | Patch54 | Patch55 | Patch56 | Patch6 => {
+                openai_patches(w, h, rule, detail)?
+            }
+        };
+        // An implementation shared by sibling models is only a formula on
+        // the documented routes. Hosted defaults can differ from checkpoints.
+        let quality = match rule {
+            Glm4v | Glm5Flash | NemotronOmni | KananaOmni | CohereEmbed | QwenHosted32
+            | Qwen4Max | MiniMaxM3 | MimoV26 | PatchO4Mini | Patch5Mini | Patch5Nano => {
+                Quality::Estimate
+            }
+            Llama4Vision if self.model.backend != crate::Backend::Artifact => Quality::Estimate,
+            Patch6 | Patch56 | Patch52 | Patch54 | Patch55 | Tile70 | Tile75 => {
+                match self.model.id.as_str() {
+                    "gpt-6-astra" | "gpt-5.6-sol" | "gpt-5.6-terra" | "gpt-5.6-luna"
+                    | "gpt-5.5" | "gpt-5.4" | "gpt-5.4-mini" | "gpt-5.4-nano" | "gpt-5.2"
+                    | "gpt-5.1" | "gpt-5" | "o1" | "o3" => Quality::Formula,
+                    _ => Quality::Estimate,
+                }
+            }
+            _ => Quality::Formula,
         };
         Ok(Count {
             tokens,
-            // Transferring a rule between related models
-            // does not establish a provider-specific formula.
-            quality: if matches!(
-                rule,
-                Glm4v
-                    | Glm5Flash
-                    | NemotronOmni
-                    | CohereEmbed
-                    | QwenHosted32
-                    | Qwen4Max
-                    | MiniMaxM3
-                    | MimoV26
-            ) || matches!(rule, Patch6 | Patch52 | Patch54 | Patch55 | Tile70)
-                && !matches!(
-                    self.model.id.as_str(),
-                    "gpt-6-astra"
-                        | "gpt-5.2"
-                        | "gpt-5.4"
-                        | "gpt-5.4-mini"
-                        | "gpt-5.4-nano"
-                        | "gpt-5.5"
-                        | "gpt-5"
-                        | "gpt-5.1"
-                ) {
-                Quality::Estimate
-            } else {
-                Quality::Formula
-            },
+            quality,
             unit: rule.unit(),
             method: format!("{rule:?}/{detail:?}"),
         })
@@ -916,6 +951,12 @@ impl Counter {
         }
         if width == Some(0) || height == Some(0) {
             return Err(Error::Invalid("video dimensions must be positive".into()));
+        }
+        // The Kanana-2-O processor explicitly rejects video, including sampled frames.
+        if self.model.vision == Some(Vision::KananaOmni) {
+            return Err(Error::Unsupported(
+                "Kanana-2-O does not accept video".into(),
+            ));
         }
         // A sampled still-image sequence is not a supported embedding input here.
         if self.model.task == "embedding" && self.model.video.is_none() {

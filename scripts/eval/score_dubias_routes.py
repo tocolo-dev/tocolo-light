@@ -70,18 +70,128 @@ def request_messages(request, spec):
     return messages
 
 
-def load_records(directory, spec, fetch):
+def open_archive(directory, spec, fetch):
     path = directory / spec["file"]
     if fetch and not path.exists():
         path.parent.mkdir(parents=True, exist_ok=True)
+        url = RELEASE
+        if "release" in spec:
+            url = RELEASE.rsplit("/", 1)[0] + "/" + spec["release"]
         subprocess.run(
-            ["curl", "-fsSL", "--retry", "2", f"{RELEASE}/{path.name}", "-o", path],
+            ["curl", "-fsSL", "--retry", "2", f"{url}/{path.name}", "-o", path],
             check=True,
         )
-    if hashlib.sha256(path.read_bytes()).hexdigest() != spec["sha256"]:
+    blob = path.read_bytes()
+    if hashlib.sha256(blob).hexdigest() != spec["sha256"]:
         raise ValueError(f"Unexpected archive digest for {path.name}")
-    data = subprocess.check_output(["zstd", "-dc", path])
-    with tarfile.open(fileobj=io.BytesIO(data)) as archive:
+    data = subprocess.check_output(["zstd", "-dc"], input=blob)
+    return tarfile.open(fileobj=io.BytesIO(data))
+
+
+def check_receipt(event, spec):
+    """The December follow-up sets expose upstream identity on each receipt."""
+    usage = event["usage"]
+    if spec.get("protocol") == "responses":
+        endpoints = event["openrouter_metadata"]["endpoints"]["available"]
+        selected = [
+            (e["provider"].lower(), e["model"]) for e in endpoints if e.get("selected")
+        ]
+        valid = (
+            selected == [(spec["provider"], spec["selected_model"])]
+            and event["status"] == "completed"
+        )
+        n, out = usage["input_tokens"], usage["output_tokens"]
+    else:
+        valid = event["provider"].lower() == spec["provider"]
+        n, out = usage["prompt_tokens"], usage["completion_tokens"]
+    if (
+        not valid
+        or event["model"] != spec["wire_model"]
+        or type(n) is not int
+        or n <= 0
+        or type(out) is not int
+        or out < 0
+        or n + out != usage["total_tokens"]
+        or usage["is_byok"]
+    ):
+        raise ValueError("Invalid provider or usage in recording")
+    return n
+
+
+def stream_usage(stream, responses):
+    events = []
+    for line in stream.decode().splitlines():
+        if line.startswith("data:") and line[5:].strip() != "[DONE]":
+            event = json.loads(line[5:])
+            if responses:
+                if event.get("type") not in (
+                    "response.completed",
+                    "response.incomplete",
+                    "response.failed",
+                ):
+                    continue
+                event = event["response"]
+            token_field = "input_tokens" if responses else "prompt_tokens"
+            if (event.get("usage") or {}).get(token_field) is not None:
+                events.append(event)
+    return events
+
+
+def holdouts(args, spec, model, hashes):
+    # These archives contain raw traces only, with no enrollment manifest.
+    rows = []
+    pin = dict(spec["holdout"], release=spec["release"])
+    responses = spec.get("protocol") == "responses"
+    with open_archive(args.archives, pin, args.fetch) as archive:
+        for member in archive.getmembers():
+            if not member.name.endswith(".request.json"):
+                continue
+            prefix = member.name.removesuffix("request.json")
+            req = json.load(archive.extractfile(member))
+            if not responses:
+                # The chat holdout sends {"reasoning":{"effort":"low"}}
+                # where the enrollment sent {"reasoning_effort":"low"}.
+                body = req["body"]
+                if "reasoning_effort" in body or body.pop("reasoning") != {
+                    "effort": spec["reasoning_effort"]
+                }:
+                    raise ValueError("Unexpected holdout effort")
+                body["reasoning_effort"] = spec["reasoning_effort"]
+            messages = request_messages(req, spec)
+            (msg,) = messages
+            status = json.load(archive.extractfile(prefix + "response.json"))["status"]
+            raw = archive.extractfile(prefix + "body.txt").read()
+            (event,) = stream_usage(raw, responses)
+            digest = message_hash(messages)
+            if (
+                status != 200
+                or digest in hashes
+                or set(msg) != {"content", "role"}
+                or msg["role"] != "user"
+            ):
+                raise ValueError("Invalid or repeated holdout")
+            hashes.add(digest)
+            rows.append(
+                {
+                    "sha256": digest,
+                    "raw": model.text_tokens(msg["content"]),
+                    "reported": check_receipt(event, spec),
+                    "user_message": model.user_message(msg["content"])["tokens"],
+                }
+            )
+    if len(rows) != 6:
+        raise ValueError("Incomplete holdout set")
+    return rows
+
+
+def message_hash(messages):
+    return hashlib.sha256(
+        json.dumps(messages, sort_keys=True, ensure_ascii=False).encode()
+    ).hexdigest()
+
+
+def load_records(directory, spec, fetch):
+    with open_archive(directory, spec, fetch) as archive:
 
         def read(name):
             return archive.extractfile(name).read()
@@ -104,7 +214,6 @@ def load_records(directory, spec, fetch):
             responses = spec.get("protocol") == "responses"
             token_field = "input_tokens" if responses else "prompt_tokens"
             reported = (record.get("usage") or {}).get(token_field)
-            events = []
             try:
                 stream = read(prefix + "body.txt")
             except KeyError:
@@ -115,19 +224,10 @@ def load_records(directory, spec, fetch):
                     raise
                 yield None
                 continue
-            for line in stream.decode().splitlines():
-                if line.startswith("data:") and line[5:].strip() != "[DONE]":
-                    event = json.loads(line[5:])
-                    if responses:
-                        if event.get("type") not in (
-                            "response.completed",
-                            "response.incomplete",
-                            "response.failed",
-                        ):
-                            continue
-                        event = event["response"]
-                    if (event.get("usage") or {}).get(token_field) is not None:
-                        events.append(event)
+            events = stream_usage(stream, responses)
+            if "holdout" in spec:
+                if len(events) != 1 or check_receipt(events[0], spec) != reported:
+                    raise ValueError(f"Unexpected usage record on {prefix}")
             if reported is None and not events:
                 yield None
                 continue
@@ -157,6 +257,7 @@ def load_records(directory, spec, fetch):
 def score(model_id, spec, args, baseline):
     counts = Frequencies()
     prompts = {}
+    checks = []
     with Counter(model_id, cache=args.cache) as model:
         for row in load_records(args.archives, spec, args.fetch):
             counts["attempts"] += 1
@@ -164,9 +265,7 @@ def score(model_id, spec, args, baseline):
                 counts["without_input_usage"] += 1
                 continue
             challenge, messages, reported = row
-            digest = hashlib.sha256(
-                json.dumps(messages, sort_keys=True, ensure_ascii=False).encode()
-            ).hexdigest()
+            digest = message_hash(messages)
             raw = sum(model.text(m["content"])["tokens"] for m in messages)
             entry = {
                 "sha256": digest,
@@ -183,6 +282,12 @@ def score(model_id, spec, args, baseline):
                 ]
             if entry != prompts.setdefault(challenge, entry):
                 raise ValueError(f"Conflicting retries for {model_id} {challenge}")
+        if "holdout" in spec:
+            if len(prompts) != 36:
+                raise ValueError("Incomplete enrollment set")
+            checks = holdouts(
+                args, spec, model, {p["sha256"] for p in prompts.values()}
+            )
         method = model.text("")["method"]
     if "missing_asset" in method or len({p["sha256"] for p in prompts.values()}) != len(
         prompts
@@ -194,6 +299,7 @@ def score(model_id, spec, args, baseline):
         **counts,
         "distinct_inputs": len(prompts),
         "challenges": dict(sorted(prompts.items())),
+        **({"holdout_rows": checks} if checks else {}),
     }
 
 
@@ -283,12 +389,26 @@ def other_workloads(args):
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--archives", type=Path, required=True)
-    p.add_argument("--sources", type=Path, required=True)
+    p.add_argument("--sources", type=Path)
+    p.add_argument(
+        "--model",
+        action="append",
+        help="Replay selected routes only. Repeat for more IDs.",
+    )
     p.add_argument("--cache", type=Path, required=True)
     p.add_argument("--output", type=Path, required=True)
     p.add_argument("--fetch", action="store_true")
     args = p.parse_args()
     specs = json.loads((ROOT / "tests/fixtures/dubias_routes.json").read_bytes())
+    if args.model:
+        if any(m not in specs for m in args.model):
+            p.error("unknown recording set")
+        with Counter("gpt-4o") as baseline:
+            rows = {m: score(m, specs[m], args, baseline) for m in args.model}
+        args.output.write_text(json.dumps(rows, indent=2) + "\n")
+        return
+    if not args.sources:
+        p.error("--sources is required for the full comparison")
     with Counter("gpt-4o") as baseline:
         models = {
             model: score(model, spec, args, baseline)

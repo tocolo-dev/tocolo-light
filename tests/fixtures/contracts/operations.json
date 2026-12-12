@@ -33,6 +33,29 @@
     }
   },
   {
+    "id": "bge.raw-text",
+    "model": "BAAI/bge-large-en-v1.5",
+    "source": "WordPiece with special tokens disabled",
+    "payload": {"op": "text", "text": "hello"},
+    "expected": {"tokens": 1, "unit": "tokens"}
+  },
+  {
+    "id": "bge.single-sequence",
+    "model": "BAAI/bge-large-en-v1.5",
+    "source": "The checkpoint postprocessor adds [CLS] and [SEP] to bge.raw-text",
+    "payload": {
+      "op": "count_request",
+      "request": {
+        "messages": [{"role": "user", "content": [{"type": "text", "text": "hello"}]}]
+      }
+    },
+    "expected": {
+      "total": 3,
+      "quality": "estimate",
+      "breakdown": {"text": 1, "framing": 2}
+    }
+  },
+  {
     "id": "bge.fit",
     "model": "BAAI/bge-large-en-v1.5",
     "source": "tokenizers@0.22.2 plus fitting-input contract",
@@ -437,6 +460,85 @@
     }
   },
   {
+    "id": "harmony.special",
+    "model": "openai/gpt-oss-20b",
+    "source": "openai/tiktoken o200k_harmony registered special token",
+    "payload": {
+      "op": "text_with_special",
+      "special": "allow_all",
+      "text": "<|start|>"
+    },
+    "expected": {
+      "tokens": 1,
+      "quality": "exact",
+      "unit": "tokens",
+      "method": "allow_special:o200k_harmony"
+    }
+  },
+  {
+    "id": "harmony.chat",
+    "model": "openai/gpt-oss-20b",
+    "source": "Fallback framing for an OpenAI-compatible chat request to a Harmony model",
+    "payload": {
+      "op": "chat_detailed",
+      "request": {
+        "messages": [{"role": "user", "content": "hello"}]
+      }
+    },
+    "expected": {
+      "quality": "estimate",
+      "method": "openai_chat_completions/o200k_harmony",
+      "warnings": ["harmony_framing_not_modeled"]
+    }
+  },
+  {
+    "id": "qwen-vl-embedding.at-limit",
+    "model": "Qwen/Qwen3-VL-Embedding-2B",
+    "source": "Qwen3-VL at 1 fps. 28 paired frames × (16 × 16 + 2) + (22 × 43 + 2) image positions + 20 prompt positions",
+    "payload": {
+      "op": "profile_request",
+      "request": {
+        "messages": [{
+          "role": "user",
+          "content": [
+            {"type": "video", "duration_ms": 56000, "width": 512, "height": 512},
+            {"type": "image_dimensions", "width": 704, "height": 1376}
+          ]
+        }]
+      }
+    },
+    "expected": {
+      "total": 8192,
+      "quality": "estimate",
+      "breakdown": {"video": 7224, "images": 948, "framing": 20},
+      "context": {"fits": true, "input_overflow": 0}
+    }
+  },
+  {
+    "id": "qwen-vl-embedding.over-limit",
+    "model": "Qwen/Qwen3-VL-Embedding-2B",
+    "source": "Same processed item plus one ordinary token. The 8192-position processor cap binds before the 32768-position context window.",
+    "payload": {
+      "op": "profile_request",
+      "request": {
+        "messages": [{
+          "role": "user",
+          "content": [
+            {"type": "video", "duration_ms": 56000, "width": 512, "height": 512},
+            {"type": "image_dimensions", "width": 704, "height": 1376},
+            {"type": "text", "text": "x"}
+          ]
+        }]
+      }
+    },
+    "expected": {
+      "total": 8193,
+      "quality": "estimate",
+      "breakdown": {"video": 7224, "images": 948, "text": 1, "framing": 20},
+      "context": {"fits": false, "input_overflow": 1, "context_overflow": 0}
+    }
+  },
+  {
     "id": "gpt.chunks.zero-budget",
     "model": "gpt-4o",
     "source": "Nonempty text cannot form a chunk in zero tokens",
@@ -756,6 +858,34 @@
         "framing": 7
       }
     }
+  },
+  {
+    "id": "chat.reasoning-warning",
+    "model": "claude-opus-5-5",
+    "source": "Explicit reasoning controls use default Chat framing with a warning",
+    "payload": {
+      "op": "chat_detailed",
+      "request": {
+        "messages": [{"role": "user", "content": "hello"}],
+        "reasoning_effort": "high"
+      }
+    },
+    "expected": {
+      "quality": "estimate",
+      "warnings": ["chat_template_options_not_modeled"]
+    }
+  },
+  {
+    "id": "canonical.misspelled-content",
+    "model": "gpt-4o",
+    "source": "A misspelled content field must never turn a populated message into an empty one",
+    "payload": {
+      "op": "count_request",
+      "request": {
+        "messages": [{"role": "user", "contents": [{"type": "text", "text": "hello"}]}]
+      }
+    },
+    "error": "unknown field `contents`"
   },
   {
     "id": "canonical.chat",

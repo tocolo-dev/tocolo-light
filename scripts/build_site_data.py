@@ -23,6 +23,8 @@ def main() -> None:
     pricing = pricing_doc.get("models", {})
     artifacts = json.loads((ROOT / "data/artifacts.json").read_text(encoding="utf-8"))
 
+    names = json.loads((ROOT / "data/openrouter_aliases.json").read_text(encoding="utf-8"))
+    aliases = {route: target for group in names.values() for route, target in group.items()}
     rows = []
     vision_count = 0
     audio_count = 0
@@ -95,6 +97,7 @@ def main() -> None:
             "priced": priced_count,
             "tiered": tiered_count,
         },
+        "openrouter": aliases,
         "models": rows,
     }
     SITE.mkdir(parents=True, exist_ok=True)

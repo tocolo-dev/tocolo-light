@@ -1,7 +1,34 @@
 //! Single-user and multi-turn checkpoint prompt templates.
-use crate::request::{CountBreakdown, Request, RequestCount, Role, add_tokens, count_part};
+use crate::request::{
+    ContentPart, CountBreakdown, Request, RequestCount, Role, add_tokens, count_part,
+};
 use crate::{Count, Counter, Engine, Error, Quality, artifact};
 use serde::{Deserialize, Serialize};
+
+const KANANA_OMNI: &str = "kakaocorp/kanana-2-o-1.3b";
+
+// Kakao's processor consumes these placeholders before tokenization.
+// Raw text APIs still accept their literal spellings.
+fn check_kanana_text(text: &str) -> Result<(), Error> {
+    if text.contains("<|")
+        && [
+            "<|vision_start|>",
+            "<|vision_end|>",
+            "<|image_pad|>",
+            "<|video_pad|>",
+            "<|audio_start|>",
+            "<|audio_end|>",
+            "<|audio_pad|>",
+        ]
+        .iter()
+        .any(|m| text.contains(m))
+    {
+        return Err(Error::Invalid(
+            "the Kanana template reserves media markers for content blocks".into(),
+        ));
+    }
+    Ok(())
+}
 
 /// Checkpoint chat-template rendering family.
 #[non_exhaustive]
@@ -34,6 +61,16 @@ pub enum TemplateStyle {
     Gemma4,
     /// LiquidAI LFM3 / LFM2.5 ChatML + `<think>` template.
     LfmChat,
+    /// One ChatML user message with literal whitespace and checkpoint-specific framing.
+    ChatMl,
+    /// Kanana 2 single-user template with trimmed content.
+    Kanana,
+    /// K-EXAONE 2.0 single-user template.
+    Exaone,
+    /// Shieldstral Hugging Face template for one text input.
+    Shieldstral,
+    /// Nemotron Bolt single-user template with Gemma-style delimiters.
+    NemotronBolt,
 }
 
 #[derive(Debug, Clone, Copy, Deserialize)]
@@ -145,10 +182,21 @@ pub(crate) fn count_open_weight_tool_call(
     }
 }
 
-pub(crate) fn count_open_weight_canonical(
+// Canonical requests use one text part for a scalar string. Chat and
+// Responses can also supply a one-element array with different framing.
+#[derive(Clone, Copy)]
+pub(super) enum SystemForm {
+    Canonical,
+    Parts,
+    // Only the initial system/developer block inserts spaces between text parts.
+    Body,
+}
+
+pub(super) fn count_open_weight_canonical(
     counter: &Counter,
     request: &Request,
     need_text_split: bool,
+    system_form: SystemForm,
 ) -> Option<Result<RequestCount, Error>> {
     if !counter.model().single_user {
         return None;
@@ -156,7 +204,45 @@ pub(crate) fn count_open_weight_canonical(
     let repo = counter.model().artifact.as_deref()?;
     let pin = artifact(repo)?;
     let template = pin.user_template.as_ref()?;
+    if repo == KANANA_OMNI
+        && counter.has_hf_engine()
+        && let Some(parts) = single_user_parts(request)
+        && !matches!(parts, [] | [ContentPart::Text { .. }])
+    {
+        return Some(count_kanana_media(
+            counter,
+            parts,
+            template,
+            need_text_split,
+        ));
+    }
     match template.style {
+        // Only a single text input is eligible for an exact template count.
+        TemplateStyle::ChatMl
+        | TemplateStyle::Kanana
+        | TemplateStyle::Exaone
+        | TemplateStyle::Shieldstral
+        | TemplateStyle::NemotronBolt
+            if counter.has_hf_engine()
+                && matches!(request.messages.as_slice(), [msg] if msg.content.len() == 1) =>
+        {
+            let mut count = try_single_user_plain(counter, request, need_text_split)?;
+            // The pinned Granite template stringifies lists. MiniCPM treats them as
+            // empty. A server may instead unwrap the text before calling Jinja.
+            if matches!(system_form, SystemForm::Parts)
+                && matches!(
+                    repo,
+                    "ibm-granite/granite-4.2-3b" | "openbmb/MiniCPM5-15B-A2.5B"
+                )
+                && let Ok(result) = &mut count
+            {
+                result.quality = Quality::Estimate;
+                result
+                    .warnings
+                    .push("chat_template_content_shape_unverified".into());
+            }
+            Some(count)
+        }
         TemplateStyle::Ax4 | TemplateStyle::AxK if counter.has_hf_engine() => {
             try_single_user_plain(counter, request, need_text_split)
         }
@@ -198,6 +284,7 @@ pub(crate) fn count_open_weight_canonical(
             request,
             template.fixed_tokens,
             need_text_split,
+            system_form,
         )),
         TemplateStyle::LfmChat => Some(count_lfm_chat(counter, request, need_text_split)),
         _ => None,
@@ -257,11 +344,7 @@ fn is_plain_text_template(request: &Request, breakdown: &CountBreakdown) -> bool
         && breakdown.video == 0
 }
 
-fn try_single_user_plain(
-    counter: &Counter,
-    request: &Request,
-    need_text_split: bool,
-) -> Option<Result<RequestCount, Error>> {
+pub(super) fn single_user_parts(request: &Request) -> Option<&[ContentPart]> {
     if request.system.is_none()
         && request.tools.is_empty()
         && request.response_format.is_none()
@@ -271,16 +354,99 @@ fn try_single_user_plain(
         && msg.tool_call_id.is_none()
         && msg.name.is_none()
         && msg.reasoning_content.is_none()
-        && counter.model().single_user
-        && let Some(text) = plain_text_only(&msg.content)
     {
-        return Some(crate::request::single_user_request_count(
-            counter,
-            &text,
-            need_text_split,
-        ));
+        return Some(&msg.content);
     }
     None
+}
+
+fn try_single_user_plain(
+    counter: &Counter,
+    request: &Request,
+    need_text_split: bool,
+) -> Option<Result<RequestCount, Error>> {
+    if !counter.model().single_user {
+        return None;
+    }
+    let text = plain_text_only(single_user_parts(request)?)?;
+    Some(crate::request::single_user_request_count(
+        counter,
+        &text,
+        need_text_split,
+    ))
+}
+
+fn chatml_user_segment(text: &str) -> Result<String, Error> {
+    let text = text.trim_matches(|c: char| c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c));
+    if text.starts_with("<tool_response>") && text.ends_with("</tool_response>") {
+        return Err(Error::Invalid("the template requires a user query".into()));
+    }
+    Ok(format!("<|im_start|>user\n{text}<|im_end|>"))
+}
+
+// Render each placeholder once. The media rules already count the fully
+// expanded sequences including both delimiters. Keep those counts separate
+// and trim the whole user body, preserving whitespace between attachments.
+fn count_kanana_media(
+    counter: &Counter,
+    parts: &[ContentPart],
+    template: &UserTemplate,
+    need_text_split: bool,
+) -> Result<RequestCount, Error> {
+    let mut body = String::new();
+    let mut start = 0;
+    let mut placeholders = 0;
+    let mut breakdown = CountBreakdown::default();
+    let mut warnings = Vec::new();
+    let mut raw_text = 0;
+    let mut account_text = |text: &str| {
+        check_kanana_text(text)?;
+        if need_text_split && !text.is_empty() {
+            add_tokens(&mut raw_text, counter.text_tokens(text)?)?;
+        }
+        Ok::<(), Error>(())
+    };
+    for part in parts {
+        let marker = match part {
+            ContentPart::Text { text } => {
+                body.push_str(text);
+                continue;
+            }
+            ContentPart::ImageBytes { .. } | ContentPart::ImageDimensions { .. } => {
+                "<|vision_start|><|image_pad|><|vision_end|>"
+            }
+            ContentPart::AudioFrames { .. }
+            | ContentPart::AudioBytes { .. }
+            | ContentPart::WavBytes { .. } => "<|audio_start|><|audio_pad|><|audio_end|>",
+            _ => {
+                return Err(Error::Unsupported(
+                    "Kanana O supports text, image and audio parts".into(),
+                ));
+            }
+        };
+        account_text(&body[start..])?;
+        count_part(counter, part, &mut breakdown, &mut warnings)?;
+        body.push_str(marker);
+        start = body.len();
+        add_tokens(&mut placeholders, 3)?;
+    }
+    account_text(&body[start..])?;
+    let segment = chatml_user_segment(&body)?;
+    let mut framed = counter
+        .text_tokens(&segment)?
+        .checked_sub(placeholders)
+        .ok_or_else(|| Error::Invalid("invalid Kanana media expansion".into()))?;
+    add_tokens(&mut framed, template.fixed_tokens)?;
+    breakdown.text = raw_text.min(framed);
+    breakdown.framing = framed - breakdown.text;
+    Ok(RequestCount {
+        total: breakdown.checked_total()?,
+        quality: Quality::Estimate,
+        method: format!("kanana_omni/{}/{}", template.sha256, counter.text_method()),
+        breakdown,
+        cached_input_tokens: None,
+        warnings,
+    })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -823,14 +989,76 @@ fn count_mistral(
     })
 }
 
+// The default Gemma 4 templates (ae53464b and 0a2c8073) preserve separate
+// reasoning only after the final user turn. No lookahead per assistant turn.
+pub(super) fn gemma_reasoning_start(request: &Request) -> usize {
+    let preamble = request.system.is_none()
+        && request
+            .messages
+            .first()
+            .is_some_and(|m| matches!(m.role, Role::System | Role::Developer));
+    request
+        .messages
+        .iter()
+        .rposition(|m| m.role == Role::User)
+        .map_or(usize::from(preamble), |i| i + 1)
+}
+
+// Render text once per part, just as the checkpoint does. Normalizing the
+// joined string would retain interior whitespace and strip across boundaries.
+pub(super) fn gemma_content(
+    counter: &Counter,
+    role: Role,
+    system_form: SystemForm,
+    parts: &[crate::request::ContentPart],
+    breakdown: &mut CountBreakdown,
+    warnings: &mut Vec<String>,
+) -> Result<String, Error> {
+    let trim = |c: char| c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c);
+    let system_list = matches!(role, Role::System | Role::Developer)
+        && match system_form {
+            SystemForm::Canonical => parts.len() > 1,
+            SystemForm::Parts => true,
+            SystemForm::Body => false,
+        };
+    let mut out = String::new();
+    for part in parts {
+        let crate::request::ContentPart::Text { text } = part else {
+            count_part(counter, part, breakdown, warnings)?;
+            continue;
+        };
+        if role == Role::Assistant && (text.contains("<|channel>") || text.contains("<channel|>")) {
+            // Each closing marker ends a segment. Discard the opening marker
+            // and everything after it in that segment, even for an unclosed one.
+            let mut visible = String::new();
+            for segment in text.split("<channel|>") {
+                visible.push_str(
+                    segment
+                        .split_once("<|channel>")
+                        .map_or(segment, |(prefix, _)| prefix),
+                );
+            }
+            out.push_str(visible.trim_matches(trim));
+        } else if role == Role::Tool {
+            out.push_str(text);
+        } else {
+            out.push_str(text.trim_matches(trim));
+            if system_list {
+                out.push(' ');
+            }
+        }
+    }
+    Ok(out)
+}
+
 fn count_gemma4(
     counter: &Counter,
     request: &Request,
     fixed_tokens: u64,
     need_text_split: bool,
+    system_form: SystemForm,
 ) -> Result<RequestCount, Error> {
     require_hf_engine(counter)?;
-    let trim = |c: char| c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c);
     let mut breakdown = CountBreakdown::default();
     let mut warnings = Vec::new();
     let mut rendered = String::from("<bos>");
@@ -846,35 +1074,40 @@ fn count_gemma4(
         (None, 0)
     };
     if let Some(sys) = sys_parts {
-        let mut sys_text = String::new();
-        append_parts(
+        let trimmed = gemma_content(
             counter,
+            Role::System,
+            system_form,
             sys,
-            &mut sys_text,
-            &mut raw_text,
-            false,
             &mut breakdown,
             &mut warnings,
         )?;
-        let trimmed = sys_text.trim_matches(trim);
         if need_text_split && !trimmed.is_empty() {
-            add_tokens(&mut raw_text, counter.text_tokens(trimmed)?)?;
+            add_tokens(&mut raw_text, counter.text_tokens(&trimmed)?)?;
         }
         rendered.push_str("<|turn>system\n");
-        rendered.push_str(trimmed);
+        rendered.push_str(&trimmed);
         rendered.push_str("<turn|>\n");
     }
 
-    for msg in &request.messages[msg_start..] {
-        let role = match msg.role {
-            Role::Assistant => "model",
-            Role::System | Role::Developer => "system",
-            Role::User | Role::Tool => "user",
-        };
-        rendered.push_str("<|turn>");
-        rendered.push_str(role);
-        rendered.push('\n');
-        if msg.role == Role::Assistant
+    let reasoning_start = gemma_reasoning_start(request);
+    let mut previous = None;
+    for (idx, msg) in request.messages.iter().enumerate().skip(msg_start) {
+        if msg.role != Role::Assistant || previous != Some(Role::Assistant) {
+            if previous.is_some() {
+                rendered.push_str("<turn|>\n");
+            }
+            rendered.push_str("<|turn>");
+            rendered.push_str(match msg.role {
+                Role::Assistant => "model",
+                Role::Tool => "user",
+                role => role.as_str(),
+            });
+            rendered.push('\n');
+        }
+        previous = Some(msg.role);
+        if msg.role != Role::Tool
+            && idx >= reasoning_start
             && let Some(reasoning) = &msg.reasoning_content
             && !reasoning.is_empty()
         {
@@ -883,33 +1116,25 @@ fn count_gemma4(
             }
             rendered.push_str("<|channel>thought\n");
             rendered.push_str(reasoning);
-            rendered.push_str("<channel|>");
+            rendered.push_str("\n<channel|>");
         }
-        let mut msg_text = String::new();
-        append_parts(
+        let text = gemma_content(
             counter,
+            msg.role,
+            SystemForm::Body,
             &msg.content,
-            &mut msg_text,
-            &mut raw_text,
-            false,
             &mut breakdown,
             &mut warnings,
         )?;
-        let emitted = if msg.role == Role::Tool {
+        if msg.role == Role::Tool {
             rendered.push_str("<|tool_response>");
-            rendered.push_str(&msg_text);
+            rendered.push_str(&text);
             rendered.push_str("<tool_response|>");
-            msg_text.as_str()
-        } else if msg.role == Role::Assistant {
-            rendered.push_str(&msg_text);
-            msg_text.as_str()
         } else {
-            let trimmed = msg_text.trim_matches(trim);
-            rendered.push_str(trimmed);
-            trimmed
-        };
-        if need_text_split && !emitted.is_empty() {
-            add_tokens(&mut raw_text, counter.text_tokens(emitted)?)?;
+            rendered.push_str(&text);
+        }
+        if need_text_split && !text.is_empty() {
+            add_tokens(&mut raw_text, counter.text_tokens(&text)?)?;
         }
         for call in &msg.tool_calls {
             add_tokens(
@@ -917,6 +1142,8 @@ fn count_gemma4(
                 count_open_weight_tool_call(counter, TemplateStyle::Gemma4, call)?,
             )?;
         }
+    }
+    if previous.is_some() {
         rendered.push_str("<turn|>\n");
     }
 
@@ -1152,14 +1379,11 @@ impl Counter {
                     format!("<|im_start|>user\n{text}<|im_end|>\n<|im_start|>assistant\n</think>");
                 (self.text_tokens(&prompt)?, "single_user")
             }
-            (_, TemplateStyle::Qwen) if self.has_hf_engine() => {
-                let text = text.trim_matches(trim);
-                if text.starts_with("<tool_response>") && text.ends_with("</tool_response>") {
-                    return Err(Error::Invalid(
-                        "Qwen's template requires a user query".into(),
-                    ));
+            (_, TemplateStyle::Qwen | TemplateStyle::Kanana) if self.has_hf_engine() => {
+                if repo == KANANA_OMNI {
+                    check_kanana_text(text)?;
                 }
-                let segment = format!("<|im_start|>user\n{text}<|im_end|>");
+                let segment = chatml_user_segment(text)?;
                 (self.text_tokens(&segment)?, "single_user")
             }
             (_, TemplateStyle::NemotronContentSafety) if self.has_hf_engine() => {
@@ -1167,12 +1391,20 @@ impl Counter {
                 let segment = format!("\nuser: {text}\n<END CONVERSATION>\n");
                 (self.text_tokens(&segment)?, "single_user")
             }
-            (_, TemplateStyle::Gemma4) if self.has_hf_engine() => {
+            (_, TemplateStyle::Exaone) if self.has_hf_engine() => {
+                let segment = format!("<|user|>\n{text}<|endofturn|>");
+                (self.text_tokens(&segment)?, "single_user")
+            }
+            (_, TemplateStyle::Shieldstral) if self.has_hf_engine() => {
+                let segment = format!("[INST]{text}[/INST]");
+                (self.text_tokens(&segment)?, "single_user")
+            }
+            (_, TemplateStyle::Gemma4 | TemplateStyle::NemotronBolt) if self.has_hf_engine() => {
                 let text = text.trim_matches(trim);
                 let segment = format!("<|turn>user\n{text}<turn|>");
                 (self.text_tokens(&segment)?, "single_user")
             }
-            (_, TemplateStyle::LfmChat) if self.has_hf_engine() => {
+            (_, TemplateStyle::LfmChat | TemplateStyle::ChatMl) if self.has_hf_engine() => {
                 let segment = format!("<|im_start|>user\n{text}<|im_end|>");
                 (self.text_tokens(&segment)?, "single_user")
             }

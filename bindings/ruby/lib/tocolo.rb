@@ -55,6 +55,15 @@ module Tocolo
       val
     end
 
+    # Ruby treats both "false" and 0 as truthy. Match the JSON protocol for
+    # flags sent directly to the native API.
+    def self.bool_flag(value, label)
+      return 1 if true.equal?(value)
+      return 0 if false.equal?(value)
+
+      raise Error, "#{label} must be a boolean"
+    end
+
     SIZE_T_SINGLE_PACK = Fiddle::SIZEOF_SIZE_T == 8 ? "Q" : "L"
     SPECIAL_MODES = { "default" => 0, "ordinary_only" => 1, "allow_all" => 2 }.freeze
     CHUNK_BOUNDARIES = { "token" => 0, "line" => 1, "paragraph" => 2, "sentence" => 3 }.freeze
@@ -113,7 +122,7 @@ module Tocolo
     end
 
     def self.array_arg(values, label)
-      if values.is_a?(String) || !values.respond_to?(:to_a)
+      if values.nil? || values.is_a?(String) || !values.respond_to?(:to_a)
         raise Error, "#{label} must be an Enumerable (not a String)"
       end
 
@@ -133,11 +142,11 @@ module Tocolo
              else "libtocolo.so"
              end
       repo_root = File.expand_path("../../..", __dir__)
-      if File.exist?(File.join(repo_root, "Cargo.toml"))
+      if __dir__ == File.join(repo_root, "bindings", "ruby", "lib") && File.file?(File.join(repo_root, "Cargo.toml"))
         local = File.join(repo_root, "target", "release", name)
-        return local if File.exist?(local)
+        return local if File.file?(local)
       end
-      name
+      raise Error, "Set TOCOLO_LIBRARY to the path of the Tocolo shared library"
     end
 
     def self.read_json(api, ptr)
@@ -373,11 +382,12 @@ module Tocolo
 
     def self.from_artifact_bytes(model, data, exact_text: false, library: nil)
       api = Native.load(library)
+      strict = Native.bool_flag(exact_text, "exact_text")
       m = Native.cstr(model, "model")
       bytes = Native.bin_str(data, "data")
       out = Fiddle::Pointer.malloc(Fiddle::SIZEOF_VOIDP)
       handle = begin
-        err = api[:open_artifact].call(m, bytes.empty? ? Fiddle::NULL : bytes, bytes.bytesize, exact_text ? 1 : 0, out)
+        err = api[:open_artifact].call(m, bytes.empty? ? Fiddle::NULL : bytes, bytes.bytesize, strict, out)
         Native.check_err(api, err)
         Native.check_handle(Fiddle::Pointer.new(out[0, Fiddle::SIZEOF_VOIDP].unpack1(Native::VOIDP_PACK)), "counter")
       ensure
@@ -447,11 +457,12 @@ module Tocolo
         handle = Native.check_handle(_handle, "counter")
       else
         api = Native.load(library)
+        strict = Native.bool_flag(exact_text, "exact_text")
         m = Native.cstr(model, "model")
         c = cache.nil? ? Fiddle::NULL : Native.path_str(cache, "cache")
         out = Fiddle::Pointer.malloc(Fiddle::SIZEOF_VOIDP)
         begin
-          err = api[:open].call(m, c, exact_text ? 1 : 0, out)
+          err = api[:open].call(m, c, strict, out)
           Native.check_err(api, err)
           handle = Native.check_handle(Fiddle::Pointer.new(out[0, Fiddle::SIZEOF_VOIDP].unpack1(Native::VOIDP_PACK)), "counter")
         ensure
@@ -562,12 +573,13 @@ module Tocolo
     def check_context_sampled(str, reserved_output = 0, limits: nil, provisional: false, max_relative_error: 0.01, window_bytes: 1024, min_strata: 32, max_strata: 1024, max_sample_fraction: 0.25)
       utf8 = Native.utf8_str(str, "text")
       reserved = Native.u64_arg(reserved_output, "reserved_output")
+      flag = Native.bool_flag(provisional, "provisional")
       opts = Native.cstr(JSON.generate({
         limits: limits,
         options: sample_options(max_relative_error, window_bytes, min_strata, max_strata, max_sample_fraction)
       }), "options")
       with_handle do |h|
-        Native.read_json(@api, @api[:check_context_sampled].call(h, utf8.empty? ? Fiddle::NULL : utf8, utf8.bytesize, reserved, provisional ? 1 : 0, opts))
+        Native.read_json(@api, @api[:check_context_sampled].call(h, utf8.empty? ? Fiddle::NULL : utf8, utf8.bytesize, reserved, flag, opts))
       end
     end
 
@@ -924,10 +936,11 @@ module Tocolo
 
     def open(model, exact_text: false)
       m = Native.cstr(model, "model")
+      strict = Native.bool_flag(exact_text, "exact_text")
       ptr = with_handle do |h|
         out = Fiddle::Pointer.malloc(Fiddle::SIZEOF_VOIDP)
         begin
-          Native.check_err(@api, @api[:pool_open].call(h, m, exact_text ? 1 : 0, out))
+          Native.check_err(@api, @api[:pool_open].call(h, m, strict, out))
           Native.check_handle(Fiddle::Pointer.new(out[0, Fiddle::SIZEOF_VOIDP].unpack1(Native::VOIDP_PACK)), "counter")
         ensure
           Fiddle.free(out)
@@ -958,8 +971,9 @@ module Tocolo
     alias length len
 
     def preload(models, exact_text: false)
+      strict = Native.bool_flag(exact_text, "exact_text")
       payload = Native.cstr(JSON.generate(Native.array_arg(models, "models").map { |m| Native.cstr(m, "model") }), "models")
-      with_handle { |h| Native.check_err(@api, @api[:pool_preload].call(h, payload, exact_text ? 1 : 0)) }
+      with_handle { |h| Native.check_err(@api, @api[:pool_preload].call(h, payload, strict)) }
       self
     end
 

@@ -1,9 +1,10 @@
+import json
+import os
+import tomllib
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
-
-from scripts import package_native
 
 from release_identity import (
     archive_for,
@@ -12,6 +13,8 @@ from release_identity import (
     standalone_wheel,
     version,
 )
+
+from scripts import package_native
 
 
 class ReleaseIdentity(unittest.TestCase):
@@ -38,9 +41,9 @@ class ReleaseIdentity(unittest.TestCase):
                 version()
 
     def test_extension_uses_the_same_pinned_engine_dependencies(self):
-        dep = dict(name="unicode-normalization", version="0.1.24", checksum="a")
-        check_shared_dependencies([dep], [dep, dict(name="pyo3", version="0.30.1")])
-        for changed in (dict(version="0.1.25"), dict(checksum="b")):
+        dep = {"name": "unicode-normalization", "version": "0.1.24", "checksum": "a"}
+        check_shared_dependencies([dep], [dep, {"name": "pyo3", "version": "0.30.1"}])
+        for changed in ({"version": "0.1.25"}, {"checksum": "b"}):
             with self.assertRaisesRegex(AssertionError, "dependency drift"):
                 check_shared_dependencies([dep], [dep | changed])
 
@@ -124,3 +127,70 @@ class WheelSelection(unittest.TestCase):
             self.plan("--only", "wheel", "--prebuilt-lib", "custom.so"),
             [("wheel", False, "dist")],
         )
+
+
+class PackagedPaths(unittest.TestCase):
+    def test_remaps_are_whole_arguments_and_preserve_caller_flags(self):
+        home = package_native.ROOT / "Cargo home"
+        command = package_native.package_cargo({"CARGO_HOME": str(home)})
+        self.assertEqual(command[:2], ["cargo", "--config"])
+        flags = tomllib.loads(command[2])["build"]["rustflags"]
+        self.assertIn(f"--remap-path-prefix={home}=/cargo", flags)
+        self.assertIn(f"--remap-path-prefix={package_native.ROOT}=/tocolo", flags)
+        for extra, expected in (
+            ({}, ["-D", "warnings"]),
+            ({"CARGO_ENCODED_RUSTFLAGS": ""}, []),
+            ({"CARGO_ENCODED_RUSTFLAGS": "-C\x1flink-arg=a b"}, ["-C", "link-arg=a b"]),
+        ):
+            env = {"CARGO_HOME": str(home), "RUSTFLAGS": "-D warnings", **extra}
+            self.assertEqual(package_native.package_cargo(env), ["cargo"])
+            self.assertEqual(
+                env["CARGO_ENCODED_RUSTFLAGS"].split("\x1f"), expected + flags
+            )
+
+    def test_local_paths_in_compiled_artifacts_stop_packaging(self):
+        with (
+            TemporaryDirectory() as tmp,
+            patch.object(package_native, "ROOT", Path(tmp) / "source"),
+        ):
+            env = {"CARGO_HOME": str(Path(tmp) / "cargo")}
+            binary = Path(tmp) / "compiled"
+            for path in (package_native.ROOT, Path(env["CARGO_HOME"])):
+                binary.write_bytes(b"\x00" + os.fsencode(path / "src/test.rs"))
+                with self.assertRaisesRegex(RuntimeError, "local build path"):
+                    package_native.check_build_paths(binary, env)
+            binary.write_bytes(b"/cargo/registry/foo.rs\x00/tocolo/src/test.rs")
+            package_native.check_build_paths(binary, env)
+
+    def test_npm_rejects_missing_notices_or_unexpected_files_before_staging(self):
+        expected = {"package.json", "LICENSE", "README.md", "THIRD_PARTY.txt", "x.js"}
+        with (
+            patch.object(package_native.shutil, "which", return_value="npm"),
+            patch.object(package_native.subprocess, "check_output") as pack,
+            patch.object(package_native.shutil, "move") as move,
+        ):
+            for files in (expected - {"THIRD_PARTY.txt"}, expected | {"extra.js"}):
+                pack.return_value = json.dumps(
+                    [{"files": [{"path": f} for f in files]}]
+                )
+                with self.assertRaisesRegex(ValueError, "unexpected npm file list"):
+                    package_native.pack_npm(Path("stage"), ["x.js"], "candidate.tgz")
+            move.assert_not_called()
+
+    def test_notices_include_separate_dependency_copyright(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "COPYRIGHT").write_text("producer copyright")
+            dep = {
+                "id": "example",
+                "source": "registry",
+                "name": "dep",
+                "version": "1",
+                "license": "MIT",
+                "manifest_path": str(root / "Cargo.toml"),
+            }
+            metadata = {
+                "packages": [dep],
+                "resolve": {"root": "example", "nodes": [dep]},
+            }
+            self.assertIn(b"producer copyright", package_native.licenses(metadata))

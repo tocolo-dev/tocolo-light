@@ -4,6 +4,12 @@ On December 11, 2026, Tocolo matched Hugging Face Tokenizers 0.22.2 on **2,560 o
 
 The original study used the custom `hf_json` loader on 15 generation or multimodal checkpoints and five embedding checkpoints. Nineteen now have [catalog entries](../models.md) with dedicated artifact pins. All 2,432 corresponding raw counts also matched through strict catalog lookup in the default and optional Hugging Face builds. The study also covers `jhgan/ko-sroberta-multitask`. We left it outside the catalog because the [repository](https://huggingface.co/jhgan/ko-sroberta-multitask) did not declare a tokenizer license at review time. These results cover raw text only. They do not establish token ID, template, media or hosted billing parity.
 
+In a December 12 follow-up, four additional Kanana 2 checkpoints matched the same 128 inputs on Tokenizers 0.22.2, 0.23.2 and 0.23.3. The [regression test](../../tests/korean.rs) checks the ordered count digest. These results cover the input strings only. The [Kanana Open License](https://huggingface.co/kakaocorp/kanana-2-3b-embedding/blob/2c85dbe61af8ff033d2c9d46a686c665153069aa/LICENSE) applies to the separately downloaded files.
+
+- [Kanana 2 O 1.3B](https://huggingface.co/kakaocorp/kanana-2-o-1.3b/tree/5112669c1f031c13c2e648c23fdaaa6e33ad88e3) has a 32,768-position window. The [media profile](../multimodal.md#kanana-2-o) estimates image and audio placeholders for a single user turn.
+- [Kanana 2 V Decide](https://huggingface.co/kakaocorp/kanana-2-v-decide-3b-2611/blob/12820d654ed9789a0f7f48daeee1703c3483c464/README.md) scores candidates. Its published input limit is 20,480 positions. Pass the serialized scoring text to `text`. Tocolo rejects a chat request for this checkpoint.
+- The two [embedding checkpoints](#embedding-limits) use the same raw tokenizer and one start marker.
+
 ## Why normalization matters
 
 The first greeting is `안녕하세요, 만나서 반갑습니다!`. Its Unicode NFD form decomposes the Hangul syllables. The two strings can look identical while occupying very different budgets.
@@ -71,18 +77,25 @@ For HyperCLOVA X Omni, the [card](https://huggingface.co/naver-hyperclovax/Hyper
 
 A.X-K1 and K2 use identical tokenizer bytes but different contexts. The [A.X-K2 card](https://huggingface.co/skt/A.X-K2/tree/52db6630c21d47cee9abdf126d121d4d3abefb33) specifies 256K with YaRN scaling. Check deployments that disable scaling. The catalog records only dates explicitly identified as weight releases in the reviewed cards, January 15, 2026 for [Kanana 30B 2601](https://huggingface.co/kakaocorp/kanana-2-30b-a3b-instruct-2601/blob/4a781fe5027da4af8d8208cb21bc5108b913bb62/README.md) and July 27, 2026 for [Kanana 3B](https://huggingface.co/kakaocorp/kanana-2-3b-instruct/blob/6a5d7889964c4c590299d16e309eabab1f73f8a9/README.md). Repository creation, training cutoffs and snapshot dates serve different purposes.
 
+### Motif-3
+
+A separate check of [Motif-3](https://huggingface.co/Motif-Technologies/Motif-3/tree/2ed2ed5cfabffa10fdabb2fc0d0288f8e6de893a) gave 6 tokens for the original greeting and 45 for its NFD form. The [configuration](https://huggingface.co/Motif-Technologies/Motif-3/blob/2ed2ed5cfabffa10fdabb2fc0d0288f8e6de893a/config.json) sets a 262,144-position context window. This is a raw checkpoint comparison. Hosted prompt framing can differ.
+
+The vocabulary omits 16 C0 controls. The processor removes them after splitting the input. For example, `U+0001` alone costs zero tokens. Between two exclamation marks, it leaves a single merged token. Between `a` and `b`, it leaves two tokens because the original input split into two pieces. Tocolo declines byte spans when omitted controls would make them ambiguous.
+
 ### Embedding limits
 
-Count a single input with the exact query or document prefix used by the application. The canonical embedding profile estimates the request and reports no chat framing. A raw tokenizer can be exact even if the server adds instructions. Do not count the reserved special tokens again against the raw input budget.
+Count a single input with the exact query or document prefix used by the application. The canonical embedding profile includes the pinned single-sequence markers in the request total. A raw tokenizer can be exact even if the server adds instructions. Keep raw and [processed limits](../multimodal.md#short-text-windows) separate.
 
 | Checkpoint | Context | Maximum raw input | Basis |
 | --- | ---: | ---: | --- |
+| Kanana 2 Embedding [1.3B](https://huggingface.co/kakaocorp/kanana-2-1.3b-embedding/tree/107b09b19ea3628acbd42615ee9ad59b82f604a3) and [3B](https://huggingface.co/kakaocorp/kanana-2-3b-embedding/tree/2c85dbe61af8ff033d2c9d46a686c665153069aa) | 4,096 | 4,095 | The tokenizer prepends one beginning-of-text marker. Padding and automatic truncation are disabled for counting. |
 | [`nlpai-lab/KURE-v3`](https://huggingface.co/nlpai-lab/KURE-v3/blob/5b0494e801cd5cc21234012df1b83cfdb42b2065/README.md) | 8,192 | 8,192 | The standalone tokenizer adds no automatic special tokens. Include the [query or passage prefix](https://huggingface.co/nlpai-lab/KURE-v3/blob/5b0494e801cd5cc21234012df1b83cfdb42b2065/config_sentence_transformers.json) for retrieval. |
 | [`nlpai-lab/KURE-v2`](https://huggingface.co/nlpai-lab/KURE-v2/blob/ff13f397c01e74eb5eb849b41ebd52c275fcb7c5/README.md) | Unknown | Unknown | The card describes 8,192-token documents and 64-token query expansion. The [sentence encoder](https://huggingface.co/nlpai-lab/KURE-v2/blob/ff13f397c01e74eb5eb849b41ebd52c275fcb7c5/sentence_bert_config.json) declares 8,191 and the [tokenizer](https://huggingface.co/nlpai-lab/KURE-v2/blob/ff13f397c01e74eb5eb849b41ebd52c275fcb7c5/tokenizer_config.json) declares 255. Supply a deployment-specific limit. |
 | [`nlpai-lab/KURE-v1`](https://huggingface.co/nlpai-lab/KURE-v1/blob/713cb98d202144a8b153da9fe023a4304a7fd097/sentence_bert_config.json) | 8,192 | 8,190 | Reserve two positions for `<s>` and `</s>`. |
 | [`dragonkue/BGE-m3-ko`](https://huggingface.co/dragonkue/BGE-m3-ko/blob/7074d66aa46562342193ca4feb3d89bf9dad71b4/README.md) | 8,192 | 8,190 | The card and [sentence encoder](https://huggingface.co/dragonkue/BGE-m3-ko/blob/7074d66aa46562342193ca4feb3d89bf9dad71b4/sentence_bert_config.json) allow 8,192, including two special tokens. The standalone [tokenizer](https://huggingface.co/dragonkue/BGE-m3-ko/blob/7074d66aa46562342193ca4feb3d89bf9dad71b4/tokenizer_config.json) defaults to 1,024. Check which truncation settings the application uses. |
 
-With truncation disabled, each repetition of ` 서울` encodes to one raw token on these four checkpoints. At the raw limit and one token above it, the tests check both counts and context decisions. The KURE-v2 profile keeps the fit decision unknown.
+With truncation disabled, each repetition of ` 서울` encodes to one raw token on these six checkpoints. At the raw limit and one token above it, the tests check both counts and context decisions. The KURE-v2 profile keeps the fit decision unknown.
 
 ### Checkpoint prompts
 
@@ -94,7 +107,7 @@ To verify these counts independently, use the [checkpoint replay environment](mo
 
 ### Catalog regression tests
 
-With all nineteen pins in a digest-named cache, run the [catalog suite](../../tests/korean.rs) against both builds. These tests reuse the archived reference count hashes, so the remaining study snapshot and the Python reference engine are optional for this step.
+With the pinned tokenizers in a digest-named cache, run the [catalog suite](../../tests/korean.rs) against both builds. These tests reuse the archived reference count hashes, so the remaining study snapshot and the Python reference engine are optional for this step.
 
 ```sh
 TOCOLO_TEST_CACHE=./tokenizers cargo test --locked --release --features parallel --test korean -- --include-ignored

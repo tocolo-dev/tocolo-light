@@ -18,7 +18,7 @@ use aho_corasick::{AhoCorasick, MatchKind};
 use fancy_regex::Regex;
 use serde::Deserialize;
 use std::{borrow::Cow, cmp::Reverse, collections::BinaryHeap, sync::OnceLock};
-use unicode_normalization::{IsNormalized, UnicodeNormalization, is_nfc_quick};
+use unicode_normalization_alignments::{IsNormalized, UnicodeNormalization, is_nfc_quick};
 
 const EMPTY_KEY: u64 = u64::MAX;
 const EMPTY_OFFSET: u32 = u32::MAX;
@@ -433,10 +433,15 @@ impl AddedMatcher {
 
 #[inline]
 fn is_already_nfc(text: &str) -> bool {
-    match super::quick_nfc(text) {
+    match super::sparse_nfc(text, IsNormalized::Yes, IsNormalized::Maybe, |s| {
+        is_nfc_quick(s.chars())
+    }) {
         IsNormalized::Yes => true,
         IsNormalized::No => false,
-        IsNormalized::Maybe => text.nfc().eq(text.chars()),
+        IsNormalized::Maybe => {
+            let (_, body, _) = super::nfc_window(text);
+            body.nfc().map(|(ch, _)| ch).eq(body.chars())
+        }
     }
 }
 
@@ -542,7 +547,7 @@ impl Normalization {
             };
         }
         if !input.is_ascii() && !is_already_nfc(&input) {
-            Cow::Owned(input.nfc().collect())
+            Cow::Owned(super::collect_nfc(&input, |s| s.nfc().map(|(ch, _)| ch)))
         } else {
             input
         }
@@ -552,6 +557,8 @@ impl Normalization {
 /// Native ByteLevel-BPE tokenizer compiled from a qualifying Hugging Face `tokenizer.json`.
 pub(crate) struct ByteLevelBpe {
     byte_ids: [u32; 256],
+    /// Some ByteLevel vocabularies (e.g. Motif-3) omit C0 control bytes.
+    drops_controls: bool,
     merges: MergeTable,
     whole_vocab: Option<PieceSet>,
     added_raw: Option<AddedMatcher>,
@@ -588,8 +595,6 @@ impl ByteLevelBpe {
         if parsed.model.kind.as_deref().is_some_and(|k| k != "BPE") {
             return Ok(None);
         }
-        // All 256 GPT-2 bytes are verified present in `vocab` below, so `unk_token` / `fuse_unk`
-        // / `byte_fallback` are unreachable for ByteLevel BPE.
         if parsed
             .model
             .continuing_subword_prefix
@@ -663,6 +668,7 @@ impl ByteLevelBpe {
         }
         let (b2u, u2b) = gpt2_byte_maps();
         let mut byte_ids = [0u32; 256];
+        let mut drops_controls = false;
         let mut char_buf = [0u8; 4];
         for b in 0..256usize {
             let s = b2u[b].encode_utf8(&mut char_buf);
@@ -670,6 +676,15 @@ impl ByteLevelBpe {
                 byte_ids[b] = id;
             } else if b == 0xC0 || b == 0xC1 || b >= 0xF5 {
                 // Bytes 0xC0, 0xC1, and 0xF5..=0xFF can never appear in valid UTF-8 (`&str`).
+                byte_ids[b] = u32::MAX;
+            } else if b < 32
+                && parsed.model.unk_token.is_none()
+                && !parsed.model.byte_fallback
+                && !parsed.model.ignore_merges.unwrap_or(false)
+            {
+                // No unknown-token substitution or fallback. The upstream
+                // BPE omits missing symbols inside each pre-tokenized piece.
+                drops_controls = true;
                 byte_ids[b] = u32::MAX;
             } else {
                 return Ok(None);
@@ -813,6 +828,7 @@ impl ByteLevelBpe {
                 .all(|(s, _)| !s.contains(' ') && !s.contains('"'));
         Ok(Some(Self {
             byte_ids,
+            drops_controls,
             merges,
             whole_vocab,
             added_raw,
@@ -837,7 +853,7 @@ impl ByteLevelBpe {
         out: &mut Vec<std::ops::Range<usize>>,
     ) -> bool {
         out.clear();
-        if self.line_ends_may_change(text)
+        if self.may_drop_bytes(text)
             || (!self.is_byte_bounded() && !text.is_ascii() && !is_already_nfc(text))
         {
             return false;
@@ -866,28 +882,35 @@ impl ByteLevelBpe {
     }
 
     pub(crate) fn can_erase_input(&self) -> bool {
-        self.normalization == Normalization::LineEndsThenNfc
+        self.drops_controls
+            || self.normalization == Normalization::LineEndsThenNfc
+            || self.stages.iter().any(|s| {
+                matches!(
+                    s,
+                    PreTokStage::Split {
+                        isolated_gaps: false,
+                        ..
+                    }
+                )
+            })
     }
 
-    fn line_ends_may_change(&self, text: &str) -> bool {
-        self.can_erase_input() && text.contains('\n')
+    fn may_drop_bytes(&self, text: &str) -> bool {
+        (self.normalization == Normalization::LineEndsThenNfc && text.contains('\n'))
+            || (self.drops_controls && text.bytes().any(|b| self.byte_ids[b as usize] == u32::MAX))
     }
 
     /// Single-pass prefix hint for `budget` tokens. Checks NFC incrementally only on visited
     /// prefix pieces so non-ASCII NFC models (e.g. Qwen 2.5/3) stay O(budget) instead of O(N).
     pub(crate) fn budget_prefix_hint(&self, text: &str, budget: u64) -> Option<crate::PrefixHint> {
-        if self.line_ends_may_change(text) {
+        if self.may_drop_bytes(text) {
             return None;
         }
         if text.is_empty() {
             return Some(crate::PrefixHint::Fits(0));
         }
-        if budget == 0 {
-            return Some(crate::PrefixHint::Exceeded {
-                cut: 0,
-                tokens_at_cut: Some(0),
-            });
-        }
+        // A Removed splitter may omit every input character. Visit the
+        // emitted pieces even at zero budget unless the caller ruled this out.
         let bytes = text.as_bytes();
         let mut tokens = 0u64;
         let mut hint = None;
@@ -959,7 +982,7 @@ impl ByteLevelBpe {
             }
             if let Some(next) = text[visited..].chars().next()
                 && !next.is_ascii()
-                && (unicode_normalization::char::canonical_combining_class(next) != 0
+                && (unicode_normalization_alignments::char::canonical_combining_class(next) != 0
                     || is_nfc_quick(std::iter::once(next)) != IsNormalized::Yes)
             {
                 return None;
@@ -1250,6 +1273,24 @@ impl ByteLevelBpe {
     fn count_pretokenized_serial(&self, text: &str) -> u64 {
         if text.is_empty() {
             return 0;
+        }
+        // Filter after splitting. A missing byte can separate two pieces,
+        // while surviving bytes in the same piece can merge across it.
+        if self.drops_controls && self.may_drop_bytes(text) {
+            let mut retained = Vec::new();
+            let mut total = 0;
+            visit_stages(&self.stages, text, 0, &mut |start, end| {
+                retained.clear();
+                retained.extend(
+                    text.as_bytes()[start..end]
+                        .iter()
+                        .copied()
+                        .filter(|&b| self.byte_ids[b as usize] != u32::MAX),
+                );
+                total += self.count_piece(&retained) as u64;
+                true
+            });
+            return total;
         }
         // Fast monomorphized single-Split path (covers Llama 3/4, Qwen 2.5/3, GLM, Phi-4, etc.).
         if let [
@@ -2326,6 +2367,9 @@ struct RawModel {
     continuing_subword_prefix: Option<String>,
     end_of_word_suffix: Option<String>,
     ignore_merges: Option<bool>,
+    unk_token: Option<String>,
+    #[serde(default)]
+    byte_fallback: bool,
     vocab: std::collections::HashMap<String, u32>,
     merges: Vec<RawMerge>,
 }
@@ -2362,6 +2406,7 @@ mod tests {
             "hello world",
             "The quick brown fox jumps over the lazy dog. Café 南山 🧪 fn main() { println!(\"ok\"); }",
             MULTILINE,
+            "e\u{07fd}\u{0301} \u{11935}\u{11930} e\u{08cf}\u{0301}",
             "e\u{301} vs é — NFC normalization check! 👨‍👩‍👧‍👦 🇺🇸 日本語 한국어 العربية",
             "<|im_start|>user\nHello!<|im_end|>\n<|im_start|>assistant\n",
             "<|begin_of_text|><|start_header_id|>user<|end_header_id|>\n\nHi<|eot_id|>",
@@ -2417,6 +2462,114 @@ mod tests {
 #[cfg(test)]
 mod unit_tests {
     use super::*;
+
+    #[test]
+    fn missing_controls_apply_between_split_and_merge() {
+        let (bytes, _) = gpt2_byte_maps();
+        let mut vocab: serde_json::Map<_, _> = bytes
+            .into_iter()
+            .enumerate()
+            .filter(|&(id, _)| id != 1)
+            .map(|(id, c)| (c.to_string(), id.into()))
+            .collect();
+        vocab.insert("!!".into(), 256.into());
+        vocab.insert("ab".into(), 257.into());
+        let mut spec = serde_json::json!({
+            "pre_tokenizer":{"type":"Sequence","pretokenizers":[
+                {"type":"Split","pattern":{"Regex":"[a-z]+"},"behavior":"Isolated","invert":false},
+                {"type":"ByteLevel","add_prefix_space":false,"use_regex":false}
+            ]},
+            "model":{"type":"BPE","vocab":vocab,"merges":[["!","!"],["a","b"]]}
+        });
+        let c = crate::Counter::from_tokenizer_bytes(
+            "skip-controls",
+            crate::CustomFormat::HuggingFaceJson,
+            spec.to_string().as_bytes(),
+        )
+        .unwrap();
+        for (s, expected) in [
+            ("\x01", 0),
+            ("!\x01!", 1),
+            ("a\x01b", 2),
+            ("ab", 1),
+            ("\0", 1),
+        ] {
+            assert_eq!(c.text_tokens(s).unwrap(), expected);
+            assert!(c.fits(s, expected).unwrap());
+            assert_eq!(c.truncate(s, expected).unwrap(), s);
+        }
+        assert!(c.token_spans("!\x01!").is_err());
+        assert_eq!(c.token_spans("!!").unwrap(), vec![0..2]);
+        for (field, value) in [
+            ("unk_token", "a".into()),
+            ("byte_fallback", true.into()),
+            ("ignore_merges", true.into()),
+        ] {
+            let mut unsupported = spec.clone();
+            unsupported["model"][field] = value;
+            assert!(
+                ByteLevelBpe::try_load(unsupported.to_string().as_bytes(), None)
+                    .unwrap()
+                    .is_none()
+            );
+        }
+        spec["model"]["vocab"].as_object_mut().unwrap().remove("a");
+        assert!(
+            ByteLevelBpe::try_load(spec.to_string().as_bytes(), None)
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn removed_splitter_can_fit_nonempty_input_in_zero_tokens() {
+        let vocab: serde_json::Map<_, _> = gpt2_byte_maps()
+            .0
+            .into_iter()
+            .enumerate()
+            .map(|(id, c)| (c.to_string(), id.into()))
+            .collect();
+        let spec = serde_json::json!({
+            "pre_tokenizer":{"type":"Sequence","pretokenizers":[
+                {"type":"Split","pattern":{"Regex":"[a-z]+"},"behavior":"Removed","invert":true},
+                {"type":"ByteLevel","add_prefix_space":false,"use_regex":false}
+            ]},
+            "model":{"type":"BPE","vocab":vocab,"merges":[]}
+        });
+        let c = crate::Counter::from_tokenizer_bytes(
+            "lowercase",
+            crate::CustomFormat::HuggingFaceJson,
+            spec.to_string().as_bytes(),
+        )
+        .unwrap();
+        for text in ["!!", "한", "A\nB"] {
+            assert_eq!(c.text_tokens(text).unwrap(), 0);
+            assert!(c.fits(text, 0).unwrap());
+            assert_eq!(c.truncate(text, 0).unwrap(), text);
+        }
+        assert!(!c.fits("!a", 0).unwrap());
+        assert_eq!(c.truncate("!a", 0).unwrap(), "!");
+        assert_eq!(c.token_spans("!a").unwrap(), vec![1..2]);
+    }
+
+    #[test]
+    fn nfc_matches_hugging_face_unicode_version() {
+        // These started combining after Unicode 9. Keep HF's split forms,
+        // including when the next combining character can modify a Latin base.
+        for text in [
+            "e\u{07fd}\u{0301}",
+            "\u{11935}\u{11930}",
+            "e\u{08cf}\u{0301}",
+        ] {
+            assert!(is_already_nfc(text));
+            assert_eq!(Normalization::Nfc.apply(text), text);
+            let source = format!("{}{}{}e\u{301}", "x".repeat(255), text, "z".repeat(512));
+            assert_eq!(
+                Normalization::Nfc.apply(&source),
+                format!("{}{}{}é", "x".repeat(255), text, "z".repeat(512))
+            );
+        }
+    }
 
     #[test]
     fn recognizes_only_the_supported_line_end_sequence() {

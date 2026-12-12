@@ -70,6 +70,8 @@ pub enum AudioMethod {
     NemotronTranscribe,
     /// NVIDIA Nano Omni centered 16 kHz Parakeet placeholders.
     NemotronOmni,
+    /// Kanana-2-O mono 16 kHz audio placeholders including both delimiters.
+    KananaOmni,
     /// Salesforce SOV-Transcribe-1 16 kHz positions.
     SovTranscribe,
     /// Whisper / Distil-Whisper padded 30 s encoder window (1,500 positions).
@@ -116,6 +118,7 @@ impl AudioMethod {
             }
             Self::NemotronTranscribe
             | Self::NemotronOmni
+            | Self::KananaOmni
             | Self::Gemma4Conformer
             | Self::Gemma4Unified => CountUnit::Placeholders,
             Self::Qwen3Asr
@@ -328,6 +331,20 @@ impl Counter {
                     (1 + frames / 160).div_ceil(8),
                     Quality::Estimate,
                     "nemotron_omni_audio_placeholders",
+                )
+            }
+            AudioMethod::KananaOmni => {
+                if sample_rate != 16_000 || !(400..=28_800_000).contains(&frames) {
+                    return Err(Error::Invalid(
+                        "Kanana-2-O expects 25 ms to 1800 s of mono 16000 Hz audio".into(),
+                    ));
+                }
+                // Each 6000-frame log-mel chunk fits exactly 750 placeholders.
+                // Only the last chunk rounds up. Include the two audio delimiters.
+                (
+                    (frames / 160).div_ceil(8) + 2,
+                    Quality::Estimate,
+                    "kanana_omni_audio_with_markers",
                 )
             }
             AudioMethod::ParakeetNemoV2 => {
@@ -725,6 +742,7 @@ impl Counter {
                         | AudioMethod::VoxtralChunked
                         | AudioMethod::ParakeetNemoV2
                         | AudioMethod::NemotronOmni
+                        | AudioMethod::KananaOmni
                         | AudioMethod::ParakeetTransformersV3
                         | AudioMethod::CanarySalm
                         | AudioMethod::NemotronTranscribe
@@ -953,6 +971,7 @@ fn required_sample_rate(method: AudioMethod) -> Option<u32> {
         AudioMethod::Qwen3Asr
         | AudioMethod::ParakeetNemoV2
         | AudioMethod::NemotronOmni
+        | AudioMethod::KananaOmni
         | AudioMethod::ParakeetTransformersV3
         | AudioMethod::CanarySalm
         | AudioMethod::NemotronTranscribe

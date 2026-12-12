@@ -570,7 +570,8 @@ func (c *Counter) Fits(text string, budget uint64) (bool, error) {
 	return out != 0, nil
 }
 
-// Truncate returns the longest UTF-8 prefix of text fitting within budget tokens with zero string copy.
+// Truncate returns a UTF-8 prefix of text that fits the token budget without copying the string.
+// The result can be shorter than the longest fitting prefix.
 func (c *Counter) Truncate(text string, budget uint64) (string, error) {
 	if !utf8.ValidString(text) {
 		return "", errors.New("text must be valid UTF-8")

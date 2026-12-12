@@ -14,15 +14,15 @@ with Counter("voyage-multimodal-3.5") as model:
         {"type": "text", "text": "Find this product"},
         {"type": "image_dimensions", "width": 560, "height": 100},
     ]
-    usage = model.count_request({"messages": [{"role": "user", "content": parts}]})
+    usage = model.profile_request({"messages": [{"role": "user", "content": parts}]})
     assert usage["breakdown"]["images"] == 100
     assert usage["breakdown"]["framing"] == 0
-    print(usage["total"], usage["quality"], model.check_context(usage["total"]))
+    print(usage["total"], usage["quality"], usage["context"])
 ```
 
-Install the [pinned tokenizer](../data/artifacts.json) separately for reproducible raw text counts. With `exact_text` enabled, missing or inferred tokenizers fail. An exact raw tokenizer does not establish how a hosted endpoint wraps a query, formats instructions or resizes media. Include any application-specific prefixes, and leave room for those decisions near a boundary. Check both `fits` and `input_overflow`. A positive `remaining_context` can coexist with a smaller input cap. An unknown window returns a null fit decision unless a known individual limit already fails.
+Install the [pinned tokenizer](../data/artifacts.json) separately for reproducible raw text counts. With `exact_text` enabled, missing or inferred tokenizers fail. An exact raw tokenizer does not establish how a hosted endpoint wraps a query, formats instructions or resizes media. Include any application-specific prefixes, and leave room for those decisions near a boundary. Use `profile_request` for processed input and `check_context` for raw text counts. Passing a processed total to the raw check can reserve prompt positions twice. Check both `fits` and `input_overflow`. A positive `remaining_context` can coexist with a smaller input cap. An unknown window returns a null fit decision unless a known individual limit already fails.
 
-The [catalog](models.md) includes 44 embedding identifiers. Check each route before counting an image or a video. For the four OpenEmbed checkpoints, pass plain text, one image, or one image followed by one text part. `count_request` estimates the [default prompt](https://huggingface.co/UCSC-VLAA/OpenEmbed-0.8B/blob/e55035dd7ef8364386ed7a1a256cd1db06e720ed/chat_template.jinja), including the pooling marker. Leave out reserved media placeholders. Use `profile_request` to check the processed total against the 262,144-position window. Raw `check_context` already reserves the pooling position. The [processor study](studies/model-gaps.md#openembed-processor) explains why even text-only counts can differ.
+The [catalog](models.md) includes 70 embedding identifiers. Check each route before counting an image or a video. For the four OpenEmbed checkpoints, pass plain text, one image, or one image followed by one text part. `count_request` estimates the [default prompt](https://huggingface.co/UCSC-VLAA/OpenEmbed-0.8B/blob/e55035dd7ef8364386ed7a1a256cd1db06e720ed/chat_template.jinja), including the pooling marker. Leave out reserved media placeholders. Use `profile_request` to check the processed total against the 262,144-position window. Raw `check_context` already reserves the pooling position. The [processor study](studies/model-gaps.md#openembed-processor) explains why even text-only counts can differ.
 
 ## Embedding processors
 
@@ -32,8 +32,10 @@ The [catalog](models.md) includes 44 embedding identifiers. Check each route bef
 | [Gemini Embedding 2 on Google Cloud](https://docs.cloud.google.com/gemini/platform/models/embeddings/get-multimodal-embeddings) | 258 per image or PDF page with OCR off, 25 per second of audio, 66 per sampled video frame with soundtrack extraction off | 8,192 shared tokens, six images, one PDF up to six pages, 180 seconds combined audio, one video up to 120 frames |
 | [Voyage Multimodal 3 and 3.5](https://docs.voyageai.com/reference/multimodal-embeddings-api) | [SDK image counting](https://github.com/voyage-ai/voyageai-python/blob/main/voyageai/_base.py) clamps each image to 50,000–2,000,000 pixels and divides by 560, rounding down. Text segments are joined in order. | 32,000 per item, up to 16 million source pixels per image |
 | [Cohere Embed 4](https://docs.aws.amazon.com/bedrock/latest/userguide/model-parameters-embed-v4.html) and [Embed 5 Pro and Fast](https://docs.cohere.com/docs/cohere-embed) | Estimate four tokens per 784 pixels, rounding the final count up. Clamp to 3,136–2,458,624 pixels. The [Embed 5 image guide](https://docs.cohere.com/docs/embeddings) gives these bounds for Pro. Both 5 variants use the Embed 4 conversion as an estimate. | Budget 128,000 tokens conservatively. For document images, count rendered pages and any accompanying text. Native PDF parsing is unavailable on these routes. |
-| Qwen3-VL-Embedding [2B](https://huggingface.co/Qwen/Qwen3-VL-Embedding-2B/tree/9f2f7e710d6d81056aa5c0a4f04764fec6bb7bda) and [8B](https://huggingface.co/Qwen/Qwen3-VL-Embedding-8B/tree/2c4565515e0f265c6511776e7193b22c0968ddc7) | Default checkpoint image processor, merged 32px grid, 4,096–1,310,720 pixels, two markers. The optional upstream helper overrides the image ceiling to 1,800 cells. | 32,768 context. Tocolo defaults to the [helper's 8,192 input cap](https://huggingface.co/Qwen/Qwen3-VL-Embedding-2B/blob/9f2f7e710d6d81056aa5c0a4f04764fec6bb7bda/scripts/qwen3_vl_embedding.py). Include query instructions separately. |
+| Qwen3-VL-Embedding [2B](https://huggingface.co/Qwen/Qwen3-VL-Embedding-2B/tree/9f2f7e710d6d81056aa5c0a4f04764fec6bb7bda) and [8B](https://huggingface.co/Qwen/Qwen3-VL-Embedding-8B/tree/2c4565515e0f265c6511776e7193b22c0968ddc7) | Default checkpoint image processor, merged 32px grid, 4,096–1,310,720 pixels, two markers. The optional upstream helper overrides the image ceiling to 1,800 cells. | 32,768 context. The [helper](https://huggingface.co/Qwen/Qwen3-VL-Embedding-2B/blob/9f2f7e710d6d81056aa5c0a4f04764fec6bb7bda/scripts/qwen3_vl_embedding.py) truncates processed inputs at 8,192. The raw budget reserves 20 positions for its default prompt. |
 | [Mistral Multimodal Embed 1B](https://huggingface.co/mistralai/Mistral-Multimodal-Embed-1B/blob/bfdaf7bd6fd65a1c3c5cbb3cecf884ce153751ff/image_transforms.py) | Resize the long side to 448, round to pixels, then round up each side to a multiple of 28. `image` returns merged `encoder_positions`. | The two encoders are independent. Count text and images separately. There is no combined token budget here. |
+
+For Qwen3-VL embeddings, `count_request` estimates the [default template](https://huggingface.co/Qwen/Qwen3-VL-Embedding-8B/blob/2c4565515e0f265c6511776e7193b22c0968ddc7/chat_template.jinja) with the system instruction, assistant prompt and final pooling marker. Supply up to one video, one image and one text part, in that order. Omit the processor placeholders `<|image_pad|>` and `<|video_pad|>`. With the pinned tokenizer, `x` occupies one raw token and 21 processed positions. Leading whitespace can merge with the role separator. Use `profile_request` to check the processed total at 8,192 without reserving the prompt twice. Custom instructions, media resizing and video timestamps can change the result.
 
 For Gemini, the `gemini_request` adapter accepts singular `content` with text or supported inline image and audio data. Use canonical parts for local PDF bytes and video metadata. Cloud defaults differ from other endpoints and task options. A two-minute silent clip at one FPS uses an estimated 7,920 tokens. At two FPS the same clip exceeds the frame limit. Audio extraction with synchronized timestamps is outside this estimate. The provider can charge additional timestamps when extracting the soundtrack.
 
@@ -41,17 +43,69 @@ Voyage 3.5 video uses the [SDK 0.6.1 calculation](https://github.com/voyage-ai/v
 
 ### Short text windows
 
-The pinned Sentence Transformers configurations set sequence lengths of [256 for MiniLM](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2/blob/main/sentence_bert_config.json), [384 for MPNet](https://huggingface.co/sentence-transformers/all-mpnet-base-v2/blob/main/sentence_bert_config.json), [8,192 for BGE-M3](https://huggingface.co/BAAI/bge-m3/blob/main/sentence_bert_config.json), and 512 for BGE English v1.5 and E5. The separate raw input budget reserves two boundary tokens for these single-sequence processors. [Qwen3 text embeddings](https://huggingface.co/Qwen/Qwen3-Embedding-4B) have a 32K window. If your application changes the processor or special-token policy, supply your own limits.
+Count the query instruction, separator and text together because tokens can cross their boundaries. For the single-sequence checkpoints below, `text` returns the raw count. Pass it to `check_context`. The raw input limit already reserves the automatic markers.
+
+`count_request` includes the markers in `breakdown.framing`. Tocolo reads the reviewed `embedding_special_tokens` value for the specific [checkpoint](../data/artifacts.json). There are 35 text-only checkpoints with one or two markers. For example, an input of 254 raw tokens fills all 256 positions on MiniLM L6. For a complete request, use the context result from `profile_request` or compare the processed total with `request_limits()` in Rust. Feeding the processed count back into the raw limit would charge the markers twice. The request remains an estimate because a host may customize its processor.
+
+For a retrieval index, split each source document at the raw input limit and check the final text sent for each chunk. This example assumes the pinned BGE tokenizer is installed in `./tokenizers`. Pass that directory to Python explicitly. Reuse the counter across documents.
+
+```python
+from tocolo import Counter, model_info
+
+checkpoint = "BAAI/bge-large-en-v1.5"
+raw_limit = model_info(checkpoint)["limits"]["max_input_tokens"]
+document = " ".join(["hello"] * 600)
+
+with Counter(checkpoint, cache="./tokenizers", exact_text=True) as model:
+    for chunk in model.chunks(document, raw_limit):
+        content = [{"type": "text", "text": chunk}]
+        item = {"messages": [{"role": "user", "content": content}]}
+        profile = model.profile_request(item)
+        if profile["context"]["fits"] is not True:
+            raise ValueError("Cannot confirm that this chunk fits")
+        print(profile["breakdown"]["text"], profile["total"])
+```
+
+The two rows show 510 and 90 raw tokens, or 512 and 92 positions after adding `[CLS]` and `[SEP]` to each item. If your application adds a title or prefix to every chunk, include it in the final text and leave space for it when splitting.
+
+| Checkpoint | Sequence length | Raw input limit | Reserved positions |
+| --- | ---: | ---: | ---: |
+| [Kanana 2 embeddings, 1.3B and 3B](studies/korean-tokenizers.md#embedding-limits) | 4,096 | 4,095 | 1 |
+| [MiniLM L6](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2/blob/main/sentence_bert_config.json) | 256 | 254 | 2 |
+| [MiniLM L12](https://huggingface.co/sentence-transformers/all-MiniLM-L12-v2/blob/a50ef00143b4d5391434df20ae11632588ac25be/sentence_bert_config.json) | 128 | 126 | 2 |
+| [Paraphrase MiniLM L6 v2](https://huggingface.co/sentence-transformers/paraphrase-MiniLM-L6-v2/blob/c9a2bfebc254878aee8c3aca9e6844d5bbb102d1/sentence_bert_config.json) | 128 | 126 | 2 |
+| [MPNet](https://huggingface.co/sentence-transformers/all-mpnet-base-v2/blob/main/sentence_bert_config.json) | 384 | 382 | 2 |
+| [Multi-QA MPNet](https://huggingface.co/sentence-transformers/multi-qa-mpnet-base-dot-v1/tree/17997f24dca0df1a4fed68894fb0e1e133e60482) | 512 | 510 | 2 |
+| Cohere Embed v3 [English](https://huggingface.co/CohereLabs/Cohere-embed-english-v3.0/tree/a73b09960122f77a78083ff79084162793ed9c39) and [multilingual](https://huggingface.co/CohereLabs/Cohere-embed-multilingual-v3.0/tree/0909d6e3b0912a0dc72f15cc70cab568495d0df0) | 512 | 510 | 2 |
+| BGE English v1.5 and E5 | 512 | 510 | 2 |
+| [GTE base](https://huggingface.co/thenlper/gte-base/blob/c078288308d8dee004ab72c6191778064285ec0c/sentence_bert_config.json) and [large](https://huggingface.co/thenlper/gte-large/blob/4bef63f39fcc5e2d6b0aae83089f307af4970164/sentence_bert_config.json) | 512 | 510 | 2 |
+| [BGE-M3](https://huggingface.co/BAAI/bge-m3/blob/main/sentence_bert_config.json) | 8,192 | 8,190 | 2 |
+| Qwen3 text embeddings [0.6B](https://huggingface.co/Qwen/Qwen3-Embedding-0.6B/tree/97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3), [4B](https://huggingface.co/Qwen/Qwen3-Embedding-4B/tree/5cf2132abc99cad020ac570b19d031efec650f2b) and [8B](https://huggingface.co/Qwen/Qwen3-Embedding-8B/tree/1d8ad4ca9b3dd8059ad90a75d4983776a23d44af) | 32,768 | 32,767 | 1 |
+
+Perplexity Embed v1 [0.6B](https://huggingface.co/perplexity-ai/pplx-embed-v1-0.6b/tree/2c4d510dd4a732063c31a0f70193e35067b51fd8) and [4B](https://huggingface.co/perplexity-ai/pplx-embed-v1-4b/tree/06456497a00540a582918fe8dcd3a5eabb207772) have a 32,768-position window and a 32,000-token input limit. The difference is a policy limit. Do not add 768 tokens to the count or reuse the v1 rule for contextual embeddings.
+
+Qwen's pinned tokenizer appends `<|endoftext|>`. With truncation at the advertised 32K length, supplying 32,768 raw tokens drops one input token. If your deployment changes the sequence length or disables automatic special tokens, supply its own limits.
 
 ## Language model media
 
-Check the dedicated `video` capability first. On generation models with only a vision rule, specifying dimensions and FPS requests a sequence of independent images. It cannot prove native video support. Embeddings require a dedicated video rule. Tocolo uses caller metadata and does not decode a container, retrieve URLs, sample actual frames, or charge an implicit soundtrack.
+Check the dedicated `video` capability first. Most generation models with only a vision rule estimate independent frames from dimensions and FPS. This does not establish native video support. [Kanana 2 O](#kanana-2-o) rejects video even when frame dimensions are supplied. Embeddings require a dedicated video rule. Tocolo uses caller metadata and does not decode a container, retrieve URLs, sample actual frames, or charge an implicit soundtrack.
 
+- [Gemma 4](https://huggingface.co/docs/transformers/model_doc/gemma4) can enlarge a small image. Its processor rescales to the selected area and pools 16-pixel patches in groups of 3 × 3. A 480 × 480 image at automatic detail contributes 256 grid positions and two markers.
+- [Llama 4](https://huggingface.co/docs/transformers/model_doc/llama4) selects a canvas of up to 16 tiles. A 336 × 336 image uses 147 positions including markers. For larger grids, the processor adds a global view and tile separators. The tests use Transformers defaults because the original checkpoint settings were gated. Bedrock transfers are estimates.
+- For `o4-mini`, `gpt-5-mini` and `gpt-5-nano`, Tocolo estimates from unscaled 32-pixel patches. The [current guide](https://developers.openai.com/api/docs/guides/images-vision) supplies multipliers of 1.72, 1.20 and 1.50. Only the sizing bounds come from the [archived guide](https://github.com/llms-txt-archive/openai-platform/blob/dd078704dcff95f182f43a43b4bd1c95c8574a30/api/docs/guides/images-vision.md#L565-L583), whose older GPT-5 multipliers differ. Automatic and high detail allow up to 1,536 patches and 2,048 pixels per side. Low detail allows up to 512 pixels per side. Larger inputs and original detail return an unsupported-input error.
 - [DashScope](https://help.aliyun.com/zh/model-studio/vision) uses a different default image budget from the Qwen checkpoints. For the reviewed Qwen 3.5–3.8 paths, automatic detail uses up to 2,621,440 pixels. High detail models the 16,777,216-pixel option. Qwen4-Max defaults to high detail and a 65,536-pixel floor. Video defaults to two FPS, 4–8,000 frames, one spatial grid per pair and a shared clip budget. The implementation follows the guide's general worked example. Model-specific overrides and source-frame availability can differ.
 - [MiniMax M3](https://huggingface.co/MiniMaxAI/MiniMax-M3/tree/8f11016727d9e05be3ca12d45ce8ad88ccb2bafe) and [M3.1 Flash](https://huggingface.co/MiniMaxAI/MiniMax-M3.1-Flash/tree/ce7f4df87d2e05262f5775f373dac4772f134041) share an image processor. The 28px merged grid uses a 672² area cap for stills. Video uses pairs, 4–768 sampled frames and up to 768 cells per spatial grid. Qwen3-VL embedding video uses a 32px grid, one FPS and up to 64 frames. These estimates omit text timestamps.
 - [NVIDIA Nano Omni](https://huggingface.co/nvidia/Nemotron-3-Nano-Omni-30B-A3B-Reasoning-BF16/tree/e5e9932441de940c9a62185c870ea5bcd4cd24e2) estimates dynamic image patches before pixel shuffle. Video targets 1,024 unmerged patches per frame pair with separate marker tokens. Audio uses the centered 16 kHz Parakeet frontend and counts placeholders. Timestamp labels and outer prompt framing are excluded.
 - [MiMo V2.6](https://huggingface.co/XiaomiMiMo/MiMo-V2.6-Pro-RL/tree/c8cea722e6b03e0358b9e0ae3684b6d9c6fa01e8) uses 32px cells and 24 kHz audio patches. [GLM-4.6V](https://huggingface.co/zai-org/GLM-4.6V/tree/4e2d47eb0b41c5280d8294b17cef9e94fdcfff46) first [upscales the shorter side to at least 28 pixels](https://github.com/huggingface/transformers/blob/v5.9.0/src/transformers/models/glm46v/image_processing_glm46v.py#L57-L60) and duplicates stills before temporal merging. [GLM-5.3-Flash](https://huggingface.co/zai-org/GLM-5.3-Flash/blob/46a050bec13002ad29ee795c16e61cf4fa3c4a9c/processor_config.json) sets 16–8,000 image cells. Related hosted routes are estimates.
 - [OpenAI image rules](https://developers.openai.com/api/docs/guides/images-vision) on newly mapped Pro, Codex and GPT-6 variants transfer a related published grid. [PDF inputs](https://developers.openai.com/api/docs/guides/pdf-files) use selectable text plus a fixed 1,105-token estimate per page. Neither calculation certifies a provider's rasterization or billing. See [Astra video reads](application.md#gpt-63-astra-video-reads).
+
+### Kanana 2 O
+
+For `kakaocorp/kanana-2-o-1.3b`, use one user message with text, still images or mono audio. The estimates follow the [pinned processor settings](https://huggingface.co/kakaocorp/kanana-2-o-1.3b/blob/5112669c1f031c13c2e648c23fdaaa6e33ad88e3/preprocessor_config.json). Video is unsupported.
+
+- Images use automatic resolution, a 32-pixel grid with ties rounded to even and resize thresholds of 102,400 and 1,638,400 pixels. Aspect ratios above 200∶1 are rejected. A 320 × 320 image contributes 100 positions and two delimiters.
+- Audio uses 400 to 28,800,000 mono samples at 16 kHz. Count full 160-sample hops, round groups of eight hops up and include two delimiters. One second contributes 15 positions. Resampling requires explicit opt-in.
+- Tocolo expands the placeholders in content order and trims the outside of the assembled turn. Keep literal media control strings out of user text. Use raw text mode to measure those strings in isolation.
 
 ## Maintaining coverage
 

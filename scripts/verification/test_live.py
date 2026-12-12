@@ -1,0 +1,993 @@
+"""No network or real keys. Exercise selection, cost, receipt and replay boundaries."""
+
+import json
+import tempfile
+import unittest
+import urllib.error
+from decimal import Decimal
+from io import BytesIO, StringIO
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from scripts import validate_live as live
+from scripts.verification import live_router as router
+
+
+def model(remote="openai/gpt-4o", kind=router.CHAT):
+    return {
+        "id": remote,
+        "canonical_slug": remote + "-20241201",
+        "architecture": {
+            "input_modalities": ["text"],
+            "output_modalities": ["text" if kind == router.CHAT else "embeddings"],
+        },
+        "endpoints": ["/api/v1/" + kind],
+        "supported_parameters": ["max_tokens", "tools"] if kind == router.CHAT else [],
+        "pricing": {
+            "prompt": "0.0000025",
+            "completion": "0.00001" if kind == router.CHAT else "0",
+        },
+    }
+
+
+def snapshot(*rows):
+    return {
+        "fetched_at": "fixture",
+        router.CHAT: {"data": list(rows)},
+        router.EMBED: {"data": []},
+    }
+
+
+def lookup(remote):
+    if not remote.startswith("openrouter/"):
+        return {"id": remote}
+    if remote.startswith("openrouter/openai/gpt-4o"):
+        return {"id": "gpt-4o"}
+    raise ValueError("unknown model")
+
+
+class Local:
+    def __init__(self, model, cache=None):
+        self.model = model
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        pass
+
+    def text(self, text):
+        return {"tokens": len(text), "quality": "exact"}
+
+    def chat_detailed(self, request):
+        return {"total": 24, "quality": "estimate", "method": "chat"}
+
+    def count_request(self, request):
+        return {"total": 11, "quality": "estimate", "method": "embedding"}
+
+
+def plan(
+    models="auto",
+    budget="1",
+    tokens=10000,
+    suite="smoke",
+    data=None,
+    shard=1,
+    shards=1,
+    top_text=0,
+    top_embeddings=0,
+    include_free=False,
+    resolver=lookup,
+):
+    args = SimpleNamespace(
+        provider="openrouter",
+        models=models,
+        suite=suite,
+        budget_usd=Decimal(budget),
+        budget_tokens=tokens,
+        refresh=False,
+        execute=False,
+        cache=None,
+        shard=shard,
+        shards=shards,
+        top_text=top_text,
+        top_embeddings=top_embeddings,
+        include_free=include_free,
+    )
+    with patch.object(live, "catalog_snapshot", return_value=data or snapshot(model())):
+        return live.plan(args, Local, resolver)
+
+
+GOOD_KEY = {
+    "limit": 1,
+    "limit_remaining": 1,
+    "limit_reset": None,
+    "is_management_key": False,
+    "include_byok_in_limit": True,
+}
+
+
+def usage(count=20, cost="0.00003", provider="example"):
+    return {
+        "model": "openai/gpt-4o",
+        "provider": provider,
+        "choices": [{"message": {"content": "keep out"}, "finish_reason": "length"}],
+        "usage": {"prompt_tokens": count, "completion_tokens": 1, "cost": cost},
+    }
+
+
+class RouterPlan(unittest.TestCase):
+    def test_execution_requires_the_full_flag(self):
+        with (
+            patch(
+                "sys.argv",
+                ["validate_live.py", "--exe", "--models", "auto", "--out", "run.json"],
+            ),
+            patch("sys.stderr", new_callable=StringIO),
+            patch.object(live, "check_output"),
+            patch.object(live, "plan", return_value=plan()) as planner,
+            patch.object(live, "execute") as execute,
+            self.assertRaises(SystemExit) as exit_code,
+        ):
+            live.main()
+        self.assertEqual(exit_code.exception.code, 2)
+        planner.assert_not_called()
+        execute.assert_not_called()
+
+    def test_embedding_markers_use_the_context_window_but_not_the_raw_cap(self):
+        data = snapshot()
+        row = model("mongodb/voyage-4", router.EMBED)
+        data[router.EMBED]["data"] = [row]
+        for cap, window, remote, expected in (
+            (9, 11, 11, 2),  # 9 raw + 2 markers
+            (8, 11, 11, 0),
+            (9, 10, 11, 0),
+            (9, 11, 10, 0),
+        ):
+            limits = {"max_input_tokens": cap, "context_window": window}
+            catalog = {"voyage-4": {"task": "embedding", "limits": limits}}
+            row["context_length"] = remote
+            routes, _ = router.discover(data, catalog, lookup)
+            with patch.object(
+                Local, "text", return_value={"tokens": 9, "quality": "exact"}
+            ):
+                probes = live.group(routes[0], "openrouter", "smoke", None, Local)
+            self.assertEqual(len(probes), expected)
+
+    def test_chat_reserves_output_against_combined_and_output_limits(self):
+        for cap, window, output, expected in (
+            (24, 25, 1, 2),
+            (23, 25, 1, 0),
+            (24, 24, 1, 0),
+            (24, 25, 0, 0),
+        ):
+            limits = {
+                "max_input_tokens": cap,
+                "context_window": window,
+                "max_output_tokens": output,
+            }
+            catalog = {"gpt-4o": {"task": "generation", "limits": limits}}
+            routes, _ = router.discover(snapshot(model()), catalog, lookup)
+            probes = live.group(routes[0], "openrouter", "smoke", None, Local)
+            self.assertEqual(len(probes), expected)
+
+    def test_prices_are_per_token_and_limit_is_per_million(self):
+        row = model()
+        row["pricing"]["overrides"] = [
+            {"min_prompt_tokens": 5000, "prompt": "0.000009"}
+        ]
+        row["pricing"]["request"] = "0.0001"
+        report, routes = plan(data=snapshot(row))
+        self.assertEqual(
+            Decimal(report["totals"]["projected_usd"]),
+            2 * (24 * Decimal("0.000009") + Decimal("0.00011")),
+        )
+        wire = routes[row["id"]].body({})
+        self.assertEqual(wire["max_tokens"], 1)
+        self.assertEqual(
+            wire["provider"]["max_price"],
+            {"prompt": 9, "completion": 10, "request": 0.0001},
+        )
+        self.assertFalse(wire["provider"]["allow_fallbacks"])
+        self.assertTrue(wire["provider"]["require_parameters"])
+
+    def test_reasoning_routes_with_a_different_output_parameter(self):
+        row = model()
+        row["supported_parameters"] = ["max_completion_tokens"]
+        report, routes = plan(data=snapshot(row))
+        body = routes[row["id"]].body({})
+        self.assertEqual(body["max_completion_tokens"], 16)
+        self.assertNotIn("max_tokens", body)
+        self.assertEqual(report["plan"][0]["output_limit"], 16)
+        self.assertEqual(
+            Decimal(report["totals"]["projected_usd"]), Decimal("0.000440")
+        )
+
+    def test_invalid_cost_and_usage(self):
+        for invalid in (None, True, "-1", "nan", "inf", {}, "1e99999", "0.1 USD"):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                router.rates({"prompt": invalid, "completion": "0.000001"})
+        for invalid in (-1, None, True, 1.1, "1"):
+            with self.assertRaises(live.FailedRequest):
+                router.tokens(invalid)
+        missing = model()
+        del missing["pricing"]["prompt"]
+        with self.assertRaisesRegex(ValueError, "missing price"):
+            plan(models=missing["id"], data=snapshot(missing))
+
+    def test_budget_and_shard_never_split_probe_pairs(self):
+        with patch.object(live, "http_json", side_effect=AssertionError("network")):
+            full, _ = plan()
+            for kw in (
+                {"budget": "0"},
+                {"tokens": full["totals"]["reserved_tokens"] - 1},
+            ):
+                for models in ("auto", "openai/gpt-4o"):
+                    with self.assertRaises(ValueError):
+                        plan(models, **kw)
+        data = snapshot(
+            model(), model("anthropic/claude-opus-5.5"), model("amazon/nova-pro-v1")
+        )
+        all_rows = plan(data=data)[0]["plan"]
+        partitioned = []
+        for i in (1, 2):
+            try:
+                partitioned.extend(plan(data=data, shard=i, shards=2)[0]["plan"])
+            except ValueError as error:
+                self.assertIn("no probes", str(error))
+        self.assertEqual(len(all_rows), 6)
+        self.assertCountEqual(all_rows, partitioned)
+
+    def test_redirected_preview_is_explicit_only_and_requires_matching_usage(self):
+        preview = "google/gemini-2.5-pro-preview"
+        local = "gemini-2.5-pro-preview-06-05"
+        data = snapshot({**model(preview), "canonical_slug": "google/" + local})
+        catalog = {local: {"task": "generation"}}
+
+        def lookup_preview(route):
+            if route == "openrouter/google/" + local:
+                return catalog[local] | {"id": local}
+            raise ValueError("unknown model")
+
+        routes, skipped = router.discover(data, catalog, lookup_preview)
+        self.assertFalse(routes)
+        self.assertEqual(skipped[preview], "served model differs from listing")
+        routes, skipped = router.discover(data, catalog, lookup_preview, {preview: ""})
+        self.assertFalse(skipped)
+        (route,) = routes
+        self.assertEqual(route.local, local)
+        response = dict(usage(provider="Google"), model="google/gemini-2.5-pro")
+        with self.assertRaisesRegex(live.FailedRequest, "unverified served model"):
+            router.observation(response, preview, route.canonical, router.CHAT)
+
+    def test_never_strip_an_unknown_provider_or_guess_a_snapshot(self):
+        rows = [
+            model(f)
+            for f in (
+                "other/gpt-4o",
+                "openai/gpt-4o-2025-01-01",
+                "openai/gpt-4o:free",
+                "openai/not-chat",
+                "perplexity/sonar",
+            )
+        ]
+        rows[3]["supported_parameters"] = []
+        data = snapshot(*rows, model())
+        report, _ = plan(data=data)
+        self.assertEqual(len(report["skipped"]), len(rows))
+        with self.assertRaisesRegex(ValueError, "unmapped"):
+            plan(models="other/gpt-4o", data=data)
+        self.assertEqual(
+            plan(models="other/gpt-4o=gpt-4o", data=data)[0]["plan"][0]["match"],
+            "explicit",
+        )
+        with self.assertRaisesRegex(ValueError, "duplicate"):
+            plan(data=snapshot(model(), model()))
+
+    def test_unreviewed_checkpoint_requires_an_exact_pinned_release(self):
+        name = "recursive/flint-v1.1:free"
+        local = "RecursiveSI/flint-v1.1"
+        free = dict(
+            model(name),
+            pricing={"prompt": "0", "completion": "0"},
+            hugging_face_id=local,
+        )
+        report, _ = plan(data=snapshot(free), include_free=True)
+        self.assertEqual(report["plan"][0]["local_model"], local)
+        for remote, checkpoint in (
+            ("other/gpt-4o", "gpt-4o"),
+            ("other/ergo-1.0", "amazon/ergo-1.0"),
+            ("other/flint-v1.2", local),
+            ("other/flint-v1.1", local.lower()),
+        ):
+            row = dict(model(remote), hugging_face_id=checkpoint)
+            with (
+                self.subTest(remote=remote),
+                self.assertRaisesRegex(ValueError, "unmapped"),
+            ):
+                plan(models=remote, data=snapshot(row))
+
+    def test_synthetic_probes_preserve_local_caveats(self):
+        result = {
+            "total": 9,
+            "quality": "estimate",
+            "method": "chat",
+            "warnings": ["framing"],
+        }
+        with patch.object(Local, "chat_detailed", return_value=result):
+            report, _ = plan()
+        self.assertEqual(report["plan"][0]["local_warnings"], ["framing"])
+
+    def test_weekly_selection_preserves_rank_holes_and_separate_endpoints(self):
+        first = model()
+        second = model("other/gpt-4o")
+        extra = model("upstage/solar-pro4")
+        data = snapshot(first, second, extra)
+        data[router.EMBED]["data"] = [model("mongodb/voyage-4", router.EMBED)]
+        report, _ = plan(top_text=2, data=data)
+        self.assertEqual(report["selected_routes"], 1)
+        self.assertEqual(
+            report["weekly_rankings"][router.CHAT], [first["id"], second["id"]]
+        )
+        self.assertEqual(report["weekly_rankings"][router.EMBED], [])
+        self.assertEqual(report["skipped"], {second["id"]: "unmapped"})
+        report, _ = plan(top_text=3, top_embeddings=10, data=data)
+        self.assertEqual(
+            [(r["model"], r["weekly_rank"]) for r in report["plan"][::2]],
+            [(first["id"], 1), ("mongodb/voyage-4", 1), (extra["id"], 3)],
+        )
+        limit = sum(r["reserved_tokens"] for r in report["plan"][:2])
+        report, _ = plan(top_text=3, top_embeddings=1, data=data, tokens=limit)
+        self.assertEqual(report["selected_routes"], 1)
+        self.assertEqual(report["plan"][0]["model"], first["id"])
+
+    def test_weekly_catalog_is_distinct_and_explicitly_sorted(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "rank.json"
+            path.write_text(json.dumps(snapshot(model())))
+            with self.assertRaisesRegex(ValueError, "weekly rankings"):
+                live.catalog_snapshot(False, path, weekly=True)
+            with patch.object(live, "http_json", return_value={"data": []}) as fetch:
+                live.catalog_snapshot(True, path, weekly=True)
+            self.assertEqual(
+                [call.args[0] for call in fetch.call_args_list],
+                [
+                    f"{router.API}/models?output_modalities={key}&sort=top-weekly"
+                    for key in ("text", "embeddings")
+                ],
+            )
+            self.assertEqual(
+                live.catalog_snapshot(False, path, weekly=True)["sort"], "top-weekly"
+            )
+
+    def test_free_variants_require_their_own_explicit_listing_and_zero_price(self):
+        standard = model()
+        name = standard["id"] + ":free"
+        free = dict(
+            standard,
+            id=name,
+            pricing={"prompt": "0", "completion": "0"},
+            supported_parameters=["max_tokens"],
+        )
+        data = snapshot(standard, free)
+        self.assertIn(name, plan(data=data)[0]["skipped"])
+        ranked = plan(data=data, include_free=True, top_text=2)[0]
+        self.assertEqual(
+            (ranked["selected_routes"], ranked["selected_local_ids"]), (2, 1)
+        )
+        self.assertEqual(ranked["shared_local_ids"], {"gpt-4o": [standard["id"], name]})
+        with self.assertRaisesRegex(ValueError, "not listed"):
+            plan(name, data=snapshot(standard))
+        report, routes = plan(name, suite="full", data=data)
+        self.assertEqual(report["selected_local_ids"], 1)
+        self.assertEqual(report["shared_local_ids"], {})
+        self.assertEqual(report["selected_routes"], 1)
+        self.assertEqual(routes[name].local, "gpt-4o")
+        self.assertEqual(routes[name].body({})["model"], name)
+        self.assertFalse(routes[name].tools)
+        self.assertFalse(Decimal(report["totals"]["reserved_usd"]))
+        self.assertGreater(report["totals"]["reserved_tokens"], 0)
+        for rate in ("prompt", "completion", "request", "internal_reasoning"):
+            free["pricing"] = {"prompt": "0", "completion": "0", rate: "0.000001"}
+            with self.assertRaisesRegex(ValueError, "nonzero price"):
+                plan(name, data=data)
+        free["pricing"] = {"prompt": "0", "completion": "0"}
+        free["context_length"] = 2
+        with self.assertRaisesRegex(ValueError, "context is too small"):
+            plan(name, data=data)
+        for variant in ("openai/gpt-4o:free:free", "openai/gpt-4o:batch"):
+            with self.assertRaisesRegex(ValueError, "variant"):
+                plan(variant, data=snapshot(dict(free, id=variant)))
+
+    def test_reviewed_gateway_names_and_drift(self):
+        catalog = {
+            m["id"] for m in json.loads((live.ROOT / "data/models.json").read_bytes())
+        }
+        seen = set()
+        fields = {"checkpoint": "hugging_face_id", "canonical": "canonical_slug"}
+        for kind, rows in router.NAMES.items():
+            for name, local in rows.items():
+                with self.subTest(model=name):
+                    self.assertNotIn(name, seen)
+                    seen.add(name)
+                    self.assertIn(local, catalog)
+                    row = model(name)
+                    if kind in fields:
+                        key = fields[kind]
+                        row[key] = local
+                        if kind == "canonical":
+                            row[key] = (
+                                "qwen/qwen3.8-max-20260902"
+                                if name == "qwen/qwen3.8-max-0902"
+                                else f"{name.split('/')[0]}/{local.split('/')[-1].lower()}"
+                            )
+                        changed = dict(row, **{key: "other/release"})
+                        result, skips = router.discover(
+                            snapshot(changed), catalog, lookup
+                        )
+                        self.assertFalse(result)
+                        self.assertIn("changed", skips[name])
+                    self.assertEqual(router.match(row, catalog, lookup), (local, kind))
+
+    def test_mistral_embed_2312_uses_the_reviewed_mistral_alias(self):
+        remote = "mistralai/mistral-embed-2312"
+        data = snapshot()
+        data[router.EMBED]["data"] = [model(remote, router.EMBED)]
+        report, routes = plan(data=data)
+        self.assertEqual(routes[remote].local, "mistral-embed")
+        self.assertEqual(report["plan"][0]["match"], "alias")
+        served = "mistral-embed-2312"
+        matches = router.served_matches
+        self.assertTrue(matches(remote, remote, router.EMBED, served, "Mistral"))
+        self.assertFalse(matches(remote, remote, router.EMBED, served, "Other"))
+        self.assertFalse(matches(remote, remote, router.CHAT, served, "Mistral"))
+
+    def test_only_reviewed_perplexity_text_embeddings_bypass_the_search_filter(self):
+        data = snapshot(model("perplexity/sonar"))
+        expected = {
+            "cohere/embed-english-v3.0": "CohereLabs/Cohere-embed-english-v3.0",
+            "cohere/embed-multilingual-v3.0": "CohereLabs/Cohere-embed-multilingual-v3.0",
+            "perplexity/pplx-embed-v1-0.6b": "perplexity-ai/pplx-embed-v1-0.6b",
+            "perplexity/pplx-embed-v1-4b": "perplexity-ai/pplx-embed-v1-4b",
+        }
+        context = "perplexity/pplx-embed-v2-context-9b"
+        data[router.EMBED]["data"] = [
+            model(remote, router.EMBED) for remote in [*expected, context]
+        ]
+        report, _ = plan(data=data)
+        self.assertEqual(
+            {r["model"]: r["local_model"] for r in report["plan"]}, expected
+        )
+        self.assertEqual(set(report["skipped"]), {"perplexity/sonar", context})
+
+    def test_embedding_probes_are_single_unframed_inputs(self):
+        data = snapshot()
+        record = model("mongodb/voyage-4", router.EMBED)
+        data[router.EMBED]["data"] = [record]
+        report, routes = plan(suite="full", data=data)
+        self.assertEqual(len(report["plan"]), 2)
+        route = routes[record["id"]]
+        for row in report["plan"]:
+            self.assertEqual(row["method"], "embedding")
+            body = route.body(
+                live.payload(
+                    "openrouter",
+                    route.remote,
+                    live.PROBES[row["probe"]],
+                    route.endpoint,
+                )
+            )
+            self.assertEqual(
+                set(body), {"model", "input", "provider", "encoding_format"}
+            )
+            self.assertEqual(body["encoding_format"], "float")
+            self.assertFalse(body["provider"]["allow_fallbacks"])
+            self.assertEqual(body["provider"]["max_price"]["prompt"], 2.5)
+        record["context_length"] = 2
+        with self.assertRaisesRegex(ValueError, "context"):
+            plan(record["id"], data=data)
+
+
+class LiveReceipts(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.out = Path(folder.name) / "run.json"
+        auth = patch.object(live, "_require_api_key", return_value="example-secret")
+        self.addCleanup(auth.stop)
+        auth.start()
+        self.enterContext(
+            patch.dict("sys.modules", {"tocolo": SimpleNamespace(model_info=lookup)})
+        )
+        self.report, self.routes = plan()
+
+    def run_with(self, *responses):
+        with patch.object(
+            live, "http_json", side_effect=[{"data": GOOD_KEY}, *responses]
+        ):
+            live.execute(self.report, self.routes, self.out)
+        return json.loads(self.out.read_bytes())
+
+    def test_limit_is_checked_before_inference(self):
+        for invalid in (
+            {"limit": 2},
+            {"limit": None},
+            {"limit_reset": "weekly"},
+            {"include_byok_in_limit": False},
+            {"limit_remaining": 0},
+            {"is_management_key": True},
+            {"limit_remaining": None},
+        ):
+            with (
+                self.subTest(invalid=invalid),
+                patch.object(
+                    live, "http_json", return_value={"data": {**GOOD_KEY, **invalid}}
+                ) as get,
+            ):
+                with self.assertRaises(ValueError):
+                    live.execute(self.report, self.routes, self.out)
+                self.assertEqual(get.call_count, 1)
+                self.assertEqual(get.call_args.args, (router.API + "/key",))
+
+    def test_plan_and_replay_reject_removed_or_redirected_local_ids(self):
+        report = self.run_with(usage(), usage())
+        for answer in (ValueError("removed"), {"id": "different"}):
+            with (
+                self.subTest(answer=answer),
+                patch("tocolo.model_info", side_effect=[answer, answer]) as changed,
+            ):
+                with self.assertRaisesRegex(ValueError, "exact local model ID"):
+                    plan(models="openai/gpt-4o=gpt-4o", resolver=changed)
+                with self.assertRaisesRegex(ValueError, "exact local model ID"):
+                    live.replay(report, None, Local)
+
+    def test_replay_and_deltas_use_the_same_upstream(self):
+        report = self.run_with(usage(), usage(26))
+        self.assertNotIn("example-secret", self.out.read_text())
+        self.assertNotIn("keep out", self.out.read_text())
+        self.assertEqual(report["summary"]["requests"]["under"], 1)
+        self.assertEqual(report["summary"]["raw_deltas"]["cases"], 1)
+        self.assertEqual(report["reported_cost_usd"], "0.00006")
+        with patch.object(live, "http_json", side_effect=AssertionError("network")):
+            replay = live.replay(report, None, Local)
+            self.assertEqual(replay["summary"], report["summary"])
+            report["results"][0]["probe_sha256"] = "changed"
+            with self.assertRaisesRegex(ValueError, "probe changed"):
+                live.replay(report, None, Local)
+
+    def test_offline_comparison_separates_hosted_changes_from_local_changes(self):
+        old = self.run_with(usage(12), usage(33))
+        new = json.loads(self.out.read_bytes())
+        new["results"][0]["live_tokens"] = 13
+        new["results"][1]["live_tokens"] = 30
+        with patch.object(live, "http_json", side_effect=AssertionError("network")):
+            report = live.replay(new, None, Local, old)
+        summary = report["hosted_comparison"]
+        self.assertEqual(summary["comparable"], 2)
+        self.assertEqual(summary["changes"], {"higher": 1, "lower": 1})
+        self.assertEqual(summary["excluded"], {})
+        self.assertEqual([r["hosted_input_change"] for r in report["results"]], [1, -3])
+        self.assertEqual(report["absolute_error_change"], {"equal": 2})
+
+    def test_hosted_comparison_never_pools_unknown_or_changed_routes(self):
+        old = self.run_with(usage(), usage(26))
+        new = json.loads(self.out.read_bytes())
+        del new["results"][0]["upstream"]
+        new["results"][1]["upstream"] = "other"
+        report = live.replay(new, None, Local, old)
+        summary = report["hosted_comparison"]
+        self.assertEqual(summary["comparable"], 0)
+        self.assertEqual(
+            summary["excluded"], {"unknown_upstream": 1, "different_route": 1}
+        )
+        for row in report["results"]:
+            self.assertNotIn("hosted_input_change", row)
+        old["results"][0]["probe_sha256"] = "edited"
+        with self.assertRaisesRegex(ValueError, "probe changed"):
+            live.replay(new, None, Local, old)
+        with self.assertRaisesRegex(ValueError, "same provider"):
+            live.replay(new, None, Local, dict(old, provider="gemini"))
+
+    def test_hosted_comparison_skips_a_moving_catalog_alias(self):
+        old = self.run_with(usage(), usage(26))
+        current = json.loads(self.out.read_bytes())
+        for row in current["plan"] + current["results"]:
+            row["canonical"] = "openai/gpt-4o-20250101"
+        current["plan_sha256"] = live.plan_digest(current)
+        summary = live.replay(current, None, Local, old)["hosted_comparison"]
+        self.assertEqual(summary["comparable"], 0)
+        self.assertEqual(summary["excluded"], {"different_route": 2})
+
+    def test_blank_upstream_labels_cannot_anchor_deltas_or_hosted_changes(self):
+        report = self.run_with(usage(provider=" "), usage(26, provider=" "))
+        self.assertEqual(report["summary"]["raw_deltas"]["cases"], 0)
+        for row in report["results"]:
+            self.assertNotIn("upstream", row)
+            row["upstream"] = " "  # Legacy receipt.
+        replay = live.replay(report, None, Local, report)
+        self.assertEqual(replay["summary"]["raw_deltas"]["cases"], 0)
+        self.assertEqual(
+            replay["hosted_comparison"]["excluded"], {"unknown_upstream": 2}
+        )
+
+    def test_hosted_comparison_accounts_for_failed_or_missing_probes(self):
+        full = self.run_with(usage(), usage(26))
+        early = dict(
+            full, status="stopped", results=[dict(full["results"][0], error=400)]
+        )
+        forward = live.replay(full, None, Local, early)["hosted_comparison"]
+        backward = live.replay(early, None, Local, full)["hosted_comparison"]
+        self.assertEqual(forward["excluded"], {"failed": 1, "new": 1})
+        self.assertEqual(backward["baseline_only"], 1)
+        self.assertEqual(backward["comparable"], 0)
+
+    def test_reviewed_plan_binds_requests_and_both_budgets(self):
+        original = self.report
+        live.write(self.out, original)
+        # Refreshing a catalog without a change to the requested rows is fine.
+        fresh, _ = plan()
+        fresh["catalog_fetched_at"] = "later"
+        live.match_plan(self.out, fresh)
+        changed = model()
+        changed["pricing"]["prompt"] = "0.000003"
+        for kw in (
+            {"budget": "0.9"},
+            {"tokens": 9000},
+            {"suite": "full"},
+            {"data": snapshot(changed)},
+        ):
+            with (
+                self.subTest(kw=kw),
+                self.assertRaisesRegex(ValueError, "plan changed"),
+            ):
+                live.match_plan(self.out, plan(**kw)[0])
+        with (
+            patch.object(router.Route, "body", return_value={"new": "gateway-default"}),
+            self.assertRaisesRegex(ValueError, "plan changed"),
+        ):
+            live.match_plan(self.out, plan()[0])
+        original["plan"][0]["local_tokens"] += 1
+        live.write(self.out, original)
+        with self.assertRaisesRegex(ValueError, "plan changed"):
+            live.match_plan(self.out, fresh)
+
+    def test_existing_receipt_or_journal_is_never_replaced_by_execution(self):
+        for path in (self.out.with_name(self.out.name + ".pending"), self.out):
+            path.write_text("original")
+            with (
+                patch.object(
+                    live, "http_json", side_effect=AssertionError("no network")
+                ),
+                self.assertRaisesRegex(ValueError, "new output path"),
+            ):
+                live.execute(self.report, self.routes, self.out)
+            self.assertEqual(path.read_text(), "original")
+            path.unlink()
+
+    def test_plans_and_replays_preserve_receipts_and_interrupted_journals(self):
+        self.run_with(usage(), usage())
+        journal = self.out.with_name(self.out.name + ".pending")
+        for path in (self.out, journal, live.LIVE / "openrouter.json"):
+            for kind in ("plan", "replay", "live"):
+                with self.subTest(path=path, kind=kind), self.assertRaises(ValueError):
+                    live.check_output(path, kind)
+        plan_path = self.out.with_name("plan.json")
+        live.write(plan_path, plan()[0])
+        live.check_output(plan_path, "plan")
+        with self.assertRaises(ValueError):
+            live.check_output(plan_path, "live")
+
+    def test_replay_separates_improved_and_worsened_observations(self):
+        report = self.run_with(usage(), usage(26))
+        with patch.object(
+            Local,
+            "chat_detailed",
+            return_value={"total": 22, "quality": "estimate", "method": "new"},
+        ):
+            replay = live.replay(report, None, Local)
+        self.assertEqual(replay["absolute_error_change"], {"better": 1, "worse": 1})
+        self.assertEqual(replay["summary"]["by_endpoint"][router.CHAT]["max_under"], 4)
+
+    def test_provider_changed(self):
+        report = self.run_with(usage(), usage(provider="different"))
+        self.assertEqual(report["summary"]["raw_deltas"]["cases"], 0)
+
+    def test_stop_on_unknown_or_excess_charge(self):
+        for bad in (
+            usage(cost=None),
+            usage(cost="1.5"),
+            usage(1024),
+            usage(0),
+            usage(True),
+            {**usage(), "model": "other"},
+            {"error": "private"},
+            live.FailedRequest(429),
+            live.FailedRequest("timeout"),
+        ):
+            with self.subTest(response=bad):
+                self.report, self.routes = plan()
+                with self.assertRaises(live.FailedRequest):
+                    self.run_with(bad)
+                report = json.loads(self.out.read_bytes())
+                self.assertEqual(report["status"], "stopped")
+                self.assertEqual(len(report["results"]), 1)
+                self.assertNotIn("private", self.out.read_text())
+                self.out.unlink()
+
+    def test_charged_but_unscorable_result_preserves_cost_and_stops(self):
+        mismatch = dict(usage(cost="0.00004"), model="unexpected/model")
+        with self.assertRaisesRegex(live.FailedRequest, "unverified served model"):
+            self.run_with(usage(), mismatch)
+        report = live.read_receipt(self.out)
+        self.assertEqual(report["status"], "stopped")
+        self.assertEqual(report["summary"]["requests"]["cases"], 1)
+        self.assertEqual(report["reported_cost_usd"], "0.00007")
+        self.assertEqual(report["missing_cost_receipts"], 0)
+        self.assertNotIn("live_tokens", report["results"][1])
+        self.assertNotIn("keep out", self.out.read_text())
+        self.assertEqual(live.replay(report, None, Local)["summary"], report["summary"])
+
+    def test_provider_errors_preserve_only_the_reported_cost(self):
+        for response in (
+            {"error": "private", "usage": {"cost": "0.00004"}},
+            {"usage": {"cost": "0.00004", "is_byok": True}},
+        ):
+            with self.subTest(response=response):
+                self.report, self.routes = plan()
+                with self.assertRaisesRegex(live.FailedRequest, "provider error"):
+                    self.run_with(response)
+                report = live.read_receipt(self.out)
+                self.assertEqual(report["reported_cost_usd"], "0.00004")
+                self.assertEqual(report["missing_cost_receipts"], 0)
+                self.assertEqual(report["summary"]["requests"]["cases"], 0)
+                self.assertNotIn("private", self.out.read_text())
+                self.out.unlink()
+
+    def test_rejected_requests_are_visible_and_never_scored_as_zero(self):
+        report = self.run_with(live.FailedRequest(400), usage())
+        self.assertEqual(report["status"], "partial")
+        self.assertEqual(report["summary"]["failed"], 1)
+        self.assertEqual(report["summary"]["requests"]["cases"], 1)
+        self.assertEqual(report["missing_cost_receipts"], 1)
+
+    def test_network_failures_do_not_echo_headers_or_bodies(self):
+        self.assertIsNone(live.NoRedirect().redirect_request("request"))
+        with patch("urllib.request.build_opener") as opener:
+            opener.return_value.open.side_effect = urllib.error.HTTPError(
+                "https://example.invalid", 403, "secret", {}, BytesIO(b"private")
+            )
+            with self.assertRaises(live.FailedRequest) as exc:
+                live.http_json(
+                    "https://example.invalid", {}, {"Authorization": "secret"}
+                )
+            self.assertEqual(str(exc.exception), "request failed (403)")
+            self.assertEqual(opener.return_value.open.call_count, 1)
+        with self.assertRaisesRegex(ValueError, "HTTPS"):
+            live.http_json("http://example.invalid")
+
+    def test_count_only_protocols(self):
+        for name, field in (("anthropic", "input_tokens"), ("gemini", "totalTokens")):
+            route = router.Route(
+                "model", "model", "count", "direct", True, (0, 0, 0), "model"
+            )
+            with patch.object(live, "http_json", return_value={field: 10}) as post:
+                result = live.call(
+                    name, route, live.PROBES["single_tool_schema"], "secret"
+                )
+            self.assertEqual(result["live_tokens"], 10)
+            self.assertIn("count", post.call_args.args[0])
+            wire = post.call_args.args[1]
+            if name == "gemini":
+                self.assertEqual(set(wire), {"generateContentRequest"})
+                wire = wire["generateContentRequest"]
+                self.assertEqual(wire["model"], "models/model")
+            self.assertIn("tools", wire)
+
+    def test_reject_unscorable_responses(self):
+        good = usage()
+        for response in (
+            {**good, "choices": []},
+            {**good, "choices": [{"finish_reason": "content_filter"}]},
+            {**good, "choices": [None]},
+            {**good, "usage": {**good["usage"], "total_tokens": 12}},
+            {**good, "usage": {**good["usage"], "is_byok": True}},
+        ):
+            with self.assertRaises(live.FailedRequest):
+                router.observation(response, good["model"], "dated", router.CHAT)
+        embedding = {"model": "e", "usage": {"prompt_tokens": 7, "total_tokens": 7}}
+        for data in (
+            [],
+            [{"index": 0, "embedding": []}],
+            [{"index": True, "embedding": [0.5]}],
+        ):
+            with self.assertRaises(live.FailedRequest):
+                router.observation(dict(embedding, data=data), "e", "e", router.EMBED)
+        data = [{"index": 0, "embedding": [0.5]}]
+        self.assertEqual(
+            router.observation(dict(embedding, data=data), "e", "e", router.EMBED),
+            {"live_tokens": 7, "served": "e"},
+        )
+
+    def test_embedding_vendor_names_are_scoped_to_route_and_upstream(self):
+        for model_id, upstream, served in (
+            ("openai/text-embedding-3-small", "OpenAI", "text-embedding-3-small"),
+            ("baai/bge-m3", "DeepInfra", "BAAI/bge-m3"),
+            ("perplexity/pplx-embed-v1-4b", "Perplexity", "pplx-embed-v1-4b"),
+        ):
+            data = snapshot()
+            data[router.EMBED]["data"] = [model(model_id, router.EMBED)]
+            local = router.ALIASES.get(model_id, served)
+            report, _ = plan(models=f"{model_id}={local}", data=data)
+            response = {
+                "model": served,
+                "provider": upstream,
+                "usage": {"prompt_tokens": 7, "total_tokens": 7, "cost": 0},
+                "data": [{"index": 0, "embedding": [0.5]}],
+            }
+            observed = router.observation(response, model_id, model_id, router.EMBED)
+            self.assertEqual(observed["served"], served)
+            report["results"] = [dict(row, **observed) for row in report["plan"]]
+            report["status"] = "complete"
+            self.assertEqual(live.replay(report, None, Local)["summary"]["failed"], 0)
+            report["results"][0]["upstream"] = "other"
+            with self.assertRaisesRegex(ValueError, "served model"):
+                live.replay(report, None, Local)
+            for change in ({"provider": "other"}, {"model": served + "-v3"}):
+                with self.assertRaisesRegex(live.FailedRequest, "served model"):
+                    router.observation(
+                        dict(response, **change), model_id, model_id, router.EMBED
+                    )
+            self.assertFalse(
+                router.served_matches(model_id, model_id, router.CHAT, served, upstream)
+            )
+
+    def test_replay_preserves_rejections_and_rejects_inconsistent_records(self):
+        original = self.run_with(live.FailedRequest(400), usage())
+        original["results"][1]["raw_delta_error"] = 50
+        result = live.replay(original, None, Local)
+        self.assertEqual(result["summary"]["failed"], 1)
+        self.assertNotIn("raw_delta_error", result["results"][1])
+        for field, value in (
+            ("live_tokens", True),
+            ("served", "other"),
+            ("model", "other"),
+            ("endpoint", "embeddings"),
+        ):
+            changed = json.loads(self.out.read_bytes())
+            changed["results"][1][field] = value
+            with self.assertRaises((live.FailedRequest, ValueError)):
+                live.replay(changed, None, Local)
+        original["results"][1] = original["results"][0]
+        with self.assertRaisesRegex(ValueError, "duplicate"):
+            live.replay(original, None, Local)
+
+    def test_replay_checks_plan_coverage_and_successful_usage(self):
+        truncated = self.run_with(usage(), usage())
+        for field in ("plan", "results"):
+            truncated[field].pop()
+        with self.assertRaisesRegex(ValueError, "changed probe plan"):
+            live.replay(truncated, None, Local)
+        for change in (
+            {"live_tokens": 0},
+            {"live_tokens": 100000},
+            {"completion_tokens": 2},
+            {"cost_usd": "5"},
+            {"cost_usd": None},
+        ):
+            report = json.loads(self.out.read_bytes())
+            report["results"][0].update(change)
+            with (
+                self.subTest(change=change),
+                self.assertRaises((live.FailedRequest, ValueError)),
+            ):
+                live.replay(report, None, Local)
+        del report["results"][0]["cost_usd"]
+        with self.assertRaisesRegex(live.FailedRequest, "incomplete chat"):
+            live.replay(report, None, Local)
+
+    def test_replay_matches_provider_input_without_consulting_current_prices(self):
+        original = self.run_with(usage(), usage())
+        with patch.object(live, "wire_body", side_effect=AssertionError("live prices")):
+            self.assertEqual(
+                live.replay(original, None, Local)["summary"], original["summary"]
+            )
+        with (
+            patch.object(live, "payload", return_value={"messages": []}),
+            self.assertRaisesRegex(ValueError, "probe changed"),
+        ):
+            live.replay(original, None, Local)
+
+    def test_provider_resource_names(self):
+        for provider, prefix, name in (
+            ("gemini", "models/", "gemini-2.5-pro"),
+            ("anthropic", "anthropic/", "claude-sonnet-4-6"),
+        ):
+            info = {
+                "provider": "google" if provider == "gemini" else provider,
+                "id": name,
+                "task": "generation",
+            }
+            (route,) = live.direct_routes(
+                provider, {prefix + name: ""}, {name: info}.__getitem__
+            )
+            self.assertEqual(route.remote, name)
+
+    def test_direct_snapshot_is_never_silently_replaced(self):
+        info = {"provider": "google", "id": "gemini-2.5-pro", "task": "generation"}
+        with self.assertRaisesRegex(ValueError, "canonical"):
+            list(
+                live.direct_routes(
+                    "gemini", {"gemini-2.5-pro-20990101": ""}, lambda k: info
+                )
+            )
+        (route,) = live.direct_routes(
+            "gemini", {"gemini-2.5-pro-20990101": "gemini-2.5-pro"}, lambda k: info
+        )
+        self.assertEqual(route.match, "explicit")
+
+    def test_canonical_mappings_require_a_provider_and_version_match(self):
+        row = {**model("openai/example"), "canonical_slug": "openai/gpt-4o"}
+        self.assertEqual(plan(data=snapshot(row))[0]["plan"][0]["match"], "canonical")
+        row["id"] = "other/example"
+        with self.assertRaisesRegex(ValueError, "unmapped"):
+            plan(models=row["id"], data=snapshot(row))
+
+    def test_interrupted_journal_recovery_never_retries(self):
+        self.report["status"] = "running"
+        live.write(self.out, self.report)
+        row = dict(
+            self.report["plan"][0],
+            live_tokens=14,
+            served="openai/gpt-4o",
+            completion_tokens=0,
+            cost_usd="0",
+        )
+        journal = self.out.with_name(self.out.name + ".pending")
+        journal.write_text(json.dumps(row) + "\n" + '{"incomplete"')
+        receipt = live.read_receipt(self.out)
+        with patch.object(live, "http_json", side_effect=AssertionError("no retry")):
+            report = live.replay(receipt, None, Local)
+        self.assertEqual(report["unattempted"], 1)
+        self.assertEqual(report["summary"]["requests"]["cases"], 1)
+
+    def test_pending_call_is_never_counted_as_unattempted(self):
+        observed = []
+
+        def respond(*args, **kwargs):
+            if args[0].endswith("/key"):
+                return {"data": GOOD_KEY}
+            # Simulate reading the on-disk state before a response arrives.
+            receipt = live.read_receipt(self.out)
+            observed.append(live.replay(receipt, None, Local))
+            return usage()
+
+        with patch.object(live, "http_json", side_effect=respond):
+            live.execute(self.report, self.routes, self.out)
+        for index, replay in enumerate(observed):
+            self.assertEqual(replay["unattempted"], 1 - index)
+            self.assertEqual(replay["summary"]["requests"]["cases"], index)
+            self.assertEqual(replay["summary"]["failed"], 1)
+            self.assertEqual(replay["results"][-1]["error"], "interrupted")
+
+    def test_corrupt_journal_cannot_mark_a_different_call_pending(self):
+        live.write(self.out, dict(self.report, status="running"))
+        journal = self.out.with_name(self.out.name + ".pending")
+        mark = '{"pending":0}\n'
+        for bad in ('{"pending":1}\n', '{"pending":false}\n', mark * 2):
+            journal.write_text(bad)
+            with self.assertRaisesRegex(ValueError, "invalid pending"):
+                live.read_receipt(self.out)
+
+    def test_interrupted_execution_preserves_prior_rows(self):
+        with self.assertRaises(KeyboardInterrupt):
+            self.run_with(usage(), KeyboardInterrupt())
+        receipt = live.read_receipt(self.out)
+        self.assertEqual(receipt["status"], "stopped")
+        self.assertEqual(receipt["summary"]["failed"], 1)
+        self.assertEqual(receipt["summary"]["requests"]["cases"], 1)
+
+    def test_unknown_pricing_shape_is_unavailable(self):
+        for bad in ([], None, {"overrides": ["bad"]}, {"overrides": 12}):
+            with self.assertRaises(ValueError):
+                router.rates(bad)

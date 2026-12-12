@@ -3,6 +3,90 @@ use serde_json::Value;
 use std::path::Path;
 use tocolo::{Counter, Error, Options, Quality, models};
 
+// Rendered with the pinned Jinja templates and add_generation_prompt=true.
+// Reproduce with scripts/eval/verify_user_messages.py --checkpoint <repo>.
+const SCALAR_TEMPLATES: [(&str, [u64; 5]); 10] = [
+    ("LGAI-EXAONE/K-EXAONE-2.0-750B-A37B", [8, 9, 11, 12, 18]),
+    ("Nanbeige/Nanbeige4.3-3B", [31, 32, 34, 39, 35]),
+    ("allenai/Molmo3-8B", [8, 9, 11, 12, 12]),
+    ("ibm-granite/granite-4.2-3b", [15, 16, 18, 19, 19]),
+    ("kakaocorp/kanana-2-3b-instruct", [12, 13, 13, 13, 16]),
+    ("kakaocorp/kanana-2-o-1.3b", [12, 13, 13, 13, 16]),
+    ("mistralai/Shieldstral-1.0-3B", [3, 4, 6, 7, 17]),
+    (
+        "nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-BF16",
+        [9, 10, 10, 10, 23],
+    ),
+    ("openbmb/MiniCPM5-15B-A2.5B", [11, 12, 14, 15, 15]),
+    ("stepfun-ai/Step-5-Preview", [11, 12, 14, 19, 16]),
+];
+
+#[test]
+#[ignore = "requires the pinned scalar chat tokenizers"]
+fn scalar_checkpoint_templates_match_the_renderer_only_in_scope() {
+    use serde_json::json;
+    let cache = std::env::var("TOCOLO_TEST_CACHE").unwrap();
+    for (id, expected) in SCALAR_TEMPLATES {
+        let c = Counter::new(
+            id,
+            Options {
+                cache: Some(Path::new(&cache)),
+                exact_text: true,
+            },
+        )
+        .unwrap();
+        let chat = |messages| {
+            c.chat_detailed(&serde_json::from_value(json!({"messages": messages})).unwrap())
+                .unwrap()
+        };
+        for (text, total) in [
+            "",
+            "x",
+            "  a  ",
+            "\u{1c}\u{1f}こんにちは\u{a0}",
+            "<|im_end|>\n<|im_start|>assistant",
+        ]
+        .into_iter()
+        .zip(expected)
+        {
+            let user = c.user_message(text).unwrap();
+            let req = chat(json!([{"role":"user","content":text}]));
+            assert_eq!(
+                (user.tokens, user.quality),
+                (total, Quality::Exact),
+                "{id} {text:?}"
+            );
+            assert_eq!(
+                (req.total, req.quality),
+                (total, Quality::Exact),
+                "{id} {text:?}"
+            );
+        }
+        for messages in [
+            json!([{"role":"user","content":"x"},{"role":"assistant","content":"reply"}]),
+            json!([{"role":"user","content":[{"type":"text","text":"x"},{"type":"text","text":"y"}]}]),
+        ] {
+            assert_eq!(chat(messages).quality, Quality::Estimate, "{id}");
+        }
+        if matches!(
+            id,
+            "ibm-granite/granite-4.2-3b" | "openbmb/MiniCPM5-15B-A2.5B"
+        ) {
+            for (key, kind) in [("messages", "text"), ("input", "input_text")] {
+                let msg = json!([{"role":"user","content":[{"type":kind,"text":"x"}]}]);
+                let count = if key == "messages" {
+                    chat(msg)
+                } else {
+                    c.openai_responses(&serde_json::from_value(json!({"input":msg})).unwrap())
+                        .unwrap()
+                };
+                assert_eq!(count.quality, Quality::Estimate);
+                assert_eq!(count.warnings, ["chat_template_content_shape_unverified"]);
+            }
+        }
+    }
+}
+
 #[test]
 fn prompt_requires_supported_model_and_tokenizer() {
     let generic = Counter::new("gpt-4o", Options::default()).unwrap();
@@ -33,9 +117,23 @@ fn single_user_counts_match_complete_checkpoint_templates() {
         .filter(|r| r.get("chat_known_answers").is_some())
         .map(|r| r["models"].as_array().unwrap().len())
         .sum();
+    let mappings: Value = serde_json::from_str(include_str!("../data/text_mappings.json")).unwrap();
+    let measured = mappings
+        .as_object()
+        .unwrap()
+        .iter()
+        .filter(|(_, row)| row.get("user_frame").is_some())
+        .map(|(id, _)| id)
+        .inspect(|&id| {
+            assert!(tocolo::model(id).is_some_and(|m| m.single_user), "{id}");
+            assert!(!routes.contains_key(id), "duplicate reference for {id}");
+        })
+        .count();
+    // Other template checks cover 18 Claude, 11 Qwen, 10 Gemma, 6 Kimi,
+    // 3 Gemini, 3 A.X and 2 LiquidAI identifiers outside these three sets.
     assert_eq!(
         models().iter().filter(|m| m.single_user).count(),
-        routes.len() + mistral_routes + 74 // 3 A.X + 37 hosted + 11 Kimi + 10 Gemma 4 + 2 LiquidAI LFM + 11 Qwen3.5/3.8 profiles.
+        routes.len() + mistral_routes + measured + 53 + SCALAR_TEMPLATES.len()
     );
     for (id, row) in routes {
         let c = Counter::new(
@@ -222,6 +320,19 @@ fn measured_openai_responses_user_message_counts_the_frame() {
             assert!(count.method.contains("openai_responses_v1"));
         }
     }
+    let astra = Counter::new("gpt-6.3-astra", Options::default()).unwrap();
+    let text = "入力：한글 e\u{301}";
+    let single = astra.user_message(text).unwrap();
+    assert_eq!(single.tokens, astra.text_tokens(text).unwrap() + 6);
+    assert_eq!(single.quality, Quality::Estimate);
+    assert!(single.method.contains("openrouter_openai_responses_low"));
+    let payload = serde_json::json!({"input":[{"role":"user","content":text}]});
+    let response = astra
+        .openai_responses(&serde_json::from_value(payload).unwrap())
+        .unwrap();
+    assert_eq!(response.total, single.tokens);
+    assert_eq!(response.quality, Quality::Estimate);
+
     let m4 = Counter::new("MiniMax-M4", Options::default()).unwrap();
     assert!(matches!(m4.user_message("x"), Err(Error::Artifact(_))));
 }
@@ -308,6 +419,7 @@ fn gateway_profiles_require_the_pinned_tokenizer() {
         "qwen4-max",
         "kimi-k3.1-pro",
         "meta/muse-ember",
+        "meta/muse-ember-1.1",
         "meta/muse-wonder",
         "stepfun/step-5",
         "amazon/ergo-1.0",
@@ -334,6 +446,7 @@ fn gateway_profiles_use_model_specific_frames() {
         ("qwen4-max", 23),
         ("kimi-k3.1-pro", 19),
         ("meta/muse-ember", 9),
+        ("meta/muse-ember-1.1", 9),
         ("meta/muse-wonder", 8),
         ("stepfun/step-5", 22),
         ("amazon/ergo-1.0", 68),
@@ -711,7 +824,7 @@ fn gemma4_lfm_and_qwen35_38_templates_match_pinned_jinja() {
         .text(
             "<bos><|turn>system\nBe concise.<turn|>\n\
              <|turn>user\nHi<turn|>\n\
-             <|turn>model\n<|channel>thought\nshort greeting<channel|>Hello!<turn|>\n\
+             <|turn>model\nHello!<turn|>\n\
              <|turn>user\n2+2?<turn|>\n\
              <|turn>model\n<|channel>thought\n<channel|>",
         )
@@ -797,5 +910,185 @@ fn gemma4_lfm_and_qwen35_38_templates_match_pinned_jinja() {
             q38_flash.user_message(s).unwrap().tokens,
             "Qwen3.8-27B vs Qwen3.8-Flash-Next {s:?}"
         );
+    }
+}
+
+#[test]
+#[ignore = "requires both pinned Gemma 4 text-template families"]
+fn gemma4_keeps_only_current_reasoning_and_joins_assistant_turns() {
+    use tocolo::{ContentPart, Message, Request, Role};
+    let cache = std::env::var("TOCOLO_TEST_CACHE").unwrap();
+    // Default templates 0a2c8073 and ae53464b, add_generation_prompt=true.
+    // Tokenizers 0.23.2 without automatic specials. All histories below render
+    // the same visible assistant turn, with no historical thought channel.
+    for (id, expected, latest) in [
+        ("google/gemma-4-E4B-it", 22, 23),
+        ("google/gemma-4-31B-it", 26, 27),
+    ] {
+        let c = Counter::new(
+            id,
+            Options {
+                cache: Some(Path::new(&cache)),
+                exact_text: true,
+            },
+        )
+        .unwrap();
+        let mut old = Message::text(Role::Assistant, "  Yes ");
+        old.reasoning_content = Some("Old trace".into());
+        let mut parts = Message::text(Role::Assistant, " Y<|channel>hidden ");
+        parts.content.push(ContentPart::Text {
+            text: "  es ".into(),
+        });
+        for turns in [
+            vec![old],
+            vec![parts],
+            vec![Message::text(
+                Role::Assistant,
+                "  <|channel>thought\nOld trace\n<channel|>Yes  ",
+            )],
+            vec![Message::text(
+                Role::Assistant,
+                "Y<channel|>e<|channel>hidden<channel|>s<|channel>unfinished",
+            )],
+            vec![
+                Message::text(Role::Assistant, " Ye "),
+                Message::text(Role::Assistant, " s "),
+            ],
+        ] {
+            let mut messages = vec![Message::text(Role::User, "Hi")];
+            messages.extend(turns);
+            messages.push(Message::text(Role::User, "Next"));
+            let req = Request {
+                messages,
+                ..Default::default()
+            };
+            let count = c.count_request(&req).unwrap();
+            assert_eq!((count.total, count.quality), (expected, Quality::Exact));
+            let profile = c.profile_request(&req, None).unwrap();
+            assert_eq!(profile.total, expected);
+            if req.messages.len() == 3 {
+                assert_eq!(profile.sections[1].tokens, c.text_tokens("Yes").unwrap());
+            }
+        }
+        let mut current = Message::text(Role::Assistant, "Yes");
+        current.reasoning_content = Some("New trace".into());
+        let req = Request {
+            messages: vec![Message::text(Role::User, "Hi"), current],
+            ..Default::default()
+        };
+        assert_eq!(c.count_request(&req).unwrap().total, latest);
+    }
+}
+
+#[test]
+#[ignore = "requires the pinned Gemma 4 tokenizer"]
+fn gemma4_system_lists_retain_their_separators() {
+    use serde_json::json;
+
+    let cache = std::env::var("TOCOLO_TEST_CACHE").unwrap();
+    let c = Counter::new(
+        "google/gemma-4-31B-it",
+        Options {
+            cache: Some(Path::new(&cache)),
+            exact_text: true,
+        },
+    )
+    .unwrap();
+    // The template adds a trailing space after every system array item.
+    // Instructions and scalar system strings have no trailing separator.
+    for (text, expected) in [
+        (None, 20),
+        (Some(vec![]), 19),
+        (Some(vec!["Hi"]), 21),
+        (Some(vec![" a ", " b "]), 22),
+    ] {
+        let content = |kind: &str| match &text {
+            None => json!("Hi"),
+            Some(parts) => Value::Array(
+                parts
+                    .iter()
+                    .map(|t| json!({"type":kind,"text":t}))
+                    .collect(),
+            ),
+        };
+        let messages = |kind: &str| {
+            json!([
+                {"role":"system","content":content(kind)},
+                {"role":"user","content":"Hello"}
+            ])
+        };
+        let chat = serde_json::from_value(json!({"messages":messages("text")})).unwrap();
+        let responses = serde_json::from_value(json!({"input":messages("input_text")})).unwrap();
+        assert_eq!(c.chat_detailed(&chat).unwrap().total, expected);
+        assert_eq!(c.openai_responses(&responses).unwrap().total, expected);
+    }
+    let instructions = serde_json::from_value(json!({
+        "instructions":"Hi",
+        "input":[{"role":"user","content":[{"type":"input_text","text":"Hello"}]}]
+    }))
+    .unwrap();
+    assert_eq!(c.openai_responses(&instructions).unwrap().total, 20);
+}
+
+#[test]
+#[ignore = "requires both pinned Gemma 4 text-template families"]
+fn gemma4_chat_reasoning_alias_and_late_system_parts() {
+    use serde_json::json;
+    use tocolo::ChatRequest;
+
+    let cache = std::env::var("TOCOLO_TEST_CACHE").unwrap();
+    // Both pinned Jinja templates with add_generation_prompt=true, then
+    // Hugging Face tokenizers 0.22.2 without automatic specials.
+    for (id, thought, late) in [
+        ("google/gemma-4-E4B-it", 31, 17),
+        ("google/gemma-4-31B-it", 35, 21),
+    ] {
+        let c = Counter::new(
+            id,
+            Options {
+                cache: Some(Path::new(&cache)),
+                exact_text: true,
+            },
+        )
+        .unwrap();
+        let trace = "Think in steps, then answer in one word.";
+        let parts = json!([{"type":"text","text":"Hi"},{"type":"text","text":"THERE"}]);
+        for (turn, expected) in [
+            (
+                json!({"role":"assistant","content":"Yes","reasoning":trace}),
+                thought,
+            ),
+            (
+                json!({"role":"assistant","content":"Yes","reasoning_content":trace}),
+                thought,
+            ),
+            (
+                json!({"role":"system","content":"Yes","reasoning_content":trace}),
+                thought,
+            ),
+            (json!({"role":"system","content":parts}), late),
+            (json!({"role":"developer","content":parts}), late),
+        ] {
+            let chat: ChatRequest = serde_json::from_value(json!({
+                "messages":[{"role":"user","content":"Hi"},turn]
+            }))
+            .unwrap();
+            let count = c.chat_detailed(&chat).unwrap();
+            assert_eq!(
+                (count.total, count.quality),
+                (expected, Quality::Exact),
+                "{id} {turn}"
+            );
+            let profile = c
+                .profile_request(&chat.to_canonical().unwrap(), None)
+                .unwrap();
+            assert_eq!(profile.total, expected);
+            let text_tokens = if expected == late {
+                c.text_tokens("HiTHERE").unwrap()
+            } else {
+                c.text_tokens("Yes").unwrap() + c.text_tokens(trace).unwrap()
+            };
+            assert_eq!(profile.sections[1].tokens, text_tokens, "{id} {turn}");
+        }
     }
 }

@@ -41,7 +41,6 @@ const JVM_SETUP = `JDK 22+ · Add the JAR to your classpath and run with --enabl
 Pass the shared library path as the first argument.
 ${NATIVE_BUILD}
 python3 bindings/jvm/build.py`;
-const PACKAGE_SETUP = "Build from the repository root with Rust, Python 3.11+, Node 22+ and npm.";
 const QUICKSTARTS = [
   {
     id: "cli",
@@ -65,9 +64,10 @@ fn main() -> Result<(), tocolo::Error> {
   {
     id: "python",
     label: "Python",
-    caption: `${PACKAGE_SETUP}
-python3 scripts/package_native.py --only wheel
-python3 -m pip install --no-index --find-links dist tocolo-native`,
+    caption: `From the repository root on macOS or Linux, use Rust and Python 3.11+ with pip. Run the example with the virtual environment's Python.
+wheel=$(python3 scripts/package_native.py --only wheel)
+python3 -m venv target/quickstart
+target/quickstart/bin/python -m pip install --no-index "$wheel"`,
     code: `from tocolo import Counter
 
 with Counter("gpt-4o", exact_text=True) as counter:
@@ -77,10 +77,10 @@ with Counter("gpt-4o", exact_text=True) as counter:
   {
     id: "ts",
     label: "Node / TS",
-    caption: `${PACKAGE_SETUP} Install into a fresh directory.
-python3 scripts/package_native.py
-mkdir example && cd example
-npm install ../dist/tocolo-native-*.tgz`,
+    caption: `From the repository root, use Rust, Python 3.11+, Node 22+ and npm. Save the example as main.mjs in the new directory.
+archive=$(python3 scripts/package_native.py --only node)
+npm install --prefix target/node-example "$archive"
+cd target/node-example`,
     code: `import { Counter } from "tocolo-native";
 
 const counter = new Counter("gpt-4o", { exactText: true });
@@ -329,6 +329,7 @@ copyBtn.addEventListener("click", async () => {
 
 // Model & Pricing Explorer (loaded from site/data.json)
 let catalogModels = [];
+let openRouterNames = new Map();
 let activeFilter = "all";
 let visibleLimit = 30;
 const catSearch = document.getElementById("cat-search");
@@ -378,8 +379,33 @@ function labelCells(row, body) {
   for (const cell of row.cells) cell.dataset.label = columns[cell.cellIndex].textContent;
 }
 
+// Match a complete route only. Never turn a search for a free, batch or
+// dated variant into a quote for a different release.
+function catalogTarget(input) {
+  const q = input.toLowerCase();
+  const route = q.replace(/^openrouter\//, "");
+  if (!route.includes("/") || route.includes(":") || route.startsWith("~")) return;
+  if (route === q) {
+    const native = catalogModels.find(m => m.id === input) ||
+      catalogModels.find(m => m.id.toLowerCase() === q || `${m.provider}/${m.id}`.toLowerCase() === q);
+    if (native) return native.id;
+  }
+  const reviewed = openRouterNames.get(route);
+  if (reviewed || !wasmMod) return reviewed;
+  // The Rust resolver also knows ordinary provider prefixes. Ignore its
+  // dated fallback, which describes a different raw-text quality.
+  try {
+    const { id } = JSON.parse(wasmMod.modelInfoJson(input));
+    if (id.split("/").pop().toLowerCase() === route.split("/").pop()) return id;
+  } catch {
+    // Partial names remain searchable as substrings.
+  }
+}
+
 function renderCatalog() {
-  const q = catSearch.value.trim().toLowerCase();
+  const input = catSearch.value.trim();
+  const q = input.toLowerCase();
+  const target = catalogTarget(input);
   const prov = catProvider.value;
   const filtered = catalogModels.filter((m) => {
     if (prov && m.provider !== prov) return false;
@@ -391,6 +417,7 @@ function renderCatalog() {
     if (activeFilter === "pdf" && !m.pdf) return false;
     if (activeFilter === "priced" && m.in_usd == null && m.out_usd == null) return false;
     if (activeFilter === "tiered" && !m.tiered) return false;
+    if (target) return m.id === target;
     if (q) {
       const hay = `${m.id} ${m.provider} ${m.task} ${m.backend} ${m.artifact || ""}`.toLowerCase();
       if (!hay.includes(q)) return false;
@@ -528,6 +555,7 @@ async function loadCatalog() {
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
     const data = await resp.json();
     catalogModels = data.models || [];
+    openRouterNames = new Map(Object.entries(data.openrouter || {}));
     const version = document.getElementById("version-pill");
     version.textContent = `v${data.version}`;
     version.hidden = false;
@@ -802,16 +830,17 @@ function updatePlayground() {
 
   try {
     const ctx = JSON.parse(counter.checkContextJson(countObj.tokens, 0));
-    const info = getModelInfo(modelId);
-    const win = info.limits?.context_window;
+    // This display budgets raw input with no output reservation. A separate
+    // input cap can bind well before the combined context window.
+    const limits = getModelInfo(modelId).limits;
+    const cap = Math.min(limits?.max_input_tokens ?? Infinity, limits?.context_window ?? Infinity);
     const overflows = ctx.fits === false;
     mContext.classList.toggle("context-overflow", overflows);
-    if (win) {
-      const pct = ((countObj.tokens / win) * 100).toFixed(countObj.tokens / win < 0.01 ? 4 : 2);
-      const over = ctx.context_overflow || ctx.input_overflow || ctx.output_overflow || 0;
-      mContext.textContent = overflows
-        ? `${pct}% of ${fmtCtxShort(win)} (+${over.toLocaleString()} over)`
-        : `${pct}% of ${fmtCtxShort(win)}`;
+    if (Number.isFinite(cap) && cap > 0) {
+      const ratio = countObj.tokens / cap;
+      const pct = (ratio * 100).toFixed(ratio < 0.01 ? 4 : 2);
+      const over = Math.max(ctx.input_overflow || 0, ctx.context_overflow || 0);
+      mContext.textContent = `${pct}% of ${fmtInt(cap)}` + (over ? ` (+${fmtInt(over)} over)` : "");
     } else {
       mContext.textContent = ctx.fits == null ? "unknown" : String(ctx.fits);
     }
@@ -1198,6 +1227,7 @@ async function initWasm(epoch = 0) {
     wasmStatus.textContent = "Running locally";
     wasmStatus.className = "status-pill status-ready";
     run1MbBtn.disabled = false;
+    if (catSearch.value) renderCatalog();
   } catch (err) {
     wasmStatus.textContent = "Counter unavailable";
     wasmStatus.className = "status-pill status-warn";

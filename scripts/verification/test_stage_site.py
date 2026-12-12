@@ -16,16 +16,31 @@ class StageSite(unittest.TestCase):
             engine = package / "tocolo_bg.wasm"
             engine.write_bytes(b"engine v1")
             dest = root / "site"
+            notices = package / "THIRD_PARTY.txt"
+            notices.write_bytes((ROOT / "NOTICE").read_bytes())
+            with self.assertRaisesRegex(ValueError, "incomplete site notices"):
+                stage(ROOT / "site", dest, package)
+            self.assertFalse(dest.exists())
+            notices.write_bytes(
+                notices.read_bytes()
+                + (ROOT / "docs/licenses/openai-tiktoken.txt").read_bytes()
+                + (ROOT / "docs/licenses/tiktoken-rs.txt").read_bytes()
+                + b"dependency license"
+            )
             assets = stage(ROOT / "site", dest, package)
             self.assertEqual(
                 gzip.decompress((dest / assets["gzip"]).read_bytes()),
                 engine.read_bytes(),
             )
             self.assertEqual((dest / assets["wasm"]).read_bytes(), engine.read_bytes())
-            for name in ("LICENSE", "NOTICE"):
-                self.assertEqual(
-                    (dest / (name + ".txt")).read_bytes(), (ROOT / name).read_bytes()
-                )
+            self.assertEqual(
+                (dest / "LICENSE.txt").read_bytes(), (ROOT / "LICENSE").read_bytes()
+            )
+            self.assertEqual(
+                (dest / "NOTICE.txt").read_text(encoding="utf-8"),
+                notices.read_text(encoding="utf-8"),
+            )
+            self.assertIn('href="./NOTICE.txt"', (dest / "index.html").read_text())
             with self.assertRaises(ValueError):
                 stage(ROOT / "site", dest, package)
             engine.write_bytes(b"engine v2")

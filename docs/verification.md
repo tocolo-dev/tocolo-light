@@ -2,6 +2,8 @@
 
 The original December 11 run identified a missing Ruby dependency. The gem now declares Fiddle, and the package suite tests dependency resolution in a clean installation. Each run records its source revision, coverage and consumer results. [Original results](../verification/RESULTS.md) · [Running the suite](../verification/README.md) · [Open issues and improvements](../verification/ISSUES.md)
 
+[Run the offline checks](../verification/README.md) to verify the checkout, packages, processor fixtures and archived provider counts. To measure changes on a hosted route, [plan a live comparison](live-verification.md) with explicit spending limits.
+
 ## Release archive identity
 
 Run [Release Artifacts](../.github/workflows/release.yml) manually with `publish` off for a dry run. This checks the packages without creating a draft or uploading to a registry. Pushing a matching version tag still creates a draft. Registry uploads require both the dispatch input and the repository setting.
@@ -32,7 +34,7 @@ For 1,024 short GPT-4o strings, a warm Python batch call took **0.356 ms**. Retu
 | --- | ---: | --- |
 | GPT-4o Cookbook examples | 2 | Both public totals matched. The six-message example counts 124, the function definition example 101. The same examples are exercised on three catalog IDs. [Source](https://developers.openai.com/cookbook/examples/how_to_count_tokens_with_tiktoken) |
 | Amazon Ergo checkpoint template | 24 | All matched Amazon's pinned Jinja renderer with its tokenizer. The same fixtures exercise three checkpoint IDs and three hosted aliases. [Fixtures](../tests/fixtures/ergo_chat.json) |
-| Google Gen AI SDK | 15 | All matched the pinned local SDK. Inputs cover independent text parts, system instructions, function history, declarations and output schemas. The same fixtures exercise 16 IDs sharing the SDK tokenizer. [SDK revision](https://github.com/googleapis/python-genai/blob/d4c3c9efa278a0022392baf8386b0a0e4dec5125/google/genai/local_tokenizer.py) |
+| Google Gen AI SDK | 16 | The suite checks 15 requests and one tool marker. It uses the SDK with SentencePiece on 16 IDs and the same request traversal with a Hugging Face batch encoder on four Gemma 4 routes. These compare local tokenizers. [Hosted usage](live-verification.md#examples-from-real-recordings) can differ. [SDK revision](https://github.com/googleapis/python-genai/blob/d4c3c9efa278a0022392baf8386b0a0e4dec5125/google/genai/local_tokenizer.py) |
 | Anthropic Haiku 4.5 Messages | 14 distinct response IDs | All matched recorded input usage from three RubyLLM revisions. Nine were ordinary single-user requests, two included a system prompt, and three contained a user/assistant/user exchange. The three exchanges share user prompts and have distinct assistant replies. [Requests, response IDs and source URLs](../tests/fixtures/anthropic_chat.json) |
 
 To replay the upstream references, supply the pinned Ergo Jinja file and verified cache to `scripts/eval/verify_request_profiles.py` with Python Transformers, Tokenizers and the linked Google SDK revision installed. The fixture-based Rust tests need no SDK installation. All hosted measurements in this release came from public recordings. [Independent SDK replay](../scripts/eval/verify_request_profiles.py)

@@ -104,7 +104,31 @@ pub(crate) fn load(bytes: &[u8], pin: &Artifact) -> Result<CoreBPE, Error> {
     CoreBPE::new(ranks, specials, &pattern)
 }
 
-/// Single-pass prefix hint for Kimi K2/K2.5/K3 without scanning past the budget boundary.
+const KIMI_RUN: usize = 25_000;
+const KIMI_WINDOW: usize = 400_000;
+
+fn kimi_whitespace(ch: char) -> bool {
+    // Python str.isspace additionally includes these four C0 controls.
+    ch.is_whitespace() || ('\u{001c}'..='\u{001f}').contains(&ch)
+}
+
+/// A run of 25k scalars spans at least 25k bytes and therefore contains an
+/// entire aligned 12.5k-byte block. Finding both classes within every full
+/// block rules this out. Only probe a short prefix of each block. A missed
+/// transition falls back to the full scanner, never an estimated boundary.
+fn kimi_single_chunk(text: &str) -> bool {
+    const BLOCK: usize = KIMI_RUN / 2;
+    text.len() < KIMI_RUN
+        || (text.len() <= KIMI_WINDOW
+            && (0..text.len() / BLOCK).all(|i| {
+                let start = i * BLOCK;
+                let probe =
+                    &text[text.ceil_char_boundary(start)..text.floor_char_boundary(start + 64)];
+                probe.chars().any(kimi_whitespace) && probe.chars().any(|ch| !kimi_whitespace(ch))
+            }))
+}
+
+/// Single-pass prefix hint for Kimi K2/K2.5/K3.
 pub(crate) fn kimi_budget_prefix_hint(bpe: &CoreBPE, text: &str, budget: u64) -> crate::PrefixHint {
     if text.is_empty() {
         return crate::PrefixHint::Fits(0);
@@ -115,7 +139,7 @@ pub(crate) fn kimi_budget_prefix_hint(bpe: &CoreBPE, text: &str, budget: u64) ->
             tokens_at_cut: Some(0),
         };
     }
-    if text.len() < 25_000 {
+    if text.len() < KIMI_RUN {
         return bpe.budget_prefix_hint(text, budget);
     }
     let mut tokens = 0u64;
@@ -140,16 +164,19 @@ pub(crate) fn kimi_budget_prefix_hint(bpe: &CoreBPE, text: &str, budget: u64) ->
             }),
         }
     };
+    if kimi_single_chunk(text) {
+        return step_chunk(0, text.len(), &mut tokens).unwrap_or(crate::PrefixHint::Fits(tokens));
+    }
     if text.is_ascii() {
         for (pos, &b) in text.as_bytes().iter().enumerate() {
             let space = matches!(b, b' ' | 0x09..=0x0d | 0x1c..=0x1f);
-            if window == 400_000 || (run == 25_000 && space == last_space) {
+            if window == KIMI_WINDOW || (run == KIMI_RUN && space == last_space) {
                 if let Some(hint) = step_chunk(start, pos, &mut tokens) {
                     return hint;
                 }
                 start = pos;
                 run = 0;
-                if window == 400_000 {
+                if window == KIMI_WINDOW {
                     window = 0;
                 }
             }
@@ -162,14 +189,14 @@ pub(crate) fn kimi_budget_prefix_hint(bpe: &CoreBPE, text: &str, budget: u64) ->
         }
     } else {
         for (pos, ch) in text.char_indices() {
-            let space = ch.is_whitespace() || ('\u{001c}'..='\u{001f}').contains(&ch);
-            if window == 400_000 || (run == 25_000 && space == last_space) {
+            let space = kimi_whitespace(ch);
+            if window == KIMI_WINDOW || (run == KIMI_RUN && space == last_space) {
                 if let Some(hint) = step_chunk(start, pos, &mut tokens) {
                     return hint;
                 }
                 start = pos;
                 run = 0;
-                if window == 400_000 {
+                if window == KIMI_WINDOW {
                     window = 0;
                 }
             }
@@ -329,7 +356,7 @@ pub(crate) fn dashscope_budget_prefix_hint(
 /// Moonshot's text encoder resets every 400k Unicode scalars and after each
 /// 25k consecutive whitespace or non-whitespace scalars within that window.
 pub(crate) fn kimi_count(bpe: &CoreBPE, text: &str) -> usize {
-    if text.len() < 25_000 {
+    if kimi_single_chunk(text) {
         return bpe.count_ordinary(text);
     }
     let ranges = kimi_chunk_ranges(text);
@@ -350,7 +377,7 @@ pub(crate) fn kimi_count(bpe: &CoreBPE, text: &str) -> usize {
 fn kimi_chunk_ranges(text: &str) -> Vec<(usize, usize)> {
     if text.is_ascii() {
         let bytes = text.as_bytes();
-        let mut ranges = Vec::with_capacity(bytes.len() / 400_000 + 1);
+        let mut ranges = Vec::with_capacity(bytes.len() / KIMI_WINDOW + 1);
         let mut start = 0usize;
         let mut window = 0usize;
         let mut run = 0usize;
@@ -358,11 +385,11 @@ fn kimi_chunk_ranges(text: &str) -> Vec<(usize, usize)> {
         for (pos, &b) in bytes.iter().enumerate() {
             // Python str.isspace on ASCII: \t \n \x0b \x0c \r \x1c..\x1f ' '
             let space = matches!(b, b' ' | 0x09..=0x0d | 0x1c..=0x1f);
-            if window == 400_000 || (run == 25_000 && space == last_space) {
+            if window == KIMI_WINDOW || (run == KIMI_RUN && space == last_space) {
                 ranges.push((start, pos));
                 start = pos;
                 run = 0;
-                if window == 400_000 {
+                if window == KIMI_WINDOW {
                     window = 0;
                 }
             }
@@ -376,19 +403,18 @@ fn kimi_chunk_ranges(text: &str) -> Vec<(usize, usize)> {
         ranges.push((start, bytes.len()));
         return ranges;
     }
-    let mut ranges = Vec::with_capacity(text.len() / 400_000 + 1);
+    let mut ranges = Vec::with_capacity(text.len() / KIMI_WINDOW + 1);
     let mut start = 0;
     let mut window = 0;
     let mut run = 0;
     let mut last_space = false;
     for (pos, ch) in text.char_indices() {
-        // Python str.isspace additionally includes these four C0 controls.
-        let space = ch.is_whitespace() || ('\u{001c}'..='\u{001f}').contains(&ch);
-        if window == 400_000 || (run == 25_000 && space == last_space) {
+        let space = kimi_whitespace(ch);
+        if window == KIMI_WINDOW || (run == KIMI_RUN && space == last_space) {
             ranges.push((start, pos));
             start = pos;
             run = 0;
-            if window == 400_000 {
+            if window == KIMI_WINDOW {
                 window = 0;
             }
         }
@@ -404,7 +430,7 @@ fn kimi_chunk_ranges(text: &str) -> Vec<(usize, usize)> {
 }
 
 fn kimi_chunks(text: &str, count_piece: impl Fn(&str) -> usize) -> usize {
-    if text.len() < 25_000 {
+    if kimi_single_chunk(text) {
         return count_piece(text);
     }
     kimi_chunk_ranges(text)
@@ -484,7 +510,7 @@ pub(crate) fn dashscope_layout(
 
     let ascii = text.is_ascii();
     let text = if !ascii && super::quick_nfc(text) != IsNormalized::Yes {
-        Cow::Owned(text.nfc().collect())
+        Cow::Owned(super::collect_nfc(text, |s| s.nfc()))
     } else {
         Cow::Borrowed(text)
     };
@@ -549,6 +575,27 @@ fn scalar_windows(text: &str, limit: usize) -> Vec<std::ops::Range<usize>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn kimi_single_chunk_only_skips_provably_unbroken_ranges() {
+        for text in [
+            "a ".repeat(KIMI_WINDOW / 2),
+            "한글 🙂\u{1f}a".repeat(23_000),
+            "בּ\u{a0}x".repeat(7_000),
+        ] {
+            assert!(kimi_single_chunk(&text));
+            assert_eq!(kimi_chunk_ranges(&text), [(0, text.len())]);
+        }
+        assert!(!kimi_single_chunk(&"a ".repeat(KIMI_WINDOW / 2 + 1)));
+        let prefix = "a ".repeat(KIMI_RUN / 2);
+        for start in [0, 1, KIMI_RUN / 2 - 1, KIMI_RUN / 2, KIMI_RUN - 1] {
+            for run in ["x", " ", "\u{1c}", "\u{a0}", " \u{1c}", "⚡"] {
+                let text = format!("{}{}x ", &prefix[..start], run.repeat(KIMI_RUN + 1));
+                assert!(!kimi_single_chunk(&text));
+                assert!(kimi_chunk_ranges(&text).len() >= 2);
+            }
+        }
+    }
 
     #[test]
     fn overflow_proof_needs_a_stable_ordinary_prefix() {

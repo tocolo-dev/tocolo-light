@@ -1,69 +1,121 @@
-#!/usr/bin/env python3
-"""Opt-in live token-count drift validation against free provider count endpoints or OpenRouter.
-
-Safe by default: runs in --dry-run mode unless --execute is explicitly passed, estimates exact
-input cost locally via Tocolo beforehand, and enforces a hard --budget-usd cap.
-
-Examples:
-  # 1. Free Anthropic official /v1/messages/count_tokens check ($0.00 cost)
-  ANTHROPIC_API_KEY=... PYTHONPATH=bindings/python python3 scripts/validate_live.py \
-      --provider anthropic --models claude-sonnet-4-6,claude-haiku-4-5-20251001 --execute
-
-  # 2. Free Google Gemini official countTokens check ($0.00 cost)
-  GEMINI_API_KEY=... PYTHONPATH=bindings/python python3 scripts/validate_live.py \
-      --provider gemini --models gemini-2.5-pro,gemini-2.5-flash --cache /path/to/cache --execute
-
-  # 3. Budget-capped OpenRouter max_tokens=1 probe (dry-run first to inspect projected cost!)
-  PYTHONPATH=bindings/python python3 scripts/validate_live.py \
-      --provider openrouter --models openai/gpt-4o,deepseek/deepseek-chat=deepseek-ai/DeepSeek-V3 --budget-usd 0.05
-"""
+"""Plan, run or replay synthetic usage probes. See docs/live-verification.md."""
 
 import argparse
+import hashlib
 import json
 import os
 import sys
+import tempfile
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections import Counter as Tally
+from datetime import UTC, datetime
 from decimal import Decimal
+from itertools import groupby
 from pathlib import Path
 
-from tocolo import Counter, model_info
+if __package__:
+    from .verification import live_router as router
+else:
+    from verification import live_router as router
 
-
+ROOT = Path(__file__).resolve().parents[1]
+LIVE = ROOT / "target/live"
 _MAX_RESPONSE_BYTES = 4 * 1024 * 1024
-_MAX_ERROR_PREVIEW_BYTES = 4096
 _MAX_API_KEY_BYTES = 8192
+KEYS = {
+    "anthropic": "ANTHROPIC_API_KEY",
+    "gemini": "GEMINI_API_KEY",
+    "openrouter": "OPENROUTER_API_KEY",
+}
 
 
-class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
-    """Enforce HTTPS-only redirects and strip auth headers across host changes."""
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args):
+        return None
 
-    max_redirections = 5
 
-    if not hasattr(urllib.request.HTTPRedirectHandler, "http_error_308"):
-        http_error_308 = urllib.request.HTTPRedirectHandler.http_error_307
+FailedRequest = router.FailedRequest
 
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        new_req = super().redirect_request(req, fp, code, msg, headers, newurl)
-        if new_req is not None:
-            old_parsed = urllib.parse.urlparse(req.full_url)
-            new_parsed = urllib.parse.urlparse(new_req.full_url)
-            if new_parsed.scheme.lower() != "https":
-                raise urllib.error.URLError(
-                    f"refusing non-HTTPS redirect to {new_parsed.scheme or 'unknown'} scheme"
-                )
-            if old_parsed.netloc.lower() != new_parsed.netloc.lower():
-                strip = {"authorization", "x-api-key", "x-goog-api-key"}
-                for hdr_map in (new_req.headers, new_req.unredirected_hdrs):
-                    for k in [k for k in hdr_map if k.lower() in strip]:
-                        del hdr_map[k]
-        return new_req
+
+def encode_body(value):
+    return json.dumps(value, ensure_ascii=False).encode("utf-8")
+
+
+def http_json(url, payload=None, headers=None):
+    """Never forward credentials, store bodies, echo remote errors, or retry."""
+    body = encode_body(payload) if payload is not None else None
+    req = urllib.request.Request(
+        url, data=body, headers={"Content-Type": "application/json", **(headers or {})}
+    )
+    if req.type != "https":
+        raise ValueError("HTTPS required")
+    opener = urllib.request.build_opener(NoRedirect())
+    try:
+        with opener.open(req, timeout=30) as resp:
+            raw = resp.read(_MAX_RESPONSE_BYTES + 1)
+        if len(raw) > _MAX_RESPONSE_BYTES:
+            raise FailedRequest("oversize")
+        return json.loads(raw, parse_float=Decimal)
+    except urllib.error.HTTPError as e:
+        e.close()
+        raise FailedRequest(e.code) from None
+    except (OSError, ValueError):
+        raise FailedRequest("transport or decoding") from None
+
+
+def write(path, report):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(
+        mode="w", dir=path.parent, encoding="utf-8", delete=False
+    ) as stream:
+        temp = Path(stream.name)
+        try:
+            json.dump(report, stream, default=str, indent=2)
+            stream.write("\n")
+            stream.close()
+            temp.replace(path)
+        finally:
+            temp.unlink(missing_ok=True)
+
+
+def catalog_snapshot(refresh, path=None, *, weekly=False):
+    lists = router.WEEKLY if weekly else router.LISTS
+    if path is None:
+        path = LIVE / ("openrouter-weekly.json" if weekly else "openrouter.json")
+    if refresh:
+        snapshot = {
+            kind: http_json(f"{router.API}/{url}") for kind, url in lists.items()
+        }
+        if weekly:
+            snapshot["sort"] = "top-weekly"
+        snapshot["fetched_at"] = now()
+        write(path, snapshot)
+    if not path.is_file():
+        raise ValueError("pass --refresh once to fetch the public OpenRouter catalogs")
+    data = json.loads(path.read_bytes(), parse_float=Decimal)
+    if weekly and data.get("sort") != "top-weekly":
+        raise ValueError("refresh the weekly rankings before selecting by rank")
+    return data
+
+
+def now():
+    return datetime.now(UTC).isoformat(timespec="seconds")
+
+
+def digest(data):
+    return hashlib.sha256(
+        json.dumps(data, sort_keys=True, default=str).encode()
+    ).hexdigest()
+
 
 DEFAULT_PROBES = [
     {
         "name": "single_user_english",
-        "messages": [{"role": "user", "content": "Explain binary search in one short sentence."}],
+        "messages": [
+            {"role": "user", "content": "Explain binary search in one short sentence."}
+        ],
     },
     {
         "name": "system_plus_multiturn",
@@ -108,29 +160,11 @@ def _require_api_key(env_name: str) -> str:
     key = os.environ.get(env_name)
     if not key:
         raise RuntimeError(f"{env_name} is required")
-    if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in key):
+    if not key.isascii() or any(ord(ch) <= 0x20 or ord(ch) == 0x7F for ch in key):
         raise RuntimeError(f"{env_name} must not contain control characters")
     if len(key.encode("utf-8")) > _MAX_API_KEY_BYTES:
         raise RuntimeError(f"{env_name} exceeds {_MAX_API_KEY_BYTES} bytes")
     return key
-
-
-def http_json(url: str, payload: dict, headers: dict) -> dict:
-    if not url.startswith("https://"):
-        raise ValueError(f"refusing non-HTTPS URL: {url}")
-    body = json.dumps(payload).encode("utf-8")
-    req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json", **headers})
-    opener = urllib.request.build_opener(_SafeRedirectHandler())
-    try:
-        with opener.open(req, timeout=30) as resp:
-            raw = resp.read(_MAX_RESPONSE_BYTES + 1)
-            if len(raw) > _MAX_RESPONSE_BYTES:
-                raise RuntimeError(f"response from {url.split('?', 1)[0]} exceeded {_MAX_RESPONSE_BYTES} bytes")
-            return json.loads(raw.decode("utf-8"))
-    except urllib.error.HTTPError as e:
-        safe_url = url.split("?", 1)[0]
-        detail = e.read(_MAX_ERROR_PREVIEW_BYTES).decode("utf-8", errors="replace")[:400]
-        raise RuntimeError(f"HTTP {e.code} from {safe_url}: {detail}") from e
 
 
 def to_openai_chat(probe: dict, model: str) -> dict:
@@ -168,7 +202,10 @@ def _uppercase_gemini_schema(schema: dict) -> dict:
         elif isinstance(v, dict):
             out[k] = _uppercase_gemini_schema(v)
         elif isinstance(v, list):
-            out[k] = [_uppercase_gemini_schema(item) if isinstance(item, dict) else item for item in v]
+            out[k] = [
+                _uppercase_gemini_schema(item) if isinstance(item, dict) else item
+                for item in v
+            ]
         else:
             out[k] = v
     return out
@@ -193,146 +230,844 @@ def to_gemini_payload(probe: dict) -> dict:
     return req
 
 
-def estimate_local(counter: Counter, provider: str, model: str, probe: dict) -> dict:
-    if provider == "anthropic":
-        res = counter.anthropic_messages_detailed(to_anthropic_payload(probe, model))
-        return {"tokens": res["total"], "quality": res["quality"], "method": res["method"]}
-    if provider == "gemini":
-        res = counter.gemini_request_detailed(to_gemini_payload(probe))
-        return {"tokens": res["total"], "quality": res["quality"], "method": res["method"]}
-    res = counter.chat_detailed(to_openai_chat(probe, model))
-    return {"tokens": res["total"], "quality": res["quality"], "method": res["method"]}
+EXTENDED = [
+    {
+        "name": "multilingual_whitespace",
+        "messages": [
+            {
+                "role": "user",
+                "content": "  가나다한글 と かな\t汉字\r\nCafé Cafe\u0301\u200b 🙂 👩🏽‍💻\n"
+                "مرحبا بالعالم  हिन्दी  ไทย  Ελληνικά  \n\n" * 3,
+            }
+        ],
+    },
+    {
+        "name": "json_lines",
+        "messages": [
+            {
+                "role": "user",
+                "content": "\n".join(
+                    json.dumps(
+                        {"i": i, "ok": bool(i % 2), "v": i * 31, "s": f"a_{i}"},
+                        separators=(",", ":"),
+                    )
+                    for i in range(16)
+                ),
+            }
+        ],
+    },
+]
+PROBES = {p["name"]: p for p in DEFAULT_PROBES + EXTENDED}
+SUITES = {
+    "smoke": ("single_user_english", "unicode_and_code"),
+    "full": tuple(p["name"] for p in DEFAULT_PROBES),
+    "extended": tuple(PROBES),
+}
 
 
-def call_live(provider: str, model: str, probe: dict) -> int:
-    if provider == "anthropic":
-        key = _require_api_key("ANTHROPIC_API_KEY")
-        resp = http_json(
-            "https://api.anthropic.com/v1/messages/count_tokens",
-            to_anthropic_payload(probe, model),
-            {"x-api-key": key, "anthropic-version": "2023-06-01"},
-        )
-        return int(resp["input_tokens"])
-
-    if provider == "gemini":
-        key = _require_api_key("GEMINI_API_KEY")
-        gemini_model = model.removeprefix("google/").removeprefix("models/")
-        encoded_model = urllib.parse.quote(gemini_model, safe="")
-        resp = http_json(
-            f"https://generativelanguage.googleapis.com/v1beta/models/{encoded_model}:countTokens",
-            to_gemini_payload(probe),
-            {"x-goog-api-key": key},
-        )
-        return int(resp["totalTokens"])
-
-    key = _require_api_key("OPENROUTER_API_KEY")
-    payload = to_openai_chat(probe, model)
-    payload["max_tokens"] = 1
-    payload["temperature"] = 0
-    resp = http_json(
-        "https://openrouter.ai/api/v1/chat/completions",
-        payload,
-        {"Authorization": f"Bearer {key}", "X-Title": "tocolo-live-validation"},
+def plain_text(probe):
+    return (
+        len(probe["messages"]) == 1 and "system" not in probe and "tools" not in probe
     )
-    usage = resp.get("usage") or {}
-    if "prompt_tokens" not in usage:
-        raise RuntimeError(f"OpenRouter response missing usage.prompt_tokens: {resp}")
-    return int(usage["prompt_tokens"])
 
 
-def open_counter(model_id: str, cache: str | None) -> tuple[str, str, Counter]:
-    """Open a local Tocolo Counter, supporting `api_model=local_model` overrides and
-    gateway-prefixed OpenRouter slugs (e.g., `openai/gpt-4o` -> `gpt-4o`)."""
-    if "=" in model_id:
-        api_id, local_id = model_id.split("=", 1)
-        return api_id, local_id, Counter(local_id, cache=cache)
-    try:
-        model_info(model_id)
-        return model_id, model_id, Counter(model_id, cache=cache)
-    except ValueError as err:
-        if "/" in model_id and "unknown model" in str(err).lower():
-            local_id = model_id.split("/", 1)[1]
-            return model_id, local_id, Counter(local_id, cache=cache)
-        raise
+def payload(provider, model, probe, endpoint):
+    if provider == "anthropic":
+        return to_anthropic_payload(probe, model)
+    if provider == "gemini":
+        return to_gemini_payload(probe)
+    if endpoint == router.EMBED:
+        return {"model": model, "input": probe["messages"][0]["content"]}
+    return to_openai_chat(probe, model)
 
 
-def main() -> int:
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--provider", choices=["anthropic", "gemini", "openrouter"], required=True)
-    ap.add_argument("--models", required=True, help="Comma-separated model IDs (optional api_id=tocolo_id)")
-    ap.add_argument("--cache", default=None, help="Optional Tocolo tokenizer cache directory")
-    ap.add_argument("--budget-usd", type=Decimal, default=Decimal("0.25"), help="Hard projected USD cap")
-    ap.add_argument("--execute", action="store_true", help="Actually send network requests (default: dry-run)")
-    ap.add_argument("--out", type=Path, default=None, help="Optional JSON report output path")
-    args = ap.parse_args()
-    if not args.budget_usd.is_finite() or args.budget_usd < 0:
-        ap.error("--budget-usd must be a non-negative finite decimal")
+def wire_body(provider, route, probe):
+    body = payload(provider, route.remote, probe, route.endpoint)
+    if provider == "openrouter":
+        return route.body(body)
+    if provider == "gemini":
+        return {"generateContentRequest": {"model": "models/" + route.remote, **body}}
+    return body
 
-    model_ids = [m.strip() for m in args.models.split(",") if m.strip()]
-    if not model_ids:
-        ap.error("--models must contain at least one model ID")
-    plan = []
-    projected_usd = Decimal("0")
 
-    for spec in model_ids:
-        api_model, local_model, counter = open_counter(spec, args.cache)
-        with counter:
-            for probe in DEFAULT_PROBES:
-                local = estimate_local(counter, args.provider, local_model, probe)
-                est_usd = Decimal("0")
-                if args.provider == "openrouter":
-                    try:
-                        c = counter.cost({"input": local["tokens"], "output": 1})
-                        est_usd = Decimal(c["total_usd"])
-                    except ValueError:
-                        est_usd = Decimal("0.001")  # conservative fallback if unpriced
-                projected_usd += est_usd
-                plan.append({"model": api_model, "probe": probe, "local": local, "est_usd": est_usd})
+def estimate(counter, provider, local, probe, endpoint):
+    request = payload(provider, local, probe, endpoint)
+    if provider == "anthropic":
+        result = counter.anthropic_messages_detailed(request)
+    elif provider == "gemini":
+        result = counter.gemini_request_detailed(request)
+    elif endpoint == router.EMBED:
+        result = counter.count_request(
+            {
+                "messages": [
+                    {
+                        "role": "user",
+                        "content": [{"type": "text", "text": request["input"]}],
+                    }
+                ]
+            }
+        )
+    else:
+        result = counter.chat_detailed(request)
+    record = {
+        "local_tokens": result["total"],
+        "quality": result["quality"],
+        "method": result["method"],
+        "local_warnings": result.get("warnings", []),
+    }
+    if plain_text(probe):
+        raw = counter.text(probe["messages"][0]["content"])
+        record.update(raw_tokens=raw["tokens"], raw_quality=raw["quality"])
+    return record
 
-    print(f"Provider: {args.provider} | Probes: {len(plan)} | Projected cost: ${projected_usd:.6f} (cap: ${args.budget_usd})")
-    if projected_usd > args.budget_usd:
-        print(f"ABORTED: projected cost ${projected_usd:.6f} exceeds --budget-usd ${args.budget_usd}", file=sys.stderr)
-        return 2
 
-    if not args.execute:
-        print("Dry-run only (pass --execute to send live requests):")
-        for item in plan:
-            print(
-                f"  {item['model']:36} {item['probe']['name']:24} local={item['local']['tokens']:4d} "
-                f"({item['local']['quality']}) est=${item['est_usd']:.6f}"
+def specs_from(text):
+    specs = {}
+    for spec in text.split(","):
+        remote, eq, local = spec.strip().partition("=")
+        if not remote or remote in specs or (eq and not local) or "=" in local:
+            raise ValueError(
+                "expected unique comma-separated model IDs or remote=local pairs"
             )
-        return 0
+        specs[remote] = local
+    return specs
 
-    results = []
-    print(f"{'Model':36} {'Probe':24} {'Local':>7} {'Live':>7} {'Diff':>7}")
-    print("-" * 86)
-    try:
-        for item in plan:
-            live_tokens = call_live(args.provider, item["model"], item["probe"])
-            diff = item["local"]["tokens"] - live_tokens
-            print(
-                f"{item['model']:36} {item['probe']['name']:24} {item['local']['tokens']:7d} {live_tokens:7d} {diff:+7d}"
+
+def direct_routes(provider, specs, lookup):
+    seen = set()
+    for remote, local in specs.items():
+        if provider == "gemini":
+            remote = remote.removeprefix("google/").removeprefix("models/")
+        else:
+            remote = remote.removeprefix("anthropic/")
+        if not remote or "/" in remote or remote in seen:
+            raise ValueError("invalid or duplicate provider model")
+        seen.add(remote)
+        info = lookup(local or remote)
+        if info["id"] != (local or remote):
+            raise ValueError(
+                "use remote=local with a canonical local model ID for aliases"
             )
-            results.append(
+        if info["provider"] != ("google" if provider == "gemini" else "anthropic"):
+            raise ValueError(f"wrong provider for {remote}")
+        if info["task"] not in ("reasoning", "generation"):
+            raise ValueError(f"expected a generation model for {remote}")
+        limits = info.get("limits") or {}
+        yield router.Route(
+            remote,
+            info["id"],
+            "count",
+            "explicit" if local else "direct",
+            True,
+            (Decimal(0),) * 3,
+            remote,
+            context_window=limits.get("context_window"),
+            max_input_tokens=limits.get("max_input_tokens"),
+        )
+
+
+def require_local_id(name, lookup):
+    # A removed snapshot can still resolve to its base model. Never relabel
+    # a count produced by that fallback as a measurement of the old release.
+    try:
+        if lookup(name)["id"] == name:
+            return
+    except ValueError:
+        pass
+    raise ValueError(
+        f"install a Tocolo wheel that includes the exact local model ID {name}"
+    )
+
+
+def group(route, provider, suite, cache, counter_cls):
+    items = []
+    with counter_cls(route.local, cache=cache) as counter:
+        for name in SUITES[suite]:
+            probe = PROBES[name]
+            if route.endpoint == router.EMBED and not plain_text(probe):
+                continue
+            if "tools" in probe and not route.tools:
+                continue
+            local = estimate(counter, provider, route.local, probe, route.endpoint)
+            # Store a price-independent fingerprint of the provider input for
+            # later replays, and one of the full HTTP body for plan review.
+            encoded = encode_body(
+                payload(provider, route.remote, probe, route.endpoint)
+            )
+            if not route.fits(local):
+                continue
+            quote = route.quote(local["local_tokens"], len(encoded))
+            items.append(
                 {
-                    "model": item["model"],
-                    "probe": item["probe"]["name"],
-                    "local_tokens": item["local"]["tokens"],
-                    "live_tokens": live_tokens,
-                    "diff": diff,
-                    "quality": item["local"]["quality"],
-                    "method": item["local"]["method"],
+                    "model": route.remote,
+                    "canonical": route.canonical,
+                    "local_model": route.local,
+                    "match": route.match,
+                    "endpoint": route.endpoint,
+                    "probe": name,
+                    "probe_sha256": hashlib.sha256(encoded).hexdigest(),
+                    "request_sha256": hashlib.sha256(
+                        encode_body(wire_body(provider, route, probe))
+                    ).hexdigest(),
+                    **local,
+                    **quote,
                 }
             )
-    finally:
-        if args.out and results:
-            args.out.write_text(
-                json.dumps({"provider": args.provider, "results": results}, indent=2) + "\n",
-                encoding="utf-8",
+    return items
+
+
+def sums(rows):
+    return {
+        "requests": len(rows),
+        "reserved_tokens": sum(row["reserved_tokens"] for row in rows),
+        **{
+            k: str(sum((Decimal(row[k]) for row in rows), Decimal(0)))
+            for k in ("projected_usd", "reserved_usd")
+        },
+    }
+
+
+def plan(args, counter_cls, lookup):
+    auto = args.models == "auto"
+    specs = None if auto else specs_from(args.models)
+    report = {
+        "schema": 1,
+        "provider": args.provider,
+        "started_at": now(),
+        "suite": args.suite,
+        "budget_usd": str(args.budget_usd),
+        "budget_tokens": args.budget_tokens,
+        "status": "plan",
+        "results": [],
+    }
+    skipped = {}
+    ranks = {}
+    if args.provider == "openrouter":
+        catalog = {
+            row["id"]: row
+            for row in json.loads((ROOT / "data/models.json").read_bytes())
+        }
+        weekly = bool(args.top_text or args.top_embeddings)
+        snapshot = catalog_snapshot(args.refresh or args.execute, weekly=weekly)
+        subset = snapshot
+        if weekly:
+            # Cut before matching or applying a budget. Never backfill a miss
+            # with a lower-ranked route or count a skipped alias as a test.
+            subset = {}
+            for endpoint, count in (
+                (router.CHAT, args.top_text),
+                (router.EMBED, args.top_embeddings),
+            ):
+                entries = snapshot[endpoint]["data"][:count]
+                subset[endpoint] = {"data": entries}
+                ranks.update((r["id"], i) for i, r in enumerate(entries, 1))
+            report["weekly_rankings"] = {
+                endpoint: [r["id"] for r in subset[endpoint]["data"]]
+                for endpoint in subset
+            }
+        routes, skipped = router.discover(
+            subset, catalog, lookup, specs, include_free=args.include_free
+        )
+        report.update(
+            catalog_fetched_at=snapshot["fetched_at"],
+            catalog_sha256=digest(snapshot),
+            local_catalog_size=len(catalog),
+            mapped_routes=len(routes),
+            mapped_local_ids=len({route.local for route in routes}),
+        )
+    else:
+        routes = list(direct_routes(args.provider, specs, lookup))
+    candidates = []
+    for route in routes:
+        if auto and int(digest(route.remote), 16) % args.shards != args.shard - 1:
+            skipped[route.remote] = "another shard"
+            continue
+        require_local_id(route.local, lookup)
+        try:
+            rows = group(route, args.provider, args.suite, args.cache, counter_cls)
+        except ValueError as exc:
+            if not auto or not str(exc).startswith("unsupported:"):
+                raise
+            skipped[route.remote] = "unsupported locally"
+            continue
+        if not set(SUITES["smoke"]).issubset(row["probe"] for row in rows):
+            if auto:
+                skipped[route.remote] = "context limit"
+                continue
+            raise ValueError(f"{route.remote} context is too small for the probe pair")
+        if ranks:
+            for row in rows:
+                row["weekly_rank"] = ranks[route.remote]
+        candidates.append((route, rows, sums(rows)))
+    if ranks:
+        # Alternate endpoints at equal rank when both lists were requested.
+        candidates.sort(key=lambda entry: ranks[entry[0].remote])
+    elif auto:
+        # Prefer one recent route per provider and endpoint before filling
+        # remaining slots with inexpensive probes. Preserve whole pairs.
+        seen = set()
+
+        def priority(entry):
+            route, _, costs = entry
+            key = (route.remote.split("/")[0], route.endpoint)
+            duplicate = key in seen
+            seen.add(key)
+            return duplicate, Decimal(costs["reserved_usd"])
+
+        candidates.sort(key=priority)
+    budget = args.budget_usd
+    tokens = args.budget_tokens
+    rows = []
+    for route, probes, costs in candidates:
+        reserve = Decimal(costs["reserved_usd"])
+        token_reserve = costs["reserved_tokens"]
+        if reserve > budget or token_reserve > tokens:
+            if not auto:
+                raise ValueError("full plan exceeds --budget-usd or --budget-tokens")
+            skipped[route.remote] = "budget"
+            continue
+        budget -= reserve
+        tokens -= token_reserve
+        rows.extend(probes)
+    if not rows:
+        raise ValueError("no probes fit this selection and budget")
+    by_local = {}
+    for row in rows:
+        by_local.setdefault(row["local_model"], set()).add(row["model"])
+    report.update(
+        plan=rows,
+        skipped=skipped,
+        totals=sums(rows),
+        selected_routes=len({row["model"] for row in rows}),
+        selected_local_ids=len(by_local),
+        shared_local_ids={
+            local: sorted(names) for local, names in by_local.items() if len(names) > 1
+        },
+    )
+    report["plan_sha256"] = plan_digest(report)
+    return report, {r.remote: r for r in routes}
+
+
+def plan_digest(report):
+    # A new fetch time or unrelated listing must not invalidate an unchanged
+    # plan. Include full wire request digests, quotes, ordering and both caps.
+    fields = (
+        "schema",
+        "provider",
+        "suite",
+        "budget_usd",
+        "budget_tokens",
+        "plan",
+        "totals",
+    )
+    return digest({key: report[key] for key in fields})
+
+
+def match_plan(path, current):
+    reviewed = json.loads(path.read_bytes())
+    if (
+        reviewed.get("status") != "plan"
+        or reviewed.get("plan_sha256") != plan_digest(reviewed)
+        or reviewed["plan_sha256"] != current["plan_sha256"]
+    ):
+        raise ValueError("plan changed; review a new dry run before execution")
+
+
+def call(provider, route, probe, key):
+    model = route.remote
+    wire = wire_body(provider, route, probe)
+    if provider == "anthropic":
+        response = http_json(
+            "https://api.anthropic.com/v1/messages/count_tokens",
+            wire,
+            {"x-api-key": key, "anthropic-version": "2023-06-01"},
+        )
+        return {
+            "live_tokens": router.tokens(response.get("input_tokens")),
+            "upstream": provider,
+            "served": model,
+        }
+    if provider == "gemini":
+        slug = urllib.parse.quote(model, safe="")
+        response = http_json(
+            f"https://generativelanguage.googleapis.com/v1beta/models/{slug}:countTokens",
+            wire,
+            {"x-goog-api-key": key},
+        )
+        return {
+            "live_tokens": router.tokens(response.get("totalTokens")),
+            "upstream": provider,
+            "served": model,
+        }
+
+    response = http_json(
+        f"{router.API}/{route.endpoint}",
+        wire,
+        {"Authorization": f"Bearer {key}"},
+    )
+    return router.observation(response, model, route.canonical, route.endpoint)
+
+
+def score(rows):
+    """Compare like-for-like request totals and raw-text deltas separately."""
+    pairs = {}
+    errors = []
+    deltas = []
+    by_endpoint = {}
+    for row in rows:
+        for field in ("anchor", "raw_delta_error", "diff"):
+            row.pop(field, None)
+        if "live_tokens" not in row or "error" in row:
+            continue
+        diff = row["local_tokens"] - row["live_tokens"]
+        row["diff"] = diff
+        errors.append(diff)
+        by_endpoint.setdefault(row["endpoint"], []).append(diff)
+        if "raw_tokens" not in row or not router.known_upstream(row.get("upstream")):
+            continue
+        key = row["model"], row["local_model"], row["served"], row["upstream"]
+        anchor = pairs.setdefault(key, row)
+        if anchor is not row:
+            delta = (row["raw_tokens"] - anchor["raw_tokens"]) - (
+                row["live_tokens"] - anchor["live_tokens"]
             )
-            print(f"Saved report to {args.out}")
+            row.update(anchor=anchor["probe"], raw_delta_error=delta)
+            deltas.append(delta)
+
+    def metrics(diffs):
+        return {
+            "cases": len(diffs),
+            "matches": diffs.count(0),
+            "under": sum(x < 0 for x in diffs),
+            "max_under": max((max(-x, 0) for x in diffs), default=None),
+            "max_abs": max(map(abs, diffs), default=None),
+            "mean_abs": sum(map(abs, diffs)) / len(diffs) if diffs else None,
+        }
+
+    return {
+        "requests": metrics(errors),
+        "by_endpoint": {name: metrics(values) for name, values in by_endpoint.items()},
+        "raw_deltas": metrics(deltas),
+        "failed": len(rows) - len(errors),
+    }
+
+
+def execute(report, routes, out):
+    journal = out.with_name(out.name + ".pending")
+    if out.exists() or journal.exists():
+        raise ValueError("use a new output path for each live run")
+    provider = report["provider"]
+    key = _require_api_key(KEYS[provider])
+    budget = Decimal(report["budget_usd"])
+    if provider == "openrouter":
+        info = http_json(
+            f"{router.API}/key", headers={"Authorization": f"Bearer {key}"}
+        )
+        router.check_limit(
+            info["data"], budget, Decimal(report["totals"]["reserved_usd"])
+        )
+    # Journal only the new observation. Rewriting a growing 1,000-probe
+    # receipt after every request would write over a gigabyte.
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with journal.open("x", encoding="utf-8") as stream:
+        report["status"] = "running"
+        # Claim the path exclusively even if another run finished while
+        # this one was recomputing prices or checking the credit limit.
+        with out.open("x", encoding="utf-8") as initial:
+            json.dump(report, initial, default=str)
+        try:
+            run_probes(report, routes, key, stream)
+        finally:
+            report["summary"] = score(report["results"])
+            if report["status"] == "running":
+                report["status"] = "stopped"
+            write(out, report)
+            stream.close()
+            journal.unlink()
+
+
+def check_observation(row):
+    """The fixed probes all have nonempty input. Output and price may be zero."""
+    prompt = router.tokens(row["live_tokens"])
+    if not prompt:
+        raise FailedRequest("missing input usage")
+    if row["endpoint"] == router.CHAT and (
+        "completion_tokens" not in row or "cost_usd" not in row
+    ):
+        raise FailedRequest("incomplete chat usage")
+    output = router.tokens(row.get("completion_tokens", 0))
+    if (
+        router.money(row.get("cost_usd", 0)) > Decimal(row["reserved_usd"])
+        or prompt + output > row["reserved_tokens"]
+        or output > row["output_limit"]
+    ):
+        raise FailedRequest("reservation exceeded")
+
+
+def run_probes(report, routes, key, stream):
+    provider = report["provider"]
+    charged = Decimal(0)
+    missing = 0
+    unconfirmed = Decimal(0)
+    for row in report["plan"]:
+        route = routes[row["model"]]
+        record = {**row, "observed_at": now()}
+        # A request may be billed even if the process dies before its reply.
+        # Mark it first so replay never labels an in-flight call unattempted.
+        stream.write(json.dumps({"pending": len(report["results"])}) + "\n")
+        stream.flush()
+        report["results"].append(record)
+        try:
+            result = call(provider, route, PROBES[row["probe"]], key)
+            record.update(result)
+            check_observation(record)
+        except (FailedRequest, ValueError, TypeError, AttributeError, KeyError) as exc:
+            code = exc.code if isinstance(exc, FailedRequest) else "invalid response"
+            if isinstance(exc, FailedRequest) and exc.cost_usd is not None:
+                record["cost_usd"] = exc.cost_usd
+            record["error"] = code
+            # Unsupported variants must not block the rest of a survey.
+            # Stop immediately on ambiguous billing, rate, auth or transport failures.
+            if code not in (400, 404, 422):
+                report["status"] = "stopped"
+                raise FailedRequest(code) from None
+        finally:
+            if "error" not in record and "live_tokens" not in record:
+                record["error"] = "interrupted"
+            if provider == "openrouter":
+                if "cost_usd" in record:
+                    charged += Decimal(record["cost_usd"])
+                else:
+                    missing += 1
+                    unconfirmed += Decimal(row["reserved_usd"])
+                report.update(
+                    reported_cost_usd=str(charged)
+                    if missing < len(report["results"])
+                    else None,
+                    missing_cost_receipts=missing,
+                    unconfirmed_reserve_usd=str(unconfirmed),
+                )
+            stream.write(json.dumps(record) + "\n")
+            stream.flush()
+    report["status"] = (
+        "partial" if any("error" in r for r in report["results"]) else "complete"
+    )
+
+
+def read_receipt(path):
+    report = json.loads(path.read_bytes())
+    if report.get("status") == "running":
+        # A process terminated before finalization. Replay completed records,
+        # never resubmit the outstanding call with uncertain billing.
+        journal = path.with_name(path.name + ".pending")
+        saved = []
+        pending = None
+        with journal.open(encoding="utf-8") as stream:
+            for line in stream:
+                if not line.endswith("\n"):
+                    break
+                row = json.loads(line)
+                if "pending" in row:
+                    index = row["pending"]
+                    if (
+                        pending is not None
+                        or type(index) is not int
+                        or index != len(saved)
+                        or index >= len(report["plan"])
+                    ):
+                        raise ValueError("invalid pending probe")
+                    pending = report["plan"][index]
+                else:
+                    saved.append(row)
+                    pending = None
+        if pending is not None:
+            saved.append(dict(pending, error="interrupted"))
+        report["results"] = saved
+    return report
+
+
+def validated_results(report):
+    """Return only a receipt consistent with its saved probe plan."""
+    plan_rows, saved = report.get("plan", []), report.get("results", [])
+    if report.get("schema") != 1 or not saved or len(saved) > len(plan_rows):
+        raise ValueError("expected a live report with its probe plan")
+    # Detect accidental edits to the plan. This is not a signature.
+    if report.get("plan_sha256") != plan_digest(report):
+        raise ValueError("changed probe plan")
+    if report.get("status") not in {"running", "stopped", "partial", "complete"}:
+        raise ValueError("invalid live report status")
+    provider = report["provider"]
+    if provider not in KEYS or (
+        report.get("status") == "complete" and len(saved) != len(plan_rows)
+    ):
+        raise ValueError("invalid provider or truncated receipt")
+    seen = set()
+    for old, planned in zip(saved, plan_rows):
+        probe = PROBES[old["probe"]]
+        encoded = encode_body(payload(provider, old["model"], probe, old["endpoint"]))
+        if hashlib.sha256(encoded).hexdigest() != old["probe_sha256"]:
+            raise ValueError(f"probe changed: {old['probe']}")
+        pair = (old["model"], old["probe"])
+        if pair in seen or any(old.get(k) != v for k, v in planned.items()):
+            raise ValueError("duplicate or changed probe receipt")
+        seen.add(pair)
+        if "error" not in old:
+            check_observation(old)
+            if not router.served_matches(
+                planned["model"],
+                planned["canonical"],
+                planned["endpoint"],
+                old.get("served"),
+                old.get("upstream"),
+            ):
+                raise ValueError("unexpected served model")
+    return saved
+
+
+def hosted_changes(baseline, provider, rows):
+    """Separate hosted count changes from local changes and rerouting."""
+    if baseline["provider"] != provider:
+        raise ValueError("baseline must use the same provider")
+    previous = {(r["model"], r["probe"]): r for r in validated_results(baseline)}
+    compared = Tally()
+    skipped = Tally()
+    for row in rows:
+        old = previous.pop((row["model"], row["probe"]), None)
+        if old is None:
+            skipped["new"] += 1
+        elif "error" in old or "error" in row:
+            skipped["failed"] += 1
+        elif not all(router.known_upstream(x.get("upstream")) for x in (old, row)):
+            skipped["unknown_upstream"] += 1
+        elif any(
+            old[k] != row[k]
+            for k in ("endpoint", "probe_sha256", "output_limit", "local_model")
+        ):
+            skipped["different_input"] += 1
+        elif any(old[k] != row[k] for k in ("canonical", "served", "upstream")):
+            skipped["different_route"] += 1
+        else:
+            change = row["live_tokens"] - old["live_tokens"]
+            row["hosted_input_change"] = change
+            compared["higher" if change > 0 else "lower" if change < 0 else "same"] += 1
+    return {
+        "baseline_sha256": digest(baseline),
+        "comparable": compared.total(),
+        "changes": dict(compared),
+        "excluded": dict(skipped),
+        "baseline_only": len(previous),
+    }
+
+
+def replay(report, cache, counter_cls, baseline=None):
+    """Recount the same observed requests with the installed library."""
+    from tocolo import model_info
+
+    saved = validated_results(report)
+    provider = report["provider"]
+    rows = []
+    for local, group_rows in groupby(saved, key=lambda row: row["local_model"]):
+        require_local_id(local, model_info)
+        with counter_cls(local, cache=cache) as counter:
+            for old in group_rows:
+                row = dict(old)
+                row.pop("hosted_input_change", None)
+                if "error" not in old:
+                    latest = estimate(
+                        counter, provider, local, PROBES[old["probe"]], old["endpoint"]
+                    )
+                    row.update(previous_local_tokens=old["local_tokens"], **latest)
+                rows.append(row)
+    summary = score(rows)
+    changes = Tally()
+    for row in rows:
+        if "diff" in row:
+            previous = row["previous_local_tokens"] - row["live_tokens"]
+            change = abs(row["diff"]) - abs(previous)
+            changes["worse" if change > 0 else "better" if change < 0 else "equal"] += 1
+    result = {
+        "schema": 1,
+        "status": "replay",
+        "provider": provider,
+        "results": rows,
+        "unattempted": len(report["plan"]) - len(saved),
+        "source_sha256": digest(report),
+        "absolute_error_change": dict(changes),
+        "summary": summary,
+    }
+    if baseline is not None:
+        result["hosted_comparison"] = hosted_changes(baseline, provider, rows)
+    return result
+
+
+def check_output(path, kind):
+    """Let dry runs replace earlier plans and replays replace earlier replays."""
+    if (
+        path.suffix == ".pending"
+        or path.with_name(path.name + ".pending").exists()
+        or path.resolve()
+        in {
+            (LIVE / name).resolve()
+            for name in ("openrouter.json", "openrouter-weekly.json")
+        }
+    ):
+        raise ValueError("choose an output separate from catalogs and recovery files")
+    if path.exists():
+        if kind in {"plan", "replay"} and path.is_file():
+            previous = json.loads(path.read_bytes())
+            if (
+                isinstance(previous, dict)
+                and previous.get("schema") == 1
+                and previous.get("status") == kind
+            ):
+                return
+        raise ValueError("choose a new --out path to preserve existing receipts")
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    ap.add_argument("--provider", choices=KEYS, default="openrouter")
+    ap.add_argument(
+        "--models", help="auto or comma-separated IDs, optionally remote=local"
+    )
+    ap.add_argument("--cache", help="local Tocolo tokenizer cache")
+    ap.add_argument(
+        "--refresh",
+        action="store_true",
+        help="fetch public OpenRouter lists without credentials",
+    )
+    ap.add_argument("--suite", choices=SUITES, default="smoke")
+    ap.add_argument(
+        "--top-text",
+        type=int,
+        default=0,
+        metavar="N",
+        help="inspect the first N weekly text listings with --models auto",
+    )
+    ap.add_argument(
+        "--top-embeddings",
+        type=int,
+        default=0,
+        metavar="N",
+        help="inspect the first N weekly embedding listings with --models auto",
+    )
+    ap.add_argument(
+        "--include-free",
+        action="store_true",
+        help="also allow explicitly listed, zero-priced :free variants in auto mode",
+    )
+    ap.add_argument(
+        "--shard", type=int, default=1, help="one-based partition of auto routes"
+    )
+    ap.add_argument("--shards", type=int, default=1)
+    ap.add_argument(
+        "--budget-usd",
+        default="0.25",
+        help="reserve cap, also limits the allowed key cap",
+    )
+    ap.add_argument(
+        "--budget-tokens",
+        type=int,
+        default=1_000_000,
+        help="input + output planning reserve",
+    )
+    ap.add_argument(
+        "--execute", action="store_true", help="send live probes, requires --out"
+    )
+    ap.add_argument(
+        "--expect-plan",
+        type=Path,
+        help="execute only if this reviewed dry run still matches",
+    )
+    ap.add_argument("--replay", type=Path, help="recount an existing receipt offline")
+    ap.add_argument(
+        "--baseline",
+        type=Path,
+        help="compare hosted usage to an older receipt during replay",
+    )
+    ap.add_argument("--out", type=Path, help="JSON report path")
+    args = ap.parse_args()
+    from tocolo import Counter, model_info
+
+    if args.baseline and not args.replay:
+        ap.error("--baseline requires --replay")
+    if min(args.top_text, args.top_embeddings) < 0:
+        ap.error("weekly listing counts cannot be negative")
+    if (args.top_text or args.top_embeddings or args.include_free) and (
+        args.provider != "openrouter" or args.models != "auto"
+    ):
+        ap.error(
+            "weekly selections and --include-free require OpenRouter --models auto"
+        )
+    if args.expect_plan and not args.execute:
+        ap.error("--expect-plan requires --execute")
+    if args.out:
+        check_output(
+            args.out, "live" if args.execute else "replay" if args.replay else "plan"
+        )
+    if args.replay:
+        if args.execute or args.refresh or args.models:
+            ap.error("--replay is offline and uses the original selection")
+        if args.out and args.out.resolve() == args.replay.resolve():
+            ap.error("choose an output distinct from the live receipt")
+        result = replay(
+            read_receipt(args.replay),
+            args.cache,
+            Counter,
+            read_receipt(args.baseline) if args.baseline else None,
+        )
+        if args.out:
+            write(args.out, result)
+        summary = {
+            **result["summary"],
+            "unattempted": result["unattempted"],
+            "absolute_error_change": result["absolute_error_change"],
+        }
+        if args.baseline:
+            summary["hosted_comparison"] = result["hosted_comparison"]
+        print(json.dumps(summary))
+        return int(bool(result["summary"]["failed"] or result["unattempted"]))
+    if args.execute and args.out is None:
+        ap.error("use a new --out path for each live run")
+    if not args.models or (
+        args.provider != "openrouter" and (args.models == "auto" or args.refresh)
+    ):
+        ap.error("supply --models (auto and --refresh are OpenRouter only)")
+    args.budget_usd = router.money(args.budget_usd)
+    if args.budget_tokens <= 0 or not 1 <= args.shard <= args.shards:
+        ap.error("expected a positive budget and 1 <= shard <= shards")
+    if args.shards != 1 and args.models != "auto":
+        ap.error("sharding requires --models auto")
+    report, routes = plan(args, Counter, model_info)
+    print(
+        f"{report['selected_routes']} routes, {report['selected_local_ids']} local IDs, {report['totals']}"
+    )
+    if report["skipped"]:
+        print("Excluded", dict(Tally(report["skipped"].values())))
+    if args.execute:
+        if args.expect_plan:
+            match_plan(args.expect_plan, report)
+        execute(report, routes, args.out)
+        print(json.dumps(report["summary"]))
+        return int(report["status"] != "complete")
+    if args.out:
+        write(args.out, report)
+    else:
+        for row in report["plan"]:
+            print(
+                row["model"],
+                row["local_model"],
+                row["probe"],
+                row["local_tokens"],
+                row["quality"],
+            )
+    print("Plan only. No inference or count requests sent.")
     return 0
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    try:
+        raise SystemExit(main())
+    except (KeyError, RuntimeError, ValueError, OSError) as error:
+        print(f"Stopped: {error}", file=sys.stderr)
+        raise SystemExit(2) from None

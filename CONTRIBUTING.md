@@ -14,7 +14,7 @@ Thank you for contributing to **Tocolo**! Please read [AGENTS.md](AGENTS.md) and
 
 - **Rust**: `1.91+` (`rust-version = "1.91"`) with `clippy`, `rustfmt`, and `wasm32-unknown-unknown`
 - **Python**: `3.11+` (for packaging scripts and Python native binding tests)
-- **Node.js**: `20+` (for Node/TS and WASM tests), plus optional `clang++` (C++17), `swift` (SwiftPM), `ruby` (with the `fiddle` gem), and `go` (cgo) for native binding checks
+- **Node.js**: `22+` (for Node/TS and WASM tests), plus optional `clang++` (C++17), `swift` (SwiftPM), `ruby` (with the `fiddle` gem), and `go` (cgo) for native binding checks
 
 ## Development Setup
 

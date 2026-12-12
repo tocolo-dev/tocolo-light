@@ -6,11 +6,12 @@ import shutil
 import subprocess
 import tarfile
 import tempfile
+from functools import partial
 from pathlib import Path
 
-from stage_site import stage
-from release_identity import archive_for, version
 from common import ROOT, expect, outcome, require, sha
+from release_identity import archive_for, version
+from stage_site import stage
 
 
 def run():
@@ -68,7 +69,7 @@ def check_packages(chrome, driver, results):
         with tempfile.TemporaryDirectory(prefix="tocolo-web-") as tmp:
             directory = Path(tmp)
             with tarfile.open(archive) as package:
-                for name in ("tocolo.js", "tocolo_bg.wasm"):
+                for name in ("tocolo.js", "tocolo_bg.wasm", "THIRD_PARTY.txt"):
                     data = package.extractfile("package/" + name).read()
                     (directory / name).write_bytes(data)
             wasm = base64.b64encode(
@@ -145,5 +146,5 @@ try {
         }
 
     for name, package in (("full", "tocolo-wasm"), ("slim", "tocolo-wasm-slim")):
-        results[name] = outcome(lambda: smoke(package, name == "slim"))
+        results[name] = outcome(partial(smoke, package, name == "slim"))
     return results

@@ -1354,7 +1354,9 @@ dependencies = [
  "tokenizers",
  "unicode-general-category",
  "unicode-normalization",
+ "unicode-normalization-alignments",
  "unicode-segmentation",
+ "unicode_categories",
  "wasm-bindgen",
 ]
 

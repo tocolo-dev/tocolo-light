@@ -8,6 +8,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### 2.1.0 candidate
 
+- Expanded the catalog to 558 IDs. The 54 additions include 26 embedding profiles, four rerankers, Motif-3 and GPT-OSS 20B and 120B with explicit Harmony special tokens.
+- Added [Kanana 2 O](docs/multimodal.md#kanana-2-o) image and audio estimates, including attachment boundaries within one user turn. Kanana 2 V Decide supports raw decision input text only.
+- Corrected BERT Unicode handling, Qwen3 and Qwen3-VL embedding limits, Gemma 4 conversation history, Gemma 4 and Llama 4 image accounting, Astra audio pricing and UTF-8 sampling limits.
+- Added ten [single-user checkpoint templates](docs/studies/user-messages.md#checkpoint-specific-verification). Chat and Responses warn on unmodeled template settings. Rust callers constructing `ChatRequest` or `ResponsesRequest` with every field must add `template_options: Default::default()`.
+- Structured requests include [automatic sequence markers](docs/multimodal.md#short-text-windows) for 35 text embedding checkpoints. Raw counts are unchanged. Use the raw input budget with `text` and the processed budget with `count_request`.
+- Canonical requests now reject unrecognized fields. CLI profiles and batches reject mixed request formats. Pass provider-specific JSON to the corresponding adapter. Gemini reports estimates for tool and response schemas.
+- Corrected Claude tool prompts and structured output handling, preserved native request warnings in CLI profiles and batches, and stopped treating cache breakpoints as confirmed hits.
+- Reduced normalization work on mostly ASCII documents, sped up WordPiece and Unigram, improved batch scheduling and allowed more safe streaming and parallel splits. See the [measured Python comparison](docs/benchmarks.md) for workload, environment and raw timing data.
+- Added 54 reviewed OpenRouter names. Gateway-qualified DeepSeek V4 routes retain the original checkpoints when native aliases move. Gemini embedding batches accept a transport ID, and Chat accepts the Gemma `reasoning` spelling.
+- Added an opt-in [hosted verification tool](docs/live-verification.md) for planning, budgeting and replay, plus offline checks of public chat and embedding usage. Provider credentials remain outside the library and release tests.
+- Hardened cache export and import, rejected unsupported managed Anthropic tools and corrected native argument checks. Set `TOCOLO_LIBRARY` or pass a library path when using the installed Ruby gem.
+
 - Renamed the project from Lexcount to Tocolo before publication. See the [migration checklist](docs/migration.md) for package names, native symbols, cache settings and ignore files.
 - Restored the native-only SentencePiece build and corrected counter-pool eviction when Gemini uses a fallback vocabulary.
 - Added the missing TypeScript currency operation, verified every supported operation against the compiler and fixed cleanup of interrupted Node cache downloads.

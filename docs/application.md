@@ -28,9 +28,22 @@ with CounterPool("./tokenizers") as pool:
         print(ergo.text_batch(["hello", "hello again"]))
 ```
 
-`text_batch` returns integers in input order (and automatically parallelizes large batches when compiled with `--features parallel`). Call `text` for the method and quality of that counter. Single text, raw batch and media buffers preserve embedded NULs. Other models and supported inputs can be discovered with `models()` or `model_info(id)` in Python and Rust and `models()` or `modelInfo(id)` in Node. Lookup supports exact catalog IDs, case-insensitive matches, gateway/provider prefixes (`openai/gpt-4o`, `openrouter/openai/gpt-4o`, `alibaba/Qwen3-8B`, rejecting mismatched providers such as `anthropic/gpt-4o`), and unrecognized dated snapshots (`-YYYY-MM-DD` / `-YYYYMMDD`), which fall back to the base model with `quality: "estimate"` and a `snapshot_alias:` method prefix. For unlisted or private fine-tunes, load a local Hugging Face `tokenizer.json`, `.tiktoken`, `tekken.json`, or SentencePiece `.model` directly via `Counter::from_tokenizer_bytes` / `from_tokenizer_file` (Rust), `Counter.from_tokenizer_bytes` / `from_tokenizer_file` (Python), `Counter.fromTokenizerBytes` / `fromTokenizerFile` (Node), or `Counter.fromTokenizer` (WASM).
+Use `text_batch` for integer counts in input order. Call `text` once on a representative input to check the counter's method and quality. Single text, raw batch and media buffers preserve embedded NULs.
 
-With the optional `parallel` feature, eligible BPE and Claude inputs from 64 to 128 KiB can split at safe boundaries. When multiple callers compete for Rayon workers, excess medium inputs can run serially on their calling threads. Benchmark concurrency and single-call latency separately. Limit application concurrency directly if total CPU consumption matters.
+### Resolve a model ID
+
+Use `models()` to list the catalog. To inspect one entry, call `model_info(id)` in Python or Rust, or `modelInfo(id)` in Node.
+
+- Preserve case when copying model IDs. `moonshotai/Kimi-K3.1-Pro` selects the installable checkpoint, while `moonshotai/kimi-k3.1-pro` selects a hosted estimate. The same distinction applies to Kimi K2.7 Code.
+- Lookup tries the exact catalog ID first, then a case-insensitive match and matching provider prefixes. For example, `openai/gpt-4o` and `openrouter/openai/gpt-4o` resolve to `gpt-4o`. The conflicting prefix in `anthropic/gpt-4o` is rejected.
+- Keep the gateway prefix for [reviewed OpenRouter names](../data/openrouter_aliases.json). For example, `openrouter/anthropic/claude-sonnet-4.6` resolves to `claude-sonnet-4-6`. The [gateway's April Flash](https://openrouter.ai/deepseek/deepseek-v4-flash) maps to `deepseek-ai/DeepSeek-V4-Flash`. The [native name](https://api-docs.deepseek.com/quick_start/pricing/) `deepseek-v4-flash` points to V4.1 Flash 1017. The same distinction applies to Pro and Vision Exp.
+- Keep the actual request ID and upstream alongside the resolved ID. A tokenizer match says nothing about the price or the hosted prompt format. Supply the route's rate card when it differs. The [validation planner](live-verification.md) separates free, batch and moving names.
+- An unrecognized dated snapshot (`-YYYY-MM-DD` or `-YYYYMMDD`) can map to the base model. Its quality drops to `estimate` and its method starts with `snapshot_alias:`. Use `exact_text` to reject this fallback. If a request names an unknown snapshot, open a counter for that snapshot before counting the request. A base-model counter rejects the mismatch. In Rust, `counter.matches_model(id)` also accepts reviewed aliases.
+- For a private fine-tune or an unlisted checkpoint, [load a local tokenizer](#bring-your-own-tokenizer).
+
+### Parallel work
+
+With the optional `parallel` feature, `text_batch` distributes sufficiently large batches across workers. Eligible BPE, Claude and SentencePiece engines can split inputs of at least 64 KiB at safe boundaries. When callers compete for Rayon workers, excess inputs can run on the calling threads. Benchmark concurrency and single-call latency separately. Limit application concurrency directly if total CPU use matters.
 
 ## Edited documents
 
@@ -56,6 +69,8 @@ Use a full pass for individual prompts, billing comparisons and decisions near a
 
 If you only need a yes/no budget decision, `fits` can stop early. For incrementally arriving text, use a stream counter so tokens crossing fragment boundaries are accounted for. For large documents, [sampling](#sampling-and-context-limits) trades accuracy for less work.
 
+For an OpenAI-compatible payload, pass the original object to `chat_detailed` or `openai_responses`. Canonical conversion loses the distinction between a string and a one-item content list. It also drops template options. With explicit reasoning or template controls the adapter counts the default rendering, reports `estimate` and adds `chat_template_options_not_modeled`. If you have the actual renderer, tokenize its output using the same special-token policy as the server. [Checkpoint examples](studies/user-messages.md#checkpoint-specific-verification)
+
 For a recurring workload on an estimated route, `Counter::calibrated_text` and `Counter::calibrated_user_message` apply a scale bound to the model and method. Fit raw text and complete requests separately with `scripts/calibrate.py` from the repository. Evaluate on separate examples from the same workload and check undercounts as well as average error. Calibration remains an estimate.
 
 ### Bring your own tokenizer
@@ -64,14 +79,20 @@ Use `Counter::from_tokenizer_file` or `Counter::from_tokenizer_bytes` for a priv
 
 ## Structured requests
 
-Use `Counter::count_request(&Request)` for a canonical, provider-agnostic request (`system`, multi-turn `messages`, `tools`, `response_format`, and inline image/audio/PDF/video parts) returning a `RequestCount` with an itemized `breakdown` (`text`, `framing`, `tools`, `response_format`, `images`, `audio`, `pdf`, `video`) plus top-level `cached_input_tokens` and `warnings`. Provider-native adapters accept real API JSON payloads (ignoring non-token-affecting sampling fields such as `temperature`, `top_p`, `stream`, `seed`, and `max_tokens`):
+Pass one request format at a time. `profile` and `batch-jsonl` reject mixed input fields such as `messages` with `contents`. Use the dedicated adapter when two formats look alike. A Gemma Chat system message sent as a list of parts can have different spacing from a canonical system message. Include the matching `model` in Chat JSON to preserve that distinction during CLI detection. For an assistant trace, supply either `reasoning` or `reasoning_content` as a string.
+
+Use `Counter::count_request(&Request)` for a canonical, provider-agnostic request (`system`, multi-turn `messages`, `tools`, `response_format`, and inline image/audio/PDF/video parts) returning a `RequestCount` with an itemized `breakdown` (`text`, `framing`, `tools`, `response_format`, `images`, `audio`, `pdf`, `video`) plus top-level `cached_input_tokens` and `warnings`. Provider adapters also accept API JSON payloads and ignore sampling fields such as `temperature` and `top_p`.
 
 | Adapter | Scope | Result |
 | --- | --- | --- |
-| `chat` / `chat_detailed` | All OpenAI chat models (`gpt-4o*`, `gpt-4.1*`, `gpt-5*`, `gpt-6*`, `o1`/`o3`/`o4-mini`), Amazon Ergo, and open-weight chat families (Qwen/ChatML, DeepSeek, GLM, Mistral Tekken, Kimi, Gemma 4, LiquidAI LFM). Supports `system`/`developer`/`user`/`assistant`/`tool` roles, `tool_calls`, nested JSON Schema tools, `response_format`, and inline base64 images and audio (`wav`/`mp3`/`flac`/`ogg`/`opus`) | Exact on pinned Ergo checkpoints without tools/media; estimate elsewhere. Preserves exact OpenAI Cookbook totals (124, 101) and 24/24 Ergo fixtures |
-| `openai_responses` | OpenAI Responses API (`instructions`, string or item-list `input`, `function_call`/`function_call_output`, `tools`, `text.format`, inline images/files) | Uses measured single-user framing for plain-text inputs where available; estimate for multi-item/tool payloads |
-| `anthropic_messages` / `anthropic_messages_detailed` | All 20 Claude models (18 with measured single-user profiles): single-user, arbitrary multi-turn conversations, `system` (string or blocks), `tools`, `tool_use`/`tool_result`, `thinking`, base64 `image` and `document` (PDF) blocks | Estimates matched 14 archived requests and five of six independent [holdout requests](../verification/ISSUES.md). The Haiku 4.5 assistant-prefill case ran three tokens high. |
-| `gemini_request` / `gemini_request_detailed` | All Google Gemini and Gemma models: `contents`, `systemInstruction`, `functionCall`/`functionResponse`, `tools`, `generationConfig.responseSchema`, and `inlineData` (images, PDFs, WAVs) | Estimate; matches 15/15 Google SDK fixtures across 16 Gemma-3-backed routes |
+| `chat` / `chat_detailed` | All OpenAI chat models (`gpt-4o*`, `gpt-4.1*`, `gpt-5*`, `gpt-6*`, `o1`/`o3`/`o4-mini`), Amazon Ergo, and open-weight chat families (Qwen/ChatML, DeepSeek, GLM, Mistral Tekken, Kimi, Gemma 4, LiquidAI LFM). Supports `system`/`developer`/`user`/`assistant`/`tool` roles, `tool_calls`, nested JSON Schema tools, `response_format`, and inline base64 images and audio (`wav`/`mp3`/`flac`/`ogg`/`opus`) | Tocolo reproduces both OpenAI Cookbook examples and the pinned Ergo fixtures. Check the returned quality for your specific model and message shape. [Routed requests](live-verification.md#examples-from-real-recordings) can differ. |
+| `openai_responses` | OpenAI Responses API (`instructions`, string or item-list `input`, `function_call`/`function_call_output`, `tools`, `text.format`, inline images/files) | Uses measured single-user framing for plain-text inputs where available. Multi-item and tool payloads are estimates. |
+| `anthropic_messages` / `anthropic_messages_detailed` | All 20 Claude models (18 with measured single-user profiles): single-user and multi-turn messages, `system` (string or blocks), client-defined `tools`, `tool_use`/`tool_result`, `thinking`, base64 `image` and `document` (PDF) blocks | Estimates can miss tool and schema overhead. On six [direct recordings](live-verification.md#examples-from-real-recordings) one matched and five were low by 10–168 tokens. |
+| `gemini_request` / `gemini_request_detailed` | Use `contents` for Gemini and Gemma generation, and `content` for [Google embeddings](multimodal.md#short-text-windows). Generation supports `systemInstruction`, `functionCall`/`functionResponse`, `tools`, `generationConfig.responseSchema`, and `inlineData` (images, PDFs, WAVs) | Estimate. The Google SDK fixtures and [hosted usage](live-verification.md#examples-from-real-recordings) measure different things. All five recorded Gemini 3 Flash Preview requests differed from the estimate. |
+
+The Gemini adapter counts selected strings from tool declarations, calls and results. `gemini_tool_framing_not_counted` flags missing server formatting. For typed schemas it follows the [local SDK traversal](https://github.com/googleapis/python-genai/blob/d4c3c9efa278a0022392baf8386b0a0e4dec5125/google/genai/local_tokenizer.py#L134-L206) for common fields. Tocolo also traverses `parametersJsonSchema` and `responseJsonSchema`. `gemini_response_schema_estimate` flags schema accounting that can differ from hosted usage. The detailed adapter warns when it omits `toolConfig` or managed tools such as Google Search.
+
+The Anthropic adapter accepts client tools with an omitted type or `"type":"custom"`. Estimates include one [tool system prompt](https://platform.claude.com/docs/en/about-claude/pricing#tool-use) per nonempty tool list. For [forced tool use](https://platform.claude.com/docs/en/agents-and-tools/tool-use/define-tools), count the original Messages payload. Canonical requests assume automatic tool choice. A model missing from the published table uses a 313-token estimate and reports `anthropic_tool_prompt_unpublished`. The remaining schema and turn costs are estimates. For [server tools](https://platform.claude.com/docs/en/agents-and-tools/tool-use/web-search-tool) and [MCP servers](https://platform.claude.com/docs/en/agents-and-tools/mcp-connector), the provider controls part of the input. Tocolo rejects those declarations to avoid understating the request. Use recorded provider usage for these requests.
 
 The CLI accepts JSON on stdin or `--file` with `chat MODEL`, `responses MODEL`, `request MODEL`, `profile MODEL` (auto-detecting canonical, OpenAI Chat, Anthropic Messages, or Gemini JSON), `trim-request MODEL`, `anthropic-messages MODEL`, and `gemini-request MODEL`, plus `info MODEL`, `fits MODEL`, `truncate MODEL`, `chunk MODEL`, `estimate MODEL` (`--min-strata`, `--max-strata`, `--max-sample-fraction`), `token-spans MODEL`, `compare MODELS`, `batch-jsonl MODEL FILE` (`--override-model`, `--continue-on-error`), `cost MODEL --input N --output M` (or `--file usage.json --batch`), and `.gitignore`-aware parallel directory counting via `count-dir MODEL DIR` (`--exclude`, `--sampled`). Pass `-q`/`--raw` for bare scalar output in shell scripts, and configure the artifact cache via `--cache`, `TOCOLO_CACHE`, or the default OS cache directory.
 
@@ -88,11 +109,15 @@ All native language bindings link against the unified `tocolo_v2_*` C ABI ([bind
 
 ## Budgeting and pricing
 
-`check_context(input_tokens, reserved_output)` checks known input, output and combined limits. The result reports each overflow and remaining combined capacity. An unknown combined window gives `fits: null` unless a known limit already fails. A caller-supplied limits object replaces the model snapshot. Supply the complete serialized request count when enforcing a request budget.
+`check_context(input_tokens, reserved_output)` checks known input, output and combined limits. The result reports each overflow and remaining combined capacity. An unknown combined window gives `fits: null` unless a known limit already fails. A caller-supplied limits object replaces the model snapshot. For embeddings, pass the raw text count to this check. For a complete input, use `profile_request(...).context` or, in Rust, `request_limits().check(total, 0)`. For chat, include framing and content in the input count.
 
 ### Raw text and chunking
 
-`fits`, `truncate`, `chunks` and `chunk_with` use the same raw-text method as the counter. On byte-bounded encodings a byte length within the budget proves that the text fits immediately. Otherwise the counter can examine a prefix or count the full input. A fitting string survives truncation unchanged. `chunk_with` supports overlap and `ChunkBoundary::{Token, Line, Paragraph, Sentence}` and returns `text`, `start_byte`, `end_byte` and `tokens` per chunk.
+`fits`, `truncate`, `chunks` and `chunk_with` use the same raw-text method as the counter. On byte-bounded encodings a byte length within the budget proves that the text fits immediately. Otherwise the counter can examine a prefix or count the full input.
+
+`truncate` preserves a fitting string unchanged. When the input exceeds the budget it returns a fitting UTF-8 prefix. It may stop before the longest one because adding a character can reduce the count. For example, GPT-4o counts `cach` as two tokens and `cache` as one.
+
+`chunk_with` supports overlap and `ChunkBoundary::{Token, Line, Paragraph, Sentence}` and returns `text`, `start_byte`, `end_byte` and `tokens` per chunk.
 
 `token_spans` returns half-open ranges in the original UTF-8 **bytes**. A token may cover part of a character. In Rust use `&text.as_bytes()[range]` for those bytes. Use `chunks` for valid text boundaries. A backend that cannot map tokens to the original input, for example after an NFC rewrite, can return `Error::Unsupported` even when it can count the string.
 
@@ -100,9 +125,22 @@ To control how the tokenizer treats literals such as `<|endoftext|>`, call `text
 
 ### Sampling and context limits
 
-`estimate_sampled(text, options)` and `estimate_file_sampled(path, options)` sample windows with surrounding context. The file method supports random access. A zero-token sample triggers a full count for effective inputs up to 1 MiB, which catches short islands of text among whitespace. Larger inputs can still have a zero estimate despite containing tokens. Check `exact_fallback` to see whether the counter processed the entire input. Even a full pass on an estimated model retains estimate quality.
+`estimate_sampled(text, options)` and `estimate_file_sampled(path, options)` sample windows with surrounding context. The file method supports random access. The byte budget covers the sampled windows. Reading surrounding context, scanning frame padding and falling back to a full count can require more bytes.
+
+For effective inputs up to 1 MiB, a zero estimate triggers a full count. The same applies when the windows average at most one observed token, the interval includes zero and relative uncertainty reaches 100%. This catches short islands of text among whitespace. Larger inputs can still have a zero estimate despite containing tokens. Check `exact_fallback` to see whether the counter processed the entire input. Even a full pass on an estimated model retains estimate quality.
 
 `lower_bound_95` and `upper_bound_95` describe a nominal sampling interval. Repetition or a dense attachment can make the observed error larger than the target. Sampling cannot measure the gap between a local estimate and a hosted provider.
+
+For documents with short bursts of code or dense data, try more locations with shorter windows. This keeps the same initial 32 KiB sampling budget and the same 1 MiB maximum as the defaults. More windows require more surrounding context and file reads. Compare the results against full counts on representative inputs.
+
+```rust
+let options = tocolo::SampleOptions {
+    min_strata: 64,
+    window_bytes: 512,
+    max_strata: 2048,
+    ..Default::default()
+};
+```
 
 - For a strict budget, use `check_context_sampled`. It needs a proven bound or the full local count. Inspect `context.fits` and `provisional` before admitting a request.
 - For a statistical decision, opt into `check_context_sampled_provisional` or the CLI's `count-dir --sampled --budget N --provisional-budget`.
@@ -111,13 +149,23 @@ To control how the tokenizer treats literals such as `<|endoftext|>`, call `text
 
 Pass text deltas to `counter.stream()` after parsing the transport protocol. Use `push` for a running count, or `feed` to defer work until `tokens()`, `snapshot()` or `finish()`. Use `push_bytes` or `feed_bytes` when UTF-8 characters can span frames. Rust also exposes `stream_owned()`, `reset()` and `estimate_cost_with_input()`.
 
+Streaming discards completed prefixes where the tokenizer can split safely. A long sequence without a usable boundary can stay in memory. Asking for a count on every small update can then take quadratic total work. For such inputs, prefer `feed` and query the count at intervals.
+
 For OpenAI Responses with `previous_response_id`, `conversation` or `prompt`, supply the known remote token count with `openai_responses_with_prior` (`--prior-tokens`). For Gemini `cachedContent` use `gemini_request_detailed_with_cached` (`--cached-tokens`). Tocolo cannot fetch remote history.
 
 ### Batching and prices
 
 `BatchPlanner` accepts per-item token counts, a token cap, an item cap, and fixed per-batch overhead—plus `plan_with_costs` (`plan_batch_with_costs` in Python, `planBatchWithCosts` in Node, `planBatchWithCostsJson` in WASM) for an optional per-batch cost cap in trillionths of a dollar.
 
-Price-sheet rates are **integer microdollars per million tokens** (`Rates`). Usage fields are disjoint and support `batch: true` (selecting `batch_input`/`batch_output` or applying `batch_discount_bps`) as well as automatic `long_context_threshold` (`long_input`, `long_output`, `long_cache_read`, `long_cache_write`, `long_reasoning`) and multi-step `tiers: Vec<ContextTier>` (e.g., 32k / 128k / 256k curves). Use `PriceSheet::bundled()`, `PriceSheet::empty(source)`, `PriceSheet::from_json()`, `with_model()`, and `merge()` to customize or override rates at runtime. Each `CostEstimate` reports `source` (`Cow<'static, str>`), `tier` (`Cow<'static, str>`), per-category `trillionths_usd`, `total_trillionths_usd` (`total_trillionths() -> u128` in Rust), and an exact decimal `total_usd`; core output structs also derive `Deserialize` for round-trip JSON workflows.
+Rates are integer microdollars per million tokens. Start with `PriceSheet::bundled()` or `PriceSheet::empty(source)`. Add individual overrides with `with_model()` or combine sheets with `merge()`. Use `PriceSheet::from_json()` for external rates.
+
+Keep usage fields disjoint. Set `batch: true` to apply explicit batch rates or a discount in basis points. A discount rounds each line down to a trillionth of a dollar. For a long-context threshold or multiple `ContextTier` entries, each field uses the highest crossed threshold that sets it. An absent required price returns an error.
+
+A Rust `CostEstimate` includes the source string, the selected tier, itemized `trillionths_usd` and an exact decimal `total_usd`. Use `total_trillionths()` for the integer total. The JSON field is `total_trillionths_usd`. Deserialization rejects malformed or overflowing integer totals. For a manually edited struct use `checked_total_trillionths()`.
+
+Anthropic `cache_control` marks a prefix eligible for caching. `anthropic_messages_detailed` reports its size as `cached_input_tokens`. The CLI uses ordinary input pricing for that prefix in both `profile` and `batch-jsonl`. The batch report also shows `cacheable_input_tokens`. Actual cache reads can cost less and writes can cost more. To model a known hit, set `CompareOptions.cache_read_tokens` or provide disjoint `Usage` to `Counter::estimate_cost`.
+
+For model comparisons and `batch-jsonl`, missing audio or cache-read rates fall back to the ordinary input rate. Both paths use `CompareOptions::estimate_cost` and preserve billable units when picking a price tier. The context total includes the audio context tokens. For GPT-6.3 Astra, 600 audio context tokens contribute 1,200 billable input units. Use `Counter::estimate_cost` on disjoint, already billable usage to require an explicit price for every category.
 
 ```python
 from tocolo import Counter
@@ -130,7 +178,7 @@ with Counter("gpt-4o") as model:
     assert result["total_usd"] == "0.002250000000"
 ```
 
-Limits and pricing come from direct provider/ID matches in the same models.dev snapshot used to build this catalog. The price sheet records the source file's SHA-256. A missing rate or limit means the catalog has no reviewed value. [Prices](../data/pricing.json) · [Limits](../data/models.json)
+The bundled sheet records the models.dev snapshot digest. [GPT-6.3 Astra](https://developers.openai.com/api/docs/models/gpt-6.3-astra) and [Meta Muse Ember 1.1 and Spark 1.3](https://dev.meta.ai/docs/pricing-rate-limits) use provider rate cards. Check the specific model's limits separately. A missing rate or limit means the catalog has no reviewed value. [Prices](../data/pricing.json) · [Limits](../data/models.json)
 
 ### Local tariffs and currency conversion
 
@@ -179,11 +227,13 @@ Image headers (`image_bytes` / `image_file`), PDFs (`pdf_bytes` / `pdf_file`, wi
 
 ### Embedding items
 
-Give each embedding item one user message. Tocolo omits chat framing, counts the supplied content, and reports the full length so you can check the input budget before sending the item. The Gemini adapter accepts singular `content` for embedding requests. [Examples, input limits and processor assumptions](multimodal.md)
+Give each embedding item one user message. Tocolo counts the supplied content, [automatic markers](multimodal.md#short-text-windows) for supported text checkpoints, and the default processor framing for OpenEmbed and Qwen3-VL embeddings. Use `profile_request` to check the full input length before truncation. The Gemini adapter accepts singular `content` for embedding requests. [Examples, input limits and processor assumptions](multimodal.md)
+
+For `batch-jsonl`, each embedding `input` string uses the same framing as `profile`. Explicit token ID arrays count as supplied. Use a `text` row to count raw content. Without `--max-tokens`, `trim-request` respects both the processed input cap and the context left after `--reserved-output`. An explicit budget overrides the default.
 
 ### Choosing a video rule
 
-Check `model_info(id)["capabilities"].get("video")` in Python or `counter.capabilities().video` in Rust for a dedicated provider rule. If that field is absent, a generation model with a vision rule can still estimate a sequence of independent images from dimensions and FPS. This fallback does not establish whether the provider accepts a native video or how it compresses frames.
+Check `model_info(id)["capabilities"].get("video")` in Python or `counter.capabilities().video` in Rust for a dedicated provider rule. When the field is absent, most vision-capable generation models can estimate independent frames from dimensions and FPS. [Kanana 2 O](multimodal.md#kanana-2-o) rejects video, and embedding models require a dedicated video rule. An independent-frame estimate cannot establish whether the provider accepts a native video or how it compresses frames.
 
 [Amazon Nova Lite and Pro v1](https://docs.aws.amazon.com/nova/latest/userguide/modalities-video.html) resize frames independently of the source resolution. Use `c.video(30_000)` for 30 seconds. Tocolo rounds a partial second up, budgets 288 tokens per sampled second and caps the estimate at 960 frames (276,480 tokens). Omit FPS and use automatic detail because the provider controls sampling.
 

@@ -7,16 +7,26 @@ import re
 from collections import Counter, defaultdict
 from pathlib import Path
 
-from common import ROOT, BUDGET_MODELS, BUNDLED_MODELS, operation_cases, read, require
+from common import (
+    ROOT,
+    BUDGET_MODELS,
+    BUNDLED_MODELS,
+    check_usage_replay,
+    operation_cases,
+    read,
+    require,
+)
 from mutations import MUTATIONS
 from run import LANES, PROOF, findings, source_identity
 
 
 PROCESSOR_CHECKS = {
-    "qwen.processor": ("images", "rejections"),
+    "qwen.processor": ("images", "requests", "rejections"),
     "openembed.processor": ("images", "requests", "rejections"),
     "voyage.processor": ("images", "videos", "rejections"),
     "mistral.processor": ("images",),
+    "gemma4.processor": ("images",),
+    "llama4.processor": ("images",),
     "glm.processor": ("images", "rejections"),
     "nano-omni.processor": ("images", "videos", "audio"),
 }
@@ -75,6 +85,10 @@ def check_release(run, evidence):
                 and row["counts"] == row["span_lists"] > 0,
                 f"{name} missing bundled spans for {model}",
             )
+            require(
+                row.get("special_policy_cases", 0) > 0,
+                f"{name} missing special-token checks for {model}",
+            )
         origins = [key for group in inv["configs"] for key in group["origins"]]
         require(
             sorted(origins) == sorted(pins) and set(inv["pins"]) == set(pins),
@@ -123,15 +137,8 @@ def check_release(run, evidence):
         and closed["source_holdout"]["records"],
         "incomplete provider replay",
     )
-    usage = closed.get("usage_recordings", {}).get("records", [])
-    require(
-        Counter((row["model"].split("-")[0], row["kind"]) for row in usage)
-        == {
-            ("amazon.nova", "single_input"): 4,
-            ("amazon.nova", "reply"): 4,
-            ("grok", "reply"): 2,
-        },
-        "incomplete Nova or Grok replay",
+    check_usage_replay(
+        closed.get("usage_recordings", {}), read(ROOT / "verification/references.json")
     )
     cases = {c["id"] for c in operation_cases()}
     contracts = evidence["contracts"]["results"]
@@ -260,7 +267,8 @@ def release(path):
             f"{sum(v['status'] == 'passed' for v in inv['pins'].values())}/{len(inv['pins'])} manifest entries passed. "
             f"Across {len(inv['configs'])} engine configurations, {deep['passed']} passed external-reference checks "
             f"({tested:,} raw counts) and {deep['regression_only']} had local replay evidence. "
-            f"The two bundled encodings supplied {sum(v.get('span_lists', 0) for v in inv['bundled'].values())} additional whole-span comparisons.",
+            f"Bundled models supplied {sum(v.get('span_lists', 0) for v in inv['bundled'].values()):,} additional whole-span comparisons "
+            f"and {sum(v.get('special_policy_cases', 0) for v in inv['bundled'].values()):,} special-token policy checks.",
         ]
         if budgets := inv.get("budgets"):
             passed = [row for row in budgets.values() if row["status"] == "passed"]
@@ -343,17 +351,48 @@ def release(path):
         if groups:
             lines += [
                 "",
-                "Public recordings compare raw text to single-user request usage or completed reply usage. Reply counts may include hidden delimiters.",
+                "Public recordings compare raw text, routed chat requests and visible replies separately. Reply counts may include hidden delimiters.",
                 "",
             ]
             for (model, kind), errors in sorted(groups.items()):
-                label = (
-                    "single-user inputs"
-                    if kind == "single_input"
-                    else "visible replies"
-                )
+                label = {
+                    "single_input": "single-user inputs",
+                    "routed_input": "OpenRouter chat requests",
+                    "reply": "visible replies",
+                }[kind]
                 lines.append(
                     f"- `{model}` {label} matched {errors.count(0)}/{len(errors)}. Local minus recorded ranged from {min(errors)} to {max(errors)} tokens."
+                )
+        for key, label in [
+            ("router_inputs", "OpenRouter"),
+            ("direct_inputs", "Direct API"),
+        ]:
+            routes = closed.get("usage_recordings", {}).get(key, [])
+            if not routes:
+                continue
+            lines.extend(
+                [
+                    "",
+                    f"{label} recordings from selected requests. These include overlapping prompts.",
+                    "",
+                    "| Endpoint | Matches | Undercounts | Local minus recorded |",
+                    "| --- | ---: | ---: | ---: |",
+                ]
+            )
+            for endpoint in sorted({r["endpoint"] for r in routes}):
+                errors = [r["error"] for r in routes if r["endpoint"] == endpoint]
+                lines.append(
+                    f"| `{endpoint}` | {errors.count(0)}/{len(errors)} | {sum(v < 0 for v in errors)} | {min(errors)} to {max(errors)} |"
+                )
+            processed = [r for r in routes if r.get("processed") is not None]
+            if processed:
+                hits = sum(r["processed"] == r["observed"] for r in processed)
+                lines.extend(
+                    [
+                        "",
+                        f"On the embedding subset with a pinned checkpoint, its default single-input postprocessor matched {hits}/{len(processed)}. "
+                        "This is a separate diagnostic on one shared text. Raw counts exclude automatic markers.",
+                    ]
                 )
         holdout = closed.get("source_holdout", {}).get("records", [])
         if holdout:

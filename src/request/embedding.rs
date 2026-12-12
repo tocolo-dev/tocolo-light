@@ -132,6 +132,26 @@ pub(super) fn count(
     }
 
     let gemini = model.vision == Some(Vision::GeminiEmbedding);
+    let qwen_vl = model.vision == Some(Vision::QwenVlEmbedding);
+    if qwen_vl {
+        // The checkpoint helper has one slot per modality, in this order.
+        let parts = match input.content.as_slice() {
+            [ContentPart::Video { .. }, rest @ ..] => rest,
+            rest => rest,
+        };
+        let parts = match parts {
+            [
+                ContentPart::ImageBytes { .. } | ContentPart::ImageDimensions { .. },
+                rest @ ..,
+            ] => rest,
+            rest => rest,
+        };
+        if !matches!(parts, [] | [ContentPart::Text { .. }]) {
+            return Err(Error::Invalid(
+                "Qwen3-VL embeddings accept up to one video, one image and one text part, in that order".into()
+            ));
+        }
+    }
     let mut breakdown = CountBreakdown::default();
     let mut warnings = Vec::new();
     // The Voyage SDK joins text in order even across intervening media.
@@ -155,6 +175,14 @@ pub(super) fn count(
         {
             joined.push_str(text);
             continue;
+        }
+        if qwen_vl
+            && let ContentPart::Text { text } = part
+            && (text.contains("<|image_pad|>") || text.contains("<|video_pad|>"))
+        {
+            return Err(Error::Invalid(
+                "Qwen3-VL reserves media placeholders for the processor".into(),
+            ));
         }
         if gemini {
             match part {
@@ -196,6 +224,26 @@ pub(super) fn count(
     if let Some(joined) = voyage_text {
         breakdown.text = counter.text_tokens(&joined)?;
     }
+    let markers = model.embedding_special_tokens();
+    if markers != 0 {
+        add_tokens(&mut breakdown.framing, markers)?;
+    }
+    if qwen_vl {
+        // Pinned Qwen3-VL embedding template under Transformers 5.23. The
+        // default system message occupies 11 positions, the user header 3,
+        // the user close and assistant prompt 5, and the pooling marker 1.
+        // A leading media marker separates the user header from the text.
+        breakdown.framing = 20;
+        if let [ContentPart::Text { text }] = input.content.as_slice()
+            && text.starts_with(char::is_whitespace)
+        {
+            // The header newline may merge with the start of the text.
+            let mut total = counter.text_tokens(&format!("user\n{text}"))?;
+            add_tokens(&mut total, 18)?;
+            breakdown.text = breakdown.text.min(total);
+            breakdown.framing = total - breakdown.text;
+        }
+    }
     if let Some(cap) = capture {
         cap.messages.push(breakdown.clone());
         cap.message_extra_framing.push(0);
@@ -208,8 +256,12 @@ pub(super) fn count(
     };
     let method = if model.vision == Some(Vision::OpenEmbed) {
         "embedding:open_embed_transformers_5_23"
+    } else if qwen_vl {
+        "embedding:qwen3_vl_default"
     } else if gemini {
         "embedding:google_cloud"
+    } else if markers != 0 {
+        "embedding:single_sequence"
     } else {
         "embedding"
     };

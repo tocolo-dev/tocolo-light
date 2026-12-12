@@ -1,5 +1,5 @@
 //! Per-section token and cost profiling for structured [`Request`] payloads.
-use crate::request::{CountBreakdown, Request, Role, count_part, openai};
+use crate::request::{CountBreakdown, Request, Role, count_part, openai, templates};
 use crate::{ContextCheck, CostEstimate, Counter, Error, PriceSheet, Quality, Usage};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
@@ -116,6 +116,25 @@ impl Counter {
     ) -> Result<RequestProfile, Error> {
         let mut cap = crate::request::SectionCapture::default();
         let count = self.count_request_with_capture(request, true, Some(&mut cap))?;
+        self.profile_from_count(
+            request,
+            prices,
+            count,
+            cap,
+            templates::SystemForm::Canonical,
+        )
+    }
+
+    // Provider adapters may have extra framing, warnings and cache markers
+    // that cannot be reconstructed from a canonical request alone.
+    pub(super) fn profile_from_count(
+        &self,
+        request: &Request,
+        prices: Option<&PriceSheet>,
+        count: crate::RequestCount,
+        mut cap: crate::request::SectionCapture,
+        system_form: templates::SystemForm,
+    ) -> Result<RequestProfile, Error> {
         let context = self.request_limits().check(count.total, 0)?;
         let mut warnings = count.warnings;
         let cost_res = if count.breakdown.audio > 0 {
@@ -150,7 +169,7 @@ impl Counter {
         };
         let total_trillionths = estimated_cost
             .as_ref()
-            .and_then(|c| c.total_trillionths_usd.parse::<u128>().ok());
+            .and_then(CostEstimate::checked_total_trillionths);
         let audio_total_trillionths = estimated_cost
             .as_ref()
             .and_then(|c| c.trillionths_usd.get("input_audio"))
@@ -225,13 +244,13 @@ impl Counter {
         let assistant_only_reasoning = uses_ow_template
             && matches!(
                 template_style,
-                Some(
-                    crate::request::TemplateStyle::Ergo
-                        | crate::request::TemplateStyle::Gemma4
-                        | crate::request::TemplateStyle::LfmChat
-                )
+                Some(crate::request::TemplateStyle::Ergo | crate::request::TemplateStyle::LfmChat)
             );
-        let gemma_trim = |c: char| c.is_whitespace() || matches!(c, '\u{1c}'..='\u{1f}');
+        let reasoning_start = if is_gemma4_template {
+            templates::gemma_reasoning_start(request)
+        } else {
+            0
+        };
 
         let mut sections = Vec::with_capacity(request.messages.len() + request.tools.len() + 4);
         let mut scratch_warnings = Vec::new();
@@ -243,27 +262,15 @@ impl Counter {
             } else {
                 let mut bd = CountBreakdown::default();
                 if is_gemma4_template {
-                    let mut combined = String::new();
-                    let mut prev_non_text = false;
-                    for part in system {
-                        match part {
-                            crate::request::ContentPart::Text { text } => {
-                                if prev_non_text && !combined.is_empty() && !text.is_empty() {
-                                    combined.push(' ');
-                                }
-                                combined.push_str(text);
-                                prev_non_text = false;
-                            }
-                            other => {
-                                count_part(self, other, &mut bd, &mut scratch_warnings)?;
-                                prev_non_text = true;
-                            }
-                        }
-                    }
-                    let trimmed = combined.trim_matches(gemma_trim);
-                    if !trimmed.is_empty() {
-                        bd.text = bd.text.saturating_add(self.text_tokens(trimmed)?);
-                    }
+                    let text = templates::gemma_content(
+                        self,
+                        Role::System,
+                        templates::SystemForm::Canonical,
+                        system,
+                        &mut bd,
+                        &mut scratch_warnings,
+                    )?;
+                    bd.text = self.text_tokens(&text)?;
                 } else {
                     for part in system {
                         count_part(self, part, &mut bd, &mut scratch_warnings)?;
@@ -293,10 +300,21 @@ impl Counter {
         } else {
             None
         };
+        // A single templated turn already has a content breakdown. Recounting
+        // its parts separately would lose merges across adjacent text blocks
+        // and process each attachment twice.
+        let single_template = captured_msgs.is_none()
+            && template_style.is_some()
+            && templates::single_user_parts(request).is_some();
         let mut msg_tool_tokens = 0u64;
         for (idx, msg) in request.messages.iter().enumerate() {
             let mut bd = if let Some(ref cm) = captured_msgs {
                 cm[idx].clone()
+            } else if single_template {
+                CountBreakdown {
+                    framing: 0,
+                    ..count.breakdown.clone()
+                }
             } else {
                 let mut bd = CountBreakdown::default();
                 if counts_msg_name {
@@ -315,28 +333,20 @@ impl Counter {
                 }
                 let gemini_tool_response =
                     is_gemini && (msg.role == Role::Tool || msg.tool_call_id.is_some());
-                if is_gemma4_template && !matches!(msg.role, Role::Assistant | Role::Tool) {
-                    let mut combined = String::new();
-                    let mut prev_non_text = false;
-                    for part in &msg.content {
-                        match part {
-                            crate::request::ContentPart::Text { text } => {
-                                if prev_non_text && !combined.is_empty() && !text.is_empty() {
-                                    combined.push(' ');
-                                }
-                                combined.push_str(text);
-                                prev_non_text = false;
-                            }
-                            other => {
-                                count_part(self, other, &mut bd, &mut scratch_warnings)?;
-                                prev_non_text = true;
-                            }
-                        }
-                    }
-                    let trimmed = combined.trim_matches(gemma_trim);
-                    if !trimmed.is_empty() {
-                        bd.text = bd.text.saturating_add(self.text_tokens(trimmed)?);
-                    }
+                if is_gemma4_template {
+                    let text = templates::gemma_content(
+                        self,
+                        msg.role,
+                        if idx == 0 && request.system.is_none() {
+                            system_form
+                        } else {
+                            templates::SystemForm::Body
+                        },
+                        &msg.content,
+                        &mut bd,
+                        &mut scratch_warnings,
+                    )?;
+                    bd.text = self.text_tokens(&text)?;
                 } else {
                     for part in &msg.content {
                         match part {
@@ -347,7 +357,9 @@ impl Counter {
                         }
                     }
                 }
-                if let Some(reasoning) = &msg.reasoning_content
+                if idx >= reasoning_start
+                    && (!is_gemma4_template || msg.role != Role::Tool)
+                    && let Some(reasoning) = &msg.reasoning_content
                     && !reasoning.is_empty()
                     && (!assistant_only_reasoning || msg.role == Role::Assistant)
                 {
@@ -461,8 +473,8 @@ impl Counter {
                 .min(count.total.saturating_sub(attributed_total));
             // Keep individual tool weights honest; scale down proportionally with largest-remainder
             // rounding if `raw_sum > tool_cap` (so zero-weight tools never receive residual +1),
-            // and attribute any shared provider tool preamble (`tool_cap - raw_sum`, e.g., +313 on
-            // Anthropic or +12 on OpenAI) to `"tools_overhead"`.
+            // and attribute any shared provider tool preamble (`tool_cap - raw_sum`, e.g., a model-specific
+            // Anthropic prompt or +12 on OpenAI) to `"tools_overhead"`.
             let mut allocs: Vec<u64> = if raw_sum <= tool_cap {
                 raw_weights.clone()
             } else if raw_sum == 0 {

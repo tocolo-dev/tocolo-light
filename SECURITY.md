@@ -9,26 +9,21 @@
 - Use a separate handle per document or tenant for incremental recounts. A handle may retain the last eligible revision (up to 4 MiB). An empty recount or closing the handle releases the snapshot without secure erasure. Prefer ordinary text counting for sensitive content.
 - Follow the [C header](bindings/include/tocolo.h) for ownership, buffer lengths and handle lifetimes. Error checks cannot establish pointer validity, alignment or exclusive access. Keep input buffers live for the entire call and never free a handle during a call.
 - Verify release checksums before installation. For source builds, use the reviewed lockfiles. [Verification](verification/README.md) covers packaged clients and release checks.
+- Prefer byte inputs for uploads. Explicit file paths follow symlinks to regular files. Cache entries and directory scans reject final symlinks. These checks do not confine paths to a directory or prevent replacement of a parent directory. Keep the cache in a trusted location.
+- Use a trusted native library and verify package digests. The optional Java 17/21 binding adds a JNA native dispatcher. Keep its JAR and extraction directory private to the application.
+- Keep the [optional live probes](docs/live-verification.md) outside applications and untrusted CI jobs. Use a separate, limited key for those probes. Keep keys and receipts out of version control.
 
 ## Supported Versions
 
 | Version | Supported |
 | :--- | :--- |
 | `2.1.x` | Release candidate under review |
-| `2.0.x` | Yes (active maintenance & security fixes) |
-| `1.x` | No (upgrade to `2.0.x`) |
+| Earlier versions | Local development milestones |
 
 ## Scope
 
 - **In scope**: Memory safety or UB across the `tocolo_v2_*` C ABI (`src/ffi.rs`, `bindings/`), SHA-256 or byte-length verification bypasses in artifact/cache loading, path-traversal or symlink-escape bugs in `tocolo cache` / `tocolo.cache` / `tocolo-native/cache`, and algorithmic complexity / OOM denial-of-service on untrusted text, JSON, or media inputs.
 - **Out of scope**: Caller-supplied invalid/freed raw C pointers violating the preconditions documented in [bindings/include/tocolo.h](bindings/include/tocolo.h), upstream third-party tokenizer weights/licenses, and empirical token-count drift on closed hosted model aliases (which are explicitly labeled `Quality::Estimate` and tracked as normal accuracy issues).
-
-## Integrating Tocolo
-
-- Treat operation names, file paths, cache roots, tokenizer definitions and native library locations as application configuration. Allow only the operations your service needs. Passing an entire client-supplied JSON operation to a native counter can grant access to files your process can read.
-- Prefer byte inputs for uploads. Explicit file paths follow symlinks to regular files. Cache entries and directory scans reject final symlinks. These checks do not confine paths to a directory or prevent replacement of a parent directory. Keep the cache in a trusted location.
-- Bound input sizes, concurrent requests and open counters. Use worker isolation and time limits for untrusted document parsing. Keep an edited document on its own handle and clear or close that handle when the session ends.
-- Use a trusted native library and verify package digests. The optional Java 17/21 binding adds a JNA native dispatcher. Keep its JAR and extraction directory private to the application.
 
 ## Reporting a Vulnerability
 

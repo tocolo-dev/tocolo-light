@@ -8,7 +8,12 @@ on:
       - 'src/**'
       - 'data/**'
       - 'scripts/build_site_data.py'
+      - 'scripts/package_native.py'
+      - 'scripts/package_wasm.py'
       - 'scripts/verification/stage_site.py'
+      - 'docs/licenses/**'
+      - 'LICENSE'
+      - 'NOTICE'
       - 'Cargo.toml'
       - 'Cargo.lock'
       - '.github/workflows/pages.yml'
@@ -43,12 +48,7 @@ jobs:
           sudo apt-get update && sudo apt-get install -y binaryen
           python3 scripts/install_wasm_bindgen.py
       - name: Build WebAssembly bundle for site/pkg
-        run: |
-          cargo build --profile wasm-release --locked --target wasm32-unknown-unknown --no-default-features --features wasm-slim
-          wasm-bindgen target/wasm32-unknown-unknown/wasm-release/tocolo.wasm --target web --out-dir site/pkg
-          wasm-opt -Oz --enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext --enable-mutable-globals --enable-reference-types --enable-multivalue site/pkg/tocolo_bg.wasm -o site/pkg/tocolo_bg.opt.wasm
-          mv site/pkg/tocolo_bg.opt.wasm site/pkg/tocolo_bg.wasm
-          rm -f site/pkg/.gitignore site/pkg/package.json site/pkg/*.d.ts
+        run: python3 scripts/package_wasm.py --site
       - name: Generate and verify site/data.json and site/pkg WASM bundle
         run: |
           python3 scripts/build_site_data.py

@@ -1,6 +1,98 @@
 use tocolo::{BatchOrder, BatchPlanner, Counter, ModelLimits, Options};
 
 #[test]
+fn custom_bpe_can_skip_the_entire_document() {
+    for pattern in [r"[a-z]+", r"^$"] {
+        let counter = Counter::from_tokenizer_bytes(
+            "partial",
+            tocolo::CustomFormat::Tiktoken {
+                pattern: pattern.into(),
+            },
+            b"aGVsbG8= 0\n",
+        )
+        .unwrap();
+        let text = "🧪123".repeat(32_768);
+        assert_eq!(counter.text_tokens(&text).unwrap(), 0);
+        assert!(counter.fits(&text, 0).unwrap());
+        assert_eq!(counter.truncate(&text, 0).unwrap(), text);
+        let limits = ModelLimits {
+            context_window: Some(1),
+            ..Default::default()
+        };
+        let check = counter
+            .check_context_sampled(&text, 1, Some(limits), Default::default())
+            .unwrap();
+        assert_eq!(check.context.fits, Some(true));
+        assert_eq!(check.estimate.tokens, 0);
+        let with_word = format!("{text}hello");
+        let count = counter.text_tokens(&with_word).unwrap();
+        assert_eq!(counter.fits(&with_word, 0).unwrap(), count == 0);
+        assert!(counter.fits(&with_word, 1).unwrap());
+    }
+}
+
+#[test]
+fn sampled_reservation_overflow_is_verified_by_full_counting() {
+    let c = Counter::new("gpt-4o", Options::default()).unwrap();
+    let text = "q".repeat(16_900) + &"x".repeat(100);
+    let options = tocolo::SampleOptions {
+        window_bytes: 65,
+        min_strata: 4,
+        max_strata: 8,
+        ..Default::default()
+    };
+    let tokens = c.text_tokens(&text).unwrap();
+    let rest = u64::MAX - tokens;
+    let limits = ModelLimits {
+        context_window: Some(u64::MAX),
+        max_input_tokens: Some(1),
+        ..Default::default()
+    };
+    let result = c
+        .check_context_sampled(&text, rest, Some(limits), options)
+        .unwrap();
+    assert_eq!(result.estimate.tokens, tokens);
+    assert_eq!(result.context, limits.check(tokens, rest).unwrap());
+    assert!(
+        c.check_context_sampled(&text, rest + 1, Some(limits), options)
+            .is_err()
+    );
+}
+
+#[test]
+fn ordinary_bpe_budget_respects_maximum_token_width() {
+    for id in ["gpt-4o", "text-embedding-3-small", "openai/gpt-oss-120b"] {
+        let counter = Counter::new(id, Options::default()).unwrap();
+        // The longest ordinary token in both OpenAI tables spans 128 spaces.
+        let mut spaces = " ".repeat(128 * 128);
+        assert_eq!(counter.text_tokens(&spaces).unwrap(), 128, "{id}");
+        assert!(counter.fits(&spaces, 128).unwrap());
+        spaces.push(' ');
+        assert!(!counter.fits(&spaces, 128).unwrap());
+        assert!(counter.fits(&spaces, u64::MAX).unwrap());
+
+        let text = "한글\u{301} 🧪 <|endoftext|> <|start|>\n".repeat(4_500);
+        let exact = counter.text_tokens(&text).unwrap();
+        for budget in [0, 1, 1024, exact - 1, exact] {
+            assert_eq!(
+                counter.fits(&text, budget).unwrap(),
+                exact <= budget,
+                "{id}"
+            );
+            let limits = ModelLimits {
+                context_window: Some(budget + 7),
+                max_input_tokens: Some(budget + 2),
+                ..Default::default()
+            };
+            let check = counter
+                .check_context_sampled(&text, 7, Some(limits), Default::default())
+                .unwrap();
+            assert_eq!(check.context.fits, Some(exact <= budget), "{id}");
+        }
+    }
+}
+
+#[test]
 fn bounds_are_independent_and_unknown_is_preserved() {
     let limits = ModelLimits {
         context_window: Some(12),
@@ -21,6 +113,73 @@ fn bounds_are_independent_and_unknown_is_preserved() {
     assert_eq!(partial.check(6, 0).unwrap().fits, Some(false));
     assert_eq!(partial.check(5, 0).unwrap().fits, None);
     assert!(limits.check(u64::MAX, 1).is_err());
+}
+
+#[test]
+fn comparison_keeps_billable_audio_across_cache_and_audio_rate_fallbacks() {
+    use tocolo::{
+        CompareOptions, ContentPart, Message, PriceSheet, Rates, Request, Role, compare_request,
+    };
+
+    let c = Counter::new("gpt-6.3-astra", Options::default()).unwrap();
+    let request = Request {
+        messages: vec![Message {
+            role: Role::User,
+            content: vec![
+                ContentPart::Text {
+                    text: "Describe this recording.".into(),
+                },
+                ContentPart::AudioFrames {
+                    frames: 60 * 24_000,
+                    sample_rate: 24_000,
+                },
+            ],
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let count = c.count_request(&request).unwrap();
+    assert_eq!(count.breakdown.audio, 600);
+    assert!(count.total > 600);
+    // The threshold sits between context usage and billable usage, which
+    // includes 1,200 audio units. Missing rates must still use that tier.
+    for (cache_read, input_audio) in [
+        (Some(1), Some(5)),
+        (Some(1), None),
+        (None, Some(5)),
+        (None, None),
+    ] {
+        let sheet = PriceSheet::empty("contract").with_model(
+            "gpt-6.3-astra",
+            Rates {
+                input: Some(2),
+                long_context_threshold: Some(count.total),
+                long_input: Some(3),
+                cache_read,
+                input_audio,
+                ..Default::default()
+            },
+        );
+        for cache_read_tokens in [0, 1, u64::MAX] {
+            let rows = compare_request(
+                std::slice::from_ref(&c),
+                &request,
+                CompareOptions {
+                    cache_read_tokens,
+                    price_sheet: Some(&sheet),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            let text = count.total - 600;
+            let cached = cache_read_tokens.min(text);
+            let expected = (text - cached) * 3
+                + cached * cache_read.unwrap_or(3)
+                + 1200 * input_audio.unwrap_or(3);
+            assert_eq!(rows[0].tokens, count.total);
+            assert_eq!(rows[0].cost_trillionths_usd, Some(expected.to_string()));
+        }
+    }
 }
 
 #[test]
@@ -350,6 +509,8 @@ fn large_doc_parallel_matches_serial_across_all_engines() {
     threshold.push_str(&"x".repeat(65_536 - threshold.len()));
     let medium = one_line.repeat(1_100);
     let double_newline = "hello world\n\n".repeat(12_000);
+    // The first parallel target falls inside the middle 63-space run.
+    let space_runs = format!("aB{}漢字▁  <|im_start|> C  ", " ".repeat(63)).repeat(1_001);
 
     let serial_pool = rayon::ThreadPoolBuilder::new()
         .num_threads(1)
@@ -373,6 +534,7 @@ fn large_doc_parallel_matches_serial_across_all_engines() {
         "Amazon-FMR/Ergo",
         "gemini-2.5-pro",
         "gemini-4-neon",
+        "gemini-4-argon",
         "BAAI/bge-large-en-v1.5",
         "BAAI/bge-m3",
         "tinker/thinkingmachines/Inkling-2-Mini",
@@ -383,6 +545,7 @@ fn large_doc_parallel_matches_serial_across_all_engines() {
             ("medium", &medium),
             ("multiline_ascii", &multiline_ascii),
             ("singleline_ascii", &singleline_ascii),
+            ("space_runs", &space_runs),
             ("minified_json", &minified_json),
             ("indented_json", &indented_json),
             ("mixed_unicode", &mixed_unicode),
@@ -1267,6 +1430,25 @@ fn truncation_and_chunking_preserve_fitting_inputs_on_non_monotonic_tokenizers()
         assert_eq!(wp.truncate(s, 1).unwrap(), s);
         assert_eq!(wp.chunks(s, 1).unwrap(), vec![s.to_owned()]);
     }
+    // BERT strips accents, making the first 100 scalars expensive before
+    // the whole long word collapses to a single [UNK].
+    for text in ["á".repeat(2400), format!("hello {}", "á".repeat(2400))] {
+        let budget = wp.text_tokens(&text).unwrap();
+        assert!(wp.fits(&text, budget).unwrap());
+        assert_eq!(wp.truncate(&text, budget).unwrap().len(), text.len());
+        assert_eq!(wp.chunks(&text, budget).unwrap().len(), 1);
+        let chunks = wp
+            .chunk_with(
+                &text,
+                tocolo::ChunkOptions {
+                    max_tokens: budget,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(chunks.len(), 1);
+        assert_eq!(chunks[0].text, text);
+    }
     // Trailing whitespace is 0 WordPiece tokens, so "hello " is the longest 1-token prefix.
     assert_eq!(wp.truncate("hello world", 1).unwrap(), "hello ");
     assert_eq!(
@@ -1315,9 +1497,70 @@ fn truncation_and_chunking_preserve_fitting_inputs_on_non_monotonic_tokenizers()
     assert_eq!(uni.chunks("hello", 1).unwrap(), vec!["hello"]);
 }
 
+// Exercise hard admission on both sides of the exact count. The raw
+// document must be long enough to qualify for the sampled overflow path.
+fn assert_sampled_fallback(counter: &Counter, text: &str, sample: &tocolo::SampledCount) {
+    let tokens = counter.text_tokens(text).unwrap();
+    assert!(sample.exact_fallback && sample.tokens == tokens);
+    assert!(text.len() as u64 > (4 * tokens).max(131_075));
+    for budget in [tokens.saturating_sub(1), tokens] {
+        let limits = ModelLimits {
+            context_window: Some(budget + 1),
+            ..Default::default()
+        };
+        let check = counter
+            .check_context_sampled(text, 1, Some(limits), Default::default())
+            .unwrap();
+        assert_eq!(&check.estimate, sample);
+        assert_eq!(check.context, limits.check(tokens, 1).unwrap());
+        assert_eq!(
+            check.provisional,
+            counter.text_quality() != tocolo::Quality::Exact
+        );
+    }
+}
+
+#[test]
+fn sparse_verification_respects_size_and_observed_density() {
+    // The pattern counts only 'a'. In four equal strata every possible
+    // first window has the same token count, and the rest are empty.
+    let counter = Counter::from_tokenizer_bytes(
+        "sparse",
+        tocolo::CustomFormat::Tiktoken {
+            pattern: "a".into(),
+        },
+        b"YQ== 0\n",
+    )
+    .unwrap();
+    let options = tocolo::SampleOptions {
+        min_strata: 4,
+        max_strata: 4,
+        ..Default::default()
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("sparse.txt");
+    for (observed, extra, fallback) in [(4, 0, true), (4, 1, false), (5, 0, false)] {
+        let block = "a".repeat(observed) + &" ".repeat(1024 - observed);
+        let text = block.repeat(256) + &" ".repeat(3 * 256 * 1024 + extra);
+        let sample = counter.estimate_sampled(&text, options).unwrap();
+        std::fs::write(&path, &text).unwrap();
+        assert_eq!(
+            sample,
+            counter.estimate_file_sampled(&path, options).unwrap()
+        );
+        assert_eq!(sample.exact_fallback, fallback);
+        assert_eq!(sample.tokens, counter.text_tokens(&text).unwrap());
+        if !fallback {
+            assert_eq!(sample.strata, 4);
+            assert_eq!(sample.lower_bound_95, 0);
+            assert!(sample.relative_error_95 >= 1.0);
+        }
+    }
+}
+
 #[test]
 #[ignore = "requires the BGE-M3 tokenizer"]
-fn sparse_samples_verify_zero_counts_within_a_bounded_size() {
+fn sparse_samples_verify_uncertain_counts_within_a_bounded_size() {
     let cache = std::env::var("TOCOLO_TEST_CACHE").unwrap();
     let counter = Counter::new(
         "BAAI/bge-m3",
@@ -1332,6 +1575,7 @@ fn sparse_samples_verify_zero_counts_within_a_bounded_size() {
     for text in [
         " ".repeat(262_144),
         "a".to_owned() + &" \n\t\x0c".repeat(66_000),
+        " ".repeat(289_047) + "hello world",
         "🧪".repeat(65_536),
     ] {
         std::fs::write(&path, &text).unwrap();
@@ -1342,13 +1586,70 @@ fn sparse_samples_verify_zero_counts_within_a_bounded_size() {
                 .estimate_file_sampled(&path, Default::default())
                 .unwrap()
         );
-        assert!(sample.exact_fallback && sample.tokens > 0);
-        assert_eq!(sample.tokens, counter.text_tokens(&text).unwrap());
+        assert!(sample.tokens > 0);
+        assert_sampled_fallback(&counter, &text, &sample);
     }
     let big = " ".repeat(1024 * 1024 + 1);
     let sample = counter.estimate_sampled(&big, Default::default()).unwrap();
     assert!(!sample.exact_fallback);
     assert_eq!(sample.quality, tocolo::Quality::Estimate);
+}
+
+#[test]
+#[ignore = "requires the Qwen3 tokenizer"]
+fn sampled_uncertainty_accounts_for_normalized_windows() {
+    let cache = std::env::var("TOCOLO_TEST_CACHE").unwrap();
+    let counter = Counter::new(
+        "Qwen/Qwen3-8B",
+        Options {
+            cache: Some(std::path::Path::new(&cache)),
+            exact_text: true,
+        },
+    )
+    .unwrap();
+    let options = tocolo::SampleOptions {
+        window_bytes: 66,
+        ..Default::default()
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("normalized.txt");
+    for text in ["e\u{301} ".repeat(65_536), "A\u{30a} ".repeat(65_536)] {
+        // The model supports spans on NFC input, but these windows require
+        // normalization and must use integer prefix subtraction.
+        assert!(counter.token_spans(&text).is_err());
+        let exact = counter.text_tokens(&text).unwrap();
+        let sample = counter.estimate_sampled(&text, options).unwrap();
+        assert!(!sample.exact_fallback);
+        assert!((sample.lower_bound_95..=sample.upper_bound_95).contains(&exact));
+        std::fs::write(&path, &text).unwrap();
+        assert_eq!(
+            sample,
+            counter.estimate_file_sampled(&path, options).unwrap()
+        );
+    }
+}
+
+#[test]
+fn sampled_utf8_windows_stay_within_the_byte_budget() {
+    let counter = Counter::new("gpt-4o", Options::default()).unwrap();
+    // Eight 66-byte windows exhaust the 25% budget. Rounding the start
+    // and end independently can turn a 66-byte window into 68 bytes.
+    let text = "🧪".repeat(528);
+    let options = tocolo::SampleOptions {
+        window_bytes: 66,
+        min_strata: 4,
+        max_strata: 8,
+        max_sample_fraction: 0.25,
+        ..Default::default()
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("emoji.txt");
+    std::fs::write(&path, &text).unwrap();
+    let memory = counter.estimate_sampled(&text, options).unwrap();
+    let file = counter.estimate_file_sampled(&path, options).unwrap();
+    assert_eq!(file, memory);
+    assert_eq!(memory.strata, 8);
+    assert!(memory.sampled_bytes <= text.len() as u64 / 4, "{memory:?}");
 }
 
 #[test]
@@ -1408,8 +1709,7 @@ fn sampled_claude_excludes_only_absorbed_frame_padding() {
     for body in ["", "hello", "<antml:", "text\u{A0}"] {
         let text = format!("{body}{padding}");
         let estimate = sample(&opus, &text);
-        assert!(estimate.exact_fallback);
-        assert_eq!(estimate.tokens, opus.text_tokens(&text).unwrap());
+        assert_sampled_fallback(&opus, &text, &estimate);
     }
     let body = "hello world 📚 ".repeat(12_000) + "end\n";
     let padded = sample(&opus, &format!("{body}{padding}"));
@@ -1746,8 +2046,46 @@ fn wave1_and_wave2_budget_treap_prefix_hint_and_added_matcher_regressions() {
         SampleOptions,
     };
 
-    // 1. Adversarial 2D anti-correlated FFD triggers CostTreapNode escalation (>4096 visits)
-    //    and matches exact naive O(N^2) First-Fit Decreasing item-for-item.
+    fn assert_matches_first_fit(tok: &[u64], cost: &[u128]) {
+        let planner = BatchPlanner {
+            max_tokens: 1_000,
+            max_items: 8,
+            overhead_tokens: 0,
+        };
+        let fast = planner
+            .plan_with_costs(tok, cost, 1_000, BatchOrder::FirstFitDecreasing)
+            .unwrap();
+
+        // Naive O(N^2) reference FFD.
+        let mut order: Vec<usize> = (0..tok.len()).collect();
+        order.sort_by_key(|&i| std::cmp::Reverse(tok[i]));
+        let mut ref_bins: Vec<(Vec<usize>, u64, u128)> = Vec::new();
+        for idx in order {
+            let t = tok[idx];
+            let c = cost[idx];
+            if let Some(bin) = ref_bins
+                .iter_mut()
+                .find(|b| b.0.len() < 8 && b.1 + t <= 1_000 && b.2 + c <= 1_000)
+            {
+                bin.0.push(idx);
+                bin.1 += t;
+                bin.2 += c;
+            } else {
+                ref_bins.push((vec![idx], t, c));
+            }
+        }
+        assert_eq!(fast.len(), ref_bins.len());
+        for (got, exp) in fast.iter().zip(ref_bins.iter()) {
+            assert_eq!(got.items, exp.0);
+            assert_eq!(got.tokens, exp.1);
+            assert_eq!(
+                got.cost_trillionths_usd.as_deref(),
+                Some(exp.2.to_string().as_str())
+            );
+        }
+    }
+
+    // Complementary pairs exercise the fast path and stable ordering.
     let n = 800usize;
     let mut tok = Vec::with_capacity(n);
     let mut cost = Vec::with_capacity(n);
@@ -1762,42 +2100,22 @@ fn wave1_and_wave2_budget_treap_prefix_hint_and_added_matcher_regressions() {
             cost.push(700 + (i % 30) as u128);
         }
     }
-    let planner = BatchPlanner {
-        max_tokens: 1_000,
-        max_items: 8,
-        overhead_tokens: 0,
-    };
-    let fast = planner
-        .plan_with_costs(&tok, &cost, 1_000, BatchOrder::FirstFitDecreasing)
-        .unwrap();
+    assert_matches_first_fit(&tok, &cost);
 
-    // Naive O(N^2) reference FFD.
-    let mut order: Vec<usize> = (0..n).collect();
-    order.sort_by_key(|&i| std::cmp::Reverse(tok[i]));
-    let mut ref_bins: Vec<(Vec<usize>, u64, u128)> = Vec::new();
-    for idx in order {
-        let t = tok[idx];
-        let c = cost[idx];
-        if let Some(bin) = ref_bins
-            .iter_mut()
-            .find(|b| b.0.len() < 8 && b.1 + t <= 1_000 && b.2 + c <= 1_000)
-        {
-            bin.0.push(idx);
-            bin.1 += t;
-            bin.2 += c;
-        } else {
-            ref_bins.push((vec![idx], t, c));
-        }
-    }
-    assert_eq!(fast.len(), ref_bins.len());
-    for (got, exp) in fast.iter().zip(ref_bins.iter()) {
-        assert_eq!(got.items, exp.0);
-        assert_eq!(got.tokens, exp.1);
-        assert_eq!(
-            got.cost_trillionths_usd.as_deref(),
-            Some(exp.2.to_string().as_str())
-        );
-    }
+    // After sorting, 512 large items open alternating expensive and cheap
+    // bins. Only the cheap ones admit a 220-token item. Each adjacent pair
+    // now has (80 tokens, 650 cost) and (300 tokens, 100 cost) remaining.
+    // A (120, 150) probe defeats independent maxima throughout the subtree,
+    // forcing escalation to the joint index. Check updates and zeros too.
+    let mut tok = vec![120; 32];
+    let mut cost = vec![150; 32];
+    tok.extend([220; 256]);
+    cost.extend([150; 256]);
+    tok.extend([700; 512]);
+    cost.extend([200, 900].repeat(256));
+    tok.extend([80, 0, 0, 0]);
+    cost.extend([0, 0, 900, 1000]);
+    assert_matches_first_fit(&tok, &cost);
 
     // 2. PrefixHint O(budget) fits/truncate/chunks parity across Claude modern, Claude legacy,
     //    custom HfUnigram, WordPiece, and Inkling (including > 65 KiB Boundary::Word + overlap).
@@ -2047,4 +2365,56 @@ fn recount_reframes_claude_at_former_document_edges() {
         assert_eq!(c.recount(&doc).unwrap(), c.text(&doc).unwrap());
         assert_eq!(c.recount(&revised).unwrap(), c.text(&revised).unwrap());
     }
+}
+
+#[test]
+fn gpt_oss_harmony_controls_are_explicit_and_isolated_from_o200k_base() {
+    use tocolo::{Quality, SpecialTokens};
+
+    // tiktoken 0.14.0 o200k_harmony / o200k_base.
+    let sample = "<|start|>assistant<|channel|>final<|message|>Hello.<|return|>";
+    let base = Counter::new("gpt-4o", Options::default()).unwrap();
+    let strict = Options {
+        exact_text: true,
+        ..Default::default()
+    };
+    for name in ["openai/gpt-oss-20b", "openai/gpt-oss-120b"] {
+        let c = Counter::new(name, strict).unwrap();
+        assert_eq!(c.text_tokens(sample).unwrap(), 23);
+        assert_eq!(
+            c.token_spans(sample).unwrap(),
+            base.token_spans(sample).unwrap()
+        );
+        let allow = |s| {
+            c.text_tokens_with_special(s, SpecialTokens::AllowAll)
+                .unwrap()
+        };
+        assert_eq!(allow(sample), 8);
+        assert_eq!(
+            allow("<|reserved_200018|><|endofprompt|><|reserved_201087|>"),
+            3
+        );
+        assert_eq!(allow("<|reserved_200012|><|reserved_201088|>"), 15);
+        assert!(c.user_message("hi").is_err());
+        let chat = serde_json::from_value(serde_json::json!({
+            "messages": [{"role": "user", "content": sample}]
+        }))
+        .unwrap();
+        let count = c.chat_detailed(&chat).unwrap();
+        assert_eq!(count.quality, Quality::Estimate);
+        assert_eq!(count.breakdown.text, 23);
+        assert!(
+            count
+                .warnings
+                .iter()
+                .any(|w| w == "harmony_framing_not_modeled")
+        );
+    }
+    assert_eq!(
+        base.text_tokens_with_special(sample, SpecialTokens::AllowAll)
+            .unwrap(),
+        23
+    );
+    assert!(Counter::new("anthropic/gpt-oss-20b", strict).is_err());
+    assert!(Counter::new("openai/gpt-oss-20b-2099-01-01", strict).is_err());
 }

@@ -9,6 +9,8 @@
     {"model": "text-embedding-3-small", "text": "hello world", "tokens": 2, "quality": "exact", "unit": "tokens", "id": "embedding.raw"}
   ],
   "vision_cases": [
+    {"model": "google/gemma-4-12B-it", "width": 480, "height": 480, "detail": "auto", "tokens": 258, "unit": "tokens", "id": "gemma4.upscale", "quality": "formula", "source": "contracts/image-processors.json"},
+    {"model": "meta-llama/Llama-4-Scout-17B-16E-Instruct", "width": 1920, "height": 1080, "detail": "auto", "tokens": 2322, "unit": "tokens", "id": "llama4.canvas", "quality": "formula", "source": "contracts/image-processors.json"},
     {"model": "qwen3-vl-30b-a3b", "width": 448, "height": 448, "detail": "auto", "tokens": 198, "unit": "tokens", "id": "qwen3vl.grid", "quality": "formula", "source": "Qwen/Qwen3-VL-30B-A3B-Instruct@9c4b90e processor including two markers"},
     {"model": "Qwen/Qwen3.5-27B", "width": 336, "height": 336, "detail": "auto", "tokens": 102, "unit": "tokens", "id": "qwen35.tie-even", "quality": "formula", "source": "Qwen/Qwen3.5-27B@81a287c processor including two markers"},
     {"model": "gpt-4o", "width": 1024, "height": 1024, "detail": "high", "tokens": 765, "unit": "tokens", "id": "gpt.image"}

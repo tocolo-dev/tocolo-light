@@ -16,11 +16,12 @@ from score_public_usage import ROOT, Counter
 from transformers.utils.chat_template_utils import _compile_jinja_template
 
 
-def render(template, text):
+def render(template, text, *, bos_token="<bos>", eos_token=None):
     return template.render(
         messages=[{"role": "user", "content": text}],
         add_generation_prompt=True,
-        bos_token="<bos>",
+        bos_token=bos_token,
+        eos_token=eos_token,
     )
 
 

@@ -108,7 +108,7 @@ impl<'de> serde::Deserialize<'de> for WasmU128 {
     }
 }
 
-// Keep approximation and resampling opt-in. wasm-bindgen's Option<bool>
+// Keep strict counting, approximation and resampling opt-in. Option<bool>
 // converts any truthy JavaScript value, including the string "false", into true.
 fn parse_opt_in(value: JsValue, name: &str) -> Result<bool, JsError> {
     if value.is_undefined() || value.is_null() {
@@ -266,12 +266,15 @@ pub struct WasmCounter(Counter);
 #[wasm_bindgen(js_class = Counter)]
 impl WasmCounter {
     #[wasm_bindgen(constructor)]
-    pub fn new(id: &str, exact: Option<bool>) -> Result<WasmCounter, JsError> {
+    pub fn new(
+        id: &str,
+        #[wasm_bindgen(unchecked_optional_param_type = "boolean | null")] exact: JsValue,
+    ) -> Result<WasmCounter, JsError> {
         Counter::new(
             id,
             Options {
                 cache: None,
-                exact_text: exact.unwrap_or(false),
+                exact_text: parse_opt_in(exact, "exact")?,
             },
         )
         .map(Self)
@@ -282,9 +285,9 @@ impl WasmCounter {
     pub fn from_artifact(
         id: &str,
         bytes: &[u8],
-        exact: Option<bool>,
+        #[wasm_bindgen(unchecked_optional_param_type = "boolean | null")] exact: JsValue,
     ) -> Result<WasmCounter, JsError> {
-        Counter::from_artifact_bytes(id, bytes, exact.unwrap_or(false))
+        Counter::from_artifact_bytes(id, bytes, parse_opt_in(exact, "exact")?)
             .map(Self)
             .map_err(error)
     }

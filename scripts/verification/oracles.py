@@ -8,9 +8,10 @@ import sentencepiece as spm
 import tiktoken
 from tocolo import Counter
 from tokenizers import Tokenizer
-from common import ROOT, FIXTURES, expect, read, require
+from common import ROOT, BUNDLED_MODELS, FIXTURES, expect, read, require
 
 SEED = 612455
+PINS = read(ROOT / "data/artifacts.json")
 
 
 @lru_cache
@@ -185,9 +186,16 @@ def compare(c, texts, encode):
             )
 
 
+def bundled_encoding(model):
+    return tiktoken.encoding_for_model(model.removeprefix("openai/"))
+
+
 def compare_bundled(model):
-    encoding = tiktoken.get_encoding(
-        "o200k_base" if model == "gpt-4o" else "cl100k_base"
+    encoding = bundled_encoding(model)
+    # Probe foreign markers too. Sharing ordinary ranks must not leak Harmony
+    # controls into o200k_base (or cl100k's infill markers into either).
+    markers = set().union(
+        *(bundled_encoding(m).special_tokens_set for m in BUNDLED_MODELS)
     )
     with Counter(model, exact_text=True) as c:
         texts = corpus()
@@ -200,30 +208,58 @@ def compare_bundled(model):
                 end += len(encoding.decode_single_token_bytes(token))
                 offsets.append((begin, end))
             expect([list(x) for x in c.token_spans(text)], [list(x) for x in offsets])
-        marker = "<|endoftext|>"
-        expect(
-            c.text_with_special(marker, "allow_all")["tokens"],
-            len(encoding.encode(marker, allowed_special="all")),
-        )
-        expect(
-            c.text_with_special(marker, "ordinary_only")["tokens"],
-            len(encoding.encode_ordinary(marker)),
-        )
+        for token in sorted(markers):
+            marker = f"é{token}한"
+            ordinary = len(encoding.encode_ordinary(marker))
+            expect(c.text_tokens(marker), ordinary)
+            expect(c.text_with_special(marker, "ordinary_only")["tokens"], ordinary)
+            expect(
+                c.text_with_special(marker, "allow_all")["tokens"],
+                len(encoding.encode(marker, allowed_special="all")),
+            )
     return {
         "reference": "tiktoken",
         "counts": len(texts),
         "span_lists": len(texts),
-        "special_policy_cases": 2,
+        "special_policy_cases": 3 * len(markers),
     }
 
 
-def compare_config(c, path, pin, model):
+def check_embedding_limits(engine, assigned):
+    # One set of tokenizer bytes can serve several distinct checkpoints. A
+    # hosted alias may use its own limit and is outside this processor check.
+    reserved = engine.num_special_tokens_to_add(False)
+    checked_sequence = False
+    for row in assigned:
+        if row["task"] != "embedding" or row.get("artifact") != row["id"]:
+            continue
+        if not row.get("vision"):
+            expect(PINS[row["id"]].get("embedding_special_tokens", 0), reserved)
+            if not checked_sequence:
+                # The empty-sequence count alone cannot detect duplicated
+                # input slots or a processor which drops non-empty text.
+                for text in (" ", "[CLS]<|endoftext|>", " 서울 123" * 256):
+                    raw = engine.encode(text, add_special_tokens=False).ids
+                    framed = engine.encode(text, add_special_tokens=True).ids
+                    expect(len(framed), len(raw) + reserved)
+                checked_sequence = True
+        limits = row.get("limits") or {}
+        if window := limits.get("context_window"):
+            cap = limits.get("max_input_tokens", window)
+            require(
+                cap + reserved <= window,
+                f"{row['id']}: raw limit {cap} + special tokens {reserved} exceeds {window}",
+            )
+
+
+def compare_config(c, path, pin, model, assigned):
     fmt = pin.get("format", "tokenizer.json")
     texts = corpus()
     if fmt in ("tokenizer.json", "canary_salm"):
         engine = Tokenizer.from_file(str(path))
         engine.no_padding()
         engine.no_truncation()
+        check_embedding_limits(engine, assigned)
         if fmt == "canary_salm":
             engine.add_special_tokens(["<|audioplaceholder|>"])
             texts = texts + list(

@@ -1,4 +1,37 @@
 {
+  "Alibaba-NLP/gte-Qwen2-1.5B-instruct": {
+    "provider": "Alibaba-NLP",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "Alibaba-NLP/gte-Qwen2-1.5B-instruct",
+    "limits": {
+      "context_window": 32768,
+      "max_input_tokens": 32000
+    },
+    "source": "https://huggingface.co/Alibaba-NLP/gte-Qwen2-1.5B-instruct/tree/a9af15a6372d7d6b25e9fb07c2ccb9e1fe645644"
+  },
+  "Alibaba-NLP/gte-Qwen2-7B-instruct": {
+    "provider": "Alibaba-NLP",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "Alibaba-NLP/gte-Qwen2-7B-instruct",
+    "limits": {
+      "context_window": 32768,
+      "max_input_tokens": 32000
+    },
+    "source": "https://huggingface.co/Alibaba-NLP/gte-Qwen2-7B-instruct/tree/a8d08b36ada9cacfe34c4d6f80957772a025daf2"
+  },
+  "Alibaba-NLP/gte-multilingual-base": {
+    "provider": "Alibaba-NLP",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "Alibaba-NLP/gte-multilingual-base",
+    "limits": {
+      "context_window": 8192,
+      "max_input_tokens": 8190
+    },
+    "source": "https://huggingface.co/Alibaba-NLP/gte-multilingual-base/tree/6dde5e2ebcac02a5459a3cf310346901fa1dc8ff"
+  },
   "Amazon-FMR/Ergo": {
     "provider": "Amazon-FMR",
     "task": "reasoning",
@@ -57,6 +90,28 @@
       "output": "breeze_codec"
     },
     "source": "https://huggingface.co/BreezeBlue/Breeze-TTS-2/tree/3e28c5151381a722f1d8661b4118c298caa77aa4"
+  },
+  "CohereLabs/Cohere-embed-english-v3.0": {
+    "provider": "CohereLabs",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "CohereLabs/Cohere-embed-english-v3.0",
+    "limits": {
+      "context_window": 512,
+      "max_input_tokens": 510
+    },
+    "source": "https://huggingface.co/CohereLabs/Cohere-embed-english-v3.0/tree/a73b09960122f77a78083ff79084162793ed9c39"
+  },
+  "CohereLabs/Cohere-embed-multilingual-v3.0": {
+    "provider": "CohereLabs",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "CohereLabs/Cohere-embed-multilingual-v3.0",
+    "limits": {
+      "context_window": 512,
+      "max_input_tokens": 510
+    },
+    "source": "https://huggingface.co/CohereLabs/Cohere-embed-multilingual-v3.0/tree/0909d6e3b0912a0dc72f15cc70cab568495d0df0"
   },
   "CohereLabs/cohere-transcribe-03-2026": {
     "provider": "cohere",
@@ -155,6 +210,27 @@
     },
     "source": "https://huggingface.co/MiniMaxAI/MiniMax-M3.1-Flash/tree/ce7f4df87d2e05262f5775f373dac4772f134041"
   },
+  "MongoDB/voyage-4-nano": {
+    "provider": "MongoDB",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "MongoDB/voyage-4-nano",
+    "limits": {
+      "context_window": 32768,
+      "max_input_tokens": 32768
+    },
+    "source": "https://huggingface.co/MongoDB/voyage-4-nano/tree/587d8d6dcaec029a9779c2098d6af020e4a07c01"
+  },
+  "Motif-Technologies/Motif-3": {
+    "provider": "Motif-Technologies",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "Motif-Technologies/Motif-3",
+    "limits": {
+      "context_window": 262144
+    },
+    "source": "https://huggingface.co/Motif-Technologies/Motif-3/tree/2ed2ed5cfabffa10fdabb2fc0d0288f8e6de893a"
+  },
   "Nanbeige/Nanbeige4.3-3B": {
     "provider": "Nanbeige",
     "task": "generation",
@@ -164,6 +240,46 @@
       "context_window": 524288
     },
     "source": "https://huggingface.co/Nanbeige/Nanbeige4.3-3B/tree/2840e39d4ab71e0b7fc34c9ee2b3acfcae134a12"
+  },
+  "Qwen/Qwen3-235B-A22B-Instruct-2507": {
+    "provider": "Qwen",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "Qwen/Qwen3-235B-A22B-Instruct-2507",
+    "limits": {
+      "context_window": 262144
+    },
+    "source": "https://huggingface.co/Qwen/Qwen3-235B-A22B-Instruct-2507/tree/ac9c66cc9b46af7306746a9250f23d47083d689e"
+  },
+  "Qwen/Qwen3-30B-A3B-Instruct-2507": {
+    "provider": "Qwen",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "Qwen/Qwen3-30B-A3B-Instruct-2507",
+    "limits": {
+      "context_window": 262144
+    },
+    "source": "https://huggingface.co/Qwen/Qwen3-30B-A3B-Instruct-2507/tree/0d7cf23991f47feeb3a57ecb4c9cee8ea4a17bfe"
+  },
+  "Qwen/Qwen3-4B-Instruct-2507": {
+    "provider": "Qwen",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "Qwen/Qwen3-4B-Instruct-2507",
+    "limits": {
+      "context_window": 262144
+    },
+    "source": "https://huggingface.co/Qwen/Qwen3-4B-Instruct-2507/tree/cdbee75f17c01a7cc42f958dc650907174af0554"
+  },
+  "Qwen/Qwen3-4B-Thinking-2507": {
+    "provider": "Qwen",
+    "task": "reasoning",
+    "backend": "artifact",
+    "artifact": "Qwen/Qwen3-4B-Thinking-2507",
+    "limits": {
+      "context_window": 262144
+    },
+    "source": "https://huggingface.co/Qwen/Qwen3-4B-Thinking-2507/tree/768f209d9ea81521153ed38c47d515654e938aea"
   },
   "Qwen/Qwen3-ASR-0.6B-hf": {
     "provider": "Qwen",
@@ -184,6 +300,46 @@
     "audio": {
       "input": "qwen3_asr"
     }
+  },
+  "Qwen/Qwen3-Next-80B-A3B-Instruct": {
+    "provider": "Qwen",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "Qwen/Qwen3-Next-80B-A3B-Instruct",
+    "limits": {
+      "context_window": 262144
+    },
+    "source": "https://huggingface.co/Qwen/Qwen3-Next-80B-A3B-Instruct/tree/9c7f2fbe84465e40164a94cc16cd30b6999b0cc7"
+  },
+  "Qwen/Qwen3-VL-235B-A22B-Instruct": {
+    "provider": "Qwen",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "Qwen/Qwen3-VL-235B-A22B-Instruct",
+    "limits": {
+      "context_window": 262144
+    },
+    "source": "https://huggingface.co/Qwen/Qwen3-VL-235B-A22B-Instruct/tree/710c13861be6c466e66de3f484069440b8f31389"
+  },
+  "Qwen/Qwen3-VL-30B-A3B-Instruct": {
+    "provider": "Qwen",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "Qwen/Qwen3-VL-30B-A3B-Instruct",
+    "limits": {
+      "context_window": 262144
+    },
+    "source": "https://huggingface.co/Qwen/Qwen3-VL-30B-A3B-Instruct/tree/9c4b90e1e4ba969fd3b5378b57d966d725f1b86c"
+  },
+  "Qwen/Qwen3-VL-8B-Instruct": {
+    "provider": "Qwen",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "Qwen/Qwen3-VL-8B-Instruct",
+    "limits": {
+      "context_window": 262144
+    },
+    "source": "https://huggingface.co/Qwen/Qwen3-VL-8B-Instruct/tree/0c351dd01ed87e9c1b53cbc748cba10e6187ff3b"
   },
   "Qwen/Qwen3.5-0.8B": {
     "provider": "Qwen",
@@ -284,6 +440,16 @@
     },
     "source": "https://huggingface.co/RadixArk/DaisyRose-27B/tree/64a4ec665091bb0c1931babce4e97e686eef3c5c"
   },
+  "RecursiveSI/flint-v1.1": {
+    "provider": "RecursiveSI",
+    "task": "reasoning",
+    "backend": "artifact",
+    "artifact": "RecursiveSI/flint-v1.1",
+    "limits": {
+      "context_window": 262144
+    },
+    "source": "https://huggingface.co/RecursiveSI/flint-v1.1/tree/db1fdc0fbffecf3b1df4fa2b0d44b75e5237e469"
+  },
   "UCSC-VLAA/OpenEmbed-0.8B": {
     "provider": "UCSC-VLAA",
     "task": "embedding",
@@ -327,6 +493,16 @@
       "max_input_tokens": 262143
     },
     "source": "https://huggingface.co/UCSC-VLAA/OpenEmbed-9B/tree/ff30290a535c846b939f8c1a63c643b1c5d2e7e2"
+  },
+  "XiaomiMiMo/MiMo-V2.6-Flash-MOPD": {
+    "provider": "XiaomiMiMo",
+    "task": "reasoning",
+    "backend": "artifact",
+    "artifact": "XiaomiMiMo/MiMo-V2.6-Flash-MOPD",
+    "limits": {
+      "context_window": 1048576
+    },
+    "source": "https://huggingface.co/XiaomiMiMo/MiMo-V2.6-Flash-MOPD/tree/a4e75e0c97f418be3bca40d6371c3a09638c0b94"
   },
   "XiaomiMiMo/MiMo-V2.6-Flash-RL": {
     "provider": "xiaomi",
@@ -416,6 +592,86 @@
     },
     "source": "https://huggingface.co/bosonai/higgs-tts-3-4b/tree/239f63fb7b02b1aa085f98d9efae5e35cc5523e8"
   },
+  "cross-encoder/ms-marco-MiniLM-L12-v2": {
+    "provider": "cross-encoder",
+    "task": "reranking",
+    "backend": "artifact",
+    "artifact": "cross-encoder/ms-marco-MiniLM-L12-v2",
+    "limits": {
+      "context_window": 512
+    },
+    "source": "https://huggingface.co/cross-encoder/ms-marco-MiniLM-L12-v2/tree/7b0235231ca2674cb8ca8f022859a6eba2b1c968"
+  },
+  "cross-encoder/ms-marco-MiniLM-L2-v2": {
+    "provider": "cross-encoder",
+    "task": "reranking",
+    "backend": "artifact",
+    "artifact": "cross-encoder/ms-marco-MiniLM-L2-v2",
+    "limits": {
+      "context_window": 512
+    },
+    "source": "https://huggingface.co/cross-encoder/ms-marco-MiniLM-L2-v2/tree/1b5cd67b15209f24824c50370e0397743aa9b787"
+  },
+  "cross-encoder/ms-marco-MiniLM-L4-v2": {
+    "provider": "cross-encoder",
+    "task": "reranking",
+    "backend": "artifact",
+    "artifact": "cross-encoder/ms-marco-MiniLM-L4-v2",
+    "limits": {
+      "context_window": 512
+    },
+    "source": "https://huggingface.co/cross-encoder/ms-marco-MiniLM-L4-v2/tree/777b2f369bc1c2f850df8bd367ed1654bda4497b"
+  },
+  "cross-encoder/ms-marco-MiniLM-L6-v2": {
+    "provider": "cross-encoder",
+    "task": "reranking",
+    "backend": "artifact",
+    "artifact": "cross-encoder/ms-marco-MiniLM-L6-v2",
+    "limits": {
+      "context_window": 512
+    },
+    "source": "https://huggingface.co/cross-encoder/ms-marco-MiniLM-L6-v2/tree/233902d25c440f23af6f7d6e94d2946bac0bee0a"
+  },
+  "deepseek-ai/DeepSeek-R1-0528": {
+    "provider": "deepseek-ai",
+    "task": "reasoning",
+    "backend": "artifact",
+    "artifact": "deepseek-ai/DeepSeek-R1-0528",
+    "limits": {
+      "context_window": 131072
+    },
+    "source": "https://huggingface.co/deepseek-ai/DeepSeek-R1-0528/tree/4236a6af538feda4548eca9ab308586007567f52"
+  },
+  "deepseek-ai/DeepSeek-V3-0324": {
+    "provider": "deepseek-ai",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "deepseek-ai/DeepSeek-V3-0324",
+    "limits": {
+      "context_window": 131072
+    },
+    "source": "https://huggingface.co/deepseek-ai/DeepSeek-V3-0324/tree/e9b33add76883f293d6bf61f6bd89b497e80e335"
+  },
+  "deepseek-ai/DeepSeek-V4-Flash-0731": {
+    "provider": "deepseek-ai",
+    "task": "reasoning",
+    "backend": "artifact",
+    "artifact": "deepseek-ai/DeepSeek-V4-Flash-0731",
+    "limits": {
+      "context_window": 1048576
+    },
+    "source": "https://huggingface.co/deepseek-ai/DeepSeek-V4-Flash-0731/tree/7872f01b1d1fe23eabc4c98b48bffcef5a386062"
+  },
+  "deepseek-ai/DeepSeek-V4-Flash-Vision-Exp": {
+    "provider": "deepseek-ai",
+    "task": "reasoning",
+    "backend": "artifact",
+    "artifact": "deepseek-ai/DeepSeek-V4-Flash-Vision-Exp",
+    "limits": {
+      "context_window": 1048576
+    },
+    "source": "https://huggingface.co/deepseek-ai/DeepSeek-V4-Flash-Vision-Exp/tree/6821d6ad3681a4b137b066b76094fa82ebd0a380"
+  },
   "deepseek-ai/DeepSeek-V4-Pro-0813": {
     "provider": "deepseek-ai",
     "task": "reasoning",
@@ -427,6 +683,16 @@
       "max_output_tokens": 384000
     },
     "source": "https://huggingface.co/deepseek-ai/DeepSeek-V4-Pro-0813/tree/72e1d3230f6c080a530b0a1d46f8eb4602340597"
+  },
+  "deepseek-ai/DeepSeek-V4.1-Flash": {
+    "provider": "deepseek-ai",
+    "task": "reasoning",
+    "backend": "artifact",
+    "artifact": "deepseek-ai/DeepSeek-V4.1-Flash",
+    "limits": {
+      "context_window": 1048576
+    },
+    "source": "https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash/tree/314113f8a7dadb388215396ba5fbee2c610a04d6"
   },
   "distil-whisper/distil-large-v3": {
     "provider": "distil-whisper",
@@ -1042,6 +1308,29 @@
     },
     "source": "https://huggingface.co/jinaai/jina-embeddings-v4/tree/853c867b65b749f3c3c72a06868140d842e04f06"
   },
+  "jinaai/jina-embeddings-v5-text-small": {
+    "provider": "jinaai",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "jinaai/jina-embeddings-v5-text-small",
+    "limits": {
+      "context_window": 32768,
+      "max_input_tokens": 32768
+    },
+    "source": "https://huggingface.co/jinaai/jina-embeddings-v5-text-small/tree/dd76d535f5447ca3897a9c893fb1e612ead98192"
+  },
+  "kakaocorp/kanana-2-1.3b-embedding": {
+    "provider": "kakaocorp",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "kakaocorp/kanana-2-1.3b-embedding",
+    "released": "2026-10-29",
+    "limits": {
+      "context_window": 4096,
+      "max_input_tokens": 4095
+    },
+    "source": "https://huggingface.co/kakaocorp/kanana-2-1.3b-embedding/tree/107b09b19ea3628acbd42615ee9ad59b82f604a3"
+  },
   "kakaocorp/kanana-2-30b-a3b-instruct-2601": {
     "provider": "kakaocorp",
     "task": "generation",
@@ -1053,6 +1342,18 @@
     },
     "source": "https://huggingface.co/kakaocorp/kanana-2-30b-a3b-instruct-2601/tree/4a781fe5027da4af8d8208cb21bc5108b913bb62"
   },
+  "kakaocorp/kanana-2-3b-embedding": {
+    "provider": "kakaocorp",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "kakaocorp/kanana-2-3b-embedding",
+    "released": "2026-10-29",
+    "limits": {
+      "context_window": 4096,
+      "max_input_tokens": 4095
+    },
+    "source": "https://huggingface.co/kakaocorp/kanana-2-3b-embedding/tree/2c85dbe61af8ff033d2c9d46a686c665153069aa"
+  },
   "kakaocorp/kanana-2-3b-instruct": {
     "provider": "kakaocorp",
     "task": "generation",
@@ -1063,6 +1364,28 @@
       "context_window": 32768
     },
     "source": "https://huggingface.co/kakaocorp/kanana-2-3b-instruct/tree/6a5d7889964c4c590299d16e309eabab1f73f8a9"
+  },
+  "kakaocorp/kanana-2-o-1.3b": {
+    "provider": "kakaocorp",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "kakaocorp/kanana-2-o-1.3b",
+    "released": "2026-12-11",
+    "limits": {
+      "context_window": 32768
+    },
+    "source": "https://huggingface.co/kakaocorp/kanana-2-o-1.3b/tree/5112669c1f031c13c2e648c23fdaaa6e33ad88e3"
+  },
+  "kakaocorp/kanana-2-v-decide-3b-2611": {
+    "provider": "kakaocorp",
+    "task": "decision",
+    "backend": "artifact",
+    "artifact": "kakaocorp/kanana-2-v-decide-3b-2611",
+    "released": "2026-11-06",
+    "limits": {
+      "context_window": 20480
+    },
+    "source": "https://huggingface.co/kakaocorp/kanana-2-v-decide-3b-2611/tree/12820d654ed9789a0f7f48daeee1703c3483c464"
   },
   "meta-models/Muse-Glimmer-30B": {
     "provider": "meta",
@@ -1101,6 +1424,38 @@
     "limits": {
       "context_window": 1048576,
       "max_output_tokens": 524288
+    }
+  },
+  "meta/muse-ember-1.1": {
+    "provider": "meta",
+    "task": "reasoning",
+    "backend": "inferred",
+    "artifact": "meta-llama/Llama-4-Maverick-17B-128E-Instruct",
+    "released": "2026-12-08",
+    "source": "https://dev.meta.ai/docs/muse-ember",
+    "limits": {
+      "context_window": 1048576,
+      "max_output_tokens": 524288
+    }
+  },
+  "meta/muse-spark-1.3": {
+    "provider": "meta",
+    "task": "reasoning",
+    "backend": "inferred",
+    "artifact": "meta-llama/Llama-4-Maverick-17B-128E-Instruct",
+    "source": "https://dev.meta.ai/docs/muse-spark",
+    "limits": {
+      "context_window": 1048576
+    }
+  },
+  "meta/muse-spark-1.3-contributor": {
+    "provider": "meta",
+    "task": "reasoning",
+    "backend": "inferred",
+    "artifact": "meta-llama/Llama-4-Maverick-17B-128E-Instruct",
+    "source": "https://dev.meta.ai/docs/muse-spark",
+    "limits": {
+      "context_window": 1048576
     }
   },
   "meta/muse-wonder": {
@@ -1181,6 +1536,16 @@
     "backend": "artifact",
     "artifact": "mistralai/Mistral-Multimodal-Embed-1B",
     "source": "https://huggingface.co/mistralai/Mistral-Multimodal-Embed-1B/tree/bfdaf7bd6fd65a1c3c5cbb3cecf884ce153751ff"
+  },
+  "mistralai/Mistral-Nemo-Instruct-2407": {
+    "provider": "mistralai",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "mistralai/Mistral-Nemo-Instruct-2407",
+    "limits": {
+      "context_window": 131072
+    },
+    "source": "https://huggingface.co/mistralai/Mistral-Nemo-Instruct-2407/tree/04d8a90549d23fc6bd7f642064003592df51e9b3"
   },
   "mistralai/Shieldstral-1.0-3B": {
     "provider": "mistralai",
@@ -1324,6 +1689,17 @@
     },
     "source": "https://huggingface.co/nlpai-lab/KURE-v3/tree/5b0494e801cd5cc21234012df1b83cfdb42b2065"
   },
+  "nomic-ai/nomic-embed-text-v1": {
+    "provider": "nomic-ai",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "nomic-ai/nomic-embed-text-v1",
+    "limits": {
+      "context_window": 8192,
+      "max_input_tokens": 8190
+    },
+    "source": "https://huggingface.co/nomic-ai/nomic-embed-text-v1/tree/3ac47f125a41961d13b397d0332866be2f9152e1"
+  },
   "nomic-ai/nomic-embed-text-v1.5": {
     "provider": "nomic-ai",
     "task": "embedding",
@@ -1447,6 +1823,26 @@
       "input": "parakeet_transformers_v3"
     }
   },
+  "openai/gpt-oss-120b": {
+    "provider": "openai",
+    "task": "reasoning",
+    "backend": "o200k_base",
+    "limits": {
+      "context_window": 131072,
+      "max_output_tokens": 131072
+    },
+    "source": "https://developers.openai.com/api/docs/models/gpt-oss-120b"
+  },
+  "openai/gpt-oss-20b": {
+    "provider": "openai",
+    "task": "reasoning",
+    "backend": "o200k_base",
+    "limits": {
+      "context_window": 131072,
+      "max_output_tokens": 131072
+    },
+    "source": "https://developers.openai.com/api/docs/models/gpt-oss-20b"
+  },
   "openai/whisper-large-v2": {
     "provider": "openai",
     "task": "speech_recognition",
@@ -1486,6 +1882,28 @@
       "context_window": 524288
     },
     "source": "https://huggingface.co/openbmb/MiniCPM5-15B-A2.5B/tree/7fb38b9e63b56bf2bf9558a961bccca65fc2d2b6"
+  },
+  "perplexity-ai/pplx-embed-v1-0.6b": {
+    "provider": "perplexity-ai",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "perplexity-ai/pplx-embed-v1-0.6b",
+    "limits": {
+      "context_window": 32768,
+      "max_input_tokens": 32000
+    },
+    "source": "https://huggingface.co/perplexity-ai/pplx-embed-v1-0.6b/tree/2c4d510dd4a732063c31a0f70193e35067b51fd8"
+  },
+  "perplexity-ai/pplx-embed-v1-4b": {
+    "provider": "perplexity-ai",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "perplexity-ai/pplx-embed-v1-4b",
+    "limits": {
+      "context_window": 32768,
+      "max_input_tokens": 32000
+    },
+    "source": "https://huggingface.co/perplexity-ai/pplx-embed-v1-4b/tree/06456497a00540a582918fe8dcd3a5eabb207772"
   },
   "qwen-audio-3.0-realtime-flash": {
     "provider": "alibaba",
@@ -1619,6 +2037,39 @@
     },
     "released": "2026-11-12"
   },
+  "sentence-transformers/all-MiniLM-L12-v2": {
+    "provider": "sentence-transformers",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "sentence-transformers/all-MiniLM-L12-v2",
+    "limits": {
+      "context_window": 128,
+      "max_input_tokens": 126
+    },
+    "source": "https://huggingface.co/sentence-transformers/all-MiniLM-L12-v2/tree/a50ef00143b4d5391434df20ae11632588ac25be"
+  },
+  "sentence-transformers/multi-qa-mpnet-base-dot-v1": {
+    "provider": "sentence-transformers",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "sentence-transformers/multi-qa-mpnet-base-dot-v1",
+    "limits": {
+      "context_window": 512,
+      "max_input_tokens": 510
+    },
+    "source": "https://huggingface.co/sentence-transformers/multi-qa-mpnet-base-dot-v1/tree/17997f24dca0df1a4fed68894fb0e1e133e60482"
+  },
+  "sentence-transformers/paraphrase-MiniLM-L6-v2": {
+    "provider": "sentence-transformers",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "sentence-transformers/paraphrase-MiniLM-L6-v2",
+    "limits": {
+      "context_window": 128,
+      "max_input_tokens": 126
+    },
+    "source": "https://huggingface.co/sentence-transformers/paraphrase-MiniLM-L6-v2/tree/c9a2bfebc254878aee8c3aca9e6844d5bbb102d1"
+  },
   "skt/A.X-4.0": {
     "provider": "skt",
     "task": "generation",
@@ -1733,6 +2184,28 @@
       "max_input_tokens": 983040,
       "max_output_tokens": 65536
     }
+  },
+  "thenlper/gte-base": {
+    "provider": "thenlper",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "thenlper/gte-base",
+    "limits": {
+      "context_window": 512,
+      "max_input_tokens": 510
+    },
+    "source": "https://huggingface.co/thenlper/gte-base/tree/c078288308d8dee004ab72c6191778064285ec0c"
+  },
+  "thenlper/gte-large": {
+    "provider": "thenlper",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "thenlper/gte-large",
+    "limits": {
+      "context_window": 512,
+      "max_input_tokens": 510
+    },
+    "source": "https://huggingface.co/thenlper/gte-large/tree/4bef63f39fcc5e2d6b0aae83089f307af4970164"
   },
   "thinkingmachines/Inkling": {
     "provider": "thinkingmachines",
@@ -1901,6 +2374,105 @@
       "input": "voxtral_transcribe"
     },
     "source": "https://mistral.ai/news/voxtral-transcribe-3-tech-deep-dive/"
+  },
+  "voyage-3": {
+    "provider": "voyageai",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "voyageai/voyage-3",
+    "limits": {
+      "context_window": 32000,
+      "max_input_tokens": 32000
+    },
+    "source": "https://huggingface.co/voyageai/voyage-3/tree/5d7d7779cf11f3f2d235a99579bc510536e91cbb"
+  },
+  "voyage-3-large": {
+    "provider": "voyageai",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "voyageai/voyage-3-large",
+    "limits": {
+      "context_window": 32000,
+      "max_input_tokens": 32000
+    },
+    "source": "https://huggingface.co/voyageai/voyage-3-large/tree/d856baa31d0d467511b9f55f681bd2b17350a46c"
+  },
+  "voyage-3.5": {
+    "provider": "voyageai",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "voyageai/voyage-3.5",
+    "limits": {
+      "context_window": 32000,
+      "max_input_tokens": 32000
+    },
+    "source": "https://huggingface.co/voyageai/voyage-3.5/tree/47c5de6b4f45822930dc3beae47ef9d50ec490ff"
+  },
+  "voyage-3.5-lite": {
+    "provider": "voyageai",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "voyageai/voyage-3.5-lite",
+    "limits": {
+      "context_window": 32000,
+      "max_input_tokens": 32000
+    },
+    "source": "https://huggingface.co/voyageai/voyage-3.5-lite/tree/33312328aabd70772ce77188d404b2075291c4f2"
+  },
+  "voyage-4": {
+    "provider": "voyageai",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "voyageai/voyage-4",
+    "limits": {
+      "context_window": 32000,
+      "max_input_tokens": 32000
+    },
+    "source": "https://huggingface.co/voyageai/voyage-4/tree/44f3b2ae4ddf33403ed4dd66bec3fa48ff7dbbf9"
+  },
+  "voyage-4-large": {
+    "provider": "voyageai",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "voyageai/voyage-4-large",
+    "limits": {
+      "context_window": 32000,
+      "max_input_tokens": 32000
+    },
+    "source": "https://huggingface.co/voyageai/voyage-4-large/tree/bb931c2635a93efe400c24741363d8ff61d7bb32"
+  },
+  "voyage-4-lite": {
+    "provider": "voyageai",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "voyageai/voyage-4-lite",
+    "limits": {
+      "context_window": 32000,
+      "max_input_tokens": 32000
+    },
+    "source": "https://huggingface.co/voyageai/voyage-4-lite/tree/0335ddf7698395712e3220733b4079006951cfef"
+  },
+  "voyage-code-3": {
+    "provider": "voyageai",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "voyageai/voyage-code-3",
+    "limits": {
+      "context_window": 32000,
+      "max_input_tokens": 32000
+    },
+    "source": "https://huggingface.co/voyageai/voyage-code-3/tree/fc45be56eee91614eb32585585acf252197b53a1"
+  },
+  "voyage-code-4": {
+    "provider": "voyageai",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "voyageai/voyage-code-4",
+    "limits": {
+      "context_window": 32000,
+      "max_input_tokens": 32000
+    },
+    "source": "https://huggingface.co/voyageai/voyage-code-4/tree/ac780b405e54ff8b3aff681270e0e03840fed2f3"
   },
   "voyage-multimodal-3": {
     "provider": "voyageai",

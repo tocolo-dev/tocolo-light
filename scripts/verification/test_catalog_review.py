@@ -26,6 +26,10 @@ class CatalogReview(unittest.TestCase):
         self.assertEqual(result["A/old"], current[0])
         self.assertEqual(result[name]["artifact"], name)
         self.assertNotIn("source", result[name])
+        with_template = {**pin, "user_template": {"models": [name]}}
+        added = add_pinned(current, featured, {name: with_template})
+        self.assertTrue(added[name]["single_user"])
+        self.assertNotIn("single_user", result[name])
         self.assertEqual(
             add_pinned(list(result.values()), featured, {name: pin}), result
         )

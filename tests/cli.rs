@@ -700,6 +700,188 @@ fn estimate_validates_stratum_limits() {
 }
 
 #[test]
+fn malformed_anthropic_fields_are_not_silently_retried_as_chat() {
+    use serde_json::json;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("row.jsonl");
+    for mut row in [
+        json!({"system":false}),
+        json!({"system":[{}]}),
+        json!({"mcp_servers":"bad"}),
+    ] {
+        row["messages"] = json!([{"role":"user","content":"hello"}]);
+        std::fs::write(&path, row.to_string()).unwrap();
+        for command in ["profile", "batch-jsonl", "anthropic-messages"] {
+            let mut c = cmd();
+            c.args([command, "claude-sonnet-4-6"]);
+            if command != "batch-jsonl" {
+                c.arg("--file");
+            }
+            assert!(
+                !c.arg(&path).output().unwrap().status.success(),
+                "{command} accepted {row}"
+            );
+        }
+    }
+}
+
+#[test]
+fn cache_breakpoints_alone_do_not_discount_quoted_input() {
+    use serde_json::json;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("messages.jsonl");
+    let sheet = dir.path().join("rates.json");
+    let model = "claude-sonnet-4-6";
+    std::fs::write(
+        &sheet,
+        json!({"source":"example","models":{(model):{
+            "input":10,"cache_read":1,"long_context_threshold":7,"long_input":20,"long_cache_read":2
+        }}})
+        .to_string(),
+    )
+    .unwrap();
+    let run = |command: &str| {
+        let mut c = cmd();
+        c.args([command, model]);
+        if command != "anthropic-messages" {
+            c.arg("--price-sheet").arg(&sheet);
+        }
+        if command == "batch-jsonl" {
+            c.arg("--standard-pricing");
+        } else {
+            c.arg("--file");
+        }
+        let output = c.arg(&path).output().unwrap();
+        assert!(output.status.success(), "{command} {output:?}");
+        serde_json::from_slice::<Value>(&output.stdout).unwrap()
+    };
+    for marker in [json!({"type":"ephemeral"}), json!({})] {
+        let row = json!({"messages":[{"role":"user","content":"hi"}],"cache_control": marker});
+        std::fs::write(&path, row.to_string()).unwrap();
+        let count = run("anthropic-messages");
+        let profile = run("profile");
+        let batch = run("batch-jsonl");
+        let total = count["total"].as_u64().unwrap();
+        assert!(total > 7);
+        assert_eq!(
+            batch["cacheable_input_tokens"],
+            count["cached_input_tokens"]
+        );
+        assert_eq!(
+            count["cached_input_tokens"].is_number(),
+            marker.get("type").is_some()
+        );
+        assert_eq!(batch["estimated_cost"], profile["estimated_cost"]);
+        assert_eq!(batch["estimated_cost"]["tier"], "long_context");
+        assert_eq!(
+            batch["estimated_cost"]["total_trillionths_usd"],
+            (total * 20).to_string()
+        );
+        if marker.get("type").is_some() {
+            assert!(
+                profile["warnings"][0]
+                    .as_str()
+                    .unwrap()
+                    .contains("cache reads")
+            );
+            assert!(
+                batch["warnings"][0]
+                    .as_str()
+                    .unwrap()
+                    .contains("cache reads")
+            );
+        }
+    }
+}
+
+#[test]
+fn claude_profiles_preserve_forced_tool_choice_and_thinking_warnings() {
+    use serde_json::json;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("messages.json");
+    let messages = json!([{"role":"user","content":[{"type":"text","text":"hi"}]}]);
+    let probe = |payload: Value| {
+        std::fs::write(&path, payload.to_string()).unwrap();
+        let run = |command: &str| {
+            let mut c = cmd();
+            c.args([command, "claude-sonnet-4-6"]);
+            if command != "batch-jsonl" {
+                c.arg("--file");
+            }
+            let output = c.arg(&path).output().unwrap();
+            assert!(output.status.success(), "{command} {output:?}");
+            serde_json::from_slice::<Value>(&output.stdout).unwrap()
+        };
+        let native = run("anthropic-messages");
+        let profile = run("profile");
+        assert_eq!(profile["breakdown"], native["breakdown"]);
+        assert_eq!(profile["warnings"], native["warnings"]);
+        assert_eq!(run("batch-jsonl")["total_input_tokens"], native["total"]);
+        profile
+    };
+    let forced = probe(json!({
+        "messages":messages,
+        "tools":[{"name":"x","input_schema":{"type":"object"}}],
+        "tool_choice":{"type":"tool","name":"x"}
+    }));
+    let overhead = forced["sections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["label"] == "tools_overhead")
+        .unwrap();
+    assert_eq!(overhead["tokens"], 589);
+    let thinking =
+        probe(json!({"messages":messages,"thinking":{"type":"enabled","budget_tokens":1024}}));
+    assert_eq!(
+        thinking["warnings"][0],
+        "anthropic_thinking_configuration_not_counted"
+    );
+}
+
+#[test]
+fn legacy_and_current_anthropic_formats_survive_autodetection() {
+    use serde_json::json;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("message.json");
+    let format = json!({"type":"json_schema","schema":{"type":"object","properties":{}}});
+    let input = json!({"messages":[{"role":"user","content":"hi"}]});
+    let mut current = input.clone();
+    current["output_config"] = json!({"format":format});
+    let mut legacy = input;
+    legacy["output_format"] = format;
+    let run = |command: &str, request: &Value| {
+        std::fs::write(&path, request.to_string()).unwrap();
+        let mut c = cmd();
+        c.args([command, "claude-sonnet-4-6"]);
+        if command != "batch-jsonl" {
+            c.arg("--file");
+        }
+        c.arg(&path).output().unwrap()
+    };
+    let expected = run("anthropic-messages", &current);
+    assert!(expected.status.success(), "{expected:?}");
+    let expected: Value = serde_json::from_slice(&expected.stdout).unwrap();
+    assert!(expected["breakdown"]["response_format"].as_u64().unwrap() > 0);
+    for payload in [&current, &legacy] {
+        let profile = run("profile", payload);
+        let batch = run("batch-jsonl", payload);
+        assert_eq!(
+            serde_json::from_slice::<Value>(&profile.stdout).unwrap()["breakdown"],
+            expected["breakdown"]
+        );
+        assert_eq!(
+            serde_json::from_slice::<Value>(&batch.stdout).unwrap()["total_input_tokens"],
+            expected["total"]
+        );
+    }
+    legacy["output_config"] = current["output_config"].clone();
+    for command in ["profile", "batch-jsonl"] {
+        assert!(!run(command, &legacy).status.success());
+    }
+}
+
+#[test]
 fn profile_preserves_tools_and_output_schema() {
     let dir = tempfile::tempdir().unwrap();
     let anth_prof = dir.path().join("anth_prof.json");
@@ -720,6 +902,361 @@ fn profile_preserves_tools_and_output_schema() {
     );
     let pv: Value = serde_json::from_slice(&prof_out.stdout).unwrap();
     assert!(pv["breakdown"]["tools"].as_u64().unwrap() > 0);
+}
+
+#[test]
+fn chat_fields_survive_profile_and_batch_autodetection() {
+    use serde_json::json;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("requests.jsonl");
+    let run = |command: &str, model: &str, request: &Value| {
+        std::fs::write(&path, request.to_string()).unwrap();
+        let mut c = cmd();
+        c.args([command, model]);
+        if command == "batch-jsonl" {
+            c.arg("--standard-pricing");
+        } else {
+            c.arg("--file");
+        }
+        c.arg(&path).output().unwrap()
+    };
+    let user = json!({"role":"user","content":[{"type":"text","text":"hello"}]});
+    let canonical = json!({
+        "model":"gpt-4o", "custom_id":"row-1", "messages":[user],
+        "system":[{"type":"text","text":"Be concise."}],
+        "tools":[{"name":"find","parameters":{"type":"object"}}]
+    });
+    for operation in ["profile", "batch-jsonl"] {
+        let out = run(operation, "gpt-4o", &canonical);
+        assert!(out.status.success(), "{operation} {out:?}");
+    }
+    let assistant = json!({"role":"assistant","content":[{"type":"text","text":"ok"}]});
+    let mut reasoning = assistant.clone();
+    reasoning["reasoning_content"] = json!("one two three four five six seven");
+    let mut call = assistant.clone();
+    call["function_call"] = json!({"name":"lookup","arguments":"{}"});
+    for (model, request) in [
+        (
+            "gpt-4o",
+            json!({"messages":[user],"functions":[{"name":"lookup","description":"Find a city"}]}),
+        ),
+        ("gpt-4o", json!({"messages":[user,call]})),
+        (
+            "claude-opus-5-5",
+            json!({"messages":[{"role":"user","content":"hello"}],"reasoning_effort":"high"}),
+        ),
+        (
+            "claude-sonnet-4-6",
+            json!({"messages":[user],"chat_template_kwargs":{"enable_thinking":false}}),
+        ),
+        (
+            "claude-sonnet-4-6",
+            json!({"messages":[{"role":"user","content":"hello"}],"tool_choice":"none"}),
+        ),
+        (
+            "claude-sonnet-4-6",
+            json!({"messages":[user,reasoning,user]}),
+        ),
+    ] {
+        let count = |command: &str| {
+            let out = run(command, model, &request);
+            assert!(out.status.success(), "{command} {out:?}");
+            serde_json::from_slice::<Value>(&out.stdout).unwrap()
+        };
+        let chat = count("chat");
+        let profile = count("profile");
+        let batch = count("batch-jsonl");
+        assert_eq!(profile["breakdown"], chat["breakdown"]);
+        assert_eq!(profile["warnings"], chat["warnings"]);
+        if chat.get("warnings").is_some() {
+            assert_eq!(batch["warning_lines"], json!([1]));
+        }
+        assert_eq!(batch["total_input_tokens"], chat["total"]);
+        assert_eq!(batch["estimated_cost"], profile["estimated_cost"]);
+    }
+    for request in [
+        json!({"messages":[user],"input":"extra input"}),
+        json!({"messages":[user],"previous_response_id":"remote"}),
+        json!({"contents":[{"parts":[{"text":"hi"}]}],"messages":[user]}),
+        json!({"contents":[{"parts":[{"text":"hi"}]}],"input":"extra input"}),
+        json!({"contents":[{"parts":[{"text":"hi"}]}],"instructions":"lost"}),
+        json!({"messages":[user],"system_instruction":{"parts":[{"text":"lost"}]}}),
+        json!({"input":"hello","system":"lost"}),
+        json!({"messages":[user],"text":"lost"}),
+    ] {
+        for command in ["profile", "batch-jsonl"] {
+            assert!(
+                !run(command, "gpt-4o", &request).status.success(),
+                "{command} accepted {request}"
+            );
+        }
+    }
+    for request in [
+        json!({"params":{"messages":[user]},"body":{"input":"lost"}}),
+        json!({"request":{"messages":[user]},"input":"lost"}),
+        json!({"text":"hi","system":"lost"}),
+    ] {
+        assert!(!run("batch-jsonl", "gpt-4o", &request).status.success());
+    }
+    for request in [
+        json!({"messages":[{"role":"user","contents":[{"type":"text","text":"lost"}]}]}),
+        json!({"messages":[user],"functions":["malformed"]}),
+        json!({"messages":[user,{"role":"assistant","content":[],"function_call":{"name":1}}]}),
+        json!({"messages":[user,{"role":"assistant","content":"ok","tool_calls":[{}]}]}),
+        json!({"messages":[user,{"role":"assistant","content":"ok","reasoning":{}}]}),
+        json!({"messages":[user,{"role":"assistant","content":"ok","reasoning_content":{}}]}),
+    ] {
+        for command in ["chat", "profile", "batch-jsonl"] {
+            assert!(
+                !run(command, "claude-sonnet-4-6", &request).status.success(),
+                "{command} accepted {request}"
+            );
+        }
+    }
+}
+
+#[test]
+fn gemini_profile_discloses_unmodeled_fields_and_missing_tokenizer() {
+    use serde_json::json;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("gemini.json");
+    let payload = json!({
+        "contents":[{"parts":[{"text":"hello","videoMetadata":{"endOffset":"2s"}}]}],
+        "tools":[{"googleSearch":{}}]
+    });
+    std::fs::write(&path, payload.to_string()).unwrap();
+    let output = cmd()
+        .arg("--cache")
+        .arg(dir.path())
+        .args(["profile", "gemini-2.5-pro", "--file"])
+        .arg(&path)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let profile: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(profile["quality"], "estimate");
+    let warnings = profile["warnings"].as_array().unwrap();
+    for marker in ["functionDeclarations", "videoMetadata", "proxy tokenizer"] {
+        assert!(
+            warnings
+                .iter()
+                .any(|w| w.as_str().unwrap().contains(marker)),
+            "{profile}"
+        );
+    }
+}
+
+#[test]
+fn responses_profiles_preserve_single_user_framing_and_omission_warnings() {
+    use serde_json::json;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("profile.json");
+    let read = |command: &str, model: &str| {
+        let out = cmd()
+            .args([command, model, "--file"])
+            .arg(&path)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        serde_json::from_slice::<Value>(&out.stdout).unwrap()
+    };
+    for (model, payload) in [
+        ("gpt-6-astra", json!({"input":"hello"})),
+        (
+            "gpt-4o",
+            json!({"input":"hello","tools":[{"type":"web_search_preview"}]}),
+        ),
+    ] {
+        std::fs::write(&path, payload.to_string()).unwrap();
+        let count = read("responses", model);
+        let profile = read("profile", model);
+        for key in ["total", "breakdown", "method", "warnings"] {
+            assert_eq!(profile[key], count[key], "{model} {key}");
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires the pinned Gemma 4 tokenizer"]
+fn gemma_generate_content_profile_uses_sdk_framing() {
+    use serde_json::json;
+    let cache = std::env::var_os("TOCOLO_TEST_CACHE").unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("gemma-sdk.json");
+    let body = json!({"contents":[{"role":"user","parts":[{"text":"Hello"}]}]});
+    std::fs::write(&path, body.to_string()).unwrap();
+    let run = |command: &str| {
+        let out = cmd()
+            .arg("--cache")
+            .arg(&cache)
+            .args([command, "google/gemma-4-31B-it", "--file"])
+            .arg(&path)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        serde_json::from_slice::<Value>(&out.stdout).unwrap()
+    };
+    let sdk = run("gemini-request");
+    let profile = run("profile");
+    for field in ["total", "method", "quality", "breakdown"] {
+        assert_eq!(profile[field], sdk[field], "{field}");
+    }
+    assert_eq!(profile["quality"], "estimate");
+    assert_eq!(profile["total"], 1);
+    assert_eq!(profile["sections"][0]["tokens"], 1);
+}
+
+#[test]
+#[ignore = "requires the pinned Gemma 4 tokenizer"]
+fn profiles_preserve_gemma_system_array_framing() {
+    use serde_json::json;
+    let cache = std::env::var_os("TOCOLO_TEST_CACHE").unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("gemma.json");
+    let model = "google/gemma-4-31B-it";
+    for (key, kind) in [("messages", "text"), ("input", "input_text")] {
+        for (system, total) in [(json!("Hi"), 20), (json!([{"type":kind,"text":"Hi"}]), 21)] {
+            let request = json!({(key):[{"role":"system","content":system},{"role":"user","content":"Hello"}]});
+            std::fs::write(&path, request.to_string()).unwrap();
+            let output = cmd()
+                .arg("--cache")
+                .arg(&cache)
+                .args(["profile", model, "--file"])
+                .arg(&path)
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{output:?}");
+            let p: Value = serde_json::from_slice(&output.stdout).unwrap();
+            assert_eq!(p["total"], total, "{request}");
+            assert_eq!(p["sections"][0]["breakdown"]["text"], total - 19);
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires the pinned Granite 4.2 tokenizer"]
+fn profiles_preserve_single_user_content_shape_and_rendering_options() {
+    use serde_json::json;
+    let cache = std::env::var_os("TOCOLO_TEST_CACHE").unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("granite.json");
+    let model = "ibm-granite/granite-4.2-3b";
+    for request in [
+        json!({"input":"hello","tools":[{"type":"web_search_preview"}]}),
+        json!({"contents":[{"role":"user","parts":[{"text":"Hello"}]}],"tools":[{"googleSearch":{}}]}),
+        json!({"messages":[{"role":"user","content":"Hi"}],"output_config":{"effort":"high"}}),
+    ] {
+        std::fs::write(&path, request.to_string()).unwrap();
+        let read = |name, extra: &[&str]| {
+            let out = cmd()
+                .arg("--cache")
+                .arg(&cache)
+                .args([name, model])
+                .args(extra)
+                .arg(&path)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{out:?}");
+            serde_json::from_slice::<Value>(&out.stdout).unwrap()
+        };
+        let profile = read("profile", &["--file"]);
+        let batch = read("batch-jsonl", &[]);
+        assert_eq!(profile["quality"], "estimate", "{request}");
+        assert!(
+            !profile["warnings"].as_array().unwrap().is_empty(),
+            "{request}"
+        );
+        assert_eq!(batch["warning_lines"], json!([1]), "{request}");
+        assert_eq!(batch["total_input_tokens"], profile["total"], "{request}");
+    }
+    for (key, kind) in [("messages", "text"), ("input", "input_text")] {
+        for (request, warning) in [
+            (
+                json!({"model": model, (key):[{"role":"user","content":[{"type":kind,"text":"Hi"}]}]}),
+                "chat_template_content_shape_unverified",
+            ),
+            (
+                json!({"model": model, "tools": [], (key):[{"role":"user","content":[{"type":kind,"text":"Hi"}]}]}),
+                "chat_template_content_shape_unverified",
+            ),
+            (
+                json!({"model":model, (key):[{"role":"user","content":"Hi"}],
+                    "chat_template_kwargs":{"enable_thinking":false}}),
+                "chat_template_options_not_modeled",
+            ),
+        ] {
+            std::fs::write(&path, request.to_string()).unwrap();
+            let out = cmd()
+                .arg("--cache")
+                .arg(&cache)
+                .args(["profile", model, "--file"])
+                .arg(&path)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{out:?}");
+            let profile: Value = serde_json::from_slice(&out.stdout).unwrap();
+            assert_eq!(profile["quality"], "estimate", "{request}");
+            assert_eq!(profile["warnings"], json!([warning]), "{request}");
+            let out = cmd()
+                .arg("--cache")
+                .arg(&cache)
+                .args(["batch-jsonl", model, "--override-model"])
+                .arg(&path)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{out:?}");
+            let batch: Value = serde_json::from_slice(&out.stdout).unwrap();
+            assert_eq!(batch["warning_lines"], json!([1]), "{request}");
+            assert_eq!(batch["total_input_tokens"], profile["total"], "{request}");
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires the pinned Gemma 4 tokenizer"]
+fn batch_model_override_preserves_chat_system_list_framing() {
+    use serde_json::json;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("gemma.jsonl");
+    let body = json!({"model": "gpt-4o", "messages": [
+        {"role":"system","content":[{"type":"text","text":"Hi"}]},
+        {"role":"user","content":[{"type":"text","text":"Hello"}]}]});
+    std::fs::write(&path, body.to_string()).unwrap();
+    let out = cmd()
+        .arg("--cache")
+        .arg(std::env::var_os("TOCOLO_TEST_CACHE").unwrap())
+        .args(["batch-jsonl", "google/gemma-4-31B-it", "--override-model"])
+        .arg(&path)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let batch: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(batch["total_input_tokens"], 21);
+}
+
+#[test]
+fn batch_reports_warning_rows_without_echoing_provider_fields() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("warning-inputs.jsonl");
+    let mut rows = String::from("\n{\"text\":\"ordinary\"}\n");
+    for _ in 0..53 {
+        rows.push_str(r#"{"input":"hi","tools":[{"type":"private_tool_kind"}]}"#);
+        rows.push('\n');
+    }
+    std::fs::write(&path, rows).unwrap();
+    let out = cmd()
+        .args(["batch-jsonl", "gpt-4o"])
+        .arg(path)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report["warning_items"], 53);
+    assert_eq!(
+        report["warning_lines"],
+        serde_json::json!((3..=52).collect::<Vec<_>>())
+    );
+    assert!(!report.to_string().contains("private_tool_kind"));
 }
 
 #[test]
@@ -1536,6 +2073,49 @@ fn batch_jsonl_rejects_model_mismatch() {
 }
 
 #[test]
+fn embedding_batches_apply_the_processor_once_per_string() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("input.json");
+    let run = |args: &[&str], data: &str| {
+        std::fs::write(&file, data).unwrap();
+        let out = cmd()
+            .arg("--cache")
+            .arg(dir.path())
+            .args(args)
+            .arg(&file)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        serde_json::from_slice::<Value>(&out.stdout).unwrap()
+    };
+    for model in [
+        "BAAI/bge-large-en-v1.5",
+        "Qwen/Qwen3-VL-Embedding-2B",
+        "UCSC-VLAA/OpenEmbed-0.8B",
+        "text-embedding-3-small",
+    ] {
+        let profile = run(&["profile", model, "--file"], r#"{"input":"x"}"#);
+        let report = run(
+            &["batch-jsonl", model],
+            r#"{"input":"x"}
+{"input":["x","x"]}
+{"input":[3,4]}
+{"input":[[5],[6,7]]}
+{"text":"x"}"#,
+        );
+        // Three processed strings, five explicit IDs and one raw text token.
+        assert_eq!(
+            report["total_input_tokens"],
+            profile["total"].as_u64().unwrap() * 3 + 6
+        );
+    }
+}
+
+#[test]
 fn embedding_profiles_and_batches_validate_models_before_counting() {
     use base64::{Engine as _, engine::general_purpose::STANDARD};
     use serde_json::json;
@@ -1567,6 +2147,18 @@ fn embedding_profiles_and_batches_validate_models_before_counting() {
         assert_eq!(value["breakdown"]["framing"], 0);
     }
     let openai = "text-embedding-3-small";
+    let unknown = json!({"model":"text-embedding-3-small-2099-01-01","input":"test"});
+    for args in [
+        &["--exact-text", "profile", openai, "--file"][..],
+        &["--exact-text", "batch-jsonl", openai][..],
+    ] {
+        let out = run(args, unknown.clone());
+        assert!(!out.status.success(), "{out:?}");
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("model differs"),
+            "{out:?}"
+        );
+    }
     let output = run(
         &["profile", openai, "--file"],
         json!({"model":openai,"input":"hello world"}),
@@ -1592,6 +2184,19 @@ fn embedding_profiles_and_batches_validate_models_before_counting() {
     }
     let mut wrong_model = payload.clone();
     wrong_model["model"] = json!("models/gemini-embedding-001");
+    let mut tagged = payload.clone();
+    tagged["custom_id"] = json!("embedding-1");
+    for (args, key) in [
+        (&["profile", gemini, "--file"][..], "total"),
+        (&["batch-jsonl", gemini][..], "total_input_tokens"),
+    ] {
+        let out = run(args, tagged.clone());
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(
+            serde_json::from_slice::<Value>(&out.stdout).unwrap()[key],
+            259
+        );
+    }
     let mut wrong_option = payload;
     wrong_option["title"] = json!("extra instructions");
     for (model, value) in [
@@ -1755,4 +2360,91 @@ fn explicit_cli_files_reject_nonregular_sources_but_stdin_is_supported() {
         .output()
         .unwrap();
     assert!(out.status.success());
+}
+
+#[test]
+fn hosted_anthropic_tools_cannot_fall_through_to_client_pricing() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("tools.json");
+    for body in [
+        r#"{"messages":[{"role":"user","content":"hi"}],"tools":[{"type":"web_search_20250305","name":"web_search"}]}"#,
+        r#"{"messages":[{"role":"user","content":[{"type":"text","text":"hi"}]}],"mcp_servers":[{"name":"example"}]}"#,
+    ] {
+        std::fs::write(&file, body).unwrap();
+        for command in ["profile", "anthropic-messages", "batch-jsonl"] {
+            let mut process = cmd();
+            process.args([command, "claude-sonnet-4-6"]);
+            if command != "batch-jsonl" {
+                process.arg("--file");
+            }
+            let out = process.arg(&file).output().unwrap();
+            assert!(!out.status.success(), "{command} accepted {body}");
+            assert!(
+                String::from_utf8_lossy(&out.stderr).contains("client-defined tools"),
+                "{out:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn batch_jsonl_pricing_preserves_astra_billable_audio_and_tier() {
+    let dir = tempfile::tempdir().unwrap();
+    let requests = dir.path().join("requests.jsonl");
+    std::fs::write(&requests,r#"{"messages":[{"role":"user","content":[{"type":"text","text":"Describe this recording."},{"type":"audio_frames","frames":1440000,"sample_rate":24000}]}]}"#).unwrap();
+    let sheet = dir.path().join("rates.json");
+    std::fs::write(&sheet,r#"{"source":"example","models":{"gpt-6.3-astra":{"input":2,"long_context_threshold":900,"long_input":3}}}"#).unwrap();
+    let out = cmd()
+        .args(["batch-jsonl", "gpt-6.3-astra"])
+        .arg(requests)
+        .args(["--standard-pricing", "--price-sheet"])
+        .arg(sheet)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{:?}", out);
+    let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let context = v["total_input_tokens"].as_u64().unwrap();
+    assert!((600..900).contains(&context));
+    // 600 context units count for 1,200 billed tokens in this recording.
+    assert_eq!(v["estimated_cost"]["tier"], "long_context");
+    assert_eq!(
+        v["estimated_cost"]["total_trillionths_usd"],
+        ((context + 600) * 3).to_string()
+    );
+}
+
+#[test]
+fn batch_jsonl_never_reports_saturated_totals() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("rows.jsonl");
+    std::fs::write(&path, "{\"text\":\"abc\"}\n{\"text\":\"def\"}\n").unwrap();
+    let run = |output: u64| {
+        let sheet = dir.path().join("rates.json");
+        std::fs::write(&sheet,r#"{"source":"example","models":{"gpt-4o":{"input":18446744073709551615,"output":18446744073709551615}}}"#).unwrap();
+        cmd()
+            .args(["batch-jsonl", "gpt-4o"])
+            .arg(&path)
+            .arg("--price-sheet")
+            .arg(sheet)
+            .arg("--output-tokens-per-item")
+            .arg(output.to_string())
+            .output()
+            .unwrap()
+    };
+    let overflow = run(u64::MAX);
+    assert!(!overflow.status.success());
+    assert!(String::from_utf8_lossy(&overflow.stderr).contains("total output tokens overflow"));
+    // Each individual quote fits, while the sum can exceed u128 even for
+    // a representable output count.
+    std::fs::write(
+        &path,
+        "{\"text\":\"abc def ghi\"}\n{\"text\":\"abc def ghi\"}\n",
+    )
+    .unwrap();
+    let out = run(u64::MAX / 2);
+    assert!(out.status.success(), "{out:?}");
+    let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v["total_output_tokens"], u64::MAX - 1);
+    assert!(v["estimated_cost"].is_null());
+    assert_eq!(v["pricing_error"], "total batch cost overflow");
 }

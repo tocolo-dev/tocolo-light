@@ -1,11 +1,10 @@
 """Stage only browser assets. All large files have independent content hashes."""
 
-from pathlib import Path
 import argparse
 import gzip
 import hashlib
 import json
-
+from pathlib import Path
 
 from common import ROOT
 
@@ -14,6 +13,14 @@ def stage(site, dest, pkg=None):
     pkg = pkg or site / "pkg"
     if dest.exists() and any(dest.iterdir()):
         raise ValueError("choose an empty site output directory")
+    # Use the actual slim build's dependency notices. The repository's NOTICE
+    # alone references license files that are absent from the published site.
+    notices = (pkg / "THIRD_PARTY.txt").read_text(encoding="utf-8")
+    if not notices.startswith((ROOT / "NOTICE").read_text(encoding="utf-8")) or any(
+        (ROOT / "docs/licenses" / name).read_text(encoding="utf-8") not in notices
+        for name in ("openai-tiktoken.txt", "tiktoken-rs.txt")
+    ):
+        raise ValueError("incomplete site notices. Rebuild with package_wasm.py --site")
     dest.mkdir(parents=True, exist_ok=True)
 
     def asset(name, data):
@@ -28,6 +35,7 @@ def stage(site, dest, pkg=None):
         return text.replace(old, new)
 
     html = (site / "index.html").read_text()
+    html = replace(html, 'href="./pkg/THIRD_PARTY.txt"', 'href="./NOTICE.txt"')
     for name in ("theme.js", "styles.css"):
         html = replace(html, "./" + name, asset(name, (site / name).read_bytes()))
 
@@ -52,9 +60,8 @@ def stage(site, dest, pkg=None):
     )
     html = replace(html, "./app.js", asset("app.js", app.encode()))
     (dest / "index.html").write_text(html)
-    # Preserve notices when distributing the vocabulary separately.
-    for name in ("NOTICE", "LICENSE"):
-        (dest / (name + ".txt")).write_bytes((ROOT / name).read_bytes())
+    (dest / "NOTICE.txt").write_text(notices, encoding="utf-8", newline="\n")
+    (dest / "LICENSE.txt").write_bytes((ROOT / "LICENSE").read_bytes())
     return assets
 
 

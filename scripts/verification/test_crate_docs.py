@@ -60,6 +60,22 @@ class CrateDocs(unittest.TestCase):
         self.assertIn("docs/chart2.svg", str(seen.exception))
         self.assertIn("../evidence/score%20card.json", str(seen.exception))
 
+    def test_guides_and_translations_check_packaged_headings(self):
+        self.content["docs/examples.md"] = "## Build\n[Tool](../scripts/build.py)"
+        self.content["docs/i18n/README.ja.md"] = "[例](../examples.md#build)"
+        self.content["llms.txt"] = "[Guide](docs/examples.md#build)"
+        self.assertEqual(self.verify(), 8)
+        self.content["docs/examples.md"] = "## Install"
+        with self.assertRaises(ValueError) as seen:
+            self.verify()
+        self.assertIn("docs/i18n/README.ja.md", str(seen.exception))
+        self.assertIn("llms.txt", str(seen.exception))
+
+    def test_missing_guide_asset_is_reported(self):
+        self.content["docs/benchmarks.md"] = '<img src="assets/missing.svg">'
+        with self.assertRaisesRegex(ValueError, "assets/missing.svg"):
+            self.verify()
+
     def test_root_links_cannot_escape_the_archive(self):
         self.content["README.md"] = "[external file](../README.md)"
         with self.assertRaisesRegex(ValueError, "missing file"):

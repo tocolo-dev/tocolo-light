@@ -59,9 +59,52 @@ def gateway_examples(model, sources, fetch):
         yield messages[0]["content"], res["id"], res["usage"]["prompt_tokens"], url
 
 
-def expected(template, tokenizer, text):
+def load_template(repo, pin, sources, fetch):
+    profile = pin["user_template"]
+    base = f"https://huggingface.co/{repo}/resolve/{pin['revision']}"
+    stem = repo.replace("/", "--")
+    tokens = {}
+    config = {}
+    if digest := profile.get("tokenizer_config_sha256"):
+        blob = load_source(
+            sources / f"{stem}.config.json", f"{base}/tokenizer_config.json", fetch
+        )
+        if hashlib.sha256(blob).hexdigest() != digest:
+            raise ValueError(f"Changed tokenizer configuration for {repo}")
+        config = json.loads(blob)
+        for name in ("bos_token", "eos_token"):
+            value = config.get(name)
+            tokens[name] = value["content"] if isinstance(value, dict) else value
+    if profile.get("embedded_template"):
+        # The digest for Nanbeige covers the decoded template field.
+        data = config["chat_template"].encode()
+        url = f"{base}/tokenizer_config.json"
+    else:
+        url = f"{base}/chat_template.jinja"
+        data = load_source(sources / f"{stem}.jinja", url, fetch)
+    if hashlib.sha256(data).hexdigest() != profile["sha256"]:
+        raise ValueError(f"Changed template for {repo}")
+    return _compile_jinja_template(data.decode()), url, tokens
+
+
+def expected(template, tokenizer, text, tokens, repo):
+    # Kanana O's processor checks the rendered placeholder count against
+    # supplied media. No media is present in this scalar suite.
+    if repo == "kakaocorp/kanana-2-o-1.3b" and any(
+        f"<|{name}|>" in text
+        for name in (
+            "vision_start",
+            "vision_end",
+            "image_pad",
+            "video_pad",
+            "audio_start",
+            "audio_pad",
+            "audio_end",
+        )
+    ):
+        return None
     try:
-        full = render(template, text)
+        full = render(template, text, **tokens)
     except TemplateError as exc:
         if str(exc) not in (
             "No user query found in messages.",
@@ -78,7 +121,11 @@ def check(counter, text, want, quality):
     except ValueError as exc:
         if want is not None or not any(
             reason in str(exc)
-            for reason in ("requires a user query", "requires an image content block")
+            for reason in (
+                "requires a user query",
+                "requires an image content block",
+                "reserves media markers",
+            )
         ):
             raise
         return
@@ -93,15 +140,21 @@ def main():
     for key in ("cache", "sources", "output"):
         parser.add_argument("--" + key, type=Path, required=True)
     parser.add_argument("--fetch", action="store_true")
+    parser.add_argument(
+        "--checkpoint",
+        action="append",
+        help="restrict to a pinned template (repeatable) and skip hosted diagnostics",
+    )
     args = parser.parse_args()
     hosted = json.loads((FIXTURES / "hosted_probe_sources.json").read_bytes())
     suites = {
         s: [r["text"] for r in json.loads((FIXTURES / (s + ".json")).read_bytes())]
         for s in ("common_prompts", "tokenizer_edges")
     }
-    suites["diagnostics"] = list(
-        diagnostic_texts(args.sources, hosted, args.fetch).values()
-    )
+    if not args.checkpoint:
+        suites["diagnostics"] = list(
+            diagnostic_texts(args.sources, hosted, args.fetch).values()
+        )
     whitespace = [chr(i) for i in range(0x110000) if chr(i).isspace()]
     suites["template_edges"] = (
         EXAMPLES
@@ -125,6 +178,8 @@ def main():
     }
     pins = json.loads((ROOT / "data/artifacts.json").read_bytes())
     for repo, pin in pins.items():
+        if args.checkpoint and repo not in args.checkpoint:
+            continue
         profile = pin.get("user_template")
         if profile is None or profile["style"] in (
             "gemini4_vertex",
@@ -133,18 +188,12 @@ def main():
             "kimi_k3",
         ):
             continue
-        url = f"https://huggingface.co/{repo}/resolve/{pin['revision']}/chat_template.jinja"
-        data = load_source(
-            args.sources / (repo.replace("/", "--") + ".jinja"), url, args.fetch
-        )
-        if hashlib.sha256(data).hexdigest() != profile["sha256"]:
-            raise ValueError(f"Changed template for {repo}")
-        template = _compile_jinja_template(data.decode())
+        template, url, tokens = load_template(repo, pin, args.sources, args.fetch)
         tok = Tokenizer.from_file(str(args.cache / pin["sha256"]))
         tok.no_padding()
         tok.no_truncation()
         truth = {
-            name: [expected(template, tok, text) for text in texts]
+            name: [expected(template, tok, text, tokens, repo) for text in texts]
             for name, texts in suites.items()
         }
         report["checkpoints"][repo] = {
@@ -168,13 +217,13 @@ def main():
                         check(
                             counter,
                             marker.content,
-                            expected(template, tok, marker.content),
+                            expected(template, tok, marker.content, tokens, repo),
                             quality,
                         )
                     report["checkpoints"][repo]["added_token_literals_checked"] = len(
                         markers
                     )
-                if model in GATEWAY:
+                if not args.checkpoint and model in GATEWAY:
                     for text, request_id, count, url in gateway_examples(
                         model, args.sources, args.fetch
                     ):
@@ -197,6 +246,10 @@ def main():
                 },
                 "rejected": {name: v.count(None) for name, v in truth.items()},
             }
+    if args.checkpoint:
+        missing = set(args.checkpoint) - report["checkpoints"].keys()
+        if missing:
+            parser.error(f"no Jinja verification for {sorted(missing)}")
     args.output.write_text(json.dumps(report, indent=2) + "\n")
 
 

@@ -180,5 +180,34 @@
     "reasoning_effort": "low",
     "wire_model": "openai/gpt-6.1-terra",
     "comparison": true
+  },
+  "meta/muse-ember-1.1": {
+    "file": "muse-ember-1.1-openrouter-meta-low-20261209.tar.zst",
+    "release": "muse-ember-1.1-openrouter-meta-low-20261209",
+    "sha256": "89d9c8ed4d3ada05645bfe8e0db6c9688c5c5bf03cf1fc3bcb9246d1e3ee6433",
+    "provider": "meta",
+    "reasoning_effort": "low",
+    "wire_model": "meta/muse-ember-1.1:free",
+    "comparison": true,
+    "holdout": {
+      "file": "holdout-muse-ember-1.1.tar.zst",
+      "sha256": "98585f8126f57e731fb803584b6f9b3ea436a18c8f63de581ba335cf467aac45"
+    }
+  },
+  "gpt-6.3-astra": {
+    "file": "gpt-6.3-astra-openrouter-openai-low-20261212.tar.zst",
+    "release": "gpt-6.3-astra-openrouter-openai-low-20261212",
+    "sha256": "9ad42b9c89698c4479c373a20a89cf50e09553b140d67062394c5c4e85719d6b",
+    "provider": "openai",
+    "reasoning_effort": "low",
+    "wire_model": "openai/gpt-6.3-astra",
+    "protocol": "responses",
+    "endpoint": "https://openrouter.ai/api/v1/responses",
+    "selected_model": "openai/gpt-6.3-astra-20261211",
+    "comparison": true,
+    "holdout": {
+      "file": "holdout-gpt-6.3-astra.tar.zst",
+      "sha256": "ed34403d6213f6d027bcec60eeb89d24455282404b16bc6fe9752c38cfbaa793"
+    }
   }
 }

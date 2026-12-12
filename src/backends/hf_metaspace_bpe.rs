@@ -5,11 +5,11 @@
 //! Also provides the pure-Rust SentencePiece `PrecompiledCharsmap` double-array trie
 //! normalizer shared with the native HF-Unigram backend.
 use crate::Error;
-use crate::backends::SP_BYTES;
 use crate::backends::hf_bpe::{
     AddedFlags, AddedMatcher, MergeTable, PieceSet, PieceSetBuilder, RawAddedToken, RawMerge,
 };
 use crate::backends::metaspace::{PrependScheme, escape_spaces, replace_sp_bytes_into};
+use crate::backends::{SP_BYTES, bpe::MergeCache};
 use base64::Engine as _;
 use regex::Regex;
 use rustc_hash::FxHashMap;
@@ -178,40 +178,37 @@ impl PrecompiledCharsmap {
         let bytes = text.as_bytes();
         let n = bytes.len();
         if text.is_ascii() {
-            let mut i = 0usize;
+            let mut out: Option<String> = None;
+            let mut copied = 0;
+            let mut i = 0;
             while i < n {
                 let b = bytes[i];
-                if !self.ascii_identity[b as usize]
-                    || (!self.crlf_identity && b == b'\r' && i + 1 < n && bytes[i + 1] == b'\n')
+                if self.ascii_identity[b as usize]
+                    && (self.crlf_identity || b != b'\r' || !bytes[i..].starts_with(b"\r\n"))
                 {
-                    break;
-                }
-                i += 1;
-            }
-            if i == n {
-                return Cow::Borrowed(text);
-            }
-            let mut out = String::with_capacity(n);
-            out.push_str(&text[..i]);
-            while i < n {
-                if bytes[i] == b'\r'
-                    && i + 1 < n
-                    && bytes[i + 1] == b'\n'
-                    && let Some(norm) = self.first_prefix_match(b"\r\n")
-                {
-                    out.push_str(norm);
-                    i += 2;
+                    i += 1;
                     continue;
                 }
-                let single = [bytes[i]];
-                if let Some(norm) = self.first_prefix_match(&single) {
-                    out.push_str(norm);
+                // Copy identity runs in bulk, even after a changed byte.
+                let buf = out.get_or_insert_with(|| String::with_capacity(n));
+                buf.push_str(&text[copied..i]);
+                if b == b'\r'
+                    && bytes[i..].starts_with(b"\r\n")
+                    && let Some(norm) = self.first_prefix_match(b"\r\n")
+                {
+                    buf.push_str(norm);
+                    i += 2;
                 } else {
-                    out.push(bytes[i] as char);
+                    buf.push_str(self.first_prefix_match(&[b]).unwrap_or(&text[i..i + 1]));
+                    i += 1;
                 }
-                i += 1;
+                copied = i;
             }
-            return Cow::Owned(out);
+            if let Some(mut buf) = out {
+                buf.push_str(&text[copied..]);
+                return Cow::Owned(buf);
+            }
+            return Cow::Borrowed(text);
         }
 
         let mut out: Option<String> = None;
@@ -470,8 +467,8 @@ pub(crate) struct MetaspaceBpe {
     added_norm_nl_runs: u64,
     /// True when no remaining raw or normalized Aho-Corasick added token contains `\n`.
     added_no_nl: bool,
-    /// True when no raw or normalized added token contains `' '` or `'▁'` (safe for space-split parallelism and streaming).
-    added_no_space: bool,
+    /// No added token crosses the start of an ASCII space run.
+    added_space_safe: bool,
     norm_steps: Vec<NormStep>,
     pre_tok: MetaspacePreTok,
 }
@@ -628,7 +625,9 @@ impl MetaspaceBpe {
             None
         };
         let added_no_nl = !raw_has_nl && !norm_other_has_nl;
-        let added_no_space = !raw_has_sp && added_norm_sp_runs == 0;
+        // The only normalized tokens containing spaces under can_stream_norm are
+        // pure ▁ runs. A cut before the first space preserves each run intact.
+        let added_space_safe = !raw_has_sp && can_stream_norm;
 
         // 4. Single-char vocab lookup + optional <0xXX> byte fallback table.
         if parsed.model.vocab.values().any(|&id| id == NONE) {
@@ -812,7 +811,7 @@ impl MetaspaceBpe {
                 0
             },
             added_no_nl,
-            added_no_space,
+            added_space_safe,
             norm_steps,
             pre_tok,
         };
@@ -1028,7 +1027,7 @@ impl MetaspaceBpe {
     }
 
     pub(crate) fn stream_space_cross_prev(&self) -> Option<&[bool; 256]> {
-        (self.is_nl_safe_split() && self.added_no_space).then_some(&self.sp_cross_prev)
+        (self.is_nl_safe_split() && self.added_space_safe).then_some(&self.sp_cross_prev)
     }
 
     /// Return exact contiguous UTF-8 source byte spans for each token when the tokenizer
@@ -1417,11 +1416,15 @@ impl MetaspaceBpe {
         if self.simple_replace_space
             && self.nl_safe_split
             && self.added_no_nl
-            && text.len() >= 65_536
+            && let Some(_permit) = crate::backends::split_permit(text.len())
         {
             use rayon::prelude::*;
-            let splits =
-                find_safe_metaspace_splits(text, &self.sp_cross_prev, 32_768, self.added_no_space);
+            let splits = find_safe_metaspace_splits(
+                text,
+                &self.sp_cross_prev,
+                32_768,
+                self.added_space_safe,
+            );
             if splits.len() >= 3 {
                 return (0..splits.len() - 1)
                     .into_par_iter()
@@ -1570,6 +1573,7 @@ impl MetaspaceBpe {
             return 0;
         }
         let mut total = 0u64;
+        let mut cache = MergeCache::for_len(segment.len());
         visit_special_runs(
             segment,
             self.added_norm_sp_runs,
@@ -1580,8 +1584,13 @@ impl MetaspaceBpe {
                 } else {
                     let sub = &segment[rs..re];
                     self.for_each_streaming_chunk(sub, |s, e| {
-                        total +=
-                            self.count_raw_chunk_ex(&sub[s..e], prepend_sp && rs == 0 && s == 0);
+                        let raw = &sub[s..e];
+                        let prefix = prepend_sp && rs == 0 && s == 0;
+                        total += if !prefix && let Some(cache) = &mut cache {
+                            cache.count(raw.as_bytes(), || self.count_raw_chunk_ex(raw, false))
+                        } else {
+                            self.count_raw_chunk_ex(raw, prefix)
+                        };
                         true
                     });
                 }
@@ -2318,6 +2327,27 @@ mod tests {
 #[cfg(test)]
 mod unit_tests {
     use super::*;
+
+    #[test]
+    fn ascii_normalization_preserves_runs_between_deletions_and_crlf_pairs() {
+        // A tiny Darts trie. Tab maps to the empty string and CR LF to "_".
+        // CR and LF individually have no entry.
+        let mut trie = [0u32; 28];
+        trie[9] = 9 | (1 << 8) | (1 << 10); // tab -> leaf 8
+        trie[8] = 2;
+        trie[13] = 13 | ((13 ^ 16) << 10); // CR -> base 16
+        trie[26] = 10 | (1 << 8) | (1 << 10); // 16 ^ LF -> leaf 27
+        let mut bytes = (4 * trie.len() as u32).to_le_bytes().to_vec();
+        bytes.extend(trie.into_iter().flat_map(u32::to_le_bytes));
+        bytes.extend_from_slice(b"_\0\0");
+        let map = PrecompiledCharsmap::from_bytes(&bytes).unwrap();
+        assert!(matches!(map.normalize("a\rb\nc"), Cow::Borrowed(_)));
+        assert_eq!(
+            map.normalize("\tfirst\r\nsecond\t\tend\r"),
+            "first_secondend\r"
+        );
+        assert_eq!(map.normalize("a\r\nb\r\n"), "a_b_");
+    }
 
     #[test]
     fn collapse_multi_spaces_and_prepend_first_sp_match_reference() {

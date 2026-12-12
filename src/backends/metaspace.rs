@@ -1,5 +1,5 @@
 //! Space markers shared by SentencePiece, Metaspace BPE and Unigram.
-use super::SP_BYTES;
+use super::{SP_BYTES, bpe::MergeCache};
 use std::borrow::Cow;
 
 /// Replace all UTF-8 `▁` (`SP_BYTES`) occurrences in `slice` with ASCII `' '` into `out`.
@@ -71,9 +71,10 @@ impl PrependScheme {
 
     /// Stream words without materializing the normalized document. Each space
     /// or literal marker starts a word, including consecutive and trailing ones.
-    pub(super) fn count_raw(
+    /// The callback must return a pure count. Identical words can reuse a result.
+    pub(super) fn count_raw<'a>(
         self,
-        text: &str,
+        text: &'a str,
         orig_start: usize,
         mut count: impl FnMut(&str, bool) -> u64,
     ) -> u64 {
@@ -82,6 +83,13 @@ impl PrependScheme {
             return 0;
         }
         let prepend = self.enabled(orig_start) && bytes[0] != b' ' && !bytes.starts_with(SP_BYTES);
+        let mut cache = MergeCache::for_len(text.len());
+        let mut count = |word: &'a str, prefix: bool| {
+            if !prefix && let Some(cache) = &mut cache {
+                return cache.count(word.as_bytes(), || count(word, false));
+            }
+            count(word, prefix)
+        };
         let mut total = 0;
         let mut start = 0;
         for i in memchr::memchr2_iter(b' ', SP_BYTES[0], &bytes[1..]) {
@@ -144,6 +152,26 @@ mod tests {
         assert_eq!(bytes, "  é ".as_bytes());
         assert!(!replace_sp_bytes_into(&[0xff, 0xe2, 0x96], &mut bytes));
         assert_eq!(bytes, [0xff, 0xe2, 0x96]);
+    }
+
+    #[test]
+    fn reuse_preserves_prefix_rules_and_literal_markers() {
+        let text = "abcde  abcde abXde ▁abcde 中 🪐▁abXde  ".repeat(200);
+        for scheme in [
+            PrependScheme::Always,
+            PrependScheme::Never,
+            PrependScheme::First,
+        ] {
+            for offset in [0, 1] {
+                let weight = |word: &str| word.bytes().map(u64::from).sum::<u64>();
+                let raw = scheme.count_raw(&text, offset, |word, prepend| {
+                    let prefix = if prepend { "▁" } else { "" };
+                    weight(&format!("{prefix}{}", word.replace(' ', "▁")))
+                });
+                let full = scheme.count_normalized(&text, offset, '▁', true, weight);
+                assert_eq!(raw, full);
+            }
+        }
     }
 
     #[test]

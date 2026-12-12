@@ -815,7 +815,11 @@ impl Counter {
             Backend::O200kBase => (
                 Engine::Bpe(bpe::o200k_base_singleton()?),
                 Quality::Exact,
-                "o200k_base",
+                if model.uses_harmony() {
+                    "o200k_harmony"
+                } else {
+                    "o200k_base"
+                },
             ),
             Backend::MeasuredO200k => {
                 if options.exact_text {
@@ -1085,6 +1089,19 @@ impl Counter {
         self.model.as_ref()
     }
 
+    /// Does a request target this counter's model, including reviewed aliases?
+    ///
+    /// A dated ID that only resolves through a fallback requires a counter
+    /// opened in that estimated mode. An exact base counter cannot vouch
+    /// for an unrecognized revision.
+    #[must_use]
+    pub fn matches_model(&self, id: &str) -> bool {
+        id == self.model.id
+            || catalog::resolve_model(id).is_some_and(|(model, fallback)| {
+                model.id == self.model.id && (!fallback || self.snapshot_fallback)
+            })
+    }
+
     /// Capabilities for this counter's requested ID, including any dated-snapshot
     /// fallback. Use [`Self::text_quality`] for the current cache state.
     #[must_use]
@@ -1135,6 +1152,9 @@ impl Counter {
             return self.text_tokens(text);
         }
         let tokens = match (self.engine.as_ref(), special) {
+            (Engine::Bpe(bpe), SpecialTokens::AllowAll) if self.model.uses_harmony() => {
+                bpe.count_with_harmony_tokens(text) as u64
+            }
             (Engine::Bpe(bpe), SpecialTokens::AllowAll) => {
                 bpe.count_with_special_tokens(text) as u64
             }
@@ -1409,36 +1429,44 @@ impl Counter {
                 false
             }
         };
-        let find_o200k_seam = |allow_inline: bool| -> Option<usize> {
-            for pos in (lo..=hi).rev() {
-                if bytes[pos - 1] == b'\n' && is_safe_nl_next(pos) {
-                    return Some(pos);
+        // Search in one reverse pass. The next scan resumes near max_cut,
+        // even after a flush. Preferring an early newline to a
+        // later inline seam would strand the whole intervening paragraph.
+        let find_bpe_seam = |inline: bool, json: bool| {
+            (lo..=hi).rev().find(|&pos| {
+                let prev = bytes[pos - 1];
+                if prev == b'\n' {
+                    return is_safe_nl_next(pos);
                 }
-            }
-            if allow_inline {
-                let inline_hi = hi.min(bytes.len().saturating_sub(2));
-                if inline_hi >= lo {
-                    for pos in (lo..=inline_hi).rev() {
-                        if bytes[pos - 1].is_ascii_alphabetic() {
-                            let b = bytes[pos];
-                            let next = bytes[pos + 1];
-                            if (b == b' ' && next.is_ascii_alphabetic())
-                                || (b == b'"' && matches!(next, b',' | b':' | b'}' | b']'))
-                            {
-                                return Some(pos);
-                            }
-                        }
-                    }
+                if !inline || !prev.is_ascii_alphabetic() || pos + 1 >= bytes.len() {
+                    return false;
                 }
-            }
-            None
+                let next = bytes[pos + 1];
+                (bytes[pos] == b' ' && next.is_ascii_alphabetic())
+                    || (json && bytes[pos] == b'"' && matches!(next, b',' | b':' | b'}' | b']'))
+            })
+        };
+        let find_metaspace_seam = |crosses: Option<&[bool; 256]>| {
+            (lo..=hi).rev().find(|&pos| {
+                let prev = bytes[pos - 1];
+                let b = bytes[pos];
+                if b == b' ' {
+                    return prev != b' '
+                        && crosses.is_some_and(|table| !table[prev as usize])
+                        && (pos < 3 || &bytes[pos - 3..pos] != backends::SP_BYTES);
+                }
+                prev == b'\n'
+                    && !matches!(b, b'\n' | b'\r')
+                    && buf.is_char_boundary(pos)
+                    && !bytes[pos..].starts_with(backends::SP_BYTES)
+            })
         };
         match self.engine.as_ref() {
-            Engine::Bpe(bpe) if bpe.is_nl_safe() => find_o200k_seam(true),
-            Engine::Ranked(bpe) if bpe.is_nl_safe() => find_o200k_seam(bpe.is_inline_safe()),
-            Engine::GrokUnicode => find_o200k_seam(false),
-            Engine::GrokWords(_) => find_o200k_seam(true),
-            Engine::Inkling(enc) if enc.is_o200k_fast() => find_o200k_seam(true),
+            Engine::Bpe(bpe) if bpe.is_nl_safe() => find_bpe_seam(true, true),
+            Engine::Ranked(bpe) if bpe.is_nl_safe() => find_bpe_seam(bpe.is_inline_safe(), true),
+            Engine::GrokUnicode => find_bpe_seam(false, false),
+            Engine::GrokWords(_) => find_bpe_seam(true, true),
+            Engine::Inkling(enc) if enc.is_o200k_fast() => find_bpe_seam(true, true),
             Engine::NovaDigits => {
                 for pos in (lo..=hi).rev() {
                     if bytes[pos - 1].is_ascii_digit()
@@ -1450,90 +1478,16 @@ impl Counter {
                 None
             }
             Engine::HfBpe(bpe) if bpe.can_nl_split() => {
-                for pos in (lo..=hi).rev() {
-                    if bytes[pos - 1] == b'\n' && is_safe_nl_next(pos) {
-                        return Some(pos);
-                    }
-                }
-                if bpe.can_inline_split() {
-                    let inline_hi = hi.min(bytes.len().saturating_sub(2));
-                    if inline_hi >= lo {
-                        for pos in (lo..=inline_hi).rev() {
-                            if bytes[pos] == b' '
-                                && bytes[pos - 1].is_ascii_alphabetic()
-                                && bytes[pos + 1].is_ascii_alphabetic()
-                            {
-                                return Some(pos);
-                            }
-                        }
-                    }
-                }
-                None
+                find_bpe_seam(bpe.can_inline_split(), false)
             }
             Engine::HfMetaspaceBpe(bpe) if bpe.is_nl_safe_split() => {
-                for pos in (lo..=hi).rev() {
-                    let b = bytes[pos];
-                    if bytes[pos - 1] == b'\n'
-                        && !matches!(b, b'\n' | b'\r' | b' ')
-                        && buf.is_char_boundary(pos)
-                        && (pos + 3 > bytes.len() || &bytes[pos..pos + 3] != backends::SP_BYTES)
-                    {
-                        return Some(pos);
-                    }
-                }
-                if let Some(sp_cross_prev) = bpe.stream_space_cross_prev() {
-                    for pos in (lo..=hi).rev() {
-                        let prev = bytes[pos - 1];
-                        if bytes[pos] == b' '
-                            && prev != b' '
-                            && !sp_cross_prev[prev as usize]
-                            && (pos < 3 || &bytes[pos - 3..pos] != backends::SP_BYTES)
-                        {
-                            return Some(pos);
-                        }
-                    }
-                }
-                None
+                find_metaspace_seam(bpe.stream_space_cross_prev())
             }
             #[cfg(any(feature = "native-spm", feature = "portable-spm"))]
-            Engine::SentencePiece(sp) if sp.is_nl_isolated() => {
-                for pos in (lo..=hi).rev() {
-                    let b = bytes[pos];
-                    if bytes[pos - 1] == b'\n'
-                        && !matches!(b, b'\n' | b'\r' | b' ')
-                        && buf.is_char_boundary(pos)
-                        && (pos + 3 > bytes.len() || &bytes[pos..pos + 3] != backends::SP_BYTES)
-                    {
-                        return Some(pos);
-                    }
-                }
-                if let Some(sp_cross_prev) = sp.stream_space_cross_prev() {
-                    for pos in (lo..=hi).rev() {
-                        let prev = bytes[pos - 1];
-                        if bytes[pos] == b' '
-                            && prev != b' '
-                            && !sp_cross_prev[prev as usize]
-                            && (pos < 3 || &bytes[pos - 3..pos] != backends::SP_BYTES)
-                        {
-                            return Some(pos);
-                        }
-                    }
-                }
-                None
-            }
-            #[cfg(any(feature = "native-spm", feature = "portable-spm"))]
-            Engine::Gemini4(sp) if sp.is_nl_isolated() => {
-                for pos in (lo..=hi).rev() {
-                    let b = bytes[pos];
-                    if bytes[pos - 1] == b'\n'
-                        && !matches!(b, b'\n' | b'\r' | b' ')
-                        && buf.is_char_boundary(pos)
-                        && (pos + 3 > bytes.len() || &bytes[pos..pos + 3] != backends::SP_BYTES)
-                    {
-                        return Some(pos);
-                    }
-                }
-                None
+            Engine::SentencePiece(sp) | Engine::Gemini4(sp) if sp.is_nl_isolated() => {
+                // The extra Gemini 4 boundaries (case changes, CRLF and raw ▁)
+                // do not cross the beginning of an ASCII space run.
+                find_metaspace_seam(sp.stream_space_cross_prev())
             }
             Engine::WordPiece(wp) if wp.can_ws_split() => {
                 for pos in (lo..=hi).rev() {
@@ -1579,13 +1533,26 @@ impl Counter {
         }
     }
 
+    /// These default text paths apply ordinary BPE to every byte exactly
+    /// once (Kimi partitions the input into disjoint windows). No special
+    /// substitution, normalization or postprocessing can hide source bytes.
+    #[inline]
+    pub(crate) fn exceeds_byte_capacity(&self, bytes: u64, budget: u64) -> bool {
+        let bpe: &bpe::CoreBPE = match self.engine.as_ref() {
+            Engine::Bpe(bpe) => bpe,
+            Engine::Ranked(bpe) | Engine::Kimi(bpe) => bpe,
+            _ => return false,
+        };
+        bpe.covers_all_bytes() && bytes > budget.saturating_mul(bpe.max_ordinary_token_bytes())
+    }
+
     /// True when every non-empty UTF-8 string produces at least 1 token on this engine
     /// (enables O(1) `fits(_, 0) == false` and `truncate(_, 0) == ""`).
     #[inline]
     pub(crate) fn nonempty_produces_at_least_one_token(&self) -> bool {
         match self.engine.as_ref() {
+            Engine::Ranked(bpe) => bpe.covers_all_bytes(),
             Engine::Bpe(_)
-            | Engine::Ranked(_)
             | Engine::Kimi(_)
             | Engine::DashScope(_)
             | Engine::Inkling(_)
@@ -1729,7 +1696,7 @@ impl Counter {
     }
 
     /// Count in input order. An empty batch produces an empty vector.
-    /// Uses Hugging Face's native batch path for `tokenizer.json` engines and
+    /// Uses Hugging Face's batch path for the optional reference engine and
     /// automatically parallelizes substantial batches across rayon workers when
     /// compiled with `--features parallel`.
     pub fn text_batch<S: AsRef<str> + Sync>(&self, texts: &[S]) -> Result<Vec<u64>, Error> {
@@ -1748,22 +1715,39 @@ impl Counter {
                 .map_err(|e| Error::Tokenization(e.to_string()));
         }
         #[cfg(feature = "parallel")]
-        {
+        if texts.len() >= 2 {
             use rayon::prelude::*;
-            let total_bytes: usize = texts
+            let bytes = texts
                 .iter()
-                .fold(0usize, |acc, s| acc.saturating_add(s.as_ref().len()));
-            if texts.len() >= 64
-                || (texts.len() >= 8 && total_bytes >= 32_768)
-                || (texts.len() >= 2 && total_bytes >= 131_072)
-            {
-                return texts
-                    .par_iter()
-                    .map(|s| self.text_tokens(s.as_ref()))
-                    .collect();
+                .fold(0usize, |n, text| n.saturating_add(text.as_ref().len()));
+            // A large batch of short labels can cost less than waking the workers.
+            // Avoid even initializing rayon below 8 KiB. At the crossover
+            // aim for 16 chunks to share uneven rows on smaller pools.
+            const BYTES_PER_WORKER: usize = 2048;
+            if bytes >= 4 * BYTES_PER_WORKER {
+                let workers = rayon::current_num_threads();
+                let threshold = workers.clamp(4, 16) * BYTES_PER_WORKER;
+                if workers > 1 && bytes >= threshold {
+                    let rows = (texts.len().saturating_mul(threshold / 16) / bytes).max(1);
+                    let mut counts = vec![0; texts.len()];
+                    counts
+                        .par_chunks_mut(rows)
+                        .zip(texts.par_chunks(rows))
+                        .try_for_each(|(out, chunk)| -> Result<(), Error> {
+                            for (slot, text) in out.iter_mut().zip(chunk) {
+                                *slot = self.text_tokens(text.as_ref())?;
+                            }
+                            Ok(())
+                        })?;
+                    return Ok(counts);
+                }
             }
         }
-        texts.iter().map(|s| self.text_tokens(s.as_ref())).collect()
+        let mut counts = Vec::with_capacity(texts.len());
+        for text in texts {
+            counts.push(self.text_tokens(text.as_ref())?);
+        }
+        Ok(counts)
     }
 
     /// Return `true` when this counter's active text engine is strictly byte-bounded
@@ -1844,6 +1828,7 @@ fn synthetic_ranked_artifact(
         bytes: byte_len as u64,
         license: "custom".into(),
         user_template: None,
+        embedding_special_tokens: None,
         speech_voices: None,
     }
 }

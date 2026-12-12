@@ -14,13 +14,12 @@ pub(crate) fn count_ordinary(sp: &Spm, text: &str) -> Result<u64, Error> {
 
 fn count_inner(sp: &Spm, text: &str, ordinary_only: bool) -> Result<u64, Error> {
     #[cfg(feature = "parallel")]
-    if sp.is_nl_isolated() && text.len() >= 65_536 {
+    if let Some(_permit) = crate::backends::split_permit(text.len())
+        && let Some(crosses) = sp.stream_space_cross_prev()
+    {
         use rayon::prelude::*;
         let splits = crate::backends::hf_metaspace_bpe::find_safe_metaspace_splits(
-            text,
-            &[true; 256],
-            32_768,
-            false,
+            text, crosses, 32_768, true,
         );
         if splits.len() >= 3 {
             return (0..splits.len() - 1)

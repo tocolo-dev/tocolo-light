@@ -176,6 +176,23 @@ def _u64_arg(value, name):
     return value
 
 
+def _bool_arg(value, name):
+    # Truthiness must never opt a caller into a discount or provisional admission.
+    if type(value) is not bool:
+        raise TypeError(f"{name} must be a boolean")
+    return value
+
+
+def _cost_arg(value):
+    # Rust parses and bounds the decimal string as u128. Use the integer
+    # itself for subclasses whose display formatting can differ from its value.
+    if isinstance(value, str):
+        return value
+    if isinstance(value, int) and not isinstance(value, bool):
+        return int.__repr__(value)
+    raise TypeError("cost must be an integer or a decimal string")
+
+
 def _utf8_bytes(text):
     if not isinstance(text, str):
         raise TypeError("text must be str")
@@ -223,12 +240,12 @@ def _build_compare_payload(
 ):
     payload = {
         "models": _model_list(models),
-        "exact_text": bool(exact_text),
+        "exact_text": _bool_arg(exact_text, "exact_text"),
         "output_tokens": output_tokens,
         "cache_read_tokens": cache_read_tokens,
-        "batch_pricing": bool(batch_pricing),
-        "only_fitting": bool(only_fitting),
-        "sort_by_cost": bool(sort_by_cost),
+        "batch_pricing": _bool_arg(batch_pricing, "batch_pricing"),
+        "only_fitting": _bool_arg(only_fitting, "only_fitting"),
+        "sort_by_cost": _bool_arg(sort_by_cost, "sort_by_cost"),
     }
     if text is not None:
         payload["text"] = text
@@ -397,7 +414,7 @@ class CounterPool(_Handle):
 
     def open(self, model, *, exact_text=False):
         name = _c_string(model, "model")
-        strict = bool(exact_text)
+        strict = _bool_arg(exact_text, "exact_text")
         result = Counter.__new__(Counter)
         result._initialize(self._lib)
         with self._lease as handle:
@@ -479,7 +496,7 @@ class CounterPool(_Handle):
 
     def preload(self, models, *, exact_text=False):
         payload = _json_bytes(_model_list(models))
-        strict = bool(exact_text)
+        strict = _bool_arg(exact_text, "exact_text")
         with self._lease as handle:
             error = self._lib.tocolo_v2_pool_preload(handle, payload, strict)
             if error:
@@ -615,7 +632,7 @@ class Counter(_Handle):
         error = self._lib.tocolo_v2_open(
             _c_string(model, "model"),
             cache_bytes,
-            bool(exact_text),
+            _bool_arg(exact_text, "exact_text"),
             c.byref(self._lease.pointer),
         )
         self._finish_open(error)
@@ -631,7 +648,7 @@ class Counter(_Handle):
             _c_string(model, "model"),
             data,
             len(data),
-            bool(exact_text),
+            _bool_arg(exact_text, "exact_text"),
             c.byref(result._lease.pointer),
         )
         result._finish_open(error)
@@ -761,7 +778,9 @@ class Counter(_Handle):
         n = len(offsets)
         ends = (c.c_size_t * n).from_buffer(offsets)
         counts = (c.c_uint64 * n)()
-        buf_ptr = (c.c_char * len(buf)).from_buffer(buf) if buf else None
+        # The ABI takes a pointer and an explicit byte count. Borrow the first
+        # byte instead of creating a new ctypes array type for every input size.
+        buf_ptr = c.byref(c.c_char.from_buffer(buf)) if buf else None
         with self._lease as handle:
             error = self._lib.tocolo_v2_text_batch(
                 handle, buf_ptr, len(buf), ends, n, counts
@@ -774,6 +793,9 @@ class Counter(_Handle):
         if not isinstance(special, str) or special not in _SPECIAL_MODES:
             raise ValueError(f"invalid special mode: {special!r}")
         mode = _SPECIAL_MODES[special]
+        if mode == 0:
+            # Rust delegates this mode to text_tokens. Keep PyO3 available too.
+            return self.text(text)
         data = _utf8_bytes(text)
         tokens = c.c_uint64()
         with self._lease as handle:
@@ -782,11 +804,7 @@ class Counter(_Handle):
             )
             if error:
                 _read(self._lib, error)
-        method = (
-            self._method
-            if mode == 0
-            else (f"ordinary:{self._method}" if mode == 1 else f"allow_special:{self._method}")
-        )
+        method = f"ordinary:{self._method}" if mode == 1 else f"allow_special:{self._method}"
         return {
             "tokens": tokens.value,
             "quality": self._quality,
@@ -858,7 +876,7 @@ class Counter(_Handle):
         max_sample_fraction=0.25,
     ):
         reserved_output = _u64_arg(reserved_output, "reserved_output")
-        provisional = bool(provisional)
+        provisional = _bool_arg(provisional, "provisional")
         data = _utf8_bytes(text)
         opts = _json_bytes(
             {
@@ -1152,9 +1170,9 @@ class Counter(_Handle):
                 "op": "plan_batch_with_costs",
                 "tokens": _list_arg(tokens, "tokens"),
                 "costs_trillionths": [
-                    str(c) for c in _list_arg(costs_trillionths, "costs_trillionths")
+                    _cost_arg(c) for c in _list_arg(costs_trillionths, "costs_trillionths")
                 ],
-                "max_cost_trillionths": str(max_cost_trillionths),
+                "max_cost_trillionths": _cost_arg(max_cost_trillionths),
                 "planner": {
                     "max_tokens": max_tokens,
                     "max_items": max_items,

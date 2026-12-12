@@ -5,9 +5,7 @@
 //! (`o200k_base` and `cl100k_base`, MIT-licensed from OpenAI's tiktoken).
 use crate::Error;
 use fancy_regex::Regex;
-#[cfg(feature = "bundled-openai")]
-use std::sync::LazyLock;
-use std::sync::OnceLock;
+use std::sync::{LazyLock, OnceLock};
 use std::{cmp::Reverse, collections::BinaryHeap};
 use unicode_general_category::{GeneralCategory, get_general_category};
 
@@ -146,13 +144,13 @@ pub(crate) fn hot_short_index(packed: u64) -> usize {
 const MERGE_CACHE_LEN: usize = 128;
 const PAIR_KEYS: usize = 1 << 16;
 
-/// Reuse expensive BPE merges only within the current scan. Each entry
+/// Reuse expensive piece counts only within the current scan. Each entry
 /// borrows a complete piece, so collisions never change a token count.
-pub(super) struct MergeCache<'a> {
-    entries: [Option<(&'a [u8], usize)>; MERGE_CACHE_LEN],
+pub(super) struct MergeCache<'a, T = usize> {
+    entries: [Option<(&'a [u8], T)>; MERGE_CACHE_LEN],
 }
 
-impl<'a> MergeCache<'a> {
+impl<'a, T: Copy> MergeCache<'a, T> {
     #[inline]
     pub(super) fn for_len(input_len: usize) -> Option<Self> {
         // Avoid initializing the table on short messages.
@@ -165,8 +163,20 @@ impl<'a> MergeCache<'a> {
     }
 
     #[inline]
-    pub(super) fn count(&mut self, piece: &'a [u8], merge: impl FnOnce() -> usize) -> usize {
-        debug_assert!(piece.len() >= 3);
+    pub(super) fn count(&mut self, piece: &'a [u8], merge: impl FnOnce() -> T) -> T {
+        let Ok(value) = self.try_count(piece, || Ok::<_, std::convert::Infallible>(merge()));
+        value
+    }
+
+    #[inline]
+    pub(super) fn try_count<E>(
+        &mut self,
+        piece: &'a [u8],
+        merge: impl FnOnce() -> Result<T, E>,
+    ) -> Result<T, E> {
+        if piece.len() < 3 {
+            return merge();
+        }
         let len = piece.len();
         let prefix = u16::from_le_bytes([piece[0], piece[1]]) as u32;
         let suffix = u16::from_le_bytes([piece[len - 2], piece[len - 1]]) as u32;
@@ -177,11 +187,11 @@ impl<'a> MergeCache<'a> {
         if let Some((prev, count)) = *slot
             && prev == piece
         {
-            return count;
+            return Ok(count);
         }
-        let count = merge();
+        let count = merge()?;
         *slot = Some((piece, count));
-        count
+        Ok(count)
     }
 }
 
@@ -741,8 +751,20 @@ impl CoreBPE {
         total
     }
 
+    /// Only these pretokenizers partition the entire string into nonempty
+    /// pieces. Custom regexes and DeepSeek's second stage can skip bytes.
+    #[inline]
+    pub(crate) fn covers_all_bytes(&self) -> bool {
+        matches!(
+            self.fast_ascii,
+            AsciiFastPath::SplitCase { .. }
+                | AsciiFastPath::LeadingContraction { .. }
+                | AsciiFastPath::Gpt2ByteLevel
+        )
+    }
+
     /// Includes single-byte fallback. Registered markers are handled separately.
-    pub(super) fn max_ordinary_token_bytes(&self) -> u64 {
+    pub(crate) fn max_ordinary_token_bytes(&self) -> u64 {
         self.table.max_token_bytes.into()
     }
 
@@ -794,6 +816,35 @@ impl CoreBPE {
         let Some(ac) = self.special_matcher() else {
             return self.count_ordinary(text);
         };
+        self.count_matching(text, ac)
+    }
+
+    /// tiktoken 0.14.0, tiktoken_ext/openai_public.py::o200k_harmony.
+    /// Both spellings at 200018 are intentional. Build only on explicit AllowAll.
+    pub(crate) fn count_with_harmony_tokens(&self, text: &str) -> usize {
+        static HARMONY: LazyLock<aho_corasick::AhoCorasick> = LazyLock::new(|| {
+            let base = O200K_SPECIALS.iter().map(|&(literal, _)| literal);
+            let named = [
+                "<|startoftext|>",
+                "<|return|>",
+                "<|constrain|>",
+                "<|channel|>",
+                "<|start|>",
+                "<|end|>",
+                "<|message|>",
+                "<|call|>",
+            ];
+            let reserved = [200_000, 200_001, 200_004, 200_009, 200_010, 200_011]
+                .into_iter()
+                .chain(200_013..201_088)
+                .map(|i| format!("<|reserved_{i}|>"));
+            aho_corasick::AhoCorasick::new(base.chain(named).map(str::to_owned).chain(reserved))
+                .expect("fixed Harmony special tokens")
+        });
+        self.count_matching(text, &HARMONY)
+    }
+
+    fn count_matching(&self, text: &str, ac: &aho_corasick::AhoCorasick) -> usize {
         let mut total = 0usize;
         let mut last = 0usize;
         for m in ac.find_iter(text) {
@@ -862,7 +913,7 @@ impl CoreBPE {
         if text.is_empty() {
             return crate::PrefixHint::Fits(0);
         }
-        if budget == 0 {
+        if budget == 0 && self.covers_all_bytes() {
             return crate::PrefixHint::Exceeded {
                 cut: 0,
                 tokens_at_cut: Some(0),
@@ -1253,14 +1304,6 @@ fn collect_special_literals(specials: &std::collections::HashMap<String, Rank>) 
     specials.keys().filter(|k| !k.is_empty()).cloned().collect()
 }
 
-#[cfg(any(
-    feature = "bundled-openai",
-    all(
-        target_arch = "wasm32",
-        feature = "wasm-slim",
-        not(feature = "bundled-openai")
-    )
-))]
 const O200K_SPECIALS: &[(&str, Rank)] = &[("<|endoftext|>", 199_999), ("<|endofprompt|>", 200_018)];
 
 #[cfg(any(
@@ -2384,13 +2427,26 @@ mod tests {
 
     #[test]
     fn merge_cache_compares_complete_pieces_on_collision() {
-        assert!(MergeCache::for_len(1023).is_none());
+        assert!(MergeCache::<usize>::for_len(1023).is_none());
         let mut cache = MergeCache::for_len(1024).unwrap();
         // Same length and two bytes on each end. A partial match is not enough.
         assert_eq!(cache.count(b"abcde", || 2), 2);
         assert_eq!(cache.count(b"abcde", || unreachable!()), 2);
         assert_eq!(cache.count(b"abXde", || 4), 4);
         assert_eq!(cache.count(b"abcde", || 2), 2);
+    }
+
+    #[test]
+    fn cache_preserves_state_and_does_not_store_failed_counts() {
+        let mut cache = MergeCache::for_len(2048).unwrap();
+        assert_eq!(cache.try_count(b"piece", || Err("invalid")), Err("invalid"));
+        assert_eq!(cache.count(b"piece", || (2_u64, true)), (2, true));
+        // A failed collision must not overwrite a previous success.
+        assert_eq!(cache.try_count(b"piXce", || Err(7)), Err(7));
+        assert_eq!(cache.count(b"piece", || unreachable!()), (2, true));
+        // Very short fragments always take the direct path.
+        assert_eq!(cache.count(b"xy", || (1, false)), (1, false));
+        assert_eq!(cache.count(b"xy", || (2, true)), (2, true));
     }
 
     #[test]

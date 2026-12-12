@@ -280,6 +280,54 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "requires pinned tokenizer assets"]
+    fn cached_tokenizers_recheck_edited_joins() {
+        let cache = std::env::var("TOCOLO_TEST_CACHE").unwrap();
+        let options = Options {
+            cache: Some(std::path::Path::new(&cache)),
+            ..Options::default()
+        };
+        let doc = "hello world [MASK] <|im_start|> e\u{301} 한글 漢字 🚲\r\n".repeat(250);
+        for model in [
+            "BAAI/bge-large-en-v1.5",
+            "BAAI/bge-m3",
+            "Qwen/Qwen3-8B",
+            "google/gemma-4-12B-it",
+            #[cfg(feature = "portable-spm")]
+            "gemini-2.5-pro",
+            #[cfg(feature = "portable-spm")]
+            "gemini-4-neon",
+        ] {
+            let c = Counter::new(model, options).unwrap();
+            assert_eq!(c.recount(&doc).unwrap(), c.text(&doc).unwrap(), "{model}");
+            // Exercise an actual cached join even if tokenizers pick different
+            // byte boundaries. A silent fallback to full counting would also
+            // produce correct totals but leave this path untested.
+            let cut = {
+                let guard = c.revisions.0.lock().unwrap();
+                guard
+                    .as_ref()
+                    .unwrap_or_else(|| panic!("no snapshot for {model}"))
+                    .parts[0]
+                    .len
+            };
+            let left = doc.floor_char_boundary(cut - 1);
+            let right = doc.ceil_char_boundary(cut + 1);
+            for replacement in ["", " ", "\r\n/", "▁\u{301}", "🧊\t[MASK]"] {
+                let mut edited = doc.clone();
+                edited.replace_range(left..right, replacement);
+                for revision in [&edited, &doc] {
+                    assert_eq!(
+                        c.recount(revision).unwrap(),
+                        c.text(revision).unwrap(),
+                        "{model}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn recheck_every_join_when_context_changes() {
         let counter = Counter::new("gpt-4o", Options::default()).unwrap();
         for doc in [

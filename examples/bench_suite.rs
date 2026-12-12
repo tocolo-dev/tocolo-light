@@ -419,12 +419,10 @@ fn main() -> Result<(), tocolo::Error> {
             r_nonl / 1000.0
         );
 
-        // High-bandwidth, low-energy adaptive stratified sampling on a 16 MB mixed document.
+        // Adaptive stratified sampling on a 16 MB mixed document.
+        println!("\n### 16 MB mixed text (`estimate_sampled` vs full local count)\n");
         println!(
-            "\n### 16 MB High-Bandwidth / Low-Energy Estimation (`estimate_sampled` with 32B halo vs exact)\n"
-        );
-        println!(
-            "| Model | Exact (16 MB) | `estimate_sampled` (<1% CI) | Actual Error (CI95) | Bytes Touched |"
+            "| Model | Full count | `estimate_sampled` | Absolute relative error (nominal 95% half-width) | Sample window bytes |"
         );
         println!("| --- | ---: | ---: | ---: | ---: |");
         let doc_16m = mixed_1m.repeat(16);
@@ -456,7 +454,7 @@ fn main() -> Result<(), tocolo::Error> {
             let samp_err =
                 (samp.tokens as f64 - exact_tok as f64).abs() / (exact_tok as f64) * 100.0;
             println!(
-                "| `{id}` | {:.2} ms ({:.2} GB/s) | {:.2} ms (**{:.1} GB/s**) | {:.2}% (±{:.2}%) | {} KB ({:.2}%) |",
+                "| `{id}` | {:.2} ms ({:.2} GB/s) | {:.2} ms (**{:.1} GB/s**) | {:.2}% (±{:.2}%) | {} KiB ({:.2}%) |",
                 d_exact.as_secs_f64() * 1e3,
                 gb_16m / d_exact.as_secs_f64(),
                 d_samp.as_secs_f64() * 1e3,
@@ -673,7 +671,7 @@ fn main() -> Result<(), tocolo::Error> {
                 cfg!(feature = "parallel")
             );
             println!(
-                "| Model | Exact | `estimate_sampled` | Actual Error (95% CI) | Bytes Touched |"
+                "| Model | Full count | `estimate_sampled` | Absolute relative error (nominal 95% half-width) | Sample window bytes |"
             );
             println!("| --- | ---: | ---: | ---: | ---: |");
             for id in [
@@ -702,7 +700,7 @@ fn main() -> Result<(), tocolo::Error> {
                 });
                 let err = (samp.tokens as f64 - exact_tok as f64).abs() / exact_tok as f64 * 100.0;
                 println!(
-                    "| `{id}` | {:.2} ms ({:.2} GB/s, {} tok) | {:.2} ms ({:.1} GB/s) | {:.2}% (±{:.2}%) | {} KB ({:.2}%) |",
+                    "| `{id}` | {:.2} ms ({:.2} GB/s, {} tok) | {:.2} ms ({:.1} GB/s) | {:.2}% (±{:.2}%) | {} KiB ({:.2}%) |",
                     d_ex.as_secs_f64() * 1e3,
                     repo_gb / d_ex.as_secs_f64(),
                     exact_tok,
@@ -716,7 +714,7 @@ fn main() -> Result<(), tocolo::Error> {
             }
         }
 
-        // 512 MB heterogeneous disk file benchmark via `estimate_file_sampled` (`pread` / ~1 MB RAM).
+        // Sample a file of at least 512 MiB.
         // Uses `NamedTempFile` so concurrent runs never clobber and panics/Ctrl-C auto-clean.
         let disk_seed = if repo_corpus.len() > 100_000 {
             repo_corpus.as_bytes()
@@ -736,8 +734,10 @@ fn main() -> Result<(), tocolo::Error> {
         let tmp_path = tmp_file.path();
         let file_bytes = std::fs::metadata(tmp_path)?.len();
         let file_gb = file_bytes as f64 / 1e9;
-        println!("\n### 512 MB Disk File (`estimate_file_sampled`, `pread` / ~1 MB RAM)\n");
-        println!("| Model | Latency | Effective Throughput | CI95 | Bytes Touched |");
+        println!("\n### Disk file of at least 512 MiB (`estimate_file_sampled`)\n");
+        println!(
+            "| Model | Latency | Logical throughput | Nominal 95% half-width | Sample window bytes |"
+        );
         println!("| --- | ---: | ---: | ---: | ---: |");
         for id in [
             "gpt-4o",
@@ -760,7 +760,7 @@ fn main() -> Result<(), tocolo::Error> {
                 );
             });
             println!(
-                "| `{id}` | {:.2} ms | {:.1} GB/s | ±{:.2}% | {} KB |",
+                "| `{id}` | {:.2} ms | {:.1} GB/s | ±{:.2}% | {} KiB |",
                 d_file.as_secs_f64() * 1e3,
                 file_gb / d_file.as_secs_f64(),
                 samp.relative_error_95 * 100.0,

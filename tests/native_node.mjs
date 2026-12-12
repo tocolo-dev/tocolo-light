@@ -72,6 +72,7 @@ const oneSecondCounts = {
   qwen_asr_flash: 13,
   qwen3_asr: 13,
   nemotron_transcribe: 13,
+  kanana_omni: 15,
   nemotron_omni: 13,
   canary_salm: 13,
   step_gen_frames: 13,
@@ -201,6 +202,9 @@ const chat = new Counter('gpt-4o');
 const strings = ['', 'a\0b', '東京', '', 'hello world'];
 assert.deepEqual(chat.textBatch(strings),strings.map(s => chat.text(s).tokens));
 assert.deepEqual(chat.textBatch([]),[]);
+const repeated = Array.from({length: 128}, (_, i) => strings[i % strings.length]);
+assert.deepEqual(chat.textBatch(repeated.values()), repeated.map(s => chat.textTokens(s)));
+assert.deepEqual(chat.textBatch(['hi', 'hi']), [1, 1]);
 assert.throws(() => chat.textBatch({}));
 assert.equal(chat.checkContext(128000,1).context_overflow,1);
 assert.equal(chat.cost({input:1}).total_usd,'0.000002500000');
@@ -245,6 +249,22 @@ tier.input++;
 assert.throws(() => compareText(['gpt-4o'], 'hello world', options), /safe integer/);
 const unsafeUsage = { input: Number.MAX_SAFE_INTEGER + 1 };
 assert.throws(() => chat.cost(unsafeUsage), /safe integer/);
+assert.throws(() => chat.cost({ input: Object(unsafeUsage.input) }), /safe integer/);
+assert.throws(() => chat.cost({ input: 1 }, {
+  source: 'test', models: { 'gpt-4o': { input: Object(NaN) } },
+}), /finite/);
+const rates = { source: 'fixture', models: { 'gpt-4o': { input: 100, batch_input: 30 } } };
+for (const [batchPricing, expected] of [[false, '100'], [true, '30']]) {
+  const [quote] = compareText(['gpt-4o'], 'hello', { prices: rates, batchPricing });
+  assert.equal(quote.cost_trillionths_usd, expected);
+}
+for (const invalid of ['false', null, 0, 1, 2, -1, 256, NaN, ['false'], { batch: false }, Object(false)]) {
+  for (const flag of ['batchPricing', 'onlyFitting', 'sortByCost', 'exactText']) {
+    assert.throws(() => compareText(['gpt-4o'], 'hello', { prices: rates, [flag]: invalid }), TypeError);
+  }
+  assert.throws(() => new Counter('gpt-4o', { exactText: invalid }), /exactText must be a boolean/);
+  assert.throws(() => chat.checkContextSampled('hello', 0, { provisional: invalid }), /provisional must be a boolean/);
+}
 assert.throws(() => chat.currencyCost({input: 1}, {kind: 'local', currency: 'KRW', prices: imprecisePrices}), /safe integer/);
 assert.throws(() => chat.currencyCost(unsafeUsage, {kind: 'local', currency: 'KRW', prices: options.prices}), /safe integer/);
 assert.throws(() => stream.cost(imprecisePrices), /safe integer/);
@@ -255,7 +275,6 @@ assert.throws(() => compareRequest(['gpt-4o'], simpleRequest, {prices: imprecise
 assert.throws(() => chat.checkContextSampled('hello', 0, {
   limits: {context_window: Number.MAX_SAFE_INTEGER + 1},
 }), /safe integer/);
-assert.throws(() => chat.checkContextSampled('hello', 0, { provisional: 'false' }), /boolean/);
 assert.throws(() => chat.video(1.5), RangeError);
 const unsafeCount = Number.MAX_SAFE_INTEGER + 1;
 assert.throws(() => chat.count({ op: 'video', duration_ms: unsafeCount, width: 512, height: 512 }), RangeError);

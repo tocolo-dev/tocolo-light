@@ -27,6 +27,10 @@ Package minimums can admit retired releases such as Node 23. The `go` directive 
 
 [CI](../.github/workflows/ci.yml) tests the listed Node, Ruby, Go and .NET releases. Java and Kotlin run on [JDK 17, 21, 25 and 27](https://adoptium.net/support/). The matrix samples CPython 3.11, 3.13 and 3.15. It also verifies that pip selects the ctypes package on free-threaded CPython 3.14 and 3.15. Additional runtime checks reuse Linux artifacts. Swift runs on the macOS runner.
 
+## Structured requests
+
+Use the provider adapter for a Chat Completions, Responses, Anthropic or Gemini payload. The canonical count, profile, trim and comparison operations accept Tocolo’s own [request format](../src/request/mod.rs). Each message has a `role` and an array of `content` parts. Define tool schemas under `parameters`. Unknown fields are rejected so a typo cannot silently drop part of a prompt. Keep application metadata outside the canonical request.
+
 ## Edited documents
 
 Pass the **entire current text** on every call. Compare the result with an ordinary raw count of that revision. The same quality, unit and method apply. Where tokenizer boundaries permit reuse, the counter can skip work on unchanged regions. Other inputs receive a full count. Use streaming for append-only output.
