@@ -66,7 +66,9 @@ pub struct SampledCount {
     /// Method label (`"sampled:<method>"` or `<method>` on exact fallback).
     pub method: String,
     /// Empirical relative half-width (e.g., `0.008` = `±0.8%`), with a one-token
-    /// floor on positive estimates. Zero on full-count fallback.
+    /// floor on positive estimates. For backends without byte spans, the
+    /// margin also accounts for one token per average window because the
+    /// same boundary error can recur. Zero on full-count fallback.
     pub relative_error_95: f64,
     /// Unique UTF-8 bytes in sampled windows, excluding their surrounding context.
     pub sampled_bytes: u64,
@@ -280,52 +282,35 @@ fn eval_window_in_slice(
     Ok(full.saturating_sub(prefix) as f64)
 }
 
-/// Compute Wolter's overlapping successive-differences 95% relative CI over equal-stratum
-/// per-window token densities (`r_i = t_i / b_i`), using deduplicated unique byte coverage
-/// for the finite-population correction `1 - f`. Equal-stratum density weighting avoids up to
-/// 2x skew when dyadic refinement rounds draw narrower block widths than earlier rounds.
-fn ratio_ci95_successive(
-    samples: &[StratumSample],
-    n: u64,
-    r_hat: f64,
-    unique_covered_bytes: u64,
-) -> f64 {
-    let m = samples.len();
-    if m < 3 || r_hat <= 0.0 {
-        return 1.0;
-    }
-    let f = ((unique_covered_bytes as f64) / (n as f64)).min(1.0);
-    let mut diff_ss = 0.0f64;
-    let mut prev_r = samples[0].density();
-    for s in &samples[1..] {
-        let r = s.density();
-        let d = r - prev_r;
-        diff_ss += d * d;
-        prev_r = r;
-    }
-    let var_r = (1.0 - f) * diff_ss / (2.0 * (m as f64) * ((m - 1) as f64));
-    let ci = 1.96 * var_r.max(0.0).sqrt() / r_hat;
-    if ci.is_finite() { ci } else { 1.0 }
-}
-
-fn stratum_mean_density(samples: &[StratumSample]) -> f64 {
-    if samples.is_empty() {
-        return 0.0;
-    }
-    let sum: f64 = samples.iter().map(StratumSample::density).sum();
-    sum / (samples.len() as f64)
-}
-
-fn unique_union_bytes(sorted_samples: &[StratumSample]) -> u64 {
-    let mut total = 0u64;
-    let mut cur_end = 0u64;
-    for s in sorted_samples {
-        if s.end > cur_end {
-            total = total.saturating_add(s.end - s.start.max(cur_end));
-            cur_end = s.end;
+/// Mean density, distinct coverage and Wolter successive differences in
+/// one pass over sorted, nonempty windows. Each stratum has equal weight
+/// even when refinement rounds use different window lengths.
+fn sample_statistics(samples: &[StratumSample], n: u64) -> (u64, f64, f64) {
+    let mut covered = 0;
+    let mut end = 0;
+    let mut sum = 0.0;
+    let mut differences = 0.0;
+    let mut previous = None;
+    for sample in samples {
+        covered += sample.end.saturating_sub(sample.start.max(end));
+        end = end.max(sample.end);
+        let density = sample.density();
+        sum += density;
+        if let Some(prev) = previous {
+            let delta = density - prev;
+            differences += delta * delta;
         }
+        previous = Some(density);
     }
-    total
+    let m = samples.len() as f64;
+    let mean = sum / m;
+    if m < 3.0 || mean <= 0.0 {
+        return (covered, mean, 1.0);
+    }
+    let f = (covered as f64 / n as f64).min(1.0);
+    let variance: f64 = (1.0 - f) * differences / (2.0 * m * (m - 1.0));
+    let ci = 1.96 * variance.sqrt() / mean;
+    (covered, mean, if ci.is_finite() { ci } else { 1.0 })
 }
 
 /// Shared adaptive jittered stratified sampling loop used by both in-memory `&str` and
@@ -348,9 +333,13 @@ fn run_sampled_estimator(
     let cap = effective_max_strata.min(4096);
     let mut samples: Vec<StratumSample> = Vec::with_capacity(cap);
     let mut num_sub = min_strata;
+    let mut occupied = Vec::with_capacity(cap);
+    let mut targets = Vec::with_capacity(min_strata.min(cap));
 
     loop {
-        let mut occupied = vec![false; num_sub];
+        occupied.clear();
+        occupied.resize(num_sub, false);
+        targets.clear();
         let num_sub_u128 = u128::from(num_sub as u64);
         let n_u128 = u128::from(n);
         for s in &samples {
@@ -361,7 +350,6 @@ fn run_sampled_estimator(
             occupied[slot] = true;
         }
 
-        let mut targets: Vec<(u64, u64)> = Vec::new();
         for (s, &taken) in occupied.iter().enumerate() {
             if taken {
                 continue;
@@ -397,9 +385,7 @@ fn run_sampled_estimator(
         if samples.is_empty() {
             return Ok(make_sampled_count(counter, 0, 1.0, 0, n, 0));
         }
-        let unique_bytes = unique_union_bytes(&samples);
-        let r_hat = stratum_mean_density(&samples);
-        let ci95 = ratio_ci95_successive(&samples, n, r_hat, unique_bytes);
+        let (unique_bytes, r_hat, ci95) = sample_statistics(&samples, n);
 
         let can_double = num_sub.saturating_mul(2) <= effective_max_strata;
         // Uniform regions can hide localized attachments. Treat variation smaller
@@ -410,6 +396,16 @@ fn run_sampled_estimator(
         let zero_doc_done = r_hat == 0.0 && num_sub >= min_strata.saturating_mul(2);
         if (!bimodal_double && ci95 <= options.max_relative_error) || !can_double || zero_doc_done {
             let est = (r_hat * (n as f64)).round() as u64;
+            // Integer prefix subtraction can lose the same partial token
+            // in every window on periodic text. More equal-size draws do
+            // not remove that bias. Include it after adaptive refinement.
+            let ci95 = if est > 0 && !counter.supports_token_spans() {
+                let avg_tokens =
+                    samples.iter().map(|s| s.tokens).sum::<f64>() / samples.len() as f64;
+                ci95.max(1.0 / avg_tokens.max(1.0))
+            } else {
+                ci95
+            };
             return Ok(make_sampled_count(
                 counter,
                 est,
@@ -654,6 +650,7 @@ impl Counter {
                     use rayon::prelude::*;
                     return targets
                         .par_iter()
+                        .with_min_len(4)
                         .map_init(|| Vec::with_capacity(win / 2 + 32), eval_one)
                         .collect();
                 }
@@ -748,6 +745,7 @@ impl Counter {
                     use rayon::prelude::*;
                     return targets
                         .par_iter()
+                        .with_min_len(4)
                         .map_init(
                             || FileWindowScratch {
                                 spans: Vec::with_capacity(win / 2 + 32),

@@ -1898,3 +1898,30 @@ fn wave1_and_wave2_budget_treap_prefix_hint_and_added_matcher_regressions() {
     .unwrap();
     assert_eq!(custom_hf.text_tokens("<A>   <B>   ab").unwrap(), 4);
 }
+
+#[test]
+fn sampled_prefix_subtraction_does_not_claim_a_one_token_margin_on_periodic_digits() {
+    let c = Counter::new("claude-opus-5-5", Options::default()).unwrap();
+    let digits = "0".repeat(262_144);
+    let full = c.text_tokens(&digits).unwrap();
+    let tmp = tempfile::NamedTempFile::new().unwrap();
+    std::fs::write(tmp.path(), &digits).unwrap();
+    for window_bytes in [64, 257, 1024] {
+        let options = lexcount::SampleOptions {
+            window_bytes,
+            min_strata: 16,
+            max_strata: 64,
+            ..Default::default()
+        };
+        let sample = c.estimate_sampled(&digits, options).unwrap();
+        assert!(!sample.exact_fallback);
+        assert_eq!(
+            sample,
+            c.estimate_file_sampled(tmp.path(), options).unwrap()
+        );
+        assert!(
+            (sample.lower_bound_95..=sample.upper_bound_95).contains(&full),
+            "{sample:?} full {full}"
+        );
+    }
+}
