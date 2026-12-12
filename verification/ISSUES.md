@@ -46,15 +46,48 @@ A setup-only run could display a release success heading. The [report tests](../
 
 The December 11 dependency audit flagged `serde_json` 1.0.154 in both lockfiles. The minimum and locks now use 1.0.157, covering [RUSTSEC-2026-0649](https://rustsec.org/advisories/RUSTSEC-2026-0649.html), [RUSTSEC-2026-0650](https://rustsec.org/advisories/RUSTSEC-2026-0650.html) and [RUSTSEC-2026-0659](https://rustsec.org/advisories/RUSTSEC-2026-0659.html). Recheck with `cargo audit` and `cargo audit -f verification/kani/Cargo.lock`. The optional HF dependency graph still includes the unmaintained `paste` macro crate. Track its removal upstream when updating `tokenizers`.
 
-## Open product issues
+### V-011 · A fresh Cargo resolution changed exact Qwen counts
 
-### V-002 · A Claude assistant-prefill recording is overestimated by three input tokens
+With Unicode 18 normalization, `e\u{05c8}\u{0301}` changed from four tokens to three. The pinned Hugging Face reference yields IDs `[68, 147, 230, 53839]`. Of 2,448 probes selected for Unicode changes, 514 Qwen counts changed. This intentionally biased diagnostic set cannot measure production prevalence. The manifest now pins normalization, category and segmentation data. A [standalone consumer](../verification/bindings/consumer.rs) and the locked test both exercise the witness. Check dependency resolution with applications requiring newer Unicode crates. An exact pin can conflict with another compatible-version requirement.
 
-**Scope.** On the newly introduced six-request public holdout, five complete requests matched their recorded Messages input usage. The Haiku 4.5 assistant-prefill request with a stop sequence overcounted by three. Lexcount correctly marks this operation as an estimate. Preserve the observed discrepancy and investigate the prefill framing before tuning. This source is reserved for evaluation. [Pinned public cassette](https://github.com/simonw/llm-anthropic/blob/30d4d939c4b48b45115c2c1a95332d1d0688277c/tests/cassettes/test_anthropic/test_prompt_with_prefill_and_stop_sequences.yaml)
+### V-012 · Sparse embedding samples missed all tokens
+
+A 27-input stress corpus over seven routes and three window widths contained 18 BGE-M3 samples that returned zero when the full count was one to five. A local fallback for zero estimates up to 1 MiB corrected all 18 in the replay. For larger inputs keep the estimate provisional. [Regression test](../tests/budget.rs)
+
+### V-013 · Variable bitrate intros and outros skewed MP3 duration
+
+For 1,024 frames at 32 kbps and 1,024 at 320 kbps, both at 48 kHz, the previous heuristic gave 418 tokens or 1,433 with the order reversed. Both now agree with the 492-token duration calculation. Across 70 synthetic two-rate clips in both orders, mean absolute relative error dropped from 83.7% to 3.0%. Five cases became worse and the worst remaining error was 10.9%. This is a stress test. Real music and speech need an independent duration corpus. The read limit remains 128 KiB, with up to 32 additional seeks on long unindexed clips. [Audio tests](../tests/audio.rs)
+
+### V-002 · Haiku 4.5 assistant-prefill framing
+
+**Scope.** On the newly introduced six-request public holdout, five complete requests matched their recorded Messages input usage. The Haiku 4.5 assistant-prefill request with a stop sequence overcounted by three. Lexcount correctly marks this operation as an estimate. The unchanged baseline preserves this original discrepancy. [Pinned public cassette](https://github.com/simonw/llm-anthropic/blob/30d4d939c4b48b45115c2c1a95332d1d0688277c/tests/cassettes/test_anthropic/test_prompt_with_prefill_and_stop_sequences.yaml)
 
 **Reproduce.** Run the `closed` lane with the prepared public references and inspect `source_holdout.records`. The row includes the complete request fingerprint, response ID and signed difference.
 
+**Resolution.** [Anthropic's migration guide](https://platform.claude.com/docs/en/models/haiku-5-5/migration-guide) describes the final assistant text as a continuation on Haiku 4.5 with thinking off. The existing base frame already opens the reply. Lexcount now charges the text without an additional turn header when a user turn is followed by a final plain assistant prefill. Both request paths agree. The six original requests now match, and remain labeled estimates. Treat these cassettes as regressions and obtain an untouched source for new generalization claims.
+
+### V-015 · Medium documents queued behind a small thread pool
+
+Lowering the parallel threshold from 128 KiB to 64 KiB improved isolated counts but queued independent callers on a deliberately restricted two-worker pool. Eight concurrent callers took more than twice as long per request in a stress run. The affected backends now try to reserve capacity for two workers per medium document. Excess callers immediately count serially. This is a process-wide scheduling hint and separate Rayon pools can compete for it. It cannot change token boundaries. The paired benchmark includes four concurrent clients. Continue to measure deployment-specific thread limits.
+
+## Open product issues
+
+### V-014 · Nova v1 estimates still undercount some multilingual inputs
+
+On 50 public diagnostic strings for Nova Pro, keeping ASCII digit splitting and using the installed Mistral Large 3 tokenizer reduced mean absolute error from 4.06 to 3.44 and maximum undercount from 25 to 8. Exact matches fell from 9 to 6. The three longer request comparisons are encouraging, but request overhead is unknown. The deployed route keeps its bundled tokenizer. Add independent Bedrock text pairs and streamed output boundaries before introducing a new artifact requirement. Reproduce with the [Nova evaluator](../scripts/eval/score_nova.py) and the diagnostic cache from `prepare`.
+
+```sh
+LEXCOUNT_LIBRARY="$LIB" python3 scripts/eval/score_nova.py --fetch \
+  --diagnostics target/verification/references/hosted --study target/nova-study \
+  --compare mistralai/Mistral-Large-3-675B-Instruct-2512 --compare Amazon-FMR/Ergo \
+  --output target/nova-comparison.json
+```
+
 ## Improvements to consider
+
+- **Stage further dependency upgrades.** The compatible Cargo update on December 11 left `base64`, `imagesize` and `fancy-regex` outside the current ranges. Test these separately against malformed encodings, media dimensions and scanner parity. Keep the independently pinned Python Tokenizers oracle until a separate reference refresh is reviewed.
+- **Review GPT-6.3 Astra.** The December 11 [models.dev](https://models.dev/) refresh identified `gpt-6.3-astra` as a new candidate. Verify tokenizer, pricing and request evidence separately. Prioritize an explicit source for audio-only models and embeddings outside the current text filters.
+- **Measure tail latency.** Compare parallel and serial throughput under sustained contention and separate application-owned thread pools. Short prompts and statistical sampling need separate baselines. Keep changes to the shared scanner conditional on exact parity across thread counts.
 
 - **Generate coverage claims from the executed inventory.** Already-present corpus regression tests can stop at the first unprovisioned tokenizer. Publish missing, failed, independently verified, and local-replay-only outcomes separately. Distinguish CI job success from actual coverage of a named capability.
 - **Preserve source differences for reconstructed estimators.** DashScope ranked text, the Gemini 4 reconstruction and Grok's ASCII word method have distinct processing on top of their pinned bytes. Strengthen agreement evidence at the exposed operation and model revision. Continue to label the local fingerprint as such.

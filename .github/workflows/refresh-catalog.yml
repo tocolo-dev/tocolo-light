@@ -17,6 +17,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
       - uses: actions/setup-python@v5
         with:
@@ -24,7 +26,15 @@ jobs:
       - name: Fetch models.dev snapshot and rebuild catalog
         run: |
           curl --proto =https --proto-redir =https --connect-timeout 15 --max-time 60 -sf https://models.dev/api.json -o /tmp/models-dev-api.json
-          python3 scripts/build_catalog.py /tmp/models-dev-api.json
+          python3 scripts/build_catalog.py /tmp/models-dev-api.json --metadata-review target/catalog-review.json
+      - name: Save candidates and changes for manual review
+        uses: actions/upload-artifact@v4
+        with:
+          name: catalog-review
+          path: target/catalog-review.json
+          if-no-files-found: error
+      - name: Rebuild the inventory for reviewed identifiers
+        run: |
           python3 scripts/model_inventory.py
           python3 scripts/build_site_data.py
           rm -f /tmp/models-dev-api.json
@@ -35,9 +45,16 @@ jobs:
         uses: peter-evans/create-pull-request@v7
         with:
           commit-message: 'Refresh models.dev catalog limits and pricing'
+          add-paths: |
+            data/models.json
+            data/pricing.json
+            docs/models.md
+            site/data.json
           branch: chore/refresh-catalog
           title: 'Refresh models.dev catalog limits and pricing'
           body: |
             Automated refresh of `data/models.json`, `data/pricing.json`, `docs/models.md`, and `site/data.json` from `https://models.dev/api.json`.
+
+            The [workflow run](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}) includes a catalog-review artifact with new model candidates, missing identifiers, route changes and rate differences. Review candidates separately before changing any counting behavior.
 
             All release Rust tests (`cargo test --release --locked --features cli,ffi,parallel`) passed against the refreshed snapshot.

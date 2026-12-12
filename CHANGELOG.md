@@ -6,6 +6,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+- Pinned Unicode data for consistent downstream counts. A fresh Rust consumer now tests Qwen normalization and budget boundaries independently of the repository lockfile.
+- Reduced parallel counting overhead for medium documents and sped up DashScope window selection on ASCII text. The tokenizer pool now keeps a single shared engine per loaded slot.
+- Corrected Haiku 4.5 assistant prefill framing. Sparse inputs up to 1 MiB get a full local count when sampling finds zero tokens. Long MP3 clips without a frame index use more evenly spaced samples within the existing read budget.
+- Updated the optional Rust Tokenizers integration to 0.23.2 and the Node binding to Koffi 3.5.0. Rust 1.91 remains the minimum.
+
 - Cache cleanup preserves unrelated filenames and nonempty directories. Preview candidates with `cache prune --dry-run`, Python `dry_run=True` or Node `dryRun: true`.
 - Sampling now accounts for tokens crossing a window and Claude's trailing whitespace rules. Disk and memory probes share the same MP3 duration estimator. Decimal and integer PDF spacing adjustments now agree.
 - Gemini tool-result media contributes to counts. Trimming keeps parallel tool calls and their results together. Price overrides apply across catalog aliases.

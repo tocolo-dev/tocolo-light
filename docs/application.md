@@ -16,6 +16,20 @@ with CounterPool("./tokenizers") as pool:
 
 `text_batch` returns integers in input order (and automatically parallelizes large batches when compiled with `--features parallel`). Call `text` for the method and quality of that counter. Single text, raw batch and media buffers preserve embedded NULs. Other models and supported inputs can be discovered with `models()` or `model_info(id)` in Python and `models()` or `modelInfo(id)` in Node. Lookup supports exact catalog IDs, case-insensitive matches, gateway/provider prefixes (`openai/gpt-4o`, `openrouter/openai/gpt-4o`, `alibaba/Qwen3-8B`, rejecting mismatched providers such as `anthropic/gpt-4o`), and unrecognized dated snapshots (`-YYYY-MM-DD` / `-YYYYMMDD`), which fall back to the base model with `quality: "estimate"` and a `snapshot_alias:` method prefix. For unlisted or private fine-tunes, load a local Hugging Face `tokenizer.json`, `.tiktoken`, `tekken.json`, or SentencePiece `.model` directly via `Counter::from_tokenizer_bytes` / `from_tokenizer_file` (Rust), `Counter.from_tokenizer_bytes` / `from_tokenizer_file` (Python), `Counter.fromTokenizerBytes` / `fromTokenizerFile` (Node), or `Counter.fromTokenizer` (WASM).
 
+With the optional `parallel` feature, eligible BPE and Claude inputs from 64 to 128 KiB can split at safe boundaries. When multiple callers compete for Rayon workers, excess medium inputs can run serially on their calling threads. Benchmark concurrency and single-call latency separately. Limit application concurrency directly if total CPU consumption matters.
+
+## Choosing a counting path
+
+Use a full pass for individual prompts, billing comparisons and decisions near a context limit. Set `exact_text` to reject routes without a verified local text tokenizer. Always inspect the result's quality and unit. `Exact` covers the specified tokenizer operation, `Formula` uses a documented rule, and `Estimate` can include an inferred tokenizer or template. A full count on a hosted model can still be an estimate. Counting a structured request can also have a different quality from counting its raw text.
+
+If you only need a yes/no budget decision, `fits` can stop early. For incrementally arriving text, use a stream counter so tokens crossing fragment boundaries are accounted for. For large documents, [sampling](#sampling-and-context-limits) trades accuracy for less work.
+
+For a recurring workload on an estimated route, `Counter::calibrated_text` and `Counter::calibrated_user_message` apply a scale bound to the model and method. Fit raw text and complete requests separately with `scripts/calibrate.py` from the repository. Evaluate on separate examples from the same workload and check undercounts as well as average error. Calibration remains an estimate.
+
+### Bring your own tokenizer
+
+Use `Counter::from_tokenizer_file` or `Counter::from_tokenizer_bytes` for a private or newly released tokenizer. Choose `CustomFormat::HuggingFaceJson`, `Tiktoken { pattern }`, `Tekken` or `SentencePiece` and enable the corresponding backend. Pin the file digest and verify edge cases against the originating implementation. For tiktoken, supply the matching pre-tokenization regex. A custom counter describes that local text tokenizer only. Provide context limits and pricing separately, and validate any chat or media formatting in the application. For a catalog entry, `Counter::from_artifact_bytes` checks the registered digest.
+
 ## Structured requests
 
 Use `Counter::count_request(&Request)` for a canonical, provider-agnostic request (`system`, multi-turn `messages`, `tools`, `response_format`, and inline image/audio/PDF/video parts) returning a `RequestCount` with an itemized `breakdown` (`text`, `framing`, `tools`, `response_format`, `images`, `audio`, `pdf`, `video`) plus top-level `cached_input_tokens` and `warnings`. Provider-native adapters accept real API JSON payloads (ignoring non-token-affecting sampling fields such as `temperature`, `top_p`, `stream`, `seed`, and `max_tokens`):
@@ -54,7 +68,7 @@ To control how the tokenizer treats literals such as `<|endoftext|>`, call `text
 
 ### Sampling and context limits
 
-`estimate_sampled(text, options)` and `estimate_file_sampled(path, options)` sample windows with surrounding context. The file method supports random access. Check `exact_fallback` to see whether the counter processed the entire input. Even a full pass on an estimated model retains estimate quality.
+`estimate_sampled(text, options)` and `estimate_file_sampled(path, options)` sample windows with surrounding context. The file method supports random access. A zero-token sample triggers a full count for effective inputs up to 1 MiB, which catches short islands of text among whitespace. Larger inputs can still have a zero estimate despite containing tokens. Check `exact_fallback` to see whether the counter processed the entire input. Even a full pass on an estimated model retains estimate quality.
 
 `lower_bound_95` and `upper_bound_95` describe a nominal sampling interval. Repetition or a dense attachment can make the observed error larger than the target. Sampling cannot measure the gap between a local estimate and a hosted provider.
 
@@ -89,6 +103,8 @@ Limits and pricing come from direct provider/ID matches in the same models.dev s
 ## Media
 
 Read the `unit` alongside the numeric count. `tokens`, `audio_tokens`, `encoder_positions`, `codec_frames` and `placeholders` describe different quantities. Check `model_info` or `Model::capabilities()` for the model's operations, units and pinned processor metadata before budgeting or pricing them.
+
+MP3 files without a usable frame count use a bounded duration estimate. After skipping ID3 tags, the reader checks up to 128 KiB of frame data. For longer clips it reads a 32 KiB prefix and samples 32 equally spaced regions. Abrupt bitrate changes can still cause errors. When available, pass the measured frame count and sample rate directly.
 
 Image headers (`image_bytes` / `image_file`), PDFs (`pdf_bytes` / `pdf_file`, with `scanned_warning` when selectable text is empty), WAV files (`wav_bytes` / `wav_file`), compressed audio containers (`audio_bytes` / `audio_file` probing WAV, FLAC, OGG/Opus, and MP3 headers with opt-in `allow_resample`), and video duration/FPS estimation (`video`) all run locally without decoding pixels or PCM samples. Vision formulas also include `GeminiTiled`, `QwenVl28`, `QwenVl32`, `Llama4Vision`, and `Gemma4`; PDF rules include `Claude`, `Gemini25`, `GeminiEmbedding`, and `OpenAi`.
 

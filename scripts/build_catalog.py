@@ -11,6 +11,45 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def reviewed_metadata(current, old_prices, proposed, rates):
+    """Keep shipped routes intact. Return metadata proposals and the review queue."""
+    models = {key: dict(row) for key, row in current.items()}
+    prices = old_prices.copy()
+    review = {
+        "new_candidates": [proposed[k] for k in sorted(proposed.keys() - current.keys())],
+        "missing_identifiers": sorted(current.keys() - proposed.keys()),
+        "route_changes": {},
+        "limits": {},
+        "pricing": {},
+    }
+    for key in sorted(current.keys() & proposed.keys()):
+        old, new = current[key], proposed[key]
+        changes = {
+            field: {"before": old.get(field), "candidate": new.get(field)}
+            for field in sorted(old.keys() | new.keys())
+            if field != "limits" and old.get(field) != new.get(field)
+        }
+        if changes:
+            review["route_changes"][key] = changes
+        # Ambiguous IDs must be checked before adopting even metadata.
+        if "provider" in changes or "task" in changes:
+            continue
+        for field, before, candidate in [
+            ("limits", old.get("limits"), new.get("limits")),
+            ("pricing", old_prices.get(key), rates.get(key)),
+        ]:
+            if before == candidate:
+                continue
+            review[field][key] = {"before": before, "candidate": candidate}
+            if candidate is None:
+                continue
+            if field == "limits":
+                models[key]["limits"] = candidate
+            else:
+                prices[key] = candidate
+    return models, prices, review
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("snapshot", type=Path, help="Path to a models.dev api.json snapshot")
@@ -19,11 +58,18 @@ def main() -> None:
         default=None,
         help="Optional ISO release-date upper bound (YYYY-MM-DD) to exclude newer entries",
     )
+    parser.add_argument(
+        "--metadata-review",
+        type=Path,
+        help="Only update existing limits and prices. Write all proposed changes as review JSON.",
+    )
     args = parser.parse_args()
-    _rebuild(args.snapshot, cutoff=args.cutoff)
+    _rebuild(args.snapshot, cutoff=args.cutoff, review_path=args.metadata_review)
 
 
-def _rebuild(snapshot_path: Path, *, cutoff: str | None = None) -> None:
+def _rebuild(
+    snapshot_path: Path, *, cutoff: str | None = None, review_path: Path | None = None
+) -> None:
     providers = [
         "openai",
         "anthropic",
@@ -556,6 +602,19 @@ def _rebuild(snapshot_path: Path, *, cutoff: str | None = None) -> None:
         for name, rates in overrides.get("models", {}).items():
             if name in models and name not in prices:
                 prices[name] = rates
+    if review_path:
+        current = json.loads((ROOT / "data/models.json").read_bytes())
+        previous = json.loads((ROOT / "data/pricing.json").read_bytes())
+        models, prices, review = reviewed_metadata(
+            {m["id"]: m for m in current}, previous["models"], models, prices
+        )
+        print("Catalog review", {k: len(v) for k, v in review.items()})
+        review["snapshot_sha256"] = sha256(raw_snapshot).hexdigest()
+        review_path.parent.mkdir(parents=True, exist_ok=True)
+        review_path.write_text(json.dumps(review, indent=2) + "\n", encoding="utf-8")
+        if models == {m["id"]: m for m in current} and prices == previous["models"]:
+            return
+
     (ROOT / "data/pricing.json").write_text(
         json.dumps(
             {
