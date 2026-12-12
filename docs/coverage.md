@@ -2,6 +2,10 @@
 
 The December 2026 catalog contains **463 identifiers** and **192 pinned artifacts**. These include provider aliases, snapshots, and open-weight repositories. The catalog covers generation, reasoning, embeddings, reranking, transcription, translation and speech synthesis. Each entry reports its text backend and supported media calculations. [Browse all 463 IDs by provider and counting method](models.md) · [Machine-readable catalog](../data/models.json)
 
+The catalog has 205 image, 103 audio and 89 PDF profiles. The bundled price sheet covers 248 priced IDs, including 43 long-context tiered entries. These categories overlap. The [Korean tokenizer study](studies/korean-tokenizers.md) checks additional files loaded by callers, outside the catalog.
+
+The evidence archive and studies linked here are available in the source checkout. They are excluded from the published packages.
+
 | Raw text backend | IDs | Behavior |
 | --- | ---: | --- |
 | Bundled OpenAI encoding | 39 | Exact ordinary-text counts for the published encoding (`o200k_base` / `cl100k_base`), including GPT-5.x, GPT-4o, o-series, OpenAI embeddings and the original Inkling Tinker profiles |

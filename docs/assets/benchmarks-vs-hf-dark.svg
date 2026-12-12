@@ -123,5 +123,5 @@
   <rect x="478" y="378" width="137.7" height="9" rx="2.5" fill="#6e7681"/>
   <text x="621.7" y="385.5" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="8.8" fill="#8b949e">3.07 ms</text>
   <text x="20" y="458" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.6" fill="#8b949e">Lexcount returns a u64 count. The tokenizers baseline uses encode_fast or encode_batch_fast to produce IDs and takes the resulting length.</text>
-  <text x="20" y="473" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.2" fill="#8b949e">Run the bench_suite example with parallel,hf-tokenizers and LEXCOUNT_BENCH_EXTENDED=1. See the README for setup.</text>
+  <text x="20" y="473" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.2" fill="#8b949e">Historical results on Apple M5 Max. See docs/benchmarks.md for methodology and current commands.</text>
 </svg>

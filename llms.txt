@@ -5,14 +5,14 @@
 ## Facts & Scale
 
 - **Zero network on the counting path**: `Counter` and `CounterPool` never open sockets, require API keys, or download assets. Network downloads exist exclusively in `cache` CLI / cache helper modules.
-- **Zero CMake / C++ default build**: Pure-Rust native engines cover all 160 pinned `tokenizer.json` artifacts (ByteLevel BPE, Metaspace BPE, WordPiece, Unigram), pure-Rust SentencePiece, bundled `o200k_base`/`cl100k_base`, Tekken/tiktoken ranked BPE, reconstructed Claude DFA, Gemini 4, Grok, Kimi, DashScope, and Inkling H200K.
+- **Zero CMake / C++ default build**: Pure-Rust native engines cover the pinned `tokenizer.json` artifacts (ByteLevel BPE, Metaspace BPE, WordPiece, Unigram), pure-Rust SentencePiece, bundled `o200k_base`/`cl100k_base`, Tekken/tiktoken ranked BPE, reconstructed Claude DFA, Gemini 4, Grok, Kimi, DashScope, and Inkling H200K.
 - **Catalog**: 463 model IDs, 192 SHA-256-pinned artifacts, 205 image models, 28 dedicated video rules, 24 embedding models, 120 verified single-user chat template models, 103 audio models, 89 PDF models, 248 priced models (43 with long-context tiers).
 - **Count quality**. Detailed text counts return `quality` (`exact` | `formula` | `estimate`) and `method`. Setting `exact_text: true` rejects proxy or dated-snapshot fallbacks with `Error::ExactUnavailable`. Structured requests and media can still require estimates. Inspect `quality`, `breakdown` and `warnings` on the request result.
 - **Integrity**: Corrupt or SHA-256/byte-length-mismatched cached artifacts return `Error::Artifact` and never silently fall back.
 
 ## Primary Documentation
 
-- [README.md](README.md): Project overview, quickstarts for all 10 targets, CLI examples, and benchmarks (also in [zh-CN](docs/i18n/README.zh-CN.md), [ja](docs/i18n/README.ja.md), [es](docs/i18n/README.es.md), [fr](docs/i18n/README.fr.md), [ko](docs/i18n/README.ko.md)).
+- [README.md](README.md): Project overview, Rust and Python quickstarts, [binding and CLI examples](docs/examples.md), and [historical benchmarks](docs/benchmarks.md) (also in [zh-CN](docs/i18n/README.zh-CN.md), [ja](docs/i18n/README.ja.md), [es](docs/i18n/README.es.md), [fr](docs/i18n/README.fr.md), [ko](docs/i18n/README.ko.md)).
 - [AGENTS.md](AGENTS.md): Core invariants, repository module map, verification commands, and `fossil-mcp` hygiene workflow.
 - [docs/application.md](docs/application.md): Detailed API usage across Rust, Python, Node/TS, C ABI, WASM, and CLI.
 - [docs/architecture.md](docs/architecture.md): Internal tokenizer engines, request adapters, and caching design.
@@ -34,7 +34,7 @@
 - **Images and PDFs** use `image`, `image_bytes`, `image_file`, `pdf_bytes` or `pdf_file`. `PdfCount` separates `extracted_text` from `visual_allowance`. `scanned_warning` indicates an empty text extraction. No OCR runs.
 - **Audio** uses PCM frames and sample rate with `audio` or `audio_resampled`. For encoded audio use `wav_bytes`, `wav_file`, `audio_bytes` or `audio_file`. `speech_request` counts speech synthesis prompts. Inspect `Count.unit` before combining `tokens`, `audio_tokens`, `encoder_positions`, `codec_frames` or `placeholders`. For Astra, convert context audio to `Usage.input_audio` with `billable_audio_input` once. Provider billing records already contain billed units.
 - **Video** uses `video(duration_ms, fps, width, height, detail)` without opening a video container. Check `capabilities().video` for a [dedicated rule](docs/application.md#choosing-a-video-rule). The independent-frame fallback alone cannot confirm native video support. For [Astra](docs/application.md#gpt-63-astra-video-reads), count each read and its audio separately.
-- **Catalog Introspection**: `models()`, `model(id)`, `Model::capabilities()`, `Counter::capabilities()`, `vision_spec(rule)`, `vision_specs()`, `artifact(repo)`, `artifacts()`, `Counter::{model, text_method, text_quality, bytes_upper_bound_tokens}`, `PriceSheet::{bundled, empty, from_json, from_file, with_model, merge, estimate}`.
+- **Catalog Introspection**: `models()`, `model_info(id)` (preserves snapshot downgrades), `model(id)`, `Model::capabilities()` (canonical model), `Counter::capabilities()`, `vision_spec(rule)`, `vision_specs()`, `artifact(repo)`, `artifacts()`, `Counter::{model, text_method, text_quality, bytes_upper_bound_tokens}`, `PriceSheet::{bundled, empty, from_json, from_file, with_model, merge, estimate}`.
 
 ## C ABI & Language Bindings
 

@@ -209,8 +209,15 @@ fn readme_quickstarts_and_i18n_parity() {
         Usage,
     };
 
-    // Exercise the Rust quickstart's API calls and expected outputs.
-    let counter = Counter::new("gpt-4o", Options::default()).unwrap();
+    // Exercise the quickstart and the longer examples.
+    let counter = Counter::new(
+        "gpt-4o",
+        Options {
+            exact_text: true,
+            ..Options::default()
+        },
+    )
+    .unwrap();
     assert_eq!(counter.text("hello world").unwrap().tokens, 2);
     assert_eq!(
         counter.token_spans("hello world").unwrap(),
@@ -268,7 +275,7 @@ fn readme_quickstarts_and_i18n_parity() {
         .unwrap();
     assert_eq!(cost.tier, "batch");
 
-    // Keep the five translations in sync while allowing localized comments and examples.
+    // Keep the five translations in sync including all runnable examples.
     let readmes = [
         ("README.md", include_str!("../README.md")),
         (
@@ -280,29 +287,39 @@ fn readme_quickstarts_and_i18n_parity() {
         ("README.fr.md", include_str!("../docs/i18n/README.fr.md")),
         ("README.ko.md", include_str!("../docs/i18n/README.ko.md")),
     ];
-    fn shell_examples(body: &str) -> Vec<&str> {
-        let mut examples = Vec::new();
-        let mut in_shell = false;
-        for line in body.lines() {
-            if line.starts_with("```") {
-                in_shell = line == "```sh";
-            } else if in_shell {
-                let code = line.split_once(" #").map_or(line, |(code, _)| code).trim();
-                if !code.is_empty() && !code.starts_with('#') {
-                    examples.push(code);
-                }
-            }
-        }
-        examples
+    fn examples(body: &str) -> Vec<&str> {
+        body.split("```").skip(1).step_by(2).collect()
     }
-    let expected_commands = shell_examples(readmes[0].1);
-    assert!(expected_commands.contains(&"lexcount cache prune --dry-run"));
+    let expected = examples(readmes[0].1);
+    assert_eq!(expected.len(), 4);
+    assert!(expected.iter().any(|f| {
+        f.starts_with("sh\ncargo run --release --locked --features cli -- -q text gpt-4o")
+    }));
+    assert!(include_str!("../docs/examples.md").contains("lexcount cache prune --dry-run"));
+    let mut bundled = 0;
+    let mut provisioned = 0;
+    let mut estimated = 0;
+    for model in lexcount::models() {
+        let raw = model.capabilities().raw_text;
+        if raw.quality_without_cache == lexcount::Quality::Exact {
+            bundled += 1;
+        } else if raw.quality_with_cache == lexcount::Quality::Exact {
+            provisioned += 1;
+        } else {
+            estimated += 1;
+        }
+    }
     for (name, body) in readmes {
-        assert_eq!(
-            shell_examples(body),
-            expected_commands,
-            "{name} shell examples"
-        );
+        assert_eq!(examples(body), expected, "{name} code examples");
+        let intro = body.split("## ").next().unwrap();
+        for count in [lexcount::models().len(), bundled, provisioned, estimated] {
+            assert!(
+                intro
+                    .split(|c: char| !c.is_ascii_digit())
+                    .any(|n| n == count.to_string()),
+                "{name} missing catalog count {count}"
+            );
+        }
         assert!(
             body.contains("vec![0..5, 5..11]"),
             "{name} missing fixed Range<usize> token_spans quickstart"
@@ -323,8 +340,8 @@ fn readme_quickstarts_and_i18n_parity() {
         }
     }
 
-    // Verify README.md catalog headline stats stay synced with live catalog metadata.
-    let readme = include_str!("../README.md");
+    // Verify the detailed catalog stats stay synced with live catalog metadata.
+    let coverage = include_str!("../docs/coverage.md");
     let all_models = lexcount::models();
     let all_artifacts = lexcount::artifacts();
     let vision_count = all_models.iter().filter(|m| m.vision.is_some()).count();
@@ -341,8 +358,8 @@ fn readme_quickstarts_and_i18n_parity() {
         .filter(|r| r.long_context_threshold.is_some() || !r.tiers.is_empty())
         .count();
     for expected in [
-        format!("**{} model identifiers**", all_models.len()),
-        format!("**{} pinned tokenizer artifacts**", all_artifacts.len()),
+        format!("**{} identifiers**", all_models.len()),
+        format!("**{} pinned artifacts**", all_artifacts.len()),
         format!("{vision_count} image"),
         format!("{audio_count} audio"),
         format!("{pdf_count} PDF"),
@@ -350,8 +367,8 @@ fn readme_quickstarts_and_i18n_parity() {
         format!("{tiered_count} long-context tiered"),
     ] {
         assert!(
-            readme.contains(&expected),
-            "README.md drifted from live catalog stat: missing `{expected}`"
+            coverage.contains(&expected),
+            "docs/coverage.md drifted from live catalog stat: missing `{expected}`"
         );
     }
 }

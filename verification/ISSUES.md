@@ -78,6 +78,14 @@ On two speech and two music recordings converted to five encodings, the old prob
 
 On 262,144 repeated ASCII zeros a 64-byte window can miss the same fractional token at every draw. For Claude Opus 5.5 the old interval missed the full count by more than a thousand tokens. The sampler accounts for one token per average window on engines that subtract prefix counts. Across 567 synthetic comparisons on seven models, 27 fell back to full counting. Among the other 540, empirical coverage improved from 451 to 476 while mean relative half-width grew from 1.35% to 1.86%. The point estimates stayed unchanged. A separate trial drawing offsets anywhere in the stratum worsened the 95th percentile relative error, so the existing block selection remains. [Reproduce](README.md#optional-calibration)
 
+### V-023 · A guessed snapshot advertised exact capabilities
+
+On `32c6ad1`, `lexcount info gpt-4o-2099-01-01` reported an exact tokenizer even though the raw count was an estimate and strict mode rejected it. ID-aware metadata now keeps the fallback flag. The canonical model retains its own capabilities. [Regression tests](../tests/alias_capabilities.rs) cover bundled and installed engines.
+
+### V-024 · GLM tiny images and odd Voyage video frame counts
+
+GLM first upscales the shorter edge to 28 pixels. Voyage 3.5 uses whole frame pairs. A 1,999 ms clip at two FPS and 1,000 × 501 pixels now uses 894 tokens, previously 1,341. [Processor comparisons](README.md) check dimensions, frame boundaries and error paths. These observations describe the public processors.
+
 ## Open product issues
 
 ### V-014 · Nova v1 estimates still undercount some multilingual inputs
@@ -115,15 +123,21 @@ The [AWS guide](https://docs.aws.amazon.com/nova/latest/nova2-userguide/using-mu
 
 **Next check** is to carry versioned digests for the two WASM archives and crate into the publishing job, compare them before registry access and pin publishing dependencies. Test that replacing one archive makes a dry run fail.
 
+### V-025 · Local release tag and ABI disagree
+
+The local `v2.0.0` tag resolves to `2bc8391` and exposes `lexcount_v1_open`. At `32c6ad1`, the manifests still say 2.0.0 while the header declares `lexcount_v2_open`. Compare `git show v2.0.0:bindings/include/lexcount.h` with the working header. Check registry and remote tag history before publishing. Choose a fresh compatible version and Go module tag for the intended source, then run the full verification and native install matrix on that commit. Preserve published tags.
+
 ## Improvements to consider
 
+- **Test more public wrapper paths.** Add strict Python type checks against the installed wheel and direct compiled calls for optional arguments, large costs and closed handles. Exercise new languages against the same fixtures before expanding the public surface.
+- **Review Korean model routes.** The [offline study](../docs/studies/korean-tokenizers.md) verifies custom raw tokenizers. Prioritize A.X, K-EXAONE, Solar and KURE. Verify model-specific framing, embedding budgets, special tokens and distribution terms separately.
+- **Keep packaged docs useful.** The evidence archive is intentionally excluded. Include a source location for a specific release once the version and public repository are confirmed.
+
 - **Stage further dependency upgrades.** The compatible Cargo update on December 11 left `base64`, `imagesize` and `fancy-regex` outside the current ranges. Test these separately against malformed encodings, media dimensions and scanner parity. Keep the independently pinned Python Tokenizers oracle until a separate reference refresh is reviewed.
-- **Review GPT-6.3 Astra.** The December 11 [models.dev](https://models.dev/) refresh identified `gpt-6.3-astra` as a new candidate. Verify tokenizer, pricing and request evidence separately. Prioritize an explicit source for audio-only models and embeddings outside the current text filters.
 - **Measure tail latency.** Compare parallel and serial throughput under sustained contention and separate application-owned thread pools. Short prompts and statistical sampling need separate baselines. Keep changes to the shared scanner conditional on exact parity across thread counts.
 
 - **Generate coverage claims from the executed inventory.** Already-present corpus regression tests can stop at the first unprovisioned tokenizer. Publish missing, failed, independently verified, and local-replay-only outcomes separately. Distinguish CI job success from actual coverage of a named capability.
 - **Preserve source differences for reconstructed estimators.** DashScope ranked text, the Gemini 4 reconstruction and Grok's ASCII word method have distinct processing on top of their pinned bytes. Strengthen agreement evidence at the exposed operation and model revision. Continue to label the local fingerprint as such.
-- **Keep host assumptions visible.** Existing native binding smoke tests are valuable, but importing the Ruby wrapper from the checkout or inheriting globally installed gems misses dependency metadata errors. Exercise distributions in a clean, supported runtime.
 - **Use dated, grouped evidence for provider accuracy.** The 50 diagnostic prompts are shared across many routes. Record their deduplicated text count and provider-observed errors alongside route/fixture executions. The observed maximum undercount can matter more to budgeting callers than a mean.
 - **Make evidence expiration explicit for hosted estimates.** The latest public SDK and processor can be checked cheaply. A dated provider recording answers a different question. Record a new evidence date and cohort when a current model alias moves, keeping the previous release's measurements available for comparison.
 - **Keep measurement units in binding contracts.** The catalog now distinguishes audio tokens, encoder positions, codec frames and placeholders. Exercise units wherever applications use a count for admission or cost. The inventory compares advertised audio units with actual results for every supported direction.

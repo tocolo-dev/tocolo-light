@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Generate crisp light/dark SVG architecture and benchmark charts for README.md.
+"""Render the architecture diagram and historical charts for docs/.
 
-All benchmark numbers come directly from running on Apple M5 Max (18 cores):
+The embedded figures are historical. To collect new numbers on the same workloads:
   LEXCOUNT_TEST_CACHE=/path/to/cache LEXCOUNT_BENCH_EXTENDED=1 \
     cargo run --release --locked --features parallel,hf-tokenizers --example bench_suite
 and single-thread:
@@ -399,7 +399,7 @@ def build_vs_hf(theme_name: str) -> str:
     )
     out.append(
         f'  <text x="20" y="473" font-family="{FONT_SANS}" font-size="9.2" fill="{t["muted"]}">'
-        "Run the bench_suite example with parallel,hf-tokenizers and LEXCOUNT_BENCH_EXTENDED=1. See the README for setup.</text>"
+        "Historical results on Apple M5 Max. See docs/benchmarks.md for methodology and current commands.</text>"
     )
     out.append("</svg>")
     return "\n".join(out) + "\n"

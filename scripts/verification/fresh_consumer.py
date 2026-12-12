@@ -9,7 +9,7 @@ import subprocess
 import tempfile
 import tomllib
 
-from common import ROOT, sha
+from common import ROOT, quickstart, sha
 
 
 def main():
@@ -20,6 +20,9 @@ def main():
         app = Path(temp)
         (app / "src").mkdir()
         shutil.copy(ROOT / "verification/bindings/consumer.rs", app / "src/lib.rs")
+        (app / "src/main.rs").write_text(
+            quickstart("rust", args.crate), encoding="utf-8"
+        )
         (app / "Cargo.toml").write_text(
             '[workspace]\n[package]\nname = "lexcount-consumer"\nversion = "0.0.0"\n'
             'edition = "2024"\nrust-version = "1.91"\n[dependencies]\n'
@@ -37,6 +40,7 @@ def main():
         for row in tomllib.loads(lock.read_text())["package"]:
             if row["name"].startswith("unicode-"):
                 print(row["name"], row["version"], flush=True)
+        subprocess.run(["cargo", "run", "--locked"], cwd=app, env=env, check=True)
         subprocess.run(
             ["cargo", "test", "--locked", "--lib"], cwd=app, env=env, check=True
         )

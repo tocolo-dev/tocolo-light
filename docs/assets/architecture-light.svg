@@ -1,13 +1,13 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 386" width="860" height="386" role="img" aria-label="Lexcount Dual-Path Architecture" aria-describedby="desc-arch-light">
   <title>Lexcount Dual-Path Architecture</title>
-  <desc id="desc-arch-light">Diagram showing Lexcount&#x27;s pure-Rust core routing raw text, structured API requests, multimodal assets, and multi-GB files through Path 1 (full counts for 455 model identifiers, including estimates) or Path 2 (stratified sampling for large inputs) into counts, spans, chunking, profiling, and cost outputs across 10 language targets.</desc>
+  <desc id="desc-arch-light">Diagram showing Lexcount&#x27;s pure-Rust core routing raw text, structured API requests, multimodal assets, and multi-GB files through Path 1 (full counts for 463 model identifiers, including estimates) or Path 2 (stratified sampling for large inputs) into counts, spans, chunking, profiling, and cost outputs across 10 language targets.</desc>
   <defs>
     <marker id="arrow-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#0969da"/></marker>
     <marker id="arrow-teal" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#0a6c55"/></marker>
   </defs>
   <rect x="0.5" y="0.5" width="859" height="385" rx="12" fill="#ffffff" stroke="#d0d7de"/>
   <text x="20" y="32" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="15.5" font-weight="700" fill="#1f2328">Lexcount Architecture — Two Specialized Paths, One Pure-Rust Core</text>
-  <text x="20" y="51" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" fill="#59636e">Offline token counting, UTF-8 byte spans, request budgeting, and cost estimation across 455 catalog identifiers</text>
+  <text x="20" y="51" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" fill="#59636e">Offline token counting, UTF-8 byte spans, request budgeting, and cost estimation across 463 catalog identifiers</text>
   <rect x="20" y="70" width="178" height="224" rx="10" fill="#f6f8fa" stroke="#d0d7de"/>
   <text x="32" y="92" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.5" font-weight="700" letter-spacing="0.6" fill="#59636e">INPUTS</text>
   <rect x="30" y="104" width="158" height="37" rx="6" fill="#ffffff" stroke="#d0d7de"/>
