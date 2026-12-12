@@ -16,6 +16,9 @@ assert Count is ResultCount
 
 fixtures = Path(__file__).parent / "fixtures"
 with Counter("gpt-4o", exact_text=True) as c:
+    stem = ("Testing edits 한글 " * 900) + "\x00"
+    for edit in (stem, stem + "hi", "prefix " + stem, stem[20:], "", "hi"):
+        assert c.recount(edit) == c.text(edit) == c.count({"op": "recount", "text": edit})
     assert c.text("hello world") == {
         "tokens": 2,
         "quality": "exact",

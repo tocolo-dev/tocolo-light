@@ -40,7 +40,7 @@ Both clients agreed on empty strings and batches, embedded NUL, decomposed accen
 
 The adapter uses the [MPL-2.0 licensed UniFFI crate](https://crates.io/crates/uniffi/0.33.0) only in a separate experiment. Before distributing an adapter, review the runtime, generated sources and [Mozilla's distribution guidance](https://www.mozilla.org/en-US/MPL/2.0/FAQ/). Lexcount's shipping manifests and binaries do not depend on this generator.
 
-## An optional Python extension
+## CPython extension
 
 A separate [PyO3](https://pyo3.rs/latest/building-and-distribution) 0.30.1 experiment compared Python clients calling the same Rust image within each run. The prototype borrows Python strings, holds a strong reference to the counter during each call and detaches from the interpreter during counting. For a batch it keeps each string alive separately, even if another thread mutates the original list. The current ctypes client encodes UTF-8 and constructs buffers and offsets in Python.
 
@@ -55,7 +55,7 @@ A separate [PyO3](https://pyo3.rs/latest/building-and-distribution) 0.30.1 exper
 
 Compare within this table. These numbers came from a different build and run than the UniFFI measurements. With four Python workers making 80 long calls in total, retaining the interpreter lock took 40.69 ms, [detaching](https://pyo3.rs/latest/parallelism) took 10.49 ms and ctypes took 10.65 ms.
 
-The original prototype at commit `3906ca6` allowed a call to finish after close returned. The [optional wheel](../examples.md#python--nodejs--typescript) waits for active readers, shares the engine with ctypes, and covers pooled and custom counters. The table above describes the prototype. For a current comparison use the installed wheel in a fresh environment.
+The original prototype at commit `3906ca6` allowed a call to finish after close returned. The [CPython wheel for macOS and Linux](../examples.md#python--nodejs--typescript) waits for active readers, shares the engine with ctypes, and covers pooled and custom counters. The table above describes the prototype. For a current comparison use the installed wheel in a fresh environment.
 
 ## Reproduction
 

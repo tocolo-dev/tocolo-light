@@ -21,6 +21,7 @@ This file provides a compact, authoritative map of **Lexcount** so AI agents and
 | `src/budget.rs` | `ModelLimits`, `ContextCheck`, `fits()`, incremental `truncate()`, `chunks()`, `chunk_with()`, `BatchPlanner` (O(N log N) FFD), `compare_text`, `compare_request` |
 | `src/estimate.rs` | Shared stratified text and file sampling, empirical error intervals, conservative `check_context_sampled` and opt-in `check_context_sampled_provisional` |
 | `src/pricing.rs` | Exact-precision `PriceSheet`, `Rates`, `ContextTier`, `Usage`, `CostEstimate` (`Cow<'static, str>`, `total_trillionths()`, batch discounts + long-context tiers) |
+| `src/recount.rs` | Incremental document revisions on one counter. Preserve full count equality, framing, safe joins, clone isolation and bounded retention. |
 | `src/stream.rs` | `StreamCounter` & `OwnedStreamCounter` — O(N) incremental SSE output token & cost counters |
 | `src/media.rs` | Image formulas (`Vision`), native PDFs (`PdfRule` + `scanned_warning`), `Counter::video()` |
 | `src/audio.rs` | Audio formulas (`AudioMethod`), opt-in `audio_resampled()`, pure-Rust WAV/FLAC/OGG-Opus/MP3 header probing |
@@ -29,7 +30,7 @@ This file provides a compact, authoritative map of **Lexcount** so AI agents and
 | `src/wasm.rs` | `wasm-bindgen` exports (`#[cfg(all(any(feature = "wasm", feature = "wasm-slim"), target_arch = "wasm32"))]`) |
 | `src/main.rs`, `src/cache_cli.rs`, `src/dir_cli.rs` | CLI entrypoint, offline cache (`status`, `install`, `install-provider`, `verify`, `prune`, `bundle`, `import`), and `.gitignore`-aware parallel `count-dir` (`#[cfg(feature = "cli")]`) |
 | `data/` | `models.json`, `artifacts.json`, `pricing.json`, `pricing_overrides.json`, `text_mappings.json`, `featured_models.json`, `kimi_k2_controls.json` |
-| `bindings/` | `include/lexcount.h` (C), `cpp/lexcount.hpp` (C++17), `python/` (`ctypes` + `.pyi` + `lexcount.cache`), `node/` (`koffi` + `.d.ts` + `lexcount-native/cache`), `swift/` (SwiftPM), `ruby/` (`Fiddle` gem), `go/` (cgo module `v2`), `jvm/` (Java and Kotlin), `dotnet/` (C#) |
+| `bindings/` | `include/lexcount.h` (C), `cpp/lexcount.hpp` (C++17), `python/` (PyO3 + `ctypes` + `.pyi` + `lexcount.cache`), `node/` (`koffi` + `.d.ts` + `lexcount-native/cache`), `swift/` (SwiftPM), `ruby/` (`Fiddle` gem), `go/` (cgo module `v2`), `jvm/` (Java and Kotlin), `dotnet/` (C#) |
 | `scripts/` | Production tooling (`build_catalog.py`, `build_site_data.py`, `build_readme_charts.py`, `package_native.py`, `package_wasm.py`, `calibrate.py`, `fetch_tokenizer.py`, `model_inventory.py`, `validate_live.py`) + historical eval scripts in `scripts/eval/` |
 | `docs/` | Core guides (`application.md`, `architecture.md`, `coverage.md`, `models.md`, `verification.md`), translations in `docs/i18n/`, model studies in `docs/studies/`, raw JSON measurements in `docs/evidence/` |
 
@@ -37,7 +38,7 @@ This file provides a compact, authoritative map of **Lexcount** so AI agents and
 
 1. Start from a known commit. Check `git status --short --branch` and use an isolated worktree for independent changes. Give concurrent agents disjoint files, build directories and verification output paths. Use an explicit project root for scratch installs, e.g. `npm install --prefix "$scratch" ...` inside a dedicated temporary directory.
 2. Capture the smallest failing input, the expected result and its source. Prefer a pinned independent implementation, a manually counted fixture or a property that must hold. Distinguish local consistency from agreement with a provider. Keep public holdouts out of estimator fitting.
-3. When changing the C header, run `python3 scripts/generate_abi.py` with Clang installed. Commit the generated Python and Ruby declarations alongside the header. When changing Python types, update the runtime definitions in `bindings/python/lexcount/types.py`, their exports and stub. Exercise the installed wheel.
+3. When changing the C header, run `python3 scripts/generate_abi.py` with Clang installed. Commit the generated Python, Node and Ruby declarations alongside the header. When changing Python types, update the runtime definitions in `bindings/python/lexcount/types.py`, their exports and stub. Exercise the installed wheel.
 4. Add the regression beside its owning operation. Run the relevant column below, then the standard commands. Record any untested platform, optional feature or model route. Use [verification/ISSUES.md](verification/ISSUES.md) for unresolved findings with reproduction steps. For model refreshes, review [media gaps and embedding budgets](docs/multimodal.md#maintaining-coverage).
 
 | Change | Focused check |
@@ -46,7 +47,7 @@ This file provides a compact, authoritative map of **Lexcount** so AI agents and
 | Request schemas, rates, media | `cargo test --locked --test requests --test pricing --test media --test audio` |
 | Cache or CLI | `cargo test --locked --features cli --test cli`, plus Python and Node native tests for shared behavior |
 | Bindings or packaging | Run `packages` on clean installations and `browser` for the WASM archives and playground |
-| CPython accelerator | Build `python3 scripts/package_native.py --only accelerator`, install the wheel from `dist/accelerated` in an isolated environment, run `python -I tests/accelerated_python.py` and run `python -I tests/native_python.py` with and without `LEXCOUNT_ACCELERATOR=0` |
+| CPython accelerator | Build `python3 scripts/package_native.py --only wheel` on standard macOS or Linux CPython, install the wheel from `dist` in an isolated environment, run `python -I tests/accelerated_python.py` and run `python -I tests/native_python.py` with and without `LEXCOUNT_ACCELERATOR=0` |
 | README examples and translations | `cargo test --locked --test catalog readme_quickstarts_and_i18n_parity` and regenerate any affected charts |
 | Verification tooling | `python3 -m unittest discover -s scripts/verification` and exercise the changed lane |
 

@@ -170,6 +170,9 @@ enum Request {
         #[serde(default)]
         provisional: bool,
     },
+    Recount {
+        text: String,
+    },
     Text {
         text: String,
         calibration: Option<crate::Calibration>,
@@ -352,6 +355,7 @@ fn dispatch_json(counter: &Counter, input: &str) -> Result<String, Error> {
             };
             serialize_json(&res)
         }
+        Request::Recount { text } => serialize_json(&counter.recount(&text)?),
         Request::Text { text, calibration } => serialize_json(&match calibration {
             Some(profile) => counter.calibrated_text(&text, &profile)?,
             None => counter.text(&text)?,
@@ -709,6 +713,19 @@ pub unsafe extern "C" fn lexcount_v2_text(
         let counter = unsafe { aligned_ref(handle, "closed counter")? };
         let text = utf8_text(unsafe { buffer(utf8, len)? })?;
         serialize_json(&counter.text(text)?)
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn lexcount_v2_recount(
+    handle: *const Counter,
+    utf8: *const u8,
+    len: usize,
+) -> *mut c_char {
+    json_str_result(|| {
+        let counter = unsafe { aligned_ref(handle, "closed counter")? };
+        let text = utf8_text(unsafe { buffer(utf8, len)? })?;
+        serialize_json(&counter.recount(text)?)
     })
 }
 

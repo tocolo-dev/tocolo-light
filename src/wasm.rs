@@ -12,6 +12,14 @@ fn error(e: impl std::fmt::Display) -> JsError {
     JsError::new(&e.to_string())
 }
 
+/// Install the matching Lexcount vocabulary once in this slim WASM instance.
+/// Copies are verified against the compiled byte count and SHA-256 before decoding.
+#[cfg(all(feature = "wasm-slim", not(feature = "bundled-openai")))]
+#[wasm_bindgen(js_name = installOpenAiTable)]
+pub fn install_openai_table(name: &str, bytes: &[u8]) -> Result<(), JsError> {
+    crate::backends::bpe::install_table(name, bytes).map_err(error)
+}
+
 /// Accept either a JS non-negative safe `number` (`0..=2^53-1`) or a JS `BigInt` (`0..=2^64-1`),
 /// rejecting negative values, fractional/non-finite numbers, and overflowing BigInts.
 fn parse_u64(v: JsValue, name: &str) -> Result<u64, JsError> {
@@ -296,6 +304,13 @@ impl WasmCounter {
 
     pub fn stream(&self) -> WasmStreamCounter {
         WasmStreamCounter(self.0.stream_owned())
+    }
+
+    /// Count an edited raw document, retaining at most one snapshot on this handle.
+    /// Passing empty text releases it.
+    #[wasm_bindgen(js_name = recountJson)]
+    pub fn recount_json(&self, text: &str) -> Result<String, JsError> {
+        serde_json::to_string(&self.0.recount(text).map_err(error)?).map_err(error)
     }
 
     #[wasm_bindgen(js_name = textJson)]

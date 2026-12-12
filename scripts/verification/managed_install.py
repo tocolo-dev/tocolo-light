@@ -8,6 +8,7 @@ import tempfile
 import zipfile
 
 from common import ROOT, require
+from release_identity import standalone_wheel
 
 
 def main():
@@ -19,7 +20,7 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=out) as temp:
         build = Path(temp)
-        with zipfile.ZipFile(args.wheel) as archive:
+        with zipfile.ZipFile(standalone_wheel(args.wheel)) as archive:
             filename = {
                 "darwin": "liblexcount.dylib",
                 "win32": "lexcount.dll",

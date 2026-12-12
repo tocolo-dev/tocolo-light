@@ -18,6 +18,24 @@ with CounterPool("./tokenizers") as pool:
 
 With the optional `parallel` feature, eligible BPE and Claude inputs from 64 to 128 KiB can split at safe boundaries. When multiple callers compete for Rayon workers, excess medium inputs can run serially on their calling threads. Benchmark concurrency and single-call latency separately. Limit application concurrency directly if total CPU consumption matters.
 
+## Edited documents
+
+Use `counter.recount(current_text)` for successive versions of a document. It returns the same count, quality, method and unit as `counter.text(current_text)`. Supply the full current text, including line endings. Use a separate counter for each editor or tenant. An empty revision releases the previous document. [Methods by language](bindings.md)
+
+```rust
+let counter = lexcount::Counter::new("gpt-4o", Default::default())?;
+let draft = "A paragraph of text.\n".repeat(1_000);
+let before = counter.recount(&draft)?;
+let revised = draft.replacen("paragraph", "section", 1);
+let after = counter.recount(&revised)?;
+assert_eq!(after, counter.text(&revised)?);
+counter.recount("")?;
+```
+
+The first call builds a local index. Recount scans unchanged bytes and tokenizes only the changed region between safe boundaries. The current implementation retains one eligible UTF-8 document from 4 KiB through 4 MiB. Shorter or larger inputs and inputs without usable boundaries go through ordinary counting. Raw input storage belongs to the handle, never to the pool. Use ordinary `text` for sensitive inputs that should not persist. A recalculation cannot upgrade an estimated model to exact.
+
+For the CLI pass a JSON array of successive revisions to `lexcount text-batch gpt-4o --recount`. For JSON clients use `{"op":"recount","text":"full revision"}` on the same counter. A single CLI invocation shares the index across the array. Use streaming for append-only byte chunks, and the structured request methods for provider templates, tools and media.
+
 ## Choosing a counting path
 
 Use a full pass for individual prompts, billing comparisons and decisions near a context limit. Set `exact_text` to reject routes without a verified local text tokenizer. Always inspect the result's quality and unit. `Exact` covers the specified tokenizer operation, `Formula` uses a documented rule, and `Estimate` can include an inferred tokenizer or template. A full count on a hosted model can still be an estimate. Counting a structured request can also have a different quality from counting its raw text.

@@ -23,6 +23,7 @@ function options(values = {}) {
 
 function publicMethod(c, p) {
   switch (p.op) {
+    case 'recount': return c.recount(p.text);
     case 'text': {
       const value = c.text(p.text);
       assert.deepEqual(c.textBatch(['', p.text]), [0, value.tokens]);

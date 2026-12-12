@@ -1,17 +1,20 @@
 # Security Policy
 
-## Security Posture
+## Integrating Lexcount
 
-Lexcount is designed to operate safely in offline, air-gapped, and multi-tenant server environments:
+`Counter` and `CounterPool` count locally without network access or credentials. The CLI and the Python and Node cache helpers can download tokenizers when explicitly requested. Cached catalog artifacts must match their pinned byte length and SHA-256 before parsing. Install from a trusted distribution and keep executable, library and cache paths under application control.
 
-- **Zero runtime network access**: `Counter` and `CounterPool` make no network connections, open no sockets, and never read API credentials. Network access is strictly isolated to explicit cache-provisioning commands (`lexcount cache install`, `lexcount cache install-provider`, `lexcount.cache`, `lexcount-native/cache`).
-- **SHA-256 & byte-length artifact pinning**: Every cached tokenizer file in `data/artifacts.json` is verified against its pinned byte length and SHA-256 digest before parsing. Corrupted or tampered files return `Error::Artifact` and are never silently accepted or downgraded.
-- **Bounded parsing & memory safety**: Core tokenizer engines, media header parsers (image/WAV/FLAC/OGG-Opus/MP3/PDF), and request adapters are written in pure Rust. The C ABI (`lexcount_v2_*`) validates null pointers, UTF-8 boundaries, and slice lengths before crossing into Rust and returns structured JSON errors rather than panicking across FFI boundaries.
+- Choose the operation and options in your application. Generic JSON operations include **local file access**. Avoid forwarding arbitrary requests, paths, cache locations or library overrides from clients. Prefer text, dimensions, durations and bounded in-memory inputs.
+- Apply input, batch, concurrency and memory limits appropriate to your service. Use process isolation and time limits for untrusted files or custom tokenizers. A digest identifies a file. It does not guarantee that parsing the contents will be cheap.
+- Use a separate handle per document or tenant for incremental recounts. A handle may retain the last eligible revision (up to 4 MiB). An empty recount or closing the handle releases the snapshot without secure erasure. Prefer ordinary text counting for sensitive content.
+- Follow the [C header](bindings/include/lexcount.h) for ownership, buffer lengths and handle lifetimes. Error checks cannot establish pointer validity, alignment or exclusive access. Keep input buffers live for the entire call and never free a handle during a call.
+- Verify release checksums before installation. For source builds, use the reviewed lockfiles. [Verification](verification/README.md) covers packaged clients and release checks.
 
 ## Supported Versions
 
 | Version | Supported |
 | :--- | :--- |
+| `2.1.x` | Release candidate under review |
 | `2.0.x` | Yes (active maintenance & security fixes) |
 | `1.x` | No (upgrade to `2.0.x`) |
 

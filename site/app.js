@@ -66,8 +66,8 @@ fn main() -> Result<(), lexcount::Error> {
     id: "python",
     label: "Python",
     caption: `${PACKAGE_SETUP}
-python3 scripts/package_native.py
-python3 -m pip install dist/lexcount_native-*.whl`,
+python3 scripts/package_native.py --only wheel
+python3 -m pip install --no-index --find-links dist lexcount-native`,
     code: `from lexcount import Counter
 
 with Counter("gpt-4o", exact_text=True) as counter:
@@ -724,6 +724,8 @@ function updatePlayground() {
   byteNote.hidden = true;
 
   if (text.length > MAX_PLAYGROUND_CHARS) {
+    for (const c of counterCache.values()) c.free();
+    counterCache.clear();
     mTokens.textContent = "input too large";
     mQuality.textContent = "—";
     mQuality.className = "badge badge-estimate";
@@ -752,9 +754,9 @@ function updatePlayground() {
     counter = getCounter(modelId);
     const t0 = performance.now();
     if (special === "default") {
-      const tokens = Number(counter.textTokens(text));
-      countObj = { tokens, quality: counter.quality(), method: counter.method() };
+      countObj = JSON.parse(counter.recountJson(text));
     } else {
+      counter.recountJson(""); // Drop any cached revision when switching modes.
       countObj = JSON.parse(counter.textWithSpecialJson(text, special));
     }
     elapsedMs = performance.now() - t0;
@@ -1162,11 +1164,36 @@ pgSpecial.addEventListener("change", updatePlayground);
 cmpOutput.addEventListener("change", () => updateComparison());
 cmpSort.addEventListener("change", () => updateComparison());
 
+// Development uses the full package. Pages replaces this constant with
+// content-addressed paths. Only static files are fetched, before editing.
+const SITE_ASSETS = null;
+
+async function staticBytes(path, compressed = false) {
+  const response = await fetch(path, {cache: "force-cache"});
+  if (!response.ok) throw new Error(`Asset unavailable (${response.status})`);
+  const body = compressed
+    ? new Response(response.body.pipeThrough(new DecompressionStream("gzip")))
+    : response;
+  return new Uint8Array(await body.arrayBuffer());
+}
+
 async function initWasm(epoch = 0) {
   try {
-    const url = epoch > 0 ? `./pkg/lexcount.js?r=${epoch}` : "./pkg/lexcount.js";
+    const glue = SITE_ASSETS?.glue ?? "./pkg/lexcount.js";
+    const url = epoch > 0 ? `${glue}?r=${epoch}` : glue;
     const mod = await import(url);
-    await mod.default();
+    if (SITE_ASSETS) {
+      const gzip = typeof DecompressionStream === "function";
+      const entries = Object.entries(SITE_ASSETS.tables);
+      const [binary, ...tables] = await Promise.all([
+        staticBytes(gzip ? SITE_ASSETS.gzip : SITE_ASSETS.wasm, gzip),
+        ...entries.map(([, path]) => staticBytes(path)),
+      ]);
+      await mod.default({module_or_path: binary});
+      entries.forEach(([name], i) => mod.installOpenAiTable(name, tables[i]));
+    } else {
+      await mod.default();
+    }
     wasmMod = mod;
     wasmStatus.textContent = "Running locally";
     wasmStatus.className = "status-pill status-ready";
@@ -1184,5 +1211,4 @@ async function initWasm(epoch = 0) {
   if (epoch === 0) updatePlayground();
 }
 
-loadCatalog();
-initWasm();
+export const ready = Promise.all([loadCatalog(), initWasm()]);

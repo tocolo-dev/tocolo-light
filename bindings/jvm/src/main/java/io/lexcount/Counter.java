@@ -74,6 +74,14 @@ public final class Counter implements AutoCloseable {
         });
     }
 
+    /** Reuse work across edits. Pass an empty string to clear the bounded document cache. */
+    public String recountJson(String text) {
+        return use((c, arena) -> {
+            var bytes = Native.utf8(arena, text);
+            return api.json(() -> (MemorySegment) api.recount.invokeExact(c, bytes, bytes.byteSize()));
+        });
+    }
+
     /** Scalar raw count without JSON. Use infoJson to check the tokenizer quality. */
     public long tokens(String text) {
         return use((c, arena) -> tokens(c, arena, Native.utf8(arena, text)));

@@ -30,6 +30,7 @@ pub use pricing::{
     ContextTier, CostEstimate, CurrencyCost, CurrencyPricing, ExchangeRate, PriceSheet, Rates,
     Usage,
 };
+mod recount;
 mod stream;
 pub use stream::{OwnedStreamCounter, StreamCounter};
 mod audio;
@@ -344,6 +345,7 @@ impl CustomFormat {
 pub struct Counter {
     model: Cow<'static, Model>,
     engine: Arc<Engine>,
+    revisions: recount::Cache,
     quality: Quality,
     snapshot_fallback: bool,
     method: String,
@@ -1169,6 +1171,7 @@ impl Counter {
             single_user: false,
         };
         Ok(Self {
+            revisions: recount::Cache::default(),
             model: Cow::Owned(custom_model),
             engine: Arc::new(engine),
             quality: Quality::Exact,
@@ -1217,6 +1220,7 @@ impl Counter {
             (quality, method)
         };
         Self {
+            revisions: recount::Cache::default(),
             model: Cow::Borrowed(model),
             engine,
             quality,

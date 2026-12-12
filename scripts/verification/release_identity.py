@@ -26,12 +26,17 @@ def version():
         return tomllib.loads((ROOT / path).read_text(encoding="utf-8"))
 
     cargo = manifest("Cargo.toml")["package"]["version"]
+    node = read(ROOT / "bindings/node/package.json")
     lock = read(ROOT / "bindings/node/package-lock.json")
+    require(
+        node["dependencies"] == lock["packages"][""]["dependencies"],
+        "bindings/node/package-lock.json dependencies do not match package.json",
+    )
     gem = (ROOT / "bindings/ruby/lexcount.gemspec").read_text()
     nuget = ET.parse(ROOT / "bindings/dotnet/Lexcount/Lexcount.csproj")
     versions = {
         "python": manifest("bindings/python/pyproject.toml")["project"]["version"],
-        "node": read(ROOT / "bindings/node/package.json")["version"],
+        "node": node["version"],
         "node lock": lock["version"],
         "node lock root": lock["packages"][""]["version"],
         "ruby": re.search(r'spec\.version\s*=\s*"([^"]+)"', gem)[1],
@@ -62,7 +67,7 @@ def archive_for(package, release, directory=ROOT / "dist"):
     """Select one current artifact. Never guess between multiple native builds."""
     tag = re.escape(release)
     patterns = {
-        "wheel": rf"lexcount_native-{tag}-py3-none-[^/]+\.whl",
+        "wheel": rf"lexcount_native-{tag}-(?:cp310-abi3|py3-none)-[^/]+\.whl",
         "lexcount-native": rf"lexcount-native-{tag}-[a-z0-9_]+-[a-z0-9_]+\.tgz",
         "lexcount-wasm": rf"lexcount-wasm-{tag}\.tgz",
         "lexcount-wasm-slim": rf"lexcount-wasm-slim-{tag}\.tgz",
@@ -77,6 +82,17 @@ def archive_for(package, release, directory=ROOT / "dist"):
         f"expected one {package} {release} archive in {directory}, found {[p.name for p in matches]}",
     )
     return matches[0]
+
+
+def standalone_wheel(wheel):
+    """An abi3 extension also exports the C ABI, but requires a running Python."""
+    if "-cp310-abi3-" not in wheel.name:
+        return wheel
+    path = wheel.parent / "ctypes" / wheel.name.replace("-cp310-abi3-", "-py3-none-")
+    require(
+        path.is_file(), f"missing ctypes wheel {path}. Run scripts/package_native.py"
+    )
+    return path
 
 
 def check_tags(release, head, tags, requested=None):

@@ -9,11 +9,37 @@ def assert(cond, msg = "assertion failed")
   raise msg unless cond
 end
 
+def assert_unique_handle(owner)
+  [:dup, :clone].each do |method|
+    begin
+      owner.public_send(method)
+      raise "accepted #{method} for a native handle"
+    rescue TypeError
+      # Rejected copies must never take ownership of the original handle.
+    end
+  end
+end
+
+class FramedString < String
+  def bytesize
+    raise "unexpected size callback"
+  end
+end
+
 models = Lexcount.models
 assert(models.any? { |m| m["id"] == "gpt-4o" }, "missing gpt-4o")
 assert(Lexcount.model_info("gpt-4o")["limits"]["context_window"] == 128_000)
 
 Lexcount::Counter.open("gpt-4o", exact_text: true) do |c|
+  assert_unique_handle(c)
+  GC.start
+  ["hi", "hi\0👋", "東京\0", ""].each do |doc|
+    assert(c.recount(doc) == c.text(doc))
+  end
+  framed = FramedString.new("hello world")
+  assert(c.text_tokens(framed) == 2)
+  assert(c.text_batch([framed, "", framed]) == [2, 0, 2])
+  assert(c.text("hello")["method"].frozen?)
   assert(c.text("hello world")["tokens"] == 2)
   assert(c.text("")["tokens"] == 0)
   assert(c.text_batch(["", "hello world", "こんにちは"])[0, 2] == [0, 2])
@@ -37,6 +63,7 @@ Lexcount::Counter.open("gpt-4o", exact_text: true) do |c|
   assert(prof["total"] > 0 && prof["sections"].length >= 2 && prof["estimated_cost"])
 
   c.stream do |s|
+    assert_unique_handle(s)
     assert(s.push("hello") == 1)
     assert(s.push(" world") == 2)
     assert(s.tokens == 2)
@@ -77,6 +104,7 @@ Lexcount::Counter.open("gpt-4o", exact_text: true) do |c|
 end
 
 pool = Lexcount::CounterPool.new(".")
+assert_unique_handle(pool)
 pool.preload(["gpt-4o"], exact_text: true)
 assert(pool.len == 0)
 assert(pool.evict("gpt-4o") == false)

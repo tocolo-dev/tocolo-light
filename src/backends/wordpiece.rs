@@ -232,16 +232,52 @@ impl WordPiece {
         if text.is_ascii() {
             return self.count_ascii_streaming(text.as_bytes());
         }
-        let normalized = self.bert_normalize(text);
-        self.count_pretokenized(&normalized)
+        // NFD and WordPiece both restart at spaces and newlines. Group
+        // contiguous ASCII ranges so a single accent in a document doesn't
+        // force Unicode processing on every word.
+        // Scan bytes for the next delimiter, even if the probe offset lies
+        // inside a UTF-8 scalar. Only split the string after the delimiter.
+        const MIN_RUN: usize = 64;
+        let mut total = 0;
+        let mut start = 0;
+        let mut ascii = false;
+        let mut pos = 0;
+        while pos < text.len() {
+            let end = text
+                .as_bytes()
+                .get(pos + MIN_RUN..)
+                .and_then(|bytes| memchr::memchr2(b' ', b'\n', bytes))
+                .map_or(text.len(), |i| pos + MIN_RUN + i + 1);
+            let is_ascii = text.as_bytes()[pos..end].is_ascii();
+            if ascii != is_ascii {
+                if start < pos {
+                    total += self.count_bert_run(&text[start..pos], ascii);
+                }
+                start = pos;
+                ascii = is_ascii;
+            }
+            pos = end;
+        }
+        total + self.count_bert_run(&text[start..], ascii)
+    }
+
+    #[inline]
+    fn count_bert_run(&self, text: &str, ascii: bool) -> u64 {
+        if ascii {
+            self.count_ascii_streaming(text.as_bytes())
+        } else {
+            self.count_pretokenized(&self.bert_normalize(text))
+        }
     }
 
     fn count_after_raw(&self, segment: &str) -> u64 {
         if segment.is_empty() {
             return 0;
         }
-        if segment.is_ascii() && self.added_normalized.is_none() {
-            return self.count_ascii_streaming(segment.as_bytes());
+        // Normalized added tokens may match across whitespace or strip
+        // surrounding text. Preserve their original whole-segment matcher.
+        if self.added_normalized.is_none() {
+            return self.count_ordinary(segment);
         }
         let normalized = self.bert_normalize(segment);
         if normalized.is_empty() {
@@ -599,8 +635,8 @@ fn is_bert_whitespace(c: char) -> bool {
 
 #[inline]
 fn is_bert_control(c: char) -> bool {
-    if matches!(c, '\t' | '\n' | '\r') {
-        return false;
+    if c.is_ascii() {
+        return c.is_ascii_control() && !matches!(c, '\t' | '\n' | '\r');
     }
     matches!(
         get_general_category(c),
@@ -614,17 +650,19 @@ fn is_bert_control(c: char) -> bool {
 
 #[inline]
 fn is_bert_punc(c: char) -> bool {
-    c.is_ascii_punctuation()
-        || matches!(
-            get_general_category(c),
-            GeneralCategory::ConnectorPunctuation
-                | GeneralCategory::DashPunctuation
-                | GeneralCategory::OpenPunctuation
-                | GeneralCategory::ClosePunctuation
-                | GeneralCategory::InitialPunctuation
-                | GeneralCategory::FinalPunctuation
-                | GeneralCategory::OtherPunctuation
-        )
+    if c.is_ascii() {
+        return c.is_ascii_punctuation();
+    }
+    matches!(
+        get_general_category(c),
+        GeneralCategory::ConnectorPunctuation
+            | GeneralCategory::DashPunctuation
+            | GeneralCategory::OpenPunctuation
+            | GeneralCategory::ClosePunctuation
+            | GeneralCategory::InitialPunctuation
+            | GeneralCategory::FinalPunctuation
+            | GeneralCategory::OtherPunctuation
+    )
 }
 
 #[inline]
@@ -725,6 +763,11 @@ mod tests {
             "Hey friend!     How are you?!? I'll don't 1234567890 !@#$%^&*()\r\n\n\t",
             "野口里佳 Noguchi Rika — naïve résumé Über \u{0000}\u{FFFD}\u{200b}",
             "[CLS] hello [SEP] [MASK] [UNK] [PAD]",
+            &format!(
+                "{}🔎 Café [MASK]\r\n 漢字 {}",
+                "Testing ".repeat(22),
+                "edits ".repeat(23)
+            ),
             "supercalifragilisticexpialidocious internationalization",
             &"a".repeat(150),
             "👨‍👩‍👧‍👦 🇺🇸 日本語 한국어 العربية",
@@ -799,6 +842,40 @@ mod unit_tests {
             s = s.chars().flat_map(char::to_lowercase).collect();
         }
         s
+    }
+
+    #[test]
+    fn mixed_runs_preserve_bert_word_and_normalization_boundaries() {
+        let raw = serde_json::json!({
+            "normalizer": {"type": "BertNormalizer"},
+            "pre_tokenizer": {"type": "BertPreTokenizer"},
+            "model": {"type": "WordPiece", "vocab": {"a": 0, "##a": 1, "##b": 2, "##e": 3}}
+        });
+        let mut wp = WordPiece::try_load(&serde_json::to_vec(&raw).unwrap())
+            .unwrap()
+            .unwrap();
+        for flags in 0..16 {
+            wp.clean_text = flags & 1 != 0;
+            wp.handle_chinese_chars = flags & 2 != 0;
+            wp.strip_accents = flags & 4 != 0;
+            wp.lowercase = flags & 8 != 0;
+            for offset in 58..72 {
+                for sentinel in ["é", "👩‍🔬", "e\u{301}", "漢", "Ａ"] {
+                    let text = format!(
+                        "{}{} a\x0bb\u{301} {}{}\r\n{} aA\0b",
+                        "a".repeat(offset),
+                        sentinel,
+                        "ab ".repeat(50),
+                        sentinel,
+                        "A ".repeat(50)
+                    );
+                    assert_eq!(
+                        wp.count(&text),
+                        wp.count_pretokenized(&wp.bert_normalize(&text))
+                    );
+                }
+            }
+        }
     }
 
     #[test]

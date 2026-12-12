@@ -10,6 +10,11 @@ let nHello = try counter.textTokens("hello world")
 precondition(nHello == 2)
 let helloJson = try counter.textJson("hello world")
 precondition(helloJson.contains("\"tokens\":2"))
+for edit in ["hi", "hi\0😀", "hi\0👋", ""] {
+    let ordinary = try counter.textJson(edit)
+    let updated = try counter.recountJson(edit)
+    precondition(ordinary == updated)
+}
 let nEmpty = try counter.textTokens("")
 precondition(nEmpty == 0)
 

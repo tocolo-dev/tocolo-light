@@ -16,6 +16,18 @@ func TestCounterAndStream(t *testing.T) {
 	}
 	defer c.Close()
 
+	for _, edit := range []string{"hi", "hi\x00😀", "hi\x00👋", "", "reset"} {
+		want, err := c.TextJSON(edit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := c.RecountJSON(edit); err != nil || got != want {
+			t.Fatal(got, want, err)
+		}
+	}
+	if _, err := c.RecountJSON("\xff"); err == nil {
+		t.Fatal("accepted invalid UTF-8")
+	}
 	n, err := c.TextTokens("hello world")
 	if err != nil || n != 2 {
 		t.Fatalf("expected 2 tokens, got %d (err=%v)", n, err)
@@ -195,5 +207,65 @@ func TestWave4BinaryFFI(t *testing.T) {
 	defer pool.Close()
 	if pcmp, err := pool.CompareTextJSON("hello 世界", `{"models":["gpt-4o","claude-opus-5-5"],"sort_by_cost":true}`); err != nil || !strings.Contains(pcmp, "gpt-4o") {
 		t.Fatalf("pool.CompareTextJSON failed: %s, %v", pcmp, err)
+	}
+}
+
+// Copying wrappers aliases the owner and must never copy locks or finalizers.
+func TestAliasedHandlesShareLifetime(t *testing.T) {
+	pool, err := NewPool(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	copyPool := *pool
+	counter, err := copyPool.Open("gpt-4o", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	copyCounter := *counter
+	stream, err := copyCounter.Stream()
+	if err != nil {
+		t.Fatal(err)
+	}
+	copyStream := *stream
+	copyPool.Close()
+	if _, err := pool.Len(); err == nil {
+		t.Fatal("pool alias remains open")
+	}
+	pool.Close()
+	if n, err := copyCounter.TextTokens("hello world"); n != 2 || err != nil {
+		t.Fatal(n, err)
+	}
+	counter.Close()
+	if _, err := copyCounter.TextBatch(nil); err == nil {
+		t.Fatal("counter alias remains open")
+	}
+	copyCounter.Close()
+	if err := copyStream.Feed("hello"); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() { copyStream.Close(); close(done) }()
+	stream.Close()
+	<-done
+	if _, err := stream.Tokens(); err == nil {
+		t.Fatal("stream alias remains open")
+	}
+}
+
+func TestZeroValueHandles(t *testing.T) {
+	var c Counter
+	var p CounterPool
+	var s StreamCounter
+	c.Close()
+	p.Close()
+	s.Close()
+	if _, err := c.TextTokens("x"); err == nil {
+		t.Fatal("uninitialized counter")
+	}
+	if _, err := p.Len(); err == nil {
+		t.Fatal("uninitialized pool")
+	}
+	if _, err := s.Tokens(); err == nil {
+		t.Fatal("uninitialized stream")
 	}
 }

@@ -12,9 +12,15 @@ Verified external files can contain a Hugging Face `tokenizer.json`, a Google Se
 
 ### Maintaining native clients
 
-The [C header](../bindings/include/lexcount.h) defines the shared native interface. The checked-in Python ctypes and Ruby Fiddle declarations come from Clang's view of this header. Run `python3 scripts/generate_abi.py --check` from a checkout to verify them. Python uses the generated argument and result types for native calls. Its public methods handle lifetimes, exceptions, calibration and batching. The [UniFFI experiment](studies/binding-comparison.md) compares two ways of passing strings from Python and Swift to the same Rust library.
+The [C header](../bindings/include/lexcount.h) defines the shared native interface. The checked-in Python ctypes, Node Koffi and Ruby Fiddle declarations come from Clang's view of this header. Run `python3 scripts/generate_abi.py --check` from a checkout to verify them. Python uses the generated argument and result types for native calls. Its public methods handle lifetimes, exceptions, calibration and batching. The [UniFFI experiment](studies/binding-comparison.md) compares two ways of passing strings from Python and Swift to the same Rust library.
 
-The [optional Python wheel](examples.md#python--nodejs--typescript) bundles one shared library. A private PyO3 bridge clones the Rust counter under a live C handle lease, sharing the tokenizer. Calls keep the input strings alive and release the interpreter lock while counting. Close waits for active readers. External libraries always use ctypes. The extension has a separate Cargo workspace so it adds no dependencies to Rust or WASM consumers.
+The [default wheel](examples.md#python--nodejs--typescript) for standard CPython on macOS and Linux bundles one shared library. Windows and free-threaded builds use a separate ctypes wheel. A private PyO3 bridge clones the Rust counter under a live C handle lease, sharing the tokenizer. Calls keep the input strings alive and release the interpreter lock while counting. Close waits for active readers. External libraries always use ctypes. The extension has a separate Cargo workspace so it adds no dependencies to Rust or WASM consumers.
+
+### Recounting edits
+
+The [editor path](application.md#edited-documents) compares whole cached regions from the beginning and end. A byte match alone is insufficient. Each join must still be an independent tokenization boundary in the new text. A former first or last piece cannot be reused in the middle because some engines change their framing. The middle is recounted with the same boundary checks and head and tail handling as streaming. Repeated edits coalesce short pieces to keep index growth proportional to input size.
+
+Each counter owns a bounded cache behind a lock. Ordinary counting never takes this lock and clones start without a document. Exactness here means agreement with the same local full-text call. Absolute provider accuracy still depends on the model and tokenizer.
 
 ## Count quality and units
 

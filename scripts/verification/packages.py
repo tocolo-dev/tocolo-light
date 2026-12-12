@@ -8,7 +8,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from release_identity import archive_for, version as release_version
+from release_identity import archive_for, standalone_wheel, version as release_version
 from common import (
     FIXTURES,
     ROOT,
@@ -211,6 +211,7 @@ def run(cache):
         not in (
             "PYTHONPATH",
             "LEXCOUNT_LIBRARY",
+            "LEXCOUNT_ACCELERATOR",
             "LEXCOUNT_CACHE",
             "NODE_PATH",
             "RUBYLIB",
@@ -255,10 +256,47 @@ def run(cache):
             execute(
                 [py, "-I", BRIDGES / "python-types.py"], directory, env, offline=True
             )
-            return {
+            result = {
                 "digest": sha(wheel),
                 "cases": suite("python", [py, "-I", BRIDGES / "python.py"]),
             }
+            standalone = standalone_wheel(wheel)
+            if standalone != wheel:
+                execute(
+                    [
+                        py,
+                        "-I",
+                        "-X",
+                        "faulthandler",
+                        ROOT / "tests/accelerated_python.py",
+                    ],
+                    directory,
+                    env,
+                    offline=True,
+                )
+                # Exercise the supported switch to a standalone library. Downstream C,
+                # JVM, .NET, Go, Swift and Ruby consumers load that image below.
+                execute(
+                    [
+                        py,
+                        "-m",
+                        "pip",
+                        "install",
+                        "--no-index",
+                        "--force-reinstall",
+                        standalone,
+                    ],
+                    directory,
+                    env,
+                )
+                execute(
+                    [py, "-I", ROOT / "tests/native_python.py"],
+                    directory,
+                    env,
+                    offline=True,
+                )
+                result["ctypes_digest"] = sha(standalone)
+            return result
 
         results["wheel"] = outcome(python)
 
@@ -270,6 +308,7 @@ def run(cache):
                     "install",
                     "--prefix",
                     directory,
+                    "--ignore-scripts",
                     "--no-audit",
                     "--no-fund",
                     archive,
@@ -313,6 +352,26 @@ def run(cache):
             env,
             LEXCOUNT_LIBRARY=str(native),
             DOTNET_CLI_HOME=str(directory / "cli-home"),
+        )
+
+        # Always exercise the decoder and unit contract with the installed wheel.
+        # Developer machines without a provisioned library skip these two probes.
+        require(cache.is_dir(), "operation contract requires the artifact cache")
+        execute(
+            [
+                directory / "python/bin/python",
+                "-I",
+                "-m",
+                "unittest",
+                "discover",
+                "-s",
+                ROOT / "scripts/verification",
+                "-p",
+                "test_operations.py",
+            ],
+            directory,
+            managed_env,
+            offline=True,
         )
 
         def jvm():

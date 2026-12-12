@@ -541,6 +541,16 @@ public final class Counter: @unchecked Sendable {
         }
     }
 
+    /// Reuse work across edits. Pass an empty string to clear the bounded document cache.
+    public func recountJson(_ text: String) throws -> String {
+        var copy = text
+        return try withHandle { h in
+            try copy.withUTF8 { buf in
+                try takeJsonOrThrow(lexcount_v2_recount(h, buf.baseAddress, buf.count))
+            }
+        }
+    }
+
     public func estimateSampledJson(_ text: String, optionsJson: String? = nil) throws -> String {
         if let optionsJson { try checkNul(optionsJson, "optionsJson") }
         var copy = text

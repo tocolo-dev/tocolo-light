@@ -59,6 +59,7 @@ internal static class Smoke
         Check(counter.TextBatch(Enumerable.Repeat("a\0b", 1000).ToArray()).All(n => n == 3));
         foreach (var text in samples)
         {
+            Check(counter.Recount(text) == counter.Text(text));
             var full = counter.Count(JsonSerializer.Serialize(new { op = "text", text }));
             Check(full.GetProperty("tokens").GetUInt64() == counter.TextTokens(text));
         }
@@ -86,9 +87,12 @@ internal static class Smoke
 
         var closed = new Counter("gpt-4o");
         var saved = closed.Count("""{"op":"text","text":"hello"}""");
+        Check(closed.Info.Model == "gpt-4o");
         closed.Dispose();
         closed.Dispose();
         Check(saved.GetProperty("tokens").GetUInt64() == 1);
+        Throws<ObjectDisposedException>(() => _ = closed.Info);
+        Throws<ObjectDisposedException>(() => closed.Recount("x"));
         Throws<ObjectDisposedException>(() => closed.TextTokens("x"));
         Throws<ObjectDisposedException>(() => closed.TextBatch([]));
         Throws<ObjectDisposedException>(() => closed.Count("{}"));

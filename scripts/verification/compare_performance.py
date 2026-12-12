@@ -1,22 +1,94 @@
 """Paired measurements of two local release libraries using the same Python binding."""
 
 import argparse
-from contextlib import ExitStack
-from concurrent.futures import ThreadPoolExecutor
 import hashlib
+import json
+import sys
 import os
-from pathlib import Path
 import platform
 import statistics
+import subprocess
 import time
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
+from pathlib import Path
 
-from common import ROOT, require, sha, write
+from common import ROOT, read, require, sha, write
+
+# One representative ID can exercise a tokenizer shared by many routes.
+# Keep format and method checks next to the workloads so a missing artifact
+# cannot silently turn a tokenizer measurement into a proxy measurement.
+ENGINES = {
+    "gpt-4o": "Ranked BPE (o200k_base)",
+    "Qwen/Qwen3-8B": "ByteLevel BPE",
+    "qwen-max": "Ranked BPE (DashScope)",
+    "claude-opus-5-5": "Claude reconstruction",
+}
+EXTENDED = {
+    "text-embedding-3-small": "Ranked BPE (cl100k_base)",
+    "BAAI/bge-large-en-v1.5": "WordPiece",
+    "intfloat/multilingual-e5-base": "Unigram",
+    "Qwen/Qwen3-Embedding-0.6B": "ByteLevel BPE",
+    "nvidia/parakeet-tdt-0.6b-v3": "Metaspace BPE",
+    "nvidia/parakeet-tdt-0.6b-v2": "SentencePiece",
+    "gemini-embedding-2": "SentencePiece",
+}
 
 
-def workloads():
+def machine():
+    cpu = platform.processor()
+    info = Path("/proc/cpuinfo")
+    if platform.system() == "Darwin":
+        brand = subprocess.run(
+            ["/usr/sbin/sysctl", "-n", "machdep.cpu.brand_string"],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        cpu = brand.stdout.strip() or cpu
+    elif info.is_file():
+        for line in info.read_text(errors="replace").splitlines():
+            key, _, value = line.partition(":")
+            if key.strip() in ("model name", "Hardware", "CPU part"):
+                cpu = value.strip()
+                break
+    return {
+        "architecture": platform.machine(),
+        "processor": cpu,
+        "logical_cpus": os.cpu_count(),
+        "available_cpus": len(os.sched_getaffinity(0))
+        if hasattr(os, "sched_getaffinity")
+        else os.cpu_count(),
+        "python": platform.python_version(),
+        "implementation": platform.python_implementation(),
+        "clock_resolution_ns": time.get_clock_info("perf_counter").resolution * 1e9,
+    }
+
+
+def workloads(extended=False):
     mixed = "English Ελληνικά 日本語 👨🏽‍💻 print(123)   watch  ▁ X\n" * 1000
     code = (ROOT / "src/lib.rs").read_text()[:77000]
     data = (ROOT / "data/models.json").read_text()[:77000]
+    if extended:
+        for model in ENGINES | EXTENDED:
+            # Includes client dispatch, validation and the C call. No BPE work.
+            yield model, "empty-scalar", "", 500
+        passage = (ROOT / "docs/i18n/README.ko.md").read_text(encoding="utf-8")[:3500]
+        for model in EXTENDED:
+            yield (
+                model,
+                "query",
+                "How do I count tokens? 토큰 수를 계산하는 방법은?",
+                80,
+            )
+            yield model, "document", passage, 3
+        for model in ("gpt-4o", "qwen-max"):
+            yield (
+                model,
+                "common-words",
+                "the quick brown fox jumps over the lazy dog " * 1200,
+                3,
+            )
     for model in ("gpt-4o", "Qwen/Qwen3-8B", "qwen-max"):
         yield model, "short", "Summarize this document. 数字: ①②③", 300
         yield model, "mixed", mixed, 3
@@ -40,12 +112,17 @@ def summarize(pairs):
     changes = [
         100 * (statistics.median(b) / statistics.median(a) - 1) for a, b in pairs
     ]
+    # The advisory threshold is strictly above 3%. A floating ratio
+    # such as 103 / 100 - 1 can otherwise flag exactly 3%.
+    slower = sum(
+        statistics.median(b) * 100 > statistics.median(a) * 103 for a, b in pairs
+    )
     delta = statistics.median(changes)
     sides = [[x for group in side for x in group] for side in zip(*pairs)]
     return {
         "median_change_pct": round(delta, 2),
         "round_changes_pct": [round(x, 2) for x in changes],
-        "investigate": sum(x > 3 for x in changes) * 4 >= 3 * len(changes),
+        "investigate": slower * 4 >= 3 * len(changes),
         "median_ns": [int(statistics.median(xs)) for xs in sides],
         "p95_ns": [
             statistics.quantiles(xs, n=100, method="inclusive")[94] for xs in sides
@@ -55,6 +132,8 @@ def summarize(pairs):
 
 def measure(counters, label, text, loops, rounds, pool):
     def operation(c):
+        if label == "empty-scalar":
+            return c.text_tokens(text)
         if label == "fits":
             return c.fits(text, 3)
         if label == "concurrent":
@@ -66,6 +145,11 @@ def measure(counters, label, text, loops, rounds, pool):
     full = [c.text(text) for c in counters]
     require(full[0] == full[1], f"full count or fidelity changed on {label}: {full}")
     answers = [operation(c) for c in counters]
+    require(answers[0] == answers[1], f"operation changed on {label}: {answers}")
+    if label == "empty-scalar":
+        require(
+            answers[0] == full[0]["tokens"], "integer-only and metadata counts differ"
+        )
     if label == "concurrent":
         require(answers == [[full[0]["tokens"]] * 8] * 2, "concurrent count mismatch")
     if label == "fits":
@@ -79,8 +163,10 @@ def measure(counters, label, text, loops, rounds, pool):
                 c = counters[side]
                 start = time.perf_counter_ns()
                 for _ in range(loops):
-                    operation(c)
-                timings[side].append((time.perf_counter_ns() - start) // loops)
+                    value = operation(c)
+                elapsed = time.perf_counter_ns() - start
+                require(value == answers[side], f"unstable answer on {label}")
+                timings[side].append(elapsed // loops)
         pairs.append(timings)
     raw = text.encode()
     return {
@@ -95,22 +181,83 @@ def measure(counters, label, text, loops, rounds, pool):
     }
 
 
-def main():
-    from lexcount import Counter
+def startup(libs, cache, engines, reverse):
+    rows = {}
+    for model in engines:
+        columns = []
+        for lib in reversed(libs) if reverse else libs:
+            raw = subprocess.check_output(
+                [
+                    sys.executable,
+                    Path(__file__).with_name("process_startup.py"),
+                    lib,
+                    cache,
+                    model,
+                ]
+            )
+            columns.append(json.loads(raw))
+        if reverse:
+            columns.reverse()
+        require(
+            columns[0]["count"] == columns[1]["count"], f"first call changed on {model}"
+        )
+        rows[model] = columns
+    return rows
 
+
+def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("baseline", type=Path)
-    parser.add_argument("candidate", type=Path)
+    parser.add_argument("baseline", type=Path, nargs="?")
+    parser.add_argument("candidate", type=Path, nargs="?")
+    parser.add_argument(
+        "--extended",
+        action="store_true",
+        help="Include embedding and speech tokenizers, and overhead controls.",
+    )
+    parser.add_argument(
+        "--list-assets",
+        action="store_true",
+        help="Print IDs requiring provisioned artifacts and exit.",
+    )
+    parser.add_argument(
+        "--candidate-first",
+        action="store_true",
+        help="Reverse library loading order, keeping baseline as column zero.",
+    )
     parser.add_argument(
         "--cache", type=Path, default=ROOT / "target/verification/assets"
     )
     parser.add_argument("--output", type=Path, default=ROOT / "target/paired.json")
     parser.add_argument("--rounds", type=int, default=5)
+    parser.add_argument(
+        "--startup",
+        action="store_true",
+        help="Also record first use and peak process RSS in fresh interpreters on Linux or macOS.",
+    )
     args = parser.parse_args()
+    if args.startup and sys.platform not in ("linux", "darwin"):
+        parser.error("--startup requires Linux or macOS")
+    engines = ENGINES | EXTENDED if args.extended else ENGINES
+    models = {r["id"]: r for r in read(ROOT / "data/models.json")}
+    pins = read(ROOT / "data/artifacts.json")
+    if args.list_assets:
+        for name in engines:
+            if models[name].get("artifact"):
+                print(name)
+        return
+    if not args.baseline or not args.candidate:
+        parser.error("supply both release libraries")
+    from lexcount import Counter
+
     require(args.rounds >= 3, "use at least three rounds")
     libs = [args.baseline.resolve(), args.candidate.resolve()]
+    digests = list(map(sha, libs))
+    initial = (
+        startup(libs, args.cache, engines, args.candidate_first) if args.startup else {}
+    )
     rows = []
-    for model, label, text, loops in workloads():
+    for model, label, text, loops in workloads(args.extended):
+        record = models[model]
         with ExitStack() as stack:
             counters = [
                 stack.enter_context(
@@ -118,16 +265,21 @@ def main():
                         model,
                         library=str(lib),
                         cache=str(args.cache),
-                        exact_text=model in ("gpt-4o", "Qwen/Qwen3-8B"),
+                        exact_text=record["backend"]
+                        in ("artifact", "cl100k_base", "o200k_base"),
                     )
                 )
-                for lib in libs
+                for lib in (reversed(libs) if args.candidate_first else libs)
             ]
-            if model == "qwen-max":
-                require(
-                    counters[1].text("hello")["method"].startswith("tiktoken:"),
-                    "provision qwen-max first",
-                )
+            if args.candidate_first:
+                counters.reverse()
+            if repo := record.get("artifact"):
+                digest = pins[repo]["sha256"]
+                for counter in counters:
+                    require(
+                        counter.text("hello")["method"].endswith(":" + digest),
+                        f"expected the pinned artifact for {model}",
+                    )
             pool = (
                 stack.enter_context(ThreadPoolExecutor(4))
                 if label == "concurrent"
@@ -136,19 +288,35 @@ def main():
             row = measure(counters, label, text, loops, args.rounds, pool)
             print(
                 model,
+                engines[model],
                 label,
                 f"{row['median_change_pct']:+.2f}%",
                 "investigate" if row["investigate"] else "",
             )
-            rows.append({"model": model, **row})
+            rows.append(
+                {
+                    "model": model,
+                    "engine": engines[model],
+                    "task": record["task"],
+                    **row,
+                }
+            )
+    require(
+        digests == list(map(sha, libs)), "release library changed during benchmarking"
+    )
     write(
         args.output,
         {
             "host": platform.platform(),
+            "machine": machine(),
+            "candidate_loaded_first": args.candidate_first,
+            "extended": args.extended,
             "rayon_threads": os.environ.get("RAYON_NUM_THREADS", "default"),
-            "library_sha256": list(map(sha, libs)),
+            "library_sha256": digests,
             "rows": rows,
-            "scope": "baseline then candidate, warmed Python binding, per-operation batch averages in ns, concurrent runs 8 calls on 4 clients",
+            "startup": initial,
+            "scope": "columns [baseline, candidate], warmed ctypes calls, per-operation batch averages in ns, concurrent runs 8 calls on 4 clients",
+            "rounds": args.rounds,
         },
     )
 

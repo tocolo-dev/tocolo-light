@@ -54,6 +54,11 @@ def main():
             assert fast._lib._handle == slow._lib._handle
             for whole in ("한글 abc" * 10000, StringSubclass("hi")):
                 assert fast.truncate(whole, 2**64 - 1) is whole
+            # Recount uses the original C handle even when ordinary counts
+            # dispatch through the extension's separate, immutable reader.
+            doc = "한글 abc é 🛝\n" * 2048
+            for edit in (doc, doc + "!", doc[:700] + "👩🏽‍💻" + doc[702:], "", doc):
+                assert fast.recount(edit) == slow.recount(edit) == fast.text(edit)
             expected = slow.text_batch(rows)
             assert fast.text_batch(iter(rows)) == expected
             for s, n in zip(rows, expected):
@@ -63,6 +68,7 @@ def main():
                 assert fast.truncate(s, n // 2) == slow.truncate(s, n // 2)
             for client in (fast, slow):
                 rejected(UnicodeEncodeError, client.text_tokens, "\udfff")
+                rejected(UnicodeEncodeError, client.recount, "\udfff")
                 rejected(UnicodeEncodeError, client.text_batch, ["a", "\udfff"])
                 rejected(TypeError, client.text_tokens, b"a")
                 rejected(TypeError, client.text_batch, "abc")
@@ -71,6 +77,7 @@ def main():
                 rejected(ValueError, client.truncate, "abc", -1)
         for method, args in [
             (fast.text_tokens, ("x",)),
+            (fast.recount, ("x",)),
             (fast.fits, ("", 1)),
             (fast.truncate, ("abc", 0)),
             (fast.text_batch, ([],)),
@@ -114,6 +121,7 @@ def main():
             for _ in range(16):
                 try:
                     assert counter.text_tokens(text) == n
+                    assert counter.recount(text)["tokens"] == n
                     assert counter.text_batch([text]) == [n]
                     assert counter.text_with_special(text)["tokens"] == n
                 except ValueError as e:

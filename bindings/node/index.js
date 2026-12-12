@@ -1,6 +1,7 @@
 import { fileURLToPath } from 'node:url';
 import { types } from 'node:util';
 import koffi from 'koffi';
+import { bindNative } from './abi.js';
 
 const finalizer = new FinalizationRegistry(({ close, handle }) => close(handle));
 
@@ -10,60 +11,7 @@ function native(library = process.env.LEXCOUNT_LIBRARY) {
   const file = { win32: 'lexcount.dll', darwin: 'liblexcount.dylib' }[process.platform] ?? 'liblexcount.so';
   library = library || fileURLToPath(new URL('./native/' + file, import.meta.url));
   if (libraries.has(library)) return libraries.get(library);
-  const lib = koffi.load(library);
-  const abiVersion = lib.func('uint32_t lexcount_v2_abi_version(void)')();
-  if (abiVersion !== 2) {
-    throw new Error(`incompatible Lexcount native library ABI version ${abiVersion} (expected 2)`);
-  }
-  const api = {
-    open: lib.func('void *lexcount_v2_open(const char *id, const char *cache, uint8_t strict, _Out_ void **handle)'),
-    openArtifact: lib.func('void *lexcount_v2_open_artifact(const char *id, const uint8_t *data, size_t len, uint8_t strict, _Out_ void **handle)'),
-    openTokenizerBytes: lib.func('void *lexcount_v2_open_tokenizer_bytes(const char *name, const char *format, const char *pattern, const uint8_t *data, size_t len, _Out_ void **handle)'),
-    openTokenizerFile: lib.func('void *lexcount_v2_open_tokenizer_file(const char *name, const char *format, const char *pattern, const char *path, _Out_ void **handle)'),
-    counterInfo: lib.func('void *lexcount_v2_counter_info(const void *handle)'),
-    poolNew: lib.func('void *lexcount_v2_pool_new(const char *cache, _Out_ void **out)'),
-    poolOpen: lib.func('void *lexcount_v2_pool_open(const void *pool, const char *id, uint8_t strict, _Out_ void **out)'),
-    poolLen: lib.func('void *lexcount_v2_pool_len(const void *pool, _Out_ size_t *out)'),
-    poolPreload: lib.func('void *lexcount_v2_pool_preload(const void *pool, const char *models_json, uint8_t exact_text)'),
-    poolEvict: lib.func('void *lexcount_v2_pool_evict(const void *pool, const char *model, _Out_ uint8_t *out_evicted)'),
-    poolClear: lib.func('void *lexcount_v2_pool_clear(const void *pool)'),
-    poolCompare: lib.func('void *lexcount_v2_pool_compare(const void *pool, const char *options_json)'),
-    poolCompareText: lib.func('void *lexcount_v2_pool_compare_text(const void *pool, const uint8_t *utf8, size_t len, const char *options_json)'),
-    poolClose: lib.func('void lexcount_v2_pool_close(void *pool)'),
-    compare: lib.func('void *lexcount_v2_compare(const char *options_json)'),
-    compareText: lib.func('void *lexcount_v2_compare_text(const uint8_t *utf8, size_t len, const char *options_json)'),
-    streamNew: lib.func('void *lexcount_v2_stream_new(const void *handle, _Out_ void **out)'),
-    streamPush: lib.func('void *lexcount_v2_stream_push(void *stream, const uint8_t *utf8, size_t len, _Out_ uint64_t *out)'),
-    streamPushBytes: lib.func('void *lexcount_v2_stream_push_bytes(void *stream, const uint8_t *bytes, size_t len, _Out_ uint64_t *out)'),
-    streamFeed: lib.func('void *lexcount_v2_stream_feed(void *stream, const uint8_t *utf8, size_t len)'),
-    streamFeedBytes: lib.func('void *lexcount_v2_stream_feed_bytes(void *stream, const uint8_t *bytes, size_t len)'),
-    streamReset: lib.func('void *lexcount_v2_stream_reset(void *stream)'),
-    streamTokens: lib.func('void *lexcount_v2_stream_tokens(const void *stream, _Out_ uint64_t *out)'),
-    streamCounters: lib.func('void *lexcount_v2_stream_counters(const void *stream, _Out_ uint64_t *out_total_bytes, _Out_ uint64_t *out_chunk_count)'),
-    streamStats: lib.func('void *lexcount_v2_stream_stats(const void *stream)'),
-    streamCost: lib.func('void *lexcount_v2_stream_cost(const void *stream, const char *prices_json)'),
-    streamCostWithInput: lib.func('void *lexcount_v2_stream_cost_with_input(const void *stream, uint64_t input_tokens, const char *prices_json)'),
-    streamFinish: lib.func('void *lexcount_v2_stream_finish(void *stream)'),
-    streamClose: lib.func('void lexcount_v2_stream_close(void *stream)'),
-    count: lib.func('void *lexcount_v2_count(const void *handle, const char *request)'),
-    tokens: lib.func('void *lexcount_v2_text_tokens(const void *handle, const uint8_t *text, size_t size, _Out_ uint64_t *tokens)'),
-    batch: lib.func('void *lexcount_v2_text_batch(const void *handle, const uint8_t *text, size_t size, const size_t *ends, size_t n, uint64_t *out)'),
-    estimateSampled: lib.func('void *lexcount_v2_estimate_sampled(const void *handle, const uint8_t *text, size_t size, const char *options_json)'),
-    checkContextSampled: lib.func('void *lexcount_v2_check_context_sampled(const void *handle, const uint8_t *text, size_t size, uint64_t reserved_output, uint8_t provisional, const char *options_json)'),
-    fits: lib.func('void *lexcount_v2_fits(const void *handle, const uint8_t *utf8, size_t len, uint64_t budget, _Out_ uint8_t *out_fits)'),
-    truncateByteLen: lib.func('void *lexcount_v2_truncate_byte_len(const void *handle, const uint8_t *utf8, size_t len, uint64_t budget, _Out_ size_t *out_byte_len)'),
-    textTokensWithSpecial: lib.func('void *lexcount_v2_text_tokens_with_special(const void *handle, const uint8_t *utf8, size_t len, uint8_t special_mode, _Out_ uint64_t *out_tokens)'),
-    tokenSpans: lib.func('void *lexcount_v2_token_spans(const void *handle, const uint8_t *utf8, size_t len, _Out_ void **out_pairs, _Out_ size_t *out_count)'),
-    chunksEnds: lib.func('void *lexcount_v2_chunks_ends(const void *handle, const uint8_t *utf8, size_t len, uint64_t budget, _Out_ void **out_ends, _Out_ size_t *out_count)'),
-    chunkWithMeta: lib.func('void *lexcount_v2_chunk_with_meta(const void *handle, const uint8_t *utf8, size_t len, uint64_t max_tokens, uint64_t overlap_tokens, uint8_t boundary, _Out_ void **out_triples, _Out_ size_t *out_count)'),
-    freeU64Array: lib.func('void lexcount_v2_free_u64_array(void *ptr)'),
-    media: lib.func('void *lexcount_v2_media(const void *handle, const uint8_t *data, size_t size, const char *options)'),
-    models: lib.func('void *lexcount_v2_models(void)'),
-    info: lib.func('void *lexcount_v2_model_info(const char *id)'),
-    artifacts: lib.func('void *lexcount_v2_artifacts(void)'),
-    close: lib.func('void lexcount_v2_close(void *handle)'),
-    free: lib.func('void lexcount_v2_free(void *s)'),
-  };
+  const api = bindNative(koffi.load(library));
   libraries.set(library, api);
   return api;
 }
@@ -214,7 +162,7 @@ export function models({library} = {}) {
 export function modelInfo(id, {library} = {}) {
   assertCString(id, 'model');
   const api = native(library);
-  return read(api, api.info(id));
+  return read(api, api.modelInfo(id));
 }
 export function artifacts({library} = {}) {
   const api = native(library);
@@ -275,9 +223,13 @@ function nativeBytes(input) {
   return [bytes, viewByteLength.call(bytes)];
 }
 
-function encode(text) {
+function checkedText(text) {
   if (typeof text !== 'string' || !text.isWellFormed()) throw new TypeError('expected well-formed Unicode text');
-  return Buffer.from(text);
+  return text;
+}
+
+function encode(text) {
+  return Buffer.from(checkedText(text));
 }
 
 export class CounterPool {
@@ -530,22 +482,33 @@ export class Counter {
   }
   text(text, calibration) {
     if (calibration !== undefined && calibration !== null) return this.count({ op: 'text', text, calibration });
+    return { ...this.#profile, tokens: this.textTokens(text) };
+  }
+  textTokens(text) {
     const raw = encode(text);
-    const handle = this.#live();
     const out = [0];
-    const error = this.#api.tokens(handle, raw, raw.length, out);
+    const error = this.#api.textTokens(this.#live(), raw, raw.length, out);
     if (error) read(this.#api, error);
-    return {...this.#profile, tokens: safeNumber(out[0])};
+    return safeNumber(out[0]);
+  }
+  recount(text) {
+    const raw = encode(text);
+    return read(this.#api, this.#api.recount(this.#live(), raw, raw.length));
   }
   textBatch(texts) {
     this.#live();
     assertIterableNotString(texts, 'texts');
-    const buffers = Array.from(texts, encode);
-    const data = Buffer.concat(buffers);
+    // Snapshot user iterators before acquiring the handle. Pack the validated
+    // strings into a single UTF-8 buffer without per-row Buffer allocations.
+    const rows = Array.from(texts, checkedText);
     let size = 0;
-    const ends = buffers.map(b => (size += b.length));
+    const ends = rows.map(row => (size += Buffer.byteLength(row)));
+    const data = Buffer.allocUnsafe(size);
+    let offset = 0;
+    for (const row of rows) offset += data.write(row, offset);
+    if (offset !== size) throw new Error('incomplete UTF-8 batch');
     const counts = new BigUint64Array(ends.length);
-    const error = this.#api.batch(this.#live(), data, size, ends, ends.length, counts);
+    const error = this.#api.textBatch(this.#live(), data, size, ends, ends.length, counts);
     if (error) read(this.#api, error);
     return Array.from(counts, safeNumber);
   }

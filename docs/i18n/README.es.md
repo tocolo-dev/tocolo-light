@@ -49,6 +49,8 @@ with Counter("gpt-4o") as counter:
     print(profile["total"], profile["sections"])
 ```
 
+Al editar un texto largo, pasa cada versión completa a [`counter.recount(text)`](../application.md#edited-documents). Si el tokenizador puede separar las partes de forma segura, reutiliza los recuentos de los fragmentos sin cambios. [Versiones y métodos por lenguaje](../bindings.md)
+
 ## Cómo interpretar el resultado
 
 - `exact` — El recuento de texto coincide con el del tokenizador local seleccionado.

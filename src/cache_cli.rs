@@ -431,6 +431,8 @@ fn download_via_curl_bounded(
             .prefix(TEMP_PREFIX)
             .tempfile_in(directory)?;
         let mut cmd = Command::new("curl");
+        // Send credentials only through the scoped stdin configuration below.
+        cmd.env_remove("HF_TOKEN");
         // `--disable` MUST come first so `~/.curlrc` cannot inject `--insecure` or `--location-trusted`.
         // Streaming stdout directly into an already-open 0600 temp file avoids both `--output`
         // symlink TOCTOU races and chunked `--max-filesize` disk-fill bypasses.

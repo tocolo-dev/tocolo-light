@@ -474,7 +474,14 @@ impl CoreBPE {
         })
     }
 
-    #[cfg(feature = "bundled-openai")]
+    #[cfg(any(
+        feature = "bundled-openai",
+        all(
+            target_arch = "wasm32",
+            feature = "wasm-slim",
+            not(feature = "bundled-openai")
+        )
+    ))]
     fn from_zstd_bin(
         compressed: &[u8],
         specials: &[(&str, Rank)],
@@ -1246,12 +1253,88 @@ fn collect_special_literals(specials: &std::collections::HashMap<String, Rank>) 
     specials.keys().filter(|k| !k.is_empty()).cloned().collect()
 }
 
+#[cfg(any(
+    feature = "bundled-openai",
+    all(
+        target_arch = "wasm32",
+        feature = "wasm-slim",
+        not(feature = "bundled-openai")
+    )
+))]
+const O200K_SPECIALS: &[(&str, Rank)] = &[("<|endoftext|>", 199_999), ("<|endofprompt|>", 200_018)];
+
+#[cfg(any(
+    feature = "bundled-openai",
+    all(
+        target_arch = "wasm32",
+        feature = "wasm-slim",
+        not(feature = "bundled-openai")
+    )
+))]
+const CL100K_SPECIALS: &[(&str, Rank)] = &[
+    ("<|endoftext|>", 100_257),
+    ("<|fim_prefix|>", 100_258),
+    ("<|fim_middle|>", 100_259),
+    ("<|fim_suffix|>", 100_260),
+    ("<|endofprompt|>", 100_276),
+];
+
+#[cfg(all(
+    target_arch = "wasm32",
+    feature = "wasm-slim",
+    not(feature = "bundled-openai")
+))]
+static O200K_PACK: OnceLock<CoreBPE> = OnceLock::new();
+#[cfg(all(
+    target_arch = "wasm32",
+    feature = "wasm-slim",
+    not(feature = "bundled-openai")
+))]
+static CL100K_PACK: OnceLock<CoreBPE> = OnceLock::new();
+
+/// Only the byte-identical copies of our two shipped tables may reach the
+/// bundled-data decoder. Never decode arbitrary caller-supplied compressed input.
+#[cfg(all(
+    target_arch = "wasm32",
+    feature = "wasm-slim",
+    not(feature = "bundled-openai")
+))]
+pub(crate) fn install_table(name: &str, bytes: &[u8]) -> Result<(), Error> {
+    let (slot, len, digest, specials, pattern) = match name {
+        "o200k_base" => (
+            &O200K_PACK,
+            892834,
+            "54ebb3145f4a1ac13dff55719d3c3315e86d771f61dfcdae16c6ac77fc82fb96",
+            O200K_SPECIALS,
+            O200K_BASE_PAT_STR,
+        ),
+        "cl100k_base" => (
+            &CL100K_PACK,
+            417966,
+            "232f550077c48ee95367f67edda3682a2448f9dc18594476c586af0d77d78531",
+            CL100K_SPECIALS,
+            CL100K_BASE_PAT_STR,
+        ),
+        _ => return Err(Error::Invalid("unknown OpenAI table".into())),
+    };
+    if bytes.len() != len || crate::sha256_hex(bytes) != digest {
+        return Err(Error::Artifact(
+            "OpenAI table length or SHA-256 mismatch".into(),
+        ));
+    }
+    if slot.get().is_none() {
+        let table = CoreBPE::from_zstd_bin(bytes, specials, pattern)?;
+        let _ = slot.set(table);
+    }
+    Ok(())
+}
+
 #[cfg(feature = "bundled-openai")]
 pub(crate) fn o200k_base_singleton() -> Result<&'static CoreBPE, Error> {
     static O200K: LazyLock<CoreBPE> = LazyLock::new(|| {
         CoreBPE::from_zstd_bin(
             include_bytes!("bpe_data/o200k_base.bin.zst"),
-            &[("<|endoftext|>", 199_999), ("<|endofprompt|>", 200_018)],
+            O200K_SPECIALS,
             O200K_BASE_PAT_STR,
         )
         .expect("valid bundled o200k_base")
@@ -1261,6 +1344,14 @@ pub(crate) fn o200k_base_singleton() -> Result<&'static CoreBPE, Error> {
 
 #[cfg(not(feature = "bundled-openai"))]
 pub(crate) fn o200k_base_singleton() -> Result<&'static CoreBPE, Error> {
+    #[cfg(all(
+        target_arch = "wasm32",
+        feature = "wasm-slim",
+        not(feature = "bundled-openai")
+    ))]
+    if let Some(table) = O200K_PACK.get() {
+        return Ok(table);
+    }
     Err(Error::Unsupported(
         "bundled o200k_base is disabled; enable the `bundled-openai` feature or load via Counter::from_tokenizer_bytes".into(),
     ))
@@ -1271,13 +1362,7 @@ pub(crate) fn cl100k_base_singleton() -> Result<&'static CoreBPE, Error> {
     static CL100K: LazyLock<CoreBPE> = LazyLock::new(|| {
         CoreBPE::from_zstd_bin(
             include_bytes!("bpe_data/cl100k_base.bin.zst"),
-            &[
-                ("<|endoftext|>", 100_257),
-                ("<|fim_prefix|>", 100_258),
-                ("<|fim_middle|>", 100_259),
-                ("<|fim_suffix|>", 100_260),
-                ("<|endofprompt|>", 100_276),
-            ],
+            CL100K_SPECIALS,
             CL100K_BASE_PAT_STR,
         )
         .expect("valid bundled cl100k_base")
@@ -1287,6 +1372,14 @@ pub(crate) fn cl100k_base_singleton() -> Result<&'static CoreBPE, Error> {
 
 #[cfg(not(feature = "bundled-openai"))]
 pub(crate) fn cl100k_base_singleton() -> Result<&'static CoreBPE, Error> {
+    #[cfg(all(
+        target_arch = "wasm32",
+        feature = "wasm-slim",
+        not(feature = "bundled-openai")
+    ))]
+    if let Some(table) = CL100K_PACK.get() {
+        return Ok(table);
+    }
     Err(Error::Unsupported(
         "bundled cl100k_base is disabled; enable the `bundled-openai` feature or load via Counter::from_tokenizer_bytes".into(),
     ))

@@ -49,6 +49,8 @@ with Counter("gpt-4o") as counter:
     print(profile["total"], profile["sections"])
 ```
 
+긴 프롬프트를 수정할 때는 편집한 전체 텍스트를 [`counter.recount(text)`](../application.md#edited-documents)에 전달하세요. 토크나이저가 안전하게 나눌 수 있는 구간 중 바뀌지 않은 부분은 이전 계산 결과를 재사용합니다. [언어별 지원 버전과 사용법](../bindings.md)
+
 ## 결과 해석
 
 - `exact` — 선택한 로컬 토크나이저와 일치하는 텍스트 토큰 수입니다.

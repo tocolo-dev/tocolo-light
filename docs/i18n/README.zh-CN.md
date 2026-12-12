@@ -49,6 +49,8 @@ with Counter("gpt-4o") as counter:
     print(profile["total"], profile["sections"])
 ```
 
+编辑长提示词时，每次都将修改后的完整文本传给 [`counter.recount(text)`](../application.md#edited-documents)。如果分词器能安全地划分文本，就会复用未修改部分的计数。[各语言支持的版本和方法](../bindings.md)
+
 ## 如何解读结果
 
 - `exact` — 文本计数与所选的本地分词器一致。

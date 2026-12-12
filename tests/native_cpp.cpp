@@ -16,6 +16,9 @@ int main() {
     assert(c.text_tokens("hello world") == 2);
     assert(c.text_tokens("") == 0);
 
+    for (const auto& doc : std::vector<std::string>{"hi", std::string("hi\0", 3) + "😀", "hi", ""}) {
+        assert(c.recount_json(doc) == c.text_json(doc));
+    }
     auto batch = c.text_batch({"", "hello world", "こんにちは"});
     assert(batch.size() == 3);
     assert(batch[0] == 0);

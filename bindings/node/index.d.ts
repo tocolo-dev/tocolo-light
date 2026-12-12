@@ -298,6 +298,11 @@ export class Counter {
   count(request: {op:'check_context';input_tokens:number;reserved_output?:number;limits?:Limits | null}): ContextCheck;
   count(request: {op:'plan_batch';tokens:number[];planner:Planner;order?:Order}): Batch[];
   constructor(model: string, options?: {library?: string; cache?: string | null; exactText?: boolean});
+  /** Return the raw token count without constructing a metadata object. */
+  textTokens(text: string): number;
+  /** Reuse work across edits. Pass an empty string to clear the bounded document cache. */
+  recount(text: string): Count;
+  count(request: {op:'recount';text:string}): Count;
   text(text: string, calibration?: Calibration | null): Count;
   userMessage(text: string, calibration?: Calibration | null): Count;
   speechRequest(text: string, voice: string): Count;

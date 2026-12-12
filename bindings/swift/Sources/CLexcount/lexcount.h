@@ -34,6 +34,11 @@ char *lexcount_v2_count(const LexcountCounter *counter, const char *request);
 /* utf8 is a borrowed buffer of len bytes, valid until this call returns. */
 char *lexcount_v2_text(const LexcountCounter *counter, const uint8_t *utf8, size_t len);
 
+/* Same JSON result and borrowed input as lexcount_v2_text. Opts this handle
+   into keeping one previous document (up to 4 MiB) for incremental recounting.
+   Pass empty input to discard it. Ordinary text calls never use this cache. */
+char *lexcount_v2_recount(const LexcountCounter *counter, const uint8_t *utf8, size_t len);
+
 /* Borrowed buffers are valid for the duration of the call. On success these
    return NULL and write counts directly. Errors are owned lexcount_v2_free JSON strings.
    ends has n cumulative byte offsets ending at len, out has room for n uint64s.

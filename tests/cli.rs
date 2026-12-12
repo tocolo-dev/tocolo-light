@@ -867,6 +867,14 @@ fn text_batch_and_embedding_ids_support_raw_input() {
     assert!(tb_raw.status.success());
     assert_eq!(String::from_utf8(tb_raw.stdout).unwrap(), "1\n2\n");
 
+    let revised = cmd()
+        .args(["--raw", "text-batch", "gpt-4o", "--recount", "--file"])
+        .arg(&batch_txt)
+        .output()
+        .unwrap();
+    assert!(revised.status.success());
+    assert_eq!(revised.stdout, b"1\n2\n");
+
     let emb_ids = dir.path().join("emb_ids.jsonl");
     std::fs::write(
         &emb_ids,

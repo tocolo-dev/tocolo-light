@@ -281,6 +281,9 @@ enum Command {
     /// Count a JSON array of strings on stdin or --file.
     TextBatch {
         model: String,
+        /// Treat the array as successive revisions of one raw document.
+        #[arg(long)]
+        recount: bool,
         #[arg(long)]
         file: Option<PathBuf>,
     },
@@ -890,10 +893,21 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
             serde_json::to_value(rows)?
         }
-        Command::TextBatch { model, file } => {
+        Command::TextBatch {
+            model,
+            file,
+            recount,
+        } => {
             let counter = prepare(&model)?;
             let values: Vec<String> = read_json_input(file)?;
-            let counts = counter.text_batch(&values)?;
+            let counts = if recount {
+                values
+                    .iter()
+                    .map(|s| counter.recount(s).map(|c| c.tokens))
+                    .collect::<Result<Vec<_>, _>>()?
+            } else {
+                counter.text_batch(&values)?
+            };
             if cli.raw {
                 for count in &counts {
                     println!("{count}");

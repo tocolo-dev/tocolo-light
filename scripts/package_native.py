@@ -98,7 +98,7 @@ def licenses(metadata):
     return "\n\n".join(parts).encode("utf-8")
 
 
-def wheel(native, notices, *, accelerated=False):
+def wheel(native, notices, *, accelerated, directory):
     pyproject = tomllib.loads(
         (ROOT / "bindings/python/pyproject.toml").read_text(encoding="utf-8")
     )
@@ -174,7 +174,6 @@ def wheel(native, notices, *, accelerated=False):
         writer.writerow((name, "sha256=" + digest, len(data)))
     writer.writerow((f"{dist_info}/RECORD", "", ""))
     files[f"{dist_info}/RECORD"] = record.getvalue().encode()
-    directory = DIST / "accelerated" if accelerated else DIST
     directory.mkdir(exist_ok=True)
     path = directory / f"{stem}-{suffix}.whl"
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
@@ -185,6 +184,15 @@ def wheel(native, notices, *, accelerated=False):
             mode = 0o755 if name == f"lexcount/{library}" else 0o644
             info.external_attr = (stat.S_IFREG | mode) << 16
             archive.writestr(info, data)
+    # Upgrading a checkout or switching interpreters can change the default
+    # tag. Keep the superseded wheel out of dist/*.whl and preserve its bytes.
+    if directory == DIST:
+        other = "py3-none" if accelerated else "cp310-abi3"
+        stale = directory / f"{stem}-{other}-{tag}.whl"
+        if stale.is_file():
+            history = ROOT / "target/superseded"
+            history.mkdir(parents=True, exist_ok=True)
+            stale.replace(history / stale.name)
     print(path)
 
 
@@ -192,7 +200,7 @@ def node(native, notices):
     with tempfile.TemporaryDirectory() as tmp:
         stage = Path(tmp)
         src = ROOT / "bindings/node"
-        for f in ("index.js", "index.d.ts", "cache.js", "cache.d.ts"):
+        for f in ("index.js", "index.d.ts", "abi.js", "cache.js", "cache.d.ts"):
             shutil.copy(src / f, stage / f)
         package = json.loads((src / "package.json").read_text(encoding="utf-8"))
         if package["version"] != VERSION:
@@ -222,7 +230,7 @@ def node(native, notices):
             raise RuntimeError("npm is required to pack lexcount-native but was not found in PATH")
         name = json.loads(
             subprocess.check_output(
-                [npm, "pack", "--json", "--pack-destination", str(DIST)], cwd=stage
+                [npm, "pack", "--ignore-scripts", "--json", "--pack-destination", str(DIST)], cwd=stage
             ).decode("utf-8")
         )[0]["filename"]
         path = DIST / f"lexcount-native-{VERSION}-{host}-{arch}.tgz"
@@ -230,28 +238,22 @@ def node(native, notices):
         print(path)
 
 
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--only", choices=["wheel", "node", "both", "library", "accelerator"], default="both")
-    parser.add_argument(
-        "--prebuilt-lib",
-        type=Path,
-        default=None,
-        help="Optional prebuilt native shared library (skips cargo build; useful for manylinux Node packaging)",
+def supports_accelerator():
+    # Standard CPython's limited API is incompatible with free-threaded
+    # interpreters. Windows still uses the independent, tested C library.
+    return (
+        sys.platform in ("darwin", "linux")
+        and sys.implementation.name == "cpython"
+        and not sysconfig.get_config_var("Py_GIL_DISABLED")
     )
-    options = parser.parse_args()
-    accelerated = options.only == "accelerator"
+
+
+def build(only, prebuilt=None, *, accelerated=False, directory=DIST):
     build_env = os.environ.copy()
     build_args = ["--features", "ffi,parallel"]
     library = LIB
     link_args = []
     if accelerated:
-        if options.prebuilt_lib is not None:
-            parser.error("--only accelerator requires building the Python extension")
-        if sys.platform not in ("darwin", "linux") or sys.implementation.name != "cpython":
-            parser.error("the optional accelerator currently targets CPython on macOS or Linux")
-        if sysconfig.get_config_var("Py_GIL_DISABLED"):
-            parser.error("use the regular wheel on free-threaded Python")
         build_env.update(
             PYO3_PYTHON=sys.executable,
             PYO3_BUILD_EXTENSION_MODULE="1",
@@ -265,7 +267,7 @@ if __name__ == "__main__":
         build_env["MACOSX_DEPLOYMENT_TARGET"] = (
             "11.0" if platform.machine() == "arm64" else "10.15"
         )
-    if options.prebuilt_lib is None:
+    if prebuilt is None:
         subprocess.run(
             [
                 "cargo",
@@ -302,8 +304,8 @@ if __name__ == "__main__":
         )
     )
     native = (
-        options.prebuilt_lib.resolve()
-        if options.prebuilt_lib is not None
+        prebuilt.resolve()
+        if prebuilt is not None
         else Path(metadata["target_directory"]) / "release" / library
     )
     DIST.mkdir(exist_ok=True)
@@ -318,7 +320,7 @@ if __name__ == "__main__":
                 ["install_name_tool", "-id", "@rpath/" + packaged.name, packaged], check=True
             )
             subprocess.run(["codesign", "--force", "--sign", "-", packaged], check=True)
-        if options.only == "library":
+        if only == "library":
             directory = DIST / "native"
             directory.mkdir(exist_ok=True)
             shutil.copy2(packaged, directory / LIB)
@@ -328,7 +330,39 @@ if __name__ == "__main__":
             if sys.platform == "win32" and native.with_suffix(".dll.lib").is_file():
                 shutil.copy2(native.with_suffix(".dll.lib"), directory / "lexcount.dll.lib")
             print(directory / LIB)
-        if options.only in ("wheel", "both", "accelerator"):
-            wheel(packaged, notices, accelerated=accelerated)
-        if options.only in ("node", "both"):
+        if only in ("wheel", "both"):
+            wheel(packaged, notices, accelerated=accelerated, directory=directory)
+        if only in ("node", "both"):
             node(packaged, notices)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--only", choices=["wheel", "node", "both", "library", "accelerator", "ctypes"], default="both",
+        help="wheel selects PyO3 when supported. both also builds Node and a ctypes wheel. "
+             "ctypes and accelerator force a variant in a separate subdirectory.",
+    )
+    parser.add_argument(
+        "--prebuilt-lib", type=Path,
+        help="Package an existing C library. Python wheels built from it always use ctypes.",
+    )
+    opts = parser.parse_args()
+    preferred = supports_accelerator() and opts.prebuilt_lib is None
+    if opts.only == "accelerator":
+        if not preferred:
+            parser.error("accelerator requires a standard CPython build on macOS or Linux without --prebuilt-lib")
+        build("wheel", accelerated=True, directory=DIST / "accelerated")
+    elif opts.only == "ctypes":
+        build("wheel", opts.prebuilt_lib, directory=DIST / "ctypes")
+    elif preferred and opts.only in ("wheel", "both"):
+        if opts.only == "both":
+            # Only the standalone image can also serve non-Python clients.
+            build("both", directory=DIST / "ctypes")
+        build("wheel", accelerated=True)
+    else:
+        build(opts.only, opts.prebuilt_lib)
+
+
+if __name__ == "__main__":
+    main()

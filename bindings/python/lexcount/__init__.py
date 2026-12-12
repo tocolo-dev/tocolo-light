@@ -713,6 +713,17 @@ class Counter(_Handle):
                 _read(self._lib, error)
         return tokens.value
 
+    def recount(self, text):
+        """Count a revised document, retaining one eligible input up to 4 MiB.
+
+        Send the complete current text. Pass an empty string to discard it.
+        """
+        if not hasattr(self._lib, "lexcount_v2_recount"):
+            return self.text(text)
+        data = _utf8_bytes(text)
+        with self._lease as handle:
+            return _read(self._lib, self._lib.lexcount_v2_recount(handle, data, len(data)))
+
     def text(self, text, calibration=None):
         if calibration is not None:
             return self.count({"op": "text", "text": text, "calibration": calibration})

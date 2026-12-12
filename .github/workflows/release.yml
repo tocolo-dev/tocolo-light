@@ -14,7 +14,7 @@ on:
 permissions:
   contents: read
 
-# Crate regeneration in the publisher must use the same Cargo as the build.
+# Crate regeneration during verification must use the same Cargo as the build.
 env:
   RELEASE_RUST: '1.100.1'
 
@@ -57,7 +57,12 @@ jobs:
       - name: Test Java, Kotlin and C# against the wheel library
         run: python scripts/verification/managed_install.py dist/*.whl
       - name: Verify native installs and record checksums
-        run: python scripts/verification/native_install.py --out dist dist/*.whl dist/*.tgz
+        run: |
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            mv dist/ctypes/*.whl dist/
+            rmdir dist/ctypes
+          fi
+          python scripts/verification/native_install.py --out dist dist/*.whl dist/*.tgz
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: release-${{ matrix.label }}
@@ -77,7 +82,10 @@ jobs:
         shell: bash
         run: |
           /opt/python/cp313-cp313/bin/python scripts/package_native.py --only wheel
-          auditwheel repair --plat manylinux_2_28_x86_64 --wheel-dir wheelhouse dist/*.whl
+          /opt/python/cp313-cp313/bin/python scripts/package_native.py --only ctypes
+          for wheel in dist/*.whl dist/ctypes/*.whl; do
+            auditwheel repair --only-plat --plat manylinux_2_28_x86_64 --wheel-dir wheelhouse "$wheel"
+          done
           /opt/python/cp313-cp313/bin/python scripts/verification/native_install.py --out wheelhouse wheelhouse/*.whl
           mkdir -p linux-so
           cp target/release/liblexcount.so linux-so/liblexcount.so
@@ -165,17 +173,101 @@ jobs:
           name: release-linux-npm-wasm
           path: release-stage/*
 
-  publish:
+  verify:
     # Note: For Go v2 module consumers (`github.com/lexcount/lexcount/bindings/go/v2`),
     # also push the nested submodule tag `bindings/go/vX.Y.Z` alongside `vX.Y.Z`.
     needs: [build-native, build-linux, build-linux-node-and-wasm]
     runs-on: ubuntu-latest
+    outputs:
+      manifest: ${{ steps.checked.outputs.manifest }}
+    env:
+      # Job output is independent of the downloaded files and their sidecars.
+      LEXCOUNT_PORTABLE_RECEIPT: ${{ needs.build-linux-node-and-wasm.outputs.portable }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: ${{ env.RELEASE_RUST }}
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.13'
+      - name: Require a version tag for registry publication
+        if: inputs.publish == true && !startsWith(github.ref, 'refs/tags/v')
+        run: |
+          echo "Registry publication is only permitted from refs/tags/v* (got ${GITHUB_REF})" >&2
+          exit 1
+      - name: Verify package versions and release identity
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            python3 scripts/verification/release_identity.py --tag "$GITHUB_REF_NAME"
+          else
+            python3 scripts/verification/release_identity.py --candidate
+          fi
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: release-*
+          path: ${{ runner.temp }}/release-assets
+          merge-multiple: true
+      - name: Match all eight native archives to clean-install receipts
+        run: python3 scripts/verification/native_install.py --verify "${{ runner.temp }}/release-assets"
+      - name: Check the tested crate and WASM bytes, including a clean Cargo rebuild
+        id: checked
+        run: |
+          assets="$RUNNER_TEMP/release-assets"
+          python3 scripts/verification/release_archives.py --verify "$assets"
+          cargo package --locked
+          python3 scripts/verification/release_archives.py --verify "$assets" --rebuilt target/package
+          printf '%s\n' "$LEXCOUNT_PORTABLE_RECEIPT" > "$assets/portable.json"
+          rm -f "$assets/liblexcount.so"
+          (cd "$assets" && sha256sum -- * > SHA256SUMS)
+          echo "manifest=$(sha256sum "$assets/SHA256SUMS" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: verified-release
+          path: ${{ runner.temp }}/release-assets/*
+          if-no-files-found: error
+          overwrite: true
+
+  draft:
+    needs: verify
+    if: startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || inputs.publish == true)
+    runs-on: ubuntu-latest
     permissions:
       contents: write
+    environment: release
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: verified-release
+          path: ${{ runner.temp }}/release-assets
+      - name: Check every file against the read-only verification job
+        working-directory: ${{ runner.temp }}/release-assets
+        env:
+          MANIFEST: ${{ needs.verify.outputs.manifest }}
+        run: |
+          mv SHA256SUMS "$RUNNER_TEMP/expected-checksums"
+          sha256sum -- * > SHA256SUMS
+          cmp "$RUNNER_TEMP/expected-checksums" SHA256SUMS
+          echo "$MANIFEST  SHA256SUMS" | sha256sum --check --strict -
+      - name: Create draft GitHub Release (tags only)
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
+        with:
+          draft: true
+          generate_release_notes: true
+          files: ${{ runner.temp }}/release-assets/*
+
+  publish:
+    needs: [verify, draft, build-linux-node-and-wasm]
+    if: startsWith(github.ref, 'refs/tags/v') && inputs.publish == true && vars.ENABLE_REGISTRY_PUBLISH == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
       id-token: write
     environment: release
     env:
-      # Job output is independent of the downloaded files and their sidecars.
       LEXCOUNT_PORTABLE_RECEIPT: ${{ needs.build-linux-node-and-wasm.outputs.portable }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -192,49 +284,24 @@ jobs:
         with:
           node-version: '22'
           registry-url: 'https://registry.npmjs.org'
-      - name: Require a version tag for registry publication
-        if: inputs.publish == true && !startsWith(github.ref, 'refs/tags/v')
-        run: |
-          echo "Registry publication is only permitted from refs/tags/v* (got ${GITHUB_REF})" >&2
-          exit 1
-      - name: Verify package versions and release identity
-        run: |
-          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
-            python3 scripts/verification/release_identity.py --tag "$GITHUB_REF_NAME"
-          else
-            python3 scripts/verification/release_identity.py --candidate
-          fi
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
+          name: verified-release
           path: ${{ runner.temp }}/release-assets
-          merge-multiple: true
-      - name: Match all six native archives to clean-install receipts
-        run: python3 scripts/verification/native_install.py --verify "${{ runner.temp }}/release-assets"
-      - name: Check the tested crate and WASM bytes, including a clean Cargo rebuild
+      - name: Check every file against the read-only verification job
+        working-directory: ${{ runner.temp }}/release-assets
+        env:
+          MANIFEST: ${{ needs.verify.outputs.manifest }}
         run: |
-          assets="$RUNNER_TEMP/release-assets"
-          python3 scripts/verification/release_archives.py --verify "$assets"
-          cargo package --locked
-          python3 scripts/verification/release_archives.py --verify "$assets" --rebuilt target/package
-          printf '%s\n' "$LEXCOUNT_PORTABLE_RECEIPT" > "$assets/portable.json"
-          rm -f "$assets/liblexcount.so"
-          (cd "$assets" && sha256sum -- * > SHA256SUMS)
-      - name: List built release artifacts
-        run: ls -lh "${{ runner.temp }}/release-assets"
-      - name: Create draft GitHub Release (tags only)
-        if: startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || inputs.publish == true)
-        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
-        with:
-          draft: true
-          generate_release_notes: true
-          files: ${{ runner.temp }}/release-assets/*
+          mv SHA256SUMS "$RUNNER_TEMP/expected-checksums"
+          sha256sum -- * > SHA256SUMS
+          cmp "$RUNNER_TEMP/expected-checksums" SHA256SUMS
+          echo "$MANIFEST  SHA256SUMS" | sha256sum --check --strict -
       - name: Install twine in isolated venv (no registry secrets in env)
-        if: startsWith(github.ref, 'refs/tags/v') && inputs.publish == true && vars.ENABLE_REGISTRY_PUBLISH == 'true'
         run: |
           python3 -m venv "${{ runner.temp }}/twine-venv"
-          "${{ runner.temp }}/twine-venv/bin/pip" install "twine==6.2.0"
+          "${{ runner.temp }}/twine-venv/bin/pip" install --only-binary=:all: "twine==6.2.0"
       - name: Publish to PyPI (explicit opt-in only)
-        if: startsWith(github.ref, 'refs/tags/v') && inputs.publish == true && vars.ENABLE_REGISTRY_PUBLISH == 'true'
         env:
           TWINE_USERNAME: __token__
           TWINE_PASSWORD: ${{ secrets.PYPI_API_TOKEN }}
@@ -249,7 +316,6 @@ jobs:
           "${{ runner.temp }}/twine-venv/bin/twine" check "${wheels[@]}"
           "${{ runner.temp }}/twine-venv/bin/twine" upload "${wheels[@]}"
       - name: Publish to crates.io (explicit opt-in only)
-        if: startsWith(github.ref, 'refs/tags/v') && inputs.publish == true && vars.ENABLE_REGISTRY_PUBLISH == 'true'
         env:
           # Cargo repackages at publish time. Only release a token for the tested checksum.
           CARGO_REGISTRY_CREDENTIAL_PROVIDER: ${{ github.workspace }}/scripts/verification/release_archives.py
@@ -258,7 +324,6 @@ jobs:
       - name: Publish WASM packages to npm (explicit opt-in only)
         # Per-platform lexcount-native-*-{os}-{arch}.tgz tarballs share one package name and are attached to the GitHub Release.
         # Only uniquely named lexcount-wasm and lexcount-wasm-slim tarballs are published to npm.
-        if: startsWith(github.ref, 'refs/tags/v') && inputs.publish == true && vars.ENABLE_REGISTRY_PUBLISH == 'true'
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |

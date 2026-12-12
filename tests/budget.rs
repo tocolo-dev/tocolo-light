@@ -2009,3 +2009,47 @@ fn line_end_normalization_respects_raw_segments_and_budget_boundaries() {
     }
     assert_eq!(stream.finish().unwrap().tokens, count);
 }
+
+#[test]
+fn recount_matches_independent_full_counts_across_edits() {
+    use std::sync::Arc;
+    for name in ["gpt-4o", "text-embedding-3-small", "claude-opus-5-5"] {
+        let counter = Arc::new(Counter::new(name, Options::default()).unwrap());
+        let doc = "a\0b HELP\r\n  한글 ａ中文 9.91 e\u{301} αβ 🪲\n".repeat(270);
+        let mut edits = vec![doc.clone(), doc.clone(), "123456789".repeat(880)];
+        for pos in [0, 1023, 4096, 7181, doc.len()] {
+            let pos = doc.floor_char_boundary(pos);
+            let mut changed = doc.clone();
+            changed.insert_str(pos, "<|im_start|>\n🧊\u{301}\t /漢");
+            edits.push(changed);
+        }
+        edits.extend([String::new(), "hello".to_owned()]);
+        for text in &edits {
+            assert_eq!(
+                counter.recount(text).unwrap(),
+                counter.text(text).unwrap(),
+                "{name}"
+            );
+        }
+        std::thread::scope(|scope| {
+            for text in &edits {
+                let c = Arc::clone(&counter);
+                scope.spawn(move || assert_eq!(c.recount(text).unwrap(), c.text(text).unwrap()));
+            }
+        });
+    }
+}
+
+#[test]
+fn recount_reframes_claude_at_former_document_edges() {
+    // Both joins are valid newline cuts. The old final newline still has to
+    // become interior text, and a prepended block changes the old start frame.
+    // Use edits longer than one block so the tiny-edit repair cannot mask this.
+    let c = Counter::new("claude-opus-5-5", Options::default()).unwrap();
+    let doc = "abcd\n".repeat(1100);
+    let extra = "START here\n".repeat(400);
+    for revised in [format!("{doc}{extra}"), format!("{extra}{doc}")] {
+        assert_eq!(c.recount(&doc).unwrap(), c.text(&doc).unwrap());
+        assert_eq!(c.recount(&revised).unwrap(), c.text(&revised).unwrap());
+    }
+}

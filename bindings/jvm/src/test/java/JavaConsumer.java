@@ -40,6 +40,7 @@ public final class JavaConsumer {
         var batch = c.textBatch(rows);
         check(batch.length == rows.size() && batch[0] == 2, "bad batch");
         for (int i = 0; i < batch.length; i++) {
+            check(c.recountJson(rows.get(i)).equals(c.textJson(rows.get(i))), "edit vs scalar");
             check(c.tokens(rows.get(i)) == batch[i], "batch vs scalar");
             check(c.tokensUtf8(rows.get(i).getBytes(UTF_8)) == batch[i], "UTF-8 mismatch");
         }
@@ -52,6 +53,10 @@ public final class JavaConsumer {
         rejects(LexcountException.class, () -> c.textBatchUtf8(data, new long[]{1, 9}));
         rejects(LexcountException.class, () -> c.textBatchUtf8(data, new long[]{-1, 9}));
         rejects(LexcountException.class, () -> c.tokensUtf8(new byte[]{(byte) 0x80}));
+        for (String bad : List.of("\udc00", "a\ud800x", "\udc00\ud800", "🧪\ud800", "\ud800\ud800")) {
+            rejects(IllegalArgumentException.class, () -> c.recountJson(bad));
+        }
+        check(c.tokens("🧪👋") == c.tokensUtf8("🧪👋".getBytes(UTF_8)), "adjacent pairs");
         rejects(IllegalArgumentException.class, () -> c.tokens("\ud800"));
         rejects(IllegalArgumentException.class, () -> c.textBatch(List.of("a", "\udfff")));
         rejects(IllegalArgumentException.class, () -> c.countJson("{}\0"));

@@ -10,6 +10,7 @@ import tarfile
 import tempfile
 from pathlib import Path
 
+from stage_site import stage
 from release_identity import archive_for, version
 from common import ROOT, expect, outcome, require, sha
 
@@ -102,36 +103,47 @@ try {
 </script>"""
             )
             expect(render(directory, page), "unavailable" if slim else "available")
-            if not slim:
-                # Use the same package the isolated counter test just exercised.
+            if slim:
+                # Exercise the same split assets and browser loader as GitHub Pages.
+                deploy = directory / "published"
+                stage(ROOT / "site", deploy, pkg=directory)
+                page = deploy / "index.html"
+            else:
+                deploy = directory
                 pkg = directory / "pkg"
                 pkg.mkdir()
                 for name in ("lexcount.js", "lexcount_bg.wasm"):
                     (directory / name).rename(pkg / name)
-                for name in ("app.js", "theme.js", "styles.css", "data.json"):
+                for name in (
+                    "app.js",
+                    "theme.js",
+                    "styles.css",
+                    "data.json",
+                    "index.html",
+                ):
                     shutil.copy(ROOT / "site" / name, directory)
-                shutil.copy(ROOT / "tests/playground.mjs", directory)
-                template = (ROOT / "site/index.html").read_text()
-                page.write_text(
-                    template.replace(
-                        "</body>",
-                        '<script type="module" src="./playground.mjs"></script></body>',
-                    )
+            shutil.copy(ROOT / "tests/playground.mjs", deploy)
+            template = page.read_text()
+            page.write_text(
+                template.replace(
+                    "</body>",
+                    '<script type="module" src="./playground.mjs"></script></body>',
                 )
-                expect(
-                    render(
-                        directory,
-                        page,
-                        "--virtual-time-budget=10000",
-                        "--window-size=375,812",
-                    ),
-                    "passed",
-                )
+            )
+            expect(
+                render(
+                    directory,
+                    page,
+                    "--virtual-time-budget=10000",
+                    "--window-size=375,812",
+                ),
+                "passed",
+            )
         return {
             "archive_sha256": sha(archive),
             "claude_estimate": True,
             "bundled_exact_text": not slim,
-            "playground": "skipped" if slim else "passed",
+            "playground": "passed",
         }
 
     for name, package in (("full", "lexcount-wasm"), ("slim", "lexcount-wasm-slim")):

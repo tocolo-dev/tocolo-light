@@ -504,6 +504,12 @@ public:
         return detail::take_json_or_throw(lexcount_v2_text(live(), ptr, text.size()));
     }
 
+    // Reuse work across edits. Pass an empty string to clear the bounded document cache.
+    std::string recount_json(std::string_view text) const {
+        const auto* ptr = text.empty() ? nullptr : reinterpret_cast<const uint8_t*>(text.data());
+        return detail::take_json_or_throw(lexcount_v2_recount(live(), ptr, text.size()));
+    }
+
     std::string estimate_sampled_json(std::string_view text, const char* options_json = nullptr) const {
         const auto* ptr = text.empty() ? nullptr : reinterpret_cast<const uint8_t*>(text.data());
         return detail::take_json_or_throw(

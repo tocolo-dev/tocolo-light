@@ -7,8 +7,6 @@ import java.lang.foreign.MemoryLayout;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.SymbolLookup;
 import java.lang.invoke.MethodHandle;
-import java.nio.CharBuffer;
-import java.nio.charset.CharacterCodingException;
 import java.nio.file.Path;
 
 import static java.lang.foreign.ValueLayout.*;
@@ -20,7 +18,7 @@ final class Native {
     private final Linker linker = Linker.nativeLinker();
     private final SymbolLookup library;
     private final MethodHandle free, close;
-    final MethodHandle open, openArtifact, openTokenizer, count, text, tokens, batch, media;
+    final MethodHandle open, openArtifact, openTokenizer, count, text, recount, tokens, batch, media;
     final MethodHandle models, artifacts, modelInfo, counterInfo;
 
     Native(Path path) {
@@ -45,6 +43,7 @@ final class Native {
         openTokenizer = pointer("open_tokenizer_bytes", ADDRESS, ADDRESS, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS);
         count = pointer("count", ADDRESS, ADDRESS);
         text = pointer("text", ADDRESS, ADDRESS, JAVA_LONG);
+        recount = pointer("recount", ADDRESS, ADDRESS, JAVA_LONG);
         tokens = pointer("text_tokens", ADDRESS, ADDRESS, JAVA_LONG, ADDRESS);
         batch = pointer("text_batch", ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS);
         media = pointer("media", ADDRESS, ADDRESS, JAVA_LONG, ADDRESS);
@@ -119,12 +118,16 @@ final class Native {
     }
 
     static MemorySegment encode(String value) {
-        try {
-            // String.getBytes silently replaces unpaired surrogates.
-            return MemorySegment.ofBuffer(UTF_8.newEncoder().encode(CharBuffer.wrap(value)));
-        } catch (CharacterCodingException badText) {
-            throw new IllegalArgumentException("Unpaired UTF-16 surrogate", badText);
+        // String.getBytes silently replaces unpaired surrogates.
+        for (int i = 0; i < value.length(); i++) {
+            char ch = value.charAt(i);
+            if (!Character.isSurrogate(ch)) continue;
+            if (i + 1 == value.length() || !Character.isSurrogatePair(ch, value.charAt(i + 1))) {
+                throw new IllegalArgumentException("Unpaired UTF-16 surrogate");
+            }
+            ++i;
         }
+        return MemorySegment.ofArray(value.getBytes(UTF_8));
     }
 
     static MemorySegment utf8(Arena arena, String value) {

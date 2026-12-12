@@ -8,7 +8,7 @@ The [original December 11 report](RESULTS.md) records the pre-integration candid
 
 Run `python3 scripts/verification/release_identity.py --candidate` with a complete local tag history before cutting a release. The tool checks package versions, Go module and C ABI majors, and local version-tag collisions. Confirm registry ownership and the canonical Go import path independently. Use matching root and nested Go tags on the same commit. Never repoint an existing public tag.
 
-The release suite tests 65 shared cases across eleven consumers, including the two WASM variants, JVM and .NET. The JVM suite also compiles and runs a Kotlin application. The native CI matrix installs the actual wheel and Node archives and builds both managed packages against each platform’s wheel library. Its Python job runs mypy against annotations and executable imports. The [narrow exception list](bindings/python-stubtest.txt) covers the checker’s handling of literal and dictionary type aliases. The [runtime example](bindings/python-types.py) also checks alias identity. A local run does not establish Windows or manylinux compatibility. Match the six OS-specific receipts in the release workflow before publication.
+The release suite tests 67 shared cases across eleven consumers, including the two WASM variants, JVM and .NET. The JVM suite also compiles and runs a Kotlin application. The native CI matrix installs the actual wheel and Node archives and builds both managed packages against the standalone library from each platform’s ctypes wheel. Its Python job runs mypy against annotations and executable imports. The [narrow exception list](bindings/python-stubtest.txt) covers the checker’s handling of literal and dictionary type aliases. The [runtime example](bindings/python-types.py) also checks alias identity. A local run does not establish Windows or manylinux compatibility. Match the eight OS-specific receipts in the release workflow before publication.
 
 Package tests select archives for the manifest version. Older versions may stay in `dist/`. If several native builds of the current version are present, keep one host build in the directory while running the local consumer tests. For C header changes, check generated Python and Ruby declarations with `python3 scripts/generate_abi.py --check` in a checkout with Clang installed.
 
@@ -48,7 +48,9 @@ Use `--maintenance-minutes N` only to record actual human maintenance time. Mont
 
 The Rust and Python quickstarts run verbatim against a fresh consumer and the installed wheel, respectively. The release Rust lane checks both the packaged crate with its lockfile and a new, separate consumer of the unpacked source. The latter resolves current dependencies and records its lockfile digest and Unicode versions. The Qwen input `e\u{05c8}\u{0301}` must count as four tokens and fit only at budgets of four or more. Reproduce against the checkout with `LEXCOUNT_TEST_CACHE=target/verification/assets python3 scripts/verification/fresh_consumer.py`. Network access may be needed to resolve crates. Run Rust 1.91 checks separately from stable builds, check the root, Kani and Python accelerator Cargo lockfiles for advisories, and revalidate Unicode changes against the pinned implementations before adjusting exact dependency versions.
 
-The native CI jobs run `python3 scripts/verification/native_install.py dist/*.whl dist/lexcount-native-*.tgz` outside the checkout in new consumer directories. The release workflow retests the repaired manylinux wheel and the portable Linux Node archive separately. It collects the six `.install.json` files alongside the archives and runs `python3 scripts/verification/native_install.py --verify DIRECTORY` before checksumming. The check requires matching commits, archive hashes, runtimes, operating systems and architectures. Receipts describe tests run by the build jobs and do not provide independent signatures.
+On macOS and Linux, build both wheels with `python3 scripts/package_native.py`. Verify a clean installation of each and the native Node package with `python3 scripts/verification/native_install.py dist/*.whl dist/ctypes/*.whl dist/lexcount-native-*.tgz`. On Windows omit `dist/ctypes/*.whl`. The primary wheel on standard CPython for macOS and Linux has a `cp310-abi3` tag. The separate `py3-none` wheel includes the standalone library used by free-threaded Python and by the non-Python tests. See [PyO3’s stable ABI guidance](https://pyo3.rs/latest/building-and-distribution/).
+
+The release workflow retests both repaired manylinux wheels and the portable Linux Node archive. It collects eight `.install.json` files covering the three native Node packages, three ctypes wheels and two ABI3 wheels, then runs `python3 scripts/verification/native_install.py --verify DIRECTORY` before checksumming. The check requires matching commits, package names and versions, archive hashes, runtimes, operating systems and architectures. Receipts describe tests run by the build jobs and do not provide independent signatures.
 
 ## Multimodal processor comparisons
 
@@ -78,21 +80,41 @@ The `closed` lane also verifies public [Bedrock](https://github.com/Arize-ai/ope
 
 ## Comparing performance
 
-Pull requests compare the base and candidate on one runner with two Rayon threads. The [paired benchmark](../scripts/verification/compare_performance.py) also accepts two local `ffi,parallel` release libraries. Use the same compiler, feature flags, host, binding and prepared cache for both builds. Pass absolute paths to the shared libraries in baseline and candidate order.
+Pull requests compare the base and candidate on one runner with two Rayon threads. The [optional x86-64 and ARM64 workflow](../docs/studies/performance-ci.md) adds embedding and speech tokenizers, empty-input controls and a second process with reversed load order. The [paired benchmark](../scripts/verification/compare_performance.py) also accepts two local `ffi,parallel` release libraries. Use the same compiler, feature flags, host, binding and prepared cache for both builds. Pass absolute paths to the shared libraries in baseline and candidate order.
 
 ```sh
 PYTHONPATH=bindings/python RAYON_NUM_THREADS=2 python3 scripts/verification/compare_performance.py "$BASE" "$CANDIDATE"
 ```
 
-The default output is `target/paired.json`. Full count, unit, method, quality and budget differences fail the comparison. Sampled answers are recorded separately. Five rounds of twelve interleaved pairs alternate the first library, with the same number of calls per trial for both sides. Median and p95 are per-operation batch averages including Python conversion. A concurrent operation counts eight copies using four client threads. The comparison flags a slowdown above 3% in at least three quarters of rounds for investigation. Timing flags are advisory. Repeat flagged cases in fresh processes, including a single-thread run. Measure CPU use and throughput under application concurrency before extrapolating latency gains to a server.
+The default output is `target/paired.json`. Differences in full counts, units, methods, quality, budgets or sampled token totals fail the comparison. Five rounds of twelve interleaved pairs alternate the first library, with the same number of calls per trial for both sides. Median and p95 are per-operation batch averages including Python conversion. A concurrent operation counts eight copies using four client threads. The comparison flags a slowdown above 3% in at least three quarters of rounds for investigation. Timing flags are advisory. Repeat flagged cases in fresh processes, including a single-thread run. Measure CPU use and throughput under application concurrency before extrapolating latency gains to a server.
 
 For Python binding costs, install the [accelerated wheel](../docs/examples.md#python--nodejs--typescript) and run `python3 -I scripts/verification/python_speed.py > target/python-speed.json` without library or accelerator overrides. Both clients use the same Rust image. The benchmark alternates measurement order, checks for agreement and reports per-call medians and raw trials. The fresh Unicode case prepares distinct objects outside the timed section. A serial worker is the default. Repeat in separate processes on an idle host before interpreting small differences.
 
 ## Reviewing model changes
 
-The monthly workflow uses a [models.dev](https://models.dev/) snapshot. Run `python3 scripts/build_catalog.py snapshot.json --metadata-review target/catalog-review.json` in a clean worktree to reproduce it. This writes proposed prices and limits for existing IDs, keeps their counting behavior and emits the snapshot hash, additions, missing IDs and changed fields. Check the JSON artifact even if a pricing PR was unnecessary. Missing rates require manual review. New candidates are limited to the generator's provider and modality filters. Track audio-only releases, embeddings and specialist models separately.
+The [catalog review workflow](../.github/workflows/catalog-review.yml) downloads the public [models.dev snapshot](https://models.dev/api.json). Run it manually in Actions or set the repository variable `ENABLE_CATALOG_REVIEW` to `true` for Mondays at 09:17 UTC. It has read-only repository permissions. Download the `catalog-review` artifact within 14 days for the input, report and license. No automated PR is created.
 
-Before promoting a model, verify the exact identifier, artifact license, revision, digest, input normalization, special tokens, chat template and media units. Test with an independent implementation or label the result as an estimate. Review the full generator diff, rebuild the inventory and site, synchronize coverage totals and rerun both feature inventories. A catalog match alone cannot establish tokenizer equivalence.
+**Preview locally.** Supply a snapshot file up to 32 MiB. The Python command works offline and now writes only a report. Omitting `--metadata-review` with a snapshot requests a full rebuild that can replace previously verified routes.
+
+```sh
+python3 scripts/build_catalog.py snapshot.json --metadata-review target/catalog/review.json
+```
+
+- `discovery` lists untracked provider/ID pairs from known providers, direct canonical IDs and additional embedding, reranking and speech listings. It includes source limits, costs and input/output modalities. It can include gateway duplicates. An ID containing “embed” suggests an embedding only when the upstream type is absent. For a smaller queue, try `jq '.discovery[] | select(.kind == "embedding")' target/catalog/review.json`.
+- `new_candidates`, `missing_identifiers` and `route_changes` describe the generator projection. These differ from raw listings because of local filters and reviewed pins. `media_gaps` compares input support on matching provider/ID pairs.
+- `limits` and `pricing` show per-ID proposals. Pricing here uses integer microdollars per million tokens. Verify the underlying tariff and the correct API independently. Eligibility means only that a change can be selected. Keep explicit overrides, incomplete replacements, ambiguous provider/task changes and changes to existing tier arrays under manual review.
+
+**Apply selected fields.** Run against the same snapshot and unedited report after review. With a downloaded artifact, extract it to `target/catalog` and use `target/catalog/snapshot.json` as input. Replace the sample IDs with approved IDs. Each flag is optional and repeatable. The command verifies both source and baseline digests, recomputes the report and rejects the whole selection if any field is ineligible.
+
+```sh
+python3 scripts/build_catalog.py snapshot.json --metadata-review target/catalog/review.json \
+  --apply-limits MODEL_ID --apply-pricing OTHER_MODEL_ID
+python3 scripts/model_inventory.py
+python3 scripts/build_site_data.py
+git diff -- data docs site
+```
+
+For new IDs use the [scoped checkpoint workflow](../docs/studies/model-gaps.md#protect-existing-routes-during-refresh). Before promoting a model, verify the exact identifier, artifact license, revision, digest, input normalization, special tokens, chat template and media units. Test with an independent implementation or label the result as an estimate. Review the full generator diff, rebuild the inventory and site, synchronize coverage totals and rerun both feature inventories. A catalog match alone cannot establish tokenizer equivalence.
 
 ## What each kind of evidence means
 

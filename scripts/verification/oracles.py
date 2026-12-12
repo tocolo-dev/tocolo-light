@@ -141,7 +141,34 @@ def budget_relations(counter):
             )
             raise AssertionError(f"{issue} on {s!r}, reduced={small!r}")
         comparisons += 3 if n else 2
-    return {"batch_cases": len(texts), "fit_cases": comparisons}
+    return {
+        "batch_cases": len(texts),
+        "fit_cases": comparisons,
+        "recount_cases": edit_relations(counter),
+    }
+
+
+def edit_relations(counter):
+    """Check cache invalidation, normalization and unsupported-engine fallbacks."""
+    line = "Q&A. 후속 입력 e\u0301 / 12345\t한글 🧊 <|im_start|>\r\n"
+    doc = line * 180
+    mid = len(doc) // 2
+    revisions = [
+        doc,
+        doc,
+        doc[:mid] + "💬" + doc[mid:],
+        doc[:mid] + doc[mid + 9 :],
+        "new prefix" + doc,
+        doc + "suffix",
+        doc.replace("\n", " "),
+        "123456789" * 600,
+        doc,
+        "",
+    ]
+    for index, text in enumerate(revisions):
+        if counter.recount(text) != counter.text(text):
+            raise AssertionError(f"edited input {index} differs from a fresh count")
+    return len(revisions)
 
 
 def compare(c, texts, encode):

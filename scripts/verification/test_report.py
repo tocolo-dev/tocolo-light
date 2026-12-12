@@ -46,7 +46,7 @@ class ReleaseCheck(unittest.TestCase):
                     }
                 ],
                 "budgets": {
-                    k: {"status": "passed", "fit_cases": 3}
+                    k: {"status": "passed", "fit_cases": 3, "recount_cases": 10}
                     for k in (*BUDGET_MODELS, "model")
                 },
             }
@@ -159,6 +159,7 @@ class ReleaseCheck(unittest.TestCase):
             (inv["identifiers"]["model"], "operations", "missing operations"),
             (inv["bundled"], BUNDLED_MODELS[0], "missing bundled spans"),
             (inv["budgets"], "model", "missing budget comparisons"),
+            (inv["budgets"]["model"], "recount_cases", "missing budget comparisons"),
         ]:
             with self.subTest(key=key), patch.dict(section):
                 del section[key]

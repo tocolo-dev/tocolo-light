@@ -13,6 +13,7 @@ try {
   c = digest ? Counter.fromArtifact(model, readFileSync(join(cache, digest)), false) : new Counter(model, false);
   let value;
   switch (p.op) {
+    case 'recount': value = JSON.parse(c.recountJson(p.text)); break;
     case 'text':
       value = JSON.parse(c.textJson(p.text));
       assert.deepEqual(Array.from(c.textBatchPacked(p.text, Uint32Array.of(0, Buffer.byteLength(p.text)))),

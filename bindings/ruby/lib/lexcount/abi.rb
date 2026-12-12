@@ -18,6 +18,7 @@ module Lexcount::Native
     counter_info: [[PTR].freeze, PTR].freeze,
     count: [[PTR, PTR].freeze, PTR].freeze,
     text: [[PTR, PTR, SIZE].freeze, PTR].freeze,
+    recount: [[PTR, PTR, SIZE].freeze, PTR].freeze,
     text_tokens: [[PTR, PTR, SIZE, PTR].freeze, PTR].freeze,
     text_batch: [[PTR, PTR, SIZE, PTR, SIZE, PTR].freeze, PTR].freeze,
     estimate_sampled: [[PTR, PTR, SIZE, PTR].freeze, PTR].freeze,

@@ -13,6 +13,8 @@ public readonly record struct CounterInfo(string Model, string Quality, string U
 public sealed class Counter : IDisposable
 {
     private readonly CounterHandle handle;
+    private sealed record Profile(CounterInfo Info);
+    private Profile? profile;
 
     /// <summary>Open a model, optionally using a provisioned cache. Set exactText to reject estimates.</summary>
     public Counter(string model, string? cache = null, bool exactText = false)
@@ -57,17 +59,30 @@ public sealed class Counter : IDisposable
     {
         get
         {
+            ObjectDisposedException.ThrowIf(handle.IsClosed, this);
+            if (Volatile.Read(ref profile) is { } cached) return cached.Info;
             var value = Native.Response(Native.Info(handle));
-            return new(value.GetProperty("model").GetString()!, value.GetProperty("quality").GetString()!,
-                value.GetProperty("unit").GetString()!, value.GetProperty("method").GetString()!);
+            var result = new CounterInfo(value.GetProperty("model").GetString()!,
+                value.GetProperty("quality").GetString()!, value.GetProperty("unit").GetString()!,
+                value.GetProperty("method").GetString()!);
+            Volatile.Write(ref profile, new Profile(result));
+            return result;
         }
     }
 
     /// <summary>Count raw text, preserving embedded NULs and returning fidelity metadata.</summary>
     public TextCount Text(string text)
     {
+        ulong tokens = TextTokens(text);
+        var meta = Info;
+        return new(tokens, meta.Quality, meta.Unit, meta.Method);
+    }
+
+    /// <summary>Reuse work across edits. Pass an empty string to clear the bounded document cache.</summary>
+    public TextCount Recount(string text)
+    {
         byte[] bytes = Native.Utf8.GetBytes(text);
-        var value = Native.Response(Native.Text(handle, bytes, (nuint)bytes.Length));
+        var value = Native.Response(Native.Recount(handle, bytes, (nuint)bytes.Length));
         return new(value.GetProperty("tokens").GetUInt64(), value.GetProperty("quality").GetString()!,
             value.GetProperty("unit").GetString()!, value.GetProperty("method").GetString()!);
     }

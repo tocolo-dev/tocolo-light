@@ -100,6 +100,7 @@ def operation_cases():
     cases = read(FIXTURES / "contracts/operations.json")
     cases.extend(read(FIXTURES / "contracts/currency.json"))
     for group, op, fields in [
+        ("recount_cases", "recount", ("text",)),
         ("text_cases", "text", ("text",)),
         ("vision_cases", "image", ("width", "height", "detail")),
         ("audio_cases", "audio", ("frames", "sample_rate", "direction")),

@@ -15,6 +15,14 @@ int main(void) {
 
     /* UTF-8 for é, NUL, 東京. Include an empty row between nonempty rows. */
     const uint8_t input[] = {0xc3, 0xa9, 0, 0xe6, 0x9d, 0xb1, 0xe4, 0xba, 0xac};
+    const size_t lengths[] = {2, sizeof input, 3, 0};
+    for (size_t i = 0; i < sizeof lengths / sizeof lengths[0]; ++i) {
+        char *ordinary = lexcount_v2_text(counter, input, lengths[i]);
+        char *updated = lexcount_v2_recount(counter, input, lengths[i]);
+        assert(ordinary && updated && strcmp(ordinary, updated) == 0);
+        lexcount_v2_free(ordinary);
+        lexcount_v2_free(updated);
+    }
     const size_t ends[] = {2, 2, 3, 9};
     uint64_t counts[4] = {0};
     assert(!lexcount_v2_text_batch(counter, input, sizeof input, ends, 4, counts));

@@ -9,6 +9,8 @@ using counter = new Counter('gpt-4o', { exactText: true });
 const quote: string = counter.currencyCost({input: 10}, {
   kind: 'convert_usd', currency: 'EUR', rate: { numerator: 92, denominator: 100, source: 'fixture' },
 }).total;
+const numeric: number = counter.textTokens('hello world');
+const changed: Count = counter.recount('hello world');
 const single: Count = counter.count({ op: 'text', text: '東京' });
 const request: RequestCount = counter.openaiResponses({ input: 'a' }, { priorTokens: 1 });
 const trimmed: RequestCount = counter.trimRequest({ input: 'a' }, { maxTokens: 12 }).count;

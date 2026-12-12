@@ -72,7 +72,7 @@ module Lexcount
     end
 
     def self.utf8_str_unfrozen(str, label = "string")
-      raise Error, "#{label} must be a String" unless str.is_a?(String)
+      raise Error, "#{label} must be a String" unless String === str
 
       utf8 = str.encoding == Encoding::UTF_8 ? str : str.encode(Encoding::UTF_8)
       raise Error, "#{label} must be valid UTF-8" unless utf8.valid_encoding?
@@ -83,15 +83,17 @@ module Lexcount
     end
 
     def self.utf8_str(str, label = "string")
-      utf8 = utf8_str_unfrozen(str, label)
-      utf8.frozen? ? utf8 : utf8.dup.freeze
+      raise Error, "#{label} must be a String" unless String === str
+
+      # Snapshot as a plain String. Neither overridden bytesize nor later
+      # mutation may change the buffer length passed to Fiddle.
+      utf8_str_unfrozen(String.new(str), label).freeze
     end
 
     def self.bin_str(data, label = "data")
-      raise Error, "#{label} must be a String" unless data.is_a?(String)
+      raise Error, "#{label} must be a String" unless String === data
 
-      bytes = data.b
-      bytes.frozen? ? bytes : bytes.dup.freeze
+      String.new(data, encoding: Encoding::BINARY).freeze
     end
 
     def self.cstr(str, label = "string")
@@ -207,6 +209,13 @@ module Lexcount
     end
 
     private
+
+    # dup and clone must never share the finalizer box with independent
+    # reader bookkeeping. Each public wrapper owns one native handle.
+    def initialize_copy(_other)
+      ObjectSpace.undefine_finalizer(self)
+      raise TypeError, "cannot copy a Lexcount #{@handle_kind}"
+    end
 
     def with_handle
       h = @mutex.synchronize do
@@ -447,9 +456,9 @@ module Lexcount
       end
       init_handle(api, handle, :close, "counter")
       info = with_handle { |h| Native.read_json(@api, @api[:counter_info].call(h)) }
-      @quality = info["quality"]
-      @unit = info["unit"] || "tokens"
-      @method = info["method"]
+      @quality = info["quality"].freeze
+      @unit = (info["unit"] || "tokens").freeze
+      @method = info["method"].freeze
     end
 
     def count(request)
@@ -460,35 +469,51 @@ module Lexcount
     def text(str, calibration: nil)
       return count({ op: "text", text: Native.utf8_str(str, "text"), calibration: calibration }) unless calibration.nil?
 
+      { "tokens" => text_tokens(str), "quality" => @quality, "unit" => @unit, "method" => @method }
+    end
+
+    def text_tokens(str)
       utf8 = Native.utf8_str(str, "text")
       with_handle do |h|
         out = Native.u64_scratch
         err = @api[:text_tokens].call(h, utf8.empty? ? Fiddle::NULL : utf8, utf8.bytesize, out)
         Native.check_err(@api, err)
-        { "tokens" => out[0, 8].unpack1(Native::U64_PACK), "quality" => @quality, "unit" => @unit, "method" => @method }
+        out[0, 8].unpack1(Native::U64_PACK)
+      end
+    end
+
+    # Reuse work across edits. Pass "" to clear the bounded document cache.
+    def recount(str)
+      utf8 = Native.utf8_str(str, "text")
+      with_handle do |h|
+        Native.read_json(@api, @api[:recount].call(h, utf8.empty? ? Fiddle::NULL : utf8, utf8.bytesize))
       end
     end
 
     def text_batch(texts)
-      items = Native.array_arg(texts, "texts").map { |s| Native.utf8_str_unfrozen(s, "text") }
+      # Compute offsets from the bytes actually appended, before taking a
+      # lease. Enumerator and String hooks can run arbitrary Ruby code.
+      joined = String.new(encoding: Encoding::UTF_8)
+      ends = []
+      Native.array_arg(texts, "texts").each do |item|
+        joined << Native.utf8_str_unfrozen(item, "text")
+        ends << joined.bytesize
+      end
+      joined.freeze
       with_handle do |h|
-        return [] if items.empty?
+        return [] if ends.empty?
 
-        joined = items.join.freeze
-        ends = []
-        acc = 0
-        items.each { |s| acc += s.bytesize; ends << acc }
         ends_pack = ends.pack(Native::SIZE_T_PACK)
         ends_buf = nil
         out = nil
         begin
           ends_buf = Fiddle::Pointer.malloc(ends_pack.bytesize)
-          out = Fiddle::Pointer.malloc(items.length * 8)
+          out = Fiddle::Pointer.malloc(ends.length * 8)
           ends_buf[0, ends_pack.bytesize] = ends_pack
           data_ptr = joined.empty? ? Fiddle::NULL : joined
-          err = @api[:text_batch].call(h, data_ptr, joined.bytesize, ends_buf, items.length, out)
+          err = @api[:text_batch].call(h, data_ptr, joined.bytesize, ends_buf, ends.length, out)
           Native.check_err(@api, err)
-          out[0, items.length * 8].unpack(Native::U64_ARRAY_PACK)
+          out[0, ends.length * 8].unpack(Native::U64_ARRAY_PACK)
         ensure
           Fiddle.free(ends_buf) if ends_buf
           Fiddle.free(out) if out

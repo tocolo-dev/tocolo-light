@@ -12,15 +12,13 @@ function select(id, value) {
   check(control.value === value, "missing option " + value);
   control.dispatchEvent(new Event("change"));
 }
-const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 try {
-  for (let i = 0; i < 100 && !byId("wasm-status").classList.contains("status-ready"); i++) {
-    await delay(50);
-  }
+  // Await the actual loader, including async decompression in the Pages build.
+  const app = await import(document.querySelector('script[type="module"][src]').src);
+  await app.ready;
   check(byId("wasm-status").classList.contains("status-ready"), byId("wasm-status").textContent);
   const catalog = byId("cat-tbody");
-  for (let i = 0; i < 100 && !catalog.children.length; i++) await delay(30);
   const filter = name => document.querySelector(`[data-filter="${name}"]`).click();
   const showAllMatches = () => {
     while (!byId("cat-more").classList.contains("hidden")) {
@@ -78,6 +76,12 @@ try {
   }
   select("pg-model", "gpt-4o");
   check(byId("m-tokens").textContent === "2", "ordinary text");
+  const repeated = " hello".repeat(3000);
+  for (const [text, expected] of [[repeated, 3000], [repeated + " world", 3001], ["hello world", 2]]) {
+    input.value = text;
+    select("pg-model", "gpt-4o");
+    check(byId("m-tokens").textContent.replace(/[^0-9]/g, "") === String(expected), "edited text");
+  }
   check(document.documentElement.scrollWidth <= innerWidth, "mobile overflow");
   const [first, second] = byId("pg-spans").querySelectorAll(".tok");
   first.dispatchEvent(new KeyboardEvent("keydown", {key: "ArrowRight", bubbles: true}));
@@ -97,8 +101,18 @@ try {
   select("pg-model", "gpt-4o");
   check(byId("m-context").classList.contains("context-overflow"), "overflow indicator");
   const rows = byId("cmp-tbody");
-  rows.querySelector("button").click();
-  await delay(100);
+  // Chrome's dump-dom virtual clock can expire while a binary asset decodes.
+  // Capture the scheduled work for this click and flush it deterministically.
+  const tasks = [];
+  const timer = window.setTimeout;
+  try {
+    window.setTimeout = callback => tasks.push(callback);
+    rows.querySelector("button").click();
+  } finally {
+    window.setTimeout = timer;
+  }
+  check(tasks.length === 1, "manual comparison scheduled once");
+  tasks[0]();
   check(rows.children.length > 1, "manual comparison");
   select("cmp-output", "2000");
   check(rows.querySelector("button"), "stale comparison after budget change");

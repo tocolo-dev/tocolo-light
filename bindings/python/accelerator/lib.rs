@@ -1,4 +1,4 @@
-//! Optional CPython fast path. The extension and all C symbols live in one image.
+//! CPython fast path for the ABI3 wheel. The extension and all C symbols live in one image.
 //! Opening a custom, pooled or ordinary counter always uses the normal C ABI.
 use lexcount::{Counter, Error};
 use pyo3::exceptions::{PyRuntimeError, PyTypeError, PyValueError};

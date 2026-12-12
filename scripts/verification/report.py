@@ -96,7 +96,9 @@ def check_release(run, evidence):
             set(BUDGET_MODELS) <= set(inv["budgets"])
             and len(inv["budgets"]) >= len(inv["configs"]) + len(BUDGET_MODELS)
             and all(
-                row["status"] == "passed" and row["fit_cases"] > 0
+                row["status"] == "passed"
+                and row["fit_cases"] > 0
+                and row.get("recount_cases", 0) >= 10
                 for row in inv["budgets"].values()
             ),
             f"{name} missing budget comparisons",
@@ -187,7 +189,10 @@ def check_release(run, evidence):
                 f"wrong browser archive for {variant}",
             )
         require(
-            evidence["browser"]["full"]["playground"] == "passed",
+            all(
+                evidence["browser"][flavor]["playground"] == "passed"
+                for flavor in ("full", "slim")
+            ),
             "missing playground checks",
         )
     perf = evidence["performance"]["results"]
@@ -261,7 +266,8 @@ def release(path):
             checks = sum(row["fit_cases"] for row in passed)
             lines.append(
                 f"Budget consistency passed on {len(passed)}/{len(budgets)} representative "
-                f"routes ({checks:,} comparisons against the local full count)."
+                f"routes ({checks:,} comparisons against the local full count). "
+                f"Incremental recount matched fresh text on {sum(r.get('recount_cases', 0) for r in passed):,} revisions."
             )
     contracts = evidence.get("contracts", {}).get("results", {})
     if any(name in contracts for name in PROCESSOR_CHECKS):

@@ -114,6 +114,18 @@ Closing a counter between profile validation and accelerator initialization coul
 
 The [release workflow](../.github/workflows/release.yml) passes the tested crate and both WASM digests to publication. The [archive check](../scripts/verification/release_archives.py) rejects missing or replaced files, a mismatched rebuild and a different Cargo publish checksum. These checks protect against an artifact swap under a trusted build job. They do not sign the build or certify registry ownership.
 
+### V-032 · Copying native handles could separate ownership from use
+
+Copying a Go value used to duplicate its close state. Go handles now share ownership across copies. A Ruby `dup` or `clone` of a native handle raises `TypeError`. See the [Go tests](../bindings/go/lexcount_test.go) and [Ruby tests](../tests/native_ruby.rb).
+
+### V-033 · A clean Node install could disagree with the development tree
+
+The previous lockfile omitted platform packages. The new lockfile includes optional platform dependencies. Reproduce the consumer smoke test from `npm ci --ignore-scripts` in the Node binding directory and install the built archive in a separate directory.
+
+### V-034 · A former document edge can change a recount by one token
+
+A test build that let Claude reuse an old terminal region inside the document returned 5,598 tokens for a fresh count of 5,599. Recount preserves both document edges, verifies both joins on each edit and falls back to ordinary counting when needed. See the [regression cases](../tests/budget.rs) and [snapshot tests](../src/recount.rs).
+
 ## Open product issues
 
 ### V-014 · Nova v1 estimates still undercount some multilingual inputs
@@ -161,5 +173,5 @@ A control run from the December 11 snapshot changed 25 unrelated existing IDs an
 - **Use dated, grouped evidence for provider accuracy.** The 50 diagnostic prompts are shared across many routes. Record their deduplicated text count and provider-observed errors alongside route/fixture executions. The observed maximum undercount can matter more to budgeting callers than a mean.
 - **Make evidence expiration explicit for hosted estimates.** The latest public SDK and processor can be checked cheaply. A dated provider recording answers a different question. Record a new evidence date and cohort when a current model alias moves, keeping the previous release's measurements available for comparison.
 - **Keep measurement units in binding contracts.** The catalog now distinguishes audio tokens, encoder positions, codec frames and placeholders. Exercise units wherever applications use a count for admission or cost. The inventory compares advertised audio units with actual results for every supported direction.
-- **Verify platform-specific install results.** The release workflow now checks six matching receipts. Before publishing, inspect the first dry run on native Windows, macOS and Linux runners, including the repaired manylinux wheel.
+- **Verify platform-specific install results.** The release workflow now checks eight matching receipts. Before publishing, inspect the first dry run on native Windows, macOS and Linux runners, including the repaired manylinux wheel.
 - **Track the cost of verification itself.** The first two full local runs spent roughly six minutes apiece in the Rust matrix. Use the monthly history to identify duplication before adding another mandatory lane. Record human maintenance time separately from machine time.

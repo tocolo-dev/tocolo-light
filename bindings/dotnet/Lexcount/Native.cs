@@ -154,9 +154,9 @@ internal static partial class Native
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     internal static partial nint Media(CounterHandle handle, ReadOnlySpan<byte> data, nuint length, string options);
 
-    [LibraryImport(Library, EntryPoint = "lexcount_v2_text")]
+    [LibraryImport(Library, EntryPoint = "lexcount_v2_recount")]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
-    internal static partial nint Text(CounterHandle handle, ReadOnlySpan<byte> data, nuint length);
+    internal static partial nint Recount(CounterHandle handle, ReadOnlySpan<byte> data, nuint length);
 
     [LibraryImport(Library, EntryPoint = "lexcount_v2_text_tokens")]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]

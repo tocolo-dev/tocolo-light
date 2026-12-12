@@ -1,4 +1,4 @@
-"""Measure the optional installed CPython wheel against the same image via ctypes."""
+"""Measure the installed ABI3 wheel against the same image via ctypes."""
 
 import argparse
 import json

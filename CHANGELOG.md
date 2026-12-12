@@ -8,7 +8,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### 2.1.0 candidate
 
-- Added an optional PyO3 wheel for CPython on Linux and macOS. Python and Ruby native declarations now share one generator.
+- Added incremental raw text recounts in Rust, the CLI, WebAssembly and native bindings. The playground reuses unchanged regions when safe.
+- Made PyO3 the default wheel on standard CPython for Linux and macOS. Kept a ctypes fallback. Python, Node and Ruby native declarations now share one generator.
+- Fixed Go handle ownership across copies, prevented unsafe Ruby handle duplication and repaired the Node dependency lock.
+- Added a read-only catalog review workflow and paired benchmarks for ARM64 and x86-64.
+- Split the Pages engine and its two verified vocabulary tables into independently cacheable files.
 - Reduced repeated BPE merges and Unicode scanning on long inputs. Short budget checks can stop before normalizing the rest of a Qwen Max prompt.
 - Added OpenEmbed image and request accounting, A.X user turns and KURE-v3 query and passage formatting. Raw text counts stay separate.
 - Bound publication checks to the tested crate and both WebAssembly archives.

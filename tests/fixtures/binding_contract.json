@@ -1,4 +1,8 @@
 {
+  "recount_cases": [
+    {"model": "gpt-4o", "text": "a\u0000b", "tokens": 3, "quality": "exact", "unit": "tokens", "id": "recount.nul", "method": "o200k_base"},
+    {"model": "text-embedding-3-small", "text": "hello world", "tokens": 2, "quality": "exact", "unit": "tokens", "id": "recount.embedding"}
+  ],
   "text_cases": [
     {"model": "gpt-4o", "text": "hello world", "tokens": 2, "quality": "exact", "unit": "tokens", "id": "gpt.raw", "method": "o200k_base", "source": "openai/tiktoken@0.14.0: o200k_base ordinary"},
     {"model": "gpt-4o", "text": "a\u0000b", "tokens": 3, "quality": "exact", "unit": "tokens", "id": "gpt.nul"},

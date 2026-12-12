@@ -10,6 +10,15 @@ const { Counter, CounterPool, StreamCounter, models, modelInfo, artifacts, compa
 const { cacheStatus, installTokenizer, verifyCache, pruneCache, importBundle } = await import(pathToFileURL(require.resolve('lexcount-native/cache')));
 const c = new Counter('gpt-4o', { exactText: true });
 {
+  const edits = ['hi', 'hi\0😀', 'hi\0👋', '東京', '', ''];
+  for (const text of edits) {
+    assert.equal(c.textTokens(text), c.text(text).tokens);
+    assert.deepEqual(c.recount(text), c.text(text));
+    assert.deepEqual(c.count({op: 'recount', text}), c.text(text));
+  }
+  assert.deepEqual(c.textBatch(edits.values()), edits.map(text => c.textTokens(text)));
+  assert.throws(() => c.recount('\udc00'), TypeError);
+  assert.throws(() => c.textBatch(['\ud800', '\udc00']), TypeError);
   class FramedBytes extends Uint8Array {
     get byteLength() { return 0; }
   }

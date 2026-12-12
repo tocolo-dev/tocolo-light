@@ -4,12 +4,14 @@ import argparse
 import os
 from pathlib import Path
 import platform
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
 
 from common import ROOT, read, require, sha, write
+from release_identity import version as release_version
 
 
 def revision():
@@ -26,6 +28,7 @@ def install(archive, out):
     env = os.environ.copy()
     for key in (
         "LEXCOUNT_LIBRARY",
+        "LEXCOUNT_ACCELERATOR",
         "LEXCOUNT_TEST_CACHE",
         "PYTHONPATH",
         "PYTHONHOME",
@@ -55,7 +58,25 @@ def install(archive, out):
                 "import lexcount, pathlib; assert pathlib.Path(lexcount.__file__).resolve().is_relative_to(pathlib.Path.cwd())",
             )
             run(exe, "-I", ROOT / "tests/native_python.py")
-            runtime = "python"
+            if "-cp310-abi3-" in archive.name:
+                run(
+                    exe,
+                    "-I",
+                    "-X",
+                    "faulthandler",
+                    ROOT / "tests/accelerated_python.py",
+                )
+                env["LEXCOUNT_ACCELERATOR"] = "0"
+                run(exe, "-I", ROOT / "tests/native_python.py")
+                runtime = "python-abi3"
+            else:
+                run(
+                    exe,
+                    "-I",
+                    "-c",
+                    "import lexcount; assert not lexcount.Counter('gpt-4o').accelerated",
+                )
+                runtime = "python"
             version = platform.python_version()
         else:
             require(
@@ -66,7 +87,16 @@ def install(archive, out):
             npm = shutil.which("npm")
             require(npm, "npm not found")
             (root / "package.json").write_text('{"private":true}')
-            run(npm, "install", "--prefix", root, "--no-audit", "--no-fund", archive)
+            run(
+                npm,
+                "install",
+                "--prefix",
+                root,
+                "--ignore-scripts",
+                "--no-audit",
+                "--no-fund",
+                archive,
+            )
             run(
                 "node",
                 "-e",
@@ -98,26 +128,32 @@ require('node:assert/strict')(relative.startsWith('node_modules' + path.sep));""
 
 
 def verify(directory, commit):
-    targets = {
-        ("darwin", "arm64", "python"): "macosx_",
-        ("darwin", "arm64", "node"): "darwin-arm64.tgz",
-        ("win32", "x64", "python"): "win_amd64.whl",
-        ("win32", "x64", "node"): "win32-x64.tgz",
-        ("linux", "x64", "python"): "manylinux_2_28_x86_64",
-        ("linux", "x64", "node"): "linux-x64.tgz",
-    }
+    release = re.escape(release_version())
+    targets = {}
+    for host, arch, platform_tag in (
+        ("darwin", "arm64", r"macosx_\d+_\d+_arm64"),
+        ("win32", "x64", "win_amd64"),
+        ("linux", "x64", r"manylinux_2_28_x86_64"),
+    ):
+        targets[host, arch, "node"] = rf"lexcount-native-{release}-{host}-{arch}\.tgz"
+        targets[host, arch, "python"] = (
+            rf"lexcount_native-{release}-py3-none-{platform_tag}\.whl"
+        )
+        if host != "win32":
+            targets[host, arch, "python-abi3"] = (
+                rf"lexcount_native-{release}-cp310-abi3-{platform_tag}\.whl"
+            )
     files = sorted([*directory.glob("*.whl"), *directory.glob("lexcount-native-*.tgz")])
     for archive in files:
+        require(
+            archive.is_file() and not archive.is_symlink(), "expected a native file"
+        )
         receipt = read(directory / (archive.name + ".install.json"))
         row = receipt["os"], receipt["arch"], receipt["runtime"]
         tag = targets.pop(row, None)
         require(
-            tag and tag in archive.name,
+            tag and re.fullmatch(tag, archive.name),
             f"unexpected or duplicate target {row} for {archive.name}",
-        )
-        require(
-            archive.suffix == (".whl" if row[2] == "python" else ".tgz"),
-            "runtime mismatch",
         )
         require(
             receipt["archive"] == archive.name and receipt["sha256"] == sha(archive),
@@ -130,7 +166,7 @@ def verify(directory, commit):
             f"stale or failed receipt {archive.name}",
         )
     require(not targets, f"missing native installs: {sorted(targets)}")
-    print("All six native distributions match clean-install receipts")
+    print("All eight native distributions match clean-install receipts")
 
 
 def main():

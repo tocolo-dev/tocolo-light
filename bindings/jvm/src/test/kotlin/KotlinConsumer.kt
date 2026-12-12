@@ -10,6 +10,9 @@ fun main(args: Array<String>) {
         val batch: LongArray = counter.textBatch(listOf("a\u0000b", "東京", ""))
         check(batch.contentEquals(longArrayOf(3, 1, 0)))
         check(counter.textJson("🧪") == counter.countJson("""{"op":"text","text":"🧪"}"""))
+        for (edit in listOf("hi", "hi\u0000👋", "文", "")) {
+            check(counter.recountJson(edit) == counter.textJson(edit))
+        }
         val error = runCatching { counter.countJson("""{"op":"unknown"}""") }.exceptionOrNull()
         check(error is LexcountException)
     }

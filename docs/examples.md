@@ -66,7 +66,7 @@ Build host-native packages from the checkout (requires Rust, Python 3.11+, Node 
 
 ```sh
 python3 scripts/package_native.py
-python3 -m pip install dist/lexcount_native-2.1.0-*.whl
+python3 -m pip install --no-index --find-links dist lexcount-native==2.1.0
 npm install ./dist/lexcount-native-2.1.0-*.tgz
 ```
 
@@ -113,15 +113,21 @@ try {
 
 For Python, reuse a counter for the lifetime of a worker. Use `text()` when you need quality, method or unit, `text_tokens()` for a single raw integer, and `text_batch()` for many strings. A numeric result can still be an estimate. Use `exact_text=True` to require exact raw tokenization. Counters can be shared by threads. Close waits for calls in flight. Create a new counter for each process because native handles cannot be copied or pickled.
 
-For short, frequent Python calls, the optional PyO3 wheel accelerates `text_tokens`, `text`, `text_batch`, `fits` and `truncate`. Build it in a checkout on macOS or Linux with a standard GIL-enabled CPython. Use a separate virtual environment since both wheels install the same package.
+The default Python build on macOS and Linux uses PyO3 on standard CPython. The same package name also has a ctypes wheel for Windows, free-threaded Python and other supported runtimes. Use `python3 scripts/package_native.py --only wheel` to skip the Node build. The build script needs Python 3.11 or newer, while the CPython stable ABI starts at 3.10. Use a fresh virtual environment when comparing variants.
 
-```sh
-python3 scripts/package_native.py --only accelerator
-python3 -m pip install --force-reinstall dist/accelerated/*.whl
-python3 -c 'from lexcount import Counter; print(Counter("gpt-4o").accelerated)'
+```python
+from lexcount import Counter
+
+with Counter("gpt-4o", exact_text=True) as counter:
+    print(counter.accelerated)
+    draft = "First draft. " * 2000
+    counter.recount(draft)
+    revised = draft.replace("draft", "revision", 1)
+    assert counter.recount(revised) == counter.text(revised)
+    counter.recount("")  # Release the previous document
 ```
 
-The extension targets the CPython 3.10 stable ABI. An explicit library path or `LEXCOUNT_ACCELERATOR=0` selects ctypes. Other methods use the same native interface as the regular wheel. CPython can keep a UTF-8 copy of non-ASCII text for the lifetime of each string. Pass large iterators in bounded batches.
+PyO3 accelerates `text_tokens`, `text`, `text_batch`, `fits` and `truncate`. Recount uses the same native handle as JSON calls. An explicit library path or `LEXCOUNT_ACCELERATOR=0` selects ctypes. To build a standalone ctypes wheel, run `python3 scripts/package_native.py --only ctypes` and install the wheel in `dist/ctypes`. CPython may keep a UTF-8 copy of non-ASCII strings for their lifetime. Use bounded batches for large iterators. See [runtime requirements](bindings.md).
 
 Python and Node can download tokenizer files during setup. The packages include type definitions. [Python `.pyi`](../bindings/python/lexcount/__init__.pyi) · [TypeScript `.d.ts`](../bindings/node/index.d.ts)
 

@@ -22,6 +22,8 @@ def _configure(lib):
     _bind(lib.lexcount_v2_counter_info, ptr, ptr)
     _bind(lib.lexcount_v2_count, ptr, ptr, c.c_char_p)
     _bind(lib.lexcount_v2_text, ptr, ptr, c.c_char_p, c.c_size_t)
+    if hasattr(lib, "lexcount_v2_recount"):
+        _bind(lib.lexcount_v2_recount, ptr, ptr, c.c_char_p, c.c_size_t)
     _bind(lib.lexcount_v2_text_tokens, ptr, ptr, c.c_char_p, c.c_size_t, c.POINTER(c.c_uint64))
     _bind(lib.lexcount_v2_text_batch, ptr, ptr, c.c_char_p, c.c_size_t, c.POINTER(c.c_size_t), c.c_size_t, c.POINTER(c.c_uint64))
     _bind(lib.lexcount_v2_estimate_sampled, ptr, ptr, c.c_char_p, c.c_size_t, c.c_char_p)

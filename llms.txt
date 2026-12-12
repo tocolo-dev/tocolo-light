@@ -10,6 +10,8 @@
 - **Count quality**. Detailed text counts return `quality` (`exact` | `formula` | `estimate`) and `method`. Setting `exact_text: true` rejects proxy or dated-snapshot fallbacks with `Error::ExactUnavailable`. Structured requests and media can still require estimates. Inspect `quality`, `breakdown` and `warnings` on the request result.
 - **Integrity**: Corrupt or SHA-256/byte-length-mismatched cached artifacts return `Error::Artifact` and never silently fall back.
 
+Use [`Counter::recount`](src/recount.rs) on successive complete raw documents. One eligible snapshot per counter is retained up to 4 MiB. Empty input releases it. For versions and language methods see [binding compatibility](docs/bindings.md).
+
 ## Primary Documentation
 
 - [README.md](README.md): Project overview, Rust and Python quickstarts, [binding and CLI examples](docs/examples.md), and [historical benchmarks](docs/benchmarks.md) (also in [zh-CN](docs/i18n/README.zh-CN.md), [ja](docs/i18n/README.ja.md), [es](docs/i18n/README.es.md), [fr](docs/i18n/README.fr.md), [ko](docs/i18n/README.ko.md)).
@@ -41,7 +43,7 @@
 Free owned JSON with `lexcount_v2_free` and library-allocated `uint64_t` arrays with `lexcount_v2_free_u64_array`. Wait for calls to finish, then close each handle once with `lexcount_v2_close`, `lexcount_v2_pool_close` or `lexcount_v2_stream_close` as appropriate.
 
 - **C Header**: [bindings/include/lexcount.h](bindings/include/lexcount.h) (`lexcount_v2_*`, ABI version 2; implementation in [src/ffi.rs](src/ffi.rs); synced copies in `bindings/go/lexcount.h` and `bindings/swift/Sources/CLexcount/lexcount.h`).
-- **Python**: [bindings/python/lexcount/__init__.py](bindings/python/lexcount/__init__.py) & [bindings/python/lexcount/__init__.pyi](bindings/python/lexcount/__init__.pyi) (`ctypes` + `lexcount.cache`).
+- **Python**: [bindings/python/lexcount/__init__.py](bindings/python/lexcount/__init__.py) & [bindings/python/lexcount/__init__.pyi](bindings/python/lexcount/__init__.pyi) (default PyO3 on standard macOS and Linux CPython, `ctypes` fallback, `lexcount.cache`).
 - **Node.js / TypeScript**: [bindings/node/index.js](bindings/node/index.js) & [bindings/node/index.d.ts](bindings/node/index.d.ts) (`koffi` + `lexcount-native/cache`).
 - **C++17**: [bindings/cpp/lexcount.hpp](bindings/cpp/lexcount.hpp) (header-only RAII wrapper).
 - [Java and Kotlin](bindings/jvm/README.md) use a JDK 22+ FFM binding. [C#](bindings/dotnet/README.md) uses .NET 10 with SafeHandle. Both need the ABI v2 shared library for the host.

@@ -37,6 +37,7 @@ assert "tokens" in get_args(CountUnit)
 assert SampledContextCheck is ContextSampleCheck
 with Counter("gpt-4o") as counter:
     accelerated: bool = counter.accelerated
+    changed: Count = counter.recount("hello world")
     answer: Count = counter.text("hello world")
     raw: int = counter.text_tokens("hello world")
     assert raw == answer["tokens"] == 2

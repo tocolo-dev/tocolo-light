@@ -8,16 +8,117 @@ import sys
 from decimal import Decimal
 from hashlib import sha256
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def reviewed_metadata(current, old_prices, proposed, rates):
+def _snapshot(raw):
+    """Do not let ambiguous JSON silently select a different provider or price."""
+
+    def unique(items):
+        obj = dict(items)
+        if len(obj) != len(items):
+            raise ValueError("Duplicate key in provider snapshot")
+        return obj
+
+    def finite(value):
+        number = float(value)
+        if not math.isfinite(number):
+            raise ValueError("Non-finite number in provider snapshot")
+        return number
+
+    def check_entry(name, obj):
+        if (
+            not name
+            or not name.isprintable()
+            or not isinstance(obj, dict)
+            or obj.get("id", name) != name
+        ):
+            raise ValueError("Invalid or inconsistent provider or model ID")
+
+    data = json.loads(
+        raw, object_pairs_hook=unique, parse_float=finite, parse_constant=finite
+    )
+    if not isinstance(data, dict) or not data:
+        raise ValueError("Expected a nonempty models.dev snapshot")
+    for provider, info in data.items():
+        check_entry(provider, info)
+        if "models" not in info or not isinstance(info["models"], dict):
+            raise ValueError("Missing provider models")
+        for name, row in info["models"].items():
+            check_entry(name, row)
+            if not all(
+                isinstance(row.get(k, {}), dict)
+                for k in ("modalities", "limit", "cost")
+            ):
+                raise ValueError("Invalid upstream metadata")
+            if not all(
+                isinstance(row.get(k, ""), str)
+                for k in ("type", "release_date", "canonical_model_id")
+            ):
+                raise ValueError("Invalid upstream listing")
+            if any(
+                type(v) is not int or not 0 <= v < 2**64
+                for v in row.get("limit", {}).values()
+            ):
+                raise ValueError("Invalid upstream limit")
+            for direction in ("input", "output"):
+                modes = row.get("modalities", {}).get(direction, [])
+                if not isinstance(modes, list) or not all(
+                    isinstance(m, str) for m in modes
+                ):
+                    raise ValueError("Invalid upstream modalities")
+    return data
+
+
+def discovery(current, snapshot):
+    """Observe all direct listings and specialists, even outside generator filters."""
+    providers = {m["provider"] for m in current.values()}
+    observed = []
+    for provider in sorted(snapshot):
+        for name, record in sorted(snapshot[provider]["models"].items()):
+            if name in current and provider == current[name]["provider"]:
+                continue
+            kind = record.get("type")
+            if not kind:
+                kind = "embedding" if "embed" in name.lower() else "chat"
+            canonical = record.get("canonical_model_id")
+            if (
+                provider not in providers
+                and canonical != f"{provider}/{name}"
+                and kind
+                not in ("embedding", "reranking", "speech", "realtime", "transcription")
+            ):
+                continue
+            observed.append(
+                {
+                    "provider": provider,
+                    "id": name,
+                    "kind": kind,
+                    "also_listed_by": current.get(name, {}).get("provider"),
+                    "canonical_model_id": canonical,
+                    "released": record.get("release_date", ""),
+                    "modalities": record.get("modalities"),
+                    "limit": record.get("limit"),
+                    "cost": record.get("cost"),
+                }
+            )
+    # Equal dates retain provider and model ID order.
+    return sorted(observed, key=lambda row: row["released"], reverse=True)
+
+
+def reviewed_metadata(
+    current, old_prices, proposed, rates, *, protected=None, approvals=None
+):
     """Keep shipped routes intact. Return metadata proposals and the review queue."""
+    protected = protected or {}
     models = {key: dict(row) for key, row in current.items()}
     prices = old_prices.copy()
     review = {
-        "new_candidates": [proposed[k] for k in sorted(proposed.keys() - current.keys())],
+        "new_candidates": [
+            proposed[k] for k in sorted(proposed.keys() - current.keys())
+        ],
         "missing_identifiers": sorted(current.keys() - proposed.keys()),
         "route_changes": {},
         "limits": {},
@@ -32,24 +133,45 @@ def reviewed_metadata(current, old_prices, proposed, rates):
         }
         if changes:
             review["route_changes"][key] = changes
-        # Ambiguous IDs must be checked before adopting even metadata.
-        if "provider" in changes or "task" in changes:
-            continue
         for field, before, candidate in [
             ("limits", old.get("limits"), new.get("limits")),
             ("pricing", old_prices.get(key), rates.get(key)),
         ]:
             if before == candidate:
                 continue
-            review[field][key] = {"before": before, "candidate": candidate}
-            # Partial snapshots must not silently delete reviewed input limits,
-            # output rates or tier data. Review the full replacement together.
-            if candidate is None or (before and before.keys() - candidate.keys()):
-                continue
-            if field == "limits":
-                models[key]["limits"] = candidate
-            else:
-                prices[key] = candidate
+            # Never replace a partial rate sheet, change the structure of existing
+            # price tiers, or displace a reviewed override via automatic discovery.
+            eligible = (
+                "provider" not in changes
+                and "task" not in changes
+                and key not in protected.get(field, {})
+                and bool(candidate)
+                and (not before or before.keys() <= candidate.keys())
+                and (
+                    not before
+                    or "tiers" not in before
+                    or before["tiers"] == candidate.get("tiers")
+                )
+            )
+            review[field][key] = {
+                "before": before,
+                "candidate": candidate,
+                "eligible": eligible,
+                "provider": old.get("provider"),
+                "task": old.get("task"),
+            }
+            if eligible and (approvals is None or key in approvals[field]):
+                if field == "limits":
+                    models[key]["limits"] = candidate
+                else:
+                    prices[key] = candidate
+    if approvals:
+        for field in ("limits", "pricing"):
+            for name in approvals[field]:
+                if not review[field].get(name, {}).get("eligible"):
+                    raise ValueError(
+                        f"Cannot apply unreviewed or incomplete {field} for {name!r}"
+                    )
     return models, prices, review
 
 
@@ -149,9 +271,23 @@ def main() -> None:
     parser.add_argument(
         "--metadata-review",
         type=Path,
-        help="Update existing limits and prices. Report proposed changes and media gaps in review JSON.",
+        help="Write a report only. With --apply-*, verify a previous report and apply selected edits.",
     )
+    for field in ("limits", "pricing"):
+        parser.add_argument(
+            f"--apply-{field}",
+            metavar="ID",
+            action="append",
+            default=[],
+            help=f"Approve {field} for one ID in --metadata-review. Repeat to select more.",
+        )
     args = parser.parse_args()
+    if args.metadata_review and args.cutoff:
+        parser.error("metadata review requires an unfiltered snapshot")
+    if (args.apply_limits or args.apply_pricing) and not args.metadata_review:
+        parser.error(
+            "select an existing --metadata-review report before applying changes"
+        )
     if args.add_pinned:
         if args.snapshot or args.cutoff or args.metadata_review:
             parser.error(
@@ -167,11 +303,20 @@ def main() -> None:
         return
     if not args.snapshot:
         parser.error("supply a snapshot or --add-pinned")
-    _rebuild(args.snapshot, cutoff=args.cutoff, review_path=args.metadata_review)
+    _rebuild(
+        args.snapshot,
+        cutoff=args.cutoff,
+        review_path=args.metadata_review,
+        approvals={"limits": args.apply_limits, "pricing": args.apply_pricing},
+    )
 
 
 def _rebuild(
-    snapshot_path: Path, *, cutoff: str | None = None, review_path: Path | None = None
+    snapshot_path: Path,
+    *,
+    cutoff: str | None = None,
+    review_path: Path | None = None,
+    approvals: dict | None = None,
 ) -> None:
     providers = [
         "openai",
@@ -189,8 +334,11 @@ def _rebuild(
         "amazon-bedrock",
         "nvidia",
     ]
-    raw_snapshot = snapshot_path.read_bytes()
-    snapshot = json.loads(raw_snapshot)
+    with snapshot_path.open("rb") as source:
+        raw_snapshot = source.read((32 << 20) + 1)
+    if len(raw_snapshot) > 32 << 20:
+        raise ValueError("Snapshot exceeds 32 MiB")
+    snapshot = _snapshot(raw_snapshot)
     pins = json.loads((ROOT / "data/artifacts.json").read_text(encoding="utf-8"))
     text_mappings = json.loads((ROOT / "data/text_mappings.json").read_text(encoding="utf-8"))
     models = {}
@@ -360,7 +508,9 @@ def _rebuild(
                 continue
             task = (
                 "embedding"
-                if "embed" in model
+                if record.get("type") == "embedding" or "embed" in model
+                else "reranking"
+                if record.get("type") == "reranking"
                 else "reasoning"
                 if record.get("reasoning")
                 else "generation"
@@ -414,6 +564,9 @@ def _rebuild(
     for route, mapping in text_mappings.items():
         if mapping["basis"] != "configured_model":
             continue
+        if review_path and route not in models:
+            # A provider may drop this alias. The review should record a missing ID.
+            continue
         base = models.get(mapping["base_model"])
         if base is None:
             # Some documented base models have no independently listed catalog ID.
@@ -426,9 +579,8 @@ def _rebuild(
 
     # Reviewed additions may cover newer releases or speech-only model APIs
     # outside the text-to-text snapshot. Keep the provenance in the source registry.
-    for name, entry in json.loads(
-        (ROOT / "data/featured_models.json").read_bytes()
-    ).items():
+    featured = json.loads((ROOT / "data/featured_models.json").read_bytes())
+    for name, entry in featured.items():
         if entry.get("artifact") is not None and entry["artifact"] not in pins:
             raise ValueError(f"Unknown tokenizer for {name}")
         models[name] = {"id": name, **{k: v for k, v in entry.items() if k != "source"}}
@@ -599,11 +751,15 @@ def _rebuild(
 
     for repo, pin in pins.items():
         for name in pin.get("vision_models", []):
+            if review_path and name not in models:
+                continue
             if models[name].get("artifact") != repo:
                 raise ValueError(f"Image processor and tokenizer differ for {name}")
             models[name]["vision"] = pin["vision"]
         if template := pin.get("user_template"):
             for name in template["models"]:
+                if review_path and name not in models:
+                    continue
                 if models[name].get("artifact") != repo:
                     raise ValueError(f"Template and tokenizer revisions differ for {name}")
                 models[name]["single_user"] = True
@@ -635,7 +791,7 @@ def _rebuild(
                 ("output", "max_output_tokens"),
             )
             if type(bounds.get(key)) is int
-            and bounds[key] > 0
+            and 0 < bounds[key] < 2**64
             and not (dest == "max_output_tokens" and model.get("task") == "embedding")
         }
         if limits:
@@ -656,10 +812,10 @@ def _rebuild(
                 return isinstance(val, (int, float)) and not isinstance(val, bool)
 
             def scale_micro(val):
-                if not is_number(val) or not math.isfinite(val):
+                if not is_number(val) or not 0 <= val < 2**64:
                     return None
                 dec = Decimal(str(val)) * 1_000_000
-                if dec >= 0 and dec == dec.to_integral_value():
+                if 0 <= dec < 2**64 and dec == dec.to_integral_value():
                     return int(dec)
                 return None
 
@@ -685,10 +841,21 @@ def _rebuild(
                             and isinstance(t.get("tier"), dict)
                             and t["tier"].get("type") == "context"
                             and type(t["tier"].get("size")) is int
-                            and t["tier"]["size"] > 0
+                            and 0 < t["tier"]["size"] < 2**64
                         ],
                         key=lambda t: t["tier"]["size"],
                     )
+                    # Unknown, ambiguous, or malformed tiers make the entire
+                    # price proposal ineligible, even if its base rates fit.
+                    keys = {key for key, _ in long_fields}
+                    if len({t["tier"]["size"] for t in ctx_tiers}) != len(v) or any(
+                        not keys.intersection(t)
+                        or set(t) - keys - {"tier"}
+                        or any(not is_number(t[key]) for key in keys.intersection(t))
+                        for t in ctx_tiers
+                    ):
+                        ok = False
+                        break
                     if len(ctx_tiers) == 1:
                         chosen = ctx_tiers[0]
                         scaled["long_context_threshold"] = chosen["tier"]["size"]
@@ -722,6 +889,11 @@ def _rebuild(
                         has_exact_tier = True
                 elif k == "context_over_200k" and isinstance(v, dict):
                     if not has_exact_tier:
+                        if not v or v.keys() - {key for key, _ in long_fields} or not all(
+                            is_number(rate) for rate in v.values()
+                        ):
+                            ok = False
+                            break
                         scaled["long_context_threshold"] = 200_000
                         for sub_k, dest_k in long_fields:
                             if sub_k in v and is_number(v[sub_k]):
@@ -760,6 +932,7 @@ def _rebuild(
     if astra and astra.get("long_context_threshold") == 272_000:
         astra.setdefault("long_cache_write", 20_000_000)
         astra.setdefault("input_audio", astra["input"])
+    overrides = {}
     overrides_path = ROOT / "data/pricing_overrides.json"
     if overrides_path.exists():
         overrides = json.loads(overrides_path.read_text(encoding="utf-8"))
@@ -769,24 +942,67 @@ def _rebuild(
         for name, rates in overrides.get("models", {}).items():
             if name in models and name not in prices:
                 prices[name] = rates
+    write_models = True
     if review_path:
-        current = json.loads((ROOT / "data/models.json").read_bytes())
-        previous = json.loads((ROOT / "data/pricing.json").read_bytes())
+        rows = json.loads((ROOT / "data/models.json").read_bytes())
+        previous = json.loads((ROOT / "data/pricing.json").read_bytes())["models"]
+        current = {m["id"]: m for m in rows}
+        if len(current) != len(rows):
+            raise ValueError("Duplicate catalog identifiers")
+        protected = {
+            "limits": set(overrides.get("limits", {}))
+            | {k for k, v in featured.items() if "limits" in v},
+            "pricing": overrides.get("models", {}),
+        }
         models, prices, review = reviewed_metadata(
-            {m["id"]: m for m in current}, previous["models"], models, prices
+            current,
+            previous,
+            models,
+            prices,
+            protected=protected,
+            approvals=approvals,
         )
-        review["media_gaps"] = modality_review(current, snapshot)
+        review["media_gaps"] = modality_review(rows, snapshot)
+        review["discovery"] = discovery(current, snapshot)
         print("Catalog review", {k: len(v) for k, v in review.items()})
         review["snapshot_sha256"] = sha256(raw_snapshot).hexdigest()
-        review_path.parent.mkdir(parents=True, exist_ok=True)
-        review_path.write_text(json.dumps(review, indent=2) + "\n", encoding="utf-8")
-        if models == {m["id"]: m for m in current} and prices == previous["models"]:
+        review["schema"] = 1
+        review["baseline_sha256"] = {
+            name: sha256((ROOT / "data" / name).read_bytes()).hexdigest()
+            for name in ("models.json", "pricing.json")
+        }
+        report = (json.dumps(review, sort_keys=True, indent=2) + "\n").encode()
+        if not approvals or not any(approvals.values()):
+            resolved = review_path.resolve()
+            if resolved == snapshot_path.resolve() or (
+                resolved.is_relative_to(ROOT)
+                and not resolved.is_relative_to(ROOT / "target")
+            ):
+                raise ValueError(
+                    "Save the review under target/ or outside the checkout"
+                )
+            review_path.parent.mkdir(parents=True, exist_ok=True)
+            with NamedTemporaryFile(dir=review_path.parent, delete=False) as tmp:
+                tmp.write(report)
+            Path(tmp.name).replace(review_path)
+            return
+        if report != review_path.read_bytes():
+            raise ValueError(
+                "Stale or edited report. Generate and inspect a new review"
+            )
+        write_models = models != current
+        if prices == previous:
+            if write_models:
+                _write_models(models)
             return
 
+    source = f"models.dev api.json SHA-256 {sha256(raw_snapshot).hexdigest()}"
+    if review_path:
+        source = f"Last selected metadata update from {source}"
     (ROOT / "data/pricing.json").write_text(
         json.dumps(
             {
-                "source": f"models.dev api.json SHA-256 {sha256(raw_snapshot).hexdigest()}",
+                "source": source,
                 "models": dict(sorted(prices.items())),
             },
             indent=2,
@@ -795,7 +1011,8 @@ def _rebuild(
         encoding="utf-8",
     )
 
-    _write_models(models)
+    if write_models:
+        _write_models(models)
 
 
 if __name__ == "__main__":
