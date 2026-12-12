@@ -1,11 +1,18 @@
 #include "tocolo.hpp"
 #include <cassert>
+#include <cstdlib>
 #include <iostream>
 #include <string>
 #include <vector>
 
 int main() {
     assert(tocolo::abi_version() == 2);
+    if (const char* cache = std::getenv("TOCOLO_TEST_CACHE"); cache && *cache) {
+        auto pair = tocolo::Counter::open("nlpai-lab/KURE-Reranker-nano", cache, true);
+        auto result = pair.rerank_pair_json("서울 맛집", "한강 근처 식당을 알려 드릴게요.");
+        assert(result.find("\"tokens\":12") != std::string::npos);
+        assert(result == pair.count_json(R"({"op":"rerank_pair","query":"서울 맛집","document":"한강 근처 식당을 알려 드릴게요."})"));
+    }
     auto models = tocolo::models_json();
     assert(models.find("gpt-4o") != std::string::npos);
 

@@ -27,6 +27,35 @@ fn reads_stdin_without_trimming() {
     assert_eq!(v["tokens"], 3);
 }
 #[test]
+#[ignore = "requires cached reranker tokenizer"]
+fn rerank_counts_formatted_input_without_truncating() {
+    let cache = std::env::var("TOCOLO_TEST_CACHE").unwrap();
+    let mut child = cmd()
+        .args([
+            "--cache",
+            &cache,
+            "rerank-pair",
+            "nlpai-lab/KURE-Reranker-nano",
+            "한글[SEP]",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"<s>\t</s>\0<mask>")
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success());
+    let value: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(value["tokens"], 15);
+    assert_eq!(value["quality"], "exact");
+}
+
+#[test]
 fn strict_proxy_returns_failure() {
     let out = cmd()
         .args(["--exact-text", "text", "claude-opus-5-5", "hello"])

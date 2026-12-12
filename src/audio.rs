@@ -66,12 +66,24 @@ pub enum AudioMethod {
     CanarySalm,
     /// StepAudio 3 Gen temporal frame rate.
     StepGenFrames,
-    /// NVIDIA Nemotron Transcribe 16 kHz positions.
+    /// NVIDIA Nemotron Transcribe 16 kHz positions for one clip up to one hour.
     NemotronTranscribe,
     /// NVIDIA Nano Omni centered 16 kHz Parakeet placeholders.
     NemotronOmni,
     /// Kanana-2-O mono 16 kHz audio placeholders including both delimiters.
     KananaOmni,
+    /// Phi-4 Multimodal 16 kHz audio placeholder positions.
+    Phi4Multimodal,
+    /// VibeVoice ASR 24 kHz audio span including both markers.
+    VibeVoiceAsr,
+    /// Audio Flamingo 3 16 kHz audio placeholders.
+    AudioFlamingo3,
+    /// Audio Flamingo Next 16 kHz audio span including both markers.
+    AudioFlamingoNext,
+    /// Canary-1B-v2 16 kHz noncausal encoder positions.
+    CanaryV2,
+    /// Nemotron streaming ASR whole-clip 16 kHz causal encoder positions.
+    NemotronAsrStreaming,
     /// Salesforce SOV-Transcribe-1 16 kHz positions.
     SovTranscribe,
     /// Whisper / Distil-Whisper padded 30 s encoder window (1,500 positions).
@@ -101,6 +113,41 @@ pub enum AudioMethod {
 }
 
 impl AudioMethod {
+    /// Native sample rate (Hz) required by [`Counter::audio`], or `None` if
+    /// the local rule uses the supplied rate. This describes counting only.
+    /// See [`Counter::audio_resampled`] for other rates.
+    #[must_use]
+    pub const fn required_sample_rate(self) -> Option<u32> {
+        match self {
+            Self::Qwen3Asr
+            | Self::ParakeetNemoV2
+            | Self::NemotronOmni
+            | Self::KananaOmni
+            | Self::Phi4Multimodal
+            | Self::AudioFlamingo3
+            | Self::AudioFlamingoNext
+            | Self::CanaryV2
+            | Self::NemotronAsrStreaming
+            | Self::ParakeetTransformersV3
+            | Self::CanarySalm
+            | Self::NemotronTranscribe
+            | Self::CohereTranscribe
+            | Self::Gemma4Conformer
+            | Self::Gemma4Unified
+            | Self::WhisperWindow
+            | Self::SovTranscribe
+            | Self::VoxtralChunked => Some(16_000),
+            Self::MimoAudioPatches
+            | Self::MuseSparkOpen
+            | Self::VibeVoiceAsr
+            | Self::MuseVoiceTranscribe
+            | Self::BreezeCodec
+            | Self::VoxtralTtsReference => Some(24_000),
+            Self::MingLatents | Self::FishDac => Some(44_100),
+            _ => None,
+        }
+    }
+
     /// Return the machine-readable measurement [`CountUnit`] reported by this audio method.
     #[must_use]
     pub const fn unit(self) -> CountUnit {
@@ -119,6 +166,10 @@ impl AudioMethod {
             Self::NemotronTranscribe
             | Self::NemotronOmni
             | Self::KananaOmni
+            | Self::Phi4Multimodal
+            | Self::VibeVoiceAsr
+            | Self::AudioFlamingo3
+            | Self::AudioFlamingoNext
             | Self::Gemma4Conformer
             | Self::Gemma4Unified => CountUnit::Placeholders,
             Self::Qwen3Asr
@@ -128,6 +179,8 @@ impl AudioMethod {
             | Self::VoxtralChunked
             | Self::VoxtralTtsReference
             | Self::CanarySalm
+            | Self::CanaryV2
+            | Self::NemotronAsrStreaming
             | Self::StepGenFrames
             | Self::SovTranscribe
             | Self::WhisperWindow
@@ -311,6 +364,21 @@ impl Counter {
                 )?
             }
             AudioMethod::Rate25 => {
+                // A clip is one recording or one continuous streaming session.
+                // The optional diarization setting has a shorter, caller-side limit.
+                let seconds = match self.model.id.as_str() {
+                    "gemini-transcribe-1" => Some(8 * 3600),
+                    "gemini-transcribe-live-1" => Some(600),
+                    _ => None,
+                };
+                if let Some(limit) = seconds
+                    && frames > u64::from(sample_rate) * limit
+                {
+                    return Err(Error::Invalid(format!(
+                        "{} accepts up to {limit} seconds per input",
+                        self.model.id
+                    )));
+                }
                 duration_count(frames, sample_rate, 25, 1, "audio_25_tokens_per_second")?
             }
             AudioMethod::Rate32 => duration_count(
@@ -331,6 +399,70 @@ impl Counter {
                     (1 + frames / 160).div_ceil(8),
                     Quality::Estimate,
                     "nemotron_omni_audio_placeholders",
+                )
+            }
+            AudioMethod::VibeVoiceAsr => {
+                if sample_rate != 24_000 || !(1..=86_400_000).contains(&frames) {
+                    return Err(Error::Invalid(
+                        "VibeVoice ASR expects nonempty mono 24000 Hz audio up to one hour".into(),
+                    ));
+                }
+                // Count the acoustic span only. The template renders the
+                // duration separately as text in the transcription instruction.
+                (
+                    frames.div_ceil(3200) + 2,
+                    Quality::Formula,
+                    "vibe_voice_asr_audio_with_markers",
+                )
+            }
+            AudioMethod::AudioFlamingo3 | AudioMethod::AudioFlamingoNext => {
+                if sample_rate != 16_000 || frames == 0 {
+                    return Err(Error::Invalid(
+                        "Audio Flamingo expects nonempty mono 16000 Hz audio".into(),
+                    ));
+                }
+                let (seconds, markers, name) = if method == AudioMethod::AudioFlamingoNext {
+                    (1800, 2, "audio_flamingo_next_audio_with_markers")
+                } else {
+                    (600, 0, "audio_flamingo3_audio_placeholders")
+                };
+                // The processor truncates to whole 30 s windows at its cap.
+                // Sum the unmasked hops across windows, then apply stride-two
+                // convolution (ceil) followed by average pooling (floor).
+                let mel = frames.min(seconds * 16_000).div_ceil(160);
+                (mel.div_ceil(2) / 2 + markers, Quality::Formula, name)
+            }
+            AudioMethod::NemotronAsrStreaming => {
+                if sample_rate != 16_000 || frames == 0 {
+                    return Err(Error::Invalid(
+                        "Nemotron ASR expects nonempty mono 16000 Hz audio".into(),
+                    ));
+                }
+                // One complete clip, without streaming cache overlap. Causal
+                // padding adds one position after each stride-two convolution.
+                let mut positions = frames / 160;
+                for _ in 0..3 {
+                    positions = positions / 2 + 1;
+                }
+                (
+                    positions,
+                    Quality::Formula,
+                    "nemotron_asr_streaming_whole_clip_positions",
+                )
+            }
+            AudioMethod::Phi4Multimodal => {
+                if sample_rate != 16_000 || frames < 400 {
+                    return Err(Error::Invalid(
+                        "Phi-4 expects at least 25 ms of mono 16000 Hz audio".into(),
+                    ));
+                }
+                // Only complete 25 ms windows count. The processor replaces
+                // each tag with one placeholder per started group of eight hops.
+                let windows = 1 + (frames - 400) / 160;
+                (
+                    windows.div_ceil(8),
+                    Quality::Formula,
+                    "phi4_multimodal_audio_placeholders",
                 )
             }
             AudioMethod::KananaOmni => {
@@ -361,6 +493,7 @@ impl Counter {
                 )
             }
             AudioMethod::CanarySalm
+            | AudioMethod::CanaryV2
             | AudioMethod::NemotronTranscribe
             | AudioMethod::ParakeetTransformersV3
             | AudioMethod::CohereTranscribe => {
@@ -372,11 +505,15 @@ impl Counter {
                 }
                 // These frontends mask the incomplete final mel hop.
                 let name = match method {
-                    AudioMethod::CanarySalm => {
+                    AudioMethod::CanarySalm | AudioMethod::CanaryV2 => {
                         if frames < 320 {
                             return Err(Error::Invalid("Canary expects at least two complete mel frames (320 samples) for per-feature normalization".into()));
                         }
-                        "canary_salm_nemo_2_5_audio_positions"
+                        if method == AudioMethod::CanaryV2 {
+                            "canary_v2_encoder_positions"
+                        } else {
+                            "canary_salm_nemo_2_5_audio_positions"
+                        }
                     }
                     AudioMethod::CohereTranscribe => {
                         if frames > 560_000 {
@@ -386,7 +523,14 @@ impl Counter {
                         }
                         "cohere_transcribe_encoder_positions"
                     }
-                    AudioMethod::NemotronTranscribe => "nemotron_transcribe_audio_positions",
+                    AudioMethod::NemotronTranscribe => {
+                        if frames > 3_600 * 16_000 {
+                            return Err(Error::Invalid(
+                                "Nemotron 3.5 Transcribe supports one clip up to one hour".into(),
+                            ));
+                        }
+                        "nemotron_transcribe_audio_positions"
+                    }
                     _ => "parakeet_v3_transformers_encoder_positions",
                 };
                 ((frames / 160).div_ceil(8), Quality::Formula, name)
@@ -536,7 +680,7 @@ impl Counter {
         }
         let method = self.audio_method(direction)?;
         if allow_resample
-            && let Some(target_sr) = required_sample_rate(method)
+            && let Some(target_sr) = method.required_sample_rate()
             && target_sr != sample_rate
         {
             let resampled =
@@ -743,6 +887,12 @@ impl Counter {
                         | AudioMethod::ParakeetNemoV2
                         | AudioMethod::NemotronOmni
                         | AudioMethod::KananaOmni
+                        | AudioMethod::Phi4Multimodal
+                        | AudioMethod::VibeVoiceAsr
+                        | AudioMethod::AudioFlamingo3
+                        | AudioMethod::AudioFlamingoNext
+                        | AudioMethod::CanaryV2
+                        | AudioMethod::NemotronAsrStreaming
                         | AudioMethod::ParakeetTransformersV3
                         | AudioMethod::CanarySalm
                         | AudioMethod::NemotronTranscribe
@@ -964,31 +1114,6 @@ fn duration_count(
     let count =
         u64::try_from(value).map_err(|_| Error::Invalid("audio count exceeds u64".into()))?;
     Ok((count, Quality::Estimate, name))
-}
-
-fn required_sample_rate(method: AudioMethod) -> Option<u32> {
-    match method {
-        AudioMethod::Qwen3Asr
-        | AudioMethod::ParakeetNemoV2
-        | AudioMethod::NemotronOmni
-        | AudioMethod::KananaOmni
-        | AudioMethod::ParakeetTransformersV3
-        | AudioMethod::CanarySalm
-        | AudioMethod::NemotronTranscribe
-        | AudioMethod::CohereTranscribe
-        | AudioMethod::Gemma4Conformer
-        | AudioMethod::Gemma4Unified
-        | AudioMethod::WhisperWindow
-        | AudioMethod::SovTranscribe
-        | AudioMethod::VoxtralChunked => Some(16_000),
-        AudioMethod::MimoAudioPatches
-        | AudioMethod::MuseSparkOpen
-        | AudioMethod::MuseVoiceTranscribe
-        | AudioMethod::BreezeCodec
-        | AudioMethod::VoxtralTtsReference => Some(24_000),
-        AudioMethod::MingLatents | AudioMethod::FishDac => Some(44_100),
-        _ => None,
-    }
 }
 
 /// Pure-Rust FLAC STREAMINFO header probe: returns (total_samples, sample_rate, channels).

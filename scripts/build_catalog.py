@@ -198,14 +198,39 @@ def modality_review(models, snapshot):
                 "missing": missing,
                 "frame_fallback": "video" in missing
                 and bool(rules["image"])
-                and model["task"] != "embedding",
+                and rules["image"] not in ("kanana_omni", "cohere_command_a")
+                and model["task"] not in ("embedding", "reranking", "image_to_text"),
             }
     return results
 
 
 def _checkpoint_media(model):
+    # A visual processor can be shared across a vision-only and an omni
+    # checkpoint. Only enable speech for an explicit audio-capable model.
+    vision = model.get("vision")
+    if vision in ("nemotron_omni", "nemotron_nano_vl_v2"):
+        model["video"] = vision
+    if model.get("artifact") == "nvidia/Nemotron-3-Nano-Omni-30B-A3B-Reasoning-BF16":
+        model["audio"] = {"input": "nemotron_omni"}
+    if model["id"] == "aisingapore/Gemma-SEA-LION-v5-E2B":
+        model["audio"] = {"input": "gemma4_conformer"}
+    if vision == "phi4_multimodal":
+        model["audio"] = {"input": vision}
+    if model["id"] in (
+        "MiniMaxAI/MiniMax-M3",
+        "MiniMaxAI/MiniMax-M3.1-Flash",
+        "MiniMax-M3",
+        "MiniMax-M3.1-Flash",
+    ):
+        model.setdefault("vision", "minimax_m3")
+        model.setdefault("video", "minimax_m3")
+    if model["id"] == "mistralai/Mistral-Multimodal-Embed-1B":
+        model.setdefault("vision", "mistral_embedding")
     if model["id"] == "kakaocorp/kanana-2-o-1.3b":
         model.update(vision="kanana_omni", audio={"input": "kanana_omni"})
+    # https://docs.cohere.com/v2/docs/image-inputs
+    if model["id"] == "command-a-vision-07-2025":
+        model["vision"] = "cohere_command_a"
 
 
 def add_pinned(current, featured, pins):
@@ -216,7 +241,7 @@ def add_pinned(current, featured, pins):
     if len(models) != len(current):
         raise ValueError("Duplicate catalog identifiers")
     fields = {"provider", "task", "backend", "artifact", "limits", "released", "source"}
-    tasks = {"generation", "reasoning", "embedding", "reranking", "decision"}
+    tasks = {"generation", "reasoning", "embedding", "reranking", "decision", "image_to_text"}
     for name in sorted(featured.keys() - models.keys()):
         entry = featured[name]
         if name.lower() in occupied:
@@ -233,11 +258,25 @@ def add_pinned(current, featured, pins):
         repo = entry.get("artifact") or ""
         pin = pins.get(repo, {})
         revision = pin.get("revision", "")
+        direct_deberta = (
+            pin.get("format") == "deberta_transformers_5_23"
+            and repo == name
+            and re.fullmatch(r"microsoft/m?deberta-v[23]-[\w.-]+", repo)
+            and entry["task"] == "decision"
+            and pin.get("url") == f"https://huggingface.co/{repo}/resolve/{revision}/spm.model"
+        )
+        direct_tekken = (
+            pin.get("format") == "tekken"
+            and repo == name
+            and re.fullmatch(r"mistralai/Ministral-3-(?:3|8|14)B-Reasoning-2512", repo)
+            and entry["task"] == "reasoning"
+            and pin.get("url") == f"https://huggingface.co/{repo}/resolve/{revision}/tekken.json"
+        )
         if (
             not re.fullmatch(r"\w[\w.-]*/\w[\w.-]*", repo)
             or entry.get("provider") != repo.split("/")[0]
             or entry.get("source") != f"https://huggingface.co/{repo}/tree/{revision}"
-            or pin.get("format")
+            or (pin.get("format") and not (direct_deberta or direct_tekken))
             or pin.get("asset_only", False) is not (repo != name)
             or not pin.get("license")
             or not re.fullmatch("[0-9a-f]{40}", revision)
@@ -248,6 +287,8 @@ def add_pinned(current, featured, pins):
             raise ValueError(f"Missing or inconsistent origin pin for {name}")
         occupied.add(name.lower())
         models[name] = {"id": name, **{k: v for k, v in entry.items() if k != "source"}}
+        if name in pin.get("vision_models", []):
+            models[name]["vision"] = pin["vision"]
         _checkpoint_media(models[name])
         if name in pin.get("user_template", {}).get("models", []):
             models[name]["single_user"] = True
@@ -580,8 +621,9 @@ def _rebuild(
     for route, mapping in text_mappings.items():
         if mapping["basis"] != "configured_model":
             continue
-        if review_path and route not in models:
-            # A provider may drop this alias. The review should record a missing ID.
+        if route not in models:
+            # A route can be newer than the snapshot or absent after retirement.
+            # Only inherit for actual entries. Reviews report the missing route.
             continue
         base = models.get(mapping["base_model"])
         if base is None:
@@ -671,22 +713,14 @@ def _rebuild(
                          video="qwen_hosted")
         elif name in ("Qwen/Qwen3-VL-Embedding-2B", "Qwen/Qwen3-VL-Embedding-8B"):
             model["video"] = "qwen_vl_embedding"
-        elif name in ("MiniMaxAI/MiniMax-M3", "MiniMaxAI/MiniMax-M3.1-Flash",
-                      "MiniMax-M3", "MiniMax-M3.1-Flash"):
-            model.update(vision="minimax_m3", video="minimax_m3")
         elif name in ("XiaomiMiMo/MiMo-V2.6-Flash-RL", "XiaomiMiMo/MiMo-V2.6-Pro-RL",
                       "mimo-v2.6-flash", "mimo-v2.6-pro", "mimo-v2.6-pro-ultraspeed"):
             model.update(vision="mimo_v26", audio={"input": "mimo_audio_patches"})
-        elif name == "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning":
-            model.update(vision="nemotron_omni", video="nemotron_omni",
-                         audio={"input": "nemotron_omni"})
         elif name in ("glm-4.5v", "glm-4.6v", "glm-4.6v-flash"):
             model["vision"] = "glm4v"
         elif name in ("zai-org/GLM-5.3-Flash", "glm-5.3-flash",
                       "glm-5.3-flashx", "glm-5.3-flashx-legal"):
             model["vision"] = "glm5_flash"
-        elif name == "mistralai/Mistral-Multimodal-Embed-1B":
-            model["vision"] = "mistral_embedding"
         elif name in (
             "qwen-vl-ocr",
             "qwen3-omni-flash",
@@ -952,12 +986,18 @@ def _rebuild(
     overrides_path = ROOT / "data/pricing_overrides.json"
     if overrides_path.exists():
         overrides = json.loads(overrides_path.read_text(encoding="utf-8"))
-        for name, lim in overrides.get("limits", {}).items():
-            if name in models and "limits" not in models[name]:
-                models[name]["limits"] = lim
-        for name, rates in overrides.get("models", {}).items():
-            if name in models and name not in prices:
-                prices[name] = rates
+    # Preview the upstream candidate even when the reviewed processor budget
+    # or rate sheet takes precedence in a full rebuild.
+    curated_limits = overrides.get("limits", {}) | {
+        name: entry["limits"] for name, entry in featured.items() if "limits" in entry
+    }
+    curated_prices = overrides.get("models", {})
+    for name, limits in curated_limits.items():
+        if name in models and (not review_path or "limits" not in models[name]):
+            models[name]["limits"] = limits
+    for name, rates in curated_prices.items():
+        if name in models and (not review_path or name not in prices):
+            prices[name] = rates
     write_models = True
     if review_path:
         rows = json.loads((ROOT / "data/models.json").read_bytes())
@@ -965,11 +1005,7 @@ def _rebuild(
         current = {m["id"]: m for m in rows}
         if len(current) != len(rows):
             raise ValueError("Duplicate catalog identifiers")
-        protected = {
-            "limits": set(overrides.get("limits", {}))
-            | {k for k, v in featured.items() if "limits" in v},
-            "pricing": overrides.get("models", {}),
-        }
+        protected = {"limits": curated_limits, "pricing": curated_prices}
         models, prices, review = reviewed_metadata(
             current,
             previous,

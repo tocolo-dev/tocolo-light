@@ -68,7 +68,8 @@ pub enum ChunkBoundary {
     Line,
     /// Prefer breaking on blank-line paragraph boundaries, falling back to lines.
     Paragraph,
-    /// Prefer breaking on sentence-ending punctuation followed by whitespace, falling back to lines.
+    /// Prefer terminal punctuation with any closing quotes or brackets. Require whitespace
+    /// after ASCII punctuation. Allow 。！？ without a space. Fall back to line breaks.
     Sentence,
 }
 
@@ -808,7 +809,34 @@ fn snap_boundary(
             if !is_cjk && !matches!(ch, '.' | '!' | '?') {
                 continue;
             }
-            let after = i + ch.len_utf8();
+            // Dotted initials such as U.S. and e.g. often precede another word.
+            if ch == '.'
+                && let [.., a, b'.', b] = &prefix.as_bytes()[..i]
+                && a.is_ascii_alphabetic()
+                && b.is_ascii_alphabetic()
+            {
+                continue;
+            }
+            // Keep closing marks with their sentence, including nested quotes.
+            let mark_end = i + ch.len_utf8();
+            let tail = prefix[mark_end..].trim_start_matches([
+                '"', '\'', '’', '”', '»', '」', '』', '〉', '》', '】', ')', '）', ']',
+            ]);
+            let after = prefix.len() - tail.len();
+            if is_cjk {
+                // A Korean particle attaches directly to a closing quote, as in
+                // “설치할까요？”라고. Preserve unspaced Chinese and Japanese sentences.
+                let following = tail.chars().next().or(next_char);
+                if matches!(following, Some('。' | '！' | '？' | '.' | '!' | '?'))
+                    || (after > mark_end
+                        && matches!(
+                            following,
+                            Some('가'..='힣' | '\u{1100}'..='\u{11ff}' | 'ㄱ'..='ㆎ')
+                        ))
+                {
+                    continue;
+                }
+            }
             let cand =
                 if let Some(ws) = prefix[after..].chars().next().filter(|c| c.is_whitespace()) {
                     if ws == '\r' {
@@ -1310,6 +1338,10 @@ pub struct CompareOptions<'a> {
 pub struct ModelComparison {
     /// Canonical model ID.
     pub model: String,
+    /// Original ID when an alias or dated snapshot was requested. A price
+    /// sheet can distinguish several routes to the same canonical model.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requested_model: Option<String>,
     /// Provider name.
     pub provider: String,
     /// Input tokens counted for this model.
@@ -1357,6 +1389,7 @@ fn build_comparison(
     Ok((
         ModelComparison {
             model: counter.model().id.clone(),
+            requested_model: counter.requested_alias.as_deref().map(str::to_owned),
             provider: counter.model().provider.clone(),
             tokens,
             output_tokens: options.output_tokens,

@@ -26,6 +26,8 @@ The two JSON files reverse library loading order. Both retain baseline in column
 
 A changed count, method, quality, unit, sampled token total or budget answer fails the check. A slowdown above 3% in at least three quarters of rounds raises an advisory. Reproduce flags across load orders on the same hardware before attributing a slowdown to an engine. Runner models and load vary. Compare each candidate to its paired baseline on that runner.
 
+BPE lookups use randomized hash tables. Every trial on one counter shares its table layout. For a small or inconsistent change, repeat the comparison in fresh processes and run the same test on two separate copies of one library to measure normal variation.
+
 On macOS and Linux, `--startup` launches a fresh interpreter for each engine and library. It records time spent opening the counter and counting the first short query, with peak process RSS before and after. This includes library loading and the interpreter. File system caches can already be warm. One observation per run helps diagnose large changes. Repeat it before drawing conclusions.
 
 ## Editing performance

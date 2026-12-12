@@ -9,6 +9,7 @@ module Tocolo::Native
   U64 = -Fiddle::TYPE_LONG_LONG
   SIZE = Fiddle::TYPE_SIZE_T
 
+  OPTIONAL = %i[recount rerank_pair].freeze
   SIGNATURES = {
     abi_version: [[].freeze, U32].freeze,
     open: [[PTR, PTR, U8, PTR].freeze, PTR].freeze,
@@ -19,6 +20,7 @@ module Tocolo::Native
     count: [[PTR, PTR].freeze, PTR].freeze,
     text: [[PTR, PTR, SIZE].freeze, PTR].freeze,
     recount: [[PTR, PTR, SIZE].freeze, PTR].freeze,
+    rerank_pair: [[PTR, PTR, SIZE, PTR, SIZE].freeze, PTR].freeze,
     text_tokens: [[PTR, PTR, SIZE, PTR].freeze, PTR].freeze,
     text_batch: [[PTR, PTR, SIZE, PTR, SIZE, PTR].freeze, PTR].freeze,
     estimate_sampled: [[PTR, PTR, SIZE, PTR].freeze, PTR].freeze,

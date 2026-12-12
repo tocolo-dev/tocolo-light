@@ -1,5 +1,12 @@
+import json
 import unittest
-from scripts.build_catalog import add_pinned, modality_review, reviewed_metadata
+from scripts.build_catalog import (
+    ROOT,
+    _checkpoint_media,
+    add_pinned,
+    modality_review,
+    reviewed_metadata,
+)
 
 
 class CatalogReview(unittest.TestCase):
@@ -23,6 +30,12 @@ class CatalogReview(unittest.TestCase):
         }
         featured = {"A/old": {"backend": "proxy"}, name: row}
         result = add_pinned(current, featured, {name: pin})
+        # Tied tokenizer bytes do not imply matching processor configurations.
+        visual = {**pin, "vision": "phi4_multimodal", "vision_models": [name]}
+        self.assertNotIn("vision", add_pinned(current, featured, {name: pin})[name])
+        added_media = add_pinned(current, featured, {name: visual})[name]
+        self.assertEqual(added_media["vision"], "phi4_multimodal")
+        self.assertEqual(added_media["audio"], {"input": "phi4_multimodal"})
         self.assertEqual(result["A/old"], current[0])
         self.assertEqual(result[name]["artifact"], name)
         self.assertNotIn("source", result[name])
@@ -55,6 +68,85 @@ class CatalogReview(unittest.TestCase):
                 add_pinned(current, featured, {name: invalid})
         with self.assertRaises(ValueError):
             add_pinned([{"id": name.upper()}], featured, {name: pin})
+
+    def test_raw_checkpoint_additions_restore_reviewed_media_rules(self):
+        data = ROOT / "data"
+        pins = json.loads((data / "artifacts.json").read_bytes())
+        featured = json.loads((data / "featured_models.json").read_bytes())
+        shipped = json.loads((data / "models.json").read_bytes())
+        names = {
+            "MiniMaxAI/MiniMax-M3.1-Flash",
+            "mistralai/Mistral-Multimodal-Embed-1B",
+            "microsoft/Phi-4-multimodal-instruct",
+            "nvidia/Nemotron-3.5-Embed-1B-BF16",
+            "nvidia/Nemotron-3-Nano-Omni-30B-A3B-Reasoning-BF16",
+        }
+        restored = add_pinned([], {name: featured[name] for name in names}, pins)
+        expected = {row["id"]: row for row in shipped if row["id"] in names}
+        self.assertEqual(restored, expected)
+
+    def test_ministral_requires_the_direct_reasoning_checkpoint_and_pinned_tekken(self):
+        name = "mistralai/Ministral-3-14B-Reasoning-2512"
+        rev = "1" * 40
+        row = {
+            "provider": "mistralai",
+            "task": "reasoning",
+            "backend": "artifact",
+            "artifact": name,
+            "source": f"https://huggingface.co/{name}/tree/{rev}",
+        }
+        pin = {
+            "revision": rev,
+            "license": "apache-2.0",
+            "sha256": "2" * 64,
+            "bytes": 1,
+            "format": "tekken",
+            "url": f"https://huggingface.co/{name}/resolve/{rev}/tekken.json",
+        }
+        result = add_pinned([], {name: row}, {name: pin})
+        self.assertEqual(result[name]["task"], "reasoning")
+        for url in (
+            pin["url"].replace(rev, "main"),
+            pin["url"].replace("tekken", "tokenizer"),
+        ):
+            with self.subTest(url=url), self.assertRaises(ValueError):
+                add_pinned([], {name: row}, {name: {**pin, "url": url}})
+        with self.assertRaises(ValueError):
+            add_pinned([], {name: {**row, "task": "embedding"}}, {name: pin})
+        with self.assertRaises(ValueError):
+            add_pinned([], {"alias": row}, {name: {**pin, "asset_only": True}})
+
+    def test_deberta_requires_the_direct_checkpoint_and_pinned_vocabulary(self):
+        name = "microsoft/deberta-v3-base"
+        rev = "1" * 40
+        row = {
+            "provider": "microsoft",
+            "task": "decision",
+            "backend": "artifact",
+            "artifact": name,
+            "source": f"https://huggingface.co/{name}/tree/{rev}",
+        }
+        pin = {
+            "revision": rev,
+            "license": "mit",
+            "sha256": "2" * 64,
+            "bytes": 1,
+            "format": "deberta_transformers_5_23",
+            "url": f"https://huggingface.co/{name}/resolve/{rev}/spm.model",
+        }
+        self.assertEqual(
+            add_pinned([], {name: row}, {name: pin})[name]["task"], "decision"
+        )
+        for bad in (
+            {"format": "sentencepiece"},
+            {"url": pin["url"].replace(rev, "main")},
+        ):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                add_pinned([], {name: row}, {name: {**pin, **bad}})
+        with self.assertRaises(ValueError):
+            add_pinned([], {name: {**row, "task": "embedding"}}, {name: pin})
+        with self.assertRaises(ValueError):
+            add_pinned([], {"alias": row}, {name: {**pin, "asset_only": True}})
 
     def test_preserve_routes_and_report_new_candidates(self):
         current = {"a": {"backend": "proxy", "limits": {"context_window": 8}}, "b": {}}
@@ -114,3 +206,16 @@ class CatalogReview(unittest.TestCase):
         embedding = {**row, "task": "embedding", "audio": {"input": "in"}}
         self.assertFalse(modality_review([embedding], snapshot)["a"]["frame_fallback"])
         self.assertFalse(modality_review([{**embedding, "video": "clip"}], snapshot))
+
+    def test_command_a_vision_preserves_the_image_only_rule(self):
+        name = "command-a-vision-07-2025"
+        row = {"id": name, "provider": "cohere", "task": "generation"}
+        _checkpoint_media(row)
+        self.assertEqual(row.get("vision"), "cohere_command_a")
+        self.assertNotIn("video", row)
+        snapshot = {
+            "cohere": {"models": {name: {"modalities": {"input": ["image", "video"]}}}}
+        }
+        gap = modality_review([row], snapshot)[name]
+        self.assertEqual(gap["missing"], ["video"])
+        self.assertFalse(gap["frame_fallback"])

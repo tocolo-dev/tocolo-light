@@ -33,6 +33,8 @@ final class Native {
         Pointer tocolo_v2_count(Pointer counter, byte[] request);
         Pointer tocolo_v2_text(Pointer counter, byte[] input, long length);
         Pointer tocolo_v2_recount(Pointer counter, byte[] input, long length);
+        Pointer tocolo_v2_rerank_pair(Pointer counter, byte[] query, long queryLength,
+                                      byte[] document, long documentLength);
         Pointer tocolo_v2_text_tokens(Pointer counter, byte[] input, long length, long[] out);
         Pointer tocolo_v2_text_batch(Pointer counter, byte[] input, long length, long[] ends, long rows, long[] out);
         Pointer tocolo_v2_media(Pointer counter, byte[] data, long length, byte[] options);
@@ -122,8 +124,24 @@ final class Native {
 
     String textJson(Handle c, String input, boolean edited) {
         var bytes = Utf8.encode(input);
-        return json(edited ? api.tocolo_v2_recount(c.pointer(), bytes, bytes.length)
-                           : api.tocolo_v2_text(c.pointer(), bytes, bytes.length));
+        if (edited) {
+            try {
+                return json(api.tocolo_v2_recount(c.pointer(), bytes, bytes.length));
+            } catch (UnsatisfiedLinkError missing) {
+                // Older ABI 2 libraries can still count the entire document.
+            }
+        }
+        return json(api.tocolo_v2_text(c.pointer(), bytes, bytes.length));
+    }
+
+    String rerankPairJson(Handle c, String query, String document) {
+        var q = Utf8.encode(query);
+        var d = Utf8.encode(document);
+        try {
+            return json(api.tocolo_v2_rerank_pair(c.pointer(), q, q.length, d, d.length));
+        } catch (UnsatisfiedLinkError missing) {
+            throw new UnsupportedOperationException("rerankPairJson requires a newer Tocolo native library", missing);
+        }
     }
 
     long tokens(Handle c, String text) { return scalar(c, Utf8.encode(text)); }

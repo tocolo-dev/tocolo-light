@@ -2,6 +2,7 @@
 
 import json
 import tempfile
+import unicodedata
 import unittest
 import urllib.error
 from decimal import Decimal
@@ -79,6 +80,8 @@ def plan(
     top_embeddings=0,
     include_free=False,
     resolver=lookup,
+    cache=None,
+    pool_cls=None,
 ):
     args = SimpleNamespace(
         provider="openrouter",
@@ -88,7 +91,7 @@ def plan(
         budget_tokens=tokens,
         refresh=False,
         execute=False,
-        cache=None,
+        cache=cache,
         shard=shard,
         shards=shards,
         top_text=top_text,
@@ -96,7 +99,7 @@ def plan(
         include_free=include_free,
     )
     with patch.object(live, "catalog_snapshot", return_value=data or snapshot(model())):
-        return live.plan(args, Local, resolver)
+        return live.plan(args, Local, resolver, pool_cls)
 
 
 GOOD_KEY = {
@@ -216,6 +219,134 @@ class RouterPlan(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "missing price"):
             plan(models=missing["id"], data=snapshot(missing))
 
+    def test_optional_suites_preserve_the_existing_plans(self):
+        # Fingerprints cover payloads, wire bodies, order and reservations.
+        data = snapshot(model())
+        data[router.EMBED]["data"] = [model("mongodb/voyage-4", router.EMBED)]
+        for suite, expected in {
+            "smoke": "e1babe2bddc5ac6e285dac098962fcf71a4df2fe2e067a3ed6dfa5731dfd2056",
+            "full": "c3840f4fa90810144c4b8a212d05bf32cc5e80befe9a62775ddac940b5516e07",
+            "extended": "e874ea1895029fb23ac258e517d96583aadf345f2915fb10633047b486d66f9d",
+        }.items():
+            report, _ = plan(suite=suite, data=data)
+            self.assertEqual(report["plan_sha256"], expected, suite)
+
+    def test_korean_suite_keeps_distinct_inputs_for_chat_and_embedding(self):
+        data = snapshot(model())
+        data[router.EMBED]["data"] = [model("mongodb/voyage-4", router.EMBED)]
+        report, routes = plan(suite="korean", data=data)
+        self.assertEqual(report["totals"]["requests"], 8)
+        for name, route in routes.items():
+            rows = [r for r in report["plan"] if r["model"] == name]
+            self.assertEqual(len({r["request_sha256"] for r in rows}), 4)
+            payloads = [
+                live.wire_body("openrouter", route, live.PROBES[r["probe"]])
+                for r in rows
+            ]
+            nfc, nfd, compact, chat = [
+                b["input"] if "input" in b else b["messages"][0]["content"]
+                for b in payloads
+            ]
+            self.assertNotEqual(nfc, nfd)
+            self.assertEqual(nfd, unicodedata.normalize("NFD", nfc))
+            self.assertEqual(nfc, unicodedata.normalize("NFC", nfd))
+            self.assertEqual(compact, nfc.replace(" ", ""))
+            self.assertIn("ㅠㅠ", chat)
+
+    def test_korean_suite_skips_a_route_if_the_decomposition_does_not_fit(self):
+        with patch.object(
+            Local,
+            "chat_detailed",
+            side_effect=[
+                {"total": n, "quality": "estimate", "method": "fixture"}
+                for n in [10, 60, 12, 22]
+            ],
+        ):
+            data = snapshot(dict(model(), context_length=50))
+            with self.assertRaisesRegex(ValueError, "no probes"):
+                plan(suite="korean", data=data)
+
+    def test_auto_skips_missing_installs_but_explicit_and_integrity_errors_fail(self):
+        data = snapshot(model(), model("openai/gpt-4.1"))
+        message = "invalid tokenizer artifact: install the tokenizer for chat"
+
+        def resolve(name):
+            return {"id": name.removeprefix("openrouter/openai/")}
+
+        original = Local.chat_detailed
+
+        def missing(counter, request):
+            if counter.model == "gpt-4o":
+                raise ValueError(message)
+            return original(counter, request)
+
+        with patch.object(Local, "chat_detailed", missing):
+            report, _ = plan(data=data, resolver=resolve)
+            self.assertEqual(
+                report["skipped"], {"openai/gpt-4o": "local tokenizer required"}
+            )
+            self.assertEqual({r["model"] for r in report["plan"]}, {"openai/gpt-4.1"})
+            with self.assertRaisesRegex(ValueError, "install the tokenizer"):
+                plan("openai/gpt-4o", data=data, resolver=resolve)
+
+        with (
+            patch.object(
+                Local,
+                "chat_detailed",
+                side_effect=ValueError("invalid tokenizer artifact: bad SHA-256"),
+            ),
+            self.assertRaisesRegex(ValueError, "bad SHA-256"),
+        ):
+            plan(data=data, resolver=resolve)
+
+    def test_pool_batches_shared_files_without_reordering_budget_selection(self):
+        names = ["test/first", "test/middle", "other/third"]
+        data = snapshot(*(model(n) for n in names))
+        history = []
+
+        class Pool:
+            def __init__(self, cache):
+                history.append(cache)
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                history.append("closed")
+
+            def open(self, name):
+                history.append(name)
+                return Local(name)
+
+            def clear(self):
+                history.append("clear")
+
+        def resolve(name):
+            return {"id": name.removeprefix("openrouter/")}
+
+        catalog = [{"id": n, "task": "generation", "artifact": n} for n in names]
+        pins = {
+            n: {"sha256": "middle" if i == 1 else "shared"} for i, n in enumerate(names)
+        }
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch.object(live, "ROOT", Path(directory)),
+        ):
+            folder = Path(directory) / "data"
+            folder.mkdir()
+            (folder / "models.json").write_text(json.dumps(catalog))
+            (folder / "artifacts.json").write_text(json.dumps(pins))
+            normal, _ = plan(data=data, resolver=resolve)
+            pooled, _ = plan(
+                data=data, resolver=resolve, cache="verified", pool_cls=Pool
+            )
+        self.assertEqual(normal["plan_sha256"], pooled["plan_sha256"])
+        self.assertEqual(normal["plan"], pooled["plan"])
+        self.assertEqual(
+            history,
+            ["verified", names[0], names[2], "clear", names[1], "clear", "closed"],
+        )
+
     def test_budget_and_shard_never_split_probe_pairs(self):
         with patch.object(live, "http_json", side_effect=AssertionError("network")):
             full, _ = plan()
@@ -260,6 +391,70 @@ class RouterPlan(unittest.TestCase):
         response = dict(usage(provider="Google"), model="google/gemini-2.5-pro")
         with self.assertRaisesRegex(live.FailedRequest, "unverified served model"):
             router.observation(response, preview, route.canonical, router.CHAT)
+
+    def test_reviewed_pro_modes_keep_wire_pricing_and_reject_release_drift(self):
+        def resolve(key):
+            return {"id": key.removeprefix("openrouter/openai/")}
+
+        for pro, (local, date) in router._PRO_ESTIMATES.items():
+            with self.subTest(pro=pro):
+                row = dict(model(pro), canonical_slug=f"{pro}-{date}")
+                row["architecture"]["tokenizer"] = "GPT"
+                row["pricing"]["prompt"] = "0.000009"
+                base = model("openai/" + local)
+                report, routes = plan(data=snapshot(row, base), resolver=resolve)
+                self.assertEqual(report["selected_routes"], 2)
+                self.assertEqual(report["selected_local_ids"], 1)
+                route = routes[pro]
+                self.assertEqual((route.local, route.match), (local, "mode estimate"))
+                self.assertEqual(route.prices[0], Decimal("0.000009"))
+                self.assertEqual(route.body({})["model"], pro)
+                self.assertFalse(
+                    router.served_matches(
+                        pro, route.canonical, router.CHAT, base["id"], "OpenAI"
+                    )
+                )
+                for change in (
+                    {"canonical_slug": pro + "-20990101"},
+                    {"hugging_face_id": "different/model"},
+                    {"architecture": dict(row["architecture"], tokenizer="Other")},
+                ):
+                    bad = dict(row, **change)
+                    self.assertIsNone(
+                        router.match(
+                            bad, {local: {"backend": "measured_o200k"}}, lookup
+                        )[0]
+                    )
+                self.assertIsNone(
+                    router.match(row, {local: {"backend": "artifact"}}, lookup)[0]
+                )
+                # A first-class local ID should supersede this planner estimate.
+                native = local + "-pro"
+                self.assertEqual(
+                    router.match(row, {native: {}}, resolve),
+                    (native, "route"),
+                )
+        self.assertIsNone(
+            router.match(model("openai/gpt-6.3-astra-pro"), {}, lookup)[0]
+        )
+
+    def test_explicit_mode_comparison_keeps_wire_identity_and_receipts_separate(self):
+        base = "openai/gpt-6-luna"
+        pro = base + "-pro"
+        data = snapshot(model(base), model(pro))
+        report, routes = plan(f"{base}=gpt-6-luna,{pro}=gpt-6-luna", data=data)
+        self.assertEqual(report["selected_routes"], 2)
+        self.assertEqual(report["selected_local_ids"], 1)
+        rows = report["plan"]
+        self.assertEqual(len({r["request_sha256"] for r in rows}), len(rows))
+        self.assertEqual({r["match"] for r in rows}, {"explicit"})
+        route = routes[pro]
+        payload = live.wire_body("openrouter", route, live.PROBES[rows[0]["probe"]])
+        self.assertEqual(payload["model"], pro)
+        for served in (base, routes[base].canonical):
+            response = dict(usage(provider="OpenAI"), model=served)
+            with self.assertRaisesRegex(live.FailedRequest, "unverified served model"):
+                router.observation(response, pro, route.canonical, router.CHAT)
 
     def test_never_strip_an_unknown_provider_or_guess_a_snapshot(self):
         rows = [
@@ -417,10 +612,13 @@ class RouterPlan(unittest.TestCase):
                         key = fields[kind]
                         row[key] = local
                         if kind == "canonical":
-                            row[key] = (
-                                "qwen/qwen3.8-max-20260902"
-                                if name == "qwen/qwen3.8-max-0902"
-                                else f"{name.split('/')[0]}/{local.split('/')[-1].lower()}"
+                            row[key] = {
+                                "qwen/qwen3.8-max-0902": "qwen/qwen3.8-max-20260902",
+                                "nvidia/nemotron-3.5-embed-1b": "nvidia/nemotron-3.5-embed-1b-20261021",
+                                "nvidia/nemotron-3.5-embed-8b": "nvidia/nemotron-3.5-embed-8b-20261021",
+                            }.get(
+                                name,
+                                f"{name.split('/')[0]}/{local.split('/')[-1].lower()}",
                             )
                         changed = dict(row, **{key: "other/release"})
                         result, skips = router.discover(
@@ -429,6 +627,34 @@ class RouterPlan(unittest.TestCase):
                         self.assertFalse(result)
                         self.assertIn("changed", skips[name])
                     self.assertEqual(router.match(row, catalog, lookup), (local, kind))
+
+    def test_nemotron_embeddings_require_the_listed_release_and_size(self):
+        data = snapshot()
+        rows = data[router.EMBED]["data"]
+        for suffix in ("1b", "1b:free", "8b:free"):
+            name = f"nvidia/nemotron-3.5-embed-{suffix}"
+            row = model(name, router.EMBED)
+            row["canonical_slug"] = name.removesuffix(":free") + "-20261021"
+            if name.endswith(":free"):
+                row["pricing"]["prompt"] = "0"
+            rows.append(row)
+        one = "nvidia/Nemotron-3.5-Embed-1B-BF16"
+        eight = "nvidia/Nemotron-3.5-Embed-8B-BF16"
+        standard, free, large = rows
+        report, routes = plan(data=data)
+        self.assertEqual(set(routes), {standard["id"]})
+        self.assertEqual(report["selected_local_ids"], 1)
+        report, routes = plan(data=data, include_free=True)
+        self.assertEqual(routes[free["id"]].local, one)
+        self.assertEqual(routes[large["id"]].local, eight)
+        self.assertEqual(report["selected_local_ids"], 2)
+        self.assertEqual(report["selected_routes"], 3)
+        free["canonical_slug"] = large["canonical_slug"]
+        large["hugging_face_id"] = one
+        report, routes = plan(data=data, include_free=True)
+        self.assertEqual(set(routes), {standard["id"]})
+        self.assertEqual(report["skipped"][free["id"]], "changed canonical slug")
+        self.assertEqual(report["skipped"][large["id"]], "changed checkpoint")
 
     def test_mistral_embed_2312_uses_the_reviewed_mistral_alias(self):
         remote = "mistralai/mistral-embed-2312"
@@ -442,6 +668,21 @@ class RouterPlan(unittest.TestCase):
         self.assertTrue(matches(remote, remote, router.EMBED, served, "Mistral"))
         self.assertFalse(matches(remote, remote, router.EMBED, served, "Other"))
         self.assertFalse(matches(remote, remote, router.CHAT, served, "Mistral"))
+
+    def test_search_filter_checks_the_model_name_and_preserves_provider_blocks(self):
+        chat = "nousresearch/hermes-4-405b"
+        blocked = (
+            "nousresearch/WebSearch",
+            "relace/relace-search",
+            "x-ai/Grok-4.20-Multi-Agent",
+            "OpenRouter/Auto",
+            "Perplexity/Sonar",
+        )
+        data = snapshot(model(chat), *(model(name) for name in blocked))
+        catalog = {chat: {"task": "generation"}}
+        routes, skipped = router.discover(data, catalog, lookup)
+        self.assertEqual([r.remote for r in routes], [chat])
+        self.assertEqual(skipped, dict.fromkeys(blocked, "search or router"))
 
     def test_only_reviewed_perplexity_text_embeddings_bypass_the_search_filter(self):
         data = snapshot(model("perplexity/sonar"))

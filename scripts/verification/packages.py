@@ -12,6 +12,7 @@ from pathlib import Path
 from common import (
     FIXTURES,
     ROOT,
+    check_runtime_pin,
     expect,
     operation_cases,
     outcome,
@@ -103,7 +104,7 @@ def check_example(output, expected):
     pins = read(ROOT / "data/artifacts.json")
     expect(sorted(artifacts), sorted(pins))
     for repo, pin in pins.items():
-        expect(artifacts[repo], {k: pin[k] for k in ("sha256", "revision", "bytes")})
+        check_runtime_pin(repo, artifacts[repo], pin)
 
 
 def python_example(py, directory, env):
@@ -152,6 +153,16 @@ def js_example(name, directory, env):
     check_example(output, expected[name])
 
 
+def rejection_message(stderr):
+    """Some bridges return a JSON error, others print the exception message."""
+    if not stderr.lstrip().startswith("{"):
+        return stderr
+    rejection = json.loads(stderr)
+    message = rejection.get("error")
+    require(isinstance(message, str), "invalid consumer error response")
+    return message
+
+
 def case_result(bridge, case, cache, directory, env, *, wasm=None):
     p = dict(case["payload"])
     if "path" in p:
@@ -160,7 +171,9 @@ def case_result(bridge, case, cache, directory, env, *, wasm=None):
     error = case.get("error")
     if wasm:
         ids, pins, slim = wasm
-        model = ids[case["model"]]
+        # Install the canonical file, but open the counter with the requested
+        # ID so aliases and per-snapshot tariffs are exercised on WASM too.
+        model = ids[case.get("canonical_model", case["model"])]
         artifact = model.get("artifact")
         args.append(pins[artifact]["sha256"] if artifact else "")
         if (
@@ -186,7 +199,7 @@ def case_result(bridge, case, cache, directory, env, *, wasm=None):
         timeout=30,
     )
     if process.returncode == 42:
-        message = process.stderr
+        message = rejection_message(process.stderr)
     elif process.returncode == 0:
         obj = json.loads(process.stdout)
         require(

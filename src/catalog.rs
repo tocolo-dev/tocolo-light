@@ -32,6 +32,8 @@ pub enum Backend {
 pub enum VideoRule {
     /// NVIDIA Nano Omni visual placeholder grid per pair of sampled frames.
     NemotronOmni,
+    /// Nemotron Nano 12B v2 VL uses a single tile per supplied video frame.
+    NemotronNanoVlV2,
     /// Google Cloud Gemini Embedding 2 with audio extraction off.
     GeminiEmbedding,
     /// DashScope Qwen3.5+ paired frames and a shared clip budget.
@@ -58,12 +60,24 @@ pub enum VideoRule {
 pub enum Vision {
     /// NVIDIA Nano Omni pixel shuffle after dynamic resizing.
     NemotronOmni,
+    /// Llama 3.1 Nemotron Nano VL selects tiles by scale and aspect ratio.
+    NemotronNanoVl,
+    /// Nemotron Nano 12B v2 VL selects the nearest aspect ratio, with a thumbnail.
+    NemotronNanoVlV2,
+    /// Nemotron 3.5 Embed and Rerank default Pixtral document image grid.
+    NemotronRetrieval,
+    /// Nemotron Parse 2.0 fixed encoder memory, independent of decoder text.
+    NemotronParse2,
+    /// Nemotron 3.5 Parse visual prefix in the decoder's shared context.
+    NemotronParse35,
     /// Kanana-2-O merged 32px image grid including both vision markers.
     KananaOmni,
     /// GLM-4.5V and 4.6V spatial grid for a duplicated still frame.
     Glm4v,
     /// GLM-5.3-Flash spatial grid.
     Glm5Flash,
+    /// Cohere Command A Vision API tiles and high-detail preview.
+    CohereCommandA,
     /// Cohere Embed 4 pixel estimate, also applied to Embed 5.
     CohereEmbed,
     /// Mistral contrastive encoder positions, independent of the text sequence.
@@ -72,6 +86,8 @@ pub enum Vision {
     MimoV26,
     /// OpenEmbed still images using a 32px merged grid and two vision markers.
     OpenEmbed,
+    /// Jina Embeddings v4 default 28px merged grid and two vision markers.
+    JinaV4,
     /// Default processor config for Qwen3-VL embedding checkpoints.
     QwenVlEmbedding,
     /// DashScope 32px grid with optional high resolution.
@@ -96,6 +112,16 @@ pub enum Vision {
     GeminiEmbedding,
     /// Gemini 2.0/2.5/3/4 768px tiled vision sizing (258 tokens/tile).
     GeminiTiled,
+    /// Fara1.5 nested Qwen processor settings with a 32px merged grid.
+    Fara15,
+    /// Florence-2 fixed visual sequence in the encoder.
+    Florence2,
+    /// Phi-3 Vision with a sixteen-crop budget.
+    Phi3Vision,
+    /// Phi-3.5 Vision with the default four-crop budget.
+    Phi35Vision,
+    /// Phi-4 Multimodal with a masked grid of up to 36 image crops.
+    Phi4Multimodal,
     /// Qwen VL/Omni 28px patch grid.
     QwenVl28,
     /// Qwen 3.5/3.8 VL 32px patch grid.
@@ -140,7 +166,9 @@ impl Vision {
     /// Unit returned by the image processor.
     pub fn unit(self) -> crate::CountUnit {
         match self {
-            Self::MistralEmbedding => crate::CountUnit::EncoderPositions,
+            Self::MistralEmbedding | Self::Florence2 | Self::NemotronParse2 => {
+                crate::CountUnit::EncoderPositions
+            }
             _ => crate::CountUnit::Tokens,
         }
     }
@@ -320,7 +348,7 @@ pub struct RawTextCapability {
 pub struct VisionCapability {
     /// Image sizing rule.
     pub rule: Vision,
-    /// Measurement unit (always [`crate::CountUnit::Tokens`]).
+    /// Measurement unit. Separate encoder positions do not consume decoder context.
     pub unit: crate::CountUnit,
     /// Upstream checkpoint or documentation source.
     pub reference_source: String,
@@ -336,6 +364,19 @@ pub struct AudioDirectionCapability {
     pub rule: crate::AudioMethod,
     /// Machine-readable unit returned by [`crate::Counter::audio`] for this direction.
     pub unit: crate::CountUnit,
+    /// Required input to the local formula in Hz. Absent for rate-independent rules.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub required_sample_rate: Option<u32>,
+}
+
+impl From<crate::AudioMethod> for AudioDirectionCapability {
+    fn from(rule: crate::AudioMethod) -> Self {
+        Self {
+            rule,
+            unit: rule.unit(),
+            required_sample_rate: rule.required_sample_rate(),
+        }
+    }
 }
 
 /// Audio input and output capabilities for a [`Model`].
@@ -359,6 +400,9 @@ pub struct ModelCapabilities {
     pub raw_text: RawTextCapability,
     /// True when verified single-user chat template framing (`user_message`) is available.
     pub single_user_template: bool,
+    /// Whether [`crate::Counter::rerank_pair`] is available with this checkpoint's tokenizer.
+    #[serde(default)]
+    pub rerank_pair: bool,
     /// Vision sizing metadata, if supported.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub vision: Option<VisionCapability>,
@@ -442,18 +486,13 @@ impl Model {
             }
         });
         let audio = self.audio.map(|rules| AudioCapability {
-            input: rules.input.map(|rule| AudioDirectionCapability {
-                rule,
-                unit: rule.unit(),
-            }),
-            output: rules.output.map(|rule| AudioDirectionCapability {
-                rule,
-                unit: rule.unit(),
-            }),
+            input: rules.input.map(Into::into),
+            output: rules.output.map(Into::into),
         });
         ModelCapabilities {
             raw_text,
             single_user_template: self.single_user,
+            rerank_pair: !snapshot_fallback && self.supports_rerank_pair(),
             vision,
             video: self.video,
             audio,
@@ -774,7 +813,15 @@ fn valid_snapshot_date(year: &[u8], month: &[u8], day: &[u8]) -> bool {
     let (Some(y), Some(m), Some(d)) = (parse_u16(year), parse_u16(month), parse_u16(day)) else {
         return false;
     };
-    (2020..=2099).contains(&y) && (1..=12).contains(&m) && (1..=31).contains(&d)
+    let max_day = match m {
+        // The accepted years exclude century exceptions.
+        2 if y.is_multiple_of(4) => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        _ => return false,
+    };
+    (2020..=2099).contains(&y) && (1..=max_day).contains(&d)
 }
 
 fn strip_dated_suffix(id: &str) -> Option<&str> {
@@ -833,6 +880,64 @@ pub fn artifacts() -> &'static BTreeMap<String, Artifact> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn snapshot_fallback_requires_a_real_calendar_date() {
+        for name in ["x-2024-02-29", "x-20280229", "x-2026-04-30", "x-20260131"] {
+            assert_eq!(strip_dated_suffix(name), Some("x"), "{name}");
+        }
+        for name in [
+            "x-2026-02-29",
+            "x-20260230",
+            "x-2024-02-30",
+            "x-20260431",
+            "x-2026-11-31",
+            "x-20260001",
+            "x-20260100",
+            "x-2100-02-29",
+        ] {
+            assert_eq!(strip_dated_suffix(name), None, "{name}");
+        }
+    }
+
+    #[test]
+    fn cache_keys_are_lowercase_digests_with_one_length_each() {
+        let mut sizes = BTreeMap::new();
+        for (repo, pin) in artifacts() {
+            assert_eq!(pin.sha256.len(), 64, "{repo}");
+            assert!(
+                pin.sha256
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
+                "{repo}"
+            );
+            assert!(pin.bytes > 0, "{repo}");
+            if let Some(size) = sizes.insert(&pin.sha256, pin.bytes) {
+                assert_eq!(size, pin.bytes, "{repo}");
+            }
+        }
+    }
+
+    #[test]
+    fn unknown_artifact_format_cannot_fall_back_to_plain_json() {
+        let bytes = br#"{
+            "normalizer":{"type":"BertNormalizer"},
+            "pre_tokenizer":{"type":"BertPreTokenizer"},
+            "model":{"type":"WordPiece","vocab":{"[UNK]":0,"a":1}}
+        }"#;
+        let mut pin = crate::synthetic_ranked_artifact(
+            "canary_typo",
+            None,
+            &crate::sha256_hex(bytes),
+            bytes.len(),
+        );
+        assert!(matches!(
+            crate::decode_tokenizer("fixture", &pin, bytes),
+            Err(crate::Error::Artifact(msg)) if msg.contains("canary_typo")
+        ));
+        pin.format = None;
+        assert!(crate::decode_tokenizer("fixture", &pin, bytes).is_ok());
+    }
 
     #[test]
     fn unicode_model_ids_never_panic_on_prefix_or_suffix_slicing() {

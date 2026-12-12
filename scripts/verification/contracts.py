@@ -15,6 +15,7 @@ from tocolo import Counter, CounterPool, model_info, models
 from tokenizers import Tokenizer
 from common import (
     FIXTURES,
+    RELATION_MODELS,
     ROOT,
     expect,
     operation_cases,
@@ -24,13 +25,15 @@ from common import (
     require,
     sha,
 )
-from oracles import budget_relations, corpus
+from oracles import budget_relations, corpus, korean_texts
 
 BGE = "BAAI/bge-large-en-v1.5"
 PINS = read(ROOT / "data/artifacts.json")
 
 
 def replay(case, cache):
+    if "canonical_model" in case:
+        expect(model_info(case["model"])["id"], case["canonical_model"])
     payload = dict(case["payload"])
     if "path" in payload:
         payload["path"] = str(FIXTURES / payload["path"])
@@ -112,10 +115,13 @@ def admission():
 
 
 def relations(cache, model):
-    texts = corpus()
-    with Counter(model, cache=str(cache)) as counter:
+    texts = corpus()[:72] + korean_texts()
+    # Never let a missing tokenizer turn an exact checkpoint comparison into
+    # an internally consistent comparison of the fallback estimator.
+    exact = model_info(model)["backend"] == "artifact"
+    with Counter(model, cache=str(cache), exact_text=exact) as counter:
         budgets = budget_relations(counter)
-        for text in texts[:72]:
+        for text in texts:
             with counter.stream() as stream:
                 for byte in text.encode("utf-8"):
                     stream.push_bytes(bytes([byte]))
@@ -130,7 +136,7 @@ def relations(cache, model):
             )
     return {
         **budgets,
-        "stream_partitions": 72,
+        "stream_partitions": len(texts),
         "chunk_reassembly": 3,
     }
 
@@ -253,6 +259,7 @@ def qwen(cache, refs):
     configs = {
         "qwen3-vl-30b-a3b": "qwen3vl.json",
         "Qwen/Qwen3.5-27B": "qwen35.json",
+        "jinaai/jina-embeddings-v4": "processor_jina_v4.json",
         **embeddings,
     }
     return {
@@ -618,7 +625,14 @@ def run(cache, refs):
         ("nano-omni.processor", lambda: nano_omni(refs)),
     ]:
         results[name] = outcome(fn)
-    for model in [BGE, "gpt-4o", "gemini-2.5-pro", "Qwen/Qwen3-8B", "claude-opus-5-5"]:
+    for model in RELATION_MODELS:
+        # Kanana is opt-in for local PR runs. The release checker requires
+        # every RELATION_MODELS receipt, including this checkpoint.
+        if (
+            model == "kakaocorp/kanana-2-3b-embedding"
+            and not (cache / PINS[model]["sha256"]).is_file()
+        ):
+            continue
         results["relations." + model] = outcome(lambda: relations(cache, model))
 
     def dashscope():

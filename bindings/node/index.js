@@ -151,8 +151,8 @@ function read(api, pointer, { checkSafeInts = true } = {}) {
   let result;
   try {
     const raw = koffi.decode(pointer, 'char', -1);
-    // Avoid V8's per-property JS reviver callback on the 99.9% of responses that cannot
-    // contain an integer exceeding Number.MAX_SAFE_INTEGER (9007199254740991, 16 digits).
+    // A plain JSON number exceeding Number.MAX_SAFE_INTEGER needs at least
+    // 16 digits or an exponent. Skip V8's per-property reviver otherwise.
     result = checkSafeInts && MAYBE_UNSAFE_NUMBER_RE.test(raw)
       ? JSON.parse(raw, (_key, value) => {
           if (typeof value === 'number' && (Number.isInteger(value) ? !Number.isSafeInteger(value) : !Number.isFinite(value))) {
@@ -166,6 +166,15 @@ function read(api, pointer, { checkSafeInts = true } = {}) {
   if (result && typeof result === 'object' && 'error' in result) throw new Error(result.error);
   return result;
 }
+
+// Count has just one numeric field. Check it directly, since tokenizer
+// digests often contain exponent-like text such as "e7".
+function readTextCount(api, pointer) {
+  const result = read(api, pointer, { checkSafeInts: false });
+  safeNumber(result.tokens);
+  return result;
+}
+
 export function models({library} = {}) {
   const api = native(library);
   return read(api, api.models());
@@ -173,7 +182,9 @@ export function models({library} = {}) {
 export function modelInfo(id, {library} = {}) {
   assertCString(id, 'model');
   const api = native(library);
-  return read(api, api.modelInfo(id));
+  const result = read(api, api.modelInfo(id));
+  if (!api.rerankPair) result.capabilities.rerank_pair = false;
+  return result;
 }
 export function artifacts({library} = {}) {
   const api = native(library);
@@ -503,8 +514,15 @@ export class Counter {
     return safeNumber(out[0]);
   }
   recount(text) {
+    if (!this.#api.recount) return this.text(text);
     const raw = encode(text);
-    return read(this.#api, this.#api.recount(this.#live(), raw, raw.length));
+    return readTextCount(this.#api, this.#api.recount(this.#live(), raw, raw.length));
+  }
+  rerankPair(query, document) {
+    if (!this.#api.rerankPair) throw new Error('rerankPair requires a newer Tocolo native library');
+    const q = encode(query);
+    const d = encode(document);
+    return readTextCount(this.#api, this.#api.rerankPair(this.#live(), q, q.length, d, d.length));
   }
   textBatch(texts) {
     this.#live();

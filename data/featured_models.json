@@ -1,4 +1,15 @@
 {
+  "Agnes-AI/Agnes-2.5-Pro-Theta": {
+    "provider": "Agnes-AI",
+    "task": "reasoning",
+    "backend": "artifact",
+    "artifact": "Agnes-AI/Agnes-2.5-Pro-Theta",
+    "limits": {
+      "context_window": 262144
+    },
+    "released": "2026-11-15",
+    "source": "https://huggingface.co/Agnes-AI/Agnes-2.5-Pro-Theta/tree/6c06a374dd7f0b0ce254544aebadcf0a4f992b7c"
+  },
   "Alibaba-NLP/gte-Qwen2-1.5B-instruct": {
     "provider": "Alibaba-NLP",
     "task": "embedding",
@@ -31,6 +42,26 @@
       "max_input_tokens": 8190
     },
     "source": "https://huggingface.co/Alibaba-NLP/gte-multilingual-base/tree/6dde5e2ebcac02a5459a3cf310346901fa1dc8ff"
+  },
+  "Alibaba-NLP/gte-multilingual-reranker-base": {
+    "provider": "Alibaba-NLP",
+    "task": "reranking",
+    "backend": "artifact",
+    "artifact": "Alibaba-NLP/gte-multilingual-reranker-base",
+    "limits": {
+      "context_window": 8192
+    },
+    "source": "https://huggingface.co/Alibaba-NLP/gte-multilingual-reranker-base/tree/9ba3cad4568fc0c9299265c963d1eb11df23840d"
+  },
+  "Alibaba-NLP/gte-reranker-modernbert-base": {
+    "provider": "Alibaba-NLP",
+    "task": "reranking",
+    "backend": "artifact",
+    "artifact": "Alibaba-NLP/gte-reranker-modernbert-base",
+    "limits": {
+      "context_window": 8192
+    },
+    "source": "https://huggingface.co/Alibaba-NLP/gte-reranker-modernbert-base/tree/f7481e6055501a30fb19d090657df9ec1f79ab2c"
   },
   "Amazon-FMR/Ergo": {
     "provider": "Amazon-FMR",
@@ -79,6 +110,16 @@
     },
     "source": "https://huggingface.co/BAAI/bge-base-en-v1.5/tree/a5beb1e3e68b9ab74eb54cfd186867f64f240e1a"
   },
+  "BAAI/bge-reranker-v2-m3": {
+    "provider": "BAAI",
+    "task": "reranking",
+    "backend": "artifact",
+    "artifact": "BAAI/bge-reranker-v2-m3",
+    "limits": {
+      "context_window": 8192
+    },
+    "source": "https://huggingface.co/BAAI/bge-reranker-v2-m3/tree/953dc6f6f85a1b2dbfca4c34a2796e7dde08d41e"
+  },
   "BreezeBlue/Breeze-TTS-2": {
     "provider": "BreezeBlue",
     "task": "speech_synthesis",
@@ -113,6 +154,17 @@
     },
     "source": "https://huggingface.co/CohereLabs/Cohere-embed-multilingual-v3.0/tree/0909d6e3b0912a0dc72f15cc70cab568495d0df0"
   },
+  "CohereLabs/North-Mini-Code-1.0": {
+    "provider": "CohereLabs",
+    "task": "reasoning",
+    "backend": "artifact",
+    "artifact": "CohereLabs/North-Mini-Code-1.0",
+    "limits": {
+      "context_window": 256000,
+      "max_output_tokens": 64000
+    },
+    "source": "https://huggingface.co/CohereLabs/North-Mini-Code-1.0/tree/d11e61a842617a22dc328552fa5bb86231ee4f37"
+  },
   "CohereLabs/cohere-transcribe-03-2026": {
     "provider": "cohere",
     "task": "speech_recognition",
@@ -124,6 +176,77 @@
     },
     "released": "2026-03-26"
   },
+  "CohereLabs/command-a-plus-05-2026-bf16": {
+    "provider": "CohereLabs",
+    "task": "reasoning",
+    "backend": "artifact",
+    "artifact": "CohereLabs/command-a-plus-05-2026-bf16",
+    "limits": {
+      "context_window": 128000,
+      "max_output_tokens": 64000
+    },
+    "source": "https://huggingface.co/CohereLabs/command-a-plus-05-2026-bf16/tree/5fb6fde5fd12ff89356aae552e11883bc49f069b"
+  },
+  "IFM/K2-Horizon-0.9B": {
+    "provider": "IFM",
+    "task": "reasoning",
+    "backend": "artifact",
+    "artifact": "IFM/K2-Horizon-0.9B",
+    "limits": {
+      "context_window": 131072
+    },
+    "source": "https://huggingface.co/IFM/K2-Horizon-0.9B/tree/6b4f28e81b8a77c8b44465a93a452eea198d4ceb"
+  },
+  "IFM/K2-Horizon-3.7B": {
+    "provider": "IFM",
+    "task": "reasoning",
+    "backend": "artifact",
+    "artifact": "IFM/K2-Horizon-3.7B",
+    "limits": {
+      "context_window": 524288
+    },
+    "source": "https://huggingface.co/IFM/K2-Horizon-3.7B/tree/364e884e27fad049a325b9246902a28d25f2da11"
+  },
+  "IFM/K2-Horizon-32B": {
+    "provider": "IFM",
+    "task": "reasoning",
+    "backend": "artifact",
+    "artifact": "IFM/K2-Horizon-32B",
+    "limits": {
+      "context_window": 524288
+    },
+    "source": "https://huggingface.co/IFM/K2-Horizon-32B/tree/ddf8fe2bf05b403790061f7d458cb31f22d9761f"
+  },
+  "IFM/K2-Horizon-375B-A23B": {
+    "provider": "IFM",
+    "task": "reasoning",
+    "backend": "artifact",
+    "artifact": "IFM/K2-Horizon-375B-A23B",
+    "limits": {
+      "context_window": 524288
+    },
+    "source": "https://huggingface.co/IFM/K2-Horizon-375B-A23B/tree/7a17b47a74b9371e71ed64b4080192e01caa6174"
+  },
+  "IFM/K2-Horizon-7B": {
+    "provider": "IFM",
+    "task": "reasoning",
+    "backend": "artifact",
+    "artifact": "IFM/K2-Horizon-7B",
+    "limits": {
+      "context_window": 524288
+    },
+    "source": "https://huggingface.co/IFM/K2-Horizon-7B/tree/4e551ff236eed827690a6804b6d360135347a835"
+  },
+  "IFM/K2-Horizon-MoVA-36B-A4B": {
+    "provider": "IFM",
+    "task": "reasoning",
+    "backend": "artifact",
+    "artifact": "IFM/K2-Horizon-MoVA-36B-A4B",
+    "limits": {
+      "context_window": 524288
+    },
+    "source": "https://huggingface.co/IFM/K2-Horizon-MoVA-36B-A4B/tree/3fb5edfa484350459fb6b7461f80b5701b7dd6b4"
+  },
   "K-intelligence/Midm-2.0-Base-Instruct": {
     "provider": "K-intelligence",
     "task": "generation",
@@ -134,6 +257,56 @@
     },
     "source": "https://huggingface.co/K-intelligence/Midm-2.0-Base-Instruct/tree/35479c5fc9a18a5db7cc6dbadcf1db68db7beab0"
   },
+  "K-intelligence/Midm-2.0-Mini-Instruct": {
+    "provider": "K-intelligence",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "K-intelligence/Midm-2.0-Mini-Instruct",
+    "limits": {
+      "context_window": 32768
+    },
+    "source": "https://huggingface.co/K-intelligence/Midm-2.0-Mini-Instruct/tree/383eb221c52a32278f1985257b264ade8d982e60"
+  },
+  "LGAI-EXAONE/EXAONE-3.5-2.4B-Instruct": {
+    "provider": "LGAI-EXAONE",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "LGAI-EXAONE/EXAONE-3.5-2.4B-Instruct",
+    "limits": {
+      "context_window": 32768
+    },
+    "source": "https://huggingface.co/LGAI-EXAONE/EXAONE-3.5-2.4B-Instruct/tree/ccce25bd39c141fe053e0bc75818a8f5fe962802"
+  },
+  "LGAI-EXAONE/EXAONE-3.5-32B-Instruct": {
+    "provider": "LGAI-EXAONE",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "LGAI-EXAONE/EXAONE-3.5-32B-Instruct",
+    "limits": {
+      "context_window": 32768
+    },
+    "source": "https://huggingface.co/LGAI-EXAONE/EXAONE-3.5-32B-Instruct/tree/3d27aab477c042df2e174d36eea47b77c8871ef0"
+  },
+  "LGAI-EXAONE/EXAONE-3.5-7.8B-Instruct": {
+    "provider": "LGAI-EXAONE",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "LGAI-EXAONE/EXAONE-3.5-7.8B-Instruct",
+    "limits": {
+      "context_window": 32768
+    },
+    "source": "https://huggingface.co/LGAI-EXAONE/EXAONE-3.5-7.8B-Instruct/tree/553ea250b9a5317231459279d5847d6cf955b9aa"
+  },
+  "LGAI-EXAONE/EXAONE-4.0-1.2B": {
+    "provider": "LGAI-EXAONE",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "LGAI-EXAONE/EXAONE-4.0-1.2B",
+    "limits": {
+      "context_window": 65536
+    },
+    "source": "https://huggingface.co/LGAI-EXAONE/EXAONE-4.0-1.2B/tree/3abf2810673c7c0778df64a73c2d52eab32d91c4"
+  },
   "LGAI-EXAONE/EXAONE-4.0-32B": {
     "provider": "LGAI-EXAONE",
     "task": "generation",
@@ -143,6 +316,16 @@
       "context_window": 131072
     },
     "source": "https://huggingface.co/LGAI-EXAONE/EXAONE-4.0-32B/tree/a1d54d1c148c30881ed27e035b650da489b51b92"
+  },
+  "LGAI-EXAONE/EXAONE-4.0.1-32B": {
+    "provider": "LGAI-EXAONE",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "LGAI-EXAONE/EXAONE-4.0.1-32B",
+    "limits": {
+      "context_window": 131072
+    },
+    "source": "https://huggingface.co/LGAI-EXAONE/EXAONE-4.0.1-32B/tree/a6b0bd4b0fb47cd3c644d60d12dba8ecdb9dc810"
   },
   "LGAI-EXAONE/EXAONE-4.5-33B": {
     "provider": "LGAI-EXAONE",
@@ -181,8 +364,7 @@
     "backend": "artifact",
     "artifact": "LiquidAI/LFM2.5-24B-A2B",
     "limits": {
-      "context_window": 128000,
-      "max_output_tokens": 128000
+      "context_window": 131072
     },
     "source": "https://huggingface.co/LiquidAI/LFM2.5-24B-A2B/tree/3dc4cd09c9a2a99e1e819693e79d3aba5e9bb4f2"
   },
@@ -197,6 +379,27 @@
       "max_output_tokens": 8192
     },
     "source": "https://huggingface.co/LiquidAI/LFM3-1.7B/tree/f382538cba9c99c6706a608e91c567c7b530b751"
+  },
+  "LiquidAI/LFM3-VL-2B": {
+    "provider": "LiquidAI",
+    "task": "reasoning",
+    "released": "2026-10-27",
+    "backend": "artifact",
+    "artifact": "LiquidAI/LFM3-VL-2B",
+    "limits": {
+      "context_window": 128000
+    },
+    "source": "https://huggingface.co/LiquidAI/LFM3-VL-2B/tree/2c4698d322e04fd09df81e41d9a21dbe88b438ea"
+  },
+  "MAI-Thinking-1": {
+    "provider": "microsoft",
+    "task": "reasoning",
+    "backend": "o200k_base",
+    "limits": {
+      "context_window": 256000,
+      "max_output_tokens": 64000
+    },
+    "source": "https://microsoft.ai/pdf/mai-thinking-1.pdf#page=6"
   },
   "MiniMaxAI/MiniMax-M3.1-Flash": {
     "provider": "MiniMaxAI",
@@ -221,6 +424,26 @@
     },
     "source": "https://huggingface.co/MongoDB/voyage-4-nano/tree/587d8d6dcaec029a9779c2098d6af020e4a07c01"
   },
+  "Motif-Technologies/Motif-2-12.7B-Instruct": {
+    "provider": "Motif-Technologies",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "Motif-Technologies/Motif-2-12.7B-Instruct",
+    "limits": {
+      "context_window": 32768
+    },
+    "source": "https://huggingface.co/Motif-Technologies/Motif-2-12.7B-Instruct/tree/110289b97f7e85311262608a0e454cdc5faf20fa"
+  },
+  "Motif-Technologies/Motif-2-12.7B-Reasoning": {
+    "provider": "Motif-Technologies",
+    "task": "reasoning",
+    "backend": "artifact",
+    "artifact": "Motif-Technologies/Motif-2-12.7B-Reasoning",
+    "limits": {
+      "context_window": 65536
+    },
+    "source": "https://huggingface.co/Motif-Technologies/Motif-2-12.7B-Reasoning/tree/02d060835415f43d57dc6bee72b1e2779d8e57e5"
+  },
   "Motif-Technologies/Motif-3": {
     "provider": "Motif-Technologies",
     "task": "generation",
@@ -230,6 +453,16 @@
       "context_window": 262144
     },
     "source": "https://huggingface.co/Motif-Technologies/Motif-3/tree/2ed2ed5cfabffa10fdabb2fc0d0288f8e6de893a"
+  },
+  "Nanbeige/Nanbeige4.3-33B": {
+    "provider": "Nanbeige",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "Nanbeige/Nanbeige4.3-33B",
+    "limits": {
+      "context_window": 524288
+    },
+    "source": "https://huggingface.co/Nanbeige/Nanbeige4.3-33B/tree/df919e1e2cf077a22204c78b6c826bf3db18bc08"
   },
   "Nanbeige/Nanbeige4.3-3B": {
     "provider": "Nanbeige",
@@ -311,6 +544,36 @@
     },
     "source": "https://huggingface.co/Qwen/Qwen3-Next-80B-A3B-Instruct/tree/9c7f2fbe84465e40164a94cc16cd30b6999b0cc7"
   },
+  "Qwen/Qwen3-Reranker-0.6B": {
+    "provider": "Qwen",
+    "task": "reranking",
+    "backend": "artifact",
+    "artifact": "Qwen/Qwen3-Reranker-0.6B",
+    "limits": {
+      "context_window": 32768
+    },
+    "source": "https://huggingface.co/Qwen/Qwen3-Reranker-0.6B/tree/e61197ed45024b0ed8a2d74b80b4d909f1255473"
+  },
+  "Qwen/Qwen3-Reranker-4B": {
+    "provider": "Qwen",
+    "task": "reranking",
+    "backend": "artifact",
+    "artifact": "Qwen/Qwen3-Reranker-4B",
+    "limits": {
+      "context_window": 32768
+    },
+    "source": "https://huggingface.co/Qwen/Qwen3-Reranker-4B/tree/22e683669bc0f0bd69640a1354a6d0aebcfeede5"
+  },
+  "Qwen/Qwen3-Reranker-8B": {
+    "provider": "Qwen",
+    "task": "reranking",
+    "backend": "artifact",
+    "artifact": "Qwen/Qwen3-Reranker-8B",
+    "limits": {
+      "context_window": 32768
+    },
+    "source": "https://huggingface.co/Qwen/Qwen3-Reranker-8B/tree/77d193c791ed757ca307ee72715aa132723da912"
+  },
   "Qwen/Qwen3-VL-235B-A22B-Instruct": {
     "provider": "Qwen",
     "task": "generation",
@@ -377,6 +640,16 @@
     "vision": "qwen_vl32",
     "source": "https://huggingface.co/Qwen/Qwen3.5-4B/tree/851bf6e806efd8d0a36b00ddf55e13ccb7b8cd0a"
   },
+  "Qwen/Qwen3.6-27B": {
+    "provider": "Qwen",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "Qwen/Qwen3.6-27B",
+    "limits": {
+      "context_window": 262144
+    },
+    "source": "https://huggingface.co/Qwen/Qwen3.6-27B/tree/1cda14dd71a3f47115850eb790f416f165da1cb5"
+  },
   "Qwen/Qwen3.8-2.4T-A95B": {
     "provider": "Qwen",
     "task": "reasoning",
@@ -384,7 +657,7 @@
     "backend": "artifact",
     "artifact": "Qwen/Qwen3.8-2.4T-A95B",
     "limits": {
-      "context_window": 1000000,
+      "context_window": 262144,
       "max_output_tokens": 131072
     },
     "source": "https://huggingface.co/Qwen/Qwen3.8-2.4T-A95B/tree/4f885e51d6bbfee5866446d56d3f96f336c39723"
@@ -396,7 +669,7 @@
     "backend": "artifact",
     "artifact": "Qwen/Qwen3.8-27B",
     "limits": {
-      "context_window": 1000000,
+      "context_window": 262144,
       "max_output_tokens": 131072
     },
     "source": "https://huggingface.co/Qwen/Qwen3.8-27B/tree/37561816e66b5b9153b1b64c10968c18c1e6f4a0",
@@ -414,6 +687,16 @@
     },
     "source": "https://huggingface.co/Qwen/Qwen3.8-Flash-Next/tree/812d96e10a0dd82b69d749e68693698cf6c36daa",
     "vision": "qwen_vl32"
+  },
+  "Qwen/Qwen3Guard-Gen-0.6B": {
+    "provider": "Qwen",
+    "task": "decision",
+    "backend": "artifact",
+    "artifact": "Qwen/Qwen3Guard-Gen-0.6B",
+    "limits": {
+      "context_window": 32768
+    },
+    "source": "https://huggingface.co/Qwen/Qwen3Guard-Gen-0.6B/tree/fada3b2f655b89601929198343c94cd2f64d93cc"
   },
   "Qwen/Qwen4-35B-A3B": {
     "provider": "Qwen",
@@ -449,6 +732,18 @@
       "context_window": 262144
     },
     "source": "https://huggingface.co/RecursiveSI/flint-v1.1/tree/db1fdc0fbffecf3b1df4fa2b0d44b75e5237e469"
+  },
+  "Snowflake/snowflake-arctic-embed-l-v2.0": {
+    "provider": "Snowflake",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "Snowflake/snowflake-arctic-embed-l-v2.0",
+    "limits": {
+      "context_window": 8192,
+      "max_input_tokens": 8190
+    },
+    "source": "https://huggingface.co/Snowflake/snowflake-arctic-embed-l-v2.0/tree/ac6544c8a46e00af67e330e85a9028c66b8cfd9a",
+    "released": "2024-12-04"
   },
   "UCSC-VLAA/OpenEmbed-0.8B": {
     "provider": "UCSC-VLAA",
@@ -524,6 +819,96 @@
       "input": "mimo_audio_patches"
     }
   },
+  "abacusai/Smaug-Nemotron-3.5": {
+    "provider": "abacusai",
+    "task": "reasoning",
+    "released": "2026-10-18",
+    "backend": "artifact",
+    "artifact": "abacusai/Smaug-Nemotron-3.5",
+    "limits": {
+      "context_window": 1048576
+    },
+    "source": "https://huggingface.co/abacusai/Smaug-Nemotron-3.5/tree/d245157a075939438fa9433e2ec26a2e677e8e6a"
+  },
+  "abacusai/Smaug-Nemotron-3.5-NVFP4": {
+    "provider": "abacusai",
+    "task": "reasoning",
+    "released": "2026-10-22",
+    "backend": "artifact",
+    "artifact": "abacusai/Smaug-Nemotron-3.5-NVFP4",
+    "limits": {
+      "context_window": 1048576
+    },
+    "source": "https://huggingface.co/abacusai/Smaug-Nemotron-3.5-NVFP4/tree/68b31ba7b0d9870fda19fc47eda1efecbe772985"
+  },
+  "agnes-2.5-pro-theta": {
+    "provider": "agnes",
+    "task": "reasoning",
+    "backend": "reference",
+    "artifact": "Agnes-AI/Agnes-2.5-Pro-Theta",
+    "source": "https://www.agnes-ai.com/en/docs/pricing"
+  },
+  "aisingapore/Gemma-SEA-LION-v5-E2B": {
+    "provider": "aisingapore",
+    "task": "reasoning",
+    "backend": "artifact",
+    "artifact": "aisingapore/Gemma-SEA-LION-v5-E2B",
+    "limits": {
+      "context_window": 131072
+    },
+    "source": "https://huggingface.co/aisingapore/Gemma-SEA-LION-v5-E2B/tree/ee54ae354344117786d1e8ae8dea03f2c3297fa3"
+  },
+  "aisingapore/Nemotron-SEA-LION-v5-E4B": {
+    "provider": "aisingapore",
+    "task": "reasoning",
+    "backend": "artifact",
+    "artifact": "aisingapore/Nemotron-SEA-LION-v5-E4B",
+    "limits": {
+      "context_window": 65536
+    },
+    "source": "https://huggingface.co/aisingapore/Nemotron-SEA-LION-v5-E4B/tree/2a0c16a598926b3ba0da0b65c5c6517f4e722a95"
+  },
+  "aisingapore/Qwen-SEA-LION-v5-27B": {
+    "provider": "aisingapore",
+    "task": "reasoning",
+    "backend": "artifact",
+    "artifact": "aisingapore/Qwen-SEA-LION-v5-27B",
+    "limits": {
+      "context_window": 262144
+    },
+    "source": "https://huggingface.co/aisingapore/Qwen-SEA-LION-v5-27B/tree/47cf8c8f3a406762c9d0ce2b0615d34855c9131a"
+  },
+  "aisingapore/Qwen-SEA-LION-v5-397B-A17B-Plus": {
+    "provider": "aisingapore",
+    "task": "reasoning",
+    "backend": "artifact",
+    "artifact": "aisingapore/Qwen-SEA-LION-v5-397B-A17B-Plus",
+    "limits": {
+      "context_window": 262144
+    },
+    "source": "https://huggingface.co/aisingapore/Qwen-SEA-LION-v5-397B-A17B-Plus/tree/611a0cbea98da16e1b469b441351a5cd9537ea62"
+  },
+  "aisingapore/Qwen-SEA-LION-v5-9B": {
+    "provider": "aisingapore",
+    "task": "reasoning",
+    "backend": "artifact",
+    "artifact": "aisingapore/Qwen-SEA-LION-v5-9B",
+    "limits": {
+      "context_window": 262144
+    },
+    "source": "https://huggingface.co/aisingapore/Qwen-SEA-LION-v5-9B/tree/f34956579aca5a4f6633ca662b77b97d5acfa7b1"
+  },
+  "allenai/Molmo2-8B": {
+    "provider": "allenai",
+    "task": "generation",
+    "released": "2025-12-11",
+    "backend": "artifact",
+    "artifact": "allenai/Molmo2-8B",
+    "limits": {
+      "context_window": 36864
+    },
+    "source": "https://huggingface.co/allenai/Molmo2-8B/tree/e28fa28597e5ec5e0cca2201dd8ab33d48bc4a1b"
+  },
   "allenai/Molmo3-8B": {
     "provider": "allenai",
     "task": "generation",
@@ -534,6 +919,50 @@
       "context_window": 16384
     },
     "source": "https://huggingface.co/allenai/Molmo3-8B/tree/c142d44cd6a01715a847701b4e6c6c40a5476590"
+  },
+  "allenai/Olmo-3-7B-Instruct": {
+    "provider": "allenai",
+    "task": "generation",
+    "released": "2025-11-20",
+    "backend": "artifact",
+    "artifact": "allenai/Olmo-3-7B-Instruct",
+    "limits": {
+      "context_window": 65536
+    },
+    "source": "https://huggingface.co/allenai/Olmo-3-7B-Instruct/tree/6e5971d9eba42665f5bd5a0fcf047f299ce1dccc"
+  },
+  "allenai/Olmo-3-7B-Think": {
+    "provider": "allenai",
+    "task": "reasoning",
+    "released": "2025-11-20",
+    "backend": "artifact",
+    "artifact": "allenai/Olmo-3-7B-Think",
+    "limits": {
+      "context_window": 65536
+    },
+    "source": "https://huggingface.co/allenai/Olmo-3-7B-Think/tree/d97e442d7cc678210054dbcc9b440894d62c89a4"
+  },
+  "allenai/Olmo-3.1-32B-Instruct": {
+    "provider": "allenai",
+    "task": "generation",
+    "released": "2025-12-12",
+    "backend": "artifact",
+    "artifact": "allenai/Olmo-3.1-32B-Instruct",
+    "limits": {
+      "context_window": 65536
+    },
+    "source": "https://huggingface.co/allenai/Olmo-3.1-32B-Instruct/tree/ac0587e4a7744a551c059d8cd17ba220bc940dae"
+  },
+  "allenai/Olmo-3.1-32B-Think": {
+    "provider": "allenai",
+    "task": "reasoning",
+    "released": "2025-12-12",
+    "backend": "artifact",
+    "artifact": "allenai/Olmo-3.1-32B-Think",
+    "limits": {
+      "context_window": 65536
+    },
+    "source": "https://huggingface.co/allenai/Olmo-3.1-32B-Think/tree/97ade57a9cc55ed48bcd76be4b7a3b6fee61b80d"
   },
   "amazon.ergo-1.0": {
     "provider": "amazon-bedrock",
@@ -558,6 +987,26 @@
       "context_window": 1048576,
       "max_output_tokens": 131072
     }
+  },
+  "apodex-1.1-mini": {
+    "provider": "apodex",
+    "task": "reasoning",
+    "backend": "reference",
+    "artifact": "apodex/Apodex-1.1-mini",
+    "limits": {
+      "context_window": 262144
+    },
+    "source": "https://platform.apodex.ai/docs/models"
+  },
+  "apodex/Apodex-1.1-mini": {
+    "provider": "apodex",
+    "task": "reasoning",
+    "backend": "artifact",
+    "artifact": "apodex/Apodex-1.1-mini",
+    "limits": {
+      "context_window": 262144
+    },
+    "source": "https://huggingface.co/apodex/Apodex-1.1-mini/tree/4e4f109a5e32d1306dc6c75e4995a09c8b881811"
   },
   "baidu/ERNIE-5.5-Flash-Preview": {
     "provider": "baidu",
@@ -591,6 +1040,16 @@
       "output": "higgs_codec_frames"
     },
     "source": "https://huggingface.co/bosonai/higgs-tts-3-4b/tree/239f63fb7b02b1aa085f98d9efae5e35cc5523e8"
+  },
+  "cross-encoder/mmarco-mMiniLMv2-L12-H384-v1": {
+    "provider": "cross-encoder",
+    "task": "reranking",
+    "backend": "artifact",
+    "artifact": "cross-encoder/mmarco-mMiniLMv2-L12-H384-v1",
+    "limits": {
+      "context_window": 512
+    },
+    "source": "https://huggingface.co/cross-encoder/mmarco-mMiniLMv2-L12-H384-v1/tree/1427fd652930e4ba29e8149678df786c240d8825"
   },
   "cross-encoder/ms-marco-MiniLM-L12-v2": {
     "provider": "cross-encoder",
@@ -652,6 +1111,16 @@
     },
     "source": "https://huggingface.co/deepseek-ai/DeepSeek-V3-0324/tree/e9b33add76883f293d6bf61f6bd89b497e80e335"
   },
+  "deepseek-ai/DeepSeek-V4-Flash": {
+    "provider": "deepseek-ai",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "deepseek-ai/DeepSeek-V4-Flash",
+    "limits": {
+      "context_window": 1048576
+    },
+    "source": "https://huggingface.co/deepseek-ai/DeepSeek-V4-Flash/tree/60d8d70770c6776ff598c94bb586a859a38244f1"
+  },
   "deepseek-ai/DeepSeek-V4-Flash-0731": {
     "provider": "deepseek-ai",
     "task": "reasoning",
@@ -671,6 +1140,16 @@
       "context_window": 1048576
     },
     "source": "https://huggingface.co/deepseek-ai/DeepSeek-V4-Flash-Vision-Exp/tree/6821d6ad3681a4b137b066b76094fa82ebd0a380"
+  },
+  "deepseek-ai/DeepSeek-V4-Pro": {
+    "provider": "deepseek-ai",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "deepseek-ai/DeepSeek-V4-Pro",
+    "limits": {
+      "context_window": 1048576
+    },
+    "source": "https://huggingface.co/deepseek-ai/DeepSeek-V4-Pro/tree/b5968e9190ef611bbf34a7229255be88a0e937c1"
   },
   "deepseek-ai/DeepSeek-V4-Pro-0813": {
     "provider": "deepseek-ai",
@@ -693,6 +1172,16 @@
       "context_window": 1048576
     },
     "source": "https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash/tree/314113f8a7dadb388215396ba5fbee2c610a04d6"
+  },
+  "deepseek-ai/DeepSeek-V4.1-Flash-1017": {
+    "provider": "deepseek-ai",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "deepseek-ai/DeepSeek-V4.1-Flash-1017",
+    "limits": {
+      "context_window": 1048576
+    },
+    "source": "https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1017/tree/08c8657f02291e11b6f6b63e0e16014f8e748518"
   },
   "distil-whisper/distil-large-v3": {
     "provider": "distil-whisper",
@@ -724,6 +1213,38 @@
       "max_input_tokens": 8190
     },
     "source": "https://huggingface.co/dragonkue/BGE-m3-ko/tree/7074d66aa46562342193ca4feb3d89bf9dad71b4"
+  },
+  "dragonkue/bge-reranker-v2-m3-ko": {
+    "provider": "dragonkue",
+    "task": "reranking",
+    "backend": "artifact",
+    "artifact": "dragonkue/bge-reranker-v2-m3-ko",
+    "limits": {
+      "context_window": 8192
+    },
+    "source": "https://huggingface.co/dragonkue/bge-reranker-v2-m3-ko/tree/2aca5884ecac490192af9ebd86836d9073d826cd"
+  },
+  "dragonkue/multilingual-e5-small-ko-v2": {
+    "provider": "dragonkue",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "dragonkue/multilingual-e5-small-ko-v2",
+    "limits": {
+      "context_window": 512,
+      "max_input_tokens": 510
+    },
+    "source": "https://huggingface.co/dragonkue/multilingual-e5-small-ko-v2/tree/fcfc26bf355882620c48df58be112275bd756f50"
+  },
+  "dragonkue/snowflake-arctic-embed-l-v2.0-ko": {
+    "provider": "dragonkue",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "dragonkue/snowflake-arctic-embed-l-v2.0-ko",
+    "limits": {
+      "context_window": 8192,
+      "max_input_tokens": 8190
+    },
+    "source": "https://huggingface.co/dragonkue/snowflake-arctic-embed-l-v2.0-ko/tree/55ec6e9358a56d56af759bc8372e970caf8c305f"
   },
   "embed-v4.0": {
     "provider": "cohere",
@@ -760,6 +1281,16 @@
       "context_window": 128000,
       "max_input_tokens": 128000
     }
+  },
+  "facebook/bart-large-mnli": {
+    "provider": "facebook",
+    "task": "decision",
+    "backend": "artifact",
+    "artifact": "facebook/bart-large-mnli",
+    "limits": {
+      "context_window": 1024
+    },
+    "source": "https://huggingface.co/facebook/bart-large-mnli/tree/d7645e127eaf1aefc7862fd59a17a5aa8558b8ce"
   },
   "fishaudio/drama-3": {
     "provider": "fishaudio",
@@ -918,6 +1449,32 @@
     },
     "source": "https://ai.google.dev/gemini-api/docs/pricing"
   },
+  "gemini-transcribe-1": {
+    "provider": "google",
+    "task": "speech_recognition",
+    "backend": "proxy",
+    "audio": {
+      "input": "rate25"
+    },
+    "source": "https://ai.google.dev/gemini-api/docs/models/gemini-transcribe-1",
+    "limits": {
+      "max_input_tokens": 1048576,
+      "max_output_tokens": 262144
+    }
+  },
+  "gemini-transcribe-live-1": {
+    "provider": "google",
+    "task": "speech_recognition",
+    "backend": "proxy",
+    "audio": {
+      "input": "rate25"
+    },
+    "source": "https://ai.google.dev/gemini-api/docs/models/gemini-transcribe-live-1",
+    "limits": {
+      "max_input_tokens": 32768,
+      "max_output_tokens": 8192
+    }
+  },
   "gemma-4-12b-it": {
     "provider": "google",
     "task": "generation",
@@ -973,6 +1530,18 @@
     "limits": {
       "context_window": 1048576,
       "max_output_tokens": 131072
+    }
+  },
+  "google/gemini-3.1-flash-lite-preview": {
+    "provider": "openrouter",
+    "task": "reasoning",
+    "backend": "inferred",
+    "artifact": "google/gemma-4-E4B-it",
+    "released": "2026-03-03",
+    "source": "https://openrouter.ai/google/gemini-3.1-flash-lite-preview",
+    "limits": {
+      "context_window": 1048576,
+      "max_output_tokens": 65536
     }
   },
   "google/gemma-4-12B-it": {
@@ -1131,6 +1700,38 @@
     },
     "released": "2026-10-20"
   },
+  "hindsight-ai/hs-rerank-1": {
+    "provider": "hindsight-ai",
+    "task": "reranking",
+    "backend": "artifact",
+    "artifact": "hindsight-ai/hs-rerank-1",
+    "limits": {
+      "context_window": 8192
+    },
+    "source": "https://huggingface.co/hindsight-ai/hs-rerank-1/tree/6bc7caf42bfcd5873ed76309cd0785cb1f550f51"
+  },
+  "ibm-granite/granite-4.0-micro": {
+    "provider": "ibm-granite",
+    "task": "generation",
+    "released": "2025-10-02",
+    "backend": "artifact",
+    "artifact": "ibm-granite/granite-4.0-micro",
+    "limits": {
+      "context_window": 131072
+    },
+    "source": "https://huggingface.co/ibm-granite/granite-4.0-micro/tree/56111ae135df9c53a78c99028e7bc24035a9e979"
+  },
+  "ibm-granite/granite-4.2-30b": {
+    "provider": "ibm-granite",
+    "task": "reasoning",
+    "released": "2026-08-25",
+    "backend": "artifact",
+    "artifact": "ibm-granite/granite-4.2-30b",
+    "limits": {
+      "context_window": 131072
+    },
+    "source": "https://huggingface.co/ibm-granite/granite-4.2-30b/tree/9e668ce1c538387ef24d3644e9b0606647762636"
+  },
   "ibm-granite/granite-4.2-3b": {
     "provider": "ibm-granite",
     "task": "reasoning",
@@ -1154,6 +1755,42 @@
     },
     "source": "https://huggingface.co/ibm-granite/granite-4.2-8b/tree/a7042144125ce5ae64f89610e8289647fc000b9a"
   },
+  "ibm-granite/granite-embedding-311m-multilingual-r2": {
+    "provider": "ibm-granite",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "ibm-granite/granite-embedding-311m-multilingual-r2",
+    "limits": {
+      "context_window": 32768,
+      "max_input_tokens": 32767
+    },
+    "source": "https://huggingface.co/ibm-granite/granite-embedding-311m-multilingual-r2/tree/44399559930365213510b1ee2eb15ded83374f0e",
+    "released": "2026-04-29"
+  },
+  "ibm-granite/granite-embedding-97m-multilingual-r2": {
+    "provider": "ibm-granite",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "ibm-granite/granite-embedding-97m-multilingual-r2",
+    "limits": {
+      "context_window": 32768,
+      "max_input_tokens": 32766
+    },
+    "source": "https://huggingface.co/ibm-granite/granite-embedding-97m-multilingual-r2/tree/d0638e6c9b1f30388df3fd3187951b547c422883",
+    "released": "2026-04-29"
+  },
+  "ibm-granite/granite-embedding-small-english-r2": {
+    "provider": "ibm-granite",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "ibm-granite/granite-embedding-small-english-r2",
+    "limits": {
+      "context_window": 8192,
+      "max_input_tokens": 8190
+    },
+    "source": "https://huggingface.co/ibm-granite/granite-embedding-small-english-r2/tree/2ab6fa8ea2d674564defd37171ae19079b864b33",
+    "released": "2025-08-15"
+  },
   "inclusionAI/Ling-3.0-flash": {
     "provider": "inclusionAI",
     "task": "reasoning",
@@ -1165,6 +1802,26 @@
       "max_output_tokens": 32768
     },
     "source": "https://huggingface.co/inclusionAI/Ling-3.0-flash/tree/fcc60a52b34c69c6271d0ac8a8cb0815020b6a43"
+  },
+  "inclusionAI/Ling-3.0-flash-Fin": {
+    "provider": "inclusionAI",
+    "task": "reasoning",
+    "backend": "artifact",
+    "artifact": "inclusionAI/Ling-3.0-flash-Fin",
+    "limits": {
+      "context_window": 262144
+    },
+    "source": "https://huggingface.co/inclusionAI/Ling-3.0-flash-Fin/tree/a5b4afb48f526175991724472c179e5a065604de"
+  },
+  "inclusionAI/Ling-3.0-tiny": {
+    "provider": "inclusionAI",
+    "task": "reasoning",
+    "backend": "artifact",
+    "artifact": "inclusionAI/Ling-3.0-tiny",
+    "limits": {
+      "context_window": 131072
+    },
+    "source": "https://huggingface.co/inclusionAI/Ling-3.0-tiny/tree/9a98e35fe1c9ee255f78dd64771c7ae15a799481"
   },
   "inclusionAI/Ling-3.1-flash": {
     "provider": "inclusionAI",
@@ -1198,6 +1855,17 @@
     },
     "source": "https://huggingface.co/inclusionAI/Ling-3.2-flash/tree/e3042e5f03c61d012b1574a0956bb03b16f464fc"
   },
+  "inclusionAI/LingSante-3.1-air-VL": {
+    "provider": "inclusionAI",
+    "task": "reasoning",
+    "released": "2026-11-22",
+    "backend": "artifact",
+    "artifact": "inclusionAI/LingSante-3.1-air-VL",
+    "limits": {
+      "context_window": 131072
+    },
+    "source": "https://huggingface.co/inclusionAI/LingSante-3.1-air-VL/tree/1f398c937d6069994a156689636832c47d8c09be"
+  },
   "inclusionAI/LingSante-3.1-flash": {
     "provider": "inclusionAI",
     "task": "generation",
@@ -1230,6 +1898,16 @@
     },
     "source": "https://huggingface.co/inclusionAI/Ming-3.0-tts-tiny/tree/4eda056fd56d6e368514b6f0aac6271f6e486f6c",
     "released": "2026-10-19"
+  },
+  "inclusionAI/Ring-2.6-1T": {
+    "provider": "inclusionAI",
+    "task": "reasoning",
+    "backend": "artifact",
+    "artifact": "inclusionAI/Ring-2.6-1T",
+    "limits": {
+      "context_window": 131072
+    },
+    "source": "https://huggingface.co/inclusionAI/Ring-2.6-1T/tree/2314abdf9e380b7fa7b4b79369ceb5f69cc46b32"
   },
   "intfloat/e5-base-v2": {
     "provider": "intfloat",
@@ -1286,6 +1964,39 @@
     },
     "source": "https://huggingface.co/intfloat/multilingual-e5-small/tree/614241f622f53c4eeff9890bdc4f31cfecc418b3"
   },
+  "jhgan/ko-sbert-nli": {
+    "provider": "jhgan",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "jhgan/ko-sbert-nli",
+    "limits": {
+      "context_window": 128,
+      "max_input_tokens": 126
+    },
+    "source": "https://huggingface.co/jhgan/ko-sbert-nli/tree/b78c95e43b7ef3f8a7cca8b287367ba57516a5bf"
+  },
+  "jhgan/ko-sbert-sts": {
+    "provider": "jhgan",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "jhgan/ko-sbert-sts",
+    "limits": {
+      "context_window": 128,
+      "max_input_tokens": 126
+    },
+    "source": "https://huggingface.co/jhgan/ko-sbert-sts/tree/04194e93414fb3ce4cc5d29b81b86b2bc2fd27b2"
+  },
+  "jhgan/ko-sroberta-multitask": {
+    "provider": "jhgan",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "jhgan/ko-sroberta-multitask",
+    "limits": {
+      "context_window": 128,
+      "max_input_tokens": 126
+    },
+    "source": "https://huggingface.co/jhgan/ko-sroberta-multitask/tree/8fca7c9c98c26599be0e14b9916b11a756a26f19"
+  },
   "jinaai/jina-embeddings-v3": {
     "provider": "jinaai",
     "task": "embedding",
@@ -1331,6 +2042,17 @@
     },
     "source": "https://huggingface.co/kakaocorp/kanana-2-1.3b-embedding/tree/107b09b19ea3628acbd42615ee9ad59b82f604a3"
   },
+  "kakaocorp/kanana-2-1.3b-instruct": {
+    "provider": "kakaocorp",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "kakaocorp/kanana-2-1.3b-instruct",
+    "released": "2026-07-27",
+    "limits": {
+      "context_window": 32768
+    },
+    "source": "https://huggingface.co/kakaocorp/kanana-2-1.3b-instruct/tree/bf4786aa2a1908adce942d53976270132732f720"
+  },
   "kakaocorp/kanana-2-30b-a3b-instruct-2601": {
     "provider": "kakaocorp",
     "task": "generation",
@@ -1341,6 +2063,16 @@
       "context_window": 32768
     },
     "source": "https://huggingface.co/kakaocorp/kanana-2-30b-a3b-instruct-2601/tree/4a781fe5027da4af8d8208cb21bc5108b913bb62"
+  },
+  "kakaocorp/kanana-2-30b-a3b-thinking-2601": {
+    "provider": "kakaocorp",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "kakaocorp/kanana-2-30b-a3b-thinking-2601",
+    "limits": {
+      "context_window": 32768
+    },
+    "source": "https://huggingface.co/kakaocorp/kanana-2-30b-a3b-thinking-2601/tree/cdcbf8b811c21366f20f8a10a1f83183433c0844"
   },
   "kakaocorp/kanana-2-3b-embedding": {
     "provider": "kakaocorp",
@@ -1386,6 +2118,17 @@
       "context_window": 20480
     },
     "source": "https://huggingface.co/kakaocorp/kanana-2-v-decide-3b-2611/tree/12820d654ed9789a0f7f48daeee1703c3483c464"
+  },
+  "kt/midm-k-3.0-pro": {
+    "provider": "kt",
+    "task": "reasoning",
+    "backend": "inferred",
+    "artifact": "nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-BF16",
+    "released": "2026-10-30",
+    "limits": {
+      "context_window": 261795
+    },
+    "source": "https://tokenfactory.kt.com/models/kt/midm-k-3.0-pro"
   },
   "meta-models/Muse-Glimmer-30B": {
     "provider": "meta",
@@ -1438,6 +2181,39 @@
       "max_output_tokens": 524288
     }
   },
+  "meta/muse-spark-1.1": {
+    "provider": "meta",
+    "task": "reasoning",
+    "backend": "inferred",
+    "artifact": "meta-llama/Llama-4-Maverick-17B-128E-Instruct",
+    "released": "2026-07-09",
+    "source": "https://openrouter.ai/meta/muse-spark-1.1",
+    "limits": {
+      "context_window": 1048576
+    }
+  },
+  "meta/muse-spark-1.2": {
+    "provider": "meta",
+    "task": "reasoning",
+    "backend": "inferred",
+    "artifact": "meta-llama/Llama-4-Maverick-17B-128E-Instruct",
+    "released": "2026-08-05",
+    "source": "https://openrouter.ai/meta/muse-spark-1.2",
+    "limits": {
+      "context_window": 1048576
+    }
+  },
+  "meta/muse-spark-1.2-contributor": {
+    "provider": "meta",
+    "task": "reasoning",
+    "backend": "inferred",
+    "artifact": "meta-llama/Llama-4-Maverick-17B-128E-Instruct",
+    "released": "2026-08-05",
+    "source": "https://openrouter.ai/meta/muse-spark-1.2-contributor",
+    "limits": {
+      "context_window": 1048576
+    }
+  },
   "meta/muse-spark-1.3": {
     "provider": "meta",
     "task": "reasoning",
@@ -1446,7 +2222,8 @@
     "source": "https://dev.meta.ai/docs/muse-spark",
     "limits": {
       "context_window": 1048576
-    }
+    },
+    "released": "2026-09-02"
   },
   "meta/muse-spark-1.3-contributor": {
     "provider": "meta",
@@ -1456,7 +2233,8 @@
     "source": "https://dev.meta.ai/docs/muse-spark",
     "limits": {
       "context_window": 1048576
-    }
+    },
+    "released": "2026-09-02"
   },
   "meta/muse-wonder": {
     "provider": "meta",
@@ -1469,6 +2247,447 @@
       "context_window": 1048576,
       "max_output_tokens": 131072
     }
+  },
+  "microsoft/Aion-1.0-Instruct-2.3B": {
+    "provider": "microsoft",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "microsoft/Aion-1.0-Instruct-2.3B",
+    "limits": {
+      "context_window": 32768
+    },
+    "source": "https://huggingface.co/microsoft/Aion-1.0-Instruct-2.3B/tree/c29e95f3e7ad3df7f539aba7c362d3f654091563"
+  },
+  "microsoft/Fara-7B": {
+    "provider": "microsoft",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "microsoft/Fara-7B",
+    "limits": {
+      "context_window": 128000
+    },
+    "source": "https://huggingface.co/microsoft/Fara-7B/tree/4fca9cdeeff278777751ec558257753b89cf078b"
+  },
+  "microsoft/Fara1.5-27B": {
+    "provider": "microsoft",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "microsoft/Fara1.5-27B",
+    "limits": {
+      "context_window": 262144
+    },
+    "source": "https://huggingface.co/microsoft/Fara1.5-27B/tree/299c8406a6c6256d45ec200d1ac12b34c5599d9b"
+  },
+  "microsoft/Fara1.5-4B": {
+    "provider": "microsoft",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "microsoft/Fara1.5-4B",
+    "limits": {
+      "context_window": 262144
+    },
+    "source": "https://huggingface.co/microsoft/Fara1.5-4B/tree/776a33ae5b2ad503796a97ae20fdc66f61d2feea"
+  },
+  "microsoft/Fara1.5-9B": {
+    "provider": "microsoft",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "microsoft/Fara1.5-9B",
+    "limits": {
+      "context_window": 262144
+    },
+    "source": "https://huggingface.co/microsoft/Fara1.5-9B/tree/1a93677cd89d5601bc2ed759791e981f3a520032"
+  },
+  "microsoft/Florence-2-base": {
+    "provider": "microsoft",
+    "task": "image_to_text",
+    "backend": "artifact",
+    "artifact": "microsoft/Florence-2-base",
+    "limits": {
+      "context_window": 1024
+    },
+    "source": "https://huggingface.co/microsoft/Florence-2-base/tree/5ca5edf5bd017b9919c05d08aebef5e4c7ac3bac"
+  },
+  "microsoft/Florence-2-base-ft": {
+    "provider": "microsoft",
+    "task": "image_to_text",
+    "backend": "artifact",
+    "artifact": "microsoft/Florence-2-base-ft",
+    "limits": {
+      "context_window": 1024
+    },
+    "source": "https://huggingface.co/microsoft/Florence-2-base-ft/tree/f6c1a25888ffc1d945ee8a1a77ac833c7303d46e"
+  },
+  "microsoft/Florence-2-large": {
+    "provider": "microsoft",
+    "task": "image_to_text",
+    "backend": "artifact",
+    "artifact": "microsoft/Florence-2-large",
+    "limits": {
+      "context_window": 4096,
+      "max_input_tokens": 1024
+    },
+    "source": "https://huggingface.co/microsoft/Florence-2-large/tree/21a599d414c4d928c9032694c424fb94458e3594"
+  },
+  "microsoft/Florence-2-large-ft": {
+    "provider": "microsoft",
+    "task": "image_to_text",
+    "backend": "artifact",
+    "artifact": "microsoft/Florence-2-large-ft",
+    "limits": {
+      "context_window": 1024
+    },
+    "source": "https://huggingface.co/microsoft/Florence-2-large-ft/tree/4a12a2b54b7016a48a22037fbd62da90cd566f2a"
+  },
+  "microsoft/MAI-DS-R1": {
+    "provider": "microsoft",
+    "task": "reasoning",
+    "backend": "artifact",
+    "artifact": "microsoft/MAI-DS-R1",
+    "source": "https://huggingface.co/microsoft/MAI-DS-R1/tree/a96d011a7111dcde61096468ebeeda8068735809"
+  },
+  "microsoft/NextCoder-7B": {
+    "provider": "microsoft",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "microsoft/NextCoder-7B",
+    "limits": {
+      "context_window": 32768
+    },
+    "source": "https://huggingface.co/microsoft/NextCoder-7B/tree/962f9fabe1856edb99398a35b671c319da46840a"
+  },
+  "microsoft/Phi-3-medium-128k-instruct": {
+    "provider": "microsoft",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "microsoft/Phi-3-medium-128k-instruct",
+    "limits": {
+      "context_window": 131072
+    },
+    "released": "2024-05-21",
+    "source": "https://huggingface.co/microsoft/Phi-3-medium-128k-instruct/tree/a088b37c71d441ab6d862bb3fcfe6165b3014702"
+  },
+  "microsoft/Phi-3-medium-4k-instruct": {
+    "provider": "microsoft",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "microsoft/Phi-3-medium-4k-instruct",
+    "limits": {
+      "context_window": 4096
+    },
+    "released": "2024-05-21",
+    "source": "https://huggingface.co/microsoft/Phi-3-medium-4k-instruct/tree/48d87cd5e0523b430d77e93becd3655cd6897230"
+  },
+  "microsoft/Phi-3-mini-128k-instruct": {
+    "provider": "microsoft",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "microsoft/Phi-3-mini-128k-instruct",
+    "limits": {
+      "context_window": 131072
+    },
+    "source": "https://huggingface.co/microsoft/Phi-3-mini-128k-instruct/tree/f3c06aed622e14ca0abf5115094e4fc9a9948f36"
+  },
+  "microsoft/Phi-3-mini-4k-instruct": {
+    "provider": "microsoft",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "microsoft/Phi-3-mini-4k-instruct",
+    "limits": {
+      "context_window": 4096
+    },
+    "source": "https://huggingface.co/microsoft/Phi-3-mini-4k-instruct/tree/f39ac1d28e925b323eae81227eaba4464caced4e"
+  },
+  "microsoft/Phi-3-vision-128k-instruct": {
+    "provider": "microsoft",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "microsoft/Phi-3-vision-128k-instruct",
+    "limits": {
+      "context_window": 131072
+    },
+    "source": "https://huggingface.co/microsoft/Phi-3-vision-128k-instruct/tree/ed2772fabe9dc9acd0caad54b62761d92520cc44"
+  },
+  "microsoft/Phi-3.5-MoE-instruct": {
+    "provider": "microsoft",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "microsoft/Phi-3.5-MoE-instruct",
+    "limits": {
+      "context_window": 131072
+    },
+    "source": "https://huggingface.co/microsoft/Phi-3.5-MoE-instruct/tree/43688451b462a3351d8580625ebe1931adb3986d"
+  },
+  "microsoft/Phi-3.5-mini-instruct": {
+    "provider": "microsoft",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "microsoft/Phi-3.5-mini-instruct",
+    "limits": {
+      "context_window": 131072
+    },
+    "source": "https://huggingface.co/microsoft/Phi-3.5-mini-instruct/tree/2fe192450127e6a83f7441aef6e3ca586c338b77"
+  },
+  "microsoft/Phi-3.5-vision-instruct": {
+    "provider": "microsoft",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "microsoft/Phi-3.5-vision-instruct",
+    "limits": {
+      "context_window": 131072
+    },
+    "source": "https://huggingface.co/microsoft/Phi-3.5-vision-instruct/tree/12b77fb40b63a2c73c68243d3f767aab688a1b2a"
+  },
+  "microsoft/Phi-4-mini-instruct": {
+    "provider": "microsoft",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "microsoft/Phi-4-mini-instruct",
+    "limits": {
+      "context_window": 131072
+    },
+    "source": "https://huggingface.co/microsoft/Phi-4-mini-instruct/tree/cfbefacb99257ffa30c83adab238a50856ac3083"
+  },
+  "microsoft/Phi-4-mini-reasoning": {
+    "provider": "microsoft",
+    "task": "reasoning",
+    "backend": "artifact",
+    "artifact": "microsoft/Phi-4-mini-reasoning",
+    "limits": {
+      "context_window": 131072
+    },
+    "source": "https://huggingface.co/microsoft/Phi-4-mini-reasoning/tree/0e3b1e2d02ee478a3743abe3f629e9c0cb722e0a"
+  },
+  "microsoft/Phi-4-multimodal-instruct": {
+    "provider": "microsoft",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "microsoft/Phi-4-multimodal-instruct",
+    "limits": {
+      "context_window": 131072
+    },
+    "source": "https://huggingface.co/microsoft/Phi-4-multimodal-instruct/tree/93f923e1a7727d1c4f446756212d9d3e8fcc5d81"
+  },
+  "microsoft/Phi-4-reasoning": {
+    "provider": "microsoft",
+    "task": "reasoning",
+    "backend": "artifact",
+    "artifact": "microsoft/Phi-4-reasoning",
+    "limits": {
+      "context_window": 32768
+    },
+    "released": "2025-04-30",
+    "source": "https://huggingface.co/microsoft/Phi-4-reasoning/tree/1de18ec97600877ce63dbf60c73b998da99f0195"
+  },
+  "microsoft/Phi-4-reasoning-plus": {
+    "provider": "microsoft",
+    "task": "reasoning",
+    "backend": "artifact",
+    "artifact": "microsoft/Phi-4-reasoning-plus",
+    "limits": {
+      "context_window": 32768
+    },
+    "released": "2025-04-30",
+    "source": "https://huggingface.co/microsoft/Phi-4-reasoning-plus/tree/69baf8528e1bcf05f475034d9e5dd32875ed125f"
+  },
+  "microsoft/Phi-mini-MoE-instruct": {
+    "provider": "microsoft",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "microsoft/Phi-mini-MoE-instruct",
+    "limits": {
+      "context_window": 4096
+    },
+    "source": "https://huggingface.co/microsoft/Phi-mini-MoE-instruct/tree/f620b32c0d3e8f7e76f57ccdaa88e0df8bc8bfcd"
+  },
+  "microsoft/Phi-tiny-MoE-instruct": {
+    "provider": "microsoft",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "microsoft/Phi-tiny-MoE-instruct",
+    "limits": {
+      "context_window": 4096
+    },
+    "source": "https://huggingface.co/microsoft/Phi-tiny-MoE-instruct/tree/2fe50e88d0e2a5a132563815686ea0dcc8e252b5"
+  },
+  "microsoft/VibeVoice-ASR-HF": {
+    "provider": "microsoft",
+    "task": "speech_recognition",
+    "backend": "artifact",
+    "artifact": "microsoft/VibeVoice-ASR-HF",
+    "limits": {
+      "context_window": 131072
+    },
+    "audio": {
+      "input": "vibe_voice_asr"
+    },
+    "source": "https://huggingface.co/microsoft/VibeVoice-ASR-HF/tree/f22241c2062b3b25272bf117397e03d73381037a"
+  },
+  "microsoft/bitnet-b1.58-2B-4T": {
+    "provider": "microsoft",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "microsoft/bitnet-b1.58-2B-4T",
+    "limits": {
+      "context_window": 4096
+    },
+    "source": "https://huggingface.co/microsoft/bitnet-b1.58-2B-4T/tree/04c3b9ad9361b824064a1f25ea60a8be9599b127"
+  },
+  "microsoft/deberta-v2-xlarge": {
+    "provider": "microsoft",
+    "task": "decision",
+    "backend": "artifact",
+    "artifact": "microsoft/deberta-v2-xlarge",
+    "limits": {
+      "context_window": 512
+    },
+    "source": "https://huggingface.co/microsoft/deberta-v2-xlarge/tree/1d134961d4db8e7e8eb1bc1ab81cb370244c57f7"
+  },
+  "microsoft/deberta-v2-xxlarge": {
+    "provider": "microsoft",
+    "task": "decision",
+    "backend": "artifact",
+    "artifact": "microsoft/deberta-v2-xxlarge",
+    "limits": {
+      "context_window": 512
+    },
+    "source": "https://huggingface.co/microsoft/deberta-v2-xxlarge/tree/38f115b79f551ca4091c9caef41940fd1d6312b9"
+  },
+  "microsoft/deberta-v3-base": {
+    "provider": "microsoft",
+    "task": "decision",
+    "backend": "artifact",
+    "artifact": "microsoft/deberta-v3-base",
+    "limits": {
+      "context_window": 512
+    },
+    "source": "https://huggingface.co/microsoft/deberta-v3-base/tree/8ccc9b6f36199bec6961081d44eb72fb3f7353f3"
+  },
+  "microsoft/deberta-v3-large": {
+    "provider": "microsoft",
+    "task": "decision",
+    "backend": "artifact",
+    "artifact": "microsoft/deberta-v3-large",
+    "limits": {
+      "context_window": 512
+    },
+    "source": "https://huggingface.co/microsoft/deberta-v3-large/tree/64a8c8eab3e352a784c658aef62be1662607476f"
+  },
+  "microsoft/deberta-v3-small": {
+    "provider": "microsoft",
+    "task": "decision",
+    "backend": "artifact",
+    "artifact": "microsoft/deberta-v3-small",
+    "limits": {
+      "context_window": 512
+    },
+    "source": "https://huggingface.co/microsoft/deberta-v3-small/tree/a36c739020e01763fe789b4b85e2df55d6180012"
+  },
+  "microsoft/deberta-v3-xsmall": {
+    "provider": "microsoft",
+    "task": "decision",
+    "backend": "artifact",
+    "artifact": "microsoft/deberta-v3-xsmall",
+    "limits": {
+      "context_window": 512
+    },
+    "source": "https://huggingface.co/microsoft/deberta-v3-xsmall/tree/4b419818330868dff6a60ad3e6b1c730f8b8c0c6"
+  },
+  "microsoft/harrier-oss-v1-0.6b": {
+    "provider": "microsoft",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "microsoft/harrier-oss-v1-0.6b",
+    "limits": {
+      "context_window": 32768,
+      "max_input_tokens": 32767
+    },
+    "source": "https://huggingface.co/microsoft/harrier-oss-v1-0.6b/tree/f9b9dc8d367d443f2479d27aa5d8d2850c0774ee"
+  },
+  "microsoft/harrier-oss-v1-270m": {
+    "provider": "microsoft",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "microsoft/harrier-oss-v1-270m",
+    "limits": {
+      "context_window": 32768,
+      "max_input_tokens": 32766
+    },
+    "source": "https://huggingface.co/microsoft/harrier-oss-v1-270m/tree/31de22b673913c7d658c0f03f792d77c2dcf8ebd"
+  },
+  "microsoft/harrier-oss-v1-27b": {
+    "provider": "microsoft",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "microsoft/harrier-oss-v1-27b",
+    "limits": {
+      "context_window": 32768,
+      "max_input_tokens": 32766
+    },
+    "source": "https://huggingface.co/microsoft/harrier-oss-v1-27b/tree/0c0fc62f6d8af9e8604cb818c412301b103a0093"
+  },
+  "microsoft/llmlingua-2-bert-base-multilingual-cased-meetingbank": {
+    "provider": "microsoft",
+    "task": "decision",
+    "backend": "artifact",
+    "artifact": "microsoft/llmlingua-2-bert-base-multilingual-cased-meetingbank",
+    "limits": {
+      "context_window": 512,
+      "max_input_tokens": 510
+    },
+    "source": "https://huggingface.co/microsoft/llmlingua-2-bert-base-multilingual-cased-meetingbank/tree/5f0c82792b7ea14c6484e015b6a072009496b7f2"
+  },
+  "microsoft/llmlingua-2-xlm-roberta-large-meetingbank": {
+    "provider": "microsoft",
+    "task": "decision",
+    "backend": "artifact",
+    "artifact": "microsoft/llmlingua-2-xlm-roberta-large-meetingbank",
+    "limits": {
+      "context_window": 512,
+      "max_input_tokens": 510
+    },
+    "source": "https://huggingface.co/microsoft/llmlingua-2-xlm-roberta-large-meetingbank/tree/ebaba9b0e874dadd3003ffcff828e4397e568089"
+  },
+  "microsoft/mdeberta-v3-base": {
+    "provider": "microsoft",
+    "task": "decision",
+    "backend": "artifact",
+    "artifact": "microsoft/mdeberta-v3-base",
+    "limits": {
+      "context_window": 512
+    },
+    "source": "https://huggingface.co/microsoft/mdeberta-v3-base/tree/a0484667b22365f84929a935b5e50a51f71f159d"
+  },
+  "microsoft/phi-1_5": {
+    "provider": "microsoft",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "microsoft/phi-1_5",
+    "limits": {
+      "context_window": 2048
+    },
+    "source": "https://huggingface.co/microsoft/phi-1_5/tree/77aa61eeac94fbf33d492b9f2744c98b42d5b5eb"
+  },
+  "microsoft/phi-2": {
+    "provider": "microsoft",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "microsoft/phi-2",
+    "limits": {
+      "context_window": 2048
+    },
+    "source": "https://huggingface.co/microsoft/phi-2/tree/810d367871c1d460086d9f82db8696f2e0a0fcd0"
+  },
+  "microsoft/phi-4": {
+    "provider": "microsoft",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "microsoft/phi-4",
+    "limits": {
+      "context_window": 16384
+    },
+    "released": "2024-12-12",
+    "source": "https://huggingface.co/microsoft/phi-4/tree/2db69c1c3e91a05d2c64a3185acfbaf36f744e25"
   },
   "mimo-v2.6-flash": {
     "provider": "xiaomi",
@@ -1524,10 +2743,40 @@
     "backend": "artifact",
     "artifact": "mistralai/Devstral-Small-2-24B-Instruct-2512",
     "limits": {
-      "context_window": 393216
+      "context_window": 262144
     },
     "source": "https://huggingface.co/mistralai/Devstral-Small-2-24B-Instruct-2512/tree/d9ff3a2e073c5593f4d4fef4513eb067e862839f",
     "vision": "mistral_1540"
+  },
+  "mistralai/Ministral-3-14B-Reasoning-2512": {
+    "provider": "mistralai",
+    "task": "reasoning",
+    "backend": "artifact",
+    "artifact": "mistralai/Ministral-3-14B-Reasoning-2512",
+    "limits": {
+      "context_window": 262144
+    },
+    "source": "https://huggingface.co/mistralai/Ministral-3-14B-Reasoning-2512/tree/5d85865c0abc856c74b7e34088d66660f3d6db40"
+  },
+  "mistralai/Ministral-3-3B-Reasoning-2512": {
+    "provider": "mistralai",
+    "task": "reasoning",
+    "backend": "artifact",
+    "artifact": "mistralai/Ministral-3-3B-Reasoning-2512",
+    "limits": {
+      "context_window": 262144
+    },
+    "source": "https://huggingface.co/mistralai/Ministral-3-3B-Reasoning-2512/tree/e050096d628a3d9f2bd6ee4123ffe09c252edfab"
+  },
+  "mistralai/Ministral-3-8B-Reasoning-2512": {
+    "provider": "mistralai",
+    "task": "reasoning",
+    "backend": "artifact",
+    "artifact": "mistralai/Ministral-3-8B-Reasoning-2512",
+    "limits": {
+      "context_window": 262144
+    },
+    "source": "https://huggingface.co/mistralai/Ministral-3-8B-Reasoning-2512/tree/f92c85ca4ef2ea45cb3f5ac7445ff8243a997460"
   },
   "mistralai/Mistral-Multimodal-Embed-1B": {
     "provider": "mistralai",
@@ -1604,6 +2853,16 @@
     },
     "source": "https://huggingface.co/mixedbread-ai/mxbai-embed-large-v1/tree/b33106f585b9ce46904ad7443a3b52b7a63e231c"
   },
+  "moonshotai/Kimi-K2.6": {
+    "provider": "moonshotai",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "moonshotai/Kimi-K2.6",
+    "limits": {
+      "context_window": 262144
+    },
+    "source": "https://huggingface.co/moonshotai/Kimi-K2.6/tree/7eb5002f6aadc958aed6a9177b7ed26bb94011bb"
+  },
   "moonshotai/kimi-k2.7-code": {
     "provider": "openrouter",
     "task": "generation",
@@ -1630,6 +2889,85 @@
       "max_output_tokens": 1048576
     }
   },
+  "muse-ember-1.0": {
+    "provider": "meta",
+    "task": "reasoning",
+    "backend": "inferred",
+    "artifact": "meta-llama/Llama-4-Maverick-17B-128E-Instruct",
+    "released": "2026-11-09",
+    "source": "https://dev.meta.ai/docs/muse-ember",
+    "limits": {
+      "context_window": 1048576,
+      "max_output_tokens": 524288
+    }
+  },
+  "muse-ember-1.1": {
+    "provider": "meta",
+    "task": "reasoning",
+    "backend": "inferred",
+    "artifact": "meta-llama/Llama-4-Maverick-17B-128E-Instruct",
+    "released": "2026-12-08",
+    "source": "https://dev.meta.ai/docs/muse-ember",
+    "limits": {
+      "context_window": 1048576,
+      "max_output_tokens": 524288
+    }
+  },
+  "muse-spark-1.1": {
+    "provider": "meta",
+    "task": "reasoning",
+    "backend": "inferred",
+    "artifact": "meta-llama/Llama-4-Maverick-17B-128E-Instruct",
+    "released": "2026-07-09",
+    "source": "https://dev.meta.ai/docs/muse-spark",
+    "limits": {
+      "context_window": 1048576
+    }
+  },
+  "muse-spark-1.2": {
+    "provider": "meta",
+    "task": "reasoning",
+    "backend": "inferred",
+    "artifact": "meta-llama/Llama-4-Maverick-17B-128E-Instruct",
+    "released": "2026-08-05",
+    "source": "https://dev.meta.ai/docs/muse-spark",
+    "limits": {
+      "context_window": 1048576
+    }
+  },
+  "muse-spark-1.2-contributor": {
+    "provider": "meta",
+    "task": "reasoning",
+    "backend": "inferred",
+    "artifact": "meta-llama/Llama-4-Maverick-17B-128E-Instruct",
+    "released": "2026-08-05",
+    "source": "https://dev.meta.ai/docs/muse-spark",
+    "limits": {
+      "context_window": 1048576
+    }
+  },
+  "muse-spark-1.3": {
+    "provider": "meta",
+    "task": "reasoning",
+    "backend": "inferred",
+    "artifact": "meta-llama/Llama-4-Maverick-17B-128E-Instruct",
+    "released": "2026-09-02",
+    "source": "https://dev.meta.ai/docs/muse-spark",
+    "limits": {
+      "context_window": 1048576
+    }
+  },
+  "muse-spark-1.3-contributor": {
+    "provider": "meta",
+    "task": "reasoning",
+    "backend": "inferred",
+    "artifact": "meta-llama/Llama-4-Maverick-17B-128E-Instruct",
+    "released": "2026-09-02",
+    "source": "https://dev.meta.ai/docs/muse-spark",
+    "limits": {
+      "context_window": 1048576
+    }
+  },
   "muse-voice-transcribe-1.0": {
     "provider": "meta",
     "task": "speech_recognition",
@@ -1639,6 +2977,17 @@
       "input": "muse_voice_transcribe"
     },
     "source": "https://research.meta.ai/blog/introducing-muse-voice-transcribe"
+  },
+  "muse-wonder-1.0": {
+    "provider": "meta",
+    "task": "reasoning",
+    "backend": "inferred",
+    "artifact": "meta-llama/Llama-4-Maverick-17B-128E-Instruct",
+    "released": "2026-10-12",
+    "source": "https://dev.meta.ai/docs/muse-wonder",
+    "limits": {
+      "context_window": 1048576
+    }
   },
   "naver-hyperclovax/HyperCLOVAX-SEED-Omni-8B": {
     "provider": "naver-hyperclovax",
@@ -1650,6 +2999,26 @@
     },
     "source": "https://huggingface.co/naver-hyperclovax/HyperCLOVAX-SEED-Omni-8B/tree/f1240321d60576b3917ad5a64e363f3555d1a4b8"
   },
+  "naver-hyperclovax/HyperCLOVAX-SEED-Text-Instruct-0.5B": {
+    "provider": "naver-hyperclovax",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "naver-hyperclovax/HyperCLOVAX-SEED-Text-Instruct-0.5B",
+    "limits": {
+      "context_window": 8192
+    },
+    "source": "https://huggingface.co/naver-hyperclovax/HyperCLOVAX-SEED-Text-Instruct-0.5B/tree/3da5046fb0195d14f2497de198136987d35fd644"
+  },
+  "naver-hyperclovax/HyperCLOVAX-SEED-Think-14B": {
+    "provider": "naver-hyperclovax",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "naver-hyperclovax/HyperCLOVAX-SEED-Think-14B",
+    "limits": {
+      "context_window": 131072
+    },
+    "source": "https://huggingface.co/naver-hyperclovax/HyperCLOVAX-SEED-Think-14B/tree/9b74e35d4c7e4ffec489f4171273caca8948a2b9"
+  },
   "naver-hyperclovax/HyperCLOVAX-SEED-Think-32B": {
     "provider": "naver-hyperclovax",
     "task": "generation",
@@ -1659,6 +3028,59 @@
       "context_window": 131072
     },
     "source": "https://huggingface.co/naver-hyperclovax/HyperCLOVAX-SEED-Think-32B/tree/3c2b6338613c4e5ede30788d868363125a262934"
+  },
+  "nex-agi/Nex-N3-266B-Base": {
+    "provider": "nex-agi",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "nex-agi/Nex-N3-266B-Base",
+    "limits": {
+      "context_window": 1048576
+    },
+    "source": "https://huggingface.co/nex-agi/Nex-N3-266B-Base/tree/483262ce54287000e00556569d61ef7f62586b74",
+    "released": "2026-12-08"
+  },
+  "nlpai-lab/KURE-Reranker-base": {
+    "provider": "nlpai-lab",
+    "task": "reranking",
+    "backend": "artifact",
+    "artifact": "nlpai-lab/KURE-Reranker-base",
+    "limits": {
+      "context_window": 8192
+    },
+    "source": "https://huggingface.co/nlpai-lab/KURE-Reranker-base/tree/0ca23195dc2c37177e7458330e2286e2f9fa04b3"
+  },
+  "nlpai-lab/KURE-Reranker-nano": {
+    "provider": "nlpai-lab",
+    "task": "reranking",
+    "backend": "artifact",
+    "artifact": "nlpai-lab/KURE-Reranker-nano",
+    "limits": {
+      "context_window": 8192
+    },
+    "source": "https://huggingface.co/nlpai-lab/KURE-Reranker-nano/tree/ad02a90a6bb00811bc9bfe9fdf2f0fdb7f89ad64"
+  },
+  "nlpai-lab/KURE-Sparse-base": {
+    "provider": "nlpai-lab",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "nlpai-lab/KURE-Sparse-base",
+    "limits": {
+      "context_window": 8192,
+      "max_input_tokens": 8190
+    },
+    "source": "https://huggingface.co/nlpai-lab/KURE-Sparse-base/tree/aea9e3ffc54cdb126753bfea2e1faae812a81b60"
+  },
+  "nlpai-lab/KURE-Sparse-nano": {
+    "provider": "nlpai-lab",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "nlpai-lab/KURE-Sparse-nano",
+    "limits": {
+      "context_window": 8192,
+      "max_input_tokens": 8190
+    },
+    "source": "https://huggingface.co/nlpai-lab/KURE-Sparse-nano/tree/a2ad884bbb6e8d03f3b5f3973548047bdffb27d4"
   },
   "nlpai-lab/KURE-v1": {
     "provider": "nlpai-lab",
@@ -1688,6 +3110,17 @@
       "max_input_tokens": 8192
     },
     "source": "https://huggingface.co/nlpai-lab/KURE-v3/tree/5b0494e801cd5cc21234012df1b83cfdb42b2065"
+  },
+  "nlpai-lab/KoE5": {
+    "provider": "nlpai-lab",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "nlpai-lab/KoE5",
+    "limits": {
+      "context_window": 512,
+      "max_input_tokens": 510
+    },
+    "source": "https://huggingface.co/nlpai-lab/KoE5/tree/4123c07264e930bdbc8ca651cc27201278f60099"
   },
   "nomic-ai/nomic-embed-text-v1": {
     "provider": "nomic-ai",
@@ -1722,6 +3155,155 @@
     },
     "source": "https://huggingface.co/nomic-ai/nomic-embed-text-v2-moe/tree/1066b6599d099fbb93dfcb64f9c37a7c9e503e85"
   },
+  "nvidia/Cosmos-Reason1-7B": {
+    "provider": "nvidia",
+    "task": "reasoning",
+    "backend": "artifact",
+    "artifact": "nvidia/Cosmos-Reason1-7B",
+    "limits": {
+      "context_window": 128000
+    },
+    "source": "https://huggingface.co/nvidia/Cosmos-Reason1-7B/tree/375e24000b24baed78f4618d3dd779e47cd96323"
+  },
+  "nvidia/Cosmos-Reason2-32B": {
+    "provider": "nvidia",
+    "task": "reasoning",
+    "backend": "artifact",
+    "artifact": "nvidia/Cosmos-Reason2-32B",
+    "limits": {
+      "context_window": 262144
+    },
+    "source": "https://huggingface.co/nvidia/Cosmos-Reason2-32B/tree/4ed9828334c4397ace8b0c62134961adbe5aed0e"
+  },
+  "nvidia/Llama-3.1-Nemotron-70B-Instruct-HF": {
+    "provider": "nvidia",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "nvidia/Llama-3.1-Nemotron-70B-Instruct-HF",
+    "limits": {
+      "context_window": 131072
+    },
+    "source": "https://huggingface.co/nvidia/Llama-3.1-Nemotron-70B-Instruct-HF/tree/031d4042f36adc1a52cca51b331d25cbe3cf1022"
+  },
+  "nvidia/Llama-3.1-Nemotron-Nano-8B-v1": {
+    "provider": "nvidia",
+    "task": "reasoning",
+    "backend": "artifact",
+    "artifact": "nvidia/Llama-3.1-Nemotron-Nano-8B-v1",
+    "limits": {
+      "context_window": 131072
+    },
+    "source": "https://huggingface.co/nvidia/Llama-3.1-Nemotron-Nano-8B-v1/tree/54641c1611fcff44fa4865626462445e0a153fc7",
+    "released": "2025-03-18"
+  },
+  "nvidia/Llama-3.1-Nemotron-Nano-VL-8B-V1": {
+    "provider": "nvidia",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "nvidia/Llama-3.1-Nemotron-Nano-VL-8B-V1",
+    "limits": {
+      "context_window": 131072
+    },
+    "source": "https://huggingface.co/nvidia/Llama-3.1-Nemotron-Nano-VL-8B-V1/tree/437f4e28b989cc2d9a16b6767cc930cdf48797ff"
+  },
+  "nvidia/Llama-3.1-Nemotron-Safety-Guard-8B-v3": {
+    "provider": "nvidia",
+    "task": "decision",
+    "backend": "artifact",
+    "artifact": "nvidia/Llama-3.1-Nemotron-Safety-Guard-8B-v3",
+    "limits": {
+      "context_window": 8192
+    },
+    "source": "https://huggingface.co/nvidia/Llama-3.1-Nemotron-Safety-Guard-8B-v3/tree/8fdc246ba3d56db9c469d534233b9f582d3afafa",
+    "released": "2025-10-28"
+  },
+  "nvidia/Llama-3_1-Nemotron-Ultra-253B-v1": {
+    "provider": "nvidia",
+    "task": "reasoning",
+    "backend": "artifact",
+    "artifact": "nvidia/Llama-3_1-Nemotron-Ultra-253B-v1",
+    "limits": {
+      "context_window": 131072
+    },
+    "source": "https://huggingface.co/nvidia/Llama-3_1-Nemotron-Ultra-253B-v1/tree/5b47def5b8957142d82faeb44bfad9349d02840d",
+    "released": "2025-04-07"
+  },
+  "nvidia/Llama-3_3-Nemotron-Super-49B-v1": {
+    "provider": "nvidia",
+    "task": "reasoning",
+    "backend": "artifact",
+    "artifact": "nvidia/Llama-3_3-Nemotron-Super-49B-v1",
+    "limits": {
+      "context_window": 131072
+    },
+    "source": "https://huggingface.co/nvidia/Llama-3_3-Nemotron-Super-49B-v1/tree/387156d8d6868c19f3472fa607aa9bfc4f662333",
+    "released": "2025-03-18"
+  },
+  "nvidia/Llama3-ChatQA-1.5-8B": {
+    "provider": "nvidia",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "nvidia/Llama3-ChatQA-1.5-8B",
+    "limits": {
+      "context_window": 8192
+    },
+    "source": "https://huggingface.co/nvidia/Llama3-ChatQA-1.5-8B/tree/3b98162e3f97550d62aeeb19ea50208f968c678a"
+  },
+  "nvidia/NV-Embed-v2": {
+    "provider": "nvidia",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "nvidia/NV-Embed-v2",
+    "limits": {
+      "context_window": 32768,
+      "max_input_tokens": 32767
+    },
+    "source": "https://huggingface.co/nvidia/NV-Embed-v2/tree/3fa59658547db50a1e8e3346cf057fd0c77ed6ef"
+  },
+  "nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B-BF16": {
+    "provider": "nvidia",
+    "task": "reasoning",
+    "backend": "artifact",
+    "artifact": "nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B-BF16",
+    "limits": {
+      "context_window": 262144
+    },
+    "source": "https://huggingface.co/nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B-BF16/tree/bf77c3174f68ad409e1c2aa60daeb46e32d1c606",
+    "released": "2025-12-15"
+  },
+  "nvidia/NVIDIA-Nemotron-3-Nano-4B-BF16": {
+    "provider": "nvidia",
+    "task": "reasoning",
+    "backend": "artifact",
+    "artifact": "nvidia/NVIDIA-Nemotron-3-Nano-4B-BF16",
+    "limits": {
+      "context_window": 262144
+    },
+    "source": "https://huggingface.co/nvidia/NVIDIA-Nemotron-3-Nano-4B-BF16/tree/dfaf35de3e30f1867dd8dbc38a7fc9fb52d3914f",
+    "released": "2026-03-16"
+  },
+  "nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-BF16": {
+    "provider": "nvidia",
+    "task": "reasoning",
+    "backend": "artifact",
+    "artifact": "nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-BF16",
+    "limits": {
+      "context_window": 262144
+    },
+    "source": "https://huggingface.co/nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-BF16/tree/2dc98e2afe4face0e4ce40972a915c45368bd34a",
+    "released": "2026-03-11"
+  },
+  "nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-FP8": {
+    "provider": "nvidia",
+    "task": "reasoning",
+    "backend": "artifact",
+    "artifact": "nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-FP8",
+    "limits": {
+      "context_window": 262144
+    },
+    "source": "https://huggingface.co/nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-FP8/tree/744b1880a37996c5d56bf454ae164dfd74d77c4e",
+    "released": "2026-03-11"
+  },
   "nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B-BF16": {
     "provider": "nvidia",
     "task": "reasoning",
@@ -1729,19 +3311,53 @@
     "backend": "artifact",
     "artifact": "nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B-BF16",
     "limits": {
-      "context_window": 262144,
-      "max_output_tokens": 128000
+      "context_window": 262144
     },
     "source": "https://huggingface.co/nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B-BF16/tree/77df655d5e9f8362164ed14dd8b48f8bce657498"
+  },
+  "nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B-GenRM": {
+    "provider": "nvidia",
+    "task": "decision",
+    "backend": "artifact",
+    "artifact": "nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B-GenRM",
+    "limits": {
+      "context_window": 262144
+    },
+    "source": "https://huggingface.co/nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B-GenRM/tree/03c50a66b14ef8d2cf6e8acbd0f7703a5ffa576f",
+    "released": "2026-06-04"
+  },
+  "nvidia/NVIDIA-Nemotron-3.5-Bolt-74B-A9B-BF16": {
+    "provider": "nvidia",
+    "task": "reasoning",
+    "backend": "artifact",
+    "artifact": "nvidia/NVIDIA-Nemotron-3.5-Bolt-74B-A9B-BF16",
+    "limits": {
+      "context_window": 262144
+    },
+    "source": "https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Bolt-74B-A9B-BF16/tree/e09a4cedb1787db1760375ee5539f222cae0c672",
+    "released": "2026-10-15"
+  },
+  "nvidia/NVIDIA-Nemotron-3.5-Bolt-E2B-BF16": {
+    "provider": "nvidia",
+    "task": "reasoning",
+    "backend": "artifact",
+    "artifact": "nvidia/NVIDIA-Nemotron-3.5-Bolt-E2B-BF16",
+    "limits": {
+      "context_window": 65536,
+      "max_output_tokens": 65536
+    },
+    "source": "https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Bolt-E2B-BF16/tree/a72c56a64fbff24246ca8ffb44e7e445c1d08631",
+    "released": "2026-12-04"
   },
   "nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-BF16": {
     "provider": "nvidia",
     "task": "reasoning",
-    "released": "2026-10-15",
+    "released": "2026-10-23",
     "backend": "artifact",
     "artifact": "nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-BF16",
     "limits": {
-      "context_window": 262144
+      "context_window": 65536,
+      "max_output_tokens": 65536
     },
     "source": "https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-BF16/tree/45cdd367821cb229f1484dfa665954f738f710dc"
   },
@@ -1764,10 +3380,20 @@
     "backend": "artifact",
     "artifact": "nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16",
     "limits": {
-      "context_window": 1048576,
-      "max_output_tokens": 8192
+      "context_window": 1048576
     },
     "source": "https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16/tree/fb0ee0bc6b3f70342afd8d84cb80dbadbaa8a1fe"
+  },
+  "nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-NVFP4": {
+    "provider": "nvidia",
+    "task": "reasoning",
+    "released": "2026-10-15",
+    "backend": "artifact",
+    "artifact": "nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-NVFP4",
+    "limits": {
+      "context_window": 1048576
+    },
+    "source": "https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-NVFP4/tree/ae1368329b1fc76b71534c5d04b87b35d9cc6e15"
   },
   "nvidia/NVIDIA-Nemotron-3.5-Transcribe-30B-A4B": {
     "provider": "nvidia",
@@ -1778,7 +3404,319 @@
     "audio": {
       "input": "nemotron_transcribe"
     },
-    "released": "2026-10-28"
+    "released": "2026-10-28",
+    "limits": {
+      "context_window": 65536
+    }
+  },
+  "nvidia/NVIDIA-Nemotron-Labs-Dory1.0-4B-BF16": {
+    "provider": "nvidia",
+    "task": "reasoning",
+    "backend": "artifact",
+    "artifact": "nvidia/NVIDIA-Nemotron-Labs-Dory1.0-4B-BF16",
+    "limits": {
+      "context_window": 262144
+    },
+    "source": "https://huggingface.co/nvidia/NVIDIA-Nemotron-Labs-Dory1.0-4B-BF16/tree/ee517dd388a9b348890ae1e00dacc5eb4d0c750d",
+    "released": "2026-10-16"
+  },
+  "nvidia/NVIDIA-Nemotron-Nano-12B-v2-VL-BF16": {
+    "provider": "nvidia",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "nvidia/NVIDIA-Nemotron-Nano-12B-v2-VL-BF16",
+    "limits": {
+      "context_window": 131072
+    },
+    "source": "https://huggingface.co/nvidia/NVIDIA-Nemotron-Nano-12B-v2-VL-BF16/tree/ca9543b126e8bf3176916d3d305ccc415f89fd4d"
+  },
+  "nvidia/NVIDIA-Nemotron-Nano-9B-v2": {
+    "provider": "nvidia",
+    "task": "reasoning",
+    "backend": "artifact",
+    "artifact": "nvidia/NVIDIA-Nemotron-Nano-9B-v2",
+    "limits": {
+      "context_window": 131072
+    },
+    "source": "https://huggingface.co/nvidia/NVIDIA-Nemotron-Nano-9B-v2/tree/6533e8de2c68e4536bf7c411d7a3ce5734111476",
+    "released": "2025-08-18"
+  },
+  "nvidia/NVIDIA-Nemotron-Parse-2.0": {
+    "provider": "nvidia",
+    "task": "image_to_text",
+    "backend": "artifact",
+    "artifact": "nvidia/NVIDIA-Nemotron-Parse-2.0",
+    "limits": {
+      "context_window": 9000
+    },
+    "source": "https://huggingface.co/nvidia/NVIDIA-Nemotron-Parse-2.0/tree/4e021c03edc92e715d5d788921a927d0cbb4b4d1",
+    "released": "2026-08-03"
+  },
+  "nvidia/Nemotron-3-Embed-1B-BF16": {
+    "provider": "nvidia",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "nvidia/Nemotron-3-Embed-1B-BF16",
+    "limits": {
+      "context_window": 32768,
+      "max_input_tokens": 32768
+    },
+    "source": "https://huggingface.co/nvidia/Nemotron-3-Embed-1B-BF16/tree/0cdc5d16d358570653f9cbc2cff1f15cdf47cbdb",
+    "released": "2026-07-16"
+  },
+  "nvidia/Nemotron-3-Embed-8B-BF16": {
+    "provider": "nvidia",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "nvidia/Nemotron-3-Embed-8B-BF16",
+    "limits": {
+      "context_window": 32768,
+      "max_input_tokens": 32768
+    },
+    "source": "https://huggingface.co/nvidia/Nemotron-3-Embed-8B-BF16/tree/70cddd3786bb2d033367b1d67646ea9fdc2aa5b9",
+    "released": "2026-07-16"
+  },
+  "nvidia/Nemotron-3-Nano-Omni-30B-A3B-Reasoning-BF16": {
+    "provider": "nvidia",
+    "task": "reasoning",
+    "backend": "artifact",
+    "artifact": "nvidia/Nemotron-3-Nano-Omni-30B-A3B-Reasoning-BF16",
+    "limits": {
+      "context_window": 262144
+    },
+    "source": "https://huggingface.co/nvidia/Nemotron-3-Nano-Omni-30B-A3B-Reasoning-BF16/tree/e5e9932441de940c9a62185c870ea5bcd4cd24e2",
+    "released": "2026-04-28"
+  },
+  "nvidia/Nemotron-3.5-Embed-1B-BF16": {
+    "provider": "nvidia",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "nvidia/Nemotron-3.5-Embed-1B-BF16",
+    "limits": {
+      "context_window": 32768,
+      "max_input_tokens": 32768
+    },
+    "source": "https://huggingface.co/nvidia/Nemotron-3.5-Embed-1B-BF16/tree/ab4d88adee8bd90a9435da5cc3c44088d9e9faa1",
+    "released": "2026-10-20"
+  },
+  "nvidia/Nemotron-3.5-Embed-8B-BF16": {
+    "provider": "nvidia",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "nvidia/Nemotron-3.5-Embed-8B-BF16",
+    "limits": {
+      "context_window": 32768,
+      "max_input_tokens": 32768
+    },
+    "source": "https://huggingface.co/nvidia/Nemotron-3.5-Embed-8B-BF16/tree/a9e9f4e2bcfbebc07bfc37f415e90ec88e3ed894",
+    "released": "2026-10-20"
+  },
+  "nvidia/Nemotron-3.5-Parse": {
+    "provider": "nvidia",
+    "task": "image_to_text",
+    "backend": "artifact",
+    "artifact": "nvidia/Nemotron-3.5-Parse",
+    "limits": {
+      "context_window": 16384
+    },
+    "source": "https://huggingface.co/nvidia/Nemotron-3.5-Parse/tree/c06ae3d0360b0c7ad02dd2c8ca678eb8d379f423",
+    "released": "2026-10-17"
+  },
+  "nvidia/Nemotron-3.5-Rerank-1B-BF16": {
+    "provider": "nvidia",
+    "task": "reranking",
+    "backend": "artifact",
+    "artifact": "nvidia/Nemotron-3.5-Rerank-1B-BF16",
+    "limits": {
+      "context_window": 32768
+    },
+    "source": "https://huggingface.co/nvidia/Nemotron-3.5-Rerank-1B-BF16/tree/d92998e5f2759b9668c592dc1a7bd41fc8448ef6",
+    "released": "2026-11-30"
+  },
+  "nvidia/Nemotron-3.5-Rerank-8B-BF16": {
+    "provider": "nvidia",
+    "task": "reranking",
+    "backend": "artifact",
+    "artifact": "nvidia/Nemotron-3.5-Rerank-8B-BF16",
+    "limits": {
+      "context_window": 32768
+    },
+    "source": "https://huggingface.co/nvidia/Nemotron-3.5-Rerank-8B-BF16/tree/a83e1ff1cc02745110586d723807b0ee0e09c422",
+    "released": "2026-10-20"
+  },
+  "nvidia/Nemotron-Cascade-2-30B-A3B": {
+    "provider": "nvidia",
+    "task": "reasoning",
+    "backend": "artifact",
+    "artifact": "nvidia/Nemotron-Cascade-2-30B-A3B",
+    "limits": {
+      "context_window": 262144
+    },
+    "source": "https://huggingface.co/nvidia/Nemotron-Cascade-2-30B-A3B/tree/6327cdbcf907e1c7cec9cb29fb6e6cebdf8feaf7",
+    "released": "2026-03-19"
+  },
+  "nvidia/Nemotron-Content-Safety-Reasoning-4B": {
+    "provider": "nvidia",
+    "task": "reasoning",
+    "backend": "artifact",
+    "artifact": "nvidia/Nemotron-Content-Safety-Reasoning-4B",
+    "limits": {
+      "context_window": 131072
+    },
+    "source": "https://huggingface.co/nvidia/Nemotron-Content-Safety-Reasoning-4B/tree/29da6ec41d9c710d937afcd41f65e241ab822792"
+  },
+  "nvidia/Nemotron-H-56B-Base-8K": {
+    "provider": "nvidia",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "nvidia/Nemotron-H-56B-Base-8K",
+    "limits": {
+      "context_window": 8192
+    },
+    "source": "https://huggingface.co/nvidia/Nemotron-H-56B-Base-8K/tree/1fb09491e3aa62f5d9204fb63668ec600433c434",
+    "released": "2025-04-14"
+  },
+  "nvidia/Nemotron-H-8B-Base-8K": {
+    "provider": "nvidia",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "nvidia/Nemotron-H-8B-Base-8K",
+    "limits": {
+      "context_window": 8192
+    },
+    "source": "https://huggingface.co/nvidia/Nemotron-H-8B-Base-8K/tree/94ea861e008c2dfced3e8e1302094024077aa04e",
+    "released": "2025-04-14"
+  },
+  "nvidia/Nemotron-Labs-Agent-Context-Aware-Rerank-4B": {
+    "provider": "nvidia",
+    "task": "reranking",
+    "backend": "artifact",
+    "artifact": "nvidia/Nemotron-Labs-Agent-Context-Aware-Rerank-4B",
+    "limits": {
+      "context_window": 32768
+    },
+    "source": "https://huggingface.co/nvidia/Nemotron-Labs-Agent-Context-Aware-Rerank-4B/tree/53450dd7659b9b14e55096816fe09b5f49539510",
+    "released": "2026-12-09"
+  },
+  "nvidia/Nemotron-Labs-Diffusion-3B": {
+    "provider": "nvidia",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "nvidia/Nemotron-Labs-Diffusion-3B",
+    "limits": {
+      "context_window": 262144
+    },
+    "source": "https://huggingface.co/nvidia/Nemotron-Labs-Diffusion-3B/tree/0d51902da1f8869f83413ce642fab402fa5641e0"
+  },
+  "nvidia/Nemotron-Labs-Diffusion-8B": {
+    "provider": "nvidia",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "nvidia/Nemotron-Labs-Diffusion-8B",
+    "limits": {
+      "context_window": 262144
+    },
+    "source": "https://huggingface.co/nvidia/Nemotron-Labs-Diffusion-8B/tree/16c67f0560b912e93e0cabb6e0c4f5c3086d95fc"
+  },
+  "nvidia/Nemotron-Labs-Sigma-3B": {
+    "provider": "nvidia",
+    "task": "generation",
+    "released": "2026-11-12",
+    "backend": "artifact",
+    "artifact": "nvidia/Nemotron-Labs-Sigma-3B",
+    "limits": {
+      "context_window": 4096
+    },
+    "source": "https://huggingface.co/nvidia/Nemotron-Labs-Sigma-3B/tree/a1ce62ecb9fcc25e5cfba7eff81e3e6ee5173ebd"
+  },
+  "nvidia/Nemotron-Labs-Sigma-3B-instruct": {
+    "provider": "nvidia",
+    "task": "generation",
+    "released": "2026-11-12",
+    "backend": "artifact",
+    "artifact": "nvidia/Nemotron-Labs-Sigma-3B-instruct",
+    "limits": {
+      "context_window": 8192
+    },
+    "source": "https://huggingface.co/nvidia/Nemotron-Labs-Sigma-3B-instruct/tree/82ec3a7ae90ae4b9d50311ae9cc055202b7d0f30"
+  },
+  "nvidia/Nemotron-Labs-Sigma-8B": {
+    "provider": "nvidia",
+    "task": "generation",
+    "released": "2026-11-12",
+    "backend": "artifact",
+    "artifact": "nvidia/Nemotron-Labs-Sigma-8B",
+    "limits": {
+      "context_window": 4096
+    },
+    "source": "https://huggingface.co/nvidia/Nemotron-Labs-Sigma-8B/tree/1ce07d33fb6af06b6d2bf8a60decd360f114caa8"
+  },
+  "nvidia/Nemotron-Labs-Sigma-8B-instruct": {
+    "provider": "nvidia",
+    "task": "generation",
+    "released": "2026-11-12",
+    "backend": "artifact",
+    "artifact": "nvidia/Nemotron-Labs-Sigma-8B-instruct",
+    "limits": {
+      "context_window": 8192
+    },
+    "source": "https://huggingface.co/nvidia/Nemotron-Labs-Sigma-8B-instruct/tree/cd032e1bb5e3890d285b0e30ea189ebd1f889f12"
+  },
+  "nvidia/Nemotron-Mini-4B-Instruct": {
+    "provider": "nvidia",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "nvidia/Nemotron-Mini-4B-Instruct",
+    "limits": {
+      "context_window": 4096
+    },
+    "source": "https://huggingface.co/nvidia/Nemotron-Mini-4B-Instruct/tree/791833e92ebddb0bc2c1007f6d2b6764f886a2ae"
+  },
+  "nvidia/Nemotron-Orchestrator-8B": {
+    "provider": "nvidia",
+    "task": "reasoning",
+    "backend": "artifact",
+    "artifact": "nvidia/Nemotron-Orchestrator-8B",
+    "limits": {
+      "context_window": 40960
+    },
+    "source": "https://huggingface.co/nvidia/Nemotron-Orchestrator-8B/tree/26df4b9aad5abdc5b7871ee4c71063ce888feb26"
+  },
+  "nvidia/audio-flamingo-3-hf": {
+    "provider": "nvidia",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "nvidia/audio-flamingo-3-hf",
+    "limits": {
+      "context_window": 32768
+    },
+    "audio": {
+      "input": "audio_flamingo3"
+    },
+    "source": "https://huggingface.co/nvidia/audio-flamingo-3-hf/tree/7d4bae64ee29878af6504ae6f6bb3e40492838ad"
+  },
+  "nvidia/audio-flamingo-next-hf": {
+    "provider": "nvidia",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "nvidia/audio-flamingo-next-hf",
+    "limits": {
+      "context_window": 131072
+    },
+    "audio": {
+      "input": "audio_flamingo_next"
+    },
+    "source": "https://huggingface.co/nvidia/audio-flamingo-next-hf/tree/5634886e2615c2f587dcf8b93c6edfe9907930ca"
+  },
+  "nvidia/canary-1b-v2": {
+    "provider": "nvidia",
+    "task": "speech_recognition",
+    "backend": "artifact",
+    "artifact": "nvidia/canary-1b-v2",
+    "audio": {
+      "input": "canary_v2"
+    },
+    "source": "https://huggingface.co/nvidia/canary-1b-v2/tree/d455706339a6b32e1aa40f82c713a482a0c938e2"
   },
   "nvidia/canary-qwen-2.5b": {
     "provider": "nvidia",
@@ -1790,6 +3728,18 @@
       "input": "canary_salm"
     }
   },
+  "nvidia/llama-embed-nemotron-8b": {
+    "provider": "nvidia",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "nvidia/llama-embed-nemotron-8b",
+    "limits": {
+      "context_window": 32768,
+      "max_input_tokens": 32767
+    },
+    "source": "https://huggingface.co/nvidia/llama-embed-nemotron-8b/tree/b565a1ea0ffa50fb489d6954a9e74b0a7d463326",
+    "released": "2025-10-21"
+  },
   "nvidia/llama-nemotron-embed-1b-v2": {
     "provider": "nvidia",
     "task": "embedding",
@@ -1800,6 +3750,37 @@
       "max_input_tokens": 8191
     },
     "source": "https://huggingface.co/nvidia/llama-nemotron-embed-1b-v2/tree/113abe4acafa848e77ead9c0623205e511932348"
+  },
+  "nvidia/llama-nemotron-rerank-1b-v2": {
+    "provider": "nvidia",
+    "task": "reranking",
+    "backend": "artifact",
+    "artifact": "nvidia/llama-nemotron-rerank-1b-v2",
+    "limits": {
+      "context_window": 8192
+    },
+    "source": "https://huggingface.co/nvidia/llama-nemotron-rerank-1b-v2/tree/828765652b05bd439c9789d2a6d093db1caa1443"
+  },
+  "nvidia/nemotron-3.5-asr-streaming-0.6b": {
+    "provider": "nvidia",
+    "task": "speech_recognition",
+    "backend": "artifact",
+    "artifact": "nvidia/nemotron-3.5-asr-streaming-0.6b",
+    "released": "2026-06-04",
+    "audio": {
+      "input": "nemotron_asr_streaming"
+    },
+    "source": "https://huggingface.co/nvidia/nemotron-3.5-asr-streaming-0.6b/tree/ea30d66debe3740a08b573244286791d423d6b3e"
+  },
+  "nvidia/nemotron-speech-streaming-en-0.6b": {
+    "provider": "nvidia",
+    "task": "speech_recognition",
+    "backend": "artifact",
+    "artifact": "nvidia/nemotron-speech-streaming-en-0.6b",
+    "audio": {
+      "input": "nemotron_asr_streaming"
+    },
+    "source": "https://huggingface.co/nvidia/nemotron-speech-streaming-en-0.6b/tree/ebe59e5a817142986528bbbee5dba8db7b38ed50"
   },
   "nvidia/parakeet-tdt-0.6b-v2": {
     "provider": "nvidia",
@@ -1882,6 +3863,49 @@
       "context_window": 524288
     },
     "source": "https://huggingface.co/openbmb/MiniCPM5-15B-A2.5B/tree/7fb38b9e63b56bf2bf9558a961bccca65fc2d2b6"
+  },
+  "openbmb/MiniCPM5-1B": {
+    "provider": "openbmb",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "openbmb/MiniCPM5-1B",
+    "limits": {
+      "context_window": 131072
+    },
+    "source": "https://huggingface.co/openbmb/MiniCPM5-1B/tree/ac83f813ba7da263c51a9f3ec37c2072597e54af"
+  },
+  "openbmb/MiniCPM5-2B": {
+    "provider": "openbmb",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "openbmb/MiniCPM5-2B",
+    "limits": {
+      "context_window": 131072
+    },
+    "source": "https://huggingface.co/openbmb/MiniCPM5-2B/tree/42433e90dad95123ab87729fd7011e7110629556"
+  },
+  "particle-1": {
+    "provider": "particle-ai",
+    "task": "reasoning",
+    "backend": "inferred",
+    "artifact": "deepseek-ai/DeepSeek-V4.1-Flash",
+    "released": "2026-10-28",
+    "source": "https://docs.particle.ai/models",
+    "limits": {
+      "context_window": 1048576,
+      "max_output_tokens": 1048576
+    }
+  },
+  "particle-ai/particle-1": {
+    "provider": "particle-ai",
+    "task": "reasoning",
+    "backend": "inferred",
+    "artifact": "deepseek-ai/DeepSeek-V4.1-Flash",
+    "released": "2026-10-28",
+    "source": "https://docs.particle.ai/models",
+    "limits": {
+      "context_window": 1048576
+    }
   },
   "perplexity-ai/pplx-embed-v1-0.6b": {
     "provider": "perplexity-ai",
@@ -2026,6 +4050,17 @@
     },
     "source": "https://huggingface.co/reflection/Beam-1.0-501B-A23B/tree/c44fcf32af1019a6d7761d9bf3488dfec85d0b82"
   },
+  "ricursiveAI/Ripple-65B-Preview": {
+    "provider": "ricursiveAI",
+    "task": "reasoning",
+    "released": "2026-11-04",
+    "backend": "artifact",
+    "artifact": "ricursiveAI/Ripple-65B-Preview",
+    "limits": {
+      "context_window": 1048576
+    },
+    "source": "https://huggingface.co/ricursiveAI/Ripple-65B-Preview/tree/d58dbcf43344e27494a40cec6727e180450f4a6b"
+  },
   "salesforce-sovereign-intelligence/SOV-Transcribe-1": {
     "provider": "salesforce-sovereign-intelligence",
     "task": "speech_recognition",
@@ -2036,6 +4071,36 @@
       "input": "sov_transcribe"
     },
     "released": "2026-11-12"
+  },
+  "sarvamai/sarvam-105b": {
+    "provider": "sarvamai",
+    "task": "reasoning",
+    "backend": "artifact",
+    "artifact": "sarvamai/sarvam-105b",
+    "limits": {
+      "context_window": 131072
+    },
+    "source": "https://huggingface.co/sarvamai/sarvam-105b/tree/abe264bdb8fb2244daadaa59ebc2020b3c139e89"
+  },
+  "sarvamai/sarvam-105b-1711-bf16": {
+    "provider": "sarvamai",
+    "task": "reasoning",
+    "backend": "artifact",
+    "artifact": "sarvamai/sarvam-105b-1711-bf16",
+    "limits": {
+      "context_window": 131072
+    },
+    "source": "https://huggingface.co/sarvamai/sarvam-105b-1711-bf16/tree/a57c9d7a039433d097809c065ab6e71890950fd5"
+  },
+  "sarvamai/sarvam-30b": {
+    "provider": "sarvamai",
+    "task": "reasoning",
+    "backend": "artifact",
+    "artifact": "sarvamai/sarvam-30b",
+    "limits": {
+      "context_window": 131072
+    },
+    "source": "https://huggingface.co/sarvamai/sarvam-30b/tree/2784c524a2f2a08f597adc5530d13ec66079e347"
   },
   "sentence-transformers/all-MiniLM-L12-v2": {
     "provider": "sentence-transformers",
@@ -2070,6 +4135,39 @@
     },
     "source": "https://huggingface.co/sentence-transformers/paraphrase-MiniLM-L6-v2/tree/c9a2bfebc254878aee8c3aca9e6844d5bbb102d1"
   },
+  "sentence-transformers/paraphrase-mpnet-base-v2": {
+    "provider": "sentence-transformers",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "sentence-transformers/paraphrase-mpnet-base-v2",
+    "limits": {
+      "context_window": 512,
+      "max_input_tokens": 510
+    },
+    "source": "https://huggingface.co/sentence-transformers/paraphrase-mpnet-base-v2/tree/6cc9279c672dc57f94445ef259b28a1b736fec8f"
+  },
+  "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2": {
+    "provider": "sentence-transformers",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2",
+    "limits": {
+      "context_window": 128,
+      "max_input_tokens": 126
+    },
+    "source": "https://huggingface.co/sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2/tree/e8f8c211226b894fcb81acc59f3b34ba3efd5f42"
+  },
+  "sentence-transformers/paraphrase-multilingual-mpnet-base-v2": {
+    "provider": "sentence-transformers",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "sentence-transformers/paraphrase-multilingual-mpnet-base-v2",
+    "limits": {
+      "context_window": 128,
+      "max_input_tokens": 126
+    },
+    "source": "https://huggingface.co/sentence-transformers/paraphrase-multilingual-mpnet-base-v2/tree/4328cf26390c98c5e3c738b4460a05b95f4911f5"
+  },
   "skt/A.X-4.0": {
     "provider": "skt",
     "task": "generation",
@@ -2079,6 +4177,16 @@
       "context_window": 131072
     },
     "source": "https://huggingface.co/skt/A.X-4.0/tree/a3393fd67bf09a34a85e66dfd2c2da61c4497b67"
+  },
+  "skt/A.X-4.0-Light": {
+    "provider": "skt",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "skt/A.X-4.0-Light",
+    "limits": {
+      "context_window": 16384
+    },
+    "source": "https://huggingface.co/skt/A.X-4.0-Light/tree/ba21c20ea1b31ded1ec3e2fb432335077dc4be98"
   },
   "skt/A.X-K1": {
     "provider": "skt",
@@ -2159,6 +4267,26 @@
       "max_output_tokens": 65536
     }
   },
+  "swiss-ai/Apertus-70B-Instruct-2509": {
+    "provider": "swiss-ai",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "swiss-ai/Apertus-70B-Instruct-2509",
+    "limits": {
+      "context_window": 65536
+    },
+    "source": "https://huggingface.co/swiss-ai/Apertus-70B-Instruct-2509/tree/0f2767662a013c0fb631079cea883155252bc3b6"
+  },
+  "swiss-ai/Apertus-8B-Instruct-2509": {
+    "provider": "swiss-ai",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "swiss-ai/Apertus-8B-Instruct-2509",
+    "limits": {
+      "context_window": 65536
+    },
+    "source": "https://huggingface.co/swiss-ai/Apertus-8B-Instruct-2509/tree/b946d40447b2b597999b9c86d44bee0b452c919f"
+  },
   "tencent/Hy4": {
     "provider": "tencent",
     "task": "reasoning",
@@ -2207,6 +4335,17 @@
     },
     "source": "https://huggingface.co/thenlper/gte-large/tree/4bef63f39fcc5e2d6b0aae83089f307af4970164"
   },
+  "thenlper/gte-small": {
+    "provider": "thenlper",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "thenlper/gte-small",
+    "limits": {
+      "context_window": 512,
+      "max_input_tokens": 510
+    },
+    "source": "https://huggingface.co/thenlper/gte-small/tree/17e1f347d17fe144873b1201da91788898c639cd"
+  },
   "thinkingmachines/Inkling": {
     "provider": "thinkingmachines",
     "task": "reasoning",
@@ -2254,6 +4393,46 @@
       "context_window": 65536,
       "max_output_tokens": 65536
     }
+  },
+  "tokyotech-llm/Qwen3-Swallow-30B-A3B-RL-v0.2": {
+    "provider": "tokyotech-llm",
+    "task": "reasoning",
+    "backend": "artifact",
+    "artifact": "tokyotech-llm/Qwen3-Swallow-30B-A3B-RL-v0.2",
+    "limits": {
+      "context_window": 32768
+    },
+    "source": "https://huggingface.co/tokyotech-llm/Qwen3-Swallow-30B-A3B-RL-v0.2/tree/138e4c42d01239db7533cd3823bcbf4368b4b8db"
+  },
+  "tokyotech-llm/Qwen3-Swallow-32B-RL-v0.2": {
+    "provider": "tokyotech-llm",
+    "task": "reasoning",
+    "backend": "artifact",
+    "artifact": "tokyotech-llm/Qwen3-Swallow-32B-RL-v0.2",
+    "limits": {
+      "context_window": 32768
+    },
+    "source": "https://huggingface.co/tokyotech-llm/Qwen3-Swallow-32B-RL-v0.2/tree/23d2fa7d64e60fe693382883537bae5fc892aa36"
+  },
+  "tokyotech-llm/Qwen3-Swallow-8B-RL-v0.2": {
+    "provider": "tokyotech-llm",
+    "task": "reasoning",
+    "backend": "artifact",
+    "artifact": "tokyotech-llm/Qwen3-Swallow-8B-RL-v0.2",
+    "limits": {
+      "context_window": 32768
+    },
+    "source": "https://huggingface.co/tokyotech-llm/Qwen3-Swallow-8B-RL-v0.2/tree/9218f4843b6f93369a0b0999d8f58d61487ea71c"
+  },
+  "trillionlabs/Tri-21B-Think": {
+    "provider": "trillionlabs",
+    "task": "reasoning",
+    "backend": "artifact",
+    "artifact": "trillionlabs/Tri-21B-Think",
+    "limits": {
+      "context_window": 32768
+    },
+    "source": "https://huggingface.co/trillionlabs/Tri-21B-Think/tree/301724769f88cd71f0207f44d021178217a77ad6"
   },
   "trillionlabs/TxGravity-30B-A5B-Open": {
     "provider": "trillionlabs",
@@ -2498,5 +4677,35 @@
       "context_window": 32000,
       "max_input_tokens": 32000
     }
+  },
+  "zai-org/GLM-5.2": {
+    "provider": "zai-org",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "zai-org/GLM-5.2",
+    "limits": {
+      "context_window": 1048576
+    },
+    "source": "https://huggingface.co/zai-org/GLM-5.2/tree/cf457fa734ab149ffef225f80893eb38c6ff5cdc"
+  },
+  "zai-org/GLM-5.3": {
+    "provider": "zai-org",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "zai-org/GLM-5.3",
+    "limits": {
+      "context_window": 1048576
+    },
+    "source": "https://huggingface.co/zai-org/GLM-5.3/tree/ba32f8c19c8738e2c57c71798c601d477a7bf844"
+  },
+  "zai-org/GLM-5.3-Flash": {
+    "provider": "zai-org",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "zai-org/GLM-5.3-Flash",
+    "limits": {
+      "context_window": 1048576
+    },
+    "source": "https://huggingface.co/zai-org/GLM-5.3-Flash/tree/46a050bec13002ad29ee795c16e61cf4fa3c4a9c"
   }
 }

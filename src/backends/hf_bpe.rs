@@ -1,7 +1,7 @@
 //! Native high-throughput ByteLevel-BPE counter for Hugging Face `tokenizer.json`.
 //!
 //! Compiles qualifying ByteLevel-BPE tokenizers (single- or multi-stage `Split`/`Digits`/
-//! `ByteLevel` pre-tokenizers, identity, NFC or OpenEmbed normalization, and full
+//! `ByteLevel` pre-tokenizers, identity, NFC, NFKC, OpenEmbed or Nemotron normalization, and full
 //! `added_tokens` matching including `lstrip`/`rstrip`/`single_word`/`normalized`) directly
 //! into a flat pair-ID merge table with verified zero-backtracking ASCII scanning.
 //! Raw counts target the default Hugging Face tokenizer, including Oniguruma
@@ -18,7 +18,7 @@ use aho_corasick::{AhoCorasick, MatchKind};
 use fancy_regex::Regex;
 use serde::Deserialize;
 use std::{borrow::Cow, cmp::Reverse, collections::BinaryHeap, sync::OnceLock};
-use unicode_normalization_alignments::{IsNormalized, UnicodeNormalization, is_nfc_quick};
+use unicode_normalization_alignments::{IsNormalized, UnicodeNormalization, is_nfc_quick, is_nfkc};
 
 const EMPTY_KEY: u64 = u64::MAX;
 const EMPTY_OFFSET: u32 = u32::MAX;
@@ -27,6 +27,7 @@ const VERIFIED_SINGLE_MAX_BYTES: usize = 32;
 const ERNIE_DIGITS_510_PAT: &str = r"\p{Nd}{1,510}(?=(?>\p{Nd}{510})*(?:\P{Nd}|$))|\G\p{Nd}{510}";
 const ERNIE_DIGITS_PREFIX_PAT: &str = r"\A\p{Nd}{1,2}(?=\p{Nd}{3}+\z)";
 const ERNIE_DIGITS_3_PAT: &str = r"\A\p{Nd}{3}|\G\p{Nd}{3}";
+const COHERE_DIGITS_PAT: &str = r"\d{1,3}(?=(?:\d{3})*\b)";
 const DIGITS_UP_TO_3_PAT: &str = r"\p{N}{1,3}";
 const CJK_KANA_RUN_PAT: &str = "[\u{4e00}-\u{9fa5}\u{3040}-\u{309f}\u{30a0}-\u{30ff}]+";
 
@@ -445,6 +446,11 @@ fn is_already_nfc(text: &str) -> bool {
     }
 }
 
+// WordPiece and ByteLevel use the same Hugging Face Unicode tables.
+pub(super) fn normalize_nfc(text: &str) -> Cow<'_, str> {
+    Normalization::Nfc.apply(text)
+}
+
 #[inline]
 fn is_word_char(c: char) -> bool {
     if c.is_ascii() {
@@ -473,6 +479,11 @@ fn starts_with_word_char(s: &str) -> bool {
 }
 
 enum PreTokStage {
+    // HF "String" patterns are literal even when they look like a regex.
+    Literal {
+        marker: String,
+        removed: bool,
+    },
     Split {
         pattern: String,
         regex: OnceLock<Regex>,
@@ -485,6 +496,7 @@ enum PreTokStage {
     /// Right-aligned decimal-digit (`\p{Nd}`) chunking (replaces Oniguruma `\G` regexes).
     RightGroupDecimal {
         group: usize,
+        require_word_boundary: bool,
     },
     /// Matches `\A\p{Nd}{1,2}(?=\p{Nd}{3}+\z)` (splits leading 1–2 digits off a 4+ digit run).
     LeadingDecimalMod3,
@@ -500,8 +512,12 @@ enum PreTokStage {
 enum Normalization {
     Identity,
     Nfc,
+    Nfkc,
     // OpenEmbed removes LF before another LF or the end of a segment, then runs NFC.
     LineEndsThenNfc,
+    // Nemotron 3.5 retrieval templates mark user-entered "<" and "[" with
+    // a non-joiner. Remove that marker only *after* raw added-token matching.
+    RetrievalUnescape,
 }
 
 impl Normalization {
@@ -509,6 +525,16 @@ impl Normalization {
         let Some(n) = spec else {
             return Ok(Some(Self::Identity));
         };
+        if n.kind == "NFKC" {
+            return Ok(Some(Self::Nfkc));
+        }
+        if n.kind == "Sequence"
+            && let [bracket, angle] = n.normalizers.as_slice()
+            && bracket.replaces("[\u{200c}", "[")
+            && angle.replaces("<\u{200c}", "<")
+        {
+            return Ok(Some(Self::RetrievalUnescape));
+        }
         if n.kind == "Sequence"
             && let [replace, nfc] = n.normalizers.as_slice()
             && replace.kind == "Replace"
@@ -519,6 +545,26 @@ impl Normalization {
             return Ok(Some(Self::LineEndsThenNfc));
         }
         Ok(extract_normalizer_nfc(n, 0)?.map(|nfc| if nfc { Self::Nfc } else { Self::Identity }))
+    }
+
+    fn preserves_unicode(self, text: &str) -> bool {
+        match self {
+            Self::Identity => true,
+            Self::RetrievalUnescape => {
+                !text.contains('\u{200c}')
+                    || (!text.contains("[\u{200c}") && !text.contains("<\u{200c}"))
+            }
+            // ASCII and modern Hangul syllables are already composed.
+            // Any Jamo or compatibility character requires the full check.
+            Self::Nfkc => {
+                text.is_ascii()
+                    || text
+                        .chars()
+                        .all(|c| c.is_ascii() || matches!(c, '\u{ac00}'..='\u{d7a3}'))
+                    || is_nfkc(text)
+            }
+            Self::Nfc | Self::LineEndsThenNfc => text.is_ascii() || is_already_nfc(text),
+        }
     }
 
     fn apply(self, text: &str) -> Cow<'_, str> {
@@ -546,10 +592,14 @@ impl Normalization {
                 Cow::Borrowed(trimmed)
             };
         }
-        if !input.is_ascii() && !is_already_nfc(&input) {
-            Cow::Owned(super::collect_nfc(&input, |s| s.nfc().map(|(ch, _)| ch)))
-        } else {
+        if self.preserves_unicode(&input) {
             input
+        } else if self == Self::RetrievalUnescape {
+            Cow::Owned(input.replace("[\u{200c}", "[").replace("<\u{200c}", "<"))
+        } else if self == Self::Nfkc {
+            Cow::Owned(input.nfkc().map(|(ch, _)| ch).collect())
+        } else {
+            Cow::Owned(super::collect_nfc(&input, |s| s.nfc().map(|(ch, _)| ch)))
         }
     }
 }
@@ -557,13 +607,17 @@ impl Normalization {
 /// Native ByteLevel-BPE tokenizer compiled from a qualifying Hugging Face `tokenizer.json`.
 pub(crate) struct ByteLevelBpe {
     byte_ids: [u32; 256],
-    /// Some ByteLevel vocabularies (e.g. Motif-3) omit C0 control bytes.
-    drops_controls: bool,
+    /// Motif-3 omits certain C0 controls. Granite Embedding 97M also omits
+    /// some leading bytes of four-byte UTF-8 sequences.
+    sparse_bytes: bool,
+    ignore_merges: bool,
     merges: MergeTable,
     whole_vocab: Option<PieceSet>,
     added_raw: Option<AddedMatcher>,
     added_normalized: Option<AddedMatcher>,
     stages: Vec<PreTokStage>,
+    /// Bytes of context for a marker whose suffix may change during normalization.
+    marker_lookahead: usize,
     normalization: Normalization,
     /// True when every Split stage has a proven zero-crossing `\n` boundary.
     stages_nl_safe: bool,
@@ -626,6 +680,28 @@ impl ByteLevelBpe {
         // 4. Added tokens partitioned into raw (!normalized) and normalized matchers.
         let mut raw_entries: Vec<(&str, AddedFlags)> = Vec::new();
         let mut norm_owned: Vec<(Cow<'_, str>, AddedFlags)> = Vec::new();
+        let mut marker_lookahead = stages
+            .iter()
+            .map(|s| match s {
+                PreTokStage::Literal { marker, .. } => marker.len(),
+                _ => 0,
+            })
+            .sum::<usize>();
+        // Bound the new matcher inputs before normalization can expand them.
+        const MAX_MARKER_BYTES: usize = 1024;
+        let bound_markers = normalization == Normalization::Nfkc || marker_lookahead != 0;
+        if bound_markers
+            && (parsed.added_tokens.len() > 131_072
+                || parsed
+                    .added_tokens
+                    .iter()
+                    .any(|at| at.content.len() > MAX_MARKER_BYTES))
+        {
+            return Err(Error::Artifact(
+                "BPE added vocabulary exceeds safety limit".into(),
+            ));
+        }
+        let mut marker_bytes = 0;
         for at in &parsed.added_tokens {
             if at.content.is_empty() {
                 return Ok(None);
@@ -635,14 +711,28 @@ impl ByteLevelBpe {
                 lstrip: at.lstrip,
                 rstrip: at.rstrip,
             };
-            if at.is_normalized() {
+            let len = if at.is_normalized() {
+                if normalization == Normalization::RetrievalUnescape {
+                    return Ok(None);
+                }
                 let normed = normalization.apply(&at.content);
                 if normed.is_empty() {
                     return Ok(None);
                 }
+                let len = normed.len().max(at.content.len());
                 norm_owned.push((normed, fl));
+                len
             } else {
                 raw_entries.push((at.content.as_str(), fl));
+                at.content.len()
+            };
+            if bound_markers {
+                marker_bytes += len;
+                if len > MAX_MARKER_BYTES || marker_bytes > 2 * 1024 * 1024 {
+                    return Err(Error::Artifact(
+                        "BPE added vocabulary exceeds safety limit".into(),
+                    ));
+                }
             }
         }
         let norm_entries: Vec<(&str, AddedFlags)> =
@@ -660,6 +750,17 @@ impl ByteLevelBpe {
         let added_raw = AddedMatcher::build(&raw_entries)?;
         let added_normalized = AddedMatcher::build(&norm_entries)?;
 
+        // An added token can change where a subsequent literal split starts.
+        // Look past the combined widths of the stages. Stripping flags can
+        // absorb unlimited whitespace, so check the entire input in that case.
+        if let Some(m) = &added_normalized {
+            marker_lookahead = if m.has_any_flags {
+                usize::MAX
+            } else {
+                marker_lookahead.saturating_add(m.ac.max_pattern_len())
+            };
+        }
+
         // 5. Resolve GPT-2 ByteLevel single-byte IDs and merge rules.
         if parsed.model.vocab.values().any(|&id| id == u32::MAX) {
             return Err(Error::Artifact(
@@ -668,7 +769,7 @@ impl ByteLevelBpe {
         }
         let (b2u, u2b) = gpt2_byte_maps();
         let mut byte_ids = [0u32; 256];
-        let mut drops_controls = false;
+        let mut sparse_bytes = false;
         let mut char_buf = [0u8; 4];
         for b in 0..256usize {
             let s = b2u[b].encode_utf8(&mut char_buf);
@@ -677,14 +778,13 @@ impl ByteLevelBpe {
             } else if b == 0xC0 || b == 0xC1 || b >= 0xF5 {
                 // Bytes 0xC0, 0xC1, and 0xF5..=0xFF can never appear in valid UTF-8 (`&str`).
                 byte_ids[b] = u32::MAX;
-            } else if b < 32
+            } else if matches!(b, 0..=31 | 0xf0..=0xf4)
                 && parsed.model.unk_token.is_none()
                 && !parsed.model.byte_fallback
-                && !parsed.model.ignore_merges.unwrap_or(false)
             {
                 // No unknown-token substitution or fallback. The upstream
                 // BPE omits missing symbols inside each pre-tokenized piece.
-                drops_controls = true;
+                sparse_bytes = true;
                 byte_ids[b] = u32::MAX;
             } else {
                 return Ok(None);
@@ -805,6 +905,11 @@ impl ByteLevelBpe {
                     has_nl_safe_split |= ok;
                     ok
                 }
+                // Cohere leaves digits followed by a word character inside the gap.
+                PreTokStage::RightGroupDecimal {
+                    require_word_boundary: true,
+                    ..
+                } => true,
                 PreTokStage::Digits { .. }
                 | PreTokStage::DigitsUpTo3
                 | PreTokStage::RightGroupDecimal { .. } => {
@@ -813,10 +918,13 @@ impl ByteLevelBpe {
                 }
                 PreTokStage::LeadingDecimalMod3 | PreTokStage::LeadingDecimal3 => digits_isolated,
                 PreTokStage::NonAsciiRun => true,
+                // A literal can bridge newline and inline split points.
+                PreTokStage::Literal { .. } => false,
             })
             && has_nl_safe_split;
-        // Splitting a raw buffer would manufacture new end-of-line matches.
-        let added_nl_safe = normalization != Normalization::LineEndsThenNfc
+        // Split only after NFKC (it may create whitespace), retrieval
+        // unescaping or line-ending replacement (a split creates a new end).
+        let added_nl_safe = matches!(normalization, Normalization::Identity | Normalization::Nfc)
             && raw_entries
                 .iter()
                 .chain(norm_entries.iter())
@@ -828,12 +936,14 @@ impl ByteLevelBpe {
                 .all(|(s, _)| !s.contains(' ') && !s.contains('"'));
         Ok(Some(Self {
             byte_ids,
-            drops_controls,
+            sparse_bytes,
+            ignore_merges,
             merges,
             whole_vocab,
             added_raw,
             added_normalized,
             stages,
+            marker_lookahead,
             normalization,
             stages_nl_safe,
             added_nl_safe,
@@ -853,9 +963,7 @@ impl ByteLevelBpe {
         out: &mut Vec<std::ops::Range<usize>>,
     ) -> bool {
         out.clear();
-        if self.may_drop_bytes(text)
-            || (!self.is_byte_bounded() && !text.is_ascii() && !is_already_nfc(text))
-        {
+        if self.may_drop_bytes(text) || !self.normalization.preserves_unicode(text) {
             return false;
         }
         if text.is_empty() {
@@ -882,7 +990,7 @@ impl ByteLevelBpe {
     }
 
     pub(crate) fn can_erase_input(&self) -> bool {
-        self.drops_controls
+        self.sparse_bytes
             || self.normalization == Normalization::LineEndsThenNfc
             || self.stages.iter().any(|s| {
                 matches!(
@@ -890,14 +998,14 @@ impl ByteLevelBpe {
                     PreTokStage::Split {
                         isolated_gaps: false,
                         ..
-                    }
+                    } | PreTokStage::Literal { removed: true, .. }
                 )
             })
     }
 
     fn may_drop_bytes(&self, text: &str) -> bool {
         (self.normalization == Normalization::LineEndsThenNfc && text.contains('\n'))
-            || (self.drops_controls && text.bytes().any(|b| self.byte_ids[b as usize] == u32::MAX))
+            || (self.sparse_bytes && text.bytes().any(|b| self.byte_ids[b as usize] == u32::MAX))
     }
 
     /// Single-pass prefix hint for `budget` tokens. Checks NFC incrementally only on visited
@@ -970,19 +1078,28 @@ impl ByteLevelBpe {
                 cont
             }
         });
-        // NFC can compose across regex pieces (e.g. "e" + U+0301). Validate the
+        // NFC and NFKC can compose across regex pieces. Validate the
         // complete visited prefix once, including the piece proving overflow.
         // A following non-starter or possible composition partner (including
         // Hangul Jamo) makes the boundary uncertain. Use the normalizing path
         // then, without imposing a fixed look-behind limit on combining marks.
         if !self.is_byte_bounded() {
+            // Even a later rewrite can complete a marker before the cut.
+            let visited = text.ceil_char_boundary(
+                visited
+                    .saturating_add(self.marker_lookahead)
+                    .min(text.len()),
+            );
             let prefix = &text[..visited];
-            if !prefix.is_ascii() && !is_already_nfc(prefix) {
+            if !self.normalization.preserves_unicode(prefix) {
                 return None;
             }
             if let Some(next) = text[visited..].chars().next()
                 && !next.is_ascii()
-                && (unicode_normalization_alignments::char::canonical_combining_class(next) != 0
+                && (self.normalization == Normalization::Nfkc
+                    || (self.normalization == Normalization::RetrievalUnescape
+                        && next == '\u{200c}')
+                    || unicode_normalization_alignments::char::canonical_combining_class(next) != 0
                     || is_nfc_quick(std::iter::once(next)) != IsNormalized::Yes)
             {
                 return None;
@@ -991,7 +1108,7 @@ impl ByteLevelBpe {
         Some(hint.unwrap_or(crate::PrefixHint::Fits(tokens)))
     }
 
-    /// Visit added-token and ordinary segments on `text` when NFC does not rewrite `text`.
+    /// Visit added-token and ordinary segments when normalization preserves `text`.
     fn visit_raw_and_norm(&self, text: &str, mut f: impl FnMut(bool, usize, usize) -> bool) {
         match (&self.added_raw, &self.added_normalized) {
             (None, None) => {
@@ -1016,6 +1133,16 @@ impl ByteLevelBpe {
         }
     }
 
+    // The verified whole-token set excludes pairs unless ignore_merges is enabled.
+    #[inline(always)]
+    fn merges_pair(&self, bytes: &[u8]) -> bool {
+        debug_assert_eq!(bytes.len(), 2);
+        let a = self.byte_ids[bytes[0] as usize];
+        let b = self.byte_ids[bytes[1] as usize];
+        self.merges.get(a, b).is_some()
+            || (self.ignore_merges && self.whole_vocab.as_ref().is_some_and(|w| w.contains(bytes)))
+    }
+
     fn piece_spans(&self, base: usize, bytes: &[u8], out: &mut Vec<std::ops::Range<usize>>) {
         let n = bytes.len();
         if n == 0 {
@@ -1026,15 +1153,7 @@ impl ByteLevelBpe {
             return;
         }
         if n == 2 {
-            if self
-                .merges
-                .get(
-                    self.byte_ids[bytes[0] as usize],
-                    self.byte_ids[bytes[1] as usize],
-                )
-                .is_some()
-                || self.whole_vocab.as_ref().is_some_and(|w| w.contains(bytes))
-            {
+            if self.merges_pair(bytes) {
                 out.push(base..base + 2);
             } else {
                 out.push(base..base + 1);
@@ -1276,18 +1395,30 @@ impl ByteLevelBpe {
         }
         // Filter after splitting. A missing byte can separate two pieces,
         // while surviving bytes in the same piece can merge across it.
-        if self.drops_controls && self.may_drop_bytes(text) {
+        if self.sparse_bytes && self.may_drop_bytes(text) {
             let mut retained = Vec::new();
             let mut total = 0;
             visit_stages(&self.stages, text, 0, &mut |start, end| {
+                let piece = &text.as_bytes()[start..end];
+                // With ignore_merges, the whole piece can be present even
+                // when one of its constituent symbols is missing. Check the
+                // original bytes exactly once, before omitting such symbols.
+                if self.whole_vocab.as_ref().is_some_and(|v| v.contains(piece)) {
+                    total += 1;
+                    return true;
+                }
                 retained.clear();
                 retained.extend(
-                    text.as_bytes()[start..end]
+                    piece
                         .iter()
                         .copied()
                         .filter(|&b| self.byte_ids[b as usize] != u32::MAX),
                 );
-                total += self.count_piece(&retained) as u64;
+                total += match retained.len() {
+                    0 | 1 => retained.len(),
+                    2..=SMALL_PIECE_MAX_BYTES => self.merge_small(&retained),
+                    _ => self.merge_large(&retained),
+                } as u64;
                 true
             });
             return total;
@@ -1513,19 +1644,11 @@ impl ByteLevelBpe {
         if n <= 1 {
             return n;
         }
-        if let Some(whole) = &self.whole_vocab
-            && whole.contains(bytes)
-        {
-            return 1;
-        }
         if n == 2 {
-            let a = self.byte_ids[bytes[0] as usize];
-            let b = self.byte_ids[bytes[1] as usize];
-            return if self.merges.get(a, b).is_some() {
-                1
-            } else {
-                2
-            };
+            return if self.merges_pair(bytes) { 1 } else { 2 };
+        }
+        if self.whole_vocab.as_ref().is_some_and(|w| w.contains(bytes)) {
+            return 1;
         }
         let merge = || {
             if n <= SMALL_PIECE_MAX_BYTES {
@@ -1644,6 +1767,22 @@ fn visit_stages(
         }
     };
     match first {
+        PreTokStage::Literal { marker, removed } => {
+            // Digits can feed thousands of short pieces to a literal stage.
+            // Skip substring search when the nonempty marker cannot start.
+            if text.len() < marker.len() || !text.as_bytes().contains(&marker.as_bytes()[0]) {
+                return emit(0, text.len());
+            }
+            let mut cursor = 0;
+            for (start, _) in text.match_indices(marker.as_str()) {
+                let end = start + marker.len();
+                if !emit(cursor, start) || (!removed && !emit(start, end)) {
+                    return false;
+                }
+                cursor = end;
+            }
+            emit(cursor, text.len())
+        }
         PreTokStage::DigitsUpTo3 => {
             let bytes = text.as_bytes();
             let mut pos = 0usize;
@@ -1730,62 +1869,48 @@ fn visit_stages(
             }
             !(gap_start < bytes.len() && !emit(gap_start, bytes.len()))
         }
-        PreTokStage::RightGroupDecimal { group } => {
-            let mut pos = 0usize;
-            while pos < text.len() {
-                let ch = text[pos..].chars().next().unwrap();
-                if !is_decimal_digit(ch) {
-                    let start = pos;
-                    pos += ch.len_utf8();
-                    while pos < text.len() {
-                        let c = text[pos..].chars().next().unwrap();
-                        if is_decimal_digit(c) {
-                            break;
-                        }
-                        pos += c.len_utf8();
-                    }
-                    if !emit(start, pos) {
-                        return false;
-                    }
+        PreTokStage::RightGroupDecimal {
+            group,
+            require_word_boundary,
+        } => {
+            // Count each decimal run once, then emit right-aligned chunks. Looking
+            // ahead with a regex at every candidate exhausts the backtrack limit
+            // even on long *non-digit* gaps and invents extra split points.
+            let mut chars = text.char_indices().peekable();
+            let mut gap_start = 0;
+            while let Some((start, c)) = chars.next() {
+                if !is_decimal_digit(c) {
                     continue;
                 }
-                // Count contiguous `\p{Nd}` digits in pass 1, then emit chunks in O(1) memory.
-                let mut count = 0usize;
-                let mut cur = pos;
-                while cur < text.len() {
-                    let c = text[cur..].chars().next().unwrap();
-                    if !is_decimal_digit(c) {
-                        break;
-                    }
-                    cur += c.len_utf8();
+                let mut count = 1;
+                while chars.next_if(|&(_, c)| is_decimal_digit(c)).is_some() {
                     count += 1;
                 }
-                let run_end = cur;
-                let mut chunk_start = pos;
-                let rem = count % *group;
-                if rem > 0 {
-                    let mut p = chunk_start;
-                    for _ in 0..rem {
-                        p += text[p..].chars().next().unwrap().len_utf8();
-                    }
-                    if !emit(chunk_start, p) {
-                        return false;
-                    }
-                    chunk_start = p;
+                if *require_word_boundary
+                    && chars.peek().is_some_and(|&(_, c)| is_onig_word_char(c))
+                {
+                    continue;
                 }
-                while chunk_start < run_end {
-                    let mut p = chunk_start;
-                    for _ in 0..*group {
-                        p += text[p..].chars().next().unwrap().len_utf8();
-                    }
-                    if !emit(chunk_start, p) {
-                        return false;
-                    }
-                    chunk_start = p;
+                if !emit(gap_start, start) {
+                    return false;
                 }
-                pos = run_end;
+                let end = chars.peek().map_or(text.len(), |&(pos, _)| pos);
+                let mut chunk_start = start;
+                let mut remaining = (count - 1) % group + 1;
+                for (offset, c) in text[start..end].char_indices() {
+                    remaining -= 1;
+                    if remaining == 0 {
+                        let next = start + offset + c.len_utf8();
+                        if !emit(chunk_start, next) {
+                            return false;
+                        }
+                        chunk_start = next;
+                        remaining = *group;
+                    }
+                }
+                gap_start = end;
             }
-            true
+            emit(gap_start, text.len())
         }
         PreTokStage::LeadingDecimalMod3 => {
             let mut count = 0usize;
@@ -2101,14 +2226,42 @@ fn parse_bytelevel_pretokenizer(pt: &RawPreTokenizer) -> Result<Option<Vec<PreTo
                 let is_last = idx + 1 == pt.pretokenizers.len();
                 match sub.kind.as_str() {
                     "Split" => {
+                        split_stages += 1;
+                        if split_stages > 8 {
+                            return Err(Error::Artifact(
+                                "Split pre-tokenizer count exceeds safety limit".into(),
+                            ));
+                        }
+                        let Some(pattern) = &sub.pattern else {
+                            return Ok(None);
+                        };
+                        if let Some(marker) = &pattern.literal {
+                            if marker.is_empty() || marker.len() > 8192 {
+                                return Err(Error::Artifact(
+                                    "Split literal exceeds safety limit".into(),
+                                ));
+                            }
+                            if pattern.regex.is_some() || sub.invert.unwrap_or(false) {
+                                return Ok(None);
+                            }
+                            let removed = match sub.behavior.as_deref() {
+                                Some("Removed") => true,
+                                Some("Isolated") => false,
+                                _ => return Ok(None),
+                            };
+                            stages.push(PreTokStage::Literal {
+                                marker: marker.clone(),
+                                removed,
+                            });
+                            continue;
+                        }
                         let isolated_gaps =
                             match (sub.behavior.as_deref(), sub.invert.unwrap_or(false)) {
                                 (Some("Isolated"), false) => true,
                                 (Some("Removed"), true) => false,
                                 _ => return Ok(None),
                             };
-                        let Some(pat) = sub.pattern.as_ref().and_then(|p| p.regex.as_deref())
-                        else {
+                        let Some(pat) = pattern.regex.as_deref() else {
                             return Ok(None);
                         };
                         if pat.is_empty() {
@@ -2116,15 +2269,19 @@ fn parse_bytelevel_pretokenizer(pt: &RawPreTokenizer) -> Result<Option<Vec<PreTo
                                 "empty regex pattern in Split pre-tokenizer".into(),
                             ));
                         }
-                        split_stages += 1;
-                        if split_stages > 8 {
-                            return Err(Error::Artifact(
-                                "Split pre-tokenizer count exceeds safety limit".into(),
-                            ));
-                        }
                         if isolated_gaps {
                             if pat == ERNIE_DIGITS_510_PAT {
-                                stages.push(PreTokStage::RightGroupDecimal { group: 510 });
+                                stages.push(PreTokStage::RightGroupDecimal {
+                                    group: 510,
+                                    require_word_boundary: false,
+                                });
+                                continue;
+                            }
+                            if pat == COHERE_DIGITS_PAT {
+                                stages.push(PreTokStage::RightGroupDecimal {
+                                    group: 3,
+                                    require_word_boundary: true,
+                                });
                                 continue;
                             }
                             if pat == ERNIE_DIGITS_PREFIX_PAT {
@@ -2244,8 +2401,34 @@ fn merge_small_count(byte_ids: &[u32; 256], merges: &MergeTable, bytes: &[u8]) -
 #[inline]
 fn is_decimal_digit(c: char) -> bool {
     c.is_ascii_digit()
-        || unicode_general_category::get_general_category(c)
-            == unicode_general_category::GeneralCategory::DecimalNumber
+        || (!c.is_ascii()
+            && unicode_general_category::get_general_category(c)
+                == unicode_general_category::GeneralCategory::DecimalNumber)
+}
+
+/// Oniguruma's Unicode word boundary for a Split regex differs from the
+/// added-token matcher. Latin-1 uses its own table (e.g. ² is a word
+/// character), and the Unicode table excludes join controls.
+fn is_onig_word_char(c: char) -> bool {
+    use unicode_general_category::{GeneralCategory as C, get_general_category};
+    if c <= '\u{ff}' {
+        return c.is_alphanumeric() || c == '_';
+    }
+    match get_general_category(c) {
+        C::UppercaseLetter
+        | C::LowercaseLetter
+        | C::TitlecaseLetter
+        | C::ModifierLetter
+        | C::OtherLetter
+        | C::LetterNumber
+        | C::NonspacingMark
+        | C::SpacingMark
+        | C::EnclosingMark
+        | C::DecimalNumber
+        | C::ConnectorPunctuation => true,
+        C::OtherSymbol => c.is_alphabetic(),
+        _ => false,
+    }
 }
 
 const GPT2_U2B_INVALID: u16 = u16::MAX;
@@ -2339,6 +2522,17 @@ struct RawNormalizer {
     content: Option<String>,
 }
 
+impl RawNormalizer {
+    fn replaces(&self, input: &str, output: &str) -> bool {
+        self.kind == "Replace"
+            && self
+                .pattern
+                .as_ref()
+                .is_some_and(|p| p.regex.is_none() && p.literal.as_deref() == Some(input))
+            && self.content.as_deref() == Some(output)
+    }
+}
+
 #[derive(Deserialize)]
 struct RawPreTokenizer {
     #[serde(rename = "type")]
@@ -2355,6 +2549,8 @@ struct RawPreTokenizer {
 
 #[derive(Deserialize)]
 struct RawPattern {
+    #[serde(rename = "String")]
+    literal: Option<String>,
     #[serde(rename = "Regex")]
     regex: Option<String>,
 }
@@ -2500,11 +2696,7 @@ mod unit_tests {
         }
         assert!(c.token_spans("!\x01!").is_err());
         assert_eq!(c.token_spans("!!").unwrap(), vec![0..2]);
-        for (field, value) in [
-            ("unk_token", "a".into()),
-            ("byte_fallback", true.into()),
-            ("ignore_merges", true.into()),
-        ] {
+        for (field, value) in [("unk_token", "a".into()), ("byte_fallback", true.into())] {
             let mut unsupported = spec.clone();
             unsupported["model"][field] = value;
             assert!(
@@ -2519,6 +2711,49 @@ mod unit_tests {
                 .unwrap()
                 .is_none()
         );
+    }
+
+    #[test]
+    fn sparse_ignore_merges_checks_the_original_piece_before_omitting_symbols() {
+        let (map, _) = gpt2_byte_maps();
+        let mut vocab: serde_json::Map<_, _> = map
+            .iter()
+            .enumerate()
+            .filter(|&(b, _)| !matches!(b, 1 | 0xf1 | 0xf4))
+            .map(|(b, c)| (c.to_string(), b.into()))
+            .collect();
+        // A whole token can be unreachable from the merge table.
+        for (n, text) in ["??", "!\x01?", "\u{40000}", "!!"].into_iter().enumerate() {
+            let symbol = text.bytes().map(|b| map[b as usize]).collect::<String>();
+            vocab.insert(symbol, (n + 256).into());
+        }
+        let spec = serde_json::json!({
+            "pre_tokenizer":{"type":"Sequence","pretokenizers":[
+                {"type":"Split","pattern":{"Regex":"[a-z]+"},"behavior":"Isolated","invert":false},
+                {"type":"ByteLevel","add_prefix_space":false,"use_regex":false}
+            ]},
+            "model":{"type":"BPE","vocab":vocab,"merges":[["!","!"]],"ignore_merges":true}
+        });
+        let bpe = ByteLevelBpe::try_load(spec.to_string().as_bytes(), None)
+            .unwrap()
+            .unwrap();
+        for (text, count) in [
+            ("\x01", 0),
+            ("??", 1),
+            ("!\x01?", 1), // whole before filtering
+            ("?\x01?", 2), // no second lookup for the filtered "??"
+            ("!\x01!", 1), // normal merge after filtering
+            ("\u{40000}", 1),
+            ("\u{40001}", 3),
+            ("\u{10ffff}", 3),
+            ("\u{fffff}", 4),
+        ] {
+            assert_eq!(bpe.count(text), count, "{text:?}");
+        }
+        assert_eq!(bpe.count(&"!\x01".repeat(140)), 70);
+        assert!(bpe.token_spans("\u{40001}").is_none());
+        assert!(bpe.budget_prefix_hint("a\u{40001}", 1).is_none());
+        assert!(bpe.token_spans("safe").is_some());
     }
 
     #[test]
@@ -2572,6 +2807,301 @@ mod unit_tests {
     }
 
     #[test]
+    fn retrieval_unescapes_once_after_matching_markers() {
+        let vocab: serde_json::Map<_, _> = gpt2_byte_maps()
+            .0
+            .into_iter()
+            .enumerate()
+            .map(|(id, c)| (c.to_string(), id.into()))
+            .collect();
+        let mut spec = serde_json::json!({
+            "normalizer":{"type":"Sequence","normalizers":[
+                {"type":"Replace","pattern":{"String":"[\u{200c}"},"content":"["},
+                {"type":"Replace","pattern":{"String":"<\u{200c}"},"content":"<"}
+            ]},
+            "added_tokens":[{"id":256,"content":"[IMG]","normalized":false,"special":true}],
+            "pre_tokenizer":{"type":"ByteLevel","add_prefix_space":false,"use_regex":true},
+            "model":{"type":"BPE","vocab":vocab,"merges":[]}
+        });
+        let bytes = serde_json::to_vec(&spec).unwrap();
+        let native = ByteLevelBpe::try_load(&bytes, None).unwrap().unwrap();
+        assert_eq!(native.count("[IMG]"), 1);
+        assert_eq!(native.count("[\u{200c}IMG]"), 5);
+        assert_eq!(native.count("[IMG]<\u{200c}x>"), 4);
+        assert_eq!(native.count("[\u{200c}\u{200c}"), 4);
+        assert_eq!(native.count("x\u{200c}"), 4);
+        assert!(native.token_spans("[\u{200c}IMG]").is_none());
+        assert!(native.token_spans("x\u{200c}").is_some());
+        assert!(native.budget_prefix_hint("[\u{200c}IMG]", 0).is_none());
+        spec["normalizer"]["normalizers"][1]["content"] = "wrong".into();
+        assert!(
+            ByteLevelBpe::try_load(&serde_json::to_vec(&spec).unwrap(), None)
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn nfkc_hangul_shortcut_excludes_jamo_and_compatibility_forms() {
+        let syllables: String = ('\u{ac00}'..='\u{d7a3}').collect();
+        assert!(is_nfkc(&syllables));
+        assert!(matches!(
+            Normalization::Nfkc.apply(&syllables),
+            Cow::Borrowed(_)
+        ));
+        for (source, expected) in [("각", "각"), ("ㄱㅏ", "가"), ("Ａ가", "A가")] {
+            assert_eq!(Normalization::Nfkc.apply(source), expected);
+        }
+    }
+
+    #[test]
+    fn nfkc_runs_after_raw_tokens_and_preserves_source_coordinates() {
+        let mut vocab: serde_json::Map<_, _> = gpt2_byte_maps()
+            .0
+            .into_iter()
+            .enumerate()
+            .map(|(id, c)| (c.to_string(), id.into()))
+            .collect();
+        vocab.insert("AB".into(), 256.into());
+        let mut spec = serde_json::json!({
+            "normalizer":{"type":"NFKC"},
+            "added_tokens":[{"id":257,"content":"[BOS]","normalized":false,"special":true}],
+            "pre_tokenizer":{"type":"Sequence","pretokenizers":[
+                {"type":"Digits","individual_digits":true},
+                {"type":"ByteLevel","add_prefix_space":false,"use_regex":true}
+            ]},
+            "model":{"type":"BPE","vocab":vocab,"merges":[["A","B"]]}
+        });
+        let bytes = serde_json::to_vec(&spec).unwrap();
+        let native = ByteLevelBpe::try_load(&bytes, None).unwrap().unwrap();
+        assert!(!native.can_nl_split() && !native.can_inline_split());
+        assert_eq!(native.count("[BOS]"), 1);
+        assert_eq!(native.count_ordinary("[BOS]"), 5);
+        assert!(native.budget_prefix_hint("A１", 0).is_none());
+        let c = crate::Counter::from_tokenizer_bytes(
+            "nfkc",
+            crate::CustomFormat::HuggingFaceJson,
+            &bytes,
+        )
+        .unwrap();
+        assert!(!c.bytes_upper_bound_tokens());
+        assert_eq!(c.token_spans("AB가").unwrap(), [0..2, 2..3, 3..4, 4..5]);
+        // Full-width letters can merge, compatibility Jamo compose, and
+        // the corporation sign expands to more tokens than source bytes.
+        for (text, expected) in [
+            ("ＡＢ", 1),
+            ("ㄱㅏ", 3),
+            ("각", 3),
+            ("㈜", 5),
+            ("[ＢＯＳ]", 5),
+        ] {
+            assert_eq!(c.text_tokens(text).unwrap(), expected);
+            assert!(c.token_spans(text).is_err());
+            assert!(c.fits(text, expected).unwrap());
+            assert!(!c.fits(text, expected - 1).unwrap());
+            assert_eq!(c.truncate(text, expected).unwrap(), text);
+        }
+        spec["added_tokens"][0]["normalized"] = true.into();
+        let normalized = ByteLevelBpe::try_load(spec.to_string().as_bytes(), None)
+            .unwrap()
+            .unwrap();
+        assert_eq!(normalized.count("[ＢＯＳ]"), 1);
+        assert!(normalized.budget_prefix_hint("[BOＳ]", 1).is_none());
+    }
+
+    fn literal_bpe() -> serde_json::Value {
+        let mut vocab: serde_json::Map<_, _> = gpt2_byte_maps()
+            .0
+            .into_iter()
+            .enumerate()
+            .map(|(id, c)| (c.to_string(), id.into()))
+            .collect();
+        for (id, token) in ["ab", "a.", "ĊĊ"].into_iter().enumerate() {
+            vocab.insert(token.into(), (256 + id).into());
+        }
+        let marker = |id: u32, content: &str, normalized: bool| {
+            serde_json::json!({"id":id,"content":content,"normalized":normalized,"special":!normalized,
+                "single_word":false,"lstrip":false,"rstrip":false})
+        };
+        serde_json::json!({
+            "normalizer":{"type":"NFKC"},
+            "added_tokens":[marker(259, "[RAW]", false), marker(260, "<ｘ_0>", true), marker(261, " <", true)],
+            "pre_tokenizer":{"type":"Sequence","pretokenizers":[
+                {"type":"Split","pattern":{"String":"DROP1ME"},"behavior":"Removed","invert":false},
+                {"type":"Digits","individual_digits":true},
+                {"type":"Split","pattern":{"String":"."},"behavior":"Isolated","invert":false},
+                {"type":"Split","pattern":{"String":"\n"},"behavior":"Isolated","invert":false},
+                {"type":"ByteLevel","add_prefix_space":false,"trim_offsets":true,"use_regex":false}
+            ]},
+            "model":{"type":"BPE","vocab":vocab,"merges":[["a","b"],["a","."],["Ċ","Ċ"]]}
+        })
+    }
+
+    #[test]
+    fn two_byte_pieces_distinguish_vocab_entries_from_merges() {
+        let mut spec = literal_bpe();
+        spec["model"]["vocab"]["bc"] = 262.into();
+        spec["model"]["vocab"]["abc"] = 263.into();
+        spec["model"]["merges"] = serde_json::json!([["a", "b"], ["ab", "c"]]);
+        for ignore in [false, true] {
+            spec["model"]["ignore_merges"] = ignore.into();
+            let bytes = serde_json::to_vec(&spec).unwrap();
+            let native = ByteLevelBpe::try_load(&bytes, None).unwrap().unwrap();
+            #[cfg(feature = "hf-tokenizers")]
+            let reference = tokenizers::Tokenizer::from_bytes(&bytes).unwrap();
+            for (text, expected) in [
+                ("ab", 1),
+                ("bc", if ignore { 1 } else { 2 }),
+                ("ca", 2),
+                ("abc", 1),
+            ] {
+                #[cfg(feature = "hf-tokenizers")]
+                assert_eq!(reference.encode_fast(text, false).unwrap().len(), expected);
+                assert_eq!(native.count(text), expected as u64);
+                assert_eq!(native.token_spans(text).unwrap().len(), expected);
+            }
+        }
+    }
+
+    #[test]
+    fn literal_splits_and_nfkc_markers_respect_source_boundaries() {
+        let bytes = serde_json::to_vec(&literal_bpe()).unwrap();
+        let native = ByteLevelBpe::try_load(&bytes, None).unwrap().unwrap();
+        assert!(!native.can_nl_split() && !native.can_inline_split());
+        assert!(native.can_erase_input());
+        let c = crate::Counter::from_tokenizer_bytes(
+            "literal",
+            crate::CustomFormat::HuggingFaceJson,
+            &bytes,
+        )
+        .unwrap();
+        #[cfg(feature = "hf-tokenizers")]
+        let reference = tokenizers::Tokenizer::from_bytes(&bytes).unwrap();
+        for (text, expected) in [
+            ("ab", 1),
+            ("a.", 2),
+            ("\n\n", 2),
+            ("[RAW]", 1),
+            ("[RAＷ]", 5),
+            ("<x_0>", 1),
+            ("<x_０>", 1),
+            (" <x_0>", 5),
+            ("DROP1MEDROP1ME", 0),
+            ("DROP1MＥ", 0),
+            ("aDROP1MEb", 2),
+            ("DROP1MEab", 1),
+        ] {
+            #[cfg(feature = "hf-tokenizers")]
+            assert_eq!(
+                reference.encode_fast(text, false).unwrap().len() as u64,
+                expected
+            );
+            assert_eq!(c.text_tokens(text).unwrap(), expected, "{text:?}");
+            for cap in 0..=expected + 1 {
+                assert_eq!(c.fits(text, cap).unwrap(), expected <= cap, "{text:?}");
+                let prefix = c.truncate(text, cap).unwrap();
+                assert!(c.text_tokens(prefix).unwrap() <= cap);
+                assert_eq!(prefix == text, expected <= cap);
+            }
+        }
+        assert_eq!(native.count_ordinary("<x_0>"), 5);
+        assert_eq!(
+            c.token_spans("aDROP1MEab<x_0>").unwrap(),
+            [0..1, 8..10, 10..15]
+        );
+        assert!(c.token_spans("DROP1MＥ").is_err());
+        // The later compatibility character completes a marker that the
+        // first digit-split pieces alone would falsely count as overflow.
+        assert!(native.budget_prefix_hint("DROP1MＥ", 0).is_none());
+        assert!(native.budget_prefix_hint("<x_0＞", 1).is_none());
+        let text = "abDROP1ME<x_0>[RAW]\n".repeat(96);
+        let chunks = c
+            .chunk_with(
+                &text,
+                crate::ChunkOptions {
+                    max_tokens: 7,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let mut cursor = 0;
+        for chunk in chunks {
+            assert_eq!(chunk.start_byte, cursor);
+            assert_eq!(chunk.tokens, c.text_tokens(chunk.text).unwrap());
+            assert!(chunk.tokens <= 7);
+            cursor = chunk.end_byte;
+        }
+        assert_eq!(cursor, text.len());
+    }
+
+    #[test]
+    fn stripped_whitespace_can_extend_past_marker_lookahead() {
+        let mut spec = literal_bpe();
+        spec["added_tokens"][1]["lstrip"] = true.into();
+        let native = ByteLevelBpe::try_load(spec.to_string().as_bytes(), None)
+            .unwrap()
+            .unwrap();
+        let text = "\n".repeat(512) + "<x_0＞";
+        assert_eq!(native.count(&text), 1);
+        assert!(native.budget_prefix_hint(&text, 1).is_none());
+    }
+
+    #[test]
+    fn literal_splits_keep_partial_utf8_matches_and_original_offsets() {
+        let stages = [
+            PreTokStage::Literal {
+                marker: "한글".into(),
+                removed: true,
+            },
+            PreTokStage::Literal {
+                marker: "\n".into(),
+                removed: false,
+            },
+        ];
+        let mut spans = Vec::new();
+        assert!(visit_stages(
+            &stages,
+            "한자\n$한글abcdef",
+            7,
+            &mut |a, b| {
+                spans.push(a..b);
+                true
+            }
+        ));
+        assert_eq!(spans, [7..13, 13..14, 14..15, 21..27]);
+    }
+
+    #[test]
+    fn literal_split_and_nfkc_marker_limits() {
+        let mut spec = literal_bpe();
+        for marker in [String::new(), "a".repeat(8193)] {
+            spec["pre_tokenizer"]["pretokenizers"][0]["pattern"]["String"] = marker.into();
+            let bytes = serde_json::to_vec(&spec).unwrap();
+            assert!(
+                crate::Counter::from_tokenizer_bytes(
+                    "literal",
+                    crate::CustomFormat::HuggingFaceJson,
+                    &bytes
+                )
+                .is_err()
+            );
+        }
+        let mut spec = literal_bpe();
+        spec["pre_tokenizer"]["pretokenizers"][0]["invert"] = true.into();
+        assert!(
+            ByteLevelBpe::try_load(spec.to_string().as_bytes(), None)
+                .unwrap()
+                .is_none()
+        );
+        let mut spec = literal_bpe();
+        // U+FDFA expands under NFKC even when its input fits the limit.
+        for marker in ["a".repeat(1025), "\u{fdfa}".repeat(64)] {
+            spec["added_tokens"][1]["content"] = marker.into();
+            assert!(ByteLevelBpe::try_load(spec.to_string().as_bytes(), None).is_err());
+        }
+    }
+
+    #[test]
     fn recognizes_only_the_supported_line_end_sequence() {
         let parse = |spec: &str| {
             let spec = serde_json::from_str(spec).unwrap();
@@ -2594,6 +3124,40 @@ mod unit_tests {
         assert!(parse(&spec.replace("NFC", "NFKC")).is_none());
         assert!(parse(&spec.replace("n$", "r$")).is_none());
         assert!(parse(&spec.replace(r#""content":"""#, r#""content":" ""#)).is_none());
+    }
+
+    #[test]
+    fn cohere_decimal_split_preserves_long_gaps_and_word_boundaries() {
+        let spec = serde_json::from_value(serde_json::json!({
+            "type":"Sequence","pretokenizers":[
+                {"type":"Split","pattern":{"Regex":COHERE_DIGITS_PAT},"behavior":"Isolated"},
+                {"type":"ByteLevel","add_prefix_space":false,"use_regex":false}
+            ]
+        }))
+        .unwrap();
+        let stages = parse_bytelevel_pretokenizer(&spec).unwrap().unwrap();
+        let check = |s: &str, expected: &[&str]| {
+            let mut got = Vec::new();
+            assert!(visit_stages(&stages, s, 0, &mut |a, b| {
+                got.push(&s[a..b]);
+                true
+            }));
+            assert_eq!(got, expected);
+        };
+        // Hugging Face tokenizers 0.22.2 and 0.23.3, Oniguruma Split.
+        let long = " a".repeat(65_536);
+        check(&long, &[&long]);
+        check(
+            "x1234a 12345!٤𝟝６7",
+            &["x1234a ", "12", "345", "!", "٤", "𝟝６7"],
+        );
+        for suffix in ["_", "⁀", "²", "Ⅶ", "\u{301}", "한"] {
+            let s = format!("x1234{suffix}");
+            check(&s, &[&s]);
+        }
+        for suffix in [" ", "!", "🧻", "\u{200c}", "\u{200d}", "௰"] {
+            check(&format!("x1234{suffix}"), &["x", "1", "234", suffix]);
+        }
     }
 
     #[test]

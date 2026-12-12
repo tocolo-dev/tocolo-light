@@ -497,6 +497,7 @@ textarea#pg-input:focus-visible { outline-offset: -3px; }
 #catalog-table { min-width: 1030px; }
 #cmp-table { min-width: 830px; }
 #catalog-table .model-id-cell { min-width: 162px; }
+#catalog-table td:last-child > code { white-space: nowrap; }
 .catalog-wrap { max-height: 65vh; }
 .catalog-wrap:focus-visible { outline-offset: 2px; }
 .catalog-wrap th { background: var(--surface); position: sticky; top: 0; }

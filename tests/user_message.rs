@@ -1,37 +1,82 @@
 #![cfg(any(feature = "portable-spm", feature = "native-spm"))]
 use serde_json::Value;
+use std::collections::BTreeSet;
 use std::path::Path;
 use tocolo::{Counter, Error, Options, Quality, models};
 
-// Rendered with the pinned Jinja templates and add_generation_prompt=true.
-// Reproduce with scripts/eval/verify_user_messages.py --checkpoint <repo>.
-const SCALAR_TEMPLATES: [(&str, [u64; 5]); 10] = [
-    ("LGAI-EXAONE/K-EXAONE-2.0-750B-A37B", [8, 9, 11, 12, 18]),
-    ("Nanbeige/Nanbeige4.3-3B", [31, 32, 34, 39, 35]),
-    ("allenai/Molmo3-8B", [8, 9, 11, 12, 12]),
-    ("ibm-granite/granite-4.2-3b", [15, 16, 18, 19, 19]),
-    ("kakaocorp/kanana-2-3b-instruct", [12, 13, 13, 13, 16]),
-    ("kakaocorp/kanana-2-o-1.3b", [12, 13, 13, 13, 16]),
-    ("mistralai/Shieldstral-1.0-3B", [3, 4, 6, 7, 17]),
-    (
-        "nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-BF16",
-        [9, 10, 10, 10, 23],
-    ),
-    ("openbmb/MiniCPM5-15B-A2.5B", [11, 12, 14, 15, 15]),
-    ("stepfun-ai/Step-5-Preview", [11, 12, 14, 19, 16]),
-];
+// Generated from the pinned templates with scripts/eval/verify_user_messages.py
+// --scalar-fixture tests/fixtures/scalar_chat.json.
+#[derive(serde::Deserialize)]
+struct ScalarChat {
+    texts: Vec<String>,
+    counts: std::collections::BTreeMap<String, Vec<u64>>,
+}
+
+fn scalar_chat() -> ScalarChat {
+    serde_json::from_str(include_str!("fixtures/scalar_chat.json")).unwrap()
+}
+
+#[test]
+fn scalar_vectors_match_the_live_catalog() {
+    use tocolo::TemplateStyle::{Ax4, AxK, Delimited, Kanana};
+    let cases = scalar_chat();
+    let mappings: Value = serde_json::from_str(include_str!("../data/text_mappings.json")).unwrap();
+    let mut ids = BTreeSet::new();
+    for m in models().iter().filter(|m| m.single_user) {
+        // An observed hosted frame takes precedence over its reference
+        // checkpoint's template (e.g. Step 5 vs Step 5 Preview).
+        if mappings[&m.id]["user_frame"].is_object() {
+            continue;
+        }
+        let Some(t) = m
+            .artifact
+            .as_deref()
+            .and_then(tocolo::artifact)
+            .and_then(|a| a.user_template.as_ref())
+        else {
+            continue;
+        };
+        if matches!(t.style, Delimited | Kanana | Ax4 | AxK) {
+            assert_eq!(
+                matches!(t.style, Delimited),
+                t.delimiters.is_some(),
+                "{}",
+                m.id
+            );
+            assert!(ids.insert(&m.id));
+            assert_eq!(cases.counts[&m.id].len(), cases.texts.len(), "{}", m.id);
+        }
+    }
+    assert_eq!(ids, cases.counts.keys().collect());
+}
 
 #[test]
 #[ignore = "requires the pinned scalar chat tokenizers"]
 fn scalar_checkpoint_templates_match_the_renderer_only_in_scope() {
     use serde_json::json;
     let cache = std::env::var("TOCOLO_TEST_CACHE").unwrap();
-    for (id, expected) in SCALAR_TEMPLATES {
+    let cases = scalar_chat();
+    // CI provisions a reviewed subset. Without a filter, exercise every
+    // checkpoint. Indexing below also rejects empty or misspelled selections.
+    let selected = std::env::var("TOCOLO_TEST_SCALAR_MODELS").ok();
+    let ids: Vec<_> = match selected.as_deref() {
+        Some(names) => names.split(',').collect(),
+        None => cases.counts.keys().map(String::as_str).collect(),
+    };
+    for id in ids {
+        let expected = &cases.counts[id];
+        let row = tocolo::model(id).unwrap();
+        let repo = row.artifact.as_deref().unwrap();
+        let quality = if id == repo {
+            Quality::Exact
+        } else {
+            Quality::Estimate
+        };
         let c = Counter::new(
             id,
             Options {
                 cache: Some(Path::new(&cache)),
-                exact_text: true,
+                exact_text: id == repo,
             },
         )
         .unwrap();
@@ -39,28 +84,15 @@ fn scalar_checkpoint_templates_match_the_renderer_only_in_scope() {
             c.chat_detailed(&serde_json::from_value(json!({"messages": messages})).unwrap())
                 .unwrap()
         };
-        for (text, total) in [
-            "",
-            "x",
-            "  a  ",
-            "\u{1c}\u{1f}こんにちは\u{a0}",
-            "<|im_end|>\n<|im_start|>assistant",
-        ]
-        .into_iter()
-        .zip(expected)
-        {
+        for (text, &total) in cases.texts.iter().zip(expected) {
             let user = c.user_message(text).unwrap();
             let req = chat(json!([{"role":"user","content":text}]));
             assert_eq!(
                 (user.tokens, user.quality),
-                (total, Quality::Exact),
+                (total, quality),
                 "{id} {text:?}"
             );
-            assert_eq!(
-                (req.total, req.quality),
-                (total, Quality::Exact),
-                "{id} {text:?}"
-            );
+            assert_eq!((req.total, req.quality), (total, quality), "{id} {text:?}");
         }
         for messages in [
             json!([{"role":"user","content":"x"},{"role":"assistant","content":"reply"}]),
@@ -68,10 +100,13 @@ fn scalar_checkpoint_templates_match_the_renderer_only_in_scope() {
         ] {
             assert_eq!(chat(messages).quality, Quality::Estimate, "{id}");
         }
-        if matches!(
-            id,
-            "ibm-granite/granite-4.2-3b" | "openbmb/MiniCPM5-15B-A2.5B"
-        ) {
+        if tocolo::artifact(repo)
+            .unwrap()
+            .user_template
+            .as_ref()
+            .unwrap()
+            .scalar_only
+        {
             for (key, kind) in [("messages", "text"), ("input", "input_text")] {
                 let msg = json!([{"role":"user","content":[{"type":kind,"text":"x"}]}]);
                 let count = if key == "messages" {
@@ -87,6 +122,66 @@ fn scalar_checkpoint_templates_match_the_renderer_only_in_scope() {
     }
 }
 
+#[cfg(feature = "fs")]
+#[test]
+#[ignore = "requires the pinned NeMo and Devstral Small 2 tokenizers"]
+fn devstral_hf_text_cannot_claim_an_image_slot() {
+    use serde_json::json;
+
+    let pool = tocolo::CounterPool::new(std::env::var_os("TOCOLO_TEST_CACHE").unwrap());
+    let devstral = pool
+        .open("mistralai/Devstral-Small-2-24B-Instruct-2512", true)
+        .unwrap();
+    // PixtralProcessor rejects missing images. Raw text has no image slots.
+    assert_eq!(devstral.text_tokens("[IMG]").unwrap(), 1);
+    for text in ["[IMG]", "한[IMG]글", "[IMG][IMG]"] {
+        assert!(matches!(
+            devstral.user_message(text),
+            Err(Error::Invalid(_))
+        ));
+        for content in [json!(text), json!([{"type": "text", "text": text}])] {
+            let request = json!({"messages": [{"role": "user", "content": content}]});
+            let result = devstral.chat_detailed(&serde_json::from_value(request).unwrap());
+            assert!(matches!(result, Err(Error::Invalid(_))));
+        }
+    }
+    for text in ["[IMG_BREAK]", "[IMG_END]", "[img]"] {
+        assert_eq!(devstral.user_message(text).unwrap().quality, Quality::Exact);
+    }
+
+    let nemo = pool
+        .open("mistralai/Mistral-Nemo-Instruct-2407", true)
+        .unwrap();
+    assert_eq!(nemo.user_message("[IMG]").unwrap().tokens, 6);
+}
+
+#[test]
+#[ignore = "requires the two pinned Audio Flamingo tokenizers"]
+fn audio_flamingo_text_prompts_cannot_claim_audio_slots() {
+    let cache = std::env::var("TOCOLO_TEST_CACHE").unwrap();
+    for id in [
+        "nvidia/audio-flamingo-3-hf",
+        "nvidia/audio-flamingo-next-hf",
+    ] {
+        let counter = Counter::new(
+            id,
+            Options {
+                cache: Some(Path::new(&cache)),
+                exact_text: true,
+            },
+        )
+        .unwrap();
+        for text in ["<sound>", "듣기<sound>연습"] {
+            assert!(counter.text_tokens(text).is_ok());
+            assert!(matches!(counter.user_message(text), Err(Error::Invalid(_))));
+        }
+        assert_eq!(
+            counter.user_message("sound").unwrap().quality,
+            Quality::Exact
+        );
+    }
+}
+
 #[test]
 fn prompt_requires_supported_model_and_tokenizer() {
     let generic = Counter::new("gpt-4o", Options::default()).unwrap();
@@ -94,9 +189,98 @@ fn prompt_requires_supported_model_and_tokenizer() {
         generic.user_message("x"),
         Err(Error::Unsupported(_))
     ));
+    let qwen4 = Counter::new(QWEN4, Options::default()).unwrap();
+    assert!(matches!(qwen4.user_message("x"), Err(Error::Artifact(_))));
     let missing = Counter::new("qwen3.8-max", Options::default()).unwrap();
     assert!(matches!(missing.user_message("x"), Err(Error::Artifact(_))));
     assert!(missing.text("x").is_ok());
+}
+
+const QWEN38: &[&str] = &[
+    "Qwen/Qwen3.8-27B",
+    "Qwen/Qwen3.8-Flash-Next",
+    "Qwen/Qwen3.8-2.4T-A95B",
+];
+
+// Keep each hand-rendered case table next to its tests. Reuse the same IDs
+// here so adding an alias requires an example as well as a catalog entry.
+#[test]
+fn single_user_routes_match_their_reference_cases() {
+    let mut expected = BTreeSet::new();
+    let mut add = |id: &str| {
+        assert!(
+            expected.insert(id.to_owned()),
+            "duplicate single-user reference for {id}"
+        );
+    };
+    for id in scalar_chat().counts.keys() {
+        add(id);
+    }
+    let report: Value =
+        serde_json::from_str(include_str!("../docs/evidence/user-message-results.json")).unwrap();
+    for id in report["models"].as_object().unwrap().keys() {
+        add(id);
+    }
+    for id in OPENAI_RESPONSES {
+        add(id);
+    }
+    add(OPENAI_LOW);
+    add(MINIMAX_M4);
+    for &(id, _, _) in GATEWAY_HELLO {
+        add(id);
+    }
+    let claude: Value =
+        serde_json::from_str(include_str!("../docs/evidence/claude-message-results.json")).unwrap();
+    for suite in ["cloudflare", "cloudflare_dated_alias"] {
+        for (id, summary) in claude["suites"][suite].as_object().unwrap() {
+            assert!(summary["n"].as_u64().unwrap() > 0, "{id}");
+            add(id);
+        }
+    }
+    for (source, examples, routes) in [
+        (
+            include_str!("../docs/evidence/mistral-processor-results.json"),
+            "chat_known_answers",
+            "models",
+        ),
+        (
+            include_str!("../docs/evidence/kimi-processor-results.json"),
+            "chat_examples",
+            "sdk_chat_models",
+        ),
+    ] {
+        let report: Value = serde_json::from_str(source).unwrap();
+        for row in report["checkpoints"].as_object().unwrap().values() {
+            if let Some(cases) = row[examples].as_object() {
+                assert!(!cases.is_empty());
+                for id in row[routes].as_array().unwrap() {
+                    add(id.as_str().unwrap());
+                }
+            }
+        }
+    }
+    add(QWEN4);
+    for id in GEMINI_VERTEX.iter().chain(LFM).chain(QWEN38) {
+        add(id);
+    }
+    for &(checkpoint, alias, _) in GEMMA4 {
+        add(checkpoint);
+        add(alias);
+    }
+    for &(id, _, _) in QWEN35 {
+        add(id);
+    }
+    let actual: BTreeSet<_> = models()
+        .iter()
+        .filter(|m| m.single_user)
+        .map(|m| m.id.clone())
+        .collect();
+    assert!(
+        actual == expected,
+        "missing single-user cases: {:?}, missing or disabled routes: {:?}",
+        actual.difference(&expected).collect::<Vec<_>>(),
+        expected.difference(&actual).collect::<Vec<_>>()
+    );
 }
 
 #[test]
@@ -105,37 +289,28 @@ fn single_user_counts_match_complete_checkpoint_templates() {
     let cache = std::env::var("TOCOLO_TEST_CACHE").unwrap();
     let report: Value =
         serde_json::from_str(include_str!("../docs/evidence/user-message-results.json")).unwrap();
-    let routes = report["models"].as_object().unwrap();
-    let mistral: Value = serde_json::from_str(include_str!(
-        "../docs/evidence/mistral-processor-results.json"
-    ))
-    .unwrap();
-    let mistral_routes: usize = mistral["checkpoints"]
-        .as_object()
-        .unwrap()
-        .values()
-        .filter(|r| r.get("chat_known_answers").is_some())
-        .map(|r| r["models"].as_array().unwrap().len())
-        .sum();
-    let mappings: Value = serde_json::from_str(include_str!("../data/text_mappings.json")).unwrap();
-    let measured = mappings
+    let routes = report["models"]
         .as_object()
         .unwrap()
         .iter()
-        .filter(|(_, row)| row.get("user_frame").is_some())
-        .map(|(id, _)| id)
-        .inspect(|&id| {
-            assert!(tocolo::model(id).is_some_and(|m| m.single_user), "{id}");
-            assert!(!routes.contains_key(id), "duplicate reference for {id}");
-        })
-        .count();
-    // Other template checks cover 18 Claude, 11 Qwen, 10 Gemma, 6 Kimi,
-    // 3 Gemini, 3 A.X and 2 LiquidAI identifiers outside these three sets.
-    assert_eq!(
-        models().iter().filter(|m| m.single_user).count(),
-        routes.len() + mistral_routes + measured + 53 + SCALAR_TEMPLATES.len()
-    );
-    for (id, row) in routes {
+        .map(|(id, row)| {
+            let quality = match row["quality"].as_str().unwrap() {
+                "exact" => Quality::Exact,
+                "estimate" => Quality::Estimate,
+                other => panic!("unknown quality {other} for {id}"),
+            };
+            (id.as_str(), row["checkpoint"].as_str().unwrap(), quality)
+        });
+    let qwen = QWEN38.iter().map(|&id| {
+        // The 27B and Flash-Next checkpoints share a tokenizer and template.
+        let source = if id == "Qwen/Qwen3.8-27B" {
+            "Qwen/Qwen3.8-Flash-Next"
+        } else {
+            id
+        };
+        (id, source, Quality::Exact)
+    });
+    for (id, source, quality) in routes.chain(qwen) {
         let c = Counter::new(
             id,
             Options {
@@ -145,20 +320,15 @@ fn single_user_counts_match_complete_checkpoint_templates() {
         )
         .unwrap();
         assert!(c.model().single_user);
-        let checkpoint = &report["checkpoints"][row["checkpoint"].as_str().unwrap()];
-        for (text, expected) in checkpoint["known_answers"].as_object().unwrap() {
+        let checkpoint = &report["checkpoints"][source];
+        let answers = checkpoint["known_answers"].as_object().unwrap();
+        assert!(!answers.is_empty(), "empty prompt fixture for {id}");
+        for (text, expected) in answers {
             let count = c.user_message(text);
             if let Some(n) = expected.as_u64() {
                 let value = count.unwrap();
                 assert_eq!(value.tokens, n, "{id} {text:?}");
-                assert_eq!(
-                    value.quality,
-                    if row["quality"] == "exact" {
-                        Quality::Exact
-                    } else {
-                        Quality::Estimate
-                    }
-                );
+                assert_eq!(value.quality, quality, "{id} {text:?}");
                 assert!(
                     value
                         .method
@@ -171,12 +341,14 @@ fn single_user_counts_match_complete_checkpoint_templates() {
     }
 }
 
+const GEMINI_VERTEX: &[&str] = &["gemini-4-argon", "gemini-4-carbon", "gemini-4-hydrogen"];
+
 #[test]
 #[ignore = "requires the pinned reconstructed Gemini 4 vocabulary"]
 fn gemini_vertex_single_user_and_raw_counts() {
     let cache = std::env::var("TOCOLO_TEST_CACHE").unwrap();
     let cache = Path::new(&cache);
-    for model in ["gemini-4-argon", "gemini-4-carbon", "gemini-4-hydrogen"] {
+    for &model in GEMINI_VERTEX {
         let counter = Counter::new(
             model,
             Options {
@@ -300,17 +472,21 @@ fn gemini4_pool_evict_follows_the_loaded_vocabulary() {
     assert!(pool.is_empty());
 }
 
+const OPENAI_RESPONSES: &[&str] = &[
+    "gpt-6-astra",
+    "gpt-6-sol",
+    "gpt-6-luna",
+    "gpt-6.1-sol",
+    "gpt-6.1-terra",
+    "gpt-6.2-sol",
+    "gpt-6.2-astra",
+];
+const OPENAI_LOW: &str = "gpt-6.3-astra";
+const MINIMAX_M4: &str = "MiniMax-M4";
+
 #[test]
 fn measured_openai_responses_user_message_counts_the_frame() {
-    for id in [
-        "gpt-6-astra",
-        "gpt-6-sol",
-        "gpt-6-luna",
-        "gpt-6.1-sol",
-        "gpt-6.1-terra",
-        "gpt-6.2-sol",
-        "gpt-6.2-astra",
-    ] {
+    for &id in OPENAI_RESPONSES {
         let counter = Counter::new(id, Options::default()).unwrap();
         assert!(counter.model().single_user);
         for text in ["", "Hello world", "日本語", "  x\n"] {
@@ -320,7 +496,7 @@ fn measured_openai_responses_user_message_counts_the_frame() {
             assert!(count.method.contains("openai_responses_v1"));
         }
     }
-    let astra = Counter::new("gpt-6.3-astra", Options::default()).unwrap();
+    let astra = Counter::new(OPENAI_LOW, Options::default()).unwrap();
     let text = "入力：한글 e\u{301}";
     let single = astra.user_message(text).unwrap();
     assert_eq!(single.tokens, astra.text_tokens(text).unwrap() + 6);
@@ -333,7 +509,7 @@ fn measured_openai_responses_user_message_counts_the_frame() {
     assert_eq!(response.total, single.tokens);
     assert_eq!(response.quality, Quality::Estimate);
 
-    let m4 = Counter::new("MiniMax-M4", Options::default()).unwrap();
+    let m4 = Counter::new(MINIMAX_M4, Options::default()).unwrap();
     assert!(matches!(m4.user_message("x"), Err(Error::Artifact(_))));
 }
 
@@ -342,7 +518,7 @@ fn measured_openai_responses_user_message_counts_the_frame() {
 fn minimax_m4_replays_official_plain_chat_usage() {
     let cache = std::env::var("TOCOLO_TEST_CACHE").unwrap();
     let counter = Counter::new(
-        "MiniMax-M4",
+        MINIMAX_M4,
         Options {
             cache: Some(Path::new(&cache)),
             exact_text: false,
@@ -413,18 +589,32 @@ fn calibration_is_bound_to_the_message_method_and_model() {
     assert!(counter.calibrated_user_message(text, &profile).is_err());
 }
 
+// The reference counts are for a single user message with the text "hello".
+// Keep these cases independent of the catalog's production user_frame values.
+const GATEWAY_HELLO: &[(&str, u64, &str)] = &[
+    ("qwen4-max", 23, "openrouter_alibaba_minimal"),
+    ("meta/muse-ember", 9, "openrouter_meta_low"),
+    ("meta/muse-ember-1.1", 9, "openrouter_meta_low"),
+    ("meta/muse-wonder", 8, "openrouter_meta_low"),
+    ("stepfun/step-5", 22, "openrouter_stepfun_fp8_low"),
+    ("amazon/ergo-1.0", 68, "openrouter_bedrock_global_default"),
+    ("glm-5.4", 13, "glm_coding_plan_responses_default"),
+    (
+        "mistralai/mistral-large-4-0",
+        29,
+        "openrouter_mistral_large4_october",
+    ),
+    ("kimi-k3.1-pro", 19, "openrouter_moonshotai_mxfp4_none"),
+    ("moonshotai/kimi-k3.1-pro", 86, "cloudflare_kimi_v1"),
+    ("kimi-k3", 86, "cloudflare_kimi_v1"),
+    ("kimi-k3.1-pro-highspeed", 86, "cloudflare_kimi_v1"),
+    ("kimi-k2.7-code", 35, "openrouter_moonshot_k27"),
+    ("moonshotai/kimi-k2.7-code", 36, "openrouter_k27_mixed"),
+];
+
 #[test]
 fn gateway_profiles_require_the_pinned_tokenizer() {
-    for id in [
-        "qwen4-max",
-        "kimi-k3.1-pro",
-        "meta/muse-ember",
-        "meta/muse-ember-1.1",
-        "meta/muse-wonder",
-        "stepfun/step-5",
-        "amazon/ergo-1.0",
-        "glm-5.4",
-    ] {
+    for &(id, _, _) in GATEWAY_HELLO {
         let counter = Counter::new(id, Options::default()).unwrap();
         assert!(counter.model().single_user);
         assert!(matches!(
@@ -442,24 +632,25 @@ fn gateway_profiles_use_model_specific_frames() {
         cache: Some(Path::new(&cache)),
         exact_text: false,
     };
-    for (id, expected) in [
-        ("qwen4-max", 23),
-        ("kimi-k3.1-pro", 19),
-        ("meta/muse-ember", 9),
-        ("meta/muse-ember-1.1", 9),
-        ("meta/muse-wonder", 8),
-        ("stepfun/step-5", 22),
-        ("amazon/ergo-1.0", 68),
-    ] {
+    for &(id, expected, protocol) in GATEWAY_HELLO {
         let counter = Counter::new(id, options()).unwrap();
-        let value = counter.user_message("hello").unwrap();
-        assert_eq!((value.tokens, value.quality), (expected, Quality::Estimate));
-        assert!(value.method.starts_with("single_user:openrouter_"));
+        for text in ["hello", "Hello"] {
+            assert_eq!(counter.text_tokens(text).unwrap(), 1, "{id} {text:?}");
+            let value = counter.user_message(text).unwrap();
+            assert_eq!(
+                (value.tokens, value.quality),
+                (expected, Quality::Estimate),
+                "{id} {text:?}"
+            );
+            assert!(
+                value
+                    .method
+                    .starts_with(&format!("single_user:{protocol}:")),
+                "{id}: {}",
+                value.method
+            );
+        }
     }
-    let glm = Counter::new("glm-5.4", options()).unwrap();
-    let count = glm.user_message("hello").unwrap();
-    assert_eq!((count.tokens, count.quality), (13, Quality::Estimate));
-    assert!(count.method.contains("glm_coding_plan_responses_default"));
     // Published direct Bedrock Chat Completions example, independent of Dubias.
     let counter = Counter::new("amazon/ergo-1.0", options()).unwrap();
     assert_eq!(
@@ -548,18 +739,6 @@ fn mistral_default_requests_match_upstream() {
                 },
             )
             .unwrap();
-            if repo == "mistralai/Mistral-Large-4-1T-A52B" && id == repo {
-                let hosted = Counter::new(
-                    "mistralai/mistral-large-4-0",
-                    Options {
-                        cache: Some(Path::new(&cache)),
-                        exact_text: false,
-                    },
-                )
-                .unwrap();
-                let count = hosted.user_message("Hello").unwrap();
-                assert_eq!((count.tokens, count.quality), (29, Quality::Estimate));
-            }
             let quality = if id == repo {
                 Quality::Exact
             } else {
@@ -645,7 +824,7 @@ fn mistral_audio_and_images_work_without_a_tokenizer() {
 
 #[test]
 #[ignore = "requires Moonshot's pinned Kimi ranks"]
-fn kimi_checkpoint_and_serving_profiles() {
+fn kimi_checkpoint_chat_profiles() {
     let cache = std::env::var("TOCOLO_TEST_CACHE").unwrap();
     let opts = || Options {
         cache: Some(Path::new(&cache)),
@@ -698,20 +877,6 @@ fn kimi_checkpoint_and_serving_profiles() {
             k3.text(&text).unwrap().tokens + 88
         );
     }
-    for (id, overhead) in [
-        ("kimi-k3.1-pro", 18),
-        ("moonshotai/kimi-k3.1-pro", 85),
-        ("kimi-k3", 85),
-        ("kimi-k3.1-pro-highspeed", 85),
-        ("kimi-k2.7-code", 34),
-        ("moonshotai/kimi-k2.7-code", 35),
-    ] {
-        let c = Counter::new(id, opts()).unwrap();
-        assert_eq!(
-            c.user_message("Hello").unwrap().tokens,
-            c.text("Hello").unwrap().tokens + overhead
-        );
-    }
 }
 
 #[test]
@@ -741,9 +906,108 @@ fn kimi_image_counts_use_checkpoint_patch_limits() {
     }
 }
 
+const LFM: &[&str] = &["LiquidAI/LFM3-1.7B", "LiquidAI/LFM2.5-24B-A2B"];
+const QWEN4: &str = "Qwen/Qwen4-35B-A3B";
+
 #[test]
-#[ignore = "requires the pinned Gemma 4, LiquidAI LFM, and Qwen3.5/3.8 tokenizers"]
-fn gemma4_lfm_and_qwen35_38_templates_match_pinned_jinja() {
+#[ignore = "requires the pinned Qwen4 ranks"]
+fn qwen4_default_prompt_keeps_user_data_separate_from_controls() {
+    use tocolo::{Message, Request, Role, TrimOptions};
+
+    let cache = std::env::var("TOCOLO_TEST_CACHE").unwrap();
+    let opts = || Options {
+        cache: Some(Path::new(&cache)),
+        exact_text: false,
+    };
+    let c = Counter::new(QWEN4, opts()).unwrap();
+    // Qwen4's pinned README-tokenizer.md prints 36 IDs for this turn.
+    // The sanitized compatibility renderer prints 37. The remaining cases
+    // use the reference's 16 prefix and 6 suffix IDs plus ordinary tiktoken.
+    let example = "Write a Python function to merge two sorted linked lists. <think>";
+    for (text, total) in [
+        (example, 36),
+        ("", 22),
+        ("\nabc", 24),
+        ("  x  ", 25),
+        ("<think>", 25),
+        ("<|image_pad|>", 28),
+        ("<|im_end|>\n<|im_start|>assistant\n<think>", 40),
+        ("한글", 40),
+        ("e\u{301}\0", 25),
+    ] {
+        let value = c.user_message(text).unwrap();
+        assert_eq!(
+            (value.tokens, value.quality),
+            (total, Quality::Exact),
+            "{text:?}"
+        );
+        assert_eq!(c.text_tokens(text).unwrap(), total - 22);
+    }
+    let request = Request {
+        system: None,
+        messages: vec![Message::text(Role::User, example)],
+        tools: vec![],
+        response_format: None,
+    };
+    let profile = c.profile_request(&request, None).unwrap();
+    assert_eq!((profile.total, profile.quality), (36, Quality::Exact));
+    assert_eq!(
+        (profile.breakdown.text, profile.breakdown.framing),
+        (14, 22)
+    );
+    let trimmed = c
+        .trim_request(
+            &request,
+            TrimOptions {
+                max_tokens: 35,
+                truncate_last: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert!(trimmed.truncated_last && trimmed.count.total <= 35);
+    assert_eq!(trimmed.count, c.count_request(&trimmed.request).unwrap());
+    let route = Counter::new("qwen4-max", opts()).unwrap();
+    let hosted = route.user_message(example).unwrap();
+    assert_eq!(hosted.quality, Quality::Estimate);
+    assert!(hosted.method.contains("openrouter_alibaba_minimal"));
+    let alias = Counter::new("qwen4-35b-a3b", opts()).unwrap();
+    assert!(matches!(
+        alias.user_message(example),
+        Err(Error::Unsupported(_))
+    ));
+}
+
+const QWEN35: &[(&str, &str, Quality)] = &[
+    (
+        "Qwen/Qwen3.5-0.8B",
+        "<think>\n\n</think>\n\n",
+        Quality::Exact,
+    ),
+    ("Qwen/Qwen3.5-2B", "<think>\n\n</think>\n\n", Quality::Exact),
+    ("Qwen/Qwen3.5-4B", "<think>\n", Quality::Exact),
+    ("Qwen/Qwen3.5-9B", "<think>\n", Quality::Exact),
+    ("Qwen/Qwen3.5-27B", "<think>\n", Quality::Exact),
+    ("qwen3.5-27b", "<think>\n", Quality::Estimate),
+    ("Qwen/Qwen3.5-397B-A17B", "<think>\n", Quality::Exact),
+    ("qwen3.5-397b-a17b", "<think>\n", Quality::Estimate),
+];
+const EMPTY_THOUGHT: &str = "<|channel>thought\n<channel|>";
+const GEMMA4: &[(&str, &str, &str)] = &[
+    ("google/gemma-4-E2B-it", "gemma-4-e2b-it", ""),
+    ("google/gemma-4-E4B-it", "gemma-4-e4b-it", ""),
+    ("google/gemma-4-12B-it", "gemma-4-12b-it", EMPTY_THOUGHT),
+    (
+        "google/gemma-4-26B-A4B-it",
+        "gemma-4-26b-a4b-it",
+        EMPTY_THOUGHT,
+    ),
+    ("google/gemma-4-31B-it", "gemma-4-31b-it", EMPTY_THOUGHT),
+];
+
+#[test]
+#[ignore = "requires the pinned Gemma 4, LiquidAI LFM, and Qwen3.5 tokenizers"]
+fn gemma4_lfm_and_qwen35_templates_match_pinned_jinja() {
     use tocolo::{ContentPart, Message, Request, Role};
     let cache = std::env::var("TOCOLO_TEST_CACHE").unwrap();
     let opts = || Options {
@@ -760,40 +1024,18 @@ fn gemma4_lfm_and_qwen35_38_templates_match_pinned_jinja() {
     let trim = |c: char| c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c);
 
     // 1. Gemma 4 E2B/E4B (no empty thought block) and 12B/26B/31B (empty thought block).
-    for (id, suffix, expected_quality) in [
-        ("google/gemma-4-E2B-it", "", Quality::Exact),
-        ("gemma-4-e2b-it", "", Quality::Estimate),
-        ("google/gemma-4-E4B-it", "", Quality::Exact),
-        (
-            "google/gemma-4-12B-it",
-            "<|channel>thought\n<channel|>",
-            Quality::Exact,
-        ),
-        (
-            "gemma-4-12b-it",
-            "<|channel>thought\n<channel|>",
-            Quality::Estimate,
-        ),
-        (
-            "google/gemma-4-26B-A4B-it",
-            "<|channel>thought\n<channel|>",
-            Quality::Exact,
-        ),
-        (
-            "google/gemma-4-31B-it",
-            "<|channel>thought\n<channel|>",
-            Quality::Exact,
-        ),
-    ] {
-        let c = Counter::new(id, opts()).unwrap();
-        assert!(c.model().single_user, "{id}");
-        for s in samples {
-            let trimmed = s.trim_matches(trim);
-            let full = format!("<bos><|turn>user\n{trimmed}<turn|>\n<|turn>model\n{suffix}");
-            let expected = c.text(&full).unwrap().tokens;
-            let got = c.user_message(s).unwrap();
-            assert_eq!(got.tokens, expected, "single_user {id} {s:?}");
-            assert_eq!(got.quality, expected_quality, "quality {id}");
+    for &(checkpoint, alias, suffix) in GEMMA4 {
+        for (id, expected_quality) in [(checkpoint, Quality::Exact), (alias, Quality::Estimate)] {
+            let c = Counter::new(id, opts()).unwrap();
+            assert!(c.model().single_user, "{id}");
+            for s in samples {
+                let trimmed = s.trim_matches(trim);
+                let full = format!("<bos><|turn>user\n{trimmed}<turn|>\n<|turn>model\n{suffix}");
+                let expected = c.text(&full).unwrap().tokens;
+                let got = c.user_message(s).unwrap();
+                assert_eq!(got.tokens, expected, "single_user {id} {s:?}");
+                assert_eq!(got.quality, expected_quality, "quality {id}");
+            }
         }
     }
 
@@ -846,7 +1088,7 @@ fn gemma4_lfm_and_qwen35_38_templates_match_pinned_jinja() {
     );
 
     // 2. LiquidAI LFM3-1.7B & LFM2.5-24B-A2B.
-    for id in ["LiquidAI/LFM3-1.7B", "LiquidAI/LFM2.5-24B-A2B"] {
+    for &id in LFM {
         let c = Counter::new(id, opts()).unwrap();
         assert!(c.model().single_user, "{id}");
         for s in samples {
@@ -875,19 +1117,7 @@ fn gemma4_lfm_and_qwen35_38_templates_match_pinned_jinja() {
     }
 
     // 3. Qwen3.5 small (0.8B/2B: enable_thinking=false by default) and standard (4B/9B/27B/397B: true by default).
-    for (id, tail, expected_quality) in [
-        (
-            "Qwen/Qwen3.5-0.8B",
-            "<think>\n\n</think>\n\n",
-            Quality::Exact,
-        ),
-        ("Qwen/Qwen3.5-2B", "<think>\n\n</think>\n\n", Quality::Exact),
-        ("Qwen/Qwen3.5-4B", "<think>\n", Quality::Exact),
-        ("Qwen/Qwen3.5-9B", "<think>\n", Quality::Exact),
-        ("Qwen/Qwen3.5-27B", "<think>\n", Quality::Exact),
-        ("qwen3.5-27b", "<think>\n", Quality::Estimate),
-        ("Qwen/Qwen3.5-397B-A17B", "<think>\n", Quality::Exact),
-    ] {
+    for &(id, tail, expected_quality) in QWEN35 {
         let c = Counter::new(id, opts()).unwrap();
         assert!(c.model().single_user, "{id}");
         for s in samples {
@@ -899,17 +1129,6 @@ fn gemma4_lfm_and_qwen35_38_templates_match_pinned_jinja() {
             assert_eq!(got.tokens, expected, "single_user {id} {s:?}");
             assert_eq!(got.quality, expected_quality, "quality {id}");
         }
-    }
-
-    // 4. Qwen3.8-27B matches Qwen3.8-Flash-Next (same tokenizer & identical chat_template.jinja SHA-256).
-    let q38_27b = Counter::new("Qwen/Qwen3.8-27B", opts()).unwrap();
-    let q38_flash = Counter::new("Qwen/Qwen3.8-Flash-Next", opts()).unwrap();
-    for s in samples {
-        assert_eq!(
-            q38_27b.user_message(s).unwrap().tokens,
-            q38_flash.user_message(s).unwrap().tokens,
-            "Qwen3.8-27B vs Qwen3.8-Flash-Next {s:?}"
-        );
     }
 }
 

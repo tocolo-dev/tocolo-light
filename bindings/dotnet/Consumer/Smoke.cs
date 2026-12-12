@@ -65,6 +65,13 @@ internal static class Smoke
         }
         Check(counter.Count("""{"op":"fits","text":"hello","budget":1}""").GetBoolean());
         Check(counter.Count("""{"op":"truncate","text":"hello world","budget":1}""").GetString() == "hello");
+        // Returned JSON must own its bytes after the native response and counter are freed.
+        JsonElement retained;
+        const string original = "한글\0🧪";
+        using (var temporary = new Counter("gpt-4o", exactText: true))
+            retained = temporary.Count(JsonSerializer.Serialize(new { op = "truncate", text = original, budget = 100 }));
+        Check(counter.Count("""{"op":"truncate","text":"other","budget":100}""").GetString() == "other");
+        Check(retained.GetString() == original);
         string path = Path.Combine(fixtures, "square.png");
         var image = counter.Media(File.ReadAllBytes(path), """{"op":"image"}""");
         Check(JsonElement.DeepEquals(image, counter.Count(JsonSerializer.Serialize(new { op = "image_file", path }))));
@@ -88,11 +95,13 @@ internal static class Smoke
         var closed = new Counter("gpt-4o");
         var saved = closed.Count("""{"op":"text","text":"hello"}""");
         Check(closed.Info.Model == "gpt-4o");
+        Throws<TocoloException>(() => closed.RerankPair("query", "doc"));
         closed.Dispose();
         closed.Dispose();
         Check(saved.GetProperty("tokens").GetUInt64() == 1);
         Throws<ObjectDisposedException>(() => _ = closed.Info);
         Throws<ObjectDisposedException>(() => closed.Recount("x"));
+        Throws<ObjectDisposedException>(() => closed.RerankPair("", ""));
         Throws<ObjectDisposedException>(() => closed.TextTokens("x"));
         Throws<ObjectDisposedException>(() => closed.TextBatch([]));
         Throws<ObjectDisposedException>(() => closed.Count("{}"));
@@ -114,6 +123,14 @@ internal static class Smoke
         File.WriteAllBytes(Path.Combine(scratch, sha), [1, 2, 3]);
         Throws<TocoloException>(() => new Counter(id, scratch).Dispose());
         if (cache.Length == 0) return;
+        using (var pair = new Counter("nlpai-lab/KURE-Reranker-nano", cache, exactText: true))
+        {
+            var count = pair.RerankPair("한글[SEP]", "<s>\t</s>\0<mask>");
+            Check(count.Tokens == 15 && count.Quality == "exact" && count.Unit == "tokens");
+            Check(count.Method.StartsWith("rerank_pair:kure_nano:", StringComparison.Ordinal));
+            Check(pair.RerankPair("", "").Tokens == 3);
+            Throws<EncoderFallbackException>(() => pair.RerankPair("\ud800", ""));
+        }
         byte[] bytes = File.ReadAllBytes(Path.Combine(cache, sha));
         using var pinned = Counter.FromArtifact(id, bytes, exactText: true);
         using var provisioned = new Counter(id, cache, exactText: true);

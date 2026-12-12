@@ -1,6 +1,7 @@
 /* Compile as a downstream C11 consumer against the published header and library. */
 #include "tocolo.h"
 #include <assert.h>
+#include <stdlib.h>
 #include <string.h>
 
 static void expect_error(char *json, const char *fragment) {
@@ -10,6 +11,22 @@ static void expect_error(char *json, const char *fragment) {
 
 int main(void) {
     assert(tocolo_v2_abi_version() == 2);
+    const char *cache = getenv("TOCOLO_TEST_CACHE");
+    if (cache && *cache) {
+        TocoloCounter *pair;
+        assert(!tocolo_v2_open("nlpai-lab/KURE-Reranker-nano", cache, 1, &pair) && pair);
+        const uint8_t query[] = "한글[SEP]";
+        const uint8_t doc[] = "<s>\t</s>\0<mask>";
+        char *count = tocolo_v2_rerank_pair(pair, query, sizeof query - 1, doc, sizeof doc - 1);
+        assert(count && strstr(count, "\"tokens\":15") && strstr(count, "kure_nano"));
+        tocolo_v2_free(count);
+        count = tocolo_v2_rerank_pair(pair, NULL, 0, NULL, 0);
+        assert(count && strstr(count, "\"tokens\":3"));
+        tocolo_v2_free(count);
+        expect_error(tocolo_v2_rerank_pair(pair, NULL, 1, NULL, 0), "byte buffer");
+        expect_error(tocolo_v2_rerank_pair(pair, NULL, 0, (const uint8_t *)"\xff", 1), "utf-8");
+        tocolo_v2_close(pair);
+    }
     /* Output-only slots can be fresh C storage. Only inspect after success
        or where the API explicitly initializes an error result. */
     TocoloCounter *counter;

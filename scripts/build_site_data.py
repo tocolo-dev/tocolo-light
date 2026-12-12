@@ -23,6 +23,9 @@ def main() -> None:
     pricing = pricing_doc.get("models", {})
     artifacts = json.loads((ROOT / "data/artifacts.json").read_text(encoding="utf-8"))
 
+    study = json.loads((ROOT / "docs/evidence/korean-tokenizers.json").read_bytes())
+    korean = {r["model"]: r["sha256"] for r in study["checkpoints"] + study["additional_checkpoints"]}
+
     names = json.loads((ROOT / "data/openrouter_aliases.json").read_text(encoding="utf-8"))
     aliases = {route: target for group in names.values() for route, target in group.items()}
     rows = []
@@ -80,7 +83,14 @@ def main() -> None:
         }
         if m.get("video"):
             row["video"] = m["video"]
+        if mid in korean:
+            if artifacts[m["artifact"]]["sha256"] != korean.pop(mid):
+                raise ValueError(f"Korean study tokenizer changed for {mid}")
+            row["korean_study"] = True
         rows.append(row)
+
+    if korean:
+        raise ValueError(f"Korean study IDs missing from catalog: {sorted(korean)}")
 
     version = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))["package"]["version"]
     payload = {
@@ -91,6 +101,7 @@ def main() -> None:
             "vision": vision_count,
             "video": sum("video" in row for row in rows),
             "embeddings": sum(row["task"] == "embedding" for row in rows),
+            "rerankers": sum(row["task"] == "reranking" for row in rows),
             "audio": audio_count,
             "pdf": pdf_count,
             "templates": template_count,

@@ -34,12 +34,28 @@ class FramedString < String
   end
 end
 
+if (cache = ENV["TOCOLO_TEST_CACHE"]) && !cache.empty?
+  pair = Tocolo::Counter.new("nlpai-lab/KURE-Reranker-nano", cache: cache, exact_text: true)
+  begin
+    query = FramedString.new("한글[SEP]")
+    document = FramedString.new("<s>\t</s>\0<mask>")
+    count = pair.rerank_pair(query, document)
+    assert(count["tokens"] == 15 && count["quality"] == "exact")
+    assert(count == pair.count(op: "rerank_pair", query: String.new(query), document: String.new(document)))
+    assert_bad_argument("document") { pair.rerank_pair("", "\xff".dup.force_encoding("UTF-8")) }
+  ensure
+    pair.close
+  end
+  assert_bad_argument("closed") { pair.rerank_pair("", "") }
+end
+
 models = Tocolo.models
 assert(models.any? { |m| m["id"] == "gpt-4o" }, "missing gpt-4o")
 assert(Tocolo.model_info("gpt-4o")["limits"]["context_window"] == 128_000)
 
 Tocolo::Counter.open("gpt-4o", exact_text: true) do |c|
   assert_unique_handle(c)
+  assert_bad_argument("rerank pair") { c.rerank_pair("query", "doc") }
   GC.start
   ["hi", "hi\0👋", "東京\0", ""].each do |doc|
     assert(c.recount(doc) == c.text(doc))

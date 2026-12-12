@@ -528,6 +528,13 @@ public:
         return detail::take_json_or_throw(tocolo_v2_recount(live(), ptr, text.size()));
     }
 
+    // Count a query and one document before truncation or padding.
+    std::string rerank_pair_json(std::string_view query, std::string_view document) const {
+        const auto* q = reinterpret_cast<const uint8_t*>(query.data());
+        const auto* d = reinterpret_cast<const uint8_t*>(document.data());
+        return detail::take_json_or_throw(tocolo_v2_rerank_pair(live(), q, query.size(), d, document.size()));
+    }
+
     std::string estimate_sampled_json(std::string_view text, const char* options_json = nullptr) const {
         const auto* ptr = text.empty() ? nullptr : reinterpret_cast<const uint8_t*>(text.data());
         return detail::take_json_or_throw(

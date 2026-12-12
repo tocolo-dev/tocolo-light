@@ -20,6 +20,10 @@ def render(template, text, *, bos_token="<bos>", eos_token=None):
     return template.render(
         messages=[{"role": "user", "content": text}],
         add_generation_prompt=True,
+        # apply_chat_template passes both even when absent. In Jinja,
+        # an undefined variable passes "is not none" (e.g. Midm tools).
+        tools=None,
+        documents=None,
         bos_token=bos_token,
         eos_token=eos_token,
     )

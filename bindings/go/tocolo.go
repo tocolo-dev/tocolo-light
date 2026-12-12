@@ -428,6 +428,20 @@ func (c *Counter) RecountJSON(text string) (string, error) {
 	return out, err
 }
 
+// RerankPairJSON counts a formatted query and one document before truncation or padding.
+func (c *Counter) RerankPairJSON(query, document string) (string, error) {
+	if !c.acquire() {
+		return "", errors.New("closed counter")
+	}
+	defer c.mu.RUnlock()
+	out, err := takeJSON(C.tocolo_v2_rerank_pair(c.handle, strPtr(query), C.size_t(len(query)),
+		strPtr(document), C.size_t(len(document))))
+	runtime.KeepAlive(query)
+	runtime.KeepAlive(document)
+	runtime.KeepAlive(c)
+	return out, err
+}
+
 // EstimateSampledJSON runs stratified sampling directly on a UTF-8 string without JSON-encoding the text.
 // Pass optionsJSON == "" for default SampleOptions.
 func (c *Counter) EstimateSampledJSON(text, optionsJSON string) (string, error) {

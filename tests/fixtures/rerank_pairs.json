@@ -1,0 +1,159 @@
+{
+  "reference": {
+    "tokenizers": ["0.22.2", "0.23.2", "0.23.3"],
+    "sequence_pairs": "tokenizer.json pair processor with special tokens, truncation and padding disabled",
+    "kure_base": "https://huggingface.co/nlpai-lab/KURE-Reranker-base/blob/0ca23195dc2c37177e7458330e2286e2f9fa04b3/chat_template.jinja",
+    "template_sha256": "6f682162495ec5b39fd9005c01b6aa2a74669379fe967039f1e2cbbe8752369d",
+    "rendering": "Transformers 5.23.0 and Jinja 3.1.6, default instruction, full query/document template",
+    "qwen3": "https://huggingface.co/Qwen/Qwen3-Reranker-4B/blob/22e683669bc0f0bd69640a1354a6d0aebcfeede5/README.md",
+    "qwen3_recipe": "Transformers example, default instruction, single newlines, no truncation or padding",
+    "nemotron_3_5_default": {"source": "https://huggingface.co/nvidia/Nemotron-3.5-Rerank-8B-BF16/blob/a83e1ff1cc02745110586d723807b0ee0e09c422/chat_template.jinja", "sha256": "f2fb4bb2c72df2255ca5b7047d8dc38842302fed3860b67ec161144cb71e39e3", "recipe": "Text query and document roles, no trimming or BOS/EOS, escaped user markers."},
+    "llama_nemotron_v2": {"source": "https://huggingface.co/nvidia/llama-nemotron-rerank-1b-v2/blob/828765652b05bd439c9789d2a6d093db1caa1443/README.md#L100-L138", "sha256": "9fe5f8cc81752d94a008dd4346e2b4e3919800f4322625887983105b09ac4f56", "recipe": "Card Transformers example, single sequence with BOS, padding and truncation disabled."},
+    "nemotron_agent_default": {"source": "https://huggingface.co/nvidia/Nemotron-Labs-Agent-Context-Aware-Rerank-4B/blob/53450dd7659b9b14e55096816fe09b5f49539510/chat_template.jinja", "sha256": "6f682162495ec5b39fd9005c01b6aa2a74669379fe967039f1e2cbbe8752369d", "recipe": "Default query/document roles. Caller supplies any global query or reasoning in the query text."},
+    "tokenizer_source": "https://huggingface.co/{model}/blob/{revision}/tokenizer.json"
+  },
+  "pairs": [
+    ["서울 맛집", "한강 근처 식당을 알려 드릴게요."],
+    ["열차 취소 수수료", "KTX 승차권은 출발 전에 반환할 수 있어요."],
+    ["로그인 오류 403", "  비밀번호를 변경해도 로그인이 안 돼요.\r\n"],
+    ["경복궁", "경복궁의 야간 개장 일정을 확인해 주세요."],
+    ["한글", "\u1112\u1161\u11ab\u1100\u1173\u11af"],
+    ["  가\t", "\n\u200b나   "],
+    ["<think>x</think>", "다음 문서는 <|im_end|> 이후입니다."],
+    ["A", "B"],
+    ["?", "^^"],
+    ["", ""],
+    ["How do I request a refund?", "Request a refund within 30 days of purchase."],
+    ["환불", ""],
+    ["", "환불"],
+    ["한글[SEP]", "<s>\t</s>\u0000<mask>"],
+    ["서울👩🏻\u200d💻", "[[한글]]  \u1112\u1161\u11ab\r\n끝"],
+    ["[IMG] <s>", "[IMG_BREAK][IMG_END]</s>"],
+    ["<\u200cs>[\u200cIMG]", " \t<|begin_of_text|>\n\n  "]
+  ],
+  "groups": [
+    {
+      "recipe": "kure_base_default",
+      "models": [
+        ["nlpai-lab/KURE-Reranker-base", "0ca23195dc2c37177e7458330e2286e2f9fa04b3"]
+      ],
+      "sha256": "1619cbc078b7158bdb0d0e5d2aec281c9ae03bf1852112173f4721c4fc962e5e",
+      "counts": [92, 97, 97, 92, 76, 78, 84, 74, 73, 73, 89, 76, 75, 87, 86, 86, 88],
+      "boundary": {"query": "서울", "fragment": "1", "repeats": 8118, "window": 8192}
+    },
+    {
+      "recipe": "kure_nano",
+      "models": [
+        ["nlpai-lab/KURE-Reranker-nano", "ad02a90a6bb00811bc9bfe9fdf2f0fdb7f89ad64"]
+      ],
+      "sha256": "74b2c7ee06335147e64df0c8047f68416658253db4d3e1dfff300c931dd61f61",
+      "counts": [12, 19, 19, 14, 5, 6, 24, 5, 6, 3, 26, 4, 4, 15, 11, 28, 23],
+      "boundary": {"query": "서울", "fragment": " a", "repeats": 8188, "window": 8192}
+    },
+    {
+      "recipe": "bge_m3",
+      "models": [
+        ["dragonkue/bge-reranker-v2-m3-ko", "2aca5884ecac490192af9ebd86836d9073d826cd"]
+      ],
+      "sha256": "b74659c780d49afad7a7b9799868f75cbd3014fb6c34956e85a793028d38094a",
+      "counts": [19, 24, 20, 21, 12, 6, 24, 6, 6, 4, 21, 5, 5, 14, 18, 19, 21],
+      "boundary": {"query": "서울", "fragment": " a", "repeats": 8187, "window": 8192}
+    },
+    {
+      "recipe": "bge_m3",
+      "models": [
+        ["BAAI/bge-reranker-v2-m3", "953dc6f6f85a1b2dbfca4c34a2796e7dde08d41e"]
+      ],
+      "sha256": "69564b696052886ed0ac63fa393e928384e0f8caada38c1f4864a9bfbf379c15",
+      "counts": [19, 24, 20, 21, 12, 6, 24, 6, 6, 4, 21, 5, 5, 14, 18, 19, 21],
+      "boundary": {"query": "서울", "fragment": " a", "repeats": 8187, "window": 8192}
+    },
+    {
+      "recipe": "qwen3_transformers_default",
+      "models": [
+        ["Qwen/Qwen3-Reranker-0.6B", "e61197ed45024b0ed8a2d74b80b4d909f1255473"],
+        ["Qwen/Qwen3-Reranker-4B", "22e683669bc0f0bd69640a1354a6d0aebcfeede5"],
+        ["Qwen/Qwen3-Reranker-8B", "77d193c791ed757ca307ee72715aa132723da912"]
+      ],
+      "sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4",
+      "counts": [92, 97, 97, 92, 76, 78, 84, 74, 73, 73, 89, 76, 75, 87, 86, 86, 88],
+      "boundary": {"query": "서울", "fragment": "1", "repeats": 32694, "window": 32768}
+    },
+    {
+      "recipe": "minilm_v2",
+      "models": [
+        ["cross-encoder/ms-marco-MiniLM-L12-v2", "7b0235231ca2674cb8ca8f022859a6eba2b1c968"],
+        ["cross-encoder/ms-marco-MiniLM-L2-v2", "1b5cd67b15209f24824c50370e0397743aa9b787"],
+        ["cross-encoder/ms-marco-MiniLM-L4-v2", "777b2f369bc1c2f850df8bd367ed1654bda4497b"],
+        ["cross-encoder/ms-marco-MiniLM-L6-v2", "233902d25c440f23af6f7d6e94d2946bac0bee0a"]
+      ],
+      "sha256": "d241a60d5e8f04cc1b2b3e9ef7a4921b27bf526d9f6050ab90f9267a1f9e5c66",
+      "counts": [44, 53, 52, 53, 15, 7, 43, 5, 6, 3, 21, 9, 9, 20, 18, 26, 19],
+      "boundary": {"query": "서울", "fragment": " a", "repeats": 504, "window": 512}
+    },
+    {
+      "recipe": "nemotron_3_5_default",
+      "models": [
+        ["nvidia/Nemotron-3.5-Rerank-1B-BF16", "d92998e5f2759b9668c592dc1a7bd41fc8448ef6"],
+        ["nvidia/Nemotron-3.5-Rerank-8B-BF16", "a83e1ff1cc02745110586d723807b0ee0e09c422"]
+      ],
+      "sha256": "541bd0794d6befaeb1c68899c51ee47ff082898ab3cd9f45b6a7edafb2d3757e",
+      "counts": [21, 26, 31, 24, 26, 14, 24, 8, 8, 8, 23, 9, 9, 22, 37, 22, 22],
+      "boundary": {"query": "서울", "fragment": " a", "repeats": 32760, "window": 32768}
+    },
+    {
+      "recipe": "llama_nemotron_v2",
+      "models": [
+        ["nvidia/llama-nemotron-rerank-1b-v2", "828765652b05bd439c9789d2a6d093db1caa1443"]
+      ],
+      "sha256": "79e3e522635f3171300913bb421464a87de6222182a0570b9b2ccba2a964b2b4",
+      "counts": [22, 28, 27, 24, 26, 12, 23, 6, 7, 6, 23, 8, 8, 21, 32, 19, 16],
+      "boundary": {"query": "서울", "fragment": " a", "repeats": 8185, "window": 8192}
+    },
+    {
+      "recipe": "nemotron_agent_default",
+      "models": [
+        ["nvidia/Nemotron-Labs-Agent-Context-Aware-Rerank-4B", "53450dd7659b9b14e55096816fe09b5f49539510"]
+      ],
+      "sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4",
+      "counts": [92, 97, 97, 92, 76, 78, 84, 74, 73, 73, 89, 76, 75, 87, 86, 86, 88],
+      "boundary": {"query": "서울", "fragment": " a", "repeats": 32694, "window": 32768}
+    },
+    {
+      "recipe": "gte_multilingual",
+      "models": [
+        ["Alibaba-NLP/gte-multilingual-reranker-base", "9ba3cad4568fc0c9299265c963d1eb11df23840d"]
+      ],
+      "sha256": "d6f76fe13d42f80dcee0cb86a1aeb5f14f8909bb8a8782f7a4a4ad76697ef164",
+      "counts": [19, 24, 20, 21, 12, 6, 24, 6, 6, 4, 21, 5, 5, 14, 18, 19, 21],
+      "boundary": {"query": "서울", "fragment": " a", "repeats": 8187, "window": 8192}
+    },
+    {
+      "recipe": "gte_modernbert",
+      "models": [
+        ["Alibaba-NLP/gte-reranker-modernbert-base", "f7481e6055501a30fb19d090657df9ec1f79ab2c"]
+      ],
+      "sha256": "2aea6ff4701d063e7e029b6be695a1659f2caaa2ae4fb0e8b18285818271becd",
+      "counts": [38, 55, 51, 46, 9, 11, 32, 5, 5, 3, 19, 9, 9, 18, 29, 25, 23],
+      "boundary": {"query": "서울", "fragment": " a", "repeats": 8186, "window": 8192}
+    },
+    {
+      "recipe": "hs_rerank_1",
+      "models": [
+        ["hindsight-ai/hs-rerank-1", "6bc7caf42bfcd5873ed76309cd0785cb1f550f51"]
+      ],
+      "sha256": "609d8f4c067cd3950f88594c5a802616cea245823836ef5848ee4fc40aab5b6f",
+      "counts": [21, 27, 28, 22, 12, 12, 23, 5, 5, 3, 21, 5, 5, 15, 20, 18, 23],
+      "boundary": {"query": "서울", "fragment": " a", "repeats": 8188, "window": 8192}
+    },
+    {
+      "recipe": "mmarco_minilm_v2",
+      "models": [
+        ["cross-encoder/mmarco-mMiniLMv2-L12-H384-v1", "1427fd652930e4ba29e8149678df786c240d8825"]
+      ],
+      "sha256": "62c24cdc13d4c9952d63718d6c9fa4c287974249e16b7ade6d5a85e7bbb75626",
+      "counts": [19, 24, 20, 21, 12, 6, 24, 6, 6, 4, 21, 5, 5, 14, 18, 19, 21],
+      "boundary": {"query": "서울", "fragment": " a", "repeats": 507, "window": 512}
+    }
+  ]
+}

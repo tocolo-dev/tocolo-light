@@ -119,6 +119,19 @@ fn parse_opt_in(value: JsValue, name: &str) -> Result<bool, JsError> {
         .ok_or_else(|| JsError::new(&format!("{name} must be a boolean")))
 }
 
+// Passing a JS non-string to wasm-bindgen's &str glue can trap before Rust
+// runs. Check the type first. TextEncoder maps lone surrogates to U+FFFD,
+// so compare to the original JS string only when that character is present.
+fn string_arg(value: &JsValue, name: &str) -> Result<String, JsError> {
+    let text = value
+        .as_string()
+        .ok_or_else(|| JsError::new(&format!("{name} must be a string")))?;
+    if text.contains(char::REPLACEMENT_CHARACTER) && *value != text {
+        return Err(JsError::new(&format!("{name} must be well-formed UTF-16")));
+    }
+    Ok(text)
+}
+
 fn parse_detail(detail: Option<&str>) -> Result<Detail, JsError> {
     match detail.unwrap_or("auto") {
         "auto" => Ok(Detail::Auto),
@@ -905,6 +918,18 @@ impl WasmCounter {
             None => self.0.user_message(text).map_err(error)?,
         };
         serde_json::to_string(&count).map_err(error)
+    }
+
+    /// Count a query and one document with the checkpoint's default formatting.
+    #[wasm_bindgen(js_name = rerankPairJson)]
+    pub fn rerank_pair_json(
+        &self,
+        #[wasm_bindgen(unchecked_param_type = "string")] query: &JsValue,
+        #[wasm_bindgen(unchecked_param_type = "string")] document: &JsValue,
+    ) -> Result<String, JsError> {
+        let query = string_arg(query, "query")?;
+        let document = string_arg(document, "document")?;
+        serde_json::to_string(&self.0.rerank_pair(&query, &document).map_err(error)?).map_err(error)
     }
 
     #[wasm_bindgen(js_name = speechRequestJson)]

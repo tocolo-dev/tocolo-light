@@ -748,6 +748,17 @@ class Counter(_Handle):
         with self._lease as handle:
             return _read(self._lib, self._lib.tocolo_v2_recount(handle, data, len(data)))
 
+    def rerank_pair(self, query, document):
+        """Count one complete reranker pair with the default instruction, before truncation."""
+        q = _utf8_bytes(query)
+        d = _utf8_bytes(document)
+        with self._lease as handle:
+            if not hasattr(self._lib, "tocolo_v2_rerank_pair"):
+                raise ValueError("rerank_pair requires a newer Tocolo native library")
+            return _read(
+                self._lib, self._lib.tocolo_v2_rerank_pair(handle, q, len(q), d, len(d))
+            )
+
     def text(self, text, calibration=None):
         if calibration is not None:
             return self.count({"op": "text", "text": text, "calibration": calibration})

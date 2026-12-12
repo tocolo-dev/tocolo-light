@@ -214,6 +214,22 @@ Chat and Responses now flag explicit template controls and reasoning settings. T
 
 The [embedding adapter](../src/request/embedding.rs) now includes the pinned single-sequence markers and restores those positions to the processed budget. Raw limits are unchanged. [Independent replay](../docs/live-verification.md#examples-from-real-recordings) matched 20 of 22 routed observations after this change. The two remaining differences need more evidence.
 
+### V-058 · Long Cohere inputs could acquire extra token boundaries
+
+The isolated digit pattern hit the regular expression backtracking limit even in long stretches without digits. The [BPE splitter](../src/backends/hf_bpe.rs) now groups decimal runs from the right and checks the final word boundary explicitly. Regression cases cover long gaps and mixed scripts. Checkpoints with this stage include Command A+, Embed v5 Pro and Tiny Aya.
+
+### V-059 · Partial tokenizer caches could hide missing verification assets
+
+Four reranker recipes relied on files that were available during a full replay but absent in the pull request lane. The reduced cache now includes their representative pins. The [prompt coverage test](../tests/user_message.rs) checks each ID against a reference case and catches substitutions that leave the catalog size unchanged.
+
+### V-060 · Planning could fail on a missing optional tokenizer
+
+The [hosted planner](../scripts/validate_live.py) reports unavailable local tokenizers as exclusions when automatically selecting models. Explicit model requests and damaged assets still fail. It reuses a bounded pool across aliases of the same file, preserving the original order for budget decisions.
+
+### V-061 · Counters could ignore a tariff for the requested ID
+
+A sheet with a base rate of 11 and a dated rate of 19 returned 19 through the CLI and 11 through a counter. Counters now preserve the requested ID for pricing while sharing tokenizers. The [installed package test](../tests/fixtures/contracts/operations.json) checks a two-token quote of 38. [Rust tests](../tests/pricing.rs) also cover separate alias rates, sorting and local currencies.
+
 ## Open product issues
 
 ### V-014 · Nova v1 estimates still undercount some multilingual inputs

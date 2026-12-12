@@ -1,6 +1,74 @@
 use tocolo::{Counter, Options, PriceSheet, Usage};
 
 #[test]
+fn gemini_transcribe_prices_audio_input_and_actual_text_output_separately() {
+    for (id, rate) in [
+        ("gemini-transcribe-1", 1_250_000_u128),
+        ("gemini-transcribe-live-1", 2_500_000),
+    ] {
+        let sheet = PriceSheet::bundled();
+        let usage = Usage {
+            input_audio: 250,
+            output: 40,
+            ..Default::default()
+        };
+        assert_eq!(
+            sheet.estimate(id, &usage).unwrap().total_trillionths(),
+            250 * rate + 40 * (6 * rate)
+        );
+        assert!(sheet.estimate(id, &Usage { input: 1, ..usage }).is_err());
+    }
+}
+
+#[test]
+fn configured_routes_preserve_estimate_quality_and_long_context_prices() {
+    use tocolo::Quality;
+    for (id, input, read, output) in [
+        (
+            "gpt-6-luna-healthcare",
+            100_000_u128,
+            10_000_u128,
+            500_000_u128,
+        ),
+        ("gpt-6.1-terra-healthcare", 1_000_000, 50_000, 5_000_000),
+        ("gpt-6.3-astra-healthcare", 8_000_000, 400_000, 40_000_000),
+    ] {
+        let counter = Counter::new(id, Options::default()).unwrap();
+        assert_eq!(
+            counter.text("안녕하세요").unwrap().quality,
+            Quality::Estimate
+        );
+        assert!(
+            Counter::new(
+                id,
+                Options {
+                    exact_text: true,
+                    ..Default::default()
+                }
+            )
+            .is_err()
+        );
+        for n in [272_000, 272_001] {
+            let use_long = n > 272_000;
+            let usage = Usage {
+                input: n - 1,
+                cache_read: 1,
+                output: 1,
+                ..Default::default()
+            };
+            let price = PriceSheet::bundled().estimate(id, &usage).unwrap();
+            let in_cost = u128::from(n - 1) * input + read;
+            let expected = if use_long {
+                2 * in_cost + 3 * output / 2
+            } else {
+                in_cost + output
+            };
+            assert_eq!(price.total_trillionths(), expected, "{id} input {n}");
+        }
+    }
+}
+
+#[test]
 fn prices_keep_precision_and_refuse_unspecified_rates() {
     let sheet: PriceSheet = serde_json::from_str(
         r#"{"source":"contract","models":{"test":{"cache_read":1,"output":2000000}}}"#,
@@ -1003,10 +1071,83 @@ fn with_model_overrides_aliases_without_overwriting_dated_snapshots() {
         ("openai/gpt-4o", 11),
         ("gpt-4o", 11),
         ("gpt-4o-2099-01-01", 19),
+        ("gpt-4o-2099-01-02", 11),
     ] {
         assert_eq!(
             sheet.estimate(id, &usage).unwrap().total_trillionths(),
             expected
+        );
+        let counter = Counter::new(id, Options::default()).unwrap();
+        assert_eq!(
+            counter
+                .estimate_cost(&usage, Some(&sheet))
+                .unwrap()
+                .total_trillionths(),
+            expected
+        );
+    }
+}
+
+#[test]
+fn counter_prices_respect_the_requested_id_after_sorting_and_cloning() {
+    use tocolo::{CompareOptions, CurrencyPricing, compare_text};
+    let sheet = PriceSheet::from_json(
+        r#"{"source":"contract","models":{
+        "gpt-4o":{"input":11},
+        "openrouter/openai/gpt-4o":{"input":17},
+        "gpt-4o-2099-01-01":{"input":19}
+    }}"#,
+    )
+    .unwrap();
+    let local = CurrencyPricing::Local {
+        currency: "KRW".into(),
+        prices: sheet.clone(),
+    };
+    let usage = Usage {
+        input: 1,
+        ..Default::default()
+    };
+    let ids = ["gpt-4o-2099-01-01", "openrouter/openai/gpt-4o", "gpt-4o"];
+    let counters = ids.map(|id| Counter::new(id, Options::default()).unwrap());
+    for (id, counter) in ids.into_iter().zip(&counters) {
+        let cloned = counter.clone();
+        assert_eq!(cloned.model().id, "gpt-4o");
+        assert_eq!(
+            cloned.estimate_cost(&usage, Some(&sheet)).unwrap(),
+            sheet.estimate(id, &usage).unwrap()
+        );
+        assert_eq!(
+            cloned.currency_cost(&usage, &local).unwrap(),
+            local.estimate(id, &usage).unwrap()
+        );
+        assert_eq!(
+            cloned.estimate_cost(&usage, None).unwrap(),
+            PriceSheet::bundled().estimate(id, &usage).unwrap()
+        );
+    }
+    let rows = compare_text(
+        &counters,
+        "Hello",
+        CompareOptions {
+            price_sheet: Some(&sheet),
+            sort_by_cost: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(rows.len(), 3);
+    for (row, (requested, cost)) in
+        rows.iter()
+            .zip([(None, "11"), (Some(ids[1]), "17"), (Some(ids[0]), "19")])
+    {
+        assert_eq!(row.model, "gpt-4o");
+        assert_eq!(row.requested_model.as_deref(), requested);
+        assert_eq!(row.cost_trillionths_usd.as_deref(), Some(cost));
+        let json = serde_json::to_value(row).unwrap();
+        assert_eq!(json.get("requested_model").is_some(), requested.is_some());
+        assert_eq!(
+            &serde_json::from_value::<tocolo::ModelComparison>(json).unwrap(),
+            row
         );
     }
 }
@@ -1323,4 +1464,68 @@ fn muse_rates_stay_separate_from_free_and_earlier_routes() {
             .estimate("meta/muse-ember-1.1:free", &Usage::default())
             .is_err()
     );
+}
+
+#[test]
+fn muse_direct_and_gateway_keep_distinct_ids_and_overrides() {
+    let sheet = PriceSheet::bundled();
+    for (direct, route) in [
+        ("muse-wonder-1.0", "meta/muse-wonder"),
+        ("muse-ember-1.0", "meta/muse-ember"),
+        ("muse-ember-1.1", "meta/muse-ember-1.1"),
+        ("muse-spark-1.1", "meta/muse-spark-1.1"),
+        ("muse-spark-1.2", "meta/muse-spark-1.2"),
+        (
+            "muse-spark-1.2-contributor",
+            "meta/muse-spark-1.2-contributor",
+        ),
+        ("muse-spark-1.3", "meta/muse-spark-1.3"),
+        (
+            "muse-spark-1.3-contributor",
+            "meta/muse-spark-1.3-contributor",
+        ),
+    ] {
+        let native = tocolo::model(direct).unwrap();
+        assert_eq!(native.id, direct);
+        assert!(!native.single_user);
+        assert_eq!(native.limits.unwrap().context_window, Some(1_048_576));
+        let gateway = format!("openrouter/{route}");
+        assert_eq!(tocolo::model(&gateway).unwrap().id, route);
+        let mut changed = sheet.models[direct].clone();
+        changed.input = Some(42);
+        let custom = sheet.clone().with_model(direct, changed);
+        let unit = Usage {
+            input: 1,
+            ..Default::default()
+        };
+        assert_eq!(
+            custom.estimate(direct, &unit).unwrap().total_trillionths(),
+            42
+        );
+        assert_eq!(
+            custom
+                .estimate(&gateway, &unit)
+                .unwrap()
+                .total_trillionths(),
+            u128::from(sheet.models[route].input.unwrap())
+        );
+    }
+}
+
+#[test]
+fn muse_ember_direct_tier_counts_cached_tokens_and_reprices_the_whole_request() {
+    let sheet = PriceSheet::bundled();
+    for (cached, multiplier) in [(1, 1_u128), (2, 3)] {
+        let usage = Usage {
+            input: 199_999,
+            cache_read: cached,
+            output: 1,
+            ..Default::default()
+        };
+        let cost = sheet.estimate("muse-ember-1.0", &usage).unwrap();
+        assert_eq!(
+            cost.total_trillionths(),
+            (199_999 * 100_000 + u128::from(cached) * 4_000 + 500_000) * multiplier
+        );
+    }
 }

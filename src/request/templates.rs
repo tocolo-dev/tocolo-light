@@ -6,6 +6,21 @@ use crate::{Count, Counter, Engine, Error, Quality, artifact};
 use serde::{Deserialize, Serialize};
 
 const KANANA_OMNI: &str = "kakaocorp/kanana-2-o-1.3b";
+const AION: &str = "microsoft/Aion-1.0-Instruct-2.3B";
+// The template rejects these even inside a larger string. They are
+// nevertheless valid input to the raw checkpoint tokenizer.
+const AION_CONTROLS: [&str; 10] = [
+    "<|system|>",
+    "<|user|>",
+    "<|assistant|>",
+    "<|end|>",
+    "<|endofprompt|>",
+    "<|tool|>",
+    "<|/tool|>",
+    "<|tool_call|>",
+    "<|/tool_call|>",
+    "<|tool_response|>",
+];
 
 // Kakao's processor consumes these placeholders before tokenization.
 // Raw text APIs still accept their literal spellings.
@@ -43,6 +58,8 @@ pub enum TemplateStyle {
     MistralTekken,
     /// Qwen ChatML (`<|im_start|>...<|im_end|>`) template.
     Qwen,
+    /// Qwen4 checkpoint protocol, default high effort with one ordinary-text user segment.
+    Qwen4,
     /// SK Telecom A.X-4.0 default user turn.
     Ax4,
     /// SK Telecom A.X-K1 and A.X-K2 default user turn with thinking disabled.
@@ -61,16 +78,10 @@ pub enum TemplateStyle {
     Gemma4,
     /// LiquidAI LFM3 / LFM2.5 ChatML + `<think>` template.
     LfmChat,
-    /// One ChatML user message with literal whitespace and checkpoint-specific framing.
-    ChatMl,
+    /// One text segment with checkpoint-specific boundaries and whitespace handling.
+    Delimited,
     /// Kanana 2 single-user template with trimmed content.
     Kanana,
-    /// K-EXAONE 2.0 single-user template.
-    Exaone,
-    /// Shieldstral Hugging Face template for one text input.
-    Shieldstral,
-    /// Nemotron Bolt single-user template with Gemma-style delimiters.
-    NemotronBolt,
 }
 
 #[derive(Debug, Clone, Copy, Deserialize)]
@@ -89,6 +100,16 @@ pub struct UserTemplate {
     pub fixed_tokens: u64,
     /// Digest of the checkpoint template or public framing measurements.
     pub sha256: String,
+    /// Text immediately surrounding the input in a delimited prompt. Encode
+    /// these strings with the body so that whitespace and merges are preserved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delimiters: Option<[String; 2]>,
+    /// Apply the template's Python-style strip to the delimited input.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub trim: bool,
+    /// The checkpoint only accepts strings or renders a list of parts differently.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub scalar_only: bool,
 }
 
 fn plain_text_only(parts: &[crate::request::ContentPart]) -> Option<String> {
@@ -216,24 +237,40 @@ pub(super) fn count_open_weight_canonical(
             need_text_split,
         ));
     }
+    // A hosted route can share the Qwen4 ranks and use a different frame.
+    let ranked_scalar = template.style == TemplateStyle::Qwen4
+        && counter.model().id == repo
+        && matches!(counter.engine.as_ref(), Engine::Ranked(_));
     match template.style {
         // Only a single text input is eligible for an exact template count.
-        TemplateStyle::ChatMl
+        TemplateStyle::Delimited
         | TemplateStyle::Kanana
-        | TemplateStyle::Exaone
-        | TemplateStyle::Shieldstral
-        | TemplateStyle::NemotronBolt
-            if counter.has_hf_engine()
-                && matches!(request.messages.as_slice(), [msg] if msg.content.len() == 1) =>
+        | TemplateStyle::Ax4
+        | TemplateStyle::AxK
+        | TemplateStyle::Qwen4
+            if counter.has_hf_engine() || ranked_scalar =>
         {
-            let mut count = try_single_user_plain(counter, request, need_text_split)?;
-            // The pinned Granite template stringifies lists. MiniCPM treats them as
-            // empty. A server may instead unwrap the text before calling Jinja.
+            let [ContentPart::Text { text }] = single_user_parts(request)? else {
+                return None;
+            };
+            let mut count = crate::request::single_user_request_count(
+                counter,
+                text,
+                need_text_split && !ranked_scalar,
+            );
+            // Qwen4 leaves user text untouched. Recover its contribution
+            // without running the same ranked BPE a second time.
+            if ranked_scalar
+                && need_text_split
+                && let Ok(result) = &mut count
+            {
+                result.breakdown.text = result.total - template.fixed_tokens;
+                result.breakdown.framing = template.fixed_tokens;
+            }
+            // Some templates stringify lists, reject them or render an empty
+            // body. A server may instead unwrap the text before calling Jinja.
             if matches!(system_form, SystemForm::Parts)
-                && matches!(
-                    repo,
-                    "ibm-granite/granite-4.2-3b" | "openbmb/MiniCPM5-15B-A2.5B"
-                )
+                && template.scalar_only
                 && let Ok(result) = &mut count
             {
                 result.quality = Quality::Estimate;
@@ -242,9 +279,6 @@ pub(super) fn count_open_weight_canonical(
                     .push("chat_template_content_shape_unverified".into());
             }
             Some(count)
-        }
-        TemplateStyle::Ax4 | TemplateStyle::AxK if counter.has_hf_engine() => {
-            try_single_user_plain(counter, request, need_text_split)
         }
         TemplateStyle::Ergo => Some(count_ergo(counter, request, need_text_split)),
         TemplateStyle::Qwen => Some(count_chatml_family(
@@ -374,6 +408,78 @@ fn try_single_user_plain(
         &text,
         need_text_split,
     ))
+}
+
+fn template_whitespace(c: char) -> bool {
+    // Match Python str.strip(), which Jinja also applies to U+001C..U+001F.
+    c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c)
+}
+
+fn delimited_user_segment(profile: &UserTemplate, repo: &str, text: &str) -> Result<String, Error> {
+    // The pinned PixtralProcessor expands [IMG] only with a matching image.
+    // Its text tokenizer still accepts the marker in isolation.
+    if repo == "mistralai/Devstral-Small-2-24B-Instruct-2512" && text.contains("[IMG]") {
+        return Err(Error::Invalid(
+            "Devstral requires an image content block for [IMG]".into(),
+        ));
+    }
+    // AudioFlamingo3Processor and MusicFlamingoProcessor require a
+    // corresponding clip for every <sound> in a rendered prompt.
+    if matches!(
+        repo,
+        "nvidia/audio-flamingo-3-hf" | "nvidia/audio-flamingo-next-hf"
+    ) && text.contains("<sound>")
+    {
+        return Err(Error::Invalid(
+            "Audio Flamingo reserves <sound> for audio inputs".into(),
+        ));
+    }
+    if repo == AION && AION_CONTROLS.iter().any(|marker| text.contains(marker)) {
+        return Err(Error::Invalid(
+            "Aion reserves control tokens in user content".into(),
+        ));
+    }
+    let [left, right] = profile
+        .delimiters
+        .as_ref()
+        .ok_or_else(|| Error::Artifact(format!("missing prompt delimiters for {repo}")))?;
+    // Nemotron treats thinking directives anywhere in user content as
+    // controls. Apply the pinned replacement order before trimming.
+    let cleaned;
+    let mut right = right.as_str();
+    let text = match repo {
+        "nvidia/NVIDIA-Nemotron-Nano-9B-v2"
+            if text.contains("/think") || text.contains("/no_think") =>
+        {
+            // /think takes priority, even inside a literal </think>.
+            if !text.contains("/think") {
+                right = "\n<SPECIAL_11>Assistant\n<think></think>";
+            }
+            cleaned = text.replace("/think", "").replace("/no_think", "");
+            &cleaned
+        }
+        "nvidia/Nemotron-3-Nano-Omni-30B-A3B-Reasoning-BF16"
+            if text.contains("/think")
+                || text.contains("/no_think")
+                || text.contains("<_end_think>") =>
+        {
+            // Omni protects closing tags. Its two generation suffixes
+            // have equal token counts under this pinned tokenizer.
+            cleaned = text
+                .replace("</think>", "<_end_think>")
+                .replace("/think", "")
+                .replace("/no_think", "")
+                .replace("<_end_think>", "</think>");
+            &cleaned
+        }
+        _ => text,
+    };
+    let text = if profile.trim {
+        text.trim_matches(template_whitespace)
+    } else {
+        text
+    };
+    Ok(format!("{left}{text}{right}"))
 }
 
 fn chatml_user_segment(text: &str) -> Result<String, Error> {
@@ -1014,7 +1120,6 @@ pub(super) fn gemma_content(
     breakdown: &mut CountBreakdown,
     warnings: &mut Vec<String>,
 ) -> Result<String, Error> {
-    let trim = |c: char| c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c);
     let system_list = matches!(role, Role::System | Role::Developer)
         && match system_form {
             SystemForm::Canonical => parts.len() > 1,
@@ -1038,11 +1143,11 @@ pub(super) fn gemma_content(
                         .map_or(segment, |(prefix, _)| prefix),
                 );
             }
-            out.push_str(visible.trim_matches(trim));
+            out.push_str(visible.trim_matches(template_whitespace));
         } else if role == Role::Tool {
             out.push_str(text);
         } else {
-            out.push_str(text.trim_matches(trim));
+            out.push_str(text.trim_matches(template_whitespace));
             if system_list {
                 out.push(' ');
             }
@@ -1325,7 +1430,6 @@ impl Counter {
             .ok_or_else(|| {
                 Error::Unsupported(format!("single-user template for {}", self.model.id))
             })?;
-        let trim = |c: char| c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c);
         let (content, prefix) = match (self.engine.as_ref(), profile.style) {
             (Engine::Kimi(bpe), TemplateStyle::KimiK2) => (
                 crate::backends::ranked::kimi_k2_message_content(bpe, text) as u64,
@@ -1335,6 +1439,11 @@ impl Counter {
                 crate::backends::ranked::kimi_count(bpe, text) as u64,
                 "single_user:kimi_k3_default_max",
             ),
+            (Engine::Ranked(_), TemplateStyle::Qwen4) if self.model.id == repo => {
+                // The protocol encodes user data separately, even when it
+                // starts with a newline or spells a literal control token.
+                (self.text_tokens(text)?, "single_user:qwen4_default_high")
+            }
             (Engine::Ranked(_), TemplateStyle::MistralTekken) => {
                 (self.text_tokens(text)?, "single_user:mistral_common")
             }
@@ -1387,24 +1496,27 @@ impl Counter {
                 (self.text_tokens(&segment)?, "single_user")
             }
             (_, TemplateStyle::NemotronContentSafety) if self.has_hf_engine() => {
-                let text = text.trim_matches(trim);
+                let text = text.trim_matches(template_whitespace);
                 let segment = format!("\nuser: {text}\n<END CONVERSATION>\n");
                 (self.text_tokens(&segment)?, "single_user")
             }
-            (_, TemplateStyle::Exaone) if self.has_hf_engine() => {
-                let segment = format!("<|user|>\n{text}<|endofturn|>");
-                (self.text_tokens(&segment)?, "single_user")
+            (_, TemplateStyle::Delimited) if self.has_hf_engine() => {
+                let segment = delimited_user_segment(profile, repo, text)?;
+                // The HF template and mistral-common can differ by an entire
+                // system message (Devstral) and by how they treat literal markers.
+                let method = if repo.starts_with("mistralai/") {
+                    "single_user:huggingface"
+                } else {
+                    "single_user"
+                };
+                (self.text_tokens(&segment)?, method)
             }
-            (_, TemplateStyle::Shieldstral) if self.has_hf_engine() => {
-                let segment = format!("[INST]{text}[/INST]");
-                (self.text_tokens(&segment)?, "single_user")
-            }
-            (_, TemplateStyle::Gemma4 | TemplateStyle::NemotronBolt) if self.has_hf_engine() => {
-                let text = text.trim_matches(trim);
+            (_, TemplateStyle::Gemma4) if self.has_hf_engine() => {
+                let text = text.trim_matches(template_whitespace);
                 let segment = format!("<|turn>user\n{text}<turn|>");
                 (self.text_tokens(&segment)?, "single_user")
             }
-            (_, TemplateStyle::LfmChat | TemplateStyle::ChatMl) if self.has_hf_engine() => {
+            (_, TemplateStyle::LfmChat) if self.has_hf_engine() => {
                 let segment = format!("<|im_start|>user\n{text}<|im_end|>");
                 (self.text_tokens(&segment)?, "single_user")
             }

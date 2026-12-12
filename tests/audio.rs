@@ -9,6 +9,41 @@ fn model(id: &str) -> Counter {
 }
 
 #[test]
+fn gemini_transcribe_uses_audio_duration_and_independent_token_limits() {
+    use tocolo::CountUnit;
+    for (id, seconds, max_in, max_out) in [
+        ("gemini-transcribe-1", 28_800, 1_048_576, 262_144),
+        ("gemini-transcribe-live-1", 600, 32_768, 8_192),
+    ] {
+        let c = model(id);
+        for rate in [8_000, 16_000] {
+            let end = seconds * u64::from(rate);
+            let ten = c.audio(10 * u64::from(rate), rate, Input).unwrap();
+            assert_eq!(
+                (ten.tokens, ten.unit, ten.quality),
+                (250, CountUnit::AudioTokens, Quality::Estimate)
+            );
+            assert_eq!(c.audio(1, rate, Input).unwrap().tokens, 1);
+            assert_eq!(c.audio(end, rate, Input).unwrap().tokens, 25 * seconds);
+            assert!(matches!(
+                c.audio(end + 1, rate, Input),
+                Err(Error::Invalid(_))
+            ));
+            assert!(matches!(
+                c.audio(1, rate, Output),
+                Err(Error::Unsupported(_))
+            ));
+        }
+        // Google documents separate token caps, with no combined window.
+        let limits = c.check_context(max_in, max_out).unwrap();
+        assert_eq!((limits.input_overflow, limits.output_overflow), (0, 0));
+        assert_eq!(limits.fits, None);
+        assert_eq!(c.check_context(max_in + 1, 0).unwrap().fits, Some(false));
+        assert_eq!(c.check_context(1, max_out + 1).unwrap().fits, Some(false));
+    }
+}
+
+#[test]
 fn realtime_counts_one_contiguous_clip_by_direction() {
     for (id, rate) in [
         ("gpt-audio-mini", 20),
@@ -326,6 +361,15 @@ fn nemotron_transcribe_matches_audio_placeholders_in_complete_requests() {
     ))
     .unwrap();
     let counter = model(report["model"].as_str().unwrap());
+    let one_hour = 3_600 * 16_000;
+    assert_eq!(
+        counter.audio(one_hour, 16_000, Input).unwrap().tokens,
+        45_000
+    );
+    assert!(matches!(
+        counter.audio(one_hour + 1, 16_000, Input),
+        Err(Error::Invalid(_))
+    ));
     for (samples, positions) in report["samples_16000hz_to_audio_placeholders"]
         .as_object()
         .unwrap()
@@ -675,6 +719,100 @@ fn canary_context_positions_and_step_gen_temporal_frames() {
         ] {
             let count = step.audio(samples, rate, direction).unwrap();
             assert_eq!((count.tokens, count.quality), (expected, Quality::Estimate));
+        }
+    }
+}
+
+#[test]
+fn canary_and_nemotron_asr_distinguish_symmetric_and_causal_padding() {
+    use tocolo::CountUnit;
+    // Whole-clip attention masks and encoder lengths in Transformers 5.23.0.
+    for (id, counts) in [
+        ("nvidia/canary-1b-v2", [1, 1, 1, 2, 2, 2, 13, 375]),
+        (
+            "nvidia/nemotron-speech-streaming-en-0.6b",
+            [2, 2, 2, 2, 2, 3, 14, 376],
+        ),
+        (
+            "nvidia/nemotron-3.5-asr-streaming-0.6b",
+            [2, 2, 2, 2, 2, 3, 14, 376],
+        ),
+    ] {
+        let c = model(id);
+        for (frames, expected) in [320, 1280, 1439, 1440, 1599, 1600, 16_000, 480_000]
+            .into_iter()
+            .zip(counts)
+        {
+            let count = c.audio(frames, 16_000, Input).unwrap();
+            assert_eq!(
+                (count.tokens, count.unit, count.quality),
+                (expected, CountUnit::EncoderPositions, Quality::Formula),
+                "{id}, {frames} samples"
+            );
+        }
+        assert!(matches!(
+            c.audio(16_000, 8000, Input),
+            Err(Error::Invalid(_))
+        ));
+        assert!(matches!(
+            c.audio(16_000, 16_000, Output),
+            Err(Error::Unsupported(_))
+        ));
+    }
+    // Canary normalizes each feature with a sample variance.
+    assert!(matches!(
+        model("nvidia/canary-1b-v2").audio(319, 16_000, Input),
+        Err(Error::Invalid(_))
+    ));
+}
+
+#[test]
+fn vibevoice_and_audio_flamingo_count_the_complete_acoustic_span() {
+    use tocolo::CountUnit;
+    let c = model("microsoft/VibeVoice-ASR-HF");
+    for (samples, expected) in [
+        (1, 3),
+        (3200, 3),
+        (3201, 4),
+        (24_000, 10),
+        (86_400_000, 27_002),
+    ] {
+        let count = c.audio(samples, 24_000, Input).unwrap();
+        assert_eq!(
+            (count.tokens, count.unit, count.quality),
+            (expected, CountUnit::Placeholders, Quality::Formula)
+        );
+    }
+    for n in [0, 86_400_001] {
+        assert!(matches!(c.audio(n, 24_000, Input), Err(Error::Invalid(_))));
+    }
+    let estimate = c.audio_resampled(16_000, 16_000, Input, true).unwrap();
+    assert_eq!((estimate.tokens, estimate.quality), (10, Quality::Estimate));
+
+    for (id, markers, max_seconds) in [
+        ("nvidia/audio-flamingo-3-hf", 0, 600),
+        ("nvidia/audio-flamingo-next-hf", 2, 1800),
+    ] {
+        let c = model(id);
+        for (samples, positions) in [
+            (320, 0),
+            (321, 1),
+            (16_000, 25),
+            (480_001, 750),
+            (480_321, 751),
+            (max_seconds * 16_000, max_seconds * 25),
+            (u64::MAX, max_seconds * 25),
+        ] {
+            let count = c.audio(samples, 16_000, Input).unwrap();
+            assert_eq!(
+                (count.tokens, count.unit, count.quality),
+                (
+                    positions + markers,
+                    CountUnit::Placeholders,
+                    Quality::Formula
+                ),
+                "{id}, {samples} samples"
+            );
         }
     }
 }

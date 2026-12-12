@@ -4,30 +4,32 @@ import argparse
 import json
 from pathlib import Path
 
-from tocolo import Counter, model_info
-
 
 def records(path):
-    for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
-        if not line.strip():
-            continue
-        row = json.loads(line)
-        if not isinstance(row, dict) or "text" not in row or "tokens" not in row:
-            raise ValueError(
-                f"{path}:{lineno}: expected JSON object with 'text' and 'tokens' keys"
-            )
-        if (
-            not isinstance(row["text"], str)
-            or type(row["tokens"]) is not int
-            or row["tokens"] < 0
-        ):
-            raise ValueError(
-                f"{path}:{lineno}: expected string 'text' and nonnegative integer 'tokens'"
-            )
-        yield row
+    # str.splitlines() would split valid JSON strings at U+0085, U+2028 and U+2029.
+    with path.open(encoding="utf-8") as stream:
+        for lineno, line in enumerate(stream, start=1):
+            if not line.strip():
+                continue
+            try:
+                row = json.loads(line)
+            except json.JSONDecodeError as exc:
+                raise ValueError(f"{path}:{lineno}: {exc.msg}") from exc
+            if (
+                not isinstance(row, dict)
+                or not isinstance(row.get("text"), str)
+                or type(row.get("tokens")) is not int
+                or not 0 <= row["tokens"] < 1 << 64
+            ):
+                raise ValueError(
+                    f"{path}:{lineno}: expected string 'text' and unsigned 64-bit 'tokens'"
+                )
+            yield row
 
 
 def fit(counter, model, train, holdout, *, user_message=False):
+    from tocolo import model_info
+
     count_tokens = counter.user_message if user_message else counter.text
     canonical = model_info(model)["id"]
     profile = {
@@ -46,6 +48,8 @@ def fit(counter, model, train, holdout, *, user_message=False):
         profile["proxy_tokens"] += count["tokens"]
     if min(profile["observed_tokens"], profile["proxy_tokens"]) <= 0:
         raise ValueError("Training requires positive token totals")
+    if max(profile["observed_tokens"], profile["proxy_tokens"]) >= 1 << 64:
+        raise ValueError("Training token totals must fit in unsigned 64 bits")
     absolute_error = calibrated_error = total = samples = 0
     for row in records(holdout):
         if row["text"] in training_texts:
@@ -78,6 +82,8 @@ if __name__ == "__main__":
         help="Use complete single-user request totals",
     )
     args = p.parse_args()
+    from tocolo import Counter
+
     with Counter(args.model, cache=args.cache) as c:
         print(
             json.dumps(

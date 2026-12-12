@@ -2,6 +2,34 @@
 
 Updated December 12, 2026 against the [model inventory](../models.md), [Artificial Analysis releases](https://artificialanalysis.ai/models/releases) and [models.dev](https://models.dev/). This is a dated check of particular models. A local tokenizer can match a published checkpoint while a provider adds prompts, special tokens or preprocessing.
 
+## Recent text models
+
+**45 of 51** scored [Artificial Analysis](https://artificialanalysis.ai/leaderboards/models) releases dated September 12 through December 12, 2026 had a local counter. These are the 51 recent releases among the 78 with a visible score in the December 12 capture. We used the release date listed by the benchmark, kept distinct sizes and versions, and counted a release once across providers and reasoning settings. This is a sample of text models. Embeddings and speech need separate comparisons.
+
+| Selection within the period | Local counter | Exact raw text with files installed | Also available for an OpenRouter check |
+| --- | ---: | ---: | ---: |
+| First 10 | 10/10 | 0 | 10 |
+| First 25, including ties at the cutoff | 25/27 | 6 | 25 |
+| Outside Anthropic, Google and OpenAI | 33/39 | 19 | 28 |
+| All scored releases | 45/51 | 19 | 40 |
+
+The 45 include at least one model from 26 of 30 creators. [Exact raw text](../coverage.md) describes the tokenizer input. A hosted service may add instructions or render a different prompt. Of the 40 eligible for [gateway verification](../live-verification.md), seven had exact local request counts on both smoke inputs. No new hosted usage was measured in this comparison.
+
+For five supported releases the snapshot had no matching gateway route. Use the publisher's checkpoint for [Agnes 2.5 Pro Theta](https://huggingface.co/Agnes-AI/Agnes-2.5-Pro-Theta/tree/6c06a374dd7f0b0ce254544aebadcf0a4f992b7c), Nanbeige 4.3 (3B and 33B), MiniCPM5 or [LFM3-VL-2B](https://huggingface.co/LiquidAI/LFM3-VL-2B/tree/2c4698d322e04fd09df81e41d9a21dbe88b438ea). The [hosted Agnes ID](https://www.agnes-ai.com/en/docs/pricing) is an estimate.
+
+| Release without a counter | Evidence needed |
+| --- | --- |
+| [Muse Wonder Full](https://dev.meta.ai/docs/muse-wonder) | Meta offers Full only in Muse Code. Maximum reasoning effort on `muse-wonder-1.0` still selects ordinary Wonder. |
+| [Beam 2.0 pre-RL](https://artificialanalysis.ai/models/reflection-beam-2-0-pre-rl-checkpoint) | Obtain evidence specific to this checkpoint. Beam 1.0 and the [Beam 2 base model](https://reflection.ai/blog/pretraining-beam2) are separate releases. |
+| [Nex N3-Flash-Preview](https://artificialanalysis.ai/models/nex-n3-flash-preview) | Verify the preview variant. The [266B base checkpoint](https://huggingface.co/nex-agi/Nex-N3-266B-Base/tree/483262ce54287000e00556569d61ef7f62586b74) has its own counter. |
+| [JoyAI-VL-Preview](https://artificialanalysis.ai/models/joyai-vl) | The [open 8B interaction model](https://huggingface.co/jdopensource/JoyAI-VL-Interaction-Preview) cannot establish the 284B model's counts. |
+| [Quasar 1.2 358B](https://docs.compactif.ai/models/quasar_1_2_358b) | Compare attributable input counts from `quasar-1-2-358b` before choosing a tokenizer. Its GLM ancestry alone leaves the tokenizer and framing uncertain. |
+| [JT-4.1 Flash 236B A21B](https://artificialanalysis.ai/models/jt-4-1-flash-236b-a21b) | Find a verified API identity or the publisher's tokenizer for this size. |
+
+The leaderboard also listed releases without a score. For example, [MAI Code 2.1](https://artificialanalysis.ai/models/mai-code-2-1) appears on [WebDev Arena](https://arena.ai/leaderboard/code/webdev). A coding product can insert context and tools before the model sees the user's text. Keep these releases visible in a separate review until there is an identifiable input contract.
+
+Other recent additions outside this scored set include [Ripple 65B Preview](https://huggingface.co/ricursiveAI/Ripple-65B-Preview/tree/d58dbcf43344e27494a40cec6727e180450f4a6b), [LingSante 3.1 Air VL](https://huggingface.co/inclusionAI/LingSante-3.1-air-VL/tree/1f398c937d6069994a156689636832c47d8c09be), and [Smaug-Nemotron 3.5](microsoft-and-nvidia.md#when-dimensions-matter). Ripple and LingSante support raw text and the default single-user string. For Ripple the [checkpoint](https://huggingface.co/ricursiveAI/Ripple-65B-Preview) advertises 1,048,576 tokens. A specific gateway can expose less.
+
 ## December release check
 
 The 13 December entries visible on Artificial Analysis at review time fall into three groups. Each model counts once regardless of effort setting, provider or gateway spelling.
@@ -15,6 +43,8 @@ The 13 December entries visible on Artificial Analysis at review time fall into 
 Exact entries refer to `Amazon-FMR/Ergo`, `Qwen/Qwen4-35B-A3B` and the pinned IDs below. Release month on a leaderboard can differ from a catalog date. Keep `meta/muse-ember-1.1` separate from `meta/muse-ember`. Seek a versioned tokenizer or attributable counts for each missing model before selecting a backend.
 
 ### Evidence for estimates
+
+- **GPT-6 Healthcare.** The [December 11 announcement](https://developers.openai.com/api/docs/changelog) covers the Luna, Terra and Astra 6.3 configurations for eligible Responses API users. Tocolo estimates visible text with the corresponding base encoding. It cannot see service instructions or retrieved results. For these three IDs, limits and media counts remain unknown. [Standard pricing](https://developers.openai.com/api/docs/pricing#healthcare-model-configurations) uses the 30-minute cache write rate and switches tiers above 272,000 total input tokens. Check the promotional rates before using them beyond December 31, 2026.
 
 - **GPT-6.3 Astra.** [OpenAI's model page](https://developers.openai.com/api/docs/models/gpt-6.3-astra) specifies a 1,050,000-token window and 128,000-token output cap. The [tiktoken registry reviewed](https://github.com/openai/tiktoken/blob/212b893ba940cba53476851103d2e5c1d0020c6e/tiktoken/model.py) has no GPT-6.3 mapping. In an [OpenRouter Responses archive](https://github.com/Ikaleio/lm-detector-collections/releases/tag/gpt-6.3-astra-openrouter-openai-low-20261212), ordinary `o200k_base` plus six tokens matched 24 single-user requests and six held-out requests at low reasoning effort. With instructions and a user message the raw sum required ten extra tokens on all 12 samples. The generic multi-field estimate was one high.
 - **Muse Ember 1.1.** In an [OpenRouter Chat archive](https://github.com/Ikaleio/lm-detector-collections/releases/tag/muse-ember-1.1-openrouter-meta-low-20261209) from Meta at low effort, the Maverick tokenizer plus eight matched the 24 single-user requests and six held-out requests. The 12 system-and-user requests needed twelve extra tokens. The generic Chat estimate was one low. A second vocabulary tied on these samples. The installed reference and measured offsets remain estimates.
@@ -42,7 +72,7 @@ The six generation and sixteen embedding additions below count the literal strin
 
 ### Embedding input budgets
 
-The raw limit applies to **one sequence including any caller-supplied task instructions**. It reserves the automatic single-sequence special tokens reported by the pinned tokenizer. Include instructions such as `query: ` and `passage: ` when you count the text. Reserve any extra application template separately. Only OpenEmbed among the profiles below has a verified image rule.
+The raw limit applies to **one sequence including any caller-supplied task instructions**. It reserves the automatic single-sequence special tokens reported by the pinned tokenizer. Include instructions such as `query: ` and `passage: ` when you count the text. Reserve any extra application template separately. OpenEmbed and [Jina v4](../multimodal.md#jina-embeddings-v4) also have verified image rules.
 
 | Pinned checkpoints | Window | Maximum raw tokens | Basis |
 | --- | ---: | ---: | --- |
@@ -107,13 +137,21 @@ All 4,731 raw counts (19 × 249 [verification strings](../../scripts/verificatio
 | [Jina Embeddings v5 Text Small](https://huggingface.co/jinaai/jina-embeddings-v5-text-small/blob/dd76d535f5447ca3897a9c893fb1e612ead98192/README.md) | Count the [default prefix](https://huggingface.co/jinaai/jina-embeddings-v5-text-small/blob/dd76d535f5447ca3897a9c893fb1e612ead98192/config_sentence_transformers.json) and text together within 32,768 tokens. Use `Document: ` by default or `Query: ` for retrieval queries, including the trailing space. Check the upstream CC BY-NC 4.0 terms before use. |
 | [MS MARCO MiniLM v2](https://huggingface.co/cross-encoder/ms-marco-MiniLM-L6-v2/blob/233902d25c440f23af6f7d6e94d2946bac0bee0a/config.json) with 2, 4, 6 or 12 layers | For the default BERT pair, count query and document separately and add three positions for `[CLS] query [SEP] document [SEP]`. The combined limit is 512. A single raw count omits pair framing. |
 
+## Checkpoint and deployment differences
+
+- Qwen3.8 [2.4T](https://huggingface.co/Qwen/Qwen3.8-2.4T-A95B/blob/4f885e51d6bbfee5866446d56d3f96f336c39723/README.md) and [27B](https://huggingface.co/Qwen/Qwen3.8-27B/blob/37561816e66b5b9153b1b64c10968c18c1e6f4a0/README.md) default to 262,144 positions. Longer contexts require a deployment change. The hosted `qwen3.8-max` and `qwen3.8-flash` IDs keep their million-token limits.
+- [KT Mi:dm K 3.0 Pro](kt-midm.md) uses a candidate selected from public prompt lengths. A match on those prompts leaves multiple tokenizers possible. Use the 2.0 checkpoint IDs only when running 2.0.
+- [Snowflake Arctic Embed L v2.0](https://huggingface.co/Snowflake/snowflake-arctic-embed-l-v2.0/tree/ac6544c8a46e00af67e330e85a9028c66b8cfd9a) illustrates why a saved file can disagree with a running application. Transformers 5.23 added a whitespace split, changing 1,025 of 3,112 counts, including 29 of 128 Korean examples. For `은 ` with a trailing space the count fell from three to two. [Exporting the configured backend](korean-tokenizers.md#match-the-tokenizer-your-application-uses) reproduced all 3,112.
+- [Granite Embedding 97M Multilingual R2](https://huggingface.co/ibm-granite/granite-embedding-97m-multilingual-r2/tree/d0638e6c9b1f30388df3fd3187951b547c422883) can lack individual byte symbols. After looking up a whole piece, the fallback must follow the actual vocabulary. We checked every Unicode scalar against the pinned tokenizer. Reserve two positions for automatic markers in structured embedding inputs.
+- Check the applicable terms before provisioning files. The [SEA-LION v5 9B card and repository](https://huggingface.co/aisingapore/Qwen-SEA-LION-v5-9B/tree/f34956579aca5a4f6633ca662b77b97d5acfa7b1) give different license signals. The manifest leaves the license as `other`. No external tokenizer is bundled with these entries.
+
 ## Protect existing routes during refresh
 
 For new raw checkpoints, add the reviewed pins to [artifacts.json](../../data/artifacts.json) and matching entries to [featured_models.json](../../data/featured_models.json). Use the repository ID as the model ID for a standalone checkpoint. For a documented API model with a separate tokenizer repository, set `asset_only` on the pin and cite the repository revision in the featured entry. Provide reference counts for each new digest in [vectors.json](../../tests/fixtures/vectors.json). Run these commands from the checkout.
 
 ```sh
 python3 scripts/build_catalog.py --add-pinned
-python3 scripts/model_inventory.py
+python3 scripts/model_inventory.py --update-readmes
 python3 scripts/build_site_data.py
 ```
 

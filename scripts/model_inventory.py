@@ -1,14 +1,46 @@
 """Generate the human-readable model catalog from the runtime registry and mapping evidence."""
 
+import argparse
 import json
+import re
+from collections import Counter
 from itertools import groupby
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def update_readmes(totals):
+    """Refresh only the four numbers in each language's catalog paragraph."""
+    edits = {}
+    for path in [ROOT / "README.md", *sorted((ROOT / "docs/i18n").glob("README.*.md"))]:
+        lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
+        indexes = [i for i, line in enumerate(lines) if "/models.md)" in line]
+        if len(indexes) != 1 or len(re.findall("[0-9]+", lines[indexes[0]])) != 4:
+            raise ValueError(f"Review the catalog paragraph in {path}")
+        i = indexes[0]
+        values = iter(totals)
+        lines[i] = re.sub("[0-9]+", lambda _: str(next(values)), lines[i])
+        edits[path] = "".join(lines)
+    for path, text in edits.items():
+        path.write_text(text, encoding="utf-8")
+
+
 def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--update-readmes", action="store_true", help=update_readmes.__doc__)
+    args = parser.parse_args()
     models = json.loads((ROOT / "data/models.json").read_bytes())
+    backends = Counter(m["backend"] for m in models)
+    bundled = backends["cl100k_base"] + backends["o200k_base"]
+    installed = backends["artifact"]
+    if args.update_readmes:
+        update_readmes((len(models), bundled, installed, len(models) - bundled - installed))
+    artifacts = json.loads((ROOT / "data/artifacts.json").read_bytes())
+    files = len({pin["sha256"] for pin in artifacts.values()})
+    prices = json.loads((ROOT / "data/pricing.json").read_bytes())["models"]
+    priced = [prices[m["id"]] for m in models if m["id"] in prices]
+    tiered = sum(r.get("long_context_threshold") is not None or bool(r.get("tiers")) for r in priced)
     mappings = json.loads((ROOT / "data/text_mappings.json").read_bytes())
     cohort = set(json.loads((ROOT / "tests/fixtures/proxy_cohort.json").read_bytes()))
     hosted = json.loads((ROOT / "docs/evidence/hosted-probe-results.json").read_bytes())["models"]
@@ -50,18 +82,34 @@ def main() -> None:
     lines = [
         "# Model inventory",
         "",
-        (
-            f"The catalog contains {len(models)} canonical model IDs. Exact spelling takes precedence over case-insensitive lookup. See [how to resolve a model ID](application.md#resolve-a-model-id) for checkpoint names and gateway prefixes. The cohort column identifies the {len(cohort)} IDs "
-            "that used the generic estimator in 1.1.0. An external tokenizer must be installed to use its counts. "
-            "The two diagnostic columns show exact matches divided by comparisons on the same 50 strings. "
-            "One compares with a provider SDK or checkpoint, the other with archived hosted usage. A dash means the corresponding evidence is unavailable in this suite. "
-            "[Diagnostic measurements](studies/diagnostic-validation.md) · [Validation by model](studies/proxy-coverage.md) · [Artifact hashes, revisions and terms](../data/artifacts.json)"
-        ),
+        f"The [catalog](../data/models.json) lists {len(models)} model IDs, including named aliases. "
+        f"The [artifact manifest](../data/artifacts.json) has {len(artifacts)} pins with {files} distinct SHA-256 digests. "
+        "[Resolve a model ID](application.md#resolve-a-model-id) · [How to interpret counts](coverage.md)",
         "",
-        (
-            "The [Korean checkpoint study](studies/korean-tokenizers.md) uses a separate 128-input corpus. "
-            "See [coverage gaps](studies/model-gaps.md) for candidate models and evidence still needed."
-        ),
+        "[By provider](#text) · [Audio](#audio) · [Embeddings](#embeddings) · "
+        "[Rerankers](#rerankers) · [Single-user prompts](#single-user-prompts)",
+        "",
+        "| Raw text method | IDs |",
+        "| --- | ---: |",
+        f"| Bundled exact encoding | {bundled} |",
+        f"| Exact with installed tokenizer | {installed} |",
+        f"| Claude reconstruction | {backends['claude']} |",
+        f"| SDK or checkpoint reference | {backends['reference']} |",
+        f"| Inferred tokenizer or configuration | {backends['inferred']} |",
+        f"| Measured o200k_base estimate | {backends['measured_o200k']} |",
+        f"| Generic estimate | {backends['proxy']} |",
+        "",
+        "| Additional capabilities (can overlap) | IDs |",
+        "| --- | ---: |",
+        f"| Image | {sum(m.get('vision') is not None for m in models)} |",
+        f"| Dedicated video rule | {sum(m.get('video') is not None for m in models)} |",
+        f"| Audio | {sum(m.get('audio') is not None for m in models)} |",
+        f"| PDF | {sum(m.get('pdf') is not None for m in models)} |",
+        f"| Embedding | {sum(m['task'] == 'embedding' for m in models)} |",
+        f"| Reranking | {sum(m['task'] == 'reranking' for m in models)} |",
+        f"| Single-user prompt | {sum(bool(m.get('single_user')) for m in models)} |",
+        f"| Bundled pricing | {len(priced)} |",
+        f"| Long-context pricing | {tiered} |",
         "",
     ]
     audio_labels = {
@@ -92,6 +140,12 @@ def main() -> None:
         "higgs_codec_frames": "Estimated output codec frames, 25/s with eight codebooks",
         "phonon_latents": "Estimated generated latent frames, 12.5/s",
         "kanana_omni": "Estimated 16 kHz audio placeholders including delimiters",
+        "phi4_multimodal": "One placeholder per eight complete 25 ms windows at a 10 ms hop, rounded up (16 kHz)",
+        "vibe_voice_asr": "Acoustic span at 24 kHz including both delimiters, duration text separate",
+        "audio_flamingo3": "Pooled audio placeholders at 16 kHz, capped at 10 min",
+        "audio_flamingo_next": "Pooled audio placeholders and two markers at 16 kHz, capped at 30 min",
+        "canary_v2": "Canary encoder positions at 16 kHz",
+        "nemotron_asr_streaming": "Whole-clip causal encoder positions at 16 kHz, without chunk overlap",
         "nemotron_omni": "Estimated centered Parakeet placeholders at 16 kHz",
         "mimo_audio_patches": "SGLang audio patch positions at 24 kHz",
         "muse_voice_transcribe": "One acoustic token per 80 ms at 24 kHz, partial final chunk estimated",
@@ -134,17 +188,41 @@ def main() -> None:
             f"| `{model['id']}` | {limits.get('context_window', '—')} | "
             f"{limits.get('max_input_tokens', '—')} | {columns} |"
         )
+    lines.extend([
+        "", "## Rerankers", "",
+        "Use [`rerank_pair`](application.md#reranking) for a text query and one candidate. "
+        "The window includes all instructions and special tokens. The client or service can impose a lower limit.", "",
+        "| Identifier | Context | Pair format |",
+        "| --- | ---: | --- |",
+    ])
+    reference = json.loads((ROOT / "tests/fixtures/rerank_pairs.json").read_bytes())
+    recipes = {name: g["recipe"] for g in reference["groups"] for name, _ in g["models"]}
+    for model in models:
+        if model["task"] == "reranking":
+            lines.append(
+                f"| `{model['id']}` | {model['limits']['context_window']:,} | `{recipes[model['id']]}` |"
+            )
     lines.extend(
         [
             "",
             "## Single-user prompts",
             "",
-            "These IDs support one text-only user message. Kimi identifiers cover both checkpoint templates and measured hosting configurations. [Kimi input counts](studies/kimi-processors.md) Twenty-five Mistral identifiers count the mistral-common default request or measured provider frame. [Mistral processor measurements](studies/mistral-processors.md) Eighteen Claude identifiers use the bundled Messages reconstruction, ten Gemma 4 profiles and two LiquidAI LFM3/LFM2.5 profiles match their pinned Jinja templates, seven Amazon Ergo identifiers cover Amazon's checkpoint and Bedrock routes, and twenty-four Qwen IDs cover Qwen 3/3.5/3.8 checkpoints and hosted aliases. Gemini 4 Argon, Carbon and Hydrogen estimate the measured Vertex request. Seven GPT routes estimate OpenAI Responses usage and MiniMax M4 estimates plain chat usage. Six further profiles estimate specific OpenRouter provider configurations. GLM-5.4 supports the Z.ai Coding Plan Responses route. [Cross-route replay](studies/route-framing.md) DeepSeek V4.1 Flash and GLM‑5.3 Flash have exact checkpoint profiles and four hosted aliases. The checkpoint entries use their default template and generation prompt. [Measurements and scope](studies/user-messages.md)",
+            "These IDs support one text-only user message. "
+            "Local checkpoints use the documented default generation prompt. Hosted IDs can use measured or reconstructed framing. "
+            "[Template comparisons](studies/user-messages.md) · [Korean checkpoints](studies/korean-tokenizers.md) · "
+            "[Microsoft and NVIDIA](studies/microsoft-and-nvidia.md)",
             "",
         ]
     )
     lines.extend(f"- `{m['id']}`" for m in models if m.get("single_user"))
-    lines.extend(["", "## Text", ""])
+    lines.extend([
+        "", "## Text", "",
+        f"The cohort column marks the {len(cohort)} IDs that used the generic estimator in 1.1.0. "
+        "Install the external tokenizer where listed. Diagnostic scores show matches divided by comparisons "
+        "against an SDK, checkpoint or archived hosted usage. A dash means no result for that comparison. "
+        "[Diagnostics](studies/diagnostic-validation.md) · [Validation by model](studies/proxy-coverage.md) · "
+        "[Korean checkpoint study](studies/korean-tokenizers.md)", "",
+    ])
     ordered = sorted(models, key=lambda m: (m["provider"].lower(), m["provider"], m["id"]))
     lines.extend(
         [

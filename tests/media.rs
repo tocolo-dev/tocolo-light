@@ -1,6 +1,88 @@
 use tocolo::{Counter, Options, Usage};
 
 #[test]
+fn nemotron_pages_separate_encoder_memory_from_the_shared_prefix() {
+    use tocolo::{CountUnit, Detail, Error, Message, Quality, Request, Role};
+    let legacy = Counter::new("nvidia/NVIDIA-Nemotron-Parse-2.0", Options::default()).unwrap();
+    let current = Counter::new("nvidia/Nemotron-3.5-Parse", Options::default()).unwrap();
+    let prompt = Request {
+        messages: vec![Message::text(Role::User, "read page")],
+        ..Default::default()
+    };
+    for (c, limit) in [(&legacy, 9_000), (&current, 16_384)] {
+        assert_eq!(c.model().limits.unwrap().context_window, Some(limit));
+        assert!(matches!(
+            c.count_request(&prompt),
+            Err(Error::Unsupported(_))
+        ));
+        for (w, h) in [(1, 2049), (1665, 1)] {
+            assert!(matches!(
+                c.image(w, h, Detail::Auto),
+                Err(Error::Invalid(_))
+            ));
+        }
+    }
+    for (w, h, expected) in [
+        (64, 16, 2),
+        (65, 17, 5),
+        (512, 512, 257),
+        (1920, 1080, 1535),
+        // The upstream float resize gives height 1520. Integer arithmetic
+        // would yield 1521 and consume an extra 26 positions.
+        (1792, 1638, 2471),
+        (2480, 3508, 2945),
+        (1664, 2048, 3329),
+    ] {
+        let mem = legacy.image(w, h, Detail::Auto).unwrap();
+        assert_eq!((mem.unit, mem.tokens), (CountUnit::EncoderPositions, 3329));
+        let prefix = current.image(w, h, Detail::Auto).unwrap();
+        assert_eq!(
+            (prefix.unit, prefix.quality, prefix.tokens),
+            (CountUnit::Tokens, Quality::Formula, expected)
+        );
+    }
+}
+
+#[test]
+fn nemotron_video_counts_sampled_visual_positions_without_inventing_speech() {
+    use tocolo::{AudioDirection, Detail, Quality};
+    for (id, expected, quality) in [
+        (
+            "nvidia/NVIDIA-Nemotron-Nano-12B-v2-VL-BF16",
+            7 * 258,
+            Quality::Formula,
+        ),
+        (
+            "nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16",
+            4 * 258,
+            Quality::Formula,
+        ),
+        (
+            "nvidia/NVIDIA-Nemotron-3.5-Bolt-74B-A9B-BF16",
+            4 * 258,
+            Quality::Formula,
+        ),
+        (
+            "nvidia/nemotron-3.5-super-vl-120b-a12b",
+            4 * 258,
+            Quality::Estimate,
+        ),
+    ] {
+        let c = Counter::new(id, Options::default()).unwrap();
+        assert_eq!(c.image(512, 512, Detail::Auto).unwrap().quality, quality);
+        let video = c
+            .video(3500, Some(2.0), Some(512), Some(512), Detail::Auto)
+            .unwrap();
+        assert_eq!(
+            (video.tokens, video.quality),
+            (expected, Quality::Estimate),
+            "{id}"
+        );
+        assert!(c.audio(16000, 16000, AudioDirection::Input).is_err());
+    }
+}
+
+#[test]
 fn compressed_audio_probing_resampling_and_video() {
     use tocolo::{AudioDirection, Detail};
 
@@ -111,6 +193,11 @@ fn catalog_multimodal_rules_and_tiered_bundled_pricing() {
         Options::default(),
     )
     .unwrap();
+    // Mistral supports 256K for this checkpoint despite a larger max_position_embeddings value.
+    assert_eq!(
+        devstral.model().limits.unwrap().context_window,
+        Some(262_144)
+    );
     assert_eq!(
         devstral.image(280, 280, Detail::Auto).unwrap().tokens,
         11 * 10
@@ -221,12 +308,27 @@ fn catalog_multimodal_rules_and_tiered_bundled_pricing() {
     // Recent H2-2026 small/mid/frontier catalog coverage, aliases, verified limits, and pricing.
     for (id, expected_ctx) in [
         ("LiquidAI/LFM3-1.7B", 262_144),
-        ("LiquidAI/LFM2.5-24B-A2B", 128_000),
+        // LFM2.5 has a 128,000-token vocabulary and 131,072 positions.
+        ("LiquidAI/LFM2.5-24B-A2B", 131_072),
+        ("LiquidAI/LFM3-VL-2B", 128_000),
         ("ibm-granite/granite-4.2-3b", 131_072),
         ("ibm-granite/granite-4.2-8b", 131_072),
         ("Qwen/Qwen3.5-0.8B", 262_144),
-        ("Qwen/Qwen3.8-27B", 1_000_000),
+        // Qwen3.8 checkpoints support 262,144 tokens before optional extension.
+        ("Qwen/Qwen3.8-27B", 262_144),
+        ("Qwen/Qwen3.8-2.4T-A95B", 262_144),
+        ("Qwen/Qwen3.8-Flash-Next", 262_144),
+        ("qwen3.8-max", 1_000_000),
+        ("qwen3.8-flash", 1_000_000),
         ("Qwen/Qwen4-35B-A3B", 1_048_576),
+        ("Qwen/Qwen3.6-27B", 262_144),
+        ("deepseek-ai/DeepSeek-V4-Flash", 1_048_576),
+        ("deepseek-ai/DeepSeek-V4-Pro", 1_048_576),
+        ("deepseek-ai/DeepSeek-V4.1-Flash-1017", 1_048_576),
+        ("moonshotai/Kimi-K2.6", 262_144),
+        ("zai-org/GLM-5.2", 1_048_576),
+        ("zai-org/GLM-5.3", 1_048_576),
+        ("zai-org/GLM-5.3-Flash", 1_048_576),
         ("allenai/Molmo3-8B", 16_384),
         ("meta-models/Muse-Glimmer-30B", 131_072),
         ("reflection/Beam-1.0-501B-A23B", 1_048_576),
@@ -859,6 +961,45 @@ fn short_embedding_limits_reserve_special_positions_and_report_overflow() {
 }
 
 #[test]
+fn command_a_vision_counts_tiles_and_thumbnail_only_at_high_detail() {
+    use tocolo::{CountUnit, Detail::*, Error, Quality};
+    let c = Counter::new("command-a-vision-07-2025", Options::default()).unwrap();
+    for (w, h, detail, expected) in [
+        // Cohere's API example resizes to 1024 × 2048, eight tiles and a preview.
+        (10_000, 20_000, High, 2304),
+        (20_000, 10_000, Auto, 2304),
+        (20_000, 10_000, Low, 256),
+        (768, 768, Auto, 256),
+        (769, 512, Auto, 768),
+        (512, 512, High, 512),
+        (513, 513, High, 1280),
+        (1536, 2048, High, 3328),
+        (u32::MAX, u32::MAX, Auto, 2560),
+        (1, u32::MAX, Auto, 1280),
+    ] {
+        let count = c.image(w, h, detail).unwrap();
+        assert_eq!(
+            (count.tokens, count.quality, count.unit),
+            (expected, Quality::Estimate, CountUnit::Tokens),
+            "{w}x{h} {detail:?}"
+        );
+    }
+    assert!(matches!(c.image(0, 500, Auto), Err(Error::Invalid(_))));
+    assert!(matches!(
+        c.image(512, 512, Original),
+        Err(Error::Unsupported(_))
+    ));
+    let caps = c.capabilities();
+    assert!(caps.vision.is_some() && caps.video.is_none());
+    for dim in [None, Some(512)] {
+        assert!(matches!(
+            c.video(1000, None, dim, dim, Auto),
+            Err(Error::Unsupported(_))
+        ));
+    }
+}
+
+#[test]
 fn kanana_omni_image_grid_includes_markers_and_rejects_video() {
     use tocolo::{CountUnit, Detail, Error, Quality};
     let c = Counter::new("kakaocorp/kanana-2-o-1.3b", Options::default()).unwrap();
@@ -972,6 +1113,129 @@ fn kanana_omni_checks_channel_and_rate_before_counting_wav_frames() {
         let estimate = c.audio_bytes(&wav, Input, true).unwrap();
         assert_eq!((estimate.tokens, estimate.quality), (15, Quality::Estimate));
     }
+}
+
+#[test]
+fn phi_crops_keep_row_separators_and_match_mask_boundaries() {
+    use tocolo::{CountUnit, Detail, Error, Quality};
+
+    // Phi-3 and 3.5 ship different crop budgets. At the aspect-ratio limit
+    // the resized short side is exactly one pixel.
+    for (id, limit, square) in [
+        ("microsoft/Phi-3-vision-128k-instruct", 16 * 336, 2509),
+        ("microsoft/Phi-3.5-vision-instruct", 4 * 336, 757),
+    ] {
+        let c = Counter::new(id, Options::default()).unwrap();
+        assert_eq!(c.image(448, 448, Detail::Auto).unwrap().tokens, square);
+        assert!(c.image(limit, 1, Detail::Auto).is_ok());
+        assert!(matches!(
+            c.image(1, limit + 1, Detail::Auto),
+            Err(Error::Invalid(_))
+        ));
+    }
+    let c = Counter::new("microsoft/Phi-4-multimodal-instruct", Options::default()).unwrap();
+    // Transformers 5.23.0 Phi4MultimodalImageProcessor with dynamic_hd=36.
+    for (w, h, tokens) in [
+        (448, 28, 290),
+        (448, 29, 307),
+        (449, 448, 561),
+        (448, 449, 562),
+        (2689, 2688, 9585),
+        (3240, 2180, 6481),
+        (2180, 3240, 6513),
+    ] {
+        let count = c.image(w, h, Detail::Auto).unwrap();
+        assert_eq!(
+            (count.tokens, count.quality, count.unit),
+            (tokens, Quality::Formula, CountUnit::Tokens),
+            "{w}x{h}"
+        );
+    }
+    assert!(c.image(448, 10, Detail::Auto).is_ok());
+    assert!(matches!(
+        c.image(448, 9, Detail::Auto),
+        Err(Error::Invalid(_))
+    ));
+    assert!(matches!(
+        c.image(448, 448, Detail::High),
+        Err(Error::Unsupported(_))
+    ));
+}
+
+#[test]
+fn microsoft_image_processors_distinguish_grids_and_encoder_positions() {
+    use tocolo::{CountUnit, Detail, Error};
+
+    // Fara1.5 reads nested processor_config.json before preprocessor_config.json.
+    // The latter would incorrectly upscale a 64×64 screenshot to 66 positions.
+    for id in [
+        "microsoft/Fara1.5-4B",
+        "microsoft/Fara1.5-9B",
+        "microsoft/Fara1.5-27B",
+    ] {
+        let c = Counter::new(id, Options::default()).unwrap();
+        assert_eq!(c.image(64, 64, Detail::Auto).unwrap().tokens, 6);
+        assert_eq!(c.image(1920, 1080, Detail::Auto).unwrap().tokens, 2042);
+        assert!(matches!(
+            c.image(201, 1, Detail::Auto),
+            Err(Error::Invalid(_))
+        ));
+    }
+    let c = Counter::new("microsoft/Fara-7B", Options::default()).unwrap();
+    assert_eq!(c.image(1920, 1080, Detail::Auto).unwrap().tokens, 2693);
+    let c = Counter::new("microsoft/Florence-2-base", Options::default()).unwrap();
+    let image = c.image(1280, 720, Detail::Auto).unwrap();
+    assert_eq!(
+        (image.tokens, image.unit),
+        (577, CountUnit::EncoderPositions)
+    );
+    assert!(matches!(
+        c.video(1000, None, Some(1280), Some(720), Detail::Auto),
+        Err(Error::Unsupported(_))
+    ));
+}
+
+#[test]
+fn phi4_audio_keeps_only_complete_windows_before_compression() {
+    use tocolo::{
+        AudioDirection::{Input, Output},
+        CountUnit, Error, Quality,
+    };
+
+    let c = Counter::new("microsoft/Phi-4-multimodal-instruct", Options::default()).unwrap();
+    // Transformers 5.23.0 Phi4MultimodalFeatureExtractor at 16 kHz.
+    for (frames, tokens) in [
+        (400, 1),
+        (1679, 1),
+        (1680, 2),
+        (2959, 2),
+        (2960, 3),
+        (8000, 6),
+        (16_000, 13),
+        (640_000, 500),
+        (28_800_000, 22_500),
+    ] {
+        let count = c.audio(frames, 16_000, Input).unwrap();
+        assert_eq!(
+            (count.tokens, count.quality, count.unit),
+            (tokens, Quality::Formula, CountUnit::Placeholders),
+            "{frames} samples"
+        );
+    }
+    assert!(matches!(
+        c.audio(399, 16_000, Input),
+        Err(Error::Invalid(_))
+    ));
+    assert!(matches!(c.audio(8000, 8000, Input), Err(Error::Invalid(_))));
+    assert!(matches!(
+        c.audio(16_000, 16_000, Output),
+        Err(Error::Unsupported(_))
+    ));
+    let resampled = c.audio_resampled(8000, 8000, Input, true).unwrap();
+    assert_eq!(
+        (resampled.tokens, resampled.quality),
+        (13, Quality::Estimate)
+    );
 }
 
 #[test]

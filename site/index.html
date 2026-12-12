@@ -211,6 +211,7 @@ Bring tea, a notebook and a camera. 📷</textarea>
           <a data-repo="docs/examples.md">More examples</a>
           <a data-repo="docs/application.md">Requests and pricing</a>
           <a data-repo="docs/multimodal.md">Multimodal inputs</a>
+          <a data-repo="docs/i18n/korean.md" lang="ko">한국어 사용 가이드</a>
           <a data-repo="bindings/jvm/README.md">Java and Kotlin</a>
           <a data-repo="bindings/dotnet/README.md">.NET guide</a>
         </div>
@@ -232,7 +233,7 @@ Bring tea, a notebook and a camera. 📷</textarea>
         <div class="catalog-summary" id="catalog-summary"></div>
         <div class="panel">
           <div class="explorer-controls">
-            <input id="cat-search" type="search" placeholder="Find models or tokenizers" aria-label="Search models" />
+            <input id="cat-search" type="search" placeholder="Model or tokenizer" aria-label="Search models" />
             <select id="cat-provider" aria-label="Filter by provider">
               <option value="">All providers</option>
             </select>
@@ -247,6 +248,8 @@ Bring tea, a notebook and a camera. 📷</textarea>
           <div class="filter-chips" role="group" aria-label="Capability filters">
             <button type="button" class="chip-btn active" data-filter="all" aria-pressed="true">All</button>
             <button type="button" class="chip-btn" data-filter="embedding" aria-pressed="false">Embeddings</button>
+            <button type="button" class="chip-btn" data-filter="reranking" aria-pressed="false">Rerankers</button>
+            <button type="button" class="chip-btn" data-filter="korean" aria-pressed="false" title="Checkpoints in the Korean tokenizer study">Korean study</button>
             <button type="button" class="chip-btn" data-filter="video" aria-pressed="false" title="Dedicated video rules only">Video</button>
             <button type="button" class="chip-btn" data-filter="vision" aria-pressed="false">Vision</button>
             <button type="button" class="chip-btn" data-filter="audio" aria-pressed="false">Audio</button>
@@ -255,7 +258,7 @@ Bring tea, a notebook and a camera. 📷</textarea>
             <button type="button" class="chip-btn" data-filter="tiered" aria-pressed="false">Tiered</button>
           </div>
 
-          <p class="small muted">“Exact · install” needs a pinned tokenizer. Use <code>exact_text</code> to reject estimates. Prices are snapshot rates for the displayed ID in USD per million tokens. Gateway rates may differ. A dash means unknown.</p>
+          <p class="small muted">For “Exact · install”, <a data-repo="docs/application.md">pass the tokenizer cache directory</a> to your app. Use <code>exact_text</code> to reject raw text estimates. Prices are snapshot rates for the displayed ID in USD per million tokens. Gateway rates may differ. A dash means unknown.</p>
           <div class="table-wrap catalog-wrap" tabindex="0" role="region" aria-labelledby="models-heading">
             <table class="data-table" id="catalog-table" aria-labelledby="models-heading">
               <thead>

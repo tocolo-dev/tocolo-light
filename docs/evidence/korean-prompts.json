@@ -3,6 +3,9 @@
   "tokenizers": "0.23.2",
   "cases_sha256": "47e0984ca9b97a9297ae11555cc3c1efc8a1fe08b07fdcb889034ade68765571",
   "source_sha256": {
+    "skt/A.X-4.0/config.json": "41a097abf9717aaf383da77aa2a76b1378f0062ecdf44a313bb9ca0c2682329a",
+    "skt/A.X-K1/config.json": "f01a5e3f8e3b491ff84eb15fa24bb53f86a4d58398529b9a0d706dc18428b302",
+    "skt/A.X-K2/config.json": "b02391c3941e56bba783c27359b786a1dfd75d4203ac7eb125a801b1b3960582",
     "skt/A.X-4.0/tokenizer_config.json": "93a3912b1e3ad86899f945f2f5e0712ca5ccd3951e4b9133e97de10f6f9bbdf9",
     "skt/A.X-K1/tokenizer_config.json": "356aa8a44066be1ec7d5cf5ca36bc425cfce51910a6d1f945bc2868a9c8ce474",
     "skt/A.X-K1/chat_template.jinja": "fce37d0efda9d10928c84f64cb37f3c6e693638c3561967333af06560cb9e78f",
@@ -10,6 +13,23 @@
     "skt/A.X-K2/chat_template.jinja": "5dbfc6aec7156c983547b97ca858a6f41b9a1078469dfeae9a2847eb406608f5",
     "nlpai-lab/KURE-v3/tokenizer_config.json": "e618006c471ce1b58f20614e620d18b807e59606e5c3b1e862ffc201875ec301",
     "nlpai-lab/KURE-v3/config_sentence_transformers.json": "408b8671e5939c1b5dc003d459e1b669baa3a5f023c01b96789a425d3b661904"
+  },
+  "with_model_config": {
+    "skt/A.X-4.0": {
+      "tokenizer_class": "Qwen2Tokenizer",
+      "raw_sha256": "f047eeca94aefc8a4f3ada62645a0c98cd793e08fbe972585820beb9a624392b",
+      "single_user_sha256": "a79570420bbf85b1d2d6842559c87d5fb2cd7592c0f7fd091bd35569ea8c5868"
+    },
+    "skt/A.X-K1": {
+      "tokenizer_class": "TokenizersBackend",
+      "raw_sha256": "2ccfa9f26c36067ca3c5fb39a3550b690a3e7ca1a25588a429ca6e04d0acac1b",
+      "single_user_sha256": "5a3fb89f0c5aeac18222f1930b8b0c774c45e1b80868b3edf040c30f75e8c88f"
+    },
+    "skt/A.X-K2": {
+      "tokenizer_class": "TokenizersBackend",
+      "raw_sha256": "2ccfa9f26c36067ca3c5fb39a3550b690a3e7ca1a25588a429ca6e04d0acac1b",
+      "single_user_sha256": "5a3fb89f0c5aeac18222f1930b8b0c774c45e1b80868b3edf040c30f75e8c88f"
+    }
   },
   "single_user": {
     "skt/A.X-4.0": [5, 10, 16, 10, 10, 19, 21, 14, 11, 19, 16, 18, 18, 12, 14, 12, 86, 122, 62, 60, 45, 68, 19, 26, 15, 17, 10, 20, 38, 22, 35, 31, 27, 10, 36, 33, 13, 34, 27, 28, 39, 26, 15, 14, 33, 30, 22, 18, 27, 11, 10, 33, 8, 35, 10, 7, 21, 13, 20, 29, 24, 12, 8, 26, 39, 9, 31, 41, 24, 16, 22, 12, 30, 33, 33, 25, 32, 33, 25, 32, 8, 17, 9, 32, 12, 26, 38, 12, 18, 36, 11, 48, 33, 21, 8, 22, 21, 14, 28, 30, 24, 19, 28, 37, 21, 16, 8, 25, 29, 12, 35, 10, 39, 8, 7, 11, 8, 36, 13, 35, 29, 23, 8, 23, 25, 12, 17, 17],

@@ -10,6 +10,7 @@ end
 def public_method(c, p)
   case p[:op]
   when "recount" then c.recount(p[:text])
+  when "rerank_pair" then c.rerank_pair(p[:query], p[:document])
   when "text"
     result = c.text(p[:text])
     raise "batch counts disagree" unless c.text_batch(["", p[:text]]) == [0, result["tokens"]]

@@ -350,6 +350,21 @@
     }
   },
   {
+    "id": "cohere.command-a-thumbnail",
+    "model": "command-a-vision-07-2025",
+    "source": "https://docs.cohere.com/v2/docs/image-inputs",
+    "payload": {
+      "op": "image",
+      "width": 10000,
+      "height": 20000
+    },
+    "expected": {
+      "tokens": 2304,
+      "quality": "estimate",
+      "unit": "tokens"
+    }
+  },
+  {
     "id": "cohere.image-min",
     "model": "embed-v4.0",
     "source": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-parameters-embed-v4.html",
@@ -489,6 +504,25 @@
       "quality": "estimate",
       "method": "openai_chat_completions/o200k_harmony",
       "warnings": ["harmony_framing_not_modeled"]
+    }
+  },
+  {
+    "id": "jina-v4.single-image",
+    "model": "jinaai/jina-embeddings-v4",
+    "source": "https://huggingface.co/jinaai/jina-embeddings-v4/blob/853c867b65b749f3c3c72a06868140d842e04f06/modeling_jina_embeddings_v4.py#L220-L227",
+    "payload": {
+      "op": "count_request",
+      "request": {
+        "messages": [{
+          "role": "user",
+          "content": [{"type": "image_dimensions", "width": 448, "height": 448}]
+        }]
+      }
+    },
+    "expected": {
+      "total": 267,
+      "quality": "estimate",
+      "breakdown": {"images": 258, "framing": 9}
     }
   },
   {
@@ -636,6 +670,28 @@
       "unit": "codec_frames",
       "quality": "estimate",
       "method": "breeze_tts_2_codec_frames+resampled"
+    }
+  },
+  {
+    "id": "price.snapshot",
+    "model": "Qwen/Qwen3-8B-2099-01-01",
+    "canonical_model": "Qwen/Qwen3-8B",
+    "source": "Synthetic tariff for an unrecognized date. Two tokens at the requested rate of 19 cost 38. The base rate is 11.",
+    "payload": {
+      "op": "cost",
+      "usage": {"input": 2},
+      "prices": {
+        "source": "contract",
+        "models": {
+          "Qwen/Qwen3-8B": {"input": 11},
+          "Qwen/Qwen3-8B-2099-01-01": {"input": 19}
+        }
+      }
+    },
+    "expected": {
+      "tier": "standard",
+      "trillionths_usd": {"input": "38"},
+      "total_trillionths_usd": "38"
     }
   },
   {
@@ -1185,6 +1241,17 @@
         "sampled_bytes": 11
       }
     }
+  },
+  {
+    "id": "pair.wrong-task",
+    "model": "BAAI/bge-m3",
+    "source": "The embedding checkpoint has no query-document pair processor.",
+    "payload": {
+      "op": "rerank_pair",
+      "query": "서울",
+      "document": "한강"
+    },
+    "error": "rerank pair"
   },
   {
     "id": "speech.voxtral",

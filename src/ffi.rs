@@ -174,6 +174,10 @@ enum Request {
     Recount {
         text: String,
     },
+    RerankPair {
+        query: String,
+        document: String,
+    },
     Text {
         text: String,
         calibration: Option<crate::Calibration>,
@@ -244,12 +248,9 @@ fn dispatch_json(counter: &Counter, input: &str) -> Result<String, Error> {
                 .unwrap_or_default()
                 .check(input_tokens, reserved_output)?,
         ),
-        Request::Cost { usage, prices } => serialize_json(
-            &prices
-                .as_ref()
-                .unwrap_or_else(|| crate::PriceSheet::bundled())
-                .estimate(&counter.model().id, &usage)?,
-        ),
+        Request::Cost { usage, prices } => {
+            serialize_json(&counter.estimate_cost(&usage, prices.as_ref())?)
+        }
         Request::CurrencyCost { usage, pricing } => {
             serialize_json(&counter.currency_cost(&usage, &pricing)?)
         }
@@ -362,6 +363,9 @@ fn dispatch_json(counter: &Counter, input: &str) -> Result<String, Error> {
             None => counter.text(&text)?,
         }),
         Request::Speech { text, voice } => serialize_json(&counter.speech_request(&text, &voice)?),
+        Request::RerankPair { query, document } => {
+            serialize_json(&counter.rerank_pair(&query, &document)?)
+        }
         Request::UserMessage { text, calibration } => serialize_json(&match calibration {
             Some(profile) => counter.calibrated_user_message(&text, &profile)?,
             None => counter.user_message(&text)?,
@@ -732,6 +736,22 @@ pub unsafe extern "C" fn tocolo_v2_recount(
         let counter = unsafe { aligned_ref(handle, "closed counter")? };
         let text = utf8_text(unsafe { buffer(utf8, len)? })?;
         serialize_json(&counter.recount(text)?)
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tocolo_v2_rerank_pair(
+    handle: *const Counter,
+    query: *const u8,
+    query_len: usize,
+    document: *const u8,
+    document_len: usize,
+) -> *mut c_char {
+    json_str_result(|| {
+        let counter = unsafe { aligned_ref(handle, "closed counter")? };
+        let query = utf8_text(unsafe { buffer(query, query_len)? })?;
+        let document = utf8_text(unsafe { buffer(document, document_len)? })?;
+        serialize_json(&counter.rerank_pair(query, document)?)
     })
 }
 

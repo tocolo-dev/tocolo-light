@@ -21,6 +21,21 @@ NAMES = json.loads(
     (Path(__file__).resolve().parents[2] / "data/openrouter_aliases.json").read_bytes()
 )
 ALIASES = NAMES["alias"]
+# OpenRouter lists these Pro reasoning modes as the same underlying models.
+# Keep the crosswalk local to the planner so a mode cannot reuse a public
+# calibration or pricing alias. See https://openrouter.ai/openai/gpt-6-luna-pro-20260922
+_PRO_ESTIMATES = {
+    f"openai/{model}-pro": (model, date)
+    for model, date in (
+        ("gpt-6-astra", "20260903"),
+        ("gpt-6-sol", "20260922"),
+        ("gpt-6-luna", "20260922"),
+        ("gpt-6.1-sol", "20260929"),
+        ("gpt-6.1-terra", "20261026"),
+        ("gpt-6.2-sol", "20261117"),
+        ("gpt-6.2-astra", "20261117"),
+    )
+}
 # Only these standard embeddings qualify for the Perplexity search exception.
 PPLX_EMBEDDINGS = {f"perplexity/pplx-embed-v1-{size}" for size in ("0.6b", "4b")}
 
@@ -241,6 +256,18 @@ class Route:
 
 def match(row, catalog, lookup):
     remote = row["id"]
+    if remote in _PRO_ESTIMATES and remote.split("/", 1)[1] not in catalog:
+        local, date = _PRO_ESTIMATES[remote]
+        if row.get("canonical_slug") != f"{remote}-{date}":
+            return None, "changed canonical slug"
+        if (
+            row.get("hugging_face_id")
+            or row.get("architecture", {}).get("tokenizer") != "GPT"
+        ):
+            return None, "changed checkpoint"
+        if catalog.get(local, {}).get("backend") != "measured_o200k":
+            return None, "changed local estimate"
+        return local, "mode estimate"
     if remote in ALIASES:
         return ALIASES[remote], "alias"
     if remote in NAMES["checkpoint"]:
@@ -255,6 +282,12 @@ def match(row, catalog, lookup):
         # https://www.alibabacloud.com/en/notice/model_studio_update_notice_for_qwen38max_models_863
         if remote == "qwen/qwen3.8-max-0902":
             slug = "qwen/qwen3.8-max-20260902"
+        elif remote in ("nvidia/nemotron-3.5-embed-1b", "nvidia/nemotron-3.5-embed-8b"):
+            # OpenRouter identifies the release and size but omits the precision
+            # and checkpoint. Reject a newly listed, conflicting checkpoint.
+            slug = f"{remote}-20261021"
+            if row.get("hugging_face_id") not in (None, "", target):
+                return None, "changed checkpoint"
         if row.get("canonical_slug") != slug.lower():
             return None, "changed canonical slug"
         return target, "canonical"
@@ -311,6 +344,7 @@ def discover(snapshot, catalog, lookup, specs=None, *, include_free=False):
             # borrow price, endpoint or context limits from the standard route.
             free = (include_free or specs is not None) and remote.endswith(":free")
             base = remote.removesuffix(":free") if free else remote
+            provider, _, model_name = base.lower().partition("/")
             if not re.fullmatch(r"[\w.-]+/[\w.-]+", base, re.ASCII):
                 skipped[remote] = "variant or moving alias"
             elif (
@@ -321,13 +355,14 @@ def discover(snapshot, catalog, lookup, specs=None, *, include_free=False):
             ):
                 skipped[remote] = "unsupported modality or endpoint"
             elif (
-                remote.startswith("openrouter/")
+                provider == "openrouter"
                 or (
-                    remote.startswith("perplexity/")
+                    provider == "perplexity"
                     and not (endpoint == EMBED and remote in PPLX_EMBEDDINGS)
                 )
-                or "search" in remote
-                or "multi-agent" in remote
+                # A publisher like NousResearch can serve ordinary chat.
+                or "search" in model_name
+                or "multi-agent" in model_name
             ):
                 skipped[remote] = "search or router"
             elif specs is None and remote == "google/gemini-2.5-pro-preview":

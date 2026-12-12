@@ -23,6 +23,11 @@
       "overhead": 198
     }
   },
+  "agnes-2.5-pro-theta": {
+    "artifact": "Agnes-AI/Agnes-2.5-Pro-Theta",
+    "basis": "checkpoint",
+    "source": "https://huggingface.co/Agnes-AI/Agnes-2.5-Pro-Theta/tree/6c06a374dd7f0b0ce254544aebadcf0a4f992b7c"
+  },
   "amazon.nova-2-lite-v1:0": {
     "artifact": "cohere-public/command-a-plus-05-2026",
     "basis": "partial_fit",
@@ -48,6 +53,11 @@
       "protocol": "openrouter_bedrock_global_default",
       "overhead": 67
     }
+  },
+  "apodex-1.1-mini": {
+    "artifact": "apodex/Apodex-1.1-mini",
+    "basis": "checkpoint",
+    "source": "https://huggingface.co/apodex/Apodex-1.1-mini/tree/4e4f109a5e32d1306dc6c75e4995a09c8b881811"
   },
   "c4ai-aya-expanse-32b": {
     "artifact": "cohere-public/c4ai-aya-expanse-32b",
@@ -310,6 +320,11 @@
     "basis": "usage_fit",
     "source": "https://yfarmx.com/api/model-compare?a=z-ai%2Fglm-5v-turbo&b=z-ai%2Fglm-4.5"
   },
+  "google/gemini-3.1-flash-lite-preview": {
+    "artifact": "google/gemma-4-E4B-it",
+    "basis": "partial_fit",
+    "source": "https://yfarmx.com/api/model-compare?a=google%2Fgemini-3.1-flash-lite-preview&b=openai%2Fgpt-4o"
+  },
   "gpt-6-astra": {
     "basis": "measured_o200k",
     "encoding": "o200k_base",
@@ -332,6 +347,11 @@
       "protocol": "openai_responses_v1",
       "overhead": 6
     }
+  },
+  "gpt-6-luna-healthcare": {
+    "base_model": "gpt-6-luna",
+    "basis": "configured_model",
+    "source": "https://help.openai.com/en/articles/20001656-healthcare-model-configurations-in-the-openai-api"
   },
   "gpt-6-sol": {
     "basis": "measured_o200k",
@@ -364,6 +384,11 @@
       "protocol": "openai_responses_v1",
       "overhead": 6
     }
+  },
+  "gpt-6.1-terra-healthcare": {
+    "base_model": "gpt-6.1-terra",
+    "basis": "configured_model",
+    "source": "https://help.openai.com/en/articles/20001656-healthcare-model-configurations-in-the-openai-api"
   },
   "gpt-6.2-astra": {
     "basis": "measured_o200k",
@@ -401,6 +426,11 @@
       "protocol": "openrouter_openai_responses_low",
       "overhead": 6
     }
+  },
+  "gpt-6.3-astra-healthcare": {
+    "base_model": "gpt-6.3-astra",
+    "basis": "configured_model",
+    "source": "https://help.openai.com/en/articles/20001656-healthcare-model-configurations-in-the-openai-api"
   },
   "gpt-daybreak-blue-latest": {
     "base_model": "gpt-5.6-sol",
@@ -491,6 +521,11 @@
       "overhead": 85
     }
   },
+  "kt/midm-k-3.0-pro": {
+    "artifact": "nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-BF16",
+    "basis": "partial_fit",
+    "source": "https://github.com/ngvoicu/groundtruth/tree/4e9cc31fb66b01b7e2a6f7ec4bd2781ace806fbc/results/openrouter-2026-11-18"
+  },
   "magistral-medium-latest": {
     "artifact": "mistralai/Magistral-Small-2509",
     "basis": "partial_fit",
@@ -543,6 +578,21 @@
       "protocol": "openrouter_meta_low",
       "overhead": 8
     }
+  },
+  "meta/muse-spark-1.1": {
+    "artifact": "meta-llama/Llama-4-Maverick-17B-128E-Instruct",
+    "basis": "partial_fit",
+    "source": "https://yfarmx.com/api/model-compare?a=meta%2Fmuse-spark-1.1&b=openai%2Fgpt-4o"
+  },
+  "meta/muse-spark-1.2": {
+    "artifact": "meta-llama/Llama-4-Maverick-17B-128E-Instruct",
+    "basis": "partial_fit",
+    "source": "https://yfarmx.com/api/model-compare?a=meta%2Fmuse-spark-1.2&b=openai%2Fgpt-4o"
+  },
+  "meta/muse-spark-1.2-contributor": {
+    "artifact": "meta-llama/Llama-4-Maverick-17B-128E-Instruct",
+    "basis": "documented_family",
+    "source": "https://dev.meta.ai/docs/pricing-rate-limits"
   },
   "meta/muse-spark-1.3": {
     "artifact": "meta-llama/Llama-4-Maverick-17B-128E-Instruct",
@@ -660,6 +710,46 @@
       "overhead": 85
     }
   },
+  "muse-ember-1.0": {
+    "artifact": "meta-llama/Llama-4-Maverick-17B-128E-Instruct",
+    "basis": "documented_family",
+    "source": "https://dev.meta.ai/docs/muse-ember"
+  },
+  "muse-ember-1.1": {
+    "artifact": "meta-llama/Llama-4-Maverick-17B-128E-Instruct",
+    "basis": "documented_family",
+    "source": "https://dev.meta.ai/docs/muse-ember"
+  },
+  "muse-spark-1.1": {
+    "artifact": "meta-llama/Llama-4-Maverick-17B-128E-Instruct",
+    "basis": "documented_family",
+    "source": "https://dev.meta.ai/docs/muse-spark"
+  },
+  "muse-spark-1.2": {
+    "artifact": "meta-llama/Llama-4-Maverick-17B-128E-Instruct",
+    "basis": "documented_family",
+    "source": "https://dev.meta.ai/docs/muse-spark"
+  },
+  "muse-spark-1.2-contributor": {
+    "artifact": "meta-llama/Llama-4-Maverick-17B-128E-Instruct",
+    "basis": "documented_family",
+    "source": "https://dev.meta.ai/docs/pricing-rate-limits"
+  },
+  "muse-spark-1.3": {
+    "artifact": "meta-llama/Llama-4-Maverick-17B-128E-Instruct",
+    "basis": "documented_family",
+    "source": "https://dev.meta.ai/docs/muse-spark"
+  },
+  "muse-spark-1.3-contributor": {
+    "artifact": "meta-llama/Llama-4-Maverick-17B-128E-Instruct",
+    "basis": "documented_family",
+    "source": "https://dev.meta.ai/docs/pricing-rate-limits"
+  },
+  "muse-wonder-1.0": {
+    "artifact": "meta-llama/Llama-4-Maverick-17B-128E-Instruct",
+    "basis": "documented_family",
+    "source": "https://dev.meta.ai/docs/muse-wonder"
+  },
   "north-mini-code-1-0": {
     "artifact": "cohere-public/north-mini-code-1-0",
     "basis": "published_tokenizer",
@@ -709,6 +799,16 @@
     "artifact": "nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16",
     "basis": "checkpoint",
     "source": "https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16/tree/fb0ee0bc6b3f70342afd8d84cb80dbadbaa8a1fe"
+  },
+  "particle-1": {
+    "artifact": "deepseek-ai/DeepSeek-V4.1-Flash",
+    "basis": "documented_family",
+    "source": "https://particle.ai/blog/introducing-particle-1"
+  },
+  "particle-ai/particle-1": {
+    "artifact": "deepseek-ai/DeepSeek-V4.1-Flash",
+    "basis": "documented_family",
+    "source": "https://particle.ai/blog/introducing-particle-1"
   },
   "qwen-flash": {
     "artifact": "Qwen/Qwen3-8B",

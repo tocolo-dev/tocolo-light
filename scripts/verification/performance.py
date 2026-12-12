@@ -5,7 +5,7 @@ import resource
 import statistics
 import time
 from tocolo import Counter
-from common import require
+from common import ROOT, check_benchmark_method, read, require
 
 
 def median_ns(fn, loops=1):
@@ -19,6 +19,8 @@ def median_ns(fn, loops=1):
 
 
 def run(cache):
+    models = {row["id"]: row for row in read(ROOT / "data/models.json")}
+    pins = read(ROOT / "data/artifacts.json")
     rows = {}
     long = "English Ελληνικά 日本語 👨🏽‍💻 print(123)\n" * 3000
     for model in ("gpt-4o", "BAAI/bge-large-en-v1.5", "Qwen/Qwen3-8B", "qwen-max"):
@@ -31,8 +33,12 @@ def run(cache):
         cold = median_ns(open_and_count)
         with Counter(model, cache=str(cache), exact_text=strict) as c:
             short = "hello κόσμε"
-            fits = c.text(long)["tokens"]
+            result = c.text(long)
+            if repo := models[model].get("artifact"):
+                check_benchmark_method(model, result["method"], pins[repo]["sha256"])
+            fits = result["tokens"]
             rows[model] = {
+                "method": result["method"],
                 "new_handle_first_count_ns": cold,
                 "warm_scalar_ns": median_ns(lambda: c.text(short), 500),
                 "warm_batch_256_ns": median_ns(lambda: c.text_batch([short] * 256), 20),
@@ -51,6 +57,10 @@ def run(cache):
         ("dashscope", "qwen-max", "hello world " * 50000),
     ]:
         with Counter(model, cache=str(cache)) as c:
+            require(
+                c.text("hi")["method"] == rows[model]["method"],
+                f"benchmark method changed for {model}",
+            )
             require(not c.fits(text, 3), "expected a budget overflow")
             prefix[label] = {
                 "model": model,

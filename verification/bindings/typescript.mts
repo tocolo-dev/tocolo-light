@@ -44,6 +44,9 @@ if (!report.dry_run || numeric !== 2 || changed.tokens !== numeric || single.qua
 }
 
 function invalidInputs(counter: Counter) {
+  const pair: Count = counter.rerankPair('query', 'document');
+  // @ts-expect-error Both texts are required.
+  counter.rerankPair('query');
   // @ts-expect-error Only the convenience method converts bigint to decimal text.
   counter.count({ op: 'plan_batch_with_costs', tokens: [1], costs_trillionths: [limit], max_cost_trillionths: limit, planner });
   // @ts-expect-error An omitted tiers field is allowed. An explicit null fails decoding.

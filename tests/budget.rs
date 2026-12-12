@@ -93,6 +93,18 @@ fn ordinary_bpe_budget_respects_maximum_token_width() {
 }
 
 #[test]
+fn codestral_aliases_share_the_combined_budget() {
+    // https://docs.mistral.ai/models/codestral-25-08 gives a combined window only.
+    for id in ["codestral-2508", "codestral-latest"] {
+        let limits = tocolo::model(id).unwrap().limits.unwrap();
+        assert_eq!(limits.context_window, Some(128_000));
+        assert_eq!(limits.max_output_tokens, None);
+        assert_eq!(limits.check(118_000, 10_000).unwrap().fits, Some(true));
+        assert_eq!(limits.check(118_001, 10_000).unwrap().fits, Some(false));
+    }
+}
+
+#[test]
 fn bounds_are_independent_and_unknown_is_preserved() {
     let limits = ModelLimits {
         context_window: Some(12),
@@ -782,6 +794,52 @@ The quick brown fox jumps over the lazy dog while benchmarking tokenization thro
         gpt.estimate_file_sampled(&bad_file, SampleOptions::default()),
         Err(tocolo::Error::Invalid(_))
     ));
+}
+
+#[test]
+fn sentence_chunks_keep_closing_quotes_and_original_byte_ranges() {
+    use tocolo::{ChunkBoundary, ChunkOptions};
+
+    let counter = Counter::new("gpt-4o", Options::default()).unwrap();
+    for (first, continuation) in [
+        ("“취소할 수 있을까요?” ", "담당자가 "),
+        ("「취소할 수 있을까요？」 ", "담당자가 "),
+        ("「準備はいいですか？」", "次の"),
+        ("처리가 끝났습니다。", "담당자가 "),
+        ("『“정말인가요？”』 ", "담당자가 "),
+        ("‘정상 처리됐습니다.’\r\n", "담당자가 "),
+        ("“결제가 완료됐습니다.”\u{3000}", "담당자가 "),
+        ("“업데이트가 완료됐습니다.” ", "버전 2.7의 "),
+        ("“업데이트가 완료됐습니다.” ", "U.S. 모델의 "),
+        ("“업데이트가 완료됐습니다.” ", "“U.S.” 표기의 "),
+        ("“업데이트가 완료됐습니다.” ", "“설치할까요?”라고 "),
+        ("“업데이트가 완료됐습니다.” ", "“설치할까요？”라고 "),
+        ("“업데이트가 완료됐습니다.” ", "“설치？！”라고 "),
+    ] {
+        let prefix = format!("{first}{continuation}");
+        let text = format!("{prefix}다음 단계를 확인했습니다.");
+        let max_tokens = counter.text_tokens(&prefix).unwrap();
+        let chunks = counter
+            .chunk_with(
+                &text,
+                ChunkOptions {
+                    max_tokens,
+                    boundary: ChunkBoundary::Sentence,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(chunks[0].text, first, "{text}");
+        let mut end = 0;
+        for chunk in chunks {
+            assert_eq!(chunk.start_byte, end);
+            assert_eq!(chunk.text, &text[end..chunk.end_byte]);
+            assert_eq!(chunk.tokens, counter.text_tokens(chunk.text).unwrap());
+            assert!(chunk.tokens <= max_tokens);
+            end = chunk.end_byte;
+        }
+        assert_eq!(end, text.len());
+    }
 }
 
 #[test]
@@ -1626,6 +1684,56 @@ fn sampled_uncertainty_accounts_for_normalized_windows() {
             sample,
             counter.estimate_file_sampled(&path, options).unwrap()
         );
+    }
+}
+
+#[test]
+fn sampled_wordpiece_credits_whole_words_across_utf8_windows() {
+    // A two-character fragment costs two tokens, but one uninterrupted
+    // 120-character word costs one [UNK]. No downloaded vocabulary needed.
+    let tokenizer = serde_json::json!({
+        "version": "1.0",
+        "normalizer": {"type": "NFC"},
+        "pre_tokenizer": {"type": "BertPreTokenizer"},
+        "model": {
+            "type": "WordPiece", "unk_token": "[UNK]",
+            "continuing_subword_prefix": "##", "max_input_chars_per_word": 100,
+            "vocab": {"[UNK]": 0, "한": 1, "##한": 2, "a": 3, "##a": 4}
+        }
+    });
+    let counter = Counter::from_tokenizer_bytes(
+        "sample-wordpiece",
+        tocolo::CustomFormat::HuggingFaceJson,
+        tokenizer.to_string().as_bytes(),
+    )
+    .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("wordpiece.txt");
+    for (unit, separator, words, window_bytes) in [
+        ("한", " ", 497, 1024),
+        ("한", " ", 6100, 1024), // beyond the 1 MiB sparse fallback
+        ("\u{1112}\u{1161}\u{11ab}", "\u{3000}", 497, 64),
+        ("a", "\t", 1631, 64),
+    ] {
+        assert_eq!(counter.text_tokens(&unit.repeat(2)).unwrap(), 2);
+        let text = (unit.repeat(120) + separator).repeat(words);
+        let full = counter.text_tokens(&text).unwrap();
+        assert_eq!(full, words as u64);
+        let options = tocolo::SampleOptions {
+            window_bytes,
+            ..Default::default()
+        };
+        let sample = counter.estimate_sampled(&text, options).unwrap();
+        std::fs::write(&path, &text).unwrap();
+        assert_eq!(
+            sample,
+            counter.estimate_file_sampled(&path, options).unwrap()
+        );
+        assert!(sample.tokens.abs_diff(full) <= full / 100, "{sample:?}");
+        assert!(sample.lower_bound_95 <= full && full <= sample.upper_bound_95);
+        if text.len() > 1024 * 1024 {
+            assert!(!sample.exact_fallback);
+        }
     }
 }
 

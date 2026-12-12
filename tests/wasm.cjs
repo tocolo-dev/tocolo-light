@@ -15,8 +15,26 @@ for (const invalid of ['false', 0, 2, -1, [false], Object(false)]) {
 }
 new Counter('gpt-4o', null).free();
 
+const datedId = 'gpt-4o-2099-01-01';
+const datedCounter = new Counter(datedId, false);
+try {
+  const contract = { source: 'contract', models: { 'gpt-4o': { input: 11 }, [datedId]: { input: 19 } } };
+  const estimate = JSON.parse(datedCounter.costJson('{"input":1}', JSON.stringify(contract)));
+  assert.equal(estimate.total_trillionths_usd, '19');
+} finally {
+  datedCounter.free();
+}
+
 const gpt = new Counter('gpt-4o', true);
 try {
+  for (const invalid of [undefined, null, 42, false, {}, ['text']]) {
+    assert.throws(() => gpt.rerankPairJson(invalid, ''), /query must be a string/);
+    assert.throws(() => gpt.rerankPairJson('', invalid), /document must be a string/);
+  }
+  assert.throws(() => gpt.rerankPairJson('a\ud800', ''), /query must be well-formed/);
+  assert.throws(() => gpt.rerankPairJson('', '\udc00'), /document must be well-formed/);
+  // A literal U+FFFD and a valid surrogate pair reach the model check.
+  assert.throws(() => gpt.rerankPairJson('\ufffd', '👋'), /rerank pair/);
   assert.equal(gpt.textTokens('hello world'), 2n);
   assert.equal(JSON.parse(gpt.textJson('hello world')).tokens, 2);
   assert.equal(JSON.parse(gpt.infoJson()).method, 'o200k_base');
@@ -367,6 +385,19 @@ if (process.env.TOCOLO_TEST_CACHE) {
     }
   }
   const qwenBytes = fs.readFileSync(path.join(process.env.TOCOLO_TEST_CACHE, pins['Qwen/Qwen3-8B'].sha256));
+  const refs = require('./fixtures/rerank_pairs.json');
+  const group = refs.groups.find(row => row.recipe === 'qwen3_transformers_default');
+  assert.equal(group.sha256, pins['Qwen/Qwen3-8B'].sha256);
+  const pair = Counter.fromArtifact(group.models[0][0], qwenBytes, true);
+  try {
+    for (const [i, [query, document]] of refs.pairs.entries()) {
+      const result = JSON.parse(pair.rerankPairJson(query, document));
+      assert.equal(result.quality, 'exact');
+      assert.equal(result.tokens, group.counts[i]);
+    }
+  } finally {
+    pair.free();
+  }
   const cmpWithArtifact = JSON.parse(
     compareTextJson(
       JSON.stringify(['gpt-4o', 'Qwen/Qwen3-8B']),

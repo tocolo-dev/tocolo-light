@@ -9,6 +9,8 @@ const require = createRequire(resolve('package.json'));
 const { Counter, CounterPool, StreamCounter, models, modelInfo, artifacts, compareText, compareRequest } = await import(pathToFileURL(require.resolve('tocolo-native')));
 const { cacheStatus, installTokenizer, verifyCache, pruneCache, importBundle } = await import(pathToFileURL(require.resolve('tocolo-native/cache')));
 const c = new Counter('gpt-4o', { exactText: true });
+assert.throws(() => c.rerankPair('query', 'document'), /rerank pair/);
+assert.throws(() => c.rerankPair('query', '\udc00'), TypeError);
 {
   const edits = ['hi', 'hi\0😀', 'hi\0👋', '東京', '', ''];
   for (const text of edits) {
@@ -44,6 +46,7 @@ assert.equal(c.image(1024, 1024, 'high').tokens, 765);
 c.close();
 c.close();
 assert.throws(() => c.text('closed'), /closed/);
+assert.throws(() => c.rerankPair('', ''), /closed/);
 assert.throws(() => new Counter('invented'), /unknown model/);
 const claude = new Counter('claude-opus-5-5');
 const profile = { model:'claude-opus-5-5', method:claude.text('').method, observed_tokens:5, proxy_tokens:2 };
@@ -56,45 +59,40 @@ assert.throws(() => realtime.audio(Number.MAX_SAFE_INTEGER, 1, 'output'), RangeE
 assert.equal(realtime.wavFile(fileURLToPath(new URL('./fixtures/silence.wav', import.meta.url)), 'input').tokens, 1);
 realtime.close();
 const catalog = JSON.parse(readFileSync(new URL('../data/models.json', import.meta.url), 'utf8'));
-const oneSecondCounts = {
-  rate10: 10,
-  rate20: 20,
-  rate25: 25,
-  rate32: 32,
-  gemini_embedding: 25,
-  cohere_transcribe: 13,
-  gemma4_conformer: 25,
-  gemma4_unified: 25,
-  qwen_tts_next: 200,
-  qwen7: 7,
-  qwen12_5: 13,
-  fish_dac: 22, ming_latents: 13, breeze_codec: 13,
-  qwen_asr_flash: 13,
-  qwen3_asr: 13,
-  nemotron_transcribe: 13,
-  kanana_omni: 15,
-  nemotron_omni: 13,
-  canary_salm: 13,
-  step_gen_frames: 13,
-  parakeet_nemo_v2: 13,
-  parakeet_transformers_v3: 13,
-  mimo_audio_patches: 7,
-  muse_spark_open: 13,
-  muse_voice_transcribe: 13,
-  whisper_window: 1500,
-  sov_transcribe: 375,
-  higgs_codec_frames: 25,
-  phonon_latents: 13,
-  voxtral_tts_reference: 15, voxtral_tts_output: 13,
-  voxtral_chunked: 375,
-  voxtral_transcribe: 13,
-};
+const fixture = name => fileURLToPath(new URL('./fixtures/' + name, import.meta.url));
+const contract = JSON.parse(readFileSync(fixture('binding_contract.json'), 'utf8'));
+if (process.env.TOCOLO_TEST_CACHE) {
+  const { pairs, groups } = JSON.parse(readFileSync(fixture('rerank_pairs.json'), 'utf8'));
+  for (const { models, counts, boundary } of groups) {
+    const pair = new Counter(models[0][0], { cache: process.env.TOCOLO_TEST_CACHE, exactText: true });
+    try {
+      assert.equal(pairs.length, counts.length);
+      for (const [i, [query, document]] of pairs.entries()) {
+        const result = pair.rerankPair(query, document);
+        assert.equal(result.tokens, counts[i]);
+        assert.equal(result.quality, 'exact');
+        assert.deepEqual(result, pair.count({ op: 'rerank_pair', query, document }));
+      }
+      const { query, fragment, repeats, window } = boundary;
+      for (const offset of [-1, 0, 1]) {
+        const document = fragment.repeat(repeats + offset);
+        assert.equal(pair.rerankPair(query, document).tokens, window + offset);
+      }
+      assert.deepEqual(pair.recount(query), pair.text(query));
+    } finally { pair.close(); }
+  }
+}
 for (const {id, audio} of catalog.filter(m => m.audio)) {
   const model = new Counter(id);
+  const caps = modelInfo(id).capabilities.audio;
   for (const [direction, rule] of Object.entries(audio)) {
-    const sampleRate = ({voxtral_tts_reference: 24000, fish_dac: 44100, ming_latents: 44100, breeze_codec: 24000, muse_spark_open: 24000, muse_voice_transcribe: 24000, mimo_audio_patches: 24000})[rule] ?? 16000;
-    const expected = oneSecondCounts[rule];
-    assert.equal(model.audio(sampleRate, sampleRate, direction).tokens, expected, id);
+    const expected = contract.one_second_audio[rule];
+    const rate = caps[direction].required_sample_rate;
+    assert.equal(rate ?? null, expected.required_sample_rate, id);
+    const hz = rate ?? 16000;
+    const count = model.audio(hz, hz, direction);
+    assert.equal(count.tokens, expected.count, id);
+    assert.equal(count.unit, caps[direction].unit, id);
   }
   model.close();
 }
@@ -195,7 +193,6 @@ if (process.env.TOCOLO_TEST_CACHE) {
   multi.close();
 }
 
-const fixture = name => fileURLToPath(new URL('./fixtures/' + name, import.meta.url));
 assert.ok(models().some(m => m.id === 'gpt-4o'));
 assert.equal(modelInfo('gpt-4o').limits.context_window,128000);
 const chat = new Counter('gpt-4o');
@@ -322,14 +319,16 @@ const tiktokenBytes = Buffer.from('aGVsbG8= 0\nIHdvcmxk 1\n');
 const customMem = Counter.fromTokenizerBytes('custom-node', 'tiktoken', tiktokenBytes, { pattern: '\\s*\\S+' });
 assert.equal(customMem.text('hello world').tokens, 2);
 customMem.close();
-const tmpTok = join(tmpdir(), `tocolo-node-${process.pid}.tiktoken`);
+const { mkdirSync, mkdtempSync, rmSync } = await import('node:fs');
+const tokDir = mkdtempSync(join(tmpdir(), 'tocolo-node-'));
+const tmpTok = join(tokDir, 'custom.tiktoken');
 writeFileSync(tmpTok, tiktokenBytes);
 try {
   const customFile = Counter.fromTokenizerFile('custom-node-file', 'tiktoken', tmpTok, { pattern: '\\s*\\S+' });
   assert.equal(customFile.text('hello world').tokens, 2);
   customFile.close();
 } finally {
-  unlinkSync(tmpTok);
+  rmSync(tokDir, { recursive: true, force: true });
 }
 const astra = new Counter('gpt-6-astra');
 assert.equal(astra.cost({ input: 300000, output: 10000 }).tier, 'long_context');
@@ -337,9 +336,7 @@ astra.close();
 
 const allPins = artifacts();
 assert.ok(allPins['Qwen/Qwen3-8B']);
-const tmpCacheDir = join(tmpdir(), `tocolo-node-cache-${process.pid}`);
-const { mkdirSync, rmSync } = await import('node:fs');
-mkdirSync(tmpCacheDir, { recursive: true });
+const tmpCacheDir = mkdtempSync(join(tmpdir(), 'tocolo-node-cache-'));
 try {
   assert.equal(cacheStatus('Qwen/Qwen3-8B', tmpCacheDir).verified, false);
   // Keep the installer offline. Even a rejected redirect must release its body.
@@ -376,6 +373,9 @@ try {
   assert.equal(verifyCache(tmpCacheDir).orphaned_count, 1);
   const oldArtifact = join(tmpCacheDir, 'a'.repeat(64));
   writeFileSync(oldArtifact, 'old');
+  assert.throws(() => verifyCache(oldArtifact));
+  assert.throws(() => pruneCache(oldArtifact));
+  assert.throws(() => pruneCache(tmpCacheDir, { dryRun: null }), TypeError);
   const preview = pruneCache(tmpCacheDir, {dryRun: true});
   assert.deepEqual(preview.would_remove, [oldArtifact]);
   assert.equal(preview.removed_count, 0);
@@ -396,6 +396,39 @@ try {
     await installTokenizer('Qwen/Qwen3-8B', tmpCacheDir, { file: srcArt });
     assert.equal(cacheStatus('Qwen/Qwen3-8B', tmpCacheDir).verified, true);
     assert.equal(verifyCache(tmpCacheDir).verified_count, 1);
+    const { chmodSync, readdirSync, rmdirSync } = await import('node:fs');
+    // A read failure does not prove corruption. Root ignores mode bits.
+    if (process.platform !== 'win32' && process.getuid() !== 0) {
+      const file = join(tmpCacheDir, allPins['Qwen/Qwen3-8B'].sha256);
+      chmodSync(file, 0);
+      try { assert.throws(() => pruneCache(tmpCacheDir, { dryRun: true }), { code: 'EACCES' }); }
+      finally { chmodSync(file, 0o600); }
+    }
+    // Check all destinations before moving the first file.
+    const bundle = join(tmpCacheDir, 'models.lxcb');
+    const entries = ['sentence-transformers/all-MiniLM-L6-v2', 'BAAI/bge-base-en-v1.5'].map(id => allPins[id].sha256);
+    const chunks = [Buffer.from('LXCB0001'), Buffer.alloc(4)];
+    chunks[1].writeUInt32LE(entries.length);
+    for (const sha of entries) {
+      const payload = readFileSync(join(process.env.TOCOLO_TEST_CACHE, sha));
+      const length = Buffer.alloc(8);
+      length.writeBigUInt64LE(BigInt(payload.length));
+      chunks.push(Buffer.from(sha), length, payload);
+    }
+    writeFileSync(bundle, Buffer.concat(chunks));
+    const [first, second] = entries.map(sha => join(tmpCacheDir, sha));
+    writeFileSync(first, 'keep');
+    mkdirSync(second);
+    assert.throws(() => importBundle(bundle, tmpCacheDir), /cache destination/);
+    assert.equal(readFileSync(first, 'utf8'), 'keep');
+    assert.ok(!readdirSync(tmpCacheDir).some(name => name.startsWith('.tocolo-tmp-')));
+    rmdirSync(second);
+    const imported = importBundle(bundle, tmpCacheDir);
+    assert.equal(imported.imported_count, entries.length);
+    const names = Object.keys(allPins).sort();
+    for (const { artifact, sha256 } of [...imported.imported, ...verifyCache(tmpCacheDir).verified]) {
+      assert.equal(artifact, names.find(name => allPins[name].sha256 === sha256));
+    }
   }
 } finally {
   rmSync(tmpCacheDir, { recursive: true, force: true });
@@ -498,7 +531,7 @@ assert.throws(() => reentrant.textBatch(closingIter), /closed/);
 
 // 2. verifyCache / pruneCache handle known-SHA directories and stale (>1h) .tocolo-tmp-* files.
 const { utimesSync, existsSync } = await import('node:fs');
-const cacheDir2 = join(tmpdir(), `tocolo-node-cache2-${process.pid}`);
+const cacheDir2 = mkdtempSync(join(tmpdir(), 'tocolo-node-cache-'));
 const firstSha = Object.values(allPins)[0].sha256;
 mkdirSync(join(cacheDir2, firstSha), { recursive: true });
 try {
@@ -544,7 +577,6 @@ try {
 assert.throws(() => w4c.text('after dispose'), /closed/);
 
 // Shared cross-binding contract fixture (`tests/fixtures/binding_contract.json`).
-const contract = JSON.parse(readFileSync(fixture('binding_contract.json'), 'utf8'));
 for (const tc of contract.text_cases) {
   const cc = new Counter(tc.model, { exactText: true });
   try {

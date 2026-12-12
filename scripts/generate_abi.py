@@ -12,6 +12,10 @@ PYTHON = ROOT / "bindings/python/tocolo/_abi.py"
 NODE = ROOT / "bindings/node/abi.js"
 RUBY = ROOT / "bindings/ruby/lib/tocolo/abi.rb"
 
+# Additive ABI v2 functions. Keep ordinary counts available when a caller
+# explicitly loads an older library. Required symbols still fail at load time.
+OPTIONAL = ("tocolo_v2_recount", "tocolo_v2_rerank_pair")
+
 # Owned strings and allocated arrays must remain pointers until Tocolo frees
 # them. Returning c_char_p would lose the allocation address. Byte inputs always
 # have an explicit length, including when the Python buffer contains NUL.
@@ -102,9 +106,8 @@ def python_source(exports):
             arg_types = [ARG[t] for t in args]
         params = [f"lib.{name}", result, *arg_types]
         bind = "    _bind(" + ", ".join(params) + ")"
-        if name == "tocolo_v2_recount":
-            # Older ABI v2 libraries can still serve ordinary counts.
-            lines.append('    if hasattr(lib, "tocolo_v2_recount"):')
+        if name in OPTIONAL:
+            lines.append(f'    if hasattr(lib, "{name}"):')
             bind = "    " + bind
         lines.append(bind)
         if name == "tocolo_v2_abi_version":
@@ -137,6 +140,10 @@ def node_source(exports):
         "  if (abiVersion !== 2) {",
         "    throw new Error(`incompatible Tocolo native library ABI version ${abiVersion} (expected 2)`);",
         "  }",
+        "  function optional(name, signature) {",
+        "    try { lib.symbol(name); } catch { return null; }",
+        "    return lib.func(signature);",
+        "  }",
         "  return {",
     ]
     for name, (result, args) in exports.items():
@@ -146,7 +153,8 @@ def node_source(exports):
         key = re.sub(r"_([a-z])", lambda m: m[1].upper(), short)
         params = ", ".join(arg(short, t) for t in args) or "void"
         ret = "void *" if result == "char *" else result + " "
-        lines.append(f"    {key}: lib.func('{ret}{name}({params})'),")
+        bind = f"optional('{name}', " if name in OPTIONAL else "lib.func("
+        lines.append(f"    {key}: {bind}'{ret}{name}({params})'),")
     return "\n".join([*lines, "  };", "}", ""])
 
 
@@ -175,6 +183,7 @@ def ruby_source(exports):
         "  U64 = -Fiddle::TYPE_LONG_LONG",
         "  SIZE = Fiddle::TYPE_SIZE_T",
         "",
+        "  OPTIONAL = %i[" + " ".join(n.removeprefix("tocolo_v2_") for n in OPTIONAL) + "].freeze",
         "  SIGNATURES = {",
     ]
     for name, (result, args) in exports.items():

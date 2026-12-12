@@ -193,7 +193,7 @@ fn hf_pins_of_kind(kind: &str) -> impl Iterator<Item = (&'static str, Vec<u8>)> 
     }
     #[derive(serde::Deserialize)]
     struct Model {
-        r#type: String,
+        r#type: Option<String>,
     }
 
     let cache = std::path::PathBuf::from(std::env::var_os("TOCOLO_TEST_CACHE").unwrap());
@@ -205,7 +205,21 @@ fn hf_pins_of_kind(kind: &str) -> impl Iterator<Item = (&'static str, Vec<u8>)> 
             .unwrap_or_else(|e| panic!("missing {repo}: {e}"));
         let file: File =
             serde_json::from_slice(&bytes).unwrap_or_else(|e| panic!("invalid {repo}: {e}"));
-        (file.model.r#type == kind).then_some((repo.as_str(), bytes))
+        // Older exports such as Florence-2 omit model.type. Let the
+        // reference library classify those files instead of silently
+        // dropping them or depending on native loader acceptance.
+        let declared = file.model.r#type.as_deref().unwrap_or_else(|| {
+            use tokenizers::models::ModelWrapper;
+            let tokenizer = tokenizers::Tokenizer::from_bytes(&bytes)
+                .unwrap_or_else(|e| panic!("invalid untagged {repo}: {e}"));
+            match tokenizer.get_model() {
+                ModelWrapper::BPE(_) => "BPE",
+                ModelWrapper::WordPiece(_) => "WordPiece",
+                ModelWrapper::WordLevel(_) => "WordLevel",
+                ModelWrapper::Unigram(_) => "Unigram",
+            }
+        });
+        (declared == kind).then_some((repo.as_str(), bytes))
     })
 }
 

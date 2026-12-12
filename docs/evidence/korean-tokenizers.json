@@ -333,5 +333,227 @@
       "size": 495027,
       "reference_counts_sha256": "7d503aa29c7daf525c65de27ec0e3a12862be4d76b2f54019b7123f3a60ddd1b"
     }
+  ],
+  "followup_date": "2026-12-12",
+  "additional_checkpoints": [
+    {
+      "model": "K-intelligence/Midm-2.0-Mini-Instruct",
+      "revision": "383eb221c52a32278f1985257b264ade8d982e60",
+      "sha256": "56af6093020d6923882ebc787e4c22b74ac26bce41cbdc0e7952dd70a91baad7",
+      "size": 10398090,
+      "reference_counts_sha256": "c012d5aa7689f1e46128443429203727f96a3bb849b7cc133e61d75e936c0cb2"
+    },
+    {
+      "model": "LGAI-EXAONE/EXAONE-3.5-2.4B-Instruct",
+      "revision": "ccce25bd39c141fe053e0bc75818a8f5fe962802",
+      "sha256": "7c7507fef57dd4daa4c37103fa656a793748e4cbceb03f808ef292d0324aab10",
+      "size": 4957806,
+      "reference_counts_sha256": "e19e1a38aec24184ca3be31e42dea31d04550f496d9fd8abff21e66d7b3fa55d"
+    },
+    {
+      "model": "LGAI-EXAONE/EXAONE-3.5-32B-Instruct",
+      "revision": "3d27aab477c042df2e174d36eea47b77c8871ef0",
+      "sha256": "7c7507fef57dd4daa4c37103fa656a793748e4cbceb03f808ef292d0324aab10",
+      "size": 4957806,
+      "reference_counts_sha256": "e19e1a38aec24184ca3be31e42dea31d04550f496d9fd8abff21e66d7b3fa55d"
+    },
+    {
+      "model": "LGAI-EXAONE/EXAONE-3.5-7.8B-Instruct",
+      "revision": "553ea250b9a5317231459279d5847d6cf955b9aa",
+      "sha256": "7c7507fef57dd4daa4c37103fa656a793748e4cbceb03f808ef292d0324aab10",
+      "size": 4957806,
+      "reference_counts_sha256": "e19e1a38aec24184ca3be31e42dea31d04550f496d9fd8abff21e66d7b3fa55d"
+    },
+    {
+      "model": "LGAI-EXAONE/EXAONE-4.0-1.2B",
+      "revision": "3abf2810673c7c0778df64a73c2d52eab32d91c4",
+      "sha256": "523b110391fc95d5c90ee3eaa05d65d21da1ef25b5766254307aceda9eb24a5b",
+      "size": 7909232,
+      "reference_counts_sha256": "ad882aa8c092cf26f3494d24b1ce79d2d49fc6bbe121b669aa1a9919884b4be2"
+    },
+    {
+      "model": "LGAI-EXAONE/EXAONE-4.0.1-32B",
+      "revision": "a6b0bd4b0fb47cd3c644d60d12dba8ecdb9dc810",
+      "sha256": "523b110391fc95d5c90ee3eaa05d65d21da1ef25b5766254307aceda9eb24a5b",
+      "size": 7909232,
+      "reference_counts_sha256": "ad882aa8c092cf26f3494d24b1ce79d2d49fc6bbe121b669aa1a9919884b4be2"
+    },
+    {
+      "model": "Motif-Technologies/Motif-2-12.7B-Instruct",
+      "revision": "110289b97f7e85311262608a0e454cdc5faf20fa",
+      "sha256": "966b3ede01451ce590354ca25fa4c1ff08bffeaa4799f3a71d6cbe11890c7782",
+      "size": 17264859,
+      "reference_counts_sha256": "bed32f6ac77e26818b4e01edec27ce726b543b4a6e8bdc30072be6d41494ce6f"
+    },
+    {
+      "model": "Motif-Technologies/Motif-2-12.7B-Reasoning",
+      "revision": "02d060835415f43d57dc6bee72b1e2779d8e57e5",
+      "sha256": "3f9fcebf67dddb8bcdb1fc63edb801648a3560cfecc533e676bbf0fccfdf9748",
+      "size": 17264865,
+      "reference_counts_sha256": "bed32f6ac77e26818b4e01edec27ce726b543b4a6e8bdc30072be6d41494ce6f"
+    },
+    {
+      "model": "Motif-Technologies/Motif-3",
+      "revision": "2ed2ed5cfabffa10fdabb2fc0d0288f8e6de893a",
+      "sha256": "956d8a693e0ede5283c803aba3fe1d4b46b202d9faac007f947c6f5b61ce7864",
+      "size": 17548202,
+      "reference_counts_sha256": "9496558908ac2bdef7b62b5ae1f27b3921ec6de6e91ac3b17e694b67543c2b3e"
+    },
+    {
+      "model": "dragonkue/bge-reranker-v2-m3-ko",
+      "revision": "2aca5884ecac490192af9ebd86836d9073d826cd",
+      "sha256": "b74659c780d49afad7a7b9799868f75cbd3014fb6c34956e85a793028d38094a",
+      "size": 17098251,
+      "reference_counts_sha256": "0f902c5a727f09f057726ec39842017d943a61f8c8115f11f3befeb7e7d58c7f"
+    },
+    {
+      "model": "dragonkue/multilingual-e5-small-ko-v2",
+      "revision": "fcfc26bf355882620c48df58be112275bd756f50",
+      "sha256": "cd98e5698b201ba914efb8c18b6709fa8735ab71dcad8d2b431e52e8bf68d932",
+      "size": 17082800,
+      "reference_counts_sha256": "ee94fef09ef0e68db318b648fc76bb08a0ba1fbba7e56f1496d78cf7ac0e07e2"
+    },
+    {
+      "model": "dragonkue/snowflake-arctic-embed-l-v2.0-ko",
+      "revision": "55ec6e9358a56d56af759bc8372e970caf8c305f",
+      "sha256": "4ef9c709965de0840efe65586a59cca46029c7a3c04a67b7c418566cf48ddf38",
+      "size": 17083053,
+      "reference_counts_sha256": "ee94fef09ef0e68db318b648fc76bb08a0ba1fbba7e56f1496d78cf7ac0e07e2"
+    },
+    {
+      "model": "jhgan/ko-sbert-nli",
+      "revision": "b78c95e43b7ef3f8a7cca8b287367ba57516a5bf",
+      "sha256": "3586df83233ff6ccf5fd77a347ce5d8a0cb6abe24fe8014824def38cf0cac247",
+      "size": 495027,
+      "reference_counts_sha256": "7d503aa29c7daf525c65de27ec0e3a12862be4d76b2f54019b7123f3a60ddd1b"
+    },
+    {
+      "model": "jhgan/ko-sbert-sts",
+      "revision": "04194e93414fb3ce4cc5d29b81b86b2bc2fd27b2",
+      "sha256": "3586df83233ff6ccf5fd77a347ce5d8a0cb6abe24fe8014824def38cf0cac247",
+      "size": 495027,
+      "reference_counts_sha256": "7d503aa29c7daf525c65de27ec0e3a12862be4d76b2f54019b7123f3a60ddd1b"
+    },
+    {
+      "model": "kakaocorp/kanana-2-1.3b-embedding",
+      "revision": "107b09b19ea3628acbd42615ee9ad59b82f604a3",
+      "sha256": "45d226b3620d250d36062090c5edefc28c2e37b58d81e7615efd19d3f2204e61",
+      "size": 10057725,
+      "reference_counts_sha256": "ad370d7df1ac054c5c22812ce2ec36ac2cf39dd5eb49e13a22590428a80468e9"
+    },
+    {
+      "model": "kakaocorp/kanana-2-1.3b-instruct",
+      "revision": "bf4786aa2a1908adce942d53976270132732f720",
+      "sha256": "1c4be9ecf77c926456fb82d4cf07ff1218a91907f3408f44895d2b01e0f2b5ab",
+      "size": 10057457,
+      "reference_counts_sha256": "ad370d7df1ac054c5c22812ce2ec36ac2cf39dd5eb49e13a22590428a80468e9"
+    },
+    {
+      "model": "kakaocorp/kanana-2-30b-a3b-thinking-2601",
+      "revision": "cdcbf8b811c21366f20f8a10a1f83183433c0844",
+      "sha256": "f677910f98ff8282b4963d64444285af7c7f78dcdb688dcb4adc67c39e702d8d",
+      "size": 10057650,
+      "reference_counts_sha256": "ad370d7df1ac054c5c22812ce2ec36ac2cf39dd5eb49e13a22590428a80468e9"
+    },
+    {
+      "model": "kakaocorp/kanana-2-3b-embedding",
+      "revision": "2c85dbe61af8ff033d2c9d46a686c665153069aa",
+      "sha256": "45d226b3620d250d36062090c5edefc28c2e37b58d81e7615efd19d3f2204e61",
+      "size": 10057725,
+      "reference_counts_sha256": "ad370d7df1ac054c5c22812ce2ec36ac2cf39dd5eb49e13a22590428a80468e9"
+    },
+    {
+      "model": "kakaocorp/kanana-2-o-1.3b",
+      "revision": "5112669c1f031c13c2e648c23fdaaa6e33ad88e3",
+      "sha256": "7ac395dbae00c96c901b7e4e8b2f4698bb6546964e46e3ccf122ab69481e3338",
+      "size": 10058687,
+      "reference_counts_sha256": "ad370d7df1ac054c5c22812ce2ec36ac2cf39dd5eb49e13a22590428a80468e9"
+    },
+    {
+      "model": "kakaocorp/kanana-2-v-decide-3b-2611",
+      "revision": "12820d654ed9789a0f7f48daeee1703c3483c464",
+      "sha256": "1c4be9ecf77c926456fb82d4cf07ff1218a91907f3408f44895d2b01e0f2b5ab",
+      "size": 10057457,
+      "reference_counts_sha256": "ad370d7df1ac054c5c22812ce2ec36ac2cf39dd5eb49e13a22590428a80468e9"
+    },
+    {
+      "model": "naver-hyperclovax/HyperCLOVAX-SEED-Text-Instruct-0.5B",
+      "revision": "3da5046fb0195d14f2497de198136987d35fd644",
+      "sha256": "1ce80c377be4ae8a4e57758da0d6ee3dc6da3f25857d72c07a52a156d7de7fab",
+      "size": 8029694,
+      "reference_counts_sha256": "adf663785c453f065beb3884817e772c69201b7b5c93f738c1480271c03bd662"
+    },
+    {
+      "model": "naver-hyperclovax/HyperCLOVAX-SEED-Think-14B",
+      "revision": "9b74e35d4c7e4ffec489f4171273caca8948a2b9",
+      "sha256": "1ce80c377be4ae8a4e57758da0d6ee3dc6da3f25857d72c07a52a156d7de7fab",
+      "size": 8029694,
+      "reference_counts_sha256": "adf663785c453f065beb3884817e772c69201b7b5c93f738c1480271c03bd662"
+    },
+    {
+      "model": "nlpai-lab/KURE-Reranker-base",
+      "revision": "0ca23195dc2c37177e7458330e2286e2f9fa04b3",
+      "sha256": "1619cbc078b7158bdb0d0e5d2aec281c9ae03bf1852112173f4721c4fc962e5e",
+      "size": 11422916,
+      "reference_counts_sha256": "7bb0dba1dfbbc12e12956a488d2dea51d3a0736057b18600089c85b933b711da"
+    },
+    {
+      "model": "nlpai-lab/KURE-Reranker-nano",
+      "revision": "ad02a90a6bb00811bc9bfe9fdf2f0fdb7f89ad64",
+      "sha256": "74b2c7ee06335147e64df0c8047f68416658253db4d3e1dfff300c931dd61f61",
+      "size": 1087443,
+      "reference_counts_sha256": "25b592fcbafbcd2148a95266acdae7b58fb1367e2f4f3a4aaaafc9cf3f76e1a7"
+    },
+    {
+      "model": "nlpai-lab/KURE-Sparse-base",
+      "revision": "aea9e3ffc54cdb126753bfea2e1faae812a81b60",
+      "sha256": "326c392f5799a1a73fb5118bac1e78bfc02ad3ca7f04c002cda9915721218c7d",
+      "size": 17098339,
+      "reference_counts_sha256": "0f902c5a727f09f057726ec39842017d943a61f8c8115f11f3befeb7e7d58c7f"
+    },
+    {
+      "model": "nlpai-lab/KURE-Sparse-nano",
+      "revision": "a2ad884bbb6e8d03f3b5f3973548047bdffb27d4",
+      "sha256": "58e7d1edd61000f576acd4fdc89ea269c44f4532b65bb42e52ef5165c1ea3c1a",
+      "size": 1087863,
+      "reference_counts_sha256": "1ba41c7f506d6a904b38665a75434d137d431ce4b050993705b8471ad5da90ab"
+    },
+    {
+      "model": "nlpai-lab/KoE5",
+      "revision": "4123c07264e930bdbc8ca651cc27201278f60099",
+      "sha256": "883b037111086fd4dfebbbc9b7cee11e1517b5e0c0514879478661440f137085",
+      "size": 17082987,
+      "reference_counts_sha256": "0f902c5a727f09f057726ec39842017d943a61f8c8115f11f3befeb7e7d58c7f"
+    },
+    {
+      "model": "skt/A.X-4.0-Light",
+      "revision": "ba21c20ea1b31ded1ec3e2fb432335077dc4be98",
+      "sha256": "e3973eceeed921e72d54fbbf597e1bea0a219112a0809ad8eaf62a1754f8ea44",
+      "size": 8495125,
+      "reference_counts_sha256": "2aba75d6f5613bf4773d58fa3cee21b9ccc1098905072853c9c3c60ce27ee2c1"
+    },
+    {
+      "model": "solar-mini-4-5",
+      "artifact": "upstage/solar-mini-4-5-tokenizer",
+      "revision": "cf22fe839160eb37f2108a38483331bffc85fcab",
+      "sha256": "646c44f7185c1e3716d028b7792406852a99606eacdd678e3c247e516000e2fa",
+      "size": 9021145,
+      "reference_counts_sha256": "a9bd54d780c2e6a48997547d658097a54e43951c26f42869b2aa9da9fb6d108a"
+    },
+    {
+      "model": "solar-pro-4",
+      "artifact": "upstage/solar-pro4-tokenizer",
+      "revision": "78b2fd7a08215aa7f0b3b1d536c5cdc1ca3346ac",
+      "sha256": "c7b7cb72447bbe1f8d856adaf34933acfdedfa89c7fe1d95d0fdabedf9d19a94",
+      "size": 16473585,
+      "reference_counts_sha256": "a9bd54d780c2e6a48997547d658097a54e43951c26f42869b2aa9da9fb6d108a"
+    },
+    {
+      "model": "trillionlabs/Tri-21B-Think",
+      "revision": "301724769f88cd71f0207f44d021178217a77ad6",
+      "sha256": "0275bacbcc48ad5dc64eac2d88f0f2e58c4fcbaa8d7c0ba0e194a056c7e1eab6",
+      "size": 7543751,
+      "reference_counts_sha256": "94f834ea24b7831e56c506fa68899e59408fb7496f40a7f99ea2d940db0531ca"
+    }
   ]
 }

@@ -228,7 +228,9 @@
     "golden_cases": [
       { "model": "qwen3-omni-flash", "width": 280, "height": 280, "detail": "auto", "tokens": 102 },
       { "model": "qwen3-omni-flash", "width": 56, "height": 56, "detail": "auto", "tokens": 6 },
-      { "model": "qwen3-omni-flash", "width": 448, "height": 448, "detail": "auto", "tokens": 258 }
+      { "model": "qwen3-omni-flash", "width": 448, "height": 448, "detail": "auto", "tokens": 258 },
+      { "model": "microsoft/Fara-7B", "width": 1920, "height": 1080, "detail": "auto", "tokens": 2693 },
+      { "model": "nvidia/Cosmos-Reason1-7B", "width": 448, "height": 448, "detail": "auto", "tokens": 258 }
     ]
   },
   "qwen_vl32": {
@@ -244,7 +246,8 @@
       { "model": "Qwen/Qwen3.5-27B", "width": 336, "height": 336, "detail": "auto", "tokens": 102 },
       { "model": "Qwen/Qwen3.5-27B", "width": 320, "height": 320, "detail": "auto", "tokens": 102 },
       { "model": "Qwen/Qwen3.5-27B", "width": 64, "height": 64, "detail": "auto", "tokens": 66 },
-      { "model": "qwen3-vl-plus", "width": 280, "height": 280, "detail": "auto", "tokens": 83 }
+      { "model": "qwen3-vl-plus", "width": 280, "height": 280, "detail": "auto", "tokens": 83 },
+      { "model": "nvidia/Cosmos-Reason2-32B", "width": 64, "height": 64, "detail": "auto", "tokens": 66 }
     ]
   },
   "tile2833": {
@@ -350,6 +353,22 @@
       { "model": "UCSC-VLAA/OpenEmbed-9B", "width": 10, "height": 2000, "detail": "auto", "tokens": 116 }
     ]
   },
+  "jina_v4": {
+    "reference_source": "https://huggingface.co/jinaai/jina-embeddings-v4/blob/853c867b65b749f3c3c72a06868140d842e04f06/preprocessor_config.json",
+    "processor_revision": "853c867b65b749f3c3c72a06868140d842e04f06",
+    "grid_px": 28,
+    "rounding": "ties_to_even",
+    "max_aspect_ratio": 200,
+    "marker_tokens": 2,
+    "golden_cases": [
+      { "model": "jinaai/jina-embeddings-v4", "width": 1, "height": 1, "detail": "auto", "tokens": 6 },
+      { "model": "jinaai/jina-embeddings-v4", "width": 70, "height": 56, "detail": "auto", "tokens": 6 },
+      { "model": "jinaai/jina-embeddings-v4", "width": 71, "height": 56, "detail": "auto", "tokens": 8 },
+      { "model": "jinaai/jina-embeddings-v4", "width": 448, "height": 448, "detail": "auto", "tokens": 258 },
+      { "model": "jinaai/jina-embeddings-v4", "width": 896, "height": 672, "detail": "auto", "tokens": 770 },
+      { "model": "jinaai/jina-embeddings-v4", "width": 896, "height": 700, "detail": "auto", "tokens": 746 }
+    ]
+  },
   "qwen_vl_embedding": {
     "reference_source": "https://huggingface.co/Qwen/Qwen3-VL-Embedding-2B/tree/9f2f7e710d6d81056aa5c0a4f04764fec6bb7bda",
     "processor_revision": "9f2f7e710d6d81056aa5c0a4f04764fec6bb7bda",
@@ -410,6 +429,19 @@
       { "model": "voyage-multimodal-3.5", "width": 4000, "height": 4000, "detail": "auto", "tokens": 3571 }
     ]
   },
+  "cohere_command_a": {
+    "reference_source": "https://docs.cohere.com/v2/docs/image-inputs",
+    "processor_revision": "command_a_vision_api_2026_12_12",
+    "grid_px": 512,
+    "rounding": "ceil_after_aspect_fit",
+    "max_aspect_ratio": null,
+    "marker_tokens": 0,
+    "golden_cases": [
+      { "model": "command-a-vision-07-2025", "width": 10000, "height": 20000, "detail": "high", "tokens": 2304 },
+      { "model": "command-a-vision-07-2025", "width": 10000, "height": 20000, "detail": "low", "tokens": 256 },
+      { "model": "command-a-vision-07-2025", "width": 768, "height": 768, "detail": "auto", "tokens": 256 }
+    ]
+  },
   "cohere_embed": {
     "reference_source": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-parameters-embed-v4.html",
     "processor_revision": "cohere_v4_estimate_2026_12",
@@ -432,7 +464,10 @@
     "marker_tokens": 2,
     "golden_cases": [
       { "model": "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning", "width": 512, "height": 512, "detail": "auto", "tokens": 258 },
-      { "model": "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning", "width": 1024, "height": 512, "detail": "auto", "tokens": 514 }
+      { "model": "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning", "width": 1024, "height": 512, "detail": "auto", "tokens": 514 },
+      { "model": "nvidia/Nemotron-3-Nano-Omni-30B-A3B-Reasoning-BF16", "width": 1920, "height": 1080, "detail": "auto", "tokens": 2042 },
+      { "model": "nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16", "width": 1920, "height": 1080, "detail": "auto", "tokens": 2042 },
+      { "model": "nvidia/NVIDIA-Nemotron-3.5-Bolt-74B-A9B-BF16", "width": 1920, "height": 1080, "detail": "auto", "tokens": 2042 }
     ]
   },
   "glm4v": {
@@ -457,6 +492,144 @@
     "golden_cases": [
       { "model": "glm-5.3-flash", "width": 448, "height": 448, "detail": "auto", "tokens": 258 },
       { "model": "glm-5.3-flashx", "width": 4096, "height": 4096, "detail": "auto", "tokens": 7923 }
+    ]
+  },
+  "fara15": {
+    "reference_source": "https://huggingface.co/microsoft/Fara1.5-27B/tree/299c8406a6c6256d45ec200d1ac12b34c5599d9b",
+    "processor_revision": "299c8406a6c6256d45ec200d1ac12b34c5599d9b",
+    "grid_px": 32,
+    "rounding": "ties_to_even",
+    "max_aspect_ratio": 200,
+    "marker_tokens": 2,
+    "golden_cases": [
+      { "model": "microsoft/Fara1.5-27B", "width": 64, "height": 64, "detail": "auto", "tokens": 6 },
+      { "model": "microsoft/Fara1.5-4B", "width": 1920, "height": 1080, "detail": "auto", "tokens": 2042 },
+      { "model": "microsoft/Fara1.5-9B", "width": 448, "height": 448, "detail": "auto", "tokens": 198 }
+    ]
+  },
+  "florence2": {
+    "reference_source": "https://huggingface.co/microsoft/Florence-2-base/tree/5ca5edf5bd017b9919c05d08aebef5e4c7ac3bac",
+    "processor_revision": "5ca5edf5bd017b9919c05d08aebef5e4c7ac3bac",
+    "grid_px": null,
+    "rounding": "fixed",
+    "max_aspect_ratio": null,
+    "marker_tokens": 0,
+    "golden_cases": [
+      { "model": "microsoft/Florence-2-base", "width": 448, "height": 448, "detail": "auto", "tokens": 577 },
+      { "model": "microsoft/Florence-2-base-ft", "width": 448, "height": 448, "detail": "auto", "tokens": 577 },
+      { "model": "microsoft/Florence-2-large", "width": 448, "height": 448, "detail": "auto", "tokens": 577 },
+      { "model": "microsoft/Florence-2-large-ft", "width": 448, "height": 448, "detail": "auto", "tokens": 577 }
+    ]
+  },
+  "phi3_vision": {
+    "reference_source": "https://huggingface.co/microsoft/Phi-3-vision-128k-instruct/tree/ed2772fabe9dc9acd0caad54b62761d92520cc44",
+    "processor_revision": "ed2772fabe9dc9acd0caad54b62761d92520cc44",
+    "grid_px": 336,
+    "rounding": "best_fit",
+    "max_aspect_ratio": null,
+    "marker_tokens": 0,
+    "golden_cases": [
+      { "model": "microsoft/Phi-3-vision-128k-instruct", "width": 448, "height": 448, "detail": "auto", "tokens": 2509 },
+      { "model": "microsoft/Phi-3-vision-128k-instruct", "width": 448, "height": 449, "detail": "auto", "tokens": 2509 },
+      { "model": "microsoft/Phi-3-vision-128k-instruct", "width": 1920, "height": 1080, "detail": "auto", "tokens": 2353 },
+      { "model": "microsoft/Phi-3-vision-128k-instruct", "width": 449, "height": 448, "detail": "auto", "tokens": 2509 }
+    ]
+  },
+  "phi35_vision": {
+    "reference_source": "https://huggingface.co/microsoft/Phi-3.5-vision-instruct/tree/12b77fb40b63a2c73c68243d3f767aab688a1b2a",
+    "processor_revision": "12b77fb40b63a2c73c68243d3f767aab688a1b2a",
+    "grid_px": 336,
+    "rounding": "best_fit",
+    "max_aspect_ratio": null,
+    "marker_tokens": 0,
+    "golden_cases": [
+      { "model": "microsoft/Phi-3.5-vision-instruct", "width": 448, "height": 448, "detail": "auto", "tokens": 757 },
+      { "model": "microsoft/Phi-3.5-vision-instruct", "width": 448, "height": 449, "detail": "auto", "tokens": 757 },
+      { "model": "microsoft/Phi-3.5-vision-instruct", "width": 1920, "height": 1080, "detail": "auto", "tokens": 757 },
+      { "model": "microsoft/Phi-3.5-vision-instruct", "width": 449, "height": 448, "detail": "auto", "tokens": 757 }
+    ]
+  },
+  "phi4_multimodal": {
+    "reference_source": "https://huggingface.co/microsoft/Phi-4-multimodal-instruct/tree/93f923e1a7727d1c4f446756212d9d3e8fcc5d81",
+    "processor_revision": "93f923e1a7727d1c4f446756212d9d3e8fcc5d81",
+    "grid_px": 28,
+    "rounding": "best_fit",
+    "max_aspect_ratio": null,
+    "marker_tokens": 0,
+    "golden_cases": [
+      { "model": "microsoft/Phi-4-multimodal-instruct", "width": 448, "height": 448, "detail": "auto", "tokens": 545 },
+      { "model": "microsoft/Phi-4-multimodal-instruct", "width": 449, "height": 448, "detail": "auto", "tokens": 561 },
+      { "model": "microsoft/Phi-4-multimodal-instruct", "width": 1920, "height": 1080, "detail": "auto", "tokens": 3918 },
+      { "model": "microsoft/Phi-4-multimodal-instruct", "width": 448, "height": 449, "detail": "auto", "tokens": 562 }
+    ]
+  },
+  "nemotron_nano_vl": {
+    "reference_source": "https://huggingface.co/nvidia/Llama-3.1-Nemotron-Nano-VL-8B-V1/tree/437f4e28b989cc2d9a16b6767cc930cdf48797ff",
+    "processor_revision": "437f4e28b989cc2d9a16b6767cc930cdf48797ff",
+    "grid_px": 512,
+    "rounding": "best_fit",
+    "max_aspect_ratio": null,
+    "marker_tokens": 2,
+    "golden_cases": [
+      { "model": "nvidia/Llama-3.1-Nemotron-Nano-VL-8B-V1", "width": 512, "height": 512, "detail": "auto", "tokens": 258 },
+      { "model": "nvidia/Llama-3.1-Nemotron-Nano-VL-8B-V1", "width": 724, "height": 724, "detail": "auto", "tokens": 1282 },
+      { "model": "nvidia/Llama-3.1-Nemotron-Nano-VL-8B-V1", "width": 725, "height": 725, "detail": "auto", "tokens": 1282 },
+      { "model": "nvidia/Llama-3.1-Nemotron-Nano-VL-8B-V1", "width": 1920, "height": 1080, "detail": "auto", "tokens": 2306 }
+    ]
+  },
+  "nemotron_nano_vl_v2": {
+    "reference_source": "https://huggingface.co/nvidia/NVIDIA-Nemotron-Nano-12B-v2-VL-BF16/tree/ca9543b126e8bf3176916d3d305ccc415f89fd4d",
+    "processor_revision": "ca9543b126e8bf3176916d3d305ccc415f89fd4d",
+    "grid_px": 512,
+    "rounding": "best_fit",
+    "max_aspect_ratio": null,
+    "marker_tokens": 2,
+    "golden_cases": [
+      { "model": "nvidia/NVIDIA-Nemotron-Nano-12B-v2-VL-BF16", "width": 512, "height": 512, "detail": "auto", "tokens": 258 },
+      { "model": "nvidia/NVIDIA-Nemotron-Nano-12B-v2-VL-BF16", "width": 724, "height": 724, "detail": "auto", "tokens": 258 },
+      { "model": "nvidia/NVIDIA-Nemotron-Nano-12B-v2-VL-BF16", "width": 725, "height": 725, "detail": "auto", "tokens": 1282 },
+      { "model": "nvidia/NVIDIA-Nemotron-Nano-12B-v2-VL-BF16", "width": 1920, "height": 1080, "detail": "auto", "tokens": 2306 }
+    ]
+  },
+  "nemotron_retrieval": {
+    "reference_source": "https://huggingface.co/nvidia/Nemotron-3.5-Embed-1B-BF16/tree/ab4d88adee8bd90a9435da5cc3c44088d9e9faa1",
+    "processor_revision": "ab4d88adee8bd90a9435da5cc3c44088d9e9faa1",
+    "grid_px": 28,
+    "rounding": "floor",
+    "max_aspect_ratio": null,
+    "marker_tokens": 0,
+    "golden_cases": [
+      { "model": "nvidia/Nemotron-3.5-Embed-1B-BF16", "width": 1120, "height": 1120, "detail": "auto", "tokens": 1640 },
+      { "model": "nvidia/Nemotron-3.5-Embed-8B-BF16", "width": 1121, "height": 29, "detail": "auto", "tokens": 41 },
+      { "model": "nvidia/Nemotron-3.5-Rerank-1B-BF16", "width": 28, "height": 29, "detail": "auto", "tokens": 4 },
+      { "model": "nvidia/Nemotron-3.5-Rerank-8B-BF16", "width": 1920, "height": 1080, "detail": "auto", "tokens": 943 }
+    ]
+  },
+  "nemotron_parse2": {
+    "reference_source": "https://huggingface.co/nvidia/NVIDIA-Nemotron-Parse-2.0/tree/4e021c03edc92e715d5d788921a927d0cbb4b4d1",
+    "processor_revision": "4e021c03edc92e715d5d788921a927d0cbb4b4d1",
+    "grid_px": null,
+    "rounding": "fixed",
+    "max_aspect_ratio": null,
+    "marker_tokens": 1,
+    "golden_cases": [
+      { "model": "nvidia/NVIDIA-Nemotron-Parse-2.0", "width": 1, "height": 1, "detail": "auto", "tokens": 3329 },
+      { "model": "nvidia/NVIDIA-Nemotron-Parse-2.0", "width": 1280, "height": 1024, "detail": "auto", "tokens": 3329 }
+    ]
+  },
+  "nemotron_parse35": {
+    "reference_source": "https://huggingface.co/nvidia/Nemotron-3.5-Parse/tree/c06ae3d0360b0c7ad02dd2c8ca678eb8d379f423",
+    "processor_revision": "c06ae3d0360b0c7ad02dd2c8ca678eb8d379f423",
+    "grid_px": null,
+    "rounding": "floor_then_ceil",
+    "max_aspect_ratio": null,
+    "marker_tokens": 1,
+    "golden_cases": [
+      { "model": "nvidia/Nemotron-3.5-Parse", "width": 1, "height": 1, "detail": "auto", "tokens": 2 },
+      { "model": "nvidia/Nemotron-3.5-Parse", "width": 64, "height": 16, "detail": "auto", "tokens": 2 },
+      { "model": "nvidia/Nemotron-3.5-Parse", "width": 65, "height": 17, "detail": "auto", "tokens": 5 },
+      { "model": "nvidia/Nemotron-3.5-Parse", "width": 1792, "height": 1638, "detail": "auto", "tokens": 2471 },
+      { "model": "nvidia/Nemotron-3.5-Parse", "width": 1664, "height": 2048, "detail": "auto", "tokens": 3329 }
     ]
   }
 }

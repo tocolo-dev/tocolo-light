@@ -266,6 +266,8 @@ WASM exposes bundled tokenizers, `Counter.fromArtifact`, `Counter.fromTokenizer`
 
 ## CLI & Offline Tokenizer Cache
 
+Bundles store each tokenizer file once by SHA-256. When several catalog entries share a file, verification and import reports show the first artifact name in sorted order. Use `tocolo cache status MODEL` for the revision and license recorded for your selected model.
+
 ```sh
 cargo install --path . --locked --features cli,parallel
 
@@ -281,6 +283,8 @@ tocolo --cache ./offline_cache cache import airgap.lxc
 tocolo info gpt-4o                                               # model limits, capabilities, and pricing
 tocolo -q text gpt-4o "hello world"                              # bare count (`2`) for shell scripts
 tocolo --exact-text text Qwen/Qwen3-8B '你好，世界'
+tocolo --cache ./tokenizers cache install cross-encoder/ms-marco-MiniLM-L6-v2
+tocolo --cache ./tokenizers rerank-pair cross-encoder/ms-marco-MiniLM-L6-v2 "refund policy" "Returns within 30 days."
 tocolo text gpt-4o 'hello <|endoftext|> world' --special allow-all
 tocolo fits gpt-4o --file prompt.txt --budget 4096
 tocolo truncate gpt-4o --file prompt.txt --budget 128 -q

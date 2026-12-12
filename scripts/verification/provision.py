@@ -4,15 +4,13 @@ import argparse
 import json
 import os
 import sys
-import subprocess
-import tempfile
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
-from fetch_tokenizer import _verify_file, install
+from fetch_tokenizer import _install_pin, _verify_file, validated_digest
 from common import read, write
 
 
@@ -34,7 +32,11 @@ def main():
     pins = json.loads((ROOT / "data/artifacts.json").read_text())
     origins = defaultdict(list)
     for name, pin in pins.items():
-        origins[pin["sha256"]].append(name)
+        digest = validated_digest(name, pin)
+        names = origins[digest]
+        if names and pins[names[0]]["bytes"] != pin["bytes"]:
+            raise ValueError(f"conflicting lengths for {digest}")
+        names.append(name)
 
     receipt = args.cache.parent / "artifact-origins.json"
     previous = read(receipt) if receipt.exists() else {}
@@ -46,49 +48,23 @@ def main():
             if digest in previous:
                 row["last_observed_download"] = previous[digest]
             return digest, row
-        errors = []
-        for name in names:
-            try:
-                install(name, args.cache)
-                return digest, {
-                    "status": "passed",
-                    "access": "download",
-                    "origin": name,
-                    "primary_errors": errors,
-                }
-            except Exception as exc:
-                errors.append({"origin": name, "error": str(exc)})
+        candidates = [(name, name, pins[name]) for name in names]
         if digest in MIRRORS:
             url = "https://huggingface.co/" + MIRRORS[digest]
+            name = names[0]
+            candidates.append((url, name, {**pins[name], "url": url}))
+        errors = []
+        for origin, name, pin in candidates:
             try:
-                with tempfile.TemporaryDirectory() as tmp:
-                    file = Path(tmp) / "tokenizer.json"
-                    subprocess.run(
-                        [
-                            "curl",
-                            "--disable",
-                            "-fsSL",
-                            "--proto",
-                            "=https",
-                            "--proto-redir",
-                            "=https",
-                            "--max-time",
-                            "120",
-                            "-o",
-                            str(file),
-                            url,
-                        ],
-                        check=True,
-                    )
-                    install(names[0], args.cache, local=file)
+                _install_pin(name, pin, args.cache)
                 return digest, {
                     "status": "passed",
-                    "origin": url,
                     "access": "download",
+                    "origin": origin,
                     "primary_errors": errors,
                 }
             except Exception as exc:
-                errors.append({"origin": url, "error": str(exc)})
+                errors.append({"origin": origin, "error": str(exc)})
         return digest, {"status": "unavailable", "attempts": errors}
 
     with ThreadPoolExecutor(max_workers=6) as pool:

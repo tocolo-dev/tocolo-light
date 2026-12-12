@@ -2,9 +2,29 @@ package tocolo
 
 import (
 	"encoding/json"
+	"os"
 	"strings"
 	"testing"
 )
+
+func TestRerankPair(t *testing.T) {
+	cache := os.Getenv("TOCOLO_TEST_CACHE")
+	if cache == "" {
+		t.Skip("requires verified tokenizer cache")
+	}
+	c, err := Open("nlpai-lab/KURE-Reranker-nano", cache, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	got, err := c.RerankPairJSON("한글[SEP]", "<s>\t</s>\x00<mask>")
+	if err != nil || !strings.Contains(got, `"tokens":15`) {
+		t.Fatalf("unexpected pair: %s (err=%v)", got, err)
+	}
+	if _, err := c.RerankPairJSON("\xff", ""); err == nil {
+		t.Fatal("accepted invalid query")
+	}
+}
 
 func TestCounterAndStream(t *testing.T) {
 	if ABIVersion() != 2 {

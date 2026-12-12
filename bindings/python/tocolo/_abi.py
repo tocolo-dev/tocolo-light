@@ -24,6 +24,8 @@ def _configure(lib):
     _bind(lib.tocolo_v2_text, ptr, ptr, c.c_char_p, c.c_size_t)
     if hasattr(lib, "tocolo_v2_recount"):
         _bind(lib.tocolo_v2_recount, ptr, ptr, c.c_char_p, c.c_size_t)
+    if hasattr(lib, "tocolo_v2_rerank_pair"):
+        _bind(lib.tocolo_v2_rerank_pair, ptr, ptr, c.c_char_p, c.c_size_t, c.c_char_p, c.c_size_t)
     _bind(lib.tocolo_v2_text_tokens, ptr, ptr, c.c_char_p, c.c_size_t, c.POINTER(c.c_uint64))
     _bind(lib.tocolo_v2_text_batch, ptr, ptr, c.c_char_p, c.c_size_t, c.POINTER(c.c_size_t), c.c_size_t, c.POINTER(c.c_uint64))
     _bind(lib.tocolo_v2_estimate_sampled, ptr, ptr, c.c_char_p, c.c_size_t, c.c_char_p)

@@ -679,10 +679,11 @@ impl Counter {
         usage: &Usage,
         pricing: &CurrencyPricing,
     ) -> Result<CurrencyCost, Error> {
-        pricing.estimate(&self.model.id, usage)
+        pricing.estimate(self.requested_id(), usage)
     }
 
     /// Estimate USD cost using a caller-supplied price sheet or the bundled snapshot.
+    /// An explicit rate for the requested ID takes precedence over the base model.
     pub fn estimate_cost(
         &self,
         usage: &Usage,
@@ -690,7 +691,7 @@ impl Counter {
     ) -> Result<CostEstimate, Error> {
         sheet
             .unwrap_or_else(|| PriceSheet::bundled())
-            .estimate(&self.model.id, usage)
+            .estimate(self.requested_id(), usage)
     }
 }
 
@@ -720,6 +721,6 @@ impl CompareOptions<'_> {
         };
         self.price_sheet
             .unwrap_or_else(|| PriceSheet::bundled())
-            .estimate_usd(&counter.model.id, &usage, true)
+            .estimate_usd(counter.requested_id(), &usage, true)
     }
 }

@@ -14,7 +14,6 @@ from statistics import median_low
 
 import tiktoken
 import yaml
-from botocore.eventstream import EventStreamBuffer
 from compare_proxies import ROOT, Counter, read
 from score_hosted_probes import FIXTURES, diagnostic_texts, load_source
 from score_sdk_recordings import git
@@ -77,6 +76,9 @@ def cassettes(args):
 
 
 def stream_blocks(raw):
+    # Other recording studies reuse the YAML helpers without reading AWS streams.
+    from botocore.eventstream import EventStreamBuffer
+
     buf = EventStreamBuffer()
     buf.add_data(raw)
     parts = defaultdict(list)

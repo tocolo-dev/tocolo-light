@@ -7,11 +7,26 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURES = ROOT / "tests/fixtures"
+# These fields select an engine. Two artifacts with the same bytes can still
+# need different tokenization rules.
+PIN_FIELDS = ("sha256", "format", "chunking", "pattern", "ordinary_vocab_size")
 BUNDLED_MODELS = (
     "gpt-4o",
     "text-embedding-3-small",
     "openai/gpt-oss-20b",
     "openai/gpt-oss-120b",
+)
+# Profiles whose stream and budget contracts must be present in a full release.
+RELATION_MODELS = (
+    "BAAI/bge-large-en-v1.5",
+    "gpt-4o",
+    "gemini-2.5-pro",
+    "Qwen/Qwen3-8B",
+    "claude-opus-5-5",
+    "skt/A.X-K2",
+    "nlpai-lab/KURE-v3",
+    "nlpai-lab/KURE-Reranker-nano",
+    "kakaocorp/kanana-2-3b-embedding",
 )
 BUDGET_MODELS = (
     *BUNDLED_MODELS,
@@ -41,6 +56,12 @@ def sha(path):
 def require(value, message):
     if not value:
         raise AssertionError(message)
+
+
+def check_benchmark_method(model, method, digest):
+    # Hosted estimates can succeed with an unrelated fallback when the cache
+    # is incomplete. Timings must refer to the intended tokenizer.
+    require(method.endswith(":" + digest), f"expected the pinned artifact for {model}")
 
 
 def quickstart(language, root=ROOT):
@@ -81,6 +102,39 @@ def expect(actual, expected):
         )
 
 
+def check_runtime_pin(origin, actual, source):
+    """Compare the public Artifact fields, excluding generator-only provenance."""
+
+    def runtime(pin):
+        fields = (
+            *PIN_FIELDS,
+            "bytes",
+            "license",
+            "revision",
+            "url",
+            "speech_voices",
+            "embedding_special_tokens",
+        )
+        result = {k: pin.get(k) for k in fields}
+        template = pin.get("user_template")
+        if template is not None:
+            result["user_template"] = {
+                k: template.get(k)
+                for k in ("style", "fixed_tokens", "sha256", "delimiters")
+            }
+            for key in ("trim", "scalar_only"):
+                result["user_template"][key] = template.get(key, False)
+        return result
+
+    observed, expected = runtime(actual), runtime(source)
+    try:
+        # Also reject stale optional fields or voices absent from this release.
+        expect(observed, expected)
+        expect(expected, observed)
+    except AssertionError as exc:
+        raise AssertionError(f"{origin}: {exc}") from exc
+
+
 def outcome(test):
     try:
         detail = test()
@@ -105,6 +159,34 @@ def operation_cases():
     bindings = read(FIXTURES / "binding_contract.json")
     cases = read(FIXTURES / "contracts/operations.json")
     cases.extend(read(FIXTURES / "contracts/currency.json"))
+    # One full pair per recipe and tokenizer. Include an embedded NUL and
+    # a decomposed Hangul example in the installed-client checks.
+    pairs = read(FIXTURES / "rerank_pairs.json")
+    samples = {
+        "kure_base_default": 0,
+        "kure_nano": 13,
+        "bge_m3": 4,
+        "minilm_v2": 10,
+        "nemotron_3_5_default": 15,
+        "llama_nemotron_v2": 16,
+    }
+    for group in pairs["groups"]:
+        model = group["models"][0][0]
+        index = samples.get(group["recipe"], 2)
+        query, document = pairs["pairs"][index]
+        cases.append(
+            {
+                "id": f"pair.{model}",
+                "model": model,
+                "payload": {"op": "rerank_pair", "query": query, "document": document},
+                "expected": {
+                    "tokens": group["counts"][index],
+                    "unit": "tokens",
+                    "quality": "exact",
+                    "method": f"rerank_pair:{group['recipe']}:tokenizer.json:{group['sha256']}",
+                },
+            }
+        )
     for group, op, fields in [
         ("recount_cases", "recount", ("text",)),
         ("text_cases", "text", ("text",)),
@@ -126,6 +208,16 @@ def operation_cases():
             )
     require(len({c["id"] for c in cases}) == len(cases), "duplicate contract ID")
     return cases
+
+
+def korean_artifacts(rows):
+    """Only verified exact checkpoints from the reviewed Korean providers."""
+    providers = set(read(FIXTURES / "korean_text.json")["providers"])
+    return {
+        row["artifact"]
+        for row in rows
+        if row.get("provider") in providers and row["backend"] == "artifact"
+    }
 
 
 def embedding_processor_pins():

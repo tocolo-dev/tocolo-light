@@ -4,7 +4,7 @@
 
 Tocolo (pronounced *toko-lo*, short for *Token Counting Locally*) counts and estimates tokens on your machine. Check whether an LLM request fits, split documents for embeddings or estimate cost before you send anything. The Rust library, CLI and language bindings share one engine. Counting needs no network, API key or model weights.
 
-The [catalog](docs/models.md) covers **558 model identifiers**, including aliases. For raw text, 41 use a bundled exact encoding, 287 more have an exact tokenizer you can install, and 230 use estimates. [How coverage is measured](docs/coverage.md)
+The [catalog](docs/models.md) covers **756 model identifiers**, including aliases. For raw text, 42 use a bundled exact encoding, 462 more have an exact tokenizer you can install, and 252 use estimates. [How coverage is measured](docs/coverage.md)
 
 ## Try it from the repository root · prints `2`
 
@@ -49,7 +49,7 @@ with Counter("gpt-4o") as counter:
     print(profile["total"], profile["sections"])
 ```
 
-**In an application, open each model once.** Keep the counter across requests and close it at shutdown. A [counter pool](docs/application.md#counter-lifetime) shares tokenizer data across models.
+**In an application, open each model once.** Pass the cache directory for [installed tokenizers](docs/application.md#install-a-tokenizer). Reuse the counter across requests and close it at shutdown. A [counter pool](docs/application.md#counter-lifetime) shares tokenizer data across models.
 
 Editing a long prompt? Pass each complete revision to [`counter.recount(text)`](docs/application.md#edited-documents). It reuses unchanged regions when the tokenizer can split them safely. Recount can retain text, so keep a separate counter per document or tenant. [Binding versions and methods](docs/bindings.md)
 
@@ -57,8 +57,8 @@ Coming from Lexcount? See the [migration guide](docs/migration.md).
 
 ## How to read a count
 
-- `exact` — The text matches the selected local tokenizer.
-- `formula` — A model-specific rule converts inputs such as image dimensions into tokens.
+- `exact` — The count matches the selected local tokenizer.
+- `formula` — A model-specific rule gives the count. The `unit` field tells you what was counted, such as tokens, encoder positions or codec frames.
 - `estimate` — The count uses a reconstruction, proxy, sampling or fallback.
 
 Check `quality` and `method` on the result of `text()`. The faster `text_batch()` returns integers only. To reject raw-text estimates, set `exact_text: true` in Rust or `exact_text=True` in Python. Chat framing, tools and media can still change the provider’s total. For an unlisted model, [load your own tokenizer](docs/application.md#bring-your-own-tokenizer).
@@ -66,8 +66,8 @@ Check `quality` and `method` on the result of `text()`. The faster `text_batch()
 ## Go further
 
 - [Examples for Rust, Python, Node.js/TypeScript, C, C++, Swift, Ruby, Go, Java/Kotlin, C#/.NET, WebAssembly and the CLI](docs/examples.md)
-- [Requests, batching, chunking and pricing](docs/application.md)
+- [Requests, batching, chunking and pricing](docs/application.md) · [Reranking](docs/application.md#reranking)
 - [Embedding limits, images, PDFs, audio and video](docs/multimodal.md)
-- [Korean tokenizer study](docs/studies/korean-tokenizers.md)
+- [Korean tokenizer study](docs/studies/korean-tokenizers.md) · [한국어 사용 가이드](docs/i18n/korean.md)
 - [Python benchmarks against tiktoken and Hugging Face](docs/benchmarks.md)
 - [Verification](docs/verification.md) · [Contributing](CONTRIBUTING.md) · [MIT license](LICENSE)

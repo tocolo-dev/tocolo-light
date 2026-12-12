@@ -1,7 +1,10 @@
 //! Pure-Rust WordPiece counter for Hugging Face `tokenizer.json` (BERT / BGE / E5 / MiniLM / MPNet).
 use crate::Error;
-use crate::backends::hf_bpe::{AddedFlags, AddedMatcher, PieceSet, PieceSetBuilder, RawAddedToken};
+use crate::backends::hf_bpe::{
+    AddedFlags, AddedMatcher, PieceSet, PieceSetBuilder, RawAddedToken, normalize_nfc,
+};
 use serde::Deserialize;
+use std::borrow::Cow;
 use unicode_categories::UnicodeCategories;
 use unicode_general_category::{GeneralCategory, get_general_category};
 use unicode_normalization_alignments::UnicodeNormalization;
@@ -88,6 +91,7 @@ pub(crate) struct WordPiece {
     initial: PieceIndex,
     continuation: Option<PieceIndex>,
     max_input_chars_per_word: usize,
+    nfc: bool,
     clean_text: bool,
     handle_chinese_chars: bool,
     strip_accents: bool,
@@ -132,20 +136,26 @@ impl WordPiece {
         let Some(ref norm) = parsed.normalizer else {
             return Ok(None);
         };
-        if norm.kind != "BertNormalizer" {
+        // Some Korean encoders use BERT punctuation splitting after NFC
+        // alone. Never clean controls, space CJK, or fold case for these.
+        let nfc = norm.kind == "NFC";
+        if !nfc && norm.kind != "BertNormalizer" {
             return Ok(None);
         }
         let Some(ref pt) = parsed.pre_tokenizer else {
             return Ok(None);
         };
-        if pt.kind != "BertPreTokenizer" {
+        if pt.kind != "BertPreTokenizer"
+            && !(pt.kind == "Sequence"
+                && matches!(pt.pretokenizers.as_slice(), [only] if only.kind == "BertPreTokenizer"))
+        {
             return Ok(None);
         }
 
-        let clean_text = norm.clean_text.unwrap_or(true);
-        let handle_chinese_chars = norm.handle_chinese_chars.unwrap_or(true);
-        let lowercase = norm.lowercase.unwrap_or(true);
-        let strip_accents = norm.strip_accents.unwrap_or(lowercase);
+        let clean_text = !nfc && norm.clean_text.unwrap_or(true);
+        let handle_chinese_chars = !nfc && norm.handle_chinese_chars.unwrap_or(true);
+        let lowercase = !nfc && norm.lowercase.unwrap_or(true);
+        let strip_accents = !nfc && norm.strip_accents.unwrap_or(lowercase);
 
         let mut raw_entries = Vec::new();
         let mut norm_owned: Vec<(String, AddedFlags)> = Vec::new();
@@ -159,13 +169,17 @@ impl WordPiece {
                 rstrip: at.rstrip,
             };
             if at.is_normalized() {
-                let normed = bert_normalize_text(
-                    &at.content,
-                    clean_text,
-                    handle_chinese_chars,
-                    strip_accents,
-                    lowercase,
-                );
+                let normed = if nfc {
+                    normalize_nfc(&at.content).into_owned()
+                } else {
+                    bert_normalize_text(
+                        &at.content,
+                        clean_text,
+                        handle_chinese_chars,
+                        strip_accents,
+                        lowercase,
+                    )
+                };
                 if normed.is_empty() {
                     return Ok(None);
                 }
@@ -243,6 +257,7 @@ impl WordPiece {
             initial,
             continuation,
             max_input_chars_per_word,
+            nfc,
             clean_text,
             handle_chinese_chars,
             strip_accents,
@@ -261,6 +276,72 @@ impl WordPiece {
         self.added_no_ws
     }
 
+    /// Look past the word length limit. One Hangul syllable can occupy nine
+    /// bytes before NFC. Normalization and added tokens can still shift cuts.
+    pub(crate) fn sample_halo(&self) -> usize {
+        let bytes_per_char = if self.nfc { 9 } else { 4 };
+        bytes_per_char * (self.max_input_chars_per_word + 1)
+    }
+
+    #[inline]
+    pub(crate) fn sample_boundary(&self, c: char) -> bool {
+        (c.is_whitespace() && !(self.clean_text && is_bert_control(c)))
+            || (self.handle_chinese_chars && is_chinese_char(c))
+            || is_bert_punc(c)
+    }
+
+    /// A clipped WordPiece word can cost dozens of tokens when the whole
+    /// word costs only one [UNK]. Count the two edge runs with context and
+    /// credit only their overlap. Approximate BERT boundaries on raw text.
+    pub(crate) fn sample_window(
+        &self,
+        text: &str,
+        start: usize,
+        end: usize,
+        context: usize,
+    ) -> Option<f64> {
+        let halo = self.sample_halo();
+        let boundary = |c: char| self.sample_boundary(c);
+        let lo = text.floor_char_boundary(start.saturating_sub(halo));
+        let hi = text.ceil_char_boundary(end.saturating_add(halo).min(text.len()));
+        let after_last = |s: &str| {
+            s.char_indices()
+                .rev()
+                .find(|&(_, c)| boundary(c))
+                .map(|(i, c)| i + c.len_utf8())
+        };
+        let left = lo + after_last(&text[lo..start]).unwrap_or(0);
+        let right = text[end..hi].find(boundary).map_or(hi, |i| end + i);
+        let edge = |a: usize, b: usize| {
+            if a == b {
+                return 0.0;
+            }
+            let tokens = self.count_serial(&text[a..b]);
+            // A word longer than the lookaround can outlive many windows.
+            // Assign a lone token only within one halo of its start.
+            let width = if tokens == 1 {
+                (b - a).min(halo)
+            } else {
+                b - a
+            };
+            let overlap = end.min(a + width).saturating_sub(start.max(a));
+            tokens as f64 * overlap as f64 / width as f64
+        };
+        let window = &text[start..end];
+        let Some(first) = window.find(boundary) else {
+            return Some(edge(left, right));
+        };
+        let first = start + first;
+        let last = start + after_last(window)?;
+        // Preserve ordinary prefix subtraction on short runs, including
+        // tokenizers with added tokens spanning whitespace.
+        let short = context.min(self.max_input_chars_per_word);
+        if first - left <= short && right - last <= short {
+            return None;
+        }
+        Some(edge(left, first) + self.count_serial(&text[first..last]) as f64 + edge(last, right))
+    }
+
     // A partial word can be expensive even when the complete word is one
     // [UNK]. Extend a long run to a real BERT boundary. Isolated punctuation
     // and spaced Chinese characters keep this bounded on JSON and CJK text.
@@ -272,7 +353,9 @@ impl WordPiece {
             if matches!(c, ' ' | '\t' | '\n' | '\r') {
                 return i;
             }
-            if i < target {
+            // NFC can join punctuation with a following mark, e.g. '<'
+            // and U+0338. Only ASCII whitespace is a proven cut here.
+            if self.nfc || i < target {
                 continue;
             }
             if c.is_ascii_punctuation() {
@@ -420,7 +503,7 @@ impl WordPiece {
         if ascii {
             self.count_ascii_streaming(text.as_bytes())
         } else {
-            self.count_pretokenized(&self.bert_normalize(text))
+            self.count_pretokenized(&self.normalize(text))
         }
     }
 
@@ -433,7 +516,7 @@ impl WordPiece {
         if self.added_normalized.is_none() {
             return self.count_ordinary(segment);
         }
-        let normalized = self.bert_normalize(segment);
+        let normalized = self.normalize(segment);
         if normalized.is_empty() {
             return 0;
         }
@@ -494,14 +577,17 @@ impl WordPiece {
         count
     }
 
-    fn bert_normalize(&self, text: &str) -> String {
-        bert_normalize_text(
+    fn normalize<'a>(&self, text: &'a str) -> Cow<'a, str> {
+        if self.nfc {
+            return normalize_nfc(text);
+        }
+        Cow::Owned(bert_normalize_text(
             text,
             self.clean_text,
             self.handle_chinese_chars,
             self.strip_accents,
             self.lowercase,
-        )
+        ))
     }
 
     fn count_pretokenized(&self, text: &str) -> u64 {
@@ -744,6 +830,8 @@ struct RawNormalizer {
 struct RawPreTokenizer {
     #[serde(rename = "type")]
     kind: String,
+    #[serde(default)]
+    pretokenizers: Vec<RawPreTokenizer>,
 }
 
 #[derive(Deserialize)]
@@ -862,6 +950,53 @@ mod tests {
 #[cfg(test)]
 mod unit_tests {
     use super::*;
+
+    #[test]
+    fn nfc_wordpiece_composes_hangul_before_normalized_markers_and_punctuation() {
+        let mut raw = serde_json::json!({
+            "normalizer": {"type": "NFC"},
+            "pre_tokenizer": {"type": "Sequence", "pretokenizers": [{"type":"BertPreTokenizer"}]},
+            "model": {"type":"WordPiece","vocab":{"[UNK]":0,"한":1,"##글":2,"A":3,"##A":4}},
+            "added_tokens":[{"content":"<s>", "normalized":false}]
+        });
+        let load = |spec: &serde_json::Value| {
+            WordPiece::try_load(&serde_json::to_vec(spec).unwrap()).unwrap()
+        };
+        let wp = load(&raw).unwrap();
+        for (s, expected) in [
+            ("한글", 2),
+            ("한글", 2),
+            ("ㅎㅏㄴㄱㅡㄹ", 1),
+            ("漢字", 1),
+            ("AA", 2),
+            ("aa", 1),
+            ("A\0A", 1),
+            ("<s>한글,한글!", 7),
+        ] {
+            assert_eq!(wp.count(s), expected, "{s:?}");
+        }
+        // NFC turns '<' followed by U+0338 into a symbol, keeping the
+        // unbroken word above the WordPiece character limit.
+        let doc = "가가가<\u{338}".to_owned() + &"한".repeat(1024);
+        assert_eq!(wp.count(&doc), 1);
+        assert!(matches!(
+            wp.budget_prefix_hint(&doc, 1),
+            Some(crate::PrefixHint::Fits(1))
+        ));
+        raw["added_tokens"] = serde_json::json!([
+            {"content":"[Q] ", "normalized":true},
+            {"content":"가+", "normalized":true}
+        ]);
+        let wp = load(&raw).unwrap();
+        assert_eq!(wp.count("[Q] 한글"), 3);
+        assert_eq!(wp.count_ordinary("[Q] 한글"), 5);
+        assert_eq!(wp.count("가+가+"), 2);
+        assert!(!wp.can_ws_split());
+        // Additional pre-tokenizer steps cannot be silently ignored.
+        raw["pre_tokenizer"]["pretokenizers"] =
+            serde_json::json!([{"type":"BertPreTokenizer"}, {"type":"Digits"}]);
+        assert!(load(&raw).is_none());
+    }
 
     #[test]
     fn bert_category_fast_paths_cover_every_unicode_scalar() {
@@ -1057,10 +1192,7 @@ mod unit_tests {
                         sentinel,
                         "A ".repeat(50)
                     );
-                    assert_eq!(
-                        wp.count(&text),
-                        wp.count_pretokenized(&wp.bert_normalize(&text))
-                    );
+                    assert_eq!(wp.count(&text), wp.count_pretokenized(&wp.normalize(&text)));
                 }
             }
         }

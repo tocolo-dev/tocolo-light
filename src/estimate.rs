@@ -282,6 +282,12 @@ fn eval_window_in_slice(
         used_spans,
     };
 
+    if let crate::Engine::WordPiece(wp) = counter.engine.as_ref()
+        && let Some(tokens) = wp.sample_window(slice, start, end, HALO_BYTES)
+    {
+        return Ok(sample(tokens, false));
+    }
+
     if use_halo {
         let h_start = slice.floor_char_boundary(start.saturating_sub(HALO_BYTES));
         // If an entire right halo continues the same run, its last token can
@@ -549,27 +555,48 @@ fn eval_file_window(
     scratch: &mut FileWindowScratch,
 ) -> Result<StratumSample, Error> {
     let (start, end) = range;
-    // 4-byte UTF-8 scalars at both `start` and `floor(start) - HALO_BYTES` can back up
-    // by up to 3 bytes each (3 + 32 + 3 = 38 bytes); +8 guarantees full halo alignment.
-    let margin = (HALO_BYTES + 8) as u64;
-    let read_start = start.saturating_sub(margin);
-    // Fetch lookahead in this read so repeated bytes never require a second seek.
-    let lookahead = if use_halo { RUN_LOOKAHEAD } else { HALO_BYTES };
-    let read_end = end.saturating_add((lookahead + 8) as u64).min(file_len);
-    let read_len = usize::try_from(read_end.saturating_sub(read_start))
-        .map_err(|_| Error::Invalid("sampled window exceeds addressable size".into()))?;
-    if read_len == 0 {
-        return Ok(StratumSample::default());
-    }
-    if scratch.read.len() < read_len {
-        scratch.read.resize(read_len, 0);
-    }
-    let raw = &mut scratch.read[..read_len];
-    #[cfg(any(unix, windows))]
-    read_exact_at_offset(file, raw, read_start)?;
-    #[cfg(not(any(unix, windows)))]
-    read_exact_at_offset_serial(file, raw, read_start)?;
-    let at_eof = read_end == file_len;
+    // First try the normal window. WordPiece only needs a wider read when
+    // a word can run past either side of the supplied context.
+    let mut halo = HALO_BYTES;
+    let (raw, read_start, at_eof) = loop {
+        // Both alignment steps can back up to three bytes per UTF-8 scalar.
+        let margin = (halo + 8) as u64;
+        let read_start = start.saturating_sub(margin);
+        let lookahead = if use_halo { RUN_LOOKAHEAD } else { halo };
+        let read_end = end.saturating_add((lookahead + 8) as u64).min(file_len);
+        let read_len = usize::try_from(read_end.saturating_sub(read_start))
+            .map_err(|_| Error::Invalid("sampled window exceeds addressable size".into()))?;
+        if read_len == 0 {
+            return Ok(StratumSample::default());
+        }
+        if scratch.read.len() < read_len {
+            scratch.read.resize(read_len, 0);
+        }
+        let raw = &mut scratch.read[..read_len];
+        #[cfg(any(unix, windows))]
+        read_exact_at_offset(file, raw, read_start)?;
+        #[cfg(not(any(unix, windows)))]
+        read_exact_at_offset_serial(file, raw, read_start)?;
+        let at_eof = read_end == file_len;
+        if let crate::Engine::WordPiece(wp) = counter.engine.as_ref()
+            && halo < wp.sample_halo()
+        {
+            // Any ASCII word boundary in the outer 32 bytes suffices. A
+            // non-ASCII delimiter may cause one unnecessary wider read.
+            let bounded = |bytes: &[u8]| {
+                bytes
+                    .iter()
+                    .any(|&b| b.is_ascii() && wp.sample_boundary(char::from(b)))
+            };
+            if (read_start > 0 && !bounded(&raw[..HALO_BYTES]))
+                || (!at_eof && !bounded(&raw[read_len - HALO_BYTES..]))
+            {
+                halo = wp.sample_halo();
+                continue;
+            }
+        }
+        break (raw, read_start, at_eof);
+    };
     let (valid, trim_left) = match trim_utf8_window(raw, read_start == 0, at_eof) {
         Ok(res) => res,
         Err(e) if at_eof && file.metadata().ok().is_some_and(|m| m.len() > file_len) => {
@@ -634,9 +661,11 @@ impl Counter {
         matches!(self.engine.as_ref(), crate::Engine::ClaudeModern(t) if t.absorbs_trailing_whitespace())
     }
 
-    /// Sample deterministic windows with a 32-byte context. Span-capable engines
+    /// Sample deterministic windows with bounded context. Span-capable engines
     /// credit partial tokens by byte overlap and extend lookahead to 128 bytes
-    /// on long repeated-byte runs. Other engines subtract the left context's
+    /// on long repeated-byte runs. WordPiece credits partial
+    /// runs with a tokenizer-specific lookaround that includes decomposed Hangul
+    /// for NFC tokenizers. Other engines subtract the 32-byte left context's
     /// interior count. Profiles that absorb trailing ASCII whitespace retain
     /// only one byte of that suffix for normalization. Small inputs use full
     /// local counting. For up to 1 MiB of effective input, so do zero estimates

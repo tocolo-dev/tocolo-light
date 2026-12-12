@@ -82,7 +82,34 @@ public sealed class Counter : IDisposable
     public TextCount Recount(string text)
     {
         byte[] bytes = Native.Utf8.GetBytes(text);
-        var value = Native.Response(Native.Recount(handle, bytes, (nuint)bytes.Length));
+        try
+        {
+            return ReadTextCount(Native.Recount(handle, bytes, (nuint)bytes.Length));
+        }
+        catch (EntryPointNotFoundException)
+        {
+            return Text(text);
+        }
+    }
+
+    /// <summary>Count a query and one document with the default reranker formatting before truncation.</summary>
+    public TextCount RerankPair(string query, string document)
+    {
+        byte[] q = Native.Utf8.GetBytes(query);
+        byte[] d = Native.Utf8.GetBytes(document);
+        try
+        {
+            return ReadTextCount(Native.RerankPair(handle, q, (nuint)q.Length, d, (nuint)d.Length));
+        }
+        catch (EntryPointNotFoundException missing)
+        {
+            throw new NotSupportedException("RerankPair requires a newer Tocolo native library.", missing);
+        }
+    }
+
+    private static TextCount ReadTextCount(nint response)
+    {
+        var value = Native.Response(response);
         return new(value.GetProperty("tokens").GetUInt64(), value.GetProperty("quality").GetString()!,
             value.GetProperty("unit").GetString()!, value.GetProperty("method").GetString()!);
     }

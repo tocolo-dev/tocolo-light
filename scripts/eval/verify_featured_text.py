@@ -48,10 +48,18 @@ def main():
             continue
         pin = pins[spec["artifact"]]
         path = args.cache / pin["sha256"]
-        if pin.get("format") == "sentencepiece":
+        if pin.get("format") == "deberta_transformers_5_23":
+            from deberta_reference import deberta_tokenizer
+
+            tokenizer = deberta_tokenizer(path)
+
+            def encode(text, tokenizer=tokenizer):
+                return tokenizer.encode(text, add_special_tokens=False).ids
+
+        elif pin.get("format") == "sentencepiece":
             tokenizer = sentencepiece.SentencePieceProcessor(model_file=str(path))
             encode = tokenizer.encode
-        elif pin.get("chunking") == "kimi":
+        elif pin.get("format") == "tiktoken" and pin.get("chunking") in (None, "kimi"):
             from tiktoken import Encoding
             from tiktoken.load import load_tiktoken_bpe
 
@@ -108,6 +116,7 @@ def main():
                         "tokens": want,
                         "method": method,
                         "quality": quality,
+                        "unit": "tokens",
                     }:
                         raise ValueError(
                             f"Native mismatch for {model} on {suite} input {i}"

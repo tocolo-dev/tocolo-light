@@ -39,6 +39,8 @@
     "meta-llama/llama-4-maverick": "meta-llama/Llama-4-Maverick-17B-128E-Instruct",
     "meta-llama/llama-4-scout": "meta-llama/Llama-4-Scout-17B-16E-Instruct",
     "mistralai/mistral-small-3.1-24b-instruct": "mistralai/Mistral-Small-3.1-24B-Instruct-2503",
+    "nvidia/nemotron-3.5-embed-1b": "nvidia/Nemotron-3.5-Embed-1B-BF16",
+    "nvidia/nemotron-3.5-embed-8b": "nvidia/Nemotron-3.5-Embed-8B-BF16",
     "qwen/qwen3.8-max-0902": "qwen3.8-max"
   },
   "checkpoint": {
@@ -52,6 +54,8 @@
     "meta/muse-spark-open": "meta-models/Muse-Spark-Open-816B-A42B",
     "mistralai/mistral-medium-3-5": "mistralai/Mistral-Medium-3.5-128B",
     "mistralai/mistral-nemo": "mistralai/Mistral-Nemo-Instruct-2407",
+    "nvidia/nemotron-3-nano-30b-a3b": "nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B-BF16",
+    "nvidia/nemotron-3-super-120b-a12b": "nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-FP8",
     "nvidia/nemotron-3.5-lightning": "nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16",
     "nvidia/nemotron-3.5-super-vl": "nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16",
     "qwen/qwen-2.5-72b-instruct": "Qwen/Qwen2.5-72B-Instruct",

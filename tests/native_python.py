@@ -15,7 +15,14 @@ from tocolo.types import Count as ResultCount
 assert Count is ResultCount
 
 fixtures = Path(__file__).parent / "fixtures"
+_contract = json.loads((fixtures / "binding_contract.json").read_bytes())
 with Counter("gpt-4o", exact_text=True) as c:
+    try:
+        c.rerank_pair("query", "document")
+    except ValueError as error:
+        assert "rerank pair" in str(error)
+    else:
+        raise AssertionError("accepted a rerank pair on a chat model")
     stem = ("Testing edits 한글 " * 900) + "\x00"
     for edit in (stem, stem + "hi", "prefix " + stem, stem[20:], "", "hi"):
         assert c.recount(edit) == c.text(edit) == c.count({"op": "recount", "text": edit})
@@ -68,54 +75,14 @@ for model in json.loads((fixtures.parents[1] / "data" / "models.json").read_byte
         continue
     with Counter(model["id"]) as counter:
         for direction, rule in model["audio"].items():
-            sample_rate = {
-                "fish_dac": 44100,
-                "voxtral_tts_reference": 24000,
-                "ming_latents": 44100,
-                "breeze_codec": 24000,
-                "muse_spark_open": 24000,
-                "muse_voice_transcribe": 24000,
-                "mimo_audio_patches": 24000,
-            }.get(rule, 16000)
-            expected = {
-                "rate10": 10,
-                "rate20": 20,
-                "rate25": 25,
-                "rate32": 32,
-                "gemini_embedding": 25,
-                "cohere_transcribe": 13,
-                "gemma4_conformer": 25,
-                "gemma4_unified": 25,
-                "qwen_tts_next": 200,
-                "qwen7": 7,
-                "qwen12_5": 13,
-                "fish_dac": 22,
-                "ming_latents": 13,
-                "breeze_codec": 13,
-                "qwen_asr_flash": 13,
-                "qwen3_asr": 13,
-                "nemotron_transcribe": 13,
-                "kanana_omni": 15,
-                "nemotron_omni": 13,
-                "sov_transcribe": 375,
-                "canary_salm": 13,
-                "step_gen_frames": 13,
-                "parakeet_nemo_v2": 13,
-                "parakeet_transformers_v3": 13,
-                "muse_spark_open": 13,
-                "muse_voice_transcribe": 13,
-                "mimo_audio_patches": 7,
-                "whisper_window": 1500,
-                "higgs_codec_frames": 25,
-                "phonon_latents": 13,
-                "voxtral_tts_reference": 15,
-                "voxtral_tts_output": 13,
-                "voxtral_chunked": 375,
-                "voxtral_transcribe": 13,
-            }[rule]
-            assert (
-                counter.audio(sample_rate, sample_rate, direction)["tokens"] == expected
-            )
+            expected = _contract["one_second_audio"][rule]
+            caps = model_info(model["id"])["capabilities"]["audio"][direction]
+            rate = caps.get("required_sample_rate")
+            assert rate == expected["required_sample_rate"], rule
+            hz = rate or 16_000
+            count = counter.audio(hz, hz, direction)
+            assert count["tokens"] == expected["count"], rule
+            assert count["unit"] == caps["unit"], rule
 if os.environ.get("TOCOLO_TEST_CACHE"):
     with Counter(
         "mistralai/Voxtral-4B-TTS-2603", cache=os.environ["TOCOLO_TEST_CACHE"]
@@ -135,6 +102,15 @@ with Counter("nvidia/NVIDIA-Nemotron-3.5-Transcribe-30B-A4B") as model:
     assert model.audio(1439, 16000, "input")["tokens"] == 1
     assert model.audio(1440, 16000, "input")["tokens"] == 2
 if cache := os.environ.get("TOCOLO_TEST_CACHE"):
+    refs = json.loads((fixtures / "rerank_pairs.json").read_bytes())
+    for group in refs["groups"]:
+        with Counter(group["models"][0][0], cache=cache, exact_text=True) as pair:
+            for (query, doc), tokens in zip(refs["pairs"], group["counts"], strict=True):
+                result = pair.rerank_pair(query, doc)
+                assert result["tokens"] == tokens and result["quality"] == "exact"
+                assert result == pair.count(
+                    {"op": "rerank_pair", "query": query, "document": doc}
+                )
     for name, tokens, quality in (
         ("deepseek-ai/DeepSeek-V4.1-Flash-1017", 31, "exact"),
         ("glm-5.3-flash", 13, "estimate"),
@@ -407,6 +383,19 @@ with tempfile.TemporaryDirectory() as tmp_cache:
     assert lex_cache.verify(tmp_cache)["orphaned_count"] == 1
     old_artifact = Path(tmp_cache, "a" * 64)
     old_artifact.write_bytes(b"old")
+    for operation in (lex_cache.verify, lex_cache.prune):
+        try:
+            operation(old_artifact)
+        except OSError:
+            pass
+        else:
+            raise AssertionError("treated a file as an empty cache")
+    try:
+        lex_cache.prune(tmp_cache, dry_run=None)
+    except TypeError:
+        pass
+    else:
+        raise AssertionError("accepted invalid dry_run")
     preview = lex_cache.prune(tmp_cache, dry_run=True)
     assert preview["would_remove"] == [str(old_artifact)] and preview["removed_count"] == 0
     assert old_artifact.is_file()
@@ -417,6 +406,44 @@ with tempfile.TemporaryDirectory() as tmp_cache:
         lex_cache.install("Qwen/Qwen3-8B", tmp_cache, file=src_art)
         assert lex_cache.status("Qwen/Qwen3-8B", tmp_cache)["verified"]
         assert lex_cache.verify(tmp_cache)["verified_count"] == 1
+
+        from unittest.mock import patch
+
+        # An I/O error does not prove that a file is corrupt.
+        with patch.object(lex_cache.os, "open", side_effect=PermissionError):
+            try:
+                lex_cache.prune(tmp_cache, dry_run=True)
+            except PermissionError:
+                pass
+            else:
+                raise AssertionError("prune ignored an unreadable artifact")
+
+        # A blocked later destination must leave earlier entries intact.
+        bundle = Path(tmp_cache, "models.lxcb")
+        models_in_bundle = ("sentence-transformers/all-MiniLM-L6-v2", "BAAI/bge-base-en-v1.5")
+        slots = [Path(tmp_cache, all_pins[name]["sha256"]) for name in models_in_bundle]
+        with bundle.open("wb") as out:
+            out.write(b"LXCB0001" + len(slots).to_bytes(4, "little"))
+            for slot in slots:
+                payload = (src_art.parent / slot.name).read_bytes()
+                out.write(slot.name.encode("ascii") + len(payload).to_bytes(8, "little") + payload)
+        slots[0].write_bytes(b"keep")
+        slots[1].mkdir()
+        try:
+            lex_cache.import_bundle(bundle, tmp_cache)
+        except ValueError as error:
+            assert "cache destination" in str(error)
+        else:
+            raise AssertionError("import replaced a directory")
+        assert slots[0].read_bytes() == b"keep"
+        assert not list(Path(tmp_cache).glob(".tocolo-tmp-*"))
+        slots[1].rmdir()
+        imported = lex_cache.import_bundle(bundle, tmp_cache)
+        assert imported["imported_count"] == len(slots)
+        for row in imported["imported"] + lex_cache.verify(tmp_cache)["verified"]:
+            assert row["artifact"] == min(
+                name for name, pin in all_pins.items() if pin["sha256"] == row["sha256"]
+            )
 with Counter("gemini-embedding-2") as c:
     pdf = fixtures / "two-pages.pdf"
     assert c.pdf_bytes(pdf.read_bytes()) == c.pdf_file(pdf)
@@ -424,6 +451,15 @@ with Counter("gemini-embedding-2") as c:
     assert c.wav_bytes(wav.read_bytes(), "input") == c.wav_file(wav, "input")
 
 with CounterPool(os.environ.get("TOCOLO_TEST_CACHE", ".")) as pool:
+    dated = "gpt-4o-2099-01-01"
+    contract = {"source": "contract", "models": {"gpt-4o": {"input": 11}, dated: {"input": 19}}}
+    with pool.open(dated) as c:
+        assert c.cost({"input": 1}, prices=contract)["total_trillionths_usd"] == "19"
+        local = {"kind": "local", "currency": "KRW", "prices": contract}
+        assert c.currency_cost({"input": 1}, local)["total_trillionths"] == "19"
+    rows = pool.compare_text([dated, "gpt-4o"], "Hello", prices=contract, sort_by_cost=True)
+    assert [r.get("requested_model") for r in rows] == [None, dated]
+    assert [r["cost_trillionths_usd"] for r in rows] == ["11", "19"]
     scalar = pool.open("gpt-4o", exact_text=True)
     if os.environ.get("TOCOLO_TEST_CACHE"):
         with pool.open("gemini-2.5-pro") as c:
@@ -719,7 +755,6 @@ with Counter("gpt-4o", exact_text=True) as _c_audit:
         assert "previous_response_id" in str(_exc)
 
 # Shared cross-binding contract fixture (`tests/fixtures/binding_contract.json`).
-_contract = json.loads((fixtures / "binding_contract.json").read_bytes())
 for _tc in _contract["text_cases"]:
     with Counter(_tc["model"], exact_text=True) as _cc:
         _r = _cc.text(_tc["text"])

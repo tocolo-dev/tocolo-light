@@ -60,14 +60,16 @@ internal static partial class Native
         return value;
     }
 
-    internal static JsonElement Response(nint address)
+    internal static unsafe JsonElement Response(nint address)
     {
         if (address == 0)
             throw new InvalidOperationException("No JSON response from Tocolo.");
         try
         {
-            JsonElement result = JsonElement.Parse(Marshal.PtrToStringUTF8(address)!,
-                new JsonDocumentOptions { MaxDepth = 256 });
+            // The ABI owns this NUL-terminated UTF-8 buffer until Free. Parse copies
+            // the bytes into the returned element, avoiding an intermediate UTF-16 string.
+            var utf8 = MemoryMarshal.CreateReadOnlySpanFromNullTerminated((byte*)address);
+            JsonElement result = JsonElement.Parse(utf8, new JsonDocumentOptions { MaxDepth = 256 });
             if (result.ValueKind == JsonValueKind.Object && result.TryGetProperty("error", out var error))
                 throw new TocoloException(error.GetString()!);
             return result;
@@ -159,6 +161,11 @@ internal static partial class Native
     [LibraryImport(Library, EntryPoint = "tocolo_v2_recount")]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     internal static partial nint Recount(CounterHandle handle, ReadOnlySpan<byte> data, nuint length);
+
+    [LibraryImport(Library, EntryPoint = "tocolo_v2_rerank_pair")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial nint RerankPair(CounterHandle handle, ReadOnlySpan<byte> query, nuint queryLength,
+        ReadOnlySpan<byte> document, nuint documentLength);
 
     [LibraryImport(Library, EntryPoint = "tocolo_v2_text_tokens")]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]

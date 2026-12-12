@@ -164,7 +164,7 @@ def _verify_file(path: Path, expected_bytes: int, expected_sha256: str) -> bool:
         if not stat.S_ISREG(lstat.st_mode) or lstat.st_size != expected_bytes:
             return False
         fd = os.open(path, flags)
-    except OSError:
+    except FileNotFoundError:
         return False
     fd_owned = True
     digest = hashlib.sha256()
@@ -184,8 +184,6 @@ def _verify_file(path: Path, expected_bytes: int, expected_sha256: str) -> bool:
                 if total > expected_bytes:
                     return False
                 digest.update(chunk)
-    except OSError:
-        return False
     finally:
         if fd_owned:
             try:
@@ -193,6 +191,24 @@ def _verify_file(path: Path, expected_bytes: int, expected_sha256: str) -> bool:
             except OSError:
                 pass
     return total == expected_bytes and digest.hexdigest() == expected_sha256
+
+
+def _check_destination(dest: Path) -> None:
+    # A rename replaces a symlink itself, never its target.
+    try:
+        mode = dest.lstat().st_mode
+    except FileNotFoundError:
+        return
+    if not (stat.S_ISREG(mode) or stat.S_ISLNK(mode)):
+        raise ValueError(f"expected a file at cache destination {dest}")
+
+
+def _cache_entries(root: Path) -> list[Path]:
+    # Only an absent cache is empty. Report bad paths and I/O errors.
+    try:
+        return sorted(root.iterdir())
+    except FileNotFoundError:
+        return []
 
 
 def _atomic_replace(tmp_name: str, dest: Path, expected_bytes: int, expected_sha256: str) -> None:
@@ -298,6 +314,7 @@ def install(
     dest = cache_path / pin["sha256"]
     if _verify_file(dest, pin["bytes"], pin["sha256"]):
         return dest
+    _check_destination(dest)
 
     if file is not None:
         src = Path(file)
@@ -362,34 +379,43 @@ def install(
     return dest
 
 
+def _pins_by_digest(library: PathArg | None) -> dict[str, tuple[str, dict[str, Any]]]:
+    """Use the CLI's first catalog name in lexical order for each shared file."""
+    by_sha: dict[str, tuple[str, dict[str, Any]]] = {}
+    for repo, pin in artifacts(library=library).items():
+        sha = pin["sha256"]
+        if sha not in by_sha or repo < by_sha[sha][0]:
+            by_sha[sha] = (repo, pin)
+    return by_sha
+
+
 def verify(cache_dir: PathArg, *, library: PathArg | None = None) -> VerifyReport:
     """Verify every file in `cache_dir` against the pinned artifact registry."""
     cache_path = Path(cache_dir)
-    by_sha = {pin["sha256"]: (repo, pin) for repo, pin in artifacts(library=library).items()}
+    by_sha = _pins_by_digest(library)
     verified: list[VerifiedArtifactEntry] = []
     corrupt: list[CorruptArtifactEntry] = []
     orphaned: list[str] = []
-    if cache_path.is_dir():
-        for entry in sorted(cache_path.iterdir()):
-            if entry.name.startswith(_TEMP_PREFIX):
-                continue
-            try:
-                st = os.lstat(entry)
-            except OSError:
-                continue
-            match = by_sha.get(entry.name)
-            if not stat.S_ISREG(st.st_mode) and not stat.S_ISLNK(st.st_mode):
-                if match is not None:
-                    corrupt.append({"artifact": match[0], "path": str(entry)})
-                continue
-            if match is None:
-                orphaned.append(str(entry))
+    for entry in _cache_entries(cache_path):
+        if entry.name.startswith(_TEMP_PREFIX):
+            continue
+        try:
+            st = os.lstat(entry)
+        except FileNotFoundError:
+            continue
+        match = by_sha.get(entry.name)
+        if not stat.S_ISREG(st.st_mode) and not stat.S_ISLNK(st.st_mode):
+            if match is not None:
+                corrupt.append({"artifact": match[0], "path": str(entry)})
+            continue
+        if match is None:
+            orphaned.append(str(entry))
+        else:
+            repo, pin = match
+            if not stat.S_ISLNK(st.st_mode) and _verify_file(entry, pin["bytes"], pin["sha256"]):
+                verified.append({"artifact": repo, "sha256": entry.name})
             else:
-                repo, pin = match
-                if not stat.S_ISLNK(st.st_mode) and _verify_file(entry, pin["bytes"], pin["sha256"]):
-                    verified.append({"artifact": repo, "sha256": entry.name})
-                else:
-                    corrupt.append({"artifact": repo, "path": str(entry)})
+                corrupt.append({"artifact": repo, "path": str(entry)})
     return {
         "verified_count": len(verified),
         "corrupt_count": len(corrupt),
@@ -408,47 +434,49 @@ def prune(
     Unrelated names and nonempty directories are preserved. In dry-run mode
     would_remove lists the candidates and removed is empty.
     """
+    if type(dry_run) is not bool:
+        raise TypeError("dry_run must be a boolean")
     cache_path = Path(cache_dir)
-    by_sha = {pin["sha256"]: pin for pin in artifacts(library=library).values()}
+    by_sha = _pins_by_digest(library)
     removed: list[str] = []
     would_remove: list[str] = []
     now = time.time()
-    if cache_path.is_dir():
-        for entry in sorted(cache_path.iterdir()):
-            staging = entry.name.startswith(_TEMP_PREFIX)
-            if not staging and not re.fullmatch(r"[0-9a-f]{64}", entry.name):
+    for entry in _cache_entries(cache_path):
+        staging = entry.name.startswith(_TEMP_PREFIX)
+        if not staging and not re.fullmatch(r"[0-9a-f]{64}", entry.name):
+            continue
+        match = by_sha.get(entry.name)
+        pin = match[1] if match else None
+        try:
+            st = entry.lstat()
+            is_dir = stat.S_ISDIR(st.st_mode)
+            if is_dir:
+                if pin is None or any(entry.iterdir()):
+                    continue
+            elif not (stat.S_ISREG(st.st_mode) or stat.S_ISLNK(st.st_mode)):
                 continue
-            pin = by_sha.get(entry.name)
-            try:
-                st = entry.lstat()
-                is_dir = stat.S_ISDIR(st.st_mode)
-                if is_dir:
-                    if pin is None or any(entry.iterdir()):
-                        continue
-                elif not (stat.S_ISREG(st.st_mode) or stat.S_ISLNK(st.st_mode)):
+            elif staging:
+                if now - st.st_mtime < _STALE_TEMP_SECS:
                     continue
-                elif staging:
-                    if now - st.st_mtime < _STALE_TEMP_SECS:
-                        continue
-                elif pin and stat.S_ISREG(st.st_mode) and _verify_file(entry, pin["bytes"], pin["sha256"]):
-                    continue
-                if dry_run:
-                    would_remove.append(str(entry))
-                    continue
-                if is_dir:
-                    entry.rmdir()
-                else:
-                    entry.unlink()
-                removed.append(str(entry))
-            except (FileNotFoundError, IsADirectoryError):
+            elif pin and stat.S_ISREG(st.st_mode) and _verify_file(entry, pin["bytes"], pin["sha256"]):
                 continue
-            except PermissionError:
-                if pin and _verify_file(entry, pin["bytes"], pin["sha256"]):
-                    continue
+            if dry_run:
+                would_remove.append(str(entry))
+                continue
+            if is_dir:
+                entry.rmdir()
+            else:
+                entry.unlink()
+            removed.append(str(entry))
+        except (FileNotFoundError, IsADirectoryError):
+            continue
+        except PermissionError:
+            if pin and _verify_file(entry, pin["bytes"], pin["sha256"]):
+                continue
+            raise
+        except OSError as exc:
+            if exc.errno != errno.ENOTEMPTY:
                 raise
-            except OSError as exc:
-                if exc.errno != errno.ENOTEMPTY:
-                    raise
     return {
         "dry_run": dry_run,
         "would_remove": would_remove,
@@ -471,7 +499,7 @@ def import_bundle(
     library: PathArg | None = None,
 ) -> ImportBundleReport:
     """Import an air-gapped `LXCB0001` bundle created by `tocolo cache bundle`."""
-    by_sha = {pin["sha256"]: (repo, pin) for repo, pin in artifacts(library=library).items()}
+    by_sha = _pins_by_digest(library)
     cache_path = Path(cache_dir)
     cache_path.mkdir(parents=True, exist_ok=True)
     staged: list[tuple[str, str, int, str]] = []
@@ -543,6 +571,10 @@ def import_bundle(
             if reader.read(1):
                 raise ValueError("unexpected trailing bytes in Tocolo bundle")
 
+        # As in the CLI, check every slot before promoting even one file.
+        # Each rename is atomic. Other writers can still change later slots.
+        for _, sha, _, _ in staged:
+            _check_destination(cache_path / sha)
         imported: list[VerifiedArtifactEntry] = []
         for repo, sha, length, tmp_name in staged:
             dest = cache_path / sha

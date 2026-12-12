@@ -158,6 +158,38 @@ class ReviewAndApply(unittest.TestCase):
         self.assertEqual(json.loads(self.pricing.read_bytes())["models"], old)
         self.assertEqual(self.models.read_bytes(), self.before[0])
 
+    def test_full_rebuild_keeps_curated_metadata_visible_in_review(self):
+        shipped = {m["id"]: m for m in json.loads(self.before[0])}
+        snapshot = {}
+        # Supply the routes needed for a full rebuild, without a network fixture.
+        for name, row in shipped.items():
+            provider = snapshot.setdefault(row["provider"], {"models": {}})
+            provider["models"][name] = {"modalities": self.row["modalities"]}
+        tts = "gemini-2.5-flash-preview-tts"
+        embed = "Qwen/Qwen3-VL-Embedding-2B"
+        vl = "nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16"
+        snapshot["google"]["models"][tts]["limit"] = {"context": 8192, "output": 16384}
+        snapshot["Qwen"]["models"][embed]["limit"] = {"context": 32768}
+        snapshot["nvidia"]["models"][vl]["cost"] = {"input": 1, "output": 2}
+        snapshot["openai"]["models"]["gpt-4o"] = self.row
+        self.snapshot.write_text(json.dumps(snapshot))
+        self.run_review()
+        review = json.loads(self.review.read_bytes())
+        for field, name in (("limits", tts), ("limits", embed), ("pricing", vl)):
+            change = review[field][name]
+            self.assertNotEqual(change["before"], change["candidate"])
+            self.assertFalse(change["eligible"])
+        self.assert_unchanged()
+
+        catalog._rebuild(self.snapshot)
+        rebuilt = {m["id"]: m for m in json.loads(self.models.read_bytes())}
+        prices = json.loads(self.pricing.read_bytes())["models"]
+        for name in (tts, embed):
+            self.assertEqual(rebuilt[name]["limits"], shipped[name]["limits"])
+        self.assertEqual(prices[vl], json.loads(self.before[1])["models"][vl])
+        self.assertEqual(rebuilt["gpt-4o"]["limits"]["context_window"], 1000)
+        self.assertEqual(prices["gpt-4o"]["input"], 1_000_000)
+
     def test_malformed_tiers_cannot_be_silently_dropped(self):
         self.row["cost"]["tiers"] = [{"tier": {"size": 16, "type": "unknown"}}]
         self.preview()

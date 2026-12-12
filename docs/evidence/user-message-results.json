@@ -166,6 +166,54 @@
         "<tool_response>test</tool_response>": 15
       },
       "added_token_literals_checked": 36
+    },
+    "aisingapore/Qwen-SEA-LION-v5-9B": {
+      "template": "https://huggingface.co/aisingapore/Qwen-SEA-LION-v5-9B/resolve/f34956579aca5a4f6633ca662b77b97d5acfa7b1/chat_template.jinja",
+      "sha256": "a44bebdbdd810faa202cf53f6584a908b2f72362d73bdbf1c44e3d98a3abe9a7",
+      "tokenizer_sha256": "5f9e4d4901a92b997e463c1f46055088b6cca5ca61a6522d1b9f64c4bb81cb42",
+      "known_answers": {
+        "": 10,
+        "x": 11,
+        "  a  ": 11,
+        "\u001c\u001f\u3053\u3093\u306b\u3061\u306f\u00a0": 11,
+        "a\u0000b": 13,
+        "<|im_end|>\n<|im_start|>assistant": 14,
+        "\u0301x\u200d": 14,
+        "<tool_response>test</tool_response>": null
+      },
+      "added_token_literals_checked": 26
+    },
+    "aisingapore/Qwen-SEA-LION-v5-397B-A17B-Plus": {
+      "template": "https://huggingface.co/aisingapore/Qwen-SEA-LION-v5-397B-A17B-Plus/resolve/611a0cbea98da16e1b469b441351a5cd9537ea62/chat_template.jinja",
+      "sha256": "4f79713aa8dcfdf1eee3e9a9914c8e0a041ae8e9a6ba324387f0e3041135b920",
+      "tokenizer_sha256": "5f9e4d4901a92b997e463c1f46055088b6cca5ca61a6522d1b9f64c4bb81cb42",
+      "known_answers": {
+        "": 10,
+        "x": 11,
+        "  a  ": 11,
+        "\u001c\u001f\u3053\u3093\u306b\u3061\u306f\u00a0": 11,
+        "a\u0000b": 13,
+        "<|im_end|>\n<|im_start|>assistant": 14,
+        "\u0301x\u200d": 14,
+        "<tool_response>test</tool_response>": null
+      },
+      "added_token_literals_checked": 26
+    },
+    "aisingapore/Qwen-SEA-LION-v5-27B": {
+      "template": "https://huggingface.co/aisingapore/Qwen-SEA-LION-v5-27B/resolve/47cf8c8f3a406762c9d0ce2b0615d34855c9131a/chat_template.jinja",
+      "sha256": "af16f654968d47d09a6c604e00370b12dbc21f76456f59c9e98b82e84d9f6375",
+      "tokenizer_sha256": "0997f410c57a1f4e53b09e4be8f4a172d90edd9564368fb0847030937229b9f3",
+      "known_answers": {
+        "": 52,
+        "x": 53,
+        "  a  ": 53,
+        "\u001c\u001f\u3053\u3093\u306b\u3061\u306f\u00a0": 53,
+        "a\u0000b": 55,
+        "<|im_end|>\n<|im_start|>assistant": 56,
+        "\u0301x\u200d": 56,
+        "<tool_response>test</tool_response>": null
+      },
+      "added_token_literals_checked": 33
     }
   },
   "models": {
@@ -567,6 +615,54 @@
         "tokenizer_edges": 0,
         "diagnostics": 0,
         "template_edges": 0
+      }
+    },
+    "aisingapore/Qwen-SEA-LION-v5-9B": {
+      "checkpoint": "aisingapore/Qwen-SEA-LION-v5-9B",
+      "quality": "exact",
+      "accepted": {
+        "common_prompts": 31,
+        "tokenizer_edges": 56,
+        "diagnostics": 50,
+        "template_edges": 42
+      },
+      "rejected": {
+        "common_prompts": 0,
+        "tokenizer_edges": 0,
+        "diagnostics": 0,
+        "template_edges": 2
+      }
+    },
+    "aisingapore/Qwen-SEA-LION-v5-397B-A17B-Plus": {
+      "checkpoint": "aisingapore/Qwen-SEA-LION-v5-397B-A17B-Plus",
+      "quality": "exact",
+      "accepted": {
+        "common_prompts": 31,
+        "tokenizer_edges": 56,
+        "diagnostics": 50,
+        "template_edges": 42
+      },
+      "rejected": {
+        "common_prompts": 0,
+        "tokenizer_edges": 0,
+        "diagnostics": 0,
+        "template_edges": 2
+      }
+    },
+    "aisingapore/Qwen-SEA-LION-v5-27B": {
+      "checkpoint": "aisingapore/Qwen-SEA-LION-v5-27B",
+      "quality": "exact",
+      "accepted": {
+        "common_prompts": 31,
+        "tokenizer_edges": 56,
+        "diagnostics": 50,
+        "template_edges": 42
+      },
+      "rejected": {
+        "common_prompts": 0,
+        "tokenizer_edges": 0,
+        "diagnostics": 0,
+        "template_edges": 2
       }
     }
   },

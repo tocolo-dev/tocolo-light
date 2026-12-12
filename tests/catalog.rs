@@ -348,15 +348,18 @@ fn readme_quickstarts_and_i18n_parity() {
             destinations(readmes[0].1, "README.md"),
             "{name} link destinations"
         );
-        let intro = body.split("## ").next().unwrap();
-        for count in [tocolo::models().len(), bundled, provisioned, estimated] {
-            assert!(
-                intro
-                    .split(|c: char| !c.is_ascii_digit())
-                    .any(|n| n == count.to_string()),
-                "{name} missing catalog count {count}"
-            );
-        }
+        let counts: Vec<_> = body
+            .lines()
+            .find(|line| line.contains("/models.md)"))
+            .unwrap()
+            .split(|c: char| !c.is_ascii_digit())
+            .filter_map(|n| n.parse::<usize>().ok())
+            .collect();
+        assert_eq!(
+            counts,
+            [tocolo::models().len(), bundled, provisioned, estimated],
+            "{name} catalog totals"
+        );
         assert!(
             body.contains("vec![0..5, 5..11]"),
             "{name} missing fixed Range<usize> token_spans quickstart"
@@ -376,79 +379,83 @@ fn readme_quickstarts_and_i18n_parity() {
             );
         }
     }
+}
 
-    // Verify the detailed catalog stats stay synced with live catalog metadata.
-    let coverage = include_str!("../docs/coverage.md");
-    let all_models = tocolo::models();
-    let all_artifacts = tocolo::artifacts();
-    let files = all_artifacts
+#[test]
+fn generated_inventory_matches_runtime_catalog() {
+    use tocolo::Backend;
+    let inventory = include_str!("../docs/models.md");
+    let (summary, _) = inventory.split_once("\n## Audio\n").unwrap();
+    let models = tocolo::models();
+    let artifacts = tocolo::artifacts();
+    let files = artifacts
         .values()
-        .map(|a| a.sha256.as_str())
+        .map(|a| &a.sha256)
         .collect::<std::collections::BTreeSet<_>>()
         .len();
-    let embeddings = all_models.iter().filter(|m| m.task == "embedding").count();
-    let single_user = all_models.iter().filter(|m| m.single_user).count();
-    let backend_count = |backend| all_models.iter().filter(|m| m.backend == backend).count();
-    let vision_count = all_models.iter().filter(|m| m.vision.is_some()).count();
-    let audio_count = all_models.iter().filter(|m| m.audio.is_some()).count();
-    let pdf_count = all_models.iter().filter(|m| m.pdf.is_some()).count();
-    let sheet = tocolo::PriceSheet::bundled();
-    let priced_count = all_models
+    let sheet = PriceSheet::bundled();
+    let priced: Vec<_> = models
         .iter()
-        .filter(|m| sheet.models.contains_key(&m.id))
-        .count();
-    let tiered_count = sheet
-        .models
-        .values()
+        .filter_map(|m| sheet.models.get(&m.id))
+        .collect();
+    let tiered = priced
+        .iter()
         .filter(|r| r.long_context_threshold.is_some() || !r.tiers.is_empty())
         .count();
-    for expected in [
-        format!("**{} identifiers**", all_models.len()),
-        format!("**{} pinned artifacts**", all_artifacts.len()),
-        format!("{files} distinct files"),
-        format!("**{embeddings}** entries are embedding models"),
-        format!("{single_user} identifiers support a complete single-user request"),
-        format!("| Bundled OpenAI encoding | {bundled} |"),
-        format!("| Pinned model tokenizer | {provisioned} |"),
-        format!(
-            "| Reconstructed Claude tokenizer | {} |",
-            backend_count(tocolo::Backend::Claude)
+    assert!(summary.contains(&format!("{} model IDs,", models.len())));
+    assert!(summary.contains(&format!(
+        "{} pins with {files} distinct SHA-256 digests",
+        artifacts.len()
+    )));
+    let backend = |kind| models.iter().filter(|m| m.backend == kind).count();
+    let count = |filter: fn(&tocolo::Model) -> bool| models.iter().filter(|m| filter(m)).count();
+    for (label, total) in [
+        (
+            "Bundled exact encoding",
+            backend(Backend::O200kBase) + backend(Backend::Cl100kBase),
         ),
-        format!(
-            "| Published reference or corresponding checkpoint | {} |",
-            backend_count(tocolo::Backend::Reference)
+        ("Exact with installed tokenizer", backend(Backend::Artifact)),
+        ("Claude reconstruction", backend(Backend::Claude)),
+        ("SDK or checkpoint reference", backend(Backend::Reference)),
+        (
+            "Inferred tokenizer or configuration",
+            backend(Backend::Inferred),
         ),
-        format!(
-            "| Inferred tokenizer or documented base configuration | {} |",
-            backend_count(tocolo::Backend::Inferred)
-                + backend_count(tocolo::Backend::MeasuredO200k)
+        (
+            "Measured o200k_base estimate",
+            backend(Backend::MeasuredO200k),
         ),
-        format!(
-            "| General proxy | {} |",
-            backend_count(tocolo::Backend::Proxy)
-        ),
-        format!("{vision_count} image"),
-        format!("{audio_count} audio"),
-        format!("{pdf_count} PDF"),
-        format!("{priced_count} priced"),
-        format!("{tiered_count} long-context tiered"),
+        ("Generic estimate", backend(Backend::Proxy)),
+        ("Image", count(|m| m.vision.is_some())),
+        ("Dedicated video rule", count(|m| m.video.is_some())),
+        ("Audio", count(|m| m.audio.is_some())),
+        ("PDF", count(|m| m.pdf.is_some())),
+        ("Embedding", count(|m| m.task == "embedding")),
+        ("Reranking", count(|m| m.task == "reranking")),
+        ("Single-user prompt", count(|m| m.single_user)),
+        ("Bundled pricing", priced.len()),
+        ("Long-context pricing", tiered),
     ] {
         assert!(
-            coverage.contains(&expected),
-            "docs/coverage.md drifted from live catalog stat: missing `{expected}`"
+            summary.contains(&format!("| {label} | {total} |\n")),
+            "Refresh {label} with scripts/model_inventory.py --update-readmes"
         );
     }
-    let architecture = include_str!("../docs/architecture.md");
-    for expected in [
-        format!("**{} model IDs**", all_models.len()),
-        format!("**{} pinned artifacts**", all_artifacts.len()),
-        format!("{files} distinct SHA-256 digests"),
-    ] {
-        assert!(
-            architecture.contains(&expected),
-            "docs/architecture.md missing `{expected}`"
-        );
-    }
+    // Renaming an ID leaves all totals unchanged.
+    let (_, providers) = inventory.split_once("\n## Text\n").unwrap();
+    let mut ids: Vec<_> = providers
+        .lines()
+        .filter_map(|line| {
+            line.strip_prefix("| `")?
+                .split_once("` | ")
+                .map(|(id, _)| id)
+        })
+        .collect();
+    ids.sort_unstable();
+    assert!(
+        ids.into_iter().eq(models.iter().map(|m| m.id.as_str())),
+        "Refresh provider rows with scripts/model_inventory.py --update-readmes"
+    );
 }
 
 #[test]
@@ -797,6 +804,7 @@ fn model_capabilities_single_source_of_truth_matches_all_catalog_models() {
             assert!(caps.raw_text.artifact_sha256.is_none());
         }
         assert_eq!(caps.single_user_template, m.single_user);
+        assert_eq!(caps.rerank_pair, m.task == "reranking", "{}", m.id);
         assert_eq!(caps.pdf, m.pdf);
         assert_eq!(caps.has_limits, m.limits.is_some());
         assert_eq!(

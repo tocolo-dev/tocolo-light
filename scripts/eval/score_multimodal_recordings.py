@@ -14,6 +14,7 @@ import yaml
 from compare_proxies import ROOT, Counter, read
 from score_nova2_recordings import CassetteLoader, body
 from score_sdk_recordings import git
+from tocolo import model_info
 
 REV = "a450bbe4496420904f192004f2b533cc6a93cf0f"
 PREFIX = "spec/fixtures/vcr_cassettes"
@@ -227,15 +228,8 @@ def shared_audio():
                 continue
             with Counter(model["id"]) as counter:
                 for direction, rule in rules.items():
-                    hz = {
-                        "fish_dac": 44100,
-                        "ming_latents": 44100,
-                        "breeze_codec": 24000,
-                        "voxtral_tts_reference": 24000,
-                        "muse_spark_open": 24000,
-                        "muse_voice_transcribe": 24000,
-                        "mimo_audio_patches": 24000,
-                    }.get(rule, 16000)
+                    caps = model_info(model["id"])["capabilities"]["audio"]
+                    hz = caps[direction].get("required_sample_rate", 16000)
                     counts = []
                     qualities = []
                     for ms in milliseconds:
@@ -258,7 +252,12 @@ def shared_audio():
                                 and direction == "input"
                                 and frames == 0
                             )
-                            or (rule == "canary_salm" and frames < 320)
+                            or (rule in {"canary_salm", "canary_v2"} and frames < 320)
+                            or (rule in {"kanana_omni", "phi4_multimodal"} and frames < 400)
+                            or (
+                                rule in {"nemotron_omni", "vibe_voice_asr", "nemotron_asr_streaming", "audio_flamingo3", "audio_flamingo_next"}
+                                and frames == 0
+                            )
                             or (rule == "parakeet_nemo_v2" and frames <= 256)
                             or (rule == "mimo_audio_patches" and frames <= 480)
                         ):

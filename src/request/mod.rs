@@ -4,6 +4,7 @@ mod embedding;
 pub(crate) mod gemini;
 pub mod openai;
 pub(crate) mod profile;
+mod rerank;
 pub(crate) mod templates;
 pub(crate) mod trim;
 
@@ -572,6 +573,42 @@ fn add_image_tokens(breakdown: &mut CountBreakdown, image: crate::Count) -> Resu
     add_tokens(&mut breakdown.images, image.tokens)
 }
 
+fn add_audio_tokens(
+    counter: &Counter,
+    breakdown: &mut CountBreakdown,
+    audio: crate::Count,
+) -> Result<(), Error> {
+    use crate::{AudioMethod::*, CountUnit};
+    let in_context = match audio.unit {
+        CountUnit::Tokens | CountUnit::AudioTokens | CountUnit::Placeholders => true,
+        CountUnit::CodecFrames => false,
+        // These processors represent a prompt span with one position per
+        // audio embedding. Other encoders have an independent time axis.
+        CountUnit::EncoderPositions => matches!(
+            counter.model().audio.as_ref().and_then(|rules| rules.input),
+            Some(
+                Qwen3Asr
+                    | QwenAsrFlash
+                    | MimoAudioPatches
+                    | MuseSparkOpen
+                    | SovTranscribe
+                    | CanarySalm
+                    | VoxtralChunked
+                    | VoxtralTranscribe
+                    | VoxtralTtsReference
+                    | MingLatents
+            )
+        ),
+    };
+    if !in_context {
+        return Err(Error::Unsupported(format!(
+            "cannot add {} to request tokens. Use Counter::audio() separately",
+            audio.unit
+        )));
+    }
+    add_tokens(&mut breakdown.audio, audio.tokens)
+}
+
 pub(crate) fn count_part(
     counter: &Counter,
     part: &ContentPart,
@@ -607,19 +644,19 @@ pub(crate) fn count_part(
             frames,
             sample_rate,
         } => {
-            add_tokens(
-                &mut breakdown.audio,
-                counter
-                    .audio(*frames, *sample_rate, AudioDirection::Input)?
-                    .tokens,
+            add_audio_tokens(
+                counter,
+                breakdown,
+                counter.audio(*frames, *sample_rate, AudioDirection::Input)?,
             )?;
         }
         ContentPart::WavBytes { data } => {
             #[cfg(feature = "wav")]
             {
-                add_tokens(
-                    &mut breakdown.audio,
-                    counter.wav_bytes(data, AudioDirection::Input)?.tokens,
+                add_audio_tokens(
+                    counter,
+                    breakdown,
+                    counter.wav_bytes(data, AudioDirection::Input)?,
                 )?;
             }
             #[cfg(not(feature = "wav"))]
@@ -631,11 +668,10 @@ pub(crate) fn count_part(
             }
         }
         ContentPart::AudioBytes { data } => {
-            add_tokens(
-                &mut breakdown.audio,
-                counter
-                    .audio_bytes(data, AudioDirection::Input, true)?
-                    .tokens,
+            add_audio_tokens(
+                counter,
+                breakdown,
+                counter.audio_bytes(data, AudioDirection::Input, true)?,
             )?;
         }
         ContentPart::PdfBytes { data } => {
@@ -800,9 +836,19 @@ impl Counter {
         if self.model().task == "embedding" {
             return embedding::count(self, request, capture);
         }
+        if self.model().task == "reranking" {
+            return Err(Error::Unsupported(
+                "use rerank_pair(query, document) for a reranking checkpoint".into(),
+            ));
+        }
         if self.model().task == "decision" {
             return Err(Error::Unsupported(
                 "decision checkpoints require the serialized scoring input as raw text".into(),
+            ));
+        }
+        if self.model().task == "image_to_text" {
+            return Err(Error::Unsupported(
+                "count the document image and the serialized task prompt separately".into(),
             ));
         }
         if self.model().backend == Backend::Claude {

@@ -35,6 +35,33 @@ PROFILES = {
 }
 PROOF = "context_decision_agrees_with_widened_arithmetic"
 
+# Reviewed download sources. The Qwen3-8B pin also covers the identical SHA for
+# Qwen3 Reranker and Nemotron Labs Agent Context Aware.
+PR_MODELS = (
+    "BAAI/bge-large-en-v1.5",
+    "gemini-2.5-pro",
+    "google/gemma-4-E4B-it",
+    "Qwen/Qwen3-8B",
+    "Qwen/Qwen3-VL-Embedding-2B",
+    "Qwen/Qwen3.5-27B",
+    "UCSC-VLAA/OpenEmbed-0.8B",
+    "mistralai/Voxtral-4B-TTS-2603",
+    "qwen-max",
+    "skt/A.X-K2",
+    "nlpai-lab/KURE-v3",
+    "nlpai-lab/KURE-Reranker-base",
+    "nlpai-lab/KURE-Reranker-nano",
+    "dragonkue/bge-reranker-v2-m3-ko",
+    "BAAI/bge-reranker-v2-m3",
+    "cross-encoder/ms-marco-MiniLM-L12-v2",
+    "cross-encoder/mmarco-mMiniLMv2-L12-H384-v1",
+    "Alibaba-NLP/gte-multilingual-reranker-base",
+    "Alibaba-NLP/gte-reranker-modernbert-base",
+    "hindsight-ai/hs-rerank-1",
+    "nvidia/Nemotron-3.5-Rerank-1B-BF16",
+    "nvidia/llama-nemotron-rerank-1b-v2",
+)
+
 
 def kani_environment(out):
     return dict(
@@ -101,6 +128,9 @@ def run(args):
     history = out / "runs" / run_id
     history.mkdir(parents=True)
     env = dict(os.environ)
+    # A developer's partial-cache filters must not narrow release evidence.
+    env.pop("TOCOLO_TEST_MODELS", None)
+    env.pop("TOCOLO_TEST_SCALAR_MODELS", None)
     # All Cargo commands run from ROOT. Resolve relative overrides once so the
     # package consumer and evidence hashes use the same output as the build.
     native_target = (ROOT / (env.get("CARGO_TARGET_DIR") or "target")).resolve()
@@ -213,15 +243,7 @@ def run(args):
                 ],
             )
             if lane == "prepare-pr":
-                for model in (
-                    "BAAI/bge-large-en-v1.5",
-                    "gemini-2.5-pro",
-                    "Qwen/Qwen3-8B",
-                    "Qwen/Qwen3.5-27B",
-                    "UCSC-VLAA/OpenEmbed-0.8B",
-                    "mistralai/Voxtral-4B-TTS-2603",
-                    "qwen-max",
-                ):
+                for model in PR_MODELS:
                     command(
                         "pin-" + model.replace("/", "-"),
                         [
@@ -410,7 +432,7 @@ def run(args):
                     "test_summaries": [
                         line
                         for line in log.read_text().splitlines()
-                        if line.startswith("test result:")
+                        if line.startswith(("test result:", "Ran ", "OK"))
                     ],
                 }
 

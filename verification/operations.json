@@ -27,6 +27,7 @@
   "operations": {
     "text": {"required": ["text"], "optional": {"calibration": "nullable"}, "result": "Count"},
     "recount": {"required": ["text"], "result": "Count"},
+    "rerank_pair": {"required": ["query", "document"], "result": "Count"},
     "text_with_special": {"required": ["text"], "optional": {"special": "default"}, "result": "Count"},
     "token_spans": {"required": ["text"], "result": "ByteRange[]"},
     "user_message": {"required": ["text"], "optional": {"calibration": "nullable"}, "result": "Count"},

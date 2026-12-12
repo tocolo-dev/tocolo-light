@@ -13,6 +13,12 @@ fn request_model_cannot_upgrade_an_unrecognized_snapshot_to_exact() {
     assert!(base.matches_model("openrouter/openai/gpt-4o"));
     assert!(base.chat(&chat("OPENAI/GPT-4O")).is_ok());
     assert!(!base.matches_model(snapshot));
+    assert!(estimated.matches_model(snapshot));
+    assert!(!estimated.matches_model("gpt-4o-2099-01-02"));
+    assert!(matches!(
+        estimated.chat(&chat("gpt-4o-2099-01-02")),
+        Err(Error::Invalid(_))
+    ));
     assert!(matches!(base.chat(&chat(snapshot)), Err(Error::Invalid(_))));
     let request = serde_json::from_value(json!({"model":snapshot, "input":"Hi"})).unwrap();
     assert!(matches!(
@@ -49,7 +55,8 @@ fn explicit_template_controls_warn_but_unrelated_settings_do_not() {
     use tocolo::{Quality, ResponsesRequest};
     let c = Counter::new("gpt-6.3-astra", Options::default()).unwrap();
     let mut wire = json!({"messages":[{"role":"user","content":"hello"}],
-        "temperature":0,"stream":true,"reasoning":null,"chat_template_kwargs":{}});
+        "temperature":0,"stream":true,"reasoning":null,"chat_template_kwargs":{},"documents":[],
+        "parallel_tool_calls":true,"tool_choice":"auto"});
     let plain: ChatRequest = serde_json::from_value(wire.clone()).unwrap();
     assert!(plain.template_options.is_empty());
     let base = c.chat_detailed(&plain).unwrap();
@@ -68,6 +75,28 @@ fn explicit_template_controls_warn_but_unrelated_settings_do_not() {
         ("conversational_mode", json!(true)),
         ("thinking_mode", json!(null)),
         ("add_generation_prompt", json!(null)),
+        ("skip_reasoning", json!(true)),
+        ("force_reasoning", json!(false)),
+        ("skip_think", json!(true)),
+        ("think_render_option", json!("all")),
+        ("date_string", json!("01 Jan 2026")),
+        ("current_date", json!("2026-03-01")),
+        ("knowledge_cutoff", json!("2026-01")),
+        ("model_identity", json!("custom")),
+        ("platform_instruction_override", json!("alternate")),
+        ("developer_instruction", json!("")),
+        ("convert_first_system_msg", json!(false)),
+        ("skip_thinking", json!(true)),
+        ("grounding", json!("ENABLED")),
+        ("documents", json!([{"text":"서울"}])),
+        ("provider_system_prompt", json!(true)),
+        ("default_system_prompt", json!(false)),
+        ("parallel_tool_calls", json!(false)),
+        (
+            "tool_choice",
+            json!({"type":"function","function":{"name":"f"}}),
+        ),
+        ("function_call", json!("none")),
     ] {
         wire[key] = value.clone();
         let chat: ChatRequest = serde_json::from_value(wire.clone()).unwrap();
@@ -110,6 +139,35 @@ fn explicit_template_controls_warn_but_unrelated_settings_do_not() {
         c.profile_responses(&responses, None).unwrap().warnings,
         ["chat_template_options_not_modeled"]
     );
+}
+
+#[test]
+fn responses_reports_unmodeled_async_functions() {
+    use serde_json::json;
+    use tocolo::{Quality, ResponsesRequest};
+    let c = Counter::new("gpt-4o", Options::default()).unwrap();
+    for enabled in [false, true] {
+        let request: ResponsesRequest = serde_json::from_value(json!({
+            "input":"서울",
+            "tools":[{"type":"function","name":"read","async":enabled,"parameters":{"type":"object"}}]
+        })).unwrap();
+        let count = c.openai_responses(&request).unwrap();
+        assert_eq!(
+            count
+                .warnings
+                .iter()
+                .any(|s| s == "responses_async_tool_not_modeled"),
+            enabled
+        );
+        if enabled {
+            assert_eq!(count.quality, Quality::Estimate);
+        }
+        #[cfg(feature = "cli")]
+        assert_eq!(
+            c.profile_responses(&request, None).unwrap().warnings,
+            count.warnings
+        );
+    }
 }
 
 #[derive(Deserialize)]
@@ -1761,6 +1819,108 @@ fn remote_context_references_rejected_offline_and_gemini_schema_matches_sdk() {
 }
 
 #[test]
+fn requests_keep_independent_acoustic_units_out_of_context_totals() {
+    use tocolo::{AudioDirection, ContentPart, Error, Message, Request, Role};
+
+    let clip = |rate| Request {
+        messages: vec![Message {
+            role: Role::User,
+            content: vec![ContentPart::AudioFrames {
+                frames: u64::from(rate),
+                sample_rate: rate,
+            }],
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    for (id, rate) in [
+        ("openai/whisper-large-v3", 16_000),
+        ("nvidia/parakeet-tdt-0.6b-v3", 16_000),
+        ("CohereLabs/cohere-transcribe-03-2026", 16_000),
+        ("nvidia/canary-1b-v2", 16_000),
+        ("nvidia/nemotron-3.5-asr-streaming-0.6b", 16_000),
+        ("BreezeBlue/Breeze-TTS-2", 24_000),
+        ("fishaudio/s2-pro", 44_100),
+        ("stepaudio-3-gen-preview", 44_100),
+    ] {
+        let c = Counter::new(id, Options::default()).unwrap();
+        let valid = c
+            .audio(u64::from(rate), rate, AudioDirection::Input)
+            .unwrap();
+        assert!(valid.tokens > 0);
+        assert!(
+            matches!(c.count_request(&clip(rate)), Err(Error::Unsupported(msg)) if msg.contains(&valid.unit.to_string())),
+            "{id}"
+        );
+        assert!(
+            matches!(
+                c.profile_request(&clip(rate), None),
+                Err(Error::Unsupported(_))
+            ),
+            "{id}"
+        );
+    }
+    // Some older profiles report encoder_positions for actual prompt spans.
+    for (id, expected) in [
+        ("Qwen/Qwen3-ASR-1.7B-hf", 13),
+        ("nvidia/canary-qwen-2.5b", 13),
+        ("microsoft/Phi-4-multimodal-instruct", 13),
+        ("nvidia/audio-flamingo-next-hf", 27),
+        #[cfg(feature = "bundled-openai")]
+        ("gpt-realtime", 10),
+    ] {
+        let c = Counter::new(id, Options::default()).unwrap();
+        assert_eq!(
+            c.count_request(&clip(16_000)).unwrap().breakdown.audio,
+            expected,
+            "{id}"
+        );
+    }
+}
+
+#[cfg(feature = "wav")]
+#[test]
+fn provider_adapters_cannot_relabel_whisper_encoder_positions_as_tokens() {
+    use base64::Engine;
+    use serde_json::json;
+    use tocolo::{ContentPart, Error, Message, Request, Role};
+
+    let c = Counter::new("openai/whisper-large-v3", Options::default()).unwrap();
+    let bytes = include_bytes!("fixtures/silence.wav");
+    let b64 = base64::engine::general_purpose::STANDARD.encode(bytes);
+    let part = json!({"type":"input_audio", "input_audio":{"data":b64, "format":"wav"}});
+    let messages = json!([{"role":"user", "content":[part]}]);
+    let chat = serde_json::from_value(json!({"messages":messages})).unwrap();
+    let responses = serde_json::from_value(json!({"input":[{"role":"user","content":[
+        {"type":"input_audio","audio_url":format!("data:audio/wav;base64,{b64}")}
+    ]}]}))
+    .unwrap();
+    let request = |part| Request {
+        messages: vec![Message {
+            role: Role::User,
+            content: vec![part],
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    for result in [
+        c.count_request(&request(ContentPart::WavBytes {
+            data: bytes.to_vec(),
+        })),
+        c.count_request(&request(ContentPart::AudioBytes {
+            data: bytes.to_vec(),
+        })),
+        c.chat_detailed(&chat),
+        c.openai_responses(&responses),
+    ] {
+        assert!(
+            matches!(&result, Err(Error::Unsupported(msg)) if msg.contains("encoder_positions")),
+            "{result:?}"
+        );
+    }
+}
+
+#[test]
 fn profile_request_omits_audio_cost_instead_of_text_rate_fallback() {
     use tocolo::{ContentPart, Message, PriceSheet, Request, Role};
 
@@ -2353,6 +2513,52 @@ fn open_embed_rejects_ambiguous_ordering_and_reserved_media_placeholders() {
             Err(Error::Invalid(_))
         ));
     }
+}
+
+#[test]
+fn jina_v4_keeps_single_image_framing_out_of_text_and_image_counts() {
+    use serde_json::json;
+    use tocolo::{Detail, Error, Quality};
+    let c = Counter::new("jinaai/jina-embeddings-v4", Options::default()).unwrap();
+    let image = json!({"type":"image_dimensions","width":448,"height":448});
+    let text = json!({"type":"text","text":"Query: 사진"});
+    let request = |content| {
+        serde_json::from_value(json!({"messages":[{"role":"user","content":content}]})).unwrap()
+    };
+    // Qwen2VLImageProcessor grid [1, 32, 32] merged 2 × 2, two image delimiters,
+    // and the checkpoint tokenizer applied to the single-image template.
+    let input = request(json!([image]));
+    let count = c.count_request(&input).unwrap();
+    assert_eq!((count.total, count.quality), (267, Quality::Estimate));
+    assert_eq!(count.breakdown.images, 258);
+    assert_eq!(count.breakdown.framing, 9);
+    assert_eq!(count.breakdown.text, 0);
+    assert_eq!(c.profile_request(&input, None).unwrap().total, count.total);
+    let raw = c.count_request(&request(json!([text]))).unwrap();
+    assert_eq!(raw.total, c.text_tokens("Query: 사진").unwrap());
+    assert_eq!(raw.breakdown.framing, 0);
+    for parts in [
+        json!([image, text]),
+        json!([text, image]),
+        json!([image, image]),
+        json!([text, text]),
+        json!([{"type":"video","duration_ms":1000,"width":448,"height":448}]),
+    ] {
+        assert!(c.count_request(&request(parts)).is_err());
+    }
+    assert!(matches!(
+        c.video(1000, None, Some(448), Some(448), Detail::Auto),
+        Err(Error::Unsupported(_))
+    ));
+    assert!(matches!(
+        c.image(448, 448, Detail::High),
+        Err(Error::Unsupported(_))
+    ));
+    assert!(matches!(
+        c.image(2001, 10, Detail::Auto),
+        Err(Error::Invalid(_))
+    ));
+    assert!(c.capabilities().video.is_none());
 }
 
 #[test]

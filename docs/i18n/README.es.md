@@ -4,7 +4,7 @@
 
 Tocolo (pronunciado «toko-lo», de *Token Counting Locally*) cuenta o estima los tokens en tu equipo. Antes de enviar una solicitud a un LLM, puedes comprobar si cabe en la ventana de contexto y estimar su coste. También puedes dividir documentos para generar embeddings. La biblioteca de Rust, la CLI y las interfaces para otros lenguajes comparten el mismo motor. El recuento funciona sin conexión, sin claves de API y sin los pesos del modelo.
 
-El [catálogo](../models.md) incluye **558 identificadores de modelo**, contando los alias. Para texto sin formato, 41 permiten un recuento exacto con las codificaciones incluidas y otros 287 al instalar el tokenizador correspondiente. Para los 230 restantes, Tocolo ofrece una estimación. [Cómo medimos la cobertura](../coverage.md)
+El [catálogo](../models.md) incluye **756 identificadores de modelo**, contando los alias. Para texto sin formato, 42 permiten un recuento exacto con las codificaciones incluidas y otros 462 al instalar el tokenizador correspondiente. Para los 252 restantes, Tocolo ofrece una estimación. [Cómo medimos la cobertura](../coverage.md)
 
 ## Prueba en la raíz del repositorio · resultado esperado `2`
 
@@ -49,7 +49,7 @@ with Counter("gpt-4o") as counter:
     print(profile["total"], profile["sections"])
 ```
 
-**Abre un contador por modelo y reutilízalo entre solicitudes.** Ciérralo al salir de la aplicación. Un [grupo de contadores](../application.md#counter-lifetime) permite compartir los datos del tokenizador entre modelos.
+**Abre un contador por modelo y reutilízalo entre solicitudes.** Si [instalas un tokenizador](../application.md#install-a-tokenizer), indica la ruta de la caché al abrir el contador. Ciérralo al salir de la aplicación. Un [grupo de contadores](../application.md#counter-lifetime) permite compartir los datos del tokenizador entre modelos.
 
 Al editar un documento, pasa cada versión completa a [`counter.recount(text)`](../application.md#edited-documents). Si el tokenizador lo permite, se aprovecha el recuento de los fragmentos sin cambios. El contador puede conservar el texto anterior. Usa un contador distinto para cada documento o cliente. [Versiones y métodos por lenguaje](../bindings.md)
 
@@ -58,7 +58,7 @@ Al editar un documento, pasa cada versión completa a [`counter.recount(text)`](
 ## Cómo interpretar el resultado
 
 - `exact` — El recuento coincide con el del tokenizador local elegido.
-- `formula` — Una regla específica del modelo convierte datos como las dimensiones de una imagen en un número de tokens.
+- `formula` — El recuento sigue una regla del modelo. El campo `unit` indica qué se cuenta, por ejemplo, tokens, posiciones del codificador o tramas del códec.
 - `estimate` — Tocolo estima el total mediante una reconstrucción, un tokenizador alternativo, un muestreo o una regla de respaldo.
 
 Consulta `quality` y `method` en el resultado de `text()`. `text_batch()` solo devuelve números enteros. Para rechazar las estimaciones de texto sin formato, usa `exact_text: true` en Rust o `exact_text=True` en Python. El formato del chat, las herramientas y los archivos multimedia pueden afectar al total que indique el proveedor. Si tu modelo no figura en el catálogo, [carga tu propio tokenizador](../application.md#bring-your-own-tokenizer).
@@ -66,7 +66,7 @@ Consulta `quality` y `method` en el resultado de `text()`. `text_batch()` solo d
 ## Más información
 
 - [Ejemplos para Rust, Python, Node.js/TypeScript, C, C++, Swift, Ruby, Go, Java/Kotlin, C#/.NET, WebAssembly y la CLI](../examples.md)
-- [Solicitudes, procesamiento por lotes, división de documentos y precios](../application.md)
+- [Solicitudes, procesamiento por lotes, división de documentos y precios](../application.md) · [Reordenación de resultados](../application.md#reranking)
 - [Límites de los modelos de embeddings, imágenes, PDF, audio y vídeo](../multimodal.md)
-- [Estudio de tokenizadores de modelos coreanos](../studies/korean-tokenizers.md)
+- [Estudio de tokenizadores de modelos coreanos](../studies/korean-tokenizers.md) · [한국어 사용 가이드](korean.md)
 - [Comparativa de rendimiento en Python con tiktoken y Hugging Face](../benchmarks.md) · [Verificación](../verification.md) · [Cómo contribuir](../../CONTRIBUTING.md) · [Licencia MIT](../../LICENSE)

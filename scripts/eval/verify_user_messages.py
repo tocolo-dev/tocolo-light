@@ -29,6 +29,14 @@ EXAMPLES = [
     "\u0301x\u200d",
     "<tool_response>test</tool_response>",
 ]
+SCALAR_STYLES = {"delimited", "ax4", "ax_k", "kanana"}
+SCALAR_EXAMPLES = EXAMPLES[:-1] + [
+    "값이 꽤 올랐잖아요. 괜찮으세요?",
+    "한글 토큰",
+    "/no_think",
+    " 한글 /no_think </think> ",
+    "/no_think /think <_end_think>",
+]
 
 
 def gateway_examples(model, sources, fetch):
@@ -88,6 +96,12 @@ def load_template(repo, pin, sources, fetch):
 
 
 def expected(template, tokenizer, text, tokens, repo):
+    # The Devstral Small 2 PixtralProcessor reserves [IMG] in text-only requests.
+    if repo == "mistralai/Devstral-Small-2-24B-Instruct-2512" and "[IMG]" in text:
+        return None
+    # The two Audio Flamingo processors reject audio placeholders without clips.
+    if repo in ("nvidia/audio-flamingo-3-hf", "nvidia/audio-flamingo-next-hf") and "<sound>" in text:
+        return None
     # Kanana O's processor checks the rendered placeholder count against
     # supplied media. No media is present in this scalar suite.
     if repo == "kakaocorp/kanana-2-o-1.3b" and any(
@@ -106,6 +120,10 @@ def expected(template, tokenizer, text, tokens, repo):
     try:
         full = render(template, text, **tokens)
     except TemplateError as exc:
+        if repo == "microsoft/Aion-1.0-Instruct-2.3B" and str(exc).startswith(
+            "aion chat template: content of a 'user' message contains reserved control token "
+        ):
+            return None
         if str(exc) not in (
             "No user query found in messages.",
             "Message content contains image special token <｜deepseek_image｜>. Images should be provided as image content blocks.",
@@ -125,6 +143,8 @@ def check(counter, text, want, quality):
                 "requires a user query",
                 "requires an image content block",
                 "reserves media markers",
+                "reserves control tokens",
+                "reserves <sound> for audio inputs",
             )
         ):
             raise
@@ -141,6 +161,11 @@ def main():
         parser.add_argument("--" + key, type=Path, required=True)
     parser.add_argument("--fetch", action="store_true")
     parser.add_argument(
+        "--scalar-fixture",
+        type=Path,
+        help="also write all scalar chat reference vectors for the offline Rust tests",
+    )
+    parser.add_argument(
         "--checkpoint",
         action="append",
         help="restrict to a pinned template (repeatable) and skip hosted diagnostics",
@@ -151,6 +176,14 @@ def main():
         s: [r["text"] for r in json.loads((FIXTURES / (s + ".json")).read_bytes())]
         for s in ("common_prompts", "tokenizer_edges")
     }
+    suites["korean"] = list(
+        json.loads((FIXTURES / "korean_text.json").read_bytes())["examples"].values()
+    )
+    suites["scalar"] = SCALAR_EXAMPLES
+    if args.checkpoint:
+        suites["korean_tokenizers"] = json.loads(
+            (ROOT / "docs/evidence/korean-tokenizers.json").read_bytes()
+        )["cases"]
     if not args.checkpoint:
         suites["diagnostics"] = list(
             diagnostic_texts(args.sources, hosted, args.fetch).values()
@@ -177,6 +210,7 @@ def main():
         "gateway": [],
     }
     pins = json.loads((ROOT / "data/artifacts.json").read_bytes())
+    scalar = {}
     for repo, pin in pins.items():
         if args.checkpoint and repo not in args.checkpoint:
             continue
@@ -186,6 +220,7 @@ def main():
             "mistral_tekken",
             "kimi_k2",
             "kimi_k3",
+            "qwen4",  # Ranked segments. The compatibility Jinja cannot reproduce the IDs.
         ):
             continue
         template, url, tokens = load_template(repo, pin, args.sources, args.fetch)
@@ -206,6 +241,10 @@ def main():
         }
         for index, model in enumerate(profile["models"]):
             quality = "exact" if model == repo else "estimate"
+            if profile["style"] in SCALAR_STYLES:
+                if model in scalar or None in truth["scalar"]:
+                    raise ValueError(f"Invalid scalar reference for {model}")
+                scalar[model] = truth["scalar"]
             with Counter(model, cache=args.cache) as counter:
                 for name, texts in suites.items():
                     for text, want in zip(texts, truth[name], strict=True):
@@ -223,6 +262,19 @@ def main():
                     report["checkpoints"][repo]["added_token_literals_checked"] = len(
                         markers
                     )
+                if repo in (
+                    "nvidia/NVIDIA-Nemotron-Nano-9B-v2",
+                    "nvidia/Nemotron-3-Nano-Omni-30B-A3B-Reasoning-BF16",
+                ):
+                    for directive in (
+                        "한글 /no_think",
+                        "/no_think /think",
+                        "/no_think </think>",
+                        "<_end_think>",
+                        "/th/thinkink",
+                    ):
+                        want = expected(template, tok, directive, tokens, repo)
+                        check(counter, directive, want, quality)
                 if not args.checkpoint and model in GATEWAY:
                     for text, request_id, count, url in gateway_examples(
                         model, args.sources, args.fetch
@@ -250,6 +302,19 @@ def main():
         missing = set(args.checkpoint) - report["checkpoints"].keys()
         if missing:
             parser.error(f"no Jinja verification for {sorted(missing)}")
+    if args.scalar_fixture:
+        # Do not replace the fixture with a partial run. Use reference counts,
+        # never the values returned by the implementation under test.
+        required = {
+            model
+            for pin in pins.values()
+            if (profile := pin.get("user_template", {})).get("style") in SCALAR_STYLES
+            for model in profile["models"]
+        }
+        if scalar.keys() != required:
+            parser.error(f"missing scalar templates for {sorted(required - scalar.keys())}")
+        rows = {"texts": SCALAR_EXAMPLES, "counts": dict(sorted(scalar.items()))}
+        args.scalar_fixture.write_text(json.dumps(rows, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     args.output.write_text(json.dumps(report, indent=2) + "\n")
 
 

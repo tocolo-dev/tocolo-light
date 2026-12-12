@@ -143,6 +143,7 @@ class CurrencyCost(TypedDict):
 
 class ModelComparison(TypedDict):
     model: str
+    requested_model: NotRequired[str]
     provider: str
     tokens: int
     output_tokens: int

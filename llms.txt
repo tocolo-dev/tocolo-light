@@ -6,13 +6,17 @@
 
 - **Zero network on the counting path**: `Counter` and `CounterPool` never open sockets, require API keys, or download assets. Network downloads exist exclusively in `cache` CLI / cache helper modules.
 - **Zero CMake / C++ default build**: Pure-Rust native engines cover the pinned `tokenizer.json` artifacts (ByteLevel BPE, Metaspace BPE, WordPiece, Unigram), pure-Rust SentencePiece, bundled `o200k_base`/`cl100k_base`, Tekken/tiktoken ranked BPE, reconstructed Claude DFA, Gemini 4, Grok, Kimi, DashScope, and Inkling H200K.
-- **Catalog**: 558 model IDs, 281 SHA-256-pinned artifacts, 212 image models, 28 dedicated video rules, 70 embedding models, 135 single-user request profiles (exact and estimated), 104 audio models, 89 PDF models, 251 priced models (43 with long-context tiers).
+- The [model inventory](docs/models.md) lists current coverage, tokenizer requirements and per-model evidence. The [runtime registry](data/models.json) contains media rules and limits.
 - **Count quality**. Detailed text counts return `quality` (`exact` | `formula` | `estimate`) and `method`. Setting `exact_text: true` rejects proxy or dated-snapshot fallbacks with `Error::ExactUnavailable`. Structured requests and media can still require estimates. Inspect `quality`, `breakdown` and `warnings` on the request result.
+- [Tokenizer setup](docs/application.md#install-a-tokenizer). Pass the cache directory explicitly to counters or pools. The CLI reads `TOCOLO_CACHE` and chooses a default directory. External tokenizers have [separate terms](NOTICE).
 - **Integrity**: Corrupt or SHA-256/byte-length-mismatched cached artifacts return `Error::Artifact` and never silently fall back.
 
 Use [`Counter::recount`](src/recount.rs) on successive complete raw documents. One eligible snapshot per counter is retained up to 4 MiB. Empty input releases it. For versions and language methods see [binding compatibility](docs/bindings.md).
 
 ## Primary Documentation
+
+- [Korean examples](docs/i18n/korean.md) explain Unicode normalization, retrieval and query–document inputs.
+- [Microsoft and NVIDIA profiles](docs/studies/microsoft-and-nvidia.md) describe tokenizers and processor scopes for text, retrieval, vision and speech.
 
 - [README.md](README.md): Project overview, Rust and Python quickstarts, [binding and CLI examples](docs/examples.md), and [Python benchmark comparisons](docs/benchmarks.md) (also in [zh-CN](docs/i18n/README.zh-CN.md), [ja](docs/i18n/README.ja.md), [es](docs/i18n/README.es.md), [fr](docs/i18n/README.fr.md), [ko](docs/i18n/README.ko.md)).
 - [AGENTS.md](AGENTS.md): Core invariants, repository module map, verification commands, and `fossil-mcp` hygiene workflow.
@@ -20,8 +24,7 @@ Use [`Counter::recount`](src/recount.rs) on successive complete raw documents. O
 - [docs/architecture.md](docs/architecture.md): Internal tokenizer engines, request adapters, and caching design.
 - [Embedding inputs, processor defaults and video metadata](docs/multimodal.md)
 - [docs/live-verification.md](docs/live-verification.md) describes the optional hosted comparison tool, budget limits and offline replay of usage receipts. Counting and release tests need no provider credentials.
-- [docs/models.md](docs/models.md): Complete list of all 558 catalog model IDs and aliases.
-- [docs/coverage.md](docs/coverage.md): Accuracy matrix, verification sources, and coverage notes.
+- [Coverage and evidence](docs/coverage.md) explains when counts are exact and how estimates are evaluated.
 - [docs/verification.md](docs/verification.md): Reproducible parity tests and evidence logs.
 - [CONTRIBUTING.md](CONTRIBUTING.md): Contributor guidelines and PR verification checklist.
 - [SECURITY.md](SECURITY.md): Offline security model, SHA-256 verification, and vulnerability disclosure.
@@ -30,6 +33,7 @@ Use [`Counter::recount`](src/recount.rs) on successive complete raw documents. O
 
 - **Construction**: `Counter::new(model, Options)`, `Counter::from_artifact_bytes(id, bytes, exact_text)`, `Counter::from_tokenizer_bytes(name, CustomFormat, bytes)`, `Counter::from_tokenizer_file(name, CustomFormat, path)`, `CounterPool::new(cache_dir)` (`open`, `len`, `is_empty`, `preload`, `evict`, `clear`, `compare_text`, `compare_request`).
 - **Text, Spans & Sampled Estimation**: `text`, `text_tokens`, `text_with_special(text, SpecialTokens)`, `text_tokens_with_special`, `text_batch`, `token_spans` (returns `Vec<Range<usize>>` with half-open UTF-8 byte ranges that can split a character), `estimate_sampled(text, SampleOptions)` & `estimate_file_sampled(path, SampleOptions)` (nominal bounds `lower_bound_95` / `upper_bound_95`, actual error may exceed the target), `check_context_sampled(text, reserved_output, limits, SampleOptions)` (hard budget gate using proven bounds or full counting, carrying `provisional` for estimated models) & `check_context_sampled_provisional(...)` (explicit opt-in statistical confidence gate), `fits`, `truncate`, `chunks`, `chunk_with(text, ChunkOptions)`.
+- [Reranking](docs/application.md#reranking) uses `Counter::rerank_pair(query, document)` before padding and truncation. Check `capabilities.rerank_pair` and install the matching tokenizer.
 - **Structured Requests**: `count_request(&Request)`, `profile_request(&Request, Option<&PriceSheet>)`, `count_requests_batch`, `trim_request(&Request, TrimOptions)`, `trim_requests_batch`, `chat`, `chat_detailed`, `openai_responses`, `openai_responses_with_prior`, `anthropic_messages`, `anthropic_messages_detailed` (`cached_input_tokens` estimates the cacheable prefix from `cache_control` and does not establish a hit), `gemini_request`, `gemini_request_detailed`, `gemini_request_detailed_with_cached`, `user_message`, `calibrated_text`, `calibrated_user_message`.
 - **Comparison**: `compare_text(&[Counter], text, CompareOptions)`, `compare_request(&[Counter], &Request, CompareOptions)` (or `CounterPool::compare_text(&[&str], ...)` / `CounterPool::compare_request(&[&str], ...)`).
 - **Context, Batching & Cost**: `check_context` (raw text for embeddings), `request_limits` (includes space for automatic embedding markers), `estimate_cost(&Usage, Option<&PriceSheet>)`, `BatchPlanner::plan`, `BatchPlanner::plan_with_costs`.
@@ -61,7 +65,7 @@ Install from a checkout with `cargo install --path . --locked --features cli,par
 Global flags: `--cache <DIR>` (or `TOCOLO_CACHE` env var / OS default cache dir), `--exact-text`, `-q`/`--raw` (bare scalar output).
 
 - Text, spans & budgeting: `text`, `estimate`, `token-spans`, `text-batch`, `fits`, `truncate`, `chunk`, `count-dir`
-- Requests & profiling: `request`, `profile`, `chat`, `responses`, `anthropic-messages`, `gemini-request`, `user-message`, `trim-request`, `batch-jsonl`, `compare`
+- Requests & profiling: `request`, `profile`, `chat`, `responses`, `anthropic-messages`, `gemini-request`, `user-message`, `rerank-pair`, `trim-request`, `batch-jsonl`, `compare`
 - Multimodal: `image`, `dimensions`, `audio`, `wav`, `audio-file`, `speech-request`, `pdf`, `video`
 - Planning & catalog: `context`, `cost`, `models`, `info`
 - Offline cache: `cache` (`status`, `install`, `install-provider`, `verify`, `prune`, `bundle`, `import`)

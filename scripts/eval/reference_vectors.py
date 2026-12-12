@@ -22,6 +22,11 @@ texts = [
     "  \r\n  ",
     "100,000.005",
 ]
+exact = {
+    row["artifact"]
+    for row in json.loads((root / "data/models.json").read_bytes())
+    if row["backend"] == "artifact"
+}
 gold = {}
 for name in ("cl100k_base", "o200k_base"):
     enc = tiktoken.get_encoding(name)
@@ -35,10 +40,18 @@ for repo, pin in json.loads((root / "data/artifacts.json").read_text()).items():
             "regression_vectors"
         ]["tinker_counts"]
         continue
-    if pin.get("asset_only") and not repo.startswith("cohere-public/"):
+    if pin.get("asset_only") and repo not in exact:
         continue  # Evaluated against the common proxy cohort reference suite.
     key = pin["sha256"]
     if key in gold:
+        continue
+    if pin.get("format") == "deberta_transformers_5_23":
+        from deberta_reference import deberta_tokenizer
+
+        tokenizer = deberta_tokenizer(cache / key)
+        gold[key] = [
+            len(tokenizer.encode(t, add_special_tokens=False).ids) for t in texts
+        ]
         continue
     if pin.get("format") == "sentencepiece":
         import sentencepiece
@@ -46,7 +59,7 @@ for repo, pin in json.loads((root / "data/artifacts.json").read_text()).items():
         sp = sentencepiece.SentencePieceProcessor(model_file=str(cache / key))
         gold[key] = [len(sp.encode(t)) for t in texts]
         continue
-    if pin.get("chunking") == "kimi":
+    if pin.get("format") == "tiktoken" and pin.get("chunking") in (None, "kimi"):
         from tiktoken.load import load_tiktoken_bpe
 
         enc = tiktoken.Encoding(
@@ -68,5 +81,8 @@ for repo, pin in json.loads((root / "data/artifacts.json").read_text()).items():
     enc.no_truncation()
     gold[key] = [len(enc.encode(t, add_special_tokens=False).ids) for t in texts]
 (root / "tests/fixtures/vectors.json").write_text(
-    json.dumps({"texts": texts, "counts": gold}, indent=2, ensure_ascii=False) + "\n"
+    json.dumps(
+        {"texts": texts, "counts": gold}, indent=2, ensure_ascii=False, sort_keys=True
+    )
+    + "\n"
 )

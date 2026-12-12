@@ -551,6 +551,19 @@ public final class Counter: @unchecked Sendable {
         }
     }
 
+    /// Count a query and one document before truncation or padding.
+    public func rerankPairJson(_ query: String, _ document: String) throws -> String {
+        var q = query
+        var d = document
+        return try withHandle { h in
+            try q.withUTF8 { qb in
+                try d.withUTF8 { db in
+                    try takeJsonOrThrow(tocolo_v2_rerank_pair(h, qb.baseAddress, qb.count, db.baseAddress, db.count))
+                }
+            }
+        }
+    }
+
     public func estimateSampledJson(_ text: String, optionsJson: String? = nil) throws -> String {
         if let optionsJson { try checkNul(optionsJson, "optionsJson") }
         var copy = text

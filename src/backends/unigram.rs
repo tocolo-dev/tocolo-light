@@ -161,32 +161,7 @@ impl HfUnigram {
         if parsed.model.kind.as_deref() != Some("Unigram") {
             return Ok(None);
         }
-        if parsed.model.vocab.is_empty() {
-            return Err(Error::Artifact("empty Unigram vocabulary".into()));
-        }
-        if let Some(uid) = parsed.model.unk_id
-            && (uid as usize) >= parsed.model.vocab.len()
-        {
-            return Err(Error::Artifact(
-                "Unigram unk_id out of vocabulary bounds".into(),
-            ));
-        }
-        let mut min_score = f64::INFINITY;
-        for (piece, s) in &parsed.model.vocab {
-            if piece.len() > MAX_UNIGRAM_PIECE_BYTES {
-                return Err(Error::Artifact(format!(
-                    "Unigram vocab piece exceeds {MAX_UNIGRAM_PIECE_BYTES}-byte safety limit"
-                )));
-            }
-            if !s.is_finite() || s.abs() > 1e100 {
-                return Err(Error::Artifact(
-                    "non-finite or out-of-range Unigram piece score".into(),
-                ));
-            }
-            if *s < min_score {
-                min_score = *s;
-            }
-        }
+        let min_score = Self::validate_vocab(&parsed.model.vocab, parsed.model.unk_id)?;
         if parsed.model.byte_fallback.unwrap_or(false) {
             return Ok(None);
         }
@@ -208,9 +183,119 @@ impl HfUnigram {
             return Ok(None);
         };
 
+        Self::build(
+            &parsed.model.vocab,
+            unk_id,
+            min_score,
+            &parsed.added_tokens,
+            norm_steps,
+            pre_tok,
+        )
+    }
+
+    // The pinned Microsoft files contain the vocabulary. Transformers 5.23
+    // applies its own DebertaV2Tokenizer pipeline, without byte fallback.
+    #[cfg(feature = "portable-spm")]
+    pub(crate) fn deberta(bytes: &[u8]) -> Result<Self, Error> {
+        use sentencepiece_rs::{ModelType, PieceType, SentencePieceModel};
+        let sp =
+            SentencePieceModel::from_slice(bytes).map_err(|e| Error::Artifact(e.to_string()))?;
+        if sp.model_type() != ModelType::Unigram
+            || sp.unk_id() != 3
+            || !["[PAD]", "[CLS]", "[SEP]", "[UNK]"]
+                .iter()
+                .enumerate()
+                .all(|(i, name)| sp.try_piece_to_id(name) == Some(i))
+        {
+            return Err(Error::Artifact("unexpected DeBERTa vocabulary".into()));
+        }
+        let added: Vec<_> = sp
+            .pieces()
+            .iter()
+            .filter_map(|piece| match piece.kind {
+                PieceType::Control | PieceType::Unknown => Some((piece.piece.as_str(), true)),
+                PieceType::UserDefined => Some((piece.piece.as_str(), false)),
+                _ => None,
+            })
+            .chain([("[MASK]", true)])
+            .map(|(s, special)| RawAddedToken {
+                content: s.to_owned(),
+                normalized: Some(false),
+                single_word: false,
+                lstrip: false,
+                rstrip: false,
+                special,
+            })
+            .collect();
+        let vocab: Vec<_> = sp
+            .pieces()
+            .iter()
+            .map(|p| (p.piece.clone(), f64::from(p.score)))
+            .collect();
+        drop(sp);
+        let norm = vec![
+            NormStep::ReplaceRegex {
+                regex: regex::Regex::new(r"\s{2,}|[\n\r\t]")
+                    .map_err(|e| Error::Artifact(e.to_string()))?,
+                to: " ".into(),
+            },
+            NormStep::Nfc,
+            NormStep::Strip {
+                left: false,
+                right: true,
+            },
+        ];
+        let pre = UnigramPreTok::Metaspace {
+            replacement: '▁',
+            prepend: PrependScheme::Always,
+            split: true,
+        };
+        let min_score = Self::validate_vocab(&vocab, Some(3))?;
+        Self::build(&vocab, 3, min_score, &added, norm, pre)?
+            .ok_or_else(|| Error::Artifact("unsupported DeBERTa vocabulary".into()))
+    }
+
+    fn validate_vocab(vocab: &[(String, f64)], unk_id: Option<u32>) -> Result<f64, Error> {
+        if vocab.is_empty() {
+            return Err(Error::Artifact("empty Unigram vocabulary".into()));
+        }
+        if let Some(uid) = unk_id
+            && (uid as usize) >= vocab.len()
+        {
+            return Err(Error::Artifact(
+                "Unigram unk_id out of vocabulary bounds".into(),
+            ));
+        }
+        let mut min_score = f64::INFINITY;
+        for (piece, s) in vocab {
+            if piece.len() > MAX_UNIGRAM_PIECE_BYTES {
+                return Err(Error::Artifact(format!(
+                    "Unigram vocab piece exceeds {MAX_UNIGRAM_PIECE_BYTES}-byte safety limit"
+                )));
+            }
+            if !s.is_finite() || s.abs() > 1e100 {
+                return Err(Error::Artifact(
+                    "non-finite or out-of-range Unigram piece score".into(),
+                ));
+            }
+            if *s < min_score {
+                min_score = *s;
+            }
+        }
+        Ok(min_score)
+    }
+
+    fn build(
+        vocab: &[(String, f64)],
+        unk_id: u32,
+        min_score: f64,
+        added_tokens: &[RawAddedToken],
+        norm_steps: Vec<NormStep>,
+        pre_tok: UnigramPreTok,
+    ) -> Result<Option<Self>, Error> {
         let mut raw_entries = Vec::new();
         let mut norm_owned: Vec<(Cow<'_, str>, AddedFlags)> = Vec::new();
-        for at in &parsed.added_tokens {
+        for at in added_tokens {
             if at.content.is_empty() {
                 return Ok(None);
             }
@@ -234,7 +319,7 @@ impl HfUnigram {
         let added_raw = AddedMatcher::build(&raw_entries)?;
         let added_normalized = AddedMatcher::build(&norm_entries)?;
         let unk_score = min_score - K_UNK_PENALTY;
-        let trie = ByteTrie::build(&parsed.model.vocab, unk_id)?;
+        let trie = ByteTrie::build(vocab, unk_id)?;
 
         let mut added_lstrip_ascii = [false; 128];
         let mut has_non_ascii_lstrip = false;
@@ -273,7 +358,7 @@ impl HfUnigram {
                 }
             )
             && norm_steps.iter().all(|s| match s {
-                NormStep::Strip { .. } | NormStep::Prepend(_) => false,
+                NormStep::Nfc | NormStep::Strip { .. } | NormStep::Prepend(_) => false,
                 NormStep::ReplaceString { from, to } => {
                     !from.contains(' ')
                         && !to.is_empty()
@@ -318,9 +403,9 @@ impl HfUnigram {
         #[cfg(feature = "parallel")]
         use rayon::prelude::*;
         #[cfg(feature = "parallel")]
-        let pieces = parsed.model.vocab.par_iter();
+        let pieces = vocab.par_iter();
         #[cfg(not(feature = "parallel"))]
-        let pieces = parsed.model.vocab.iter();
+        let pieces = vocab.iter();
         let mut single_with_score: Vec<_> = pieces
             .filter_map(|(piece, score)| {
                 let b = piece.as_bytes();
@@ -698,6 +783,12 @@ fn parse_unigram_pretok(pt: &RawPreTok) -> Option<UnigramPreTok> {
             })
         }
         "Sequence" => {
+            // DeBERTa v2/v3 checkpoints can wrap a single Metaspace stage.
+            if let [only] = pt.pretokenizers.as_slice()
+                && only.kind == "Metaspace"
+            {
+                return parse_unigram_pretok(only);
+            }
             if pt.pretokenizers.len() == 2
                 && pt.pretokenizers[0].kind == "WhitespaceSplit"
                 && pt.pretokenizers[1].kind == "Metaspace"
@@ -749,6 +840,62 @@ struct RawModel {
 #[cfg(test)]
 mod window_tests {
     use super::*;
+
+    #[test]
+    fn invalid_unigram_vocab_is_rejected_before_unsupported_pipeline_fallback() {
+        for model in [
+            serde_json::json!({"type":"Unigram","byte_fallback":true,"vocab":[]}),
+            serde_json::json!({"type":"Unigram","unk_id":1,"vocab":[["x",0.0]]}),
+            serde_json::json!({"type":"Unigram","vocab":[["x",1e101]]}),
+            serde_json::json!({"type":"Unigram","vocab":[["x".repeat(1025),0.0]]}),
+        ] {
+            let spec = serde_json::json!({"model":model});
+            assert!(matches!(
+                HfUnigram::try_load(&serde_json::to_vec(&spec).unwrap()),
+                Err(Error::Artifact(_))
+            ));
+        }
+    }
+
+    #[test]
+    fn singleton_sequence_preserves_metaspace_flags() {
+        let mut spec = serde_json::json!({
+            "model":{"type":"Unigram","unk_id":0,"vocab":[["<unk>",0.0],["▁",-1.0],["a",-2.0]]},
+            "pre_tokenizer":{"type":"Sequence","pretokenizers":[
+                {"type":"Metaspace","prepend_scheme":"always","replacement":"▁","split":true}
+            ]}
+        });
+        let load = |spec: &serde_json::Value| {
+            HfUnigram::try_load(&serde_json::to_vec(spec).unwrap()).unwrap()
+        };
+        assert_eq!(load(&spec).unwrap().count("a"), 2);
+        spec["pre_tokenizer"]["pretokenizers"][0]["prepend_scheme"] = "never".into();
+        assert_eq!(load(&spec).unwrap().count("a"), 1);
+        spec["pre_tokenizer"]["pretokenizers"][0]["type"] = "Other".into();
+        assert!(load(&spec).is_none());
+    }
+
+    #[test]
+    fn deberta_export_normalizes_after_replacing_whitespace() {
+        let spec = serde_json::json!({
+            "model":{"type":"Unigram","unk_id":0,"vocab":[
+                ["<unk>",0.0],["▁",-1.0],["e",-2.0],["\u{301}",-2.0],["▁é",-1.0]
+            ]},
+            "normalizer":{"type":"Sequence","normalizers":[
+                {"type":"Replace","pattern":{"Regex":r"\s{2,}|[\n\r\t]"},"content":" "},
+                {"type":"NFC"},
+                {"type":"Strip","strip_left":false,"strip_right":true}
+            ]},
+            "pre_tokenizer":{"type":"Sequence","pretokenizers":[
+                {"type":"Metaspace","prepend_scheme":"always","split":true}
+            ]}
+        });
+        let tok = HfUnigram::try_load(&serde_json::to_vec(&spec).unwrap())
+            .unwrap()
+            .unwrap();
+        assert_eq!(tok.count("e\u{301}\t\té \n"), 2);
+        assert_eq!(tok.count("é  e"), 3);
+    }
 
     fn tokenizer(vocab: Vec<(String, f64)>) -> HfUnigram {
         let json = serde_json::json!({

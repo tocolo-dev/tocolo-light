@@ -13,7 +13,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 from pathlib import Path
 
-from common import ROOT, read, require, sha, write
+from common import ROOT, check_benchmark_method, read, require, sha, write
 
 # One representative ID can exercise a tokenizer shared by many routes.
 # Keep format and method checks next to the workloads so a missing artifact
@@ -276,9 +276,8 @@ def main():
             if repo := record.get("artifact"):
                 digest = pins[repo]["sha256"]
                 for counter in counters:
-                    require(
-                        counter.text("hello")["method"].endswith(":" + digest),
-                        f"expected the pinned artifact for {model}",
+                    check_benchmark_method(
+                        model, counter.text("hello")["method"], digest
                     )
             pool = (
                 stack.enter_context(ThreadPoolExecutor(4))

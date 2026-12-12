@@ -47,6 +47,12 @@ char *tocolo_v2_text(const TocoloCounter *counter, const uint8_t *utf8, size_t l
    Pass empty input to discard it. Ordinary text calls never use this cache. */
 char *tocolo_v2_recount(const TocoloCounter *counter, const uint8_t *utf8, size_t len);
 
+/* Count one complete reranker input, before truncation or padding. Both
+   UTF-8 buffers are borrowed for this call and may contain embedded NUL.
+   An empty buffer may be NULL. Release the JSON result with tocolo_v2_free. */
+char *tocolo_v2_rerank_pair(const TocoloCounter *counter, const uint8_t *query, size_t query_len,
+                           const uint8_t *document, size_t document_len);
+
 /* Borrowed buffers are valid for the duration of the call. On success these
    return NULL and write counts directly. Errors are owned tocolo_v2_free JSON strings.
    ends has n cumulative byte offsets ending at len, out has room for n uint64s.

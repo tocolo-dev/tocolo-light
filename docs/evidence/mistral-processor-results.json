@@ -417,6 +417,108 @@
         "文\n": 5,
         "a</s>b": 8
       }
+    },
+    "mistralai/Ministral-3-14B-Reasoning-2512": {
+      "revision": "5d85865c0abc856c74b7e34088d66660f3d6db40",
+      "tokenizer_sha256": "e29d19ea32eb7e26e6c0572d57cb7f9eca0f4420e0e0fe6ae1cf3be94da1c0d6",
+      "models": [
+        "mistralai/Ministral-3-14B-Reasoning-2512"
+      ],
+      "distinct_texts": 1141,
+      "special_literals": 1000,
+      "chat_known_answers": {
+        "": 3,
+        "Hello": 4,
+        "  a  ": 6,
+        "[INST]": 7,
+        "文\n": 5,
+        "a</s>b": 8
+      },
+      "image_positions": {
+        "1x1": 2,
+        "28x28": 2,
+        "29x28": 3,
+        "28x29": 4,
+        "57x57": 12,
+        "640x480": 432,
+        "480x640": 437,
+        "1539x28": 56,
+        "1540x1540": 3080,
+        "1541x29": 112,
+        "29x1541": 165,
+        "3080x57": 56,
+        "3080x59": 112,
+        "1x8192": 110,
+        "8192x1": 56
+      }
+    },
+    "mistralai/Ministral-3-8B-Reasoning-2512": {
+      "revision": "f92c85ca4ef2ea45cb3f5ac7445ff8243a997460",
+      "tokenizer_sha256": "e29d19ea32eb7e26e6c0572d57cb7f9eca0f4420e0e0fe6ae1cf3be94da1c0d6",
+      "models": [
+        "mistralai/Ministral-3-8B-Reasoning-2512"
+      ],
+      "distinct_texts": 1141,
+      "special_literals": 1000,
+      "chat_known_answers": {
+        "": 3,
+        "Hello": 4,
+        "  a  ": 6,
+        "[INST]": 7,
+        "文\n": 5,
+        "a</s>b": 8
+      },
+      "image_positions": {
+        "1x1": 2,
+        "28x28": 2,
+        "29x28": 3,
+        "28x29": 4,
+        "57x57": 12,
+        "640x480": 432,
+        "480x640": 437,
+        "1539x28": 56,
+        "1540x1540": 3080,
+        "1541x29": 112,
+        "29x1541": 165,
+        "3080x57": 56,
+        "3080x59": 112,
+        "1x8192": 110,
+        "8192x1": 56
+      }
+    },
+    "mistralai/Ministral-3-3B-Reasoning-2512": {
+      "revision": "e050096d628a3d9f2bd6ee4123ffe09c252edfab",
+      "tokenizer_sha256": "e29d19ea32eb7e26e6c0572d57cb7f9eca0f4420e0e0fe6ae1cf3be94da1c0d6",
+      "models": [
+        "mistralai/Ministral-3-3B-Reasoning-2512"
+      ],
+      "distinct_texts": 1141,
+      "special_literals": 1000,
+      "chat_known_answers": {
+        "": 3,
+        "Hello": 4,
+        "  a  ": 6,
+        "[INST]": 7,
+        "文\n": 5,
+        "a</s>b": 8
+      },
+      "image_positions": {
+        "1x1": 2,
+        "28x28": 2,
+        "29x28": 3,
+        "28x29": 4,
+        "57x57": 12,
+        "640x480": 432,
+        "480x640": 437,
+        "1539x28": 56,
+        "1540x1540": 3080,
+        "1541x29": 112,
+        "29x1541": 165,
+        "3080x57": 56,
+        "3080x59": 112,
+        "1x8192": 110,
+        "8192x1": 56
+      }
     }
   },
   "large4_hosted_receipts": {

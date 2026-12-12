@@ -1,6 +1,7 @@
 """Independent raw-token references, with explicit evidence types for reconstructed engines."""
 
 import random
+import sys
 import unicodedata
 from functools import lru_cache
 
@@ -8,7 +9,18 @@ import sentencepiece as spm
 import tiktoken
 from tocolo import Counter
 from tokenizers import Tokenizer
-from common import ROOT, BUNDLED_MODELS, FIXTURES, expect, read, require
+from common import (
+    ROOT,
+    BUNDLED_MODELS,
+    FIXTURES,
+    expect,
+    korean_artifacts,
+    read,
+    require,
+)
+
+sys.path.insert(0, str(ROOT / "scripts/eval"))
+from deberta_reference import deberta_tokenizer
 
 SEED = 612455
 PINS = read(ROOT / "data/artifacts.json")
@@ -76,6 +88,31 @@ def shrink(text, differs):
 
 
 @lru_cache
+def korean_texts():
+    """Extend current checks without changing the historical corpus()."""
+    data = read(FIXTURES / "korean_text.json")["examples"]
+    require(
+        data["nfc"] != data["nfd"]
+        and unicodedata.normalize("NFD", data["nfc"]) == data["nfd"],
+        "Korean decomposition pair changed",
+    )
+    return list(data.values())
+
+
+@lru_cache
+def hangul_forms():
+    """All modern Hangul syllables as NFC, NFD and a syllable plus final jamo."""
+    composed = [chr(cp) for cp in range(0xAC00, 0xD7A4)]
+    decomposed = [unicodedata.normalize("NFD", s) for s in composed]
+    partial = [
+        unicodedata.normalize("NFC", s[:2]) + s[2] for s in decomposed if len(s) == 3
+    ]
+    forms = composed + decomposed + partial
+    require(len(forms) == len(set(forms)) == 33_117, "incomplete Hangul forms")
+    return forms
+
+
+@lru_cache
 def budget_corpus():
     # Exercise normalization across piece boundaries separately from the frozen
     # oracle corpus so changes here do not alter historical accuracy scores.
@@ -115,7 +152,11 @@ def budget_corpus():
         "hi <|im_start|>",
         "a<|endoftext|>b",
     ]
-    return list(dict.fromkeys(corpus() + [s for s in accents if len(s) > 1] + edges))
+    return list(
+        dict.fromkeys(
+            corpus() + korean_texts() + [s for s in accents if len(s) > 1] + edges
+        )
+    )
 
 
 def budget_relations(counter):
@@ -198,7 +239,7 @@ def compare_bundled(model):
         *(bundled_encoding(m).special_tokens_set for m in BUNDLED_MODELS)
     )
     with Counter(model, exact_text=True) as c:
-        texts = corpus()
+        texts = corpus() + korean_texts()
         compare(c, texts, lambda s: len(encoding.encode_ordinary(s)))
         for text in texts:
             offsets = []
@@ -254,7 +295,12 @@ def check_embedding_limits(engine, assigned):
 
 def compare_config(c, path, pin, model, assigned):
     fmt = pin.get("format", "tokenizer.json")
-    texts = corpus()
+    texts = corpus() + korean_texts()
+    evidence = {}
+    if korean_artifacts(assigned):
+        forms = hangul_forms()
+        texts.extend(forms)
+        evidence["hangul_forms"] = len(forms)
     if fmt in ("tokenizer.json", "canary_salm"):
         engine = Tokenizer.from_file(str(path))
         engine.no_padding()
@@ -267,6 +313,20 @@ def compare_config(c, path, pin, model, assigned):
             )
         compare(c, texts, lambda s: len(engine.encode(s, add_special_tokens=False).ids))
         reference = "HF Tokenizers with checkpoint configuration"
+    elif fmt == "deberta_transformers_5_23":
+        engine = deberta_tokenizer(path)
+        texts.extend(
+            [
+                "[CLS]hello[SEP]",
+                "Hello [MASK]  world\n",
+                "x▁<extra_id_0>y",
+                "한글 e\u0301\t\t한글\r\n",
+            ]
+        )
+        compare(c, texts, lambda s: len(engine.encode(s, add_special_tokens=False).ids))
+        reference = (
+            "HF Tokenizers with Transformers 5.23 DebertaV2Tokenizer preprocessing"
+        )
     elif fmt == "sentencepiece":
         engine = spm.SentencePieceProcessor(model_file=str(path))
         compare(c, texts, lambda s: len(engine.encode(s)))
@@ -325,4 +385,4 @@ def compare_config(c, path, pin, model, assigned):
             "counts": len(values),
             "method": method,
         }
-    return {"reference": reference, "counts": len(texts), "seed": SEED}
+    return {"reference": reference, "counts": len(texts), "seed": SEED, **evidence}

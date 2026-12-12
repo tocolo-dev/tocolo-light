@@ -5,6 +5,11 @@
     "sha256": "7820a0fcca107e75605e08d9b774285ca2b0316f857bc0225c779794705ecf4f"
   },
   {
+    "file": "processor_jina_v4.json",
+    "url": "https://huggingface.co/jinaai/jina-embeddings-v4/raw/853c867b65b749f3c3c72a06868140d842e04f06/preprocessor_config.json",
+    "sha256": "45e4720bcf1eac214b977199a08aae9e50b5797033987c389b46f601cb359a68"
+  },
+  {
     "file": "qwen3vl.json",
     "url": "https://huggingface.co/Qwen/Qwen3-VL-30B-A3B-Instruct/raw/9c4b90e1e4ba969fd3b5378b57d966d725f1b86c/preprocessor_config.json",
     "sha256": "27225450ac9c6529872ee1924fcb0962ff5634834f817040f444118116f4e516"

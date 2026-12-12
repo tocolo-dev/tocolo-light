@@ -22,7 +22,7 @@ final class Native {
     private final SymbolLookup library;
     private final MethodHandle free, close;
     private final MethodHandle open, openArtifact, openTokenizer, count, text, recount, tokens, batch, media;
-    private final MethodHandle models, artifacts, modelInfo, counterInfo;
+    private final MethodHandle models, artifacts, modelInfo, counterInfo, rerankPair;
 
     Native(Path path) {
         if (ADDRESS.byteSize() != Long.BYTES) {
@@ -46,7 +46,8 @@ final class Native {
         openTokenizer = pointer("open_tokenizer_bytes", ADDRESS, ADDRESS, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS);
         count = pointer("count", ADDRESS, ADDRESS);
         text = pointer("text", ADDRESS, ADDRESS, JAVA_LONG);
-        recount = pointer("recount", ADDRESS, ADDRESS, JAVA_LONG);
+        recount = optionalPointer("recount", ADDRESS, ADDRESS, JAVA_LONG);
+        rerankPair = optionalPointer("rerank_pair", ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG);
         tokens = pointer("text_tokens", ADDRESS, ADDRESS, JAVA_LONG, ADDRESS);
         batch = pointer("text_batch", ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS);
         media = pointer("media", ADDRESS, ADDRESS, JAVA_LONG, ADDRESS);
@@ -60,6 +61,13 @@ final class Native {
         String symbol = "tocolo_v2_" + name;
         return linker.downcallHandle(library.find(symbol).orElseThrow(
             () -> new UnsatisfiedLinkError("Missing " + symbol)), descriptor);
+    }
+
+    // Additive ABI 2 operations may be absent when loading an older library.
+    private MethodHandle optionalPointer(String name, MemoryLayout... arguments) {
+        return library.find("tocolo_v2_" + name)
+            .map(address -> linker.downcallHandle(address, FunctionDescriptor.of(ADDRESS, arguments)))
+            .orElse(null);
     }
 
     private MethodHandle pointer(String name, MemoryLayout... arguments) {
@@ -211,8 +219,18 @@ final class Native {
     String textJson(Handle c, String input, boolean edited) {
         try (var arena = Arena.ofConfined()) {
             var bytes = utf8(arena, input);
-            var function = edited ? recount : text;
+            var function = edited && recount != null ? recount : text;
             return json(() -> (MemorySegment) function.invokeExact(c.pointer(), bytes, bytes.byteSize()));
+        }
+    }
+
+    String rerankPairJson(Handle c, String query, String document) {
+        if (rerankPair == null)
+            throw new UnsupportedOperationException("rerankPairJson requires a newer Tocolo native library");
+        try (var arena = Arena.ofConfined()) {
+            var q = utf8(arena, query);
+            var d = utf8(arena, document);
+            return json(() -> (MemorySegment) rerankPair.invokeExact(c.pointer(), q, q.byteSize(), d, d.byteSize()));
         }
     }
 

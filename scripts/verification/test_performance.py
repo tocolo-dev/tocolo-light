@@ -4,6 +4,18 @@ from compare_performance import summarize
 
 
 class PairedTimings(unittest.TestCase):
+    def test_benchmarks_reject_proxy_or_different_pin(self):
+        from common import check_benchmark_method
+
+        digest = "a" * 64
+        check_benchmark_method("qwen-max", "tiktoken:" + digest, digest)
+        for method in ("o200k_base_proxy_missing_asset", "tiktoken:" + "b" * 64):
+            with (
+                self.subTest(method=method),
+                self.assertRaisesRegex(AssertionError, "pinned artifact"),
+            ):
+                check_benchmark_method("qwen-max", method, digest)
+
     def test_repeated_slowdown_only(self):
         flat = ([100] * 12, [100] * 12)
         slow = ([100] * 12, [110] * 12)

@@ -36,6 +36,7 @@ try {
       break;
     }
     case 'user_message': value = JSON.parse(c.userMessageJson(p.text, optionalJson(p.calibration))); break;
+    case 'rerank_pair': value = JSON.parse(c.rerankPairJson(p.query, p.document)); break;
     case 'speech_request': value = JSON.parse(c.speechRequestJson(p.text, p.voice)); break;
     case 'chunk_with': value = JSON.parse(c.chunkWithJson(p.text, JSON.stringify(p.options))); break;
     case 'estimate_sampled': value = JSON.parse(c.estimateSampledJson(p.text, optionalJson(p.options))); break;

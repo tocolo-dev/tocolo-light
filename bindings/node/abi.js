@@ -4,6 +4,10 @@ export function bindNative(lib) {
   if (abiVersion !== 2) {
     throw new Error(`incompatible Tocolo native library ABI version ${abiVersion} (expected 2)`);
   }
+  function optional(name, signature) {
+    try { lib.symbol(name); } catch { return null; }
+    return lib.func(signature);
+  }
   return {
     open: lib.func('void *tocolo_v2_open(const char *, const char *, uint8_t, _Out_ void **)'),
     openArtifact: lib.func('void *tocolo_v2_open_artifact(const char *, const uint8_t *, size_t, uint8_t, _Out_ void **)'),
@@ -12,7 +16,8 @@ export function bindNative(lib) {
     counterInfo: lib.func('void *tocolo_v2_counter_info(const void *)'),
     count: lib.func('void *tocolo_v2_count(const void *, const char *)'),
     text: lib.func('void *tocolo_v2_text(const void *, const uint8_t *, size_t)'),
-    recount: lib.func('void *tocolo_v2_recount(const void *, const uint8_t *, size_t)'),
+    recount: optional('tocolo_v2_recount', 'void *tocolo_v2_recount(const void *, const uint8_t *, size_t)'),
+    rerankPair: optional('tocolo_v2_rerank_pair', 'void *tocolo_v2_rerank_pair(const void *, const uint8_t *, size_t, const uint8_t *, size_t)'),
     textTokens: lib.func('void *tocolo_v2_text_tokens(const void *, const uint8_t *, size_t, _Out_ uint64_t *)'),
     textBatch: lib.func('void *tocolo_v2_text_batch(const void *, const uint8_t *, size_t, const size_t *, size_t, uint64_t *)'),
     estimateSampled: lib.func('void *tocolo_v2_estimate_sampled(const void *, const uint8_t *, size_t, const char *)'),

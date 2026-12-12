@@ -1666,12 +1666,16 @@ pub(crate) fn leading_contraction_ascii_next_safe(
         return None;
     }
 
+    if b0.is_ascii_digit() {
+        return scan_digits_safe(s, pos, digits);
+    }
+
     let c_end = match_contraction(s, pos);
     if c_end > pos {
         return (c_end == n || s[c_end] < 0x80).then_some(c_end);
     }
 
-    let has_prefix = b0 != b'\r' && b0 != b'\n' && !b0.is_ascii_alphanumeric();
+    let has_prefix = b0 != b'\r' && b0 != b'\n' && !b0.is_ascii_alphabetic();
     let alpha_start = pos + usize::from(has_prefix);
     if alpha_start < n {
         if s[alpha_start] >= 0x80 {
@@ -1684,10 +1688,6 @@ pub(crate) fn leading_contraction_ascii_next_safe(
             }
             return (i == n || s[i] < 0x80).then_some(i);
         }
-    }
-
-    if b0.is_ascii_digit() {
-        return scan_digits_safe(s, pos, digits);
     }
 
     let punct_start = pos + usize::from(b0 == b' ');

@@ -11,7 +11,10 @@ from common import (
     ROOT,
     BUDGET_MODELS,
     BUNDLED_MODELS,
+    PIN_FIELDS,
+    RELATION_MODELS,
     check_usage_replay,
+    korean_artifacts,
     operation_cases,
     read,
     require,
@@ -36,6 +39,24 @@ def read_run(path):
     with gzip.open(path, "rt") as f:
         report = json.load(f)
     return report["run"], report["evidence"]
+
+
+def advertised_operations(row):
+    # Independent of the worker. A new advertised capability must have its
+    # own invocation, even when metadata and raw text passed.
+    ops = {
+        op
+        for field, op in (
+            ("video", "video"),
+            ("vision", "image"),
+            ("pdf", "pdf"),
+            ("single_user", "user_message"),
+        )
+        if row.get(field)
+    }
+    if row["task"] == "reranking":
+        ops.add("rerank_pair")
+    return ops | {"audio." + k for k in row.get("audio", {})}
 
 
 def check_release(run, evidence):
@@ -63,14 +84,42 @@ def check_release(run, evidence):
             f"{lane} has unresolved findings or empty evidence",
         )
 
-    models = {row["id"] for row in read(ROOT / "data/models.json")}
+    catalog = read(ROOT / "data/models.json")
+    models = {row["id"] for row in catalog}
+    korean = korean_artifacts(catalog)
     pins = read(ROOT / "data/artifacts.json")
+    prepare = evidence["prepare"]
     require(
-        set(evidence["prepare"]["pins"]) == {p["sha256"] for p in pins.values()},
+        prepare.get("provisioning", {}).get("status") == "passed"
+        and set(prepare["pins"]) == {p["sha256"] for p in pins.values()}
+        and all(row.get("status") == "passed" for row in prepare["pins"].values()),
         "missing artifact digest coverage",
     )
+    exact = {m["artifact"] for m in catalog if m["backend"] == "artifact"}
+    expected = {m["id"]: advertised_operations(m) for m in catalog}
+    groups = defaultdict(set)
+    for repo, pin in pins.items():
+        groups[tuple(pin.get(k) for k in PIN_FIELDS)].add(repo)
     for name in ("inventory", "inventory-hf"):
-        inv = evidence[name]["results"]
+        receipt = evidence[name]
+        features = "cli,ffi,parallel" + (
+            ",hf-tokenizers" if name == "inventory-hf" else ""
+        )
+        require(
+            receipt.get("features") == features
+            and re.fullmatch(r"[a-f0-9]{64}", receipt.get("library_sha256", ""))
+            and (
+                name == "inventory"
+                or receipt["library_sha256"] != evidence["inventory"]["library_sha256"]
+            ),
+            f"{name} missing or repeated native build",
+        )
+        inv = receipt["results"]
+        for label in ("catalog", "manifest"):
+            require(
+                inv.get(label, {}).get("status") == "passed",
+                f"{name} missing {label} check",
+            )
         require(set(inv["identifiers"]) == models, f"{name} model coverage mismatch")
         for model, results in inv["identifiers"].items():
             for field in ("metadata", "empty", "provisioned", "operations"):
@@ -78,6 +127,11 @@ def check_release(run, evidence):
                     results.get(field, {}).get("status") == "passed",
                     f"{name} missing {field} for {model}",
                 )
+            operations = results["operations"].get("operations")
+            require(
+                isinstance(operations, list) and expected[model] == set(operations),
+                f"{name} missing operations for {model}",
+            )
         for model in BUNDLED_MODELS:
             row = inv["bundled"].get(model, {})
             require(
@@ -91,20 +145,49 @@ def check_release(run, evidence):
             )
         origins = [key for group in inv["configs"] for key in group["origins"]]
         require(
-            sorted(origins) == sorted(pins) and set(inv["pins"]) == set(pins),
+            sorted(origins) == sorted(pins)
+            and set(inv["pins"]) == set(pins)
+            and all(r.get("status") == "passed" for r in inv["pins"].values()),
             f"{name} pin coverage mismatch",
         )
+        budget_origins = {
+            r.get("artifact") for r in catalog if r["id"] in inv["budgets"]
+        }
         for group in inv["configs"]:
+            key = tuple(group["key"][k] for k in PIN_FIELDS)
+            origins = set(group["origins"])
+            require(
+                groups.get(key) == origins,
+                f"{name} tokenizer configuration mismatch",
+            )
+            require(
+                not origins.isdisjoint(budget_origins),
+                f"{name} missing budget comparisons for {group['origins'][0]}",
+            )
             require(
                 group["corrupt"]["status"] == "passed"
-                and len(group["corrupt"]["trials"]) >= 2,
+                and set(group["corrupt"]["trials"])
+                == {"wrong length", "wrong hash at correct length"},
                 f"{name} missing corrupt artifact checks",
             )
-            if group["requires_independent_reference"]:
+            oracle = group["oracle"]
+            independent = not origins.isdisjoint(exact)
+            require(
+                group.get("requires_independent_reference") is independent
+                and (
+                    oracle.get("status") == "passed"
+                    or (not independent and oracle.get("status") == "regression_only")
+                )
+                and type(oracle.get("counts")) is int
+                and oracle["counts"] > 0,
+                f"{name} missing independent counts or replay for {group['origins'][0]}",
+            )
+            if not korean.isdisjoint(group["origins"]):
                 require(
-                    group["oracle"]["status"] == "passed"
-                    and group["oracle"]["counts"] > 0,
-                    f"{name} missing independent counts for {group['origins'][0]}",
+                    oracle["status"] == "passed"
+                    and oracle.get("hangul_forms") == 33_117
+                    and oracle["counts"] >= 33_117,
+                    f"{name} missing Hangul forms for {group['origins'][0]}",
                 )
         require(
             set(BUDGET_MODELS) <= set(inv["budgets"])
@@ -118,6 +201,27 @@ def check_release(run, evidence):
             f"{name} missing budget comparisons",
         )
 
+    rust = evidence["rust"]
+    for name in (
+        "verification",
+        "format",
+        "clippy",
+        "hf-clippy",
+        "minimal",
+        "wasm",
+        "wasm-slim",
+        "crate",
+    ):
+        require(
+            rust.get(name, {}).get("status") == "passed", f"missing Rust check {name}"
+        )
+    # unittest exits successfully on empty discovery and skipped native checks.
+    summaries = rust["verification"].get("test_summaries", [])
+    require(
+        "OK" in summaries
+        and any(re.search(r"^Ran [1-9]\d* tests? in ", line) for line in summaries),
+        "incomplete Python verification tests",
+    )
     for name in (
         "default",
         "debug",
@@ -126,16 +230,40 @@ def check_release(run, evidence):
         "crate_consumer",
         "fresh_consumer",
     ):
-        summaries = evidence["rust"].get(name, {}).get("test_summaries", [])
+        row = rust.get(name, {})
         require(
-            any(re.search(r"ok\. [1-9]\d* passed", line) for line in summaries),
+            row.get("status") == "passed"
+            and any(
+                re.search(r"ok\. [1-9]\d* passed", line)
+                for line in row.get("test_summaries", [])
+            ),
             f"no Rust tests ran for {name}",
         )
     closed = evidence["closed"]["results"]
+    diagnostic_ids = set(
+        read(ROOT / "tests/fixtures/hosted_probe_sources.json")["routes"]
+    )
+    prepared = prepare["references"]["routes"]
     require(
-        len(closed["public_diagnostics"]) == closed["declared_routes"] > 0
-        and closed["source_holdout"]["records"],
+        set(closed["public_diagnostics"]) == set(prepared) == diagnostic_ids
+        and len(diagnostic_ids) == closed["declared_routes"] > 0
+        and all(
+            row.get("status") == prepared[name].get("status") == "passed"
+            and row.get("summary", {}).get("n") == prepared[name]["observations"] > 0
+            for name, row in closed["public_diagnostics"].items()
+        ),
         "incomplete provider replay",
+    )
+    requests = read(ROOT / "tests/fixtures/anthropic_chat.json")
+    holdout = closed["source_holdout"]
+    hashes = [r["request_sha256"] for r in holdout["records"]]
+    require(
+        closed["anthropic_requests"].get("status") == holdout.get("status") == "passed"
+        and closed["anthropic_requests"]["distinct_responses"] == len(requests) > 0
+        and len(hashes) == len(set(hashes)) > 0
+        and set(hashes)
+        == set(read(ROOT / "tests/fixtures/contracts/holdout-baseline.json")),
+        "incomplete Messages replay",
     )
     check_usage_replay(
         closed.get("usage_recordings", {}), read(ROOT / "verification/references.json")
@@ -148,6 +276,7 @@ def check_release(run, evidence):
         "sampling.hard-admission",
         "gemini.sdk",
         *PROCESSOR_CHECKS,
+        *("relations." + model for model in RELATION_MODELS),
         "relations.qwen-max",
     }
     require(
@@ -255,11 +384,10 @@ def release(path):
             for v in inv["identifiers"].values()
         )
         deep = Counter(g["oracle"]["status"] for g in inv["configs"])
-        tested = sum(
-            g["oracle"].get("counts", 0)
-            for g in inv["configs"]
-            if g["oracle"]["status"] == "passed"
-        )
+        references = [
+            g["oracle"] for g in inv["configs"] if g["oracle"]["status"] == "passed"
+        ]
+        tested = sum(row.get("counts", 0) for row in references)
         lines += [
             "",
             f"**{name}.** {count}/{len(inv['identifiers'])} identifiers passed metadata, "
@@ -270,6 +398,21 @@ def release(path):
             f"Bundled models supplied {sum(v.get('span_lists', 0) for v in inv['bundled'].values()):,} additional whole-span comparisons "
             f"and {sum(v.get('special_policy_cases', 0) for v in inv['bundled'].values()):,} special-token policy checks.",
         ]
+        forms = [row["hangul_forms"] for row in references if row.get("hangul_forms")]
+        if forms:
+            lines.append(
+                f"Of those raw counts, {sum(forms):,} check the same Hangul forms across "
+                f"{len(forms)} configurations and {tested - sum(forms):,} cover other inputs."
+            )
+        pairs = sum(
+            row["operations"]["status"] == "passed"
+            and "rerank_pair" in row["operations"].get("operations", [])
+            for row in inv["identifiers"].values()
+        )
+        if pairs:
+            lines.append(
+                f"Each of {pairs} reranking routes processed one Korean query–document pair."
+            )
         if budgets := inv.get("budgets"):
             passed = [row for row in budgets.values() if row["status"] == "passed"]
             checks = sum(row["fit_cases"] for row in passed)

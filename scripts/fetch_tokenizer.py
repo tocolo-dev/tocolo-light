@@ -1,17 +1,25 @@
-"""Provision one pinned tokenizer. Counting never invokes this script."""
+"""Provision one pinned tokenizer from a source checkout, without a compiled library."""
 
 import argparse
-import hashlib
 import json
 import os
+import re
 import stat
 import subprocess
-import tempfile
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-HF_PREFIX = "https://huggingface.co/"
-CHUNK_SIZE = 65_536
+sys.path.insert(0, str(ROOT / "bindings/python"))
+# The cache I/O helpers are pure Python. Only model lookup requires the native
+# library, so use the source registry here and retain curl's system TLS roots.
+from tocolo.cache import (
+    _artifact_download_url,
+    _atomic_replace,
+    _check_destination,
+    _stream_into_temp,
+    _verify_file,
+)
 
 
 def _resolve_artifact_repo(models_list, artifacts_map, model):
@@ -21,6 +29,17 @@ def _resolve_artifact_repo(models_list, artifacts_map, model):
     for repo in artifacts_map:
         if repo.lower() == low:
             return repo
+    # Gateway names can refer to different checkpoints than the native ID.
+    if low.startswith("openrouter/"):
+        route = low.removeprefix("openrouter/")
+        aliases = json.loads((ROOT / "data/openrouter_aliases.json").read_bytes())
+        for group in aliases.values():
+            if route in group:
+                target = group[route]
+                for entry in models_list:
+                    if entry["id"] == target:
+                        return entry.get("artifact")
+                raise ValueError(f"unregistered OpenRouter target {target}")
     candidates = [model]
     for prefix in (
         "openrouter/",
@@ -36,7 +55,7 @@ def _resolve_artifact_repo(models_list, artifacts_map, model):
         "global.",
     ):
         if low.startswith(prefix):
-            candidates.append(model[len(prefix):])
+            candidates.append(model[len(prefix) :])
     for cand in candidates:
         for m in models_list:
             if m["id"] == cand:
@@ -48,147 +67,118 @@ def _resolve_artifact_repo(models_list, artifacts_map, model):
     return None
 
 
-def _verify_file(path: Path, expected_bytes: int, expected_sha256: str) -> bool:
-    flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
-    try:
-        lstat = os.lstat(path)
-        if not stat.S_ISREG(lstat.st_mode) or lstat.st_size != expected_bytes:
-            return False
-        fd = os.open(path, flags)
-    except OSError:
-        return False
-    digest = hashlib.sha256()
-    total = 0
-    try:
-        try:
-            st = os.fstat(fd)
-            if not stat.S_ISREG(st.st_mode) or st.st_size != expected_bytes:
-                os.close(fd)
-                return False
-            handle = os.fdopen(fd, "rb")
-        except OSError:
-            os.close(fd)
-            return False
-        with handle:
-            while True:
-                chunk = handle.read(CHUNK_SIZE)
-                if not chunk:
-                    break
-                total += len(chunk)
-                if total > expected_bytes:
-                    return False
-                digest.update(chunk)
-    except OSError:
-        return False
-    return total == expected_bytes and digest.hexdigest() == expected_sha256
+def validated_digest(repo, pin):
+    digest = pin.get("sha256")
+    if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+        raise ValueError(f"invalid artifact SHA-256 for {repo}")
+    if type(pin.get("bytes")) is not int or pin["bytes"] <= 0:
+        raise ValueError(f"invalid artifact length for {repo}")
+    return digest
 
 
-def _atomic_replace(temp: Path, dest: Path, expected_bytes: int, expected_sha256: str) -> None:
-    try:
-        os.replace(temp, dest)
-    except PermissionError:
-        if _verify_file(dest, expected_bytes, expected_sha256):
-            temp.unlink(missing_ok=True)
-            return
-        raise
+def _curl(url, size):
+    if not url.startswith("https://"):
+        raise ValueError("refusing non-HTTPS artifact URL")
+    cmd = [
+        "curl",
+        "--disable",
+        "--proto",
+        "=https",
+        "--proto-redir",
+        "=https",
+        "--max-redirs",
+        "5",
+        "--fail",
+        "--location",
+        "--retry",
+        "2",
+        "--connect-timeout",
+        "15",
+        "--max-time",
+        "120",
+        "--max-filesize",
+        str(size),
+        "--silent",
+        "--show-error",
+    ]
+    env = os.environ.copy()
+    token = env.pop("HF_TOKEN", "")
+    env.pop("HUGGING_FACE_HUB_TOKEN", None)
+    config = None
+    if token and url.startswith("https://huggingface.co/"):
+        if len(token.encode("utf-8")) > 8192:
+            raise ValueError("HF_TOKEN exceeds 8192-byte limit")
+        if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in token):
+            raise ValueError("HF_TOKEN must not contain control characters")
+        escaped = token.replace("\\", "\\\\").replace('"', '\\"')
+        cmd.extend(["--config", "-"])
+        config = f'header = "Authorization: Bearer {escaped}"\n'.encode("utf-8")
+    cmd.extend(["--", url])
+    return cmd, config, env
 
 
-def install(model, cache, local=None):
-    models_list = json.loads((ROOT / "data/models.json").read_text(encoding="utf-8"))
-    artifacts_map = json.loads((ROOT / "data/artifacts.json").read_text(encoding="utf-8"))
-    repo = _resolve_artifact_repo(models_list, artifacts_map, model)
-    if not repo:
-        raise ValueError(f"No pinned external tokenizer for {model}")
-    pin = artifacts_map[repo]
-    url = pin.get("url")
-    if not url:
-        revision = pin.get("revision")
-        if revision:
-            url = f"{HF_PREFIX}{repo}/resolve/{revision}/tokenizer.json"
+def _install_pin(repo, pin, cache, *, local=None):
+    digest = validated_digest(repo, pin)
+    size = pin["bytes"]
+    url = _artifact_download_url(repo, pin)
     rev_label = pin.get("revision") or "pinned"
     print(f"{repo}@{rev_label} ({pin['license']})\n{url or '(local artifact only)'}")
     cache.mkdir(parents=True, exist_ok=True)
-    dest = cache / pin["sha256"]
-    if _verify_file(dest, pin["bytes"], pin["sha256"]):
+    dest = cache / digest
+    if _verify_file(dest, size, digest):
         return dest
-    with tempfile.TemporaryDirectory(dir=cache, prefix=".tocolo-tmp-") as stage_dir:
-        temp = Path(stage_dir) / "download"
-        if local is None:
-            if not url:
-                raise ValueError(
-                    f"{repo} has no public download URL; pass --file to install from a local file"
-                )
-            if not url.startswith("https://"):
-                raise ValueError(f"Refusing non-HTTPS artifact URL for {repo}")
-            cmd = [
-                "curl",
-                "--disable",
-                "--proto",
-                "=https",
-                "--proto-redir",
-                "=https",
-                "--max-redirs",
-                "5",
-                "--fail",
-                "--location",
-                "--retry",
-                "2",
-                "--connect-timeout",
-                "15",
-                "--max-time",
-                "120",
-                "--max-filesize",
-                str(pin["bytes"]),
-                "--silent",
-                "--show-error",
-                "-o",
-                str(temp),
-            ]
-            curl_input = None
-            token = os.environ.get("HF_TOKEN", "")
-            if token and url.startswith(HF_PREFIX):
-                if len(token.encode("utf-8")) > 8192:
-                    raise ValueError("HF_TOKEN exceeds 8192-byte limit")
-                if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in token):
-                    raise ValueError("HF_TOKEN must not contain control characters")
-                escaped = token.replace("\\", "\\\\").replace('"', '\\"')
-                cmd.extend(["--config", "-"])
-                curl_input = f'header = "Authorization: Bearer {escaped}"\n'.encode("utf-8")
-            cmd.extend(["--", url])
-            subprocess.run(cmd, input=curl_input, check=True)
-        else:
-            flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NONBLOCK", 0)
-            src_fd = os.open(local, flags)
-            try:
-                st = os.fstat(src_fd)
+    _check_destination(dest)
+    temp = None
+    try:
+        if local is not None:
+
+            def nonblocking(path, flags):
+                return os.open(path, flags | getattr(os, "O_NONBLOCK", 0))
+
+            with open(local, "rb", opener=nonblocking) as src:
+                st = os.fstat(src.fileno())
                 if not stat.S_ISREG(st.st_mode):
-                    raise ValueError(f"Artifact source is not a regular file: {local}")
-                if st.st_size != pin["bytes"]:
+                    raise ValueError(f"artifact source is not a regular file: {local}")
+                if st.st_size != size:
                     raise ValueError(
-                        f"Length mismatch for {model}: expected {pin['bytes']} bytes, got {st.st_size}"
+                        f"length mismatch for {repo}: expected {size} bytes, got {st.st_size}"
                     )
-                digest = hashlib.sha256()
-                total = 0
-                with os.fdopen(src_fd, "rb") as src_f, open(temp, "wb") as dst_f:
-                    src_fd = -1
-                    while True:
-                        chunk = src_f.read(min(CHUNK_SIZE, pin["bytes"] - total + 1))
-                        if not chunk:
-                            break
-                        total += len(chunk)
-                        if total > pin["bytes"]:
-                            raise ValueError(f"Source file grew beyond pinned {pin['bytes']} bytes")
-                        digest.update(chunk)
-                        dst_f.write(chunk)
-                if total != pin["bytes"] or digest.hexdigest() != pin["sha256"]:
-                    raise ValueError(f"Tokenizer does not match the pinned bytes for {model}")
-            finally:
-                if src_fd >= 0:
-                    os.close(src_fd)
-        if not _verify_file(temp, pin["bytes"], pin["sha256"]):
-            raise ValueError(f"Tokenizer does not match the pinned bytes for {model}")
-        _atomic_replace(temp, dest, pin["bytes"], pin["sha256"])
-        return dest
+                temp = _stream_into_temp(src, cache, size, digest, repo)
+        else:
+            if not url:
+                raise ValueError(f"{repo} has no public download URL; pass --file")
+            cmd, config, env = _curl(url, size)
+            # Bound every response while reading, even with an older curl
+            # or an unknown Content-Length. Only our staging code writes bytes.
+            with subprocess.Popen(
+                cmd, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE
+            ) as proc:
+                try:
+                    with proc.stdin:
+                        if config is not None:
+                            proc.stdin.write(config)
+                    temp = _stream_into_temp(proc.stdout, cache, size, digest, repo)
+                    status = proc.wait()
+                except BaseException:
+                    proc.kill()
+                    raise
+                if status:
+                    raise subprocess.CalledProcessError(status, cmd)
+        _atomic_replace(temp, dest, size, digest)
+    except BaseException:
+        if temp is not None:
+            Path(temp).unlink(missing_ok=True)
+        raise
+    return dest
+
+
+def install(model, cache, local=None):
+    models = json.loads((ROOT / "data/models.json").read_bytes())
+    pins = json.loads((ROOT / "data/artifacts.json").read_bytes())
+    repo = _resolve_artifact_repo(models, pins, model)
+    if not repo:
+        raise ValueError(f"No pinned external tokenizer for {model}")
+    return _install_pin(repo, pins[repo], cache, local=local)
 
 
 if __name__ == "__main__":
@@ -197,7 +187,9 @@ if __name__ == "__main__":
     parser.add_argument(
         "--cache",
         type=Path,
-        default=Path(os.environ["TOCOLO_CACHE"]) if os.environ.get("TOCOLO_CACHE") else None,
+        default=Path(os.environ["TOCOLO_CACHE"])
+        if os.environ.get("TOCOLO_CACHE")
+        else None,
         help="Tokenizer cache directory (defaults to TOCOLO_CACHE if set)",
     )
     parser.add_argument(

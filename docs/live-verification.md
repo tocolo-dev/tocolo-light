@@ -4,11 +4,11 @@ Use the [offline suite](../verification/README.md) on every change. Run [live pr
 
 ## Start with a plan
 
-Run from the checkout with a current [Tocolo wheel](examples.md#python--nodejs--typescript) installed. A populated local cache gives the best estimates. Set `--cache` to your own tokenizer directory or use `target/verification/assets` after verification setup.
+Run from the checkout with a current [Tocolo wheel](examples.md#python--nodejs--typescript) installed. Some chat templates require a local tokenizer. Automatic selection marks missing installations as `local tokenizer required`. Explicit selections fail if a required tokenizer is missing. Corrupt files still stop the plan. Set `--cache` to your own tokenizer directory or use `target/verification/assets` after verification setup.
 
 ```sh
 python3 scripts/validate_live.py --refresh --models auto \
-  --cache target/verification/assets --budget-usd 0.25 \
+  --cache target/verification/assets --budget-usd 0.30 \
   --budget-tokens 150000 --out target/live/plan.json
 ```
 
@@ -29,33 +29,42 @@ Read `weekly_rankings`, `skipped` and each probe's `weekly_rank` together. Count
 
 The library recognizes [reviewed gateway names](../data/openrouter_aliases.json) with the `openrouter/` prefix. The planner additionally checks live listing metadata for canonical slugs and published checkpoint IDs. It skips missing or changed reviewed slugs and checkpoints. Use `remote=local` only after reviewing the specific release. Never normalize dates, sizes or routing suffixes globally. `--include-free` allows explicitly listed zero-price `:free` variants in auto mode. These still reserve tokens. Batch, router and moving-alias rows stay out of synchronous tests.
 
+Use the public `id` for requests. A `canonical_slug` helps identify a release, but using it as the model name can change the selected capabilities or rates. In the December listing, `z-ai/glm-4.6v` has the slug `z-ai/glm-4.6-20251208`. Treating the latter as a dated model ID would select the text-only model.
+
 ### December 12, 2026 snapshot
 
-| Weekly list | Matched routes | Distinct Tocolo IDs | What was counted |
+| Weekly list | Eligible listings | Distinct Tocolo IDs | What to check |
 | --- | ---: | ---: | --- |
-| Text API, first 100 | 95 | 94 | First 20 all mapped, six opt-in free entries |
-| [Public text index](https://openrouter.ai/for-ai/#models-text), first 100 | 88 | 87 | Eight moving aliases resolve to releases already in the list |
-| Embedding API, all 48 | 33 | 33 | Five listings were batch variants |
+| Text API, first 100 | 98 | 96 | Six free variants require `--include-free` |
+| [Public text index](https://openrouter.ai/for-ai/#models-text), first 100 | 90 | 88 | Eight moving names point to other entries in the list |
+| Embedding API, all 48 | 36 | 35 | Five batch variants and two contextual models need different requests |
 
-The [public weekly index](https://openrouter.ai/for-ai/) ranks by tokens processed. On this date, excluding its eight moving names left the first 92 text API entries in the same order. One standard and free Nemotron 3.5 Super VL pair accounts for the duplicate local ID. The public index and the sorted API are separate denominators. Source [OpenRouter rankings](https://openrouter.ai/rankings), December 12, 2026.
+The ranked command above planned 268 requests to 134 routes. It reserved 70,319 tokens and USD 0.0987. [OpenRouter's rankings](https://openrouter.ai/rankings) measure token traffic. The 98 eligible text listings include 41 with exact local raw tokenization. Only 15 also have exact local request counts for **both** smoke inputs. Even those need a receipt to establish the actual provider charge.
 
-Five text API entries remained outside the ranked plan. [Luna Pro](https://openrouter.ai/openai/gpt-6-luna-pro) changes the reasoning mode. Luna Batch needs a batch runner. ScaleDown Toolcall lacked a supported output cap. Gemini 3.1 Flash Lite Preview has a different version from the stable release. [Particle-1](https://openrouter.ai/particle-ai/particle-1) is post-trained on DeepSeek, which alone cannot establish a tokenizer or prompt frame.
+Two text listings were excluded. At rank 52 `scaledown/toolcall:free` advertised no output limit. At rank 83 `openai/gpt-6-luna:batch` requires batch execution. Among the included routes, [Luna Pro](https://openrouter.ai/openai/gpt-6-luna-pro) reuses the underlying Luna text estimate. The planner checks the dated slug and tokenizer metadata for seven such Pro modes, quotes the route separately and records `mode estimate`. This mapping applies only to planning. A Pro receipt cannot establish the base model's accuracy.
 
-The ranked command planned 256 requests for 128 routes, with 67,225 tokens and USD 0.0984 reserved. Of the 95 text routes, 41 had an exact local raw counter. Eight had an exact local request count for both smoke prompts. Only a receipt can show whether a specific host agrees.
+[Particle-1](https://particle.ai/blog/introducing-particle-1) uses a DeepSeek V4.1 Flash family estimate. Its [provider rates](https://docs.particle.ai/usage-billing) vary. The [Gemini 3.1 Flash Lite Preview listing](https://openrouter.ai/google/gemini-3.1-flash-lite-preview) has its own estimate. Use the gateway ID `openrouter/google/gemini-3.1-flash-lite-preview` for this route. Google [retired the direct preview](https://ai.google.dev/gemini-api/docs/changelog#05-25-2026).
 
 ## Plan across the catalog
 
-The ordinary OpenRouter snapshot on the same day contained 466 chat listings and 43 embedding listings. With the full cache and no free variants, the smoke plan reached **235 distinct Tocolo IDs** across 34 vendor prefixes. That covered 202 of 417 local generation and reasoning IDs and 33 of 70 local embedding IDs. The full catalog of 558 IDs also includes speech models, a decision checkpoint and rerankers. Many entries are alternate names for one release. ID coverage is a different measure from the share of popular releases or traffic covered.
+The ordinary snapshot on the same day listed 466 chat and 43 embedding routes. With the full tokenizer cache and free variants disabled, the planner selected 253 routes from 37 vendor prefixes, using **246 distinct Tocolo IDs**. That covered 212 of 554 generation and reasoning IDs and 34 of 95 embedding IDs. With `--include-free` the plan reached 264 routes and 250 IDs. An extra route can share a checkpoint, so listing coverage and unique release coverage answer different questions. See the [recent release breakdown](studies/model-gaps.md#recent-text-models).
 
-Of the 235 matches, 178 used routes, six canonical slugs, 35 named aliases and 16 checkpoint references. The planner excluded 99 unmapped listings, 137 variants or moving aliases, 18 unsupported modalities or endpoints, 14 search or routing models and five routes without an advertised output limit. One [preview route](https://openrouter.ai/api/v1/models/google/gemini-2.5-pro-preview/endpoints) pointed to a different release.
+The default selection included 186 direct route matches, 35 reviewed aliases, 18 checkpoint links, seven canonical slugs and seven Pro modes. Exclusions include unsupported endpoints, unmapped versions, moving aliases and [a preview listing served by another release](https://openrouter.ai/api/v1/models/google/gemini-2.5-pro-preview/endpoints). Review `skipped` after refreshing.
 
 | Suite | Probes | Requests | Reserved tokens | Projected USD | Reserved USD |
 | --- | --- | ---: | ---: | ---: | ---: |
-| `smoke` | English and multilingual code | 470 | 124,747 | 0.0310 | 0.2447 |
-| `full` | Also multi-turn and a tool schema where supported | 872 | 317,805 | 0.1160 | 0.7011 |
-| `extended` | Also Unicode whitespace and a longer JSON-lines sample where it fits | 1,336 | 707,094 | 0.3425 | 1.4603 |
+| `smoke` | English and multilingual code | 506 | 134,455 | 0.0343 | 0.2739 |
+| `full` | Also multi-turn and a tool schema where supported | 941 | 342,638 | 0.1253 | 0.7798 |
+| `extended` | Also Unicode whitespace and a longer JSON-lines sample where it fits | 1,441 | 762,191 | 0.3766 | 1.6297 |
+| `korean` | Hangul composition, spacing and mixed-language chat | 1,012 | 281,074 | 0.0929 | 0.5761 |
 
 These are local projections with a full tokenizer cache and room for every matched route in each plan. Each chat probe reserves one [output token](https://openrouter.ai/docs/api/reference/parameters), or 16 on the six routes that advertised only `max_completion_tokens`. Prices and availability change. The provider may reject small output limits, add hidden context or use a different tokenizer. A missing credential, gated route or rejected request yields no accuracy evidence.
+
+## Check Korean inputs
+
+Pass `--suite korean` to plan four plain text inputs per chat or embedding route. The first three use the same sentence, “KTX 표 구하기가 하늘의 별 따기네요.” The second decomposes the Hangul syllables (NFD). The third removes the spaces from the original. The last mixes casual Korean, jamo and an HTTP error. Automatic selection skips the route if any input exceeds its context limit or the budget cannot cover all four. Explicit selections fail planning in either case.
+
+With the weekly selection above, this suite planned 536 requests, reserving 147,119 tokens and USD 0.2071. Compare `raw_delta_error` against `korean_nfc` on the same served model and upstream. A mismatch can come from host-side normalization. Keep the [original string](studies/korean-tokenizers.md#why-normalization-matters) unchanged when counting.
 
 ## Keep spending small
 

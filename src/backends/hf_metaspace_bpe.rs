@@ -173,7 +173,7 @@ impl PrecompiledCharsmap {
     }
 
     /// Normalize `text` matching `spm_precompiled::Precompiled::normalize_string`.
-    /// Bulk-skips identity ASCII runs and returns `Cow::Borrowed` whenever no character changes.
+    /// Bulk-skips identity runs and returns `Cow::Borrowed` whenever no character changes.
     pub(crate) fn normalize<'a>(&self, text: &'a str) -> Cow<'a, str> {
         let bytes = text.as_bytes();
         let n = bytes.len();
@@ -211,6 +211,8 @@ impl PrecompiledCharsmap {
             return Cow::Borrowed(text);
         }
 
+        // spm_precompiled only probes a whole cluster below six UTF-8 bytes.
+        const MAX_GRAPHEME_BYTES: usize = 5;
         let mut out: Option<String> = None;
         let mut copied = 0usize;
         let mut i = 0usize;
@@ -218,13 +220,13 @@ impl PrecompiledCharsmap {
             let b = bytes[i];
             if b < 0x80 {
                 if b == b'\r' && i + 1 < n && bytes[i + 1] == b'\n' {
-                    if self.crlf_identity && (i + 2 == n || bytes[i + 2] < 0x80) {
+                    if self.crlf_identity {
                         i += 2;
                         continue;
                     }
-                } else if i + 1 == n || bytes[i + 1] < 0x80 {
-                    // Standalone ASCII byte followed by ASCII or EOF is a guaranteed UAX #29
-                    // grapheme cluster boundary (no ASCII scalar is Prepend/Extend/ZWJ/SpacingMark).
+                } else if i + 1 == n || bytes[i + 1] < 0x80 || b.is_ascii_control() {
+                    // ASCII pairs other than CR+LF are separate graphemes, as are
+                    // controls even next to a non-ASCII scalar (UAX #29 GB4/GB5).
                     if self.ascii_identity[b as usize] {
                         i += 1;
                         continue;
@@ -242,22 +244,47 @@ impl PrecompiledCharsmap {
                     continue;
                 }
             }
-            // Mixed/non-ASCII span: advance to the next guaranteed ASCII|ASCII grapheme boundary
-            // (two consecutive ASCII bytes other than CR+LF).
-            let mut span_end = i + 1;
-            while span_end < n {
-                if bytes[span_end] < 0x80
-                    && bytes[span_end - 1] < 0x80
-                    && !(bytes[span_end - 1] == b'\r' && bytes[span_end] == b'\n')
-                {
-                    break;
+            // Track adjacent scalars up to the next guaranteed grapheme
+            // boundary. Only a matching prefix with room for two scalars
+            // could make a whole-cluster lookup differ from scalar lookups.
+            let boundary = |at: usize| {
+                let left = bytes[at - 1];
+                let right = bytes[at];
+                (left.is_ascii() && right.is_ascii()
+                    || left.is_ascii_control()
+                    || right.is_ascii_control())
+                    && !(left == b'\r' && right == b'\n')
+            };
+            let mut span_end = i;
+            let mut previous = i;
+            let mut segment = false;
+            for ch in text[i..].chars() {
+                if span_end > i {
+                    if boundary(span_end) {
+                        break;
+                    }
+                    if span_end + ch.len_utf8() - previous <= MAX_GRAPHEME_BYTES {
+                        let end = (previous + MAX_GRAPHEME_BYTES).min(n);
+                        if self.first_prefix_match(&bytes[previous..end]).is_some() {
+                            // Once a candidate requires segmentation, scan
+                            // only for the next safe byte boundary.
+                            segment = true;
+                            span_end += ch.len_utf8();
+                            while span_end < n && !boundary(span_end) {
+                                span_end += 1;
+                            }
+                            break;
+                        }
+                    }
                 }
-                span_end += 1;
+                previous = span_end;
+                span_end += ch.len_utf8();
             }
+            let span = &text[i..span_end];
             let mut g_off = i;
-            for grapheme in text[i..span_end].graphemes(true) {
+            let mut normalize_cluster = |grapheme: &str| {
                 let g_end = g_off + grapheme.len();
-                if grapheme.len() < 6
+                if grapheme.len() <= MAX_GRAPHEME_BYTES
                     && let Some(norm) = self.first_prefix_match(grapheme.as_bytes())
                 {
                     if norm != grapheme {
@@ -267,7 +294,7 @@ impl PrecompiledCharsmap {
                         copied = g_end;
                     }
                     g_off = g_end;
-                    continue;
+                    return;
                 }
                 for (idx, ch) in grapheme.char_indices() {
                     let c_start = g_off + idx;
@@ -283,6 +310,12 @@ impl PrecompiledCharsmap {
                     }
                 }
                 g_off = g_end;
+            };
+            if segment {
+                span.graphemes(true).for_each(normalize_cluster);
+            } else {
+                // No potential match can consume a second scalar.
+                normalize_cluster(span);
             }
             i = span_end;
         }
@@ -312,6 +345,7 @@ fn da_offset(unit: usize) -> usize {
 }
 
 pub(crate) enum NormStep {
+    Nfc,
     ReplaceString { from: String, to: String },
     ReplaceRegex { regex: Regex, to: String },
     Prepend(String),
@@ -386,6 +420,11 @@ pub(crate) fn apply_norm_steps_tracked<'a>(
                     };
                 }
             }
+            NormStep::Nfc => {
+                if let Cow::Owned(s) = super::hf_bpe::normalize_nfc(&cur) {
+                    cur = Cow::Owned(s);
+                }
+            }
             NormStep::Precompiled(map) => {
                 if let Cow::Owned(s) = map.normalize(&cur) {
                     cur = Cow::Owned(s);
@@ -433,7 +472,7 @@ fn collapse_multi_spaces(text: &str) -> Option<String> {
 
 enum MetaspacePreTok {
     None,
-    /// `Split(String(" "), MergedWithPrevious)` (Gemma 4, Breeze-TTS, Nemotron-3.5, SOV-Transcribe).
+    /// `Split(" ", MergedWithPrevious)` (Gemma 4, Breeze-TTS, Nemotron-3.5, SOV-Transcribe).
     SplitSpaceMergedPrev,
     Metaspace {
         replacement: char,
@@ -515,8 +554,13 @@ impl MetaspaceBpe {
             None => MetaspacePreTok::None,
             Some(ref pt) => match pt.kind.as_str() {
                 "Split" => {
-                    let is_space =
-                        pt.pattern.as_ref().and_then(|p| p.string.as_deref()) == Some(" ");
+                    // Sarvam exports the same single ASCII space as a regex.
+                    let is_space = pt.pattern.as_ref().is_some_and(|p| {
+                        matches!(
+                            (p.string.as_deref(), p.regex.as_deref()),
+                            (Some(" "), None) | (None, Some(" "))
+                        )
+                    });
                     if is_space
                         && pt.behavior.as_deref() == Some("MergedWithPrevious")
                         && !pt.invert.unwrap_or(false)
@@ -2194,6 +2238,18 @@ fn parse_norm_steps_bounded(
             });
             Ok(true)
         }
+        "NFC" => {
+            // Allow up to four decomposed scalars of four bytes per
+            // non-ASCII input character. ASCII is already canonical.
+            *expansion = expansion.saturating_mul(8);
+            if *expansion > max_expansion {
+                return Err(Error::Artifact(
+                    "NFC normalizer expansion exceeds safety limit".into(),
+                ));
+            }
+            out.push(NormStep::Nfc);
+            Ok(true)
+        }
         "Precompiled" => {
             let Some(ref b64) = norm.precompiled_charsmap else {
                 return Ok(false);
@@ -2329,6 +2385,35 @@ mod unit_tests {
     use super::*;
 
     #[test]
+    fn precompiled_prefixes_preserve_grapheme_and_scalar_boundaries() {
+        for (key, input, expected) in [
+            ("한", "글한\u{301}", "글_"), // the first prefix consumes a five-byte grapheme
+            ("한\u{301}", "a한\u{301}글", "a_글"),
+            ("\u{301}", "글한\u{301}", "글한_"), // match inside a cluster
+            ("한", "한\u{301}\u{301}", "_\u{301}\u{301}"), // too long for a whole match
+            ("ᄀ", "가", "_ᅡ"),
+            ("가", "가", "가"),            // six UTF-8 bytes
+            ("A한", "글A한가", "글A한가"), // a prefix crossing a grapheme boundary
+            ("Ａ", "한Ａ글", "한_글"),
+            ("\u{200d}", "👩\u{200d}💻", "👩_💻"),
+        ] {
+            // Single-key Darts trie with one 256-entry block per byte.
+            let mut trie = vec![0u32; (key.len() + 1) * 256];
+            for (depth, b) in key.bytes().enumerate() {
+                let node = depth * 256 + b as usize;
+                let offset = node ^ ((depth + 1) * 256);
+                let leaf = u32::from(depth + 1 == key.len());
+                trie[node] = u32::from(b) | (leaf << 8) | ((offset as u32) << 10);
+            }
+            let mut bytes = (4 * trie.len() as u32).to_le_bytes().to_vec();
+            bytes.extend(trie.into_iter().flat_map(u32::to_le_bytes));
+            bytes.extend_from_slice(b"_\0");
+            let map = PrecompiledCharsmap::from_bytes(&bytes).unwrap();
+            assert_eq!(map.normalize(input), expected, "key {key:?}");
+        }
+    }
+
+    #[test]
     fn ascii_normalization_preserves_runs_between_deletions_and_crlf_pairs() {
         // A tiny Darts trie. Tab maps to the empty string and CR LF to "_".
         // CR and LF individually have no entry.
@@ -2347,6 +2432,46 @@ mod unit_tests {
             "first_secondend\r"
         );
         assert_eq!(map.normalize("a\r\nb\r\n"), "a_b_");
+        assert_eq!(map.normalize("한\t글\r\n한\r\n\u{301}"), "한글_한_\u{301}");
+        assert_eq!(map.normalize("\u{600}\t가\r나\n글"), "\u{600}가\r나\n글");
+    }
+
+    #[test]
+    fn merged_space_accepts_only_one_ascii_space_literal() {
+        use serde_json::json;
+        let mut tokenizer = json!({
+            "normalizer": {"type": "Replace", "pattern": {"String": " "}, "content": "▁"},
+            "pre_tokenizer": {"type": "Split", "behavior": "MergedWithPrevious", "invert": false},
+            "model": {
+                "type": "BPE", "unk_token": "<unk>",
+                "vocab": {"<unk>": 0, "▁": 1, "x": 2, "▁x": 3},
+                "merges": [["▁", "x"]]
+            }
+        });
+        let load = |t: &serde_json::Value| {
+            MetaspaceBpe::try_load(&serde_json::to_vec(t).unwrap()).unwrap()
+        };
+        for key in ["String", "Regex"] {
+            tokenizer["pre_tokenizer"]["pattern"] = json!({key: " "});
+            let m = load(&tokenizer).unwrap();
+            assert_eq!(m.count("x  x x"), 4);
+        }
+        for pattern in [
+            json!({"Regex": r"\s"}),
+            json!({"Regex": " +"}),
+            json!({"Regex": "  "}),
+            json!({"Regex": "\u{3000}"}),
+            json!({"Regex": " ", "String": "x"}),
+        ] {
+            tokenizer["pre_tokenizer"]["pattern"] = pattern;
+            assert!(load(&tokenizer).is_none());
+        }
+        tokenizer["pre_tokenizer"]["pattern"] = json!({"Regex": " "});
+        tokenizer["pre_tokenizer"]["invert"] = json!(true);
+        assert!(load(&tokenizer).is_none());
+        tokenizer["pre_tokenizer"]["invert"] = json!(false);
+        tokenizer["pre_tokenizer"]["behavior"] = json!("Isolated");
+        assert!(load(&tokenizer).is_none());
     }
 
     #[test]

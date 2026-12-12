@@ -95,6 +95,8 @@ export interface VisionCapability {
 export interface AudioDirectionCapability {
   rule: string;
   unit: CountUnit;
+  /** Hz required by this counting formula. Omitted when rate independent. */
+  required_sample_rate?: number;
 }
 export interface AudioCapability {
   input?: AudioDirectionCapability | null;
@@ -102,10 +104,12 @@ export interface AudioCapability {
 }
 export type VideoRule =
   | 'astra_read' | 'nova_lite_pro' | 'nova2_lite' | 'gemini_embedding'
-  | 'qwen_hosted' | 'qwen_vl_embedding' | 'voyage_multimodal' | 'minimax_m3' | 'nemotron_omni';
+  | 'qwen_hosted' | 'qwen_vl_embedding' | 'voyage_multimodal' | 'minimax_m3'
+  | 'nemotron_omni' | 'nemotron_nano_vl_v2';
 export interface ModelCapabilities {
   raw_text: RawTextCapability;
   single_user_template: boolean;
+  rerank_pair: boolean;
   vision?: VisionCapability | null;
   video?: VideoRule | null;
   audio?: AudioCapability | null;
@@ -128,7 +132,14 @@ export interface ArtifactInfo {
   chunking?: string | null;
   ordinary_vocab_size?: number | null;
   embedding_special_tokens?: number | null;
-  user_template?: { style: string; fixed_tokens: number; sha256: string } | null;
+  user_template?: {
+    style: string;
+    fixed_tokens: number;
+    sha256: string;
+    delimiters?: [string, string];
+    trim?: boolean;
+    scalar_only?: boolean;
+  } | null;
   speech_voices?: Record<string, number> | null;
 }
 export interface CompareOptions {
@@ -144,6 +155,7 @@ export interface CompareOptions {
 }
 export interface ModelComparison {
   model: string;
+  requested_model?: string;
   provider: string;
   tokens: number;
   output_tokens: number;
@@ -308,6 +320,9 @@ export class Counter {
   count(request: {op:'recount';text:string}): Count;
   text(text: string, calibration?: Calibration | null): Count;
   userMessage(text: string, calibration?: Calibration | null): Count;
+  /** Count one complete reranking input before truncation or padding. */
+  rerankPair(query: string, document: string): Count;
+  count(request: {op:'rerank_pair';query:string;document:string}): Count;
   speechRequest(text: string, voice: string): Count;
   image(width: number, height: number, detail?: Detail): Count;
   audio(frames: number, sampleRate: number, direction: AudioDirection, options?: { allowResample?: boolean }): Count;

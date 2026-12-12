@@ -31,6 +31,14 @@ try {
   showAllMatches();
   check(catalog.textContent.includes("embed-v5.0-pro") && catalog.textContent.includes("voyage-multimodal-3.5"), "embedding catalog");
   check(!catalog.textContent.includes("qwen4-max"), "generation model in embedding filter");
+  filter("reranking");
+  showAllMatches();
+  check(catalog.textContent.includes("nlpai-lab/KURE-Reranker-base") &&
+    !catalog.textContent.includes("nlpai-lab/KURE-v3"), "reranker catalog");
+  filter("korean");
+  showAllMatches();
+  check(catalog.textContent.includes("skt/A.X-K2") && catalog.textContent.includes("solar-pro-4") &&
+    !catalog.textContent.includes("gpt-4o"), "Korean study catalog");
   filter("video");
   showAllMatches();
   check(catalog.textContent.includes("gemini-embedding-2") && catalog.textContent.includes("VID"), "video catalog");
@@ -60,6 +68,11 @@ try {
   for (const [term, expected] of [
     ["openrouter/anthropic/claude-sonnet-4.6", "claude-sonnet-4-6"],
     ["openrouter/openai/gpt-4o", "gpt-4o"],
+    ["openrouter/gpt-4o", "gpt-4o"],
+    ["amazon-bedrock/amazon.nova-pro-v1:0", "amazon.nova-pro-v1:0"],
+    ["moonshotai/kimi-k3", "moonshotai/Kimi-K3"],
+    ["moonshotai/kimi-k3.1-pro", "moonshotai/kimi-k3.1-pro"],
+    ["google/gemma-4-26b-a4b-it", "google/gemma-4-26B-A4B-it"],
     ["mongodb/voyage-4", "voyage-4"],
     ["OPENROUTER/MONGODB/VOYAGE-4", "voyage-4"],
     ["deepseek/deepseek-v4-flash", "deepseek-v4-flash"],
@@ -73,6 +86,12 @@ try {
     check(!search("openrouter/openai/gpt-4o" + variant).length, "substituted route " + variant);
   }
   check(search("3.8").length > 1, "numeric model search");
+  for (const query of ["Korean", "한국어", "한국어".normalize("NFD")]) {
+    search(query);
+    filter("embedding");
+    check(catalog.textContent.includes("nlpai-lab/KURE-v3") &&
+      !catalog.textContent.includes("text-embedding-3-small"), "Korean embedding search");
+  }
   byId("cat-reset").click();
 
   for (const id of ["java", "kotlin", "dotnet", "python", "cli"]) {
@@ -91,6 +110,8 @@ try {
   byId("pg-clear").click();
   check(input.value === "" && byId("m-tokens").textContent === "0", "clear editor");
   input.value = "hello world";
+  select("pg-model", "text-embedding-3-small");
+  check(Number(byId("m-cost").textContent.slice(1)) > 0, "embedding input price rounded to zero");
   for (const option of byId("pg-model").options) {
     select("pg-model", option.value);
     check(Number(byId("m-tokens").textContent) > 0, "no count for " + option.value);
@@ -112,6 +133,15 @@ try {
   input.value = "<script>🙂</script>";
   select("pg-model", "gpt-4o");
   check(!byId("pg-spans").querySelector("script") && byId("input-meta").textContent.includes("21 UTF-8 bytes"), "literal markup and Unicode");
+
+  // tiktoken o200k_base ordinary counts. Search accepts both forms, but
+  // the editor must preserve the user's bytes even when they look identical.
+  for (const [form, bytes, tokens] of [["NFC", 44, 17], ["NFD", 101, 101]]) {
+    input.value = "값이 꽤 올랐잖아요. 괜찮으세요?".normalize(form);
+    select("pg-model", "gpt-4o");
+    check(byId("input-meta").textContent.includes(bytes + " UTF-8 bytes") &&
+      byId("m-tokens").textContent === String(tokens), "Hangul " + form);
+  }
 
   input.value = "<|endoftext|>";
   select("pg-special", "allow_all");

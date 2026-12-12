@@ -24,11 +24,30 @@ fn is_template_option(key: &str, value: &Value) -> bool {
         "chat_template_kwargs" => {
             !value.is_null() && !value.as_object().is_some_and(|map| map.is_empty())
         }
+        "documents" => !value.is_null() && !value.as_array().is_some_and(Vec::is_empty),
         "chat_template" | "thinking" | "reasoning" => !value.is_null(),
+        "tool_choice" | "function_call" => !value.is_null() && value != "auto",
+        "parallel_tool_calls" => value == false,
         // Jinja's default filter distinguishes explicit null from undefined.
         "add_generation_prompt"
         | "continue_final_message"
         | "enable_thinking"
+        | "preserve_thinking"
+        | "skip_think"
+        | "skip_reasoning"
+        | "force_reasoning"
+        | "think_render_option"
+        | "date_string"
+        | "current_date"
+        | "knowledge_cutoff"
+        | "model_identity"
+        | "platform_instruction_override"
+        | "developer_instruction"
+        | "convert_first_system_msg"
+        | "skip_thinking"
+        | "grounding"
+        | "provider_system_prompt"
+        | "default_system_prompt"
         | "thinking_mode"
         | "conversational_mode"
         | "reasoning_effort"
@@ -563,11 +582,13 @@ impl ChatRequest {
     #[cfg(feature = "cli")]
     #[doc(hidden)]
     pub fn has_chat_only_template_options(payload: &Value) -> bool {
-        // Anthropic Messages also accepts a native top-level "thinking" field.
+        // Anthropic Messages also accepts thinking and an object-valued tool choice.
         payload.as_object().is_some_and(|fields| {
-            fields
-                .iter()
-                .any(|(key, value)| key != "thinking" && is_template_option(key, value))
+            fields.iter().any(|(key, value)| {
+                key != "thinking"
+                    && !(key == "tool_choice" && value.is_object())
+                    && is_template_option(key, value)
+            })
         })
     }
 
@@ -1302,6 +1323,9 @@ impl ResponsesRequest {
                     "Responses tool {kind:?} was omitted from the offline count"
                 ));
                 continue;
+            }
+            if tool.get("async") == Some(&Value::Bool(true)) {
+                extra_warnings.push("responses_async_tool_not_modeled".into());
             }
             // Provider tools carry extra fields such as `type` and `strict`.
             // Keep the canonical tool decoder strict without rejecting these.

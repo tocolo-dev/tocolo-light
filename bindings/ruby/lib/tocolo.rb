@@ -32,7 +32,13 @@ module Tocolo
         begin
           functions = { _lib: lib }
           SIGNATURES.each do |name, (arguments, result)|
-            fn = Fiddle::Function.new(lib["tocolo_v2_#{name}"], arguments, result)
+            begin
+              address = lib["tocolo_v2_#{name}"]
+            rescue Fiddle::DLError
+              raise unless OPTIONAL.include?(name)
+              next
+            end
+            fn = Fiddle::Function.new(address, arguments, result)
             if name == :abi_version
               ver = fn.call
               raise Error, "incompatible tocolo ABI version: expected 2, got #{ver}" unless ver == 2
@@ -497,8 +503,23 @@ module Tocolo
       end
     end
 
+    # Count one completely formatted query/document pair before truncation.
+    def rerank_pair(query, document)
+      q = Native.utf8_str(query, "query")
+      d = Native.utf8_str(document, "document")
+      with_handle do |h|
+        raise Error, "rerank_pair requires a newer Tocolo native library" unless @api[:rerank_pair]
+
+        Native.read_json(@api, @api[:rerank_pair].call(
+          h, q.empty? ? Fiddle::NULL : q, q.bytesize, d.empty? ? Fiddle::NULL : d, d.bytesize
+        ))
+      end
+    end
+
     # Reuse work across edits. Pass "" to clear the bounded document cache.
     def recount(str)
+      return text(str) unless @api[:recount]
+
       utf8 = Native.utf8_str(str, "text")
       with_handle do |h|
         Native.read_json(@api, @api[:recount].call(h, utf8.empty? ? Fiddle::NULL : utf8, utf8.bytesize))

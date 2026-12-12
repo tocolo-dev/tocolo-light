@@ -10,7 +10,6 @@ import {
   readSync,
   renameSync,
   rmdirSync,
-  statSync,
   unlinkSync,
   writeSync,
 } from 'node:fs';
@@ -50,6 +49,24 @@ function writeAllSync(fd, buf) {
   }
 }
 
+function cacheEntries(cacheDir) {
+  try {
+    return readdirSync(cacheDir).sort();
+  } catch (err) {
+    // Only an absent cache is empty. Report bad paths and I/O errors.
+    if (err?.code === 'ENOENT') return [];
+    throw err;
+  }
+}
+
+function checkDestination(dest) {
+  // A rename replaces a symlink itself, never its target.
+  const st = lstatSync(dest, { throwIfNoEntry: false });
+  if (st && !st.isFile() && !st.isSymbolicLink()) {
+    throw new Error(`expected a file at cache destination ${dest}`);
+  }
+}
+
 function atomicRenameVerified(tmp, dest, expectedBytes, expectedSha) {
   try {
     renameSync(tmp, dest);
@@ -63,12 +80,7 @@ function atomicRenameVerified(tmp, dest, expectedBytes, expectedSha) {
 }
 
 function verifyFile(path, expectedBytes, expectedSha) {
-  let st;
-  try {
-    st = lstatSync(path, { throwIfNoEntry: false });
-  } catch {
-    return false;
-  }
+  const st = lstatSync(path, { throwIfNoEntry: false });
   if (!st || !st.isFile() || st.size !== expectedBytes) return false;
   const hash = createHash('sha256');
   const buf = Buffer.allocUnsafe(CHUNK_SIZE);
@@ -78,8 +90,9 @@ function verifyFile(path, expectedBytes, expectedSha) {
       path,
       fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW || 0) | (fsConstants.O_NONBLOCK || 0),
     );
-  } catch {
-    return false;
+  } catch (err) {
+    if (err?.code === 'ENOENT') return false;
+    throw err;
   }
   let total = 0;
   try {
@@ -92,8 +105,6 @@ function verifyFile(path, expectedBytes, expectedSha) {
       if (total > expectedBytes) return false;
       hash.update(buf.subarray(0, n));
     }
-  } catch {
-    return false;
   } finally {
     try { closeSync(fd); } catch {}
   }
@@ -164,6 +175,7 @@ export async function installTokenizer(model, cacheDir, { file, token, library }
   mkdirSync(cacheDir, { recursive: true });
   const dest = join(cacheDir, pin.sha256);
   if (verifyFile(dest, pin.bytes, pin.sha256)) return dest;
+  checkDestination(dest);
 
   const tmp = makeTempPath(cacheDir);
   const hash = createHash('sha256');
@@ -259,34 +271,37 @@ export async function installTokenizer(model, cacheDir, { file, token, library }
   return dest;
 }
 
+function pinsByDigest(library) {
+  // Use the CLI's first catalog name in lexical order for each shared file.
+  const bySha = new Map();
+  for (const [repo, pin] of Object.entries(artifacts({ library }))) {
+    const previous = bySha.get(pin.sha256);
+    if (!previous || repo < previous.repo) bySha.set(pin.sha256, { repo, pin });
+  }
+  return bySha;
+}
+
 export function verifyCache(cacheDir, { library } = {}) {
-  const bySha = new Map(Object.entries(artifacts({ library })).map(([repo, pin]) => [pin.sha256, { repo, pin }]));
+  const bySha = pinsByDigest(library);
   const verified = [];
   const corrupt = [];
   const orphaned = [];
-  if (statSync(cacheDir, { throwIfNoEntry: false })?.isDirectory()) {
-    for (const name of readdirSync(cacheDir).sort()) {
-      if (name.startsWith(TEMP_PREFIX)) continue;
-      const full = join(cacheDir, name);
-      let st;
-      try {
-        st = lstatSync(full, { throwIfNoEntry: false });
-      } catch {
-        continue;
-      }
-      if (!st) continue;
-      const match = bySha.get(name);
-      if (!st.isFile() && !st.isSymbolicLink()) {
-        if (match) corrupt.push({ artifact: match.repo, path: full });
-        continue;
-      }
-      if (!match) {
-        orphaned.push(full);
-      } else if (!st.isSymbolicLink() && verifyFile(full, match.pin.bytes, match.pin.sha256)) {
-        verified.push({ artifact: match.repo, sha256: name });
-      } else {
-        corrupt.push({ artifact: match.repo, path: full });
-      }
+  for (const name of cacheEntries(cacheDir)) {
+    if (name.startsWith(TEMP_PREFIX)) continue;
+    const full = join(cacheDir, name);
+    const st = lstatSync(full, { throwIfNoEntry: false });
+    if (!st) continue;
+    const match = bySha.get(name);
+    if (!st.isFile() && !st.isSymbolicLink()) {
+      if (match) corrupt.push({ artifact: match.repo, path: full });
+      continue;
+    }
+    if (!match) {
+      orphaned.push(full);
+    } else if (!st.isSymbolicLink() && verifyFile(full, match.pin.bytes, match.pin.sha256)) {
+      verified.push({ artifact: match.repo, sha256: name });
+    } else {
+      corrupt.push({ artifact: match.repo, path: full });
     }
   }
   return {
@@ -300,40 +315,39 @@ export function verifyCache(cacheDir, { library } = {}) {
 }
 
 export function pruneCache(cacheDir, { library, dryRun = false } = {}) {
-  const bySha = new Map(Object.values(artifacts({ library })).map(pin => [pin.sha256, pin]));
+  if (typeof dryRun !== 'boolean') throw new TypeError('dryRun must be a boolean');
+  const bySha = pinsByDigest(library);
   const removed = [];
   const wouldRemove = [];
   const nowMs = Date.now();
-  if (statSync(cacheDir, { throwIfNoEntry: false })?.isDirectory()) {
-    for (const name of readdirSync(cacheDir).sort()) {
-      const staging = name.startsWith(TEMP_PREFIX);
-      if (!staging && !/^[0-9a-f]{64}$/.test(name)) continue;
-      const full = join(cacheDir, name);
-      const pin = bySha.get(name);
-      try {
-        const st = lstatSync(full, { throwIfNoEntry: false });
-        if (!st) continue;
-        if (st.isDirectory()) {
-          if (!pin || readdirSync(full).length) continue;
-        } else if (!st.isFile() && !st.isSymbolicLink()) {
-          continue;
-        } else if (staging) {
-          if (nowMs - st.mtimeMs < STALE_TEMP_MS) continue;
-        } else if (pin && st.isFile() && verifyFile(full, pin.bytes, pin.sha256)) {
-          continue;
-        }
-        if (dryRun) {
-          wouldRemove.push(full);
-          continue;
-        }
-        if (st.isDirectory()) rmdirSync(full);
-        else unlinkSync(full);
-        removed.push(full);
-      } catch (err) {
-        if (['ENOENT', 'EISDIR', 'ENOTEMPTY'].includes(err?.code)) continue;
-        if ((err?.code === 'EPERM' || err?.code === 'EACCES') && pin && verifyFile(full, pin.bytes, pin.sha256)) continue;
-        throw err;
+  for (const name of cacheEntries(cacheDir)) {
+    const staging = name.startsWith(TEMP_PREFIX);
+    if (!staging && !/^[0-9a-f]{64}$/.test(name)) continue;
+    const full = join(cacheDir, name);
+    const pin = bySha.get(name)?.pin;
+    try {
+      const st = lstatSync(full, { throwIfNoEntry: false });
+      if (!st) continue;
+      if (st.isDirectory()) {
+        if (!pin || readdirSync(full).length) continue;
+      } else if (!st.isFile() && !st.isSymbolicLink()) {
+        continue;
+      } else if (staging) {
+        if (nowMs - st.mtimeMs < STALE_TEMP_MS) continue;
+      } else if (pin && st.isFile() && verifyFile(full, pin.bytes, pin.sha256)) {
+        continue;
       }
+      if (dryRun) {
+        wouldRemove.push(full);
+        continue;
+      }
+      if (st.isDirectory()) rmdirSync(full);
+      else unlinkSync(full);
+      removed.push(full);
+    } catch (err) {
+      if (['ENOENT', 'EISDIR', 'ENOTEMPTY'].includes(err?.code)) continue;
+      if ((err?.code === 'EPERM' || err?.code === 'EACCES') && pin && verifyFile(full, pin.bytes, pin.sha256)) continue;
+      throw err;
     }
   }
   return { dry_run: dryRun, would_remove: wouldRemove, removed_count: removed.length, removed };
@@ -351,7 +365,7 @@ function readExactFd(fd, len, errMsg) {
 }
 
 export function importBundle(bundlePath, cacheDir, { library } = {}) {
-  const bySha = new Map(Object.entries(artifacts({ library })).map(([repo, pin]) => [pin.sha256, { repo, pin }]));
+  const bySha = pinsByDigest(library);
   mkdirSync(cacheDir, { recursive: true });
   const staged = [];
   const seen = new Set();
@@ -420,6 +434,9 @@ export function importBundle(bundlePath, cacheDir, { library } = {}) {
     closeSync(inFd);
     inFd = null;
 
+    // Check every slot before promoting any file. A concurrent writer can
+    // still change a later slot between the individual atomic renames.
+    for (const { sha } of staged) checkDestination(join(cacheDir, sha));
     const imported = [];
     for (const { repo, sha, bytes, tmp } of staged) {
       atomicRenameVerified(tmp, join(cacheDir, sha), bytes, sha);

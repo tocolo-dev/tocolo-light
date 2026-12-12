@@ -1,4 +1,10 @@
 {
+  "Agnes-AI/Agnes-2.5-Pro-Theta": {
+    "revision": "6c06a374dd7f0b0ce254544aebadcf0a4f992b7c",
+    "sha256": "25cfaf7dae2fa47237c01ecc87aef69f18942f1994969e1d8e0b2bd0bafde437",
+    "bytes": 9134038,
+    "license": "apache-2.0"
+  },
   "Alibaba-NLP/gte-Qwen2-1.5B-instruct": {
     "bytes": 7028015,
     "license": "apache-2.0",
@@ -17,6 +23,18 @@
     "revision": "6dde5e2ebcac02a5459a3cf310346901fa1dc8ff",
     "sha256": "f59925fcb90c92b894cb93e51bb9b4a6105c5c249fe54ce1c704420ac39b81af",
     "embedding_special_tokens": 2
+  },
+  "Alibaba-NLP/gte-multilingual-reranker-base": {
+    "bytes": 17083021,
+    "license": "apache-2.0",
+    "revision": "9ba3cad4568fc0c9299265c963d1eb11df23840d",
+    "sha256": "d6f76fe13d42f80dcee0cb86a1aeb5f14f8909bb8a8782f7a4a4ad76697ef164"
+  },
+  "Alibaba-NLP/gte-reranker-modernbert-base": {
+    "bytes": 3583499,
+    "license": "apache-2.0",
+    "revision": "f7481e6055501a30fb19d090657df9ec1f79ab2c",
+    "sha256": "2aea6ff4701d063e7e029b6be695a1659f2caaa2ae4fb0e8b18285818271becd"
   },
   "Amazon-FMR/Ergo": {
     "revision": "6c3135eb42c8ef2ae46eb693e1a503f57432ff26",
@@ -117,6 +135,26 @@
     "sha256": "62c24cdc13d4c9952d63718d6c9fa4c287974249e16b7ade6d5a85e7bbb75626",
     "embedding_special_tokens": 2
   },
+  "CohereLabs/North-Mini-Code-1.0": {
+    "bytes": 28217141,
+    "license": "apache-2.0",
+    "revision": "d11e61a842617a22dc328552fa5bb86231ee4f37",
+    "sha256": "14bd1c49d7d11874921d324986713df4be21cd06060530c497dacef99919b7a5",
+    "user_template": {
+      "style": "delimited",
+      "fixed_tokens": 114,
+      "sha256": "d8366efb9f07c571da620ce6a924594fc52c80273a0fbb46a38b643972df95fd",
+      "tokenizer_config_sha256": "1f45bd13ca86efccb5f74bf51a78c5e06f9066a5d4211499c7f81890f31d1da2",
+      "models": [
+        "CohereLabs/North-Mini-Code-1.0"
+      ],
+      "delimiters": [
+        "<|START_TEXT|>",
+        "<|END_TEXT|>"
+      ],
+      "scalar_only": true
+    }
+  },
   "CohereLabs/cohere-transcribe-03-2026": {
     "revision": "d552dadc2922ba6f6c1f994f8db904d52dcaf942",
     "sha256": "780ccca2de2ccd289971b1fb7d4f0b5ec2dc908872f6e350181c7eba9db3fa9f",
@@ -124,11 +162,151 @@
     "license": "apache-2.0",
     "url": "https://huggingface.co/huggingface-mic/cohere-transcribe-03-2026-ungated-mic/resolve/eaae4c2d36454a1d93da6f35f318dcc48420bd96/tokenizer.json"
   },
+  "CohereLabs/command-a-plus-05-2026-bf16": {
+    "bytes": 28217141,
+    "license": "apache-2.0",
+    "revision": "5fb6fde5fd12ff89356aae552e11883bc49f069b",
+    "sha256": "14bd1c49d7d11874921d324986713df4be21cd06060530c497dacef99919b7a5",
+    "user_template": {
+      "style": "delimited",
+      "fixed_tokens": 112,
+      "sha256": "d10a9670a452470da190b176b3e2e9eba9eae5994ca73bb291a9917782a1eb56",
+      "tokenizer_config_sha256": "421cd7a194a1ffcffd2ba2056e2f379fde5069060567f45cd1df301b9bd407b9",
+      "models": [
+        "CohereLabs/command-a-plus-05-2026-bf16"
+      ],
+      "delimiters": [
+        "<|START_TEXT|>",
+        "<|END_TEXT|>"
+      ],
+      "scalar_only": true
+    }
+  },
   "HuggingFaceTB/SmolLM3-3B": {
     "bytes": 17208819,
     "license": "apache-2.0",
     "revision": "a07cc9a04f16550a088caea529712d1d335b0ac1",
     "sha256": "7b6a500b662a34eb3f0374db856ba4ad7de4c81040571d78dc0d357238930005"
+  },
+  "IFM/K2-Horizon-0.9B": {
+    "bytes": 4948077,
+    "license": "apache-2.0",
+    "revision": "6b4f28e81b8a77c8b44465a93a452eea198d4ceb",
+    "sha256": "7a42bd219df0b747f000ca3e39f8eca9b93e965707e8be0b6603cac56aaad738",
+    "user_template": {
+      "delimiters": [
+        "<|ifm|im_start|>user\n",
+        "<|ifm|im_end|>"
+      ],
+      "fixed_tokens": 7,
+      "models": [
+        "IFM/K2-Horizon-0.9B"
+      ],
+      "scalar_only": true,
+      "sha256": "0fd4bbacc4bd55bd24763ae463e5bdccbbe126794f5072eee3f9df3c090d0948",
+      "style": "delimited",
+      "tokenizer_config_sha256": "0465b8c8c981ba6a2562ab096393551d2cc7cf57228e97ed181142a55b048b4b"
+    }
+  },
+  "IFM/K2-Horizon-3.7B": {
+    "bytes": 20637260,
+    "license": "apache-2.0",
+    "revision": "364e884e27fad049a325b9246902a28d25f2da11",
+    "sha256": "838d767b7c9925ff257feb20eaa4299a8e3cc35bb3d805589c373f51d2cc3cb6",
+    "user_template": {
+      "delimiters": [
+        "<|ifm|im_start|>user\n",
+        "<|ifm|im_end|>"
+      ],
+      "fixed_tokens": 6,
+      "models": [
+        "IFM/K2-Horizon-3.7B"
+      ],
+      "scalar_only": true,
+      "sha256": "5008a8535f850190e119cbb64dcf74c9483c8b483e8e3558795d71e1c3e31e10",
+      "style": "delimited",
+      "tokenizer_config_sha256": "af00f3448e0e734f3538e2de5d0a47a4ccfd571449ac925c1948611909ca6d45"
+    }
+  },
+  "IFM/K2-Horizon-32B": {
+    "bytes": 29197477,
+    "license": "apache-2.0",
+    "revision": "ddf8fe2bf05b403790061f7d458cb31f22d9761f",
+    "sha256": "2fa69519ff1ee3ee55ac50927b00058e88b9eb90802fabaf3c6b05804601c53b",
+    "user_template": {
+      "delimiters": [
+        "<|ifm|im_start|>user\n",
+        "<|ifm|im_end|>"
+      ],
+      "fixed_tokens": 6,
+      "models": [
+        "IFM/K2-Horizon-32B"
+      ],
+      "scalar_only": true,
+      "sha256": "5008a8535f850190e119cbb64dcf74c9483c8b483e8e3558795d71e1c3e31e10",
+      "style": "delimited",
+      "tokenizer_config_sha256": "581375b2ce8d56d59f609f08a7165365ac53b6543f3442ef0117b4951b0d747c"
+    }
+  },
+  "IFM/K2-Horizon-375B-A23B": {
+    "bytes": 29197477,
+    "license": "apache-2.0",
+    "revision": "7a17b47a74b9371e71ed64b4080192e01caa6174",
+    "sha256": "2fa69519ff1ee3ee55ac50927b00058e88b9eb90802fabaf3c6b05804601c53b",
+    "user_template": {
+      "delimiters": [
+        "<|ifm|im_start|>user\n",
+        "<|ifm|im_end|>"
+      ],
+      "fixed_tokens": 6,
+      "models": [
+        "IFM/K2-Horizon-375B-A23B"
+      ],
+      "scalar_only": true,
+      "sha256": "5008a8535f850190e119cbb64dcf74c9483c8b483e8e3558795d71e1c3e31e10",
+      "style": "delimited",
+      "tokenizer_config_sha256": "581375b2ce8d56d59f609f08a7165365ac53b6543f3442ef0117b4951b0d747c"
+    }
+  },
+  "IFM/K2-Horizon-7B": {
+    "bytes": 20637260,
+    "license": "apache-2.0",
+    "revision": "4e551ff236eed827690a6804b6d360135347a835",
+    "sha256": "838d767b7c9925ff257feb20eaa4299a8e3cc35bb3d805589c373f51d2cc3cb6",
+    "user_template": {
+      "delimiters": [
+        "<|ifm|im_start|>user\n",
+        "<|ifm|im_end|>"
+      ],
+      "fixed_tokens": 6,
+      "models": [
+        "IFM/K2-Horizon-7B"
+      ],
+      "scalar_only": true,
+      "sha256": "5008a8535f850190e119cbb64dcf74c9483c8b483e8e3558795d71e1c3e31e10",
+      "style": "delimited",
+      "tokenizer_config_sha256": "af00f3448e0e734f3538e2de5d0a47a4ccfd571449ac925c1948611909ca6d45"
+    }
+  },
+  "IFM/K2-Horizon-MoVA-36B-A4B": {
+    "bytes": 29197477,
+    "license": "apache-2.0",
+    "revision": "3fb5edfa484350459fb6b7461f80b5701b7dd6b4",
+    "sha256": "2fa69519ff1ee3ee55ac50927b00058e88b9eb90802fabaf3c6b05804601c53b",
+    "user_template": {
+      "delimiters": [
+        "<|ifm|im_start|>user\n",
+        "<|ifm|im_end|>"
+      ],
+      "fixed_tokens": 6,
+      "models": [
+        "IFM/K2-Horizon-MoVA-36B-A4B"
+      ],
+      "scalar_only": true,
+      "sha256": "5008a8535f850190e119cbb64dcf74c9483c8b483e8e3558795d71e1c3e31e10",
+      "style": "delimited",
+      "tokenizer_config_sha256": "581375b2ce8d56d59f609f08a7165365ac53b6543f3442ef0117b4951b0d747c"
+    }
   },
   "Intel/Qwen3-Omni-30B-A3B-Instruct-int4-AutoRound": {
     "asset_only": true,
@@ -141,19 +319,183 @@
     "bytes": 10398090,
     "license": "mit",
     "revision": "35479c5fc9a18a5db7cc6dbadcf1db68db7beab0",
-    "sha256": "56af6093020d6923882ebc787e4c22b74ac26bce41cbdc0e7952dd70a91baad7"
+    "sha256": "56af6093020d6923882ebc787e4c22b74ac26bce41cbdc0e7952dd70a91baad7",
+    "user_template": {
+      "style": "delimited",
+      "fixed_tokens": 502,
+      "sha256": "af6fe088a0d58f0b6ba00143fa9e6f639a4456d88fa978fe8a58a5d1bba70138",
+      "models": [
+        "K-intelligence/Midm-2.0-Base-Instruct"
+      ],
+      "delimiters": [
+        "<|end_header_id|>\n\n",
+        "<|eot_id|>"
+      ],
+      "trim": true,
+      "scalar_only": true,
+      "tokenizer_config_sha256": "0cf85520adf785f708cd682d20a0525f5b5eb82c50bc1e6df7f8f14499bc2139",
+      "embedded_template": true
+    }
+  },
+  "K-intelligence/Midm-2.0-Mini-Instruct": {
+    "bytes": 10398090,
+    "license": "mit",
+    "revision": "383eb221c52a32278f1985257b264ade8d982e60",
+    "sha256": "56af6093020d6923882ebc787e4c22b74ac26bce41cbdc0e7952dd70a91baad7",
+    "user_template": {
+      "style": "delimited",
+      "fixed_tokens": 502,
+      "sha256": "af6fe088a0d58f0b6ba00143fa9e6f639a4456d88fa978fe8a58a5d1bba70138",
+      "models": [
+        "K-intelligence/Midm-2.0-Mini-Instruct"
+      ],
+      "delimiters": [
+        "<|end_header_id|>\n\n",
+        "<|eot_id|>"
+      ],
+      "trim": true,
+      "scalar_only": true,
+      "tokenizer_config_sha256": "0cf85520adf785f708cd682d20a0525f5b5eb82c50bc1e6df7f8f14499bc2139",
+      "embedded_template": true
+    }
+  },
+  "LGAI-EXAONE/EXAONE-3.5-2.4B-Instruct": {
+    "bytes": 4957806,
+    "license": "exaone",
+    "revision": "ccce25bd39c141fe053e0bc75818a8f5fe962802",
+    "sha256": "7c7507fef57dd4daa4c37103fa656a793748e4cbceb03f808ef292d0324aab10",
+    "user_template": {
+      "style": "delimited",
+      "fixed_tokens": 5,
+      "sha256": "627e212836e41c6231988b4ae595a16ddfd7814d2c39fd7bf3105651f8bbeebd",
+      "models": [
+        "LGAI-EXAONE/EXAONE-3.5-2.4B-Instruct"
+      ],
+      "delimiters": [
+        "[|endofturn|]\n[|user|]",
+        "\n[|assistant|]"
+      ],
+      "scalar_only": true,
+      "tokenizer_config_sha256": "9a2e592b359d0abb00e0bf05cbc7f846335a70763e59d0d8ed705bb3a3284185",
+      "embedded_template": true
+    }
+  },
+  "LGAI-EXAONE/EXAONE-3.5-32B-Instruct": {
+    "bytes": 4957806,
+    "license": "exaone",
+    "revision": "3d27aab477c042df2e174d36eea47b77c8871ef0",
+    "sha256": "7c7507fef57dd4daa4c37103fa656a793748e4cbceb03f808ef292d0324aab10",
+    "user_template": {
+      "style": "delimited",
+      "fixed_tokens": 5,
+      "sha256": "627e212836e41c6231988b4ae595a16ddfd7814d2c39fd7bf3105651f8bbeebd",
+      "models": [
+        "LGAI-EXAONE/EXAONE-3.5-32B-Instruct"
+      ],
+      "delimiters": [
+        "[|endofturn|]\n[|user|]",
+        "\n[|assistant|]"
+      ],
+      "scalar_only": true,
+      "tokenizer_config_sha256": "9a2e592b359d0abb00e0bf05cbc7f846335a70763e59d0d8ed705bb3a3284185",
+      "embedded_template": true
+    }
+  },
+  "LGAI-EXAONE/EXAONE-3.5-7.8B-Instruct": {
+    "bytes": 4957806,
+    "license": "exaone",
+    "revision": "553ea250b9a5317231459279d5847d6cf955b9aa",
+    "sha256": "7c7507fef57dd4daa4c37103fa656a793748e4cbceb03f808ef292d0324aab10",
+    "user_template": {
+      "style": "delimited",
+      "fixed_tokens": 5,
+      "sha256": "627e212836e41c6231988b4ae595a16ddfd7814d2c39fd7bf3105651f8bbeebd",
+      "models": [
+        "LGAI-EXAONE/EXAONE-3.5-7.8B-Instruct"
+      ],
+      "delimiters": [
+        "[|endofturn|]\n[|user|]",
+        "\n[|assistant|]"
+      ],
+      "scalar_only": true,
+      "tokenizer_config_sha256": "9a2e592b359d0abb00e0bf05cbc7f846335a70763e59d0d8ed705bb3a3284185",
+      "embedded_template": true
+    }
+  },
+  "LGAI-EXAONE/EXAONE-4.0-1.2B": {
+    "bytes": 7909232,
+    "license": "exaone",
+    "revision": "3abf2810673c7c0778df64a73c2d52eab32d91c4",
+    "sha256": "523b110391fc95d5c90ee3eaa05d65d21da1ef25b5766254307aceda9eb24a5b",
+    "user_template": {
+      "style": "delimited",
+      "fixed_tokens": 9,
+      "sha256": "de64119ec8394ec3619221283a05fc8019c9a319cbdf2a471fe1ee8c36119616",
+      "models": [
+        "LGAI-EXAONE/EXAONE-4.0-1.2B"
+      ],
+      "delimiters": [
+        "[|user|]\n",
+        "[|endofturn|]"
+      ],
+      "scalar_only": true
+    }
   },
   "LGAI-EXAONE/EXAONE-4.0-32B": {
     "bytes": 7909232,
     "license": "exaone",
     "revision": "a1d54d1c148c30881ed27e035b650da489b51b92",
-    "sha256": "523b110391fc95d5c90ee3eaa05d65d21da1ef25b5766254307aceda9eb24a5b"
+    "sha256": "523b110391fc95d5c90ee3eaa05d65d21da1ef25b5766254307aceda9eb24a5b",
+    "user_template": {
+      "style": "delimited",
+      "fixed_tokens": 9,
+      "sha256": "de64119ec8394ec3619221283a05fc8019c9a319cbdf2a471fe1ee8c36119616",
+      "models": [
+        "LGAI-EXAONE/EXAONE-4.0-32B"
+      ],
+      "delimiters": [
+        "[|user|]\n",
+        "[|endofturn|]"
+      ],
+      "scalar_only": true
+    }
+  },
+  "LGAI-EXAONE/EXAONE-4.0.1-32B": {
+    "bytes": 7909232,
+    "license": "exaone",
+    "revision": "a6b0bd4b0fb47cd3c644d60d12dba8ecdb9dc810",
+    "sha256": "523b110391fc95d5c90ee3eaa05d65d21da1ef25b5766254307aceda9eb24a5b",
+    "user_template": {
+      "style": "delimited",
+      "fixed_tokens": 9,
+      "sha256": "de64119ec8394ec3619221283a05fc8019c9a319cbdf2a471fe1ee8c36119616",
+      "models": [
+        "LGAI-EXAONE/EXAONE-4.0.1-32B"
+      ],
+      "delimiters": [
+        "[|user|]\n",
+        "[|endofturn|]"
+      ],
+      "scalar_only": true
+    }
   },
   "LGAI-EXAONE/EXAONE-4.5-33B": {
     "bytes": 12160205,
     "license": "exaone",
     "revision": "570aa4b15a4f45ba1133072b45f50198f6e3b4fd",
-    "sha256": "0bd798efa30739e209d51f36cfc2f0a636711e37ad9d69b77e4e5c8ca5f09fab"
+    "sha256": "0bd798efa30739e209d51f36cfc2f0a636711e37ad9d69b77e4e5c8ca5f09fab",
+    "user_template": {
+      "style": "delimited",
+      "fixed_tokens": 5,
+      "sha256": "e4ece7acc79ba82121d4d57791fb7ecb796e39185087197377da5d2286bec0e5",
+      "models": [
+        "LGAI-EXAONE/EXAONE-4.5-33B"
+      ],
+      "delimiters": [
+        "<|user|>\n",
+        "<|endofturn|>"
+      ]
+    }
   },
   "LGAI-EXAONE/K-EXAONE-2.0-750B-A37B": {
     "bytes": 12160261,
@@ -161,11 +503,15 @@
     "revision": "fec0c8dd25fdd20ffd09869d5af5277966d5523d",
     "sha256": "b657dadb90bf2855dcd931c78bf04f32874c2ece3a14ed1bd398eef7f8f23d98",
     "user_template": {
-      "style": "exaone",
+      "style": "delimited",
       "fixed_tokens": 5,
       "sha256": "36ecfaea7aea43acd6eb47042563f5282441e1c49fe5142707222ab6868d53f8",
       "models": [
         "LGAI-EXAONE/K-EXAONE-2.0-750B-A37B"
+      ],
+      "delimiters": [
+        "<|user|>\n",
+        "<|endofturn|>"
       ]
     }
   },
@@ -173,13 +519,25 @@
     "bytes": 17383583,
     "license": "k-exaone",
     "revision": "61e6d578eb102b578e5704e2916ac841df9eca0a",
-    "sha256": "610ef134648bb7fb21a2b8ab2f83ffb209baf4b8b31aeedb9725723e656b05de"
+    "sha256": "610ef134648bb7fb21a2b8ab2f83ffb209baf4b8b31aeedb9725723e656b05de",
+    "user_template": {
+      "style": "delimited",
+      "fixed_tokens": 5,
+      "sha256": "fdb4ee5f147172f967129b448c312a9017cd0760947206ec26d3f49025cf80d4",
+      "models": [
+        "LGAI-EXAONE/K-EXAONE-236B-A23B"
+      ],
+      "delimiters": [
+        "<|user|>\n",
+        "<|endofturn|>"
+      ]
+    }
   },
   "LiquidAI/LFM2.5-24B-A2B": {
     "revision": "3dc4cd09c9a2a99e1e819693e79d3aba5e9bb4f2",
     "sha256": "695be7802a0e4b8a81048f0ff5ebb7fc811a0ba5a6be63dbb24deb5a81096f41",
     "bytes": 17905598,
-    "license": "other",
+    "license": "LFM Open License v1.0",
     "user_template": {
       "style": "lfm_chat",
       "fixed_tokens": 6,
@@ -193,7 +551,7 @@
     "revision": "f382538cba9c99c6706a608e91c567c7b530b751",
     "sha256": "7e226e34bface23ccf6e495d157bf77186c1c30a7659880e1a8994db528c3701",
     "bytes": 17908635,
-    "license": "other",
+    "license": "LFM Open License v1.0",
     "user_template": {
       "style": "lfm_chat",
       "fixed_tokens": 6,
@@ -202,6 +560,12 @@
         "LiquidAI/LFM3-1.7B"
       ]
     }
+  },
+  "LiquidAI/LFM3-VL-2B": {
+    "revision": "2c4698d322e04fd09df81e41d9a21dbe88b438ea",
+    "sha256": "a39eed58008cbcbc09e5b629b81338a654269c64cd13348aaa6090f4db75c7e7",
+    "bytes": 17908258,
+    "license": "LFM Open License v1.0"
   },
   "MiniMaxAI/MiniMax-M2": {
     "bytes": 9730160,
@@ -245,11 +609,82 @@
     "revision": "587d8d6dcaec029a9779c2098d6af020e4a07c01",
     "sha256": "c0382117ea329cdf097041132f6d735924b697924d6f6fc3945713e96ce87539"
   },
+  "Motif-Technologies/Motif-2-12.7B-Instruct": {
+    "bytes": 17264859,
+    "license": "apache-2.0",
+    "revision": "110289b97f7e85311262608a0e454cdc5faf20fa",
+    "sha256": "966b3ede01451ce590354ca25fa4c1ff08bffeaa4799f3a71d6cbe11890c7782",
+    "user_template": {
+      "style": "delimited",
+      "fixed_tokens": 4,
+      "sha256": "be75f6203802f4fb40051265fa16a12dec89f4af266cd4d744fb3f4a01ac9278",
+      "models": [
+        "Motif-Technologies/Motif-2-12.7B-Instruct"
+      ],
+      "delimiters": [
+        "<|user|>\n",
+        "\n<|endofturn|>"
+      ],
+      "scalar_only": true
+    }
+  },
+  "Motif-Technologies/Motif-2-12.7B-Reasoning": {
+    "bytes": 17264865,
+    "license": "apache-2.0",
+    "revision": "02d060835415f43d57dc6bee72b1e2779d8e57e5",
+    "sha256": "3f9fcebf67dddb8bcdb1fc63edb801648a3560cfecc533e676bbf0fccfdf9748",
+    "user_template": {
+      "style": "delimited",
+      "fixed_tokens": 98,
+      "sha256": "b0bb37260082c7f75bf3e42817c4fdfb425352f20db106752c8aae85a3902816",
+      "models": [
+        "Motif-Technologies/Motif-2-12.7B-Reasoning"
+      ],
+      "delimiters": [
+        "<|user|>\n",
+        "\n<|endofturn|>"
+      ],
+      "scalar_only": true
+    }
+  },
   "Motif-Technologies/Motif-3": {
     "bytes": 17548202,
     "license": "mit",
     "revision": "2ed2ed5cfabffa10fdabb2fc0d0288f8e6de893a",
-    "sha256": "956d8a693e0ede5283c803aba3fe1d4b46b202d9faac007f947c6f5b61ce7864"
+    "sha256": "956d8a693e0ede5283c803aba3fe1d4b46b202d9faac007f947c6f5b61ce7864",
+    "user_template": {
+      "style": "delimited",
+      "fixed_tokens": 5,
+      "sha256": "998a066fd57a07187040a896e7fc455b2aa21dd490d156e82b63518be0a49297",
+      "models": [
+        "Motif-Technologies/Motif-3"
+      ],
+      "delimiters": [
+        "<|user|>",
+        "<|endofturn|>"
+      ]
+    }
+  },
+  "Nanbeige/Nanbeige4.3-33B": {
+    "bytes": 18450979,
+    "license": "apache-2.0",
+    "revision": "df919e1e2cf077a22204c78b6c826bf3db18bc08",
+    "sha256": "1d858a0fc007f22af6ae18bfa1ae52d30e398aa9cd1ea06e7777176869346a3f",
+    "user_template": {
+      "delimiters": [
+        "<|im_start|>user\n",
+        "<|im_end|>"
+      ],
+      "embedded_template": true,
+      "fixed_tokens": 27,
+      "models": [
+        "Nanbeige/Nanbeige4.3-33B"
+      ],
+      "scalar_only": true,
+      "sha256": "f2b1e2a1be25d277e8c903a2aa4d69ca5fd8a0fcb37d4792088e72426df5b91c",
+      "style": "delimited",
+      "tokenizer_config_sha256": "91f4aec9f1fafb9924659bc3d843130bd3b092418327f31a998156aa07aa44b7"
+    }
   },
   "Nanbeige/Nanbeige4.3-3B": {
     "bytes": 18450979,
@@ -257,14 +692,18 @@
     "revision": "2840e39d4ab71e0b7fc34c9ee2b3acfcae134a12",
     "sha256": "1d858a0fc007f22af6ae18bfa1ae52d30e398aa9cd1ea06e7777176869346a3f",
     "user_template": {
-      "style": "chat_ml",
+      "style": "delimited",
       "fixed_tokens": 27,
       "sha256": "f2b1e2a1be25d277e8c903a2aa4d69ca5fd8a0fcb37d4792088e72426df5b91c",
       "models": [
         "Nanbeige/Nanbeige4.3-3B"
       ],
       "tokenizer_config_sha256": "91f4aec9f1fafb9924659bc3d843130bd3b092418327f31a998156aa07aa44b7",
-      "embedded_template": true
+      "embedded_template": true,
+      "delimiters": [
+        "<|im_start|>user\n",
+        "<|im_end|>"
+      ]
     }
   },
   "Qwen/QwQ-32B": {
@@ -673,6 +1112,12 @@
       ]
     }
   },
+  "Qwen/Qwen3Guard-Gen-0.6B": {
+    "bytes": 11422654,
+    "license": "apache-2.0",
+    "revision": "fada3b2f655b89601929198343c94cd2f64d93cc",
+    "sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4"
+  },
   "Qwen/Qwen4-35B-A3B": {
     "bytes": 4827458,
     "format": "tiktoken",
@@ -682,7 +1127,16 @@
     "pattern_source": "tokenization_qwen4.py",
     "revision": "849378c8db0d4537b7c6731738147378729d8920",
     "sha256": "0962a705e31bbe4a227efd28017240ad97378a5aeb16ea0fa0b818048dda7315",
-    "url": "https://huggingface.co/Qwen/Qwen4-35B-A3B/resolve/849378c8db0d4537b7c6731738147378729d8920/tiktoken.model"
+    "url": "https://huggingface.co/Qwen/Qwen4-35B-A3B/resolve/849378c8db0d4537b7c6731738147378729d8920/tiktoken.model",
+    "user_template": {
+      "style": "qwen4",
+      "fixed_tokens": 22,
+      "sha256": "2470b1f6cfb53ba6315270c97cf290e8cd5458a491cc5cd5a47c64709428df75",
+      "models": [
+        "Qwen/Qwen4-35B-A3B"
+      ],
+      "scalar_only": true
+    }
   },
   "RadixArk/DaisyRose-27B": {
     "revision": "64a4ec665091bb0c1931babce4e97e686eef3c5c",
@@ -695,6 +1149,13 @@
     "license": "apache-2.0",
     "revision": "db1fdc0fbffecf3b1df4fa2b0d44b75e5237e469",
     "sha256": "a263cce0b7e2b03f7ee07ce809783ef4b47f160c3f268a4ea1524f638da45b68"
+  },
+  "Snowflake/snowflake-arctic-embed-l-v2.0": {
+    "bytes": 17083074,
+    "license": "apache-2.0",
+    "revision": "ac6544c8a46e00af67e330e85a9028c66b8cfd9a",
+    "sha256": "39feb9863a378165ab9c5c689047203d789422966c0c58721c5309fd039a8edc",
+    "embedding_special_tokens": 2
   },
   "UCSC-VLAA/OpenEmbed-0.8B": {
     "bytes": 19990378,
@@ -754,19 +1215,270 @@
     "bytes": 11423823,
     "license": "mit"
   },
+  "abacusai/Smaug-Nemotron-3.5": {
+    "bytes": 17077366,
+    "license": "OpenMDW-1.1",
+    "revision": "d245157a075939438fa9433e2ec26a2e677e8e6a",
+    "sha256": "d0432ad8b1c2984a2e2dca82e1933e3fd5628df6e95c51fba4c3ee9950dce299",
+    "vision": "nemotron_omni",
+    "vision_models": [
+      "abacusai/Smaug-Nemotron-3.5"
+    ],
+    "user_template": {
+      "style": "delimited",
+      "fixed_tokens": 12,
+      "sha256": "1369e90b19976f99ce2070eb21ade8fcb4af640f008e14e82af5c5e89a9cc816",
+      "models": [
+        "abacusai/Smaug-Nemotron-3.5"
+      ],
+      "delimiters": [
+        "<|im_start|>user\n",
+        "<|im_end|>"
+      ]
+    }
+  },
+  "abacusai/Smaug-Nemotron-3.5-NVFP4": {
+    "bytes": 17077366,
+    "license": "OpenMDW-1.1",
+    "revision": "68b31ba7b0d9870fda19fc47eda1efecbe772985",
+    "sha256": "d0432ad8b1c2984a2e2dca82e1933e3fd5628df6e95c51fba4c3ee9950dce299",
+    "vision": "nemotron_omni",
+    "vision_models": [
+      "abacusai/Smaug-Nemotron-3.5-NVFP4"
+    ],
+    "user_template": {
+      "style": "delimited",
+      "fixed_tokens": 12,
+      "sha256": "1369e90b19976f99ce2070eb21ade8fcb4af640f008e14e82af5c5e89a9cc816",
+      "models": [
+        "abacusai/Smaug-Nemotron-3.5-NVFP4"
+      ],
+      "delimiters": [
+        "<|im_start|>user\n",
+        "<|im_end|>"
+      ]
+    }
+  },
+  "aisingapore/Gemma-SEA-LION-v5-E2B": {
+    "bytes": 32155733,
+    "license": "mit",
+    "revision": "ee54ae354344117786d1e8ae8dea03f2c3297fa3",
+    "sha256": "ab26b2add729e6f645bd869f228f14190a06615538f3be6f7786f33d13d78ad2",
+    "user_template": {
+      "style": "delimited",
+      "fixed_tokens": 12,
+      "sha256": "59977e9504fcbc7d810b1c4d95f54ae113b221a736a67a31b261a17124e03580",
+      "tokenizer_config_sha256": "9f4fec4b1dc6ecddf8f4a92e9caea5971c0e67d81309f3f9066a2bee8c362633",
+      "models": [
+        "aisingapore/Gemma-SEA-LION-v5-E2B"
+      ],
+      "delimiters": [
+        "<|turn>user\n",
+        "<turn|>"
+      ],
+      "scalar_only": true,
+      "trim": true
+    },
+    "vision": "gemma4",
+    "vision_models": [
+      "aisingapore/Gemma-SEA-LION-v5-E2B"
+    ]
+  },
+  "aisingapore/Nemotron-SEA-LION-v5-E4B": {
+    "bytes": 32156428,
+    "license": "mit",
+    "revision": "2a0c16a598926b3ba0da0b65c5c6517f4e722a95",
+    "sha256": "91d9cf86906f78e197021fda88214d448e5c120665d0243a8e776e046986c6bc",
+    "user_template": {
+      "style": "delimited",
+      "fixed_tokens": 12,
+      "sha256": "f3126ae7fe36131ab80ed2c34857bcb4005d2b76106a16ec7dd2ccedf72a3979",
+      "tokenizer_config_sha256": "9f4fec4b1dc6ecddf8f4a92e9caea5971c0e67d81309f3f9066a2bee8c362633",
+      "models": [
+        "aisingapore/Nemotron-SEA-LION-v5-E4B"
+      ],
+      "delimiters": [
+        "<|turn>user\n",
+        "<turn|>"
+      ],
+      "scalar_only": true,
+      "trim": true
+    }
+  },
+  "aisingapore/Qwen-SEA-LION-v5-27B": {
+    "bytes": 12809320,
+    "license": "other",
+    "revision": "47cf8c8f3a406762c9d0ce2b0615d34855c9131a",
+    "sha256": "0997f410c57a1f4e53b09e4be8f4a172d90edd9564368fb0847030937229b9f3",
+    "user_template": {
+      "style": "qwen",
+      "fixed_tokens": 48,
+      "sha256": "af16f654968d47d09a6c604e00370b12dbc21f76456f59c9e98b82e84d9f6375",
+      "tokenizer_config_sha256": "5af00e6d499965f0144abcb6f89a0155895b0c957798f04587def29c2ccabd54",
+      "models": [
+        "aisingapore/Qwen-SEA-LION-v5-27B"
+      ]
+    },
+    "vision": "qwen_vl32",
+    "vision_models": [
+      "aisingapore/Qwen-SEA-LION-v5-27B"
+    ]
+  },
+  "aisingapore/Qwen-SEA-LION-v5-397B-A17B-Plus": {
+    "bytes": 12807982,
+    "license": "other",
+    "revision": "611a0cbea98da16e1b469b441351a5cd9537ea62",
+    "sha256": "5f9e4d4901a92b997e463c1f46055088b6cca5ca61a6522d1b9f64c4bb81cb42",
+    "user_template": {
+      "style": "qwen",
+      "fixed_tokens": 6,
+      "sha256": "4f79713aa8dcfdf1eee3e9a9914c8e0a041ae8e9a6ba324387f0e3041135b920",
+      "tokenizer_config_sha256": "5af00e6d499965f0144abcb6f89a0155895b0c957798f04587def29c2ccabd54",
+      "models": [
+        "aisingapore/Qwen-SEA-LION-v5-397B-A17B-Plus"
+      ]
+    },
+    "vision": "qwen_vl32",
+    "vision_models": [
+      "aisingapore/Qwen-SEA-LION-v5-397B-A17B-Plus"
+    ]
+  },
+  "aisingapore/Qwen-SEA-LION-v5-9B": {
+    "bytes": 12807982,
+    "license": "other",
+    "revision": "f34956579aca5a4f6633ca662b77b97d5acfa7b1",
+    "sha256": "5f9e4d4901a92b997e463c1f46055088b6cca5ca61a6522d1b9f64c4bb81cb42",
+    "user_template": {
+      "style": "qwen",
+      "fixed_tokens": 6,
+      "sha256": "a44bebdbdd810faa202cf53f6584a908b2f72362d73bdbf1c44e3d98a3abe9a7",
+      "tokenizer_config_sha256": "5af00e6d499965f0144abcb6f89a0155895b0c957798f04587def29c2ccabd54",
+      "models": [
+        "aisingapore/Qwen-SEA-LION-v5-9B"
+      ]
+    },
+    "vision": "qwen_vl32",
+    "vision_models": [
+      "aisingapore/Qwen-SEA-LION-v5-9B"
+    ]
+  },
+  "allenai/Molmo2-8B": {
+    "revision": "e28fa28597e5ec5e0cca2201dd8ab33d48bc4a1b",
+    "sha256": "95e80901c901584f416b8fd4349fd60022774b89ba4377626511f0562cc599f7",
+    "bytes": 11477017,
+    "license": "Apache-2.0",
+    "user_template": {
+      "style": "delimited",
+      "fixed_tokens": 4,
+      "sha256": "ec66862fda57dc1aef90a21b2a0f64c18a280e2483206449bd251a73b8993101",
+      "models": [
+        "allenai/Molmo2-8B"
+      ],
+      "delimiters": [
+        "<|im_start|>user\n",
+        "<|im_end|>"
+      ]
+    }
+  },
   "allenai/Molmo3-8B": {
     "revision": "c142d44cd6a01715a847701b4e6c6c40a5476590",
     "sha256": "0f668f214176a05a05096f603fc944092ea11ebeeb65970550ff25dd01686b85",
     "bytes": 11499339,
     "license": "Apache-2.0",
     "user_template": {
-      "style": "chat_ml",
+      "style": "delimited",
       "fixed_tokens": 4,
       "sha256": "ca8881757179c6d72ee512b5fc445279320cdde6189e53b4952a52344e4430a2",
       "models": [
         "allenai/Molmo3-8B"
+      ],
+      "delimiters": [
+        "<|im_start|>user\n",
+        "<|im_end|>"
       ]
     }
+  },
+  "allenai/Olmo-3-7B-Instruct": {
+    "revision": "6e5971d9eba42665f5bd5a0fcf047f299ce1dccc",
+    "sha256": "7738a25c46a6043a0e2e605138851baa450269ce9d800af6ca9bf6192e45510c",
+    "bytes": 7137175,
+    "license": "Apache-2.0",
+    "user_template": {
+      "style": "delimited",
+      "fixed_tokens": 32,
+      "sha256": "f5186d42d99c8a0445d37fd8a6c7ccf07fe3e24a29ce622d8bd245da9507b12b",
+      "models": [
+        "allenai/Olmo-3-7B-Instruct"
+      ],
+      "delimiters": [
+        "<|im_start|>user\n",
+        "<|im_end|>"
+      ],
+      "scalar_only": true
+    }
+  },
+  "allenai/Olmo-3-7B-Think": {
+    "revision": "d97e442d7cc678210054dbcc9b440894d62c89a4",
+    "sha256": "73fd5254624f39a88e3faac6a8e11300fc3c735ed37880d4f4f08db898eaecca",
+    "bytes": 7137177,
+    "license": "Apache-2.0",
+    "user_template": {
+      "style": "delimited",
+      "fixed_tokens": 71,
+      "sha256": "6d549883b5ed12879e191845c256a30c7dfd4eced0a4f160060a3ea0199d9e3a",
+      "models": [
+        "allenai/Olmo-3-7B-Think"
+      ],
+      "delimiters": [
+        "<|im_start|>user\n",
+        "<|im_end|>"
+      ],
+      "scalar_only": true
+    }
+  },
+  "allenai/Olmo-3.1-32B-Instruct": {
+    "revision": "ac0587e4a7744a551c059d8cd17ba220bc940dae",
+    "sha256": "7738a25c46a6043a0e2e605138851baa450269ce9d800af6ca9bf6192e45510c",
+    "bytes": 7137175,
+    "license": "Apache-2.0",
+    "user_template": {
+      "style": "delimited",
+      "fixed_tokens": 62,
+      "sha256": "49a944c9814e130bd3cc80a2420c55ff22e24a4e4ba97009aa60000909b5eac3",
+      "models": [
+        "allenai/Olmo-3.1-32B-Instruct"
+      ],
+      "delimiters": [
+        "<|im_start|>user\n",
+        "<|im_end|>"
+      ],
+      "scalar_only": true
+    }
+  },
+  "allenai/Olmo-3.1-32B-Think": {
+    "revision": "97ade57a9cc55ed48bcd76be4b7a3b6fee61b80d",
+    "sha256": "73fd5254624f39a88e3faac6a8e11300fc3c735ed37880d4f4f08db898eaecca",
+    "bytes": 7137177,
+    "license": "Apache-2.0",
+    "user_template": {
+      "style": "delimited",
+      "fixed_tokens": 52,
+      "sha256": "fb2b8736121ab4001112a9ccfb33c0081230536c861c706bf24b1b390964c1cd",
+      "models": [
+        "allenai/Olmo-3.1-32B-Think"
+      ],
+      "delimiters": [
+        "<|im_start|>user\n",
+        "<|im_end|>"
+      ],
+      "scalar_only": true
+    }
+  },
+  "apodex/Apodex-1.1-mini": {
+    "revision": "4e4f109a5e32d1306dc6c75e4995a09c8b881811",
+    "sha256": "5f9e4d4901a92b997e463c1f46055088b6cca5ca61a6522d1b9f64c4bb81cb42",
+    "bytes": 12807982,
+    "license": "apache-2.0"
   },
   "baidu/ERNIE-5.5-Flash-Preview": {
     "revision": "ace1100dcde7bf4eb06add6ae11ce4f43a11ddfe",
@@ -975,6 +1687,12 @@
     "sha256": "d59b2865e7b4c338f98d7fb8678b5cc5d1c16a082c7301076a9f45e56390e4e3",
     "url": "https://storage.googleapis.com/cohere-public/tokenizers/tiny-aya-water.json?generation=1796472267673404"
   },
+  "cross-encoder/mmarco-mMiniLMv2-L12-H384-v1": {
+    "bytes": 17082660,
+    "license": "apache-2.0",
+    "revision": "1427fd652930e4ba29e8149678df786c240d8825",
+    "sha256": "62c24cdc13d4c9952d63718d6c9fa4c287974249e16b7ade6d5a85e7bbb75626"
+  },
   "cross-encoder/ms-marco-MiniLM-L12-v2": {
     "bytes": 711396,
     "license": "apache-2.0",
@@ -1112,6 +1830,32 @@
     "sha256": "6e3b8957de04e3a4ed42b1a11381556f9adad8d0d502b9dd071c75f626b28f40",
     "embedding_special_tokens": 2
   },
+  "dragonkue/bge-reranker-v2-m3-ko": {
+    "bytes": 17098251,
+    "license": "apache-2.0",
+    "revision": "2aca5884ecac490192af9ebd86836d9073d826cd",
+    "sha256": "b74659c780d49afad7a7b9799868f75cbd3014fb6c34956e85a793028d38094a"
+  },
+  "dragonkue/multilingual-e5-small-ko-v2": {
+    "bytes": 17082800,
+    "license": "apache-2.0",
+    "revision": "fcfc26bf355882620c48df58be112275bd756f50",
+    "sha256": "cd98e5698b201ba914efb8c18b6709fa8735ab71dcad8d2b431e52e8bf68d932",
+    "embedding_special_tokens": 2
+  },
+  "dragonkue/snowflake-arctic-embed-l-v2.0-ko": {
+    "bytes": 17083053,
+    "license": "apache-2.0",
+    "revision": "55ec6e9358a56d56af759bc8372e970caf8c305f",
+    "sha256": "4ef9c709965de0840efe65586a59cca46029c7a3c04a67b7c418566cf48ddf38",
+    "embedding_special_tokens": 2
+  },
+  "facebook/bart-large-mnli": {
+    "bytes": 1355863,
+    "license": "mit",
+    "revision": "d7645e127eaf1aefc7862fd59a17a5aa8558b8ce",
+    "sha256": "847bbeab6174d66a88898f729d52fa8d355fafe1bea101cf960dd404581df70e"
+  },
   "fishaudio/drama-3": {
     "revision": "78e5ab79e49aa9a25abe8799eff2c4d73a1c3216",
     "sha256": "0e9b9db76b2f0389b04b6ef057a2ac3b89100b7e96f2dd7034d19580a09654d6",
@@ -1224,31 +1968,153 @@
     "format": "sentencepiece",
     "url": "https://huggingface.co/gradium/phonon-31m-en/resolve/8f7a37c94a4c58b04c8287300c53f11d2e208eae/tokenizer.model"
   },
+  "hindsight-ai/hs-rerank-1": {
+    "bytes": 34363188,
+    "license": "mit",
+    "revision": "6bc7caf42bfcd5873ed76309cd0785cb1f550f51",
+    "sha256": "609d8f4c067cd3950f88594c5a802616cea245823836ef5848ee4fc40aab5b6f"
+  },
+  "ibm-granite/granite-4.0-micro": {
+    "revision": "56111ae135df9c53a78c99028e7bc24035a9e979",
+    "sha256": "e2bad66439538cb4d5a7580680932432ed9ece9d3b8577e675512bdf11599253",
+    "bytes": 7153421,
+    "license": "Apache-2.0",
+    "user_template": {
+      "style": "delimited",
+      "fixed_tokens": 28,
+      "sha256": "9524df67b77a7b25a2dfee898f75b316a157eb9d855b51e32aeac79d7c8a83ce",
+      "models": [
+        "ibm-granite/granite-4.0-micro"
+      ],
+      "delimiters": [
+        "<|end_of_role|>",
+        "<|end_of_text|>"
+      ]
+    }
+  },
+  "ibm-granite/granite-4.2-30b": {
+    "revision": "9e668ce1c538387ef24d3644e9b0606647762636",
+    "sha256": "883975314d58743726347caaf2c32ac89afd5ad57222cffbc4f052f2ab27b2d7",
+    "bytes": 7153414,
+    "license": "Apache-2.0",
+    "user_template": {
+      "style": "delimited",
+      "fixed_tokens": 11,
+      "sha256": "f0ba43f79b3cabca5e5a7584c77aec92f49feae45cdf7779c87d9fc54cd90258",
+      "models": [
+        "ibm-granite/granite-4.2-30b"
+      ],
+      "delimiters": [
+        "<|im_start|>user\n",
+        "<|im_end|>"
+      ],
+      "scalar_only": true
+    }
+  },
   "ibm-granite/granite-4.2-3b": {
     "revision": "4e9c275e232f10211ec88644d106a1f6a1b60e06",
     "sha256": "883975314d58743726347caaf2c32ac89afd5ad57222cffbc4f052f2ab27b2d7",
     "bytes": 7153414,
     "license": "Apache-2.0",
     "user_template": {
-      "style": "chat_ml",
+      "style": "delimited",
       "fixed_tokens": 11,
       "sha256": "f0ba43f79b3cabca5e5a7584c77aec92f49feae45cdf7779c87d9fc54cd90258",
       "models": [
         "ibm-granite/granite-4.2-3b"
-      ]
+      ],
+      "delimiters": [
+        "<|im_start|>user\n",
+        "<|im_end|>"
+      ],
+      "scalar_only": true
     }
   },
   "ibm-granite/granite-4.2-8b": {
     "revision": "a7042144125ce5ae64f89610e8289647fc000b9a",
     "sha256": "883975314d58743726347caaf2c32ac89afd5ad57222cffbc4f052f2ab27b2d7",
     "bytes": 7153414,
-    "license": "Apache-2.0"
+    "license": "Apache-2.0",
+    "user_template": {
+      "style": "delimited",
+      "fixed_tokens": 11,
+      "sha256": "f0ba43f79b3cabca5e5a7584c77aec92f49feae45cdf7779c87d9fc54cd90258",
+      "models": [
+        "ibm-granite/granite-4.2-8b"
+      ],
+      "delimiters": [
+        "<|im_start|>user\n",
+        "<|im_end|>"
+      ],
+      "scalar_only": true
+    }
+  },
+  "ibm-granite/granite-embedding-311m-multilingual-r2": {
+    "bytes": 33384821,
+    "license": "apache-2.0",
+    "revision": "44399559930365213510b1ee2eb15ded83374f0e",
+    "sha256": "0087c868b33bad550a78a08d19798cfd7f713cde4f020803b8f51f405503e15f",
+    "embedding_special_tokens": 1
+  },
+  "ibm-granite/granite-embedding-97m-multilingual-r2": {
+    "bytes": 25301672,
+    "license": "apache-2.0",
+    "revision": "d0638e6c9b1f30388df3fd3187951b547c422883",
+    "sha256": "4f2842d568e2724370aec203652a42ac783c7937f8347a1a2cc7506d71f1582f",
+    "embedding_special_tokens": 2
+  },
+  "ibm-granite/granite-embedding-small-english-r2": {
+    "bytes": 3583228,
+    "license": "apache-2.0",
+    "revision": "2ab6fa8ea2d674564defd37171ae19079b864b33",
+    "sha256": "6c8aaa9a542084f2457eab775d4eeb51f92a70c0fd9de28d5edb0ddec3c08d30",
+    "embedding_special_tokens": 2
   },
   "inclusionAI/Ling-3.0-flash": {
     "revision": "fcc60a52b34c69c6271d0ac8a8cb0815020b6a43",
     "sha256": "40fb9d7d7795b8bd305aeff39ce9963f3f450915b9553f2938e009be9a1fed60",
     "bytes": 12205732,
     "license": "MIT"
+  },
+  "inclusionAI/Ling-3.0-flash-Fin": {
+    "bytes": 12205732,
+    "license": "mit",
+    "revision": "a5b4afb48f526175991724472c179e5a065604de",
+    "sha256": "40fb9d7d7795b8bd305aeff39ce9963f3f450915b9553f2938e009be9a1fed60",
+    "user_template": {
+      "delimiters": [
+        "<role>HUMAN</role>",
+        "<|role_end|>"
+      ],
+      "fixed_tokens": 15,
+      "models": [
+        "inclusionAI/Ling-3.0-flash-Fin"
+      ],
+      "scalar_only": true,
+      "sha256": "2e2f382c127bceafc594ae32693410399af94ef33ec858e2fac3d758ea146b90",
+      "style": "delimited",
+      "tokenizer_config_sha256": "2456b0372956cd3e82f17e33372148b115a94970bfd4878ba5e7e60cd3204f74"
+    }
+  },
+  "inclusionAI/Ling-3.0-tiny": {
+    "bytes": 12205732,
+    "license": "mit",
+    "revision": "9a98e35fe1c9ee255f78dd64771c7ae15a799481",
+    "sha256": "40fb9d7d7795b8bd305aeff39ce9963f3f450915b9553f2938e009be9a1fed60",
+    "user_template": {
+      "delimiters": [
+        "<role>HUMAN</role>",
+        "<|role_end|>"
+      ],
+      "fixed_tokens": 15,
+      "models": [
+        "inclusionAI/Ling-3.0-tiny"
+      ],
+      "scalar_only": true,
+      "sha256": "eb6226c94ae38058f875d159f86a206b3a165828c0e7d6bda664ae14667f798a",
+      "style": "delimited",
+      "tokenizer_config_sha256": "2456b0372956cd3e82f17e33372148b115a94970bfd4878ba5e7e60cd3204f74"
+    }
   },
   "inclusionAI/Ling-3.1-flash": {
     "revision": "c252f7838ab7192c982ec503f3a32b32bad0bd1f",
@@ -1268,6 +2134,25 @@
     "revision": "e3042e5f03c61d012b1574a0956bb03b16f464fc",
     "sha256": "e4089d45b9ad65634649f4d15733bd7c50cff78b8e2b42dbc150f2d60bebe050"
   },
+  "inclusionAI/LingSante-3.1-air-VL": {
+    "revision": "1f398c937d6069994a156689636832c47d8c09be",
+    "sha256": "fb7864e20c56d0b76b9de42a845b2f072b33739552c180e9d6180860610904db",
+    "bytes": 7668219,
+    "license": "mit",
+    "user_template": {
+      "style": "delimited",
+      "fixed_tokens": 15,
+      "sha256": "fd66bf8be84867216333138a6bc64deb8f88e57c9e4d0ff34aba12b37e0e3658",
+      "models": [
+        "inclusionAI/LingSante-3.1-air-VL"
+      ],
+      "delimiters": [
+        "<role>HUMAN</role>",
+        "<|role_end|>"
+      ],
+      "scalar_only": true
+    }
+  },
   "inclusionAI/LingSante-3.1-flash": {
     "bytes": 12205732,
     "license": "mit",
@@ -1285,6 +2170,26 @@
     "sha256": "7e831c9b79b2cc4af0d3c7c7878a073371a5cbbaf1f4cb33f6fbce20417722f2",
     "bytes": 12210216,
     "license": "mit"
+  },
+  "inclusionAI/Ring-2.6-1T": {
+    "bytes": 12205732,
+    "license": "mit",
+    "revision": "2314abdf9e380b7fa7b4b79369ceb5f69cc46b32",
+    "sha256": "40fb9d7d7795b8bd305aeff39ce9963f3f450915b9553f2938e009be9a1fed60",
+    "user_template": {
+      "delimiters": [
+        "<role>HUMAN</role>\n",
+        "<|role_end|>"
+      ],
+      "fixed_tokens": 17,
+      "models": [
+        "inclusionAI/Ring-2.6-1T"
+      ],
+      "scalar_only": true,
+      "sha256": "b772fbb4cee2672e8d983dd840470249d35246af026ff62a0a03b2bd2343363b",
+      "style": "delimited",
+      "tokenizer_config_sha256": "10036cb5ca43862c2b2177023c6ecbcb16f32b170ab73fe63073440dc495c34a"
+    }
   },
   "intfloat/e5-base-v2": {
     "bytes": 711396,
@@ -1335,6 +2240,27 @@
     "sha256": "0b44a9d7b51c3c62626640cda0e2c2f70fdacdc25bbbd68038369d14ebdf4c39",
     "embedding_special_tokens": 2
   },
+  "jhgan/ko-sbert-nli": {
+    "bytes": 495027,
+    "license": "cc-by-sa-4.0",
+    "revision": "b78c95e43b7ef3f8a7cca8b287367ba57516a5bf",
+    "sha256": "3586df83233ff6ccf5fd77a347ce5d8a0cb6abe24fe8014824def38cf0cac247",
+    "embedding_special_tokens": 2
+  },
+  "jhgan/ko-sbert-sts": {
+    "bytes": 495027,
+    "license": "cc-by-sa-4.0",
+    "revision": "04194e93414fb3ce4cc5d29b81b86b2bc2fd27b2",
+    "sha256": "3586df83233ff6ccf5fd77a347ce5d8a0cb6abe24fe8014824def38cf0cac247",
+    "embedding_special_tokens": 2
+  },
+  "jhgan/ko-sroberta-multitask": {
+    "bytes": 495027,
+    "license": "cc-by-sa-4.0",
+    "revision": "8fca7c9c98c26599be0e14b9916b11a756a26f19",
+    "sha256": "70f194d3bd8fc273ee0bca77b49404c6230ebaca2cfe0af04d6b82964e054660",
+    "embedding_special_tokens": 2
+  },
   "jinaai/jina-embeddings-v3": {
     "bytes": 17082756,
     "license": "cc-by-nc-4.0",
@@ -1346,7 +2272,11 @@
     "bytes": 11421896,
     "license": "Qwen Research License",
     "revision": "853c867b65b749f3c3c72a06868140d842e04f06",
-    "sha256": "9c5ae00e602b8860cbd784ba82a8aa14e8feecec692e7076590d014d7b7fdafa"
+    "sha256": "9c5ae00e602b8860cbd784ba82a8aa14e8feecec692e7076590d014d7b7fdafa",
+    "vision": "jina_v4",
+    "vision_models": [
+      "jinaai/jina-embeddings-v4"
+    ]
   },
   "jinaai/jina-embeddings-v5-text-small": {
     "bytes": 11422654,
@@ -1361,11 +2291,57 @@
     "sha256": "45d226b3620d250d36062090c5edefc28c2e37b58d81e7615efd19d3f2204e61",
     "embedding_special_tokens": 1
   },
+  "kakaocorp/kanana-2-1.3b-instruct": {
+    "bytes": 10057457,
+    "license": "kanana-open-license",
+    "revision": "bf4786aa2a1908adce942d53976270132732f720",
+    "sha256": "1c4be9ecf77c926456fb82d4cf07ff1218a91907f3408f44895d2b01e0f2b5ab",
+    "user_template": {
+      "style": "kanana",
+      "fixed_tokens": 8,
+      "sha256": "b8ee6b31575eada17ebbe73d3f1ac65d3efde64f0a25ff922031dec7e1cae3e3",
+      "models": [
+        "kakaocorp/kanana-2-1.3b-instruct"
+      ]
+    }
+  },
   "kakaocorp/kanana-2-30b-a3b-instruct-2601": {
     "bytes": 10057650,
     "license": "kanana-license",
     "revision": "4a781fe5027da4af8d8208cb21bc5108b913bb62",
-    "sha256": "f677910f98ff8282b4963d64444285af7c7f78dcdb688dcb4adc67c39e702d8d"
+    "sha256": "f677910f98ff8282b4963d64444285af7c7f78dcdb688dcb4adc67c39e702d8d",
+    "user_template": {
+      "style": "delimited",
+      "fixed_tokens": 4,
+      "sha256": "2738b0eedca78aff025b6a155321dfd2c0ed66f402dd50fc73781ca23d644e9f",
+      "models": [
+        "kakaocorp/kanana-2-30b-a3b-instruct-2601"
+      ],
+      "delimiters": [
+        "<|im_start|>user\n",
+        "<|im_end|>"
+      ],
+      "scalar_only": true
+    }
+  },
+  "kakaocorp/kanana-2-30b-a3b-thinking-2601": {
+    "bytes": 10057650,
+    "license": "kanana-license",
+    "revision": "cdcbf8b811c21366f20f8a10a1f83183433c0844",
+    "sha256": "f677910f98ff8282b4963d64444285af7c7f78dcdb688dcb4adc67c39e702d8d",
+    "user_template": {
+      "style": "delimited",
+      "fixed_tokens": 6,
+      "sha256": "6d9b0c5829b6c5f3a41e7eddcf2a59b46c99dc58dd53e0530c0a9bf85b333ad1",
+      "models": [
+        "kakaocorp/kanana-2-30b-a3b-thinking-2601"
+      ],
+      "delimiters": [
+        "<|im_start|>user\n",
+        "<|im_end|>"
+      ],
+      "scalar_only": true
+    }
   },
   "kakaocorp/kanana-2-3b-embedding": {
     "bytes": 10057725,
@@ -1446,17 +2422,578 @@
     "bytes": 28129897,
     "license": "Apache-2.0"
   },
+  "microsoft/Aion-1.0-Instruct-2.3B": {
+    "bytes": 15524476,
+    "license": "mit",
+    "revision": "c29e95f3e7ad3df7f539aba7c362d3f654091563",
+    "sha256": "7ea8bdf68c3e7549a3fb4342523288ce628f6ab56a618f9a4dfb234a0b4d46a8",
+    "user_template": {
+      "style": "delimited",
+      "fixed_tokens": 37,
+      "sha256": "36f20c222f9f7cc374987623008542e7c4d63d3b9c35fd6b05518a04af35df03",
+      "models": [
+        "microsoft/Aion-1.0-Instruct-2.3B"
+      ],
+      "delimiters": [
+        "<|user|>",
+        "<|end|>"
+      ],
+      "scalar_only": true
+    }
+  },
+  "microsoft/Fara-7B": {
+    "bytes": 11421896,
+    "license": "mit",
+    "revision": "4fca9cdeeff278777751ec558257753b89cf078b",
+    "sha256": "9c5ae00e602b8860cbd784ba82a8aa14e8feecec692e7076590d014d7b7fdafa",
+    "vision": "qwen_vl28",
+    "vision_models": [
+      "microsoft/Fara-7B"
+    ]
+  },
+  "microsoft/Fara1.5-27B": {
+    "bytes": 19989343,
+    "license": "mit",
+    "revision": "299c8406a6c6256d45ec200d1ac12b34c5599d9b",
+    "sha256": "87a7830d63fcf43bf241c3c5242e96e62dd3fdc29224ca26fed8ea333db72de4",
+    "vision": "fara15",
+    "vision_models": [
+      "microsoft/Fara1.5-27B"
+    ]
+  },
+  "microsoft/Fara1.5-4B": {
+    "bytes": 19989343,
+    "license": "mit",
+    "revision": "776a33ae5b2ad503796a97ae20fdc66f61d2feea",
+    "sha256": "87a7830d63fcf43bf241c3c5242e96e62dd3fdc29224ca26fed8ea333db72de4",
+    "vision": "fara15",
+    "vision_models": [
+      "microsoft/Fara1.5-4B"
+    ]
+  },
+  "microsoft/Fara1.5-9B": {
+    "bytes": 19989343,
+    "license": "mit",
+    "revision": "1a93677cd89d5601bc2ed759791e981f3a520032",
+    "sha256": "87a7830d63fcf43bf241c3c5242e96e62dd3fdc29224ca26fed8ea333db72de4",
+    "vision": "fara15",
+    "vision_models": [
+      "microsoft/Fara1.5-9B"
+    ]
+  },
+  "microsoft/Florence-2-base": {
+    "bytes": 1355863,
+    "license": "mit",
+    "revision": "5ca5edf5bd017b9919c05d08aebef5e4c7ac3bac",
+    "sha256": "847bbeab6174d66a88898f729d52fa8d355fafe1bea101cf960dd404581df70e",
+    "vision": "florence2",
+    "vision_models": [
+      "microsoft/Florence-2-base"
+    ]
+  },
+  "microsoft/Florence-2-base-ft": {
+    "bytes": 1355863,
+    "license": "mit",
+    "revision": "f6c1a25888ffc1d945ee8a1a77ac833c7303d46e",
+    "sha256": "847bbeab6174d66a88898f729d52fa8d355fafe1bea101cf960dd404581df70e",
+    "vision": "florence2",
+    "vision_models": [
+      "microsoft/Florence-2-base-ft"
+    ]
+  },
+  "microsoft/Florence-2-large": {
+    "bytes": 1355863,
+    "license": "mit",
+    "revision": "21a599d414c4d928c9032694c424fb94458e3594",
+    "sha256": "847bbeab6174d66a88898f729d52fa8d355fafe1bea101cf960dd404581df70e",
+    "vision": "florence2",
+    "vision_models": [
+      "microsoft/Florence-2-large"
+    ]
+  },
+  "microsoft/Florence-2-large-ft": {
+    "bytes": 1355863,
+    "license": "mit",
+    "revision": "4a12a2b54b7016a48a22037fbd62da90cd566f2a",
+    "sha256": "847bbeab6174d66a88898f729d52fa8d355fafe1bea101cf960dd404581df70e",
+    "vision": "florence2",
+    "vision_models": [
+      "microsoft/Florence-2-large-ft"
+    ]
+  },
+  "microsoft/MAI-DS-R1": {
+    "bytes": 7847602,
+    "license": "mit",
+    "revision": "a96d011a7111dcde61096468ebeeda8068735809",
+    "sha256": "ecb6f9fc369894346f0511f4074ca75cee5cd5f3b06d02f1ba35fcd39f8e121d",
+    "user_template": {
+      "style": "delimited",
+      "fixed_tokens": 3,
+      "sha256": "563b1ce7d61d50a9b4c7439a912a1116f095b712df5b5e4d3e1116049874eb64",
+      "models": [
+        "microsoft/MAI-DS-R1"
+      ],
+      "delimiters": [
+        "<\uff5cUser\uff5c>",
+        "<\uff5cAssistant\uff5c>"
+      ],
+      "tokenizer_config_sha256": "99e80c96269ca4430f1e67f67b5766cb096cbac96fed7a7c611c6ee088b3a039",
+      "embedded_template": true,
+      "scalar_only": true
+    }
+  },
+  "microsoft/NextCoder-7B": {
+    "bytes": 11421896,
+    "license": "mit",
+    "revision": "962f9fabe1856edb99398a35b671c319da46840a",
+    "sha256": "9c5ae00e602b8860cbd784ba82a8aa14e8feecec692e7076590d014d7b7fdafa",
+    "user_template": {
+      "style": "delimited",
+      "fixed_tokens": 25,
+      "sha256": "cd8e9439f0570856fd70470bf8889ebd8b5d1107207f67a5efb46e342330527f",
+      "models": [
+        "microsoft/NextCoder-7B"
+      ],
+      "delimiters": [
+        "<|im_start|>user\n",
+        "<|im_end|>"
+      ],
+      "tokenizer_config_sha256": "959e7f1d9a1b7641a6d6ce05ca97b75c7894fcb66cbe5a040406458fb1128ee4",
+      "embedded_template": true,
+      "scalar_only": true
+    }
+  },
+  "microsoft/Phi-3-medium-128k-instruct": {
+    "bytes": 1844409,
+    "license": "mit",
+    "revision": "a088b37c71d441ab6d862bb3fcfe6165b3014702",
+    "sha256": "0bbddd4b39b594027b022cf22c47669dcd9e05ffc3b6d4a972b39a713750f823",
+    "user_template": {
+      "style": "delimited",
+      "fixed_tokens": 1,
+      "sha256": "605841622bcb6572225608f09ec2afcdfb9fb50844ef52715a12689f7b9278b1",
+      "models": [
+        "microsoft/Phi-3-medium-128k-instruct"
+      ],
+      "delimiters": [
+        "<|user|>\n",
+        "<|end|>"
+      ],
+      "tokenizer_config_sha256": "c7aad94765fa33f2927557e2f9fb410ce307c98661b4115cc0c36d55a7f8639f",
+      "embedded_template": true,
+      "scalar_only": true
+    }
+  },
+  "microsoft/Phi-3-medium-4k-instruct": {
+    "bytes": 1844409,
+    "license": "mit",
+    "revision": "48d87cd5e0523b430d77e93becd3655cd6897230",
+    "sha256": "0bbddd4b39b594027b022cf22c47669dcd9e05ffc3b6d4a972b39a713750f823",
+    "user_template": {
+      "style": "delimited",
+      "fixed_tokens": 1,
+      "sha256": "605841622bcb6572225608f09ec2afcdfb9fb50844ef52715a12689f7b9278b1",
+      "models": [
+        "microsoft/Phi-3-medium-4k-instruct"
+      ],
+      "delimiters": [
+        "<|user|>\n",
+        "<|end|>"
+      ],
+      "tokenizer_config_sha256": "7a176e2c0b8aa486b71a86d94bfd2a298ead18728becf25e5b69f436f2b98bd5",
+      "embedded_template": true,
+      "scalar_only": true
+    }
+  },
+  "microsoft/Phi-3-mini-128k-instruct": {
+    "bytes": 1937869,
+    "license": "mit",
+    "revision": "f3c06aed622e14ca0abf5115094e4fc9a9948f36",
+    "sha256": "072ab882d6c7192a42f78790945d16c064691321a73251a4b18f6a380f0fbe39",
+    "user_template": {
+      "style": "delimited",
+      "fixed_tokens": 1,
+      "sha256": "dcaee66df77bfbb789ec541fe713218da30225a526f1db97138fc39ee6dc56aa",
+      "models": [
+        "microsoft/Phi-3-mini-128k-instruct"
+      ],
+      "delimiters": [
+        "<|user|>\n",
+        "<|end|>"
+      ],
+      "tokenizer_config_sha256": "aaa87217a0f61c684cdc8703d3d4030a1f5b1077183610b61a14d7f28addbb58",
+      "embedded_template": true,
+      "scalar_only": true
+    }
+  },
+  "microsoft/Phi-3-mini-4k-instruct": {
+    "bytes": 1937869,
+    "license": "mit",
+    "revision": "f39ac1d28e925b323eae81227eaba4464caced4e",
+    "sha256": "072ab882d6c7192a42f78790945d16c064691321a73251a4b18f6a380f0fbe39",
+    "user_template": {
+      "style": "delimited",
+      "fixed_tokens": 1,
+      "sha256": "dcaee66df77bfbb789ec541fe713218da30225a526f1db97138fc39ee6dc56aa",
+      "models": [
+        "microsoft/Phi-3-mini-4k-instruct"
+      ],
+      "delimiters": [
+        "<|user|>\n",
+        "<|end|>"
+      ],
+      "tokenizer_config_sha256": "32f66c2bab499baaa8341819ad9a13342f957501ce1e989bcb90853a01336cc0",
+      "embedded_template": true,
+      "scalar_only": true
+    }
+  },
+  "microsoft/Phi-3-vision-128k-instruct": {
+    "bytes": 1851389,
+    "license": "mit",
+    "revision": "ed2772fabe9dc9acd0caad54b62761d92520cc44",
+    "sha256": "005df01af5e16e758ff74c1a31e7b8910eb75c7d5626689d6bdee40a779d44fe",
+    "vision": "phi3_vision",
+    "vision_models": [
+      "microsoft/Phi-3-vision-128k-instruct"
+    ]
+  },
+  "microsoft/Phi-3.5-MoE-instruct": {
+    "bytes": 1844408,
+    "license": "mit",
+    "revision": "43688451b462a3351d8580625ebe1931adb3986d",
+    "sha256": "9e2ae3d66819f163cdcfedba5078f3a3af8118c2712491ed60912f77886bda6f",
+    "user_template": {
+      "style": "delimited",
+      "fixed_tokens": 1,
+      "sha256": "78d976a442bcde2f0be15aafbb8e3050e1104f86732266f68403251b89982a90",
+      "models": [
+        "microsoft/Phi-3.5-MoE-instruct"
+      ],
+      "delimiters": [
+        "<|user|>\n",
+        "<|end|>"
+      ],
+      "tokenizer_config_sha256": "92a6e3f894075fda19f47d8755c6ce65b2a974716307d13ae5d79196011ebb44",
+      "embedded_template": true,
+      "scalar_only": true
+    }
+  },
+  "microsoft/Phi-3.5-mini-instruct": {
+    "bytes": 1844408,
+    "license": "mit",
+    "revision": "2fe192450127e6a83f7441aef6e3ca586c338b77",
+    "sha256": "9e2ae3d66819f163cdcfedba5078f3a3af8118c2712491ed60912f77886bda6f",
+    "user_template": {
+      "style": "delimited",
+      "fixed_tokens": 1,
+      "sha256": "78d976a442bcde2f0be15aafbb8e3050e1104f86732266f68403251b89982a90",
+      "models": [
+        "microsoft/Phi-3.5-mini-instruct"
+      ],
+      "delimiters": [
+        "<|user|>\n",
+        "<|end|>"
+      ],
+      "tokenizer_config_sha256": "92a6e3f894075fda19f47d8755c6ce65b2a974716307d13ae5d79196011ebb44",
+      "embedded_template": true,
+      "scalar_only": true
+    }
+  },
+  "microsoft/Phi-3.5-vision-instruct": {
+    "bytes": 1851360,
+    "license": "mit",
+    "revision": "12b77fb40b63a2c73c68243d3f767aab688a1b2a",
+    "sha256": "493f8ad437be806d5ccdc57e91479bdbb0c656448c1b89ff70f7653530d78518",
+    "vision": "phi35_vision",
+    "vision_models": [
+      "microsoft/Phi-3.5-vision-instruct"
+    ]
+  },
   "microsoft/Phi-4-mini-instruct": {
     "bytes": 15524095,
     "license": "mit",
     "revision": "cfbefacb99257ffa30c83adab238a50856ac3083",
-    "sha256": "382cc235b56c725945e149cc25f191da667c836655efd0857b004320e90e91ea"
+    "sha256": "382cc235b56c725945e149cc25f191da667c836655efd0857b004320e90e91ea",
+    "user_template": {
+      "style": "delimited",
+      "fixed_tokens": 1,
+      "sha256": "febf589225c9728ab791f52e8897d7607a823d45368f0a4c92fa68997b40cce9",
+      "models": [
+        "microsoft/Phi-4-mini-instruct"
+      ],
+      "delimiters": [
+        "<|user|>",
+        "<|end|>"
+      ],
+      "tokenizer_config_sha256": "9c9b6bc0c94d95f69f826c41069a3e8b387ac3ced89601d201886e99240ac9db",
+      "embedded_template": true,
+      "scalar_only": true
+    }
+  },
+  "microsoft/Phi-4-mini-reasoning": {
+    "bytes": 15524194,
+    "license": "mit",
+    "revision": "0e3b1e2d02ee478a3743abe3f629e9c0cb722e0a",
+    "sha256": "f08ed885956f70d877a4d9078ec9e3119d8b68a8d579003e230be18cad66911c",
+    "user_template": {
+      "style": "delimited",
+      "fixed_tokens": 16,
+      "sha256": "cbb504cb43fec3f8877d709d9f7a729441e56f41cb4fddd382675fab35de7fe1",
+      "models": [
+        "microsoft/Phi-4-mini-reasoning"
+      ],
+      "delimiters": [
+        "<|user|>",
+        "<|end|>"
+      ],
+      "tokenizer_config_sha256": "a8c82becd87806054deee49ad3e00322eafdd72f65b0b7dfd99a75c74f5df329",
+      "embedded_template": true,
+      "scalar_only": true
+    }
+  },
+  "microsoft/Phi-4-multimodal-instruct": {
+    "bytes": 15524479,
+    "license": "mit",
+    "revision": "93f923e1a7727d1c4f446756212d9d3e8fcc5d81",
+    "sha256": "4c1b9f641d4f8b7247b8d5007dd3b6a9f6a87cb5123134fe0d326f14d10c0585",
+    "vision": "phi4_multimodal",
+    "vision_models": [
+      "microsoft/Phi-4-multimodal-instruct"
+    ]
+  },
+  "microsoft/Phi-4-reasoning": {
+    "bytes": 7153070,
+    "license": "mit",
+    "revision": "1de18ec97600877ce63dbf60c73b998da99f0195",
+    "sha256": "b28a32dcbbb2779573aa8e345457e7b10f470ccfd262d01672c2469698cbd4f7",
+    "user_template": {
+      "style": "delimited",
+      "fixed_tokens": 224,
+      "sha256": "5a4c7c0b12bdbbc7110aebe80b15ac3d4dbabde85be466925dc2cf52d7698ceb",
+      "models": [
+        "microsoft/Phi-4-reasoning"
+      ],
+      "delimiters": [
+        "<|im_sep|>",
+        "<|im_end|>"
+      ],
+      "tokenizer_config_sha256": "6d3efcfa6a8a438e089633132f3bb4ba3d192a5a912f5e908fcce56b1de9d4ce",
+      "embedded_template": true,
+      "scalar_only": true
+    }
+  },
+  "microsoft/Phi-4-reasoning-plus": {
+    "bytes": 7153070,
+    "license": "mit",
+    "revision": "69baf8528e1bcf05f475034d9e5dd32875ed125f",
+    "sha256": "b28a32dcbbb2779573aa8e345457e7b10f470ccfd262d01672c2469698cbd4f7",
+    "user_template": {
+      "style": "delimited",
+      "fixed_tokens": 224,
+      "sha256": "5a4c7c0b12bdbbc7110aebe80b15ac3d4dbabde85be466925dc2cf52d7698ceb",
+      "models": [
+        "microsoft/Phi-4-reasoning-plus"
+      ],
+      "delimiters": [
+        "<|im_sep|>",
+        "<|im_end|>"
+      ],
+      "tokenizer_config_sha256": "6d3efcfa6a8a438e089633132f3bb4ba3d192a5a912f5e908fcce56b1de9d4ce",
+      "embedded_template": true,
+      "scalar_only": true
+    }
+  },
+  "microsoft/Phi-mini-MoE-instruct": {
+    "bytes": 1844436,
+    "license": "mit",
+    "revision": "f620b32c0d3e8f7e76f57ccdaa88e0df8bc8bfcd",
+    "sha256": "d0f067e1e15cd0a36ebef3668024882cb67a80b86fb4b7b4b128481f0d474db7",
+    "user_template": {
+      "style": "delimited",
+      "fixed_tokens": 1,
+      "sha256": "86445b61abbe57cb1bfbddaea2fcaeedc5457306154a9953e8efa3df95c33848",
+      "models": [
+        "microsoft/Phi-mini-MoE-instruct"
+      ],
+      "delimiters": [
+        "<|user|>\n",
+        "<|end|>"
+      ],
+      "tokenizer_config_sha256": "f1dd849855d10277cec0457162688f71e5c9230a7b69370ae66f804755f5e90f",
+      "embedded_template": true,
+      "scalar_only": true
+    }
+  },
+  "microsoft/Phi-tiny-MoE-instruct": {
+    "bytes": 1844436,
+    "license": "mit",
+    "revision": "2fe50e88d0e2a5a132563815686ea0dcc8e252b5",
+    "sha256": "d0f067e1e15cd0a36ebef3668024882cb67a80b86fb4b7b4b128481f0d474db7",
+    "user_template": {
+      "style": "delimited",
+      "fixed_tokens": 1,
+      "sha256": "86445b61abbe57cb1bfbddaea2fcaeedc5457306154a9953e8efa3df95c33848",
+      "models": [
+        "microsoft/Phi-tiny-MoE-instruct"
+      ],
+      "delimiters": [
+        "<|user|>\n",
+        "<|end|>"
+      ],
+      "tokenizer_config_sha256": "f1dd849855d10277cec0457162688f71e5c9230a7b69370ae66f804755f5e90f",
+      "embedded_template": true,
+      "scalar_only": true
+    }
+  },
+  "microsoft/VibeVoice-ASR-HF": {
+    "bytes": 11421892,
+    "license": "mit",
+    "revision": "f22241c2062b3b25272bf117397e03d73381037a",
+    "sha256": "3fd169731d2cbde95e10bf356d66d5997fd885dd8dbb6fb4684da3f23b2585d8"
+  },
+  "microsoft/bitnet-b1.58-2B-4T": {
+    "bytes": 9085698,
+    "license": "mit",
+    "revision": "04c3b9ad9361b824064a1f25ea60a8be9599b127",
+    "sha256": "e134af98b985517b4f068e3755ae90d4e9cd2d45d328325dc503f1c6b2d06cc7",
+    "user_template": {
+      "style": "delimited",
+      "fixed_tokens": 3,
+      "sha256": "dae57a011117d68afc11906cd5bfe7124df8027a2fcfe5134a7184aaba26fc1b",
+      "models": [
+        "microsoft/bitnet-b1.58-2B-4T"
+      ],
+      "delimiters": [
+        "User: ",
+        "<|eot_id|>"
+      ],
+      "tokenizer_config_sha256": "d27b698683435b0b0dd544a591a30196b2b63f5fd4c8c64b9060a84dc185386f",
+      "embedded_template": true,
+      "trim": true,
+      "scalar_only": true
+    }
+  },
+  "microsoft/deberta-v2-xlarge": {
+    "revision": "1d134961d4db8e7e8eb1bc1ab81cb370244c57f7",
+    "sha256": "5598d5e96f339a8d980c15f9afd405a2e5e1be7db41de3ed13b0f03fac1e8c17",
+    "bytes": 2447305,
+    "license": "mit",
+    "url": "https://huggingface.co/microsoft/deberta-v2-xlarge/resolve/1d134961d4db8e7e8eb1bc1ab81cb370244c57f7/spm.model",
+    "format": "deberta_transformers_5_23"
+  },
+  "microsoft/deberta-v2-xxlarge": {
+    "revision": "38f115b79f551ca4091c9caef41940fd1d6312b9",
+    "sha256": "5598d5e96f339a8d980c15f9afd405a2e5e1be7db41de3ed13b0f03fac1e8c17",
+    "bytes": 2447305,
+    "license": "mit",
+    "url": "https://huggingface.co/microsoft/deberta-v2-xxlarge/resolve/38f115b79f551ca4091c9caef41940fd1d6312b9/spm.model",
+    "format": "deberta_transformers_5_23"
+  },
+  "microsoft/deberta-v3-base": {
+    "revision": "8ccc9b6f36199bec6961081d44eb72fb3f7353f3",
+    "sha256": "c679fbf93643d19aab7ee10c0b99e460bdbc02fedf34b92b05af343b4af586fd",
+    "bytes": 2464616,
+    "license": "mit",
+    "url": "https://huggingface.co/microsoft/deberta-v3-base/resolve/8ccc9b6f36199bec6961081d44eb72fb3f7353f3/spm.model",
+    "format": "deberta_transformers_5_23"
+  },
+  "microsoft/deberta-v3-large": {
+    "revision": "64a8c8eab3e352a784c658aef62be1662607476f",
+    "sha256": "c679fbf93643d19aab7ee10c0b99e460bdbc02fedf34b92b05af343b4af586fd",
+    "bytes": 2464616,
+    "license": "mit",
+    "url": "https://huggingface.co/microsoft/deberta-v3-large/resolve/64a8c8eab3e352a784c658aef62be1662607476f/spm.model",
+    "format": "deberta_transformers_5_23"
+  },
+  "microsoft/deberta-v3-small": {
+    "revision": "a36c739020e01763fe789b4b85e2df55d6180012",
+    "sha256": "c679fbf93643d19aab7ee10c0b99e460bdbc02fedf34b92b05af343b4af586fd",
+    "bytes": 2464616,
+    "license": "mit",
+    "url": "https://huggingface.co/microsoft/deberta-v3-small/resolve/a36c739020e01763fe789b4b85e2df55d6180012/spm.model",
+    "format": "deberta_transformers_5_23"
+  },
+  "microsoft/deberta-v3-xsmall": {
+    "revision": "4b419818330868dff6a60ad3e6b1c730f8b8c0c6",
+    "sha256": "c679fbf93643d19aab7ee10c0b99e460bdbc02fedf34b92b05af343b4af586fd",
+    "bytes": 2464616,
+    "license": "mit",
+    "url": "https://huggingface.co/microsoft/deberta-v3-xsmall/resolve/4b419818330868dff6a60ad3e6b1c730f8b8c0c6/spm.model",
+    "format": "deberta_transformers_5_23"
+  },
+  "microsoft/harrier-oss-v1-0.6b": {
+    "bytes": 11423705,
+    "license": "mit",
+    "revision": "f9b9dc8d367d443f2479d27aa5d8d2850c0774ee",
+    "sha256": "def76fb086971c7867b829c23a26261e38d9d74e02139253b38aeb9df8b4b50a",
+    "embedding_special_tokens": 1
+  },
+  "microsoft/harrier-oss-v1-270m": {
+    "bytes": 33385008,
+    "license": "mit",
+    "revision": "31de22b673913c7d658c0f03f792d77c2dcf8ebd",
+    "sha256": "6852f8d561078cc0cebe70ca03c5bfdd0d60a45f9d2e0e1e4cc05b68e9ec329e",
+    "embedding_special_tokens": 2
+  },
+  "microsoft/harrier-oss-v1-27b": {
+    "bytes": 33385008,
+    "license": "mit",
+    "revision": "0c0fc62f6d8af9e8604cb818c412301b103a0093",
+    "sha256": "6852f8d561078cc0cebe70ca03c5bfdd0d60a45f9d2e0e1e4cc05b68e9ec329e",
+    "embedding_special_tokens": 2
+  },
+  "microsoft/llmlingua-2-bert-base-multilingual-cased-meetingbank": {
+    "bytes": 2919362,
+    "license": "apache-2.0",
+    "revision": "5f0c82792b7ea14c6484e015b6a072009496b7f2",
+    "sha256": "bf1b59b7b11c95f194f51708d918eea378e09d05f84c0e1656dc5180e8117088"
+  },
+  "microsoft/llmlingua-2-xlm-roberta-large-meetingbank": {
+    "bytes": 17082756,
+    "license": "mit",
+    "revision": "ebaba9b0e874dadd3003ffcff828e4397e568089",
+    "sha256": "f59925fcb90c92b894cb93e51bb9b4a6105c5c249fe54ce1c704420ac39b81af"
+  },
+  "microsoft/mdeberta-v3-base": {
+    "revision": "a0484667b22365f84929a935b5e50a51f71f159d",
+    "sha256": "13c8d666d62a7bc4ac8f040aab68e942c861f93303156cc28f5c7e885d86d6e3",
+    "bytes": 4305025,
+    "license": "mit",
+    "url": "https://huggingface.co/microsoft/mdeberta-v3-base/resolve/a0484667b22365f84929a935b5e50a51f71f159d/spm.model",
+    "format": "deberta_transformers_5_23"
+  },
+  "microsoft/phi-1_5": {
+    "bytes": 2114924,
+    "license": "mit",
+    "revision": "77aa61eeac94fbf33d492b9f2744c98b42d5b5eb",
+    "sha256": "337da36be7a71a6e88aa9148967a7bc8736f4b47c7de8e19ba92b89e80734cfc"
+  },
+  "microsoft/phi-2": {
+    "bytes": 2114924,
+    "license": "mit",
+    "revision": "810d367871c1d460086d9f82db8696f2e0a0fcd0",
+    "sha256": "337da36be7a71a6e88aa9148967a7bc8736f4b47c7de8e19ba92b89e80734cfc"
   },
   "microsoft/phi-4": {
     "bytes": 4253055,
     "license": "mit",
     "revision": "2db69c1c3e91a05d2c64a3185acfbaf36f744e25",
-    "sha256": "9f38d05d9d25756bb2f181ab5a0cebcd59e638df10336fc7ed1010f7296d0298"
+    "sha256": "9f38d05d9d25756bb2f181ab5a0cebcd59e638df10336fc7ed1010f7296d0298",
+    "user_template": {
+      "style": "delimited",
+      "fixed_tokens": 5,
+      "sha256": "fe4120415a3858b873955c92ce3a103a95bc97c2cb00b72e62659aaf0f891ee5",
+      "models": [
+        "microsoft/phi-4"
+      ],
+      "delimiters": [
+        "<|im_sep|>",
+        "<|im_end|>"
+      ],
+      "tokenizer_config_sha256": "2b707658c7c2b41580155a45503d7d3b42dc2f530bef678f67a39bf5d10b0510",
+      "embedded_template": true,
+      "scalar_only": true
+    }
   },
   "mistralai/Devstral-2-123B-Instruct-2512": {
     "revision": "9e1ea36ef022e0eeee598f0edbd27a54b8e09334",
@@ -1468,7 +3005,20 @@
     "revision": "d9ff3a2e073c5593f4d4fef4513eb067e862839f",
     "sha256": "99cf274236c60277fcfad861a5a1007518687ad06ba8938760f50b55ffa0b1ef",
     "bytes": 17077420,
-    "license": "Apache-2.0"
+    "license": "Apache-2.0",
+    "user_template": {
+      "style": "delimited",
+      "fixed_tokens": 390,
+      "sha256": "9fba11fc7a30628a56b8fdb633f8eeb8c56ce9bd6ba20959f6e63a2dff8e5ed2",
+      "models": [
+        "mistralai/Devstral-Small-2-24B-Instruct-2512"
+      ],
+      "delimiters": [
+        "[INST]",
+        "[/INST]"
+      ],
+      "tokenizer_config_sha256": "b4888324bec5bc9317e00d45f634f830cde556cfc878999ff2d8e578963c9b14"
+    }
   },
   "mistralai/Magistral-Small-2509": {
     "bytes": 19399765,
@@ -1514,6 +3064,26 @@
     ],
     "vision": "mistral_1540"
   },
+  "mistralai/Ministral-3-14B-Reasoning-2512": {
+    "bytes": 16753777,
+    "license": "apache-2.0",
+    "revision": "5d85865c0abc856c74b7e34088d66660f3d6db40",
+    "sha256": "e29d19ea32eb7e26e6c0572d57cb7f9eca0f4420e0e0fe6ae1cf3be94da1c0d6",
+    "format": "tekken",
+    "url": "https://huggingface.co/mistralai/Ministral-3-14B-Reasoning-2512/resolve/5d85865c0abc856c74b7e34088d66660f3d6db40/tekken.json",
+    "vision": "mistral_1540",
+    "vision_models": [
+      "mistralai/Ministral-3-14B-Reasoning-2512"
+    ],
+    "user_template": {
+      "style": "mistral_tekken",
+      "fixed_tokens": 3,
+      "sha256": "e29d19ea32eb7e26e6c0572d57cb7f9eca0f4420e0e0fe6ae1cf3be94da1c0d6",
+      "models": [
+        "mistralai/Ministral-3-14B-Reasoning-2512"
+      ]
+    }
+  },
   "mistralai/Ministral-3-3B-Instruct-2512": {
     "bytes": 16753784,
     "format": "tekken",
@@ -1538,6 +3108,26 @@
     ],
     "vision": "mistral_1540"
   },
+  "mistralai/Ministral-3-3B-Reasoning-2512": {
+    "bytes": 16753777,
+    "license": "apache-2.0",
+    "revision": "e050096d628a3d9f2bd6ee4123ffe09c252edfab",
+    "sha256": "e29d19ea32eb7e26e6c0572d57cb7f9eca0f4420e0e0fe6ae1cf3be94da1c0d6",
+    "format": "tekken",
+    "url": "https://huggingface.co/mistralai/Ministral-3-3B-Reasoning-2512/resolve/e050096d628a3d9f2bd6ee4123ffe09c252edfab/tekken.json",
+    "vision": "mistral_1540",
+    "vision_models": [
+      "mistralai/Ministral-3-3B-Reasoning-2512"
+    ],
+    "user_template": {
+      "style": "mistral_tekken",
+      "fixed_tokens": 3,
+      "sha256": "e29d19ea32eb7e26e6c0572d57cb7f9eca0f4420e0e0fe6ae1cf3be94da1c0d6",
+      "models": [
+        "mistralai/Ministral-3-3B-Reasoning-2512"
+      ]
+    }
+  },
   "mistralai/Ministral-3-8B-Instruct-2512": {
     "bytes": 16753784,
     "format": "tekken",
@@ -1561,6 +3151,26 @@
       "ministral-8b-latest"
     ],
     "vision": "mistral_1540"
+  },
+  "mistralai/Ministral-3-8B-Reasoning-2512": {
+    "bytes": 16753777,
+    "license": "apache-2.0",
+    "revision": "f92c85ca4ef2ea45cb3f5ac7445ff8243a997460",
+    "sha256": "e29d19ea32eb7e26e6c0572d57cb7f9eca0f4420e0e0fe6ae1cf3be94da1c0d6",
+    "format": "tekken",
+    "url": "https://huggingface.co/mistralai/Ministral-3-8B-Reasoning-2512/resolve/f92c85ca4ef2ea45cb3f5ac7445ff8243a997460/tekken.json",
+    "vision": "mistral_1540",
+    "vision_models": [
+      "mistralai/Ministral-3-8B-Reasoning-2512"
+    ],
+    "user_template": {
+      "style": "mistral_tekken",
+      "fixed_tokens": 3,
+      "sha256": "e29d19ea32eb7e26e6c0572d57cb7f9eca0f4420e0e0fe6ae1cf3be94da1c0d6",
+      "models": [
+        "mistralai/Ministral-3-8B-Reasoning-2512"
+      ]
+    }
   },
   "mistralai/Mistral-7B-Instruct-v0.3": {
     "bytes": 1961548,
@@ -1648,7 +3258,22 @@
     "bytes": 9264445,
     "license": "apache-2.0",
     "revision": "04d8a90549d23fc6bd7f642064003592df51e9b3",
-    "sha256": "e11c71726323d33da7b8d6f6f269f1988931c0a52b7122bcdd8c05042974e0db"
+    "sha256": "e11c71726323d33da7b8d6f6f269f1988931c0a52b7122bcdd8c05042974e0db",
+    "user_template": {
+      "style": "delimited",
+      "fixed_tokens": 1,
+      "sha256": "e4676cb56dffea7782fd3e2b577cfaf1e123537e6ef49b3ec7caa6c095c62272",
+      "models": [
+        "mistralai/Mistral-Nemo-Instruct-2407"
+      ],
+      "delimiters": [
+        "[INST]",
+        "[/INST]"
+      ],
+      "tokenizer_config_sha256": "67f3aeef765b7d78012a081dba98efd4900cd2bac24eac182296841c7e2aef2a",
+      "embedded_template": true,
+      "scalar_only": true
+    }
   },
   "mistralai/Mistral-Small-3.1-24B-Instruct-2503": {
     "bytes": 17078037,
@@ -1692,13 +3317,17 @@
     "bytes": 17077322,
     "license": "Apache-2.0",
     "user_template": {
-      "style": "shieldstral",
+      "style": "delimited",
       "fixed_tokens": 1,
       "sha256": "0e7b67d00f5672765c3342092e1bc33271b154a1a8994245c2a8d69eb13c3f6d",
       "models": [
         "mistralai/Shieldstral-1.0-3B"
       ],
-      "tokenizer_config_sha256": "deed22b04e1fd8f6c44d9fa248bea972d108b8487899cd559da464ab743d74bb"
+      "tokenizer_config_sha256": "deed22b04e1fd8f6c44d9fa248bea972d108b8487899cd559da464ab743d74bb",
+      "delimiters": [
+        "[INST]",
+        "[/INST]"
+      ]
     }
   },
   "mistralai/Voxtral-4B-TTS-2603": {
@@ -1875,13 +3504,108 @@
     "bytes": 23621510,
     "license": "hyperclovax",
     "revision": "f1240321d60576b3917ad5a64e363f3555d1a4b8",
-    "sha256": "666f303c324b9b2e2e8f13950cd44a18896a6fc1a70aae70583a77663d0ebe31"
+    "sha256": "666f303c324b9b2e2e8f13950cd44a18896a6fc1a70aae70583a77663d0ebe31",
+    "user_template": {
+      "style": "delimited",
+      "fixed_tokens": 6,
+      "sha256": "f617317d0dea973b5d13dfa00d61dbcf4640e0edebfe3bb6860beb2fdd78688f",
+      "models": [
+        "naver-hyperclovax/HyperCLOVAX-SEED-Omni-8B"
+      ],
+      "delimiters": [
+        "<|im_start|>user\n",
+        "<|im_end|>"
+      ]
+    }
+  },
+  "naver-hyperclovax/HyperCLOVAX-SEED-Text-Instruct-0.5B": {
+    "bytes": 8029694,
+    "license": "hyperclovax-seed",
+    "revision": "3da5046fb0195d14f2497de198136987d35fd644",
+    "sha256": "1ce80c377be4ae8a4e57758da0d6ee3dc6da3f25857d72c07a52a156d7de7fab",
+    "user_template": {
+      "style": "delimited",
+      "fixed_tokens": 4,
+      "sha256": "58c1a1f04baa7adaeaba1f90267c3d57d9396f0c1f0129bdde9e76d3c6784af7",
+      "models": [
+        "naver-hyperclovax/HyperCLOVAX-SEED-Text-Instruct-0.5B"
+      ],
+      "delimiters": [
+        "<|im_start|>user\n",
+        "<|im_end|>"
+      ],
+      "scalar_only": true,
+      "tokenizer_config_sha256": "64982c20eb3c1ebd5469934a1d576afc17a96e02df0d90c8e1c81233d27047e2",
+      "embedded_template": true
+    }
+  },
+  "naver-hyperclovax/HyperCLOVAX-SEED-Think-14B": {
+    "bytes": 8029694,
+    "license": "hyperclovax-seed",
+    "revision": "9b74e35d4c7e4ffec489f4171273caca8948a2b9",
+    "sha256": "1ce80c377be4ae8a4e57758da0d6ee3dc6da3f25857d72c07a52a156d7de7fab",
+    "user_template": {
+      "style": "delimited",
+      "fixed_tokens": 14,
+      "sha256": "69fd8d44f998a459476b1bfb3c047c4d60faaf5dfd0d45756ebef1be8f9ca255",
+      "models": [
+        "naver-hyperclovax/HyperCLOVAX-SEED-Think-14B"
+      ],
+      "delimiters": [
+        "<|im_start|>user\n",
+        "<|im_end|>"
+      ]
+    }
   },
   "naver-hyperclovax/HyperCLOVAX-SEED-Think-32B": {
     "bytes": 9724898,
     "license": "hyperclovax",
     "revision": "3c2b6338613c4e5ede30788d868363125a262934",
-    "sha256": "c87941d0bef159e96ae5818b2d94e061284caa366da03a63f2c7bc7b0ba90baa"
+    "sha256": "c87941d0bef159e96ae5818b2d94e061284caa366da03a63f2c7bc7b0ba90baa",
+    "user_template": {
+      "style": "delimited",
+      "fixed_tokens": 6,
+      "sha256": "6ae096a35e54cbf07458932729d84bbbe7e413669af44f9bb2c0243532afb76d",
+      "models": [
+        "naver-hyperclovax/HyperCLOVAX-SEED-Think-32B"
+      ],
+      "delimiters": [
+        "<|im_start|>user\n",
+        "<|im_end|>"
+      ]
+    }
+  },
+  "nex-agi/Nex-N3-266B-Base": {
+    "revision": "483262ce54287000e00556569d61ef7f62586b74",
+    "sha256": "8f9f37ca37fdc4f5fd36d5cf4d3b0e8392edb4e894fd10cc0d70b4957c8633cf",
+    "bytes": 6367146,
+    "license": "apache-2.0"
+  },
+  "nlpai-lab/KURE-Reranker-base": {
+    "bytes": 11422916,
+    "license": "apache-2.0",
+    "revision": "0ca23195dc2c37177e7458330e2286e2f9fa04b3",
+    "sha256": "1619cbc078b7158bdb0d0e5d2aec281c9ae03bf1852112173f4721c4fc962e5e"
+  },
+  "nlpai-lab/KURE-Reranker-nano": {
+    "bytes": 1087443,
+    "license": "apache-2.0",
+    "revision": "ad02a90a6bb00811bc9bfe9fdf2f0fdb7f89ad64",
+    "sha256": "74b2c7ee06335147e64df0c8047f68416658253db4d3e1dfff300c931dd61f61"
+  },
+  "nlpai-lab/KURE-Sparse-base": {
+    "bytes": 17098339,
+    "license": "apache-2.0",
+    "revision": "aea9e3ffc54cdb126753bfea2e1faae812a81b60",
+    "sha256": "326c392f5799a1a73fb5118bac1e78bfc02ad3ca7f04c002cda9915721218c7d",
+    "embedding_special_tokens": 2
+  },
+  "nlpai-lab/KURE-Sparse-nano": {
+    "bytes": 1087863,
+    "license": "apache-2.0",
+    "revision": "a2ad884bbb6e8d03f3b5f3973548047bdffb27d4",
+    "sha256": "58e7d1edd61000f576acd4fdc89ea269c44f4532b65bb42e52ef5165c1ea3c1a",
+    "embedding_special_tokens": 2
   },
   "nlpai-lab/KURE-v1": {
     "bytes": 17083053,
@@ -1902,6 +3626,13 @@
     "license": "apache-2.0",
     "revision": "5b0494e801cd5cc21234012df1b83cfdb42b2065",
     "sha256": "bed0c218bf2a85500014ecadb69d0f83c94b30526235f4bf2cac6d5c40bb5ced"
+  },
+  "nlpai-lab/KoE5": {
+    "bytes": 17082987,
+    "license": "mit",
+    "revision": "4123c07264e930bdbc8ca651cc27201278f60099",
+    "sha256": "883b037111086fd4dfebbbc9b7cee11e1517b5e0c0514879478661440f137085",
+    "embedding_special_tokens": 2
   },
   "nomic-ai/nomic-embed-text-v1": {
     "bytes": 711396,
@@ -1924,37 +3655,386 @@
     "sha256": "3a56def25aa40facc030ea8b0b87f3688e4b3c39eb8b45d5702b3a1300fe2a20",
     "embedding_special_tokens": 2
   },
+  "nvidia/Cosmos-Reason1-7B": {
+    "bytes": 7031645,
+    "license": "nvidia-open-model-license",
+    "revision": "375e24000b24baed78f4618d3dd779e47cd96323",
+    "sha256": "c0382117ea329cdf097041132f6d735924b697924d6f6fc3945713e96ce87539",
+    "vision": "qwen_vl28",
+    "vision_models": [
+      "nvidia/Cosmos-Reason1-7B"
+    ]
+  },
+  "nvidia/Cosmos-Reason2-32B": {
+    "bytes": 7032403,
+    "license": "nvidia-open-model-license",
+    "revision": "4ed9828334c4397ace8b0c62134961adbe5aed0e",
+    "sha256": "a5d85b6dcc535e6b93115a9ef287e6132fdbf30270da6218194ba742261173c7",
+    "vision": "qwen_vl32",
+    "vision_models": [
+      "nvidia/Cosmos-Reason2-32B"
+    ]
+  },
+  "nvidia/Llama-3.1-Nemotron-70B-Instruct-HF": {
+    "bytes": 9085657,
+    "license": "llama3.1",
+    "revision": "031d4042f36adc1a52cca51b331d25cbe3cf1022",
+    "sha256": "79e3e522635f3171300913bb421464a87de6222182a0570b9b2ccba2a964b2b4",
+    "user_template": {
+      "style": "delimited",
+      "fixed_tokens": 12,
+      "sha256": "73e87b1667d87ab7d7b579107f01151b29ce7f3ccdd1018fdc397e78be76219d",
+      "models": [
+        "nvidia/Llama-3.1-Nemotron-70B-Instruct-HF"
+      ],
+      "delimiters": [
+        "<|end_header_id|>\n\n",
+        "<|eot_id|>"
+      ],
+      "trim": true,
+      "scalar_only": true,
+      "tokenizer_config_sha256": "7d9e72de122ffa940711710f4e31d70b680d4015409c744856086bed53c43779",
+      "embedded_template": true
+    }
+  },
+  "nvidia/Llama-3.1-Nemotron-Nano-8B-v1": {
+    "bytes": 17209920,
+    "license": "nvidia-open-model-license",
+    "revision": "54641c1611fcff44fa4865626462445e0a153fc7",
+    "sha256": "6b9e4e7fb171f92fd137b777cc2714bf87d11576700a1dcd7a399e7bbe39537b",
+    "user_template": {
+      "style": "delimited",
+      "fixed_tokens": 12,
+      "sha256": "072b9ab45cddddd1c821b7ccb0d4be2b7a2b2070dd927ab14ce731cf09a34300",
+      "models": [
+        "nvidia/Llama-3.1-Nemotron-Nano-8B-v1"
+      ],
+      "delimiters": [
+        "<|end_header_id|>\n\n",
+        "<|eot_id|>"
+      ],
+      "trim": true,
+      "scalar_only": true,
+      "tokenizer_config_sha256": "81c1985c8253b49d96e01336bc64f4290e6b0960c31f0d29b8d37c7e0f6edc42",
+      "embedded_template": true
+    }
+  },
+  "nvidia/Llama-3.1-Nemotron-Nano-VL-8B-V1": {
+    "bytes": 17211566,
+    "license": "nvidia-open-model-license",
+    "revision": "437f4e28b989cc2d9a16b6767cc930cdf48797ff",
+    "sha256": "f5725802f93aea2c6126c605128904b2feaad45cdc0b16240fb153481a229948",
+    "vision": "nemotron_nano_vl",
+    "vision_models": [
+      "nvidia/Llama-3.1-Nemotron-Nano-VL-8B-V1"
+    ]
+  },
+  "nvidia/Llama-3.1-Nemotron-Safety-Guard-8B-v3": {
+    "bytes": 17209920,
+    "license": "nvidia-open-model-license",
+    "revision": "8fdc246ba3d56db9c469d534233b9f582d3afafa",
+    "sha256": "6b9e4e7fb171f92fd137b777cc2714bf87d11576700a1dcd7a399e7bbe39537b"
+  },
+  "nvidia/Llama-3_1-Nemotron-Ultra-253B-v1": {
+    "bytes": 17209920,
+    "license": "nvidia-open-model-license",
+    "revision": "5b47def5b8957142d82faeb44bfad9349d02840d",
+    "sha256": "6b9e4e7fb171f92fd137b777cc2714bf87d11576700a1dcd7a399e7bbe39537b",
+    "user_template": {
+      "style": "delimited",
+      "fixed_tokens": 16,
+      "sha256": "9897139956ebbbeec4963b0eff906b5b2de3c696016295fe13d1bec436ecfe70",
+      "models": [
+        "nvidia/Llama-3_1-Nemotron-Ultra-253B-v1"
+      ],
+      "delimiters": [
+        "<|end_header_id|>\n\n",
+        "<|eot_id|>"
+      ],
+      "trim": true,
+      "scalar_only": true,
+      "tokenizer_config_sha256": "d6010e3e9e5691248f2a5e06b6724bbb6e54d5df2dce68af70a4b8509cda76f9",
+      "embedded_template": true
+    }
+  },
+  "nvidia/Llama-3_3-Nemotron-Super-49B-v1": {
+    "bytes": 17209920,
+    "license": "nvidia-open-model-license",
+    "revision": "387156d8d6868c19f3472fa607aa9bfc4f662333",
+    "sha256": "6b9e4e7fb171f92fd137b777cc2714bf87d11576700a1dcd7a399e7bbe39537b",
+    "user_template": {
+      "style": "delimited",
+      "fixed_tokens": 12,
+      "sha256": "d07ec591ebf87912657423424c835d0960f41e3a7a45caac6673390f332ecc3b",
+      "models": [
+        "nvidia/Llama-3_3-Nemotron-Super-49B-v1"
+      ],
+      "delimiters": [
+        "<|end_header_id|>\n\n",
+        "<|eot_id|>"
+      ],
+      "trim": true,
+      "scalar_only": true,
+      "tokenizer_config_sha256": "a313e4024a3c743ec182b0a7be1338c65c78e87ecafa21d851e972851f0d2078",
+      "embedded_template": true
+    }
+  },
+  "nvidia/Llama3-ChatQA-1.5-8B": {
+    "bytes": 9084490,
+    "license": "llama3",
+    "revision": "3b98162e3f97550d62aeeb19ea50208f968c678a",
+    "sha256": "c05a3c2174e9edd5be19dc5a0748c42a9037bec2811ce062728bfd71f8702d78",
+    "user_template": {
+      "style": "delimited",
+      "fixed_tokens": 50,
+      "sha256": "cd3636885332999fc1931dc2a0070f767bc5b2af643ab05c6dc48806add23b3f",
+      "models": [
+        "nvidia/Llama3-ChatQA-1.5-8B"
+      ],
+      "delimiters": [
+        "\n\nUser: ",
+        "\n\nAssistant:"
+      ],
+      "trim": true,
+      "scalar_only": true,
+      "tokenizer_config_sha256": "7fc68fb3cc4666cc1b3f8467f5680f101ce08071f59cadf2b9f66f092c64746b",
+      "embedded_template": true
+    }
+  },
+  "nvidia/NV-Embed-v2": {
+    "bytes": 1795331,
+    "license": "cc-by-nc-4.0",
+    "revision": "3fa59658547db50a1e8e3346cf057fd0c77ed6ef",
+    "sha256": "bdc45dc7f18a5c55e0dcb36f4f187a7c429d6aaa1693a17d20422b85081642d9",
+    "embedding_special_tokens": 1
+  },
+  "nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B-BF16": {
+    "bytes": 17077485,
+    "license": "nvidia-nemotron-open-model-license",
+    "revision": "bf77c3174f68ad409e1c2aa60daeb46e32d1c606",
+    "sha256": "c6021eb6847e682f89aa52d5eb6e8c7d902a23acfc8137e25211cf84828f1592",
+    "user_template": {
+      "style": "delimited",
+      "fixed_tokens": 12,
+      "sha256": "ab7813c3abdd9cb655905a410728b26c7884eca45ddfab8d9f931553485a7862",
+      "models": [
+        "nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B-BF16"
+      ],
+      "delimiters": [
+        "<|im_start|>user\n",
+        "<|im_end|>"
+      ],
+      "scalar_only": true
+    }
+  },
+  "nvidia/NVIDIA-Nemotron-3-Nano-4B-BF16": {
+    "bytes": 17077484,
+    "license": "nvidia-nemotron-open-model-license",
+    "revision": "dfaf35de3e30f1867dd8dbc38a7fc9fb52d3914f",
+    "sha256": "623c34567aebb18582765289fbe23d901c62704d6518d71866e0e58db892b5b7",
+    "user_template": {
+      "style": "delimited",
+      "fixed_tokens": 12,
+      "sha256": "ab7813c3abdd9cb655905a410728b26c7884eca45ddfab8d9f931553485a7862",
+      "models": [
+        "nvidia/NVIDIA-Nemotron-3-Nano-4B-BF16"
+      ],
+      "delimiters": [
+        "<|im_start|>user\n",
+        "<|im_end|>"
+      ],
+      "scalar_only": true
+    }
+  },
+  "nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-BF16": {
+    "bytes": 17077484,
+    "license": "nvidia-nemotron-open-model-license",
+    "revision": "2dc98e2afe4face0e4ce40972a915c45368bd34a",
+    "sha256": "623c34567aebb18582765289fbe23d901c62704d6518d71866e0e58db892b5b7",
+    "user_template": {
+      "style": "delimited",
+      "fixed_tokens": 12,
+      "sha256": "575fb74f54ed264df9047d0ecce3c98938aae953fb4f50356675706264cbb68a",
+      "models": [
+        "nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-BF16"
+      ],
+      "delimiters": [
+        "<|im_start|>user\n",
+        "<|im_end|>"
+      ],
+      "scalar_only": true
+    }
+  },
+  "nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-FP8": {
+    "bytes": 17077484,
+    "license": "nvidia-nemotron-open-model-license",
+    "revision": "744b1880a37996c5d56bf454ae164dfd74d77c4e",
+    "sha256": "623c34567aebb18582765289fbe23d901c62704d6518d71866e0e58db892b5b7",
+    "user_template": {
+      "style": "delimited",
+      "fixed_tokens": 12,
+      "sha256": "575fb74f54ed264df9047d0ecce3c98938aae953fb4f50356675706264cbb68a",
+      "models": [
+        "nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-FP8"
+      ],
+      "delimiters": [
+        "<|im_start|>user\n",
+        "<|im_end|>"
+      ],
+      "scalar_only": true
+    }
+  },
   "nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B-BF16": {
     "bytes": 17077484,
-    "license": "other",
+    "license": "OpenMDW-1.1",
     "revision": "77df655d5e9f8362164ed14dd8b48f8bce657498",
+    "sha256": "623c34567aebb18582765289fbe23d901c62704d6518d71866e0e58db892b5b7",
+    "user_template": {
+      "style": "delimited",
+      "fixed_tokens": 12,
+      "sha256": "82753bef5cedc4932c1ed509b5c9a12be680fd86d1adb65bc3f7398d11c8eebc",
+      "models": [
+        "nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B-BF16",
+        "nvidia/nemotron-3-ultra-550b-a55b"
+      ],
+      "delimiters": [
+        "<|im_start|>user\n",
+        "<|im_end|>"
+      ],
+      "scalar_only": true
+    }
+  },
+  "nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B-GenRM": {
+    "bytes": 17077484,
+    "license": "OpenMDW-1.1",
+    "revision": "03c50a66b14ef8d2cf6e8acbd0f7703a5ffa576f",
     "sha256": "623c34567aebb18582765289fbe23d901c62704d6518d71866e0e58db892b5b7"
+  },
+  "nvidia/NVIDIA-Nemotron-3.5-Bolt-74B-A9B-BF16": {
+    "bytes": 17077366,
+    "license": "OpenMDW-1.1",
+    "revision": "e09a4cedb1787db1760375ee5539f222cae0c672",
+    "sha256": "d0432ad8b1c2984a2e2dca82e1933e3fd5628df6e95c51fba4c3ee9950dce299",
+    "vision": "nemotron_omni",
+    "vision_models": [
+      "nvidia/NVIDIA-Nemotron-3.5-Bolt-74B-A9B-BF16"
+    ],
+    "user_template": {
+      "style": "delimited",
+      "fixed_tokens": 12,
+      "sha256": "6521afc75afb0661e3558e7e6dee5f2d15de8be1c4dece8171935e778ea283f4",
+      "models": [
+        "nvidia/NVIDIA-Nemotron-3.5-Bolt-74B-A9B-BF16"
+      ],
+      "delimiters": [
+        "<|im_start|>user\n",
+        "<|im_end|>"
+      ]
+    }
+  },
+  "nvidia/NVIDIA-Nemotron-3.5-Bolt-E2B-BF16": {
+    "bytes": 32169626,
+    "license": "OpenMDW-1.1",
+    "revision": "a72c56a64fbff24246ca8ffb44e7e445c1d08631",
+    "sha256": "cc8d3a0ce36466ccc1278bf987df5f71db1719b9ca6b4118264f45cb627bfe0f",
+    "user_template": {
+      "style": "delimited",
+      "fixed_tokens": 5,
+      "sha256": "eb6e372b1e1dbdb3782d3c264a292afb446df162d3afaed6a8d7052c570fb571",
+      "models": [
+        "nvidia/NVIDIA-Nemotron-3.5-Bolt-E2B-BF16"
+      ],
+      "delimiters": [
+        "<|turn>user\n",
+        "<turn|>"
+      ],
+      "trim": true,
+      "tokenizer_config_sha256": "c18e76268a8eaaf3a0014531eeb294f7651272bc89a3941e7577af130b3ad7ee"
+    }
   },
   "nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-BF16": {
     "bytes": 32169626,
-    "license": "other",
+    "license": "OpenMDW-1.1",
     "revision": "45cdd367821cb229f1484dfa665954f738f710dc",
     "sha256": "cc8d3a0ce36466ccc1278bf987df5f71db1719b9ca6b4118264f45cb627bfe0f",
     "user_template": {
-      "style": "nemotron_bolt",
+      "style": "delimited",
       "fixed_tokens": 5,
       "sha256": "eb6e372b1e1dbdb3782d3c264a292afb446df162d3afaed6a8d7052c570fb571",
       "models": [
         "nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-BF16"
-      ]
+      ],
+      "delimiters": [
+        "<|turn>user\n",
+        "<turn|>"
+      ],
+      "trim": true
     }
   },
   "nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16": {
     "bytes": 17077484,
-    "license": "other",
+    "license": "OpenMDW-1.1",
     "revision": "a9904d24bcc1d289a1950fa9d2b978c47cf903b9",
-    "sha256": "623c34567aebb18582765289fbe23d901c62704d6518d71866e0e58db892b5b7"
+    "sha256": "623c34567aebb18582765289fbe23d901c62704d6518d71866e0e58db892b5b7",
+    "user_template": {
+      "style": "delimited",
+      "fixed_tokens": 12,
+      "sha256": "58933db77d3099b4f78c55a38347a72e1ea05b97d6bd8f38775303dc0194e0a9",
+      "models": [
+        "nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16",
+        "nvidia/nemotron-3.5-lightning-30b-a3b"
+      ],
+      "delimiters": [
+        "<|im_start|>user\n",
+        "<|im_end|>"
+      ],
+      "scalar_only": true
+    }
   },
   "nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16": {
     "bytes": 17077366,
-    "license": "other",
+    "license": "OpenMDW-1.1",
     "revision": "fb0ee0bc6b3f70342afd8d84cb80dbadbaa8a1fe",
-    "sha256": "d0432ad8b1c2984a2e2dca82e1933e3fd5628df6e95c51fba4c3ee9950dce299"
+    "sha256": "d0432ad8b1c2984a2e2dca82e1933e3fd5628df6e95c51fba4c3ee9950dce299",
+    "vision": "nemotron_omni",
+    "vision_models": [
+      "nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16",
+      "nvidia/nemotron-3.5-super-vl-120b-a12b"
+    ],
+    "user_template": {
+      "style": "delimited",
+      "fixed_tokens": 12,
+      "sha256": "1369e90b19976f99ce2070eb21ade8fcb4af640f008e14e82af5c5e89a9cc816",
+      "models": [
+        "nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16"
+      ],
+      "delimiters": [
+        "<|im_start|>user\n",
+        "<|im_end|>"
+      ]
+    }
+  },
+  "nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-NVFP4": {
+    "bytes": 17077366,
+    "license": "OpenMDW-1.1",
+    "revision": "ae1368329b1fc76b71534c5d04b87b35d9cc6e15",
+    "sha256": "d0432ad8b1c2984a2e2dca82e1933e3fd5628df6e95c51fba4c3ee9950dce299",
+    "vision": "nemotron_omni",
+    "vision_models": [
+      "nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-NVFP4"
+    ],
+    "user_template": {
+      "style": "delimited",
+      "fixed_tokens": 12,
+      "sha256": "1369e90b19976f99ce2070eb21ade8fcb4af640f008e14e82af5c5e89a9cc816",
+      "models": [
+        "nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-NVFP4"
+      ],
+      "delimiters": [
+        "<|im_start|>user\n",
+        "<|im_end|>"
+      ]
+    }
   },
   "nvidia/NVIDIA-Nemotron-3.5-Transcribe-30B-A4B": {
     "revision": "c889ab03f31f12d73b74227bc56f3d3b22ac1fa6",
@@ -1962,12 +4042,102 @@
     "bytes": 17078144,
     "license": "OpenMDW-1.1"
   },
+  "nvidia/NVIDIA-Nemotron-Labs-Dory1.0-4B-BF16": {
+    "bytes": 17077484,
+    "license": "OpenMDW-1.1",
+    "revision": "ee517dd388a9b348890ae1e00dacc5eb4d0c750d",
+    "sha256": "623c34567aebb18582765289fbe23d901c62704d6518d71866e0e58db892b5b7",
+    "user_template": {
+      "style": "delimited",
+      "fixed_tokens": 12,
+      "sha256": "a0d00f1c12035773c95fe370ef27da2f29da3f8210be3cea5e9d19dcdd56a302",
+      "models": [
+        "nvidia/NVIDIA-Nemotron-Labs-Dory1.0-4B-BF16"
+      ],
+      "delimiters": [
+        "<|im_start|>user\n",
+        "<|im_end|>"
+      ],
+      "scalar_only": true
+    }
+  },
+  "nvidia/NVIDIA-Nemotron-Nano-12B-v2-VL-BF16": {
+    "bytes": 17079976,
+    "license": "nvidia-open-model-license",
+    "revision": "ca9543b126e8bf3176916d3d305ccc415f89fd4d",
+    "sha256": "db8e35444fca3a2b98e2c8e927a8f1d8b1ba9d4b349e13ce5aafdb11b6404205",
+    "vision": "nemotron_nano_vl_v2",
+    "vision_models": [
+      "nvidia/NVIDIA-Nemotron-Nano-12B-v2-VL-BF16"
+    ]
+  },
+  "nvidia/NVIDIA-Nemotron-Nano-9B-v2": {
+    "bytes": 17078330,
+    "license": "nvidia-open-model-license",
+    "revision": "6533e8de2c68e4536bf7c411d7a3ce5734111476",
+    "sha256": "3277c00fe5fb3963b3cb7c07b7f183722d2af4d775a4aea7cfb3684d7cccbc2f",
+    "user_template": {
+      "style": "delimited",
+      "fixed_tokens": 3,
+      "sha256": "b7a3a520a4bc1beae6a25d615f9215580df8eea926f488256c2bef74039433c0",
+      "models": [
+        "nvidia/NVIDIA-Nemotron-Nano-9B-v2"
+      ],
+      "delimiters": [
+        "<SPECIAL_11>User\n",
+        "\n<SPECIAL_11>Assistant\n<think>\n"
+      ],
+      "trim": true,
+      "embedded_template": true,
+      "tokenizer_config_sha256": "a3e4d48a0f8b4ce6fd746464199299cbdefe6ee202e34048940da2d9838a9aa6",
+      "scalar_only": true
+    }
+  },
+  "nvidia/NVIDIA-Nemotron-Parse-2.0": {
+    "bytes": 7580523,
+    "license": "OpenMDW-1.1",
+    "revision": "4e021c03edc92e715d5d788921a927d0cbb4b4d1",
+    "sha256": "0eb85625af305756051f5a470977eed1c510f799d5cf40e16849ee8cb6a7bfd4",
+    "vision": "nemotron_parse2",
+    "vision_models": [
+      "nvidia/NVIDIA-Nemotron-Parse-2.0"
+    ]
+  },
+  "nvidia/Nemotron-3-Embed-1B-BF16": {
+    "bytes": 17077678,
+    "license": "OpenMDW-1.1",
+    "revision": "0cdc5d16d358570653f9cbc2cff1f15cdf47cbdb",
+    "sha256": "797410dfb649a5b9ba92bc4fef7dbf4022d00e73de6867c4ac199a8846439421"
+  },
+  "nvidia/Nemotron-3-Embed-8B-BF16": {
+    "bytes": 17077678,
+    "license": "OpenMDW-1.1",
+    "revision": "70cddd3786bb2d033367b1d67646ea9fdc2aa5b9",
+    "sha256": "797410dfb649a5b9ba92bc4fef7dbf4022d00e73de6867c4ac199a8846439421"
+  },
   "nvidia/Nemotron-3-Nano-Omni-30B-A3B-Reasoning-BF16": {
-    "asset_only": true,
     "bytes": 17077367,
-    "license": "other",
+    "license": "nvidia-open-model-agreement",
     "revision": "e5e9932441de940c9a62185c870ea5bcd4cd24e2",
-    "sha256": "e5e7dc84d72e8f248321611c3d6dce23407b135f55f8caf5b26119798d12f85f"
+    "sha256": "e5e7dc84d72e8f248321611c3d6dce23407b135f55f8caf5b26119798d12f85f",
+    "vision": "nemotron_omni",
+    "vision_models": [
+      "nvidia/Nemotron-3-Nano-Omni-30B-A3B-Reasoning-BF16",
+      "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning"
+    ],
+    "user_template": {
+      "style": "delimited",
+      "fixed_tokens": 12,
+      "sha256": "41428e0c65e312c359df2495ef5284769a9520b15a693deda4c34a1538208faa",
+      "models": [
+        "nvidia/Nemotron-3-Nano-Omni-30B-A3B-Reasoning-BF16"
+      ],
+      "delimiters": [
+        "<|im_start|>user\n",
+        "<|im_end|>"
+      ],
+      "trim": true
+    }
   },
   "nvidia/Nemotron-3.5-Content-Safety": {
     "asset_only": true,
@@ -1984,6 +4154,260 @@
       ]
     }
   },
+  "nvidia/Nemotron-3.5-Embed-1B-BF16": {
+    "bytes": 21525042,
+    "license": "OpenMDW-1.1",
+    "revision": "ab4d88adee8bd90a9435da5cc3c44088d9e9faa1",
+    "sha256": "b78fc125e4896d169ab6683914ba1e9515eed36a65faffa2421d4cdb3061de02",
+    "vision": "nemotron_retrieval",
+    "vision_models": [
+      "nvidia/Nemotron-3.5-Embed-1B-BF16"
+    ]
+  },
+  "nvidia/Nemotron-3.5-Embed-8B-BF16": {
+    "bytes": 21525042,
+    "license": "OpenMDW-1.1",
+    "revision": "a9e9f4e2bcfbebc07bfc37f415e90ec88e3ed894",
+    "sha256": "b78fc125e4896d169ab6683914ba1e9515eed36a65faffa2421d4cdb3061de02",
+    "vision": "nemotron_retrieval",
+    "vision_models": [
+      "nvidia/Nemotron-3.5-Embed-8B-BF16"
+    ]
+  },
+  "nvidia/Nemotron-3.5-Parse": {
+    "bytes": 7627412,
+    "license": "OpenMDW-1.1",
+    "revision": "c06ae3d0360b0c7ad02dd2c8ca678eb8d379f423",
+    "sha256": "34f566e728995769d971fc2707596bfb92c83298d357bc6ec29a7a1d3d12a74a",
+    "vision": "nemotron_parse35",
+    "vision_models": [
+      "nvidia/Nemotron-3.5-Parse"
+    ]
+  },
+  "nvidia/Nemotron-3.5-Rerank-1B-BF16": {
+    "bytes": 17077723,
+    "license": "OpenMDW-1.1",
+    "revision": "d92998e5f2759b9668c592dc1a7bd41fc8448ef6",
+    "sha256": "541bd0794d6befaeb1c68899c51ee47ff082898ab3cd9f45b6a7edafb2d3757e",
+    "vision": "nemotron_retrieval",
+    "vision_models": [
+      "nvidia/Nemotron-3.5-Rerank-1B-BF16"
+    ]
+  },
+  "nvidia/Nemotron-3.5-Rerank-8B-BF16": {
+    "bytes": 17077723,
+    "license": "OpenMDW-1.1",
+    "revision": "a83e1ff1cc02745110586d723807b0ee0e09c422",
+    "sha256": "541bd0794d6befaeb1c68899c51ee47ff082898ab3cd9f45b6a7edafb2d3757e",
+    "vision": "nemotron_retrieval",
+    "vision_models": [
+      "nvidia/Nemotron-3.5-Rerank-8B-BF16"
+    ]
+  },
+  "nvidia/Nemotron-Cascade-2-30B-A3B": {
+    "bytes": 17078327,
+    "license": "nvidia-open-model-license",
+    "revision": "6327cdbcf907e1c7cec9cb29fb6e6cebdf8feaf7",
+    "sha256": "c3da26d4c6d3fc493a54b4971bdc64df2a8e32687be888a24155c83843a92867",
+    "user_template": {
+      "style": "delimited",
+      "fixed_tokens": 29,
+      "sha256": "174391c306dcfb075b593e0d17e7410c48b92360543f70664a116c505984f129",
+      "models": [
+        "nvidia/Nemotron-Cascade-2-30B-A3B"
+      ],
+      "delimiters": [
+        "<|im_start|>user\n",
+        "<|im_end|>"
+      ],
+      "scalar_only": true
+    }
+  },
+  "nvidia/Nemotron-Content-Safety-Reasoning-4B": {
+    "bytes": 33384568,
+    "license": "nvidia-open-model-license",
+    "revision": "29da6ec41d9c710d937afcd41f65e241ab822792",
+    "sha256": "4667f2089529e8e7657cfb6d1c19910ae71ff5f28aa7ab2ff2763330affad795",
+    "user_template": {
+      "style": "delimited",
+      "fixed_tokens": 5,
+      "sha256": "7de1c58e208eda46e9c7f86397df37ec49883aeece39fb961e0a6b24088dd3c4",
+      "models": [
+        "nvidia/Nemotron-Content-Safety-Reasoning-4B"
+      ],
+      "delimiters": [
+        "<start_of_turn>user\n",
+        "<end_of_turn>"
+      ],
+      "trim": true,
+      "tokenizer_config_sha256": "79005bc07969253bf996e09ccd4d6e3792d4e630f6f50026b196d23682283467"
+    }
+  },
+  "nvidia/Nemotron-H-56B-Base-8K": {
+    "bytes": 17078330,
+    "license": "nvidia-internal-scientific-research-and-development-model-license",
+    "revision": "1fb09491e3aa62f5d9204fb63668ec600433c434",
+    "sha256": "3277c00fe5fb3963b3cb7c07b7f183722d2af4d775a4aea7cfb3684d7cccbc2f"
+  },
+  "nvidia/Nemotron-H-8B-Base-8K": {
+    "bytes": 17078330,
+    "license": "nvidia-internal-scientific-research-and-development-model-license",
+    "revision": "94ea861e008c2dfced3e8e1302094024077aa04e",
+    "sha256": "3277c00fe5fb3963b3cb7c07b7f183722d2af4d775a4aea7cfb3684d7cccbc2f"
+  },
+  "nvidia/Nemotron-Labs-Agent-Context-Aware-Rerank-4B": {
+    "bytes": 11422654,
+    "license": "cc-by-nc-4.0",
+    "revision": "53450dd7659b9b14e55096816fe09b5f49539510",
+    "sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4"
+  },
+  "nvidia/Nemotron-Labs-Diffusion-3B": {
+    "bytes": 17077484,
+    "license": "nvidia-nemotron-open-model-license",
+    "revision": "0d51902da1f8869f83413ce642fab402fa5641e0",
+    "sha256": "623c34567aebb18582765289fbe23d901c62704d6518d71866e0e58db892b5b7",
+    "user_template": {
+      "style": "delimited",
+      "fixed_tokens": 12,
+      "sha256": "24901e3846b530e3ed20436b26ea1cd7b3768ab2b2645e31c47df1413ab289dc",
+      "models": [
+        "nvidia/Nemotron-Labs-Diffusion-3B"
+      ],
+      "delimiters": [
+        "<|im_start|>user\n",
+        "<|im_end|>"
+      ],
+      "scalar_only": true
+    }
+  },
+  "nvidia/Nemotron-Labs-Diffusion-8B": {
+    "bytes": 17077484,
+    "license": "nvidia-nemotron-open-model-license",
+    "revision": "16c67f0560b912e93e0cabb6e0c4f5c3086d95fc",
+    "sha256": "623c34567aebb18582765289fbe23d901c62704d6518d71866e0e58db892b5b7",
+    "user_template": {
+      "style": "delimited",
+      "fixed_tokens": 12,
+      "sha256": "24901e3846b530e3ed20436b26ea1cd7b3768ab2b2645e31c47df1413ab289dc",
+      "models": [
+        "nvidia/Nemotron-Labs-Diffusion-8B"
+      ],
+      "delimiters": [
+        "<|im_start|>user\n",
+        "<|im_end|>"
+      ],
+      "scalar_only": true
+    }
+  },
+  "nvidia/Nemotron-Labs-Sigma-3B": {
+    "bytes": 17078330,
+    "license": "nvidia-nemotron-open-model-license",
+    "revision": "a1ce62ecb9fcc25e5cfba7eff81e3e6ee5173ebd",
+    "sha256": "3277c00fe5fb3963b3cb7c07b7f183722d2af4d775a4aea7cfb3684d7cccbc2f"
+  },
+  "nvidia/Nemotron-Labs-Sigma-3B-instruct": {
+    "bytes": 17077485,
+    "license": "nvidia-nemotron-open-model-license",
+    "revision": "82ec3a7ae90ae4b9d50311ae9cc055202b7d0f30",
+    "sha256": "c6021eb6847e682f89aa52d5eb6e8c7d902a23acfc8137e25211cf84828f1592"
+  },
+  "nvidia/Nemotron-Labs-Sigma-8B": {
+    "bytes": 17078330,
+    "license": "nvidia-nemotron-open-model-license",
+    "revision": "1ce07d33fb6af06b6d2bf8a60decd360f114caa8",
+    "sha256": "3277c00fe5fb3963b3cb7c07b7f183722d2af4d775a4aea7cfb3684d7cccbc2f"
+  },
+  "nvidia/Nemotron-Labs-Sigma-8B-instruct": {
+    "bytes": 17077485,
+    "license": "nvidia-nemotron-open-model-license",
+    "revision": "cd032e1bb5e3890d285b0e30ea189ebd1f889f12",
+    "sha256": "c6021eb6847e682f89aa52d5eb6e8c7d902a23acfc8137e25211cf84828f1592"
+  },
+  "nvidia/Nemotron-Mini-4B-Instruct": {
+    "bytes": 18143149,
+    "license": "nvidia-open-model-license",
+    "revision": "791833e92ebddb0bc2c1007f6d2b6764f886a2ae",
+    "sha256": "83d0648daa0467fb02ddef7ff25460321dab2fbb20c280ae0bc1ea8052f7df90",
+    "user_template": {
+      "style": "delimited",
+      "fixed_tokens": 6,
+      "sha256": "2304588c46939e3db49efe4bee8a85970e0b8d2c182aed45b266169642a5b12c",
+      "models": [
+        "nvidia/Nemotron-Mini-4B-Instruct"
+      ],
+      "delimiters": [
+        "<extra_id_1>User\n",
+        "\n<extra_id_1>"
+      ],
+      "trim": true,
+      "scalar_only": true,
+      "tokenizer_config_sha256": "3d2a24359f4bf7a9db4767c383fdf8eedd30048ff6d011a6a871bc6f458c4dd6",
+      "embedded_template": true
+    }
+  },
+  "nvidia/Nemotron-Orchestrator-8B": {
+    "bytes": 11422654,
+    "license": "NVIDIA License",
+    "revision": "26df4b9aad5abdc5b7871ee4c71063ce888feb26",
+    "sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4",
+    "user_template": {
+      "style": "delimited",
+      "fixed_tokens": 4,
+      "sha256": "a55ee1b1660128b7098723e0abcd92caa0788061051c62d51cbe87d9cf1974d8",
+      "models": [
+        "nvidia/Nemotron-Orchestrator-8B"
+      ],
+      "delimiters": [
+        "<|im_start|>user\n",
+        "<|im_end|>"
+      ],
+      "scalar_only": true,
+      "tokenizer_config_sha256": "3c0884a30471f4f542dc89630f62a380bb70a341fafda826136a7be921fec7ea",
+      "embedded_template": true
+    }
+  },
+  "nvidia/audio-flamingo-3-hf": {
+    "bytes": 11423182,
+    "license": "NVIDIA-OneWay-Noncommercial",
+    "revision": "7d4bae64ee29878af6504ae6f6bb3e40492838ad",
+    "sha256": "1f14d54ac619b8d778bec7ddcc5d247a2148ffd16d1ee43a07d2d350bb4bec72",
+    "user_template": {
+      "style": "delimited",
+      "fixed_tokens": 15,
+      "sha256": "e0decdf286563b84cd266c60effd4cfb4256a0d4e128487a382602ddef1ff269",
+      "models": [
+        "nvidia/audio-flamingo-3-hf"
+      ],
+      "delimiters": [
+        "<|im_start|>user\n",
+        "<|im_end|>"
+      ]
+    }
+  },
+  "nvidia/audio-flamingo-next-hf": {
+    "bytes": 11423197,
+    "license": "NVIDIA-OneWay-Noncommercial",
+    "revision": "5634886e2615c2f587dcf8b93c6edfe9907930ca",
+    "sha256": "a64cc913679c6eaf01ba137504e15a55d174d590944fe06f7b3899b2ae82de31",
+    "user_template": {
+      "style": "delimited",
+      "fixed_tokens": 101,
+      "sha256": "d0e7b20b73225c81822ae4e1f8788d978ce98fe4bbc3f9cec04e11479bc72172",
+      "models": [
+        "nvidia/audio-flamingo-next-hf"
+      ],
+      "delimiters": [
+        "<|im_start|>user\n",
+        "<|im_end|>"
+      ]
+    }
+  },
+  "nvidia/canary-1b-v2": {
+    "bytes": 2189980,
+    "license": "cc-by-4.0",
+    "revision": "d455706339a6b32e1aa40f82c713a482a0c938e2",
+    "sha256": "286dd42a7b27e15332195df556c2df6d383bb4c4869774b055e1666a72e6bc64"
+  },
   "nvidia/canary-qwen-2.5b": {
     "bytes": 11422654,
     "license": "apache-2.0",
@@ -1992,12 +4416,37 @@
     "format": "canary_salm",
     "url": "https://huggingface.co/Qwen/Qwen3-1.7B/resolve/70d244cc86ccca08cf5af4e1e306ecf908b1ad5e/tokenizer.json"
   },
+  "nvidia/llama-embed-nemotron-8b": {
+    "bytes": 17209920,
+    "license": "customized-nscl-v1",
+    "revision": "b565a1ea0ffa50fb489d6954a9e74b0a7d463326",
+    "sha256": "6b9e4e7fb171f92fd137b777cc2714bf87d11576700a1dcd7a399e7bbe39537b",
+    "embedding_special_tokens": 1
+  },
   "nvidia/llama-nemotron-embed-1b-v2": {
     "bytes": 9085657,
     "license": "nvidia-open-model-license",
     "revision": "113abe4acafa848e77ead9c0623205e511932348",
     "sha256": "79e3e522635f3171300913bb421464a87de6222182a0570b9b2ccba2a964b2b4",
     "embedding_special_tokens": 1
+  },
+  "nvidia/llama-nemotron-rerank-1b-v2": {
+    "bytes": 9085657,
+    "license": "OpenMDW-1.1",
+    "revision": "828765652b05bd439c9789d2a6d093db1caa1443",
+    "sha256": "79e3e522635f3171300913bb421464a87de6222182a0570b9b2ccba2a964b2b4"
+  },
+  "nvidia/nemotron-3.5-asr-streaming-0.6b": {
+    "bytes": 752051,
+    "license": "OpenMDW-1.1",
+    "revision": "ea30d66debe3740a08b573244286791d423d6b3e",
+    "sha256": "3f3d481deb073b64c2082e8c7860d487a3a62774bf4e9e4faac83007e181f246"
+  },
+  "nvidia/nemotron-speech-streaming-en-0.6b": {
+    "bytes": 400216,
+    "license": "nvidia-open-model-license",
+    "revision": "ebe59e5a817142986528bbbee5dba8db7b38ed50",
+    "sha256": "60dc0361763fa3cd62df60f34fca3e61134676a939967853931db5f3869b2db2"
   },
   "nvidia/parakeet-tdt-0.6b-v2": {
     "revision": "c00e38779b028d48624b08ab3d9909952db43901",
@@ -2037,13 +4486,58 @@
     "revision": "7fb38b9e63b56bf2bf9558a961bccca65fc2d2b6",
     "sha256": "3e065a558a034185fe299917b398685c1facd0169a9eea1e629eb30c171fed81",
     "user_template": {
-      "style": "chat_ml",
+      "style": "delimited",
       "fixed_tokens": 7,
       "sha256": "f921403fdf57b3c8ee5bfef4c8ede0260a80c89e1e4f51b2bf13f5fbdf707a55",
       "models": [
         "openbmb/MiniCPM5-15B-A2.5B"
       ],
-      "tokenizer_config_sha256": "daab558a87488612988d1700dc29b9989cc05b061e67d580cebb48cd81839112"
+      "tokenizer_config_sha256": "daab558a87488612988d1700dc29b9989cc05b061e67d580cebb48cd81839112",
+      "delimiters": [
+        "<|im_start|>user\n",
+        "<|im_end|>"
+      ],
+      "scalar_only": true
+    }
+  },
+  "openbmb/MiniCPM5-1B": {
+    "bytes": 9894271,
+    "license": "apache-2.0",
+    "revision": "ac83f813ba7da263c51a9f3ec37c2072597e54af",
+    "sha256": "3e065a558a034185fe299917b398685c1facd0169a9eea1e629eb30c171fed81",
+    "user_template": {
+      "delimiters": [
+        "<|im_start|>user\n",
+        "<|im_end|>"
+      ],
+      "fixed_tokens": 5,
+      "models": [
+        "openbmb/MiniCPM5-1B"
+      ],
+      "scalar_only": true,
+      "sha256": "7451a05cf1e28a79d97d7c0bc951028c0b1915119bf9046acd06a0e3d931f47c",
+      "style": "delimited",
+      "tokenizer_config_sha256": "094efb3cf1ff412284cc5945fc99dff58673a912760d04483a04aa1c716f66fd"
+    }
+  },
+  "openbmb/MiniCPM5-2B": {
+    "bytes": 9894271,
+    "license": "apache-2.0",
+    "revision": "42433e90dad95123ab87729fd7011e7110629556",
+    "sha256": "3e065a558a034185fe299917b398685c1facd0169a9eea1e629eb30c171fed81",
+    "user_template": {
+      "delimiters": [
+        "<|im_start|>user\n",
+        "<|im_end|>"
+      ],
+      "fixed_tokens": 5,
+      "models": [
+        "openbmb/MiniCPM5-2B"
+      ],
+      "scalar_only": true,
+      "sha256": "bc1f78ef8a86b6bdf64a056cf89dd0ac506db4f198ab363d85168e2500ab44dd",
+      "style": "delimited",
+      "tokenizer_config_sha256": "e9b1064649e771d7a8e15637c68b2d2749724877ba3648bd74a4ece31c26303b"
     }
   },
   "perplexity-ai/pplx-embed-v1-0.6b": {
@@ -2064,11 +4558,90 @@
     "bytes": 5971238,
     "license": "Apache-2.0"
   },
+  "ricursiveAI/Ripple-65B-Preview": {
+    "revision": "d58dbcf43344e27494a40cec6727e180450f4a6b",
+    "sha256": "73fd5254624f39a88e3faac6a8e11300fc3c735ed37880d4f4f08db898eaecca",
+    "bytes": 7137177,
+    "license": "apache-2.0",
+    "user_template": {
+      "style": "delimited",
+      "fixed_tokens": 4,
+      "sha256": "877c2dbf365243dda14738ca250b31398059b35ffd91d4ed0ec68be45ca6ebd3",
+      "models": [
+        "ricursiveAI/Ripple-65B-Preview"
+      ],
+      "delimiters": [
+        "<|im_start|>user\n",
+        "<|im_end|>"
+      ],
+      "scalar_only": true
+    }
+  },
   "salesforce-sovereign-intelligence/SOV-Transcribe-1": {
     "revision": "505d8fae243924c0d8acdc622f7f0abab344eba3",
     "sha256": "cc8d3a0ce36466ccc1278bf987df5f71db1719b9ca6b4118264f45cb627bfe0f",
     "bytes": 32169626,
     "license": "apache-2.0"
+  },
+  "sarvamai/sarvam-105b": {
+    "bytes": 33627251,
+    "license": "apache-2.0",
+    "revision": "abe264bdb8fb2244daadaa59ebc2020b3c139e89",
+    "sha256": "a574ceaaff7c7a8f091179c53fd17ae33567089c099d4ff37d4cb3bc1a87e80e",
+    "user_template": {
+      "delimiters": [
+        "<|user|>\n",
+        "<|end_of_turn|>"
+      ],
+      "fixed_tokens": 7,
+      "models": [
+        "sarvamai/sarvam-105b"
+      ],
+      "scalar_only": true,
+      "sha256": "07a8ca6f96384a6878c9aa6d4e0616ae57f5937fa8d0ff014855704fa26a0ef4",
+      "style": "delimited",
+      "tokenizer_config_sha256": "3cdb41a3bcbc8a7e14dbcf8987ccad0cbfe8f82091f2a2c82020f1d0e219cdd5"
+    }
+  },
+  "sarvamai/sarvam-105b-1711-bf16": {
+    "bytes": 33627251,
+    "license": "apache-2.0",
+    "revision": "a57c9d7a039433d097809c065ab6e71890950fd5",
+    "sha256": "a574ceaaff7c7a8f091179c53fd17ae33567089c099d4ff37d4cb3bc1a87e80e",
+    "user_template": {
+      "delimiters": [
+        "<|user|>\n",
+        "<|end_of_turn|>"
+      ],
+      "fixed_tokens": 7,
+      "models": [
+        "sarvamai/sarvam-105b-1711-bf16"
+      ],
+      "scalar_only": true,
+      "sha256": "dd3c5f228b97c3752ed50764827b82a6e9b7dd420c45d11dc9471666aac9e12b",
+      "style": "delimited",
+      "tokenizer_config_sha256": "ba072cb82214a59e295a2289137dcf46e502d00da8e95bc3ba8b3b6d118eaad2"
+    }
+  },
+  "sarvamai/sarvam-30b": {
+    "bytes": 33627251,
+    "license": "apache-2.0",
+    "revision": "2784c524a2f2a08f597adc5530d13ec66079e347",
+    "sha256": "a574ceaaff7c7a8f091179c53fd17ae33567089c099d4ff37d4cb3bc1a87e80e",
+    "user_template": {
+      "delimiters": [
+        "<|user|>\n",
+        "<|end_of_turn|>"
+      ],
+      "fixed_tokens": 7,
+      "models": [
+        "sarvamai/sarvam-30b"
+      ],
+      "scalar_only": true,
+      "sha256": "07a8ca6f96384a6878c9aa6d4e0616ae57f5937fa8d0ff014855704fa26a0ef4",
+      "style": "delimited",
+      "tokenizer_config_sha256": "3cdb41a3bcbc8a7e14dbcf8987ccad0cbfe8f82091f2a2c82020f1d0e219cdd5"
+    }
   },
   "sentence-transformers/all-MiniLM-L12-v2": {
     "bytes": 466247,
@@ -2105,6 +4678,27 @@
     "sha256": "5fd1c882abbd30517dced455a2c9768945ec726b96727927e4959348d9de550b",
     "embedding_special_tokens": 2
   },
+  "sentence-transformers/paraphrase-mpnet-base-v2": {
+    "bytes": 466166,
+    "license": "apache-2.0",
+    "revision": "6cc9279c672dc57f94445ef259b28a1b736fec8f",
+    "sha256": "54205cec2fea7fb84b2bf16d0c99b8e3714ae7ce3961f3412945e8541073f1da",
+    "embedding_special_tokens": 2
+  },
+  "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2": {
+    "bytes": 9081518,
+    "license": "apache-2.0",
+    "revision": "e8f8c211226b894fcb81acc59f3b34ba3efd5f42",
+    "sha256": "2c3387be76557bd40970cec13153b3bbf80407865484b209e655e5e4729076b8",
+    "embedding_special_tokens": 2
+  },
+  "sentence-transformers/paraphrase-multilingual-mpnet-base-v2": {
+    "bytes": 9081518,
+    "license": "apache-2.0",
+    "revision": "4328cf26390c98c5e3c738b4460a05b95f4911f5",
+    "sha256": "2c3387be76557bd40970cec13153b3bbf80407865484b209e655e5e4729076b8",
+    "embedding_special_tokens": 2
+  },
   "skt/A.X-4.0": {
     "bytes": 8495153,
     "license": "qwen",
@@ -2116,7 +4710,27 @@
       "sha256": "15f2d4a602c42c90a1f03e13fe353510d745422a5c61b9abdefe47d5b77b5113",
       "models": [
         "skt/A.X-4.0"
-      ]
+      ],
+      "scalar_only": true,
+      "tokenizer_config_sha256": "93a3912b1e3ad86899f945f2f5e0712ca5ccd3951e4b9133e97de10f6f9bbdf9",
+      "embedded_template": true
+    }
+  },
+  "skt/A.X-4.0-Light": {
+    "bytes": 8495125,
+    "license": "apache-2.0",
+    "revision": "ba21c20ea1b31ded1ec3e2fb432335077dc4be98",
+    "sha256": "e3973eceeed921e72d54fbbf597e1bea0a219112a0809ad8eaf62a1754f8ea44",
+    "user_template": {
+      "style": "ax4",
+      "fixed_tokens": 0,
+      "sha256": "15f2d4a602c42c90a1f03e13fe353510d745422a5c61b9abdefe47d5b77b5113",
+      "models": [
+        "skt/A.X-4.0-Light"
+      ],
+      "scalar_only": true,
+      "tokenizer_config_sha256": "f59e95cdcf892365badff2dbadac306b97a280bea24e39f4a06be97e3e308104",
+      "embedded_template": true
     }
   },
   "skt/A.X-K1": {
@@ -2130,7 +4744,8 @@
       "sha256": "fce37d0efda9d10928c84f64cb37f3c6e693638c3561967333af06560cb9e78f",
       "models": [
         "skt/A.X-K1"
-      ]
+      ],
+      "scalar_only": true
     }
   },
   "skt/A.X-K2": {
@@ -2153,26 +4768,98 @@
     "bytes": 9976972,
     "license": "see upstream LICENSE.txt",
     "user_template": {
-      "style": "chat_ml",
+      "style": "delimited",
       "fixed_tokens": 7,
       "sha256": "9d459a466e9648721ef6dda4cd168d921c2b6b4e7c0a82e032d261ea9854ef2e",
       "models": [
         "stepfun-ai/Step-5-Preview"
       ],
-      "tokenizer_config_sha256": "78202af487f4d4360e8d15cb0506d60718f8599770599c6f28f7f1fa045a591f"
+      "tokenizer_config_sha256": "78202af487f4d4360e8d15cb0506d60718f8599770599c6f28f7f1fa045a591f",
+      "delimiters": [
+        "<|im_start|>user\n",
+        "<|im_end|>"
+      ]
+    }
+  },
+  "swiss-ai/Apertus-70B-Instruct-2509": {
+    "bytes": 17078480,
+    "license": "apache-2.0",
+    "revision": "0f2767662a013c0fb631079cea883155252bc3b6",
+    "sha256": "bb201fb226cde11f66c3cf51c5344fb37b1611f00c21e75c324546d854eff2e1",
+    "user_template": {
+      "style": "delimited",
+      "fixed_tokens": 59,
+      "sha256": "56f72c27fa2e565312a830b7315a455c79fb452fdbe7a5b7595d8a094f282b07",
+      "tokenizer_config_sha256": "b89e07508603d6e1f2c8642f366c2469063c3eddae0585f1e67934ee98498ab1",
+      "models": [
+        "swiss-ai/Apertus-70B-Instruct-2509"
+      ],
+      "delimiters": [
+        "<|user_start|>",
+        "<|user_end|>"
+      ],
+      "scalar_only": true
+    }
+  },
+  "swiss-ai/Apertus-8B-Instruct-2509": {
+    "bytes": 17078480,
+    "license": "apache-2.0",
+    "revision": "b946d40447b2b597999b9c86d44bee0b452c919f",
+    "sha256": "bb201fb226cde11f66c3cf51c5344fb37b1611f00c21e75c324546d854eff2e1",
+    "user_template": {
+      "style": "delimited",
+      "fixed_tokens": 59,
+      "sha256": "56f72c27fa2e565312a830b7315a455c79fb452fdbe7a5b7595d8a094f282b07",
+      "tokenizer_config_sha256": "b89e07508603d6e1f2c8642f366c2469063c3eddae0585f1e67934ee98498ab1",
+      "models": [
+        "swiss-ai/Apertus-8B-Instruct-2509"
+      ],
+      "delimiters": [
+        "<|user_start|>",
+        "<|user_end|>"
+      ],
+      "scalar_only": true
     }
   },
   "tencent/Hy4": {
     "revision": "d5189e504c89ca3bcf58a2d1b58e5a9f2ecdbe3d",
     "sha256": "2e3f3d22065c2be5765ce99ab2410411ae338b32ce809ea20dcdb61d00198e83",
     "bytes": 9359191,
-    "license": "tencent-hy-license"
+    "license": "tencent-hy-license",
+    "user_template": {
+      "style": "delimited",
+      "fixed_tokens": 17,
+      "sha256": "11b12531403da5726b7e1f6003f479043b05999e6746d39af949cbcdfd715c35",
+      "models": [
+        "tencent/Hy4"
+      ],
+      "tokenizer_config_sha256": "7efd9a50a889d164d34f5bb34bd257822feb11117e40fe4c292b24719648d7ad",
+      "delimiters": [
+        "<\uff5chy_start:opensource\uff5c>user<\uff5chy_middle:opensource\uff5c>",
+        "<\uff5chy_end:opensource\uff5c>"
+      ],
+      "scalar_only": true
+    }
   },
   "tencent/Hy4-flash": {
     "revision": "1e3e4005da28b6ef7f53c1298b09c8e00bfc659e",
     "sha256": "2e3f3d22065c2be5765ce99ab2410411ae338b32ce809ea20dcdb61d00198e83",
     "bytes": 9359191,
-    "license": "tencent-hy-license"
+    "license": "tencent-hy-license",
+    "user_template": {
+      "style": "delimited",
+      "fixed_tokens": 17,
+      "sha256": "11b12531403da5726b7e1f6003f479043b05999e6746d39af949cbcdfd715c35",
+      "models": [
+        "tencent/Hy4-flash"
+      ],
+      "tokenizer_config_sha256": "99454b593e1f893db010ab3d8968d32ff886e3711051e3e52243f0f6fc3b92dc",
+      "delimiters": [
+        "<\uff5chy_start:opensource\uff5c>user<\uff5chy_middle:opensource\uff5c>",
+        "<\uff5chy_end:opensource\uff5c>"
+      ],
+      "scalar_only": true
+    }
   },
   "thenlper/gte-base": {
     "bytes": 711661,
@@ -2185,6 +4872,13 @@
     "bytes": 711661,
     "license": "mit",
     "revision": "4bef63f39fcc5e2d6b0aae83089f307af4970164",
+    "sha256": "da0e79933b9ed51798a3ae27893d3c5fa4a201126cef75586296df9b4d2c62a0",
+    "embedding_special_tokens": 2
+  },
+  "thenlper/gte-small": {
+    "bytes": 711661,
+    "license": "mit",
+    "revision": "17e1f347d17fe144873b1201da91788898c639cd",
     "sha256": "da0e79933b9ed51798a3ae27893d3c5fa4a201126cef75586296df9b4d2c62a0",
     "embedding_special_tokens": 2
   },
@@ -2223,23 +4917,140 @@
     "license": "apache-2.0",
     "ordinary_vocab_size": 199998
   },
+  "tokyotech-llm/Qwen3-Swallow-30B-A3B-RL-v0.2": {
+    "bytes": 11422654,
+    "license": "apache-2.0",
+    "revision": "138e4c42d01239db7533cd3823bcbf4368b4b8db",
+    "sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4",
+    "user_template": {
+      "delimiters": [
+        "<|im_start|>user\n",
+        "<|im_end|>"
+      ],
+      "fixed_tokens": 4,
+      "models": [
+        "tokyotech-llm/Qwen3-Swallow-30B-A3B-RL-v0.2"
+      ],
+      "scalar_only": true,
+      "sha256": "a55ee1b1660128b7098723e0abcd92caa0788061051c62d51cbe87d9cf1974d8",
+      "style": "delimited",
+      "tokenizer_config_sha256": "443bfa629eb16387a12edbf92a76f6a6f10b2af3b53d87ba1550adfcf45f7fa0"
+    }
+  },
+  "tokyotech-llm/Qwen3-Swallow-32B-RL-v0.2": {
+    "bytes": 11422654,
+    "license": "apache-2.0",
+    "revision": "23d2fa7d64e60fe693382883537bae5fc892aa36",
+    "sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4",
+    "user_template": {
+      "delimiters": [
+        "<|im_start|>user\n",
+        "<|im_end|>"
+      ],
+      "fixed_tokens": 4,
+      "models": [
+        "tokyotech-llm/Qwen3-Swallow-32B-RL-v0.2"
+      ],
+      "scalar_only": true,
+      "sha256": "a55ee1b1660128b7098723e0abcd92caa0788061051c62d51cbe87d9cf1974d8",
+      "style": "delimited",
+      "tokenizer_config_sha256": "443bfa629eb16387a12edbf92a76f6a6f10b2af3b53d87ba1550adfcf45f7fa0"
+    }
+  },
+  "tokyotech-llm/Qwen3-Swallow-8B-RL-v0.2": {
+    "bytes": 11422654,
+    "license": "apache-2.0",
+    "revision": "9218f4843b6f93369a0b0999d8f58d61487ea71c",
+    "sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4",
+    "user_template": {
+      "delimiters": [
+        "<|im_start|>user\n",
+        "<|im_end|>"
+      ],
+      "fixed_tokens": 4,
+      "models": [
+        "tokyotech-llm/Qwen3-Swallow-8B-RL-v0.2"
+      ],
+      "scalar_only": true,
+      "sha256": "a55ee1b1660128b7098723e0abcd92caa0788061051c62d51cbe87d9cf1974d8",
+      "style": "delimited",
+      "tokenizer_config_sha256": "cfddde422976c5887d775d3608f4e19274c4e4cc49c67ca9c3e4e7b9ec49fea7"
+    }
+  },
+  "trillionlabs/Tri-21B-Think": {
+    "bytes": 7543751,
+    "license": "apache-2.0",
+    "revision": "301724769f88cd71f0207f44d021178217a77ad6",
+    "sha256": "0275bacbcc48ad5dc64eac2d88f0f2e58c4fcbaa8d7c0ba0e194a056c7e1eab6",
+    "user_template": {
+      "style": "delimited",
+      "fixed_tokens": 27,
+      "sha256": "656bccd5225a38a1e39fed94e6ddcf23b550762ec16dd0410bcb3a8e2dc6c106",
+      "models": [
+        "trillionlabs/Tri-21B-Think"
+      ],
+      "delimiters": [
+        "<|im_start|>user\n",
+        "<|im_end|>"
+      ],
+      "scalar_only": true
+    }
+  },
   "trillionlabs/TxGravity-30B-A5B-Open": {
     "bytes": 19970699,
     "license": "apache-2.0",
     "revision": "e2c7df723a8ff6a9a55bade3f073b03f67d46e2a",
-    "sha256": "da97ac27d0299b89f90cc7222f147f514cd385d14cf7038982a9906e330fd5f8"
+    "sha256": "da97ac27d0299b89f90cc7222f147f514cd385d14cf7038982a9906e330fd5f8",
+    "user_template": {
+      "style": "delimited",
+      "fixed_tokens": 10,
+      "sha256": "e777c34a1741996124f25c385849066e8038e3c11060df98246060fb532ca961",
+      "models": [
+        "trillionlabs/TxGravity-30B-A5B-Open"
+      ],
+      "delimiters": [
+        "<|user|>\n",
+        "<|assistant|>"
+      ]
+    }
   },
   "upstage/Solar-Open-100B": {
     "bytes": 16473485,
     "license": "upstage-solar-license",
     "revision": "1f591439b14055004d1a5d1a975608953a022fea",
-    "sha256": "b7a8c81670e4651cc290fbe0ab397e0357abfa933964b9b6f56f508557c04c19"
+    "sha256": "b7a8c81670e4651cc290fbe0ab397e0357abfa933964b9b6f56f508557c04c19",
+    "user_template": {
+      "style": "delimited",
+      "fixed_tokens": 66,
+      "sha256": "4618a1ec1a3442b9723d661d72bb1776d1bf8ebd7281a3bf3edd8bfd80e5ad4e",
+      "models": [
+        "upstage/Solar-Open-100B"
+      ],
+      "delimiters": [
+        "<|content|>",
+        "<|end|>"
+      ],
+      "scalar_only": true
+    }
   },
   "upstage/Solar-Open2-250B": {
     "bytes": 16473585,
     "license": "upstage-solar-license",
     "revision": "9190fbe63a2ad8e17fc766ccceb36de7c66f004b",
-    "sha256": "c7b7cb72447bbe1f8d856adaf34933acfdedfa89c7fe1d95d0fdabedf9d19a94"
+    "sha256": "c7b7cb72447bbe1f8d856adaf34933acfdedfa89c7fe1d95d0fdabedf9d19a94",
+    "user_template": {
+      "style": "delimited",
+      "fixed_tokens": 7,
+      "sha256": "5da6ffcd2d06aacce4d9f1be10078ff57e0d8ddd589c97cc8f0001e9fbf33f3a",
+      "models": [
+        "upstage/Solar-Open2-250B"
+      ],
+      "delimiters": [
+        "<|im:content|>",
+        "<|im:end|>"
+      ],
+      "scalar_only": true
+    }
   },
   "upstage/solar-mini-4-5-tokenizer": {
     "asset_only": true,

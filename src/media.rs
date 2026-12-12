@@ -23,6 +23,28 @@ fn patches(w: u64, h: u64, side: u64) -> u64 {
     w.div_ceil(side) * h.div_ceil(side)
 }
 
+fn cohere_command_a(w: u64, h: u64, detail: Detail) -> Result<u64, Error> {
+    if detail == Detail::Original {
+        return Err(Error::Unsupported(
+            "Command A Vision supports low, high or auto detail".into(),
+        ));
+    }
+    let (long, short) = (w.max(h), w.min(h));
+    if detail == Detail::Low || (detail == Detail::Auto && long <= 768) {
+        return Ok(256);
+    }
+    // High detail fits a 4 × 3 tile box, then adds a preview. Round up
+    // in tile units to avoid rounding twice at a resized pixel boundary.
+    let tiles = if long <= 2048 && short <= 1536 {
+        patches(w, h, 512)
+    } else if 3 * long >= 4 * short {
+        4 * (4 * short).div_ceil(long)
+    } else {
+        3 * (3 * long).div_ceil(short)
+    };
+    Ok(256 * (tiles + 1))
+}
+
 fn claude(w: u64, h: u64, high: bool) -> u64 {
     let (edge, budget) = if high { (2576, 4784) } else { (1568, 1568) };
     let (long, short) = (w.max(h), w.min(h));
@@ -190,6 +212,105 @@ fn gemma4_image(w: u64, h: u64, detail: Detail) -> u64 {
     grid + 2
 }
 
+// Phi-3 and 3.5 resize in landscape orientation, then restore the original
+// orientation before inserting row separators. A tile covers 12×12 positions.
+fn phi3_image(w: u64, h: u64, budget: u64) -> Result<u64, Error> {
+    let ratio = w.max(h) as f64 / w.min(h) as f64;
+    let mut long = 1;
+    for tiles in 2..=budget {
+        if tiles * (tiles as f64 / ratio).ceil() as u64 > budget {
+            break;
+        }
+        long = tiles;
+    }
+    // The processor truncates to pixels *before* padding to a whole tile.
+    let short_px = ((long * 336) as f64 / ratio) as u64;
+    if short_px == 0 {
+        return Err(Error::Invalid(
+            "Phi-3 resize would produce an empty image".into(),
+        ));
+    }
+    let short = short_px.div_ceil(336);
+    let rows = if w < h { long } else { short };
+    Ok((long * short + 1) * 144 + (rows + 1) * 12 + 1)
+}
+
+// Processors test tile layouts in increasing order of area. Keeping the
+// order matters when a larger grid has the same aspect ratio.
+fn tile_grids(limit: u64) -> impl Iterator<Item = (u64, u64)> {
+    (1..=limit).flat_map(|n| {
+        (1..=n)
+            .filter(move |&x| n.is_multiple_of(x))
+            .map(move |x| (x, n / x))
+    })
+}
+
+fn nearest_grid(w: u64, h: u64, side: u64, limit: u64) -> (u64, u64) {
+    let ratio = w as f64 / h as f64;
+    let mut best = f64::INFINITY;
+    let mut grid = (1, 1);
+    for (x, y) in tile_grids(limit) {
+        let distance = (ratio - x as f64 / y as f64).abs();
+        if distance < best || (distance == best && w * h > x * y * side * side / 2) {
+            grid = (x, y);
+            best = distance;
+        }
+    }
+    grid
+}
+
+// A 512px tile produces 256 visual positions. Both checkpoints insert
+// one global thumbnail only on multi-tile layouts and one pair of markers.
+fn nemotron_tiles(w: u64, h: u64, rule: Vision) -> u64 {
+    let tiles = if rule == Vision::NemotronNanoVlV2 {
+        let (x, y) = nearest_grid(w, h, 512, 12);
+        x * y
+    } else {
+        let ratio = w as f64 / h as f64;
+        let mut best = 0.0;
+        let mut tiles = 1;
+        for (x, y) in tile_grids(12) {
+            let target = x as f64 / y as f64;
+            let scale = ((x * y * 512 * 512) as f64 / (w * h) as f64).min(0.6);
+            let score = scale * (target / ratio).min(ratio / target);
+            if score > best {
+                best = score;
+                tiles = x * y;
+            }
+        }
+        tiles
+    };
+    (tiles + u64::from(tiles > 1)) * 256 + 2
+}
+
+// Phi-4 first tries a whole-crop canvas. Oversized inputs use the closest
+// aspect ratio, including the processor's half-area tie rule.
+fn phi4_image(w: u64, h: u64) -> Result<u64, Error> {
+    const SIDE: u64 = 448;
+    const LIMIT: u64 = 36;
+    let (mut cols, mut rows) = (w.div_ceil(SIDE), h.div_ceil(SIDE));
+    if cols * rows > LIMIT {
+        (cols, rows) = nearest_grid(w, h, SIDE, LIMIT);
+    }
+    let (width, height) = (cols * SIDE, rows * SIDE);
+    let sx = width as f64 / w as f64;
+    let sy = height as f64 / h as f64;
+    let (width, height) = if sx < sy {
+        (width, (h as f64 * sx) as u64)
+    } else {
+        ((w as f64 * sy) as u64, height)
+    };
+    if width.min(height) < 10 {
+        return Err(Error::Invalid(
+            "Phi-4 needs at least 10 pixels on each resized side".into(),
+        ));
+    }
+    // Right/bottom padding masks complete 14px patches. Sampling every
+    // second patch leaves one position per started 28px cell. Both the global
+    // 16×16 view and the local view end each row with a token.
+    Ok(16 * 17 + 1 + height.div_ceil(28) * (width.div_ceil(28) + 1))
+}
+
 // Llama4ImageProcessor defaults to the smallest canvas that fits. Oversized
 // images instead use the least downscaling, then the smallest area on ties.
 fn llama4_image(w: u64, h: u64) -> u64 {
@@ -213,6 +334,33 @@ fn llama4_image(w: u64, h: u64) -> u64 {
     // inputs, one separator per local tile (horizontal or end-of-row).
     let local = if tiles > 1 { tiles } else { 0 };
     144 + 3 + local * (144 + 1)
+}
+
+// Both document parsers shrink before padding. The pinned processors reuse
+// the original binary64 aspect ratio when they cap the second dimension.
+fn nemotron_page(w: u64, h: u64, rule: Vision) -> Result<u64, Error> {
+    let ratio = w as f64 / h as f64;
+    let (mut w, mut h) = (w, h);
+    if h > 2048 {
+        h = 2048;
+        w = (h as f64 * ratio) as u64;
+    }
+    if w > 1664 {
+        w = 1664;
+        h = (w as f64 / ratio) as u64;
+    }
+    if w == 0 || h == 0 {
+        return Err(Error::Invalid(
+            "Nemotron Parse would resize a page dimension to zero".into(),
+        ));
+    }
+    // A horizontal group of four 16px patches yields a single position.
+    // The old encoder always pads out to the full canvas. The newer model
+    // pads to the group boundary. Both include one summary position.
+    if rule == Vision::NemotronParse2 {
+        (w, h) = (1664, 2048);
+    }
+    Ok(w.div_ceil(64) * h.div_ceil(16) + 1)
 }
 
 // Nano Omni's image processor snaps height first, then width. Moving the
@@ -373,6 +521,7 @@ impl Counter {
             .ok_or_else(|| Error::Unsupported(format!("image sizing for {}", self.model.id)))?;
         use Vision::*;
         let tokens = match rule {
+            CohereCommandA => cohere_command_a(w, h, detail)?,
             Glm4v | Glm5Flash | NemotronOmni => {
                 if detail != Detail::Auto {
                     return Err(Error::Unsupported("automatic image detail required".into()));
@@ -429,6 +578,24 @@ impl Counter {
                 let fitted = |side: u64| ((side as f64 * scale) as u64).clamp(1, 7168);
                 patches(fitted(w), fitted(h), 28)
             }
+            NemotronRetrieval => {
+                if detail != Detail::Auto {
+                    return Err(Error::Unsupported(
+                        "Nemotron retrieval uses automatic image resolution".into(),
+                    ));
+                }
+                // Transformers 5.23 Pixtral floors the downscaled sides before
+                // padding to merged 28px patches. Each row ends in BREAK or END.
+                let ratio = (w.max(h) as f64 / 1120.).max(1.);
+                let grid = |side: u64| ((side as f64 / ratio) as u64).div_ceil(28);
+                let (cols, rows) = (grid(w), grid(h));
+                if cols == 0 || rows == 0 {
+                    return Err(Error::Invalid(
+                        "Nemotron retrieval would resize an image side to zero".into(),
+                    ));
+                }
+                (cols + 1) * rows
+            }
             Mistral1540 => {
                 if self.model.backend != crate::Backend::Artifact && w.max(h) > 10_000 {
                     return Err(Error::Invalid(
@@ -479,8 +646,10 @@ impl Counter {
                 let minimum = if rule == Qwen4Max { 65_536 } else { 4096 };
                 qwen_smart_resize(w, h, 32, minimum, if high { 16_777_216 } else { 2_621_440 })?
             }
-            OpenEmbed | QwenVlEmbedding | MiniMaxM3 | VoyageMultimodal | MistralEmbedding
-            | MimoV26 | CohereEmbed | KananaOmni => {
+            OpenEmbed | JinaV4 | QwenVlEmbedding | MiniMaxM3 | VoyageMultimodal
+            | MistralEmbedding | MimoV26 | CohereEmbed | KananaOmni | Fara15 | Florence2
+            | Phi3Vision | Phi35Vision | Phi4Multimodal | NemotronNanoVl | NemotronNanoVlV2
+            | NemotronParse2 | NemotronParse35 => {
                 if detail != Detail::Auto {
                     return Err(Error::Unsupported(
                         "image processor requires automatic resolution".into(),
@@ -498,9 +667,18 @@ impl Counter {
                         };
                         grid(w) * grid(h)
                     }
+                    Fara15 => qwen_smart_resize(w, h, 32, 3136, 12_845_056)?,
+                    // A pooled position plus a 24×24 grid on the 768px canvas.
+                    Florence2 => 577,
+                    Phi3Vision => phi3_image(w, h, 16)?,
+                    Phi35Vision => phi3_image(w, h, 4)?,
+                    Phi4Multimodal => phi4_image(w, h)?,
+                    NemotronNanoVl | NemotronNanoVlV2 => nemotron_tiles(w, h, rule),
+                    NemotronParse2 | NemotronParse35 => nemotron_page(w, h, rule)?,
                     KananaOmni => qwen_smart_resize(w, h, 32, 102_400, 1_638_400)?,
                     MimoV26 => qwen_smart_resize(w, h, 32, 8192, 8_388_608)?,
                     OpenEmbed => qwen_smart_resize(w, h, 32, 65_536, 8_388_608)?,
+                    JinaV4 => qwen_smart_resize(w, h, 28, 3136, 602_112)?,
                     QwenVlEmbedding => qwen_smart_resize(w, h, 32, 4096, 1_310_720)?,
                     MiniMaxM3 => qwen_smart_resize(w, h, 28, 3136, 451_584)?,
                     _ => {
@@ -531,10 +709,10 @@ impl Counter {
         // An implementation shared by sibling models is only a formula on
         // the documented routes. Hosted defaults can differ from checkpoints.
         let quality = match rule {
-            Glm4v | Glm5Flash | NemotronOmni | KananaOmni | CohereEmbed | QwenHosted32
-            | Qwen4Max | MiniMaxM3 | MimoV26 | PatchO4Mini | Patch5Mini | Patch5Nano => {
-                Quality::Estimate
-            }
+            NemotronOmni if self.model.backend == crate::Backend::Artifact => Quality::Formula,
+            Glm4v | Glm5Flash | NemotronOmni | KananaOmni | CohereEmbed | CohereCommandA
+            | QwenHosted32 | Qwen4Max | MiniMaxM3 | MimoV26 | PatchO4Mini | Patch5Mini
+            | Patch5Nano => Quality::Estimate,
             Llama4Vision if self.model.backend != crate::Backend::Artifact => Quality::Estimate,
             Patch6 | Patch56 | Patch52 | Patch54 | Patch55 | Tile70 | Tile75 => {
                 match self.model.id.as_str() {
@@ -923,6 +1101,8 @@ impl Counter {
     /// sampling rate is 2 FPS for hosted Qwen and 1 FPS otherwise. For Voyage,
     /// supply the submitted frame rate and dimensions after client preprocessing.
     /// Gemini Embedding 2 counts up to 120 frames without soundtrack extraction.
+    /// For Nemotron supply the sampled rate. Only visual positions and their
+    /// delimiters are included. Add any textual frame labels separately.
     /// For GPT-6.3 Astra, supply a single read's duration, requested FPS and
     /// resized dimensions. Count audio separately. Repeat for each additional read.
     /// For Amazon Nova, omit FPS and detail. The provider controls sampling.
@@ -952,17 +1132,26 @@ impl Counter {
         if width == Some(0) || height == Some(0) {
             return Err(Error::Invalid("video dimensions must be positive".into()));
         }
-        // The Kanana-2-O processor explicitly rejects video, including sampled frames.
+        // These still-image routes have no sampled video operation.
+        if self.model.vision == Some(Vision::CohereCommandA) {
+            return Err(Error::Unsupported(
+                "Command A Vision does not accept video".into(),
+            ));
+        }
         if self.model.vision == Some(Vision::KananaOmni) {
             return Err(Error::Unsupported(
                 "Kanana-2-O does not accept video".into(),
             ));
         }
-        // A sampled still-image sequence is not a supported embedding input here.
-        if self.model.task == "embedding" && self.model.video.is_none() {
+        // A sampled still-image sequence cannot stand in for these specialized inputs.
+        if matches!(
+            self.model.task.as_str(),
+            "embedding" | "reranking" | "image_to_text"
+        ) && self.model.video.is_none()
+        {
             return Err(Error::Unsupported(format!(
-                "video embedding for {}",
-                self.model.id
+                "video {} for {}",
+                self.model.task, self.model.id
             )));
         }
         // AWS resizes video to 672x672 and sets its own sampling rate.
@@ -999,6 +1188,7 @@ impl Counter {
         if let Some(
             rule @ (VideoRule::GeminiEmbedding
             | VideoRule::NemotronOmni
+            | VideoRule::NemotronNanoVlV2
             | VideoRule::QwenHosted
             | VideoRule::QwenVlEmbedding
             | VideoRule::MiniMaxM3
@@ -1032,6 +1222,9 @@ impl Counter {
                         .checked_mul(nemotron_frame(w, h)?)
                         .ok_or_else(|| Error::Invalid("video token count overflows u64".into()))?
                 }
+                VideoRule::NemotronNanoVlV2 => frames
+                    .checked_mul(258)
+                    .ok_or_else(|| Error::Invalid("video token count overflows u64".into()))?,
                 VideoRule::VoyageMultimodal => {
                     let (w, h) = dimensions()?;
                     // Voyage SDK 0.6.1 discards the last unpaired frame before
@@ -1065,6 +1258,11 @@ impl Counter {
         let (per_frame, method) = match (width, height) {
             (Some(w), Some(h)) if self.model.vision.is_some() => {
                 let img = self.image(w, h, detail)?;
+                if img.unit != CountUnit::Tokens {
+                    return Err(Error::Unsupported(
+                        "video cannot combine independent image encoder positions".into(),
+                    ));
+                }
                 let prefix = if self.model.video == Some(VideoRule::AstraRead) {
                     "video:astra_precompression"
                 } else {

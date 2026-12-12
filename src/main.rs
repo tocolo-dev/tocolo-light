@@ -406,6 +406,16 @@ enum Command {
         #[arg(long, conflicts_with = "text")]
         file: Option<PathBuf>,
     },
+    /// Count a query and one document with a reranker's default formatting.
+    /// Omit the document to read --file or stdin. No scoring or truncation.
+    RerankPair {
+        model: String,
+        query: String,
+        #[arg(conflicts_with = "file")]
+        document: Option<String>,
+        #[arg(long)]
+        file: Option<PathBuf>,
+    },
     /// Count a speech synthesis request with a preset voice. Omit text to read --file or stdin.
     SpeechRequest {
         model: String,
@@ -1125,6 +1135,14 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             println!("{}", serde_json::to_string(&spans)?);
             return Ok(());
         }
+        Command::RerankPair {
+            model,
+            query,
+            document,
+            file,
+        } => serde_json::to_value(
+            prepare(&model)?.rerank_pair(&query, &input_text_or_file(document, file)?)?,
+        )?,
         Command::SpeechRequest {
             model,
             voice,
@@ -1992,7 +2010,7 @@ fn print_compare_table(rows: &[tocolo::ModelComparison]) {
             .unwrap_or_else(|| "—".into());
         println!(
             "| {} | {} | {:?} | {} | {} | {} |",
-            escape_md_cell(&r.model),
+            escape_md_cell(r.requested_model.as_deref().unwrap_or(&r.model)),
             r.tokens,
             r.quality,
             ctx,

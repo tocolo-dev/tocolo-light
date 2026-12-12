@@ -464,19 +464,26 @@ jobs:
           python3 scripts/fetch_tokenizer.py tinker/thinkingmachines/Inkling-2-Small --cache .assets
           cargo test --locked --release --test counts inkling_sdk_and_checkpoint_segmentation -- --ignored
 
-      - name: Verify single-user templates against checkpoint counts
+      - name: Verify single-user templates and reranker pairs against checkpoint counts
         env:
           TOCOLO_TEST_CACHE: .assets
+          # Keep restricted checkpoints out of the automatic scalar-template downloads.
+          TOCOLO_TEST_SCALAR_MODELS: K-intelligence/Midm-2.0-Base-Instruct,LGAI-EXAONE/K-EXAONE-2.0-750B-A37B,skt/A.X-K1,skt/A.X-K2,skt/A.X-4.0-Light,microsoft/Phi-4-mini-instruct,nvidia/NVIDIA-Nemotron-3.5-Bolt-E2B-BF16,mistralai/Mistral-Nemo-Instruct-2407,mistralai/Devstral-Small-2-24B-Instruct-2512
         run: |
           set -euo pipefail
-          for model in Qwen/Qwen3.5-35B-A3B qwen3.6-35b-a3b qwen3.8-max qwen3.8-flash nvidia/nemotron-3.5-content-safety glm-5.4 deepseek-flash stepfun/step-5 meta/muse-wonder google/gemma-4-E2B-it google/gemma-4-E4B-it google/gemma-4-12B-it google/gemma-4-26B-A4B-it google/gemma-4-31B-it gemini-3.1-pro-preview LiquidAI/LFM3-1.7B LiquidAI/LFM2.5-24B-A2B Qwen/Qwen3.5-0.8B Qwen/Qwen3.5-2B Qwen/Qwen3.5-4B Qwen/Qwen3.5-9B Qwen/Qwen3.5-27B Qwen/Qwen3.5-397B-A17B Qwen/Qwen3.8-27B Qwen/Qwen3.8-Flash-Next; do
+          for model in ${TOCOLO_TEST_SCALAR_MODELS//,/ }; do
+            python3 scripts/fetch_tokenizer.py "$model" --cache .assets
+          done
+          for model in Qwen/Qwen3.5-35B-A3B qwen3.6-35b-a3b qwen3.8-max qwen3.8-flash nvidia/nemotron-3.5-content-safety glm-5.4 deepseek-flash stepfun/step-5 meta/muse-wonder google/gemma-4-E2B-it google/gemma-4-E4B-it google/gemma-4-12B-it google/gemma-4-26B-A4B-it google/gemma-4-31B-it gemini-3.1-pro-preview LiquidAI/LFM3-1.7B LiquidAI/LFM2.5-24B-A2B Qwen/Qwen3.5-0.8B Qwen/Qwen3.5-2B Qwen/Qwen3.5-4B Qwen/Qwen3.5-9B Qwen/Qwen3.5-27B Qwen/Qwen3.5-397B-A17B Qwen/Qwen3.8-27B Qwen/Qwen3.8-Flash-Next Qwen/Qwen4-35B-A3B; do
             python3 scripts/fetch_tokenizer.py "$model" --cache .assets
           done
           python3 -c 'import json; print(*json.load(open("docs/evidence/mistral-processor-results.json"))["checkpoints"], sep="\n")' | while read -r model; do
             python3 scripts/fetch_tokenizer.py "$model" --cache .assets
           done
           python3 scripts/fetch_tokenizer.py moonshotai/Kimi-K3 --cache .assets
-          cargo test --locked --release --test user_message -- --include-ignored
+          # Audio Flamingo has separate noncommercial terms. Run its explicit test in the full local release.
+          cargo test --locked --release --test user_message --test rerank -- --include-ignored \
+            --skip audio_flamingo_text_prompts_cannot_claim_audio_slots
 
   jvm-compatibility:
     needs: native

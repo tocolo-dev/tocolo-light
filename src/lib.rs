@@ -363,6 +363,9 @@ impl CustomFormat {
 #[derive(Clone)]
 pub struct Counter {
     model: Cow<'static, Model>,
+    // A tariff can be keyed by a specific spelling or dated snapshot.
+    // Canonical counters need no additional allocation.
+    requested_alias: Option<Arc<str>>,
     engine: Arc<Engine>,
     revisions: recount::Cache,
     quality: Quality,
@@ -473,6 +476,14 @@ fn decode_tokenizer(repo: &str, pin: &Artifact, bytes: &[u8]) -> Result<Engine, 
         let sp = Spm::load(&decoded)?;
         return Ok(Engine::Gemini4(Box::new(sp)));
     }
+    if pin.format.as_deref() == Some("deberta_transformers_5_23") {
+        #[cfg(feature = "portable-spm")]
+        return Ok(Engine::HfUnigram(Box::new(unigram::HfUnigram::deberta(
+            bytes,
+        )?)));
+        #[cfg(not(feature = "portable-spm"))]
+        return Err(Error::Unsupported("DeBERTa requires portable-spm".into()));
+    }
     #[cfg(any(feature = "native-spm", feature = "portable-spm"))]
     if pin.format.as_deref() == Some("sentencepiece") {
         let processor = Spm::load(bytes)?;
@@ -487,7 +498,15 @@ fn decode_tokenizer(repo: &str, pin: &Artifact, bytes: &[u8]) -> Result<Engine, 
             "this tokenizer requires portable-spm or native-spm".into(),
         ));
     }
-    let extra = (pin.format.as_deref() == Some("canary_salm")).then_some("<|audioplaceholder|>");
+    let extra = match pin.format.as_deref() {
+        None | Some("tokenizer.json") => None,
+        Some("canary_salm") => Some("<|audioplaceholder|>"),
+        Some(other) => {
+            return Err(Error::Artifact(format!(
+                "unrecognized tokenizer format {other} for {repo}"
+            )));
+        }
+    };
     load_hf_json_engine(bytes, extra)
 }
 
@@ -656,12 +675,12 @@ fn validate_hf_json_safety(bytes: &[u8]) -> Result<(Option<String>, bool), Error
                 }
                 if let Some(r) = obj
                     .get("pattern")
-                    .and_then(|p| p.get("Regex"))
+                    .and_then(|p| p.get("Regex").or_else(|| p.get("String")))
                     .and_then(|v| v.as_str())
                     && (r.is_empty() || r.len() > 8192)
                 {
                     return Err(Error::Artifact(
-                        "Split pre-tokenizer regex exceeds safety limit".into(),
+                        "Split pre-tokenizer pattern exceeds safety limit".into(),
                     ));
                 }
             }
@@ -858,6 +877,7 @@ impl Counter {
                         }
                     };
                     return Ok(Self::from_catalog(
+                        id,
                         model,
                         Arc::new(engine),
                         Quality::Estimate,
@@ -868,7 +888,13 @@ impl Counter {
                 if let (Some(repo), Some(dir)) = (&model.artifact, options.cache) {
                     let pin = artifact(repo).expect("validated artifact registry");
                     if let Some(tokenizer) = load(repo, pin, dir)? {
-                        return Ok(Self::from_engine(model, pin, tokenizer, snapshot_fallback));
+                        return Ok(Self::from_engine(
+                            id,
+                            model,
+                            pin,
+                            tokenizer,
+                            snapshot_fallback,
+                        ));
                     }
                     // Prior installations of these routes provisioned Gemma 3.
                     if pin.format.as_deref() == Some("gemini4_spm_v1") {
@@ -876,6 +902,7 @@ impl Counter {
                         let pin = artifact(previous).expect("pinned Gemma 3");
                         if let Some(engine) = load(previous, pin, dir)? {
                             return Ok(Self::from_catalog(
+                                id,
                                 model,
                                 engine,
                                 Quality::Estimate,
@@ -901,6 +928,7 @@ impl Counter {
             }
         };
         Ok(Self::from_catalog(
+            id,
             model,
             Arc::new(engine),
             quality,
@@ -921,7 +949,7 @@ impl Counter {
         }
         let pin = artifact(repo).expect("validated artifact registry");
         let engine = Arc::new(decode_tokenizer(repo, pin, bytes)?);
-        Ok(Self::from_engine(model, pin, engine, snapshot_fallback))
+        Ok(Self::from_engine(id, model, pin, engine, snapshot_fallback))
     }
 
     /// Construct a counter directly from an arbitrary local tokenizer file or bytes
@@ -993,6 +1021,7 @@ impl Counter {
         Ok(Self {
             revisions: recount::Cache::default(),
             model: Cow::Owned(custom_model),
+            requested_alias: None,
             engine: Arc::new(engine),
             quality: Quality::Exact,
             snapshot_fallback: false,
@@ -1029,6 +1058,7 @@ impl Counter {
     }
 
     fn from_catalog(
+        id: &str,
         model: &'static Model,
         engine: Arc<Engine>,
         quality: Quality,
@@ -1043,6 +1073,7 @@ impl Counter {
         Self {
             revisions: recount::Cache::default(),
             model: Cow::Borrowed(model),
+            requested_alias: (id != model.id).then(|| Arc::from(id)),
             engine,
             quality,
             snapshot_fallback,
@@ -1051,12 +1082,14 @@ impl Counter {
     }
 
     fn from_engine(
+        id: &str,
         model: &'static Model,
         pin: &Artifact,
         engine: Arc<Engine>,
         snapshot_fallback: bool,
     ) -> Self {
         Self::from_catalog(
+            id,
             model,
             engine,
             if model.backend == Backend::Artifact {
@@ -1089,17 +1122,18 @@ impl Counter {
         self.model.as_ref()
     }
 
+    fn requested_id(&self) -> &str {
+        self.requested_alias.as_deref().unwrap_or(&self.model.id)
+    }
+
     /// Does a request target this counter's model, including reviewed aliases?
     ///
     /// A dated ID that only resolves through a fallback requires a counter
-    /// opened in that estimated mode. An exact base counter cannot vouch
-    /// for an unrecognized revision.
+    /// opened for that specific ID. Other dates may have separate prices.
     #[must_use]
     pub fn matches_model(&self, id: &str) -> bool {
-        id == self.model.id
-            || catalog::resolve_model(id).is_some_and(|(model, fallback)| {
-                model.id == self.model.id && (!fallback || self.snapshot_fallback)
-            })
+        id == self.requested_id()
+            || matches!(catalog::resolve_model(id), Some((model, false)) if model.id == self.model.id)
     }
 
     /// Capabilities for this counter's requested ID, including any dated-snapshot

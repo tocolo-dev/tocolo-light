@@ -3,68 +3,134 @@ use tocolo::{Backend, Quality, artifact, model, model_info};
 
 // Windows are checkpoint-specific, even when two repositories publish identical bytes.
 const GENERATION: &[(&str, u64)] = &[
-    ("LGAI-EXAONE/EXAONE-4.5-33B", 262_144),
-    ("LGAI-EXAONE/EXAONE-4.0-32B", 131_072),
-    ("skt/A.X-4.0", 131_072),
-    ("naver-hyperclovax/HyperCLOVAX-SEED-Think-32B", 131_072),
-    ("naver-hyperclovax/HyperCLOVAX-SEED-Omni-8B", 8_192),
-    ("trillionlabs/TxGravity-30B-A5B-Open", 8_192),
     ("K-intelligence/Midm-2.0-Base-Instruct", 32_768),
+    ("K-intelligence/Midm-2.0-Mini-Instruct", 32_768),
+    ("LGAI-EXAONE/EXAONE-3.5-2.4B-Instruct", 32_768),
+    ("LGAI-EXAONE/EXAONE-3.5-32B-Instruct", 32_768),
+    ("LGAI-EXAONE/EXAONE-3.5-7.8B-Instruct", 32_768),
+    ("LGAI-EXAONE/EXAONE-4.0-1.2B", 65_536),
+    ("LGAI-EXAONE/EXAONE-4.0-32B", 131_072),
+    ("LGAI-EXAONE/EXAONE-4.0.1-32B", 131_072),
+    ("LGAI-EXAONE/EXAONE-4.5-33B", 262_144),
+    ("LGAI-EXAONE/K-EXAONE-2.0-750B-A37B", 262_144),
+    ("LGAI-EXAONE/K-EXAONE-236B-A23B", 262_144),
+    ("Motif-Technologies/Motif-2-12.7B-Instruct", 32_768),
+    ("Motif-Technologies/Motif-3", 262_144),
+    ("kakaocorp/kanana-2-1.3b-instruct", 32_768),
+    ("kakaocorp/kanana-2-30b-a3b-instruct-2601", 32_768),
+    ("kakaocorp/kanana-2-30b-a3b-thinking-2601", 32_768),
+    ("kakaocorp/kanana-2-3b-instruct", 32_768),
+    ("kakaocorp/kanana-2-o-1.3b", 32_768),
+    ("naver-hyperclovax/HyperCLOVAX-SEED-Omni-8B", 8_192),
+    (
+        "naver-hyperclovax/HyperCLOVAX-SEED-Text-Instruct-0.5B",
+        8_192,
+    ),
+    ("naver-hyperclovax/HyperCLOVAX-SEED-Think-14B", 131_072),
+    ("naver-hyperclovax/HyperCLOVAX-SEED-Think-32B", 131_072),
+    ("skt/A.X-4.0", 131_072),
+    ("skt/A.X-4.0-Light", 16_384),
     ("skt/A.X-K1", 131_072),
     ("skt/A.X-K2", 262_144),
-    ("LGAI-EXAONE/K-EXAONE-236B-A23B", 262_144),
-    ("LGAI-EXAONE/K-EXAONE-2.0-750B-A37B", 262_144),
+    ("trillionlabs/TxGravity-30B-A5B-Open", 8_192),
     ("upstage/Solar-Open-100B", 131_072),
     ("upstage/Solar-Open2-250B", 1_048_576),
-    ("kakaocorp/kanana-2-30b-a3b-instruct-2601", 32_768),
-    ("kakaocorp/kanana-2-3b-instruct", 32_768),
 ];
-const EMBEDDINGS: &[(&str, Option<u64>)] = &[
-    ("nlpai-lab/KURE-v1", Some(8_190)),
+// Use unscaled windows from the default serving examples. Both offer YaRN separately.
+const REASONING: &[(&str, u64)] = &[
+    ("Motif-Technologies/Motif-2-12.7B-Reasoning", 65_536),
+    ("trillionlabs/Tri-21B-Think", 32_768),
+];
+// (maximum raw tokens, maximum framed tokens) for one sequence.
+const EMBEDDINGS: &[(&str, Option<(u64, u64)>)] = &[
+    ("dragonkue/BGE-m3-ko", Some((8_190, 8_192))),
+    ("dragonkue/multilingual-e5-small-ko-v2", Some((510, 512))),
+    (
+        "dragonkue/snowflake-arctic-embed-l-v2.0-ko",
+        Some((8_190, 8_192)),
+    ),
+    ("jhgan/ko-sbert-nli", Some((126, 128))),
+    ("jhgan/ko-sbert-sts", Some((126, 128))),
+    ("jhgan/ko-sroberta-multitask", Some((126, 128))),
+    ("kakaocorp/kanana-2-1.3b-embedding", Some((4_095, 4_096))),
+    ("kakaocorp/kanana-2-3b-embedding", Some((4_095, 4_096))),
+    ("nlpai-lab/KURE-Sparse-base", Some((8_190, 8_192))),
+    ("nlpai-lab/KURE-Sparse-nano", Some((8_190, 8_192))),
+    ("nlpai-lab/KURE-v1", Some((8_190, 8_192))),
     ("nlpai-lab/KURE-v2", None),
-    ("nlpai-lab/KURE-v3", Some(8_192)),
-    ("dragonkue/BGE-m3-ko", Some(8_190)),
+    ("nlpai-lab/KURE-v3", Some((8_192, 8_192))),
+    ("nlpai-lab/KoE5", Some((510, 512))),
 ];
 
 fn study() -> Value {
     serde_json::from_str(include_str!("../docs/evidence/korean-tokenizers.json")).unwrap()
 }
 
-fn checkpoint<'a>(study: &'a Value, id: &str) -> &'a Value {
-    study["checkpoints"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|p| p["model"] == id)
-        .unwrap()
-}
-
-fn ids() -> impl Iterator<Item = &'static str> {
-    GENERATION
-        .iter()
-        .map(|x| x.0)
-        .chain(EMBEDDINGS.iter().map(|x| x.0))
+fn checkpoints(study: &Value) -> impl Iterator<Item = &Value> {
+    ["checkpoints", "additional_checkpoints"]
+        .into_iter()
+        .flat_map(|key| study[key].as_array().unwrap())
 }
 
 #[test]
 fn catalog_pins_match_the_independent_korean_study() {
     let study = study();
-    for id in ids() {
+    let mut seen = std::collections::BTreeSet::new();
+    for evidence in checkpoints(&study) {
+        let id = evidence["model"].as_str().unwrap();
+        assert!(seen.insert(id), "duplicate study ID {id}");
+        let origin = evidence["artifact"].as_str().unwrap_or(id);
         let row = model(id).unwrap();
         assert_eq!(row.id, id);
-        assert_eq!(row.provider, id.split_once('/').unwrap().0);
+        assert_eq!(row.provider, origin.split_once('/').unwrap().0);
         assert_eq!(model(&id.to_ascii_lowercase()), Some(row));
         assert_eq!(model(&format!("openrouter/{id}")), Some(row));
         let (_, fallback) = model_info(&format!("{id}-2099-01-01")).unwrap();
         assert_eq!(fallback.raw_text.quality_with_cache, Quality::Estimate);
         assert_eq!(row.backend, Backend::Artifact);
-        assert_eq!(row.artifact.as_deref(), Some(id));
-        let pin = artifact(id).unwrap();
-        let evidence = checkpoint(&study, id);
+        assert_eq!(row.artifact.as_deref(), Some(origin));
+        let pin = artifact(origin).unwrap();
         assert_eq!(evidence["revision"], pin.revision, "{id}");
         assert_eq!(evidence["sha256"], pin.sha256, "{id}");
         assert_eq!(evidence["size"], pin.bytes, "{id}");
     }
+    let suite: Value = serde_json::from_str(include_str!("fixtures/korean_text.json")).unwrap();
+    let providers = suite["providers"].as_array().unwrap();
+    let reviewed = tocolo::models()
+        .iter()
+        .filter(|r| r.backend == Backend::Artifact && providers.iter().any(|v| v == &r.provider))
+        .map(|r| r.id.as_str())
+        .collect();
+    assert_eq!(seen, reviewed);
+}
+
+#[test]
+fn midm_pro_keeps_the_observed_family_fit_separate_from_kt_checkpoints() {
+    let id = "kt/midm-k-3.0-pro";
+    let kt = model(id).unwrap();
+    assert_eq!(kt.backend, Backend::Inferred);
+    assert_eq!(kt.limits.unwrap().context_window, Some(261_795));
+    assert!(!kt.single_user);
+    let previous = model("K-intelligence/Midm-2.0-Base-Instruct").unwrap();
+    assert_eq!(previous.backend, Backend::Artifact);
+    assert_ne!(kt.artifact, previous.artifact);
+}
+
+#[cfg(feature = "fs")]
+#[test]
+#[ignore = "set TOCOLO_TEST_CACHE to the full artifact cache"]
+fn midm_estimate_stays_an_estimate_with_the_candidate_artifact_installed() {
+    use tocolo::{CounterPool, Error};
+    let id = "kt/midm-k-3.0-pro";
+    let pool = CounterPool::new(std::env::var_os("TOCOLO_TEST_CACHE").unwrap());
+    let counter = pool.open(id, false).unwrap();
+    let count = counter.text("한국어 입력").unwrap();
+    assert_eq!((count.tokens, count.quality), (4, Quality::Estimate));
+    assert!(count.method.starts_with("partial:tokenizer.json:"));
+    assert!(matches!(
+        pool.open(id, true),
+        Err(Error::ExactUnavailable(_))
+    ));
 }
 
 #[test]
@@ -73,18 +139,21 @@ fn generation_windows_include_reserved_output() {
         artifact("skt/A.X-K1").unwrap().sha256,
         artifact("skt/A.X-K2").unwrap().sha256
     );
-    for &(id, window) in GENERATION {
-        let row = model(id).unwrap();
-        assert_eq!(row.task, "generation");
-        let limits = row.limits.unwrap();
-        assert_eq!(
-            limits.check(window - 1, 1).unwrap().fits,
-            Some(true),
-            "{id}"
-        );
-        let over = limits.check(window, 1).unwrap();
-        assert_eq!(over.context_overflow, Some(1), "{id}");
-        assert_eq!(over.fits, Some(false), "{id}");
+    for (task, entries) in [("generation", GENERATION), ("reasoning", REASONING)] {
+        for &(id, window) in entries {
+            let row = model(id).unwrap();
+            assert_eq!(row.task, task);
+            assert!(row.single_user, "{id} should support a default user prompt");
+            let limits = row.limits.unwrap();
+            assert_eq!(
+                limits.check(window - 1, 1).unwrap().fits,
+                Some(true),
+                "{id}"
+            );
+            let over = limits.check(window, 1).unwrap();
+            assert_eq!(over.context_overflow, Some(1), "{id}");
+            assert_eq!(over.fits, Some(false), "{id}");
+        }
     }
 }
 
@@ -93,13 +162,22 @@ fn embedding_budgets_reserve_only_verified_special_positions() {
     for &(id, input) in EMBEDDINGS {
         let row = model(id).unwrap();
         assert_eq!(row.task, "embedding");
-        let Some(max) = input else {
+        let Some((max, window)) = input else {
             // KURE-v2 has different query expansion and document paths.
             assert_eq!(row.limits, None, "{id}");
             continue;
         };
         let limits = row.limits.unwrap();
-        assert_eq!(limits.context_window, Some(8_192));
+        assert_eq!(limits.context_window, Some(window));
+        assert_eq!(limits.max_input_tokens, Some(max));
+        assert_eq!(
+            artifact(id)
+                .unwrap()
+                .embedding_special_tokens
+                .map_or(0, u64::from),
+            window - max,
+            "{id}"
+        );
         assert_eq!(limits.check(max, 0).unwrap().fits, Some(true), "{id}");
         assert_eq!(limits.check(max + 1, 0).unwrap().input_overflow, 1, "{id}");
     }
@@ -146,23 +224,11 @@ fn strict_catalog_counts_match_all_korean_vectors_and_normalization_boundaries()
         .map(|s| s.as_str().unwrap())
         .collect();
     assert_eq!(texts.len(), 128);
-    // The four newer checkpoints independently reproduced the Kanana 3B
-    // reference vector on all 128 inputs. They have different marker policies.
-    let kanana = [
-        "kakaocorp/kanana-2-1.3b-embedding",
-        "kakaocorp/kanana-2-3b-embedding",
-        "kakaocorp/kanana-2-o-1.3b",
-        "kakaocorp/kanana-2-v-decide-3b-2611",
-    ];
-    for (id, reference) in ids().map(|id| (id, id)).chain(
-        kanana
-            .into_iter()
-            .map(|id| (id, "kakaocorp/kanana-2-3b-instruct")),
-    ) {
+    for evidence in checkpoints(&study) {
+        let id = evidence["model"].as_str().unwrap();
         let c = pool.open(id, true).unwrap();
         assert_eq!(c.text_quality(), Quality::Exact);
         let counts = c.text_batch(&texts).unwrap();
-        let evidence = checkpoint(&study, reference);
         let digest = Sha256::digest(serde_json::to_vec(&counts).unwrap());
         let mut hex = String::with_capacity(64);
         for byte in digest {
@@ -295,12 +361,11 @@ fn korean_embedding_profiles_preserve_raw_limits_and_unknowns() {
     let pool = CounterPool::new(std::env::var_os("TOCOLO_TEST_CACHE").unwrap());
     for &(id, limit) in EMBEDDINGS {
         let c = pool.open(id, true).unwrap();
-        let n = limit.unwrap_or(8_192);
-        // KURE-v3 has no automatic markers. KURE-v1/v2 and BGE-m3-ko
-        // prepend <s> and append </s> for a single sequence.
-        let markers = if id == "nlpai-lab/KURE-v3" { 0 } else { 2 };
-        // Each repetition is one raw token in all four pinned tokenizers.
-        for tokens in [n, n + 1] {
+        let n = limit.map_or(8_192, |(raw, _)| raw);
+        // KURE-v2 adds two markers but has no single known raw limit.
+        let markers = limit.map_or(2, |(raw, framed)| framed - raw);
+        // Each repetition is one raw token in these pinned tokenizers.
+        for tokens in [n - 1, n, n + 1] {
             let request = Request {
                 messages: vec![Message::text(Role::User, " 서울".repeat(tokens as usize))],
                 ..Default::default()
@@ -310,7 +375,11 @@ fn korean_embedding_profiles_preserve_raw_limits_and_unknowns() {
             assert_eq!(profile.breakdown.text, tokens, "{id}");
             assert_eq!(profile.breakdown.framing, markers);
             assert_eq!(profile.quality, Quality::Estimate);
-            assert_eq!(profile.context.fits, limit.map(|max| tokens <= max), "{id}");
+            assert_eq!(
+                profile.context.fits,
+                limit.map(|(max, _)| tokens <= max),
+                "{id}"
+            );
         }
         pool.clear();
     }

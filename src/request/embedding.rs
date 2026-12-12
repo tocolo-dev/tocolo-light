@@ -2,8 +2,8 @@
 //! Gemini Embedding 2 uses Google Cloud defaults (no PDF OCR or video soundtrack).
 //! <https://docs.cloud.google.com/gemini/platform/models/embeddings/get-multimodal-embeddings>
 use super::{
-    ContentPart, CountBreakdown, Request, RequestCount, Role, SectionCapture, add_tokens,
-    count_part,
+    ContentPart, CountBreakdown, Request, RequestCount, Role, SectionCapture, add_audio_tokens,
+    add_tokens, count_part,
 };
 use crate::{AudioDirection, Counter, Engine, Error, Quality, Vision};
 
@@ -87,6 +87,38 @@ fn open_embed<'a>(
     Ok(images)
 }
 
+// The bare user template puts the document image before any text. Retrieval
+// prefixes are task-specific and belong in the caller's text, if desired.
+fn nemotron_embed<'a>(
+    counter: &Counter,
+    parts: &'a [ContentPart],
+    breakdown: &mut CountBreakdown,
+) -> Result<&'a [ContentPart], Error> {
+    let image = |p: &ContentPart| {
+        matches!(
+            p,
+            ContentPart::ImageBytes { .. } | ContentPart::ImageDimensions { .. }
+        )
+    };
+    match parts {
+        [ContentPart::Text { text }] => {
+            breakdown.text = counter.nemotron_retrieval_tokens(&[text])?;
+            Ok(&[])
+        }
+        [img] if image(img) => Ok(parts),
+        [img, ContentPart::Text { text }] | [ContentPart::Text { text }, img] if image(img) => {
+            // The single space after the image can merge into the text.
+            let body = counter.nemotron_retrieval_tokens(&[" ", text])?;
+            breakdown.text = body.min(counter.nemotron_retrieval_tokens(&[text])?);
+            breakdown.framing = body - breakdown.text;
+            Ok(std::slice::from_ref(img))
+        }
+        _ => Err(Error::Invalid(
+            "Nemotron retrieval accepts at most one image and one text part".into(),
+        )),
+    }
+}
+
 pub(super) fn count(
     counter: &Counter,
     request: &Request,
@@ -153,6 +185,22 @@ pub(super) fn count(
         }
     }
     let mut breakdown = CountBreakdown::default();
+    let jina_image = model.vision == Some(Vision::JinaV4) && !single_text;
+    if jina_image {
+        // The checkpoint uses a different template for grouped pages. Text
+        // keeps its caller-supplied Query or Passage prefix.
+        if !matches!(
+            input.content.as_slice(),
+            [ContentPart::ImageBytes { .. } | ContentPart::ImageDimensions { .. }]
+        ) {
+            return Err(Error::Invalid(
+                "Jina v4 embeddings require a single image or a single text part".into(),
+            ));
+        }
+        // process_images adds a user header (3), instruction (4) and end (2).
+        // The two vision delimiters are already in the image count.
+        breakdown.framing = 9;
+    }
     let mut warnings = Vec::new();
     // The Voyage SDK joins text in order even across intervening media.
     // https://github.com/voyage-ai/voyageai-python/blob/main/voyageai/_base.py
@@ -166,6 +214,8 @@ pub(super) fn count(
     };
     let parts = if model.vision == Some(Vision::OpenEmbed) {
         open_embed(counter, &input.content, &mut breakdown)?
+    } else if model.vision == Some(Vision::NemotronRetrieval) {
+        nemotron_embed(counter, &input.content, &mut breakdown)?
     } else {
         input.content.as_slice()
     };
@@ -195,7 +245,7 @@ pub(super) fn count(
                 } => {
                     let count = counter.audio(*frames, *sample_rate, AudioDirection::Input)?;
                     audio.consume(*frames, *sample_rate)?;
-                    add_tokens(&mut breakdown.audio, count.tokens)?;
+                    add_audio_tokens(counter, &mut breakdown, count)?;
                     continue;
                 }
                 ContentPart::AudioBytes { data } | ContentPart::WavBytes { data } => {
@@ -207,7 +257,7 @@ pub(super) fn count(
                         wav_only,
                     )?;
                     audio.consume(frames, rate)?;
-                    add_tokens(&mut breakdown.audio, count.tokens)?;
+                    add_audio_tokens(counter, &mut breakdown, count)?;
                     continue;
                 }
                 ContentPart::Text { .. } => {}
@@ -254,8 +304,12 @@ pub(super) fn count(
     } else {
         Quality::Estimate
     };
-    let method = if model.vision == Some(Vision::OpenEmbed) {
+    let method = if jina_image {
+        "embedding:jina_v4_single_image"
+    } else if model.vision == Some(Vision::OpenEmbed) {
         "embedding:open_embed_transformers_5_23"
+    } else if model.vision == Some(Vision::NemotronRetrieval) {
+        "embedding:nemotron_retrieval_bare"
     } else if qwen_vl {
         "embedding:qwen3_vl_default"
     } else if gemini {

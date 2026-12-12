@@ -6,6 +6,7 @@ import json
 import os
 import sys
 import tempfile
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -257,11 +258,27 @@ EXTENDED = [
         ],
     },
 ]
-PROBES = {p["name"]: p for p in DEFAULT_PROBES + EXTENDED}
+
+# The first probe anchors two contrasts, changing only normalization or spacing.
+_KO_TEXT = "KTX 표 구하기가 하늘의 별 따기네요."
+KOREAN = [
+    {"name": name, "messages": [{"role": "user", "content": text}]}
+    for name, text in (
+        ("korean_nfc", _KO_TEXT),
+        ("korean_nfd", unicodedata.normalize("NFD", _KO_TEXT)),
+        ("korean_compact", _KO_TEXT.replace(" ", "")),
+        (
+            "korean_chat",
+            "GET /orders가 자꾸 429를 반환해요 ㅠㅠ Retry-After는 초 단위인가요?",
+        ),
+    )
+]
+PROBES = {p["name"]: p for p in DEFAULT_PROBES + EXTENDED + KOREAN}
 SUITES = {
     "smoke": ("single_user_english", "unicode_and_code"),
     "full": tuple(p["name"] for p in DEFAULT_PROBES),
-    "extended": tuple(PROBES),
+    "extended": tuple(p["name"] for p in DEFAULT_PROBES + EXTENDED),
+    "korean": tuple(p["name"] for p in KOREAN),
 }
 
 
@@ -427,7 +444,7 @@ def sums(rows):
     }
 
 
-def plan(args, counter_cls, lookup):
+def plan(args, counter_cls, lookup, pool_cls=None):
     auto = args.models == "auto"
     specs = None if auto else specs_from(args.models)
     report = {
@@ -477,24 +494,61 @@ def plan(args, counter_cls, lookup):
         )
     else:
         routes = list(direct_routes(args.provider, specs, lookup))
-    candidates = []
-    for route in routes:
+    required = set(SUITES["korean" if args.suite == "korean" else "smoke"])
+
+    def prepare(route, factory):
         if auto and int(digest(route.remote), 16) % args.shards != args.shard - 1:
-            skipped[route.remote] = "another shard"
-            continue
+            return None, "another shard"
         require_local_id(route.local, lookup)
         try:
-            rows = group(route, args.provider, args.suite, args.cache, counter_cls)
+            rows = group(route, args.provider, args.suite, args.cache, factory)
         except ValueError as exc:
-            if not auto or not str(exc).startswith("unsupported:"):
+            if not auto:
                 raise
-            skipped[route.remote] = "unsupported locally"
-            continue
-        if not set(SUITES["smoke"]).issubset(row["probe"] for row in rows):
+            if str(exc).startswith("unsupported:"):
+                return None, "unsupported locally"
+            # Only a missing installation is skippable. A checksum mismatch
+            # or malformed tokenizer must still fail the plan.
+            if str(exc).startswith("invalid tokenizer artifact: install the "):
+                return None, "local tokenizer required"
+            raise
+        if not required.issubset(row["probe"] for row in rows):
             if auto:
-                skipped[route.remote] = "context limit"
-                continue
-            raise ValueError(f"{route.remote} context is too small for the probe pair")
+                return None, "context limit"
+            raise ValueError(
+                f"{route.remote} context is too small for the required probes"
+            )
+        return rows, None
+
+    if args.provider == "openrouter" and args.cache and pool_cls and len(routes) > 1:
+        # Reuse the verified engine for one file at a time. The pool checks
+        # format and splitting options, and each route keeps its own counter.
+        pins = json.loads((ROOT / "data/artifacts.json").read_bytes())
+        batches = {}
+        for route in routes:
+            artifact = catalog[route.local].get("artifact")
+            key = pins.get(artifact, {}).get("sha256")
+            batches.setdefault(key, []).append(route)
+        prepared = {}
+        with pool_cls(args.cache) as pool:
+
+            def pooled(name, *, cache):
+                return pool.open(name)
+
+            for batch in batches.values():
+                for route in batch:
+                    prepared[route.remote] = prepare(route, pooled)
+                pool.clear()
+    else:
+        prepared = {route.remote: prepare(route, counter_cls) for route in routes}
+
+    # Preserve discovery order for rank ties, budgets and diagnostics.
+    candidates = []
+    for route in routes:
+        rows, exclusion = prepared[route.remote]
+        if exclusion:
+            skipped[route.remote] = exclusion
+            continue
         if ranks:
             for row in rows:
                 row["weekly_rank"] = ranks[route.remote]
@@ -987,7 +1041,7 @@ def main():
     )
     ap.add_argument("--out", type=Path, help="JSON report path")
     args = ap.parse_args()
-    from tocolo import Counter, model_info
+    from tocolo import Counter, CounterPool, model_info
 
     if args.baseline and not args.replay:
         ap.error("--baseline requires --replay")
@@ -1038,7 +1092,7 @@ def main():
         ap.error("expected a positive budget and 1 <= shard <= shards")
     if args.shards != 1 and args.models != "auto":
         ap.error("sharding requires --models auto")
-    report, routes = plan(args, Counter, model_info)
+    report, routes = plan(args, Counter, model_info, CounterPool)
     print(
         f"{report['selected_routes']} routes, {report['selected_local_ids']} local IDs, {report['totals']}"
     )

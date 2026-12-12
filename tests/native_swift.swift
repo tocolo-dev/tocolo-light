@@ -2,6 +2,11 @@ import Foundation
 import Tocolo
 
 precondition(Tocolo.abiVersion == 2, "ABI version mismatch")
+if let cache = ProcessInfo.processInfo.environment["TOCOLO_TEST_CACHE"], !cache.isEmpty {
+    let pair = try Counter(model: "nlpai-lab/KURE-Reranker-nano", cache: cache, exactText: true)
+    let result = try pair.rerankPairJson("한글[SEP]", "<s>\t</s>\0<mask>")
+    precondition(result.contains("\"tokens\":15") && result.contains("kure_nano"))
+}
 let models = try Tocolo.modelsJson()
 precondition(models.contains("gpt-4o"), "missing gpt-4o in catalog")
 

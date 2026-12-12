@@ -384,10 +384,13 @@ function labelCells(row, body) {
 function catalogTarget(input) {
   const q = input.toLowerCase();
   const route = q.replace(/^openrouter\//, "");
-  if (!route.includes("/") || route.includes(":") || route.startsWith("~")) return;
+  if (!q.includes("/") || route.startsWith("~") || (q !== route && route.includes(":"))) return;
   if (route === q) {
+    // Match full IDs before synthesizing provider prefixes, as Rust does.
+    // A hosted alias can use a different tokenizer from its checkpoint.
     const native = catalogModels.find(m => m.id === input) ||
-      catalogModels.find(m => m.id.toLowerCase() === q || `${m.provider}/${m.id}`.toLowerCase() === q);
+      catalogModels.find(m => m.id.toLowerCase() === q) ||
+      catalogModels.find(m => `${m.provider}/${m.id}`.toLowerCase() === q);
     if (native) return native.id;
   }
   const reviewed = openRouterNames.get(route);
@@ -405,12 +408,15 @@ function catalogTarget(input) {
 function renderCatalog() {
   const input = catSearch.value.trim();
   const q = input.toLowerCase();
+  // Accept decomposed Hangul in searches. Never normalize the playground input.
+  const studySearch = ["korean", "한국어", "한글"].includes(q.normalize("NFC"));
   const target = catalogTarget(input);
   const prov = catProvider.value;
   const filtered = catalogModels.filter((m) => {
     if (prov && m.provider !== prov) return false;
     if (catMethod.value && textRoute(m) !== catMethod.value) return false;
-    if (activeFilter === "embedding" && m.task !== "embedding") return false;
+    if (["embedding", "reranking"].includes(activeFilter) && m.task !== activeFilter) return false;
+    if ((activeFilter === "korean" || studySearch) && !m.korean_study) return false;
     if (activeFilter === "video" && !m.video) return false;
     if (activeFilter === "vision" && !m.vision) return false;
     if (activeFilter === "audio" && !m.audio) return false;
@@ -418,7 +424,7 @@ function renderCatalog() {
     if (activeFilter === "priced" && m.in_usd == null && m.out_usd == null) return false;
     if (activeFilter === "tiered" && !m.tiered) return false;
     if (target) return m.id === target;
-    if (q) {
+    if (q && !studySearch) {
       const hay = `${m.id} ${m.provider} ${m.task} ${m.backend} ${m.artifact || ""}`.toLowerCase();
       if (!hay.includes(q)) return false;
     }
@@ -562,7 +568,7 @@ async function loadCatalog() {
     const s = data.stats;
     document.getElementById("hero-models-cta").textContent = `Browse ${s.models} model IDs`;
     document.getElementById("catalog-summary").textContent =
-      `${s.embeddings} embeddings · ${s.vision} image · ${s.audio} audio · ${s.pdf} PDF · ${s.video} video · ${s.priced} priced`;
+      `All ${s.models} IDs · ${s.embeddings} embeddings · ${s.rerankers} rerankers · ${s.vision} image · ${s.audio} audio · ${s.pdf} PDF · ${s.video} video · ${s.priced} priced`;
 
     // Keep the fallback options usable when the catalog cannot load.
     const selected = pgModel.value;
@@ -737,6 +743,8 @@ function formatUsdShort(usdStr) {
   const num = Number(usdStr);
   if (!Number.isFinite(num)) return `$${usdStr}`;
   if (num === 0) return "$0.000000";
+  // Preserve tiny positive prices, e.g. two tokens on text-embedding-3-small.
+  if (num < 1e-7) return `$${usdStr.replace(/0+$/, "")}`;
   if (num < 0.0001) return `$${num.toFixed(7)}`;
   if (num < 0.01) return `$${num.toFixed(6)}`;
   return `$${num.toFixed(4)}`;

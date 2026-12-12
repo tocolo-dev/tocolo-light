@@ -3,7 +3,14 @@
 import unittest
 from unittest.mock import patch
 
-from common import BUDGET_MODELS, BUNDLED_MODELS, check_usage_replay, outcome
+from common import (
+    BUDGET_MODELS,
+    BUNDLED_MODELS,
+    PIN_FIELDS,
+    RELATION_MODELS,
+    check_usage_replay,
+    outcome,
+)
 from run import findings
 from report import LANES, MUTATIONS, PROCESSOR_CHECKS, PROOF, check_release, release
 
@@ -24,13 +31,32 @@ class ReleaseCheck(unittest.TestCase):
             },
         }
         self.data = {k: {"status": "passed"} for k in LANES}
-        self.data["prepare"]["pins"] = {"hash": {}}
+        self.data["prepare"].update(
+            provisioning={"status": "passed"},
+            pins={"hash": {"status": "passed"}},
+            references={
+                "routes": {"provider": {"status": "passed", "observations": 1}}
+            },
+        )
         for name in ("inventory", "inventory-hf"):
+            self.data[name]["library_sha256"] = (
+                "a" if name == "inventory" else "b"
+            ) * 64
+            self.data[name]["features"] = "cli,ffi,parallel" + (
+                ",hf-tokenizers" if name == "inventory-hf" else ""
+            )
             self.data[name]["results"] = {
+                "catalog": {"status": "passed"},
+                "manifest": {"status": "passed"},
                 "identifiers": {
                     "model": {
-                        k: {"status": "passed"}
-                        for k in ("metadata", "empty", "provisioned", "operations")
+                        "metadata": {"status": "passed"},
+                        "empty": {"status": "passed"},
+                        "provisioned": {"status": "passed"},
+                        "operations": {
+                            "status": "passed",
+                            "operations": ["rerank_pair"],
+                        },
                     }
                 },
                 "bundled": {
@@ -42,11 +68,15 @@ class ReleaseCheck(unittest.TestCase):
                     }
                     for k in BUNDLED_MODELS
                 },
-                "pins": {"origin": {}},
+                "pins": {"origin": {"status": "passed"}},
                 "configs": [
                     {
                         "origins": ["origin"],
-                        "corrupt": {"status": "passed", "trials": ["length", "digest"]},
+                        "key": dict.fromkeys(PIN_FIELDS) | {"sha256": "hash"},
+                        "corrupt": {
+                            "status": "passed",
+                            "trials": ["wrong length", "wrong hash at correct length"],
+                        },
                         "requires_independent_reference": True,
                         "oracle": {"status": "passed", "counts": 1},
                     }
@@ -57,9 +87,15 @@ class ReleaseCheck(unittest.TestCase):
                 },
             }
         self.data["closed"]["results"] = {
-            "public_diagnostics": {"provider": {}},
+            "public_diagnostics": {
+                "provider": {"status": "passed", "summary": {"n": 1}}
+            },
             "declared_routes": 1,
-            "source_holdout": {"records": [{}]},
+            "source_holdout": {
+                "status": "passed",
+                "records": [{"request_sha256": "held"}],
+            },
+            "anthropic_requests": {"status": "passed", "distinct_responses": 1},
             "usage_recordings": {
                 "direct_inputs": [
                     {
@@ -109,7 +145,7 @@ class ReleaseCheck(unittest.TestCase):
             },
         }
         self.data["rust"] = {
-            name: {"test_summaries": ["test result: ok. 1 passed"]}
+            name: {"status": "passed", "test_summaries": ["test result: ok. 1 passed"]}
             for name in (
                 "default",
                 "debug",
@@ -118,6 +154,24 @@ class ReleaseCheck(unittest.TestCase):
                 "crate_consumer",
                 "fresh_consumer",
             )
+        }
+        self.data["rust"].update(
+            {
+                k: {"status": "passed"}
+                for k in (
+                    "format",
+                    "clippy",
+                    "hf-clippy",
+                    "minimal",
+                    "wasm",
+                    "wasm-slim",
+                    "crate",
+                )
+            }
+        )
+        self.data["rust"]["verification"] = {
+            "status": "passed",
+            "test_summaries": ["Ran 1 test in 0.001s", "OK"],
         }
         self.data["proof"].update(
             harness=PROOF, summary="1 successfully verified harnesses"
@@ -135,6 +189,7 @@ class ReleaseCheck(unittest.TestCase):
                 "wordpiece.whole-words",
                 "sampling.hard-admission",
                 "gemini.sdk",
+                *("relations." + model for model in RELATION_MODELS),
                 "relations.qwen-max",
             )
         }
@@ -171,27 +226,33 @@ class ReleaseCheck(unittest.TestCase):
         self.enterContext(
             patch("report.operation_cases", return_value=[{"id": "example"}])
         )
-        self.enterContext(
-            patch(
-                "report.read",
-                side_effect=lambda path: (
-                    [{"id": "model"}]
-                    if path.name == "models.json"
-                    else [{"file": "router-" + k, "sha256": k} for k in ("a", "b")]
-                    + [
-                        {"file": "direct-" + k, "sha256": k}
-                        for k in (
-                            "embeddings",
-                            "generateContent",
-                            "messages",
-                            "responses",
-                        )
-                    ]
-                    if path.name == "references.json"
-                    else {"origin": {"sha256": "hash"}}
-                ),
-            )
-        )
+        files = {
+            "models.json": [
+                {
+                    "id": "model",
+                    "artifact": "origin",
+                    "backend": "artifact",
+                    "task": "reranking",
+                }
+            ],
+            "artifacts.json": {"origin": {"sha256": "hash"}},
+            "hosted_probe_sources.json": {"routes": {"provider": {}}},
+            "holdout-baseline.json": {"held": 0},
+            "anthropic_chat.json": [{}],
+            "references.json": [
+                {"file": "router-" + k, "sha256": k} for k in ("a", "b")
+            ]
+            + [
+                {"file": "direct-" + k, "sha256": k}
+                for k in (
+                    "embeddings",
+                    "generateContent",
+                    "messages",
+                    "responses",
+                )
+            ],
+        }
+        self.enterContext(patch("report.read", side_effect=lambda p: files[p.name]))
 
     def check(self):
         check_release(self.run_info, self.data)
@@ -291,6 +352,68 @@ class ReleaseCheck(unittest.TestCase):
                 with self.assertRaisesRegex(AssertionError, message):
                     self.check()
 
+    def test_cannot_count_the_same_build_twice(self):
+        self.data["inventory-hf"]["library_sha256"] = self.data["inventory"][
+            "library_sha256"
+        ]
+        with self.assertRaisesRegex(AssertionError, "repeated native build"):
+            self.check()
+
+    def test_exact_config_cannot_opt_out_of_comparison(self):
+        group = self.data["inventory"]["results"]["configs"][0]
+        group.update(
+            requires_independent_reference=False,
+            oracle={"status": "regression_only", "counts": 1},
+        )
+        with self.assertRaisesRegex(AssertionError, "missing independent"):
+            self.check()
+
+    def test_missing_advertised_operations(self):
+        self.data["inventory"]["results"]["identifiers"]["model"]["operations"][
+            "operations"
+        ].clear()
+        with self.assertRaisesRegex(AssertionError, "missing operations"):
+            self.check()
+
+    def test_malformed_inventory_configuration(self):
+        inv = self.data["inventory"]["results"]
+        with (
+            patch.dict(inv["configs"][0]["key"], {"format": "unknown"}),
+            self.assertRaisesRegex(AssertionError, "configuration mismatch"),
+        ):
+            self.check()
+        inv["pins"]["origin"].clear()
+        with self.assertRaisesRegex(AssertionError, "pin"):
+            self.check()
+
+    def test_incomplete_provider_diagnostics(self):
+        closed = self.data["closed"]["results"]
+        with (
+            patch.dict(closed["public_diagnostics"]["provider"]["summary"], {"n": 0}),
+            self.assertRaisesRegex(AssertionError, "provider replay"),
+        ):
+            self.check()
+        closed["source_holdout"]["records"][0]["request_sha256"] = "other"
+        with self.assertRaisesRegex(AssertionError, "Messages replay"):
+            self.check()
+
+    def test_missing_rust_step_or_empty_verification_discovery(self):
+        rust = self.data["rust"]
+        for lines in (
+            ["Ran 0 tests in 0.00s", "OK"],
+            ["Ran 2 tests in 0.01s", "OK (skipped=2)"],
+        ):
+            with (
+                patch.dict(rust["verification"], {"test_summaries": lines}),
+                self.assertRaisesRegex(
+                    AssertionError, "incomplete Python verification tests"
+                ),
+            ):
+                self.check()
+        del rust["wasm"]
+        with self.assertRaisesRegex(AssertionError, "missing Rust check wasm"):
+            self.check()
+
     def test_stale_checkout(self):
         for field, replacement in [
             ("commit", "old"),
@@ -342,6 +465,25 @@ class ReleaseCheck(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError, "contracts"):
             self.check()
 
+    def test_release_requires_opt_in_korean_embedding(self):
+        del self.data["contracts"]["results"][
+            "relations.kakaocorp/kanana-2-3b-embedding"
+        ]
+        with self.assertRaisesRegex(AssertionError, "contracts"):
+            self.check()
+
+    def test_inventory_report_distinguishes_repeated_hangul_inputs_and_pairs(self):
+        inv = self.data["inventory"]
+        oracle = inv["results"]["configs"][0]["oracle"]
+        oracle.update(hangul_forms=33_117, counts=33_398)
+        with patch("report.read_run", return_value=(self.run_info, {"inventory": inv})):
+            text = release(None)
+            self.assertIn("33,117 check the same Hangul forms", text)
+            self.assertIn("281 cover other inputs", text)
+            self.assertIn("one Korean query–document pair", text)
+            oracle["status"] = "failed"
+            self.assertNotIn("Hangul forms", release(None))
+
     def test_processor_table_separates_counts_from_errors(self):
         evidence = {"contracts": self.data["contracts"]}
         evidence["contracts"]["results"]["voyage.processor"].update(
@@ -376,6 +518,18 @@ class ReleaseCheck(unittest.TestCase):
         self.data["packages"]["tocolo-wasm"]["digest"] = "right"
         with self.assertRaisesRegex(AssertionError, "wrong browser archive"):
             self.check()
+
+    def test_korean_config_requires_every_hangul_form(self):
+        with patch("report.korean_artifacts", return_value={"origin"}):
+            with self.assertRaisesRegex(AssertionError, "missing Hangul forms"):
+                self.check()
+            for key in ("inventory", "inventory-hf"):
+                group = self.data[key]["results"]["configs"][0]
+                group["oracle"].update(hangul_forms=33_117, counts=33_117)
+            self.check()
+            group["oracle"]["hangul_forms"] -= 1
+            with self.assertRaisesRegex(AssertionError, "missing Hangul forms"):
+                self.check()
 
     def test_unchecked_exact_config(self):
         self.data["inventory-hf"]["results"]["configs"][0]["oracle"]["status"] = (

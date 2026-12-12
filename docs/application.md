@@ -18,7 +18,13 @@ Create separate pools for isolated caches. Retry failed opens after provisioning
 
 To [measure setup costs](../scripts/verification/pool_speed.py) in your application environment, install the Python binding and run `python3 scripts/verification/pool_speed.py --cache ./tokenizers gpt-4o intfloat/multilingual-e5-base` with the listed artifacts available. The script checks identical results and reports separate warm medians for a fresh counter, a pooled open and a reused counter.
 
-The example below requires the pinned Ergo tokenizer. With the CLI installed, run `tocolo --cache ./tokenizers cache install Amazon-FMR/Ergo` once on a connected machine or import a previously prepared cache bundle. The counter itself never downloads missing files.
+### Install a tokenizer
+
+The CLI reads `TOCOLO_CACHE` and has a default cache directory. **Pass the cache directory explicitly in your application.** With no cache, a counter can return an estimate even after a successful CLI install. Use `exact_text` to reject that fallback.
+
+For example, inspect the pinned Ergo revision and license with `tocolo --cache ./tokenizers cache status Amazon-FMR/Ergo`. External tokenizers have [their own terms](../NOTICE). After checking the model card, run `tocolo --cache ./tokenizers cache install Amazon-FMR/Ergo` once on a connected machine. For offline setup, append `--file /path/to/tokenizer.json` to install a matching local copy or [import a cache bundle](examples.md#cli--offline-tokenizer-cache).
+
+Use `Options { cache: Some("./tokenizers".as_ref()), exact_text: true }` in Rust, `{ cache: "./tokenizers", exactText: true }` in Node or `cache="./tokenizers", exact_text=True` in Python. Relative paths resolve from the application's working directory.
 
 ```python
 from tocolo import CounterPool
@@ -37,7 +43,7 @@ Use `models()` to list the catalog. To inspect one entry, call `model_info(id)` 
 - Preserve case when copying model IDs. `moonshotai/Kimi-K3.1-Pro` selects the installable checkpoint, while `moonshotai/kimi-k3.1-pro` selects a hosted estimate. The same distinction applies to Kimi K2.7 Code.
 - Lookup tries the exact catalog ID first, then a case-insensitive match and matching provider prefixes. For example, `openai/gpt-4o` and `openrouter/openai/gpt-4o` resolve to `gpt-4o`. The conflicting prefix in `anthropic/gpt-4o` is rejected.
 - Keep the gateway prefix for [reviewed OpenRouter names](../data/openrouter_aliases.json). For example, `openrouter/anthropic/claude-sonnet-4.6` resolves to `claude-sonnet-4-6`. The [gateway's April Flash](https://openrouter.ai/deepseek/deepseek-v4-flash) maps to `deepseek-ai/DeepSeek-V4-Flash`. The [native name](https://api-docs.deepseek.com/quick_start/pricing/) `deepseek-v4-flash` points to V4.1 Flash 1017. The same distinction applies to Pro and Vision Exp.
-- Keep the actual request ID and upstream alongside the resolved ID. A tokenizer match says nothing about the price or the hosted prompt format. Supply the route's rate card when it differs. The [validation planner](live-verification.md) separates free, batch and moving names.
+- Keep the actual request ID and upstream alongside the resolved ID. Check the route's limits, price and prompt format separately. For example, [Liquid's LFM2.5 checkpoint](https://huggingface.co/LiquidAI/LFM2.5-24B-A2B/blob/3dc4cd09c9a2a99e1e819693e79d3aba5e9bb4f2/README.md) supports 131,072 tokens, while [OpenRouter](https://openrouter.ai/liquid/lfm-2.5-24b-a2b) lists 128,000 for its deployment. The [validation planner](live-verification.md) separates free, batch and moving names.
 - An unrecognized dated snapshot (`-YYYY-MM-DD` or `-YYYYMMDD`) can map to the base model. Its quality drops to `estimate` and its method starts with `snapshot_alias:`. Use `exact_text` to reject this fallback. If a request names an unknown snapshot, open a counter for that snapshot before counting the request. A base-model counter rejects the mismatch. In Rust, `counter.matches_model(id)` also accepts reviewed aliases.
 - For a private fine-tune or an unlisted checkpoint, [load a local tokenizer](#bring-your-own-tokenizer).
 
@@ -76,6 +82,35 @@ For a recurring workload on an estimated route, `Counter::calibrated_text` and `
 ### Bring your own tokenizer
 
 Use `Counter::from_tokenizer_file` or `Counter::from_tokenizer_bytes` for a private or newly released tokenizer. Choose `CustomFormat::HuggingFaceJson`, `Tiktoken { pattern }`, `Tekken` or `SentencePiece` and enable the corresponding backend. Pin the file digest and verify edge cases against the originating implementation. For tiktoken, supply the matching pre-tokenization regex. A custom counter describes that local text tokenizer only. Provide context limits and pricing separately, and validate any chat or media formatting in the application. For a catalog entry, `Counter::from_artifact_bytes` checks the registered digest.
+
+## Reranking
+
+A search system can retrieve candidates with an embedding model and then use a reranker to score each candidate against the query. Budget each pair separately. The query, separators and any default instruction are repeated for every document. Tocolo counts the input. It does not produce relevance scores.
+
+Install the [reranker's tokenizer](models.md#rerankers) once. For example, run `tocolo --cache ./tokenizers cache install cross-encoder/ms-marco-MiniLM-L6-v2`. Then use the same counter for all candidates.
+
+```python
+from tocolo import Counter
+
+query = "refund policy"
+documents = ["Returns are accepted within 30 days.", "Shipping takes two days."]
+with Counter("cross-encoder/ms-marco-MiniLM-L6-v2",
+             cache="./tokenizers", exact_text=True) as counter:
+    lengths = [counter.rerank_pair(query, doc)["tokens"] for doc in documents]
+    assert lengths[0] == 13
+    fits = [counter.check_context(n)["fits"] for n in lengths]
+```
+
+For the first candidate the two strings alone cost 10 tokens on MiniLM. The three sequence markers bring the pair to 13. On BGE reranker v2 M3 the same strings cost 11 and the pair costs 15. On Qwen3 Reranker 0.6B they also cost 11, but its default instruction and chat framing bring the total to 83.
+
+Use `Counter::rerank_pair` in Rust, `rerankPair` in Node or the JSON operation `{"op":"rerank_pair","query":"refund policy","document":"Returns are accepted within 30 days."}`. The CLI accepts `tocolo --cache ./tokenizers rerank-pair cross-encoder/ms-marco-MiniLM-L6-v2 "refund policy" --file policy.txt`. Check `capabilities.rerank_pair` before dispatch. This operation requires the installed checkpoint and returns a count before padding or truncation.
+
+- KURE Nano, BGE, MiniLM, GTE and Hindsight use the tokenizer's pair processor. Multilingual mMARCO MiniLM and GTE Multilingual insert four markers. English MS MARCO MiniLM, GTE ModernBERT and Hindsight insert three. Both GTE examples truncate at 512 tokens within an 8,192-token window.
+- KURE Base and NVIDIA Agent Context Aware use the default prompt. Include any agent trace in the supplied query.
+- Qwen3 follows the Transformers example with single newlines. Its example truncates at 8,192 even though the model window is 32,768. Enforce your serving limit separately.
+- Nemotron 3.5 uses its text query and document template. Llama Nemotron v2 uses the single sequence in its model card. Image pairs, custom instructions and service-specific truncation are outside these defaults.
+
+For a custom prompt, count its actual serialization with the matching tokenizer. The [independent reference check](../scripts/eval/verify_rerank_pairs.py) reproduces the [default examples and window boundaries](../tests/fixtures/rerank_pairs.json) from pinned tokenizers, templates and a model card. Use `--list-sources` for the expected paths and hashes, then run with `--cache ./tokenizers --sources ./references`.
 
 ## Structured requests
 
@@ -126,6 +161,8 @@ To control how the tokenizer treats literals such as `<|endoftext|>`, call `text
 ### Sampling and context limits
 
 `estimate_sampled(text, options)` and `estimate_file_sampled(path, options)` sample windows with surrounding context. The file method supports random access. The byte budget covers the sampled windows. Reading surrounding context, scanning frame padding and falling back to a full count can require more bytes.
+
+WordPiece can encode an entire long word as one unknown token even if a fragment costs dozens. At a long word boundary the sampler looks for the rest of the word and credits only the overlapping part. The extra context is bounded by the tokenizer's word length limit, with additional room for decomposed Hangul when the tokenizer applies NFC. Normalization, added tokens and unusually long runs can still affect these estimates.
 
 For effective inputs up to 1 MiB, a zero estimate triggers a full count. The same applies when the windows average at most one observed token, the interval includes zero and relative uncertainty reaches 100%. This catches short islands of text among whitespace. Larger inputs can still have a zero estimate despite containing tokens. Check `exact_fallback` to see whether the counter processed the entire input. Even a full pass on an estimated model retains estimate quality.
 
@@ -180,6 +217,8 @@ with Counter("gpt-4o") as model:
 
 The bundled sheet records the models.dev snapshot digest. [GPT-6.3 Astra](https://developers.openai.com/api/docs/models/gpt-6.3-astra) and [Meta Muse Ember 1.1 and Spark 1.3](https://dev.meta.ai/docs/pricing-rate-limits) use provider rate cards. Check the specific model's limits separately. A missing rate or limit means the catalog has no reviewed value. [Prices](../data/pricing.json) · [Limits](../data/models.json)
 
+When a price sheet contains separate rates for a base model and a specific alias or dated ID, open the counter with the ID you pay for. Its explicit rate wins. Comparison results keep the canonical ID in `model` and include `requested_model` when the supplied ID differs. This lets you tell two routes apart after sorting by cost.
+
 ### Local tariffs and currency conversion
 
 The existing `cost` operation and bundled prices use USD. Choose `currency_cost` when you have a local tariff or a dated exchange rate. Both modes apply the same context thresholds, batch rules, and usage categories. Rates never come from a network call. Currency codes must contain three uppercase ASCII letters. Callers are responsible for checking the actual currency and effective date.
@@ -218,6 +257,8 @@ A `currency_cost` request takes a `usage` object and either of these objects as 
 The result retains the table source, tier and any exchange ratio. Each converted line rounds to the nearest trillionth, ties to even. The total sums the rounded lines. Keep the decimal strings or use a decimal library until presentation. Choose locale, minor units and invoice rounding in the application. Existing streaming, profiling and comparison fields named `*_usd` remain USD. No conversion, default provider, tax or settlement policy is inferred from a model name or system locale.
 
 ## Media
+
+For audio, inspect `model_info(id)["capabilities"]["audio"]` in Python. Each supported direction (`input` or `output`) reports its rule, unit and, when fixed, `required_sample_rate` in Hz. Pass PCM frames per channel at the actual rate. An absent rate means the rule accepts a range of rates. To estimate a resampled clip, pass `allow_resample=True` to Python’s `audio` or call `Counter::audio_resampled` in Rust. The result can describe encoder positions, placeholder tokens or generated codec frames. Only combine quantities that share the same context budget.
 
 Read the `unit` alongside the numeric count. `tokens`, `audio_tokens`, `encoder_positions`, `codec_frames` and `placeholders` describe different quantities. In Rust, `model_info(id)` returns the canonical model and capabilities for the requested ID. Use those capabilities or `Counter::capabilities()` to inspect operations, units and processor metadata. Calling `Model::capabilities()` on the canonical model loses any downgrade for an unrecognized dated snapshot.
 

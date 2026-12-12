@@ -68,6 +68,11 @@ public final class Counter implements AutoCloseable {
         return use(c -> api.textJson(c, text, true));
     }
 
+    /** Count a query and one document with the default reranker formatting before truncation. */
+    public String rerankPairJson(String query, String document) {
+        return use(c -> api.rerankPairJson(c, query, document));
+    }
+
     /** Scalar raw count without JSON. Use infoJson to check the tokenizer quality. */
     public long tokens(String text) {
         return use(c -> api.tokens(c, text));

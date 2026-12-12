@@ -12,6 +12,8 @@ from common import (
     BUDGET_MODELS,
     BUNDLED_MODELS,
     FIXTURES,
+    PIN_FIELDS,
+    check_runtime_pin,
     expect,
     outcome,
     read,
@@ -21,7 +23,6 @@ from common import (
 )
 from oracles import budget_relations, bundled_encoding, compare_config, compare_bundled
 
-FIELDS = ("sha256", "format", "chunking", "pattern", "ordinary_vocab_size")
 CLAUDE = read(FIXTURES / "contracts/claude-methods.json")
 BASIS = read(ROOT / "data/text_mappings.json")
 
@@ -79,8 +80,14 @@ def declared_operations(counter, model):
     # Exercise an actual call for every advertised direction. Exact known values are
     # independently checked by the versioned contracts and native binding suite.
     checks = []
+    caps = model_info(model["id"])["capabilities"]
+    expect(caps, {"rerank_pair": model["task"] == "reranking"})
+    if caps["rerank_pair"]:
+        pair = counter.rerank_pair("환불 기준", "반품은 30일 이내에 가능합니다.")
+        expect(pair, {"quality": "exact", "unit": "tokens"})
+        checks.append(("rerank_pair", pair["tokens"]))
     if rule := model.get("video"):
-        expect(model_info(model["id"])["capabilities"], {"video": rule})
+        expect(caps, {"video": rule})
         clip = counter.video(10_000, width=768, height=432)
         expect(clip, {"quality": "estimate", "unit": "tokens"})
         checks.append(("video", clip["tokens"]))
@@ -90,17 +97,9 @@ def declared_operations(counter, model):
         checks.append(("pdf", counter.pdf_file(FIXTURES / "two-pages.pdf")["tokens"]))
     if model.get("single_user"):
         checks.append(("user_message", counter.user_message("hello")["tokens"]))
-    audio_caps = model_info(model["id"])["capabilities"].get("audio", {})
+    audio_caps = caps.get("audio", {})
     for direction, rule in model.get("audio", {}).items():
-        hz = {
-            "fish_dac": 44100,
-            "ming_latents": 44100,
-            "voxtral_tts_reference": 24000,
-            "breeze_codec": 24000,
-            "muse_spark_open": 24000,
-            "muse_voice_transcribe": 24000,
-            "mimo_audio_patches": 24000,
-        }.get(rule, 16000)
+        hz = audio_caps[direction].get("required_sample_rate", 16000)
         actual = counter.audio(hz, hz, direction)
         expect(audio_caps[direction], {"rule": rule, "unit": actual["unit"]})
         checks.append(("audio." + direction, actual["tokens"]))
@@ -140,7 +139,7 @@ def run(cache):
             isinstance(digest, str) and re.fullmatch(r"[0-9a-f]{64}", digest),
             f"invalid artifact SHA-256 for {origin}",
         )
-        groups[tuple(pin.get(k) for k in FIELDS)].append(origin)
+        groups[tuple(pin.get(k) for k in PIN_FIELDS)].append(origin)
     aliases = defaultdict(list)
     for model in catalog:
         aliases[model.get("artifact")].append(model)
@@ -154,28 +153,7 @@ def run(cache):
     for origin, pin in pins.items():
 
         def pin_contract():
-            # Only the runtime fields belong to artifacts(). The manifest also stores
-            # generator inputs such as template model lists and reference provenance.
-            runtime = {
-                k: v
-                for k, v in pin.items()
-                if k
-                in {
-                    *FIELDS,
-                    "bytes",
-                    "license",
-                    "revision",
-                    "url",
-                    "speech_voices",
-                    "embedding_special_tokens",
-                }
-            }
-            if "user_template" in pin:
-                template = pin["user_template"]
-                runtime["user_template"] = {
-                    k: template[k] for k in ("style", "fixed_tokens", "sha256")
-                }
-            expect(registry[origin], runtime)
+            check_runtime_pin(origin, registry[origin], pin)
             require(
                 pin["bytes"] > 0 and pin["revision"] and pin["license"],
                 "incomplete artifact pin",
@@ -263,7 +241,7 @@ def run(cache):
             path = cache / pin["sha256"]
             if key[0] not in digests:
                 digests[key[0]] = sha(path) if path.is_file() else None
-            group = {"key": dict(zip(FIELDS, key)), "origins": origins}
+            group = {"key": dict(zip(PIN_FIELDS, key)), "origins": origins}
             result["configs"].append(group)
             assigned = [m for name in origins for m in aliases[name]]
             if not assigned:

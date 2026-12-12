@@ -33,6 +33,7 @@ public final class JavaConsumer {
 
     private static void text(Counter c) {
         check(c.infoJson().contains("\"quality\":\"exact\""), "wrong tokenizer quality");
+        rejects(TocoloException.class, () -> c.rerankPairJson("query", "doc"));
         check(c.textJson("a\0b").contains("\"tokens\":3"), "embedded NUL");
         check(c.countJson("{\"op\":\"text\",\"text\":\"a\\u0000b\"}").equals(c.textJson("a\0b")),
               "JSON and buffer counts differ");
@@ -95,6 +96,7 @@ public final class JavaConsumer {
             c.close();
         }
         rejects(IllegalStateException.class, () -> c.tokens(""));
+        rejects(IllegalStateException.class, () -> c.rerankPairJson("", ""));
         rejects(IllegalStateException.class, () -> c.textBatch(List.of()));
         rejects(IllegalStateException.class, c::infoJson);
     }
@@ -119,6 +121,12 @@ public final class JavaConsumer {
             check(custom.tokens("hello world") == 2, "custom tokenizer");
         }
         if (args.length > 2) {
+            try (var pair = api.open("nlpai-lab/KURE-Reranker-nano", Path.of(args[2]), true)) {
+                String result = pair.rerankPairJson("한글[SEP]", "<s>\t</s>\0<mask>");
+                check(result.contains("\"tokens\":15") && result.contains("kure_nano"), "NUL in document");
+                check(pair.rerankPairJson("", "").contains("\"tokens\":3"), "empty pair");
+                rejects(IllegalArgumentException.class, () -> pair.rerankPairJson("valid", "\ud800"));
+            }
             var data = Files.readAllBytes(Path.of(args[2], args[3]));
             try (var disk = api.open(EMBEDDING, Path.of(args[2]), true);
                  var bytes = api.openArtifact(EMBEDDING, data, true)) {

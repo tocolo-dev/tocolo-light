@@ -9,7 +9,8 @@ from pathlib import Path
 import tokenizers
 from tocolo import Counter
 
-EVIDENCE = Path(__file__).resolve().parents[2] / "docs/evidence/korean-tokenizers.json"
+ROOT = Path(__file__).resolve().parents[2]
+EVIDENCE = ROOT / "docs/evidence/korean-tokenizers.json"
 
 
 def digest(values):
@@ -17,13 +18,20 @@ def digest(values):
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
-def verify(pin, texts, assets, library):
+def verify(pin, texts, assets, library, cache):
     model = pin["model"]
-    if not re.fullmatch(r"[\w.-]+/[\w.-]+", model) or not re.fullmatch(
-        "[0-9a-f]{40}", pin["revision"]
+    repo = pin.get("artifact", model)
+    if (
+        not re.fullmatch(r"\w[\w.-]*/\w[\w.-]*", repo)
+        or not re.fullmatch("[0-9a-f]{40}", pin["revision"])
+        or not re.fullmatch("[0-9a-f]{64}", pin["sha256"])
     ):
         raise ValueError(f"invalid checkpoint pin for {model!r}")
-    path = assets / model.replace("/", "_") / "tokenizer.json"
+    path = (
+        cache / pin["sha256"]
+        if cache is not None
+        else assets / repo.replace("/", "_") / "tokenizer.json"
+    )
     if path.stat().st_size != pin["size"]:
         raise ValueError(f"{model}: tokenizer size mismatch")
     data = path.read_bytes()
@@ -52,26 +60,38 @@ def verify(pin, texts, assets, library):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
-        "--assets", type=Path, required=True, help="local snapshot root"
-    )
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--assets", type=Path, help="original 20-checkpoint snapshot root")
+    source.add_argument("--cache", type=Path, help="Tocolo SHA-256 cache for all checkpoints")
     parser.add_argument(
         "--library", type=Path, required=True, help="native FFI library"
     )
     args = parser.parse_args()
     data = json.loads(EVIDENCE.read_bytes())
     texts, pins = data["cases"], data["checkpoints"]
-    if tokenizers.__version__ != data["tokenizers"]:
-        parser.error(f"requires tokenizers=={data['tokenizers']}")
+    if tokenizers.__version__ not in (data["tokenizers"], "0.23.2", "0.23.3"):
+        parser.error("use tokenizers 0.22.2, 0.23.2 or 0.23.3")
     if len(texts) != 128 or digest(texts) != data["cases_sha256"]:
         parser.error("missing or changed test inputs")
     if len(pins) != 20 or len({p["model"] for p in pins}) != 20:
-        parser.error("expected 20 distinct checkpoints")
+        parser.error("expected 20 distinct checkpoints in the original study")
+    if args.cache is not None:
+        pins = pins + data["additional_checkpoints"]
+        providers = json.loads((ROOT / "tests/fixtures/korean_text.json").read_bytes())[
+            "providers"
+        ]
+        reviewed = {
+            m["id"]
+            for m in json.loads((ROOT / "data/models.json").read_bytes())
+            if m["provider"] in providers and m["backend"] == "artifact"
+        }
+        if len(pins) != len(reviewed) or {p["model"] for p in pins} != reviewed:
+            parser.error("Korean study must cover every reviewed checkpoint once")
 
     try:
         library = args.library.resolve(strict=True)
         for pin in pins:
-            verify(pin, texts, args.assets, library)
+            verify(pin, texts, args.assets, library, args.cache)
     except (OSError, ValueError) as exc:
         parser.error(str(exc))
     print(f"{len(pins) * len(texts)} checkpoint/input pairs matched in both paths")
