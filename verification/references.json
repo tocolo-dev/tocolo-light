@@ -15,6 +15,16 @@
     "sha256": "27225450ac9c6529872ee1924fcb0962ff5634834f817040f444118116f4e516"
   },
   {
+    "file": "qwen_embed_2B.json",
+    "url": "https://huggingface.co/Qwen/Qwen3-VL-Embedding-2B/resolve/9f2f7e710d6d81056aa5c0a4f04764fec6bb7bda/preprocessor_config.json",
+    "sha256": "d75c1f9f474add87cb0188d43c4fbf5c232d2af64f156fcefc5311089049100d"
+  },
+  {
+    "file": "qwen_embed_8B.json",
+    "url": "https://huggingface.co/Qwen/Qwen3-VL-Embedding-8B/resolve/2c4565515e0f265c6511776e7193b22c0968ddc7/preprocessor_config.json",
+    "sha256": "d6ccdc0fe0f6b49aaeb3c10d2687289a057233ed685b30155202898a0e5e470f"
+  },
+  {
     "file": "fiddle-1.1.8.gem",
     "url": "https://rubygems.org/downloads/fiddle-1.1.8.gem",
     "sha256": "7fa8ee3627271497f3add5503acdbc3f40b32f610fc1cf49634f083ef3f32eee"

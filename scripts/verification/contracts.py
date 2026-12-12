@@ -3,6 +3,7 @@
 import ast
 import base64
 import hashlib
+import json
 import math
 import random
 import re
@@ -48,8 +49,22 @@ def replay(case, cache):
             )
 
 
+def verified_bytes(path, digest):
+    data = path.read_bytes()
+    expect(hashlib.sha256(data).hexdigest(), digest)
+    return data
+
+
+def artifact_bytes(cache, origin):
+    digest = PINS[origin]["sha256"]
+    require(
+        re.fullmatch(r"[0-9a-f]{64}", digest), f"invalid artifact SHA-256 for {origin}"
+    )
+    return verified_bytes(cache / digest, digest)
+
+
 def bge(cache):
-    engine = Tokenizer.from_file(str(cache / PINS[BGE]["sha256"]))
+    engine = Tokenizer.from_buffer(artifact_bytes(cache, BGE))
     engine.no_padding()
     engine.no_truncation()
     words = [
@@ -127,13 +142,11 @@ def gemini(cache):
         sha(google.__file__),
         "f7cf0985af5b1630b45e1ae151720c13976b8b832f9d482e6f885c3cc60cd1ef",
     )
-    digest = PINS["google/gemma_pytorch"]["sha256"]
-    require(sha(cache / digest) == digest, "incorrect Google SentencePiece model")
     # Replace only the SDK's I/O. It still loads the model and runs its own request traversal.
     with patch.object(
         google.loader,
         "_load_model_proto_bytes",
-        return_value=(cache / digest).read_bytes(),
+        return_value=artifact_bytes(cache, "google/gemma_pytorch"),
     ):
         sdk = google.LocalTokenizer("gemini-2.5-pro")
     rows = read(FIXTURES / "gemini_chat.json")
@@ -164,19 +177,34 @@ def gemini(cache):
     }
 
 
-def qwen(refs):
-    path = refs / "qwen_resize.py"
-    expect(
-        sha(path), "7820a0fcca107e75605e08d9b774285ca2b0316f857bc0225c779794705ecf4f"
-    )
+def load_resize(path, digest):
+    # Parse exactly the bytes we verified, and only load the pinned function.
+    source = verified_bytes(path, digest)
     (node,) = [
         n
-        for n in ast.parse(path.read_bytes()).body
+        for n in ast.parse(source).body
         if isinstance(n, ast.FunctionDef) and n.name == "smart_resize"
     ]
-    namespace = {"math": math}
+    namespace = {
+        "math": math,
+        "__builtins__": {
+            "int": int,
+            "min": min,
+            "max": max,
+            "round": round,
+            "ValueError": ValueError,
+        },
+    }
     exec(
         compile(ast.Module(body=[node], type_ignores=[]), str(path), "exec"), namespace
+    )
+    return namespace["smart_resize"]
+
+
+def qwen(refs):
+    resize = load_resize(
+        refs / "qwen_resize.py",
+        "7820a0fcca107e75605e08d9b774285ca2b0316f857bc0225c779794705ecf4f",
     )
     sizes = [
         (i, i)
@@ -204,21 +232,23 @@ def qwen(refs):
         )
     ]
     sizes += [(2000, 10), (2001, 10), (10, 2001), (1311, 478), (3800, 9100)]
-    for model, name in [
-        ("qwen3-vl-30b-a3b", "qwen3vl"),
-        ("Qwen/Qwen3.5-27B", "qwen35"),
-    ]:
-        config = refs / (name + ".json")
-        expect(
-            sha(config),
-            "27225450ac9c6529872ee1924fcb0962ff5634834f817040f444118116f4e516",
-        )
-        cfg = read(config)
+    configs = {
+        "qwen3-vl-30b-a3b": "qwen3vl.json",
+        "Qwen/Qwen3.5-27B": "qwen35.json",
+        "Qwen/Qwen3-VL-Embedding-2B": "qwen_embed_2B.json",
+        "Qwen/Qwen3-VL-Embedding-8B": "qwen_embed_8B.json",
+    }
+    digests = {
+        ref["file"]: ref["sha256"]
+        for ref in read(ROOT / "verification/references.json")
+    }
+    for model, name in configs.items():
+        cfg = json.loads(verified_bytes(refs / name, digests[name]))
         factor = cfg["patch_size"] * cfg["merge_size"]
         with Counter(model) as c:
             for width, height in sizes:
                 try:
-                    h, w = namespace["smart_resize"](
+                    h, w = resize(
                         height,
                         width,
                         factor,
@@ -234,7 +264,7 @@ def qwen(refs):
                 )
     return {
         "dimension_pairs": len(sizes),
-        "routes": 2,
+        "routes": len(configs),
         "reference": "Transformers v4.57.1 + checkpoint config",
     }
 

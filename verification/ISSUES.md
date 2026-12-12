@@ -103,6 +103,18 @@ The [usage replay](../scripts/verification/holdout.py) matched all four short Be
 
 The [AWS guide](https://docs.aws.amazon.com/nova/latest/nova2-userguide/using-multimodal-models.html) describes 960 sampled frames for long videos but gives 1,200 frames for 20 minutes. Lexcount rejects longer Nova 2 Lite clips until the policy is verified. A direct 20-minute public example that separates video from other input would distinguish 276,480 from 345,600 tokens.
 
+### V-021 · Hosted preprocessing can differ from a public processor
+
+**Reproduce** with a 2,048 × 2,048 image on `Qwen/Qwen3-VL-Embedding-2B`. The default [processor](https://huggingface.co/Qwen/Qwen3-VL-Embedding-2B/blob/9f2f7e710d6d81056aa5c0a4f04764fec6bb7bda/preprocessor_config.json) caps area at 1,310,720 pixels. The [optional helper](https://huggingface.co/Qwen/Qwen3-VL-Embedding-2B/blob/9f2f7e710d6d81056aa5c0a4f04764fec6bb7bda/scripts/qwen3_vl_embedding.py) overrides it to 1,843,200. These yield different spatial grids. Lexcount implements the former. Video timestamp labels, optional soundtrack extraction and custom query templates can introduce further differences.
+
+**Next check** is an independent set of public, versioned processor fixtures covering both presets, including image downscaling and sampled clip boundaries. Keep the request quality at estimate until the wrapper is known. [Coverage conventions](../docs/multimodal.md)
+
+### V-022 · Publication evidence for source and WebAssembly archives
+
+**Reproduce** by tracing the native receipt checks and registry steps in [release.yml](../.github/workflows/release.yml). The local package tests exercise clean installations. They do not establish that a separately rebuilt crate or WASM archive has the same bytes as that test.
+
+**Next check** is to carry versioned digests for the two WASM archives and crate into the publishing job, compare them before registry access and pin publishing dependencies. Test that replacing one archive makes a dry run fail.
+
 ## Improvements to consider
 
 - **Stage further dependency upgrades.** The compatible Cargo update on December 11 left `base64`, `imagesize` and `fancy-regex` outside the current ranges. Test these separately against malformed encodings, media dimensions and scanner parity. Keep the independently pinned Python Tokenizers oracle until a separate reference refresh is reviewed.

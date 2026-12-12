@@ -1,5 +1,6 @@
 """Resolve the full expected inventory before checking caches, routing and raw-text parity."""
 
+import re
 import shutil
 import tempfile
 from collections import defaultdict
@@ -106,9 +107,10 @@ def declared_operations(counter, model):
     return {"operations": [op for op, _ in checks]}
 
 
-def corrupt_check(model, pin, directory, original):
-    path = directory / pin["sha256"]
-    path.write_bytes(b"invalid")
+def corrupt_check(model, directory, original):
+    path = directory / original.name
+    with path.open("xb") as file:
+        file.write(b"invalid")
     try:
         rejects(lambda: Counter(model["id"], cache=str(directory)), "mismatch")
         if original.is_file():
@@ -129,6 +131,13 @@ def run(cache):
     pins = read(ROOT / "data/artifacts.json")
     groups = defaultdict(list)
     for origin, pin in pins.items():
+        # Digests become filenames for reads, writes and cleanup. Fail before
+        # building any paths, rather than recording a nonfatal pin outcome.
+        digest = pin.get("sha256")
+        require(
+            isinstance(digest, str) and re.fullmatch(r"[0-9a-f]{64}", digest),
+            f"invalid artifact SHA-256 for {origin}",
+        )
         groups[tuple(pin.get(k) for k in FIELDS)].append(origin)
     aliases = defaultdict(list)
     for model in catalog:
@@ -158,10 +167,7 @@ def run(cache):
                 }
             expect(registry[origin], runtime)
             require(
-                len(pin["sha256"]) == 64
-                and pin["bytes"] > 0
-                and pin["revision"]
-                and pin["license"],
+                pin["bytes"] > 0 and pin["revision"] and pin["license"],
                 "incomplete artifact pin",
             )
 
@@ -239,9 +245,7 @@ def run(cache):
                 (m for m in assigned if m["backend"] == "artifact"), assigned[0]
             )
             group["requires_independent_reference"] = model["backend"] == "artifact"
-            group["corrupt"] = outcome(
-                lambda: corrupt_check(model, pin, Path(temp), path)
-            )
+            group["corrupt"] = outcome(lambda: corrupt_check(model, Path(temp), path))
             valid = (
                 path.is_file()
                 and digests[key[0]] == key[0]

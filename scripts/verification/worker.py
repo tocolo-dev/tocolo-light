@@ -1,9 +1,48 @@
 """Run one in-process verification lane. Launch via run.py for isolation and provenance."""
 
 import argparse
+import re
+import subprocess
+import tempfile
 from pathlib import Path
 
 from common import ROOT, sha, read, write, require
+
+
+def fetch_reference(refs, pin):
+    name, digest = pin["file"], pin["sha256"]
+    require(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", name), "invalid reference name")
+    require(re.fullmatch(r"[0-9a-f]{64}", digest), f"invalid reference SHA-256: {name}")
+    require(pin["url"].startswith("https://"), f"expected HTTPS reference: {name}")
+    path = refs / name
+    require(not path.is_symlink(), f"symlink in reference cache: {name}")
+    if path.is_file() and sha(path) == digest:
+        return
+    # Keep incomplete or unverified data out of the cache, even on failure.
+    with tempfile.TemporaryDirectory(dir=refs) as temp:
+        staged = Path(temp) / "download"
+        subprocess.run(
+            [
+                "curl",
+                "--disable",
+                "-fsSL",
+                "--proto",
+                "=https",
+                "--proto-redir",
+                "=https",
+                "--max-time",
+                "120",
+                "--retry",
+                "2",
+                "-o",
+                str(staged),
+                "--",
+                pin["url"],
+            ],
+            check=True,
+        )
+        require(sha(staged) == digest, f"reference digest differs: {name}")
+        staged.replace(path)
 
 
 def main():
@@ -52,7 +91,6 @@ def main():
 
         result = run(out, kani_environment(out))
     else:
-        import subprocess
         import tiktoken
         from closed import data
 
@@ -60,30 +98,7 @@ def main():
         for pin in read(ROOT / "verification/references.json"):
             if args.lane == "fetch-pr" and not pin["file"].startswith("qwen"):
                 continue
-            path = refs / pin["file"]
-            if not path.is_file() or sha(path) != pin["sha256"]:
-                subprocess.run(
-                    [
-                        "curl",
-                        "--disable",
-                        "-fsSL",
-                        "--proto",
-                        "=https",
-                        "--proto-redir",
-                        "=https",
-                        "--max-time",
-                        "120",
-                        "--retry",
-                        "2",
-                        "-o",
-                        str(path),
-                        pin["url"],
-                    ],
-                    check=True,
-                )
-            require(
-                sha(path) == pin["sha256"], f"reference digest differs: {pin['file']}"
-            )
+            fetch_reference(refs, pin)
         for name in ("cl100k_base", "o200k_base"):
             tiktoken.get_encoding(name)
         if args.lane == "fetch-pr":

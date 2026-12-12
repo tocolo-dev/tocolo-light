@@ -101,11 +101,14 @@ def run(args):
     history = out / "runs" / run_id
     history.mkdir(parents=True)
     env = dict(os.environ)
-    native_target = ROOT / "target"
+    # All Cargo commands run from ROOT. Resolve relative overrides once so the
+    # package consumer and evidence hashes use the same output as the build.
+    native_target = (ROOT / (env.get("CARGO_TARGET_DIR") or "target")).resolve()
     suffix = "dylib" if sys.platform == "darwin" else "so"
     native = "liblexcount." + suffix
     py = out / "oracle/bin/python"
     env.update(
+        CARGO_TARGET_DIR=str(native_target),
         PYTHONPATH=str(ROOT / "bindings/python"),
         LEXCOUNT_TEST_CACHE=str(out / "assets"),
         TIKTOKEN_CACHE_DIR=str(out / "tiktoken-cache"),
@@ -399,7 +402,7 @@ def run(args):
                 version = __import__("tomllib").loads(
                     (ROOT / "Cargo.toml").read_text()
                 )["package"]["version"]
-                crate = ROOT / "target/package" / f"lexcount-{version}.crate"
+                crate = native_target / "package" / f"lexcount-{version}.crate"
                 log = command(
                     "crate-consumer",
                     [
