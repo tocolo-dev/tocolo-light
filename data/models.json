@@ -6594,6 +6594,18 @@
     "single_user": true
   },
   {
+    "id": "nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-4GB",
+    "provider": "nvidia",
+    "task": "reasoning",
+    "released": "2026-10-23",
+    "backend": "artifact",
+    "artifact": "nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-BF16",
+    "limits": {
+      "context_window": 65536,
+      "max_output_tokens": 65536
+    }
+  },
+  {
     "id": "nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-BF16",
     "provider": "nvidia",
     "task": "reasoning",

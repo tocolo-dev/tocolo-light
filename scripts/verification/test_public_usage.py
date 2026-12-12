@@ -22,9 +22,27 @@ class PublicUsageTests(unittest.TestCase):
             ({"tools": [], "text": {"format": {"type": "text"}}}, "other"),
             ({"generationConfig": {"responseSchema": None}}, "other"),
             ({"tools": [{"google_search": {}}]}, "tools"),
+            ({"tools": [{"input_examples": []}]}, "tools"),
+            ({"tools": [{"input_examples": [{}]}]}, "tools+input_examples"),
             ({"tools": [{"functionDeclarations": [{}]}]}, "function_declarations"),
             ({"generationConfig": {"responseJsonSchema": {}}}, "schema"),
             ({"generation_config": {"response_schema": {}}}, "schema"),
+            (
+                {"generationConfig": {"responseFormat": {"text": {"schema": {}}}}},
+                "schema",
+            ),
+            (
+                {
+                    "generation_config": {
+                        "response_format": [{"image": {}}, {"text": {"jsonSchema": {}}}]
+                    }
+                },
+                "schema",
+            ),
+            (
+                {"generationConfig": {"responseFormat": [{"image": {"schema": {}}}]}},
+                "other",
+            ),
             ({"output_format": schema}, "schema"),
             ({"output_config": {"format": schema}}, "schema"),
             ({"text": {"format": schema}}, "schema"),

@@ -149,7 +149,7 @@ enum Command {
         #[arg(long)]
         file: Option<PathBuf>,
     },
-    /// Profile a canonical, OpenAI Chat, Anthropic Messages, or Gemini JSON request with per-section token and cost attribution.
+    /// Profile tokens and cost by section for canonical, OpenAI Chat or Responses, Anthropic Messages, Gemini, or single-string embedding JSON.
     Profile {
         model: String,
         #[arg(long)]
@@ -1218,6 +1218,7 @@ fn has_anthropic_specific_markers(value: &Value) -> bool {
         .is_some_and(|arr| {
             arr.iter().any(|t| {
                 t.get("input_schema").is_some()
+                    || t.get("input_examples").is_some()
                     || (t.get("type").is_some() && t.get("function").is_none())
             })
         })

@@ -230,6 +230,14 @@ The [hosted planner](../scripts/validate_live.py) reports unavailable local toke
 
 A sheet with a base rate of 11 and a dated rate of 19 returned 19 through the CLI and 11 through a counter. Counters now preserve the requested ID for pricing while sharing tokenizers. The [installed package test](../tests/fixtures/contracts/operations.json) checks a two-token quote of 38. [Rust tests](../tests/pricing.rs) also cover separate alias rates, sorting and local currencies.
 
+### V-062 · Provider requests could omit examples, schemas or warning details
+
+Claude tool examples now contribute to both the tool estimate and its cacheable prefix. A final text breakpoint includes the same visible output schema as automatic caching. Both forms still leave Claude's private instructions uncounted. The CLI recognizes example-bearing tools when estimating for another model and warns when it drops those examples. Gemini reads nested text schemas in both the REST object and SDK list forms. See the [request controls](../tests/requests.rs) and [CLI detection tests](../tests/cli.rs).
+
+### V-063 · Simple direct Responses inputs could be one token high
+
+The [recording index](../docs/evidence/responses-single.json) covers 38 requests on seven direct IDs with 12 distinct user strings. Attributing six tokens to framing on these inputs corrected the measured difference. The [scope and controls](../docs/studies/route-framing.md#direct-single-user-responses) keep this estimate separate from gateway routes, aliases, tools, prior state and multipart requests.
+
 ## Open product issues
 
 ### V-014 · Nova v1 estimates still undercount some multilingual inputs
@@ -268,6 +276,10 @@ A control run from the December 11 snapshot changed 25 unrelated existing IDs an
 ### V-051 · Published tokenizer counts and gateway accounting can diverge
 
 The [gateway comparison](../docs/live-verification.md#examples-from-real-recordings) checks archived requests and reports the signed difference. In the added sample, two hosts counted the same visible Gemma prompt differently. One Grok 4.3 input in the earlier replay included a reasoning setting and used 123 more input tokens than the generic chat estimate. Seventeen embedding routes matched their checkpoint processors after automatic markers on a single shared input. Keep these observations separate from raw-tokenizer claims. Collect diverse paired requests on the same upstream before fitting any routing-specific overhead.
+
+### V-064 · Requests with tools, thinking or output schemas still need matched controls
+
+In the December 12 [offline replay](../docs/live-verification.md#replay-a-larger-public-sample), 101 of 393 input counts were low by at least ten tokens. Claude accounted for 60 and Gemini for 27. Conversely, all six Gemini schema cases were high by at least ten tokens and used just two distinct bodies. These are selected recordings, with some repeated prompts. For each affected model and revision, compare the same prompt with one option changed at a time. Reserve unseen prompts for validation before fitting any offset. Keep warnings on estimates and use measured provider usage for billing.
 
 ## Improvements to consider
 

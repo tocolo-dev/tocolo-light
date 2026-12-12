@@ -3384,6 +3384,18 @@
     "source": "https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Bolt-E2B-BF16/tree/a72c56a64fbff24246ca8ffb44e7e445c1d08631",
     "released": "2026-12-04"
   },
+  "nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-4GB": {
+    "provider": "nvidia",
+    "task": "reasoning",
+    "released": "2026-10-23",
+    "backend": "artifact",
+    "artifact": "nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-BF16",
+    "limits": {
+      "context_window": 65536,
+      "max_output_tokens": 65536
+    },
+    "source": "https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-4GB/tree/f42033d1f1cbbb6c01610ee05d33644e7a611f49"
+  },
   "nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-BF16": {
     "provider": "nvidia",
     "task": "reasoning",

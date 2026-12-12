@@ -1,13 +1,13 @@
 # Model inventory
 
-The [catalog](../data/models.json) lists 769 model IDs, including named aliases. The [artifact manifest](../data/artifacts.json) has 468 pins with 221 distinct SHA-256 digests. [Resolve a model ID](application.md#resolve-a-model-id) · [How to interpret counts](coverage.md)
+The [catalog](../data/models.json) lists 770 model IDs, including named aliases. The [artifact manifest](../data/artifacts.json) has 468 pins with 221 distinct SHA-256 digests. [Resolve a model ID](application.md#resolve-a-model-id) · [How to interpret counts](coverage.md)
 
 [By provider](#text) · [Audio](#audio) · [Embeddings](#embeddings) · [Rerankers](#rerankers) · [Single-user prompts](#single-user-prompts)
 
 | Raw text method | IDs |
 | --- | ---: |
 | Bundled exact encoding | 42 |
-| Exact with installed tokenizer | 475 |
+| Exact with installed tokenizer | 476 |
 | Claude reconstruction | 20 |
 | SDK or checkpoint reference | 92 |
 | Inferred tokenizer or configuration | 100 |
@@ -610,7 +610,7 @@ The cohort column marks the 152 IDs that used the generic estimator in 1.1.0. In
 | [NGA-KR](#nga-kr) | 1 | 0 |
 | [nlpai-lab](#nlpai-lab) | 8 | 0 |
 | [nomic-ai](#nomic-ai) | 3 | 0 |
-| [nvidia](#nvidia) | 65 | 0 |
+| [nvidia](#nvidia) | 66 | 0 |
 | [openai](#openai) | 67 | 8 |
 | [openbmb](#openbmb) | 3 | 0 |
 | [openrouter](#openrouter) | 3 | 0 |
@@ -1423,6 +1423,7 @@ The cohort column marks the 152 IDs that used the generic estimator in 1.1.0. In
 | `nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B-GenRM` | decision | Published tokenizer | `nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B-GenRM` | — | — | — |
 | `nvidia/NVIDIA-Nemotron-3.5-Bolt-74B-A9B-BF16` | reasoning | Published tokenizer | `nvidia/NVIDIA-Nemotron-3.5-Bolt-74B-A9B-BF16` | — | — | — |
 | `nvidia/NVIDIA-Nemotron-3.5-Bolt-E2B-BF16` | reasoning | Published tokenizer | `nvidia/NVIDIA-Nemotron-3.5-Bolt-E2B-BF16` | — | — | — |
+| `nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-4GB` | reasoning | Published tokenizer | `nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-BF16` | — | — | — |
 | `nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-BF16` | reasoning | Published tokenizer | `nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-BF16` | — | — | — |
 | `nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16` | reasoning | Published tokenizer | `nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16` | — | — | — |
 | `nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16` | reasoning | Published tokenizer | `nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16` | — | — | — |

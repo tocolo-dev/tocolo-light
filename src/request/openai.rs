@@ -1146,6 +1146,23 @@ fn has_remote_value(v: Option<&Value>) -> bool {
 }
 
 impl ResponsesRequest {
+    // Direct Responses only. See docs/studies/route-framing.md for the
+    // observed input_text requests and the two equivalent string forms.
+    fn uses_six_token_frame(&self, id: &str) -> bool {
+        matches!(
+            id,
+            "gpt-5" | "gpt-5-mini" | "gpt-5-nano" | "gpt-5.4" | "gpt-5.6-luna" | "o3" | "o3-pro"
+        ) && self.model.as_deref().is_none_or(|model| model == id)
+            && self.text.is_none()
+            && self.template_options.iter().all(|(key, value)| {
+                key == "reasoning"
+                    && matches!(
+                        value.get("effort").and_then(Value::as_str),
+                        Some("none" | "low")
+                    )
+            })
+    }
+
     fn system_form(&self) -> SystemForm {
         if self.instructions.is_none()
             && let ResponsesInput::Items(items) = &self.input
@@ -1464,7 +1481,7 @@ impl Counter {
                 _ => None,
             },
         };
-        if prior_tokens.is_none()
+        let plain_input = prior_tokens.is_none()
             && is_openai_family
             && request.instructions.is_none()
             && request.tools.is_empty()
@@ -1472,7 +1489,8 @@ impl Counter {
                 .text
                 .as_ref()
                 .and_then(|t| t.format.as_ref())
-                .is_none()
+                .is_none();
+        if plain_input
             && let Some(text) = single_user_text
             && self.model.single_user
             && let Ok(single) = crate::request::single_user_request_count(self, text, true)
@@ -1483,6 +1501,14 @@ impl Counter {
             request.to_canonical_with_warnings_inner(reject_remote, Some(&self.model.id))?;
         let mut res = if is_openai_family {
             let mut r = count_canonical(self, &canonical, capture)?;
+            if plain_input
+                && single_user_text.is_some_and(|text| !text.is_empty())
+                && self.model.provider == "openai"
+                && request.uses_six_token_frame(self.requested_id())
+            {
+                r.breakdown.framing = 6;
+                r.total = r.breakdown.checked_total()?;
+            }
             r.method = format!("openai_responses/{}", self.text_method());
             r
         } else {

@@ -574,6 +574,46 @@ fn checkpoint_control_markers_can_be_counted_as_literal_text() {
 }
 
 #[test]
+fn bolt_4gb_shares_only_the_raw_text_profile() {
+    let (model, caps) = model_info("nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-4GB").unwrap();
+    assert_eq!(
+        model.artifact.as_deref(),
+        Some("nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-BF16")
+    );
+    assert_eq!(caps.raw_text.quality_with_cache, Quality::Exact);
+    assert!(!caps.single_user_template);
+}
+
+#[cfg(feature = "fs")]
+#[test]
+#[ignore = "set TOCOLO_TEST_CACHE to the full artifact cache"]
+fn bolt_4gb_counts_match_gguf_without_an_automatic_bos() {
+    // llama.cpp 59b7165, GGUF f42033d1, add_special=false, parse_special=true.
+    let pool = tocolo::CounterPool::new(std::env::var_os("TOCOLO_TEST_CACHE").unwrap());
+    let counter = pool
+        .open("nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-4GB", true)
+        .unwrap();
+    for (input, expected) in [
+        ("", 0),
+        ("Hi", 1),
+        ("hello\nworld", 3),
+        ("한국어", 2),
+        ("가", 2),
+        ("<bos>", 1),
+        ("<|tool_call>", 1),
+        ("<0x61>", 6),
+    ] {
+        let count = counter.text(input).unwrap();
+        assert_eq!(count.tokens, expected, "{input:?}");
+        assert_eq!(count.quality, Quality::Exact);
+    }
+    assert!(matches!(
+        counter.user_message("Hi"),
+        Err(tocolo::Error::Unsupported(_))
+    ));
+}
+
+#[test]
 fn nemotron_checkpoint_budgets_follow_the_documented_deployment() {
     for (id, window, output) in [
         (
@@ -583,6 +623,11 @@ fn nemotron_checkpoint_budgets_follow_the_documented_deployment() {
         ),
         (
             "nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-BF16",
+            65_536,
+            Some(65_536),
+        ),
+        (
+            "nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-4GB",
             65_536,
             Some(65_536),
         ),

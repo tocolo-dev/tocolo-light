@@ -19,13 +19,15 @@ The 45 include at least one model from 26 of 30 creators. [Exact raw text](../co
 
 For five supported releases the snapshot had no matching gateway route. Use the publisher's checkpoint for [Agnes 2.5 Pro Theta](https://huggingface.co/Agnes-AI/Agnes-2.5-Pro-Theta/tree/6c06a374dd7f0b0ce254544aebadcf0a4f992b7c), Nanbeige 4.3 (3B and 33B), MiniCPM5 or [LFM3-VL-2B](https://huggingface.co/LiquidAI/LFM3-VL-2B/tree/2c4698d322e04fd09df81e41d9a21dbe88b438ea). The [hosted Agnes ID](https://www.agnes-ai.com/en/docs/pricing) is an estimate.
 
+**For integration planning, start with Quasar.** Of the six gaps, only CompactifAI's Quasar had a documented inference API we could identify. The other five stay in the ranking because availability can change. This leaves 46 releases with a gateway listing (40), a separate publisher checkpoint (five) or a documented direct API (one more). Tocolo has a local counter for 45 of these. The groups count each release once, in that order. Access and usage reporting still need to be checked with the chosen provider.
+
 | Release without a counter | Evidence needed |
 | --- | --- |
+| [Quasar 1.2 358B](https://docs.compactif.ai/models/quasar_1_2_358b) | Compare attributable input counts from `quasar-1-2-358b` before choosing a tokenizer. Its GLM ancestry alone leaves the tokenizer and framing uncertain. |
 | [Muse Wonder Full](https://dev.meta.ai/docs/muse-wonder) | Meta offers Full only in Muse Code. Maximum reasoning effort on `muse-wonder-1.0` still selects ordinary Wonder. |
 | [Beam 2.0 pre-RL](https://artificialanalysis.ai/models/reflection-beam-2-0-pre-rl-checkpoint) | Obtain evidence specific to this checkpoint. Beam 1.0 and the [Beam 2 base model](https://reflection.ai/blog/pretraining-beam2) are separate releases. |
 | [Nex N3-Flash-Preview](https://artificialanalysis.ai/models/nex-n3-flash-preview) | Verify the preview variant. The [266B base checkpoint](https://huggingface.co/nex-agi/Nex-N3-266B-Base/tree/483262ce54287000e00556569d61ef7f62586b74) has its own counter. |
 | [JoyAI-VL-Preview](https://artificialanalysis.ai/models/joyai-vl) | The [open 8B interaction model](https://huggingface.co/jdopensource/JoyAI-VL-Interaction-Preview) cannot establish the 284B model's counts. |
-| [Quasar 1.2 358B](https://docs.compactif.ai/models/quasar_1_2_358b) | Compare attributable input counts from `quasar-1-2-358b` before choosing a tokenizer. Its GLM ancestry alone leaves the tokenizer and framing uncertain. |
 | [JT-4.1 Flash 236B A21B](https://artificialanalysis.ai/models/jt-4-1-flash-236b-a21b) | Find a verified API identity or the publisher's tokenizer for this size. |
 
 The leaderboard also listed releases without a score. For example, [MAI Code 2.1](https://artificialanalysis.ai/models/mai-code-2-1) appears on [WebDev Arena](https://arena.ai/leaderboard/code/webdev). A coding product can insert context and tools before the model sees the user's text. Keep these releases visible in a separate review until there is an identifiable input contract.

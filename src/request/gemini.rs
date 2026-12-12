@@ -171,6 +171,40 @@ struct Generation {
     response_schema: Option<Schema>,
     #[serde(default, alias = "response_json_schema")]
     response_json_schema: Option<Value>,
+    #[serde(
+        default,
+        alias = "response_format",
+        deserialize_with = "text_output_schemas"
+    )]
+    response_format: Vec<Value>,
+}
+
+impl Generation {
+    fn json_schemas(&self) -> impl Iterator<Item = &Value> {
+        self.response_json_schema
+            .iter()
+            .chain(&self.response_format)
+    }
+}
+
+// The Gemini REST reference shows a ResponseFormatConfig object. The Google
+// SDK's GenerationConfig also accepts a list of per-modality formats. Keep
+// only the text schemas, leaving audio/image/video settings out of profiles.
+fn text_output_schemas<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<Value>, D::Error> {
+    let mut value = Value::deserialize(d)?;
+    let formats = match &mut value {
+        Value::Array(formats) => formats.as_mut_slice(),
+        single => std::slice::from_mut(single),
+    };
+    Ok(formats
+        .iter_mut()
+        .filter_map(|format| {
+            let text = format.get_mut("text")?.as_object_mut()?;
+            // TextResponseFormat.jsonSchema is serialized under the alias "schema".
+            text.remove("schema").or_else(|| text.remove("jsonSchema"))
+        })
+        .filter(|schema| !schema.is_null())
+        .collect())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
@@ -681,9 +715,7 @@ impl GeminiRequest {
             {
                 schemas.push(v);
             }
-            if let Some(v) = &g.response_json_schema {
-                schemas.push(v.clone());
-            }
+            schemas.extend(g.json_schemas().cloned());
             match schemas.len() {
                 0 => None,
                 1 => schemas.into_iter().next(),
@@ -1091,7 +1123,7 @@ impl Counter {
             if let Some(schema) = gen_cfg.response_schema.as_ref() {
                 schema.strings(&mut schema_items);
             }
-            if let Some(json_schema) = gen_cfg.response_json_schema.as_ref() {
+            for json_schema in gen_cfg.json_schemas() {
                 json_schema_strings(json_schema, &mut schema_items);
             }
         }
@@ -1101,10 +1133,9 @@ impl Counter {
         if let Some(cached) = cached_tokens {
             add_tokens(&mut breakdown.text, cached)?;
         }
-        let schema = request
-            .generation_config
-            .as_ref()
-            .is_some_and(|cfg| cfg.response_schema.is_some() || cfg.response_json_schema.is_some());
+        let schema = request.generation_config.as_ref().is_some_and(|cfg| {
+            cfg.response_schema.is_some() || cfg.json_schemas().next().is_some()
+        });
         if let Some(p) = profile {
             p.labels.response_format = schema.then_some(Value::Null);
         }

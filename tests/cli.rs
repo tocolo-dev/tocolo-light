@@ -959,6 +959,36 @@ fn chat_fields_survive_profile_and_batch_autodetection() {
         let out = run(operation, "gpt-4o", &canonical);
         assert!(out.status.success(), "{operation} {out:?}");
     }
+    // Anthropic examples identify the source even without an input schema.
+    // Preserve the warning when estimating for a different provider.
+    let examples = json!({
+        "messages":[user],
+        "tools":[{"name":"find","input_examples":[{"city":"서울"}]}]
+    });
+    for (target, warning) in [
+        (
+            "claude-sonnet-4-6",
+            "anthropic_tool_examples_format_estimated",
+        ),
+        ("gpt-4o", "anthropic_tool_examples_not_counted"),
+    ] {
+        let output = |operation| {
+            let out = run(operation, target, &examples);
+            assert!(out.status.success(), "{operation} {target} {out:?}");
+            serde_json::from_slice::<Value>(&out.stdout).unwrap()
+        };
+        let profile = output("profile");
+        let batch = output("batch-jsonl");
+        assert!(
+            profile["warnings"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|w| w == warning)
+        );
+        assert_eq!(batch["warning_lines"], json!([1]));
+        assert_eq!(batch["total_input_tokens"], profile["total"]);
+    }
     let assistant = json!({"role":"assistant","content":[{"type":"text","text":"ok"}]});
     let mut reasoning = assistant.clone();
     reasoning["reasoning_content"] = json!("one two three four five six seven");

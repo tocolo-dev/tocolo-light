@@ -60,6 +60,25 @@ def recordings(checkout, manifest):
         yield pin, json.loads(raw)
 
 
+def gemini_schema(config):
+    if any(
+        config.get(key) is not None
+        for key in (
+            "responseJsonSchema",
+            "responseSchema",
+            "response_json_schema",
+            "response_schema",
+        )
+    ):
+        return True
+    formats = config.get("responseFormat") or config.get("response_format")
+    for item in formats if isinstance(formats, list) else [formats]:
+        if isinstance(item, dict) and isinstance(item.get("text"), dict):
+            if any(item["text"].get(k) is not None for k in ("schema", "jsonSchema")):
+                return True
+    return False
+
+
 def request_controls(body):
     """Classify verified wire fields without retaining the user's text or schemas."""
     labels = []
@@ -71,6 +90,8 @@ def request_controls(body):
             labels.append("function_declarations")
         else:
             labels.append("tools")
+        if any(isinstance(t, dict) and t.get("input_examples") for t in tools):
+            labels.append("input_examples")
     config = body.get("generationConfig") or body.get("generation_config") or {}
     formats = (
         body.get("output_format"),
@@ -78,15 +99,9 @@ def request_controls(body):
         (body.get("text") or {}).get("format"),
         body.get("response_format"),
     )
-    if any(
-        config.get(key) is not None
-        for key in (
-            "responseJsonSchema",
-            "responseSchema",
-            "response_json_schema",
-            "response_schema",
-        )
-    ) or any(isinstance(f, dict) and f.get("type") == "json_schema" for f in formats):
+    if gemini_schema(config) or any(
+        isinstance(f, dict) and f.get("type") == "json_schema" for f in formats
+    ):
         labels.append("schema")
     mode = (body.get("thinking") or {}).get("type")
     if mode in ("enabled", "adaptive", "disabled"):

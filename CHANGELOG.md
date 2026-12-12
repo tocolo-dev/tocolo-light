@@ -8,6 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### 2.1.0 candidate
 
+- Counted Claude tool input examples and Gemini text schemas under `generationConfig.responseFormat`. Corrected a one-token overestimate for [seven direct Responses IDs](docs/studies/route-framing.md#direct-single-user-responses) on plain single-user inputs.
 - Fixed custom rates for aliases and dated models in counters, streams and comparisons. Comparison rows include `requested_model` when it differs from the canonical ID. A counter opened for an unrecognized snapshot rejects requests for another unrecognized date.
 - Expanded the [catalog](docs/models.md) with Korean models, IBM Granite, AllenAI Olmo and Molmo, Snowflake Arctic, K2 Horizon and multilingual retrieval models. Added explicit Harmony control tokens for GPT-OSS 20B and 120B.
 - Added EmbeddingGemma 2, both sizes of Perplexity v2 Late and Context, OpenSearch Neural Embed v1 and NGA-KR's Korean retrieval model. Added configured text splitting for VultronRetrieverPrime v2 and ColQwen3.5 v4 and separate query and document counts for four Voyage rerankers.
