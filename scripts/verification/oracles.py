@@ -45,6 +45,15 @@ def corpus():
         dict.fromkeys(
             fixed
             + edges
+            + [
+                "서울에서 부산까지 KTX로 2시간 30분 걸려요.",
+                "한글과 漢字, ひらがな 및 English.",
+                "ㅎㅏㄴㄱㅡㄹ ㅋㅋㅋ ㅠㅠ",
+                "한글 한글 ㄱㅏㅁㅅㅏ합니다",
+                "가격은 ₩10,000이에요. 👩🏽‍💻",
+                "한국어형태소분석기\n한국어 형태소 분석기",
+                "인공지능\u200b모델의\u00a0입력 길이",
+            ]
             + ["".join(rng.choices(parts, k=rng.randint(1, 16))) for _ in range(180)]
         )
     )
