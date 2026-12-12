@@ -186,6 +186,15 @@ Lexcount::Counter.open("gpt-realtime-2.1") do |rt|
   assert(rt.audio_file(wav_path, "input") == rt.audio_bytes(File.binread(wav_path), "input"))
 end
 
+Lexcount::Counter.open("gemini-embedding-2") do |embedding|
+  payload = { content: { parts: [
+    { text: "hello" }, { inlineData: { mimeType: "image/png", data: [png].pack("m0") } }
+  ] } }
+  detailed = embedding.gemini_request_detailed(payload)
+  assert(detailed["breakdown"]["images"] == 258 && detailed["breakdown"]["framing"] == 0)
+  assert(embedding.gemini_request(payload)["tokens"] == embedding.text("hello")["tokens"] + 258)
+end
+
 Lexcount::Counter.open("claude-haiku-4-5-20251001") do |anth|
   req = { messages: [{ role: "user", content: "hello" }], max_tokens: 64 }
   assert(anth.anthropic_messages(req)["tokens"] > 0)

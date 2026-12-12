@@ -68,6 +68,8 @@ pub enum AudioMethod {
     StepGenFrames,
     /// NVIDIA Nemotron Transcribe 16 kHz positions.
     NemotronTranscribe,
+    /// NVIDIA Nano Omni centered 16 kHz Parakeet placeholders.
+    NemotronOmni,
     /// Salesforce SOV-Transcribe-1 16 kHz positions.
     SovTranscribe,
     /// Whisper / Distil-Whisper padded 30 s encoder window (1,500 positions).
@@ -112,9 +114,10 @@ impl AudioMethod {
             Self::FishDac | Self::BreezeCodec | Self::HiggsCodecFrames | Self::VoxtralTtsOutput => {
                 CountUnit::CodecFrames
             }
-            Self::NemotronTranscribe | Self::Gemma4Conformer | Self::Gemma4Unified => {
-                CountUnit::Placeholders
-            }
+            Self::NemotronTranscribe
+            | Self::NemotronOmni
+            | Self::Gemma4Conformer
+            | Self::Gemma4Unified => CountUnit::Placeholders,
             Self::Qwen3Asr
             | Self::QwenAsrFlash
             | Self::MingLatents
@@ -200,7 +203,11 @@ impl Counter {
                 // grouping round up successively by 2, 2 and 4.
                 (
                     1 + frames / 3_840,
-                    Quality::Formula,
+                    if self.model().id.starts_with("XiaomiMiMo/") {
+                        Quality::Formula
+                    } else {
+                        Quality::Estimate
+                    },
                     "mimo_audio_patch_positions",
                 )
             }
@@ -310,6 +317,19 @@ impl Counter {
                 1,
                 "gemini_developer_audio_32_tokens_per_second",
             )?,
+            AudioMethod::NemotronOmni => {
+                if sample_rate != 16_000 || frames == 0 {
+                    return Err(Error::Invalid(
+                        "Nano Omni expects nonempty 16000 Hz audio".into(),
+                    ));
+                }
+                // Centered STFT, then three symmetric stride-two convolutions.
+                (
+                    (1 + frames / 160).div_ceil(8),
+                    Quality::Estimate,
+                    "nemotron_omni_audio_placeholders",
+                )
+            }
             AudioMethod::ParakeetNemoV2 => {
                 // The training checkpoint's NeMo frontend uses centered reflect padding.
                 if sample_rate != 16_000 || frames <= 256 {
@@ -533,20 +553,37 @@ impl Counter {
         direction: AudioDirection,
         allow_resample: bool,
     ) -> Result<Count, Error> {
+        self.audio_bytes_with_duration(bytes, direction, allow_resample, false)
+            .map(|(count, _, _)| count)
+    }
+
+    /// Keep the original duration for aggregate request limits. Per-clip token
+    /// rounding loses this information, especially for short audio segments.
+    pub(crate) fn audio_bytes_with_duration(
+        &self,
+        bytes: &[u8],
+        direction: AudioDirection,
+        allow_resample: bool,
+        wav_only: bool,
+    ) -> Result<(Count, u64, u32), Error> {
         self.audio_method(direction)?;
-        if bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WAVE" {
+        let finish = |frames, rate, channels, estimate| {
+            let count = self.finish_audio_probe(
+                frames,
+                rate,
+                channels,
+                direction,
+                allow_resample,
+                estimate,
+            )?;
+            Ok((count, frames, rate))
+        };
+        if wav_only || (bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WAVE") {
             #[cfg(feature = "wav")]
             {
-                let (channels, sample_rate, duration) =
+                let (channels, rate, frames) =
                     wav_layout(std::io::Cursor::new(bytes), bytes.len() as u64)?;
-                return self.finish_audio_probe(
-                    duration,
-                    sample_rate,
-                    channels,
-                    direction,
-                    allow_resample,
-                    false,
-                );
+                return finish(frames, rate, channels, false);
             }
             #[cfg(not(feature = "wav"))]
             {
@@ -555,35 +592,14 @@ impl Counter {
                 ));
             }
         }
-        if let Some((frames, sample_rate, channels)) = probe_flac(bytes)? {
-            return self.finish_audio_probe(
-                frames,
-                sample_rate,
-                channels,
-                direction,
-                allow_resample,
-                false,
-            );
+        if let Some((frames, rate, channels)) = probe_flac(bytes)? {
+            return finish(frames, rate, channels, false);
         }
-        if let Some((frames, sample_rate, channels)) = probe_ogg_opus(bytes)? {
-            return self.finish_audio_probe(
-                frames,
-                sample_rate,
-                channels,
-                direction,
-                allow_resample,
-                false,
-            );
+        if let Some((frames, rate, channels)) = probe_ogg_opus(bytes)? {
+            return finish(frames, rate, channels, false);
         }
-        if let Some((frames, sample_rate, channels)) = probe_mp3(bytes)? {
-            return self.finish_audio_probe(
-                frames,
-                sample_rate,
-                channels,
-                direction,
-                allow_resample,
-                true,
-            );
+        if let Some((frames, rate, channels)) = probe_mp3(bytes)? {
+            return finish(frames, rate, channels, true);
         }
         Err(Error::Unsupported(
             "unrecognized audio container (supported: WAV, FLAC, OGG/Opus, MP3)".into(),
@@ -708,6 +724,7 @@ impl Counter {
                         | AudioMethod::VoxtralTtsReference
                         | AudioMethod::VoxtralChunked
                         | AudioMethod::ParakeetNemoV2
+                        | AudioMethod::NemotronOmni
                         | AudioMethod::ParakeetTransformersV3
                         | AudioMethod::CanarySalm
                         | AudioMethod::NemotronTranscribe
@@ -935,6 +952,7 @@ fn required_sample_rate(method: AudioMethod) -> Option<u32> {
     match method {
         AudioMethod::Qwen3Asr
         | AudioMethod::ParakeetNemoV2
+        | AudioMethod::NemotronOmni
         | AudioMethod::ParakeetTransformersV3
         | AudioMethod::CanarySalm
         | AudioMethod::NemotronTranscribe

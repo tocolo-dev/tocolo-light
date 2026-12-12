@@ -1,0 +1,174 @@
+//! A canonical user message represents one embedding input, without chat framing.
+//! Gemini Embedding 2 uses Google Cloud defaults (no PDF OCR or video soundtrack).
+//! <https://docs.cloud.google.com/gemini/platform/models/embeddings/get-multimodal-embeddings>
+use super::{
+    ContentPart, CountBreakdown, Request, RequestCount, Role, SectionCapture, add_tokens,
+    count_part,
+};
+use crate::{AudioDirection, Counter, Error, Quality, Vision};
+
+/// Track remaining seconds as a fraction to handle different PCM rates exactly.
+/// Adding per-clip tokens would round every partial second independently.
+struct AudioBudget {
+    remaining: u128,
+    denominator: u128,
+}
+
+impl AudioBudget {
+    fn consume(&mut self, frames: u64, rate: u32) -> Result<(), Error> {
+        let rate = u128::from(rate);
+        let (mut a, mut b) = (self.denominator, rate);
+        while b != 0 {
+            (a, b) = (b, a % b);
+        }
+        let scale = rate / a;
+        let too_many_rates =
+            || Error::Invalid("too many distinct sample rates to combine exactly".into());
+        let available = self
+            .remaining
+            .checked_mul(scale)
+            .ok_or_else(too_many_rates)?;
+        let used = (self.denominator / a)
+            .checked_mul(u128::from(frames))
+            .ok_or_else(too_many_rates)?;
+        self.remaining = available.checked_sub(used).ok_or_else(|| {
+            Error::Invalid(
+                "Gemini Embedding 2 accepts up to 180 seconds of audio per request".into(),
+            )
+        })?;
+        self.denominator = self
+            .denominator
+            .checked_mul(scale)
+            .ok_or_else(too_many_rates)?;
+        Ok(())
+    }
+}
+
+pub(super) fn count(
+    counter: &Counter,
+    request: &Request,
+    capture: Option<&mut SectionCapture>,
+) -> Result<RequestCount, Error> {
+    let [input] = request.messages.as_slice() else {
+        return Err(Error::Invalid(
+            "provide one embedding input per request".into(),
+        ));
+    };
+    if input.role != Role::User
+        || input.name.is_some()
+        || input.tool_call_id.is_some()
+        || input.reasoning_content.is_some()
+        || !input.tool_calls.is_empty()
+        || request.system.is_some()
+        || !request.tools.is_empty()
+        || request.response_format.is_some()
+    {
+        return Err(Error::Invalid(
+            "embeddings require user content without chat instructions, tools or schemas".into(),
+        ));
+    }
+    if input
+        .content
+        .iter()
+        .all(|part| matches!(part, ContentPart::Text { text } if text.is_empty()))
+    {
+        return Err(Error::Invalid("empty embedding input".into()));
+    }
+
+    let model = counter.model();
+    let single_text = matches!(input.content.as_slice(), [ContentPart::Text { .. }]);
+    if model.vision.is_none()
+        && model.audio.is_none()
+        && model.video.is_none()
+        && model.pdf.is_none()
+        && !single_text
+    {
+        return Err(Error::Invalid(
+            "text-only embeddings require exactly one text part per input".into(),
+        ));
+    }
+
+    let gemini = model.vision == Some(Vision::GeminiEmbedding);
+    let mut breakdown = CountBreakdown::default();
+    let mut warnings = Vec::new();
+    // The Voyage SDK joins text in order even across intervening media.
+    // https://github.com/voyage-ai/voyageai-python/blob/main/voyageai/_base.py
+    let mut voyage_text = (model.provider == "voyageai" && !single_text).then(String::new);
+    let mut images = 0;
+    let mut pdfs = 0;
+    let mut videos = 0;
+    let mut audio = AudioBudget {
+        remaining: 180,
+        denominator: 1,
+    };
+    for part in &input.content {
+        if let Some(joined) = &mut voyage_text
+            && let ContentPart::Text { text } = part
+        {
+            joined.push_str(text);
+            continue;
+        }
+        if gemini {
+            match part {
+                ContentPart::ImageBytes { .. } | ContentPart::ImageDimensions { .. } => images += 1,
+                ContentPart::PdfBytes { .. } => pdfs += 1,
+                ContentPart::Video { .. } => videos += 1,
+                ContentPart::AudioFrames {
+                    frames,
+                    sample_rate,
+                } => {
+                    let count = counter.audio(*frames, *sample_rate, AudioDirection::Input)?;
+                    audio.consume(*frames, *sample_rate)?;
+                    add_tokens(&mut breakdown.audio, count.tokens)?;
+                    continue;
+                }
+                ContentPart::AudioBytes { data } | ContentPart::WavBytes { data } => {
+                    let wav_only = matches!(part, ContentPart::WavBytes { .. });
+                    let (count, frames, rate) = counter.audio_bytes_with_duration(
+                        data,
+                        AudioDirection::Input,
+                        !wav_only,
+                        wav_only,
+                    )?;
+                    audio.consume(frames, rate)?;
+                    add_tokens(&mut breakdown.audio, count.tokens)?;
+                    continue;
+                }
+                ContentPart::Text { .. } => {}
+            }
+            if images > 6 || pdfs > 1 || videos > 1 {
+                return Err(Error::Invalid(
+                    "Gemini Embedding 2 accepts up to 6 images, 1 PDF and 1 video per request"
+                        .into(),
+                ));
+            }
+        }
+        count_part(counter, part, &mut breakdown, &mut warnings)?;
+    }
+    if let Some(joined) = voyage_text {
+        breakdown.text = counter.text_tokens(&joined)?;
+    }
+    if let Some(cap) = capture {
+        cap.messages.push(breakdown.clone());
+        cap.message_extra_framing.push(0);
+        cap.additive_messages = true;
+    }
+    let quality = if model.provider == "openai" && single_text {
+        counter.text_quality()
+    } else {
+        Quality::Estimate
+    };
+    let method = if gemini {
+        "embedding:google_cloud"
+    } else {
+        "embedding"
+    };
+    Ok(RequestCount {
+        total: breakdown.checked_total()?,
+        quality,
+        method: format!("{method}/{}", counter.text_method()),
+        breakdown,
+        cached_input_tokens: None,
+        warnings,
+    })
+}

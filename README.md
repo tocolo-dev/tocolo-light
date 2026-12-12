@@ -5,7 +5,7 @@
 ![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)
 ![Pure Rust · Zero CMake](https://img.shields.io/badge/build-pure%20Rust%20%C2%B7%200%20CMake-orange.svg)
 ![MSRV: 1.91+](https://img.shields.io/badge/MSRV-1.91%2B-informational.svg)
-![Catalog: 456 IDs · 185 Pins](https://img.shields.io/badge/catalog-456%20IDs%20%C2%B7%20185%20pins-2ea44f.svg)
+![Catalog: 463 IDs · 192 Pins](https://img.shields.io/badge/catalog-463%20IDs%20%C2%B7%20192%20pins-2ea44f.svg)
 ![Targets: 10 Targets · Native + WASM + CLI](https://img.shields.io/badge/targets-10%20targets%20%C2%B7%20native%20%2B%20WASM%20%2B%20CLI-8250df.svg)
 ![Network: Zero on Counting Path](https://img.shields.io/badge/runtime%20network-0%20calls-0e8a6d.svg)
 
@@ -21,6 +21,8 @@
 
 > **Quick Navigation**: [Model Catalog](docs/models.md) · [Accuracy & Coverage](docs/coverage.md) · [Feature Guide](docs/application.md) · [Architecture](docs/architecture.md) · [For AI Agents (`llms.txt`)](llms.txt) · [Contributor & Agent Guide (`AGENTS.md`)](AGENTS.md)
 
+The [embedding inventory](docs/models.md#embeddings) lists 24 model IDs and their input budgets. Nine have image rules. See [multimodal examples and limitations](docs/multimodal.md) for model-specific image, video, PDF and audio accounting.
+
 ## Choosing a count
 
 For raw text, inspect the `quality` and `method` returned by `text()`. The catalog includes aliases and hosted models that share tokenizers. Use `exact_text: true` to reject a raw-text estimate. Request framing and media can still require estimation.
@@ -30,15 +32,18 @@ For raw text, inspect the `quality` and `method` returned by `text()`. The catal
 - **Full input.** Use `text()` for a string or `count_request()` for a structured prompt. For example, the bundled `gpt-4o` encoding counts `hello world` as two tokens before chat framing. Lexcount returns counts and, where supported, byte spans. Use an encoder such as `tiktoken` or Hugging Face `tokenizers` if you need vocabulary IDs.
 - **Large files.** `estimate_sampled()` and `estimate_file_sampled()` sample portions of the input. The default 1% target guides sampling. Actual error can be larger, especially when a short region contains unusually dense text. Use `check_context_sampled()` for budget decisions and check `provisional`. Only opt into `check_context_sampled_provisional()` or `count-dir --provisional-budget` if statistical decisions are acceptable.
 
-The December 2026 catalog combines `models.dev` metadata with SHA-256 pins for tokenizer files. It covers **456 model identifiers** and **185 pinned tokenizer artifacts** across OpenAI, Anthropic, Google, Qwen/Alibaba, Mistral, DeepSeek, Kimi/Moonshot, GLM/Z.ai, MiniMax, Cohere, Amazon Bedrock/Ergo, xAI, Meta, NVIDIA, LiquidAI, IBM Granite, AllenAI, Baidu, Tencent, StepFun, Reflection, InclusionAI, and speech/embedding checkpoints—including **157 image, 99 audio, 74 PDF, 120 single-user chat, and 248 priced (43 long-context tiered) profiles**.
+The December 2026 catalog combines `models.dev` metadata with SHA-256 pins for tokenizer files. It covers **463 model identifiers** and **192 pinned tokenizer artifacts** across OpenAI, Anthropic, Google, Qwen/Alibaba, Mistral, DeepSeek, Kimi/Moonshot, GLM/Z.ai, MiniMax, Cohere, Voyage, Amazon Bedrock/Ergo, xAI, Meta, NVIDIA, LiquidAI, IBM Granite, AllenAI, Baidu, Tencent, StepFun, Reflection, InclusionAI, and speech/embedding checkpoints—including **205 image, 103 audio, 89 PDF, 120 single-user chat, and 248 priced (43 long-context tiered) profiles**.
 
 ## Key Capabilities
 
 - The default Rust build includes `o200k_base` and `cl100k_base` and supports the 160 pinned `tokenizer.json` entries without CMake. Load private tokenizers with `Counter::from_tokenizer_bytes`. Use `text_with_special` to choose how to handle registered markers.
-- **Structured Requests, Prompt Caching, Profiling & Comparison**: Canonical `Request` / `RequestCount` with itemized `breakdown` (`text`, `framing`, `tools`, `response_format`, `images`, `audio`, `pdf`, `video`) plus top-level `cached_input_tokens` and `warnings`, per-section token/cost attribution via `profile_request`, side-by-side multi-model `compare`, and adapters for **OpenAI Chat Completions & Responses**, **Anthropic Messages** (with `cache_control` prefix breakpoint tracking), **Google Gemini `generateContent`**, and open-weight multi-turn chat templates. *(Note: populated `reasoning_content` fields are included in message counts.)*
+- **Structured Requests, Prompt Caching, Profiling & Comparison**: Canonical `Request` / `RequestCount` with itemized `breakdown` (`text`, `framing`, `tools`, `response_format`, `images`, `audio`, `pdf`, `video`) plus top-level `cached_input_tokens` and `warnings`, per-section token/cost attribution via `profile_request`, side-by-side multi-model `lexcount compare`, and adapters for **OpenAI Chat Completions & Responses**, **Anthropic Messages** (with `cache_control` prefix breakpoint tracking), **Google Gemini `generateContent`**, and open-weight multi-turn chat templates. *(Note: populated `reasoning_content` fields are included in message counts.)*
 - Use `fits()` and `truncate()` for raw-text budgets, `chunk_with()` for overlapping chunks, `trim_request()` for conversations, and `BatchPlanner` for batch limits. A token span can split a UTF-8 character. Use byte offsets when reading `token_spans()`.
 - **Overridable Offline Cost Analysis**: Exact integer trillionths-of-a-dollar `PriceSheet` supporting bundled snapshots, custom/merged sheets, batch discounts, and long-context threshold tiers.
-- **Multimodal Inputs & Codebase Counting**: Image dimensions/headers (bytes & files), native PDFs (with scanned-PDF warnings), PCM/WAV/FLAC/OGG-Opus/MP3 audio header probing (with opt-in sample-rate resampling), video frame estimation, and `.gitignore`-aware parallel directory counting (`lexcount count-dir`, with `--sampled` for large files).
+- Use image dimensions or `image_bytes()` for images. Native PDF rules count pages or combine extracted text with a visual allowance. `scanned_warning` flags an empty text extraction. Lexcount does no OCR.
+- For audio, supply PCM frame counts and a sample rate, or pass WAV, FLAC, Ogg Opus or MP3 data. `--allow-resample` estimates the frame count at the required rate. Check `unit` before comparing results. Encoder positions and codec frames can differ from billable tokens.
+- For [video](docs/application.md#choosing-a-video-rule), pass the duration in milliseconds and any frame settings the model requires. Lexcount doesn’t open video containers. Check `capabilities.video` for a dedicated rule. A frame estimate alone doesn’t imply native video support.
+- `lexcount count-dir` counts files in parallel and respects `.gitignore`. Use `--sampled` for large files.
 - **Smart Alias Resolution**: Resolves exact IDs, case-insensitive matches, gateway/provider prefixes (`openai/gpt-4o`, `openrouter/openai/gpt-4o`, `alibaba/Qwen3-8B`), and dated snapshots (automatically downgrading snapshot fallbacks to `estimate`).
 
 ## Benchmarks
@@ -241,7 +246,7 @@ For local tokenizers, use `Counter.from_tokenizer_file` in Python and `Counter.f
 
 | Language | Entry Point | Example |
 | :--- | :--- | :--- |
-| **C** | [bindings/include/lexcount.h](bindings/include/lexcount.h) | Direct `lexcount_v2_*` C ABI with explicit `lexcount_v2_free` |
+| **C** | [bindings/include/lexcount.h](bindings/include/lexcount.h) | Release owned JSON strings with `lexcount_v2_free` and library-allocated `uint64_t` arrays with `lexcount_v2_free_u64_array`. Call `lexcount_v2_close` once per counter after all calls finish. |
 | **C++17** | [bindings/cpp/lexcount.hpp](bindings/cpp/lexcount.hpp) | Header-only RAII (`lexcount::Counter`, `StreamCounter`, `CounterPool`) |
 | **Swift** | [bindings/swift/Package.swift](bindings/swift/Package.swift) | SwiftPM package (`Counter`, `StreamCounter`, `CounterPool`) |
 | **Ruby** | [bindings/ruby/lib/lexcount.rb](bindings/ruby/lib/lexcount.rb) | `Fiddle` gem wrapper (`Lexcount::Counter.open`) |
@@ -302,7 +307,7 @@ python3 scripts/package_wasm.py         # emits dist/lexcount-wasm-2.0.0.tgz
 python3 scripts/package_wasm.py --slim  # emits dist/lexcount-wasm-slim-2.0.0.tgz (no bundled OpenAI tables)
 ```
 
-WASM exposes bundled tokenizers, `Counter.fromArtifact`, `Counter.fromTokenizer`, `textWithSpecialJson`, `estimateSampledJson`, `checkContextSampledJson`, batching, chunking, `tokenSpansJson`, `profileRequestJson`, `compareTextJson`, `compareRequestJson`, `StreamCounter`, context/cost checks, image/audio/video header counting, and all structured request adapters. See [docs/application.md#webassembly](docs/application.md#webassembly).
+WASM exposes bundled tokenizers, `Counter.fromArtifact`, `Counter.fromTokenizer`, `textWithSpecialJson`, `estimateSampledJson`, `checkContextSampledJson`, batching, chunking, `tokenSpansJson`, `profileRequestJson`, `compareTextJson`, `compareRequestJson`, `StreamCounter`, context/cost checks, `imageBytesJson` and `audioBytesJson` for encoded media, `videoJson` for video metadata, and all structured request adapters. See [docs/application.md#webassembly](docs/application.md#webassembly). The packaged `wasm` and `wasm-slim` builds omit PDF parsing.
 
 ## CLI & Offline Tokenizer Cache
 
@@ -335,9 +340,16 @@ lexcount cost gpt-4o --input 10000 --output 2000 --batch           # direct flag
 lexcount batch-jsonl gpt-4o requests.jsonl --output-tokens-per-item 200 --override-model
 lexcount trim-request gpt-4o --max-tokens 4096 --reserved-output 512 < request.json
 lexcount context gpt-4o 120000 4096
-lexcount audio-file gpt-realtime-2.1 clip.flac input --allow-resample
+lexcount dimensions gpt-4o 1024 768 --detail low
+lexcount pdf claude-sonnet-4-6 tests/fixtures/two-pages.pdf
+lexcount audio-file gpt-realtime-2.1 tests/fixtures/silence.wav input --allow-resample
+lexcount video gpt-6.3-astra 2000 --fps 2 --width 768 --height 432 --detail original
+lexcount audio gpt-6.3-astra 96000 48000 input
+lexcount video amazon.nova-lite-v1:0 30000
 lexcount video gemini-2.5-pro 10000 --fps 1.0
 ```
+
+The Astra examples describe one two-second read before video compression. The frames use an estimated 1,616 context tokens and the audio uses 20. The audio corresponds to 40 billable input units. See [Astra video reads](docs/application.md#gpt-63-astra-video-reads) for pricing.
 
 Use `lexcount cache prune --dry-run` to preview removal of corrupt or orphaned SHA-256 files and stale staging files. Omit `--dry-run` to apply the cleanup. Other files and nonempty directories are preserved.
 

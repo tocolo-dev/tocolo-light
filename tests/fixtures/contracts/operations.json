@@ -281,5 +281,143 @@
       "budget": 2
     },
     "expected": "é\u0000"
+  },
+  {
+    "id": "gemini-embedding.content",
+    "model": "gemini-embedding-2",
+    "source": "https://docs.cloud.google.com/gemini/platform/models/embeddings/get-multimodal-embeddings",
+    "payload": {
+      "op": "gemini_request",
+      "request": {
+        "content": {
+          "parts": [
+            {
+              "text": "hello"
+            },
+            {
+              "inlineData": {
+                "mimeType": "image/png",
+                "data": "iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAAAAABWESUoAAAAEklEQVR4nGNgGAWjYBSMAuwAAAQgAAGGsz1EAAAAAElFTkSuQmCC"
+              }
+            }
+          ]
+        }
+      }
+    },
+    "expected": {
+      "tokens": 259,
+      "quality": "estimate",
+      "unit": "tokens"
+    }
+  },
+  {
+    "id": "gemini-embedding.video",
+    "model": "gemini-embedding-2",
+    "source": "https://docs.cloud.google.com/gemini/platform/models/embeddings/get-multimodal-embeddings",
+    "payload": {
+      "op": "video",
+      "duration_ms": 10000,
+      "width": 768,
+      "height": 432
+    },
+    "expected": {
+      "tokens": 660,
+      "quality": "estimate",
+      "unit": "tokens"
+    }
+  },
+  {
+    "id": "cohere.image-min",
+    "model": "embed-v4.0",
+    "source": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-parameters-embed-v4.html",
+    "payload": {
+      "op": "image",
+      "width": 56,
+      "height": 56
+    },
+    "expected": {
+      "tokens": 16,
+      "quality": "estimate",
+      "unit": "tokens"
+    }
+  },
+  {
+    "id": "voyage.image-floor",
+    "model": "voyage-multimodal-3.5",
+    "source": "https://huggingface.co/voyageai/voyage-multimodal-3.5/blob/e33df0507cb152ea6fc576e5d96d9c51443e4191/client_config.json",
+    "payload": {
+      "op": "image",
+      "width": 1000,
+      "height": 501
+    },
+    "expected": {
+      "tokens": 894,
+      "quality": "formula",
+      "unit": "tokens"
+    }
+  },
+  {
+    "id": "voyage.whole-frames",
+    "model": "voyage-multimodal-3.5",
+    "source": "https://github.com/voyage-ai/voyageai-python/blob/main/voyageai/video_utils.py",
+    "payload": {
+      "op": "video",
+      "duration_ms": 1999,
+      "width": 1000,
+      "height": 501,
+      "fps": 2
+    },
+    "expected": {
+      "tokens": 1341,
+      "quality": "estimate",
+      "unit": "tokens"
+    }
+  },
+  {
+    "id": "mistral.visual-positions",
+    "model": "mistralai/Mistral-Multimodal-Embed-1B",
+    "source": "https://huggingface.co/mistralai/Mistral-Multimodal-Embed-1B/blob/bfdaf7bd6fd65a1c3c5cbb3cecf884ce153751ff/image_transforms.py",
+    "payload": {
+      "op": "image",
+      "width": 200,
+      "height": 900
+    },
+    "expected": {
+      "tokens": 64,
+      "quality": "formula",
+      "unit": "encoder_positions"
+    }
+  },
+  {
+    "id": "qwen.paired-frames",
+    "model": "qwen4-max",
+    "source": "https://help.aliyun.com/zh/model-studio/vision",
+    "payload": {
+      "op": "video",
+      "duration_ms": 10000,
+      "width": 320,
+      "height": 320
+    },
+    "expected": {
+      "tokens": 1002,
+      "quality": "estimate",
+      "unit": "tokens"
+    }
+  },
+  {
+    "id": "nano-omni.centered-hop",
+    "model": "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
+    "source": "https://huggingface.co/nvidia/Nemotron-3-Nano-Omni-30B-A3B-Reasoning-BF16/blob/e5e9932441de940c9a62185c870ea5bcd4cd24e2/processing.py",
+    "payload": {
+      "op": "audio",
+      "frames": 1280,
+      "sample_rate": 16000,
+      "direction": "input"
+    },
+    "expected": {
+      "tokens": 2,
+      "quality": "estimate",
+      "unit": "placeholders"
+    }
   }
 ]

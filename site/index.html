@@ -63,17 +63,17 @@
         <div class="hero-cta">
           <a href="#playground" class="btn btn-primary">Try Live WASM Playground</a>
           <a href="#quickstart" class="btn btn-secondary">10-Target Quickstart</a>
-          <a href="#models" class="btn btn-ghost" id="hero-models-cta">Explore 455 Model IDs</a>
+          <a href="#models" class="btn btn-ghost" id="hero-models-cta">Explore 463 Model IDs</a>
         </div>
 
         <div class="stat-grid" aria-label="Catalog summary">
           <div class="stat-card">
-            <div class="stat-val" id="stat-models">455</div>
+            <div class="stat-val" id="stat-models">463</div>
             <div class="stat-label">Catalog Model IDs</div>
-            <div class="stat-sub" id="stat-multimodal">155 vision &middot; 98 audio &middot; 73 PDF</div>
+            <div class="stat-sub" id="stat-multimodal">205 vision &middot; 103 audio &middot; 89 PDF &middot; 28 video</div>
           </div>
           <div class="stat-card">
-            <div class="stat-val" id="stat-artifacts">185</div>
+            <div class="stat-val" id="stat-artifacts">192</div>
             <div class="stat-label">SHA-256 Pinned Artifacts</div>
             <div class="stat-sub">Pure-Rust BPE, Metaspace, SPM, Unigram, WordPiece</div>
           </div>
@@ -83,9 +83,9 @@
             <div class="stat-sub">16 MB repeated ASCII &middot; 18-core Apple Silicon</div>
           </div>
           <div class="stat-card">
-            <div class="stat-val" id="stat-priced">247</div>
+            <div class="stat-val" id="stat-priced">248</div>
             <div class="stat-label">Offline Priced Models</div>
-            <div class="stat-sub" id="stat-tiered">42 long-context tiered &middot; trillionths USD</div>
+            <div class="stat-sub" id="stat-tiered">43 long-context tiered &middot; trillionths USD</div>
           </div>
         </div>
       </div>
@@ -296,7 +296,7 @@ fn main() -&gt; Result&lt;(), lexcount::Error&gt; {
 
         <div class="panel">
           <div class="explorer-controls">
-            <input id="cat-search" type="search" placeholder="Search 455 models by ID, provider, backend, or artifact (e.g. qwen3.8, claude, gemma-4, tekken)..." aria-label="Search models" />
+            <input id="cat-search" type="search" placeholder="Search 463 models by ID, provider, backend, or artifact (e.g. qwen3.8, claude, gemma-4, tekken)..." aria-label="Search models" />
             <select id="cat-provider" aria-label="Filter by provider">
               <option value="">All providers</option>
             </select>
@@ -304,6 +304,8 @@ fn main() -&gt; Result&lt;(), lexcount::Error&gt; {
           <div class="filter-chips" role="group" aria-label="Capability filters">
             <button type="button" class="chip-btn active" data-filter="all" aria-pressed="true">All</button>
             <button type="button" class="chip-btn" data-filter="bundled" aria-pressed="false">Bundled Offline</button>
+            <button type="button" class="chip-btn" data-filter="embedding" aria-pressed="false">Embeddings</button>
+            <button type="button" class="chip-btn" data-filter="video" aria-pressed="false" title="Dedicated video rules only">Video</button>
             <button type="button" class="chip-btn" data-filter="vision" aria-pressed="false">Vision</button>
             <button type="button" class="chip-btn" data-filter="audio" aria-pressed="false">Audio</button>
             <button type="button" class="chip-btn" data-filter="pdf" aria-pressed="false">PDF</button>

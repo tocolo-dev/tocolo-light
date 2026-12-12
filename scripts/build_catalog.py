@@ -41,13 +41,43 @@ def reviewed_metadata(current, old_prices, proposed, rates):
             if before == candidate:
                 continue
             review[field][key] = {"before": before, "candidate": candidate}
-            if candidate is None:
+            # Partial snapshots must not silently delete reviewed input limits,
+            # output rates or tier data. Review the full replacement together.
+            if candidate is None or (before and before.keys() - candidate.keys()):
                 continue
             if field == "limits":
                 models[key]["limits"] = candidate
             else:
                 prices[key] = candidate
     return models, prices, review
+
+
+def modality_review(models, snapshot):
+    """Compare explicit provider inputs only. A frame fallback is not a video rule."""
+    results = {}
+    for model in models:
+        name = model["id"]
+        record = snapshot.get(model["provider"], {}).get("models", {}).get(name)
+        if not record:
+            continue
+        inputs = record.get("modalities", {}).get("input", [])
+        rules = {
+            "image": model.get("vision"),
+            "audio": (model.get("audio") or {}).get("input"),
+            "video": model.get("video"),
+            "pdf": model.get("pdf"),
+        }
+        missing = [kind for kind, rule in rules.items() if kind in inputs and not rule]
+        if missing:
+            results[name] = {
+                "provider": model["provider"],
+                "task": model["task"],
+                "missing": missing,
+                "frame_fallback": "video" in missing
+                and bool(rules["image"])
+                and model["task"] != "embedding",
+            }
+    return results
 
 
 def main() -> None:
@@ -61,7 +91,7 @@ def main() -> None:
     parser.add_argument(
         "--metadata-review",
         type=Path,
-        help="Only update existing limits and prices. Write all proposed changes as review JSON.",
+        help="Update existing limits and prices. Report proposed changes and media gaps in review JSON.",
     )
     args = parser.parse_args()
     _rebuild(args.snapshot, cutoff=args.cutoff, review_path=args.metadata_review)
@@ -152,6 +182,22 @@ def _rebuild(
                 "gpt-5.1": "tile70",
                 "o1": "tile75",
                 "o3": "tile75",
+                # Related image-enabled routes use estimates (see docs/multimodal.md).
+                "gpt-5-pro": "tile70",
+                "gpt-5.2-pro": "patch52",
+                "gpt-5.3-codex": "patch54",
+                "gpt-5.4-pro": "patch54",
+                "gpt-5.5-pro": "patch55",
+                "gpt-6-astra-healthcare": "patch6",
+                "gpt-6-luna": "patch6",
+                "gpt-6-sol": "patch6",
+                "gpt-6.1-sol": "patch6",
+                "gpt-6.1-sol-healthcare": "patch6",
+                "gpt-6.1-terra": "patch6",
+                "gpt-6.2-astra": "patch6",
+                "gpt-6.2-astra-healthcare": "patch6",
+                "gpt-6.2-sol": "patch6",
+                "gpt-6.2-sol-healthcare": "patch6",
                 "gpt-6-astra": "patch6",
                 "gpt-6.3-astra": "patch6",
                 "gpt-5.6-sol": "patch56",
@@ -320,6 +366,7 @@ def _rebuild(
             audio={"input": "gemini_embedding"},
             vision="gemini_embedding",
             pdf="gemini_embedding",
+            video="gemini_embedding",
         )
 
     # https://developers.openai.com/api/docs/guides/audio-understanding
@@ -372,6 +419,33 @@ def _rebuild(
                 model.setdefault("pdf", "gemini25")
         elif name.startswith(("gemma-4-", "google/gemma-4-")):
             model.setdefault("vision", "gemma4")
+        # Only reviewed, vision-capable routes. Checkpoint and hosted defaults differ.
+        elif name in (
+            "qwen3.5-122b-a10b", "qwen3.5-27b", "qwen3.5-35b-a3b",
+            "qwen3.5-397b-a17b", "qwen3.5-flash", "qwen3.5-plus",
+            "qwen3.6-27b", "qwen3.6-35b-a3b", "qwen3.6-flash", "qwen3.6-plus",
+            "qwen3.7-flash", "qwen3.7-plus", "qwen3.8-flash", "qwen3.8-max", "qwen4-max",
+        ):
+            model.update(vision="qwen4_max" if name == "qwen4-max" else "qwen_hosted32",
+                         video="qwen_hosted")
+        elif name in ("Qwen/Qwen3-VL-Embedding-2B", "Qwen/Qwen3-VL-Embedding-8B"):
+            model["video"] = "qwen_vl_embedding"
+        elif name in ("MiniMaxAI/MiniMax-M3", "MiniMaxAI/MiniMax-M3.1-Flash",
+                      "MiniMax-M3", "MiniMax-M3.1-Flash"):
+            model.update(vision="minimax_m3", video="minimax_m3")
+        elif name in ("XiaomiMiMo/MiMo-V2.6-Flash-RL", "XiaomiMiMo/MiMo-V2.6-Pro-RL",
+                      "mimo-v2.6-flash", "mimo-v2.6-pro", "mimo-v2.6-pro-ultraspeed"):
+            model.update(vision="mimo_v26", audio={"input": "mimo_audio_patches"})
+        elif name == "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning":
+            model.update(vision="nemotron_omni", video="nemotron_omni",
+                         audio={"input": "nemotron_omni"})
+        elif name in ("glm-4.5v", "glm-4.6v", "glm-4.6v-flash"):
+            model["vision"] = "glm4v"
+        elif name in ("zai-org/GLM-5.3-Flash", "glm-5.3-flash",
+                      "glm-5.3-flashx", "glm-5.3-flashx-legal"):
+            model["vision"] = "glm5_flash"
+        elif name == "mistralai/Mistral-Multimodal-Embed-1B":
+            model["vision"] = "mistral_embedding"
         elif name in (
             "qwen-vl-ocr",
             "qwen3-omni-flash",
@@ -628,6 +702,7 @@ def _rebuild(
         models, prices, review = reviewed_metadata(
             {m["id"]: m for m in current}, previous["models"], models, prices
         )
+        review["media_gaps"] = modality_review(current, snapshot)
         print("Catalog review", {k: len(v) for k, v in review.items()})
         review["snapshot_sha256"] = sha256(raw_snapshot).hexdigest()
         review_path.parent.mkdir(parents=True, exist_ok=True)

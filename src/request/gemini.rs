@@ -1,4 +1,4 @@
-//! Google Gen AI SDK `generateContent` request accounting (text, tools, schemas, inline media).
+//! Google Gen AI request accounting for generation and single-input embeddings.
 use crate::request::{
     ContentPart, CountBreakdown, Message, Request, RequestCount, Role, ToolCall, ToolDefinition,
     add_tokens, count_part, de_null_default, decode_base64_relaxed, strip_mime_params,
@@ -8,11 +8,23 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
-/// Google Gemini `generateContent` JSON request payload.
+/// Gemini `generateContent` (`contents`) or `embedContent` (`content`) JSON.
+/// The embedding adapter accepts inline text, image and audio parts. It
+/// rejects task-dependent options, remote context and generation settings.
+/// For Google Cloud video and PDF defaults use a canonical [`Request`].
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GeminiRequest {
-    contents: Vec<Content>,
+    contents: Option<Vec<Content>>,
+    content: Option<EmbeddingContent>,
+    model: Option<String>,
+    #[serde(default, alias = "output_dimensionality")]
+    output_dimensionality: Option<u32>,
+    // Generation has many transport settings unrelated to tokenization.
+    // For embeddings, reject unknown options rather than ignoring a title,
+    // task instruction or processor override.
+    #[serde(flatten, deserialize_with = "has_extra_fields")]
+    has_extra_fields: bool,
     #[serde(default, alias = "system_instruction")]
     system_instruction: Option<Content>,
     #[serde(default, deserialize_with = "de_null_default")]
@@ -21,6 +33,27 @@ pub struct GeminiRequest {
     generation_config: Option<Generation>,
     #[serde(default, alias = "cached_content")]
     cached_content: Option<String>,
+}
+
+fn has_extra_fields<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<bool, D::Error> {
+    BTreeMap::<String, serde::de::IgnoredAny>::deserialize(deserializer).map(|map| !map.is_empty())
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EmbeddingContent {
+    role: Option<String>,
+    parts: Vec<EmbeddingPart>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum EmbeddingPart {
+    Text(String),
+    #[serde(alias = "inline_data")]
+    InlineData(Blob),
+    #[serde(alias = "file_data")]
+    FileData(Value),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -387,10 +420,58 @@ impl GeminiRequest {
         Ok(())
     }
 
-    /// Convert this Google Gemini `generateContent` payload into a canonical [`Request`].
+    fn embedding_request(&self, content: &EmbeddingContent) -> Result<Request, Error> {
+        if self.contents.is_some()
+            || self.system_instruction.is_some()
+            || !self.tools.is_empty()
+            || self.generation_config.is_some()
+            || self.cached_content.is_some()
+            || self.has_extra_fields
+            || content.role.as_deref().is_some_and(|role| role != "user")
+        {
+            return Err(Error::Unsupported("embedContent supports one user input without task options, title, tools, cache or generation settings".into()));
+        }
+        if content.parts.is_empty() {
+            return Err(Error::Invalid("empty embedding input".into()));
+        }
+        let mut parts = Vec::with_capacity(content.parts.len());
+        for part in &content.parts {
+            parts.push(match part {
+                EmbeddingPart::Text(text) => ContentPart::Text { text: text.clone() },
+                EmbeddingPart::InlineData(blob) => {
+                    let mime = strip_mime_params(&blob.mime_type);
+                    if !(mime.starts_with("image/") || mime.starts_with("audio/")) {
+                        return Err(Error::Unsupported(
+                            "embedContent inlineData requires image or audio bytes".into(),
+                        ));
+                    }
+                    decode_inline_blob(blob, None, &mut Vec::new())?
+                }
+                EmbeddingPart::FileData(_) => {
+                    return Err(Error::Unsupported(
+                        "embedContent fileData cannot be fetched offline; pass inlineData bytes"
+                            .into(),
+                    ));
+                }
+            });
+        }
+        Ok(Request {
+            messages: vec![Message {
+                content: parts,
+                ..Default::default()
+            }],
+            ..Default::default()
+        })
+    }
+
+    /// Convert this Gemini generation or embedding payload into a canonical [`Request`].
     pub fn to_canonical(&self) -> Result<Request, Error> {
+        if let Some(content) = &self.content {
+            return self.embedding_request(content);
+        }
         self.reject_remote_context()?;
-        if self.contents.is_empty() {
+        let contents = self.contents.as_deref().unwrap_or_default();
+        if contents.is_empty() {
             return Err(Error::Invalid("empty contents".into()));
         }
         struct ConvertedContent {
@@ -510,8 +591,8 @@ impl GeminiRequest {
             }
             None => None,
         };
-        let mut messages = Vec::with_capacity(self.contents.len());
-        for content in &self.contents {
+        let mut messages = Vec::with_capacity(contents.len());
+        for content in contents {
             let role = match content.role.as_deref() {
                 Some("model") => Role::Assistant,
                 Some("system") => Role::System,
@@ -725,7 +806,7 @@ pub(crate) fn count_canonical(
 }
 
 impl Counter {
-    /// Count a Google Gen AI `generateContent` request with itemized breakdown.
+    /// Count a Gemini generation or embedding request with itemized breakdown.
     ///
     /// Rejects payloads referencing server-side `cachedContent` offline; use
     /// [`Counter::gemini_request_detailed_with_cached`] when you already know
@@ -755,6 +836,25 @@ impl Counter {
                 self.model.id
             )));
         }
+        if let Some(id) = request.model.as_deref() {
+            let id = id.strip_prefix("models/").unwrap_or(id);
+            if id != self.model.id && crate::model(id).is_none_or(|m| m.id != self.model.id) {
+                return Err(Error::Invalid("request model differs from counter".into()));
+            }
+        }
+        if let Some(content) = &request.content {
+            if self.model.task != "embedding" || cached_tokens.is_some() {
+                return Err(Error::Invalid(
+                    "embedContent requires an embedding model without cached tokens".into(),
+                ));
+            }
+            return self.count_request(&request.embedding_request(content)?);
+        }
+        if self.model.task == "embedding" {
+            return Err(Error::Invalid(
+                "use singular content for Gemini embedding inputs".into(),
+            ));
+        }
         if cached_tokens.is_none() {
             request.reject_remote_context()?;
         }
@@ -766,7 +866,8 @@ impl Counter {
                 "install the pinned Gemini SDK tokenizer".into(),
             ));
         }
-        if request.contents.is_empty() {
+        let contents = request.contents.as_deref().unwrap_or_default();
+        if contents.is_empty() {
             return Err(Error::Invalid("empty contents".into()));
         }
         let mut breakdown = CountBreakdown::default();
@@ -775,11 +876,7 @@ impl Counter {
         let mut tool_items = Vec::new();
         let mut schema_items = Vec::new();
 
-        for content in request
-            .contents
-            .iter()
-            .chain(request.system_instruction.iter())
-        {
+        for content in contents.iter().chain(request.system_instruction.iter()) {
             if content
                 .role
                 .as_deref()
@@ -900,7 +997,7 @@ impl Counter {
         })
     }
 
-    /// Count a Google Gen AI `generateContent` request.
+    /// Count a Gemini generation or embedding request.
     pub fn gemini_request(&self, request: &GeminiRequest) -> Result<Count, Error> {
         Ok(self.gemini_request_detailed(request)?.to_count())
     }

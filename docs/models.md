@@ -1,6 +1,6 @@
 # Model inventory
 
-The catalog contains 456 canonical model IDs (resolved case-insensitively and with gateway/provider prefixes). The cohort column identifies the 152 IDs that used the generic estimator in 1.1.0. An external tokenizer must be installed to use its counts. The two diagnostic columns show exact matches divided by comparisons on the same 50 strings. One compares with a provider SDK or checkpoint, the other with archived hosted usage. A dash means the corresponding evidence is unavailable in this suite. [Diagnostic measurements](studies/diagnostic-validation.md) · [Validation by model](studies/proxy-coverage.md) · [Artifact hashes, revisions and terms](../data/artifacts.json)
+The catalog contains 463 canonical model IDs (resolved case-insensitively and with gateway/provider prefixes). The cohort column identifies the 152 IDs that used the generic estimator in 1.1.0. An external tokenizer must be installed to use its counts. The two diagnostic columns show exact matches divided by comparisons on the same 50 strings. One compares with a provider SDK or checkpoint, the other with archived hosted usage. A dash means the corresponding evidence is unavailable in this suite. [Diagnostic measurements](studies/diagnostic-validation.md) · [Validation by model](studies/proxy-coverage.md) · [Artifact hashes, revisions and terms](../data/artifacts.json)
 
 ## Audio
 
@@ -72,11 +72,15 @@ Rules apply to a single contiguous clip. [Units, sources and limits](studies/spe
 | `inclusionAI/Ming-3.0-tts-0.5B` | continuous latent positions per 3,528 samples at 44.1 kHz | continuous latent positions per 3,528 samples at 44.1 kHz |
 | `inclusionAI/Ming-3.0-tts-tiny` | — | continuous latent positions per 3,528 samples at 44.1 kHz |
 | `meta-models/Muse-Spark-Open-816B-A42B` | One audio position per 1,920 samples at 24 kHz, rounded up | — |
+| `mimo-v2.6-flash` | SGLang audio patch positions at 24 kHz | — |
+| `mimo-v2.6-pro` | SGLang audio patch positions at 24 kHz | — |
+| `mimo-v2.6-pro-ultraspeed` | SGLang audio patch positions at 24 kHz | — |
 | `mistralai/Voxtral-4B-TTS-2603` | 24 kHz voice reference placeholders with boundary markers | Estimated semantic frames, 12.5/s |
 | `mistralai/Voxtral-Small-24B-2507` | 375 positions per padded 30 s chunk | — |
 | `muse-voice-transcribe-1.0` | One acoustic token per 80 ms at 24 kHz, partial final chunk estimated | — |
 | `nvidia/NVIDIA-Nemotron-3.5-Transcribe-30B-A4B` | One input position per eight complete 10 ms mel frames, final group rounded up | — |
 | `nvidia/canary-qwen-2.5b` | Canary audio context positions with NeMo 2.5, minimum 320 samples at 16 kHz | — |
+| `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning` | Estimated centered Parakeet placeholders at 16 kHz | — |
 | `nvidia/parakeet-tdt-0.6b-v2` | Valid encoder positions, checkpoint NeMo frontend | — |
 | `nvidia/parakeet-tdt-0.6b-v3` | Valid encoder positions, checkpoint Transformers frontend | — |
 | `openai/whisper-large-v2` | 1,500 encoder positions per submitted window of up to 30 s | — |
@@ -107,6 +111,37 @@ Rules apply to a single contiguous clip. [Units, sources and limits](studies/spe
 | `voxtral-small-transcribe-3` | Estimated audio positions, 12.5/s | — |
 | `voxtral-small-transcribe-3-0` | Estimated audio positions, 12.5/s | — |
 | `voxtral-small-transcribe-latest` | Estimated audio positions, 12.5/s | — |
+
+## Embeddings
+
+One row per model ID. The maximum input column shows a separate local budget when one is recorded. [Counting conventions and sources](multimodal.md)
+
+| Identifier | Context | Maximum input | Image | Video | Audio input | PDF |
+| --- | ---: | ---: | --- | --- | --- | --- |
+| `BAAI/bge-large-en-v1.5` | 512 | 510 | — | — | — | — |
+| `BAAI/bge-m3` | 8192 | 8190 | — | — | — | — |
+| `BAAI/bge-small-en-v1.5` | 512 | 510 | — | — | — | — |
+| `Qwen/Qwen3-Embedding-0.6B` | 32768 | 32768 | — | — | — | — |
+| `Qwen/Qwen3-Embedding-4B` | 32768 | 32768 | — | — | — | — |
+| `Qwen/Qwen3-Embedding-8B` | 32768 | 32768 | — | — | — | — |
+| `Qwen/Qwen3-VL-Embedding-2B` | 32768 | 8192 | `qwen_vl_embedding` | `qwen_vl_embedding` | — | — |
+| `Qwen/Qwen3-VL-Embedding-8B` | 32768 | 8192 | `qwen_vl_embedding` | `qwen_vl_embedding` | — | — |
+| `embed-v4.0` | 128000 | 128000 | `cohere_embed` | — | — | — |
+| `embed-v5.0-fast` | 128000 | 128000 | `cohere_embed` | — | — | — |
+| `embed-v5.0-pro` | 128000 | 128000 | `cohere_embed` | — | — | — |
+| `gemini-embedding-001` | 2048 | — | — | — | — | — |
+| `gemini-embedding-2` | 8192 | — | `gemini_embedding` | `gemini_embedding` | `gemini_embedding` | `gemini_embedding` |
+| `intfloat/e5-large-v2` | 512 | 510 | — | — | — | — |
+| `intfloat/multilingual-e5-large` | 512 | 510 | — | — | — | — |
+| `mistral-embed` | 8000 | — | — | — | — | — |
+| `mistralai/Mistral-Multimodal-Embed-1B` | — | — | `mistral_embedding` | — | — | — |
+| `sentence-transformers/all-MiniLM-L6-v2` | 256 | 254 | — | — | — | — |
+| `sentence-transformers/all-mpnet-base-v2` | 384 | 382 | — | — | — | — |
+| `text-embedding-3-large` | 8191 | — | — | — | — | — |
+| `text-embedding-3-small` | 8191 | — | — | — | — | — |
+| `text-embedding-ada-002` | 8192 | — | — | — | — | — |
+| `voyage-multimodal-3` | 32000 | 32000 | `voyage_multimodal` | — | — | — |
+| `voyage-multimodal-3.5` | 32000 | 32000 | `voyage_multimodal` | `voyage_multimodal` | — | — |
 
 ## Single-user prompts
 
@@ -247,7 +282,7 @@ These IDs support one text-only user message. Kimi identifiers cover both checkp
 | [bosonai](#bosonai) | 2 | 0 |
 | [BreezeBlue](#breezeblue) | 1 | 0 |
 | [cloudflare](#cloudflare) | 1 | 0 |
-| [cohere](#cohere) | 20 | 0 |
+| [cohere](#cohere) | 23 | 0 |
 | [deepseek](#deepseek) | 4 | 0 |
 | [deepseek-ai](#deepseek-ai) | 9 | 0 |
 | [distil-whisper](#distil-whisper) | 2 | 0 |
@@ -271,7 +306,7 @@ These IDs support one text-only user message. Kimi identifiers cover both checkp
 | [openai](#openai) | 62 | 9 |
 | [openrouter](#openrouter) | 2 | 0 |
 | [perplexity](#perplexity) | 4 | 0 |
-| [Qwen](#qwen) | 36 | 0 |
+| [Qwen](#qwen) | 38 | 0 |
 | [RadixArk](#radixark) | 1 | 0 |
 | [reflection](#reflection) | 1 | 0 |
 | [salesforce-sovereign-intelligence](#salesforce-sovereign-intelligence) | 1 | 0 |
@@ -281,6 +316,7 @@ These IDs support one text-only user message. Kimi identifiers cover both checkp
 | [tencent](#tencent) | 2 | 0 |
 | [thinkingmachines](#thinkingmachines) | 4 | 0 |
 | [tinker](#tinker) | 4 | 0 |
+| [voyageai](#voyageai) | 2 | 0 |
 | [xai](#xai) | 7 | 0 |
 | [xiaomi](#xiaomi) | 5 | 0 |
 | [zai](#zai) | 21 | 0 |
@@ -442,6 +478,9 @@ These IDs support one text-only user message. Kimi identifiers cover both checkp
 | `command-r-plus-08-2024` | generation | [Published tokenizer](https://docs.cohere.com/docs/tokens-and-tokenizers) | `cohere-public/command-r-plus-08-2024` | Yes | 50/50 | 47/49 |
 | `command-r7b-12-2024` | generation | [Published tokenizer](https://docs.cohere.com/docs/tokens-and-tokenizers) | `cohere-public/command-r7b-12-2024` | Yes | 50/50 | 48/50 |
 | `command-r7b-arabic-02-2025` | generation | [Published tokenizer](https://docs.cohere.com/docs/tokens-and-tokenizers) | `cohere-public/command-r7b-arabic-02-2025` | Yes | 50/50 | — |
+| `embed-v4.0` | embedding | Published tokenizer | `cohere-public/embed-v4.0` | — | — | — |
+| `embed-v5.0-fast` | embedding | Published tokenizer | `cohere-public/embed-v5.0-fast` | — | — | — |
+| `embed-v5.0-pro` | embedding | Published tokenizer | `cohere-public/embed-v5.0-pro` | — | — | — |
 | `north-mini-code-1-0` | reasoning | [Published tokenizer](https://docs.cohere.com/docs/tokens-and-tokenizers) | `cohere-public/north-mini-code-1-0` | Yes | 50/50 | — |
 | `north-mini-code-1.0` | reasoning | [Published tokenizer](https://docs.cohere.com/docs/tokens-and-tokenizers) | `cohere-public/north-mini-code-1.0` | Yes | 50/50 | — |
 | `north-small-translate-09-2026` | generation | [Published tokenizer](https://docs.cohere.com/docs/tokens-and-tokenizers) | `cohere-public/north-small-translate-09-2026` | Yes | 50/50 | — |
@@ -844,6 +883,8 @@ These IDs support one text-only user message. Kimi identifiers cover both checkp
 | `Qwen/Qwen3-Reranker-0.6B` | reranking | Published tokenizer | `Qwen/Qwen3-Reranker-0.6B` | — | — | — |
 | `Qwen/Qwen3-Reranker-4B` | reranking | Published tokenizer | `Qwen/Qwen3-Reranker-4B` | — | — | — |
 | `Qwen/Qwen3-Reranker-8B` | reranking | Published tokenizer | `Qwen/Qwen3-Reranker-8B` | — | — | — |
+| `Qwen/Qwen3-VL-Embedding-2B` | embedding | Published tokenizer | `Qwen/Qwen3-VL-Embedding-2B` | — | — | — |
+| `Qwen/Qwen3-VL-Embedding-8B` | embedding | Published tokenizer | `Qwen/Qwen3-VL-Embedding-8B` | — | — | — |
 | `Qwen/Qwen3.5-0.8B` | generation | Published tokenizer | `Qwen/Qwen3.5-0.8B` | — | — | — |
 | `Qwen/Qwen3.5-27B` | generation | Published tokenizer | `Qwen/Qwen3.5-27B` | — | — | — |
 | `Qwen/Qwen3.5-2B` | generation | Published tokenizer | `Qwen/Qwen3.5-2B` | — | — | — |
@@ -919,6 +960,13 @@ These IDs support one text-only user message. Kimi identifiers cover both checkp
 | `tinker/thinkingmachines/Inkling-2-Mini` | reasoning | Published tokenizer | `thinkingmachines/h200k_base_chat` | — | [50/50](studies/inkling.md) | — |
 | `tinker/thinkingmachines/Inkling-2-Small` | reasoning | Published tokenizer | `thinkingmachines/h200k_base_chat` | — | [50/50](studies/inkling.md) | — |
 | `tinker/thinkingmachines/Inkling-Small` | reasoning | Bundled o200k_base | — | — | [50/50](studies/inkling.md) | — |
+
+## voyageai
+
+| Identifier | Task | Text method | External tokenizer | In cohort | SDK or checkpoint | Hosted |
+| --- | --- | --- | --- | --- | ---: | ---: |
+| `voyage-multimodal-3` | embedding | Published tokenizer | `voyageai/voyage-multimodal-3` | — | — | — |
+| `voyage-multimodal-3.5` | embedding | Published tokenizer | `voyageai/voyage-multimodal-3.5` | — | — | — |
 
 ## xai
 

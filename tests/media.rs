@@ -328,8 +328,8 @@ fn vision_processors_manifest_covers_all_rules_and_golden_cases() {
     let specs = lexcount::vision_specs();
     assert_eq!(
         specs.len(),
-        22,
-        "expected all 22 Vision variants in data/vision_processors.json"
+        33,
+        "expected all 33 Vision variants in data/vision_processors.json"
     );
     // Every model declaring a vision rule in data/models.json must resolve to a pinned VisionSpec.
     for m in lexcount::models() {
@@ -366,7 +366,7 @@ fn vision_processors_manifest_covers_all_rules_and_golden_cases() {
                 "vision golden mismatch for {rule:?} ({} {}x{} {:?})",
                 case.model, case.width, case.height, case.detail
             );
-            assert_eq!(res.unit, lexcount::CountUnit::Tokens);
+            assert_eq!(res.unit, rule.unit());
         }
     }
 }
@@ -629,4 +629,156 @@ fn nova_video_follows_duration_instead_of_standalone_image_billing() {
     let micro = make("amazon.nova-micro-v1:0");
     assert!(micro.capabilities().video.is_none());
     assert!(video(&micro, 10000).is_err());
+}
+
+#[test]
+fn embedding_processors_keep_vision_and_text_budgets_distinct() {
+    use lexcount::{CountUnit, Detail, Quality};
+    let counter = |id| Counter::new(id, Options::default()).unwrap();
+    let gemini = counter("gemini-embedding-2");
+    let clip = |ms, fps| gemini.video(ms, fps, None, None, Detail::Auto);
+    assert_eq!(clip(120_000, None).unwrap().tokens, 7920);
+    assert_eq!(clip(60_000, Some(2.)).unwrap().tokens, 7920);
+    assert_eq!(clip(240_000, Some(0.5)).unwrap().tokens, 7920);
+    assert_eq!(clip(1, None).unwrap().tokens, 66);
+    assert_eq!(clip(0, None).unwrap().tokens, 0);
+    assert!(clip(120_001, None).is_err());
+    assert!(clip(60_001, Some(2.)).is_err());
+    assert!(
+        gemini
+            .video(1000, None, Some(0), Some(128), Detail::Auto)
+            .is_err()
+    );
+    assert!(gemini.video(1000, None, None, None, Detail::High).is_err());
+    assert_eq!(
+        gemini
+            .video(1000, None, Some(256), Some(128), Detail::Auto)
+            .unwrap()
+            .tokens,
+        66
+    );
+    assert_eq!(gemini.image(256, 128, Detail::Auto).unwrap().tokens, 258);
+
+    for id in ["voyage-multimodal-3", "voyage-multimodal-3.5"] {
+        let c = counter(id);
+        // Client config clamps each image to 50k..2M pixels before integer division.
+        assert_eq!(c.image(10, 10, Detail::Auto).unwrap().tokens, 89);
+        assert_eq!(c.image(1000, 501, Detail::Auto).unwrap().tokens, 894);
+        assert_eq!(c.image(4000, 4000, Detail::Auto).unwrap().tokens, 3571);
+        assert!(c.image(4001, 4000, Detail::Auto).is_err());
+        let video = c.video(1999, Some(2.), Some(1000), Some(501), Detail::Auto);
+        if id.ends_with(".5") {
+            // Three whole frames, then divide once across the clip.
+            assert_eq!(video.unwrap().tokens, 1341);
+            assert!(
+                c.video(u64::MAX, Some(1000.), Some(4000), Some(4000), Detail::Auto)
+                    .is_err()
+            );
+        } else {
+            assert!(video.is_err());
+        }
+    }
+    let m = counter("mistralai/Mistral-Multimodal-Embed-1B");
+    let image = m.image(200, 900, Detail::Auto).unwrap();
+    assert_eq!(image.unit, CountUnit::EncoderPositions);
+    assert_eq!(image.tokens, 64);
+    assert_eq!(m.capabilities().vision.unwrap().unit, image.unit);
+    assert!(
+        m.video(1000, None, Some(200), Some(900), Detail::Auto)
+            .is_err()
+    );
+
+    for id in [
+        "embed-v4.0",
+        "embed-v5.0-fast",
+        "embed-v5.0-pro",
+        "gpt-6.2-astra",
+        "gpt-5.5-pro",
+    ] {
+        assert_eq!(
+            counter(id).image(224, 224, Detail::Auto).unwrap().quality,
+            Quality::Estimate
+        );
+    }
+}
+
+#[test]
+fn visual_processors_merge_frames_and_respect_sampling_defaults() {
+    use lexcount::Detail;
+    let run = |id, ms, fps, side| {
+        Counter::new(id, Options::default())
+            .unwrap()
+            .video(ms, fps, Some(side), Some(side), Detail::Auto)
+            .unwrap()
+            .tokens
+    };
+    // DashScope defaults to two FPS, adds one clip marker pair, and bounds total pixels.
+    assert_eq!(run("qwen4-max", 10_000, None, 320), 1002);
+    assert_eq!(run("qwen3.7-plus", 10_000, Some(1.), 320), 502);
+    assert_eq!(run("qwen3.6-plus", 0, None, 320), 0);
+    assert_eq!(run("qwen3.8-max", 1, None, 320), 202);
+    assert_eq!(run("qwen3.5-plus", 4_000_000, None, 2048), 64_002);
+    // These processors insert a pair of markers per temporal grid.
+    assert_eq!(run("MiniMax-M3.1-Flash", 10_000, None, 280), 510);
+    for id in ["Qwen/Qwen3-VL-Embedding-2B", "Qwen/Qwen3-VL-Embedding-8B"] {
+        assert_eq!(run(id, 10_000, None, 320), 510);
+        assert_eq!(run(id, 120_000, None, 320), 3264);
+    }
+}
+
+#[test]
+fn short_embedding_limits_reserve_special_positions_and_report_overflow() {
+    for (model, limit) in [
+        ("sentence-transformers/all-MiniLM-L6-v2", 254),
+        ("sentence-transformers/all-mpnet-base-v2", 382),
+        ("BAAI/bge-m3", 8190),
+        ("intfloat/multilingual-e5-large", 510),
+        ("Qwen/Qwen3-VL-Embedding-8B", 8192),
+        ("Qwen/Qwen3-Embedding-4B", 32768),
+        ("voyage-multimodal-3.5", 32000),
+        ("embed-v5.0-fast", 128000),
+    ] {
+        let c = Counter::new(model, Options::default()).unwrap();
+        assert_eq!(
+            c.check_context(limit, 0).unwrap().fits,
+            Some(true),
+            "{model}"
+        );
+        assert_eq!(
+            c.check_context(limit + 1, 0).unwrap().fits,
+            Some(false),
+            "{model}"
+        );
+    }
+}
+
+#[test]
+fn nano_omni_centers_audio_and_uses_a_separate_temporal_grid() {
+    use lexcount::{AudioDirection, CountUnit, Detail, Quality};
+    let c = Counter::new(
+        "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
+        Options::default(),
+    )
+    .unwrap();
+    for (frames, expected) in [(1279, 1), (1280, 2), (16000, 13)] {
+        let count = c.audio(frames, 16000, AudioDirection::Input).unwrap();
+        assert_eq!(
+            (count.tokens, count.quality, count.unit),
+            (expected, Quality::Estimate, CountUnit::Placeholders)
+        );
+    }
+    assert!(c.audio(1280, 24000, AudioDirection::Input).is_err());
+    assert_eq!(
+        c.video(3000, None, Some(1024), Some(1024), Detail::Auto)
+            .unwrap()
+            .tokens,
+        516
+    );
+    assert_eq!(c.image(1024, 1024, Detail::Auto).unwrap().tokens, 1026);
+    assert_eq!(c.image(528, 528, Detail::Auto).unwrap().tokens, 291);
+    assert!(c.image(u32::MAX, 1, Detail::Auto).is_err());
+    assert!(
+        c.video(u64::MAX, Some(1000.), Some(512), Some(512), Detail::Auto)
+            .is_err()
+    );
 }

@@ -76,6 +76,8 @@ def main() -> None:
             "cache_usd": micro_to_usd_per_m(rates.get("cache_read")) if rates else None,
             "tiered": has_tiers,
         }
+        if m.get("video"):
+            row["video"] = m["video"]
         rows.append(row)
 
     version = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))["package"]["version"]
@@ -85,6 +87,8 @@ def main() -> None:
             "models": len(models),
             "artifacts": len(artifacts),
             "vision": vision_count,
+            "video": sum("video" in row for row in rows),
+            "embeddings": sum(row["task"] == "embedding" for row in rows),
             "audio": audio_count,
             "pdf": pdf_count,
             "templates": template_count,

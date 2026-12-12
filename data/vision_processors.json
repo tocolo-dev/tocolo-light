@@ -257,5 +257,140 @@
       { "model": "gpt-4o", "width": 1024, "height": 1024, "detail": "low", "tokens": 85 },
       { "model": "gpt-4o", "width": 1024, "height": 1024, "detail": "high", "tokens": 765 }
     ]
+  },
+  "qwen_hosted32": {
+    "reference_source": "https://help.aliyun.com/zh/model-studio/vision",
+    "processor_revision": "dashscope_2026_12",
+    "grid_px": 32,
+    "rounding": "ties_to_even",
+    "max_aspect_ratio": 200,
+    "marker_tokens": 2,
+    "golden_cases": [
+      { "model": "qwen3.6-plus", "width": 64, "height": 64, "detail": "auto", "tokens": 6 },
+      { "model": "qwen3.8-max", "width": 4096, "height": 4096, "detail": "auto", "tokens": 2502 },
+      { "model": "qwen3.7-flash", "width": 4096, "height": 4096, "detail": "high", "tokens": 16386 }
+    ]
+  },
+  "qwen4_max": {
+    "reference_source": "https://help.aliyun.com/zh/model-studio/vision",
+    "processor_revision": "dashscope_2026_12",
+    "grid_px": 32,
+    "rounding": "ties_to_even",
+    "max_aspect_ratio": 200,
+    "marker_tokens": 2,
+    "golden_cases": [
+      { "model": "qwen4-max", "width": 64, "height": 64, "detail": "auto", "tokens": 66 },
+      { "model": "qwen4-max", "width": 4096, "height": 4096, "detail": "auto", "tokens": 16386 },
+      { "model": "qwen4-max", "width": 4096, "height": 4096, "detail": "low", "tokens": 2502 }
+    ]
+  },
+  "qwen_vl_embedding": {
+    "reference_source": "https://huggingface.co/Qwen/Qwen3-VL-Embedding-2B/tree/9f2f7e710d6d81056aa5c0a4f04764fec6bb7bda",
+    "processor_revision": "9f2f7e710d6d81056aa5c0a4f04764fec6bb7bda",
+    "grid_px": 32,
+    "rounding": "ties_to_even",
+    "max_aspect_ratio": 200,
+    "marker_tokens": 2,
+    "golden_cases": [
+      { "model": "Qwen/Qwen3-VL-Embedding-2B", "width": 448, "height": 448, "detail": "auto", "tokens": 198 },
+      { "model": "Qwen/Qwen3-VL-Embedding-2B", "width": 2048, "height": 2048, "detail": "auto", "tokens": 1227 }
+    ]
+  },
+  "minimax_m3": {
+    "reference_source": "https://huggingface.co/MiniMaxAI/MiniMax-M3/tree/8f11016727d9e05be3ca12d45ce8ad88ccb2bafe",
+    "processor_revision": "8f11016727d9e05be3ca12d45ce8ad88ccb2bafe",
+    "grid_px": 28,
+    "rounding": "ties_to_even",
+    "max_aspect_ratio": 200,
+    "marker_tokens": 2,
+    "golden_cases": [
+      { "model": "MiniMaxAI/MiniMax-M3", "width": 280, "height": 280, "detail": "auto", "tokens": 102 },
+      { "model": "MiniMaxAI/MiniMax-M3", "width": 1344, "height": 1344, "detail": "auto", "tokens": 578 }
+    ]
+  },
+  "mimo_v26": {
+    "reference_source": "https://huggingface.co/XiaomiMiMo/MiMo-V2.6-Pro-RL/tree/c8cea722e6b03e0358b9e0ae3684b6d9c6fa01e8",
+    "processor_revision": "c8cea722e6b03e0358b9e0ae3684b6d9c6fa01e8",
+    "grid_px": 32,
+    "rounding": "ties_to_even",
+    "max_aspect_ratio": 200,
+    "marker_tokens": 2,
+    "golden_cases": [
+      { "model": "XiaomiMiMo/MiMo-V2.6-Pro-RL", "width": 32, "height": 32, "detail": "auto", "tokens": 11 },
+      { "model": "XiaomiMiMo/MiMo-V2.6-Pro-RL", "width": 1024, "height": 768, "detail": "auto", "tokens": 770 }
+    ]
+  },
+  "mistral_embedding": {
+    "reference_source": "https://huggingface.co/mistralai/Mistral-Multimodal-Embed-1B/tree/bfdaf7bd6fd65a1c3c5cbb3cecf884ce153751ff",
+    "processor_revision": "bfdaf7bd6fd65a1c3c5cbb3cecf884ce153751ff",
+    "grid_px": 28,
+    "rounding": "round_then_ceil_grid",
+    "max_aspect_ratio": null,
+    "marker_tokens": 0,
+    "golden_cases": [
+      { "model": "mistralai/Mistral-Multimodal-Embed-1B", "width": 448, "height": 448, "detail": "auto", "tokens": 256 },
+      { "model": "mistralai/Mistral-Multimodal-Embed-1B", "width": 200, "height": 900, "detail": "auto", "tokens": 64 }
+    ]
+  },
+  "voyage_multimodal": {
+    "reference_source": "https://docs.voyageai.com/reference/multimodal-embeddings-api",
+    "processor_revision": "e33df0507cb152ea6fc576e5d96d9c51443e4191",
+    "grid_px": null,
+    "rounding": "floor_clamped_pixels",
+    "max_aspect_ratio": null,
+    "marker_tokens": 0,
+    "golden_cases": [
+      { "model": "voyage-multimodal-3", "width": 1, "height": 1, "detail": "auto", "tokens": 89 },
+      { "model": "voyage-multimodal-3.5", "width": 4000, "height": 4000, "detail": "auto", "tokens": 3571 }
+    ]
+  },
+  "cohere_embed": {
+    "reference_source": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-parameters-embed-v4.html",
+    "processor_revision": "cohere_v4_estimate_2026_12",
+    "grid_px": null,
+    "rounding": "ceil_clamped_pixels",
+    "max_aspect_ratio": null,
+    "marker_tokens": 0,
+    "golden_cases": [
+      { "model": "embed-v4.0", "width": 56, "height": 56, "detail": "auto", "tokens": 16 },
+      { "model": "embed-v5.0-fast", "width": 224, "height": 224, "detail": "auto", "tokens": 256 },
+      { "model": "embed-v5.0-pro", "width": 4096, "height": 4096, "detail": "auto", "tokens": 12544 }
+    ]
+  },
+  "nemotron_omni": {
+    "reference_source": "https://huggingface.co/nvidia/Nemotron-3-Nano-Omni-30B-A3B-Reasoning-BF16/tree/e5e9932441de940c9a62185c870ea5bcd4cd24e2",
+    "processor_revision": "e5e9932441de940c9a62185c870ea5bcd4cd24e2",
+    "grid_px": 16,
+    "rounding": "round_then_pixel_shuffle",
+    "max_aspect_ratio": null,
+    "marker_tokens": 2,
+    "golden_cases": [
+      { "model": "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning", "width": 512, "height": 512, "detail": "auto", "tokens": 258 },
+      { "model": "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning", "width": 1024, "height": 512, "detail": "auto", "tokens": 514 }
+    ]
+  },
+  "glm4v": {
+    "reference_source": "https://huggingface.co/zai-org/GLM-4.6V/tree/4e2d47eb0b41c5280d8294b17cef9e94fdcfff46",
+    "processor_revision": "4e2d47eb0b41c5280d8294b17cef9e94fdcfff46",
+    "grid_px": 28,
+    "rounding": "ties_to_even",
+    "max_aspect_ratio": 200,
+    "marker_tokens": 2,
+    "golden_cases": [
+      { "model": "glm-4.6v", "width": 448, "height": 448, "detail": "auto", "tokens": 258 },
+      { "model": "glm-4.5v", "width": 280, "height": 280, "detail": "auto", "tokens": 102 }
+    ]
+  },
+  "glm5_flash": {
+    "reference_source": "https://huggingface.co/zai-org/GLM-5.3-Flash/tree/46a050bec13002ad29ee795c16e61cf4fa3c4a9c",
+    "processor_revision": "46a050bec13002ad29ee795c16e61cf4fa3c4a9c",
+    "grid_px": 28,
+    "rounding": "ties_to_even",
+    "max_aspect_ratio": 200,
+    "marker_tokens": 2,
+    "golden_cases": [
+      { "model": "glm-5.3-flash", "width": 448, "height": 448, "detail": "auto", "tokens": 258 },
+      { "model": "glm-5.3-flashx", "width": 4096, "height": 4096, "detail": "auto", "tokens": 7923 }
+    ]
   }
 }

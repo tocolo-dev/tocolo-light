@@ -14,6 +14,11 @@ try:
             spans = [list(pair) for pair in counter.token_spans(p["text"])]
             if spans != value:
                 raise AssertionError((spans, value))
+        elif p["op"] in ("image", "audio", "video"):
+            args = {k: v for k, v in p.items() if k != "op"}
+            typed = getattr(counter, p["op"])(**args)
+            if typed != value:
+                raise AssertionError((typed, value))
         elif p["op"] == "text":
             if counter.text_batch(["", p["text"]]) != [0, value["tokens"]]:
                 raise AssertionError("batch and scalar counts disagree")

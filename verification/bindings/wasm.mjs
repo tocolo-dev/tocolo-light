@@ -7,6 +7,7 @@ const dir = resolve('node_modules', packageName);
 const {initSync, Counter} = await import(pathToFileURL(join(dir, 'lexcount.js')));
 initSync({module: readFileSync(join(dir, 'lexcount_bg.wasm'))});
 const p = JSON.parse(request);
+const optionalJson = v => v == null ? undefined : JSON.stringify(v);
 let c;
 try {
   c = digest ? Counter.fromArtifact(model, readFileSync(join(cache, digest)), false) : new Counter(model, false);
@@ -33,14 +34,16 @@ try {
       assert.deepEqual(Array.from(c.chunksEndsU32(p.text, p.budget)), ends);
       break;
     }
-    case 'check_context': value = JSON.parse(c.checkContextJson(p.input_tokens, p.reserved_output, JSON.stringify(p.limits))); break;
+    case 'check_context': value = JSON.parse(c.checkContextJson(p.input_tokens, p.reserved_output, optionalJson(p.limits))); break;
     case 'image': value = JSON.parse(c.imageJson(p.width, p.height, p.detail)); break;
     case 'video': value = JSON.parse(c.videoJson(p.duration_ms, p.fps, p.width, p.height, p.detail)); break;
-    case 'audio': value = JSON.parse(c.audioJson(p.frames, p.sample_rate, p.direction, false)); break;
+    case 'audio': value = JSON.parse(c.audioJson(p.frames, p.sample_rate, p.direction, p.allow_resample)); break;
     case 'pdf_file': value = JSON.parse(c.pdfBytesJson(readFileSync(p.path))); break;
-    case 'profile_request': value = JSON.parse(c.profileRequestJson(JSON.stringify(p.request), JSON.stringify(p.prices))); break;
-    case 'openai_responses': value = JSON.parse(c.openaiResponsesJson(JSON.stringify(p.request))); break;
-    case 'gemini_request': value = JSON.parse(c.geminiRequestJson(JSON.stringify(p.request))); break;
+    case 'profile_request': value = JSON.parse(c.profileRequestJson(JSON.stringify(p.request), optionalJson(p.prices))); break;
+    case 'openai_responses': value = JSON.parse(c.openaiResponsesJson(JSON.stringify(p.request), p.prior_tokens)); break;
+    case 'gemini_request': value = JSON.parse(c.geminiRequestJson(JSON.stringify(p.request), p.cached_tokens)); break;
+    case 'gemini_request_detailed': value = JSON.parse(c.geminiRequestDetailedJson(JSON.stringify(p.request), p.cached_tokens)); break;
+    case 'count_request': value = JSON.parse(c.requestJson(JSON.stringify(p.request))); break;
     default: throw new Error('unimplemented verification operation ' + p.op);
   }
   console.log(JSON.stringify(value));

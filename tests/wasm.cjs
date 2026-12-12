@@ -34,6 +34,7 @@ try {
   assert.ok(overlapped.length >= 2 && overlapped.every((c) => c.tokens <= 3));
   assert.equal(JSON.parse(gpt.checkContextJson(128000n, 1n)).context_overflow, 1);
   assert.equal(JSON.parse(gpt.checkContextJson(10n)).fits, true);
+  assert.throws(() => gpt.checkContextSampledJson('hi', 0, null, null, 'false'), /boolean/);
   assert.equal(JSON.parse(gpt.textWithSpecialJson('hello world')).tokens, 2);
   assert.deepEqual(
     JSON.parse(
@@ -229,10 +230,46 @@ try {
   }
   const gemVid = new Counter('gemini-2.5-pro');
   try {
-    assert.ok(JSON.parse(gemVid.videoJson(2000n)).tokens > 0);
+    const defaultClip = JSON.parse(gemVid.videoJson(2000n));
+    assert.equal(defaultClip.tokens, 516);
+    assert.deepEqual(JSON.parse(gemVid.videoJson(2000, null, null, null, null)), defaultClip);
+    assert.equal(JSON.parse(gemVid.videoJson(2000, 0.5)).tokens, 258);
+    for (const fps of ['1', true, false, NaN, Infinity, 0]) {
+      assert.throws(() => gemVid.videoJson(2000, fps), /fps/);
+    }
+    assert.throws(() => gemVid.videoJson(Number.MAX_SAFE_INTEGER + 1), /duration_ms/);
+    assert.throws(() => gemVid.videoJson(2000, null, 512), /width and height/);
   } finally {
     gemVid.free();
   }
+}
+
+const breeze = new Counter('BreezeBlue/Breeze-TTS-2');
+try {
+  assert.throws(() => breeze.audioJson(12000, 12000, 'input'), /24000/);
+  assert.throws(() => breeze.audioJson(12000, 12000, 'input', null), /24000/);
+  assert.throws(() => breeze.audioJson(12000, 12000, 'input', 'false'), /boolean/);
+  assert.throws(() => breeze.audioBytesJson(new Uint8Array(), 'input', 1), /boolean/);
+  assert.match(JSON.parse(breeze.audioJson(12000, 12000, 'input', true)).method, /resampled/);
+} finally {
+  breeze.free();
+}
+
+const embedding = new Counter('gemini-embedding-2');
+try {
+  const png = fs.readFileSync(path.join(__dirname, 'fixtures/square.png'));
+  const request = JSON.stringify({ content: { parts: [
+    { text: 'hello' },
+    { inlineData: { mimeType: 'image/png', data: png.toString('base64') } },
+  ] } });
+  const detailed = JSON.parse(embedding.geminiRequestDetailedJson(request));
+  assert.equal(detailed.breakdown.images, 258);
+  assert.equal(detailed.breakdown.framing, 0);
+  assert.equal(detailed.total, Number(embedding.textTokens('hello')) + 258);
+  assert.equal(JSON.parse(embedding.geminiRequestJson(request, null)).tokens, detailed.total);
+  assert.throws(() => embedding.geminiRequestDetailedJson(request, 0n), /cached/);
+} finally {
+  embedding.free();
 }
 
 const custom = Counter.fromTokenizer(

@@ -414,6 +414,8 @@ function renderCatalog() {
   const filtered = catalogModels.filter((m) => {
     if (prov && m.provider !== prov) return false;
     if (activeFilter === "bundled" && !(m.artifact == null && m.backend !== "proxy")) return false;
+    if (activeFilter === "embedding" && m.task !== "embedding") return false;
+    if (activeFilter === "video" && !m.video) return false;
     if (activeFilter === "vision" && !m.vision) return false;
     if (activeFilter === "audio" && !m.audio) return false;
     if (activeFilter === "pdf" && !m.pdf) return false;
@@ -455,6 +457,10 @@ function renderCatalog() {
       const ctxTd = document.createElement("td");
       ctxTd.className = "num";
       ctxTd.textContent = fmtInt(m.ctx || m.max_in);
+      if (m.max_in && m.ctx && m.max_in < m.ctx) {
+        ctxTd.title = `Maximum input: ${fmtInt(m.max_in)}`;
+        if (m.task === "embedding") ctxTd.textContent += ` (${fmtInt(m.max_in)} input)`;
+      }
 
       const modTd = document.createElement("td");
       if (m.vision) {
@@ -462,6 +468,13 @@ function renderCatalog() {
         b.className = "badge badge-mod";
         b.textContent = "IMG";
         b.title = `Vision: ${m.vision}`;
+        modTd.append(b);
+      }
+      if (m.video) {
+        const b = document.createElement("span");
+        b.className = "badge badge-mod";
+        b.textContent = "VID";
+        b.title = `Video estimate: ${m.video}`;
         modTd.append(b);
       }
       if (m.audio) {
@@ -525,7 +538,7 @@ async function loadCatalog() {
       document.getElementById("stat-models").textContent = String(s.models);
       document.getElementById("stat-artifacts").textContent = String(s.artifacts);
       document.getElementById("stat-priced").textContent = String(s.priced);
-      document.getElementById("stat-multimodal").textContent = `${s.vision} vision \u00B7 ${s.audio} audio \u00B7 ${s.pdf} PDF`;
+      document.getElementById("stat-multimodal").textContent = `${s.vision} vision \u00B7 ${s.audio} audio \u00B7 ${s.pdf} PDF \u00B7 ${s.video} video`;
       document.getElementById("stat-tiered").textContent = `${s.tiered} long-context tiered \u00B7 trillionths USD`;
       const heroCta = document.getElementById("hero-models-cta");
       if (heroCta) heroCta.textContent = `Explore ${s.models} Model IDs`;

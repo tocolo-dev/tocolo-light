@@ -1617,3 +1617,252 @@ fn astra_audio_context_and_pricing_are_distinct() {
         .unwrap();
     assert_eq!(long.trillionths_usd["input_audio"], "19200000000");
 }
+
+#[test]
+fn canonical_embeddings_account_for_one_input_without_chat_framing() {
+    use lexcount::{Error, Message, Quality, Request, Role, TrimOptions};
+    let c = Counter::new("text-embedding-3-small", Options::default()).unwrap();
+    let input = Request {
+        messages: vec![Message::text(Role::User, "hello world")],
+        ..Default::default()
+    };
+    let count = c.count_request(&input).unwrap();
+    assert_eq!(count.quality, Quality::Exact);
+    assert_eq!(
+        (count.total, count.breakdown.text, count.breakdown.framing),
+        (2, 2, 0)
+    );
+    let profile = c.profile_request(&input, None).unwrap();
+    assert_eq!(profile.breakdown, count.breakdown);
+    assert_eq!(profile.sections[0].tokens, 2);
+
+    let trimmed = c
+        .trim_request(
+            &input,
+            TrimOptions {
+                max_tokens: 1,
+                truncate_last: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(trimmed.count.total, 1);
+    assert_eq!(trimmed.count, c.count_request(&trimmed.request).unwrap());
+
+    let chat: ChatRequest =
+        serde_json::from_str(r#"{"messages":[{"role":"user","content":"hi"}]}"#).unwrap();
+    assert!(c.chat(&chat).is_err());
+    let response = serde_json::from_str(r#"{"input":"hi"}"#).unwrap();
+    assert!(c.openai_responses(&response).is_err());
+
+    let mut invalid = input.clone();
+    invalid.messages[0]
+        .content
+        .push(lexcount::ContentPart::Text {
+            text: "more".into(),
+        });
+    assert!(c.count_request(&invalid).is_err());
+    invalid.messages[0].content = vec![lexcount::ContentPart::ImageDimensions {
+        width: 1,
+        height: 1,
+        detail: Default::default(),
+    }];
+    assert!(c.count_request(&invalid).is_err());
+    invalid = input.clone();
+    invalid.messages.push(input.messages[0].clone());
+    assert!(matches!(c.count_request(&invalid), Err(Error::Invalid(_))));
+    invalid.messages.pop();
+    invalid.messages[0].role = Role::Assistant;
+    assert!(c.count_request(&invalid).is_err());
+    invalid.messages[0] = Message::text(Role::User, "");
+    assert!(c.count_request(&invalid).is_err());
+    invalid.messages[0] = input.messages[0].clone();
+    invalid.system = Some(Vec::new());
+    assert!(c.count_request(&invalid).is_err());
+    assert_eq!(
+        c.count_requests_batch(&[input.clone(), input]).unwrap(),
+        vec![count.clone(), count]
+    );
+}
+
+#[test]
+fn gemini_embedding_rest_adapter_distinguishes_generation_and_task_options() {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    use lexcount::{GeminiRequest, Quality};
+    use serde_json::json;
+    let c = Counter::new("gemini-embedding-2", Options::default()).unwrap();
+    let payload = json!({
+        "model": "models/gemini-embedding-2", "outputDimensionality": 768,
+        "content": {"parts": [
+            {"text":"hello"},
+            {"inlineData":{"mimeType":"image/png","data":STANDARD.encode(include_bytes!("fixtures/square.png"))}},
+            {"inline_data":{"mime_type":"audio/wav","data":STANDARD.encode(include_bytes!("fixtures/silence.wav"))}}
+        ]}
+    });
+    let req: GeminiRequest = serde_json::from_value(payload.clone()).unwrap();
+    let count = c.gemini_request_detailed(&req).unwrap();
+    let canonical = req.to_canonical().unwrap();
+    assert_eq!(count, c.count_request(&canonical).unwrap());
+    assert_eq!(count.quality, Quality::Estimate);
+    assert_eq!(count.total, c.text_tokens("hello").unwrap() + 258 + 1);
+    assert_eq!(count.breakdown.images, 258);
+    assert_eq!(count.breakdown.audio, 1);
+    assert_eq!(count.breakdown.framing, 0);
+    let profile = c.profile_request(&canonical, None).unwrap();
+    assert_eq!(profile.breakdown, count.breakdown);
+    assert_eq!(
+        profile.total,
+        profile.sections.iter().map(|s| s.tokens).sum::<u64>()
+    );
+
+    let generation = Counter::new("gemini-2.5-flash", Options::default()).unwrap();
+    assert!(generation.gemini_request(&req).is_err());
+    assert!(c.gemini_request_detailed_with_cached(&req, 0).is_err());
+    for invalid in [
+        json!({"contents":[{"parts":[{"text":"hi"}]}]}),
+        json!({"content":{"parts":[{"text":"hi"}]}, "contents":[]}),
+        json!({"content":{"parts":[{"text":"hi"}]}, "model":"gemini-embedding-001"}),
+        json!({"content":{"parts":[{"text":"hi"}]}, "title":"a title"}),
+        json!({"content":{"parts":[{"text":"hi"}]}, "task_type":"RETRIEVAL_DOCUMENT"}),
+        json!({"content":{"parts":[{"fileData":{"fileUri":"gs://bucket/object"}}]}}),
+    ] {
+        let req: GeminiRequest = serde_json::from_value(invalid).unwrap();
+        assert!(c.gemini_request(&req).is_err());
+    }
+}
+
+#[test]
+fn gemini_embedding_limits_apply_across_parts_before_token_rounding() {
+    use lexcount::{ContentPart, Detail, Error, Message, Request, TrimOptions};
+    let c = Counter::new("gemini-embedding-2", Options::default()).unwrap();
+    let request = |parts| Request {
+        messages: vec![Message {
+            content: parts,
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let image = ContentPart::ImageDimensions {
+        width: 1,
+        height: 1,
+        detail: Detail::Auto,
+    };
+    let mut six = vec![image.clone(); 5];
+    six.push(ContentPart::ImageBytes {
+        data: include_bytes!("fixtures/square.png").to_vec(),
+        detail: Detail::Auto,
+    });
+    assert_eq!(
+        c.count_request(&request(six.clone())).unwrap().total,
+        6 * 258
+    );
+    six.push(image.clone());
+    assert!(matches!(
+        c.count_request(&request(six)),
+        Err(Error::Invalid(_))
+    ));
+    let pdf = ContentPart::PdfBytes {
+        data: include_bytes!("fixtures/two-pages.pdf").to_vec(),
+    };
+    assert!(matches!(
+        c.count_request(&request(vec![pdf; 2])),
+        Err(Error::Invalid(_))
+    ));
+
+    let video = ContentPart::Video {
+        duration_ms: 1000,
+        fps: None,
+        width: Some(1280),
+        height: Some(720),
+        detail: Detail::Auto,
+    };
+    assert!(c.count_request(&request(vec![video.clone()])).is_ok());
+    assert!(matches!(
+        c.count_request(&request(vec![video; 2])),
+        Err(Error::Invalid(_))
+    ));
+
+    // Exactly 180 seconds. Each part rounds up independently, for 4501 tokens.
+    let wav = include_bytes!("fixtures/silence.wav").to_vec(); // 16 samples / 16 kHz
+    for first in [
+        ContentPart::WavBytes { data: wav.clone() },
+        ContentPart::AudioBytes { data: wav },
+    ] {
+        let audio = |extra: u64| {
+            request(vec![
+                first.clone(),
+                ContentPart::AudioFrames {
+                    frames: 180 * 48_000 - 48 + extra,
+                    sample_rate: 48_000,
+                },
+            ])
+        };
+        assert_eq!(c.count_request(&audio(0)).unwrap().breakdown.audio, 4501);
+        assert!(matches!(c.count_request(&audio(1)), Err(Error::Invalid(_))));
+    }
+
+    // Keep the estimate uncapped so the caller can detect provider truncation.
+    let mixed = request(vec![
+        image,
+        ContentPart::Text {
+            text: " hello".repeat(10_000),
+        },
+    ]);
+    let profile = c.profile_request(&mixed, None).unwrap();
+    assert!(profile.total > 8192);
+    assert_eq!(profile.context.fits, Some(false));
+    let trim = |max_tokens| {
+        c.trim_request(
+            &mixed,
+            TrimOptions {
+                max_tokens,
+                truncate_last: true,
+                ..Default::default()
+            },
+        )
+    };
+    let trimmed = trim(258).unwrap();
+    assert_eq!(trimmed.count.total, 258);
+    assert_eq!(trimmed.count, c.count_request(&trimmed.request).unwrap());
+    assert!(trim(257).is_err());
+}
+
+#[test]
+fn embedding_images_respect_processor_units_and_voyage_text_boundaries() {
+    use lexcount::{ContentPart, CountUnit, Detail, Error, Message, Request};
+    let image = ContentPart::ImageDimensions {
+        width: 560,
+        height: 100,
+        detail: Detail::Auto,
+    };
+    let input = Request {
+        messages: vec![Message {
+            content: vec![
+                ContentPart::Text { text: "he".into() },
+                image,
+                ContentPart::Text { text: "llo".into() },
+            ],
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let voyage = Counter::new("voyage-multimodal-3.5", Options::default()).unwrap();
+    let count = voyage.count_request(&input).unwrap();
+    assert_eq!(count.breakdown.text, voyage.text_tokens("hello").unwrap());
+    assert_eq!(count.breakdown.images, 100);
+    assert_eq!(count.total, count.breakdown.text + 100);
+    let profile = voyage.profile_request(&input, None).unwrap();
+    assert_eq!(profile.breakdown, count.breakdown);
+    assert_eq!(profile.sections[0].tokens, count.total);
+
+    let mistral =
+        Counter::new("mistralai/Mistral-Multimodal-Embed-1B", Options::default()).unwrap();
+    assert_eq!(
+        mistral.image(560, 100, Detail::Auto).unwrap().unit,
+        CountUnit::EncoderPositions
+    );
+    assert!(
+        matches!(mistral.count_request(&input), Err(Error::Unsupported(msg)) if msg.contains("image()"))
+    );
+    assert!(mistral.profile_request(&input, None).is_err());
+}

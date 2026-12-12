@@ -108,9 +108,13 @@ MP3 files without a usable frame count use a bounded duration estimate. After sk
 
 Image headers (`image_bytes` / `image_file`), PDFs (`pdf_bytes` / `pdf_file`, with `scanned_warning` when selectable text is empty), WAV files (`wav_bytes` / `wav_file`), compressed audio containers (`audio_bytes` / `audio_file` probing WAV, FLAC, OGG/Opus, and MP3 headers with opt-in `allow_resample`), and video duration/FPS estimation (`video`) all run locally without decoding pixels or PCM samples. Vision formulas also include `GeminiTiled`, `QwenVl28`, `QwenVl32`, `Llama4Vision`, and `Gemma4`; PDF rules include `Claude`, `Gemini25`, `GeminiEmbedding`, and `OpenAi`.
 
+### Embedding items
+
+Give each embedding item one user message. Lexcount omits chat framing, counts the supplied content, and reports the full length so you can check the input budget before sending the item. The Gemini adapter accepts singular `content` for embedding requests. [Examples, input limits and processor assumptions](multimodal.md)
+
 ### Choosing a video rule
 
-Check `model_info(id)["capabilities"].get("video")` in Python or `counter.capabilities().video` in Rust for a dedicated provider rule. If that field is absent, a model with a vision rule can still estimate a sequence of independent images from dimensions and FPS. This fallback does not establish whether the provider accepts a native video or how it compresses frames.
+Check `model_info(id)["capabilities"].get("video")` in Python or `counter.capabilities().video` in Rust for a dedicated provider rule. If that field is absent, a generation model with a vision rule can still estimate a sequence of independent images from dimensions and FPS. This fallback does not establish whether the provider accepts a native video or how it compresses frames.
 
 [Amazon Nova Lite and Pro v1](https://docs.aws.amazon.com/nova/latest/userguide/modalities-video.html) resize frames independently of the source resolution. Use `c.video(30_000)` for 30 seconds. Lexcount rounds a partial second up, budgets 288 tokens per sampled second and caps the estimate at 960 frames (276,480 tokens). Omit FPS and use automatic detail because the provider controls sampling.
 

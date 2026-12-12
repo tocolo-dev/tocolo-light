@@ -1,5 +1,5 @@
 import unittest
-from scripts.build_catalog import reviewed_metadata
+from scripts.build_catalog import modality_review, reviewed_metadata
 
 
 class CatalogReview(unittest.TestCase):
@@ -34,3 +34,30 @@ class CatalogReview(unittest.TestCase):
         self.assertEqual(rates, previous)
         self.assertIsNone(review["pricing"]["b"]["candidate"])
         self.assertIsNone(review["limits"]["b"]["candidate"])
+
+    def test_partial_replacements_require_review(self):
+        current = {"a": {"limits": {"context_window": 128, "max_input_tokens": 64}}}
+        previous = {"a": {"input": 5, "output": 8, "cache_read": 2}}
+        candidate = {"a": {"limits": {"context_window": 256}}}
+        models, rates, review = reviewed_metadata(
+            current, previous, candidate, {"a": {"input": 4}}
+        )
+        self.assertEqual(models, current)
+        self.assertEqual(rates, previous)
+        self.assertEqual(review["limits"]["a"]["candidate"], candidate["a"]["limits"])
+        self.assertEqual(review["pricing"]["a"]["candidate"], {"input": 4})
+
+    def test_media_gaps_distinguish_frame_fallback_and_audio_direction(self):
+        row = {"id": "a", "provider": "p", "task": "generation", "vision": "v"}
+        snapshot = {
+            "p": {
+                "models": {"a": {"modalities": {"input": ["image", "video", "audio"]}}}
+            }
+        }
+        self.assertFalse(modality_review([{**row, "provider": "other"}], snapshot))
+        gap = modality_review([{**row, "audio": {"output": "out"}}], snapshot)["a"]
+        self.assertEqual(gap["missing"], ["audio", "video"])
+        self.assertTrue(gap["frame_fallback"])
+        embedding = {**row, "task": "embedding", "audio": {"input": "in"}}
+        self.assertFalse(modality_review([embedding], snapshot)["a"]["frame_fallback"])
+        self.assertFalse(modality_review([{**embedding, "video": "clip"}], snapshot))

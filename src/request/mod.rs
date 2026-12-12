@@ -1,5 +1,6 @@
 //! Unified structured request accounting and provider payload adapters.
 pub(crate) mod anthropic;
+mod embedding;
 pub(crate) mod gemini;
 pub mod openai;
 pub(crate) mod profile;
@@ -546,6 +547,16 @@ pub(crate) fn decode_data_uri(uri: &str) -> Result<Option<(String, Vec<u8>)>, Er
     Ok(Some((mime, bytes)))
 }
 
+fn add_image_tokens(breakdown: &mut CountBreakdown, image: crate::Count) -> Result<(), Error> {
+    if image.unit != crate::CountUnit::Tokens {
+        return Err(Error::Unsupported(format!(
+            "cannot add {} to request tokens; use Counter::image() separately",
+            image.unit
+        )));
+    }
+    add_tokens(&mut breakdown.images, image.tokens)
+}
+
 pub(crate) fn count_part(
     counter: &Counter,
     part: &ContentPart,
@@ -562,18 +573,12 @@ pub(crate) fn count_part(
             height,
             detail,
         } => {
-            add_tokens(
-                &mut breakdown.images,
-                counter.image(*width, *height, *detail)?.tokens,
-            )?;
+            add_image_tokens(breakdown, counter.image(*width, *height, *detail)?)?;
         }
         ContentPart::ImageBytes { data, detail } => {
             #[cfg(feature = "image")]
             {
-                add_tokens(
-                    &mut breakdown.images,
-                    counter.image_bytes(data, *detail)?.tokens,
-                )?;
+                add_image_tokens(breakdown, counter.image_bytes(data, *detail)?)?;
             }
             #[cfg(not(feature = "image"))]
             {
@@ -689,6 +694,10 @@ pub(crate) fn single_user_request_count(
 impl Counter {
     /// Count a canonical structured request (system prompt, multi-turn messages,
     /// tool definitions, tool calls/results, structured output schemas, and media parts).
+    /// For embedding models, pass one user message per input, with no chat
+    /// instructions or tools. Text-only models require one text part. Voyage
+    /// counts all text parts in one input as a single string, without separators.
+    /// Gemini Embedding 2 follows Google Cloud defaults (PDF OCR and video audio off).
     pub fn count_request(&self, request: &Request) -> Result<RequestCount, Error> {
         self.count_request_inner(request, true)
     }
@@ -756,6 +765,9 @@ impl Counter {
             return Err(Error::Invalid(
                 "request requires at least one message or system prompt".into(),
             ));
+        }
+        if self.model().task == "embedding" {
+            return embedding::count(self, request, capture);
         }
         if self.model().backend == Backend::Claude {
             return anthropic::count_canonical(self, request, need_text_split, capture);

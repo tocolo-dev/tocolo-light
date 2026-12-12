@@ -1223,6 +1223,11 @@ impl Counter {
     /// Count an OpenAI-compatible Chat Completions request with full breakdown.
     /// Supports OpenAI models and open-weight chat templates (Ergo, Qwen, DeepSeek, GLM, Mistral, Kimi).
     pub fn chat_detailed(&self, request: &ChatRequest) -> Result<RequestCount, Error> {
+        if self.model.task == "embedding" {
+            return Err(Error::Unsupported(
+                "use a canonical embedding input instead of a generation request".into(),
+            ));
+        }
         if request.model.as_ref().is_some_and(|id| {
             id != &self.model.id && crate::model(id).is_none_or(|m| m.id != self.model.id)
         }) {
@@ -1277,6 +1282,11 @@ impl Counter {
         request: &ResponsesRequest,
         prior_tokens: Option<u64>,
     ) -> Result<RequestCount, Error> {
+        if self.model.task == "embedding" {
+            return Err(Error::Unsupported(
+                "use a canonical embedding input instead of a generation request".into(),
+            ));
+        }
         if request.model.as_ref().is_some_and(|id| {
             id != &self.model.id && crate::model(id).is_none_or(|m| m.id != self.model.id)
         }) {

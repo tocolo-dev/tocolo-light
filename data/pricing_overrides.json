@@ -218,6 +218,38 @@
     }
   },
   "limits": {
+    "BAAI/bge-large-en-v1.5": {
+      "context_window": 512,
+      "max_input_tokens": 510
+    },
+    "BAAI/bge-m3": {
+      "context_window": 8192,
+      "max_input_tokens": 8190
+    },
+    "BAAI/bge-small-en-v1.5": {
+      "context_window": 512,
+      "max_input_tokens": 510
+    },
+    "Qwen/Qwen3-Embedding-0.6B": {
+      "context_window": 32768,
+      "max_input_tokens": 32768
+    },
+    "Qwen/Qwen3-Embedding-4B": {
+      "context_window": 32768,
+      "max_input_tokens": 32768
+    },
+    "Qwen/Qwen3-Embedding-8B": {
+      "context_window": 32768,
+      "max_input_tokens": 32768
+    },
+    "Qwen/Qwen3-VL-Embedding-2B": {
+      "context_window": 32768,
+      "max_input_tokens": 8192
+    },
+    "Qwen/Qwen3-VL-Embedding-8B": {
+      "context_window": 32768,
+      "max_input_tokens": 8192
+    },
     "Qwen/Qwen3.5-27B": {
       "context_window": 262144,
       "max_output_tokens": 65536
@@ -232,6 +264,22 @@
     },
     "Qwen/Qwen3.5-9B": {
       "context_window": 262144
+    },
+    "intfloat/e5-large-v2": {
+      "context_window": 512,
+      "max_input_tokens": 510
+    },
+    "intfloat/multilingual-e5-large": {
+      "context_window": 512,
+      "max_input_tokens": 510
+    },
+    "sentence-transformers/all-MiniLM-L6-v2": {
+      "context_window": 256,
+      "max_input_tokens": 254
+    },
+    "sentence-transformers/all-mpnet-base-v2": {
+      "context_window": 384,
+      "max_input_tokens": 382
     }
   }
 }

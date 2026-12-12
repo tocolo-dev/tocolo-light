@@ -100,6 +100,17 @@ impl<'de> serde::Deserialize<'de> for WasmU128 {
     }
 }
 
+// Keep approximation and resampling opt-in. wasm-bindgen's Option<bool>
+// converts any truthy JavaScript value, including the string "false", into true.
+fn parse_opt_in(value: JsValue, name: &str) -> Result<bool, JsError> {
+    if value.is_undefined() || value.is_null() {
+        return Ok(false);
+    }
+    value
+        .as_bool()
+        .ok_or_else(|| JsError::new(&format!("{name} must be a boolean")))
+}
+
 fn parse_detail(detail: Option<&str>) -> Result<Detail, JsError> {
     match detail.unwrap_or("auto") {
         "auto" => Ok(Detail::Auto),
@@ -423,7 +434,7 @@ impl WasmCounter {
         #[wasm_bindgen(unchecked_optional_param_type = "string | null")] options_json: Option<
             String,
         >,
-        #[wasm_bindgen(unchecked_optional_param_type = "boolean | null")] provisional: Option<bool>,
+        #[wasm_bindgen(unchecked_optional_param_type = "boolean | null")] provisional: JsValue,
     ) -> Result<String, JsError> {
         let reserved_output = parse_opt_u64(reserved_output, "reserved_output", 0)?;
         let limits: Option<ModelLimits> = limits_json
@@ -437,7 +448,7 @@ impl WasmCounter {
             .transpose()
             .map_err(error)?
             .unwrap_or_default();
-        let res = if provisional.unwrap_or(false) {
+        let res = if parse_opt_in(provisional, "provisional")? {
             self.0
                 .check_context_sampled_provisional(text, reserved_output, limits, opts)
                 .map_err(error)?
@@ -629,7 +640,7 @@ impl WasmCounter {
         #[wasm_bindgen(unchecked_param_type = "number | bigint")] frames: JsValue,
         #[wasm_bindgen(unchecked_param_type = "number | bigint")] sample_rate: JsValue,
         direction: &str,
-        allow_resample: Option<bool>,
+        #[wasm_bindgen(unchecked_optional_param_type = "boolean | null")] allow_resample: JsValue,
     ) -> Result<String, JsError> {
         let frames = parse_u64(frames, "frames")?;
         let sample_rate = parse_u32(sample_rate, "sample_rate")?;
@@ -637,7 +648,12 @@ impl WasmCounter {
         serde_json::to_string(
             &self
                 .0
-                .audio_resampled(frames, sample_rate, dir, allow_resample.unwrap_or(false))
+                .audio_resampled(
+                    frames,
+                    sample_rate,
+                    dir,
+                    parse_opt_in(allow_resample, "allow_resample")?,
+                )
                 .map_err(error)?,
         )
         .map_err(error)
@@ -648,13 +664,13 @@ impl WasmCounter {
         &self,
         bytes: &[u8],
         direction: &str,
-        allow_resample: Option<bool>,
+        #[wasm_bindgen(unchecked_optional_param_type = "boolean | null")] allow_resample: JsValue,
     ) -> Result<String, JsError> {
         let dir = parse_direction(direction)?;
         serde_json::to_string(
             &self
                 .0
-                .audio_bytes(bytes, dir, allow_resample.unwrap_or(false))
+                .audio_bytes(bytes, dir, parse_opt_in(allow_resample, "allow_resample")?)
                 .map_err(error)?,
         )
         .map_err(error)
@@ -677,12 +693,21 @@ impl WasmCounter {
     pub fn video_json(
         &self,
         #[wasm_bindgen(unchecked_param_type = "number | bigint")] duration_ms: JsValue,
-        #[wasm_bindgen(unchecked_optional_param_type = "number | null")] fps: Option<f64>,
+        #[wasm_bindgen(unchecked_optional_param_type = "number | null")] fps: JsValue,
         #[wasm_bindgen(unchecked_optional_param_type = "number | bigint | null")] width: JsValue,
         #[wasm_bindgen(unchecked_optional_param_type = "number | bigint | null")] height: JsValue,
         #[wasm_bindgen(unchecked_optional_param_type = "string | null")] detail: Option<String>,
     ) -> Result<String, JsError> {
         let duration_ms = parse_u64(duration_ms, "duration_ms")?;
+        // Option<f64> would coerce booleans and numeric strings to a sampling rate.
+        let fps = if fps.is_null() || fps.is_undefined() {
+            None
+        } else {
+            Some(
+                fps.as_f64()
+                    .ok_or_else(|| JsError::new("video fps must be a number"))?,
+            )
+        };
         let width = parse_opt_u32(width, "width")?;
         let height = parse_opt_u32(height, "height")?;
         let detail = parse_detail(detail.as_deref())?;

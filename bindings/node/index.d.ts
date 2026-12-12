@@ -86,7 +86,9 @@ export interface AudioCapability {
   input?: AudioDirectionCapability | null;
   output?: AudioDirectionCapability | null;
 }
-export type VideoRule = 'astra_read' | 'nova_lite_pro' | 'nova2_lite';
+export type VideoRule =
+  | 'astra_read' | 'nova_lite_pro' | 'nova2_lite' | 'gemini_embedding'
+  | 'qwen_hosted' | 'qwen_vl_embedding' | 'voyage_multimodal' | 'minimax_m3' | 'nemotron_omni';
 export interface ModelCapabilities {
   raw_text: RawTextCapability;
   single_user_template: boolean;

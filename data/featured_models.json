@@ -333,6 +333,42 @@
       "input": "whisper_window"
     }
   },
+  "embed-v4.0": {
+    "provider": "cohere",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "cohere-public/embed-v4.0",
+    "source": "https://docs.cohere.com/docs/cohere-embed",
+    "vision": "cohere_embed",
+    "limits": {
+      "context_window": 128000,
+      "max_input_tokens": 128000
+    }
+  },
+  "embed-v5.0-fast": {
+    "provider": "cohere",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "cohere-public/embed-v5.0-fast",
+    "source": "https://docs.cohere.com/docs/cohere-embed",
+    "vision": "cohere_embed",
+    "limits": {
+      "context_window": 128000,
+      "max_input_tokens": 128000
+    }
+  },
+  "embed-v5.0-pro": {
+    "provider": "cohere",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "cohere-public/embed-v5.0-pro",
+    "source": "https://docs.cohere.com/docs/cohere-embed",
+    "vision": "cohere_embed",
+    "limits": {
+      "context_window": 128000,
+      "max_input_tokens": 128000
+    }
+  },
   "fishaudio/drama-3": {
     "provider": "fishaudio",
     "task": "speech_synthesis",
@@ -1433,5 +1469,30 @@
       "input": "voxtral_transcribe"
     },
     "source": "https://mistral.ai/news/voxtral-transcribe-3-tech-deep-dive/"
+  },
+  "voyage-multimodal-3": {
+    "provider": "voyageai",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "voyageai/voyage-multimodal-3",
+    "source": "https://docs.voyageai.com/reference/multimodal-embeddings-api",
+    "vision": "voyage_multimodal",
+    "limits": {
+      "context_window": 32000,
+      "max_input_tokens": 32000
+    }
+  },
+  "voyage-multimodal-3.5": {
+    "provider": "voyageai",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "voyageai/voyage-multimodal-3.5",
+    "source": "https://docs.voyageai.com/reference/multimodal-embeddings-api",
+    "vision": "voyage_multimodal",
+    "video": "voyage_multimodal",
+    "limits": {
+      "context_window": 32000,
+      "max_input_tokens": 32000
+    }
   }
 }

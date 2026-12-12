@@ -320,6 +320,26 @@
     "revision": "9c4b90e1e4ba969fd3b5378b57d966d725f1b86c",
     "sha256": "a5d85b6dcc535e6b93115a9ef287e6132fdbf30270da6218194ba742261173c7"
   },
+  "Qwen/Qwen3-VL-Embedding-2B": {
+    "bytes": 11423705,
+    "license": "apache-2.0",
+    "revision": "9f2f7e710d6d81056aa5c0a4f04764fec6bb7bda",
+    "sha256": "def76fb086971c7867b829c23a26261e38d9d74e02139253b38aeb9df8b4b50a",
+    "vision": "qwen_vl_embedding",
+    "vision_models": [
+      "Qwen/Qwen3-VL-Embedding-2B"
+    ]
+  },
+  "Qwen/Qwen3-VL-Embedding-8B": {
+    "bytes": 11423705,
+    "license": "apache-2.0",
+    "revision": "2c4565515e0f265c6511776e7193b22c0968ddc7",
+    "sha256": "def76fb086971c7867b829c23a26261e38d9d74e02139253b38aeb9df8b4b50a",
+    "vision": "qwen_vl_embedding",
+    "vision_models": [
+      "Qwen/Qwen3-VL-Embedding-8B"
+    ]
+  },
   "Qwen/Qwen3.5-0.8B": {
     "revision": "2fc06364715b967f1860aea9cf38778875588b17",
     "sha256": "5f9e4d4901a92b997e463c1f46055088b6cca5ca61a6522d1b9f64c4bb81cb42",
@@ -653,6 +673,30 @@
     "revision": "1796472261662351",
     "sha256": "681e94c219eb9767cc15a86f2e88dc8e3423135c4fad464e0f624c94cee065da",
     "url": "https://storage.googleapis.com/cohere-public/tokenizers/command-r7b-arabic-02-2025.json?generation=1796472261662351"
+  },
+  "cohere-public/embed-v4.0": {
+    "asset_only": true,
+    "bytes": 11420371,
+    "license": "see-provider-terms",
+    "revision": "1796990852155554",
+    "sha256": "091aa7594dc2fcfbfa06b9e3c22a5f0562ac14f30375c13af7309407a0e67b8a",
+    "url": "https://storage.googleapis.com/cohere-public/tokenizers/embed-v4.0.json?generation=1796990852155554"
+  },
+  "cohere-public/embed-v5.0-fast": {
+    "asset_only": true,
+    "bytes": 17078562,
+    "license": "see-provider-terms",
+    "revision": "1797034150889823",
+    "sha256": "7b107bedc8e6daec3f97d784ff018fc3c0e347701a7e26fcb95c9041d51ba03c",
+    "url": "https://storage.googleapis.com/cohere-public/tokenizers/embed-v5.0-fast.json?generation=1797034150889823"
+  },
+  "cohere-public/embed-v5.0-pro": {
+    "asset_only": true,
+    "bytes": 19550662,
+    "license": "see-provider-terms",
+    "revision": "1797034157098553",
+    "sha256": "6fcc5292908e0c8ad1400c67fe9413825c656486fe4190dce7d8d62c38bfbbf6",
+    "url": "https://storage.googleapis.com/cohere-public/tokenizers/embed-v5.0-pro.json?generation=1797034157098553"
   },
   "cohere-public/north-mini-code-1-0": {
     "asset_only": true,
@@ -1569,6 +1613,20 @@
     "bytes": 3386494,
     "license": "apache-2.0",
     "ordinary_vocab_size": 199998
+  },
+  "voyageai/voyage-multimodal-3": {
+    "bytes": 7028015,
+    "license": "mit",
+    "revision": "1dea4a36f6c0b857c25147725895846e19cde93b",
+    "sha256": "f7c9b2dba4a296b1aa76c16a34b8225c0c118978400d4bb66bff0902d702f5b8",
+    "asset_only": true
+  },
+  "voyageai/voyage-multimodal-3.5": {
+    "bytes": 7031645,
+    "license": "see-provider-terms",
+    "revision": "e33df0507cb152ea6fc576e5d96d9c51443e4191",
+    "sha256": "c0382117ea329cdf097041132f6d735924b697924d6f6fc3945713e96ce87539",
+    "asset_only": true
   },
   "xai-org/grok-2": {
     "asset_only": true,

@@ -109,7 +109,7 @@ fn qwen_smart_resize(
     let lo = w.min(h);
     if hi > lo.saturating_mul(200) {
         return Err(Error::Invalid(format!(
-            "Qwen vision requires image aspect ratio <= 200:1, got {w}x{h}"
+            "vision processor requires image aspect ratio <= 200:1, got {w}x{h}"
         )));
     }
     let f = factor as f64;
@@ -139,6 +139,132 @@ fn qwen_smart_resize(
     Ok((h_bar / factor)
         .saturating_mul(w_bar / factor)
         .saturating_add(2))
+}
+
+// Nano Omni's image processor snaps height first, then width. Moving the
+// rounding before scale selection changes odd 16px multiples.
+fn nemotron_image(w: u64, h: u64) -> Result<u64, Error> {
+    const MAX: u64 = 13_312;
+    let patches = |n| (n as f64 / 16. + 0.5).round_ties_even() as u64;
+    let (w, h) = (patches(w), patches(h));
+    let scale = (MAX as f64 / (w * h) as f64).sqrt().min(1.);
+    let mut w = (w as f64 * scale) as u64;
+    let mut h = (h as f64 * scale) as u64;
+    if h == 0 || w == 0 {
+        return Err(Error::Invalid(
+            "image aspect ratio collapses the Nano Omni grid".into(),
+        ));
+    }
+    if w * h < 1024 {
+        let scale = (1024. / (w * h) as f64).sqrt();
+        w = (w as f64 * scale).ceil() as u64;
+        h = (h as f64 * scale).ceil() as u64;
+    }
+    let even = |n: u64, other: u64| {
+        if n.is_multiple_of(2) {
+            n
+        } else if (n + 1) * other <= MAX {
+            n + 1
+        } else {
+            (n - 1).max(2)
+        }
+    };
+    let h = even(h, w);
+    let w = even(w, h);
+    if w * h > MAX {
+        return Err(Error::Invalid(
+            "Nano Omni image grid exceeds patch budget".into(),
+        ));
+    }
+    Ok(w * h / 4 + 2)
+}
+
+fn nemotron_frame(w: u64, h: u64) -> Result<u64, Error> {
+    let aspect = w as f64 / h as f64;
+    let h = (1024. / aspect).sqrt().round_ties_even().max(1.) as u64;
+    let w = (1024. * aspect).sqrt().round_ties_even().max(1.) as u64;
+    let up = w.div_ceil(2) * h.div_ceil(2);
+    let grid = if up <= 256 {
+        up
+    } else {
+        (w / 2).max(1) * (h / 2).max(1)
+    };
+    if grid > 256 {
+        return Err(Error::Invalid(
+            "Nano Omni frame exceeds patch budget".into(),
+        ));
+    }
+    Ok(grid + 2)
+}
+
+// Processors disagree on whether a final partial frame is included.
+// Use exact integer arithmetic for common decimal FPS, including 29.97.
+fn sampled_frames(duration_ms: u64, fps: f64, whole_only: bool) -> Result<u64, Error> {
+    let overflow = || Error::Invalid("video frame count overflows u64".into());
+    if duration_ms == 0 {
+        return Ok(0);
+    }
+    let scaled = fps * 1000.;
+    let rate = if fps.fract() == 0. && fps <= u64::MAX as f64 {
+        Some((fps as u128, 1000))
+    } else if (1.0..=1e15).contains(&scaled) && (scaled - scaled.round()).abs() <= 1e-12 * scaled {
+        Some((scaled.round() as u128, 1_000_000))
+    } else {
+        None
+    };
+    if let Some((numerator, divisor)) = rate {
+        let value = u128::from(duration_ms)
+            .checked_mul(numerator)
+            .ok_or_else(overflow)?;
+        let rounded = if whole_only {
+            value / divisor
+        } else {
+            value.div_ceil(divisor)
+        };
+        return u64::try_from(rounded).map_err(|_| overflow());
+    }
+    let raw = (duration_ms as f64) * fps / 1000.;
+    let nearest = raw.round();
+    let frames = if (raw - nearest).abs() <= 1e-12 * nearest.max(1.) {
+        nearest
+    } else if whole_only {
+        raw.floor()
+    } else {
+        raw.ceil()
+    };
+    // u64::MAX as f64 rounds up to 2^64.
+    if !frames.is_finite() || frames >= u64::MAX as f64 {
+        return Err(overflow());
+    }
+    Ok((frames as u64).max(u64::from(!whole_only)))
+}
+
+// Paired visual patches have one spatial grid per two sampled frames.
+// Duration and sample rate alone cannot recover source frame availability,
+// presentation timestamps, or provider-specific prompt wrapping.
+fn paired_video_tokens(rule: VideoRule, w: u64, h: u64, frames: u64) -> Result<u64, Error> {
+    let (stride, max_frames) = match rule {
+        VideoRule::QwenHosted => (32, 8000),
+        VideoRule::QwenVlEmbedding => (32, 64),
+        VideoRule::MiniMaxM3 => (28, 768),
+        _ => unreachable!(),
+    };
+    let sampled = frames.clamp(4, max_frames);
+    let pairs = sampled.div_ceil(2);
+    let cell = stride * stride;
+    let cap = if rule == VideoRule::QwenHosted {
+        (65_536 * cell / pairs).min(768 * cell)
+    } else {
+        768 * cell
+    };
+    let grid = qwen_smart_resize(w, h, stride, 4 * cell, cap)? - 2;
+    // DashScope wraps the clip once. The checkpoint processors wrap each pair.
+    let markers = if rule == VideoRule::QwenHosted {
+        2
+    } else {
+        2 * pairs
+    };
+    Ok(pairs * grid + markers)
 }
 
 /// Native PDF token breakdown returned by [`Counter::pdf_bytes`] and [`Counter::pdf_file`].
@@ -173,6 +299,24 @@ impl Counter {
             .ok_or_else(|| Error::Unsupported(format!("image sizing for {}", self.model.id)))?;
         use Vision::*;
         let tokens = match rule {
+            Glm4v | Glm5Flash | NemotronOmni => {
+                if detail != Detail::Auto {
+                    return Err(Error::Unsupported("automatic image detail required".into()));
+                }
+                if rule == NemotronOmni {
+                    nemotron_image(w, h)?
+                } else if rule == Glm4v {
+                    if w.min(h) < 28 {
+                        return Err(Error::Invalid(
+                            "GLM-4V requires at least 28 pixels per side".into(),
+                        ));
+                    }
+                    // A still occupies two temporal positions before merging.
+                    qwen_smart_resize(w, h, 28, 12_544 / 2, 9_633_792 / 2)?
+                } else {
+                    qwen_smart_resize(w, h, 28, 16 * 784, 8000 * 784)?
+                }
+            }
             Nova2Flat => {
                 if detail != Detail::Auto {
                     return Err(Error::Unsupported(
@@ -248,6 +392,48 @@ impl Counter {
                     patches(w, h, 768) * 258
                 }
             }
+            QwenHosted32 | Qwen4Max => {
+                let high = match detail {
+                    Detail::High => true,
+                    Detail::Auto => rule == Qwen4Max,
+                    Detail::Low if rule == Qwen4Max => false,
+                    _ => return Err(Error::Unsupported("unsupported Qwen detail".into())),
+                };
+                let minimum = if rule == Qwen4Max { 65_536 } else { 4096 };
+                qwen_smart_resize(w, h, 32, minimum, if high { 16_777_216 } else { 2_621_440 })?
+            }
+            QwenVlEmbedding | MiniMaxM3 | VoyageMultimodal | MistralEmbedding | MimoV26
+            | CohereEmbed => {
+                if detail != Detail::Auto {
+                    return Err(Error::Unsupported(
+                        "image processor requires automatic resolution".into(),
+                    ));
+                }
+                match rule {
+                    // AWS publishes approximate Embed 4 usage as 4 * pixels / 784.
+                    CohereEmbed => (w * h).clamp(3136, 2_458_624).div_ceil(196),
+                    MistralEmbedding => {
+                        let scale = 448. / w.max(h) as f64;
+                        let grid = |n: u64| {
+                            ((n as f64 * scale).round_ties_even() as u64)
+                                .max(1)
+                                .div_ceil(28)
+                        };
+                        grid(w) * grid(h)
+                    }
+                    MimoV26 => qwen_smart_resize(w, h, 32, 8192, 8_388_608)?,
+                    QwenVlEmbedding => qwen_smart_resize(w, h, 32, 4096, 1_310_720)?,
+                    MiniMaxM3 => qwen_smart_resize(w, h, 28, 3136, 451_584)?,
+                    _ => {
+                        if w * h > 16_000_000 {
+                            return Err(Error::Invalid(
+                                "Voyage images are limited to 16 million pixels".into(),
+                            ));
+                        }
+                        (w * h).clamp(50_000, 2_000_000) / 560
+                    }
+                }
+            }
             QwenVl28 => qwen_smart_resize(w, h, 28, 56 * 56, 16_384 * 28 * 28)?,
             QwenVl32 => qwen_smart_resize(w, h, 32, 65_536, 16_777_216)?,
             Llama4Vision => {
@@ -296,14 +482,35 @@ impl Counter {
         };
         Ok(Count {
             tokens,
-            // Astra 6.3's published video example matches the 6-series grid.
-            // Its standalone image resizing policy is not separately specified.
-            quality: if self.model.id == "gpt-6.3-astra" {
+            // Transferring a rule between related models
+            // does not establish a provider-specific formula.
+            quality: if matches!(
+                rule,
+                Glm4v
+                    | Glm5Flash
+                    | NemotronOmni
+                    | CohereEmbed
+                    | QwenHosted32
+                    | Qwen4Max
+                    | MiniMaxM3
+                    | MimoV26
+            ) || matches!(rule, Patch6 | Patch52 | Patch54 | Patch55 | Tile70)
+                && !matches!(
+                    self.model.id.as_str(),
+                    "gpt-6-astra"
+                        | "gpt-5.2"
+                        | "gpt-5.4"
+                        | "gpt-5.4-mini"
+                        | "gpt-5.4-nano"
+                        | "gpt-5.5"
+                        | "gpt-5"
+                        | "gpt-5.1"
+                ) {
                 Quality::Estimate
             } else {
                 Quality::Formula
             },
-            unit: CountUnit::Tokens,
+            unit: rule.unit(),
             method: format!("{rule:?}/{detail:?}"),
         })
     }
@@ -672,7 +879,10 @@ impl Counter {
         })
     }
 
-    /// Estimate video input tokens from clip duration, sampling FPS (default 1.0), and optional frame dimensions.
+    /// Estimate visual tokens from duration and frame metadata. The default
+    /// sampling rate is 2 FPS for hosted Qwen and 1 FPS otherwise. For Voyage,
+    /// supply the submitted frame rate and dimensions after client preprocessing.
+    /// Gemini Embedding 2 counts up to 120 frames without soundtrack extraction.
     /// For GPT-6.3 Astra, supply a single read's duration, requested FPS and
     /// resized dimensions. Count audio separately. Repeat for each additional read.
     /// For Amazon Nova, omit FPS and detail. The provider controls sampling.
@@ -686,7 +896,11 @@ impl Counter {
         height: Option<u32>,
         detail: Detail,
     ) -> Result<Count, Error> {
-        let fps = fps.unwrap_or(1.0);
+        let fps = fps.unwrap_or(if self.model.video == Some(VideoRule::QwenHosted) {
+            2.0
+        } else {
+            1.0
+        });
         if !fps.is_finite() || fps <= 0.0 {
             return Err(Error::Invalid("video fps must be positive".into()));
         }
@@ -695,12 +909,19 @@ impl Counter {
                 "video width and height must both be provided or both omitted".into(),
             ));
         }
+        if width == Some(0) || height == Some(0) {
+            return Err(Error::Invalid("video dimensions must be positive".into()));
+        }
+        // A sampled still-image sequence is not a supported embedding input here.
+        if self.model.task == "embedding" && self.model.video.is_none() {
+            return Err(Error::Unsupported(format!(
+                "video embedding for {}",
+                self.model.id
+            )));
+        }
         // AWS resizes video to 672x672 and sets its own sampling rate.
         // The video frame budget is independent of standalone image pricing.
         if let Some(rule @ (VideoRule::NovaLitePro | VideoRule::Nova2Lite)) = self.model.video {
-            if width == Some(0) || height == Some(0) {
-                return Err(Error::Invalid("video dimensions must be positive".into()));
-            }
             if fps != 1.0 || detail != Detail::Auto {
                 return Err(Error::Unsupported(
                     "Nova controls video sampling. Omit FPS and use auto detail".into(),
@@ -719,45 +940,76 @@ impl Counter {
                 method: format!("video:{rule:?}/288_per_frame"),
             });
         }
-        let scaled_milli = fps * 1000.0;
-        let is_exact_milli = scaled_milli.is_finite()
-            && (1.0..=1e15).contains(&scaled_milli)
-            && (scaled_milli - scaled_milli.round()).abs() <= 1e-12 * scaled_milli;
-        let frames = if duration_ms == 0 {
-            0u64
-        } else if fps.fract() == 0.0 && fps <= u64::MAX as f64 {
-            let exact = u128::from(duration_ms)
-                .checked_mul(fps as u128)
-                .map(|p| p.div_ceil(1000))
-                .ok_or_else(|| Error::Invalid("video frame count overflows u64".into()))?;
-            u64::try_from(exact)
-                .map_err(|_| Error::Invalid("video frame count overflows u64".into()))?
-        } else if is_exact_milli {
-            let fps_milli = scaled_milli.round() as u128;
-            let exact = u128::from(duration_ms)
-                .checked_mul(fps_milli)
-                .map(|p| p.div_ceil(1_000_000))
-                .ok_or_else(|| Error::Invalid("video frame count overflows u64".into()))?;
-            u64::try_from(exact)
-                .map_err(|_| Error::Invalid("video frame count overflows u64".into()))?
-        } else {
-            let raw = (duration_ms as f64) * fps / 1000.0;
-            if !raw.is_finite() || raw < 0.0 {
-                return Err(Error::Invalid("video frame count overflows u64".into()));
+        let whole_frames = matches!(
+            self.model.video,
+            Some(
+                VideoRule::VoyageMultimodal
+                    | VideoRule::QwenHosted
+                    | VideoRule::QwenVlEmbedding
+                    | VideoRule::MiniMaxM3
+            )
+        );
+        let frames = sampled_frames(duration_ms, fps, whole_frames)?;
+        if let Some(
+            rule @ (VideoRule::GeminiEmbedding
+            | VideoRule::NemotronOmni
+            | VideoRule::QwenHosted
+            | VideoRule::QwenVlEmbedding
+            | VideoRule::MiniMaxM3
+            | VideoRule::VoyageMultimodal),
+        ) = self.model.video
+        {
+            if detail != Detail::Auto {
+                return Err(Error::Unsupported(
+                    "this video processor requires auto detail".into(),
+                ));
             }
-            let nearest = raw.round();
-            let c = if raw >= nearest && (raw - nearest) <= 1e-12 * nearest.max(1.0) {
-                nearest
-            } else {
-                raw.ceil()
-            }
-            .max(1.0);
-            // Note: `u64::MAX as f64` rounds up to `2^64`, so `>=` rejects exact `2^64`.
-            if c >= u64::MAX as f64 {
-                return Err(Error::Invalid("video frame count overflows u64".into()));
-            }
-            c as u64
-        };
+            let dimensions = || {
+                width
+                    .zip(height)
+                    .map(|(w, h)| (u64::from(w), u64::from(h)))
+                    .ok_or_else(|| Error::Invalid("sampled frame dimensions required".into()))
+            };
+            let tokens = match rule {
+                VideoRule::GeminiEmbedding => {
+                    if frames > 120 {
+                        return Err(Error::Invalid(
+                            "Gemini Embedding 2 accepts up to 120 sampled video frames".into(),
+                        ));
+                    }
+                    frames * 66
+                }
+                VideoRule::NemotronOmni => {
+                    let (w, h) = dimensions()?;
+                    frames
+                        .div_ceil(2)
+                        .checked_mul(nemotron_frame(w, h)?)
+                        .ok_or_else(|| Error::Invalid("video token count overflows u64".into()))?
+                }
+                VideoRule::VoyageMultimodal => {
+                    let (w, h) = dimensions()?;
+                    // Voyage count_usage uses the submitted video after any client downsampling.
+                    let sampled = frames.max(u64::from(duration_ms != 0));
+                    let pixels = u128::from((w * h).clamp(50_000, 2_000_000)) * u128::from(sampled);
+                    u64::try_from(pixels / 1120)
+                        .map_err(|_| Error::Invalid("video token count overflows u64".into()))?
+                }
+                _ => {
+                    let (w, h) = dimensions()?;
+                    if duration_ms == 0 {
+                        0
+                    } else {
+                        paired_video_tokens(rule, w, h, frames)?
+                    }
+                }
+            };
+            return Ok(Count {
+                tokens,
+                quality: Quality::Estimate,
+                unit: CountUnit::Tokens,
+                method: format!("video:{rule:?}@{fps}fps"),
+            });
+        }
         let (per_frame, method) = match (width, height) {
             (Some(w), Some(h)) if self.model.vision.is_some() => {
                 let img = self.image(w, h, detail)?;

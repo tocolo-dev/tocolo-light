@@ -30,6 +30,19 @@ pub enum Backend {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum VideoRule {
+    /// NVIDIA Nano Omni visual placeholder grid per pair of sampled frames.
+    NemotronOmni,
+    /// Google Cloud Gemini Embedding 2 with audio extraction off.
+    GeminiEmbedding,
+    /// DashScope Qwen3.5+ paired frames and a shared clip budget.
+    QwenHosted,
+    /// Qwen3-VL embedding helper defaults (one FPS, up to 64 frames).
+    QwenVlEmbedding,
+    /// MiniMax M3's temporal patch grid.
+    #[serde(rename = "minimax_m3")]
+    MiniMaxM3,
+    /// Voyage 3.5 pixels across sampled video frames.
+    VoyageMultimodal,
     /// One requested read before interframe compression, audio separate.
     AstraRead,
     /// Nova Lite and Pro v1, one frame per second up to 960 frames.
@@ -38,11 +51,34 @@ pub enum VideoRule {
     Nova2Lite,
 }
 
-/// Model-specific image token sizing rule.
+/// Model-specific image sizing rule.
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Vision {
+    /// NVIDIA Nano Omni pixel shuffle after dynamic resizing.
+    NemotronOmni,
+    /// GLM-4.5V and 4.6V spatial grid for a duplicated still frame.
+    Glm4v,
+    /// GLM-5.3-Flash spatial grid.
+    Glm5Flash,
+    /// Cohere Embed 4 pixel estimate, also applied to Embed 5.
+    CohereEmbed,
+    /// Mistral contrastive encoder positions, independent of the text sequence.
+    MistralEmbedding,
+    /// MiMo V2.6 32px image grid.
+    MimoV26,
+    /// Default processor config for Qwen3-VL embedding checkpoints.
+    QwenVlEmbedding,
+    /// DashScope 32px grid with optional high resolution.
+    QwenHosted32,
+    /// Qwen4-Max uses high resolution by default.
+    Qwen4Max,
+    /// MiniMax M3 14px patches merged in pairs along both axes.
+    #[serde(rename = "minimax_m3")]
+    MiniMaxM3,
+    /// Voyage multimodal image pixel allowance.
+    VoyageMultimodal,
     /// AWS Nova 2 Lite reported input tokens per image.
     Nova2Flat,
     /// Kimi K2 14px patch grid (2x2 merged).
@@ -88,6 +124,16 @@ pub enum Vision {
     Patch52,
     /// OpenAI GPT-4.1-mini 32px patch sizing (1.62x multiplier).
     Patch41mini,
+}
+
+impl Vision {
+    /// Unit returned by the image processor.
+    pub fn unit(self) -> crate::CountUnit {
+        match self {
+            Self::MistralEmbedding => crate::CountUnit::EncoderPositions,
+            _ => crate::CountUnit::Tokens,
+        }
+    }
 }
 
 /// Model-specific native PDF page accounting rule.
@@ -347,7 +393,7 @@ impl Model {
             let spec = vision_spec(rule);
             VisionCapability {
                 rule,
-                unit: crate::CountUnit::Tokens,
+                unit: rule.unit(),
                 reference_source: spec.reference_source.clone(),
                 processor_revision: spec.processor_revision.clone(),
             }

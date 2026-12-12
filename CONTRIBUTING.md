@@ -44,7 +44,9 @@ ruby tests/native_ruby.rb
 
 For the local contract, parity and package tests, see the [verification guide](verification/README.md). The verification driver uses Python 3.13+ and uv.
 
-For catalog updates, regenerate `data/models.json`, `data/pricing.json`, `docs/models.md`, and `site/data.json` using the commands in [AGENTS.md](AGENTS.md#5-adding-a-new-model-or-capability).
+For catalog updates, follow the [regeneration steps](AGENTS.md#5-adding-a-new-model-or-capability) for data files, model and cohort documentation, charts and the website.
+
+For a new media rule, record the model ID, input units, rounding and limits alongside the source. Distinguish context usage from billable units. Add a worked example and boundary cases to `tests/media.rs` or `tests/audio.rs`. Check `Model::capabilities()` and test the corresponding request and pricing paths when applicable. Run focused checks with `cargo test --locked --test requests --test pricing --test media --test audio`.
 
 ## Pull Request Checklist
 
@@ -53,7 +55,7 @@ For catalog updates, regenerate `data/models.json`, `data/pricing.json`, `docs/m
 - [ ] `cargo check --locked --no-default-features --lib`, `cargo check --locked --target wasm32-unknown-unknown --no-default-features --features wasm`, and `cargo check --locked --target wasm32-unknown-unknown --no-default-features --features wasm-slim` all pass.
 - [ ] Unit and integration tests cover new behavior and bug fixes (`cargo test --locked --features cli,ffi,parallel`).
 - [ ] If adding or changing an FFI operation, update `src/ffi.rs`, `bindings/include/lexcount.h` (and its Go/Swift copies), language bindings, `src/wasm.rs`, and cross-language smoke tests.
-- [ ] If changing user-facing documentation or catalog stats in `README.md`, keep `docs/i18n/README.*.md` and `llms.txt` consistent and ensure all relative markdown links resolve.
+- [ ] If changing user-facing documentation or catalog stats in `README.md`, keep `docs/i18n/README.*.md` and `llms.txt` consistent and ensure all relative markdown links resolve. Run `cargo test --locked --test catalog readme_quickstarts_and_i18n_parity` to compare shell examples and check the Rust quickstart.
 
 ## License
 

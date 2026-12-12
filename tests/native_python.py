@@ -1,5 +1,6 @@
 """Run against an installed wheel or the source adapter with LEXCOUNT_LIBRARY."""
 
+import base64
 import json
 import os
 from concurrent.futures import ThreadPoolExecutor
@@ -78,6 +79,7 @@ for model in json.loads((fixtures.parents[1] / "data" / "models.json").read_byte
                 "qwen_asr_flash": 13,
                 "qwen3_asr": 13,
                 "nemotron_transcribe": 13,
+                "nemotron_omni": 13,
                 "sov_transcribe": 375,
                 "canary_salm": 13,
                 "step_gen_frames": 13,
@@ -150,6 +152,15 @@ with Counter("claude-fable-5-2") as model:
     assert model.user_message(text, profile)["tokens"] == 25
 
 with Counter("gemini-embedding-2") as embedding:
+    png = base64.b64encode((fixtures / "square.png").read_bytes()).decode("ascii")
+    content = {"content": {"parts": [
+        {"text": "hello"},
+        {"inline_data": {"mime_type": "image/png", "data": png}},
+    ]}}
+    detailed = embedding.gemini_request_detailed(content)
+    assert detailed["breakdown"]["framing"] == 0
+    assert detailed["breakdown"]["images"] == 258
+    assert embedding.gemini_request(content)["tokens"] == detailed["total"] == embedding.text("hello")["tokens"] + 258
     assert embedding.audio(88800, 24000, "input")["tokens"] == 93
     assert embedding.image(128, 128)["tokens"] == 258
     assert embedding.pdf_file(fixtures / "two-pages.pdf")["tokens"] == 516

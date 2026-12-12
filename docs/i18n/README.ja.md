@@ -5,7 +5,7 @@
 ![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)
 ![Pure Rust · Zero CMake](https://img.shields.io/badge/build-pure%20Rust%20%C2%B7%200%20CMake-orange.svg)
 ![MSRV: 1.91+](https://img.shields.io/badge/MSRV-1.91%2B-informational.svg)
-![Catalog: 456 IDs · 185 Pins](https://img.shields.io/badge/catalog-456%20IDs%20%C2%B7%20185%20pins-2ea44f.svg)
+![Catalog: 463 IDs · 192 Pins](https://img.shields.io/badge/catalog-463%20IDs%20%C2%B7%20192%20pins-2ea44f.svg)
 ![Targets: 10 Targets · Native + WASM + CLI](https://img.shields.io/badge/targets-10%20targets%20%C2%B7%20native%20%2B%20WASM%20%2B%20CLI-8250df.svg)
 ![Network: Zero on Counting Path](https://img.shields.io/badge/runtime%20network-0%20calls-0e8a6d.svg)
 
@@ -30,15 +30,18 @@
 - **入力全体を計測する場合**は、文字列には `text()`、構造化リクエストには `count_request()` を使います。たとえば、組み込みの `gpt-4o` エンコーディングでは、会話の書式を加える前の `hello world` は 2 トークンです。Lexcount はトークン数を返し、対応するバックエンドではバイト範囲も取得できます。語彙 ID が必要な場合は `tiktoken` や Hugging Face の `tokenizers` を使ってください。
 - **大きなファイル**では `estimate_sampled()` や `estimate_file_sampled()` で入力の一部を抽出して推定できます。既定の 1% はサンプリングの目標値です。短い区間にトークンが集中する場合など、実際の誤差はこれより大きくなることがあります。上限の判定には `check_context_sampled()` を使い、`provisional` を確認してください。統計的な誤判定を許容できる場合のみ `check_context_sampled_provisional()` または `count-dir --provisional-budget` を使います。
 
-同梱カタログ（**2026 年 12 月スナップショット**: `models.dev` + SHA-256 固定の上流リビジョン）は **456 種類のモデル識別子**と **185 個の検証済みトークナイザーアーティファクト**をカバーし、OpenAI、Anthropic、Google、Qwen/Alibaba、Mistral、DeepSeek、Kimi/Moonshot、GLM/Z.ai、MiniMax、Cohere、Amazon Bedrock/Ergo、xAI、Meta、NVIDIA、LiquidAI、IBM Granite、AllenAI、Baidu、Tencent、StepFun、Reflection、InclusionAI および音声・埋め込みモデルに対応しています（**画像 157、音声 99、PDF 74、検証済みチャットテンプレート 120、料金設定 248 モデル（うち 43 モデルはロングコンテキスト段階料金対応）**）。
+同梱カタログ（**2026 年 12 月スナップショット**: `models.dev` + SHA-256 固定の上流リビジョン）は **463 種類のモデル識別子**と **192 個の検証済みトークナイザーアーティファクト**をカバーし、OpenAI、Anthropic、Google、Qwen/Alibaba、Mistral、DeepSeek、Kimi/Moonshot、GLM/Z.ai、MiniMax、Cohere、Amazon Bedrock/Ergo、xAI、Meta、NVIDIA、LiquidAI、IBM Granite、AllenAI、Baidu、Tencent、StepFun、Reflection、InclusionAI および音声・埋め込みモデルに対応しています（**画像 205、音声 103、PDF 89、検証済みチャットテンプレート 120、料金設定 248 モデル（うち 43 モデルはロングコンテキスト段階料金対応）**）。
 
 ## 主な機能
 
 - Rust の既定のビルドには `o200k_base` と `cl100k_base` が含まれ、カタログでバージョンを固定した 160 件の `tokenizer.json` に CMake なしで対応します。独自のトークナイザーは `Counter::from_tokenizer_bytes` で読み込み、登録済み特殊トークンの扱いは `text_with_special` で指定できます。
-- **構造化リクエスト・プロンプトキャッシュ・プロファイリング・モデル比較**: 統一型 `Request` / `RequestCount` が内訳 `breakdown`（`text`、`framing`、`tools`、`response_format`、`images`、`audio`、`pdf`、`video`）に加えてトップレベルの `cached_input_tokens` と `warnings` を提供。セクション別のトークン・コスト帰属を行う `profile_request`、複数モデルの横並び比較 `compare`、および **OpenAI Chat Completions & Responses**・**Anthropic Messages**（`cache_control` プレフィックスブレークポイント追跡対応）・**Google Gemini `generateContent`**・オープンウェイト多ターンチャットテンプレート向けアダプターを備えます。*（注：値が設定された `reasoning_content` フィールドはメッセージのトークン数に含まれます。）*
+- **構造化リクエスト・プロンプトキャッシュ・プロファイリング・モデル比較**: 統一型 `Request` / `RequestCount` が内訳 `breakdown`（`text`、`framing`、`tools`、`response_format`、`images`、`audio`、`pdf`、`video`）に加えてトップレベルの `cached_input_tokens` と `warnings` を提供。セクション別のトークン・コスト帰属を行う `profile_request`、複数モデルの横並び比較 `lexcount compare`、および **OpenAI Chat Completions & Responses**・**Anthropic Messages**（`cache_control` プレフィックスブレークポイント追跡対応）・**Google Gemini `generateContent`**・オープンウェイト多ターンチャットテンプレート向けアダプターを備えます。*（注：値が設定された `reasoning_content` フィールドはメッセージのトークン数に含まれます。）*
 - テキストの上限管理には `fits()` と `truncate()`、重複区間を含む分割には `chunk_with()`、会話の短縮には `trim_request()`、バッチの計画には `BatchPlanner` を使います。UTF-8 の 1 文字が複数のトークンに分かれる場合があります。`token_spans()` の位置はバイト単位です。
 - **上書き可能なオフライン料金計算**: 1 兆分の 1 ドル（10⁻¹² USD）単位の厳密整数演算による `PriceSheet`。内蔵スナップショット、独自・マージ料金表、バッチ割引、ロングコンテキスト閾値ティアに対応します。
-- **マルチモーダル入力とコードベース計測**: 画像サイズ・ヘッダ解析（バイト列・ファイル）、ネイティブ PDF 計測（スキャン PDF 警告付き）、PCM/WAV/FLAC/OGG-Opus/MP3 音声ヘッダ解析（オプションのリサンプリング対応）、動画フレーム見積もり、`.gitignore` 対応の並列ディレクトリ計測（`lexcount count-dir`、大容量ファイル向け `--sampled` 対応）。
+- 画像は寸法を指定するか、`image_bytes()` を使います。PDF はモデルに応じて、ページ数から計算するか、抽出したテキストにページごとの画像処理分を加えます。テキストを抽出できなかった場合は `scanned_warning` が付きます。OCR は行いません。
+- 音声は PCM のフレーム数とサンプリング周波数を指定するか、WAV、FLAC、Ogg Opus、MP3 のデータを渡します。`--allow-resample` は指定の周波数に変換した場合のフレーム数を推定します。比較する前に `unit` を確認してください。エンコーダーの位置数やコーデックのフレーム数は、課金対象のトークン数と異なる場合があります。
+- [動画](../application.md#choosing-a-video-rule)は再生時間をミリ秒で指定し、モデルに応じてフレームの設定を渡します。Lexcount は動画ファイルを読み込みません。専用の計算規則は `capabilities.video` で確認できます。フレームごとに推定できても、モデルが動画を直接受け付けるとは限りません。
+- `lexcount count-dir` は `.gitignore` を考慮してファイルを並列処理します。大きなファイルには `--sampled` を使います。
 - **スマートエイリアス解決**: 完全一致、大文字・小文字を区別しない一致、ゲートウェイ／プロバイダー接頭辞（`openai/gpt-4o`、`openrouter/openai/gpt-4o`、`alibaba/Qwen3-8B`）、日付付きスナップショット解決（フォールバック時は自動で `estimate` へ降格）。
 
 ## ベンチマーク
@@ -57,7 +60,7 @@ Apple M5 Max（18 コア）、Rust `1.100`、リリースビルド（`--features
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="../assets/benchmarks-dual-path-dark.svg">
     <source media="(prefers-color-scheme: light)" srcset="../assets/benchmarks-dual-path-light.svg">
-    <img alt="Lexcount マルチエンジン厳密計測およびデュアルパス・サンプリングスループット" src="../assets/benchmarks-dual-path-light.svg" width="860">
+    <img alt="Lexcount で入力全体を処理した場合とサンプリングした場合のスループット" src="../assets/benchmarks-dual-path-light.svg" width="860">
   </picture>
 </p>
 
@@ -238,7 +241,7 @@ await installTokenizer("Qwen/Qwen3-8B", "./tokenizers");
 
 | 言語 | エントリポイント | 例・特徴 |
 | :--- | :--- | :--- |
-| **C** | [bindings/include/lexcount.h](../../bindings/include/lexcount.h) | `lexcount_v2_*` C ABI を直接利用（`lexcount_v2_free` で明示解放） |
+| **C** | [bindings/include/lexcount.h](../../bindings/include/lexcount.h) | 返された JSON 文字列は `lexcount_v2_free`、ライブラリが確保した `uint64_t` 配列は `lexcount_v2_free_u64_array` で解放します。すべての呼び出しが完了してから、カウンターごとに `lexcount_v2_close` を 1 回だけ呼びます。 |
 | **C++17** | [bindings/cpp/lexcount.hpp](../../bindings/cpp/lexcount.hpp) | ヘッダーオンリー RAII ラッパー（`lexcount::Counter`、`StreamCounter`、`CounterPool`） |
 | **Swift** | [bindings/swift/Package.swift](../../bindings/swift/Package.swift) | SwiftPM パッケージ（`Counter`、`StreamCounter`、`CounterPool`） |
 | **Ruby** | [bindings/ruby/lib/lexcount.rb](../../bindings/ruby/lib/lexcount.rb) | `Fiddle` gem ラッパー（`Lexcount::Counter.open`） |
@@ -299,7 +302,7 @@ python3 scripts/package_wasm.py         # dist/lexcount-wasm-2.0.0.tgz を生成
 python3 scripts/package_wasm.py --slim  # dist/lexcount-wasm-slim-2.0.0.tgz（OpenAI テーブル非同梱）
 ```
 
-WASM は内蔵トークナイザー、`Counter.fromArtifact`、`Counter.fromTokenizer`、`textWithSpecialJson`、`estimateSampledJson`、`checkContextSampledJson`、バッチ計測、チャンク分割、`tokenSpansJson`、`profileRequestJson`、`compareTextJson`、`compareRequestJson`、`StreamCounter`、コンテキスト／コスト判定、画像・音声・動画ヘッダ計測、および全構造化リクエストアダプターを公開しています。詳細は [機能ガイド — WebAssembly](../application.md#webassembly) を参照してください。
+WASM は内蔵トークナイザー、`Counter.fromArtifact`、`Counter.fromTokenizer`、`textWithSpecialJson`、`estimateSampledJson`、`checkContextSampledJson`、バッチ計測、チャンク分割、`tokenSpansJson`、`profileRequestJson`、`compareTextJson`、`compareRequestJson`、`StreamCounter`、コンテキスト／コスト判定、画像・音声のバイト列を扱う `imageBytesJson` と `audioBytesJson`、動画のメタデータを扱う `videoJson`、および全構造化リクエストアダプターを公開しています。詳細は [機能ガイド — WebAssembly](../application.md#webassembly) を参照してください。 配布パッケージの `wasm` と `wasm-slim` には PDF 解析機能が含まれません。
 
 ## CLI とオフライン・トークナイザーキャッシュ
 
@@ -332,9 +335,16 @@ lexcount cost gpt-4o --input 10000 --output 2000 --batch           # フラグ�
 lexcount batch-jsonl gpt-4o requests.jsonl --output-tokens-per-item 200 --override-model
 lexcount trim-request gpt-4o --max-tokens 4096 --reserved-output 512 < request.json
 lexcount context gpt-4o 120000 4096
-lexcount audio-file gpt-realtime-2.1 clip.flac input --allow-resample
+lexcount dimensions gpt-4o 1024 768 --detail low
+lexcount pdf claude-sonnet-4-6 tests/fixtures/two-pages.pdf
+lexcount audio-file gpt-realtime-2.1 tests/fixtures/silence.wav input --allow-resample
+lexcount video gpt-6.3-astra 2000 --fps 2 --width 768 --height 432 --detail original
+lexcount audio gpt-6.3-astra 96000 48000 input
+lexcount video amazon.nova-lite-v1:0 30000
 lexcount video gemini-2.5-pro 10000 --fps 1.0
 ```
+
+Astra の例では、2 秒間の動画を 1 回読み取る場合を扱います。動画圧縮前のコンテキスト使用量は、映像が推定 1,616 トークン、音声が 20 トークンです。音声の課金対象は入力 40 単位です。[Astra の料金計算例](../application.md#gpt-63-astra-video-reads)を参照してください。
 
 `lexcount cache prune --dry-run` で、破損した SHA-256 ファイル、参照先のない SHA-256 ファイル、古い一時ファイルを削除前に確認できます。`--dry-run` を外すと削除を実行します。その他のファイルと空でないディレクトリは残ります。
 

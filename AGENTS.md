@@ -17,7 +17,7 @@ This file provides a compact, authoritative map of **Lexcount** so AI agents and
 | `src/lib.rs` | `Counter`, `Options`, `Quality`, `Count`, `Error`, `CustomFormat`, `SpecialTokens`, engine dispatch, `text_batch`, `token_spans`, re-exports |
 | `src/catalog.rs` | Embedded `data/models.json` & `data/artifacts.json`, smart alias & dated-snapshot resolution |
 | `src/pool.rs` | `CounterPool` (`#[cfg(feature = "fs")]`), lock-free warm-hit `OnceLock` + per-artifact slot locking, `Send + Sync` static assertions |
-| `src/request/` | Unified structured request engine: `mod.rs` (`Request`, `RequestCount`, `CountBreakdown`), `pub openai.rs` (Chat + Responses), plus `pub(crate)` `profile.rs`, `anthropic.rs`, `gemini.rs`, `templates.rs`, `trim.rs` |
+| `src/request/` | Unified structured request engine, including single-item embedding inputs in `embedding.rs`, `mod.rs` (`Request`, `RequestCount`, `CountBreakdown`), `pub openai.rs` (Chat + Responses), plus `pub(crate)` `profile.rs`, `anthropic.rs`, `gemini.rs`, `templates.rs`, `trim.rs` |
 | `src/budget.rs` | `ModelLimits`, `ContextCheck`, `fits()`, incremental `truncate()`, `chunks()`, `chunk_with()`, `BatchPlanner` (O(N log N) FFD), `compare_text`, `compare_request` |
 | `src/estimate.rs` | Shared stratified text and file sampling, empirical error intervals, conservative `check_context_sampled` and opt-in `check_context_sampled_provisional` |
 | `src/pricing.rs` | Exact-precision `PriceSheet`, `Rates`, `ContextTier`, `Usage`, `CostEstimate` (`Cow<'static, str>`, `total_trillionths()`, batch discounts + long-context tiers) |
@@ -37,7 +37,7 @@ This file provides a compact, authoritative map of **Lexcount** so AI agents and
 
 1. Start from a known commit. Check `git status --short --branch` and use an isolated worktree for independent changes. Give concurrent agents disjoint files, build directories and verification output paths. Use an explicit project root for scratch installs, e.g. `npm install --prefix "$scratch" ...` inside a dedicated temporary directory.
 2. Capture the smallest failing input, the expected result and its source. Prefer a pinned independent implementation, a manually counted fixture or a property that must hold. Distinguish local consistency from agreement with a provider. Keep public holdouts out of estimator fitting.
-3. Add the regression beside its owning operation. Run the relevant column below, then the standard commands. Record any untested platform, optional feature or model route. Use [verification/ISSUES.md](verification/ISSUES.md) for unresolved findings with reproduction steps.
+3. Add the regression beside its owning operation. Run the relevant column below, then the standard commands. Record any untested platform, optional feature or model route. Use [verification/ISSUES.md](verification/ISSUES.md) for unresolved findings with reproduction steps. For model refreshes, review [media gaps and embedding budgets](docs/multimodal.md#maintaining-coverage).
 
 | Change | Focused check |
 | --- | --- |

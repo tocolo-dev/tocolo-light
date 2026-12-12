@@ -86,6 +86,7 @@ def main() -> None:
         "sov_transcribe": "375 positions per 30 s window, one window minimum",
         "higgs_codec_frames": "Estimated output codec frames, 25/s with eight codebooks",
         "phonon_latents": "Estimated generated latent frames, 12.5/s",
+        "nemotron_omni": "Estimated centered Parakeet placeholders at 16 kHz",
         "mimo_audio_patches": "SGLang audio patch positions at 24 kHz",
         "muse_voice_transcribe": "One acoustic token per 80 ms at 24 kHz, partial final chunk estimated",
         "muse_spark_open": "One audio position per 1,920 samples at 24 kHz, rounded up",
@@ -110,6 +111,23 @@ def main() -> None:
             lines.append(
                 f"| `{m['id']}` | {audio_labels.get(audio.get('input'), '—')} | {audio_labels.get(audio.get('output'), '—')} |"
             )
+    lines.extend([
+        "", "## Embeddings", "",
+        "One row per model ID. The maximum input column shows a separate local budget when one is recorded. "
+        "[Counting conventions and sources](multimodal.md)", "",
+        "| Identifier | Context | Maximum input | Image | Video | Audio input | PDF |",
+        "| --- | ---: | ---: | --- | --- | --- | --- |",
+    ])
+    for model in models:
+        if model["task"] != "embedding":
+            continue
+        limits = model.get("limits", {})
+        media = [model.get("vision"), model.get("video"), model.get("audio", {}).get("input"), model.get("pdf")]
+        columns = " | ".join(f"`{rule}`" if rule else "—" for rule in media)
+        lines.append(
+            f"| `{model['id']}` | {limits.get('context_window', '—')} | "
+            f"{limits.get('max_input_tokens', '—')} | {columns} |"
+        )
     lines.extend(
         [
             "",

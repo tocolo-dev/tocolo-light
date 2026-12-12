@@ -142,11 +142,27 @@ function validateTrimResultInts(res) {
   validateSafeCountInts(res.count);
 }
 
+const integerArguments = new Set([
+  'duration_ms', 'cached_tokens', 'prior_tokens', 'reserved_output',
+  'max_tokens', 'window_bytes', 'min_strata', 'max_strata',
+]);
+
+// Only inspect the request tree on a suspect number. Tool examples can contain
+// arbitrary objects with the same field names as a canonical media part.
+function isContentPart(payload, part) {
+  const includesPart = parts => Array.isArray(parts) && parts.includes(part);
+  const contains = req => includesPart(req?.system) ||
+    (Array.isArray(req?.messages) && req.messages.some(msg => includesPart(msg?.content)));
+  return contains(payload.request) || (Array.isArray(payload.requests) && payload.requests.some(contains));
+}
+
 function stringifyChecked(value, integersOnly = false) {
   // Tool schemas and sampling options may contain arbitrary finite numbers.
   // Prices (including nested rate tiers) and limits require exact integers.
   let integerObjects;
+  let options;
   return JSON.stringify(value, function (key, v) {
+    if (this === value && key === 'options') options = v;
     const integerField = integersOnly || (this === value && (key === 'prices' || key === 'limits'))
       || integerObjects?.has(this);
     if (integerField && !integersOnly && v !== null && typeof v === 'object') {
@@ -154,7 +170,11 @@ function stringifyChecked(value, integersOnly = false) {
     }
     if (typeof v === 'number') {
       if (!Number.isFinite(v)) throw new RangeError('numeric fields must be finite');
-      if (integerField && !Number.isSafeInteger(v)) {
+      if (!Number.isSafeInteger(v) && (
+        integerField ||
+        ((this === value || this === options) && integerArguments.has(key)) ||
+        ((key === 'duration_ms' || key === 'frames') && isContentPart(value, this))
+      )) {
         throw new RangeError('numeric request fields must be safe integers');
       }
     }
@@ -593,6 +613,9 @@ export class Counter {
     maxSampleFraction = 0.25,
   } = {}) {
     assertNonNegSafeInt(reservedOutput, 'reservedOutput');
+    if (provisional != null && typeof provisional !== 'boolean') {
+      throw new TypeError('provisional must be a boolean');
+    }
     assertNonNegSafeInt(windowBytes, 'windowBytes');
     assertNonNegSafeInt(minStrata, 'minStrata');
     assertNonNegSafeInt(maxStrata, 'maxStrata');

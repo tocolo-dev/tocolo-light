@@ -599,6 +599,20 @@ fn batch_jsonl_counts_tools_and_embeddings() {
     assert!(emb_out.status.success());
     let ev: Value = serde_json::from_slice(&emb_out.stdout).unwrap();
     assert_eq!(ev["total_input_tokens"], 2);
+
+    std::fs::write(
+        &emb_jsonl,
+        r#"{"request":{"content":{"parts":[{"text":"hello"}]}}}"#,
+    )
+    .unwrap();
+    let gemini = cmd()
+        .args(["batch-jsonl", "gemini-embedding-2"])
+        .arg(&emb_jsonl)
+        .output()
+        .unwrap();
+    assert!(gemini.status.success(), "{:?}", gemini.stderr);
+    let counts: Value = serde_json::from_slice(&gemini.stdout).unwrap();
+    assert_eq!(counts["total_input_tokens"], 1);
 }
 
 #[test]
@@ -1510,5 +1524,96 @@ fn batch_jsonl_rejects_model_mismatch() {
     assert!(
         !bad_out.status.success(),
         "expected batch-jsonl model mismatch failure"
+    );
+}
+
+#[test]
+fn embedding_profiles_and_batches_validate_models_before_counting() {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    use serde_json::json;
+
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("input.json");
+    let run = |args: &[&str], input: Value| {
+        std::fs::write(&file, input.to_string()).unwrap();
+        cmd().args(args).arg(&file).output().unwrap()
+    };
+    let gemini = "gemini-embedding-2";
+    let payload = json!({
+        "model": "models/gemini-embedding-2",
+        "content": {"parts":[
+            {"text":"hello"},
+            {"inlineData":{"mimeType":"image/png","data":STANDARD.encode(include_bytes!("fixtures/square.png"))}}
+        ]}
+    });
+    for operation in ["profile", "gemini-request"] {
+        let output = run(&[operation, gemini, "--file"], payload.clone());
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let value: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(value["total"], 259);
+        assert_eq!(value["breakdown"]["images"], 258);
+        assert_eq!(value["breakdown"]["framing"], 0);
+    }
+    let openai = "text-embedding-3-small";
+    let output = run(
+        &["profile", openai, "--file"],
+        json!({"model":openai,"input":"hello world"}),
+    );
+    assert!(output.status.success());
+    let profile: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(profile["total"], 2);
+
+    for input in [json!(""), json!([]), json!([[1], []]), json!([1, "text"])] {
+        assert!(
+            !run(&["batch-jsonl", openai], json!({"input":input}))
+                .status
+                .success()
+        );
+    }
+    for input in [json!(["hello", "world"]), json!([[123], [456]])] {
+        let out = run(&["batch-jsonl", openai], json!({"input":input}));
+        assert!(out.status.success());
+        assert_eq!(
+            serde_json::from_slice::<Value>(&out.stdout).unwrap()["total_input_tokens"],
+            2
+        );
+    }
+    let mut wrong_model = payload.clone();
+    wrong_model["model"] = json!("models/gemini-embedding-001");
+    let mut wrong_option = payload;
+    wrong_option["title"] = json!("extra instructions");
+    for (model, value) in [
+        (gemini, wrong_model.clone()),
+        (gemini, wrong_option),
+        (gemini, json!({"contents":[{"parts":[{"text":"hi"}]}]})),
+        (openai, json!({"model":"gpt-4o","input":"hi"})),
+        (openai, json!({"input":"hi","instructions":"ignored"})),
+    ] {
+        assert!(
+            !run(&["profile", model, "--file"], value.clone())
+                .status
+                .success()
+        );
+        assert!(
+            !run(&["batch-jsonl", model], json!({"body":value}))
+                .status
+                .success()
+        );
+    }
+    let row = json!({"request":wrong_model});
+    assert!(
+        run(&["batch-jsonl", gemini, "--override-model"], row)
+            .status
+            .success()
+    );
+    let mismatched_ids = json!({"model":"gpt-4o","body":{"input":[123,456]}});
+    assert!(
+        !run(&["batch-jsonl", openai], mismatched_ids)
+            .status
+            .success()
     );
 }

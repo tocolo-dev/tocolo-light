@@ -5,7 +5,7 @@
 ![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)
 ![Pure Rust · Zero CMake](https://img.shields.io/badge/build-pure%20Rust%20%C2%B7%200%20CMake-orange.svg)
 ![MSRV: 1.91+](https://img.shields.io/badge/MSRV-1.91%2B-informational.svg)
-![Catalog: 456 IDs · 185 Pins](https://img.shields.io/badge/catalog-456%20IDs%20%C2%B7%20185%20pins-2ea44f.svg)
+![Catalog: 463 IDs · 192 Pins](https://img.shields.io/badge/catalog-463%20IDs%20%C2%B7%20192%20pins-2ea44f.svg)
 ![Targets: 10 Targets · Native + WASM + CLI](https://img.shields.io/badge/targets-10%20targets%20%C2%B7%20native%20%2B%20WASM%20%2B%20CLI-8250df.svg)
 ![Network: Zero on Counting Path](https://img.shields.io/badge/runtime%20network-0%20calls-0e8a6d.svg)
 
@@ -30,15 +30,18 @@
 - **完整输入。** 用 `text()` 统计字符串，用 `count_request()` 统计结构化请求。例如，按内置的 `gpt-4o` 编码，`hello world` 在添加对话格式前占用两个 token。Lexcount 返回计数，部分后端还支持返回字节范围。如需词表中的 token ID，可使用 `tiktoken` 或 Hugging Face 的 `tokenizers`。
 - **大文件。** `estimate_sampled()` 和 `estimate_file_sampled()` 会抽取部分输入进行估算。默认的 1% 是采样目标。实际误差可能更大，尤其是当少量文本中集中了大量 token 时。判断输入是否超出预算时，请使用 `check_context_sampled()` 并检查 `provisional`。只有能接受统计误差时才使用 `check_context_sampled_provisional()` 或 `count-dir --provisional-budget`。
 
-内置目录（**2026 年 12 月快照**：`models.dev` + SHA-256 校验锁定的上游修订版）涵盖 **456 个模型标识符**和 **185 个锁定分词器文件**，覆盖 OpenAI、Anthropic、Google、Qwen/阿里云、Mistral、DeepSeek、Kimi/月之暗面、GLM/智谱、MiniMax、Cohere、Amazon Bedrock/Ergo、xAI、Meta、NVIDIA、LiquidAI、IBM Granite、AllenAI、百度、腾讯、阶跃星辰、Reflection、InclusionAI 以及语音/向量检查点——包含 **157 个图像、99 个音频、74 个 PDF、120 个已验证对话模板以及 248 个定价配置（其中 43 个支持长上下文阶梯定价）**。
+内置目录（**2026 年 12 月快照**：`models.dev` + SHA-256 校验锁定的上游修订版）涵盖 **463 个模型标识符**和 **192 个锁定分词器文件**，覆盖 OpenAI、Anthropic、Google、Qwen/阿里云、Mistral、DeepSeek、Kimi/月之暗面、GLM/智谱、MiniMax、Cohere、Amazon Bedrock/Ergo、xAI、Meta、NVIDIA、LiquidAI、IBM Granite、AllenAI、百度、腾讯、阶跃星辰、Reflection、InclusionAI 以及语音/向量检查点——包含 **205 个图像、103 个音频、89 个 PDF、120 个已验证对话模板以及 248 个定价配置（其中 43 个支持长上下文阶梯定价）**。
 
 ## 核心能力
 
 - 默认 Rust 构建内置 `o200k_base` 和 `cl100k_base`，支持目录中固定版本的 160 个 `tokenizer.json` 条目，无需 CMake。使用 `Counter::from_tokenizer_bytes` 加载私有分词器，通过 `text_with_special` 选择已注册标记的处理方式。
-- **结构化请求、提示词缓存、画像分析与多模型对比**：标准 `Request` / `RequestCount` 提供分项明细 `breakdown`（`text`、`framing`、`tools`、`response_format`、`images`、`audio`、`pdf`、`video`）以及顶层字段 `cached_input_tokens` 与 `warnings`，支持按段落归因 Token 与费用的 `profile_request`、多模型横向对比 `compare`，以及 **OpenAI Chat Completions & Responses**、**Anthropic Messages**（支持 `cache_control` 前缀断点追踪）、**Google Gemini `generateContent`** 与开源多轮对话模板适配器。*（注：若消息包含非空的 `reasoning_content` 字段，也会计入消息计数。）*
+- **结构化请求、提示词缓存、画像分析与多模型对比**：标准 `Request` / `RequestCount` 提供分项明细 `breakdown`（`text`、`framing`、`tools`、`response_format`、`images`、`audio`、`pdf`、`video`）以及顶层字段 `cached_input_tokens` 与 `warnings`，支持按段落归因 Token 与费用的 `profile_request`、多模型横向对比 `lexcount compare`，以及 **OpenAI Chat Completions & Responses**、**Anthropic Messages**（支持 `cache_control` 前缀断点追踪）、**Google Gemini `generateContent`** 与开源多轮对话模板适配器。*（注：若消息包含非空的 `reasoning_content` 字段，也会计入消息计数。）*
 - 使用 `fits()` 和 `truncate()` 控制原始文本长度，使用 `chunk_with()` 生成有重叠的文本块，使用 `trim_request()` 裁剪对话，使用 `BatchPlanner` 规划批次。一个 UTF-8 字符可能跨越多个 token。`token_spans()` 返回的偏移量以字节为单位。
 - **可覆盖的离线费用分析**：使用万亿分之一美元（10⁻¹² 美元）整数精度的 `PriceSheet`，支持内置价格快照、自定义/合并价目表、批处理折扣以及长上下文阈值阶梯。
-- **多模态输入与代码库统计**：图像尺寸/文件头解析（字节与文件）、原生 PDF 计数（含扫描版 PDF 告警）、PCM/WAV/FLAC/OGG-Opus/MP3 音频头解析（支持可选采样率重采样）、视频帧估算，以及遵循 `.gitignore` 的并行目录统计（`lexcount count-dir`，大文件可启用 `--sampled`）。
+- 图像可直接指定尺寸，也可调用 `image_bytes()`。PDF 根据模型规则按页计数，或在提取的文本之外加上每页的视觉处理开销。如果没有提取到文本，`scanned_warning` 会给出提示。Lexcount 不执行 OCR。
+- 音频可指定 PCM 帧数和采样率，或传入 WAV、FLAC、Ogg Opus、MP3 数据。`--allow-resample` 会估算转换到模型所需采样率后的帧数。比较结果前请检查 `unit`，编码器位置数和编解码器帧数可能与计费 token 数不同。
+- [视频](../application.md#choosing-a-video-rule)需指定时长（毫秒）以及模型要求的帧参数。Lexcount 不读取视频文件。可通过 `capabilities.video` 查看专用规则。能按帧估算并不代表模型原生支持视频输入。
+- `lexcount count-dir` 遵循 `.gitignore` 并行处理文件。大文件可使用 `--sampled`。
 - **智能别名解析**：支持精确 ID、忽略大小写匹配、网关/供应商前缀（`openai/gpt-4o`、`openrouter/openai/gpt-4o`、`alibaba/Qwen3-8B`）以及日期快照（快照回退自动降级为 `estimate`）。
 
 ## 性能基准
@@ -57,7 +60,7 @@
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="../assets/benchmarks-dual-path-dark.svg">
     <source media="(prefers-color-scheme: light)" srcset="../assets/benchmarks-dual-path-light.svg">
-    <img alt="Lexcount 多引擎精确计数与双路径采样吞吐量" src="../assets/benchmarks-dual-path-light.svg" width="860">
+    <img alt="Lexcount 处理完整输入和采样时的吞吐量" src="../assets/benchmarks-dual-path-light.svg" width="860">
   </picture>
 </p>
 
@@ -238,7 +241,7 @@ await installTokenizer("Qwen/Qwen3-8B", "./tokenizers");
 
 | 语言 | 入口文件 | 示例与说明 |
 | :--- | :--- | :--- |
-| **C** | [bindings/include/lexcount.h](../../bindings/include/lexcount.h) | 直接调用 `lexcount_v2_*` C ABI 并显式调用 `lexcount_v2_free` |
+| **C** | [bindings/include/lexcount.h](../../bindings/include/lexcount.h) | 用 `lexcount_v2_free` 释放返回的 JSON 字符串，用 `lexcount_v2_free_u64_array` 释放由库分配的 `uint64_t` 数组。所有调用结束后，为每个计数器调用一次 `lexcount_v2_close`。 |
 | **C++17** | [bindings/cpp/lexcount.hpp](../../bindings/cpp/lexcount.hpp) | 纯头文件（header-only）RAII 封装（`lexcount::Counter`、`StreamCounter`、`CounterPool`） |
 | **Swift** | [bindings/swift/Package.swift](../../bindings/swift/Package.swift) | SwiftPM 包（`Counter`、`StreamCounter`、`CounterPool`） |
 | **Ruby** | [bindings/ruby/lib/lexcount.rb](../../bindings/ruby/lib/lexcount.rb) | 基于 `Fiddle` gem 的封装（`Lexcount::Counter.open`） |
@@ -299,7 +302,7 @@ python3 scripts/package_wasm.py         # 生成 dist/lexcount-wasm-2.0.0.tgz
 python3 scripts/package_wasm.py --slim  # 生成 dist/lexcount-wasm-slim-2.0.0.tgz（不含内置 OpenAI 表）
 ```
 
-WASM 暴露内置分词器、`Counter.fromArtifact`、`Counter.fromTokenizer`、`textWithSpecialJson`、`estimateSampledJson`、`checkContextSampledJson`、批处理、分块、`tokenSpansJson`、`profileRequestJson`、`compareTextJson`、`compareRequestJson`、`StreamCounter`、上下文/费用检查、图像/音频/视频文件头计数以及全部结构化请求适配器。详见 [功能指南 — WebAssembly](../application.md#webassembly)。
+WASM 暴露内置分词器、`Counter.fromArtifact`、`Counter.fromTokenizer`、`textWithSpecialJson`、`estimateSampledJson`、`checkContextSampledJson`、批处理、分块、`tokenSpansJson`、`profileRequestJson`、`compareTextJson`、`compareRequestJson`、`StreamCounter`、上下文/费用检查、处理图像和音频字节的 `imageBytesJson` 和 `audioBytesJson`、处理视频元数据的 `videoJson`以及全部结构化请求适配器。详见 [功能指南 — WebAssembly](../application.md#webassembly)。 发布的 `wasm` 和 `wasm-slim` 包均不含 PDF 解析功能。
 
 ## CLI 与离线分词器缓存
 
@@ -332,9 +335,16 @@ lexcount cost gpt-4o --input 10000 --output 2000 --batch           # 直接通�
 lexcount batch-jsonl gpt-4o requests.jsonl --output-tokens-per-item 200 --override-model
 lexcount trim-request gpt-4o --max-tokens 4096 --reserved-output 512 < request.json
 lexcount context gpt-4o 120000 4096
-lexcount audio-file gpt-realtime-2.1 clip.flac input --allow-resample
+lexcount dimensions gpt-4o 1024 768 --detail low
+lexcount pdf claude-sonnet-4-6 tests/fixtures/two-pages.pdf
+lexcount audio-file gpt-realtime-2.1 tests/fixtures/silence.wav input --allow-resample
+lexcount video gpt-6.3-astra 2000 --fps 2 --width 768 --height 432 --detail original
+lexcount audio gpt-6.3-astra 96000 48000 input
+lexcount video amazon.nova-lite-v1:0 30000
 lexcount video gemini-2.5-pro 10000 --fps 1.0
 ```
+
+Astra 示例对应一次读取 2 秒视频。视频压缩前，画面预计占用 1,616 个上下文 token，音频占用 20 个。音频按 40 个输入单位计费。详见 [Astra 计费示例](../application.md#gpt-63-astra-video-reads)。
 
 用 `lexcount cache prune --dry-run` 预览即将清理的损坏或孤立的 SHA-256 文件及过期临时文件。去掉 `--dry-run` 即可执行清理。其他文件和非空目录会保留。
 

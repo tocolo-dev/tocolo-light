@@ -5,7 +5,7 @@
 ![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)
 ![Pure Rust · Zero CMake](https://img.shields.io/badge/build-pure%20Rust%20%C2%B7%200%20CMake-orange.svg)
 ![MSRV: 1.91+](https://img.shields.io/badge/MSRV-1.91%2B-informational.svg)
-![Catalog: 456 IDs · 185 Pins](https://img.shields.io/badge/catalog-456%20IDs%20%C2%B7%20185%20pins-2ea44f.svg)
+![Catalog: 463 IDs · 192 Pins](https://img.shields.io/badge/catalog-463%20IDs%20%C2%B7%20192%20pins-2ea44f.svg)
 ![Targets: 10 Targets · Native + WASM + CLI](https://img.shields.io/badge/targets-10%20targets%20%C2%B7%20native%20%2B%20WASM%20%2B%20CLI-8250df.svg)
 ![Network: Zero on Counting Path](https://img.shields.io/badge/runtime%20network-0%20calls-0e8a6d.svg)
 
@@ -30,15 +30,18 @@ Para texto sin formato, consulta los campos `quality` y `method` de `text()`. El
 - **Entrada completa.** Usa `text()` para una cadena o `count_request()` para una solicitud estructurada. Con la codificación incluida para `gpt-4o`, `hello world` ocupa dos tokens antes de añadir el formato del chat. Lexcount devuelve conteos y, si el método lo permite, rangos de bytes. Para obtener los identificadores del vocabulario, usa un codificador como `tiktoken` o `tokenizers` de Hugging Face.
 - **Archivos grandes.** `estimate_sampled()` y `estimate_file_sampled()` examinan fragmentos de la entrada. El objetivo predeterminado del 1 % orienta el muestreo. El error real puede ser mayor, sobre todo si un fragmento corto concentra muchos tokens. Para comprobar un límite, usa `check_context_sampled()` y consulta `provisional`. Usa `check_context_sampled_provisional()` o `count-dir --provisional-budget` solo si puedes aceptar decisiones estadísticas.
 
-El catálogo integrado (**instantánea de diciembre de 2026**: `models.dev` + revisiones de origen fijadas con SHA-256) cubre **456 identificadores de modelos** y **185 artefactos de tokenizador fijados** de OpenAI, Anthropic, Google, Qwen/Alibaba, Mistral, DeepSeek, Kimi/Moonshot, GLM/Z.ai, MiniMax, Cohere, Amazon Bedrock/Ergo, xAI, Meta, NVIDIA, LiquidAI, IBM Granite, AllenAI, Baidu, Tencent, StepFun, Reflection, InclusionAI y checkpoints de voz/embeddings—incluyendo **157 perfiles de imagen, 99 de audio, 74 de PDF, 120 plantillas de chat verificadas y 248 modelos con tarifas (43 con tramos de contexto largo)**.
+El catálogo integrado (**instantánea de diciembre de 2026**: `models.dev` + revisiones de origen fijadas con SHA-256) cubre **463 identificadores de modelos** y **192 artefactos de tokenizador fijados** de OpenAI, Anthropic, Google, Qwen/Alibaba, Mistral, DeepSeek, Kimi/Moonshot, GLM/Z.ai, MiniMax, Cohere, Voyage, Amazon Bedrock/Ergo, xAI, Meta, NVIDIA, LiquidAI, IBM Granite, AllenAI, Baidu, Tencent, StepFun, Reflection, InclusionAI y checkpoints de voz/embeddings—incluyendo **205 perfiles de imagen, 103 de audio, 89 de PDF, 120 plantillas de chat verificadas y 248 modelos con tarifas (43 con tramos de contexto largo)**.
 
 ## Capacidades principales
 
 - La compilación predeterminada de Rust incluye `o200k_base` y `cl100k_base` y admite las 160 entradas de `tokenizer.json` fijadas sin necesidad de CMake. Carga tokenizadores privados con `Counter::from_tokenizer_bytes` y elige cómo tratar los marcadores registrados con `text_with_special`.
-- **Solicitudes estructuradas, caché de prompts, perfilado y comparación**: `Request` / `RequestCount` canónico con desglose por partida `breakdown` (`text`, `framing`, `tools`, `response_format`, `images`, `audio`, `pdf`, `video`) más los campos de nivel superior `cached_input_tokens` y `warnings`, atribución de tokens y costo por sección con `profile_request`, comparación multi-modelo con `compare`, y adaptadores para **OpenAI Chat Completions y Responses**, **Anthropic Messages** (con seguimiento de puntos de corte `cache_control`), **Google Gemini `generateContent`** y plantillas de chat multi-turno abiertas. *(Nota: los campos `reasoning_content` con contenido se incluyen en el conteo de mensajes.)*
+- **Solicitudes estructuradas, caché de prompts, perfilado y comparación**: `Request` / `RequestCount` canónico con desglose por partida `breakdown` (`text`, `framing`, `tools`, `response_format`, `images`, `audio`, `pdf`, `video`) más los campos de nivel superior `cached_input_tokens` y `warnings`, atribución de tokens y costo por sección con `profile_request`, comparación multi-modelo con `lexcount compare`, y adaptadores para **OpenAI Chat Completions y Responses**, **Anthropic Messages** (con seguimiento de puntos de corte `cache_control`), **Google Gemini `generateContent`** y plantillas de chat multi-turno abiertas. *(Nota: los campos `reasoning_content` con contenido se incluyen en el conteo de mensajes.)*
 - Usa `fits()` y `truncate()` para limitar el texto, `chunk_with()` para crear fragmentos superpuestos, `trim_request()` para recortar conversaciones y `BatchPlanner` para planificar lotes. Un token puede dividir un carácter UTF-8. Interpreta los rangos de `token_spans()` como posiciones en bytes.
 - **Análisis de costos sin conexión personalizable**: `PriceSheet` con aritmética entera exacta en billonésimas de dólar (10⁻¹² USD), compatible con instantáneas integradas, hojas personalizadas/combinadas, descuentos por lotes y tramos de contexto largo.
-- **Entradas multimodales y conteo de repositorios**: Dimensiones/cabeceras de imagen (bytes y archivos), PDF nativos (con alertas de PDF escaneado), lectura de cabeceras de audio PCM/WAV/FLAC/OGG-Opus/MP3 (con remuestreo opcional), estimación de fotogramas de video y conteo paralelo de directorios respetando `.gitignore` (`lexcount count-dir`, con `--sampled` para archivos grandes).
+- Para las imágenes, indica las dimensiones o usa `image_bytes()`. Según el modelo, el cálculo de PDF tiene en cuenta el número de páginas o suma al texto extraído una asignación visual. `scanned_warning` indica que no se extrajo texto. Lexcount no realiza OCR.
+- Para el audio, indica el número de tramas PCM y la frecuencia de muestreo o proporciona datos WAV, FLAC, Ogg Opus o MP3. `--allow-resample` estima cuántas tramas habría a la frecuencia requerida. Comprueba `unit` antes de comparar resultados. Las posiciones del codificador y las tramas del códec pueden diferir de los tokens facturables.
+- Para el [video](../application.md#choosing-a-video-rule), indica la duración en milisegundos y los parámetros de fotograma que requiera el modelo. Lexcount no abre archivos de video. Consulta `capabilities.video` para saber si hay una regla específica. Poder estimar los tokens por fotograma no implica que el modelo admita video de forma nativa.
+- `lexcount count-dir` procesa los archivos en paralelo y respeta `.gitignore`. Usa `--sampled` para archivos grandes.
 - **Resolución inteligente de alias**: Resuelve IDs exactos, coincidencias sin distinguir mayúsculas, prefijos de pasarela/proveedor (`openai/gpt-4o`, `openrouter/openai/gpt-4o`, `alibaba/Qwen3-8B`) e instantáneas fechadas (degradando automáticamente los respaldos de instantánea a `estimate`).
 
 ## Benchmarks
@@ -57,7 +60,7 @@ Medido en Apple M5 Max (18 núcleos), Rust `1.100`, perfil release (`--features 
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="../assets/benchmarks-dual-path-dark.svg">
     <source media="(prefers-color-scheme: light)" srcset="../assets/benchmarks-dual-path-light.svg">
-    <img alt="Rendimiento exacto multimotor y de muestreo de doble vía de Lexcount" src="../assets/benchmarks-dual-path-light.svg" width="860">
+    <img alt="Rendimiento de Lexcount con entradas completas y con muestreo" src="../assets/benchmarks-dual-path-light.svg" width="860">
   </picture>
 </p>
 
@@ -238,7 +241,7 @@ Para tokenizadores locales, usa `Counter.from_tokenizer_file` en Python y `Count
 
 | Lenguaje | Punto de entrada | Ejemplo |
 | :--- | :--- | :--- |
-| **C** | [bindings/include/lexcount.h](../../bindings/include/lexcount.h) | ABI C `lexcount_v2_*` directa con `lexcount_v2_free` explícito |
+| **C** | [bindings/include/lexcount.h](../../bindings/include/lexcount.h) | Libera las cadenas JSON devueltas con `lexcount_v2_free` y los arreglos de `uint64_t` asignados por la biblioteca con `lexcount_v2_free_u64_array`. Una vez terminadas todas las llamadas, usa `lexcount_v2_close` una sola vez por contador. |
 | **C++17** | [bindings/cpp/lexcount.hpp](../../bindings/cpp/lexcount.hpp) | Wrapper RAII solo cabecera (header-only) (`lexcount::Counter`, `StreamCounter`, `CounterPool`) |
 | **Swift** | [bindings/swift/Package.swift](../../bindings/swift/Package.swift) | Paquete SwiftPM (`Counter`, `StreamCounter`, `CounterPool`) |
 | **Ruby** | [bindings/ruby/lib/lexcount.rb](../../bindings/ruby/lib/lexcount.rb) | Wrapper con la gema `Fiddle` (`Lexcount::Counter.open`) |
@@ -299,7 +302,7 @@ python3 scripts/package_wasm.py         # genera dist/lexcount-wasm-2.0.0.tgz
 python3 scripts/package_wasm.py --slim  # genera dist/lexcount-wasm-slim-2.0.0.tgz (sin tablas OpenAI integradas)
 ```
 
-WASM expone los tokenizadores integrados, `Counter.fromArtifact`, `Counter.fromTokenizer`, `textWithSpecialJson`, `estimateSampledJson`, `checkContextSampledJson`, lotes, fragmentación, `tokenSpansJson`, `profileRequestJson`, `compareTextJson`, `compareRequestJson`, `StreamCounter`, comprobaciones de contexto/costo, conteo de cabeceras de imagen/audio/video y todos los adaptadores de solicitudes estructuradas. Consulta [Guía de funciones — WebAssembly](../application.md#webassembly).
+WASM expone los tokenizadores integrados, `Counter.fromArtifact`, `Counter.fromTokenizer`, `textWithSpecialJson`, `estimateSampledJson`, `checkContextSampledJson`, lotes, fragmentación, `tokenSpansJson`, `profileRequestJson`, `compareTextJson`, `compareRequestJson`, `StreamCounter`, comprobaciones de contexto/costo, `imageBytesJson` y `audioBytesJson` para datos codificados, `videoJson` para metadatos de video y todos los adaptadores de solicitudes estructuradas. Consulta [Guía de funciones — WebAssembly](../application.md#webassembly). Los paquetes `wasm` y `wasm-slim` no incluyen el análisis de PDF.
 
 ## CLI y caché de tokenizadores sin conexión
 
@@ -332,9 +335,16 @@ lexcount cost gpt-4o --input 10000 --output 2000 --batch           # tarifas dir
 lexcount batch-jsonl gpt-4o requests.jsonl --output-tokens-per-item 200 --override-model
 lexcount trim-request gpt-4o --max-tokens 4096 --reserved-output 512 < request.json
 lexcount context gpt-4o 120000 4096
-lexcount audio-file gpt-realtime-2.1 clip.flac input --allow-resample
+lexcount dimensions gpt-4o 1024 768 --detail low
+lexcount pdf claude-sonnet-4-6 tests/fixtures/two-pages.pdf
+lexcount audio-file gpt-realtime-2.1 tests/fixtures/silence.wav input --allow-resample
+lexcount video gpt-6.3-astra 2000 --fps 2 --width 768 --height 432 --detail original
+lexcount audio gpt-6.3-astra 96000 48000 input
+lexcount video amazon.nova-lite-v1:0 30000
 lexcount video gemini-2.5-pro 10000 --fps 1.0
 ```
+
+Los ejemplos de Astra corresponden a una lectura de dos segundos antes de la compresión del video. Se estiman 1616 tokens de contexto para los fotogramas y 20 para el audio. El audio equivale a 40 unidades de entrada facturables. Consulta el [ejemplo de precios de Astra](../application.md#gpt-63-astra-video-reads).
 
 `lexcount cache prune --dry-run` muestra los archivos SHA-256 dañados o huérfanos y los archivos temporales obsoletos que se eliminarían. Omite `--dry-run` para eliminarlos. Se conservan los demás archivos y los directorios que contienen datos.
 

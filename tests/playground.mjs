@@ -19,6 +19,16 @@ try {
     await delay(50);
   }
   check(byId("wasm-status").classList.contains("status-ready"), byId("wasm-status").textContent);
+  const catalog = byId("cat-tbody");
+  for (let i = 0; i < 100 && !catalog.children.length; i++) await delay(30);
+  const filter = name => document.querySelector(`[data-filter="${name}"]`).click();
+  filter("embedding");
+  check(catalog.textContent.includes("embed-v5.0-pro") && catalog.textContent.includes("voyage-multimodal-3.5"), "embedding catalog");
+  check(!catalog.textContent.includes("qwen4-max"), "generation model in embedding filter");
+  filter("video");
+  check(catalog.textContent.includes("gemini-embedding-2") && catalog.textContent.includes("VID"), "video catalog");
+  check(!catalog.textContent.includes("embed-v5.0-pro"), "image-only rule in video catalog");
+  filter("all");
   const input = byId("pg-input");
   input.value = "hello world";
   for (const option of byId("pg-model").options) {

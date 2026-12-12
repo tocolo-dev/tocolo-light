@@ -269,7 +269,7 @@ enum Command {
         #[arg(long)]
         file: Option<PathBuf>,
     },
-    /// Count text, tool and schema contributions with the Google SDK profile.
+    /// Count a Gemini generateContent request or a single embedContent input.
     GeminiRequest {
         model: String,
         #[arg(long)]
@@ -706,7 +706,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             let counter = prepare(&model)?;
             let custom_sheet = price_sheet.map(PriceSheet::from_file).transpose()?;
             let raw_val: Value = read_json_input(file)?;
-            let req = parse_profile_request(&raw_val)?;
+            let req = parse_profile_request(&counter, &raw_val)?;
             let profile = counter.profile_request(&req, custom_sheet.as_ref())?;
             if table {
                 print_profile_table(&profile);
@@ -1218,14 +1218,67 @@ fn has_anthropic_specific_markers(value: &Value) -> bool {
     false
 }
 
+// Validate before converting to a canonical Request, which has no model
+// field. This also covers direct text/token-ID embedding rows in batch files.
+fn validate_payload_model(counter: &Counter, value: &Value) -> Result<(), lexcount::Error> {
+    let Some(model) = value.get("model").filter(|model| !model.is_null()) else {
+        return Ok(());
+    };
+    let mut id = model
+        .as_str()
+        .ok_or_else(|| lexcount::Error::Invalid("request model must be a string".into()))?;
+    if counter.model().provider == "google" {
+        id = id.strip_prefix("models/").unwrap_or(id);
+    }
+    if id != counter.model().id && lexcount::model(id).is_none_or(|m| m.id != counter.model().id) {
+        return Err(lexcount::Error::Invalid(
+            "request model differs from counter".into(),
+        ));
+    }
+    Ok(())
+}
+
+fn is_gemini_embedding(counter: &Counter, value: &Value) -> Result<bool, lexcount::Error> {
+    let singular = value.get("content").is_some();
+    if singular && (counter.model().task != "embedding" || counter.model().provider != "google") {
+        return Err(lexcount::Error::Invalid(
+            "embedContent requires a Google embedding model".into(),
+        ));
+    }
+    if counter.model().task == "embedding" && value.get("contents").is_some() {
+        return Err(lexcount::Error::Invalid(
+            "use singular content for Gemini embedding inputs".into(),
+        ));
+    }
+    Ok(singular)
+}
+
 /// Convert canonical, OpenAI Chat, OpenAI Responses, Anthropic Messages, or Gemini JSON into a
 /// canonical [`Request`] using the exact provider adapters so `lexcount profile` preserves all
 /// multimodal inputs, tools, thinking blocks, and schemas.
-fn parse_profile_request(value: &Value) -> Result<Request, lexcount::Error> {
-    if value.get("contents").is_some() {
-        let req: lexcount::GeminiRequest = serde_json::from_value(value.clone())
+fn parse_profile_request(counter: &Counter, value: &Value) -> Result<Request, lexcount::Error> {
+    use serde::Deserialize as _;
+    validate_payload_model(counter, value)?;
+    if is_gemini_embedding(counter, value)? || value.get("contents").is_some() {
+        let req = lexcount::GeminiRequest::deserialize(value)
             .map_err(|e| lexcount::Error::Invalid(e.to_string()))?;
         return req.to_canonical();
+    }
+    if counter.model().task == "embedding" {
+        if let Some(input) = value.get("input") {
+            validate_embedding_fields(value)?;
+            let text = input.as_str().ok_or_else(|| {
+                lexcount::Error::Invalid(
+                    "profile accepts one embedding string; use batch-jsonl for arrays or token IDs"
+                        .into(),
+                )
+            })?;
+            return Ok(Request {
+                messages: vec![lexcount::Message::text(lexcount::Role::User, text)],
+                ..Default::default()
+            });
+        }
+        return Request::deserialize(value).map_err(|e| lexcount::Error::Invalid(e.to_string()));
     }
     if value.get("input").is_some() && value.get("messages").is_none() {
         let req: lexcount::ResponsesRequest = serde_json::from_value(value.clone())
@@ -1273,33 +1326,58 @@ fn parse_profile_request(value: &Value) -> Result<Request, lexcount::Error> {
     ))
 }
 
-fn count_embedding_input(counter: &Counter, input: &Value) -> Result<Option<u64>, lexcount::Error> {
-    match input {
-        Value::String(s) => Ok(Some(counter.text_tokens(s)?)),
-        Value::Array(items) if items.is_empty() => Ok(Some(0)),
-        Value::Array(items) if items.iter().all(Value::is_string) => {
-            let mut total = 0u64;
-            for item in items {
-                if let Some(s) = item.as_str() {
-                    total = total.saturating_add(counter.text_tokens(s)?);
-                }
-            }
-            Ok(Some(total))
-        }
-        Value::Array(items) if items.iter().all(Value::is_u64) => Ok(Some(items.len() as u64)),
-        Value::Array(items)
-            if items
-                .iter()
-                .all(|v| v.as_array().is_some_and(|a| a.iter().all(Value::is_u64))) =>
-        {
-            let total = items
-                .iter()
-                .filter_map(Value::as_array)
-                .fold(0u64, |acc, a| acc.saturating_add(a.len() as u64));
-            Ok(Some(total))
-        }
-        _ => Ok(None),
+fn validate_embedding_fields(value: &Value) -> Result<(), lexcount::Error> {
+    if let Some(key) = value.as_object().and_then(|object| {
+        object.keys().find(|key| {
+            !matches!(
+                key.as_str(),
+                "model" | "input" | "encoding_format" | "dimensions" | "user" | "custom_id"
+            )
+        })
+    }) {
+        return Err(lexcount::Error::Unsupported(format!(
+            "unsupported embedding input field {key:?}"
+        )));
     }
+    Ok(())
+}
+
+fn count_embedding_input(counter: &Counter, input: &Value) -> Result<u64, lexcount::Error> {
+    let invalid = || {
+        lexcount::Error::Invalid(
+            "expected nonempty embedding text, token IDs, or a homogeneous batch of either".into(),
+        )
+    };
+    let token_id = |v: &Value| v.as_u64().is_some_and(|id| u32::try_from(id).is_ok());
+    if let Some(text) = input.as_str().filter(|s| !s.is_empty()) {
+        return counter.text_tokens(text);
+    }
+    let items = input
+        .as_array()
+        .filter(|a| !a.is_empty())
+        .ok_or_else(invalid)?;
+    if items.iter().all(token_id) {
+        return Ok(items.len() as u64);
+    }
+    let strings = items[0].is_string();
+    items.iter().try_fold(0u64, |total, item| {
+        let tokens = if strings {
+            let text = item
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .ok_or_else(invalid)?;
+            counter.text_tokens(text)?
+        } else {
+            let ids = item
+                .as_array()
+                .filter(|a| !a.is_empty() && a.iter().all(token_id))
+                .ok_or_else(invalid)?;
+            ids.len() as u64
+        };
+        total
+            .checked_add(tokens)
+            .ok_or_else(|| lexcount::Error::Invalid("embedding count exceeds u64".into()))
+    })
 }
 
 fn has_openai_chat_markers(payload: &Value) -> bool {
@@ -1383,33 +1461,43 @@ fn count_jsonl_payload(
             .into_iter()
             .find(|&k| obj.get(k).is_some_and(Value::is_object));
         match key.and_then(|k| obj.remove(k)) {
-            Some(inner) => inner,
+            Some(inner) => {
+                if !override_model {
+                    validate_payload_model(counter, &value)?;
+                }
+                inner
+            }
             None => value,
         }
     } else {
         value
     };
-    if override_model && let Some(obj) = payload.as_object_mut() {
-        obj.remove("model");
+    if override_model {
+        if let Some(obj) = payload.as_object_mut() {
+            obj.remove("model");
+        }
+    } else {
+        validate_payload_model(counter, &payload)?;
     }
 
+    let embed_content = is_gemini_embedding(counter, &payload)?;
     if is_embeddings_row
-        && payload.get("messages").is_none()
-        && payload.get("contents").is_none()
+        && !embed_content
         && let Some(input) = payload.get("input")
-        && let Some(tokens) = count_embedding_input(counter, input)?
     {
-        return Ok(JsonlRowCount::plain(tokens));
+        validate_embedding_fields(&payload)?;
+        return Ok(JsonlRowCount::plain(count_embedding_input(counter, input)?));
     }
 
-    if let Some(text) = payload.get("text").and_then(|v| v.as_str())
+    if !embed_content
+        && let Some(text) = payload.get("text").and_then(|v| v.as_str())
         && payload.get("messages").is_none()
         && payload.get("contents").is_none()
         && payload.get("input").is_none()
     {
         return Ok(JsonlRowCount::plain(counter.text_tokens(text)?));
     }
-    if payload.get("contents").is_some() {
+    if embed_content || payload.get("contents").is_some() {
         let req: lexcount::GeminiRequest =
             serde_json::from_value(payload).map_err(|e| lexcount::Error::Invalid(e.to_string()))?;
         let rc = if counter.model().provider == "google" {
@@ -1441,7 +1529,7 @@ fn count_jsonl_payload(
         return Ok(JsonlRowCount::from_request_count(&rc));
     }
     if !has_anthropic_specific_markers(&payload)
-        && payload.get("model").is_none()
+        && (payload.get("model").is_none() || counter.model().task == "embedding")
         && let Ok(req) = lexcount::Request::deserialize(&payload)
         && (!req.messages.is_empty() || req.system.is_some())
     {

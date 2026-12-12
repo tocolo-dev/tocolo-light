@@ -63,6 +63,7 @@ const oneSecondCounts = {
   qwen_asr_flash: 13,
   qwen3_asr: 13,
   nemotron_transcribe: 13,
+  nemotron_omni: 13,
   canary_salm: 13,
   step_gen_frames: 13,
   parakeet_nemo_v2: 13,
@@ -232,7 +233,26 @@ assert.throws(() => compareRequest(['gpt-4o'], simpleRequest, {prices: imprecise
 assert.throws(() => chat.checkContextSampled('hello', 0, {
   limits: {context_window: Number.MAX_SAFE_INTEGER + 1},
 }), /safe integer/);
+assert.throws(() => chat.checkContextSampled('hello', 0, { provisional: 'false' }), /boolean/);
 assert.throws(() => chat.video(1.5), RangeError);
+const unsafeCount = Number.MAX_SAFE_INTEGER + 1;
+assert.throws(() => chat.count({ op: 'video', duration_ms: unsafeCount, width: 512, height: 512 }), RangeError);
+assert.throws(() => chat.count({ op: 'trim_request', request: simpleRequest, options: { max_tokens: unsafeCount } }), RangeError);
+assert.throws(() => chat.count({ op: 'openai_responses', request: { input: 'hi' }, prior_tokens: unsafeCount }), RangeError);
+for (const part of [
+  { type: 'video', duration_ms: unsafeCount, width: 512, height: 512 },
+  { type: 'audio_frames', frames: unsafeCount, sample_rate: 24000 },
+]) {
+  const request = { messages: [{ role: 'user', content: [part] }] };
+  assert.throws(() => chat.countRequest(request), RangeError);
+  assert.throws(() => chat.countRequestsBatch([simpleRequest, request]), RangeError);
+  assert.throws(() => compareRequest(['gpt-4o'], request), RangeError);
+}
+const example = { type: 'video', duration_ms: 0.5 };
+assert.ok(chat.countRequest({
+  ...simpleRequest, response_format: { type: 'json_schema', schema: { examples: [example] } },
+}).breakdown.response_format > 0);
+assert.equal(chat.video(2000, { fps: 0.5, width: 1024, height: 1024, detail: 'high' }).tokens, 765);
 stream.close();
 assert.throws(() => stream.tokens(), /closed/);
 assert.equal(chat.pdfBytes(readFileSync(fixture('two-pages.pdf'))).pages, 2);
@@ -318,6 +338,16 @@ assert.equal(chat.video(2000, { fps: 1.0, width: 1024, height: 1024, detail: 'hi
 assert.deepEqual(chat.imageBytes(readFileSync(fixture('square.png'))),chat.imageFile(fixture('square.png')));
 chat.close();
 const media = new Counter('gemini-embedding-2');
+const embedContent = { content: { parts: [
+  { text: 'hello' },
+  { inlineData: { mimeType: 'image/png', data: readFileSync(fixture('square.png')).toString('base64') } },
+] } };
+const embedDetail = media.geminiRequestDetailed(embedContent);
+assert.equal(embedDetail.breakdown.images, 258);
+assert.equal(embedDetail.breakdown.framing, 0);
+assert.equal(embedDetail.total, media.text('hello').tokens + 258);
+assert.equal(media.geminiRequest(embedContent).tokens, embedDetail.total);
+assert.throws(() => media.geminiRequest(embedContent, { cachedTokens: 0 }), /cached/);
 assert.deepEqual(media.pdfBytes(readFileSync(fixture('two-pages.pdf'))),media.pdfFile(fixture('two-pages.pdf')));
 assert.equal('pdf' in media, false);
 assert.deepEqual(media.wavBytes(readFileSync(fixture('silence.wav')),'input'),media.wavFile(fixture('silence.wav'),'input'));
