@@ -115,22 +115,32 @@ impl Slot {
 }
 
 const HOT_SHORT_SIZE: usize = 4096;
-const HOT_SHORT_MASK: usize = HOT_SHORT_SIZE - 1;
 
 /// Pack a `2..=7` byte piece losslessly into a non-zero `u64` (`len` in low byte, bytes above).
 #[inline(always)]
 pub(crate) fn pack_short_7(bytes: &[u8]) -> u64 {
-    let mut v = bytes.len() as u64;
-    for (i, &b) in bytes.iter().enumerate() {
-        v |= u64::from(b) << ((i + 1) * 8);
-    }
-    v
+    // Read both ends without going outside the slice. For 4..=7 bytes
+    // the overlapping bytes land in identical bit positions.
+    debug_assert!((2..=7).contains(&bytes.len()));
+    let len = bytes.len();
+    let word =
+        if let (Some(first), Some(last)) = (bytes.first_chunk::<4>(), bytes.last_chunk::<4>()) {
+            u64::from(u32::from_le_bytes(*first))
+                | (u64::from(u32::from_le_bytes(*last)) << (8 * (len - 4)))
+        } else {
+            u64::from(bytes[0])
+                | (u64::from(bytes[1]) << 8)
+                | (u64::from(bytes[len - 1]) << (8 * (len - 1)))
+        };
+    (word << 8) | len as u64
 }
 
 #[inline(always)]
 pub(crate) fn hot_short_index(packed: u64) -> usize {
+    // Multiplication mixes the high bytes of the key into the high bits.
+    // Index with those bits so even the final byte participates.
     let h = packed.wrapping_mul(0x517c_c1b7_2722_0a95);
-    ((h ^ (h >> 33)) as usize) & HOT_SHORT_MASK
+    (h >> (64 - HOT_SHORT_SIZE.ilog2())) as usize
 }
 
 /// Compact open-addressed table mapping byte slices in a single flat arena to BPE ranks.
@@ -514,6 +524,15 @@ impl CoreBPE {
             } => {
                 return self.count_scanned(text, |s, p| {
                     leading_contraction_ascii_next_safe(s, p, DigitMode::UpTo3, true)
+                });
+            }
+            AsciiFastPath::LeadingContraction {
+                digits: DigitMode::Single,
+                eof_ws_first: false,
+                ..
+            } => {
+                return self.count_scanned(text, |s, p| {
+                    leading_contraction_ascii_next_safe(s, p, DigitMode::Single, false)
                 });
             }
             AsciiFastPath::LeadingContraction {
@@ -2243,6 +2262,27 @@ fn gpt2_bytelevel_utf8_next(text: &str, pos: usize) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn short_piece_keys_preserve_every_byte_and_the_length() {
+        // Every position, including the overlap, must round-trip. Adjacent
+        // guard bytes ensure the key depends only on the given slice.
+        for len in 2..=7 {
+            for pos in 0..len {
+                for value in 0..=u8::MAX {
+                    let mut src = [0xab; 9];
+                    src[1 + pos] = value;
+                    let piece = &src[1..=len];
+                    let mut expected = [0; 8];
+                    expected[0] = len as u8;
+                    expected[1..=len].copy_from_slice(piece);
+                    let packed = pack_short_7(piece);
+                    assert_eq!(packed.to_le_bytes(), expected);
+                    assert!(hot_short_index(packed) < HOT_SHORT_SIZE);
+                }
+            }
+        }
+    }
 
     #[test]
     fn all_ascii_scanners_match_fancy_regex_exhaustively() {

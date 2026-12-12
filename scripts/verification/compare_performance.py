@@ -23,6 +23,10 @@ def workloads():
         yield model, "concurrent", mixed, 1
         yield model, "code", code, 3
         yield model, "json", data, 3
+    # Keep the original code row comparable and separate file-specific
+    # effects from a repeatable change in the Qwen Max scanning path.
+    for name in ("audio.rs", "media.rs", "budget.rs", "backends/bpe.rs", "main.rs"):
+        yield "qwen-max", f"code/{name}", (ROOT / "src" / name).read_text()[:77000], 3
     yield "qwen-max", "ascii", "very long 1234\n" * 40000, 2
     yield "qwen-max", "fits", "hello world " * 50000, 15
     yield "Qwen/Qwen3-8B", "fits", "hello world " * 50000 + "é", 15
