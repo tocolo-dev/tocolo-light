@@ -111,6 +111,16 @@ def check_release(run, evidence):
         and closed["source_holdout"]["records"],
         "incomplete provider replay",
     )
+    usage = closed.get("usage_recordings", {}).get("records", [])
+    require(
+        Counter((row["model"].split("-")[0], row["kind"]) for row in usage)
+        == {
+            ("amazon.nova", "single_input"): 4,
+            ("amazon.nova", "reply"): 4,
+            ("grok", "reply"): 2,
+        },
+        "incomplete Nova or Grok replay",
+    )
     cases = {c["id"] for c in operation_cases()}
     contracts = evidence["contracts"]["results"]
     required = cases | {
@@ -286,6 +296,24 @@ def release(path):
         for m, r in sorted(ok, key=lambda row: -row[1]["summary"]["under_max"])[:5]:
             s = r["summary"]
             lines.append(f"| {m} | {s['matches']}/{s['n']} | {s['under_max']} |")
+        groups = defaultdict(list)
+        for row in closed.get("usage_recordings", {}).get("records", []):
+            groups[(row["model"], row["kind"])].append(row["error"])
+        if groups:
+            lines += [
+                "",
+                "Public recordings compare raw text to single-user request usage or completed reply usage. Reply counts may include hidden delimiters.",
+                "",
+            ]
+            for (model, kind), errors in sorted(groups.items()):
+                label = (
+                    "single-user inputs"
+                    if kind == "single_input"
+                    else "visible replies"
+                )
+                lines.append(
+                    f"- `{model}` {label} matched {errors.count(0)}/{len(errors)}. Local minus recorded ranged from {min(errors)} to {max(errors)} tokens."
+                )
         holdout = closed.get("source_holdout", {}).get("records", [])
         if holdout:
             lines.extend(

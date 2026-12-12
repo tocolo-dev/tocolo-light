@@ -6,7 +6,7 @@ from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 
 from lexcount import CounterPool
-from holdout import replay
+from holdout import replay, replay_usage
 from common import FIXTURES, ROOT, expect, outcome, read, require
 
 sys.path.insert(0, str(ROOT / "scripts/eval"))
@@ -156,6 +156,7 @@ def run(cache, refs):
         "public_diagnostics": results,
         "anthropic_requests": outcome(anthropic),
         "source_holdout": outcome(lambda: replay(cache, refs)),
+        "usage_recordings": outcome(lambda: replay_usage(cache, refs)),
         "distinct_diagnostic_texts": len(set(samples.values())),
         "declared_routes": len(sources["routes"]),
         "scope": "historical public diagnostics, shared inputs across routes; no population accuracy claim",

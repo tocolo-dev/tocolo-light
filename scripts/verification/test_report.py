@@ -54,6 +54,13 @@ class ReleaseCheck(unittest.TestCase):
             "public_diagnostics": {"provider": {}},
             "declared_routes": 1,
             "source_holdout": {"records": [{}]},
+            "usage_recordings": {
+                "records": (
+                    [{"model": "amazon.nova-lite-v1:0", "kind": "single_input"}] * 4
+                    + [{"model": "amazon.nova-lite-v1:0", "kind": "reply"}] * 4
+                    + [{"model": "grok-4.3", "kind": "reply"}] * 2
+                )
+            },
         }
         self.data["rust"] = {
             name: {"test_summaries": ["test result: ok. 1 passed"]}
@@ -130,6 +137,11 @@ class ReleaseCheck(unittest.TestCase):
 
     def test_complete(self):
         self.check()
+
+    def test_missing_grok_recording(self):
+        self.data["closed"]["results"]["usage_recordings"]["records"].pop()
+        with self.assertRaisesRegex(AssertionError, "incomplete Nova or Grok"):
+            self.check()
 
     def test_setup_alone_is_not_a_release(self):
         self.run_info["lanes"] = {"prepare": self.run_info["lanes"]["prepare"]}

@@ -48,5 +48,45 @@
     "file": "anthropic-test_stream_events_text.yaml",
     "url": "https://raw.githubusercontent.com/simonw/llm-anthropic/30d4d939c4b48b45115c2c1a95332d1d0688277c/tests/cassettes/test_anthropic/test_stream_events_text.yaml",
     "sha256": "05715fa0fdb8ce992412269841dc9b53f20a461995f54eb0d9ea63de55611c44"
+  },
+  {
+    "file": "usage-nova-micro-converse.yaml",
+    "url": "https://raw.githubusercontent.com/Arize-ai/openinference/736ffdeb2a393d3945a0556e634b80065ddf89a1/python/instrumentation/openinference-instrumentation-bedrock/tests/openinference/instrumentation/bedrock/cassettes/TestNovaInvokeModel.test_nova_converse.yaml",
+    "sha256": "3b135b076bb531fb41f3a26ba7e49d3068c4bb5038c581d8a64e107785366227"
+  },
+  {
+    "file": "usage-nova-lite-system.yaml",
+    "url": "https://raw.githubusercontent.com/Arize-ai/openinference/736ffdeb2a393d3945a0556e634b80065ddf89a1/python/instrumentation/openinference-instrumentation-bedrock/tests/openinference/instrumentation/bedrock/cassettes/TestNovaInvokeModel.test_nova_lite_with_system.yaml",
+    "sha256": "576bb48b54aa0f49ac87da50d26e147ba327c9868e89ddaa556c524c70f7310c"
+  },
+  {
+    "file": "usage-nova-micro-number.yaml",
+    "url": "https://raw.githubusercontent.com/Arize-ai/openinference/736ffdeb2a393d3945a0556e634b80065ddf89a1/python/instrumentation/openinference-instrumentation-bedrock/tests/openinference/instrumentation/bedrock/cassettes/TestNovaInvokeModel.test_nova_micro_text.yaml",
+    "sha256": "4d6ca3bc99a5a2884c4f85e8af5ab2c46efc5abf9f227760a8a97fc8815d81c8"
+  },
+  {
+    "file": "usage-nova-micro-statement.yaml",
+    "url": "https://raw.githubusercontent.com/open-telemetry/opentelemetry-python-contrib/ed3191ce74b4bfb85e4001b91fdec401c0486a9e/instrumentation/opentelemetry-instrumentation-botocore/tests/cassettes/test_invoke_model_no_content%5Bamazon.nova%5D.yaml",
+    "sha256": "0cc30ac6cf1d6e5d9da689dfadc8b3ca88636b875e8e3ee170301e324ece0055"
+  },
+  {
+    "file": "usage-nova-lite-joke.yaml",
+    "url": "https://raw.githubusercontent.com/traceloop/openllmetry/b21f689caa09a93e98aa642f8f82eae620c8d800/packages/opentelemetry-instrumentation-bedrock/tests/traces/cassettes/test_nova/test_nova_cross_region_invoke.yaml",
+    "sha256": "774be171bd28e4232f8e2762f60dce2d8cdb66dd2982f943c4c16051bc3a9329"
+  },
+  {
+    "file": "usage-nova-pro-openrouter.json",
+    "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/openrouter/amazon_nova_pro_v1/basic.json",
+    "sha256": "7cca21b2cb9b364e22b32b002a6ebbc028254b19cbe01da34bde1e621b69a112"
+  },
+  {
+    "file": "usage-grok-43-openrouter.json",
+    "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/openrouter/x_ai_grok_4_3/basic.json",
+    "sha256": "f678b42108691f04f6bfa895d3f238d214e8658074d1d4aefb8020c2d9ab7fd5"
+  },
+  {
+    "file": "usage-grok-43-zenmux.json",
+    "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/zenmux/x_ai_grok_4_3/basic.json",
+    "sha256": "efa66d698bb95ec2fccfbb3887bb716d54d37d7f7ea977de29a26d56dffcbc32"
   }
 ]

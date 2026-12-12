@@ -37,8 +37,7 @@ fn ordinary_count_serial(bpe: &CoreBPE, text: &str) -> usize {
 
 fn ordinary_count(text: &str) -> Result<usize, crate::Error> {
     let bpe = bpe::o200k_base_singleton()?;
-    if !text.as_bytes().iter().any(|&b| b == 0xE2 || b == 0xF0) || !text.chars().any(atomic_symbol)
-    {
+    if memchr::memchr2(0xe2, 0xf0, text.as_bytes()).is_none() || !text.chars().any(atomic_symbol) {
         return Ok(bpe.count_ordinary(text));
     }
     #[cfg(feature = "parallel")]
@@ -55,10 +54,17 @@ fn ordinary_count(text: &str) -> Result<usize, crate::Error> {
     Ok(ordinary_count_serial(bpe, text))
 }
 
+// Canonical emoji either start in a symbol/astral range (E2 or F0),
+// or contain a variation selector (EF) or keycap mark (E2). Avoid
+// segmenting an entire multilingual document when none are possible.
+fn may_have_emoji(text: &str) -> bool {
+    memchr::memchr3(0xe2, 0xef, 0xf0, text.as_bytes()).is_some()
+}
+
 /// Count supported emoji clusters and preserve the surrounding text's BPE
 /// boundaries except inside mathematical alphanumerics and box-drawing glyphs.
 pub(crate) fn count(text: &str) -> Result<u64, crate::Error> {
-    if text.is_ascii() {
+    if !may_have_emoji(text) {
         return Ok(bpe::o200k_base_singleton()?.count_ordinary(text) as u64);
     }
     let mut end_of_last_emoji = 0;
@@ -143,4 +149,17 @@ pub(crate) fn count_with_word_ranks(words: &CoreBPE, text: &str) -> Result<u64, 
         }
     }
     Ok(count_with_word_ranks_serial(words, generic, text))
+}
+
+#[test]
+fn emoji_gate_covers_the_entire_canonical_table_and_atomic_symbols() {
+    for emoji in emojis::iter() {
+        assert!(may_have_emoji(emoji.as_str()), "{emoji:?}");
+    }
+    for ch in char::MIN..=char::MAX {
+        if atomic_symbol(ch) {
+            assert!(may_have_emoji(ch.encode_utf8(&mut [0; 4])));
+        }
+    }
+    assert!(!may_have_emoji("Latin 123 日本語 العربية русский"));
 }

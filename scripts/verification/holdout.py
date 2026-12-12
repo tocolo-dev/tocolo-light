@@ -1,4 +1,4 @@
-"""Replay source-disjoint, text-only public Anthropic Messages recordings."""
+"""Replay public text recordings without contacting providers."""
 
 import gzip
 import hashlib
@@ -100,3 +100,99 @@ def replay(cache, refs):
         "scope": "originally source-held-out, now regression evidence after prefill review",
         "source_revision": "30d4d939c4b48b45115c2c1a95332d1d0688277c",
     }
+
+
+def bedrock_text(path):
+    from urllib.parse import unquote
+
+    (interaction,) = yaml.safe_load(path.read_bytes())["interactions"]
+    request = interaction["request"]
+    model = unquote(request["uri"].split("/model/")[1].split("/")[0]).removeprefix(
+        "us."
+    )
+    body = json.loads(request["body"])
+    response = json.loads(interaction["response"]["body"]["string"])
+    usage = response["usage"]
+    require(
+        model.startswith("amazon.nova-")
+        and usage["totalTokens"] == usage["inputTokens"] + usage["outputTokens"],
+        path.name,
+    )
+    # A text-only first user turn can be compared to the entire request.
+    # Include inputs even if output generation hit its cap.
+    if not body.get("system") and not body.get("toolConfig"):
+        (message,) = body["messages"]
+        (part,) = message["content"]
+        require(message["role"] == "user" and set(part) == {"text"}, path.name)
+        yield model, "single_input", part["text"], usage["inputTokens"]
+    # Only completed, unredacted replies. Provider totals may include
+    # delimiters missing from the visible completion.
+    if response["stopReason"] == "end_turn":
+        (part,) = response["output"]["message"]["content"]
+        require(set(part) == {"text"}, path.name)
+        yield model, "reply", part["text"], usage["outputTokens"]
+
+
+def gateway_text(path):
+    recording = read(path)
+    response = recording["response"]["body"]
+    (choice,) = response["choices"]
+    require(
+        choice["finish_reason"] == "stop" and not choice["message"].get("tool_calls"),
+        path.name,
+    )
+    route = recording["request"]["canonical_json"]["model"]
+    model = {"x-ai/grok-4.3": "grok-4.3", "amazon/nova-pro-v1": "amazon.nova-pro-v1:0"}[
+        route
+    ]
+    require(response["model"] in {route, route + "-20260430"}, path.name)
+    usage = response["usage"]
+    reasoning = usage["completion_tokens_details"]["reasoning_tokens"]
+    # In these recordings OpenRouter includes reasoning in completion.
+    # ZenMux reports it separately. Prove the split from each total.
+    visible = usage["completion_tokens"]
+    if recording["provider"] == "openrouter":
+        visible -= reasoning
+    else:
+        require(recording["provider"] == "zenmux", path.name)
+    require(
+        visible > 0
+        and usage["total_tokens"] == usage["prompt_tokens"] + reasoning + visible,
+        path.name,
+    )
+    yield model, "reply", choice["message"]["content"], visible
+
+
+def replay_usage(cache, refs):
+    from lexcount import CounterPool
+
+    records = []
+    seen = set()
+    with CounterPool(str(cache)) as pool:
+        for pin in read(ROOT / "verification/references.json"):
+            if not pin["file"].startswith("usage-"):
+                continue
+            path = refs / pin["file"]
+            require(sha(path) == pin["sha256"], f"recording changed: {path.name}")
+            extract = bedrock_text if path.suffix == ".yaml" else gateway_text
+            for model, kind, text, observed in extract(path):
+                key = (model, kind, text)
+                require(
+                    key not in seen and text,
+                    f"duplicate or empty observation: {path.name}",
+                )
+                seen.add(key)
+                with pool.open(model) as c:
+                    local = c.text(text)
+                require(local["quality"] == "estimate", model)
+                records.append(
+                    dict(
+                        model=model,
+                        kind=kind,
+                        source=pin["url"],
+                        observed=observed,
+                        local=local["tokens"],
+                        error=local["tokens"] - observed,
+                    )
+                )
+    return {"records": records}
